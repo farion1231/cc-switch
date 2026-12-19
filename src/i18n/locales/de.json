@@ -4948,6 +4948,8 @@
     "used": "{{value}} % verbraucht",
     "usedUp": "Aufgebraucht",
     "balance": "Guthaben {{value}}",
+    "remainingLimit": "Verbleibendes Limit {{value}}",
+    "usedAmount": "Verbraucht {{value}}",
     "planExpired": "Tarif abgelaufen",
     "failed": "Kontingent unbekannt",
     "reason": {

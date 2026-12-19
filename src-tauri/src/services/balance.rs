@@ -12,7 +12,7 @@
 
 use super::usage_http::{parse_f64, send_for_json, JsonReply};
 use crate::codex_config::codex_url_host_matches_any;
-use crate::provider::{UsageData, UsageResult};
+use crate::provider::{RemainingKind, UsageData, UsageResult};
 use std::time::Duration;
 
 // ── 供应商检测 ──────────────────────────────────────────────
@@ -99,6 +99,7 @@ fn make_auth_error(status: reqwest::StatusCode) -> UsageResult {
         data: Some(vec![UsageData {
             plan_name: None,
             remaining: None,
+            remaining_kind: None,
             total: None,
             used: None,
             unit: None,
@@ -148,6 +149,7 @@ fn parse_deepseek_balance(body: &serde_json::Value) -> UsageResult {
             data.push(UsageData {
                 plan_name: Some(currency.to_string()),
                 remaining: total,
+                remaining_kind: None,
                 total: None,
                 used: None,
                 unit: Some(currency.to_string()),
@@ -197,6 +199,7 @@ async fn query_stepfun(api_key: &str) -> Result<UsageResult, String> {
         data: Some(vec![UsageData {
             plan_name: Some("StepFun".to_string()),
             remaining: Some(balance),
+            remaining_kind: None,
             total: None,
             used: None,
             unit: Some("CNY".to_string()),
@@ -253,6 +256,7 @@ async fn query_siliconflow(api_key: &str, is_cn: bool) -> Result<UsageResult, St
         data: Some(vec![UsageData {
             plan_name: Some(plan_name.to_string()),
             remaining: Some(total_balance),
+            remaining_kind: None,
             total: None,
             used: None,
             unit: Some(unit.to_string()),
@@ -268,13 +272,42 @@ async fn query_siliconflow(api_key: &str, is_cn: bool) -> Result<UsageResult, St
 // ── OpenRouter ──────────────────────────────────────────────
 // GET https://openrouter.ai/api/v1/credits
 // Response: { data: { total_credits, total_usage } }
-// /key's limit_remaining is a spending cap, not the account credit balance.
+// Account owners and organization admins can use this endpoint to read account credits.
+//
+// GET https://openrouter.ai/api/v1/key
+// Response: { data: { limit, limit_remaining, usage, ... } }
+// Non-admin inference keys receive 403 from /credits and fall back to this key-scoped endpoint.
+
+const OPENROUTER_API_BASE: &str = "https://openrouter.ai/api/v1";
 
 async fn query_openrouter(api_key: &str) -> Result<UsageResult, String> {
+    query_openrouter_at(OPENROUTER_API_BASE, api_key).await
+}
+
+async fn query_openrouter_at(base_url: &str, api_key: &str) -> Result<UsageResult, String> {
+    let base_url = base_url.trim_end_matches('/');
+    let client = crate::proxy::http_client::get();
+    let request = client
+        .get(format!("{base_url}/credits"))
+        .header("Authorization", format!("Bearer {api_key}"))
+        .header("Accept", "application/json")
+        .timeout(Duration::from_secs(15));
+
+    match send_for_json(request).await? {
+        JsonReply::Body(body) => Ok(parse_openrouter_credits_balance(&body)),
+        JsonReply::Denied(status) if status == reqwest::StatusCode::FORBIDDEN => {
+            query_openrouter_key(base_url, api_key).await
+        }
+        JsonReply::Denied(status) => Ok(make_auth_error(status)),
+        JsonReply::Failed(message) => Ok(make_error(message)),
+    }
+}
+
+async fn query_openrouter_key(base_url: &str, api_key: &str) -> Result<UsageResult, String> {
     let client = crate::proxy::http_client::get();
 
     let request = client
-        .get("https://openrouter.ai/api/v1/credits")
+        .get(format!("{}/key", base_url.trim_end_matches('/')))
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Accept", "application/json")
         .timeout(Duration::from_secs(15));
@@ -284,14 +317,14 @@ async fn query_openrouter(api_key: &str) -> Result<UsageResult, String> {
         JsonReply::Failed(message) => return Ok(make_error(message)),
     };
 
-    Ok(parse_openrouter_balance(&body))
+    Ok(parse_openrouter_key_balance(&body))
 }
 
-fn parse_openrouter_balance(body: &serde_json::Value) -> UsageResult {
+fn parse_openrouter_credits_balance(body: &serde_json::Value) -> UsageResult {
     let data = body.get("data").unwrap_or(body);
     let (Some(total_credits), Some(total_usage)) = (
-        parse_f64_field(data, "total_credits").filter(|v| v.is_finite()),
-        parse_f64_field(data, "total_usage").filter(|v| v.is_finite()),
+        parse_f64_field(data, "total_credits").filter(|value| value.is_finite()),
+        parse_f64_field(data, "total_usage").filter(|value| value.is_finite()),
     ) else {
         return make_error("Missing or invalid OpenRouter credit amounts".to_string());
     };
@@ -305,12 +338,66 @@ fn parse_openrouter_balance(body: &serde_json::Value) -> UsageResult {
         data: Some(vec![UsageData {
             plan_name: Some("OpenRouter".to_string()),
             remaining: Some(remaining),
+            remaining_kind: None,
             total: Some(total_credits),
             used: Some(total_usage),
             unit: Some("USD".to_string()),
-            // /credits reports purchased credits, not key expiration. A free
-            // account can have no credits and still use free models; let the
-            // UI show the balance without marking the key as expired.
+            is_valid: Some(true),
+            pace_window: Default::default(),
+            invalid_message: None,
+            extra: None,
+        }]),
+        error: None,
+    }
+}
+
+fn parse_openrouter_key_balance(body: &serde_json::Value) -> UsageResult {
+    let Some(data) = body
+        .get("data")
+        .filter(|value| value.is_object())
+        .or_else(|| body.is_object().then_some(body))
+    else {
+        return make_error("Missing OpenRouter key data".to_string());
+    };
+
+    let Some(usage) = parse_f64_field(data, "usage").filter(|value| value.is_finite()) else {
+        return make_error("Missing or invalid OpenRouter key usage".to_string());
+    };
+    let total = match data.get("limit") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => match parse_f64(value).filter(|value| value.is_finite()) {
+            Some(limit) => Some(limit),
+            None => return make_error("Invalid OpenRouter key limit".to_string()),
+        },
+    };
+    let remaining = match data.get("limit_remaining") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => match parse_f64(value).filter(|value| value.is_finite()) {
+            Some(limit_remaining) => Some(limit_remaining),
+            None => return make_error("Invalid OpenRouter key limit_remaining".to_string()),
+        },
+    };
+    if total.is_some() != remaining.is_some() {
+        return make_error("Inconsistent OpenRouter key limit fields".to_string());
+    }
+    let used = match (total, remaining) {
+        (Some(total), Some(remaining)) => total - remaining,
+        _ => usage,
+    };
+    if !used.is_finite() {
+        return make_error("Invalid OpenRouter key usage window".to_string());
+    }
+
+    UsageResult {
+        success: true,
+        data: Some(vec![UsageData {
+            plan_name: Some("OpenRouter".to_string()),
+            remaining,
+            remaining_kind: total.is_some().then_some(RemainingKind::KeyLimit),
+            total,
+            used: Some(used),
+            unit: Some("USD".to_string()),
+            // An exhausted cap or zero usage does not mean the key is invalid.
             is_valid: Some(true),
             pace_window: Default::default(),
             invalid_message: None,
@@ -356,6 +443,7 @@ fn parse_novita_balance(body: &serde_json::Value) -> UsageResult {
         data: Some(vec![UsageData {
             plan_name: Some("Novita AI".to_string()),
             remaining: Some(available),
+            remaining_kind: None,
             total: None,
             used: None,
             unit: Some("USD".to_string()),
@@ -423,6 +511,7 @@ fn parse_88api_balance(body: &serde_json::Value) -> UsageResult {
             plan_name: Some("88API".to_string()),
             pace_window: Default::default(),
             remaining: Some(remaining),
+            remaining_kind: None,
             total: None,
             used: None,
             unit: Some("CNY".to_string()),
@@ -437,6 +526,7 @@ fn parse_88api_balance(body: &serde_json::Value) -> UsageResult {
             plan_name: Some("88API Key".to_string()),
             pace_window: Default::default(),
             remaining: amount(data, "total_available"),
+            remaining_kind: None,
             total: amount(data, "total_granted"),
             used: amount(data, "total_used"),
             unit: Some("CNY".to_string()),
@@ -521,6 +611,7 @@ fn parse_zhipu_balance(body: &serde_json::Value, is_cn: bool) -> UsageResult {
         data: Some(vec![UsageData {
             plan_name: Some(if is_cn { "Zhipu GLM" } else { "Z.ai" }.to_string()),
             remaining: Some(available),
+            remaining_kind: None,
             total: None,
             used: None,
             unit: Some(if is_cn { "CNY" } else { "USD" }.to_string()),
@@ -574,6 +665,7 @@ fn parse_mimo_balance(body: &serde_json::Value) -> UsageResult {
             Some(UsageData {
                 plan_name: Some("Xiaomi MiMo".to_string()),
                 remaining: Some(total - frozen),
+                remaining_kind: None,
                 total: None,
                 used: None,
                 unit: Some(currency.to_string()),
@@ -642,19 +734,85 @@ pub async fn get_balance(base_url: &str, api_key: &str) -> Result<UsageResult, S
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex, Once};
+
+    fn ensure_no_proxy_for_loopback() {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            std::env::set_var("NO_PROXY", "127.0.0.1,localhost");
+            std::env::set_var("no_proxy", "127.0.0.1,localhost");
+        });
+    }
+
+    fn http_response(status_line: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status_line}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    /// Starts a local server that serves each response in order and records every raw request.
+    fn spawn_capture_server(
+        responses: Vec<Option<String>>,
+    ) -> (String, Arc<Mutex<Vec<String>>>, std::thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind local listener");
+        let port = listener.local_addr().expect("local addr").port();
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let captured_clone = captured.clone();
+        let handle = std::thread::spawn(move || {
+            for response in responses {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut buf = [0u8; 4096];
+                    let read = stream.read(&mut buf).unwrap_or(0);
+                    captured_clone
+                        .lock()
+                        .unwrap()
+                        .push(String::from_utf8_lossy(&buf[..read]).into_owned());
+                    if let Some(response) = response {
+                        let _ = stream.write_all(response.as_bytes());
+                        let _ = stream.flush();
+                    }
+                }
+            }
+        });
+        (format!("http://127.0.0.1:{port}"), captured, handle)
+    }
+
+    fn request_paths(captured: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+        captured
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|request| {
+                request
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect()
+    }
 
     #[test]
-    fn openrouter_balance_does_not_determine_key_validity() {
-        // Free accounts, exhausted paid accounts, and overdrawn accounts do not
-        // imply an expired key. Positive balances must retain their amounts too.
-        for (credits, usage, remaining) in [
-            (0.0, 0.0, 0.0),
-            (100.0, 100.0, 0.0),
-            (100.0, 105.0, -5.0),
-            (100.0, 25.5, 74.5),
+    fn openrouter_key_balance_maps_limit_remaining_and_current_window_usage() {
+        for (limit, remaining, usage, expected_used) in [
+            (0.0, 0.0, 0.0, 0.0),
+            (100.0, 100.0, 0.0, 0.0),
+            (100.0, 0.0, 100.0, 100.0),
+            (100.0, -5.0, 105.0, 105.0),
+            (100.0, 74.5, 25.5, 25.5),
+            (10.0, 8.0, 32.0, 2.0),
         ] {
-            let result = parse_openrouter_balance(&json!({
-                "data": { "total_credits": credits, "total_usage": usage }
+            let result = parse_openrouter_key_balance(&json!({
+                "data": {
+                    "label": "sk-or-v1-test",
+                    "limit": limit,
+                    "limit_remaining": remaining,
+                    "usage": usage,
+                    "is_free_tier": false
+                }
             }));
             assert!(result.success);
             assert!(result.error.is_none());
@@ -663,17 +821,113 @@ mod tests {
             let balance = &data[0];
             assert_eq!(balance.plan_name.as_deref(), Some("OpenRouter"));
             assert_eq!(balance.unit.as_deref(), Some("USD"));
-            assert_eq!(balance.total, Some(credits));
-            assert_eq!(balance.used, Some(usage));
+            assert_eq!(balance.total, Some(limit));
+            assert_eq!(balance.used, Some(expected_used));
             assert_eq!(balance.remaining, Some(remaining));
+            assert_eq!(balance.remaining_kind, Some(RemainingKind::KeyLimit));
             assert_eq!(balance.is_valid, Some(true));
             assert!(balance.invalid_message.is_none());
         }
     }
 
     #[test]
-    fn openrouter_balance_accepts_numeric_strings_and_unwrapped_response() {
-        let result = parse_openrouter_balance(&json!({
+    fn openrouter_key_without_spending_limit_reports_usage_only() {
+        let result = parse_openrouter_key_balance(&json!({
+            "data": { "limit": null, "limit_remaining": null, "usage": 12.5 }
+        }));
+        assert!(result.success);
+        let balance = result.data.unwrap().remove(0);
+        assert_eq!(balance.total, None);
+        assert_eq!(balance.remaining, None);
+        assert_eq!(balance.remaining_kind, None);
+        assert_eq!(balance.used, Some(12.5));
+        assert_eq!(balance.is_valid, Some(true));
+    }
+
+    #[test]
+    fn openrouter_key_balance_accepts_numeric_strings_and_unwrapped_response() {
+        let result = parse_openrouter_key_balance(&json!({
+            "limit": "100.00", "limit_remaining": "74.50", "usage": "25.50"
+        }));
+        assert!(result.success);
+        let balance = result.data.unwrap().remove(0);
+        assert_eq!(balance.total, Some(100.0));
+        assert_eq!(balance.used, Some(25.5));
+        assert_eq!(balance.remaining, Some(74.5));
+        assert_eq!(balance.remaining_kind, Some(RemainingKind::KeyLimit));
+    }
+
+    #[test]
+    fn openrouter_key_limit_serializes_remaining_kind_for_frontend() {
+        let result = parse_openrouter_key_balance(&json!({
+            "data": { "limit": 50.0, "limit_remaining": 42.5, "usage": 49.0 }
+        }));
+        let data = result.data.unwrap();
+        let balance = serde_json::to_value(&data[0]).unwrap();
+        assert_eq!(balance["total"].as_f64(), Some(50.0));
+        assert_eq!(balance["used"].as_f64(), Some(7.5));
+        assert_eq!(balance["remaining"].as_f64(), Some(42.5));
+        assert_eq!(balance["remainingKind"], json!("keyLimit"));
+
+        let credits = parse_openrouter_credits_balance(&json!({
+            "data": { "total_credits": 50.0, "total_usage": 7.5 }
+        }));
+        let data = credits.data.unwrap();
+        let credits = serde_json::to_value(&data[0]).unwrap();
+        assert!(credits.get("remainingKind").is_none());
+    }
+
+    #[test]
+    fn openrouter_key_balance_rejects_missing_or_invalid_fields() {
+        for body in [
+            json!({}),
+            json!({ "data": null }),
+            json!({ "data": {} }),
+            json!({ "data": { "limit": 100, "limit_remaining": 75 } }),
+            json!({ "data": { "limit": 100, "limit_remaining": 75, "usage": null } }),
+            json!({ "data": { "limit": 100, "limit_remaining": 75, "usage": "invalid" } }),
+            json!({ "data": { "limit": 100, "limit_remaining": 75, "usage": "NaN" } }),
+            json!({ "data": { "limit": 100, "limit_remaining": 75, "usage": "inf" } }),
+            json!({ "data": { "limit": 100, "usage": 25 } }),
+            json!({ "data": { "limit": null, "limit_remaining": 75, "usage": 25 } }),
+            json!({ "data": { "limit": "NaN", "limit_remaining": 75, "usage": 25 } }),
+            json!({ "data": { "limit": 100, "limit_remaining": "inf", "usage": 25 } }),
+            json!({ "data": { "limit": 1e308, "limit_remaining": -1e308, "usage": 0 } }),
+        ] {
+            let result = parse_openrouter_key_balance(&body);
+            assert!(!result.success, "unexpected success for {body}");
+            assert!(result.data.is_none());
+            assert!(result.error.is_some());
+        }
+    }
+
+    #[test]
+    fn openrouter_account_credits_keep_existing_mapping() {
+        for (credits, usage, remaining) in [
+            (0.0, 0.0, 0.0),
+            (100.0, 100.0, 0.0),
+            (100.0, 105.0, -5.0),
+            (100.0, 25.5, 74.5),
+        ] {
+            let result = parse_openrouter_credits_balance(&json!({
+                "data": { "total_credits": credits, "total_usage": usage }
+            }));
+            assert!(result.success);
+            assert!(result.error.is_none());
+            let balance = result.data.unwrap().remove(0);
+            assert_eq!(balance.plan_name.as_deref(), Some("OpenRouter"));
+            assert_eq!(balance.unit.as_deref(), Some("USD"));
+            assert_eq!(balance.total, Some(credits));
+            assert_eq!(balance.used, Some(usage));
+            assert_eq!(balance.remaining, Some(remaining));
+            assert_eq!(balance.remaining_kind, None);
+            assert_eq!(balance.is_valid, Some(true));
+        }
+    }
+
+    #[test]
+    fn openrouter_account_credits_accept_numeric_strings_and_unwrapped_response() {
+        let result = parse_openrouter_credits_balance(&json!({
             "total_credits": "100.00", "total_usage": "25.50"
         }));
         assert!(result.success);
@@ -684,11 +938,10 @@ mod tests {
     }
 
     #[test]
-    fn openrouter_balance_rejects_missing_or_invalid_amounts() {
+    fn openrouter_account_credits_reject_missing_or_invalid_amounts() {
         for body in [
             json!({}),
             json!({ "data": null }),
-            json!({ "data": { "limit": 100, "limit_remaining": 100, "is_free_tier": true } }),
             json!({ "data": { "total_credits": 100 } }),
             json!({ "data": { "total_usage": 0 } }),
             json!({ "data": { "total_credits": null, "total_usage": 0 } }),
@@ -697,11 +950,122 @@ mod tests {
             json!({ "data": { "total_credits": 100, "total_usage": "inf" } }),
             json!({ "data": { "total_credits": 1e308, "total_usage": -1e308 } }),
         ] {
-            let result = parse_openrouter_balance(&body);
+            let result = parse_openrouter_credits_balance(&body);
             assert!(!result.success, "unexpected success for {body}");
             assert!(result.data.is_none());
             assert!(result.error.is_some());
         }
+    }
+
+    #[tokio::test]
+    async fn openrouter_account_balance_uses_credits_endpoint_and_bearer_auth() {
+        ensure_no_proxy_for_loopback();
+        let body = json!({
+            "data": { "total_credits": 50.0, "total_usage": 7.5 }
+        })
+        .to_string();
+        let (base, captured, handle) =
+            spawn_capture_server(vec![Some(http_response("200 OK", &body))]);
+
+        let result = query_openrouter_at(&format!("{base}/api/v1/"), "sk-or-test")
+            .await
+            .unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(request_paths(&captured), vec!["/api/v1/credits"]);
+        let request = captured.lock().unwrap().remove(0).to_ascii_lowercase();
+        assert!(request.contains("authorization: bearer sk-or-test"));
+        assert!(result.success);
+        let balance = result.data.unwrap().remove(0);
+        assert_eq!(balance.total, Some(50.0));
+        assert_eq!(balance.remaining, Some(42.5));
+        assert_eq!(balance.used, Some(7.5));
+        assert_eq!(balance.remaining_kind, None);
+    }
+
+    #[tokio::test]
+    async fn openrouter_non_admin_key_falls_back_to_key_endpoint() {
+        ensure_no_proxy_for_loopback();
+        let body = json!({
+            "data": { "limit": 50.0, "limit_remaining": 42.5, "usage": 49.0 }
+        })
+        .to_string();
+        let (base, captured, handle) = spawn_capture_server(vec![
+            Some(http_response("403 Forbidden", "{}")),
+            Some(http_response("200 OK", &body)),
+        ]);
+
+        let result = query_openrouter_at(&format!("{base}/api/v1/"), "sk-or-inference")
+            .await
+            .unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(
+            request_paths(&captured),
+            vec!["/api/v1/credits", "/api/v1/key"]
+        );
+        for request in captured.lock().unwrap().iter() {
+            assert!(request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer sk-or-inference"));
+        }
+        assert!(result.success);
+        let balance = result.data.unwrap().remove(0);
+        assert_eq!(balance.total, Some(50.0));
+        assert_eq!(balance.remaining, Some(42.5));
+        assert_eq!(balance.used, Some(7.5));
+        assert_eq!(balance.remaining_kind, Some(RemainingKind::KeyLimit));
+    }
+
+    #[tokio::test]
+    async fn openrouter_invalid_key_failures_are_readable() {
+        ensure_no_proxy_for_loopback();
+
+        let (base, captured, handle) =
+            spawn_capture_server(vec![Some(http_response("401 Unauthorized", "{}"))]);
+        let result = query_openrouter_at(&base, "sk-or-invalid").await.unwrap();
+        handle.join().unwrap();
+        assert_eq!(request_paths(&captured), vec!["/credits"]);
+        assert!(!result.success);
+        assert!(result
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("Authentication failed")));
+
+        let (base, captured, handle) = spawn_capture_server(vec![
+            Some(http_response("403 Forbidden", "{}")),
+            Some(http_response("403 Forbidden", "{}")),
+        ]);
+        let result = query_openrouter_at(&base, "sk-or-invalid").await.unwrap();
+        handle.join().unwrap();
+        assert_eq!(request_paths(&captured), vec!["/credits", "/key"]);
+        assert!(!result.success);
+        let error = result.error.expect("auth error message");
+        assert!(error.contains("Authentication failed"), "{error}");
+        let data = result.data.expect("auth error details");
+        assert_eq!(data[0].is_valid, Some(false));
+        assert!(data[0]
+            .invalid_message
+            .as_deref()
+            .is_some_and(|message| message.contains("Authentication failed")));
+    }
+
+    #[tokio::test]
+    async fn openrouter_empty_key_is_rejected_before_request() {
+        let result = get_balance(OPENROUTER_API_BASE, "").await.unwrap();
+        assert!(!result.success);
+        assert_eq!(result.error.as_deref(), Some("API key is empty"));
+    }
+
+    #[tokio::test]
+    async fn openrouter_network_failure_is_transient() {
+        ensure_no_proxy_for_loopback();
+        let (base, _, handle) = spawn_capture_server(vec![None]);
+        let result = query_openrouter_at(&base, "sk-or-test").await;
+        handle.join().unwrap();
+
+        let error = result.expect_err("connection close before response should be transient");
+        assert!(error.contains("Network error"), "{error}");
     }
 
     #[test]

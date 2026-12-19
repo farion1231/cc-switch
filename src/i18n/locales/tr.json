@@ -4861,6 +4861,8 @@
     "used": "%{{value}} kullanıldı",
     "usedUp": "Tükendi",
     "balance": "Bakiye {{value}}",
+    "remainingLimit": "Kalan limit {{value}}",
+    "usedAmount": "Kullanılan {{value}}",
     "planExpired": "Planın süresi doldu",
     "failed": "Kota bilgisi alınamıyor",
     "reason": {
