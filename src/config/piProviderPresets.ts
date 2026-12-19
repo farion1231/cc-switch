@@ -229,11 +229,17 @@ const modelflareModels = (): PiPresetModel[] => [
 ];
 
 const zhipuGlmModels = (): PiPresetModel[] => [
+  piModel("zai/glm-5.4", { id: "glm-5.4" }),
   piModel("zai/glm-5.3", {
     id: "glm-5.3",
   }),
   piModel("zai/glm-5.3-flash", { id: "glm-5.3-flash" }),
 ];
+
+const qwen4MaxModel = (): PiPresetModel => ({
+  ...piModel("qwen/qwen4-max", { id: "qwen4-max" }),
+  compat: { ...QWEN_THINKING_COMPAT },
+});
 
 const qwenCloudModels = (): PiPresetModel[] => [
   {
@@ -251,6 +257,7 @@ const qwenCloudModels = (): PiPresetModel[] => [
 ];
 
 const stepFunModels = (): PiPresetModel[] => [
+  piModel("stepfun/step-5", { id: "step-5" }),
   piModel("stepfun/step-3.5-flash", {
     id: "step-3.5-flash-2603",
     name: "Step 3.5 Flash 2603",
@@ -259,7 +266,6 @@ const stepFunModels = (): PiPresetModel[] => [
     id: "step-3.5-flash",
   }),
   piModel("stepfun/step-3.7-flash", { id: "step-3.7-flash" }),
-  piModel("stepfun/step-5-preview", { id: "step-5-preview" }),
 ];
 
 const streamLakeModels = (): PiPresetModel[] => [
@@ -1547,6 +1553,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-completions",
       apiKey: "",
       models: [
+        qwen4MaxModel(),
         {
           ...piModel("qwen/qwen3.8-max", { id: "qwen3.8-max" }),
           compat: { ...QWEN_THINKING_COMPAT },
@@ -1620,7 +1627,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       baseUrl: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
       api: "openai-completions",
       apiKey: "",
-      models: qwenCloudModels(),
+      models: [qwen4MaxModel(), ...qwenCloudModels()],
     },
     category: "cn_official",
     icon: "qwencloud",
@@ -1673,11 +1680,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-completions",
       apiKey: "",
       models: [
+        piModel("stepfun/step-5", { id: "step-5" }),
         piModel("stepfun/step-3.5-flash", {
           id: "step-3.5-flash",
         }),
         piModel("stepfun/step-3.7-flash", { id: "step-3.7-flash" }),
-        piModel("stepfun/step-5-preview", { id: "step-5-preview" }),
       ],
     },
     category: "cn_official",

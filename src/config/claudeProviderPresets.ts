@@ -1794,11 +1794,11 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_BASE_URL:
           "https://token-plan.maas.qianwenaiapi.com/apps/anthropic",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "qwen3.8-max[1m]",
+        ANTHROPIC_MODEL: "qwen4-max[1m]",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "qwen3.8-flash[1m]",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "qwen3.7-plus[1m]",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "qwen3.8-max[1m]",
-        // 官方 Token Plan 配置同样钉窗口：qwen3.8 系 context_window = 983616；
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "qwen4-max[1m]",
+        // 官方 Token Plan 配置同样钉窗口：qwen4-max / qwen3.8 系 context_window = 983616；
         // 各档带 [1m] 时以标记为准，这里兜底未勾 1M 的档位
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "983616",
       },
@@ -1873,11 +1873,11 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_BASE_URL:
           "https://token-plan.maas.qwencloudapi.com/apps/anthropic",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "qwen3.8-max[1m]",
+        ANTHROPIC_MODEL: "qwen4-max[1m]",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "qwen3.8-flash[1m]",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "qwen3.7-plus[1m]",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "qwen3.8-max[1m]",
-        // 官方 Claude Code 配置钉的窗口：qwen3.8 系 context_window = 983616；
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "qwen4-max[1m]",
+        // 官方 Claude Code 配置钉的窗口：qwen4-max / qwen3.8 系 context_window = 983616；
         // 各档带 [1m] 时以标记为准，这里兜底未勾 1M 的档位
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "983616",
       },

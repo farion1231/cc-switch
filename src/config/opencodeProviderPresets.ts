@@ -565,6 +565,12 @@ const modelflareModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const zhipuGlmModels = (): OpenCodeProviderConfig["models"] => ({
+  "glm-5.4": {
+    name: "GLM-5.4",
+    reasoning: true,
+    limit: { context: 1048576, output: 131072 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
   "glm-5.3": { name: "GLM-5.3", reasoning: true },
   "glm-5.3-flash": {
     name: "GLM-5.3-Flash",
@@ -578,6 +584,15 @@ const tencentTokenPlanEnterpriseLiteModels =
   (): OpenCodeProviderConfig["models"] => ({
     auto: { name: "Auto" },
   });
+
+const qwen4MaxModels = (): OpenCodeProviderConfig["models"] => ({
+  "qwen4-max": {
+    name: "Qwen4 Max",
+    reasoning: true,
+    limit: { context: 983616, output: 131072 },
+    modalities: { input: ["text", "image", "video"], output: ["text"] },
+  },
+});
 
 const qwenAiPlatformModels = (): OpenCodeProviderConfig["models"] => ({
   "qwen3.8-max": {
@@ -611,18 +626,18 @@ const qwenCloudModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const stepFunModels = (): OpenCodeProviderConfig["models"] => ({
+  "step-5": {
+    name: "Step 5",
+    reasoning: true,
+    limit: { context: 1000000, output: 64000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
   "step-3.5-flash-2603": { name: "Step 3.5 Flash 2603", reasoning: true },
   "step-3.5-flash": { name: "Step 3.5 Flash", reasoning: true },
   "step-3.7-flash": {
     name: "Step 3.7 Flash",
     reasoning: true,
     limit: { context: 256000, output: 256000 },
-    modalities: { input: ["text", "image"], output: ["text"] },
-  },
-  "step-5-preview": {
-    name: "Step 5 Preview",
-    reasoning: true,
-    limit: { context: 1000000, output: 64000 },
     modalities: { input: ["text", "image"], output: ["text"] },
   },
 });
@@ -3005,7 +3020,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: qwenAiPlatformModels(),
+      models: { ...qwen4MaxModels(), ...qwenAiPlatformModels() },
     },
     category: "cn_official",
     icon: "qianwenai",
@@ -3120,7 +3135,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: qwenCloudModels(),
+      models: { ...qwen4MaxModels(), ...qwenCloudModels() },
     },
     category: "cn_official",
     icon: "qwencloud",
@@ -3219,17 +3234,17 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
+        "step-5": {
+          name: "Step 5",
+          reasoning: true,
+          limit: { context: 1000000, output: 64000 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
         "step-3.5-flash": { name: "Step 3.5 Flash", reasoning: true },
         "step-3.7-flash": {
           name: "Step 3.7 Flash",
           reasoning: true,
           limit: { context: 256000, output: 256000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "step-5-preview": {
-          name: "Step 5 Preview",
-          reasoning: true,
-          limit: { context: 1000000, output: 64000 },
           modalities: { input: ["text", "image"], output: ["text"] },
         },
       },

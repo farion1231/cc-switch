@@ -57,6 +57,7 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
         apiKey: "",
       },
       models: {
+        "GLM-5.4": { name: "GLM-5.4" },
         "GLM-5.3": { name: "GLM-5.3" },
         "GLM-5.3-Flash": { name: "GLM-5.3 Flash" },
       },
@@ -86,6 +87,7 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
         apiKey: "",
       },
       models: {
+        "GLM-5.4": { name: "GLM-5.4" },
         "GLM-5.3": { name: "GLM-5.3" },
         "GLM-5.3-Flash": { name: "GLM-5.3 Flash" },
       },
