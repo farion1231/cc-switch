@@ -2,14 +2,22 @@ import { useTranslation } from "react-i18next";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { HelpTip } from "@/components/ui/help-tip";
+import { urlHostPattern } from "@/utils/urlHostPattern";
 
-/** 没动过开关时是否打开：只有 DeepSeek 官方地址（后端 `peak_pricing::schedule_of` 同一规则）。 */
-function isOfficialDeepSeek(baseUrl: string): boolean {
-  try {
-    return new URL(baseUrl.trim()).hostname === "api.deepseek.com";
-  } catch {
-    return false;
-  }
+/** 没动过开关时默认打开的地址，和后端 `peak_pricing::KNOWN_PROVIDERS` 的默认值一致。 */
+const ON_BY_DEFAULT = [
+  urlHostPattern(
+    String.raw`(?:api\.deepseek\.com|aliyuncs\.com|api\.minimax\.(?:cn|io)|api\.minimaxi\.com|api\.cline\.bot|ollama\.com|api\.commandcode\.ai)`,
+  ),
+  // 同域名的 Zen 是固定价
+  urlHostPattern(
+    String.raw`opencode\.ai`,
+    String.raw`/(?:zen|inference)/go(?:[/?#]|\s*$)`,
+  ),
+];
+
+export function peakPricingOnByDefault(baseUrl: string): boolean {
+  return ON_BY_DEFAULT.some((pattern) => pattern.test(baseUrl));
 }
 
 interface PeakPricingFieldProps {
@@ -32,7 +40,7 @@ export function PeakPricingField({
   onChange,
 }: PeakPricingFieldProps) {
   const { t } = useTranslation();
-  const automatic = isOfficialDeepSeek(baseUrl);
+  const automatic = peakPricingOnByDefault(baseUrl);
   const label = t("providerForm.peakPricing", {
     defaultValue: "DeepSeek 峰谷计价",
   });
@@ -44,7 +52,7 @@ export function PeakPricingField({
         <HelpTip title={label}>
           {t("providerForm.peakPricingHelp", {
             defaultValue:
-              "供应商的 DeepSeek 模型分高峰、空闲两档价时打开，高峰时段的单价是空闲时段的 2 倍。官方的高峰时段是北京时间周一至周五 9:00–12:00、14:00–18:00，法定节假日除外；时段不同的供应商，已知的按它自己的算。直连和路由都生效，只影响之后的请求。DeepSeek 官方地址默认打开。",
+              "供应商的 DeepSeek 模型分高峰、空闲两档价时打开，高峰时段的单价是空闲时段的 2 倍。官方的高峰时段是北京时间周一至周五 9:00–12:00、14:00–18:00，法定节假日除外；时段不同的供应商，已知的按它自己的算。直连和路由都生效，只影响之后的请求。DeepSeek 官方、OpenCode Go、Ollama Cloud 等已确认分峰谷的供应商默认打开。",
           })}
         </HelpTip>
       </div>

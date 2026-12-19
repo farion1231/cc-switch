@@ -654,7 +654,7 @@ pub struct ProviderMeta {
     /// Explicit opt-in multiplier for future proxy cost estimates. Legacy costMultiplier remains inert.
     #[serde(rename = "billingMultiplier", skip_serializing_if = "Option::is_none")]
     pub billing_multiplier: Option<String>,
-    /// DeepSeek 峰谷计价的开关；`None` = 没动过，只有 DeepSeek 官方地址默认打开
+    /// DeepSeek 峰谷计价的开关；`None` = 没动过，按地址决定（`KNOWN_PROVIDERS`）
     #[serde(rename = "peakPricing", skip_serializing_if = "Option::is_none")]
     pub peak_pricing: Option<bool>,
     /// 已停用：供应商级成本倍率。新版不再读取，只为与旧版设备同步时原样往返保留

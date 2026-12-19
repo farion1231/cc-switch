@@ -187,7 +187,7 @@ export interface LocalProxyRequestOverrides {
 export interface ProviderMeta {
   /** Explicit multiplier for future local-proxy reference costs; absent means 1. */
   billingMultiplier?: string;
-  /** DeepSeek 峰谷计价；不存 = 只有 DeepSeek 官方地址打开 */
+  /** DeepSeek 峰谷计价；不存 = 按地址决定（`PeakPricingField`） */
   peakPricing?: boolean;
   // 自定义端点：以 URL 为键，值为端点信息
   custom_endpoints?: Record<string, CustomEndpoint>;

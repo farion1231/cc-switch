@@ -72,22 +72,40 @@ pub(crate) enum Schedule {
     Ollama,
 }
 
-/// 时段和官方不同的供应商，按地址认。2026-12-19 对照 models.dev 的 `cost.multipliers`
-/// 和其中注明的各家价格页。没列出的供应商打开开关后用官方时段，
-/// 阿里云百炼也是：2026-12-18 起和官方一致（models.dev 还是旧时段）。
-/// https://help.aliyun.com/zh/model-studio/model-pricing
-const SCHEDULE_HOSTS: &[(&str, Schedule)] = &[
-    ("api.deepseek.com", Schedule::DeepSeek),
-    ("ollama.com", Schedule::Ollama),
-    ("aihubmix.com", Schedule::Daily),
-    ("opencode.ai", Schedule::Weekdays),
-    ("teamorouter.com", Schedule::Weekdays),
-    ("volces.com", Schedule::Weekdays),
-    ("bytepluses.com", Schedule::Weekdays),
-    ("tencent.com", Schedule::Weekdays),
-    ("tencentmaas.com", Schedule::Weekdays),
-    ("tencentmaas.cn", Schedule::Weekdays),
-    ("tencentcloudmaas.com", Schedule::Weekdays),
+/// 已知分峰谷的供应商，按地址认（域名含子域，可带路径前缀），从上往下取第一个匹配的。
+/// 2026-12-19 对照 models.dev 的 `cost.multipliers`；默认打开的另外逐家核对过价格页。
+/// 没列出的供应商打开开关后用官方时段。
+///
+/// 最后一列是没动过开关时是否默认打开，前端 `PeakPricingField.tsx` 有同一份名单
+/// （`backend_constants_match_shared_fixture` 校验）。只给在售的 DeepSeek 都分峰谷的供应商
+/// 打开；AIHubMix、火山方舟、腾讯云等有的型号或站点是固定价，留给用户自己开。
+const KNOWN_PROVIDERS: &[(&str, Schedule, bool)] = &[
+    ("api.deepseek.com", Schedule::DeepSeek, true),
+    // 2026-12-18 起和官方一致（models.dev 还是旧时段）：
+    // https://help.aliyun.com/zh/model-studio/model-pricing
+    ("aliyuncs.com", Schedule::DeepSeek, true),
+    // https://platform.minimax.io/docs/guides/pricing-paygo
+    ("api.minimax.cn", Schedule::DeepSeek, true),
+    ("api.minimaxi.com", Schedule::DeepSeek, true),
+    ("api.minimax.io", Schedule::DeepSeek, true),
+    // 价格页分两档但没写时段：https://docs.cline.bot/getting-started/clinepass
+    ("api.cline.bot", Schedule::DeepSeek, true),
+    // https://ollama.com/pricing
+    ("ollama.com", Schedule::Ollama, true),
+    // https://commandcode.ai/docs/resources/pricing-limits
+    ("api.commandcode.ai", Schedule::Weekdays, true),
+    // OpenCode Go 分峰谷，同域名的 Zen 是固定价：https://opencode.ai/console/go#pricing
+    ("opencode.ai/zen/go", Schedule::Weekdays, true),
+    ("opencode.ai/inference/go", Schedule::Weekdays, true),
+    ("opencode.ai", Schedule::Weekdays, false),
+    ("aihubmix.com", Schedule::Daily, false),
+    ("teamorouter.com", Schedule::Weekdays, false),
+    ("volces.com", Schedule::Weekdays, false),
+    ("bytepluses.com", Schedule::Weekdays, false),
+    ("tencent.com", Schedule::Weekdays, false),
+    ("tencentmaas.com", Schedule::Weekdays, false),
+    ("tencentmaas.cn", Schedule::Weekdays, false),
+    ("tencentcloudmaas.com", Schedule::Weekdays, false),
 ];
 
 impl Schedule {
@@ -124,39 +142,66 @@ fn is_holiday(date: NaiveDate) -> bool {
 
 /// 供应商按哪套时段计价；`None` = 不分峰谷。
 ///
-/// `explicit` 是表单里的开关（`ProviderMeta::peak_pricing`）；没动过时只有 DeepSeek
-/// 官方地址默认打开。地址直接在配置里找，不按应用各解析一遍。
+/// `explicit` 是表单里的开关（`ProviderMeta::peak_pricing`）；没动过时看
+/// [`KNOWN_PROVIDERS`] 的默认值。地址直接在配置里找，不按应用各解析一遍。
 pub(crate) fn schedule_of(settings: &Value, explicit: Option<bool>) -> Option<Schedule> {
-    if explicit == Some(false) {
-        return None;
-    }
-    let listed = SCHEDULE_HOSTS
+    let known = KNOWN_PROVIDERS
         .iter()
-        .find(|(host, _)| has_host(settings, host))
-        .map(|(_, schedule)| *schedule);
-    match explicit {
-        Some(true) => Some(listed.unwrap_or(Schedule::DeepSeek)),
-        _ => listed.filter(|schedule| *schedule == Schedule::DeepSeek),
+        .find(|(address, ..)| has_address(settings, address));
+    let on = explicit.unwrap_or_else(|| known.is_some_and(|(.., default_on)| *default_on));
+    on.then(|| known.map_or(Schedule::DeepSeek, |(_, schedule, _)| *schedule))
+}
+
+/// 没动过开关时，这个地址是否默认打开。
+#[cfg(test)]
+pub(crate) fn on_by_default(base_url: &str) -> bool {
+    schedule_of(&Value::String(base_url.to_string()), None).is_some()
+}
+
+/// 配置的任意一个字符串里（含 Codex 的整段 TOML）有没有指向 `address` 的网址。
+/// MCP 服务的地址不算：百炼、MiniMax 的 MCP 和模型接口在同一个域名下。
+fn has_address(value: &Value, address: &str) -> bool {
+    match value {
+        Value::String(text) => {
+            let mut in_mcp = false;
+            text.lines().any(|line| {
+                let line = line.trim_start();
+                if line.starts_with('[') {
+                    in_mcp = line.trim_start_matches('[').starts_with("mcp_servers");
+                }
+                !in_mcp
+                    && line
+                        .split("://")
+                        .skip(1)
+                        .any(|rest| is_address(rest, address))
+            })
+        }
+        Value::Array(items) => items.iter().any(|item| has_address(item, address)),
+        Value::Object(map) => map
+            .iter()
+            .any(|(key, item)| key != "mcpServers" && has_address(item, address)),
+        _ => false,
     }
 }
 
-/// 配置的任意一个字符串里（含 Codex 的整段 TOML）有没有指向 `host` 或其子域名的网址。
-fn has_host(value: &Value, host: &str) -> bool {
-    match value {
-        Value::String(text) => text.split("://").skip(1).any(|rest| {
-            let authority = rest
-                .split(|c: char| matches!(c, '/' | '"' | '\'' | '?' | '#') || c.is_whitespace())
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            let name = authority.split(':').next().unwrap_or_default();
-            name.strip_suffix(host)
-                .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('.'))
-        }),
-        Value::Array(items) => items.iter().any(|item| has_host(item, host)),
-        Value::Object(map) => map.values().any(|item| has_host(item, host)),
-        _ => false,
-    }
+/// `rest` 是 `://` 之后的内容，网址后面可能还跟着别的字。
+fn is_address(rest: &str, address: &str) -> bool {
+    let url = rest
+        .split(|c: char| matches!(c, '"' | '\'' | '?' | '#') || c.is_whitespace())
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let (authority, path) = url.split_once('/').unwrap_or((&url, ""));
+    let (host, prefix) = address.split_once('/').unwrap_or((address, ""));
+    let name = authority.split(':').next().unwrap_or_default();
+    let same_host = name
+        .strip_suffix(host)
+        .is_some_and(|sub| sub.is_empty() || sub.ends_with('.'));
+    let same_path = prefix.is_empty()
+        || path
+            .strip_prefix(prefix)
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with('/'));
+    same_host && same_path
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -447,21 +492,56 @@ mod tests {
     }
 
     #[test]
-    fn switch_defaults_to_the_official_address() {
-        let official = json!({"env":{"ANTHROPIC_BASE_URL":"https://api.deepseek.com/anthropic"}});
-        let codex = json!({"config":"[model_providers.custom]\nbase_url = \"https://api.deepseek.com/v1\"\n"});
-        let relay = json!({"env":{"ANTHROPIC_BASE_URL":"https://relay.example/api.deepseek.com"}});
-        let lookalike = json!({"url":"https://notapi.deepseek.com.example"});
-        let aliyun = json!({"baseUrl":"https://dashscope.aliyuncs.com/compatible-mode/v1"});
-        for settings in [&official, &codex] {
-            assert_eq!(schedule_of(settings, None), Some(Schedule::DeepSeek));
-            assert_eq!(schedule_of(settings, Some(false)), None);
+    fn switch_defaults_to_the_provider_address() {
+        let url = |url: &str| json!({"env":{"ANTHROPIC_BASE_URL":url}});
+        for (address, schedule) in [
+            ("https://api.deepseek.com/anthropic", Schedule::DeepSeek),
+            (
+                "https://dashscope.aliyuncs.com/apps/anthropic",
+                Schedule::DeepSeek,
+            ),
+            ("https://api.minimax.io/anthropic", Schedule::DeepSeek),
+            ("https://api.cline.bot/api/v1", Schedule::DeepSeek),
+            ("https://ollama.com", Schedule::Ollama),
+            ("https://api.commandcode.ai/provider", Schedule::Weekdays),
+            ("https://opencode.ai/zen/go", Schedule::Weekdays),
+            ("https://opencode.ai/inference/go/v1", Schedule::Weekdays),
+        ] {
+            assert_eq!(schedule_of(&url(address), None), Some(schedule));
+            assert_eq!(schedule_of(&url(address), Some(false)), None);
         }
-        for settings in [&relay, &lookalike, &aliyun] {
-            assert_eq!(schedule_of(settings, None), None);
+        for (address, schedule) in [
+            ("https://relay.example/api.deepseek.com", Schedule::DeepSeek),
+            ("https://notapi.deepseek.com.example", Schedule::DeepSeek),
+            ("https://opencode.ai/zen/v1", Schedule::Weekdays),
+            ("https://opencode.ai/zen/gold", Schedule::Weekdays),
+            ("https://aihubmix.com/v1", Schedule::Daily),
+        ] {
+            assert_eq!(schedule_of(&url(address), None), None, "{address}");
+            assert_eq!(schedule_of(&url(address), Some(true)), Some(schedule));
         }
-        assert_eq!(schedule_of(&relay, Some(true)), Some(Schedule::DeepSeek));
-        assert_eq!(schedule_of(&aliyun, Some(true)), Some(Schedule::DeepSeek));
+    }
+
+    #[test]
+    fn mcp_server_addresses_do_not_identify_the_provider() {
+        let codex = |base_url: &str| {
+            json!({"config": format!(
+                r#"[mcp_servers.search]
+url = "https://dashscope.aliyuncs.com/api/v1/mcps/WebSearch/mcp"
+[mcp_servers.minimax.env]
+MINIMAX_API_HOST = "https://api.minimax.cn"
+[model_providers.custom]
+base_url = "{base_url}"
+"#
+            )})
+        };
+        assert_eq!(schedule_of(&codex("https://relay.example/v1"), None), None);
+        assert_eq!(
+            schedule_of(&codex("https://ollama.com/v1"), None),
+            Some(Schedule::Ollama)
+        );
+        let gemini = json!({"config":{"mcpServers":{"a":{"url":"https://api.minimax.cn/mcp"}}}});
+        assert_eq!(schedule_of(&gemini, None), None);
     }
 
     fn price(values: [&str; 3]) -> ModelPricing {

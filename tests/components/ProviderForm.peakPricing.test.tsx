@@ -11,6 +11,7 @@ vi.mock("@/components/JsonEditor", () => ({
 }));
 
 const OFFICIAL = "https://api.deepseek.com/anthropic";
+const OPENCODE_GO = "https://opencode.ai/zen/go";
 const RELAY = "https://relay.example.com";
 
 async function renderForm(baseUrl: string, peakPricing?: boolean) {
@@ -48,6 +49,7 @@ async function renderForm(baseUrl: string, peakPricing?: boolean) {
 describe("DeepSeek peak pricing switch", () => {
   it.each([
     [OFFICIAL, undefined, "true"],
+    [OPENCODE_GO, undefined, "true"],
     [RELAY, undefined, "false"],
     [OFFICIAL, false, "false"],
     [RELAY, true, "true"],
