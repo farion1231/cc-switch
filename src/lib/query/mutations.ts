@@ -403,6 +403,9 @@ export const useSwitchProviderMutation = (appId: AppId) => {
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
+      if (appId === "codex") {
+        await queryClient.invalidateQueries({ queryKey: ["settings"] });
+      }
       if (appId === "claude") {
         // 切到绑了账号的官方卡时，后端可能把原来的默认登录收成了新账号：授权中心和套餐缓存要重读
         await invalidateClaudeOfficialLoginCaches(queryClient);

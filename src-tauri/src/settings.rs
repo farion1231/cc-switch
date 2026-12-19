@@ -480,6 +480,61 @@ impl CodexQuotaProtection {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum CodexRemoteRestartPolicy {
+    #[default]
+    Ask,
+    Auto,
+    Never,
+}
+
+fn default_remote_codex_home() -> String {
+    "~/.codex".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexRemoteHost {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    pub ssh_target: String,
+    #[serde(default = "default_remote_codex_home")]
+    pub codex_home: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CodexRemoteSyncSettings {
+    pub enabled: bool,
+    pub restart_policy: CodexRemoteRestartPolicy,
+    pub hosts: Vec<CodexRemoteHost>,
+    /// Keep local Codex account pinned on this machine and apply Codex switches to SSH hosts only.
+    #[serde(default)]
+    pub ssh_only: bool,
+    /// Provider ID currently active on SSH hosts when `ssh_only` is enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_provider_id: Option<String>,
+}
+
+impl CodexRemoteSyncSettings {
+    pub fn validate(&mut self) -> Result<(), AppError> {
+        for host in &mut self.hosts {
+            host.ssh_target =
+                crate::services::codex_remote_sync::validate_ssh_target(&host.ssh_target)
+                    .map_err(AppError::Config)?;
+            host.codex_home =
+                crate::services::codex_remote_sync::validate_remote_codex_home(&host.codex_home)
+                    .map_err(AppError::Config)?;
+            host.label = host.label.trim().to_string();
+        }
+        Ok(())
+    }
+}
+
 /// 用量金额的显示方式。只影响显示：库里的费用一律是美元，按 `exchange_rates`
 /// （或自动获取到的 `auto_exchange_rates`）换算后显示；值的合法性（认不认得币种、
 /// 汇率是否为正数）由前端兜底。
@@ -605,6 +660,12 @@ pub struct AppSettings {
     /// Opt-in: defaults to false so third-party switches cleanly overwrite auth.json.
     #[serde(default)]
     pub preserve_codex_official_auth_on_switch: bool,
+    /// Auto-restart the local Codex Desktop app if it is running when Codex accounts/providers change.
+    #[serde(default)]
+    pub auto_restart_codex_desktop: bool,
+    /// Mirror Codex `auth.json` changes to registered SSH hosts.
+    #[serde(default)]
+    pub codex_remote_sync: CodexRemoteSyncSettings,
     /// Pre-exhaustion protection for ChatGPT requests passing through the Codex proxy.
     #[serde(default)]
     pub codex_quota_protection: CodexQuotaProtection,
@@ -883,6 +944,8 @@ impl Default for AppSettings {
             auto_update_enabled: false,
             native_tray_menu: false,
             preserve_codex_official_auth_on_switch: false,
+            auto_restart_codex_desktop: false,
+            codex_remote_sync: CodexRemoteSyncSettings::default(),
             codex_quota_protection: CodexQuotaProtection::default(),
             codex_proxy_without_official_login: false,
             unify_codex_session_history: false,
@@ -1292,6 +1355,7 @@ pub fn get_settings_for_frontend() -> AppSettings {
 
 pub fn update_settings(mut new_settings: AppSettings) -> Result<(), AppError> {
     new_settings.codex_quota_protection.validate()?;
+    new_settings.codex_remote_sync.validate()?;
     new_settings.normalize_paths();
     // 写文件也在写锁内，并发保存时文件和内存的先后顺序一致。
     let mut guard = write_settings();
@@ -1603,6 +1667,23 @@ pub fn get_zcode_override_dir() -> Option<PathBuf> {
 
 pub fn preserve_codex_official_auth_on_switch() -> bool {
     read_settings().preserve_codex_official_auth_on_switch
+}
+
+pub fn auto_restart_codex_desktop() -> bool {
+    read_settings().auto_restart_codex_desktop
+}
+
+pub fn codex_remote_sync() -> CodexRemoteSyncSettings {
+    read_settings().codex_remote_sync.clone()
+}
+
+pub fn set_codex_remote_provider_id(id: Option<String>) -> Result<(), AppError> {
+    let mut guard = write_settings();
+    let mut next = guard.clone();
+    next.codex_remote_sync.remote_provider_id = id;
+    save_settings_file(&next)?;
+    *guard = next;
+    Ok(())
 }
 
 pub fn codex_proxy_without_official_login() -> bool {

@@ -66,7 +66,7 @@ pub(crate) fn is_official(provider: &Provider) -> bool {
         || crate::proxy::providers::is_codex_official_provider(provider)
 }
 
-fn managed_account(provider: &Provider) -> Option<String> {
+pub(crate) fn managed_account(provider: &Provider) -> Option<String> {
     ProviderService::managed_codex_oauth_account_id(provider)
 }
 
@@ -1458,6 +1458,18 @@ pub(crate) fn run_with_edits(
     let report = write.run(op, &changes, pending);
     // 按磁盘上的实际内容记新启动的 Codex 会读到的目录：失败时可能已经发布了一部分。
     super::codex_client_catalog::observe(store);
+    if let Ok(ref ok_report) = report {
+        let live_changed = !ok_report.changed.is_empty();
+        let auth_changed = ok_report.changed.iter().any(|p| p == &auth_path);
+        let auth_bytes = if auth_changed {
+            std::fs::read(&auth_path)
+                .ok()
+                .filter(|bytes| !bytes.is_empty() && serde_json::from_slice::<Value>(bytes).is_ok())
+        } else {
+            None
+        };
+        crate::services::codex_remote_sync::trigger_after_codex_change(live_changed, auth_bytes);
+    }
     report
 }
 
@@ -1509,6 +1521,46 @@ pub(crate) fn refresh_catalog(db: &Database, provider: &Provider) -> Result<bool
 pub(crate) fn preflight(db: &Database, provider: &Provider) -> Result<(), AppError> {
     let target = Target::Direct(Some(provider));
     plan(db, &Owner::None, &target, &Prepared::default()).map(|_| ())
+}
+
+/// Resolves the `auth.json` payload bytes for `provider` in memory without modifying local disk state.
+pub(crate) fn resolve_auth_bytes_for_provider(
+    manager: &Arc<CodexOAuthManager>,
+    provider: &Provider,
+) -> Result<Vec<u8>, AppError> {
+    if is_official(provider) {
+        if let Some(account) = managed_account(provider) {
+            let auth =
+                super::live::get_codex_managed_oauth_live_auth_value(manager.clone(), account)?;
+            return sorted_json_bytes(&auth);
+        }
+        if let Some(auth) = provider
+            .settings_config
+            .get("auth")
+            .filter(|v| v.is_object())
+        {
+            return sorted_json_bytes(auth);
+        }
+        let auth_path = get_codex_auth_path();
+        return std::fs::read(&auth_path).map_err(|e| {
+            AppError::Message(format!(
+                "No credentials found for Codex provider '{}' (and {} is unreadable: {e})",
+                provider.name,
+                auth_path.display()
+            ))
+        });
+    }
+    let Some(auth) = provider
+        .settings_config
+        .get("auth")
+        .filter(|v| v.as_object().is_some_and(|m| !m.is_empty()))
+    else {
+        return Err(AppError::Message(format!(
+            "Codex provider '{}' has no auth credentials to mirror over SSH",
+            provider.name
+        )));
+    };
+    sorted_json_bytes(auth)
 }
 
 #[cfg(test)]
