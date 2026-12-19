@@ -629,6 +629,10 @@ export function PricingConfigPanel() {
           if (!deleteTarget) return;
           deleteMutation.mutate(deleteTarget.modelId, {
             onSuccess: () => setDeleteTarget(null),
+            onError: (error) =>
+              toast.error(
+                t("usage.deletePricingFailed", { error: errorText(error) }),
+              ),
           });
         }}
         onCancel={() => setDeleteTarget(null)}

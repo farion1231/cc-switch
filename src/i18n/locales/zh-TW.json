@@ -2715,6 +2715,7 @@
     "cacheWriteCost": "快取建立",
     "deleteConfirmTitle": "確認刪除",
     "deleteConfirmDesc": "確定要刪除此模型定價設定嗎？此操作無法復原。",
+    "deletePricingFailed": "刪除模型定價失敗：{{error}}",
     "queryFailed": "查詢失敗",
     "refreshUsage": "重新整理用量",
     "planUsage": "方案用量",

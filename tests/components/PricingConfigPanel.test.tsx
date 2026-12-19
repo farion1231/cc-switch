@@ -43,11 +43,17 @@ const ROWS: ModelPricing[] = [
 ];
 
 const syncConfig = vi.hoisted(() => vi.fn());
+const deleteMutate = vi.hoisted(() => vi.fn());
+const toastError = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/query/usage", () => ({
   useModelPricing: () => ({ data: ROWS, isLoading: false, error: null }),
   usePricingSyncConfig: () => ({ data: syncConfig() }),
-  useDeleteModelPricing: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeleteModelPricing: () => ({ mutate: deleteMutate, isPending: false }),
+}));
+
+vi.mock("@/lib/toast", () => ({
+  toast: { error: toastError, success: vi.fn() },
 }));
 
 vi.mock("@/lib/api/proxy", () => ({
@@ -216,6 +222,27 @@ describe("PricingConfigPanel search", () => {
     );
     expect(screen.getByTestId("pricing-edit-modal")).toHaveTextContent(
       "new:deepseek-v4",
+    );
+  });
+
+  it("reports a failed delete instead of failing silently", async () => {
+    const user = userEvent.setup();
+    deleteMutate.mockImplementation(
+      (_modelId: string, options?: { onError?: (error: unknown) => void }) =>
+        options?.onError?.(new Error("disk full")),
+    );
+    render(<PricingConfigPanel />);
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "usage.pricing.deleteAria:GPT-5",
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "common.delete" }));
+
+    expect(deleteMutate).toHaveBeenCalledWith("gpt-5", expect.any(Object));
+    expect(toastError).toHaveBeenCalledWith(
+      "usage.deletePricingFailed:disk full",
     );
   });
 });
