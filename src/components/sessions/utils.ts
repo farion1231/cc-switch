@@ -341,6 +341,7 @@ export function* findTextMatches(text: string, query: string) {
   if (at < 0) return;
 
   // ASCII 小写长度不变；大段日志不需要逐码点构建偏移数组。
+  // eslint-disable-next-line no-control-regex
   if (!/[^\x00-\x7f]/.test(text)) {
     while (at >= 0) {
       yield { start: at, end: at + needle.length };

@@ -98,6 +98,7 @@ const OUTLINE_STORAGE_KEY = "cc-switch.sessionReader.outline";
 /** 会话标题转成文件名：去掉各系统不允许的字符，压掉空白，限制长度 */
 const toFileName = (title: string) =>
   title
+    // eslint-disable-next-line no-control-regex
     .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()

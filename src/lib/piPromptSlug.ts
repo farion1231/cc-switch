@@ -1,5 +1,6 @@
 const WINDOWS_RESERVED_BASENAME =
   /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+// eslint-disable-next-line no-control-regex
 const PORTABLE_FILENAME_FORBIDDEN = /[\u0000-\u001f\u007f-\u009f<>:"/\\|?*]/u;
 
 export function isValidPiPromptTemplateSlug(value: string): boolean {

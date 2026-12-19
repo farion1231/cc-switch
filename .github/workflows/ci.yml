@@ -227,7 +227,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # 只有 build:renderer 写 dist/，其余 4 项为只读检查；并发跑完再按项回放日志，避免输出交错。
+      # 只有 build:renderer 写 dist/，其余 5 项为只读检查；并发跑完再按项回放日志，避免输出交错。
       - name: Run frontend checks & node unit tests
         shell: bash
         run: |
@@ -237,6 +237,7 @@ jobs:
 
           names=(
             "typecheck"
+            "lint"
             "format:check"
             "knip"
             "build:renderer"
@@ -244,6 +245,7 @@ jobs:
           )
           cmds=(
             "pnpm typecheck"
+            "pnpm lint"
             "pnpm format:check"
             "pnpm knip"
             "pnpm build:renderer"
