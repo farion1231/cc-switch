@@ -447,6 +447,11 @@ impl ProxyServer {
             // openai 走 `/v1/...`，供应商和 Gemini CLI 各管各的。
             .route("/agy/v1beta/*path", any(handlers::handle_agy))
             .route("/agy/v1/*path", any(handlers::handle_agy))
+            // 用量统计拉取接口：给本机外部统计工具（状态栏、编辑器插件等）读路由模式下的真实用量。
+            // 独立命名空间，不参与任何上游转发和故障转移。
+            .route("/api/usage/meta", get(super::usage_api::usage_meta))
+            .route("/api/usage/snapshot", get(super::usage_api::usage_snapshot))
+            .route("/api/usage/logs", get(super::usage_api::usage_logs))
             // 提高默认请求体大小限制（避免 413 Payload Too Large）
             .layer(DefaultBodyLimit::max(handlers::MAX_REQUEST_BODY_BYTES))
             // 拒绝网页发来的请求（最外层，读请求体之前）：见 browser_guard
