@@ -381,25 +381,20 @@ fn published_members(
     stack::published_members(&state.db, app, stack, Some(route.id.as_str())).map_err(err)
 }
 
-/// agy 路由那家的代理契约。不能路由的卡在这里拒绝：
+/// 保存路由卡和生成代理契约共用的检查，写入全局设置前就能拒绝：
 /// - 官方登录卡：Google 登录走 agy 自己的内部接口，代理接不了，也不冒充客户端；
 /// - 没有 Key 的卡：投影出来就是官方登录；
 /// - 带自定义 CA 证书的卡：代理的上游客户端是共用的，没有按供应商加证书的口子，只能直连。
-///
-/// 聚合模式下 `stack_models` 是其余成员发布的模型条目（[`stack::agy_published`]）：openai 协议
-/// 接在路由那家的模型表后面写进契约；genai 的模型表由代理现场返回，不进契约。
-fn agy_contract(
+pub(crate) fn validate_agy_route(
     route: &Provider,
-    proxy_url: &str,
-    stack_models: &[Value],
-) -> Result<AgyProjection, String> {
+    projection: &AgyProjection,
+) -> Result<(), String> {
     if agy_direct::is_official(route) {
         return Err(
             "Antigravity 的官方登录不能走路由 (An Antigravity official login cannot be routed)"
                 .to_string(),
         );
     }
-    let projection = agy_direct::projection(route).map_err(err)?;
     if projection.is_login() {
         return Err(format!(
             "「{}」没有 API Key，不能走路由 (\"{}\" has no API key and cannot be routed)",
@@ -412,6 +407,20 @@ fn agy_contract(
             route.name, route.name
         ));
     }
+    Ok(())
+}
+
+/// agy 路由那家的代理契约。
+///
+/// 聚合模式下 `stack_models` 是其余成员发布的模型条目（[`stack::agy_published`]）：openai 协议
+/// 接在路由那家的模型表后面写进契约；genai 的模型表由代理现场返回，不进契约。
+fn agy_contract(
+    route: &Provider,
+    proxy_url: &str,
+    stack_models: &[Value],
+) -> Result<AgyProjection, String> {
+    let projection = agy_direct::projection(route).map_err(err)?;
+    validate_agy_route(route, &projection)?;
     let mut contract =
         AgyProjection::proxy_contract(&projection, proxy_url, PROXY_TOKEN_PLACEHOLDER);
     contract.append_stack_models(stack_models);
@@ -877,16 +886,20 @@ async fn try_enter_with_route(
             app.as_str()
         ));
     }
-    let explicit = match route {
-        Some(id) => {
-            let target = provider(state, app, id)?.ok_or_else(|| format!("供应商不存在: {id}"))?;
-            reject_unsupported_official(app, &target)?;
-            Some(target)
-        }
-        None => None,
-    };
+    // 等待切换锁期间，目标卡可能已被编辑或删除。
     let result = match lock_settled(state, app).await {
-        Ok(_guard) => enter_locked(state, app, op::ENTER, Some(stack_mode), explicit).await,
+        Ok(_guard) => {
+            let explicit = match route {
+                Some(id) => {
+                    let target =
+                        provider(state, app, id)?.ok_or_else(|| format!("供应商不存在: {id}"))?;
+                    reject_unsupported_official(app, &target)?;
+                    Some(target)
+                }
+                None => None,
+            };
+            enter_locked(state, app, op::ENTER, Some(stack_mode), explicit).await
+        }
         Err(error) => Err(error.to_string()),
     };
     if result.is_err() {
@@ -1301,10 +1314,10 @@ pub async fn set_route(
     provider_id: &str,
 ) -> Result<RouteSwitchResult, String> {
     require_proxy_app(app)?;
+    let _guard = lock_settled(state, app).await.map_err(|e| e.to_string())?;
     let target =
         provider(state, app, provider_id)?.ok_or_else(|| format!("供应商不存在: {provider_id}"))?;
     reject_unsupported_official(app, &target)?;
-    let _guard = lock_settled(state, app).await.map_err(|e| e.to_string())?;
     let mode = current::mode_state(app);
     if mode.is_proxy() {
         return switch_route_locked(state, app, &target).await;
