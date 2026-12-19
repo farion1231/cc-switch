@@ -31,6 +31,32 @@ pub async fn get_agy_models(
     if api_key.is_none() && crate::agy_config::settings_path().exists() {
         crate::agy_config::read_live_settings()?;
     }
+    #[cfg(target_os = "windows")]
+    if let Some(command) =
+        crate::commands::agy_wsl::build_wsl_models_command(api_key.as_deref(), base_url.as_deref())?
+    {
+        let output = crate::services::subscription_agy::run_command_output(
+            command,
+            std::time::Duration::from_secs(20),
+        )
+        .await
+        .map_err(|err| match err {
+            crate::services::subscription_agy::CommandExecError::Timeout => {
+                "Antigravity model discovery timed out".to_string()
+            }
+            crate::services::subscription_agy::CommandExecError::Io(_) => {
+                "Antigravity CLI not found; install agy first".to_string()
+            }
+        })?;
+        if !output.status.success() {
+            return Err("Antigravity could not list models. Check the API key and endpoint, or sign in with agy for official models.".into());
+        }
+        let body = crate::commands::agy_wsl::after_sentinel(
+            &output.stdout,
+            crate::commands::agy_wsl::MODELS_OUTPUT_SENTINEL,
+        );
+        return Ok(parse_agy_models(&String::from_utf8_lossy(body)));
+    }
     let path = tokio::task::spawn_blocking(crate::agy_config::agy_bin_for_cc_switch)
         .await
         .map_err(|e| e.to_string())??

@@ -1850,7 +1850,10 @@ impl TrayAccountLabels {
 fn agy_bound_account_id(provider: &Provider) -> Option<String> {
     crate::services::provider::agy_direct::bound_account_id(provider)
         .map(|id| id.trim().to_string())
-        .filter(|_| crate::services::agy_account::keychain::supported())
+        .filter(|_| {
+            crate::services::agy_account::keychain::supported()
+                && !crate::commands::agy_wsl::agy_runs_in_wsl()
+        })
 }
 
 fn trimmed_managed_account_id(provider: &Provider, auth_provider: &str) -> Option<String> {

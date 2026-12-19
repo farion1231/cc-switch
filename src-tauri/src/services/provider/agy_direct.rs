@@ -111,8 +111,10 @@ fn save_row(
     let binding = bound_account_id(&provider);
     // Take the sync lock first, as restores may project provider configuration.
     // Snapshots must wait until the login switch has succeeded or the row is restored.
-    let _sync_guard =
-        (binding.is_some() && keychain::supported()).then(|| sync_mutex().blocking_lock());
+    let _sync_guard = (binding.is_some()
+        && keychain::supported()
+        && !crate::commands::agy_wsl::agy_runs_in_wsl())
+    .then(|| sync_mutex().blocking_lock());
     let _guard = lock_native_provider_operations(state, &app);
     ProviderService::prepare_new_provider(&app, &mut provider)?;
     // 写文件前先校验，不合法的行连库都不进。
@@ -411,7 +413,9 @@ pub(crate) async fn switch_to_bound_account(
     accounts: &AgyAccountManager,
     provider: &Provider,
 ) -> Result<(), AppError> {
-    let Some(account_id) = bound_account_id(provider).filter(|_| keychain::supported()) else {
+    let Some(account_id) = bound_account_id(provider)
+        .filter(|_| keychain::supported() && !crate::commands::agy_wsl::agy_runs_in_wsl())
+    else {
         return Ok(());
     };
     if !accounts

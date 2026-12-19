@@ -85,7 +85,11 @@ fn sort_order(name: &str) -> usize {
 }
 
 fn parse_usage(stdout: &[u8]) -> Option<Vec<QuotaTier>> {
-    let output: UsageOutput = serde_json::from_slice(stdout).ok()?;
+    let payload = crate::commands::agy_wsl::after_sentinel(
+        stdout,
+        crate::commands::agy_wsl::USAGE_OUTPUT_SENTINEL,
+    );
+    let output: UsageOutput = serde_json::from_slice(payload).ok()?;
     if output.status.as_deref() != Some("SUCCESS") {
         return None;
     }
@@ -125,7 +129,7 @@ fn collect_tiers(
 }
 
 #[derive(Debug)]
-enum CommandExecError {
+pub(crate) enum CommandExecError {
     Io(std::io::Error),
     Timeout,
     AuthRequired,
@@ -171,6 +175,48 @@ fn wrap_background_command(mut command: tokio::process::Command) -> CommandWrap 
         wrapped.wrap(flags).wrap(process_wrap::tokio::JobObject);
     }
     wrapped
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) async fn run_command_output(
+    command: tokio::process::Command,
+    timeout: Duration,
+) -> Result<Output, CommandExecError> {
+    let mut wrapped = wrap_background_command(command);
+    let mut guard = ChildTreeGuard(Some(wrapped.spawn().map_err(CommandExecError::Io)?));
+    let outcome = tokio::time::timeout(timeout, async {
+        let child = guard.0.as_mut().expect("child present");
+        let stdout = child.stdout().take();
+        let stderr = child.stderr().take();
+        let read_stdout = async move {
+            let mut bytes = Vec::new();
+            if let Some(mut stdout) = stdout {
+                stdout.read_to_end(&mut bytes).await?;
+            }
+            Ok(bytes)
+        };
+        let read_stderr = async move {
+            let mut bytes = Vec::new();
+            if let Some(mut stderr) = stderr {
+                stderr.read_to_end(&mut bytes).await?;
+            }
+            Ok(bytes)
+        };
+        let (status, stdout, stderr) = tokio::try_join!(child.wait(), read_stdout, read_stderr)?;
+        drop(guard.0.take());
+        Ok::<_, std::io::Error>(Output {
+            status,
+            stdout,
+            stderr,
+        })
+    })
+    .await;
+
+    match outcome {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(error)) => Err(CommandExecError::Io(error)),
+        Err(_) => Err(CommandExecError::Timeout),
+    }
 }
 
 #[derive(Debug)]
@@ -295,11 +341,24 @@ pub(crate) async fn gateway_in_use() -> bool {
         .unwrap_or(false)
 }
 
+/// 本机（非 WSL）`agy` 对应的网关状态，供 Windows 授权中心显式账号查询使用。
+pub(crate) async fn local_gateway_in_use() -> bool {
+    tokio::task::spawn_blocking(crate::agy_config::local_gateway_enabled)
+        .await
+        .unwrap_or(false)
+}
+
+fn local_override_root_for_cli(
+    override_dir: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    override_dir.filter(|dir| !crate::agy_sqlite::needs_local_snapshot(dir))
+}
+
 /// 构造后台查询 Antigravity 额度的命令：带全局代理与自动更新禁用，固定中性工作目录，
 /// 并拦截 agy 在交互式登录回退时拉起浏览器。
 fn build_usage_command(bin: &Path, data_dir: &Path) -> tokio::process::Command {
     let mut command = crate::agy_config::background_command(bin);
-    if let Some(dir) = crate::agy_config::override_root_dir() {
+    if let Some(dir) = local_override_root_for_cli(crate::agy_config::override_root_dir()) {
         command.arg(format!("--gemini_dir={}", dir.display()));
     }
     command
@@ -364,6 +423,9 @@ fn keychain_quota_failure(read: Result<Option<String>, AppError>) -> Option<Subs
 /// 由 `subscription::get_subscription_quota("agy")` 分发。没装 agy、或网关在用（官方登录没在用）
 /// 时按「没有凭据」处理（卡片不显示）；已找到可执行文件但启动失败、超时、没登录或输出看不懂
 /// 都写成查询失败，错误里不带 agy 的原始输出。
+///
+/// 在 Windows 上当 `agyConfigDir` 指向 WSL UNC 目录时，改为通过 `wsl.exe --exec` 在对应
+/// 发行版内查询 WSL 当前登录账号的 `/usage`（不检查 Windows 凭据管理器）。
 pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, String> {
     get_agy_subscription_quota_with_login(false).await
 }
@@ -375,6 +437,27 @@ pub(crate) async fn get_agy_subscription_quota_with_login(
     if gateway_in_use().await {
         return Ok(SubscriptionQuota::not_found(TOOL));
     }
+    #[cfg(target_os = "windows")]
+    if let Some(command) = crate::commands::agy_wsl::build_wsl_usage_command()? {
+        return quota_from_usage_result(run_usage_command(command, TIMEOUT).await);
+    }
+    get_agy_local_subscription_quota_unchecked_gateway(known_login).await
+}
+
+/// 始终查询本机（非 WSL）`agy` 的官方登录额度，供 Windows 授权中心显式账号查询使用，
+/// 避免 WSL 模式的额度或 WSL 网关/目录设置混入本机授权中心账号快照。
+pub(crate) async fn get_agy_local_subscription_quota_with_login(
+    known_login: bool,
+) -> Result<SubscriptionQuota, String> {
+    if local_gateway_in_use().await {
+        return Ok(SubscriptionQuota::not_found(TOOL));
+    }
+    get_agy_local_subscription_quota_unchecked_gateway(known_login).await
+}
+
+async fn get_agy_local_subscription_quota_unchecked_gateway(
+    known_login: bool,
+) -> Result<SubscriptionQuota, String> {
     let Some(bin) = tokio::task::spawn_blocking(crate::agy_config::agy_bin_for_cc_switch)
         .await
         .map_err(|e| e.to_string())??
@@ -806,6 +889,86 @@ wait
             quota.error.as_deref(),
             Some("Failed to run agy to query quota. Check your agy installation and try again.")
         );
+    }
+
+    #[test]
+    fn parses_usage_after_login_shell_startup_noise_and_sentinel() {
+        let noisy = concat!(
+            "Welcome to Ubuntu 24.04.2 LTS\r\n",
+            "\x1b]0;user@host: ~\x07\n",
+            "__CCSWITCH_AGY_USAGE__\n",
+            "{\"status\":\"SUCCESS\",\"command\":{\"data\":{\"groups\":[{\"buckets\":[",
+            "{\"id\":\"gemini-5h\",\"remaining_fraction\":0.75,\"reset_time\":\"2026-12-13T12:00:00Z\"}",
+            "]}]}}}\n"
+        );
+        let tiers = parse_usage(noisy.as_bytes()).expect("should parse JSON after sentinel");
+        assert_eq!(tiers.len(), 1);
+        assert_eq!(tiers[0].name, TIER_AGY_GEMINI_FIVE_HOUR);
+        assert!((tiers[0].utilization - 25.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn local_cli_override_filters_out_wsl_unc_roots() {
+        use std::path::PathBuf;
+
+        assert_eq!(
+            local_override_root_for_cli(Some(PathBuf::from(
+                r"\\wsl.localhost\Ubuntu-24.04\home\alice\.gemini"
+            ))),
+            None
+        );
+        assert_eq!(
+            local_override_root_for_cli(Some(PathBuf::from(
+                r"\\?\UNC\wsl.localhost\Ubuntu-24.04\home\alice\.gemini"
+            ))),
+            None
+        );
+        let local = PathBuf::from(r"C:\Users\alice\.gemini-alt");
+        assert_eq!(
+            local_override_root_for_cli(Some(local.clone())),
+            Some(local)
+        );
+    }
+
+    #[tokio::test]
+    async fn run_command_output_captures_stdout_and_times_out_cleanly() {
+        #[cfg(windows)]
+        let ok_cmd = {
+            let mut cmd = tokio::process::Command::new("cmd");
+            cmd.args(["/C", "echo agy-models-ok"]);
+            cmd
+        };
+        #[cfg(not(windows))]
+        let ok_cmd = {
+            let mut cmd = tokio::process::Command::new("sh");
+            cmd.args(["-c", "printf 'agy-models-ok\\n'"]);
+            cmd
+        };
+        let output = run_command_output(ok_cmd, Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "agy-models-ok"
+        );
+
+        #[cfg(windows)]
+        let timeout_cmd = {
+            let mut cmd = tokio::process::Command::new("cmd");
+            cmd.args(["/C", "ping -n 10 127.0.0.1 >nul"]);
+            cmd
+        };
+        #[cfg(not(windows))]
+        let timeout_cmd = {
+            let mut cmd = tokio::process::Command::new("sh");
+            cmd.args(["-c", "sleep 10"]);
+            cmd
+        };
+        let err = run_command_output(timeout_cmd, Duration::from_millis(150))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CommandExecError::Timeout));
     }
 
     #[tokio::test]
