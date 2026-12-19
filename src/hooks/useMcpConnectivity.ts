@@ -18,7 +18,12 @@ type CheckResult = {
 
 const isEnabled = (server: McpServer) =>
   APP_IDS_WITH.mcp.some((app) => server.apps[app]);
-const configOf = (server: McpServer) => JSON.stringify(server.server);
+const configOf = (server: McpServer) => {
+  const connections = APP_IDS_WITH.mcp
+    .filter((app) => server.apps[app])
+    .map((app) => JSON.stringify(server.appOverrides?.[app] ?? server.server));
+  return JSON.stringify([...new Set(connections)].sort());
+};
 
 /**
  * Page-local results, started only by the user: a check runs the configured

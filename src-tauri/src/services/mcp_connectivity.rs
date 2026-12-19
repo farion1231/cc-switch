@@ -73,6 +73,35 @@ struct ConnectionSpec {
     headers: HashMap<String, String>,
 }
 
+// The matrix exposes one status per server. Check each distinct active
+// connection once, within the original per-server time and concurrency limits.
+async fn check_enabled_connections(server: &McpServer) -> ConnectivityStatus {
+    let apps = server.apps.enabled_apps();
+    if apps.is_empty() {
+        return ConnectivityStatus::Failed;
+    }
+    let mut checked = Vec::new();
+    let mut result = ConnectivityStatus::Connected;
+    let deadline = tokio::time::Instant::now() + CHECK_TIMEOUT;
+    for app in apps {
+        let spec = server.server_for_app(&app);
+        if checked.contains(&spec) {
+            continue;
+        }
+        checked.push(spec);
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return ConnectivityStatus::Failed;
+        }
+        match check_server(spec.clone(), remaining).await {
+            ConnectivityStatus::Failed => return ConnectivityStatus::Failed,
+            ConnectivityStatus::AuthRequired => result = ConnectivityStatus::AuthRequired,
+            ConnectivityStatus::Connected => {}
+        }
+    }
+    result
+}
+
 pub fn start_checks(
     servers: Vec<McpServer>,
     on_result: impl Fn(ConnectivityResult) -> bool + Send + 'static,
@@ -87,8 +116,8 @@ pub fn start_checks(
                 // Queueing here keeps the wait out of the per-server CHECK_TIMEOUT.
                 let _permit = CHECK_PERMITS.acquire().await;
                 ConnectivityResult {
+                    status: check_enabled_connections(&server).await,
                     server_id: server.id,
-                    status: check_server(server.server, CHECK_TIMEOUT).await,
                 }
             }))
             .buffer_unordered(MAX_CONCURRENT_CHECKS);

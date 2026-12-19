@@ -19,6 +19,31 @@ use std::sync::Arc;
 // Helpers
 // =============================================================================
 
+#[test]
+#[serial_test::serial]
+fn mcp_deeplink_reimport_preserves_existing_app_overrides() {
+    let _home = TempUserHome::new();
+    let state = AppState::new(Arc::new(Database::memory().unwrap()));
+    let existing: crate::McpServer = serde_json::from_value(serde_json::json!({
+        "id":"serena","name":"Team Serena","server":{"command":"shared"},
+        "appOverrides":{"claude":{"command":"claude-specific"},"codex":{"command":"codex-specific"}},
+        "apps":{}
+    })).unwrap();
+    state.db.save_mcp_server(&existing).unwrap();
+    let payload = BASE64_STANDARD.encode(r#"{"mcpServers":{"serena":{"command":"incoming"}}}"#);
+    let request = parse_deeplink_url(&format!(
+        "ccswitch://v1/import?resource=mcp&apps=claude&config={payload}"
+    ))
+    .unwrap();
+    let result = super::mcp::import_mcp_from_deeplink(&state, request).unwrap();
+    assert!(result.failed.is_empty());
+    let saved = state.db.get_all_mcp_servers().unwrap()["serena"].clone();
+    assert_eq!(saved.app_overrides, existing.app_overrides);
+    assert_eq!(saved.server, existing.server);
+    assert_eq!(saved.name, existing.name);
+    assert!(saved.apps.claude);
+}
+
 fn provider_link(app: &str, api_format: Option<&str>) -> String {
     let mut url = format!(
         "ccswitch://v1/import?resource=provider&app={app}&name=Example&endpoint=https%3A%2F%2Fapi.example.com%2Fv1&apiKey=sk-test&model=example-model"

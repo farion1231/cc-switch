@@ -118,6 +118,23 @@ describe("page-local MCP connectivity", () => {
     expect(mcpApi.startConnectivityChecks).toHaveBeenCalledTimes(1);
   });
 
+  it("invalidates a result when an active override changes but ignores inactive overrides", () => {
+    const { result, rerender } = renderHook(
+      ({ data }) => useMcpConnectivity(data),
+      { initialProps: { data: servers() } },
+    );
+    act(() => result.current.checkAll());
+    const data = servers();
+    data.example.appOverrides = { codex: { command: "unused" } };
+    rerender({ data });
+    act(() => delivery()({ serverId: "example", status: "connected" }));
+    expect(result.current.states.example).toBe("connected");
+    const changed = servers();
+    changed.example.appOverrides = { claude: { command: "other" } };
+    rerender({ data: changed });
+    expect(result.current.states.example).toBe("unchecked");
+  });
+
   it("replaces running checks and ignores their late results", async () => {
     let batch = 0;
     vi.mocked(mcpApi.startConnectivityChecks).mockImplementation(

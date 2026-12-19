@@ -1,3 +1,4 @@
+import type { AppIdWith } from "@/config/appSpecs";
 import type { PaceWindow } from "./types/subscription";
 
 export type ProviderCategory =
@@ -936,6 +937,8 @@ export interface McpServer {
   id: string;
   name: string;
   server: McpServerSpec;
+  /** Complete connection specs; absent entries use the shared server config. */
+  appOverrides?: Partial<Record<AppIdWith<"mcp">, McpServerSpec>>;
   apps: McpApps; // v3.7.0: 标记应用到哪些客户端
   description?: string;
   tags?: string[];

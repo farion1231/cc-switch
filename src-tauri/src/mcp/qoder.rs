@@ -55,7 +55,7 @@ pub fn sync(id: &str, spec: Option<&Value>) -> Result<(), AppError> {
 pub fn sync_enabled(state: &AppState) -> Result<(), AppError> {
     for server in state.db.get_all_mcp_servers()?.values() {
         if server.apps.qoder {
-            sync(&server.id, Some(&server.server))?;
+            sync(&server.id, Some(server.server_for_app(&AppType::Qoder)))?;
         }
     }
     Ok(())
@@ -146,10 +146,7 @@ pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result
             .unwrap_or(true);
         spec.as_object_mut().unwrap().remove("disabled");
         let server = if let Some(mut server) = existing.shift_remove(id) {
-            if transport_spec(&server.server) != transport_spec(&spec) {
-                skipped.push(format!("'{id}': conflicts with an existing server"));
-                continue;
-            }
+            server.import_app_server(app, spec);
             server.apps.set_enabled_for(app, enabled);
             server
         } else {
@@ -158,6 +155,7 @@ pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result
                 id: id.clone(),
                 name: id.clone(),
                 server: spec,
+                app_overrides: Default::default(),
                 apps: {
                     let mut apps = McpApps::default();
                     apps.set_enabled_for(app, enabled);
@@ -181,7 +179,7 @@ pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result
     }
 }
 
-fn transport_spec(spec: &Value) -> Value {
+pub(super) fn transport_spec(spec: &Value) -> Value {
     let mut spec = unified_spec(spec);
     if let Some(object) = spec.as_object_mut() {
         object.retain(|key, _| TRANSPORT_FIELDS.contains(&key.as_str()));
