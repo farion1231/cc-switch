@@ -26,6 +26,7 @@
 pub(crate) mod backup;
 mod dao;
 mod migration;
+pub(super) mod pricing_seed;
 mod read_cache;
 mod schema;
 
