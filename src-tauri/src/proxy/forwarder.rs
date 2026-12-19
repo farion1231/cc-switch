@@ -30,6 +30,7 @@ use super::{
         codex_chat_history::CodexChatHistoryStore, gemini_shadow::GeminiShadowStore, get_adapter,
         AuthInfo, AuthStrategy, ClaudeAdapter, ProviderAdapter, ProviderType,
     },
+    system_role_rectifier::rectify_rejected_mid_conversation_system,
     thinking_budget_rectifier::{
         rectify_thinking_budget, rectify_thinking_disabled, should_rectify_thinking_budget,
         should_rectify_thinking_disabled,
@@ -857,6 +858,7 @@ impl RequestForwarder {
             let mut budget_rectifier_retried = false;
             let mut media_rectifier_retried = false;
             let mut opaque_rectifier_retried = false;
+            let mut system_role_rectifier_retried = false;
 
             // 上限检查：尊重用户在 AppProxyConfig.max_retries 上配置的「重试次数」。
             // 放在熔断器 allow 检查之前，避免在已经超限时还占用 HalfOpen 探测名额。
@@ -961,6 +963,14 @@ impl RequestForwarder {
                     // budget/disabled 整流（关键词匹配 + 可整流才重试）一并放行，
                     // 签名整流仍只走 uses_anthropic_rectifiers 的原门控。
                     let thinking_rectifier_provider = thinking_rectifiers_allowed(provider_type);
+                    // 中途 system 角色整流只对 Anthropic 原生格式透传启用：转换分支自己
+                    // 处理消息角色，报错下标对不上客户端请求体；Copilot 优化器会在发送
+                    // 前改写 / 合并消息，下标同样对不上，不放行。
+                    let system_role_rectifier_allowed =
+                        system_role_rectifiers_allowed(provider_type)
+                            && !super::providers::claude_api_format_needs_transform(
+                                super::providers::get_claude_api_format(provider),
+                            );
                     let mut signature_rectifier_non_retryable_client_error = false;
 
                     if self.media_retry_should_trigger(
@@ -1365,6 +1375,74 @@ impl RequestForwarder {
                                             provider,
                                             app_type,
                                             "budget 整流",
+                                            &mut last_error,
+                                            &mut last_provider,
+                                        )
+                                        .await
+                                    {
+                                        return Err(err);
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+
+                    // 中途 system 角色整流（#8103）：Anthropic 透传的请求原样发给上游，
+                    // 个别上游只认 user / assistant，会用 `messages.N.role` 400 拒收
+                    // Claude Code / Desktop 追加的中途 system 消息。仅在报错指向的那条
+                    // 确实是中途 system 时，把中途 system 原位改成 user 重试一次；支持
+                    // 中途 system 的上游和其他请求逐字节不变。
+                    if system_role_rectifier_allowed
+                        && !system_role_rectifier_retried
+                        && matches!(&e, ProxyError::UpstreamError { status: 400, .. })
+                    {
+                        let error_message = extract_error_message(&e);
+                        if let Some(rejected_index) = rectify_rejected_mid_conversation_system(
+                            error_message.as_deref(),
+                            provider_body.get().map_err(replay_error)?,
+                        ) {
+                            log::info!(
+                                "[{app_type_str}] [RECT-040] 上游拒绝了中途 system 消息（messages.{rejected_index}.role），改写为 user 后对 provider={} 重试一次",
+                                provider.id
+                            );
+                            let _ = std::mem::replace(&mut system_role_rectifier_retried, true);
+
+                            // 使用同一供应商重试（不计入熔断器）
+                            let mut system_role_retry_codex_upstream_format = None;
+                            match self
+                                .forward(
+                                    &attempt,
+                                    std::mem::take(provider_body.get().map_err(replay_error)?),
+                                    None,
+                                    &mut system_role_retry_codex_upstream_format,
+                                )
+                                .await
+                            {
+                                Ok(forwarded) => {
+                                    log::info!(
+                                        "[{app_type_str}] [RECT-041] 中途 system 整流重试成功"
+                                    );
+                                    return Ok(self
+                                        .finish_success(
+                                            provider,
+                                            app_type,
+                                            used_half_open_permit,
+                                            forwarded,
+                                            system_role_retry_codex_upstream_format,
+                                        )
+                                        .await);
+                                }
+                                Err(retry_err) => {
+                                    log::warn!(
+                                        "[{app_type_str}] [RECT-042] 中途 system 整流重试仍失败: {retry_err}"
+                                    );
+                                    if let Some(err) = self
+                                        .handle_rectifier_retry_failure(
+                                            retry_err,
+                                            provider,
+                                            app_type,
+                                            "中途 system 整流",
                                             &mut last_error,
                                             &mut last_provider,
                                         )
@@ -2958,6 +3036,16 @@ fn uses_anthropic_rectifiers(provider_type: Option<ProviderType>) -> bool {
 /// 与原生 Anthropic 供应商走同一条关键词匹配 + 可整流才重试的路径。
 fn thinking_rectifiers_allowed(provider_type: Option<ProviderType>) -> bool {
     uses_anthropic_rectifiers(provider_type) || provider_type == Some(ProviderType::OpenRouter)
+}
+
+/// 中途 system 角色整流的供应商门控：Claude / Bearer-only / OpenRouter。
+/// 不含 Copilot：其优化器会在发送前改写 / 合并消息，`messages.N` 下标对不上
+/// 客户端原始请求体。
+fn system_role_rectifiers_allowed(provider_type: Option<ProviderType>) -> bool {
+    matches!(
+        provider_type,
+        Some(ProviderType::Claude | ProviderType::ClaudeAuth | ProviderType::OpenRouter)
+    )
 }
 
 #[cfg(test)]
