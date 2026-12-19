@@ -463,6 +463,7 @@ fn copilot_proxy_without_usage_config_still_shows_quota_in_tray() {
             data: Some(vec![UsageData {
                 plan_name: Some("copilot_pro".to_string()),
                 remaining: Some(180.0),
+                remaining_kind: None,
                 total: Some(300.0),
                 used: Some(120.0),
                 unit: Some(COPILOT_UNIT_PREMIUM.to_string()),
@@ -558,6 +559,7 @@ fn usage_data(plan_name: Option<&str>, utilization: f64) -> UsageData {
         total: Some(100.0),
         used: Some(utilization),
         remaining: Some(100.0 - utilization),
+        remaining_kind: None,
         unit: Some("%".to_string()),
     }
 }
@@ -788,6 +790,7 @@ fn balance_is_shown_and_never_warns_before_running_out() {
         total,
         used: None,
         remaining: Some(remaining),
+        remaining_kind: None,
         unit: Some("CNY".to_string()),
     };
     let one = |data| {
@@ -833,6 +836,84 @@ fn balance_is_shown_and_never_warns_before_running_out() {
 }
 
 #[test]
+fn openrouter_key_limit_follows_quota_display_setting() {
+    let key_limit = |remaining: f64, total: f64, used: f64| UsageData {
+        plan_name: Some("OpenRouter".to_string()),
+        extra: None,
+        is_valid: Some(true),
+        pace_window: Default::default(),
+        invalid_message: None,
+        total: Some(total),
+        used: Some(used),
+        remaining: Some(remaining),
+        remaining_kind: Some(RemainingKind::KeyLimit),
+        unit: Some("USD".to_string()),
+    };
+    assert_eq!(
+        title(format_script_result(
+            &en(),
+            &usage_result(true, vec![key_limit(42.5, 50.0, 7.5)]),
+            123
+        )),
+        Some(("Remaining limit 42.50 USD".to_string(), false))
+    );
+
+    let used_texts = TrayTexts {
+        quota_used: true,
+        ..en()
+    };
+    assert_eq!(
+        title(format_script_result(
+            &used_texts,
+            &usage_result(true, vec![key_limit(42.5, 50.0, 7.5)]),
+            123
+        )),
+        Some(("Used 7.50 USD".to_string(), false))
+    );
+
+    let view = format_script_result(
+        &used_texts,
+        &usage_result(true, vec![key_limit(42.5, 50.0, 7.5)]),
+        123,
+    )
+    .unwrap();
+    let panel = panel_quota(&used_texts, &view, now());
+    assert_eq!(panel.lines[0].left, Some(85.0));
+    assert!(!panel.lines[0].warn);
+    assert!(panel.shows_used);
+
+    assert_eq!(
+        title(format_script_result(
+            &en(),
+            &usage_result(true, vec![key_limit(5.0, 100.0, 95.0)]),
+            123
+        )),
+        Some(("Remaining limit 5.00 USD".to_string(), true))
+    );
+
+    let credits = UsageData {
+        plan_name: Some("OpenRouter".to_string()),
+        extra: None,
+        is_valid: Some(true),
+        pace_window: Default::default(),
+        invalid_message: None,
+        total: Some(50.0),
+        used: Some(7.5),
+        remaining: Some(42.5),
+        remaining_kind: None,
+        unit: Some("USD".to_string()),
+    };
+    assert_eq!(
+        title(format_script_result(
+            &used_texts,
+            &usage_result(true, vec![credits]),
+            123
+        )),
+        Some(("Balance 42.50 USD".to_string(), false))
+    );
+}
+
+#[test]
 fn copilot_premium_requests_use_the_card_word() {
     let copilot = |total: f64, remaining: f64| UsageData {
         plan_name: Some("copilot_pro".to_string()),
@@ -843,6 +924,7 @@ fn copilot_premium_requests_use_the_card_word() {
         total: Some(total),
         used: Some(total - remaining),
         remaining: Some(remaining),
+        remaining_kind: None,
         unit: Some(COPILOT_UNIT_PREMIUM.to_string()),
     };
     assert_eq!(
@@ -3495,6 +3577,7 @@ fn panel_quota_emits_short_labels_and_distinguishes_monthly_and_kimi_tiers() {
             total: None,
             used: None,
             remaining: Some(4.2),
+            remaining_kind: None,
             unit: Some("CNY".to_string()),
         },
     )

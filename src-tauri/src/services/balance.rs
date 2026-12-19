@@ -12,7 +12,7 @@
 
 use super::usage_http::{parse_f64, send_for_json, JsonReply};
 use crate::codex_config::codex_url_host_matches_any;
-use crate::provider::{UsageData, UsageResult};
+use crate::provider::{RemainingKind, UsageData, UsageResult};
 use std::time::Duration;
 
 // ── 供应商检测 ──────────────────────────────────────────────
@@ -99,6 +99,7 @@ fn make_auth_error(status: reqwest::StatusCode) -> UsageResult {
         data: Some(vec![UsageData {
             plan_name: None,
             remaining: None,
+            remaining_kind: None,
             total: None,
             used: None,
             unit: None,
@@ -148,6 +149,7 @@ fn parse_deepseek_balance(body: &serde_json::Value) -> UsageResult {
             data.push(UsageData {
                 plan_name: Some(currency.to_string()),
                 remaining: total,
+                remaining_kind: None,
                 total: None,
                 used: None,
                 unit: Some(currency.to_string()),
@@ -197,6 +199,7 @@ async fn query_stepfun(api_key: &str) -> Result<UsageResult, String> {
         data: Some(vec![UsageData {
             plan_name: Some("StepFun".to_string()),
             remaining: Some(balance),
+            remaining_kind: None,
             total: None,
             used: None,
             unit: Some("CNY".to_string()),
@@ -253,6 +256,7 @@ async fn query_siliconflow(api_key: &str, is_cn: bool) -> Result<UsageResult, St
         data: Some(vec![UsageData {
             plan_name: Some(plan_name.to_string()),
             remaining: Some(total_balance),
+            remaining_kind: None,
             total: None,
             used: None,
             unit: Some(unit.to_string()),
@@ -334,6 +338,7 @@ fn parse_openrouter_credits_balance(body: &serde_json::Value) -> UsageResult {
         data: Some(vec![UsageData {
             plan_name: Some("OpenRouter".to_string()),
             remaining: Some(remaining),
+            remaining_kind: None,
             total: Some(total_credits),
             used: Some(total_usage),
             unit: Some("USD".to_string()),
@@ -388,6 +393,7 @@ fn parse_openrouter_key_balance(body: &serde_json::Value) -> UsageResult {
         data: Some(vec![UsageData {
             plan_name: Some("OpenRouter".to_string()),
             remaining,
+            remaining_kind: total.is_some().then_some(RemainingKind::KeyLimit),
             total,
             used: Some(used),
             unit: Some("USD".to_string()),
@@ -437,6 +443,7 @@ fn parse_novita_balance(body: &serde_json::Value) -> UsageResult {
         data: Some(vec![UsageData {
             plan_name: Some("Novita AI".to_string()),
             remaining: Some(available),
+            remaining_kind: None,
             total: None,
             used: None,
             unit: Some("USD".to_string()),
@@ -504,6 +511,7 @@ fn parse_88api_balance(body: &serde_json::Value) -> UsageResult {
             plan_name: Some("88API".to_string()),
             pace_window: Default::default(),
             remaining: Some(remaining),
+            remaining_kind: None,
             total: None,
             used: None,
             unit: Some("CNY".to_string()),
@@ -518,6 +526,7 @@ fn parse_88api_balance(body: &serde_json::Value) -> UsageResult {
             plan_name: Some("88API Key".to_string()),
             pace_window: Default::default(),
             remaining: amount(data, "total_available"),
+            remaining_kind: None,
             total: amount(data, "total_granted"),
             used: amount(data, "total_used"),
             unit: Some("CNY".to_string()),
@@ -602,6 +611,7 @@ fn parse_zhipu_balance(body: &serde_json::Value, is_cn: bool) -> UsageResult {
         data: Some(vec![UsageData {
             plan_name: Some(if is_cn { "Zhipu GLM" } else { "Z.ai" }.to_string()),
             remaining: Some(available),
+            remaining_kind: None,
             total: None,
             used: None,
             unit: Some(if is_cn { "CNY" } else { "USD" }.to_string()),
@@ -655,6 +665,7 @@ fn parse_mimo_balance(body: &serde_json::Value) -> UsageResult {
             Some(UsageData {
                 plan_name: Some("Xiaomi MiMo".to_string()),
                 remaining: Some(total - frozen),
+                remaining_kind: None,
                 total: None,
                 used: None,
                 unit: Some(currency.to_string()),
@@ -813,6 +824,7 @@ mod tests {
             assert_eq!(balance.total, Some(limit));
             assert_eq!(balance.used, Some(expected_used));
             assert_eq!(balance.remaining, Some(remaining));
+            assert_eq!(balance.remaining_kind, Some(RemainingKind::KeyLimit));
             assert_eq!(balance.is_valid, Some(true));
             assert!(balance.invalid_message.is_none());
         }
@@ -827,6 +839,7 @@ mod tests {
         let balance = result.data.unwrap().remove(0);
         assert_eq!(balance.total, None);
         assert_eq!(balance.remaining, None);
+        assert_eq!(balance.remaining_kind, None);
         assert_eq!(balance.used, Some(12.5));
         assert_eq!(balance.is_valid, Some(true));
     }
@@ -841,6 +854,27 @@ mod tests {
         assert_eq!(balance.total, Some(100.0));
         assert_eq!(balance.used, Some(25.5));
         assert_eq!(balance.remaining, Some(74.5));
+        assert_eq!(balance.remaining_kind, Some(RemainingKind::KeyLimit));
+    }
+
+    #[test]
+    fn openrouter_key_limit_serializes_remaining_kind_for_frontend() {
+        let result = parse_openrouter_key_balance(&json!({
+            "data": { "limit": 50.0, "limit_remaining": 42.5, "usage": 49.0 }
+        }));
+        let data = result.data.unwrap();
+        let balance = serde_json::to_value(&data[0]).unwrap();
+        assert_eq!(balance["total"].as_f64(), Some(50.0));
+        assert_eq!(balance["used"].as_f64(), Some(7.5));
+        assert_eq!(balance["remaining"].as_f64(), Some(42.5));
+        assert_eq!(balance["remainingKind"], json!("keyLimit"));
+
+        let credits = parse_openrouter_credits_balance(&json!({
+            "data": { "total_credits": 50.0, "total_usage": 7.5 }
+        }));
+        let data = credits.data.unwrap();
+        let credits = serde_json::to_value(&data[0]).unwrap();
+        assert!(credits.get("remainingKind").is_none());
     }
 
     #[test]
@@ -886,6 +920,7 @@ mod tests {
             assert_eq!(balance.total, Some(credits));
             assert_eq!(balance.used, Some(usage));
             assert_eq!(balance.remaining, Some(remaining));
+            assert_eq!(balance.remaining_kind, None);
             assert_eq!(balance.is_valid, Some(true));
         }
     }
@@ -945,6 +980,7 @@ mod tests {
         assert_eq!(balance.total, Some(50.0));
         assert_eq!(balance.remaining, Some(42.5));
         assert_eq!(balance.used, Some(7.5));
+        assert_eq!(balance.remaining_kind, None);
     }
 
     #[tokio::test]
@@ -978,6 +1014,7 @@ mod tests {
         assert_eq!(balance.total, Some(50.0));
         assert_eq!(balance.remaining, Some(42.5));
         assert_eq!(balance.used, Some(7.5));
+        assert_eq!(balance.remaining_kind, Some(RemainingKind::KeyLimit));
     }
 
     #[tokio::test]

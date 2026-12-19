@@ -4925,6 +4925,8 @@
     "used": "{{value}}% 사용됨",
     "usedUp": "소진됨",
     "balance": "잔액 {{value}}",
+    "remainingLimit": "남은 한도 {{value}}",
+    "usedAmount": "사용됨 {{value}}",
     "planExpired": "요금제 만료됨",
     "failed": "할당량 조회 실패",
     "reason": {

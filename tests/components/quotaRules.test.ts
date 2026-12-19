@@ -11,6 +11,7 @@ import {
   hasPendingTimestamp,
   lineHint,
   pickLines,
+  remainingLimitLine,
   resetCreditsLine,
   resolveQuotaLine,
   shortDate,
@@ -26,6 +27,8 @@ const t = ((key: string, options?: Record<string, unknown>) => {
     "quota.tierUsed": "{{labelSp}}已用 {{value}}%",
     "quota.used": "已用 {{value}}%",
     "quota.balance": "余额 {{value}}",
+    "quota.remainingLimit": "Remaining limit {{value}}",
+    "quota.usedAmount": "Used {{value}}",
     "quota.tierShort": "{{label}} {{value}}%",
     "quota.resetCredits.left": "重置剩余 {{count}} 次",
     "quota.resetCredits.short": "重置 {{count}} 次",
@@ -150,6 +153,70 @@ describe("quota lines", () => {
     });
     expect(balanceLine(t, { remaining: -0 }).text).toBe("余额 0.00");
     expect(balanceLine(t, { remaining: -0.004 }).text).toBe("余额 0.00");
+  });
+
+  it("labels OpenRouter key limits as remaining or used, never as balance", () => {
+    const line = (
+      display: "left" | "used",
+      {
+        remaining = 42.5,
+        total = 50,
+        used = 7.5,
+      }: {
+        remaining?: number;
+        total?: number | null;
+        used?: number | null;
+      } = {},
+    ) =>
+      remainingLimitLine(t, {
+        key: "openrouter",
+        remaining,
+        total,
+        used,
+        unit: "USD",
+        display,
+      });
+
+    expect(line("left")).toMatchObject({
+      text: "Remaining limit 42.50 USD",
+      tone: "normal",
+      left: 85,
+      display: "left",
+      emphasis: "42.50 USD",
+    });
+    expect(barPercent(line("left"))).toBe(85);
+
+    expect(line("used")).toMatchObject({
+      text: "Used 7.50 USD",
+      tone: "normal",
+      left: 85,
+      display: "used",
+      emphasis: "7.50 USD",
+      bar: 15,
+    });
+    expect(barPercent(line("used"))).toBe(15);
+
+    expect(line("used", { remaining: 5, total: 100, used: 95 })).toMatchObject({
+      text: "Used 95.00 USD",
+      tone: "warning",
+      left: 5,
+    });
+    expect(line("used", { remaining: 0, total: 50, used: 50 })).toMatchObject({
+      text: "Used 50.00 USD",
+      tone: "danger",
+      emphasis: undefined,
+    });
+
+    expect(
+      remainingLimitLine(t, {
+        remaining: 42.5,
+        total: 50,
+        used: null,
+        unit: "USD",
+        display: "used",
+      }).text,
+    ).toBe("Used 7.50 USD");
+    expect(barPercent(line("left", { total: null }))).toBe(100);
   });
 
   it("shows a failed query as a red line plus a gray reason", () => {
