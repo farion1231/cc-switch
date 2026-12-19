@@ -2161,6 +2161,7 @@
     "fetchModelsNeedEndpoint": "먼저 API 엔드포인트를 입력하세요.",
     "fetchModelsNeedConfig": "먼저 API 엔드포인트와 API 키를 입력하세요.",
     "fetchModelsAuthFailed": "API 키가 유효하지 않거나 권한이 부족합니다.",
+    "fetchModelsAccessDenied": "모델 목록을 가져오는 중 접근 거부 페이지가 반환되었습니다(HTTP {{status}}). API 주소와 접근 제한을 확인하세요.",
     "fetchModelsNotSupported": "이 공급자는 모델 목록 가져오기를 지원하지 않습니다.",
     "fetchModelsEndpointNotFound": "사용 가능한 모델 목록 엔드포인트를 찾지 못했습니다. Base URL을 확인하거나 공급자가 모델 목록 API를 제공하는지 확인하세요.",
     "fetchModelsTimeout": "요청 시간이 초과되었습니다. 네트워크 연결을 확인하세요.",

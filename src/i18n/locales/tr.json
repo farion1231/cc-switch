@@ -2074,6 +2074,7 @@
     "fetchModelsNeedEndpoint": "Lütfen önce API uç noktasını doldurun",
     "fetchModelsNeedConfig": "Lütfen önce API uç noktasını ve API Anahtarını doldurun",
     "fetchModelsAuthFailed": "API Anahtarı geçersiz veya izni yok",
+    "fetchModelsAccessDenied": "Model listesi alınırken sunucu bir erişim reddi sayfası döndürdü (HTTP {{status}}). API adresini ve erişim kısıtlamalarını kontrol edin.",
     "fetchModelsNotSupported": "Bu sağlayıcı model listesinin getirilmesini desteklemiyor",
     "fetchModelsEndpointNotFound": "Ulaşılabilir model uç noktası bulunamadı. Lütfen Temel URL'yi kontrol edin veya sağlayıcının bu API'yi gösterip göstermediğini onaylayın.",
     "fetchModelsTimeout": "İstek zaman aşımına uğradı, lütfen ağ bağlantısını kontrol edin",

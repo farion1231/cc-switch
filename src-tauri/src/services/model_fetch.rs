@@ -186,7 +186,13 @@ pub async fn fetch_models(
             "[ModelFetch] Trying endpoint: {}",
             crate::url_for_log_with_secrets(url, &known_secrets)
         );
-        let request = crate::proxy::http_client::get_for_url(url)
+        // 重定向到其他主机时，reqwest 不会剥掉供应商自定义的凭据头。
+        let client = if request_headers.is_some_and(|headers| !headers.is_empty()) {
+            crate::proxy::http_client::no_redirect_for_url(url)?
+        } else {
+            crate::proxy::http_client::get_for_url(url)
+        };
+        let request = client
             .get(url)
             .headers(headers.clone())
             .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS));
@@ -431,6 +437,35 @@ fn ends_with_version_segment(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn model_fetch_sends_custom_headers_only_to_the_configured_endpoint() {
+        let app = axum::Router::new().route(
+            "/gemini/v1beta/models",
+            axum::routing::get(|headers: HeaderMap| async move {
+                assert_eq!(headers["x-tenant-key"], "tenant-secret");
+                assert_eq!(headers["x-goog-api-key"], "test-key");
+                axum::response::Redirect::temporary("/login")
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let headers = BTreeMap::from([("X-Tenant-Key".into(), "tenant-secret".into())]);
+        let result = fetch_models(
+            &format!("http://{addr}/gemini"),
+            "test-key",
+            false,
+            None,
+            None,
+            Some("google-generative-ai"),
+            Some(&headers),
+            false,
+        )
+        .await;
+        server.abort();
+        assert!(result.unwrap_err().starts_with("HTTP 307"));
+    }
 
     #[test]
     fn model_fetch_headers_follow_pi_api_format() {
