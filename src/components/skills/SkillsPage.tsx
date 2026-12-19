@@ -50,6 +50,7 @@ import { MatrixSearch } from "@/components/mcp/AppMatrix";
 import { CHECKBOX_CLASS } from "@/components/mcp/formBits";
 import { countRepoSkills, displayRepoBranch } from "./RepoManagerPanel";
 import { describeRepoFailures, repoFailureKey } from "./repoFailures";
+import { useAmbiguousSkillKeys } from "./useAmbiguousSkillKeys";
 import { GITHUB_HOST, repoWebUrl } from "./repoUrl";
 import { APP_IDS_WITH } from "@/config/appSpecs";
 
@@ -384,21 +385,7 @@ export function SkillsPage({
     [discoverable],
   );
 
-  // 同一仓库里同名（SKILL.md 的 name 相同）但路径不同的行：只看名字、仓库和描述分不出来，
-  // 这些行在仓库名后面加上仓库内的路径。按全部行算，搜索过滤时标注不会忽隐忽现。
-  const ambiguousRowKeys = useMemo(() => {
-    const groups = new Map<string, string[]>();
-    for (const row of repoRows) {
-      const id =
-        `${row.skill.repoHost || GITHUB_HOST}/${row.repoOwner}/${row.repoName}:${row.name}`.toLowerCase();
-      groups.set(id, [...(groups.get(id) ?? []), row.key]);
-    }
-    const result = new Set<string>();
-    for (const keys of groups.values()) {
-      if (keys.length > 1) keys.forEach((key) => result.add(key));
-    }
-    return result;
-  }, [repoRows]);
+  const ambiguousRowKeys = useAmbiguousSkillKeys(discoverable);
 
   const skillsShRows: DiscoverRow[] = useMemo(
     () =>
@@ -526,14 +513,6 @@ export function SkillsPage({
   };
 
   // ─── 渲染 ───────────────────────────────────────────────────────────
-  const installToLabel =
-    installTargets.length <= 2
-      ? names(installTargets)
-      : t("skillsPage.installTo.many", {
-          first: APP_DISPLAY_NAME[installTargets[0]],
-          count: installTargets.length,
-        });
-
   const loadingList = isSkillsSh
     ? (loadingSkillsSh || fetchingSkillsSh) && accumulated.length === 0
     : loadingDiscoverable || (fetchingDiscoverable && !discoverable?.length);
@@ -733,10 +712,6 @@ export function SkillsPage({
           )}
         <div className="flex-1" />
         <InstallToPopover
-          label={installToLabel}
-          fullLabel={t("skillsPage.installTo.button", {
-            apps: names(installTargets),
-          })}
           visibleAppIds={visibleAppIds}
           targets={installTargets}
           onChange={onInstallTargetsChange}
@@ -996,20 +971,31 @@ export function SkillsPage({
 }
 
 // ─── 「安装到」弹层 ──────────────────────────────────────────────────────
-function InstallToPopover({
-  label,
-  fullLabel,
+export function InstallToPopover({
+  disabled,
+  align = "end",
   visibleAppIds,
   targets,
   onChange,
 }: {
-  label: string;
-  fullLabel: string;
+  disabled?: boolean;
+  align?: "start" | "end";
   visibleAppIds: AppId[];
   targets: AppId[];
   onChange: (apps: AppId[]) => void;
 }) {
   const { t } = useTranslation();
+  const names = targets
+    .map((app) => APP_DISPLAY_NAME[app])
+    .join(t("mcpPage.listSeparator"));
+  const label =
+    targets.length <= 2
+      ? names
+      : t("skillsPage.installTo.many", {
+          first: APP_DISPLAY_NAME[targets[0]],
+          count: targets.length,
+        });
+
   const apps = APP_IDS_WITH.skills.filter((app) => visibleAppIds.includes(app));
   return (
     <Popover>
@@ -1018,7 +1004,8 @@ function InstallToPopover({
           type="button"
           variant="neutral"
           size="compact"
-          title={fullLabel}
+          disabled={disabled}
+          title={t("skillsPage.installTo.button", { apps: names })}
           className="min-w-0 shrink pe-2.5"
         >
           <span className="min-w-0 truncate">
@@ -1029,10 +1016,13 @@ function InstallToPopover({
         </Button>
       </PopoverTrigger>
       <PopoverContent
-        align="end"
+        align={align}
         sideOffset={6}
         collisionPadding={8}
-        className={cn(POPOVER_CLASS, "flex w-[280px] flex-col gap-2.5 p-3")}
+        className={cn(
+          POPOVER_CLASS,
+          "flex max-h-[var(--radix-popover-content-available-height)] w-[280px] flex-col gap-2.5 overflow-y-auto p-3",
+        )}
       >
         <div className="flex items-center gap-0.5">
           <h3 className="m-0 text-caption font-semibold text-fg-2">
@@ -1054,6 +1044,7 @@ function InstallToPopover({
                   type="checkbox"
                   className={CHECKBOX_CLASS}
                   checked={checked}
+                  disabled={disabled || (checked && targets.length === 1)}
                   onChange={(event) => {
                     const next = event.target.checked
                       ? [...targets, app]
