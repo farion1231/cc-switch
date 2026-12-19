@@ -227,6 +227,10 @@ pub async fn update_skill(
 /// 设置某个 Skill 更新时保留的本地文件白名单。
 ///
 /// 路径必须是相对 Skill 目录的文件路径；最多 64 项，任一项不合法会拒绝整个请求。
+///
+/// # Errors
+///
+/// 路径不合法、去重后超过 64 项、Skill 不存在或数据库读写失败时返回错误。
 #[tauri::command]
 pub async fn set_skill_preserve_files(
     id: String,

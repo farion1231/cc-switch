@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
 import { V7Dialog } from "@/components/mcp/formBits";
 import type { InstalledSkill } from "@/lib/api/skills";
 
@@ -52,12 +53,11 @@ export function SkillPreserveFilesDialog({
 
       <label className="flex flex-col gap-1.5 text-body font-medium">
         {t("skillsPage.preserveDialog.label")}
-        <textarea
-          className="min-h-[120px] w-full resize-y rounded-panel border border-border bg-surface p-3 font-mono text-caption text-fg-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        <Textarea
+          className="min-h-[120px] w-full resize-y p-3 font-mono text-caption text-fg-1"
           value={text}
           onChange={(event) => setText(event.target.value)}
           placeholder={t("skillsPage.preserveDialog.placeholder")}
-          spellCheck={false}
           disabled={isSaving}
         />
       </label>

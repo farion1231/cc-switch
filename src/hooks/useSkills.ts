@@ -686,8 +686,8 @@ export function useUpdateSkill() {
 
 /**
  * 保存某个 Skill 的更新保留文件白名单。
- * mutation 入参为 `{ id, files }`，成功时只合并返回的 `preserveFiles`；
- * 列表接口额外计算的 Pi/Omp 原生目录状态不能被这个响应覆盖。
+ * mutation 入参为 `{ id, files }`，成功时用返回的 `InstalledSkill` 更新缓存行的白名单；
+ * 只合并 `preserveFiles`，保留列表接口给出的其它字段。
  */
 export function useSetSkillPreserveFiles() {
   const queryClient = useQueryClient();

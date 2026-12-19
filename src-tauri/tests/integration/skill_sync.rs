@@ -1,3 +1,5 @@
+//! Skill 同步集成测试：未托管 Skill 清理、卸载备份与恢复等流程。
+
 use std::fs;
 
 use cc_switch_lib::{

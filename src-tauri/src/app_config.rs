@@ -1,3 +1,5 @@
+//! 应用配置与已安装 Skill 的数据模型：应用类型、Provider 配置和设置结构。
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::str::FromStr;

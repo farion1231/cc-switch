@@ -780,6 +780,22 @@ describe("UnifiedSkillsPanel", () => {
     ).toBeInTheDocument();
   });
 
+  it("does not offer the preserve whitelist menu for a local Skill", async () => {
+    m.installed = [makeSkill({ repoOwner: undefined, repoName: undefined })];
+    renderPanel();
+
+    await waitForOverlayTransition();
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.rowMoreAria" }),
+    );
+    await screen.findByRole("menuitem", { name: "skillsPage.openDir" });
+    expect(
+      screen.queryByRole("menuitem", {
+        name: "skillsPage.preserveDialog.menu",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
   it("switches Installed / Discover with page tabs", async () => {
     m.installed = [makeSkill()];
     renderPanel();

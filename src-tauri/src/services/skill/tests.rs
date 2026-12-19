@@ -1,3 +1,5 @@
+//! Skill 服务测试：路径校验、更新时本地保留、安装卸载、同步和迁移等流程。
+
 use super::*;
 use crate::test_support::EnvVars;
 use tempfile::tempdir;
@@ -5547,14 +5549,16 @@ fn preserve_local_files_keeps_upstream_version_and_skips_unlisted_or_invalid_pat
     fs::write(new.join("same-name.txt"), "upstream").unwrap();
     fs::write(old.join("local-only.txt"), "kept").unwrap();
     fs::write(old.join("ignored.txt"), "dropped").unwrap();
+    fs::create_dir_all(old.join("config")).unwrap();
+    fs::create_dir_all(new.join("config")).unwrap();
 
     let preserved = SkillService::preserve_local_files(
         &old,
         &new,
         &[
             "same-name.txt".to_string(),
+            "config/../local-only.txt".to_string(),
             "local-only.txt".to_string(),
-            "../outside".to_string(),
         ],
     )
     .unwrap();
@@ -5593,11 +5597,59 @@ fn preserve_local_files_skips_an_upstream_parent_path_conflict() {
 }
 
 #[test]
+fn preserve_local_files_skips_a_regular_file_at_an_old_parent_path() {
+    let root = tempdir().expect("tempdir");
+    let old = root.path().join("old");
+    let new = root.path().join("new");
+    fs::create_dir_all(&old).unwrap();
+    fs::create_dir_all(&new).unwrap();
+    fs::write(old.join("config"), "old stale file").unwrap();
+
+    let preserved =
+        SkillService::preserve_local_files(&old, &new, &["config/runtime.conf".to_string()])
+            .unwrap();
+
+    assert!(preserved.is_empty());
+    assert!(!new.join("config").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn preserve_local_files_does_not_follow_a_symlinked_source_parent() {
+    let root = tempdir().expect("tempdir");
+    let old = root.path().join("old");
+    let new = root.path().join("new");
+    let outside = root.path().join("outside");
+    fs::create_dir_all(&old).unwrap();
+    fs::create_dir_all(&new).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("runtime.conf"), "outside secret").unwrap();
+    std::os::unix::fs::symlink(&outside, old.join("config")).unwrap();
+
+    let preserved =
+        SkillService::preserve_local_files(&old, &new, &["config/runtime.conf".to_string()])
+            .unwrap();
+
+    assert!(preserved.is_empty());
+    assert!(!new.join("config").exists());
+}
+
+#[test]
 #[serial_test::serial]
 fn set_preserve_files_validates_and_normalizes_the_whole_list() {
+    let temp = tempdir().expect("tempdir");
+    let _home = TestHomeGuard::set(temp.path());
+    let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
+    let _omp_dir = crate::omp_config::test_support::TestAgentDir::new();
     let db = Arc::new(Database::memory().expect("memory db"));
     let installed = poisoned_skill("owner/repo:demo", "demo");
     db.save_skill(&installed).expect("seed skill");
+    for app in [AppType::Pi, AppType::Omp] {
+        let app_dir = SkillService::get_app_skills_dir(&app)
+            .expect("resolve test app skills dir")
+            .join(&installed.directory);
+        fs::create_dir_all(app_dir).expect("create native skill directory");
+    }
 
     let updated = SkillService::set_preserve_files(
         &db,
@@ -5613,15 +5665,18 @@ fn set_preserve_files_validates_and_normalizes_the_whole_list() {
         updated.preserve_files,
         vec![".env".to_string(), "config/runtime.conf".to_string()]
     );
+    assert!(updated.apps.pi);
+    assert!(updated.apps.omp);
 
     let before = db
         .get_installed_skill(&installed.id)
         .unwrap()
         .unwrap()
         .preserve_files;
-    assert!(
-        SkillService::set_preserve_files(&db, &installed.id, &["../escape".to_string()]).is_err()
-    );
+    let invalid_error =
+        SkillService::set_preserve_files(&db, &installed.id, &["../escape".to_string()])
+            .expect_err("invalid path must fail");
+    assert!(invalid_error.to_string().contains("路径不合法"));
     assert_eq!(
         db.get_installed_skill(&installed.id)
             .unwrap()
@@ -5631,7 +5686,18 @@ fn set_preserve_files_validates_and_normalizes_the_whole_list() {
         "a rejected list must leave the existing whitelist unchanged"
     );
 
-    let too_many: Vec<String> = (0..65).map(|index| format!("file-{index}")).collect();
-    assert!(SkillService::set_preserve_files(&db, &installed.id, &too_many).is_err());
-    assert!(SkillService::set_preserve_files(&db, "missing", &[]).is_err());
+    let mut at_limit: Vec<String> = (0..64).map(|index| format!("file-{index}")).collect();
+    at_limit.push(at_limit[0].clone());
+    let updated = SkillService::set_preserve_files(&db, &installed.id, &at_limit)
+        .expect("64 unique files after deduplication must be accepted");
+    assert_eq!(updated.preserve_files.len(), 64);
+
+    let mut too_many: Vec<String> = (0..64).map(|index| format!("file-{index}")).collect();
+    too_many.push("one-too-many".to_string());
+    let limit_error = SkillService::set_preserve_files(&db, &installed.id, &too_many)
+        .expect_err("more than 64 unique files must fail");
+    assert!(limit_error.to_string().contains("最多 64 项"));
+    let missing_error =
+        SkillService::set_preserve_files(&db, "missing", &[]).expect_err("missing Skill must fail");
+    assert!(missing_error.to_string().contains("Skill not found"));
 }

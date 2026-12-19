@@ -108,13 +108,9 @@ impl Database {
 
     /// 获取单个已安装的 Skill
     pub fn get_installed_skill(&self, id: &str) -> Result<Option<InstalledSkill>, AppError> {
-        let preserve_files = match self.load_skill_preserve_files_map() {
-            Ok(map) => map,
-            Err(error) => {
-                log::warn!("读取 Skill 本地保留文件白名单失败，按空白名单处理: {error}");
-                BTreeMap::new()
-            }
-        };
+        // 更新流程依赖这个读取结果来决定复制哪些本地文件；解析失败时必须报错，
+        // 不能让更新把损坏的白名单当成空名单后删除本地配置。
+        let preserve_files = self.load_skill_preserve_files_map()?;
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
             .prepare(&format!("{INSTALLED_SKILL_SELECT} WHERE id = ?1"))
@@ -318,7 +314,11 @@ impl Database {
 
     /// 只更新更新时保留的本地文件清单。
     ///
-    /// 成功更新返回 `true`；Skill 不存在返回 `false`。设置值无法解析或写入失败时返回错误。
+    /// 成功更新返回 `true`；Skill 不存在返回 `false`。
+    ///
+    /// # Errors
+    ///
+    /// `skill_preserve_files` 设置值无法解析或数据库写入失败时返回错误。
     pub fn update_skill_preserve_files(
         &self,
         id: &str,
@@ -636,12 +636,6 @@ mod tests {
         assert!(db
             .update_skill_preserve_files(&installed.id, &[".env".to_string()])
             .is_err());
-        assert_eq!(
-            db.get_installed_skill(&installed.id)
-                .unwrap()
-                .unwrap()
-                .preserve_files,
-            Vec::<String>::new()
-        );
+        assert!(db.get_installed_skill(&installed.id).is_err());
     }
 }

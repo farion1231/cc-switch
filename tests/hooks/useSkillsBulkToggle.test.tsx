@@ -6,6 +6,7 @@ import {
   useBulkToggleSkillApp,
   useDeleteSkillBackup,
   useRestoreSkillBackup,
+  useSetSkillPreserveFiles,
   useToggleSkillApp,
   useUninstallSkill,
   useUpdateSkill,
@@ -21,6 +22,7 @@ const restoreBackupMock = vi.hoisted(() => vi.fn());
 const uninstallMock = vi.hoisted(() => vi.fn());
 const deleteBackupMock = vi.hoisted(() => vi.fn());
 const updateSkillMock = vi.hoisted(() => vi.fn());
+const setPreserveFilesMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/api/skills", () => ({
   skillsApi: {
@@ -29,6 +31,7 @@ vi.mock("@/lib/api/skills", () => ({
     uninstallUnified: uninstallMock,
     deleteBackup: deleteBackupMock,
     updateSkill: updateSkillMock,
+    setSkillPreserveFiles: setPreserveFilesMock,
   },
 }));
 
@@ -47,6 +50,7 @@ describe("Skills management mutation hooks", () => {
     uninstallMock.mockReset();
     deleteBackupMock.mockReset();
     updateSkillMock.mockReset();
+    setPreserveFilesMock.mockReset();
   });
 
   it("stays pending until the refreshed skill list is available", async () => {
@@ -441,5 +445,59 @@ describe("Skills management mutation hooks", () => {
     expect(
       queryClient.getQueryData<SkillBackupEntry[]>(["skills", "backups"]),
     ).toEqual([{ backupId: "backup-2" }]);
+  });
+
+  it("merges the saved preserveFiles without overwriting cached Pi/Omp state", async () => {
+    const cached: InstalledSkill = {
+      id: "alpha",
+      name: "Alpha",
+      directory: "alpha",
+      apps: {
+        claude: false,
+        codex: false,
+        gemini: false,
+        opencode: false,
+        openclaw: false,
+        hermes: false,
+        pi: true,
+        omp: true,
+      },
+      installedAt: 0,
+      updatedAt: 0,
+      preserveFiles: [".env"],
+    };
+    const other: InstalledSkill = { ...cached, id: "beta", directory: "beta" };
+    const saved = {
+      ...cached,
+      apps: { ...cached.apps, pi: false, omp: false },
+      preserveFiles: [".env", "runtime.conf"],
+    };
+    setPreserveFilesMock.mockResolvedValueOnce(saved);
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    queryClient.setQueryData<InstalledSkill[]>(
+      ["skills", "installed"],
+      [cached, other],
+    );
+    const { result } = renderHook(() => useSetSkillPreserveFiles(), {
+      wrapper: createWrapper(queryClient),
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync({
+        id: "alpha",
+        files: [".env", "runtime.conf"],
+      });
+    });
+
+    const updated = queryClient.getQueryData<InstalledSkill[]>([
+      "skills",
+      "installed",
+    ]);
+    expect(updated?.[0].preserveFiles).toEqual([".env", "runtime.conf"]);
+    expect(updated?.[0].apps.pi).toBe(true);
+    expect(updated?.[0].apps.omp).toBe(true);
+    expect(updated?.[1]).toBe(other);
   });
 });
