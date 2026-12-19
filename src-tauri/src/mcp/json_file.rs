@@ -3,12 +3,14 @@
 //! 写入只替换条目的传输字段并标记 `enabled: true`；条目上的其他字段、用户自己加的
 //! 服务器和顶层其他字段都原样保留。坏文件报错，不覆盖。
 
-use crate::app_config::{AppType, McpApps, McpServer};
+use crate::app_config::{AppType, McpApps};
 use crate::config::atomic_write_private;
 use crate::error::AppError;
 use crate::store::AppState;
 use serde_json::{json, Value};
 use std::{fs, path::Path, path::PathBuf, sync::Mutex};
+
+use super::import_common::{import_entries, ImportAdapter};
 
 pub(crate) struct JsonMcpFile {
     /// 错误信息里的应用名
@@ -114,71 +116,12 @@ impl JsonMcpFile {
         selection: super::ImportSelection<'_>,
     ) -> Result<usize, AppError> {
         let document = self.read(&(self.path)())?;
-        let (mut existing, unreadable) = state
-            .db
-            .get_mcp_server_rows()?
-            .into_readable_and_unreadable_ids();
-        let mut count = 0;
-        let mut skipped = Vec::new();
-        for (id, native) in document["mcpServers"].as_object().into_iter().flatten() {
-            if super::outside_selection(selection, id) {
-                continue;
-            }
-            if unreadable.contains(id) {
-                skipped.push(format!("'{id}': stored server is unreadable"));
-                continue;
-            }
-            let mut spec = self.unified_spec(native);
-            if super::validation::validate_server_spec(&spec).is_err() {
-                skipped.push(format!("'{id}': invalid transport configuration"));
-                continue;
-            }
-            let enabled = native
-                .get("enabled")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
-            spec.as_object_mut().unwrap().remove("enabled");
-            let server = if let Some(mut server) = existing.shift_remove(id) {
-                if self.transport_spec(&server.server) != self.transport_spec(&spec) {
-                    skipped.push(format!("'{id}': conflicts with an existing server"));
-                    continue;
-                }
-                server.apps.set_enabled_for(&self.app, enabled);
-                server
-            } else {
-                count += 1;
-                let mut apps = McpApps::default();
-                apps.set_enabled_for(&self.app, enabled);
-                McpServer {
-                    id: id.clone(),
-                    name: id.clone(),
-                    server: spec,
-                    apps,
-                    description: None,
-                    homepage: None,
-                    docs: None,
-                    tags: vec![],
-                }
-            };
-            state.db.save_mcp_server(&server)?;
-        }
-        if skipped.is_empty() {
-            Ok(count)
-        } else {
-            Err(AppError::InvalidInput(format!(
-                "Imported {count} {} MCP servers; skipped {}. Native configurations were preserved.",
-                self.import_label,
-                skipped.join("; ")
-            )))
-        }
-    }
-
-    fn transport_spec(&self, spec: &Value) -> Value {
-        let mut spec = self.unified_spec(spec);
-        if let Some(object) = spec.as_object_mut() {
-            object.retain(|key, _| self.transport_fields().contains(&key.as_str()));
-        }
-        spec
+        import_entries(
+            state,
+            selection,
+            document["mcpServers"].as_object(),
+            &JsonImportAdapter(self),
+        )
     }
 
     /// 原生条目 → 统一结构
@@ -212,5 +155,36 @@ impl JsonMcpFile {
             native["transport"] = json!("sse");
         }
         native
+    }
+}
+
+struct JsonImportAdapter<'a>(&'a JsonMcpFile);
+
+impl ImportAdapter for JsonImportAdapter<'_> {
+    fn import_label(&self) -> &'static str {
+        self.0.import_label
+    }
+
+    fn unified_spec(&self, native: &Value) -> Value {
+        self.0.unified_spec(native)
+    }
+
+    fn transport_fields(&self) -> &'static [&'static str] {
+        self.0.transport_fields()
+    }
+
+    fn native_state_field(&self) -> &'static str {
+        "enabled"
+    }
+
+    fn enabled(&self, _id: &str, native: &Value) -> bool {
+        native
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    }
+
+    fn set_enabled(&self, apps: &mut McpApps, enabled: bool) {
+        apps.set_enabled_for(&self.0.app, enabled);
     }
 }

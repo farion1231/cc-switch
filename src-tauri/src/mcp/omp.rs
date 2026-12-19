@@ -1,11 +1,12 @@
 //! OMP-native MCP state: preserve per-server options and use the user denylist
 //! when disabling so project and foreign discovery cannot reactivate a server.
-use crate::app_config::{McpApps, McpServer};
+use crate::app_config::McpApps;
 use crate::error::AppError;
 use crate::store::AppState;
 use serde_json::{json, Value};
 use std::sync::Mutex;
 
+use super::import_common::{import_entries, ImportAdapter};
 use super::pi::{transport_spec, unified_spec, TRANSPORT_FIELDS};
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -215,56 +216,42 @@ pub(crate) fn import(
     selection: super::ImportSelection<'_>,
 ) -> Result<usize, AppError> {
     let document = read_document()?;
-    let (mut existing, unreadable) = state
-        .db
-        .get_mcp_server_rows()?
-        .into_readable_and_unreadable_ids();
-    let mut count = 0;
-    let mut skipped = Vec::new();
-    let servers = document.get("mcpServers").and_then(Value::as_object);
-    for (id, native) in servers.into_iter().flatten() {
-        if super::outside_selection(selection, id) {
-            continue;
-        }
-        if unreadable.contains(id) {
-            skipped.push(format!("'{id}': stored server is unreadable"));
-            continue;
-        }
-        let mut spec = unified_spec(native);
-        if super::validation::validate_server_spec(&spec).is_err() {
-            skipped.push(format!("'{id}': invalid transport configuration"));
-            continue;
-        }
-        let enabled = native_enabled(&document, id, native);
-        spec.as_object_mut().unwrap().remove("enabled");
-        let server = if let Some(mut server) = existing.shift_remove(id) {
-            if transport_spec(&server.server) != transport_spec(&spec) {
-                skipped.push(format!("'{id}': conflicts with an existing server"));
-                continue;
-            }
-            server.apps.omp = enabled;
-            server
-        } else {
-            count += 1;
-            McpServer {
-                id: id.clone(),
-                name: id.clone(),
-                server: spec,
-                apps: McpApps {
-                    omp: enabled,
-                    ..Default::default()
-                },
-                description: None,
-                homepage: None,
-                docs: None,
-                tags: vec![],
-            }
-        };
-        state.db.save_mcp_server(&server)?;
+    import_entries(
+        state,
+        selection,
+        document.get("mcpServers").and_then(Value::as_object),
+        &OmpImportAdapter {
+            document: &document,
+        },
+    )
+}
+
+struct OmpImportAdapter<'a> {
+    document: &'a Value,
+}
+
+impl ImportAdapter for OmpImportAdapter<'_> {
+    fn import_label(&self) -> &'static str {
+        "Oh My Pi"
     }
-    if skipped.is_empty() {
-        Ok(count)
-    } else {
-        Err(AppError::InvalidInput(format!("Imported {count} Oh My Pi MCP servers; skipped {}. Native configurations were preserved.", skipped.join("; "))))
+
+    fn unified_spec(&self, native: &Value) -> Value {
+        unified_spec(native)
+    }
+
+    fn transport_fields(&self) -> &'static [&'static str] {
+        &TRANSPORT_FIELDS
+    }
+
+    fn native_state_field(&self) -> &'static str {
+        "enabled"
+    }
+
+    fn enabled(&self, id: &str, native: &Value) -> bool {
+        native_enabled(self.document, id, native)
+    }
+
+    fn set_enabled(&self, apps: &mut McpApps, enabled: bool) {
+        apps.omp = enabled;
     }
 }

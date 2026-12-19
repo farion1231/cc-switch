@@ -1,9 +1,11 @@
-use crate::app_config::{McpApps, McpServer};
+use crate::app_config::McpApps;
 use crate::config::atomic_write_private;
 use crate::error::AppError;
 use crate::store::AppState;
 use serde_json::{json, Value};
 use std::{fs, path::Path, sync::Mutex};
+
+use super::import_common::{import_entries, ImportAdapter};
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 const TRANSPORT_FIELDS: [&str; 6] = ["command", "args", "env", "url", "headers", "type"];
@@ -119,72 +121,12 @@ pub(crate) fn discover_ids() -> Result<Vec<String>, AppError> {
 
 pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result<usize, AppError> {
     let document = read(&crate::agy_config::customizations_dir().join("mcp_config.json"))?;
-    let (mut existing, unreadable) = state
-        .db
-        .get_mcp_server_rows()?
-        .into_readable_and_unreadable_ids();
-    let mut count = 0;
-    let mut skipped = Vec::new();
-    for (id, native) in document["mcpServers"].as_object().into_iter().flatten() {
-        if super::outside_selection(selection, id) {
-            continue;
-        }
-        if unreadable.contains(id) {
-            skipped.push(format!("'{id}': stored server is unreadable"));
-            continue;
-        }
-        let mut spec = unified_spec(native);
-        if super::validation::validate_server_spec(&spec).is_err() {
-            skipped.push(format!("'{id}': invalid transport configuration"));
-            continue;
-        }
-        let enabled = native
-            .get("disabled")
-            .and_then(Value::as_bool)
-            .map(|disabled| !disabled)
-            .unwrap_or(true);
-        spec.as_object_mut().unwrap().remove("disabled");
-        let server = if let Some(mut server) = existing.shift_remove(id) {
-            if transport_spec(&server.server) != transport_spec(&spec) {
-                skipped.push(format!("'{id}': conflicts with an existing server"));
-                continue;
-            }
-            server.apps.agy = enabled;
-            server
-        } else {
-            count += 1;
-            McpServer {
-                id: id.clone(),
-                name: id.clone(),
-                server: spec,
-                apps: McpApps {
-                    agy: enabled,
-                    ..Default::default()
-                },
-                description: None,
-                homepage: None,
-                docs: None,
-                tags: vec![],
-            }
-        };
-        state.db.save_mcp_server(&server)?;
-    }
-    if skipped.is_empty() {
-        Ok(count)
-    } else {
-        Err(AppError::InvalidInput(format!(
-            "Imported {count} Antigravity MCP servers; skipped {}. Native configurations were preserved.",
-            skipped.join("; ")
-        )))
-    }
-}
-
-fn transport_spec(spec: &Value) -> Value {
-    let mut spec = unified_spec(spec);
-    if let Some(object) = spec.as_object_mut() {
-        object.retain(|key, _| TRANSPORT_FIELDS.contains(&key.as_str()));
-    }
-    spec
+    import_entries(
+        state,
+        selection,
+        document["mcpServers"].as_object(),
+        &AgyImportAdapter,
+    )
 }
 
 fn unified_spec(native: &Value) -> Value {
@@ -203,6 +145,38 @@ fn unified_spec(native: &Value) -> Value {
         spec["type"] = json!("stdio");
     }
     spec
+}
+
+struct AgyImportAdapter;
+
+impl ImportAdapter for AgyImportAdapter {
+    fn import_label(&self) -> &'static str {
+        "Antigravity"
+    }
+
+    fn unified_spec(&self, native: &Value) -> Value {
+        unified_spec(native)
+    }
+
+    fn transport_fields(&self) -> &'static [&'static str] {
+        &TRANSPORT_FIELDS
+    }
+
+    fn native_state_field(&self) -> &'static str {
+        "disabled"
+    }
+
+    fn enabled(&self, _id: &str, native: &Value) -> bool {
+        native
+            .get("disabled")
+            .and_then(Value::as_bool)
+            .map(|disabled| !disabled)
+            .unwrap_or(true)
+    }
+
+    fn set_enabled(&self, apps: &mut McpApps, enabled: bool) {
+        apps.agy = enabled;
+    }
 }
 
 #[cfg(test)]

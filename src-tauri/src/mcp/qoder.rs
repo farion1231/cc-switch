@@ -1,10 +1,12 @@
-use crate::app_config::{AppType, McpApps, McpServer};
+use crate::app_config::McpApps;
 use crate::error::AppError;
 use crate::jsonc_document::JsoncDocument;
 use crate::qoder_config::{current_edition, settings_write_lock as write_lock, QoderEdition};
 use crate::store::AppState;
 use serde_json::{json, Value};
 use std::{fs, path::Path};
+
+use super::import_common::{import_entries, ImportAdapter};
 
 const TRANSPORT_FIELDS: [&str; 8] = [
     "command",
@@ -117,76 +119,14 @@ pub(crate) fn discover_ids() -> Result<Vec<String>, AppError> {
 }
 
 pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result<usize, AppError> {
-    let app = &AppType::Qoder;
     let source = read(&settings_path(current_edition()))?;
     let document = source.value();
-    let (mut existing, unreadable) = state
-        .db
-        .get_mcp_server_rows()?
-        .into_readable_and_unreadable_ids();
-    let mut count = 0;
-    let mut skipped = Vec::new();
-    for (id, native) in document["mcpServers"].as_object().into_iter().flatten() {
-        if super::outside_selection(selection, id) {
-            continue;
-        }
-        if unreadable.contains(id) {
-            log::warn!("从 Qoder 导入 MCP 时跳过 '{id}'：库里同名的这一行读不出来");
-            continue;
-        }
-        let mut spec = unified_spec(native);
-        if super::validation::validate_server_spec(&spec).is_err() {
-            skipped.push(format!("'{id}': invalid transport configuration"));
-            continue;
-        }
-        let enabled = native
-            .get("disabled")
-            .and_then(Value::as_bool)
-            .map(|disabled| !disabled)
-            .unwrap_or(true);
-        spec.as_object_mut().unwrap().remove("disabled");
-        let server = if let Some(mut server) = existing.shift_remove(id) {
-            if transport_spec(&server.server) != transport_spec(&spec) {
-                skipped.push(format!("'{id}': conflicts with an existing server"));
-                continue;
-            }
-            server.apps.set_enabled_for(app, enabled);
-            server
-        } else {
-            count += 1;
-            McpServer {
-                id: id.clone(),
-                name: id.clone(),
-                server: spec,
-                apps: {
-                    let mut apps = McpApps::default();
-                    apps.set_enabled_for(app, enabled);
-                    apps
-                },
-                description: None,
-                homepage: None,
-                docs: None,
-                tags: vec![],
-            }
-        };
-        state.db.save_mcp_server(&server)?;
-    }
-    if skipped.is_empty() {
-        Ok(count)
-    } else {
-        Err(AppError::InvalidInput(format!(
-            "Imported {count} Qoder CLI MCP servers; skipped {}. Native configurations were preserved.",
-            skipped.join("; ")
-        )))
-    }
-}
-
-fn transport_spec(spec: &Value) -> Value {
-    let mut spec = unified_spec(spec);
-    if let Some(object) = spec.as_object_mut() {
-        object.retain(|key, _| TRANSPORT_FIELDS.contains(&key.as_str()));
-    }
-    spec
+    import_entries(
+        state,
+        selection,
+        document["mcpServers"].as_object(),
+        &QoderImportAdapter,
+    )
 }
 
 fn unified_spec(native: &Value) -> Value {
@@ -204,6 +144,42 @@ fn unified_spec(native: &Value) -> Value {
         spec["type"] = json!("stdio");
     }
     spec
+}
+
+struct QoderImportAdapter;
+
+impl ImportAdapter for QoderImportAdapter {
+    fn import_label(&self) -> &'static str {
+        "Qoder CLI"
+    }
+
+    fn unified_spec(&self, native: &Value) -> Value {
+        unified_spec(native)
+    }
+
+    fn transport_fields(&self) -> &'static [&'static str] {
+        &TRANSPORT_FIELDS
+    }
+
+    fn native_state_field(&self) -> &'static str {
+        "disabled"
+    }
+
+    fn enabled(&self, _id: &str, native: &Value) -> bool {
+        native
+            .get("disabled")
+            .and_then(Value::as_bool)
+            .map(|disabled| !disabled)
+            .unwrap_or(true)
+    }
+
+    fn set_enabled(&self, apps: &mut McpApps, enabled: bool) {
+        apps.qoder = enabled;
+    }
+
+    fn unreadable_warning_subject(&self) -> Option<&'static str> {
+        Some("Qoder")
+    }
 }
 
 #[cfg(test)]
