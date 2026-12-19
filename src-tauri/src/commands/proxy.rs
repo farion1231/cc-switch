@@ -281,9 +281,7 @@ pub async fn get_proxy_config_for_app(
     Ok(db.get_proxy_config_for_app(&app).await?)
 }
 
-/// 更新指定应用的代理配置
-///
-/// 更新应用级配置（enabled、auto_failover、超时、熔断器等）
+/// 更新指定应用的代理调优参数；模式和自动故障转移开关不由表单改写。
 #[tauri::command]
 pub async fn update_proxy_config_for_app(
     state: tauri::State<'_, AppState>,
@@ -295,11 +293,8 @@ pub async fn update_proxy_config_for_app(
     let guard = crate::mode::controller::lock_settled(state.inner(), &app)
         .await
         .map_err(|e| e.to_string())?;
-    // `enabled` 是模式的镜像，只由进入 / 退出代理改写。
-    let mut config = config;
-    config.enabled = crate::mode::current::is_proxy(&app);
+    db.update_proxy_tuning_for_app(config).await?;
 
-    db.update_proxy_config_for_app(config).await?;
     drop(guard);
 
     state

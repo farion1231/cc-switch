@@ -193,6 +193,7 @@ impl ProviderRouter {
         used_half_open_permit: bool,
         success: bool,
         error_msg: Option<String>,
+        was_queued: bool,
     ) -> Result<(), AppError> {
         // 1. 按应用独立获取熔断器配置
         let failure_threshold = match self.db.get_proxy_config_for_app(app_type).await {
@@ -217,8 +218,9 @@ impl ProviderRouter {
                 provider_id,
                 app_type,
                 success,
-                error_msg.clone(),
+                error_msg,
                 failure_threshold,
+                was_queued,
             )
             .await?;
 
@@ -735,6 +737,7 @@ mod tests {
                 false,
                 false,
                 Some("fail".to_string()),
+                true,
             )
             .await
             .unwrap();
@@ -782,6 +785,7 @@ mod tests {
                 false,
                 false,
                 Some("fail".to_string()),
+                true,
             )
             .await
             .unwrap();
@@ -833,6 +837,7 @@ mod tests {
                 false,
                 false,
                 Some("fail".to_string()),
+                true,
             )
             .await
             .unwrap();
@@ -893,6 +898,7 @@ mod tests {
                 false,
                 false,
                 Some("fail".to_string()),
+                true,
             )
             .await
             .unwrap();
@@ -907,6 +913,7 @@ mod tests {
                 false,
                 false,
                 Some("fail".to_string()),
+                true,
             )
             .await
             .unwrap();

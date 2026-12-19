@@ -242,9 +242,6 @@ pub async fn set_auto_failover_enabled(
         .await
         .map_err(|e| e.to_string())?;
 
-    // 读取当前配置
-    let mut config = state.db.get_proxy_config_for_app(&app_enum).await?;
-
     if enabled && !crate::mode::current::is_proxy(&app_enum) {
         return Err("需要先让该应用进入路由模式，再开启故障转移".to_string());
     }
@@ -332,12 +329,9 @@ pub async fn set_auto_failover_enabled(
         }
     }
 
-    // 更新 auto_failover_enabled 字段（enabled 是模式的镜像，保持和模式一致）
-    config.auto_failover_enabled = enabled;
-    config.enabled = crate::mode::current::is_proxy(&app_enum);
-
-    // 写回数据库
-    state.db.update_proxy_config_for_app(config).await?;
+    state
+        .db
+        .set_auto_failover_enabled_sync(&app_enum, enabled)?;
     drop(guard);
 
     if enabled {
