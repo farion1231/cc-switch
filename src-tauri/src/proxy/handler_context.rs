@@ -8,6 +8,7 @@ use crate::provider::Provider;
 use crate::proxy::{
     extract_session_id,
     forwarder::RequestForwarder,
+    redaction::RedactionConfig,
     server::ProxyState,
     types::{
         AppProxyConfig, CopilotOptimizerConfig, OptimizerConfig, PrivacyFilterConfig,
@@ -80,6 +81,8 @@ pub struct RequestContext {
     pub copilot_optimizer_config: CopilotOptimizerConfig,
     /// 隐私过滤器配置
     pub privacy_filter_config: PrivacyFilterConfig,
+    /// 敏感内容替换配置
+    pub redaction_config: RedactionConfig,
     /// Stack 模型的请求（`mode::stack`）：直达 Stack 里的那一家，不读也不写任何路由状态。
     pub is_stack: bool,
     /// 用量记录用这个 ID，不按响应现算。Antigravity 的 genai 请求由 `labels` 拼出
@@ -128,6 +131,7 @@ impl RequestContext {
             optimizer_config,
             copilot_optimizer_config,
             privacy_filter_config,
+            redaction_config,
             (current_provider, queue),
             stack_mode,
         ) = state
@@ -144,6 +148,7 @@ impl RequestContext {
                     db.get_optimizer_config().unwrap_or_default(),
                     db.get_copilot_optimizer_config().unwrap_or_default(),
                     db.get_privacy_filter_config().unwrap_or_default(),
+                    db.get_redaction_config().unwrap_or_default(),
                     providers,
                     stack_mode,
                 ))
@@ -265,6 +270,7 @@ impl RequestContext {
             optimizer_config,
             copilot_optimizer_config,
             privacy_filter_config,
+            redaction_config,
             is_stack,
             usage_request_id: None,
         })
@@ -334,6 +340,7 @@ impl RequestContext {
             self.rectifier_config.clone(),
             self.optimizer_config.clone(),
             self.copilot_optimizer_config.clone(),
+            self.redaction_config.clone(),
             max_retries,
         )
         .stack_request(self.is_stack)
