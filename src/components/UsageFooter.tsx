@@ -6,6 +6,7 @@ import { useUsageQuery } from "@/lib/query/queries";
 import { UsageData, Provider } from "@/types";
 import {
   collapseInlineGroups,
+  TIER_I18N_KEYS,
   tierBreakdown,
   tierLabel,
   tierShortLabel,
@@ -13,6 +14,7 @@ import {
 import type { QuotaTier } from "@/types/subscription";
 import { QuotaBars, QuotaLines } from "@/components/quota/QuotaLines";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
+import { scriptQuotaTiers } from "@/components/quota/scriptQuotaTiers";
 import {
   balanceLine,
   expiredLine,
@@ -167,14 +169,23 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
 
   // Token Plan：按档写剩余（或已用）百分比。智谱按量账户没有套餐时后端回落成
   // 账户余额（单位是币种不是 %），走下面的余额样式。
-  if (isTokenPlan && usageDataList.every((d) => d.unit === "%")) {
-    const tiers = usageDataList.map((d) => toQuotaTier(d));
+  const customTiers = isTokenPlan ? null : scriptQuotaTiers(usageDataList);
+  const tiers =
+    isTokenPlan && usageDataList.every((d) => d.unit === "%")
+      ? usageDataList.map(toQuotaTier)
+      : customTiers;
+  if (tiers) {
     const planLabel = tiers[0]?.planLabel;
-    const visibleTiers = inline ? collapseInlineGroups(tiers) : tiers;
+    const visibleTiers =
+      inline && isTokenPlan ? collapseInlineGroups(tiers) : tiers;
     const rows = visibleTiers.map((tier, index) => {
-      const label = tierLabel(t, tier.name, inline);
+      const groupLabel = inline && isTokenPlan;
+      const localize =
+        isTokenPlan ||
+        Object.prototype.hasOwnProperty.call(TIER_I18N_KEYS, tier.name);
+      const label = localize ? tierLabel(t, tier.name, groupLabel) : tier.name;
       const line = tierLine(t, tier, label, {
-        short: tierShortLabel(t, tier.name, inline),
+        short: localize ? tierShortLabel(t, tier.name, groupLabel) : tier.name,
         display,
       });
       return {
@@ -186,19 +197,36 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
         },
       };
     });
-    return inline ? (
-      <QuotaLines
-        lines={rows.map((row) => row.line)}
-        queriedAt={lastQueriedAt}
-        loading={loading}
-        onRefresh={refresh}
-        breakdown={
-          tierBreakdown(t, tiers, display, {
-            queriedAt: lastQueriedAt,
-          }) ?? undefined
-        }
-      />
-    ) : (
+    if (inline) {
+      let breakdown = isTokenPlan
+        ? tierBreakdown(t, tiers, display, { queriedAt: lastQueriedAt })
+        : null;
+      if (customTiers && rows.length > 2) {
+        breakdown = {
+          title: t("quota.windows.title"),
+          openLabel: t("quota.windows.showAll"),
+          queriedAt: lastQueriedAt,
+          items: rows.map(({ label, line }) => ({
+            key: line.key,
+            label,
+            value: line.value ?? line.text,
+            tone: line.tone,
+            paceLine: line,
+            resetsAt: line.resetsAt,
+          })),
+        };
+      }
+      return (
+        <QuotaLines
+          lines={rows.map((row) => row.line)}
+          queriedAt={lastQueriedAt}
+          loading={loading}
+          onRefresh={refresh}
+          breakdown={breakdown ?? undefined}
+        />
+      );
+    }
+    return (
       <QuotaBars
         className="mt-3"
         title={planLabel || t("usage.planUsage")}
