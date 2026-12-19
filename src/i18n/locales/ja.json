@@ -244,6 +244,8 @@
       "description": "選んだフォルダでターミナルを開き、「{{name}}」の設定で {{app}} を起動します。通常はプロジェクトのフォルダを選びます。",
       "isolationTitle": "このターミナルは分離されています",
       "isolationBody": "常に「{{name}}」を使います。あとで CC Switch でプロバイダーを切り替えても影響を受けず、CC Switch で使用中のプロバイダーも変更しません。",
+      "claudeOfficialTitle": "Claude.ai サブスクリプションへの直接接続",
+      "claudeOfficialBody": "このターミナルでは公式カードに紐付けられた Claude.ai アカウントを使います。アカウントが紐付けられていない場合は、Claude Code の現在のログインを使います。Anthropic に直接接続し、CC Switch の集約プロキシを経由しないため、集約モデルは選択できません。CC Switch の集約設定は変更されません。",
       "noDir": "フォルダが未選択です",
       "choose": "フォルダを選択…",
       "change": "変更…",

@@ -264,26 +264,44 @@ pub async fn open_provider_terminal(
             match terminal_account(provider)? {
                 Some(AccountTerminal::Dir(config_dir)) => {
                     crate::services::claude_account::sync_shared(&config_dir);
-                    claude_account_terminal_launch(Some(config_dir))
+                    if crate::mode::current::is_proxy(&AppType::Claude) {
+                        claude_native_subscription_terminal_launch(
+                            state.inner(),
+                            provider,
+                            Some(config_dir),
+                        )?
+                    } else {
+                        claude_account_terminal_launch(Some(config_dir))
+                    }
                 }
                 Some(AccountTerminal::Default) => {
-                    crate::services::provider::claude_official::ensure_default_terminal_is_official(
-                        &state.db,
-                    )?;
-                    claude_account_terminal_launch(None)
+                    if crate::mode::current::is_proxy(&AppType::Claude) {
+                        claude_native_subscription_terminal_launch(state.inner(), provider, None)?
+                    } else {
+                        crate::services::provider::claude_official::ensure_default_terminal_is_official(
+                            &state.db,
+                        )?;
+                        claude_account_terminal_launch(None)
+                    }
                 }
                 None => {
-                    let env_vars =
-                        extract_env_vars_from_config(&provider.settings_config, &app_type);
-                    let drops = crate::services::provider::claude_switch_drops(
-                        state.inner(),
-                        &provider.settings_config,
-                    )
-                    .unwrap_or_else(|e| {
-                        log::warn!("计算终端要挡住的 live 键失败，按原样启动: {e}");
-                        Default::default()
-                    });
-                    claude_terminal_launch(&env_vars, &providerId, &provider.name, &drops)?
+                    if crate::mode::current::is_proxy(&AppType::Claude)
+                        && crate::services::provider::claude_official::is_official(provider)
+                    {
+                        claude_native_subscription_terminal_launch(state.inner(), provider, None)?
+                    } else {
+                        let env_vars =
+                            extract_env_vars_from_config(&provider.settings_config, &app_type);
+                        let drops = crate::services::provider::claude_switch_drops(
+                            state.inner(),
+                            &provider.settings_config,
+                        )
+                        .unwrap_or_else(|e| {
+                            log::warn!("计算终端要挡住的 live 键失败，按原样启动: {e}");
+                            Default::default()
+                        });
+                        claude_terminal_launch(&env_vars, &providerId, &provider.name, &drops)?
+                    }
                 }
             }
         }
@@ -733,6 +751,72 @@ fn claude_account_terminal_launch(config_dir: Option<PathBuf>) -> ProviderLaunch
         batch_vars: Vec::new(),
         cleanup: Vec::new(),
         proxy_env: Vec::new(),
+    }
+}
+
+/// Claude 官方卡：用临时设置启动独立的官方直连会话。
+///
+/// `switch_drops` 按 Claude Code 的配置投影清除本地代理地址、占位凭据和聚合模型列表；
+/// OAuth 凭据仍由 Claude Code 从账号配置目录读取，CC Switch 不读取或转发它们。默认账号
+/// 保留 Claude Code 的原生目录选择，只有授权中心的独立账号显式设置目录。
+fn claude_native_subscription_terminal_launch(
+    state: &crate::store::AppState,
+    provider: &crate::provider::Provider,
+    config_dir: Option<PathBuf>,
+) -> Result<ProviderLaunch, String> {
+    // Treat the native subscription as having no provider-supplied connection or model fields.
+    // Official cards can carry stale settings from older versions, and those must not preserve
+    // proxy keys when the terminal settings overlay is generated.
+    let native_settings = serde_json::Value::Object(serde_json::Map::new());
+    let mut drops = crate::services::provider::claude_switch_drops(state, &native_settings)
+        .map_err(|error| format!("无法隔离当前 Claude Code 配置: {error}"))?;
+    if let Some(config_dir) = config_dir.as_deref() {
+        let settings_path = config_dir.join("settings.json");
+        let bytes = crate::live::engine::read_current(&settings_path)
+            .map_err(|error| format!("无法读取 Claude 账号设置以隔离代理配置: {error}"))?;
+        if let Some(bytes) = bytes {
+            let content = String::from_utf8(bytes)
+                .map_err(|error| format!("Claude 账号设置不是有效的 UTF-8: {error}"))?;
+            let settings: serde_json::Value =
+                serde_json::from_str(content.trim_start_matches('\u{feff}'))
+                    .map_err(|error| format!("无法解析 Claude 账号设置以隔离代理配置: {error}"))?;
+            claude_native_subscription_add_settings_drops(&mut drops, &settings);
+        }
+    }
+    let mut launch = claude_terminal_launch(&[], &provider.id, &provider.name, &drops)?;
+    launch.title = "Using Claude Code's native Claude.ai sign-in in an isolated session:";
+    launch.env = crate::services::claude_account::login::CLAUDE_ACCOUNT_UNSET
+        .iter()
+        .map(|name| (*name, None))
+        .collect();
+    launch.env.push((
+        "CLAUDE_CONFIG_DIR",
+        config_dir.map(|dir| dir.to_string_lossy().into_owned()),
+    ));
+    Ok(launch)
+}
+
+/// Bound account directories can contain stale connection and model fields of their own.
+/// Add those keys to the temporary overlay drops while leaving account user settings intact.
+fn claude_native_subscription_add_settings_drops(
+    drops: &mut crate::services::provider::SwitchDrops,
+    settings: &serde_json::Value,
+) {
+    if let Some(env) = settings.get("env").and_then(serde_json::Value::as_object) {
+        for (key, value) in env {
+            if crate::live::floor::claude_floor_env(key)
+                || crate::live::floor::claude_exclusive_env(key)
+            {
+                drops.env.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    if let Some(root) = settings.as_object() {
+        for (key, value) in root {
+            if crate::live::floor::claude_floor_top(key) {
+                drops.top.insert(key.clone(), value.clone());
+            }
+        }
     }
 }
 
@@ -4049,6 +4133,119 @@ mod tests {
         assert_eq!(shadowed["model"], "");
         assert_eq!(shadowed["modelOverrides"], serde_json::json!({}));
         assert_eq!(shadowed["modelPicker"]["options"][0]["model"], "opus");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn claude_native_subscription_terminal_clears_proxy_config_and_keeps_native_login() {
+        let _home = crate::test_support::TestHome::new();
+        let live_path = crate::config::get_claude_settings_path();
+        std::fs::create_dir_all(live_path.parent().expect("settings parent")).unwrap();
+        std::fs::write(
+            &live_path,
+            serde_json::to_vec(&serde_json::json!({
+                "env": {
+                    "ANTHROPIC_BASE_URL": "http://127.0.0.1:15721",
+                    "ANTHROPIC_AUTH_TOKEN": "PROXY_MANAGED",
+                    "ANTHROPIC_API_KEY": "PROXY_API_KEY_FIXTURE",
+                    "ANTHROPIC_DEFAULT_OPUS_MODEL": "ccs-claude-kimi--k3",
+                    "CLAUDE_CODE_OAUTH_TOKEN": "PROXY_OAUTH_FIXTURE",
+                },
+                "model": "ccs-claude-kimi--k3",
+                "modelPicker": {
+                    "replaceBuiltInOptions": true,
+                    "options": [{"model": "ccs-claude-kimi--k3"}],
+                },
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let state = crate::store::AppState::new(std::sync::Arc::new(
+            crate::database::Database::memory().unwrap(),
+        ));
+        let mut provider = crate::provider::Provider::with_id(
+            "official".into(),
+            "Claude Official".into(),
+            serde_json::json!({"env": {"ANTHROPIC_API_KEY": "OFFICIAL_CARD_KEY_SHOULD_BE_IGNORED"}}),
+            None,
+        );
+        provider.category = Some("official".into());
+        let launch = claude_native_subscription_terminal_launch(&state, &provider, None).unwrap();
+        let config_path = launch.cleanup.first().expect("temporary settings");
+        let config: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(config_path).unwrap()).unwrap();
+
+        assert_eq!(config["env"]["ANTHROPIC_BASE_URL"], "");
+        assert_eq!(config["env"]["ANTHROPIC_AUTH_TOKEN"], "");
+        assert_eq!(config["env"]["ANTHROPIC_API_KEY"], "");
+        assert_eq!(config["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"], "");
+        assert_eq!(config["env"]["CLAUDE_CODE_OAUTH_TOKEN"], "");
+        assert_eq!(config["model"], "");
+        assert_eq!(config["modelPicker"]["options"], serde_json::json!([]));
+        assert!(config.to_string().find("PROXY_MANAGED").is_none());
+        assert!(config.to_string().find("PROXY_API_KEY_FIXTURE").is_none());
+        assert!(config
+            .to_string()
+            .find("OFFICIAL_CARD_KEY_SHOULD_BE_IGNORED")
+            .is_none());
+        assert!(config.to_string().find("PROXY_OAUTH_FIXTURE").is_none());
+
+        for name in [
+            "ANTHROPIC_BASE_URL",
+            "ANTHROPIC_AUTH_TOKEN",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CONFIG_DIR",
+        ] {
+            assert!(launch.env.contains(&(name, None)));
+        }
+        assert_eq!(launch.args.first().map(String::as_str), Some("--settings"));
+
+        std::fs::remove_file(config_path).unwrap();
+
+        let account_dir = crate::config::get_app_config_dir().join("claude_accounts/test/config");
+        std::fs::create_dir_all(&account_dir).unwrap();
+        std::fs::write(
+            account_dir.join("settings.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "env": {
+                    "ANTHROPIC_BASE_URL": "https://old-account-proxy.example",
+                    "ANTHROPIC_API_KEY": "ACCOUNT_PROXY_KEY_FIXTURE",
+                    "ANTHROPIC_DEFAULT_SONNET_MODEL": "ccs-old-account-model",
+                    "CLAUDE_CODE_DISABLE_THINKING": "1",
+                    "DISABLE_TELEMETRY": "1",
+                },
+                "model": "ccs-old-account-model",
+                "hooks": {"Stop": []},
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let bound_launch = claude_native_subscription_terminal_launch(
+            &state,
+            &provider,
+            Some(account_dir.clone()),
+        )
+        .unwrap();
+        assert!(bound_launch.env.contains(&(
+            "CLAUDE_CONFIG_DIR",
+            Some(account_dir.to_string_lossy().into_owned()),
+        )));
+        let bound_config_path = bound_launch.cleanup.first().expect("bound temp settings");
+        let bound_config: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(bound_config_path).unwrap()).unwrap();
+        assert_eq!(bound_config["env"]["ANTHROPIC_BASE_URL"], "");
+        assert_eq!(bound_config["env"]["ANTHROPIC_API_KEY"], "");
+        assert_eq!(bound_config["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"], "");
+        assert_eq!(bound_config["env"]["CLAUDE_CODE_DISABLE_THINKING"], "");
+        assert_eq!(bound_config["model"], "");
+        assert!(bound_config.get("hooks").is_none());
+        assert!(bound_config["env"].get("DISABLE_TELEMETRY").is_none());
+        assert!(bound_config
+            .to_string()
+            .find("ACCOUNT_PROXY_KEY_FIXTURE")
+            .is_none());
+        std::fs::remove_file(bound_config_path).unwrap();
     }
 
     #[cfg(target_os = "macos")]

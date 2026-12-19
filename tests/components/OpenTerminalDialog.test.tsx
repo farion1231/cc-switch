@@ -344,20 +344,24 @@ describe("OpenTerminalDialog", () => {
     ).toBeInTheDocument();
   });
 
-  // 官方登录卡 env 为空：终端跟着 ~/.claude/settings.json 和全局登录走，不能说隔离
-  it("hides the isolation notice for an official login card", () => {
+  // 官方登录卡用原生登录；临时设置会隔离当前路由和聚合配置
+  it("explains direct subscription use for an official login card", () => {
     renderDialog(vi.fn(), {
       id: "official",
       name: "Claude Official",
+      category: "official",
       settingsConfig: { env: {} },
     } as Provider);
     expect(
-      screen.queryByText("provider.openTerminalDialog.isolationTitle"),
-    ).not.toBeInTheDocument();
+      screen.getByText("provider.openTerminalDialog.claudeOfficialTitle"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("provider.openTerminalDialog.claudeOfficialBody"),
+    ).toBeInTheDocument();
   });
 
-  // 绑了授权中心账号的官方卡：终端用这个账号的 CLAUDE_CONFIG_DIR 启动，固定在这个号上
-  it("shows the isolation notice for an official card bound to a Claude account", () => {
+  // 绑了授权中心账号的官方卡：说明同样强调官方直连和聚合模型隔离
+  it("explains direct subscription use for an official card bound to a Claude account", () => {
     renderDialog(vi.fn(), {
       id: "official",
       name: "Claude Official",
@@ -372,7 +376,7 @@ describe("OpenTerminalDialog", () => {
       },
     } as Provider);
     expect(
-      screen.getByText("provider.openTerminalDialog.isolationTitle"),
+      screen.getByText("provider.openTerminalDialog.claudeOfficialTitle"),
     ).toBeInTheDocument();
   });
 

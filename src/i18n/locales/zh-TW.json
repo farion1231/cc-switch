@@ -244,6 +244,8 @@
       "description": "會在你選的目錄裡開啟一個終端機，並用「{{name}}」的設定啟動 {{app}}。一般選你的專案資料夾。",
       "isolationTitle": "這個終端機是隔離的",
       "isolationBody": "它固定使用「{{name}}」，之後在 CC Switch 裡切換供應商不會影響它；它也不會改動 CC Switch 裡正在使用的供應商。",
+      "claudeOfficialTitle": "官方訂閱直接連線",
+      "claudeOfficialBody": "此終端機使用這張官方卡綁定的 Claude.ai 帳號；若卡片未綁定帳號，則使用 Claude Code 目前登入的帳號。連線直達 Anthropic，不經過 CC Switch 聚合代理，因此無法選擇聚合模型。CC Switch 中的聚合設定維持不變。",
       "noDir": "還沒選目錄",
       "choose": "選擇資料夾…",
       "change": "更換…",

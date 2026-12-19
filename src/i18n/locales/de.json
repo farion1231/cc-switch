@@ -244,6 +244,8 @@
       "description": "Ein Terminal wird im gewählten Ordner geöffnet und startet {{app}} mit den Einstellungen von „{{name}}“. Meist wählen Sie Ihren Projektordner.",
       "isolationTitle": "Dieses Terminal ist isoliert",
       "isolationBody": "Es bleibt bei „{{name}}“: Ein späterer Anbieterwechsel in CC Switch wirkt sich nicht darauf aus, und es ändert nicht den Anbieter, den CC Switch gerade verwendet.",
+      "claudeOfficialTitle": "Direkte Claude.ai-Sitzung",
+      "claudeOfficialBody": "Dieses Terminal verwendet das Claude.ai-Konto, das dieser offiziellen Karte zugeordnet ist. Wenn kein Konto zugeordnet ist, verwendet es die aktuelle Anmeldung von Claude Code. Es verbindet sich direkt mit Anthropic und umgeht die Aggregation von CC Switch. Aggregierte Modelle sind daher hier nicht verfügbar. Die Aggregationseinstellungen in CC Switch bleiben unverändert.",
       "noDir": "Kein Ordner ausgewählt",
       "choose": "Ordner auswählen …",
       "change": "Ändern …",
