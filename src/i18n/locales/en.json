@@ -5328,6 +5328,20 @@
       "selectionAlreadyOff": "None of the {{count}} selected Skills are enabled in {{app}}",
       "disabledSelection": "Turned off {{count}} {{noun}} in {{app}}"
     },
+    "tasks": {
+      "title": "Install tasks",
+      "selectAll": "Select all available",
+      "install": "Install selected ({{count}})",
+      "summary": "{{success}} installed · {{partial}} partial · {{failed}} failed",
+      "clear": "Clear finished",
+      "retryApps": "Retry failed apps",
+      "waiting": "Queued",
+      "installing": "Downloading and installing",
+      "enabling": "Enabling",
+      "success": "Installed",
+      "partial": "Failed to enable",
+      "failed": "Installation failed"
+    },
     "installTo": {
       "prefix": "Install to: ",
       "button": "Install to: {{apps}}",

@@ -5326,6 +5326,20 @@
       "selectionAlreadyOff": "Ни один из выбранных навыков ({{count}}) не включён в {{app}}",
       "disabledSelection": "Отключено в {{app}}: {{count}} {{noun}}"
     },
+    "tasks": {
+      "title": "Установка",
+      "selectAll": "Выбрать все доступные",
+      "install": "Установить выбранные ({{count}})",
+      "summary": "Успешно {{success}} · частично {{partial}} · ошибки {{failed}}",
+      "clear": "Очистить завершённые",
+      "retryApps": "Повторить для приложений с ошибками",
+      "waiting": "В очереди",
+      "installing": "Загрузка и установка",
+      "enabling": "Включение",
+      "success": "Установлено",
+      "partial": "Не удалось включить",
+      "failed": "Ошибка установки"
+    },
     "installTo": {
       "prefix": "Установить в: ",
       "button": "Установить в: {{apps}}",

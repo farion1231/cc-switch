@@ -91,6 +91,8 @@ import { SkillRestoreDialog } from "./SkillRestoreDialog";
 import { SkillsStorageSheet } from "./SkillsStorageSheet";
 import { useSkillsResync } from "./useSkillsResync";
 import { useSkillInstallTargets } from "./useSkillInstallTargets";
+import { useSkillInstallQueue } from "./useSkillInstallQueue";
+import { SkillInstallTasks } from "./SkillInstallTasks";
 import { describeRepoFailures } from "./repoFailures";
 import { repoWebUrl } from "./repoUrl";
 import type { ZipSkippedSkill } from "@/lib/api/skills";
@@ -459,6 +461,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       else next[key] = { desired, error: extractErrorMessage(error) };
       return next;
     });
+
+  const queue = useSkillInstallQueue(installTo, recordResult);
 
   const recordEnableFailures = (
     failures: Array<{ id: string; app: AppId; error: unknown }>,
@@ -1047,6 +1051,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       }
       actions={
         <>
+          <SkillInstallTasks queue={queue} onShowInstalled={showInstalled} />
           {headerRefresh}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -1461,11 +1466,10 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               visibleAppIds={appIds}
               installTargets={targets}
               onInstallTargetsChange={setTargets}
-              installTo={installTo}
+              queue={queue}
               onShowInstalled={showInstalled}
               onOpenRepoManager={() => setRepoManagerOpen(true)}
               onOpenSkillsSh={() => setView("skillssh")}
-              onEnableFailures={recordEnableFailures}
             />
           </div>
         )}
@@ -1481,10 +1485,9 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               visibleAppIds={appIds}
               installTargets={targets}
               onInstallTargetsChange={setTargets}
-              installTo={installTo}
+              queue={queue}
               onShowInstalled={showInstalled}
               onOpenRepoManager={() => setRepoManagerOpen(true)}
-              onEnableFailures={recordEnableFailures}
               onSkillsShRefreshChange={handleSkillsShRefreshChange}
             />
           </div>

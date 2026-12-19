@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 import { SkillsPage } from "@/components/skills/SkillsPage";
+import { useSkillInstallQueue } from "@/components/skills/useSkillInstallQueue";
+import { SkillInstallTasks } from "@/components/skills/SkillInstallTasks";
 import type {
   DiscoverableSkill,
   InstalledSkill,
@@ -16,6 +18,7 @@ import { settingsApi } from "@/lib/api";
 
 const m = vi.hoisted(() => ({
   install: vi.fn(),
+  toggle: vi.fn(),
   addRepo: vi.fn(),
   refetchDiscoverable: vi.fn(),
   discoverable: [] as DiscoverableSkill[],
@@ -87,6 +90,7 @@ vi.mock("@/hooks/useSkills", () => ({
   useDiscoverableSkillsFailures: () => ({ data: m.failures }),
   useInstalledSkills: () => ({ data: m.installed, isLoading: false }),
   useInstallSkill: () => ({ mutateAsync: m.install }),
+  useToggleSkillApp: () => ({ mutateAsync: m.toggle }),
   useSkillRepos: () => ({ data: m.repos, isLoading: false, refetch: vi.fn() }),
   useAddSkillRepo: () => ({ mutateAsync: m.addRepo }),
   useRemoveSkillRepo: () => ({ mutateAsync: vi.fn() }),
@@ -139,23 +143,29 @@ function renderPage(
   const installTo = vi.fn(
     async (install: (first: AppId) => Promise<Array<{ id: string }>>) => ({
       installed: await install("codex"),
-      failures: [],
+      failures: [] as Array<{ id: string; app: AppId; error: unknown }>,
     }),
   );
   const onShowInstalled = vi.fn();
-  render(
-    <SkillsPage
-      source={m.repos.length > 0 ? "repos" : "skillssh"}
-      visibleAppIds={["claude", "codex", "pi"]}
-      installTargets={["codex", "claude"]}
-      onInstallTargetsChange={vi.fn()}
-      installTo={installTo as never}
-      onShowInstalled={onShowInstalled}
-      onOpenRepoManager={vi.fn()}
-      onEnableFailures={vi.fn()}
-      {...overrides}
-    />,
-  );
+  function Page() {
+    const queue = useSkillInstallQueue(installTo as never, vi.fn());
+    return (
+      <>
+        <SkillInstallTasks queue={queue} onShowInstalled={onShowInstalled} />
+        <SkillsPage
+          source={m.repos.length > 0 ? "repos" : "skillssh"}
+          visibleAppIds={["claude", "codex", "pi"]}
+          installTargets={["codex", "claude"]}
+          onInstallTargetsChange={vi.fn()}
+          queue={queue}
+          onShowInstalled={onShowInstalled}
+          onOpenRepoManager={vi.fn()}
+          {...overrides}
+        />
+      </>
+    );
+  }
+  render(<Page />);
   return { installTo, onShowInstalled };
 }
 
@@ -171,6 +181,170 @@ describe("SkillsPage (Discover)", () => {
     m.installed = [];
     m.repos = [];
     searchCache.clear();
+  });
+
+  it("selects only available filtered repository rows and continues after a failed install", async () => {
+    m.repos = [makeRepo()];
+    m.discoverable = [
+      makeDiscoverable({ key: "a", name: "pick A", directory: "a" }),
+      makeDiscoverable({ key: "b", name: "pick B", directory: "b" }),
+      makeDiscoverable({ key: "c", name: "pick C", directory: "other/c" }),
+      makeDiscoverable({ key: "d", name: "hidden", directory: "d" }),
+    ];
+    m.installed = [
+      {
+        id: "existing",
+        directory: "c",
+        repoOwner: "other",
+        repoName: "repo",
+      } as InstalledSkill,
+    ];
+    m.install.mockRejectedValueOnce(new Error("timeout"));
+    renderPage();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.searchAria" }),
+      "pick",
+    );
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "skillsPage.tasks.selectAll" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: /skillsPage.tasks.install/ }),
+    );
+    await waitFor(() => expect(m.install).toHaveBeenCalledTimes(2));
+    expect(m.install.mock.calls.map(([{ skill }]) => skill.directory)).toEqual([
+      "a",
+      "b",
+    ]);
+    expect(
+      await screen.findByText("skillsPage.discover.installFailed"),
+    ).toBeVisible();
+  });
+
+  it("preserves selections outside the current filter when toggling all visible rows", async () => {
+    m.repos = [makeRepo()];
+    m.discoverable = [
+      makeDiscoverable({ key: "a", name: "Alpha", directory: "a" }),
+      makeDiscoverable({ key: "b", name: "Beta", directory: "b" }),
+    ];
+    renderPage();
+    await userEvent.click(
+      screen.getAllByRole("checkbox", { name: "skillsPage.selectAria" })[0],
+    );
+    const search = screen.getByRole("textbox", {
+      name: "skillsPage.discover.searchAria",
+    });
+    await userEvent.type(search, "Beta");
+    const all = screen.getByRole("checkbox", {
+      name: "skillsPage.tasks.selectAll",
+    });
+    await userEvent.click(all);
+    await userEvent.click(all);
+    await userEvent.clear(search);
+    const boxes = screen.getAllByRole("checkbox", {
+      name: "skillsPage.selectAria",
+    });
+    expect(boxes[0]).toBeChecked();
+    expect(boxes[1]).not.toBeChecked();
+  });
+
+  it("queues only loaded skills.sh rows with the selected targets", async () => {
+    setSearchResult("agent", 0, {
+      skills: [
+        makeSkillsSh(),
+        makeSkillsSh({ key: "b", name: "Second", directory: "b" }),
+      ],
+      totalCount: 30,
+      query: "agent",
+    });
+    const { installTo } = renderPage();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "agent{Enter}",
+    );
+    await screen.findByText("Second");
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "skillsPage.tasks.selectAll" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: /skillsPage.tasks.install/ }),
+    );
+    await waitFor(() => expect(installTo).toHaveBeenCalledTimes(2));
+    expect(installTo.mock.calls[1]).toEqual([
+      expect.any(Function),
+      ["codex", "claude"],
+    ]);
+  });
+
+  it("serializes tasks and shows progress after a search hides the rows", async () => {
+    m.repos = [makeRepo()];
+    m.discoverable = [
+      makeDiscoverable({ key: "a", name: "First", directory: "a" }),
+      makeDiscoverable({ key: "b", name: "Second", directory: "b" }),
+    ];
+    let finish!: (item: { id: string }) => void;
+    m.install.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    renderPage();
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "skillsPage.tasks.selectAll" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: /skillsPage.tasks.install/ }),
+    );
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.searchAria" }),
+      "hidden",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: /skillsPage.tasks.title/ }),
+    );
+    expect(screen.getByText("skillsPage.tasks.waiting")).toBeVisible();
+    expect(screen.getByText("skillsPage.tasks.installing")).toBeVisible();
+    expect(m.install).toHaveBeenCalledTimes(1);
+    finish({ id: "a" });
+    await waitFor(() =>
+      expect(screen.getByRole("progressbar")).toHaveAttribute("value", "2"),
+    );
+    expect(m.install).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries only the failed application without reinstalling the skill", async () => {
+    m.repos = [makeRepo()];
+    m.discoverable = [makeDiscoverable()];
+    const { installTo } = renderPage();
+    installTo.mockImplementationOnce(async (install) => ({
+      installed: await install("codex"),
+      failures: [
+        {
+          id: "repo-skill:owner-a:repo-a",
+          app: "claude",
+          error: new Error("locked"),
+        },
+      ],
+    }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.discover.installAria" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: /skillsPage.tasks.title/ }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: /skillsPage.tasks.retryApps/ }),
+    );
+    await waitFor(() =>
+      expect(m.toggle).toHaveBeenCalledWith({
+        id: "repo-skill:owner-a:repo-a",
+        app: "claude",
+        enabled: true,
+      }),
+    );
+    expect(m.install).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText("skillsPage.tasks.success")).toBeVisible();
   });
 
   it("installs the chosen skills.sh result into the first install-to app", async () => {
@@ -579,17 +753,19 @@ describe("SkillsPage (Discover)", () => {
         failures: [],
       }),
     );
-    const props: React.ComponentProps<typeof SkillsPage> = {
+    const props: Omit<React.ComponentProps<typeof SkillsPage>, "queue"> = {
       source: "skillssh",
       visibleAppIds: ["claude", "codex", "pi"],
       installTargets: ["codex", "claude"],
       onInstallTargetsChange: vi.fn(),
-      installTo: installTo as never,
       onShowInstalled: vi.fn(),
       onOpenRepoManager: vi.fn(),
-      onEnableFailures: vi.fn(),
     };
-    const { rerender } = render(<SkillsPage {...props} />);
+    function Page() {
+      const queue = useSkillInstallQueue(installTo as never, vi.fn());
+      return <SkillsPage {...props} queue={queue} />;
+    }
+    const { rerender } = render(<Page />);
 
     await userEvent.type(
       screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
@@ -608,7 +784,7 @@ describe("SkillsPage (Discover)", () => {
 
     // Simulate TanStack Query background refetch of page 1 (same data, newer dataUpdatedAt)
     setSearchResult("bg", 20, page1, { dataUpdatedAt: 200 });
-    rerender(<SkillsPage {...props} />);
+    rerender(<Page />);
 
     expect(screen.getAllByText("Page 1 Skill")).toHaveLength(1);
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
