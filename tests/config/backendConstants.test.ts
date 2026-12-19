@@ -3,6 +3,7 @@ import { APP_PROFILE_SCOPE } from "@/components/profiles/scope";
 import { WARN_BELOW_PERCENT } from "@/components/quota/quotaRules";
 import { TIER_I18N_KEYS } from "@/components/SubscriptionQuotaFooter";
 import { DISPLAY_CURRENCIES } from "@/components/usage/format";
+import { DISCOVERY_SCAN_VERSION } from "@/hooks/useSkills";
 import type { AppId } from "@/lib/api/types";
 import { isValidUserAgentHeader } from "@/lib/userAgent";
 import { orderAppIds } from "@/config/appConfig";
@@ -34,6 +35,10 @@ import backend from "./backendConstants.json";
 // backend_constants_match_shared_fixture (src-tauri/src/frontend_parity_tests.rs).
 // Each frontend copy below must match it.
 describe("frontend copies of backend constants", () => {
+  it("uses the backend scan version for the skill discovery cache", () => {
+    expect(DISCOVERY_SCAN_VERSION).toBe(backend.skillDiscoveryScanVersion);
+  });
+
   it("offers the Copilot reasoning efforts the backend accepts", () => {
     expect([...COPILOT_REASONING_EFFORTS]).toEqual(
       backend.copilotReasoningEfforts,

@@ -317,82 +317,171 @@ impl SkillService {
         symlinks: &[(PathBuf, String)],
         total_bytes: &mut u64,
     ) -> Result<()> {
-        // 规范化 base_dir（macOS 上 /tmp → /private/tmp，需保持一致）
-        let canonical_base = base_dir
-            .canonicalize()
-            .unwrap_or_else(|_| base_dir.to_path_buf());
+        Self::resolve_archive_links(base_dir, symlinks, total_bytes, &mut |_, _| {})
+    }
 
-        for (link_path, target) in symlinks {
-            // 计算 symlink 的父目录，然后拼接目标的相对路径
-            let parent = link_path.parent().unwrap_or(base_dir);
-            let resolved = parent.join(target);
-
-            // 规范化路径（解析 .. 等）
-            let resolved = match resolved.canonicalize() {
-                Ok(p) => p,
-                Err(_) => {
-                    log::warn!(
-                        "Symlink 目标不存在，跳过: {} -> {}",
-                        link_path.display(),
-                        target
-                    );
-                    continue;
-                }
-            };
-
-            // 安全检查一：确保目标在 base_dir 内（防止路径穿越）
-            if !resolved.starts_with(&canonical_base) {
-                log::warn!(
-                    "Symlink 目标超出仓库范围，跳过: {} -> {}",
-                    link_path.display(),
-                    resolved.display()
-                );
+    pub(super) fn resolve_archive_links(
+        base_dir: &Path,
+        symlinks: &[(PathBuf, String)],
+        total_bytes: &mut u64,
+        on_directory_copy: &mut dyn FnMut(&Path, &Path),
+    ) -> Result<()> {
+        if symlinks.is_empty() {
+            return Ok(());
+        }
+        let root = base_dir.canonicalize()?;
+        let mut links = PendingArchiveLinks {
+            root: &root,
+            targets: std::collections::BTreeMap::new(),
+            total_bytes,
+            on_directory_copy,
+        };
+        for (path, target) in symlinks {
+            let Some((parent, name)) = path.parent().zip(path.file_name()) else {
                 continue;
-            }
-
-            // 安全检查二：目标不能包含 link 自身。上面那条防的是「跑出 base」，
-            // 防不住「套进自己」——`dir/link -> ..` 解析后正是 base 本身，完全
-            // 合规，随后递归复制会把归档根复制进自己的子目录；每递归一层都重新
-            // 看到刚落盘的副本，目录树逐层膨胀直到 PATH_MAX 才失败。
-            //
-            // 比较必须在**规范形式**上做：`enclosed_name()` 不规范化路径，只保证
-            // 净深度非负，所以 link_path 里可能带着未消解的 `..`（`e/../d/self`）。
-            // 拿它按字面跟 canonicalize 过的 resolved 比组件，第一段就会错开
-            // （`e` vs `d`），检查形同虚设。link_path 自身此刻尚未落盘，但它的父
-            // 目录一定存在——`resolved` 能 canonicalize 成功就蕴含了这一点。
-            let canonical_link = match parent.canonicalize() {
-                Ok(canonical_parent) => match link_path.file_name() {
-                    Some(name) => canonical_parent.join(name),
-                    None => canonical_parent,
-                },
-                // 父目录都不存在时退回字面形式：此时 resolved 多半也解析不出来，
-                // 上面就已经 continue 了；留着只是不让守卫在意外形状上 panic。
-                Err(_) => match link_path.strip_prefix(base_dir) {
-                    Ok(relative) => canonical_base.join(relative),
-                    Err(_) => link_path.clone(),
-                },
             };
-            if canonical_link.starts_with(&resolved) {
-                log::warn!(
-                    "Symlink 目标包含链接自身，跳过（会导致递归自复制）: {} -> {}",
-                    link_path.display(),
-                    resolved.display()
-                );
-                continue;
+            Self::create_dir_all_within_budget(parent, links.total_bytes)?;
+            let dest = parent.canonicalize()?.join(name);
+            if dest.starts_with(&root) {
+                links.targets.insert(dest, target);
             }
+        }
+        links.materialize()
+    }
+}
 
-            // 复制目标内容到 symlink 位置。必须与解压循环共用同一个字节预算：
-            // 物化走的是这条独立路径，不计费的话「一个大文件 + N 个指向它的
-            // symlink」能写下 N 倍字节，而 MAX_ARCHIVE_TOTAL_BYTES 全程显示合规。
-            if resolved.is_dir() {
-                Self::copy_dir_within_budget(&resolved, link_path, total_bytes)?;
-            } else if resolved.is_file() {
-                if let Some(parent) = link_path.parent() {
-                    Self::create_dir_all_within_budget(parent, total_bytes)?;
+// Each pending destination is removed once. The ordered map also lets directory
+// aliases find pending descendants without rescanning unrelated archive entries.
+struct PendingArchiveLinks<'a> {
+    root: &'a Path,
+    targets: std::collections::BTreeMap<PathBuf, &'a str>,
+    total_bytes: &'a mut u64,
+    on_directory_copy: &'a mut dyn FnMut(&Path, &Path),
+}
+
+enum ArchiveLinkSource {
+    Resolved(PathBuf),
+    Pending(PathBuf),
+}
+
+impl<'a> PendingArchiveLinks<'a> {
+    fn materialize(&mut self) -> Result<()> {
+        let mut active = std::collections::BTreeMap::new();
+        let mut stack = Vec::new();
+        while let Some(link) = self.targets.pop_first() {
+            active.insert(link.0.clone(), link.1);
+            stack.push(link);
+            while let Some((dest, target)) = stack.last() {
+                let source = dest
+                    .parent()
+                    .expect("archive link has a parent")
+                    .join(target);
+                if let Some(dependency) = self.copy_or_find_dependency(&source, dest, &active)? {
+                    active.insert(dependency.0.clone(), dependency.1);
+                    stack.push(dependency);
+                } else {
+                    active.remove(dest);
+                    stack.pop();
                 }
-                Self::copy_file_within_budget(&resolved, link_path, total_bytes)?;
             }
         }
         Ok(())
+    }
+
+    // Resolve each directory alias before resuming the path below it. Two distinct
+    // files may refer through the same alias. Only a recursive target is a cycle.
+    fn resolve_source(
+        &self,
+        source: &Path,
+        active: &std::collections::BTreeMap<PathBuf, &'a str>,
+    ) -> Option<ArchiveLinkSource> {
+        let mut source = source.to_owned();
+        let mut resolving = HashSet::new();
+        let mut directories = HashMap::<PathBuf, PathBuf>::new();
+        let mut suffixes = Vec::<(PathBuf, PathBuf)>::new();
+        loop {
+            match source.canonicalize() {
+                Ok(path) => {
+                    if !path.starts_with(self.root) {
+                        return None;
+                    }
+                    let Some((alias, suffix)) = suffixes.pop() else {
+                        return Some(ArchiveLinkSource::Resolved(path));
+                    };
+                    if !path.is_dir() || alias.starts_with(&path) {
+                        return None;
+                    }
+                    source = path.join(suffix);
+                    resolving.remove(&alias);
+                    directories.insert(alias, path);
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    let (prefix, missing) = source.ancestors().find_map(|prefix| {
+                        Some((
+                            prefix,
+                            prefix
+                                .parent()?
+                                .canonicalize()
+                                .ok()?
+                                .join(prefix.file_name()?),
+                        ))
+                    })?;
+                    if prefix == source && suffixes.is_empty() {
+                        return Some(ArchiveLinkSource::Pending(missing));
+                    }
+                    let suffix = source.strip_prefix(prefix).ok()?.to_owned();
+                    if let Some(dir) = directories.get(&missing) {
+                        source = dir.join(suffix);
+                        continue;
+                    }
+                    let target = active
+                        .get(&missing)
+                        .or_else(|| self.targets.get(&missing))?;
+                    if !resolving.insert(missing.clone()) {
+                        return None;
+                    }
+                    source = missing.parent()?.join(target);
+                    suffixes.push((missing, suffix));
+                }
+                Err(_) => return None,
+            }
+        }
+    }
+
+    // Return a dependency to finish first, or finish this link by copying or skipping it.
+    fn copy_or_find_dependency(
+        &mut self,
+        source: &Path,
+        dest: &Path,
+        active: &std::collections::BTreeMap<PathBuf, &'a str>,
+    ) -> Result<Option<(PathBuf, &'a str)>> {
+        let resolved = match self.resolve_source(source, active) {
+            Some(ArchiveLinkSource::Resolved(path)) => path,
+            Some(ArchiveLinkSource::Pending(path)) => return Ok(self.targets.remove_entry(&path)),
+            None => return Ok(None),
+        };
+        if resolved.is_dir() {
+            if active
+                .range(resolved.clone()..)
+                .next()
+                .is_some_and(|(link, _)| link.starts_with(&resolved))
+            {
+                return Ok(None); // Copying this directory would include a link that depends on it.
+            }
+            if let Some((child, _)) = self.targets.range(resolved.clone()..).next() {
+                if child.starts_with(&resolved) {
+                    let child = child.clone();
+                    return Ok(self.targets.remove_entry(&child));
+                }
+            }
+            SkillService::copy_dir_within_budget(&resolved, dest, self.total_bytes)?;
+            (self.on_directory_copy)(
+                dest.strip_prefix(self.root)?,
+                resolved.strip_prefix(self.root)?,
+            );
+        } else if resolved != dest && resolved.is_file() {
+            SkillService::copy_file_within_budget(&resolved, dest, self.total_bytes)?;
+        }
+        Ok(None)
     }
 }
