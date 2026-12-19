@@ -5,6 +5,7 @@
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::proxy::usage::calculator::ModelPricing;
+use crate::services::session_usage_dsh::DSH_ACCOUNT_PROVIDER_ID;
 use crate::services::sql_helpers::{
     fresh_input_sql, real_total_tokens_sql, INPUT_TOKEN_SEMANTICS_FRESH,
     INPUT_TOKEN_SEMANTICS_LEGACY, INPUT_TOKEN_SEMANTICS_TOTAL,
@@ -814,6 +815,16 @@ fn session_proxy_model_match_sql(
     )
 }
 
+/// 非 OAuth 账号路由的 DSH 会话行（参与跨源去重的候选行）。
+///
+/// `_dsh_account_session` 走 DeepSeek 账号登录直连，不经过本地代理，必须排除在去重之外。
+fn dsh_dedup_candidate_sql(dsh_alias: &str) -> String {
+    let dsh_data_source = data_source_expr(dsh_alias);
+    format!(
+        "{dsh_data_source} = 'dsh_session' AND COALESCE({dsh_alias}.provider_id, '') <> '{DSH_ACCOUNT_PROVIDER_ID}'"
+    )
+}
+
 /// DSH 会话行与任意应用代理行的跨源去重匹配条件。
 ///
 /// DSH 没有自己的本地路由，用户将其自定义供应商指向 CC Switch 的本地代理
@@ -837,6 +848,7 @@ fn dsh_proxy_match_condition_sql(proxy_alias: &str, dsh_alias: &str) -> String {
         "{proxy_data_source} = 'proxy'
          AND {proxy_alias}.status_code >= 200
          AND {proxy_alias}.status_code < 300
+         AND COALESCE({dsh_alias}.provider_id, '') <> '{DSH_ACCOUNT_PROVIDER_ID}'
          AND ({proxy_fresh_input}) = {dsh_alias}.input_tokens
          AND {proxy_alias}.output_tokens = {dsh_alias}.output_tokens
          AND {proxy_alias}.cache_read_tokens = {dsh_alias}.cache_read_tokens
@@ -861,7 +873,10 @@ pub(crate) fn effective_usage_log_filter(log_alias: &str) -> String {
         &format!("{log_alias}.app_type"),
         &data_source,
     );
+    let dsh_candidate = dsh_dedup_candidate_sql(log_alias);
     let dsh_proxy_match = dsh_proxy_match_condition_sql("proxy_dedup", log_alias);
+    let dsh_other_candidate = dsh_dedup_candidate_sql("dsh_other");
+    let dsh_other_match = dsh_proxy_match_condition_sql("proxy_dedup", "dsh_other");
     format!(
         "NOT (
             (
@@ -895,11 +910,18 @@ pub(crate) fn effective_usage_log_filter(log_alias: &str) -> String {
                 )
             )
             OR (
-                {data_source} = 'dsh_session'
+                {dsh_candidate}
                 AND EXISTS (
                     SELECT 1
                     FROM proxy_request_logs proxy_dedup
                     WHERE {dsh_proxy_match}
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM proxy_request_logs dsh_other
+                          WHERE dsh_other.rowid <> {log_alias}.rowid
+                            AND {dsh_other_candidate}
+                            AND {dsh_other_match}
+                      )
                 )
             )
         )"
@@ -933,6 +955,7 @@ pub(crate) fn effective_usage_log_filter_for_range(
         .map(|v| v.saturating_add(SESSION_PROXY_DEDUP_WINDOW_SECONDS))
         .unwrap_or(i64::MAX / 2);
     let data_source = data_source_expr("c");
+    let dsh_candidate_c = dsh_dedup_candidate_sql("c");
     let (proxy_count, session_count, dsh_count): (i64, i64, i64) = conn.query_row(
         &format!(
             "SELECT
@@ -940,7 +963,7 @@ pub(crate) fn effective_usage_log_filter_for_range(
                     AND c.status_code >= 200 AND c.status_code < 300 THEN 1 ELSE 0 END), 0),
                 COALESCE(SUM(CASE WHEN {data_source} IN ({DEDUP_SESSION_SOURCES_SQL})
                     THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN {data_source} = 'dsh_session'
+                COALESCE(SUM(CASE WHEN {dsh_candidate_c}
                     THEN 1 ELSE 0 END), 0)
              FROM proxy_request_logs c
              WHERE c.created_at BETWEEN ?1 AND ?2"
@@ -1003,15 +1026,17 @@ pub(crate) fn effective_usage_log_filter_for_range(
         ));
     }
     if dsh_count > 0 {
-        let dd_source = data_source_expr("dedup_dsh");
+        let dsh_candidate = dsh_dedup_candidate_sql("dedup_dsh");
         let dsh_match = dsh_proxy_match_condition_sql("dedup_p", "dedup_dsh");
         branches.push(format!(
-            "SELECT dedup_dsh.rowid
+            "SELECT MIN(dedup_dsh.rowid)
              FROM proxy_request_logs dedup_p
              JOIN proxy_request_logs dedup_dsh
-               ON {dd_source} = 'dsh_session'
+               ON {dsh_candidate}
               AND {dsh_match}
-             WHERE dedup_p.created_at BETWEEN {lo} AND {hi}"
+             WHERE dedup_p.created_at BETWEEN {lo} AND {hi}
+             GROUP BY dedup_p.rowid
+             HAVING COUNT(*) = 1"
         ));
     }
 
@@ -1165,7 +1190,7 @@ static MATCHING_PROXY_USAGE_LOG_SQL: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-static MATCHING_PROXY_USAGE_LOG_FOR_DSH_SQL: LazyLock<String> = LazyLock::new(|| {
+static MATCHING_PROXY_USAGE_LOG_ROWIDS_FOR_DSH_SQL: LazyLock<String> = LazyLock::new(|| {
     let l_data_source = data_source_expr("l");
     let l_fresh_input = fresh_input_sql("l");
     let model_match = session_proxy_model_match_sql(
@@ -1176,45 +1201,59 @@ static MATCHING_PROXY_USAGE_LOG_FOR_DSH_SQL: LazyLock<String> = LazyLock::new(||
         "'dsh'",
         "'dsh_session'",
     );
+    let existing_dsh_candidate = dsh_dedup_candidate_sql("existing_dsh");
+    let existing_dsh_match = dsh_proxy_match_condition_sql("l", "existing_dsh");
     format!(
-        "SELECT EXISTS (
-            SELECT 1
-            FROM proxy_request_logs l
-            WHERE {l_data_source} = 'proxy'
-              AND l.status_code >= 200
-              AND l.status_code < 300
-              AND ({l_fresh_input}) = ?2
-              AND l.output_tokens = ?3
-              AND l.cache_read_tokens = ?4
-              AND l.cache_creation_tokens = ?5
-              AND l.created_at BETWEEN ?6 - ?7 AND ?6 + ?7
-              AND {model_match}
-        )"
+        "SELECT l.rowid
+         FROM proxy_request_logs l
+         WHERE {l_data_source} = 'proxy'
+           AND l.status_code >= 200
+           AND l.status_code < 300
+           AND ({l_fresh_input}) = ?2
+           AND l.output_tokens = ?3
+           AND l.cache_read_tokens = ?4
+           AND l.cache_creation_tokens = ?5
+           AND l.created_at BETWEEN ?6 - ?7 AND ?6 + ?7
+           AND {model_match}
+           AND NOT EXISTS (
+               SELECT 1
+               FROM proxy_request_logs existing_dsh
+               WHERE {existing_dsh_candidate}
+                 AND {existing_dsh_match}
+           )"
     )
 });
+
+/// 返回与指定 DSH 请求指纹匹配、且尚未被库中其他非 OAuth DSH 会话行命中的代理行 `rowid`。
+pub(crate) fn matching_proxy_usage_log_rowids_for_dsh(
+    conn: &Connection,
+    key: &DedupKey,
+) -> Result<Vec<i64>, AppError> {
+    conn.prepare_cached(&MATCHING_PROXY_USAGE_LOG_ROWIDS_FOR_DSH_SQL)
+        .and_then(|mut stmt| {
+            stmt.query_map(
+                params![
+                    key.model,
+                    key.input_tokens as i64,
+                    key.output_tokens as i64,
+                    key.cache_read_tokens as i64,
+                    key.cache_creation_tokens as i64,
+                    key.created_at,
+                    SESSION_PROXY_DEDUP_WINDOW_SECONDS,
+                ],
+                |row| row.get::<_, i64>(0),
+            )?
+            .collect::<Result<Vec<_>, _>>()
+        })
+        .map_err(|e| AppError::Database(format!("查询重复代理用量日志失败: {e}")))
+}
 
 pub(crate) fn has_matching_proxy_usage_log(
     conn: &Connection,
     key: &DedupKey,
 ) -> Result<bool, AppError> {
     if key.data_source == "dsh_session" {
-        return conn
-            .prepare_cached(&MATCHING_PROXY_USAGE_LOG_FOR_DSH_SQL)
-            .and_then(|mut stmt| {
-                stmt.query_row(
-                    params![
-                        key.model,
-                        key.input_tokens as i64,
-                        key.output_tokens as i64,
-                        key.cache_read_tokens as i64,
-                        key.cache_creation_tokens as i64,
-                        key.created_at,
-                        SESSION_PROXY_DEDUP_WINDOW_SECONDS,
-                    ],
-                    |row| row.get::<_, bool>(0),
-                )
-            })
-            .map_err(|e| AppError::Database(format!("查询重复代理用量日志失败: {e}")));
+        return Ok(!matching_proxy_usage_log_rowids_for_dsh(conn, key)?.is_empty());
     }
 
     let allow_missing_cache_creation =
