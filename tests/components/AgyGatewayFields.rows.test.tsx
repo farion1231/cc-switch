@@ -1,15 +1,24 @@
 import { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { Form } from "@/components/ui/form";
 import { useForm } from "react-hook-form";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  fetchModelsForConfig,
+  showFetchModelsError,
+} from "@/lib/api/model-fetch";
 import {
   AgyGatewayFields,
   agyGatewayFromSettings,
   agyModelIds,
   type AgyGatewayDraft,
 } from "@/components/providers/forms/AgyGatewayFields";
+
+vi.mock("@/lib/api/model-fetch", () => ({
+  fetchModelsForConfig: vi.fn().mockResolvedValue([]),
+  showFetchModelsError: vi.fn(),
+}));
 
 let latest: AgyGatewayDraft | null = null;
 let latestMultiplier: string | null = null;
@@ -18,14 +27,22 @@ function Harness({
   models,
   caCertPath,
   billingMultiplier,
+  baseUrl = "https://relay.example",
+  wireProtocol,
+  customHeaders,
 }: {
   models: string[];
   caCertPath?: string;
   billingMultiplier?: string;
+  baseUrl?: string;
+  wireProtocol?: AgyGatewayDraft["wireProtocol"];
+  customHeaders?: Record<string, string>;
 }) {
   const form = useForm();
   const [value, setValue] = useState(() =>
-    agyGatewayFromSettings({ gateway: { models, caCertPath } }),
+    agyGatewayFromSettings({
+      gateway: { models, caCertPath, wireProtocol, customHeaders },
+    }),
   );
   latest = value;
   const [multiplier, setMultiplier] = useState(billingMultiplier ?? "");
@@ -38,7 +55,9 @@ function Harness({
           value={value}
           onChange={setValue}
           apiKey="k"
-          baseUrl="https://relay.example"
+          baseUrl={baseUrl}
+          upstreamStreamMode="auto"
+          onUpstreamStreamModeChange={vi.fn()}
           billingMultiplier={multiplier}
           onBillingMultiplierChange={
             billingMultiplier === undefined ? undefined : setMultiplier
@@ -52,6 +71,56 @@ function Harness({
 const ids = () => (latest ? agyModelIds(latest) : []);
 
 describe("Antigravity gateway model rows", () => {
+  it.each(["genai", "openai"] as const)(
+    "uses saved %s gateway headers for model discovery and skips unfinished rows",
+    async (wireProtocol) => {
+      render(
+        <Harness
+          models={[]}
+          wireProtocol={wireProtocol}
+          customHeaders={{ "X-Tenant": "test", "draft-header:1": "draft" }}
+        />,
+      );
+      const fetch = screen.getByRole("button", {
+        name: "providerForm.fetchModels",
+      });
+      fireEvent.click(fetch);
+      await waitFor(() => expect(fetch).toBeEnabled());
+      expect(fetchModelsForConfig).toHaveBeenCalledWith(
+        "https://relay.example",
+        "k",
+        false,
+        undefined,
+        undefined,
+        {
+          apiFormat:
+            wireProtocol === "genai" ? "google-generative-ai" : undefined,
+          requestHeaders: { "X-Tenant": "test" },
+        },
+      );
+    },
+  );
+
+  it("does not send OpenAI gateway credentials to the default Google endpoint", () => {
+    render(
+      <Harness
+        models={[]}
+        baseUrl=" "
+        wireProtocol="openai"
+        customHeaders={{ Authorization: "Bearer fixture" }}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "providerForm.fetchModels" }),
+    );
+    expect(fetchModelsForConfig).not.toHaveBeenCalled();
+    expect(showFetchModelsError).toHaveBeenCalledWith(
+      null,
+      expect.any(Function),
+      { hasApiKey: true, hasBaseUrl: false },
+    );
+  });
+
   it("shows the empty hint when no model is set", () => {
     render(<Harness models={[]} />);
     expect(

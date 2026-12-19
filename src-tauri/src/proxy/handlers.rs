@@ -3262,10 +3262,7 @@ pub async fn handle_agy(
         }
     }
 
-    let is_stream = body
-        .get("stream")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let is_stream = super::upstream_stream_mode::client_wants_streaming(&endpoint, &body);
 
     let forwarder = ctx.create_forwarder(&state);
     let mut result = match forwarder

@@ -1,12 +1,48 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeAll, describe, it, expect, vi } from "vitest";
+import { createInstance } from "i18next";
+import zh from "@/i18n/locales/zh.json";
+import { toast } from "@/lib/toast";
 import {
   claudeModelFetchApiFormat,
   fetchModelsForConfig,
   modelFetchRequestHeaders,
+  showFetchModelsError,
 } from "./model-fetch";
 
 const invoke = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@/lib/toast", () => ({ toast: { error: vi.fn() } }));
+
+describe("showFetchModelsError", () => {
+  const i18n = createInstance();
+  beforeAll(async () => {
+    await i18n.init({ lng: "zh", resources: { zh: { translation: zh } } });
+  });
+
+  it.each([
+    ["403", 'HTTP 403 Forbidden: <html lang="zh"><title>访问已被拦截</title>'],
+    ["401", "HTTP 401 Unauthorized: \n<!DOCTYPE html><html>Login required"],
+  ])(
+    "reports an HTTP %s page without showing its contents",
+    (status, error) => {
+      showFetchModelsError(error, i18n.t);
+      expect(toast.error).toHaveBeenLastCalledWith(
+        i18n.t("providerForm.fetchModelsAccessDenied", { status }),
+      );
+    },
+  );
+
+  it.each([
+    'HTTP 403 Forbidden: {"error":"Missing permission for <html>"}',
+    "HTTP 401 Unauthorized: Invalid key",
+    'HTTP 400 Bad Request: {"reason":"API_KEY_INVALID"}',
+  ])("keeps the API key warning for %s", (error) => {
+    showFetchModelsError(error, i18n.t);
+    expect(toast.error).toHaveBeenLastCalledWith(
+      zh.providerForm.fetchModelsAuthFailed,
+    );
+  });
+});
 
 describe("Genesis model discovery", () => {
   it.each([
