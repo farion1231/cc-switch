@@ -689,6 +689,7 @@
     "configCorrupted": "SQL file may be corrupted or invalid",
     "backupId": "Backup ID",
     "backupManager": {
+      "loadFailed": "Could not load backups",
       "title": "Database Backups",
       "description": "Automatic database snapshots for restoring to a previous state",
       "empty": "No backups yet",

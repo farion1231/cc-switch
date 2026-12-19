@@ -689,6 +689,7 @@
     "configCorrupted": "Die SQL-Datei ist möglicherweise beschädigt oder ungültig",
     "backupId": "Sicherungs-ID",
     "backupManager": {
+      "loadFailed": "Sicherungen konnten nicht geladen werden",
       "title": "Datenbanksicherungen",
       "description": "Automatische Datenbank-Snapshots zur Wiederherstellung eines früheren Zustands",
       "empty": "Noch keine Sicherungen",
