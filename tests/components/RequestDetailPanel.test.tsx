@@ -111,6 +111,18 @@ describe("RequestDetailPanel", () => {
     expect(screen.queryByText("usage.longContext")).toBeNull();
   });
 
+  it.each([
+    ["peak", "usage.peakPrice"],
+    ["off_peak", "usage.offPeakPrice"],
+  ])("names the DeepSeek price period (%s)", (pricingTier, expected) => {
+    renderWith(log({ model: "deepseek-v4.1-flash", pricingTier }));
+
+    expect(
+      screen.getByText("usage.pricePeriod").nextElementSibling,
+    ).toHaveTextContent(expected);
+    expect(screen.queryByText("usage.longContext")).toBeNull();
+  });
+
   it("shows speed, first token and duration for routed requests", () => {
     renderWith(log({}));
 

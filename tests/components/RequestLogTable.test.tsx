@@ -585,6 +585,45 @@ describe("RequestLogTable optional columns", () => {
     expect(tip).toHaveTextContent("usage.costMultiplier ×1.50");
   });
 
+  it("marks DeepSeek peak and off-peak prices after the cost", async () => {
+    useRequestLogsMock.mockReturnValue({
+      data: {
+        data: [
+          { ...base, requestId: "busy", pricingTier: "peak" },
+          { ...base, requestId: "quiet", pricingTier: "off_peak" },
+        ].map((log) => ({
+          ...log,
+          model: log.requestId,
+          totalCostUsd: "0.5",
+        })),
+        total: 2,
+        page: 0,
+        pageSize: 20,
+      },
+      isLoading: false,
+    });
+    render(
+      <RequestLogTable range={{ preset: "today" }} refreshIntervalMs={0} />,
+    );
+    for (const id of ["busy", "quiet"]) {
+      screen.getByText(id).setAttribute("data-request", id);
+    }
+
+    const busy = within(cellsOf("busy")("usage.cost")).getByRole("img", {
+      name: "usage.peakPrice",
+    });
+    expect(
+      within(cellsOf("quiet")("usage.cost")).getByRole("img", {
+        name: "usage.offPeakPrice",
+      }),
+    ).toBeInTheDocument();
+
+    await userEvent.setup().hover(busy);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "usage.peakPrice",
+    );
+  });
+
   it("renders cache write, hit rate, total time and status code", () => {
     useRequestLogsMock.mockReturnValue({
       data: {

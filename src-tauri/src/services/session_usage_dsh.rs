@@ -73,7 +73,7 @@ const DSH_PROVIDER_ID: &str = "_dsh_session";
 const DSH_PROVIDER_TYPE: &str = "dsh_session";
 /// DeepSeek 账号（OAuth 登录）路由的请求单独记一个占位供应商，用量面板能分开看
 /// 登录账号和 API Key 供应商各用了多少。Web 和 Desktop 共用同一份登录。
-const DSH_ACCOUNT_PROVIDER_ID: &str = "_dsh_account_session";
+const DSH_ACCOUNT_PROVIDER_ID: &str = crate::proxy::usage::peak_pricing::DSH_ACCOUNT_PROVIDER_ID;
 const DSH_ACCOUNT_PROVIDER_TYPE: &str = "dsh_account_session";
 /// DSH 账号路由在会话日志 `source.provider` 里的名字（`@deepseek-ai/dsh-llm-deepseek-account`）。
 const DSH_ACCOUNT_ROUTE: &str = "deepseek-account";
@@ -321,6 +321,7 @@ fn sync_file(
                 INPUT_TOKEN_SEMANTICS_FRESH,
             ],
         )?;
+        Database::apply_session_peak_pricing(&tx, &request.request_id, priced_as, None, None)?;
         result.imported += 1;
     }
     update_dsh_sync_state(&tx, key, modified, size, next_offset, &parser_state)?;

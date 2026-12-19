@@ -332,14 +332,20 @@ export function hasUsageTokens(log: UsageCostLog): boolean {
 }
 
 /**
- * Codex 的两种加价：Fast 把整笔费用 ×2（已并进 costMultiplier），长上下文改的是单价
- * （输入、缓存 ×2，输出 ×1.5），不进倍率。
+ * 请求按哪一档计价。Codex 的两种加价：Fast 把整笔费用 ×2（已并进 costMultiplier），
+ * 长上下文改的是单价（输入、缓存 ×2，输出 ×1.5），不进倍率。DeepSeek 的峰谷改的也是单价，
+ * 高峰是空闲的 2 倍；`period` 没有值 = 不分时段。
  */
 export function pricingTiers(log: Pick<RequestLog, "pricingTier">) {
   const tiers = (log.pricingTier ?? "").split(",");
   return {
     fast: tiers.includes("fast"),
     longContext: tiers.includes("long_context"),
+    period: tiers.includes("peak")
+      ? ("peak" as const)
+      : tiers.includes("off_peak")
+        ? ("offPeak" as const)
+        : undefined,
   };
 }
 

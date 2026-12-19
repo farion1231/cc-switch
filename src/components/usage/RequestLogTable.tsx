@@ -439,11 +439,12 @@ export function RequestLogTable({
       tiers.fast,
     );
     const costUsd = unpriced ? undefined : usdHint(log.totalCostUsd);
-    // 费用为什么比标价贵：悬停时逐行列出
+    // 费用为什么和标价不一样：悬停时逐行列出
     const costNotes = [
       tiers.fast && `${t("usage.fastMode")} ×2`,
       tiers.longContext &&
         `${t("usage.longContext")}: ${t("usage.longContextRate")}`,
+      tiers.period && t(`usage.${tiers.period}Price`),
       multiplier != null &&
         multiplier !== 1 &&
         `${t("usage.costMultiplier")} ×${multiplier.toFixed(2)}`,
@@ -630,6 +631,7 @@ export function RequestLogTable({
             >
               {unpriced ? t("usage.unpriced") : money(log.totalCostUsd, 4)}
               {tiers.longContext && <PricingMark kind="longContext" />}
+              {tiers.period && <PricingMark kind={tiers.period} />}
             </span>
           </HoverTip>
         </td>

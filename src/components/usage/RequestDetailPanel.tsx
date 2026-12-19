@@ -274,6 +274,14 @@ function useDetailSections(request: RequestLog) {
       title: t("usage.longContextHint"),
     });
   }
+  if (tiers.period) {
+    cost.push({
+      key: "period",
+      label: t("usage.pricePeriod"),
+      value: t(`usage.${tiers.period}Price`),
+      title: t("usage.peakPriceHint"),
+    });
+  }
   if (tiers.fast) {
     cost.push({ key: "fast", label: t("usage.fastMode"), value: "×2" });
   }
