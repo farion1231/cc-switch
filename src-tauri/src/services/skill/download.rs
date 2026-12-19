@@ -697,11 +697,18 @@ impl SkillService {
             )));
         };
 
+        let mut total_bytes: u64 = 0;
+
+        // 第一遍只读条目头和 symlink 目标，不解压文件内容；下载的是整仓归档，
+        // 只有技能目录及其 symlink 依赖需要落盘。
+        let entries = Self::scan_repo_archive(&mut archive, &root_name, &mut total_bytes)?;
+        let entries = Self::select_skill_entries(entries);
+
         // 归档字节完全由第三方控制（仓库可经 deeplink 添加），所以解压必须限量，
         // 否则一个几 MB 的压缩炸弹就能塞满磁盘。webdav_sync/archive.rs 早有同款
         // 双重上限，这条下载路径一直没有。
-        if archive.len() > MAX_ARCHIVE_ENTRIES {
-            let count = archive.len().to_string();
+        if entries.len() > MAX_ARCHIVE_ENTRIES {
+            let count = entries.len().to_string();
             let limit = MAX_ARCHIVE_ENTRIES.to_string();
             return Err(anyhow::anyhow!(format_skill_error(
                 "ARCHIVE_TOO_MANY_ENTRIES",
@@ -709,13 +716,46 @@ impl SkillService {
                 Some("checkZipContent"),
             )));
         }
-        let mut total_bytes: u64 = 0;
 
-        // 第一遍：解压普通文件和目录，收集 symlink 条目
+        // 第二遍：解压选中的文件和目录，收集 symlink 条目
         let mut symlinks: Vec<(PathBuf, String)> = Vec::new();
+        for entry in entries {
+            let outpath = dest.join(&entry.path);
+            match entry.kind {
+                ArchiveEntryKind::Symlink(target) => symlinks.push((outpath, target)),
+                ArchiveEntryKind::Dir => {
+                    Self::create_dir_all_within_budget(&outpath, &mut total_bytes)?
+                }
+                ArchiveEntryKind::File => {
+                    if let Some(parent) = outpath.parent() {
+                        Self::create_dir_all_within_budget(parent, &mut total_bytes)?;
+                    }
+                    // 按实际写入的字节累计，而不是信任归档头里声明的 size——
+                    // 压缩炸弹的声明值可以是假的。
+                    let mut file = archive.by_index(entry.index)?;
+                    Self::write_file_within_budget(&mut file, &outpath, &mut total_bytes)?;
+                }
+            }
+        }
 
+        // 第三遍：解析 symlink，将目标内容复制到 symlink 位置
+        Self::resolve_symlinks_in_dir(dest, &symlinks, &mut total_bytes)?;
+
+        Ok(())
+    }
+
+    /// 列出归档里所有可落盘的条目（剥掉根目录、过滤越界路径），并读出 symlink 目标。
+    /// 只读条目头，不解压文件内容。
+    pub(super) fn scan_repo_archive<R: std::io::Read + std::io::Seek>(
+        archive: &mut zip::ZipArchive<R>,
+        root_name: &str,
+        total_bytes: &mut u64,
+    ) -> Result<Vec<ArchiveEntry>> {
+        let mut entries = Vec::new();
         for i in 0..archive.len() {
-            let mut file = archive.by_index(i)?;
+            // raw 只读条目元数据，不为每个条目建解压器：整仓可能有几十万条目，
+            // 而真正要读内容的只有 symlink。
+            let file = archive.by_index_raw(i)?;
             // 第一道：enclosed_name() 拒绝绝对路径、盘符前缀，以及净深度为负
             // （即逃出归档自身根目录）的条目。skill 仓库可由 deeplink 添加，
             // 压缩包内容属第三方可控输入。
@@ -725,7 +765,7 @@ impl SkillService {
             };
 
             // GitHub 归档统一带一层 `<repo>-<branch>/` 根目录，需剥掉后再落盘。
-            let Ok(relative_path) = safe_path.strip_prefix(&root_name) else {
+            let Ok(relative_path) = safe_path.strip_prefix(root_name) else {
                 continue;
             };
 
@@ -746,30 +786,149 @@ impl SkillService {
                 continue;
             }
 
-            let outpath = dest.join(relative_path);
+            if relative_path.as_os_str().len() > MAX_ARCHIVE_ENTRY_PATH_BYTES {
+                log::warn!(
+                    "跳过路径过长的压缩包条目（{} 字节）",
+                    relative_path.as_os_str().len()
+                );
+                continue;
+            }
 
-            if file.is_symlink() {
-                let Some(target) = Self::read_symlink_target(&mut file, &mut total_bytes)? else {
+            let path = relative_path.to_path_buf();
+            let (is_symlink, is_dir) = (file.is_symlink(), file.is_dir());
+            drop(file);
+
+            let kind = if is_symlink {
+                let mut file = archive.by_index(i)?;
+                let Some(target) = Self::read_symlink_target(&mut file, total_bytes)? else {
                     log::warn!("跳过目标不合法的 symlink 条目: {}", file.name());
                     continue;
                 };
-                symlinks.push((outpath, target));
-            } else if file.is_dir() {
-                Self::create_dir_all_within_budget(&outpath, &mut total_bytes)?;
+                ArchiveEntryKind::Symlink(target)
+            } else if is_dir {
+                ArchiveEntryKind::Dir
             } else {
-                if let Some(parent) = outpath.parent() {
-                    Self::create_dir_all_within_budget(parent, &mut total_bytes)?;
-                }
-                // 按实际写入的字节累计，而不是信任归档头里声明的 size——
-                // 压缩炸弹的声明值可以是假的。
-                Self::write_file_within_budget(&mut file, &outpath, &mut total_bytes)?;
+                ArchiveEntryKind::File
+            };
+            entries.push(ArchiveEntry {
+                index: i,
+                path,
+                kind,
+            });
+        }
+        Ok(entries)
+    }
+
+    /// 只留下技能扫描能看到的条目：含 `SKILL.md` 的目录，加上它们的 symlink 依赖。
+    ///
+    /// 发现、安装、更新检查都以 `SKILL.md` 为锚点，只读技能目录内部，所以其余
+    /// 条目（应用源码、文档图片）落盘只是白白耗时和占用条目上限。symlink 两个方向
+    /// 都要跟：技能内指向外部的链接需要目标内容才能物化；外部指向技能的链接
+    /// （如 `.claude/skills/x -> ../../skills/x`）物化后会被扫描成独立目录，
+    /// 丢掉它会改变发现结果。
+    pub(super) fn select_skill_entries(entries: Vec<ArchiveEntry>) -> Vec<ArchiveEntry> {
+        let mut keep = KeptTree::default();
+        for entry in &entries {
+            // 不区分大小写：扫描在 Windows / macOS 上按文件系统规则匹配 SKILL.md
+            if entry
+                .path
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("SKILL.md"))
+            {
+                keep.insert(entry.path.parent().unwrap_or(Path::new("")));
             }
         }
 
-        // 第二遍：解析 symlink，将目标内容复制到 symlink 位置
-        Self::resolve_symlinks_in_dir(dest, &symlinks, &mut total_bytes)?;
+        let mut pending: Vec<(&Path, PathBuf, Vec<PathBuf>)> = entries
+            .iter()
+            .filter_map(|entry| match &entry.kind {
+                ArchiveEntryKind::Symlink(target) => {
+                    Self::symlink_target_in_repo(&entry.path, target)
+                        .map(|(resolved, waypoints)| (entry.path.as_path(), resolved, waypoints))
+                }
+                _ => None,
+            })
+            .collect();
+        for _ in 0..MAX_SYMLINK_HOPS {
+            let before = pending.len();
+            pending.retain(|(link, target, waypoints)| {
+                if keep.covers(link) {
+                    // 指向自身祖先的链接物化时会被拒绝（会把自己复制进自己），
+                    // 跟过去只会把整个祖先目录、乃至整个仓库拉进来。
+                    if !link.starts_with(target) {
+                        keep.insert(target);
+                        waypoints.iter().for_each(|w| keep.insert(w));
+                    }
+                    false
+                } else if keep.covers(target) {
+                    keep.insert(link);
+                    waypoints.iter().for_each(|w| keep.insert(w));
+                    false
+                } else {
+                    true
+                }
+            });
+            if pending.len() == before {
+                break;
+            }
+        }
 
-        Ok(())
+        entries
+            .into_iter()
+            .filter(|entry| keep.covers(&entry.path))
+            .collect()
+    }
+
+    /// 把 symlink 目标按词法解析成仓库内的相对路径，并返回目标在 `..` 之前途经的目录；
+    /// 绝对路径或逃出仓库根的返回 `None`（物化时它们本来也会被跳过）。
+    ///
+    /// 途经目录也得落盘：物化时 Unix 的 canonicalize 逐段走真实路径，`alias/..` 要求
+    /// `alias` 已经存在（作为副本）；Windows 先按词法折叠 `..`，所以只在 Unix 上暴露。
+    /// 链接自身的上级目录不算，它们本来就在。
+    ///
+    /// shortcut: 每条链接最多记 `MAX_SYMLINK_WAYPOINTS` 个途经目录，超出的那种目标在
+    /// Unix 上可能物化失败而被跳过；真有仓库这样写再放宽。
+    pub(super) fn symlink_target_in_repo(
+        link: &Path,
+        target: &str,
+    ) -> Option<(PathBuf, Vec<PathBuf>)> {
+        let parent: Vec<Component> = link.parent()?.components().collect();
+        let mut resolved = PathBuf::new();
+        let mut depth = 0;
+        // `resolved` 前多少段与链接的上级目录一致；等于 depth 时 `resolved` 是链接的上级
+        let mut on_link_path = 0;
+        let mut waypoints = Vec::new();
+        let mut after_normal = false;
+        for component in link.parent()?.join(target).components() {
+            match component {
+                Component::Normal(part) => {
+                    if on_link_path == depth && parent.get(depth) == Some(&component) {
+                        on_link_path += 1;
+                    }
+                    resolved.push(part);
+                    depth += 1;
+                    after_normal = true;
+                }
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    // 一串 `..` 只记最深的那个：它的上级会作为祖先一并落盘
+                    if after_normal
+                        && on_link_path < depth
+                        && waypoints.len() < MAX_SYMLINK_WAYPOINTS
+                    {
+                        waypoints.push(resolved.clone());
+                    }
+                    if !resolved.pop() {
+                        return None;
+                    }
+                    depth -= 1;
+                    on_link_path = on_link_path.min(depth);
+                    after_normal = false;
+                }
+                Component::RootDir | Component::Prefix(_) => return None,
+            }
+        }
+        Some((resolved, waypoints))
     }
 
     /// 与 `copy_dir_recursive` 同语义，但把写出的字节计入归档总预算。
@@ -825,5 +984,47 @@ impl SkillService {
         }
 
         Ok(())
+    }
+}
+
+/// 要落盘的目录树，按路径组件存成前缀树：插入与查询都与路径长度成线性。
+/// 不能把每个祖先存成完整路径再逐个哈希，那样代价是路径长度的平方。
+///
+/// 祖先也要算「覆盖」：symlink 的目标可能写成 `shared/x`，而 `shared` 本身是另一条
+/// symlink；只按前缀匹配的话 `shared` 那条会被漏掉，`shared/x` 永远解析不出来。
+/// 祖先位置上的普通目录条目落盘也无害（解压文件时本来就会建出来）。
+#[derive(Default)]
+struct KeptTree {
+    /// 这个节点本身是根：其下所有路径都要落盘
+    kept: bool,
+    children: HashMap<std::ffi::OsString, KeptTree>,
+}
+
+impl KeptTree {
+    fn insert(&mut self, root: &Path) {
+        let mut node = self;
+        for component in root.components() {
+            node = node
+                .children
+                .entry(component.as_os_str().to_owned())
+                .or_default();
+        }
+        node.kept = true;
+    }
+
+    /// `path` 在某个根之内，或是某个根的祖先（含根本身）。
+    fn covers(&self, path: &Path) -> bool {
+        let mut node = self;
+        for component in path.components() {
+            if node.kept {
+                return true;
+            }
+            match node.children.get(component.as_os_str()) {
+                Some(child) => node = child,
+                None => return false,
+            }
+        }
+        // 走完整条路径还在树里：要么落在根上，要么是某个根的祖先
+        true
     }
 }

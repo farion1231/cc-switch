@@ -378,6 +378,22 @@ pub struct SkillBackupEntry {
     pub skill: InstalledSkill,
 }
 
+/// 仓库归档里一个可落盘的条目：已剥掉归档根目录、通过越界校验的相对路径。
+#[derive(Debug)]
+struct ArchiveEntry {
+    index: usize,
+    path: PathBuf,
+    kind: ArchiveEntryKind,
+}
+
+#[derive(Debug)]
+enum ArchiveEntryKind {
+    Dir,
+    File,
+    /// symlink 声明的目标路径（未解析）
+    Symlink(String),
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SkillBackupMetadata {
@@ -395,10 +411,22 @@ const SKILL_BACKUP_RETAIN_COUNT: usize = 20;
 /// 取值对齐 `webdav_sync/archive.rs` 里同款保护的量级。
 ///
 /// 条目数只是解压前的快速失败：真正兜底磁盘与 inode 消耗的是字节预算——每个
-/// 文件、目录都至少按一个磁盘块计费。上限曾是 10_000，但下载的是整个仓库归档
-/// 而非单个技能目录，真实技能仓库（如 hugohe3/ppt-master，13k+ 条目）会被误拒
-/// （#7475）；30_000 给这类仓库留出余量，同时仍远低于字节预算能物化的条目数。
+/// 文件、目录都至少按一个磁盘块计费。上限只数**要落盘的**条目（技能目录及其
+/// symlink 依赖，见 `select_skill_entries`），不数整个仓库：下载的是整仓归档，
+/// 按整仓计数时大仓库会被误拒（#7475 的 ppt-master 13k 条目、stablyai/orca 41k
+/// 条目里技能只占 12 个）。
 const MAX_ARCHIVE_ENTRIES: usize = 30_000;
+/// 解析 symlink 依赖的最多轮数，取 Linux 的 MAXSYMLINKS。每轮至少消化一条
+/// symlink；不设上限时一条极长的 symlink 链会让选择逻辑按链长反复扫描。
+const MAX_SYMLINK_HOPS: usize = 40;
+/// 一条 symlink 目标在 `..` 之前途经、因而必须落盘的目录最多记几个。真实仓库几乎
+/// 不会写 `alias/../x` 这种目标；设上限是为了让一个塞满怪异目标的归档在选择阶段
+/// 只花线性代价。
+const MAX_SYMLINK_WAYPOINTS: usize = 8;
+/// 归档条目相对路径的最大字节数，取 Linux 的 PATH_MAX。更长的路径哪个平台都难以
+/// 落盘，而条目名最长可达 65_535 字节：不先挡住，路径相关的处理会在任何预算生效前
+/// 就被一个很小的归档拖住。
+const MAX_ARCHIVE_ENTRY_PATH_BYTES: usize = 4096;
 const MAX_ARCHIVE_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 /// symlink 目标就是一条路径，几十字节就够；给到 4 KiB 是宽松上限。
 /// 必须有这个上限：zip 2.4.2 的 `make_reader` 不按声明的 uncompressed_size

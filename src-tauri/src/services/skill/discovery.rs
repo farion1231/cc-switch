@@ -476,16 +476,6 @@ impl SkillService {
                 Some("checkRepoUrl"),
             )));
         }
-        if archive.len() > MAX_ARCHIVE_ENTRIES {
-            let count = archive.len().to_string();
-            let limit = MAX_ARCHIVE_ENTRIES.to_string();
-            return Err(anyhow!(format_skill_error(
-                "ARCHIVE_TOO_MANY_ENTRIES",
-                &[("count", &count), ("limit", &limit)],
-                Some("checkZipContent"),
-            )));
-        }
-
         let root_name = {
             let first = archive.by_index(0)?;
             first.name().split('/').next().unwrap_or("").to_string()
@@ -495,6 +485,9 @@ impl SkillService {
         let mut symlinks: Vec<(String, String)> = Vec::new();
         let mut scan_bytes: u64 = 0;
         let mut metadata_bytes: usize = 0;
+        // 只数 SKILL.md 与 symlink：别名传播按「候选 × symlink」配对，代价由这两类
+        // 条目驱动。普通文件不读不配对，按整仓计数会让大仓库（#10109）整体失败。
+        let mut skill_relevant_entries: usize = 0;
 
         for i in 0..archive.len() {
             let mut file = archive.by_index(i)?;
@@ -514,7 +507,20 @@ impl SkillService {
                 continue;
             }
 
-            if file.is_symlink() {
+            let is_symlink = file.is_symlink();
+            if is_symlink || relative_path.file_name() == Some(OsStr::new("SKILL.md")) {
+                skill_relevant_entries += 1;
+                if skill_relevant_entries > MAX_ARCHIVE_ENTRIES {
+                    let limit = MAX_ARCHIVE_ENTRIES.to_string();
+                    return Err(anyhow!(format_skill_error(
+                        "ARCHIVE_TOO_MANY_ENTRIES",
+                        &[("count", &format!(">{limit}")), ("limit", &limit)],
+                        Some("checkZipContent"),
+                    )));
+                }
+            }
+
+            if is_symlink {
                 let Some(target) = Self::read_symlink_target_within(&mut file, &mut scan_bytes)?
                 else {
                     continue;
@@ -809,6 +815,8 @@ impl SkillService {
     }
 
     /// 递归扫描目录查找 SKILL.md
+    ///
+    /// 仓库归档只解压 `select_skill_entries` 选中的条目；改这里的识别规则时要同步改它。
     pub(super) fn scan_dir_recursive(
         &self,
         current_dir: &Path,
