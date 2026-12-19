@@ -32,6 +32,7 @@ import {
   formatRelativeTime,
   hasLiveQuotaLine,
   lineHint,
+  parseTimestampMs,
   resolveQuotaLine,
   toneForLeft,
   type QuotaDisplay,
@@ -92,6 +93,8 @@ interface AccountQuotaColumnProps {
   refreshDisabled?: boolean;
   /** 覆盖 ↻ 的悬停提示（如非当前账号说明为什么不能刷新） */
   refreshHint?: string;
+  /** 只读快照过了预计重置时间时，替换该档的倒计时，数值仍保留上次查询结果。 */
+  snapshotReset?: { label: string; hint: string };
 }
 
 /**
@@ -111,6 +114,7 @@ export function AccountQuotaColumn({
   idle = false,
   refreshDisabled = false,
   refreshHint,
+  snapshotReset,
 }: AccountQuotaColumnProps) {
   const { t, i18n } = useTranslation();
   const showQuotaPace = useShowQuotaPace();
@@ -133,14 +137,6 @@ export function AccountQuotaColumn({
         })
       : null;
   if (resolvedRows && resolvedRows.length === 0) return null;
-  // 倒计时格始终留着（没有重置时间就空着），别的号的条才不会因此变宽或挪位
-  const resetCell = (line: QuotaLine) => (
-    <ResetSlot
-      countdown={countdownStr(line.resetsAt, now)}
-      className="w-[var(--auth-quota-reset)]"
-    />
-  );
-
   return (
     <>
       <div
@@ -151,7 +147,34 @@ export function AccountQuotaColumn({
         )}
       >
         {resolvedRows &&
-          resolvedRows.map(({ label, line }) => {
+          resolvedRows.map(({ label, line: original }) => {
+            const resetAt = snapshotReset
+              ? parseTimestampMs(original.resetsAt)
+              : null;
+            const pastReset =
+              snapshotReset &&
+              resetAt !== null &&
+              resetAt <= now &&
+              queriedAt != null &&
+              queriedAt < resetAt;
+            const line: QuotaLine = pastReset
+              ? { ...original, tone: "muted" }
+              : original;
+            // 复用定宽的倒计时格，只有到点的那一档变灰，其他行保持对齐。
+            const resetCell = pastReset ? (
+              <span
+                className="w-[var(--auth-quota-reset)] shrink-0 whitespace-nowrap text-badge tracking-tight text-fg-3"
+                title={snapshotReset.hint}
+              >
+                <span aria-hidden>{snapshotReset.label}</span>
+                <span className="sr-only">{snapshotReset.hint}</span>
+              </span>
+            ) : (
+              <ResetSlot
+                countdown={countdownStr(line.resetsAt, now)}
+                className="w-[var(--auth-quota-reset)]"
+              />
+            );
             const pace = showQuotaPace
               ? quotaLinePace(line, { now, queriedAt })
               : null;
@@ -174,12 +197,12 @@ export function AccountQuotaColumn({
                   pace={pace}
                   trailing={<QuotaBreakdownChevron />}
                 />
-                {resetCell(line)}
+                {resetCell}
               </QuotaBreakdownRow>
             ) : (
               <div key={line.key} title={rowTitle} className={ROW_CLASS}>
                 <QuotaRowCells label={label} line={line} pace={pace} />
-                {resetCell(line)}
+                {resetCell}
               </div>
             );
           })}
@@ -782,6 +805,10 @@ function NonCurrentAgyAccountQuota({
       loading={false}
       onRefresh={() => {}}
       refreshDisabled
+      snapshotReset={{
+        label: t("authCenter.agy.quotaResetEstimate"),
+        hint: t("authCenter.agy.quotaResetEstimateHint"),
+      }}
       refreshHint={t("authCenter.agy.quotaRefreshDisabledHint", {
         defaultValue: "切到这个号后才能查最新额度",
       })}

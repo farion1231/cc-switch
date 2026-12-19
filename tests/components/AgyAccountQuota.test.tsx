@@ -551,6 +551,83 @@ describe("AgyAccountQuota", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("6 小时前")).toBeInTheDocument();
     expect(screen.queryByText(/后重置/)).not.toBeInTheDocument();
+    expect(screen.getByText("预计已重置").parentElement).toHaveAttribute(
+      "title",
+      zh.authCenter.agy.quotaResetEstimateHint,
+    );
+    expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
+  });
+
+  it("marks only the snapshot tier crossing its reset time without another query", () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.now();
+      const client = newClient();
+      const snapshot = makeQuota({
+        tiers: [
+          {
+            name: "agy_gemini_five_hour",
+            utilization: 100,
+            resetsAt: new Date(now + 30_000).toISOString(),
+          },
+          {
+            name: "agy_gemini_weekly",
+            utilization: 30,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+          {
+            name: "agy_third_party_weekly",
+            utilization: 50,
+            resetsAt: "invalid",
+          },
+        ],
+      });
+      client.setQueryData(["agy_oauth", "last_quota", "b"], snapshot);
+      mocks.getAgyAccountLastQuota.mockResolvedValue(snapshot);
+      mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+      const view = render(
+        <AgyAccountQuota
+          accountId="b"
+          login="b@example.com"
+          isCurrent={false}
+        />,
+        { wrapper: wrapperFor(client) },
+      );
+      expect(screen.queryByText("预计已重置")).not.toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(30_000));
+      expect(screen.getAllByText("预计已重置")).toHaveLength(1);
+      expect(screen.getByText(zh.quota.usedUp)).toHaveClass("text-fg-3");
+      expect(screen.getByRole("meter", { name: /Gemini 5/ })).toHaveAttribute(
+        "aria-valuenow",
+        "0",
+      );
+      expect(screen.getByText("23h59m")).toBeInTheDocument();
+      expect(mocks.getAgyAccountLastQuota).toHaveBeenCalledTimes(1);
+      expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not estimate resets for the current account's live quota", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: false });
+    mocks.getAgyAccountQuota.mockResolvedValue(
+      makeQuota({
+        tiers: [
+          {
+            name: "agy_gemini_five_hour",
+            utilization: 30,
+            resetsAt: new Date(Date.now() - 1000).toISOString(),
+          },
+        ],
+      }),
+    );
+    render(<AgyAccountQuota accountId="a" login="a@example.com" isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
+    expect(await screen.findByText("剩余 70%")).toBeInTheDocument();
+    expect(screen.queryByText("预计已重置")).not.toBeInTheDocument();
   });
 
   it("surfaces refetch errors instead of falling back to manual-idle when cached not_found fails to refresh", async () => {
