@@ -614,6 +614,47 @@ describe("DeepLinkImportDialog", () => {
       expect(sent[0].enabled).toBe(false);
     });
 
+    it.each([true, false])(
+      "uses the backend's discovery decision (%s) without changing activation",
+      async (requested) => {
+        const sent = captureImport();
+        const config = btoa(
+          JSON.stringify({
+            config: `experimental_bearer_token = "secret-config-key"\n[features]\napi_key_model_discovery = ${requested}`,
+            // The flag next to the wrapped TOML is not an import request.
+            features: { api_key_model_discovery: !requested },
+          }),
+        );
+        const link = providerLink({
+          app: "codex",
+          config,
+          configFormat: "json",
+        });
+        server.use(
+          http.post("http://tauri.local/merge_deeplink_config", () =>
+            HttpResponse.json({
+              ...link,
+              ...(requested && { codexApiKeyModelDiscovery: true }),
+            }),
+          ),
+        );
+        render(<DeepLinkImportDialog />, { wrapper: Wrapper });
+        act(() => deliverDeepLink(link));
+        expect(await screen.findByRole("switch")).not.toBeChecked();
+        const hint = screen.queryByText(
+          "deeplink.codexApiKeyModelDiscoveryHint",
+        );
+        if (requested) expect(hint).toBeVisible();
+        else expect(hint).not.toBeInTheDocument();
+        expect(document.body).not.toHaveTextContent("secret-config-key");
+        await userEvent
+          .setup()
+          .click(screen.getByRole("button", { name: "deeplink.import" }));
+        await waitFor(() => expect(sent).toHaveLength(1));
+        expect(sent[0]).toMatchObject({ config, enabled: false });
+      },
+    );
+
     it("lets the user opt into switching when the link does not ask for it", async () => {
       const sent = captureImport();
       const user = userEvent.setup();

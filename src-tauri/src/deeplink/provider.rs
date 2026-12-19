@@ -470,6 +470,10 @@ pub(crate) fn build_provider_from_request(
 
     // Build usage script configuration if provided
     let mut meta = build_provider_meta(app_type, request)?;
+    if matches!(app_type, AppType::Codex) && request.codex_api_key_model_discovery {
+        meta.get_or_insert_with(ProviderMeta::default)
+            .codex_api_key_model_discovery = Some(true);
+    }
     if matches!(app_type, AppType::ClaudeDesktop) {
         fill_claude_desktop_card(
             meta.get_or_insert_with(ProviderMeta::default),
@@ -1511,12 +1515,11 @@ fn decode_link_config(
 pub fn parse_and_merge_config(
     request: &DeepLinkImportRequest,
 ) -> Result<DeepLinkImportRequest, AppError> {
-    let Some(config_value) = decode_link_config(request)? else {
-        return Ok(request.clone());
-    };
-
-    // Extract values from config based on app type and merge with URL params
     let mut merged = request.clone();
+    merged.codex_api_key_model_discovery = false;
+    let Some(config_value) = decode_link_config(request)? else {
+        return Ok(merged);
+    };
 
     // MCP, Skill and other resource types don't need config merging
     if request.resource != "provider" {
@@ -1636,6 +1639,9 @@ fn merge_codex_config(
         .as_deref()
         .map(CodexLinkConfig::parse)
         .transpose()?;
+
+    request.codex_api_key_model_discovery =
+        link.as_ref().and_then(|link| link.api_key_model_discovery) == Some(true);
 
     // Auto-fill API key from auth.OPENAI_API_KEY or Codex mobile-compatible bearer token.
     if request.api_key.as_ref().is_none_or(|s| s.is_empty()) {
