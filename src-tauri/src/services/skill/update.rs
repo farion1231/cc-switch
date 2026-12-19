@@ -491,6 +491,10 @@ impl SkillService {
         let skill = current_skill;
 
         let dest = ssot_dir.join(&skill.directory);
+        // The stored hash is the upstream baseline. Copying a gitignored local file
+        // into the staging directory below must not make the next update check compare
+        // against a different baseline than the remote archive.
+        let new_hash = Self::compute_dir_hash(&source).ok();
         let mut deployments = Vec::new();
         for app in [
             AppType::Pi,
@@ -512,6 +516,20 @@ impl SkillService {
                     deployments.push((destination, deployment, app));
                 }
             }
+        }
+
+        // The updater replaces the whole Skill directory. Keep the explicitly listed
+        // local files (e.g. `.env` and a generated runtime.conf) from the old directory
+        // before replacing it. Files present in the upstream archive always win.
+        let preserved_local_files =
+            Self::preserve_local_files(&dest, &source, &skill.preserve_files)?;
+        if !preserved_local_files.is_empty() {
+            log::info!(
+                "更新 Skill {} 时保留 {} 个被 .gitignore 忽略的本地文件: {}",
+                skill.directory,
+                preserved_local_files.len(),
+                preserved_local_files.join(", ")
+            );
         }
 
         // 备份旧文件
@@ -543,7 +561,6 @@ impl SkillService {
         } else {
             &dest
         };
-        let new_hash = Self::compute_dir_hash(metadata_source).ok();
         let skill_md = metadata_source.join("SKILL.md");
         let (new_name, new_description) = Self::read_skill_name_desc(&skill_md, &skill.directory);
 
@@ -576,6 +593,7 @@ impl SkillService {
             installed_at: skill.installed_at,
             content_hash: new_hash,
             updated_at: chrono::Utc::now().timestamp(),
+            preserve_files: skill.preserve_files.clone(),
         };
 
         let mut updated_skill = if skill.apps.mcode
@@ -675,6 +693,134 @@ impl SkillService {
             }
             other => other,
         }
+    }
+
+    /// 校验并规范化单个本地保留文件路径。
+    ///
+    /// 只接受 Skill 目录内的相对文件路径。反斜杠会规范成 `/`，`.` 路径段会被
+    /// 去掉；绝对路径、`..`、空路径和尾随 `/` 一律拒绝。
+    pub(super) fn sanitize_preserve_file_path(raw: &str) -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.len() > 1024 || trimmed.contains('\0') {
+            return None;
+        }
+        let normalized = trimmed.replace('\\', "/");
+        if normalized.ends_with('/') {
+            return None;
+        }
+        let mut parts = Vec::new();
+        for component in Path::new(&normalized).components() {
+            match component {
+                Component::Normal(part) => parts.push(part.to_str()?.to_owned()),
+                Component::CurDir => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+            }
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        Some(parts.join("/"))
+    }
+
+    /// 设置一个 Skill 在更新时保留的本地文件白名单。
+    pub fn set_preserve_files(
+        db: &Arc<Database>,
+        id: &str,
+        files: &[String],
+    ) -> Result<InstalledSkill> {
+        let _state_guard = skill_state_write_guard();
+        if files.len() > 64 {
+            return Err(anyhow!("本地保留文件最多 64 项"));
+        }
+        let mut cleaned = Vec::new();
+        let mut seen = HashSet::new();
+        for raw in files {
+            let path = Self::sanitize_preserve_file_path(raw)
+                .ok_or_else(|| anyhow!("本地保留文件路径不合法: {raw:?}"))?;
+            if seen.insert(path.clone()) {
+                cleaned.push(path);
+            }
+        }
+        if !db.update_skill_preserve_files(id, &cleaned)? {
+            return Err(anyhow!("Skill not found: {id}"));
+        }
+        db.get_installed_skill(id)?
+            .ok_or_else(|| anyhow!("Skill not found: {id}"))
+    }
+
+    /// 将白名单声明的本地文件从旧版本补进待安装的上游副本。
+    ///
+    /// Skill 更新会替换整个目录；`.env`、本机生成的 `runtime.conf` 这类本地
+    /// 配置如果直接丢掉，更新后就会丢失已有配置。只复制旧目录中的普通文件：
+    /// 上游归档已有的路径一律不覆盖，也不跟随符号链接。
+    pub(super) fn preserve_local_files(
+        old_root: &Path,
+        new_root: &Path,
+        preserve_files: &[String],
+    ) -> Result<Vec<String>> {
+        let mut preserved = Vec::new();
+        for raw in preserve_files {
+            let Some(relative) = Self::sanitize_preserve_file_path(raw) else {
+                log::warn!("忽略非法的本地保留文件路径: {raw:?}");
+                continue;
+            };
+            let relative_path = Path::new(&relative);
+            let destination = new_root.join(relative_path);
+            let source = old_root.join(relative_path);
+            let metadata = match fs::symlink_metadata(&source) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
+            if !metadata.file_type().is_file() {
+                log::debug!("忽略非普通文件的本地保留项: {}", source.display());
+                continue;
+            }
+            match fs::symlink_metadata(&destination) {
+                Ok(_) => continue,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+            Self::ensure_preserve_parent_is_plain_dir(new_root, relative_path)?;
+            fs::copy(&source, &destination).with_context(|| {
+                format!(
+                    "保留本地文件失败: {} -> {}",
+                    relative_path.display(),
+                    destination.display()
+                )
+            })?;
+            preserved.push(relative);
+        }
+        Ok(preserved)
+    }
+
+    fn ensure_preserve_parent_is_plain_dir(root: &Path, relative: &Path) -> Result<()> {
+        let Some(parent) = relative.parent() else {
+            return Ok(());
+        };
+        let mut current = root.to_path_buf();
+        for component in parent.components() {
+            let Component::Normal(part) = component else {
+                return Err(anyhow!("保留本地文件的路径不合法: {}", relative.display()));
+            };
+            current.push(part);
+            match fs::symlink_metadata(&current) {
+                Ok(metadata) if metadata.file_type().is_dir() => {}
+                Ok(_) => {
+                    return Err(anyhow!(
+                        "保留本地文件失败: 目标父路径不是普通目录: {}",
+                        current.display()
+                    ));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    fs::create_dir(&current).with_context(|| {
+                        format!("创建保留本地文件的目标目录失败: {}", current.display())
+                    })?;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
     }
 
     /// Copy `source` into a sibling staging directory first and only then swap it

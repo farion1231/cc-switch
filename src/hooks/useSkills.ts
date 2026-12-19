@@ -683,6 +683,23 @@ export function useUpdateSkill() {
   });
 }
 
+/** 设置更新时保留的本地文件白名单 */
+export function useSetSkillPreserveFiles() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, files }: { id: string; files: string[] }) =>
+      skillsApi.setSkillPreserveFiles(id, files),
+    onSuccess: (updatedSkill) => {
+      queryClient.setQueryData<InstalledSkill[]>(
+        ["skills", "installed"],
+        (oldData) =>
+          oldData?.map((s) => (s.id === updatedSkill.id ? updatedSkill : s)) ??
+          oldData,
+      );
+    },
+  });
+}
+
 // ========== skills.sh 搜索 ==========
 
 /**

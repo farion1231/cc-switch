@@ -5287,6 +5287,15 @@
     "rowMoreAria": "{{name}} 的更多操作",
     "rowUpdateAria": "更新 {{name}}",
     "openDir": "開啟資料夾",
+    "preserveDialog": {
+      "menu": "更新時保留的檔案…",
+      "title": "更新 {{name}} 時保留本機檔案",
+      "lead": "更新會用儲存庫內容替換這個 Skill。下列檔案會從舊版本原樣保留到新版本。",
+      "label": "相對於 Skill 目錄的檔案路徑（每行一個）",
+      "placeholder": ".env\nruntime.conf",
+      "hint": "不支援萬用字元；儲存庫新版本裡同名的檔案優先。",
+      "saved": "已儲存更新時保留的本機檔案"
+    },
     "uninstallEllipsis": "解除安裝",
     "listLabel": "已安裝的 Skill",
     "noMatch": "沒有符合「{{query}}」的 Skill",
@@ -5304,7 +5313,7 @@
       "uninstallBody": "會從所有應用中移除，並刪除 CC Switch 裡的主副本。解除安裝前會自動備份到 {{path}}。",
       "uninstallManyButton": "解除安裝 {{count}} 個",
       "updateAll": "更新 {{count}} 個 Skill？",
-      "updateBody": "更新會用倉庫裡的內容取代本機目錄。本機改過的地方只保留在備份裡（{{path}}）。",
+      "updateBody": "更新會用倉庫裡的內容取代本機目錄。「更新時保留的檔案」會保留；其餘本機修改只留在備份裡（{{path}}）。",
       "updateAllButton": "更新 {{count}} 個",
       "updateListAria": "將要更新的 Skill"
     },

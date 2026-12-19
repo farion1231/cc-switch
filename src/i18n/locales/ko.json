@@ -5287,6 +5287,15 @@
     "rowMoreAria": "{{name}}에 대한 추가 작업",
     "rowUpdateAria": "{{name}} 업데이트",
     "openDir": "폴더 열기",
+    "preserveDialog": {
+      "menu": "업데이트 시 유지할 파일…",
+      "title": "{{name}} 업데이트 시 로컬 파일 유지",
+      "lead": "업데이트하면 이 Skill이 저장소 버전으로 교체됩니다. 아래 파일은 이전 버전에서 새 버전으로 그대로 유지됩니다.",
+      "label": "Skill 폴더 기준 상대 파일 경로 (한 줄에 하나씩)",
+      "placeholder": ".env\nruntime.conf",
+      "hint": "와일드카드는 지원하지 않습니다. 새 저장소 버전에 같은 이름의 파일이 있으면 해당 파일이 우선합니다.",
+      "saved": "업데이트 시 유지할 로컬 파일을 저장했습니다"
+    },
     "uninstallEllipsis": "제거",
     "listLabel": "설치된 스킬",
     "noMatch": "검색어와 일치하는 스킬이 없습니다: \"{{query}}\"",
@@ -5304,7 +5313,7 @@
       "uninstallBody": "모든 앱에서 제거되고 CC Switch의 원본도 삭제됩니다. 먼저 {{path}}에 백업을 저장합니다.",
       "uninstallManyButton": "{{count}}개 제거",
       "updateAll": "스킬 {{count}}개를 업데이트하시겠습니까?",
-      "updateBody": "업데이트하면 로컬 폴더가 저장소의 내용으로 교체됩니다. 로컬 수정 사항은 백업({{path}})에만 보관됩니다.",
+      "updateBody": "업데이트하면 로컬 폴더가 저장소의 내용으로 교체됩니다. ‘업데이트 시 유지할 파일’에 지정한 파일은 유지되며, 그 외 로컬 수정 사항은 백업({{path}})에만 보관됩니다.",
       "updateAllButton": "{{count}}개 업데이트",
       "updateListAria": "업데이트할 스킬"
     },

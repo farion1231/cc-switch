@@ -15,10 +15,11 @@ use rusqlite::params;
 
 const INSTALLED_SKILL_SELECT: &str = "SELECT id, name, description, directory, repo_owner, repo_name, repo_branch,
         readme_url, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild,
-        enabled_opencode, enabled_hermes, installed_at, content_hash, updated_at, enabled_mcode, enabled_agy, enabled_kimi, enabled_dsh, enabled_copilot, enabled_workbuddy, repo_host, enabled_codebuddy, enabled_zcode, enabled_qoder
+        enabled_opencode, enabled_hermes, installed_at, content_hash, updated_at, enabled_mcode, enabled_agy, enabled_kimi, enabled_dsh, enabled_copilot, enabled_workbuddy, repo_host, enabled_codebuddy, enabled_zcode, enabled_qoder, preserve_files
  FROM skills";
 
 fn row_to_installed_skill(row: &rusqlite::Row<'_>) -> rusqlite::Result<InstalledSkill> {
+    let preserve_files = row.get::<_, Option<String>>(27)?;
     Ok(InstalledSkill {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -51,6 +52,9 @@ fn row_to_installed_skill(row: &rusqlite::Row<'_>) -> rusqlite::Result<Installed
         installed_at: row.get(14)?,
         content_hash: row.get(15)?,
         updated_at: row.get::<_, i64>(16).unwrap_or(0),
+        preserve_files: preserve_files
+            .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+            .unwrap_or_default(),
     })
 }
 
@@ -95,12 +99,13 @@ impl Database {
     /// 保存 Skill（添加或更新）
     pub fn save_skill(&self, skill: &InstalledSkill) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
+        let preserve_files = crate::database::to_json_string(&skill.preserve_files)?;
         conn.execute(
             "INSERT OR REPLACE INTO skills
              (id, name, description, directory, repo_owner, repo_name, repo_branch,
               readme_url, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes,
-              installed_at, content_hash, updated_at, enabled_mcode, enabled_agy, enabled_kimi, enabled_dsh, enabled_copilot, enabled_workbuddy, repo_host, enabled_codebuddy, enabled_zcode, enabled_qoder)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
+              installed_at, content_hash, updated_at, enabled_mcode, enabled_agy, enabled_kimi, enabled_dsh, enabled_copilot, enabled_workbuddy, repo_host, enabled_codebuddy, enabled_zcode, enabled_qoder, preserve_files)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
             params![
                 skill.id,
                 skill.name,
@@ -129,6 +134,7 @@ impl Database {
                 skill.apps.codebuddy,
                 skill.apps.zcode,
                 skill.apps.qoder,
+                preserve_files,
             ],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
@@ -216,6 +222,23 @@ impl Database {
             .execute(
                 "UPDATE skills SET content_hash = ?1, updated_at = ?2 WHERE id = ?3",
                 params![content_hash, updated_at, id],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(affected > 0)
+    }
+
+    /// 只更新更新时保留的本地文件清单。
+    pub fn update_skill_preserve_files(
+        &self,
+        id: &str,
+        preserve_files: &[String],
+    ) -> Result<bool, AppError> {
+        let preserve_files = crate::database::to_json_string(&preserve_files.to_vec())?;
+        let conn = lock_conn!(self.conn);
+        let affected = conn
+            .execute(
+                "UPDATE skills SET preserve_files = ?1 WHERE id = ?2",
+                params![preserve_files, id],
             )
             .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(affected > 0)
@@ -340,6 +363,7 @@ mod tests {
             installed_at: 1,
             content_hash: Some(format!("{name}-hash")),
             updated_at: 2,
+            preserve_files: Vec::new(),
         }
     }
 
@@ -457,5 +481,38 @@ mod tests {
         assert_eq!(stored.name, reinstalled.name);
         assert_eq!(stored.installed_at, reinstalled.installed_at);
         assert_eq!(stored.apps, reinstalled.apps);
+    }
+
+    #[test]
+    fn preserve_files_round_trip_and_update_without_touching_other_columns() {
+        let db = Database::memory().expect("memory db");
+        let mut installed = skill(
+            "owner/repo:skill",
+            "demo",
+            SkillApps::only(&AppType::Claude),
+        );
+        installed.preserve_files = vec![".env".to_string(), "config/runtime.conf".to_string()];
+        db.save_skill(&installed).expect("save skill");
+        assert_eq!(
+            db.get_installed_skill(&installed.id)
+                .expect("query skill")
+                .expect("skill exists")
+                .preserve_files,
+            installed.preserve_files
+        );
+
+        assert!(db
+            .update_skill_preserve_files(&installed.id, &[".env.local".to_string()])
+            .expect("update preserve files"));
+        let stored = db
+            .get_installed_skill(&installed.id)
+            .expect("query skill")
+            .expect("skill exists");
+        assert_eq!(stored.preserve_files, vec![".env.local"]);
+        assert_eq!(stored.name, installed.name);
+        assert_eq!(stored.apps, installed.apps);
+        assert!(!db
+            .update_skill_preserve_files("missing", &[".env".to_string()])
+            .expect("missing update is not an error"));
     }
 }

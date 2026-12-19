@@ -5287,6 +5287,15 @@
     "rowMoreAria": "{{name}} のその他の操作",
     "rowUpdateAria": "{{name}} を更新",
     "openDir": "フォルダーを開く",
+    "preserveDialog": {
+      "menu": "更新時に保持するファイル…",
+      "title": "{{name}} の更新時にローカルファイルを保持",
+      "lead": "更新すると、この Skill はリポジトリのバージョンに置き換わります。以下のファイルは旧バージョンから新バージョンへそのまま引き継がれます。",
+      "label": "Skill フォルダーからの相対ファイルパス（1 行に 1 つ）",
+      "placeholder": ".env\nruntime.conf",
+      "hint": "ワイルドカードは使えません。新しいリポジトリ版に同名ファイルがある場合は、そちらが優先されます。",
+      "saved": "更新時に保持するローカルファイルを保存しました"
+    },
     "uninstallEllipsis": "アンインストール",
     "listLabel": "インストール済みの Skill",
     "noMatch": "「{{query}}」に一致する Skill はありません",
@@ -5304,7 +5313,7 @@
       "uninstallBody": "すべてのアプリから外し、CC Switch の本体も削除します。削除前に {{path}} へ自動でバックアップします。",
       "uninstallManyButton": "{{count}} 件をアンインストール",
       "updateAll": "{{count}} 件の Skill を更新しますか？",
-      "updateBody": "更新するとローカルのフォルダーをリポジトリの内容で置き換えます。ローカルの変更はバックアップ（{{path}}）にだけ残ります。",
+      "updateBody": "更新するとローカルのフォルダーをリポジトリの内容で置き換えます。「更新時に保持するファイル」に指定したファイルは保持され、それ以外のローカル変更はバックアップ（{{path}}）にだけ残ります。",
       "updateAllButton": "{{count}} 件を更新",
       "updateListAria": "更新する Skill"
     },

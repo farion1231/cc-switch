@@ -148,10 +148,11 @@ impl Database {
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
             enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
             enabled_hermes BOOLEAN NOT NULL DEFAULT 0,
-            installed_at INTEGER NOT NULL DEFAULT 0,
-            content_hash TEXT,
-            updated_at INTEGER NOT NULL DEFAULT 0,
-            repo_host TEXT
+              installed_at INTEGER NOT NULL DEFAULT 0,
+              content_hash TEXT,
+              updated_at INTEGER NOT NULL DEFAULT 0,
+              repo_host TEXT,
+              preserve_files TEXT NOT NULL DEFAULT '[]'
         )",
             [],
         )
@@ -802,6 +803,18 @@ impl Database {
                             }
                         }
                         Self::set_user_version(conn, 31)?;
+                    }
+                    31 => {
+                        log::info!("迁移数据库从 v31 到 v32（Skills 支持更新时保留本地文件）");
+                        if Self::table_exists(conn, "skills")? {
+                            Self::add_column_if_missing(
+                                conn,
+                                "skills",
+                                "preserve_files",
+                                "TEXT NOT NULL DEFAULT '[]'",
+                            )?;
+                        }
+                        Self::set_user_version(conn, 32)?;
                     }
                     _ => {
                         return Err(AppError::Database(format!(
@@ -5781,6 +5794,34 @@ mod tests {
         )?;
         assert_eq!(byte_offset, None, "存量行的字节游标必须为 NULL");
         assert_eq!(fingerprint, None, "存量行的尾部指纹必须为 NULL");
+        Ok(())
+    }
+
+    #[test]
+    fn migrate_v31_to_v32_adds_preserve_files_without_changing_existing_rows(
+    ) -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch(
+            "CREATE TABLE skills (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                directory TEXT NOT NULL
+            );
+            INSERT INTO skills (id, name, directory)
+            VALUES ('repo:demo', 'demo', 'demo');",
+        )?;
+        Database::set_user_version(&conn, 31)?;
+
+        Database::apply_schema_migrations_on_conn(&conn)?;
+
+        assert_eq!(Database::get_user_version(&conn)?, 32);
+        assert!(Database::has_column(&conn, "skills", "preserve_files")?);
+        let preserve_files: String = conn.query_row(
+            "SELECT preserve_files FROM skills WHERE id = 'repo:demo'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(preserve_files, "[]");
         Ok(())
     }
 }

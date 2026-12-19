@@ -151,6 +151,7 @@ fn sync_to_app_removes_disabled_and_orphaned_ssot_symlinks() {
             installed_at: 0,
             content_hash: None,
             updated_at: 0,
+            preserve_files: Vec::new(),
         })
         .expect("save disabled skill");
 
@@ -196,6 +197,7 @@ fn uninstall_skill_creates_backup_before_removing_ssot() {
             installed_at: 123,
             content_hash: None,
             updated_at: 0,
+            preserve_files: Vec::new(),
         })
         .expect("save skill");
 
@@ -265,6 +267,7 @@ fn restore_skill_backup_restores_files_to_ssot_and_current_app() {
             installed_at: 456,
             content_hash: None,
             updated_at: 0,
+            preserve_files: Vec::new(),
         })
         .expect("save skill");
 
@@ -347,6 +350,7 @@ fn delete_skill_backup_removes_backup_directory() {
             installed_at: 789,
             content_hash: None,
             updated_at: 0,
+            preserve_files: Vec::new(),
         })
         .expect("save skill");
 

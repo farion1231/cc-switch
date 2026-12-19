@@ -67,6 +67,8 @@ export interface InstalledSkill {
   installedAt: number;
   contentHash?: string;
   updatedAt: number;
+  /** 更新时从旧版本保留的本地文件（相对 Skill 目录） */
+  preserveFiles?: string[];
 }
 
 export interface SkillUninstallResult {
@@ -294,6 +296,14 @@ export const skillsApi = {
   /** 更新单个 Skill */
   async updateSkill(id: string): Promise<InstalledSkill> {
     return await invoke("update_skill", { id });
+  },
+
+  /** 设置更新时保留的本地文件白名单 */
+  async setSkillPreserveFiles(
+    id: string,
+    files: string[],
+  ): Promise<InstalledSkill> {
+    return await invoke("set_skill_preserve_files", { id, files });
   },
 
   /** 迁移 Skill 存储位置 */

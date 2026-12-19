@@ -27,6 +27,7 @@ const m = vi.hoisted(() => ({
   restoreBackup: vi.fn(),
   checkUpdates: vi.fn(),
   updateSkill: vi.fn(),
+  setPreserveFiles: vi.fn(),
   resync: vi.fn(),
   refetchBackups: vi.fn(),
   toastError: vi.fn(),
@@ -114,6 +115,10 @@ vi.mock("@/hooks/useSkills", () => ({
   }),
   useUpdateSkill: () => ({
     mutateAsync: m.updateSkill,
+    isPending: false,
+  }),
+  useSetSkillPreserveFiles: () => ({
+    mutate: m.setPreserveFiles,
     isPending: false,
   }),
   useResyncSkillsToApps: () => ({ mutateAsync: m.resync, isPending: false }),

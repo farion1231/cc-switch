@@ -224,6 +224,15 @@ pub async fn update_skill(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub async fn set_skill_preserve_files(
+    id: String,
+    files: Vec<String>,
+    app_state: State<'_, AppState>,
+) -> Result<InstalledSkill, String> {
+    SkillService::set_preserve_files(&app_state.db, &id, &files).map_err(|e| e.to_string())
+}
+
 /// 迁移 Skill 存储位置
 #[tauri::command]
 pub async fn migrate_skill_storage(
