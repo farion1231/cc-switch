@@ -147,7 +147,8 @@ pub(super) fn native_state_fingerprint(transcript: &Path) -> String {
     let Ok(Some(path)) = native_database_path(transcript) else {
         return "none".to_string();
     };
-    database_fingerprint(&path)
+    // Revisit only sessions with a native database once to reconcile copied fork steps.
+    format!("native2:{}", database_fingerprint(&path))
 }
 
 fn database_fingerprint(path: &Path) -> String {
@@ -344,6 +345,12 @@ pub(super) struct RecoveredStep {
     pub generation: Generation,
 }
 
+#[derive(Default)]
+pub(super) struct NativeUsage {
+    pub recovered: Vec<RecoveredStep>,
+    pub foreign_steps: HashSet<u64>,
+}
+
 /// Read only completed steps whose usage is not in `counted`: never exported, or exported
 /// without token counts. Preserve the step's own counters; generation-level counters can
 /// aggregate multiple planner steps.
@@ -351,7 +358,7 @@ pub(super) fn missing_usage(
     path: &Path,
     session: &str,
     counted: &HashSet<u64>,
-) -> Result<Vec<RecoveredStep>, String> {
+) -> Result<NativeUsage, String> {
     let mut conn = crate::session_manager::providers::agy::open_db(path)
         .ok_or("cannot open native conversation database")?;
     read_missing_usage(&mut conn, session, counted).map_err(|error| error.to_string())
@@ -361,17 +368,17 @@ fn read_missing_usage(
     conn: &mut Connection,
     session: &str,
     counted: &HashSet<u64>,
-) -> rusqlite::Result<Vec<RecoveredStep>> {
+) -> rusqlite::Result<NativeUsage> {
     let tx = conn.transaction()?;
     // A build without these tables/columns has nothing to recover; deferring would
     // re-read the whole transcript on every sync.
     let mut query =
         match tx.prepare("SELECT idx, metadata FROM steps WHERE step_type=15 AND status=3") {
-            Err(error) if is_schema_gap(&error) => return Ok(Vec::new()),
+            Err(error) if is_schema_gap(&error) => return Ok(NativeUsage::default()),
             query => query?,
         };
     let mut rows = query.query([])?;
-    let mut recovered = Vec::new();
+    let mut result = NativeUsage::default();
     while let Some(row) = rows.next()? {
         let index: u64 = row.get(0)?;
         if counted.contains(&index) {
@@ -384,6 +391,16 @@ fn read_missing_usage(
         else {
             continue;
         };
+        // A copied step may already have been imported from a now-missing export.
+        // Its source alone identifies it, even if native usage or timing is absent.
+        if metadata
+            .generation
+            .as_ref()
+            .is_some_and(|reference| is_foreign_step(session, &reference.source_session))
+        {
+            result.foreign_steps.insert(index);
+            continue;
+        }
         let Some(timestamp_ms) = metadata
             .created
             .and_then(|created| created.millis())
@@ -408,11 +425,7 @@ fn read_missing_usage(
         if tokens == [0; 4] {
             continue;
         }
-        // A fork can replay a step whose usage belongs to the original session.
         let generation = if let Some(reference) = metadata.generation {
-            if is_foreign_step(session, &reference.source_session) {
-                continue;
-            }
             match tx.prepare_cached("SELECT data FROM gen_metadata WHERE idx=?1") {
                 Err(error) if is_schema_gap(&error) => Generation::default(),
                 statement => statement?
@@ -426,14 +439,14 @@ fn read_missing_usage(
         } else {
             Generation::default()
         };
-        recovered.push(RecoveredStep {
+        result.recovered.push(RecoveredStep {
             index,
             timestamp_ms,
             tokens,
             generation,
         });
     }
-    Ok(recovered)
+    Ok(result)
 }
 
 /// Prepare errors arrive as `SqliteFailure` or `SqlInputError` depending on the SQLite build.
@@ -569,9 +582,8 @@ mod tests {
         )
         .unwrap();
         drop(conn);
-        assert!(missing_usage(&path, "old", &HashSet::new())
-            .unwrap()
-            .is_empty());
+        let usage = missing_usage(&path, "old", &HashSet::new()).unwrap();
+        assert!(usage.recovered.is_empty() && usage.foreign_steps.is_empty());
         // Unreadable databases still fail, so the sync defers instead of settling.
         assert!(missing_usage(&dir.path().join("absent.db"), "absent", &HashSet::new()).is_err());
     }
