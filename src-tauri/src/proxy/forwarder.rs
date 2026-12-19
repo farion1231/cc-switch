@@ -50,6 +50,9 @@ use crate::proxy::providers::copilot_model_map::{
     transport_for, CopilotProtocol, CopilotTransport, ResolvedCopilotModel,
 };
 use crate::proxy::providers::xai_oauth_auth::XaiOAuthManager;
+use crate::services::provider::official_account_cards::{
+    AUTH_PROVIDER_CODEX_OAUTH, AUTH_PROVIDER_GITHUB_COPILOT, AUTH_PROVIDER_XAI_OAUTH,
+};
 use crate::{
     app_config::AppType,
     provider::{CodexCopilotApiFormat, LocalProxyRequestOverrides, Provider},
@@ -420,6 +423,21 @@ impl RequestForwarder {
             || !matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
         {
             return None;
+        }
+        // 固定绑定的账号已经包含在 provider 指纹中。跟随默认账号时，
+        // 直到取 token 才能确定实际账号，读写两侧都跳过缓存，避免跨账号复用。
+        let managed_auth = match ClaudeAdapter::new().provider_type(provider) {
+            ProviderType::CodexOAuth => Some(AUTH_PROVIDER_CODEX_OAUTH),
+            ProviderType::GitHubCopilot => Some(AUTH_PROVIDER_GITHUB_COPILOT),
+            ProviderType::XaiOAuth => Some(AUTH_PROVIDER_XAI_OAUTH),
+            _ => None,
+        };
+        if let Some(auth_provider) = managed_auth {
+            provider
+                .meta
+                .as_ref()?
+                .managed_account_id_for(auth_provider)
+                .filter(|id| !id.trim().is_empty())?;
         }
         let provider_json = serde_json::to_value(provider).ok()?;
         let provider_fingerprint = super::json_canonical::canonical_json_string(&provider_json);
@@ -1172,18 +1190,9 @@ impl RequestForwarder {
                     if let Some(rejection) = opaque_rejection {
                         // 这一轮是派给子 agent 的加密任务：整流不动它（见
                         // `opaque_state_rectifier`），去掉别家的状态后仍被拒，就是任务本身解不开。
-                        let agent_task = carries_encrypted_agent_task(
-                            provider_body.get().map_err(replay_error)?,
-                        );
-                        let original_body = provider_body.get().map_err(replay_error)?.clone();
-                        let claude_replay_attempt =
-                            if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop) {
-                                self.claude_reasoning_replay_attempt()
-                                    .map(|attempt| (attempt, original_body.clone()))
-                            } else {
-                                None
-                            };
-                        let mut opaque_body = original_body;
+                        let original_body = provider_body.get().map_err(replay_error)?;
+                        let agent_task = carries_encrypted_agent_task(original_body);
+                        let mut opaque_body = original_body.clone();
                         let rectified =
                             if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop) {
                                 rectify_claude_responses_replay(&mut opaque_body, rejection)
@@ -1210,6 +1219,13 @@ impl RequestForwarder {
                                 provider.id
                             );
 
+                            // 同时去掉网页搜索记录时，重试成功也无法确认推理签名被拒。
+                            // 在重试覆盖 attempt 之前，仅保留能归因于推理的那次请求。
+                            let claude_replay_attempt =
+                                self.claude_reasoning_replay_attempt().filter(|_| {
+                                    rectified.removed_reasoning_items > 0
+                                        && rectified.removed_foreign_ids == 0
+                                });
                             let mut opaque_retry_codex_upstream_format = None;
                             match self
                                 .forward(
@@ -1223,9 +1239,7 @@ impl RequestForwarder {
                             {
                                 Ok(forwarded) => {
                                     log::info!("[{app_type_str}] [RECT-021] 密文整流重试成功");
-                                    if let Some((replay_attempt, rejected_body)) =
-                                        claude_replay_attempt
-                                    {
+                                    if let Some(replay_attempt) = claude_replay_attempt {
                                         if let Some(cache_key) = self.claude_reasoning_replay_key(
                                             app_type,
                                             provider,
@@ -1234,7 +1248,7 @@ impl RequestForwarder {
                                         ) {
                                             let remembered = self
                                                 .claude_reasoning_replay_cache
-                                                .remember_rejected(&cache_key, &rejected_body);
+                                                .remember_rejected(&cache_key, original_body);
                                             if remembered > 0 {
                                                 log::info!(
                                                     "[{app_type_str}] [RECT-025] provider={} 记录 {} 个已确认被拒的推理签名，后续请求将提前整流",
@@ -2036,6 +2050,7 @@ impl RequestForwarder {
             None => adapter.needs_transform(provider),
         };
         if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
+            && self.rectifier_config.enabled
             && self.session_client_provided
             && has_bridge_reasoning(&mapped_body)
         {
