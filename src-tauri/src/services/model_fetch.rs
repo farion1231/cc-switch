@@ -190,7 +190,12 @@ pub async fn fetch_models(
             .get(url)
             .headers(headers.clone())
             .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS));
-        let response = match request.send().await {
+        let response = match crate::proxy::http_client::send_with_proxy_fallback(
+            request,
+            crate::proxy::http_client::ProxyClientPolicy::Default,
+        )
+        .await
+        {
             Ok(r) => r,
             Err(e) => {
                 return Err(format!("Request failed: {e}"));

@@ -351,7 +351,16 @@ impl SkillService {
         }
 
         timeout(PLATFORM_PROBE_TIMEOUT, async {
-            let mut response = request.send().await.ok()?;
+            let mut response = crate::proxy::http_client::send_with_proxy_fallback(
+                request,
+                if token.is_some() {
+                    crate::proxy::http_client::ProxyClientPolicy::HttpsOnly
+                } else {
+                    crate::proxy::http_client::ProxyClientPolicy::Default
+                },
+            )
+            .await
+            .ok()?;
             if !response.status().is_success() {
                 return None;
             }
@@ -468,9 +477,19 @@ impl SkillService {
         if let Some(token) = token {
             request = Self::with_bearer(request, token)?;
         }
-        let response = timeout(DOWNLOAD_STALL_TIMEOUT, request.send())
-            .await
-            .map_err(|_| Self::download_stalled_error())??;
+        let response = timeout(
+            DOWNLOAD_STALL_TIMEOUT,
+            crate::proxy::http_client::send_with_proxy_fallback(
+                request,
+                if token.is_some() {
+                    crate::proxy::http_client::ProxyClientPolicy::HttpsOnly
+                } else {
+                    crate::proxy::http_client::ProxyClientPolicy::Default
+                },
+            ),
+        )
+        .await
+        .map_err(|_| Self::download_stalled_error())??;
         if !response.status().is_success() {
             let status = response.status().as_u16();
             let github = url::Url::parse(url)

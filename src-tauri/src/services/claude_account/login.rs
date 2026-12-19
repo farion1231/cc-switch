@@ -484,7 +484,7 @@ pub fn apply_account_env(cmd: &mut std::process::Command, config_dir: &Path) {
 /// 只传 http(s)：Claude Code 不支持 SOCKS 代理。大小写两套都设，Node 优先读小写。
 /// 没配全局代理时不动，子进程照旧继承 CC Switch 的环境变量。
 pub fn apply_global_proxy_env(cmd: &mut std::process::Command) {
-    let Some(url) = crate::proxy::http_client::get_current_proxy_url() else {
+    let Some(url) = crate::proxy::http_client::get_current_proxy_candidate() else {
         return;
     };
     for (key, value) in global_proxy_env(&url, false, |key| std::env::var_os(key).is_some()) {

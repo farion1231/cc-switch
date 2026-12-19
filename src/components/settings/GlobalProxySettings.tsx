@@ -25,6 +25,44 @@ function extractAuth(url: string): {
   password: string;
 } {
   if (!url.trim()) return { baseUrl: "", username: "", password: "" };
+  const candidates = url
+    .split(";")
+    .map((candidate) => candidate.trim())
+    .filter(Boolean);
+  if (candidates.length > 1) {
+    const parsedCandidates = candidates.map((candidate) => {
+      try {
+        const parsed = new URL(candidate);
+        const credentials = {
+          username: decodeURIComponent(parsed.username || ""),
+          password: decodeURIComponent(parsed.password || ""),
+        };
+        parsed.username = "";
+        parsed.password = "";
+        return { baseUrl: parsed.toString(), ...credentials };
+      } catch {
+        return null;
+      }
+    });
+    const first = parsedCandidates[0];
+    if (
+      first &&
+      parsedCandidates.every(
+        (candidate) =>
+          candidate?.username === first.username &&
+          candidate.password === first.password,
+      )
+    ) {
+      return {
+        baseUrl: parsedCandidates
+          .map((candidate) => candidate!.baseUrl)
+          .join("; "),
+        username: first.username,
+        password: first.password,
+      };
+    }
+    return { baseUrl: url, username: "", password: "" };
+  }
 
   try {
     const parsed = new URL(url);
@@ -47,6 +85,14 @@ function mergeAuth(
 ): string {
   if (!baseUrl.trim()) return "";
   if (!username.trim()) return baseUrl;
+
+  if (baseUrl.includes(";")) {
+    return baseUrl
+      .split(";")
+      .map((candidate) => mergeAuth(candidate.trim(), username, password))
+      .filter(Boolean)
+      .join("; ");
+  }
 
   try {
     const parsed = new URL(baseUrl);
@@ -156,7 +202,7 @@ export function GlobalProxySettings() {
       {/* 代理地址输入框和按钮 */}
       <div className="flex gap-2">
         <Input
-          placeholder="http://127.0.0.1:7890 / socks5://127.0.0.1:1080"
+          placeholder="http://127.0.0.1:7890; socks5://127.0.0.1:1080"
           value={url}
           onChange={(e) => {
             setUrl(e.target.value);
