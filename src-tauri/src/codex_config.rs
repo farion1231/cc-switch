@@ -3186,7 +3186,7 @@ fn codex_static_official_models() -> Vec<Value> {
 /// 和账号无关的 OpenAI 官方模型列表。不用 `models_cache.json`：它是哪个账号、哪个版本
 /// 写的证明不了（见 `codex_official_models`）。
 #[cfg(not(test))]
-fn codex_openai_official_models() -> Vec<Value> {
+pub(crate) fn codex_openai_official_models() -> Vec<Value> {
     // 持锁加载：并发的首次调用排队等结果，不会同时各跑一遍 `codex`；没读到就不缓存。
     use crate::sync_utils::MutexExt;
     let mut cache = CODEX_OPENAI_OFFICIAL_MODELS_CACHE.lock_recover();
@@ -3199,7 +3199,7 @@ fn codex_openai_official_models() -> Vec<Value> {
 }
 
 #[cfg(test)]
-fn codex_openai_official_models() -> Vec<Value> {
+pub(crate) fn codex_openai_official_models() -> Vec<Value> {
     CODEX_OPENAI_OFFICIAL_MODELS_OVERRIDE
         .with(|rows| rows.borrow().clone())
         .unwrap_or_else(codex_static_official_models)

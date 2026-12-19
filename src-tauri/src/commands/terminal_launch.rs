@@ -4488,7 +4488,7 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn agy_terminal_launch_uses_override_root_and_preserves_gateway_guard() {
+    fn agy_terminal_launch_uses_official_profile_when_gateway_is_active() {
         let dir = tempfile::tempdir().unwrap();
         let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
         let custom_root = dir.path().join("custom-agy-root");
@@ -4545,22 +4545,35 @@ mod tests {
             vec![format!("--gemini_dir={custom_root_str}")]
         );
 
-        // Active gateway in the overridden config root still blocks official card launch.
+        // The official launch gets a private direct config while the shared config remains routed.
         let shared_config_dir = custom_root.join("config");
         std::fs::create_dir_all(&shared_config_dir).unwrap();
         std::fs::write(
             shared_config_dir.join("config.json"),
-            r#"{"gateway":{"enabled":true}}"#,
+            r#"{"gateway":{"enabled":true},"models":{"list":[{"modelId":"routed"}]},"caCertPath":"/gateway-ca.pem"}"#,
         )
         .unwrap();
-        let err = crate::services::provider::agy_direct::terminal_launch(&official).unwrap_err();
-        assert!(matches!(
-            err,
-            crate::error::AppError::Localized {
-                key: "agy.terminal.gateway_active",
-                ..
-            }
-        ));
+        let official_launch =
+            crate::services::provider::agy_direct::terminal_launch(&official).unwrap();
+        let official_dir = official_launch.gemini_dir.unwrap();
+        let private_config =
+            crate::agy_config::read_json(&official_dir.join("config").join("config.json"));
+        assert!(private_config.get("gateway").is_none(), "{private_config}");
+        assert!(private_config.get("models").is_none(), "{private_config}");
+        assert!(
+            private_config.get("caCertPath").is_none(),
+            "{private_config}"
+        );
+        assert!(official_launch.env.iter().all(|(_, value)| value.is_none()));
+        assert_eq!(
+            crate::agy_config::read_json(&shared_config_dir.join("config.json"))["gateway"]
+                ["enabled"],
+            true
+        );
+        assert_eq!(
+            crate::agy_config::read_json(&shared_config_dir.join("config.json"))["caCertPath"],
+            "/gateway-ca.pem"
+        );
 
         // Key card still launches with its own private profile even while gateway is active.
         let key_card = crate::provider::Provider::with_id(
@@ -4578,7 +4591,7 @@ mod tests {
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     #[tokio::test]
     #[serial_test::serial]
-    async fn agy_terminal_keeps_the_login_when_the_gateway_is_active() {
+    async fn agy_terminal_switches_to_bound_login_when_the_gateway_is_active() {
         use crate::error::AppError;
         use crate::provider::{AuthBinding, AuthBindingSource, ProviderMeta};
         use crate::services::agy_account::{
@@ -4648,21 +4661,20 @@ mod tests {
         let gateway = crate::agy_config::gateway_config_path();
         std::fs::create_dir_all(gateway.parent().unwrap()).unwrap();
         std::fs::write(&gateway, r#"{"gateway":{"enabled":true}}"#).unwrap();
-        let expected: String = crate::services::provider::agy_direct::terminal_launch(&card)
-            .unwrap_err()
-            .into();
-        let error = agy_launch_with_login(&accounts, &card, false)
+        let launch = agy_launch_with_login(&accounts, &card, false)
             .await
-            .err()
-            .expect("an active gateway must block the official card");
-        assert_eq!(error, expected);
-        assert_eq!(login.read().unwrap(), before);
-        assert_eq!(accounts.current_account_id().await, Some(alice.clone()));
+            .unwrap();
+        assert!(launch
+            .args
+            .iter()
+            .any(|arg| arg.starts_with("--gemini_dir=")));
+        assert_ne!(login.read().unwrap(), before);
+        assert_eq!(accounts.current_account_id().await, Some(bob.clone()));
 
-        // 网关关掉后照常换登录；选了沿用当前登录则不换。
+        // 网关关闭后使用原生配置；选了沿用当前登录则不换。
         std::fs::write(&gateway, r#"{"gateway":{"enabled":false}}"#).unwrap();
         assert!(agy_launch_with_login(&accounts, &card, true).await.is_ok());
-        assert_eq!(accounts.current_account_id().await, Some(alice));
+        assert_eq!(accounts.current_account_id().await, Some(bob));
         assert!(agy_launch_with_login(&accounts, &card, false).await.is_ok());
         assert_eq!(accounts.current_account_id().await, Some(bob));
     }

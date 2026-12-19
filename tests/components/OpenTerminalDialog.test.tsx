@@ -122,6 +122,27 @@ describe("OpenTerminalDialog", () => {
     });
   });
 
+  it("shows the account switch notice for a legacy bound Antigravity card", async () => {
+    const legacyOfficial = {
+      id: "legacy-google-official",
+      name: "Google Official",
+      settingsConfig: { env: {} },
+      meta: {
+        partnerPromotionKey: "google-official",
+        authBinding: {
+          source: "managed_account",
+          authProvider: "agy_oauth",
+          accountId: "b",
+        },
+      },
+    } as Provider;
+
+    renderDialog(vi.fn(), legacyOfficial, "agy");
+    expect(
+      await screen.findByText(/打开前把 agy 的登录切换到 b@example.com/),
+    ).toBeInTheDocument();
+  });
+
   it("opens directly when the card uses the account agy already uses", async () => {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(["/work/repo"]));
     renderDialog(vi.fn(), agyOfficial("a"), "agy");
@@ -380,8 +401,8 @@ describe("OpenTerminalDialog", () => {
     ).toBeInTheDocument();
   });
 
-  // agy 带 Key 的卡用自己的私有目录启动；官方登录卡跟着全局登录走
-  it("treats only Antigravity key cards as isolated", () => {
+  // agy 带 Key 的卡用自己的私有目录启动；官方卡也能在聚合模式下绕过网关
+  it("shows isolation notices for Antigravity key and official cards", () => {
     renderDialog(
       vi.fn(),
       {
@@ -396,7 +417,7 @@ describe("OpenTerminalDialog", () => {
     ).toBeInTheDocument();
   });
 
-  it("hides the isolation notice for the Antigravity login card", () => {
+  it("explains direct official subscription use for the Antigravity login card", () => {
     renderDialog(
       vi.fn(),
       {
@@ -408,8 +429,27 @@ describe("OpenTerminalDialog", () => {
       "agy",
     );
     expect(
-      screen.queryByText("provider.openTerminalDialog.isolationTitle"),
-    ).not.toBeInTheDocument();
+      screen.getByText("provider.openTerminalDialog.agyOfficialTitle"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("provider.openTerminalDialog.agyOfficialBody"),
+    ).toBeInTheDocument();
+  });
+
+  it("recognizes a legacy Antigravity official card without a category", () => {
+    renderDialog(
+      vi.fn(),
+      {
+        id: "legacy-google-login",
+        name: "Google",
+        settingsConfig: { env: {}, config: {} },
+        meta: { partnerPromotionKey: "google-official" },
+      } as Provider,
+      "agy",
+    );
+    expect(
+      screen.getByText("provider.openTerminalDialog.agyOfficialTitle"),
+    ).toBeInTheDocument();
   });
 
   // Copilot 自带模型卡以 --model=<卡片 id>/<模型> 启动；官方登录卡跟着 Copilot 自己的登录走
@@ -479,6 +519,26 @@ describe("OpenTerminalDialog", () => {
     expect(terminalAvailable(official, "codex", false)).toBe(false);
     expect(terminalAvailable(official, "codex", true)).toBe(true);
     expect(terminalAvailable(official, "claude", false)).toBe(true);
+  });
+
+  it("recognizes a legacy Codex official card without a category", () => {
+    const legacyOfficial = {
+      id: "codex-official",
+      name: "OpenAI Official",
+      settingsConfig: { auth: {}, config: "" },
+      meta: {
+        authBinding: {
+          source: "managed_account",
+          authProvider: "codex_oauth",
+          accountId: "acct-1",
+        },
+      },
+    } as Provider;
+
+    renderDialog(vi.fn(), legacyOfficial, "codex");
+    expect(
+      screen.getByText("provider.openTerminalDialog.codexOfficialTitle"),
+    ).toBeInTheDocument();
   });
 
   // 终端直连卡上的地址：要经路由的卡（托管账号、非原生格式）直连不通，托管账号卡没 Key，

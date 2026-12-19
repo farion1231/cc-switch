@@ -12,8 +12,8 @@
 //!   没有对应写法的不打开。
 //!
 //! 卡就是当前直连的那家时直接跑 `codex`：live 本来就是它，用户在 Codex 里选的模型和档位
-//! 也照用。官方卡和没有路由的卡跟着 Codex 自己的登录走，只对一个进程换不过去，要先切换；
-//! 路由模式下它们是当前路由时也直接跑 `codex`（请求经本地路由到它）。
+//! 也照用。代理模式下当前官方卡会对这次进程切回内置 OpenAI 路由，并移除聚合模型目录，
+//! 保留 Codex 原生登录。没有路由的其他卡仍跟随当前配置。
 //! 每种启动都把 `CODEX_HOME` 定到 CC Switch 管的目录，Codex 读的就是这里检查过的那份。
 
 use serde_json::Value;
@@ -21,7 +21,8 @@ use toml_edit::{DocumentMut, Item, Table, TableLike, Value as TomlValue};
 
 use crate::app_config::AppType;
 use crate::codex_config::{
-    codex_single_model_catalog, get_codex_config_dir, plan_codex_model_catalog,
+    codex_openai_official_models, codex_single_model_catalog, get_codex_config_dir,
+    plan_codex_model_catalog, plan_codex_stack_catalog, CodexStackRoute,
 };
 use crate::database::Database;
 use crate::error::AppError;
@@ -29,6 +30,7 @@ use crate::live::floor::{CODEX_EXCLUSIVE_TOP, CODEX_FLOOR_NESTED, CODEX_FLOOR_TO
 use crate::live::project::codex::{requires_openai_auth, row_catalog_pointer, Route, RouteAuth};
 use crate::mode::current::{self, Purpose};
 use crate::provider::Provider;
+use crate::proxy::providers::CHATGPT_CODEX_BASE_URL;
 
 use super::codex_direct::{self, PROXY_KEPT_CLIENT_KEYS};
 
@@ -81,16 +83,15 @@ pub(crate) fn terminal_launch(
     let current = current::provider_for(db, &AppType::Codex, purpose)?.as_deref()
         == Some(provider.id.as_str());
     // 直连下当前那家就是 live；路由下跟着登录走的卡也只能经路由用，直接跑 `codex`。
+    let projection = codex_direct::project(provider)?;
+    let official_proxy = current && proxy && matches!(&projection.route, Route::Official);
     let plain = current
-        && (!proxy
-            || matches!(
-                codex_direct::project(provider)?.route,
-                Route::Official | Route::Default
-            ));
+        && !official_proxy
+        && (!proxy || matches!(projection.route, Route::Official | Route::Default));
     let mut launch = if plain {
         CodexTerminalLaunch::default()
     } else {
-        build(provider, &codex_direct::read_config_text())?
+        build(provider, &codex_direct::read_config_text(), official_proxy)?
     };
     // 检查的是 CC Switch 管的目录（设置里可以改），Codex 也得读这个目录，而不是默认的或
     // shell 里 CODEX_HOME 指的。
@@ -108,7 +109,11 @@ pub(crate) fn catalog_override(path: &str) -> String {
     format!("model_catalog_json={}", toml_string(path))
 }
 
-fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, AppError> {
+fn build(
+    provider: &Provider,
+    live_text: &str,
+    official_proxy: bool,
+) -> Result<CodexTerminalLaunch, AppError> {
     let live = live_text.parse::<DocumentMut>().map_err(|err| {
         AppError::localized(
             "codex.terminal.live_unparsable",
@@ -127,6 +132,7 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
     let mut launch = CodexTerminalLaunch::default();
     let mut uncovered = Vec::new();
 
+    let mut official_catalog = None;
     match &projection.route {
         Route::Custom { id, table, auth } => {
             let mut table = table.clone();
@@ -188,6 +194,17 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
                 );
             }
         }
+        Route::Official if official_proxy => {
+            set(&mut launch, "model_provider", toml_string("openai"));
+            set(
+                &mut launch,
+                "openai_base_url",
+                toml_string(CHATGPT_CODEX_BASE_URL),
+            );
+            launch.env.push(("OPENAI_API_KEY", None));
+            launch.env.push(("OPENAI_BASE_URL", None));
+            official_catalog = Some(official_models_catalog(&projection, &live)?);
+        }
         Route::Official | Route::Default => {
             return Err(AppError::localized(
                 "codex.terminal.follows_login",
@@ -204,11 +221,35 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
     }
 
     let mut top = projection.top.clone();
+    // An official subscription terminal always gets the native model catalog, even if an older
+    // official card retained its own model_catalog_json pointer.
+    if official_proxy {
+        top.retain(|(key, _)| key != "model_catalog_json");
+    }
     top.extend(codex_direct::exclusive_of(provider, &projection));
     for (key, value) in &mut top {
         if key == "model_catalog_json" {
             *value = absolute_catalog_pointer(value);
         }
+    }
+    if let Some(catalog) = &official_catalog {
+        let current_model = top
+            .iter()
+            .find(|(key, _)| key == "model")
+            .and_then(|(_, value)| value.as_str());
+        if current_model.is_none_or(|model| model.starts_with("ccs-")) {
+            if let Some(model) = default_catalog_model(catalog) {
+                if let Some((_, value)) = top.iter_mut().find(|(key, _)| key == "model") {
+                    *value = TomlValue::from(model);
+                } else {
+                    top.push(("model".to_string(), TomlValue::from(model)));
+                }
+            }
+        }
+        launch.catalog =
+            Some(serde_json::to_vec(catalog).map_err(|err| {
+                AppError::Message(format!("序列化 Codex 官方模型目录失败: {err}"))
+            })?);
     }
     let model = top
         .iter()
@@ -216,7 +257,7 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
         .and_then(|(_, value)| value.as_str())
         .map(str::to_string);
 
-    if row_catalog_pointer(&projection.top).is_none() {
+    if official_catalog.is_none() && row_catalog_pointer(&projection.top).is_none() {
         let config_text = projection.catalog_input_text();
         let profile = crate::proxy::providers::resolve_codex_catalog_tool_profile(provider);
         let mut catalog =
@@ -299,6 +340,71 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
 
 fn set(launch: &mut CodexTerminalLaunch, path: &str, value: String) {
     launch.overrides.push(format!("{path}={value}"));
+}
+
+/// An official Codex terminal must not inherit the aggregation catalog. Reuse its native rows
+/// when CC Switch has already built a combined catalog, dropping every aggregation-prefixed row.
+/// If that catalog has no usable official rows, fall back to the CLI's bundled native catalog.
+fn official_models_catalog(
+    projection: &crate::live::project::codex::CodexProjection,
+    live: &DocumentMut,
+) -> Result<Value, AppError> {
+    let live_text = live.to_string();
+    if let Some(path) =
+        crate::codex_config::resolve_cc_switch_catalog_path(&live_text, &get_codex_config_dir())
+    {
+        if let Ok(text) = crate::codex_config::read_codex_model_catalog_text(&path) {
+            if let Ok(mut catalog) = serde_json::from_str::<Value>(&text) {
+                if let Some(models) = catalog.get_mut("models").and_then(Value::as_array_mut) {
+                    models.retain(|entry| {
+                        !entry
+                            .get("slug")
+                            .and_then(Value::as_str)
+                            .is_some_and(|slug| slug.starts_with("ccs-"))
+                    });
+                    if models.iter().any(|entry| {
+                        entry.get("visibility").and_then(Value::as_str) == Some("list")
+                    }) {
+                        return Ok(catalog);
+                    }
+                }
+            }
+        }
+    }
+
+    let config_text = projection.catalog_input_text();
+    let native = codex_openai_official_models();
+    if native.is_empty() {
+        return Err(AppError::localized(
+            "codex.terminal.official_catalog_unavailable",
+            "无法读取 Codex 官方模型列表，暂时不能在聚合模式下启动官方终端",
+            "The official Codex model catalog is unavailable, so the official terminal cannot be started while aggregation is active",
+        ));
+    }
+    plan_codex_stack_catalog(
+        CodexStackRoute::Official {
+            native,
+            config_text: &config_text,
+        },
+        &[],
+        false,
+    )
+}
+
+fn default_catalog_model(catalog: &Value) -> Option<&str> {
+    catalog
+        .get("models")?
+        .as_array()?
+        .iter()
+        .filter(|entry| entry.get("visibility").and_then(Value::as_str) == Some("list"))
+        .min_by_key(|entry| {
+            entry
+                .get("priority")
+                .and_then(Value::as_i64)
+                .unwrap_or(i64::MAX)
+        })
+        .and_then(|entry| entry.get("slug"))
+        .and_then(Value::as_str)
 }
 
 /// 上一家留在 live 里、这张卡没有的键怎么处理。
@@ -536,7 +642,7 @@ base_url = "http://127.0.0.1:15721/v1"
 wire_api = "responses"
 experimental_bearer_token = "PROXY_MANAGED"
 "#;
-        let launch = build(&provider(KIMI, "sk-kimi"), live).unwrap();
+        let launch = build(&provider(KIMI, "sk-kimi"), live, false).unwrap();
         assert_eq!(launch.env, vec![(API_KEY_ENV, Some("sk-kimi".to_string()))]);
         assert!(launch
             .overrides
@@ -569,7 +675,7 @@ name = "Other"
 base_url = "https://other.example/v1"
 http_headers = { "X-Api-Key" = "other-secret" }
 "#;
-        let err = build(&provider(KIMI, "sk-kimi"), live).unwrap_err();
+        let err = build(&provider(KIMI, "sk-kimi"), live, false).unwrap_err();
         assert!(err
             .to_string()
             .contains("model_providers.custom.http_headers"));
@@ -589,7 +695,7 @@ name = "Paid"
 base_url = "https://paid.example/v1"
 experimental_bearer_token = "sk-paid"
 "#;
-        let err = build(&provider(config, ""), live).unwrap_err();
+        let err = build(&provider(config, ""), live, false).unwrap_err();
         assert!(err
             .to_string()
             .contains("model_providers.custom.experimental_bearer_token"));
@@ -603,11 +709,11 @@ model_context_window = 1000000
 [agents]
 default_subagent_model = "other-mini"
 "#;
-        let err = build(&provider(KIMI, "sk-kimi"), live).unwrap_err();
+        let err = build(&provider(KIMI, "sk-kimi"), live, false).unwrap_err();
         assert!(err.to_string().contains("model_context_window"));
 
         let live = "[agents]\ndefault_subagent_model = \"other-mini\"\n";
-        let launch = build(&provider(KIMI, "sk-kimi"), live).unwrap();
+        let launch = build(&provider(KIMI, "sk-kimi"), live, false).unwrap();
         assert!(launch
             .overrides
             .contains(&"agents.default_subagent_model='kimi-k2'".to_string()));
@@ -617,7 +723,7 @@ default_subagent_model = "other-mini"
     #[test]
     fn leftover_catalog_pointer_is_replaced_by_the_cards_own_model() {
         let live = "model_catalog_json = \"/old/catalog.json\"\n";
-        let launch = build(&provider(KIMI, "sk-kimi"), live).unwrap();
+        let launch = build(&provider(KIMI, "sk-kimi"), live, false).unwrap();
         let catalog: Value = serde_json::from_slice(&launch.catalog.expect("catalog")).unwrap();
         let slugs: Vec<&str> = catalog["models"]
             .as_array()
@@ -646,7 +752,7 @@ default_subagent_model = "other-mini"
         ];
         for config in [KIMI, card.as_str()] {
             for live in lives {
-                let launch = build(&provider(config, "sk-kimi"), live).unwrap();
+                let launch = build(&provider(config, "sk-kimi"), live, false).unwrap();
                 assert!(
                     launch
                         .overrides
@@ -664,8 +770,65 @@ default_subagent_model = "other-mini"
     fn official_card_needs_a_switch_first() {
         let mut official = provider("", "");
         official.category = Some("official".to_string());
-        let err = build(&official, "").unwrap_err();
+        let err = build(&official, "", false).unwrap_err();
         assert!(err.to_string().contains("Codex"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn official_card_in_proxy_mode_uses_native_route_and_catalog() {
+        let _home = crate::test_support::TestHome::new();
+        let mut official = provider(
+            "model = \"ccs-stale-card-model\"\nmodel_catalog_json = \"/old/card-catalog.json\"\n",
+            "",
+        );
+        official.category = Some("official".to_string());
+        let catalog_path = get_codex_config_dir().join("cc-switch-model-catalog.json");
+        std::fs::create_dir_all(catalog_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &catalog_path,
+            serde_json::to_vec(&json!({
+                "models": [
+                    { "slug": "gpt-5.5", "visibility": "list", "priority": 1 },
+                    { "slug": "ccs-deepseek--deepseek-v4", "visibility": "list", "priority": 2 }
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let live = format!(
+            r#"model_provider = "cc-switch-official"
+openai_base_url = "http://127.0.0.1:15721/v1"
+model = "ccs-deepseek--deepseek-v4"
+model_catalog_json = {}
+
+[model_providers.cc-switch-official]
+name = "OpenAI"
+base_url = "http://127.0.0.1:15721/v1"
+requires_openai_auth = true
+"#,
+            toml_string(&catalog_path.to_string_lossy())
+        );
+
+        let launch = build(&official, &live, true).unwrap();
+        assert!(launch
+            .overrides
+            .contains(&"model_provider='openai'".to_string()));
+        assert!(launch
+            .overrides
+            .contains(&format!("openai_base_url='{CHATGPT_CODEX_BASE_URL}'")));
+        assert!(launch.env.contains(&("OPENAI_API_KEY", None)));
+        assert!(launch.env.contains(&("OPENAI_BASE_URL", None)));
+        assert!(launch.overrides.contains(&"model='gpt-5.5'".to_string()));
+        assert!(launch
+            .overrides
+            .iter()
+            .all(|value| !value.starts_with("model_catalog_json=")));
+
+        let catalog: Value = serde_json::from_slice(&launch.catalog.unwrap()).unwrap();
+        let models = catalog["models"].as_array().unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0]["slug"], "gpt-5.5");
     }
 
     #[test]

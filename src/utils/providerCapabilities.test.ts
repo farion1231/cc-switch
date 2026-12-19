@@ -67,6 +67,23 @@ describe("Kimi official account identity", () => {
   });
 });
 
+describe("Antigravity official account identity", () => {
+  it("recognizes legacy official cards by their Google marker", () => {
+    expect(
+      isOfficialAccount(
+        "agy",
+        mkProvider({ meta: { partnerPromotionKey: "google-official" } }),
+      ),
+    ).toBe(true);
+    expect(
+      isOfficialAccount(
+        "agy",
+        mkProvider({ meta: { partnerPromotionKey: "other" } }),
+      ),
+    ).toBe(false);
+  });
+});
+
 // wire_api 取自 config.toml；chat_completions 需转换（需路由），responses 直连。
 const codexConfig = (wireApi: "chat_completions" | "responses") =>
   `model_provider = "custom"\n\n[model_providers.custom]\nname = "X"\nbase_url = "https://x.example/v1"\nwire_api = "${wireApi}"\n`;

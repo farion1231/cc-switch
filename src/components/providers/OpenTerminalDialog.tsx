@@ -29,7 +29,10 @@ import type { Provider } from "@/types";
 import { toast } from "@/lib/toast";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { cn } from "@/lib/utils";
-import { providerNeedsRouting } from "@/utils/providerCapabilities";
+import {
+  isOfficialAccount,
+  providerNeedsRouting,
+} from "@/utils/providerCapabilities";
 import { isCopilotOfficialCard } from "@/config/copilotConfig";
 
 const STORAGE_KEY = "cc-switch:terminal:recent-dirs";
@@ -180,10 +183,11 @@ export function terminalNeedsRoute(provider: Provider, appId: AppId): boolean {
  * terminal_account`），也固定在这个号上；没绑的官方卡 env 为空，跟着全局登录走，不能说它隔离。
  *
  * Codex：带路由表的第三方卡经 `codex -c` 只对这个进程换成它，Key 经环境变量传，不写
- * config.toml（后端 `codex_terminal`）；官方卡跟着 Codex 自己的登录走。
+ * config.toml（后端 `codex_terminal`）；代理模式下当前官方卡的终端也单独覆盖成 OpenAI
+ * 官方端点和模型目录，沿用 Codex 原生登录。
  *
- * Antigravity：带 Key 的卡用自己的私有 `--gemini_dir` 启动，Key 只给这个 agy 进程；官方
- * 登录卡直接跑原生 agy，跟着全局设置和登录走。
+ * Antigravity：带 Key 的卡用自己的私有 `--gemini_dir` 启动，Key 只给这个 agy 进程；聚合模式
+ * 下官方卡也用私有配置绕过网关，沿用 agy 的 Google 登录。
  *
  * Grok Build：只能打开当前供应商，跑的就是 live 配置，谈不上隔离。
  *
@@ -195,9 +199,16 @@ export function terminalIsIsolated(
   appId: AppId = "claude",
 ): boolean {
   if (appId === "grokbuild") return false;
-  if (appId === "codex") return codexHasOwnRoute(provider);
+  if (appId === "codex") {
+    return isOfficialAccount(appId, provider) || codexHasOwnRoute(provider);
+  }
   // Claude 官方卡在代理模式下也会以临时 settings 文件单独启动，保留 Claude Code 原生登录。
-  if (appId === "claude" && provider.category === "official") return true;
+  if (
+    (appId === "claude" || appId === "agy") &&
+    isOfficialAccount(appId, provider)
+  ) {
+    return true;
+  }
   // Copilot CLI：自带模型卡以 --model=<卡片 id>/<模型> 启动，清掉进程环境里的 BYOK 变量，
   // 只对这个 copilot 会话生效
   if (appId === "copilot") {
@@ -252,7 +263,7 @@ export function OpenTerminalDialog({
   const boundAgyAccount =
     appId === "agy" &&
     provider &&
-    provider.category === "official" &&
+    isOfficialAccount(appId, provider) &&
     canSwitchAgyAccount()
       ? resolveManagedAccountId(provider.meta, "agy_oauth")
       : null;
@@ -359,15 +370,26 @@ export function OpenTerminalDialog({
           {provider && terminalIsIsolated(provider, appId) && (
             <Notice
               title={t(
-                appId === "claude" && provider.category === "official"
-                  ? "provider.openTerminalDialog.claudeOfficialTitle"
+                isOfficialAccount(appId, provider)
+                  ? appId === "claude"
+                    ? "provider.openTerminalDialog.claudeOfficialTitle"
+                    : appId === "codex"
+                      ? "provider.openTerminalDialog.codexOfficialTitle"
+                      : appId === "agy"
+                        ? "provider.openTerminalDialog.agyOfficialTitle"
+                        : "provider.openTerminalDialog.isolationTitle"
                   : "provider.openTerminalDialog.isolationTitle",
               )}
             >
-              {/* Antigravity 的 Key 卡在私有目录里有自己的 config.json，和 Claude Code 一样固定用这张卡 */}
               {t(
-                appId === "claude" && provider.category === "official"
-                  ? "provider.openTerminalDialog.claudeOfficialBody"
+                isOfficialAccount(appId, provider)
+                  ? appId === "claude"
+                    ? "provider.openTerminalDialog.claudeOfficialBody"
+                    : appId === "codex"
+                      ? "provider.openTerminalDialog.codexOfficialBody"
+                      : appId === "agy"
+                        ? "provider.openTerminalDialog.agyOfficialBody"
+                        : "provider.openTerminalDialog.isolationBody"
                   : appId === "copilot"
                     ? "provider.openTerminalDialog.isolationBodyCopilot"
                     : "provider.openTerminalDialog.isolationBody",

@@ -685,26 +685,10 @@ fn validate_model_options(value: Option<&Value>) -> Result<(), AppError> {
 }
 
 /// 在终端里启动这张卡要用的参数；Key 卡会先建好它的私有目录（带它自己的网关）。
-///
-/// 官方卡跑原生 `agy`：启用的是第三方卡时 `config.json` 开着网关，原生 `agy` 走的是网关，
-/// 网关和 Google 登录又互斥，没法只给这一个终端关掉网关，所以要先启用这张官方卡。
+/// 官方卡遇到 live 网关时使用不含网关的私有配置目录，系统 Google 登录仍由 agy 自己读取。
 pub(crate) fn terminal_launch(provider: &Provider) -> Result<agy_config::AgyLaunch, AppError> {
     let settings = live_settings(provider)?;
-    let launch = agy_config::prepare_launch(&provider.id, &settings)?;
-    if !launch.key_mode && agy_config::live_gateway_enabled() {
-        return Err(AppError::localized(
-            "agy.terminal.gateway_active",
-            format!(
-                "现在启用的是第三方卡，直接运行 agy 会走它的网关：要用官方登录，请先启用「{}」",
-                provider.name
-            ),
-            format!(
-                "A third-party card is in use, so agy runs through its gateway. Use \"{}\" first to run agy with your Google sign-in.",
-                provider.name
-            ),
-        ));
-    }
-    Ok(launch)
+    agy_config::prepare_launch(&provider.id, &settings)
 }
 
 /// 会话页的恢复命令如果指向某张 Key 卡的私有目录，返回那张卡和会话 ID，好按「打开终端」

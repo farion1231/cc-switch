@@ -4,8 +4,9 @@
 //! `models`、`caCertPath`），CLI 和桌面版都读它；投影在 `live/project/agy.rs`，写入在
 //! `services/provider/agy_direct.rs`。这里管路径、live 导入和卡片的「打开终端」：
 //!
-//! - **官方登录卡**：在用户自己的 `~/.gemini` 下执行 `agy --model=<显示名>`（没设模型就是
-//!   `agy`），模型只对这次会话生效。登录凭据由 agy 自己保管（不在 `~/.gemini` 里）。
+//! - **官方登录卡**：正常使用用户自己的 `~/.gemini` 配置；有活动网关时，终端改用私有配置副本，
+//!   只移除网关、模型清单和网关 CA，仍使用 agy 系统钥匙串里的登录。卡片设置的模型通过
+//!   `--model=<显示名>` 传入（没设模型就是 `agy`），只对这次会话生效。
 //! - **第三方 Key 卡**：`agy --gemini_dir=<私有目录>`，私有目录在 `~/.cc-switch/agy/<供应商>/`。
 //!   它的 `config/` 是真目录，共享的 `~/.gemini/config` 里除 `config.json` 外每一项都链回去
 //!   （MCP、Skills、插件照常共享），`config/config.json` 是共享那份加上这张卡的网关，所以
@@ -534,7 +535,7 @@ pub(crate) fn has_managed_content(settings: &Value) -> bool {
 
 /// 私有目录里 `settings.json` 的补丁：撤掉旧版写的 `modelProvider: gemini` 和显示名模型。
 /// 网关模式下模型来自网关（`config.json` 的 `models` 或网关自己的模型列表）。
-fn key_profile_patch() -> JsonPatch {
+fn private_profile_settings_patch() -> JsonPatch {
     JsonPatch {
         remove: vec![KeyPath::new(&["modelProvider"]), KeyPath::new(&["model"])],
         ..JsonPatch::default()
@@ -572,8 +573,8 @@ pub(crate) fn release_model_provider(
 /// 在终端里启动这张卡要用的参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AgyLaunch {
-    /// 启动时传给 `agy` 的 `--gemini_dir`：Key 卡始终用它的私有目录，官方登录卡仅在设置
-    /// 覆盖了根目录时使用该覆盖根目录；未覆盖且为官方卡时为 `None`，直接跑原生 `agy`。
+    /// 启动时传给 `agy` 的 `--gemini_dir`：Key 卡始终用私有目录，官方登录卡在活动网关时也
+    /// 用私有配置副本；没有活动网关时使用用户配置或设置里的覆盖根目录。
     pub gemini_dir: Option<PathBuf>,
     /// 官方登录卡的 `--model`（显示名，只对这次会话生效）；Key 卡的模型写在私有目录里，为 `None`。
     pub model: Option<String>,
@@ -597,10 +598,24 @@ pub(crate) const LAUNCH_CLEARED_ENV: &[&str] = &[
 ];
 
 /// 准备在终端里启动某张卡：Key 卡会建好（或更新）它的私有目录，网关写在私有目录自己的
-/// `config/config.json` 里，不管现在启用的是哪张卡都只用这张卡的网关。
+/// `config/config.json` 里，不管现在启用的是哪张卡都只用这张卡的网关。官方卡遇到 live
+/// 网关时也用私有目录，只清掉这次进程会读到的网关配置，保留同一份系统登录。
 pub(crate) fn prepare_launch(provider_id: &str, settings: &Value) -> Result<AgyLaunch, AppError> {
     let projection = AgyProjection::of(settings);
     if !projection.is_key_mode() {
+        if live_gateway_enabled() {
+            let dir = key_profile_dir(provider_id);
+            prepare_private_profile(&dir, &AgyProjection::default())?;
+            return Ok(AgyLaunch {
+                gemini_dir: Some(dir),
+                model: projection.model,
+                key_mode: false,
+                env: LAUNCH_CLEARED_ENV
+                    .iter()
+                    .map(|name| (*name, None))
+                    .collect(),
+            });
+        }
         return Ok(AgyLaunch {
             gemini_dir: override_root_dir(),
             model: projection.model,
@@ -610,7 +625,7 @@ pub(crate) fn prepare_launch(provider_id: &str, settings: &Value) -> Result<AgyL
     }
     let dir = key_profile_dir(provider_id);
     let gateway = crate::live::project::agy::AgyProjection::of(settings, false);
-    prepare_key_profile(&dir, &gateway)?;
+    prepare_private_profile(&dir, &gateway)?;
     Ok(AgyLaunch {
         gemini_dir: Some(dir),
         model: None,
@@ -622,12 +637,12 @@ pub(crate) fn prepare_launch(provider_id: &str, settings: &Value) -> Result<AgyL
     })
 }
 
-fn prepare_key_profile(
+fn prepare_private_profile(
     dir: &Path,
     gateway: &crate::live::project::agy::AgyProjection,
 ) -> Result<(), AppError> {
     let settings = dir.join("antigravity-cli").join("settings.json");
-    write_patched(&settings, &key_profile_patch())?;
+    write_patched(&settings, &private_profile_settings_patch())?;
     prepare_private_config(&dir.join("config"), &customizations_dir(), gateway)
 }
 
@@ -714,7 +729,10 @@ fn prepare_private_config(
         Err(error) => return Err(AppError::io(&shared_config, error)),
     };
     let own = private.join("config.json");
-    let patch = crate::live::project::agy::direct_patch(None, gateway);
+    let mut patch = crate::live::project::agy::direct_patch(None, gateway);
+    // A CA certificate belongs to an Enterprise Gateway. Do not carry a live gateway's CA into
+    // an official Google session or a different provider's private profile.
+    patch.remove.push(KeyPath::new(&["caCertPath"]));
     let bytes = patch.apply(&own, base.as_deref()).map_err(AppError::from)?;
     if fs::read(&own).ok().as_deref() != Some(bytes.as_slice()) {
         atomic_write_private(&own, &bytes)?;
@@ -1313,9 +1331,9 @@ mod tests {
     }
 
     #[test]
-    fn key_profile_patch_drops_the_legacy_key_mode_and_display_model() {
+    fn private_profile_patch_drops_the_legacy_key_mode_and_display_model() {
         let doc = patched(
-            &key_profile_patch(),
+            &private_profile_settings_patch(),
             r#"{"theme":"dark","modelProvider":"gemini","model":"Gemini 3.1 Pro (High)"}"#,
         );
         assert_eq!(doc, json!({"theme": "dark"}));

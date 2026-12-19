@@ -105,6 +105,13 @@ export function isOfficialAccount(
   }
   // Copilot CLI：没有自带模型（provider 节点）的卡用 Copilot 自己的 GitHub 登录
   if (appId === "copilot") return isCopilotOfficialCard(provider);
+  // Older Antigravity official cards use the seeded partner marker instead of category.
+  if (appId === "agy") {
+    return (
+      provider.category === "official" ||
+      provider.meta?.partnerPromotionKey === "google-official"
+    );
+  }
   return (
     provider.category === "official" ||
     resolveCodexOfficialIdentity(appId, provider) !== null
