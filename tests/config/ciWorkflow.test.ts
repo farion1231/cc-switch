@@ -429,3 +429,19 @@ describe("CI platform path coverage", () => {
     expect(uncovered).toEqual([]);
   });
 });
+
+describe("CI path filter hygiene", () => {
+  it("does not list the same path more than once in a filter", () => {
+    const duplicates = Object.entries(filters).flatMap(([area, patterns]) => {
+      const seen = new Set<string>();
+      const repeated = new Set<string>();
+      for (const pattern of patterns) {
+        if (seen.has(pattern)) repeated.add(pattern);
+        seen.add(pattern);
+      }
+      return [...repeated].map((pattern) => `${area}: ${pattern}`);
+    });
+
+    expect(duplicates).toEqual([]);
+  });
+});
