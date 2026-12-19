@@ -138,9 +138,11 @@ function LoggingStatus() {
   );
 }
 
-function CodexLongContextSwitch() {
+function CodexLongContextSwitch({ open }: { open: boolean }) {
   const { t } = useTranslation();
-  const { data: enabled, isLoading } = useCodexLongContextPricing();
+  const { data: enabled, isLoading } = useCodexLongContextPricing({
+    enabled: open,
+  });
   const mutation = useSetCodexLongContextPricing();
 
   return (
@@ -381,7 +383,7 @@ export function UsageSettingsSheet({
                   title: t("usage.settings.codexLongContextHelpTitle"),
                   body: t("usage.settings.codexLongContextHelp"),
                 }}
-                trailing={open ? <CodexLongContextSwitch /> : null}
+                trailing={<CodexLongContextSwitch open={open} />}
               >
                 <p className="m-0 text-caption text-fg-2">
                   {t("usage.settings.codexLongContextSummary")}

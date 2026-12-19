@@ -819,6 +819,14 @@ impl Database {
                 }
                 version = Self::get_user_version(conn)?;
             }
+            if Self::table_exists(conn, "usage_daily_rollups")? {
+                Self::add_column_if_missing(
+                    conn,
+                    "usage_daily_rollups",
+                    "long_context_surcharge_usd",
+                    "TEXT NOT NULL DEFAULT '0'",
+                )?;
+            }
             Ok(())
         })();
 
@@ -1677,6 +1685,7 @@ impl Database {
                  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
                  cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
                  total_cost_usd TEXT NOT NULL DEFAULT '0',
+                 long_context_surcharge_usd TEXT NOT NULL DEFAULT '0',
                  avg_latency_ms INTEGER NOT NULL DEFAULT 0,
                  PRIMARY KEY (date, app_type, provider_id, model, request_model, pricing_model)
              );
@@ -5789,6 +5798,19 @@ mod tests {
         )?;
         assert_eq!(byte_offset, None, "存量行的字节游标必须为 NULL");
         assert_eq!(fingerprint, None, "存量行的尾部指纹必须为 NULL");
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_migration_preserves_rollup_long_context_surcharge_column() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory().map_err(|e| AppError::Database(e.to_string()))?;
+        Database::create_tables_on_conn(&conn)?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+
+        assert!(
+            Database::has_column(&conn, "usage_daily_rollups", "long_context_surcharge_usd")?,
+            "v10 -> v11 rebuild must not drop usage_daily_rollups.long_context_surcharge_usd"
+        );
         Ok(())
     }
 }
