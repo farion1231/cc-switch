@@ -1290,11 +1290,28 @@ pub fn get_settings_for_frontend() -> AppSettings {
     settings
 }
 
-pub fn update_settings(mut new_settings: AppSettings) -> Result<(), AppError> {
+pub fn update_settings(new_settings: AppSettings) -> Result<(), AppError> {
+    update_settings_inner(new_settings, false)
+}
+
+pub(crate) fn update_settings_from_frontend(new_settings: AppSettings) -> Result<(), AppError> {
+    update_settings_inner(new_settings, true)
+}
+
+fn update_settings_inner(
+    mut new_settings: AppSettings,
+    from_frontend: bool,
+) -> Result<(), AppError> {
     new_settings.codex_quota_protection.validate()?;
     new_settings.normalize_paths();
     // 写文件也在写锁内，并发保存时文件和内存的先后顺序一致。
     let mut guard = write_settings();
+    // 前端全量快照里的直连指针可能已过期，合并后到落盘前也可能切换或清空。
+    if from_frontend {
+        new_settings
+            .current_provider_agy
+            .clone_from(&guard.current_provider_agy);
+    }
     new_settings.preferred_cli_paths = guard.preferred_cli_paths.clone();
     new_settings.disabled_cli_paths = guard.disabled_cli_paths.clone();
     save_settings_file(&new_settings)?;

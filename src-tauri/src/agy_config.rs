@@ -42,7 +42,24 @@ pub(crate) fn override_root_dir() -> Option<PathBuf> {
 /// Antigravity 根目录：优先使用设置里的 `agy_config_dir`（指向 `antigravity-cli` /
 /// `antigravity` / `config` 子目录时自动回退到其上级目录），未设置时为 `~/.gemini`。
 pub(crate) fn agy_root_dir() -> PathBuf {
-    override_root_dir().unwrap_or_else(|| get_home_dir().join(".gemini"))
+    override_root_dir().unwrap_or_else(default_root_dir)
+}
+
+fn default_root_dir() -> PathBuf {
+    get_home_dir().join(".gemini")
+}
+
+/// 与设置落盘后的解析规则一致。不同拼写也可能指向同一个已有目录（例如符号链接）。
+pub(crate) fn is_current_root(incoming: Option<&str>) -> bool {
+    let current = agy_root_dir();
+    let next = incoming
+        .map(str::trim)
+        .filter(|dir| !dir.is_empty())
+        .map(crate::settings::resolve_override_path)
+        .map(|dir| agy_root_from_override(&dir))
+        .unwrap_or_else(default_root_dir);
+    current == next
+        || matches!((current.canonicalize(), next.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 fn agy_root_from_override(dir: &Path) -> PathBuf {
