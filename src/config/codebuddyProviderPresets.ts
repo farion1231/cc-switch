@@ -155,4 +155,24 @@ export const codebuddyProviderPresets: CodebuddyProviderPreset[] = [
       supportsReasoning: true,
     },
   },
+  {
+    // https://router.open-design.ai/models/deepseek-v4-1-flash/
+    name: "OpenDesign",
+    providerKey: "deepseek-v4.1-flash",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    category: "third_party",
+    icon: "opendesign",
+    settingsConfig: {
+      name: "DeepSeek V4.1 Flash",
+      vendor: "OpenDesign",
+      url: "https://amr-link.open-design.ai/v1/chat/completions",
+      apiKey: "",
+      maxInputTokens: 1000000,
+      maxOutputTokens: 65536,
+      supportsToolCall: true,
+      supportsImages: true,
+      supportsReasoning: true,
+    },
+  },
 ];

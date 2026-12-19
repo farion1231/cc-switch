@@ -6956,4 +6956,65 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
   },
+  {
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    // 型号页 router.open-design.ai/models/<型号>：Chat Completions 走 /v1。只列最低档 Go 就含的
+    // 型号，窗口与最大输出取自型号页（2026-12-18），未经 Key 实测
+    settingsConfig: {
+      baseUrl: "https://amr-link.open-design.ai/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: [
+        {
+          id: "deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1000000,
+          maxTokens: 393216,
+          cost: { input: 0.3, output: 1.2, cacheRead: 0.006 },
+        },
+        {
+          id: "glm-5.3-flash",
+          name: "GLM-5.3 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1000000,
+          maxTokens: 131072,
+          cost: { input: 0.15, output: 0.5, cacheRead: 0.03 },
+        },
+        {
+          id: "minimax-m4",
+          name: "MiniMax M4",
+          reasoning: true,
+          input: ["text"],
+          contextWindow: 1000000,
+          maxTokens: 32000,
+          cost: { input: 0.8, output: 3.1, cacheRead: 0.05 },
+        },
+      ],
+    },
+    category: "third_party",
+    icon: "opendesign",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "opendesign/deepseek-v4.1-flash",
+        fallbacks: ["opendesign/glm-5.3-flash"],
+      },
+      modelCatalog: {
+        "opendesign/deepseek-v4.1-flash": { alias: "DeepSeek V4.1 Flash" },
+        "opendesign/glm-5.3-flash": { alias: "GLM-5.3 Flash" },
+        "opendesign/minimax-m4": { alias: "MiniMax M4" },
+      },
+    },
+  },
 ];

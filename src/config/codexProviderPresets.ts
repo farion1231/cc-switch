@@ -5119,6 +5119,46 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     icon: "openkodo",
   },
   {
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    category: "third_party",
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig(
+      "opendesign",
+      "https://amr-link.open-design.ai/v1",
+      "deepseek-v4.1-flash",
+    ),
+    endpointCandidates: ["https://amr-link.open-design.ai/v1"],
+    // 型号页 router.open-design.ai/models/<型号> 的 Codex 示例：原生 Responses。只列最低档
+    // Go 就含的型号，档位取自型号页；MiniMax M4 没写明档位，不列。未经 Key 实测（2026-12-18）
+    apiFormat: "openai_responses",
+    modelCatalog: modelCatalog([
+      {
+        model: "deepseek-v4.1-flash",
+        displayName: "DeepSeek V4.1 Flash",
+        inputModalities: ["text", "image"],
+        contextWindow: 1000000,
+        reasoningLevels: ["low", "medium", "high", "max"],
+      },
+      {
+        model: "glm-5.3-flash",
+        displayName: "GLM-5.3 Flash",
+        inputModalities: ["text", "image"],
+        contextWindow: 1000000,
+        reasoningLevels: ["low", "medium", "high"],
+      },
+      {
+        model: "gpt-6-luna",
+        displayName: "GPT-6 Luna",
+        inputModalities: ["text", "image"],
+        contextWindow: 272000,
+        reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
+      },
+    ]),
+    icon: "opendesign",
+  },
+  {
     name: "模力方舟",
     websiteUrl: "https://moark.com",
     apiKeyUrl: "https://moark.com/dashboard/tokens",

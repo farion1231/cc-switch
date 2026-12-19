@@ -3438,6 +3438,53 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     category: "third_party",
     icon: "openkodo",
   },
+  {
+    name: "OpenDesign",
+    providerKey: "cc-switch-opendesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    // 型号页 router.open-design.ai/models/<型号>：Chat Completions 走 /v1。只列最低档 Go 就含的
+    // 型号，窗口与最大输出取自型号页（2026-12-18），未经 Key 实测
+    // 思考只写明支持 reasoning_effort，故不发 DeepSeek 的 thinking 字段；M4 没写明档位，不发强度
+    settingsConfig: {
+      name: "OpenDesign",
+      baseUrl: "https://amr-link.open-design.ai/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: [
+        {
+          ...piModel("deepseek/deepseek-flash", {
+            id: "deepseek-v4.1-flash",
+            name: "DeepSeek V4.1 Flash",
+            maxTokens: 393_216,
+            thinkingProfile: "deepseekV4",
+          }),
+          compat: {
+            ...OPENAI_COMPLETIONS_COMPAT,
+            requiresReasoningContentOnAssistantMessages: true,
+          },
+        },
+        piModel("zai/glm-5.3-flash", {
+          id: "glm-5.3-flash",
+          contextWindow: 1_000_000,
+          thinkingProfile: "lowMediumHighOnly",
+        }),
+        {
+          ...piModel("minimax/minimax-m4", {
+            id: "minimax-m4",
+            input: ["text"],
+            maxTokens: 32_000,
+          }),
+          compat: {
+            ...OPENAI_COMPLETIONS_COMPAT,
+            supportsReasoningEffort: false,
+          },
+        },
+      ],
+    },
+    category: "third_party",
+    icon: "opendesign",
+  },
 ];
 
 function materializeVerifiedThinkingProfiles(

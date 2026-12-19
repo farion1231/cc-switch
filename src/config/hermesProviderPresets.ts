@@ -3739,4 +3739,31 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       model: { default: "deepseek-v4.1-flash-1214", provider: "openkodo" },
     },
   },
+  {
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    // 型号页 router.open-design.ai/models/<型号>：Chat Completions 走 /v1。只列最低档 Go 就含的
+    // 型号，窗口与最大输出取自型号页（2026-12-18），未经 Key 实测
+    settingsConfig: {
+      name: "opendesign",
+      base_url: "https://amr-link.open-design.ai/v1",
+      api_key: "",
+      api_mode: "chat_completions",
+      models: [
+        {
+          id: "deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          context_length: 1000000,
+        },
+        { id: "glm-5.3-flash", name: "GLM-5.3 Flash", context_length: 1000000 },
+        { id: "minimax-m4", name: "MiniMax M4", context_length: 1000000 },
+      ],
+    },
+    category: "third_party",
+    icon: "opendesign",
+    suggestedDefaults: {
+      model: { default: "deepseek-v4.1-flash", provider: "opendesign" },
+    },
+  },
 ];

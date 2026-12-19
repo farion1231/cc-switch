@@ -3233,6 +3233,27 @@ export const providerPresets: ProviderPreset[] = [
     icon: "openkodo",
   },
   {
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    // 型号页 router.open-design.ai/models/deepseek-v4-1-flash：base 用根地址，不带 /v1。
+    // Sonnet / Opus 要 Go Plus / Go Pro 起才有，Haiku 4 倍扣额度，故四档都用每档套餐都含的
+    // DeepSeek V4.1 Flash（窗口 1.05M）；未经 Key 实测（2026-12-18）
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://amr-link.open-design.ai",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "deepseek-v4.1-flash[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-v4.1-flash[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4.1-flash[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-v4.1-flash[1m]",
+      },
+    },
+    category: "third_party",
+    endpointCandidates: ["https://amr-link.open-design.ai"],
+    icon: "opendesign",
+  },
+  {
     name: "模力方舟",
     websiteUrl: "https://moark.com",
     apiKeyUrl: "https://moark.com/dashboard/tokens",

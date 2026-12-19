@@ -2644,6 +2644,25 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     icon: "openkodo",
   },
   {
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    category: "third_party",
+    // 同 Claude Code 预设：Claude 旗舰不是每档套餐都有，三档都映射到
+    // DeepSeek V4.1 Flash（窗口 1.05M）；未经 Key 实测（2026-12-18）
+    baseUrl: "https://amr-link.open-design.ai",
+    mode: "proxy",
+    apiFormat: "anthropic",
+    modelRoutes: brandedRoutes(
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash",
+      true,
+    ),
+    endpointCandidates: ["https://amr-link.open-design.ai"],
+    icon: "opendesign",
+  },
+  {
     name: "SoruxGPT",
     websiteUrl: "https://ai.soruxgpt.com",
     apiKeyUrl: "https://ai.soruxgpt.com/console/token",
