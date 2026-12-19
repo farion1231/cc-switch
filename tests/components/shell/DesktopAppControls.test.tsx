@@ -10,7 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DesktopAppControls,
-  DesktopAppRefreshMenuItem,
+  DesktopAppMenuItems,
 } from "@/components/shell/DesktopAppControls";
 import {
   DropdownMenu,
@@ -50,7 +50,8 @@ vi.mock("@/lib/toast", () => ({
   },
 }));
 
-vi.mock("@/lib/platform", () => ({
+vi.mock("@/lib/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/platform")>()),
   isWindows: mocks.isWindows,
   isMac: mocks.isMac,
   isLinux: mocks.isLinux,
@@ -66,6 +67,8 @@ vi.mock("@/lib/api/desktopApp", () => ({
 
 const START_LABEL = "appPage.desktopApp.startApp";
 const RESTART_LABEL = "appPage.desktopApp.restartApp";
+const CONFIRM_LABEL = "appPage.desktopApp.confirmRestart";
+const RESTORE_LABEL = "appPage.desktopApp.restoreRestartPrompt";
 const REFRESH_LABEL = "appPage.desktopApp.refresh";
 const INSTALLED = { supported: true, installed: true, running: false };
 const MISSING = { ...INSTALLED, installed: false };
@@ -79,7 +82,7 @@ const renderControls = (app: AppId = "codex", withMenu = false) => {
         <DropdownMenu>
           <DropdownMenuTrigger>More</DropdownMenuTrigger>
           <DropdownMenuContent>
-            <DesktopAppRefreshMenuItem key={activeApp} app={activeApp} />
+            <DesktopAppMenuItems key={activeApp} app={activeApp} />
           </DropdownMenuContent>
         </DropdownMenu>
       )}
@@ -89,6 +92,9 @@ const renderControls = (app: AppId = "codex", withMenu = false) => {
   const rerenderApp = (nextApp: AppId) => view.rerender(header(nextApp));
   return { ...view, client, rerenderApp };
 };
+
+const confirmRestart = () =>
+  screen.getByRole("button", { name: CONFIRM_LABEL });
 
 const openRefreshMenu = async () => {
   await userEvent.click(screen.getByRole("button", { name: "More" }));
@@ -109,6 +115,7 @@ const waitForStatus = (
 describe("DesktopAppControls", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     mocks.isWindows.mockReturnValue(true);
     mocks.isMac.mockReturnValue(false);
     mocks.isLinux.mockReturnValue(false);
@@ -271,6 +278,7 @@ describe("DesktopAppControls", () => {
     await waitForStatus(client, "opencode", { installed: true });
     expect(mocks.getStatus).toHaveBeenLastCalledWith("opencode");
     await user.click(screen.getByRole("button", { name: RESTART_LABEL }));
+    await user.click(confirmRestart());
     expect(mocks.restart).toHaveBeenCalledWith("opencode");
     expect(screen.getByRole("button", { name: START_LABEL })).toBeDisabled();
     expect(screen.getByRole("button", { name: RESTART_LABEL })).toBeDisabled();
@@ -349,6 +357,7 @@ describe("DesktopAppControls", () => {
       await waitForStatus(client, "codex", { installed: true });
       expect(mocks.getStatus).toHaveBeenCalledTimes(1);
       await user.click(screen.getByRole("button", { name: button }));
+      if (button === RESTART_LABEL) await user.click(confirmRestart());
 
       await waitFor(() => expect(mocks.getStatus).toHaveBeenCalledTimes(2));
       expect(mocks.getStatus).toHaveBeenLastCalledWith("codex");
@@ -377,6 +386,7 @@ describe("DesktopAppControls", () => {
         const { client } = renderControls();
         await advance(10);
         fireEvent.click(screen.getByRole("button", { name: button }));
+        if (button === RESTART_LABEL) fireEvent.click(confirmRestart());
         await advance(1_000);
         expect(client.getQueryData(key)).toMatchObject({ running: true });
         expect(mocks.getStatus).toHaveBeenCalledTimes(1);
@@ -395,6 +405,7 @@ describe("DesktopAppControls", () => {
       renderControls("codex", true);
       await advance(10);
       fireEvent.click(screen.getByRole("button", { name: RESTART_LABEL }));
+      fireEvent.click(confirmRestart());
       await advance(1_000);
       expect(mocks.restart).toHaveBeenCalledWith("codex");
       fireEvent.keyDown(screen.getByRole("button", { name: "More" }), {
@@ -413,6 +424,7 @@ describe("DesktopAppControls", () => {
       fireEvent.click(screen.getByRole("button", { name: START_LABEL }));
       await advance(1_000);
       fireEvent.click(screen.getByRole("button", { name: RESTART_LABEL }));
+      fireEvent.click(confirmRestart());
       await advance(2_000);
       expect(client.getQueryState(key)?.isInvalidated).toBe(false);
       expect(mocks.getStatus).toHaveBeenCalledTimes(1);
@@ -448,6 +460,57 @@ describe("DesktopAppControls", () => {
     expect(screen.getByRole("button", { name: START_LABEL })).toBeDisabled();
   });
 
+  it("取消或按 Esc 都不会重启或记住勾选，切页后关闭弹窗", async () => {
+    const user = userEvent.setup();
+    const { client, rerenderApp } = renderControls();
+    await waitForStatus(client, "codex", INSTALLED);
+    const restart = screen.getByRole("button", { name: RESTART_LABEL });
+
+    await user.click(restart);
+    await user.click(screen.getByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: "common.cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(restart);
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    await user.click(screen.getByRole("checkbox"));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(restart);
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    rerenderApp("claude-desktop");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mocks.restart).not.toHaveBeenCalled();
+  });
+
+  it("确认后只跳过当前应用的重启提示，可从更多菜单恢复", async () => {
+    const user = userEvent.setup();
+    const { client, rerenderApp } = renderControls("codex", true);
+    const restart = () => screen.getByRole("button", { name: RESTART_LABEL });
+    await waitForStatus(client, "codex", INSTALLED);
+    await user.click(restart());
+    await user.click(screen.getByRole("checkbox"));
+    await user.click(confirmRestart());
+    expect(mocks.restart).toHaveBeenCalledTimes(1);
+
+    rerenderApp("opencode");
+    await waitForStatus(client, "opencode", INSTALLED);
+    await user.click(restart());
+    expect(screen.getByRole("dialog")).toHaveAccessibleName(
+      'appPage.desktopApp.restartTitle:{"name":"OpenCode"}',
+    );
+    await user.keyboard("{Escape}");
+    rerenderApp("codex");
+    await user.click(restart());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mocks.restart.mock.calls).toEqual([["codex"], ["codex"]]);
+
+    await openRefreshMenu();
+    await user.click(screen.getByRole("menuitem", { name: RESTORE_LABEL }));
+    await user.click(restart());
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(mocks.restart).toHaveBeenCalledTimes(2);
+  });
+
   it("运行中：启动灰掉，重启可用并能调用后端", async () => {
     mocks.getStatus.mockResolvedValue({ ...INSTALLED, running: true });
     const user = userEvent.setup();
@@ -460,11 +523,23 @@ describe("DesktopAppControls", () => {
     expect(restart).toBeEnabled();
 
     await user.click(restart);
+    expect(mocks.restart).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toHaveAccessibleName(
+      'appPage.desktopApp.restartTitle:{"name":"Codex"}',
+    );
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(
+      "appPage.desktopApp.restartWarning",
+    );
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    await user.click(confirmRestart());
     expect(mocks.restart).toHaveBeenCalledWith("codex");
     expect(mocks.getStatus).toHaveBeenCalledTimes(1);
     expect(mocks.toastSuccess).toHaveBeenCalledWith(
       'appPage.desktopApp.restarted:{"name":"Codex"}',
     );
+    await user.click(screen.getByRole("button", { name: RESTART_LABEL }));
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(mocks.restart).toHaveBeenCalledTimes(1);
   });
 
   it.each(["codex", "claude-desktop", "opencode"] as const)(

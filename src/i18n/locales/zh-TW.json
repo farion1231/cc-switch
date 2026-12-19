@@ -4645,6 +4645,11 @@
     "desktopApp": {
       "startApp": "啟動應用",
       "restartApp": "重新啟動應用",
+      "restartTitle": "重新啟動 {{name}}？",
+      "restartWarning": "重新啟動可能會中斷進行中的工作。\n請先儲存變更，以免遺失進度。",
+      "skipRestartPrompt": "重新啟動 {{name}} 時不再提示",
+      "confirmRestart": "確認重新啟動",
+      "restoreRestartPrompt": "恢復重新啟動確認提示",
       "refresh": "重新偵測桌面應用",
       "checking": "正在偵測 {{name}} 桌面應用",
       "checkFailed": "偵測 {{name}} 桌面應用失敗：{{error}}",

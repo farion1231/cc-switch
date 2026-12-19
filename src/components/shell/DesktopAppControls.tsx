@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { Loader2, Play, RotateCw, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -9,24 +11,41 @@ import {
   useDesktopAppStatus,
 } from "@/hooks/useDesktopAppStatus";
 import type { AppId } from "@/lib/api";
+import { readLocalCache, writeLocalCache } from "@/lib/localCache";
 import { extractErrorMessage } from "@/utils/errorUtils";
 
 interface DesktopAppControlsProps {
   app: AppId;
 }
 
-export function DesktopAppRefreshMenuItem({ app }: DesktopAppControlsProps) {
+const restartPreferenceKey = (app: AppId) =>
+  `skip-desktop-restart-confirm:${app}`;
+
+function skipsRestartConfirmation(app: AppId) {
+  return readLocalCache<boolean>(restartPreferenceKey(app)) === true;
+}
+
+export function DesktopAppMenuItems({ app }: DesktopAppControlsProps) {
   const { t } = useTranslation();
   const { supported, pendingAction, run } = useDesktopAppAction(app);
   if (!supported) return null;
 
   return (
-    <DropdownMenuItem
-      disabled={pendingAction !== undefined}
-      onSelect={() => run("refresh")}
-    >
-      {t("appPage.desktopApp.refresh")}
-    </DropdownMenuItem>
+    <>
+      <DropdownMenuItem
+        disabled={pendingAction !== undefined}
+        onSelect={() => run("refresh")}
+      >
+        {t("appPage.desktopApp.refresh")}
+      </DropdownMenuItem>
+      {skipsRestartConfirmation(app) && (
+        <DropdownMenuItem
+          onSelect={() => writeLocalCache(restartPreferenceKey(app), false)}
+        >
+          {t("appPage.desktopApp.restoreRestartPrompt")}
+        </DropdownMenuItem>
+      )}
+    </>
   );
 }
 
@@ -75,6 +94,7 @@ function ControlButton({
 
 export function DesktopAppControls({ app }: DesktopAppControlsProps) {
   const { t } = useTranslation();
+  const [confirmingRestart, setConfirmingRestart] = useState(false);
   const {
     supported,
     checking,
@@ -126,8 +146,28 @@ export function DesktopAppControls({ app }: DesktopAppControlsProps) {
         icon={RotateCw}
         busy={restarting}
         disabled={busy || !installed}
-        onClick={restart}
+        onClick={() => {
+          // 运行状态有短时缓存，不能据此跳过重启确认。
+          if (skipsRestartConfirmation(app)) restart();
+          else setConfirmingRestart(true);
+        }}
       />
+      {confirmingRestart && (
+        <ConfirmDialog
+          isOpen
+          title={t("appPage.desktopApp.restartTitle", { name })}
+          message={t("appPage.desktopApp.restartWarning")}
+          checkboxLabel={t("appPage.desktopApp.skipRestartPrompt", { name })}
+          confirmText={t("appPage.desktopApp.confirmRestart")}
+          onCancel={() => setConfirmingRestart(false)}
+          onConfirm={(skipPrompt) => {
+            setConfirmingRestart(false);
+            if (!installed || launching || restarting) return;
+            if (skipPrompt) writeLocalCache(restartPreferenceKey(app), true);
+            restart();
+          }}
+        />
+      )}
     </>
   );
 }

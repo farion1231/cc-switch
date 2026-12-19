@@ -4645,6 +4645,11 @@
     "desktopApp": {
       "startApp": "启动应用",
       "restartApp": "重启应用",
+      "restartTitle": "重启 {{name}}？",
+      "restartWarning": "重启可能会中断正在进行的任务。\n请先保存更改，以免丢失进度。",
+      "skipRestartPrompt": "重启 {{name}} 时不再提示",
+      "confirmRestart": "确认重启",
+      "restoreRestartPrompt": "恢复重启确认提示",
       "refresh": "重新检测桌面应用",
       "checking": "正在检测 {{name}} 桌面应用",
       "checkFailed": "检测 {{name}} 桌面应用失败：{{error}}",

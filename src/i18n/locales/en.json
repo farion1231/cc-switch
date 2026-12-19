@@ -4645,6 +4645,11 @@
     "desktopApp": {
       "startApp": "Start app",
       "restartApp": "Restart app",
+      "restartTitle": "Restart {{name}}?",
+      "restartWarning": "Restarting may interrupt running tasks. Save your changes first to avoid losing progress.",
+      "skipRestartPrompt": "Don’t ask again when restarting {{name}}",
+      "confirmRestart": "Restart",
+      "restoreRestartPrompt": "Restore restart confirmation",
       "refresh": "Check for desktop app again",
       "checking": "Checking for {{name}}",
       "checkFailed": "Failed to check for the {{name}} desktop app: {{error}}",

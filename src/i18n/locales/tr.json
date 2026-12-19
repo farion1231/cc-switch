@@ -4558,6 +4558,11 @@
     "desktopApp": {
       "startApp": "Uygulamayı başlat",
       "restartApp": "Uygulamayı yeniden başlat",
+      "restartTitle": "{{name}} yeniden başlatılsın mı?",
+      "restartWarning": "Yeniden başlatma, devam eden görevleri kesintiye uğratabilir. İlerlemenizi kaybetmemek için önce değişikliklerinizi kaydedin.",
+      "skipRestartPrompt": "{{name}} yeniden başlatılırken bir daha sorma",
+      "confirmRestart": "Yeniden başlat",
+      "restoreRestartPrompt": "Yeniden başlatmadan önce tekrar sor",
       "refresh": "Masaüstü uygulamasını tekrar ara",
       "checking": "{{name}} masaüstü uygulaması denetleniyor",
       "checkFailed": "{{name}} masaüstü uygulaması denetlenemedi: {{error}}",

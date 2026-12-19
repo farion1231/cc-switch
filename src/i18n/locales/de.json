@@ -4645,6 +4645,11 @@
     "desktopApp": {
       "startApp": "App starten",
       "restartApp": "App neu starten",
+      "restartTitle": "{{name}} neu starten?",
+      "restartWarning": "Ein Neustart kann laufende Aufgaben unterbrechen. Speichere zuerst deine Änderungen, damit kein Fortschritt verloren geht.",
+      "skipRestartPrompt": "Beim Neustart von {{name}} nicht mehr fragen",
+      "confirmRestart": "Neu starten",
+      "restoreRestartPrompt": "Vor dem Neustart wieder nachfragen",
       "refresh": "Desktop-App erneut suchen",
       "checking": "{{name}} wird gesucht",
       "checkFailed": "Fehler bei der Suche nach der {{name}}-Desktop-App: {{error}}",

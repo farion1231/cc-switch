@@ -4645,6 +4645,11 @@
     "desktopApp": {
       "startApp": "アプリを起動",
       "restartApp": "アプリを再起動",
+      "restartTitle": "{{name}} を再起動しますか？",
+      "restartWarning": "再起動すると、実行中のタスクが中断される可能性があります。先に変更を保存してください。",
+      "skipRestartPrompt": "今後 {{name}} の再起動時に確認しない",
+      "confirmRestart": "再起動",
+      "restoreRestartPrompt": "再起動時の確認を再度有効にする",
       "refresh": "デスクトップアプリを再検出",
       "checking": "{{name}} デスクトップアプリを検出しています",
       "checkFailed": "{{name}} デスクトップアプリの検出に失敗しました：{{error}}",
