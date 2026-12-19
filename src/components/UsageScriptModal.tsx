@@ -22,6 +22,7 @@ import {
 } from "@/utils/codexConfigUtils";
 import { parseGrokBuildConfig } from "@/utils/grokBuildConfig";
 import JsonEditor from "./JsonEditor";
+import { sub2ApiUsageCode } from "@/config/sub2ApiUsage";
 import * as prettier from "prettier/standalone";
 import * as parserBabel from "prettier/parser-babel";
 import * as pluginEstree from "prettier/plugins/estree";
@@ -127,39 +128,9 @@ const generatePresetTemplates = (
   },
 })`,
 
-  // Sub2API 的 /v1/usage 用 API Key 认证；供应商地址带不带 /v1 都能拼出同一个地址。
-  // 订阅分组不限量时 remaining 为 -1，不当作余额显示
-  [TEMPLATE_TYPES.SUB2API]: `({
-  request: {
-    url: "{{baseUrl}}".replace(/\\/+$/, "").replace(/\\/v1$/, "") + "/v1/usage",
-    method: "GET",
-    headers: {
-      "Authorization": "Bearer {{apiKey}}",
-      "User-Agent": "cc-switch/1.0"
-    }
-  },
-  extractor: function (response) {
-    var quota = response.quota || {};
-    var result = {
-      isValid: response.isValid !== false,
-      unit: response.unit || quota.unit || "USD"
-    };
-    if (typeof response.planName === "string") result.planName = response.planName;
-    if (typeof response.remaining === "number" && response.remaining >= 0) {
-      result.remaining = response.remaining;
-    }
-    if (quota.limit > 0) {
-      result.used = quota.used;
-      result.total = quota.limit;
-    }
-    if (!result.isValid) {
-      result.invalidMessage = response.status
-        ? String(response.status)
-        : "${t("usageScript.queryFailedMessage")}";
-    }
-    return result;
-  },
-})`,
+  [TEMPLATE_TYPES.SUB2API]: sub2ApiUsageCode(
+    t("usageScript.queryFailedMessage"),
+  ),
 
   // GitHub Copilot 模板不需要脚本，使用专用 API
   [TEMPLATE_TYPES.GITHUB_COPILOT]: "",

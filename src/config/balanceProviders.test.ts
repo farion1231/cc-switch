@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   detectBalanceProvider,
   injectBalanceUsageScript,
+  injectLinkEasyUsageScript,
 } from "./balanceProviders";
 import { providerPresets } from "./claudeProviderPresets";
 import { codexProviderPresets } from "./codexProviderPresets";
@@ -106,4 +107,63 @@ describe("injectBalanceUsageScript", () => {
     });
     expect(provider.meta?.usage_script).toBeUndefined();
   });
+});
+
+describe("injectLinkEasyUsageScript", () => {
+  const origin = "https://ai.lyai-tech.com";
+  const add = (app: string, settingsConfig: TestProvider["settingsConfig"]) =>
+    injectLinkEasyUsageScript<TestProvider>(
+      app,
+      { settingsConfig },
+      "Query failed",
+    );
+
+  it.each(["", "/", "/v1", "/v1/", ":443/v1"])(
+    "uses the Sub2API template at %s",
+    (suffix) => {
+      const result = add("claude", {
+        env: { ANTHROPIC_BASE_URL: origin + suffix },
+      });
+      expect(result.meta?.usage_script).toMatchObject({
+        enabled: true,
+        templateType: "sub2api",
+        code: expect.stringContaining("/v1/usage"),
+      });
+      expect(result.meta?.usage_script.code).toContain("{{apiKey}}");
+      expect(result.meta?.usage_script).not.toHaveProperty("apiKey");
+    },
+  );
+
+  it("uses the selected Codex provider", () => {
+    const config =
+      'model_provider = "work"\n[model_providers.work]\nbase_url = "https://ai.lyai-tech.com/v1"';
+    expect(add("codex", { config }).meta?.usage_script.enabled).toBe(true);
+  });
+
+  it.each([
+    undefined,
+    "http://ai.lyai-tech.com",
+    origin + ".example.com",
+    origin + "@example.com",
+    origin + ":8080",
+    origin + "/other",
+    "https://example.com/?next=" + origin,
+  ])("ignores unrelated endpoints (%s)", (baseUrl) => {
+    expect(
+      add("gemini", { env: { GOOGLE_GEMINI_BASE_URL: baseUrl } }).meta,
+    ).toBeUndefined();
+  });
+
+  it.each([true, false])(
+    "preserves existing settings (enabled=%s)",
+    (enabled) => {
+      const existing = {
+        settingsConfig: { env: { ANTHROPIC_BASE_URL: origin } },
+        meta: { usage_script: { enabled, code: "existing" } },
+      };
+      expect(
+        injectLinkEasyUsageScript("claude", existing, "Query failed"),
+      ).toBe(existing);
+    },
+  );
 });

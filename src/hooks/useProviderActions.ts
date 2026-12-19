@@ -22,7 +22,10 @@ import {
 } from "@/config/openclawProviderPresets";
 import type { ProviderEditorSave } from "@/lib/api/providers";
 import { injectCodingPlanUsageScript } from "@/config/codingPlanProviders";
-import { injectBalanceUsageScript } from "@/config/balanceProviders";
+import {
+  injectBalanceUsageScript,
+  injectLinkEasyUsageScript,
+} from "@/config/balanceProviders";
 import {
   useAddProviderMutation,
   useUpdateProviderMutation,
@@ -100,7 +103,13 @@ export function useProviderActions(
         activeApp,
         injectCodingPlanUsageScript(activeApp, provider),
       );
-      await addProviderMutation.mutateAsync(enhanced);
+      await addProviderMutation.mutateAsync(
+        injectLinkEasyUsageScript(
+          activeApp,
+          enhanced,
+          t("usageScript.queryFailedMessage"),
+        ),
+      );
 
       // OpenClaw: register models to allowlist after adding provider
       if (activeApp === "openclaw" && provider.suggestedDefaults) {
@@ -165,7 +174,11 @@ export function useProviderActions(
       editorSave?: ProviderEditorSave,
     ) => {
       await updateProviderMutation.mutateAsync({
-        provider,
+        provider: injectLinkEasyUsageScript(
+          activeApp,
+          provider,
+          t("usageScript.queryFailedMessage"),
+        ),
         originalId,
         editorSave,
       });
@@ -206,7 +219,7 @@ export function useProviderActions(
         );
       }
     },
-    [updateProviderMutation, activeApp, queryClient],
+    [updateProviderMutation, activeApp, queryClient, t],
   );
 
   // 切换供应商
