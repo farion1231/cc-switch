@@ -5262,6 +5262,24 @@
       "none": "Nirgends aktiviert",
       "inApp": "In {{app}} aktiviert"
     },
+    "appView": {
+      "enable": "Aktivieren",
+      "disableFailed": "Deaktivierung in {{app}} fehlgeschlagen: {{error}}",
+      "overview": "Übersicht",
+      "byApp": "Nach App",
+      "inspect": "Skills für {{app}} anzeigen",
+      "enabled": "Aktiv",
+      "disabled": "Inaktiv",
+      "failed": "Synchronisierung fehlgeschlagen",
+      "switch": "{{name}} in {{app}} aktivieren"
+    },
+    "groups": {
+      "collapse": "Alle einklappen",
+      "only": "Nur {{name}} anzeigen",
+      "toggle": "Nach Quelle gruppieren",
+      "local": "Nicht gruppierte lokale Skills",
+      "select": "{{count}} Skills in „{{name}}“ auswählen"
+    },
     "source": {
       "local": "Lokal"
     },

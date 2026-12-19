@@ -5262,6 +5262,24 @@
       "none": "未在任何應用啟用",
       "inApp": "在 {{app}} 啟用"
     },
+    "appView": {
+      "enable": "啟用",
+      "disableFailed": "在 {{app}} 停用失敗：{{error}}",
+      "overview": "總覽",
+      "byApp": "依應用程式",
+      "inspect": "查看 {{app}} 的 Skills",
+      "enabled": "已啟用",
+      "disabled": "未啟用",
+      "failed": "同步失敗",
+      "switch": "在 {{app}} 中啟用 {{name}}"
+    },
+    "groups": {
+      "collapse": "全部收合",
+      "only": "只顯示 {{name}}",
+      "toggle": "依來源分組",
+      "local": "未分組的本機 Skills",
+      "select": "選取「{{name}}」中的 {{count}} 個 Skill"
+    },
     "source": {
       "local": "本機"
     },
