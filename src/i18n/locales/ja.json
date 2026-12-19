@@ -5053,6 +5053,8 @@
       "submit": "{{count}} 件を取り込む"
     },
     "checkConnectivity": "接続を確認",
+    "autoCheck": "このセッション中は接続を自動確認",
+    "autoCheckHint": "有効にするとすぐに確認し、このページを開いたときやサーバーの有効化、接続設定の変更時にも確認します。確認時にローカルコマンドを実行するか、リモートサーバーに接続します。",
     "testConnection": "接続をテスト",
     "connection": {
       "unchecked": "未確認",

@@ -9,6 +9,13 @@ import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import { isKeyboardModality } from "@/lib/inputModality";
+import {
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -257,51 +264,67 @@ export function MatrixColumnHeader({
         data-column={app}
         {...tracking}
       >
-        <HoverTip content={title} side="top">
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              disabled={disabled}
-              onMouseEnter={() => setHeaderHovered(true)}
-              onMouseLeave={() => setHeaderHovered(false)}
-              aria-label={t("appMatrix.columnAria", {
-                app: name,
-                on: enabledCount,
-                total: totalCount,
-                noun,
-              })}
-              data-highlighted={highlighted ? "" : undefined}
-              className={cn(
-                "flex h-10 w-[34px] flex-col items-center justify-center gap-0.5 rounded-control text-fg-2 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
-                highlighted && "bg-selected text-fg-1",
-              )}
+        <TooltipProvider delayDuration={0}>
+          <Tooltip disableHoverableContent>
+            <TooltipTrigger
+              asChild
+              onFocus={(event) => {
+                if (!title || !isKeyboardModality()) event.preventDefault();
+              }}
             >
-              <AppGlyph
-                app={app}
-                size={16}
-                badgeClassName={highlighted ? "bg-selected" : "bg-subtle"}
-              />
-              <span
-                className={cn(
-                  "text-badge tabular-nums",
-                  highlighted ? "font-semibold" : "font-medium",
-                )}
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onMouseEnter={() => setHeaderHovered(true)}
+                  onMouseLeave={() => setHeaderHovered(false)}
+                  aria-label={t("appMatrix.columnAria", {
+                    app: name,
+                    on: enabledCount,
+                    total: totalCount,
+                    noun,
+                  })}
+                  data-highlighted={highlighted ? "" : undefined}
+                  className={cn(
+                    "flex h-10 w-[34px] flex-col items-center justify-center gap-0.5 rounded-control text-fg-2 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
+                    highlighted && "bg-selected text-fg-1",
+                  )}
+                >
+                  <AppGlyph
+                    app={app}
+                    size={16}
+                    badgeClassName={highlighted ? "bg-selected" : "bg-subtle"}
+                  />
+                  <span
+                    className={cn(
+                      "text-badge tabular-nums",
+                      highlighted ? "font-semibold" : "font-medium",
+                    )}
+                  >
+                    {enabledCount}
+                  </span>
+                </button>
+              </PopoverTrigger>
+            </TooltipTrigger>
+            {!open && (showName || title) && (
+              <TooltipContent
+                side={title ? "top" : "bottom"}
+                sideOffset={2}
+                aria-label={title ?? name}
+                aria-hidden={title ? undefined : true}
+                className="pointer-events-none flex flex-col rounded-control px-2 py-0.5 shadow-v7-sm"
               >
-                {enabledCount}
-              </span>
-            </button>
-          </PopoverTrigger>
-        </HoverTip>
-        {showName && (
-          // 名字已在列头的无障碍名称里，这里只给眼睛看
-          <span
-            aria-hidden="true"
-            data-testid="matrix-column-name"
-            className="pointer-events-none absolute left-1/2 top-full z-20 mt-0.5 -translate-x-1/2 whitespace-nowrap rounded-control bg-inverse px-2 py-0.5 text-caption font-medium text-inverse-fg shadow-v7-sm"
-          >
-            {name}
-          </span>
-        )}
+                {showName && (
+                  // 名字已在列头的无障碍名称里，这里只给眼睛看
+                  <span aria-hidden="true" data-testid="matrix-column-name">
+                    {name}
+                  </span>
+                )}
+                {title && <span>{title}</span>}
+              </TooltipContent>
+            )}
+          </Tooltip>
+        </TooltipProvider>
       </span>
       <PopoverContent
         align="end"
@@ -481,4 +504,272 @@ export function showUndoToast(
     duration: 8000,
     action: { label: undoLabel, onClick: onUndo },
   });
+}
+
+// ─── 应用列局部横向滚动（MCP / Skills 共用） ────────────────────────────────
+export const MATRIX_APP_COLUMN_WIDTH = 36;
+
+export function useAppMatrixScroll({
+  active,
+  appCount,
+  scrollVarName = "--matrix-apps-scroll-x",
+}: {
+  active: boolean;
+  appCount: number;
+  scrollVarName?: string;
+}) {
+  const matrixRef = React.useRef<HTMLDivElement>(null);
+  const appsViewportRef = React.useRef<HTMLDivElement>(null);
+  const appsHScrollRef = React.useRef<HTMLDivElement>(null);
+  const rowAppsViewportsRef = React.useRef(new Map<string, HTMLDivElement>());
+  const headerDragCleanupRef = React.useRef<(() => void) | null>(null);
+  const appsScrollLeftRef = React.useRef(0);
+  const [hasAppsOverflow, setHasAppsOverflow] = React.useState(false);
+  const appsTotalWidth = appCount * MATRIX_APP_COLUMN_WIDTH;
+
+  const syncAppsScrollLeft = React.useCallback(
+    (nextScrollLeft: number, source?: HTMLElement | null) => {
+      const clamped = Math.max(0, nextScrollLeft);
+      // 同步写入各行也会触发原生 scroll，位置没变时不再遍历整张表。
+      if (source && Math.abs(clamped - appsScrollLeftRef.current) <= 0.5)
+        return;
+      appsScrollLeftRef.current = clamped;
+      matrixRef.current?.style.setProperty(scrollVarName, `${clamped}px`);
+      const hScroll = appsHScrollRef.current;
+      if (
+        hScroll &&
+        hScroll !== source &&
+        Math.abs(hScroll.scrollLeft - clamped) > 0.5
+      ) {
+        hScroll.scrollLeft = clamped;
+      }
+      for (const rowViewport of rowAppsViewportsRef.current.values()) {
+        if (
+          rowViewport !== source &&
+          Math.abs(rowViewport.scrollLeft - clamped) > 0.5
+        ) {
+          rowViewport.scrollLeft = clamped;
+        }
+      }
+    },
+    [scrollVarName],
+  );
+
+  const setRowAppsViewport = React.useCallback(
+    (id: string, el: HTMLDivElement | null) => {
+      if (el) {
+        rowAppsViewportsRef.current.set(id, el);
+        if (Math.abs(el.scrollLeft - appsScrollLeftRef.current) > 0.5) {
+          el.scrollLeft = appsScrollLeftRef.current;
+        }
+      } else {
+        rowAppsViewportsRef.current.delete(id);
+      }
+    },
+    [],
+  );
+
+  React.useEffect(() => () => headerDragCleanupRef.current?.(), []);
+
+  React.useEffect(() => {
+    if (!active) {
+      setHasAppsOverflow(false);
+      syncAppsScrollLeft(0);
+      return;
+    }
+
+    const viewport = appsViewportRef.current;
+    if (!viewport) return;
+
+    const updateOverflow = () => {
+      const maxScroll = Math.max(0, appsTotalWidth - viewport.clientWidth);
+      const overflowing = viewport.clientWidth > 0 && maxScroll > 1;
+      setHasAppsOverflow(overflowing);
+
+      const clamped = Math.min(appsScrollLeftRef.current, maxScroll);
+      if (clamped !== appsScrollLeftRef.current) {
+        syncAppsScrollLeft(clamped);
+      } else if (!overflowing && appsScrollLeftRef.current !== 0) {
+        syncAppsScrollLeft(0);
+      }
+    };
+
+    updateOverflow();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateOverflow);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [active, appsTotalWidth, syncAppsScrollLeft]);
+
+  React.useEffect(() => {
+    if (hasAppsOverflow) {
+      syncAppsScrollLeft(appsScrollLeftRef.current);
+    }
+  }, [hasAppsOverflow, syncAppsScrollLeft]);
+
+  const handleMatrixWheel = React.useCallback(
+    (event: React.WheelEvent<HTMLDivElement>) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[data-matrix-scroll-native="true"]')
+      ) {
+        return;
+      }
+      const scroller = appsHScrollRef.current;
+      if (!scroller || scroller.scrollWidth <= scroller.clientWidth) return;
+      const delta =
+        Math.abs(event.deltaX) > Math.abs(event.deltaY)
+          ? event.deltaX
+          : event.shiftKey && event.deltaY !== 0
+            ? event.deltaY
+            : 0;
+      if (!delta) return;
+      const next = Math.max(
+        0,
+        Math.min(
+          scroller.scrollLeft + delta,
+          scroller.scrollWidth - scroller.clientWidth,
+        ),
+      );
+      if (next !== scroller.scrollLeft) {
+        syncAppsScrollLeft(next);
+      }
+    },
+    [syncAppsScrollLeft],
+  );
+
+  const handleHeaderAppsMouseDown = React.useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (event.button !== 1 || !hasAppsOverflow) return;
+      const viewport = appsViewportRef.current;
+      if (!viewport) return;
+      event.preventDefault();
+      headerDragCleanupRef.current?.();
+
+      const startX = event.clientX;
+      const startScrollLeft = appsScrollLeftRef.current;
+      const maxScroll = Math.max(0, appsTotalWidth - viewport.clientWidth);
+
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        const next = Math.max(
+          0,
+          Math.min(startScrollLeft + (moveEvent.clientX - startX), maxScroll),
+        );
+        syncAppsScrollLeft(next);
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("mousemove", handleMouseMove);
+        window.removeEventListener("mouseup", cleanup);
+        window.removeEventListener("blur", cleanup);
+        headerDragCleanupRef.current = null;
+      };
+
+      headerDragCleanupRef.current = cleanup;
+      window.addEventListener("mousemove", handleMouseMove);
+      window.addEventListener("mouseup", cleanup);
+      window.addEventListener("blur", cleanup);
+    },
+    [appsTotalWidth, hasAppsOverflow, syncAppsScrollLeft],
+  );
+
+  const handleHeaderAppsFocusCapture = React.useCallback(
+    (event: React.FocusEvent<HTMLDivElement>) => {
+      // 弹层通过 Portal 渲染，菜单按钮的焦点事件也会沿 React 树传到表头。
+      if (!hasAppsOverflow || !event.currentTarget.contains(event.target))
+        return;
+      const scroller = appsHScrollRef.current;
+      if (!scroller) return;
+      const viewportRect = event.currentTarget.getBoundingClientRect();
+      const targetRect = event.target.getBoundingClientRect();
+      if (viewportRect.width === 0 || targetRect.width === 0) return;
+
+      let nextScrollLeft = scroller.scrollLeft;
+      if (targetRect.left < viewportRect.left) {
+        nextScrollLeft -= viewportRect.left - targetRect.left;
+      } else if (targetRect.right > viewportRect.right) {
+        nextScrollLeft += targetRect.right - viewportRect.right;
+      } else {
+        return;
+      }
+
+      const maxScroll = Math.max(
+        0,
+        scroller.scrollWidth - scroller.clientWidth,
+      );
+      const clamped = Math.max(0, Math.min(nextScrollLeft, maxScroll));
+      syncAppsScrollLeft(clamped);
+    },
+    [hasAppsOverflow, syncAppsScrollLeft],
+  );
+
+  const appsViewportStyle = React.useMemo<React.CSSProperties>(
+    () => ({ flex: `0 1 ${appsTotalWidth}px` }),
+    [appsTotalWidth],
+  );
+  const headerAppsTrackStyle = React.useMemo<React.CSSProperties | undefined>(
+    () =>
+      hasAppsOverflow
+        ? {
+            transform: `translate3d(calc(var(${scrollVarName}, 0px) * -1), 0, 0)`,
+          }
+        : undefined,
+    [hasAppsOverflow, scrollVarName],
+  );
+
+  return {
+    matrixRef,
+    appsViewportRef,
+    appsHScrollRef,
+    hasAppsOverflow,
+    appsTotalWidth,
+    appsViewportStyle,
+    headerAppsTrackStyle,
+    syncAppsScrollLeft,
+    setRowAppsViewport,
+    handleMatrixWheel,
+    handleHeaderAppsMouseDown,
+    handleHeaderAppsFocusCapture,
+  };
+}
+
+export function MatrixAppsScrollbar({
+  scrollRef,
+  testId,
+  leftStyle,
+  appsViewportStyle,
+  appsTotalWidth,
+  rightClassName,
+  onScroll,
+}: {
+  scrollRef: React.RefObject<HTMLDivElement>;
+  testId: string;
+  leftStyle: React.CSSProperties;
+  appsViewportStyle: React.CSSProperties;
+  appsTotalWidth: number;
+  rightClassName: string;
+  onScroll: (scrollLeft: number, source: HTMLElement) => void;
+}) {
+  return (
+    <div className="flex shrink-0 items-center bg-surface py-0.5 pe-2">
+      <div aria-hidden="true" style={leftStyle} className="min-w-0" />
+      <div
+        ref={scrollRef}
+        data-testid={testId}
+        data-matrix-scroll-native="true"
+        onScroll={(event) =>
+          onScroll(event.currentTarget.scrollLeft, event.currentTarget)
+        }
+        style={appsViewportStyle}
+        className="min-w-0 overflow-x-auto overflow-y-hidden"
+      >
+        <div
+          aria-hidden="true"
+          className="h-px"
+          style={{ width: appsTotalWidth }}
+        />
+      </div>
+      <div aria-hidden="true" className={cn("shrink-0", rightClassName)} />
+    </div>
+  );
 }
