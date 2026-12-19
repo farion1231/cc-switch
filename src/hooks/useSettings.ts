@@ -341,8 +341,12 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
                   lastPersistedRef.current ??
                   queryClient.getQueryData<Settings>(["settings"]) ??
                   payload;
+                // 只在开启失败时回滚：关闭失败多为启动项已不存在
+                //（macOS/Windows 上 auto-launch 会直接报错），此时应保留
+                // 已保存的关闭状态，否则开关会被回滚成开启且再也关不掉。
                 // 若并发保存已再次修改了 launchOnStartup，则不再覆盖更新的值
                 if (
+                  payload.launchOnStartup === true &&
                   latestPersisted.launchOnStartup === payload.launchOnStartup
                 ) {
                   const revertedPayload: Settings = {
@@ -517,8 +521,13 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
               lastPersistedRef.current ??
               queryClient.getQueryData<Settings>(["settings"]) ??
               payload;
+            // 只在开启失败时回滚，理由同 autoSaveSettings：关闭失败时
+            // 保留已保存的关闭状态，避免开关被回滚成开启且再也关不掉。
             // 若并发保存已再次修改了 launchOnStartup，则不再覆盖更新的值
-            if (latestPersisted.launchOnStartup === payload.launchOnStartup) {
+            if (
+              payload.launchOnStartup === true &&
+              latestPersisted.launchOnStartup === payload.launchOnStartup
+            ) {
               const revertedPayload: Settings = {
                 ...latestPersisted,
                 launchOnStartup: prevLaunchOnStartup,

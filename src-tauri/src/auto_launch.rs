@@ -80,7 +80,8 @@ fn escape_linux_desktop_exec_arg(arg: &str) -> String {
 }
 
 /// 解析 Linux 自启目录，与 `auto-launch 0.5` 保持一致（`dirs::home_dir().join(".config/autostart")`）。
-/// 注意：`auto-launch 0.5` 不读取 `XDG_CONFIG_HOME`，且仅调用 `fs::create_dir` 而非 `create_dir_all`。
+/// 注意：有意不读取 `XDG_CONFIG_HOME`——`auto-launch 0.5` 本身固定使用 home 路径，
+/// 若此处改走 XDG 只会预创建后端不会写入的目录；且后端仅调用 `fs::create_dir` 而非 `create_dir_all`。
 #[cfg(target_os = "linux")]
 fn resolve_linux_autostart_dir(home: Option<std::path::PathBuf>) -> Option<std::path::PathBuf> {
     home.filter(|h| !h.as_os_str().is_empty())

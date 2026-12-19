@@ -967,4 +967,112 @@ describe("useSettings hook", () => {
     expect(payload.skillStorageLocation).toBe("unified");
     expect(payload.skillSyncMethod).toBe("copy");
   });
+
+  it("rolls back launchOnStartup when enabling auto-launch fails on autosave", async () => {
+    serverSettings = { ...serverSettings, launchOnStartup: false };
+    useSettingsQueryMock.mockReturnValue({
+      data: serverSettings,
+      isLoading: false,
+    });
+    settingsFormMock = createSettingsFormMock({
+      settings: { ...serverSettings, language: "zh" },
+    });
+    setAutoLaunchMock.mockRejectedValueOnce(new Error("enable failed"));
+
+    const { result } = renderHook(() => useSettings());
+
+    await act(async () => {
+      await result.current.autoSaveSettings({ launchOnStartup: true });
+    });
+
+    expect(setAutoLaunchMock).toHaveBeenCalledWith(true);
+    expect(mutateAsyncMock).toHaveBeenCalledTimes(2);
+    const firstPayload = mutateAsyncMock.mock.calls[0][0] as Settings;
+    const secondPayload = mutateAsyncMock.mock.calls[1][0] as Settings;
+    expect(firstPayload.launchOnStartup).toBe(true);
+    expect(secondPayload.launchOnStartup).toBe(false);
+    expect(settingsFormMock.updateSettings).toHaveBeenCalledWith({
+      launchOnStartup: false,
+    });
+  });
+
+  it("does not roll back when disabling auto-launch fails on autosave", async () => {
+    // 启动项已不存在时 macOS/Windows 的 disable 会报错；此时必须保留
+    // 已保存的关闭状态，不能回滚成开启，否则开关再也关不掉。
+    serverSettings = { ...serverSettings, launchOnStartup: true };
+    useSettingsQueryMock.mockReturnValue({
+      data: serverSettings,
+      isLoading: false,
+    });
+    settingsFormMock = createSettingsFormMock({
+      settings: { ...serverSettings, language: "zh" },
+    });
+    setAutoLaunchMock.mockRejectedValueOnce(new Error("login item not found"));
+
+    const { result } = renderHook(() => useSettings());
+
+    await act(async () => {
+      await result.current.autoSaveSettings({ launchOnStartup: false });
+    });
+
+    expect(setAutoLaunchMock).toHaveBeenCalledWith(false);
+    expect(mutateAsyncMock).toHaveBeenCalledTimes(1);
+    const payload = mutateAsyncMock.mock.calls[0][0] as Settings;
+    expect(payload.launchOnStartup).toBe(false);
+    expect(settingsFormMock.updateSettings).not.toHaveBeenCalledWith({
+      launchOnStartup: true,
+    });
+  });
+
+  it("rolls back launchOnStartup when enabling auto-launch fails on manual save", async () => {
+    serverSettings = { ...serverSettings, launchOnStartup: false };
+    useSettingsQueryMock.mockReturnValue({
+      data: serverSettings,
+      isLoading: false,
+    });
+    settingsFormMock = createSettingsFormMock({
+      settings: { ...serverSettings, launchOnStartup: true, language: "zh" },
+    });
+    setAutoLaunchMock.mockRejectedValueOnce(new Error("enable failed"));
+
+    const { result } = renderHook(() => useSettings());
+
+    await act(async () => {
+      await result.current.saveSettings();
+    });
+
+    expect(setAutoLaunchMock).toHaveBeenCalledWith(true);
+    expect(mutateAsyncMock).toHaveBeenCalledTimes(2);
+    const secondPayload = mutateAsyncMock.mock.calls[1][0] as Settings;
+    expect(secondPayload.launchOnStartup).toBe(false);
+    expect(settingsFormMock.updateSettings).toHaveBeenCalledWith({
+      launchOnStartup: false,
+    });
+  });
+
+  it("does not roll back when disabling auto-launch fails on manual save", async () => {
+    serverSettings = { ...serverSettings, launchOnStartup: true };
+    useSettingsQueryMock.mockReturnValue({
+      data: serverSettings,
+      isLoading: false,
+    });
+    settingsFormMock = createSettingsFormMock({
+      settings: { ...serverSettings, launchOnStartup: false, language: "zh" },
+    });
+    setAutoLaunchMock.mockRejectedValueOnce(new Error("login item not found"));
+
+    const { result } = renderHook(() => useSettings());
+
+    await act(async () => {
+      await result.current.saveSettings();
+    });
+
+    expect(setAutoLaunchMock).toHaveBeenCalledWith(false);
+    expect(mutateAsyncMock).toHaveBeenCalledTimes(1);
+    const payload = mutateAsyncMock.mock.calls[0][0] as Settings;
+    expect(payload.launchOnStartup).toBe(false);
+    expect(settingsFormMock.updateSettings).not.toHaveBeenCalledWith({
+      launchOnStartup: true,
+    });
+  });
 });
