@@ -928,7 +928,9 @@ mod tests {
         assert_eq!(last["type"], "response.completed");
         let done_compactions: Vec<&Value> = events
             .iter()
-            .filter(|e| e["type"] == "response.output_item.done" && e["item"]["type"] == "compaction")
+            .filter(|e| {
+                e["type"] == "response.output_item.done" && e["item"]["type"] == "compaction"
+            })
             .collect();
         assert_eq!(done_compactions.len(), 1);
         assert_eq!(done_compactions[0]["item"]["id"], "cmp_upstream");
