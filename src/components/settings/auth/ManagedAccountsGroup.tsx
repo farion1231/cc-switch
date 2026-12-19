@@ -45,6 +45,8 @@ export interface GroupAccountRow {
   users: ManagedAccountUser[];
   /** 右侧的额度（AccountQuotaColumn）；需要重新登录的账号不传 */
   quota?: React.ReactNode;
+  /** 账号行末尾的可选操作，放在更多菜单之前。 */
+  action?: React.ReactNode;
   /** ⋯ 里删除项的文案（Kimi Code 自己的登录是「移出列表」） */
   removeLabel?: string;
   /** 删除项不能点的原因（Kimi 正在用的号要先切走），照常列出、原因写在下面 */
@@ -798,6 +800,7 @@ function AccountRow({
         </Button>
       )}
 
+      {account.action}
       <DropdownMenu>
         <HoverTip content={t("common.more", { defaultValue: "更多" })}>
           <DropdownMenuTrigger asChild>

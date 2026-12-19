@@ -1,4 +1,19 @@
 {
+  "codexProbe": {
+    "rejected": "Anfrage abgelehnt. Modell-ID und Kontoberechtigungen prüfen.",
+    "policyCapacity": "Richtlinienbedingt keine Kapazität verfügbar",
+    "title": "Kapazität prüfen",
+    "hint": "Modell-ID eingeben. Eine echte Anfrage kann Kontingent verbrauchen. Ein Kapazitätsfehler belegt keine Kontosperre.",
+    "run": "Prüfen",
+    "pending": "Prüfung läuft…",
+    "available": "Anfrage erfolgreich",
+    "capacity": "Kapazität erschöpft",
+    "quota": "Kontingent erschöpft",
+    "rate": "Anfragelimit (429)",
+    "auth": "Anmelde- oder Zugriffsfehler",
+    "network": "Netzwerkfehler oder Zeitüberschreitung",
+    "unknown": "Unklar"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Der All-in-One-Assistent für Claude Code, Codex & Gemini CLI"

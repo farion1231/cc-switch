@@ -1,4 +1,19 @@
 {
+  "codexProbe": {
+    "rejected": "請求遭拒，請檢查模型 ID 與帳號權限。",
+    "policyCapacity": "政策限制下容量無法使用",
+    "title": "檢測容量",
+    "hint": "輸入模型名稱。會以此帳號發送一次實際請求，可能消耗少量額度。容量不足不代表帳號受限。",
+    "run": "開始檢測",
+    "pending": "檢測中…",
+    "available": "請求成功",
+    "capacity": "容量不足 (capacity)",
+    "quota": "額度已用盡",
+    "rate": "請求受限 (429)",
+    "auth": "登入或權限異常",
+    "network": "網路異常或逾時",
+    "unknown": "無法判斷"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code / Codex / Gemini CLI 全方位輔助工具"
