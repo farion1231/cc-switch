@@ -2276,16 +2276,17 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: [
+        // 第一项是启用后写进 Hermes 的默认模型
+        {
+          id: "step-5",
+          name: "Step 5",
+          context_length: 1000000,
+        },
         { id: "step-3.5-flash", name: "Step 3.5 Flash" },
         {
           id: "step-3.7-flash",
           name: "Step 3.7 Flash",
           context_length: 256000,
-        },
-        {
-          id: "step-5",
-          name: "Step 5",
-          context_length: 1000000,
         },
       ],
     },
