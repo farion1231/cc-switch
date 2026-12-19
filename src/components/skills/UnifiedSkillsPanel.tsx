@@ -90,6 +90,7 @@ import { SkillImportDialog } from "./SkillImportDialog";
 import { SkillRestoreDialog } from "./SkillRestoreDialog";
 import { SkillsStorageSheet } from "./SkillsStorageSheet";
 import { useSkillsResync } from "./useSkillsResync";
+import { SkillCopyRecoveryDialog } from "./SkillCopyRecoveryDialog";
 import { useSkillInstallTargets } from "./useSkillInstallTargets";
 import { describeRepoFailures } from "./repoFailures";
 import { repoWebUrl } from "./repoUrl";
@@ -246,7 +247,11 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const skillUpdates = updateCheck?.updates;
   const updateRepoFailures = updateCheck?.failures ?? [];
   const updateSkillMutation = useUpdateSkill();
-  const { resync: resyncToApps, isPending: resyncPending } = useSkillsResync();
+  const {
+    resync: resyncToApps,
+    isPending: resyncPending,
+    recoveryDialog,
+  } = useSkillsResync();
 
   const mutationPending =
     deleteBackupMutation.isPending ||
@@ -1753,6 +1758,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
           </div>
         </div>
       </div>
+
+      <SkillCopyRecoveryDialog {...recoveryDialog} />
 
       <V7ConfirmDialog
         open={confirm?.kind === "uninstall"}

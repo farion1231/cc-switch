@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tokio::time::timeout;
 
 use crate::app_config::{AppType, InstalledSkill, SkillApps, UnmanagedSkill};
@@ -24,11 +24,13 @@ use crate::error::format_skill_error;
 use crate::services::skill_repo_tokens::{RepoTokenList, RepoTokenStore};
 
 mod backup;
+mod copy_state;
 mod discovery;
 mod download;
 mod repo;
 mod skills_sh;
 mod sync;
+use sync::SwapMode;
 mod update;
 mod zip_install;
 
@@ -295,6 +297,19 @@ pub struct ZipInstallResult {
 pub struct SkillSyncFailure {
     pub directory: String,
     pub error: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<SkillCopyRecovery>,
+}
+
+/// 未建档副本的冲突快照。确认后重新解析路径并比对整份快照。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillCopyRecovery {
+    skill_id: String,
+    installed_at: i64,
+    destination: String,
+    source_hash: String,
+    destination_hash: String,
 }
 
 /// 「立即重新同步」里单个应用的结果
@@ -1397,7 +1412,7 @@ impl SkillService {
         let pi_dir = Self::get_app_skills_dir(&AppType::Pi)?;
         let pi_uses_old_ssot = Self::paths_alias(&old_dir, &pi_dir);
         let mut pi_deployments = Vec::new();
-        let mut mcode_deployments = Vec::new();
+        let mut app_deployments = Vec::new();
         let mut pi_native_sources = Vec::new();
         let mut result = MigrationResult {
             migrated_count: 0,
@@ -1421,11 +1436,60 @@ impl SkillService {
             let src = old_dir.join(&directory);
             let dst = new_dir.join(&directory);
 
-            if !src.exists() {
+            if !src.exists() && !dst.exists() {
                 result.skipped_count += 1;
                 continue;
             }
-            if dst.exists() {
+            if !src.exists() || dst.exists() {
+                // 跳过搬移文件时，仍要记录原来指向旧主副本的链接，切换存储后才能改指新目录。
+                if !pi_uses_old_ssot {
+                    let pi_destination = pi_dir.join(&directory);
+                    if let Ok(Some(deployment @ PiSkillDeployment::Symlink { .. })) =
+                        Self::inspect_pi_skill_destination(
+                            &src,
+                            &pi_destination,
+                            &directory,
+                            &AppType::Pi,
+                        )
+                    {
+                        pi_deployments.push((directory.clone(), deployment));
+                    }
+                }
+                for app in [
+                    AppType::Mcode,
+                    AppType::Agy,
+                    AppType::Kimi,
+                    AppType::Dsh,
+                    AppType::Copilot,
+                    AppType::WorkBuddy,
+                    AppType::Codebuddy,
+                    AppType::Qoder,
+                ] {
+                    if skill.apps.is_enabled_for(&app) {
+                        let destination = Self::get_app_skills_dir(&app)?.join(&directory);
+                        if let Ok(Some(deployment @ PiSkillDeployment::Symlink { .. })) =
+                            Self::inspect_pi_skill_destination(&src, &destination, &directory, &app)
+                        {
+                            app_deployments.push((directory.clone(), destination, deployment, app));
+                        }
+                    }
+                }
+                let omp_destination = Self::get_app_skills_dir(&AppType::Omp)?.join(&directory);
+                if let Ok(Some(deployment @ PiSkillDeployment::Symlink { .. })) =
+                    Self::inspect_pi_skill_destination(
+                        &src,
+                        &omp_destination,
+                        &directory,
+                        &AppType::Omp,
+                    )
+                {
+                    app_deployments.push((
+                        directory.clone(),
+                        omp_destination,
+                        deployment,
+                        AppType::Omp,
+                    ));
+                }
                 result.skipped_count += 1;
                 continue;
             }
@@ -1457,7 +1521,7 @@ impl SkillService {
                             .ok()
                             .flatten()
                     {
-                        mcode_deployments.push((directory.clone(), destination, deployment, app));
+                        app_deployments.push((directory.clone(), destination, deployment, app));
                     }
                 }
             }
@@ -1472,7 +1536,7 @@ impl SkillService {
             .ok()
             .flatten()
             {
-                mcode_deployments.push((
+                app_deployments.push((
                     directory.clone(),
                     omp_destination,
                     deployment,
@@ -1509,7 +1573,7 @@ impl SkillService {
         // 3. 文件移动完成后才持久化设置
         crate::settings::set_skill_storage_location(target)?;
 
-        for (directory, destination, deployment, app) in mcode_deployments {
+        for (directory, destination, deployment, app) in app_deployments {
             let source = new_dir.join(&directory);
             if let Err(err) = Self::refresh_pi_skill_destination(
                 &source,
@@ -1591,6 +1655,7 @@ impl SkillService {
             let native_dir = Self::get_distinct_app_skills_dir(&ssot, app)?;
             let native = native_dir.join(&directory);
             Self::ensure_pi_skill_destination_matches(&source, &native, &directory, app)?;
+            let previous_copy_hash = Self::recorded_copy_hash(&native);
             fs::create_dir_all(&native_dir)?;
             let staging = tempfile::Builder::new()
                 .prefix(".cc-switch-toggle-")
@@ -1627,9 +1692,19 @@ impl SkillService {
                     Self::remove_path(&native)?;
                 }
                 if existed {
-                    fs::rename(previous, native)?;
+                    fs::rename(previous, &native)?;
+                    if let Some(hash) = previous_copy_hash {
+                        Self::record_copy_hash(&native, &hash);
+                    } else {
+                        Self::clear_copy_hash(&native);
+                    }
+                } else {
+                    Self::clear_copy_hash(&native);
                 }
                 return Err(error);
+            }
+            if !enabled {
+                Self::clear_copy_hash(&native);
             }
             return Ok(());
         }
@@ -1911,6 +1986,7 @@ impl SkillService {
 
             // 保存到数据库
             db.save_skill(&skill)?;
+            Self::record_existing_copy_baselines(&ssot_dir, &ssot_skill_dir, &skill);
 
             imported.push(skill);
         }
@@ -2157,6 +2233,7 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
         };
 
         db.save_skill(&skill)?;
+        SkillService::record_existing_copy_baselines(&ssot_dir, &ssot_path, &skill);
         count += 1;
     }
 

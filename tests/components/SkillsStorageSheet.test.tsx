@@ -13,6 +13,7 @@ const m = vi.hoisted(() => ({
   updateSettings: vi.fn(),
   autoSaveSettings: vi.fn(),
   resync: vi.fn(),
+  recover: vi.fn(),
   migrate: vi.fn(),
   openDir: vi.fn(),
   setSettingsCache: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock("@/hooks/useSkills", () => ({
 vi.mock("@/lib/api/skills", () => ({
   skillsApi: {
     migrateStorage: m.migrate,
+    recoverLocalCopy: m.recover,
     openCcSwitchSkillsDir: m.openDir,
   },
 }));
@@ -253,6 +255,56 @@ describe("SkillsStorageSheet", () => {
     expect(options.description).toContain("Codex");
     expect(options.description).toContain("Hermes: permission denied");
     expect(m.toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("only replaces the selected untracked copy after explicit confirmation", async () => {
+    const recovery = {
+      skillId: "local:demo",
+      installedAt: 123,
+      destination: "/agy/skills/demo",
+      sourceHash: "current",
+      destinationHash: "old",
+    };
+    const other = { ...recovery, destination: "/codex/skills/demo" };
+    m.resync.mockResolvedValue([
+      {
+        app: "agy",
+        ok: false,
+        failedSkills: [{ directory: "demo", error: "conflict", recovery }],
+      },
+      {
+        app: "codex",
+        ok: false,
+        failedSkills: [
+          { directory: "demo", error: "conflict", recovery: other },
+        ],
+      },
+    ]);
+    m.recover.mockResolvedValue("/saved/old");
+    renderDialog();
+    const openConflict = async () => {
+      await userEvent.click(
+        screen.getByRole("button", { name: "skills.storageSheet.resync" }),
+      );
+      await screen.findByText("skills.storageSheet.copyConflictTitle");
+    };
+    await openConflict();
+    await userEvent.click(
+      screen.getByRole("button", { name: "common.cancel" }),
+    );
+    expect(m.recover).not.toHaveBeenCalled();
+    await openConflict();
+    await userEvent.click(screen.getByRole("radio", { name: /Codex/ }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "skills.storageSheet.recoverCopy" }),
+    );
+    expect(m.recover).toHaveBeenCalledTimes(1);
+    expect(m.recover).toHaveBeenCalledWith("codex", other);
+    expect(m.toastSuccess).toHaveBeenCalledWith(
+      "skills.storageSheet.copyRecovered",
+      expect.objectContaining({ description: "/saved/old" }),
+    );
+    expect(screen.getByText("/agy/skills/demo")).toBeInTheDocument();
   });
 
   it("closes from the solid Done button", async () => {

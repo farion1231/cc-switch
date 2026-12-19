@@ -2350,8 +2350,10 @@ fn mcode_skill_update_can_retry_after_native_directory_write_failure() {
 }
 
 #[test]
+#[serial_test::serial]
 fn managed_pi_copy_refreshes_from_its_expected_old_content() {
     let temp = tempdir().expect("tempdir");
+    let _home = TestHomeGuard::set(temp.path());
     let source = temp.path().join("source");
     let destination = temp.path().join("pi-skill");
     write_skill(&source, "old");
@@ -3835,8 +3837,15 @@ fn replace_dest_with_copy_rejects_empty_source_without_touching_existing_dest() 
     fs::create_dir_all(&source).expect("create empty source");
     write_skill(&dest, "Existing Skill");
 
-    let err = SkillService::replace_dest_with_copy(&source, &dest, "source-skill")
-        .expect_err("empty source should not replace existing app skill");
+    let err = SkillService::deploy_skill(
+        &source,
+        &dest,
+        "source-skill",
+        SwapMode::ReplaceUnverified,
+        SyncMethod::Copy,
+        None,
+    )
+    .expect_err("empty source should not replace existing app skill");
 
     assert!(
         err.to_string().contains("SKILL.md"),
@@ -5417,4 +5426,1036 @@ fn deployment_hash_protects_user_files_dirs_and_symlinks_around_pycache() {
         );
         SkillService::remove_path(&pyc_junction).unwrap();
     }
+}
+
+#[test]
+#[serial_test::serial]
+fn local_skill_edit_refreshes_copy_destination_and_unblocks_resync_toggle_uninstall_migrate() {
+    let temp = tempdir().expect("tempdir");
+    let _home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let _sync_method = SyncMethodGuard::set(&_home, SyncMethod::Copy);
+    let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+
+    let ssot = SkillService::get_ssot_dir().unwrap().join("dev-skill");
+    fs::create_dir_all(&ssot).unwrap();
+    fs::write(
+        ssot.join("SKILL.md"),
+        "---\nname: dev-skill\ndescription: v1 desc\n---\nbody v1\n",
+    )
+    .unwrap();
+
+    let mut skill = poisoned_skill("local:dev-skill", "dev-skill");
+    skill.name = "dev-skill".to_string();
+    skill.description = Some("v1 desc".to_string());
+    skill.content_hash = Some(SkillService::compute_dir_hash(&ssot).unwrap());
+    skill.apps.agy = true;
+    skill.apps.claude = true;
+    db.save_skill(&skill).unwrap();
+
+    SkillService::sync_to_app_dir("dev-skill", &AppType::Agy).unwrap();
+    SkillService::sync_to_app_dir("dev-skill", &AppType::Claude).unwrap();
+    let agy_dest = SkillService::get_app_skills_dir(&AppType::Agy)
+        .unwrap()
+        .join("dev-skill");
+    let claude_dest = SkillService::get_app_skills_dir(&AppType::Claude)
+        .unwrap()
+        .join("dev-skill");
+    assert!(SkillService::recorded_copy_hash(&agy_dest).is_some());
+
+    // 1. 修改 SKILL.md 后调用 refresh_local_skill_metadata：元数据与副本同步刷新
+    fs::write(
+        ssot.join("SKILL.md"),
+        "---\nname: dev-skill\ndescription: v2 desc\n---\nbody v2\n",
+    )
+    .unwrap();
+    let refreshed = SkillService::refresh_local_skill_metadata(&db).unwrap();
+    assert_eq!(refreshed, 1);
+    assert_eq!(
+        db.get_installed_skill(&skill.id)
+            .unwrap()
+            .unwrap()
+            .description
+            .as_deref(),
+        Some("v2 desc")
+    );
+    assert!(fs::read_to_string(agy_dest.join("SKILL.md"))
+        .unwrap()
+        .contains("v2 desc"));
+    assert!(fs::read_to_string(claude_dest.join("SKILL.md"))
+        .unwrap()
+        .contains("v2 desc"));
+
+    // 2. 仅修改隐藏文件（不改变 dir_hash）：refresh_local_skill_metadata 仍能同步副本
+    fs::write(ssot.join(".env"), "MODE=dev\n").unwrap();
+    let refreshed_hidden = SkillService::refresh_local_skill_metadata(&db).unwrap();
+    assert_eq!(refreshed_hidden, 0);
+    assert_eq!(
+        fs::read_to_string(agy_dest.join(".env")).unwrap(),
+        "MODE=dev\n"
+    );
+
+    // 3. 修改后直接调用 resync_all_apps：不再误报冲突，同时刷新元数据与副本
+    fs::write(
+        ssot.join("SKILL.md"),
+        "---\nname: dev-skill\ndescription: v3 desc\n---\nbody v3\n",
+    )
+    .unwrap();
+    let outcomes = SkillService::resync_all_apps(&db);
+    assert!(
+        outcomes.iter().all(|o| o.ok),
+        "resync should succeed: {outcomes:?}"
+    );
+    assert_eq!(
+        db.get_installed_skill(&skill.id)
+            .unwrap()
+            .unwrap()
+            .description
+            .as_deref(),
+        Some("v3 desc")
+    );
+    assert!(fs::read_to_string(agy_dest.join("SKILL.md"))
+        .unwrap()
+        .contains("v3 desc"));
+
+    // 4. 修改后直接关闭 AGY 开关、再重开、再修改后卸载：均不再卡死且清理状态
+    fs::write(
+        ssot.join("SKILL.md"),
+        "---\nname: dev-skill\ndescription: v4 desc\n---\nbody v4\n",
+    )
+    .unwrap();
+    SkillService::toggle_app(&db, &skill.id, &AppType::Agy, false).unwrap();
+    assert!(!agy_dest.exists());
+    assert!(SkillService::recorded_copy_hash(&agy_dest).is_none());
+
+    SkillService::toggle_app(&db, &skill.id, &AppType::Agy, true).unwrap();
+    assert!(fs::read_to_string(agy_dest.join("SKILL.md"))
+        .unwrap()
+        .contains("v4 desc"));
+
+    // 5. 修改后执行存储迁移：也能正常刷新副本
+    fs::write(
+        ssot.join("SKILL.md"),
+        "---\nname: dev-skill\ndescription: v5 desc\n---\nbody v5\n",
+    )
+    .unwrap();
+    let migration = SkillService::migrate_storage(&db, SkillStorageLocation::Unified).unwrap();
+    assert!(
+        migration.errors.is_empty(),
+        "migration should succeed: {:?}",
+        migration.errors
+    );
+    assert!(fs::read_to_string(agy_dest.join("SKILL.md"))
+        .unwrap()
+        .contains("v5 desc"));
+
+    // 6. 迁移后再次修改并卸载
+    let unified_ssot = SkillService::get_ssot_dir().unwrap().join("dev-skill");
+    fs::write(
+        unified_ssot.join("SKILL.md"),
+        "---\nname: dev-skill\ndescription: v6 desc\n---\nbody v6\n",
+    )
+    .unwrap();
+    SkillService::uninstall(&db, &skill.id).unwrap();
+    assert!(!agy_dest.exists());
+    assert!(!claude_dest.exists());
+    assert!(SkillService::recorded_copy_hash(&agy_dest).is_none());
+    assert!(SkillService::recorded_copy_hash(&claude_dest).is_none());
+}
+
+#[cfg(windows)]
+#[test]
+#[serial_test::serial]
+fn windows_agy_auto_sync_and_junction_ssot_refresh_after_local_edit() {
+    let temp = tempdir().expect("tempdir");
+    let _home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let _sync_method = SyncMethodGuard::set(&_home, SyncMethod::Auto);
+    let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+
+    let local_dev = temp.path().join("workspace").join("my-local-skill");
+    write_skill(&local_dev, "v1");
+    let ssot_dir = SkillService::get_ssot_dir().unwrap();
+    let ssot_link = ssot_dir.join("my-local-skill");
+    SkillService::create_junction(&local_dev, &ssot_link).unwrap();
+
+    let mut skill = poisoned_skill("local:my-local-skill", "my-local-skill");
+    skill.content_hash = Some(SkillService::compute_dir_hash(&ssot_link).unwrap());
+    skill.apps.agy = true;
+    skill.apps.codex = true;
+    db.save_skill(&skill).unwrap();
+
+    SkillService::sync_to_app_dir("my-local-skill", &AppType::Agy).unwrap();
+    SkillService::sync_to_app_dir("my-local-skill", &AppType::Codex).unwrap();
+
+    let agy_dest = SkillService::get_app_skills_dir(&AppType::Agy)
+        .unwrap()
+        .join("my-local-skill");
+    let codex_dest = SkillService::get_app_skills_dir(&AppType::Codex)
+        .unwrap()
+        .join("my-local-skill");
+    assert!(!SkillService::is_symlink(&agy_dest));
+    assert!(SkillService::is_symlink(&codex_dest));
+
+    // 修改外部开发目录，经 junction 反映到 SSOT，再经 refresh_local_skill_metadata 自动刷新 AGY
+    fs::write(
+        local_dev.join("SKILL.md"),
+        "---\nname: v2\ndescription: updated via junction\n---\n",
+    )
+    .unwrap();
+    assert_eq!(SkillService::refresh_local_skill_metadata(&db).unwrap(), 1);
+    assert!(fs::read_to_string(agy_dest.join("SKILL.md"))
+        .unwrap()
+        .contains("updated via junction"));
+
+    // 再次修改后点击 resync_all_apps
+    fs::write(
+        local_dev.join("SKILL.md"),
+        "---\nname: v3\ndescription: resynced via junction\n---\n",
+    )
+    .unwrap();
+    let outcomes = SkillService::resync_all_apps(&db);
+    assert!(outcomes.iter().all(|o| o.ok), "{outcomes:?}");
+    assert!(fs::read_to_string(agy_dest.join("SKILL.md"))
+        .unwrap()
+        .contains("resynced via junction"));
+}
+
+#[test]
+#[serial_test::serial]
+fn local_skill_edit_still_protects_manually_modified_copy_destination() {
+    let temp = tempdir().expect("tempdir");
+    let _home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let _sync_method = SyncMethodGuard::set(&_home, SyncMethod::Copy);
+    let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+
+    let ssot = SkillService::get_ssot_dir().unwrap().join("guarded-skill");
+    write_skill(&ssot, "v1");
+
+    let mut skill = poisoned_skill("local:guarded-skill", "guarded-skill");
+    skill.content_hash = Some(SkillService::compute_dir_hash(&ssot).unwrap());
+    skill.apps.agy = true;
+    db.save_skill(&skill).unwrap();
+
+    SkillService::sync_to_app_dir("guarded-skill", &AppType::Agy).unwrap();
+    let agy_dest = SkillService::get_app_skills_dir(&AppType::Agy)
+        .unwrap()
+        .join("guarded-skill");
+
+    // 用户在 AGY 目录手工改动副本，同时 SSOT 也更新
+    fs::write(agy_dest.join("SKILL.md"), "user manual edit in agy").unwrap();
+    fs::write(
+        ssot.join("SKILL.md"),
+        "---\nname: guarded\ndescription: ssot-v2\n---\n",
+    )
+    .unwrap();
+
+    // 1. 元数据刷新只更新 DB，绝不覆盖用户手工改动
+    assert_eq!(SkillService::refresh_local_skill_metadata(&db).unwrap(), 1);
+    assert_eq!(
+        fs::read_to_string(agy_dest.join("SKILL.md")).unwrap(),
+        "user manual edit in agy"
+    );
+
+    // 2. resync_all_apps 必须拒绝覆盖并返回 AGY 失败
+    let outcomes = SkillService::resync_all_apps(&db);
+    let agy_outcome = outcomes.iter().find(|o| o.app == "agy").unwrap();
+    assert!(!agy_outcome.ok);
+    assert_eq!(agy_outcome.failed_skills.len(), 1);
+    assert_eq!(
+        fs::read_to_string(agy_dest.join("SKILL.md")).unwrap(),
+        "user manual edit in agy"
+    );
+
+    // 3. 关闭开关与卸载均必须拒绝删除用户手工改动
+    assert!(SkillService::toggle_app(&db, &skill.id, &AppType::Agy, false).is_err());
+    assert!(SkillService::uninstall(&db, &skill.id).is_err());
+    assert_eq!(
+        fs::read_to_string(agy_dest.join("SKILL.md")).unwrap(),
+        "user manual edit in agy"
+    );
+    assert!(db.get_installed_skill(&skill.id).unwrap().is_some());
+}
+
+#[test]
+#[serial_test::serial]
+fn import_from_apps_records_copy_baseline_for_subsequent_local_edits() {
+    let temp = tempdir().expect("tempdir");
+    let _home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let _sync_method = SyncMethodGuard::set(&_home, SyncMethod::Copy);
+    let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+
+    let agy_dir = SkillService::get_app_skills_dir(&AppType::Agy).unwrap();
+    let agy_dest = agy_dir.join("imported-local");
+    write_skill(&agy_dest, "v1");
+
+    let imported = SkillService::import_from_apps(
+        &db,
+        vec![ImportSkillSelection {
+            directory: "imported-local".into(),
+            apps: SkillApps {
+                agy: true,
+                ..Default::default()
+            },
+        }],
+    )
+    .unwrap();
+    assert_eq!(imported.len(), 1);
+    assert!(SkillService::recorded_copy_hash(&agy_dest).is_some());
+
+    let ssot = SkillService::get_ssot_dir().unwrap().join("imported-local");
+    fs::write(
+        ssot.join("SKILL.md"),
+        "---\nname: imported\ndescription: v2 after import\n---\n",
+    )
+    .unwrap();
+
+    assert_eq!(SkillService::refresh_local_skill_metadata(&db).unwrap(), 1);
+    assert!(fs::read_to_string(agy_dest.join("SKILL.md"))
+        .unwrap()
+        .contains("v2 after import"));
+}
+
+#[test]
+#[serial_test::serial]
+fn legacy_copy_deployment_without_state_file_builds_baseline_and_recovers() {
+    let temp = tempdir().expect("tempdir");
+    let _home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let _sync_method = SyncMethodGuard::set(&_home, SyncMethod::Copy);
+    let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+
+    let ssot = SkillService::get_ssot_dir().unwrap().join("legacy-skill");
+    write_skill(&ssot, "v1");
+    let agy_dest = SkillService::get_app_skills_dir(&AppType::Agy)
+        .unwrap()
+        .join("legacy-skill");
+    SkillService::copy_dir_recursive(&ssot, &agy_dest).unwrap();
+    assert!(!SkillService::copy_state_path().exists());
+
+    let mut skill = poisoned_skill("local:legacy-skill", "legacy-skill");
+    skill.content_hash = Some(SkillService::compute_dir_hash(&ssot).unwrap());
+    skill.apps.agy = true;
+    db.save_skill(&skill).unwrap();
+
+    // 首次扫描先为存量一致副本建基线
+    assert_eq!(SkillService::refresh_local_skill_metadata(&db).unwrap(), 0);
+    assert!(SkillService::recorded_copy_hash(&agy_dest).is_some());
+
+    // 后续修改 SSOT，自动刷新与 resync 均可无缝工作
+    fs::write(
+        ssot.join("SKILL.md"),
+        "---\nname: legacy\ndescription: v2\n---\n",
+    )
+    .unwrap();
+    assert_eq!(SkillService::refresh_local_skill_metadata(&db).unwrap(), 1);
+    assert!(fs::read_to_string(agy_dest.join("SKILL.md"))
+        .unwrap()
+        .contains("description: v2"));
+
+    #[cfg(windows)]
+    {
+        fs::remove_file(SkillService::copy_state_path()).unwrap();
+        assert_eq!(
+            SkillService::repair_windows_agy_skill_links(&db).unwrap(),
+            0
+        );
+        assert!(SkillService::recorded_copy_hash(&agy_dest).is_some());
+    }
+}
+
+#[test]
+#[serial_test::serial]
+fn copy_state_restores_on_toggle_rollback_and_tolerates_corrupt_state_file() {
+    let temp = tempdir().expect("tempdir");
+    let _home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let _sync_method = SyncMethodGuard::set(&_home, SyncMethod::Copy);
+    let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+
+    let ssot = SkillService::get_ssot_dir().unwrap().join("rollback-skill");
+    write_skill(&ssot, "v1");
+
+    let mut skill = poisoned_skill("local:rollback-skill", "rollback-skill");
+    skill.apps.agy = true;
+    db.save_skill(&skill).unwrap();
+    SkillService::sync_to_app_dir("rollback-skill", &AppType::Agy).unwrap();
+
+    let agy_dest = SkillService::get_app_skills_dir(&AppType::Agy)
+        .unwrap()
+        .join("rollback-skill");
+    let recorded_before = SkillService::recorded_copy_hash(&agy_dest).expect("baseline recorded");
+
+    // 模拟数据库只读导致 toggle_app(false) 回滚：目标目录与 copy_state 必须同时恢复
+    db.conn
+        .lock()
+        .unwrap()
+        .execute_batch("PRAGMA query_only = ON")
+        .unwrap();
+    assert!(SkillService::toggle_app(&db, &skill.id, &AppType::Agy, false).is_err());
+    db.conn
+        .lock()
+        .unwrap()
+        .execute_batch("PRAGMA query_only = OFF")
+        .unwrap();
+    assert!(agy_dest.is_dir());
+    assert_eq!(
+        SkillService::recorded_copy_hash(&agy_dest).as_deref(),
+        Some(recorded_before.as_str())
+    );
+
+    // 写入损坏 JSON，验证读取容错与重新写入恢复
+    fs::write(SkillService::copy_state_path(), "{corrupt json").unwrap();
+    assert!(SkillService::recorded_copy_hash(&agy_dest).is_none());
+    SkillService::sync_to_app_dir("rollback-skill", &AppType::Agy).unwrap();
+    assert_eq!(
+        SkillService::recorded_copy_hash(&agy_dest).as_deref(),
+        Some(recorded_before.as_str())
+    );
+}
+
+#[test]
+#[serial_test::serial]
+fn local_copy_refresh_and_resync_tolerate_python_pycache() {
+    let temp = tempdir().expect("tempdir");
+    let _home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let _sync_method = SyncMethodGuard::set(&_home, SyncMethod::Copy);
+    let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+
+    let ssot = SkillService::get_ssot_dir().unwrap().join("py-local");
+    write_skill(&ssot, "py-v1");
+    fs::create_dir_all(ssot.join("scripts")).unwrap();
+    fs::write(ssot.join("scripts").join("mod.py"), "VALUE = 1\n").unwrap();
+
+    let mut skill = poisoned_skill("local:py-local", "py-local");
+    skill.content_hash = Some(SkillService::compute_dir_hash(&ssot).unwrap());
+    skill.apps.agy = true;
+    db.save_skill(&skill).unwrap();
+
+    SkillService::sync_to_app_dir("py-local", &AppType::Agy).unwrap();
+    let agy_dest = SkillService::get_app_skills_dir(&AppType::Agy)
+        .unwrap()
+        .join("py-local");
+    let pycache = agy_dest.join("scripts").join("__pycache__");
+    fs::create_dir_all(&pycache).unwrap();
+    fs::write(pycache.join("mod.cpython-311.pyc"), b"pyc-v1").unwrap();
+    fs::write(agy_dest.join("scripts").join("mod.pyc"), b"pyc-v1").unwrap();
+
+    // 修改 SSOT 到 v2，refresh_local_skill_metadata 应容忍副本中的字节码并刷新
+    fs::write(
+        ssot.join("SKILL.md"),
+        "---\nname: py-v2\ndescription: v2\n---\n",
+    )
+    .unwrap();
+    fs::write(ssot.join("scripts").join("mod.py"), "VALUE = 2\n").unwrap();
+    assert_eq!(SkillService::refresh_local_skill_metadata(&db).unwrap(), 1);
+    assert_eq!(
+        fs::read_to_string(agy_dest.join("scripts").join("mod.py")).unwrap(),
+        "VALUE = 2\n"
+    );
+
+    // 再次产生字节码并修改 SSOT 到 v3，resync_all_apps 也应成功刷新
+    fs::create_dir_all(&pycache).unwrap();
+    fs::write(pycache.join("mod.cpython-311.pyc"), b"pyc-v2").unwrap();
+    fs::write(ssot.join("scripts").join("mod.py"), "VALUE = 3\n").unwrap();
+    let outcomes = SkillService::resync_all_apps(&db);
+    assert!(outcomes.iter().all(|o| o.ok), "{outcomes:?}");
+    assert_eq!(
+        fs::read_to_string(agy_dest.join("scripts").join("mod.py")).unwrap(),
+        "VALUE = 3\n"
+    );
+}
+
+fn with_local_copy(app: AppType, step: impl FnOnce(&Arc<Database>, &InstalledSkill, &Path, &Path)) {
+    let temp = tempdir().unwrap();
+    let home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&home, SkillStorageLocation::CcSwitch);
+    let _method = SyncMethodGuard::set(&home, SyncMethod::Copy);
+    let _pi = crate::pi_config::test_support::TestAgentDir::new();
+    let _omp = crate::omp_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+    let ssot = SkillService::get_ssot_dir().unwrap().join("sample");
+    write_skill(&ssot, "v1");
+    let mut skill = poisoned_skill("local:sample", "sample");
+    skill.content_hash = Some(SkillService::compute_dir_hash(&ssot).unwrap());
+    skill.apps = SkillApps::only(&app);
+    db.save_skill(&skill).unwrap();
+    let dest = SkillService::get_app_skills_dir(&app)
+        .unwrap()
+        .join("sample");
+    step(&db, &skill, &ssot, &dest);
+}
+
+#[test]
+#[serial_test::serial]
+fn local_refresh_does_not_adopt_independent_pi_and_omp_copies() {
+    with_local_copy(AppType::Agy, |db, skill, ssot, _| {
+        // Neither native directory was created by CC Switch or explicitly selected.
+        let dirs = [AppType::Pi, AppType::Omp].map(|app| {
+            assert!(!skill.apps.is_enabled_for(&app));
+            let native = SkillService::get_app_skills_dir(&app)
+                .unwrap()
+                .join("sample");
+            write_skill(&native, "v1");
+            native
+        });
+        SkillService::record_existing_copy_baselines(ssot.parent().unwrap(), ssot, skill);
+        SkillService::refresh_local_skill_metadata(db).unwrap();
+        for dir in &dirs {
+            assert!(SkillService::recorded_copy_hash(dir).is_none());
+        }
+        write_skill(ssot, "v2");
+        SkillService::refresh_local_skill_metadata(db).unwrap();
+        for dir in &dirs {
+            assert!(fs::read_to_string(dir.join("SKILL.md"))
+                .unwrap()
+                .contains("v1"));
+        }
+        // 明确部署过的原生副本仍可追随主副本。
+        write_skill(ssot, "v1");
+        SkillService::toggle_app(db, &skill.id, &AppType::Pi, true).unwrap();
+        write_skill(ssot, "v3");
+        SkillService::refresh_local_skill_metadata(db).unwrap();
+        assert!(fs::read_to_string(dirs[0].join("SKILL.md"))
+            .unwrap()
+            .contains("v3"));
+        assert!(fs::read_to_string(dirs[1].join("SKILL.md"))
+            .unwrap()
+            .contains("v1"));
+    })
+}
+
+#[test]
+#[serial_test::serial]
+fn copy_swap_restores_edits_during_staging_and_failed_renames() {
+    with_local_copy(AppType::Agy, |_, _, ssot, dest| {
+        SkillService::sync_to_app_dir("sample", &AppType::Agy).unwrap();
+        let old_hash = SkillService::recorded_copy_hash(dest).unwrap();
+        let expected = PiSkillDeployment::Copy {
+            expected_hash: old_hash.clone(),
+        };
+        let stage = || tempfile::tempdir_in(dest.parent().unwrap()).unwrap();
+        let staged = stage();
+        write_skill(ssot, "v2");
+        SkillService::copy_dir_recursive(ssot, &staged.path().join("new")).unwrap();
+
+        // 在复制完成、交换目录之前写入，确定性复现外部编辑。
+        let notes = dest.join("notes.md");
+        fs::write(&notes, "user notes").unwrap();
+        assert!(SkillService::swap_skill_deployment(
+            staged,
+            dest,
+            SwapMode::Verified(Some(&expected)),
+            false,
+        )
+        .is_err());
+        assert_eq!(fs::read_to_string(&notes).unwrap(), "user notes");
+        assert_eq!(
+            SkillService::recorded_copy_hash(dest).as_ref(),
+            Some(&old_hash)
+        );
+
+        // 新目录未就绪时，rename 失败也必须保住原副本。
+        fs::remove_file(notes).unwrap();
+        assert!(SkillService::swap_skill_deployment(
+            stage(),
+            dest,
+            SwapMode::Verified(Some(&expected)),
+            false,
+        )
+        .is_err());
+        assert_eq!(
+            SkillService::compute_pi_deployment_hash(dest).unwrap(),
+            old_hash
+        );
+        assert!(SkillService::swap_skill_deployment(
+            stage(),
+            dest,
+            SwapMode::Verified(None),
+            false,
+        )
+        .is_err());
+        assert_eq!(
+            SkillService::compute_pi_deployment_hash(dest).unwrap(),
+            old_hash
+        );
+        assert!(SkillService::swap_skill_deployment(
+            stage(),
+            dest,
+            SwapMode::ReplaceUnverified,
+            false,
+        )
+        .is_err());
+        assert_eq!(
+            SkillService::compute_pi_deployment_hash(dest).unwrap(),
+            old_hash
+        );
+    });
+}
+
+#[cfg(unix)]
+#[test]
+#[serial_test::serial]
+fn copy_refresh_follows_source_links_only_and_skips_unchanged_deployments() {
+    use std::os::unix::fs::{symlink, MetadataExt};
+    with_local_copy(AppType::Agy, |db, _, ssot, dest| {
+        let data = ssot.parent().unwrap().join("data.txt");
+        fs::write(&data, "data").unwrap();
+        symlink(&data, ssot.join("ref.txt")).unwrap();
+        SkillService::sync_to_app_dir("sample", &AppType::Agy).unwrap();
+        let inode = || fs::metadata(dest.join("SKILL.md")).unwrap().ino();
+        let before = inode();
+        SkillService::refresh_local_skill_metadata(db).unwrap();
+        assert_eq!(inode(), before);
+        fs::write(&data, "updated").unwrap();
+        SkillService::refresh_local_skill_metadata(db).unwrap();
+        let deployed = dest.join("ref.txt");
+        assert_eq!(fs::read_to_string(&deployed).unwrap(), "updated");
+        fs::remove_file(&deployed).unwrap();
+        symlink(&data, &deployed).unwrap();
+        write_skill(ssot, "v3");
+        SkillService::refresh_local_skill_metadata(db).unwrap();
+        assert!(SkillService::is_symlink(&deployed));
+        assert!(SkillService::sync_to_app_dir("sample", &AppType::Agy).is_err());
+    });
+}
+
+#[test]
+#[serial_test::serial]
+fn manually_edited_copy_is_protected_by_resync_disable_and_uninstall() {
+    for app in [
+        AppType::Agy,
+        AppType::Mcode,
+        AppType::Kimi,
+        AppType::WorkBuddy,
+    ] {
+        with_local_copy(app.clone(), |db, skill, ssot, dest| {
+            SkillService::sync_to_app_dir("sample", &app).unwrap();
+            let notes = dest.join("notes.md");
+            fs::write(&notes, "user notes").unwrap();
+            write_skill(ssot, "v2");
+            SkillService::refresh_local_skill_metadata(db).unwrap();
+            let outcome = SkillService::resync_all_apps(db)
+                .into_iter()
+                .find(|o| o.app == app.as_str())
+                .unwrap();
+            assert!(!outcome.ok, "{app:?}");
+            assert!(outcome.failed_skills[0].recovery.is_none());
+            assert!(SkillService::toggle_app(db, &skill.id, &app, false).is_err());
+            assert!(SkillService::uninstall(db, &skill.id).is_err());
+            assert_eq!(fs::read_to_string(&notes).unwrap(), "user notes");
+            assert!(ssot.is_dir());
+        });
+    }
+
+    // 后台刷新仍保护非归属校验应用的手动副本，不静默覆盖用户改动。
+    for app in [
+        AppType::Claude,
+        AppType::Codex,
+        AppType::Gemini,
+        AppType::Qoder,
+    ] {
+        with_local_copy(app.clone(), |db, _, ssot, dest| {
+            SkillService::sync_to_app_dir("sample", &app).unwrap();
+            let notes = dest.join("notes.md");
+            fs::write(&notes, "user notes").unwrap();
+            write_skill(ssot, "v2");
+            SkillService::refresh_local_skill_metadata(db).unwrap();
+            assert_eq!(fs::read_to_string(&notes).unwrap(), "user notes");
+        });
+    }
+}
+
+#[test]
+#[serial_test::serial]
+fn untracked_stale_copy_requires_confirmation_and_keeps_the_original() {
+    with_local_copy(AppType::Agy, |db, skill, ssot, dest| {
+        write_skill(dest, "v1");
+        write_skill(ssot, "v2");
+        let conflict = || {
+            let outcome = SkillService::resync_all_apps(db)
+                .into_iter()
+                .find(|o| o.app == "agy")
+                .unwrap();
+            assert!(!outcome.ok);
+            outcome.failed_skills[0].recovery.clone().unwrap()
+        };
+        let recovery = conflict();
+        assert!(SkillService::toggle_app(db, &skill.id, &AppType::Agy, false).is_err());
+        assert!(fs::read_to_string(dest.join("SKILL.md"))
+            .unwrap()
+            .contains("v1"));
+        fs::write(dest.join(".notes"), "keep").unwrap();
+        let recover = |r| SkillService::recover_local_skill_copy(db, &AppType::Agy, r);
+        assert!(recover(&recovery).is_err(), "changed destination");
+        let recovery = conflict();
+        write_skill(ssot, "v3");
+        assert!(recover(&recovery).is_err(), "changed source");
+        let recovery = conflict();
+        assert!(SkillService::recover_local_skill_copy(db, &AppType::Pi, &recovery).is_err());
+        let backup = recover(&recovery).unwrap();
+        assert!(!backup.starts_with(dest.parent().unwrap()));
+        assert_eq!(fs::read_to_string(backup.join(".notes")).unwrap(), "keep");
+        assert!(fs::read_to_string(backup.join("SKILL.md"))
+            .unwrap()
+            .contains("v1"));
+        assert!(fs::read_to_string(dest.join("SKILL.md"))
+            .unwrap()
+            .contains("v3"));
+        assert!(recover(&recovery).is_err(), "stale confirmation");
+        write_skill(ssot, "v4");
+        SkillService::refresh_local_skill_metadata(db).unwrap();
+        assert!(fs::read_to_string(dest.join("SKILL.md"))
+            .unwrap()
+            .contains("v4"));
+        SkillService::toggle_app(db, &skill.id, &AppType::Agy, false).unwrap();
+        assert!(backup.is_dir());
+    });
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn repo_update_checks_legacy_copies_before_replacing_the_source() {
+    let temp = tempdir().unwrap();
+    let home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&home, SkillStorageLocation::CcSwitch);
+    let _method = SyncMethodGuard::set(&home, SyncMethod::Copy);
+    let _pi = crate::pi_config::test_support::TestAgentDir::new();
+    let _omp = crate::omp_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+    let remote = temp.path().join("repo");
+    let service = SkillService {
+        repo_fixture: Some(remote.clone()),
+        ..SkillService::new()
+    };
+    let mut skill = poisoned_skill("owner/repo:demo", "demo");
+    skill.repo_owner = Some("owner".into());
+    skill.repo_name = Some("repo".into());
+    skill.repo_branch = Some("main".into());
+    skill.apps.agy = true;
+    skill.apps.claude = true;
+    db.save_skill(&skill).unwrap();
+    let ssot = SkillService::get_ssot_dir().unwrap().join("demo");
+    let agy = SkillService::get_app_skills_dir(&AppType::Agy)
+        .unwrap()
+        .join("demo");
+    let claude = SkillService::get_app_skills_dir(&AppType::Claude)
+        .unwrap()
+        .join("demo");
+    let pi = SkillService::get_app_skills_dir(&AppType::Pi)
+        .unwrap()
+        .join("demo");
+    write_skill(&ssot, "v1");
+    write_skill(&agy, "v1");
+    write_skill(&claude, "v1");
+    fs::write(claude.join(".DS_Store"), "finder").unwrap();
+    write_skill(&pi, "edited");
+    write_skill(&remote.join("demo"), "v2");
+    service.update_skill(&db, &skill.id).await.unwrap();
+    assert!(fs::read_to_string(agy.join("SKILL.md"))
+        .unwrap()
+        .contains("v2"));
+    assert!(fs::read_to_string(claude.join("SKILL.md"))
+        .unwrap()
+        .contains("v2"));
+    assert!(fs::read_to_string(pi.join("SKILL.md"))
+        .unwrap()
+        .contains("edited"));
+    assert!(SkillService::recorded_copy_hash(&pi).is_none());
+    assert!(SkillService::recorded_copy_hash(&agy).is_some());
+    assert!(SkillService::recorded_copy_hash(&claude).is_some());
+}
+
+#[test]
+#[serial_test::serial]
+fn claude_external_symlink_skill_import_resync_toggle_and_uninstall() {
+    let temp = tempdir().unwrap();
+    let home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&home, SkillStorageLocation::CcSwitch);
+    let _method = SyncMethodGuard::set(&home, SyncMethod::Auto);
+    let _pi = crate::pi_config::test_support::TestAgentDir::new();
+    let _omp = crate::omp_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+
+    let external = temp.path().join(".agents").join("skills").join("foo");
+    write_skill(&external, "shared-v1");
+    let claude_dir = SkillService::get_app_skills_dir(&AppType::Claude).unwrap();
+    fs::create_dir_all(&claude_dir).unwrap();
+    let claude_dest = claude_dir.join("foo");
+    SkillService::create_symlink(&external, &claude_dest).unwrap();
+
+    let imported = SkillService::import_from_apps(
+        &db,
+        vec![ImportSkillSelection {
+            directory: "foo".into(),
+            apps: SkillApps::only(&AppType::Claude),
+        }],
+    )
+    .unwrap();
+    assert_eq!(imported.len(), 1);
+    let skill_id = &imported[0].id;
+
+    let outcomes = SkillService::resync_all_apps(&db);
+    assert!(outcomes.iter().all(|o| o.ok), "{outcomes:?}");
+    assert!(SkillService::is_symlink_to_ssot(
+        &claude_dest,
+        &SkillService::get_ssot_dir().unwrap()
+    ));
+
+    SkillService::toggle_app(&db, skill_id, &AppType::Claude, false).unwrap();
+    assert!(!claude_dest.exists() && !SkillService::is_symlink(&claude_dest));
+    SkillService::toggle_app(&db, skill_id, &AppType::Claude, true).unwrap();
+    assert!(claude_dest.exists());
+
+    SkillService::uninstall(&db, skill_id).unwrap();
+    assert!(!claude_dest.exists() && !SkillService::is_symlink(&claude_dest));
+    assert!(fs::read_to_string(external.join("SKILL.md"))
+        .unwrap()
+        .contains("shared-v1"));
+}
+
+#[test]
+#[serial_test::serial]
+fn claude_copy_with_runtime_files_allows_resync_toggle_and_uninstall() {
+    with_local_copy(AppType::Claude, |db, skill, ssot, dest| {
+        SkillService::sync_to_app_dir("sample", &AppType::Claude).unwrap();
+        fs::write(dest.join(".DS_Store"), "finder").unwrap();
+        fs::create_dir_all(dest.join("node_modules").join("pkg")).unwrap();
+        fs::write(
+            dest.join("node_modules").join("pkg").join("index.js"),
+            "module.exports = 1;\n",
+        )
+        .unwrap();
+        write_skill(ssot, "v2");
+
+        let outcomes = SkillService::resync_all_apps(db);
+        assert!(outcomes.iter().all(|o| o.ok), "{outcomes:?}");
+        assert!(fs::read_to_string(dest.join("SKILL.md"))
+            .unwrap()
+            .contains("v2"));
+        assert!(!dest.join("node_modules").exists());
+
+        fs::write(dest.join(".DS_Store"), "finder").unwrap();
+        SkillService::toggle_app(db, &skill.id, &AppType::Claude, false).unwrap();
+        assert!(!dest.exists());
+
+        SkillService::toggle_app(db, &skill.id, &AppType::Claude, true).unwrap();
+        fs::create_dir_all(dest.join("node_modules")).unwrap();
+        fs::write(dest.join("node_modules").join("junk"), "1").unwrap();
+        SkillService::uninstall(db, &skill.id).unwrap();
+        assert!(!dest.exists());
+    });
+}
+
+#[test]
+#[serial_test::serial]
+fn cloud_sync_apply_snapshot_records_legacy_repo_copy_baselines_before_replacing_ssot() {
+    let temp = tempdir().unwrap();
+    let home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&home, SkillStorageLocation::CcSwitch);
+    let _method = SyncMethodGuard::set(&home, SyncMethod::Copy);
+    let _pi = crate::pi_config::test_support::TestAgentDir::new();
+    let _omp = crate::omp_config::test_support::TestAgentDir::new();
+
+    let db = Arc::new(Database::memory().unwrap());
+    let ssot = SkillService::get_ssot_dir().unwrap().join("cloud-skill");
+    write_skill(&ssot, "v2");
+
+    let mut skill = poisoned_skill("owner/repo:cloud-skill", "cloud-skill");
+    skill.repo_owner = Some("owner".into());
+    skill.repo_name = Some("repo".into());
+    skill.repo_branch = Some("main".into());
+    skill.apps.agy = true;
+    skill.apps.claude = true;
+    db.save_skill(&skill).unwrap();
+
+    // 生成远端 v2 快照（db.sql + skills.zip）
+    let db_sql = db.export_sql_string_for_sync().unwrap().into_bytes();
+    let zip_path = temp.path().join("skills.zip");
+    crate::services::sync_protocol::zip_skills_ssot(&zip_path).unwrap();
+    let skills_zip = fs::read(&zip_path).unwrap();
+
+    // 模拟本机处于旧版 v1 且尚未建立 copy-state 基线
+    fs::remove_dir_all(&ssot).unwrap();
+    write_skill(&ssot, "v1");
+    let agy_dest = SkillService::get_app_skills_dir(&AppType::Agy)
+        .unwrap()
+        .join("cloud-skill");
+    let claude_dest = SkillService::get_app_skills_dir(&AppType::Claude)
+        .unwrap()
+        .join("cloud-skill");
+    write_skill(&agy_dest, "v1");
+    write_skill(&claude_dest, "v1");
+    assert!(!SkillService::copy_state_path().exists());
+
+    crate::services::sync_protocol::apply_snapshot(&db, &db_sql, &skills_zip).unwrap();
+
+    assert!(SkillService::recorded_copy_hash(&agy_dest).is_some());
+    assert!(SkillService::recorded_copy_hash(&claude_dest).is_some());
+    SkillService::sync_to_app(&db, &AppType::Agy).unwrap();
+    SkillService::sync_to_app(&db, &AppType::Claude).unwrap();
+    assert!(fs::read_to_string(agy_dest.join("SKILL.md"))
+        .unwrap()
+        .contains("v2"));
+    assert!(fs::read_to_string(claude_dest.join("SKILL.md"))
+        .unwrap()
+        .contains("v2"));
+    SkillService::toggle_app(&db, &skill.id, &AppType::Agy, false).unwrap();
+    assert!(!agy_dest.exists());
+}
+
+#[test]
+#[serial_test::serial]
+fn migrate_storage_relinks_symlinks_when_target_already_exists() {
+    let temp = tempdir().unwrap();
+    let home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&home, SkillStorageLocation::CcSwitch);
+    let _method = SyncMethodGuard::set(&home, SyncMethod::Auto);
+    let _pi = crate::pi_config::test_support::TestAgentDir::new();
+    let _omp = crate::omp_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().unwrap());
+
+    let old_ssot = SkillService::get_ssot_dir().unwrap().join("migrate-link");
+    write_skill(&old_ssot, "v1");
+
+    let mut skill = poisoned_skill("local:migrate-link", "migrate-link");
+    skill.apps.claude = true;
+    skill.apps.mcode = true;
+    db.save_skill(&skill).unwrap();
+
+    SkillService::sync_to_app_dir("migrate-link", &AppType::Claude).unwrap();
+    SkillService::sync_to_app_dir("migrate-link", &AppType::Mcode).unwrap();
+
+    // 目标通用目录提前存在同名 Skill
+    let unified_ssot = temp
+        .path()
+        .join(".agents")
+        .join("skills")
+        .join("migrate-link");
+    write_skill(&unified_ssot, "v1");
+
+    let migration = SkillService::migrate_storage(&db, SkillStorageLocation::Unified).unwrap();
+    assert!(migration.errors.is_empty(), "{:?}", migration.errors);
+    assert_eq!(migration.skipped_count, 1);
+
+    for app in [AppType::Claude, AppType::Mcode] {
+        let dest = SkillService::get_app_skills_dir(&app)
+            .unwrap()
+            .join("migrate-link");
+        assert!(SkillService::is_symlink_to_ssot(
+            &dest,
+            &SkillService::get_ssot_dir().unwrap()
+        ));
+        SkillService::toggle_app(&db, &skill.id, &app, false).unwrap();
+        assert!(!dest.exists() && !SkillService::is_symlink(&dest));
+    }
+}
+
+#[test]
+#[serial_test::serial]
+fn uninstall_prefers_complete_copy_backup_when_ssot_lacks_skill_md() {
+    for app in [AppType::Pi, AppType::Agy] {
+        with_local_copy(app.clone(), |db, skill, ssot, dest| {
+            SkillService::sync_to_app_dir("sample", &app).unwrap();
+            // 仅删除主副本的 SKILL.md，保留空目录；副本仍然完整。
+            fs::remove_file(ssot.join("SKILL.md")).unwrap();
+
+            let uninstall_result = SkillService::uninstall(db, &skill.id).unwrap();
+            let backup_dir = PathBuf::from(uninstall_result.backup_path.expect("backup created"));
+            assert!(backup_dir.join("skill").join("SKILL.md").is_file());
+            assert!(!dest.exists());
+
+            let backup_id = backup_dir
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let restored = SkillService::restore_from_backup(db, &backup_id, &app).unwrap();
+            assert_eq!(restored.directory, "sample");
+            assert!(ssot.join("SKILL.md").is_file());
+        });
+    }
+}
+
+#[test]
+#[serial_test::serial]
+fn refresh_updates_stale_copy_hash_when_replica_already_matches_ssot() {
+    with_local_copy(AppType::Agy, |db, _, ssot, dest| {
+        SkillService::sync_to_app_dir("sample", &AppType::Agy).unwrap();
+        let stale_hash = SkillService::recorded_copy_hash(dest).unwrap();
+
+        // 主副本和副本同时变成 v2，但 copy-state 记录仍停留在 v1
+        write_skill(ssot, "v2");
+        write_skill(dest, "v2");
+        assert_eq!(
+            SkillService::recorded_copy_hash(dest).as_deref(),
+            Some(stale_hash.as_str())
+        );
+
+        assert_eq!(SkillService::refresh_local_skill_metadata(db).unwrap(), 1);
+        let healed_hash = SkillService::recorded_copy_hash(dest).unwrap();
+        assert_ne!(healed_hash, stale_hash);
+
+        // 之后主副本升级到 v3，必须能自动跟随刷新而不报冲突
+        write_skill(ssot, "v3");
+        assert_eq!(SkillService::refresh_local_skill_metadata(db).unwrap(), 1);
+        assert!(fs::read_to_string(dest.join("SKILL.md"))
+            .unwrap()
+            .contains("v3"));
+    });
+}
+
+#[test]
+#[serial_test::serial]
+fn sync_to_app_propagates_disabled_copy_removal_error() {
+    with_local_copy(AppType::Claude, |db, skill, _, dest| {
+        SkillService::sync_to_app_dir("sample", &AppType::Claude).unwrap();
+        let mut updated = skill.clone();
+        updated.apps.claude = false;
+        db.update_skill_apps(&skill.id, &updated.apps).unwrap();
+
+        #[cfg(windows)]
+        let _lock = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(dest.join("SKILL.md"))
+                .unwrap()
+        };
+
+        #[cfg(unix)]
+        let _guard = {
+            use std::os::unix::fs::PermissionsExt;
+            struct PermGuard(PathBuf, fs::Permissions);
+            impl Drop for PermGuard {
+                fn drop(&mut self) {
+                    let _ = fs::set_permissions(&self.0, self.1.clone());
+                }
+            }
+            let parent = dest.parent().unwrap().to_path_buf();
+            let orig = fs::metadata(&parent).unwrap().permissions();
+            let mut readonly = orig.clone();
+            readonly.set_mode(0o555);
+            fs::set_permissions(&parent, readonly).unwrap();
+            PermGuard(parent, orig)
+        };
+
+        let outcome = SkillService::resync_all_apps(db)
+            .into_iter()
+            .find(|o| o.app == "claude")
+            .unwrap();
+        assert!(!outcome.ok, "deletion failure must surface as error");
+        assert!(outcome.error.is_some());
+    });
 }

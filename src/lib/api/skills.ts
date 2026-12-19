@@ -153,6 +153,15 @@ export interface ZipInstallResult {
   skipped: ZipSkippedSkill[];
 }
 
+/** 仅供原样回传，后端会重新计算冲突快照。 */
+export interface SkillCopyRecovery {
+  skillId: string;
+  installedAt: number;
+  destination: string;
+  sourceHash: string;
+  destinationHash: string;
+}
+
 /** 「立即重新同步」里单个应用的结果 */
 export interface SkillAppSyncOutcome {
   app: AppType;
@@ -160,7 +169,11 @@ export interface SkillAppSyncOutcome {
   /** 整个应用没同步 */
   error?: string;
   /** 应用同步了，但这些 Skill 失败 */
-  failedSkills: Array<{ directory: string; error: string }>;
+  failedSkills: Array<{
+    directory: string;
+    error: string;
+    recovery?: SkillCopyRecovery;
+  }>;
 }
 
 /** 存储位置迁移结果 */
@@ -289,6 +302,13 @@ export const skillsApi = {
   /** 立即重新同步：按开关和当前同步方式把 Skill 重新投影到各应用目录 */
   async resyncToApps(): Promise<SkillAppSyncOutcome[]> {
     return await invoke("resync_skills_to_apps");
+  },
+
+  async recoverLocalCopy(
+    app: AppType,
+    recovery: SkillCopyRecovery,
+  ): Promise<string> {
+    return await invoke("recover_local_skill_copy", { app, recovery });
   },
 
   /** 更新单个 Skill */
