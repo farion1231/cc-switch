@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Loader2 } from "lucide-react";
 import {
   Sheet,
@@ -21,10 +22,7 @@ import {
 } from "@/components/ui/select";
 import type { UsageDisplaySettings } from "@/types";
 import { useGlobalProxyConfig } from "@/lib/query/proxy";
-import {
-  useCodexLongContextPricing,
-  useSetCodexLongContextPricing,
-} from "@/lib/query/usage";
+import { usageApi } from "@/lib/api/usage";
 import { toast } from "@/lib/toast";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { KNOWN_APP_TYPES } from "@/types/usage";
@@ -138,24 +136,46 @@ function LoggingStatus() {
   );
 }
 
-function CodexLongContextSwitch({ open }: { open: boolean }) {
+function CodexLongContextSwitch() {
   const { t } = useTranslation();
-  const { data: enabled, isLoading } = useCodexLongContextPricing({
-    enabled: open,
+  const client = useQueryClient();
+  const queryKey = ["codex-long-context-pricing"] as const;
+  const pricing = useQuery({
+    queryKey,
+    queryFn: usageApi.getCodexLongContextPricing,
   });
-  const mutation = useSetCodexLongContextPricing();
+  const save = useMutation({
+    mutationFn: usageApi.setCodexLongContextPricing,
+    // 统计由后端 usage-log-recorded 事件统一刷新。
+    onSuccess: (_, enabled) => client.setQueryData(queryKey, enabled),
+    onError: () => toast.error(t("usage.settings.codexLongContextSaveFailed")),
+  });
 
+  if (pricing.isError) {
+    return (
+      <Button
+        size="compact"
+        variant="neutral"
+        disabled={pricing.isFetching}
+        onClick={() => void pricing.refetch()}
+      >
+        {t("common.retry")}
+      </Button>
+    );
+  }
+  if (pricing.isPending) {
+    return (
+      <Loader2
+        className="h-4 w-4 motion-safe:animate-spin"
+        aria-label={t("common.loading")}
+      />
+    );
+  }
   return (
     <Switch
-      checked={enabled ?? true}
-      disabled={isLoading || mutation.isPending}
-      onCheckedChange={(next) => {
-        mutation.mutate(next, {
-          onError: () => {
-            toast.error(t("usage.settings.codexLongContextSaveFailed"));
-          },
-        });
-      }}
+      checked={pricing.data}
+      disabled={save.isPending || pricing.isFetching}
+      onCheckedChange={save.mutate}
       aria-label={t("usage.settings.codexLongContextTitle")}
     />
   );
@@ -380,10 +400,10 @@ export function UsageSettingsSheet({
               <SettingsRow
                 title={t("usage.settings.codexLongContextTitle")}
                 help={{
-                  title: t("usage.settings.codexLongContextHelpTitle"),
+                  title: t("usage.settings.codexLongContextTitle"),
                   body: t("usage.settings.codexLongContextHelp"),
                 }}
-                trailing={<CodexLongContextSwitch open={open} />}
+                trailing={<CodexLongContextSwitch />}
               >
                 <p className="m-0 text-caption text-fg-2">
                   {t("usage.settings.codexLongContextSummary")}

@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import {
   UsageDashboard,
@@ -1044,6 +1045,33 @@ describe("UsageDashboard", () => {
     expect(columns).toContain("time");
     expect(columns).not.toContain("app");
     expect(columns).not.toContain("statusCode");
+  });
+
+  it("retries failed pricing reads and keeps the saved value after a failed write", async () => {
+    const user = userEvent.setup();
+    const { queryClient } = renderDashboard();
+    queryClient.setQueryData(["codex-long-context-pricing"], true);
+    usageApiMock.getCodexLongContextPricing
+      .mockRejectedValueOnce(new Error("read failed"))
+      .mockResolvedValue(false);
+    usageApiMock.setCodexLongContextPricing.mockRejectedValueOnce(
+      new Error("write failed"),
+    );
+    await openSettings(user);
+    await user.click(
+      await screen.findByRole("button", { name: "common.retry" }),
+    );
+    const toggle = await screen.findByRole("switch", {
+      name: "usage.settings.codexLongContextTitle",
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    await user.click(toggle);
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "usage.settings.codexLongContextSaveFailed",
+      ),
+    );
+    expect(toggle).toHaveAttribute("aria-checked", "false");
   });
 
   it("puts display settings above the pricing entry in the settings drawer", async () => {

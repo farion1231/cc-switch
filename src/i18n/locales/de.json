@@ -2891,7 +2891,7 @@
       "label": "Kennzahlen",
       "more": "Weitere Kennzahlen",
       "totalCostHelpTitle": "Wie die Gesamtkosten geschätzt werden",
-      "totalCostHelp": "Geschätzt anhand der API-Modellpreise als Referenzwert für den API-Gegenwert – nicht die tatsächliche Abo-Abrechnung oder Kontingentnutzung.",
+      "totalCostHelp": "Die Schätzung beruht auf den API-Preisen der einzelnen Modelle. Die tatsächlichen Abokosten und den Kontingentverbrauch sehen Sie bei Ihrem Anbieter.",
       "realTotalHelpTitle": "Wie die Token-Gesamtzahl berechnet wird",
       "realTotalHelp": "Neue Eingabe + Ausgabe + Cache-Schreibvorgänge + Cache-Treffer. Die neue Eingabe schließt den Cache aus; einige Protokolle (etwa Gemini) melden keine Cache-Schreibvorgänge, daher kann dieser Anteil zu niedrig ausfallen.",
       "hitRateHelpTitle": "Wie die Cache-Trefferquote berechnet wird",
@@ -3043,9 +3043,8 @@
       "pricingSummary": "Preise pro Million Token je Modell festlegen oder von models.dev / modelinfo.dev synchronisieren",
       "managePricing": "Preise verwalten …",
       "codexLongContextTitle": "Codex-Langkontextpreise",
-      "codexLongContextHelpTitle": "Codex-Langkontextpreise (>272K)",
-      "codexLongContextHelp": "Überschreitet eine Codex-GPT-6-Anfrage 272K Eingabe-Tokens (inkl. Cache), wird sie mit den OpenAI-API-Langkontextpreisen geschätzt (2× Eingabe & Cache, 1,5× Ausgabe). Für ChatGPT-Abos deaktivierbar; wirkt sofort ohne gespeicherte Protokolle zu ändern, ausgenommen bereits archivierte Tageswerte und Routing-Einträge vor v4.0.58.",
-      "codexLongContextSummary": "API-Aufschlag >272K auf Codex-GPT-6 anwenden; für Abos deaktivierbar",
+      "codexLongContextHelp": "Cache-Tokens zählen zur Eingabe. Bei aktiviertem Aufschlag gelten für die gesamte Anfrage der doppelte Eingabe- und Cache-Preis und der 1,5-fache Ausgabepreis. Die Schätzung gilt für Abos und API-Schlüssel. Protokolle, alte Tagessummen ohne Aufschlagsdaten und weitergeleitete Anfragen ohne Tarifangabe bleiben unverändert.",
+      "codexLongContextSummary": "Aufschlag ab mehr als 272.000 Eingabetokens pro GPT-6-Anfrage. Für Abos können Sie ihn deaktivieren.",
       "codexLongContextSaveFailed": "Langkontextpreis-Einstellung konnte nicht gespeichert werden"
     }
   },

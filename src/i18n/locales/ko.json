@@ -2886,7 +2886,7 @@
       "label": "측정항목",
       "more": "더 많은 지표",
       "totalCostHelpTitle": "총 비용 계산 방식",
-      "totalCostHelp": "모델별 API 단가를 기준으로 API 환산 참고 금액을 추정합니다. 구독 계정의 실제 청구액이나 할당량 소모와는 다릅니다.",
+      "totalCostHelp": "총비용은 모델별 API 단가로 추정합니다. 실제 구독 청구액과 할당량 사용량은 서비스 제공업체에서 확인하세요.",
       "realTotalHelpTitle": "총 토큰 계산 방법",
       "realTotalHelp": "새로운 입력 + 출력 + 캐시 쓰기 + 캐시 적중. 새로운 입력에는 캐시가 제외됩니다. 일부 프로토콜(예: Gemini)은 캐시 쓰기를 보고하지 않으므로 해당 부분이 낮을 수 있습니다.",
       "hitRateHelpTitle": "캐시 적중률 계산 방법",
@@ -3038,9 +3038,8 @@
       "pricingSummary": "백만 개 토큰당 모델별 요금을 설정하거나 models.dev / modelinfo.dev에서 동기화하세요.",
       "managePricing": "요금 관리…",
       "codexLongContextTitle": "Codex 긴 컨텍스트 요금",
-      "codexLongContextHelpTitle": "Codex 긴 컨텍스트 요금 (>272K)",
-      "codexLongContextHelp": "Codex의 GPT-6 모델 요청 입력(캐시 포함)이 272K 토큰을 초과하면 OpenAI API 긴 컨텍스트 요율(입력·캐시 ×2, 출력 ×1.5)로 추정합니다. ChatGPT 구독 사용량을 추정할 때는 끌 수 있으며, 전환 즉시 통계에 반영되고 원본 로그는 변경되지 않습니다(이미 집계된 과거 기록과 v4.0.58 이전 라우팅 기록 제외).",
-      "codexLongContextSummary": "GPT-6 272K 초과 입력에 API 할증 적용 (구독 사용량 추정 시 끄기 가능)",
+      "codexLongContextHelp": "입력에는 캐시가 포함됩니다. 켜면 요청 전체에 입력과 캐시 단가의 2배, 출력 단가의 1.5배를 적용합니다. 구독과 API 키의 추정치가 함께 바뀝니다. 저장된 로그, 할증액이 없는 기존 일별 집계와 요금 등급이 없는 기존 라우팅 기록은 그대로 유지됩니다.",
+      "codexLongContextSummary": "GPT-6 요청 한 건의 입력이 272K 토큰을 초과하면 할증을 적용합니다. 구독 사용량을 추정할 때는 끌 수 있습니다.",
       "codexLongContextSaveFailed": "긴 컨텍스트 요금 설정을 저장하지 못했습니다"
     },
     "sessionAccountProvider": {

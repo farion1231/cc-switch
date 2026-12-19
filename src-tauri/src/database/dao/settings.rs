@@ -75,8 +75,7 @@ impl Database {
         Ok(())
     }
 
-    /// 用量统计是否计入 Codex 长上下文加价（>272K：输入与缓存 ×2、输出 ×1.5）。
-    /// 缺省为开启，与官方 API 价格一致；关闭后仅在统计与展示时还原为标准价，不改写原始日志。
+    /// 默认计入长上下文加价，关闭只改变用量展示。
     pub fn get_codex_long_context_pricing(&self) -> Result<bool, AppError> {
         Ok(self
             .get_setting(Self::CODEX_LONG_CONTEXT_PRICING_KEY)?
@@ -84,12 +83,8 @@ impl Database {
             != Some("false"))
     }
 
-    /// 设置用量统计是否计入 Codex 长上下文加价。
     pub fn set_codex_long_context_pricing(&self, enabled: bool) -> Result<(), AppError> {
-        self.set_setting(
-            Self::CODEX_LONG_CONTEXT_PRICING_KEY,
-            if enabled { "true" } else { "false" },
-        )
+        self.set_setting(Self::CODEX_LONG_CONTEXT_PRICING_KEY, &enabled.to_string())
     }
 
     // --- 通用配置片段 (Common Config Snippet) ---

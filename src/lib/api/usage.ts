@@ -233,13 +233,8 @@ export const usageApi = {
     return invoke("fetch_exchange_rates");
   },
 
-  /** 获取「Codex 长上下文计价（>272K）」开关状态 */
-  getCodexLongContextPricing: async (): Promise<boolean> => {
-    return invoke("get_codex_long_context_pricing");
-  },
-
-  /** 设置「Codex 长上下文计价（>272K）」开关状态 */
-  setCodexLongContextPricing: async (enabled: boolean): Promise<void> => {
-    return invoke("set_codex_long_context_pricing", { enabled });
-  },
+  getCodexLongContextPricing: () =>
+    invoke<boolean>("get_codex_long_context_pricing"),
+  setCodexLongContextPricing: (enabled: boolean) =>
+    invoke<void>("set_codex_long_context_pricing", { enabled }),
 };

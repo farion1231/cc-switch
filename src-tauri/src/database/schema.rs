@@ -391,13 +391,6 @@ impl Database {
         Self::add_column_if_missing(conn, "proxy_request_logs", "reasoning_effort", "TEXT")?;
         // Codex 的 Fast / 长上下文加价标签，同样只补可空列
         Self::add_column_if_missing(conn, "proxy_request_logs", "pricing_tier", "TEXT")?;
-        // 归档按天汇总时保留长上下文溢价，方便关闭长上下文计价时也能无损扣减
-        Self::add_column_if_missing(
-            conn,
-            "usage_daily_rollups",
-            "long_context_surcharge_usd",
-            "TEXT NOT NULL DEFAULT '0'",
-        )?;
         Self::add_column_if_missing(
             conn,
             "session_log_sync",
@@ -819,6 +812,7 @@ impl Database {
                 }
                 version = Self::get_user_version(conn)?;
             }
+            // v10 → v11 会重建日汇总表，在所有迁移完成后再给旧库补列。
             if Self::table_exists(conn, "usage_daily_rollups")? {
                 Self::add_column_if_missing(
                     conn,
@@ -1685,7 +1679,6 @@ impl Database {
                  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
                  cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
                  total_cost_usd TEXT NOT NULL DEFAULT '0',
-                 long_context_surcharge_usd TEXT NOT NULL DEFAULT '0',
                  avg_latency_ms INTEGER NOT NULL DEFAULT 0,
                  PRIMARY KEY (date, app_type, provider_id, model, request_model, pricing_model)
              );
@@ -5802,15 +5795,22 @@ mod tests {
     }
 
     #[test]
-    fn fresh_migration_preserves_rollup_long_context_surcharge_column() -> Result<(), AppError> {
-        let conn = Connection::open_in_memory().map_err(|e| AppError::Database(e.to_string()))?;
+    fn rollup_migration_preserves_old_costs_without_a_surcharge() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
         Database::create_tables_on_conn(&conn)?;
         Database::apply_schema_migrations_on_conn(&conn)?;
-
-        assert!(
-            Database::has_column(&conn, "usage_daily_rollups", "long_context_surcharge_usd")?,
-            "v10 -> v11 rebuild must not drop usage_daily_rollups.long_context_surcharge_usd"
-        );
+        conn.execute_batch(
+            "ALTER TABLE usage_daily_rollups DROP COLUMN long_context_surcharge_usd;
+             INSERT INTO usage_daily_rollups (date, app_type, provider_id, model, total_cost_usd)
+             VALUES ('2026-01-01', 'codex', 'p', 'gpt-6.3-astra', '42');",
+        )?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        let cost: f64 = conn.query_row(
+            "SELECT total_cost_usd - long_context_surcharge_usd FROM usage_daily_rollups",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(cost, 42.0);
         Ok(())
     }
 }
