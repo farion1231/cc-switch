@@ -3417,4 +3417,25 @@ export const providerPresets: ProviderPreset[] = [
     icon: "genesis",
     apiFormat: "openai_chat",
   },
+  {
+    name: "NodeHelix",
+    websiteUrl: "https://nodehelix.io",
+    apiKeyUrl: "https://nodehelix.io/dashboard/ai",
+    // Native Anthropic Messages API at /api/v1/messages (also accepts /v1/messages);
+    // model discovery resolves to /api/v1/models.
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://nodehelix.io/api",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "deepseek-v4.1-flash[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "glm-5.3-flash[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4.1-flash[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "glm-5.4[1m]",
+      },
+    },
+    endpointCandidates: ["https://nodehelix.io/api"],
+    category: "aggregator",
+    icon: "nodehelix",
+    iconColor: "#0D9488",
+  },
 ];

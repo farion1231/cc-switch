@@ -3739,4 +3739,46 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       model: { default: "deepseek-v4.1-flash-1214", provider: "openkodo" },
     },
   },
+  {
+    name: "NodeHelix",
+    websiteUrl: "https://nodehelix.io",
+    apiKeyUrl: "https://nodehelix.io/dashboard/ai",
+    settingsConfig: {
+      name: "nodehelix",
+      base_url: "https://nodehelix.io/api/v1",
+      api_key: "",
+      api_mode: "chat_completions",
+      models: [
+        {
+          id: "deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          context_length: 1024000,
+          supports_vision: true,
+        },
+        {
+          id: "deepseek-v4-pro",
+          name: "DeepSeek V4 Pro",
+          context_length: 1024000,
+        },
+        {
+          id: "glm-5.4",
+          name: "GLM 5.4",
+          context_length: 1024000,
+          supports_vision: true,
+        },
+        {
+          id: "glm-5.3-flash",
+          name: "GLM 5.3 Flash",
+          context_length: 1024000,
+          supports_vision: true,
+        },
+      ],
+    },
+    category: "aggregator",
+    icon: "nodehelix",
+    iconColor: "#0D9488",
+    suggestedDefaults: {
+      model: { default: "deepseek-v4.1-flash", provider: "nodehelix" },
+    },
+  },
 ];

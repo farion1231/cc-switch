@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
+  <defs>
+    <mask id="mA" maskUnits="userSpaceOnUse" x="0" y="0" width="40" height="40">
+      <rect width="40" height="40" fill="white" />
+      <path d="M 12 20 C 12 26.8, 28 26.2, 28 33" stroke="black" stroke-width="9.4" stroke-linecap="round" />
+    </mask>
+    <mask id="mB" maskUnits="userSpaceOnUse" x="0" y="0" width="40" height="40">
+      <rect width="40" height="40" fill="white" />
+      <path d="M 12 7 C 12 13.8, 28 13.2, 28 20" stroke="black" stroke-width="9.4" stroke-linecap="round" />
+    </mask>
+  </defs>
+  <g transform="rotate(26 20 20)">
+    <path d="M 28 7 C 28 13.8, 12 13.2, 12 20 C 12 26.8, 28 26.2, 28 33" stroke="#111318" stroke-width="5.6" stroke-linecap="round" mask="url(#mB)" />
+    <path d="M 12 7 C 12 13.8, 28 13.2, 28 20 C 28 26.8, 12 26.2, 12 33" stroke="#0D9488" stroke-width="5.6" stroke-linecap="round" mask="url(#mA)" />
+  </g>
+</svg>

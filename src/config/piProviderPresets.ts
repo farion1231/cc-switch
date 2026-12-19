@@ -3438,6 +3438,47 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     category: "third_party",
     icon: "openkodo",
   },
+  {
+    name: "NodeHelix",
+    providerKey: "cc-switch-nodehelix",
+    websiteUrl: "https://nodehelix.io",
+    apiKeyUrl: "https://nodehelix.io/dashboard/ai",
+    settingsConfig: {
+      name: "NodeHelix",
+      baseUrl: "https://nodehelix.io/api/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: [
+        piModel("deepseek/deepseek-flash", {
+          id: "deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          contextWindow: 1_024_000,
+          maxTokens: 32_768,
+        }),
+        piModel("deepseek/deepseek-v4-pro", {
+          id: "deepseek-v4-pro",
+          name: "DeepSeek V4 Pro",
+          contextWindow: 1_024_000,
+          maxTokens: 32_768,
+        }),
+        piModel("zai/glm-5.4", {
+          id: "glm-5.4",
+          name: "GLM 5.4",
+          contextWindow: 1_024_000,
+          maxTokens: 32_768,
+        }),
+        piModel("zai/glm-5.3-flash", {
+          id: "glm-5.3-flash",
+          name: "GLM 5.3 Flash",
+          contextWindow: 1_024_000,
+          maxTokens: 32_768,
+        }),
+      ],
+    },
+    category: "aggregator",
+    icon: "nodehelix",
+    iconColor: "#0D9488",
+  },
 ];
 
 function materializeVerifiedThinkingProfiles(

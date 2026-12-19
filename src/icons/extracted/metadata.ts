@@ -634,6 +634,20 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: [],
     defaultColor: "currentColor",
   },
+  nodehelix: {
+    name: "nodehelix",
+    displayName: "NodeHelix",
+    category: "ai-provider",
+    keywords: [
+      "nodehelix",
+      "node helix",
+      "gateway",
+      "aggregator",
+      "deepseek",
+      "glm",
+    ],
+    defaultColor: "#0D9488",
+  },
   notion: {
     name: "notion",
     displayName: "notion",
