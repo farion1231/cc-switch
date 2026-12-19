@@ -1887,7 +1887,7 @@ fn vite_global_manifest_with_package_at(
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn vite_global_manifest_at(
     tool: &str,
     launcher: &Path,
