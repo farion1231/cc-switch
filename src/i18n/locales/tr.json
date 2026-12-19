@@ -2517,6 +2517,26 @@
     "regionLabel": "Bölge"
   },
   "usage": {
+    "export": {
+      "button": "Dışa aktar",
+      "title": "Kullanım verilerini dışa aktar",
+      "description": "Yerel kullanım veritabanındaki kullanım istatistiklerini ve istek günlüklerini dosyaya aktarın. Biçim ve kapsamı seçin, ardından kaydetme konumunu belirleyin.",
+      "formatLabel": "Dosya biçimi",
+      "formatExcel": "Excel çalışma kitabı (.xlsx)",
+      "formatExcelHint": "Genel bakış, istek günlükleri, sağlayıcı istatistikleri, model istatistikleri, günlük istatistikler ve dışa aktarma bilgilerini içerir.",
+      "formatCsv": "CSV dosyası (.csv)",
+      "formatCsvHint": "Yalnızca istek günlüğü satırları; Excel uyumluluğu için BOM'lu UTF-8.",
+      "scopeLabel": "Dışa aktarma kapsamı",
+      "scopeFiltered": "Geçerli filtrelerle eşleşen kayıtlar",
+      "scopeAll": "Mevcut tüm geçmiş kayıtlar",
+      "scopeAllHint": "Geçerli uygulama, sağlayıcı, model, durum ve zaman filtrelerini yok sayar.",
+      "currentFilters": "Geçerli filtreler",
+      "privacyNote": "Yalnızca yerel olarak dışa aktarılır. API anahtarları, istemler, istek ve yanıt gövdeleri asla dahil edilmez; hata mesajları maskelenir.",
+      "action": "Dışa aktar",
+      "exporting": "Dışa aktarılıyor…",
+      "success": "{{count}} istek kaydı {{path}} konumuna dışa aktarıldı",
+      "failed": "Dışa aktarma başarısız: {{error}}"
+    },
     "title": "Kullanım İstatistikleri",
     "subtitle": "Yapay zeka modeli kullanımını ve maliyet istatistiklerini görüntüleyin",
     "today": "24 Saat",

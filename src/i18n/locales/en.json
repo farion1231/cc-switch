@@ -2604,6 +2604,26 @@
     "regionLabel": "Region"
   },
   "usage": {
+    "export": {
+      "button": "Export",
+      "title": "Export usage data",
+      "description": "Export usage statistics and request logs from the local usage database. Choose a format and scope, then pick where to save the file.",
+      "formatLabel": "File format",
+      "formatExcel": "Excel workbook (.xlsx)",
+      "formatExcelHint": "Overview, request logs, provider statistics, model statistics, daily statistics, and export information.",
+      "formatCsv": "CSV file (.csv)",
+      "formatCsvHint": "Request log rows only, UTF-8 with BOM for Excel compatibility.",
+      "scopeLabel": "Export scope",
+      "scopeFiltered": "Records matching current filters",
+      "scopeAll": "All available historical records",
+      "scopeAllHint": "Ignores the current app, provider, model, status, and time filters.",
+      "currentFilters": "Current filters",
+      "privacyNote": "Exported locally only. API keys, prompts, request bodies, and response bodies are never included; error messages are redacted.",
+      "action": "Export",
+      "exporting": "Exporting…",
+      "success": "Exported {{count}} request records to {{path}}",
+      "failed": "Export failed: {{error}}"
+    },
     "title": "Usage Statistics",
     "subtitle": "View AI model usage and cost statistics",
     "today": "24 Hours",

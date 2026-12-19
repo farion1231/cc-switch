@@ -7,6 +7,7 @@ import {
   ChartColumn,
   ChevronDown,
   ChevronRight,
+  Download,
   ListFilter,
   Loader2,
   RefreshCw,
@@ -70,6 +71,7 @@ import { resolveRequestLogColumns } from "./requestLogColumns";
 import type { UsageDisplaySettings } from "@/types";
 import { UsageDateRangePicker } from "./UsageDateRangePicker";
 import { UsageHeatmap } from "./UsageHeatmap";
+import { UsageExportDialog } from "./UsageExportDialog";
 import {
   LOG_PAGE_SIZES,
   type LogPageSize,
@@ -313,6 +315,7 @@ export function UsageDashboard({
   );
   const [detailRequestId, setDetailRequestId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [showRebuildConfirm, setShowRebuildConfirm] = useState(false);
   const [rebuildingCodex, setRebuildingCodex] = useState(false);
   const [syncingSession, setSyncingSession] = useState(false);
@@ -500,6 +503,22 @@ export function UsageDashboard({
       ? usageProviderTitle(getUsageProviderLabel(providerName, t))
       : t("usage.providerFilter.all")
   } / ${model ?? t("usage.allModels")}`;
+  const exportFilterSummary = useMemo(() => {
+    const appLabel =
+      appType === "all"
+        ? t("usage.appFilter.all")
+        : (APP_DISPLAY_NAME[appType] ?? appType);
+    const providerLabel = providerName
+      ? getUsageProviderLabel(providerName, t).label
+      : t("usage.providerFilter.all");
+    return [
+      rangeLabel,
+      `${t("usage.appFilter.label")}: ${appLabel}`,
+      `${t("usage.providerFilter.label")}: ${providerLabel}`,
+      `${t("usage.modelFilter.label")}: ${model ?? t("usage.allModels")}`,
+      `${t("usage.statusCode")}: ${statusCode ?? t("usage.statusFilter.all")}`,
+    ].join(" · ");
+  }, [appType, model, providerName, rangeLabel, statusCode, t]);
 
   // ── 页头 ─────────────────────────────────────────────────────────────
   // 同步按钮只说一件事：最近一次同步是什么时候；自动扫描关着时悬停提示里说明
@@ -546,6 +565,17 @@ export function UsageDashboard({
             )}
           />
           {syncButtonLabel}
+        </button>
+      </HoverTip>
+      <HoverTip content={t("usage.export.button")}>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          className="inline-flex items-center gap-1.5 whitespace-nowrap border-s border-border px-2.5 text-body font-medium text-fg-1 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          onClick={() => setExportOpen(true)}
+        >
+          <Download aria-hidden="true" className="h-3.5 w-3.5 text-fg-2" />
+          {t("usage.export.button")}
         </button>
       </HoverTip>
       <HoverTip content={t("usage.settings.title")}>
@@ -1041,6 +1071,16 @@ export function UsageDashboard({
         zIndex="top"
         onConfirm={() => void rebuildCodexUsage()}
         onCancel={() => setShowRebuildConfirm(false)}
+      />
+      <UsageExportDialog
+        isOpen={exportOpen}
+        onClose={() => setExportOpen(false)}
+        appType={scopedAppType}
+        providerName={providerName}
+        model={model}
+        statusCode={statusCode}
+        range={range}
+        filterSummary={exportFilterSummary}
       />
     </div>
   );

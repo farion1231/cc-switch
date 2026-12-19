@@ -5,9 +5,11 @@ use crate::services::model_pricing::{
     ModelCatalogSource, ModelPricingInfo, ModelsDevSyncConfig, ModelsDevSyncResult,
     ModelsDevSyncState,
 };
+use crate::services::usage_export::{UsageExportResult, UsageExportSpec};
 use crate::services::usage_stats::*;
 use crate::store::AppState;
 use tauri::State;
+use tauri_plugin_dialog::DialogExt;
 
 /// 数据库操作放到阻塞线程池里跑：同步命令在 Tauri 2 里跑在主线程上。
 /// 不仅聚合扫描会卡窗口，启动定价同步等小查询等待会话同步持有的锁时也会。
@@ -176,6 +178,63 @@ pub async fn get_request_detail(
     request_id: String,
 ) -> Result<Option<RequestLogDetail>, AppError> {
     run_db_query(&state, move |db| db.get_request_detail(&request_id)).await
+}
+
+/// 导出用量统计与请求日志：由后端弹出原生保存对话框并写入文件。
+/// 用户取消保存时返回 `None`；成功时返回保存路径与实际导出的请求日志条数。
+#[tauri::command]
+pub async fn export_usage_data<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: State<'_, AppState>,
+    format: String,
+    scope: String,
+    filters: Option<LogFilters>,
+) -> Result<Option<UsageExportResult>, AppError> {
+    let spec = UsageExportSpec::new(&format, &scope, filters)?;
+    let default_name = spec.default_file_name(chrono::Local::now());
+    let extension = spec.format.extension();
+    let dialog_label = spec.format.dialog_label();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .add_filter(dialog_label, &[extension])
+            .set_file_name(&default_name)
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|error| AppError::Message(format!("打开保存对话框失败: {error}")))?;
+
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|error| AppError::Message(format!("无效的保存路径: {error}")))?;
+    let path = ensure_export_extension(path, extension);
+    let db = state.db.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        crate::services::usage_export::export_usage_data(&db, &path, &spec)
+    })
+    .await
+    .map_err(|error| AppError::Message(format!("导出用量数据失败: {error}")))??;
+    Ok(Some(result))
+}
+
+/// 保存对话框筛选器不强制扩展名：没带正确扩展名时补上。
+fn ensure_export_extension(mut path: std::path::PathBuf, extension: &str) -> std::path::PathBuf {
+    let already_has = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case(extension));
+    if already_has {
+        return path;
+    }
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "usage-export".to_string());
+    path.set_file_name(format!("{file_name}.{extension}"));
+    path
 }
 
 #[tauri::command]
@@ -392,6 +451,26 @@ pub async fn fetch_exchange_rates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_extension_is_added_only_when_missing_or_different() {
+        assert_eq!(
+            ensure_export_extension(std::path::PathBuf::from("usage.xlsx"), "xlsx"),
+            std::path::PathBuf::from("usage.xlsx")
+        );
+        assert_eq!(
+            ensure_export_extension(std::path::PathBuf::from("usage.CSV"), "csv"),
+            std::path::PathBuf::from("usage.CSV")
+        );
+        assert_eq!(
+            ensure_export_extension(std::path::PathBuf::from("usage"), "csv"),
+            std::path::PathBuf::from("usage.csv")
+        );
+        assert_eq!(
+            ensure_export_extension(std::path::PathBuf::from("usage.txt"), "xlsx"),
+            std::path::PathBuf::from("usage.txt.xlsx")
+        );
+    }
 
     #[test]
     #[serial_test::serial]
