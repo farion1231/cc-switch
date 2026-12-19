@@ -294,7 +294,11 @@ describe("OpenCode built-in provider editing", () => {
     );
   });
 
-  it.each(["https://opencode.ai/zen/go/v1", "https://custom.example/v1"])(
+  it.each([
+    "https://opencode.ai/inference/go/openai/v1",
+    "https://opencode.ai/zen/go/v1",
+    "https://custom.example/v1",
+  ])(
     "fetches models using the imported Base URL %s and saves the override",
     async (baseURL) => {
       const requests: unknown[] = [];

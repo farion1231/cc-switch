@@ -5,9 +5,27 @@ describe("Claude Desktop OpenCode Go 预设", () => {
   const preset = claudeDesktopProviderPresets.find(
     (item) => item.name === "OpenCode Go",
   );
+  const legacy = claudeDesktopProviderPresets.find(
+    (item) => item.name === "OpenCode Go (V1)",
+  );
 
-  it("默认走官方文档列出的 /inference/go/anthropic", () => {
+  it("V2 走官方文档列出的 /inference/go/anthropic", () => {
     expect(preset?.baseUrl).toBe("https://opencode.ai/inference/go/anthropic");
+    expect(preset).toMatchObject({
+      family: "opencode",
+      planKey: "coding",
+      versionKey: "v2",
+    });
+  });
+
+  it("V1 保留旧 /zen/go 并用 x-api-key 兼容头", () => {
+    expect(legacy?.baseUrl).toBe("https://opencode.ai/zen/go");
+    expect(legacy).toMatchObject({
+      family: "opencode",
+      planKey: "coding",
+      versionKey: "v1",
+      apiKeyField: "ANTHROPIC_API_KEY",
+    });
   });
 });
 

@@ -1394,19 +1394,20 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     iconColor: "#1E88E5",
   },
   {
+    // V2：官方文档（https://opencode.ai/docs/console/harnesses/claude-code）
+    // 列出的 /inference/go/anthropic 入口，两种头都认。
     name: "OpenCode Go",
+    family: "opencode",
+    planKey: "coding",
+    versionKey: "v2",
     websiteUrl: "https://opencode.ai/go",
     apiKeyUrl: "https://opencode.ai/go",
     partnerPromotionKey: "opencode_go",
     category: "third_party",
-    // 官方文档（https://opencode.ai/v2/docs/console/go）只列
-    // /inference/go/anthropic 这一 Anthropic 端基址。未文档化的旧入口
-    // /zen/go 只认 x-api-key，收到 Bearer 会报 "Go requires a credential"；
-    // 新入口两种头都认。
     baseUrl: "https://opencode.ai/inference/go/anthropic",
     mode: "proxy",
     // Go 网关 /messages 收除 grok-4.5 外全部模型（Chat 组靠服务端转换），
-    // anthropic 透传即可；上游只认 x-api-key，apiKey 直填默认即该头。
+    // anthropic 透传即可。
     apiFormat: "anthropic",
     // supports1m：deepseek-v4-flash 窗口 1M（本仓 Go 网关 Codex catalog
     // 记 1048576）。[1m] 只是 Claude Desktop 本地标记，匹配前会被剥掉，
@@ -1418,6 +1419,31 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
       true,
     ),
     endpointCandidates: ["https://opencode.ai/inference/go/anthropic"],
+    icon: "opencode",
+    iconColor: "#211E1E",
+  },
+  {
+    // V1：旧 /zen/go 入口只认 x-api-key，收到 Bearer 会报
+    // "Go requires a credential"，所以显式把 Key 写到 ANTHROPIC_API_KEY。
+    name: "OpenCode Go (V1)",
+    family: "opencode",
+    planKey: "coding",
+    versionKey: "v1",
+    websiteUrl: "https://opencode.ai/go",
+    apiKeyUrl: "https://opencode.ai/go",
+    partnerPromotionKey: "opencode_go",
+    category: "third_party",
+    baseUrl: "https://opencode.ai/zen/go",
+    mode: "proxy",
+    apiKeyField: "ANTHROPIC_API_KEY",
+    apiFormat: "anthropic",
+    modelRoutes: brandedRoutes(
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash",
+      true,
+    ),
+    endpointCandidates: ["https://opencode.ai/zen/go"],
     icon: "opencode",
     iconColor: "#211E1E",
   },

@@ -12,16 +12,19 @@ model_reasoning_effort = "high"
 
 [model_providers.custom]
 name = "opencode_go"
-base_url = "https://opencode.ai/zen/go/v1"
+base_url = "https://opencode.ai/inference/go/openai/v1"
 wire_api = "responses"
 requires_openai_auth = true`;
 
 describe("detectCodingPlanProvider (OpenCode Go)", () => {
   it("matches both base variants across apps", () => {
-    // claude-desktop 预设是 /inference/go/anthropic，codex/opencode/pi 是
-    // /inference/go/v1；旧入口 /zen/go[/v1] 仍可用，同样命中
+    // V2 官方 /inference/go 按 harness 带 /anthropic 或 /openai/v1；
+    // V1 旧入口 /zen/go[/v1] 仍可用，同样命中
     expect(
       detectCodingPlanProvider("https://opencode.ai/inference/go/anthropic"),
+    ).toBe("opencode_go");
+    expect(
+      detectCodingPlanProvider("https://opencode.ai/inference/go/openai/v1"),
     ).toBe("opencode_go");
     expect(
       detectCodingPlanProvider("https://opencode.ai/inference/go/v1"),
@@ -38,6 +41,12 @@ describe("detectCodingPlanProvider (OpenCode Go)", () => {
     expect(detectCodingPlanProvider("https://opencode.ai/zen/v1")).toBeNull();
     expect(
       detectCodingPlanProvider("https://opencode.ai/inference/v1"),
+    ).toBeNull();
+    expect(
+      detectCodingPlanProvider("https://opencode.ai/inference/openai/v1"),
+    ).toBeNull();
+    expect(
+      detectCodingPlanProvider("https://opencode.ai/inference/anthropic"),
     ).toBeNull();
   });
 });
@@ -114,7 +123,7 @@ describe("extractBaseUrlForUsageDetection", () => {
         auth: { OPENAI_API_KEY: "" },
         config: OPENCODE_GO_CODEX_TOML,
       }),
-    ).toBe("https://opencode.ai/zen/go/v1");
+    ).toBe("https://opencode.ai/inference/go/openai/v1");
   });
 
   it("reads options.baseURL for opencode and baseUrl for pi", () => {
@@ -211,14 +220,18 @@ describe("injectCodingPlanUsageScript", () => {
     expectInjected(
       inject("claude", {
         settingsConfig: {
-          env: { ANTHROPIC_BASE_URL: "https://opencode.ai/zen/go" },
+          env: {
+            ANTHROPIC_BASE_URL: "https://opencode.ai/inference/go/anthropic",
+          },
         },
       }),
     );
     expectInjected(
       inject("claude-desktop", {
         settingsConfig: {
-          env: { ANTHROPIC_BASE_URL: "https://opencode.ai/zen/go" },
+          env: {
+            ANTHROPIC_BASE_URL: "https://opencode.ai/inference/go/anthropic",
+          },
         },
       }),
     );
@@ -230,13 +243,17 @@ describe("injectCodingPlanUsageScript", () => {
     expectInjected(
       inject("opencode", {
         settingsConfig: {
-          options: { baseURL: "https://opencode.ai/zen/go/v1" },
+          options: {
+            baseURL: "https://opencode.ai/inference/go/openai/v1",
+          },
         },
       }),
     );
     expectInjected(
       inject("pi", {
-        settingsConfig: { baseUrl: "https://opencode.ai/zen/go/v1" },
+        settingsConfig: {
+          baseUrl: "https://opencode.ai/inference/go/openai/v1",
+        },
       }),
     );
   });

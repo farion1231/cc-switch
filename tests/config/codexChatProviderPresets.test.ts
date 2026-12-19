@@ -108,7 +108,7 @@ const expectedChatPresets = new Map<
   [
     "OpenCode Go",
     {
-      baseUrl: "https://opencode.ai/zen/go/v1",
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
       contextWindows: {
         "glm-5.3": 1000000,
         "glm-5.3-flash": 1000000,
@@ -412,6 +412,43 @@ describe("Codex Chat provider presets", () => {
       ).toEqual(expected.contextWindows);
       // 原生（直连）不走 Chat 转换，因此不需要 codexChatReasoning。
       expect(preset?.codexChatReasoning).toBeUndefined();
+    }
+  });
+
+  it("ships V2 /inference endpoints and keeps V1 /zen as legacy versions", () => {
+    const pairs = [
+      [
+        "OpenCode Go",
+        "OpenCode Go (V1)",
+        "https://opencode.ai/inference/go/openai/v1",
+        "https://opencode.ai/zen/go/v1",
+        "coding",
+      ],
+      [
+        "OpenCode Zen",
+        "OpenCode Zen (V1)",
+        "https://opencode.ai/inference/openai/v1",
+        "https://opencode.ai/zen/v1",
+        "payg",
+      ],
+    ] as const;
+    for (const [v2Name, v1Name, v2Url, v1Url, planKey] of pairs) {
+      const v2 = codexProviderPresets.find((item) => item.name === v2Name);
+      const v1 = codexProviderPresets.find((item) => item.name === v1Name);
+      expect(v2, v2Name).toMatchObject({
+        family: "opencode",
+        planKey,
+        versionKey: "v2",
+      });
+      expect(v2?.config).toContain(`base_url = "${v2Url}"`);
+      expect(v2?.endpointCandidates).toEqual([v2Url]);
+      expect(v1, v1Name).toMatchObject({
+        family: "opencode",
+        planKey,
+        versionKey: "v1",
+      });
+      expect(v1?.config).toContain(`base_url = "${v1Url}"`);
+      expect(v1?.endpointCandidates).toEqual([v1Url]);
     }
   });
 

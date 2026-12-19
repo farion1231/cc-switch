@@ -82,9 +82,9 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
     // GET /zen/go/v1/usage 是官方第一方但未文档化的路由，只认
     // Authorization: Bearer（与推理侧 /messages 只认 x-api-key 相反）；
     // /inference/go/v1/usage 返回同一份数据，两个入口共用该端点。
-    // base 分两档：Anthropic 端 /inference/go/anthropic 与旧入口 /zen/go，
-    // OpenAI Chat 端分别是 /inference/go/v1 与 /zen/go/v1；
-    // Zen 按量版（/zen/v1）没有用量 API，刻意不命中。
+    // V2 官方入口 /inference/go（按 harness 带 /anthropic 或 /openai/v1），
+    // V1 旧入口 /zen/go（OpenAI 端加 /v1）；Zen 按量版（/zen/v1、
+    // /inference/openai/v1、/inference/anthropic）没有用量 API，刻意不命中。
     id: "opencode_go",
     label: "OpenCode Go",
     pattern: urlHostPattern(String.raw`opencode\.ai`, "/(?:zen|inference)/go"),

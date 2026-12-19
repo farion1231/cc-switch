@@ -341,11 +341,11 @@ describe("piPresetThinkingFor", () => {
     const relying = {
       thinkingLevelMap: { high: "high", max: "max" },
       api: "openai-completions",
-      baseUrl: "https://opencode.ai/zen/go/v1",
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
     };
     const goEndpoint = {
       ...effective,
-      baseUrl: "https://opencode.ai/zen/go/v1",
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
     };
     expect(piPresetThinkingFor(relying, goEndpoint)?.map).toEqual({
       high: "high",

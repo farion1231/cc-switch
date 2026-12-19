@@ -194,6 +194,31 @@ describe("Pi provider presets", () => {
       expect(item.compat).toBeUndefined();
     }
   });
+  it("ships V2 /inference endpoints and keeps V1 /zen for OpenCode Go", () => {
+    const v2 = piProviderPresets.find(
+      (preset) => preset.name === "OpenCode Go",
+    );
+    const v1 = piProviderPresets.find(
+      (preset) => preset.name === "OpenCode Go (V1)",
+    );
+    expect(v2).toMatchObject({
+      family: "opencode",
+      planKey: "coding",
+      versionKey: "v2",
+      providerKey: "cc-switch-open-code-go",
+    });
+    expect(v2?.settingsConfig.baseUrl).toBe(
+      "https://opencode.ai/inference/go/openai/v1",
+    );
+    expect(v1).toMatchObject({
+      family: "opencode",
+      planKey: "coding",
+      versionKey: "v1",
+      providerKey: "cc-switch-open-code-go-v1",
+    });
+    expect(v1?.settingsConfig.baseUrl).toBe("https://opencode.ai/zen/go/v1");
+  });
+
   it("never labels a model with a different model's ID", () => {
     // A name that is itself a raw model ID must be this model's ID; otherwise
     // the picker shows one model while requests go to another.

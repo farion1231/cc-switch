@@ -84,8 +84,15 @@ const REQUEST_SEGMENTS = new Set(["responses", "messages"]);
  * 都能用、计费相同。
  */
 const ENDPOINT_ALIASES: Record<string, string> = {
+  // 旧 /zen 入口（V1 预设与存量配置）
   "opencode.ai/zen": "opencode.ai/inference/openai",
   "opencode.ai/zen/go": "opencode.ai/inference/go/openai",
+  // 官方 /inference 入口（V2 预设）：Anthropic 子路径与套餐根路径都对应
+  // models.dev 里的 OpenAI 条目
+  "opencode.ai/inference": "opencode.ai/inference/openai",
+  "opencode.ai/inference/anthropic": "opencode.ai/inference/openai",
+  "opencode.ai/inference/go": "opencode.ai/inference/go/openai",
+  "opencode.ai/inference/go/anthropic": "opencode.ai/inference/go/openai",
 };
 
 /**

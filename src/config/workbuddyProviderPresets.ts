@@ -188,7 +188,6 @@ const CHAT_COMPLETIONS_CAPABLE_PRESETS = new Set(["FastAIToken"]);
 
 // Pi 里这几家只有一个套餐，没标全版本；WorkBuddy 补了同一家的其他套餐，要标上才分得清。
 const FAMILY_FIELDS: Record<string, PresetFamilyFields> = {
-  "OpenCode Go": { family: "opencode", planKey: "coding" },
   StepFun: { planKey: "stepPlan" },
   "StepFun en": { planKey: "stepPlan" },
 };

@@ -245,6 +245,108 @@ const miniMaxPlanModels = (): CodexCatalogModel[] =>
     },
   ]);
 
+function openCodeGoCodexPreset(
+  name: string,
+  versionKey: "v1" | "v2",
+  baseUrl: string,
+): CodexProviderPreset {
+  return {
+    name,
+    family: "opencode",
+    planKey: "coding",
+    versionKey,
+    websiteUrl: "https://opencode.ai/go",
+    apiKeyUrl: "https://opencode.ai/go",
+    partnerPromotionKey: "opencode_go",
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig("opencode_go", baseUrl, "glm-5.3"),
+    endpointCandidates: [baseUrl],
+    apiFormat: "openai_chat",
+    // OpenCode 网关：统一接受顶层 reasoning_effort（其自家客户端同款参数），
+    // 但合法档位逐模型（见各条目 reasoningLevels，镜像 models.dev；opencode
+    // 客户端同样严格按模型声明发值）——代理转换层按表钳制，未声明 effort 的
+    // 模型不发该字段。不发厂商原生 thinking 字段。
+    codexChatReasoning: {
+      supportsThinking: true,
+      supportsEffort: true,
+      thinkingParam: "none",
+      effortParam: "reasoning_effort",
+      effortValueMode: "zen",
+      outputFormat: "reasoning_content",
+    },
+    modelCatalog: modelCatalog([
+      // https://opencode.ai/docs/go/ 确认以下新模型均走 Chat；窗口/模态/档位
+      // 同步其官方依赖 https://models.dev/api.json（2026-09-10）。
+      {
+        model: "glm-5.3",
+        displayName: "GLM 5.3",
+        contextWindow: 1000000,
+        inputModalities: ["text"],
+        reasoningLevels: ["low", "high", "max"],
+        defaultReasoningLevel: "high",
+      },
+      {
+        model: "glm-5.3-flash",
+        displayName: "GLM 5.3 Flash",
+        contextWindow: 1000000,
+        inputModalities: ["text", "image"],
+        reasoningLevels: ["low", "high", "max"],
+        defaultReasoningLevel: "high",
+      },
+      {
+        model: "kimi-k3.1-pro",
+        displayName: "Kimi K3.1 Pro",
+        contextWindow: 1048576,
+        inputModalities: ["text", "image"],
+        reasoningLevels: ["max"],
+      },
+      {
+        model: "deepseek-v4.1-flash",
+        displayName: "DeepSeek V4.1 Flash",
+        contextWindow: 1048576,
+        reasoningLevels: ["low", "high", "max"],
+      },
+      {
+        // 2026-12-13 真 Key 实测：Chat 的 input_audio（纯 base64 + format）
+        // 经网关原样转给 MiMo，模型能听出 WAV 内容。
+        model: "mimo-v2.6-pro",
+        displayName: "MiMo V2.6 Pro",
+        contextWindow: 1048576,
+        inputModalities: ["text", "image", "audio"],
+      },
+    ]),
+    category: "third_party",
+    icon: "opencode",
+    iconColor: "#211E1E",
+  };
+}
+
+function openCodeZenCodexPreset(
+  name: string,
+  versionKey: "v1" | "v2",
+  baseUrl: string,
+): CodexProviderPreset {
+  return {
+    // Zen 按量网关：GPT 模型原生走 /v1/responses，直连不需要路由；
+    // 免费模型只能在 OpenCode 里用（外部调用 403 FreeTierError），默认不用。
+    // 默认不用全仓通用的 gpt-5.6-sol：Zen 上游对它返回 403「Model access is
+    // disabled」（2026-10-06 真 Key 实测，同日 gpt-6-sol 经 Codex 跑通工具调用）。
+    // gpt-6.2-sol 在 /v1/models 里（2026-12-07），未用真 Key 验证。
+    name,
+    family: "opencode",
+    planKey: "payg",
+    versionKey,
+    websiteUrl: "https://opencode.ai/zen",
+    apiKeyUrl: "https://opencode.ai/auth",
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig("opencode_zen", baseUrl, "gpt-6.2-sol"),
+    endpointCandidates: [baseUrl],
+    category: "aggregator",
+    icon: "opencode",
+    iconColor: "#211E1E",
+  };
+}
+
 export const codexProviderPresets: CodexProviderPreset[] = [
   {
     name: "OpenAI Official",
@@ -4836,100 +4938,28 @@ requires_openai_auth = true`,
     category: "cloud_provider",
     icon: "cloudflare",
   },
-  {
-    name: "OpenCode Go",
-    family: "opencode",
-    planKey: "coding",
-    websiteUrl: "https://opencode.ai/go",
-    apiKeyUrl: "https://opencode.ai/go",
-    partnerPromotionKey: "opencode_go",
-    auth: generateThirdPartyAuth(""),
-    config: generateThirdPartyConfig(
-      "opencode_go",
-      "https://opencode.ai/zen/go/v1",
-      "glm-5.3",
-    ),
-    endpointCandidates: ["https://opencode.ai/zen/go/v1"],
-    apiFormat: "openai_chat",
-    // OpenCode Zen 网关：统一接受顶层 reasoning_effort（其自家客户端同款参数），
-    // 但合法档位逐模型（见各条目 reasoningLevels，镜像 models.dev；opencode
-    // 客户端同样严格按模型声明发值）——代理转换层按表钳制，未声明 effort 的
-    // 模型不发该字段。不发厂商原生 thinking 字段。
-    codexChatReasoning: {
-      supportsThinking: true,
-      supportsEffort: true,
-      thinkingParam: "none",
-      effortParam: "reasoning_effort",
-      effortValueMode: "zen",
-      outputFormat: "reasoning_content",
-    },
-    modelCatalog: modelCatalog([
-      // https://opencode.ai/docs/go/ 确认以下新模型均走 Chat；窗口/模态/档位
-      // 同步其官方依赖 https://models.dev/api.json（2026-09-10）。
-      {
-        model: "glm-5.3",
-        displayName: "GLM 5.3",
-        contextWindow: 1000000,
-        inputModalities: ["text"],
-        reasoningLevels: ["low", "high", "max"],
-        defaultReasoningLevel: "high",
-      },
-      {
-        model: "glm-5.3-flash",
-        displayName: "GLM 5.3 Flash",
-        contextWindow: 1000000,
-        inputModalities: ["text", "image"],
-        reasoningLevels: ["low", "high", "max"],
-        defaultReasoningLevel: "high",
-      },
-      {
-        model: "kimi-k3.1-pro",
-        displayName: "Kimi K3.1 Pro",
-        contextWindow: 1048576,
-        inputModalities: ["text", "image"],
-        reasoningLevels: ["max"],
-      },
-      {
-        model: "deepseek-v4.1-flash",
-        displayName: "DeepSeek V4.1 Flash",
-        contextWindow: 1048576,
-        reasoningLevels: ["low", "high", "max"],
-      },
-      {
-        // 2026-12-13 真 Key 实测：Chat 的 input_audio（纯 base64 + format）
-        // 经网关原样转给 MiMo，模型能听出 WAV 内容。
-        model: "mimo-v2.6-pro",
-        displayName: "MiMo V2.6 Pro",
-        contextWindow: 1048576,
-        inputModalities: ["text", "image", "audio"],
-      },
-    ]),
-    category: "third_party",
-    icon: "opencode",
-    iconColor: "#211E1E",
-  },
-  {
-    // Zen 按量网关：GPT 模型原生走 /v1/responses，直连不需要路由；
-    // 免费模型只能在 OpenCode 里用（外部调用 403 FreeTierError），默认不用。
-    // 默认不用全仓通用的 gpt-5.6-sol：Zen 上游对它返回 403「Model access is
-    // disabled」（2026-10-06 真 Key 实测，同日 gpt-6-sol 经 Codex 跑通工具调用）。
-    // gpt-6.2-sol 在 /v1/models 里（2026-12-07），未用真 Key 验证。
-    name: "OpenCode Zen",
-    family: "opencode",
-    planKey: "payg",
-    websiteUrl: "https://opencode.ai/zen",
-    apiKeyUrl: "https://opencode.ai/auth",
-    auth: generateThirdPartyAuth(""),
-    config: generateThirdPartyConfig(
-      "opencode_zen",
-      "https://opencode.ai/zen/v1",
-      "gpt-6.2-sol",
-    ),
-    endpointCandidates: ["https://opencode.ai/zen/v1"],
-    category: "aggregator",
-    icon: "opencode",
-    iconColor: "#211E1E",
-  },
+  // OpenCode Go：V2（默认）走官方 /inference/go/openai/v1，V1 保留旧 /zen/go/v1。
+  openCodeGoCodexPreset(
+    "OpenCode Go",
+    "v2",
+    "https://opencode.ai/inference/go/openai/v1",
+  ),
+  openCodeGoCodexPreset(
+    "OpenCode Go (V1)",
+    "v1",
+    "https://opencode.ai/zen/go/v1",
+  ),
+  // OpenCode Zen：V2（默认）走官方 /inference/openai/v1，V1 保留旧 /zen/v1。
+  openCodeZenCodexPreset(
+    "OpenCode Zen",
+    "v2",
+    "https://opencode.ai/inference/openai/v1",
+  ),
+  openCodeZenCodexPreset(
+    "OpenCode Zen (V1)",
+    "v1",
+    "https://opencode.ai/zen/v1",
+  ),
   {
     name: "AiHubMix",
     websiteUrl: "https://aihubmix.com",
