@@ -37,6 +37,7 @@ const expectedChatPresets = new Map<
     {
       baseUrl: "https://api.stepfun.com/step_plan/v1",
       contextWindows: {
+        "step-5": 1000000,
         "step-3.7-flash": 262144,
         "step-3.5-flash-2603": 262144,
         "step-3.5-flash": 262144,
@@ -48,6 +49,7 @@ const expectedChatPresets = new Map<
     {
       baseUrl: "https://api.stepfun.ai/step_plan/v1",
       contextWindows: {
+        "step-5": 1000000,
         "step-3.7-flash": 262144,
         "step-3.5-flash-2603": 262144,
         "step-3.5-flash": 262144,
@@ -131,8 +133,8 @@ const expectedChatPresets = new Map<
 
 describe("Codex Chat provider presets", () => {
   it.each([
-    ["StepFun API", "https://api.stepfun.com/v1", "step-3.7-flash"],
-    ["StepFun API en", "https://api.stepfun.ai/v1", "step-3.7-flash"],
+    ["StepFun API", "https://api.stepfun.com/v1", "step-5"],
+    ["StepFun API en", "https://api.stepfun.ai/v1", "step-5"],
     ["Baidu Qianfan", "https://qianfan.baidubce.com/v2", "deepseek-v4-flash"],
     [
       "Astron Coding Plan",
@@ -334,6 +336,7 @@ describe("Codex Chat provider presets", () => {
         {
           baseUrl: "https://open.bigmodel.cn/api/v1",
           contextWindows: {
+            "glm-5.4": 1048576,
             "glm-5.3": 1048576,
             "glm-5.3-flash": 1048576,
             "glm-5-turbo": 204800,
@@ -344,7 +347,11 @@ describe("Codex Chat provider presets", () => {
         "Zhipu GLM en",
         {
           baseUrl: "https://api.z.ai/api/v1",
-          contextWindows: { "glm-5.3": 1048576, "glm-5.3-flash": 1048576 },
+          contextWindows: {
+            "glm-5.4": 1048576,
+            "glm-5.3": 1048576,
+            "glm-5.3-flash": 1048576,
+          },
         },
       ],
       // Kimi 两份官方 Codex 接入文档均要求 wire_api = "responses"，并明写服务

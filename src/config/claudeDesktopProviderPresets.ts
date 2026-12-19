@@ -1686,7 +1686,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     apiFormat: "anthropic",
     modelRoutes: brandedRoutes(
       "qwen3.7-plus",
-      "qwen3.8-max",
+      "qwen4-max",
       "qwen3.8-flash",
       true,
     ),
@@ -1761,7 +1761,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     // Desktop 对模型能力校验是精确的，误标会被上游拒绝
     modelRoutes: brandedRoutes(
       "qwen3.7-plus",
-      "qwen3.8-max",
+      "qwen4-max",
       "qwen3.8-flash",
       true,
     ),

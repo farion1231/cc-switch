@@ -58,6 +58,7 @@ const qwenCodingPlanModels = (): PiPresetModel[] => [
 ];
 
 const stepFunApiModels = (): PiPresetModel[] => [
+  piModel("stepfun/step-5", { id: "step-5" }),
   piModel("stepfun/step-3.7-flash", { id: "step-3.7-flash" }),
   piModel("stepfun/step-3.5-flash", { id: "step-3.5-flash" }),
 ];

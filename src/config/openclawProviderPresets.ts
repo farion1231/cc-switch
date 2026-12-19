@@ -479,6 +479,15 @@ const modelflareModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
 
 const zhipuGlmModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
   {
+    id: "glm-5.4",
+    name: "GLM-5.4",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1048576,
+    maxTokens: 131072,
+    cost: { input: 1.4, output: 4.4, cacheRead: 0.26 },
+  },
+  {
     id: "glm-5.3",
     name: "GLM-5.3",
     contextWindow: 1048576,
@@ -537,6 +546,16 @@ const qwenCloudModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
 
 const stepFunModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
   {
+    // 2026-12-18：正式版替代 step-5-preview，单价见 platform.stepfun.ai 价目页
+    id: "step-5",
+    name: "Step 5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 64000,
+    cost: { input: 1, output: 2.7, cacheRead: 0.1, cacheWrite: 0 },
+  },
+  {
     id: "step-3.5-flash-2603",
     name: "Step 3.5 Flash 2603",
     contextWindow: 262144,
@@ -555,21 +574,19 @@ const stepFunModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
     maxTokens: 256000,
     cost: { input: 0.19, output: 1.13, cacheRead: 0.04, cacheWrite: 0 },
   },
-  {
-    id: "step-5-preview",
-    name: "Step 5 Preview",
-    reasoning: true,
-    input: ["text", "image"],
-    contextWindow: 1000000,
-    maxTokens: 64000,
-    cost: {
-      input: 0.98,
-      output: 2.8,
-      cacheRead: 0.05,
-      cacheWrite: 0,
-    },
-  },
 ];
+
+// 官方 Token Plan 目录：qwen4-max 的推理档位是 low / high / xhigh（2026-12-18）
+const qwen4MaxModel = (): NonNullable<
+  OpenClawProviderConfig["models"]
+>[number] => ({
+  id: "qwen4-max",
+  name: "Qwen4 Max",
+  reasoning: true,
+  input: ["text", "image"],
+  contextWindow: 983616,
+  maxTokens: 131072,
+});
 
 // 千问官方 Codex 模型目录给 qwen3.8 的推理档位只有 low / medium / xhigh
 const qwenReasoningCompat = (): NonNullable<
@@ -3233,8 +3250,11 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "zhipu/glm-5.3" },
-      modelCatalog: { "zhipu/glm-5.3": { alias: "GLM" } },
+      model: { primary: "zhipu/glm-5.4" },
+      modelCatalog: {
+        "zhipu/glm-5.4": { alias: "GLM" },
+        "zhipu/glm-5.3": { alias: "GLM-5.3" },
+      },
     },
   },
   {
@@ -3266,8 +3286,11 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "zhipu-en/glm-5.3" },
-      modelCatalog: { "zhipu-en/glm-5.3": { alias: "GLM" } },
+      model: { primary: "zhipu-en/glm-5.4" },
+      modelCatalog: {
+        "zhipu-en/glm-5.4": { alias: "GLM" },
+        "zhipu-en/glm-5.3": { alias: "GLM-5.3" },
+      },
     },
   },
   {
@@ -3957,6 +3980,13 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       api: "openai-completions",
       models: [
         {
+          ...qwen4MaxModel(),
+          compat: {
+            supportsReasoningEffort: true,
+            supportedReasoningEfforts: ["low", "high", "xhigh"],
+          },
+        },
+        {
           id: "qwen3.8-max",
           name: "Qwen3.8 Max",
           reasoning: true,
@@ -3995,8 +4025,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "qianwenai-token-plan/qwen3.8-max" },
+      model: { primary: "qianwenai-token-plan/qwen4-max" },
       modelCatalog: {
+        "qianwenai-token-plan/qwen4-max": { alias: "Qwen4 Max" },
         "qianwenai-token-plan/qwen3.8-max": { alias: "Qwen3.8 Max" },
         "qianwenai-token-plan/qwen3.8-flash": { alias: "Qwen3.8 Flash" },
       },
@@ -4119,7 +4150,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://token-plan.maas.qwencloudapi.com/apps/anthropic/v1",
       apiKey: "",
       api: "anthropic-messages",
-      models: qwenCloudModels(),
+      models: [qwen4MaxModel(), ...qwenCloudModels()],
     },
     category: "cn_official",
     icon: "qwencloud",
@@ -4140,8 +4171,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "qwencloud-token-plan/qwen3.8-max" },
+      model: { primary: "qwencloud-token-plan/qwen4-max" },
       modelCatalog: {
+        "qwencloud-token-plan/qwen4-max": { alias: "Qwen4 Max" },
         "qwencloud-token-plan/qwen3.8-max": { alias: "Qwen3.8 Max" },
         "qwencloud-token-plan/qwen3.8-flash": { alias: "Qwen3.8 Flash" },
         "qwencloud-token-plan/qwen3.7-max": { alias: "Qwen3.7 Max" },
@@ -4177,8 +4209,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "stepfun/step-3.5-flash-2603" },
+      model: { primary: "stepfun/step-5" },
       modelCatalog: {
+        "stepfun/step-5": { alias: "Step 5" },
         "stepfun/step-3.5-flash-2603": { alias: "StepFun" },
         "stepfun/step-3.5-flash": { alias: "StepFun Flash" },
       },
@@ -4213,8 +4246,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "stepfun-en/step-3.5-flash-2603" },
+      model: { primary: "stepfun-en/step-5" },
       modelCatalog: {
+        "stepfun-en/step-5": { alias: "Step 5" },
         "stepfun-en/step-3.5-flash-2603": { alias: "StepFun" },
         "stepfun-en/step-3.5-flash": { alias: "StepFun Flash" },
       },
