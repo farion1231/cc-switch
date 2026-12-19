@@ -105,6 +105,7 @@ const NODE_UNISOLATED_INCLUDE = [
   "tests/config/tokenplusMinimalModels.test.ts",
   "tests/config/tools.test.ts",
   "tests/config/whatsNewEntries.test.ts",
+  "tests/config/workflowToolchains.test.ts",
   "tests/config/xaiOauthProviderPresets.test.ts",
   // tests/icons
   "tests/icons/themeAdapt.test.ts",

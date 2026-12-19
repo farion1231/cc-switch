@@ -19,6 +19,9 @@
   "keywords": [],
   "author": "Jason Young",
   "license": "MIT",
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "packageManager": "pnpm@10.12.3",
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.4",
