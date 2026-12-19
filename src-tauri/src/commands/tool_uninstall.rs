@@ -2264,6 +2264,15 @@ mod tests {
         let inst = installation(&sidecar);
         let error = plan_for_install("opencode", &inst).unwrap_err();
         assert_eq!(error, "This CLI is managed by the desktop application.");
+
+        let v26_dir = temp.path().join("Programs/ai.opencode.desktop");
+        let v26_sidecar = v26_dir.join("opencode-cli.exe");
+        std::fs::create_dir_all(&v26_dir).unwrap();
+        std::fs::write(v26_dir.join("opencode-desktop.exe"), b"MZfixture").unwrap();
+        std::fs::write(&v26_sidecar, b"MZfixture").unwrap();
+        let v26_inst = installation(&v26_sidecar);
+        let error = plan_for_install("opencode", &v26_inst).unwrap_err();
+        assert_eq!(error, "This CLI is managed by the desktop application.");
     }
 
     #[test]

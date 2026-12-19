@@ -2718,6 +2718,18 @@ mod tests {
             &opencode_sidecar,
             Some("2.5.1")
         ));
+
+        let opencode_v26_dir = temp.path().join("Programs/ai.opencode.desktop");
+        let opencode_v26_sidecar = opencode_v26_dir.join("opencode-cli.exe");
+        std::fs::create_dir_all(&opencode_v26_dir).unwrap();
+        std::fs::write(opencode_v26_dir.join("opencode-desktop.exe"), b"MZ\x90\x00").unwrap();
+        std::fs::write(&opencode_v26_sidecar, b"MZ\x90\x00").unwrap();
+        assert!(!installation_supports_update_check(
+            "opencode",
+            &opencode_v26_sidecar,
+            &opencode_v26_sidecar,
+            Some("2.6.4")
+        ));
     }
 
     #[tokio::test(start_paused = true)]
