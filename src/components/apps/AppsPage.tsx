@@ -443,6 +443,10 @@ export function AppsPage() {
     tool: ToolName;
     qoderTool?: "qoder" | "qodercn";
   } | null>(null);
+  const commandAppOrder =
+    (installCommandsFor || uninstallCommandsFor) && settings?.appOrder?.length
+      ? orderAppIds(settings.appOrder, alphabeticalAppOrder)
+      : undefined;
   const [pendingUninstall, setPendingUninstall] = useState<{
     tool: ToolName;
     path?: string;
@@ -980,6 +984,7 @@ export function AppsPage() {
       {installCommandsFor && (
         <InstallCommandsDialog
           initialTool={installCommandsFor.tool}
+          appOrder={commandAppOrder}
           qoderTool={qoderTool}
           workbuddyEdition={wbEdition}
           manualUpdateRequested={installCommandsFor.manualUpdate}
@@ -1027,6 +1032,7 @@ export function AppsPage() {
       {uninstallCommandsFor && (
         <ManualUninstallDialog
           initialTool={uninstallCommandsFor.tool}
+          appOrder={commandAppOrder}
           qoderTool={uninstallCommandsFor.qoderTool ?? qoderTool}
           onClose={() => setUninstallCommandsFor(null)}
           toolVersionByName={tools.toolVersionByName}

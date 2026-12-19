@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { act, screen, within, waitFor } from "@testing-library/react";
 import { waitForOverlayTransition } from "../utils/overlayTransition";
 import {
@@ -17,6 +25,59 @@ import type { ToolVersions } from "./appsPageTestHelpers";
 import userEvent from "@testing-library/user-event";
 
 describe("AppsPage install commands", () => {
+  it.each([false, true])(
+    "orders command lists by name unless a drag order is saved (saved: %s)",
+    async (saved) => {
+      if (saved)
+        mocks.settings.appOrder = [
+          "qoder",
+          "codex",
+          "codebuddy",
+          "claude-desktop",
+          "claude",
+          "agy",
+        ];
+      const user = userEvent.setup();
+      await renderApps();
+      for (const name of [
+        "appsPage.manualCommands",
+        "settings.manualUninstallCommands",
+      ]) {
+        await user.click(
+          screen.getByRole("button", { name: "appsPage.moreActions" }),
+        );
+        await user.click(await screen.findByRole("menuitem", { name }));
+        const dialog = within(screen.getByRole("dialog"));
+        const list = within(dialog.getByRole("list", { name }));
+        const names = () =>
+          list
+            .getAllByRole("button")
+            .map((button) => button.lastElementChild?.textContent ?? "");
+        const initial = names();
+        if (saved) {
+          expect(initial.indexOf("Qoder CLI")).toBeGreaterThanOrEqual(0);
+          expect(initial.indexOf("Qoder CLI")).toBeLessThan(
+            initial.indexOf("Codex"),
+          );
+          expect(initial.indexOf("Codex")).toBeLessThan(
+            initial.indexOf("Claude Code"),
+          );
+        } else {
+          expect(initial).toEqual(
+            [...initial].sort((a, b) => a.localeCompare(b, "en")),
+          );
+        }
+        await user.type(dialog.getByRole("searchbox"), "code");
+        expect(names()).toEqual(
+          initial.filter((label) => label.toLowerCase().includes("code")),
+        );
+        await user.click(dialog.getByRole("button", { name: "common.close" }));
+        await waitForOverlayTransition();
+      }
+      expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["Macintosh", "Windows NT 10.0", "X11; Linux x86_64"])(
     "offers ZCode desktop downloads without a CLI environment picker on %s",
     async (userAgent) => {
@@ -345,6 +406,13 @@ describe("AppsPage install commands", () => {
   );
 
   it("copies only the selected application's manual command and switches installation methods", async () => {
+    const platform = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Macintosh");
+    onTestFinished(() => platform.mockRestore());
+    mocks.listToolInstallations.mockResolvedValue([
+      { tool: "codex", installs: [], desktop_installed: true },
+    ]);
     const getVersions = mocks.getToolVersions.getMockImplementation()!;
     mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
       ((await getVersions(tools)) as ToolVersions).map((tool) => ({
@@ -377,6 +445,9 @@ describe("AppsPage install commands", () => {
     );
 
     await user.click(dialog.getByRole("button", { name: "Codex" }));
+    expect(
+      dialog.getByText("appsPage.installedFromOfficialClient"),
+    ).toBeInTheDocument();
     const npmRow = within(
       dialog.getByText("npm uninstall -g @openai/codex").closest("li")!,
     );
@@ -1282,6 +1353,56 @@ describe("AppsPage install commands", () => {
   });
 
   it.each([
+    { before: ["npm"], after: ["npm", "pnpm"] },
+    { before: ["npm", "pnpm"], after: ["npm"] },
+    { before: ["npm", "pnpm"], after: [] },
+  ])(
+    "refreshes native uninstall channels from $before to $after after diagnosis",
+    async ({ before, after }) => {
+      const platform = vi
+        .spyOn(navigator, "userAgent", "get")
+        .mockReturnValue("Windows NT 10.0");
+      onTestFinished(() => platform.mockRestore());
+      const copies = (sources: string[]) =>
+        sources.map((source, index) =>
+          candidate(null, {
+            source,
+            path: `C:/${source}/claude.exe`,
+            is_path_default: index === 0,
+          }),
+        );
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool: "claude", installs: copies(before) },
+      ]);
+      mockToolInstallations("claude", copies(before));
+      mocks.probeToolInstallations.mockResolvedValue([
+        report("claude", { installs: copies(after) }),
+      ]);
+      const user = userEvent.setup();
+      await renderApps();
+      const openAction = async (name: string) => {
+        await user.click(
+          screen.getByRole("button", { name: "appsPage.moreActions" }),
+        );
+        await user.click(await screen.findByRole("menuitem", { name }));
+      };
+      await openAction("settings.toolDiagnose");
+      await waitForOverlayTransition();
+      await openAction("settings.manualUninstallCommands");
+      const dialog = within(screen.getByRole("dialog"));
+      // The version probe still reports Claude Code, even when no channel remains.
+      const badges = within(
+        dialog.getByText("appsPage.installAlreadyInstalled").parentElement!,
+      );
+      for (const source of ["npm", "pnpm"]) {
+        expect(Boolean(badges.queryByText(source))).toBe(
+          after.includes(source),
+        );
+      }
+    },
+  );
+
+  it.each([
     ["updates the detected environments and per-client WSL commands", false],
     ["preserves a manual environment selection during detection", true],
   ] as const)("%s", async (_name, manualOverride) => {
@@ -1289,6 +1410,19 @@ describe("AppsPage install commands", () => {
       .spyOn(navigator, "userAgent", "get")
       .mockReturnValue("Windows NT 10.0");
     try {
+      // WSL tools retain native paths only in the host overview.
+      mocks.listToolInstallations.mockResolvedValue([
+        {
+          tool: "opencode",
+          is_wsl: true,
+          installs: ["npm", "npm", "pnpm"].map((source, index) => ({
+            source,
+            path: `C:/tools/${index}/opencode.exe`,
+            is_path_default: index === 0,
+          })),
+        },
+      ]);
+      mockToolInstallations("opencode", []);
       const pending = deferred<ToolVersions>();
       const getVersions = mocks.getToolVersions.getMockImplementation()!;
       const opencode = (await getVersions(["opencode"])) as ToolVersions;
@@ -1335,6 +1469,13 @@ describe("AppsPage install commands", () => {
           ),
         );
       };
+      const installed = () =>
+        within(
+          dialog.getByText("appsPage.installAlreadyInstalled").parentElement!,
+        );
+      expect(installed().getByText("npm")).toBeInTheDocument();
+      expect(installed().getByText("pnpm")).toBeInTheDocument();
+
       // Selecting the currently detected Windows environment explicitly makes
       // it an override; the pending WSL detection must not replace that choice.
       if (manualOverride) await chooseEnvironment("Windows");
@@ -1353,6 +1494,7 @@ describe("AppsPage install commands", () => {
           dialog.queryByText("bun remove -g opencode-ai"),
         ).not.toBeInTheDocument();
       } else {
+        expect(installed().queryByText("npm")).not.toBeInTheDocument();
         expect(header().getByText("WSL · Ubuntu")).toBeInTheDocument();
         expect(
           envGroup.getByRole("button", { name: "Linux / WSL" }),
@@ -1377,9 +1519,15 @@ describe("AppsPage install commands", () => {
 
         await user.click(dialog.getByRole("button", { name: "OpenCode" }));
         expect(header().getByText("WSL · Ubuntu")).toBeInTheDocument();
+        await chooseEnvironment("Windows");
       }
+      expect(installed().getByText("npm")).toBeInTheDocument();
+      expect(installed().getByText("pnpm")).toBeInTheDocument();
 
       await chooseEnvironment("macOS");
+      expect(
+        dialog.queryByText("appsPage.installAlreadyInstalled"),
+      ).not.toBeInTheDocument();
       expect(header().getByText("macOS")).toBeInTheDocument();
       await user.click(dialog.getByRole("button", { name: "Codex" }));
       expect(
@@ -1389,6 +1537,7 @@ describe("AppsPage install commands", () => {
 
       // A manual switch also drops commands unsupported in the new environment.
       await chooseEnvironment("Windows");
+      expect(installed().queryByText("npm")).not.toBeInTheDocument();
       expect(header().getByText("Windows")).toBeInTheDocument();
       expect(
         dialog.queryByText("brew uninstall --cask codex"),
