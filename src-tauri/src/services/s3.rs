@@ -500,6 +500,51 @@ pub(crate) async fn get_object(
     Ok(Some((bytes, etag)))
 }
 
+/// List a bounded set of direct children with the existing SigV4 signer.
+pub(crate) async fn list_file_names(
+    creds: &S3Credentials,
+    prefix: &str,
+    max: usize,
+) -> Result<Vec<String>, AppError> {
+    let mut url =
+        Url::parse(&build_bucket_url(creds)).map_err(|e| AppError::Message(e.to_string()))?;
+    url.query_pairs_mut()
+        .append_pair("list-type", "2")
+        .append_pair("prefix", prefix)
+        .append_pair("delimiter", "/")
+        .append_pair("max-keys", &(max + 1).to_string());
+    let mut headers = reqwest::header::HeaderMap::new();
+    sign_request(
+        "GET",
+        &url,
+        &mut headers,
+        &sha256_hex(b""),
+        creds,
+        chrono::Utc::now(),
+    );
+    let response = http_client::get()
+        .get(url.clone())
+        .headers(headers)
+        .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS))
+        .send()
+        .await
+        .map_err(|e| s3_transport_error("s3.list_failed", "列举目录", "list directory", e))?;
+    if !response.status().is_success() {
+        return Err(s3_status_error("LIST", response.status(), url.as_str()));
+    }
+    let mut bytes = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk
+            .map_err(|e| s3_transport_error("s3.list_failed", "列举目录", "list directory", e))?;
+        if bytes.len() + chunk.len() > 1024 * 1024 {
+            return Err(response_too_large_error(url.as_str(), 1024 * 1024));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    crate::services::session_sync::listing::names(&bytes, b"Key", Some(prefix), max)
+}
+
 /// Retrieve the ETag of an S3 object via HEAD. Returns `None` on 404.
 pub(crate) async fn head_object(
     creds: &S3Credentials,

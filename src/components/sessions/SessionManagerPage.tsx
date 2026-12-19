@@ -70,6 +70,7 @@ import {
 import { SessionReader } from "./reader/SessionReader";
 import { sessionKeys, useSessionTranscript } from "@/lib/query/sessions";
 import { SessionDeleteDialog, SessionSourcesDialog } from "./SessionDialogs";
+import { SessionCloudDialog } from "./SessionCloudDialog";
 import {
   canDeleteSession,
   formatRelativeTime,
@@ -218,6 +219,7 @@ export function SessionManagerPage({
   const deleteSourceRef = useRef<DeleteSource>("row");
   const [isBatchDeleting, setIsBatchDeleting] = useState(false);
   const [whereOpen, setWhereOpen] = useState(false);
+  const [cloudOpen, setCloudOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -1231,6 +1233,12 @@ export function SessionManagerPage({
                     })}
                   </DropdownMenuItem>
                 )}
+                <DropdownMenuItem
+                  className={sessionMenuItemClass}
+                  onSelect={() => setCloudOpen(true)}
+                >
+                  {t("sessionCloud.title")}
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   role="menuitemcheckbox"
@@ -1264,6 +1272,13 @@ export function SessionManagerPage({
               </DropdownMenuContent>
             </DropdownMenu>
           }
+        />
+      )}
+
+      {cloudOpen && (
+        <SessionCloudDialog
+          sessions={sessions}
+          onClose={() => setCloudOpen(false)}
         />
       )}
 
