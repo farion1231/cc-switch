@@ -3059,11 +3059,12 @@ fn model_pricing_candidates(model_id: &str) -> Vec<PricingCandidate> {
                 allow_prefix_match: false,
             });
         }
-        // AGY records some Hydrogen generations as `gemini-4-hydrogen-tiered[-<effort>]`.
-        // FIFO keeps exact variant prices ahead of this exact-only base estimate.
-        if candidate == "gemini-4-hydrogen-tiered" {
+        // AGY's `flash` / `pro` subagents record `gemini-4-hydrogen-tiered-<effort>` and
+        // `gemini-helium-tiered-<effort>`. FIFO keeps exact variant prices ahead of this
+        // exact-only base estimate.
+        if let Some(base) = known_tiered_base(&candidate) {
             queue.push_back(PricingCandidate {
-                model_id: "gemini-4-hydrogen".to_string(),
+                model_id: base.to_string(),
                 allow_prefix_match: false,
             });
         }
@@ -3280,7 +3281,7 @@ fn strip_statistics_tiered_suffix(model_id: &str) -> Option<&str> {
     let tail = model_id.rsplit_once('/').map_or(model_id, |(_, r)| r);
     let lower_tail = tail.to_ascii_lowercase();
     let normalized_tail = strip_known_model_namespace(&lower_tail).unwrap_or(lower_tail);
-    let is_known_tiered = normalized_tail == "gemini-4-hydrogen-tiered"
+    let is_known_tiered = known_tiered_base(&normalized_tail).is_some()
         || strip_gemini_flash_tiered_suffix(&normalized_tail).is_some();
     is_known_tiered.then_some(stripped)
 }
@@ -3299,6 +3300,15 @@ fn reasoning_tier_merge_targets(model_id: &str) -> Vec<&str> {
         targets.push(base_after_tiered);
     }
     targets
+}
+
+/// Base model of AGY's `-tiered` IDs that carry no `-flash` (exact IDs only).
+fn known_tiered_base(model_id: &str) -> Option<&'static str> {
+    match model_id {
+        "gemini-4-hydrogen-tiered" => Some("gemini-4-hydrogen"),
+        "gemini-helium-tiered" => Some("gemini-helium"),
+        _ => None,
+    }
 }
 
 fn strip_gemini_flash_tiered_suffix(model_id: &str) -> Option<String> {
@@ -3364,8 +3374,9 @@ fn strip_claude_thinking_suffix(model_id: &str) -> Option<String> {
 fn should_try_pricing_prefix_match(model_id: &str) -> bool {
     if matches!(
         model_id,
-        "gemini-4-hydrogen-tiered" | "gemini-4-hydrogen-orchestrator" | "gemini-flash-worker-agy"
-    ) || strip_gemini_flash_tiered_suffix(model_id).is_some()
+        "gemini-4-hydrogen-orchestrator" | "gemini-flash-worker-agy"
+    ) || known_tiered_base(model_id).is_some()
+        || strip_gemini_flash_tiered_suffix(model_id).is_some()
     {
         return false;
     }

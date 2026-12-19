@@ -2430,6 +2430,18 @@ impl Database {
                 "0.075",
                 "0",
             ),
+            // Gemini Helium (released 2026-12-18; successor to Gemini 4 Hydrogen, generation number dropped)
+            // Standard paid tier: 1.50/7.50/0.075/0 (output includes thinking; implicit cache only, 95% off).
+            // Source: https://ai.google.dev/gemini-api/docs/pricing#gemini-helium
+            // Note: Gemini 4 cache-write surcharge (1.25x input) takes effect 2027-01-12; revisit then.
+            (
+                "gemini-helium",
+                "Gemini Helium",
+                "1.50",
+                "7.50",
+                "0.075",
+                "0",
+            ),
             // Gemini 3.8 系列（2026-09-02 发布，1M 窗口）
             // 介绍价 0.75/3.75/0.075 至 2026-12-31，2027-01-01 起挂牌价 1.50/7.50/0.15；口径同 3.7 Flash，勿加豁免。
             (
