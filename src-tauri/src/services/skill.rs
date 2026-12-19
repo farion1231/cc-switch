@@ -1634,20 +1634,70 @@ impl SkillService {
             return Ok(());
         }
 
-        // 更新状态
-        skill.apps.set_enabled_for(app, enabled);
-
-        // 同步文件
-        if enabled {
-            Self::sync_to_app_dir(&skill.directory, app)?;
-        } else {
-            Self::remove_from_app(&skill.directory, app)?;
+        // Pi follows its native exists=active rule and Omp likewise has no
+        // persisted flag: the directory itself is the state, so there is no
+        // record write that could diverge from the files.
+        if matches!(app, AppType::Pi | AppType::Omp) {
+            skill.apps.set_enabled_for(app, enabled);
+            if enabled {
+                Self::sync_to_app_dir(&skill.directory, app)?;
+            } else {
+                Self::remove_from_app(&skill.directory, app)?;
+            }
+            log::info!("Skill {} 的 {:?} 状态已更新为 {}", skill.name, app, enabled);
+            return Ok(());
         }
 
-        // Pi follows its native exists=active rule; other apps keep their
-        // established persisted desired-state flags.
-        if !matches!(app, AppType::Pi | AppType::Omp) {
-            db.update_skill_apps(id, &skill.apps)?;
+        // Claude Desktop syncs no files; only the persisted flag changes, but
+        // a record deleted since the read must not silently succeed.
+        if matches!(app, AppType::ClaudeDesktop) {
+            skill.apps.set_enabled_for(app, enabled);
+            if !db.update_skill_apps(id, &skill.apps)? {
+                return Err(anyhow!("Skill no longer installed: {id}"));
+            }
+            log::info!("Skill {} 的 {:?} 状态已更新为 {}", skill.name, app, enabled);
+            return Ok(());
+        }
+
+        // 其余应用与上面的特殊分支一样：先把现有副本移入 staging，文件同步
+        // 或写库失败时回滚，避免留下没有记录的副本或删掉副本却没改记录。
+        let directory = Self::require_valid_directory(&skill.directory)?;
+        let ssot = Self::get_ssot_dir()?;
+        let native_dir = Self::get_distinct_app_skills_dir(&ssot, app)?;
+        let native = native_dir.join(&directory);
+        // Mcode 的外部同名目录受保护：staging 的 rename 不能绕过同步/删除
+        // 时的归属检查，先预检再移动。
+        if matches!(app, AppType::Mcode) && (native.exists() || Self::is_symlink(&native)) {
+            let source = ssot.join(&directory);
+            Self::ensure_pi_skill_destination_matches(&source, &native, &directory, app)?;
+        }
+        fs::create_dir_all(&native_dir)?;
+        let staging = tempfile::Builder::new()
+            .prefix(".cc-switch-toggle-")
+            .tempdir_in(&native_dir)?;
+        let previous = staging.path().join("old");
+        let existed = native.exists() || Self::is_symlink(&native);
+        if existed {
+            fs::rename(&native, &previous)?;
+        }
+        skill.apps.set_enabled_for(app, enabled);
+        let result = (|| -> Result<()> {
+            if enabled {
+                Self::sync_to_app_dir(&directory, app)?;
+            }
+            if !db.update_skill_apps(id, &skill.apps)? {
+                return Err(anyhow!("Skill no longer installed: {id}"));
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            if native.exists() || Self::is_symlink(&native) {
+                Self::remove_path(&native)?;
+            }
+            if existed {
+                fs::rename(previous, native)?;
+            }
+            return Err(error);
         }
 
         log::info!("Skill {} 的 {:?} 状态已更新为 {}", skill.name, app, enabled);

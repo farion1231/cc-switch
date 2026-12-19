@@ -1720,6 +1720,108 @@ fn agy_and_kimi_skill_toggle_rolls_back_on_database_failure() {
 
 #[test]
 #[serial_test::serial]
+fn claude_skill_toggle_rolls_back_on_database_failure() {
+    let temp = tempdir().unwrap();
+    let _home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let db = Arc::new(Database::memory().unwrap());
+    let skill = poisoned_skill("local:test-skill", "test-skill");
+    db.save_skill(&skill).unwrap();
+    let source = SkillService::get_ssot_dir().unwrap().join(&skill.directory);
+    write_skill(&source, "original");
+    let native = SkillService::get_app_skills_dir(&AppType::Claude)
+        .unwrap()
+        .join(&skill.directory);
+
+    // Enabling must not leave a copy behind when the record cannot be written.
+    db.conn
+        .lock()
+        .unwrap()
+        .execute_batch("PRAGMA query_only=ON")
+        .unwrap();
+    assert!(SkillService::toggle_app(&db, &skill.id, &AppType::Claude, true).is_err());
+    assert!(!native.exists() && !SkillService::is_symlink(&native));
+    assert!(
+        !db.get_installed_skill(&skill.id)
+            .unwrap()
+            .unwrap()
+            .apps
+            .claude
+    );
+
+    db.conn
+        .lock()
+        .unwrap()
+        .execute_batch("PRAGMA query_only=OFF")
+        .unwrap();
+    SkillService::toggle_app(&db, &skill.id, &AppType::Claude, true).unwrap();
+    let original = fs::read(native.join("SKILL.md")).unwrap();
+
+    // Disabling must keep the copy when the record cannot be written.
+    db.conn
+        .lock()
+        .unwrap()
+        .execute_batch("PRAGMA query_only=ON")
+        .unwrap();
+    assert!(SkillService::toggle_app(&db, &skill.id, &AppType::Claude, false).is_err());
+    assert_eq!(fs::read(native.join("SKILL.md")).unwrap(), original);
+    assert!(
+        db.get_installed_skill(&skill.id)
+            .unwrap()
+            .unwrap()
+            .apps
+            .claude
+    );
+}
+
+#[test]
+#[serial_test::serial]
+fn claude_skill_toggle_errors_and_rolls_back_when_record_deleted() {
+    let temp = tempdir().unwrap();
+    let _home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let db = Arc::new(Database::memory().unwrap());
+    let skill = poisoned_skill("local:test-skill", "test-skill");
+    db.save_skill(&skill).unwrap();
+    let source = SkillService::get_ssot_dir().unwrap().join(&skill.directory);
+    write_skill(&source, "original");
+    let native = SkillService::get_app_skills_dir(&AppType::Claude)
+        .unwrap()
+        .join(&skill.directory);
+
+    // Simulate the record being deleted between the read and the UPDATE, so
+    // the UPDATE affects 0 rows.
+    db.conn
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER delete_skill_before_update \
+             BEFORE UPDATE ON skills \
+             BEGIN DELETE FROM skills WHERE id = OLD.id; END;",
+        )
+        .unwrap();
+
+    let error = SkillService::toggle_app(&db, &skill.id, &AppType::Claude, true)
+        .expect_err("toggle must not silently succeed when the record is gone");
+    assert!(
+        error.to_string().contains("Skill no longer installed"),
+        "unexpected error: {error:#}"
+    );
+    assert!(!native.exists() && !SkillService::is_symlink(&native));
+
+    // Claude Desktop syncs no files, but a deleted record must still error.
+    let desktop_skill = poisoned_skill("local:desktop-skill", "desktop-skill");
+    db.save_skill(&desktop_skill).unwrap();
+    let error = SkillService::toggle_app(&db, &desktop_skill.id, &AppType::ClaudeDesktop, true)
+        .expect_err("toggle must not silently succeed when the record is gone");
+    assert!(
+        error.to_string().contains("Skill no longer installed"),
+        "unexpected error: {error:#}"
+    );
+}
+
+#[test]
+#[serial_test::serial]
 fn agy_unmanaged_copy_survives_sync_migration_and_uninstall() {
     let temp = tempdir().unwrap();
     let _home = TestHomeGuard::set(temp.path());
