@@ -503,6 +503,8 @@ fn provider_name_coalesce(log_alias: &str, provider_alias: &str) -> String {
          WHEN '_dsh_account_session' THEN 'DeepSeek Harness (OAuth)' \
          WHEN '_qoder_session' THEN 'Qoder CLI (Session)' \
          WHEN '_qoder_cn_session' THEN 'Qoder CLI CN (Session)' \
+         WHEN '_qoder_ide_session' THEN 'Qoder IDE (Session)' \
+         WHEN '_qoder_ide_cn_session' THEN 'Qoder IDE CN (Session)' \
          WHEN '_mcode_session' THEN 'MiniMax Code (Session)' \
          WHEN '_pi_session' THEN 'Pi (Session)' \
          WHEN '_zcode_session' THEN 'ZCode (Session)' \
