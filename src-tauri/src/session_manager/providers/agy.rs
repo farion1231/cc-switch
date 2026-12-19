@@ -1612,9 +1612,6 @@ pub fn delete_session(root: &Path, path: &Path, session_id: &str) -> Result<bool
     Ok(true)
 }
 
-// `rust-version` in Cargo.toml is stale (dependencies already need 1.88); the pinned
-// toolchain (rust-toolchain.toml) has `File::try_lock`.
-#[allow(clippy::incompatible_msrv)]
 fn lock_presence(path: &Path) -> Result<Option<fs::File>, String> {
     let file = match fs::OpenOptions::new().read(true).write(true).open(path) {
         Ok(file) => file,
