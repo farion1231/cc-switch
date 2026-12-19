@@ -2897,6 +2897,8 @@
     "metrics": {
       "label": "指標",
       "more": "更多指標",
+      "totalCostHelpTitle": "總成本怎麼算",
+      "totalCostHelp": "總成本依各模型的 API 單價估算。訂閱的實際扣費和額度消耗請以服務商紀錄為準。",
       "realTotalHelpTitle": "真實消耗 Tokens 怎麼算",
       "realTotalHelp": "新增輸入 + 輸出 + 快取寫入 + 快取命中。新增輸入不含快取；部分協定（如 Gemini）不上報快取寫入，這一項可能偏低。",
       "hitRateHelpTitle": "快取命中率怎麼算",
@@ -3046,7 +3048,11 @@
     "settings": {
       "title": "用量設定",
       "pricingSummary": "依模型設定每百萬 Tokens 的價格，可從 models.dev / modelinfo.dev 同步",
-      "managePricing": "管理定價…"
+      "managePricing": "管理定價…",
+      "codexLongContextTitle": "Codex 長上下文計價",
+      "codexLongContextHelp": "輸入量含快取。開啟後，整次請求的輸入和快取按 2 倍單價、輸出按 1.5 倍單價估算。切換會同時更新訂閱和 API 請求的估算，保留原始日誌。未記錄加價的舊彙總和未標註費率的舊路由紀錄維持原價。",
+      "codexLongContextSummary": "GPT-6 單次輸入超過 272K 個 token 時計入加價。估算訂閱用量時可關閉。",
+      "codexLongContextSaveFailed": "儲存長上下文計價設定失敗"
     }
   },
   "usageScript": {

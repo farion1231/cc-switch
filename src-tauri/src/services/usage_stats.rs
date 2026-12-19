@@ -12,6 +12,7 @@ use crate::services::sql_helpers::{
 };
 use chrono::{Local, NaiveDate, TimeZone, Timelike};
 use rusqlite::{params, Connection, OptionalExtension};
+use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
@@ -480,6 +481,67 @@ fn with_legacy_pricing_tier(mut detail: RequestLogDetail) -> RequestLogDetail {
         .map(str::to_string);
     }
     detail
+}
+
+// 至少 6 位小数、不截断：只存 6 位会把极小额（几个 token、低倍率）写成 0，
+// 下次读取又被当成缺价重算。界面显示时再舍入。
+fn cost_string(value: Decimal) -> String {
+    let value = value.normalize();
+    if value.scale() < 6 {
+        format!("{value:.6}")
+    } else {
+        value.to_string()
+    }
+}
+
+/// 只从展示金额里扣除加价，保留 Fast 和供应商倍率。缺少分项的历史总价保持原样。
+fn apply_long_context_display(log: &mut RequestLogDetail, enabled: bool) {
+    if enabled || log.app_type != "codex" {
+        return;
+    }
+    log.pricing_tier = match log.pricing_tier.as_deref() {
+        Some("fast,long_context") => Some("fast".into()),
+        Some("long_context") => None,
+        _ => return,
+    };
+
+    // 输入和缓存的加价占已计金额的 1/2，输出占 1/3。
+    let mut surcharge = Decimal::ZERO;
+    for (cost, divisor) in [
+        (&mut log.input_cost_usd, Decimal::TWO),
+        (&mut log.output_cost_usd, Decimal::from(3)),
+        (&mut log.cache_read_cost_usd, Decimal::TWO),
+        (&mut log.cache_creation_cost_usd, Decimal::TWO),
+    ] {
+        let Ok(amount) = cost.parse::<Decimal>() else {
+            continue;
+        };
+        let extra = amount / divisor;
+        surcharge += extra;
+        *cost = cost_string(amount - extra);
+    }
+    if surcharge.is_zero() {
+        return;
+    }
+    let multiplier = log.cost_multiplier.trim().parse().unwrap_or(Decimal::ONE);
+    if let Ok(total) = log.total_cost_usd.parse::<Decimal>() {
+        log.total_cost_usd = cost_string((total - surcharge * multiplier).max(Decimal::ZERO));
+    }
+}
+
+/// 明细汇总和归档都用原始费用计算加价。和 with_legacy_pricing_tier 一样，只对旧会话推断档位。
+pub(crate) fn long_context_surcharge_sql() -> String {
+    let threshold = crate::proxy::usage::codex_pricing::LONG_CONTEXT_THRESHOLD;
+    format!(
+        "CASE WHEN l.app_type = 'codex' AND (
+            l.pricing_tier IN ('long_context', 'fast,long_context')
+            OR (l.pricing_tier IS NULL AND l.data_source = 'codex_session'
+                AND l.input_tokens > {threshold} AND codex_supports_tiers(l.model))
+         ) THEN MIN(CAST(l.total_cost_usd AS REAL),
+            ((l.input_cost_usd + l.cache_read_cost_usd + l.cache_creation_cost_usd) / 2.0
+             + l.output_cost_usd / 3.0) * COALESCE(NULLIF(TRIM(l.cost_multiplier), ''), 1))
+         ELSE 0 END"
+    )
 }
 
 /// SQL fragment: resolve provider_name with fallback for session-based entries.
@@ -1301,6 +1363,23 @@ fn local_day_start_rfc3339(day: NaiveDate) -> String {
 }
 
 impl Database {
+    /// 所有统计查询都用 l 表示请求明细、r 表示日汇总。
+    fn usage_cost_sql(&self) -> Result<(String, &'static str), AppError> {
+        if self.get_codex_long_context_pricing()? {
+            return Ok((
+                "CAST(l.total_cost_usd AS REAL)".into(),
+                "CAST(r.total_cost_usd AS REAL)",
+            ));
+        }
+        Ok((
+            format!(
+                "CAST(l.total_cost_usd AS REAL) - ({})",
+                long_context_surcharge_sql()
+            ),
+            "CAST(r.total_cost_usd AS REAL) - r.long_context_surcharge_usd",
+        ))
+    }
+
     /// 获取使用量汇总
     pub fn get_usage_summary(
         &self,
@@ -1310,6 +1389,7 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<UsageSummary, AppError> {
+        let (detail_cost, rollup_cost) = self.usage_cost_sql()?;
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
@@ -1343,7 +1423,7 @@ impl Database {
             FROM
                 (SELECT
                     COUNT(*) as total_requests,
-                    COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as total_cost,
+                    COALESCE(SUM({detail_cost}), 0) as total_cost,
                     COALESCE(SUM({fresh_input_detail}), 0) as total_input_tokens,
                     COALESCE(SUM(l.output_tokens), 0) as total_output_tokens,
                     COALESCE(SUM(l.cache_creation_tokens), 0) as total_cache_creation_tokens,
@@ -1352,7 +1432,7 @@ impl Database {
                  FROM proxy_request_logs l {detail_join} {where_clause}) d,
                 (SELECT
                     COALESCE(SUM(r.request_count), 0) as total_requests,
-                    COALESCE(SUM(CAST(r.total_cost_usd AS REAL)), 0) as total_cost,
+                    COALESCE(SUM({rollup_cost}), 0) as total_cost,
                     COALESCE(SUM({fresh_input_rollup}), 0) as total_input_tokens,
                     COALESCE(SUM(r.output_tokens), 0) as total_output_tokens,
                     COALESCE(SUM(r.cache_creation_tokens), 0) as total_cache_creation_tokens,
@@ -1381,6 +1461,7 @@ impl Database {
         app_type: &str,
         session_id: &str,
     ) -> Result<UsageSummary, AppError> {
+        let (detail_cost, _) = self.usage_cost_sql()?;
         let conn = lock_conn!(self.conn);
         let fresh_input = fresh_input_sql("l");
         let app_type_expr = folded_app_type_sql("l.app_type");
@@ -1388,7 +1469,7 @@ impl Database {
         let sql = format!(
             "SELECT
                 COUNT(*),
-                COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0),
+                COALESCE(SUM({detail_cost}), 0),
                 COALESCE(SUM({fresh_input}), 0),
                 COALESCE(SUM(l.output_tokens), 0),
                 COALESCE(SUM(l.cache_creation_tokens), 0),
@@ -1419,6 +1500,7 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Vec<UsageSummaryByApp>, AppError> {
+        let (detail_cost, rollup_cost) = self.usage_cost_sql()?;
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
@@ -1455,7 +1537,7 @@ impl Database {
             FROM (
                 SELECT {detail_app_type} as app_type,
                     COUNT(*) as req_count,
-                    COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as cost,
+                    COALESCE(SUM({detail_cost}), 0) as cost,
                     COALESCE(SUM({fresh_input_detail}), 0) as input_t,
                     COALESCE(SUM(l.output_tokens), 0) as output_t,
                     COALESCE(SUM(l.cache_creation_tokens), 0) as cache_create_t,
@@ -1466,7 +1548,7 @@ impl Database {
                 UNION ALL
                 SELECT {rollup_app_type} as app_type,
                     COALESCE(SUM(r.request_count), 0),
-                    COALESCE(SUM(CAST(r.total_cost_usd AS REAL)), 0),
+                    COALESCE(SUM({rollup_cost}), 0),
                     COALESCE(SUM({fresh_input_rollup}), 0),
                     COALESCE(SUM(r.output_tokens), 0),
                     COALESCE(SUM(r.cache_creation_tokens), 0),
@@ -1546,6 +1628,7 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Vec<DailyStats>, AppError> {
+        let (detail_cost, rollup_cost) = self.usage_cost_sql()?;
         let conn = lock_conn!(self.conn);
         let filter = UsageFilter {
             app_type,
@@ -1587,7 +1670,7 @@ impl Database {
                 "SELECT
                     MIN(CAST((l.created_at - ?1) / ?3 AS INTEGER), ?4) as bucket_idx,
                     COUNT(*) as request_count,
-                    COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as total_cost,
+                    COALESCE(SUM({detail_cost}), 0) as total_cost,
                     COALESCE(SUM({fresh_input} + l.output_tokens), 0) as total_tokens,
                     COALESCE(SUM({fresh_input}), 0) as total_input_tokens,
                     COALESCE(SUM(l.output_tokens), 0) as total_output_tokens,
@@ -1676,7 +1759,7 @@ impl Database {
             "SELECT
                 date(l.created_at, 'unixepoch', 'localtime') as bucket_date,
                 COUNT(*) as request_count,
-                COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as total_cost,
+                COALESCE(SUM({detail_cost}), 0) as total_cost,
                 COALESCE(SUM({fresh_input} + l.output_tokens), 0) as total_tokens,
                 COALESCE(SUM({fresh_input}), 0) as total_input_tokens,
                 COALESCE(SUM(l.output_tokens), 0) as total_output_tokens,
@@ -1731,7 +1814,7 @@ impl Database {
             "SELECT
                 r.date,
                 COALESCE(SUM(r.request_count), 0),
-                COALESCE(SUM(CAST(r.total_cost_usd AS REAL)), 0),
+                COALESCE(SUM({rollup_cost}), 0),
                 COALESCE(SUM({fresh_input_rollup} + r.output_tokens), 0),
                 COALESCE(SUM({fresh_input_rollup}), 0),
                 COALESCE(SUM(r.output_tokens), 0),
@@ -1882,6 +1965,7 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Vec<ProviderStats>, AppError> {
+        let (detail_cost, rollup_cost) = self.usage_cost_sql()?;
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
@@ -1928,7 +2012,7 @@ impl Database {
                     {detail_pname} as provider_name,
                     COUNT(*) as request_count,
                     COALESCE(SUM({real_total_detail}), 0) as total_tokens,
-                    COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as total_cost,
+                    COALESCE(SUM({detail_cost}), 0) as total_cost,
                     COALESCE(SUM(CASE WHEN l.status_code >= 200 AND l.status_code < 300 THEN 1 ELSE 0 END), 0) as success_count,
                     COALESCE(SUM(l.latency_ms), 0) as latency_sum,
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.output_tokens ELSE 0 END), 0) as speed_output,
@@ -1946,7 +2030,7 @@ impl Database {
                     {rollup_pname} as provider_name,
                     COALESCE(SUM(r.request_count), 0),
                     COALESCE(SUM({real_total_rollup}), 0),
-                    COALESCE(SUM(CAST(r.total_cost_usd AS REAL)), 0),
+                    COALESCE(SUM({rollup_cost}), 0),
                     COALESCE(SUM(r.success_count), 0),
                     COALESCE(SUM(r.avg_latency_ms * r.request_count), 0),
                     0,
@@ -2037,6 +2121,7 @@ impl Database {
         provider_name: Option<&str>,
         model: Option<&str>,
     ) -> Result<Vec<ModelStats>, AppError> {
+        let (detail_cost, rollup_cost) = self.usage_cost_sql()?;
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
@@ -2086,7 +2171,7 @@ impl Database {
                 SELECT {detail_model} as model,
                     COUNT(*) as request_count,
                     COALESCE(SUM({real_total_detail}), 0) as total_tokens,
-                    COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as total_cost,
+                    COALESCE(SUM({detail_cost}), 0) as total_cost,
                     COALESCE(SUM(CASE WHEN l.status_code >= 200 AND l.status_code < 300 THEN 1 ELSE 0 END), 0) as success_count,
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.output_tokens ELSE 0 END), 0) as speed_output,
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.latency_ms - l.first_token_ms ELSE 0 END), 0) as speed_gen_ms,
@@ -2102,7 +2187,7 @@ impl Database {
                 SELECT {rollup_model},
                     COALESCE(SUM(r.request_count), 0),
                     COALESCE(SUM({real_total_rollup}), 0),
-                    COALESCE(SUM(CAST(r.total_cost_usd AS REAL)), 0),
+                    COALESCE(SUM({rollup_cost}), 0),
                     COALESCE(SUM(r.success_count), 0),
                     0,
                     0,
@@ -2245,6 +2330,7 @@ impl Database {
         page: u32,
         page_size: u32,
     ) -> Result<PaginatedLogs, AppError> {
+        let include_long_context = self.get_codex_long_context_pricing()?;
         let conn = lock_conn!(self.conn);
 
         let filter = UsageFilter {
@@ -2335,6 +2421,7 @@ impl Database {
         for row in rows {
             let mut log = row?;
             Self::maybe_backfill_log_costs(&conn, &mut log, &mut pricing_cache)?;
+            apply_long_context_display(&mut log, include_long_context);
             logs.push(log);
         }
 
@@ -2351,6 +2438,7 @@ impl Database {
         &self,
         request_id: &str,
     ) -> Result<Option<RequestLogDetail>, AppError> {
+        let include_long_context = self.get_codex_long_context_pricing()?;
         let conn = lock_conn!(self.conn);
 
         let detail_pname = provider_name_coalesce("l", "p");
@@ -2374,6 +2462,7 @@ impl Database {
             Ok(mut detail) => {
                 let mut pricing_cache = HashMap::new();
                 Self::maybe_backfill_log_costs(&conn, &mut detail, &mut pricing_cache)?;
+                apply_long_context_display(&mut detail, include_long_context);
                 Ok(Some(detail))
             }
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
@@ -2569,6 +2658,16 @@ impl Database {
                     &log.model
                 }
             });
+        // 旧路由记录本次才补价，能确定是否用了长上下文价，但不能从供应商倍率猜 Fast。
+        if log.pricing_tier.is_none() {
+            log.pricing_tier = crate::proxy::usage::codex_pricing::pricing_tier(
+                &log.app_type,
+                model,
+                false,
+                log.input_tokens,
+            )
+            .map(str::to_owned);
+        }
         crate::proxy::usage::codex_pricing::adjust_context(
             &mut pricing,
             &log.app_type,
@@ -2612,16 +2711,6 @@ impl Database {
         let base_total = input_cost + output_cost + cache_read_cost + cache_creation_cost;
         let total_cost = base_total * multiplier;
 
-        // 至少 6 位小数、不截断：只存 6 位会把极小额（几个 token、低倍率）写成 0，
-        // 下次读取又被当成缺价重算。界面显示时再舍入。
-        fn cost_string(value: rust_decimal::Decimal) -> String {
-            let value = value.normalize();
-            if value.scale() < 6 {
-                format!("{value:.6}")
-            } else {
-                value.to_string()
-            }
-        }
         log.input_cost_usd = cost_string(input_cost);
         log.output_cost_usd = cost_string(output_cost);
         log.cache_read_cost_usd = cost_string(cache_read_cost);

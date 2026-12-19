@@ -19,6 +19,8 @@ const usageApiMock = vi.hoisted(() => ({
   getRequestLogs: vi.fn(),
   getRequestDetail: vi.fn(),
   getModelPricing: vi.fn(),
+  getCodexLongContextPricing: vi.fn().mockResolvedValue(true),
+  setCodexLongContextPricing: vi.fn(),
   getModelsDevSyncConfig: vi.fn(),
   saveModelsDevSyncConfig: vi.fn(),
   syncSessionUsage: vi.fn(),
@@ -249,6 +251,9 @@ describe("UsageDashboard (smoke)", () => {
     await user.click(more);
     expect(more).toHaveAttribute("aria-expanded", "true");
     expect(cacheWriteLabel.closest("[inert]")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "usage.metrics.totalCostHelpTitle" }),
+    ).toBeInTheDocument();
     // 点指标格切换图表画的指标
     const costCell = screen.getByRole("button", { name: /^usage\.totalCost / });
     expect(costCell).toHaveAttribute("aria-pressed", "false");
@@ -273,6 +278,22 @@ describe("UsageDashboard (smoke)", () => {
     await user.click(
       screen.getByRole("button", { name: "usage.settings.title" }),
     );
+    const toggle = await screen.findByRole("switch", {
+      name: "usage.settings.codexLongContextTitle",
+    });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    usageApiMock.setCodexLongContextPricing.mockImplementationOnce(
+      async (enabled: boolean) => {
+        const totalCost = enabled ? summary.totalCost : "30";
+        usageApiMock.getUsageSummaryByApp.mockResolvedValue([
+          { appType: "codex", summary: { ...summary, totalCost } },
+        ]);
+        emitTauriEvent("usage-log-recorded", null);
+      },
+    );
+    await user.click(toggle);
+    expect(await screen.findByText("$30.00")).toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-checked", "false");
     await user.click(
       await screen.findByRole("button", {
         name: "usage.settings.managePricing",

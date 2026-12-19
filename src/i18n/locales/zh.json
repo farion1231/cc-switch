@@ -2897,6 +2897,8 @@
     "metrics": {
       "label": "指标",
       "more": "更多指标",
+      "totalCostHelpTitle": "总成本怎么算",
+      "totalCostHelp": "总成本按各模型的 API 单价估算。订阅的实际扣费和额度消耗请以服务商记录为准。",
       "realTotalHelpTitle": "真实消耗 Tokens 怎么算",
       "realTotalHelp": "新增输入 + 输出 + 缓存写入 + 缓存命中。新增输入不含缓存；部分协议（如 Gemini）不上报缓存写入，这一项可能偏低。",
       "hitRateHelpTitle": "缓存命中率怎么算",
@@ -3046,7 +3048,11 @@
     "settings": {
       "title": "用量设置",
       "pricingSummary": "按模型设置每百万 Tokens 的价格，可从 models.dev / modelinfo.dev 同步",
-      "managePricing": "管理定价…"
+      "managePricing": "管理定价…",
+      "codexLongContextTitle": "Codex 长上下文计价",
+      "codexLongContextHelp": "输入量含缓存。开启后，整次请求的输入和缓存按 2 倍单价、输出按 1.5 倍单价估算。切换会同时更新订阅和 API 请求的估算，保留原始日志。未记录加价的旧汇总和未标注档位的旧路由记录保持原价。",
+      "codexLongContextSummary": "GPT-6 单次输入超过 272K 个 token 时计入加价。估算订阅用量时可关闭。",
+      "codexLongContextSaveFailed": "保存长上下文计价设置失败"
     }
   },
   "usageScript": {
