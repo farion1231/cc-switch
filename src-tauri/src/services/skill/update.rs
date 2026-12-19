@@ -491,6 +491,9 @@ impl SkillService {
         let skill = current_skill;
 
         let dest = ssot_dir.join(&skill.directory);
+        // 存储的是上游基线哈希；下面把白名单本地文件复制进暂存目录时，
+        // 不能让下次更新检查改用包含本地文件的目录哈希。
+        let new_hash = Self::compute_dir_hash(&source).ok();
         let mut deployments = Vec::new();
         for app in [
             AppType::Pi,
@@ -512,6 +515,19 @@ impl SkillService {
                     deployments.push((destination, deployment, app));
                 }
             }
+        }
+
+        // 更新会替换整个 Skill 目录；替换前把旧目录里显式列出的本地文件
+        // （如 `.env`、生成的 runtime.conf）带入上游副本。上游文件始终优先。
+        let preserved_local_files =
+            Self::preserve_local_files(&dest, &source, &skill.preserve_files)?;
+        if !preserved_local_files.is_empty() {
+            log::info!(
+                "更新 Skill {} 时保留 {} 个白名单中的本地文件: {}",
+                skill.directory,
+                preserved_local_files.len(),
+                preserved_local_files.join(", ")
+            );
         }
 
         // 备份旧文件
@@ -543,7 +559,6 @@ impl SkillService {
         } else {
             &dest
         };
-        let new_hash = Self::compute_dir_hash(metadata_source).ok();
         let skill_md = metadata_source.join("SKILL.md");
         let (new_name, new_description) = Self::read_skill_name_desc(&skill_md, &skill.directory);
 
@@ -576,6 +591,7 @@ impl SkillService {
             installed_at: skill.installed_at,
             content_hash: new_hash,
             updated_at: chrono::Utc::now().timestamp(),
+            preserve_files: skill.preserve_files.clone(),
         };
 
         let mut updated_skill = if skill.apps.mcode
@@ -675,6 +691,217 @@ impl SkillService {
             }
             other => other,
         }
+    }
+
+    /// 校验并规范化单个本地保留文件路径。
+    ///
+    /// 只接受 Skill 目录内的相对文件路径。反斜杠会规范成 `/`，`.` 路径段会被
+    /// 去掉；绝对路径、`..`、空路径和尾随 `/` 一律拒绝。
+    ///
+    /// 参数 `raw` 是用户输入的路径；返回规范化后的相对路径，不合法时返回 `None`。
+    pub(super) fn sanitize_preserve_file_path(raw: &str) -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.len() > 1024 || trimmed.contains('\0') {
+            return None;
+        }
+        let normalized = trimmed.replace('\\', "/");
+        if normalized.ends_with('/') {
+            return None;
+        }
+        let mut parts = Vec::new();
+        for component in Path::new(&normalized).components() {
+            match component {
+                Component::Normal(part) => parts.push(part.to_str()?.to_owned()),
+                Component::CurDir => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+            }
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        Some(parts.join("/"))
+    }
+
+    /// 设置一个 Skill 在更新时保留的本地文件白名单。
+    ///
+    /// `files` 中的每项必须是 Skill 目录内的相对文件路径；重复项会合并，去重后最多 64 项。
+    ///
+    /// # Errors
+    ///
+    /// 参数校验失败、Skill 不存在或数据库写入失败时返回错误；校验失败时不会改动已有白名单。
+    pub fn set_preserve_files(
+        db: &Arc<Database>,
+        id: &str,
+        files: &[String],
+    ) -> Result<InstalledSkill> {
+        let mut cleaned = Vec::new();
+        let mut seen = HashSet::new();
+        for raw in files {
+            let path = Self::sanitize_preserve_file_path(raw)
+                .ok_or_else(|| anyhow!("本地保留文件路径不合法: {raw:?}"))?;
+            if seen.insert(path.clone()) {
+                cleaned.push(path);
+            }
+        }
+        if cleaned.len() > 64 {
+            return Err(anyhow!("本地保留文件最多 64 项"));
+        }
+        let _state_guard = skill_state_write_guard();
+        if !db.update_skill_preserve_files(id, &cleaned)? {
+            return Err(anyhow!("Skill not found: {id}"));
+        }
+        let mut updated = db
+            .get_installed_skill(id)?
+            .ok_or_else(|| anyhow!("Skill not found: {id}"))?;
+        // 列表接口根据原生目录是否存在派生 Pi/Omp 状态；返回值也保持同样的结构。
+        updated.apps.pi = Self::skill_exists_in_app(&updated.directory, &AppType::Pi);
+        updated.apps.omp = Self::skill_exists_in_app(&updated.directory, &AppType::Omp);
+        Ok(updated)
+    }
+
+    /// 将白名单声明的本地文件从旧版本补进待安装的上游副本。
+    ///
+    /// Skill 更新会替换整个目录；`.env`、本机生成的 `runtime.conf` 这类本地
+    /// 配置如果直接丢掉，更新后就会丢失已有配置。只复制旧目录中的普通文件：
+    /// 上游归档已有的路径一律不覆盖，也不跟随符号链接。
+    ///
+    /// # Errors
+    ///
+    /// 复制文件或创建父目录发生 I/O 错误时返回错误；白名单项不存在、不是普通文件、
+    /// 上游已存在同路径或上游父路径冲突时会跳过该项并继续。
+    pub(super) fn preserve_local_files(
+        old_root: &Path,
+        new_root: &Path,
+        preserve_files: &[String],
+    ) -> Result<Vec<String>> {
+        let mut preserved = Vec::new();
+        for raw in preserve_files {
+            let Some(relative) = Self::sanitize_preserve_file_path(raw) else {
+                log::warn!("忽略非法的本地保留文件路径: {raw:?}");
+                continue;
+            };
+            let relative_path = Path::new(&relative);
+            let destination = new_root.join(relative_path);
+            let source = old_root.join(relative_path);
+            if !Self::preserve_source_parent_is_plain_dir(old_root, relative_path)? {
+                log::warn!(
+                    "跳过无法保留的本地文件 {}：旧目录的父路径不是普通目录",
+                    relative_path.display()
+                );
+                continue;
+            }
+            let metadata = match fs::symlink_metadata(&source) {
+                Ok(metadata) => metadata,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if !metadata.file_type().is_file() {
+                log::debug!("忽略非普通文件的本地保留项: {}", source.display());
+                continue;
+            }
+            if !Self::ensure_preserve_parent_is_plain_dir(new_root, relative_path)? {
+                log::warn!(
+                    "跳过无法保留的本地文件 {}：上游归档的父路径不是普通目录",
+                    relative_path.display()
+                );
+                continue;
+            }
+            match fs::symlink_metadata(&destination) {
+                Ok(_) => continue,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) => {}
+                Err(error) => return Err(error.into()),
+            }
+            fs::copy(&source, &destination).with_context(|| {
+                format!(
+                    "保留本地文件失败: {} -> {}",
+                    relative_path.display(),
+                    destination.display()
+                )
+            })?;
+            preserved.push(relative);
+        }
+        Ok(preserved)
+    }
+
+    /// 确保 `relative` 的父目录在 `root` 下是真实目录，缺失时逐级创建。
+    ///
+    /// 返回 `Ok(false)` 表示上游归档在该父路径放了文件或符号链接，应跳过这项白名单；
+    /// 创建目录的 I/O 失败返回 `Err`。
+    fn ensure_preserve_parent_is_plain_dir(root: &Path, relative: &Path) -> Result<bool> {
+        let Some(parent) = relative.parent() else {
+            return Ok(true);
+        };
+        let mut current = root.to_path_buf();
+        for component in parent.components() {
+            let Component::Normal(part) = component else {
+                return Err(anyhow!("保留本地文件的路径不合法: {}", relative.display()));
+            };
+            current.push(part);
+            match fs::symlink_metadata(&current) {
+                Ok(metadata) if metadata.file_type().is_dir() => {}
+                Ok(_) => {
+                    log::warn!(
+                        "不能保留本地文件：目标父路径不是普通目录: {}",
+                        current.display()
+                    );
+                    return Ok(false);
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+                {
+                    fs::create_dir(&current).with_context(|| {
+                        format!("创建保留本地文件的目标目录失败: {}", current.display())
+                    })?;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(true)
+    }
+
+    /// 检查只读的旧 Skill 目录中，`relative` 的每一级父目录都是真实目录。
+    ///
+    /// 返回 `Ok(false)` 表示父路径缺失、不是目录或含符号链接，应跳过该白名单项；
+    /// 其他文件系统错误返回 `Err`。
+    fn preserve_source_parent_is_plain_dir(root: &Path, relative: &Path) -> Result<bool> {
+        let Some(parent) = relative.parent() else {
+            return Ok(true);
+        };
+        let mut current = root.to_path_buf();
+        for component in parent.components() {
+            let Component::Normal(part) = component else {
+                return Ok(false);
+            };
+            current.push(part);
+            match fs::symlink_metadata(&current) {
+                Ok(metadata) if metadata.file_type().is_dir() => {}
+                Ok(_) => return Ok(false),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+                {
+                    return Ok(false);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(true)
     }
 
     /// Copy `source` into a sibling staging directory first and only then swap it

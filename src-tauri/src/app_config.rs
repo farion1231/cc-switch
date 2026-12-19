@@ -1,3 +1,5 @@
+//! 应用配置与已安装 Skill 的数据模型：应用类型、Provider 配置和设置结构。
+
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::str::FromStr;
@@ -177,6 +179,9 @@ pub struct InstalledSkill {
     /// 最近更新时间（Unix 时间戳，0 = 从未更新）
     #[serde(default)]
     pub updated_at: i64,
+    /// 更新时从旧版本保留的本地文件（相对 Skill 目录，不以 / 或 .. 开头）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preserve_files: Vec<String>,
 }
 
 /// 未管理的 Skill（在应用目录中发现但未被 CC Switch 管理）

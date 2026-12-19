@@ -1,3 +1,4 @@
+/** Skills 统一管理面板：已安装矩阵、仓库发现、更新检查及各行的操作对话框。 */
 import React, {
   useCallback,
   useEffect,
@@ -55,6 +56,7 @@ import {
   useRefreshSkillRepos,
   useRestoreSkillBackup,
   useScanUnmanagedSkills,
+  useSetSkillPreserveFiles,
   useSkillBackups,
   useSkillRepoTokenActions,
   useSkillRepoTokens,
@@ -87,6 +89,7 @@ import {
 } from "./SkillsPage";
 import { RepoManagerPanel } from "./RepoManagerPanel";
 import { SkillImportDialog } from "./SkillImportDialog";
+import { SkillPreserveFilesDialog } from "./SkillPreserveFilesDialog";
 import { SkillRestoreDialog } from "./SkillRestoreDialog";
 import { SkillsStorageSheet } from "./SkillsStorageSheet";
 import { useSkillsResync } from "./useSkillsResync";
@@ -194,6 +197,9 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [storageOpen, setStorageOpen] = useState(false);
   const [repoManagerOpen, setRepoManagerOpen] = useState(false);
+  const [preserveSkill, setPreserveSkill] = useState<InstalledSkill | null>(
+    null,
+  );
   const [dismissedUnmanaged, setDismissedUnmanaged] = useState<number | null>(
     null,
   );
@@ -246,6 +252,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const skillUpdates = updateCheck?.updates;
   const updateRepoFailures = updateCheck?.failures ?? [];
   const updateSkillMutation = useUpdateSkill();
+  const setPreserveFilesMutation = useSetSkillPreserveFiles();
   const { resync: resyncToApps, isPending: resyncPending } = useSkillsResync();
 
   const mutationPending =
@@ -257,9 +264,14 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     importMutation.isPending ||
     installFromZipMutation.isPending ||
     updateSkillMutation.isPending ||
+    setPreserveFilesMutation.isPending ||
     isUpdatingMany;
   const dialogOpen =
-    importOpen || restoreOpen || confirm !== null || repoManagerOpen;
+    importOpen ||
+    restoreOpen ||
+    confirm !== null ||
+    repoManagerOpen ||
+    preserveSkill !== null;
   const navigationBlocked = writePending || mutationPending || dialogOpen;
   const interactionBlocked = navigationBlocked || isCheckingUpdates;
   // 外观上的禁用晚 300ms 才出现：点一个格子写得很快时不让整页按钮闪一下变灰。
@@ -1413,6 +1425,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     onFixSync={() => setStorageOpen(true)}
                     onUpdate={() => void updateIds([skill.id])}
                     onOpenDocs={() => void openDocs(skill)}
+                    onPreserveFiles={() => setPreserveSkill(skill)}
                     onCopyName={() => void copyName(skill)}
                     onOpenDir={() => void openDirectory(skill)}
                     onUninstall={() => {
@@ -1846,6 +1859,30 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
         />
       )}
 
+      {preserveSkill && (
+        <SkillPreserveFilesDialog
+          skill={preserveSkill}
+          isSaving={setPreserveFilesMutation.isPending}
+          onSave={(files) => {
+            setPreserveFilesMutation.mutate(
+              { id: preserveSkill.id, files },
+              {
+                onSuccess: () => {
+                  setPreserveSkill(null);
+                  toast.success(t("skillsPage.preserveDialog.saved"));
+                },
+                onError: (error) => {
+                  toast.error(t("common.error"), {
+                    description: extractErrorMessage(error) || String(error),
+                  });
+                },
+              },
+            );
+          }}
+          onClose={() => setPreserveSkill(null)}
+        />
+      )}
+
       <SkillRestoreDialog
         open={restoreOpen}
         backups={skillBackups}
@@ -1911,6 +1948,7 @@ interface InstalledRowProps {
   onFixSync: () => void;
   onUpdate: () => void;
   onOpenDocs: () => void;
+  onPreserveFiles: () => void;
   onCopyName: () => void;
   onOpenDir: () => void;
   onUninstall: () => void;
@@ -1934,6 +1972,7 @@ function InstalledRow({
   onFixSync,
   onUpdate,
   onOpenDocs,
+  onPreserveFiles,
   onCopyName,
   onOpenDir,
   onUninstall,
@@ -2106,6 +2145,11 @@ function InstalledRow({
             {(skill.readmeUrl || hasRepo) && (
               <DropdownMenuItem onSelect={onOpenDocs}>
                 {t("mcpPage.openDocs")}
+              </DropdownMenuItem>
+            )}
+            {hasRepo && (
+              <DropdownMenuItem onSelect={onPreserveFiles}>
+                {t("skillsPage.preserveDialog.menu")}
               </DropdownMenuItem>
             )}
             <DropdownMenuItem onSelect={onOpenDir}>

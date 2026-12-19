@@ -5287,6 +5287,15 @@
     "rowMoreAria": "{{name}} 的更多操作",
     "rowUpdateAria": "更新 {{name}}",
     "openDir": "打开目录",
+    "preserveDialog": {
+      "menu": "更新时保留的文件…",
+      "title": "更新 {{name}} 时保留本地文件",
+      "lead": "更新会用仓库内容替换这个 Skill。下面列出的文件会从旧版本原样保留到新版本。",
+      "label": "相对 Skill 目录的文件路径（每行一个）",
+      "placeholder": ".env\nruntime.conf",
+      "hint": "不支持通配符；仓库新版本里同名的文件优先。",
+      "saved": "已保存更新时保留的本地文件"
+    },
     "uninstallEllipsis": "卸载",
     "listLabel": "已安装的 Skill",
     "noMatch": "没有匹配“{{query}}”的 Skill",
@@ -5304,7 +5313,7 @@
       "uninstallBody": "会从所有应用中移除，并删除 CC Switch 里的主副本。卸载前会自动备份到 {{path}}。",
       "uninstallManyButton": "卸载 {{count}} 个",
       "updateAll": "更新 {{count}} 个 Skill？",
-      "updateBody": "更新会用仓库里的内容替换本地目录。本地改过的地方只保留在备份里（{{path}}）。",
+      "updateBody": "更新会用仓库里的内容替换本地目录。“更新时保留的文件”会保留；其余本地改动只留在备份里（{{path}}）。",
       "updateAllButton": "更新 {{count}} 个",
       "updateListAria": "将要更新的 Skill"
     },
