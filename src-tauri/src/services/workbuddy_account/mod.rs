@@ -1499,13 +1499,6 @@ pub fn workbuddy_running_edition(edition: WorkBuddyEdition) -> bool {
     }
 }
 
-#[allow(dead_code)]
-pub fn workbuddy_running() -> bool {
-    WorkBuddyEdition::ALL
-        .into_iter()
-        .any(workbuddy_running_edition)
-}
-
 /// `tasklist /FO CSV` 的一行是不是指定 WorkBuddy 版本的进程：第一列是映像名。
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 fn is_workbuddy_tasklist_row(row: &str, edition: WorkBuddyEdition) -> bool {
