@@ -816,22 +816,36 @@ fn user_request(content: &str) -> &str {
 /// agy 把模型切换写进会话正文：`changed setting \`Model Selection\` from X to Y`。
 /// 逐条响应本身通常没有模型字段，按 step 顺序继承最近一次切换即可还原当时的模型。
 pub(crate) fn model_from_settings_change(content: &str) -> Option<String> {
-    let start = content.find("Model Selection")?;
-    let rest = &content[start..];
-    let to = rest.find(" to ")? + 4;
-    let tail = &rest[to..];
-    // 模型名里本身有点（Gemini 3.8），只把「句号 + 空格」当成句子结束。
-    let end = tail
-        .find(". ")
-        .or_else(|| tail.find('\n'))
-        .or_else(|| tail.find('`'))
-        .unwrap_or(tail.len());
-    let model = tail[..end].trim().trim_matches('.').trim();
-    if model.is_empty() || model.eq_ignore_ascii_case("none") {
-        None
+    // 提问里也可能提到 Model Selection，甚至贴了完整的切换事件。跳过请求正文，
+    // 只读 agy 追加的设置块。同一步有多次切换时，最后一次生效。
+    let metadata = if content.contains("<USER_REQUEST>") {
+        content.rsplit_once("</USER_REQUEST>")?.1
     } else {
-        Some(model.to_string())
+        content
+    };
+    if metadata.contains("<USER_SETTINGS_CHANGE>") {
+        return metadata
+            .split("<USER_SETTINGS_CHANGE>")
+            .skip(1)
+            .filter_map(|block| block.split_once("</USER_SETTINGS_CHANGE>"))
+            .flat_map(|(body, _)| body.lines())
+            .filter_map(model_change_line)
+            .last();
     }
+    // 兼容旧版没有标签、直接以事件开头的导出。
+    model_change_line(metadata.trim().lines().next()?)
+}
+
+fn model_change_line(line: &str) -> Option<String> {
+    let line = line.trim();
+    let change = line
+        .strip_prefix("The user ")
+        .unwrap_or(line)
+        .strip_prefix("changed setting `Model Selection` from ")?;
+    let (_, tail) = change.split_once(" to ")?;
+    // 模型名里本身有点（Gemini 3.8），只把「句号 + 空格」当成句子结束。
+    let model = tail.split(". ").next()?.trim().trim_end_matches('.').trim();
+    (!model.is_empty() && !model.eq_ignore_ascii_case("none")).then(|| model.to_owned())
 }
 
 pub(crate) fn timestamp(value: &Value) -> Option<i64> {
@@ -2845,6 +2859,51 @@ mod tests {
             SessionBlock::ToolResult { exit_code, .. } => assert_eq!(*exit_code, Some(0)),
             other => panic!("expected ToolResult, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn model_selection_ignores_prompt_text_and_other_metadata() {
+        let prompt = "<USER_REQUEST>Explain how to change Model Selection to Gemini 4 Hydrogen (XHigh). Do not switch.</USER_REQUEST>";
+        assert_eq!(model_from_settings_change(prompt), None);
+        assert_eq!(
+            model_from_settings_change("How do I change Model Selection to another model?"),
+            None
+        );
+        let quoted = "<USER_REQUEST><USER_SETTINGS_CHANGE>The user changed setting `Model Selection` from None to Fake.</USER_SETTINGS_CHANGE></USER_REQUEST>";
+        assert_eq!(model_from_settings_change(quoted), None);
+        let metadata = "<ADDITIONAL_METADATA>Model Selection to Fake.</ADDITIONAL_METADATA>";
+        let event = "<USER_SETTINGS_CHANGE>The user changed setting `Model Selection` from None to Gemini 3.8 Flash (High).</USER_SETTINGS_CHANGE>";
+        assert_eq!(
+            model_from_settings_change(&format!("{prompt}\n{metadata}\n{event}")).as_deref(),
+            Some("Gemini 3.8 Flash (High)")
+        );
+    }
+
+    #[test]
+    fn model_selection_uses_the_last_complete_change_and_accepts_legacy_events() {
+        let first = "changed setting `Model Selection` from None to Gemini 3.8 Flash.";
+        let last = "The user changed setting `Model Selection` from Gemini 3.8 Flash to Gemini 4 Carbon (High). No need to comment.";
+        let settings = format!(
+            "<USER_SETTINGS_CHANGE>\n{first}\n</USER_SETTINGS_CHANGE>\n\
+             <USER_SETTINGS_CHANGE>\n{last}\n</USER_SETTINGS_CHANGE>\n\
+             <USER_SETTINGS_CHANGE>\n{first}"
+        );
+        assert_eq!(
+            model_from_settings_change(&settings).as_deref(),
+            Some("Gemini 4 Carbon (High)")
+        );
+        assert_eq!(
+            model_from_settings_change(first).as_deref(),
+            Some("Gemini 3.8 Flash")
+        );
+        assert_eq!(
+            model_from_settings_change(&format!("<USER_REQUEST>{settings}")),
+            None
+        );
+        assert_eq!(
+            model_from_settings_change("changed setting `Model Selection` from X to None."),
+            None
+        );
     }
 
     #[test]
