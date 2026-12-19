@@ -244,6 +244,8 @@
       "description": "Seçtiğiniz klasörde bir terminal açılır ve {{app}}, \"{{name}}\" ayarlarıyla başlatılır. Genellikle proje klasörünüzü seçebilirsiniz.",
       "isolationTitle": "Bu terminal yalıtılmıştır",
       "isolationBody": "Bu terminal \"{{name}}\" sağlayıcısında kalır: CC Switch'te daha sonra sağlayıcı değiştirmeniz bu terminali etkilemez ve CC Switch'in o anda kullandığı sağlayıcıyı değiştirmez.",
+      "claudeOfficialTitle": "Claude.ai aboneliğine doğrudan bağlantı",
+      "claudeOfficialBody": "Bu terminal, bu resmi karta bağlı Claude.ai hesabını kullanır. Bir hesap bağlı değilse Claude Code'un mevcut oturumu kullanılır. Anthropic'e doğrudan bağlanır ve CC Switch toplama proxy'sini kullanmaz. Bu nedenle toplama modelleri burada kullanılamaz. CC Switch'teki toplama ayarlarınız değişmeden kalır.",
       "noDir": "Klasör seçilmedi",
       "choose": "Klasör Seç…",
       "change": "Değiştir…",

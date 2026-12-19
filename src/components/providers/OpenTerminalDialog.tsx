@@ -196,6 +196,8 @@ export function terminalIsIsolated(
 ): boolean {
   if (appId === "grokbuild") return false;
   if (appId === "codex") return codexHasOwnRoute(provider);
+  // Claude 官方卡在代理模式下也会以临时 settings 文件单独启动，保留 Claude Code 原生登录。
+  if (appId === "claude" && provider.category === "official") return true;
   // Copilot CLI：自带模型卡以 --model=<卡片 id>/<模型> 启动，清掉进程环境里的 BYOK 变量，
   // 只对这个 copilot 会话生效
   if (appId === "copilot") {
@@ -355,12 +357,20 @@ export function OpenTerminalDialog({
         {/* 正文单独滚动，确认按钮固定在底部：窗口矮、提示多、最近目录多时也点得到（#9478） */}
         <div className="min-h-0 flex-auto space-y-4 overflow-y-auto px-6 py-3">
           {provider && terminalIsIsolated(provider, appId) && (
-            <Notice title={t("provider.openTerminalDialog.isolationTitle")}>
+            <Notice
+              title={t(
+                appId === "claude" && provider.category === "official"
+                  ? "provider.openTerminalDialog.claudeOfficialTitle"
+                  : "provider.openTerminalDialog.isolationTitle",
+              )}
+            >
               {/* Antigravity 的 Key 卡在私有目录里有自己的 config.json，和 Claude Code 一样固定用这张卡 */}
               {t(
-                appId === "copilot"
-                  ? "provider.openTerminalDialog.isolationBodyCopilot"
-                  : "provider.openTerminalDialog.isolationBody",
+                appId === "claude" && provider.category === "official"
+                  ? "provider.openTerminalDialog.claudeOfficialBody"
+                  : appId === "copilot"
+                    ? "provider.openTerminalDialog.isolationBodyCopilot"
+                    : "provider.openTerminalDialog.isolationBody",
                 { name: provider.name },
               )}
             </Notice>

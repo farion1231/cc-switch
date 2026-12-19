@@ -244,6 +244,8 @@
       "description": "会在你选的目录里打开一个终端，并用「{{name}}」的配置启动 {{app}}。一般选你的项目文件夹。",
       "isolationTitle": "这个终端是隔离的",
       "isolationBody": "它固定使用「{{name}}」，之后在 CC Switch 里切换供应商不会影响它；它也不会改动 CC Switch 里正在使用的供应商。",
+      "claudeOfficialTitle": "官方订阅直连",
+      "claudeOfficialBody": "此终端使用这张官方卡绑定的 Claude.ai 账号；若卡片未绑定账号，则使用 Claude Code 当前登录的账号。连接直达 Anthropic，不经过 CC Switch 聚合代理，因此不能选择聚合模型。CC Switch 中的聚合配置保持不变。",
       "noDir": "还没选目录",
       "choose": "选择文件夹…",
       "change": "更换…",

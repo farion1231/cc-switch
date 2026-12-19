@@ -242,6 +242,8 @@
       "description": "선택한 폴더에서 터미널을 열고 \"{{name}}\"의 설정으로 {{app}} 실행을 시작합니다. 보통 프로젝트 폴더를 선택하면 됩니다.",
       "isolationTitle": "이 터미널은 별도로 격리되어 있습니다",
       "isolationBody": "이 터미널은 ‘{{name}}’ 설정을 계속 사용합니다. 이후 CC Switch에서 공급자를 전환해도 영향을 받지 않으며, CC Switch에서 현재 사용 중인 공급자도 바꾸지 않습니다.",
+      "claudeOfficialTitle": "Claude.ai 구독에 직접 연결",
+      "claudeOfficialBody": "이 터미널은 이 공식 카드에 연결된 Claude.ai 계정을 사용합니다. 연결된 계정이 없으면 Claude Code의 현재 로그인을 사용합니다. Anthropic에 직접 연결하며 CC Switch 집계 프록시를 거치지 않으므로 집계 모델은 사용할 수 없습니다. CC Switch의 집계 설정은 그대로 유지됩니다.",
       "noDir": "선택한 폴더가 없습니다.",
       "choose": "폴더 선택…",
       "change": "변경…",

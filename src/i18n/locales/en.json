@@ -244,6 +244,8 @@
       "description": "A terminal opens in the folder you pick and starts {{app}} with \"{{name}}\"'s settings. Usually you'd pick your project folder.",
       "isolationTitle": "This terminal is isolated",
       "isolationBody": "It stays on \"{{name}}\": switching providers in CC Switch later won't affect it, and it won't change the provider CC Switch is currently using.",
+      "claudeOfficialTitle": "Direct Claude.ai subscription session",
+      "claudeOfficialBody": "This terminal uses the Claude.ai account bound to this official card. If no account is bound, it uses Claude Code's current sign-in. It connects directly to Anthropic, bypassing CC Switch aggregation, so aggregated models are unavailable here. Your aggregation setup in CC Switch stays unchanged.",
       "noDir": "No folder selected",
       "choose": "Choose Folder…",
       "change": "Change…",
