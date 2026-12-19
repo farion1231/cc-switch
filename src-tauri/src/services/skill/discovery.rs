@@ -312,10 +312,17 @@ impl SkillService {
 
         Self::validate_repo(repo)?;
         let token = self.repo_token(&repo.host).await?;
-        let token_ref = token.as_deref();
+        let token_ref = token.as_ref();
         let platform = self.resolve_platform(&repo.host, token_ref, epoch).await;
 
-        let probed = self.probe_repo_ref(repo, platform, token_ref).await;
+        // 自定义认证只授权给归档接口，不能再把同一令牌当作 Git Basic 密码发出去。
+        let probed = match token_ref {
+            Some(t) if t.options.is_some() => None,
+            _ => {
+                self.probe_repo_ref(repo, platform, token_ref.map(|t| t.value.as_str()))
+                    .await
+            }
+        };
         if let Some(probed) = &probed {
             let probed_key = (
                 repo.host.clone(),
