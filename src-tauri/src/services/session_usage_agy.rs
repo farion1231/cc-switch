@@ -1346,6 +1346,7 @@ mod tests {
                     },
                     900,
                     Some(300),
+                    None,
                     200,
                     None,
                     None,

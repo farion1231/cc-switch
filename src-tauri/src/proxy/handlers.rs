@@ -632,6 +632,7 @@ async fn write_claude_usage_log(state: &ProxyState, log: ClaudeUsageLog) {
         log.usage,
         log.latency_ms,
         None,
+        None,
         log.is_streaming,
         log.status_code,
         Some(log.session_id),
@@ -779,7 +780,7 @@ async fn handle_claude_transform(
             Some(SseUsageCollector::new_for_converted_stream(
                 start_time,
                 Some(claude_stream_usage_event_filter),
-                move |events, first_token_ms| {
+                move |events, first_token_ms, duration_ms| {
                     let parsed = if final_delta_authoritative {
                         TokenUsage::from_converted_claude_stream_events(&events)
                     } else {
@@ -813,6 +814,7 @@ async fn handle_claude_transform(
                                 usage,
                                 latency_ms,
                                 first_token_ms,
+                                duration_ms,
                                 true,
                                 status_code,
                                 Some(session_id),
@@ -1891,6 +1893,7 @@ async fn handle_codex_xai_native_responses_rewrite(
                             usage,
                             latency_ms,
                             None,
+                            None,
                             false,
                             status.as_u16(),
                             Some(session_id),
@@ -1978,10 +1981,10 @@ async fn handle_codex_chat_to_responses_transform(
             let start_time = ctx.start_time;
             let session_id = ctx.session_id.clone();
 
-            Some(SseUsageCollector::new_for_converted_stream(
+            let collector = SseUsageCollector::new_for_converted_stream(
                 start_time,
                 Some(codex_stream_usage_event_filter),
-                move |events, first_token_ms| {
+                move |events, first_token_ms, duration_ms| {
                     let fast = super::usage::codex_pricing::stream_fast(&events, requested_fast);
                     let usage =
                         TokenUsage::from_codex_stream_events_auto(&events).unwrap_or_default();
@@ -2022,6 +2025,7 @@ async fn handle_codex_chat_to_responses_transform(
                             usage,
                             latency_ms,
                             first_token_ms,
+                            duration_ms,
                             true,
                             status.as_u16(),
                             Some(session_id),
@@ -2029,7 +2033,8 @@ async fn handle_codex_chat_to_responses_transform(
                         .await;
                     });
                 },
-            ))
+            );
+            Some(collector.with_hidden_reasoning_tracking())
         } else {
             None
         };
@@ -2147,6 +2152,7 @@ async fn handle_codex_chat_to_responses_transform(
                     reasoning_effort.as_deref(),
                     usage,
                     latency_ms,
+                    None,
                     None,
                     false,
                     status.as_u16(),
@@ -2352,6 +2358,7 @@ async fn handle_codex_anthropic_to_responses_transform(
                     usage,
                     latency_ms,
                     None,
+                    None,
                     false,
                     status.as_u16(),
                     Some(session_id),
@@ -2547,6 +2554,7 @@ async fn handle_codex_gemini_to_responses_transform(
                     usage,
                     latency_ms,
                     None,
+                    None,
                     false,
                     status.as_u16(),
                     Some(session_id),
@@ -2665,10 +2673,10 @@ fn build_codex_converted_sse_response(
         let start_time = ctx.start_time;
         let session_id = ctx.session_id.clone();
 
-        Some(SseUsageCollector::new_for_converted_stream(
+        let collector = SseUsageCollector::new_for_converted_stream(
             start_time,
             Some(codex_stream_usage_event_filter),
-            move |events, first_token_ms| {
+            move |events, first_token_ms, duration_ms| {
                 let first_token_ms = timing.first_token_ms(&events, first_token_ms);
                 let usage = TokenUsage::from_codex_stream_events_auto(&events).unwrap_or_default();
                 if !usage.has_billable_tokens() {
@@ -2703,6 +2711,7 @@ fn build_codex_converted_sse_response(
                         usage,
                         latency_ms,
                         first_token_ms,
+                        duration_ms,
                         true,
                         status.as_u16(),
                         Some(session_id),
@@ -2710,7 +2719,8 @@ fn build_codex_converted_sse_response(
                     .await;
                 });
             },
-        ))
+        );
+        Some(collector.with_hidden_reasoning_tracking())
     } else {
         None
     };
@@ -4150,6 +4160,7 @@ async fn log_usage(
     usage: TokenUsage,
     latency_ms: u64,
     first_token_ms: Option<u64>,
+    duration_ms: Option<u64>,
     is_streaming: bool,
     status_code: u16,
     session_id: Option<String>,
@@ -4194,6 +4205,7 @@ async fn log_usage(
             usage,
             latency_ms,
             first_token_ms,
+            duration_ms,
             status_code,
             session_id,
             None, // provider_type

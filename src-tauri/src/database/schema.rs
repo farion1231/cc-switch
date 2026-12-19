@@ -256,6 +256,9 @@ impl Database {
         // 10. Proxy Request Logs 表
         // pricing_model = 写入时实际用于计价的模型名（pricing_model_source 解析结果），
         // 回填按它重算；NULL 表示 v11 之前的历史行，'' 表示未计价的错误行。
+        // duration_ms 跨来源双语义：data_source='proxy' 的行是隐藏推理流的速度生成窗口
+        // 覆盖（其余 proxy 行 NULL，速度用 latency_ms - first_token_ms）；zcode_session
+        // 等会话导入行是整次请求总耗时（与 latency_ms 同值）。读侧按 data_source 隔离。
         conn.execute("CREATE TABLE IF NOT EXISTS proxy_request_logs (
             request_id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, app_type TEXT NOT NULL, model TEXT NOT NULL,
             request_model TEXT,
@@ -1018,6 +1021,8 @@ impl Database {
         .map_err(|e| AppError::Database(format!("创建 failover 索引失败: {e}")))?;
 
         // proxy_request_logs 表
+        // duration_ms：proxy 行为隐藏推理速度窗口覆盖，会话导入行（如 zcode_session）
+        // 为整次请求总耗时；速度快照只取 data_source='proxy' 的行。
         conn.execute("CREATE TABLE IF NOT EXISTS proxy_request_logs (
             request_id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, app_type TEXT NOT NULL, model TEXT NOT NULL,
             request_model TEXT,

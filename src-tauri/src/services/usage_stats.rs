@@ -135,7 +135,9 @@ pub struct ProviderStats {
     /// 汇总速度 = speed_output_tokens / (speed_generation_ms / 1000)，不是逐条平均。
     /// 日汇总（rollup）没有逐条计时，不计入。
     pub speed_output_tokens: u64,
-    /// 速度的分母：同一批请求的 (latency_ms - first_token_ms) 之和，单位毫秒。
+    /// 速度的分母：同一批请求的生成窗口之和，单位毫秒。普通请求是
+    /// (latency_ms - first_token_ms)；隐藏推理流（输出 token 含未流式下发的
+    /// reasoning tokens）用记录下来的 duration_ms 覆盖，把思考耗时算进分母。
     pub speed_generation_ms: u64,
     /// 估算速度的分子：会话日志导入的请求里，有估算耗时、输出 >= 200 token 的那些的输出之和。
     /// 和上面那组分开累计：估算的耗时含首字等待，口径不同，不能加在一起。
@@ -160,18 +162,33 @@ pub const SPEED_MIN_GENERATION_MS: i64 = 100;
 /// 不应计入速度或拉高汇总。
 pub const SPEED_MAX_TPS: i64 = 10_000;
 
+/// 速度分母（生成窗口，毫秒）。隐藏推理流（Codex/Responses 的思考帧没下发、
+/// 输出 token 却含 reasoning tokens）由写入侧把完整生成时长记进 `duration_ms`，
+/// 有正数时优先使用；其余行沿用 `latency_ms - first_token_ms`。
+///
+/// 注意 `duration_ms` 跨来源双语义：proxy 行是上述速度窗口覆盖（其余 proxy 行 NULL），
+/// zcode_session 等会话导入行是整次请求总耗时；速度查询用 `data_source = 'proxy'`
+/// 隔离，不会把会话行的总耗时当作速度覆盖。
+fn speed_generation_ms_sql(alias: &str) -> String {
+    format!(
+        "(CASE WHEN {alias}.duration_ms IS NOT NULL AND {alias}.duration_ms > 0 \
+         THEN {alias}.duration_ms ELSE {alias}.latency_ms - {alias}.first_token_ms END)"
+    )
+}
+
 /// 明细行能不能计速度的 SQL 条件（和前端 `isSpeedEligible` 同口径）。会话日志导入的行
 /// 也可能有首字（按时间戳推出来的），所以先按来源分开，不能只看有没有首字。
 fn speed_eligible_sql(alias: &str) -> String {
     let data_source = data_source_expr(alias);
+    let generation_ms = speed_generation_ms_sql(alias);
     format!(
         "{data_source} = 'proxy' \
          AND {alias}.status_code >= 200 AND {alias}.status_code < 300 \
          AND {alias}.first_token_ms IS NOT NULL \
          AND {alias}.first_token_ms >= 0 \
          AND {alias}.output_tokens >= {SPEED_MIN_OUTPUT_TOKENS} \
-         AND ({alias}.latency_ms - {alias}.first_token_ms) >= {SPEED_MIN_GENERATION_MS} \
-         AND {alias}.output_tokens * 1000 <= {SPEED_MAX_TPS} * ({alias}.latency_ms - {alias}.first_token_ms)"
+         AND {generation_ms} >= {SPEED_MIN_GENERATION_MS} \
+         AND {alias}.output_tokens * 1000 <= {SPEED_MAX_TPS} * {generation_ms}"
     )
 }
 
@@ -393,6 +410,8 @@ pub struct RequestLogDetail {
     pub is_streaming: bool,
     pub latency_ms: u64,
     pub first_token_ms: Option<u64>,
+    /// 双语义列：proxy 行是隐藏推理流的速度生成窗口覆盖（其他 proxy 行 NULL）；
+    /// zcode_session 等会话导入行是整次请求总耗时。速度计算仅对 proxy 行采用本列。
     pub duration_ms: Option<u64>,
     pub status_code: u16,
     pub error_message: Option<String>,
@@ -1891,6 +1910,7 @@ impl Database {
         let real_total_detail = real_total_tokens_sql("l");
         let real_total_rollup = real_total_tokens_sql("r");
         let speed_ok = speed_eligible_sql("l");
+        let speed_gen_ms = speed_generation_ms_sql("l");
         let est_ok = speed_estimate_eligible_sql("l");
         let fresh_input_detail = fresh_input_sql("l");
         let fresh_input_rollup = fresh_input_sql("r");
@@ -1919,7 +1939,7 @@ impl Database {
                     COALESCE(SUM(CASE WHEN l.status_code >= 200 AND l.status_code < 300 THEN 1 ELSE 0 END), 0) as success_count,
                     COALESCE(SUM(l.latency_ms), 0) as latency_sum,
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.output_tokens ELSE 0 END), 0) as speed_output,
-                    COALESCE(SUM(CASE WHEN {speed_ok} THEN l.latency_ms - l.first_token_ms ELSE 0 END), 0) as speed_gen_ms,
+                    COALESCE(SUM(CASE WHEN {speed_ok} THEN {speed_gen_ms} ELSE 0 END), 0) as speed_gen_ms,
                     COALESCE(SUM(CASE WHEN {est_ok} THEN l.output_tokens ELSE 0 END), 0) as est_output,
                     COALESCE(SUM(CASE WHEN {est_ok} THEN l.latency_ms ELSE 0 END), 0) as est_ms,
                     COALESCE(SUM(l.cache_read_tokens), 0) as cache_read,
@@ -2053,6 +2073,7 @@ impl Database {
         let detail_model = effective_model_sql("l");
         let rollup_model = effective_model_sql("r");
         let speed_ok = speed_eligible_sql("l");
+        let speed_gen_ms = speed_generation_ms_sql("l");
         let est_ok = speed_estimate_eligible_sql("l");
         let fresh_input_detail = fresh_input_sql("l");
         let fresh_input_rollup = fresh_input_sql("r");
@@ -2076,7 +2097,7 @@ impl Database {
                     COALESCE(SUM(CAST(l.total_cost_usd AS REAL)), 0) as total_cost,
                     COALESCE(SUM(CASE WHEN l.status_code >= 200 AND l.status_code < 300 THEN 1 ELSE 0 END), 0) as success_count,
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.output_tokens ELSE 0 END), 0) as speed_output,
-                    COALESCE(SUM(CASE WHEN {speed_ok} THEN l.latency_ms - l.first_token_ms ELSE 0 END), 0) as speed_gen_ms,
+                    COALESCE(SUM(CASE WHEN {speed_ok} THEN {speed_gen_ms} ELSE 0 END), 0) as speed_gen_ms,
                     COALESCE(SUM(CASE WHEN {est_ok} THEN l.output_tokens ELSE 0 END), 0) as est_output,
                     COALESCE(SUM(CASE WHEN {est_ok} THEN l.latency_ms ELSE 0 END), 0) as est_ms,
                     COALESCE(SUM(l.cache_read_tokens), 0) as cache_read,

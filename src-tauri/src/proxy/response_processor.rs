@@ -422,7 +422,9 @@ const MAX_HEAD_USAGE_EVENTS: usize = 32;
 const MAX_TAIL_USAGE_EVENTS: usize = 256;
 const MAX_PENDING_SSE_BYTES: usize = 64 * 1024 * 1024;
 
-type UsageCallbackWithTiming = Arc<dyn Fn(Vec<Value>, Option<u64>) + Send + Sync + 'static>;
+/// 回调参数：收集到的事件、语义首字时间（TTFT，毫秒）、隐藏推理流的生成窗口覆盖值（毫秒）。
+type UsageCallbackWithTiming =
+    Arc<dyn Fn(Vec<Value>, Option<u64>, Option<u64>) + Send + Sync + 'static>;
 
 #[derive(Default)]
 struct CollectedSseEvents {
@@ -460,6 +462,15 @@ pub struct SseUsageCollector {
 struct SseUsageCollectorInner {
     events: Mutex<CollectedSseEvents>,
     first_output_time: OnceLock<std::time::Instant>,
+    /// 第一个真实流事件（含 response.created / in_progress，不含 keepalive）的时间。
+    /// 隐藏推理流没有提前的思考帧时，用它作为生成起点，把思考耗时留在速度分母里。
+    first_event_time: OnceLock<std::time::Instant>,
+    /// 首个计入首字的输出事件是不是推理事件（Responses 的 reasoning item/delta）。
+    first_output_is_reasoning: AtomicBool,
+    /// 是否启用隐藏推理的生成窗口覆盖。只对 Responses 输出流（原生 Responses 透传、
+    /// Chat/Anthropic→Responses 转换流）开启；Chat Completions 透传与 Anthropic/Gemini
+    /// 输出不开启，避免把首块 delta.role 等误判成隐藏推理。
+    hidden_reasoning_tracking: AtomicBool,
     start_time: std::time::Instant,
     on_complete: UsageCallbackWithTiming,
     should_collect: Option<StreamUsageEventFilter>,
@@ -473,7 +484,7 @@ impl SseUsageCollector {
     pub fn new(
         start_time: std::time::Instant,
         should_collect: Option<StreamUsageEventFilter>,
-        callback: impl Fn(Vec<Value>, Option<u64>) + Send + Sync + 'static,
+        callback: impl Fn(Vec<Value>, Option<u64>, Option<u64>) + Send + Sync + 'static,
     ) -> Self {
         Self::build(start_time, should_collect, false, callback)
     }
@@ -487,7 +498,7 @@ impl SseUsageCollector {
     pub fn new_for_converted_stream(
         start_time: std::time::Instant,
         should_collect: Option<StreamUsageEventFilter>,
-        callback: impl Fn(Vec<Value>, Option<u64>) + Send + Sync + 'static,
+        callback: impl Fn(Vec<Value>, Option<u64>, Option<u64>) + Send + Sync + 'static,
     ) -> Self {
         Self::build(start_time, should_collect, true, callback)
     }
@@ -496,13 +507,16 @@ impl SseUsageCollector {
         start_time: std::time::Instant,
         should_collect: Option<StreamUsageEventFilter>,
         converted_stream: bool,
-        callback: impl Fn(Vec<Value>, Option<u64>) + Send + Sync + 'static,
+        callback: impl Fn(Vec<Value>, Option<u64>, Option<u64>) + Send + Sync + 'static,
     ) -> Self {
         let on_complete: UsageCallbackWithTiming = Arc::new(callback);
         Self {
             inner: Arc::new(SseUsageCollectorInner {
                 events: Mutex::new(CollectedSseEvents::default()),
                 first_output_time: OnceLock::new(),
+                first_event_time: OnceLock::new(),
+                first_output_is_reasoning: AtomicBool::new(false),
+                hidden_reasoning_tracking: AtomicBool::new(false),
                 start_time,
                 on_complete,
                 should_collect,
@@ -510,6 +524,15 @@ impl SseUsageCollector {
                 finished: AtomicBool::new(false),
             }),
         }
+    }
+
+    /// 对 Responses 输出流开启隐藏推理的生成窗口覆盖（见
+    /// [`SseUsageCollectorInner::hidden_reasoning_tracking`]）。
+    pub(crate) fn with_hidden_reasoning_tracking(self) -> Self {
+        self.inner
+            .hidden_reasoning_tracking
+            .store(true, Ordering::Relaxed);
+        self
     }
 
     pub fn should_collect(&self, data: &str) -> bool {
@@ -525,6 +548,15 @@ impl SseUsageCollector {
     /// usage 的事件，上游的开头事件不带 usage 时，首个被收下的就是结尾的
     /// completed，生成时长被压到几毫秒，TPS 随之虚高。
     pub fn observe_data(&self, event_name: Option<&str>, data: &str) {
+        let trimmed = data.trim();
+        if trimmed.is_empty() || trimmed == "[DONE]" {
+            return;
+        }
+        if self.inner.first_event_time.get().is_none()
+            && !sse_data_is_keepalive_event(event_name, trimmed)
+        {
+            let _ = self.inner.first_event_time.set(std::time::Instant::now());
+        }
         if self.inner.first_output_time.get().is_some() {
             return;
         }
@@ -534,7 +566,11 @@ impl SseUsageCollector {
             sse_data_starts_output(event_name, data)
         };
         if starts_output {
+            let reasoning = sse_data_starts_reasoning(event_name, trimmed);
             let _ = self.inner.first_output_time.set(std::time::Instant::now());
+            self.inner
+                .first_output_is_reasoning
+                .store(reasoning, Ordering::Relaxed);
         }
     }
 
@@ -563,6 +599,7 @@ impl SseUsageCollector {
             );
         }
         let events = collected.into_vec();
+        let now = std::time::Instant::now();
 
         let first_token_ms = self
             .inner
@@ -570,7 +607,109 @@ impl SseUsageCollector {
             .get()
             .map(|t| (*t - self.inner.start_time).as_millis() as u64);
 
-        (self.inner.on_complete)(events, first_token_ms);
+        // 隐藏推理：最终响应报了占输出相当比例的 reasoning tokens，但流里没有先下发任何
+        // 推理帧（思考过程不外露 / 中转把思考帧丢了）。此时首字落在可见输出开始时，分子
+        // 却含全部推理 token；生成窗口改从首个真实流事件（或请求开始）算起，首字本身保留
+        // 给 TTFT。仅对 Responses 输出流生效（Chat 透传的 delta.role 已有自己的首字口径）。
+        let hidden_reasoning = self.inner.hidden_reasoning_tracking.load(Ordering::Relaxed)
+            && first_token_ms.is_some()
+            && !self.inner.first_output_is_reasoning.load(Ordering::Relaxed)
+            && stream_reports_reasoning(&events);
+        let speed_generation_ms = hidden_reasoning
+            .then(|| {
+                let generation_start = match (
+                    self.inner.first_event_time.get(),
+                    self.inner.first_output_time.get(),
+                ) {
+                    (Some(first_event), Some(first_output))
+                        if first_output.duration_since(*first_event)
+                            >= Duration::from_millis(HIDDEN_REASONING_EVENT_GAP_MS) =>
+                    {
+                        *first_event
+                    }
+                    // 首个事件和首字在同一个缓冲块里到达时，流事件本身已经晚了，
+                    // 只能退回请求开始时刻（整段耗时都算生成时间）。
+                    _ => self.inner.start_time,
+                };
+                now.duration_since(generation_start).as_millis() as u64
+            })
+            .filter(|ms| *ms > 0);
+
+        (self.inner.on_complete)(events, first_token_ms, speed_generation_ms);
+    }
+}
+
+/// 首个流事件到首字至少差这么多毫秒，才把首出事件时刻当作隐藏推理的生成起点；
+/// 否则说明事件本身也被上游攒到快结束才发，直接用整段请求耗时。
+const HIDDEN_REASONING_EVENT_GAP_MS: u64 = 50;
+
+fn sse_data_is_keepalive_event(event_name: Option<&str>, data: &str) -> bool {
+    let event_type = match event_name.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => name.to_string(),
+        None => serde_json::from_str::<Value>(data)
+            .ok()
+            .and_then(|value| value.get("type")?.as_str().map(str::to_string))
+            .unwrap_or_default(),
+    };
+    matches!(event_type.as_str(), "ping" | "keepalive")
+}
+
+/// 最终 usage 里的 (reasoning_tokens, output_tokens)。
+/// Responses 用 `output_tokens_details.reasoning_tokens`，转换流/ Chat 形状用
+/// `completion_tokens_details.reasoning_tokens`；缺失的 reasoning 按 0 处理
+/// （空 reasoning 占位项不算隐藏推理）。
+fn final_stream_usage_tokens(events: &[Value]) -> Option<(u64, u64)> {
+    events.iter().rev().find_map(|event| {
+        let usage = event
+            .get("usage")
+            .or_else(|| event.pointer("/response/usage"))?;
+        let reasoning = usage
+            .pointer("/output_tokens_details/reasoning_tokens")
+            .and_then(Value::as_u64)
+            .or_else(|| {
+                usage
+                    .pointer("/completion_tokens_details/reasoning_tokens")
+                    .and_then(Value::as_u64)
+            });
+        let output = usage
+            .get("output_tokens")
+            .and_then(Value::as_u64)
+            .or_else(|| usage.get("completion_tokens").and_then(Value::as_u64));
+        if reasoning.is_none() && output.is_none() {
+            return None;
+        }
+        Some((reasoning.unwrap_or(0), output.unwrap_or(0)))
+    })
+}
+
+/// 隐藏推理门槛：reasoning tokens 至少占 output tokens 的四分之一才算，
+/// 少量思考 token 对速度影响有限，不值得把 response.created 之后的 prefill
+/// 等待整个并入生成窗口。
+fn stream_reports_reasoning(events: &[Value]) -> bool {
+    let Some((reasoning, output)) = final_stream_usage_tokens(events) else {
+        return false;
+    };
+    reasoning > 0 && reasoning.saturating_mul(4) >= output.max(reasoning)
+}
+
+/// 首个输出事件是不是 Responses 的推理帧（思考/推理内容），用于判断隐藏推理是否没进生成窗口。
+fn sse_data_starts_reasoning(event_name: Option<&str>, data: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<Value>(data) else {
+        return false;
+    };
+    let event_type = value
+        .get("type")
+        .and_then(Value::as_str)
+        .or_else(|| event_name.map(str::trim).filter(|name| !name.is_empty()))
+        .unwrap_or("");
+    match event_type {
+        "response.reasoning.delta"
+        | "response.reasoning_text.delta"
+        | "response.reasoning_summary_text.delta" => json_value_non_empty(value.get("delta")),
+        "response.output_item.added" => {
+            value.pointer("/item/type").and_then(Value::as_str) == Some("reasoning")
+        }
+        _ => false,
     }
 }
 
@@ -776,10 +915,10 @@ pub(crate) fn create_usage_collector(
     let session_id = ctx.session_id.clone();
     let usage_request_id = ctx.usage_request_id.clone();
 
-    Some(SseUsageCollector::new(
+    let collector = SseUsageCollector::new(
         start_time,
         parser_config.stream_event_filter,
-        move |events, first_token_ms| {
+        move |events, first_token_ms, duration_ms| {
             let fast = super::usage::codex_pricing::stream_fast(&events, requested_fast);
             if let Some(usage) = stream_parser(&events) {
                 let model = model_extractor(&events, &fallback_model);
@@ -807,6 +946,7 @@ pub(crate) fn create_usage_collector(
                         usage,
                         latency_ms,
                         first_token_ms,
+                        duration_ms,
                         true, // is_streaming
                         status_code,
                         Some(session_id),
@@ -839,6 +979,7 @@ pub(crate) fn create_usage_collector(
                         TokenUsage::default(),
                         latency_ms,
                         first_token_ms,
+                        duration_ms,
                         true, // is_streaming
                         status_code,
                         Some(session_id),
@@ -849,7 +990,12 @@ pub(crate) fn create_usage_collector(
                 log::debug!("[{tag}] 流式响应缺少 usage 统计，跳过消费记录");
             }
         },
-    ))
+    );
+    Some(if parser_config.responses_stream {
+        collector.with_hidden_reasoning_tracking()
+    } else {
+        collector
+    })
 }
 
 /// 异步记录使用量
@@ -901,6 +1047,7 @@ fn spawn_log_usage(
             usage,
             latency_ms,
             None,
+            None,
             is_streaming,
             status_code,
             Some(session_id),
@@ -938,6 +1085,7 @@ async fn log_usage_internal(
     usage: TokenUsage,
     latency_ms: u64,
     first_token_ms: Option<u64>,
+    duration_ms: Option<u64>,
     is_streaming: bool,
     status_code: u16,
     session_id: Option<String>,
@@ -999,6 +1147,7 @@ async fn log_usage_internal(
             usage,
             latency_ms,
             first_token_ms,
+            duration_ms,
             status_code,
             session_id,
             None, // provider_type
@@ -1673,6 +1822,7 @@ mod tests {
                 },
                 1,
                 None,
+                None,
                 index == 1,
                 200,
                 None,
@@ -1856,6 +2006,41 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn stream_reports_reasoning_requires_material_reasoning_token_share() {
+        // Reasoning placeholder item with reasoning_tokens == 0 must not trigger.
+        assert!(!stream_reports_reasoning(&[serde_json::json!({
+            "type": "response.completed",
+            "response": {
+                "output": [{ "type": "reasoning" }],
+                "usage": {
+                    "output_tokens": 300,
+                    "output_tokens_details": { "reasoning_tokens": 0 }
+                }
+            }
+        })]));
+        // Tiny hidden reasoning share in a large-output request does not pull prefill in.
+        assert!(!stream_reports_reasoning(&[serde_json::json!({
+            "type": "response.completed",
+            "response": {
+                "usage": {
+                    "output_tokens": 300,
+                    "output_tokens_details": { "reasoning_tokens": 5 }
+                }
+            }
+        })]));
+        // Hidden reasoning dominates the output tokens (e.g. 250 of 300).
+        assert!(stream_reports_reasoning(&[serde_json::json!({
+            "type": "response.completed",
+            "response": {
+                "usage": {
+                    "output_tokens": 300,
+                    "output_tokens_details": { "reasoning_tokens": 250 }
+                }
+            }
+        })]));
+    }
+
     /// 回归：Anthropic 流式响应在 `message_start` 后可能先经历模型思考/排队延迟才发出首个内容块，
     /// `first_token_ms` 必须落在首个真实内容事件上，不能提前记在 `message_start`。
     #[tokio::test]
@@ -1866,7 +2051,7 @@ mod tests {
         let collector = SseUsageCollector::new(
             start,
             Some(super::super::handler_config::claude_stream_usage_event_filter),
-            move |_events, first_token_ms| {
+            move |_events, first_token_ms, _| {
                 *recorded_in_cb.lock().unwrap() =
                     Some((first_token_ms, start.elapsed().as_millis() as u64));
             },
@@ -1925,7 +2110,7 @@ mod tests {
         let start = std::time::Instant::now();
         let recorded = Arc::new(std::sync::Mutex::new(None));
         let recorded_in_cb = recorded.clone();
-        let callback = move |_events, first_token_ms| {
+        let callback = move |_events, first_token_ms, _| {
             *recorded_in_cb.lock().unwrap() = Some(first_token_ms);
         };
         let collector = if converted_stream {
@@ -1950,6 +2135,167 @@ mod tests {
         recorded
             .expect("collector finished")
             .expect("first output recorded")
+    }
+
+    /// 跑完一条流，返回 (first_token_ms, 隐藏推理生成窗口覆盖值)。
+    async fn speed_timing_through(
+        stream: impl futures::Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
+        converted_stream: bool,
+    ) -> (Option<u64>, Option<u64>) {
+        let start = std::time::Instant::now();
+        let recorded = Arc::new(std::sync::Mutex::new(None));
+        let recorded_in_cb = recorded.clone();
+        let callback = move |_events, first_token_ms, speed_generation_ms| {
+            *recorded_in_cb.lock().unwrap() = Some((first_token_ms, speed_generation_ms));
+        };
+        let filter: StreamUsageEventFilter =
+            super::super::handler_config::codex_stream_usage_event_filter;
+        let collector = if converted_stream {
+            SseUsageCollector::new_for_converted_stream(start, Some(filter), callback)
+        } else {
+            SseUsageCollector::new(start, Some(filter), callback)
+        }
+        .with_hidden_reasoning_tracking();
+        let stream = create_logged_passthrough_stream_with_terminal_hook(
+            stream,
+            "test",
+            Some(collector),
+            StreamingTimeoutConfig {
+                first_byte_timeout: 0,
+                idle_timeout: 0,
+            },
+            None,
+            None,
+        );
+        futures::pin_mut!(stream);
+        while stream.next().await.is_some() {}
+        let result = (*recorded.lock().unwrap()).expect("collector finished");
+        result
+    }
+
+    /// 回归（P1）：Chat Completions 透传（converted_stream=false）首块 delta.role 会设首字，
+    /// 尾块 reasoning_tokens > 0 时不能把整段 prefill 覆盖进 duration_ms。
+    #[tokio::test]
+    async fn chat_completions_passthrough_does_not_record_generation_window() {
+        let start = std::time::Instant::now();
+        let recorded = Arc::new(std::sync::Mutex::new(None));
+        let recorded_in_cb = recorded.clone();
+        let collector = SseUsageCollector::new(
+            start,
+            Some(super::super::handler_config::codex_stream_usage_event_filter),
+            move |_events, first_token_ms, duration_ms| {
+                *recorded_in_cb.lock().unwrap() = Some((first_token_ms, duration_ms));
+            },
+        );
+        let upstream = async_stream::stream! {
+            yield Ok::<_, std::io::Error>(Bytes::from(
+                "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n",
+            ));
+            tokio::time::sleep(Duration::from_millis(HIDDEN_REASONING_MS)).await;
+            yield Ok(Bytes::from(
+                "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n",
+            ));
+            yield Ok(Bytes::from(
+                "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":300,\"completion_tokens_details\":{\"reasoning_tokens\":250}}}\n\n",
+            ));
+            yield Ok(Bytes::from("data: [DONE]\n\n"));
+        };
+        let stream = create_logged_passthrough_stream_with_terminal_hook(
+            upstream,
+            "test",
+            Some(collector),
+            StreamingTimeoutConfig {
+                first_byte_timeout: 0,
+                idle_timeout: 0,
+            },
+            None,
+            None,
+        );
+        futures::pin_mut!(stream);
+        while stream.next().await.is_some() {}
+        let (first_token_ms, duration_ms) =
+            (*recorded.lock().unwrap()).expect("collector finished");
+        assert!(
+            first_token_ms.is_some(),
+            "delta.role still sets first_token_ms"
+        );
+        assert_eq!(
+            duration_ms, None,
+            "Chat passthrough must not override generation window"
+        );
+    }
+
+    /// 回归 #10624：Codex/Responses 流没有下发推理帧（思考过程隐藏或中转丢弃），
+    /// 但 output_tokens 含 reasoning tokens。首字要保留给 TTFT，生成窗口则必须
+    /// 把思考耗时算进去，不能用 latency − 可见首字。
+    #[tokio::test]
+    async fn hidden_reasoning_responses_keeps_ttft_and_includes_thinking_in_generation_window() {
+        let upstream = async_stream::stream! {
+            yield Ok::<_, std::io::Error>(Bytes::from(
+                "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\"}}\n\n",
+            ));
+            yield Ok(Bytes::from(
+                "event: response.in_progress\ndata: {\"type\":\"response.in_progress\"}\n\n",
+            ));
+            tokio::time::sleep(Duration::from_millis(HIDDEN_REASONING_MS)).await;
+            yield Ok(Bytes::from(
+                "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[]}}\n\n",
+            ));
+            yield Ok(Bytes::from(
+                "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n",
+            ));
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            yield Ok(Bytes::from(
+                "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"usage\":{\"input_tokens\":10,\"output_tokens\":300,\"output_tokens_details\":{\"reasoning_tokens\":250}}}}\n\n",
+            ));
+        };
+        let (first_token_ms, duration_ms) = speed_timing_through(upstream, false).await;
+        let first_token_ms = first_token_ms.expect("first token recorded");
+        let duration_ms = duration_ms.expect("hidden reasoning generation window recorded");
+        assert!(
+            first_token_ms >= HIDDEN_REASONING_MS - 10,
+            "TTFT must stay on the first visible output, got {first_token_ms}"
+        );
+        assert!(
+            duration_ms >= HIDDEN_REASONING_MS + 40,
+            "generation window must include hidden reasoning and visible streaming, got {duration_ms} (ttft {first_token_ms})"
+        );
+    }
+
+    /// 回归 #10624：Codex 接 Chat 中转、隐藏推理时，Chat→Responses 转换器在首个
+    /// 角色块只合成 response.created/in_progress，收集器不能把首字推到正文开始。
+    #[tokio::test]
+    async fn converted_chat_to_responses_hidden_reasoning_records_generation_window() {
+        let upstream = async_stream::stream! {
+            yield Ok::<_, std::io::Error>(Bytes::from(
+                "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n",
+            ));
+            tokio::time::sleep(Duration::from_millis(HIDDEN_REASONING_MS)).await;
+            yield Ok(Bytes::from(
+                "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n",
+            ));
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            yield Ok(Bytes::from(
+                "data: {\"id\":\"c1\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":300,\"completion_tokens_details\":{\"reasoning_tokens\":250}}}\n\n",
+            ));
+            yield Ok(Bytes::from("data: [DONE]\n\n"));
+        };
+        let converted =
+            super::super::providers::streaming_codex_chat::create_responses_sse_stream_from_chat_with_context(
+                upstream,
+                super::super::providers::transform_codex_chat::CodexToolContext::default(),
+            );
+        let (first_token_ms, duration_ms) = speed_timing_through(converted, true).await;
+        let first_token_ms = first_token_ms.expect("first token recorded");
+        let duration_ms = duration_ms.expect("hidden reasoning generation window recorded");
+        assert!(
+            first_token_ms >= HIDDEN_REASONING_MS - 10,
+            "TTFT must stay on the first visible output, got {first_token_ms}"
+        );
+        assert!(
+            duration_ms >= HIDDEN_REASONING_MS + 40,
+            "generation window must include hidden reasoning and visible streaming, got {duration_ms}"
+        );
     }
 
     fn chat_hidden_reasoning_upstream(
@@ -2047,7 +2393,7 @@ mod tests {
         let collector = SseUsageCollector::new(
             start,
             Some(super::super::handler_config::codex_stream_usage_event_filter),
-            move |events, first_token_ms| {
+            move |events, first_token_ms, _| {
                 *recorded_in_cb.lock().unwrap() = Some((
                     events.len(),
                     first_token_ms,
@@ -2372,6 +2718,7 @@ mod tests {
             usage,
             10,
             None,
+            None,
             false,
             200,
             None,
@@ -2426,6 +2773,7 @@ mod tests {
                 None,
                 usage,
                 10,
+                None,
                 None,
                 true,
                 200,
@@ -2491,6 +2839,7 @@ mod tests {
             None,
             usage,
             10,
+            None,
             None,
             false,
             200,
@@ -2592,6 +2941,7 @@ mod tests {
                 usage,
                 10,
                 None,
+                None,
                 false,
                 200,
                 None,
@@ -2644,7 +2994,7 @@ mod tests {
             GEMINI_PARSER_CONFIG.stream_event_filter,
             {
                 let collected = collected.clone();
-                move |events, _| {
+                move |events, _, _| {
                     *collected.lock().unwrap() = events;
                 }
             },
@@ -2689,7 +3039,7 @@ mod tests {
         let collected = Arc::new(std::sync::Mutex::new(Vec::new()));
         let collector = SseUsageCollector::new(std::time::Instant::now(), None, {
             let collected = collected.clone();
-            move |events, _| {
+            move |events, _, _| {
                 *collected.lock().unwrap() = events;
             }
         });
@@ -2754,7 +3104,7 @@ mod tests {
         let collected = Arc::new(std::sync::Mutex::new(Vec::new()));
         let collector = SseUsageCollector::new(std::time::Instant::now(), None, {
             let collected = collected.clone();
-            move |events, _| {
+            move |events, _, _| {
                 *collected.lock().unwrap() = events;
             }
         });
@@ -2814,7 +3164,7 @@ mod tests {
             Some(codex_stream_usage_event_filter),
             {
                 let collected = collected.clone();
-                move |events, _| {
+                move |events, _, _| {
                     *collected.lock().unwrap() = events;
                 }
             },
@@ -2868,7 +3218,7 @@ mod tests {
             Some(crate::proxy::handler_config::claude_stream_usage_event_filter),
             {
                 let collected = collected.clone();
-                move |events, _| {
+                move |events, _, _| {
                     *collected.lock().unwrap() = events;
                 }
             },

@@ -28,6 +28,7 @@ export interface RequestLog {
   latencyMs: number;
   /** 路由服务记的是精确首字；会话日志导入的是按时间戳推出来的估算值（看 dataSource） */
   firstTokenMs?: number;
+  /** 速度生成窗口覆盖（毫秒）：隐藏推理流写入，缺失时用 latencyMs - firstTokenMs */
   durationMs?: number;
   statusCode: number;
   errorMessage?: string;

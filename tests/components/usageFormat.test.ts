@@ -96,7 +96,7 @@ describe("usage format helpers", () => {
     ).toBe(20);
   });
 
-  it("ignores durationMs: speed is always output / (latency - first token)", () => {
+  it("prefers a recorded generation duration over latency - first token", () => {
     expect(
       getOutputTokensPerSecond({
         outputTokens: 120,
@@ -104,7 +104,27 @@ describe("usage format helpers", () => {
         firstTokenMs: 4_000,
         durationMs: 3_000,
       } as Parameters<typeof getOutputTokensPerSecond>[0]),
-    ).toBe(20);
+    ).toBe(40);
+  });
+
+  it("includes hidden reasoning time for Codex/Responses streams (#10624)", () => {
+    // 249 output tokens include ~240 hidden reasoning tokens; only 160ms after the
+    // first visible token is streamed, plus the recorded 11.56s generation window.
+    const hiddenReasoning = {
+      outputTokens: 249,
+      latencyMs: 11_660,
+      firstTokenMs: 11_500,
+      durationMs: 11_560,
+      statusCode: 200,
+    } as Parameters<typeof getOutputTokensPerSecond>[0];
+    expect(getOutputTokensPerSecond(hiddenReasoning)).toBeCloseTo(
+      249 / 11.56,
+      2,
+    );
+    // Without a recorded duration the legacy window is kept for old rows.
+    expect(
+      getOutputTokensPerSecond({ ...hiddenReasoning, durationMs: undefined }),
+    ).toBeCloseTo(249 / 0.16, 2);
   });
 
   it("does not compute speed without first-token timing (session logs, non-streaming)", () => {

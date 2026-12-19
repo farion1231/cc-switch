@@ -90,6 +90,9 @@ pub struct RequestLog {
     pub cost: Option<CostBreakdown>,
     pub latency_ms: u64,
     pub first_token_ms: Option<u64>,
+    /// 速度生成窗口覆盖（毫秒）：仅隐藏推理流（输出 token 含未流式下发的
+    /// reasoning tokens）写入，避免用可见首字把思考耗时从分母里扣掉。
+    pub duration_ms: Option<u64>,
     pub status_code: u16,
     pub error_message: Option<String>,
     pub session_id: Option<String>,
@@ -208,10 +211,10 @@ impl<'a> UsageLogger<'a> {
                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
                 input_token_semantics,
                 input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
-                latency_ms, first_token_ms, status_code, error_message, session_id,
+                latency_ms, first_token_ms, duration_ms, status_code, error_message, session_id,
                 provider_type, is_streaming, cost_multiplier, created_at, reasoning_effort,
                 pricing_tier
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)"
         );
         let affected_rows = conn
             .execute(
@@ -235,6 +238,7 @@ impl<'a> UsageLogger<'a> {
                     total_cost,
                     log.latency_ms as i64,
                     log.first_token_ms.map(|v| v as i64),
+                    log.duration_ms.map(|v| v as i64),
                     log.status_code as i64,
                     error_message,
                     log.session_id,
@@ -322,6 +326,7 @@ impl<'a> UsageLogger<'a> {
             cost: None,
             latency_ms,
             first_token_ms: None,
+            duration_ms: None,
             status_code,
             error_message: Some(error_message),
             session_id,
@@ -378,6 +383,7 @@ impl<'a> UsageLogger<'a> {
         usage: TokenUsage,
         latency_ms: u64,
         first_token_ms: Option<u64>,
+        duration_ms: Option<u64>,
         status_code: u16,
         session_id: Option<String>,
         provider_type: Option<String>,
@@ -428,6 +434,7 @@ impl<'a> UsageLogger<'a> {
             cost,
             latency_ms,
             first_token_ms,
+            duration_ms,
             status_code,
             error_message: None,
             session_id,
@@ -479,6 +486,7 @@ mod tests {
                     ..Default::default()
                 },
                 1,
+                None,
                 None,
                 200,
                 None,
@@ -534,6 +542,7 @@ mod tests {
             },
             1,
             None,
+            None,
             200,
             None,
             None,
@@ -585,6 +594,7 @@ mod tests {
             cost: None,
             latency_ms: 10,
             first_token_ms: Some(2),
+            duration_ms: None,
             status_code: 200,
             error_message: None,
             session_id: None,
@@ -614,6 +624,7 @@ mod tests {
                     ..Default::default()
                 },
                 10,
+                None,
                 None,
                 200,
                 None,
@@ -727,6 +738,7 @@ mod tests {
             usage,
             100,
             None,
+            None,
             200,
             None,
             Some("claude".to_string()),
@@ -744,6 +756,30 @@ mod tests {
             .unwrap();
         assert_eq!(count, 1);
         assert_eq!(request_model, "req-model");
+        Ok(())
+    }
+
+    #[test]
+    fn request_log_persists_hidden_reasoning_generation_window() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let logger = UsageLogger::new(&db);
+        let mut log = request_log("hidden-reasoning-window", 10);
+        log.latency_ms = 11_660;
+        log.first_token_ms = Some(11_500);
+        log.duration_ms = Some(11_560);
+
+        logger.log_request(&log)?;
+
+        let conn = crate::database::lock_conn!(db.conn);
+        let (latency, first_token, duration): (i64, Option<i64>, Option<i64>) = conn.query_row(
+            "SELECT latency_ms, first_token_ms, duration_ms FROM proxy_request_logs WHERE request_id = 'hidden-reasoning-window'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        assert_eq!(
+            (latency, first_token, duration),
+            (11_660, Some(11_500), Some(11_560))
+        );
         Ok(())
     }
 
@@ -994,6 +1030,7 @@ mod tests {
             cost: None,
             latency_ms: 1,
             first_token_ms: None,
+            duration_ms: None,
             status_code: 200,
             error_message: None,
             session_id: None,
