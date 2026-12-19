@@ -14,6 +14,7 @@ use super::{
     failover_switch::FailoverSwitchManager,
     handlers,
     log_codes::srv as log_srv,
+    opaque_state_rectifier::ClaudeReasoningReplayCache,
     provider_router::ProviderRouter,
     providers::{codex_chat_history::CodexChatHistoryStore, gemini_shadow::GeminiShadowStore},
     types::*,
@@ -47,6 +48,8 @@ pub struct ProxyState {
     pub gemini_shadow: Arc<GeminiShadowStore>,
     /// Codex Chat bridge history，用于恢复 previous_response_id 指向的 tool call
     pub codex_chat_history: Arc<CodexChatHistoryStore>,
+    /// Claude 会话里已被当前上游拒绝的推理签名，用于后续请求提前整流
+    pub claude_reasoning_replay_cache: Arc<ClaudeReasoningReplayCache>,
     /// Copilot Auto 会话管理器，跨请求复用 /auto 选模结果与 token
     pub copilot_auto_sessions: Arc<AutoSessionManager>,
     /// AppHandle，用于发射事件和更新托盘菜单
@@ -102,6 +105,7 @@ impl ProxyServer {
             provider_router,
             gemini_shadow: Arc::new(GeminiShadowStore::default()),
             codex_chat_history: Arc::new(CodexChatHistoryStore::default()),
+            claude_reasoning_replay_cache: Arc::new(ClaudeReasoningReplayCache::default()),
             copilot_auto_sessions: Arc::new(AutoSessionManager::default()),
             app_handle,
             failover_manager,
