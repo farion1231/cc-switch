@@ -3696,6 +3696,87 @@ mod codex_stack {
         assert_eq!(seen.body["input"], plain["input"]);
     }
 
+    /// DeepSeek Chat 等转换桥接产出的 reasoning 条目没有可验证密文，却带了
+    /// `rs_resp_*` id。第三方原生 Responses 上游会把该 id 当成自己的状态引用并
+    /// 返回 400；发往原生 Responses 前只去掉这类 id，保留摘要与工具配对。
+    #[tokio::test]
+    async fn native_third_party_strips_unverifiable_reasoning_ids() {
+        let upstream = upstream().await;
+        let mut request = body("listed", json!([]));
+        request["store"] = json!(false);
+        request["input"] = json!([
+            {
+                "type": "reasoning",
+                "id": "rs_resp_deepseek_0",
+                "summary": [{ "type": "summary_text", "text": "kept summary" }],
+                "content": [{ "type": "reasoning_text", "text": "kept reasoning" }],
+                "encrypted_content": null
+            },
+            {
+                "type": "function_call",
+                "id": "fc_call_1",
+                "call_id": "call_1",
+                "name": "exec_command",
+                "arguments": "{}"
+            },
+            {
+                "type": "function_call_output",
+                "id": "fco_output_1",
+                "call_id": "call_1",
+                "output": "ok"
+            },
+            {
+                "type": "reasoning",
+                "id": "rs_encrypted_1",
+                "summary": [],
+                "encrypted_content": "gAAAA-upstream-state"
+            }
+        ]);
+
+        let seen = send(
+            &forwarder(false),
+            &upstream,
+            provider(&upstream, "openai_responses"),
+            "/responses",
+            request,
+        )
+        .await;
+
+        let input = seen.body["input"].as_array().unwrap();
+        assert!(input[0].get("id").is_none());
+        assert_eq!(input[0]["summary"][0]["text"], "kept summary");
+        assert_eq!(input[0]["content"][0]["text"], "kept reasoning");
+        assert_eq!(input[1]["id"], "fc_call_1");
+        assert_eq!(input[1]["call_id"], "call_1");
+        assert_eq!(input[2]["id"], "fco_output_1");
+        assert_eq!(input[2]["call_id"], "call_1");
+        assert_eq!(input[3]["id"], "rs_encrypted_1");
+    }
+
+    #[tokio::test]
+    async fn native_third_party_keeps_reasoning_ids_when_store_is_true() {
+        let upstream = upstream().await;
+        let mut request = body("listed", json!([]));
+        request["store"] = json!(true);
+        request["input"] = json!([{
+            "type": "reasoning",
+            "id": "rs_stored_1",
+            "summary": [{ "type": "summary_text", "text": "stored" }],
+            "encrypted_content": null
+        }]);
+
+        let seen = send(
+            &forwarder(false),
+            &upstream,
+            provider(&upstream, "openai_responses"),
+            "/responses",
+            request,
+        )
+        .await;
+
+        assert_eq!(seen.body["input"][0]["id"], "rs_stored_1");
+    }
+
     /// 剥身份头只针对 Codex：Claude Code 的 Stack 请求照常带着 Anthropic SDK 的请求头。
     #[tokio::test]
     async fn claude_stacked_requests_keep_sdk_headers() {
