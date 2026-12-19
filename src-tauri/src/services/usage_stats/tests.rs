@@ -54,6 +54,7 @@ fn create_legacy_nullable_logs_table(conn: &Connection) -> Result<(), AppError> 
     conn.execute(
         "CREATE TABLE proxy_request_logs (
                 request_id TEXT PRIMARY KEY,
+                provider_id TEXT,
                 app_type TEXT NOT NULL,
                 model TEXT NOT NULL,
                 request_model TEXT,
@@ -5705,6 +5706,67 @@ fn test_effective_filter_dedups_dsh_session_against_cross_app_proxy_rows() -> Re
         "0.005",
     )?;
 
+    // 5) DSH OAuth account row (`_dsh_account_session`) with identical fingerprint to
+    //    `codex-proxy-legacy` must stay visible and must not make `dsh-dup-codex-legacy` ambiguous.
+    insert_usage_log(
+        &conn,
+        "dsh-oauth-keep",
+        "dsh",
+        "_dsh_account_session",
+        "gpt-6.2-sol",
+        "dsh_session",
+        10_000,
+        544,
+        63,
+        232_448,
+        0,
+        200,
+        "0.0249628",
+    )?;
+    conn.execute(
+        "UPDATE proxy_request_logs SET input_token_semantics = ?1 WHERE request_id = 'dsh-oauth-keep'",
+        params![INPUT_TOKEN_SEMANTICS_FRESH],
+    )?;
+
+    // 6) Ambiguous many-to-one match: one proxy row matching two distinct non-OAuth DSH rows
+    //    within the dedup window must preserve both DSH rows instead of canceling both.
+    insert_usage_log(
+        &conn,
+        "codex-proxy-ambiguous",
+        "codex",
+        "openai-official",
+        "gpt-6.2-sol",
+        "proxy",
+        50_000,
+        1_200,
+        40,
+        200,
+        0,
+        200,
+        "0.008",
+    )?;
+    for id in ["dsh-ambiguous-a", "dsh-ambiguous-b"] {
+        insert_usage_log(
+            &conn,
+            id,
+            "dsh",
+            "_dsh_session",
+            "gpt-6.2-sol",
+            "dsh_session",
+            50_005,
+            1_000,
+            40,
+            200,
+            0,
+            200,
+            "0.008",
+        )?;
+        conn.execute(
+            "UPDATE proxy_request_logs SET input_token_semantics = ?1 WHERE request_id = ?2",
+            params![INPUT_TOKEN_SEMANTICS_FRESH, id],
+        )?;
+    }
+
     let query_ids = |filter: &str| -> Result<Vec<String>, AppError> {
         let sql = format!(
             "SELECT request_id FROM proxy_request_logs l WHERE {filter} ORDER BY request_id"
@@ -5718,16 +5780,20 @@ fn test_effective_filter_dedups_dsh_session_against_cross_app_proxy_rows() -> Re
 
     let expected = vec![
         "claude-proxy-alias".to_string(),
+        "codex-proxy-ambiguous".to_string(),
         "codex-proxy-legacy".to_string(),
         "codex-proxy-standalone".to_string(),
         "codex-proxy-total".to_string(),
+        "dsh-ambiguous-a".to_string(),
+        "dsh-ambiguous-b".to_string(),
         "dsh-direct-keep".to_string(),
+        "dsh-oauth-keep".to_string(),
     ];
 
     let base_filter = effective_usage_log_filter("l");
     assert_eq!(query_ids(&base_filter)?, expected);
 
-    // proxy_count (4) <= session_count (0) + dsh_count (4) -> takes NOT IN fast path
+    // proxy_count (5) <= session_count (0) + non-OAuth dsh_count (6) -> takes NOT IN fast path
     let range_filter = effective_usage_log_filter_for_range(&conn, "l", None, None)?;
     assert!(
         range_filter.contains("NOT IN"),
@@ -5818,6 +5884,42 @@ fn test_has_matching_proxy_usage_log_matches_dsh_session_with_normalized_input(
         ..key
     };
     assert!(!has_matching_proxy_usage_log(&conn, &error_status_key)?);
+
+    // An existing OAuth DSH row does not consume the proxy row.
+    insert_usage_log(
+        &conn,
+        "dsh-oauth-existing",
+        "dsh",
+        "_dsh_account_session",
+        "gpt-6.2-sol",
+        "dsh_session",
+        10_000,
+        544,
+        63,
+        232_448,
+        0,
+        200,
+        "0.0249628",
+    )?;
+    assert!(has_matching_proxy_usage_log(&conn, &key)?);
+
+    // An existing non-OAuth DSH row already matching the proxy row makes a second match ambiguous.
+    insert_usage_log(
+        &conn,
+        "dsh-existing-non-oauth",
+        "dsh",
+        "_dsh_session",
+        "gpt-6.2-sol",
+        "dsh_session",
+        10_000,
+        544,
+        63,
+        232_448,
+        0,
+        200,
+        "0.0249628",
+    )?;
+    assert!(!has_matching_proxy_usage_log(&conn, &key)?);
 
     Ok(())
 }
