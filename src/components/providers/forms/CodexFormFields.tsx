@@ -86,7 +86,9 @@ import {
   fetchModelsForConfig,
   fetchXaiOauthModels,
   modelFetchRequestHeaders,
+  probeCodexRemoteModelCatalog,
   showFetchModelsError,
+  type CodexRemoteCatalogProbe,
   type FetchedModel,
 } from "@/lib/api/model-fetch";
 import { CustomUserAgentField } from "./CustomUserAgentField";
@@ -229,6 +231,9 @@ interface CodexFormFieldsProps {
   onPromptCacheRoutingChange: (value: PromptCacheRoutingMode) => void;
 
   // Model Catalog
+  /** 用上游 model_catalog_url 拉模型列表，不生成 cc-switch-model-catalog.json */
+  useRemoteCatalogUrl?: boolean;
+  onUseRemoteCatalogUrlChange?: (enabled: boolean) => void;
   catalogModels?: CodexCatalogModel[];
   onCatalogModelsChange?: (models: CodexCatalogModel[]) => void;
   // Auto Review (approval reviewer) model: `modelCatalog.autoReviewModel`, one of
@@ -446,6 +451,26 @@ type CatalogTier = (typeof CATALOG_TIERS)[number];
 const TIER_DEFAULT = "__default__";
 // 自动审批模型下拉的「不写覆盖、用 Codex 的默认」（Radix Select 不收空值）。
 const AUTO_REVIEW_DEFAULT = "__codex_default__";
+
+const REMOTE_CATALOG_PROBE_TEXT = {
+  checking: {
+    key: "codexConfig.remoteCatalogChecking",
+    defaultValue: "正在确认上游是否支持 Codex 的模型列表…",
+  },
+  unsupported: {
+    key: "codexConfig.remoteCatalogUnsupported",
+    defaultValue:
+      "该上游不支持 Codex 的模型列表（返回的不是 Codex 模型目录），无法打开。",
+  },
+  authFailed: {
+    key: "codexConfig.remoteCatalogAuthFailed",
+    defaultValue: "API Key 无效或无权限，暂时无法确认上游是否支持。",
+  },
+  unreachable: {
+    key: "codexConfig.remoteCatalogUnreachable",
+    defaultValue: "暂时连不上上游，无法确认是否支持。可以稍后再打开。",
+  },
+} as const;
 // Codex 不写覆盖时用的审批模型（codex-rs `DEFAULT_APPROVAL_REVIEW_PREFERRED_MODEL`）。
 const CODEX_AUTO_REVIEW_MODEL = "codex-auto-review";
 
@@ -501,6 +526,8 @@ export function CodexFormFields({
   onCodexChatReasoningChange,
   promptCacheRouting,
   onPromptCacheRoutingChange,
+  useRemoteCatalogUrl = false,
+  onUseRemoteCatalogUrlChange,
   catalogModels = [],
   autoReviewModel = "",
   onAutoReviewModelChange,
@@ -568,6 +595,65 @@ export function CodexFormFields({
   // 有模型列表的卡（两种布局）：列表第一行就是默认模型，没有单独的默认模型框；列表为空时
   // 直连布局才显示默认模型框。Grok Build 没有列表，官方卡不显示列表。
   const firstRowIsDefault = canEditCatalog && category !== "official";
+  // 「从上游地址拉取模型列表」只出现在 Codex 经典布局。打开表单时探测
+  // `{base}/models`，不支持就不能打开。Copilot、xAI 和 Grok Build 不走这条。
+  const probeRemoteCatalog =
+    variant !== "stack" &&
+    !isGrokBuild &&
+    !isCopilotPreset &&
+    !isXaiOauthPreset &&
+    firstRowIsDefault &&
+    Boolean(onUseRemoteCatalogUrlChange);
+  const probeInputs = useMemo(
+    () => ({ baseUrl: codexBaseUrl.trim(), apiKey: codexApiKey.trim() }),
+    [codexBaseUrl, codexApiKey],
+  );
+  const [openingProbeInputs] = useState(() =>
+    probeRemoteCatalog ? probeInputs : undefined,
+  );
+  const [probeStatus, setProbeStatus] = useState<{
+    inputs: typeof probeInputs;
+    result: CodexRemoteCatalogProbe | "checking";
+  }>();
+  const activeProbe = useRef<symbol | null>(null);
+  const runRemoteCatalogProbe = useCallback(
+    async (inputs: typeof probeInputs, onAllowed?: () => void) => {
+      const probe = Symbol();
+      activeProbe.current = probe;
+      setProbeStatus({ inputs, result: "checking" });
+      const result = await probeCodexRemoteModelCatalog(
+        inputs.baseUrl,
+        inputs.apiKey,
+      ).catch(() => "unreachable" as const);
+      if (activeProbe.current !== probe) return;
+      setProbeStatus({ inputs, result });
+      if (result === "supported" || result === "unreachable") onAllowed?.();
+    },
+    [],
+  );
+  useEffect(() => {
+    return () => {
+      activeProbe.current = null;
+    };
+  }, [probeInputs, probeRemoteCatalog]);
+  useEffect(() => {
+    if (!openingProbeInputs?.baseUrl || !openingProbeInputs.apiKey) return;
+    // The timer lets Strict Mode clean up its first mount before sending a request.
+    const timer = window.setTimeout(() => {
+      if (!activeProbe.current) void runRemoteCatalogProbe(openingProbeInputs);
+    });
+    return () => window.clearTimeout(timer);
+  }, [openingProbeInputs, runRemoteCatalogProbe]);
+  const remoteCatalogProbe =
+    probeStatus?.inputs === probeInputs ? probeStatus.result : "idle";
+  // 只拦打开：已经开着的随时能关。
+  const remoteCatalogBlocked =
+    remoteCatalogProbe === "checking" ||
+    (!useRemoteCatalogUrl &&
+      (!probeInputs.baseUrl ||
+        !probeInputs.apiKey ||
+        remoteCatalogProbe === "unsupported" ||
+        remoteCatalogProbe === "authFailed"));
   const canEditReasoning = Boolean(onCodexChatReasoningChange);
   const supportsThinking =
     codexChatReasoning.supportsThinking === true ||
@@ -2300,6 +2386,50 @@ export function CodexFormFields({
       {oauthSections}
       {apiKeySection}
       {endpointSection}
+
+      {probeRemoteCatalog && (
+        <div className="flex items-start justify-between gap-3 rounded-lg border border-border px-3 py-2.5">
+          <div className="space-y-1 pr-2">
+            <FormLabel>
+              {t("codexConfig.useRemoteCatalogUrlLabel", {
+                defaultValue: "从上游地址拉取模型列表",
+              })}
+            </FormLabel>
+            <p className="text-xs leading-relaxed text-fg-2">
+              {t("codexConfig.useRemoteCatalogUrlHint", {
+                defaultValue:
+                  "开启后，直连时写入 model_catalog_url 与 experimental_bearer_token，由 Codex 启动时从上游拉取模型列表，不再生成本地的 cc-switch-model-catalog.json；本地路由模式下仍使用下方的模型列表。修改后需要重启 Codex。",
+              })}
+            </p>
+            {remoteCatalogProbe !== "idle" &&
+              remoteCatalogProbe !== "supported" && (
+                <p role="status" className="text-xs leading-relaxed text-fg-2">
+                  {t(REMOTE_CATALOG_PROBE_TEXT[remoteCatalogProbe].key, {
+                    defaultValue:
+                      REMOTE_CATALOG_PROBE_TEXT[remoteCatalogProbe]
+                        .defaultValue,
+                  })}
+                </p>
+              )}
+          </div>
+          <Switch
+            checked={useRemoteCatalogUrl}
+            disabled={remoteCatalogBlocked}
+            onCheckedChange={(enabled) => {
+              if (!enabled) {
+                onUseRemoteCatalogUrlChange?.(false);
+                return;
+              }
+              void runRemoteCatalogProbe(probeInputs, () =>
+                onUseRemoteCatalogUrlChange?.(true),
+              );
+            }}
+            aria-label={t("codexConfig.useRemoteCatalogUrlLabel", {
+              defaultValue: "从上游地址拉取模型列表",
+            })}
+          />
+        </div>
+      )}
 
       {/* 模型列表 —— 生成 Codex 的模型目录（model_catalog_json）：/model 菜单列哪些模型，
           各自的窗口和思考等级。留空不生成。第一行是默认模型，子代理也从这里选。 */}

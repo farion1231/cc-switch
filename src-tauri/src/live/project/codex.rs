@@ -15,6 +15,9 @@ use std::path::Path;
 use serde_json::Value;
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value as TomlValue};
 
+use crate::codex_config::{
+    codex_remote_model_catalog_url_for_base, codex_uses_remote_model_catalog,
+};
 use crate::error::AppError;
 use crate::live::floor;
 use crate::live::patch::toml::{same_value, shape_error, TomlDocPatch};
@@ -190,6 +193,11 @@ impl CodexProjection {
         } else {
             third_party_route(&doc, input)?
         };
+        if codex_uses_remote_model_catalog(input.settings)
+            && matches!(&route, Route::Custom { table, .. } if table.contains_key("model_catalog_url"))
+        {
+            top.retain(|(key, _)| key != MODEL_CATALOG_JSON);
+        }
         Ok(Self {
             route,
             top,
@@ -436,6 +444,13 @@ fn custom_route(
     };
     if matches!(auth, RouteAuth::Headers | RouteAuth::None) {
         table.remove("requires_openai_auth");
+    }
+    if codex_uses_remote_model_catalog(input.settings) {
+        table.remove("model_catalog_json");
+        if let Some(base) = non_empty_str(table.get("base_url")) {
+            let catalog_url = codex_remote_model_catalog_url_for_base(&base)?;
+            table.insert("model_catalog_url", toml_edit::value(catalog_url));
+        }
     }
     Ok(Route::Custom { id, table, auth })
 }
@@ -1119,6 +1134,20 @@ mod tests {
         );
         assert_eq!(table.get("name").and_then(Item::as_str), Some("Relay"));
         assert_eq!(projection.top[0].0, "model");
+    }
+
+    #[test]
+    fn a_remote_catalog_replaces_the_top_level_catalog_pointer() {
+        let config = format!("model_catalog_json = '/catalog.json'\n{RELAY}");
+        let mut settings = row(json!({ "OPENAI_API_KEY": "sk-relay" }), &config);
+        settings["modelCatalog"] = json!({ "useRemoteCatalogUrl": true });
+        let projection = project(&settings).unwrap();
+        let (table, _) = custom(&projection);
+        assert_eq!(
+            table.get("model_catalog_url").and_then(Item::as_str),
+            Some("https://relay.example/v1/models?format=codex")
+        );
+        assert!(row_catalog_pointer(&projection.top).is_none());
     }
 
     #[test]

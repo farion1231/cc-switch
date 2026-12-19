@@ -216,7 +216,9 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
         .and_then(|(_, value)| value.as_str())
         .map(str::to_string);
 
-    if row_catalog_pointer(&projection.top).is_none() {
+    if row_catalog_pointer(&projection.top).is_none()
+        && !crate::codex_config::codex_uses_remote_model_catalog(&provider.settings_config)
+    {
         let config_text = projection.catalog_input_text();
         let profile = crate::proxy::providers::resolve_codex_catalog_tool_profile(provider);
         let mut catalog =

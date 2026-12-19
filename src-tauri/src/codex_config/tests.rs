@@ -4599,3 +4599,42 @@ fn read_limited_string_rejects_oversized_file() {
         "file larger than MAX_CODEX_CATALOG_BYTES must be rejected"
     );
 }
+
+#[test]
+fn remote_model_catalog_url_derives_from_base_url() {
+    let url = codex_remote_model_catalog_url_for_base("https://api.relay.example/v1").expect("url");
+    assert_eq!(url, "https://api.relay.example/v1/models?format=codex");
+    assert_eq!(
+        codex_models_probe_url_for_base("https://api.relay.example/v1", "0.177.3")
+            .expect("probe url"),
+        "https://api.relay.example/v1/models?format=codex&client_version=0.177.3"
+    );
+}
+
+#[test]
+fn remote_model_catalog_urls_preserve_base_query() {
+    let base = "https://api.relay.example/v1/?tenant=team%2Fone&region=us";
+    assert_eq!(
+        codex_remote_model_catalog_url_for_base(base).unwrap(),
+        "https://api.relay.example/v1/models?tenant=team%2Fone&region=us&format=codex"
+    );
+    assert_eq!(
+        codex_models_probe_url_for_base(base, "0.177.3").unwrap(),
+        "https://api.relay.example/v1/models?tenant=team%2Fone&region=us&format=codex&client_version=0.177.3"
+    );
+}
+
+#[test]
+fn remote_model_catalog_skips_json_catalog_plan() {
+    let settings = json!({
+        "modelCatalog": { "useRemoteCatalogUrl": true, "models": [{ "model": "gpt-5" }] },
+        "config": "model = \"gpt-5\"\n"
+    });
+    let plan = plan_codex_model_catalog(
+        &settings,
+        "model = \"gpt-5\"\n",
+        CodexCatalogToolProfile::NativeResponses,
+    )
+    .expect("plan");
+    assert!(plan.catalog.is_none());
+}
