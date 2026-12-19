@@ -253,11 +253,13 @@
       "skipPermissions": "略過權限確認",
       "extraArgs": "附加參數（選填）",
       "extraArgsPlaceholder": "例如 --debug --append-system-prompt \"簡潔回答\"",
+      "extraArgsPlaceholderAgy": "例如 --mode plan",
       "extraArgsHint": "接在啟動命令後面，只用於這次開啟的終端機。用空格分隔，含空格的值用引號括起來。",
       "agySwitchTitle": "會切換 agy 的登入",
       "agyBindingMissing": "這張卡片綁定的 Antigravity 帳號不在本機。你可以在授權中心新增該帳號，或本次使用 agy 目前的登入帳號。",
       "agyUseCurrentLogin": "本次使用 agy 目前的登入帳號",
       "agySwitchBody": "開啟前把 agy 的登入切換到 {{account}}，之後新開的 agy 都用這個帳號。",
+      "isolationBodyAgy": "這個終端機固定使用「{{name}}」，不會切換目前的供應商。agy 會為這張卡片單獨儲存權限規則，在其他地方已允許的操作可能會再次要求確認。",
       "isolationBodyCopilot": "這個終端機裡的 copilot 以 --model 選中「{{name}}」的第一個模型，只對這次工作階段生效；位址和 Key 讀自 Copilot 的 providers.json，在別的終端機裡也能用 /model 選到它。"
     },
     "name": "名稱",

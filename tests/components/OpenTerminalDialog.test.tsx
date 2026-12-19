@@ -390,6 +390,17 @@ describe("OpenTerminalDialog", () => {
     expect(
       screen.getByText("provider.openTerminalDialog.isolationTitle"),
     ).toBeInTheDocument();
+    expect(
+      screen.getByPlaceholderText(
+        "provider.openTerminalDialog.extraArgsPlaceholderAgy",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("provider.openTerminalDialog.isolationBodyAgy"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("provider.openTerminalDialog.isolationBody"),
+    ).not.toBeInTheDocument();
   });
 
   it("hides the isolation notice for the Antigravity login card", () => {
@@ -403,6 +414,11 @@ describe("OpenTerminalDialog", () => {
       } as Provider,
       "agy",
     );
+    expect(
+      screen.getByPlaceholderText(
+        "provider.openTerminalDialog.extraArgsPlaceholderAgy",
+      ),
+    ).toBeInTheDocument();
     expect(
       screen.queryByText("provider.openTerminalDialog.isolationTitle"),
     ).not.toBeInTheDocument();

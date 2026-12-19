@@ -253,11 +253,13 @@
       "skipPermissions": "İzin onaylarını atla",
       "extraArgs": "Ek argümanlar (isteğe bağlı)",
       "extraArgsPlaceholder": "örn. --debug --append-system-prompt \"Kısa yanıt ver\"",
+      "extraArgsPlaceholderAgy": "örn. --mode plan",
       "extraArgsHint": "Başlatma komutunun sonuna eklenir ve yalnızca bu terminal için geçerlidir. Boşlukla ayırın; boşluk içeren değerleri tırnak içine alın.",
       "agySwitchTitle": "Bu işlem agy'nin oturum açma hesabını değiştirir",
       "agyBindingMissing": "Bu karta bağlı Antigravity hesabı bu bilgisayarda yok. Hesabı Hesaplar bölümünden ekleyin veya bu başlatma için agy'nin mevcut oturumunu kullanın.",
       "agyUseCurrentLogin": "Bu başlatma için agy'nin mevcut oturumunu kullan",
       "agySwitchBody": "Terminal açılmadan önce agy'nin oturumu {{account}} hesabına geçirilir; bundan sonra başlatılan agy oturumları bu hesabı kullanır.",
+      "isolationBodyAgy": "Bu terminal etkin sağlayıcıyı değiştirmeden “{{name}}” kullanmaya devam eder. agy bu kartın izin kurallarını ayrı kaydettiği için başka bir yerde izin verdiğiniz işlemler için yeniden onay isteyebilir.",
       "isolationBodyCopilot": "Bu terminaldeki copilot, yalnızca bu oturum için --model ile \"{{name}}\" sağlayıcısının ilk modeliyle başlar. Uç nokta ve anahtar Copilot'un providers.json dosyasından okunur; diğer terminaller de /model ile seçebilir."
     },
     "name": "İsim",
