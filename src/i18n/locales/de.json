@@ -5301,7 +5301,7 @@
     "searchInDiscover": "In „Entdecken“ nach „{{query}}“ suchen",
     "clearFilters": "Filter zurücksetzen",
     "loadFailed": "Installierte Skills konnten nicht geladen werden",
-    "emptyTitle": "Noch keine Skills",
+    "emptyTitle": "CC Switch verwaltet noch keine Skills",
     "emptyBody": "Installieren Sie einen über „Entdecken“ oder importieren Sie Skills, die sich bereits auf diesem Computer befinden.",
     "goDiscover": "Zu „Entdecken“",
     "importCount": "Von diesem Computer importieren ({{count}})",
@@ -5371,6 +5371,14 @@
       "openAria": "{{repo}} im Browser öffnen",
       "removeAria": "Repository {{repo}} entfernen",
       "readFailed": "Lesen fehlgeschlagen"
+    },
+    "pluginSkills": {
+      "title": "Von Claude-Code-Plugins bereitgestellt",
+      "lead": "Diese Skills werden über das Plugin-System von Claude Code installiert und von Claude Code verwaltet. CC Switch listet sie nur auf.",
+      "helpTitle": "Warum sich diese nicht importieren lassen",
+      "help": "Eine Kopie hier würde in Claude Code doppelt geladen. Verwenden Sie /plugin in Claude Code, um sie zu aktivieren oder zu entfernen.",
+      "scanIncomplete": "Die Claude Code-Pluginliste konnte nicht vollständig gelesen werden. Einige Plugin-Skills fehlen möglicherweise. Prüfe installed_plugins.json und versuche es erneut.",
+      "noImportable": "Keine importierbaren Skills gefunden. Skills aus Claude-Code-Plugins ({{count}}) werden von Claude Code verwaltet."
     },
     "import": {
       "title": "Skills von diesem Computer importieren",

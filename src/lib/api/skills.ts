@@ -96,6 +96,11 @@ export interface DiscoverableSkill {
   repoBranch: string;
 }
 
+export interface UnmanagedSkillScan {
+  skills: UnmanagedSkill[];
+  pluginScanIncomplete: boolean;
+}
+
 /** 未管理的 Skill（用于导入） */
 export interface UnmanagedSkill {
   directory: string;
@@ -103,6 +108,10 @@ export interface UnmanagedSkill {
   description?: string;
   foundIn: string[];
   path: string;
+  /** 只读来源（如 Claude Code 插件提供的 skill），不可导入到 SSOT */
+  readOnly?: boolean;
+  /** 提供该 skill 的插件标识（`plugin@marketplace`） */
+  pluginId?: string;
 }
 
 /** 导入已有 Skill 时提交的应用启用状态 */
@@ -254,7 +263,7 @@ export const skillsApi = {
   },
 
   /** 扫描未管理的 Skills */
-  async scanUnmanaged(): Promise<UnmanagedSkill[]> {
+  async scanUnmanaged(): Promise<UnmanagedSkillScan> {
     return await invoke("scan_unmanaged_skills");
   },
 
