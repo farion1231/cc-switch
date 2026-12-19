@@ -133,7 +133,8 @@ fn is_display_name_of(display_name: &str, product_name: &str) -> bool {
     let Some(rest) = name.strip_prefix(&product_name.to_ascii_lowercase()) else {
         return false;
     };
-    if rest.is_empty() || rest == " desktop" {
+    let rest = rest.strip_prefix(" desktop").unwrap_or(rest);
+    if rest.is_empty() {
         return true;
     }
     rest.strip_prefix(' ').is_some_and(|version| {
@@ -184,13 +185,24 @@ fn uninstaller_dir(raw: &str) -> Option<PathBuf> {
 }
 
 /// 先按卸载注册表找 `<product_name>.exe`，再看默认安装位置。
-#[cfg(any(windows, test))]
+#[cfg(test)]
 fn detect_windows(
     product_name: &str,
     entries: &[UninstallEntry],
     default_exes: &[PathBuf],
 ) -> Option<DetectedApp> {
     let exe_name = format!("{product_name}.exe");
+    detect_windows_exes(product_name, &[exe_name.as_str()], entries, default_exes)
+}
+
+/// 先按卸载注册表找 `exe_names` 里的任意主程序，再看默认安装位置。
+#[cfg(any(windows, test))]
+fn detect_windows_exes(
+    product_name: &str,
+    exe_names: &[&str],
+    entries: &[UninstallEntry],
+    default_exes: &[PathBuf],
+) -> Option<DetectedApp> {
     let is_app = |exe: &Path| exe.is_file() && exe.parent().is_some_and(|dir| !is_vscode_ide(dir));
     let mut pathless_version = None;
     for entry in entries {
@@ -201,27 +213,43 @@ fn detect_windows(
             .display_version
             .as_deref()
             .and_then(sanitize_version)
-            .or_else(|| sanitize_version(entry.display_name.trim().get(product_name.len()..)?));
-        let candidates: Vec<PathBuf> = [
-            entry
-                .display_icon
-                .as_deref()
-                .and_then(|icon| exe_from_display_icon(icon, &exe_name)),
-            entry
-                .install_location
-                .as_deref()
-                .map(unquote)
-                .filter(|dir| !dir.is_empty())
-                .map(|dir| Path::new(dir).join(&exe_name)),
-            entry
-                .uninstall_string
-                .as_deref()
-                .and_then(uninstaller_dir)
-                .map(|dir| dir.join(&exe_name)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+            .or_else(|| {
+                let rest = entry.display_name.trim().get(product_name.len()..)?;
+                let trimmed = rest.trim_start();
+                let after_desktop = if trimmed
+                    .get(..7)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("desktop"))
+                {
+                    trimmed.get(7..)?
+                } else {
+                    rest
+                };
+                sanitize_version(after_desktop)
+            });
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        for exe_name in exe_names {
+            candidates.extend(
+                [
+                    entry
+                        .display_icon
+                        .as_deref()
+                        .and_then(|icon| exe_from_display_icon(icon, exe_name)),
+                    entry
+                        .install_location
+                        .as_deref()
+                        .map(unquote)
+                        .filter(|dir| !dir.is_empty())
+                        .map(|dir| Path::new(dir).join(exe_name)),
+                    entry
+                        .uninstall_string
+                        .as_deref()
+                        .and_then(uninstaller_dir)
+                        .map(|dir| dir.join(exe_name)),
+                ]
+                .into_iter()
+                .flatten(),
+            );
+        }
         if let Some(exe) = candidates.iter().find(|exe| is_app(exe)) {
             return Some((exe.clone(), version));
         }
@@ -257,6 +285,38 @@ fn info_plist_version(content: &str) -> Option<String> {
     sanitize_version(after_open.split_once("</string>")?.0)
 }
 
+/// Windows 上支持多个候选主程序名与默认安装目录名的探测（如 OpenCode Desktop 新旧安装包）。
+#[cfg(windows)]
+pub(crate) fn detect_windows_candidates(
+    product_name: &str,
+    exe_names: &[&str],
+    windows_dirs: &[&str],
+) -> Option<DetectedApp> {
+    let roots: Vec<PathBuf> = [
+        dirs::data_local_dir().map(|dir| dir.join("Programs")),
+        std::env::var_os("ProgramFiles")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut default_exes = Vec::new();
+    for windows_dir in windows_dirs {
+        for root in &roots {
+            for exe_name in exe_names {
+                default_exes.push(root.join(windows_dir).join(exe_name));
+            }
+        }
+    }
+    detect_windows_exes(
+        product_name,
+        exe_names,
+        &read_uninstall_entries(product_name),
+        &default_exes,
+    )
+}
+
 /// 桌面应用 `product_name` 的安装位置和版本。`windows_dir` 是 Windows 默认安装目录名。
 /// Linux 的安装方式各应用不同，由各自的配置模块检测。
 #[cfg(any(target_os = "macos", windows))]
@@ -274,21 +334,8 @@ pub(crate) fn detect(product_name: &str, windows_dir: &str) -> Option<DetectedAp
     }
     #[cfg(windows)]
     {
-        let default_exes: Vec<PathBuf> = [
-            dirs::data_local_dir().map(|dir| dir.join("Programs")),
-            std::env::var_os("ProgramFiles")
-                .filter(|dir| !dir.is_empty())
-                .map(PathBuf::from),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|root| root.join(windows_dir).join(format!("{product_name}.exe")))
-        .collect();
-        detect_windows(
-            product_name,
-            &read_uninstall_entries(product_name),
-            &default_exes,
-        )
+        let exe_name = format!("{product_name}.exe");
+        detect_windows_candidates(product_name, &[exe_name.as_str()], &[windows_dir])
     }
 }
 
@@ -429,6 +476,93 @@ mod tests {
         assert_eq!(
             detect(&[by_uninstaller], &[]),
             Some((exe, Some("2.34.0".into())))
+        );
+    }
+
+    #[test]
+    fn windows_detection_supports_multiple_exe_names_and_desktop_version_prefix() {
+        for name in [
+            "OpenCode",
+            "OpenCode Desktop",
+            "OpenCode 2.6.4",
+            "OpenCode Desktop 2.6.4",
+            "OpenCode Desktop v2.6.4",
+        ] {
+            assert!(is_display_name_of(name, "OpenCode"), "{name}");
+        }
+        for name in [
+            "OpenCode DesktopFoo",
+            "OpenCode CLI",
+            "OpenCode Desktop CLI",
+        ] {
+            assert!(!is_display_name_of(name, "OpenCode"), "{name}");
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let v26_dir = tmp.path().join("ai.opencode.desktop");
+        std::fs::create_dir_all(&v26_dir).unwrap();
+        let v26_exe = v26_dir.join("opencode-desktop.exe");
+        std::fs::write(&v26_exe, b"mz").unwrap();
+
+        let v25_dir = tmp.path().join("@opencode-aidesktop");
+        std::fs::create_dir_all(&v25_dir).unwrap();
+        let v25_exe = v25_dir.join("OpenCode.exe");
+        std::fs::write(&v25_exe, b"mz").unwrap();
+
+        let exe_names = ["opencode-desktop.exe", "OpenCode.exe"];
+        let icon = |exe: &Path| Some(format!("\"{}\",0", exe.display()));
+
+        // v2.6.x via DisplayIcon (version parsed from "OpenCode Desktop 2.6.4")
+        let by_icon = entry("OpenCode Desktop 2.6.4", None, icon(&v26_exe));
+        assert_eq!(
+            detect_windows_exes("OpenCode", &exe_names, &[by_icon], &[]),
+            Some((v26_exe.clone(), Some("2.6.4".into())))
+        );
+
+        // v2.6.x via InstallLocation
+        let by_location = UninstallEntry {
+            install_location: Some(format!("\"{}\"", v26_dir.display())),
+            ..entry("OpenCode Desktop", Some("2.6.4"), None)
+        };
+        assert_eq!(
+            detect_windows_exes("OpenCode", &exe_names, &[by_location], &[]),
+            Some((v26_exe.clone(), Some("2.6.4".into())))
+        );
+
+        // v2.6.x via UninstallString
+        let by_uninstaller = UninstallEntry {
+            uninstall_string: Some(format!(
+                "\"{}\" /S",
+                v26_dir.join("uninstall.exe").display()
+            )),
+            ..entry("OpenCode", Some("2.6.4"), None)
+        };
+        assert_eq!(
+            detect_windows_exes("OpenCode", &exe_names, &[by_uninstaller], &[]),
+            Some((v26_exe.clone(), Some("2.6.4".into())))
+        );
+
+        // v2.6.x via default_exes when registry has only a stale entry
+        let stale = entry(
+            "OpenCode Desktop 2.6.0",
+            Some("2.6.0"),
+            icon(&tmp.path().join("gone/opencode-desktop.exe")),
+        );
+        assert_eq!(
+            detect_windows_exes(
+                "OpenCode",
+                &exe_names,
+                &[stale],
+                &[v26_exe.clone(), v25_exe.clone()],
+            ),
+            Some((v26_exe, None))
+        );
+
+        // Legacy v2.5.x via DisplayIcon
+        let legacy = entry("OpenCode 2.5.1", Some("2.5.1"), icon(&v25_exe));
+        assert_eq!(
+            detect_windows_exes("OpenCode", &exe_names, &[legacy], &[]),
+            Some((v25_exe, Some("2.5.1".into())))
         );
     }
 

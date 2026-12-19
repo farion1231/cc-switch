@@ -2265,6 +2265,7 @@ fn installation_update_is_manual(
     (tool == "opencode" && install.source == "desktop")
         || desktop_managed_codex_cli(tool, &install.real)
         || desktop_managed_agy_cli(tool, Path::new(&install.path), &install.real)
+        || desktop_managed_opencode_cli(tool, Path::new(&install.path), &install.real)
         || (npm_prerelease_requires_manual_update(
             tool,
             Path::new(&install.path),

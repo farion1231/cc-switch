@@ -87,6 +87,7 @@ fn plan_and_removals(
 ) -> Result<(ToolUninstallPlan, Vec<PathBuf>), String> {
     if desktop_managed_codex_cli(tool, &inst.real)
         || desktop_managed_agy_cli(tool, Path::new(&inst.path), &inst.real)
+        || desktop_managed_opencode_cli(tool, Path::new(&inst.path), &inst.real)
     {
         return Err("This CLI is managed by the desktop application.".to_string());
     }
@@ -2249,6 +2250,28 @@ mod tests {
         std::fs::write(&agy_bin, b"MZfixture").unwrap();
         let inst = installation(&agy_bin);
         let error = plan_for_install("agy", &inst).unwrap_err();
+        assert_eq!(error, "This CLI is managed by the desktop application.");
+    }
+
+    #[test]
+    fn rejects_uninstall_of_opencode_desktop_bundled_cli() {
+        let temp = tempfile::tempdir().unwrap();
+        let desktop_dir = temp.path().join("Programs/@opencode-aidesktop");
+        let sidecar = desktop_dir.join("resources/opencode-cli.exe");
+        std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+        std::fs::write(desktop_dir.join("OpenCode.exe"), b"MZfixture").unwrap();
+        std::fs::write(&sidecar, b"MZfixture").unwrap();
+        let inst = installation(&sidecar);
+        let error = plan_for_install("opencode", &inst).unwrap_err();
+        assert_eq!(error, "This CLI is managed by the desktop application.");
+
+        let v26_dir = temp.path().join("Programs/ai.opencode.desktop");
+        let v26_sidecar = v26_dir.join("opencode-cli.exe");
+        std::fs::create_dir_all(&v26_dir).unwrap();
+        std::fs::write(v26_dir.join("opencode-desktop.exe"), b"MZfixture").unwrap();
+        std::fs::write(&v26_sidecar, b"MZfixture").unwrap();
+        let v26_inst = installation(&v26_sidecar);
+        let error = plan_for_install("opencode", &v26_inst).unwrap_err();
         assert_eq!(error, "This CLI is managed by the desktop application.");
     }
 
