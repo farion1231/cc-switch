@@ -224,6 +224,21 @@ pub async fn update_skill(
         .map_err(|e| e.to_string())
 }
 
+/// 设置某个 Skill 更新时保留的本地文件白名单。
+///
+/// 路径必须是相对 Skill 目录的文件路径；最多 64 项，任一项不合法会拒绝整个请求。
+#[tauri::command]
+pub async fn set_skill_preserve_files(
+    id: String,
+    files: Vec<String>,
+    app_state: State<'_, AppState>,
+) -> Result<InstalledSkill, String> {
+    run_db_task(&app_state, move |state| {
+        SkillService::set_preserve_files(&state.db, &id, &files).map_err(|e| e.to_string())
+    })
+    .await
+}
+
 /// 迁移 Skill 存储位置
 #[tauri::command]
 pub async fn migrate_skill_storage(

@@ -1154,6 +1154,7 @@ impl SkillService {
             installed_at: chrono::Utc::now().timestamp(),
             content_hash,
             updated_at: 0,
+            preserve_files: Vec::new(),
         };
 
         Self::persist_and_sync_new_skill(db, &installed_skill, current_app)?;
@@ -1907,6 +1908,7 @@ impl SkillService {
                 installed_at: chrono::Utc::now().timestamp(),
                 content_hash,
                 updated_at: 0,
+                preserve_files: Vec::new(),
             };
 
             // 保存到数据库
@@ -2154,6 +2156,7 @@ pub fn migrate_skills_to_ssot(db: &Arc<Database>) -> Result<usize> {
             installed_at: chrono::Utc::now().timestamp(),
             content_hash,
             updated_at: 0,
+            preserve_files: Vec::new(),
         };
 
         db.save_skill(&skill)?;

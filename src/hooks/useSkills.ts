@@ -1,3 +1,4 @@
+/** Skills 的 React Query hooks：读取已安装/可发现列表、执行安装、更新和同步等操作。 */
 import { useCallback } from "react";
 import {
   useIsFetching,
@@ -680,6 +681,30 @@ export function useUpdateSkill() {
     // refresh even when replacement or persistence fails later.
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: ["skills", "backups"] }),
+  });
+}
+
+/**
+ * 保存某个 Skill 的更新保留文件白名单。
+ * mutation 入参为 `{ id, files }`，成功时只合并返回的 `preserveFiles`；
+ * 列表接口额外计算的 Pi/Omp 原生目录状态不能被这个响应覆盖。
+ */
+export function useSetSkillPreserveFiles() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, files }: { id: string; files: string[] }) =>
+      skillsApi.setSkillPreserveFiles(id, files),
+    onSuccess: (updatedSkill) => {
+      queryClient.setQueryData<InstalledSkill[]>(
+        ["skills", "installed"],
+        (oldData) =>
+          oldData?.map((s) =>
+            s.id === updatedSkill.id
+              ? { ...s, preserveFiles: updatedSkill.preserveFiles ?? [] }
+              : s,
+          ) ?? oldData,
+      );
+    },
   });
 }
 

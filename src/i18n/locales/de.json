@@ -5287,6 +5287,15 @@
     "rowMoreAria": "Weitere Aktionen für {{name}}",
     "rowUpdateAria": "{{name}} aktualisieren",
     "openDir": "Ordner öffnen",
+    "preserveDialog": {
+      "menu": "Beim Update zu behaltende Dateien…",
+      "title": "Lokale Dateien beim Update von {{name}} behalten",
+      "lead": "Beim Update wird dieser Skill durch die Repository-Version ersetzt. Die folgenden Dateien werden aus der alten Version in die neue übernommen.",
+      "label": "Dateipfade relativ zum Skill-Ordner (eine pro Zeile)",
+      "placeholder": ".env\nruntime.conf",
+      "hint": "Keine Platzhalterzeichen. Dateien aus der neuen Repository-Version haben Vorrang.",
+      "saved": "Die beim Update zu behaltenden lokalen Dateien wurden gespeichert."
+    },
     "uninstallEllipsis": "Deinstallieren",
     "listLabel": "Installierte Skills",
     "noMatch": "Keine Skills entsprechen „{{query}}“",
@@ -5304,7 +5313,7 @@
       "uninstallBody": "Er wird aus jeder App entfernt und die Hauptkopie in CC Switch wird gelöscht. Zuvor wird eine Sicherung unter {{path}} gespeichert.",
       "uninstallManyButton": "{{count}} deinstallieren",
       "updateAll": "{{count}} Skills aktualisieren?",
-      "updateBody": "Beim Aktualisieren wird der lokale Ordner durch den Inhalt des Repositorys ersetzt. Lokale Änderungen bleiben nur in der Sicherung ({{path}}) erhalten.",
+      "updateBody": "Beim Aktualisieren wird der lokale Ordner durch den Inhalt des Repositorys ersetzt. Unter „Beim Update zu behaltende Dateien“ eingetragene Dateien werden behalten; andere lokale Änderungen bleiben nur in der Sicherung ({{path}}) erhalten.",
       "updateAllButton": "{{count}} aktualisieren",
       "updateListAria": "Zu aktualisierende Skills"
     },
