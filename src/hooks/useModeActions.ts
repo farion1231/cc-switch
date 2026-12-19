@@ -1,3 +1,4 @@
+import { requestCodexMigration } from "@/utils/codexHistorySplitHint";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
@@ -47,13 +48,14 @@ export function useModeActions(app: AppId) {
     ) => {
       setPending(true);
       try {
-        await proxyApi.setProxyTakeoverForApp(
+        const split = await proxyApi.setProxyTakeoverForApp(
           app,
           true,
           mode === "stack",
           route,
         );
         await refresh();
+        if (app === "codex" && split) return requestCodexMigration(split);
         toast.success(
           mode === "route"
             ? // Desktop 的模型列表也换成了路由那家的，要重启才看得到；Antigravity 的网关
@@ -97,14 +99,22 @@ export function useModeActions(app: AppId) {
     }) => {
       setPending(true);
       try {
-        await proxyApi.setProxyTakeoverForApp(app, false);
+        let split = await proxyApi.setProxyTakeoverForApp(app, false);
         if (useProviderId && useProviderId !== directProviderId) {
-          await providersApi.switch(useProviderId, app);
+          const result = await providersApi.switch(useProviderId, app);
+          // 退出代理和切换直连各跨一次组时，最终仍是起点，无需迁移。
+          if (result?.codexHistorySplit) {
+            split =
+              split?.previousBucket === result.codexHistorySplit.currentBucket
+                ? null
+                : result.codexHistorySplit;
+          }
         }
         await refresh();
         if (app === "claude") {
           await invalidateClaudeOfficialLoginCaches(queryClient);
         }
+        if (app === "codex" && split) return requestCodexMigration(split);
         toast.success(
           [
             t("mode.toast.exited", { app: appName, provider: providerName }),

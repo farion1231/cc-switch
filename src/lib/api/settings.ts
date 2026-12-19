@@ -1,3 +1,4 @@
+import type { CodexHistorySplitHint } from "./providers";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   Settings,
@@ -28,6 +29,13 @@ export interface CodexUnifyHistoryRestoreResult {
   restoredStateRows: number;
   /** 还原被跳过的原因（如当前目录没有账本）；存在时不应报成功 */
   skippedReason?: string;
+}
+
+export interface CodexSessionPreview extends CodexHistorySplitHint {
+  previewId: string;
+  providerName: string | null;
+  count: number;
+  archived: number;
 }
 
 export interface WebDavSyncResult {
@@ -91,6 +99,18 @@ export const settingsApi = {
   /** 按迁移备份账本把当时迁入共享桶的官方会话还原回 openai 桶（幂等） */
   async restoreCodexUnifiedHistory(): Promise<CodexUnifyHistoryRestoreResult> {
     return await invoke("restore_codex_unified_history");
+  },
+
+  async previewCodexSessionBucket(): Promise<CodexSessionPreview> {
+    return invoke("preview_codex_session_bucket");
+  },
+
+  async migrateCodexSessionBucket(previewId: string): Promise<number> {
+    return invoke("migrate_codex_session_bucket", { previewId });
+  },
+
+  async isCodexProcessRunning(): Promise<boolean> {
+    return await invoke("is_codex_process_running");
   },
 
   async restart(): Promise<boolean> {

@@ -38,6 +38,7 @@ pub async fn fetch_deeplink_icon(url: String) -> Option<String> {
 /// Import resource from a deep link request (unified handler)
 #[tauri::command]
 pub async fn import_from_deeplink_unified(
+    app_handle: tauri::AppHandle,
     state: State<'_, AppState>,
     request: DeepLinkImportRequest,
 ) -> Result<serde_json::Value, String> {
@@ -45,7 +46,11 @@ pub async fn import_from_deeplink_unified(
 
     match request.resource.as_str() {
         "provider" => {
+            let before = (request.app.as_deref() == Some("codex"))
+                .then(crate::codex_history_migration::codex_live_history_bucket)
+                .flatten();
             let provider_id = import_provider_from_deeplink(&state, request)?;
+            crate::codex_history_migration::emit_split_if_changed(&app_handle, before.as_deref());
             Ok(serde_json::json!({
                 "type": "provider",
                 "id": provider_id

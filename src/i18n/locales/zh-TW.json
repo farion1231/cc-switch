@@ -483,9 +483,26 @@
     "proxyOfficialWarning": "目前供應商 {{name}} 是官方供應商，建議切換至第三方供應商後再使用本地路由",
     "proxyLoopbackHijacked": "{{app}} 發往本地路由 {{origin}} 的請求會被系統代理接走，{{app}} 會回報 502 錯誤。請在代理工具裡讓本機位址直連（例如在 Clash 規則最前面加上 IP-CIDR,127.0.0.0/8,DIRECT,no-resolve），改完後徹底結束 {{app}} 再重新開啟。",
     "codexHistorySplit": {
-      "hint": "之前在{{previous}}下的 {{count}} 個會話不會跟著換到新供應商。想讓它們一起切換，可在設定裡開啟「統一 Codex 會話歷史」",
       "officialBucket": "官方訂閱",
       "thirdPartyBucket": "第三方供應商",
+      "manual": "移轉 Codex 舊工作階段",
+      "preview": "查看可移轉的工作階段",
+      "migrationDialogTitle": "舊工作階段也使用目前的供應商嗎？",
+      "migrationDialogMessage": "目前使用{{current}}。可移轉{{previous}}的 {{count}} 個工作階段，其中 {{archived}} 個已封存。",
+      "local": "移轉前會自動備份。移轉只修改本機紀錄，之後繼續對話時，歷史內容可能會傳送給目前的供應商。",
+      "skip": "略過會保留舊設定，不影響本次切換。稍後可在「設定 → 應用程式設定 → Codex」移轉。",
+      "previewing": "正在統計可移轉的工作階段…",
+      "checking": "正在檢查 Codex 是否已結束…",
+      "running": "請結束 Codex 桌面應用程式、命令列和編輯器中的 Codex。若仍在等待，請檢查背景程序。結束後會自動重新檢查。",
+      "ready": "Codex 已結束，可以移轉。",
+      "checkFailed": "無法確認 Codex 是否已結束，請重試。",
+      "moving": "正在備份並移轉，請勿啟動 Codex 或結束 CC Switch。",
+      "changed": "設定或工作階段已變更。請確認供應商並重新檢查。",
+      "failed": "操作未完成。請檢查檔案權限及可用空間後重試。{{error}}",
+      "rollback": "部分檔案無法還原。請保持 Codex 關閉並檢查備份 {{path}}",
+      "migrationDialogConfirm": "移轉舊工作階段",
+      "migrationDialogCancel": "暫不移轉",
+      "migrationNothing": "沒有需要移轉的舊工作階段。",
       "migrationFinished": "已遷入 {{count}} 個舊會話，重新啟動 Codex 後即可繼續",
       "migrationFailed": "遷入舊會話失敗：{{error}}。下次啟動 CC Switch 會自動重試"
     },
@@ -753,6 +770,10 @@
         "codexHistoryUnifyRestore": {
           "name": "Codex 工作階段統一還原備份",
           "hint": "執行「還原備份」前留下的工作階段副本，CC Switch 不會再讀取。"
+        },
+        "codexSessionSwitch": {
+          "name": "Codex 切換供應商時的工作階段備份",
+          "hint": "手動移轉前儲存的檔案和索引。刪除後無法用這些副本還原。"
         },
         "codexHistoryProviderMigration": {
           "name": "Codex 工作階段分組遷移備份",

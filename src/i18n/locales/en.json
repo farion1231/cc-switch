@@ -483,9 +483,26 @@
     "proxyOfficialWarning": "Current provider {{name}} is official. Consider switching to a third-party provider before using local routing.",
     "proxyLoopbackHijacked": "Requests from {{app}} to the local route {{origin}} will be picked up by the system proxy, so {{app}} will fail with 502 errors. Make loopback addresses connect directly in your proxy tool (for example, add IP-CIDR,127.0.0.0/8,DIRECT,no-resolve at the top of your Clash rules), then fully quit and reopen {{app}}.",
     "codexHistorySplit": {
-      "hint": "{{count}} sessions from {{previous}} won't move to the new provider. Turn on \"Unified Codex session history\" in Settings to switch them too",
       "officialBucket": "the official subscription",
       "thirdPartyBucket": "third-party providers",
+      "manual": "Move existing Codex sessions",
+      "preview": "Review sessions",
+      "migrationDialogTitle": "Use the current provider for past sessions?",
+      "migrationDialogMessage": "Now using {{current}}. You can move {{count}} sessions from {{previous}}, including {{archived}} archived sessions.",
+      "local": "A backup is saved first. Only local records change. When you resume a chat, its history may be sent to the current provider.",
+      "skip": "Skipping keeps past sessions as they are and leaves the switch in effect. You can move them later in Settings → App configuration → Codex.",
+      "previewing": "Counting sessions…",
+      "checking": "Checking whether Codex is closed…",
+      "running": "Quit Codex on the desktop, in terminals and in editors. If you are still waiting, check for background processes. We’ll check again automatically.",
+      "ready": "Codex is closed. Ready to move sessions.",
+      "checkFailed": "Could not check whether Codex is closed. Try again.",
+      "moving": "Backing up and moving sessions. Keep CC Switch open and Codex closed.",
+      "changed": "Settings or sessions changed. Verify the provider and check again.",
+      "failed": "Could not finish. Check file permissions and free space, then try again. {{error}}",
+      "rollback": "Some files could not be restored. Keep Codex closed and check the backup at {{path}}",
+      "migrationDialogConfirm": "Move sessions",
+      "migrationDialogCancel": "Not now",
+      "migrationNothing": "No sessions need to be moved.",
       "migrationFinished": "Migrated {{count}} old sessions. Restart Codex to continue them.",
       "migrationFailed": "Failed to migrate old sessions: {{error}}. CC Switch will retry on next launch."
     },
@@ -753,6 +770,10 @@
         "codexHistoryUnifyRestore": {
           "name": "Codex session unify restore backups",
           "hint": "Session copies kept before \"Restore backup\" ran. CC Switch never reads them again."
+        },
+        "codexSessionSwitch": {
+          "name": "Codex provider switch backups",
+          "hint": "Session files and indexes saved before a manual move. Deleting these copies removes this recovery option."
         },
         "codexHistoryProviderMigration": {
           "name": "Codex session group migration backups",

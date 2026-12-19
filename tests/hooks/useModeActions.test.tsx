@@ -22,6 +22,45 @@ describe("useModeActions", () => {
     vi.clearAllMocks();
   });
 
+  it.each([true, false])(
+    "checks the net bucket change on return to direct (round trip %s)",
+    async (roundTrip) => {
+      const split = { previousBucket: "openai", currentBucket: "custom" };
+      server.use(
+        http.post("http://tauri.local/set_proxy_takeover_for_app", () =>
+          HttpResponse.json(
+            roundTrip
+              ? { previousBucket: "custom", currentBucket: "openai" }
+              : null,
+          ),
+        ),
+        http.post("http://tauri.local/switch_provider", () =>
+          HttpResponse.json({ warnings: [], codexHistorySplit: split }),
+        ),
+      );
+      const listener = vi.fn();
+      window.addEventListener("codex-history-split", listener);
+      const client = createTestQueryClient();
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      const { result } = renderHook(() => useModeActions("codex"), { wrapper });
+      try {
+        await act(async () =>
+          result.current.exitToDirect({
+            directProviderId: "a",
+            useProviderId: "b",
+            providerName: "B",
+          }),
+        );
+        expect(listener).toHaveBeenCalledTimes(roundTrip ? 0 : 1);
+      } finally {
+        window.removeEventListener("codex-history-split", listener);
+        client.clear();
+      }
+    },
+  );
+
   it("invalidates Claude official login caches on exitToDirect without blocking on quota refetch", async () => {
     const takeoverCalls: unknown[] = [];
     const switchCalls: unknown[] = [];

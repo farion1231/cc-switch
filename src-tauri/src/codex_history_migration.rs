@@ -1,7 +1,6 @@
 //! Codex 第三方历史会话归桶迁移。
 //!
-//! 只迁移本机 `~/.codex` 历史数据；完成标记写入设备级 `settings.json`，
-//! 失败时不写标记，下一次启动自动重试。
+//! 只迁移本地历史。启动迁移使用设备级完成标记；手动迁移只在用户确认后执行。
 
 use crate::app_config::AppType;
 use crate::codex_config::{
@@ -29,8 +28,16 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use toml_edit::DocumentMut;
 
+mod session_switch;
+pub use session_switch::{
+    codex_process_is_running, migrate_codex_session_bucket, preview_codex_session_bucket,
+    SessionPreview,
+};
+
 pub(crate) const MIGRATION_NAME: &str = "codex-history-provider-migration-v1";
 pub(crate) const OFFICIAL_UNIFY_MIGRATION_NAME: &str = "codex-official-history-unify-v1";
+/// 用户在 Codex 官方登录与 OpenAI API Key 之间切换时，按一次性操作迁移会话归属。
+pub(crate) const SESSION_BUCKET_SWITCH_MIGRATION_NAME: &str = "codex-session-bucket-switch-v1";
 /// 还原操作自身的备份目录（与迁移备份分开，保持迁移账本目录纯净）。
 pub(crate) const OFFICIAL_UNIFY_RESTORE_BACKUP_NAME: &str =
     "codex-official-history-unify-restore-v1";
@@ -123,6 +130,7 @@ pub struct CodexProviderTemplateBucketMigrationOutcome {
 pub fn maybe_migrate_codex_third_party_history_provider_bucket(
     db: &Database,
 ) -> Result<CodexHistoryProviderBucketMigrationOutcome, AppError> {
+    let _op_guard = lock_codex_official_history_op();
     if crate::settings::is_codex_third_party_history_provider_bucket_migrated() {
         return Ok(CodexHistoryProviderBucketMigrationOutcome {
             skipped_reason: Some("already_migrated".to_string()),
@@ -301,18 +309,12 @@ pub fn maybe_migrate_codex_official_history_to_unified_bucket(
     Ok(outcome)
 }
 
-/// 一次 Codex 切换让新会话换了组（openai ↔ custom），而统一会话开关关着。
-/// Codex 0.168 起续聊用线程自己记的 provider id（0.167 是直接只读），所以原来那组的
-/// 旧会话不会跟着换到新供应商，前端据此提示开启统一会话历史。
+/// 跨组只触发后台预览。文件和多份索引去重后才决定是否弹窗。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexHistorySplitHint {
-    /// 切换前新会话记的 provider id
     pub previous_bucket: String,
-    /// 切换后新会话记的 provider id
     pub current_bucket: String,
-    /// state DB 里记在切换前那组的线程数（这些不会跟着切换）
-    pub locked_threads: usize,
 }
 
 /// live config.toml 下新会话会记的 provider id：顶层 `model_provider`，缺省是内建 "openai"。
@@ -333,43 +335,31 @@ fn codex_config_text_history_bucket(config_text: &str) -> Option<String> {
     Some(id.to_string())
 }
 
-/// 切换完成后判断要不要提示：开关关着、新会话从 openai 换到 custom（或反过来），并且
-/// 原来那组确实有线程。只看 CC Switch 自己会写的这两组。
+pub(crate) fn emit_split_if_changed(app: &tauri::AppHandle, before: Option<&str>) -> bool {
+    use tauri::Emitter;
+    let Some(hint) = codex_history_split_hint(before) else {
+        return false;
+    };
+    if let Err(error) = app.emit("codex-history-split", hint) {
+        log::warn!("Codex history notice failed: {error}");
+        return false;
+    }
+    true
+}
+
 pub fn codex_history_split_hint(previous_bucket: Option<&str>) -> Option<CodexHistorySplitHint> {
+    let previous = previous_bucket?;
     if crate::settings::unify_codex_session_history() {
         return None;
     }
-    let config_text = read_codex_config_text().ok()?;
-    codex_history_split_hint_for(previous_bucket?, &config_text, |bucket| {
-        crate::codex_state_db::count_threads_with_model_provider(
-            &get_codex_config_dir(),
-            &config_text,
-            bucket,
-        )
-    })
+    codex_history_split_hint_for(previous, &read_codex_config_text().ok()?)
 }
 
-fn codex_history_split_hint_for(
-    previous_bucket: &str,
-    config_text: &str,
-    count_threads: impl FnOnce(&str) -> Option<usize>,
-) -> Option<CodexHistorySplitHint> {
-    let is_managed = |bucket: &str| {
-        bucket == OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID
-            || bucket == CC_SWITCH_CODEX_MODEL_PROVIDER_ID
-    };
-    let current_bucket = codex_config_text_history_bucket(config_text)?;
-    if previous_bucket == current_bucket
-        || !is_managed(previous_bucket)
-        || !is_managed(&current_bucket)
-    {
-        return None;
-    }
-    let locked_threads = count_threads(previous_bucket)?;
-    (locked_threads > 0).then(|| CodexHistorySplitHint {
-        previous_bucket: previous_bucket.to_string(),
+fn codex_history_split_hint_for(previous: &str, config: &str) -> Option<CodexHistorySplitHint> {
+    let current_bucket = codex_config_text_history_bucket(config)?;
+    (session_switch::opposite(&current_bucket) == Some(previous)).then(|| CodexHistorySplitHint {
+        previous_bucket: previous.to_owned(),
         current_bucket,
-        locked_threads,
     })
 }
 
@@ -606,6 +596,15 @@ fn restore_codex_official_history_inner(
             restore_backup_root,
         )?;
     }
+    let local_catalog = codex_dir.join("sqlite").join("codex-dev.db");
+    if codex_state_db_is_lockable(&local_catalog) {
+        restored_state_rows += restore_codex_local_thread_catalog(
+            &local_catalog,
+            codex_dir,
+            &official_thread_ids,
+            restore_backup_root,
+        )?;
+    }
 
     if restored_jsonl_files == 0 && restored_state_rows == 0 {
         // 账本非空但没有任何"当前仍为 custom"的目标（如重复还原）：
@@ -654,6 +653,7 @@ fn collect_official_ledger(
         }
         let mut backup_dbs = Vec::new();
         collect_files_with_extension(&generation.join("state"), "sqlite", &mut backup_dbs, 0, 4);
+        collect_files_with_extension(&generation.join("state"), "db", &mut backup_dbs, 0, 4);
         for backup_db in backup_dbs {
             collect_official_thread_ids_from_backup(&backup_db, &mut thread_ids);
         }
@@ -722,19 +722,31 @@ fn collect_official_thread_ids_from_backup(db_path: &Path, thread_ids: &mut BTre
         };
     let has_threads = Database::table_exists(&conn, "threads").unwrap_or(false)
         && Database::has_column(&conn, "threads", "model_provider").unwrap_or(false);
-    if !has_threads {
-        return;
+    if has_threads {
+        if let Ok(mut stmt) = conn.prepare("SELECT id FROM threads WHERE model_provider = ?1") {
+            if let Ok(rows) = stmt.query_map([OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID], |row| {
+                row.get::<_, String>(0)
+            }) {
+                for thread_id in rows.flatten() {
+                    thread_ids.insert(thread_id);
+                }
+            }
+        }
     }
-    let Ok(mut stmt) = conn.prepare("SELECT id FROM threads WHERE model_provider = ?1") else {
-        return;
-    };
-    let Ok(rows) = stmt.query_map([OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID], |row| {
-        row.get::<_, String>(0)
-    }) else {
-        return;
-    };
-    for thread_id in rows.flatten() {
-        thread_ids.insert(thread_id);
+    let has_local_catalog = Database::table_exists(&conn, "local_thread_catalog").unwrap_or(false)
+        && Database::has_column(&conn, "local_thread_catalog", "model_provider").unwrap_or(false);
+    if has_local_catalog {
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT thread_id FROM local_thread_catalog WHERE host_id = 'local' AND model_provider = ?1",
+        ) {
+            if let Ok(rows) = stmt.query_map([OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID], |row| {
+                row.get::<_, String>(0)
+            }) {
+                for thread_id in rows.flatten() {
+                    thread_ids.insert(thread_id);
+                }
+            }
+        }
     }
 }
 
@@ -850,6 +862,70 @@ fn restore_codex_state_db_official_threads(
     }
     tx.commit()
         .map_err(|e| AppError::Database(format!("提交 Codex state DB 还原事务失败: {e}")))?;
+    Ok(changed)
+}
+
+fn restore_codex_local_thread_catalog(
+    db_path: &Path,
+    codex_dir: &Path,
+    official_thread_ids: &BTreeSet<String>,
+    backup_root: &Path,
+) -> Result<usize, AppError> {
+    if !db_path.exists() || official_thread_ids.is_empty() {
+        return Ok(0);
+    }
+    let mut conn = Connection::open(db_path)
+        .map_err(|e| AppError::Database(format!("打开 Codex Desktop 索引失败: {e}")))?;
+    conn.busy_timeout(Duration::from_secs(5)).map_err(|e| {
+        AppError::Database(format!("设置 Codex Desktop 索引 busy_timeout 失败: {e}"))
+    })?;
+    if !Database::table_exists(&conn, "local_thread_catalog")?
+        || !Database::has_column(&conn, "local_thread_catalog", "model_provider")?
+    {
+        return Ok(0);
+    }
+
+    let ids: Vec<&String> = official_thread_ids.iter().collect();
+    let mut matching_rows: i64 = 0;
+    for chunk in ids.chunks(STATE_DB_ID_CHUNK) {
+        let placeholders = placeholders(chunk.len());
+        let count_sql = format!(
+            "SELECT COUNT(*) FROM local_thread_catalog WHERE host_id = 'local' AND model_provider = ? AND thread_id IN ({placeholders})"
+        );
+        let mut values = Vec::with_capacity(chunk.len() + 1);
+        values.push(CC_SWITCH_CODEX_MODEL_PROVIDER_ID.to_string());
+        values.extend(chunk.iter().map(|id| (*id).clone()));
+        let count: i64 = conn
+            .query_row(&count_sql, params_from_iter(values.iter()), |row| {
+                row.get(0)
+            })
+            .map_err(|e| AppError::Database(format!("统计 Codex Desktop 待还原行失败: {e}")))?;
+        matching_rows += count;
+    }
+    if matching_rows == 0 {
+        return Ok(0);
+    }
+
+    backup_codex_state_db(db_path, codex_dir, backup_root, &conn)?;
+    let tx = conn
+        .transaction()
+        .map_err(|e| AppError::Database(format!("开启 Codex Desktop 还原事务失败: {e}")))?;
+    let mut changed = 0;
+    for chunk in ids.chunks(STATE_DB_ID_CHUNK) {
+        let placeholders = placeholders(chunk.len());
+        let update_sql = format!(
+            "UPDATE local_thread_catalog SET model_provider = ? WHERE host_id = 'local' AND model_provider = ? AND thread_id IN ({placeholders})"
+        );
+        let mut values = Vec::with_capacity(chunk.len() + 2);
+        values.push(OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID.to_string());
+        values.push(CC_SWITCH_CODEX_MODEL_PROVIDER_ID.to_string());
+        values.extend(chunk.iter().map(|id| (*id).clone()));
+        changed += tx
+            .execute(&update_sql, params_from_iter(values.iter()))
+            .map_err(|e| AppError::Database(format!("还原 Codex Desktop provider 失败: {e}")))?;
+    }
+    tx.commit()
+        .map_err(|e| AppError::Database(format!("提交 Codex Desktop 还原事务失败: {e}")))?;
     Ok(changed)
 }
 
@@ -1346,7 +1422,77 @@ fn migrate_codex_state_dbs_to(
             backup_root,
         )?;
     }
+    // Codex Desktop keeps a second local index in sqlite/codex-dev.db. It has a
+    // different table name and is not part of codex_state_db_paths(), which is
+    // intentionally shared with the session title reader.
+    let local_catalog = codex_dir.join("sqlite").join("codex-dev.db");
+    if codex_state_db_is_lockable(&local_catalog) {
+        migrated += migrate_codex_local_thread_catalog_to(
+            &local_catalog,
+            codex_dir,
+            source_provider_ids,
+            target_provider_id,
+            backup_root,
+        )?;
+    }
     Ok(migrated)
+}
+
+fn migrate_codex_local_thread_catalog_to(
+    db_path: &Path,
+    codex_dir: &Path,
+    source_provider_ids: &BTreeSet<String>,
+    target_provider_id: &str,
+    backup_root: &Path,
+) -> Result<usize, AppError> {
+    if !db_path.exists() || source_provider_ids.is_empty() {
+        return Ok(0);
+    }
+
+    let mut conn = Connection::open(db_path)
+        .map_err(|e| AppError::Database(format!("打开 Codex Desktop 索引失败: {e}")))?;
+    conn.busy_timeout(Duration::from_secs(5)).map_err(|e| {
+        AppError::Database(format!("设置 Codex Desktop 索引 busy_timeout 失败: {e}"))
+    })?;
+    if !Database::table_exists(&conn, "local_thread_catalog")?
+        || !Database::has_column(&conn, "local_thread_catalog", "model_provider")?
+    {
+        return Ok(0);
+    }
+
+    let placeholders = placeholders(source_provider_ids.len());
+    let count_sql = format!(
+        "SELECT COUNT(*) FROM local_thread_catalog WHERE host_id = ? AND model_provider IN ({placeholders})"
+    );
+    let mut values = Vec::with_capacity(source_provider_ids.len() + 1);
+    values.push("local".to_string());
+    values.extend(source_provider_ids.iter().cloned());
+    let matching_rows: i64 = conn
+        .query_row(&count_sql, params_from_iter(values.iter()), |row| {
+            row.get(0)
+        })
+        .map_err(|e| AppError::Database(format!("统计 Codex Desktop 待迁移行失败: {e}")))?;
+    if matching_rows == 0 {
+        return Ok(0);
+    }
+
+    backup_codex_state_db(db_path, codex_dir, backup_root, &conn)?;
+    let update_sql = format!(
+        "UPDATE local_thread_catalog SET model_provider = ? WHERE host_id = ? AND model_provider IN ({placeholders})"
+    );
+    let mut update_values = Vec::with_capacity(source_provider_ids.len() + 2);
+    update_values.push(target_provider_id.to_string());
+    update_values.push("local".to_string());
+    update_values.extend(source_provider_ids.iter().cloned());
+    let tx = conn
+        .transaction()
+        .map_err(|e| AppError::Database(format!("开启 Codex Desktop 迁移事务失败: {e}")))?;
+    let changed = tx
+        .execute(&update_sql, params_from_iter(update_values.iter()))
+        .map_err(|e| AppError::Database(format!("迁移 Codex Desktop provider 失败: {e}")))?;
+    tx.commit()
+        .map_err(|e| AppError::Database(format!("提交 Codex Desktop 迁移事务失败: {e}")))?;
+    Ok(changed)
 }
 
 #[cfg(test)]
@@ -1453,12 +1599,24 @@ fn backup_codex_state_db(
         .map_err(|e| AppError::Database(format!("创建 Codex state DB 备份失败: {e}")))?;
     let backup = Backup::new(source_conn, &mut backup_conn)
         .map_err(|e| AppError::Database(format!("初始化 Codex state DB 备份失败: {e}")))?;
-    // 一步拷完（rusqlite 不收 -1，用 c_int::MAX 等价）：Codex 的 state DB 是 WAL 库，
-    // 备份只占一个读快照，不挡 Codex 写；原先每步 5 页、歇 25ms，42MB 的库要拷一分半，
-    // 迁入 / 还原都得干等。碰上锁（Busy/Locked）时 run_to_completion 会歇一下再试。
-    backup
-        .run_to_completion(std::ffi::c_int::MAX, Duration::from_millis(50), None)
-        .map_err(|e| AppError::Database(format!("写入 Codex state DB 备份失败: {e}")))?;
+    // 避免被独占锁永久卡住。大库仍一次复制完，只有锁竞争才短暂等待。
+    let start = std::time::Instant::now();
+    loop {
+        use rusqlite::backup::StepResult;
+        match backup.step(std::ffi::c_int::MAX)? {
+            StepResult::Done => break,
+            StepResult::More => continue,
+            _ if start.elapsed() < Duration::from_secs(5) => {
+                std::thread::sleep(Duration::from_millis(50))
+            }
+            _ => {
+                return Err(AppError::Database(format!(
+                    "Codex database busy: {}",
+                    db_path.display()
+                )))
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1533,6 +1691,7 @@ fn relative_backup_path(path: &Path, root: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::codex_state_db::CODEX_STATE_DB_FILENAME;
     use crate::provider::Provider;
     use crate::test_support::TestHome;
@@ -3006,6 +3165,53 @@ model_provider = "aihubmix"
             .expect("thread provider")
     }
 
+    fn catalog_provider(db_path: &Path, host: &str, id: &str) -> String {
+        Connection::open(db_path)
+            .expect("open catalog")
+            .query_row(
+                "SELECT model_provider FROM local_thread_catalog WHERE host_id = ?1 AND thread_id = ?2",
+                [host, id],
+                |row| row.get(0),
+            )
+            .expect("catalog provider")
+    }
+
+    #[test]
+    fn migrates_codex_desktop_local_thread_catalog() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempdir().expect("tempdir");
+        let codex_dir = dir.path().join(".codex");
+        let sqlite_dir = codex_dir.join("sqlite");
+        fs::create_dir_all(&sqlite_dir).expect("create sqlite dir");
+        let db_path = sqlite_dir.join("codex-dev.db");
+        let conn = Connection::open(&db_path).expect("open catalog");
+        conn.execute_batch(
+            "CREATE TABLE local_thread_catalog (host_id TEXT, thread_id TEXT, model_provider TEXT);",
+        )
+        .expect("create catalog");
+        conn.execute(
+            "INSERT INTO local_thread_catalog VALUES ('local', 'local-1', 'openai'), ('local', 'local-2', 'custom'), ('remote', 'remote-1', 'openai')",
+            [],
+        )
+        .expect("insert catalog");
+        drop(conn);
+
+        let changed = migrate_codex_local_thread_catalog_to(
+            &db_path,
+            &codex_dir,
+            &source_ids(&["openai"]),
+            "custom",
+            &dir.path().join("backup"),
+        )
+        .expect("migrate catalog");
+        assert_eq!(changed, 1);
+        assert_eq!(catalog_provider(&db_path, "local", "local-1"), "custom");
+        assert_eq!(catalog_provider(&db_path, "local", "local-2"), "custom");
+        assert_eq!(catalog_provider(&db_path, "remote", "remote-1"), "openai");
+    }
+
     #[test]
     #[serial]
     fn migrates_legacy_official_route_sessions_to_openai_bucket() {
@@ -3262,40 +3468,17 @@ model_provider = "aihubmix"
     }
 
     #[test]
-    fn split_hint_only_when_switch_crosses_managed_buckets_with_old_threads() {
-        let custom = UNIFIED_CONFIG;
-        let official = "model = \"gpt-5.5\"\n";
-
-        let hint = codex_history_split_hint_for("openai", custom, |bucket| {
-            assert_eq!(bucket, "openai", "counts the bucket that just got locked");
-            Some(3)
-        });
+    fn split_hint_only_when_switch_crosses_managed_buckets() {
         assert_eq!(
-            hint,
+            codex_history_split_hint_for("openai", UNIFIED_CONFIG),
             Some(CodexHistorySplitHint {
-                previous_bucket: "openai".to_string(),
-                current_bucket: "custom".to_string(),
-                locked_threads: 3,
+                previous_bucket: "openai".into(),
+                current_bucket: "custom".into()
             })
         );
-        assert!(codex_history_split_hint_for("custom", official, |_| Some(2)).is_some());
-
-        // 没换组 / 换的不是 CC Switch 管的两组 / 旧组没线程 / 读不到 state DB：都不提示。
-        assert_eq!(
-            codex_history_split_hint_for("custom", custom, |_| Some(9)),
-            None
-        );
-        assert_eq!(
-            codex_history_split_hint_for("cc-switch-official", official, |_| Some(9)),
-            None
-        );
-        assert_eq!(
-            codex_history_split_hint_for("openai", custom, |_| Some(0)),
-            None
-        );
-        assert_eq!(
-            codex_history_split_hint_for("openai", custom, |_| None),
-            None
-        );
+        assert!(codex_history_split_hint_for("custom", "").is_some());
+        assert!(codex_history_split_hint_for("custom", UNIFIED_CONFIG).is_none());
+        assert!(codex_history_split_hint_for("cc-switch-official", "").is_none());
+        assert!(codex_history_split_hint_for("openai", "model_provider='external'").is_none());
     }
 }

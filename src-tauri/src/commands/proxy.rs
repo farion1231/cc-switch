@@ -78,8 +78,11 @@ pub async fn set_proxy_takeover_for_app(
     enabled: bool,
     stack: Option<bool>,
     route: Option<String>,
-) -> Result<(), String> {
+) -> Result<Option<crate::codex_history_migration::CodexHistorySplitHint>, String> {
     let app = require_mode_app(&app_type)?;
+    let before = (app == AppType::Codex)
+        .then(crate::codex_history_migration::codex_live_history_bucket)
+        .flatten();
     if enabled {
         crate::mode::controller::enter_with_route(
             state.inner(),
@@ -90,7 +93,10 @@ pub async fn set_proxy_takeover_for_app(
         .await
     } else {
         crate::mode::controller::exit(state.inner(), &app).await
-    }
+    }?;
+    Ok(crate::codex_history_migration::codex_history_split_hint(
+        before.as_deref(),
+    ))
 }
 
 /// 应用页模式行用：生效的模式、路由目标（直连时是上次路由的那家）、直连那家。
@@ -118,7 +124,13 @@ pub async fn set_proxy_route(
     provider_id: String,
 ) -> Result<crate::mode::controller::RouteSwitchResult, String> {
     let app = require_mode_app(&app_type)?;
+    let before = (app == AppType::Codex)
+        .then(crate::codex_history_migration::codex_live_history_bucket)
+        .flatten();
     let result = crate::mode::controller::set_route(state.inner(), &app, &provider_id).await;
+    if result.is_ok() {
+        crate::codex_history_migration::emit_split_if_changed(&app_handle, before.as_deref());
+    }
     // 已经在路由 / 聚合模式时换的是正在用的那家，托盘跟着变
     crate::tray::refresh_tray_menu(&app_handle);
     result
@@ -134,10 +146,16 @@ pub fn take_startup_attach_failures() -> Vec<crate::mode::controller::StartupAtt
 /// Claude Code、Codex 先退回直连。返回退回直连的应用。
 #[tauri::command]
 pub async fn exit_proxy_apps_in_mode(
+    app_handle: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     stack: bool,
 ) -> Result<Vec<String>, String> {
-    crate::mode::controller::exit_apps_in_mode(state.inner(), stack).await
+    let before = crate::codex_history_migration::codex_live_history_bucket();
+    let apps = crate::mode::controller::exit_apps_in_mode(state.inner(), stack).await?;
+    if apps.iter().any(|app| app == "codex") {
+        crate::codex_history_migration::emit_split_if_changed(&app_handle, before.as_deref());
+    }
+    Ok(apps)
 }
 
 /// Stack 模型：名单里的每一家和它发布的模型 id，以及还在用旧模型列表的 Codex 客户端

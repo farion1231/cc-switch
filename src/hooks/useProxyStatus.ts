@@ -1,6 +1,7 @@
 /**
  * 代理服务状态管理 Hook
  */
+import { requestCodexMigration } from "@/utils/codexHistorySplitHint";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
@@ -125,23 +126,27 @@ export function useProxyStatus() {
       enabled: boolean;
       stack?: boolean;
     }) => proxyApi.setProxyTakeoverForApp(appType, enabled, stack),
-    onSuccess: (_data, variables) => {
+    onSuccess: (split, variables) => {
       const appLabel = getAppLabel(variables.appType);
 
-      toast.success(
-        variables.enabled
-          ? variables.stack
-            ? t("proxy.stackMode.enabled", { app: appLabel })
-            : t("proxy.takeover.enabled", {
+      if (variables.appType === "codex" && split) {
+        requestCodexMigration(split);
+      } else {
+        toast.success(
+          variables.enabled
+            ? variables.stack
+              ? t("proxy.stackMode.enabled", { app: appLabel })
+              : t("proxy.takeover.enabled", {
+                  app: appLabel,
+                  defaultValue: `已接管 ${appLabel} 配置（请求将走本地代理）`,
+                })
+            : t("proxy.takeover.disabled", {
                 app: appLabel,
-                defaultValue: `已接管 ${appLabel} 配置（请求将走本地代理）`,
-              })
-          : t("proxy.takeover.disabled", {
-              app: appLabel,
-              defaultValue: `已恢复 ${appLabel} 配置`,
-            }),
-        { closeButton: true },
-      );
+                defaultValue: `已恢复 ${appLabel} 配置`,
+              }),
+          { closeButton: true },
+        );
+      }
       queryClient.invalidateQueries({ queryKey: proxyKeys.status });
       queryClient.invalidateQueries({ queryKey: proxyKeys.takeoverStatus });
       // 路由模式下「当前」是路由到的那家，进出路由都要刷新。

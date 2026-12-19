@@ -408,6 +408,40 @@ pub async fn restore_codex_unified_history() -> Result<CodexUnifyHistoryRestoreR
     })
 }
 
+#[tauri::command]
+pub async fn is_codex_process_running() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(crate::codex_history_migration::codex_process_is_running)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn preview_codex_session_bucket(
+    state: tauri::State<'_, crate::store::AppState>,
+) -> Result<crate::codex_history_migration::SessionPreview, String> {
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::codex_history_migration::preview_codex_session_bucket(&db)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn migrate_codex_session_bucket(
+    state: tauri::State<'_, crate::store::AppState>,
+    preview_id: String,
+) -> Result<usize, String> {
+    let guard = state.proxy_service.lock_switch_for_app("codex").await;
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        crate::codex_history_migration::migrate_codex_session_bucket(&db, &preview_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// 重启应用程序（当 app_config_dir 变更后使用）
 #[tauri::command]
 pub async fn restart_app(app: AppHandle) -> Result<bool, String> {

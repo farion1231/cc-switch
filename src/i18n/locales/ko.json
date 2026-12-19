@@ -483,9 +483,26 @@
     "proxyOfficialWarning": "현재 선택한 공급자({{name}})는 공식 공급자입니다. 로컬 라우팅을 사용하기 전에 타사 공급자로 전환하는 것을 고려하세요.",
     "proxyLoopbackHijacked": "{{app}}에서 로컬 라우팅 주소 {{origin}}으로 보내는 요청이 시스템 프록시를 거치게 되어 {{app}}에서 502 오류가 발생합니다. 프록시 도구에서 루프백 주소에 직접 연결하도록 설정하세요(예: Clash 규칙 맨 위에 IP-CIDR,127.0.0.0/8,DIRECT,no-resolve 추가). 설정을 변경한 후 {{app}}을 완전히 종료하고 다시 실행하세요.",
     "codexHistorySplit": {
-      "hint": "{{previous}}의 기존 세션 {{count}}개는 새 공급자로 전환되지 않습니다. 함께 전환하려면 설정에서 ‘Codex 세션 기록 통합’을 켜세요",
       "officialBucket": "공식 구독",
       "thirdPartyBucket": "타사 공급자",
+      "manual": "기존 Codex 세션 이동",
+      "preview": "세션 확인",
+      "migrationDialogTitle": "이전 세션에도 현재 공급자를 사용할까요?",
+      "migrationDialogMessage": "현재 {{current}} 사용 중입니다. {{previous}}의 세션 {{count}}개를 이동할 수 있습니다. 보관된 세션 {{archived}}개가 포함됩니다.",
+      "local": "먼저 백업한 뒤 로컬 기록만 변경합니다. 대화를 이어갈 때 이전 내용이 현재 공급자에게 전송될 수 있습니다.",
+      "skip": "건너뛰면 기존 세션 설정과 이번 전환이 유지됩니다. 나중에 설정 → 앱 구성 → Codex에서 이동할 수 있습니다.",
+      "previewing": "세션 집계 중…",
+      "checking": "Codex 종료 여부 확인 중…",
+      "running": "데스크톱, 터미널, 편집기에서 Codex를 종료하세요. 계속 대기 중이면 백그라운드 프로세스도 확인하세요. 자동으로 다시 확인합니다.",
+      "ready": "Codex가 종료되었습니다. 이동할 수 있습니다.",
+      "checkFailed": "Codex 상태를 확인할 수 없습니다. 다시 시도하세요.",
+      "moving": "백업 및 이동 중입니다. CC Switch를 닫거나 Codex를 시작하지 마세요.",
+      "changed": "설정 또는 세션이 변경되었습니다. 공급자를 확인한 후 다시 시도하세요.",
+      "failed": "작업을 완료하지 못했습니다. 파일 권한 및 여유 공간을 확인하세요. {{error}}",
+      "rollback": "일부 파일을 복원하지 못했습니다. Codex를 닫은 상태로 백업을 확인하세요 {{path}}",
+      "migrationDialogConfirm": "세션 이동",
+      "migrationDialogCancel": "나중에",
+      "migrationNothing": "이동할 세션이 없습니다.",
       "migrationFinished": "이전 세션 {{count}}개를 옮겼습니다. Codex를 다시 시작하면 이어갈 수 있습니다.",
       "migrationFailed": "이전 세션을 옮기지 못했습니다: {{error}}. 다음에 CC Switch를 실행하면 자동으로 다시 시도합니다."
     },
@@ -753,6 +770,10 @@
         "codexHistoryUnifyRestore": {
           "name": "Codex 세션 통합 복원 전 백업",
           "hint": "\"백업 복원\"이 실행되기 전에 보관된 세션 복사본입니다. CC Switch는 더 이상 읽지 않습니다."
+        },
+        "codexSessionSwitch": {
+          "name": "Codex 공급자 전환 백업",
+          "hint": "수동 이동 전에 저장한 세션과 인덱스입니다. 삭제하면 이 복사본으로 복원할 수 없습니다."
         },
         "codexHistoryProviderMigration": {
           "name": "Codex 세션 그룹 마이그레이션 백업",

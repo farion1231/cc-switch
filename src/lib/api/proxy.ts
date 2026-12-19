@@ -1,3 +1,4 @@
+import type { CodexHistorySplitHint } from "./providers";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   RouteSwitchResult,
@@ -50,7 +51,7 @@ export const proxyApi = {
     enabled: boolean,
     stack = false,
     route?: string | null,
-  ): Promise<void> {
+  ): Promise<CodexHistorySplitHint | null> {
     return invoke("set_proxy_takeover_for_app", {
       appType,
       enabled,

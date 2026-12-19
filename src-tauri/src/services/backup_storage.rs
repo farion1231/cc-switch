@@ -76,6 +76,10 @@ fn categories() -> Vec<Category> {
         },
         whole("skills", app_dir.join("skill-backups")),
         whole(
+            "codexSessionSwitch",
+            app_backups.join(codex_history_migration::SESSION_BUCKET_SWITCH_MIGRATION_NAME),
+        ),
+        whole(
             "codexHistoryUnify",
             app_backups.join(codex_history_migration::OFFICIAL_UNIFY_MIGRATION_NAME),
         ),
