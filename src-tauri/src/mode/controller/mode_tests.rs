@@ -6843,6 +6843,41 @@ async fn codex_the_login_comes_from_where_codex_keeps_it() {
     assert_eq!(view.notice_reasons, vec!["loginStale", "noCli"]);
 }
 
+/// #10522：登录过期时复用缓存的官方列表，但目录按当前的聚合成员重建：移除的成员不会
+/// 被旧目录带回来，也不改动 Codex 的登录文件。
+#[tokio::test]
+#[serial]
+async fn codex_a_stale_login_rebuilds_the_catalog_from_current_stack_members() {
+    let _home = Home::new();
+    let mut stale = chatgpt("ws", "alice");
+    stale["last_refresh"] = json!("2026-01-01T00:00:00Z");
+    seed_codex("", Some(&stale));
+    official_models::testing::seed_cache(
+        "ws|sub:alice",
+        NOW - 3600 * 24 * 30,
+        "0.158.0",
+        native_models(&[("gpt-6-sol", 4)]),
+    );
+    let fake = fake_models(vec![], CodexKeychainLogin::Missing, None);
+    let official = crate::database::CODEX_OFFICIAL_PROVIDER_ID;
+    let state = state_with(AppType::Codex, &codex_official_stack_rows(), official).await;
+    enter(&state, &AppType::Codex, true).await.expect("enter");
+    set_codex_member(&state, "deepseek", true).await;
+    set_codex_member(&state, "zhipu", true).await;
+    let published = catalog_slugs();
+    assert!(published.contains(&"gpt-6-sol".to_string()));
+    assert!(published.contains(&"ccs-deepseek/deepseek-v4-pro".to_string()));
+
+    set_codex_member(&state, "deepseek", false).await;
+    let rebuilt = catalog_slugs();
+    assert!(rebuilt.contains(&"gpt-6-sol".to_string()));
+    assert!(!rebuilt.contains(&"ccs-deepseek/deepseek-v4-pro".to_string()));
+    assert!(rebuilt.iter().any(|slug| slug.starts_with("ccs-zhipu/")));
+    assert!(fake.calls.lock().unwrap().is_empty());
+    let unchanged: Value = crate::config::read_json_file(&codex_auth_path()).unwrap();
+    assert_eq!(unchanged, stale);
+}
+
 #[tokio::test]
 #[serial]
 async fn codex_switching_back_to_official_uses_the_login_it_will_restore() {
