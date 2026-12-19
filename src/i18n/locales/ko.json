@@ -4730,6 +4730,8 @@
     "routeSettingsTitle": "라우팅 설정",
     "moreRouteSettings": "라우팅 설정 더보기",
     "stackSettings": {
+      "modelIds": "모델 ID",
+      "modelIdCopied": "모델 ID를 복사했습니다",
       "title": "통합 설정",
       "subagentDescription": "서브에이전트는 기본으로 주 모델을 따릅니다. 통합된 모델을 선택하면 주 에이전트가 생성하는 서브에이전트가 기본으로 해당 모델을 사용합니다. 단, 생성할 때 주 에이전트가 모델을 직접 지정한 경우는 제외합니다. Codex를 다시 시작할 필요 없이 새 대화부터 적용되며, 이미 열린 대화는 이전 설정을 유지합니다.",
       "subagentModel": "서브에이전트 모델",

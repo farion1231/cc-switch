@@ -4,13 +4,17 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import type { Settings } from "@/types";
-import type { ProxyStackSubagentModel } from "@/types/proxy";
+import type { ProxyStackNotice, ProxyStackSubagentModel } from "@/types/proxy";
+import { copyText } from "@/lib/clipboard";
+import { toast } from "@/lib/toast";
 import { StackSettingsSheet } from "@/components/providers/mode/StackSettingsSheet";
 import { server } from "../msw/server";
 import { getSettings, setSettings } from "../msw/state";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const TAURI_ENDPOINT = "http://tauri.local";
+
+vi.mock("@/lib/clipboard", () => ({ copyText: vi.fn() }));
 
 const MODELS: ProxyStackSubagentModel[] = [
   {
@@ -46,7 +50,17 @@ let saved: Settings[] = [];
 
 function renderSheet(
   settings: Partial<Settings> = {},
-  { routeOfficial = false }: { routeOfficial?: boolean } = {},
+  {
+    routeOfficial = false,
+    routeId,
+    models = MODELS,
+    notice,
+  }: {
+    routeOfficial?: boolean;
+    routeId?: string;
+    models?: ProxyStackSubagentModel[];
+    notice?: ProxyStackNotice;
+  } = {},
 ) {
   setSettings(settings);
   saved = [];
@@ -71,7 +85,9 @@ function renderSheet(
       <StackSettingsSheet
         open
         onOpenChange={vi.fn()}
-        models={MODELS}
+        models={models}
+        routeId={routeId}
+        notice={notice}
         routeOfficial={routeOfficial}
       />
     </QueryClientProvider>,
@@ -79,11 +95,79 @@ function renderSheet(
 }
 
 beforeEach(() => {
+  vi.mocked(copyText).mockResolvedValue(undefined);
   // Radix Select 打开时会滚动到选中项，jsdom 没有实现
   Element.prototype.scrollIntoView = vi.fn();
 });
 
 describe("StackSettingsSheet", () => {
+  it("copies published IDs without changing the selected model or saving settings", async () => {
+    const user = userEvent.setup();
+    renderSheet(
+      { codexStackSubagentModel: "ccs-kimi/kimi-k3" },
+      {
+        routeOfficial: true,
+        routeId: "official",
+      },
+    );
+    const select = await screen.findByRole("combobox", { name: MODEL });
+    await waitFor(() => expect(select).toHaveTextContent("Kimi K3"));
+    await user.click(screen.getByText("mode.stackSettings.modelIds"));
+    await user.click(screen.getByText("ccs-deepseek/deepseek-v4-flash"));
+    expect(copyText).toHaveBeenLastCalledWith("ccs-deepseek/deepseek-v4-flash");
+    await user.click(screen.getByText("gpt-official"));
+    expect(copyText).toHaveBeenLastCalledWith("gpt-official");
+    expect(select).toHaveTextContent("Kimi K3");
+    expect(saved).toEqual([]);
+  });
+
+  it("shows the default route's native ID without dropping nested model paths or adding a sub-agent option", async () => {
+    const user = userEvent.setup();
+    renderSheet(
+      {},
+      {
+        routeId: "deepseek",
+        models: [{ ...MODELS[1], id: "ccs-deepseek/org/model" }, MODELS[2]],
+      },
+    );
+    await user.click(await screen.findByText("mode.stackSettings.modelIds"));
+    await user.click(screen.getByText("org/model"));
+    expect(copyText).toHaveBeenLastCalledWith("org/model");
+    expect(
+      screen.queryByText("ccs-deepseek/org/model"),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: MODEL }));
+    expect(
+      screen.queryByRole("option", { name: /DeepSeek/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reports a failed copy and leaves the ID available to retry", async () => {
+    const user = userEvent.setup();
+    const error = vi.spyOn(toast, "error");
+    vi.mocked(copyText).mockRejectedValueOnce(
+      new Error("clipboard unavailable"),
+    );
+    renderSheet();
+    await user.click(await screen.findByText("mode.stackSettings.modelIds"));
+    await user.click(screen.getByText("ccs-kimi/kimi-k3"));
+    expect(error).toHaveBeenCalledWith("prompts.copyFailed");
+    expect(screen.getByText("ccs-kimi/kimi-k3")).toBeVisible();
+    error.mockRestore();
+  });
+
+  it.each([
+    "routeOwnsCatalog",
+    "officialModelsUnavailable",
+    "officialModelsOutdated",
+  ] as const)("does not offer unpublished IDs for %s", async (notice) => {
+    renderSheet({}, { notice });
+    await screen.findByRole("combobox", { name: MODEL });
+    expect(
+      screen.queryByText("mode.stackSettings.modelIds"),
+    ).not.toBeInTheDocument();
+  });
+
   it("saves an official sub-agent and effort without adding it to reviewers", async () => {
     const user = userEvent.setup();
     renderSheet({}, { routeOfficial: true });

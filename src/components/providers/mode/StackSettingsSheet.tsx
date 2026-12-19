@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
+import { ChevronRight, Copy } from "lucide-react";
+import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import type { Settings } from "@/types";
-import type { ProxyStackSubagentModel } from "@/types/proxy";
+import type { ProxyStackNotice, ProxyStackSubagentModel } from "@/types/proxy";
 import { settingsApi } from "@/lib/api";
 import { useSettingsQuery } from "@/lib/query";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -39,10 +41,80 @@ const warningClass =
 interface StackSettingsSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** 子代理可选模型，含默认官方供应商已发布的原生模型。 */
+  /** 包括默认供应商作为普通成员时的候选项，不能直接当作已发布的 ID。 */
   models: ProxyStackSubagentModel[];
+  routeId?: string | null;
+  notice?: ProxyStackNotice;
   /** 默认那家是官方：合并目录里有官方的 codex-auto-review，自动审批默认用它 */
   routeOfficial?: boolean;
+}
+
+function StackModelIds({
+  models,
+  routeId,
+  routeOfficial,
+  notice,
+}: Pick<
+  StackSettingsSheetProps,
+  "models" | "routeId" | "routeOfficial" | "notice"
+>) {
+  const { t } = useTranslation();
+  if (notice && notice !== "officialModelsBundled") return null;
+
+  // 默认供应商发布原生 ID。官方已有独立的原生行；第三方只去掉第一个 / 之前的路由前缀。
+  const entries = models.flatMap(({ id, providerId, displayName }) => {
+    if (providerId === routeId && id.startsWith("ccs-")) {
+      if (routeOfficial) return [];
+      id = id.replace(/^ccs-[^/]+\//, "");
+    }
+    return [{ id, displayName }];
+  });
+  if (!entries.length) return null;
+
+  const copy = async (id: string) => {
+    try {
+      await copyText(id);
+      toast.success(t("mode.stackSettings.modelIdCopied"));
+    } catch {
+      toast.error(t("prompts.copyFailed"));
+    }
+  };
+
+  return (
+    <details className="group rounded-control border border-border">
+      <summary className="flex cursor-pointer items-center gap-1.5 px-3 py-2 text-caption font-semibold text-fg-2 hover:text-fg-1 [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="size-4 group-open:rotate-90" aria-hidden />
+        {t("mode.stackSettings.modelIds")}
+        <span className="ms-auto font-normal tabular-nums">
+          {entries.length}
+        </span>
+      </summary>
+      <div className="max-h-56 overflow-y-auto border-t border-border p-1">
+        {entries.map(({ id, displayName }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => void copy(id)}
+            className="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-start text-caption hover:bg-subtle focus-visible:bg-subtle"
+          >
+            <span className="sr-only">{t("common.copy")}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-fg-2" title={displayName}>
+                {displayName}
+              </span>
+              <code
+                dir="ltr"
+                className="block text-fg-1 [overflow-wrap:anywhere]"
+              >
+                {id}
+              </code>
+            </span>
+            <Copy className="size-4 shrink-0 text-fg-2" aria-hidden />
+          </button>
+        ))}
+      </div>
+    </details>
+  );
 }
 
 /**
@@ -53,7 +125,9 @@ interface StackSettingsSheetProps {
 export function StackSettingsSheet({
   open,
   onOpenChange,
-  models,
+  models: candidates,
+  routeId,
+  notice,
   routeOfficial = false,
 }: StackSettingsSheetProps) {
   const { t } = useTranslation();
@@ -83,7 +157,10 @@ export function StackSettingsSheet({
     }
   };
 
-  // 官方原生模型仅补入子代理选项，审批选项保持原来的范围。
+  // 默认供应商只有官方原生模型能作为子代理选项，审批选项保持原来的范围。
+  const models = candidates.filter(
+    (model) => model.providerId !== routeId || !model.id.startsWith("ccs-"),
+  );
   const autoReviewModels = models.filter((model) =>
     model.id.startsWith("ccs-"),
   );
@@ -105,6 +182,12 @@ export function StackSettingsSheet({
         </SheetHeader>
         <SheetBody className="space-y-3">
           <CodexPauseOfficialLoginSection />
+          <StackModelIds
+            models={candidates}
+            routeId={routeId}
+            routeOfficial={routeOfficial}
+            notice={notice}
+          />
           <p className="text-caption text-fg-2">
             {t("mode.stackSettings.subagentDescription")}
           </p>

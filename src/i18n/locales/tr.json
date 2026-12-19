@@ -4643,6 +4643,8 @@
     "routeSettingsTitle": "Yönlendirme ayarları",
     "moreRouteSettings": "Daha fazla yönlendirme ayarı",
     "stackSettings": {
+      "modelIds": "Model kimlikleri",
+      "modelIdCopied": "Model kimliği kopyalandı",
       "title": "Birleştirme ayarları",
       "subagentDescription": "Alt aracılar varsayılan olarak ana modeli izler. Birleştirilmiş bir model seçerseniz ana aracının başlattığı alt aracılar da varsayılan olarak onu kullanır (ana aracı başlatırken model belirtirse bu geçerli olur). Codex'i yeniden başlatmanız gerekmez: yeni konuşmalar bu ayarı kullanır, açık konuşmalar önceki ayarla devam eder.",
       "subagentModel": "Alt aracı modeli",

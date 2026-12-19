@@ -4730,6 +4730,8 @@
     "routeSettingsTitle": "Routing-Einstellungen",
     "moreRouteSettings": "Weitere Routing-Einstellungen",
     "stackSettings": {
+      "modelIds": "Modell-IDs",
+      "modelIdCopied": "Modell-ID kopiert",
       "title": "Aggregations-Einstellungen",
       "subagentDescription": "Sub-Agenten folgen standardmäßig dem Hauptmodell. Wählen Sie ein aggregiertes Modell, dann verwenden die vom Hauptagenten gestarteten Sub-Agenten es standardmäßig (sofern der Hauptagent beim Start kein Modell benennt). Ein Neustart von Codex ist nicht nötig: Neue Konversationen übernehmen es, bereits geöffnete behalten die bisherige Einstellung.",
       "subagentModel": "Sub-Agent-Modell",
