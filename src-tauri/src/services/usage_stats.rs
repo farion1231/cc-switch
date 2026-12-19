@@ -303,7 +303,7 @@ fn first_token_medians(
 
 fn select_median(values: &mut [u64]) -> u64 {
     let mid = values.len() / 2;
-    let even = values.len() % 2 == 0;
+    let even = values.len().is_multiple_of(2);
     let (lower, middle, _) = values.select_nth_unstable(mid);
     if even {
         let low = *lower.iter().max().expect("nonempty lower half");
