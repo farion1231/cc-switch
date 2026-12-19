@@ -122,6 +122,8 @@ const NODE_UNISOLATED_INCLUDE = [
   "tests/lib/skillErrorReason.test.ts",
   "tests/lib/userAgent.test.ts",
   "tests/lib/whatsNew.test.ts",
+  // tests/scripts
+  "tests/scripts/generateDownloadManifest.test.ts",
   // tests/tray-panel & tests/types
   "tests/tray-panel/menuAim.test.ts",
   "tests/types/sessionFixtures.test.ts",
