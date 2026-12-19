@@ -2787,4 +2787,22 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     ),
     icon: "aicoming",
   },
+  {
+    name: "NodeHelix",
+    websiteUrl: "https://nodehelix.io",
+    apiKeyUrl: "https://nodehelix.io/dashboard/ai",
+    category: "aggregator",
+    baseUrl: "https://nodehelix.io/api",
+    mode: "proxy",
+    apiFormat: "anthropic",
+    modelRoutes: brandedRoutes(
+      "deepseek-v4.1-flash",
+      "glm-5.4",
+      "glm-5.3-flash",
+      true,
+    ),
+    endpointCandidates: ["https://nodehelix.io/api"],
+    icon: "nodehelix",
+    iconColor: "#0D9488",
+  },
 ];

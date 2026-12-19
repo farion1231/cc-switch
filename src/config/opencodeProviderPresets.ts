@@ -4776,4 +4776,54 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     icon: "aicoming",
   },
+  {
+    name: "NodeHelix",
+    websiteUrl: "https://nodehelix.io",
+    apiKeyUrl: "https://nodehelix.io/dashboard/ai",
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "NodeHelix",
+      options: {
+        baseURL: "https://nodehelix.io/api/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: {
+        "deepseek-v4.1-flash": {
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          limit: { context: 1024000, output: 32768 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
+        "deepseek-v4-pro": {
+          name: "DeepSeek V4 Pro",
+          reasoning: true,
+          limit: { context: 1024000, output: 32768 },
+          modalities: { input: ["text"], output: ["text"] },
+        },
+        "glm-5.4": {
+          name: "GLM 5.4",
+          reasoning: true,
+          limit: { context: 1024000, output: 32768 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
+        "glm-5.3-flash": {
+          name: "GLM 5.3 Flash",
+          reasoning: true,
+          limit: { context: 1024000, output: 32768 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
+      },
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "nh_sk_...",
+        editorValue: "",
+      },
+    },
+    icon: "nodehelix",
+    iconColor: "#0D9488",
+  },
 ];

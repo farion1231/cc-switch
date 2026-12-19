@@ -5381,4 +5381,51 @@ requires_openai_auth = true`,
       },
     ],
   },
+  {
+    name: "NodeHelix",
+    websiteUrl: "https://nodehelix.io",
+    apiKeyUrl: "https://nodehelix.io/dashboard/ai",
+    category: "aggregator",
+    auth: generateThirdPartyAuth(""),
+    // NodeHelix serves OpenAI Chat Completions at /api/v1/chat/completions
+    // (no /responses endpoint), so Codex routes through the local translator.
+    config: `model_provider = "custom"
+model = "deepseek-v4.1-flash"
+
+[model_providers.custom]
+name = "nodehelix"
+base_url = "https://nodehelix.io/api/v1"
+wire_api = "responses"
+requires_openai_auth = true`,
+    endpointCandidates: ["https://nodehelix.io/api/v1"],
+    apiFormat: "openai_chat",
+    modelCatalog: modelCatalog([
+      {
+        model: "deepseek-v4.1-flash",
+        displayName: "DeepSeek V4.1 Flash",
+        contextWindow: 1024000,
+        inputModalities: ["text", "image"],
+      },
+      {
+        model: "deepseek-v4-pro",
+        displayName: "DeepSeek V4 Pro",
+        contextWindow: 1024000,
+        inputModalities: ["text"],
+      },
+      {
+        model: "glm-5.4",
+        displayName: "GLM 5.4",
+        contextWindow: 1024000,
+        inputModalities: ["text", "image"],
+      },
+      {
+        model: "glm-5.3-flash",
+        displayName: "GLM 5.3 Flash",
+        contextWindow: 1024000,
+        inputModalities: ["text", "image"],
+      },
+    ]),
+    icon: "nodehelix",
+    iconColor: "#0D9488",
+  },
 ];

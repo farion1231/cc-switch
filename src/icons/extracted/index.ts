@@ -35,6 +35,7 @@ import _ikuncode from "./ikuncode.jpg";
 import _modelflare from "./modelflare.jpg";
 import _modelgo from "./modelgo.svg?url";
 import _nekocode from "./nekocode-icon.png";
+import _nodehelix from "./nodehelix.svg?url";
 import _openmodel from "./openmodel.jpg";
 import _ospreyai from "./ospreyai.png";
 import _pateway from "./pateway.jpg";
@@ -201,6 +202,7 @@ export const iconUrls: Record<string, string> = {
   modelflare: _modelflare,
   modelgo: _modelgo,
   nekocode: _nekocode,
+  nodehelix: _nodehelix,
   openmodel: _openmodel,
   ospreyai: _ospreyai,
   pateway: _pateway,
