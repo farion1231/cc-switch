@@ -1033,7 +1033,7 @@ mod switching {
     /// 真机钥匙串冒烟：读写一条测试专用的条目（不是 agy 那条），确认写入（macOS 经 `security -i`，
     /// Windows 经凭据管理器）、原地更新、读回都正常。默认不跑：`cargo test agy_account -- --ignored`。
     #[test]
-    #[ignore]
+    #[ignore = "requires access to the real OS keychain"]
     #[cfg(any(target_os = "macos", windows))]
     fn real_keychain_round_trip_on_a_test_item() {
         let store = keychain::SystemKeychain::named("cc-switch-agy-selftest", "probe");
