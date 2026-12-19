@@ -10,7 +10,7 @@ import {
   FULL_SCREEN_PANEL_ATTRIBUTE,
   isTextEditableTarget,
 } from "@/utils/domUtils";
-import { useUnsavedChangesTracker } from "@/lib/unsavedChanges";
+import { EditorContext, useUnsavedChangesTracker } from "@/lib/unsavedChanges";
 import { cn } from "@/lib/utils";
 
 interface FullScreenPanelProps {
@@ -87,6 +87,7 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
   trackUnsavedChanges = false,
 }) => {
   // 面板关掉后组件可能还挂着：只在打开时登记，关掉即撤销
+  const { active, container } = React.useContext(EditorContext);
   const unsavedChangesHandlers = useUnsavedChangesTracker(
     trackUnsavedChanges && isOpen,
   );
@@ -97,11 +98,11 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
     motionPreset === "slide-from-right" && !prefersReducedMotion;
 
   React.useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !active) return;
 
     lockBodyScroll();
     return unlockBodyScroll;
-  }, [isOpen]);
+  }, [isOpen, active]);
 
   // ESC 键关闭面板
   const onCloseRef = React.useRef(onClose);
@@ -111,7 +112,7 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
   }, [onClose]);
 
   React.useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !active) return;
 
     const entry = {};
     openPanelStack.push(entry);
@@ -144,7 +145,7 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
       const index = openPanelStack.indexOf(entry);
       if (index >= 0) openPanelStack.splice(index, 1);
     };
-  }, [isOpen]);
+  }, [isOpen, active]);
 
   const host =
     typeof document !== "undefined"
@@ -221,6 +222,6 @@ export const FullScreenPanel: React.FC<FullScreenPanelProps> = ({
         </motion.div>
       )}
     </AnimatePresence>,
-    host ?? document.body,
+    container ?? host ?? document.body,
   );
 };

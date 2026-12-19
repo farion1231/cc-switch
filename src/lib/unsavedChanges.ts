@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef } from "react";
+import {
+  createContext,
+  useContext,
+  useCallback,
+  useEffect,
+  useRef,
+} from "react";
 import type { SyntheticEvent } from "react";
 
 /**
@@ -8,12 +14,20 @@ import type { SyntheticEvent } from "react";
  * 编辑器把用户动过表单登记在这里，外壳的导航入口离开前先问一句。
  * 保存成功或关闭后编辑器卸载，登记随之撤销。
  */
-const dirtyEditors = new Set<object>();
+export const EditorContext = createContext<{
+  active: boolean;
+  container: HTMLElement | null;
+}>({ active: true, container: null });
+const dirtyEditors = new Map<object, boolean>();
 
-export const hasUnsavedChanges = () => dirtyEditors.size > 0;
+export const hasUnsavedChanges = () =>
+  Array.from(dirtyEditors.values()).some(Boolean);
 
-/** 用户确认放弃后清空登记，随后的导航不再重复询问 */
-export const discardUnsavedChanges = () => dirtyEditors.clear();
+/** 用户确认放弃后只清空前台登记，随后的导航不再重复询问 */
+export const discardUnsavedChanges = () => {
+  for (const [token, active] of dirtyEditors)
+    if (active) dirtyEditors.delete(token);
+};
 
 /**
  * 这些控件被点一下就算改了：勾选、开关、单选、下拉选项、分段按钮。
@@ -36,6 +50,7 @@ const EDIT_CONTROL_SELECTOR = [
  * `enabled` 为 false 时不登记（例如新增供应商还在选预设）。
  */
 export function useUnsavedChangesTracker(enabled = true) {
+  const { active } = useContext(EditorContext);
   const token = useRef({}).current;
   useEffect(() => {
     if (!enabled) dirtyEditors.delete(token);
@@ -44,9 +59,13 @@ export function useUnsavedChangesTracker(enabled = true) {
     };
   }, [enabled, token]);
 
+  useEffect(() => {
+    if (dirtyEditors.has(token)) dirtyEditors.set(token, active);
+  }, [active, token]);
+
   const markDirty = useCallback(() => {
-    if (enabled) dirtyEditors.add(token);
-  }, [enabled, token]);
+    if (enabled) dirtyEditors.set(token, active);
+  }, [active, enabled, token]);
 
   const onInputOrChangeCapture = useCallback(
     (event: SyntheticEvent) => {

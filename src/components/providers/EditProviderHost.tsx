@@ -1,69 +1,121 @@
-import { lazy, useCallback, useEffect } from "react";
-import type { AppId } from "@/lib/api";
-import type { ProviderEditorSave } from "@/lib/api/providers";
-import type { Provider } from "@/types";
-import { useLastValidValue } from "@/hooks/useLastValidValue";
-import { preloadOnIdle } from "@/lib/preloadOnIdle";
 import {
-  useEditProviderRequest,
-  type EditProviderStore,
-} from "@/components/providers/editProviderStore";
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { createPortal } from "react-dom";
+import type { AppId, AuthCenterTarget } from "@/lib/api";
+import { useLastValidValue } from "@/hooks/useLastValidValue";
+import { useProviderActions } from "@/hooks/useProviderActions";
+import { preloadOnIdle } from "@/lib/preloadOnIdle";
+import { EditorContext } from "@/lib/unsavedChanges";
+import type {
+  EditProviderRequest,
+  EditProviderStore,
+} from "./editProviderStore";
 
-const loadEditProviderDialog = () =>
-  import("@/components/providers/EditProviderDialog");
+const loadEdit = () => import("./EditProviderDialog");
+const loadAdd = () => import("./AddProviderDialog");
 const EditProviderDialog = lazy(() =>
-  loadEditProviderDialog().then((m) => ({
-    default: m.EditProviderDialog,
-  })),
+  loadEdit().then((m) => ({ default: m.EditProviderDialog })),
+);
+const AddProviderDialog = lazy(() =>
+  loadAdd().then((m) => ({ default: m.AddProviderDialog })),
 );
 
 interface EditProviderHostProps {
   store: EditProviderStore;
   appId: AppId;
-  onSubmit: (payload: {
-    provider: Provider;
-    originalId?: string;
-    editorSave?: ProviderEditorSave;
-  }) => Promise<void> | void;
+  onOpenAuthCenter: (target: AuthCenterTarget) => void;
   isProxyTakeover: boolean;
   currentProviderId: string;
 }
 
-/**
- * 编辑页的宿主：只有它订阅「正在编辑哪个供应商」，打开、关闭编辑页时 App 和列表不重渲染。
- * 第一次打开后一直挂着（关闭时 `open=false`），和原来 App 里的写法一致。
- */
+function ProviderSession({
+  store,
+  request,
+  active,
+  isProxyTakeover,
+  currentProviderId,
+  onOpenAuthCenter,
+}: Omit<EditProviderHostProps, "appId"> & {
+  request: EditProviderRequest;
+  active: boolean;
+}) {
+  const { appId, provider, modeView } = request;
+  const appState = useLastValidValue(
+    active ? { isProxyTakeover, currentProviderId } : null,
+  );
+  const { addProvider, updateProvider } = useProviderActions(appId);
+  const [container] = useState(() => document.createElement("div"));
+  const context = useMemo(() => ({ active, container }), [active, container]);
+  // 保持 React 表单挂载，只把当前应用的 DOM 接入页面，避免保存按钮提交其他应用的同名表单。
+  useLayoutEffect(() => {
+    if (!active) return;
+    container.style.display = "contents";
+    (document.getElementById("content-area") ?? document.body).appendChild(
+      container,
+    );
+    return () => container.remove();
+  }, [active, container]);
+  const handleOpenChange = useCallback(
+    (open: boolean) => {
+      if (!open) store.close(appId, request);
+    },
+    [store, appId, request],
+  );
+  return createPortal(
+    <EditorContext.Provider value={context}>
+      <Suspense fallback={null}>
+        {provider ? (
+          <EditProviderDialog
+            open
+            provider={provider}
+            appId={appId}
+            modeView={modeView}
+            onOpenChange={handleOpenChange}
+            onSubmit={({ provider, originalId, editorSave }) =>
+              updateProvider(provider, originalId, editorSave)
+            }
+            isProxyTakeover={appState?.isProxyTakeover}
+            isCurrent={provider.id === appState?.currentProviderId}
+          />
+        ) : (
+          <AddProviderDialog
+            open
+            appId={appId}
+            modeView={modeView}
+            onOpenChange={handleOpenChange}
+            onSubmit={addProvider}
+            onOpenAuthCenter={onOpenAuthCenter}
+          />
+        )}
+      </Suspense>
+    </EditorContext.Provider>,
+    container,
+  );
+}
+
 export function EditProviderHost({
   store,
   appId,
-  onSubmit,
-  isProxyTakeover,
-  currentProviderId,
+  ...props
 }: EditProviderHostProps) {
-  const request = useEditProviderRequest(store);
-  // 编辑页连同表单一百多个模块，启动后空闲时先拉好，第一次点「编辑」不用现等
-  useEffect(() => preloadOnIdle(loadEditProviderDialog), []);
-  // 关闭后保留最后一次的内容，供关闭动画期间显示
-  const shown = useLastValidValue(request);
-  const handleOpenChange = useCallback(
-    (open: boolean) => {
-      if (!open) store.close();
-    },
-    [store],
-  );
-
-  if (!shown) return null;
-
-  return (
-    <EditProviderDialog
-      open={request !== null}
-      provider={shown.provider}
-      onOpenChange={handleOpenChange}
-      onSubmit={onSubmit}
-      appId={appId}
-      isProxyTakeover={isProxyTakeover}
-      isCurrent={shown.provider.id === currentProviderId}
-      modeView={shown.modeView}
+  const sessions = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  useEffect(() => preloadOnIdle(loadEdit), []);
+  useEffect(() => preloadOnIdle(loadAdd), []);
+  return Array.from(sessions.values(), (request) => (
+    <ProviderSession
+      key={request.appId}
+      store={store}
+      request={request}
+      active={request.appId === appId}
+      {...props}
     />
-  );
+  ));
 }
