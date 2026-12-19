@@ -335,6 +335,43 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
                     defaultValue: "设置开机自启失败",
                   }),
                 );
+                const prevLaunchOnStartup =
+                  prevSettings?.launchOnStartup ?? false;
+                const latestPersisted =
+                  lastPersistedRef.current ??
+                  queryClient.getQueryData<Settings>(["settings"]) ??
+                  payload;
+                // 只在开启失败时回滚：关闭失败多为启动项已不存在
+                //（macOS/Windows 上 auto-launch 会直接报错），此时应保留
+                // 已保存的关闭状态，否则开关会被回滚成开启且再也关不掉。
+                // 若并发保存已再次修改了 launchOnStartup，则不再覆盖更新的值
+                if (
+                  payload.launchOnStartup === true &&
+                  latestPersisted.launchOnStartup === payload.launchOnStartup
+                ) {
+                  const revertedPayload: Settings = {
+                    ...latestPersisted,
+                    launchOnStartup: prevLaunchOnStartup,
+                  };
+                  const revertedAutoSave = {
+                    ...(latestAutoSaveRef.current ?? latestPersisted),
+                    launchOnStartup: prevLaunchOnStartup,
+                  };
+                  try {
+                    await saveMutation.mutateAsync(revertedPayload);
+                    latestAutoSaveRef.current = revertedAutoSave;
+                    lastPersistedRef.current = revertedPayload;
+                    updateSettings({ launchOnStartup: prevLaunchOnStartup });
+                  } catch (revertError) {
+                    latestAutoSaveRef.current = revertedAutoSave;
+                    updateSettings({ launchOnStartup: prevLaunchOnStartup });
+                    console.error(
+                      "Failed to revert launchOnStartup:",
+                      revertError,
+                    );
+                    throw revertError;
+                  }
+                }
               }
             }
 
@@ -422,6 +459,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
       saveMutation,
       syncClaudePluginIfChanged,
       t,
+      updateSettings,
     ],
   );
 
@@ -467,7 +505,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
         // 只在开机自启状态真正改变时调用系统 API
         if (
           payload.launchOnStartup !== undefined &&
-          payload.launchOnStartup !== data?.launchOnStartup
+          payload.launchOnStartup !== prevSettings?.launchOnStartup
         ) {
           try {
             await settingsApi.setAutoLaunch(payload.launchOnStartup);
@@ -478,6 +516,32 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
                 defaultValue: "设置开机自启失败",
               }),
             );
+            const prevLaunchOnStartup = prevSettings?.launchOnStartup ?? false;
+            const latestPersisted =
+              lastPersistedRef.current ??
+              queryClient.getQueryData<Settings>(["settings"]) ??
+              payload;
+            // 只在开启失败时回滚，理由同 autoSaveSettings：关闭失败时
+            // 保留已保存的关闭状态，避免开关被回滚成开启且再也关不掉。
+            // 若并发保存已再次修改了 launchOnStartup，则不再覆盖更新的值
+            if (
+              payload.launchOnStartup === true &&
+              latestPersisted.launchOnStartup === payload.launchOnStartup
+            ) {
+              const revertedPayload: Settings = {
+                ...latestPersisted,
+                launchOnStartup: prevLaunchOnStartup,
+              };
+              try {
+                await saveMutation.mutateAsync(revertedPayload);
+                lastPersistedRef.current = revertedPayload;
+                updateSettings({ launchOnStartup: prevLaunchOnStartup });
+              } catch (revertError) {
+                updateSettings({ launchOnStartup: prevLaunchOnStartup });
+                console.error("Failed to revert launchOnStartup:", revertError);
+                throw revertError;
+              }
+            }
           }
         }
 
@@ -663,6 +727,7 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
       setRequiresRestart,
       syncClaudePluginIfChanged,
       t,
+      updateSettings,
     ],
   );
 
