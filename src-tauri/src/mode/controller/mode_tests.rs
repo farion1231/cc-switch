@@ -3969,6 +3969,48 @@ async fn entering_with_a_picked_route_changes_target_and_mode_in_one_step() {
 
 #[tokio::test]
 #[serial]
+async fn explicit_routes_read_the_provider_after_waiting_for_the_switch_lock() {
+    let _home = Home::new();
+    let app = AppType::Agy;
+    let row = |id: &str, model: &str| {
+        Provider::with_id(
+            id.into(),
+            id.into(),
+            json!({
+                "env": {"GEMINI_API_KEY": "fixture", "GOOGLE_GEMINI_BASE_URL": "https://relay.test"},
+                "gateway": {"wireProtocol": "openai", "models": [model]}
+            }),
+            None,
+        )
+    };
+    let state = state_with(AppType::Agy, &[row("a", "old-a"), row("b", "old-b")], "a").await;
+    let model = || {
+        let doc: Value = crate::config::read_json_file(&agy_direct::config_file().path).unwrap();
+        doc["models"]["list"][0]["modelId"].clone()
+    };
+
+    // 持锁发起操作，等它卡在锁上再完成编辑，避免依靠 sleep 猜测时序。
+    let guard = lock_settled(&state, &app).await.unwrap();
+    let mut entering = std::pin::pin!(enter_with_route(&state, &app, false, Some("a")));
+    assert!(futures::poll!(&mut entering).is_pending());
+    state.db.save_provider(&app, &row("a", "new-a")).unwrap();
+    drop(guard);
+    entering.await.unwrap();
+    let entered = model();
+
+    let guard = lock_settled(&state, &app).await.unwrap();
+    let mut switching = std::pin::pin!(set_route(&state, &app, "b"));
+    assert!(futures::poll!(&mut switching).is_pending());
+    state.db.save_provider(&app, &row("b", "new-b")).unwrap();
+    drop(guard);
+    switching.await.unwrap();
+    let switched = model();
+    exit(&state, &app).await.unwrap();
+    assert_eq!([entered, switched], [json!("new-a"), json!("new-b")]);
+}
+
+#[tokio::test]
+#[serial]
 async fn setting_the_route_in_direct_mode_only_records_it() {
     let _home = Home::new();
     seed_settings(USER_SETTINGS);
