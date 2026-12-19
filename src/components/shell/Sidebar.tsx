@@ -1,3 +1,4 @@
+import { ProfileLinks } from "@/components/DesktopProfiles";
 import { useRef, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
@@ -322,6 +323,7 @@ function MainDirectory({
               onSelect={() => onSelectApp(app)}
             />
           ))}
+          <ProfileLinks collapsed={collapsed}/>
         </div>
       </div>
 

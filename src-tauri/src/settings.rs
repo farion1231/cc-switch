@@ -550,6 +550,10 @@ pub struct AppSettings {
     /// 静默启动（程序启动时不显示主窗口，仅托盘运行）
     #[serde(default)]
     pub silent_startup: bool,
+    #[serde(default)]
+    pub ask_restart_claude_desktop: bool,
+    #[serde(default)]
+    pub ask_restart_codex_desktop: bool,
     /// 退出时是否处于轻量模式（主窗口已销毁、只留托盘）；下次启动按它恢复。
     /// 只经 [`set_lightweight_mode`] 写，前端全量保存不透传。
     #[serde(default)]
@@ -867,6 +871,8 @@ impl Default for AppSettings {
             skip_claude_onboarding: false,
             launch_on_startup: false,
             silent_startup: false,
+            ask_restart_claude_desktop: false,
+            ask_restart_codex_desktop: false,
             lightweight_mode: false,
             enable_local_proxy: false,
             enable_stack_mode: false,
