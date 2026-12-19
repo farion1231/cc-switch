@@ -363,6 +363,14 @@ pub struct AppSpec {
     pub route_mode: bool,
     /// 支持 Stack 模式（`mode::stack`）
     pub stack: bool,
+    /// 由 CC Switch 管理 MCP；启用状态存在 `mcp_servers.enabled_<id>` 列
+    /// （列清单见 `database::dao::mcp_flag_columns`）
+    pub mcp: bool,
+    /// 在 Skills 面板里出现
+    pub skills: bool,
+    /// Skills 的启用状态按原生目录现算、不入库（Pi 一族）。只给后端存储用，不进前端对照表。
+    #[serde(skip)]
+    pub skill_state_from_dir: bool,
 }
 
 impl AppType {
@@ -375,6 +383,9 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: true,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: false,
             },
             AppType::ClaudeDesktop => AppSpec {
                 id: "claude-desktop",
@@ -382,6 +393,9 @@ impl AppType {
                 local_proxy: false,
                 route_mode: true,
                 stack: true,
+                mcp: false,
+                skills: false,
+                skill_state_from_dir: false,
             },
             AppType::Codex => AppSpec {
                 id: "codex",
@@ -389,6 +403,9 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: true,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: false,
             },
             AppType::Gemini => AppSpec {
                 id: "gemini",
@@ -396,6 +413,9 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: false,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: false,
             },
             AppType::GrokBuild => AppSpec {
                 id: "grokbuild",
@@ -403,6 +423,9 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: false,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: false,
             },
             AppType::OpenCode => AppSpec {
                 id: "opencode",
@@ -410,6 +433,9 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: false,
             },
             AppType::OpenClaw => AppSpec {
                 id: "openclaw",
@@ -417,6 +443,9 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                mcp: false,
+                skills: false,
+                skill_state_from_dir: false,
             },
             AppType::Hermes => AppSpec {
                 id: "hermes",
@@ -424,6 +453,9 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: false,
             },
             AppType::Pi => AppSpec {
                 id: "pi",
@@ -431,6 +463,9 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: true,
             },
             AppType::Mcode => AppSpec {
                 id: "mcode",
@@ -438,6 +473,9 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: false,
             },
             AppType::Kimi => AppSpec {
                 id: "kimi",
@@ -445,6 +483,9 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: false,
             },
             AppType::Dsh => AppSpec {
                 id: "dsh",
@@ -452,6 +493,9 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: false,
             },
             AppType::Agy => AppSpec {
                 id: "agy",
@@ -459,6 +503,9 @@ impl AppType {
                 local_proxy: true,
                 route_mode: true,
                 stack: true,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: false,
             },
             AppType::Omp => AppSpec {
                 id: "omp",
@@ -466,6 +513,9 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: true,
             },
             AppType::Copilot => AppSpec {
                 id: "copilot",
@@ -473,6 +523,9 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: false,
             },
             AppType::WorkBuddy => AppSpec {
                 id: "workbuddy",
@@ -480,6 +533,9 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: false,
             },
             AppType::Codebuddy => AppSpec {
                 id: "codebuddy",
@@ -487,6 +543,9 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: false,
             },
             AppType::ZCode => AppSpec {
                 id: "zcode",
@@ -494,6 +553,9 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: false,
             },
             // 国际版、国内版是同一个应用，按设备设置 `qoderEdition` 选数据目录和 CLI。
             // 累加式（同 Kimi）：卡片存库，「添加」写进所选版本 settings.json 的 providers。
@@ -503,6 +565,9 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
+                mcp: true,
+                skills: true,
+                skill_state_from_dir: false,
             },
         }
     }
@@ -1178,6 +1243,50 @@ mod tests {
     /// 前后端共用的应用功能表：`tests/config/appSpecs.json` 从这里生成，前端
     /// `tests/config/appSpecs.test.ts` 拿它比对 `APP_SPECS`。改了 [`AppType::spec`] 后用
     /// `CC_SWITCH_UPDATE_GOLDEN=1 cargo test app_specs_match_shared_fixture` 重新生成。
+    /// `app_flags!` 的 `ORDER` 和 `slot()` 是手写的，数据库开关列从 `AppSpec` 派生：
+    /// 新增应用时三处必须一起改，漏一处这里就失败。
+    #[test]
+    fn app_flags_cover_exactly_the_apps_spec_declares() {
+        let mcp_apps: Vec<AppType> = AppType::all().filter(|app| app.spec().mcp).collect();
+        let mut order = McpApps::ORDER.to_vec();
+        order.sort_by_key(|app| app.as_str().to_string());
+        let mut expected = mcp_apps.clone();
+        expected.sort_by_key(|app| app.as_str().to_string());
+        assert_eq!(order, expected, "McpApps::ORDER 与 AppSpec::mcp 不一致");
+
+        let mut order = SkillApps::ORDER.to_vec();
+        order.sort_by_key(|app| app.as_str().to_string());
+        let mut expected: Vec<AppType> = AppType::all().filter(|app| app.spec().skills).collect();
+        expected.sort_by_key(|app| app.as_str().to_string());
+        assert_eq!(
+            order, expected,
+            "SkillApps::ORDER 与 AppSpec::skills 不一致"
+        );
+
+        for app in AppType::all() {
+            let mcp = McpApps::only(&app);
+            assert_eq!(
+                mcp.enabled_apps(),
+                if app.spec().mcp {
+                    vec![app.clone()]
+                } else {
+                    vec![]
+                },
+                "McpApps::slot 漏了或多了 {app}"
+            );
+            let skills = SkillApps::only(&app);
+            assert_eq!(
+                skills.enabled_apps(),
+                if app.spec().skills {
+                    vec![app.clone()]
+                } else {
+                    vec![]
+                },
+                "SkillApps::slot 漏了或多了 {app}"
+            );
+        }
+    }
+
     #[test]
     fn app_specs_match_shared_fixture() {
         let path =

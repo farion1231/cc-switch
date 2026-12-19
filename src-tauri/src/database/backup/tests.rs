@@ -2623,3 +2623,49 @@ fn maintenance_prunes_logs_even_when_backup_destination_is_invalid() -> Result<(
     assert_eq!((logs, rollups), (0, 1));
     Ok(())
 }
+
+/// SQL 备份：已是当前版本、但缺开关列的备份导入后补上；多出的列（更新版本的应用）原样保留。
+#[test]
+#[serial]
+fn sql_import_fills_missing_and_keeps_extra_flag_columns() -> Result<(), AppError> {
+    use crate::app_config::{AppType, McpApps, McpServer};
+    let _home = TestHomeGuard::new();
+
+    let source = Database::memory()?;
+    source.save_mcp_server(&McpServer {
+        id: "m".into(),
+        name: "m".into(),
+        server: serde_json::json!({ "command": "echo" }),
+        apps: McpApps::only(&AppType::Claude),
+        description: None,
+        homepage: None,
+        docs: None,
+        tags: vec![],
+    })?;
+    {
+        let conn = source.conn.lock().unwrap();
+        // `memory()` 不跑迁移，版本号是 0；设成当前版本，导入时就不会由 v30→31 的旧迁移
+        // 补回 `enabled_qoder`，而是靠 `ensure_app_flag_columns`。
+        Database::set_user_version(&conn, crate::database::SCHEMA_VERSION)?;
+        conn.execute_batch(
+            "ALTER TABLE mcp_servers DROP COLUMN enabled_qoder;
+             ALTER TABLE mcp_servers ADD COLUMN enabled_future BOOLEAN NOT NULL DEFAULT 0;
+             UPDATE mcp_servers SET enabled_future = 1;",
+        )?;
+    }
+    let dump = source.export_sql_string()?;
+
+    let target = Database::memory()?;
+    target.import_sql_string(&dump)?;
+    {
+        let conn = target.conn.lock().unwrap();
+        assert!(Database::has_column(&conn, "mcp_servers", "enabled_qoder")?);
+        let future: bool = conn.query_row("SELECT enabled_future FROM mcp_servers", [], |row| {
+            row.get(0)
+        })?;
+        assert!(future);
+    }
+    let loaded = target.get_all_mcp_servers()?.swap_remove("m").unwrap();
+    assert_eq!(loaded.apps, McpApps::only(&AppType::Claude));
+    Ok(())
+}

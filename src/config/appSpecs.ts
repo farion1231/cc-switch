@@ -4,7 +4,7 @@ import type { AppId } from "@/lib/api/types";
  * 每个应用支持哪些功能，全部写在这一张表里。新增应用时 `satisfies` 要求它把每一项都写成
  * true 或 false，漏写一项就是类型错误；下面的应用列表和类型都从这张表派生，不要再手写应用清单。
  *
- * `localProxy`、`routeMode`、`stack`、`additive` 和后端 `AppType::spec` 是同一份事实，
+ * `localProxy`、`routeMode`、`stack`、`additive`、`mcp`、`skills` 和后端 `AppType::spec` 是同一份事实，
  * `tests/config/appSpecs.json` 由后端测试生成，`tests/config/appSpecs.test.ts` 比对两边。
  */
 export interface AppCaps {
@@ -22,9 +22,9 @@ export interface AppCaps {
    * 自带模型卡累加写进 providers.json，官方卡仍是启动式（只有「打开终端」）。
    */
   additive: boolean;
-  /** 在 Skills 面板里出现 */
+  /** 在 Skills 面板里出现（后端 `AppSpec::skills`） */
   skills: boolean;
-  /** 由 CC Switch 管理 MCP。Claude Desktop、OpenClaw 不管；Pi 1.0 起内置 MCP（`~/.pi/agent/mcp.json`） */
+  /** 由 CC Switch 管理 MCP（后端 `AppSpec::mcp`）。Claude Desktop、OpenClaw 不管；Pi 1.0 起内置 MCP（`~/.pi/agent/mcp.json`） */
   mcp: boolean;
   /** 支持提示词。Claude Desktop 用 Claude Code 的；OpenClaw 在自己的「工作区」里管理 */
   prompts: boolean;

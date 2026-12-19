@@ -4,132 +4,170 @@
     "additive": false,
     "localProxy": true,
     "routeMode": true,
-    "stack": true
+    "stack": true,
+    "mcp": true,
+    "skills": true
   },
   {
     "id": "claude-desktop",
     "additive": false,
     "localProxy": false,
     "routeMode": true,
-    "stack": true
+    "stack": true,
+    "mcp": false,
+    "skills": false
   },
   {
     "id": "codex",
     "additive": false,
     "localProxy": true,
     "routeMode": true,
-    "stack": true
+    "stack": true,
+    "mcp": true,
+    "skills": true
   },
   {
     "id": "gemini",
     "additive": false,
     "localProxy": true,
     "routeMode": true,
-    "stack": false
+    "stack": false,
+    "mcp": true,
+    "skills": true
   },
   {
     "id": "grokbuild",
     "additive": false,
     "localProxy": true,
     "routeMode": true,
-    "stack": false
+    "stack": false,
+    "mcp": true,
+    "skills": true
   },
   {
     "id": "opencode",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "mcp": true,
+    "skills": true
   },
   {
     "id": "openclaw",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "mcp": false,
+    "skills": false
   },
   {
     "id": "hermes",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "mcp": true,
+    "skills": true
   },
   {
     "id": "pi",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "mcp": true,
+    "skills": true
   },
   {
     "id": "mcode",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "mcp": true,
+    "skills": true
   },
   {
     "id": "kimi",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "mcp": true,
+    "skills": true
   },
   {
     "id": "dsh",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "mcp": true,
+    "skills": true
   },
   {
     "id": "agy",
     "additive": false,
     "localProxy": true,
     "routeMode": true,
-    "stack": true
+    "stack": true,
+    "mcp": true,
+    "skills": true
   },
   {
     "id": "omp",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "mcp": true,
+    "skills": true
   },
   {
     "id": "copilot",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "mcp": true,
+    "skills": true
   },
   {
     "id": "workbuddy",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "mcp": true,
+    "skills": true
   },
   {
     "id": "codebuddy",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "mcp": true,
+    "skills": true
   },
   {
     "id": "zcode",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "mcp": true,
+    "skills": true
   },
   {
     "id": "qoder",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "mcp": true,
+    "skills": true
   }
 ]
