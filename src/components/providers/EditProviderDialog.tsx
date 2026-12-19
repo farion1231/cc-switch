@@ -1,3 +1,5 @@
+import { CredentialProtectionNotice } from "@/components/providers/CredentialProtectionNotice";
+import { CredentialEditProtectionContext } from "@/contexts/CredentialEditProtectionContext";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
@@ -121,6 +123,18 @@ export function EditProviderDialog({
     },
     [formSessionToken],
   );
+  const [protectionRemovalSession, setProtectionRemovalSession] = useState<
+    number | null
+  >(null);
+  const isRemovingProtection = protectionRemovalSession === formSessionToken;
+  const handleProtectionRemovalPendingChange = useCallback(
+    (pending: boolean) => {
+      if (currentFormSessionToken.current === formSessionToken) {
+        setProtectionRemovalSession(pending ? formSessionToken : null);
+      }
+    },
+    [formSessionToken],
+  );
 
   // 默认使用传入的 provider.settingsConfig，若当前编辑对象是"当前生效供应商"，则尝试读取实时配置替换初始值
   // 与 formSessionToken 绑定，避免同窗口切换供应商或应用时残留上一个供应商的 liveSettings / editorView。
@@ -152,6 +166,10 @@ export function EditProviderDialog({
     setAuthSettingsTarget(null);
     onOpenChange(false);
   }, [onOpenChange]);
+
+  const closeFormSession = useCallback(() => {
+    if (currentFormSessionToken.current === formSessionToken) closeDialog();
+  }, [closeDialog, formSessionToken]);
 
   const handlePanelClose = useCallback(() => {
     if (authSettingsTarget) {
@@ -353,18 +371,17 @@ export function EditProviderDialog({
             ? { editorSave: { base: editorView.settings, onConflict } }
             : {}),
         });
-        if (currentFormSessionToken.current === formSessionToken) closeDialog();
+        closeFormSession();
       };
       await submitWithConflictRetry(submit);
     },
     [
       appId,
       onSubmit,
-      closeDialog,
+      closeFormSession,
       provider,
       editorView,
       submitWithConflictRetry,
-      formSessionToken,
     ],
   );
 
@@ -394,74 +411,87 @@ export function EditProviderDialog({
     ) : null;
 
   return (
-    <FullScreenPanel
-      // Keep the list visible until the initial projection is ready.
-      // Showing a loading page first causes a flash for fast local reads.
-      isOpen={open && !waitingForEditorView}
-      trackUnsavedChanges
-      title={t("provider.editProviderNamed", { name: provider.name })}
-      subtitle={
-        stackLayout
-          ? t("provider.formSubtitleStack", {
-              app: APP_DISPLAY_NAME[appId],
-              defaultValue: "{{app}}（聚合模式）",
-            })
-          : APP_DISPLAY_NAME[appId]
-      }
-      backLabel={t("provider.backToList")}
-      onClose={handlePanelClose}
-      contentClassName={appHas(appId, "piFamily") ? "pb-0 pt-4" : "pt-4"}
-      footer={
-        <>
-          <Button
-            type="button"
-            variant="neutral"
-            size="regular"
-            onClick={closeDialog}
-          >
-            {t("common.cancel")}
-          </Button>
-          <Button
-            type="submit"
-            form="provider-form"
-            variant="solid"
-            size="regular"
-            disabled={isFormSubmitting}
-          >
-            {isFormSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-            {t("common.save")}
-          </Button>
-        </>
-      }
+    <CredentialEditProtectionContext.Provider
+      value={provider.meta?.credentialEditProtected === true}
     >
-      {currentNotice}
-      {waitingForEditorView ? (
-        <div className="py-12 text-center text-body text-fg-2">
-          {t("common.loading")}
-        </div>
-      ) : (
-        <ProviderForm
-          key={formSessionToken}
-          appId={appId}
-          providerId={provider.id}
-          submitLabel={t("common.save")}
-          onSubmit={handleSubmit}
-          onCancel={closeDialog}
-          onManageAuthAccounts={setAuthSettingsTarget}
-          onSubmittingChange={handleSubmittingChange}
-          initialData={initialData}
-          showButtons={false}
-          isProxyTakeover={isProxyTakeover}
-          inactiveFields={editorView?.inactive}
-          modeView={modeView}
-          onStackLayoutChange={handleStackLayoutChange}
+      <FullScreenPanel
+        // Keep the list visible until the initial projection is ready.
+        // Showing a loading page first causes a flash for fast local reads.
+        isOpen={open && !waitingForEditorView}
+        trackUnsavedChanges
+        title={t("provider.editProviderNamed", { name: provider.name })}
+        subtitle={
+          stackLayout
+            ? t("provider.formSubtitleStack", {
+                app: APP_DISPLAY_NAME[appId],
+                defaultValue: "{{app}}（聚合模式）",
+              })
+            : APP_DISPLAY_NAME[appId]
+        }
+        backLabel={t("provider.backToList")}
+        onClose={handlePanelClose}
+        contentClassName={appHas(appId, "piFamily") ? "pb-0 pt-4" : "pt-4"}
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="neutral"
+              size="regular"
+              onClick={closeDialog}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="submit"
+              form="provider-form"
+              variant="solid"
+              size="regular"
+              disabled={isFormSubmitting || isRemovingProtection}
+            >
+              {isFormSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
+              {t("common.save")}
+            </Button>
+          </>
+        }
+      >
+        {currentNotice}
+        {provider.meta?.credentialEditProtected === true && (
+          <CredentialProtectionNotice
+            key={`protection-${formSessionToken}`}
+            appId={appId}
+            providerId={provider.id}
+            onRemoved={closeFormSession}
+            onPendingChange={handleProtectionRemovalPendingChange}
+          />
+        )}
+        {waitingForEditorView ? (
+          <div className="py-12 text-center text-body text-fg-2">
+            {t("common.loading")}
+          </div>
+        ) : (
+          <ProviderForm
+            key={formSessionToken}
+            appId={appId}
+            providerId={provider.id}
+            submitLabel={t("common.save")}
+            onSubmit={handleSubmit}
+            onCancel={closeDialog}
+            onManageAuthAccounts={setAuthSettingsTarget}
+            onSubmittingChange={handleSubmittingChange}
+            initialData={initialData}
+            showButtons={false}
+            isProxyTakeover={isProxyTakeover}
+            inactiveFields={editorView?.inactive}
+            modeView={modeView}
+            onStackLayoutChange={handleStackLayoutChange}
+          />
+        )}
+        {conflictDialog}
+        <AuthSettingsPanel
+          target={authSettingsTarget}
+          onClose={() => setAuthSettingsTarget(null)}
         />
-      )}
-      {conflictDialog}
-      <AuthSettingsPanel
-        target={authSettingsTarget}
-        onClose={() => setAuthSettingsTarget(null)}
-      />
-    </FullScreenPanel>
+      </FullScreenPanel>
+    </CredentialEditProtectionContext.Provider>
   );
 }

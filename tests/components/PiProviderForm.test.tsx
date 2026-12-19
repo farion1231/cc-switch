@@ -255,6 +255,39 @@ describe("PiProviderForm", () => {
     },
   );
 
+  it("locks the protected Pi key outside live config but permits display name edits", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <PiProviderForm
+        appId="pi"
+        providerId="saved-provider"
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={{
+          name: "Saved provider",
+          settingsConfig: {
+            baseUrl: "https://example.com/v1",
+            apiKey: "public-test-key",
+          },
+          meta: { credentialEditProtected: true },
+        }}
+      />,
+    );
+
+    expect(screen.getByLabelText(/opencode\.providerKey/)).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("provider.name"), {
+      target: { value: "New display name" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      providerKey: "saved-provider",
+      name: "New display name",
+      meta: { credentialEditProtected: true },
+    });
+  });
+
   it.each(["pi", "omp"] as const)(
     "blocks renaming a %s provider to an existing key",
     async (appId) => {
