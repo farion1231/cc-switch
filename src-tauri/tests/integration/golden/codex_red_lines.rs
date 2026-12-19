@@ -1035,6 +1035,31 @@ async fn check_routing_round_trip_restores_the_login(detach: bool) {
     finish_routing(&state).await;
 }
 
+#[tokio::test(flavor = "current_thread")]
+#[allow(clippy::await_holding_lock, reason = "test HOME is process-global")]
+async fn issue_8390_expired_login_keeps_manual_recovery() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    for detach in [false, true] {
+        let state = enter_routing_over_the_official_key_card().await;
+        let path = ".cc-switch/codex-login-stash.json";
+        let mut stash: Value = serde_json::from_slice(
+            &std::fs::read(crate::golden::util::home().join(path)).expect("read stash"),
+        )
+        .expect("parse stash");
+        // 模拟接管期间过期的 access token（exp = 1），保留 refresh token。
+        let token = &mut stash["logins"]["account:account-1"]["tokens"]["access_token"];
+        assert_eq!(token, "access-token");
+        *token = json!("e30.eyJleHAiOjF9.sig");
+        write_home_file(path, &stash.to_string());
+        leave_routing(&state, detach).await;
+        let status =
+            cc_switch_lib::codex_recovery::status(&state.db, &state.codex_oauth_manager).await;
+        assert!(status.proven && status.needs_recovery, "detach={detach}");
+        assert_eq!(status.stash_candidates, 1);
+        finish_routing(&state).await;
+    }
+}
+
 /// CX-26 / #8390
 #[tokio::test(flavor = "current_thread")]
 #[allow(

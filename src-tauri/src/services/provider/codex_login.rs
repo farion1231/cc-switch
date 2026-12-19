@@ -165,7 +165,7 @@ fn oauth_identity(auth: &Value) -> Option<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum TakeoverIntent {
-    /// 进入路由 / 接上代理 / 退出时的分离：临时接管，退出时把被顶掉的登录还回去。
+    /// 临时接管。退出时尝试还原登录，未能还原时保留与占位匹配的证明。
     Takeover,
     /// 切到一张声明了 API Key 的官方卡：这是卡自己声明的凭据，退出时保留。
     OfficialApiKey,
@@ -186,7 +186,7 @@ pub(crate) struct TakeoverRecord {
     pub key_sha256: String,
     /// 为什么写：临时接管（要还原登录）还是官方卡自己声明的 Key（要保留）。
     pub intent: TakeoverIntent,
-    /// 声明这个 Key 的供应商行：目标卡换了人，这份证明就不作数。
+    /// 记录写入时的供应商行，仅用于诊断，不参与 Key 归属判断。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_id: Option<String>,
     /// 写这份 Key 时 `auth.json` 里被换下去的原生登录身份（还在暂存里就还原它）。
@@ -212,7 +212,7 @@ impl TakeoverRecord {
 /// live 里的纯 Key 是不是 CC Switch 写的**接管期占位**：形状上是残留（只有
 /// `OPENAI_API_KEY`、没有任何登录材料），证明对得上，而且意图是临时接管。官方卡自己声明
 /// 的 Key（`OfficialApiKey`）不是占位，退出时保留。没有证明的纯 Key 只可能是用户自己的。
-fn is_taken_over(auth: &Value, takeover: Option<&TakeoverRecord>) -> bool {
+pub(super) fn is_taken_over(auth: &Value, takeover: Option<&TakeoverRecord>) -> bool {
     codex_live_auth_is_stale_third_party_residue(auth)
         && extract_codex_auth_api_key(auth).is_some_and(|key| {
             takeover.is_some_and(|record| {
@@ -261,16 +261,18 @@ fn is_residue(auth: &Value, third_party_keys: &[String]) -> bool {
         && extract_codex_auth_api_key(auth).is_some_and(|key| third_party_keys.contains(&key))
 }
 
-/// 登录的 access_token 已经过期：按 JWT 里的 `exp` 算，解不出的当没过期。Codex 在用的
-/// 登录每隔几天会刷新一次，过期说明这份登录很久没用过了。
-fn access_token_expired(auth: &Value, now: i64) -> bool {
+/// 只读取 JWT 的过期时间；缺少或无法解析 exp 时由调用方决定如何处理。
+pub(super) fn access_token_expiry(auth: &Value) -> Option<i64> {
     auth.pointer("/tokens/access_token")
         .and_then(Value::as_str)
         .and_then(|token| token.split('.').nth(1))
         .and_then(|payload| URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok())
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|claims| claims.get("exp").and_then(Value::as_i64))
-        .is_some_and(|exp| exp <= now)
+}
+
+fn access_token_expired(auth: &Value, now: i64) -> bool {
+    access_token_expiry(auth).is_some_and(|exp| exp <= now)
 }
 
 /// 目标供应商对 `auth.json` 的要求。

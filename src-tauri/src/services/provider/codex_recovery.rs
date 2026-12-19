@@ -8,7 +8,6 @@
 //! [`restore_managed`] 里，并且要求调用方回传预览时看到的文件摘要（快照），防止预览到提交
 //! 之间文件被别的程序改过。
 
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -26,7 +25,10 @@ use crate::mode::operation::{AppWrite, FileChange};
 use crate::mode::state::PendingTarget;
 use crate::provider::Provider;
 
-use super::codex_login::{identity, LoginStash, TakeoverIntent, TakeoverRecord, STASH_FILENAME};
+use super::codex_login::{
+    access_token_expiry, identity, is_taken_over, LoginStash, TakeoverIntent, TakeoverRecord,
+    STASH_FILENAME,
+};
 
 /// 纯 Key 登录在暂存里的共享槽位（和 `codex_login::identity()` 的约定一致）。
 const API_KEY_SLOT: &str = "api-key";
@@ -148,15 +150,6 @@ fn live_auth() -> Option<Value> {
 /// `auth.json` 里现在是不是「只有纯 Key、没有任何登录材料」。
 fn is_placeholder(live: Option<&Value>) -> bool {
     live.is_some_and(codex_live_auth_is_stale_third_party_residue)
-}
-
-fn access_token_expiry(auth: &Value) -> Option<i64> {
-    auth.pointer("/tokens/access_token")
-        .and_then(Value::as_str)
-        .and_then(|token| token.split('.').nth(1))
-        .and_then(|payload| URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok())
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|claims| claims.get("exp").and_then(Value::as_i64))
 }
 
 /// 候选能不能恢复：**只看刷新凭据**，不看 access_token 的 `exp`。
@@ -370,14 +363,8 @@ pub async fn status(
 ///   老现场处理：卡里声明着那份占位 Key 正是 4.0.12 / 4.0.13 写坏的样子，而「本机还有可还原
 ///   的登录」就是要提示的那件事（`issue_8390_an_old_site_is_detected` 锁的就是这条）。
 /// - `needs_recovery`：`proven` / 暂存 / 托管三者之一 + **路由挂着时排除 `declared_by_card`**。
-///   一次进入路由 / 接上代理的写操作会把意图记成 `Takeover`（`takeover_after` 对
-///   `ENTER`/`ATTACH` 的单向升级），所以路由到一张声明了 API Key 的官方卡时，`proven` 在路由
-///   运行**全程**为真；此时 `auth.json` 就是这张卡自己的 Key，报成「被覆盖」并给出恢复按钮，
-///   会把 OAuth 登录写进修好的 `auth.json`，而 `config.toml` 还指着本地代理。
-///
-///   写侧**故意**保留那份 `Takeover` 意图（`codex_direct::takeover_op` 只排除 `DETACH`）：
-///   它是退出路由时把暂存里的原生登录还回去的唯一凭据。所以「卡自己的 Key 被记成接管」由这里
-///   的 `declared_by_card` + `routing_active` 兜住，而不是回头去改写入侧的意图。
+///   路由运行中，当前卡的 Key 属于正常状态。退出或分离后，若同一占位仍有未完成的
+///   接管证明（例如登录已过期），保留手动恢复入口；明确属于卡片的 Key 仍不提示。
 fn classify(
     live: Option<&Value>,
     record: Option<&TakeoverRecord>,
@@ -388,11 +375,7 @@ fn classify(
 ) -> TakeoverStatus {
     let placeholder = is_placeholder(live);
     let live_key = live.and_then(extract_codex_auth_api_key);
-    let proven = placeholder
-        && live_key.as_deref().is_some_and(|key| {
-            record
-                .is_some_and(|record| record.intent == TakeoverIntent::Takeover && record.owns(key))
-        });
+    let proven = live.is_some_and(|auth| is_taken_over(auth, record));
     let declared_by_card = placeholder
         && live_key
             .as_deref()
@@ -844,7 +827,12 @@ pub fn warn_if_auth_left_as_key_placeholder(direct: Option<&Provider>) {
     let declared = direct
         .and_then(|provider| provider.settings_config.get("auth"))
         .and_then(extract_codex_auth_api_key);
-    if key.is_some() && key == declared {
+    if key.is_some()
+        && key == declared
+        && !live
+            .as_ref()
+            .is_some_and(|auth| is_taken_over(auth, read_record().as_ref()))
+    {
         log::debug!("Codex auth.json 保留直连卡声明的 API key（没有 ChatGPT 登录）");
         return;
     }
@@ -863,6 +851,7 @@ pub fn warn_if_auth_left_as_key_placeholder(direct: Option<&Provider>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
     use serde_json::json;
 
     fn login(account: &str) -> Value {

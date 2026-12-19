@@ -1272,39 +1272,8 @@ fn read_takeover() -> Option<TakeoverRecord> {
     }
 }
 
-/// 这次写入是「临时接管」还是「卡自己声明的 Key」。
-///
-/// 只有进入路由 / 接上代理是临时的：那一刻客户端文件被改写成路由侧的凭据，退出时要把被顶掉
-/// 的登录还回去。其余（普通切卡、**退出时的分离**）都是卡自己声明的凭据。
-///
-/// `ENTER` / `ATTACH` 留在上面「临时接管」这一档是**有意**的，不是漏了收窄：进路由那一刻
-/// `auth.json` 里被换下去的很可能是一份**原生 ChatGPT 登录**，它已经进了登录暂存，退出路由
-/// 时靠 `codex_login::official` → `take_displaced` 还回去；而那条路径只有
-/// `intent == Takeover` 才走得到（`is_taken_over`）。这里改记 `OfficialApiKey`，退出就不再
-/// 还原——那正是 #10342 要修的问题本身。
-///
-/// 那「卡自己声明的 Key 被报成接管」不记账吗？读侧兜住了：`codex_recovery::classify` 的
-/// `declared_by_card` 让横幅不误报（`needs_recovery` 要求 `!declared_by_card`）。写侧保持
-/// `takeover` 是刻意的取舍——还原被顶掉的登录比横幅措辞重要。
-///
-/// 分离（`DETACH`）必须排除在外：它是终态——`mode::controller` 的注释写明「模式和路由不变，
-/// 只把客户端指回直连」。而且分离时写纯 Key 的只有一种可能：目标卡自己声明了这份 Key
-/// （第三方目标在分离时是删 `auth.json` 或不动，托管目标写的是登录而不是 Key）。把它记成
-/// `takeover` 会让下一次切回这张卡时 `codex_login::official` 先用暂存里的登录顶掉它，
-/// 并消费掉那条暂存（#10342 复查）。
-fn takeover_op(op_name: &str) -> bool {
-    matches!(op_name, op::ENTER | op::ATTACH)
-}
-
-/// 这次写入之后该留下的归属证明（#8390）。`auth` 是这次对 `auth.json` 的去向
-/// （`None` 不动、`Some(None)` 删掉、`Some(Some(v))` 整份写 `v`）。
-///
-/// - 写出纯 Key 时记下摘要、意图、声明它的行，以及被换下去的原生登录；
-/// - **同一份 Key 再写一次**（重复进入路由、重复切换）保留旧证明，尤其是旧的
-///   `displaced`——否则第二次进入就把第一次记下的登录弄丢了；
-/// - 换成另一份 Key 时，只有 live 里确实有一份原生登录才替换 `displaced`，否则沿用旧的
-///   （「OAuth → Key A → Key B → 退出」同样要能把 OAuth 还回来）；
-/// - 写回真登录或删掉 `auth.json` 时证明作废。
+/// 证明跟随写入的 Key。重复接管沿用原身份，除非这次实际换下了新的 OAuth 登录。
+/// 退出时若原登录未能还原，不把仍在使用的占位 Key 误认成用户主动选择的凭据。
 fn takeover_after(
     auth: &Option<Option<Value>>,
     op_name: &str,
@@ -1319,40 +1288,34 @@ fn takeover_after(
                 .ok_or_else(|| AppError::Message("纯 Key 的 auth.json 没有 Key".into()))?;
             let key_sha256 = digest(Some(key.as_bytes()))
                 .ok_or_else(|| AppError::Message("纯 Key 的 auth.json 没有摘要".into()))?;
-            // 同一份 Key 再写一次：旧的 `displaced` 继续有效（第二次进入不能把第一次记下的
-            // 登录弄丢），但**意图和声明它的行要跟着这次操作走**（review 指出的归属证明过期）。
-            //
-            // 意图的判定是单向的：
-            // - 普通切卡 → 一律 `official_api_key`。否则退出时会把 OAuth 还回去，顶掉用户在
-            //   这张卡里配置的 Key（危险方向）。
-            // - 路由接管 → 只有「本来没有证明」或「旧证明也是接管」才升级成 `takeover`。
-            //   Key 本来就是这张卡声明的凭据时，进出路由不改变它的含义；OAuth 登录留在暂存
-            //   里，切回 OAuth 卡时照常还原。
+            let fresh = live
+                .filter(|auth| codex_auth_has_credential_login_material(auth))
+                .map(codex_login::identity);
             let same_key = previous.filter(|record| {
                 record.version == TakeoverRecord::VERSION && record.key_sha256 == key_sha256
             });
-            let intent = if takeover_op(op_name)
-                && same_key.is_none_or(|record| record.intent == TakeoverIntent::Takeover)
-            {
+            // 只保留仍与磁盘占位相符、确实换下过登录的证明。普通切卡仍以卡的 Key 为准。
+            let pending = matches!(op_name, op::EXIT | op::DETACH)
+                && same_key.is_some_and(|record| record.displaced.is_some())
+                && live.is_some_and(|auth| codex_login::is_taken_over(auth, same_key));
+            let entering = matches!(op_name, op::ENTER | op::ATTACH)
+                && (fresh.is_some()
+                    || same_key.is_none_or(|record| record.intent == TakeoverIntent::Takeover));
+            let intent = if entering || pending {
                 TakeoverIntent::Takeover
             } else {
                 TakeoverIntent::OfficialApiKey
             };
-            let displaced = match same_key {
-                Some(record) => {
-                    if record.intent == intent
-                        && record.provider_id.as_deref() == provider_id.as_deref()
-                    {
-                        return Ok(None);
-                    }
-                    record.displaced.clone()
+            // 仅当磁盘上的 Key 仍属于旧证明时才继承身份，避免把旧账号带入新的接管。
+            let displaced = fresh.or_else(|| {
+                let old = previous?;
+                let current = extract_codex_auth_api_key(live?)?;
+                if old.owns(&current) {
+                    old.displaced.clone()
+                } else {
+                    None
                 }
-                // 换成另一份 Key：只有 live 里确实有一份原生登录，才用它的身份替换 displaced。
-                None => live
-                    .filter(|live| codex_auth_has_credential_login_material(live))
-                    .map(codex_login::identity)
-                    .or_else(|| previous.and_then(|record| record.displaced.clone())),
-            };
+            });
             let record = TakeoverRecord {
                 version: TakeoverRecord::VERSION,
                 key_sha256,
@@ -1360,6 +1323,9 @@ fn takeover_after(
                 provider_id,
                 displaced,
             };
+            if previous == Some(&record) {
+                return Ok(None);
+            }
             let bytes = serde_json::to_vec_pretty(&record)
                 .map_err(|e| AppError::Message(format!("序列化 Codex 接管凭据证明失败: {e}")))?;
             Ok(Some(guarded(pre, WholeFile::Write(bytes))))
@@ -1550,7 +1516,7 @@ pub(crate) fn run_with_edits(
         &auth_plan.auth,
         op,
         planned.provider_id.clone(),
-        live_auth.as_ref(),
+        live_auth.as_ref().filter(|_| !live_is_managed),
         takeover_record.as_ref(),
         takeover_pre.as_deref(),
     )?;
@@ -1853,7 +1819,7 @@ mod tests {
             "tokens": { "access_token": "access-1", "account_id": "account-1" },
         });
 
-        // 进路由和接上代理是同一件事（`takeover_op` 的两个成员），两条都钉住。
+        // 进路由和接上代理是同一件事，两条都钉住。
         for op_name in [op::ENTER, op::ATTACH] {
             let written = takeover_after(
                 &Some(Some(card_key.clone())),
@@ -1878,6 +1844,36 @@ mod tests {
                 "{op_name} names the login the written key displaced"
             );
         }
+    }
+
+    #[test]
+    fn issue_8390_same_key_records_a_fresh_login() {
+        let key = json!({"OPENAI_API_KEY": "wbk-card-key"});
+        let previous = TakeoverRecord {
+            version: TakeoverRecord::VERSION,
+            key_sha256: digest(Some(b"wbk-card-key")).expect("digest"),
+            intent: super::TakeoverIntent::Takeover,
+            provider_id: Some("official".into()),
+            displaced: Some("account:old".into()),
+        };
+        let fresh =
+            json!({"auth_mode":"chatgpt","tokens":{"access_token":"new","account_id":"new"}});
+        let patch = takeover_after(
+            &Some(Some(key)),
+            op::ATTACH,
+            previous.provider_id.clone(),
+            Some(&fresh),
+            Some(&previous),
+            Some(b"old"),
+        )
+        .expect("plan")
+        .expect("replace the old identity");
+        let WholeFile::Write(bytes) = patch.then else {
+            panic!("expected updated proof")
+        };
+        let record: TakeoverRecord = serde_json::from_slice(&bytes).expect("record");
+        assert_eq!(record.displaced.as_deref(), Some("account:new"));
+        assert_eq!(record.intent, super::TakeoverIntent::Takeover);
     }
 
     /// review #8390 第 4 条：同一份 Key 在不同操作之间复用时，归属证明的**意图**必须跟着

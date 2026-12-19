@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { codexRecovery, type RestorePreview } from "@/lib/api/codexRecovery";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -12,33 +12,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-interface Candidate {
-  id: string;
-  user: string;
-  account: string;
-  expires_at: number | null;
-}
-
-interface Preview {
-  candidates: Candidate[];
-  managed_candidates: {
-    id: string;
-    display_name: string;
-    reauth_required: boolean;
-    identity_snapshot: string | null;
-  }[];
-  auth_snapshot: string | null;
-  stash_snapshot: string | null;
-  takeover_snapshot: string | null;
-  context_snapshot: string | null;
-  managed_snapshot: string | null;
-}
-
 export function CodexRestoreLogin() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [preview, setPreview] = useState<Preview | null>(null);
+  const [preview, setPreview] = useState<RestorePreview | null>(null);
   const [selected, setSelected] = useState("");
   const [source, setSource] = useState<"stash" | "managed">("stash");
   const [busy, setBusy] = useState(false);
@@ -53,7 +31,7 @@ export function CodexRestoreLogin() {
     setSelected("");
     setPreview(null);
     try {
-      setPreview(await invoke<Preview>("preview_codex_login_restore"));
+      setPreview(await codexRecovery.preview());
     } catch (err) {
       setError(String(err));
     } finally {
@@ -66,32 +44,12 @@ export function CodexRestoreLogin() {
     setBusy(true);
     setError("");
     try {
-      await invoke(
-        source === "managed"
-          ? "restore_codex_managed_login"
-          : "restore_codex_login",
-        {
-          ...(source === "managed"
-            ? {
-                accountId: selected,
-                identitySnapshot: preview.managed_candidates.find(
-                  (candidate) => candidate.id === selected,
-                )?.identity_snapshot,
-                contextSnapshot: preview.context_snapshot,
-                managedSnapshot: preview.managed_snapshot,
-              }
-            : { selectedId: selected }),
-          authSnapshot: preview.auth_snapshot,
-          stashSnapshot: preview.stash_snapshot,
-          // 证明文件也要对得上：期间发生过新的接管时，后端会整批拒绝。
-          takeoverSnapshot: preview.takeover_snapshot,
-        },
-      );
+      await codexRecovery.restore(preview, source, selected);
       setDone(true);
       setPreview(null);
       // 恢复之后横幅要立刻消失，不用等下一次定时检测。
       void queryClient.invalidateQueries({
-        queryKey: ["codex-takeover-status"],
+        queryKey: codexRecovery.statusKey,
       });
       if (source === "managed") {
         void queryClient.invalidateQueries({
