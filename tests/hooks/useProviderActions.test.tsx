@@ -140,6 +140,27 @@ beforeEach(() => {
 });
 
 describe("useProviderActions", () => {
+  it("requests a Codex history preview instead of prompting an immediate restart", async () => {
+    const hint = { previousBucket: "openai", currentBucket: "custom" };
+    switchProviderMutateAsync.mockResolvedValueOnce({
+      warnings: [],
+      codexHistorySplit: hint,
+    });
+    const listener = vi.fn();
+    window.addEventListener("codex-history-split", listener, { once: true });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useProviderActions("codex"), {
+      wrapper,
+    });
+    await act(async () =>
+      result.current.switchProvider(createProvider({ category: "custom" })),
+    );
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: hint }),
+    );
+    expect(toastSuccessMock).not.toHaveBeenCalled();
+  });
+
   it("enables the balance query when an 88API provider is added", async () => {
     addProviderMutateAsync.mockResolvedValueOnce(undefined);
     const { wrapper } = createWrapper();

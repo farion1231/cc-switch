@@ -104,6 +104,7 @@ import {
   isNativeOpencodeConfig,
 } from "@/components/providers/forms/helpers/opencodeFormUtils";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { CodexSessionMigrationDialog } from "@/components/providers/CodexSessionMigrationDialog";
 import { OpenTerminalDialog } from "@/components/providers/OpenTerminalDialog";
 import { discardUnsavedChanges, hasUnsavedChanges } from "@/lib/unsavedChanges";
 import { RefreshAllQuotaButton } from "@/components/settings/auth/RefreshAllQuotaButton";
@@ -2088,6 +2089,8 @@ function App() {
         onConfirm={() => void handleConfirmAction()}
         onCancel={() => setConfirmAction(null)}
       />
+
+      <CodexSessionMigrationDialog />
 
       <ConfirmDialog
         isOpen={pendingLeave !== null}

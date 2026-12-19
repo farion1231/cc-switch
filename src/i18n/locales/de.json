@@ -483,9 +483,26 @@
     "proxyOfficialWarning": "Der aktuelle Anbieter {{name}} ist offiziell. Erwägen Sie den Wechsel zu einem Drittanbieter, bevor Sie das lokale Routing verwenden.",
     "proxyLoopbackHijacked": "Anfragen von {{app}} an die lokale Route {{origin}} werden vom System-Proxy abgefangen, sodass {{app}} mit 502-Fehlern fehlschlägt. Lassen Sie Loopback-Adressen in Ihrem Proxy-Tool direkt verbinden (fügen Sie z. B. IP-CIDR,127.0.0.0/8,DIRECT,no-resolve ganz oben in Ihre Clash-Regeln ein) und beenden Sie {{app}} dann vollständig und öffnen Sie es erneut.",
     "codexHistorySplit": {
-      "hint": "{{count}} Sitzungen von {{previous}} wechseln nicht zum neuen Anbieter. Aktivieren Sie „Einheitlicher Codex-Sitzungsverlauf“ in den Einstellungen, damit sie mitwechseln",
       "officialBucket": "dem offiziellen Abonnement",
       "thirdPartyBucket": "Drittanbietern",
+      "manual": "Bisherige Codex-Sitzungen übertragen",
+      "preview": "Sitzungen prüfen",
+      "migrationDialogTitle": "Aktuellen Anbieter auch für bisherige Sitzungen verwenden?",
+      "migrationDialogMessage": "Aktiv ist {{current}}. Von {{previous}} können {{count}} Sitzungen übertragen werden, davon {{archived}} archiviert.",
+      "local": "Zuerst wird eine Sicherung erstellt. Nur lokale Daten werden geändert. Beim Fortsetzen kann der Verlauf an den aktuellen Anbieter gesendet werden.",
+      "skip": "Überspringen behält die bisherigen Sitzungen und den Anbieterwechsel bei. Die Übertragung ist später unter Einstellungen → App-Konfiguration → Codex möglich.",
+      "previewing": "Sitzungen werden gezählt…",
+      "checking": "Codex wird geprüft…",
+      "running": "Beenden Sie Codex auf dem Desktop, im Terminal und in Editoren. Prüfen Sie bei Bedarf auch Hintergrundprozesse. Der Status wird automatisch aktualisiert.",
+      "ready": "Codex ist beendet. Die Übertragung kann beginnen.",
+      "checkFailed": "Der Status von Codex konnte nicht geprüft werden. Versuchen Sie es erneut.",
+      "moving": "Sicherung und Übertragung laufen. Lassen Sie CC Switch geöffnet und Codex geschlossen.",
+      "changed": "Konfiguration oder Sitzungen geändert. Prüfen Sie den Anbieter und versuchen Sie es erneut.",
+      "failed": "Vorgang fehlgeschlagen. Prüfen Sie Dateirechte und Speicherplatz. {{error}}",
+      "rollback": "Einige Dateien konnten nicht wiederhergestellt werden. Lassen Sie Codex geschlossen und prüfen Sie die Sicherung unter {{path}}",
+      "migrationDialogConfirm": "Übertragen",
+      "migrationDialogCancel": "Jetzt nicht",
+      "migrationNothing": "Keine Sitzungen zu übertragen.",
       "migrationFinished": "{{count}} alte Sitzungen migriert. Starten Sie Codex neu, um sie fortzusetzen.",
       "migrationFailed": "Alte Sitzungen konnten nicht migriert werden: {{error}}. CC Switch versucht es beim nächsten Start erneut."
     },
@@ -753,6 +770,10 @@
         "codexHistoryUnifyRestore": {
           "name": "Wiederherstellungssicherungen der Codex-Sitzungsvereinheitlichung",
           "hint": "Sitzungskopien, die vor der Ausführung von „Sicherung wiederherstellen“ aufbewahrt werden. CC Switch liest sie nie wieder."
+        },
+        "codexSessionSwitch": {
+          "name": "Sicherungen beim Codex-Anbieterwechsel",
+          "hint": "Vor der Übertragung gesicherte Sitzungen und Indizes. Gelöschte Kopien stehen zur Wiederherstellung nicht mehr zur Verfügung."
         },
         "codexHistoryProviderMigration": {
           "name": "Sicherungen der Codex-Sitzungsgruppen-Migration",

@@ -483,9 +483,26 @@
     "proxyOfficialWarning": "Mevcut sağlayıcı {{name}} resmidir. Yerel yönlendirmeyi kullanmadan önce üçüncü taraf bir sağlayıcıya geçmeyi düşünün.",
     "proxyLoopbackHijacked": "{{app}} uygulamasının {{origin}} yerel yönlendirmesine gönderdiği istekler sistem proxy'si tarafından yakalanacak ve {{app}} 502 hatası verecek. Proxy aracınızda yerel geri döngü adreslerinin doğrudan bağlanmasını sağlayın (örneğin Clash kurallarınızın en üstüne IP-CIDR,127.0.0.0/8,DIRECT,no-resolve ekleyin), ardından {{app}} uygulamasından tamamen çıkıp yeniden açın.",
     "codexHistorySplit": {
-      "hint": "{{previous}} altındaki {{count}} oturum yeni sağlayıcıya geçmez. Onların da geçmesi için Ayarlar'da \"Birleşik Codex oturum geçmişi\" seçeneğini açın",
       "officialBucket": "resmî abonelik",
       "thirdPartyBucket": "üçüncü taraf sağlayıcılar",
+      "manual": "Önceki Codex oturumlarını taşı",
+      "preview": "Oturumları incele",
+      "migrationDialogTitle": "Önceki oturumlar da geçerli sağlayıcıyı kullansın mı?",
+      "migrationDialogMessage": "Şu anda {{current}} kullanılıyor. {{previous}} grubundaki {{count}} oturum taşınabilir. {{archived}} tanesi arşivde.",
+      "local": "Önce yedek alınır. Yalnızca yerel kayıtlar değişir. Sohbete devam ettiğinizde geçmişiniz mevcut sağlayıcıya gönderilebilir.",
+      "skip": "Atlarsanız eski oturumların ayarları ve sağlayıcı değişikliği korunur. Daha sonra Ayarlar → Uygulama yapılandırması → Codex bölümünden taşıyabilirsiniz.",
+      "previewing": "Oturumlar sayılıyor…",
+      "checking": "Codex’in kapalı olduğu kontrol ediliyor…",
+      "running": "Masaüstünde, terminallerde ve düzenleyicilerde Codex’i kapatın. Bekleme sürerse arka plan işlemlerini kontrol edin. Durum otomatik olarak denetlenir.",
+      "ready": "Codex kapalı. Taşımaya hazır.",
+      "checkFailed": "Codex durumu kontrol edilemedi. Tekrar deneyin.",
+      "moving": "Yedekleme ve taşıma sürüyor. CC Switch’i kapatmayın ve Codex’i başlatmayın.",
+      "changed": "Ayarlar veya oturumlar değişti. Sağlayıcıyı kontrol edip tekrar deneyin.",
+      "failed": "İşlem tamamlanamadı. Dosya izinlerini ve boş alanı kontrol edin. {{error}}",
+      "rollback": "Bazı dosyalar geri yüklenemedi. Codex’i kapalı tutun ve yedeği kontrol edin {{path}}",
+      "migrationDialogConfirm": "Oturumları taşı",
+      "migrationDialogCancel": "Şimdi değil",
+      "migrationNothing": "Taşınacak oturum yok.",
       "migrationFinished": "{{count}} eski oturum taşındı. Devam etmek için Codex'i yeniden başlatın.",
       "migrationFailed": "Eski oturumlar taşınamadı: {{error}}. CC Switch bir sonraki açılışta yeniden deneyecek."
     },
@@ -753,6 +770,10 @@
         "codexHistoryUnifyRestore": {
           "name": "Codex oturumu geri yükleme yedeklemelerini birleştirir",
           "hint": "\"Yedeklemeyi geri yükle\" çalıştırılmadan önce tutulan oturum kopyaları. CC Switch bunları bir daha asla okumaz."
+        },
+        "codexSessionSwitch": {
+          "name": "Codex sağlayıcı değişikliği yedekleri",
+          "hint": "Elle taşıma öncesinde kaydedilen oturumlar ve dizinler. Silindikten sonra bu kopyalardan geri yükleme yapılamaz."
         },
         "codexHistoryProviderMigration": {
           "name": "Codex oturum grubu geçiş yedeklemeleri",

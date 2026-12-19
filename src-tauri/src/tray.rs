@@ -3993,11 +3993,19 @@ pub fn handle_provider_tray_event(app: &tauri::AppHandle, event_id: &str) -> boo
     let app_handle = app.clone();
     let provider_id = provider_id.to_string();
     tauri::async_runtime::spawn_blocking(move || {
+        let before = (app_type == AppType::Codex)
+            .then(crate::codex_history_migration::codex_live_history_bucket)
+            .flatten();
         match handle_provider_click(&app_handle, &app_type, &provider_id) {
             Ok(ClickOutcome::Switched { mode, name }) => {
                 clear_app_problems(&app_type);
-                if let Some(feedback) = switch_feedback(&app_type, mode, name) {
-                    record_feedback(&app_handle, feedback);
+                if !crate::codex_history_migration::emit_split_if_changed(
+                    &app_handle,
+                    before.as_deref(),
+                ) {
+                    if let Some(feedback) = switch_feedback(&app_type, mode, name) {
+                        record_feedback(&app_handle, feedback);
+                    }
                 }
                 emit_switched(&app_handle, &app_type, &provider_id);
             }

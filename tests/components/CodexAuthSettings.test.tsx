@@ -48,6 +48,29 @@ async function renderWith(classic: boolean, onChange = vi.fn()) {
   return onChange;
 }
 
+describe("CodexAuthSettings manual history migration", () => {
+  it("opens a manual preview only when unified history is off", async () => {
+    getCompressionMock.mockResolvedValue(false);
+    diskUsageMock.mockResolvedValue(0);
+    const listener = vi.fn();
+    window.addEventListener("codex-history-split", listener, { once: true });
+    const settings = (enabled: boolean) => (
+      <CodexAuthSettings
+        settings={{ unifyCodexSessionHistory: enabled } as SettingsFormState}
+        onChange={vi.fn()}
+      />
+    );
+    const view = render(settings(true));
+    const name = "notifications.codexHistorySplit.preview";
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    await act(async () => view.rerender(settings(false)));
+    fireEvent.click(screen.getByRole("button", { name }));
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: null }),
+    );
+  });
+});
+
 describe("CodexAuthSettings classic sub-agent toggle", () => {
   beforeEach(() => {
     forcesMultiAgentV2Mock.mockReset();

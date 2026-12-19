@@ -483,9 +483,26 @@
     "proxyOfficialWarning": "現在のプロバイダー {{name}} は公式です。ローカルルーティングを使用する前にサードパーティプロバイダーに切り替えてください。",
     "proxyLoopbackHijacked": "{{app}} からローカルルート {{origin}} へのリクエストがシステムプロキシに横取りされるため、{{app}} は 502 エラーになります。プロキシツールでループバックアドレスを直結にしてください（例：Clash のルールの先頭に IP-CIDR,127.0.0.0/8,DIRECT,no-resolve を追加）。変更後は {{app}} を完全に終了してから開き直してください。",
     "codexHistorySplit": {
-      "hint": "{{previous}}で作成した {{count}} 件のセッションは新しいプロバイダーに切り替わりません。一緒に切り替えるには、設定で「Codex セッション履歴を統一」をオンにしてください",
       "officialBucket": "公式サブスクリプション",
       "thirdPartyBucket": "サードパーティプロバイダー",
+      "manual": "既存の Codex セッションを移行",
+      "preview": "対象を確認",
+      "migrationDialogTitle": "過去のセッションでも現在のプロバイダーを使いますか？",
+      "migrationDialogMessage": "現在は{{current}}を使用中です。{{previous}}の {{count}} 件を移行できます（アーカイブ済み {{archived}} 件を含む）。",
+      "local": "バックアップ後、ローカルの記録のみを変更します。会話を再開すると、履歴が現在のプロバイダーに送信される場合があります。",
+      "skip": "スキップしても切り替えは有効で、過去の設定は保持されます。「設定 → アプリ設定 → Codex」から後で移行できます。",
+      "previewing": "セッションを集計中…",
+      "checking": "Codex の終了を確認中…",
+      "running": "デスクトップ、ターミナル、エディターの Codex を終了してください。待機が続く場合はバックグラウンドプロセスも確認してください。終了は自動で検出します。",
+      "ready": "Codex は終了しています。移行できます。",
+      "checkFailed": "Codex の状態を確認できません。再試行してください。",
+      "moving": "バックアップと移行中です。CC Switch を終了したり、Codex を起動したりしないでください。",
+      "changed": "設定またはセッションが変更されました。プロバイダーを確認して再試行してください。",
+      "failed": "処理を完了できません。ファイル権限と空き容量を確認してください。{{error}}",
+      "rollback": "一部のファイルを復元できませんでした。Codex を閉じたままバックアップを確認してください {{path}}",
+      "migrationDialogConfirm": "移行する",
+      "migrationDialogCancel": "今はしない",
+      "migrationNothing": "移行対象のセッションはありません。",
       "migrationFinished": "古いセッションを {{count}} 件移行しました。Codex を再起動すると続けられます。",
       "migrationFailed": "古いセッションの移行に失敗しました：{{error}}。次回 CC Switch の起動時に自動で再試行します。"
     },
@@ -753,6 +770,10 @@
         "codexHistoryUnifyRestore": {
           "name": "Codex セッション統合の復元バックアップ",
           "hint": "「バックアップから復元」を実行する前のコピー。CC Switch が再び読み込むことはありません。"
+        },
+        "codexSessionSwitch": {
+          "name": "Codex プロバイダー切り替え時のバックアップ",
+          "hint": "手動移行前のセッションとインデックスです。削除するとこのコピーからは復元できません。"
         },
         "codexHistoryProviderMigration": {
           "name": "Codex セッショングループ移行バックアップ",

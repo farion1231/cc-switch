@@ -483,9 +483,26 @@
     "proxyOfficialWarning": "当前供应商 {{name}} 是官方供应商，建议切换到第三方供应商后再使用本地路由",
     "proxyLoopbackHijacked": "{{app}} 发往本地路由 {{origin}} 的请求会被系统代理接走，{{app}} 会报 502 错误。请在代理工具里让本机地址直连（例如 Clash 规则最前面加 IP-CIDR,127.0.0.0/8,DIRECT,no-resolve），改完后彻底退出 {{app}} 再打开。",
     "codexHistorySplit": {
-      "hint": "之前在{{previous}}下的 {{count}} 个会话不会跟着换到新供应商。想让它们一起切换，可在设置里开启「统一 Codex 会话历史」",
       "officialBucket": "官方订阅",
       "thirdPartyBucket": "第三方供应商",
+      "manual": "迁移 Codex 旧会话",
+      "preview": "查看可迁移会话",
+      "migrationDialogTitle": "旧会话也使用当前供应商吗？",
+      "migrationDialogMessage": "当前使用{{current}}。可将{{previous}}下的 {{count}} 个会话迁入，其中 {{archived}} 个已归档。",
+      "local": "迁移前会自动备份。迁移只修改本地记录，之后续聊时，历史上下文可能发送给当前供应商。",
+      "skip": "跳过会保留旧会话的原设置，不影响本次切换。稍后可在「设置 → 应用配置 → Codex」中迁移。",
+      "previewing": "正在统计可迁移的会话…",
+      "checking": "正在检查 Codex 是否已退出…",
+      "running": "请退出 Codex 桌面应用、命令行和编辑器中的 Codex。若仍在等待，请检查后台进程。退出后会自动重新检查。",
+      "ready": "Codex 已退出，可以迁移。",
+      "checkFailed": "无法确认 Codex 是否已退出，请重试。",
+      "moving": "正在备份并迁移会话，请勿启动 Codex 或退出 CC Switch。",
+      "changed": "配置或会话已变化。请确认当前供应商，再重新检查。",
+      "failed": "未能完成操作。请检查文件权限和可用空间后重试。{{error}}",
+      "rollback": "部分文件未能还原。请保持 Codex 关闭，先检查备份 {{path}}",
+      "migrationDialogConfirm": "迁移旧会话",
+      "migrationDialogCancel": "暂不迁移",
+      "migrationNothing": "没有需要迁移的旧会话。",
       "migrationFinished": "已迁入 {{count}} 个旧会话，重启 Codex 后即可继续",
       "migrationFailed": "迁入旧会话失败：{{error}}。下次启动 CC Switch 会自动重试"
     },
@@ -753,6 +770,10 @@
         "codexHistoryUnifyRestore": {
           "name": "Codex 会话统一还原备份",
           "hint": "执行「恢复备份」前留的会话副本，CC Switch 不会再读取。"
+        },
+        "codexSessionSwitch": {
+          "name": "Codex 切换供应商时的会话备份",
+          "hint": "手动迁移前保存的会话文件和索引。删除后无法通过这些副本恢复。"
         },
         "codexHistoryProviderMigration": {
           "name": "Codex 会话分组迁移备份",

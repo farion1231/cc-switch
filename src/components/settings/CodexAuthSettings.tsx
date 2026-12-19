@@ -2,7 +2,12 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import type { SettingsFormState } from "@/hooks/useSettings";
-import { SettingsSwitchRow } from "@/components/settings/SettingsLayout";
+import { Button } from "@/components/ui/button";
+import { requestCodexMigration } from "@/utils/codexHistorySplitHint";
+import {
+  SettingsRow,
+  SettingsSwitchRow,
+} from "@/components/settings/SettingsLayout";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { settingsApi } from "@/lib/api";
 import { formatBytes } from "@/components/settings/BackupStorageSection";
@@ -158,6 +163,21 @@ export function CodexAuthSettings({
         checked={settings.unifyCodexSessionHistory ?? false}
         onCheckedChange={handleUnifyHistoryChange}
       />
+
+      {!settings.unifyCodexSessionHistory && (
+        <SettingsRow
+          label={t("notifications.codexHistorySplit.manual")}
+          control={
+            <Button
+              variant="neutral"
+              size="compact"
+              onClick={() => requestCodexMigration(null)}
+            >
+              {t("notifications.codexHistorySplit.preview")}
+            </Button>
+          }
+        />
+      )}
 
       <SettingsSwitchRow
         label={t("settings.codexSessionCompression")}
