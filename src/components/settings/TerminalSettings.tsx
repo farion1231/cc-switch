@@ -29,6 +29,7 @@ const WINDOWS_TERMINALS = [
     labelKey: "settings.terminal.options.windows.powershell",
   },
   { value: "wt", labelKey: "settings.terminal.options.windows.wt" },
+  { value: "pebrel", labelKey: "settings.terminal.options.windows.pebrel" },
 ] as const;
 
 const LINUX_TERMINALS = [
