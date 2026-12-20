@@ -186,6 +186,9 @@ pub struct FilteredSearchResult {
     /// 最近一次完整同步里被跳过的来源数（`index_state.content_skipped_sources`），与 `synced_at`
     /// 在同一个读快照里取；没有记录时为 0
     pub skipped_sources: usize,
+    /// 最近一次完整同步所用的扫描里扫描不完整的来源 id（`index_state` 里带
+    /// `content_incomplete_provider:` 前缀的 key），与 `synced_at` 在同一个读快照里取，升序
+    pub incomplete_providers: Vec<String>,
 }
 
 /// 一次正文查询的结果：截断后的命中与截断前的统计，以及同一快照里读到的同步状态
@@ -201,6 +204,8 @@ struct SearchHits {
     synced_at: Option<i64>,
     /// `index_state.content_skipped_sources`，没有时为 0
     skipped_sources: usize,
+    /// `index_state` 里带 `content_incomplete_provider:` 前缀的 key 对应的来源 id，升序
+    incomplete_providers: Vec<String>,
 }
 
 /// 存进索引的指纹：mtime（纳秒，取不到为 None）+ 长度
@@ -835,28 +840,41 @@ impl SessionIndex {
         // metadata, message bodies, content_synced_at and content_skipped_sources on
         // one WAL snapshot while replace_source commits on the writer.
         let snapshot = self.conn.unchecked_transaction()?;
-        let (synced_at, skipped_sources) = if schema::table_exists(&snapshot, "index_state")? {
-            let read = |key: &str| -> rusqlite::Result<Option<i64>> {
-                snapshot
-                    .query_row(
-                        "SELECT value FROM index_state WHERE key = ?1",
-                        [key],
-                        |row| row.get(0),
-                    )
-                    .optional()
+        let (synced_at, skipped_sources, incomplete_providers) =
+            if schema::table_exists(&snapshot, "index_state")? {
+                let read = |key: &str| -> rusqlite::Result<Option<i64>> {
+                    snapshot
+                        .query_row(
+                            "SELECT value FROM index_state WHERE key = ?1",
+                            [key],
+                            |row| row.get(0),
+                        )
+                        .optional()
+                };
+                let skipped = read(schema::CONTENT_SKIPPED_SOURCES)?.unwrap_or(0);
+                let prefix = schema::CONTENT_INCOMPLETE_PROVIDER;
+                let prefix_len = i64::try_from(prefix.chars().count()).unwrap_or(i64::MAX);
+                let mut incomplete = snapshot
+                    .prepare(
+                        "SELECT substr(key, ?1 + 1) FROM index_state
+                     WHERE substr(key, 1, ?1) = ?2 ORDER BY key",
+                    )?
+                    .query_map(params![prefix_len, prefix], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                incomplete.sort();
+                (
+                    read(schema::CONTENT_SYNCED_AT)?,
+                    usize::try_from(skipped).unwrap_or(0),
+                    incomplete,
+                )
+            } else {
+                (None, 0, Vec::new())
             };
-            let skipped = read(schema::CONTENT_SKIPPED_SOURCES)?.unwrap_or(0);
-            (
-                read(schema::CONTENT_SYNCED_AT)?,
-                usize::try_from(skipped).unwrap_or(0),
-            )
-        } else {
-            (None, 0)
-        };
         let empty = SearchHits {
             rank,
             synced_at,
             skipped_sources,
+            incomplete_providers,
             ..SearchHits::default()
         };
         if query.is_empty() || limit == 0 {
@@ -1025,6 +1043,7 @@ impl SessionIndex {
             rank,
             synced_at,
             skipped_sources,
+            incomplete_providers: empty.incomplete_providers,
         })
     }
 }
@@ -1800,6 +1819,17 @@ fn delete_content_sync_state(conn: &Connection) -> rusqlite::Result<()> {
         "DELETE FROM index_state WHERE key IN (?1, ?2)",
         [schema::CONTENT_SYNCED_AT, schema::CONTENT_SKIPPED_SOURCES],
     )?;
+    delete_incomplete_provider_keys(conn)
+}
+
+/// 删掉所有带 `content_incomplete_provider:` 前缀的 key。精确比较前缀（`LIKE` 里 `_` 是通配符）。
+fn delete_incomplete_provider_keys(conn: &Connection) -> rusqlite::Result<()> {
+    let prefix = schema::CONTENT_INCOMPLETE_PROVIDER;
+    let prefix_len = i64::try_from(prefix.chars().count()).unwrap_or(i64::MAX);
+    conn.execute(
+        "DELETE FROM index_state WHERE substr(key, 1, ?1) = ?2",
+        params![prefix_len, prefix],
+    )?;
     Ok(())
 }
 
@@ -1937,6 +1967,7 @@ fn search_filtered_in(
         rank: found.rank,
         synced_at: found.synced_at,
         skipped_sources: found.skipped_sources,
+        incomplete_providers: found.incomplete_providers,
     })
 }
 
@@ -2359,6 +2390,12 @@ fn sync_round_in(
     interrupt: &mut dyn FnMut() -> Option<Interrupt>,
     report: &dyn Fn(IndexStatus),
 ) -> Result<SyncReport, IndexError> {
+    // 扫描不完整的来源：全部来源减去本轮完整的；`scan` 下面会被部分消耗，先算好
+    let mut incomplete_providers: Vec<&'static str> = super::scanned_providers()
+        .filter(|provider| !scan.complete_providers.contains(*provider))
+        .collect();
+    incomplete_providers.sort_unstable();
+    incomplete_providers.dedup();
     let mut seen = HashSet::new();
     let sources: Vec<(String, String)> = scan
         .sessions
@@ -2442,6 +2479,14 @@ fn sync_round_in(
                         "INSERT INTO index_state (key, value) VALUES (?1, ?2)
                          ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                         params![key, value],
+                    )?;
+                }
+                delete_incomplete_provider_keys(conn)?;
+                for provider in &incomplete_providers {
+                    conn.execute(
+                        "INSERT INTO index_state (key, value) VALUES (?1, 1)
+                         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                        [format!("{}{provider}", schema::CONTENT_INCOMPLETE_PROVIDER)],
                     )?;
                 }
                 Ok(())
@@ -5815,6 +5860,17 @@ mod tests {
         index_one: &mut dyn FnMut(&str, &str) -> SourceSync,
         interrupt: &mut dyn FnMut() -> Option<Interrupt>,
     ) -> SyncReport {
+        leased_round_scan(slot, path, is_enabled, scan_of(ids), index_one, interrupt)
+    }
+
+    fn leased_round_scan(
+        slot: &Mutex<Option<SessionIndex>>,
+        path: &Path,
+        is_enabled: &dyn Fn() -> bool,
+        scan: crate::session_manager::SessionScan,
+        index_one: &mut dyn FnMut(&str, &str) -> SourceSync,
+        interrupt: &mut dyn FnMut() -> Option<Interrupt>,
+    ) -> SyncReport {
         let mut report = None;
         let lock = index_lock::lock_path(path);
         let outcome = run_leased(&lock, Duration::ZERO, || {
@@ -5822,7 +5878,7 @@ mod tests {
                 slot,
                 path,
                 is_enabled,
-                scan_of(ids),
+                scan,
                 index_one,
                 interrupt,
                 &|_| {},
@@ -6069,6 +6125,173 @@ mod tests {
             ),
             SourceSync::Skipped
         );
+    }
+
+    /// 扫描里除 `incomplete` 之外的来源都完整
+    fn scan_incomplete(ids: &[&str], incomplete: &[&str]) -> crate::session_manager::SessionScan {
+        let mut scan = scan_of(ids);
+        scan.complete_providers = crate::session_manager::scanned_providers()
+            .filter(|provider| !incomplete.contains(provider))
+            .map(String::from)
+            .collect();
+        scan
+    }
+
+    fn incomplete_keys_of(path: &Path) -> Vec<String> {
+        let conn = SessionIndex::open_reader(path).unwrap().conn;
+        let mut stmt = conn
+            .prepare(
+                "SELECT key FROM index_state
+                 WHERE substr(key, 1, 28) = 'content_incomplete_provider:' ORDER BY key",
+            )
+            .unwrap();
+        stmt.query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn sync_records_incomplete_providers_and_clears_them_next_round() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let slot = Mutex::new(None);
+        let ids = ["s1", "s2"];
+        let unchanged = &mut |_: &str, _: &str| SourceSync::Unchanged;
+        {
+            let index = SessionIndex::open(&path).unwrap();
+            set_state(&index.conn, "content_incomplete_providerX", 5);
+            set_state(&index.conn, "some_future_key", 7);
+        }
+        let search = |access: Access| {
+            search_filtered_in(
+                &slot,
+                &path,
+                || true,
+                access,
+                "needle",
+                &SearchFilter::default(),
+                10,
+                &SearchTask::default(),
+            )
+            .unwrap()
+        };
+        let strangers = |path: &Path| {
+            let conn = SessionIndex::open_reader(path).unwrap().conn;
+            (
+                state(&conn, "content_incomplete_providerX"),
+                state(&conn, "some_future_key"),
+            )
+        };
+
+        // 第一轮：claude 与 pi 不完整
+        let report = leased_round_scan(
+            &slot,
+            &path,
+            &|| true,
+            scan_incomplete(&ids, &["pi", "claude"]),
+            unchanged,
+            &mut || None,
+        );
+        assert_eq!(report.end, SyncEnd::Completed);
+        assert_eq!(
+            incomplete_keys_of(&path),
+            [
+                "content_incomplete_provider:claude",
+                "content_incomplete_provider:pi"
+            ]
+        );
+        for access in [Access::ReadOnly, APP_ACCESS] {
+            assert_eq!(search(access).incomplete_providers, ["claude", "pi"]);
+        }
+
+        // 让出、超时、开关被关：不改这组 key
+        for stop in [Interrupt::Yield, Interrupt::Deadline] {
+            let mut checks = 0;
+            leased_round_scan(
+                &slot,
+                &path,
+                &|| true,
+                scan_incomplete(&ids, &[]),
+                &mut |_, _| SourceSync::Unchanged,
+                &mut || {
+                    checks += 1;
+                    (checks > 1).then_some(stop)
+                },
+            );
+            assert_eq!(incomplete_keys_of(&path).len(), 2, "{stop:?}");
+        }
+        let report = leased_round_scan(
+            &slot,
+            &path,
+            &|| false,
+            scan_incomplete(&ids, &[]),
+            unchanged,
+            &mut || None,
+        );
+        assert_eq!(report.end, SyncEnd::Disabled);
+        assert_eq!(incomplete_keys_of(&path).len(), 2);
+
+        // 下一轮只有 pi 不完整：整组替换
+        leased_round_scan(
+            &slot,
+            &path,
+            &|| true,
+            scan_incomplete(&ids, &["pi"]),
+            unchanged,
+            &mut || None,
+        );
+        assert_eq!(
+            incomplete_keys_of(&path),
+            ["content_incomplete_provider:pi"]
+        );
+
+        // 全部完整：key 消失，结果为空数组
+        leased_round_scan(
+            &slot,
+            &path,
+            &|| true,
+            scan_incomplete(&ids, &[]),
+            unchanged,
+            &mut || None,
+        );
+        assert!(incomplete_keys_of(&path).is_empty());
+        assert!(search(APP_ACCESS).incomplete_providers.is_empty());
+        assert_eq!(strangers(&path), (Some(5), Some(7)));
+
+        // 清空正文与格式重建后不存在，陌生 key 还在
+        for rebuild in [false, true] {
+            leased_round_scan(
+                &slot,
+                &path,
+                &|| true,
+                scan_incomplete(&ids, &["claude"]),
+                unchanged,
+                &mut || None,
+            );
+            assert_eq!(incomplete_keys_of(&path).len(), 1);
+            if rebuild {
+                drop(slot.lock().unwrap().take());
+                Connection::open(&path)
+                    .unwrap()
+                    .pragma_update(None, "user_version", INDEX_VERSION - 1)
+                    .unwrap();
+                drop(SessionIndex::open(&path).unwrap());
+            } else {
+                clear_in(
+                    &Mutex::new(None),
+                    &IndexStatus::default().into(),
+                    &path,
+                    APP_ACCESS,
+                )
+                .unwrap();
+            }
+            assert!(incomplete_keys_of(&path).is_empty(), "rebuild={rebuild}");
+            assert_eq!(strangers(&path), (Some(5), Some(7)), "rebuild={rebuild}");
+        }
     }
 
     #[test]

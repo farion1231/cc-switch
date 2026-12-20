@@ -51,6 +51,10 @@ pub(super) const CONTENT_SYNCED_AT: &str = "content_synced_at";
 /// `index_state` 里「最近一次完整同步里被跳过的来源数」；与 `content_synced_at` 一起写入、一起删除。
 pub(super) const CONTENT_SKIPPED_SOURCES: &str = "content_skipped_sources";
 
+/// `index_state` 里「最近一次完整同步所用的扫描里，这个来源扫描不完整」的 key 前缀，后面接来源 id，
+/// 值恒为 1；与 `content_synced_at` 一起整组替换、一起删除。
+pub(super) const CONTENT_INCOMPLETE_PROVIDER: &str = "content_incomplete_provider:";
+
 const fn column(
     name: &'static str,
     definition: &'static str,
