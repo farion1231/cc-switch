@@ -1,4 +1,7 @@
 mod agy_config;
+mod desktop_profiles;
+#[cfg(windows)]
+mod desktop_restart;
 #[cfg(all(test, unix))]
 mod agy_smoke_tests;
 mod app_config;
@@ -1331,6 +1334,8 @@ pub fn run() {
             );
             // 将同一个实例注入到全局状态，避免重复创建导致的不一致
             app.manage(app_state);
+            #[cfg(windows)]
+            desktop_restart::watch();
             app.manage(services::kimi_oauth::KimiOAuthManager::default());
             app.manage(commands::QoderAuthState::default());
 
@@ -1647,6 +1652,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            desktop_profiles::desktop_profiles,
+            desktop_profiles::save_desktop_profile,
+            desktop_profiles::launch_desktop_profile,
             commands::get_providers,
             commands::get_unreadable_providers,
             commands::get_current_provider,
