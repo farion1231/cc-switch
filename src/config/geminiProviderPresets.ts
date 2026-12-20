@@ -1332,4 +1332,25 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     category: "aggregator",
     icon: "aicoming",
   },
+  {
+    // 后端将以 "Google " 开头的名称识别为 OAuth 登录，API Key 卡用 Gemini API。
+    // 不写 agyModels，由 Antigravity 向上游发现官方模型列表（含 gemini-helium）。
+    name: "Gemini API",
+    websiteUrl: "https://ai.google.dev/gemini-api",
+    apiKeyUrl: "https://aistudio.google.com/apikey",
+    settingsConfig: {
+      env: {
+        GOOGLE_GEMINI_BASE_URL: "https://generativelanguage.googleapis.com",
+        GEMINI_API_KEY: "",
+        GEMINI_MODEL: "gemini-helium",
+      },
+    },
+    baseURL: "https://generativelanguage.googleapis.com",
+    model: "gemini-helium",
+    endpointCandidates: ["https://generativelanguage.googleapis.com"],
+    description: "Gemini API",
+    category: "cn_official",
+    icon: "gemini",
+    iconColor: "#4285F4",
+  },
 ];
