@@ -1,4 +1,4 @@
-//! CLI 的测试：参数、配置目录、三个子命令的输出与退出码、搜索前同步的五种情况。
+//! CLI 的测试：参数、配置目录、三个子命令的输出与退出码、搜索前同步的六种情况。
 //!
 //! 全部经 `--config-dir` 指向临时目录；`CC_SWITCH_TEST_HOME` 指向另一个临时目录（设置文件与
 //! 夹具会话都在里面），不读写真实的 `~/.cc-switch`。会话扫描换成固定的夹具，正文同步解析的是
@@ -96,6 +96,12 @@ struct Fixture {
     heartbeat_on_scan: Cell<bool>,
     /// 扫描耗时：模拟扫描慢的机器
     scan_delay: Cell<Duration>,
+    /// 为 true 时扫描里所有来源都完整；默认 [`INCOMPLETE`] 不完整
+    all_complete: Cell<bool>,
+    /// 扫描被调用的次数
+    scans: Cell<usize>,
+    /// 注入给 CLI 的时钟比真实时间快多少毫秒
+    clock_offset: Cell<i64>,
 }
 
 impl Fixture {
@@ -108,6 +114,9 @@ impl Fixture {
             sessions: RefCell::new(Vec::new()),
             heartbeat_on_scan: Cell::new(false),
             scan_delay: Cell::new(Duration::ZERO),
+            all_complete: Cell::new(false),
+            scans: Cell::new(0),
+            clock_offset: Cell::new(0),
         };
         for session in [ALPHA, BETA, GAMMA] {
             fixture.add(&session);
@@ -198,17 +207,26 @@ impl Fixture {
     }
 
     fn scan(&self) -> SessionScan {
+        self.scans.set(self.scans.get() + 1);
         if self.heartbeat_on_scan.get() {
             self.write_heartbeat();
         }
         std::thread::sleep(self.scan_delay.get());
+        let all_complete = self.all_complete.get();
         SessionScan {
             sessions: self.sessions.borrow().clone(),
             complete_providers: super::super::scanned_providers()
-                .filter(|provider| *provider != INCOMPLETE)
+                .filter(|provider| all_complete || *provider != INCOMPLETE)
                 .map(str::to_string)
                 .collect(),
         }
+    }
+
+    /// 把注入的时钟拨到真实时间之后、超出 `skipped_fresh` 的窗口：刚做过的完整同步不再算新鲜，
+    /// 搜索前照常同步（时间仍远在 15 分钟的 `stale` 门槛之内）
+    fn move_clock_past_the_fresh_window(&self) {
+        self.clock_offset
+            .set(search::FRESH_FOR.as_millis() as i64 + 1_000);
     }
 
     fn index_path(&self) -> PathBuf {
@@ -230,11 +248,12 @@ impl Fixture {
     /// 原样运行（不自动加 `--config-dir`）
     fn run_raw(&self, args: &[&str]) -> Run {
         let scan = || self.scan();
+        let now_ms = || ownership::now_ms() + self.clock_offset.get();
         let env = Env {
             cwd: Some(self.cwd.path().to_path_buf()),
             data_dir: Some(self.data.path().to_path_buf()),
             scan: &scan,
-            now_ms: &ownership::now_ms,
+            now_ms: &now_ms,
         };
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
@@ -480,11 +499,16 @@ fn search_outputs_match_golden() {
     assert_eq!(doc["sync"], "completed");
     assert_eq!(doc["stale"], false);
     assert_eq!(doc["skippedSources"], 0);
+    // 夹具的扫描里有一个来源不完整
+    assert_eq!(doc["incomplete"], true);
+    assert_eq!(doc["incompleteProviders"], serde_json::json!([INCOMPLETE]));
     assert_eq!(doc["rank"], "recent");
     assert_eq!(run.session_ids("hits"), ["beta", "alpha", "gamma"]);
     assert_eq!(doc["hits"][1]["matchCount"], 2);
     assert_eq!(doc["totalMatches"], 5);
 
+    // 刚同步过：拨过 60 秒的窗口，让 JSONL 这次也照常同步
+    fx.move_clock_past_the_fresh_window();
     let jsonl = fx.run(&[
         "search",
         "rollout",
@@ -498,6 +522,8 @@ fn search_outputs_match_golden() {
     ]);
     assert_eq!(jsonl.code, 0, "{}", jsonl.stdout);
     fx.assert_golden("search.jsonl", &jsonl);
+    let summary: Value = serde_json::from_str(jsonl.stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(summary["sync"], "completed");
 }
 
 #[test]
@@ -620,12 +646,22 @@ fn search_on_an_unbuilt_index_exits_3() {
     run.assert_error("index_not_built", 3);
     fx.assert_golden("error_index_not_built.json", &run);
 
-    // 限时同步没做完：仍报未建立，已写入的部分保留，下次接着做
-    let timed_out = fx.run(&["search", "rollout", "--sync-timeout", "0"]);
+    // --sync-timeout 0：截止时间在扫描前就到了，不扫描，仍报未建立
+    let zero = fx.run(&["search", "rollout", "--sync-timeout", "0"]);
+    zero.assert_error("index_not_built", 3);
+    assert_eq!(fx.scans.get(), 0);
+
+    // 限时同步扫描完、正文同步没做完：仍报未建立，已写入的部分保留，下次接着做
+    fx.scan_delay.set(Duration::from_millis(1_100));
+    let timed_out = fx.run(&["search", "rollout", "--sync-timeout", "1"]);
     timed_out.assert_error("index_not_built", 3);
+    assert_eq!(fx.scans.get(), 1);
     assert!(fx.index_path().exists());
     let list = meta::read_sessions(&MetaFilter::default()).unwrap();
     assert_eq!(list.total, 3, "the snapshot of the timed-out sync is kept");
+
+    // 从未完整同步过：不会当作新鲜（skipped_fresh），照常同步
+    fx.scan_delay.set(Duration::ZERO);
     let done = fx.run(&["search", "rollout"]);
     assert_eq!(done.code, 0, "{}", done.stdout);
     assert_eq!(done.json()["sync"], "completed");
@@ -674,6 +710,7 @@ fn a_newer_index_format_exits_6_and_is_left_alone() {
     drop(conn);
     let before = std::fs::read(fx.index_path()).unwrap();
 
+    // 刚同步过，但格式版本不同不算新鲜：照原流程报 index_newer
     let run = fx.run(&["search", "rollout"]);
     run.assert_error("index_newer", 6);
     fx.assert_golden("error_index_newer.json", &run);
@@ -689,7 +726,7 @@ fn a_newer_index_format_exits_6_and_is_left_alone() {
     assert_eq!(std::fs::read(fx.index_path()).unwrap(), before);
 }
 
-// ── search 搜索前同步的五种情况 ─────────────────────────────────────────
+// ── search 搜索前同步的六种情况 ─────────────────────────────────────────
 
 #[test]
 #[serial]
@@ -699,6 +736,7 @@ fn search_skips_the_sync_while_the_app_runs() {
     }
     let fx = Fixture::new();
     fx.sync();
+    fx.move_clock_past_the_fresh_window();
     fx.write_heartbeat();
     // GUI 在运行时新增的会话：CLI 不同步，搜不到
     fx.add(&Session {
@@ -786,12 +824,19 @@ fn search_reports_a_timed_out_sync_as_stale() {
         last_active_at: 1_772_200_000_000,
         lines: &[("user", "A fresh rollout question")],
     });
+    fx.move_clock_past_the_fresh_window();
+    let scans = fx.scans.get();
     let run = fx.run(&["search", "rollout", "--sync-timeout", "0"]);
     assert_eq!(run.code, 0, "{}", run.stdout);
     let doc = run.json();
     assert_eq!(doc["sync"], "timed_out");
     assert_eq!(doc["stale"], true);
-    // 停在第一个来源之前：新会话还没收录
+    // 取得写入权时截止时间已到：不扫描，新会话还没收录
+    assert_eq!(
+        fx.scans.get(),
+        scans,
+        "no scan once the deadline has passed"
+    );
     assert_eq!(run.session_ids("hits"), ["beta", "alpha", "gamma"]);
 }
 
@@ -803,12 +848,18 @@ fn search_skips_the_sync_while_another_writer_holds_the_lease() {
     }
     let fx = Fixture::new();
     fx.sync();
+    fx.move_clock_past_the_fresh_window();
     let _lease = fx.hold_lease();
+    // 默认 --sync-timeout 是 10 秒，但等别的写者最多 1 秒
+    let started = Instant::now();
     let run = fx.run(&["search", "rollout"]);
+    let elapsed = started.elapsed();
     assert_eq!(run.code, 0, "{}", run.stdout);
     assert_eq!(run.json()["sync"], "skipped_busy");
     assert_eq!(run.json()["stale"], false);
     assert_eq!(run.session_ids("hits"), ["beta", "alpha", "gamma"]);
+    assert!(elapsed >= search::PRE_SEARCH_LEASE_WAIT, "took {elapsed:?}");
+    assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
 }
 
 #[test]
@@ -819,6 +870,7 @@ fn search_with_a_zero_sync_timeout_gives_up_on_a_held_lease_within_a_second() {
     }
     let fx = Fixture::new();
     fx.sync();
+    fx.move_clock_past_the_fresh_window();
     let _lease = fx.hold_lease();
     let started = Instant::now();
     let run = fx.run(&["search", "rollout", "--sync-timeout", "0"]);
@@ -837,6 +889,7 @@ fn search_gives_up_on_a_held_lease_within_its_sync_timeout() {
     }
     let fx = Fixture::new();
     fx.sync();
+    fx.move_clock_past_the_fresh_window();
     let _lease = fx.hold_lease();
     let started = Instant::now();
     let run = fx.run(&["search", "rollout", "--sync-timeout", "1"]);
@@ -862,9 +915,10 @@ fn time_spent_waiting_for_the_lease_counts_against_the_sync_timeout() {
         last_active_at: 1_772_200_000_000,
         lines: &[("user", "A fresh rollout question")],
     });
-    // 别的写者 300ms 后释放租约；扫描要 800ms。截止时间从搜索前同步开始算，租约到手后扫描
-    // 结束时已过 1 秒，第一个来源之前就停下。若等租约的时间不算在内，扫描之后还剩时间，同步
-    // 会完成
+    fx.move_clock_past_the_fresh_window();
+    // 别的写者 300ms 后释放租约；扫描要 800ms。截止时间从搜索前同步开始算，租约到手时还没到
+    // 截止时间，照常扫描；扫描结束时已过 1 秒，第一个来源之前就停下。若等租约的时间不算在内，
+    // 扫描之后还剩时间，同步会完成
     let lease = fx.hold_lease();
     let release = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(300));
@@ -879,6 +933,7 @@ fn time_spent_waiting_for_the_lease_counts_against_the_sync_timeout() {
     let doc = run.json();
     assert_eq!(doc["sync"], "timed_out");
     assert_eq!(doc["stale"], true);
+    assert_eq!(fx.scans.get(), 2, "the scan of fx.sync() and this one");
     assert_eq!(run.session_ids("hits"), ["beta", "alpha", "gamma"]);
     assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
 }
@@ -928,27 +983,107 @@ fn search_reports_skipped_app_running_when_the_app_starts_during_its_sync() {
         last_active_at: 1_772_200_000_000,
         lines: &[("user", "A fresh rollout question")],
     });
+    fx.move_clock_past_the_fresh_window();
     fx.heartbeat_on_scan.set(true);
     let run = fx.run(&["search", "rollout"]);
     assert_eq!(run.code, 0, "{}", run.stdout);
     let doc = run.json();
     assert_eq!(doc["sync"], "skipped_app_running");
-    // 上一次完整同步是刚才的，也没有来源被跳过
+    // 上一次完整同步不到 15 分钟
     assert_eq!(doc["stale"], false);
     assert_eq!(doc["skippedSources"], 0);
     // 在第一个来源之前就让出：新会话没收录
     assert_eq!(run.session_ids("hits"), ["beta", "alpha", "gamma"]);
 }
 
-// ── 被跳过的来源 ────────────────────────────────────────────────────────
-
 #[test]
 #[serial]
-fn skipped_sources_are_reported_by_sync_and_search_and_make_search_stale() {
+fn search_reuses_a_full_sync_less_than_a_minute_old() {
     if skip() {
         return;
     }
     let fx = Fixture::new();
+    fx.sync();
+    fx.add(&Session {
+        id: "delta",
+        project_dir: "/w/app",
+        title: "New",
+        last_active_at: 1_772_200_000_000,
+        lines: &[("user", "A fresh rollout question")],
+    });
+    let scans = fx.scans.get();
+
+    // 59 秒前：不同步、不扫描；只读判断，不取写入权，别的写者占着租约也不等
+    fx.set_state(
+        super::super::schema::CONTENT_SYNCED_AT,
+        ownership::now_ms() - 59_000,
+    );
+    let lease = fx.hold_lease();
+    let started = Instant::now();
+    let fresh = fx.run(&["search", "rollout"]);
+    let elapsed = started.elapsed();
+    drop(lease);
+    assert_eq!(fresh.code, 0, "{}", fresh.stdout);
+    let doc = fresh.json();
+    assert_eq!(doc["sync"], "skipped_fresh");
+    assert_eq!(doc["stale"], false);
+    assert_eq!(fx.scans.get(), scans, "a fresh index is not rescanned");
+    assert!(elapsed < search::PRE_SEARCH_LEASE_WAIT, "took {elapsed:?}");
+    assert_eq!(fresh.session_ids("hits"), ["beta", "alpha", "gamma"]);
+
+    // 61 秒前：照常同步
+    fx.set_state(
+        super::super::schema::CONTENT_SYNCED_AT,
+        ownership::now_ms() - 61_000,
+    );
+    let synced = fx.run(&["search", "rollout"]);
+    assert_eq!(synced.code, 0, "{}", synced.stdout);
+    let doc = synced.json();
+    assert_eq!(doc["sync"], "completed");
+    assert_eq!(doc["stale"], false);
+    assert_eq!(fx.scans.get(), scans + 1);
+    assert_eq!(
+        synced.session_ids("hits"),
+        ["delta", "beta", "alpha", "gamma"]
+    );
+
+    // 刚同步完：60 秒内再搜一次复用它
+    let again = fx.run(&["search", "rollout"]);
+    assert_eq!(again.json()["sync"], "skipped_fresh");
+    assert_eq!(fx.scans.get(), scans + 1);
+
+    // --no-sync 先于新鲜判断
+    let flag = fx.run(&["search", "rollout", "--no-sync"]);
+    assert_eq!(flag.json()["sync"], "skipped_flag");
+}
+
+#[test]
+#[serial]
+fn a_fresh_full_sync_takes_precedence_over_a_running_app() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.sync();
+    fx.write_heartbeat();
+    let run = fx.run(&["search", "rollout"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(run.json()["sync"], "skipped_fresh");
+    fx.move_clock_past_the_fresh_window();
+    let later = fx.run(&["search", "rollout"]);
+    assert_eq!(later.json()["sync"], "skipped_app_running");
+}
+
+// ── 被跳过的来源与不完整的扫描 ──────────────────────────────────────────
+
+#[test]
+#[serial]
+fn skipped_sources_make_search_incomplete_but_not_stale() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.all_complete.set(true);
     fx.add_outside();
 
     // sync：校验不通过的来源计入 content.skippedSources，其余照常收录
@@ -960,64 +1095,99 @@ fn skipped_sources_are_reported_by_sync_and_search_and_make_search_stale() {
     assert_eq!(content["changed"], 3);
     assert_eq!(content["skippedSources"], 1);
 
-    // search 前的同步完成了，但有来源被跳过：stale
+    // search 前的同步完成了，但有来源被跳过：不是 stale，而是 incomplete
+    fx.move_clock_past_the_fresh_window();
     let completed = fx.run(&["search", "rollout"]);
     assert_eq!(completed.code, 0, "{}", completed.stdout);
     let doc = completed.json();
     assert_eq!(doc["sync"], "completed");
     assert_eq!(doc["skippedSources"], 1);
-    assert_eq!(doc["stale"], true);
+    assert_eq!(doc["incompleteProviders"], serde_json::json!([]));
+    assert_eq!(doc["stale"], false);
+    assert_eq!(doc["incomplete"], true);
     assert_eq!(completed.session_ids("hits"), ["beta", "alpha", "gamma"]);
 
     // 不同步时报出库里存的上一次完整同步的跳过数
     let no_sync = fx.run(&["search", "rollout", "--no-sync"]);
     assert_eq!(no_sync.json()["sync"], "skipped_flag");
     assert_eq!(no_sync.json()["skippedSources"], 1);
-    assert_eq!(no_sync.json()["stale"], true);
+    assert_eq!(no_sync.json()["stale"], false);
+    assert_eq!(no_sync.json()["incomplete"], true);
     fx.write_heartbeat();
     let app_running = fx.run(&["--jsonl", "search", "rollout"]);
     assert_eq!(app_running.code, 0, "{}", app_running.stdout);
     let summary: Value = serde_json::from_str(app_running.stdout.lines().last().unwrap()).unwrap();
     assert_eq!(summary["sync"], "skipped_app_running");
     assert_eq!(summary["skippedSources"], 1);
-    assert_eq!(summary["stale"], true);
+    assert_eq!(summary["stale"], false);
+    assert_eq!(summary["incomplete"], true);
 
-    // 下一轮完整同步全部成功后变回 0
+    // 下一轮完整同步全部成功后变回 0，两项都空时 incomplete 为 false
     fx.clear_heartbeat();
     fx.remove("outside");
     let clean = fx.run(&["sync"]);
     assert_eq!(clean.code, 0, "{}", clean.stdout);
     assert_eq!(clean.json()["content"]["skippedSources"], 0);
     let fresh = fx.run(&["search", "rollout", "--no-sync"]);
-    assert_eq!(fresh.json()["skippedSources"], 0);
-    assert_eq!(fresh.json()["stale"], false);
+    let doc = fresh.json();
+    assert_eq!(doc["skippedSources"], 0);
+    assert_eq!(doc["incompleteProviders"], serde_json::json!([]));
+    assert_eq!(doc["stale"], false);
+    assert_eq!(doc["incomplete"], false);
 }
 
 #[test]
-fn stale_follows_the_sync_state_the_age_of_the_index_and_skipped_sources() {
+#[serial]
+fn an_incomplete_provider_alone_makes_search_incomplete() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    // 夹具默认有一个来源扫描不完整，没有被跳过的来源
+    fx.sync();
+    let run = fx.run(&["search", "rollout", "--no-sync"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let doc = run.json();
+    assert_eq!(doc["skippedSources"], 0);
+    assert_eq!(doc["incompleteProviders"], serde_json::json!([INCOMPLETE]));
+    assert_eq!(doc["incomplete"], true);
+    assert_eq!(doc["stale"], false);
+
+    // 下一轮完整同步时所有来源都扫描完整：incompleteProviders 变空
+    fx.all_complete.set(true);
+    fx.sync();
+    let clean = fx.run(&["--jsonl", "search", "rollout", "--no-sync"]);
+    let summary: Value = serde_json::from_str(clean.stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(summary["incompleteProviders"], serde_json::json!([]));
+    assert_eq!(summary["incomplete"], false);
+}
+
+#[test]
+fn stale_follows_only_the_sync_state_and_the_age_of_the_index() {
     let now = 10 * search::STALE_AFTER.as_millis() as i64;
     let fresh = now - 60_000;
     let old = now - search::STALE_AFTER.as_millis() as i64 - 1;
-    assert!(search::is_stale(SyncState::TimedOut, now, 0, now));
-    assert!(!search::is_stale(SyncState::Completed, old, 0, now));
+    assert!(search::is_stale(SyncState::TimedOut, now, now));
+    assert!(search::is_stale(SyncState::TimedOut, fresh, now));
+    assert!(!search::is_stale(SyncState::Completed, old, now));
     for state in [
         SyncState::SkippedAppRunning,
         SyncState::SkippedFlag,
         SyncState::SkippedBusy,
+        SyncState::SkippedFresh,
     ] {
-        assert!(!search::is_stale(state, fresh, 0, now));
-        assert!(search::is_stale(state, old, 0, now));
+        assert!(!search::is_stale(state, fresh, now), "{state:?}");
+        assert!(search::is_stale(state, old, now), "{state:?}");
     }
-    // 有来源被跳过时，不论同步结果与索引新旧都是 stale
-    for state in [
-        SyncState::Completed,
-        SyncState::TimedOut,
-        SyncState::SkippedAppRunning,
-        SyncState::SkippedFlag,
-        SyncState::SkippedBusy,
-    ] {
-        assert!(search::is_stale(state, fresh, 1, now), "{state:?}");
-    }
+}
+
+#[test]
+fn incomplete_means_skipped_sources_or_incomplete_providers() {
+    let gemini = vec!["gemini".to_string()];
+    assert!(search::is_incomplete(1, &[]));
+    assert!(search::is_incomplete(0, &gemini));
+    assert!(search::is_incomplete(2, &gemini));
+    assert!(!search::is_incomplete(0, &[]));
 }
 
 // ── 过滤 ────────────────────────────────────────────────────────────────

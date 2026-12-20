@@ -324,6 +324,8 @@ pub(crate) enum SyncState {
     TimedOut,
     /// 另一个进程持有写入租约
     SkippedBusy,
+    /// 最近一次完整同步距今不到 60 秒，复用它，不同步（D51）
+    SkippedFresh,
 }
 
 /// 结果里排在 `hits` 前面的字段
@@ -342,9 +344,14 @@ pub(crate) struct SearchTail {
     pub total_matches: usize,
     pub truncated: bool,
     pub sync: SyncState,
+    /// 时间上可能不是最新（D49）
     pub stale: bool,
+    /// 索引缺内容：`skipped_sources` 大于 0 或 `incomplete_providers` 非空（D49）
+    pub incomplete: bool,
     /// 最近一次完整同步里被跳过的来源数；0 也输出
     pub skipped_sources: usize,
+    /// 最近一次完整同步所用的扫描里扫描不完整的来源；空时也输出 `[]`（D50）
+    pub incomplete_providers: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub synced_at: Option<i64>,
 }
