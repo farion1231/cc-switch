@@ -679,6 +679,20 @@ impl ClaudeResponseContext {
     }
 }
 
+/// 非流式响应转换在聚合上游 SSE 时读到断流：如果这次请求的成功记账被推迟到了
+/// body 结束（上游请求是流式的），必须在返回错误前改记 provider 失败，否则
+/// `ActiveConnectionGuard` 析构时会把它补记成一次成功。
+fn report_aggregated_stream_failure(
+    guard: &mut Option<ActiveConnectionGuard>,
+    message: impl Into<String>,
+) {
+    if let Some(guard) = guard.as_mut() {
+        if guard.defers_stream_success() {
+            guard.report_stream_failure(message.into());
+        }
+    }
+}
+
 async fn handle_claude_transform(
     response: super::hyper_client::ProxyResponse,
     ctx: &RequestContext,
@@ -686,7 +700,7 @@ async fn handle_claude_transform(
     response_context: ClaudeResponseContext,
     is_stream: bool,
     api_format: &str,
-    connection_guard: Option<ActiveConnectionGuard>,
+    mut connection_guard: Option<ActiveConnectionGuard>,
 ) -> Result<axum::response::Response, ProxyError> {
     let (response, mut terminal_hook) = response.take_success_terminal_hook();
     let status = response.status();
@@ -881,17 +895,30 @@ async fn handle_claude_transform(
                 )));
             }
             let response_headers = response.headers().clone();
-            let message = responses_sse_stream_to_anthropic_message(
+            let aggregated = responses_sse_stream_to_anthropic_message(
                 response.bytes_stream(),
                 hosted_web_search_name.clone(),
                 hosted_web_search_max_uses,
                 body_timeout,
             )
-            .await?;
+            .await;
+            let message = match aggregated {
+                Ok(message) => message,
+                Err(error) => {
+                    report_aggregated_stream_failure(&mut connection_guard, error.to_string());
+                    return Err(error);
+                }
+            };
             (response_headers, Some(message), None)
         } else {
-            let (response_headers, _status, body_bytes) =
-                read_decoded_body(response, ctx.tag, body_timeout).await?;
+            let decoded = read_decoded_body(response, ctx.tag, body_timeout).await;
+            let (response_headers, _status, body_bytes) = match decoded {
+                Ok(decoded) => decoded,
+                Err(error) => {
+                    report_aggregated_stream_failure(&mut connection_guard, error.to_string());
+                    return Err(error);
+                }
+            };
             let body_str = String::from_utf8_lossy(&body_bytes);
             let upstream_response = if aggregate_responses_sse {
                 // A gateway may aggregate SSE into JSON without updating Content-Type.
@@ -5254,6 +5281,146 @@ data: [DONE]\n\n";
             true,
             "openai_responses",
         ));
+    }
+
+    /// Claude 客户端要非流式 JSON、走 Codex OAuth 时上游被强制 SSE，forwarder 按
+    /// 转换后的请求延迟记成功；`handle_claude_transform` 聚合 SSE 时上游断流，
+    /// 两条聚合路径都必须把这次请求改记失败，且连续断流能打开熔断器。
+    #[tokio::test]
+    async fn non_streaming_claude_transform_reports_upstream_breaks_when_aggregating_sse() {
+        use crate::app_config::AppType;
+        use crate::mode::stack::StackTarget;
+        use crate::provider::{Provider, ProviderMeta};
+        use crate::proxy::forwarder::{ActiveConnectionGuard, StreamOutcomeReporter};
+        use crate::proxy::{
+            handler_context::RequestContext, hyper_client::ProxyResponse, server::ProxyState,
+        };
+        use serde_json::json;
+
+        let db = Arc::new(Database::memory().unwrap());
+        let state = ProxyState::for_test(db.clone());
+        state.config.write().await.enable_logging = false;
+        let threshold = db
+            .get_proxy_config_for_app(&AppType::Claude)
+            .await
+            .expect("proxy config")
+            .circuit_failure_threshold;
+
+        // 普通聚合走 read_decoded_body；带 web search 上限时走流式转换聚合。
+        let cases = [
+            (
+                "codex-oauth-plain",
+                json!({
+                    "model": "test-model", "stream": false, "max_tokens": 16,
+                    "messages": [{"role": "user", "content": "Hi"}]
+                }),
+            ),
+            (
+                "codex-oauth-web-search",
+                json!({
+                    "model": "test-model", "stream": false, "max_tokens": 16,
+                    "messages": [{"role": "user", "content": "Search"}],
+                    "tools": [{
+                        "type": "web_search_20250305", "name": "lookup", "max_uses": 2
+                    }]
+                }),
+            ),
+        ];
+
+        for (provider_id, request) in cases {
+            let mut provider =
+                Provider::with_id(provider_id.into(), "Codex OAuth".into(), json!({}), None);
+            provider.meta = Some(ProviderMeta {
+                provider_type: Some("codex_oauth".to_string()),
+                ..Default::default()
+            });
+            let ctx = RequestContext::new(
+                &state,
+                &request,
+                &HeaderMap::new(),
+                AppType::Claude,
+                "Claude",
+                "claude",
+                Some(StackTarget {
+                    provider,
+                    upstream_model: "test-model".into(),
+                    original_model: "test-model".into(),
+                }),
+            )
+            .await
+            .unwrap();
+
+            for _ in 0..threshold {
+                let mut guard = ActiveConnectionGuard::acquire(state.status.clone()).await;
+                guard.attach_stream_outcome(StreamOutcomeReporter::new(
+                    state.provider_router.clone(),
+                    state.status.clone(),
+                    provider_id.to_string(),
+                    AppType::Claude,
+                    true,
+                ));
+                let mut headers = HeaderMap::new();
+                headers.insert(
+                    "content-type",
+                    HeaderValue::from_static("text/event-stream"),
+                );
+                let upstream = ProxyResponse::streamed(
+                    StatusCode::OK,
+                    headers,
+                    futures::stream::iter(vec![
+                        Ok(Bytes::from_static(
+                            b"data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi\"}\n\n",
+                        )),
+                        Err(std::io::Error::other("upstream reset")),
+                    ]),
+                );
+                let error = super::handle_claude_transform(
+                    upstream,
+                    &ctx,
+                    &state,
+                    super::ClaudeResponseContext::from_request(&request),
+                    false,
+                    "openai_responses",
+                    Some(guard),
+                )
+                .await
+                .unwrap_err();
+                assert!(
+                    error.to_string().contains("upstream reset"),
+                    "unexpected error: {error}"
+                );
+            }
+
+            // 失败上报是 spawn 出去的：等熔断器收齐全部结果再断言。
+            let mut stats = None;
+            for _ in 0..200 {
+                stats = state
+                    .provider_router
+                    .get_circuit_breaker_stats(provider_id, &AppType::Claude)
+                    .await;
+                if stats
+                    .as_ref()
+                    .is_some_and(|stats| stats.total_requests >= threshold)
+                {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            let stats = stats.expect("breaker stats");
+            assert_eq!(
+                stats.state,
+                crate::proxy::circuit_breaker::CircuitState::Open,
+                "{provider_id}: consecutive breaks must open the breaker: consecutive_failures={}, failed/total={}/{}",
+                stats.consecutive_failures,
+                stats.failed_requests,
+                stats.total_requests
+            );
+            assert_eq!(
+                (stats.failed_requests, stats.total_requests),
+                (threshold, threshold),
+                "{provider_id}: each break must be recorded exactly once as a failure"
+            );
+        }
     }
 
     #[tokio::test]
