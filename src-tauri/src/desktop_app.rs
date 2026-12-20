@@ -472,11 +472,15 @@ pub(crate) fn windows_exe_candidates_from_uninstall(
 
 #[cfg(any(windows, test))]
 pub(crate) fn is_windows_opencode_desktop(path: &Path) -> bool {
-    let is_opencode_exe = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.eq_ignore_ascii_case("OpenCode.exe"));
-    if !is_opencode_exe || !path.is_file() {
+    let has_name = |expected: &str| {
+        path.file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(expected))
+    };
+    // 2.6 起桌面版主程序单独叫这个名字，不会和命令行 `opencode.exe` 混淆
+    if has_name("opencode-desktop.exe") {
+        return path.is_file();
+    }
+    if !has_name("OpenCode.exe") || !path.is_file() {
         return false;
     }
     let Some(parent) = path.parent() else {
@@ -507,6 +511,12 @@ mod tests {
         std::fs::write(&desktop, b"").unwrap();
         std::fs::write(desktop.parent().unwrap().join("resources/app.asar"), b"").unwrap();
         assert!(is_windows_opencode_desktop(&desktop));
+
+        let native = dir.path().join("native/opencode-desktop.exe");
+        assert!(!is_windows_opencode_desktop(&native));
+        std::fs::create_dir_all(native.parent().unwrap()).unwrap();
+        std::fs::write(&native, b"").unwrap();
+        assert!(is_windows_opencode_desktop(&native));
 
         let wrong_name = dir.path().join("desktop/opencode-cli.exe");
         std::fs::write(&wrong_name, b"").unwrap();

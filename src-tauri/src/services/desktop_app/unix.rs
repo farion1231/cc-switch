@@ -1,5 +1,5 @@
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-use super::process::{ProcessTracker, GRACEFUL_STOP_TIMEOUT};
+use super::process::{env_selects_node_mode, ProcessTracker, GRACEFUL_STOP_TIMEOUT};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use super::CacheKey;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -245,7 +245,9 @@ impl ProcessTracker for MacOsProcessTracker {
         Ok(stdout
             .lines()
             .filter_map(parse_ps_pid_and_comm)
-            .filter(|(pid, comm)| *pid != current_pid && self.matches_command(comm))
+            .filter(|(pid, comm)| {
+                *pid != current_pid && self.matches_command(comm) && !macos_runs_as_node(*pid)
+            })
             .map(|(pid, _)| pid)
             .collect())
     }
@@ -262,8 +264,41 @@ impl ProcessTracker for MacOsProcessTracker {
             return false;
         }
         let comm = String::from_utf8_lossy(&output.stdout);
-        self.matches_command(comm.trim())
+        self.matches_command(comm.trim()) && !macos_runs_as_node(pid)
     }
+}
+
+/// Arguments and environment of one process (`KERN_PROCARGS2`), separated by NUL bytes.
+/// `None` when the process is gone or belongs to another user.
+#[cfg(target_os = "macos")]
+fn macos_process_strings(pid: u32) -> Option<Vec<u8>> {
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
+    let mut read = |buffer: *mut libc::c_void, size: &mut libc::size_t| unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            mib.len() as libc::c_uint,
+            buffer,
+            size,
+            std::ptr::null_mut(),
+            0,
+        ) == 0
+    };
+    let mut size = 0;
+    if !read(std::ptr::null_mut(), &mut size) {
+        return None;
+    }
+    let mut buffer = vec![0u8; size];
+    if !read(buffer.as_mut_ptr().cast(), &mut size) {
+        return None;
+    }
+    buffer.truncate(size);
+    Some(buffer)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_runs_as_node(pid: u32) -> bool {
+    macos_process_strings(pid)
+        .is_some_and(|strings| env_selects_node_mode(strings.split(|&byte| byte == 0)))
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -460,6 +495,12 @@ impl LinuxProcessTracker {
     }
 
     fn matches_proc_dir(&self, pid_dir: &Path) -> bool {
+        self.matches_image(pid_dir)
+            && !std::fs::read(pid_dir.join("environ"))
+                .is_ok_and(|env| env_selects_node_mode(env.split(|&byte| byte == 0)))
+    }
+
+    fn matches_image(&self, pid_dir: &Path) -> bool {
         if let Ok(exe) = std::fs::read_link(pid_dir.join("exe")) {
             let exe_name = exe.file_name().and_then(|n| n.to_str()).unwrap_or_default();
             if self.matches_path(&exe) {
@@ -1091,6 +1132,16 @@ mod tests {
                 "/Applications/Antigravity.app/Contents/MacOS/Electron"
             ))
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_process_strings_include_arguments_of_a_live_process() {
+        let strings = macos_process_strings(std::process::id()).unwrap();
+        let program = std::env::args().next().unwrap();
+        assert!(strings
+            .split(|&byte| byte == 0)
+            .any(|entry| entry == program.as_bytes()));
     }
 
     #[test]

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
-use super::process::{ProcessTracker, GRACEFUL_STOP_TIMEOUT};
+use super::process::{args_run_node_script, ProcessTracker, GRACEFUL_STOP_TIMEOUT};
 use super::CacheKey;
 use crate::app_config::AppType;
 use crate::desktop_app::{
@@ -16,6 +16,8 @@ use crate::workbuddy_config::WorkBuddyEdition;
 const CODEX_BETA_PACKAGE: &str = "OpenAI.CodexBeta";
 const CODEX_PACKAGES: &[&str] = &["OpenAI.Codex", CODEX_BETA_PACKAGE];
 const CLAUDE_PACKAGES: &[&str] = &["Claude", "Anthropic.Claude"];
+/// OpenCode Desktop 2.6 replaced the Electron app, and with it the executable name.
+const OPENCODE_EXECUTABLES: &[&str] = &["opencode-desktop.exe", "OpenCode.exe"];
 
 // Appx activation needs the AUMID, while process control always needs an exact image path.
 #[derive(Clone, Debug)]
@@ -322,7 +324,7 @@ fn find_opencode_application(home: &Path) -> Option<PathBuf> {
     for entry in read_windows_uninstall_entries(|name| {
         is_display_name_of(name, "OpenCode") || is_display_name_of(name, "OpenCode Desktop")
     }) {
-        for candidate in windows_exe_candidates_from_uninstall(&entry, &["OpenCode.exe"]) {
+        for candidate in windows_exe_candidates_from_uninstall(&entry, OPENCODE_EXECUTABLES) {
             if is_application_file(&candidate) && is_windows_opencode_desktop(&candidate) {
                 return Some(candidate);
             }
@@ -336,6 +338,9 @@ fn find_opencode_application_in_roots(
     program_files_roots: &[PathBuf],
 ) -> Option<PathBuf> {
     [
+        "Programs/ai.opencode.desktop/opencode-desktop.exe",
+        // 2.6 can stay in the folder of the Electron app it replaced.
+        "Programs/@opencode-aidesktop/opencode-desktop.exe",
         "Programs/@opencode-aidesktop/OpenCode.exe",
         "Programs/OpenCode/OpenCode.exe",
         "OpenCode/OpenCode.exe",
@@ -622,6 +627,65 @@ impl Drop for OwnedHandle {
     }
 }
 
+/// The arguments a process was started with, `None` when they cannot be read.
+fn process_args(handle: windows_sys::Win32::Foundation::HANDLE) -> Option<Vec<String>> {
+    use windows_sys::Wdk::System::Threading::{
+        NtQueryInformationProcess, ProcessCommandLineInformation,
+    };
+    use windows_sys::Win32::Foundation::{LocalFree, UNICODE_STRING};
+    use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
+
+    let mut size = 0;
+    unsafe {
+        NtQueryInformationProcess(
+            handle,
+            ProcessCommandLineInformation,
+            std::ptr::null_mut(),
+            0,
+            &mut size,
+        )
+    };
+    if (size as usize) < std::mem::size_of::<UNICODE_STRING>() {
+        return None;
+    }
+    // The result is a UNICODE_STRING followed by its text; u64 keeps it aligned.
+    let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
+    let status = unsafe {
+        NtQueryInformationProcess(
+            handle,
+            ProcessCommandLineInformation,
+            buffer.as_mut_ptr().cast(),
+            size,
+            &mut size,
+        )
+    };
+    if status < 0 {
+        return None;
+    }
+    let text = unsafe { &*buffer.as_ptr().cast::<UNICODE_STRING>() };
+    if text.Buffer.is_null() || text.Length == 0 {
+        return None;
+    }
+    let mut command_line =
+        unsafe { std::slice::from_raw_parts(text.Buffer, usize::from(text.Length) / 2) }.to_vec();
+    command_line.push(0);
+
+    let mut count = 0;
+    let args = unsafe { CommandLineToArgvW(command_line.as_ptr(), &mut count) };
+    if args.is_null() {
+        return None;
+    }
+    let parsed = (0..count as usize)
+        .map(|index| unsafe {
+            let arg = *args.add(index);
+            let len = (0..).take_while(|&offset| *arg.add(offset) != 0).count();
+            String::from_utf16_lossy(std::slice::from_raw_parts(arg, len))
+        })
+        .collect();
+    unsafe { LocalFree(args.cast()) };
+    Some(parsed)
+}
+
 struct ProcessMatcher {
     executables: Vec<Vec<u16>>,
     install_roots: Vec<Vec<u16>>,
@@ -695,7 +759,8 @@ impl ProcessMatcher {
             };
             if ok != 0 {
                 let image = &self.buffer[..len as usize];
-                return self.image_slice_matches(image);
+                return self.image_slice_matches(image)
+                    && !process_args(handle).is_some_and(|args| args_run_node_script(&args));
             }
             let err = unsafe { windows_sys::Win32::Foundation::GetLastError() };
             if err == ERROR_INSUFFICIENT_BUFFER && self.buffer.len() < 32_768 {
@@ -1026,6 +1091,27 @@ mod tests {
         let gui = write_file(&local, "Programs/OpenCode/OpenCode.exe", "");
         write_file(&local, "Programs/OpenCode/resources/app.asar", "");
         assert_eq!(find_opencode_application_in_roots(&local, &[]), Some(gui));
+
+        for folder in ["@opencode-aidesktop", "ai.opencode.desktop"] {
+            let native = write_file(
+                &local,
+                &format!("Programs/{folder}/opencode-desktop.exe"),
+                "",
+            );
+            assert_eq!(
+                find_opencode_application_in_roots(&local, &[]),
+                Some(native)
+            );
+        }
+    }
+
+    #[test]
+    fn reads_the_command_line_of_a_live_process() {
+        use windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION;
+        let handle =
+            OwnedHandle::open(PROCESS_QUERY_LIMITED_INFORMATION, std::process::id()).unwrap();
+        let expected: Vec<String> = std::env::args().collect();
+        assert_eq!(process_args(handle.0), Some(expected));
     }
 
     #[test]

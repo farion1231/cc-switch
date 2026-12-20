@@ -114,6 +114,7 @@ winreg = "0.52"
 webview2-com = "0.38"
 windows = "0.61"
 windows-sys = { version = "0.61", features = [
+    "Wdk_System_Threading",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security_Credentials",
