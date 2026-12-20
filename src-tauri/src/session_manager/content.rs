@@ -2,8 +2,11 @@
 //!
 //! 前端回传的 `sourcePath`、[`ContentRef`]、[`ImageRef`] 都不可信：
 //!
-//! - [`validate_source`]：`sourcePath` 必须落在对应 provider 的会话根目录下（规范化后比较，
-//!   符号链接解析到真实位置再判断），SQLite 源只认 provider 自己的数据库
+//! - [`validate_source`]：文件类 `sourcePath` 先按规则 1 校验——规范化（解析全部符号链接）后
+//!   位于某个会话根目录的规范化路径之下；不通过时再按规则 2（目录符号链接）：传入的是绝对路径、
+//!   不含 `.` / `..`、按字面位于某个根目录（扫描器的原始写法）之下，从根目录逐级往下遇到的第一个
+//!   符号链接是目录（解析后记为 T），且来源规范化后位于 T 之下，此时以 T 作为该来源的 `root`。
+//!   删除仍只用规则 1（[`resolve_under_roots`]）。SQLite 源只认 provider 自己的数据库
 //! - [`resolve_content_ref`]：按 kind 校验后读取全文，单次 ≤ 32MB
 //! - [`load_image`]：内联图片走 ContentRef 校验并解码，本地图片只允许会话相关目录，≤ 20MB
 
@@ -127,7 +130,7 @@ pub fn validate_source(provider_id: &str, source_path: &str) -> Result<Validated
         _ => {
             let roots = provider_roots(provider_id)?;
             let source = codex_source_or_sibling(provider_id, Path::new(source_path));
-            let (root, path) = resolve_under_roots(provider_id, &source, &roots)?;
+            let (root, path) = resolve_source_for_read(provider_id, &source, &roots)?;
             SourceLocation::Path { path, root }
         }
     };
@@ -151,7 +154,7 @@ pub(super) fn codex_source_or_sibling<'a>(provider_id: &str, source: &'a Path) -
 }
 
 /// 要求 `source` 规范化后位于某个（存在的）root 之下，返回 `(root, source)` 的规范化路径。
-/// 删除会话与读取会话共用这条校验。
+/// 删除会话只用这条校验；读取会话先用它（规则 1），见 [`resolve_source_for_read`]。
 pub(super) fn resolve_under_roots(
     provider_id: &str,
     source: &Path,
@@ -185,6 +188,73 @@ pub(super) fn resolve_under_roots(
         "Session source path is outside provider roots: {}",
         source.display()
     ))
+}
+
+/// 读取用的文件类来源校验（spec「设计 10」）：先走规则 1（[`resolve_under_roots`]），
+/// 不通过时走规则 2（[`resolve_through_directory_symlink`]）；两条都不通过时返回规则 1 的错误，
+/// 文案不变。返回 `(root, source)`：规则 2 下 `root` 是目录链接解析后的真实目录 T。
+fn resolve_source_for_read(
+    provider_id: &str,
+    source: &Path,
+    roots: &[PathBuf],
+) -> Result<(PathBuf, PathBuf), String> {
+    resolve_under_roots(provider_id, source, roots)
+        .or_else(|err| resolve_through_directory_symlink(source, roots).ok_or(err))
+}
+
+/// 规则 2：会话目录经根目录下的目录符号链接接入。四个条件全部满足才接受：
+///
+/// 1. `source` 是绝对路径、不含 `.` / `..` 分量，并按字面位于某个根目录之下
+///    （根目录用 `provider_roots` 的原始写法，不先规范化）；
+/// 2. 从根目录沿 `source` 逐级往下，第一个符号链接（`symlink_metadata` 判断）是目录，
+///    解析后的真实目录记为 T；
+/// 3. `source` 规范化后位于 T 之下（T 内再链到 T 之外的不接受）；
+/// 4. 来源本身不是指向 T 之外的链接——由 3 保证。
+///
+/// 返回 `(T, source 的规范化路径)`。
+fn resolve_through_directory_symlink(
+    source: &Path,
+    roots: &[PathBuf],
+) -> Option<(PathBuf, PathBuf)> {
+    if !source.is_absolute() || has_dot_segments(source) {
+        return None;
+    }
+    roots.iter().find_map(|root| {
+        let rest = source.strip_prefix(root).ok()?;
+        let target = first_symlinked_directory(root, rest)?;
+        let canonical = source.canonicalize().ok()?;
+        canonical
+            .starts_with(&target)
+            .then_some((target, canonical))
+    })
+}
+
+/// 按原始写法检查路径里有没有 `.` / `..` 段（`Path::components` 会吞掉中间的 `.`，这里按字面看）。
+fn has_dot_segments(path: &Path) -> bool {
+    path.to_string_lossy()
+        .split(std::path::is_separator)
+        .any(|segment| segment == "." || segment == "..")
+}
+
+/// 从 `root` 沿 `rest` 逐级往下找第一个符号链接（Windows 目录联接由标准库同样识别为链接）：
+/// 是指向目录的链接时返回其规范化目标，是文件链接或一路都没有链接时返回 `None`。
+fn first_symlinked_directory(root: &Path, rest: &Path) -> Option<PathBuf> {
+    let mut current = root.to_path_buf();
+    for component in rest.components() {
+        let Component::Normal(name) = component else {
+            return None;
+        };
+        current.push(name);
+        let meta = std::fs::symlink_metadata(&current).ok()?;
+        if meta.file_type().is_symlink() {
+            let target = current.canonicalize().ok()?;
+            return target.is_dir().then_some(target);
+        }
+        if !meta.is_dir() {
+            return None;
+        }
+    }
+    None
 }
 
 fn validate_sqlite_source(
@@ -845,6 +915,168 @@ mod tests {
             let err = resolve_under_roots("claude", &link, &roots).unwrap_err();
             assert!(err.contains("outside provider roots"));
         }
+    }
+
+    /// 根目录下的目录链接指向根目录外的 T：其中的会话按规则 2 接受，`root` 取 T，
+    /// 读取（正文、工具落盘输出）以 T 为界。
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial]
+    fn source_through_a_directory_symlink_under_the_root_is_accepted() {
+        let _home = crate::test_support::TestHome::new();
+        let root = crate::config::get_claude_config_dir().join("projects");
+        std::fs::create_dir_all(&root).unwrap();
+        let outside = tempdir().unwrap();
+        let target = outside.path().join("claude-ext");
+        std::fs::create_dir_all(target.join("c/tool-results")).unwrap();
+        std::fs::write(outside.path().join("secret.txt"), "secret").unwrap();
+        std::fs::write(
+            target.join("c.jsonl"),
+            "{\"message\":{\"role\":\"user\",\"content\":\"hello through link\"},\"timestamp\":\"2026-03-06T10:00:00Z\"}\n",
+        )
+        .unwrap();
+        std::fs::write(target.join("c/tool-results/out.txt"), "full output").unwrap();
+        std::os::unix::fs::symlink(&target, root.join("-ext")).unwrap();
+
+        let source_path = root.join("-ext").join("c.jsonl");
+        let source_path = source_path.to_str().unwrap();
+        let source = validate_source("claude", source_path).expect("linked source accepted");
+        let canonical_target = target.canonicalize().unwrap();
+        assert_eq!(
+            source.location,
+            SourceLocation::Path {
+                path: canonical_target.join("c.jsonl"),
+                root: canonical_target.clone(),
+            }
+        );
+        assert_eq!(source.raw, source_path);
+
+        let loaded = super::super::load_transcript("claude", source_path).expect("load");
+        assert!(loaded
+            .transcript
+            .messages
+            .iter()
+            .any(|m| m.content.contains("hello through link")));
+
+        let ok = resolve_content_ref(
+            &source,
+            &ContentRef::Sidecar {
+                rel_path: "tool-results/out.txt".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(ok, "full output");
+        for rel in [
+            "../secret.txt",
+            "../../secret.txt",
+            "tool-results/../../../secret.txt",
+        ] {
+            let err = resolve_content_ref(
+                &source,
+                &ContentRef::Sidecar {
+                    rel_path: rel.into(),
+                },
+            )
+            .unwrap_err();
+            assert_eq!(err, OUTSIDE, "sidecar {rel}");
+            let err = resolve_content_ref(
+                &source,
+                &ContentRef::File {
+                    rel_path: rel.into(),
+                    pointer: String::new(),
+                },
+            )
+            .unwrap_err();
+            assert_eq!(err, OUTSIDE, "file {rel}");
+        }
+
+        // Codex 的 `.jsonl` / `.jsonl.zst` 互换在规则 2 下照常生效
+        let codex_root = crate::codex_config::get_codex_config_dir().join("sessions");
+        std::fs::create_dir_all(&codex_root).unwrap();
+        let codex_target = outside.path().join("codex-ext");
+        std::fs::create_dir_all(&codex_target).unwrap();
+        std::fs::write(codex_target.join("rollout-a.jsonl.zst"), b"zst").unwrap();
+        std::os::unix::fs::symlink(&codex_target, codex_root.join("2026")).unwrap();
+        let requested = codex_root.join("2026").join("rollout-a.jsonl");
+        let source = validate_source("codex", requested.to_str().unwrap()).expect("codex sibling");
+        let canonical_codex = codex_target.canonicalize().unwrap();
+        assert_eq!(
+            source.location,
+            SourceLocation::Path {
+                path: canonical_codex.join("rollout-a.jsonl.zst"),
+                root: canonical_codex,
+            }
+        );
+    }
+
+    /// 规则 2 不放过的情况：文件链接、`.` / `..`、相对路径、T 内再链出 T、
+    /// 字面上不在根目录下的路径。错误文案仍是规则 1 的。
+    #[cfg(unix)]
+    #[test]
+    fn symlink_escapes_are_still_rejected() {
+        use std::os::unix::fs::symlink;
+
+        let home = tempdir().unwrap();
+        let root = home.path().join("projects");
+        std::fs::create_dir_all(root.join("proj")).unwrap();
+        let outside = tempdir().unwrap();
+        let secret = outside.path().join("secret.jsonl");
+        std::fs::write(&secret, "{}").unwrap();
+        let target = outside.path().join("ext");
+        std::fs::create_dir_all(target.join("sub")).unwrap();
+        std::fs::write(target.join("c.jsonl"), "{}").unwrap();
+        let elsewhere = outside.path().join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("d.jsonl"), "{}").unwrap();
+        symlink(&target, root.join("-ext")).unwrap();
+        symlink(&secret, root.join("leak.jsonl")).unwrap();
+        symlink(&secret, root.join("proj/leak.jsonl")).unwrap();
+        symlink(&secret, target.join("escape.jsonl")).unwrap();
+        symlink(&elsewhere, target.join("more")).unwrap();
+        let roots = vec![root.clone()];
+
+        let accepted = root.join("-ext/c.jsonl");
+        let (found_root, _) =
+            resolve_source_for_read("claude", &accepted, &roots).expect("baseline accepted");
+        assert_eq!(found_root, target.canonicalize().unwrap());
+
+        let rejected = [
+            // 根目录下（及其子目录里）指向外部文件的文件链接
+            root.join("leak.jsonl"),
+            root.join("proj/leak.jsonl"),
+            // 含 `..` / `.`：即使规范化后落在 T 里
+            root.join("-ext/sub/../c.jsonl"),
+            root.join("./-ext/c.jsonl"),
+            root.join("-ext/./c.jsonl"),
+            // 相对路径
+            PathBuf::from("projects/-ext/c.jsonl"),
+            PathBuf::from("-ext/c.jsonl"),
+            // T 内部再链到 T 之外：文件链接与目录链接
+            root.join("-ext/escape.jsonl"),
+            root.join("-ext/more/d.jsonl"),
+            // 字面上不在任何根目录之下，但规范化后在 T 里
+            target.join("c.jsonl"),
+            outside.path().join("ext/sub/../c.jsonl"),
+        ];
+        for path in &rejected {
+            let err = resolve_source_for_read("claude", path, &roots).unwrap_err();
+            assert!(
+                err.contains("outside provider roots") || err.contains("not found"),
+                "{}: {err}",
+                path.display()
+            );
+            assert!(
+                resolve_through_directory_symlink(path, &roots).is_none(),
+                "{}",
+                path.display()
+            );
+        }
+        // 文件确实存在的那些，报的是规则 1 原来的文案
+        let err =
+            resolve_source_for_read("claude", &root.join("-ext/escape.jsonl"), &roots).unwrap_err();
+        assert!(err.contains("outside provider roots"), "{err}");
+        let err = resolve_source_for_read("claude", &target.join("c.jsonl"), &roots).unwrap_err();
+        assert!(err.contains("outside provider roots"), "{err}");
     }
 
     #[test]

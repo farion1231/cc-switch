@@ -579,6 +579,26 @@ mod tests {
         assert!(err.contains("outside provider roots"));
     }
 
+    /// 读取接受经目录链接接入的会话（spec「设计 10」规则 2），删除不放宽，仍只认规则 1。
+    #[cfg(unix)]
+    #[test]
+    fn delete_refuses_sources_reached_through_a_symlink() {
+        let root = tempdir().expect("root");
+        let outside = tempdir().expect("outside");
+        let target = outside.path().join("claude-ext");
+        std::fs::create_dir_all(&target).expect("target");
+        let real = target.join("c.jsonl");
+        std::fs::write(&real, "{}\n").expect("write source");
+        std::os::unix::fs::symlink(&target, root.path().join("-ext")).expect("symlink");
+        let linked = root.path().join("-ext").join("c.jsonl");
+
+        let err = delete_session_with_roots("claude", "c", &linked, &[root.path().to_path_buf()])
+            .expect_err("expected linked source to be rejected");
+
+        assert!(err.contains("outside provider roots"), "{err}");
+        assert!(real.exists());
+    }
+
     #[test]
     fn rejects_missing_source_path() {
         let root = tempdir().expect("tempdir");
