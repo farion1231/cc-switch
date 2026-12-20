@@ -337,17 +337,19 @@ describe("Antigravity quota groups", () => {
     { name: "agy_third_party_weekly", utilization: 20, resetsAt: null },
   ];
 
-  it("keeps the 5-hour window per group on the card even when weekly is tighter", () => {
+  it("shows both windows per model with independent countdowns on the card", () => {
     renderQuota(agyTiers);
     const lines = screen.getByRole("button", { name: "查看各档额度" }).children;
-    expect(lines).toHaveLength(2);
+    expect(lines).toHaveLength(4);
     expect(lines[0]).toHaveTextContent("Gemini 5 小时 90%");
-    expect(lines[1]).toHaveTextContent("Claude 5 小时 5%");
-    // 5 小时档没有重置时间，卡片不显示每周那档的 2d12h
-    expect(screen.queryByText("2d12h")).not.toBeInTheDocument();
+    expect(lines[0]).not.toHaveTextContent("2d12h");
+    expect(lines[1]).toHaveTextContent("Gemini 每周 60%");
+    expect(lines[1]).toHaveTextContent("2d12h");
+    expect(lines[2]).toHaveTextContent("Claude 5 小时 5%");
+    expect(lines[3]).toHaveTextContent("Claude 每周 80%");
   });
 
-  it("keeps the Gemini 5-hour line even when Argon weekly is tighter, so the card stays two rows", () => {
+  it("keeps the extra Argon limit in details without replacing Gemini weekly", () => {
     // 按后端排好的顺序：Argon 在 Gemini 每周之后、Claude 之前
     renderQuota([
       ...agyTiers.slice(0, 2),
@@ -355,9 +357,24 @@ describe("Antigravity quota groups", () => {
       ...agyTiers.slice(2),
     ]);
     const lines = screen.getByRole("button", { name: "查看各档额度" }).children;
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toHaveTextContent("Gemini 5 小时 90%");
-    expect(lines[1]).toHaveTextContent("Claude 5 小时 5%");
+    expect(lines).toHaveLength(4);
+    expect(lines[1]).toHaveTextContent("Gemini 每周 60%");
+    fireEvent.click(screen.getByRole("button", { name: "查看各档额度" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("Argon 每周剩余 30%");
+  });
+
+  it("shows exhausted weekly quota and respects used mode with partial results", () => {
+    renderQuota(
+      [agyTiers[0], { ...agyTiers[3], utilization: 100 }],
+      true,
+      {},
+      vi.fn(),
+      "used",
+    );
+    const rows = document.querySelectorAll("[data-quota-row]");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("Gemini 5 小时 10%");
+    expect(rows[1]).toHaveTextContent("Claude 每周已用完");
   });
 
   it("opens one dropdown listing all four windows; ↻ still refreshes", async () => {

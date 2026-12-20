@@ -4,12 +4,14 @@ import { useTranslation } from "react-i18next";
 import {
   agyAuthStatusQuery,
   syncAgyLoginOnWindowFocus,
+  useAgyAccountLastQuota,
   useAgyAccountQuota,
 } from "@/lib/query/subscription";
 import { subscribeWindowFocus } from "@/lib/windowActivity";
 import { toast } from "@/lib/toast";
 import { SubscriptionQuotaView } from "@/components/SubscriptionQuotaFooter";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
+import { formatRelativeTime } from "@/components/quota/quotaRules";
 
 interface AgyAccountQuotaFooterProps {
   accountId: string;
@@ -53,9 +55,17 @@ const AgyAccountQuotaFooter: React.FC<AgyAccountQuotaFooterProps> = ({
     autoQueryIntervalMinutes: autoQueryInterval,
   });
 
-  return (
+  // 只在首次等待官方结果时回显同一账号的本地记录，不写入实时查询，也不遮住失败状态。
+  const waiting = inline && loading && !quota;
+  const { data: saved } = useAgyAccountLastQuota(accountId, waiting);
+  const preview =
+    waiting && saved?.success && saved.tiers.length && saved.queriedAt
+      ? saved
+      : undefined;
+
+  const view = (
     <SubscriptionQuotaView
-      quota={quota}
+      quota={quota ?? preview}
       loading={loading}
       refetch={() => {
         // 手动查询模式下第一次点仍要读回切走前的结果，所以照常查、原样返回（额度列靠它判断成败），只是另外说明
@@ -89,6 +99,18 @@ const AgyAccountQuotaFooter: React.FC<AgyAccountQuotaFooterProps> = ({
       inline={inline}
       display={display}
     />
+  );
+
+  if (!preview?.queriedAt) return view;
+  return (
+    <div>
+      {view}
+      <div role="status" className="text-caption text-fg-3">
+        {t("quota.updatedAt", {
+          time: formatRelativeTime(preview.queriedAt, Date.now(), t),
+        })}
+      </div>
+    </div>
   );
 };
 

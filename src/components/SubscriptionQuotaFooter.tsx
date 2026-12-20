@@ -81,24 +81,14 @@ export const TIER_I18N_KEYS: Record<string, string> = {
 /** 卡片上不显示的档（展开时仍列出） */
 const HIDDEN_INLINE_TIERS = new Set(["seven_day_sonnet"]);
 
-/**
- * 卡片上按组只留剩余最少的一档、标签写组名（展开时仍逐档列出）：
- * Antigravity 的 Gemini、Claude 和 GPT 两组各有 5 小时和每周两档（Pro 档 Gemini 组另有 Argon 每周），
- * 四五档在卡片上放不下。Argon 也算进 Gemini 组，卡片始终两行、位置不随用量跳。
- * Kimi 的两个月额度池同样只显示剩余最少的一档，明细保留各自的值。
- */
+/** Kimi 两个月额度池合并为剩余最少的一档，明细保留各自的值。 */
 const INLINE_TIER_GROUPS: Record<string, string> = {
-  agy_gemini_five_hour: "subscription.agyGemini",
-  agy_gemini_weekly: "subscription.agyGemini",
-  agy_gemini_argon_weekly: "subscription.agyGemini",
-  agy_third_party_five_hour: "subscription.agyThirdParty",
-  agy_third_party_weekly: "subscription.agyThirdParty",
   kimi_monthly_total: "subscription.monthly",
   kimi_monthly_code: "subscription.monthly",
 };
 
 /**
- * Antigravity 卡片按组合并后，使用各语言的短档名（`subscription.short.agy*`，
+ * Antigravity 卡片使用各语言的短档名（`subscription.short.agy*`，
  * 如中文「Gemini 每周 85%」「Claude 5 小时 100%」，英文「Gemini Wk 85%」「Claude 5h 100%」），
  * 省掉「剩余」二字，既跟其他 App 保持 locale 一致，又能一眼分清窗口且不拉宽额度列。
  */
@@ -110,42 +100,22 @@ const AGY_COMPACT_INLINE_TIERS = new Set([
   "agy_third_party_weekly",
 ]);
 
-/**
- * 卡片按组折叠时优先保留的档位：Antigravity 卡片固定展示 5 小时档（每周 / Argon 放在下拉明细里），
- * 避免两行在「5 小时」和「每周」之间来回跳动；若某组缺失 5 小时档则回退到组内剩余最少的一档。
- */
-const PREFERRED_INLINE_GROUP_TIERS: Record<string, string> = {
-  "subscription.agyGemini": "agy_gemini_five_hour",
-  "subscription.agyThirdParty": "agy_third_party_five_hour",
-};
-
 export function collapseInlineGroups(tiers: QuotaTier[]): QuotaTier[] {
+  // Gemini 和 Claude 各保留 5 小时、每周两档。额外的 Argon 周额度仅放在明细里。
+  const hasGeminiWeekly = tiers.some(
+    (tier) => tier.name === "agy_gemini_weekly",
+  );
   const kept = new Map<string, QuotaTier>();
   for (const tier of tiers) {
+    if (tier.name === "agy_gemini_argon_weekly" && hasGeminiWeekly) continue;
     const group = INLINE_TIER_GROUPS[tier.name] ?? tier.name;
-    const preferred = PREFERRED_INLINE_GROUP_TIERS[group];
     const current = kept.get(group);
-    if (!current) {
-      kept.set(group, tier);
-      continue;
-    }
-    if (preferred) {
-      if (tier.name === preferred) {
-        kept.set(group, tier);
-      } else if (
-        current.name !== preferred &&
-        tier.utilization > current.utilization
-      ) {
-        kept.set(group, tier);
-      }
-      continue;
-    }
-    if (tier.utilization > current.utilization) {
+    if (!current || tier.utilization > current.utilization) {
       kept.set(group, tier);
     }
   }
-  return tiers.filter((tier) =>
-    [...kept.values()].some((keptTier) => keptTier === tier),
+  return tiers.filter(
+    (tier) => kept.get(INLINE_TIER_GROUPS[tier.name] ?? tier.name) === tier,
   );
 }
 
@@ -160,8 +130,7 @@ function isInferredWindowTool(tool: string | null | undefined): boolean {
 }
 
 /**
- * 卡片按组合并过档位时（Antigravity），整列做成一个下拉逐档列出：
- * 「Gemini 5 小时  4h59m后重置  剩余 100%」。没合并时不需要（null）
+ * Antigravity 多档额度或卡片合并过档位时，保留整列下拉明细。
  */
 export function tierBreakdown(
   t: TFunction,
@@ -173,7 +142,11 @@ export function tierBreakdown(
   }: { queriedAt?: number | null; paceDisabled?: boolean } = {},
 ): QuotaBreakdown | null {
   const known = tiers.filter((tier) => tier.name in TIER_I18N_KEYS);
-  if (collapseInlineGroups(known).length === known.length) return null;
+  const agyDetails =
+    known.length > 1 &&
+    known.some((tier) => AGY_COMPACT_INLINE_TIERS.has(tier.name));
+  if (!agyDetails && collapseInlineGroups(known).length === known.length)
+    return null;
   return {
     title: t("quota.windows.title"),
     openLabel: t("quota.windows.showAll"),
@@ -368,6 +341,14 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
     );
   }
 
+  if (inline && appIdForExpiredHint === "agy" && loading && !quota) {
+    return (
+      <span role="status" className="text-caption text-fg-3">
+        {t("authCenter.quota.loading")}
+      </span>
+    );
+  }
+
   // 无凭据 / 凭据解析错误 → 不显示（静默）
   if (!quota || quota.credentialStatus === "not_found") return null;
   if (quota.credentialStatus === "parse_error") return null;
@@ -446,6 +427,11 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
     return (
       <QuotaLines
         lines={rows.map((row) => row.line)}
+        max={
+          rows.some(({ line }) => AGY_COMPACT_INLINE_TIERS.has(line.key))
+            ? 4
+            : undefined
+        }
         queriedAt={quota.queriedAt}
         loading={loading}
         onRefresh={refetch}

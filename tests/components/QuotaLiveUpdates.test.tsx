@@ -387,8 +387,9 @@ describe("Live resetCreditsLine and tierBreakdown updates", () => {
   it("computes fresh tierBreakdown countdowns when opened after an idle delay and stops timers when closed or expired", () => {
     const agyTiers: QuotaTier[] = [
       { name: "agy_gemini_five_hour", utilization: 10, resetsAt: null },
+      { name: "agy_gemini_weekly", utilization: 20, resetsAt: null },
       {
-        name: "agy_gemini_weekly",
+        name: "agy_gemini_argon_weekly",
         utilization: 40,
         resetsAt: iso(START_MS + HOUR_MS),
       },
@@ -634,8 +635,9 @@ describe("Live resetCreditsLine and tierBreakdown updates", () => {
         utilization: 10,
         resetsAt: iso(START_MS + 45_000),
       },
+      { name: "agy_gemini_weekly", utilization: 20, resetsAt: null },
       {
-        name: "agy_gemini_weekly",
+        name: "agy_gemini_argon_weekly",
         utilization: 40,
         resetsAt: iso(START_MS + HOUR_MS),
       },
