@@ -4546,6 +4546,9 @@ mod tests {
         );
 
         // The official launch gets a private direct config while the shared config remains routed.
+        let read_agy_json = |path: &std::path::Path| {
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap()
+        };
         let shared_config_dir = custom_root.join("config");
         std::fs::create_dir_all(&shared_config_dir).unwrap();
         std::fs::write(
@@ -4556,8 +4559,7 @@ mod tests {
         let official_launch =
             crate::services::provider::agy_direct::terminal_launch(&official).unwrap();
         let official_dir = official_launch.gemini_dir.unwrap();
-        let private_config =
-            crate::agy_config::read_json(&official_dir.join("config").join("config.json"));
+        let private_config = read_agy_json(&official_dir.join("config").join("config.json"));
         assert!(private_config.get("gateway").is_none(), "{private_config}");
         assert!(private_config.get("models").is_none(), "{private_config}");
         assert!(
@@ -4566,12 +4568,11 @@ mod tests {
         );
         assert!(official_launch.env.iter().all(|(_, value)| value.is_none()));
         assert_eq!(
-            crate::agy_config::read_json(&shared_config_dir.join("config.json"))["gateway"]
-                ["enabled"],
+            read_agy_json(&shared_config_dir.join("config.json"))["gateway"]["enabled"],
             true
         );
         assert_eq!(
-            crate::agy_config::read_json(&shared_config_dir.join("config.json"))["caCertPath"],
+            read_agy_json(&shared_config_dir.join("config.json"))["caCertPath"],
             "/gateway-ca.pem"
         );
 
@@ -4640,6 +4641,7 @@ mod tests {
         let bob = accounts.import_current().await.unwrap().id;
         login.write(&credential("alice")).unwrap();
         let alice = accounts.import_current().await.unwrap().id;
+        assert_eq!(accounts.current_account_id().await, Some(alice.clone()));
         let before = login.read().unwrap();
 
         let mut card = crate::provider::Provider::with_id(
@@ -4674,7 +4676,7 @@ mod tests {
         // 网关关闭后使用原生配置；选了沿用当前登录则不换。
         std::fs::write(&gateway, r#"{"gateway":{"enabled":false}}"#).unwrap();
         assert!(agy_launch_with_login(&accounts, &card, true).await.is_ok());
-        assert_eq!(accounts.current_account_id().await, Some(bob));
+        assert_eq!(accounts.current_account_id().await, Some(bob.clone()));
         assert!(agy_launch_with_login(&accounts, &card, false).await.is_ok());
         assert_eq!(accounts.current_account_id().await, Some(bob));
     }

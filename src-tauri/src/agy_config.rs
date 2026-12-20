@@ -605,7 +605,7 @@ pub(crate) fn prepare_launch(provider_id: &str, settings: &Value) -> Result<AgyL
     if !projection.is_key_mode() {
         if live_gateway_enabled() {
             let dir = key_profile_dir(provider_id);
-            prepare_private_profile(&dir, &AgyProjection::default())?;
+            prepare_private_profile(&dir, &crate::live::project::agy::AgyProjection::default())?;
             return Ok(AgyLaunch {
                 gemini_dir: Some(dir),
                 model: projection.model,
