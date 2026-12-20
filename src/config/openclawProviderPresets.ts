@@ -12,6 +12,7 @@ import type {
 } from "../types";
 import type { PresetTheme, TemplateValueConfig } from "./claudeProviderPresets";
 import type { PresetFamilyFields } from "./presetFamilies";
+import { tokenPlusProviderModels } from "./sharedProviderModels";
 
 /** Suggested default model configuration for a preset */
 export interface OpenClawSuggestedDefaults {
@@ -702,15 +703,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://api.tokenplus.cn/v1",
       apiKey: "",
       api: "openai-completions",
-      models: [
-        {
-          id: "deepseek/deepseek-v4.1-flash-1017",
-          name: "DeepSeek V4.1 Flash 1017",
-        },
-        { id: "z-ai/glm-5.3-flash", name: "GLM 5.3 Flash" },
-        { id: "moonshot-ai/kimi-k3.1-pro", name: "Kimi K3.1 Pro" },
-        { id: "minimax/m3.1-flash", name: "MiniMax M3.1 Flash" },
-      ],
+      models: tokenPlusProviderModels(),
     },
   },
   // ===== 赞助商预设：文件顺序与 README 赞助商表对齐（仅维护约定；应用内一律按显示名排序，不置顶）=====

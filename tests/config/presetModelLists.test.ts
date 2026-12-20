@@ -66,6 +66,25 @@ describe("preset model lists", () => {
     ).toEqual([]);
   });
 
+  it("does not copy a multiline model list into another preset file", () => {
+    const owners = new Map<string, string[]>();
+    for (const file of PRESET_FILES) {
+      const source = readFileSync(path.join(CONFIG_DIR, file), "utf8");
+      for (const literal of modelListLiterals(source)) {
+        const files = owners.get(literal) ?? [];
+        if (!files.includes(file)) files.push(file);
+        owners.set(literal, files);
+      }
+    }
+
+    const duplicated = [...owners].filter(([, files]) => files.length > 1);
+    expect(
+      duplicated.map(([literal, files]) => `${files.join(" / ")}: ${literal}`),
+      "copying one model list across preset files lets the copies drift; " +
+        "extract a shared factory that returns fresh model objects",
+    ).toEqual([]);
+  });
+
   it("gives every preset its own model objects", () => {
     const lists: unknown[] = [
       ...codexProviderPresets.map((preset) => preset.modelCatalog),
