@@ -86,7 +86,7 @@ pub(super) fn repair(
             tx.prepare_cached(
                 "UPDATE proxy_request_logs SET input_cost_usd=?1, output_cost_usd=?2,
                     cache_read_cost_usd=?3, cache_creation_cost_usd=?4,
-                    total_cost_usd=?5, cost_multiplier=?6
+                    total_cost_usd=?5, cost_multiplier=?6, pricing_tier=?17
                  WHERE request_id=?7 AND app_type='codex' AND data_source='codex_session'
                     AND model=?8 AND created_at=?9 AND input_tokens=?10 AND output_tokens=?11
                     AND cache_read_tokens=?12 AND cache_creation_tokens=?13
@@ -110,7 +110,8 @@ pub(super) fn repair(
                 usage.cache_creation_tokens,
                 INPUT_TOKEN_SEMANTICS_TOTAL,
                 legacy[4],
-                standard[4]
+                standard[4],
+                codex_pricing::pricing_tier("codex", model, event.fast, usage.input_tokens)
             ])?;
         }
         tx.commit()?;

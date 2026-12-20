@@ -25,7 +25,10 @@ import type {
   ToolUpdatePlan,
 } from "@/lib/api/settings";
 import type { AppId } from "@/lib/api/types";
-import { extractErrorMessage } from "@/utils/errorUtils";
+import {
+  extractErrorMessage,
+  translateToolUninstallError,
+} from "@/utils/errorUtils";
 import { isWindows } from "@/lib/platform";
 import { isUpdateAvailable, isPrereleaseVersion } from "@/lib/version";
 
@@ -568,12 +571,16 @@ export function isDesktopManagedTool(
   toolName: string,
   reports: Partial<Record<ToolName, ToolInstallationOverview>> | null,
 ): boolean {
-  if (toolName !== "opencode") return false;
+  // 安装概览只枚举本机路径，WSL 里独立安装的那份不归桌面版管
+  if (toolName !== "opencode" || reports?.opencode?.is_wsl) return false;
   const installs = reports?.opencode?.installs ?? [];
   const defaultInstall =
     installs.find((install) => install.is_path_default) ?? installs[0];
   return defaultInstall?.source === "desktop";
 }
+
+const isNodePackageManagerSource = (source?: string | null) =>
+  Boolean(source && ["npm", "pnpm", "bun", "yarn", "vite"].includes(source));
 
 // 进行中的后台检查或全量探测：同时或快速重挂打开「应用」页直接复用，不再重复起全量探测。
 let backgroundToolCheck: Promise<void> | null = null;
@@ -763,32 +770,49 @@ export function useToolManagement(
         detectedInstalls?.some(({ source }) => source === "desktop")
           ? 0
           : 1);
-    return { tool, report, usesWsl, detectedInstalls, checkIndependentUpdates };
+    // An npm-family prerelease copy can only update to an exact newer
+    // prerelease. The offline report cannot pin it, so fetch that plan even
+    // for a single copy.
+    const primary =
+      detectedInstalls?.find((copy) => copy.is_path_default) ??
+      (detectedInstalls?.length === 1 ? detectedInstalls[0] : undefined);
+    const pinPrerelease =
+      !usesWsl &&
+      !info?.manual_update_only &&
+      isNodePackageManagerSource(primary?.source) &&
+      isPrereleaseVersion(info?.version) &&
+      isPrereleaseVersion(info?.latest_version) &&
+      isUpdateAvailable(info?.version, info?.latest_version);
+    const checkLatest = checkIndependentUpdates || pinPrerelease;
+    return {
+      tool,
+      report,
+      usesWsl,
+      detectedInstalls,
+      checkIndependentUpdates,
+      checkLatest,
+    };
   });
   const installationUpdates = useQueries({
     queries: installationInputs.map(
-      ({ tool, report, usesWsl, checkIndependentUpdates }) => ({
+      ({ tool, detectedInstalls, usesWsl, checkLatest }) => ({
         queryKey: [
           "tool-installation-updates",
           tool,
           lastCheckedAt,
-          checkIndependentUpdates,
-          report?.installs.map(({ path, version, runnable }) => [
+          checkLatest,
+          detectedInstalls?.map(({ path, version, runnable }) => [
             path,
             version,
             runnable,
           ]),
         ],
         queryFn: () =>
-          settingsApi.getToolInstallationUpdates(
-            tool,
-            undefined,
-            checkIndependentUpdates,
-          ),
+          settingsApi.getToolInstallationUpdates(tool, undefined, checkLatest),
         enabled:
           !usesWsl &&
           (Boolean(expanded[tool]) ||
-            (!isOtherQoderEdition(tool, qoderTool) && checkIndependentUpdates)),
+            (!isOtherQoderEdition(tool, qoderTool) && checkLatest)),
         staleTime: 30_000,
         retry: false,
       }),
@@ -814,8 +838,8 @@ export function useToolManagement(
     ) {
       return [];
     }
-    const { checkIndependentUpdates, updates } = installationsByTool[tool];
-    const previews = checkIndependentUpdates
+    const { checkLatest, updates } = installationsByTool[tool];
+    const previews = checkLatest
       ? (updates.data ?? []).flatMap((entry) => {
           const plan = availableInstallationUpdate(entry);
           return plan
@@ -839,11 +863,12 @@ export function useToolManagement(
       detectedInstalls?.find((copy) => copy.is_path_default) ??
       (detectedInstalls?.length === 1 ? detectedInstalls[0] : undefined);
     const npmDefault =
-      report?.update_plan?.source === "npm" ||
-      primary?.source === "npm" ||
+      isNodePackageManagerSource(report?.update_plan?.source) ||
+      isNodePackageManagerSource(primary?.source) ||
       updates.data?.some(
         ({ installation, plan }) =>
-          installation.is_path_default && plan?.source === "npm",
+          installation.is_path_default &&
+          isNodePackageManagerSource(plan?.source),
       );
     const prereleaseBlockedPrimary =
       (isPrereleaseVersion(info?.latest_version) && (npmDefault || !report)) ||
@@ -890,9 +915,9 @@ export function useToolManagement(
     0,
   );
   const checkingIndependentUpdates = Object.values(installationsByTool).some(
-    ({ tool, usesWsl, checkIndependentUpdates, updates }) =>
+    ({ tool, usesWsl, checkLatest, updates }) =>
       !isOtherQoderEdition(tool, qoderTool) &&
-      ((checkIndependentUpdates && updates.isFetching) ||
+      ((checkLatest && updates.isFetching) ||
         (installationReportsPending &&
           !usesWsl &&
           isPrereleaseVersion(toolVersionByName.get(tool)?.latest_version))),
@@ -1564,8 +1589,8 @@ export function useToolManagement(
                     install.version &&
                     (toolName !== "opencode" ||
                       !installMethod ||
-                      install.version.startsWith(
-                        installMethod === "npm" ? "1." : "2.",
+                      /^v?([2-9]|\d{2,})(?:\.|$)/i.test(
+                        install.version.trim(),
                       )),
                 );
                 const source = installMethod?.startsWith("npm-")
@@ -1592,6 +1617,8 @@ export function useToolManagement(
                         (previous) =>
                           previous.runnable &&
                           previous.version === install.version &&
+                          (!install.is_path_default ||
+                            previous.is_path_default) &&
                           (previous.path === install.path ||
                             Boolean(
                               install.real_path &&
@@ -1779,11 +1806,15 @@ export function useToolManagement(
               error,
             );
             const collisionPath = npmBinCollisionPath(detail);
+            const uninstallError =
+              action === "uninstall"
+                ? translateToolUninstallError(detail, t)
+                : "";
             failures.push({
               toolName,
               detail: collisionPath
                 ? t("settings.toolActionBinCollision", { path: collisionPath })
-                : detail,
+                : uninstallError || detail,
               soft: false,
             });
           } finally {
@@ -2009,7 +2040,7 @@ export function useToolManagement(
         const rejectedDefaults = reports
           .filter(
             (report) =>
-              report.update_plan?.source === "npm" &&
+              isNodePackageManagerSource(report.update_plan?.source) &&
               isPrereleaseVersion(
                 toolVersionByName.get(report.tool)?.latest_version,
               ),

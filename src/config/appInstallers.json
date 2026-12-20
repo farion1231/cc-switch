@@ -18,6 +18,18 @@
       "platforms": ["macos", "linux", "windows"],
       "command": "npm install -g @anthropic-ai/claude-code@latest --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code"
     },
+    "pnpm-build": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "pnpm add -g --allow-build=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest"
+    },
+    "yarn": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "yarn global add @anthropic-ai/claude-code"
+    },
+    "bun": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "bun install -g --trust @anthropic-ai/claude-code@latest"
+    },
     "powershell": {
       "platforms": ["windows"],
       "command": "irm https://claude.ai/install.ps1 | iex"
@@ -70,6 +82,18 @@
       "platforms": ["macos", "linux", "windows"],
       "command": "npm install -g @openai/codex@latest"
     },
+    "pnpm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "pnpm add -g @openai/codex@latest"
+    },
+    "yarn": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "yarn global add @openai/codex"
+    },
+    "bun": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "bun install -g @openai/codex@latest"
+    },
     "powershell": {
       "platforms": ["windows"],
       "command": "irm https://chatgpt.com/codex/install.ps1 | iex"
@@ -83,6 +107,18 @@
     "npm": {
       "platforms": ["macos", "linux", "windows"],
       "command": "npm install -g @google/gemini-cli@latest"
+    },
+    "pnpm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "pnpm add -g @google/gemini-cli@latest"
+    },
+    "yarn": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "yarn global add @google/gemini-cli"
+    },
+    "bun": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "bun install -g @google/gemini-cli@latest"
     }
   },
   "grok": {
@@ -93,6 +129,18 @@
     "npm": {
       "platforms": ["macos", "linux", "windows"],
       "command": "npm install -g @xai-official/grok@latest --ignore-scripts=false --include=optional --allow-scripts=@xai-official/grok"
+    },
+    "pnpm-build": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "pnpm add -g --allow-build=@xai-official/grok @xai-official/grok@latest"
+    },
+    "yarn": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "yarn global add @xai-official/grok"
+    },
+    "bun": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "bun install -g --trust @xai-official/grok@latest"
     },
     "powershell": {
       "platforms": ["windows"],
@@ -108,28 +156,24 @@
       "platforms": ["macos", "linux"],
       "command": "brew install anomalyco/tap/opencode-v2"
     },
-    "npm": {
-      "platforms": ["windows"],
-      "command": "npm install -g opencode-ai@latest --ignore-scripts=false --include=optional --allow-scripts=opencode-ai"
-    },
     "npm-legacy": {
-      "platforms": ["macos", "linux"],
+      "platforms": ["macos", "linux", "windows"],
       "command": "npm install -g --ignore-scripts=false @opencode/cli"
     },
     "npm-modern": {
-      "platforms": ["macos", "linux"],
+      "platforms": ["macos", "linux", "windows"],
       "command": "npm install -g --ignore-scripts=false --allow-scripts=@opencode/cli @opencode/cli"
     },
     "bun": {
-      "platforms": ["macos", "linux"],
+      "platforms": ["macos", "linux", "windows"],
       "command": "bun install -g --trust @opencode/cli"
     },
     "yarn": {
-      "platforms": ["macos", "linux"],
+      "platforms": ["macos", "linux", "windows"],
       "command": "yarn global add @opencode/cli"
     },
     "pnpm-build": {
-      "platforms": ["macos", "linux"],
+      "platforms": ["macos", "linux", "windows"],
       "command": "pnpm add -g --allow-build=@opencode/cli @opencode/cli"
     }
   },
@@ -151,8 +195,12 @@
       "command": "bun add -g --trust openclaw@latest"
     },
     "pnpm-build": {
-      "platforms": ["macos", "linux"],
+      "platforms": ["macos", "linux", "windows"],
       "command": "pnpm add -g --allow-build=openclaw openclaw@latest"
+    },
+    "yarn": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "yarn global add openclaw@latest"
     },
     "powershell": {
       "platforms": ["windows"],
@@ -177,6 +225,18 @@
     "npm": {
       "platforms": ["macos", "linux", "windows"],
       "command": "npm install -g --ignore-scripts @earendil-works/pi-coding-agent"
+    },
+    "pnpm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "pnpm add -g @earendil-works/pi-coding-agent"
+    },
+    "yarn": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "yarn global add @earendil-works/pi-coding-agent"
+    },
+    "bun": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "bun install -g @earendil-works/pi-coding-agent"
     },
     "powershell": {
       "platforms": ["windows"],
@@ -206,6 +266,18 @@
       "platforms": ["macos", "linux", "windows"],
       "command": "npm install -g @moonshot-ai/kimi-code"
     },
+    "pnpm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "pnpm add -g @moonshot-ai/kimi-code"
+    },
+    "yarn": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "yarn global add @moonshot-ai/kimi-code"
+    },
+    "bun": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "bun install -g @moonshot-ai/kimi-code"
+    },
     "powershell": {
       "platforms": ["windows"],
       "command": "irm https://code.kimi.com/kimi-code/install.ps1 | iex"
@@ -216,6 +288,10 @@
       "platforms": ["macos", "linux"],
       "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://antigravity.google/cli/install.sh\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
     },
+    "homebrew": {
+      "platforms": ["macos"],
+      "command": "brew install --cask antigravity-cli"
+    },
     "powershell": {
       "platforms": ["windows"],
       "command": "irm https://antigravity.google/cli/install.ps1 | iex"
@@ -225,6 +301,10 @@
     "curl": {
       "platforms": ["macos", "linux"],
       "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://omp.sh/install\" -o \"$tmp\" && sh \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "homebrew": {
+      "platforms": ["macos", "linux"],
+      "command": "brew install can1357/tap/omp"
     },
     "bun": {
       "platforms": ["macos", "linux", "windows"],
@@ -247,12 +327,32 @@
     "npm": {
       "platforms": ["macos", "linux", "windows"],
       "command": "npm install -g @github/copilot@latest"
+    },
+    "pnpm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "pnpm add -g @github/copilot@latest"
+    },
+    "yarn": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "yarn global add @github/copilot"
+    },
+    "bun": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "bun install -g @github/copilot@latest"
     }
   },
   "dsh": {
     "npm": {
       "platforms": ["macos", "linux", "windows"],
       "command": "npm install -g @deepseek-ai/dsh@latest --engine-strict"
+    },
+    "pnpm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "pnpm add -g @deepseek-ai/dsh@latest"
+    },
+    "bun": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "bun install -g @deepseek-ai/dsh@latest"
     }
   },
   "qoder": {
@@ -267,6 +367,18 @@
     "npm": {
       "platforms": ["macos", "linux", "windows"],
       "command": "npm install -g @qoder-ai/qodercli@latest"
+    },
+    "pnpm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "pnpm add -g @qoder-ai/qodercli@latest"
+    },
+    "yarn": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "yarn global add @qoder-ai/qodercli"
+    },
+    "bun": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "bun install -g @qoder-ai/qodercli@latest"
     },
     "powershell": {
       "platforms": ["windows"],
@@ -285,6 +397,18 @@
     "npm": {
       "platforms": ["macos", "linux", "windows"],
       "command": "npm install -g @qodercn-ai/qoderclicn@latest"
+    },
+    "pnpm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "pnpm add -g @qodercn-ai/qoderclicn@latest"
+    },
+    "yarn": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "yarn global add @qodercn-ai/qoderclicn"
+    },
+    "bun": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "bun install -g @qodercn-ai/qoderclicn@latest"
     },
     "powershell": {
       "platforms": ["windows"],

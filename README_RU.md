@@ -90,6 +90,11 @@ Kimi K3.1 Pro — самая мощная на сегодня открытая �
 </tr>
 
 <tr>
+<td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
+<td>Благодарим ModelGo за спонсорство этого проекта! ModelGo — универсальная платформа-агрегатор ИИ-моделей. Один API-ключ открывает доступ к Claude, GPT, Gemini, DeepSeek и другим популярным моделям, а также к моделям для изображений, речи и видео. Платформа совместима с протоколами OpenAI и Anthropic и легко подключается к Claude Code, Codex, Cursor и другим инструментам. Доступность сервиса — 99,99%, техподдержка работает круглосуточно. Стоимость каждого вызова видна отдельно, есть наглядная панель мониторинга, управление бюджетом и лимитами расходов. 🎁 Зарегистрируйтесь по <a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">этой ссылке</a> и получите скидку 50% на новейшую DeepSeek V4.1 Flash (версия 1214), а также бонус до $25 при первом пополнении!</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
 <td>Благодарим OpenModel за спонсорство этого проекта! OpenModel предлагает скидки для конкретных клиентов — до 90% для Codex и 60% для Claude Code на поддерживаемые модели, помогая разработчикам сократить расходы на API, не меняя привычный способ работы. Просто подключите свой API-ключ OpenModel и продолжайте пользоваться Codex или Claude Code как обычно — поддерживаемые клиенты определяются автоматически, а маршруты со скидкой применяются без дополнительных параметров и ручной маршрутизации. Вы также можете настроить поведение резервного переключения для каждого API-ключа, выбрав, продолжать ли по стандартной цене или остановиться, если маршрут со скидкой временно недоступен. Пользователи CC Switch могут зарегистрироваться по <a href="https://www.openmodel.ai?ref=cc-switch">этой ссылке</a> и использовать промокод <strong>"cc-switch"</strong>, чтобы получить скидку 10% на первое пополнение.</td>
 </tr>
@@ -217,11 +222,6 @@ TeamoRouter также предлагает корпоративные функ�
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.rightapi.ai/register?aff=CCSWITCH"><img src="assets/partners/logos/rightcode.jpg" alt="RightCode" width="150"></a></td>
-<td>Благодарим Right Code за спонсорство этого проекта! Right Code надёжно предоставляет маршрутизационные сервисы для таких моделей, как Claude Code, Codex и Gemini, с вариантами оплаты как по факту использования, так и по месячной подписке. Счета выписываются при пополнении, а корпоративные и командные пользователи могут получить выделенную индивидуальную поддержку. Right Code также предлагает эксклюзивную скидку пользователям CC Switch: зарегистрируйтесь по <a href="https://www.rightapi.ai/register?aff=CCSWITCH">этой ссылке</a>, и с каждым пополнением вы будете получать кредит с оплатой по факту использования, эквивалентный 5% от уплаченной суммы.</td>
-</tr>
-
-<tr>
 <td width="180"><a href="https://cubence.com/signup?code=CCSWITCH&source=ccs"><img src="assets/partners/logos/cubence.png" alt="Cubence" width="150"></a></td>
 <td>Благодарим Cubence за спонсорство этого проекта! Cubence — надёжный и эффективный провайдер API-ретрансляции, предоставляющий ретрансляционные сервисы для Claude Code, Codex, Gemini и других с гибкими вариантами оплаты, включая оплату по факту использования и месячные тарифы. Cubence предлагает особые скидки пользователям CC Switch: зарегистрируйтесь по <a href="https://cubence.com/signup?code=CCSWITCH&source=ccs">этой ссылке</a> и введите промокод "CCSWITCH" при пополнении, чтобы получать скидку 10% на каждое пополнение!</td>
 </tr>
@@ -229,11 +229,6 @@ TeamoRouter также предлагает корпоративные функ�
 <tr>
 <td width="180"><a href="https://crazyrouter.com/register?aff=OZcm&ref=cc-switch"><img src="assets/partners/logos/crazyrouter.png" alt="Crazyrouter" width="150"></a></td>
 <td>Благодарим Crazyrouter за спонсорство этого проекта! Crazyrouter — высокопроизводительная платформа агрегации ИИ-API: один API-ключ для более чем 300 моделей, включая Claude Code, Codex, Gemini CLI и другие. Все модели — по 55% от официальных цен с автоматическим резервным переключением, умной маршрутизацией и неограниченным параллелизмом. Crazyrouter предлагает эксклюзивное предложение пользователям CC Switch: зарегистрируйтесь по <a href="https://crazyrouter.com/register?aff=OZcm&ref=cc-switch">этой ссылке</a> и обратитесь в службу поддержки, чтобы получить <strong>бесплатный кредит $2</strong>, а также введите промокод `CCSWITCH` при первом пополнении и получите дополнительный <strong>бонус 30% к кредитам</strong>! </td>
-</tr>
-
-<tr>
-<td width="180"><a href="https://www.dmxapi.cn/register?aff=bUHu"><img src="assets/partners/logos/dmx-en.jpg" alt="DMXAPI" width="150"></a></td>
-<td>Благодарим DMXAPI за спонсорство этого проекта! DMXAPI предоставляет глобальные сервисы API больших моделей более чем 200 корпоративным пользователям. Один API-ключ для всех мировых моделей. Возможности: мгновенная выписка счетов, неограниченный параллелизм, старт от $0,15, круглосуточная техподдержка. GPT/Claude/Gemini — все со скидкой 32%, отечественные модели — со скидкой 20–50%, эксклюзивные модели для Claude Code — со скидкой 66%! <a href="https://www.dmxapi.cn/register?aff=bUHu">Зарегистрируйтесь здесь</a></td>
 </tr>
 
 </table>

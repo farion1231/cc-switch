@@ -540,6 +540,9 @@ fn insert_zcode_usage_on_conn(
     // 同步记账到去重台账：proxy_request_logs 里 30 天前的明细会被清理，
     // 台账不清理，保证旧行不会被再次导入并重复滚入日汇总。
     record_zcode_dedup(conn, request_id, "写入 ZCode 用量去重账本失败")?;
+    if inserted_rows > 0 {
+        Database::apply_session_peak_pricing(conn, request_id, &model_id, None, Some(created_at))?;
+    }
 
     Ok(inserted_rows > 0)
 }

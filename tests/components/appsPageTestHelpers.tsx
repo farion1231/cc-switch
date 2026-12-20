@@ -18,6 +18,7 @@ export type ToolVersions = Awaited<
 const mocks = vi.hoisted(() => ({
   getToolVersions: vi.fn(),
   getAgyDesktopStatus: vi.fn(),
+  getDshDesktopStatus: vi.fn(),
   getInstallManagerAvailability: vi.fn().mockResolvedValue({}),
   getToolInstallationUpdates: vi.fn(),
   getPreferredToolInstallation: vi.fn(),
@@ -54,7 +55,12 @@ const mocks = vi.hoisted(() => ({
     installed: false,
     version: null as string | null,
     installPath: null as string | null,
-    dataDirExists: false,
+  },
+  dshDesktopStatus: {
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
   },
 }));
 
@@ -283,7 +289,12 @@ beforeEach(() => {
     installed: false,
     version: null,
     installPath: null,
-    dataDirExists: false,
+  };
+  mocks.dshDesktopStatus = {
+    supported: true,
+    installed: false,
+    version: null,
+    installPath: null,
   };
   mocks.getConfigStatus.mockReset().mockResolvedValue({
     exists: true,
@@ -293,6 +304,9 @@ beforeEach(() => {
   mocks.getAgyDesktopStatus
     .mockReset()
     .mockImplementation(async () => mocks.agyDesktopStatus);
+  mocks.getDshDesktopStatus
+    .mockReset()
+    .mockImplementation(async () => mocks.dshDesktopStatus);
   mocks.updateSettings.mockReset();
   mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
   mocks.copyText.mockReset().mockResolvedValue(undefined);

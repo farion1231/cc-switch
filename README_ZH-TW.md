@@ -90,6 +90,11 @@ Claude Code / Codex / Gemini 官方通道分別低至原價的 38% / 2% / 9%，�
 </tr>
 
 <tr>
+<td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
+<td>感謝 ModelGo 贊助本專案！ModelGo 是一站式 AI 模型聚合平台，一組 API Key 即可呼叫 Claude、GPT、Gemini、DeepSeek 等熱門模型，以及圖片、語音、影片模型。相容 OpenAI 和 Anthropic 協定，無縫接入 Claude Code、Codex、Cursor 等工具。服務可用性 99.99%，並提供 7×24 小時技術支援。呼叫費用逐筆可查，提供視覺化儀表板，支援預算與消費上限管理。🎁透過<a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">此連結</a>註冊即享 5 折 DeepSeek V4.1 Flash 1214 最新版，首次儲值最高還可享 25 美元獎勵！</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
 <td>感謝 OpenModel 贊助本專案！OpenModel 針對特定用戶端提供專屬折扣：在支援的模型上，Codex 最高 1 折、Claude Code 最高 4 折，幫助開發者在不改變使用習慣的前提下降低 API 成本。只需連接你的 OpenModel API Key，照常使用 Codex 或 Claude Code 即可，系統會自動偵測支援的用戶端並套用折扣路由，無需額外參數或手動設定路由。你還可以為每個 API Key 單獨設定備援行為，選擇在折扣路由暫時不可用時以標準價格繼續使用，或直接停止。CC Switch 用戶可透過<a href="https://www.openmodel.ai?ref=cc-switch">此連結</a>註冊，並使用優惠碼 <strong>「cc-switch」</strong> 享首次儲值 9 折優惠。</td>
 </tr>
@@ -217,11 +222,6 @@ TeamoRouter 也提供集中計費、團隊管理、BYOK、智慧路由、用量�
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.rightapi.ai/register?aff=CCSWITCH"><img src="assets/partners/logos/rightcode.jpg" alt="RightCode" width="150"></a></td>
-<td>感謝 Right Code 贊助本專案！Right Code 穩定提供 Claude Code、Codex、Gemini 等模型的路由服務，提供按量付費與包月訂閱兩種計費方式。儲值後可開立發票，企業與團隊用戶可獲得專屬一對一支援。Right Code 也為 CC Switch 用戶提供專屬優惠：透過<a href="https://www.rightapi.ai/register?aff=CCSWITCH">此連結</a>註冊，每次儲值都可獲得相當於實付金額 5% 的按量付費額度。</td>
-</tr>
-
-<tr>
 <td width="180"><a href="https://cubence.com/signup?code=CCSWITCH&source=ccs"><img src="assets/partners/logos/cubence.png" alt="Cubence" width="150"></a></td>
 <td>感謝 Cubence 贊助本專案！Cubence 是一家可靠、高效的 API 中轉服務商，提供 Claude Code、Codex、Gemini 等中轉服務，計費方式靈活，包含按量付費與包月方案。Cubence 為 CC Switch 用戶提供專屬優惠：透過<a href="https://cubence.com/signup?code=CCSWITCH&source=ccs">此連結</a>註冊，儲值時輸入優惠碼「CCSWITCH」，每次儲值都可享 9 折優惠！</td>
 </tr>
@@ -229,11 +229,6 @@ TeamoRouter 也提供集中計費、團隊管理、BYOK、智慧路由、用量�
 <tr>
 <td width="180"><a href="https://crazyrouter.com/register?aff=OZcm&ref=cc-switch"><img src="assets/partners/logos/crazyrouter.png" alt="Crazyrouter" width="150"></a></td>
 <td>感謝 Crazyrouter 贊助本專案！Crazyrouter 是高性能的 AI API 聚合平台——一組 API Key 即可使用 Claude Code、Codex、Gemini CLI 等 300+ 款模型。所有模型均為官方價的 55%，並具備自動故障轉移、智慧路由與不限併發。Crazyrouter 為 CC Switch 用戶提供專屬優惠：透過<a href="https://crazyrouter.com/register?aff=OZcm&ref=cc-switch">此連結</a>註冊並聯繫客服，即可領取 <strong>$2 免費額度</strong>，首次儲值時輸入優惠碼 `CCSWITCH` 還可額外獲得 <strong>30% 贈送額度</strong>！ </td>
-</tr>
-
-<tr>
-<td width="180"><a href="https://www.dmxapi.cn/register?aff=bUHu"><img src="assets/partners/logos/dmx-en.jpg" alt="DMXAPI" width="150"></a></td>
-<td>感謝 DMXAPI 贊助本專案！DMXAPI 為 200+ 家企業用戶提供全球大模型 API 服務。一組 API Key 即可使用全球模型。特色包括：即時開立發票、不限併發、$0.15 起、7×24 小時技術支援。GPT/Claude/Gemini 全系 68 折，國產模型 5–8 折，Claude Code 專屬模型 3.4 折！<a href="https://www.dmxapi.cn/register?aff=bUHu">點此註冊</a></td>
 </tr>
 
 </table>

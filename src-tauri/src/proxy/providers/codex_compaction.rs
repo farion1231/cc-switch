@@ -103,6 +103,12 @@ pub(crate) fn is_unrecognized_compaction_item(item: &Value) -> bool {
     is_compaction_item(item) && own_compaction_summary(item).is_none()
 }
 
+fn has_compaction_payload<'a>(items: impl IntoIterator<Item = &'a Value>) -> bool {
+    items
+        .into_iter()
+        .any(|item| is_compaction_item(item) && compaction_encrypted_content(item).is_some())
+}
+
 fn own_compaction_message(summary: &str) -> Value {
     user_message_item(&format!("{SUMMARY_PREFIX}\n{summary}"))
 }
@@ -231,7 +237,7 @@ pub(crate) fn prepare_native_third_party_request(body: &mut Value) -> bool {
 /// 不是压缩请求、或这次改写本来就不会带 `tool_choice`（请求里没有工具）时为 `None`。
 /// 返回的请求体已经改写过，再经过 `prepare_native_third_party_request` 时一个字节都不变。
 pub(crate) fn compaction_retry_without_tool_choice(request: &Value) -> Option<Value> {
-    if !is_compaction_request(request) || request.get("tools").is_none() {
+    if !is_compaction_request(request) || !request_has_tools(request) {
         return None;
     }
     let mut body = request.clone();
@@ -240,15 +246,44 @@ pub(crate) fn compaction_retry_without_tool_choice(request: &Value) -> Option<Va
     Some(body)
 }
 
-/// 压缩回合只要一段摘要：强制 `tool_choice: "none"` 不发起新的工具调用，并去掉结构化输出，
-/// 保持和 Codex 本地压缩请求一致的"只要文字"形态（codex-rs `compact.rs` 的 Prompt 不带 tools）。
+/// 压缩回合有没有可调用工具：顶层 `tools` 非空，或 `input` 含非空的
+/// `additional_tools` / `tool_search_output`（Responses Lite 下顶层 `tools` 可省略）。
+/// 空数组按无工具处理，避免对严格上游多发 `tool_choice`。
+fn request_has_tools(body: &Value) -> bool {
+    if body
+        .get("tools")
+        .and_then(Value::as_array)
+        .is_some_and(|tools| !tools.is_empty())
+    {
+        return true;
+    }
+    body.get("input")
+        .and_then(Value::as_array)
+        .is_some_and(|items| {
+            items.iter().any(|item| {
+                matches!(
+                    item.get("type").and_then(Value::as_str),
+                    Some("additional_tools" | "tool_search_output")
+                ) && item
+                    .get("tools")
+                    .and_then(Value::as_array)
+                    .is_some_and(|tools| !tools.is_empty())
+            })
+        })
+}
+
+/// 压缩回合只要一段摘要：有可调用工具时强制 `tool_choice: "none"` 不发起新的工具调用，
+/// 并去掉结构化输出，保持和 Codex 本地压缩请求一致的"只要文字"形态（codex-rs
+/// `compact.rs` 的 Prompt 不带 tools）。
 /// 工具定义保留：历史里回放的 `web_search_call`、`function_call` 等条目引用这些定义，
-/// 部分上游对"有调用历史、无工具定义"的请求直接拒绝（#7976）。
+/// 部分上游对"有调用历史、无工具定义"的请求直接拒绝（#7976）；`additional_tools`
+/// 条目同理原样保留，`tool_choice: "none"` 对其同样生效。
 fn shape_summary_turn_request(body: &mut Value) {
+    let has_tools = request_has_tools(body);
     let Some(obj) = body.as_object_mut() else {
         return;
     };
-    if obj.contains_key("tools") {
+    if has_tools {
         obj.insert("tool_choice".to_string(), json!("none"));
     } else {
         obj.remove("tool_choice");
@@ -433,6 +468,17 @@ impl NativeCompactionState {
             .unwrap_or("completed");
         if status == "incomplete" {
             return vec![response_event("response.incomplete", response)];
+        }
+
+        // 上游已返回带密文的 compaction 条目（如转发官方后端的中转站）时原样透传，
+        // 避免把空白伴随消息误判为空摘要或重复合成第二个 compaction 条目。
+        if has_compaction_payload(&self.done_items)
+            || response
+                .get("output")
+                .and_then(Value::as_array)
+                .is_some_and(has_compaction_payload)
+        {
+            return vec![response_event("response.completed", response)];
         }
 
         let mut summary = summary_from_output_items(&self.done_items);
@@ -659,6 +705,98 @@ mod tests {
     }
 
     #[test]
+    fn summary_turn_with_input_additional_tools_forces_tool_choice_none() {
+        // Codex Desktop code_mode 下 exec 经 input 内 additional_tools 注入、顶层 tools
+        // 可以为空：摘要回合同样必须 tool_choice: "none"，否则模型可能继续输出工具调用，
+        // 摘要提取为空后压缩失败（compaction_summary_empty）。工具条目本身原样保留。
+        let additional_tools = json!({
+            "type": "additional_tools",
+            "tools": [
+                { "type": "custom", "name": "exec", "description": "run code" }
+            ]
+        });
+        let mut body = json!({
+            "model": "kimi-k3",
+            "input": [
+                { "type": "message", "role": "user", "content": "hi" },
+                additional_tools,
+                { "type": "compaction_trigger" }
+            ],
+            "tool_choice": "auto",
+            "parallel_tool_calls": true
+        });
+        assert!(prepare_native_third_party_request(&mut body));
+        assert_eq!(body["tool_choice"], "none");
+        assert_eq!(body["parallel_tool_calls"], true);
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input[1], additional_tools);
+        assert_eq!(input[2]["content"][0]["text"], COMPACT_PROMPT);
+    }
+
+    #[test]
+    fn summary_turn_with_input_tool_search_output_forces_tool_choice_none() {
+        let tool_search_output = json!({
+            "type": "tool_search_output",
+            "tools": [
+                { "type": "function", "name": "lookup" }
+            ]
+        });
+        let mut body = json!({
+            "model": "kimi-k3",
+            "input": [
+                { "type": "message", "role": "user", "content": "hi" },
+                tool_search_output,
+                { "type": "compaction_trigger" }
+            ],
+            "tool_choice": "auto"
+        });
+        assert!(prepare_native_third_party_request(&mut body));
+        assert_eq!(body["tool_choice"], "none");
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input[1], tool_search_output);
+        assert_eq!(input[2]["content"][0]["text"], COMPACT_PROMPT);
+    }
+
+    #[test]
+    fn summary_turn_with_empty_additional_tools_is_treated_as_toolless() {
+        // 空的 additional_tools / tools 数组都算没有可调用工具：不引入 tool_choice。
+        let mut body = json!({
+            "model": "kimi-k3",
+            "input": [
+                { "type": "message", "role": "user", "content": "hi" },
+                { "type": "additional_tools", "tools": [] },
+                { "type": "compaction_trigger" }
+            ],
+            "tools": [],
+            "tool_choice": "auto"
+        });
+        assert!(prepare_native_third_party_request(&mut body));
+        assert!(body.get("tool_choice").is_none());
+    }
+
+    #[test]
+    fn compaction_retry_without_tool_choice_covers_input_additional_tools() {
+        // 重试路径同样识别 additional_tools：初始请求带 tool_choice: "none"，
+        // 上游不收时重试体去掉它。
+        let request = json!({
+            "model": "kimi-k3",
+            "input": [
+                { "type": "message", "role": "user", "content": "hi" },
+                { "type": "additional_tools",
+                  "tools": [{ "type": "custom", "name": "exec" }] },
+                { "type": "compaction_trigger" }
+            ],
+            "tool_choice": "none"
+        });
+        let retry = compaction_retry_without_tool_choice(&request).expect("retry expected");
+        assert!(retry.get("tool_choice").is_none());
+        // 再次经过 prepare 时已无可改写条目（trigger 已换成提示词消息），一个字节都不变。
+        let mut again = retry.clone();
+        assert!(!prepare_native_third_party_request(&mut again));
+        assert_eq!(again, retry);
+    }
+
+    #[test]
     fn official_scrub_leaves_native_history_byte_identical() {
         let mut body = json!({
             "store": false,
@@ -770,6 +908,35 @@ mod tests {
                 .filter(|item| item["type"] == "compaction")
                 .count(),
             1
+        );
+    }
+
+    #[tokio::test]
+    async fn native_stream_passes_through_existing_compaction_item() {
+        let events = run_native(concat!(
+            "event: response.output_item.done\n",
+            "data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\" \"}]}}\n\n",
+            "event: response.output_item.done\n",
+            "data: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"reasoning\",\"id\":\"rs_1\"}}\n\n",
+            "event: response.output_item.done\n",
+            "data: {\"type\":\"response.output_item.done\",\"output_index\":2,\"item\":{\"type\":\"compaction\",\"id\":\"cmp_upstream\",\"encrypted_content\":\"gAAAA-upstream\"}}\n\n",
+            "event: response.completed\n",
+            "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[{\"type\":\"message\"},{\"type\":\"compaction\",\"id\":\"cmp_upstream\",\"encrypted_content\":\"gAAAA-upstream\"},{\"type\":\"reasoning\",\"id\":\"rs_1\"}]}}\n\n"
+        ))
+        .await;
+        let last = events.last().unwrap();
+        assert_eq!(last["type"], "response.completed");
+        let done_compactions: Vec<&Value> = events
+            .iter()
+            .filter(|e| {
+                e["type"] == "response.output_item.done" && e["item"]["type"] == "compaction"
+            })
+            .collect();
+        assert_eq!(done_compactions.len(), 1);
+        assert_eq!(done_compactions[0]["item"]["id"], "cmp_upstream");
+        assert_eq!(
+            done_compactions[0]["item"]["encrypted_content"],
+            "gAAAA-upstream"
         );
     }
 

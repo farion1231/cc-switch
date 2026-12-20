@@ -278,6 +278,10 @@ pub enum CodexCatalogToolProfile {
     /// (the transform drops it), so it is always disabled — see
     /// `codex_disables_web_search`.
     Anthropic,
+    /// Codex talks (through cc-switch's proxy) to a Gemini Native
+    /// `generateContent` gateway. Same tool surface constraints as `Anthropic`:
+    /// suppress freeform custom tools and disable Codex's hosted `web_search`.
+    GeminiNative,
 }
 
 impl CodexCatalogToolProfile {
@@ -290,6 +294,7 @@ impl CodexCatalogToolProfile {
     pub fn from_api_format(api_format: Option<&str>) -> Self {
         match api_format {
             Some("anthropic") => CodexCatalogToolProfile::Anthropic,
+            Some("gemini_native") => CodexCatalogToolProfile::GeminiNative,
             // Native (direct) Responses gateways reject Codex's freeform custom
             // tools (apply_patch, etc.); strip them via the NativeResponses profile.
             Some("openai_responses") => CodexCatalogToolProfile::NativeResponses,
@@ -1171,12 +1176,25 @@ pub const ANTHROPIC_WIRE_APIS: &[&str] = &[
     "claude",
 ];
 
+/// `wire_api` values that mean Gemini Native (`generateContent`), matched like [`CHAT_WIRE_APIS`].
+pub const GEMINI_NATIVE_WIRE_APIS: &[&str] = &[
+    "gemini_native",
+    "gemini-native",
+    "gemini",
+    "google_generative_ai",
+    "google-generative-ai",
+];
+
 pub fn is_chat_wire_api(value: &str) -> bool {
     CHAT_WIRE_APIS.contains(&value.trim().to_ascii_lowercase().as_str())
 }
 
 pub fn is_anthropic_wire_api(value: &str) -> bool {
     ANTHROPIC_WIRE_APIS.contains(&value.trim().to_ascii_lowercase().as_str())
+}
+
+pub fn is_gemini_native_wire_api(value: &str) -> bool {
+    GEMINI_NATIVE_WIRE_APIS.contains(&value.trim().to_ascii_lowercase().as_str())
 }
 
 pub fn codex_auth_has_login_material(auth: &Value) -> bool {
@@ -1509,6 +1527,30 @@ fn apply_codex_reasoning_level_override(
         entry_obj.insert("default_reasoning_level".to_string(), json!(default_level));
     }
     true
+}
+
+/// 持续模式（∞）在官方目录里也是一档，但表单最高只到 ultra，选不了它；用户的档位覆盖
+/// 会整表替换，官方条目带的这一档要补回来。
+const CODEX_PERSISTENT_EFFORT: &str = "persistent";
+
+fn keep_official_persistent_level(
+    entry_obj: &mut serde_json::Map<String, Value>,
+    official: &Value,
+) {
+    let level = official
+        .get("supported_reasoning_levels")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|level| level.get("effort").and_then(Value::as_str) == Some(CODEX_PERSISTENT_EFFORT));
+    if let (Some(level), Some(levels)) = (
+        level,
+        entry_obj
+            .get_mut("supported_reasoning_levels")
+            .and_then(Value::as_array_mut),
+    ) {
+        levels.push(level.clone());
+    }
 }
 
 /// Explicit, non-empty user instructions override the template / official entry
@@ -2745,11 +2787,8 @@ fn load_codex_native_responses_template() -> Value {
 /// rejection bug.
 const CODEX_DEEPSEEK_OFFICIAL_CATALOG_HOSTS: &[&str] = &["deepseek.com"];
 
-/// Bundled copy of DeepSeek's official Codex models.json — the exact file
-/// their one-click integration script writes (api-docs.deepseek.com →
-/// quick_start/agent_integrations/codex): freeform apply_patch, GPT-5 harness
-/// base_instructions, low/high/max reasoning levels, web_search supported,
-/// 1m context. Declares `minimal_client_version` 0.144.0.
+/// Catalog from DeepSeek's official Codex setup script v1.7.0
+/// (api-docs.deepseek.com/quick_start/agent_integrations/codex).
 fn load_codex_deepseek_official_catalog_models() -> Vec<Value> {
     let text = include_str!("resources/codex_deepseek_catalog_template.json");
     let catalog: Value =
@@ -3150,7 +3189,8 @@ pub(crate) fn apply_codex_auto_review_model(catalog: &mut Value, model: &str) ->
 }
 
 /// Codex 自带的 OpenAI 官方模型列表（`codex debug models --bundled`），给第三方的 GPT
-/// 行按模型名找官方条目用。只缓存成功读到的列表：Codex 升级后要重启 CC Switch 才换新。
+/// 行按模型名找官方条目用。只缓存成功读到的列表。CC Switch 启动后、在应用页升级 Codex
+/// 后重读一次（`codex_official_models::reload_bundled`）；在别处升级的，重启 CC Switch 才换新。
 #[cfg(not(test))]
 static CODEX_OPENAI_OFFICIAL_MODELS_CACHE: std::sync::Mutex<Option<Vec<Value>>> =
     std::sync::Mutex::new(None);
@@ -3187,6 +3227,30 @@ fn codex_openai_official_models() -> Vec<Value> {
     CODEX_OPENAI_OFFICIAL_MODELS_OVERRIDE
         .with(|rows| rows.borrow().clone())
         .unwrap_or_else(codex_static_official_models)
+}
+
+fn with_codex_bundled_models<T>(work: impl FnOnce(&mut Option<Vec<Value>>) -> T) -> T {
+    #[cfg(not(test))]
+    {
+        use crate::sync_utils::MutexExt;
+        work(&mut CODEX_OPENAI_OFFICIAL_MODELS_CACHE.lock_recover())
+    }
+    #[cfg(test)]
+    CODEX_OPENAI_OFFICIAL_MODELS_OVERRIDE.with(|rows| work(&mut rows.borrow_mut()))
+}
+
+/// 有没有读到过 Codex 自带的列表。没有的话第三方 GPT 行只有内置的 gpt-5.5 可对照。
+pub(crate) fn codex_bundled_models_loaded() -> bool {
+    with_codex_bundled_models(|cache| cache.is_some())
+}
+
+/// 换上刚从 Codex 读到的自带列表（校验过的），返回和之前用的是不是不同。
+pub(crate) fn replace_codex_bundled_models(rows: Vec<Value>) -> bool {
+    with_codex_bundled_models(|cache| {
+        let changed = cache.as_ref() != Some(&rows);
+        *cache = Some(rows);
+        changed
+    })
 }
 
 /// 按 Codex 自己查模型信息的规则找官方条目（codex-rs `models-manager/src/manager.rs` 的
@@ -3338,19 +3402,21 @@ fn codex_catalog_from_specs_for_row(
     // ProxyChat and Copilot clone the bundled classic tool template so their
     // proxy paths retain custom<->function tool support.
     let template = match profile {
-        CodexCatalogToolProfile::NativeResponses | CodexCatalogToolProfile::Anthropic => {
-            load_codex_native_responses_template()
-        }
+        CodexCatalogToolProfile::NativeResponses
+        | CodexCatalogToolProfile::Anthropic
+        | CodexCatalogToolProfile::GeminiNative => load_codex_native_responses_template(),
         CodexCatalogToolProfile::ProxyChat | CodexCatalogToolProfile::Copilot => {
             load_codex_classic_tool_template()
         }
     };
     // 命中 OpenAI 官方条目的行照搬官方（写了目录之后 Codex 只认文件里的条目，通用模板
-    // 会顶掉 GPT 自己的提示词），其余行照旧按模板生成。Responses→Anthropic 的转换会丢掉
-    // 官方条目里的 custom 工具，这条路不照搬。Copilot 仍按自身的目录配置生成，
+    // 会顶掉 GPT 自己的提示词），其余行照旧按模板生成。Responses→Anthropic / Gemini Native
+    // 的转换会丢掉官方条目里的 custom 工具，这两条路不照搬。Copilot 仍按自身的目录配置生成，
     // 保留账号模型的上下文窗口和并行工具能力，而不是套用官方 GPT 的能力。
     let official = match profile {
-        CodexCatalogToolProfile::Anthropic | CodexCatalogToolProfile::Copilot => Vec::new(),
+        CodexCatalogToolProfile::Anthropic
+        | CodexCatalogToolProfile::GeminiNative
+        | CodexCatalogToolProfile::Copilot => Vec::new(),
         CodexCatalogToolProfile::NativeResponses | CodexCatalogToolProfile::ProxyChat => {
             codex_openai_official_models()
         }
@@ -3372,11 +3438,16 @@ fn codex_catalog_from_specs_for_row(
                         spec.display_name.as_deref(),
                     );
                     if let Some(obj) = entry.as_object_mut() {
-                        apply_codex_reasoning_level_override(
+                        let overridden = apply_codex_reasoning_level_override(
                             obj,
                             found.get("default_reasoning_level").and_then(Value::as_str),
                             spec,
                         );
+                        // 只给原生 Responses 补：持续模式发的是 `effort: "disabled"`，转成
+                        // Chat 时会被当成关闭思考。
+                        if overridden && profile == CodexCatalogToolProfile::NativeResponses {
+                            keep_official_persistent_level(obj, found);
+                        }
                     }
                     entry
                 }
@@ -3436,7 +3507,9 @@ pub(crate) fn codex_disables_web_search(
     profile: CodexCatalogToolProfile,
 ) -> bool {
     match profile {
-        CodexCatalogToolProfile::Anthropic | CodexCatalogToolProfile::Copilot => true,
+        CodexCatalogToolProfile::Anthropic
+        | CodexCatalogToolProfile::GeminiNative
+        | CodexCatalogToolProfile::Copilot => true,
         CodexCatalogToolProfile::NativeResponses => {
             !codex_catalog_model_specs(settings).is_empty()
                 && codex_native_gateway_rejects_web_search(config_text)
@@ -4010,7 +4083,11 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
                         || entry.get("default_reasoning_level")
                             != found.get("default_reasoning_level"))
                 {
-                    restored["reasoningLevels"] = json!(levels);
+                    // 持续模式不是用户填的档位，生成时会按官方条目补回。
+                    restored["reasoningLevels"] = levels
+                        .into_iter()
+                        .filter(|effort| effort != CODEX_PERSISTENT_EFFORT)
+                        .collect();
                     if let Some(default) =
                         entry.get("default_reasoning_level").and_then(Value::as_str)
                     {

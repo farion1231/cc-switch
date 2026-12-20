@@ -296,20 +296,91 @@ fn home_search_paths_use_native_separators() {
     // `PathBuf` equality ignores the separator, so compare the raw strings:
     // on Windows `home.join(".local/bin")` displays as `...\.local/bin` (#10454).
     let home = crate::config::get_home_dir();
-    let paths = build_tool_search_paths("claude");
+    let has_path = |paths: &IndexSet<PathBuf>, expected: &Path| {
+        paths
+            .iter()
+            .any(|path| path.as_os_str() == expected.as_os_str())
+    };
+
+    // User PATH and the package-manager cache may contain undocumented channels.
+    // Only the paths added automatically are constrained by the catalog.
+    let claude_paths = tool_install_search_paths("claude");
     for expected in [
         home.join(".local").join("bin"),
         home.join(".npm-global").join("bin"),
+        home.join(".bun").join("bin"),
         home.join("n").join("bin"),
         home.join(".volta").join("bin"),
     ] {
         assert!(
-            paths
-                .iter()
-                .any(|path| path.as_os_str() == expected.as_os_str()),
+            has_path(&claude_paths, &expected),
             "missing {}",
             expected.display()
         );
+    }
+    assert!(!has_path(
+        &claude_paths,
+        &home.join(".vite-plus").join("bin")
+    ));
+    assert!(!has_path(
+        &claude_paths,
+        &home.join(".nix-profile").join("bin")
+    ));
+
+    let opencode_paths = tool_install_search_paths("opencode");
+    assert!(has_path(
+        &opencode_paths,
+        &home.join(".vite-plus").join("bin")
+    ));
+    assert!(has_path(&opencode_paths, &home.join(".bun").join("bin")));
+    assert!(!has_path(
+        &opencode_paths,
+        &home.join(".nix-profile").join("bin")
+    ));
+
+    for undocumented_tool in ["mcode", "agy"] {
+        let paths = tool_install_search_paths(undocumented_tool);
+        assert!(!has_path(&paths, &home.join(".bun").join("bin")));
+        assert!(!has_path(&paths, &home.join(".vite-plus").join("bin")));
+        assert!(!has_path(&paths, &home.join(".nix-profile").join("bin")));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    for nix_tool in ["hermes", "openclaw", "omp"] {
+        let paths = tool_install_search_paths(nix_tool);
+        assert!(
+            has_path(&paths, &home.join(".nix-profile").join("bin")),
+            "missing .nix-profile/bin for {nix_tool}"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let openclaw_paths = tool_install_search_paths("openclaw");
+        assert!(!has_path(&openclaw_paths, &home.join(".bun").join("bin")));
+        if let Some(local) = dirs::data_local_dir() {
+            let winget_links = local.join("Microsoft").join("WinGet").join("Links");
+            assert!(has_path(&claude_paths, &winget_links));
+            assert!(has_path(&opencode_paths, &winget_links));
+            assert!(!has_path(
+                &tool_install_search_paths("mcode"),
+                &winget_links
+            ));
+
+            let copilot_msi_dir = local.join("GitHubCopilotCLI");
+            assert!(has_path(
+                &tool_install_search_paths("copilot"),
+                &copilot_msi_dir
+            ));
+            assert!(!has_path(&claude_paths, &copilot_msi_dir));
+        }
+        let program_data = std::env::var_os("ProgramData")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+        let choco_bin = program_data.join("chocolatey").join("bin");
+        assert!(has_path(&opencode_paths, &choco_bin));
+        assert!(!has_path(&claude_paths, &choco_bin));
+        assert!(!has_path(&tool_install_search_paths("mcode"), &choco_bin));
     }
 }
 
@@ -536,6 +607,25 @@ mod anchored_upgrade {
             infer_install_source_for_install("hermes", &nix_profile, &nix_profile),
             "nix"
         );
+        // npm may use `~/.openclaw` as its prefix; npm still owns that copy.
+        let prefix = home.canonicalize().unwrap().join(".openclaw");
+        let package = prefix.join("lib/node_modules/openclaw");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::create_dir_all(prefix.join("bin")).unwrap();
+        std::fs::write(
+            package.join("package.json"),
+            r#"{"name":"openclaw","version":"2026.12.1","bin":{"openclaw":"openclaw.mjs"}}"#,
+        )
+        .unwrap();
+        let openclaw_real = package.join("openclaw.mjs");
+        std::fs::write(&openclaw_real, "").unwrap();
+        let openclaw = prefix.join("bin/openclaw");
+        std::os::unix::fs::symlink(&openclaw_real, &openclaw).unwrap();
+        assert_eq!(
+            infer_install_source_for_install("openclaw", &openclaw, &openclaw_real),
+            "npm"
+        );
+
         let other = home.join("other/bin/hermes");
         assert_eq!(
             infer_install_source_for_install("hermes", &other, &other),
@@ -1974,6 +2064,58 @@ fn run_windows_tool_version_command_accepts_canonicalized_cmd_path() {
     );
 }
 
+/// #10567：桌面版自带的 `dsh` 不能走 npm 升级，否则会另装一份。
+#[test]
+fn dsh_desktop_cli_is_recognized_and_never_upgraded_here() {
+    let dir = tempfile::tempdir().unwrap();
+    for (cli, name) in [
+        ("DeepSeek Harness.app/Contents/Resources/runtime/cli", "dsh"),
+        ("DeepSeek Harness/resources/runtime/cli", "dsh.cmd"),
+    ] {
+        let cli = dir.path().join(cli);
+        let real = cli.join("bin").join(name);
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        std::fs::write(&real, "#!/bin/sh\n").unwrap();
+        let launcher = dir.path().join("usr/local/bin/dsh");
+        assert_ne!(
+            infer_install_source_for_tool("dsh", &launcher, &real),
+            "desktop"
+        );
+
+        std::fs::write(cli.join("command-manager.js"), "").unwrap();
+        assert_eq!(
+            infer_install_source_for_tool("dsh", &launcher, &real),
+            "desktop"
+        );
+        assert_ne!(
+            infer_install_source_for_tool("codex", &launcher, &real),
+            "desktop"
+        );
+        assert!(
+            !super::super::tool_version::installation_supports_update_check(
+                "dsh",
+                &launcher,
+                &real,
+                Some("0.2.2-rc.5"),
+            )
+        );
+        let install = ToolInstallation {
+            path: launcher.to_string_lossy().into_owned(),
+            version: Some("0.2.2-rc.5".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "desktop".into(),
+            is_path_default: true,
+            real,
+        };
+        assert_eq!(
+            super::super::tool_lifecycle_command::resolve_update_command("dsh", &[install]),
+            super::super::tool_lifecycle_command::UpdateCommand::Unmanaged
+        );
+    }
+}
+
 #[test]
 fn opencode_desktop_sidecar_needs_the_gui_layout() {
     let dir = tempfile::tempdir().unwrap();
@@ -1999,6 +2141,71 @@ fn opencode_desktop_sidecar_needs_the_gui_layout() {
         infer_install_source_for_tool("opencode", &unrelated, &unrelated),
         "system"
     );
+}
+
+#[test]
+#[serial_test::serial]
+fn yarn_global_bin_updates_but_a_project_link_to_the_same_package_does_not() {
+    let temp = tempfile::tempdir().unwrap();
+    let global = temp.path().join("yarn/global");
+    let _env = crate::test_support::EnvVars::new().set("YARN_GLOBAL_FOLDER", &global);
+    let package = global.join("node_modules/@github/copilot");
+    let global_bin = global.join("node_modules/.bin");
+    let project_bin = temp.path().join("project/node_modules/.bin");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(global.join("yarn.lock"), "# yarn lockfile v1").unwrap();
+    std::fs::write(
+        global.join("package.json"),
+        r#"{"dependencies":{"@github/copilot":"1.0.0"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"name":"@github/copilot","version":"1.0.0","bin":"cli.js"}"#,
+    )
+    .unwrap();
+    let entry = package.join("cli.js");
+    std::fs::write(&entry, "fixture").unwrap();
+    let real = entry.canonicalize().unwrap();
+    for bin in [&global_bin, &project_bin] {
+        std::fs::create_dir_all(bin).unwrap();
+        std::fs::write(
+            bin.join(if cfg!(windows) { "yarn.cmd" } else { "yarn" }),
+            "",
+        )
+        .unwrap();
+        let launcher = bin.join("copilot");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&entry, &launcher).unwrap();
+        #[cfg(windows)]
+        std::fs::write(&launcher, "fixture").unwrap();
+        let source = infer_install_source_for_install("copilot", &launcher, &real);
+        assert_eq!(source, "yarn");
+        let install = ToolInstallation {
+            path: launcher.to_string_lossy().into_owned(),
+            real: real.clone(),
+            version: Some("1.0.0".into()),
+            runnable: true,
+            exited_with_error: false,
+            source: source.into(),
+            is_path_default: true,
+            error: None,
+        };
+        let supported =
+            installation_supports_update_check("copilot", &launcher, &real, Some("1.0.0"));
+        let selected = plan_selected_tool_update("copilot", &install);
+        let default = resolve_update_command("copilot", &[install]);
+        if bin == &global_bin {
+            assert!(supported);
+            let plan = selected.expect("Yarn global installation");
+            assert!(plan.command.contains("--global-folder"));
+            assert_eq!(default, UpdateCommand::Anchored(plan.command));
+        } else {
+            assert!(!supported);
+            assert!(selected.is_none());
+            assert_eq!(default, UpdateCommand::Unmanaged);
+        }
+    }
 }
 
 #[test]
@@ -2319,4 +2526,447 @@ fn grok_custom_bin_does_not_require_the_default_launcher() {
     assert!(additional_script_install_at(
         "grok", &launcher, &target, &home
     ));
+}
+
+#[test]
+fn codebuddy_script_install_recognizes_unix_and_windows_layouts() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let local_data = temp.path().join("local_data");
+
+    let unix_ver = home.join(".local/share/codebuddy/versions/2.191.1");
+    let win_ver = local_data.join("codebuddy/Data/versions/2.191.1");
+    let win_vendor = win_ver.join("vendor");
+    let win_bin = local_data.join("codebuddy/bin");
+    let local_bin = home.join(".local/bin");
+    for dir in [&unix_ver, &win_ver, &win_vendor, &win_bin, &local_bin] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+
+    let unix_bin = unix_ver.join("codebuddy");
+    let win_real = win_ver.join("codebuddy.exe");
+    let win_launcher = win_bin.join("codebuddy.exe");
+    let other_bin = local_bin.join("codebuddy");
+    let nested_vendor = win_vendor.join("codebuddy.exe");
+    for file in [
+        &unix_bin,
+        &win_real,
+        &win_launcher,
+        &other_bin,
+        &nested_vendor,
+    ] {
+        std::fs::write(file, b"binary").unwrap();
+    }
+
+    let unix_canon = unix_bin.canonicalize().unwrap();
+    let win_real_canon = win_real.canonicalize().unwrap();
+    let win_launcher_canon = win_launcher.canonicalize().unwrap();
+    let other_canon = other_bin.canonicalize().unwrap();
+    let nested_canon = nested_vendor.canonicalize().unwrap();
+
+    assert!(is_codebuddy_script_install(
+        &unix_canon,
+        &home,
+        Some(&local_data)
+    ));
+    assert!(is_codebuddy_script_install(
+        &win_real_canon,
+        &home,
+        Some(&local_data)
+    ));
+    assert!(is_codebuddy_script_install(
+        &win_launcher_canon,
+        &home,
+        Some(&local_data)
+    ));
+    assert!(!is_codebuddy_script_install(
+        &other_canon,
+        &home,
+        Some(&local_data)
+    ));
+    assert!(!is_codebuddy_script_install(
+        &nested_canon,
+        &home,
+        Some(&local_data)
+    ));
+}
+
+#[test]
+fn pnpm_and_bun_global_package_verify_store_ownership() {
+    let temp = tempfile::tempdir().unwrap();
+    let pnpm_home = temp.path().join("pnpm");
+    let pnpm_layout = pnpm_home.join("global/5");
+    let pnpm_pkg = pnpm_layout.join("node_modules/@anthropic-ai/claude-code");
+    std::fs::create_dir_all(&pnpm_pkg).unwrap();
+    std::fs::write(
+        pnpm_layout.join("package.json"),
+        r#"{"dependencies":{"@anthropic-ai/claude-code":"2.1.341"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pnpm_pkg.join("package.json"),
+        r#"{"name":"@anthropic-ai/claude-code","version":"2.1.341"}"#,
+    )
+    .unwrap();
+    let pnpm_shim = pnpm_home.join("claude.cmd");
+    std::fs::write(
+        &pnpm_shim,
+        r#"@"%basedir%\global\5\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
+    )
+    .unwrap();
+    let (home, pkg, manifest) = pnpm_global_package("claude", &pnpm_shim, &pnpm_shim).unwrap();
+    assert_eq!(home, pnpm_home);
+    assert_eq!(pkg, "@anthropic-ai/claude-code");
+    assert_eq!(manifest["version"], "2.1.341");
+    assert!(pnpm_global_package("codex", &pnpm_shim, &pnpm_shim).is_none());
+
+    let pnpm9_shim = pnpm_home.join("claude");
+    std::fs::write(
+        &pnpm9_shim,
+        r#"#!/bin/sh
+exec node "$basedir/global/5/node_modules/.pnpm/@anthropic-ai+claude-code@2.1.341/node_modules/@anthropic-ai/claude-code/cli.js" "$@""#,
+    )
+    .unwrap();
+    let (home9, pkg9, manifest9) = pnpm_global_package("claude", &pnpm9_shim, &pnpm9_shim).unwrap();
+    assert_eq!(home9, pnpm_home);
+    assert_eq!(pkg9, "@anthropic-ai/claude-code");
+    assert_eq!(manifest9["version"], "2.1.341");
+
+    let unrelated = pnpm_home.join("codex.cmd");
+    std::fs::write(&unrelated, "echo unrelated").unwrap();
+    assert!(pnpm_global_package("claude", &unrelated, &unrelated).is_none());
+
+    let bun_root = temp.path().join(".bun");
+    let bun_bin = bun_root.join("bin");
+    let bun_pkg = bun_root.join("install/global/node_modules/openclaw");
+    std::fs::create_dir_all(&bun_bin).unwrap();
+    std::fs::create_dir_all(&bun_pkg).unwrap();
+    std::fs::write(
+        bun_root.join("install/global/package.json"),
+        r#"{"dependencies":{"openclaw":"1.2.3"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        bun_pkg.join("package.json"),
+        r#"{"name":"openclaw","version":"1.2.3","bin":{"openclaw":"openclaw.mjs"}}"#,
+    )
+    .unwrap();
+    let bun_entry = bun_pkg.join("openclaw.mjs");
+    std::fs::write(&bun_entry, "console.log('ok')").unwrap();
+    let bun_launcher = bun_bin.join("openclaw");
+    std::fs::write(&bun_launcher, "launcher").unwrap();
+    let (root, bun_pkg_name, bun_manifest) = bun_global_package(
+        "openclaw",
+        &bun_launcher,
+        &bun_entry.canonicalize().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(root, bun_root);
+    assert_eq!(bun_pkg_name, "openclaw");
+    assert_eq!(bun_manifest["version"], "1.2.3");
+}
+
+#[test]
+fn pnpm_v11_v12_bin_and_hashed_global_layout_verify_store_ownership() {
+    let temp = tempfile::tempdir().unwrap();
+    let pnpm_home = temp.path().join("pnpm");
+    let pnpm_bin = pnpm_home.join("bin");
+    let v11_dir = pnpm_home.join("global/v11");
+    let hashed_store = v11_dir.join("abc123def");
+    #[cfg(unix)]
+    let store_target = {
+        let target = temp.path().join("pnpm-store/v11/abc123def");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::create_dir_all(&v11_dir).unwrap();
+        std::os::unix::fs::symlink(&target, &hashed_store).unwrap();
+        target
+    };
+    #[cfg(not(unix))]
+    let store_target = {
+        std::fs::create_dir_all(&hashed_store).unwrap();
+        hashed_store.clone()
+    };
+    let pkg_dir = store_target.join("node_modules/@anthropic-ai/claude-code");
+    std::fs::create_dir_all(&pnpm_bin).unwrap();
+    std::fs::create_dir_all(&pkg_dir).unwrap();
+    std::fs::write(
+        store_target.join("package.json"),
+        r#"{"dependencies":{"@anthropic-ai/claude-code":"2.1.341"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pkg_dir.join("package.json"),
+        r#"{"name":"@anthropic-ai/claude-code","version":"2.1.341"}"#,
+    )
+    .unwrap();
+    let real_cli = pkg_dir.join("cli.js");
+    std::fs::write(&real_cli, "console.log('claude')").unwrap();
+
+    let shim = pnpm_bin.join("claude.cmd");
+    std::fs::write(
+        &shim,
+        r#"@"%basedir%\..\global\v11\abc123def\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
+    )
+    .unwrap();
+    let (home, pkg, manifest) = pnpm_global_package("claude", &shim, &shim).unwrap();
+    assert_eq!(home, pnpm_home);
+    assert_eq!(pkg, "@anthropic-ai/claude-code");
+    assert_eq!(manifest["version"], "2.1.341");
+    assert_eq!(
+        alternate_global_manifest("claude", &shim, &shim).map(|(source, _)| source),
+        Some("pnpm")
+    );
+
+    let legacy_shim = pnpm_bin.join("claude-nm.cmd");
+    std::fs::write(
+        &legacy_shim,
+        r#"@"%basedir%\..\global\v11\abc123def\node_modules\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
+    )
+    .unwrap();
+    assert_eq!(
+        pnpm_global_package("claude", &legacy_shim, &legacy_shim).map(|(_, p, _)| p),
+        Some("@anthropic-ai/claude-code")
+    );
+
+    // Unix-style symlink directly resolving into global/v11/<hash>/node_modules/...
+    let unix_launcher = pnpm_bin.join("claude");
+    std::fs::write(&unix_launcher, "native-or-symlink").unwrap();
+    let (home_real, pkg_real, _) =
+        pnpm_global_package("claude", &unix_launcher, &real_cli.canonicalize().unwrap()).unwrap();
+    assert_eq!(home_real, pnpm_home);
+    assert_eq!(pkg_real, "@anthropic-ai/claude-code");
+
+    // Unrelated hash directory must not match a shim pointing to a different hash.
+    let other_shim = pnpm_bin.join("claude-other.cmd");
+    std::fs::write(
+        &other_shim,
+        r#"@"%basedir%\..\global\v11\other999\.pnpm\@anthropic-ai+claude-code@2.1.341\node_modules\@anthropic-ai\claude-code\cli.js" %*"#,
+    )
+    .unwrap();
+    assert!(pnpm_global_package("claude", &other_shim, &other_shim).is_none());
+}
+
+#[test]
+fn custom_npm_prefix_and_external_managers_classify_consistently() {
+    let temp = tempfile::tempdir().unwrap();
+
+    // Custom npm prefix (e.g. F:\codex_workspace\tools\copilot) without a sibling npm
+    // must classify as "npm", including Windows mixed-case NODE_MODULES shims.
+    let custom_root = temp.path().join("tools").join("copilot");
+    let custom_bin = if cfg!(windows) {
+        custom_root.clone()
+    } else {
+        custom_root.join("bin")
+    };
+    let pkg_dir = if cfg!(windows) {
+        custom_root.join("node_modules/@github/copilot")
+    } else {
+        custom_root.join("lib/node_modules/@github/copilot")
+    };
+    std::fs::create_dir_all(&custom_bin).unwrap();
+    std::fs::create_dir_all(&pkg_dir).unwrap();
+    std::fs::write(
+        pkg_dir.join("package.json"),
+        r#"{"name":"@github/copilot","version":"1.0.123"}"#,
+    )
+    .unwrap();
+    let entry_js = pkg_dir.join("index.js");
+    std::fs::write(&entry_js, "console.log('copilot')").unwrap();
+    let launcher = custom_bin.join(if cfg!(windows) {
+        "copilot.cmd"
+    } else {
+        "copilot"
+    });
+    std::fs::write(
+        &launcher,
+        "@\"%~dp0\\NODE_MODULES\\@github\\copilot\\index.js\" %*\r\n",
+    )
+    .unwrap();
+    let real = if cfg!(windows) {
+        launcher.canonicalize().unwrap()
+    } else {
+        entry_js.canonicalize().unwrap()
+    };
+    assert_eq!(
+        infer_install_source_for_install("copilot", &launcher, &real),
+        "npm"
+    );
+
+    // Scoop-managed Node global npm package (no .shim) classifies as "npm", not "scoop".
+    let scoop_node_bin = temp.path().join("scoop/apps/nodejs24/current/bin");
+    let scoop_pkg_dir = scoop_node_bin.join(if cfg!(windows) {
+        "node_modules/@deepseek-ai/dsh"
+    } else {
+        "../lib/node_modules/@deepseek-ai/dsh"
+    });
+    std::fs::create_dir_all(&scoop_node_bin).unwrap();
+    std::fs::create_dir_all(&scoop_pkg_dir).unwrap();
+    std::fs::write(
+        scoop_pkg_dir.join("package.json"),
+        r#"{"name":"@deepseek-ai/dsh","version":"0.3.0"}"#,
+    )
+    .unwrap();
+    let scoop_dsh_entry = scoop_pkg_dir.join("cli.js");
+    std::fs::write(&scoop_dsh_entry, "console.log('dsh')").unwrap();
+    let scoop_dsh_launcher = scoop_node_bin.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" });
+    std::fs::write(
+        &scoop_dsh_launcher,
+        "@\"%~dp0\\node_modules\\@deepseek-ai\\dsh\\cli.js\" %*\r\n",
+    )
+    .unwrap();
+    let scoop_dsh_real = if cfg!(windows) {
+        scoop_dsh_launcher.canonicalize().unwrap()
+    } else {
+        scoop_dsh_entry.canonicalize().unwrap()
+    };
+    assert_eq!(
+        infer_install_source_for_install("dsh", &scoop_dsh_launcher, &scoop_dsh_real),
+        "npm"
+    );
+
+    #[cfg(target_os = "windows")]
+    {
+        let scoop_shims = temp.path().join("scoop/shims");
+        std::fs::create_dir_all(&scoop_shims).unwrap();
+        let scoop_exe = scoop_shims.join("copilot.exe");
+        std::fs::write(&scoop_exe, b"MZ\x90\x00").unwrap();
+        std::fs::write(
+            scoop_shims.join("copilot.shim"),
+            "path = \"D:\\scoop\\apps\\copilot-cli\\current\\copilot.exe\"\r\n",
+        )
+        .unwrap();
+        assert_eq!(
+            infer_install_source_for_install("copilot", &scoop_exe, &scoop_exe),
+            "scoop"
+        );
+    }
+
+    assert_eq!(
+        infer_install_source(Path::new(r"C:\ProgramData\chocolatey\bin\opencode.exe")),
+        "choco"
+    );
+    assert_eq!(
+        infer_install_source(Path::new("/nix/store/abc-gemini/bin/gemini")),
+        "nix"
+    );
+    assert_eq!(
+        infer_install_source(Path::new("/home/me/.nix-profile/bin/gemini")),
+        "nix"
+    );
+
+    // Copilot Windows per-user MSI layout verification
+    let msi_local = temp.path().join("localappdata");
+    let msi_exe = msi_local.join("GitHubCopilotCLI/copilot.exe");
+    std::fs::create_dir_all(msi_exe.parent().unwrap()).unwrap();
+    std::fs::write(&msi_exe, b"MZ\x90\x00").unwrap();
+    assert!(is_copilot_windows_msi_install_at(
+        &msi_exe, &msi_exe, &msi_local
+    ));
+    let non_native = msi_local.join("GitHubCopilotCLI/copilot-script.exe");
+    std::fs::write(&non_native, "echo not native").unwrap();
+    assert!(!is_copilot_windows_msi_install_at(
+        &msi_exe,
+        &non_native,
+        &msi_local
+    ));
+    let other_exe = temp.path().join("other/copilot.exe");
+    std::fs::create_dir_all(other_exe.parent().unwrap()).unwrap();
+    std::fs::write(&other_exe, b"MZ\x90\x00").unwrap();
+    assert!(!is_copilot_windows_msi_install_at(
+        &other_exe, &other_exe, &msi_local
+    ));
+    assert!(!is_copilot_windows_msi_install_at(
+        &msi_exe, &other_exe, &msi_local
+    ));
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+#[serial_test::serial]
+fn copilot_windows_msi_is_classified_as_msi() {
+    let temp = tempfile::tempdir().unwrap();
+    let _env = crate::test_support::EnvVars::new().set("LOCALAPPDATA", temp.path());
+    let msi_exe = temp.path().join("GitHubCopilotCLI").join("copilot.exe");
+    std::fs::create_dir_all(msi_exe.parent().unwrap()).unwrap();
+    std::fs::write(&msi_exe, b"MZ\x90\x00").unwrap();
+    let real = msi_exe.canonicalize().unwrap();
+    assert_eq!(
+        infer_install_source_for_install("copilot", &msi_exe, &real),
+        "msi"
+    );
+}
+
+#[test]
+fn nvm_windows_proxy_resolves_to_its_single_install() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().canonicalize().expect("canonical tempdir");
+    let shim = root.join(".shim");
+    let version = root.join("installs").join("v26.13.1");
+    std::fs::create_dir_all(&shim).expect("shim dir");
+    std::fs::create_dir_all(&version).expect("version dir");
+    std::fs::write(root.join("proxy.exe"), b"nvm proxy").expect("proxy");
+    let proxy = shim.join("opencode.exe");
+    std::fs::write(&proxy, b"nvm proxy").expect("proxy copy");
+    let npm = tool_executable_candidates("opencode", &version).remove(0);
+    std::fs::write(&npm, b"@echo off").expect("npm shim");
+    let search_paths = vec![shim.clone(), version.clone()];
+
+    // The only install belongs to a Node version that is not in use.
+    assert_eq!(
+        nvm_windows_proxy_target("opencode", &proxy, &proxy, std::slice::from_ref(&shim)),
+        None
+    );
+
+    let mut path_default = Some(proxy.clone());
+    let (path, real) = resolve_nvm_windows_proxy_install(
+        "opencode",
+        proxy.clone(),
+        proxy.clone(),
+        &search_paths,
+        &mut path_default,
+    );
+    assert_eq!(path, npm);
+    assert_eq!(real, npm);
+    assert_eq!(path_default, Some(npm.clone()));
+
+    // Another tool installed only in some other place keeps its proxy.
+    assert_eq!(
+        nvm_windows_proxy_target("codex", &proxy, &proxy, &search_paths),
+        None
+    );
+
+    // Two Node versions with the tool: which one the proxy runs is unknown.
+    let other = root.join("installs").join("v24.0.0");
+    std::fs::create_dir_all(&other).expect("other version");
+    let other_npm = tool_executable_candidates("opencode", &other).remove(0);
+    std::fs::write(&other_npm, b"@echo off").expect("other npm shim");
+    let mut path_default = Some(proxy.clone());
+    let (path, _) = resolve_nvm_windows_proxy_install(
+        "opencode",
+        proxy.clone(),
+        proxy.clone(),
+        &search_paths,
+        &mut path_default,
+    );
+    assert_eq!(path, proxy);
+    assert_eq!(path_default, Some(proxy.clone()));
+    std::fs::remove_file(&other_npm).expect("remove other npm shim");
+
+    // A real binary that merely sits next to an nvm root is not a proxy.
+    std::fs::write(&proxy, b"real opencode").expect("real binary");
+    assert_eq!(
+        nvm_windows_proxy_target("opencode", &proxy, &proxy, &search_paths),
+        None
+    );
+    std::fs::write(&proxy, b"nvm proxy").expect("proxy copy");
+    let launcher = shim.join("opencode.cmd");
+    std::fs::write(&launcher, b"nvm proxy").expect("non-exe copy");
+    assert_eq!(
+        nvm_windows_proxy_target("opencode", &launcher, &launcher, &search_paths),
+        None
+    );
+    assert_eq!(
+        nvm_windows_proxy_target("opencode", &proxy, &proxy, &search_paths),
+        Some(npm)
+    );
 }

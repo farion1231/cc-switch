@@ -301,7 +301,8 @@ static TOOLS: [ToolSpec; 17] = [
     ToolSpec::npm("omp", "Oh My Pi", "@oh-my-pi/pi-coding-agent")
         .not_npm_installable()
         .official_update("update"),
-    ToolSpec::npm("copilot", "GitHub Copilot CLI", "@github/copilot"),
+    ToolSpec::npm("copilot", "GitHub Copilot CLI", "@github/copilot")
+        .npm_prerelease(&["prerelease"]),
     // `codebuddy update` 无交互确认：按自身安装方式升级（npm 会用 `--prefix` 钉在正在运行的
     // 那份上，pnpm/bun 各用自己的命令，原生版走官方 installer），装完核对版本；失败或认不出
     // 安装方式（会提示手动 `npm install -g`）时 exit 1，由 `|| <npm fallback>` 兜底。
@@ -613,7 +614,6 @@ pub async fn get_tool_installation_updates(
         return Ok(Vec::new());
     }
     let selected = tool.clone();
-    let check_selected = path.is_some();
     let installs = tokio::task::spawn_blocking(move || {
         enumerate_tool_installations_at(&selected, path.as_deref())
             .into_iter()
@@ -623,87 +623,103 @@ pub async fn get_tool_installation_updates(
                     .then(|| global_node_package_version(&selected, launcher, &install.real))
                     .flatten();
                 let plan = plan_selected_tool_update(&selected, &install);
-                (install, package_version, plan)
+                let can_check_latest = install.runnable
+                    && (plan.is_some()
+                        || tool_version::installation_supports_update_check(
+                            &selected,
+                            launcher,
+                            &install.real,
+                            install.version.as_deref(),
+                        ));
+                (install, package_version, plan, can_check_latest)
             })
             .collect::<Vec<_>>()
     })
     .await
     .map_err(|error| error.to_string())?;
     let client = crate::proxy::http_client::get();
-    Ok(futures::future::join_all(
-        installs
-            .into_iter()
-            .map(|(install, package_version, plan)| {
-                let client = &client;
-                let tool = &tool;
-                async move {
-                    let latest_version = if include_latest.unwrap_or(true)
-                        && (check_selected || plan.is_some())
-                        && install.runnable
+    Ok(futures::future::join_all(installs.into_iter().map(
+        |(install, package_version, plan, can_check_latest)| {
+            let client = &client;
+            let tool = &tool;
+            async move {
+                let latest_version = if include_latest.unwrap_or(true) && can_check_latest {
+                    latest_version_for_installation(
+                        client,
+                        tool,
+                        Path::new(&install.path),
+                        &install.real,
+                        install.version.as_deref(),
+                    )
+                    .await
+                } else {
+                    None
+                };
+                // The npm-family plan installs @latest. A newer prerelease shown by
+                // discovery does not authorize that plan to install stable.
+                // A copy already on a prerelease may move to the exact newer
+                // prerelease: the unpinned plan was refused, so pin it here.
+                let pinned_prerelease =
+                    pinned_prerelease_update(install.version.as_deref(), latest_version.as_deref());
+                let plan = match plan {
+                    Some(plan)
+                        if !is_node_package_manager_source(&plan.source)
+                            || latest_version.is_none() =>
                     {
-                        latest_version_for_installation(
+                        Some(plan)
+                    }
+                    Some(_) => plan_selected_tool_update_for_version(
+                        tool,
+                        &install,
+                        latest_version.as_deref(),
+                    ),
+                    None if pinned_prerelease => plan_selected_tool_update_for_version(
+                        tool,
+                        &install,
+                        latest_version.as_deref(),
+                    )
+                    .filter(|plan| is_node_package_manager_source(&plan.source)),
+                    None => None,
+                }
+                .filter(|plan| {
+                    !is_node_package_manager_source(&plan.source)
+                        || pinned_prerelease
+                        || !latest_version
+                            .as_deref()
+                            .is_some_and(tool_version::version_is_prerelease)
+                });
+                let update_blocked_by_node = match (
+                    plan.as_ref(),
+                    install.version.as_deref(),
+                    latest_version.as_deref(),
+                ) {
+                    (Some(plan), Some(current), Some(target))
+                        if plan.source == "npm"
+                            && tool_version::compare_semver(current, target)
+                                == Some(std::cmp::Ordering::Less) =>
+                    {
+                        tool_node_requirement::selected_npm_update_node_gap(
                             client,
                             tool,
-                            Path::new(&install.path),
-                            &install.real,
-                            install.version.as_deref(),
+                            PathBuf::from(&install.path),
+                            install.real.clone(),
+                            target,
                         )
                         .await
-                    } else {
-                        None
-                    };
-                    // The npm plan installs @latest. A newer prerelease shown by
-                    // discovery does not authorize that plan to install stable.
-                    let plan = plan
-                        .and_then(|plan| {
-                            if plan.source == "npm" && latest_version.is_some() {
-                                plan_selected_tool_update_for_version(
-                                    tool,
-                                    &install,
-                                    latest_version.as_deref(),
-                                )
-                            } else {
-                                Some(plan)
-                            }
-                        })
-                        .filter(|plan| {
-                            plan.source != "npm"
-                                || !latest_version
-                                    .as_deref()
-                                    .is_some_and(tool_version::version_is_prerelease)
-                        });
-                    let update_blocked_by_node = match (
-                        plan.as_ref(),
-                        install.version.as_deref(),
-                        latest_version.as_deref(),
-                    ) {
-                        (Some(plan), Some(current), Some(target))
-                            if plan.source == "npm"
-                                && tool_version::compare_semver(current, target)
-                                    == Some(std::cmp::Ordering::Less) =>
-                        {
-                            tool_node_requirement::selected_npm_update_node_gap(
-                                client,
-                                tool,
-                                PathBuf::from(&install.path),
-                                install.real.clone(),
-                                target,
-                            )
-                            .await
-                        }
-                        _ => None,
-                    };
-                    ToolInstallationUpdate {
-                        real_path: install.real.clone(),
-                        installation: install,
-                        package_version,
-                        latest_version,
-                        update_blocked_by_node,
-                        plan,
                     }
+                    _ => None,
+                };
+                ToolInstallationUpdate {
+                    real_path: install.real.clone(),
+                    installation: install,
+                    package_version,
+                    latest_version,
+                    update_blocked_by_node,
+                    plan,
                 }
-            }),
-    )
+            }
+        },
+    ))
     .await)
 }
 
@@ -734,8 +750,8 @@ fn checked_tool_update_command(tool: &str, confirmed: &ToolUpdatePlan) -> Result
     )?;
     #[cfg(target_os = "windows")]
     return Ok(format!(
-        "@chcp 65001>nul\r\n@echo off\r\ncall {}\r\nexit /b %errorlevel%",
-        plan.command
+        "@chcp 65001>nul\r\n@echo off\r\n{}\r\nexit /b %errorlevel%",
+        windows_wrap_batch_command(&plan.command)
     ));
     #[cfg(not(target_os = "windows"))]
     Ok(format!("set -e\n{}", plan.command))
@@ -763,16 +779,76 @@ struct AppInstaller {
     command: String,
 }
 
+type InstallCatalogue = HashMap<String, HashMap<String, AppInstaller>>;
+
+static INSTALLERS: LazyLock<Result<InstallCatalogue, serde_json::Error>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../../src/config/appInstallers.json")));
+
+pub(super) fn current_install_platform() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "linux"
+    }
+}
+
+pub(super) fn app_has_direct_installer(tool: &str, method: &str, platform: &str) -> bool {
+    INSTALLERS
+        .as_ref()
+        .ok()
+        .and_then(|catalogue| catalogue.get(tool))
+        .and_then(|channels| channels.get(method))
+        .is_some_and(|installer| installer.platforms.iter().any(|target| target == platform))
+}
+
+/// Whether `tool` documents `channel` on `platform` in CC Switch's install catalog
+/// (`appInstallers.json` + `installCommands.ts`). This only decides which directories to
+/// search and whether a channel CC Switch cannot update itself gets the Update Guide.
+/// Never use it to decide whether an installation can be updated: the catalog lists what
+/// we recommend, so gating on it silently hides updates for every channel it omits.
+/// `resolve_update_command` answers that.
+pub(super) fn tool_documents_install_channel(tool: &str, channel: &str, platform: &str) -> bool {
+    match channel {
+        "npm" => ["npm", "npm-legacy", "npm-modern"]
+            .into_iter()
+            .any(|method| app_has_direct_installer(tool, method, platform)),
+        "volta" | "nvm" | "fnm" => tool_documents_install_channel(tool, "npm", platform),
+        "pnpm" => ["pnpm", "pnpm-build"]
+            .into_iter()
+            .any(|method| app_has_direct_installer(tool, method, platform)),
+        "yarn" | "bun" | "curl" => app_has_direct_installer(tool, channel, platform),
+        "homebrew" => {
+            app_has_direct_installer(tool, "homebrew", platform)
+                || (platform == "linux" && tool == "copilot")
+        }
+        "powershell" => {
+            app_has_direct_installer(tool, "powershell", platform)
+                || app_has_direct_installer(tool, "cmd", platform)
+        }
+        "scoop" => platform == "windows" && matches!(tool, "claude" | "codex" | "opencode"),
+        "winget" => {
+            platform == "windows"
+                && matches!(tool, "claude" | "codex" | "grok" | "opencode" | "copilot")
+        }
+        "choco" => platform == "windows" && tool == "opencode",
+        "vite" => tool == "opencode",
+        "mise" => tool == "opencode" || (matches!(platform, "macos" | "linux") && tool == "omp"),
+        "nix" => {
+            matches!(platform, "macos" | "linux") && matches!(tool, "openclaw" | "hermes" | "omp")
+        }
+        "macports" => platform == "macos" && tool == "gemini",
+        "msi" => platform == "windows" && tool == "copilot",
+        _ => false,
+    }
+}
+
 fn app_install_command(
     app: &str,
     method: InstallMethod,
     platform: &str,
 ) -> Result<&'static str, String> {
-    type InstallCatalogue = HashMap<String, HashMap<String, AppInstaller>>;
-    static INSTALLERS: LazyLock<Result<InstallCatalogue, serde_json::Error>> =
-        LazyLock::new(|| {
-            serde_json::from_str(include_str!("../../../src/config/appInstallers.json"))
-        });
     let method = match method {
         InstallMethod::Curl => "curl",
         InstallMethod::Homebrew => "homebrew",
@@ -833,8 +909,8 @@ fn windows_terminal_method_allowed(
         .filter(|value| !value.is_empty())
         .unwrap_or("cmd");
     match method {
-        InstallMethod::Powershell => terminal == "powershell",
-        InstallMethod::Cmd => terminal == "cmd",
+        InstallMethod::Powershell => matches!(terminal, "powershell" | "wt"),
+        InstallMethod::Cmd => matches!(terminal, "cmd" | "wt"),
         _ => true,
     }
 }
@@ -931,15 +1007,41 @@ fn extract_windows_powershell_installer_url(command: &str) -> Result<&str, Strin
 }
 
 #[cfg(any(target_os = "windows", test))]
+const WINDOWS_POWERSHELL_PRELUDE: &str = concat!(
+    r#"$env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath"; "#,
+    "$ProgressPreference = 'SilentlyContinue'; ",
+    "$global:__cc_switch_read_host_counts = @{}; ",
+    "$global:__cc_switch_read_host_total = 0; ",
+    "function global:Read-Host { ",
+    "param([Parameter(ValueFromRemainingArguments = $true)] $PromptArgs); ",
+    "$global:__cc_switch_read_host_total++; ",
+    "$key = [string]($PromptArgs -join ' '); ",
+    "$count = if ($global:__cc_switch_read_host_counts.ContainsKey($key)) { $global:__cc_switch_read_host_counts[$key] + 1 } else { 1 }; ",
+    "$global:__cc_switch_read_host_counts[$key] = $count; ",
+    "if ($count -gt 3 -or $global:__cc_switch_read_host_total -gt 16) { ",
+    "throw \"Non-interactive installer requires input: $key\" ",
+    "}; ",
+    "return '' ",
+    "}; ",
+);
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_powershell_non_interactive_script(body: &str) -> String {
+    format!(
+        "{WINDOWS_POWERSHELL_PRELUDE}try {{ {body} }} catch {{ [Console]::Error.WriteLine($_.Exception.Message); $__cc_code = Get-Variable -Name LASTEXITCODE -ValueOnly -ErrorAction SilentlyContinue; if ($__cc_code -and $__cc_code -ne 0) {{ exit $__cc_code }} else {{ exit 1 }} }}"
+    )
+}
+
+#[cfg(any(target_os = "windows", test))]
 fn windows_powershell_batch(command: &str, launcher: &Path) -> Result<String, String> {
     let url = extract_windows_powershell_installer_url(command)?;
     let launcher = windows_shell_compatible_path(launcher);
     let executable = win_double_quote(&launcher.to_string_lossy().replace('%', "%%"));
     // Scope ErrorAction Stop to the download so upstream install.ps1 non-terminating
     // errors keep their default behavior while network failures abort before iex.
-    let script = format!(
-        "$env:PSModulePath = \"$PSHOME\\Modules;$env:PSModulePath\"; $__cc_switch_script = Invoke-RestMethod -Uri '{url}' -ErrorAction Stop; Invoke-Expression $__cc_switch_script"
-    );
+    let script = windows_powershell_non_interactive_script(&format!(
+        "$__cc_switch_script = Invoke-RestMethod -Uri '{url}' -ErrorAction Stop; Invoke-Expression $__cc_switch_script"
+    ));
     let encoded = tool_lifecycle_command::powershell_encoded_command(&script);
     Ok(format!(
         "@echo off\r\n@chcp 65001>nul\r\n{executable} -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}\r\n"
@@ -1537,6 +1639,7 @@ pub async fn run_tool_lifecycle_action(
         {
             return Err("The update plan does not match the selected tool.".into());
         }
+        tool_node_requirement::ensure_selected_update_node(plan).await?;
     } else if matches!(action, ToolLifecycleAction::Update) {
         for tool in &requested {
             tool_node_requirement::ensure_update_node(tool).await?;
@@ -1558,7 +1661,8 @@ pub async fn run_tool_lifecycle_action(
     // 排队结束后再探测安装目标，与执行一起持锁，避免读到另一升级的中间状态。
     let progress = ToolLifecycleProgress::from_app(app, &requested);
     let queued = progress.clone();
-    TOOL_LIFECYCLE
+    let codex = requested.contains(&"codex");
+    let result = TOOL_LIFECYCLE
         .run_with_queue_notice(
             requested,
             move || queued.queued(),
@@ -1617,7 +1721,12 @@ pub async fn run_tool_lifecycle_action(
                 run_tool_lifecycle_silently(&command_line, label, &progress)
             },
         )
-        .await
+        .await;
+    if codex && result.is_ok() {
+        // 模型目录里的 GPT 行按 Codex 自带的列表写：升级后重读一次。
+        crate::services::provider::codex_official_models::recheck_bundled_after_upgrade();
+    }
+    result
 }
 
 /// 静默执行工具安装/更新脚本：直接捕获子进程输出并阻塞到命令真正结束，
@@ -1655,6 +1764,412 @@ fn run_tool_lifecycle_silently(
     finish_lifecycle_output(&output)
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn normalize_windows_proxy_url(raw: &str, cc_switch_port: u16) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("http://{trimmed}")
+    };
+    let parsed = url::Url::parse(&with_scheme).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    let is_loopback = matches!(
+        host.to_ascii_lowercase().as_str(),
+        "localhost" | "127.0.0.1" | "::1" | "[::1]"
+    );
+    if is_loopback && parsed.port() == Some(cc_switch_port) {
+        return None;
+    }
+    Some(with_scheme)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn parse_windows_system_proxy(
+    proxy_server: &str,
+    cc_switch_port: u16,
+) -> (Option<String>, Option<String>) {
+    let trimmed = proxy_server.trim();
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+    if !trimmed.contains('=') {
+        let single = normalize_windows_proxy_url(trimmed, cc_switch_port);
+        return (single.clone(), single);
+    }
+    let mut http_proxy = None;
+    let mut https_proxy = None;
+    for entry in trimmed.split(';') {
+        let Some((scheme, value)) = entry.trim().split_once('=') else {
+            continue;
+        };
+        match scheme.trim().to_ascii_lowercase().as_str() {
+            "http" => {
+                http_proxy = normalize_windows_proxy_url(value, cc_switch_port);
+            }
+            "https" => {
+                https_proxy = normalize_windows_proxy_url(value, cc_switch_port);
+            }
+            _ => {}
+        }
+    }
+    if https_proxy.is_none() {
+        https_proxy = http_proxy.clone();
+    }
+    (http_proxy, https_proxy)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_proxy_override_to_no_proxy(override_str: Option<&str>) -> String {
+    let mut entries = Vec::new();
+    let mut push_unique = |item: &str| {
+        if !item.is_empty() && !entries.iter().any(|existing| existing == item) {
+            entries.push(item.to_string());
+        }
+    };
+    if let Some(raw) = override_str {
+        for part in raw.split(';') {
+            let item = part.trim();
+            if item.is_empty() {
+                continue;
+            }
+            if item.eq_ignore_ascii_case("<local>") {
+                push_unique("localhost");
+                push_unique("127.0.0.1");
+                push_unique("::1");
+            } else {
+                push_unique(item);
+            }
+        }
+    }
+    if entries.is_empty() {
+        return "localhost,127.0.0.1,::1".to_string();
+    }
+    entries.join(",")
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn find_git_bash_in_path(path_env: &str) -> Option<PathBuf> {
+    for dir in std::env::split_paths(path_env) {
+        if !dir.join("git.exe").is_file() {
+            continue;
+        }
+        let mut roots = vec![dir.clone()];
+        if let Some(parent) = dir.parent() {
+            roots.push(parent.to_path_buf());
+            if let Some(grandparent) = parent.parent() {
+                roots.push(grandparent.to_path_buf());
+            }
+        }
+        for root in roots {
+            for candidate in [
+                root.join("bin").join("bash.exe"),
+                root.join("usr").join("bin").join("bash.exe"),
+            ] {
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_system_proxy_env(cmd: &mut std::process::Command) {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    if crate::proxy::http_client::get_current_proxy_url().is_some() {
+        return;
+    }
+    if ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]
+        .into_iter()
+        .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
+    {
+        return;
+    }
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(key) = hkcu.open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+    else {
+        return;
+    };
+    let enabled: u32 = key.get_value("ProxyEnable").unwrap_or(0);
+    if enabled != 1 {
+        return;
+    }
+    let Ok(proxy_server): Result<String, _> = key.get_value("ProxyServer") else {
+        return;
+    };
+    let cc_switch_port = crate::proxy::http_client::get_proxy_port();
+    let (http_proxy, https_proxy) = parse_windows_system_proxy(&proxy_server, cc_switch_port);
+    if http_proxy.is_none() && https_proxy.is_none() {
+        return;
+    }
+    if let Some(url) = &http_proxy {
+        cmd.env("HTTP_PROXY", url);
+        cmd.env("http_proxy", url);
+    }
+    if let Some(url) = &https_proxy {
+        cmd.env("HTTPS_PROXY", url);
+        cmd.env("https_proxy", url);
+    }
+    if std::env::var_os("NO_PROXY").is_none_or(|v| v.is_empty())
+        && std::env::var_os("no_proxy").is_none_or(|v| v.is_empty())
+    {
+        let proxy_override: Option<String> = key.get_value("ProxyOverride").ok();
+        let no_proxy = windows_proxy_override_to_no_proxy(proxy_override.as_deref());
+        cmd.env("NO_PROXY", &no_proxy);
+        cmd.env("no_proxy", &no_proxy);
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn curlrc_sets_revocation_option(contents: &str) -> bool {
+    let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
+    contents.lines().any(|line| {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            return false;
+        }
+        let token = trimmed.strip_prefix("--").unwrap_or(trimmed);
+        let option = token
+            .split(|c: char| c.is_ascii_whitespace() || c == '=' || c == ':')
+            .next()
+            .unwrap_or("");
+        matches!(
+            option,
+            "ssl-revoke-best-effort"
+                | "no-ssl-revoke-best-effort"
+                | "ssl-no-revoke"
+                | "no-ssl-no-revoke"
+        )
+    })
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn push_dot_and_underscore_curlrc(candidates: &mut Vec<PathBuf>, dir: &Path) {
+    candidates.push(dir.join(".curlrc"));
+    candidates.push(dir.join("_curlrc"));
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn push_unique_dir(dirs: &mut Vec<PathBuf>, dir: PathBuf) {
+    if !dirs.iter().any(|existing| existing == &dir) {
+        dirs.push(dir);
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn scoop_shim_target_dir(shim_path: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(shim_path).ok()?;
+    let target = scoop_target_path_from_shim_text(&text)?;
+    let target_path = Path::new(&target);
+    let resolved = if target_path.is_absolute() {
+        target_path.to_path_buf()
+    } else {
+        shim_path.parent()?.join(target_path)
+    };
+    resolved
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(windows_shell_compatible_path)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn find_curl_exe_dirs_in_path(path_env: &str) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for dir in std::env::split_paths(path_env) {
+        if !dir.is_absolute() {
+            continue;
+        }
+        let candidate = dir.join("curl.exe");
+        if candidate.is_file() {
+            // Scoop 的 shim exe 会启动 `.shim` 指向的真身 `curl.exe`，真身读取的是
+            // 其自身所在目录的 `.curlrc`/`_curlrc`，因此真身目录必须排在 shim 目录前面。
+            if let Some(shim_dir) = scoop_shim_target_dir(&dir.join("curl.shim")) {
+                push_unique_dir(&mut dirs, shim_dir);
+            }
+            push_unique_dir(&mut dirs, dir.clone());
+            if let Ok(real) = candidate.canonicalize() {
+                if let Some(real_dir) = real.parent() {
+                    push_unique_dir(&mut dirs, windows_shell_compatible_path(real_dir));
+                }
+            }
+            break;
+        }
+    }
+    dirs
+}
+
+/// Match curl's Windows config lookup order (`tool_findfile.c`):
+/// `CURL_HOME` (`.curlrc`/`_curlrc`) → `XDG_CONFIG_HOME` (`curlrc`, no dot) →
+/// `HOME` → `USERPROFILE` → `APPDATA` → `USERPROFILE\Application Data` →
+/// `HOME\.config\curlrc` (when `XDG_CONFIG_HOME` is unset) → `curl.exe` directory.
+#[cfg(any(target_os = "windows", test))]
+fn build_windows_curlrc_candidates(
+    curl_home: Option<&Path>,
+    xdg_config_home: Option<&Path>,
+    home: Option<&Path>,
+    userprofile: Option<&Path>,
+    appdata: Option<&Path>,
+    curl_exe_dirs: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(dir) = curl_home {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    if let Some(dir) = xdg_config_home {
+        candidates.push(dir.join("curlrc"));
+    }
+    if let Some(dir) = home {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    if let Some(dir) = userprofile {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    if let Some(dir) = appdata {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    if let Some(dir) = userprofile {
+        push_dot_and_underscore_curlrc(&mut candidates, &dir.join("Application Data"));
+    }
+    if xdg_config_home.is_none() {
+        if let Some(dir) = home {
+            candidates.push(dir.join(".config").join("curlrc"));
+        }
+    }
+    for dir in curl_exe_dirs {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    candidates
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn find_existing_windows_curlrc(candidates: &[PathBuf]) -> Option<PathBuf> {
+    candidates.iter().find(|path| path.is_file()).cloned()
+}
+
+/// Build a temporary `CURL_HOME` config enabling `ssl-revoke-best-effort` so Windows
+/// `curl.exe` (Schannel) does not fail with `CRYPT_E_REVOCATION_OFFLINE` when CRL/OCSP
+/// endpoints are unreachable behind a proxy or firewall. Preserves any existing user
+/// curlrc and backs off if the user already configured revocation behavior or if the
+/// existing file cannot be read.
+#[cfg(any(target_os = "windows", test))]
+fn prepare_windows_curl_home(script_dir: &Path, candidates: &[PathBuf]) -> Option<PathBuf> {
+    let content = if let Some(existing) = find_existing_windows_curlrc(candidates) {
+        let raw = std::fs::read_to_string(&existing).ok()?;
+        let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+        if curlrc_sets_revocation_option(raw) {
+            return None;
+        }
+        if raw.is_empty() {
+            "ssl-revoke-best-effort\n".to_string()
+        } else if raw.ends_with('\n') {
+            format!("{raw}ssl-revoke-best-effort\n")
+        } else {
+            format!("{raw}\nssl-revoke-best-effort\n")
+        }
+    } else {
+        "ssl-revoke-best-effort\n".to_string()
+    };
+
+    for name in ["_curlrc", ".curlrc"] {
+        std::fs::write(script_dir.join(name), content.as_bytes()).ok()?;
+    }
+    Some(script_dir.to_path_buf())
+}
+
+#[cfg(target_os = "windows")]
+fn windows_curlrc_candidates(effective_path: &str) -> Vec<PathBuf> {
+    let env_dir = |key: &str| {
+        std::env::var_os(key)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let curl_home = env_dir("CURL_HOME");
+    let xdg_config_home = env_dir("XDG_CONFIG_HOME");
+    let home = env_dir("HOME");
+    let userprofile = env_dir("USERPROFILE");
+    let appdata = env_dir("APPDATA");
+    let mut curl_exe_dirs = find_curl_exe_dirs_in_path(effective_path);
+    if curl_exe_dirs.is_empty() {
+        let system32 = windows_system32_dir();
+        if system32.join("curl.exe").is_file() {
+            curl_exe_dirs.push(system32);
+        }
+    }
+    build_windows_curlrc_candidates(
+        curl_home.as_deref(),
+        xdg_config_home.as_deref(),
+        home.as_deref(),
+        userprofile.as_deref(),
+        appdata.as_deref(),
+        &curl_exe_dirs,
+    )
+}
+
+/// Windows `curl.exe` resolves `CURL_HOME` via ANSI file APIs and fails to open `_curlrc`
+/// when `CURL_HOME` contains non-ASCII characters (such as localized user profile names).
+/// Convert non-ASCII paths to their 8.3 short path when available.
+#[cfg(target_os = "windows")]
+fn windows_curl_home_path(path: &Path) -> PathBuf {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+
+    let compatible = windows_shell_compatible_path(path);
+    if compatible.to_string_lossy().is_ascii() {
+        return compatible;
+    }
+    let wide: Vec<u16> = compatible
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let needed = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
+    if needed == 0 {
+        return compatible;
+    }
+    let mut buf = vec![0u16; needed as usize];
+    let written = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), needed) };
+    if written == 0 || written >= needed {
+        return compatible;
+    }
+    PathBuf::from(std::ffi::OsString::from_wide(&buf[..written as usize]))
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_curl_revocation_env(
+    cmd: &mut std::process::Command,
+    script_dir: &Path,
+    effective_path: &str,
+) {
+    let resolved_home = windows_curl_home_path(script_dir);
+    if !resolved_home.to_string_lossy().is_ascii() {
+        return;
+    }
+    let candidates = windows_curlrc_candidates(effective_path);
+    if prepare_windows_curl_home(script_dir, &candidates).is_some() {
+        cmd.env("CURL_HOME", resolved_home);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_git_bash_env(cmd: &mut std::process::Command, effective_path: &str) {
+    if std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").is_some_and(|v| !v.is_empty()) {
+        return;
+    }
+    if let Some(bash_path) = find_git_bash_in_path(effective_path) {
+        cmd.env("CLAUDE_CODE_GIT_BASH_PATH", bash_path);
+    }
+}
+
 /// Windows 静默执行：command_line 是 .bat 内容（chcp 65001 + @echo off + call/wsl 行，CRLF 分隔），
 /// 写临时 .bat 后用 `cmd /C` 执行，`CREATE_NO_WINDOW` 抑制 console 窗口。
 #[cfg(target_os = "windows")]
@@ -1671,9 +2186,13 @@ fn run_tool_lifecycle_silently(
     let bat_file = script_dir.path().join(format!("{label}.bat"));
     std::fs::write(&bat_file, command_line).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
-    let mut command = windows_lifecycle_command(&bat_file, &effective_path_string());
+    let effective_path = effective_path_string();
+    let mut command = windows_lifecycle_command(&bat_file, &effective_path);
     // npm / 官方安装脚本只认 HTTPS_PROXY 这类变量，不读设置里的全局代理（WSL 里的安装不经这里）。
     crate::services::claude_account::login::apply_global_proxy_env(&mut command);
+    apply_windows_system_proxy_env(&mut command);
+    apply_windows_git_bash_env(&mut command, &effective_path);
+    apply_windows_curl_revocation_env(&mut command, script_dir.path(), &effective_path);
     let output = tool_lifecycle_progress::run_with_progress(command, progress);
 
     finish_lifecycle_output(&output.map_err(|e| format!("启动安装进程失败: {e}"))?)
@@ -1706,6 +2225,77 @@ fn windows_lifecycle_command(bat_file: &Path, effective_path: &str) -> std::proc
     command
 }
 
+fn decode_clixml_error_segments(xml: &str, out: &mut Vec<String>) {
+    let mut rest = xml;
+    while let Some(start) = rest.find("<S S=\"Error\">") {
+        let after_open = &rest[start + "<S S=\"Error\">".len()..];
+        let Some(end) = after_open.find("</S>") else {
+            break;
+        };
+        let segment = after_open[..end]
+            .replace("_x000D__x000A_", "\n")
+            .replace("_x000A_", "\n")
+            .replace("_x000D_", "\n")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&");
+        let trimmed = segment.trim_matches(['\r', '\n']);
+        if !trimmed.is_empty() {
+            out.push(trimmed.to_string());
+        }
+        rest = &after_open[end + "</S>".len()..];
+    }
+}
+
+fn push_non_clixml_lines(plain: &str, out: &mut Vec<String>) {
+    for line in plain.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed == "#< CLIXML" {
+            continue;
+        }
+        out.push(line.trim_end_matches('\r').to_string());
+    }
+}
+
+/// Windows PowerShell 5.1 writes `#< CLIXML` and `<Objs ...>...</Objs>` envelopes to piped
+/// stderr whenever `-EncodedCommand` runs. Native child processes (such as `curl.exe`) and
+/// `[Console]::Error.WriteLine` still write plain text outside those `<Objs>` envelopes.
+/// Strip the CLIXML markers and progress/information/warning envelopes while preserving both
+/// plain-text stderr lines and `<S S="Error">` records; return `Some("")` if stderr contained
+/// only CLIXML noise so `finish_lifecycle_output` can fall back to stdout.
+fn clean_powershell_clixml(raw: &str) -> Option<String> {
+    if !raw.contains("#< CLIXML") {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let mut rest = raw;
+    while let Some(start) = rest.find("<Objs ") {
+        push_non_clixml_lines(&rest[..start], &mut parts);
+        let xml_rest = &rest[start..];
+        if let Some(end) = xml_rest.find("</Objs>") {
+            let block = &xml_rest[..end + "</Objs>".len()];
+            decode_clixml_error_segments(block, &mut parts);
+            rest = &xml_rest[end + "</Objs>".len()..];
+        } else {
+            decode_clixml_error_segments(xml_rest, &mut parts);
+            rest = "";
+            break;
+        }
+    }
+    push_non_clixml_lines(rest, &mut parts);
+    Some(parts.join("\n").trim().to_string())
+}
+
+fn is_generic_installer_failure(stderr: &str) -> bool {
+    let trimmed = stderr.trim();
+    trimmed.lines().count() == 1
+        && trimmed
+            .to_ascii_lowercase()
+            .starts_with("installation failed")
+}
+
 /// 把子进程退出结果转成 `Result`：成功返回 `Ok`；失败提取 stderr（空则回退 stdout）
 /// 的末尾若干行作为错误详情，避免把整段安装日志塞进 toast。
 fn finish_lifecycle_output(output: &std::process::Output) -> Result<(), String> {
@@ -1714,10 +2304,17 @@ fn finish_lifecycle_output(output: &std::process::Output) -> Result<(), String> 
     }
     let stderr = decode_command_output(&output.stderr);
     let stdout = decode_command_output(&output.stdout);
-    let raw = if stderr.trim().is_empty() {
-        stdout.trim()
+    let cleaned_stderr = clean_powershell_clixml(&stderr);
+    let stderr_text = cleaned_stderr.as_deref().unwrap_or(stderr.as_str()).trim();
+    let stdout_text = stdout.trim();
+    let combined;
+    let raw = if stderr_text.is_empty() {
+        stdout_text
+    } else if is_generic_installer_failure(stderr_text) && !stdout_text.is_empty() {
+        combined = format!("{}\n{stderr_text}", last_lines(stdout_text, 6));
+        combined.as_str()
     } else {
-        stderr.trim()
+        stderr_text
     };
     let detail = npm_bin_collision_detail(raw).unwrap_or_else(|| last_lines(raw, 8));
     Err(if detail.is_empty() {
@@ -2177,7 +2774,11 @@ async fn tool_installation_reports(
     if pin_updates {
         let client = crate::proxy::http_client::get();
         for report in &mut reports {
-            let Some(plan) = report.update_plan.as_ref().filter(|p| p.source == "npm") else {
+            let Some(plan) = report
+                .update_plan
+                .as_ref()
+                .filter(|p| is_node_package_manager_source(&p.source))
+            else {
                 continue;
             };
             let Some(install) = report
@@ -2731,10 +3332,64 @@ mod tests {
             app_install_command("codebuddy", InstallMethod::Pnpm, "linux"),
             Ok("pnpm add -g @tencent-ai/codebuddy-code")
         );
-        assert!(app_install_command("opencode", InstallMethod::NpmModern, "windows").is_err());
+        assert_eq!(
+            app_install_command("claude", InstallMethod::PnpmBuild, "windows"),
+            Ok("pnpm add -g --allow-build=@anthropic-ai/claude-code @anthropic-ai/claude-code@latest")
+        );
+        assert_eq!(
+            app_install_command("codex", InstallMethod::Pnpm, "windows"),
+            Ok("pnpm add -g @openai/codex@latest")
+        );
+        assert_eq!(
+            app_install_command("codex", InstallMethod::Yarn, "macos"),
+            Ok("yarn global add @openai/codex")
+        );
+        assert_eq!(
+            app_install_command("codex", InstallMethod::Bun, "linux"),
+            Ok("bun install -g @openai/codex@latest")
+        );
+        assert_eq!(
+            app_install_command("openclaw", InstallMethod::PnpmBuild, "windows"),
+            Ok("pnpm add -g --allow-build=openclaw openclaw@latest")
+        );
+        assert_eq!(
+            app_install_command("agy", InstallMethod::Homebrew, "macos"),
+            Ok("brew install --cask antigravity-cli")
+        );
+        assert!(app_install_command("agy", InstallMethod::Homebrew, "linux").is_err());
+        assert_eq!(
+            app_install_command("omp", InstallMethod::Homebrew, "linux"),
+            Ok("brew install can1357/tap/omp")
+        );
+        assert_eq!(
+            app_install_command("copilot", InstallMethod::Homebrew, "macos"),
+            Ok("brew install --cask copilot-cli")
+        );
+        assert!(app_install_command("copilot", InstallMethod::Homebrew, "linux").is_err());
+        for method in [
+            InstallMethod::NpmLegacy,
+            InstallMethod::NpmModern,
+            InstallMethod::Bun,
+            InstallMethod::PnpmBuild,
+            InstallMethod::Yarn,
+        ] {
+            let cmd = app_install_command("opencode", method, "windows")
+                .expect("opencode v2 package manager should be available on windows");
+            assert!(cmd.contains("@opencode/cli"));
+        }
+        for method in [
+            InstallMethod::Npm,
+            InstallMethod::Curl,
+            InstallMethod::Homebrew,
+        ] {
+            assert!(app_install_command("opencode", method, "windows").is_err());
+        }
         assert!(!pnpm_supports_allow_build("10.3.0"));
         assert!(pnpm_supports_allow_build("10.4.0"));
         assert!(app_install_command("workbuddy", InstallMethod::Homebrew, "macos").is_err());
+        for platform in ["macos", "linux", "windows"] {
+            assert!(app_install_command("dsh", InstallMethod::Yarn, platform).is_err());
+        }
         for platform in ["macos", "linux"] {
             assert_eq!(
                 app_install_command("qoder", InstallMethod::Homebrew, platform),
@@ -2807,9 +3462,13 @@ mod tests {
             InstallMethod::Powershell,
             Some("powershell")
         ));
-        assert!(!windows_terminal_method_allowed(
+        assert!(windows_terminal_method_allowed(
             InstallMethod::Powershell,
             Some("wt")
+        ));
+        assert!(!windows_terminal_method_allowed(
+            InstallMethod::Powershell,
+            Some("unknown")
         ));
 
         assert!(windows_terminal_method_allowed(InstallMethod::Cmd, None));
@@ -2825,9 +3484,13 @@ mod tests {
             InstallMethod::Cmd,
             Some("powershell")
         ));
-        assert!(!windows_terminal_method_allowed(
+        assert!(windows_terminal_method_allowed(
             InstallMethod::Cmd,
             Some("wt")
+        ));
+        assert!(!windows_terminal_method_allowed(
+            InstallMethod::Cmd,
+            Some("unknown")
         ));
 
         for terminal in [None, Some(""), Some("cmd"), Some("powershell"), Some("wt")] {
@@ -2884,6 +3547,11 @@ mod tests {
             assert!(!batch.contains("call "), "{batch}");
             let script = decode_ps_script(&batch);
             assert!(!script.contains("$ErrorActionPreference"), "{script}");
+            assert!(
+                script.contains("$ProgressPreference = 'SilentlyContinue'"),
+                "{script}"
+            );
+            assert!(script.contains("function global:Read-Host"), "{script}");
             assert!(
                 script.contains("Invoke-RestMethod -Uri 'https://"),
                 "{script}"
@@ -3413,6 +4081,410 @@ mod tests {
         assert_eq!(npm_bin_collision_detail("EEXIST without a path"), None);
     }
 
+    #[test]
+    fn finish_lifecycle_output_decodes_powershell_clixml_stderr() {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
+        use std::process::Output;
+
+        let failed_status = std::process::ExitStatus::from_raw(1);
+        let clixml_with_error = concat!(
+            "#< CLIXML\n",
+            "<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\">",
+            "<Obj S=\"progress\"><PR N=\"Record\"><AV>Preparing</AV></PR></Obj>",
+            "<Obj S=\"information\"><ToString>Pi was installed</ToString></Obj>",
+            "<S S=\"Error\">Write-Error : &lt;boom&gt; &amp; &amp;lt;tag&amp;gt;_x000D__x000A_</S>",
+            "<S S=\"Error\">At line:1 char:1_x000D__x000A_</S>",
+            "</Objs>"
+        );
+        let output = Output {
+            status: failed_status,
+            stdout: b"ignored stdout".to_vec(),
+            stderr: clixml_with_error.as_bytes().to_vec(),
+        };
+        let err = finish_lifecycle_output(&output).unwrap_err();
+        assert!(!err.contains("#< CLIXML"), "{err}");
+        assert!(!err.contains("<Objs"), "{err}");
+        assert!(err.contains("Write-Error : <boom> & &lt;tag&gt;"), "{err}");
+        assert!(err.contains("At line:1 char:1"), "{err}");
+
+        let clixml_info_only = concat!(
+            "#< CLIXML\n",
+            "<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\">",
+            "<Obj S=\"progress\"><PR N=\"Record\"><AV>Preparing</AV></PR></Obj>",
+            "<Obj S=\"information\"><ToString>Pi was installed</ToString></Obj>",
+            "</Objs>"
+        );
+        let fallback_output = Output {
+            status: failed_status,
+            stdout: b"installer failed on stdout\n".to_vec(),
+            stderr: clixml_info_only.as_bytes().to_vec(),
+        };
+        assert_eq!(
+            finish_lifecycle_output(&fallback_output).unwrap_err(),
+            "installer failed on stdout"
+        );
+
+        let generic_wrapper = Output {
+            status: failed_status,
+            stdout: b"line 1\nnetwork timeout reaching downloads.claude.ai\n".to_vec(),
+            stderr: b"Installation failed (exit code 1)\n".to_vec(),
+        };
+        assert_eq!(
+            finish_lifecycle_output(&generic_wrapper).unwrap_err(),
+            "line 1\nnetwork timeout reaching downloads.claude.ai\nInstallation failed (exit code 1)"
+        );
+
+        let mixed_plain_and_clixml = concat!(
+            "#< CLIXML\r\n",
+            "curl: (35) schannel: next InitializeSecurityContext failed: CRYPT_E_REVOCATION_OFFLINE\r\n",
+            "error: Node.js archive download failed validation.\r\n",
+            "<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\">",
+            "<Obj S=\"progress\"><PR N=\"Record\"><AV>Preparing</AV></PR></Obj>",
+            "<S S=\"warning\">Node.js archive download failed (attempt 1/3)</S>",
+            "</Objs>\r\n",
+            "MiniMax Code installation failed.\r\n"
+        );
+        let mixed_output = Output {
+            status: failed_status,
+            stdout: b"==> Downloading https://nodejs.org/dist/v22.19.0/node-v22.19.0-win-x64.zip\n"
+                .to_vec(),
+            stderr: mixed_plain_and_clixml.as_bytes().to_vec(),
+        };
+        let mixed_err = finish_lifecycle_output(&mixed_output).unwrap_err();
+        assert!(!mixed_err.contains("#< CLIXML"), "{mixed_err}");
+        assert!(!mixed_err.contains("<Objs"), "{mixed_err}");
+        assert!(!mixed_err.contains("attempt 1/3"), "{mixed_err}");
+        assert!(
+            mixed_err.contains("CRYPT_E_REVOCATION_OFFLINE"),
+            "{mixed_err}"
+        );
+        assert!(
+            mixed_err.contains("error: Node.js archive download failed validation."),
+            "{mixed_err}"
+        );
+        assert!(
+            mixed_err.contains("MiniMax Code installation failed."),
+            "{mixed_err}"
+        );
+
+        let plain_before_clixml = concat!(
+            "native stderr before marker\n",
+            "#< CLIXML\n",
+            "<Objs Version=\"1.1.0.1\"><S S=\"Error\">script error_x000D__x000A_</S></Objs>\n"
+        );
+        let pre_marker_output = Output {
+            status: failed_status,
+            stdout: Vec::new(),
+            stderr: plain_before_clixml.as_bytes().to_vec(),
+        };
+        assert_eq!(
+            finish_lifecycle_output(&pre_marker_output).unwrap_err(),
+            "native stderr before marker\nscript error"
+        );
+    }
+
+    #[test]
+    fn windows_curl_revocation_config_preserves_user_curlrc_and_respects_explicit_choice() {
+        assert!(!curlrc_sets_revocation_option(
+            "# ssl-no-revoke\nproxy = http://127.0.0.1:7890\n"
+        ));
+        assert!(curlrc_sets_revocation_option("ssl-revoke-best-effort\n"));
+        assert!(curlrc_sets_revocation_option(
+            "  --no-ssl-revoke-best-effort\n"
+        ));
+        assert!(curlrc_sets_revocation_option("ssl-no-revoke\n"));
+        assert!(curlrc_sets_revocation_option("--no-ssl-no-revoke\n"));
+        assert!(curlrc_sets_revocation_option("\u{feff}ssl-no-revoke\n"));
+
+        let root = tempfile::tempdir().unwrap();
+        let empty_home = root.path().join("empty_home");
+        let script_dir = root.path().join("script_fresh");
+        std::fs::create_dir_all(&empty_home).unwrap();
+        std::fs::create_dir_all(&script_dir).unwrap();
+        let empty_candidates =
+            build_windows_curlrc_candidates(None, None, None, Some(&empty_home), None, &[]);
+        assert_eq!(
+            prepare_windows_curl_home(&script_dir, &empty_candidates),
+            Some(script_dir.clone())
+        );
+        assert_eq!(
+            std::fs::read_to_string(script_dir.join("_curlrc")).unwrap(),
+            "ssl-revoke-best-effort\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(script_dir.join(".curlrc")).unwrap(),
+            "ssl-revoke-best-effort\n"
+        );
+
+        let user_home = root.path().join("user_home");
+        let script_merge = root.path().join("script_merge");
+        std::fs::create_dir_all(&user_home).unwrap();
+        std::fs::create_dir_all(&script_merge).unwrap();
+        std::fs::write(
+            user_home.join("_curlrc"),
+            "\u{feff}# custom\nconnect-timeout = 20",
+        )
+        .unwrap();
+        let user_candidates =
+            build_windows_curlrc_candidates(None, None, None, Some(&user_home), None, &[]);
+        assert_eq!(
+            prepare_windows_curl_home(&script_merge, &user_candidates),
+            Some(script_merge.clone())
+        );
+        assert_eq!(
+            std::fs::read_to_string(script_merge.join("_curlrc")).unwrap(),
+            "# custom\nconnect-timeout = 20\nssl-revoke-best-effort\n"
+        );
+
+        // XDG_CONFIG_HOME uses `curlrc` without a leading dot (not `.curlrc` / `_curlrc`).
+        let xdg_dir = root.path().join("xdg");
+        let script_xdg = root.path().join("script_xdg");
+        std::fs::create_dir_all(&xdg_dir).unwrap();
+        std::fs::create_dir_all(&script_xdg).unwrap();
+        std::fs::write(xdg_dir.join(".curlrc"), "proxy = http://ignored:1\n").unwrap();
+        std::fs::write(xdg_dir.join("_curlrc"), "proxy = http://ignored:2\n").unwrap();
+        let xdg_candidates =
+            build_windows_curlrc_candidates(None, Some(&xdg_dir), None, None, None, &[]);
+        assert_eq!(find_existing_windows_curlrc(&xdg_candidates), None);
+        std::fs::write(xdg_dir.join("curlrc"), "proxy = http://127.0.0.1:7890\n").unwrap();
+        assert_eq!(
+            prepare_windows_curl_home(&script_xdg, &xdg_candidates),
+            Some(script_xdg.clone())
+        );
+        assert_eq!(
+            std::fs::read_to_string(script_xdg.join("_curlrc")).unwrap(),
+            "proxy = http://127.0.0.1:7890\nssl-revoke-best-effort\n"
+        );
+
+        // When XDG_CONFIG_HOME is unset, `HOME/.config/curlrc` is checked after `USERPROFILE`.
+        let home_dir = root.path().join("home");
+        let up_dir = root.path().join("userprofile");
+        std::fs::create_dir_all(home_dir.join(".config")).unwrap();
+        std::fs::create_dir_all(&up_dir).unwrap();
+        std::fs::write(
+            home_dir.join(".config").join("curlrc"),
+            "proxy = http://home-cfg\n",
+        )
+        .unwrap();
+        let home_cfg_candidates =
+            build_windows_curlrc_candidates(None, None, Some(&home_dir), Some(&up_dir), None, &[]);
+        assert_eq!(
+            find_existing_windows_curlrc(&home_cfg_candidates),
+            Some(home_dir.join(".config").join("curlrc"))
+        );
+        std::fs::write(up_dir.join("_curlrc"), "proxy = http://up\n").unwrap();
+        assert_eq!(
+            find_existing_windows_curlrc(&home_cfg_candidates),
+            Some(up_dir.join("_curlrc"))
+        );
+
+        // Directory containing `curl.exe` on PATH is checked last for `.curlrc` / `_curlrc`,
+        // skipping relative/empty PATH entries and following a Scoop `curl.shim` target dir.
+        let curl_bin = root.path().join("curl_bin");
+        let script_exe = root.path().join("script_exe");
+        std::fs::create_dir_all(&curl_bin).unwrap();
+        std::fs::create_dir_all(&script_exe).unwrap();
+        std::fs::write(curl_bin.join("curl.exe"), b"").unwrap();
+        std::fs::write(curl_bin.join("_curlrc"), "proxy = http://127.0.0.1:9999\n").unwrap();
+        let path_env = std::env::join_paths([Path::new(""), Path::new("."), &curl_bin]).unwrap();
+        let exe_dirs = find_curl_exe_dirs_in_path(&path_env.to_string_lossy());
+        let exe_candidates =
+            build_windows_curlrc_candidates(None, None, None, None, None, &exe_dirs);
+        assert_eq!(
+            prepare_windows_curl_home(&script_exe, &exe_candidates),
+            Some(script_exe.clone())
+        );
+        assert_eq!(
+            std::fs::read_to_string(script_exe.join("_curlrc")).unwrap(),
+            "proxy = http://127.0.0.1:9999\nssl-revoke-best-effort\n"
+        );
+
+        let scoop_shims = root.path().join("scoop_shims");
+        let scoop_real = root.path().join("scoop_curl_bin");
+        std::fs::create_dir_all(&scoop_shims).unwrap();
+        std::fs::create_dir_all(&scoop_real).unwrap();
+        std::fs::write(scoop_shims.join("curl.exe"), b"").unwrap();
+        // UTF-8 BOM in curl.shim (old Scoop / PowerShell 5.1 Set-Content) must still parse,
+        // and the real Scoop curl dir must take priority over the shim dir when both have curlrc.
+        std::fs::write(
+            scoop_shims.join("curl.shim"),
+            format!(
+                "\u{feff}path = \"{}\"\r\n",
+                scoop_real.join("curl.exe").display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(scoop_shims.join("_curlrc"), "proxy = http://shim-dir\n").unwrap();
+        std::fs::write(scoop_real.join("_curlrc"), "proxy = http://scoop-curl\n").unwrap();
+        let scoop_path = std::env::join_paths([&scoop_shims]).unwrap();
+        let scoop_dirs = find_curl_exe_dirs_in_path(&scoop_path.to_string_lossy());
+        assert_eq!(scoop_dirs.first(), Some(&scoop_real));
+        let scoop_candidates =
+            build_windows_curlrc_candidates(None, None, None, None, None, &scoop_dirs);
+        assert_eq!(
+            find_existing_windows_curlrc(&scoop_candidates),
+            Some(scoop_real.join("_curlrc"))
+        );
+
+        let explicit_home = root.path().join("explicit_home");
+        let script_skip = root.path().join("script_skip");
+        std::fs::create_dir_all(&explicit_home).unwrap();
+        std::fs::create_dir_all(&script_skip).unwrap();
+        std::fs::write(explicit_home.join(".curlrc"), "no-ssl-revoke-best-effort\n").unwrap();
+        let explicit_candidates =
+            build_windows_curlrc_candidates(Some(&explicit_home), None, None, None, None, &[]);
+        assert_eq!(
+            prepare_windows_curl_home(&script_skip, &explicit_candidates),
+            None
+        );
+        assert!(!script_skip.join("_curlrc").exists());
+
+        #[cfg(target_os = "windows")]
+        {
+            let unicode_dir = root.path().join("cc_switch_测试_curl");
+            std::fs::create_dir_all(&unicode_dir).unwrap();
+            let resolved = windows_curl_home_path(&unicode_dir);
+            assert!(resolved.is_dir(), "{resolved:?}");
+            assert_eq!(
+                resolved.canonicalize().unwrap(),
+                unicode_dir.canonicalize().unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn windows_system_proxy_and_git_bash_helpers_handle_common_layouts() {
+        assert_eq!(
+            parse_windows_system_proxy("127.0.0.1:10809", 15721),
+            (
+                Some("http://127.0.0.1:10809".to_string()),
+                Some("http://127.0.0.1:10809".to_string()),
+            )
+        );
+        assert_eq!(
+            parse_windows_system_proxy(
+                "http=127.0.0.1:8080;https=127.0.0.1:8443;socks=127.0.0.1:1080",
+                15721
+            ),
+            (
+                Some("http://127.0.0.1:8080".to_string()),
+                Some("http://127.0.0.1:8443".to_string()),
+            )
+        );
+        assert_eq!(
+            parse_windows_system_proxy("127.0.0.1:15721", 15721),
+            (None, None)
+        );
+        assert_eq!(
+            windows_proxy_override_to_no_proxy(Some("localhost;192.168.*;<local>;127.0.0.1")),
+            "localhost,192.168.*,127.0.0.1,::1"
+        );
+        assert_eq!(
+            windows_proxy_override_to_no_proxy(None),
+            "localhost,127.0.0.1,::1"
+        );
+
+        let root = tempfile::tempdir().unwrap();
+        let git_root = root.path().join("Git");
+        let git_cmd = git_root.join("cmd");
+        let git_bin = git_root.join("bin");
+        std::fs::create_dir_all(&git_cmd).unwrap();
+        std::fs::create_dir_all(&git_bin).unwrap();
+        std::fs::write(git_cmd.join("git.exe"), "").unwrap();
+        let bash = git_bin.join("bash.exe");
+        std::fs::write(&bash, "").unwrap();
+        let joined = std::env::join_paths([git_cmd]).unwrap();
+        assert_eq!(find_git_bash_in_path(&joined.to_string_lossy()), Some(bash));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_powershell_prelude_accepts_default_read_host_and_breaks_prompt_loops() {
+        let launcher = resolve_windows_powershell().expect("PowerShell should exist on Windows");
+        let launcher_path = windows_shell_compatible_path(&launcher);
+        let exe = win_double_quote(&launcher_path.to_string_lossy().replace('%', "%%"));
+        let root = tempfile::tempdir().unwrap();
+        let system_dir = std::env::var_os("SystemRoot").unwrap();
+
+        let accept_body = concat!(
+            "Set-StrictMode -Version Latest; ",
+            "$answer = Read-Host 'Add C:\\pi\\bin to your user PATH now? [Y/n]'; ",
+            "if (-not $answer -or $answer -notmatch '^(n|no)$') { Write-Output 'PATH_ACCEPTED' } else { exit 2 }"
+        );
+        let accept_encoded = tool_lifecycle_command::powershell_encoded_command(
+            &windows_powershell_non_interactive_script(accept_body),
+        );
+        let accept_bat = root.path().join("accept.bat");
+        std::fs::write(
+            &accept_bat,
+            format!(
+                "@echo off\r\n@chcp 65001>nul\r\n{exe} -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {accept_encoded}\r\n"
+            ),
+        )
+        .unwrap();
+        let accept_out = windows_lifecycle_command(&accept_bat, &effective_path_string())
+            .current_dir(&system_dir)
+            .output()
+            .unwrap();
+        assert!(accept_out.status.success(), "{accept_out:?}");
+        assert_eq!(
+            decode_command_output(&accept_out.stdout).trim(),
+            "PATH_ACCEPTED"
+        );
+
+        let loop_body = "Set-StrictMode -Version Latest; while ($true) { $a = Read-Host 'Enter y'; if ($a -eq 'y') { break } }";
+        let loop_encoded = tool_lifecycle_command::powershell_encoded_command(
+            &windows_powershell_non_interactive_script(loop_body),
+        );
+        let loop_bat = root.path().join("loop.bat");
+        std::fs::write(
+            &loop_bat,
+            format!(
+                "@echo off\r\n@chcp 65001>nul\r\n{exe} -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {loop_encoded}\r\n"
+            ),
+        )
+        .unwrap();
+        let loop_out = windows_lifecycle_command(&loop_bat, &effective_path_string())
+            .current_dir(&system_dir)
+            .output()
+            .unwrap();
+        assert!(!loop_out.status.success());
+        let err = finish_lifecycle_output(&loop_out).unwrap_err();
+        assert!(
+            err.contains("Non-interactive installer requires input: Enter y"),
+            "{err}"
+        );
+        assert!(!err.contains("#< CLIXML"), "{err}");
+
+        let claude_like_body = "Set-StrictMode -Version Latest; $ErrorActionPreference = 'Stop'; Write-Output 'real error from binary'; Write-Error 'Installation failed (exit code 1)'; exit 1";
+        let claude_encoded = tool_lifecycle_command::powershell_encoded_command(
+            &windows_powershell_non_interactive_script(claude_like_body),
+        );
+        let claude_bat = root.path().join("claude_like.bat");
+        std::fs::write(
+            &claude_bat,
+            format!(
+                "@echo off\r\n@chcp 65001>nul\r\n{exe} -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {claude_encoded}\r\n"
+            ),
+        )
+        .unwrap();
+        let claude_out = windows_lifecycle_command(&claude_bat, &effective_path_string())
+            .current_dir(&system_dir)
+            .output()
+            .unwrap();
+        assert!(!claude_out.status.success());
+        let claude_stderr = decode_command_output(&claude_out.stderr);
+        assert!(!claude_stderr.contains("#< CLIXML"), "{claude_stderr}");
+        assert!(!claude_stderr.contains("_total -gt 16"), "{claude_stderr}");
+        assert_eq!(
+            finish_lifecycle_output(&claude_out).unwrap_err(),
+            "real error from binary\nInstallation failed (exit code 1)"
+        );
+    }
+
     fn mcode_custom_install(
         root_name: &str,
         layout: McodeLayout,
@@ -3562,5 +4634,55 @@ mod tests {
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    }
+
+    #[test]
+    fn tool_documents_install_channel_matches_official_catalog() {
+        for (tool, channel, platform, expected) in [
+            ("claude", "npm", "windows", true),
+            ("claude", "scoop", "windows", true),
+            ("claude", "winget", "windows", true),
+            ("claude", "choco", "windows", false),
+            ("codex", "scoop", "windows", true),
+            ("codex", "winget", "windows", true),
+            ("opencode", "vite", "macos", true),
+            ("opencode", "vite", "windows", true),
+            ("opencode", "choco", "windows", true),
+            ("opencode", "scoop", "windows", true),
+            ("opencode", "homebrew", "macos", true),
+            ("openclaw", "bun", "macos", true),
+            ("openclaw", "bun", "windows", false),
+            ("openclaw", "nix", "linux", true),
+            ("openclaw", "nix", "windows", false),
+            ("mcode", "npm", "windows", true),
+            ("mcode", "bun", "macos", false),
+            ("mcode", "pnpm", "windows", false),
+            ("dsh", "yarn", "macos", false),
+            ("dsh", "bun", "windows", true),
+            ("hermes", "nix", "macos", true),
+            ("hermes", "npm", "macos", false),
+            ("agy", "homebrew", "macos", true),
+            ("agy", "homebrew", "linux", false),
+            ("agy", "npm", "windows", false),
+            ("omp", "scoop", "windows", false),
+            ("omp", "nix", "linux", true),
+            ("omp", "mise", "macos", true),
+            ("omp", "mise", "windows", false),
+            ("gemini", "macports", "macos", true),
+            ("gemini", "macports", "linux", false),
+            ("copilot", "winget", "windows", true),
+            ("copilot", "msi", "windows", true),
+            ("copilot", "msi", "macos", false),
+            ("claude", "msi", "windows", false),
+            ("copilot", "homebrew", "macos", true),
+            ("copilot", "homebrew", "linux", true),
+            ("copilot", "homebrew", "windows", false),
+        ] {
+            assert_eq!(
+                tool_documents_install_channel(tool, channel, platform),
+                expected,
+                "{tool} {channel} {platform}"
+            );
+        }
     }
 }

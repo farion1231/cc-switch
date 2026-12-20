@@ -107,7 +107,11 @@ fn extend_existing_child_search_paths(
 
 #[cfg(target_os = "windows")]
 fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathBuf>, home: &Path) {
-    push_env_single_dir(paths, std::env::var_os("PNPM_HOME"));
+    if let Some(pnpm_home) = std::env::var_os("PNPM_HOME").filter(|value| !value.is_empty()) {
+        let pnpm_home = std::path::PathBuf::from(pnpm_home);
+        push_unique_path(paths, pnpm_home.join("bin"));
+        push_unique_path(paths, pnpm_home);
+    }
     push_env_child_dir(paths, std::env::var_os("VOLTA_HOME"), "bin");
     push_env_single_dir(paths, std::env::var_os("NVM_SYMLINK"));
     push_env_child_dir(paths, std::env::var_os("SCOOP"), "shims");
@@ -130,7 +134,9 @@ fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathB
     }
 
     if let Some(local_data) = dirs::data_local_dir() {
-        push_unique_path(paths, local_data.join("pnpm"));
+        let local_pnpm = local_data.join("pnpm");
+        push_unique_path(paths, local_pnpm.join("bin"));
+        push_unique_path(paths, local_pnpm);
         push_unique_path(paths, local_data.join("Volta").join("bin"));
         push_unique_path(paths, local_data.join("Yarn").join("bin"));
     }
@@ -493,7 +499,18 @@ fn is_launchable_file(path: &Path) -> bool {
 }
 
 pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
+    let mut search_paths = tool_install_search_paths(tool);
+    extend_from_cli_path_env(&mut search_paths, effective_path_os());
+    for path in super::manager_bin_paths() {
+        push_unique_path(&mut search_paths, path);
+    }
+    search_paths.into_iter().collect()
+}
+
+/// Paths added by discovery itself, before the user's PATH and manager cache.
+fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
     let home = crate::config::get_home_dir();
+    let platform = current_install_platform();
 
     // 常见的安装路径（原生安装优先）
     // Preserve search priority without scanning all previous paths for every insertion.
@@ -504,8 +521,8 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         }
     }
     #[cfg(not(target_os = "windows"))]
-    if tool == "hermes" && !home.as_os_str().is_empty() {
-        push_unique_path(&mut search_paths, home.join(".nix-profile/bin"));
+    if tool_documents_install_channel(tool, "nix", platform) && !home.as_os_str().is_empty() {
+        push_unique_path(&mut search_paths, home.join(".nix-profile").join("bin"));
     }
     if tool == "grok" {
         let extra_paths = grok_extra_search_paths(&home, std::env::var_os("GROK_BIN_DIR"));
@@ -531,13 +548,22 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
             crate::qoder_config::data_dir(edition).join("bin"),
         );
     }
-    if matches!(tool, "omp" | "codebuddy" | "openclaw") {
-        // A Bun global install (`bun install -g @oh-my-pi/pi-coding-agent`) puts
-        // the launcher in Bun's global bin, which is not on the PATH a GUI process
-        // inherits — same reason OpenCode scans it. The official installer's
-        // prebuilt binary (`~/.local/bin`) and Homebrew are covered below.
+    if tool_documents_install_channel(tool, "bun", platform) {
+        if let Some(bun_install) =
+            manager_directory_env("BUN_INSTALL").filter(|path| path.is_absolute())
+        {
+            push_unique_path(&mut search_paths, bun_install.join("bin"));
+        }
         if !home.as_os_str().is_empty() {
             push_unique_path(&mut search_paths, home.join(".bun").join("bin"));
+        }
+    }
+    if tool_documents_install_channel(tool, "vite", platform) {
+        if let Some(vp_home) = manager_directory_env("VP_HOME").filter(|path| path.is_absolute()) {
+            push_unique_path(&mut search_paths, vp_home.join("bin"));
+        }
+        if !home.as_os_str().is_empty() {
+            push_unique_path(&mut search_paths, home.join(".vite-plus").join("bin"));
         }
     }
     if tool == "pi" {
@@ -649,7 +675,19 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         // drop the user PATH (#6061), so add them explicitly here. Placed ahead
         // of the npm directory so a native install wins over a stale npm shim
         // (#4701).
-        if let Some(local_data) = dirs::data_local_dir() {
+        let local_data_dirs: Vec<PathBuf> = {
+            let mut dirs_set = IndexSet::new();
+            if let Some(local_app_data) =
+                manager_directory_env("LOCALAPPDATA").filter(|path| !path.as_os_str().is_empty())
+            {
+                push_unique_path(&mut dirs_set, local_app_data);
+            }
+            if let Some(local_data) = dirs::data_local_dir() {
+                push_unique_path(&mut dirs_set, local_data);
+            }
+            dirs_set.into_iter().collect()
+        };
+        for local_data in &local_data_dirs {
             if tool == "codex" {
                 // OpenAI Codex Installer.exe / .msi standalone install location
                 // (#6061, #6047).
@@ -674,6 +712,14 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
                 // Antigravity CLI official install.ps1 location.
                 push_unique_path(&mut search_paths, local_data.join("agy").join("bin"));
             }
+            if tool == "codebuddy" {
+                // CodeBuddy CLI official install.ps1 location.
+                push_unique_path(&mut search_paths, local_data.join("codebuddy").join("bin"));
+            }
+            if tool == "copilot" {
+                // GitHub Copilot CLI official per-user MSI install location (also used by VS Code copilot-shim).
+                push_unique_path(&mut search_paths, local_data.join("GitHubCopilotCLI"));
+            }
         }
         if tool == "agy" && !home.as_os_str().is_empty() {
             // The Antigravity desktop installer ships `agy.exe` here without
@@ -697,7 +743,7 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
             }
         }
         if tool == "hermes" {
-            if let Some(local_data) = dirs::data_local_dir() {
+            for local_data in &local_data_dirs {
                 let programs_python = local_data.join("Programs").join("Python");
                 if programs_python.exists() {
                     if let Ok(entries) = std::fs::read_dir(&programs_python) {
@@ -716,6 +762,28 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
             std::path::PathBuf::from("C:\\Program Files\\nodejs"),
         );
         extend_windows_cli_manager_search_paths(&mut search_paths, &home);
+        if tool_documents_install_channel(tool, "winget", "windows") {
+            for local_data in &local_data_dirs {
+                push_unique_path(
+                    &mut search_paths,
+                    local_data.join("Microsoft").join("WinGet").join("Links"),
+                );
+            }
+        }
+        if tool_documents_install_channel(tool, "choco", "windows") {
+            push_env_child_dir(
+                &mut search_paths,
+                std::env::var_os("ChocolateyInstall"),
+                "bin",
+            );
+            let program_data = std::env::var_os("ProgramData")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::path::PathBuf::from("C:\\ProgramData"));
+            push_unique_path(
+                &mut search_paths,
+                program_data.join("chocolatey").join("bin"),
+            );
+        }
     }
 
     let fnm_base = home.join(".local").join("state").join("fnm_multishells");
@@ -755,12 +823,7 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         }
     }
 
-    let path_env = effective_path_os();
-    extend_from_cli_path_env(&mut search_paths, path_env);
-    for path in super::manager_bin_paths() {
-        push_unique_path(&mut search_paths, path);
-    }
-    search_paths.into_iter().collect()
+    search_paths
 }
 
 #[cfg(target_os = "windows")]
@@ -1312,6 +1375,10 @@ pub(super) fn infer_install_source(path: &Path) -> &'static str {
         "scoop"
     } else if s.contains("/microsoft/winget/packages/") || s.contains("/microsoft/winget/links/") {
         "winget"
+    } else if s.contains("/chocolatey/bin/") || s.contains("/chocolatey/lib/") {
+        "choco"
+    } else if s.contains("/nix/store/") || s.contains("/.nix-profile/") {
+        "nix"
     } else if s.contains("/library/python")
         || s.contains("/scripts/")
         || s.contains("/site-packages/")
@@ -1361,15 +1428,16 @@ pub(super) fn npm_global_package(
         && !is_native_executable(launcher))
     .then(|| std::fs::read_to_string(launcher).ok())
     .flatten()
-    .map(|script| script.replace('\\', "/"));
+    .map(|script| script.replace('\\', "/").to_ascii_lowercase());
     let mut owners = npm_package_candidates(tool).filter_map(|package| {
         let package_dir = std::fs::canonicalize(modules.join(package)).ok()?;
         let manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(package_dir.join("package.json")).ok()?).ok()?;
+        let pkg_lower = package.to_ascii_lowercase();
         let owns_launcher = real.starts_with(&package_dir)
             || shim
                 .as_ref()
-                .is_some_and(|script| script.contains(&format!("node_modules/{package}/")));
+                .is_some_and(|script| script.contains(&format!("node_modules/{pkg_lower}/")));
         (owns_launcher && manifest.get("name")?.as_str() == Some(package)).then_some(manifest)
     });
     let manifest = owners.next()?;
@@ -1446,6 +1514,25 @@ pub(super) fn desktop_managed_agy_cli(tool: &str, launcher: &Path, real: &Path) 
     launcher == expected || real == expected_real || real == expected
 }
 
+/// DeepSeek Harness 桌面版自带的命令行，由桌面应用自己更新：macOS 是
+/// `<App>.app/Contents/Resources/runtime/cli/bin/dsh`（经 `/usr/local/bin/dsh` 软链暴露），
+/// Windows 是 `<install>/resources/runtime/cli/bin/dsh.cmd`。同级要有它的
+/// `command-manager.js`，免得把目录名碰巧相同的普通安装算进来。
+fn is_dsh_desktop_cli(tool: &str, real: &Path) -> bool {
+    let path = real
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    tool == "dsh"
+        && ["/dsh", "/dsh.cmd"]
+            .iter()
+            .any(|name| path.ends_with(&format!("/resources/runtime/cli/bin{name}")))
+        && real
+            .ancestors()
+            .nth(2)
+            .is_some_and(|cli| cli.join("command-manager.js").is_file())
+}
+
 /// Read installer metadata without letting a damaged receipt allocate arbitrary memory.
 fn install_json(path: &Path) -> Option<serde_json::Value> {
     use std::io::Read;
@@ -1465,19 +1552,182 @@ fn install_json(path: &Path) -> Option<serde_json::Value> {
         .flatten()
 }
 
+fn read_bounded_launcher_text(launcher: &Path) -> Option<String> {
+    use std::io::Read;
+    const LIMIT: u64 = 32 * 1024;
+    if !std::fs::metadata(launcher).is_ok_and(|meta| meta.is_file() && meta.len() <= LIMIT)
+        || is_native_executable(launcher)
+    {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    if std::fs::File::open(launcher)
+        .and_then(|file| file.take(LIMIT + 1).read_to_end(&mut bytes))
+        .is_err()
+        || bytes.len() > LIMIT as usize
+    {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn manifest_declares_tool_bin(tool: &str, package: &str, manifest: &serde_json::Value) -> bool {
+    match manifest.get("bin") {
+        Some(serde_json::Value::Object(map)) => {
+            map.get(tool).and_then(|value| value.as_str()).is_some()
+        }
+        Some(serde_json::Value::String(_)) => package.rsplit('/').next().unwrap_or(package) == tool,
+        _ => false,
+    }
+}
+
+fn collect_pnpm_layout_dirs(root: &Path, include_root: bool) -> Vec<(PathBuf, PathBuf)> {
+    let mut dirs = Vec::new();
+    if include_root {
+        dirs.push((root.to_path_buf(), root.to_path_buf()));
+    }
+    if let Ok(entries) = std::fs::read_dir(root.join("global")) {
+        for entry in entries.take(16).flatten() {
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let version_dir = entry.path();
+            dirs.push((root.to_path_buf(), version_dir.clone()));
+            if let Ok(sub_entries) = std::fs::read_dir(&version_dir) {
+                for sub in sub_entries.take(128).flatten() {
+                    // pnpm 11+ 的启动脚本经哈希符号链接指向真实目录
+                    if sub.path().is_dir() {
+                        dirs.push((root.to_path_buf(), sub.path()));
+                    }
+                }
+            }
+        }
+    }
+    dirs
+}
+
+pub(super) fn pnpm_global_package(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+) -> Option<(PathBuf, &'static str, serde_json::Value)> {
+    let bin = launcher.parent()?;
+    let mut layout_dirs = Vec::new();
+    if bin
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+    {
+        if let Some(parent) = bin.parent() {
+            layout_dirs.extend(collect_pnpm_layout_dirs(parent, false));
+        }
+    }
+    layout_dirs.extend(collect_pnpm_layout_dirs(bin, true));
+    let launcher_text = read_bounded_launcher_text(launcher)
+        .map(|script| script.replace('\\', "/").to_ascii_lowercase());
+    let owners = layout_dirs.into_iter().flat_map(|(root, layout_dir)| {
+        let project = install_json(&layout_dir.join("package.json"))?;
+        let modules = layout_dir.join("node_modules");
+        let rel_prefix = layout_dir
+            .strip_prefix(&root)
+            .ok()
+            .filter(|rel| !rel.as_os_str().is_empty())
+            .map(|rel| {
+                let mut s = rel
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .to_ascii_lowercase();
+                if !s.ends_with('/') {
+                    s.push('/');
+                }
+                s
+            })
+            .unwrap_or_default();
+        let found = npm_package_candidates(tool)
+            .filter_map(|package| {
+                project.get("dependencies")?.get(package)?;
+                let directory = modules.join(package).canonicalize().ok()?;
+                let manifest = install_json(&directory.join("package.json"))?;
+                if manifest.get("name")?.as_str()? != package {
+                    return None;
+                }
+                let pkg_lower = package.to_ascii_lowercase();
+                let pkg_plus = pkg_lower.replace('/', "+");
+                let owns = real.starts_with(&directory)
+                    || launcher_text.as_ref().is_some_and(|text| {
+                        text.contains(&format!("{rel_prefix}node_modules/{pkg_lower}/"))
+                            || text.contains(&format!("{rel_prefix}node_modules/.pnpm/{pkg_plus}@"))
+                            || text.contains(&format!("{rel_prefix}.pnpm/{pkg_plus}@"))
+                    });
+                owns.then_some((root.clone(), package, directory, manifest))
+            })
+            .collect::<Vec<_>>();
+        Some(found)
+    });
+    let mut seen = std::collections::HashSet::new();
+    let mut unique_owners = Vec::new();
+    for (root, package, directory, manifest) in owners.flatten() {
+        if seen.insert((root.clone(), package, directory)) {
+            unique_owners.push((root, package, manifest));
+        }
+    }
+    let mut flat = unique_owners.into_iter();
+    let (root, package, manifest) = flat.next()?;
+    flat.next().is_none().then_some((root, package, manifest))
+}
+
+pub(super) fn bun_global_package(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+) -> Option<(PathBuf, &'static str, serde_json::Value)> {
+    let bin = launcher.parent()?;
+    if !bin
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+    {
+        return None;
+    }
+    let bun_root = bin.parent()?;
+    let global_dir = bun_root.join("install").join("global");
+    let project = install_json(&global_dir.join("package.json"))?;
+    let modules = global_dir.join("node_modules");
+    let windows_bun_shim = bin.join("bun.exe").is_file()
+        && launcher
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+    let mut owners = npm_package_candidates(tool).filter_map(|package| {
+        project.get("dependencies")?.get(package)?;
+        let directory = modules.join(package).canonicalize().ok()?;
+        let manifest = install_json(&directory.join("package.json"))?;
+        if manifest.get("name")?.as_str()? != package {
+            return None;
+        }
+        let owns = real.starts_with(&directory)
+            || (windows_bun_shim && manifest_declares_tool_bin(tool, package, &manifest));
+        owns.then_some((package, manifest))
+    });
+    let (package, manifest) = owners.next()?;
+    owners
+        .next()
+        .is_none()
+        .then(|| (bun_root.to_path_buf(), package, manifest))
+}
+
 /// A Yarn lockfile alone also exists in projects. Require the configured global
 /// root, its dependency declaration, and the expected package owning the target.
-fn yarn_global_manifest(
+fn yarn_global_manifest_with_package(
     tool: &str,
     launcher: &Path,
     real: &Path,
     global: &Path,
-) -> Option<serde_json::Value> {
+) -> Option<(&'static str, serde_json::Value)> {
     if !global.is_absolute() || !global.join("yarn.lock").is_file() {
         return None;
     }
     let project = install_json(&global.join("package.json"))?;
-    npm_package_candidates(tool).find_map(|package| {
+    let mut owners = npm_package_candidates(tool).filter_map(|package| {
         project.get("dependencies")?.get(package)?;
         let directory = global
             .join("node_modules")
@@ -1490,8 +1740,20 @@ fn yarn_global_manifest(
         }
         let owns = real.starts_with(&directory)
             || yarn_cmd_points_to_package(tool, launcher, &directory, &manifest);
-        owns.then_some(manifest)
-    })
+        owns.then_some((package, manifest))
+    });
+    let found = owners.next()?;
+    owners.next().is_none().then_some(found)
+}
+
+#[allow(dead_code)]
+fn yarn_global_manifest(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+    global: &Path,
+) -> Option<serde_json::Value> {
+    yarn_global_manifest_with_package(tool, launcher, real, global).map(|(_, manifest)| manifest)
 }
 
 /// Yarn Classic's cmd-shim embeds a quoted path relative to %~dp0. Verify
@@ -1526,21 +1788,10 @@ fn yarn_cmd_points_to_package(
     let Some(parent) = launcher.parent() else {
         return false;
     };
-    use std::io::Read;
-    if !std::fs::metadata(launcher).is_ok_and(|meta| meta.is_file() && meta.len() <= 32 * 1024) {
-        return false;
-    }
-    let mut bytes = Vec::new();
-    if std::fs::File::open(launcher)
-        .and_then(|file| file.take(32 * 1024 + 1).read_to_end(&mut bytes))
-        .is_err()
-        || bytes.len() > 32 * 1024
-    {
-        return false;
-    }
-    let Ok(script) = String::from_utf8(bytes) else {
+    let Some(text) = read_bounded_launcher_text(launcher) else {
         return false;
     };
+    let script = text.replace('\\', "/");
     script.split('"').skip(1).step_by(2).any(|quoted| {
         let quoted = quoted.replace('\\', "/");
         let relative = quoted
@@ -1556,46 +1807,44 @@ fn yarn_cmd_points_to_package(
 
 /// Vite+ shims all resolve to `vp`, not the installed CLI. Match the bin receipt
 /// and package manifest; never interpret an arbitrary vp symlink as an installed app.
-fn vite_global_manifest(tool: &str, launcher: &Path, real: &Path) -> Option<serde_json::Value> {
+fn vite_global_dirs(launcher: &Path) -> Option<(PathBuf, PathBuf)> {
     let home = crate::config::get_home_dir();
-    let (bin, data) =
-        if let Some(root) = manager_directory_env("VP_HOME").filter(|root| root.is_absolute()) {
-            (root.join("bin"), root)
-        } else if std::fs::symlink_metadata(home.join(".vite-plus/current")).is_ok() {
-            let root = home.join(".vite-plus");
-            (root.join("bin"), root)
-        } else if let (Some(bin), Some(data), Some(cache)) = (
-            manager_directory_env("VP_BIN_DIR"),
-            manager_directory_env("VP_DATA_DIR"),
-            manager_directory_env("VP_CACHE_DIR"),
-        ) {
-            if !bin.is_absolute() || !data.is_absolute() || !cache.is_absolute() {
-                return None;
-            }
-            (bin, data)
+    if let Some(root) = manager_directory_env("VP_HOME").filter(|root| root.is_absolute()) {
+        Some((root.join("bin"), root))
+    } else if std::fs::symlink_metadata(home.join(".vite-plus/current")).is_ok() {
+        let root = home.join(".vite-plus");
+        Some((root.join("bin"), root))
+    } else if let (Some(bin), Some(data), Some(cache)) = (
+        manager_directory_env("VP_BIN_DIR"),
+        manager_directory_env("VP_DATA_DIR"),
+        manager_directory_env("VP_CACHE_DIR"),
+    ) {
+        if !bin.is_absolute() || !data.is_absolute() || !cache.is_absolute() {
+            return None;
+        }
+        Some((bin, data))
+    } else {
+        let bin = launcher.parent()?;
+        let root = bin.parent()?;
+        if root.join(".vp-owned").exists() {
+            Some((bin.to_path_buf(), root.to_path_buf()))
         } else {
-            let bin = launcher.parent()?;
-            let root = bin.parent()?;
-            if root.join(".vp-owned").exists() {
-                (bin.to_path_buf(), root.to_path_buf())
-            } else {
-                let data = manager_directory_env("XDG_DATA_HOME")
-                    .filter(|path| path.is_absolute())
-                    .unwrap_or_else(|| home.join(".local/share"))
-                    .join("vite-plus");
-                (data.join("bin"), data)
-            }
-        };
-    vite_global_manifest_at(tool, launcher, real, &bin, &data)
+            let data = manager_directory_env("XDG_DATA_HOME")
+                .filter(|path| path.is_absolute())
+                .unwrap_or_else(|| home.join(".local/share"))
+                .join("vite-plus");
+            Some((data.join("bin"), data))
+        }
+    }
 }
 
-fn vite_global_manifest_at(
+fn vite_global_manifest_with_package_at(
     tool: &str,
     launcher: &Path,
     real: &Path,
     bin: &Path,
     data: &Path,
-) -> Option<serde_json::Value> {
+) -> Option<(&'static str, serde_json::Value)> {
     if launcher.parent()?.canonicalize().ok()? != bin.canonicalize().ok()?
         || !["vp", "vp.exe"]
             .iter()
@@ -1604,13 +1853,11 @@ fn vite_global_manifest_at(
         return None;
     }
     let receipt = install_json(&data.join("bins").join(format!("{tool}.json")))?;
-    let package = receipt.get("package")?.as_str()?;
-    if receipt.get("name")?.as_str()? != tool
-        || receipt.get("source")?.as_str()? != "vp"
-        || !npm_package_candidates(tool).any(|expected| expected == package)
-    {
+    let package_name = receipt.get("package")?.as_str()?;
+    if receipt.get("name")?.as_str()? != tool || receipt.get("source")?.as_str()? != "vp" {
         return None;
     }
+    let package = npm_package_candidates(tool).find(|expected| *expected == package_name)?;
     let version = receipt.get("version")?.as_str()?;
     // Release directories have opaque IDs. Bound the scan and do not follow
     // package-directory symlinks outside this manager's store.
@@ -1634,10 +1881,33 @@ fn vite_global_manifest_at(
         if manifest.get("name").and_then(|value| value.as_str()) == Some(package)
             && manifest.get("version").and_then(|value| value.as_str()) == Some(version)
         {
-            return Some(manifest);
+            return Some((package, manifest));
         }
     }
     None
+}
+
+#[allow(dead_code)]
+fn vite_global_manifest_at(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+    bin: &Path,
+    data: &Path,
+) -> Option<serde_json::Value> {
+    vite_global_manifest_with_package_at(tool, launcher, real, bin, data)
+        .map(|(_, manifest)| manifest)
+}
+
+pub(super) fn vite_global_package(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+) -> Option<(PathBuf, PathBuf, &'static str, serde_json::Value)> {
+    let (bin, data) = vite_global_dirs(launcher)?;
+    let (package, manifest) =
+        vite_global_manifest_with_package_at(tool, launcher, real, &bin, &data)?;
+    Some((bin, data, package, manifest))
 }
 
 fn manager_directory_env(key: &str) -> Option<PathBuf> {
@@ -1686,17 +1956,16 @@ fn yarn_global_dir() -> PathBuf {
     })
 }
 
-pub(super) fn alternate_global_manifest(
+pub(super) fn yarn_global_package(
     tool: &str,
     launcher: &Path,
     real: &Path,
-) -> Option<(&'static str, serde_json::Value)> {
+) -> Option<(PathBuf, &'static str, serde_json::Value)> {
     let global = yarn_global_dir();
-    if let Some(manifest) = yarn_global_manifest(tool, launcher, real, &global) {
-        return Some(("yarn", manifest));
-    }
-    if let Some(manifest) = vite_global_manifest(tool, launcher, real) {
-        return Some(("vite", manifest));
+    if let Some((package, manifest)) =
+        yarn_global_manifest_with_package(tool, launcher, real, &global)
+    {
+        return Some((global, package, manifest));
     }
     // Ask Yarn itself for .yarnrc-derived global-folder settings. The shared
     // bounded cache avoids spawning one manager process for every app.
@@ -1711,10 +1980,74 @@ pub(super) fn alternate_global_manifest(
         .flatten()
         .filter(|path| path != &global)
     {
-        return yarn_global_manifest(tool, launcher, real, &configured)
-            .map(|manifest| ("yarn", manifest));
+        return yarn_global_manifest_with_package(tool, launcher, real, &configured)
+            .map(|(package, manifest)| (configured, package, manifest));
     }
     None
+}
+
+pub(super) fn alternate_global_manifest(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+) -> Option<(&'static str, serde_json::Value)> {
+    if let Some((_, _, manifest)) = pnpm_global_package(tool, launcher, real) {
+        return Some(("pnpm", manifest));
+    }
+    if let Some((_, _, manifest)) = bun_global_package(tool, launcher, real) {
+        return Some(("bun", manifest));
+    }
+    if let Some((_, _, manifest)) = yarn_global_package(tool, launcher, real) {
+        return Some(("yarn", manifest));
+    }
+    if let Some((_, _, _, manifest)) = vite_global_package(tool, launcher, real) {
+        return Some(("vite", manifest));
+    }
+    None
+}
+
+fn is_versioned_codebuddy(root: PathBuf, real: &Path, allow_exe: bool) -> bool {
+    root.canonicalize()
+        .ok()
+        .and_then(|canon| real.strip_prefix(canon).ok().map(Path::to_path_buf))
+        .is_some_and(|relative| {
+            relative.components().count() == 2
+                && relative
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| {
+                        name == "codebuddy"
+                            || (allow_exe && name.eq_ignore_ascii_case("codebuddy.exe"))
+                    })
+        })
+}
+
+fn is_codebuddy_script_install(real: &Path, home: &Path, local_data: Option<&Path>) -> bool {
+    if is_versioned_codebuddy(
+        home.join(".local")
+            .join("share")
+            .join("codebuddy")
+            .join("versions"),
+        real,
+        cfg!(target_os = "windows"),
+    ) {
+        return true;
+    }
+    let Some(local_data) = local_data else {
+        return false;
+    };
+    is_versioned_codebuddy(
+        local_data.join("codebuddy").join("Data").join("versions"),
+        real,
+        true,
+    ) || local_data
+        .join("codebuddy")
+        .join("bin")
+        .join("codebuddy.exe")
+        .canonicalize()
+        .ok()
+        .as_deref()
+        == Some(real)
 }
 
 pub(super) fn additional_script_install(tool: &str, launcher: &Path, real: &Path) -> bool {
@@ -1736,12 +2069,16 @@ fn additional_script_install_at(tool: &str, launcher: &Path, real: &Path, home: 
         return is_pi_managed_install(&launcher.to_string_lossy());
     }
     if tool == "hermes" {
-        return [launcher, real].iter().any(|path| {
-            path.to_string_lossy()
-                .replace('\\', "/")
-                .to_ascii_lowercase()
-                .contains("/.hermes/")
-        });
+        let in_hermes_home = |text: &str| {
+            let text = text.replace('\\', "/").to_ascii_lowercase();
+            text.contains("/.hermes/") || text.contains("/appdata/local/hermes/")
+        };
+        // The installer writes a small launcher script that execs the checkout.
+        return in_hermes_home(&launcher.to_string_lossy())
+            || in_hermes_home(&real.to_string_lossy())
+            || (!is_native_executable(real)
+                && std::fs::metadata(real).is_ok_and(|meta| meta.len() < 4096)
+                && std::fs::read_to_string(real).is_ok_and(|body| in_hermes_home(&body)));
     }
     if tool == "openclaw" {
         return real
@@ -1757,13 +2094,14 @@ fn additional_script_install_at(tool: &str, launcher: &Path, real: &Path, home: 
         "grok" => {
             #[cfg(not(target_os = "windows"))]
             {
+                let under_grok_dir = home
+                    .join(".grok/downloads")
+                    .canonicalize()
+                    .ok()
+                    .is_some_and(|root| real.starts_with(root));
                 launcher.file_name().is_some_and(|name| name == "grok")
                     && launcher.canonicalize().ok().as_deref() == Some(real)
-                    && home
-                        .join(".grok/downloads")
-                        .canonicalize()
-                        .ok()
-                        .is_some_and(|root| real.starts_with(root))
+                    && under_grok_dir
                     && is_grok_native_install(&launcher.to_string_lossy(), &real.to_string_lossy())
             }
             #[cfg(target_os = "windows")]
@@ -1775,22 +2113,16 @@ fn additional_script_install_at(tool: &str, launcher: &Path, real: &Path, home: 
                     && is_grok_native_install(&launcher.to_string_lossy(), &real.to_string_lossy())
             }
         }
-        "codebuddy" => home
-            .join(".local/share/codebuddy/versions")
-            .canonicalize()
-            .ok()
-            .and_then(|root| real.strip_prefix(root).ok().map(Path::to_path_buf))
-            .is_some_and(|relative| {
-                relative.components().count() == 2
-                    && relative
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| {
-                            name == "codebuddy"
-                                || (cfg!(target_os = "windows")
-                                    && name.eq_ignore_ascii_case("codebuddy.exe"))
-                        })
-            }),
+        "codebuddy" => {
+            #[cfg(target_os = "windows")]
+            {
+                is_codebuddy_script_install(real, home, dirs::data_local_dir().as_deref())
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                is_codebuddy_script_install(real, home, None)
+            }
+        }
         "omp" => is_omp_standalone_install(launcher, real),
         "agy" => {
             #[cfg(target_os = "macos")]
@@ -1831,6 +2163,40 @@ fn additional_script_install_at(tool: &str, launcher: &Path, real: &Path, home: 
     }
 }
 
+#[cfg(target_os = "windows")]
+pub(super) fn is_copilot_windows_msi_install(launcher: &Path, real: &Path) -> bool {
+    let Some(local_data) = std::env::var_os("LOCALAPPDATA")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(dirs::data_local_dir)
+    else {
+        return false;
+    };
+    is_copilot_windows_msi_install_at(launcher, real, &local_data)
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn is_copilot_windows_msi_install_at(
+    _launcher: &Path,
+    real: &Path,
+    local_data: &Path,
+) -> bool {
+    if !is_native_executable(real) {
+        return false;
+    }
+    let expected = local_data.join("GitHubCopilotCLI").join("copilot.exe");
+    if !std::fs::symlink_metadata(&expected).is_ok_and(|meta| meta.file_type().is_file()) {
+        return false;
+    }
+    let normalize = |path: &Path| {
+        let s = path.to_string_lossy().replace('\\', "/");
+        s.strip_prefix("//?/").unwrap_or(&s).to_ascii_lowercase()
+    };
+    let expected_real = std::fs::canonicalize(&expected).unwrap_or(expected);
+    let real_resolved = std::fs::canonicalize(real).unwrap_or_else(|_| real.to_path_buf());
+    normalize(&real_resolved) == normalize(&expected_real)
+}
+
 /// Resolved files establish bundle and Homebrew ownership. Keep the launcher
 /// path for version manager shims such as nvm, Volta, and fnm.
 pub(super) fn infer_install_source_for_install(
@@ -1850,7 +2216,7 @@ pub(super) fn infer_install_source_for_install(
     if desktop_managed_codex_cli(tool, real) {
         return "desktop";
     }
-    if desktop_managed_agy_cli(tool, launcher, real) {
+    if desktop_managed_agy_cli(tool, launcher, real) || is_dsh_desktop_cli(tool, real) {
         return "desktop";
     }
     // A Homebrew-installed Volta template owns the shim, not its npm app.
@@ -1862,6 +2228,25 @@ pub(super) fn infer_install_source_for_install(
     }
     if real_s.contains("/cellar/") || real_s.contains("/caskroom/") {
         return "homebrew";
+    }
+    #[cfg(target_os = "windows")]
+    if scoop_shim_app(&launcher.to_string_lossy()).is_some() {
+        return "scoop";
+    }
+    #[cfg(target_os = "macos")]
+    if (launcher.starts_with("/opt/local/") || real.starts_with("/opt/local/"))
+        && Path::new("/opt/local/bin/port").is_file()
+    {
+        return "macports";
+    }
+    #[cfg(not(target_os = "windows"))]
+    if real.starts_with("/nix/store")
+        || launcher.to_string_lossy().contains("/.nix-profile/")
+        || (tool == "hermes"
+            && dirs::home_dir()
+                .is_some_and(|home| launcher == home.join(".nix-profile/bin/hermes")))
+    {
+        return "nix";
     }
     if super::tool_uninstall::qoder_native_bin_dir(tool, real).is_some()
         && is_native_executable(real)
@@ -1879,15 +2264,15 @@ pub(super) fn infer_install_source_for_install(
     {
         return script_source;
     }
-    let launcher_source = infer_install_source(launcher);
-    if matches!(
-        launcher_source,
-        "homebrew" | "system" | "nvm" | "fnm" | "volta" | "mise"
-    ) && npm_global_package(tool, launcher, real, cfg!(target_os = "windows")).is_some()
-    {
-        return "npm";
+    #[cfg(target_os = "windows")]
+    if tool == "copilot" && is_copilot_windows_msi_install(launcher, real) {
+        return "msi";
     }
-    if additional_script_install(tool, launcher, real) {
+    // npm can own a prefix inside `~/.openclaw`; its package evidence wins.
+    if additional_script_install(tool, launcher, real)
+        && !(tool == "openclaw"
+            && npm_global_package(tool, launcher, real, cfg!(target_os = "windows")).is_some())
+    {
         return script_source;
     }
     if tool == "kimi"
@@ -1896,13 +2281,11 @@ pub(super) fn infer_install_source_for_install(
     {
         return script_source;
     }
-    #[cfg(not(target_os = "windows"))]
-    if real.starts_with("/nix/store")
-        || (tool == "hermes"
-            && dirs::home_dir()
-                .is_some_and(|home| launcher == home.join(".nix-profile/bin/hermes")))
+    let launcher_source = infer_install_source(launcher);
+    if !matches!(launcher_source, "winget" | "choco" | "pnpm" | "bun")
+        && npm_global_package(tool, launcher, real, cfg!(target_os = "windows")).is_some()
     {
-        return "nix";
+        return "npm";
     }
     // A Homebrew prefix can also contain unrelated launchers. The resolved
     // Cellar/Caskroom path above is the evidence that Homebrew owns this copy.
@@ -2401,6 +2784,14 @@ fn locate_tool_installations(
                 &mut path_default,
                 CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
             );
+            #[cfg(target_os = "windows")]
+            let (tool_path, real) = resolve_nvm_windows_proxy_install(
+                tool,
+                tool_path,
+                real,
+                &search_paths,
+                &mut path_default,
+            );
             if only_path.is_some_and(|path| path != tool_path) || !seen.insert(real.clone()) {
                 continue;
             }
@@ -2421,6 +2812,85 @@ fn locate_tool_installations(
     // PATH 默认那处排最前，UI 一眼看到"命令行默认用的是哪处"。
     installs.sort_by_key(|i| std::cmp::Reverse(i.is_path_default));
     (installs, path_default)
+}
+
+/// NVM for Windows 2.x 的 shim 模式给每个全局 CLI 在 `<nvm>\.shim`（PATH 上是指向它的
+/// `.nodejs` 目录联接）放一份 `<nvm>\proxy.exe` 的拷贝，运行时转发到某个
+/// `<nvm>\installs\v<版本>` 下的真实入口。拷贝不是软链，canonicalize 去不了重，于是和
+/// npm 入口算成两处安装（#10710）。返回这类代理所属的 nvm 根目录；只认与根目录
+/// `proxy.exe` 逐字节相同的 `.exe`，其它文件一律不算。
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn nvm_windows_proxy_root(launcher: &Path, real: &Path) -> Option<std::path::PathBuf> {
+    const MAX_PROXY_BYTES: u64 = 64 * 1024 * 1024;
+    if !launcher
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return None;
+    }
+    // 从入口（`.nodejs\x.exe`）而不是真身取根目录：真身带 `\\?\` 前缀，拼出的
+    // `installs` 入口会原样进界面和探测命令。
+    let root = launcher.parent()?.parent()?;
+    let proxy = root.join("proxy.exe");
+    let len = std::fs::metadata(real).ok()?.len();
+    if len == 0 || len > MAX_PROXY_BYTES || std::fs::metadata(&proxy).ok()?.len() != len {
+        return None;
+    }
+    (std::fs::read(real).ok()? == std::fs::read(&proxy).ok()?).then(|| root.to_path_buf())
+}
+
+/// 代理转发到的真实入口：nvm 根目录 `installs` 下恰好只有一个版本装了该工具（和搜索
+/// 目录一样 `.cmd` 优先），且那个版本目录就在搜索目录里（PATH 或当前 Node 的
+/// `npm prefix -g`，即正在用的版本）时取那处，路径按搜索目录的写法返回。多个 Node 版本
+/// 各装了一份、或装了的版本不是正在用的版本时，无从确认代理转发到哪里（还会按
+/// `.nvmrc` 变），返回 None，代理照旧单独列出。
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn nvm_windows_proxy_target(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+    search_paths: &[std::path::PathBuf],
+) -> Option<std::path::PathBuf> {
+    let root = nvm_windows_proxy_root(launcher, real)?;
+    let mut targets = std::fs::read_dir(root.join("installs"))
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|dir| dir.is_dir())
+        .filter_map(|dir| {
+            tool_executable_candidates(tool, &dir)
+                .into_iter()
+                .find(|path| path.is_file())
+        });
+    let target = match (targets.next(), targets.next()) {
+        (Some(target), None) => target,
+        _ => return None,
+    };
+    let version_dir = std::fs::canonicalize(target.parent()?).ok()?;
+    let dir = search_paths
+        .iter()
+        .find(|dir| std::fs::canonicalize(dir).ok().as_ref() == Some(&version_dir))?;
+    Some(dir.join(target.file_name()?))
+}
+
+/// 把 NVM for Windows 2.x 的代理换成它转发到的真实入口再去重（同 mise shim，#9515），
+/// 命令行默认入口若是代理也一并换掉。不是代理或判断不了时原样返回。
+#[cfg(any(target_os = "windows", test))]
+fn resolve_nvm_windows_proxy_install(
+    tool: &str,
+    tool_path: std::path::PathBuf,
+    real: std::path::PathBuf,
+    search_paths: &[std::path::PathBuf],
+    path_default: &mut Option<std::path::PathBuf>,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let Some(target) = nvm_windows_proxy_target(tool, &tool_path, &real, search_paths) else {
+        return (tool_path, real);
+    };
+    let target_real = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+    if path_default.as_ref() == Some(&real) {
+        *path_default = Some(target_real.clone());
+    }
+    (target, target_real)
 }
 
 /// 枚举工具在系统中的所有安装（不短路），并对每个去重后的真实可执行文件都跑一次
@@ -2550,7 +3020,7 @@ pub(super) fn list_tool_install_locations(tool: &str) -> Vec<ToolInstallLocation
 /// 安装（#9515）。换成 mise 自己说的真身（入口与真身一起换）再去重；shim 模式下登录 shell
 /// 的默认入口也是 mise 本体，一并换成真身。不是 mise shim 或解析不了时原样返回。
 #[cfg(not(target_os = "windows"))]
-fn resolve_mise_shim_install(
+pub(super) fn resolve_mise_shim_install(
     tool: &str,
     tool_path: std::path::PathBuf,
     real: std::path::PathBuf,
@@ -2568,7 +3038,7 @@ fn resolve_mise_shim_install(
 }
 
 #[cfg(target_os = "windows")]
-fn resolve_mise_shim_install(
+pub(super) fn resolve_mise_shim_install(
     _tool: &str,
     tool_path: std::path::PathBuf,
     real: std::path::PathBuf,

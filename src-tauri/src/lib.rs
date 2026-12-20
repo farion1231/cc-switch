@@ -40,6 +40,8 @@ mod linux_fix;
 #[cfg(target_os = "linux")]
 mod linux_rendering;
 #[cfg(target_os = "linux")]
+mod linux_rpm_update;
+#[cfg(target_os = "linux")]
 mod linux_window_geometry;
 pub mod live;
 #[cfg(target_os = "macos")]
@@ -1212,8 +1214,8 @@ pub fn run() {
             {
                 #[cfg(target_os = "linux")]
                 {
-                    // Use Tauri's path API to get correct path (includes app identifier)
-                    // tauri-plugin-deep-link writes to: ~/.local/share/com.ccswitch.desktop/applications/cc-switch-handler.desktop
+                    // Use Tauri's path API: on Linux data_dir() is $XDG_DATA_HOME or ~/.local/share
+                    // tauri-plugin-deep-link writes to: ~/.local/share/applications/cc-switch-handler.desktop
                     // Only register if .desktop file doesn't exist to avoid overwriting user customizations
                     let should_register = app
                         .path()
@@ -1475,19 +1477,19 @@ pub fn run() {
                 }
                 // 启动流程走完：托盘这时才开始报「路由服务没在运行」，并记下退回直连的应用。
                 crate::tray::mark_startup_settled(&app_handle);
-                // Windows 上 AGY 扫描 skills 目录会跳过目录联接/符号链接，后台把存量链接修复为真实目录。
-                #[cfg(windows)]
+                // AGY 读不了链接进 skills 目录的技能（Windows 扫描时跳过，agy 1.5.29 起读文件被拦），
+                // 后台把旧版本建的链接修复为真实目录。
                 {
                     let db_for_agy_skills = state.db.clone();
                     tauri::async_runtime::spawn_blocking(move || {
-                        match crate::services::SkillService::repair_windows_agy_skill_links(
+                        match crate::services::SkillService::repair_agy_skill_links(
                             &db_for_agy_skills,
                         ) {
                             Ok(count) if count > 0 => {
-                                log::info!("✓ Windows AGY Skill 链接自愈完成，共修复 {count} 个");
+                                log::info!("✓ AGY Skill 链接自愈完成，共修复 {count} 个");
                             }
                             Ok(_) => {}
-                            Err(e) => log::warn!("Windows AGY Skill 链接自愈失败: {e}"),
+                            Err(e) => log::warn!("AGY Skill 链接自愈失败: {e}"),
                         }
                     });
                 }
@@ -1658,6 +1660,7 @@ pub fn run() {
             commands::import_default_config,
             commands::get_claude_desktop_status,
             commands::get_agy_desktop_status,
+            commands::get_dsh_desktop_status,
             commands::get_agy_admin_gateway_path,
             commands::get_claude_desktop_default_routes,
             commands::import_claude_desktop_providers_from_claude,
@@ -1908,12 +1911,12 @@ pub fn run() {
             commands::get_request_detail,
             commands::get_model_pricing,
             commands::update_model_pricing,
-            commands::update_model_pricing_batch,
             commands::delete_model_pricing,
             commands::get_models_dev_sync_config,
             commands::save_models_dev_sync_config,
             commands::record_models_dev_sync_result,
             commands::fetch_models_dev,
+            commands::fetch_modelinfo_dev,
             // Session usage sync
             commands::sync_session_usage,
             commands::rebuild_codex_usage,

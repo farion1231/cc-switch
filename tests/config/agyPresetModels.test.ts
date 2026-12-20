@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agyGatewayFromSettings,
-  agyGatewayIssue,
+  agyRowsWithIssue,
   agyGatewayToSettings,
 } from "@/components/providers/forms/AgyGatewayFields";
 import {
@@ -58,7 +58,7 @@ describe("Antigravity preset models", () => {
       expect(new Set(preset.agyModels).size).toBe(preset.agyModels!.length);
       const settings = agyPresetSettings(preset) as { gateway: unknown };
       const draft = agyGatewayFromSettings(settings);
-      expect(agyGatewayIssue(draft)).toBeNull();
+      expect(agyRowsWithIssue(draft)).toEqual([]);
       expect(agyGatewayToSettings(draft)).toEqual(settings.gateway);
     },
   );

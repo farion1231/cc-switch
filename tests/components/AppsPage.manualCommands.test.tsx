@@ -1,10 +1,11 @@
-import { vi, expect, it, describe } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, within, waitFor } from "@testing-library/react";
 import { waitForOverlayTransition } from "../utils/overlayTransition";
 import {
   mocks,
   openInstallCommands,
   mockToolInstallations,
+  report,
   deferred,
   candidate,
   missing,
@@ -200,7 +201,7 @@ describe("AppsPage install commands", () => {
       await user.click(dialog.getByRole("button", { name: "Antigravity CLI" }));
       await user.click(
         dialog.getByRole("button", {
-          name: "appsPage.installDownload Antigravity Desktop",
+          name: "appsPage.installDownloadPage Antigravity Desktop",
         }),
       );
       expect(mocks.openExternal).toHaveBeenLastCalledWith(
@@ -218,6 +219,7 @@ describe("AppsPage install commands", () => {
         "https://opencode.ai/docs/migrate-v1/",
       );
       await user.click(dialog.getByRole("button", { name: "common.close" }));
+      await waitForOverlayTransition();
 
       mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
         (await getVersions(tools)).map((result: ToolVersions[number]) =>
@@ -251,63 +253,96 @@ describe("AppsPage install commands", () => {
     }
   });
 
-  it("switches Qoder install commands between global and China editions on Windows and WSL", async () => {
-    const platform = vi
-      .spyOn(navigator, "userAgent", "get")
-      .mockReturnValue("Windows NT 10.0");
-    try {
-      missing.add("qoder");
-      const user = userEvent.setup();
-      await renderApps();
-      await openInstallCommands(user);
-      const dialog = within(screen.getByRole("dialog"));
+  it.each(["x86_64", "aarch64"])(
+    "switches Qoder editions on Windows %s and WSL",
+    async (arch) => {
+      const platform = vi
+        .spyOn(navigator, "userAgent", "get")
+        .mockReturnValue("Windows NT 10.0");
+      try {
+        vi.stubEnv("TAURI_ENV_ARCH", arch);
+        missing.add("qoder");
+        const user = userEvent.setup();
+        await renderApps();
+        await openInstallCommands(user);
+        const dialog = within(screen.getByRole("dialog"));
 
-      expect(dialog.queryByRole("button", { name: "Qoder CLI CN" })).toBeNull();
-      await user.click(dialog.getByRole("button", { name: "Qoder CLI" }));
-      expect(
-        dialog.getByText("appsPage.installAlreadyInstalled"),
-      ).toBeVisible();
-      expect(
-        dialog.getByText("irm https://qoder.cn/install.ps1 | iex"),
-      ).toBeVisible();
-      expect(
-        dialog.getByText(
-          "curl -fsSL https://qoder.cn/install.cmd -o install.cmd && install.cmd",
-        ),
-      ).toBeVisible();
+        expect(
+          dialog.queryByRole("button", { name: "Qoder CLI CN" }),
+        ).toBeNull();
+        await user.click(dialog.getByRole("button", { name: "Qoder CLI" }));
+        expect(
+          dialog.getByText("appsPage.installAlreadyInstalled"),
+        ).toBeVisible();
+        if (arch === "aarch64") {
+          await user.click(
+            dialog.getByRole("button", {
+              name: "appsPage.installDownload Windows ARM64",
+            }),
+          );
+          expect(mocks.openExternal).toHaveBeenLastCalledWith(
+            "https://docs.qoder.cn/cli/installation",
+          );
+        } else {
+          expect(
+            dialog.getByText("irm https://qoder.cn/install.ps1 | iex"),
+          ).toBeVisible();
+          expect(
+            dialog.getByText(
+              "curl -fsSL https://qoder.cn/install.cmd -o install.cmd && install.cmd",
+            ),
+          ).toBeVisible();
+        }
 
-      await user.click(
-        dialog.getByRole("button", { name: "qoder.globalEdition" }),
-      );
-      expect(
-        dialog.queryByText("appsPage.installEnvironmentPending"),
-      ).toBeNull();
-      expect(
-        dialog.getByText("irm https://qoder.com/install.ps1 | iex"),
-      ).toBeVisible();
-      expect(
-        dialog.getByText(
-          "curl -fsSL https://qoder.com/install.cmd -o install.cmd && install.cmd",
-        ),
-      ).toBeVisible();
+        await user.click(
+          dialog.getByRole("button", { name: "qoder.globalEdition" }),
+        );
+        expect(
+          dialog.queryByText("appsPage.installEnvironmentPending"),
+        ).toBeNull();
+        if (arch === "aarch64") {
+          await user.click(
+            dialog.getByRole("button", {
+              name: "appsPage.installDownload Windows ARM64",
+            }),
+          );
+          expect(mocks.openExternal).toHaveBeenLastCalledWith(
+            "https://docs.qoder.com/cli/installation",
+          );
+        } else {
+          expect(
+            dialog.getByText("irm https://qoder.com/install.ps1 | iex"),
+          ).toBeVisible();
+          expect(
+            dialog.getByText(
+              "curl -fsSL https://qoder.com/install.cmd -o install.cmd && install.cmd",
+            ),
+          ).toBeVisible();
+        }
 
-      expect(dialog.queryByText("appsPage.installAlreadyInstalled")).toBeNull();
-      expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
-      await user.click(dialog.getByRole("button", { name: "WSL" }));
-      expect(
-        dialog.getByText((text) => text.includes("https://qoder.com/install")),
-      ).toBeVisible();
+        expect(
+          dialog.queryByText("appsPage.installAlreadyInstalled"),
+        ).toBeNull();
+        expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
+        await user.click(dialog.getByRole("button", { name: "WSL" }));
+        expect(
+          dialog.getByText((text) =>
+            text.includes("https://qoder.com/install"),
+          ),
+        ).toBeVisible();
 
-      await user.click(
-        dialog.getByRole("button", { name: "qoder.chinaEdition" }),
-      );
-      expect(
-        dialog.getByText((text) => text.includes("https://qoder.cn/install")),
-      ).toBeVisible();
-    } finally {
-      platform.mockRestore();
-    }
-  });
+        await user.click(
+          dialog.getByRole("button", { name: "qoder.chinaEdition" }),
+        );
+        expect(
+          dialog.getByText((text) => text.includes("https://qoder.cn/install")),
+        ).toBeVisible();
+      } finally {
+        vi.unstubAllEnvs();
+        platform.mockRestore();
+      }
+    },
+  );
 
   it("copies only the selected application's manual command and switches installation methods", async () => {
     const getVersions = mocks.getToolVersions.getMockImplementation()!;
@@ -328,34 +363,35 @@ describe("AppsPage install commands", () => {
       }),
     );
     const dialog = within(screen.getByRole("dialog"));
-    const codex = () => within(dialog.getByText("Codex").closest("li")!);
+    const header = () =>
+      within(dialog.getByRole("heading", { level: 3 }).parentElement!);
+    const envGroup = within(
+      dialog.getByRole("group", {
+        name: "settings.manualUninstallEnvironment",
+      }),
+    );
+    expect(header().getByText("macOS")).toBeInTheDocument();
+    expect(envGroup.getByRole("button", { name: "macOS" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await user.click(dialog.getByRole("button", { name: "Codex" }));
+    const npmRow = within(
+      dialog.getByText("npm uninstall -g @openai/codex").closest("li")!,
+    );
     expect(
-      codex().getByText("npm uninstall -g @openai/codex"),
-    ).toBeInTheDocument();
-    expect(dialog.queryByText("Hermes")).not.toBeInTheDocument();
-    await user.click(codex().getByRole("button"));
+      dialog.queryByText("hermes uninstall --yes"),
+    ).not.toBeInTheDocument();
+    await user.click(npmRow.getByRole("button"));
     expect(mocks.copyText).toHaveBeenLastCalledWith(
       "npm uninstall -g @openai/codex",
     );
 
-    expect(dialog.getByText("macOS")).toBeInTheDocument();
-    expect(dialog.getAllByRole("combobox")).toHaveLength(2);
-    await user.click(
-      dialog.getByRole("combobox", { name: "settings.manualUninstallMethod" }),
+    const brewCaskRow = within(
+      dialog.getByText("brew uninstall --cask codex").closest("li")!,
     );
-    await user.click(
-      await screen.findByRole("option", { name: "Homebrew (cask)" }),
-    );
-    expect(
-      dialog.queryByText("npm uninstall -g @openai/codex"),
-    ).not.toBeInTheDocument();
-    expect(
-      dialog.getByText("brew uninstall --cask claude-code"),
-    ).toBeInTheDocument();
-    expect(
-      dialog.getByText("brew uninstall --cask claude-code@latest"),
-    ).toBeInTheDocument();
-    await user.click(codex().getByRole("button"));
+    await user.click(brewCaskRow.getByRole("button"));
     expect(mocks.copyText).toHaveBeenLastCalledWith(
       "brew uninstall --cask codex",
     );
@@ -363,6 +399,15 @@ describe("AppsPage install commands", () => {
       "settings.uninstallCommandCopied",
       { closeButton: true },
     );
+
+    await user.click(dialog.getByRole("button", { name: "Claude Code" }));
+    expect(
+      dialog.getByText("brew uninstall --cask claude-code"),
+    ).toBeInTheDocument();
+    expect(
+      dialog.getByText("brew uninstall --cask claude-code@latest"),
+    ).toBeInTheDocument();
+
     expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
     await user.click(dialog.getByRole("button", { name: "common.close" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -682,8 +727,14 @@ describe("AppsPage install commands", () => {
       expect(dialog.getByText("appsPage.installManualUpdate")).toBeVisible();
       await userEvent.click(dialog.getByRole("button", { name: "Windows" }));
       expect(
-        dialog.getByRole("button", { name: "common.copy npm (OpenCode 1)" }),
+        dialog.getByRole("button", { name: "common.copy npm ≤ 11.15" }),
       ).toBeEnabled();
+      expect(
+        dialog.getByRole("button", { name: "common.copy npm 11.16+" }),
+      ).toBeEnabled();
+      expect(
+        dialog.queryByRole("button", { name: "common.copy npm (OpenCode 1)" }),
+      ).toBeNull();
       expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
     } finally {
       platform.mockRestore();
@@ -960,13 +1011,13 @@ describe("AppsPage install commands", () => {
   });
 
   it.each([
-    ["Macintosh", false, false],
-    ["X11; Linux x86_64", true, false],
-    ["Windows NT 10.0", false, true],
-    ["Windows NT 10.0 (WSL)", true, false],
+    ["Macintosh", false, true],
+    ["X11; Linux x86_64", true, true],
+    ["Windows NT 10.0", false, false],
+    ["Windows NT 10.0 (WSL)", true, true],
   ])(
     "filters OpenCode install channels for %s",
-    async (userAgent, hasAur, downloadsOnly) => {
+    async (userAgent, hasAur, hasUnixInstallers) => {
       const platform = vi
         .spyOn(navigator, "userAgent", "get")
         .mockReturnValue(userAgent);
@@ -1023,6 +1074,17 @@ describe("AppsPage install commands", () => {
         expect(dialog.queryByText("paru -S opencode-beta") !== null).toBe(
           hasAur,
         );
+        expect(
+          dialog.queryByText("brew install anomalyco/tap/opencode-v2") !== null,
+        ).toBe(hasUnixInstallers);
+        expect(
+          dialog.queryByText(/https:\/\/opencode\.ai\/v2\/install/) !== null,
+        ).toBe(hasUnixInstallers);
+        expect(
+          dialog.queryByRole("button", {
+            name: "common.copy npm (OpenCode 1)",
+          }),
+        ).toBeNull();
         await user.click(
           dialog.getByRole("button", { name: "appsPage.installOfficialSite" }),
         );
@@ -1030,28 +1092,12 @@ describe("AppsPage install commands", () => {
           "https://opencode.ai/docs/#cli",
         );
         expect(dialog.queryByText(/claude-code@latest/)).toBeNull();
-        if (!downloadsOnly) {
-          await user.click(
-            dialog.getByRole("button", { name: "common.copy npm ≤ 11.15" }),
-          );
-          expect(mocks.copyText).toHaveBeenLastCalledWith(
-            "npm install -g --ignore-scripts=false @opencode/cli",
-          );
-        } else {
-          expect(
-            dialog.queryByText(
-              "npm install -g --ignore-scripts=false @opencode/cli",
-            ),
-          ).toBeNull();
-          await user.click(
-            dialog.getByRole("button", {
-              name: "common.copy npm (OpenCode 1)",
-            }),
-          );
-          expect(mocks.copyText).toHaveBeenLastCalledWith(
-            "npm install -g opencode-ai@latest --ignore-scripts=false --include=optional --allow-scripts=opencode-ai",
-          );
-        }
+        await user.click(
+          dialog.getByRole("button", { name: "common.copy npm ≤ 11.15" }),
+        );
+        expect(mocks.copyText).toHaveBeenLastCalledWith(
+          "npm install -g --ignore-scripts=false @opencode/cli",
+        );
         await user.clear(search);
         await user.type(search, "GitHub Copilot CLI");
         await user.click(
@@ -1090,16 +1136,14 @@ describe("AppsPage install commands", () => {
           }),
         );
         const dialog = within(screen.getByRole("dialog"));
-        await user.click(
-          dialog.getByRole("combobox", {
-            name: "settings.manualUninstallMethod",
-          }),
-        );
-        await user.click(await screen.findByRole("option", { name: "Hermes" }));
+        await user.click(dialog.getByRole("button", { name: "Hermes" }));
         expect(
-          within(dialog.getByRole("list")).getByText("Hermes"),
+          dialog.getByRole("heading", { level: 3, name: "Hermes" }),
         ).toBeInTheDocument();
-        expect(dialog.queryByText("Codex")).not.toBeInTheDocument();
+        expect(dialog.getByText("hermes uninstall --yes")).toBeInTheDocument();
+        expect(
+          dialog.queryByText("npm uninstall -g @openai/codex"),
+        ).not.toBeInTheDocument();
         await user.click(
           dialog.getByRole("button", {
             name: "settings.copyToolUninstallCommand",
@@ -1126,19 +1170,22 @@ describe("AppsPage install commands", () => {
       }),
     );
     const dialog = within(screen.getByRole("dialog"));
-    const codex = within(dialog.getByText("Codex").closest("li")!);
-    await user.click(codex.getByRole("button"));
+    await user.click(dialog.getByRole("button", { name: "Codex" }));
+    const codexRow = within(
+      dialog.getByText("npm uninstall -g @openai/codex").closest("li")!,
+    );
+    await user.click(codexRow.getByRole("button"));
     expect(mocks.error).toHaveBeenCalledWith(
       "settings.uninstallCommandCopyFailed",
     );
     expect(
-      codex.getByText("npm uninstall -g @openai/codex"),
+      codexRow.getByText("npm uninstall -g @openai/codex"),
     ).toBeInTheDocument();
     expect(mocks.success).not.toHaveBeenCalled();
     expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
   });
 
-  it("automatically detects Windows and only shows documented pnpm and Bun clients", async () => {
+  it("automatically detects Windows and filters methods and search results per app", async () => {
     const platform = vi
       .spyOn(navigator, "userAgent", "get")
       .mockReturnValue("Windows NT 10.0");
@@ -1154,32 +1201,21 @@ describe("AppsPage install commands", () => {
         }),
       );
       const dialog = within(screen.getByRole("dialog"));
-      expect(dialog.getByText("Windows")).toBeInTheDocument();
-      expect(dialog.getAllByRole("combobox")).toHaveLength(2);
-      const chooseMethod = async (name: string) => {
-        await user.click(
-          dialog.getByRole("combobox", {
-            name: "settings.manualUninstallMethod",
-          }),
-        );
-        expect(
-          screen.queryByRole("option", { name: "Volta" }),
-        ).not.toBeInTheDocument();
-        await user.click(await screen.findByRole("option", { name }));
-      };
-      await user.click(
-        dialog.getByRole("combobox", {
-          name: "settings.manualUninstallMethod",
+      const header = () =>
+        within(dialog.getByRole("heading", { level: 3 }).parentElement!);
+      const envGroup = within(
+        dialog.getByRole("group", {
+          name: "settings.manualUninstallEnvironment",
         }),
       );
-      expect(
-        screen.queryByRole("option", { name: "Homebrew (cask)" }),
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByRole("option", { name: "Homebrew (formula)" }),
-      ).not.toBeInTheDocument();
-      await user.click(await screen.findByRole("option", { name: "pnpm" }));
-      expect(dialog.getAllByRole("listitem")).toHaveLength(4);
+      expect(header().getByText("Windows")).toBeInTheDocument();
+      expect(envGroup.getByRole("button", { name: "Windows" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+
+      // OpenCode on Windows shows npm, pnpm (v1 & v2), yarn, and bun v2, but not bun v1/vite/Homebrew.
+      await user.click(dialog.getByRole("button", { name: "OpenCode" }));
       expect(
         dialog.getByText("pnpm remove -g opencode-ai"),
       ).toBeInTheDocument();
@@ -1187,25 +1223,56 @@ describe("AppsPage install commands", () => {
       expect(
         dialog.getByText("pnpm remove -g @opencode/cli"),
       ).toBeInTheDocument();
-      expect(dialog.getByText("pnpm remove -g openclaw")).toBeInTheDocument();
-      expect(dialog.queryByText("Codex")).not.toBeInTheDocument();
-      await chooseMethod("bun");
-      expect(dialog.getAllByRole("listitem")).toHaveLength(3);
-      expect(dialog.getByText("bun remove -g openclaw")).toBeInTheDocument();
       expect(
-        dialog.getByText("bun remove -g @oh-my-pi/pi-coding-agent"),
+        dialog.getByText("yarn global remove @opencode/cli"),
       ).toBeInTheDocument();
       expect(
         dialog.queryByText("bun remove -g opencode-ai"),
       ).not.toBeInTheDocument();
       expect(
-        dialog.queryByText("bun remove -g @opencode/cli"),
+        dialog.getByText("bun remove -g @opencode/cli"),
+      ).toBeInTheDocument();
+      expect(
+        dialog.queryByText("vp remove -g @opencode/cli"),
       ).not.toBeInTheDocument();
+      expect(dialog.queryByText(/brew uninstall/)).not.toBeInTheDocument();
+
+      // OpenClaw on Windows shows npm, pnpm, and bun with its Gateway and Bun launcher hints.
+      await user.click(dialog.getByRole("button", { name: "OpenClaw" }));
+      expect(dialog.getByText("npm uninstall -g openclaw")).toBeInTheDocument();
+      expect(dialog.getByText("pnpm remove -g openclaw")).toBeInTheDocument();
+      expect(dialog.getByText("bun remove -g openclaw")).toBeInTheDocument();
       expect(
         dialog.getByText("settings.manualUninstallOpenClawHint"),
       ).toBeInTheDocument();
       expect(
         dialog.getByText("settings.manualUninstallBunLauncherHint"),
+      ).toBeInTheDocument();
+
+      // Oh My Pi shows bun removal.
+      await user.click(dialog.getByRole("button", { name: "Oh My Pi" }));
+      expect(
+        dialog.getByText("bun remove -g @oh-my-pi/pi-coding-agent"),
+      ).toBeInTheDocument();
+
+      // Antigravity CLI has no Windows package-manager uninstall command, only guidance.
+      await user.click(dialog.getByRole("button", { name: "Antigravity CLI" }));
+      expect(
+        dialog.getByText("settings.manualUninstallOtherMethods"),
+      ).toBeInTheDocument();
+      expect(
+        dialog.queryByRole("button", {
+          name: "settings.copyToolUninstallCommand",
+        }),
+      ).toBeNull();
+
+      // Sidebar search filters apps and handles no-match state.
+      const searchBox = dialog.getByRole("searchbox", {
+        name: "appsPage.installCommandApp",
+      });
+      await user.type(searchBox, "no-such-app");
+      expect(
+        dialog.getByText("appsPage.installAppNotFound"),
       ).toBeInTheDocument();
 
       expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
@@ -1240,30 +1307,33 @@ describe("AppsPage install commands", () => {
         }),
       );
       const dialog = within(screen.getByRole("dialog"));
-      const environmentSelect = dialog.getByRole("combobox", {
-        name: "settings.manualUninstallEnvironment",
-      });
-      expect(environmentSelect).toHaveTextContent("Windows");
-      await user.click(
-        dialog.getByRole("combobox", {
-          name: "settings.manualUninstallMethod",
+      const header = () =>
+        within(dialog.getByRole("heading", { level: 3 }).parentElement!);
+      const envGroup = within(
+        dialog.getByRole("group", {
+          name: "settings.manualUninstallEnvironment",
         }),
       );
-      await user.click(await screen.findByRole("option", { name: "bun" }));
+      await user.click(dialog.getByRole("button", { name: "OpenCode" }));
+      expect(header().getByText("Windows")).toBeInTheDocument();
+      expect(envGroup.getByRole("button", { name: "Windows" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
       expect(
         dialog.queryByText("bun remove -g opencode-ai"),
       ).not.toBeInTheDocument();
 
-      const chooseEnvironment = async (name: string) => {
-        await user.click(environmentSelect);
-        expect(
-          (await screen.findAllByRole("option")).map(
-            (option) => option.textContent,
+      const chooseEnvironment = async (
+        name: "Windows" | "macOS" | "Linux / WSL",
+      ) => {
+        await user.click(envGroup.getByRole("button", { name }));
+        await waitFor(() =>
+          expect(envGroup.getByRole("button", { name })).toHaveAttribute(
+            "aria-pressed",
+            "true",
           ),
-        ).toEqual(["Windows", "macOS", "Linux / WSL"]);
-        await user.click(await screen.findByRole("option", { name }));
-        await waitForOverlayTransition();
-        await waitFor(() => expect(environmentSelect).toHaveTextContent(name));
+        );
       };
       // Selecting the currently detected Windows environment explicitly makes
       // it an override; the pending WSL detection must not replace that choice.
@@ -1278,38 +1348,18 @@ describe("AppsPage install commands", () => {
         ),
       );
       if (manualOverride) {
-        expect(environmentSelect).toHaveTextContent(/^Windows$/);
+        expect(header().getByText("Windows")).toBeInTheDocument();
         expect(
           dialog.queryByText("bun remove -g opencode-ai"),
         ).not.toBeInTheDocument();
       } else {
-        expect(environmentSelect).toHaveTextContent("Windows / WSL · Ubuntu");
-        const opencodeRow = within(
-          dialog.getByText("bun remove -g @opencode/cli").closest("li")!,
-        );
-        expect(opencodeRow.getByText("WSL · Ubuntu")).toBeInTheDocument();
+        expect(header().getByText("WSL · Ubuntu")).toBeInTheDocument();
         expect(
-          opencodeRow.getByRole("button", {
-            name: "settings.copyToolUninstallCommand",
-          }),
-        ).toBeVisible();
-        const openclawRow = within(
-          dialog.getByText("bun remove -g openclaw").closest("li")!,
-        );
-        expect(openclawRow.getByText("Windows")).toBeInTheDocument();
-        expect(dialog.getAllByRole("combobox")).toHaveLength(2);
-
-        await user.click(
-          dialog.getByRole("combobox", {
-            name: "settings.manualUninstallMethod",
-          }),
-        );
+          envGroup.getByRole("button", { name: "Linux / WSL" }),
+        ).toHaveAttribute("aria-pressed", "true");
         expect(
-          screen.queryByRole("option", { name: "Homebrew (cask)" }),
-        ).not.toBeInTheDocument();
-        await user.click(
-          await screen.findByRole("option", { name: "Homebrew (formula)" }),
-        );
+          dialog.getByText("bun remove -g @opencode/cli"),
+        ).toBeInTheDocument();
         expect(
           dialog.getByText("brew uninstall --formula opencode"),
         ).toBeInTheDocument();
@@ -1317,41 +1367,35 @@ describe("AppsPage install commands", () => {
           dialog.getByText("brew uninstall --formula anomalyco/tap/opencode"),
         ).toBeInTheDocument();
         expect(
-          dialog.queryByText("brew uninstall --formula gemini-cli"),
+          dialog.queryByText("brew uninstall --cask codex"),
         ).not.toBeInTheDocument();
+
+        // Switching to OpenClaw still shows its own auto-detected Windows environment.
+        await user.click(dialog.getByRole("button", { name: "OpenClaw" }));
+        expect(header().getByText("Windows")).toBeInTheDocument();
+        expect(dialog.getByText("bun remove -g openclaw")).toBeInTheDocument();
+
+        await user.click(dialog.getByRole("button", { name: "OpenCode" }));
+        expect(header().getByText("WSL · Ubuntu")).toBeInTheDocument();
       }
 
       await chooseEnvironment("macOS");
-      await user.click(
-        dialog.getByRole("combobox", {
-          name: "settings.manualUninstallMethod",
-        }),
-      );
-      await user.click(
-        await screen.findByRole("option", { name: "Homebrew (cask)" }),
-      );
+      expect(header().getByText("macOS")).toBeInTheDocument();
+      await user.click(dialog.getByRole("button", { name: "Codex" }));
       expect(
         dialog.getByText("brew uninstall --cask codex"),
       ).toBeInTheDocument();
       expect(dialog.queryByText("WSL · Ubuntu")).not.toBeInTheDocument();
 
-      // A manual switch also drops methods unsupported in the new environment.
+      // A manual switch also drops commands unsupported in the new environment.
       await chooseEnvironment("Windows");
-      expect(
-        dialog.getByRole("combobox", {
-          name: "settings.manualUninstallMethod",
-        }),
-      ).toHaveTextContent("npm");
+      expect(header().getByText("Windows")).toBeInTheDocument();
       expect(
         dialog.queryByText("brew uninstall --cask codex"),
       ).not.toBeInTheDocument();
       await chooseEnvironment("Linux / WSL");
-      await user.click(
-        dialog.getByRole("combobox", {
-          name: "settings.manualUninstallMethod",
-        }),
-      );
-      await user.click(await screen.findByRole("option", { name: "bun" }));
+      expect(header().getByText("Linux / WSL")).toBeInTheDocument();
+      await user.click(dialog.getByRole("button", { name: "OpenCode" }));
       expect(dialog.getByText("bun remove -g opencode-ai")).toBeInTheDocument();
       expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
     } finally {
@@ -1359,18 +1403,28 @@ describe("AppsPage install commands", () => {
     }
   });
 
-  it("shows Windows direct install button only on the preferred terminal entry", async () => {
-    const agent = vi
-      .spyOn(navigator, "userAgent", "get")
-      .mockReturnValue("Windows NT 10.0");
-    const platform = vi
-      .spyOn(navigator, "platform", "get")
-      .mockReturnValue("Win32");
-    try {
+  describe("Windows direct install button", () => {
+    let spies: { mockRestore: () => void }[] = [];
+    beforeEach(() => {
+      spies = [
+        vi
+          .spyOn(navigator, "userAgent", "get")
+          .mockReturnValue("Windows NT 10.0"),
+        vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32"),
+      ];
+    });
+    afterEach(() => spies.forEach((spy) => spy.mockRestore()));
+
+    const openDialog = async (preferredTerminal?: string) => {
+      if (preferredTerminal) mocks.settings = { preferredTerminal };
       const user = userEvent.setup();
-      let view = await renderApps();
+      await renderApps();
       await openInstallCommands(user);
-      let dialog = within(screen.getByRole("dialog"));
+      return { user, dialog: within(screen.getByRole("dialog")) };
+    };
+
+    it("is only on the CMD entry by default", async () => {
+      const { user, dialog } = await openDialog();
       expect(
         dialog.getByRole("button", {
           name: "settings.toolInstall Command Prompt (CMD)",
@@ -1400,14 +1454,10 @@ describe("AppsPage install commands", () => {
         undefined,
         "cmd",
       );
-      await user.click(dialog.getByRole("button", { name: "common.close" }));
-      await waitForOverlayTransition();
-      view.unmount();
+    });
 
-      mocks.settings = { preferredTerminal: "powershell" };
-      view = await renderApps();
-      await openInstallCommands(user);
-      dialog = within(screen.getByRole("dialog"));
+    it("is only on the PowerShell entry when PowerShell is preferred", async () => {
+      const { user, dialog } = await openDialog("powershell");
       expect(
         dialog.getByRole("button", { name: "settings.toolInstall PowerShell" }),
       ).toBeEnabled();
@@ -1441,27 +1491,34 @@ describe("AppsPage install commands", () => {
       expect(
         dialog.getByRole("button", { name: "settings.toolInstall PowerShell" }),
       ).toBeEnabled();
-      await user.click(dialog.getByRole("button", { name: "common.close" }));
-      await waitForOverlayTransition();
-      view.unmount();
+    });
 
-      mocks.settings = { preferredTerminal: "wt" };
-      view = await renderApps();
-      await openInstallCommands(user);
-      dialog = within(screen.getByRole("dialog"));
+    it("is on both shell entries when Windows Terminal is preferred", async () => {
+      const { user, dialog } = await openDialog("wt");
       expect(
-        dialog.queryByRole("button", {
+        dialog.getByRole("button", {
           name: "settings.toolInstall PowerShell",
         }),
-      ).toBeNull();
+      ).toBeEnabled();
       expect(
-        dialog.queryByRole("button", {
+        dialog.getByRole("button", {
           name: "settings.toolInstall Command Prompt (CMD)",
         }),
-      ).toBeNull();
+      ).toBeEnabled();
       expect(
         dialog.getByRole("button", { name: "settings.toolInstall npm" }),
       ).toBeEnabled();
+      await user.click(
+        dialog.getByRole("button", { name: "settings.toolInstall PowerShell" }),
+      );
+      expect(mocks.runToolLifecycleAction).toHaveBeenLastCalledWith(
+        ["claude"],
+        "install",
+        {},
+        undefined,
+        undefined,
+        "powershell",
+      );
       expect(
         dialog.getByRole("button", { name: "common.copy PowerShell" }),
       ).toBeEnabled();
@@ -1470,14 +1527,10 @@ describe("AppsPage install commands", () => {
           name: "common.copy Command Prompt (CMD)",
         }),
       ).toBeEnabled();
-      view.unmount();
-    } finally {
-      agent.mockRestore();
-      platform.mockRestore();
-    }
+    });
   });
 
-  it("hides redundant Windows terminal install button when native install exists", async () => {
+  it("keeps Windows terminal install button available to retry when native install exists", async () => {
     const agent = vi
       .spyOn(navigator, "userAgent", "get")
       .mockReturnValue("Windows NT 10.0");
@@ -1485,13 +1538,17 @@ describe("AppsPage install commands", () => {
       .spyOn(navigator, "platform", "get")
       .mockReturnValue("Win32");
     try {
-      mockToolInstallations("claude", [
-        candidate(null, {
-          source: "powershell",
-          path: "C:/Users/me/.local/bin/claude.exe",
-          version: "2.0.0",
-        }),
-      ]);
+      const psCopy = candidate(null, {
+        source: "powershell",
+        path: "C:/Users/me/.local/bin/claude.exe",
+        version: "2.0.0",
+      });
+      mockToolInstallations("claude", [psCopy]);
+      mocks.probeToolInstallations.mockImplementation(async (tools: string[]) =>
+        tools.map((name) =>
+          report(name, { installs: name === "claude" ? [psCopy] : [] }),
+        ),
+      );
       const user = userEvent.setup();
       let view = await renderApps();
       await openInstallCommands(user);
@@ -1501,11 +1558,23 @@ describe("AppsPage install commands", () => {
           dialog.getAllByText("appsPage.installAlreadyInstalled").length,
         ).toBeGreaterThan(1),
       );
-      expect(
-        dialog.queryByRole("button", {
-          name: "settings.toolInstall Command Prompt (CMD)",
-        }),
-      ).toBeNull();
+      const cmdRetry = dialog.getByRole("button", {
+        name: "settings.toolInstall Command Prompt (CMD)",
+      });
+      expect(cmdRetry).toBeEnabled();
+      mocks.runToolLifecycleAction.mockRejectedValueOnce(
+        new Error("install failed"),
+      );
+      await user.click(cmdRetry);
+      expect(mocks.runToolLifecycleAction).toHaveBeenLastCalledWith(
+        ["claude"],
+        "install",
+        {},
+        undefined,
+        undefined,
+        "cmd",
+      );
+      await waitFor(() => expect(cmdRetry).toBeEnabled());
       await user.click(dialog.getByRole("button", { name: "common.close" }));
       await waitForOverlayTransition();
       view.unmount();
@@ -1519,11 +1588,20 @@ describe("AppsPage install commands", () => {
           dialog.getAllByText("appsPage.installAlreadyInstalled").length,
         ).toBeGreaterThan(1),
       );
-      expect(
-        dialog.queryByRole("button", {
-          name: "settings.toolInstall PowerShell",
-        }),
-      ).toBeNull();
+      const psRetry = dialog.getByRole("button", {
+        name: "settings.toolInstall PowerShell",
+      });
+      expect(psRetry).toBeEnabled();
+      await user.click(psRetry);
+      expect(mocks.runToolLifecycleAction).toHaveBeenLastCalledWith(
+        ["claude"],
+        "install",
+        {},
+        undefined,
+        undefined,
+        "powershell",
+      );
+      await waitFor(() => expect(psRetry).toBeEnabled());
       view.unmount();
     } finally {
       agent.mockRestore();
@@ -1581,6 +1659,424 @@ describe("AppsPage install commands", () => {
       view.unmount();
     } finally {
       agent.mockRestore();
+      platform.mockRestore();
+    }
+  });
+
+  it("isolates inner scroll containers from dialog wheel-lock near top and resets scroll on app switch", async () => {
+    const user = userEvent.setup();
+    await renderApps();
+
+    const verifyScrollBehavior = async (
+      leftListName: string,
+      sampleCommandPattern: RegExp,
+      switchAppName: string,
+      expectDecoupledBorder: boolean,
+    ) => {
+      const dialog = within(screen.getByRole("dialog"));
+      const leftList = dialog.getByRole("list", { name: leftListName });
+      expect(leftList).toHaveClass("overscroll-contain");
+
+      const sampleCode = dialog.getByText(sampleCommandPattern);
+      const commandList = sampleCode.closest("ul")!;
+      const scrollContainer = commandList.parentElement!;
+      expect(scrollContainer).toHaveClass("overflow-y-auto");
+      expect(scrollContainer).toHaveClass("overscroll-contain");
+      if (expectDecoupledBorder) {
+        expect(scrollContainer).not.toHaveClass("rounded-panel");
+        expect(commandList).toHaveClass("rounded-panel");
+      }
+
+      scrollContainer.style.overflowY = "auto";
+      Object.defineProperty(scrollContainer, "scrollHeight", {
+        configurable: true,
+        value: 600,
+      });
+      Object.defineProperty(scrollContainer, "clientHeight", {
+        configurable: true,
+        value: 200,
+      });
+      scrollContainer.scrollTop = 0.5;
+
+      const wheelEvent = new WheelEvent("wheel", {
+        deltaY: -100,
+        bubbles: true,
+        cancelable: true,
+      });
+      sampleCode.dispatchEvent(wheelEvent);
+      expect(wheelEvent.defaultPrevented).toBe(false);
+
+      scrollContainer.scrollTop = 120;
+      await user.click(dialog.getByRole("button", { name: switchAppName }));
+      expect(scrollContainer.scrollTop).toBe(0);
+
+      await user.click(dialog.getByRole("button", { name: "common.close" }));
+      await waitForOverlayTransition();
+    };
+
+    await openInstallCommands(user);
+    await verifyScrollBehavior(
+      "appsPage.manualCommands",
+      /npm install -g/,
+      "Codex",
+      true,
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: "appsPage.moreActions" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", {
+        name: "settings.manualUninstallCommands",
+      }),
+    );
+    await verifyScrollBehavior(
+      "settings.manualUninstallCommands",
+      /npm uninstall -g/,
+      "Codex",
+      false,
+    );
+  });
+
+  it("shows update guide instead of update when any app detects a new version without a managed updater", async () => {
+    const platform = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Windows NT 10.0");
+    try {
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        (await getVersions(tools)).map((result: ToolVersions[number]) => {
+          if (result.name === "copilot") {
+            return {
+              ...result,
+              env_type: "windows",
+              version: "1.0.128-2",
+              latest_version: "1.0.129-1",
+              manual_update_only: true,
+            };
+          }
+          if (result.name === "claude") {
+            return {
+              ...result,
+              env_type: "windows",
+              version: "2.1.0",
+              latest_version: "2.1.5",
+              manual_update_only: false,
+            };
+          }
+          return result;
+        }),
+      );
+      mockToolInstallations("copilot", [
+        candidate(null, {
+          path: "C:/Users/me/AppData/Local/GitHubCopilotCLI/copilot.exe",
+          source: "msi",
+          version: "1.0.128-2",
+        }),
+      ]);
+      mockToolInstallations("claude", [
+        candidate(null, {
+          path: "C:/Users/me/AppData/Local/Microsoft/WinGet/Links/claude.exe",
+          source: "winget",
+          version: "2.1.0",
+        }),
+      ]);
+      mocks.getToolInstallationReports.mockImplementation(
+        async (tools: string[]) =>
+          tools.map((tool) =>
+            report(tool, {
+              unmanaged: tool === "copilot" || tool === "claude",
+            }),
+          ),
+      );
+
+      await renderApps();
+
+      const claudeRow = card("Claude Code");
+      expect(claudeRow.getByText("appsPage.newVersion")).toBeVisible();
+      expect(
+        claudeRow.queryByRole("button", { name: "settings.toolUpdate" }),
+      ).toBeNull();
+      expect(
+        claudeRow.getByRole("button", { name: "appsPage.manualUpdateGuide" }),
+      ).toBeEnabled();
+
+      const copilotRow = card("GitHub Copilot CLI");
+      expect(copilotRow.getByText("appsPage.newVersion")).toBeVisible();
+      expect(
+        copilotRow.queryByRole("button", { name: "settings.toolUpdate" }),
+      ).toBeNull();
+      await userEvent.click(
+        copilotRow.getByRole("button", { name: "appsPage.manualUpdateGuide" }),
+      );
+
+      const dialog = within(screen.getByRole("dialog"));
+      expect(
+        dialog.getByRole("heading", { name: "GitHub Copilot CLI" }),
+      ).toBeVisible();
+      expect(dialog.getByText("appsPage.installManualUpdate")).toBeVisible();
+      expect(
+        dialog.getByRole("button", { name: "common.copy WinGet" }),
+      ).toBeEnabled();
+      expect(
+        dialog.getByRole("button", {
+          name: "common.copy WinGet (Prerelease)",
+        }),
+      ).toBeEnabled();
+      expect(
+        dialog.getByRole("button", {
+          name: "appsPage.installReleasePage GitHub Releases",
+        }),
+      ).toBeEnabled();
+      expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it("keeps update on managed tools and shows update guide for secondary unmanaged copies", async () => {
+    const platform = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Windows NT 10.0");
+    try {
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        (await getVersions(tools)).map((result: ToolVersions[number]) => {
+          if (result.name === "codex") {
+            return {
+              ...result,
+              env_type: "windows",
+              version: "0.110.0",
+              latest_version: "0.111.0",
+              manual_update_only: false,
+            };
+          }
+          if (result.name === "copilot") {
+            return {
+              ...result,
+              env_type: "windows",
+              version: "1.0.128",
+              latest_version: "1.0.129",
+              manual_update_only: false,
+            };
+          }
+          return result;
+        }),
+      );
+      mockToolInstallations("codex", [
+        candidate(null, {
+          path: "C:/npm/codex.cmd",
+          source: "npm",
+          version: "0.110.0",
+        }),
+      ]);
+      mockToolInstallations("copilot", [
+        candidate(null, {
+          path: "C:/npm/copilot.cmd",
+          source: "npm",
+          version: "1.0.129",
+        }),
+        candidate(null, {
+          path: "C:/Users/me/AppData/Local/GitHubCopilotCLI/copilot.exe",
+          source: "msi",
+          version: "1.0.128",
+          is_path_default: false,
+        }),
+      ]);
+      mocks.getToolInstallationUpdates.mockImplementation(
+        async (tool: string) => {
+          if (tool === "codex") {
+            return [
+              {
+                installation: {
+                  path: "C:/npm/codex.cmd",
+                  real_path: "C:/npm/codex.cmd",
+                  source: "npm",
+                  version: "0.110.0",
+                  runnable: true,
+                  error: null,
+                  exited_with_error: false,
+                  is_path_default: true,
+                },
+                real_path: "C:/npm/codex.cmd",
+                package_version: "0.110.0",
+                latest_version: null,
+                update_blocked_by_node: null,
+                plan: null,
+              },
+            ];
+          }
+          if (tool === "copilot") {
+            return [
+              {
+                installation: {
+                  path: "C:/npm/copilot.cmd",
+                  real_path: "C:/npm/copilot.cmd",
+                  source: "npm",
+                  version: "1.0.129",
+                  runnable: true,
+                  error: null,
+                  exited_with_error: false,
+                  is_path_default: true,
+                },
+                real_path: "C:/npm/copilot.cmd",
+                package_version: "1.0.129",
+                latest_version: "1.0.129",
+                update_blocked_by_node: null,
+                plan: {
+                  tool: "copilot",
+                  source: "npm",
+                  command: "npm i -g @github/copilot@latest",
+                  path: "C:/npm/copilot.cmd",
+                  real_path: "C:/npm/copilot.cmd",
+                },
+              },
+              {
+                installation: {
+                  path: "C:/Users/me/AppData/Local/GitHubCopilotCLI/copilot.exe",
+                  real_path:
+                    "C:/Users/me/AppData/Local/GitHubCopilotCLI/copilot.exe",
+                  source: "msi",
+                  version: "1.0.128",
+                  runnable: true,
+                  error: null,
+                  exited_with_error: false,
+                  is_path_default: false,
+                },
+                real_path:
+                  "C:/Users/me/AppData/Local/GitHubCopilotCLI/copilot.exe",
+                package_version: null,
+                latest_version: "1.0.129",
+                update_blocked_by_node: null,
+                plan: null,
+              },
+            ];
+          }
+          return [];
+        },
+      );
+
+      await renderApps();
+
+      const codexRow = card("Codex");
+      expect(
+        codexRow.getByRole("button", { name: "settings.toolUpdate" }),
+      ).toBeEnabled();
+      expect(
+        codexRow.queryByRole("button", { name: "appsPage.manualUpdateGuide" }),
+      ).toBeNull();
+
+      const copilotRow = card("GitHub Copilot CLI");
+      await userEvent.click(
+        copilotRow.getByRole("button", { name: "appsPage.otherInstalls" }),
+      );
+      const drawer = within(
+        copilotRow.getByRole("region", {
+          name: "appsPage.inspectInstallations",
+        }),
+      );
+      await userEvent.click(
+        drawer.getByRole("button", { name: "appsPage.manualUpdateGuide" }),
+      );
+      const dialog = within(screen.getByRole("dialog"));
+      expect(dialog.getByText("appsPage.installManualUpdate")).toBeVisible();
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
+  it("keeps update for a selected npm copy when only the PATH default is manual", async () => {
+    const platform = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Windows NT 10.0");
+    try {
+      const winget = {
+        path: "C:/Users/me/AppData/Local/Microsoft/WinGet/Links/claude.exe",
+        source: "winget",
+        version: "2.1.0",
+      };
+      const npm = {
+        path: "C:/npm/claude.cmd",
+        source: "npm",
+        version: "2.1.0",
+        is_path_default: false,
+      };
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        (await getVersions(tools)).map((result: ToolVersions[number]) =>
+          result.name === "claude"
+            ? {
+                ...result,
+                env_type: "windows",
+                version: "2.1.0",
+                latest_version: "2.1.5",
+                manual_update_only: true,
+              }
+            : result,
+        ),
+      );
+      mocks.getToolInstallationReports.mockImplementation(
+        async (tools: string[]) =>
+          tools.map((tool) =>
+            report(
+              tool,
+              tool === "claude"
+                ? {
+                    unmanaged: true,
+                    installs: [candidate(null, winget), candidate(null, npm)],
+                  }
+                : {},
+            ),
+          ),
+      );
+      mocks.getToolInstallationUpdates.mockImplementation(
+        async (tool: string) =>
+          tool === "claude"
+            ? [winget, npm].map((install) => ({
+                installation: {
+                  is_path_default: true,
+                  ...install,
+                  real_path: install.path,
+                  runnable: true,
+                  error: null,
+                  exited_with_error: false,
+                },
+                real_path: install.path,
+                package_version: null,
+                latest_version: "2.1.5",
+                update_blocked_by_node: null,
+                plan:
+                  install === npm
+                    ? {
+                        tool: "claude",
+                        source: "npm",
+                        command: "npm i -g @anthropic-ai/claude-code@latest",
+                        path: npm.path,
+                        real_path: npm.path,
+                      }
+                    : null,
+              }))
+            : [],
+      );
+      mocks.getPreferredToolInstallation.mockResolvedValue({
+        supported: true,
+        path: npm.path,
+        selected_path: npm.path,
+        selected_real_path: npm.path,
+        disabled_paths: [],
+        selection: "explicit",
+      });
+
+      await renderApps();
+
+      const row = card("Claude Code");
+      expect(
+        await row.findByRole("button", { name: "settings.toolUpdate" }),
+      ).toBeEnabled();
+      expect(
+        row.queryByRole("button", { name: "appsPage.manualUpdateGuide" }),
+      ).toBeNull();
+    } finally {
       platform.mockRestore();
     }
   });

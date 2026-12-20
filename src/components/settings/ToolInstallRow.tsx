@@ -18,6 +18,9 @@ const INSTALL_SOURCE_LABELS: Record<string, string> = {
   vite: "Vite+",
   scoop: "Scoop",
   winget: "WinGet",
+  choco: "Chocolatey",
+  macports: "MacPorts",
+  msi: "MSI",
   pip: "pip",
   wsl: "WSL",
 };

@@ -7,6 +7,10 @@ export interface RequestLog {
   appType: string;
   model: string;
   requestModel?: string;
+  /** 请求或会话日志记录的思考强度；未提供时不推断默认档位。 */
+  reasoningEffort?: string | null;
+  /** Codex 加价档位：`fast` / `long_context`，逗号分隔；没有加价时为空 */
+  pricingTier?: string | null;
   /** 写入时实际用于计价的模型名；路由接管 + request 计价模式下可能与 model 不同 */
   pricingModel?: string;
   costMultiplier: string;
@@ -56,7 +60,23 @@ export interface ModelPricing {
   cacheCreationCostPerMillion: string;
 }
 
+export type ModelCatalogSource = "models.dev" | "modelinfo.dev";
+
+export const DEFAULT_MODEL_CATALOG_SOURCE: ModelCatalogSource = "models.dev";
+
+export const MODEL_CATALOG_SOURCES: readonly ModelCatalogSource[] = [
+  "models.dev",
+  "modelinfo.dev",
+];
+
+export function normalizeModelCatalogSource(
+  source?: string | null,
+): ModelCatalogSource {
+  return source === "modelinfo.dev" ? "modelinfo.dev" : "models.dev";
+}
+
 export interface ModelsDevSyncConfig {
+  source?: ModelCatalogSource;
   autoSyncEnabled: boolean;
   includeCommonModels: boolean;
   selectedModelKeys: string[];
@@ -309,6 +329,32 @@ export function hasUsageTokens(log: UsageCostLog): boolean {
     log.cacheReadTokens > 0 ||
     log.cacheCreationTokens > 0
   );
+}
+
+/**
+ * 请求按哪一档计价。Codex 的两种加价：Fast 把整笔费用 ×2（已并进 costMultiplier），
+ * 长上下文改的是单价（输入、缓存 ×2，输出 ×1.5），不进倍率。DeepSeek 的峰谷改的也是单价，
+ * 高峰是空闲的 2 倍；`period` 没有值 = 不分时段。
+ */
+export function pricingTiers(log: Pick<RequestLog, "pricingTier">) {
+  const tiers = (log.pricingTier ?? "").split(",");
+  return {
+    fast: tiers.includes("fast"),
+    longContext: tiers.includes("long_context"),
+    period: tiers.includes("peak")
+      ? ("peak" as const)
+      : tiers.includes("off_peak")
+        ? ("offPeak" as const)
+        : undefined,
+  };
+}
+
+/** 去掉 Fast 的 ×2 之后剩下的供应商计费倍率 */
+export function providerMultiplier(
+  multiplier: number | null,
+  fast: boolean,
+): number | null {
+  return multiplier != null && fast ? multiplier / 2 : multiplier;
 }
 
 export function isUnpricedUsage(log: UsageCostLog): boolean {

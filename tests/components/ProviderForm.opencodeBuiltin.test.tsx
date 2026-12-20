@@ -10,6 +10,7 @@ import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProviderForm } from "@/components/providers/forms/ProviderForm";
 import { server } from "../msw/server";
+import { expectSaveBlocked } from "../utils/saveBlocked";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const toastError = vi.hoisted(() => vi.fn());
@@ -17,13 +18,16 @@ vi.mock("sonner", () => ({ toast: { error: toastError, success: vi.fn() } }));
 
 vi.mock("@/components/JsonEditor", () => ({
   default: ({
+    id,
     value,
     onChange,
   }: {
+    id?: string;
     value: string;
     onChange: (value: string) => void;
   }) => (
     <textarea
+      id={id}
       data-testid="json-editor"
       value={value}
       onChange={(event) => onChange(event.target.value)}
@@ -88,7 +92,7 @@ describe("OpenCode built-in provider editing", () => {
         options: { apiKey: "test-key" },
       };
       const onSubmit = renderOverride(settingsConfig);
-      await screen.findByText("该供应商已添加到应用配置中，供应商标识不可修改");
+      await screen.findByText("opencode.providerKeyLockedHint");
       fireEvent.change(screen.getByDisplayValue("test-key"), {
         target: { value: "edited-test-key" },
       });
@@ -103,12 +107,16 @@ describe("OpenCode built-in provider editing", () => {
   );
 
   it.each([
-    { options: { apiKey: "test-key" } },
-    { npm: "@ai-sdk/openai-compatible", models: {} },
-    { models: { "glm-5": { name: "GLM 5" } } },
+    [{ options: { apiKey: "test-key" } }, "opencode-npm"],
+    [{ npm: "@ai-sdk/openai-compatible", models: {} }, "opencode-add-model"],
+    [{ models: { "glm-5": { name: "GLM 5" } } }, "opencode-npm"],
   ])(
     "rejects incomplete copies outside the live config: %j",
-    async (config) => {
+    async (config, expected) => {
+      const message =
+        expected === "opencode-npm"
+          ? "opencode.customProviderRequired"
+          : "opencode.modelsRequired";
       const onSubmit = renderOverride(config, "opencode-go-copy");
       await waitFor(() =>
         expect(screen.getByDisplayValue("opencode-go-copy")).toBeEnabled(),
@@ -116,14 +124,15 @@ describe("OpenCode built-in provider editing", () => {
       expect(
         screen.queryByText("opencode.builtinDefaults"),
       ).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
-      await waitFor(() =>
-        expect(toastError).toHaveBeenCalledWith(
-          "opencode.customProviderRequired",
-        ),
+      await expectSaveBlocked(
+        screen.getByRole("button", { name: "save-provider" }),
+        onSubmit,
+        expected,
+        message,
       );
-      expect(onSubmit).not.toHaveBeenCalled();
-      expect(screen.queryByText("仍要保存")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("providerForm.softValidation.saveAnyway"),
+      ).not.toBeInTheDocument();
     },
   );
 
@@ -134,18 +143,17 @@ describe("OpenCode built-in provider editing", () => {
       ),
     );
     const onSubmit = renderOverride({ options: { apiKey: "test-key" } });
-    await screen.findByText("该供应商已添加到应用配置中，供应商标识不可修改");
+    await screen.findByText("opencode.providerKeyLockedHint");
     // Simulate a stale/programmatic ID change despite the normal input lock.
     fireEvent.change(screen.getByDisplayValue("opencode-go"), {
       target: { value: "opencode-go-copy" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
-    await waitFor(() =>
-      expect(toastError).toHaveBeenCalledWith(
-        "opencode.customProviderRequired",
-      ),
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "save-provider" }),
+      onSubmit,
+      "opencode-npm",
+      "opencode.customProviderRequired",
     );
-    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it("does not grant the exception when live membership cannot be read", async () => {
@@ -158,13 +166,12 @@ describe("OpenCode built-in provider editing", () => {
     await waitFor(() =>
       expect(screen.getByDisplayValue("opencode-go")).toBeEnabled(),
     );
-    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
-    await waitFor(() =>
-      expect(toastError).toHaveBeenCalledWith(
-        "opencode.customProviderRequired",
-      ),
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "save-provider" }),
+      onSubmit,
+      "opencode-npm",
+      "opencode.customProviderRequired",
     );
-    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it("requires models when creating a new provider", async () => {
@@ -182,13 +189,15 @@ describe("OpenCode built-in provider editing", () => {
     fireEvent.change(screen.getByLabelText(/opencode.providerKey/), {
       target: { value: "new-provider" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
-    await waitFor(() =>
-      expect(toastError).toHaveBeenCalledWith(
-        "opencode.customProviderRequired",
-      ),
+    fireEvent.change(screen.getByLabelText("provider.name"), {
+      target: { value: "New" },
+    });
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "save-provider" }),
+      onSubmit,
+      "opencode-add-model",
+      "opencode.modelsRequired",
     );
-    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   const renderNewProvider = () => {
@@ -277,13 +286,12 @@ describe("OpenCode built-in provider editing", () => {
       models: { "demo-model": { name: "Demo Model" } },
     });
     pasteJson({ npm: "@ai-sdk/openai", models: {} });
-    fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
-    await waitFor(() =>
-      expect(toastError).toHaveBeenCalledWith(
-        "opencode.customProviderRequired",
-      ),
+    await expectSaveBlocked(
+      screen.getByRole("button", { name: "save-provider" }),
+      onSubmit,
+      "opencode-add-model",
+      "opencode.modelsRequired",
     );
-    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it.each(["https://opencode.ai/zen/go/v1", "https://custom.example/v1"])(
@@ -321,7 +329,7 @@ describe("OpenCode built-in provider editing", () => {
       );
 
       // The input is also disabled while loading; wait for the loaded lock hint.
-      await screen.findByText("该供应商已添加到应用配置中，供应商标识不可修改");
+      await screen.findByText("opencode.providerKeyLockedHint");
       expect(screen.getByDisplayValue("opencode-go")).toBeDisabled();
       expect(screen.getByText("opencode.builtinDefaults")).toBeInTheDocument();
       expect(screen.getByDisplayValue(baseURL)).toBeInTheDocument();

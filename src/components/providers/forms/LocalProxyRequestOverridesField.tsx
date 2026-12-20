@@ -7,6 +7,10 @@ import {
   parseHeaderOverrideJson,
 } from "@/lib/requestOverrides";
 
+/** 两个输入框的元素 id：一页只有一处请求覆盖 */
+export const HEADERS_OVERRIDE_FIELD = "local-proxy-headers-override";
+export const BODY_OVERRIDE_FIELD = "local-proxy-body-override";
+
 interface LocalProxyRequestOverridesFieldProps {
   headersJson: string;
   bodyJson: string;
@@ -39,12 +43,16 @@ export function LocalProxyRequestOverridesField({
 
       <div className="grid gap-3 md:grid-cols-2">
         <div className="space-y-2">
-          <FormLabel className="text-xs text-fg-2">
+          <FormLabel
+            htmlFor={HEADERS_OVERRIDE_FIELD}
+            className="text-xs text-fg-2"
+          >
             {t("providerForm.localProxyHeaderOverrides", {
               defaultValue: "Header 覆盖",
             })}
           </FormLabel>
           <Textarea
+            id={HEADERS_OVERRIDE_FIELD}
             value={headersJson}
             onChange={(event) => onHeadersJsonChange(event.target.value)}
             placeholder={'{\n  "X-Provider": "cc-switch"\n}'}
@@ -62,12 +70,16 @@ export function LocalProxyRequestOverridesField({
         </div>
 
         <div className="space-y-2">
-          <FormLabel className="text-xs text-fg-2">
+          <FormLabel
+            htmlFor={BODY_OVERRIDE_FIELD}
+            className="text-xs text-fg-2"
+          >
             {t("providerForm.localProxyBodyOverrides", {
               defaultValue: "Body 覆盖",
             })}
           </FormLabel>
           <Textarea
+            id={BODY_OVERRIDE_FIELD}
             value={bodyJson}
             onChange={(event) => onBodyJsonChange(event.target.value)}
             placeholder={'{\n  "temperature": 0.2\n}'}
