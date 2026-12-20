@@ -571,6 +571,8 @@ fn show_arguments_default_and_validate() {
         &["show", "--session", "s", "--around", "-1"],
         &["show", "--session", "s", "-n", "0"],
         &["show", "--session", "s", "--offset", "1.5"],
+        &["show", "--session", "s", "--match", ""],
+        &["show", "--session", "s", "--match", "a", "--match", "b"],
         &["show", "--session", "s", "extra"],
         &["show", "--session", "s", "--limit", "5"],
         &["list", "--session", "s"],
@@ -613,4 +615,202 @@ fn long_messages_are_not_cut_at_the_index_limit() {
     let cut = run("100");
     assert_eq!(cut["text"].as_str().unwrap().chars().count(), 100);
     assert_eq!(cut["truncated"], true);
+}
+
+/// 一条长消息，`word` 在第 `at` 个字符处；返回 `show` 的第一条消息
+fn show_long(fx: &Fixture, extra: &[&str]) -> Run {
+    let mut args = vec!["show", "--session", "m", "--around", "0", "-n", "0"];
+    args.extend_from_slice(extra);
+    let run = fx.run(&args);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    run
+}
+
+fn long_fixture(text: &str) -> Fixture {
+    let fx = Fixture::new();
+    add_raw(&fx, "m", "m", DELTA_LAST_ACTIVE, &[user("m", text, None)]);
+    fx.sync();
+    fx
+}
+
+fn padded(before: usize, word: &str, total: usize) -> String {
+    let mut text = "长".repeat(before);
+    text.push_str(word);
+    let rest = total - text.chars().count();
+    text.push_str(&"尾".repeat(rest));
+    text
+}
+
+#[test]
+#[serial]
+fn match_moves_the_window_to_the_hit() {
+    if skip() {
+        return;
+    }
+    let text = padded(6000, "needle", 10_000);
+    let fx = long_fixture(&text);
+    let run = show_long(&fx, &["--max-chars", "200", "--match", "needle"]);
+    let message = run.json()["messages"][0].clone();
+    let shown = message["text"].as_str().unwrap();
+    assert!(shown.contains("needle"));
+    assert_eq!(shown.chars().count(), 200);
+    assert_eq!(message["truncated"], true);
+    assert_eq!(message["textOffset"], 5950);
+
+    // 不带 --match 时从开头取，没有 textOffset
+    let plain = show_long(&fx, &["--max-chars", "200"]);
+    let plain_message = plain.json()["messages"][0].clone();
+    assert!(plain_message.get("textOffset").is_none());
+    assert!(!plain_message["text"].as_str().unwrap().contains("needle"));
+}
+
+#[test]
+#[serial]
+fn match_window_is_clamped_to_both_ends() {
+    if skip() {
+        return;
+    }
+    // 靠近末尾：窗口贴着末尾
+    let fx = long_fixture(&padded(9_990, "needle", 10_000));
+    let message =
+        show_long(&fx, &["--max-chars", "200", "--match", "needle"]).json()["messages"][0].clone();
+    assert_eq!(message["textOffset"], 9_800);
+    assert!(message["text"].as_str().unwrap().ends_with('尾'));
+    assert_eq!(message["text"].as_str().unwrap().chars().count(), 200);
+    assert_eq!(message["truncated"], true);
+
+    // 靠近开头：起点为 0，省略 textOffset，与不带 --match 逐字节相同
+    let fx = long_fixture(&padded(10, "needle", 10_000));
+    let with = show_long(&fx, &["--max-chars", "200", "--match", "needle"]);
+    let without = show_long(&fx, &["--max-chars", "200"]);
+    assert!(with.json()["messages"][0].get("textOffset").is_none());
+    assert_eq!(with.stdout, without.stdout);
+}
+
+#[test]
+#[serial]
+fn match_folds_case_and_handles_non_ascii_text() {
+    if skip() {
+        return;
+    }
+    for (before, word, query) in [
+        (3_000, "BEGIN IMMEDIATE", "begin immediate"),
+        (3_000, "关键词", "关键词"),
+        (3_000, "TARGET", "target"),
+    ] {
+        let text = padded(before, word, 6_000);
+        let fx = long_fixture(&text);
+        let run = show_long(&fx, &["--max-chars", "100", "--match", query]);
+        let message = run.json()["messages"][0].clone();
+        let shown = message["text"].as_str().unwrap();
+        assert!(shown.contains(word), "{word}");
+        assert!(text.contains(shown));
+        assert_eq!(message["textOffset"], before - 25);
+    }
+    // 含 İ 的原文：小写展开不影响按原文字符计的偏移
+    let mut text = "İ".repeat(3_000);
+    text.push_str("target");
+    text.push_str(&"İ".repeat(3_000));
+    let fx = long_fixture(&text);
+    let message =
+        show_long(&fx, &["--max-chars", "100", "--match", "target"]).json()["messages"][0].clone();
+    let shown = message["text"].as_str().unwrap();
+    assert!(shown.contains("target"));
+    assert!(text.contains(shown));
+    assert_eq!(message["textOffset"], 2_975);
+}
+
+#[test]
+#[serial]
+fn match_without_hit_or_cut_leaves_the_output_unchanged() {
+    if skip() {
+        return;
+    }
+    let fx = long_fixture(&padded(6000, "needle", 10_000));
+    for max in ["200", "0", "20000"] {
+        let with = show_long(&fx, &["--max-chars", max, "--match", "absent"]);
+        let without = show_long(&fx, &["--max-chars", max]);
+        assert_eq!(with.stdout, without.stdout, "max {max}");
+    }
+    // 消息不超过上限时，即使有匹配也不变
+    let with = show_long(&fx, &["--max-chars", "20000", "--match", "needle"]);
+    let without = show_long(&fx, &["--max-chars", "20000"]);
+    assert_eq!(with.stdout, without.stdout);
+    let with0 = show_long(&fx, &["--max-chars", "0", "--match", "needle"]);
+    let without0 = show_long(&fx, &["--max-chars", "0"]);
+    assert_eq!(with0.stdout, without0.stdout);
+}
+
+#[test]
+#[serial]
+fn match_applies_to_every_returned_message() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    let a = padded(500, "needle", 2_000);
+    let b = padded(800, "Needle", 2_000);
+    add_raw(
+        &fx,
+        "m",
+        "m",
+        DELTA_LAST_ACTIVE,
+        &[user("m", &a, None), say("m", &b)],
+    );
+    fx.sync();
+    let run = fx.run(&[
+        "show",
+        "--session",
+        "m",
+        "--max-chars",
+        "100",
+        "--match",
+        "needle",
+    ]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    let doc = run.json();
+    assert_eq!(doc["messages"][0]["textOffset"], 475);
+    assert_eq!(doc["messages"][1]["textOffset"], 775);
+    assert_eq!(doc["messages"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+#[serial]
+fn match_output_matches_golden() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    add_delta(&fx);
+    fx.sync();
+    let run = fx.run(&[
+        "show",
+        "--session",
+        "delta",
+        "--around",
+        "6",
+        "-n",
+        "0",
+        "--max-chars",
+        "10",
+        "--match",
+        "LONG",
+    ]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    fx.assert_golden("show_match.json", &run);
+    assert_eq!(run.json()["messages"][0]["textOffset"], 23);
+}
+
+#[test]
+#[serial]
+fn empty_match_is_a_usage_error() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    add_delta(&fx);
+    fx.sync();
+    let run = fx.run(&["show", "--session", "delta", "--match", ""]);
+    assert_eq!(run.code, 2);
+    assert_eq!(run.error_code(), "usage");
 }

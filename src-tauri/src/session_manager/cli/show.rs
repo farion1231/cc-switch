@@ -14,7 +14,7 @@
 //!   否则按可见消息分页：从第 `--offset` 条起取 `-n` 条，后面还有时给出 `nextOffset`。
 
 use super::super::meta::{self, MetaFilter};
-use super::super::search::{visible_message, IndexError};
+use super::super::search::{first_match_char_offset, visible_message, IndexError};
 use super::super::{content, load_transcript, SessionMeta};
 use super::args::{ShowArgs, ShowTarget};
 use super::list;
@@ -54,13 +54,15 @@ pub(crate) fn run(args: &ShowArgs, env: &Env<'_>) -> Result<ShowOut, CliError> {
     let messages = rows[start..end]
         .iter()
         .map(|row| {
-            let (text, truncated) = cut(&row.text, args.max_chars);
+            let (text, truncated, text_offset) =
+                cut(&row.text, args.max_chars, args.match_text.as_deref());
             MessageOut {
                 message_index: row.index,
                 role: row.role,
                 text,
                 ts: row.ts,
                 truncated,
+                text_offset,
             }
         })
         .collect();
@@ -115,15 +117,29 @@ fn window(rows: &[VisibleRow], args: &ShowArgs) -> Result<(usize, usize, Option<
     }
 }
 
-/// 取前 `max_chars` 个字符；0 不截断。返回文本与是否被截断。
-fn cut(text: &str, max_chars: usize) -> (String, bool) {
+/// 取 `max_chars` 个字符；0 不截断。返回文本、是否被截断、窗口起点（不从开头起时才有）。
+///
+/// 给了 `--match` 且消息被截断时，窗口起点 = 第一处匹配的起点 − `max_chars / 4`，
+/// 下限 0、上限「消息字符数 − `max_chars`」；消息里没有匹配时与不带 `--match` 相同。
+fn cut(text: &str, max_chars: usize, match_text: Option<&str>) -> (String, bool, Option<usize>) {
     if max_chars == 0 {
-        return (text.to_string(), false);
+        return (text.to_string(), false, None);
     }
-    match text.char_indices().nth(max_chars) {
-        Some((at, _)) => (text[..at].to_string(), true),
-        None => (text.to_string(), false),
+    let Some((end_byte, _)) = text.char_indices().nth(max_chars) else {
+        return (text.to_string(), false, None);
+    };
+    let start = match_text
+        .and_then(|query| first_match_char_offset(text, query))
+        .map_or(0, |at| {
+            let total = text.chars().count();
+            at.saturating_sub(max_chars / 4)
+                .min(total.saturating_sub(max_chars))
+        });
+    if start == 0 {
+        return (text[..end_byte].to_string(), true, None);
     }
+    let window: String = text.chars().skip(start).take(max_chars).collect();
+    (window, true, Some(start))
 }
 
 /// 解析出要读的来源，以及 `session_meta` 里已知的会话信息（`--source` 时查不到不算错）

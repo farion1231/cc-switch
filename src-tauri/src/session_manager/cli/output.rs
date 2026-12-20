@@ -419,8 +419,11 @@ pub(crate) struct MessageOut {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ts: Option<i64>,
-    /// 文本被 `--max-chars` 截断
+    /// 文本在开头或结尾任一侧被 `--max-chars` 截断
     pub truncated: bool,
+    /// `text` 不是从消息开头起时，窗口起点的字符位置（按字符计，与 `--max-chars` 同一单位）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_offset: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize)]

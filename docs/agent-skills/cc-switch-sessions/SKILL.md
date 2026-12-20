@@ -96,6 +96,7 @@ Reads the messages of one session directly from its file. It does not need the c
 | `-n <n>` | 3 with `--around`, 20 otherwise | With `--around`: messages on each side. Otherwise: page size (at least 1). |
 | `--offset <k>` | 0 | Without `--around`: index of the first message of the page, counted over visible messages. |
 | `--max-chars <n>` | 4000 | Cut each message to this many characters; 0 means no cut. |
+| `--match <text>` | none | When a message is cut and contains this text (substring, case-insensitive, same rule as `search`), the cut window moves to the first match instead of starting at the message start: it begins `--max-chars / 4` characters before the match and never runs past the end. Does not filter messages. Must not be empty. |
 
 Visible messages are the user and assistant text messages (the same set that `search` covers). `messageIndex` is the message's position in the whole session and is the same number that `search` reports in `snippets[].messageIndex`.
 
@@ -179,7 +180,8 @@ For `show --provider ... --source ...` on a session that is not in the saved lis
 | `messages[].role` | `"user"` or `"assistant"` | |
 | `messages[].text` | string | Possibly cut by `--max-chars`. |
 | `messages[].ts` | number, optional | Message time (milliseconds). |
-| `messages[].truncated` | boolean | True when `text` was cut by `--max-chars`. |
+| `messages[].truncated` | boolean | True when `text` was cut by `--max-chars`, at either end. |
+| `messages[].textOffset` | number, optional | Present when `text` does not start at the message start (see `--match`): the character position where the window starts. Counted in characters, the same unit as `--max-chars`. |
 | `totalMessages` | number | Visible messages in the session. |
 | `nextOffset` | number, optional | Present when a next page exists; pass it as `--offset`. Never present with `--around`. |
 
@@ -249,13 +251,13 @@ cc-switch-sessions list --project /path/to/project --since 2026-03-01
 Read the context of a hit. Take `providerId`, `sourcePath` and a `snippets[].messageIndex` from the search result:
 
 ```
-cc-switch-sessions show --provider claude --source <sourcePath> --around <messageIndex> -n 3
+cc-switch-sessions show --provider claude --source <sourcePath> --around <messageIndex> -n 3 --match <the same query>
 ```
 
 Or by session id, from a `list` or `search` result:
 
 ```
-cc-switch-sessions show --session <sessionId> --around <messageIndex>
+cc-switch-sessions show --session <sessionId> --around <messageIndex> --match <the same query>
 ```
 
 Read a session page by page; repeat with `nextOffset` while it is present:
@@ -283,5 +285,5 @@ If `incomplete` is true, part of the history is not in the content index, howeve
 
 ## Version history
 
-- `2`: `sessionId` is optional (absent for a `search` hit whose session is not in the saved list; it used to be an empty string). New fields `skippedSources` (`search`) and `content.skippedSources` (`sync`). `--until` with a bare date now includes that whole day. `show --session` scans once when the saved list was never written, instead of failing with `not_found`. Revisions after testing on real data, also part of `2` because the command had not been released: `stale` is only about time and no longer depends on `skippedSources`; new `search` fields `incomplete` and `incompleteProviders`; new `sync` value `skipped_fresh` (a full sync less than 60 seconds old is reused); the update before searching waits for another writer for 1 second at most and does not start the scan once `--sync-timeout` has passed.
+- `2`: `sessionId` is optional (absent for a `search` hit whose session is not in the saved list; it used to be an empty string). New fields `skippedSources` (`search`) and `content.skippedSources` (`sync`). `--until` with a bare date now includes that whole day. `show --session` scans once when the saved list was never written, instead of failing with `not_found`. Revisions after testing on real data, also part of `2` because the command had not been released: `stale` is only about time and no longer depends on `skippedSources`; new `search` fields `incomplete` and `incompleteProviders`; new `sync` value `skipped_fresh` (a full sync less than 60 seconds old is reused); new `show` option `--match` and field `messages[].textOffset` (a long message is cut around the match instead of from its start); the update before searching waits for another writer for 1 second at most and does not start the scan once `--sync-timeout` has passed.
 - `1`: first version.

@@ -70,6 +70,7 @@ show options (name the session with --provider and --source, or with --session):
   -n <n>               With --around: messages on each side (default 3); otherwise page size (default 20)
   --offset <k>         Without --around: first message of the page, counted over visible messages
   --max-chars <n>      Cut each message to n characters, 0 for no limit (default 4000)
+  --match <text>       In a cut message, move the window to the first match of this text
 ";
 
 /// 解析结果
@@ -153,6 +154,8 @@ pub(crate) struct ShowArgs {
     pub offset: usize,
     /// 0 为不截断
     pub max_chars: usize,
+    /// 被截断的消息把窗口移到第一处匹配附近
+    pub match_text: Option<String>,
 }
 
 /// 解析时用到的外部状态
@@ -184,6 +187,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("-n", true),
     ("--offset", true),
     ("--max-chars", true),
+    ("--match", true),
 ];
 
 /// 各子命令接受的参数（全局参数之外）
@@ -214,6 +218,7 @@ const SHOW_OPTIONS: &[&str] = &[
     "-n",
     "--offset",
     "--max-chars",
+    "--match",
 ];
 /// 可以重复给的参数
 const REPEATABLE: &[&str] = &["--provider", "--exclude-session"];
@@ -404,12 +409,17 @@ fn show_args(tokens: &Tokens) -> Result<ShowArgs, CliError> {
     if around.is_none() && n == 0 {
         return Err(CliError::usage("-n must be at least 1 without --around"));
     }
+    let match_text = tokens.single("--match");
+    if match_text.as_deref() == Some("") {
+        return Err(CliError::usage("--match needs a non-empty text"));
+    }
     Ok(ShowArgs {
         target,
         around,
         n,
         offset: offset.unwrap_or(0),
         max_chars: number_option(tokens, "--max-chars")?.unwrap_or(SHOW_DEFAULT_MAX_CHARS),
+        match_text,
     })
 }
 

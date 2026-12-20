@@ -293,34 +293,51 @@ fn truncate_chars(text: &str, max: usize) -> String {
     }
 }
 
+/// 查询词在原文里的全部匹配区间（按字符计，左闭右开，互不重叠）。
+/// 大小写折叠用整串 `to_lowercase`；小写展开（如 İ → i + combining dot）会改变下标，
+/// 按展开字符数映射回原文。默认 Unicode 小写唯一的上下文规则 Final_Sigma 不改变字符数。
+fn match_char_ranges(text: &str, query: &str) -> Vec<(usize, usize)> {
+    let normalized = text.to_lowercase();
+    let needle = query.to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let original_positions: Vec<usize> = text
+        .chars()
+        .enumerate()
+        .flat_map(|(index, c)| std::iter::repeat_n(index, c.to_lowercase().count()))
+        .collect();
+    let needle_chars = needle.chars().count();
+    let mut ranges = Vec::new();
+    let mut previous_byte = 0;
+    let mut normalized_at = 0;
+    for (byte, _) in normalized.match_indices(&needle) {
+        normalized_at += normalized[previous_byte..byte].chars().count();
+        previous_byte = byte;
+        let start = original_positions[normalized_at];
+        let end = original_positions[normalized_at + needle_chars - 1] + 1;
+        ranges.push((start, end));
+    }
+    ranges
+}
+
+/// 第一处匹配在原文里的起点（按字符计）；与 `make_highlighted_snippet` 用同一套匹配规则。
+pub(super) fn first_match_char_offset(text: &str, query: &str) -> Option<usize> {
+    match_char_ranges(text, query)
+        .first()
+        .map(|&(start, _)| start)
+}
+
 /// 取命中词附近的一段原文，并保留完整正文匹配产生的 UTF-16 高亮范围。
 /// 裁剪上下文或压缩空白后重新查找会改变结果（例如词尾 Σ 的大小写规则）。
 fn make_highlighted_snippet(text: &str, query: &str) -> (String, Vec<ContentHighlight>) {
     let hay: Vec<char> = text.chars().collect();
-    let normalized = text.to_lowercase();
-    let needle = query.to_lowercase();
-    // 小写展开（如 İ → i + combining dot）会改变下标。按展开字符数映射回原文；
-    // 默认 Unicode 小写唯一的上下文规则 Final_Sigma 不改变字符数。
-    let original_positions: Vec<usize> = hay
-        .iter()
-        .enumerate()
-        .flat_map(|(index, c)| std::iter::repeat_n(index, c.to_lowercase().count()))
-        .collect();
+    let ranges = match_char_ranges(text, query);
     let mut matched = vec![false; hay.len()];
-    let mut first = None;
-    if !needle.is_empty() {
-        let needle_chars = needle.chars().count();
-        let mut previous_byte = 0;
-        let mut normalized_at = 0;
-        for (byte, _) in normalized.match_indices(&needle) {
-            normalized_at += normalized[previous_byte..byte].chars().count();
-            previous_byte = byte;
-            let start = original_positions[normalized_at];
-            let end = original_positions[normalized_at + needle_chars - 1] + 1;
-            first.get_or_insert((start, end));
-            matched[start..end].fill(true);
-        }
+    for &(start, end) in &ranges {
+        matched[start..end].fill(true);
     }
+    let first = ranges.first().copied();
     let (start, end) = match first {
         Some((start, end)) => (
             start.saturating_sub(SNIPPET_BEFORE),
@@ -5280,6 +5297,22 @@ mod tests {
 
         // 非损坏类错误不删任何东西（见 non_corruption_errors_preserve_the_index、
         // search_reports_index_failures_instead_of_empty_hits）
+    }
+
+    #[test]
+    fn first_match_char_offset_counts_original_characters() {
+        assert_eq!(first_match_char_offset("abc", ""), None);
+        assert_eq!(first_match_char_offset("abc", "zz"), None);
+        assert_eq!(
+            first_match_char_offset("xx BEGIN IMMEDIATE yy", "begin immediate"),
+            Some(3)
+        );
+        assert_eq!(
+            first_match_char_offset("前缀的关键词在这里", "关键词"),
+            Some(3)
+        );
+        // İ 小写展开为两个字符，偏移仍按原文字符计
+        assert_eq!(first_match_char_offset("İİİ target", "target"), Some(4));
     }
 
     #[test]
