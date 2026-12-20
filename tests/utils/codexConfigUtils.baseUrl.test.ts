@@ -37,6 +37,11 @@ describe("extractProviderBaseUrl", () => {
       "https://openclaw.example.com/v1",
     ],
     [
+      "joycode",
+      { requestUrl: "https://example.test/v1/responses" },
+      "https://example.test/v1/responses",
+    ],
+    [
       "hermes",
       { base_url: "https://hermes.example.com/v1" },
       "https://hermes.example.com/v1",

@@ -807,6 +807,7 @@ impl SkillService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy
+            | AppType::JoyCode
             | AppType::Qoder => {}
             AppType::ZCode => {}
             AppType::Pi => {
@@ -848,6 +849,7 @@ impl SkillService {
             AppType::Omp => crate::omp_config::get_omp_agent_dir()?.join("skills"),
             AppType::Agy => crate::agy_config::customizations_dir().join("skills"),
             AppType::ZCode => crate::zcode_config::get_zcode_dir().join("skills"),
+            AppType::JoyCode => crate::joycode_config::config_dir().join("skills"),
         })
     }
 

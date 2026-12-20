@@ -8,6 +8,12 @@ use serde::Serialize;
 use std::path::Path;
 use std::path::PathBuf;
 
+/// 当前平台能不能通过应用本体判断安装状态。Linux 没有固定安装位置，
+/// 只能由调用方退回配置文件判断。
+pub fn detection_supported() -> bool {
+    cfg!(any(target_os = "macos", windows))
+}
+
 /// 「应用」页桌面版子行的数据。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

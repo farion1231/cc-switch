@@ -1139,6 +1139,7 @@
     "browsePlaceholderWorkbuddy": "например, /home/<your-username>/.workbuddy",
     "browsePlaceholderCodebuddy": "например, /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "например, /home/<your-username>/.zcode",
+    "browsePlaceholderJoycode": "например, /home/<your-username>/.joycode",
     "browsePlaceholderQoder": "например, /home/<your-username>/.qoder",
     "browseDirectory": "Выбрать каталог",
     "resetDefault": "Сбросить к каталогу по умолчанию (вступает в силу после сохранения)",
@@ -1354,6 +1355,7 @@
     }
   },
   "apps": {
+    "joycode": "JoyCode",
     "claude": "Claude",
     "claudeCode": "Claude Code",
     "claudeDesktop": "Claude Desktop",
@@ -4661,6 +4663,7 @@
     "agyDesktopHelp": "Настольное приложение Antigravity обновляется само; его нельзя установить или удалить отсюда. Оно разделяет настройки MCP, Skills и промптов в ~/.gemini/config с Antigravity CLI и использует общий пункт Antigravity на боковой панели; показать или скрыть его можно переключателем в строке Antigravity CLI выше. Копии, установленные без программы установки (например, запущенные из распакованной папки), могут отображаться как «Не обнаружено»; на настройку это не влияет.",
     "dshDesktopHelp": "Настольное приложение DeepSeek Harness обновляется само (вместе со встроенным CLI dsh); его нельзя установить или удалить отсюда. Оно разделяет конфигурацию, MCP, Skills и промпты в ~/.dsh с DeepSeek Harness CLI и использует общий пункт DeepSeek Harness на боковой панели; показать или скрыть его можно переключателем в строке DeepSeek Harness выше. Копии, установленные без программы установки (например, запущенные из распакованной папки), могут отображаться как «Не обнаружено»; на настройку это не влияет.",
     "zcodeHelp": "ZCode — настольное приложение, его нельзя установить или обновить здесь; оно обновляется само. CC Switch подключается к нему через файл конфигурации (~/.zcode/v2/provider_config.json).",
+    "joycodeHelp": "JoyCode загружает провайдеров и модели из файла · ~/.joycode/model-providers.json",
     "desktopUnsupported": "Не поддерживается в этой системе",
     "desktopConnected": "Подключено",
     "desktopNotConnected": "Не подключено",
@@ -5883,6 +5886,15 @@
     "hint": "Возможно, запись сохранена более новой версией CC Switch. Данные сохранены без изменений, их нельзя редактировать или включить; обновление восстановит их, либо запись можно удалить.",
     "confirmTitle": "Удалить нечитаемую запись",
     "confirmMessage": "Удалить «{{name}}»? Будет удалена только эта запись CC Switch; собственные файлы конфигурации приложений не изменятся."
+  },
+  "joycode": {
+    "nativeModels": "Модели из JoyCode · {{count}}",
+    "enabled": "Включена",
+    "disabled": "Отключена",
+    "protocol": "Протокол",
+    "requestUrl": "Полный URL запроса",
+    "models": "Идентификаторы моделей (по одному в строке)",
+    "invalidConfig": "Не удалось прочитать сохранённую конфигурацию JoyCode."
   },
   "zcode": {
     "addModel": "Добавить модель",

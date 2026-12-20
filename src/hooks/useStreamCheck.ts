@@ -34,7 +34,10 @@ function unreachableHint(t: TFunction, kind?: NetworkErrorKind): string {
  * 刻意 **不** 重置故障转移熔断器——可达 ≠ 配置正确，一个端口通但鉴权废的供应商
  * 不应被误判为"健康"而切回线上。熔断器只由真实转发流量驱动（见 proxy/forwarder.rs）。
  */
-export function useStreamCheck(appId: AppId) {
+export function useStreamCheck(
+  appId: AppId,
+  probe?: (id: string) => Promise<StreamCheckResult>,
+) {
   const { t } = useTranslation();
   const [checkingIds, setCheckingIds] = useState<Set<string>>(new Set());
 
@@ -46,7 +49,9 @@ export function useStreamCheck(appId: AppId) {
       setCheckingIds((prev) => new Set(prev).add(providerId));
 
       try {
-        const result = await streamCheckProvider(appId, providerId);
+        const result = await (probe
+          ? probe(providerId)
+          : streamCheckProvider(appId, providerId));
 
         if (result.status === "operational") {
           toast.success(
@@ -99,7 +104,7 @@ export function useStreamCheck(appId: AppId) {
         });
       }
     },
-    [appId, t],
+    [appId, probe, t],
   );
 
   const isChecking = useCallback(
