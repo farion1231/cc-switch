@@ -3047,7 +3047,9 @@
       "title": "使用量の設定",
       "pricingSummary": "モデルごとに 100 万トークンあたりの料金を設定します。models.dev / modelinfo.dev から同期することもできます",
       "managePricing": "料金を管理…"
-    }
+    },
+    "upstreamResponseModel": "上流の実際の応答モデル",
+    "upstreamResponseModelHelp": "上流の応答本文が報告したモデル名をそのまま記録します（リクエストしたモデルへのフォールバックなし）。「—」は上流がモデル名を報告しなかったことを示します。モデル同一性の検証ではありません。"
   },
   "usageScript": {
     "title": "利用状況を設定",

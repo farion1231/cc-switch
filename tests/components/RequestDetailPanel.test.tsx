@@ -84,6 +84,20 @@ describe("RequestDetailPanel", () => {
     },
   );
 
+  it.each([
+    { responseModel: "gpt-6-luna", expected: "gpt-6-luna" },
+    { responseModel: null, expected: "—" },
+  ])(
+    "shows the upstream response model $responseModel in the details",
+    ({ responseModel, expected }) => {
+      renderWith(log({ responseModel }));
+
+      expect(
+        screen.getByText("usage.upstreamResponseModel").nextElementSibling,
+      ).toHaveTextContent(expected);
+    },
+  );
+
   it("splits Fast and long context out of the provider multiplier", () => {
     renderWith(
       log({

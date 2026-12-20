@@ -2960,7 +2960,9 @@
       "title": "Kullanım ayarları",
       "pricingSummary": "Milyon token başına model fiyatlarını belirleyin veya models.dev / modelinfo.dev üzerinden eşitleyin.",
       "managePricing": "Fiyatlandırmayı yönet…"
-    }
+    },
+    "upstreamResponseModel": "Üst kaynak yanıt modeli",
+    "upstreamResponseModelHelp": "Üst kaynağın yanıt gövdesinde bildirdiği model adı olduğu gibi kaydedilir (istenen modele geri dönülmez). “—” üst kaynağın model adı bildirmediği anlamına gelir. Bu bir model kimliği doğrulaması değildir."
   },
   "usageScript": {
     "title": "Kullanım Sorgusunu Yapılandır",

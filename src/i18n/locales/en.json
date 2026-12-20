@@ -3047,7 +3047,9 @@
       "title": "Usage settings",
       "pricingSummary": "Set per-model prices per million tokens, or sync them from models.dev / modelinfo.dev",
       "managePricing": "Manage pricing…"
-    }
+    },
+    "upstreamResponseModel": "Upstream response model",
+    "upstreamResponseModelHelp": "The model name reported in the upstream response body, recorded verbatim (no fallback to the requested model). “—” means the upstream did not report one. This is not a model-identity check."
   },
   "usageScript": {
     "title": "Configure Usage Query",

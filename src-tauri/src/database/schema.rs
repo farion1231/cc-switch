@@ -262,6 +262,7 @@ impl Database {
             pricing_model TEXT,
             reasoning_effort TEXT,
             pricing_tier TEXT,
+            response_model TEXT,
             input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
             cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
             input_token_semantics INTEGER NOT NULL DEFAULT 0,
@@ -390,6 +391,8 @@ impl Database {
         Self::add_column_if_missing(conn, "proxy_request_logs", "reasoning_effort", "TEXT")?;
         // Codex 的 Fast / 长上下文加价标签，同样只补可空列
         Self::add_column_if_missing(conn, "proxy_request_logs", "pricing_tier", "TEXT")?;
+        // 上游响应体回显的模型名（`TokenUsage.model` 的原值）。只补可空列，不 bump 版本。
+        Self::add_column_if_missing(conn, "proxy_request_logs", "response_model", "TEXT")?;
         Self::add_column_if_missing(
             conn,
             "session_log_sync",
@@ -5609,6 +5612,36 @@ mod tests {
             cursor,
             (123, 7, 456, 789, 42, Some("[]".to_string()), false)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn create_tables_adds_response_model_to_released_databases() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        assert!(Database::has_column(
+            &conn,
+            "proxy_request_logs",
+            "response_model"
+        )?);
+
+        // Simulate a database created before the column existed.
+        conn.execute(
+            "ALTER TABLE proxy_request_logs DROP COLUMN response_model",
+            [],
+        )?;
+        assert!(!Database::has_column(
+            &conn,
+            "proxy_request_logs",
+            "response_model"
+        )?);
+
+        Database::create_tables_on_conn(&conn)?;
+        assert!(Database::has_column(
+            &conn,
+            "proxy_request_logs",
+            "response_model"
+        )?);
         Ok(())
     }
 

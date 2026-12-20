@@ -293,7 +293,8 @@ describe("RequestLogTable", () => {
     expect(rows).toHaveLength(6);
     const headers = screen.getAllByRole("columnheader");
     expect(headers[3]).toHaveTextContent("usage.model");
-    expect(headers).toHaveLength(10);
+    expect(headers[4]).toHaveTextContent("usage.upstreamResponseModel");
+    expect(headers).toHaveLength(11);
     expect(
       screen.queryByRole("columnheader", { name: "usage.reasoningEffort" }),
     ).not.toBeInTheDocument();
@@ -473,6 +474,58 @@ describe("RequestLogTable", () => {
       "100 (usage.rawInputLabel: 1,000)",
     );
   });
+
+  it("shows the upstream response model, and a dash when the upstream did not report one", () => {
+    const row = {
+      providerId: "p1",
+      providerName: "OpenAI",
+      appType: "codex",
+      model: "gpt-6.3-astra",
+      requestModel: "gpt-6.3-astra",
+      costMultiplier: "1",
+      inputTokens: 10,
+      freshInputTokens: 10,
+      outputTokens: 5,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      inputCostUsd: "0",
+      outputCostUsd: "0",
+      cacheReadCostUsd: "0",
+      cacheCreationCostUsd: "0",
+      totalCostUsd: "0",
+      isStreaming: true,
+      statusCode: 200,
+      latencyMs: 1,
+      createdAt: Math.floor(Date.now() / 1000),
+    };
+    useRequestLogsMock.mockReturnValue({
+      data: {
+        data: [
+          { ...row, requestId: "reported", responseModel: "gpt-6-luna" },
+          { ...row, requestId: "missing", responseModel: null },
+        ],
+        total: 2,
+        page: 0,
+        pageSize: 20,
+      },
+      isLoading: false,
+    });
+
+    render(
+      <RequestLogTable range={{ preset: "today" }} refreshIntervalMs={0} />,
+    );
+
+    const rows = screen.getAllByRole("row").slice(1);
+    const headers = screen
+      .getAllByRole("columnheader")
+      .map((th) => th.textContent ?? "");
+    const column = headers.findIndex((text) =>
+      text.startsWith("usage.upstreamResponseModel"),
+    );
+    expect(column).toBeGreaterThan(-1);
+    expect(rows[0].children[column]).toHaveTextContent("gpt-6-luna");
+    expect(rows[1].children[column]).toHaveTextContent("—");
+  });
 });
 
 describe("RequestLogTable optional columns", () => {
@@ -525,9 +578,9 @@ describe("RequestLogTable optional columns", () => {
     const headers = screen
       .getAllByRole("columnheader")
       .map((th) => th.textContent);
-    expect(headers).toHaveLength(10);
+    expect(headers).toHaveLength(11);
     expect(headers).not.toContain("usage.logColumns.hitRate");
-    expect(screen.getByText("usage.noData")).toHaveAttribute("colspan", "10");
+    expect(screen.getByText("usage.noData")).toHaveAttribute("colspan", "11");
   });
 
   it("labels Codex surcharges and keeps only the provider's share as the multiplier", async () => {

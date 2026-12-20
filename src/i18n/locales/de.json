@@ -3047,7 +3047,9 @@
       "title": "Nutzungseinstellungen",
       "pricingSummary": "Preise pro Million Token je Modell festlegen oder von models.dev / modelinfo.dev synchronisieren",
       "managePricing": "Preise verwalten …"
-    }
+    },
+    "upstreamResponseModel": "Tatsächliches Antwortmodell des Upstreams",
+    "upstreamResponseModelHelp": "Der im Upstream-Antworttext gemeldete Modellname, unverändert aufgezeichnet (kein Rückfall auf das angefragte Modell). „—“ bedeutet, dass der Upstream keinen Namen gemeldet hat. Keine Modellidentitätsprüfung."
   },
   "usageScript": {
     "title": "Nutzungsabfrage konfigurieren",

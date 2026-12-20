@@ -3047,7 +3047,9 @@
       "short": "DeepSeek 계정",
       "label": "{{app}} · DeepSeek 계정(OAuth)",
       "hint": "DeepSeek 계정으로 로그인하여 보낸 요청의 사용량을 세션 로그에서 읽습니다. Web과 Desktop이 로그인 정보를 공유하므로 사용량을 합산합니다"
-    }
+    },
+    "upstreamResponseModel": "업스트림 실제 응답 모델",
+    "upstreamResponseModelHelp": "업스트림 응답 본문이 보고한 모델 이름을 그대로 기록합니다(요청한 모델로 대체하지 않음). “—”는 업스트림이 보고하지 않았음을 뜻합니다. 모델 동일성 검증이 아닙니다."
   },
   "usageScript": {
     "title": "사용량 조회 설정",

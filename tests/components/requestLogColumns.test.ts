@@ -9,12 +9,13 @@ import {
 } from "@/components/usage/requestLogColumns";
 
 describe("request log columns", () => {
-  it("shows the ten original columns by default and hides the new ones", () => {
+  it("shows the default columns and hides the optional ones", () => {
     expect(resolveRequestLogColumns(undefined)).toEqual([
       "time",
       "app",
       "provider",
       "model",
+      "responseModel",
       "cost",
       "freshInput",
       "output",
@@ -36,6 +37,7 @@ describe("request log columns", () => {
       "time",
       "provider",
       "model",
+      "responseModel",
       "cost",
       "freshInput",
       "output",

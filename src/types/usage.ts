@@ -7,6 +7,8 @@ export interface RequestLog {
   appType: string;
   model: string;
   requestModel?: string;
+  /** 上游响应体明确回报的模型名（原值，不猜）；未回显时不返回 */
+  responseModel?: string | null;
   /** 请求或会话日志记录的思考强度；未提供时不推断默认档位。 */
   reasoningEffort?: string | null;
   /** Codex 加价档位：`fast` / `long_context`，逗号分隔；没有加价时为空 */

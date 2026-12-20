@@ -3047,7 +3047,9 @@
       "title": "用量設定",
       "pricingSummary": "依模型設定每百萬 Tokens 的價格，可從 models.dev / modelinfo.dev 同步",
       "managePricing": "管理定價…"
-    }
+    },
+    "upstreamResponseModel": "上游實際回應",
+    "upstreamResponseModelHelp": "上游回應內容回報的模型名稱，原樣記錄，不回退到請求模型。「—」表示上游沒有回報。這不是模型身分鑑定。"
   },
   "usageScript": {
     "title": "設定用量查詢",

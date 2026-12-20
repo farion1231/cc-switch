@@ -9,6 +9,11 @@ export const REQUEST_LOG_COLUMNS = [
   { id: "provider", labelKey: "usage.provider", defaultVisible: true },
   { id: "model", labelKey: "usage.model", defaultVisible: true },
   {
+    id: "responseModel",
+    labelKey: "usage.upstreamResponseModel",
+    defaultVisible: true,
+  },
+  {
     id: "cost",
     labelKey: "usage.cost",
     defaultVisible: true,

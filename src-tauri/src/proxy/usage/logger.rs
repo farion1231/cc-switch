@@ -82,6 +82,9 @@ pub struct RequestLog {
     pub app_type: String,
     pub model: String,
     pub request_model: String,
+    /// 上游响应体明确回显的模型名（TokenUsage.model 的原值）。
+    /// 不回退到出站/请求模型；None 表示上游没有回报（或这不是路由日志）。
+    pub response_model: Option<String>,
     /// 写入时实际用于计价的模型名（pricing_model_source 解析后的结果）。
     /// 落库供回填使用：缺价行补价后必须按写入时的基准重算，而不是
     /// 用 model/request_model 猜——路由接管下三者可能各不相同。
@@ -212,8 +215,8 @@ impl<'a> UsageLogger<'a> {
                 input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
                 latency_ms, first_token_ms, status_code, error_message, session_id,
                 provider_type, is_streaming, cost_multiplier, created_at, reasoning_effort,
-                pricing_tier
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
+                pricing_tier, response_model
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)"
         );
         let affected_rows = conn
             .execute(
@@ -246,6 +249,7 @@ impl<'a> UsageLogger<'a> {
                     created_at,
                     self.reasoning_effort,
                     log.pricing_tier,
+                    log.response_model,
                 ],
             )
             .map_err(|e| AppError::Database(format!("记录请求日志失败: {e}")))?;
@@ -318,6 +322,7 @@ impl<'a> UsageLogger<'a> {
             app_type,
             model,
             request_model,
+            response_model: None,
             // 错误行未经过计价，留空（回填的 has_usage 闸门也不会碰全 0 行）
             pricing_model: String::new(),
             usage: TokenUsage::default(),
@@ -426,6 +431,10 @@ impl<'a> UsageLogger<'a> {
 
         let cost =
             CostCalculator::try_calculate_for_app(&app_type, &usage, pricing.as_ref(), multiplier);
+        // `usage.model` 是解析器从上游响应体读到并保存的模型名；这里的 `model`
+        // 可能是它、也可能已经回退到 outbound/request。两者分开存，UI 才能判断
+        // 这个模型标签是上游确实报过，还是 CC Switch 兜底出来的。
+        let response_model = usage.model.clone().filter(|model| !model.is_empty());
 
         let log = RequestLog {
             request_id,
@@ -433,6 +442,7 @@ impl<'a> UsageLogger<'a> {
             app_type,
             model,
             request_model,
+            response_model,
             pricing_model,
             usage,
             cost,
@@ -653,6 +663,7 @@ mod tests {
             app_type: "codex".to_string(),
             model: "gpt-5.6".to_string(),
             request_model: "gpt-5.6".to_string(),
+            response_model: None,
             pricing_model: "gpt-5.6".to_string(),
             usage: TokenUsage {
                 input_tokens,
@@ -1070,6 +1081,7 @@ mod tests {
             app_type: "grokbuild".to_string(),
             model: "grok-4.5".to_string(),
             request_model: "grok-4.5".to_string(),
+            response_model: None,
             pricing_model: String::new(),
             usage: TokenUsage::default(),
             cost: None,
@@ -1093,6 +1105,70 @@ mod tests {
             |row| row.get(0),
         )?;
         assert_eq!(semantics, INPUT_TOKEN_SEMANTICS_TOTAL);
+        Ok(())
+    }
+
+    #[test]
+    fn records_response_model_separately_from_the_fallback_model() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let logger = UsageLogger::new(&db);
+
+        let mut with_response = TokenUsage {
+            input_tokens: 10,
+            output_tokens: 5,
+            ..Default::default()
+        };
+        with_response.model = Some("gpt-6-luna".to_string());
+        logger.log_with_calculation(
+            "response-model".into(),
+            "provider-1".into(),
+            Decimal::new(1, 0),
+            "codex".into(),
+            "gpt-6.3-astra".into(),
+            "gpt-6.3-astra".into(),
+            "gpt-6.3-astra".into(),
+            with_response,
+            10,
+            None,
+            200,
+            None,
+            None,
+            false,
+        )?;
+        logger.log_with_calculation(
+            "no-response-model".into(),
+            "provider-1".into(),
+            Decimal::new(1, 0),
+            "codex".into(),
+            "gpt-6.3-astra".into(),
+            "gpt-6.3-astra".into(),
+            "gpt-6.3-astra".into(),
+            TokenUsage {
+                input_tokens: 10,
+                output_tokens: 5,
+                ..Default::default()
+            },
+            10,
+            None,
+            200,
+            None,
+            None,
+            false,
+        )?;
+
+        let conn = crate::database::lock_conn!(db.conn);
+        let stored: Option<String> = conn.query_row(
+            "SELECT response_model FROM proxy_request_logs WHERE request_id = 'response-model'",
+            [],
+            |row| row.get(0),
+        )?;
+        let missing: Option<String> = conn.query_row(
+            "SELECT response_model FROM proxy_request_logs WHERE request_id = 'no-response-model'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(stored.as_deref(), Some("gpt-6-luna"));
+        assert_eq!(missing, None);
         Ok(())
     }
 }

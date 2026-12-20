@@ -350,6 +350,10 @@ export function RequestLogTable({
   const headerHelp: Partial<
     Record<RequestLogColumnId, { title: string; body: ReactNode }>
   > = {
+    responseModel: {
+      title: t("usage.upstreamResponseModel"),
+      body: t("usage.upstreamResponseModelHelp"),
+    },
     hitRate: {
       title: t("usage.metrics.hitRateHelpTitle"),
       body: t("usage.metrics.hitRateHelp"),
@@ -541,6 +545,17 @@ export function RequestLogTable({
               {tiers.fast && <PricingMark kind="fast" />}
             </span>
           </HoverTip>
+        </td>
+      ),
+      responseModel: (
+        <td
+          className={cn(
+            usageTable.td,
+            usageTable.mono,
+            !log.responseModel && usageTable.muted,
+          )}
+        >
+          {log.responseModel ?? "—"}
         </td>
       ),
       freshInput: (

@@ -167,6 +167,13 @@ function useDetailSections(request: RequestLog) {
       mono: true,
     },
     {
+      key: "responseModel",
+      label: t("usage.upstreamResponseModel"),
+      value: request.responseModel || "—",
+      mono: true,
+      muted: !request.responseModel,
+    },
+    {
       key: "reasoningEffort",
       label: t("usage.reasoningEffort"),
       value: request.reasoningEffort || "—",
