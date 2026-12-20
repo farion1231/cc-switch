@@ -494,6 +494,8 @@ export interface SessionReaderToolbarProps {
   onCloseFind: () => void;
   onFindQueryChange: (query: string) => void;
   onStepFind: (delta: number) => void;
+  /** 当前视图有没有可导出的内容 */
+  canExportMarkdown: boolean;
   /** 导出为 Markdown 文件（和查找、显示选项放在同一行） */
   onExportMarkdown: () => void;
 }
@@ -559,6 +561,7 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
   onCloseFind,
   onFindQueryChange,
   onStepFind,
+  canExportMarkdown,
   onExportMarkdown,
 }: SessionReaderToolbarProps) {
   const { t } = useTranslation();
@@ -656,7 +659,7 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
               <button
                 type="button"
                 aria-label={rt("exportMarkdown")}
-                disabled={turnIndex.length === 0}
+                disabled={!canExportMarkdown}
                 onClick={onExportMarkdown}
                 className={cn(readerIconButton, "h-8 w-8")}
               >

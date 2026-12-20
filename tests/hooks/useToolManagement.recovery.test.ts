@@ -1,7 +1,10 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToolVersion } from "@/components/apps/useToolManagement";
 import type { ToolInstallationReport } from "@/lib/api/settings";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 const api = vi.hoisted(() => ({
   getToolVersions: vi.fn(),
@@ -63,7 +66,10 @@ async function mountTools() {
   const { useToolManagement } = await import(
     "@/components/apps/useToolManagement"
   );
-  const view = renderHook(useToolManagement);
+  const queryClient = createTestQueryClient();
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client: queryClient }, children);
+  const view = renderHook(() => useToolManagement(), { wrapper });
   await act(async () => {});
   return view;
 }

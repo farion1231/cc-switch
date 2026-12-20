@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -194,7 +195,7 @@ describe("RequestLogTable", () => {
     });
   });
 
-  it("shows exact speed for routed requests and an estimate for timed session logs", () => {
+  it("shows exact speed for routed requests and an estimate for timed session logs", async () => {
     const base = {
       providerId: "p1",
       providerName: "DeepSeek",
@@ -221,6 +222,8 @@ describe("RequestLogTable", () => {
           {
             ...base,
             requestId: "fast",
+            requestModel: "requested-model",
+            reasoningEffort: "xhigh",
             outputTokens: 1_100,
             latencyMs: 12_900,
             firstTokenMs: 1_800,
@@ -229,6 +232,7 @@ describe("RequestLogTable", () => {
           {
             ...base,
             requestId: "short",
+            reasoningEffort: "none",
             outputTokens: 64,
             latencyMs: 2_400,
             firstTokenMs: 1_900,
@@ -245,6 +249,7 @@ describe("RequestLogTable", () => {
           {
             ...base,
             requestId: "session-estimated",
+            reasoningEffort: "high",
             outputTokens: 900,
             latencyMs: 10_000,
             dataSource: "codex_session",
@@ -286,6 +291,36 @@ describe("RequestLogTable", () => {
 
     const rows = screen.getAllByRole("row").slice(1);
     expect(rows).toHaveLength(6);
+    const headers = screen.getAllByRole("columnheader");
+    expect(headers[3]).toHaveTextContent("usage.model");
+    expect(headers).toHaveLength(10);
+    expect(
+      screen.queryByRole("columnheader", { name: "usage.reasoningEffort" }),
+    ).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    for (const [index, effort] of [
+      [0, "xhigh"],
+      [1, "none"],
+      [3, "high"],
+    ] as const) {
+      const model = rows[index].children[3].firstElementChild as HTMLElement;
+      expect(model).not.toHaveAttribute("title");
+      await user.hover(model);
+      const tip = await screen.findByRole("tooltip");
+      expect(
+        within(tip).getByText(
+          index === 0 ? `requested-model → ${base.model}` : base.model,
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(tip).getByText(`usage.reasoningEffort: ${effort}`),
+      ).toBeInTheDocument();
+      await user.unhover(model);
+    }
+    expect(rows[2].children[3].firstElementChild).toHaveAttribute(
+      "title",
+      base.model,
+    );
     // 最后两列：速度、首字
     const speedCell = (row: HTMLElement) =>
       row.children[row.children.length - 2];
@@ -322,6 +357,19 @@ describe("RequestLogTable", () => {
     expect(
       screen.getByRole("columnheader", { name: /usage.speed/ }),
     ).toBeInTheDocument();
+
+    const speedHelpBtn = screen.getByRole("button", {
+      name: "usage.speedHelpTitle",
+    });
+    expect(speedHelpBtn).toHaveAccessibleDescription(
+      "usage.speedHelp usage.metricHelpRoutedLabel usage.speedHelpRouted usage.metricHelpEstimatedLabel usage.speedHelpEstimated",
+    );
+    const firstTokenHelpBtn = screen.getByRole("button", {
+      name: "usage.firstTokenHelpTitle",
+    });
+    expect(firstTokenHelpBtn).toHaveAccessibleDescription(
+      "usage.firstTokenHelp usage.metricHelpRoutedLabel usage.firstTokenHelpRouted usage.metricHelpEstimatedLabel usage.firstTokenHelpEstimated",
+    );
 
     fireEvent.click(rows[1]);
     expect(onOpenDetail).toHaveBeenCalledWith("short");
@@ -480,6 +528,100 @@ describe("RequestLogTable optional columns", () => {
     expect(headers).toHaveLength(10);
     expect(headers).not.toContain("usage.logColumns.hitRate");
     expect(screen.getByText("usage.noData")).toHaveAttribute("colspan", "10");
+  });
+
+  it("labels Codex surcharges and keeps only the provider's share as the multiplier", async () => {
+    useRequestLogsMock.mockReturnValue({
+      data: {
+        data: [
+          {
+            ...base,
+            requestId: "both",
+            appType: "codex",
+            costMultiplier: "3",
+            totalCostUsd: "0.5",
+            pricingTier: "fast,long_context",
+          },
+          {
+            ...base,
+            requestId: "plain",
+            appType: "codex",
+            totalCostUsd: "0.5",
+          },
+        ].map((log) => ({ ...log, model: log.requestId })),
+        total: 2,
+        page: 0,
+        pageSize: 20,
+      },
+      isLoading: false,
+    });
+    render(
+      <RequestLogTable range={{ preset: "today" }} refreshIntervalMs={0} />,
+    );
+    for (const id of ["both", "plain"]) {
+      screen.getByText(id).setAttribute("data-request", id);
+    }
+
+    // Fast 是模型名后的闪电，长上下文是费用后的叠层图标
+    expect(
+      within(cellsOf("both")("usage.model")).getByRole("img", {
+        name: "usage.fastMode",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(cellsOf("plain")("usage.model")).queryByRole("img"),
+    ).toBeNull();
+
+    const both = cellsOf("both")("usage.cost");
+    const layers = within(both).getByRole("img", { name: "usage.longContext" });
+    expect(
+      within(cellsOf("plain")("usage.cost")).queryByRole("img"),
+    ).toBeNull();
+
+    await userEvent.setup().hover(layers);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("usage.fastMode ×2");
+    expect(tip).toHaveTextContent("usage.longContext: usage.longContextRate");
+    expect(tip).toHaveTextContent("usage.costMultiplier ×1.50");
+  });
+
+  it("marks DeepSeek peak and off-peak prices after the cost", async () => {
+    useRequestLogsMock.mockReturnValue({
+      data: {
+        data: [
+          { ...base, requestId: "busy", pricingTier: "peak" },
+          { ...base, requestId: "quiet", pricingTier: "off_peak" },
+        ].map((log) => ({
+          ...log,
+          model: log.requestId,
+          totalCostUsd: "0.5",
+        })),
+        total: 2,
+        page: 0,
+        pageSize: 20,
+      },
+      isLoading: false,
+    });
+    render(
+      <RequestLogTable range={{ preset: "today" }} refreshIntervalMs={0} />,
+    );
+    for (const id of ["busy", "quiet"]) {
+      screen.getByText(id).setAttribute("data-request", id);
+    }
+
+    const busy = within(cellsOf("busy")("usage.cost")).getByRole("img", {
+      name: "usage.peakPrice",
+    });
+    expect(
+      within(cellsOf("quiet")("usage.cost")).getByRole("img", {
+        name: "usage.offPeakPrice",
+      }),
+    ).toBeInTheDocument();
+
+    await userEvent.setup().hover(busy);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "usage.peakPrice",
+    );
   });
 
   it("renders cache write, hit rate, total time and status code", () => {

@@ -3993,6 +3993,28 @@ fn test_hydrogen_orchestrator_pricing_preserves_exact_overrides() -> Result<(), 
 }
 
 #[test]
+fn test_helium_tiered_subagent_ids_use_base_price() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    let base = find_model_pricing_row(&conn, "gemini-helium")?;
+    assert!(base.is_some());
+    for model in [
+        "gemini-helium-tiered",
+        "gemini-helium-tiered-xhigh",
+        "google/gemini-helium-tiered-high",
+    ] {
+        assert_eq!(find_model_pricing_row(&conn, model)?, base, "{model}");
+    }
+    // Only the exact tiered ID falls back, not arbitrary suffixes.
+    assert!(find_model_pricing_row(&conn, "gemini-helium-tiered-preview")?.is_none());
+    assert_eq!(
+        reasoning_tier_merge_targets("gemini-helium-tiered-xhigh"),
+        vec!["gemini-helium", "gemini-helium-tiered"]
+    );
+    Ok(())
+}
+
+#[test]
 fn test_hydrogen_tiered_pricing_preserves_exact_overrides() -> Result<(), AppError> {
     let db = Database::memory()?;
     let conn = lock_conn!(db.conn);
@@ -5471,6 +5493,13 @@ fn preset_gateway_model_ids_resolve_to_seeded_pricing() -> Result<(), AppError> 
             "deepseek-ai/DeepSeek-V4.1-Flash-1017[1m]",
             "deepseek-v4.1-flash",
         ),
+        ("deepseek/deepseek-v4.1-flash-1214", "deepseek-v4.1-flash"),
+        (
+            "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+            "deepseek-v4.1-flash",
+        ),
+        ("mistral-large-4[1m]", "mistral-large-4"),
+        ("MiniMax-M4-Highspeed", "minimax-m4-highspeed"),
         ("accounts/fireworks/models/glm-5p3", "glm-5.3"),
         ("accounts/fireworks/models/glm-5p3[1m]", "glm-5.3"),
         ("accounts/fireworks/models/glm-5p3-flash", "glm-5.3-flash"),

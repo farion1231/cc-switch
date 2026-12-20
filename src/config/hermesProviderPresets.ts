@@ -126,14 +126,7 @@ const kimiModels = (): HermesModel[] => [
     name: "Kimi K3.1 Pro",
     context_length: 1048576,
   },
-  { id: "kimi-k2.7-code", name: "Kimi K2.7 Code" },
   { id: "kimi-k3", name: "Kimi K3", context_length: 1048576 },
-  {
-    id: "kimi-k2.7-code-highspeed",
-    name: "Kimi K2.7 Code HighSpeed",
-    context_length: 262144,
-  },
-  { id: "kimi-k2.6", name: "Kimi K2.6", context_length: 262144 },
 ];
 
 const packyCodeModels = (): HermesModel[] => [
@@ -232,6 +225,7 @@ const sudoCodeUsModels = (): HermesModel[] => [
 ];
 
 const zhipuGlmModels = (): HermesModel[] => [
+  { id: "glm-5.4", name: "GLM-5.4", context_length: 1048576 },
   { id: "glm-5.3", name: "GLM-5.3" },
   { id: "glm-5.3-flash", name: "GLM-5.3-Flash", context_length: 1048576 },
 ];
@@ -538,6 +532,35 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
     suggestedDefaults: {
       model: { default: "claude-sonnet-5-5", provider: "runapi" },
+    },
+  },
+  {
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    // 文档 modelgo.ai/docs/agents：OpenAI 兼容入口 /v1，走 Chat Completions；型号见
+    // modelgo.ai/models（2026-12-16），未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      name: "modelgo",
+      base_url: "https://api.modelgo.ai/v1",
+      api_key: "",
+      api_mode: "chat_completions",
+      models: [
+        ...subRouterModels(),
+        {
+          id: "deepseek-flash",
+          name: "DeepSeek V4.1 Flash",
+          context_length: 1000000,
+        },
+      ],
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
+    suggestedDefaults: {
+      model: { default: "gpt-6.2-sol", provider: "modelgo" },
     },
   },
   {
@@ -1381,8 +1404,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       models: aiCodingModels(),
     },
     category: "third_party",
-    isPartner: true,
-    partnerPromotionKey: "rightcode",
     icon: "rc",
     iconColor: "#E96B2C",
     suggestedDefaults: {
@@ -1441,8 +1462,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       models: [{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol" }],
     },
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "dmxapi",
     suggestedDefaults: {
       model: { default: "gpt-6.2-sol", provider: "dmxapi" },
     },
@@ -1841,7 +1860,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     icon: "zhipu",
     iconColor: "#0F62FE",
     suggestedDefaults: {
-      model: { default: "glm-5.3", provider: "zhipu_glm" },
+      model: { default: "glm-5.4", provider: "zhipu_glm" },
     },
   },
   {
@@ -1861,7 +1880,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     icon: "zhipu",
     iconColor: "#0F62FE",
     suggestedDefaults: {
-      model: { default: "glm-5.3", provider: "zhipu_glm_en" },
+      model: { default: "glm-5.4", provider: "zhipu_glm_en" },
     },
   },
   {
@@ -2150,13 +2169,16 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       base_url: "https://token-plan.maas.qianwenaiapi.com/apps/anthropic",
       api_key: "",
       api_mode: "anthropic_messages",
-      models: qwenAiPlatformModels(),
+      models: [
+        { id: "qwen4-max", name: "Qwen4 Max", context_length: 983616 },
+        ...qwenAiPlatformModels(),
+      ],
     },
     category: "cn_official",
     icon: "qianwenai",
     iconColor: "#624AFF",
     suggestedDefaults: {
-      model: { default: "qwen3.8-max", provider: "qianwenai_token_plan" },
+      model: { default: "qwen4-max", provider: "qianwenai_token_plan" },
     },
   },
   // ===== QwenCloud（DashScope 国际站）=====
@@ -2228,6 +2250,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "anthropic_messages",
       models: [
+        { id: "qwen4-max", name: "Qwen4 Max", context_length: 983616 },
         { id: "qwen3.8-max", name: "Qwen3.8 Max", context_length: 983616 },
         { id: "qwen3.8-flash", name: "Qwen3.8 Flash", context_length: 983616 },
         { id: "qwen3.7-max", name: "Qwen3.7 Max", context_length: 1000000 },
@@ -2240,7 +2263,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     icon: "qwencloud",
     iconColor: "#6336E7",
     suggestedDefaults: {
-      model: { default: "qwen3.8-max", provider: "qwencloud_token_plan" },
+      model: { default: "qwen4-max", provider: "qwencloud_token_plan" },
     },
   },
   {
@@ -2253,16 +2276,17 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_key: "",
       api_mode: "chat_completions",
       models: [
+        // 第一项是启用后写进 Hermes 的默认模型
+        {
+          id: "step-5",
+          name: "Step 5",
+          context_length: 1000000,
+        },
         { id: "step-3.5-flash", name: "Step 3.5 Flash" },
         {
           id: "step-3.7-flash",
           name: "Step 3.7 Flash",
           context_length: 256000,
-        },
-        {
-          id: "step-5-preview",
-          name: "Step 5 Preview",
-          context_length: 1000000,
         },
       ],
     },
@@ -2270,7 +2294,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     icon: "stepfun",
     iconColor: "#005AFF",
     suggestedDefaults: {
-      model: { default: "step-3.5-flash", provider: "stepfun" },
+      model: { default: "step-5", provider: "stepfun" },
     },
   },
   {
@@ -2352,13 +2376,13 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       base_url: "https://api.longcat.chat/openai/v1",
       api_key: "",
       api_mode: "chat_completions",
-      models: [{ id: "LongCat-2.0", name: "LongCat 2.0" }],
+      models: [{ id: "LongCat-2.5", name: "LongCat 2.5" }],
     },
     category: "cn_official",
     icon: "longcat",
     iconColor: "#29E154",
     suggestedDefaults: {
-      model: { default: "LongCat-2.0", provider: "longcat" },
+      model: { default: "LongCat-2.5", provider: "longcat" },
     },
   },
   {
@@ -2948,6 +2972,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
   },
   {
     name: "Vercel AI Gateway",
+    family: "vercel",
+    planKey: "payg",
     websiteUrl: "https://vercel.com/ai-gateway",
     apiKeyUrl:
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
@@ -3015,6 +3041,45 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
         default: "anthropic/claude-sonnet-5.5",
         provider: "vercel-ai-gateway",
       },
+    },
+  },
+  {
+    name: "Vercel Token Pass",
+    family: "vercel",
+    planKey: "tokenPass",
+    websiteUrl: "https://vercel.com/docs/ai-gateway/token-pass",
+    apiKeyUrl:
+      "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    settingsConfig: {
+      // 与按量付费版同一个端点和 Key。只列 Token Pass 包含的型号，其余型号会扣充值余额；
+      // 窗口取 GET https://ai-gateway.vercel.sh/v1/models。未经 Key 实测（2026-12-19）
+      name: "vercel-token-pass",
+      base_url: "https://ai-gateway.vercel.sh/coding-agent/v1",
+      api_key: "",
+      api_mode: "chat_completions",
+      models: [
+        { id: "zai/glm-5.3", name: "GLM-5.3", context_length: 1000000 },
+        {
+          id: "zai/glm-5.3-flash",
+          name: "GLM-5.3 Flash",
+          context_length: 1000000,
+        },
+        {
+          id: "moonshotai/kimi-k3.1-pro",
+          name: "Kimi K3.1 Pro",
+          context_length: 1000000,
+        },
+        {
+          id: "deepseek/deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          context_length: 1048576,
+        },
+      ],
+    },
+    category: "aggregator",
+    icon: "vercel",
+    suggestedDefaults: {
+      model: { default: "zai/glm-5.3", provider: "vercel-token-pass" },
     },
   },
   {
@@ -3387,8 +3452,14 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       api_mode: "chat_completions",
       models: [
         {
-          id: "openai/gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
+          id: "openai/gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
+          context_length: 1050000,
+        },
+        {
+          // 2026-12-11。API 窗口 1,050,000，与 Sol / Luna 相同。
+          id: "openai/gpt-6.3-astra",
+          name: "GPT-6.3 Astra",
           context_length: 1050000,
         },
         {
@@ -3406,7 +3477,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     category: "cloud_provider",
     icon: "cloudflare",
     suggestedDefaults: {
-      model: { default: "openai/gpt-6.1-sol", provider: "cloudflare" },
+      model: { default: "openai/gpt-6.2-sol", provider: "cloudflare" },
     },
   },
   {
@@ -3681,5 +3752,59 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       model: { default: "claude-opus-5-5", provider: "aicoming" },
     },
     icon: "aicoming",
+  },
+  {
+    name: "OpenKodo",
+    websiteUrl: "https://openkodo.ai",
+    apiKeyUrl: "https://openkodo.ai/dashboard/keys",
+    // 文档 openkodo.ai/docs/api：Chat Completions 走 /v1。只列 Lite 起每档套餐都含的
+    // 型号，窗口与最大输出取 api.openkodo.ai/api/public/models（2026-12-16），接口已用 Lite 真 Key 测过，客户端本身未测
+    settingsConfig: {
+      name: "openkodo",
+      base_url: "https://api.openkodo.ai/v1",
+      api_key: "",
+      api_mode: "chat_completions",
+      models: [
+        {
+          id: "deepseek-v4.1-flash-1214",
+          name: "DeepSeek V4.1 Flash",
+          context_length: 1000000,
+        },
+        { id: "glm-5.3", name: "GLM-5.3", context_length: 1000000 },
+        { id: "glm-5.3-flash", name: "GLM-5.3 Flash", context_length: 1000000 },
+      ],
+    },
+    category: "third_party",
+    icon: "openkodo",
+    suggestedDefaults: {
+      model: { default: "deepseek-v4.1-flash-1214", provider: "openkodo" },
+    },
+  },
+  {
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    // 型号页 router.open-design.ai/models/<型号>：Chat Completions 走 /v1。只列最低档 Go 就含的
+    // 型号，窗口与最大输出取自型号页（2026-12-18），未经 Key 实测
+    settingsConfig: {
+      name: "opendesign",
+      base_url: "https://amr-link.open-design.ai/v1",
+      api_key: "",
+      api_mode: "chat_completions",
+      models: [
+        {
+          id: "deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          context_length: 1000000,
+        },
+        { id: "glm-5.3-flash", name: "GLM-5.3 Flash", context_length: 1000000 },
+        { id: "minimax-m4", name: "MiniMax M4", context_length: 1000000 },
+      ],
+    },
+    category: "third_party",
+    icon: "opendesign",
+    suggestedDefaults: {
+      model: { default: "deepseek-v4.1-flash", provider: "opendesign" },
+    },
   },
 ];

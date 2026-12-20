@@ -144,6 +144,15 @@ const TOMBSTONE_TTL: Duration = Duration::from_secs(10);
 /// [`TOMBSTONE_TTL`]。
 const TOMBSTONE_MIN_VISIBLE: Duration = Duration::from_secs(3);
 
+/// 后台删墓碑失败后，依次隔多久再试。Windows 上 `settings.json` 常被别的进程短暂占着，替换
+/// 报 os error 1175（#10625），过一会儿多半就好；都失败才留给之后的写入、退出或下次启动。
+const TOMBSTONE_RETRY_DELAYS: [Duration; 4] = [
+    Duration::from_secs(2),
+    Duration::from_secs(10),
+    Duration::from_secs(60),
+    Duration::from_secs(300),
+];
+
 /// 每次写 Claude live 加一。删墓碑前核对：之后又写过就不删，由最后那次写入删。
 static LIVE_WRITES: AtomicU64 = AtomicU64::new(0);
 
@@ -264,6 +273,7 @@ pub(crate) fn after_live_write(
         file: settings_file(),
         store: DeviceStore::for_device(),
         keys,
+        retries: 0,
     });
 }
 
@@ -276,6 +286,8 @@ struct Sweep {
     file: LiveFile,
     store: DeviceStore,
     keys: Vec<String>,
+    /// 已经重试过几次（见 [`TOMBSTONE_RETRY_DELAYS`]）。
+    retries: usize,
 }
 
 /// 安排下、还没做的删除。到期的后台线程只做还在这里的那一笔；
@@ -315,16 +327,33 @@ fn schedule(sweep: Sweep) {
                     };
                     queue.remove(index).1
                 };
-                if let Err(error) = sweep_tombstones(&sweep) {
-                    // 删不掉也无害：Claude Code 读到空串等于没设；记录还在，退出或下次启动时再删
-                    log::warn!("[Claude] 删除切换留下的空值失败，稍后再删: {error}");
-                }
+                sweep_or_retry(sweep);
             });
         if let Err(error) = spawned {
             scheduled().retain(|(queued, _)| *queued != id);
             log::warn!("[Claude] 无法安排删除切换留下的空值，退出或下次启动时再删: {error}");
         }
     }
+}
+
+/// 到期的删除：失败就隔一会儿再安排一次，重试用完才放弃。一直删不掉也无害：Claude Code
+/// 读到空串等于没设；墓碑记录还在，之后的写入、退出或下次启动时再删。重试前又写过 live 的
+/// 话照样让开（`generation` 不变）。
+fn sweep_or_retry(mut sweep: Sweep) {
+    let Err(error) = sweep_tombstones(&sweep) else {
+        return;
+    };
+    let Some(delay) = TOMBSTONE_RETRY_DELAYS.get(sweep.retries) else {
+        log::warn!("[Claude] 删除切换留下的空值失败，退出或下次启动时再删: {error}");
+        return;
+    };
+    log::warn!(
+        "[Claude] 删除切换留下的空值失败，{} 秒后重试: {error}",
+        delay.as_secs()
+    );
+    sweep.retries += 1;
+    sweep.due = Instant::now() + *delay;
+    schedule(sweep);
 }
 
 /// 不等有效期，把安排下的删除都做完，之后读到的就是落定的 `settings.json`。
@@ -358,6 +387,7 @@ pub(crate) fn resume_tombstone_sweep() {
         file: settings_file(),
         store,
         keys: marker.keys,
+        retries: 0,
     });
 }
 
@@ -376,6 +406,7 @@ pub(crate) fn finish_tombstones_before_exit() {
         file: settings_file(),
         store,
         keys: marker.keys,
+        retries: 0,
     };
     match sweep_tombstones(&sweep) {
         Ok(()) => log::info!("[Claude] 退出前删掉了切换留下的空值"),
@@ -639,6 +670,50 @@ mod tests {
         settle_tombstones();
         assert_eq!(read_live()["env"], json!({ "API_TIMEOUT_MS": "300000" }));
         assert!(marker().is_none());
+    }
+
+    /// 删的时候文件正被占用（Windows 上替换报 os error 1175）：隔一会儿再试，不等到退出。
+    #[test]
+    #[serial]
+    fn a_failed_sweep_is_retried_until_the_file_is_writable_again() {
+        let _home = test_home();
+        let db = Database::memory().unwrap();
+        write_live(&custom_live());
+        switch_to(&db, Some(&custom()), &official()).expect("switch");
+        let blanked = read_live();
+
+        // 各平台都会失败的写法：这一刻的文件内容解析不了
+        std::fs::write(get_claude_settings_path(), "{").unwrap();
+        sweep_or_retry(take_scheduled().remove(0));
+        let mut retry = take_scheduled();
+        assert_eq!(retry.len(), 1, "a failed sweep is scheduled again");
+        assert_eq!(retry[0].retries, 1);
+        assert!(marker().is_some());
+
+        write_live(&blanked);
+        sweep_or_retry(retry.remove(0));
+        assert_eq!(read_live()["env"], json!({ "API_TIMEOUT_MS": "300000" }));
+        assert!(marker().is_none());
+        assert!(take_scheduled().is_empty());
+    }
+
+    /// 重试有上限，一直失败就停下，墓碑记录留给退出或下次启动。
+    #[test]
+    #[serial]
+    fn sweep_retries_stop_after_the_last_delay() {
+        let _home = test_home();
+        let db = Database::memory().unwrap();
+        write_live(&custom_live());
+        switch_to(&db, Some(&custom()), &official()).expect("switch");
+        std::fs::write(get_claude_settings_path(), "{").unwrap();
+
+        let mut attempts = 0;
+        while let Some(sweep) = take_scheduled().pop() {
+            attempts += 1;
+            sweep_or_retry(sweep);
+        }
+        assert_eq!(attempts, TOMBSTONE_RETRY_DELAYS.len() + 1);
+        assert!(marker().is_some());
     }
 
     #[test]

@@ -27,7 +27,8 @@ export interface CodingPlanProviderEntry {
     | "opencode_go"
     | "command_code"
     | "ollama_cloud"
-    | "mimo";
+    | "mimo"
+    | "openkodo";
   /** UsageScriptModal 下拉显示用 */
   label: string;
   /** base_url 匹配规则；null 表示不参与自动检测，只能由用户手动选择 */
@@ -111,6 +112,13 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
     id: "mimo",
     label: "Xiaomi MiMo Token Plan",
     pattern: urlHostPattern(String.raw`token-plan-cn\.xiaomimimo\.com`),
+  },
+  {
+    // OpenKodo（GET https://api.openkodo.ai/api/plugin/usage，Bearer 推理 Key）。
+    // 旧域名 api.openkodo.dev 仍在服务，同一套账号。
+    id: "openkodo",
+    label: "OpenKodo",
+    pattern: urlHostPattern(String.raw`api\.openkodo\.(?:ai|dev)`),
   },
 ] as const;
 

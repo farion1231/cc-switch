@@ -19,8 +19,8 @@ use toml_edit::{Item, Table, Value as TomlValue};
 
 use crate::app_config::AppType;
 use crate::codex_config::{
-    apply_codex_auto_review_model, codex_stack_third_party_rows, plan_codex_stack_catalog,
-    CodexCatalogRow, CodexStackCatalogMember, CodexStackRoute,
+    apply_codex_auto_review_model, codex_bundled_models_loaded, codex_stack_third_party_rows,
+    plan_codex_stack_catalog, CodexCatalogRow, CodexStackCatalogMember, CodexStackRoute,
 };
 use crate::codex_config::{
     codex_auth_has_credential_login_material, codex_config_auth_store_mode,
@@ -36,9 +36,10 @@ use crate::live::engine::{digest, read_current, DeviceStore, LiveFile};
 use crate::live::patch::toml::{value_text, TomlDocPatch, TomlSteps};
 use crate::live::patch::{Guarded, LivePatch, WholeFile};
 use crate::live::project::codex::{
-    is_cc_switch_route_id, official_mirror_table, proxy_route_table, requires_openai_auth,
-    row_catalog_pointer, without_row_catalog, CodexConfigPatch, CodexProjection, KnownTable, Route,
-    RouteAuth, RouteWrite, RowInput, ROUTE_ID, WEB_SEARCH_DISABLED,
+    is_cc_switch_route_id, live_catalog_is_ours, official_mirror_table, proxy_route_table,
+    requires_openai_auth, row_catalog_pointer, without_row_catalog, CodexConfigPatch,
+    CodexProjection, KnownTable, Route, RouteAuth, RouteWrite, RowInput, ROUTE_ID,
+    WEB_SEARCH_DISABLED,
 };
 use crate::mode::contract::CONTRACT_VERSION;
 use crate::mode::operation::{AppWrite, FileChange, OperationReport};
@@ -1473,6 +1474,35 @@ pub(crate) fn write_direct(
     let prepared = prepare(manager, &owner, &target)?;
     let planned = plan(db, &owner, &target, &prepared)?;
     run(db, op, planned, &prepared, pending)
+}
+
+/// 直连的当前供应商：按现在的官方列表重算模型目录，和盘上的不同就只换目录文件，返回换了
+/// 没有。不走 [`write_direct`]：顶层 `model` 会被换回行里的，冲掉用户在 Codex 里选的模型。
+/// 客户端没指向 CC Switch 的目录，或者还没读到过 Codex 的列表（照写会退回通用模板）时不动。
+/// 调用方持有切换锁。
+pub(crate) fn refresh_catalog(db: &Database, provider: &Provider) -> Result<bool, AppError> {
+    if !codex_bundled_models_loaded() || !live_catalog_is_ours(&read_config_text()) {
+        return Ok(false);
+    }
+    let projection = project(provider)?;
+    let Some(catalog) = plan_codex_model_catalog(
+        &provider.settings_config,
+        &projection.catalog_input_text(),
+        crate::proxy::providers::resolve_codex_catalog_tool_profile(provider),
+    )?
+    .catalog
+    else {
+        return Ok(false);
+    };
+    let patch = WholeFile::Write(sorted_json_bytes(&catalog)?);
+    let write = AppWrite::begin(db, app())?;
+    let changes = [FileChange {
+        file: LiveFile::shared(get_codex_model_catalog_path()),
+        patch: &patch,
+    }];
+    let report = write.run(op::APPLY, &changes, PendingTarget::default());
+    super::codex_client_catalog::observe(&write.store);
+    report.map(|report| !report.changed.is_empty())
 }
 
 /// 只校验，不写：切换前用它挡住会被拒绝的目标（行有问题时指针不能先动）。

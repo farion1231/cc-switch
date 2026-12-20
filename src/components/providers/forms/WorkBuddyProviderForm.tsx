@@ -41,6 +41,17 @@ import {
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import { useWorkBuddyEdition } from "@/hooks/useWorkBuddyEdition";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
+import { useFormIssues } from "./hooks";
+import {
+  NAME_FIELD,
+  type FormIssue,
+  isHttpUrlOrTemplate,
+  modelIssues,
+  nameIssues,
+  providerKeyIssues,
+  urlIssues,
+} from "./helpers/formIssues";
+import { normalizeProviderKey } from "./helpers/providerKey";
 import {
   FetchedModelPicker,
   type FetchedModelSelection,
@@ -57,6 +68,10 @@ import {
   OfficialAccountAddForm,
   OfficialAccountManagedInfo,
   useOfficialAccountAddStep,
+  FieldError,
+  NoModels,
+  ProviderKeyField,
+  fieldErrorProps,
 } from "./shared";
 import type { ProviderFormProps } from "./ProviderForm";
 
@@ -123,8 +138,6 @@ const configSchema = z
   .passthrough();
 
 const KEY_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const normalizeKey = (value: string) =>
-  value.toLowerCase().replace(/[^a-z0-9-]/g, "");
 
 // 能力项和 Kimi 的同名开关共用文案。
 const CAPABILITIES = [
@@ -150,7 +163,6 @@ export function WorkBuddyProviderForm({
   submitLabel,
   showButtons = true,
   onSubmittingChange,
-  onSubmitReadyChange,
   onAccountLoginChange,
   onManageAuthAccounts,
 }: ProviderFormProps) {
@@ -195,8 +207,6 @@ export function WorkBuddyProviderForm({
       existing?.providers ?? {},
       providerKey,
     );
-  const keyInvalid =
-    !isEdit && providerKey !== "" && !KEY_PATTERN.test(providerKey);
 
   const form = useForm<ProviderFormData>({
     defaultValues: {
@@ -232,25 +242,55 @@ export function WorkBuddyProviderForm({
       (entry) => entry.id === id && entry.owner !== providerId,
     );
   const [skippedModels, setSkippedModels] = useState<string[]>([]);
-  const modelsValid =
-    models.length > 0 &&
-    modelIds.every((id) => id && !takenBy(id)) &&
-    new Set(modelIds).size === modelIds.length;
-  const urlValid = /^https?:\/\/\S+$/.test(config.url?.trim() ?? "");
-  const ready = isOfficialAccountAdd
-    ? false
-    : isOfficial
-      ? Boolean(name.trim())
-      : Boolean(
-          jsonValid &&
-            name.trim() &&
-            (isEdit || (providerKey && !keyInvalid && !keyTaken)) &&
-            urlValid &&
-            modelsValid,
-        );
-  useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
+  const issues: FormIssue[] = isOfficial
+    ? nameIssues(t, name)
+    : !jsonValid
+      ? [
+          {
+            field: "workbuddy-settings-config",
+            message: t("providerForm.configJsonError"),
+            live: true,
+          },
+        ]
+      : [
+          ...(isEdit
+            ? []
+            : providerKeyIssues(t, "workbuddy-provider-key", {
+                value: providerKey,
+                valid: KEY_PATTERN.test(providerKey),
+                duplicate: keyTaken,
+              })),
+          ...nameIssues(t, name),
+          ...urlIssues(
+            t,
+            "workbuddy-url",
+            config.url ?? "",
+            isHttpUrlOrTemplate,
+          ),
+          ...modelIssues(
+            t,
+            "workbuddy-add-model",
+            models.map((model, index) => ({
+              field: `workbuddy-model-id-${index}`,
+              id: model.id,
+            })),
+          ),
+          ...modelIds.flatMap((id, index) => {
+            const taken = takenBy(id);
+            return taken
+              ? [
+                  {
+                    field: `workbuddy-model-id-${index}`,
+                    message: t("workbuddy.form.modelIdTaken", {
+                      owner: ownerLabel(taken.owner),
+                    }),
+                    live: true,
+                  },
+                ]
+              : [];
+          }),
+        ];
+  const { errorFor, blockSave } = useFormIssues(issues, presetId);
 
   const update = (next: WorkBuddySettingsConfig) => {
     setConfig(next);
@@ -449,7 +489,7 @@ export function WorkBuddyProviderForm({
         id="provider-form"
         className="space-y-6"
         onSubmit={form.handleSubmit(async (identity) => {
-          if (!ready || busy) return;
+          if (busy || blockSave()) return;
           setBusy(true);
           onSubmittingChange?.(true);
           setError("");
@@ -515,46 +555,22 @@ export function WorkBuddyProviderForm({
         >
           <BasicFormFields
             form={form}
+            nameError={errorFor(NAME_FIELD)}
             beforeNameSlot={
               isOfficial ? undefined : (
-                <div className="space-y-2">
-                  <Label
-                    htmlFor="workbuddy-provider-key"
-                    className={REQUIRED_LABEL}
-                  >
-                    {t("opencode.providerKey")}
-                  </Label>
-                  <Input
-                    id="workbuddy-provider-key"
-                    value={providerKey}
-                    onChange={(event) =>
-                      setProviderKey(normalizeKey(event.target.value))
-                    }
-                    disabled={isEdit}
-                    placeholder={t("opencode.providerKeyPlaceholder")}
-                    autoComplete="off"
-                    aria-required
-                    aria-invalid={keyTaken || keyInvalid || undefined}
-                    className={
-                      keyTaken || keyInvalid ? "border-destructive" : ""
-                    }
-                  />
-                  <p
-                    className={
-                      keyTaken || keyInvalid
-                        ? "text-xs text-destructive"
-                        : "text-xs text-fg-2"
-                    }
-                  >
-                    {keyTaken
-                      ? t("opencode.providerKeyDuplicate")
-                      : keyInvalid
-                        ? t("opencode.providerKeyInvalid")
-                        : isEdit
-                          ? t("workbuddy.form.providerKeyLockedHint")
-                          : t("workbuddy.form.providerKeyHint")}
-                  </p>
-                </div>
+                <ProviderKeyField
+                  id="workbuddy-provider-key"
+                  value={providerKey}
+                  locked={isEdit}
+                  normalize={normalizeProviderKey}
+                  onChange={setProviderKey}
+                  hint={
+                    isEdit
+                      ? t("workbuddy.form.providerKeyLockedHint")
+                      : t("workbuddy.form.providerKeyHint")
+                  }
+                  error={errorFor("workbuddy-provider-key")}
+                />
               )
             }
           />
@@ -596,6 +612,7 @@ export function WorkBuddyProviderForm({
                 onChange={(url) => update({ ...config, url })}
                 placeholder="https://api.example.com/v1/chat/completions"
                 hint={t("workbuddy.form.urlHint")}
+                error={errorFor("workbuddy-url")}
                 showManageButton={false}
               />
 
@@ -617,7 +634,9 @@ export function WorkBuddyProviderForm({
               <div className="space-y-3 border-l border-border pl-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1">
-                    <FormLabel>{t("opencode.models")}</FormLabel>
+                    <FormLabel className={REQUIRED_LABEL}>
+                      {t("opencode.models")}
+                    </FormLabel>
                     <HelpTip title={t("opencode.models")}>
                       {t("workbuddy.form.modelsHint")}
                     </HelpTip>
@@ -635,6 +654,7 @@ export function WorkBuddyProviderForm({
                       }}
                     />
                     <Button
+                      id="workbuddy-add-model"
                       type="button"
                       variant="outline"
                       size="sm"
@@ -663,9 +683,10 @@ export function WorkBuddyProviderForm({
                   </p>
                 )}
                 {models.length === 0 ? (
-                  <p role="status" className="py-2 text-sm text-fg-2">
-                    {t("opencode.noModels")}
-                  </p>
+                  <NoModels
+                    addButton="workbuddy-add-model"
+                    error={errorFor("workbuddy-add-model")}
+                  />
                 ) : (
                   <div className="space-y-2">
                     <div className="mb-1 flex items-center gap-2 px-1 text-xs text-fg-2">
@@ -677,7 +698,6 @@ export function WorkBuddyProviderForm({
                       <span className="w-9" />
                     </div>
                     {models.map((model, index) => {
-                      const taken = takenBy(model.id.trim());
                       return (
                         <div key={index} className="space-y-2">
                           <div className="flex items-center gap-2">
@@ -707,17 +727,12 @@ export function WorkBuddyProviderForm({
                                 placeholder="model-id"
                                 aria-label={t("opencode.modelId")}
                                 aria-required
-                                aria-invalid={taken ? true : undefined}
-                                aria-describedby={
-                                  taken
-                                    ? `workbuddy-model-taken-${index}`
-                                    : undefined
-                                }
-                                autoComplete="off"
-                                className={cn(
-                                  "min-w-0 flex-1",
-                                  taken && "border-destructive",
+                                {...fieldErrorProps(
+                                  `workbuddy-model-id-${index}`,
+                                  errorFor(`workbuddy-model-id-${index}`),
                                 )}
+                                autoComplete="off"
+                                className="min-w-0 flex-1"
                               />
                               {fetchedModels.length > 0 && (
                                 <ModelDropdown
@@ -758,16 +773,11 @@ export function WorkBuddyProviderForm({
                               </Button>
                             </HoverTip>
                           </div>
-                          {taken && (
-                            <p
-                              id={`workbuddy-model-taken-${index}`}
-                              className="ml-11 text-xs text-destructive"
-                            >
-                              {t("workbuddy.form.modelIdTaken", {
-                                owner: ownerLabel(taken.owner),
-                              })}
-                            </p>
-                          )}
+                          <FieldError
+                            field={`workbuddy-model-id-${index}`}
+                            message={errorFor(`workbuddy-model-id-${index}`)}
+                            className="ml-11"
+                          />
                           {expandedModels.has(index) && (
                             <div className="ml-9 grid gap-3 border-l-2 border-muted pl-4 sm:grid-cols-2">
                               <div className="flex min-h-9 flex-wrap items-center gap-x-8 gap-y-2 sm:col-span-2">
@@ -956,6 +966,10 @@ export function WorkBuddyProviderForm({
                 }
               }}
             />
+            <FieldError
+              field="workbuddy-settings-config"
+              message={errorFor("workbuddy-settings-config")}
+            />
           </div>
         )}
         {showButtons && (
@@ -968,7 +982,7 @@ export function WorkBuddyProviderForm({
             >
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={busy || !ready}>
+            <Button type="submit" disabled={busy}>
               {submitLabel}
             </Button>
           </div>

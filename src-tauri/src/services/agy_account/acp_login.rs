@@ -504,7 +504,7 @@ pub(crate) mod unix_browser_shim {
 
     const BROWSER_SHIM_DIRNAME: &str = "agy-no-browser";
     const NOOP_OPENER_SCRIPT: &str = "#!/bin/sh\nexit 0\n";
-    const BROWSER_OPENER_BIN: &str = if cfg!(target_os = "macos") {
+    pub(super) const BROWSER_OPENER_BIN: &str = if cfg!(target_os = "macos") {
         "open"
     } else {
         "xdg-open"
@@ -651,6 +651,9 @@ pub(crate) mod unix_browser_shim {
     }
 }
 
+#[cfg(all(test, unix))]
+pub(crate) const BROWSER_OPENER_BIN: &str = unix_browser_shim::BROWSER_OPENER_BIN;
+
 /// 拦截 `agy acp --login` 内部的 `auth.OpenBrowser(authURL)` 调用，避免绕过 CC Switch 的
 /// 「登录时自动打开浏览器」开关或在开关开启时重复打开浏览器。
 pub(crate) fn apply_browser_suppression(
@@ -722,7 +725,7 @@ pub(super) async fn drain_output_with_plan_detection<R: AsyncRead + Unpin>(
 
 impl RunningAcpLogin {
     /// 启动 `agy acp --login`，等到 stdout 给出合法 Google OAuth 链接再返回（只给测试用）。
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub async fn start(bin: &Path, data_dir: &Path, timeout: Duration) -> Result<Self, AppError> {
         Self::start_with_mode(bin, data_dir, timeout, InAppLoginMode::AcpLogin).await
     }
