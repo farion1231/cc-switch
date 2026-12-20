@@ -668,7 +668,7 @@ mod tests {
 
             let mut archive = archive_dir(&source, &temp.path().join("skills.zip"));
             assert_eq!(archive.len(), 1);
-            assert_eq!(archive.by_index(0).unwrap().name(), "inside.md");
+            assert_eq!(archive.by_index(0).unwrap().name().unwrap(), "inside.md");
         }
 
         #[test]
@@ -708,7 +708,7 @@ mod tests {
 
             let mut archive = archive_dir(&source, &temp.path().join("skills.zip"));
             let names: Vec<String> = (0..archive.len())
-                .map(|index| archive.by_index(index).unwrap().name().to_string())
+                .map(|index| archive.by_index(index).unwrap().name().unwrap().to_string())
                 .collect();
             assert_eq!(names, ["example/", "example/SKILL.md"]);
         }
