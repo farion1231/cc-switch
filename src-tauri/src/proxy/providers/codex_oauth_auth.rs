@@ -3909,9 +3909,11 @@ mod tests {
             .await
             .unwrap();
         drop(manager);
-        // A non-directory parent makes both native reads fail even under elevated permissions.
-        std::fs::rename(&dsh, home.path().join("offline")).unwrap();
-        std::fs::write(&dsh, "unavailable").unwrap();
+        // Windows can report a non-directory parent as NotFound. Force both reads to fail.
+        for name in [".cc-switch-codex-account", ".credentials.yaml"] {
+            std::fs::write(dsh.join(name), [0xff]).unwrap();
+        }
+        assert!(crate::dsh_config::codex_binding().is_err());
         let manager = CodexOAuthManager::new(dir);
         let access = synthetic_dsh_access("independent", "shared-workspace", now);
         *manager.test_refresh_reply.lock().await = Some((
