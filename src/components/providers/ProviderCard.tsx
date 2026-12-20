@@ -256,7 +256,7 @@ export function ProviderCard({
   const dshCatalog =
     appId === "dsh" && provider.settingsConfig?.kind === "dsh-catalog";
   const fallbackUrlText = dshCatalog
-    ? t("dsh.catalog.label") + " · " + provider.id
+    ? t("providerPreset.group.dshCatalog") + " · " + provider.id
     : t("provider.notConfigured", {
         defaultValue: "未配置接口地址",
       });

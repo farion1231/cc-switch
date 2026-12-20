@@ -1,10 +1,14 @@
-import { useTranslation } from "react-i18next";
+import { useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { useTranslation } from "react-i18next";
 import { ApiKeySection, FieldError, fieldErrorProps } from "./shared";
+import { DshModelEditor, type DshModel } from "./DshModelEditor";
 
 export interface DshProfile {
-  models?: { id: string }[];
+  models?: DshModel[];
   modelOverrides?: Record<string, unknown>;
   apiKeyEnv?: string;
   baseURL?: string;
@@ -13,26 +17,31 @@ export interface DshProfile {
 export function DshCatalogFields({
   providerKey,
   profile,
+  inherited,
+  onBaseURLChange,
   apiKey,
   onApiKeyChange,
-  modelText,
+  models,
   onModelsChange,
-  error,
+  errorFor,
 }: {
   providerKey: string;
   profile: DshProfile;
+  inherited: boolean;
+  onBaseURLChange: (value: string) => void;
   apiKey: string;
   onApiKeyChange: (value: string) => void;
-  modelText: string;
-  onModelsChange: (value: string) => void;
-  error?: string;
+  models: DshModel[];
+  onModelsChange: (value: DshModel[]) => void;
+  errorFor: (field: string) => string | undefined;
 }) {
   const { t } = useTranslation();
+  const [advanced, setAdvanced] = useState(!!profile.baseURL);
+  const field = "dsh-base-url";
+  const error = errorFor(field);
+  const open = advanced || !!error;
   return (
     <>
-      {profile.baseURL && (
-        <p className="break-all font-mono text-sm">{profile.baseURL}</p>
-      )}
       {providerKey === "openai-codex" ? (
         <p className="text-sm text-fg-2">{t("dsh.catalog.auth")}</p>
       ) : (
@@ -54,22 +63,50 @@ export function DshCatalogFields({
           }
         />
       )}
+      <section className="space-y-2">
+        <Button
+          type="button"
+          variant="quiet"
+          size="sm"
+          className="gap-1 px-0"
+          aria-expanded={open}
+          onClick={() => setAdvanced(!open)}
+        >
+          {t("omo.advanced")}
+          <ChevronRight className={open ? "h-4 w-4 rotate-90" : "h-4 w-4"} />
+        </Button>
+        {open && (
+          <div className="space-y-2 border-l border-border pl-3">
+            <Label htmlFor={field}>{t("universalProvider.baseUrl")}</Label>
+            <ImeSafeInput
+              id={field}
+              value={profile.baseURL ?? ""}
+              onValueChange={onBaseURLChange}
+              placeholder={t("dsh.catalog.urlPlaceholder")}
+              autoComplete="off"
+              spellCheck={false}
+              aria-describedby={field + "-hint"}
+              {...fieldErrorProps(field, error)}
+            />
+            <FieldError field={field} message={error} />
+            <p className="text-xs text-fg-2" id={field + "-hint"}>
+              {t("dsh.catalog.urlHint")}
+            </p>
+          </div>
+        )}
+      </section>
       {Object.keys(profile.modelOverrides ?? {}).length ? (
         <p className="text-sm text-fg-2">{t("dsh.catalog.overrides")}</p>
       ) : (
-        <div className="space-y-2">
-          <Label htmlFor="dsh-models">{t("dsh.catalog.models")}</Label>
-          <Textarea
-            id="dsh-models"
-            className="font-mono"
-            value={modelText}
-            onChange={(event) => onModelsChange(event.target.value)}
-            placeholder={t("dsh.catalog.defaults")}
-            {...fieldErrorProps("dsh-models", error)}
-          />
-          <FieldError field="dsh-models" message={error} />
-          <p className="text-xs text-fg-2">{t("dsh.catalog.modelHint")}</p>
-        </div>
+        <DshModelEditor
+          key={providerKey}
+          provider={providerKey}
+          inherited={inherited}
+          apiKey={profile.baseURL?.trim() ? "" : apiKey}
+          models={models}
+          onChange={onModelsChange}
+          errorFor={errorFor}
+        />
       )}
     </>
   );

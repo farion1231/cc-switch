@@ -1844,6 +1844,54 @@ mod tests {
     }
 
     #[test]
+    fn catalog_endpoint_edits_preserve_native_credentials_until_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cordis.patch.yml");
+        let credentials = dir.path().join(".credentials.yaml");
+        let original = "version: 1\nrefs: {DSH_FIXTURE_KEY: inherited-fixture}\nrecords: {}\n";
+        fs::write(&credentials, original).unwrap();
+        fs::write(
+            &path,
+            "- id: llm-pi-ai\n  config: {providers: {anthropic: {apiKeyEnv: DSH_FIXTURE_KEY}}}\n",
+        )
+        .unwrap();
+        let read = || get_providers_from(&path, &credentials).unwrap()["anthropic"].clone();
+        let save = |config| {
+            save_paths_and_commit(
+                std::slice::from_ref(&path),
+                &credentials,
+                "anthropic",
+                Some(config),
+                false,
+                || Ok(()),
+            )
+            .unwrap();
+            read()
+        };
+        let mut config = read();
+        config["profile"]["baseURL"] = json!("http://127.0.0.1:43210/v1");
+        config["options"] = json!({"apiKey":""});
+        let mut edited = save(config.clone());
+        assert_eq!(edited["profile"], config["profile"]);
+        assert_eq!(read_text(&credentials).unwrap(), original);
+        assert!(!edited.to_string().contains("inherited-fixture"));
+        edited["profile"].as_object_mut().unwrap().remove("baseURL");
+        let mut restored = save(edited);
+        assert_eq!(restored["profile"], json!({"apiKeyEnv":"DSH_FIXTURE_KEY"}));
+        assert_eq!(read_text(&credentials).unwrap(), original);
+        restored["options"] = json!({"apiKey":"replacement-fixture"});
+        let replaced = save(restored);
+        assert_eq!(replaced["profile"]["apiKeyEnv"], "CC_SWITCH_DSH_ANTHROPIC");
+        let document = credential_document(&credentials).unwrap();
+        assert_eq!(document["refs"]["DSH_FIXTURE_KEY"], "inherited-fixture");
+        assert_eq!(
+            document["refs"]["CC_SWITCH_DSH_ANTHROPIC"],
+            "replacement-fixture"
+        );
+        assert!(!read_text(&path).unwrap().contains("replacement-fixture"));
+    }
+
+    #[test]
     fn catalog_profiles_require_known_ids_and_unambiguous_models() {
         let mut config = json!({"kind":"dsh-catalog","name":"Test","profile":{}});
         assert!(validate_provider("unlisted", &config).is_err());

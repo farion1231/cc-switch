@@ -31,11 +31,13 @@ interface ModelMetadataSourceProps {
 }
 
 interface FetchedModelPickerProps {
+  catalogModels?: FetchedModel[];
   models: FetchedModel[];
   /** 列表里已有的模型 ID（调用方按自己的规则归一，如去掉 [1m]） */
   configuredModelIds: string[];
   onApply: (selection: FetchedModelSelection) => void;
-  onFetch: () => void;
+  onFetch?: () => void;
+  description?: string;
   isFetching: boolean;
   /**
    * 按这个地址和预设查每个模型的窗口、推理、图片输入，显示在行里（只读）。
@@ -62,10 +64,12 @@ function formatContextWindow(tokens: number): string {
  * 才把增删交给调用方，取消则什么都不改。配置里有、供应商没返回的模型单独列在最前面。
  */
 export function FetchedModelPicker({
+  catalogModels,
   models,
   configuredModelIds,
   onApply,
   onFetch,
+  description,
   isFetching,
   metadataSource,
 }: FetchedModelPickerProps) {
@@ -82,10 +86,10 @@ export function FetchedModelPicker({
 
   const startFetch = () => {
     setAwaiting(models);
-    onFetch();
+    onFetch?.();
   };
 
-  const hasModels = models.length > 0;
+  const hasModels = !!catalogModels || models.length > 0;
 
   return (
     <>
@@ -112,6 +116,7 @@ export function FetchedModelPicker({
       {/* 弹窗内容只在打开时挂载：每次打开按当时的列表重新起草勾选 */}
       <V7Dialog open={open} width={560} onOpenChange={setOpen}>
         <FetchedModelPickerBody
+          catalogModels={catalogModels}
           models={models}
           configuredModelIds={configuredModelIds}
           onApply={(selection) => {
@@ -122,6 +127,7 @@ export function FetchedModelPicker({
           }}
           onCancel={() => setOpen(false)}
           onFetch={onFetch}
+          description={description}
           isFetching={isFetching}
           metadataSource={metadataSource}
         />
@@ -131,11 +137,13 @@ export function FetchedModelPicker({
 }
 
 function FetchedModelPickerBody({
-  models,
+  models: remoteModels,
+  catalogModels,
   configuredModelIds,
   onApply,
   onCancel,
   onFetch,
+  description,
   isFetching,
   metadataSource,
 }: Omit<FetchedModelPickerProps, "onApply"> & {
@@ -150,8 +158,19 @@ function FetchedModelPickerBody({
   const [onlySelected, setOnlySelected] = useState(false);
   const [draft, setDraft] = useState<Set<string>>(() => new Set(configured));
 
+  const [useApi, setUseApi] = useState(false);
+  const apiActive = useApi && remoteModels.length > 0;
+  const models = catalogModels && !apiActive ? catalogModels : remoteModels;
+  const loading = isFetching && (!catalogModels || useApi);
   const fetchedIds = new Set(models.map((model) => model.id));
-  const extraIds = configured.filter((id) => !fetchedIds.has(id));
+  const extraIds = (
+    catalogModels ? [...new Set([...configured, ...draft])] : configured
+  ).filter((id) => !fetchedIds.has(id));
+  const searchLabel = t(
+    catalogModels
+      ? "dsh.catalog.searchAvailable"
+      : "providerForm.searchModelPlaceholder",
+  );
   const normalized = query.trim().toLowerCase();
   const matches = (id: string, ownedBy?: string | null) =>
     (!onlySelected || draft.has(id)) &&
@@ -244,9 +263,10 @@ function FetchedModelPickerBody({
   const apply = () => {
     const configuredSet = new Set(configured);
     onApply({
-      add: models
-        .map((model) => model.id)
-        .filter((id) => draft.has(id) && !configuredSet.has(id)),
+      add: (catalogModels
+        ? [...draft]
+        : models.map((model) => model.id)
+      ).filter((id) => draft.has(id) && !configuredSet.has(id)),
       remove: configured.filter((id) => !draft.has(id)),
     });
   };
@@ -273,7 +293,10 @@ function FetchedModelPickerBody({
         )}
         {showOwner && (
           <span
-            className="w-20 shrink-0 truncate text-end text-caption text-fg-3"
+            className={cn(
+              "shrink-0 truncate text-end text-caption text-fg-3",
+              catalogModels && !apiActive ? "max-w-[45%]" : "w-20",
+            )}
             title={ownedBy ?? undefined}
           >
             {ownedBy}
@@ -297,34 +320,62 @@ function FetchedModelPickerBody({
             {t("providerForm.modelPicker.title")}
           </DialogTitle>
           <DialogDescription className="text-caption text-fg-2">
-            {t("providerForm.modelPicker.lead")}
+            {description ?? t("providerForm.modelPicker.lead")}
           </DialogDescription>
         </div>
-        <HoverTip content={t("providerForm.modelPicker.refresh")}>
-          <Button
-            type="button"
-            variant="quiet"
-            size="icon-compact"
-            aria-label={t("providerForm.modelPicker.refresh")}
-            disabled={isFetching}
-            onClick={onFetch}
-          >
-            <RefreshCw
-              className={cn("h-3.5 w-3.5", isFetching && "animate-spin")}
-            />
-          </Button>
-        </HoverTip>
+        {onFetch && (!catalogModels || apiActive) && (
+          <HoverTip content={t("providerForm.modelPicker.refresh")}>
+            <Button
+              type="button"
+              variant="quiet"
+              size="icon-compact"
+              aria-label={t("providerForm.modelPicker.refresh")}
+              disabled={isFetching}
+              onClick={onFetch}
+            >
+              <RefreshCw
+                className={cn("h-3.5 w-3.5", isFetching && "animate-spin")}
+              />
+            </Button>
+          </HoverTip>
+        )}
       </div>
 
       <div className="flex shrink-0 flex-col gap-2">
-        <div className="flex items-center gap-2">
+        {catalogModels && onFetch && (
+          <div className="flex gap-1">
+            <Button
+              type="button"
+              size="compact"
+              variant={!apiActive ? "neutral" : "quiet"}
+              aria-pressed={!apiActive}
+              onClick={() => setUseApi(false)}
+            >
+              {t("dsh.catalog.directory")}
+            </Button>
+            <Button
+              type="button"
+              size="compact"
+              variant={apiActive ? "neutral" : "quiet"}
+              aria-pressed={apiActive}
+              disabled={isFetching}
+              onClick={() => {
+                setUseApi(true);
+                if (!remoteModels.length) onFetch();
+              }}
+            >
+              {t("dsh.catalog.api")}
+            </Button>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
           <SearchField
-            containerClassName="flex-1"
+            containerClassName="min-w-32 flex-1"
             value={query}
             onValueChange={setQuery}
             clearLabel={t("common.clear")}
-            placeholder={t("providerForm.searchModelPlaceholder")}
-            aria-label={t("providerForm.searchModelPlaceholder")}
+            placeholder={searchLabel}
+            aria-label={searchLabel}
             autoComplete="off"
             autoFocus
             onKeyDown={(event) => {
@@ -335,19 +386,27 @@ function FetchedModelPickerBody({
             type="button"
             variant="quiet"
             size="compact"
-            disabled={visibleIds.length === 0}
+            disabled={loading || visibleIds.length === 0}
             onClick={() => setChecked(visibleIds, true)}
           >
-            {t("providerForm.modelPicker.selectAll")}
+            {t(
+              catalogModels && normalized
+                ? "dsh.catalog.selectMatches"
+                : "providerForm.modelPicker.selectAll",
+            )}
           </Button>
           <Button
             type="button"
             variant="quiet"
             size="compact"
-            disabled={visibleIds.length === 0}
+            disabled={loading || visibleIds.length === 0}
             onClick={() => setChecked(visibleIds, false)}
           >
-            {t("providerForm.modelPicker.selectNone")}
+            {t(
+              catalogModels && normalized
+                ? "dsh.catalog.clearMatches"
+                : "providerForm.modelPicker.selectNone",
+            )}
           </Button>
         </div>
         <div className="flex items-center justify-between gap-3 text-caption text-fg-2">
@@ -356,6 +415,9 @@ function FetchedModelPickerBody({
               selected: selectedCount,
               total: allIds.length,
             })}
+            {catalogModels && normalized && !loading && (
+              <> · {t("dsh.catalog.matches", { total: visibleIds.length })}</>
+            )}
           </span>
           <label className="flex cursor-pointer items-center gap-1.5">
             <input
@@ -370,7 +432,7 @@ function FetchedModelPickerBody({
       </div>
 
       <div className="h-80 max-h-[45vh] min-h-0 overflow-y-auto rounded-panel border border-border">
-        {isFetching ? (
+        {loading ? (
           <div className="flex h-full items-center justify-center gap-2 text-body text-fg-2">
             <Loader2 className="h-4 w-4 animate-spin" />
             {t("providerForm.fetchingModels")}

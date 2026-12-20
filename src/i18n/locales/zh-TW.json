@@ -2536,6 +2536,7 @@
     "group": {
       "all": "全部",
       "login": "帳號登入",
+      "dshCatalog": "內建預設",
       "vendor": "模型廠商",
       "thirdparty": "第三方平台",
       "cloud": "雲端服務商",
@@ -2546,6 +2547,7 @@
     "crossApp": "跨應用",
     "groupHint": {
       "login": "不用 API Key，用現有帳號登入。除 Claude 以外都要經過路由。",
+      "dshCatalog": "使用 DeepSeek Harness 內建的介面和模型設定。",
       "vendor": "廠商自己的 API 和程式設計方案。同一家的國內站、海外站、方案合成一行，下一步再選版本。",
       "thirdparty": "聚合多家模型的平台，或轉售官方模型的中轉服務。",
       "cloud": "用雲端廠商帳號呼叫模型。",
@@ -5837,13 +5839,23 @@
   },
   "dsh": {
     "catalog": {
-      "label": "內建預設",
       "hint": "此識別碼由 DSH 定義。請確認本機版本支援此供應商。",
       "auth": "請在 DeepSeek Harness 中登入。新增供應商不會自動登入。",
       "key": "留空沿用 DSH 的憑證。填寫後將改用此金鑰。",
       "models": "模型 ID",
-      "defaults": "使用 DSH 預設模型",
-      "modelHint": "每行一個模型 ID。清空後恢復預設清單，移除的模型會失去自訂設定。",
+      "urlPlaceholder": "使用 DSH 預設位址",
+      "urlHint": "請只填寫可信任的位址。DSH 會向該位址傳送請求與憑證。自訂位址時僅可使用內建目錄或手動新增。",
+      "directory": "內建目錄",
+      "api": "供應商 API",
+      "selectMatches": "全選符合項目",
+      "clearMatches": "取消選取符合項目",
+      "defaultHint": "未設定模型時，將使用 DeepSeek Harness 的內建模型清單。",
+      "emptyModels": "目前使用 DeepSeek Harness 內建模型，可透過「選擇模型」自訂。",
+      "more": "載入更多模型",
+      "filterConfigured": "篩選已設定的模型…",
+      "searchAvailable": "搜尋可用模型…",
+      "matches": "符合 {{total}} 項",
+      "modelHint": "選擇要啟用的模型，實際可用範圍取決於帳號權限。",
       "duplicate": "模型 ID 不可重複。",
       "overrides": "已保留原生模型覆寫設定，請在 DSH 中修改模型。"
     },

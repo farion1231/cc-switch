@@ -1,3 +1,4 @@
+import { Input } from "@/components/ui/input";
 import {
   type ComponentProps,
   useState,
@@ -167,12 +168,14 @@ function ModelOptionKeyInput({
  * DeepSeek Harness 的思考档位：列出的档位才提供，值是发给上游的档位名（null 表示不带）。
  * 新打开的档位按同名透传；只管理 Pi 档位表中的键，不静默写回未知非法键。
  */
-function ReasoningEffortsField({
+export function ReasoningEffortsField({
+  editableValues = false,
   modelKey,
   efforts,
   onChange,
 }: {
   modelKey: string;
+  editableValues?: boolean;
   efforts: Record<string, string | null>;
   onChange: (efforts: Record<string, string | null>) => void;
 }) {
@@ -229,17 +232,31 @@ function ReasoningEffortsField({
                 <Label htmlFor={id} className="flex-1 cursor-pointer">
                   {t(`pi.form.thinkingLevels.${level}`)}
                 </Label>
-                <span
-                  className={
-                    offered
-                      ? "max-w-[18rem] truncate font-mono text-xs text-fg-1"
-                      : "text-xs text-fg-2"
-                  }
-                >
-                  {offered
-                    ? (value ?? "")
-                    : t("pi.form.thinkingLevelUnsupported")}
-                </span>
+                {editableValues && offered ? (
+                  <Input
+                    className="h-7 w-1/2 text-right text-xs border-transparent bg-transparent font-mono hover:bg-subtle focus:bg-surface"
+                    aria-label={t("pi.form.thinkingLevelValue", { level })}
+                    value={value ?? ""}
+                    onChange={(event) =>
+                      onChange({
+                        ...efforts,
+                        [level]: event.target.value || null,
+                      })
+                    }
+                  />
+                ) : (
+                  <span
+                    className={
+                      offered
+                        ? "max-w-[18rem] truncate font-mono text-xs text-fg-1"
+                        : "text-xs text-fg-2"
+                    }
+                  >
+                    {offered
+                      ? (value ?? "")
+                      : t("pi.form.thinkingLevelUnsupported")}
+                  </span>
+                )}
                 <Switch
                   id={id}
                   checked={offered}
@@ -928,16 +945,7 @@ export function OpenCodeFormFields({
           />
         ) : (
           <div className="space-y-2">
-            <div className="flex items-center gap-2 text-xs text-fg-2 px-1 mb-1">
-              <span className="w-9" />
-              <span className="flex-1">
-                {t("opencode.modelId", { defaultValue: "模型 ID" })}
-              </span>
-              <span className="flex-1">
-                {t("opencode.modelName", { defaultValue: "显示名称" })}
-              </span>
-              <span className="w-9" />
-            </div>
+            <ModelColumnLabels />
             {Object.entries(models).map(([key, model]) => (
               <div key={key} className="space-y-2">
                 {/* Model row */}
@@ -1090,18 +1098,9 @@ export function OpenCodeFormFields({
                     {modelDialect === "dsh" &&
                       (model.compat === undefined ||
                         isPlainObject(model.compat)) && (
-                        <StructuredOptionsEditor
-                          id={`opencode-${key}-compat`}
-                          title={t("pi.form.compatibility")}
-                          hint={t("pi.form.compatibilityHint")}
-                          addLabel={t("pi.form.addCompatibilityOption")}
-                          emptyLabel={t("pi.form.noCompatibilityOptions")}
-                          keyLabel={t("pi.form.optionKey")}
-                          valueLabel={t("pi.form.optionValue")}
-                          keyPlaceholder="supportsDeveloperRole"
-                          valuePlaceholder="false"
-                          removeLabel={t("pi.form.removeCompatibilityOption")}
-                          options={model.compat ?? {}}
+                        <ModelCompatibility
+                          modelKey={key}
+                          options={model.compat}
                           onOptionsChange={(compat) => {
                             const { compat: _previous, ...rest } = model;
                             updateModel(
@@ -1111,7 +1110,6 @@ export function OpenCodeFormFields({
                                 : (rest as OpenCodeModel),
                             );
                           }}
-                          className="sm:col-span-2"
                         />
                       )}
 
@@ -1293,5 +1291,50 @@ export function OpenCodeFormFields({
         )}
       </div>
     </>
+  );
+}
+
+export function ModelColumnLabels() {
+  const { t } = useTranslation();
+  return (
+    <div className="flex items-center gap-2 text-xs text-fg-2 px-1 mb-1">
+      <span className="w-9" />
+      <span className="flex-1">
+        {t("opencode.modelId", { defaultValue: "模型 ID" })}
+      </span>
+      <span className="flex-1">
+        {t("opencode.modelName", { defaultValue: "显示名称" })}
+      </span>
+      <span className="w-9" />
+    </div>
+  );
+}
+
+export function ModelCompatibility({
+  modelKey,
+  options,
+  onOptionsChange,
+}: {
+  modelKey: string;
+  options?: Record<string, unknown>;
+  onOptionsChange: (options: Record<string, unknown>) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <StructuredOptionsEditor
+      id={`opencode-${modelKey}-compat`}
+      title={t("pi.form.compatibility")}
+      hint={t("pi.form.compatibilityHint")}
+      addLabel={t("pi.form.addCompatibilityOption")}
+      emptyLabel={t("pi.form.noCompatibilityOptions")}
+      keyLabel={t("pi.form.optionKey")}
+      valueLabel={t("pi.form.optionValue")}
+      keyPlaceholder="supportsDeveloperRole"
+      valuePlaceholder="false"
+      removeLabel={t("pi.form.removeCompatibilityOption")}
+      options={options ?? {}}
+      onOptionsChange={onOptionsChange}
+      className="sm:col-span-2"
+    />
   );
 }

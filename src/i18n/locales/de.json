@@ -2536,6 +2536,7 @@
     "group": {
       "all": "Alle",
       "login": "Konto-Anmeldung",
+      "dshCatalog": "Integrierte Vorlage",
       "vendor": "Modellhersteller",
       "thirdparty": "Drittanbieter",
       "cloud": "Cloud-Anbieter",
@@ -2546,6 +2547,7 @@
     "crossApp": "App-übergreifend",
     "groupHint": {
       "login": "Kein API-Schlüssel: Melden Sie sich mit einem vorhandenen Konto an. Alles außer Claude läuft über das Routing.",
+      "dshCatalog": "Verwendet die in DeepSeek Harness integrierten Endpunkte und Modelle.",
       "vendor": "Die eigenen APIs und Coding-Pläne der Hersteller. Die China-Site, die globale Site und die Pläne eines Herstellers teilen sich eine Zeile; die Version wählen Sie im nächsten Schritt.",
       "thirdparty": "Plattformen, die viele Modelle bündeln, oder Relays, die offizielle Modelle weiterverkaufen.",
       "cloud": "Modelle mit einem Cloud-Anbieter-Konto aufrufen.",
@@ -5837,13 +5839,23 @@
   },
   "dsh": {
     "catalog": {
-      "label": "Integrierte Vorlage",
       "hint": "DSH legt diese ID fest. Prüfen Sie, ob Ihre Version den Anbieter unterstützt.",
       "auth": "Melden Sie sich in DeepSeek Harness an. Das Hinzufügen meldet Sie nicht an.",
       "key": "Leer lassen, um die DSH-Anmeldedaten zu behalten, oder einen neuen Schlüssel eingeben.",
       "models": "Modell-IDs",
-      "defaults": "DSH-Standardmodelle verwenden",
-      "modelHint": "Eine ID pro Zeile. Leeren stellt die Standardliste wieder her. Einstellungen entfernter Modelle gehen verloren.",
+      "urlPlaceholder": "DSH-Standardadresse verwenden",
+      "urlHint": "DSH sendet Anfragen und Anmeldedaten an diese URL. Nur vertrauenswürdige URLs verwenden. Bei eigener URL Modelle aus dem Katalog oder manuell hinzufügen.",
+      "directory": "Integrierter Katalog",
+      "api": "Anbieter-API",
+      "selectMatches": "Treffer auswählen",
+      "clearMatches": "Treffer abwählen",
+      "defaultHint": "Bei leerer Liste verwendet DeepSeek Harness die integrierten Modelle.",
+      "emptyModels": "Die integrierten Modelle von DeepSeek Harness sind aktiv. Mit „Modelle auswählen“ passen Sie die Liste an.",
+      "more": "Weitere Modelle laden",
+      "filterConfigured": "Konfigurierte Modelle filtern…",
+      "searchAvailable": "Verfügbare Modelle suchen…",
+      "matches": "Treffer: {{total}}",
+      "modelHint": "Modelle zum Aktivieren auswählen. Der Zugriff hängt von den Kontoberechtigungen ab.",
       "duplicate": "Modell-IDs müssen eindeutig sein.",
       "overrides": "Vorhandene Modellanpassungen bleiben erhalten. Bearbeiten Sie die Modelle in DSH."
     },

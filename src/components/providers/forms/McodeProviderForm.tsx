@@ -16,6 +16,7 @@ import {
   dshAccountPreset,
   dshProviderPresets,
   dshCatalogPresets,
+  dshCatalogDefaults,
 } from "@/config/dshProviderPresets";
 import { mcodePresetModelSources } from "@/config/presetModelMetadata";
 import { DshCatalogFields, type DshProfile } from "./DshCatalogFields";
@@ -95,6 +96,29 @@ const KEY_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const MCODE_SECTION = "custom_provider";
 const placeholderKey = (key: string) => key || "custom";
 
+// Picker order can change after deselecting and reselecting a model.
+function matchesCatalog(
+  models: NonNullable<DshProfile["models"]>,
+  catalog: ReturnType<typeof dshCatalogDefaults>,
+) {
+  if (!catalog || models.length !== catalog.models.length) return false;
+  const hints = new Map(catalog.models.map((row) => [row[0], row[4]]));
+  return models.every(({ id, reasoningEfforts, ...fields }) => {
+    const levels = hints.get(id.trim());
+    if (!levels || Object.values(fields).some((value) => value !== undefined))
+      return false;
+    if (reasoningEfforts === undefined) return true;
+    if (reasoningEfforts === false) return !levels.length;
+    return (
+      levels.length > 0 &&
+      Object.keys(reasoningEfforts).length === levels.length &&
+      levels.every(
+        (level) => reasoningEfforts[level] === (level === "off" ? null : level),
+      )
+    );
+  });
+}
+
 export function McodeProviderForm({
   appId,
   providerId,
@@ -122,7 +146,7 @@ export function McodeProviderForm({
       preset,
       detail:
         preset.settingsConfig.kind === "dsh-catalog"
-          ? t("dsh.catalog.label") + " · " + preset.providerKey
+          ? t("providerPreset.group.dshCatalog") + " · " + preset.providerKey
           : undefined,
     })),
   ];
@@ -173,30 +197,61 @@ export function McodeProviderForm({
       existing?.providers ?? {},
       providerKey,
     );
+  const catalog =
+    appId === "dsh" &&
+    config.kind === "dsh-catalog" &&
+    (initialData?.settingsConfig?.kind === "dsh-catalog" ||
+      preset?.settingsConfig.kind === "dsh-catalog");
+  const profile = (catalog ? (config.profile ?? {}) : {}) as DshProfile;
+  const defaults = catalog ? dshCatalogDefaults(providerKey) : undefined;
   const form = useForm<ProviderFormData>({
     defaultValues: {
       name: initialData?.name ?? "",
       notes: initialData?.notes ?? "",
-      websiteUrl: initialData?.websiteUrl ?? "",
+      websiteUrl: initialData?.websiteUrl ?? defaults?.websiteUrl ?? "",
       icon: initialData?.icon ?? "",
       iconColor: initialData?.iconColor ?? "",
       settingsConfig: jsonText,
     },
   });
   const name = form.watch("name");
-  const catalog =
-    appId === "dsh" &&
-    config.kind === "dsh-catalog" &&
-    (initialData?.settingsConfig?.kind === "dsh-catalog" ||
-      preset?.settingsConfig.kind === "dsh-catalog");
-  const profile = (config.profile ?? {}) as DshProfile;
-  const [modelText, setModelText] = useState(() =>
-    catalog ? (profile.models?.map((m) => m.id).join("\n") ?? "") : "",
-  );
-  const modelIds = modelText
-    .split("\n")
-    .map((id) => id.trim())
-    .filter(Boolean);
+  const [editedModels, setEditedModels] = useState<DshProfile["models"]>();
+  const models =
+    editedModels ??
+    (profile.models?.length
+      ? profile.models
+      : (defaults?.models.map(([id]) => ({ id })) ?? []));
+  // Keep explicitly saved lists even when they match the built-in catalog.
+  const inherited =
+    !models.length ||
+    (!profile.models?.length &&
+      (!editedModels || matchesCatalog(editedModels, defaults)));
+  const seen = new Set<string>();
+  const catalogIssues: FormIssue[] = profile.baseURL?.trim()
+    ? urlIssues(t, "dsh-base-url", profile.baseURL.trim(), (value) => {
+        if (!/^https?:\/\//i.test(value) || /[\s\\]/.test(value)) return false;
+        try {
+          const url = new URL(value);
+          return !url.username && !url.password && !url.hash;
+        } catch {
+          return false;
+        }
+      })
+    : [];
+  models.forEach((model, index) => {
+    const id = model.id.trim();
+    const field = "dsh-model-" + index;
+    if (!id || seen.has(id))
+      catalogIssues.push({
+        field,
+        message: t(
+          id
+            ? "dsh.catalog.duplicate"
+            : "providerForm.validation.modelIdRequired",
+        ),
+      });
+    seen.add(id);
+  });
   const apiKeyRequired = !(appId === "dsh" && config.apiKeyEnv);
   const { modelIdIssues, onModelIdIssue } = useModelIdIssues();
   const issues: FormIssue[] = !jsonValid
@@ -217,9 +272,7 @@ export function McodeProviderForm({
             })),
         ...nameIssues(t, name),
         ...(catalog
-          ? new Set(modelIds).size !== modelIds.length
-            ? [{ field: "dsh-models", message: t("dsh.catalog.duplicate") }]
-            : []
+          ? catalogIssues
           : [
               ...apiKeyIssues(
                 t,
@@ -249,7 +302,7 @@ export function McodeProviderForm({
   const choosePreset = (id: string) => {
     setPresetId(id);
     setError("");
-    setModelText("");
+    setEditedModels(undefined);
     if (id === DSH_ACCOUNT_PRESET_ID) return;
     const selected = id === "custom" ? undefined : presets[Number(id)];
     const next = selected?.settingsConfig ?? {
@@ -314,11 +367,15 @@ export function McodeProviderForm({
             if (Object.keys(headers).length) options.headers = headers;
             else delete options.headers;
             const native = { ...profile };
-            if (catalog && modelIds.length) {
-              const previous = new Map(profile.models?.map((m) => [m.id, m]));
-              native.models = modelIds.map((id) => previous.get(id) ?? { id });
-            } else if (catalog) {
-              delete native.models;
+            if (native.baseURL?.trim()) native.baseURL = native.baseURL.trim();
+            else delete native.baseURL;
+            if (catalog && editedModels) {
+              if (!inherited)
+                native.models = editedModels.map((m) => ({
+                  ...m,
+                  id: m.id.trim(),
+                }));
+              else delete native.models;
             }
             await onSubmit({
               ...identity,
@@ -387,13 +444,18 @@ export function McodeProviderForm({
           />
           {catalog ? (
             <DshCatalogFields
+              key={providerKey}
               providerKey={providerKey}
               profile={profile}
+              inherited={inherited}
+              onBaseURLChange={(baseURL) =>
+                update({ ...config, profile: { ...profile, baseURL } })
+              }
               apiKey={config.options?.apiKey ?? ""}
               onApiKeyChange={(apiKey) => updateOptions({ apiKey })}
-              modelText={modelText}
-              onModelsChange={setModelText}
-              error={errorFor("dsh-models")}
+              models={models}
+              onModelsChange={setEditedModels}
+              errorFor={errorFor}
             />
           ) : (
             <OpenCodeFormFields

@@ -2536,6 +2536,7 @@
     "group": {
       "all": "All",
       "login": "Account sign-in",
+      "dshCatalog": "Built-in preset",
       "vendor": "Model vendors",
       "thirdparty": "Third-party platforms",
       "cloud": "Cloud providers",
@@ -2546,6 +2547,7 @@
     "crossApp": "Across apps",
     "groupHint": {
       "login": "No API key: sign in with an existing account. Everything except Claude goes through routing.",
+      "dshCatalog": "Use the endpoints and models built into DeepSeek Harness.",
       "vendor": "The vendors' own APIs and coding plans. A vendor's China site, global site and plans share one row; pick the version in the next step.",
       "thirdparty": "Platforms that aggregate many models, or relays reselling official models.",
       "cloud": "Call models with a cloud provider account.",
@@ -5837,13 +5839,23 @@
   },
   "dsh": {
     "catalog": {
-      "label": "Built-in preset",
       "hint": "DSH defines this ID. Check that your installed version supports this provider.",
       "auth": "Sign in through DeepSeek Harness. Adding a provider does not sign you in.",
       "key": "Leave blank to keep DSH credentials. Enter a key to use it instead.",
       "models": "Model IDs",
-      "defaults": "Use DSH default models",
-      "modelHint": "Enter one ID per line. Clear the list to restore defaults. Removing a model discards its custom settings.",
+      "urlPlaceholder": "Use the DSH default URL",
+      "urlHint": "Use a trusted URL. DSH sends requests and credentials to it. With a custom URL, choose models from the built-in catalog or add them manually.",
+      "directory": "Built-in catalog",
+      "api": "Provider API",
+      "selectMatches": "Select matches",
+      "clearMatches": "Deselect matches",
+      "defaultHint": "Leave the list empty to use the built-in DeepSeek Harness models.",
+      "emptyModels": "Using the built-in DeepSeek Harness models. Choose “Select models” to customize the list.",
+      "more": "Load more models",
+      "filterConfigured": "Filter configured models…",
+      "searchAvailable": "Search available models…",
+      "matches": "Matches: {{total}}",
+      "modelHint": "Choose models to enable. Access depends on your account permissions.",
       "duplicate": "Each model ID must be unique.",
       "overrides": "Existing model overrides are preserved. Edit models in DSH."
     },

@@ -2449,6 +2449,7 @@
     "group": {
       "all": "Tümü",
       "login": "Hesapta oturum açma",
+      "dshCatalog": "Yerleşik ön ayar",
       "vendor": "Model satıcıları",
       "thirdparty": "Üçüncü taraf platformlar",
       "cloud": "Bulut sağlayıcıları",
@@ -2459,6 +2460,7 @@
     "crossApp": "Uygulamalar genelinde",
     "groupHint": {
       "login": "API anahtarı yok: mevcut bir hesapla oturum açın. Claude dışındaki her şey yönlendirmeden geçer.",
+      "dshCatalog": "DeepSeek Harness yerleşik uç noktalarını ve modellerini kullanın.",
       "vendor": "Satıcıların kendi API'leri ve kodlama planları. Satıcının Çin sitesi, global sitesi ve planları aynı satırı paylaşıyor; Bir sonraki adımda sürümü seçin.",
       "thirdparty": "Birçok modeli bir araya getiren veya resmi modellerin yeniden satışını yapan platformlar.",
       "cloud": "Bulut sağlayıcı hesabına sahip modelleri arayın.",
@@ -5750,13 +5752,23 @@
   },
   "dsh": {
     "catalog": {
-      "label": "Yerleşik ön ayar",
       "hint": "Bu kimliği DSH belirler. Yüklü sürümün sağlayıcıyı desteklediğini doğrulayın.",
       "auth": "DeepSeek Harness üzerinden oturum açın. Sağlayıcı eklemek oturum açmaz.",
       "key": "DSH kimlik bilgilerini korumak için boş bırakın veya yeni bir anahtar girin.",
       "models": "Model kimlikleri",
-      "defaults": "DSH varsayılan modellerini kullan",
-      "modelHint": "Her satıra bir kimlik girin. Varsayılana dönmek için listeyi temizleyin. Kaldırılan modellerin özel ayarları kaybolur.",
+      "urlPlaceholder": "Varsayılan DSH adresini kullan",
+      "urlHint": "DSH istekleri ve kimlik bilgilerini bu adrese gönderir. Yalnızca güvenilir bir adres girin. Özel adreslerde modelleri yerleşik katalogdan veya elle ekleyin.",
+      "directory": "Yerleşik katalog",
+      "api": "Sağlayıcı API’si",
+      "selectMatches": "Eşleşenleri seç",
+      "clearMatches": "Seçimi kaldır",
+      "defaultHint": "Liste boşsa DeepSeek Harness yerleşik modelleri kullanılır.",
+      "emptyModels": "DeepSeek Harness yerleşik modelleri kullanılıyor. Listeyi özelleştirmek için “Modelleri seçin” düğmesine tıklayın.",
+      "more": "Daha fazla model yükle",
+      "filterConfigured": "Yapılandırılmış modelleri filtrele…",
+      "searchAvailable": "Kullanılabilir modelleri ara…",
+      "matches": "Eşleşme: {{total}}",
+      "modelHint": "Etkinleştirilecek modelleri seçin. Erişim, hesap izinlerinize bağlıdır.",
       "duplicate": "Model kimlikleri benzersiz olmalıdır.",
       "overrides": "Mevcut model geçersiz kılmaları korunur. Modelleri DSH içinde düzenleyin."
     },

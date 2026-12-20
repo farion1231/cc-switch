@@ -17,7 +17,13 @@ DeepSeek Harness 的应用 ID 为 `dsh`，命令为 `dsh`，npm 包为 `@deepsee
 
 ## 供应商与模型
 
-在侧栏选择 DeepSeek Harness，添加供应商时可以选择已有的厂商、第三方平台、云服务商、本地服务预设，也可手动配置。预设复用已维护的 Pi 厂商信息，并转成 DeepSeek Harness 的原生协议、模型、请求头和兼容参数；仅提供原生适配器支持的三种协议：
+「内置预设」使用 DSH 定义的供应商标识。未覆盖模型列表时，表单展示本地目录快照，保存时省略 `models`，实际模型由已安装的 DSH 决定。修改列表或模型参数后会保存自定义配置。清空列表会恢复继承，同时移除各模型的自定义设置。已经显式保存的列表即使与快照相同也会保留。
+
+「高级设置」中的 API 地址对应原生 `baseURL`。留空使用供应商默认地址，官网链接仅用于访问网站。DSH 会将请求及凭据发往配置的地址，请仅使用可信的端点。内置目录不代表账号权限。仅在表单有 API Key、未覆盖地址且供应商支持查询时，点击「供应商 API」才向预定义接口获取模型。此操作不读取 DSH 的凭据文件。
+
+维护目录时，在仓库根目录运行 `pnpm generate:dsh-catalog /绝对路径/dsh`（省略路径则使用 PATH 中的 `dsh`）。脚本使用临时 HOME 和 DSH_HOME 启动本地 DSH Web，通过 `listModels` 和 `resolveModelInfo` 更新 `src/config/dshCatalogDefaults.ts`。快照记录 CLI 版本，不随客户端启动自动更新。更新后检查差异并复跑供应商测试。供应商范围由 `src/config/dshCatalog.json` 维护，官网链接需在快照中手动核对。若 DSH 插件接口或返回结构变化，先检查脚本再更新快照。
+
+除内置预设外，添加供应商时可以选择已有的厂商、第三方平台、云服务商、本地服务预设，也可手动配置。预设复用已维护的 Pi 厂商信息，并转成 DeepSeek Harness 的原生协议、模型、请求头和兼容参数；仅提供原生适配器支持的三种协议：
 
 - OpenAI Chat Completions：`openai-completions`。
 - OpenAI Responses：`openai-responses`。

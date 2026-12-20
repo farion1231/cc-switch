@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { dshCatalogPresets, dshProviderPresets } from "./dshProviderPresets";
+import {
+  dshCatalogDefaults,
+  dshCatalogPresets,
+  dshProviderPresets,
+} from "./dshProviderPresets";
 import { piProviderPresets } from "./piProviderPresets";
 
 describe("DeepSeek Harness presets", () => {
@@ -9,6 +13,14 @@ describe("DeepSeek Harness presets", () => {
       expect(ids.has(preset.providerKey)).toBe(false);
       ids.add(preset.providerKey);
       expect(preset.name).toBe(preset.settingsConfig.name);
+      expect(new URL(preset.websiteUrl!).protocol).toBe("https:");
+      const models = dshCatalogDefaults(preset.providerKey)!.models.map(
+        ([id]) => id,
+      );
+      expect(models.every((id) => id.length > 0 && id.trim() === id)).toBe(
+        true,
+      );
+      expect(new Set(models).size).toBe(models.length);
     }
     expect(dshCatalogPresets).toContainEqual(
       expect.objectContaining({

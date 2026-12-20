@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AddProviderDialog } from "@/components/providers/AddProviderDialog";
@@ -94,7 +94,11 @@ describe("DeepSeek account entry in the DeepSeek Harness add-provider dialog", (
 
 it.each([
   ["opencode.ai", "cc-switch-open-code-go", "custom"],
-  ["dsh.catalog.label · opencode-go", "opencode-go", "dsh-catalog"],
+  [
+    "providerPreset.group.dshCatalog · opencode-go",
+    "opencode-go",
+    "dsh-catalog",
+  ],
 ])(
   "saves the correct OpenCode Go route and icon for %s",
   async (detail, providerKey, kind) => {
@@ -113,16 +117,33 @@ it.each([
     expect(rows.map((r) => r.getAttribute("aria-description"))).toEqual(
       expect.arrayContaining([
         "opencode.ai",
-        "dsh.catalog.label · opencode-go",
+        "providerPreset.group.dshCatalog · opencode-go",
       ]),
     );
+    if (kind === "dsh-catalog") {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "providerPreset.group.dshCatalog 42",
+        }),
+      );
+      expect(screen.queryByText("opencode.ai")).not.toBeInTheDocument();
+      expect(
+        screen.getAllByRole("button", { name: "OpenCode Go" }),
+      ).toHaveLength(1);
+    }
     fireEvent.click(screen.getByText(detail));
+    if (kind === "dsh-catalog") {
+      expect(
+        screen.getByDisplayValue("https://opencode.ai/go"),
+      ).toBeInTheDocument();
+      expect(screen.getByDisplayValue("glm-5.3")).toBeInTheDocument();
+    }
     if (kind === "custom")
       fireEvent.change(await screen.findByLabelText("API Key"), {
         target: { value: "test-only" },
       });
     fireEvent.click(await screen.findByRole("button", { name: "common.add" }));
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(onSubmit).toHaveBeenCalledWith(
         expect.objectContaining({
           name: "OpenCode Go",
@@ -130,6 +151,7 @@ it.each([
           providerKey,
           settingsConfig: expect.objectContaining({
             kind,
+            ...(kind === "dsh-catalog" ? { profile: {} } : {}),
           }),
         }),
       ),

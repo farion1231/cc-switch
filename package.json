@@ -13,6 +13,7 @@
     "format": "prettier --write \"src/**/*.{js,jsx,ts,tsx,css,json}\" \"tests/**/*.{ts,tsx}\"",
     "format:check": "prettier --check \"src/**/*.{js,jsx,ts,tsx,css,json}\" \"tests/**/*.{ts,tsx}\"",
     "knip": "knip",
+    "generate:dsh-catalog": "node scripts/generate-dsh-catalog.mjs",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest watch"
   },

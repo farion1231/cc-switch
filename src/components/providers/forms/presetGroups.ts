@@ -21,6 +21,7 @@ type Translate = (key: string) => unknown;
  */
 export type PresetGroup =
   | "login"
+  | "dshCatalog"
   | "vendor"
   | "thirdparty"
   | "cloud"
@@ -29,6 +30,7 @@ export type PresetGroup =
 
 export const PRESET_GROUP_ORDER: PresetGroup[] = [
   "login",
+  "dshCatalog",
   "vendor",
   "thirdparty",
   "cloud",
@@ -44,6 +46,13 @@ type PresetFields = AnyPreset & {
 };
 
 export function presetGroup(preset: AnyPreset): PresetGroup {
+  if (
+    "settingsConfig" in preset &&
+    preset.settingsConfig &&
+    "kind" in preset.settingsConfig &&
+    preset.settingsConfig.kind === "dsh-catalog"
+  )
+    return "dshCatalog";
   const p = preset as PresetFields;
   if (p.category === "official" || p.requiresOAuth || p.providerType) {
     return "login";

@@ -1,3 +1,9 @@
+import { dshCatalogDefaults } from "@/config/dshProviderPresets";
+import { fetchModelsForConfig } from "@/lib/api/model-fetch";
+vi.mock("@/lib/api/model-fetch", async (original) => ({
+  ...(await original<typeof import("@/lib/api/model-fetch")>()),
+  fetchModelsForConfig: vi.fn(),
+}));
 import type { ReactElement } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -5,6 +11,7 @@ import {
   render as rtlRender,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { McodeProviderForm } from "@/components/providers/forms/McodeProviderForm";
@@ -509,6 +516,10 @@ describe("DSH catalog", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "OpenAI Codex" }));
     expect(screen.getByDisplayValue("openai-codex")).toBeDisabled();
+    expect(
+      screen.getByDisplayValue("https://chatgpt.com/codex"),
+    ).toBeInTheDocument();
+    expect(screen.getByDisplayValue("gpt-6.2-sol")).toBeInTheDocument();
     expect(screen.queryByLabelText("API Key")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
@@ -519,6 +530,57 @@ describe("DSH catalog", () => {
       name: "OpenAI Codex",
       profile: {},
     });
+  });
+  it("saves only the edited IDs and preserves a custom website on an inherited route", async () => {
+    const submit = vi.fn();
+    render(
+      <McodeProviderForm
+        appId="dsh"
+        providerId="openrouter"
+        initialData={{
+          name: "Router",
+          websiteUrl: "https://example.org/custom",
+          settingsConfig: { kind: "dsh-catalog", profile: {} },
+        }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={vi.fn()}
+      />,
+    );
+    const firstPage = screen.getAllByLabelText("opencode.modelId").length;
+    fireEvent.click(screen.getByText(/dsh.catalog.more/));
+    expect(screen.getAllByLabelText("opencode.modelId").length).toBeGreaterThan(
+      firstPage,
+    );
+    const save = screen.getByText("Save");
+    expect(screen.queryByText("dsh.catalog.defaults")).not.toBeInTheDocument();
+    expect(screen.getByText("dsh.catalog.defaultHint")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("providerForm.modelPicker.title"));
+    fireEvent.click(screen.getByText("providerForm.modelPicker.selectNone"));
+    fireEvent.click(screen.getByText("providerForm.modelPicker.apply"));
+    expect(screen.getByText("dsh.catalog.emptyModels")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("opencode.addModel"));
+    fireEvent.change(screen.getByLabelText("opencode.modelId"), {
+      target: { value: "my-model" },
+    });
+    fireEvent.click(save);
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0][0].websiteUrl).toBe(
+      "https://example.org/custom",
+    );
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig).profile).toEqual({
+      models: [{ id: "my-model" }],
+    });
+    expect(
+      screen.queryByText("dsh.catalog.emptyModels"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("common.delete my-model"));
+    expect(screen.getByText("dsh.catalog.emptyModels")).toBeInTheDocument();
+    fireEvent.click(save);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(submit.mock.calls[1][0].settingsConfig).profile).toEqual(
+      {},
+    );
   });
   it("keeps OpenCode Go credentials and model metadata, rejects duplicates and restores defaults", async () => {
     const submit = vi.fn();
@@ -540,28 +602,435 @@ describe("DSH catalog", () => {
         onCancel={vi.fn()}
       />,
     );
-    const input = screen.getByLabelText("dsh.catalog.models");
+    fireEvent.click(screen.getByText("opencode.addModel"));
+    const input = screen.getAllByLabelText("opencode.modelId")[0];
     const save = screen.getByRole("button", { name: "Save" });
-    fireEvent.change(input, { target: { value: "old\nold" } });
+    fireEvent.change(input, { target: { value: "old" } });
     await expectSaveBlocked(
       save,
       submit,
-      "dsh-models",
+      "dsh-model-1",
       "dsh.catalog.duplicate",
     );
-    fireEvent.change(input, { target: { value: "old\nnew" } });
+    fireEvent.change(input, { target: { value: "new" } });
     fireEvent.click(save);
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     expect(JSON.parse(submit.mock.calls[0][0].settingsConfig).profile).toEqual({
       ...profile,
-      models: [...profile.models, { id: "new" }],
+      models: [{ id: "new" }, ...profile.models],
     });
-    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(screen.getByLabelText("common.delete new"));
+    fireEvent.click(screen.getByLabelText("common.delete old"));
     fireEvent.click(save);
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
     expect(JSON.parse(submit.mock.calls[1][0].settingsConfig).profile).toEqual({
       apiKeyEnv: "MY_GO",
       futureSetting: true,
     });
+  });
+  it("filters local DSH models, cancels or applies selection, and saves typed model settings", async () => {
+    const submit = vi.fn();
+    render(
+      <McodeProviderForm
+        appId="dsh"
+        providerId="anthropic"
+        initialData={{
+          name: "Anthropic",
+          settingsConfig: {
+            kind: "dsh-catalog",
+            profile: {
+              models: [
+                { id: "custom", future: true },
+                { id: "claude-fable-5" },
+              ],
+            },
+          },
+        }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={vi.fn()}
+      />,
+    );
+    const click = (key: string) => fireEvent.click(screen.getByText(key));
+    click("providerForm.modelPicker.title");
+    click("providerForm.modelPicker.selectNone");
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByText("common.cancel"),
+    );
+    expect(screen.getByDisplayValue("custom")).toBeInTheDocument();
+    click("providerForm.modelPicker.title");
+    fireEvent.change(screen.getByLabelText("dsh.catalog.searchAvailable"), {
+      target: { value: "haiku" },
+    });
+    expect(screen.getByText(/dsh.catalog.matches/)).toBeInTheDocument();
+    click("dsh.catalog.selectMatches");
+    click("providerForm.modelPicker.apply");
+    expect(screen.getAllByLabelText("opencode.modelId").length).toBeGreaterThan(
+      2,
+    );
+    expect(screen.getByPlaceholderText("Claude Fable 5")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByLabelText("opencode.toggleModelDetails claude-fable-5"),
+    );
+    fireEvent.change(screen.getByPlaceholderText("Claude Fable 5"), {
+      target: { value: "Local Test" },
+    });
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      { target: { value: "64K" } },
+    );
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+      { target: { value: "8192" } },
+    );
+    fireEvent.click(screen.getByLabelText("pi.form.imageInput"));
+    click("pi.form.thinkingLevelsLabel");
+    fireEvent.change(screen.getByDisplayValue("low"), {
+      target: { value: "small" },
+    });
+    fireEvent.click(screen.getByLabelText("pi.form.reasoning"));
+    click("Save");
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(
+      JSON.parse(submit.mock.calls[0][0].settingsConfig).profile.models[1]
+        .reasoningEfforts,
+    ).toBe(false);
+    submit.mockClear();
+    fireEvent.click(screen.getByLabelText("pi.form.reasoning"));
+    click("Save");
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const [first, second] = JSON.parse(submit.mock.calls[0][0].settingsConfig)
+      .profile.models;
+    expect(first).toEqual({ id: "custom", future: true });
+    expect(second).toMatchObject({
+      id: "claude-fable-5",
+      name: "Local Test",
+      contextWindow: 64000,
+      maxTokens: 8192,
+      input: ["text"],
+      reasoningEfforts: { low: "small" },
+    });
+  });
+  it("validates, replaces and clears the catalog URL without pinning models or changing credentials", async () => {
+    const submit = vi.fn();
+    const profile = {
+      baseURL: "https://old.example/v1",
+      apiKeyEnv: "DSH_TEST",
+      future: true,
+    };
+    render(
+      <McodeProviderForm
+        appId="dsh"
+        providerId="anthropic"
+        initialData={{
+          name: "Claude",
+          websiteUrl: "https://site.example",
+          settingsConfig: {
+            kind: "dsh-catalog",
+            profile,
+            options: { apiKey: "test-only" },
+          },
+        }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={vi.fn()}
+      />,
+    );
+    const field = screen.getByDisplayValue(profile.baseURL);
+    const save = screen.getByText("Save");
+    fireEvent.change(field, {
+      target: { value: "https://secret@bad.example" },
+    });
+    await expectSaveBlocked(
+      save,
+      submit,
+      "dsh-base-url",
+      "providerForm.validation.urlInvalid",
+    );
+    fireEvent.change(field, {
+      target: { value: " https://proxy.example/v1 " },
+    });
+    fireEvent.click(screen.getByText("providerForm.modelPicker.title"));
+    expect(screen.queryByText("dsh.catalog.api")).toBeNull();
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByText("common.cancel"),
+    );
+    fireEvent.click(save);
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0][0].websiteUrl).toBe("https://site.example");
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig).profile).toEqual({
+      ...profile,
+      baseURL: "https://proxy.example/v1",
+    });
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(submit.mock.calls[1][0].settingsConfig).profile).toEqual({
+      apiKeyEnv: "DSH_TEST",
+      future: true,
+    });
+  });
+  it("offers filtering only above 24 models and drops the filter when deleting back to 24", () => {
+    const models = Array.from({ length: 25 }, (_, i) => ({ id: "test-" + i }));
+    render(
+      <McodeProviderForm
+        appId="dsh"
+        providerId="anthropic"
+        initialData={{
+          name: "Claude",
+          settingsConfig: { kind: "dsh-catalog", profile: { models } },
+        }}
+        submitLabel="Save"
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    const label = "dsh.catalog.filterConfigured";
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    fireEvent.change(screen.getByRole("textbox", { name: label }), {
+      target: { value: "test-24" },
+    });
+    fireEvent.click(screen.getByLabelText("common.delete test-24"));
+    expect(screen.queryByLabelText(label)).toBeNull();
+    expect(screen.getAllByLabelText("opencode.modelId")).toHaveLength(24);
+    fireEvent.click(screen.getByLabelText("common.delete test-23"));
+    expect(screen.queryByLabelText(label)).toBeNull();
+  });
+  it("keeps a corrected off-page duplicate focused and counts only hidden models", async () => {
+    const models = Array.from({ length: 25 }, (_, i) => ({
+      id: "model-" + (i % 24),
+    }));
+    const submit = vi.fn();
+    render(
+      <McodeProviderForm
+        appId="dsh"
+        providerId="anthropic"
+        initialData={{
+          name: "Claude",
+          settingsConfig: { kind: "dsh-catalog", profile: { models } },
+        }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={vi.fn()}
+      />,
+    );
+    await expectSaveBlocked(
+      screen.getByText("Save"),
+      submit,
+      "dsh-model-24",
+      "dsh.catalog.duplicate",
+    );
+    const last = screen.getAllByLabelText("opencode.modelId")[24];
+    expect.soft(screen.queryByText(/dsh.catalog.more/)).toBeNull();
+    fireEvent.change(last, { target: { value: "model-24" } });
+    expect(last).toHaveFocus();
+    expect(screen.getAllByLabelText("opencode.modelId")).toHaveLength(25);
+  });
+  it("searches beyond the first page and inherits again when a display name is restored", async () => {
+    const submit = vi.fn();
+    render(
+      <McodeProviderForm
+        appId="dsh"
+        providerId="openrouter"
+        initialData={{
+          name: "Router",
+          settingsConfig: { kind: "dsh-catalog", profile: {} },
+        }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={vi.fn()}
+      />,
+    );
+    const label = "dsh.catalog.filterConfigured";
+    const button = screen.getByRole("button", { name: label });
+    expect(screen.queryByRole("textbox", { name: label })).toBeNull();
+    fireEvent.click(button);
+    const search = screen.getByRole("textbox", { name: label });
+    expect(search).toHaveFocus();
+    const [id, name] = dshCatalogDefaults("openrouter")!.models.at(-1)!;
+    expect(screen.queryByDisplayValue(id)).toBeNull();
+    fireEvent.change(search, { target: { value: name } });
+    expect(screen.getByDisplayValue(id)).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: id } });
+    const input = screen.getAllByLabelText("opencode.modelName").at(-1)!;
+    fireEvent.change(input, { target: { value: "My model" } });
+    expect(screen.getByText("presetSelector.custom")).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(search).not.toBeInTheDocument();
+    fireEvent.click(button);
+    expect(screen.getByRole("textbox", { name: label })).toHaveValue("");
+    fireEvent.click(screen.getByText("Save"));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig).profile).toEqual(
+      {},
+    );
+  });
+  it("restores inheritance when a reasoning value is changed and undone", async () => {
+    const submit = vi.fn();
+    render(
+      <McodeProviderForm
+        appId="dsh"
+        providerId="anthropic"
+        initialData={{
+          name: "Claude",
+          settingsConfig: { kind: "dsh-catalog", profile: {} },
+        }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={vi.fn()}
+      />,
+    );
+    fireEvent.click(
+      screen.getByLabelText("opencode.toggleModelDetails claude-fable-5"),
+    );
+    fireEvent.click(screen.getByText("pi.form.thinkingLevelsLabel"));
+    fireEvent.change(screen.getByDisplayValue("low"), {
+      target: { value: "small" },
+    });
+    fireEvent.change(screen.getByDisplayValue("small"), {
+      target: { value: "low" },
+    });
+    fireEvent.click(screen.getByText("Save"));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig).profile).toEqual(
+      {},
+    );
+  });
+  it("inherits again after reselecting an earlier catalog model", async () => {
+    const submit = vi.fn();
+    render(
+      <McodeProviderForm
+        appId="dsh"
+        providerId="anthropic"
+        initialData={{
+          name: "Claude",
+          settingsConfig: { kind: "dsh-catalog", profile: {} },
+        }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={vi.fn()}
+      />,
+    );
+    for (let i = 0; i < 2; i++) {
+      fireEvent.click(screen.getByText("providerForm.modelPicker.title"));
+      fireEvent.click(screen.getByLabelText("claude-fable-5"));
+      fireEvent.click(screen.getByText("providerForm.modelPicker.apply"));
+    }
+    fireEvent.click(screen.getByText("Save"));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig).profile).toEqual(
+      {},
+    );
+  });
+  it.each([
+    { false: null, low: "low" },
+    { false: "alias", off: null, low: "low" },
+  ])(
+    "preserves YAML off when toggling another level in %j",
+    async (reasoningEfforts) => {
+      const submit = vi.fn();
+      const models = [{ id: "custom", reasoningEfforts }];
+      render(
+        <McodeProviderForm
+          appId="dsh"
+          providerId="anthropic"
+          initialData={{
+            name: "Claude",
+            settingsConfig: { kind: "dsh-catalog", profile: { models } },
+          }}
+          submitLabel="Save"
+          onSubmit={submit}
+          onCancel={vi.fn()}
+        />,
+      );
+      fireEvent.click(
+        screen.getByLabelText("opencode.toggleModelDetails custom"),
+      );
+      fireEvent.click(screen.getByText("pi.form.thinkingLevelsLabel"));
+      fireEvent.click(screen.getByText("pi.form.thinkingLevels.high"));
+      fireEvent.click(screen.getByText("Save"));
+      await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+      expect(
+        JSON.parse(submit.mock.calls[0][0].settingsConfig).profile.models[0]
+          .reasoningEfforts,
+      ).toEqual({ off: null, low: "low", high: "high" });
+    },
+  );
+  it("keeps an explicit list equal to the catalog after editing and undoing", async () => {
+    const submit = vi.fn();
+    const models = dshCatalogDefaults("anthropic")!.models.map(([id]) => ({
+      id,
+    }));
+    render(
+      <McodeProviderForm
+        appId="dsh"
+        providerId="anthropic"
+        initialData={{
+          name: "Claude",
+          settingsConfig: { kind: "dsh-catalog", profile: { models } },
+        }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={vi.fn()}
+      />,
+    );
+    const input = screen.getAllByLabelText("opencode.modelName")[0];
+    fireEvent.change(input, { target: { value: "Alias" } });
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(screen.getByText("Save"));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(
+      JSON.parse(submit.mock.calls[0][0].settingsConfig).profile.models,
+    ).toEqual(models);
+  });
+  it("fetches only on request from the API rather than the editable website", async () => {
+    vi.mocked(fetchModelsForConfig)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce([{ id: "remote-only", ownedBy: null }]);
+    render(
+      <McodeProviderForm
+        appId="dsh"
+        providerId="openai"
+        initialData={{
+          name: "OpenAI",
+          websiteUrl: "https://example.org",
+          settingsConfig: {
+            kind: "dsh-catalog",
+            profile: {},
+            options: { apiKey: "test-only" },
+          },
+        }}
+        submitLabel="Save"
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    expect(fetchModelsForConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("providerForm.modelPicker.title"));
+    expect(fetchModelsForConfig).not.toHaveBeenCalled();
+    const firstId = dshCatalogDefaults("openai")!.models[0][0];
+    fireEvent.click(screen.getByLabelText(firstId));
+    fireEvent.click(screen.getByText("dsh.catalog.api"));
+    expect(
+      screen.getByText("providerForm.modelPicker.selectAll"),
+    ).toBeDisabled();
+    expect(
+      screen.getByText("providerForm.modelPicker.selectNone"),
+    ).toBeDisabled();
+    expect(await screen.findByLabelText(firstId)).not.toBeChecked();
+    fireEvent.click(screen.getByText("dsh.catalog.api"));
+    fireEvent.click(await screen.findByLabelText("remote-only"));
+    fireEvent.click(screen.getByText("dsh.catalog.directory"));
+    expect(screen.getByLabelText("remote-only")).toBeChecked();
+    fireEvent.click(screen.getByText("providerForm.modelPicker.apply"));
+    fireEvent.click(screen.getByText(/dsh.catalog.more/));
+    expect(screen.getByDisplayValue("remote-only")).toBeInTheDocument();
+    expect(vi.mocked(fetchModelsForConfig).mock.calls[0].slice(0, 2)).toEqual([
+      "https://api.openai.com/v1",
+      "test-only",
+    ]);
   });
 });
