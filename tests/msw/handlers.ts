@@ -474,6 +474,7 @@ export const handlers = [
       mode: "direct",
       attached: false,
       routeProviderId: null,
+      effectiveRouteId: null,
       directProviderId: getCurrentProviderId(appType) || null,
     });
   }),

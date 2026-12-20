@@ -251,6 +251,7 @@ export function SwitchModePanel({
     view,
     directId,
     routeId,
+    effectiveRouteId: modeView?.effectiveRouteId,
     failoverOn,
     queue: queueIds,
     stackMembers,

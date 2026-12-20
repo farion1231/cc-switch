@@ -241,6 +241,13 @@ impl ProxyService {
         }
     }
 
+    /// 队列为空 / 没有生效路由时去掉状态面板里的旧目标，避免继续显示已删除的供应商。
+    pub(crate) async fn clear_active_target(&self, app_type: &AppType) {
+        if let Some(server) = self.server.read().await.as_ref() {
+            server.clear_active_target(app_type.as_str()).await;
+        }
+    }
+
     pub(crate) async fn emit(&self, event: &str, payload: Value) {
         if let Some(handle) = self.app_handle.read().await.as_ref() {
             if let Err(error) = handle.emit(event, payload) {

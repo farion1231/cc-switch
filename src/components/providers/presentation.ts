@@ -199,6 +199,11 @@ export interface SwitchModeInput {
   view: AppMode;
   directId: string | null;
   routeId: string | null;
+  /**
+   * 后端算好的实际生效路由（故障转移开启时按队列算）。不传时退回按 routeId / 队列推断，
+   * 兼容旧调用方和测试夹具。
+   */
+  effectiveRouteId?: string | null;
   failoverOn: boolean;
   /** 队列里的 id，按优先级 */
   queue: string[];
@@ -226,13 +231,27 @@ export interface SwitchModeInput {
   };
 }
 
+/**
+ * 当前实际在接请求的那家：故障转移开启时是队列里的实际目标，移出队列的旧 routeId 只是
+ * 历史记录。后端 `effective_route_id` 是同一口径；没拿到时按同样的规则从队列推断。
+ */
+function effectiveSwitchRouteId(input: SwitchModeInput): string | null {
+  if (input.active !== "route") return input.routeId;
+  if (input.effectiveRouteId !== undefined) return input.effectiveRouteId;
+  if (!input.failoverOn) return input.routeId;
+  if (input.routeId !== null && input.queue.includes(input.routeId))
+    return input.routeId;
+  return input.queue[0] ?? null;
+}
+
 export function buildSwitchSections(input: SwitchModeInput): ProviderSection[] {
-  const { t, active, directId, routeId } = input;
-  // 后端 is_referenced：直连指针指着的、路由 / 聚合模式下正在路由的，都删不掉。
-  // 不管当前看的是哪个视图都要标出来，否则确认后后端拒绝、确认框还卡在原地
-  // 路由 / 聚合时直连那家不算「正在用」，路由页卡上也不标，单独说明为什么删不掉
+  const { t, active, directId } = input;
+  const routingId = effectiveSwitchRouteId(input);
+  // 后端 is_referenced：直连指针指着的、当前实际在路由的那家，都删不掉。移出故障转移队列的
+  // 旧 routeId 不再生效，可以删除。不管当前看的是哪个视图都要标出来，否则确认后后端拒绝、
+  // 确认框还卡在原地。路由 / 聚合时直连那家不算「正在用」，路由页卡上也不标，单独说明原因。
   const deleteBlockedReason = (id: string) => {
-    if (active !== "direct" && id === routeId)
+    if (active !== "direct" && routingId !== null && id === routingId)
       return t("providerCard.reason.inUseCannotDelete");
     if (id === directId)
       return active === "direct"
@@ -431,11 +450,10 @@ function buildSwitchSectionsByView(input: SwitchModeInput): ProviderSection[] {
 
     if (active === "route") {
       // 故障转移开着：队列 + 不在队列。P 序号和上下移按完整队列算，`providers`
-      // 可能被搜索过滤过、只决定画哪些卡；「路由中」是后端记下的那家（转移成功后
-      // 会换），不一定是队首
+      // 可能被搜索过滤过、只决定画哪些卡；「路由中」按实际生效目标（和删除校验同一口径），
+      // 旧 routeId 已被移出队列时不会继续占着标记
       const byId = new Map(providers.map((p) => [p.id, p]));
-      const routing =
-        routeId !== null && queue.includes(routeId) ? routeId : queue[0];
+      const routing = effectiveSwitchRouteId(input);
       const queueItems = queue.flatMap((id, index) => {
         const p = byId.get(id);
         if (!p) return [];

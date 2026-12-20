@@ -187,8 +187,18 @@ pub async fn add_to_failover_queue(
     provider_id: String,
 ) -> Result<(), String> {
     let app_enum = require_failover_app(&app_type)?;
+    let _guard = crate::mode::controller::lock_settled(state.inner(), &app_enum)
+        .await
+        .map_err(|e| e.to_string())?;
     require_failover_provider(&state.db, &app_enum, &provider_id)?;
     state.db.add_to_failover_queue(&app_enum, &provider_id)?;
+    state.db.advance_route_revision(&app_enum);
+    if let Err(error) =
+        crate::mode::controller::sync_effective_route_locked(state.inner(), &app_enum).await
+    {
+        log::warn!("[Failover] 加入队列后同步路由指针失败: {error}");
+    }
+    drop(_guard);
     crate::tray::refresh_tray_menu(&app);
     Ok(())
 }
@@ -202,10 +212,22 @@ pub async fn remove_from_failover_queue(
     provider_id: String,
 ) -> Result<(), String> {
     let app_enum = require_failover_app(&app_type)?;
+    let _guard = crate::mode::controller::lock_settled(state.inner(), &app_enum)
+        .await
+        .map_err(|e| e.to_string())?;
     state
         .proxy_service
         .remove_from_failover_queue(&app_enum, &provider_id)
         .await?;
+    state.db.advance_route_revision(&app_enum);
+    // 故障转移开启时队列才是实际路由：移出的是旧路由就推进到新的队首（空队列则清空），
+    // 不让指针继续停在已移出的那家上。
+    if let Err(error) =
+        crate::mode::controller::sync_effective_route_locked(state.inner(), &app_enum).await
+    {
+        log::warn!("[Failover] 移出队列后同步路由指针失败: {error}");
+    }
+    drop(_guard);
     crate::tray::refresh_tray_menu(&app);
     Ok(())
 }
