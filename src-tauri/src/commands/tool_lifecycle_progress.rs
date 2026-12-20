@@ -43,7 +43,7 @@ type Sink = Arc<dyn Fn(ToolLifecycleProgressPayload) + Send + Sync>;
 
 /// 给一次操作涉及的工具发进度事件。克隆开销很小，可以分别交给排队回调和执行闭包。
 #[derive(Clone)]
-pub(super) struct ToolLifecycleProgress {
+pub(crate) struct ToolLifecycleProgress {
     tools: Vec<String>,
     sink: Sink,
 }
@@ -73,7 +73,7 @@ impl ToolLifecycleProgress {
         )
     }
 
-    pub fn with_sink(tools: &[&str], sink: Sink) -> Self {
+    fn with_sink(tools: &[&str], sink: Sink) -> Self {
         Self {
             tools: tools.iter().map(|tool| tool.to_string()).collect(),
             sink,
