@@ -1086,10 +1086,16 @@ fn initialize_profiles_and_commit<T>(
     servers: &IndexMap<String, Value>,
     commit: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<T, AppError> {
-    if providers.is_empty() && servers.is_empty() {
-        return commit();
+    let importing = providers.is_empty() && servers.is_empty();
+    let mut profiles = target_paths();
+    if importing {
+        // Only existing profiles participate in a native import. Leave future profiles
+        // eligible for their normal one-time seed.
+        profiles.retain(|path| path.exists());
+        if profiles.is_empty() {
+            return commit();
+        }
     }
-    let profiles = target_paths();
     let receipt = profile_receipt_path();
     let parse_receipt = parse_profile_receipt;
     let initialized = parse_receipt(&read_text(&receipt)?)?;
@@ -1097,6 +1103,11 @@ fn initialize_profiles_and_commit<T>(
         .iter()
         .all(|path| initialized.contains(&profile_name(path)))
     {
+        return commit();
+    }
+    // Record the baseline before list() caches native providers as managed rows.
+    // An empty installation has nothing to import and needs no receipt.
+    if importing && get_providers()?.is_empty() {
         return commit();
     }
     let mut files = vec![credentials_path()];
@@ -1107,6 +1118,7 @@ fn initialize_profiles_and_commit<T>(
         &files,
         |texts| {
             let mut initialized = parse_receipt(&texts[profiles.len() + 1])?;
+            let first_sync = initialized.is_empty();
             let mut next = texts.to_vec();
             for (index, path) in profiles.iter().enumerate() {
                 let name = profile_name(path);
@@ -1143,6 +1155,9 @@ fn initialize_profiles_and_commit<T>(
                         }
                         let native = match native {
                             Some(native) => native,
+                            // After initial sync a missing key may have been deleted in DSH
+                            // since the last list refresh. Never seed it from that stale row.
+                            None if !first_sync => continue,
                             None => {
                                 let (credentials, native) = native_provider(id, config, &next[0])?;
                                 next[0] = credentials;
@@ -2677,6 +2692,66 @@ mod tests {
         );
         init_profiles(root, &["web"]);
         assert_eq!(config_path(), root.join("profiles/web/cordis.patch.yml"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn native_import_respects_external_edits_and_removals_on_restart() {
+        use crate::app_config::AppType;
+        use crate::services::provider::{initialize_dsh_profiles, ProviderService};
+
+        let home = DshHome::new();
+        let state = crate::store::AppState::new(std::sync::Arc::new(
+            crate::database::Database::memory().unwrap(),
+        ));
+        let list = || ProviderService::list(&state, AppType::Dsh).unwrap();
+        let patch = |id: &str, name: &str| {
+            format!(
+                "- id: llm-pi-ai\n  config:\n    providers:\n      {id}: {{displayName: {name}}}\n"
+            )
+        };
+        initialize_dsh_profiles(&state).unwrap();
+        assert!(!profile_receipt_path().exists());
+        init_profiles(home.dir.path(), &["web", "desktop"]);
+        let web = profile_path("web");
+        let desktop = profile_path("desktop");
+        fs::write(&web, patch("openai-codex", "Original")).unwrap();
+        fs::write(&desktop, patch("opencode-go", "Go")).unwrap();
+        assert_eq!(list().len(), 2);
+
+        // DSH replaces its only Desktop provider before CC Switch starts again.
+        let replacement = patch("anthropic", "New");
+        fs::write(&desktop, &replacement).unwrap();
+        fs::write(&web, patch("openai-codex", "Renamed")).unwrap();
+        initialize_dsh_profiles(&state).unwrap();
+        let rows = list();
+        assert_eq!(read_text(&desktop).unwrap(), replacement);
+        assert_eq!(rows["openai-codex"].name, "Renamed");
+        assert_eq!(rows["anthropic"].name, "New");
+        assert_eq!(
+            rows["opencode-go"]
+                .meta
+                .as_ref()
+                .unwrap()
+                .live_config_managed,
+            Some(false)
+        );
+
+        // An optional profile first seen after deletion must not revive stale rows.
+        fs::write(&web, "[]").unwrap();
+        init_profiles(home.dir.path(), &["headless"]);
+        let rows = list();
+        assert_eq!(
+            rows["openai-codex"]
+                .meta
+                .as_ref()
+                .unwrap()
+                .live_config_managed,
+            Some(false)
+        );
+        let seeded = get_providers_from(&profile_path("headless"), &credentials_path()).unwrap();
+        assert!(seeded.contains_key("anthropic"));
+        assert!(!seeded.contains_key("openai-codex"));
     }
 
     #[test]
