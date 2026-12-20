@@ -1426,7 +1426,8 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
           deleteDisabledReason: readOnlyReason ?? piBlocked,
           buttons: [
             {
-              key: "add",
+              // Pi 系叫「启用」，图标跟着 key 走，和 OMO 的「启用」一样用 Power
+              key: appHas(app, "piFamily") ? "enable" : "add",
               label: appHas(app, "piFamily")
                 ? t("providerCard.action.enable")
                 : t("providerCard.action.add"),

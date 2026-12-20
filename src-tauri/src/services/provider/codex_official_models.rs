@@ -29,6 +29,10 @@
 //! 刷新存进了变化的列表之后，客户端文件要按它重写。重写可能失败（登录恰好变了、
 //! `config.toml` 暂时解析不了），而缓存这时已经是新的，之后的刷新只会得到 304 或同样的
 //! 列表。所以「客户端落后于缓存」单独记一个标记，重写成功才清掉，每个检查点都看它。
+//!
+//! 第三方卡片里的 GPT 行也按本机 Codex 自带的列表写，Codex 升级后同样会过期：启动后、
+//! 在应用页升级 Codex 后重读自带列表（[`reload_bundled`]），变了就立同一个标记，直连时只重写
+//! 目录文件（#10608）。不定时重读：每次都要起一个 Codex 子进程，而列表只随 Codex 升级变。
 
 use crate::sync_utils::MutexExt;
 use std::cmp::Ordering as CmpOrdering;
@@ -42,9 +46,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::codex_config::{
-    codex_desktop_cli_versions, extract_codex_auth_user_identity, get_codex_config_dir,
-    load_codex_bundled_models, normalize_codex_native_rows, read_codex_config_text,
-    CodexBundledModelsError,
+    codex_bundled_models_loaded, codex_desktop_cli_versions, extract_codex_auth_user_identity,
+    get_codex_config_dir, load_codex_bundled_models, normalize_codex_native_rows,
+    read_codex_config_text, replace_codex_bundled_models, CodexBundledModelsError,
 };
 use crate::codex_state_db::{codex_state_db_is_lockable, codex_state_db_paths};
 use crate::database::Database;
@@ -805,6 +809,42 @@ pub(crate) fn catch_up_after_fallback(login: &OfficialLogin) {
     }
 }
 
+/// 重读本机 Codex 自带的列表，和 CC Switch 正在用的不同就记下客户端落后。没有文件用得到它
+/// （还没读过，客户端也不读 CC Switch 的目录）时不跑 Codex；没读到时保留原来的。
+pub(crate) async fn reload_bundled() {
+    let loaded = codex_bundled_models_loaded();
+    let rows = super::codex_direct::off_runtime(move || {
+        let used = loaded
+            || crate::live::project::codex::live_catalog_is_ours(
+                &super::codex_direct::read_config_text(),
+            );
+        used.then(|| (env().bundled)().ok())
+            .flatten()
+            .and_then(normalize_codex_native_rows)
+    })
+    .await;
+    let Ok(Some(rows)) = rows else {
+        return;
+    };
+    let count = rows.len();
+    if replace_codex_bundled_models(rows) {
+        log::info!("本机 Codex 自带的模型列表有更新（{count} 条），按它检查模型目录");
+        mark_client_behind();
+    }
+}
+
+/// 刚在应用页升级了 Codex：后台重读自带列表，变了就补写目录。后台检查还没开始时（CC Switch
+/// 正在启动）不做，启动后本来就要读一次。
+pub(crate) fn recheck_bundled_after_upgrade() {
+    let Some(state) = state_slot().get().cloned() else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        reload_bundled().await;
+        crate::mode::controller::resync_codex_if_behind(&state).await;
+    });
+}
+
 /// 切换时发现条目过期：后台刷新，列表变了就重写 Codex 的客户端文件。
 fn spawn_refresh(login: OfficialLogin, version: String) {
     std::thread::spawn(move || match refresh(&login, &version) {
@@ -848,7 +888,13 @@ pub(crate) fn after_refresh() {
 /// 定时器：从进程启动开始计时的话，每次只运行几小时的用户永远等不到刷新。
 pub(crate) fn start_background_checks(state: crate::store::AppState) {
     let _ = state_slot().set(state.clone());
+    // 直连启动时不写客户端文件，CC Switch 没开的时候 Codex 可能升级过：第一次检查对一遍目录。
+    // 代理模式不用，启动接上时刚重写过。
+    if !crate::mode::current::is_proxy(&crate::app_config::AppType::Codex) {
+        mark_client_behind();
+    }
     tauri::async_runtime::spawn(async move {
+        reload_bundled().await;
         loop {
             crate::mode::controller::check_codex_official_models(&state).await;
             tokio::time::sleep(CHECK_EVERY).await;

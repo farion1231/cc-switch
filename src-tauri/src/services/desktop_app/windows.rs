@@ -169,9 +169,7 @@ pub(super) fn is_current(target: &Target, key: &CacheKey) -> bool {
         AppType::Codex => has_image_name(path, "Codex.exe") && has_codex_resources(path),
         AppType::ClaudeDesktop => has_image_name(path, "Claude.exe"),
         AppType::OpenCode => is_windows_opencode_desktop(path),
-        AppType::Agy => !path
-            .parent()
-            .is_some_and(crate::agy_config::is_vscode_ide_dir),
+        AppType::Agy => !path.parent().is_some_and(crate::desktop_app::is_vscode_ide),
         AppType::Dsh => has_image_name(path, "DeepSeek Harness.exe"),
         AppType::WorkBuddy => target
             .extra_process_names

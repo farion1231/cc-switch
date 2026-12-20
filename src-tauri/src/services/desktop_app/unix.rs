@@ -73,7 +73,7 @@ pub(super) fn find_target(key: &CacheKey, home: &Path, _discovery: &Discovery) -
         AppType::Codex => {
             find_macos_codex_bundle_in(&[PathBuf::from("/Applications"), home.join("Applications")])
         }
-        AppType::ClaudeDesktop => crate::claude_desktop_config::macos_app_bundle_candidates()?
+        AppType::ClaudeDesktop => crate::claude_desktop_config::macos_app_bundle_candidates()
             .into_iter()
             .find(|path| is_macos_bundle(path)),
         AppType::OpenCode => find_macos_bundle(home, "OpenCode.app"),
@@ -289,7 +289,7 @@ pub(super) fn is_current(target: &Target, key: &CacheKey) -> bool {
         && target
             .executable
             .parent()
-            .is_some_and(crate::agy_config::is_vscode_ide_dir)
+            .is_some_and(crate::desktop_app::is_vscode_ide)
     {
         return false;
     }
@@ -920,7 +920,7 @@ impl LinuxTarget {
         if app == "agy"
             && resolved
                 .parent()
-                .is_some_and(crate::agy_config::is_vscode_ide_dir)
+                .is_some_and(crate::desktop_app::is_vscode_ide)
         {
             return None;
         }

@@ -313,17 +313,19 @@ function QuotaBlock({
   const display = quota.showsUsed ? "used" : "left";
   // 每档都显示，同主界面卡片（Antigravity 有 4–5 档，截断会丢掉周限）；面板超高时滚动
   const lines = quota.lines.map((line) => {
-    const pace = computeQuotaPace({
-      left: line.left,
-      resetsAt: line.resetsAt,
-      windowMs:
-        line.windowSeconds != null && line.windowSeconds > 0
-          ? line.windowSeconds * 1000
-          : null,
-      now: nowMs,
-      queriedAt: quota.queriedAt,
-      display,
-    });
+    const pace = quota.hidePace
+      ? null
+      : computeQuotaPace({
+          left: line.left,
+          resetsAt: line.resetsAt,
+          windowMs:
+            line.windowSeconds != null && line.windowSeconds > 0
+              ? line.windowSeconds * 1000
+              : null,
+          now: nowMs,
+          queriedAt: quota.queriedAt,
+          display,
+        });
     const when = line.resetsAt
       ? formatResetIn(line.resetsAt, now, texts)
       : null;

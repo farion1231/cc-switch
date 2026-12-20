@@ -1,10 +1,35 @@
-//! 桌面端应用在本机的安装探测与跨模块共用辅助函数。
+//! 桌面应用在本机装没装、装在哪、什么版本。只查本机，不联网。
 //!
-//! 既服务于只认桌面版的应用（ZCode、WorkBuddy 在应用页的接入状态），也提供
-//! macOS `.app` bundle、Windows 卸载注册表 / Appx 包根与 OpenCode Desktop 布局校验。
+//! ZCode、WorkBuddy 没有命令可探，配置文件又要等客户端用过才有，装了没打开过时只看配置文件会
+//! 误报「未安装」；Antigravity 和 DeepSeek Harness 则是命令行之外另有桌面版，还要显示路径和版本。
 
-#[cfg(any(target_os = "macos", windows, test))]
+use serde::Serialize;
 use std::path::{Path, PathBuf};
+
+/// 「应用」页桌面版子行的数据。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopAppStatus {
+    pub supported: bool,
+    pub installed: bool,
+    pub version: Option<String>,
+    pub install_path: Option<String>,
+}
+
+/// 检测到的安装路径（macOS 是 `.app`，Windows 是主程序）和版本。
+pub(crate) type DetectedApp = (PathBuf, Option<String>);
+
+impl DesktopAppStatus {
+    pub(crate) fn from_detected(detected: Option<DetectedApp>) -> Self {
+        let (install_path, version) = detected.unzip();
+        Self {
+            supported: cfg!(any(target_os = "macos", windows, target_os = "linux")),
+            installed: install_path.is_some(),
+            version: version.flatten(),
+            install_path: install_path.map(|path| path.to_string_lossy().into_owned()),
+        }
+    }
+}
 
 /// 本机有没有装名为 `product_name` 的桌面应用。
 ///
@@ -24,7 +49,7 @@ pub fn is_installed(product_name: &str) -> bool {
     }
     #[cfg(windows)]
     {
-        in_windows_uninstall_list(product_name)
+        !read_windows_uninstall_entries(|name| is_display_name_of(name, product_name)).is_empty()
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
@@ -66,10 +91,244 @@ fn bundle_in(applications: &[PathBuf], product_name: &str) -> bool {
         .any(|dir| is_macos_bundle(&dir.join(&bundle)))
 }
 
+/// 卸载注册表里的一项。
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Default)]
+pub(crate) struct UninstallEntry {
+    display_name: String,
+    display_version: Option<String>,
+    display_icon: Option<String>,
+    install_location: Option<String>,
+    uninstall_string: Option<String>,
+}
+
 #[cfg(windows)]
-fn in_windows_uninstall_list(product_name: &str) -> bool {
-    !read_windows_uninstall_entries(|display_name| is_display_name_of(display_name, product_name))
-        .is_empty()
+pub(crate) fn read_windows_uninstall_entries(
+    predicate: impl Fn(&str) -> bool,
+) -> Vec<UninstallEntry> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use winreg::RegKey;
+
+    let roots = [
+        (
+            HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        ),
+    ];
+    let mut entries = Vec::new();
+    for (hive, subkey) in roots {
+        let Ok(parent) = RegKey::predef(hive).open_subkey(subkey) else {
+            continue;
+        };
+        for key in parent.enum_keys().flatten() {
+            let Ok(item) = parent.open_subkey(&key) else {
+                continue;
+            };
+            let value = |name: &str| item.get_value::<String, _>(name).ok();
+            let Some(display_name) = value("DisplayName").filter(|name| predicate(name)) else {
+                continue;
+            };
+            entries.push(UninstallEntry {
+                display_name,
+                display_version: value("DisplayVersion"),
+                display_icon: value("DisplayIcon"),
+                install_location: value("InstallLocation"),
+                uninstall_string: value("UninstallString"),
+            });
+        }
+    }
+    entries
+}
+
+/// 卸载列表里的显示名是不是这个应用：产品名本身，或后面只跟 `Desktop` 或版本号
+/// （electron-builder 默认写 `ZCode 4.0.0`）。`WorkBuddy AI 5.9.4` 是另一个应用，数据目录也不同，不能算成 WorkBuddy。
+#[cfg(any(windows, test))]
+pub(crate) fn is_display_name_of(display_name: &str, product_name: &str) -> bool {
+    let name = display_name.trim().to_ascii_lowercase();
+    let Some(rest) = name.strip_prefix(&product_name.to_ascii_lowercase()) else {
+        return false;
+    };
+    if rest.is_empty() || rest == " desktop" {
+        return true;
+    }
+    rest.strip_prefix(' ').is_some_and(|version| {
+        let version = version.trim_start();
+        version
+            .strip_prefix('v')
+            .unwrap_or(version)
+            .starts_with(|c: char| c.is_ascii_digit())
+    })
+}
+
+#[cfg(any(windows, test))]
+fn unquote(raw: &str) -> &str {
+    raw.trim().trim_matches('"').trim()
+}
+
+/// `DisplayIcon` 里的主程序路径，去掉引号和 `,0` 这样的图标序号；指向别的程序时不算。
+#[cfg(any(windows, test))]
+fn exe_from_display_icon(raw: &str, exe_name: &str) -> Option<PathBuf> {
+    let trimmed = unquote(raw);
+    let path = match trimmed.rsplit_once(',') {
+        Some((head, index))
+            if !index.is_empty()
+                && index
+                    .trim()
+                    .trim_start_matches('-')
+                    .chars()
+                    .all(|c| c.is_ascii_digit()) =>
+        {
+            unquote(head)
+        }
+        _ => trimmed,
+    };
+    let path = PathBuf::from(path);
+    path.file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(exe_name))
+        .then_some(path)
+}
+
+#[cfg(any(windows, test))]
+fn uninstaller_dir(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    let exe = match trimmed.strip_prefix('"') {
+        Some(rest) => rest.split_once('"')?.0,
+        None => trimmed.split_whitespace().next()?,
+    };
+    Path::new(exe).parent().map(Path::to_path_buf)
+}
+
+/// 先按卸载注册表找 `<product_name>.exe`，再看默认安装位置。
+#[cfg(any(windows, test))]
+fn detect_windows(
+    product_name: &str,
+    entries: &[UninstallEntry],
+    default_exes: &[PathBuf],
+) -> Option<DetectedApp> {
+    let exe_name = format!("{product_name}.exe");
+    let is_app = |exe: &Path| exe.is_file() && exe.parent().is_some_and(|dir| !is_vscode_ide(dir));
+    let mut pathless_version = None;
+    for entry in entries {
+        if !is_display_name_of(&entry.display_name, product_name) {
+            continue;
+        }
+        let version = entry
+            .display_version
+            .as_deref()
+            .and_then(sanitize_version)
+            .or_else(|| sanitize_version(entry.display_name.trim().get(product_name.len()..)?));
+        let candidates: Vec<PathBuf> = [
+            entry
+                .display_icon
+                .as_deref()
+                .and_then(|icon| exe_from_display_icon(icon, &exe_name)),
+            entry
+                .install_location
+                .as_deref()
+                .map(unquote)
+                .filter(|dir| !dir.is_empty())
+                .map(|dir| Path::new(dir).join(&exe_name)),
+            entry
+                .uninstall_string
+                .as_deref()
+                .and_then(uninstaller_dir)
+                .map(|dir| dir.join(&exe_name)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if let Some(exe) = candidates.iter().find(|exe| is_app(exe)) {
+            return Some((exe.clone(), version));
+        }
+        // 只在注册表项未记录明确路径时，才把版本号留给默认路径兜底；
+        // 明确指向旧路径但文件已不存在的残留项不能污染新安装的版本号。
+        if candidates.is_empty() && pathless_version.is_none() {
+            pathless_version = version;
+        }
+    }
+    let exe = default_exes.iter().find(|exe| is_app(exe))?;
+    Some((exe.clone(), pathless_version))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn detect_macos(bundles: &[PathBuf]) -> Option<DetectedApp> {
+    let bundle = bundles.iter().find(|bundle| {
+        bundle.join("Contents/Info.plist").is_file()
+            && !bundle.join("Contents/Resources/app/product.json").is_file()
+    })?;
+    let version = std::fs::read_to_string(bundle.join("Contents/Info.plist"))
+        .ok()
+        .and_then(|xml| info_plist_version(&xml));
+    Some((bundle.clone(), version))
+}
+
+/// 从 `Info.plist` XML 提取 `CFBundleShortVersionString`。二进制 plist 返回 `None`。
+#[cfg(any(target_os = "macos", test))]
+fn info_plist_version(content: &str) -> Option<String> {
+    let after_key = content
+        .split_once("<key>CFBundleShortVersionString</key>")?
+        .1;
+    let after_open = after_key.split_once("<string>")?.1;
+    sanitize_version(after_open.split_once("</string>")?.0)
+}
+
+/// 桌面应用 `product_name` 的安装位置和版本。`windows_dir` 是 Windows 默认安装目录名。
+/// Linux 的安装方式各应用不同，由各自的配置模块检测。
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) fn detect(product_name: &str, windows_dir: &str) -> Option<DetectedApp> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = windows_dir;
+        let bundle = format!("{product_name}.app");
+        detect_macos(&[
+            PathBuf::from("/Applications").join(&bundle),
+            crate::config::get_home_dir()
+                .join("Applications")
+                .join(&bundle),
+        ])
+    }
+    #[cfg(windows)]
+    {
+        let default_exes: Vec<PathBuf> = [
+            dirs::data_local_dir().map(|dir| dir.join("Programs")),
+            std::env::var_os("ProgramFiles")
+                .filter(|dir| !dir.is_empty())
+                .map(PathBuf::from),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|root| root.join(windows_dir).join(format!("{product_name}.exe")))
+        .collect();
+        detect_windows(
+            product_name,
+            &read_windows_uninstall_entries(|name| is_display_name_of(name, product_name)),
+            &default_exes,
+        )
+    }
+}
+
+/// VS Code 系 IDE 的安装目录包含 `resources/app/product.json`，用来和同名的 Electron
+/// 桌面应用（如 Antigravity IDE 与 Antigravity）区分。
+#[cfg(any(windows, target_os = "linux", test))]
+pub(crate) fn is_vscode_ide(dir: &Path) -> bool {
+    dir.join("resources/app/product.json").is_file()
+}
+
+pub(crate) fn sanitize_version(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let version = trimmed.strip_prefix(['v', 'V']).unwrap_or(trimmed);
+    (version.len() <= 64
+        && version.starts_with(|c: char| c.is_ascii_digit())
+        && !version.chars().any(char::is_control))
+    .then(|| version.to_string())
 }
 
 #[cfg(windows)]
@@ -101,65 +360,6 @@ pub(crate) fn windows_package_roots(filter: impl Fn(&str) -> bool) -> Vec<(Strin
 }
 
 #[cfg(any(windows, test))]
-#[derive(Debug, Clone)]
-pub(crate) struct WindowsUninstallAppEntry {
-    pub display_icon: Option<String>,
-    pub install_location: Option<String>,
-    pub uninstall_string: Option<String>,
-}
-
-#[cfg(windows)]
-pub(crate) fn read_windows_uninstall_entries(
-    predicate: impl Fn(&str) -> bool,
-) -> Vec<WindowsUninstallAppEntry> {
-    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-    use winreg::RegKey;
-
-    let roots = [
-        (
-            HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
-        ),
-        (
-            HKEY_LOCAL_MACHINE,
-            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
-        ),
-        (
-            HKEY_LOCAL_MACHINE,
-            r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
-        ),
-    ];
-    let mut entries = Vec::new();
-    for (hive, subkey) in roots {
-        let Ok(parent) = RegKey::predef(hive).open_subkey(subkey) else {
-            continue;
-        };
-        for key in parent.enum_keys().flatten() {
-            let Ok(item) = parent.open_subkey(&key) else {
-                continue;
-            };
-            let Ok(display_name) = item.get_value::<String, _>("DisplayName") else {
-                continue;
-            };
-            if !predicate(&display_name) {
-                continue;
-            }
-            entries.push(WindowsUninstallAppEntry {
-                display_icon: item.get_value::<String, _>("DisplayIcon").ok(),
-                install_location: item.get_value::<String, _>("InstallLocation").ok(),
-                uninstall_string: item.get_value::<String, _>("UninstallString").ok(),
-            });
-        }
-    }
-    entries
-}
-
-#[cfg(any(windows, test))]
-fn strip_wrapping_quotes(raw: &str) -> &str {
-    raw.trim().trim_matches('"').trim()
-}
-
-#[cfg(any(windows, test))]
 fn split_windows_path(path: &str) -> (Option<&str>, &str) {
     let trimmed = path.trim_end_matches(['\\', '/']);
     match trimmed.rfind(['\\', '/']) {
@@ -181,7 +381,7 @@ fn split_windows_path(path: &str) -> (Option<&str>, &str) {
 
 #[cfg(any(windows, test))]
 fn parse_display_icon_exe(raw: &str, exe_names: &[&str]) -> Option<PathBuf> {
-    let trimmed = strip_wrapping_quotes(raw);
+    let trimmed = unquote(raw);
     let path_str = match trimmed.rsplit_once(',') {
         Some((head, idx))
             if !idx.is_empty()
@@ -191,7 +391,7 @@ fn parse_display_icon_exe(raw: &str, exe_names: &[&str]) -> Option<PathBuf> {
                     .chars()
                     .all(|c| c.is_ascii_digit()) =>
         {
-            strip_wrapping_quotes(head)
+            unquote(head)
         }
         _ => trimmed,
     };
@@ -233,7 +433,7 @@ fn parse_uninstall_dir(raw: &str) -> Option<&str> {
 
 #[cfg(any(windows, test))]
 pub(crate) fn windows_exe_candidates_from_uninstall(
-    entry: &WindowsUninstallAppEntry,
+    entry: &UninstallEntry,
     exe_names: &[&str],
 ) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
@@ -253,7 +453,7 @@ pub(crate) fn windows_exe_candidates_from_uninstall(
         entry
             .install_location
             .as_deref()
-            .map(strip_wrapping_quotes)
+            .map(unquote)
             .filter(|s| !s.is_empty()),
         entry
             .uninstall_string
@@ -290,44 +490,9 @@ pub(crate) fn is_windows_opencode_desktop(path: &Path) -> bool {
         || resources.join("app-update.yml").is_file()
 }
 
-/// 卸载列表里的显示名是不是这个应用：产品名本身，或后面只跟版本号（electron-builder 默认写
-/// `ZCode 4.0.0`）。`WorkBuddy AI 5.9.4` 是另一个应用，数据目录也不同，不能算成 WorkBuddy。
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
-pub(crate) fn is_display_name_of(display_name: &str, product_name: &str) -> bool {
-    let name = display_name.trim().to_ascii_lowercase();
-    let Some(rest) = name.strip_prefix(&product_name.to_ascii_lowercase()) else {
-        return false;
-    };
-    if rest.is_empty() {
-        return true;
-    }
-    rest.strip_prefix(' ').is_some_and(|version| {
-        let version = version.trim_start();
-        version
-            .strip_prefix('v')
-            .unwrap_or(version)
-            .starts_with(|c: char| c.is_ascii_digit())
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn display_name_matches_the_product_with_or_without_a_version() {
-        for name in ["ZCode", "zcode", " ZCode 4.0.0 ", "ZCode v4.0.0"] {
-            assert!(is_display_name_of(name, "ZCode"), "{name}");
-        }
-        assert!(is_display_name_of("WorkBuddy 5.12.1", "WorkBuddy"));
-        assert!(is_display_name_of(
-            "DeepSeek Harness 0.2.2",
-            "DeepSeek Harness"
-        ));
-        for name in ["WorkBuddy AI", "WorkBuddy AI 5.9.4", "WorkBuddyX", ""] {
-            assert!(!is_display_name_of(name, "WorkBuddy"), "{name}");
-        }
-    }
 
     #[test]
     fn windows_opencode_desktop_requires_gui_layout_not_bare_cli() {
@@ -350,10 +515,11 @@ mod tests {
 
     #[test]
     fn uninstall_entry_collects_icon_install_and_uninstall_candidates() {
-        let entry = WindowsUninstallAppEntry {
+        let entry = UninstallEntry {
             display_icon: Some(r#""D:\Apps\DSH\DeepSeek Harness.exe",0"#.to_string()),
             install_location: Some(r#""D:\Apps\DSH""#.to_string()),
             uninstall_string: Some(r#""D:\Apps\DSH\Uninstall.exe" /S"#.to_string()),
+            ..Default::default()
         };
         let candidates = windows_exe_candidates_from_uninstall(&entry, &["DeepSeek Harness.exe"]);
         assert_eq!(
@@ -361,10 +527,11 @@ mod tests {
             vec![PathBuf::from(r"D:\Apps\DSH\DeepSeek Harness.exe")]
         );
 
-        let distinct = WindowsUninstallAppEntry {
+        let distinct = UninstallEntry {
             display_icon: Some(r#""D:\Icon\DSH\DeepSeek Harness.exe",0"#.to_string()),
             install_location: Some(r#""D:\Install\DSH""#.to_string()),
             uninstall_string: Some(r#""D:\Uninstall\DSH\Uninstall.exe" /S"#.to_string()),
+            ..Default::default()
         };
         assert_eq!(
             windows_exe_candidates_from_uninstall(&distinct, &["DeepSeek Harness.exe"]),
@@ -374,6 +541,21 @@ mod tests {
                 PathBuf::from(r"D:\Uninstall\DSH\DeepSeek Harness.exe"),
             ]
         );
+    }
+
+    #[test]
+    fn display_name_matches_the_product_with_or_without_a_version() {
+        for name in ["ZCode", "zcode", " ZCode 4.0.0 ", "ZCode v4.0.0"] {
+            assert!(is_display_name_of(name, "ZCode"), "{name}");
+        }
+        assert!(is_display_name_of("WorkBuddy 5.12.1", "WorkBuddy"));
+        assert!(is_display_name_of(
+            "DeepSeek Harness 0.2.2",
+            "DeepSeek Harness"
+        ));
+        for name in ["WorkBuddy AI", "WorkBuddy AI 5.9.4", "WorkBuddyX", ""] {
+            assert!(!is_display_name_of(name, "WorkBuddy"), "{name}");
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -394,5 +576,120 @@ mod tests {
         std::fs::create_dir_all(&installed).unwrap();
         std::fs::write(installed.join("Info.plist"), "").unwrap();
         assert!(bundle_in(&dirs, "WorkBuddy"));
+    }
+
+    fn entry(name: &str, version: Option<&str>, icon: Option<String>) -> UninstallEntry {
+        UninstallEntry {
+            display_name: name.into(),
+            display_version: version.map(Into::into),
+            display_icon: icon,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn windows_detection_matches_registry_and_ignores_ide_or_stale_entries() {
+        for name in [
+            "Antigravity",
+            "Antigravity 2.34.0",
+            "Antigravity v2.34.0",
+            "Antigravity Desktop",
+        ] {
+            assert!(is_display_name_of(name, "Antigravity"), "{name}");
+        }
+        for name in [
+            "Antigravity IDE",
+            "Antigravity IDE 1.0.0",
+            "Antigravity CLI",
+        ] {
+            assert!(!is_display_name_of(name, "Antigravity"), "{name}");
+        }
+        for name in [
+            "DeepSeek Harness CLI",
+            "深度求索 Harness",
+            "DeepSeek Harness 测试",
+        ] {
+            assert!(!is_display_name_of(name, "DeepSeek Harness"), "{name}");
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let app = |dir: &str| {
+            let dir = tmp.path().join(dir);
+            std::fs::create_dir_all(dir.join("resources/app")).unwrap();
+            let exe = dir.join("Antigravity.exe");
+            std::fs::write(&exe, b"mz").unwrap();
+            exe
+        };
+        let exe = app("custom");
+        let ide_exe = app("ide");
+        std::fs::write(tmp.path().join("ide/resources/app/product.json"), "{}").unwrap();
+        let icon = |exe: &Path| Some(format!("\"{}\",0", exe.display()));
+        let detect = |entries: &[UninstallEntry], defaults: &[PathBuf]| {
+            detect_windows("Antigravity", entries, defaults)
+        };
+
+        let other = entry("Antigravity IDE 1.0.0", Some("1.0.0"), icon(&exe));
+        let ide = entry("Antigravity", Some("1.9.0"), icon(&ide_exe));
+        let gone = tmp.path().join("gone/Antigravity.exe");
+        let stale = entry("Antigravity 2.33.0", Some("2.33.0"), icon(&gone));
+        let current = entry("Antigravity 2.34.0", None, icon(&exe));
+        assert_eq!(
+            detect(&[other, ide.clone(), stale.clone(), current], &[]),
+            Some((exe.clone(), Some("2.34.0".into())))
+        );
+        assert_eq!(detect(&[ide], &[ide_exe]), None);
+
+        // 残留项不算装了，它的版本号也不能安到默认位置的新安装上
+        let default = std::slice::from_ref(&exe);
+        assert_eq!(detect(std::slice::from_ref(&stale), &[]), None);
+        assert_eq!(detect(&[stale], default), Some((exe.clone(), None)));
+        assert_eq!(detect(&[], default), Some((exe.clone(), None)));
+        let pathless = entry("Antigravity 2.34.0", Some("2.34.0"), None);
+        assert_eq!(
+            detect(&[pathless], default),
+            Some((exe.clone(), Some("2.34.0".into())))
+        );
+
+        // electron-builder 的 DisplayIcon 可能是 uninstallerIcon.ico，这时靠卸载程序所在目录
+        let by_uninstaller = UninstallEntry {
+            uninstall_string: Some(format!(
+                "\"{}\" /currentuser",
+                exe.with_file_name("Uninstall Antigravity.exe").display()
+            )),
+            ..entry(
+                "Antigravity",
+                Some("2.34.0"),
+                icon(&exe.with_file_name("uninstallerIcon.ico")),
+            )
+        };
+        assert_eq!(
+            detect(&[by_uninstaller], &[]),
+            Some((exe, Some("2.34.0".into())))
+        );
+    }
+
+    #[test]
+    fn macos_detection_reads_info_plist_and_ignores_missing_or_ide_bundles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundle = |name: &str, version: &str| {
+            let bundle = tmp.path().join(name);
+            std::fs::create_dir_all(bundle.join("Contents/Resources/app")).unwrap();
+            std::fs::write(
+                bundle.join("Contents/Info.plist"),
+                format!("<plist><dict><key>CFBundleName</key><string>App</string>\n<key>CFBundleShortVersionString</key>\n<string>{version}</string></dict></plist>"),
+            )
+            .unwrap();
+            bundle
+        };
+        let empty = tmp.path().join("Empty.app");
+        std::fs::create_dir_all(&empty).unwrap();
+        let ide = bundle("IDE.app", "1.0.0");
+        std::fs::write(ide.join("Contents/Resources/app/product.json"), "{}").unwrap();
+        let app = bundle("DeepSeek Harness.app", "0.3.0-rc.2");
+        assert_eq!(
+            detect_macos(&[tmp.path().join("Missing.app"), empty, ide, app.clone()]),
+            Some((app, Some("0.3.0-rc.2".into())))
+        );
+        assert_eq!(info_plist_version("bplist00..."), None);
     }
 }

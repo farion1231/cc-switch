@@ -1202,7 +1202,7 @@ describe("buildAdditiveSections", () => {
       actions: additiveActions(),
     });
 
-    expect(button(sections, "relay", "add")).toMatchObject({
+    expect(button(sections, "relay", "enable")).toMatchObject({
       label: "providerCard.action.enable",
       disabledReason: "pi.current.stateUnavailableHint",
     });
@@ -1221,7 +1221,7 @@ describe("buildAdditiveSections", () => {
       actions: additiveActions(),
     });
 
-    expect(button(sections, "relay", "add")).toMatchObject({
+    expect(button(sections, "relay", "enable")).toMatchObject({
       label: "providerCard.action.enable",
       disabledReason: "omp.current.stateUnavailableHint",
     });
