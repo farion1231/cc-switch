@@ -49,7 +49,11 @@ export function QuotaMeter({
     ? Math.max(0, Math.min(100, percent))
     : 0;
   // 留出 1% 边距避免 2px 闸刀在极小/极大进度时探出轨道两端
-  const markerPos = pace ? Math.max(1, Math.min(99, pace.markerPercent)) : null;
+  // 周期还没开始时没有时间基准，不画闸刀
+  const markerPos =
+    pace && !pace.notStarted
+      ? Math.max(1, Math.min(99, pace.markerPercent))
+      : null;
   const overPace = pace ? isOverPace(pace.status) : false;
   const isFast = pace?.status === "fast";
 

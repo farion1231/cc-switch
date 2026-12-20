@@ -105,9 +105,16 @@ describe("Claude Fable subscription quota", () => {
       },
     ]);
     // 第一行固定是 5 小时，哪怕它剩得最多；其余两档并成一行，快用完的那段单独标橙
-    const lines = screen.getByRole("button").children;
+    const lines = screen
+      .getByRole("button")
+      .querySelectorAll("[data-quota-row]");
     expect(lines[0]).toHaveTextContent("5 小时剩余 88%");
     expect(lines[1]).toHaveTextContent("每周 75% · Fable 5%");
+    // 单档行拆成「档名 | 数值 | 后缀」，数值一列右对齐；合并行不拆，占满三列
+    expect(lines[0].children[0]).toHaveTextContent("5 小时剩余");
+    expect(lines[0].children[1]).toHaveTextContent("88%");
+    expect(lines[0].children[1]).toHaveClass("justify-self-end");
+    expect(lines[1].children[0]).toHaveClass("col-span-3");
     // 只有数值上色，档名跟着外层灰字
     expect(screen.getByText("75%")).toHaveClass("text-green-600");
     expect(screen.getByText("5%")).toHaveClass("text-orange-500");
@@ -135,7 +142,9 @@ describe("Claude Fable subscription quota", () => {
         ...baseTiers,
         { name: "seven_day_fable", utilization: 95, resetsAt: null },
       ]);
-      const lines = screen.getByRole("button").children;
+      const lines = screen
+        .getByRole("button")
+        .querySelectorAll("[data-quota-row]");
       expect(lines[0]).toHaveTextContent(first);
       expect(lines[1]).toHaveTextContent(merged);
     },
@@ -167,7 +176,9 @@ describe("Claude Fable subscription quota", () => {
       { name: "seven_day_fable", utilization: 95, resetsAt: null },
     ];
     renderQuota(tiers, true, {}, vi.fn(), "used");
-    const lines = screen.getByRole("button").children;
+    const lines = screen
+      .getByRole("button")
+      .querySelectorAll("[data-quota-row]");
     expect(lines[0]).toHaveTextContent("5 小时已用 12%");
     expect(lines[1]).toHaveTextContent("每周 25% · Fable 95%");
     // 颜色仍按剩余：Fable 已用 95% = 剩余 5%
@@ -361,11 +372,11 @@ describe("Antigravity quota groups", () => {
         .map((item) => item.textContent),
     ).toEqual([
       "Gemini 5 小时剩余 90%",
-      "Gemini 每周2d12h后重置剩余 60%宽裕 · 36%",
+      "Gemini 每周2d12h后重置剩余 60%宽裕",
       "Claude 5 小时剩余 5%",
       "Claude 每周剩余 80%",
     ]);
-    expect(within(dialog).getByText("宽裕 · 36%")).toHaveAttribute(
+    expect(within(dialog).getByText("宽裕")).toHaveAttribute(
       "data-pace-badge",
       "behind",
     );
@@ -373,6 +384,69 @@ describe("Antigravity quota groups", () => {
     fireEvent.click(screen.getByRole("button", { name: "点击重新查询" }));
     expect(refetch).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["off", "tray"] as const)(
+    "hides pace badges and pace markers in main UI when quotaPaceDisplay is %s",
+    async (mode) => {
+      const queryClient = createTestQueryClient();
+      queryClient.setQueryData(["settings"], { quotaPaceDisplay: mode });
+      const { container } = render(
+        <I18nextProvider i18n={i18n}>
+          <QueryClientProvider client={queryClient}>
+            <SubscriptionQuotaView
+              quota={{
+                tool: "agy",
+                planName: null,
+                tiers: agyTiers,
+                success: true,
+                error: null,
+                credentialStatus: "valid",
+                credentialMessage: null,
+                extraUsage: null,
+                queriedAt: Date.now(),
+              }}
+              inline
+              loading={false}
+              refetch={() => {}}
+            />
+            <SubscriptionQuotaView
+              quota={{
+                tool: "agy",
+                planName: null,
+                tiers: agyTiers,
+                success: true,
+                error: null,
+                credentialStatus: "valid",
+                credentialMessage: null,
+                extraUsage: null,
+                queriedAt: Date.now(),
+              }}
+              inline={false}
+              loading={false}
+              refetch={() => {}}
+            />
+          </QueryClientProvider>
+        </I18nextProvider>,
+      );
+
+      expect(container.querySelectorAll("[data-pace-badge]")).toHaveLength(0);
+      expect(container.querySelectorAll("[data-pace-marker]")).toHaveLength(0);
+
+      fireEvent.click(screen.getByRole("button", { name: "查看各档额度" }));
+      const dialog = await screen.findByRole("dialog", { name: "各档额度" });
+      expect(
+        within(dialog)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual([
+        "Gemini 5 小时剩余 90%",
+        "Gemini 每周2d12h后重置剩余 60%",
+        "Claude 5 小时剩余 5%",
+        "Claude 每周剩余 80%",
+      ]);
+      expect(dialog.querySelectorAll("[data-pace-badge]")).toHaveLength(0);
+    },
+  );
 
   it("keeps other cards' quota column clickable to refresh", () => {
     renderQuota([{ name: "five_hour", utilization: 10, resetsAt: null }]);

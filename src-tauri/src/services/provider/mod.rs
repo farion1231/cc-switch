@@ -28,6 +28,7 @@ mod omp;
 #[cfg(test)]
 mod opencode_tests;
 mod pi;
+mod pi_family;
 pub(crate) mod qoder;
 mod usage;
 
@@ -4502,6 +4503,48 @@ wire_api = "responses"
             common,
             json!({"settings": {"timeout": 1000}, "body": {"metadata": {"keep": true}}})
         );
+    }
+
+    #[test]
+    #[serial]
+    fn zcode_import_keeps_the_card_name_unless_renamed_in_zcode() {
+        // (库里的显示名称, 文件里的显示名称, 导入后的卡片名)
+        for (stored, live, expected) in [
+            (None, None, "My card"),
+            (Some("Preset"), Some("Preset"), "My card"),
+            (Some("Preset"), None, "My card"),
+            (Some("Preset"), Some("Renamed in ZCode"), "Renamed in ZCode"),
+            (None, Some("Named in ZCode"), "Named in ZCode"),
+        ] {
+            with_test_home(|state, _| {
+                let config = |name: Option<&str>| {
+                    let mut config = json!({
+                        "kind": "anthropic",
+                        "options": {"baseURL": "https://relay.example.com", "apiKey": "sk-test"},
+                        "models": {"m1": {}},
+                        "enabled": true
+                    });
+                    if let Some(name) = name {
+                        config["name"] = json!(name);
+                    }
+                    config
+                };
+                let card =
+                    Provider::with_id("relay-z".into(), "My card".into(), config(stored), None);
+                state.db.save_provider(&AppType::ZCode, &card).unwrap();
+                crate::zcode_config::set_provider("relay-z", config(live)).unwrap();
+
+                import_zcode_providers_from_live(state).unwrap();
+                let saved = state
+                    .db
+                    .get_provider_by_id("relay-z", &AppType::ZCode)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(saved.name, expected, "{stored:?} -> {live:?}");
+                // 再启动一次不会又改回去
+                assert_eq!(import_zcode_providers_from_live(state).unwrap(), 0);
+            });
+        }
     }
 
     #[test]

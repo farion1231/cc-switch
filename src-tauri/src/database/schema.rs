@@ -260,6 +260,8 @@ impl Database {
             request_id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, app_type TEXT NOT NULL, model TEXT NOT NULL,
             request_model TEXT,
             pricing_model TEXT,
+            reasoning_effort TEXT,
+            pricing_tier TEXT,
             input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
             cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
             input_token_semantics INTEGER NOT NULL DEFAULT 0,
@@ -373,7 +375,8 @@ impl Database {
                 last_synced_at INTEGER NOT NULL,
                 last_byte_offset INTEGER,
                 last_tail_fingerprint INTEGER,
-                parser_state TEXT
+                parser_state TEXT,
+                reasoning_effort_synced INTEGER NOT NULL DEFAULT 0
             )",
             [],
         )
@@ -381,6 +384,18 @@ impl Database {
 
         // 修复跑过未发布开发版 v24 的库：parser_state 随 v24 定稿，不单独 bump 版本
         Self::add_column_if_missing(conn, "session_log_sync", "parser_state", "TEXT")?;
+
+        // 思考强度的两列不 bump 版本：每次打开库时幂等补列，已发布的库也走这里。
+        // 新增列都可空或有默认值，旧版应用打开补过列的库不受影响。
+        Self::add_column_if_missing(conn, "proxy_request_logs", "reasoning_effort", "TEXT")?;
+        // Codex 的 Fast / 长上下文加价标签，同样只补可空列
+        Self::add_column_if_missing(conn, "proxy_request_logs", "pricing_tier", "TEXT")?;
+        Self::add_column_if_missing(
+            conn,
+            "session_log_sync",
+            "reasoning_effort_synced",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
 
         // Session detail rows are pruned after rollup, so request IDs needed
         // for fork/rewrite deduplication live in a compact durable ledger.
@@ -2415,6 +2430,18 @@ impl Database {
                 "0.075",
                 "0",
             ),
+            // Gemini Helium (released 2026-12-18; successor to Gemini 4 Hydrogen, generation number dropped)
+            // Standard paid tier: 1.50/7.50/0.075/0 (output includes thinking; implicit cache only, 95% off).
+            // Source: https://ai.google.dev/gemini-api/docs/pricing#gemini-helium
+            // Note: Gemini 4 cache-write surcharge (1.25x input) takes effect 2027-01-12; revisit then.
+            (
+                "gemini-helium",
+                "Gemini Helium",
+                "1.50",
+                "7.50",
+                "0.075",
+                "0",
+            ),
             // Gemini 3.8 系列（2026-09-02 发布，1M 窗口）
             // 介绍价 0.75/3.75/0.075 至 2026-12-31，2027-01-01 起挂牌价 1.50/7.50/0.15；口径同 3.7 Flash，勿加豁免。
             (
@@ -2546,22 +2573,22 @@ impl Database {
                 "0.025",
                 "0",
             ),
-            // StepFun 系列：CNY 按 1 USD ≈ 7.14 CNY 折算，保留两位小数。
-            // Step 5 Preview 官方输入 / 输出 / 缓存读取：7 / 20 / 0.70 元（缓存读取 2026-10-14
-            // 起由 0.35 元上调；此前已按量调用过的老用户仍按 0.35 元计，表里取现行挂牌价）。
+            // StepFun 系列：2026-12-15 核对国际站美元价页（platform.stepfun.ai/docs/en/guides/pricing/details），
+            // 不再按人民币折算。step-5（2026-12-01 发布）与 step-5-preview 同价，输入价已含缓存写入。
+            ("step-5", "Step 5", "1.00", "2.70", "0.10", "0"),
             (
                 "step-5-preview",
                 "Step 5 Preview",
-                "0.98",
-                "2.80",
+                "1.00",
+                "2.70",
                 "0.10",
                 "0",
             ),
             (
                 "step-3.7-flash",
                 "Step 3.7 Flash",
-                "0.19",
-                "1.13",
+                "0.20",
+                "1.15",
                 "0.04",
                 "0",
             ),
@@ -2756,6 +2783,15 @@ impl Database {
                 "0.006",
                 "0",
             ),
+            // 2026-12-14 起官方 deepseek-flash 由 V4.1-Flash-1214 承接，价格不变
+            (
+                "deepseek-v4.1-flash-1214",
+                "DeepSeek V4.1 Flash",
+                "0.3",
+                "1.2",
+                "0.006",
+                "0",
+            ),
             // 旧视觉实验名，官方定价页明示「仍被接受、由 V4.1-Flash 承接并按 Flash 价计费」。
             // 官方安装脚本 ≤1.2.0 写过这个 id，存量供应商仍在用；前缀兜底匹配不到更短的
             // deepseek-v4-flash，不单列会静默按 0 计费
@@ -2922,6 +2958,15 @@ impl Database {
                 "0",
             ),
             ("minimax-m4", "MiniMax M4", "0.80", "3.10", "0.05", "0"),
+            // 2026-12-15 核对 MiniMax 官方按量价页：极速版为标准版两倍
+            (
+                "minimax-m4-highspeed",
+                "MiniMax M4 Highspeed",
+                "1.60",
+                "6.20",
+                "0.10",
+                "0",
+            ),
             // GLM (智谱)
             ("glm-4.7", "GLM-4.7", "0.6", "2.2", "0.11", "0"),
             ("glm-4.6", "GLM-4.6", "0.6", "2.2", "0.11", "0"),
@@ -2949,6 +2994,11 @@ impl Database {
             ),
             ("glm-5-turbo", "GLM-5-Turbo", "1.2", "4", "0.24", "0"),
             ("glm-5v-turbo", "GLM-5V-Turbo", "1.2", "4", "0.24", "0"),
+            // LongCat (美团)：2026-12-18 核对官方价页（longcat.chat/platform/docs/pricing/longcat-2.5），
+            // 标注为上线限时折扣价、未给原价和截止日；无缓存写入项。官网已不再列 LongCat-2.0，
+            // 但预设仍默认用它，暂按同价（models.dev 同为 0.30/1.20/0.006）
+            ("longcat-2.5", "LongCat-2.5", "0.30", "1.20", "0.006", "0"),
+            ("longcat-2.0", "LongCat-2.0", "0.30", "1.20", "0.006", "0"),
             // MiMo (小米)
             (
                 "mimo-v2-flash",
@@ -3004,8 +3054,26 @@ impl Database {
                 "2.50",
             ),
             ("qwen3.8-27b", "Qwen3.8 27B", "0.50", "3", "0.10", "0.625"),
-            ("qwen3.7-max", "Qwen3.7 Max", "2.50", "7.50", "0.25", "0"),
-            ("qwen3.7-plus", "Qwen3.7 Plus", "0.40", "1.60", "0.08", "0"),
+            // 2026-12-15 核对阿里国际站（新加坡）价页与 qwencloud.com 模型页：qwen3.7-max / 3.7-plus /
+            // 3.6-plus / 3.6-flash / 3.5-plus / 3-coder-flash 取挂牌价，有阶梯的取最低档（3.7-plus 的
+            // 八折促销不录）。缓存读优先取隐式命中价，价页未列的取显式命中价；缓存写为 5 分钟显式创建价。
+            // 早先几行录的是 OpenRouter 折扣价，比官方低 25%～35%
+            (
+                "qwen3.7-max",
+                "Qwen3.7 Max",
+                "2.50",
+                "7.50",
+                "0.50",
+                "3.125",
+            ),
+            (
+                "qwen3.7-plus",
+                "Qwen3.7 Plus",
+                "0.40",
+                "1.60",
+                "0.08",
+                "0.50",
+            ),
             // 2026-10-19：阿里国际站（新加坡）价页。qwen3.7-flash 阶梯计价取最低档（≤32K），
             // 缓存两列按 qwen3.8 同口径（隐式命中 20%、显式创建 125%）；qwen3.6-27b 无阶梯、
             // 价页未列缓存价；qwen3.8-omni-flash 取文本价，价页只列缓存命中价
@@ -3026,23 +3094,23 @@ impl Database {
                 "0.016",
                 "0",
             ),
-            (
-                "qwen3.6-plus",
-                "Qwen3.6 Plus",
-                "0.325",
-                "1.95",
-                "0.065",
-                "0",
-            ),
+            ("qwen3.6-plus", "Qwen3.6 Plus", "0.50", "3", "0.05", "0.625"),
             (
                 "qwen3.6-flash",
                 "Qwen3.6 Flash",
-                "0.1875",
-                "1.125",
-                "0.0375",
-                "0",
+                "0.25",
+                "1.50",
+                "0.025",
+                "0.3125",
             ),
-            ("qwen3.5-plus", "Qwen3.5 Plus", "0.26", "1.56", "0.052", "0"),
+            (
+                "qwen3.5-plus",
+                "Qwen3.5 Plus",
+                "0.40",
+                "2.40",
+                "0.04",
+                "0.50",
+            ),
             ("qwen3-max", "Qwen3 Max", "0.78", "3.90", "0", "0"),
             (
                 "qwen3-235b-a22b",
@@ -3079,10 +3147,10 @@ impl Database {
             (
                 "qwen3-coder-flash",
                 "Qwen3 Coder Flash",
-                "0.195",
-                "0.975",
-                "0.039",
-                "0",
+                "0.30",
+                "1.50",
+                "0.06",
+                "0.375",
             ),
             (
                 "qwen3-coder-next",
@@ -3172,12 +3240,23 @@ impl Database {
                 "0",
                 "0",
             ),
+            // 2026-12-18 核对官方价页（docs.mistral.ai/inference/pricing）：Small 4 为 0.15/0.60；
+            // 缓存命中价页未单列，按其 prompt caching 文档的默认规则（输入价 10%）取 0.015。
+            // 预设和 API 实际发的是 mistral-small-2603（4 位尾巴不会被剥成日期），须单独一行
             (
                 "mistral-small-4",
                 "Mistral Small 4",
-                "0.10",
-                "0.30",
-                "0.01",
+                "0.15",
+                "0.60",
+                "0.015",
+                "0",
+            ),
+            (
+                "mistral-small-2603",
+                "Mistral Small 4",
+                "0.15",
+                "0.60",
+                "0.015",
                 "0",
             ),
             (
@@ -3212,6 +3291,15 @@ impl Database {
                 "0.40",
                 "2",
                 "0.04",
+                "0",
+            ),
+            // 2026-12-15 核对官方模型页（docs.mistral.ai/models/mistral-large-4-0）
+            (
+                "mistral-large-4",
+                "Mistral Large 4",
+                "0.70",
+                "2.10",
+                "0.07",
                 "0",
             ),
             (
@@ -3311,6 +3399,19 @@ impl Database {
 
     fn repair_current_model_pricing(conn: &Connection) -> Result<(), AppError> {
         let pricing_fixes = [
+            // 2026-12-18 官方价页核价：Mistral Small 4 早先按 0.10/0.30 录入
+            (
+                "mistral-small-4",
+                "Mistral Small 4",
+                "0.15",
+                "0.60",
+                "0.015",
+                "0",
+                "0.10",
+                "0.30",
+                "0.01",
+                "0",
+            ),
             // 2026-10-19 models.dev 审计核价：Kimi K3 官方价页列有缓存写入（默认 5 分钟档 $3），
             // 早先按 0 录入；Step 5 Preview 缓存读取 2026-10-14 起由 0.35 元上调至 0.70 元
             (
@@ -4058,6 +4159,105 @@ impl Database {
                 "0.55",
                 "2.20",
                 "0.55",
+                "0",
+            ),
+            // 2026-12-15 审计：Qwen 几行原录 OpenRouter 折扣价或漏了缓存价，改回阿里国际站挂牌价；
+            // StepFun 改用国际站美元价。必须排在上方补缓存价的 Qwen 条目和 Step 5 Preview
+            // 缓存上调条目之后，老库才能逐级走到位
+            (
+                "qwen3.6-plus",
+                "Qwen3.6 Plus",
+                "0.50",
+                "3",
+                "0.05",
+                "0.625",
+                "0.325",
+                "1.95",
+                "0.065",
+                "0",
+            ),
+            (
+                "qwen3.5-plus",
+                "Qwen3.5 Plus",
+                "0.40",
+                "2.40",
+                "0.04",
+                "0.50",
+                "0.26",
+                "1.56",
+                "0.052",
+                "0",
+            ),
+            (
+                "qwen3.6-flash",
+                "Qwen3.6 Flash",
+                "0.25",
+                "1.50",
+                "0.025",
+                "0.3125",
+                "0.1875",
+                "1.125",
+                "0.0375",
+                "0",
+            ),
+            (
+                "qwen3-coder-flash",
+                "Qwen3 Coder Flash",
+                "0.30",
+                "1.50",
+                "0.06",
+                "0.375",
+                "0.195",
+                "0.975",
+                "0.039",
+                "0",
+            ),
+            (
+                "qwen3.7-max",
+                "Qwen3.7 Max",
+                "2.50",
+                "7.50",
+                "0.50",
+                "3.125",
+                "2.50",
+                "7.50",
+                "0.25",
+                "0",
+            ),
+            (
+                "qwen3.7-plus",
+                "Qwen3.7 Plus",
+                "0.40",
+                "1.60",
+                "0.08",
+                "0.50",
+                "0.40",
+                "1.60",
+                "0.08",
+                "0",
+            ),
+            (
+                "step-5-preview",
+                "Step 5 Preview",
+                "1.00",
+                "2.70",
+                "0.10",
+                "0",
+                "0.98",
+                "2.80",
+                "0.10",
+                "0",
+            ),
+            (
+                "step-3.7-flash",
+                "Step 3.7 Flash",
+                "0.20",
+                "1.15",
+                "0.04",
+                "0",
+                "0.19",
+                "1.13",
+                "0.04",
                 "0",
             ),
         ];
@@ -5351,6 +5551,64 @@ mod tests {
         let read = db.get_all_installed_skills()?;
         assert!(!read["s"].apps.agy);
         assert!(read["s"].apps.gemini);
+        Ok(())
+    }
+
+    #[test]
+    fn create_tables_adds_reasoning_columns_to_released_databases() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        conn.execute_batch(
+            "ALTER TABLE proxy_request_logs DROP COLUMN reasoning_effort;
+             ALTER TABLE session_log_sync DROP COLUMN reasoning_effort_synced;
+             INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model, input_tokens, total_cost_usd,
+                latency_ms, status_code, created_at
+             ) VALUES ('existing', 'p', 'codex', 'gpt-5', 123, '0.25', 1, 200, 1);
+             INSERT INTO session_log_sync (
+                file_path, last_modified, last_line_offset, last_synced_at, last_byte_offset,
+                last_tail_fingerprint, parser_state
+             ) VALUES ('session.jsonl', 123, 7, 456, 789, 42, '[]');",
+        )?;
+        Database::set_user_version(&conn, crate::database::SCHEMA_VERSION)?;
+
+        for _ in 0..2 {
+            Database::create_tables_on_conn(&conn)?;
+            Database::apply_schema_migrations_on_conn(&conn)?;
+        }
+
+        assert_eq!(
+            Database::get_user_version(&conn)?,
+            crate::database::SCHEMA_VERSION
+        );
+        let usage: (String, i64, String, Option<String>) = conn.query_row(
+            "SELECT model, input_tokens, total_cost_usd, reasoning_effort
+             FROM proxy_request_logs WHERE request_id = 'existing'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        assert_eq!(usage, ("gpt-5".to_string(), 123, "0.25".to_string(), None));
+        let cursor: (i64, i64, i64, i64, i64, Option<String>, bool) = conn.query_row(
+            "SELECT last_modified, last_line_offset, last_synced_at, last_byte_offset,
+                    last_tail_fingerprint, parser_state, reasoning_effort_synced
+             FROM session_log_sync WHERE file_path = 'session.jsonl'",
+            [],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
+            },
+        )?;
+        assert_eq!(
+            cursor,
+            (123, 7, 456, 789, 42, Some("[]".to_string()), false)
+        );
         Ok(())
     }
 

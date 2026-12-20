@@ -367,7 +367,11 @@ export function countdownStr(
   now = Date.now(),
 ) {
   if (!resetsAt) return null;
-  const diffMs = new Date(resetsAt).getTime() - now;
+  return durationStr(new Date(resetsAt).getTime() - now);
+}
+
+/** 把一段时长格式化成 "2h30m"、"3d12h"、"5m"；非正数或非有限值为 null */
+export function durationStr(diffMs: number) {
   if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
   const hours = Math.floor(diffMs / (1000 * 60 * 60));
   const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));

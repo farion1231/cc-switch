@@ -20,9 +20,11 @@ import type { FetchedModel } from "@/lib/api/model-fetch";
 export function ModelDropdown({
   models,
   onSelect,
+  disabled = false,
 }: {
   models: FetchedModel[];
   onSelect: (id: string) => void;
+  disabled?: boolean;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -37,11 +39,18 @@ export function ModelDropdown({
   const vendors = Object.keys(grouped).sort();
 
   return (
-    <Popover modal open={open} onOpenChange={setOpen}>
+    <Popover
+      modal
+      open={!disabled && open}
+      onOpenChange={(next) => {
+        if (!disabled) setOpen(next);
+      }}
+    >
       <PopoverTrigger asChild>
         <Button
           variant="outline"
           size="icon"
+          disabled={disabled}
           className="shrink-0"
           aria-label={t("providerForm.searchModelAriaLabel", {
             defaultValue: "Select model",

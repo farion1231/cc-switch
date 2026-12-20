@@ -82,12 +82,13 @@ export function updateGrokBuildConfig(
 ): string {
   const profile = values.model.trim() || GROK_BUILD_DEFAULT_MODEL;
   const upstreamModel = values.upstreamModel?.trim() || profile;
-  let config: Record<string, unknown> = {};
+  let config: Record<string, unknown>;
 
   try {
     config = asRecord(configToml?.trim() ? parseToml(configToml) : {}) ?? {};
   } catch {
-    config = {};
+    // 解析不了就原样返回：从空文档重写会丢掉用户的全局设置
+    return configToml ?? "";
   }
 
   const existingModels = asRecord(config.models) ?? {};
@@ -130,34 +131,14 @@ export function updateGrokBuildConfig(
   return `${stringifyToml(config).trim()}\n`;
 }
 
-export function validateGrokBuildConfig(configToml: string): string | null {
-  if (!configToml.trim()) return "config.toml must not be empty";
+/** `[models].default` 指向的模型表在不在：在才能从文本里读出地址、Key 这些字段。 */
+export function hasDefaultGrokModelTable(configToml: string): boolean {
   try {
     const root = asRecord(parseToml(configToml));
-    const models = asRecord(root?.models);
-    const profile = asString(models?.default).trim();
-    const selected = asRecord(asRecord(root?.model)?.[profile]);
-    if (!profile || !selected) return "Missing [models] default model table";
-    for (const field of ["model", "base_url", "name", "api_backend"]) {
-      if (!asString(selected[field]).trim()) return `Missing ${field}`;
-    }
-    if (
-      !asString(selected.api_key).trim() &&
-      !asString(selected.env_key).trim()
-    ) {
-      return "Missing api_key or env_key";
-    }
-    const contextWindow = selected.context_window;
-    if (
-      typeof contextWindow !== "number" ||
-      !Number.isInteger(contextWindow) ||
-      contextWindow <= 0
-    ) {
-      return "context_window must be a positive integer";
-    }
-    return null;
-  } catch (error) {
-    return error instanceof Error ? error.message : "Invalid TOML";
+    const profile = asString(asRecord(root?.models)?.default).trim();
+    return Boolean(profile && asRecord(asRecord(root?.model)?.[profile]));
+  } catch {
+    return false;
   }
 }
 

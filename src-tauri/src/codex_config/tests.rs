@@ -1657,12 +1657,8 @@ wire_api = "responses"
 
 #[test]
 fn deepseek_host_native_catalog_mirrors_official_entries() {
-    // DeepSeek publishes an official Codex models.json (freeform
-    // apply_patch + GPT-5 harness + low/high/max reasoning levels). For a
-    // deepseek.com native provider the generated catalog must mirror it
-    // verbatim instead of the stripped neutral template — the harness
-    // tells the model to use apply_patch, so stripping the tool while
-    // keeping the harness would be self-inconsistent.
+    // The DeepSeek native provider carries the bundled harness and tool
+    // declarations into the generated catalog.
     let settings = json!({
         "modelCatalog": {
             "models": [
@@ -1694,9 +1690,11 @@ fn deepseek_host_native_catalog_mirrors_official_entries() {
         flash
             .get("base_instructions")
             .and_then(|v| v.as_str())
-            .is_some_and(|s| s.starts_with("You are Codex, an agent based on GPT-5")),
-        "official GPT-5 harness must survive verbatim"
+            .is_some_and(|s| s.starts_with("You are Codex, an agent based on GPT-6")),
+        "the official Flash harness must survive catalog generation"
     );
+    assert_eq!(flash["tool_mode"], json!("code_mode_only"));
+    assert_eq!(flash["minimal_client_version"], json!("0.164.0"));
     let efforts: Vec<&str> = flash["supported_reasoning_levels"]
         .as_array()
         .expect("official reasoning levels array")
@@ -1704,9 +1702,7 @@ fn deepseek_host_native_catalog_mirrors_official_entries() {
         .filter_map(|level| level.get("effort").and_then(|v| v.as_str()))
         .collect();
     assert_eq!(efforts, vec!["low", "high", "max"]);
-    // DeepSeek has no tool_search support; `true` makes Codex defer MCP
-    // tools behind tool search, so none can ever be called (#6647).
-    assert_eq!(flash.get("supports_search_tool"), Some(&json!(false)));
+    assert_eq!(flash.get("supports_search_tool"), Some(&json!(true)));
     assert_eq!(
         flash.get("web_search_tool_type").and_then(|v| v.as_str()),
         Some("text")
@@ -1723,8 +1719,10 @@ fn deepseek_host_native_catalog_mirrors_official_entries() {
         Some(&json!(["text", "image"]))
     );
     assert!(
-        flash.get("model_messages").is_some(),
-        "official entries are mirrored verbatim, incl. model_messages"
+        flash["model_messages"]["instructions_template"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("You are Codex, an agent based on GPT-6")),
+        "the updated Flash instructions template must survive catalog generation"
     );
     // No explicit contextWindow on the row: the official 1m window must
     // survive instead of being clobbered by the 128k default.
@@ -1743,6 +1741,7 @@ fn deepseek_host_native_catalog_mirrors_official_entries() {
         pro.get("slug").and_then(|v| v.as_str()),
         Some("deepseek-v4-pro")
     );
+    assert_eq!(pro.get("supports_search_tool"), Some(&json!(false)));
     // Explicit user context window override wins…
     assert_eq!(
         pro.get("context_window").and_then(|v| v.as_u64()),
@@ -2028,7 +2027,7 @@ fn web_search_blacklist_disables_only_known_reject_gateways() {
     for (model, host) in [
         ("mimo-v2.5-pro", "https://api.xiaomimimo.com/v1"),
         ("mimo-v2.5", "https://token-plan-cn.xiaomimimo.com/v1"),
-        ("LongCat-2.0", "https://api.longcat.chat/openai/v1"),
+        ("LongCat-2.5", "https://api.longcat.chat/openai/v1"),
         // Use an alias to exercise host detection independently of the
         // MiMo model-prefix fallback.
         ("custom-model", "https://api.xiaomimimo.com/v1"),
@@ -4024,6 +4023,34 @@ fn create_cli_candidate(path: &Path) {
     std::fs::create_dir_all(path.parent().expect("candidate parent"))
         .expect("create candidate parent");
     std::fs::write(path, "").expect("create candidate");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn codex_desktop_version_is_separate_from_its_bundled_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("ChatGPT.app");
+    let cli = desktop_cli(dir.path(), "ChatGPT.app", CODEX_DESKTOP_CLI_IN_BUNDLE[0]);
+    create_cli_candidate(&cli);
+    let info = bundle.join("Contents/Info.plist");
+    let mut metadata = plist::Dictionary::new();
+    metadata.insert("CFBundleIdentifier".into(), "com.openai.codex".into());
+    metadata.insert("CFBundleShortVersionString".into(), "26.1117.31558".into());
+    plist::to_file_binary(info, &metadata).unwrap();
+    fs::write(
+        bundle.join(CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE),
+        r#"{"version":"0.171.0-alpha.13"}"#,
+    )
+    .unwrap();
+
+    let installed = codex_macos_desktop_for_cli(&cli).unwrap();
+    assert_eq!(installed.path, bundle);
+    assert_eq!(installed.version.as_deref(), Some("26.1117.31558"));
+    assert_eq!(
+        installed.bundled_cli_version.as_deref(),
+        Some("0.171.0-alpha.13")
+    );
+    assert!(codex_macos_desktop_for_cli(&dir.path().join("bin/codex")).is_none());
 }
 
 fn desktop_cli(applications: &Path, bundle: &str, layout: &str) -> PathBuf {

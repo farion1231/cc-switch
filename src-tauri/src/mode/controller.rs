@@ -274,11 +274,16 @@ const CLAUDE_STACK_ANY_MEMBER_SWITCHES: &[&str] = &[
     "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
     "CLAUDE_CODE_DISABLE_ARTIFACT",
     "CLAUDE_CODE_AUTO_MODE_SERVER",
+    // Claude Code 2.1.304 起默认开，不写等于开：要关的那家写的 "false" 必须传出去。
+    "ENABLE_TOOL_SEARCH",
 ];
 
-/// 打开某个功能的兼容开关：每一家都开了才开，有一家没开就去掉。
+/// 上面这些里写成「关」才是关掉功能的；其余是 `DISABLE_*`，写成「开」才是关掉。
+const CLAUDE_STACK_OFF_WHEN_FALSE: &[&str] =
+    &["CLAUDE_CODE_AUTO_MODE_SERVER", "ENABLE_TOOL_SEARCH"];
+
+/// 打开某个功能的兼容开关（经网关时默认关）：每一家都开了才开，有一家没开就去掉。
 const CLAUDE_STACK_ALL_MEMBER_SWITCHES: &[&str] = &[
-    "ENABLE_TOOL_SEARCH",
     "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT",
     "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING",
 ];
@@ -297,10 +302,10 @@ fn env_switch_on(value: &Value) -> Option<bool> {
     }
 }
 
-/// 这一家要的是关掉功能的那一边：`CLAUDE_CODE_AUTO_MODE_SERVER` 设成关，其余开关设成开。
+/// 这一家要的是关掉功能的那一边（见 [`CLAUDE_STACK_OFF_WHEN_FALSE`]）。
 fn asks_to_turn_off(key: &str, value: &Value) -> bool {
     let on = env_switch_on(value);
-    if key == "CLAUDE_CODE_AUTO_MODE_SERVER" {
+    if CLAUDE_STACK_OFF_WHEN_FALSE.contains(&key) {
         on == Some(false)
     } else {
         on == Some(true)
@@ -1639,9 +1644,10 @@ pub async fn stack_view_with_clients(state: &AppState, app: &AppType) -> Result<
     if matches!(app, AppType::Codex) {
         let check_catalog = view.notice != Some("routeOwnsCatalog");
         (view.stale_clients, view.stale_revision) = codex_direct::off_runtime(move || {
-            let stale =
-                codex_client_catalog::stale_clients(&DeviceStore::for_device(), check_catalog);
-            let revision = stale.map(|_| codex_client_catalog::revision());
+            let store = DeviceStore::for_device();
+            let stale = codex_client_catalog::stale_clients(&store, check_catalog);
+            // `stale_clients` 先记下这一代，revision 再读它的开始时间。
+            let revision = stale.map(|_| codex_client_catalog::revision(&store));
             (stale, revision)
         })
         .await
@@ -1813,16 +1819,30 @@ async fn refresh_codex_official_models(state: &AppState) {
     .await;
 }
 
-/// 缓存里的官方列表比客户端文件新：按当前路由重写（契约没变就什么都不做）。失败时标记
-/// 放回去，下一个检查点再试。
+/// 缓存里的官方列表比客户端文件新：代理模式按当前路由重写（契约没变就什么都不做），直连
+/// 只重写模型目录。失败时标记放回去，下一个检查点再试。
 pub async fn resync_codex_if_behind(state: &AppState) {
     if !codex_official_models::take_client_behind() {
         return;
     }
-    if let Err(error) = resync_route(state, &AppType::Codex).await {
+    if let Err(error) = resync_codex_models(state).await {
         codex_official_models::mark_client_behind();
         log::warn!("Codex 官方模型列表更新后重写客户端文件失败，下次检查再试: {error}");
     }
+}
+
+async fn resync_codex_models(state: &AppState) -> Result<(), String> {
+    let app = AppType::Codex;
+    let _guard = lock_settled(state, &app).await.map_err(err)?;
+    if current::is_proxy(&app) {
+        return resync_route_locked(state, &app).await;
+    }
+    let Some(provider) = direct_provider(state, &app)? else {
+        return Ok(());
+    };
+    codex_direct::refresh_catalog(&state.db, &provider)
+        .map(|_| ())
+        .map_err(err)
 }
 
 /// 现在（代理模式、接着、官方做路由、发布了 Stack 模型时）Codex 会用的登录。
