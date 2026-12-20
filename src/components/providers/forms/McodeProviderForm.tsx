@@ -15,8 +15,10 @@ import {
   DSH_ACCOUNT_PRESET_ID,
   dshAccountPreset,
   dshProviderPresets,
+  dshCatalogPresets,
 } from "@/config/dshProviderPresets";
 import { mcodePresetModelSources } from "@/config/presetModelMetadata";
+import { DshCatalogFields, type DshProfile } from "./DshCatalogFields";
 import { BasicFormFields } from "./BasicFormFields";
 import { useFormIssues, useModelIdIssues } from "./hooks";
 import {
@@ -106,7 +108,10 @@ export function McodeProviderForm({
   onManageAuthAccounts,
 }: ProviderFormProps) {
   const { t } = useTranslation();
-  const presets = appId === "dsh" ? dshProviderPresets : mcodeProviderPresets;
+  const presets =
+    appId === "dsh"
+      ? [...dshProviderPresets, ...dshCatalogPresets]
+      : mcodeProviderPresets;
   const presetEntries = [
     // DeepSeek 账号和 Kimi 一样放在「账号登录」组：选中后去授权中心登录，不新建供应商
     ...(appId === "dsh"
@@ -115,6 +120,10 @@ export function McodeProviderForm({
     ...presets.map((preset, index) => ({
       id: String(index),
       preset,
+      detail:
+        preset.settingsConfig.kind === "dsh-catalog"
+          ? t("dsh.catalog.label") + " · " + preset.providerKey
+          : undefined,
     })),
   ];
   const isDarkMode = useDarkMode();
@@ -175,6 +184,19 @@ export function McodeProviderForm({
     },
   });
   const name = form.watch("name");
+  const catalog =
+    appId === "dsh" &&
+    config.kind === "dsh-catalog" &&
+    (initialData?.settingsConfig?.kind === "dsh-catalog" ||
+      preset?.settingsConfig.kind === "dsh-catalog");
+  const profile = (config.profile ?? {}) as DshProfile;
+  const [modelText, setModelText] = useState(() =>
+    catalog ? (profile.models?.map((m) => m.id).join("\n") ?? "") : "",
+  );
+  const modelIds = modelText
+    .split("\n")
+    .map((id) => id.trim())
+    .filter(Boolean);
   const apiKeyRequired = !(appId === "dsh" && config.apiKeyEnv);
   const { modelIdIssues, onModelIdIssue } = useModelIdIssues();
   const issues: FormIssue[] = !jsonValid
@@ -194,20 +216,26 @@ export function McodeProviderForm({
               duplicate: keyTaken,
             })),
         ...nameIssues(t, name),
-        ...apiKeyIssues(
-          t,
-          OPENCODE_FIELD_IDS.apiKey,
-          !apiKeyRequired || Boolean(config.options?.apiKey?.trim()),
-        ),
-        ...urlIssues(
-          t,
-          OPENCODE_FIELD_IDS.baseUrl,
-          config.options?.baseURL ?? "",
-        ),
-        ...(Object.keys(config.models ?? {}).length
-          ? []
-          : modelIssues(t, OPENCODE_FIELD_IDS.addModel, [])),
-        ...modelIdIssues,
+        ...(catalog
+          ? new Set(modelIds).size !== modelIds.length
+            ? [{ field: "dsh-models", message: t("dsh.catalog.duplicate") }]
+            : []
+          : [
+              ...apiKeyIssues(
+                t,
+                OPENCODE_FIELD_IDS.apiKey,
+                !apiKeyRequired || Boolean(config.options?.apiKey?.trim()),
+              ),
+              ...urlIssues(
+                t,
+                OPENCODE_FIELD_IDS.baseUrl,
+                config.options?.baseURL ?? "",
+              ),
+              ...(Object.keys(config.models ?? {}).length
+                ? []
+                : modelIssues(t, OPENCODE_FIELD_IDS.addModel, [])),
+              ...modelIdIssues,
+            ]),
       ];
   const { errorFor, blockSave } = useFormIssues(issues, presetId);
   const update = (next: McodeConfig, key = providerKey) => {
@@ -220,6 +248,8 @@ export function McodeProviderForm({
     update({ ...config, options: { ...config.options, ...next } });
   const choosePreset = (id: string) => {
     setPresetId(id);
+    setError("");
+    setModelText("");
     if (id === DSH_ACCOUNT_PRESET_ID) return;
     const selected = id === "custom" ? undefined : presets[Number(id)];
     const next = selected?.settingsConfig ?? {
@@ -283,18 +313,34 @@ export function McodeProviderForm({
             const options = { ...config.options };
             if (Object.keys(headers).length) options.headers = headers;
             else delete options.headers;
+            const native = { ...profile };
+            if (catalog && modelIds.length) {
+              const previous = new Map(profile.models?.map((m) => [m.id, m]));
+              native.models = modelIds.map((id) => previous.get(id) ?? { id });
+            } else if (catalog) {
+              delete native.models;
+            }
             await onSubmit({
               ...identity,
               name: identity.name.trim(),
               meta: initialData?.meta,
               providerKey: isEdit ? providerId : providerKey,
               presetCategory: category,
-              settingsConfig: JSON.stringify({
-                ...config,
-                name: identity.name.trim(),
-                kind: "custom",
-                options,
-              }),
+              settingsConfig: JSON.stringify(
+                catalog
+                  ? {
+                      kind: "dsh-catalog",
+                      name: identity.name.trim(),
+                      profile: native,
+                      options: { apiKey: options.apiKey },
+                    }
+                  : {
+                      ...config,
+                      name: identity.name.trim(),
+                      kind: "custom",
+                      options,
+                    },
+              ),
             });
           } catch (error) {
             setError(String(error));
@@ -321,7 +367,7 @@ export function McodeProviderForm({
               <ProviderKeyField
                 id="mcode-provider-key"
                 value={providerKey}
-                locked={isEdit}
+                locked={isEdit || catalog}
                 normalize={normalizeProviderKey}
                 onChange={(next) => {
                   setProviderKey(next);
@@ -329,48 +375,62 @@ export function McodeProviderForm({
                   if (isNative) update(config, next);
                 }}
                 hint={
-                  isEdit
-                    ? t("opencode.providerKeyLockedHint")
-                    : t("opencode.providerKeyHint")
+                  catalog
+                    ? t("dsh.catalog.hint")
+                    : isEdit
+                      ? t("opencode.providerKeyLockedHint")
+                      : t("opencode.providerKeyHint")
                 }
                 error={errorFor("mcode-provider-key")}
               />
             }
           />
-          <OpenCodeFormFields
-            modelDialect={appId === "dsh" ? "dsh" : "opencode"}
-            apiFormats={API_FORMATS}
-            presetModelSources={mcodePresetModelSources}
-            npm={config.api ?? "anthropic-messages"}
-            onNpmChange={(api) => update({ ...config, api })}
-            apiKey={config.options?.apiKey ?? ""}
-            onApiKeyChange={(apiKey) => updateOptions({ apiKey })}
-            category={category}
-            shouldShowApiKeyLink={Boolean(preset?.apiKeyUrl)}
-            websiteUrl={preset?.apiKeyUrl ?? ""}
-            isPartner={preset?.isPartner}
-            partnerPromotionKey={preset?.partnerPromotionKey}
-            baseUrl={config.options?.baseURL ?? ""}
-            onBaseUrlChange={(baseURL) => updateOptions({ baseURL })}
-            headers={config.options?.headers ?? {}}
-            onHeadersChange={(headers) => updateOptions({ headers })}
-            models={(config.models ?? {}) as Record<string, OpenCodeModel>}
-            onModelsChange={(models) => update({ ...config, models })}
-            extraOptions={extraOptions}
-            onExtraOptionsChange={(draft) => {
-              setExtraOptions(draft);
-              const options: OpenCodeProviderOptions = {
-                ...(config.options ?? {}),
-              };
-              mergeOpencodeExtraOptionRows(options, draft);
-              update({ ...config, options });
-            }}
-            required={{ apiKey: apiKeyRequired, baseUrl: true, models: true }}
-            errorFor={errorFor}
-            onModelIdIssue={onModelIdIssue}
-          />
+          {catalog ? (
+            <DshCatalogFields
+              providerKey={providerKey}
+              profile={profile}
+              apiKey={config.options?.apiKey ?? ""}
+              onApiKeyChange={(apiKey) => updateOptions({ apiKey })}
+              modelText={modelText}
+              onModelsChange={setModelText}
+              error={errorFor("dsh-models")}
+            />
+          ) : (
+            <OpenCodeFormFields
+              modelDialect={appId === "dsh" ? "dsh" : "opencode"}
+              apiFormats={API_FORMATS}
+              presetModelSources={mcodePresetModelSources}
+              npm={config.api ?? "anthropic-messages"}
+              onNpmChange={(api) => update({ ...config, api })}
+              apiKey={config.options?.apiKey ?? ""}
+              onApiKeyChange={(apiKey) => updateOptions({ apiKey })}
+              category={category}
+              shouldShowApiKeyLink={Boolean(preset?.apiKeyUrl)}
+              websiteUrl={preset?.apiKeyUrl ?? ""}
+              isPartner={preset?.isPartner}
+              partnerPromotionKey={preset?.partnerPromotionKey}
+              baseUrl={config.options?.baseURL ?? ""}
+              onBaseUrlChange={(baseURL) => updateOptions({ baseURL })}
+              headers={config.options?.headers ?? {}}
+              onHeadersChange={(headers) => updateOptions({ headers })}
+              models={(config.models ?? {}) as Record<string, OpenCodeModel>}
+              onModelsChange={(models) => update({ ...config, models })}
+              extraOptions={extraOptions}
+              onExtraOptionsChange={(draft) => {
+                setExtraOptions(draft);
+                const options: OpenCodeProviderOptions = {
+                  ...(config.options ?? {}),
+                };
+                mergeOpencodeExtraOptionRows(options, draft);
+                update({ ...config, options });
+              }}
+              required={{ apiKey: apiKeyRequired, baseUrl: true, models: true }}
+              errorFor={errorFor}
+              onModelIdIssue={onModelIdIssue}
+            />
+          )}
         </fieldset>
-        {isNative ? (
+        {catalog ? null : isNative ? (
           <NativeConfigEditor
             appId="mcode"
             file="config.yaml"

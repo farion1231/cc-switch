@@ -1,8 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { dshProviderPresets } from "./dshProviderPresets";
+import { dshCatalogPresets, dshProviderPresets } from "./dshProviderPresets";
 import { piProviderPresets } from "./piProviderPresets";
 
 describe("DeepSeek Harness presets", () => {
+  it("keeps built-in routes separate from API presets without suffixing names", () => {
+    const ids = new Set(dshProviderPresets.map((p) => p.providerKey));
+    for (const preset of dshCatalogPresets) {
+      expect(ids.has(preset.providerKey)).toBe(false);
+      ids.add(preset.providerKey);
+      expect(preset.name).toBe(preset.settingsConfig.name);
+    }
+    expect(dshCatalogPresets).toContainEqual(
+      expect.objectContaining({
+        providerKey: "opencode-go",
+        name: "OpenCode Go",
+        icon: "opencode",
+      }),
+    );
+  });
+
   it("preserves provider metadata, model capacities, input types and compatibility", () => {
     expect(dshProviderPresets.length).toBeGreaterThan(0);
     for (const preset of dshProviderPresets) {

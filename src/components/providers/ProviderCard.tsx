@@ -51,7 +51,7 @@ import {
 } from "@/utils/providerCapabilities";
 import { useProviderHealth } from "@/lib/query/failover";
 import { useUsageQuery } from "@/lib/query/queries";
-import { resolveProviderIcon } from "@/utils/providerIcon";
+import { dshCatalogIcon, resolveProviderIcon } from "@/utils/providerIcon";
 import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
 import { WorkBuddyOfficialAccountLine } from "@/components/providers/WorkBuddyOfficialAccountLine";
 import { WorkBuddyQuotaFooter } from "@/components/providers/WorkBuddyQuotaFooter";
@@ -253,9 +253,13 @@ export function ProviderCard({
     Boolean(presentation.showHealth) && appHas(appId, "localProxy"),
   );
 
-  const fallbackUrlText = t("provider.notConfigured", {
-    defaultValue: "未配置接口地址",
-  });
+  const dshCatalog =
+    appId === "dsh" && provider.settingsConfig?.kind === "dsh-catalog";
+  const fallbackUrlText = dshCatalog
+    ? t("dsh.catalog.label") + " · " + provider.id
+    : t("provider.notConfigured", {
+        defaultValue: "未配置接口地址",
+      });
 
   const displayUrl = useMemo(() => {
     return extractApiUrl(provider, fallbackUrlText);
@@ -541,7 +545,10 @@ export function ProviderCard({
         )}
 
         <ProviderIconBox
-          icon={resolveProviderIcon(appId, provider.icon, provider.iconColor)}
+          icon={
+            resolveProviderIcon(appId, provider.icon, provider.iconColor) ??
+            (dshCatalog ? dshCatalogIcon(provider.id) : undefined)
+          }
           name={provider.name}
           color={provider.iconColor}
           className={cn(
@@ -765,6 +772,7 @@ export function ProviderCard({
               // CodeBuddy 的卡片 ID 就是 models.json 里的模型 id（发给上游的模型名），副本只能换一个
               // 不存在的 id 且编辑时改不了；官方登录卡另建即可，所以 CodeBuddy 不提供复制
               onDuplicate &&
+              !dshCatalog &&
               !isManagedOfficialAccountCard(appId, provider) &&
               !((appId === "kimi" || appId === "qoder") && isOfficial) &&
               appId !== "codebuddy"

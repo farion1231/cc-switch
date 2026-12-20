@@ -700,6 +700,14 @@ fn ensure_providers_not_shadowed(home: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
+// Shared with the picker. Never treat an arbitrary incomplete custom endpoint as a catalog route.
+fn catalog_name(id: &str) -> Option<&'static str> {
+    static CATALOG: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../src/config/dshCatalog.json")).expect("DSH catalog")
+    });
+    CATALOG.get(id)?.as_str()
+}
+
 fn get_providers_from(
     path: &Path,
     credentials_path: &Path,
@@ -720,6 +728,23 @@ fn get_providers_from(
             return Err(AppError::Config(format!(
                 "Invalid DeepSeek Harness provider '{id}'"
             )));
+        }
+        // Keep inherited fields absent and preserve native model metadata verbatim.
+        // Explicit, fully configured API presets still use the existing editor.
+        if let Some(name) = catalog_name(id) {
+            if !matches!(
+                config["api"].as_str(),
+                Some("openai-completions" | "openai-responses" | "anthropic-messages")
+            ) || config.get("baseURL").is_none()
+                || config["models"].as_array().is_none_or(Vec::is_empty)
+                || config.get("apiKeyEnv").is_none()
+            {
+                let display = config["displayName"].as_str().unwrap_or(name);
+                let preset = json!({"kind":"dsh-catalog","name":display,"profile":config});
+                validate_provider(id, &preset)?;
+                result.insert(id.into(), preset);
+                continue;
+            }
         }
         let reference = config
             .get("apiKeyEnv")
@@ -782,6 +807,52 @@ pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError
             .any(|c| !c.is_ascii_lowercase() && !c.is_ascii_digit() && c != '-')
     {
         return Err(AppError::InvalidInput("DeepSeek Harness provider ids must be lowercase hyphenated identifiers; deepseek-official is reserved".into()));
+    }
+    if config["kind"] == "dsh-catalog" {
+        let profile = &config["profile"];
+        if catalog_name(id).is_none()
+            || !profile.is_object()
+            || profile.get("apiKeyEnv").is_some_and(|v| !v.is_string())
+            || profile
+                .get("modelOverrides")
+                .is_some_and(|v| !v.is_object())
+            || profile.get("baseURL").is_some_and(|value| {
+                value
+                    .as_str()
+                    .and_then(|s| url::Url::parse(s).ok())
+                    .is_none_or(|url| {
+                        !matches!(url.scheme(), "http" | "https") || url.host_str().is_none()
+                    })
+            })
+            || config["name"].as_str().is_none_or(|s| s.trim().is_empty())
+            || (id == "openai-codex"
+                && config
+                    .pointer("/options/apiKey")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty()))
+        {
+            return Err(AppError::InvalidInput(
+                "Invalid DeepSeek Harness catalog provider".into(),
+            ));
+        }
+        if let Some(models) = profile.get("models") {
+            let mut seen = std::collections::HashSet::new();
+            if !models.as_array().is_some_and(|rows| {
+                rows.iter().all(|m| {
+                    m["id"]
+                        .as_str()
+                        .is_some_and(|id| !id.trim().is_empty() && seen.insert(id))
+                }) && (rows.is_empty()
+                    || profile["modelOverrides"]
+                        .as_object()
+                        .is_none_or(serde_json::Map::is_empty))
+            }) {
+                return Err(AppError::InvalidInput(
+                    "Invalid DeepSeek Harness catalog models".into(),
+                ));
+            }
+        }
+        return Ok(());
     }
     if !matches!(
         config["api"].as_str(),
@@ -1143,24 +1214,30 @@ fn ensure_provider_copies_agree(
     texts: &[String],
     id: &str,
 ) -> Result<(), AppError> {
-    let Some(source) = texts
+    // Match the first existing copy used by get_providers, even if Web lacks this ID.
+    let mut first = texts
         .get(authoritative)
         .map(|text| existing_provider_node(text, id))
         .transpose()?
         .flatten()
-    else {
-        return Ok(());
-    };
+        .map(|entry| (authoritative, entry));
     for (index, text) in texts.iter().enumerate() {
         if index == authoritative {
             continue;
         }
-        if existing_provider_node(text, id)?.is_some_and(|copy| copy != source) {
-            return Err(diverged_provider_error(
-                id,
-                paths.get(index),
-                paths.get(authoritative),
-            ));
+        let Some(copy) = existing_provider_node(text, id)? else {
+            continue;
+        };
+        if let Some((source, value)) = &first {
+            if *value != copy {
+                return Err(diverged_provider_error(
+                    id,
+                    paths.get(index),
+                    paths.get(*source),
+                ));
+            }
+        } else {
+            first = Some((index, copy));
         }
     }
     Ok(())
@@ -1307,9 +1384,15 @@ fn native_provider(
     config: &Value,
     credentials_text: &str,
 ) -> Result<(String, Value), AppError> {
+    validate_provider(id, config)?;
     let mut credentials_next = credentials_text.to_owned();
-    let native = {
-        validate_provider(id, config)?;
+    let mut native = if config["kind"] == "dsh-catalog" {
+        let mut profile = config["profile"].clone();
+        if profile.get("displayName").is_some() || config["name"].as_str() != catalog_name(id) {
+            profile["displayName"] = config["name"].clone();
+        }
+        profile
+    } else {
         let mut native = config.clone();
         let object = native.as_object_mut().unwrap();
         object.remove("name");
@@ -1382,36 +1465,36 @@ fn native_provider(
             models.push(model);
         }
         object.insert("models".into(), json!(models));
-        if let Some(key) = config
-            .pointer("/options/apiKey")
-            .and_then(Value::as_str)
-            .filter(|key| !key.trim().is_empty())
-        {
-            let reference = format!(
-                "CC_SWITCH_DSH_{}",
-                id.replace('-', "_").to_ascii_uppercase()
-            );
-            let mut credentials = credential_document_from(credentials_text)?;
-            let unchanged_key =
-                config
-                    .get("apiKeyEnv")
-                    .and_then(Value::as_str)
-                    .is_some_and(|reference| {
-                        credentials["refs"][reference].as_str() == Some(key)
-                            || std::env::var(reference).ok().as_deref() == Some(key)
-                    });
-            if !unchanged_key {
-                if credentials["refs"].is_null() {
-                    credentials["refs"] = Yaml::Mapping(Default::default());
-                }
-                credentials["refs"][&reference] = Yaml::from(key);
-                credentials_next = serde_yaml::to_string(&credentials)
-                    .map_err(|error| AppError::Config(error.to_string()))?;
-                object.insert("apiKeyEnv".into(), json!(reference));
-            }
-        }
         native
     };
+    if let Some(key) = config
+        .pointer("/options/apiKey")
+        .and_then(Value::as_str)
+        .filter(|key| !key.trim().is_empty())
+    {
+        let reference = format!(
+            "CC_SWITCH_DSH_{}",
+            id.replace('-', "_").to_ascii_uppercase()
+        );
+        let mut credentials = credential_document_from(credentials_text)?;
+        let unchanged_key =
+            native
+                .get("apiKeyEnv")
+                .and_then(Value::as_str)
+                .is_some_and(|reference| {
+                    credentials["refs"][reference].as_str() == Some(key)
+                        || std::env::var(reference).ok().as_deref() == Some(key)
+                });
+        if !unchanged_key {
+            if credentials["refs"].is_null() {
+                credentials["refs"] = Yaml::Mapping(Default::default());
+            }
+            credentials["refs"][&reference] = Yaml::from(key);
+            credentials_next = serde_yaml::to_string(&credentials)
+                .map_err(|error| AppError::Config(error.to_string()))?;
+            native["apiKeyEnv"] = json!(reference);
+        }
+    }
     Ok((credentials_next, native))
 }
 
@@ -1746,6 +1829,46 @@ mod tests {
 
     fn editor_config() -> Value {
         json!({"name":"Gateway","api":"openai-responses","options":{"baseURL":"https://gateway.example/v1","apiKey":"test-value","headers":{"X-Client":"cc-switch"}},"models":{"test-model":{"name":"Model","limit":{"context":100000,"output":1000},"modalities":{"input":["text","image"],"output":["text"]},"reasoningEfforts":{"off":null,"high":"high"},"compat":{"supportsStore":false}}}})
+    }
+
+    #[test]
+    fn catalog_presets_inherit_native_defaults() {
+        let catalog: Value =
+            serde_json::from_str(include_str!("../../src/config/dshCatalog.json")).unwrap();
+        for (id, name) in catalog.as_object().unwrap() {
+            let config = json!({"kind":"dsh-catalog","name":name,"profile":{}});
+            let (credentials, profile) = native_provider(id, &config, "").unwrap();
+            assert_eq!(profile, json!({}), "{id}");
+            assert!(credentials.is_empty());
+        }
+    }
+
+    #[test]
+    fn catalog_profiles_require_known_ids_and_unambiguous_models() {
+        let mut config = json!({"kind":"dsh-catalog","name":"Test","profile":{}});
+        assert!(validate_provider("unlisted", &config).is_err());
+        assert!(validate_provider("openai", &json!({"models":{}})).is_err());
+        config["profile"] = json!({"modelOverrides":{"a":{"maxTokens":20}},"models":[{"id":"a"}]});
+        assert!(validate_provider("openai", &config).is_err());
+        config["profile"].as_object_mut().unwrap().remove("models");
+        assert_eq!(
+            native_provider("openai", &config, "").unwrap().1["modelOverrides"]["a"]["maxTokens"],
+            20
+        );
+        config["options"] = json!({"apiKey":"fake"});
+        assert!(validate_provider("openai-codex", &config).is_err());
+    }
+
+    #[test]
+    fn catalog_refuses_different_desktop_and_headless_copies_without_web_entry() {
+        let paths =
+            ["web", "desktop", "headless"].map(|name| PathBuf::from(name).join("cordis.patch.yml"));
+        let texts = [
+            "[]".to_owned(),
+            "- id: llm-pi-ai\n  config: {providers: {openai: {displayName: A}}}".to_owned(),
+            "- id: llm-pi-ai\n  config: {providers: {openai: {displayName: B}}}".to_owned(),
+        ];
+        assert!(ensure_provider_copies_agree(&paths, 0, &texts, "openai").is_err());
     }
 
     #[test]

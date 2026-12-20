@@ -5836,6 +5836,17 @@
     }
   },
   "dsh": {
+    "catalog": {
+      "label": "Integrierte Vorlage",
+      "hint": "DSH legt diese ID fest. Prüfen Sie, ob Ihre Version den Anbieter unterstützt.",
+      "auth": "Melden Sie sich in DeepSeek Harness an. Das Hinzufügen meldet Sie nicht an.",
+      "key": "Leer lassen, um die DSH-Anmeldedaten zu behalten, oder einen neuen Schlüssel eingeben.",
+      "models": "Modell-IDs",
+      "defaults": "DSH-Standardmodelle verwenden",
+      "modelHint": "Eine ID pro Zeile. Leeren stellt die Standardliste wieder her. Einstellungen entfernter Modelle gehen verloren.",
+      "duplicate": "Modell-IDs müssen eindeutig sein.",
+      "overrides": "Vorhandene Modellanpassungen bleiben erhalten. Bearbeiten Sie die Modelle in DSH."
+    },
     "empty": {
       "title": "DeepSeek-Harness-Anbieter hinzufügen",
       "description": "Konfigurieren Sie einen Endpunkt, einen API-Schlüssel und Modelle. Vorhandene benutzerdefinierte Anbieter erscheinen hier automatisch."

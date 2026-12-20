@@ -89,6 +89,7 @@ export type AnyPreset =
 export type PresetEntry = {
   id: string;
   preset: AnyPreset;
+  detail?: string;
 };
 
 export function getPresetDisplayName(
@@ -310,7 +311,7 @@ function PresetBar({
       ? familyDisplayName(family, t)
       : presetDisplayName(entry.preset, t)
     : "";
-  const domain = entry ? presetDomain(entry.preset) : "";
+  const domain = entry ? (entry.detail ?? presetDomain(entry.preset)) : "";
   return (
     <div
       data-preset-selector=""
@@ -861,7 +862,7 @@ function presetRowDetail(
       n: row.versions.length,
     });
   }
-  return presetDomain(first.preset);
+  return first.detail ?? presetDomain(first.preset);
 }
 
 function CategoryButton({

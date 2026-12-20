@@ -5836,6 +5836,17 @@
     }
   },
   "dsh": {
+    "catalog": {
+      "label": "Built-in preset",
+      "hint": "DSH defines this ID. Check that your installed version supports this provider.",
+      "auth": "Sign in through DeepSeek Harness. Adding a provider does not sign you in.",
+      "key": "Leave blank to keep DSH credentials. Enter a key to use it instead.",
+      "models": "Model IDs",
+      "defaults": "Use DSH default models",
+      "modelHint": "Enter one ID per line. Clear the list to restore defaults. Removing a model discards its custom settings.",
+      "duplicate": "Each model ID must be unique.",
+      "overrides": "Existing model overrides are preserved. Edit models in DSH."
+    },
     "empty": {
       "title": "Add a DeepSeek Harness provider",
       "description": "Configure an endpoint, API key and models. Existing custom providers appear here automatically."

@@ -1,3 +1,5 @@
+import { dshCatalogIcon } from "@/utils/providerIcon";
+import catalog from "./dshCatalog.json";
 import { piProviderPresets, type PiPresetModel } from "./piProviderPresets";
 import type { McodeProviderPreset } from "./mcodeProviderPresets";
 
@@ -139,3 +141,35 @@ export const dshAccountPreset: McodeProviderPreset = {
     models: {},
   },
 };
+
+// DSH 0.3.0-rc.4 resolves these IDs locally. Keep the API presets (including
+// regional plans) separate: their endpoint, protocol and billing may differ.
+export const dshCatalogPresets = Object.entries(catalog).map(
+  ([providerKey, name]): McodeProviderPreset => ({
+    name,
+    icon: dshCatalogIcon(providerKey),
+    providerKey,
+    websiteUrl: "",
+    category: [
+      "amazon-bedrock",
+      "azure",
+      "cloudflare-ai-gateway",
+      "cloudflare-workers-ai",
+      "google-vertex",
+    ].includes(providerKey)
+      ? "cloud_provider"
+      : ["opencode", "opencode-go", "openrouter", "vercel-ai-gateway"].includes(
+            providerKey,
+          )
+        ? "aggregator"
+        : "cn_official",
+    settingsConfig: {
+      name,
+      kind: "dsh-catalog",
+      enabled: true,
+      api: "",
+      options: { baseURL: "", apiKey: "" },
+      models: {},
+    },
+  }),
+);

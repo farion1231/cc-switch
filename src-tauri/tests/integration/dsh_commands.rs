@@ -222,3 +222,82 @@ fn dsh_and_omp_mcp_writes_roll_back_together() {
     let omp: serde_json::Value = serde_json::from_slice(&fs::read(&omp_path).unwrap()).unwrap();
     assert!(omp["mcpServers"].get("shared").is_none());
 }
+
+#[test]
+fn dsh_catalog_preserves_inheritance_and_native_model_fields_across_reactivation() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let home = DshHome::new();
+    let state = create_test_state().unwrap();
+    let id = "openai-codex";
+    fs::write(home.config(), "- id: llm-pi-ai\n  config:\n    providers:\n      openai-codex:\n        displayName: Original\n        models: [{id: sample, maxTokens: 2048, extra: true}]\n        custom: keep\n").unwrap();
+    let read = || ProviderService::list(&state, AppType::Dsh).unwrap()[id].clone();
+    let mut p = read();
+    assert_eq!(p.settings_config["kind"], "dsh-catalog");
+    p.name = "Renamed".into();
+    p.settings_config["name"] = json!(p.name);
+    ProviderService::update(&state, AppType::Dsh, None, p).unwrap();
+    let mut p = read();
+    assert_eq!(p.name, "Renamed");
+    assert_eq!(
+        p.settings_config["profile"]["models"][0],
+        json!({"id":"sample","maxTokens":2048,"extra":true})
+    );
+    p.settings_config["profile"]
+        .as_object_mut()
+        .unwrap()
+        .remove("models");
+    ProviderService::update(&state, AppType::Dsh, None, p).unwrap();
+    ProviderService::remove_from_live_config(&state, AppType::Dsh, id).unwrap();
+    assert!(!fs::read_to_string(home.config()).unwrap().contains(id));
+    ProviderService::switch(&state, AppType::Dsh, id).unwrap();
+    assert_eq!(
+        read().settings_config["profile"],
+        json!({"displayName":"Renamed","custom":"keep"})
+    );
+    ProviderService::delete(&state, AppType::Dsh, id).unwrap();
+    assert!(ProviderService::list(&state, AppType::Dsh)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn dsh_catalog_and_plan_keep_separate_credentials_and_reject_collisions() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let home = DshHome::new();
+    let state = create_test_state().unwrap();
+    let mut p = provider("minimax-cn");
+    p.settings_config = json!({"kind":"dsh-catalog","profile":{},"name":"MiniMax","options":{"apiKey":"native-value"}});
+    ProviderService::add(&state, AppType::Dsh, p.clone(), true).unwrap();
+    assert!(ProviderService::add(&state, AppType::Dsh, p, true).is_err());
+    ProviderService::add(&state, AppType::Dsh, provider("cc-switch-mini-max"), true).unwrap();
+    let mut p = ProviderService::list(&state, AppType::Dsh).unwrap()["minimax-cn"].clone();
+    assert_eq!(
+        p.settings_config["profile"]["apiKeyEnv"],
+        "CC_SWITCH_DSH_MINIMAX_CN"
+    );
+    assert!(!p.settings_config.to_string().contains("native-value"));
+    p.settings_config["profile"]["models"] = json!([{"id":"a"},{"id":"a"}]);
+    assert!(ProviderService::update(&state, AppType::Dsh, None, p).is_err());
+    let yaml = fs::read_to_string(home.config()).unwrap();
+    assert!(!yaml.contains("native-value"));
+    assert!(yaml.contains("CC_SWITCH_DSH_CC_SWITCH_MINI_MAX"));
+    let creds = fs::read_to_string(home.directory.path().join(".credentials.yaml")).unwrap();
+    assert!(creds.contains("native-value") && creds.contains("test-value"));
+}
+
+#[test]
+fn dsh_catalog_reactivation_does_not_replace_a_new_external_route() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let home = DshHome::new();
+    let state = create_test_state().unwrap();
+    let mut p = provider("opencode-go");
+    p.settings_config = json!({"kind":"dsh-catalog","name":"Go","profile":{}});
+    ProviderService::add(&state, AppType::Dsh, p, false).unwrap();
+    let other = "- id: llm-pi-ai\n  config: {providers: {opencode-go: {displayName: External}}}\n";
+    fs::write(home.config(), other).unwrap();
+    assert!(ProviderService::switch(&state, AppType::Dsh, "opencode-go").is_err());
+    assert_eq!(fs::read_to_string(home.config()).unwrap(), other);
+}

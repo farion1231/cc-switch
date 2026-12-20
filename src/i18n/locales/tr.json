@@ -5749,6 +5749,17 @@
     }
   },
   "dsh": {
+    "catalog": {
+      "label": "Yerleşik ön ayar",
+      "hint": "Bu kimliği DSH belirler. Yüklü sürümün sağlayıcıyı desteklediğini doğrulayın.",
+      "auth": "DeepSeek Harness üzerinden oturum açın. Sağlayıcı eklemek oturum açmaz.",
+      "key": "DSH kimlik bilgilerini korumak için boş bırakın veya yeni bir anahtar girin.",
+      "models": "Model kimlikleri",
+      "defaults": "DSH varsayılan modellerini kullan",
+      "modelHint": "Her satıra bir kimlik girin. Varsayılana dönmek için listeyi temizleyin. Kaldırılan modellerin özel ayarları kaybolur.",
+      "duplicate": "Model kimlikleri benzersiz olmalıdır.",
+      "overrides": "Mevcut model geçersiz kılmaları korunur. Modelleri DSH içinde düzenleyin."
+    },
     "empty": {
       "title": "DeepSeek Harness sağlayıcısı ekle",
       "description": "Bir uç nokta, API anahtarı ve modeller yapılandırın. Mevcut özel sağlayıcılar burada otomatik olarak görünür."

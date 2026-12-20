@@ -495,3 +495,73 @@ describe("McodeProviderForm", () => {
     ).toBe(true);
   });
 });
+
+describe("DSH catalog", () => {
+  it("adds Codex without translating inherited settings into API fields", async () => {
+    const submit = vi.fn();
+    render(
+      <McodeProviderForm
+        appId="dsh"
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "OpenAI Codex" }));
+    expect(screen.getByDisplayValue("openai-codex")).toBeDisabled();
+    expect(screen.queryByLabelText("API Key")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const values = submit.mock.calls[0][0];
+    expect(values.providerKey).toBe("openai-codex");
+    expect(JSON.parse(values.settingsConfig)).toMatchObject({
+      kind: "dsh-catalog",
+      name: "OpenAI Codex",
+      profile: {},
+    });
+  });
+  it("keeps OpenCode Go credentials and model metadata, rejects duplicates and restores defaults", async () => {
+    const submit = vi.fn();
+    const profile = {
+      apiKeyEnv: "MY_GO",
+      models: [{ id: "old", maxTokens: 4096 }],
+      futureSetting: true,
+    };
+    render(
+      <McodeProviderForm
+        appId="dsh"
+        providerId="opencode-go"
+        initialData={{
+          name: "Go",
+          settingsConfig: { kind: "dsh-catalog", profile },
+        }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={vi.fn()}
+      />,
+    );
+    const input = screen.getByLabelText("dsh.catalog.models");
+    const save = screen.getByRole("button", { name: "Save" });
+    fireEvent.change(input, { target: { value: "old\nold" } });
+    await expectSaveBlocked(
+      save,
+      submit,
+      "dsh-models",
+      "dsh.catalog.duplicate",
+    );
+    fireEvent.change(input, { target: { value: "old\nnew" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig).profile).toEqual({
+      ...profile,
+      models: [...profile.models, { id: "new" }],
+    });
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(submit.mock.calls[1][0].settingsConfig).profile).toEqual({
+      apiKeyEnv: "MY_GO",
+      futureSetting: true,
+    });
+  });
+});

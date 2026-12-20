@@ -91,3 +91,48 @@ describe("DeepSeek account entry in the DeepSeek Harness add-provider dialog", (
     expect(onSubmit).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+  ["opencode.ai", "cc-switch-open-code-go", "custom"],
+  ["dsh.catalog.label · opencode-go", "opencode-go", "dsh-catalog"],
+])(
+  "saves the correct OpenCode Go route and icon for %s",
+  async (detail, providerKey, kind) => {
+    const onSubmit = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <AddProviderDialog
+          open
+          appId="dsh"
+          onOpenChange={vi.fn()}
+          onSubmit={onSubmit}
+        />
+      </QueryClientProvider>,
+    );
+    const rows = await screen.findAllByRole("button", { name: "OpenCode Go" });
+    expect(rows.map((r) => r.getAttribute("aria-description"))).toEqual(
+      expect.arrayContaining([
+        "opencode.ai",
+        "dsh.catalog.label · opencode-go",
+      ]),
+    );
+    fireEvent.click(screen.getByText(detail));
+    if (kind === "custom")
+      fireEvent.change(await screen.findByLabelText("API Key"), {
+        target: { value: "test-only" },
+      });
+    fireEvent.click(await screen.findByRole("button", { name: "common.add" }));
+    await vi.waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "OpenCode Go",
+          icon: "opencode",
+          providerKey,
+          settingsConfig: expect.objectContaining({
+            kind,
+          }),
+        }),
+      ),
+    );
+  },
+);
