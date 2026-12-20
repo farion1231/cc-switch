@@ -1334,7 +1334,6 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
   },
   {
     // 后端将以 "Google " 开头的名称识别为 OAuth 登录，API Key 卡用 Gemini API。
-    // 不写 agyModels，由 Antigravity 向上游发现官方模型列表（含 gemini-helium）。
     name: "Gemini API",
     websiteUrl: "https://ai.google.dev/gemini-api",
     apiKeyUrl: "https://aistudio.google.com/apikey",
@@ -1347,6 +1346,9 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     },
     baseURL: "https://generativelanguage.googleapis.com",
     model: "gemini-helium",
+    // 官方模型页 2026-12-20 仍可用的三个 Gemini 4；Argon 已停用，新项目不能调用（docs/deprecations）。
+    // Helium 在 Antigravity 直连下能不能调思考强度还没实测，先不列。
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     endpointCandidates: ["https://generativelanguage.googleapis.com"],
     description: "Gemini API",
     category: "cn_official",

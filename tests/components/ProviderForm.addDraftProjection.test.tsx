@@ -218,6 +218,16 @@ describe("新增对话框的草稿投影", () => {
         GEMINI_SANDBOX: "docker",
       });
       if (app === "agy") {
+        expect(settings.gateway).toMatchObject({
+          models: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
+          defaultModel: "gemini-4-hydrogen",
+          modelOptions: {
+            "gemini-4-hydrogen": {
+              effortVariants: ["low", "medium", "high", "xhigh"],
+            },
+          },
+        });
+      } else {
         expect(settings.gateway).toBeUndefined();
       }
     },
