@@ -47,11 +47,15 @@ pub(crate) fn profile_path(name: &str) -> PathBuf {
 /// [`edit_files_and_commit`] take the same `<file>.lock` twice, so every provider and MCP write
 /// failed with a bogus concurrency conflict (#9100). One file is listed once.
 pub(crate) fn target_paths() -> Vec<PathBuf> {
+    target_paths_at(&data_dir())
+}
+
+fn target_paths_at(home: &Path) -> Vec<PathBuf> {
     let mut seen: Vec<PathBuf> = Vec::new();
     TARGET_PROFILES
         .iter()
         .filter_map(|name| {
-            let path = profile_path(name);
+            let path = home.join("profiles").join(name).join("cordis.patch.yml");
             (DISPLAY_PROFILES.contains(name) || path.exists()).then_some(path)
         })
         .filter(|path| {
@@ -572,9 +576,13 @@ fn codex_binding_path() -> PathBuf {
 }
 
 pub(crate) fn codex_binding() -> Result<Option<String>, AppError> {
+    codex_binding_at(&data_dir())
+}
+
+pub(crate) fn codex_binding_at(home: &Path) -> Result<Option<String>, AppError> {
     // Keep ownership independent of DSH's credential parser. A broken native
     // document must not prevent unrelated managed accounts from being used.
-    let account = read_text(&codex_binding_path())?;
+    let account = read_text(&home.join(".cc-switch-codex-account"))?;
     Ok((!account.trim().is_empty()).then(|| account.trim().to_owned()))
 }
 
@@ -631,12 +639,13 @@ impl CodexGrantGuard {
             document,
         }))
     }
-    pub(crate) fn acquire_for_binding(expected: Option<&str>) -> Result<Self, AppError> {
-        let home = data_dir();
+    pub(crate) fn acquire_for_binding(
+        home: &Path,
+        expected: Option<&str>,
+    ) -> Result<Self, AppError> {
         let path = path_identity(&home.join(".credentials.yaml"));
         let lock = FileLock::acquire(&path)?;
-        let binding = read_text(&home.join(".cc-switch-codex-account"))?;
-        if (!binding.trim().is_empty()).then_some(binding.trim()) != expected {
+        if codex_binding_at(home)?.as_deref() != expected {
             return Err(AppError::Conflict(
                 "DSH login changed while preparing the binding; retry".into(),
             ));
@@ -876,6 +885,7 @@ fn codex_document_snapshot(doc: &Yaml) -> Yaml {
 }
 
 pub(crate) fn bind_codex(
+    home: &Path,
     account_id: &str,
     payload: Value,
     expected_account: Option<&str>,
@@ -883,9 +893,12 @@ pub(crate) fn bind_codex(
     config: Option<&Value>,
     commit: impl FnOnce() -> Result<(), AppError>,
 ) -> Result<(), AppError> {
-    ensure_providers_not_shadowed(&home_patch_path())?;
-    let profiles = target_paths();
-    let mut paths = vec![credentials_path(), codex_binding_path()];
+    ensure_providers_not_shadowed(&home.join("cordis.patch.yml"))?;
+    let profiles = target_paths_at(home);
+    let mut paths = vec![
+        home.join(".credentials.yaml"),
+        home.join(".cc-switch-codex-account"),
+    ];
     paths.extend(profiles.iter().cloned());
     edit_files_and_commit(
         &paths,
@@ -899,8 +912,10 @@ pub(crate) fn bind_codex(
                     "DSH login changed while switching; retry".into(),
                 ));
             }
-            for text in &texts[2..] {
+            let mut populated = None;
+            for (index, text) in texts[2..].iter().enumerate() {
                 if let Some(route) = existing_provider_node(text, "openai-codex")? {
+                    populated.get_or_insert(index);
                     let route = serde_json::to_value(route)
                         .map_err(|_| AppError::Config("Invalid DSH openai-codex route".into()))?;
                     if !route.is_object() || provider_is_custom_codex(&route) {
@@ -910,13 +925,8 @@ pub(crate) fn bind_codex(
                     }
                 }
             }
-            if config.is_some() {
-                ensure_provider_copies_agree(
-                    &profiles,
-                    authoritative_index(&profiles),
-                    &texts[2..],
-                    "openai-codex",
-                )?;
+            if let (Some(_), Some(index)) = (config, populated) {
+                ensure_provider_copies_agree(&profiles, index, &texts[2..], "openai-codex")?;
             }
             if doc["records"].is_null() {
                 doc["records"] = Yaml::Mapping(Default::default());
@@ -3951,11 +3961,12 @@ mod tests {
     #[serial_test::serial]
     fn binding_rejects_a_rotated_snapshot_and_divergent_profiles() {
         let _home = DshHome::new();
-        let initial = CodexGrantGuard::acquire_for_binding(None)
+        let initial = CodexGrantGuard::acquire_for_binding(&data_dir(), None)
             .unwrap()
             .snapshot();
         let new_payload = json!({"type":"oauth","refresh":"new"});
         bind_codex(
+            &data_dir(),
             "owner",
             new_payload.clone(),
             None,
@@ -4037,7 +4048,7 @@ mod tests {
         );
         drop(locked);
 
-        let snapshot = CodexGrantGuard::acquire_for_binding(Some("owner"))
+        let snapshot = CodexGrantGuard::acquire_for_binding(&data_dir(), Some("owner"))
             .unwrap()
             .snapshot();
         let mut rotated = CodexGrantGuard::acquire("owner").unwrap().unwrap();
@@ -4047,6 +4058,7 @@ mod tests {
         drop(rotated);
         assert!(matches!(
             bind_codex(
+                &data_dir(),
                 "other",
                 new_payload.clone(),
                 Some("owner"),
@@ -4056,7 +4068,7 @@ mod tests {
             ),
             Err(AppError::Conflict(_))
         ));
-        let snapshot = CodexGrantGuard::acquire_for_binding(Some("owner"))
+        let snapshot = CodexGrantGuard::acquire_for_binding(&data_dir(), Some("owner"))
             .unwrap()
             .snapshot();
 
@@ -4068,6 +4080,7 @@ mod tests {
         let original_web = read_text(&web).unwrap();
         assert!(matches!(
             bind_codex(
+                &data_dir(),
                 "owner",
                 new_payload,
                 Some("owner"),
@@ -4086,14 +4099,56 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
+    fn dsh_bind_rejects_divergent_models_without_a_web_route() {
+        let home = DshHome::new();
+        init_profiles(home.dir.path(), &["web", "desktop", "headless"]);
+        for name in ["desktop", "headless"] {
+            fs::write(profile_path(name), format!(
+                "- id: llm-pi-ai\n  config:\n    providers:\n      openai-codex:\n        models: [{name}]\n"
+            )).unwrap();
+        }
+        let profiles = || {
+            target_paths()
+                .iter()
+                .map(|p| read_text(p).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let before = profiles();
+        let snapshot = CodexGrantGuard::acquire_for_binding(&data_dir(), None)
+            .unwrap()
+            .snapshot();
+        let result = bind_codex(
+            &data_dir(),
+            "owner",
+            json!({"type":"oauth","refresh":"new"}),
+            None,
+            &snapshot,
+            Some(&json!({"name":"Changed"})),
+            || Ok(()),
+        );
+        assert!(matches!(
+            result,
+            Err(AppError::Localized {
+                key: "dsh.provider_diverged",
+                ..
+            })
+        ));
+        assert_eq!(profiles(), before);
+        assert!(!credentials_path().exists());
+        assert!(!codex_binding_path().exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
     fn codex_binding_accepts_empty_native_route_fields() {
         let home = DshHome::new();
         init_profiles(home.dir.path(), &["web"]);
         fs::write(profile_path("web"), "- id: llm-pi-ai\n  config:\n    providers:\n      openai-codex: {headers: {}, api: '', apiKeyEnv: '', baseURL: ''}\n").unwrap();
-        let snapshot = CodexGrantGuard::acquire_for_binding(None)
+        let snapshot = CodexGrantGuard::acquire_for_binding(&data_dir(), None)
             .unwrap()
             .snapshot();
         bind_codex(
+            &data_dir(),
             "owner",
             json!({"type":"oauth","refresh":"new"}),
             None,
@@ -4116,10 +4171,11 @@ mod tests {
         init_profiles(home.dir.path(), &["web", "desktop"]);
         set_provider("openai-codex", editor_config()).unwrap();
         let before = read_text(&profile_path("web")).unwrap();
-        let snapshot = CodexGrantGuard::acquire_for_binding(None)
+        let snapshot = CodexGrantGuard::acquire_for_binding(&data_dir(), None)
             .unwrap()
             .snapshot();
         let result = bind_codex(
+            &data_dir(),
             "owner",
             json!({"type":"oauth", "refresh":"new"}),
             None,

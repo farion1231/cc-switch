@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
 use crate::app_config::AppType;
@@ -1231,6 +1231,14 @@ fn write_settings_to_path(
 
 static SETTINGS_STORE: OnceLock<RwLock<AppSettings>> = OnceLock::new();
 
+// Serialize whole-settings replacements with the native DSH commit without
+// holding the settings RwLock across filesystem and database calls.
+pub(crate) static DSH_HOME_LOCK: Mutex<()> = Mutex::new(());
+
+pub(crate) fn lock_dsh_home() -> MutexGuard<'static, ()> {
+    DSH_HOME_LOCK.lock().unwrap_or_else(|err| err.into_inner())
+}
+
 fn settings_store() -> &'static RwLock<AppSettings> {
     SETTINGS_STORE.get_or_init(|| RwLock::new(AppSettings::load_from_file()))
 }
@@ -1294,6 +1302,7 @@ pub fn update_settings(mut new_settings: AppSettings) -> Result<(), AppError> {
     new_settings.codex_quota_protection.validate()?;
     new_settings.normalize_paths();
     // 写文件也在写锁内，并发保存时文件和内存的先后顺序一致。
+    let _home = lock_dsh_home();
     let mut guard = write_settings();
     new_settings.preferred_cli_paths = guard.preferred_cli_paths.clone();
     new_settings.disabled_cli_paths = guard.disabled_cli_paths.clone();
@@ -1535,6 +1544,7 @@ pub fn set_proxy_client_host(host: &str) -> Result<(), AppError> {
 /// 用于导入配置等场景，确保内存缓存与文件同步
 pub fn reload_settings() -> Result<(), AppError> {
     // 在写锁内读文件，避免读到旧文件后覆盖并发写入的新值。
+    let _home = lock_dsh_home();
     let mut guard = write_settings();
     *guard = AppSettings::load_from_file();
     Ok(())

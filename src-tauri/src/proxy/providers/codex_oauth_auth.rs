@@ -1320,8 +1320,11 @@ impl CodexOAuthManager {
             .await
             .get(account_id)
             .and_then(CodexAccountData::dsh_grant_owner);
-        let snapshot =
-            crate::dsh_config::CodexGrantGuard::acquire_for_binding(Some(account_id))?.snapshot();
+        let snapshot = crate::dsh_config::CodexGrantGuard::acquire_for_binding(
+            &crate::dsh_config::data_dir(),
+            Some(account_id),
+        )?
+        .snapshot();
         Ok((owner, snapshot))
     }
 
@@ -1329,14 +1332,18 @@ impl CodexOAuthManager {
     /// An I/O or synchronization failure must leave the grant available for retry.
     async fn reconcile_outgoing_dsh_grant(
         &self,
+        home: &std::path::Path,
         account_id: &str,
         refresh_if_expiring: bool,
         allow_ambiguous_replacement: bool,
     ) -> Result<serde_yaml::Value, CodexOAuthError> {
-        let mut guard = crate::dsh_config::CodexGrantGuard::acquire_for_binding(Some(account_id))
-            .map_err(|_| {
-            CodexOAuthError::IoError("Cannot read the current DSH Codex binding; retry".into())
-        })?;
+        let mut guard =
+            crate::dsh_config::CodexGrantGuard::acquire_for_binding(home, Some(account_id))
+                .map_err(|_| {
+                    CodexOAuthError::IoError(
+                        "Cannot read the current DSH Codex binding; retry".into(),
+                    )
+                })?;
         if guard.is_bound_to(account_id) {
             match self
                 .resolve_dsh_token_with_grant(
@@ -1872,7 +1879,14 @@ impl CodexOAuthManager {
         commit: impl FnOnce() -> Result<(), crate::error::AppError>,
     ) -> Result<(), CodexOAuthError> {
         let _lifecycle = self.lifecycle_lock.read().await;
-        let old = crate::dsh_config::codex_binding()
+        let home = crate::dsh_config::data_dir();
+        let check_home = || {
+            if crate::dsh_config::data_dir() != home {
+                return Err(CodexOAuthError::DshDestinationChanged);
+            }
+            Ok(())
+        };
+        let old = crate::dsh_config::codex_binding_at(&home)
             .map_err(|_| CodexOAuthError::ParseError("Cannot read DSH binding".into()))?;
         self.ensure_account_ready_for_use(account_id).await?;
         // Capture the compared generation before releasing the lock that reconciles it.
@@ -1880,10 +1894,11 @@ impl CodexOAuthManager {
         let snapshot = if let Some(old) = old.as_deref() {
             let lock = self.get_refresh_lock(old).await;
             let _guard = lock.lock().await;
-            self.reconcile_outgoing_dsh_grant(old, old == account_id, old != account_id)
+            check_home()?;
+            self.reconcile_outgoing_dsh_grant(&home, old, old == account_id, old != account_id)
                 .await?
         } else {
-            crate::dsh_config::CodexGrantGuard::acquire_for_binding(None)
+            crate::dsh_config::CodexGrantGuard::acquire_for_binding(&home, None)
                 .map_err(|_| {
                     CodexOAuthError::IoError(
                         "Cannot read the current DSH Codex binding; retry".into(),
@@ -1893,6 +1908,7 @@ impl CodexOAuthManager {
         };
         let lock = self.get_refresh_lock(account_id).await;
         let _guard = lock.lock().await;
+        check_home()?;
         // Resolve from the manager/CLI after adoption. This does not mutate DSH,
         // so the snapshot detects only external changes while the bundle is prepared.
         let bundle = self.token_bundle_under_lock(account_id, false).await?;
@@ -1903,14 +1919,19 @@ impl CodexOAuthManager {
             .expires_at_ms;
         let payload = serde_json::json!({"type":"oauth","access":bundle.access_token,"refresh":bundle.refresh_token,"expires":expires,"accountId":bundle.chatgpt_account_id});
         drop(cache);
-        crate::dsh_config::bind_codex(
-            account_id,
-            payload,
-            old.as_deref(),
-            &snapshot,
-            config,
-            commit,
-        )
+        {
+            let _home = crate::settings::lock_dsh_home();
+            check_home()?;
+            crate::dsh_config::bind_codex(
+                &home,
+                account_id,
+                payload,
+                old.as_deref(),
+                &snapshot,
+                config,
+                commit,
+            )
+        }
         .map_err(|error| match error {
             crate::error::AppError::Conflict(message) => CodexOAuthError::IoError(message),
             error @ crate::error::AppError::Localized {
@@ -3975,6 +3996,52 @@ mod tests {
 
     #[tokio::test]
     #[serial_test::serial]
+    async fn dsh_bind_rejects_a_home_change_while_waiting_for_refresh() {
+        let home = crate::test_support::TestHome::new();
+        let dsh = home.path().join("second-home");
+        let _env = crate::test_support::EnvVars::new().set("DSH_HOME", &dsh);
+        std::fs::create_dir_all(&dsh).unwrap();
+        let manager = CodexOAuthManager::new(home.path().join("manager"));
+        let now = chrono::Utc::now().timestamp();
+        manager
+            .add_test_account_with_workspace_and_access_token(
+                "fixture-account",
+                "fixture-workspace",
+                &synthetic_dsh_access("fixture-user", "fixture-workspace", now - 1),
+                Some(&crate::codex_config::test_codex_id_token("fixture-user")),
+            )
+            .await
+            .unwrap();
+        let lock = manager.get_refresh_lock("fixture-account").await;
+        for rebind in [false, true] {
+            if rebind {
+                std::fs::write(dsh.join(".cc-switch-codex-account"), "fixture-account").unwrap();
+                // Reading the old grant would fail before the destination check.
+                std::fs::write(dsh.join(".credentials.yaml"), "[").unwrap();
+            }
+            let guard = lock.lock().await;
+            let bind = manager.bind_dsh_account("fixture-account", None, || Ok(()));
+            tokio::pin!(bind);
+            assert!(futures::poll!(&mut bind).is_pending());
+            let other = home.path().join("other-home");
+            let _changed = crate::test_support::EnvVars::new().set("DSH_HOME", &other);
+            drop(guard);
+            assert!(matches!(
+                bind.await,
+                Err(CodexOAuthError::DshDestinationChanged)
+            ));
+            assert!(!other.exists());
+            assert_eq!(
+                std::fs::read_to_string(dsh.join(".credentials.yaml"))
+                    .ok()
+                    .as_deref(),
+                rebind.then_some("[")
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
     async fn same_generation_native_retry_stays_bound_to_its_original_path() {
         let home = crate::test_support::TestHome::new();
         let dsh = home.path().join("second-home");
@@ -4120,7 +4187,13 @@ mod tests {
         ));
         let config = serde_json::json!({"name":"Synthetic Codex","models":{}});
         manager
-            .bind_dsh_account("synthetic-a", Some(&config), || Ok(()))
+            .bind_dsh_account("synthetic-a", Some(&config), || {
+                assert!(matches!(
+                    crate::settings::DSH_HOME_LOCK.try_lock(),
+                    Err(std::sync::TryLockError::WouldBlock)
+                ));
+                Ok(())
+            })
             .await
             .unwrap();
         assert_eq!(
