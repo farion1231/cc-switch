@@ -987,6 +987,7 @@ mod tests {
         assert!(remote.get("scopes").is_some());
     }
 
+    /// 验证 Codex 将正数毫秒换算为秒并丢弃无效值，通用转换仍保留原始毫秒字段。
     #[test]
     fn codex_converts_tool_call_timeout_ms_only_for_codex() {
         for (ms, seconds) in [(60000, 60.0), (300000, 300.0), (600000, 600.0), (250, 0.25)] {
