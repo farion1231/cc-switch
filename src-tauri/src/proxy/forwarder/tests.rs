@@ -3696,6 +3696,45 @@ mod codex_stack {
         assert_eq!(seen.body["input"], plain["input"]);
     }
 
+    /// Codex 本地压缩固定带 `tools: []` + `tool_choice: "auto"`，严格的第三方会拒绝
+    /// （#10850）：发往第三方前去掉；带工具的普通回合原样转发。
+    #[tokio::test]
+    async fn native_third_party_local_compaction_omits_tool_choice_without_tools() {
+        let upstream = upstream().await;
+        let request = |tools: Value| {
+            let mut request = body("listed", tools);
+            request["tool_choice"] = json!("auto");
+            request["parallel_tool_calls"] = json!(false);
+            request
+        };
+        for (stack, endpoint) in [(false, "/responses"), (true, "/v1/responses")] {
+            let seen = send(
+                &forwarder(stack),
+                &upstream,
+                provider(&upstream, "openai_responses"),
+                endpoint,
+                request(json!([])),
+            )
+            .await;
+            let mut expected = request(json!([]));
+            let obj = expected.as_object_mut().unwrap();
+            obj.remove("tool_choice");
+            obj.remove("parallel_tool_calls");
+            assert_eq!(seen.body, expected, "{endpoint}");
+
+            let with_tools = request(json!([{ "type": "function", "name": "shell" }]));
+            let seen = send(
+                &forwarder(stack),
+                &upstream,
+                provider(&upstream, "openai_responses"),
+                endpoint,
+                with_tools.clone(),
+            )
+            .await;
+            assert_eq!(seen.body, with_tools, "{endpoint}");
+        }
+    }
+
     /// 剥身份头只针对 Codex：Claude Code 的 Stack 请求照常带着 Anthropic SDK 的请求头。
     #[tokio::test]
     async fn claude_stacked_requests_keep_sdk_headers() {
