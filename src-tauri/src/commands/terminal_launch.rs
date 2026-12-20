@@ -3740,13 +3740,17 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
         let rc_marker = tmp.path().join("rc-ran");
+        // A login shell can prepend system paths (macOS path_helper). Put the stub first
+        // from the rc itself so an installed agy never receives the fixture arguments.
+        let fixture_path = format!("{}:/usr/bin:/bin", bin.display());
         // A user rc that exports its own Gemini variables must not win.
         // The marker proves the rc file actually ran.
         std::fs::write(
             home.join(rc_name),
             format!(
-                "set -a\nexport GEMINI_API_KEY=from-rc\nexport GOOGLE_GEMINI_BASE_URL=https://rc.test\ntouch '{}'\n",
-                rc_marker.display()
+                "export PATH={}\nset -a\nexport GEMINI_API_KEY=from-rc\nexport GOOGLE_GEMINI_BASE_URL=https://rc.test\ntouch {}\n",
+                shell_single_quote(&fixture_path),
+                shell_single_quote(&rc_marker.to_string_lossy())
             ),
         )
         .unwrap();
@@ -3779,7 +3783,7 @@ mod tests {
         let status = std::process::Command::new("sh")
             .arg(&script)
             .env("HOME", &home)
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("PATH", &fixture_path)
             .env("GEMINI_API_KEY", "from-gui")
             .status()
             .unwrap();
