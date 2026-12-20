@@ -313,21 +313,92 @@ fn agy_stack_mode_publishes_members_that_speak_the_default_protocol() {
 /// 默认那家没列模型、上游回 gzip 时，`/agy/v1beta/models` 仍给出它的模型和成员的模型（#10238）。
 #[test]
 fn agy_stack_lists_members_next_to_a_gzipped_upstream_list() {
+    let (_, list) = agy_stack_discovery(
+        json!({"wireProtocol": "genai"}),
+        &["model-b"],
+        "/v1beta/models?pageSize=1000",
+        json!({"models":[{"name":"models/model-a"}]}),
+    );
+    let names: Vec<_> = list["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| model["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["models/model-a", "models/ccs-relay-b--model-b"]);
+}
+
+#[test]
+fn agy_stack_openai_discovery_preserves_upstream_and_adds_members() {
+    let upstream = json!({"id":"model-a", "object":"model", "owned_by":"relay-a"});
+    let (contract, list) = agy_stack_discovery(
+        json!({"wireProtocol": "openai"}),
+        &["model-b"],
+        "/v1/models",
+        json!({"object":"list", "data":[upstream], "has_more":false}),
+    );
+    assert!(contract.get("models").is_none(), "agy must use discovery");
+    assert_eq!(
+        list,
+        json!({"object":"list", "data":[upstream, {"id":"ccs-relay-b--model-b","object":"model"}], "has_more":false})
+    );
+}
+
+#[test]
+fn agy_stack_openai_discovery_keeps_members_when_upstream_has_no_models() {
+    let (contract, list) = agy_stack_discovery(
+        json!({"wireProtocol": "openai", "models": [" "]}),
+        &["model-b"],
+        "/v1/models",
+        json!({"object":"list","data":[]}),
+    );
+    assert!(
+        contract.get("models").is_none(),
+        "blank IDs do not make a model table"
+    );
+    assert_eq!(
+        list,
+        json!({"object":"list", "data":[{"id":"ccs-relay-b--model-b","object":"model"}]})
+    );
+}
+
+#[test]
+fn agy_stack_v1_models_passes_through_outside_openai_member_discovery() {
+    let upstream = json!({"data": [{"id":"upstream-only"}], "extra":true});
+    let member: &[&str] = &["model-b"];
+    for (gateway, models) in [
+        (json!({"wireProtocol":"genai"}), member),
+        (json!({"wireProtocol":"openai"}), &[]),
+        (json!({"wireProtocol":"openai", "models":["saved"]}), member),
+    ] {
+        let (_, list) = agy_stack_discovery(gateway, models, "/v1/models", upstream.clone());
+        assert_eq!(list, upstream);
+    }
+}
+
+/// 默认供应商回 gzip，返回 agy 读到的代理契约和模型发现响应。
+fn agy_stack_discovery(
+    gateway: serde_json::Value,
+    member_models: &[&str],
+    endpoint: &str,
+    upstream_list: serde_json::Value,
+) -> (serde_json::Value, serde_json::Value) {
     use cc_switch_lib::mode::controller;
     use std::io::Write;
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
     reset_test_fs();
-    ensure_test_home();
+    let config_path = ensure_test_home().join(".gemini/config/config.json");
     let state = create_test_state().unwrap();
     let rt = tokio::runtime::Runtime::new().unwrap();
+    let protocol = gateway["wireProtocol"].as_str().unwrap();
     let upstream = rt.block_on(async {
         let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         encoder
-            .write_all(br#"{"models":[{"name":"models/model-a"}]}"#)
+            .write_all(&serde_json::to_vec(&upstream_list).unwrap())
             .unwrap();
         let body = encoder.finish().unwrap();
         let app = axum::Router::new().route(
-            "/v1beta/models",
+            endpoint.split('?').next().unwrap(),
             axum::routing::get(move || async move { ([("content-encoding", "gzip")], body) }),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -338,19 +409,20 @@ fn agy_stack_lists_members_next_to_a_gzipped_upstream_list() {
     for row in [
         agy_row(
             "relay-a",
-            json!({"env": {"GEMINI_API_KEY": "key-a", "GOOGLE_GEMINI_BASE_URL": upstream}}),
+            json!({"env": {"GEMINI_API_KEY": "key-a", "GOOGLE_GEMINI_BASE_URL": upstream},
+                "gateway": gateway}),
         ),
         agy_row(
             "relay-b",
             json!({"env": {"GEMINI_API_KEY": "key-b", "GOOGLE_GEMINI_BASE_URL": "https://b.test"},
-                "gateway": {"models": ["model-b"]}}),
+                "gateway": {"wireProtocol": protocol, "models": member_models}}),
         ),
     ] {
         state.db.save_provider(&AppType::Agy, &row).unwrap();
     }
     ProviderService::switch(&state, AppType::Agy, "relay-a").unwrap();
 
-    let names = rt.block_on(async {
+    rt.block_on(async {
         let mut proxy_config = state.db.get_global_proxy_config().await.unwrap();
         proxy_config.listen_port = 0;
         state
@@ -364,17 +436,19 @@ fn agy_stack_lists_members_next_to_a_gzipped_upstream_list() {
         controller::set_stack_member(&state, &AppType::Agy, "relay-b", true)
             .await
             .expect("add a member");
+        let contract: serde_json::Value = read_json_file(&config_path).unwrap();
+        assert_eq!(contract["gateway"]["wireProtocol"], protocol);
         let port = state.proxy_service.get_status().await.unwrap().port;
         let body = reqwest::Client::builder()
             .no_proxy()
             .build()
             .unwrap()
-            .get(format!(
-                "http://127.0.0.1:{port}/agy/v1beta/models?pageSize=1000"
-            ))
+            .get(format!("http://127.0.0.1:{port}/agy{endpoint}"))
             .header("accept-encoding", "gzip")
             .send()
             .await
+            .unwrap()
+            .error_for_status()
             .unwrap()
             .text()
             .await
@@ -382,15 +456,8 @@ fn agy_stack_lists_members_next_to_a_gzipped_upstream_list() {
         controller::exit(&state, &AppType::Agy)
             .await
             .expect("leave stack mode");
-        let list: serde_json::Value = serde_json::from_str(&body).expect("plain JSON");
-        list["models"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|model| model["name"].as_str().unwrap().to_string())
-            .collect::<Vec<_>>()
-    });
-    assert_eq!(names, ["models/model-a", "models/ccs-relay-b--model-b"]);
+        (contract, serde_json::from_str(&body).expect("plain JSON"))
+    })
 }
 
 #[test]
