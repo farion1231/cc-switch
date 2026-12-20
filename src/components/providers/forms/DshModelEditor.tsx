@@ -9,7 +9,10 @@ import { Label } from "@/components/ui/label";
 import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Switch } from "@/components/ui/switch";
 import { isPlainObject } from "@/lib/requestOverrides";
-import { dshCatalogDefaults } from "@/config/dshProviderPresets";
+import {
+  dshCatalogDefaults,
+  dshEffortEntry,
+} from "@/config/dshProviderPresets";
 import {
   fetchModelsForConfig,
   showFetchModelsError,
@@ -273,12 +276,7 @@ export function DshModelEditor({
             const efforts =
               editableEfforts(model.reasoningEfforts) ??
               (levels.length > 0 &&
-                Object.fromEntries(
-                  levels.map((level) => [
-                    level,
-                    level === "off" ? null : level,
-                  ]),
-                ));
+                Object.fromEntries(levels.map(dshEffortEntry)));
             return (
               <div key={index} className="space-y-2">
                 <div className="flex items-start gap-2">

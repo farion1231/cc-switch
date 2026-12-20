@@ -17,6 +17,7 @@ import {
   dshProviderPresets,
   dshCatalogPresets,
   dshCatalogDefaults,
+  dshEffortEntry,
 } from "@/config/dshProviderPresets";
 import { mcodePresetModelSources } from "@/config/presetModelMetadata";
 import { DshCatalogFields, type DshProfile } from "./DshCatalogFields";
@@ -112,9 +113,10 @@ function matchesCatalog(
     return (
       levels.length > 0 &&
       Object.keys(reasoningEfforts).length === levels.length &&
-      levels.every(
-        (level) => reasoningEfforts[level] === (level === "off" ? null : level),
-      )
+      levels.every((level) => {
+        const [key, value] = dshEffortEntry(level);
+        return reasoningEfforts[key] === value;
+      })
     );
   });
 }

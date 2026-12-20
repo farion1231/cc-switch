@@ -739,6 +739,7 @@ fn get_providers_from(
                 || config["models"].as_array().is_none_or(Vec::is_empty)
                 || config.get("apiKeyEnv").is_none()
             {
+                normalize_catalog_efforts(&mut config);
                 let display = config["displayName"].as_str().unwrap_or(name);
                 let preset = json!({"kind":"dsh-catalog","name":display,"profile":config});
                 validate_provider(id, &preset)?;
@@ -1213,9 +1214,39 @@ fn authoritative_index(paths: &[PathBuf]) -> usize {
 
 /// The `llm-pi-ai` provider node stored under `id` in one profile, if any.
 fn existing_provider_node(text: &str, id: &str) -> Result<Option<Yaml>, AppError> {
-    Ok(provider_entry(text)?["config"]["providers"]
-        .get(id)
-        .cloned())
+    let mut entry = provider_entry(text)?;
+    let Some(mut node) = entry["config"]["providers"]
+        .as_mapping_mut()
+        .unwrap()
+        .remove(Yaml::from(id))
+    else {
+        return Ok(None);
+    };
+    // Compare and seed the same spelling without dropping unknown fields or YAML tags.
+    if catalog_name(id).is_some() {
+        let repair = |model: &mut Yaml| {
+            if let Some(map) = model
+                .get_mut("reasoningEfforts")
+                .and_then(Yaml::as_mapping_mut)
+            {
+                for alias in [Yaml::Bool(false), Yaml::from("false")] {
+                    if let Some(value) = map.remove(alias) {
+                        map.entry(Yaml::from("off")).or_insert(value);
+                    }
+                }
+            }
+        };
+        if let Some(models) = node.get_mut("models").and_then(Yaml::as_sequence_mut) {
+            models.iter_mut().for_each(repair);
+        }
+        if let Some(overrides) = node
+            .get_mut("modelOverrides")
+            .and_then(Yaml::as_mapping_mut)
+        {
+            overrides.values_mut().for_each(repair);
+        }
+    }
+    Ok(Some(node))
 }
 
 /// Refuse to write when another profile holds a *different* version of the same provider.
@@ -1392,6 +1423,35 @@ fn normalize_reasoning_efforts(value: &Value) -> Option<Value> {
     }
 }
 
+fn normalize_catalog_efforts(profile: &mut Value) {
+    if let Some(models) = profile.get_mut("models").and_then(Value::as_array_mut) {
+        for model in models {
+            if let Some(object) = model.as_object_mut() {
+                normalize_model_efforts(object);
+            }
+        }
+    }
+    if let Some(overrides) = profile
+        .get_mut("modelOverrides")
+        .and_then(Value::as_object_mut)
+    {
+        for model in overrides.values_mut().filter_map(Value::as_object_mut) {
+            normalize_model_efforts(model);
+        }
+    }
+}
+
+fn normalize_model_efforts(model: &mut serde_json::Map<String, Value>) {
+    if let Some(value) = model.get_mut("reasoningEfforts") {
+        match normalize_reasoning_efforts(value) {
+            Some(normalized) => *value = normalized,
+            None => {
+                model.remove("reasoningEfforts");
+            }
+        }
+    }
+}
+
 /// The native `llm-pi-ai` provider node for an editor config, and the credentials text with a new
 /// key stored under CC Switch's reference (unchanged when the key is unchanged).
 fn native_provider(
@@ -1403,6 +1463,7 @@ fn native_provider(
     let mut credentials_next = credentials_text.to_owned();
     let mut native = if config["kind"] == "dsh-catalog" {
         let mut profile = config["profile"].clone();
+        normalize_catalog_efforts(&mut profile);
         if profile.get("displayName").is_some() || config["name"].as_str() != catalog_name(id) {
             profile["displayName"] = config["name"].clone();
         }
@@ -1457,16 +1518,7 @@ fn native_provider(
             if object.get("reasoning") == Some(&Value::Bool(false)) {
                 object.insert("reasoningEfforts".into(), Value::Bool(false));
             } else {
-                if let Some(efforts) = object.get("reasoningEfforts").cloned() {
-                    match normalize_reasoning_efforts(&efforts) {
-                        Some(normalized) => {
-                            object.insert("reasoningEfforts".into(), normalized);
-                        }
-                        None => {
-                            object.remove("reasoningEfforts");
-                        }
-                    }
-                }
+                normalize_model_efforts(object);
                 if object.get("reasoning") == Some(&Value::Bool(true))
                     && !object.contains_key("reasoningEfforts")
                 {
@@ -2541,6 +2593,74 @@ mod tests {
                 None => std::env::remove_var("DSH_HOME"),
             }
         }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn catalog_rename_normalizes_legacy_efforts_across_profiles() {
+        let home = DshHome::new();
+        init_profiles(home.dir.path(), &["web", "desktop"]);
+        fs::write(
+            profile_path("web"),
+            r#"- id: llm-pi-ai
+  config:
+    providers:
+      openai-codex:
+        displayName: Original
+        models:
+          - id: sample
+            reasoningEfforts: {false: null, low: low}
+          - id: disabled
+            reasoningEfforts: false
+"#,
+        )
+        .unwrap();
+        let mut config = get_providers().unwrap()["openai-codex"].clone();
+        let expected = json!({"off": null, "low": "low"});
+        let imported = config["profile"]["models"].clone();
+        initialize_profiles(
+            &IndexMap::from([("openai-codex".into(), config.clone())]),
+            &IndexMap::new(),
+        )
+        .unwrap();
+        config["name"] = json!("Renamed");
+        save_and_commit("openai-codex", Some(config), false, || Ok(())).unwrap();
+        for name in ["web", "desktop"] {
+            let entry = provider_entry(&read_text(&profile_path(name)).unwrap()).unwrap();
+            let node = &serde_json::to_value(entry).unwrap()["config"]["providers"]["openai-codex"];
+            assert_eq!(node["displayName"], "Renamed");
+            assert_eq!(node["models"][0]["reasoningEfforts"], expected);
+            assert_eq!(node["models"][1]["reasoningEfforts"], false);
+        }
+        assert_eq!(imported[0]["reasoningEfforts"], expected);
+        let web = read_text(&profile_path("web")).unwrap();
+        let desktop = web.replace("low: low", "low: small");
+        assert!(ensure_provider_copies_agree(
+            &[profile_path("web"), profile_path("desktop")],
+            0,
+            &[web, desktop],
+            "openai-codex"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn catalog_writes_normalize_stale_overrides_without_replacing_explicit_off() {
+        let profile = json!({"modelOverrides":{
+            "a":{"reasoningEfforts":{"false":null,"low":"small"},"maxTokens":123},
+            "b":{"reasoningEfforts":{"off":"none","false":null,"high":"high"}},
+            "c":{"future":true}
+        }});
+        let config = json!({"kind":"dsh-catalog","name":"OpenAI","profile":profile});
+        let (_, node) = native_provider("openai", &config, "").unwrap();
+        assert_eq!(
+            node["modelOverrides"],
+            json!({
+                "a":{"reasoningEfforts":{"off":null,"low":"small"},"maxTokens":123},
+                "b":{"reasoningEfforts":{"off":"none","high":"high"}},
+                "c":{"future":true}
+            })
+        );
     }
 
     fn init_profiles(home: &Path, names: &[&str]) {

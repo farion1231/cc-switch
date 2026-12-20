@@ -145,7 +145,7 @@ Skills 复用现有应用同步、导入、更新和迁移机制，并沿用 Kim
 pnpm generate:dsh-catalog /绝对路径/dsh
 ```
 
-[生成脚本](../scripts/generate-dsh-catalog.mjs) 使用临时 `HOME` 和 `DSH_HOME` 启动 DSH Web，调用 `listModels` 和 `resolveModelInfo`。更新后请核对版本、官网链接和模型差异，复跑供应商测试。若插件接口或返回结构变化，请先检查脚本。
+[生成脚本](../scripts/generate-dsh-catalog.mjs) 使用临时 `HOME` 和 `DSH_HOME` 启动 DSH Web，调用 `listModels` 和 `resolveModelInfo`。后者只列出可选档位，生成时还需从 DSH 内部适配器读取 `thinkingLevelMap`，保留例如 OpenAI 的 `off → "none"` 映射。此步骤仅用于生成快照。更新后请核对版本、官网链接和模型差异，复跑供应商测试。若插件接口或返回结构变化，请先检查脚本。
 
 ## 验证记录
 

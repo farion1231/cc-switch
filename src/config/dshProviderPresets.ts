@@ -152,6 +152,12 @@ export function dshCatalogDefaults(id: string) {
     : undefined;
 }
 
+export function dshEffortEntry(
+  level: string | [string, string],
+): [string, string | null] {
+  return Array.isArray(level) ? level : [level, level === "off" ? null : level];
+}
+
 export const dshCatalogPresets = (
   Object.keys(catalog) as (keyof typeof catalog)[]
 ).map(

@@ -628,6 +628,55 @@ describe("DSH catalog", () => {
       futureSetting: true,
     });
   });
+  it("keeps the native OpenAI off value when editing another tier", async () => {
+    const submit = vi.fn();
+    render(
+      <McodeProviderForm
+        appId="dsh"
+        providerId="openai"
+        initialData={{
+          name: "OpenAI",
+          settingsConfig: {
+            kind: "dsh-catalog",
+            profile: {},
+          },
+        }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={vi.fn()}
+      />,
+    );
+    const click = (key: string) => fireEvent.click(screen.getByText(key));
+    fireEvent.click(
+      screen.getByLabelText("opencode.toggleModelDetails gpt-5.4"),
+    );
+    click("pi.form.thinkingLevelsLabel");
+    fireEvent.change(screen.getByDisplayValue("xhigh"), {
+      target: { value: "custom" },
+    });
+    click("Save");
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(
+      JSON.parse(submit.mock.calls[0][0].settingsConfig).profile.models.find(
+        (model: { id: string }) => model.id === "gpt-5.4",
+      ).reasoningEfforts,
+    ).toEqual({
+      off: "none",
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: "custom",
+    });
+    submit.mockClear();
+    fireEvent.change(screen.getByDisplayValue("custom"), {
+      target: { value: "xhigh" },
+    });
+    click("Save");
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig).profile).toEqual(
+      {},
+    );
+  });
   it("filters local DSH models, cancels or applies selection, and saves typed model settings", async () => {
     const submit = vi.fn();
     render(

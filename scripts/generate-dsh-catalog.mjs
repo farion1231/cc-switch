@@ -59,8 +59,14 @@ export function apply(ctx) {
       rows[id] = [];
       for (const model of await ctx.llm.listModels(id)) {
         const info = await ctx.llm.resolveModelInfo(id,model.id);
+        // resolveModelInfo lists selectable levels but omits their wire values.
+        const native = ctx.llm.adapters.get(id).adapter.current().models.getModel(id, model.id);
+        const levels = (info.reasoning?.efforts ?? []).map(({id: level}) => {
+          const wire = native.thinkingLevelMap?.[level];
+          return wire === undefined || (wire === level && level !== "off") ? level : [level, wire];
+        });
         rows[id].push([model.id, model.name, info.context.contextWindow,
-          model.inputModalities.includes("image"), info.reasoning?.efforts?.map(e=>e.id) ?? []]);
+          model.inputModalities.includes("image"), levels]);
       }
     }
     writeFileSync("rows.tmp", JSON.stringify(rows));
@@ -87,6 +93,15 @@ export function apply(ctx) {
     await delay(100);
   assert(existsSync(file), "DSH catalog export failed or timed out");
   const rows = JSON.parse(readFileSync(file, "utf8"));
+  assert(
+    rows.openai
+      ?.find(([id]) => id === "gpt-5.4")?.[4]
+      .some(
+        (tier) =>
+          Array.isArray(tier) && tier[0] === "off" && tier[1] === "none",
+      ),
+    "Check the DSH adapter mapping before updating the snapshot",
+  );
   const seen = new Set();
   // Website URLs are reviewed by hand. Only replace the model tuples.
   const next = source
@@ -111,7 +126,13 @@ export function apply(ctx) {
                   name &&
                   Number.isSafeInteger(context) &&
                   context > 0 &&
-                  levels.every((level) => typeof level === "string"),
+                  levels.every(
+                    (level) =>
+                      typeof level === "string" ||
+                      (Array.isArray(level) &&
+                        level.length === 2 &&
+                        level.every((part) => typeof part === "string")),
+                  ),
                 id,
               );
               return (
