@@ -73,6 +73,7 @@ mod tests {
 
     use serde_json::json;
 
+    use super::stream_check_provider;
     use super::CopilotAuthState;
     use crate::app_config::AppType;
     use crate::database::Database;
@@ -110,12 +111,16 @@ mod tests {
             .manage(CopilotAuthState(Arc::new(tokio::sync::RwLock::new(
                 CopilotAuthManager::new(home.path().to_path_buf()),
             ))))
-            .invoke_handler(tauri::generate_handler![super::stream_check_provider])
+            .invoke_handler(tauri::generate_handler![stream_check_provider])
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
             .unwrap();
+        #[cfg(any(windows, target_os = "android"))]
+        let invoke_url = "http://tauri.localhost";
+        #[cfg(not(any(windows, target_os = "android")))]
+        let invoke_url = "tauri://localhost";
         let check = |app_type: &str, provider_id: &str| {
             tauri::test::get_ipc_response(
                 &webview,
@@ -123,7 +128,7 @@ mod tests {
                     cmd: "stream_check_provider".into(),
                     callback: tauri::ipc::CallbackFn(0),
                     error: tauri::ipc::CallbackFn(1),
-                    url: "http://tauri.localhost".parse().unwrap(),
+                    url: invoke_url.parse().unwrap(),
                     body: tauri::ipc::InvokeBody::Json(
                         json!({"appType": app_type, "providerId": provider_id}),
                     ),

@@ -115,11 +115,28 @@ mod tests {
     }
 
     /// 临时 home + 临时 `COPILOT_HOME` 下跑 Copilot 的供应商服务。
+    struct SettingsReset(crate::settings::AppSettings);
+
+    impl SettingsReset {
+        fn new() -> Self {
+            let previous = crate::settings::get_settings();
+            crate::settings::update_settings(Default::default()).unwrap();
+            Self(previous)
+        }
+    }
+
+    impl Drop for SettingsReset {
+        fn drop(&mut self) {
+            crate::settings::update_settings(self.0.clone()).unwrap();
+        }
+    }
+
     fn with_copilot_home(test: impl FnOnce(&AppState, &std::path::Path)) {
         let dir = tempfile::tempdir().unwrap();
         let env = EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
         let copilot_home = dir.path().join(".copilot");
         let guard = CopilotHomeGuard::new(&copilot_home);
+        let _settings = SettingsReset::new();
         let state = AppState::new(Arc::new(Database::memory().unwrap()));
         test(&state, &copilot_home);
         drop(guard);
