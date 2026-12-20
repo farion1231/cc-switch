@@ -726,9 +726,10 @@ impl CodexGrantGuard {
 pub(crate) fn unlink_codex_and_commit(
     account_id: &str,
     owner: Option<&CodexGrantOwner>,
+    known_independent: bool,
     commit: impl FnOnce() -> Result<(), AppError>,
 ) -> Result<(), AppError> {
-    if !codex_binding_matches_for_refresh(account_id, false)? {
+    if !codex_binding_matches_for_refresh(account_id, known_independent)? {
         return commit();
     }
     edit_files_and_commit(
@@ -812,19 +813,26 @@ impl CodexGrantOwner {
 
 /// Remove the provider and its binding in a single transaction with the DB update.
 pub(crate) fn remove_codex_provider<T>(
+    home: &Path,
     expected_account: Option<&str>,
     owner: Option<&CodexGrantOwner>,
     expected_snapshot: Option<&Yaml>,
     saved_custom: bool,
     commit: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<T, AppError> {
-    let profiles: Vec<_> = target_paths()
+    let _home = crate::settings::lock_dsh_home();
+    if data_dir() != home {
+        return Err(AppError::Conflict(
+            "DSH home changed while removing Codex; retry".into(),
+        ));
+    }
+    let profiles: Vec<_> = target_paths_at(home)
         .into_iter()
         .filter(|path| path.exists())
         .collect();
-    let mut paths = vec![codex_binding_path()];
+    let mut paths = vec![home.join(".cc-switch-codex-account")];
     if expected_account.is_some() {
-        paths.push(credentials_path());
+        paths.push(home.join(".credentials.yaml"));
     }
     paths.extend(profiles.iter().cloned());
     edit_files_and_commit(
@@ -3933,10 +3941,31 @@ mod tests {
             refresh_token: "owned-refresh".into(),
             allow_legacy_match: true,
         };
+        let home = data_dir();
         let remove = |commit: fn() -> Result<(), AppError>| {
             let snapshot = codex_document_snapshot(&credential_document(&path).unwrap());
-            remove_codex_provider(Some(account), Some(&owner), Some(&snapshot), false, commit)
+            remove_codex_provider(
+                &home,
+                Some(account),
+                Some(&owner),
+                Some(&snapshot),
+                false,
+                commit,
+            )
         };
+        // A different home can contain the same account and an identical grant.
+        {
+            let _other = DshHome::new();
+            let other_profile = profile_path("web");
+            fs::create_dir_all(other_profile.parent().unwrap()).unwrap();
+            fs::write(&other_profile, before_profile).unwrap();
+            fs::write(credentials_path(), &before).unwrap();
+            fs::write(codex_binding_path(), account).unwrap();
+            assert!(matches!(remove(|| Ok(())), Err(AppError::Conflict(_))));
+            assert_eq!(read_text(&other_profile).unwrap(), before_profile);
+            assert_eq!(read_text(&credentials_path()).unwrap(), before);
+            assert_eq!(codex_binding().unwrap().as_deref(), Some(account));
+        }
         assert!(remove(|| Err(AppError::Database("test failure".into()))).is_err());
         assert_eq!(read_text(&profile).unwrap(), before_profile);
         assert_eq!(read_text(&path).unwrap(), before);
@@ -4230,7 +4259,7 @@ mod tests {
         .to_string();
         fs::write(&credentials, &grant).unwrap();
         fs::write(codex_binding_path(), account).unwrap();
-        unlink_codex_and_commit(account, None, || Ok(())).unwrap();
+        unlink_codex_and_commit(account, None, false, || Ok(())).unwrap();
         assert!(codex_binding().unwrap().is_none());
         assert_eq!(read_text(&credentials).unwrap(), grant);
     }

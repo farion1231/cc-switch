@@ -7585,11 +7585,16 @@ impl ProviderService {
             .db
             .get_provider_by_id(id, &AppType::Dsh)?
             .is_some_and(|row| crate::dsh_config::provider_is_custom_codex(&row.settings_config));
-        let account = crate::dsh_config::codex_binding()?;
+        let home = crate::dsh_config::data_dir();
+        let account = crate::dsh_config::codex_binding_at(&home)?;
         let prepared = account
             .as_deref()
             .map(|id| {
-                futures::executor::block_on(state.codex_oauth_manager.prepare_dsh_grant_removal(id))
+                futures::executor::block_on(
+                    state
+                        .codex_oauth_manager
+                        .prepare_dsh_grant_removal(&home, id),
+                )
             })
             .transpose()?;
         let (owner, snapshot) = match prepared.as_ref() {
@@ -7597,6 +7602,7 @@ impl ProviderService {
             None => (None, None),
         };
         crate::dsh_config::remove_codex_provider(
+            &home,
             account.as_deref(),
             owner,
             snapshot,

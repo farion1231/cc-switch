@@ -37,6 +37,7 @@ vi.mock("@/components/ui/dialog", () => ({
   ),
 }));
 
+let closeForm: () => void;
 let mockFormValues: ProviderFormValues;
 let mockHasPresetSelector = false;
 // 表单把预设投影到配置文件上之后交给对话框的底（Codex、Gemini CLI、Grok Build）。
@@ -53,6 +54,7 @@ let universalProps: {
 
 vi.mock("@/components/providers/forms/ProviderForm", () => ({
   ProviderForm: ({
+    onCancel,
     onSubmit,
     onSubmittingChange,
     onStackLayoutChange,
@@ -61,6 +63,7 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
     onUniversalPresetSelect,
     onManageUniversalProviders,
   }: {
+    onCancel: () => void;
     onSubmit: (values: ProviderFormValues) => void;
     onSubmittingChange?: (submitting: boolean) => void;
     onStackLayoutChange?: (stackLayout: boolean) => void;
@@ -72,6 +75,7 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
     onUniversalPresetSelect?: unknown;
     onManageUniversalProviders?: unknown;
   }) => {
+    closeForm = onCancel;
     const presetStep = usePresetStep();
     const registerSelector = presetStep?.registerSelector;
     universalProps = { onUniversalPresetSelect, onManageUniversalProviders };
@@ -204,6 +208,22 @@ describe("AddProviderDialog", () => {
     expect(
       await screen.findByRole("button", { name: "common.add" }),
     ).toBeEnabled();
+  });
+
+  it("ignores a DSH bind completion from a previous add session", () => {
+    const props = {
+      appId: "dsh" as const,
+      onOpenChange: vi.fn(),
+      onSubmit: vi.fn(),
+    };
+    const { rerender } = render(<AddProviderDialog open {...props} />);
+    const previous = closeForm;
+    rerender(<AddProviderDialog open={false} {...props} />);
+    rerender(<AddProviderDialog open {...props} />);
+    act(() => previous());
+    expect(props.onOpenChange).not.toHaveBeenCalled();
+    act(() => closeForm());
+    expect(props.onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it("ignores a closed Claude request when loading the next opening's form", async () => {

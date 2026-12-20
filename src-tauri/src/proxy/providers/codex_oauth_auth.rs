@@ -1313,6 +1313,7 @@ impl CodexOAuthManager {
 
     pub(crate) async fn prepare_dsh_grant_removal(
         &self,
+        home: &std::path::Path,
         account_id: &str,
     ) -> Result<
         (
@@ -1332,11 +1333,9 @@ impl CodexOAuthManager {
             .await
             .get(account_id)
             .and_then(CodexAccountData::dsh_grant_owner);
-        let snapshot = crate::dsh_config::CodexGrantGuard::acquire_for_binding(
-            &crate::dsh_config::data_dir(),
-            Some(account_id),
-        )?
-        .snapshot();
+        let snapshot =
+            crate::dsh_config::CodexGrantGuard::acquire_for_binding(home, Some(account_id))?
+                .snapshot();
         Ok((owner, snapshot))
     }
 
@@ -2259,12 +2258,16 @@ impl CodexOAuthManager {
         // have been removed as one lifecycle transition.
         let _lifecycle = self.lifecycle_lock.write().await;
 
-        let (managed_id_token, dsh_owner) = {
+        let (managed_id_token, dsh_owner, known_independent) = {
             let accounts = self.accounts.read().await;
             let account = accounts
                 .get(account_id)
                 .ok_or_else(|| CodexOAuthError::AccountNotFound(account_id.to_string()))?;
-            (account.id_token.clone(), account.dsh_grant_owner())
+            (
+                account.id_token.clone(),
+                account.dsh_grant_owner(),
+                account.dsh_participant == Some(false),
+            )
         };
         // Explicit Auth Center removal means credentials for this managed
         // account must leave the machine. Content matching intentionally also
@@ -2275,9 +2278,12 @@ impl CodexOAuthManager {
             managed_id_token.as_deref(),
         )
         .map_err(|error| CodexOAuthError::TokenFetchFailed(error.to_string()))?;
-        crate::dsh_config::unlink_codex_and_commit(account_id, dsh_owner.as_ref(), || {
-            crate::codex_config::clear_codex_live_auth_for_managed_account(account_id)
-        })
+        crate::dsh_config::unlink_codex_and_commit(
+            account_id,
+            dsh_owner.as_ref(),
+            known_independent,
+            || crate::codex_config::clear_codex_live_auth_for_managed_account(account_id),
+        )
         .map_err(|error| CodexOAuthError::IoError(error.to_string()))?;
 
         {
@@ -2373,7 +2379,7 @@ impl CodexOAuthManager {
             Ok(())
         };
         if let Some(id) = binding.as_deref() {
-            crate::dsh_config::unlink_codex_and_commit(id, owner.as_ref(), clear_cli)
+            crate::dsh_config::unlink_codex_and_commit(id, owner.as_ref(), false, clear_cli)
         } else {
             clear_cli()
         }
@@ -3944,6 +3950,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(bundle.refresh_token, "rotated");
+        for id in ["bound", "legacy"] {
+            assert!(matches!(
+                manager.remove_account(id).await,
+                Err(CodexOAuthError::IoError(_))
+            ));
+        }
+        manager.remove_account("independent").await.unwrap();
+        assert_eq!(manager.list_accounts().await.len(), 2);
+        assert_eq!(
+            std::fs::read(dsh.join(".credentials.yaml")).unwrap(),
+            [0xff]
+        );
     }
 
     #[tokio::test]
@@ -4758,7 +4776,7 @@ mod tests {
             .await
             .unwrap();
         let (owner, _) = manager
-            .prepare_dsh_grant_removal("fixture-account")
+            .prepare_dsh_grant_removal(&crate::dsh_config::data_dir(), "fixture-account")
             .await
             .unwrap();
         assert_eq!(owner.unwrap().workspace, "fixture-workspace");
@@ -4930,7 +4948,7 @@ mod tests {
             cached
         );
         assert!(manager
-            .prepare_dsh_grant_removal("fixture-account")
+            .prepare_dsh_grant_removal(&crate::dsh_config::data_dir(), "fixture-account")
             .await
             .is_ok());
         std::fs::write(&cli, repaired.to_string()).unwrap();

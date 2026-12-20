@@ -213,6 +213,7 @@ export function AddProviderDialog({
   }, [open, appId, t]);
 
   const closeDialog = useCallback(() => {
+    if (currentFormSessionToken.current !== formSessionToken) return;
     setAuthSettingsTarget(null);
     // 表单每次打开都会重新投影；这里清掉，免得下次打开时先用上一次的底。
     setDraftEditorBaseState({ token: formSessionToken, value: null });
@@ -510,9 +511,7 @@ export function AddProviderDialog({
           ...providerData,
           ...(editorBase ? { editorSave: { ...editorBase, onConflict } } : {}),
         });
-        if (currentFormSessionToken.current === formSessionToken) {
-          closeDialog();
-        }
+        closeDialog();
       };
       await submitWithConflictRetry(submit);
     },
@@ -524,7 +523,6 @@ export function AddProviderDialog({
       projectsDraft,
       draftEditorBase,
       submitWithConflictRetry,
-      formSessionToken,
     ],
   );
 
