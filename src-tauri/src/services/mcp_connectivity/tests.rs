@@ -39,6 +39,22 @@ fn initialize_result(request: &Value) -> Value {
     }})
 }
 
+#[test]
+fn sse_parser_handles_fragmented_chunks_crlf_and_multiline_data() {
+    let mut parser = SseEventParser::default();
+    parser.feed(b"event: endpo");
+    assert!(parser.next_event().unwrap().is_none());
+    parser.feed(b"int\r\ndata: /messages\r\n\r\n");
+    let endpoint = parser.next_event().unwrap().unwrap();
+    assert_eq!(endpoint.event.as_deref(), Some("endpoint"));
+    assert_eq!(endpoint.data, "/messages");
+
+    parser.feed(b": keepalive\ndata: first\ndata: second\n\n");
+    let message = parser.next_event().unwrap().unwrap();
+    assert_eq!(message.event, None);
+    assert_eq!(message.data, "first\nsecond");
+}
+
 async fn http_message(
     State(state): State<MockServer>,
     headers: HeaderMap,
