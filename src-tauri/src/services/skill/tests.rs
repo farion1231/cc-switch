@@ -4882,6 +4882,33 @@ fn agy_skills_dir_honors_override_dir() {
     crate::settings::update_settings(prev).expect("restore settings");
 }
 
+#[test]
+#[serial_test::serial]
+fn opencode_skills_dir_honors_override_dir() {
+    let dir = tempdir().expect("tempdir");
+    let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+    let prev = crate::settings::get_settings();
+
+    let mut cleared = prev.clone();
+    cleared.opencode_config_dir = None;
+    crate::settings::update_settings(cleared).expect("clear override");
+    let default_resolved =
+        SkillService::get_app_skills_dir(&AppType::OpenCode).expect("resolve default opencode dir");
+    assert_eq!(
+        default_resolved,
+        dir.path().join(".config").join("opencode").join("skills")
+    );
+
+    let custom_dir = dir.path().join("custom-opencode");
+    let mut next = prev.clone();
+    next.opencode_config_dir = Some(custom_dir.to_string_lossy().into_owned());
+    crate::settings::update_settings(next).expect("save override");
+    let resolved =
+        SkillService::get_app_skills_dir(&AppType::OpenCode).expect("resolve opencode skills dir");
+    crate::settings::update_settings(prev).expect("restore settings");
+    assert_eq!(resolved, custom_dir.join("skills"));
+}
+
 #[cfg(unix)]
 #[test]
 fn update_skips_external_pi_symlink_instead_of_failing() {

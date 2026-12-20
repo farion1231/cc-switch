@@ -489,7 +489,8 @@
       "migrationFinished": "已遷入 {{count}} 個舊會話，重新啟動 Codex 後即可繼續",
       "migrationFailed": "遷入舊會話失敗：{{error}}。下次啟動 CC Switch 會自動重試"
     },
-    "agyRestartRequired": "切換成功。新開的 agy 立即生效，Antigravity 桌面版重新啟動後生效"
+    "agyRestartRequired": "切換成功。新開的 agy 立即生效，Antigravity 桌面版重新啟動後生效",
+    "opencodeDesktopRestartHint": "新開的 OpenCode CLI 立即生效；OpenCode Desktop 需重新啟動後生效"
   },
   "confirm": {
     "deleteProvider": "刪除供應商",
@@ -4655,6 +4656,7 @@
     "workbuddyHelp": "WorkBuddy 是桌面應用，不能在這裡安裝或升級，它會自己更新；CC Switch 透過所選版本的設定檔（~/.workbuddy/models.json 或國際版 ~/.workbuddy-ai/models.json）接入。",
     "agyDesktopHelp": "Antigravity 桌面應用程式會自行更新，無法在這裡安裝或解除安裝；它與 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 與提示詞設定，並在側欄共用同一個 Antigravity 入口，是否顯示由上方 Antigravity CLI 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
     "dshDesktopHelp": "DeepSeek Harness 桌面應用程式會自行更新（連同其隨附的 dsh 命令列），無法在這裡安裝或解除安裝；它與 DeepSeek Harness CLI 共用 ~/.dsh 下的設定、MCP、Skills 與提示詞，並在側欄共用同一個 DeepSeek Harness 入口，是否顯示由上方 DeepSeek Harness 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
+    "opencodeDesktopHelp": "OpenCode 桌面應用程式會自行更新（連同其隨附的 opencode-cli 命令列），無法在這裡安裝或解除安裝；它與 OpenCode CLI 共用 ~/.config/opencode 下的設定、MCP、Skills 與提示詞，並在側欄共用同一個 OpenCode 入口，是否顯示由上方 OpenCode 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
     "zcodeHelp": "ZCode 是桌面應用程式，無法在此安裝或升級，由它自行更新。CC Switch 透過設定檔（~/.zcode/v2/provider_config.json）與它對接。",
     "desktopUnsupported": "目前系統不支援",
     "desktopConnected": "已接入",

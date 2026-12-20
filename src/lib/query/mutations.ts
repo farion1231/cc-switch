@@ -28,6 +28,11 @@ import {
 } from "@/lib/query/subscription";
 import { GROKBUILD_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 import { appHas } from "@/config/appSpecs";
+import {
+  isOpencodeProviderIdLiveInCache,
+  isOpencodeProviderLiveInCache,
+  opencodeDesktopRestartDescription,
+} from "@/utils/opencodeDesktopHint";
 import { qoderEdition } from "@/config/qoder";
 import { workbuddyEdition } from "@/config/workbuddy";
 
@@ -64,7 +69,11 @@ export const useAddProviderMutation = (appId: AppId) => {
         if (!officialProvider) {
           throw new Error("Claude Desktop official provider was not created");
         }
-        return { provider: officialProvider, alreadyExisted: !inserted };
+        return {
+          provider: officialProvider,
+          alreadyExisted: !inserted,
+          liveTarget: undefined,
+        };
       }
 
       if (appId === "grokbuild" && ensureGrokBuildOfficialSeed) {
@@ -74,7 +83,11 @@ export const useAddProviderMutation = (appId: AppId) => {
         if (!officialProvider) {
           throw new Error("Grok Build official provider was not created");
         }
-        return { provider: officialProvider, alreadyExisted: !inserted };
+        return {
+          provider: officialProvider,
+          alreadyExisted: !inserted,
+          liveTarget: undefined,
+        };
       }
 
       let id: string;
@@ -110,7 +123,7 @@ export const useAddProviderMutation = (appId: AppId) => {
       delete (newProvider as any).providerKey;
 
       await providersApi.add(newProvider, appId, liveTarget, editorSave);
-      return { provider: newProvider, alreadyExisted: false };
+      return { provider: newProvider, alreadyExisted: false, liveTarget };
     },
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
@@ -165,12 +178,20 @@ export const useAddProviderMutation = (appId: AppId) => {
           },
         );
       } else {
+        const isOmoCategory =
+          result.provider.category === "omo" ||
+          result.provider.category === "omo-slim";
+        const restartHint =
+          result.liveTarget !== false && !isOmoCategory
+            ? opencodeDesktopRestartDescription(queryClient, appId, t)
+            : undefined;
         toast.success(
           t("notifications.providerAdded", {
             defaultValue: "供应商已添加",
           }),
           {
             closeButton: true,
+            ...(restartHint ? { description: restartHint } : {}),
           },
         );
       }
@@ -234,6 +255,10 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       return provider;
     },
     onSuccess: async (provider, variables) => {
+      const touchedLive =
+        appId === "opencode" &&
+        (!variables.originalId || variables.originalId === provider.id) &&
+        isOpencodeProviderLiveInCache(queryClient, provider);
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
       await queryClient.invalidateQueries({
         queryKey: usageKeys.script(provider.id, appId),
@@ -254,12 +279,16 @@ export const useUpdateProviderMutation = (appId: AppId) => {
       if (appId === "zcode") {
         await invalidateZcodeProviderCaches(queryClient);
       }
+      const restartHint = touchedLive
+        ? opencodeDesktopRestartDescription(queryClient, appId, t)
+        : undefined;
       toast.success(
         t("notifications.updateSuccess", {
           defaultValue: "供应商更新成功",
         }),
         {
           closeButton: true,
+          ...(restartHint ? { description: restartHint } : {}),
         },
       );
     },
@@ -315,7 +344,10 @@ export const useDeleteProviderMutation = (appId: AppId) => {
     mutationFn: async (providerId: string) => {
       await providersApi.delete(providerId, appId);
     },
-    onSuccess: async () => {
+    onSuccess: async (_data, providerId) => {
+      const touchedLive =
+        appId === "opencode" &&
+        isOpencodeProviderIdLiveInCache(queryClient, providerId);
       await queryClient.invalidateQueries({ queryKey: ["providers", appId] });
 
       if (appId === "opencode") {
@@ -354,12 +386,16 @@ export const useDeleteProviderMutation = (appId: AppId) => {
         );
       }
 
+      const restartHint = touchedLive
+        ? opencodeDesktopRestartDescription(queryClient, appId, t)
+        : undefined;
       toast.success(
         t("notifications.deleteSuccess", {
           defaultValue: "供应商已删除",
         }),
         {
           closeButton: true,
+          ...(restartHint ? { description: restartHint } : {}),
         },
       );
     },

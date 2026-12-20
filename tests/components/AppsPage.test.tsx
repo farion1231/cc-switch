@@ -1376,6 +1376,207 @@ describe("AppsPage visibility column", () => {
       }
     },
   );
+
+  it.each([false, true])(
+    "shows Desktop under an installed OpenCode CLI only when Desktop is installed (%s)",
+    async (desktopInstalled) => {
+      missing.clear();
+      mocks.opencodeDesktopStatus.installed = desktopInstalled;
+
+      await renderApps();
+
+      expect(rowApps("appsPage.sectionInstalled")).toContain("opencode");
+      const row = card("OpenCode");
+      expect(row.getAllByRole("switch")).toHaveLength(1);
+      expect(row.queryByText("OpenCode Desktop") !== null).toBe(
+        desktopInstalled,
+      );
+    },
+  );
+
+  it("attaches OpenCode Desktop detection under OpenCode and shares the single sidebar switch", async () => {
+    vi.resetModules();
+    missing.clear();
+    missing.add("opencode");
+    mocks.opencodeDesktopStatus = {
+      supported: true,
+      installed: true,
+      version: "2.6.4",
+      installPath:
+        "C:\\Users\\me\\AppData\\Local\\Programs\\ai.opencode.desktop\\opencode-desktop.exe",
+    };
+    mocks.settings = { visibleApps: { claude: true, opencode: true } };
+
+    await renderApps();
+
+    expect(rowApps("appsPage.sectionInstalled")).toContain("opencode");
+    expect(
+      screen.queryByRole("region", { name: "appsPage.sectionNotInstalled" }),
+    ).toBeNull();
+
+    const opencodeRow = card("OpenCode");
+    const switches = opencodeRow.getAllByRole("switch");
+    expect(switches).toHaveLength(1);
+    expect(
+      opencodeRow.getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeInTheDocument();
+    const subRow = document.querySelector(
+      '[data-tool-row="opencode"] [data-desktop-subrow="opencode"]',
+    ) as HTMLElement;
+    expect(subRow).not.toBeNull();
+    const glyphs = Array.from(
+      document.querySelectorAll(
+        '[data-tool-row="opencode"] [data-app-glyph="opencode"]',
+      ),
+    );
+    expect(glyphs).toHaveLength(2);
+    expect(glyphs[0]).toHaveAttribute("data-app-glyph-badge", "terminal");
+    const desktopGlyph = subRow.querySelector('[data-app-glyph="opencode"]');
+    expect(desktopGlyph).toBe(glyphs[1]);
+    expect(desktopGlyph).toHaveAttribute("data-app-glyph-badge", "desktop");
+    expect(within(subRow).getByText("OpenCode Desktop")).toBeInTheDocument();
+    expect(within(subRow).getByText("2.6.4")).toBeInTheDocument();
+    expect(
+      within(subRow).getByText(
+        "C:\\Users\\me\\AppData\\Local\\Programs\\ai.opencode.desktop\\opencode-desktop.exe",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(subRow).getByRole("button", { name: "OpenCode Desktop" }),
+    ).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.click(switches[0]);
+    expect(mocks.updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        visibleApps: expect.objectContaining({ opencode: false }),
+      }),
+    );
+  });
+
+  it("groups OpenCode under not-installed when neither CLI nor Desktop is present and refreshes Desktop status on check", async () => {
+    vi.resetModules();
+    missing.clear();
+    missing.add("opencode");
+    mocks.opencodeDesktopStatus = {
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
+    };
+
+    await renderApps();
+
+    expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["opencode"]);
+    const subRow = document.querySelector(
+      '[data-tool-row="opencode"] [data-desktop-subrow="opencode"]',
+    ) as HTMLElement;
+    expect(subRow).not.toBeNull();
+    expect(
+      within(subRow).getByText("appsPage.notDetected"),
+    ).toBeInTheDocument();
+
+    const callsBefore = mocks.getOpencodeDesktopStatus.mock.calls.length;
+    await userEvent.click(
+      screen.getByRole("button", { name: /appsPage\.checkUpdates/ }),
+    );
+    await waitFor(() =>
+      expect(mocks.getOpencodeDesktopStatus.mock.calls.length).toBeGreaterThan(
+        callsBefore,
+      ),
+    );
+  });
+
+  it("reports a broken CLI bundled with OpenCode Desktop without offering to change it", async () => {
+    missing.clear();
+    const getVersions = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await getVersions(tools)) as ToolVersions).map((tool) =>
+        tool.name === "opencode"
+          ? {
+              ...tool,
+              version: null,
+              latest_version: null,
+              installed_but_broken: true,
+              error: "opencode-cli exited with code 1",
+            }
+          : tool,
+      ),
+    );
+    mocks.getToolInstallationReports.mockImplementation(
+      async (tools: string[]) =>
+        tools.map((tool) =>
+          tool === "opencode"
+            ? {
+                ...report(tool),
+                unmanaged: true,
+                update_plan: null,
+                installs: [
+                  {
+                    path: "/usr/share/opencode/opencode-cli",
+                    version: null,
+                    runnable: false,
+                    error: null,
+                    source: "desktop",
+                    is_path_default: true,
+                  },
+                ],
+              }
+            : report(tool),
+        ),
+    );
+    await renderApps();
+
+    const row = card("OpenCode");
+    expect(await row.findByText("OpenCode Desktop")).toBeVisible();
+    expect(row.getByText("appsPage.notRunnable")).toBeVisible();
+    expect(row.getByText(/opencode-cli exited with code 1/)).toBeVisible();
+    expect(
+      row.queryByRole("button", {
+        name: /settings\.tool(Install|Update|Uninstall)/,
+      }),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["windows", true],
+    ["wsl", false],
+  ])(
+    "counts OpenCode Desktop as installed in the install dialog on %s: %s",
+    async (env_type, expected) => {
+      const platform = vi
+        .spyOn(navigator, "userAgent", "get")
+        .mockReturnValue("Windows NT 10.0");
+      missing.clear();
+      missing.add("opencode");
+      mocks.opencodeDesktopStatus.installed = true;
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        ((await getVersions(tools)) as ToolVersions).map((tool) =>
+          tool.name === "opencode"
+            ? {
+                ...tool,
+                env_type,
+                wsl_distro: env_type === "wsl" ? "Ubuntu" : null,
+              }
+            : tool,
+        ),
+      );
+      try {
+        const user = userEvent.setup();
+        await renderApps();
+        const dialog = await openInstallCommands(user);
+        await user.click(dialog.getByRole("button", { name: "OpenCode" }));
+        if (env_type === "wsl")
+          await user.click(dialog.getByRole("button", { name: "WSL" }));
+        expect(
+          dialog.queryByText("appsPage.installAlreadyInstalled") !== null,
+        ).toBe(expected);
+      } finally {
+        platform.mockRestore();
+      }
+    },
+  );
 });
 
 describe("AppsPage Qoder edition", () => {

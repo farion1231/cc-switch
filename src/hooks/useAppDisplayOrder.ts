@@ -8,6 +8,9 @@ import type {
 } from "@/lib/api/settings";
 import { providersApi } from "@/lib/api/providers";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
+import { OPENCODE_DESKTOP_STATUS_QUERY_KEY } from "@/utils/opencodeDesktopHint";
+
+export { OPENCODE_DESKTOP_STATUS_QUERY_KEY };
 import { orderAppIds } from "@/config/appConfig";
 import { APP_IDS } from "@/config/appSpecs";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
@@ -203,6 +206,7 @@ function resolveAppInstalledStatus(
     zcodeInstalled: boolean | null;
     agyDesktopInstalled: boolean | null;
     dshDesktopInstalled: boolean | null;
+    opencodeDesktopInstalled: boolean | null;
   },
 ): boolean | null {
   if (app === "claude-desktop") return ctx.desktopInstalled;
@@ -232,6 +236,13 @@ function resolveAppInstalledStatus(
     if (cliInstalled === true) return true;
     if (ctx.dshDesktopInstalled === null || cliInstalled === null) return null;
     return ctx.dshDesktopInstalled;
+  }
+  if (tool === "opencode") {
+    if (cliInstalled === true) return true;
+    if (ctx.opencodeDesktopInstalled === null || cliInstalled === null) {
+      return null;
+    }
+    return ctx.opencodeDesktopInstalled;
   }
   return cliInstalled;
 }
@@ -330,6 +341,24 @@ export function useAppDisplayOrder(
       enabled: inTauri,
     });
 
+  const {
+    data: opencodeDesktopStatus,
+    isPending: isOpencodeDesktopStatusPending,
+  } = useQuery({
+    queryKey: OPENCODE_DESKTOP_STATUS_QUERY_KEY,
+    queryFn: () =>
+      typeof settingsApi?.getOpencodeDesktopStatus === "function"
+        ? settingsApi.getOpencodeDesktopStatus()
+        : Promise.resolve({
+            supported: false,
+            installed: false,
+            version: null,
+            installPath: null,
+          }),
+    staleTime: 30_000,
+    enabled: inTauri,
+  });
+
   const edition = qoderEdition(settings, language);
   const qoderTool = qoderToolId(edition);
   const appOrder = settings?.appOrder;
@@ -371,6 +400,12 @@ export function useAppDisplayOrder(
       : !inTauri || isDshDesktopStatusPending
         ? null
         : false;
+  const opencodeDesktopInstalled =
+    opencodeDesktopStatus !== undefined
+      ? Boolean(opencodeDesktopStatus.installed)
+      : !inTauri || isOpencodeDesktopStatusPending
+        ? null
+        : false;
 
   const liveMap = useMemo(() => {
     const map: Partial<Record<AppId, boolean | null>> = {};
@@ -385,6 +420,7 @@ export function useAppDisplayOrder(
         zcodeInstalled,
         agyDesktopInstalled,
         dshDesktopInstalled,
+        opencodeDesktopInstalled,
       });
     }
     return map;
@@ -394,6 +430,7 @@ export function useAppDisplayOrder(
     desktopInstalled,
     dshDesktopInstalled,
     installReports,
+    opencodeDesktopInstalled,
     overviews,
     qoderTool,
     toolVersionByName,

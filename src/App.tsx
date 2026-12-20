@@ -31,6 +31,7 @@ import {
 } from "@/lib/query/subscription";
 import { providersQueryOptions, useProvidersQuery } from "@/lib/query/queries";
 import { useSettingsQuery } from "@/lib/query/settings";
+import { opencodeDesktopRestartDescription } from "@/utils/opencodeDesktopHint";
 import { proxyKeys } from "@/lib/query/proxy";
 import { piApi } from "@/lib/api/pi";
 import { providersApi } from "@/lib/api/providers";
@@ -510,9 +511,13 @@ function App() {
         error,
       );
     });
+    const restartHint = opencodeDesktopRestartDescription(queryClient, app, t);
     toast.success(
       t("notifications.addToConfigSuccess", { defaultValue: "已添加到配置" }),
-      { closeButton: true },
+      {
+        closeButton: true,
+        ...(restartHint ? { description: restartHint } : {}),
+      },
     );
   };
 
@@ -520,7 +525,15 @@ function App() {
   const handleDisableOmo = () => {
     disableOmoMutation.mutate(undefined, {
       onSuccess: () => {
-        toast.success(t("omo.disabled", { defaultValue: "OMO 已停用" }));
+        const restartHint = opencodeDesktopRestartDescription(
+          queryClient,
+          "opencode",
+          t,
+        );
+        toast.success(
+          t("omo.disabled", { defaultValue: "OMO 已停用" }),
+          restartHint ? { description: restartHint } : undefined,
+        );
       },
       onError: (error: Error) => {
         toast.error(
@@ -537,7 +550,15 @@ function App() {
   const handleDisableOmoSlim = () => {
     disableOmoSlimMutation.mutate(undefined, {
       onSuccess: () => {
-        toast.success(t("omo.disabled", { defaultValue: "OMO 已停用" }));
+        const restartHint = opencodeDesktopRestartDescription(
+          queryClient,
+          "opencode",
+          t,
+        );
+        toast.success(
+          t("omo.disabled", { defaultValue: "OMO 已停用" }),
+          restartHint ? { description: restartHint } : undefined,
+        );
       },
       onError: (error: Error) => {
         toast.error(
@@ -1198,6 +1219,11 @@ function App() {
           error,
         );
       });
+      const restartHint = opencodeDesktopRestartDescription(
+        queryClient,
+        activeApp,
+        t,
+      );
       toast.success(
         appHas(activeApp, "piFamily")
           ? t(`${activeApp}.provider.removed`, {
@@ -1206,7 +1232,10 @@ function App() {
           : t("notifications.removeFromConfigSuccess", {
               defaultValue: "已从配置移除",
             }),
-        { closeButton: true },
+        {
+          closeButton: true,
+          ...(restartHint ? { description: restartHint } : {}),
+        },
       );
     } else {
       try {

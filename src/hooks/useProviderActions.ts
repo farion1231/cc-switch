@@ -38,6 +38,7 @@ import { supportsOfficialProxyTakeover } from "@/utils/providerCapabilities";
 import { getRoutingReason } from "@/utils/routingReason";
 import { logFrontendInfo } from "@/lib/frontendLogger";
 import { codexHistorySplitToastExtras } from "@/utils/codexHistorySplitHint";
+import { opencodeDesktopRestartDescription } from "@/utils/opencodeDesktopHint";
 import { appHas } from "@/config/appSpecs";
 
 /**
@@ -339,8 +340,14 @@ export function useProviderActions(
           const message = result?.route
             ? routeSwitchNotification(result.route, activeApp, provider.name, t)
             : t(messageKey, { defaultValue: defaultMessage });
+          const restartHint = opencodeDesktopRestartDescription(
+            queryClient,
+            activeApp,
+            t,
+          );
           toast.success(message, {
             closeButton: true,
+            ...(restartHint ? { description: restartHint } : {}),
             ...splitExtras,
           });
         } else if (splitExtras?.description) {
@@ -354,7 +361,14 @@ export function useProviderActions(
         // 错误提示由 mutation 处理
       }
     },
-    [switchProviderMutation, syncClaudePlugin, activeApp, isProxyTakeover, t],
+    [
+      switchProviderMutation,
+      syncClaudePlugin,
+      activeApp,
+      isProxyTakeover,
+      queryClient,
+      t,
+    ],
   );
 
   // 删除供应商

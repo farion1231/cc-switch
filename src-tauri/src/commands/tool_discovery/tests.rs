@@ -292,6 +292,7 @@ mod unmanaged_native_update {
 
 // Runs on Windows too: there a multi-segment join keeps the `/`.
 #[test]
+#[serial_test::serial]
 fn home_search_paths_use_native_separators() {
     // `PathBuf` equality ignores the separator, so compare the raw strings:
     // on Windows `home.join(".local/bin")` displays as `...\.local/bin` (#10454).
@@ -354,6 +355,33 @@ fn home_search_paths_use_native_separators() {
         );
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        assert!(!has_path(
+            &opencode_paths,
+            Path::new("/Applications/OpenCode.app/Contents/Resources")
+        ));
+        assert!(!has_path(
+            &opencode_paths,
+            &home
+                .join("Applications")
+                .join("OpenCode.app")
+                .join("Contents")
+                .join("Resources")
+        ));
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        for desktop_dir in [
+            "/usr/share/opencode",
+            "/opt/OpenCode",
+            "/opt/OpenCode/resources",
+        ] {
+            assert!(!has_path(&opencode_paths, Path::new(desktop_dir)));
+        }
+    }
+
     #[cfg(target_os = "windows")]
     {
         let openclaw_paths = tool_install_search_paths("openclaw");
@@ -373,6 +401,14 @@ fn home_search_paths_use_native_separators() {
                 &copilot_msi_dir
             ));
             assert!(!has_path(&claude_paths, &copilot_msi_dir));
+
+            // OpenCode Desktop does not add its bundled CLI to global PATH;
+            // CLI discovery must not proactively scan Desktop-private directories.
+            for dir_name in ["ai.opencode.desktop", "@opencode-aidesktop"] {
+                let desktop_dir = local.join("Programs").join(dir_name);
+                assert!(!has_path(&opencode_paths, &desktop_dir));
+                assert!(!has_path(&claude_paths, &desktop_dir));
+            }
         }
         let program_data = std::env::var_os("ProgramData")
             .map(PathBuf::from)
@@ -1929,6 +1965,39 @@ fn windows_opencode_desktop_sidecar_resolution() {
         windows_preferred_path_default("opencode", &raw, None),
         Some(standalone)
     );
+
+    // 4. OpenCode Desktop v2.6.x (`opencode-desktop.exe` + root `opencode-cli.exe`, no `opencode.exe`)
+    // must NOT emit `opencode-cli.exe` or `opencode-desktop.exe` in `tool_executable_candidates`.
+    let v26_dir = tempfile::tempdir().unwrap();
+    let v26_gui = v26_dir.path().join("opencode-desktop.exe");
+    let v26_sidecar = v26_dir.path().join("opencode-cli.exe");
+    std::fs::write(&v26_gui, "").unwrap();
+    std::fs::write(&v26_sidecar, "").unwrap();
+    let v26_candidates = tool_executable_candidates("opencode", v26_dir.path());
+    assert!(
+        !v26_candidates.contains(&v26_sidecar) && !v26_candidates.contains(&v26_gui),
+        "v2.6 Desktop directory without opencode.exe must not emit sidecar or GUI: {v26_candidates:?}"
+    );
+
+    // 5. OpenCode Desktop v2.6.x without sidecar must not emit the GUI exe either.
+    let v26_no_sidecar_dir = tempfile::tempdir().unwrap();
+    let v26_no_sidecar_gui = v26_no_sidecar_dir.path().join("opencode-desktop.exe");
+    std::fs::write(&v26_no_sidecar_gui, "").unwrap();
+    let v26_no_sidecar_candidates =
+        tool_executable_candidates("opencode", v26_no_sidecar_dir.path());
+    assert!(
+        !v26_no_sidecar_candidates.contains(&v26_no_sidecar_gui),
+        "v2.6 Desktop GUI without sidecar must not be emitted: {v26_no_sidecar_candidates:?}"
+    );
+
+    // 6. Stray `opencode-cli.exe` without a GUI exe is not emitted as a candidate.
+    let stray_dir = tempfile::tempdir().unwrap();
+    let stray_cli = stray_dir.path().join("opencode-cli.exe");
+    std::fs::write(&stray_cli, "").unwrap();
+    assert!(
+        !tool_executable_candidates("opencode", stray_dir.path()).contains(&stray_cli),
+        "stray opencode-cli.exe without GUI exe must not be emitted"
+    );
 }
 
 #[cfg(target_os = "windows")]
@@ -2078,17 +2147,17 @@ fn dsh_desktop_cli_is_recognized_and_never_upgraded_here() {
         std::fs::write(&real, "#!/bin/sh\n").unwrap();
         let launcher = dir.path().join("usr/local/bin/dsh");
         assert_ne!(
-            infer_install_source_for_tool("dsh", &launcher, &real),
+            infer_install_source_for_install("dsh", &launcher, &real),
             "desktop"
         );
 
         std::fs::write(cli.join("command-manager.js"), "").unwrap();
         assert_eq!(
-            infer_install_source_for_tool("dsh", &launcher, &real),
+            infer_install_source_for_install("dsh", &launcher, &real),
             "desktop"
         );
         assert_ne!(
-            infer_install_source_for_tool("codex", &launcher, &real),
+            infer_install_source_for_install("codex", &launcher, &real),
             "desktop"
         );
         assert!(
@@ -2125,22 +2194,234 @@ fn opencode_desktop_sidecar_needs_the_gui_layout() {
         std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
         std::fs::write(&sidecar, b"").unwrap();
         assert_eq!(
-            infer_install_source_for_tool("opencode", &sidecar, &sidecar),
+            infer_install_source_for_install("opencode", &sidecar, &sidecar),
             "desktop"
         );
         assert_ne!(
-            infer_install_source_for_tool("codex", &sidecar, &sidecar),
+            infer_install_source_for_install("codex", &sidecar, &sidecar),
             "desktop"
         );
     }
-    // 不和 GUI 在一起的 opencode-cli.exe 不算 Desktop 自带
-    let unrelated = dir.path().join("standalone/opencode-cli.exe");
-    std::fs::create_dir_all(unrelated.parent().unwrap()).unwrap();
-    std::fs::write(&unrelated, b"").unwrap();
+    // Realistic Windows casing (`OpenCode.exe`) under a misleading parent directory must still
+    // classify as "desktop" rather than matching a package-manager substring like `pnpm/` or `volta/`.
+    let cased_dir = dir.path().join("pnpm/@opencode-aidesktop");
+    let cased_sidecar = cased_dir.join("resources/opencode-cli.exe");
+    std::fs::create_dir_all(cased_sidecar.parent().unwrap()).unwrap();
+    std::fs::write(cased_dir.join("OpenCode.exe"), b"").unwrap();
+    std::fs::write(&cased_sidecar, b"").unwrap();
     assert_eq!(
-        infer_install_source_for_tool("opencode", &unrelated, &unrelated),
-        "system"
+        infer_install_source_for_install("opencode", &cased_sidecar, &cased_sidecar),
+        "desktop"
     );
+
+    // OpenCode Desktop v2.6.x fresh (`ai.opencode.desktop`) and in-place upgraded
+    // (`@opencode-aidesktop`) layouts both use `opencode-desktop.exe` + root `opencode-cli.exe`.
+    for folder in [
+        "Programs/ai.opencode.desktop",
+        "Programs/@opencode-aidesktop",
+    ] {
+        let v26_dir = dir.path().join(folder);
+        let v26_sidecar = v26_dir.join("opencode-cli.exe");
+        std::fs::create_dir_all(&v26_dir).unwrap();
+        std::fs::write(v26_dir.join("opencode-desktop.exe"), b"").unwrap();
+        std::fs::write(&v26_sidecar, b"").unwrap();
+        assert_eq!(
+            infer_install_source_for_install("opencode", &v26_sidecar, &v26_sidecar),
+            "desktop",
+            "{folder}"
+        );
+        assert!(
+            desktop_managed_opencode_cli("opencode", &v26_sidecar, &v26_sidecar),
+            "{folder}"
+        );
+    }
+
+    // macOS bundle sidecar (direct and symlinked via /usr/local/bin/opencode).
+    let mac_bundle = dir.path().join("OpenCode.app");
+    let mac_sidecar = mac_bundle.join("Contents/Resources/opencode-cli");
+    std::fs::create_dir_all(mac_sidecar.parent().unwrap()).unwrap();
+    std::fs::write(mac_bundle.join("Contents/Info.plist"), "<plist/>").unwrap();
+    std::fs::write(&mac_sidecar, b"").unwrap();
+    let mac_link = dir.path().join("usr/local/bin/opencode");
+    assert_eq!(
+        infer_install_source_for_install("opencode", &mac_link, &mac_sidecar),
+        "desktop"
+    );
+    assert!(desktop_managed_opencode_cli(
+        "opencode",
+        &mac_link,
+        &mac_sidecar
+    ));
+
+    // macOS custom bundle name matched by bundle ID in Info.plist.
+    let custom_bundle = dir.path().join("CustomName.app");
+    let custom_sidecar = custom_bundle.join("Contents/Resources/opencode-cli");
+    std::fs::create_dir_all(custom_sidecar.parent().unwrap()).unwrap();
+    std::fs::write(
+        custom_bundle.join("Contents/Info.plist"),
+        "<key>CFBundleIdentifier</key><string>ai.opencode.desktop</string>",
+    )
+    .unwrap();
+    std::fs::write(&custom_sidecar, b"").unwrap();
+    assert!(desktop_managed_opencode_cli(
+        "opencode",
+        &custom_sidecar,
+        &custom_sidecar
+    ));
+
+    // Linux Rune layout: <prefix>/share/opencode/opencode-cli.
+    let linux_prefix = dir.path().join("linux-rune/usr");
+    let linux_sidecar = linux_prefix.join("share/opencode/opencode-cli");
+    std::fs::create_dir_all(linux_prefix.join("bin")).unwrap();
+    std::fs::create_dir_all(linux_sidecar.parent().unwrap()).unwrap();
+    std::fs::write(linux_prefix.join("bin/opencode"), b"").unwrap();
+    std::fs::write(&linux_sidecar, b"").unwrap();
+    assert_eq!(
+        infer_install_source_for_install("opencode", &linux_sidecar, &linux_sidecar),
+        "desktop"
+    );
+    assert!(desktop_managed_opencode_cli(
+        "opencode",
+        &linux_sidecar,
+        &linux_sidecar
+    ));
+
+    // Linux legacy Electron layout: /opt/OpenCode/resources/opencode-cli.
+    let linux_legacy = dir.path().join("opt/OpenCode/resources/opencode-cli");
+    std::fs::create_dir_all(linux_legacy.parent().unwrap()).unwrap();
+    std::fs::write(dir.path().join("opt/OpenCode/resources/app.asar"), b"").unwrap();
+    std::fs::write(&linux_legacy, b"").unwrap();
+    assert_eq!(
+        infer_install_source_for_install("opencode", &linux_legacy, &linux_legacy),
+        "desktop"
+    );
+
+    // 不和 GUI 在一起的 opencode-cli / opencode-cli.exe 不算 Desktop 自带
+    for stray in ["standalone/opencode-cli.exe", "standalone/opencode-cli"] {
+        let unrelated = dir.path().join(stray);
+        std::fs::create_dir_all(unrelated.parent().unwrap()).unwrap();
+        std::fs::write(&unrelated, b"").unwrap();
+        assert_eq!(
+            infer_install_source_for_install("opencode", &unrelated, &unrelated),
+            "system",
+            "{stray}"
+        );
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn locate_enabled_tool_prefers_standalone_over_opencode_desktop_without_path_default() {
+    let temp = tempfile::tempdir().unwrap();
+    let standalone_dir = temp.path().join(".opencode/bin");
+    let second_standalone_dir = temp.path().join("other/bin");
+    let desktop_dir = temp.path().join("Programs/@opencode-aidesktop");
+    std::fs::create_dir_all(&standalone_dir).unwrap();
+    std::fs::create_dir_all(&second_standalone_dir).unwrap();
+    std::fs::create_dir_all(desktop_dir.join("resources")).unwrap();
+
+    let standalone = standalone_dir.join("opencode.exe");
+    let second_standalone = second_standalone_dir.join("opencode.exe");
+    let desktop_gui = desktop_dir.join("OpenCode.exe");
+    let desktop_sidecar = desktop_dir.join("resources/opencode-cli.exe");
+    std::fs::write(&standalone, b"").unwrap();
+    std::fs::write(&second_standalone, b"").unwrap();
+    std::fs::write(&desktop_gui, b"").unwrap();
+    std::fs::write(&desktop_sidecar, b"").unwrap();
+
+    let search_paths = vec![standalone_dir.clone(), desktop_dir.clone()];
+
+    // 1. Standalone + Desktop without PATH default -> prefers standalone (not Ambiguous).
+    assert_eq!(
+        locate_enabled_tool_in("opencode", None, &[], None, &search_paths, |_| true).unwrap(),
+        standalone
+    );
+
+    // 2. Standalone unrunnable -> falls back to runnable desktop sidecar.
+    assert_eq!(
+        locate_enabled_tool_in("opencode", None, &[], None, &search_paths, |path| {
+            path == desktop_sidecar
+        })
+        .unwrap(),
+        desktop_sidecar
+    );
+
+    // 3. Standalone disabled -> falls back to desktop sidecar.
+    let standalone_real = std::fs::canonicalize(&standalone).unwrap();
+    assert_eq!(
+        locate_enabled_tool_in(
+            "opencode",
+            None,
+            &[standalone_real],
+            None,
+            &search_paths,
+            |_| true,
+        )
+        .unwrap(),
+        desktop_sidecar
+    );
+
+    // 4. Desktop-only without PATH default -> selects desktop sidecar.
+    assert_eq!(
+        locate_enabled_tool_in(
+            "opencode",
+            None,
+            &[],
+            None,
+            std::slice::from_ref(&desktop_dir),
+            |_| true,
+        )
+        .unwrap(),
+        desktop_sidecar
+    );
+
+    // 5. Two standalone CLIs + desktop CLI without PATH default -> still Ambiguous.
+    let ambiguous_paths = vec![standalone_dir, second_standalone_dir, desktop_dir];
+    assert!(matches!(
+        locate_enabled_tool_in("opencode", None, &[], None, &ambiguous_paths, |_| true),
+        Err(CliLookupError::Ambiguous)
+    ));
+
+    // 6. Explicit PATH default pointing to desktop sidecar still wins over standalone.
+    let desktop_real = std::fs::canonicalize(&desktop_sidecar).unwrap();
+    let entry = ResolvedPathDefault {
+        launcher: desktop_sidecar.clone(),
+        real: desktop_real,
+    };
+    assert_eq!(
+        locate_enabled_tool_in("opencode", None, &[], Some(entry), &search_paths, |_| true,)
+            .unwrap(),
+        desktop_sidecar
+    );
+}
+
+#[test]
+fn linux_opencode_desktop_gui_guard_distinguishes_gui_from_standalone() {
+    let temp = tempfile::tempdir().unwrap();
+    let desktop_bin = temp.path().join("usr/bin/opencode");
+    std::fs::create_dir_all(desktop_bin.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(temp.path().join("usr/share/opencode")).unwrap();
+    std::fs::write(&desktop_bin, b"").unwrap();
+    std::fs::write(temp.path().join("usr/share/opencode/opencode-cli"), b"").unwrap();
+    assert!(is_linux_opencode_desktop_gui(
+        "opencode",
+        &desktop_bin,
+        &desktop_bin
+    ));
+    assert!(!is_linux_opencode_desktop_gui(
+        "codex",
+        &desktop_bin,
+        &desktop_bin
+    ));
+
+    let standalone_bin = temp.path().join("standalone/bin/opencode");
+    std::fs::create_dir_all(standalone_bin.parent().unwrap()).unwrap();
+    std::fs::write(&standalone_bin, b"").unwrap();
+    assert!(!is_linux_opencode_desktop_gui(
+        "opencode",
+        &standalone_bin,
+        &standalone_bin
+    ));
 }
 
 #[test]

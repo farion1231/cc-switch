@@ -46,6 +46,7 @@ import {
 import { settingsApi, type AppId } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
+import { OPENCODE_DESKTOP_STATUS_QUERY_KEY } from "@/utils/opencodeDesktopHint";
 import type {
   DesktopAppStatus,
   InstallMethod,
@@ -376,6 +377,15 @@ export function AppsPage() {
     queryFn: () => settingsApi.getDshDesktopStatus(),
     staleTime: 30_000,
   });
+  const {
+    data: opencodeDesktopStatus,
+    isPending: isOpencodeDesktopStatusPending,
+    refetch: refetchOpencodeDesktopStatus,
+  } = useQuery({
+    queryKey: OPENCODE_DESKTOP_STATUS_QUERY_KEY,
+    queryFn: () => settingsApi.getOpencodeDesktopStatus(),
+    staleTime: 30_000,
+  });
 
   // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
   const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
@@ -551,7 +561,7 @@ export function AppsPage() {
     status,
     isPending,
   }: {
-    app: "agy" | "dsh";
+    app: "agy" | "dsh" | "opencode";
     title: string;
     helpKey: string;
     status: DesktopAppStatus | undefined;
@@ -629,6 +639,14 @@ export function AppsPage() {
     helpKey: "appsPage.dshDesktopHelp",
     status: dshDesktopStatus,
     isPending: isDshDesktopStatusPending,
+  });
+
+  const opencodeDesktopSubRow = renderCompanionDesktopSubRow({
+    app: "opencode",
+    title: "OpenCode Desktop",
+    helpKey: "appsPage.opencodeDesktopHelp",
+    status: opencodeDesktopStatus,
+    isPending: isOpencodeDesktopStatusPending,
   });
 
   // 没接入时：应用在本机写「未接入」，应用和配置文件都没找到写「未检测到」，免得被当成检测到了
@@ -760,7 +778,11 @@ export function AppsPage() {
               : row.tool === "dsh" &&
                   (section !== "installed" || dshDesktopStatus?.installed)
                 ? dshDesktopSubRow
-                : undefined
+                : row.tool === "opencode" &&
+                    (section !== "installed" ||
+                      opencodeDesktopStatus?.installed)
+                  ? opencodeDesktopSubRow
+                  : undefined
         }
       />
     );
@@ -822,6 +844,7 @@ export function AppsPage() {
                   refreshWorkBuddy(),
                   refetchAgyDesktopStatus(),
                   refetchDshDesktopStatus(),
+                  refetchOpencodeDesktopStatus(),
                 ])
               }
             >
@@ -1008,6 +1031,9 @@ export function AppsPage() {
             ) {
               if (app === "agy") return Boolean(agyDesktopStatus?.installed);
               if (app === "dsh") return Boolean(dshDesktopStatus?.installed);
+              if (app === "opencode") {
+                return Boolean(opencodeDesktopStatus?.installed);
+              }
             }
             return cliInstalled === true;
           }}
@@ -1334,9 +1360,10 @@ function ToolRow({
   const nodeGap = isOutdated
     ? (copyNodeGap ?? info?.update_blocked_by_node)
     : null;
-  // DeepSeek Harness 桌面版自带的命令行跑不起来也要说出来，只是不在这里修
+  // DeepSeek Harness / OpenCode 桌面版自带的命令行跑不起来也要说出来，只是不在这里修
   const broken =
-    Boolean(info?.installed_but_broken) && (!desktopManaged || tool === "dsh");
+    Boolean(info?.installed_but_broken) &&
+    (!desktopManaged || tool === "dsh" || tool === "opencode");
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
   const installed = isToolPresent(info, report);
@@ -2096,7 +2123,11 @@ function ToolRow({
   return (
     <AppRow
       app={TOOL_APP_IDS[tool]}
-      badge={tool === "agy" || tool === "dsh" ? "terminal" : undefined}
+      badge={
+        tool === "agy" || tool === "dsh" || tool === "opencode"
+          ? "terminal"
+          : undefined
+      }
       name={
         <>
           <span className="truncate">{toolDisplayName(tool)}</span>
