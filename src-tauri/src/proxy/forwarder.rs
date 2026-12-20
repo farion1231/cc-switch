@@ -9,6 +9,7 @@ mod headers;
 mod managed_auth;
 mod opencode;
 mod request_body;
+mod request_compression;
 mod response_check;
 mod send;
 

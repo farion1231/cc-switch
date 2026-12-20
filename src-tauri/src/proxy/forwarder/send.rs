@@ -8,7 +8,7 @@ impl RequestForwarder {
     /// response headers (first-byte timeout); the body is left to the stream
     /// processor's idle timeout.
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn send_upstream(
+    pub(super) async fn send_once(
         &self,
         url: &str,
         target_for_log: &str,
