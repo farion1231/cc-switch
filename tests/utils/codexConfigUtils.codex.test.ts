@@ -484,6 +484,49 @@ describe("Codex TOML utils", () => {
     expect(parseToml(removed)).not.toHaveProperty("model_context_window");
   });
 
+  it.each([
+    ["-1_000", -1000],
+    ["0xF_4240", 1000000],
+    ["0o3_641_100", 1000000],
+    ["0b1111_0100_0010_0100_0000", 1000000],
+  ])("edits the TOML integer literal %s in place", (literal, value) => {
+    const input = `model_context_window = ${literal} # context\n\n[profiles.work]\nmodel_context_window = 64000\n`;
+    const profiles = { work: { model_context_window: 64000 } };
+
+    expect(parseToml(input).model_context_window).toBe(value);
+    expect(extractCodexTopLevelInt(input, "model_context_window")).toBe(value);
+    expect(
+      parseToml(setCodexTopLevelInt(input, "model_context_window", 2000000)),
+    ).toEqual({ model_context_window: 2000000, profiles });
+    expect(
+      parseToml(removeCodexTopLevelField(input, "model_context_window")),
+    ).toEqual({ profiles });
+  });
+
+  it.each(['"""', "'''"])(
+    "leaves integer examples inside %s instructions untouched",
+    (delimiter) => {
+      const field = "model_auto_compact_token_limit";
+      const instructions = `Example:\n${field} = 650000\n`;
+      const input = `developer_instructions = ${delimiter}\n${instructions}${delimiter}\n`;
+
+      expect(extractCodexTopLevelInt(input, field)).toBeUndefined();
+      expect(parseToml(removeCodexTopLevelField(input, field))).toEqual({
+        developer_instructions: instructions,
+      });
+
+      const updated = setCodexTopLevelInt(input, field, 900000);
+      expect(parseToml(updated)).toEqual({
+        developer_instructions: instructions,
+        [field]: 900000,
+      });
+      expect(extractCodexTopLevelInt(updated, field)).toBe(900000);
+      expect(parseToml(removeCodexTopLevelField(updated, field))).toEqual({
+        developer_instructions: instructions,
+      });
+    },
+  );
+
   // P3 回归: 不能在 config 没用 bearer token 模式时, 误为它新增一行
   it("updateCodexExperimentalBearerToken leaves config without the token alone", () => {
     const input = [
