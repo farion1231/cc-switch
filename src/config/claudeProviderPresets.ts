@@ -3284,6 +3284,31 @@ export const providerPresets: ProviderPreset[] = [
     icon: "opendesign",
   },
   {
+    name: "HaryAI",
+    websiteUrl: "https://haryai.com",
+    apiKeyUrl: "https://haryai.com/en/dashboard",
+    // api.haryai.com 的 /v1/models 与 haryai.com/models.json（2026-12-20 核对）；每个型号在 /v1/messages、/v1/responses、
+    // /v1/chat/completions 上都已用零余额 Key 验证到计费前一步（402）。
+    // 主力 DeepSeek V4.1 Flash 1214，Opus 档 MiniMax M4，Haiku 与子代理用 DeepSeek V4.1 Flash 1017；
+    // DeepSeek 拒收 Artifact 工具，故关掉它。同 HaryAI 账户页给出的 Claude Code 配置
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.haryai.com",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "deepseek-v4.1-flash-1214[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4.1-flash-1214[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "MiniMax-M4[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-flash",
+        CLAUDE_CODE_SUBAGENT_MODEL: "deepseek-flash",
+        CLAUDE_CODE_DISABLE_ARTIFACT: "1",
+      },
+    },
+    category: "aggregator",
+    partnerPromotionKey: "haryai",
+    endpointCandidates: ["https://api.haryai.com"],
+    icon: "haryai",
+  },
+  {
     name: "模力方舟",
     websiteUrl: "https://moark.com",
     apiKeyUrl: "https://moark.com/dashboard/tokens",

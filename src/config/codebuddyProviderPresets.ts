@@ -175,4 +175,25 @@ export const codebuddyProviderPresets: CodebuddyProviderPreset[] = [
       supportsReasoning: true,
     },
   },
+  {
+    // https://api.haryai.com/v1/models
+    name: "HaryAI",
+    providerKey: "deepseek-flash",
+    websiteUrl: "https://haryai.com",
+    apiKeyUrl: "https://haryai.com/en/dashboard",
+    category: "aggregator",
+    partnerPromotionKey: "haryai",
+    icon: "haryai",
+    settingsConfig: {
+      name: "DeepSeek V4.1 Flash 1017",
+      vendor: "HaryAI",
+      url: "https://api.haryai.com/v1/chat/completions",
+      apiKey: "",
+      maxInputTokens: 1048576,
+      maxOutputTokens: 384000,
+      supportsToolCall: true,
+      supportsImages: true,
+      supportsReasoning: true,
+    },
+  },
 ];

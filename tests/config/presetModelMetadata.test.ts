@@ -93,6 +93,7 @@ describe("preset model metadata sources", () => {
       "ai-gateway.vercel.sh",
       "api.cloudflare.com",
       "inference.do-ai.run",
+      "api.haryai.com",
     ]);
     const windows: [string | null, string, number | undefined][] = [
       ...[
@@ -144,7 +145,7 @@ describe("preset model metadata sources", () => {
           !(host && apiBilledHosts.has(host)),
       ),
     ).toEqual([]);
-    // 例外确实在用：四家都至少有一个 GPT 窗口超过封顶值。
+    // 例外确实在用：每家都至少有一个 GPT 窗口超过封顶值。
     expect(
       new Set(
         gptWindows

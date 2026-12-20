@@ -19,6 +19,7 @@ export const PRESET_SEARCH_ALIASES: Record<string, string> = {
   Gemini: "google 谷歌",
   "Gemini Native": "google 谷歌",
   "GitHub Copilot": "copilot",
+  HaryAI: "ハリーai 해리ai harry",
   "Hugging Face": "hf huggingface 抱抱脸",
   Kimi: "月之暗面 moonshot",
   "Kimi For Coding": "月之暗面 moonshot",

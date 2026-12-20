@@ -3532,6 +3532,87 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     category: "third_party",
     icon: "opendesign",
   },
+  {
+    name: "HaryAI",
+    providerKey: "cc-switch-haryai",
+    websiteUrl: "https://haryai.com",
+    apiKeyUrl: "https://haryai.com/en/dashboard",
+    // api.haryai.com 的 /v1/models 与 haryai.com/models.json（2026-12-20 核对）；每个型号在
+    // /v1/chat/completions 上都已用零余额 Key 验证到计费前一步（402）。GPT 按 API 计费，窗口 1.05M
+    settingsConfig: {
+      name: "HaryAI",
+      baseUrl: "https://api.haryai.com/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: [
+        {
+          ...piModel("deepseek/deepseek-v4.1-flash-1017", {
+            id: "deepseek-flash",
+            name: "DeepSeek V4.1 Flash 1017",
+            maxTokens: 384_000,
+            thinkingProfile: "deepseekV4",
+          }),
+          compat: {
+            ...OPENAI_COMPLETIONS_COMPAT,
+            requiresReasoningContentOnAssistantMessages: true,
+          },
+        },
+        {
+          ...piModel("deepseek/deepseek-v4-pro", {
+            id: "deepseek-v4-pro",
+            contextWindow: 1_048_576,
+            thinkingProfile: "deepseekV4",
+          }),
+          compat: {
+            ...OPENAI_COMPLETIONS_COMPAT,
+            requiresReasoningContentOnAssistantMessages: true,
+          },
+        },
+        {
+          ...piModel("deepseek/deepseek-flash", {
+            id: "deepseek-v4.1-flash-1214",
+            name: "DeepSeek V4.1 Flash 1214",
+            contextWindow: 1_048_576,
+            thinkingProfile: "deepseekV4",
+          }),
+          compat: {
+            ...OPENAI_COMPLETIONS_COMPAT,
+            requiresReasoningContentOnAssistantMessages: true,
+          },
+        },
+        {
+          ...piModel("minimax/minimax-m4", { id: "MiniMax-M4" }),
+          compat: {
+            ...OPENAI_COMPLETIONS_COMPAT,
+            supportsReasoningEffort: false,
+          },
+        },
+        piModel("anthropic/claude-opus-5.5", { id: "claude-opus-5-5" }),
+        piModel("anthropic/claude-fable-5.2", { id: "claude-fable-5-2" }),
+        piModel("anthropic/claude-sonnet-5.5", { id: "claude-sonnet-5-5" }),
+        piModel("anthropic/claude-haiku-5.5", { id: "claude-haiku-5-5" }),
+        piModel("openai/gpt-6.2-sol", {
+          id: "gpt-6.2-sol",
+          contextWindow: 1_050_000,
+        }),
+        piModel("openai/gpt-6.2-astra", {
+          id: "gpt-6.2-astra",
+          contextWindow: 1_050_000,
+        }),
+        piModel("openai/gpt-6.1-terra", {
+          id: "gpt-6.1-terra",
+          contextWindow: 1_050_000,
+        }),
+        piModel("openai/gpt-6-luna", {
+          id: "gpt-6-luna",
+          contextWindow: 1_050_000,
+        }),
+      ],
+    },
+    category: "aggregator",
+    partnerPromotionKey: "haryai",
+    icon: "haryai",
+  },
 ];
 
 function materializeVerifiedThinkingProfiles(

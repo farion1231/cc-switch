@@ -994,6 +994,33 @@ export const piModelCatalog = {
       maxTokens: 131072,
     },
   },
+  "anthropic/claude-fable-5.2": {
+    capabilities: {
+      name: "Claude Fable 5.2",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1000000,
+      maxTokens: 128000,
+    },
+  },
+  "openai/gpt-6.2-astra": {
+    capabilities: {
+      name: "GPT-6.2 Astra",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 272000,
+      maxTokens: 128000,
+    },
+  },
+  "openai/gpt-6.1-terra": {
+    capabilities: {
+      name: "GPT-6.1 Terra",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 272000,
+      maxTokens: 128000,
+    },
+  },
 } as const satisfies Record<string, PiModelCatalogEntry>;
 
 export type PiModelCatalogKey = keyof typeof piModelCatalog;

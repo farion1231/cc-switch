@@ -2687,6 +2687,26 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     icon: "opendesign",
   },
   {
+    name: "HaryAI",
+    websiteUrl: "https://haryai.com",
+    apiKeyUrl: "https://haryai.com/en/dashboard",
+    category: "aggregator",
+    partnerPromotionKey: "haryai",
+    // 同 HaryAI 的 Claude Desktop 导入链接（2026-12-04 在 macOS 上实测）：Sonnet 档 DeepSeek V4.1
+    // Flash 1214，Opus 档 MiniMax M4，Haiku 档 DeepSeek V4.1 Flash 1017
+    baseUrl: "https://api.haryai.com",
+    mode: "proxy",
+    apiFormat: "anthropic",
+    modelRoutes: brandedRoutes(
+      "deepseek-v4.1-flash-1214",
+      "MiniMax-M4",
+      "deepseek-flash",
+      true,
+    ),
+    endpointCandidates: ["https://api.haryai.com"],
+    icon: "haryai",
+  },
+  {
     name: "SoruxGPT",
     websiteUrl: "https://ai.soruxgpt.com",
     apiKeyUrl: "https://ai.soruxgpt.com/console/token",

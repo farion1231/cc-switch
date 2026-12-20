@@ -3807,4 +3807,65 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       model: { default: "deepseek-v4.1-flash", provider: "opendesign" },
     },
   },
+  {
+    name: "HaryAI",
+    websiteUrl: "https://haryai.com",
+    apiKeyUrl: "https://haryai.com/en/dashboard",
+    // api.haryai.com 的 /v1/models 与 haryai.com/models.json（2026-12-20 核对）；每个型号在 /v1/messages、/v1/responses、
+    // /v1/chat/completions 上都已用零余额 Key 验证到计费前一步（402）
+    settingsConfig: {
+      name: "haryai",
+      base_url: "https://api.haryai.com/v1",
+      api_key: "",
+      api_mode: "chat_completions",
+      models: [
+        {
+          id: "deepseek-flash",
+          name: "DeepSeek V4.1 Flash 1017",
+          context_length: 1048576,
+        },
+        {
+          id: "deepseek-v4-pro",
+          name: "DeepSeek V4 Pro",
+          context_length: 1048576,
+        },
+        {
+          id: "deepseek-v4.1-flash-1214",
+          name: "DeepSeek V4.1 Flash 1214",
+          context_length: 1048576,
+        },
+        { id: "MiniMax-M4", name: "MiniMax M4", context_length: 1000000 },
+        {
+          id: "claude-opus-5-5",
+          name: "Claude Opus 5.5",
+          context_length: 1000000,
+        },
+        {
+          id: "claude-fable-5-2",
+          name: "Claude Fable 5.2",
+          context_length: 1000000,
+        },
+        {
+          id: "claude-sonnet-5-5",
+          name: "Claude Sonnet 5.5",
+          context_length: 1000000,
+        },
+        {
+          id: "claude-haiku-5-5",
+          name: "Claude Haiku 5.5",
+          context_length: 1000000,
+        },
+        { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", context_length: 1050000 },
+        { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", context_length: 1050000 },
+        { id: "gpt-6.1-terra", name: "GPT-6.1 Terra", context_length: 1050000 },
+        { id: "gpt-6-luna", name: "GPT-6 Luna", context_length: 1050000 },
+      ],
+    },
+    category: "aggregator",
+    partnerPromotionKey: "haryai",
+    icon: "haryai",
+    suggestedDefaults: {
+      model: { default: "deepseek-flash", provider: "haryai" },
+    },
+  },
 ];

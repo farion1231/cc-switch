@@ -821,6 +821,14 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["chatglm", "glm"],
     defaultColor: "#0F62FE",
   },
+  haryai: {
+    name: "haryai",
+    displayName: "HaryAI",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["haryai", "hary ai", "harry", "aggregator", "gateway"],
+    defaultColor: "#ee4d0d",
+  },
   opendesign: {
     name: "opendesign",
     displayName: "OpenDesign",

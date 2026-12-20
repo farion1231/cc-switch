@@ -414,6 +414,82 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
       },
     },
   },
+  {
+    // https://api.haryai.com/v1/models (Chat Completions, base URL ends in /v1); limits from haryai.com/models.json.
+    name: "HaryAI",
+    websiteUrl: "https://haryai.com",
+    apiKeyUrl: "https://haryai.com/en/dashboard",
+    settingsConfig: {
+      name: "HaryAI",
+      kind: "openai-compatible",
+      enabled: true,
+      source: "custom",
+      options: {
+        baseURL: "https://api.haryai.com/v1",
+        apiKey: "",
+      },
+      models: {
+        "deepseek-flash": {
+          name: "DeepSeek V4.1 Flash 1017",
+          limit: { context: 1048576, output: 384000 },
+        },
+        "deepseek-v4-pro": {
+          name: "DeepSeek V4 Pro",
+          limit: { context: 1048576, output: 384000 },
+        },
+        "deepseek-v4.1-flash-1214": {
+          name: "DeepSeek V4.1 Flash 1214",
+          limit: { context: 1048576, output: 384000 },
+        },
+        "MiniMax-M4": {
+          name: "MiniMax M4",
+          limit: { context: 1000000, output: 131072 },
+        },
+        "claude-opus-5-5": {
+          name: "Claude Opus 5.5",
+          limit: { context: 1000000, output: 128000 },
+        },
+        "claude-fable-5-2": {
+          name: "Claude Fable 5.2",
+          limit: { context: 1000000, output: 128000 },
+        },
+        "claude-sonnet-5-5": {
+          name: "Claude Sonnet 5.5",
+          limit: { context: 1000000, output: 128000 },
+        },
+        "claude-haiku-5-5": {
+          name: "Claude Haiku 5.5",
+          limit: { context: 1000000, output: 128000 },
+        },
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
+          limit: { context: 1050000, output: 128000 },
+        },
+        "gpt-6.2-astra": {
+          name: "GPT-6.2 Astra",
+          limit: { context: 1050000, output: 128000 },
+        },
+        "gpt-6.1-terra": {
+          name: "GPT-6.1 Terra",
+          limit: { context: 1050000, output: 128000 },
+        },
+        "gpt-6-luna": {
+          name: "GPT-6 Luna",
+          limit: { context: 1050000, output: 128000 },
+        },
+      },
+    },
+    category: "aggregator",
+    partnerPromotionKey: "haryai",
+    icon: "haryai",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
 
   // ===== Custom template =====
   {
