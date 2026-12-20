@@ -47,14 +47,13 @@ fn early_cancellation_does_not_open_the_index_or_return_empty_hits() {
 
 #[test]
 fn cancellation_interrupts_sql_and_cleans_up_its_handler() {
-    let index = SessionIndex::open_in_memory().unwrap();
+    let mut index = SessionIndex::open_in_memory().unwrap();
     let task = SearchTask::default();
     let sql = "WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL
                SELECT n + 1 FROM numbers WHERE n < 10000) SELECT sum(n) FROM numbers";
-    let result = task.run(&index.conn, || {
+    let result = task.run(&mut index.conn, |conn| {
         task.cancel();
-        let error = index
-            .conn
+        let error = conn
             .query_row(sql, [], |row| row.get::<_, i64>(0))
             .expect_err("the progress handler must interrupt SQL before it completes");
         assert_eq!(
@@ -89,18 +88,21 @@ fn cancellation_is_checked_before_snippet_generation_without_a_progress_handler(
     let cancel = Arc::clone(&task);
     // Cancel when the snippet statement is prepared, after matching/aggregation.
     // No progress handler is installed: only the Rust-side checks can stop this.
-    index.conn.authorizer(Some(move |context: AuthContext<'_>| {
-        if matches!(
-            context.action,
-            AuthAction::Read {
-                table_name: "message_text",
-                column_name: "text"
+    index
+        .conn
+        .authorizer(Some(move |context: AuthContext<'_>| {
+            if matches!(
+                context.action,
+                AuthAction::Read {
+                    table_name: "message_text",
+                    column_name: "text"
+                }
+            ) {
+                cancel.cancel();
             }
-        ) {
-            cancel.cancel();
-        }
-        Authorization::Allow
-    }));
+            Authorization::Allow
+        }))
+        .unwrap();
     let error = index.search_cancellable("的", None, 10, &task).unwrap_err();
     assert!(task.is_cancelled());
     assert_eq!(
@@ -166,21 +168,21 @@ fn concurrent_cancellation_does_not_hide_index_open_or_sql_errors() {
     assert!(!error.is_empty());
     assert_ne!(error, SEARCH_CANCELLED);
 
-    let index = SessionIndex::open_in_memory().unwrap();
+    let mut index = SessionIndex::open_in_memory().unwrap();
     let task = SearchTask::default();
     let error = task
-        .run(&index.conn, || {
+        .run(&mut index.conn, |conn| {
             task.cancel();
-            index.conn.execute("SELECT * FROM missing_search_table", [])
+            conn.execute("SELECT * FROM missing_search_table", [])
         })
         .unwrap_err();
     assert!(error.to_string().contains("missing_search_table"));
     // Even SQLITE_INTERRUPT is not cancellation unless this request was cancelled.
     let task = SearchTask::default();
     assert!(task
-        .run::<()>(&index.conn, || Err(rusqlite::Error::SqliteFailure(
+        .run::<()>(&mut index.conn, |_| Err(rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_INTERRUPT),
-            None
+            None,
         )))
         .is_err());
 }
@@ -225,14 +227,25 @@ impl BenchTask {
         }
     }
 
-    fn run(&self, index: &SessionIndex, query: &str, mode: BenchMode) -> Option<Vec<ContentHit>> {
+    fn run(
+        &self,
+        index: &mut SessionIndex,
+        query: &str,
+        mode: BenchMode,
+    ) -> Option<Vec<ContentHit>> {
         if matches!(mode, BenchMode::ProgressAndInterrupt) {
             *self.interrupt.lock_recover() = Some(index.conn.get_interrupt_handle());
         }
         let result = match mode {
             BenchMode::Baseline => index.search(query, None, DEFAULT_LIMIT).map(Some),
-            _ => self.search.run(&index.conn, || {
-                index.search_cancellable(query, None, DEFAULT_LIMIT, &self.search)
+            _ => self.search.run(&mut index.conn, |conn| {
+                SessionIndex::search_cancellable_with_conn(
+                    conn,
+                    query,
+                    None,
+                    DEFAULT_LIMIT,
+                    &self.search,
+                )
             }),
         };
         self.interrupt.lock_recover().take();
@@ -312,7 +325,7 @@ fn benchmark_search_cancellation() {
                 let arm = (sample + offset) % MODES.len();
                 let task = BenchTask::default();
                 let start = Instant::now();
-                let hits = task.run(&index, query, MODES[arm]).unwrap();
+                let hits = task.run(&mut index, query, MODES[arm]).unwrap();
                 durations[arm].push(start.elapsed());
                 assert_eq!(hits, expected);
             }
@@ -338,29 +351,33 @@ fn benchmark_search_cancellation() {
                         let worker = scope.spawn(move || {
                             if phase == "snippets" {
                                 let mut ready = Some(ready);
-                                index.conn.authorizer(Some(move |context: AuthContext<'_>| {
-                                    if matches!(
-                                        context.action,
-                                        AuthAction::Read {
-                                            table_name: "message_text",
-                                            column_name: "text"
+                                index
+                                    .conn
+                                    .authorizer(Some(move |context: AuthContext<'_>| {
+                                        if matches!(
+                                            context.action,
+                                            AuthAction::Read {
+                                                table_name: "message_text",
+                                                column_name: "text"
+                                            }
+                                        ) {
+                                            if let Some(ready) = ready.take() {
+                                                ready.send(()).unwrap();
+                                            }
                                         }
-                                    ) {
-                                        if let Some(ready) = ready.take() {
-                                            ready.send(()).unwrap();
-                                        }
-                                    }
-                                    Authorization::Allow
-                                }));
+                                        Authorization::Allow
+                                    }))
+                                    .unwrap();
                             } else {
                                 ready.send(()).unwrap();
                             }
-                            let result = task_ref.run(&index, query, mode);
+                            let result = task_ref.run(&mut index, query, mode);
                             let stopped = result.is_none();
                             drop(result);
                             index
                                 .conn
-                                .authorizer(None::<fn(AuthContext<'_>) -> Authorization>);
+                                .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+                                .unwrap();
                             (index, Instant::now(), stopped)
                         });
                         receive.recv().unwrap();
@@ -414,8 +431,8 @@ fn benchmark_search_cancellation() {
                     let db_path = &path;
                     workers.push(scope.spawn(move || {
                         let started = Instant::now();
-                        let reader = SessionIndex::open_reader(db_path).unwrap();
-                        let result = task.run(&reader, query, mode);
+                        let mut reader = SessionIndex::open_reader(db_path).unwrap();
+                        let result = task.run(&mut reader, query, mode);
                         if i == TYPING.len() - 1 {
                             assert_eq!(result.as_ref().unwrap().len(), DEFAULT_LIMIT);
                         }

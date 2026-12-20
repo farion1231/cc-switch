@@ -488,8 +488,19 @@ impl SessionIndex {
         self.search_cancellable(query, providers, limit, &SearchTask::default())
     }
 
+    #[cfg(test)]
     fn search_cancellable(
         &self,
+        query: &str,
+        providers: Option<&HashSet<String>>,
+        limit: usize,
+        task: &SearchTask,
+    ) -> rusqlite::Result<Vec<ContentHit>> {
+        Self::search_cancellable_with_conn(&self.conn, query, providers, limit, task)
+    }
+
+    fn search_cancellable_with_conn(
+        conn: &Connection,
         query: &str,
         providers: Option<&HashSet<String>>,
         limit: usize,
@@ -506,7 +517,7 @@ impl SessionIndex {
         }
         // A read transaction keeps row IDs, source metadata and snippets on the
         // same WAL snapshot while replace_source commits on the writer.
-        let snapshot = self.conn.unchecked_transaction()?;
+        let snapshot = conn.unchecked_transaction()?;
         let normalized = query.to_lowercase();
         let short = normalized.chars().count() < MIN_MATCH_CHARS;
         let table = if short {
@@ -681,21 +692,19 @@ impl SearchTask {
 
     fn run<T>(
         &self,
-        conn: &Connection,
-        f: impl FnOnce() -> rusqlite::Result<T>,
+        conn: &mut Connection,
+        f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> rusqlite::Result<Option<T>> {
         let cancelled = Arc::clone(&self.cancelled);
         conn.progress_handler(
             SEARCH_PROGRESS_OPS,
             Some(move || cancelled.load(Ordering::Relaxed)),
-        );
-        // Keep the callback scoped to this search on every exit, including
-        // errors and unwinding, before the reader connection is released.
-        let _progress = SearchProgress(conn);
-        let result = self.check().and_then(|()| f()).and_then(|value| {
+        )?;
+        let result = self.check().and_then(|()| f(conn)).and_then(|value| {
             self.check()?;
             Ok(value)
         });
+        conn.progress_handler(0, None::<fn() -> bool>)?;
         match result {
             Err(error)
                 if self.is_cancelled()
@@ -707,14 +716,6 @@ impl SearchTask {
             // A concurrent cancellation must never hide an open/SQL error (#9512).
             other => other.map(Some),
         }
-    }
-}
-
-struct SearchProgress<'a>(&'a Connection);
-
-impl Drop for SearchProgress<'_> {
-    fn drop(&mut self) {
-        self.0.progress_handler(0, None::<fn() -> bool>);
     }
 }
 
@@ -1068,9 +1069,15 @@ fn search_in_with_task(
         return Err(SEARCH_CANCELLED.to_string());
     }
     let providers: Option<HashSet<String>> = providers.map(|list| list.into_iter().collect());
-    let result = SessionIndex::open_reader(path).and_then(|index| {
-        task.run(&index.conn, || {
-            index.search_cancellable(query, providers.as_ref(), limit.min(DEFAULT_LIMIT), task)
+    let result = SessionIndex::open_reader(path).and_then(|mut index| {
+        task.run(&mut index.conn, |conn| {
+            SessionIndex::search_cancellable_with_conn(
+                conn,
+                query,
+                providers.as_ref(),
+                limit.min(DEFAULT_LIMIT),
+                task,
+            )
         })
     });
     if result.as_ref().err().is_some_and(is_corruption) {

@@ -103,6 +103,13 @@ impl RecoverPoisoned for Connection {
         if !self.is_autocommit() {
             if let Err(e) = self.execute_batch("ROLLBACK") {
                 log::error!("数据库锁中毒后回滚未完成的事务失败: {e}");
+                // rusqlite 0.41+ may drop a capturing rollback hook before SQLite
+                // closes the connection; a drop-time automatic rollback would then
+                // invoke the freed callback. The connection stays poisoned after
+                // recovery fails, so clear the hook before it can be dropped.
+                if let Err(clear_error) = self.rollback_hook(None::<fn()>) {
+                    log::error!("数据库锁中毒后清理 rollback hook 失败: {clear_error}");
+                }
             }
         }
         if self.is_autocommit() {
@@ -136,7 +143,10 @@ pub struct Database {
     pub(crate) log_count_cache: Arc<Mutex<Option<crate::services::usage_stats::LogCountCache>>>,
 }
 
-fn register_db_change_hook(conn: &Connection, cache: Arc<read_cache::ProxyReadCache>) {
+fn register_db_change_hook(
+    conn: &mut Connection,
+    cache: Arc<read_cache::ProxyReadCache>,
+) -> rusqlite::Result<()> {
     // DELETE without WHERE normally skips row hooks. Disable only that optimization
     // for cached tables, including when a prepared DELETE statement is reused.
     let ddl_cache = cache.clone();
@@ -167,9 +177,9 @@ fn register_db_change_hook(conn: &Connection, cache: Arc<read_cache::ProxyReadCa
             } => rusqlite::hooks::Authorization::Ignore,
             _ => rusqlite::hooks::Authorization::Allow,
         },
-    ));
+    ))?;
     let rollback_cache = cache.clone();
-    conn.rollback_hook(Some(move || rollback_cache.invalidate_all()));
+    conn.rollback_hook(Some(move || rollback_cache.invalidate_all()))?;
     conn.update_hook(Some(
         move |action: Action, _database: &str, table: &str, _row_id: i64| match action {
             Action::SQLITE_INSERT | Action::SQLITE_UPDATE | Action::SQLITE_DELETE => {
@@ -180,7 +190,8 @@ fn register_db_change_hook(conn: &Connection, cache: Arc<read_cache::ProxyReadCa
             }
             _ => {}
         },
-    ));
+    ))?;
+    Ok(())
 }
 
 impl Database {
@@ -257,7 +268,7 @@ impl Database {
             std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
         }
 
-        let conn = Connection::open(&db_path).map_err(|e| AppError::Database(e.to_string()))?;
+        let mut conn = Connection::open(&db_path).map_err(|e| AppError::Database(e.to_string()))?;
 
         // 数据库包含供应商 API Key 与账号凭据，在 Unix 上始终收紧为仅属主可读写（0600）。
         #[cfg(unix)]
@@ -287,7 +298,7 @@ impl Database {
             failover_reader: Some(Mutex::new(dao::failover::FailoverReader::open(&db_path)?)),
             ..Default::default()
         });
-        register_db_change_hook(&conn, read_cache.clone());
+        register_db_change_hook(&mut conn, read_cache.clone())?;
 
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -346,7 +357,8 @@ impl Database {
 
     /// 创建内存数据库（用于测试）
     pub fn memory() -> Result<Self, AppError> {
-        let conn = Connection::open_in_memory().map_err(|e| AppError::Database(e.to_string()))?;
+        let mut conn =
+            Connection::open_in_memory().map_err(|e| AppError::Database(e.to_string()))?;
 
         // 启用外键约束
         conn.execute("PRAGMA foreign_keys = ON;", [])
@@ -355,7 +367,7 @@ impl Database {
             .map_err(|e| AppError::Database(e.to_string()))?;
         Self::configure_connection(&conn)?;
         let read_cache = Arc::new(read_cache::ProxyReadCache::default());
-        register_db_change_hook(&conn, read_cache.clone());
+        register_db_change_hook(&mut conn, read_cache.clone())?;
 
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),

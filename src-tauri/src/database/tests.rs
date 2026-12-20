@@ -2037,14 +2037,15 @@ fn keeps_the_lock_poisoned_when_rollback_fails() {
 
     let poisoner = std::sync::Arc::clone(&db);
     let joined = std::thread::spawn(move || {
-        let conn = poisoner.conn.lock().expect("lock conn");
+        let mut conn = poisoner.conn.lock().expect("lock conn");
         conn.execute_batch("BEGIN").expect("open transaction");
         conn.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
             AuthAction::Transaction {
                 operation: TransactionOperation::Rollback,
             } => Authorization::Deny,
             _ => Authorization::Allow,
-        }));
+        }))
+        .unwrap();
         panic!("task panics while holding the lock");
     })
     .join();
