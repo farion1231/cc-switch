@@ -135,16 +135,72 @@ pub(crate) fn id_in_use(app: &AppType) -> Option<String> {
     local_direct_pointer(app)
 }
 
-/// 删除前检查：直连指针（同 [`provider_for`] 的 `Direct`）或代理路由指着它，就算正在用。
+/// 代理模式下实际会接请求的那一家（「路由中」）。
+///
+/// 和 `proxy_route` 不同：故障转移开启时实际走的是队列（见 `ProviderRouter::select_providers`）。
+/// 移出队列后 `proxy_route` 可能还停在旧那家，不能拿它判断谁正在用；Stack 模式不做故障转移，
+/// 仍以 `proxy_route`（默认那家）为准。直连模式没有生效的代理路由。
+///
+/// 队列里被跳过的成员（不支持故障转移、和当前路由协议不同）不算生效目标，和真实转发一致。
+pub fn effective_route_id(db: &Database, app: &AppType) -> Result<Option<String>, AppError> {
+    let mode = mode_state(app);
+    if !mode.is_proxy() {
+        return Ok(None);
+    }
+    if super::stack::stack_mode_now(app) || !db.get_proxy_flags_sync(app).1 {
+        return proxy_route_id(db, app);
+    }
+
+    // 和 `routing_current_on_conn` 一样：记录的代理路由不存在时退回直连指针。
+    let recorded = match mode.proxy_route.as_deref() {
+        Some(id) => db.get_provider_by_id(id, app)?,
+        None => None,
+    };
+    let current = match recorded.as_ref() {
+        Some(provider) => Some(provider.clone()),
+        None => direct_provider(db, app)?,
+    };
+    // Codex 官方账号卡不进队列，但选中它时仍按这一家单独路由（同路由器里的显式特例）。
+    if current.as_ref().is_some_and(|provider| {
+        !crate::proxy::provider_router::provider_supports_failover(app, provider)
+    }) {
+        return Ok(current.map(|provider| provider.id));
+    }
+
+    let queue = db.get_failover_providers(app)?;
+    // 故障转移成功后记下的路由（队列里的任意一位）仍是页面上的「路由中」，不能退回队首；
+    // 只有它被移出队列后才按队列顺序取第一家能接请求的。
+    if let Some(route) = recorded.as_ref().filter(|route| {
+        queue.iter().any(|provider| {
+            provider.id == route.id
+                && crate::proxy::provider_router::provider_supports_failover(app, provider)
+        })
+    }) {
+        return Ok(Some(route.id.clone()));
+    }
+    Ok(queue
+        .into_iter()
+        .find(|provider| {
+            crate::proxy::provider_router::provider_supports_failover(app, provider)
+                && current.as_ref().is_none_or(|route| {
+                    crate::proxy::provider_router::same_wire_protocol(app, route, provider)
+                })
+        })
+        .map(|provider| provider.id))
+}
+
+/// 删除前检查：直连指针（同 [`provider_for`] 的 `Direct`）或当前实际生效的代理路由指着它，
+/// 就算正在用。
 ///
 /// 和界面上禁用删除的判断是同一个集合。不再单独看 DB 的 `is_current`：本地记录有效时
 /// 它只是回退值，可能停在别的卡上（例如旧版 Claude Desktop 映射卡迁移后，本地指针改成了
 /// 官方、`is_current` 还留在映射卡上），单独看它会让一张界面上可删的卡点了删除却被拒绝。
+/// 故障转移时已经被移出队列的旧 `proxy_route` 不算正在用，否则它永远删不掉。
 pub fn is_referenced(db: &Database, app: &AppType, id: &str) -> Result<bool, AppError> {
     if provider_for(db, app, Purpose::Direct)?.as_deref() == Some(id) {
         return Ok(true);
     }
-    Ok(mode_state(app).routes_to(id))
+    Ok(effective_route_id(db, app)?.as_deref() == Some(id))
 }
 
 #[cfg(test)]

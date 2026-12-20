@@ -184,10 +184,21 @@ pub async fn delete_provider(
     id: String,
 ) -> Result<bool, String> {
     let app_type = AppType::from_str(&app)?;
+    let cleanup_app = app_type.clone();
     run_db_task(&state, move |state| {
         ProviderService::delete(state, app_type, &id).map(|()| true)
     })
-    .await
+    .await?;
+    // 删除的可能是故障转移模式下遗留的失效路由（已被移出队列、仍被旧 proxy_route 记着）。
+    // 删除成功后把指针归位到实际生效目标，免得关闭故障转移时又落回一个不存在的 id。
+    if cleanup_app.spec().route_mode {
+        if let Err(error) =
+            crate::mode::controller::sync_effective_route(&state, &cleanup_app).await
+        {
+            log::warn!("[Provider] 删除后同步路由指针失败: {error}");
+        }
+    }
+    Ok(true)
 }
 
 #[tauri::command]

@@ -159,6 +159,46 @@ describe("buildSwitchSections — delete guard", () => {
       item(direct.sections, "backup").deleteDisabledReason,
     ).toBeUndefined();
   });
+
+  it("lets a provider removed from the failover queue be deleted and protects the actual queue head", () => {
+    // 记录的 routeId 已被移出队列：实际走队列 P1（relay），旧 routeId 只是残留指针
+    const { sections } = build({
+      active: "route",
+      view: "route",
+      directId: "official",
+      routeId: "converted",
+      failoverOn: true,
+      queue: ["relay", "backup"],
+    });
+
+    expect(item(sections, "relay").deleteDisabledReason).toBe(
+      "providerCard.reason.inUseCannotDelete",
+    );
+    expect(item(sections, "converted").deleteDisabledReason).toBeUndefined();
+    expect(item(sections, "backup").deleteDisabledReason).toBeUndefined();
+    // 直连那家仍然受保护
+    expect(item(sections, "official").deleteDisabledReason).toBe(
+      "providerCard.reason.directDefaultCannotDelete",
+    );
+  });
+
+  it("uses the backend effective route for delete protection when provided", () => {
+    const { sections } = build({
+      active: "route",
+      view: "route",
+      directId: "official",
+      routeId: "converted",
+      effectiveRouteId: "backup",
+      failoverOn: true,
+      queue: ["relay", "backup"],
+    });
+
+    expect(item(sections, "backup").deleteDisabledReason).toBe(
+      "providerCard.reason.inUseCannotDelete",
+    );
+    expect(item(sections, "converted").deleteDisabledReason).toBeUndefined();
+    expect(item(sections, "relay").deleteDisabledReason).toBeUndefined();
+  });
 });
 
 describe("buildSwitchSections — route", () => {

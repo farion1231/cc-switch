@@ -53,6 +53,8 @@ export interface AppModeView {
   attached: boolean;
   /** 路由目标；直连模式下是上次路由的那家 */
   routeProviderId: string | null;
+  /** 当前实际生效的路由目标（故障转移开启时按队列算）；直连模式下为 null */
+  effectiveRouteId?: string | null;
   /** 直连那家：直连时写进客户端的、回到直连时写回的 */
   directProviderId: string | null;
 }

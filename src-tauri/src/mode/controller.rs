@@ -1939,6 +1939,56 @@ pub async fn record_failover_route(
     Ok(true)
 }
 
+/// 把代理路由指针归位到当前实际生效的目标：故障转移开启时队列才是真实路由，移出队列或删除
+/// 已经失效的旧路由后，`proxy_route` 要跟着推进到新的队首，队列为空时清空。只落定状态，
+/// 不重写客户端文件（同故障转移切换）。调用方持有切换锁。
+pub(crate) async fn sync_effective_route_locked(
+    state: &AppState,
+    app: &AppType,
+) -> Result<(), String> {
+    let mode = current::mode_state(app);
+    if !mode.is_proxy() {
+        return Ok(());
+    }
+    let effective = current::effective_route_id(&state.db, app).map_err(err)?;
+    if mode.proxy_route == effective {
+        return Ok(());
+    }
+    log::info!(
+        "[MODE] {} 路由指针 {} → {}（按实际生效目标归位）",
+        app.as_str(),
+        mode.proxy_route.as_deref().unwrap_or("（无）"),
+        effective.as_deref().unwrap_or("（无）")
+    );
+    commit_state(
+        state,
+        app,
+        &PendingTarget {
+            state: Some(ModeState {
+                proxy_route: effective.clone(),
+                ..mode
+            }),
+            ..PendingTarget::default()
+        },
+    )?;
+    match effective {
+        Some(id) => {
+            if let Some(target) = provider(state, app, &id)? {
+                state.proxy_service.set_active_target(app, &target).await;
+            }
+        }
+        None => state.proxy_service.clear_active_target(app).await,
+    }
+    Ok(())
+}
+
+/// 拿切换锁后把路由指针归位到实际生效目标；不在代理模式时什么都不做。
+pub async fn sync_effective_route(state: &AppState, app: &AppType) -> Result<(), String> {
+    require_proxy_app(app)?;
+    let _guard = lock_settled(state, app).await.map_err(err)?;
+    sync_effective_route_locked(state, app).await
+}
+
 /// 启动时：先按旧版遗留的接管状态定下每个应用的模式（首次运行新版、降级后再升级），
 /// 再把代理模式的应用接上。要在补完上次未完成的写入之后、自动提取通用配置片段之后。
 ///
@@ -2154,6 +2204,8 @@ pub struct AppModeView {
     /// 客户端文件指着代理（CC Switch 运行时为真；退出时分离）
     pub attached: bool,
     pub route_provider_id: Option<String>,
+    /// 当前实际生效的路由目标（故障转移开启时按队列算）；直连模式下没有
+    pub effective_route_id: Option<String>,
     pub direct_provider_id: Option<String>,
 }
 
@@ -2167,10 +2219,16 @@ pub fn app_mode_view(state: &AppState, app: &AppType) -> Result<AppModeView, Str
     } else {
         "route"
     };
+    let effective_route_id = if name == "direct" {
+        None
+    } else {
+        current::effective_route_id(&state.db, app).map_err(err)?
+    };
     Ok(AppModeView {
         mode: name,
         attached: mode.attached,
         route_provider_id: mode.proxy_route,
+        effective_route_id,
         direct_provider_id: direct_provider_id(state, app).map_err(err)?,
     })
 }

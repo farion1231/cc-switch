@@ -622,6 +622,129 @@ async fn failover_moves_the_route_without_writing_client_files() {
 
 #[tokio::test]
 #[serial]
+async fn a_stale_failover_route_does_not_block_delete_and_pointer_moves_to_the_queue_head() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let app = AppType::Claude;
+    let state = state_with(
+        app.clone(),
+        &[
+            claude("a", "https://a.example", json!({})),
+            claude("b", "https://b.example", json!({})),
+            claude("c", "https://c.example", json!({})),
+        ],
+        "a",
+    )
+    .await;
+    enter_with_route(&state, &app, false, Some("c"))
+        .await
+        .expect("route to c");
+    let mut config = state.db.get_proxy_config_for_app(&app).await.unwrap();
+    config.auto_failover_enabled = true;
+    state.db.update_proxy_config_for_app(config).await.unwrap();
+    for id in ["b", "c"] {
+        state.db.add_to_failover_queue(&app, id).unwrap();
+    }
+    // 记录的代理路由还在队列里（P2）：它仍是实际目标，不能删。
+    assert_eq!(
+        current::effective_route_id(&state.db, &app)
+            .unwrap()
+            .as_deref(),
+        Some("c")
+    );
+    assert!(current::is_referenced(&state.db, &app, "c").unwrap());
+
+    // 把它移出队列，但不立即归位指针：模拟旧版本留下的失效 proxy_route。
+    state
+        .proxy_service
+        .remove_from_failover_queue(&app, "c")
+        .await
+        .unwrap();
+    assert_eq!(mode(&app).proxy_route.as_deref(), Some("c"));
+    assert_eq!(
+        current::effective_route_id(&state.db, &app)
+            .unwrap()
+            .as_deref(),
+        Some("b")
+    );
+    assert!(!current::is_referenced(&state.db, &app, "c").unwrap());
+    assert!(current::is_referenced(&state.db, &app, "b").unwrap());
+    let view = app_mode_view(&state, &app).unwrap();
+    assert_eq!(view.effective_route_id.as_deref(), Some("b"));
+    assert_eq!(view.route_provider_id.as_deref(), Some("c"));
+
+    // 前端按 effectiveRouteId 放行后，后端也允许删除。
+    ProviderService::delete(&state, app.clone(), "c").expect("delete stale route");
+    assert!(state.db.get_provider_by_id("c", &app).unwrap().is_none());
+
+    // 删除成功后指针归位到队列里真正在用的那家。
+    sync_effective_route(&state, &app)
+        .await
+        .expect("sync route");
+    assert_eq!(mode(&app).proxy_route.as_deref(), Some("b"));
+    assert_eq!(
+        app_mode_view(&state, &app)
+            .unwrap()
+            .effective_route_id
+            .as_deref(),
+        Some("b")
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn removing_the_recorded_route_from_the_queue_advances_or_clears_the_pointer() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let app = AppType::Claude;
+    let state = state_with(
+        app.clone(),
+        &[
+            claude("a", "https://a.example", json!({})),
+            claude("b", "https://b.example", json!({})),
+            claude("c", "https://c.example", json!({})),
+        ],
+        "a",
+    )
+    .await;
+    enter_with_route(&state, &app, false, Some("c"))
+        .await
+        .expect("route to c");
+    let mut config = state.db.get_proxy_config_for_app(&app).await.unwrap();
+    config.auto_failover_enabled = true;
+    state.db.update_proxy_config_for_app(config).await.unwrap();
+    for id in ["b", "c"] {
+        state.db.add_to_failover_queue(&app, id).unwrap();
+    }
+
+    let guard = lock_settled(&state, &app).await.unwrap();
+    state
+        .proxy_service
+        .remove_from_failover_queue(&app, "c")
+        .await
+        .unwrap();
+    sync_effective_route_locked(&state, &app).await.unwrap();
+    drop(guard);
+    assert_eq!(mode(&app).proxy_route.as_deref(), Some("b"));
+
+    // 移出最后一家：队列空了，指针也清掉，不再留着已经移出的 id。
+    let guard = lock_settled(&state, &app).await.unwrap();
+    state
+        .proxy_service
+        .remove_from_failover_queue(&app, "b")
+        .await
+        .unwrap();
+    sync_effective_route_locked(&state, &app).await.unwrap();
+    drop(guard);
+    assert_eq!(mode(&app).proxy_route, None);
+    assert_eq!(
+        app_mode_view(&state, &app).unwrap().effective_route_id,
+        None
+    );
+}
+
+#[tokio::test]
+#[serial]
 async fn in_flight_failover_cannot_override_a_manual_route_while_enabled() {
     check_in_flight_failover_preserves_manual_route(false).await;
 }
