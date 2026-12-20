@@ -166,6 +166,9 @@ pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<Session
     if provider_id == "hermes" && source_path.starts_with("sqlite:") {
         return hermes::load_messages_sqlite(source_path);
     }
+    if provider_id == "openclaw" && source_path.starts_with("openclaw-sqlite:") {
+        return openclaw::load_messages_sqlite(source_path);
+    }
     // ZCode 的会话源形如 `zcode:<sessionId>`，读的是自己的 SQLite
     if provider_id == "zcode" {
         return zcode::load_messages(source_path);
