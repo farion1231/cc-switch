@@ -300,6 +300,9 @@ struct CodexAccountData {
     /// JWT issuance time for this refresh-token generation, separate from local receipt time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     access_token_issued_at: Option<i64>,
+    // Only an explicit false permits managed refresh when both native reads fail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dsh_participant: Option<bool>,
 }
 
 /// 公开的账号信息（返回给前端，复用 GitHubAccount 结构）
@@ -925,7 +928,7 @@ impl CodexOAuthManager {
         account_id: &str,
     ) -> Result<CachedAccessToken, CodexOAuthError> {
         if !matches!(
-            crate::dsh_config::codex_binding_matches_for_refresh(account_id),
+            crate::dsh_config::codex_binding_matches_for_refresh(account_id, false),
             Ok(false)
         ) {
             let lock = self.get_refresh_lock(account_id).await;
@@ -960,7 +963,16 @@ impl CodexOAuthManager {
         &self,
         account_id: &str,
     ) -> Result<CachedAccessToken, CodexOAuthError> {
-        let dsh = match crate::dsh_config::codex_binding_matches_for_refresh(account_id) {
+        let known_independent = self
+            .accounts
+            .read()
+            .await
+            .get(account_id)
+            .is_some_and(|account| account.dsh_participant == Some(false));
+        let dsh = match crate::dsh_config::codex_binding_matches_for_refresh(
+            account_id,
+            known_independent,
+        ) {
             Ok(true) => {
                 self.resolve_dsh_token_under_lock(account_id, true, true)
                     .await
@@ -1872,6 +1884,30 @@ impl CodexOAuthManager {
         Ok(())
     }
 
+    // Persist before exposing a grant to DSH. Another DSH home can still hold
+    // it after a switch, so an unreadable home must not clear this marker.
+    async fn record_dsh_participation(&self, account_id: &str) -> Result<(), CodexOAuthError> {
+        let _persist = self.storage_lock.lock().await;
+        let default = self.resolve_default_account_id().await;
+        let mut accounts = self.accounts.write().await;
+        let mut store = CodexOAuthStore {
+            version: 2,
+            accounts: accounts.clone(),
+            default_account_id: default,
+        };
+        let account = store
+            .accounts
+            .get_mut(account_id)
+            .ok_or_else(|| CodexOAuthError::AccountNotFound(account_id.to_owned()))?;
+        if account.dsh_participant == Some(true) {
+            return Ok(());
+        }
+        account.dsh_participant = Some(true);
+        self.write_store(&store)?;
+        *accounts = store.accounts;
+        Ok(())
+    }
+
     pub(crate) async fn bind_dsh_account(
         &self,
         account_id: &str,
@@ -1919,6 +1955,7 @@ impl CodexOAuthManager {
             .expires_at_ms;
         let payload = serde_json::json!({"type":"oauth","access":bundle.access_token,"refresh":bundle.refresh_token,"expires":expires,"accountId":bundle.chatgpt_account_id});
         drop(cache);
+        self.record_dsh_participation(account_id).await?;
         {
             let _home = crate::settings::lock_dsh_home();
             check_home()?;
@@ -2455,6 +2492,7 @@ impl CodexOAuthManager {
             id_token: id_token.map(|token| token.to_string()),
             token_updated_at_ms: obtained_at_ms,
             access_token_issued_at: token_issued_at(access_token),
+            dsh_participant: Some(false),
         };
         {
             let mut accounts = self.accounts.write().await;
@@ -2547,7 +2585,7 @@ impl CodexOAuthManager {
         let now = chrono::Utc::now().timestamp();
         let now_ms = chrono::Utc::now().timestamp_millis();
 
-        if replacing_existing {
+        let dsh_participant = if replacing_existing {
             let accounts = self.accounts.read().await;
             let existing = accounts
                 .get(&account_id)
@@ -2600,9 +2638,13 @@ impl CodexOAuthManager {
                     "无法确认重新登录的 ChatGPT 用户属于账号 {account_id}，原账号保持不变"
                 )));
             }
-        }
+            existing.dsh_participant
+        } else {
+            Some(false)
+        };
 
         let data = CodexAccountData {
+            dsh_participant,
             account_id: account_id.clone(),
             chatgpt_account_id: Some(chatgpt_account_id),
             email,
@@ -2694,9 +2736,7 @@ impl CodexOAuthManager {
             accounts: persisted_accounts,
             default_account_id: persisted_default,
         };
-        let content = serde_json::to_string_pretty(&store)
-            .map_err(|error| CodexOAuthError::ParseError(error.to_string()))?;
-        self.write_store_atomic(&content)?;
+        self.write_store(&store)?;
 
         {
             let mut accounts = self.accounts.write().await;
@@ -2915,16 +2955,16 @@ impl CodexOAuthManager {
         let _persist = self.storage_lock.lock().await;
         let accounts = self.accounts.read().await.clone();
         let default = self.resolve_default_account_id().await;
-
-        let store = CodexOAuthStore {
+        self.write_store(&CodexOAuthStore {
             version: 2,
             accounts,
             default_account_id: default,
-        };
+        })
+    }
 
-        let content = serde_json::to_string_pretty(&store)
+    fn write_store(&self, store: &CodexOAuthStore) -> Result<(), CodexOAuthError> {
+        let content = serde_json::to_string_pretty(store)
             .map_err(|e| CodexOAuthError::ParseError(e.to_string()))?;
-
         self.write_store_atomic(&content)?;
 
         log::info!(
@@ -3473,6 +3513,10 @@ mod tests {
             .await
             .unwrap();
 
+        manager
+            .record_dsh_participation(&existing.id)
+            .await
+            .unwrap();
         let refreshed = manager
             .add_account_internal(
                 "shared-workspace".to_string(),
@@ -3496,6 +3540,7 @@ mod tests {
         assert_eq!(manager.list_accounts().await.len(), 1);
         let accounts = manager.accounts.read().await;
         let account = accounts.get(&existing.id).unwrap();
+        assert_eq!(account.dsh_participant, Some(true));
         assert_eq!(account.refresh_token, "rt-new");
         assert_eq!(account.id_token.as_deref(), Some(user_a_id_token.as_str()));
         drop(accounts);
@@ -3830,6 +3875,105 @@ mod tests {
                 .to_string()
             )
         )
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn unreadable_dsh_home_only_blocks_the_shared_account_after_restart() {
+        let home = crate::test_support::TestHome::new();
+        let dsh = home.path().join("dsh");
+        let _env = crate::test_support::EnvVars::new().set("DSH_HOME", &dsh);
+        let dir = home.path().join("manager");
+        let manager = CodexOAuthManager::new(dir.clone());
+        let now = chrono::Utc::now().timestamp();
+        for id in ["bound", "independent", "legacy"] {
+            manager
+                .add_test_account_with_workspace_and_access_token(
+                    id,
+                    "shared-workspace",
+                    &synthetic_dsh_access(id, "shared-workspace", now - 2),
+                    Some(&crate::codex_config::test_codex_id_token(id)),
+                )
+                .await
+                .unwrap();
+        }
+        manager
+            .accounts
+            .write()
+            .await
+            .get_mut("legacy")
+            .unwrap()
+            .dsh_participant = None;
+        manager
+            .bind_dsh_account("bound", None, || Ok(()))
+            .await
+            .unwrap();
+        drop(manager);
+        // A non-directory parent makes both native reads fail even under elevated permissions.
+        std::fs::rename(&dsh, home.path().join("offline")).unwrap();
+        std::fs::write(&dsh, "unavailable").unwrap();
+        let manager = CodexOAuthManager::new(dir);
+        let access = synthetic_dsh_access("independent", "shared-workspace", now);
+        *manager.test_refresh_reply.lock().await = Some((
+            "test-refresh-token".into(),
+            Ok(OAuthTokenResponse {
+                access_token: access.clone(),
+                refresh_token: Some("rotated".into()),
+                id_token: None,
+                expires_in: Some(3600),
+            }),
+        ));
+        for id in ["bound", "legacy"] {
+            assert!(matches!(
+                manager.get_valid_token_for_account(id).await,
+                Err(CodexOAuthError::IoError(_))
+            ));
+        }
+        assert!(manager.test_refresh_reply.lock().await.is_some());
+        assert_eq!(
+            manager
+                .get_valid_token_for_account("independent")
+                .await
+                .unwrap(),
+            access
+        );
+        let bundle = manager
+            .get_valid_token_bundle_for_account("independent")
+            .await
+            .unwrap();
+        assert_eq!(bundle.refresh_token, "rotated");
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn dsh_bind_requires_durable_participation_before_sharing() {
+        let home = crate::test_support::TestHome::new();
+        let dsh = home.path().join("dsh");
+        let _env = crate::test_support::EnvVars::new().set("DSH_HOME", &dsh);
+        let manager = CodexOAuthManager::new(home.path().join("manager"));
+        manager
+            .add_test_account_with_workspace_and_access_token(
+                "account",
+                "workspace",
+                &synthetic_dsh_access("account", "workspace", chrono::Utc::now().timestamp()),
+                Some(&crate::codex_config::test_codex_id_token("account")),
+            )
+            .await
+            .unwrap();
+        std::fs::remove_file(&manager.storage_path).unwrap();
+        std::fs::create_dir(&manager.storage_path).unwrap();
+        assert!(matches!(
+            manager
+                .bind_dsh_account("account", None, || panic!("unexpected commit"))
+                .await,
+            Err(CodexOAuthError::IoError(_))
+        ));
+        assert_eq!(
+            manager.accounts.read().await["account"].dsh_participant,
+            Some(false)
+        );
+        assert!(!dsh.join(".credentials.yaml").exists());
+        assert_eq!(crate::dsh_config::codex_binding().unwrap(), None);
     }
 
     #[tokio::test]

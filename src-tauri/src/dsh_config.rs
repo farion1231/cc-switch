@@ -587,11 +587,16 @@ pub(crate) fn codex_binding_at(home: &Path) -> Result<Option<String>, AppError> 
 }
 
 /// Use the native marker to scope sidecar read failures to its owning account.
-pub(crate) fn codex_binding_matches_for_refresh(account_id: &str) -> Result<bool, AppError> {
-    match codex_binding() {
+pub(crate) fn codex_binding_matches_for_refresh(
+    account_id: &str,
+    known_independent: bool,
+) -> Result<bool, AppError> {
+    let home = data_dir();
+    match codex_binding_at(&home) {
         Ok(binding) => Ok(binding.as_deref() == Some(account_id)),
-        Err(error) => match credential_document(&credentials_path()) {
+        Err(error) => match credential_document(&home.join(".credentials.yaml")) {
             Ok(document) if codex_document_owner(&document) != Some(account_id) => Ok(false),
+            Err(_) if known_independent => Ok(false),
             _ => Err(error),
         },
     }
@@ -723,7 +728,7 @@ pub(crate) fn unlink_codex_and_commit(
     owner: Option<&CodexGrantOwner>,
     commit: impl FnOnce() -> Result<(), AppError>,
 ) -> Result<(), AppError> {
-    if !codex_binding_matches_for_refresh(account_id)? {
+    if !codex_binding_matches_for_refresh(account_id, false)? {
         return commit();
     }
     edit_files_and_commit(
@@ -4244,10 +4249,10 @@ mod tests {
         .unwrap();
         // Invalid UTF-8 exercises the file-read error on all platforms.
         fs::write(codex_binding_path(), [0xff]).unwrap();
-        assert!(codex_binding_matches_for_refresh("bound").is_err());
-        assert!(!codex_binding_matches_for_refresh("unrelated").unwrap());
+        assert!(codex_binding_matches_for_refresh("bound", true).is_err());
+        assert!(!codex_binding_matches_for_refresh("unrelated", false).unwrap());
         fs::write(credentials_path(), "[").unwrap();
-        assert!(codex_binding_matches_for_refresh("unrelated").is_err());
+        assert!(codex_binding_matches_for_refresh("unrelated", false).is_err());
     }
 
     #[test]
