@@ -1,6 +1,8 @@
 # DeepSeek Harness 接入
 
-DeepSeek Harness 的应用 ID 为 `dsh`，命令为 `dsh`，npm 包为 `@deepseek-ai/dsh`。接入参考 Qoder CLI 和 Kimi Code 的原生配置管理方式：供应商共存，直接连接原生客户端，不启用 CC Switch 本地路由。
+DeepSeek Harness（DSH）支持多个供应商共存。CC Switch 负责管理配置，在 DSH 中选择实际使用的供应商和模型。请求由 DSH 直接发送，不经过 CC Switch 本地路由。
+
+应用 ID 和命令均为 `dsh`，npm 包为 `@deepseek-ai/dsh`。
 
 ## 安装、升级与卸载
 
@@ -17,48 +19,91 @@ DeepSeek Harness 的应用 ID 为 `dsh`，命令为 `dsh`，npm 包为 `@deepsee
 
 ## 供应商与模型
 
-「内置预设」使用 DSH 定义的供应商标识。未覆盖模型列表时，表单展示本地目录快照，保存时省略 `models`，实际模型由已安装的 DSH 决定。修改列表或模型参数后会保存自定义配置。清空列表会恢复继承，同时移除各模型的自定义设置。已经显式保存的列表即使与快照相同也会保留。
+### 导入已有供应商
 
-「高级设置」中的 API 地址对应原生 `baseURL`。留空使用供应商默认地址，官网链接仅用于访问网站。DSH 会将请求及凭据发往配置的地址，请仅使用可信的端点。内置目录不代表账号权限。仅在表单有 API Key、未覆盖地址且供应商支持查询时，点击「供应商 API」才向预定义接口获取模型。此操作不读取 DSH 的凭据文件。
+打开或刷新「DeepSeek Harness」供应商列表时，CC Switch 会读取各个 Profile 的 `cordis.patch.yml`，将 `llm-pi-ai` 插件中 `config.providers` 下的条目按供应商标识合并到本地档案。已在 DSH 配置过的供应商无需手动添加。只有登录记录、没有供应商条目时，不会凭登录记录创建卡片。
 
-维护目录时，在仓库根目录运行 `pnpm generate:dsh-catalog /绝对路径/dsh`（省略路径则使用 PATH 中的 `dsh`）。脚本使用临时 HOME 和 DSH_HOME 启动本地 DSH Web，通过 `listModels` 和 `resolveModelInfo` 更新 `src/config/dshCatalogDefaults.ts`。快照记录 CLI 版本，不随客户端启动自动更新。更新后检查差异并复跑供应商测试。供应商范围由 `src/config/dshCatalog.json` 维护，官网链接需在快照中手动核对。若 DSH 插件接口或返回结构变化，先检查脚本再更新快照。
+例如，已在 DSH 登录 Codex 的用户可以只在补丁中保留显示名称。
 
-除内置预设外，添加供应商时可以选择已有的厂商、第三方平台、云服务商、本地服务预设，也可手动配置。预设复用已维护的 Pi 厂商信息，并转成 DeepSeek Harness 的原生协议、模型、请求头和兼容参数；仅提供原生适配器支持的三种协议：
+```yaml
+- id: llm-pi-ai
+  config:
+    providers:
+      openai-codex:
+        displayName: 我的 Codex
+```
 
-- OpenAI Chat Completions：`openai-completions`。
-- OpenAI Responses：`openai-responses`。
-- Anthropic Messages：`anthropic-messages`。
+导入后可以直接改名。只改名称时，CC Switch 不会补写 API 地址、密钥或模型列表。登录和续期仍由 DSH 处理，不会把 Codex 账号绑定到 CC Switch 授权中心。
 
-添加的供应商写入 `web`、`desktop`，以及已初始化的 `headless`、`acp` profile 的 `llm-pi-ai.config.providers`。Web 或 Desktop 缺少 `cordis.patch.yml` 时会提前创建；客户端首次启动时保留已有补丁并补齐其他文件（[上游 `initProfile` 实现](https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/boot/app-boot/src/profile.ts#L223-L249)）。`sdk`、`sdk-minimal` 供嵌入开发使用，不写。添加、编辑、移除对所有目标 profile 一起做。多个供应商可以同时添加；「移除」只从原生配置移除，保留 CC Switch 中可再次添加的档案；删除档案同时移除其原生节点。供应商 key 不覆盖同名节点。已有配置在列表刷新时导入，原生节点被其他程序移除后，档案变为未添加。
+| 操作                                  | 刷新或保存后的结果                                                                 |
+| ------------------------------------- | ---------------------------------------------------------------------------------- |
+| 在 DSH 新增供应商或修改名称、模型     | 刷新列表时导入新条目或更新同一标识的档案                                           |
+| 在 DSH 移除某个供应商                 | 只要其他 Profile 仍有该条目，就显示为已添加。最后一份移除后，保留档案并标为未添加  |
+| 在 CC Switch 添加或编辑已启用的供应商 | 写入所有目标 Profile。仅在一个 Profile 中存在的条目也可能因此出现在其他 Profile 中 |
+| 在 CC Switch 移除供应商               | 从目标 Profile 移除，保留本地档案和凭据。可再次添加                                |
+| 在 CC Switch 删除档案                 | 删除档案及对应的原生条目。凭据可能由其他配置共用，不随条目清除                     |
 
-列表和「已添加」状态读取**所有**已初始化 profile，`web`、`desktop` 优先：只在某个 profile 里存在的供应商（例如在 DeepSeek Harness 的 headless 界面里原生添加的）也会显示出来，不会出现「列表里没有、添加时却说 key 已占用」的死角。每个 profile 里的同名节点内容必须与优先显示的那份一致：如果用户在 DeepSeek Harness 原生界面里改了其中一份（换端点、换模型、换凭据引用），CC Switch 编辑或移除时会拒绝写入并指出是哪个 profile 不一致，而不是用优先显示的那份静默覆盖。MCP 条目比较实际存在的副本：优先显示的 profile 缺少某条 MCP 时，使用其他 profile 中已有的条目作为比较基准；缺少副本不会阻止编辑或删除，内容确实不同才报错。
+### 选择内置预设或自定义 API
 
-启动 CC Switch 或打开 DeepSeek Harness 供应商页时，会检查首次遇到的目标 profile。尚无受管供应商的 profile 会补入 `liveConfigManaged` 为真的供应商，尚无受管 MCP 的 profile 会补入已为 DSH 启用的服务器；现有原生配置保留。完成记录保存在 `$DSH_HOME/.cc-switch-profile-sync.json`，和本次配置写入一起提交、失败一起回滚。以后用户在原生客户端删除条目，即使删空，也不会因重启或刷新页面反复补回。
+在「添加供应商」中，按希望由谁管理接口和模型选择入口。同一品牌可以同时出现在不同分类中。
 
-供应商的模型出现在 DeepSeek Harness 的模型选择器中。默认模型和 `sdk` 类 profile 通过 DeepSeek Harness 原生界面管理。CC Switch 的「添加」不会更改原生默认模型。
+- **内置预设**使用 DSH 定义的固定标识。例如 OpenCode Go 使用 `opencode-go`，可以沿用 DSH 的接口、凭据和默认模型。添加前请确认本机 DSH 版本支持该标识。
+- **自定义 API** 适合自行指定协议、端点和模型。原有厂商、第三方平台、云服务商和本地服务预设仍可用。支持 OpenAI Chat Completions（`openai-completions`）、OpenAI Responses（`openai-responses`）和 Anthropic Messages（`anthropic-messages`）。
 
-`$DSH_HOME/cordis.patch.yml`（home 级补丁）在所有 profile 之后生效。如果其中有 `llm-pi-ai` 的 `config`，写进任何 profile 的供应商都会被盖住，此时添加、编辑直接报错「供应商被 home 级补丁覆盖，请先在该文件里移除」。仍可移除 profile 中的条目或删除 CC Switch 档案。
+导入时，已知内置标识如果同时显式配置了上述协议之一、`baseURL`、非空模型列表和 `apiKeyEnv`，仍使用原有 API 表单编辑。其他受支持的内置配置保留原生字段及继承关系。
 
-API Key 写入原生 `.credentials.yaml` 的 `refs`，profile 仅保存 `apiKeyEnv` 引用。只有登录 `records`、尚未建立 `refs` 或 `refs` 为 null 的原生凭据文件也可读取，首次写入 Key 时再创建 `refs` 并保留登录记录。编辑已有供应商且 Key 不变时保留其原生引用；改用新 Key 时使用 CC Switch 为该供应商生成的独立引用。移除供应商保留凭据，避免影响可能复用同一引用的配置。CC Switch 的供应商档案仍沿用项目现有的本机保存和同步机制。
+### 配置模型
+
+内置预设未指定 `models` 时，表单使用本地目录快照展示模型。直接保存会继续省略 `models`，实际列表由本机 DSH 决定。快照无法确认账号权限。
+
+1. 点击「选择模型」，搜索并勾选要使用的模型，也可以手动添加模型 ID。
+2. 展开模型行可编辑显示名称、上下文窗口、最大输出 Token、图片输入和思考档位。修改列表或参数后，保存会写入自定义模型列表。
+3. 要重新跟随 DSH 的模型目录，清空列表后保存。**这会一并删除各模型的自定义设置。** 已显式保存的列表即使与快照相同，也不会因重新打开表单而自动恢复继承。
+
+只有表单已填 API Key、未覆盖 API 地址且供应商支持查询时，才可通过「供应商 API」向预定义接口查询模型。查询不会从 DSH 凭据文件取密钥。使用自定义地址时，可从本地目录选择或手动添加。
+
+### API 地址与凭据
+
+「官网链接」用于打开网站。「高级设置」中的 API 地址对应 `baseURL`，留空沿用 DSH 的默认地址。**DSH 会将请求和所用凭据发往指定地址，请先确认该端点可信。**
+
+内置预设的 API Key 留空时，保留已有的 `apiKeyEnv` 引用或沿用 DSH 的认证方式。留空不会撤销授权。填写新密钥时，CC Switch 将密钥写入原生 `.credentials.yaml` 的 `refs`，Profile 中只写 `apiKeyEnv` 引用。已有引用对应的密钥未变时保留原引用，更换密钥时使用该供应商的独立引用。
+
+凭据文件只有登录记录、缺少 `refs` 或 `refs` 为 null 时，首次写入密钥会创建 `refs` 并保留 `records`。CC Switch 供应商档案仍沿用项目现有的本机保存和同步机制。
+
+## Profile 读取与同步
+
+读取时优先使用 Web，其次是 Desktop，再读取已有的 Headless 和 ACP。相同标识只展示一次。若同名副本的端点、模型或凭据引用等内容不同，编辑或移除时会提示冲突，请先在 DSH 中核对相应 Profile。重新添加时也不会覆盖已被占用的标识。
+
+主动写入时，目标为 `web`、`desktop` 及已有补丁文件的 `headless`、`acp`。Web 或 Desktop 缺少补丁时会创建文件，DSH 首次启动会[保留补丁并补齐其他文件](https://github.com/deepseek-ai/deepseek-harness/blob/f3803c96974ad4a94195fb97e5c637e9c2a3afe3/packages/boot/app-boot/src/profile.ts#L223-L249)。`sdk` 和 `sdk-minimal` 不在同步范围内。添加供应商不会更改 DSH 默认模型。
+
+### 首次导入与新增 Profile
+
+启动 CC Switch 或打开 DSH 供应商页时，会检查哪些 Profile 需要初始化。初始化记录保存在数据目录下的 `.cc-switch-profile-sync.json`，与配置写入一起提交，失败时一起回滚。
+
+- **首次从 DSH 导入**。当 CC Switch 尚无受管供应商及已启用的 DSH MCP 服务时，发现原生供应商后只记录已有 Profile，保留它们各自的供应商列表。没有可导入的配置时不创建记录。
+- **从已有数据库初始化**。如果本机没有初始化记录，但数据库中已有标记为已添加的供应商，首次同步仍可能从数据库补入条目。旧数据库缺少记录时，无法仅凭数据库判断某个条目是否曾在 DSH 中被手动删除。
+- **后续新增 Profile**。若其中没有受管供应商，只补入在其他目标 Profile 中仍有原生配置的受管供应商。已从所有 Profile 删除的条目不会因新增 Profile 而从旧档案恢复。尚无受管 MCP 的新 Profile 会补入已为 DSH 启用的服务器。
+
+若数据目录根部的 `cordis.patch.yml` 为 `llm-pi-ai` 设置了 `config`，它会覆盖各 Profile 的供应商配置。CC Switch 会阻止添加和编辑。请先检查根目录补丁。仍可移除 Profile 中的条目或删除档案。
 
 ## 数据位置
 
-| 能力 | 原生位置与行为 |
-| --- | --- |
-| 数据目录 | `$DSH_HOME`，未设置时为 `~/.dsh` |
-| 供应商、模型 | `profiles/{web,desktop}/cordis.patch.yml`，以及已有的 `headless`、`acp` 补丁中的 `llm-pi-ai` 插件 override |
-| API Key | `.credentials.yaml` 的 `refs`；保留其他 refs 与 records |
-| MCP | 同一组 profile 的 `insert` 列表中每个服务器一个 `@deepseek-ai/dsh-mcp-client` 插件条目 |
-| DeepSeek 账号（OAuth） | `.credentials.yaml` 的 `records["deepseek-account-platform/default"]`，Web 与 Desktop 共用 |
-| Skills | `skills/<目录>/SKILL.md` |
-| 全局提示词 | `AGENTS.md` |
-| 会话 | `sessions/<项目>/<会话>/session.vN.jsonl` 或 `.jsonl.zstd` |
+| 能力                   | 原生位置与行为                                                                                             |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------- |
+| 数据目录               | 优先使用 CC Switch 设置中的 DSH 配置目录，其次使用进程继承的 `DSH_HOME`，默认 `~/.dsh`                     |
+| 供应商、模型           | `profiles/{web,desktop}/cordis.patch.yml`，以及已有的 `headless`、`acp` 补丁中的 `llm-pi-ai` 插件 override |
+| API Key                | `.credentials.yaml` 的 `refs`；保留其他 refs 与 records                                                    |
+| MCP                    | 同一组 profile 的 `insert` 列表中每个服务器一个 `@deepseek-ai/dsh-mcp-client` 插件条目                     |
+| DeepSeek 账号（OAuth） | `.credentials.yaml` 的 `records["deepseek-account-platform/default"]`，Web 与 Desktop 共用                 |
+| Skills                 | `skills/<目录>/SKILL.md`                                                                                   |
+| 全局提示词             | `AGENTS.md`                                                                                                |
+| 会话                   | `sessions/<项目>/<会话>/session.vN.jsonl` 或 `.jsonl.zstd`                                                 |
 
-`DSH_HOME` 需要由 CC Switch 进程继承。Web/CLI、Desktop 共用 `$DSH_HOME` 下的凭据、会话、Skills 和 `AGENTS.md`，只有 profile 各自独立。
+如果在终端设置了 `DSH_HOME`，从桌面启动的 CC Switch 可能没有继承该变量。找不到已有供应商时，请先核对两端实际使用的数据目录。
 
 ## DeepSeek Harness Desktop
 
-Desktop 不单独作为一个应用：它和 Web 共用凭据、会话、Skills 和 `AGENTS.md`，供应商和 MCP 也总是同时写进 `web` 和 `desktop` 两个 profile，所以侧栏和「应用」页只有一个 DeepSeek Harness，它的供应商、MCP、Skills、提示词同时作用于 Web 和 Desktop。
+使用同一数据目录时，Web 和 Desktop 共用凭据、会话、Skills 和 `AGENTS.md`，各自保留独立的 Profile。两者共用一个侧栏入口。「应用」页可以分别显示 CLI 和 Desktop 的安装状态。
 
 ## DeepSeek 账号（OAuth）
 
@@ -70,15 +115,15 @@ Web 和 Desktop 共用 `$DSH_HOME/sessions`，会话里没有记录是哪一端�
 
 用量导入按字节游标增量读取：游标记下已处理到的文件位置，每次同步只读追加的那一段、只解压新增的 zstd 帧，不再整份重读重解压（长会话每次同步的代价与新增量成正比，而不是与会话总长度成正比）。未完成请求的 `step/start` 时间与游标一起保存到数据库，`assistant/message` 即使落在下轮同步或应用重启后，也能计算耗时和首字时间；旧版游标会重读一次以恢复上下文，并沿用去重账本。末尾写了一半的帧不会被跨过，游标停在最后一个完整帧，等下一轮补全；日志被重写或变短时从头重扫，去重账本保证不会重复入库。
 
-MCP 支持 stdio 和 Streamable HTTP，SSE 会提示改用 HTTP。新增使用 DSH 的 `insert` 补丁创建插件，读取、修改和移除支持同一插入列表中的多个插件；移除最后一个补丁时写回 `[]` 并保留文件头注释。修改保留原生超时、重连等扩展字段；更换传输类型时移除旧的启动或连接参数。发生数据库保存失败时恢复原生文件。
+会话页支持阅读正文、思考、工具调用、工具结果及模型与 token 元数据。阅读器保留原始对话和完整工具输出，跳过只修改模型历史的 `surfaceOp: { op: 'replace', ... }` 替换副本，因此自动压缩摘要和工具输出裁剪不会覆盖用户看到的记录。压缩日志按完整的独立 zstd 帧读取，尚未写完的最后一帧或 JSONL 行留待下次刷新；同一会话目录只选择最高版本的日志。恢复和删除在 DeepSeek Harness 原生界面完成。
+
+## MCP 与 Skills
+
+MCP 支持 stdio 和 Streamable HTTP，SSE 会提示改用 HTTP。新增使用 DSH 的 `insert` 补丁创建插件，读取、修改和移除支持同一插入列表中的多个插件；移除最后一个补丁时写回 `[]` 并保留文件头注释。修改保留原生超时、重连等扩展字段；更换传输类型时移除旧的启动或连接参数。编辑或删除时只比较实际存在的 MCP 副本，副本缺失不阻止操作，内容不一致时提示冲突。
 
 Skills 复用现有应用同步、导入、更新和迁移机制，并沿用 Kimi 的副本归属保护：不会在普通重新同步或卸载未启用的技能时删除用户自行安装的同名目录。
 
-会话页支持阅读正文、思考、工具调用、工具结果及模型与 token 元数据。阅读器保留原始对话和完整工具输出，跳过只修改模型历史的 `surfaceOp: { op: 'replace', ... }` 替换副本，因此自动压缩摘要和工具输出裁剪不会覆盖用户看到的记录。压缩日志按完整的独立 zstd 帧读取，尚未写完的最后一帧或 JSONL 行留待下次刷新；同一会话目录只选择最高版本的日志。恢复和删除在 DeepSeek Harness 原生界面完成。
-
 ## 配置保留与支持边界
-
-原生写入使用原子替换，并遵循 DeepSeek Harness 的 `<文件>.lock` 独占文件锁与 PID 记录。供应商、凭据、MCP 写入与数据库提交之间失败时恢复写入前的内容。
 
 修改保留其他顶层补丁的原始文本（含注释与 `!!js`），并保留目标插件中的其他供应商、配置项及未编辑的扩展字段。被修改的顶层补丁（含其 `insert` 列表）及凭据文档会重新序列化，其中的 YAML 注释和排版不保证保留。无法解析的 YAML、重复插件 ID、无法安全定位的 MCP 条目会报错并保留原文件。供应商本身含动态 YAML 时请在原生配置中编辑。
 
@@ -88,9 +133,35 @@ Skills 复用现有应用同步、导入、更新和迁移机制，并沿用 Kim
 
 若某个 profile 目录是指向另一个 profile 的链接（符号链接、Windows junction，或大小写、8.3 短名等路径别名），两者指向同一个 `cordis.patch.yml`。CC Switch 按文件的真实位置识别目标，同一个文件只加一把锁、只写一次，不会因为同一份文件被列出两遍而报并发冲突；没有别名时各 profile 仍各自独立写入。完成记录 `$DSH_HOME/.cc-switch-profile-sync.json` 按实体文件记名，别名期间只记录被指向的那个 profile 名。
 
-`headless` profile 的默认组合把 `credentials` 插件关掉了（`dsh --profile headless --dump-config` 里是 `disabled: true`），所以 `apiKeyEnv` 引用在 headless 里解析不到，用 CC Switch 添加的供应商在 headless 里会报 `MISSING_CREDENTIAL`；`web`、`acp` 和 Desktop 正常。需要在 headless 里用同一个 Key 时，把 `CC_SWITCH_DSH_<供应商>` 导出到环境变量，或在那个 profile 里启用 `credentials` 插件。
+写入 Headless 时，如果 `apiKeyEnv` 指向 `.credentials.yaml` 中已有的密钥，且补丁没有显式配置 `credentials` 插件，CC Switch 会在该补丁中启用插件。若已显式禁用，CC Switch 会保留该选择。遇到 `MISSING_CREDENTIAL` 时，请检查插件状态或为 DSH 进程设置 `apiKeyEnv` 指向的环境变量。
+
+## 维护内置目录
+
+供应商标识和名称维护在 [dshCatalog.json](../src/config/dshCatalog.json)。[模型快照](../src/config/dshCatalogDefaults.ts) 来自 DSH 0.3.0-rc.4，包含 42 个供应商、1,699 条模型记录。CC Switch 启动时不会更新快照。
+
+在仓库根目录使用可信的 DSH CLI 重新生成快照。省略路径时使用 PATH 中的 `dsh`。
+
+```sh
+pnpm generate:dsh-catalog /绝对路径/dsh
+```
+
+[生成脚本](../scripts/generate-dsh-catalog.mjs) 使用临时 `HOME` 和 `DSH_HOME` 启动 DSH Web，调用 `listModels` 和 `resolveModelInfo`。更新后请核对版本、官网链接和模型差异，复跑供应商测试。若插件接口或返回结构变化，请先检查脚本。
 
 ## 验证记录
+
+### 内置供应商与导入回归（macOS arm64）
+
+使用独立数据目录和模拟配置，连续三次启动 CC Switch。每轮核对数据库中供应商的名称、添加状态及 Web 和 Desktop 补丁原文。
+
+1. 在 Web 配置 OpenAI Codex 和自定义 API，在 Desktop 配置 OpenCode Go。三个条目均被导入。
+2. 在 Web 改名，在 Desktop 用 Anthropic 替换 OpenCode Go。重启后名称更新，OpenCode Go 档案保留为未添加。
+3. 清空 Web 供应商并初始化 Headless。重启后 Headless 只补入 Anthropic。三轮中 Web 和 Desktop 补丁均未被改写。
+
+对应的 [Rust 回归测试](../src-tauri/src/dsh_config.rs) 为 `native_import_respects_external_edits_and_removals_on_restart`。以上验证覆盖本地配置同步，未逐一验证第三方账号权限或线上计费。
+
+### 历史接入验证
+
+以下记录来自早期接入，不代表当前分支已在相同平台完成全量复测。
 
 在 Windows 本机完成以下检查：
 
@@ -103,7 +174,6 @@ Skills 复用现有应用同步、导入、更新和迁移机制，并沿用 Kim
 - 前端全量首轮共 3269 项，3263 项通过、6 项失败。更新新增应用涉及的来源数量、隐藏应用 fixture、Skills 导入字段和图标文字定位断言后，涉及的 80 项用例分别复测全部通过；其中应用集成测试单独运行通过。
 - Rust 全量库测试首轮 3944 项通过、11 项忽略，1 项既有测试 `proxy::error::tests::describe_reqwest_error_keeps_cause_and_drops_url` 在本机失败：它要求连接被拒绝，环境返回了 HTTP 502；单独重跑仍失败。该测试及其实现未被本次修改。
 - 与 PR #8771 解决冲突后的隔离合并树：前端类型检查通过，用量面板和预设 6 项测试通过，PR 的用量导入 9 项测试通过。
-
 
 在 macOS（Apple silicon）上用真实安装的 DSH 复验了与 profile 读写、用量导入相关的行为：
 
