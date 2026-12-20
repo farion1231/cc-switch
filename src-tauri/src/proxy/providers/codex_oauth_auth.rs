@@ -303,6 +303,37 @@ struct CodexAccountData {
     // Only an explicit false permits managed refresh when both native reads fail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dsh_participant: Option<bool>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pending_dsh_writes: HashMap<String, DshNativeWrite>,
+}
+
+// Store only fingerprints, not a second copy of either grant.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct DshNativeWrite {
+    predecessor: String,
+    successor: String,
+    rotation: DshRotation,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+enum DshRotation {
+    Managed,
+    ExistingFingerprintOnly,
+    Independent,
+}
+
+impl DshNativeWrite {
+    // A DSH home can contain non-UTF-8 bytes. Never serialize its path as JSON.
+    fn destination(path: &std::path::Path) -> String {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()))
+    }
+
+    fn matches(&self, previous: &str, current: &str) -> bool {
+        use crate::dsh_config::codex_refresh_fingerprint;
+        self.predecessor == codex_refresh_fingerprint(previous)
+            && self.successor == codex_refresh_fingerprint(current)
+    }
 }
 
 /// 公开的账号信息（返回给前端，复用 GitHubAccount 结构）
@@ -335,6 +366,52 @@ impl From<&CodexAccountData> for GitHubAccount {
 }
 
 impl CodexAccountData {
+    fn rotate_refresh_token(&mut self, next: String) {
+        use crate::dsh_config::codex_refresh_fingerprint;
+        for pending in self.pending_dsh_writes.values_mut() {
+            if pending.successor == codex_refresh_fingerprint(&self.refresh_token) {
+                pending.successor = codex_refresh_fingerprint(&next);
+            }
+        }
+        self.refresh_token = next;
+    }
+
+    fn pending_dsh_rotation(&self, path: &std::path::Path, previous: &str) -> Option<DshRotation> {
+        self.pending_dsh_writes
+            .get(&DshNativeWrite::destination(path))
+            .filter(|p| p.matches(previous, &self.refresh_token))
+            .map(|p| p.rotation)
+    }
+
+    fn record_dsh_write(
+        &mut self,
+        path: &std::path::Path,
+        previous: &str,
+        rotation: DshRotation,
+    ) -> bool {
+        use crate::dsh_config::codex_refresh_fingerprint;
+        let key = DshNativeWrite::destination(path);
+        if previous == self.refresh_token {
+            self.pending_dsh_writes.remove(&key);
+            return false;
+        }
+        if !self
+            .pending_dsh_writes
+            .get(&key)
+            .is_some_and(|p| p.matches(previous, &self.refresh_token))
+        {
+            self.pending_dsh_writes.insert(
+                key,
+                DshNativeWrite {
+                    predecessor: codex_refresh_fingerprint(previous),
+                    successor: codex_refresh_fingerprint(&self.refresh_token),
+                    rotation,
+                },
+            );
+        }
+        true
+    }
+
     fn dsh_grant_owner(&self) -> Option<crate::dsh_config::CodexGrantOwner> {
         Some(crate::dsh_config::CodexGrantOwner {
             identity: crate::codex_config::extract_codex_id_token_user_identity(
@@ -366,7 +443,7 @@ impl CodexAccountData {
             .filter(|token| !token.trim().is_empty())
         {
             if self.refresh_token != *refresh_token {
-                self.refresh_token = refresh_token.clone();
+                self.rotate_refresh_token(refresh_token.clone());
                 changed = true;
             }
         }
@@ -1430,23 +1507,20 @@ impl CodexOAuthManager {
         let mut refresh = string("refresh")
             .ok_or_else(|| CodexOAuthError::ParseError("Missing DSH refresh token".into()))?;
         let native_refresh = refresh.clone();
-        let retry_owned_predecessor =
-            {
-                let pending = self.dsh_pending_sync.read().await;
-                match pending.get(account_id).filter(|sync| sync.retry_native) {
-                    Some(sync) => {
-                        if !sync.expected_native_refresh.as_ref().is_some_and(
-                            |(path, predecessor)| {
-                                path == guard.path() && predecessor == &native_refresh
-                            },
-                        ) {
-                            return Err(CodexOAuthError::DshDestinationChanged);
-                        }
-                        true
-                    }
-                    None => false,
+        {
+            let pending = self.dsh_pending_sync.read().await;
+            if let Some(sync) = pending.get(account_id).filter(|sync| sync.retry_native) {
+                if !sync
+                    .expected_native_refresh
+                    .as_ref()
+                    .is_some_and(|(path, predecessor)| {
+                        path == guard.path() && predecessor == &native_refresh
+                    })
+                {
+                    return Err(CodexOAuthError::DshDestinationChanged);
                 }
-            };
+            }
+        }
         let workspace = string("accountId")
             .ok_or_else(|| CodexOAuthError::ParseError("Missing DSH account identity".into()))?;
         let expires = payload["expires"]
@@ -1489,7 +1563,14 @@ impl CodexOAuthManager {
             Ok(None) => None,
             Err(error) => Some(error),
         };
-        let (expected_workspace, identity, old_refresh, updated_at_ms, managed_issued_at) = {
+        let (
+            expected_workspace,
+            identity,
+            old_refresh,
+            updated_at_ms,
+            managed_issued_at,
+            persisted_rotation,
+        ) = {
             let accounts = self.accounts.read().await;
             let a = accounts
                 .get(account_id)
@@ -1502,6 +1583,7 @@ impl CodexOAuthManager {
                 a.refresh_token.clone(),
                 a.token_updated_at_ms,
                 a.access_token_issued_at,
+                a.pending_dsh_rotation(guard.path(), &native_refresh),
             )
         };
         if payload["type"].as_str() != Some("oauth")
@@ -1563,16 +1645,10 @@ impl CodexOAuthManager {
                 obtained_at_ms: issued_ms,
             }));
         }
-        // A legacy account can learn the issue time from matching CLI/DSH
-        // credentials. Otherwise only a fresh, explicit Auth Center login
-        // can establish which changed refresh token is safe to use.
         let generation_order = managed_issued_at.map(|managed| issued.cmp(&managed));
         if refresh != old_refresh && generation_order != Some(std::cmp::Ordering::Greater) {
-            // A verified rotation and its predecessor can share the same JWT
-            // second. Only the exact failed write above disambiguates that tie.
-            let known_tie =
-                generation_order == Some(std::cmp::Ordering::Equal) && retry_owned_predecessor;
-            if generation_order != Some(std::cmp::Ordering::Less) && !known_tie {
+            // Tied or missing timestamps require both generations and the exact destination.
+            if generation_order != Some(std::cmp::Ordering::Less) && persisted_rotation.is_none() {
                 return Err(CodexOAuthError::DshGenerationAmbiguous);
             }
             if !refresh_if_expiring {
@@ -1584,7 +1660,7 @@ impl CodexOAuthManager {
                 .await
                 .get(&(account_id.into(), guard.path().to_owned()))
                 == Some(&native_refresh);
-            if !guard.owns_current_generation() && !retry_owned_predecessor && !reconciled {
+            if !guard.owns_current_generation() && persisted_rotation.is_none() && !reconciled {
                 // An older JWT does not prove the refresh grant belongs to this
                 // binding. Preserve independent DSH logins until explicit rebind.
                 return if managed_access {
@@ -1598,6 +1674,10 @@ impl CodexOAuthManager {
             let account = accounts
                 .get(account_id)
                 .ok_or_else(|| CodexOAuthError::AccountNotFound(account_id.into()))?;
+            // Managed refresh may have adopted a different CLI login while awaiting the issuer.
+            if account.pending_dsh_rotation(guard.path(), &native_refresh) != persisted_rotation {
+                return Err(CodexOAuthError::DshGenerationAmbiguous);
+            }
             payload["access"] = serde_json::json!(cached.token);
             payload["refresh"] = serde_json::json!(account.refresh_token);
             payload["expires"] = serde_json::json!(cached.expires_at_ms);
@@ -1616,10 +1696,23 @@ impl CodexOAuthManager {
                 expected,
                 (guard.path().to_owned(), native_refresh.clone()),
                 || {
-                    guard.prepare_legacy_provenance(&old_refresh);
-                    guard.save(&payload, true).map_err(|_| {
-                        CodexOAuthError::IoError("Cannot synchronize newer DSH credential".into())
-                    })
+                    guard.prepare_legacy_provenance(
+                        if persisted_rotation == Some(DshRotation::Managed) {
+                            &native_refresh
+                        } else {
+                            &old_refresh
+                        },
+                    );
+                    guard
+                        .save(
+                            &payload,
+                            persisted_rotation != Some(DshRotation::Independent),
+                        )
+                        .map_err(|_| {
+                            CodexOAuthError::IoError(
+                                "Cannot synchronize newer DSH credential".into(),
+                            )
+                        })
                 },
             )
             .await?;
@@ -1730,7 +1823,11 @@ impl CodexOAuthManager {
             .as_ref()
             .and_then(|c| c.chatgpt_account_id.as_deref())
             .or(refreshed_claims.chatgpt_account_id.as_deref());
+        let refreshed_id = tokens.id_token.filter(|id| !id.trim().is_empty());
         if refreshed_workspace != Some(workspace.as_str())
+            || refreshed_id.as_deref().is_some_and(|id| {
+                crate::codex_config::extract_codex_id_token_user_identity(id) != identity
+            })
             || crate::codex_config::extract_codex_id_token_user_identity(&tokens.access_token)
                 != identity
         {
@@ -1747,7 +1844,6 @@ impl CodexOAuthManager {
         cached.token = tokens.access_token;
         cached.obtained_at_ms = chrono::Utc::now().timestamp_millis();
         cached.expires_at_ms = compute_expires_at_ms(tokens.expires_in);
-        let refreshed_id = tokens.id_token;
         payload["access"] = serde_json::json!(cached.token);
         payload["refresh"] = serde_json::json!(refresh);
         payload["expires"] = serde_json::json!(cached.expires_at_ms);
@@ -1756,7 +1852,18 @@ impl CodexOAuthManager {
             let a = accounts
                 .get_mut(account_id)
                 .ok_or_else(|| CodexOAuthError::AccountNotFound(account_id.into()))?;
-            a.refresh_token = refresh;
+            let rotation = if rotated_by_cc_switch && native_refresh == old_refresh {
+                a.rotate_refresh_token(refresh);
+                DshRotation::Managed
+            } else {
+                a.refresh_token = refresh;
+                if rotated_by_cc_switch {
+                    DshRotation::ExistingFingerprintOnly
+                } else {
+                    DshRotation::Independent
+                }
+            };
+            a.record_dsh_write(guard.path(), &native_refresh, rotation);
             a.access_token_issued_at = access_token_issued_at;
             if let Some(id) = refreshed_id {
                 a.id_token = Some(id);
@@ -1819,8 +1926,22 @@ impl CodexOAuthManager {
         );
         // Retain the manager bundle before fallible native writes, and retry
         // every destination even when one write fails.
+        let rotated = {
+            let mut accounts = self.accounts.write().await;
+            let account = accounts
+                .get_mut(account_id)
+                .ok_or_else(|| CodexOAuthError::AccountNotFound(account_id.into()))?;
+            let (path, previous) = &expected_native_refresh;
+            account.record_dsh_write(path, previous, DshRotation::ExistingFingerprintOnly)
+        };
         let manager_save = self.save_to_disk().await;
         let native_save = save_native();
+        let cleanup = if rotated && native_save.is_ok() {
+            self.clear_pending_native_write(account_id, &expected_native_refresh.0)
+                .await
+        } else {
+            Ok(())
+        };
         if let Some(pending) = self.dsh_pending_sync.write().await.get_mut(account_id) {
             pending.retry_native = native_save.is_err();
         }
@@ -1878,8 +1999,30 @@ impl CodexOAuthManager {
         }
         manager_save?;
         native_save?;
+        cleanup?;
         cli_synced?;
         self.dsh_pending_sync.write().await.remove(account_id);
+        Ok(())
+    }
+
+    async fn clear_pending_native_write(
+        &self,
+        account_id: &str,
+        path: &std::path::Path,
+    ) -> Result<(), CodexOAuthError> {
+        let cleared = self
+            .accounts
+            .write()
+            .await
+            .get_mut(account_id)
+            .and_then(|a| {
+                a.pending_dsh_writes
+                    .remove(&DshNativeWrite::destination(path))
+            })
+            .is_some();
+        if cleared {
+            self.save_to_disk().await?;
+        }
         Ok(())
     }
 
@@ -1913,14 +2056,15 @@ impl CodexOAuthManager {
         config: Option<&serde_json::Value>,
         commit: impl FnOnce() -> Result<(), crate::error::AppError>,
     ) -> Result<(), CodexOAuthError> {
-        let _lifecycle = self.lifecycle_lock.read().await;
         let home = crate::dsh_config::data_dir();
+        let _lifecycle = self.lifecycle_lock.read().await;
         let check_home = || {
             if crate::dsh_config::data_dir() != home {
                 return Err(CodexOAuthError::DshDestinationChanged);
             }
             Ok(())
         };
+        check_home()?;
         let old = crate::dsh_config::codex_binding_at(&home)
             .map_err(|_| CodexOAuthError::ParseError("Cannot read DSH binding".into()))?;
         self.ensure_account_ready_for_use(account_id).await?;
@@ -1978,6 +2122,15 @@ impl CodexOAuthManager {
                 "DSH configuration changed or could not be written; retry".into(),
             ),
         })?;
+        // The native files and provider transaction have already committed.
+        let destination = crate::dsh_config::codex_credentials_identity(&home);
+        if self
+            .clear_pending_native_write(account_id, &destination)
+            .await
+            .is_err()
+        {
+            log::warn!("Could not persist DSH retry cleanup after binding");
+        }
         let mut pending = self.dsh_pending_sync.write().await;
         if let Some(old) = old.as_deref() {
             pending.remove(old);
@@ -2130,6 +2283,7 @@ impl CodexOAuthManager {
                 };
             } else if should_adopt {
                 if refresh_changed {
+                    account.pending_dsh_writes.clear();
                     account.refresh_token = refresh_token;
                     account.access_token_issued_at = access_token_issued_at;
                     changed = true;
@@ -2251,40 +2405,59 @@ impl CodexOAuthManager {
         Self::sorted_accounts(&accounts, default_id.as_deref())
     }
 
-    pub async fn remove_account(&self, account_id: &str) -> Result<(), CodexOAuthError> {
-        log::info!("[CodexOAuth] 移除账号: {account_id}");
-        // Wait for all in-flight refresh/adopt operations before deleting. New
-        // token work is blocked until the account, cache, lock and disk state
-        // have been removed as one lifecycle transition.
-        let _lifecycle = self.lifecycle_lock.write().await;
-
-        let (managed_id_token, dsh_owner, known_independent) = {
-            let accounts = self.accounts.read().await;
-            let account = accounts
-                .get(account_id)
-                .ok_or_else(|| CodexOAuthError::AccountNotFound(account_id.to_string()))?;
-            (
-                account.id_token.clone(),
-                account.dsh_grant_owner(),
-                account.dsh_participant == Some(false),
-            )
+    // Both single removal and logout must decide which native grant to detach
+    // before clearing any CLI files. Never hold the settings lock across an await.
+    async fn clear_live_accounts(
+        &self,
+        home: &std::path::Path,
+        selected: Option<&str>,
+    ) -> Result<(), CodexOAuthError> {
+        let accounts = self.accounts.read().await;
+        let targets = match selected {
+            Some(id) => vec![accounts
+                .get_key_value(id)
+                .ok_or_else(|| CodexOAuthError::AccountNotFound(id.to_owned()))?],
+            None => accounts.iter().collect(),
         };
-        // Explicit Auth Center removal means credentials for this managed
-        // account must leave the machine. Content matching intentionally also
-        // claims a native `codex login` of the same account; that is the same
-        // account-scoped credential the user just chose to remove.
-        crate::codex_config::prepare_codex_live_auth_for_managed_account_removal(
-            account_id,
-            managed_id_token.as_deref(),
-        )
-        .map_err(|error| CodexOAuthError::TokenFetchFailed(error.to_string()))?;
-        crate::dsh_config::unlink_codex_and_commit(
-            account_id,
-            dsh_owner.as_ref(),
-            known_independent,
-            || crate::codex_config::clear_codex_live_auth_for_managed_account(account_id),
+        let _home = crate::settings::lock_dsh_home();
+        if crate::dsh_config::data_dir() != home {
+            return Err(CodexOAuthError::DshDestinationChanged);
+        }
+        let binding = crate::dsh_config::codex_binding_for_accounts(
+            home,
+            |id| selected.is_none_or(|target| target == id),
+            targets
+                .iter()
+                .all(|(_, account)| account.dsh_participant == Some(false)),
         )
         .map_err(|error| CodexOAuthError::IoError(error.to_string()))?;
+        for (id, account) in &targets {
+            crate::codex_config::prepare_codex_live_auth_for_managed_account_removal(
+                id,
+                account.id_token.as_deref(),
+            )
+            .map_err(|error| CodexOAuthError::TokenFetchFailed(error.to_string()))?;
+        }
+        let clear_cli = || {
+            for (id, _) in &targets {
+                crate::codex_config::clear_codex_live_auth_for_managed_account(id)?;
+            }
+            Ok(())
+        };
+        if let Some(id) = binding.as_deref() {
+            let owner = accounts.get(id).and_then(CodexAccountData::dsh_grant_owner);
+            crate::dsh_config::unlink_codex_and_commit(home, id, owner.as_ref(), clear_cli)
+        } else {
+            clear_cli()
+        }
+        .map_err(|error| CodexOAuthError::IoError(error.to_string()))
+    }
+
+    pub async fn remove_account(&self, account_id: &str) -> Result<(), CodexOAuthError> {
+        log::info!("[CodexOAuth] 移除账号: {account_id}");
+        let home = crate::dsh_config::data_dir();
+        let _lifecycle = self.lifecycle_lock.write().await;
+        self.clear_live_accounts(&home, Some(account_id)).await?;
 
         {
             // 在 accounts 写锁内原子清除该账号的 token 缓存（accounts -> access_tokens
@@ -2302,7 +2475,6 @@ impl CodexOAuthManager {
             .write()
             .await
             .remove(account_id);
-        self.dsh_pending_sync.write().await.remove(account_id);
         self.dsh_reconciled_generations
             .write()
             .await
@@ -2345,45 +2517,9 @@ impl CodexOAuthManager {
         // account mutex -> storage, so this fixed order cannot deadlock and the
         // write guard guarantees no refresh can recreate live/disk state after
         // the clear has committed.
+        let home = crate::dsh_config::data_dir();
         let _lifecycle = self.lifecycle_lock.write().await;
-        let binding = crate::dsh_config::codex_binding()
-            .map_err(|_| CodexOAuthError::ParseError("Cannot read DSH binding".into()))?;
-        let owner = if let Some(id) = binding.as_deref() {
-            self.accounts
-                .read()
-                .await
-                .get(id)
-                .and_then(CodexAccountData::dsh_grant_owner)
-        } else {
-            None
-        };
-
-        let accounts_to_clear = self
-            .accounts
-            .read()
-            .await
-            .iter()
-            .map(|(account_id, account)| (account_id.clone(), account.id_token.clone()))
-            .collect::<Vec<_>>();
-        for (account_id, id_token) in &accounts_to_clear {
-            crate::codex_config::prepare_codex_live_auth_for_managed_account_removal(
-                account_id,
-                id_token.as_deref(),
-            )
-            .map_err(|error| CodexOAuthError::TokenFetchFailed(error.to_string()))?;
-        }
-        let clear_cli = || {
-            for (account_id, _) in &accounts_to_clear {
-                crate::codex_config::clear_codex_live_auth_for_managed_account(account_id)?;
-            }
-            Ok(())
-        };
-        if let Some(id) = binding.as_deref() {
-            crate::dsh_config::unlink_codex_and_commit(id, owner.as_ref(), false, clear_cli)
-        } else {
-            clear_cli()
-        }
-        .map_err(|error| CodexOAuthError::IoError(error.to_string()))?;
+        self.clear_live_accounts(&home, None).await?;
 
         // 与 save_to_disk 共用持久化锁：确保「清内存 + 删文件」相对于并发保存原子，
         // 不会被一个持有旧快照的 save 复活已清除的账号。
@@ -2406,7 +2542,6 @@ impl CodexOAuthManager {
             locks.clear();
         }
         self.target_login_generations.write().await.clear();
-        self.dsh_pending_sync.write().await.clear();
         self.dsh_reconciled_generations.write().await.clear();
         {
             let mut pending = self.pending_device_codes.write().await;
@@ -2490,6 +2625,7 @@ impl CodexOAuthManager {
     ) -> Result<(), CodexOAuthError> {
         let obtained_at_ms = chrono::Utc::now().timestamp_millis();
         let data = CodexAccountData {
+            pending_dsh_writes: HashMap::new(),
             account_id: account_id.to_string(),
             chatgpt_account_id: Some(chatgpt_account_id.to_string()),
             email: Some(format!("{account_id}@example.test")),
@@ -2650,6 +2786,7 @@ impl CodexOAuthManager {
         };
 
         let data = CodexAccountData {
+            pending_dsh_writes: HashMap::new(),
             dsh_participant,
             account_id: account_id.clone(),
             chatgpt_account_id: Some(chatgpt_account_id),
@@ -3956,12 +4093,129 @@ mod tests {
                 Err(CodexOAuthError::IoError(_))
             ));
         }
+        assert!(matches!(
+            manager.clear_auth().await,
+            Err(CodexOAuthError::IoError(_))
+        ));
+        assert_eq!(manager.list_accounts().await.len(), 3);
         manager.remove_account("independent").await.unwrap();
         assert_eq!(manager.list_accounts().await.len(), 2);
         assert_eq!(
             std::fs::read(dsh.join(".credentials.yaml")).unwrap(),
             [0xff]
         );
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn dsh_logout_of_independent_accounts_survives_unreadable_home() {
+        let home = crate::test_support::TestHome::new();
+        let dsh = home.path().join("dsh");
+        let _env = crate::test_support::EnvVars::new().set("DSH_HOME", &dsh);
+        let manager = CodexOAuthManager::new(home.path().join("manager"));
+        manager
+            .add_test_account_with_access_token("independent", "synthetic", None)
+            .await
+            .unwrap();
+        std::fs::create_dir_all(&dsh).unwrap();
+        for name in [".cc-switch-codex-account", ".credentials.yaml"] {
+            std::fs::write(dsh.join(name), [0xff]).unwrap();
+        }
+        // A readable native owner takes precedence over the local participation flag.
+        let document = serde_json::json!({"version": 1, "records": {
+            "cc-switch/dsh-codex": {"payload": {"accountId": "independent"}}
+        }});
+        std::fs::write(dsh.join(".credentials.yaml"), document.to_string()).unwrap();
+        assert!(matches!(
+            manager.clear_auth().await,
+            Err(CodexOAuthError::IoError(_))
+        ));
+        assert_eq!(manager.list_accounts().await.len(), 1);
+        std::fs::write(dsh.join(".credentials.yaml"), [0xff]).unwrap();
+        manager.clear_auth().await.unwrap();
+        assert!(manager.list_accounts().await.is_empty());
+        assert_eq!(
+            std::fs::read(dsh.join(".credentials.yaml")).unwrap(),
+            [0xff]
+        );
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn dsh_logout_detaches_orphan_without_deleting_native_login() {
+        let home = crate::test_support::TestHome::new();
+        let dsh = home.path().join("dsh");
+        let _env = crate::test_support::EnvVars::new().set("DSH_HOME", &dsh);
+        let manager = CodexOAuthManager::new(home.path().join("manager"));
+        manager
+            .add_test_account_with_access_token("local", "synthetic", None)
+            .await
+            .unwrap();
+        std::fs::create_dir_all(&dsh).unwrap();
+        std::fs::write(dsh.join(".cc-switch-codex-account"), "gone").unwrap();
+        let path = dsh.join(".credentials.yaml");
+        let document = serde_json::json!({"version":1,"records":{
+            "cc-switch/dsh-codex":{"payload":{"accountId":"gone"}},
+            "llm-pi-ai/openai-codex":{"payload":{"refresh":"native-only"}}
+        }});
+        std::fs::write(&path, document.to_string()).unwrap();
+        manager.remove_account("local").await.unwrap();
+        assert_eq!(
+            crate::dsh_config::codex_binding().unwrap().as_deref(),
+            Some("gone")
+        );
+        manager.clear_auth().await.unwrap();
+        assert!(crate::dsh_config::codex_binding().unwrap().is_none());
+        let saved: serde_json::Value =
+            serde_yaml::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert!(saved["records"]["cc-switch/dsh-codex"].is_null());
+        assert_eq!(
+            saved["records"]["llm-pi-ai/openai-codex"],
+            document["records"]["llm-pi-ai/openai-codex"]
+        );
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn dsh_removal_keeps_original_home_while_waiting_for_refresh() {
+        let home = crate::test_support::TestHome::new();
+        let dsh = home.path().join("first");
+        let _env = crate::test_support::EnvVars::new().set("DSH_HOME", &dsh);
+        let manager = CodexOAuthManager::new(home.path().join("manager"));
+        manager
+            .add_test_account_with_access_token("local", "synthetic", None)
+            .await
+            .unwrap();
+        let other = home.path().join("second");
+        for dir in [&dsh, &other] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join(".cc-switch-codex-account"), "local").unwrap();
+        }
+        for all in [false, true] {
+            let guard = manager.lifecycle_lock.read().await;
+            let remove = async {
+                if all {
+                    manager.clear_auth().await
+                } else {
+                    manager.remove_account("local").await
+                }
+            };
+            tokio::pin!(remove);
+            assert!(futures::poll!(&mut remove).is_pending());
+            let _changed = crate::test_support::EnvVars::new().set("DSH_HOME", &other);
+            drop(guard);
+            assert!(matches!(
+                remove.await,
+                Err(CodexOAuthError::DshDestinationChanged)
+            ));
+            assert_eq!(manager.list_accounts().await.len(), 1);
+            for dir in [&dsh, &other] {
+                assert_eq!(
+                    crate::dsh_config::codex_binding_at(dir).unwrap().as_deref(),
+                    Some("local")
+                );
+            }
+        }
     }
 
     #[tokio::test]
@@ -4065,7 +4319,7 @@ mod tests {
         let dsh = home.path().join("dsh");
         let _env = crate::test_support::EnvVars::new().set("DSH_HOME", &dsh);
         std::fs::create_dir_all(&dsh).unwrap();
-        let manager = CodexOAuthManager::new(home.path().join("manager"));
+        let mut manager = CodexOAuthManager::new(home.path().join("manager"));
         let now = chrono::Utc::now().timestamp();
         let account = "fixture-account";
         let workspace = "fixture-workspace";
@@ -4093,12 +4347,31 @@ mod tests {
         let previous = document("native-before");
         let unrelated = document("other-login");
         let cached = manager.access_tokens.read().await[account].clone();
-        for rebind in [false, true] {
+        use crate::dsh_config::codex_refresh_fingerprint;
+        for (rotation, rebind) in [
+            (DshRotation::ExistingFingerprintOnly, false),
+            (DshRotation::Managed, false),
+            (DshRotation::Independent, false),
+            (DshRotation::ExistingFingerprintOnly, true),
+        ] {
+            let mut original: serde_json::Value = serde_json::from_str(&previous).unwrap();
+            if rotation == DshRotation::Independent {
+                original["records"]["cc-switch/dsh-codex"]["payload"]["refreshFingerprint"] =
+                    serde_json::json!(codex_refresh_fingerprint("native-before"));
+            }
+            let previous = original.to_string();
             std::fs::write(&path, &previous).unwrap();
             assert!(matches!(
                 manager.get_valid_dsh_token_for_account(account).await,
                 Err(CodexOAuthError::DshGenerationAmbiguous)
             ));
+            manager
+                .accounts
+                .write()
+                .await
+                .get_mut(account)
+                .unwrap()
+                .record_dsh_write(&path.canonicalize().unwrap(), "native-before", rotation);
             let failed = manager
                 .persist_dsh_refresh(
                     account,
@@ -4120,6 +4393,72 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), unrelated);
             std::fs::write(&path, &previous).unwrap();
             if rebind {
+                manager = CodexOAuthManager::new(home.path().join("manager"));
+                assert!(!std::fs::read_to_string(&manager.storage_path)
+                    .unwrap()
+                    .contains("native-before"));
+                {
+                    let other = home.path().join("alternate");
+                    std::fs::create_dir_all(&other).unwrap();
+                    let _changed = crate::test_support::EnvVars::new().set("DSH_HOME", &other);
+                    std::fs::write(other.join(".cc-switch-codex-account"), account).unwrap();
+                    std::fs::write(other.join(".credentials.yaml"), &previous).unwrap();
+                    assert!(matches!(
+                        manager.get_valid_dsh_token_for_account(account).await,
+                        Err(CodexOAuthError::DshGenerationAmbiguous)
+                    ));
+                    assert_eq!(
+                        std::fs::read_to_string(other.join(".credentials.yaml")).unwrap(),
+                        previous
+                    );
+                }
+                std::fs::write(&path, &unrelated).unwrap();
+                assert!(matches!(
+                    manager.get_valid_dsh_token_for_account(account).await,
+                    Err(CodexOAuthError::DshGenerationAmbiguous)
+                ));
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), unrelated);
+                std::fs::write(&path, &previous).unwrap();
+                manager
+                    .accounts
+                    .write()
+                    .await
+                    .get_mut(account)
+                    .unwrap()
+                    .access_token_issued_at = None;
+                manager
+                    .reconcile_outgoing_dsh_grant(&dsh, account, false, false)
+                    .await
+                    .unwrap();
+                std::fs::write(&path, &unrelated).unwrap();
+                assert!(matches!(
+                    manager
+                        .reconcile_outgoing_dsh_grant(&dsh, account, false, false)
+                        .await,
+                    Err(CodexOAuthError::DshGenerationAmbiguous)
+                ));
+                std::fs::write(&path, &previous).unwrap();
+                manager = CodexOAuthManager::new(home.path().join("manager"));
+                let reply = |expected: &str, next: Option<&str>| {
+                    (
+                        expected.to_owned(),
+                        Ok(OAuthTokenResponse {
+                            access_token: access.clone(),
+                            refresh_token: next.map(str::to_owned),
+                            id_token: None,
+                            expires_in: Some(3600),
+                        }),
+                    )
+                };
+                // Restart again after managed rotation, before the native retry.
+                *manager.test_refresh_reply.lock().await =
+                    Some(reply("test-refresh-token", Some("manager-retry")));
+                manager
+                    .resolve_managed_token_under_lock(account)
+                    .await
+                    .unwrap();
+                manager = CodexOAuthManager::new(home.path().join("manager"));
+                *manager.test_refresh_reply.lock().await = Some(reply("manager-retry", None));
                 manager
                     .bind_dsh_account(account, None, || Ok(()))
                     .await
@@ -4134,10 +4473,30 @@ mod tests {
                 serde_yaml::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             assert_eq!(
                 saved["records"]["llm-pi-ai/openai-codex"]["payload"]["refresh"],
-                "test-refresh-token"
+                if rebind {
+                    "manager-retry"
+                } else {
+                    "test-refresh-token"
+                }
+            );
+            assert_eq!(
+                saved["records"]["cc-switch/dsh-codex"]["payload"]["refreshFingerprint"],
+                match rotation {
+                    DshRotation::Managed =>
+                        serde_json::json!(codex_refresh_fingerprint("test-refresh-token")),
+                    DshRotation::Independent =>
+                        serde_json::json!(codex_refresh_fingerprint("native-before")),
+                    _ if rebind => serde_json::json!(codex_refresh_fingerprint("manager-retry")),
+                    _ => serde_json::Value::Null,
+                }
             );
             assert!(!manager.dsh_pending_sync.read().await.contains_key(account));
-            assert!(manager.test_refresh_reply.lock().await.is_some());
+            assert!(!std::fs::read_to_string(&manager.storage_path)
+                .unwrap()
+                .contains("pending_dsh_writes"));
+            assert_eq!(manager.test_refresh_reply.lock().await.is_none(), rebind);
+            *manager.test_refresh_reply.lock().await =
+                Some(("unused".into(), Err(CodexOAuthError::RefreshTokenInvalid)));
         }
 
         // A legacy binding has no fingerprint. Checking the older independent
@@ -4176,6 +4535,19 @@ mod tests {
             )
             .await
             .unwrap();
+        {
+            let guard = manager.lifecycle_lock.write().await;
+            let bind = manager.bind_dsh_account("fixture-account", None, || Ok(()));
+            tokio::pin!(bind);
+            assert!(futures::poll!(&mut bind).is_pending());
+            let _changed =
+                crate::test_support::EnvVars::new().set("DSH_HOME", home.path().join("other-home"));
+            drop(guard);
+            assert!(matches!(
+                bind.await,
+                Err(CodexOAuthError::DshDestinationChanged)
+            ));
+        }
         let lock = manager.get_refresh_lock("fixture-account").await;
         for rebind in [false, true] {
             if rebind {
@@ -4279,10 +4651,43 @@ mod tests {
             .write()
             .await
             .insert("fixture-account".into(), cached);
+        {
+            let mut accounts = manager.accounts.write().await;
+            let account = accounts.get_mut("fixture-account").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::ffi::OsStrExt;
+                let raw = std::path::Path::new(std::ffi::OsStr::from_bytes(b"dsh-\xff"));
+                account.record_dsh_write(raw, "previous", DshRotation::Independent);
+                let stored = serde_json::to_string(account).unwrap();
+                let restored: CodexAccountData = serde_json::from_str(&stored).unwrap();
+                assert!(restored
+                    .pending_dsh_writes
+                    .contains_key(&DshNativeWrite::destination(raw)));
+                account.pending_dsh_writes.clear();
+            }
+            account.record_dsh_write(&expected_path, "previous", DshRotation::Independent);
+            account.record_dsh_write(
+                &path.canonicalize().unwrap(),
+                "other",
+                DshRotation::Independent,
+            );
+        }
         manager
-            .bind_dsh_account("fixture-account", None, || Ok(()))
+            .bind_dsh_account("fixture-account", None, || {
+                // Fail only the cleanup save after the provider commit.
+                std::fs::remove_file(&manager.storage_path).unwrap();
+                std::fs::create_dir(&manager.storage_path).unwrap();
+                Ok(())
+            })
             .await
             .unwrap();
+        {
+            let accounts = manager.accounts.read().await;
+            let writes = &accounts["fixture-account"].pending_dsh_writes;
+            assert_eq!(writes.len(), 1);
+            assert!(writes.contains_key(&DshNativeWrite::destination(&expected_path)));
+        }
         assert!(!manager
             .dsh_pending_sync
             .read()
@@ -4767,7 +5172,7 @@ mod tests {
             Ok(OAuthTokenResponse {
                 access_token: token(now - 1),
                 refresh_token: Some("native-generation".into()),
-                id_token: None,
+                id_token: Some("  ".into()),
                 expires_in: Some(3600),
             }),
         ));
@@ -4775,6 +5180,10 @@ mod tests {
             .get_valid_dsh_token_for_account("fixture-account")
             .await
             .unwrap();
+        assert_eq!(
+            manager.accounts.read().await["fixture-account"].id_token,
+            Some(crate::codex_config::test_codex_id_token("fixture-user"))
+        );
         let (owner, _) = manager
             .prepare_dsh_grant_removal(&crate::dsh_config::data_dir(), "fixture-account")
             .await
@@ -4838,6 +5247,24 @@ mod tests {
                 )),
             },
         );
+        // A pending destination alone cannot identify the current successor.
+        assert!(matches!(
+            manager
+                .get_valid_dsh_token_for_account("fixture-account")
+                .await,
+            Err(CodexOAuthError::DshGenerationAmbiguous)
+        ));
+        manager
+            .accounts
+            .write()
+            .await
+            .get_mut("fixture-account")
+            .unwrap()
+            .record_dsh_write(
+                &credentials.canonicalize().unwrap(),
+                "test-refresh-token",
+                DshRotation::ExistingFingerprintOnly,
+            );
         manager
             .get_valid_dsh_token_for_account("fixture-account")
             .await
@@ -4980,6 +5407,16 @@ mod tests {
             .await
             .unwrap();
 
+        let path = temp.path().join(".credentials.yaml");
+        {
+            let mut accounts = manager.accounts.write().await;
+            let account = accounts.get_mut("acc-1").unwrap();
+            account.record_dsh_write(&path, "previous", DshRotation::Managed);
+            assert_eq!(
+                account.pending_dsh_rotation(&path, "previous"),
+                Some(DshRotation::Managed)
+            );
+        }
         let outcome = manager
             .adopt_account_refresh_token_under_lock(
                 "acc-1",
@@ -4995,6 +5432,8 @@ mod tests {
         assert_eq!(outcome, RefreshTokenAdoptionOutcome::Adopted);
         let accounts = manager.accounts.read().await;
         let account = accounts.get("acc-1").expect("account present");
+        assert_eq!(account.pending_dsh_rotation(&path, "previous"), None);
+        assert!(account.pending_dsh_writes.is_empty());
         assert_eq!(account.refresh_token, "recovered-live-refresh");
         assert_eq!(account.id_token.as_deref(), Some("id-live"));
         assert!(account.token_updated_at_ms > 0);

@@ -130,6 +130,10 @@ pub(crate) fn home_patch_path() -> PathBuf {
     data_dir().join("cordis.patch.yml")
 }
 
+pub(crate) fn codex_credentials_identity(home: &Path) -> PathBuf {
+    path_identity(&home.join(".credentials.yaml"))
+}
+
 pub(crate) fn credentials_path() -> PathBuf {
     data_dir().join(".credentials.yaml")
 }
@@ -571,6 +575,7 @@ fn credential_document_from(text: &str) -> Result<Yaml, AppError> {
 const CODEX_RECORD: &str = "llm-pi-ai/openai-codex";
 const CODEX_BINDING: &str = "cc-switch/dsh-codex";
 
+#[cfg(test)]
 fn codex_binding_path() -> PathBuf {
     data_dir().join(".cc-switch-codex-account")
 }
@@ -591,18 +596,28 @@ pub(crate) fn codex_binding_matches_for_refresh(
     account_id: &str,
     known_independent: bool,
 ) -> Result<bool, AppError> {
-    let home = data_dir();
-    match codex_binding_at(&home) {
-        Ok(binding) => Ok(binding.as_deref() == Some(account_id)),
+    Ok(
+        codex_binding_for_accounts(&data_dir(), |id| id == account_id, known_independent)?
+            .is_some(),
+    )
+}
+
+pub(crate) fn codex_binding_for_accounts(
+    home: &Path,
+    includes: impl Fn(&str) -> bool,
+    known_independent: bool,
+) -> Result<Option<String>, AppError> {
+    match codex_binding_at(home) {
+        Ok(binding) => Ok(binding.filter(|id| includes(id))),
         Err(error) => match credential_document(&home.join(".credentials.yaml")) {
-            Ok(document) if codex_document_owner(&document) != Some(account_id) => Ok(false),
-            Err(_) if known_independent => Ok(false),
+            Ok(document) if !codex_document_owner(&document).is_some_and(includes) => Ok(None),
+            Err(_) if known_independent => Ok(None),
             _ => Err(error),
         },
     }
 }
 
-fn codex_refresh_fingerprint(refresh_token: &str) -> String {
+pub(crate) fn codex_refresh_fingerprint(refresh_token: &str) -> String {
     format!("{:x}", Sha256::digest(refresh_token.as_bytes()))
 }
 
@@ -632,7 +647,7 @@ impl CodexGrantGuard {
         if binding.trim() != account_id {
             return Ok(None);
         }
-        let path = path_identity(&home.join(".credentials.yaml"));
+        let path = codex_credentials_identity(&home);
         let lock = FileLock::acquire(&path)?;
         let document = credential_document(&path)?;
         if document["records"][CODEX_BINDING]["payload"]["accountId"].as_str() != Some(account_id) {
@@ -648,7 +663,7 @@ impl CodexGrantGuard {
         home: &Path,
         expected: Option<&str>,
     ) -> Result<Self, AppError> {
-        let path = path_identity(&home.join(".credentials.yaml"));
+        let path = codex_credentials_identity(home);
         let lock = FileLock::acquire(&path)?;
         if codex_binding_at(home)?.as_deref() != expected {
             return Err(AppError::Conflict(
@@ -724,19 +739,21 @@ impl CodexGrantGuard {
 }
 
 pub(crate) fn unlink_codex_and_commit(
+    home: &Path,
     account_id: &str,
     owner: Option<&CodexGrantOwner>,
-    known_independent: bool,
     commit: impl FnOnce() -> Result<(), AppError>,
 ) -> Result<(), AppError> {
-    if !codex_binding_matches_for_refresh(account_id, known_independent)? {
-        return commit();
-    }
     edit_files_and_commit(
-        &[codex_binding_path(), credentials_path()],
+        &[
+            home.join(".cc-switch-codex-account"),
+            home.join(".credentials.yaml"),
+        ],
         |texts| {
             if texts[0].trim() != account_id {
-                return Ok(texts.to_vec());
+                return Err(AppError::Conflict(
+                    "DSH login changed while signing out; retry".into(),
+                ));
             }
             let mut next = vec![String::new(), texts[1].clone()];
             let mut document = credential_document_from(&texts[1])?;
@@ -4259,7 +4276,15 @@ mod tests {
         .to_string();
         fs::write(&credentials, &grant).unwrap();
         fs::write(codex_binding_path(), account).unwrap();
-        unlink_codex_and_commit(account, None, false, || Ok(())).unwrap();
+        assert!(matches!(
+            unlink_codex_and_commit(&data_dir(), "previous", None, || panic!(
+                "unexpected commit"
+            )),
+            Err(AppError::Conflict(_))
+        ));
+        assert_eq!(codex_binding().unwrap().as_deref(), Some(account));
+        assert_eq!(read_text(&credentials).unwrap(), grant);
+        unlink_codex_and_commit(&data_dir(), account, None, || Ok(())).unwrap();
         assert!(codex_binding().unwrap().is_none());
         assert_eq!(read_text(&credentials).unwrap(), grant);
     }
