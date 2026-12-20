@@ -654,11 +654,15 @@ pub(crate) fn remove_account_grant() -> Result<Option<(String, String)>, AppErro
 /// Providers as shown in CC Switch: every initialized profile ([`read_paths`]), authoritative
 /// profile first, first occurrence of a key winning.
 pub(crate) fn get_providers() -> Result<IndexMap<String, Value>, AppError> {
-    let credentials = credentials_path();
+    read_providers(Some(&credential_document(&credentials_path())?))
+}
+
+// Usage lookups only need metadata; don't resolve keys for unrelated providers.
+fn read_providers(credentials: Option<&Yaml>) -> Result<IndexMap<String, Value>, AppError> {
     let authoritative = config_path();
     let mut merged: IndexMap<String, Value> = IndexMap::new();
     for path in read_paths() {
-        let providers = match get_providers_from(&path, &credentials) {
+        let providers = match profile_providers(&path, credentials) {
             Ok(providers) => providers,
             // 权威 profile 读不出来时照旧报错；其余 profile 只跳过并记日志，别让一个写坏的
             // profile 把整张供应商列表变成错误页。
@@ -708,12 +712,45 @@ fn catalog_name(id: &str) -> Option<&'static str> {
     CATALOG.get(id)?.as_str()
 }
 
-fn get_providers_from(
+fn referenced_key(credentials: &Yaml, reference: &str) -> String {
+    if reference.is_empty() {
+        return String::new();
+    }
+    if let Some(key) = credentials["refs"][reference].as_str() {
+        return key.to_owned();
+    }
+    if reference.contains(['=', '\0']) {
+        return String::new();
+    }
+    std::env::var(reference).unwrap_or_default()
+}
+
+// Only the live DSH profile may authorize a reference and its destination together.
+pub(crate) fn catalog_usage_key(id: &str, profile: &Value) -> Option<String> {
+    let url = profile["baseURL"].as_str()?.trim_end_matches('/');
+    let reference = profile["apiKeyEnv"].as_str()?;
+    if id == "openai-codex" || url.is_empty() || reference.is_empty() {
+        return None;
+    }
+    ensure_providers_not_shadowed(&home_patch_path()).ok()?;
+    let providers = read_providers(None).ok()?;
+    let live = &providers.get(id)?["profile"];
+    if live["baseURL"].as_str()?.trim_end_matches('/') != url
+        || live["apiKeyEnv"].as_str()? != reference
+    {
+        return None;
+    }
+    Some(referenced_key(
+        &credential_document(&credentials_path()).ok()?,
+        reference,
+    ))
+}
+
+fn profile_providers(
     path: &Path,
-    credentials_path: &Path,
+    credentials: Option<&Yaml>,
 ) -> Result<IndexMap<String, Value>, AppError> {
     let entry = provider_entry(&read_text(path)?)?;
-    let credentials = credential_document(credentials_path)?;
     let mut result = IndexMap::new();
     for (key, native) in entry["config"]["providers"].as_mapping().unwrap() {
         let id = key
@@ -747,15 +784,15 @@ fn get_providers_from(
                 continue;
             }
         }
-        let reference = config
-            .get("apiKeyEnv")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let key = credentials["refs"][reference]
-            .as_str()
-            .map(str::to_string)
-            .or_else(|| std::env::var(reference).ok())
-            .unwrap_or_default();
+        let Some(credentials) = credentials else {
+            // Preserve first-match precedence without converting an unrelated API provider.
+            result.insert(id.into(), Value::Null);
+            continue;
+        };
+        let key = referenced_key(
+            credentials,
+            config["apiKeyEnv"].as_str().unwrap_or_default(),
+        );
         let mut models = serde_json::Map::new();
         for model in config
             .get("models")
@@ -1894,8 +1931,23 @@ mod tests {
     // @deepseek-ai/dsh-app-boot@0.2.1-rc.2 PROFILE_PATCH_TEMPLATE.
     const FACTORY_PROFILE: &str = "# Your patch layer for this dsh profile, applied after every bundle layer:\n# a top-level YAML array of loader patch entries (id-targeted config\n# overrides, disables, and insert lists; `!!js` expressions allowed).\n[]\n";
 
+    fn get_providers_from(
+        path: &Path,
+        credentials: &Path,
+    ) -> Result<IndexMap<String, Value>, AppError> {
+        profile_providers(path, Some(&credential_document(credentials)?))
+    }
+
     fn editor_config() -> Value {
         json!({"name":"Gateway","api":"openai-responses","options":{"baseURL":"https://gateway.example/v1","apiKey":"test-value","headers":{"X-Client":"cc-switch"}},"models":{"test-model":{"name":"Model","limit":{"context":100000,"output":1000},"modalities":{"input":["text","image"],"output":["text"]},"reasoningEfforts":{"off":null,"high":"high"},"compat":{"supportsStore":false}}}})
+    }
+
+    #[test]
+    fn dsh_usage_accepts_stored_references_with_equals() {
+        let doc =
+            credential_document_from("version: 1\nrefs: {'gateway=production': fixture}").unwrap();
+        assert_eq!(referenced_key(&doc, "gateway=production"), "fixture");
+        assert_eq!(referenced_key(&doc, "gateway=missing"), "");
     }
 
     #[test]
@@ -2661,6 +2713,80 @@ mod tests {
                 "c":{"future":true}
             })
         );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn catalog_usage_reads_the_live_reference_without_importing_the_key() {
+        let home = DshHome::new();
+        init_profiles(home.dir.path(), &["web"]);
+        let url = "https://api.deepseek.com/v1";
+        let yaml = format!("- id: llm-pi-ai\n  config:\n    providers:\n      deepseek: {{baseURL: '{url}/', apiKeyEnv: DSH_FIXTURE}}\n");
+        fs::write(profile_path("web"), &yaml).unwrap();
+        let write_key = |key: &str| {
+            fs::write(
+                credentials_path(),
+                format!("version: 1\nrefs: {{DSH_FIXTURE: {key}}}\n"),
+            )
+            .unwrap()
+        };
+        write_key("fixture-first");
+        let mut p = crate::provider::Provider::with_id(
+            "deepseek".into(),
+            "DeepSeek".into(),
+            get_providers().unwrap()["deepseek"].clone(),
+            None,
+        );
+        let app = crate::app_config::AppType::Dsh;
+        assert_eq!(p.settings_config["kind"], "dsh-catalog");
+        assert!(!p.settings_config.to_string().contains("fixture-first"));
+        assert_eq!(
+            p.resolve_usage_credentials(&app),
+            (url.into(), "fixture-first".into())
+        );
+        let db = crate::Database::memory().unwrap();
+        db.save_provider(&app, &p).unwrap();
+        let preview = |base: &str, plan| {
+            crate::commands::resolve_usage_preview(
+                &db,
+                Some("deepseek"),
+                base.into(),
+                "ignored".into(),
+                plan,
+            )
+        };
+        assert_eq!(
+            preview(url, None).unwrap(),
+            p.resolve_usage_credentials(&app)
+        );
+        assert!(preview("https://other.example", None).is_err());
+        assert_eq!(
+            preview("", Some("zenmux")).unwrap(),
+            p.resolve_usage_credentials(&app)
+        );
+        assert!(preview(url, Some("zhipu_team")).is_err());
+        write_key("fixture-second");
+        assert_eq!(preview(url, None).unwrap().1, "fixture-second");
+        p.settings_config["profile"]["apiKeyEnv"] = json!("UNRELATED");
+        assert_eq!(p.resolve_usage_credentials(&app).1, "");
+        p.settings_config["profile"]["apiKeyEnv"] = json!("DSH_FIXTURE");
+        assert_eq!(p.resolve_usage_credentials(&app).1, "fixture-second");
+        assert_eq!(read_text(&profile_path("web")).unwrap(), yaml);
+        p.settings_config["profile"]["baseURL"] = json!("https://other.example");
+        assert_eq!(p.resolve_usage_credentials(&app).1, "");
+        p.settings_config["profile"]["baseURL"] = json!(url);
+        fs::write(profile_path("web"), FACTORY_PROFILE).unwrap();
+        assert_eq!(p.resolve_usage_credentials(&app).1, "");
+
+        init_profiles(home.dir.path(), &["desktop", "headless"]);
+        fs::write(profile_path("desktop"), "[").unwrap();
+        fs::write(profile_path("headless"), &yaml).unwrap();
+        assert!(get_providers().unwrap().contains_key("deepseek"));
+        assert_eq!(preview(url, None).unwrap().1, "fixture-second");
+        fs::write(profile_path("web"), yaml.replace("DSH_FIXTURE", "OTHER")).unwrap();
+        assert!(preview(url, None).is_err());
+        fs::write(profile_path("web"), "[").unwrap();
+        assert!(preview(url, None).is_err());
     }
 
     fn init_profiles(home: &Path, names: &[&str]) {

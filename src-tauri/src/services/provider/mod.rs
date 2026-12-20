@@ -6045,6 +6045,10 @@ impl ProviderService {
     }
 
     fn normalize_usage_script_credential_overrides(app_type: &AppType, provider: &mut Provider) {
+        // Catalog keys belong to DSH. Never resolve them while saving explicit overrides.
+        if matches!(app_type, AppType::Dsh) && provider.settings_config["kind"] == "dsh-catalog" {
+            return;
+        }
         let current_credentials = provider.resolve_usage_credentials(app_type);
 
         let Some(usage_script) = provider

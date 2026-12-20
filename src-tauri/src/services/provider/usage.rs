@@ -7,7 +7,7 @@ use crate::error::AppError;
 use crate::provider::{UsageData, UsageResult, UsageScript};
 use crate::settings;
 use crate::store::AppState;
-use crate::usage_script;
+use crate::usage_script::{self, ScriptKey};
 
 /// 日志用的错误文本：HTTP 错误只留状态（正文是上游回显、截断过，没法可靠脱敏）；其余
 /// 文本里的 URL 只留 origin（请求错误会带上完整地址，凭据可能在路径或查询参数里），
@@ -45,7 +45,7 @@ fn usage_error_for_log(
 /// Execute usage script and format result (private helper method)
 pub(crate) async fn execute_and_format_usage_result(
     script_code: &str,
-    api_key: &str,
+    api_key: &ScriptKey,
     base_url: &str,
     timeout: u64,
     access_token: Option<&str>,
@@ -68,7 +68,7 @@ pub(crate) async fn execute_and_format_usage_result(
                 log::warn!(
                     "[Usage] 用量脚本返回的数据格式错误 ({}): {}",
                     crate::redact_url_origin_for_log(base_url),
-                    usage_error_for_log(&e.to_string(), api_key, access_token, user_id)
+                    usage_error_for_log(&e.to_string(), api_key.value(), access_token, user_id)
                 );
                 AppError::localized(
                     "usage_script.data_format_error",
@@ -95,7 +95,7 @@ pub(crate) async fn execute_and_format_usage_result(
             log::warn!(
                 "[Usage] 用量脚本查询失败 ({}): {}",
                 crate::redact_url_origin_for_log(base_url),
-                usage_error_for_log(&err.to_string(), api_key, access_token, user_id)
+                usage_error_for_log(&err.to_string(), api_key.value(), access_token, user_id)
             );
 
             // 瞬时传输失败（send 失败/超时、读体中断）以 Err 传播，让前端 invoke
@@ -145,21 +145,29 @@ fn resolve_script_credentials(
     provider: &crate::provider::Provider,
     api_key: Option<&str>,
     base_url: Option<&str>,
-) -> (String, String) {
-    let (provider_base_url, provider_api_key) = provider.resolve_usage_credentials(app_type);
-
-    let api_key = api_key
+) -> (ScriptKey, String) {
+    let (native_url, native_key) = provider.resolve_usage_credentials(app_type);
+    let key = api_key.map(str::trim).filter(|k| !k.is_empty());
+    let url = base_url
         .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-        .unwrap_or(provider_api_key);
-
-    let base_url = base_url
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        // Trim like the provider path so `{{baseUrl}}/path` never doubles the slash.
-        .map(|value| value.trim_end_matches('/').to_owned())
-        .unwrap_or(provider_base_url);
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&native_url)
+        .trim_end_matches('/');
+    let base_url = url.to_owned();
+    // Without a native key, scripts must still see an empty string in conditionals.
+    if matches!(app_type, AppType::Dsh)
+        && provider.settings_config["kind"] == "dsh-catalog"
+        && key.is_none()
+        && !native_key.is_empty()
+    {
+        let managed = if url == native_url {
+            native_key
+        } else {
+            String::new()
+        };
+        return (ScriptKey::Dsh(managed), base_url);
+    }
+    let api_key = key.map(str::to_owned).unwrap_or(native_key);
 
     // Qoder 的 Key 可以写成 `${VAR}` 引用环境变量，脚本里显式填的也按同样规则解析。
     let api_key = if matches!(app_type, AppType::Qoder) {
@@ -167,7 +175,7 @@ fn resolve_script_credentials(
     } else {
         api_key
     };
-    (api_key, base_url)
+    (ScriptKey::Plain(api_key), base_url)
 }
 
 fn load_usage_provider(
@@ -348,7 +356,7 @@ mod tests {
             Some(" script-key "),
             Some(" https://script.example.com/ "),
         );
-        assert_eq!(api_key, "script-key");
+        assert_eq!(api_key.value(), "script-key");
         assert_eq!(base_url, "https://script.example.com");
     }
 
@@ -363,7 +371,7 @@ mod tests {
 
         let (api_key, base_url) =
             resolve_script_credentials(&AppType::Claude, &provider, Some(""), None);
-        assert_eq!(api_key, "provider-key");
+        assert_eq!(api_key.value(), "provider-key");
         assert_eq!(base_url, "https://provider.example.com");
     }
 
@@ -385,7 +393,7 @@ base_url = "https://other.example.com/v1"
 
         let (api_key, base_url) =
             resolve_script_credentials(&AppType::Codex, &provider, None, None);
-        assert_eq!(api_key, "openai-key");
+        assert_eq!(api_key.value(), "openai-key");
         assert_eq!(base_url, "https://azure.example.com/v1");
     }
 }

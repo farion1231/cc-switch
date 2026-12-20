@@ -636,40 +636,60 @@ fn resolve_native_credentials(app_type: &AppType, provider: Option<&Provider>) -
         .unwrap_or_default()
 }
 
+pub(crate) fn resolve_usage_preview(
+    db: &crate::Database,
+    dsh_provider_id: Option<&str>,
+    base_url: String,
+    api_key: String,
+    plan: Option<&str>,
+) -> Result<(String, String), String> {
+    let Some(id) = dsh_provider_id else {
+        return Ok((base_url, api_key));
+    };
+    let rows = db
+        .get_provider_rows(&AppType::Dsh)
+        .map_err(|e| e.to_string())?;
+    let provider = rows
+        .get(id)
+        .map_err(|e| e.to_string())?
+        .filter(|p| p.settings_config["kind"] == "dsh-catalog")
+        .ok_or("DSH catalog provider unavailable")?;
+    let credentials =
+        resolve_coding_plan_credentials(&AppType::Dsh, Some(provider), plan, &base_url, &api_key)?;
+    // ZenMux has separate draft fields. Never pair a partial override with a native key.
+    if credentials.1.is_empty()
+        || (!plan.is_some_and(|p| p.eq_ignore_ascii_case("zenmux"))
+            && credentials.0 != base_url.trim_end_matches('/'))
+    {
+        return Err("DSH usage credentials unavailable".into());
+    }
+    Ok(credentials)
+}
+
 fn resolve_coding_plan_credentials(
-    app_type: &AppType,
+    app: &AppType,
     provider: Option<&Provider>,
-    usage_script: Option<&crate::provider::UsageScript>,
-) -> (String, String) {
-    let is_zenmux = usage_script
-        .and_then(|s| s.coding_plan_provider.as_deref())
-        .map(|provider| provider.eq_ignore_ascii_case("zenmux"))
-        .unwrap_or(false);
-
-    if !is_zenmux {
-        return resolve_native_credentials(app_type, provider);
+    plan: Option<&str>,
+    url: &str,
+    key: &str,
+) -> Result<(String, String), String> {
+    let zenmux = plan.is_some_and(|p| p.eq_ignore_ascii_case("zenmux"));
+    let url = url.trim_end_matches('/');
+    if zenmux && !url.is_empty() && !key.is_empty() {
+        return Ok((url.into(), key.into()));
     }
-
-    let script_base_url = usage_script
-        .and_then(|s| s.base_url.as_deref())
-        .unwrap_or("")
-        .trim_end_matches('/')
-        .to_string();
-    let script_api_key = usage_script
-        .and_then(|s| s.api_key.as_deref())
-        .unwrap_or("")
-        .to_string();
-
-    if !script_base_url.is_empty() && !script_api_key.is_empty() {
-        return (script_base_url, script_api_key);
+    let native = resolve_native_credentials(app, provider);
+    if zenmux && (native.0.is_empty() || native.1.is_empty()) {
+        return Ok((url.into(), key.into()));
     }
-
-    let native = resolve_native_credentials(app_type, provider);
-    if !native.0.is_empty() && !native.1.is_empty() {
-        native
-    } else {
-        (script_base_url, script_api_key)
+    if matches!(app, AppType::Dsh)
+        && provider.is_some_and(|p| p.settings_config["kind"] == "dsh-catalog")
+        && plan.is_some_and(|p| p.eq_ignore_ascii_case("zhipu_team"))
+        && crate::services::coding_plan::detect_provider_id(&native.0) != Some("zhipu")
+    {
+        return Err("DSH provider does not match the selected team plan".into());
     }
+    Ok(native)
 }
 
 async fn query_provider_usage_inner(
@@ -735,28 +755,23 @@ async fn query_provider_usage_inner(
     }
 
     // ── Coding Plan 专用路径 ──
-    if template_type == TEMPLATE_TYPE_TOKEN_PLAN {
-        let (base_url, api_key) =
-            resolve_coding_plan_credentials(&app_type, provider, usage_script);
-
-        // 火山方舟用账号 AK/SK 签名查询用量（存于 usage_script，与推理 api_key 分离）；
-        // 其他供应商为 None，service 层沿用 api_key。
-        let access_key_id = usage_script.and_then(|s| s.access_key_id.clone());
-        let secret_access_key = usage_script.and_then(|s| s.secret_access_key.clone());
-        // 智谱团队版：显式 provider 标识 + 组织/项目 ID（与个人版智谱 base_url 相同，
-        // 靠 coding_plan_provider == "zhipu_team" 在 service 层路由）。
-        let coding_plan_provider = usage_script.and_then(|s| s.coding_plan_provider.clone());
-        let team_organization_id = usage_script.and_then(|s| s.team_organization_id.clone());
-        let team_project_id = usage_script.and_then(|s| s.team_project_id.clone());
-
+    if let Some(script) = usage_script.filter(|_| template_type == TEMPLATE_TYPE_TOKEN_PLAN) {
+        let plan = script.coding_plan_provider.as_deref();
+        let (base_url, api_key) = resolve_coding_plan_credentials(
+            &app_type,
+            provider,
+            plan,
+            script.base_url.as_deref().unwrap_or_default(),
+            script.api_key.as_deref().unwrap_or_default(),
+        )?;
         let outcome = crate::services::coding_plan::query_coding_plan(
             &base_url,
             &api_key,
-            access_key_id.as_deref(),
-            secret_access_key.as_deref(),
-            coding_plan_provider.as_deref(),
-            team_organization_id.as_deref(),
-            team_project_id.as_deref(),
+            script.access_key_id.as_deref(),
+            script.secret_access_key.as_deref(),
+            plan,
+            script.team_organization_id.as_deref(),
+            script.team_project_id.as_deref(),
         )
         .await
         .map_err(|e| format!("Failed to query coding plan: {e}"))?;
@@ -1278,32 +1293,8 @@ mod import_claude_desktop_tests {
 mod native_query_credentials_tests {
     use super::{resolve_coding_plan_credentials, resolve_native_credentials};
     use crate::app_config::AppType;
-    use crate::provider::{Provider, UsageScript};
+    use crate::provider::Provider;
     use serde_json::json;
-
-    fn usage_script(
-        coding_plan_provider: Option<&str>,
-        base_url: Option<&str>,
-        api_key: Option<&str>,
-    ) -> UsageScript {
-        UsageScript {
-            enabled: true,
-            language: "javascript".to_string(),
-            code: String::new(),
-            timeout: Some(10),
-            api_key: api_key.map(str::to_string),
-            base_url: base_url.map(str::to_string),
-            access_token: None,
-            user_id: None,
-            template_type: Some("token_plan".to_string()),
-            auto_query_interval: None,
-            coding_plan_provider: coding_plan_provider.map(str::to_string),
-            access_key_id: None,
-            secret_access_key: None,
-            team_organization_id: None,
-            team_project_id: None,
-        }
-    }
 
     #[test]
     fn resolve_native_credentials_reads_codex_or_empty_when_missing() {
@@ -1344,36 +1335,27 @@ mod native_query_credentials_tests {
             }),
             None,
         );
-        let with_script_key = usage_script(
-            Some("zenmux"),
-            Some("https://script.zenmux.example/api/usage/"),
-            Some("sk-script"),
-        );
-        assert_eq!(
+        let resolve = |url: &str, key: &str| {
             resolve_coding_plan_credentials(
                 &AppType::Claude,
                 Some(&provider),
-                Some(&with_script_key)
-            ),
-            (
-                "https://script.zenmux.example/api/usage".to_string(),
-                "sk-script".to_string()
+                Some("zenmux"),
+                url,
+                key,
             )
-        );
-
-        let without_script_key =
-            usage_script(Some("zenmux"), Some("https://script.zenmux.example"), None);
+            .unwrap()
+        };
+        let url = "https://script.zenmux.example/api/usage";
         assert_eq!(
-            resolve_coding_plan_credentials(
-                &AppType::Claude,
-                Some(&provider),
-                Some(&without_script_key)
-            ),
-            (
-                "https://provider.zenmux.example/v1".to_string(),
-                "sk-provider".to_string()
-            )
+            resolve(&format!("{url}/"), "sk-script"),
+            (url.into(), "sk-script".into())
         );
+        for (base, key) in [(url, ""), ("", "sk-script"), ("", "")] {
+            assert_eq!(
+                resolve(base, key),
+                provider.resolve_usage_credentials(&AppType::Claude)
+            );
+        }
     }
 }
 

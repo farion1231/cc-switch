@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
 import UsageScriptModal from "@/components/UsageScriptModal";
 import type { Provider, UsageScript } from "@/types";
@@ -325,6 +325,9 @@ describe("UsageScriptModal Grok official card bound to an xAI account", () => {
  * provider key and base URL must reach the balance API like they do for Pi.
  */
 describe("UsageScriptModal Oh My Pi credentials", () => {
+  afterEach(() => {
+    vi.doUnmock("@/lib/api/subscription");
+  });
   it("passes the omp provider's key and base URL to the balance test", async () => {
     const getBalance = vi.fn().mockResolvedValue({ success: true, data: [] });
     vi.doMock("@/lib/api/subscription", () => ({
@@ -391,12 +394,12 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
     },
   };
 
-  function renderDshModal() {
+  function renderDshModal(provider = dshProvider) {
     const client = createTestQueryClient();
     render(
       <QueryClientProvider client={client}>
         <UsageScriptModal
-          provider={dshProvider}
+          provider={provider}
           appId="dsh"
           isOpen
           onClose={() => {}}
@@ -405,6 +408,99 @@ describe("UsageScriptModal DeepSeek Harness credentials", () => {
       </QueryClientProvider>,
     );
   }
+
+  const catalog = {
+    ...dshProvider,
+    id: "deepseek",
+    settingsConfig: {
+      kind: "dsh-catalog",
+      profile: {
+        baseURL: "https://api.deepseek.com/v1/",
+        apiKeyEnv: "DSH_FIXTURE",
+      },
+    },
+  };
+
+  it("tests catalog balance by ID and displays only the DSH reference", async () => {
+    const { subscriptionApi } = await import("@/lib/api/subscription");
+    const balance = vi
+      .spyOn(subscriptionApi, "getBalance")
+      .mockResolvedValue({ success: true, data: [] });
+    try {
+      renderDshModal(catalog);
+      expect(screen.getByText("usageScript.balanceHint")).toBeInTheDocument();
+      await userEvent.click(
+        screen.getByRole("button", { name: "usageScript.testScript" }),
+      );
+      expect(balance).toHaveBeenCalledWith(
+        "https://api.deepseek.com/v1",
+        "",
+        "deepseek",
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "usageScript.templateCustom" }),
+      );
+      expect(screen.getByText("DSH · DSH_FIXTURE")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "apiKeyInput.show" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      balance.mockRestore();
+    }
+  });
+
+  it.each([
+    ["kimi", "https://api.kimi.com/coding", undefined],
+    ["zenmux", "", "zenmux"],
+  ] as const)("tests the %s plan by DSH provider ID", async (id, url, plan) => {
+    const { subscriptionApi } = await import("@/lib/api/subscription");
+    const quota = vi
+      .spyOn(subscriptionApi, "getCodingPlanQuota")
+      .mockResolvedValue({
+        tool: id,
+        credentialStatus: "valid",
+        credentialMessage: null,
+        success: true,
+        tiers: [],
+        extraUsage: null,
+        error: null,
+        queriedAt: null,
+      });
+    try {
+      renderDshModal({
+        ...catalog,
+        settingsConfig: {
+          kind: "dsh-catalog",
+          profile: {
+            baseURL: url || "https://zenmux.ai/api/v1",
+            apiKeyEnv: "DSH_FIXTURE",
+          },
+        },
+        meta: {
+          usage_script: {
+            ...catalog.meta!.usage_script!,
+            templateType: "token_plan",
+            codingPlanProvider: id,
+          },
+        },
+      });
+      await userEvent.click(
+        screen.getByRole("button", { name: "usageScript.testScript" }),
+      );
+      expect(quota).toHaveBeenCalledWith(
+        url,
+        "",
+        undefined,
+        undefined,
+        plan,
+        undefined,
+        undefined,
+        catalog.id,
+      );
+    } finally {
+      quota.mockRestore();
+    }
+  });
 
   it("detects the official balance template from the DSH provider endpoint", () => {
     renderDshModal();

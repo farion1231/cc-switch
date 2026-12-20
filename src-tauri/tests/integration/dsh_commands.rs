@@ -301,3 +301,130 @@ fn dsh_catalog_reactivation_does_not_replace_a_new_external_route() {
     assert!(ProviderService::switch(&state, AppType::Dsh, "opencode-go").is_err());
     assert_eq!(fs::read_to_string(home.config()).unwrap(), other);
 }
+
+#[test]
+fn dsh_catalog_usage_preview_and_refresh_keep_the_live_key_out_of_scripts_and_storage() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let home = DshHome::new();
+    let state = create_test_state().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let check = async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let app = axum::Router::new()
+            .route(
+                "/echo",
+                axum::routing::get(|| async {
+                    axum::Json(json!({"remaining":1,"extra":"fixture-first"}))
+                }),
+            )
+            .route(
+                "/",
+                axum::routing::get(|headers: axum::http::HeaderMap| async move {
+                    let remaining = match headers["authorization"].to_str().unwrap() {
+                        "Bearer fixture-first" if headers["x-trace"] == "literal-{{apiKey}}" => 1,
+                        "Bearer fixture-second" => 2,
+                        "Bearer explicit" => 3,
+                        _ => 0,
+                    };
+                    axum::Json(json!({"remaining":remaining}))
+                }),
+            );
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let write_key = |key: &str| {
+            fs::write(
+                home.directory.path().join(".credentials.yaml"),
+                format!("version: 1\nrefs: {{DSH_FIXTURE: {key}}}\n"),
+            )
+            .unwrap()
+        };
+        write_key("fixture-first");
+        fs::write(home.config(),format!("- id: llm-pi-ai\n  config:\n    providers:\n      deepseek: {{baseURL: '{url}', apiKeyEnv: DSH_FIXTURE}}\n")).unwrap();
+        let mut p = ProviderService::list(&state, AppType::Dsh).unwrap()["deepseek"].clone();
+        assert!(!serde_json::to_string(&p).unwrap().contains("fixture-first"));
+        let code = r#"({
+            request:{url:"{{baseUrl}}",method:"GET",headers:{
+                Authorization:"{{apiKey}}" ? "Bearer {{apiKey}}" : "Bearer explicit",
+                "X-Trace":"{{userId}}"
+            }},
+            extractor:r=>({remaining:r.remaining,isValid:true,extra:"{{apiKey}}"})
+        })"#;
+        let preview = |key, base| {
+            ProviderService::test_usage_script(
+                &state,
+                AppType::Dsh,
+                "deepseek",
+                code,
+                5,
+                key,
+                base,
+                None,
+                Some("literal-{{apiKey}}"),
+                Some("custom"),
+            )
+        };
+        let result = preview(None, None).await.unwrap().data.unwrap();
+        assert_eq!(result[0].remaining, Some(1.0));
+        assert_eq!(result[0].extra.as_deref(), Some("{{apiKey}}"));
+        assert_eq!(
+            preview(Some("explicit"), None).await.unwrap().data.unwrap()[0].remaining,
+            Some(3.0)
+        );
+        assert!(
+            !preview(None, Some("http://127.0.0.1:1"))
+                .await
+                .unwrap()
+                .success
+        );
+        for target in ["{{baseUrl}}/echo", "http://127.0.0.1:1"] {
+            let script = code.replace("{{baseUrl}}", target);
+            let response = ProviderService::test_usage_script(
+                &state,
+                AppType::Dsh,
+                "deepseek",
+                &script,
+                5,
+                None,
+                None,
+                None,
+                None,
+                Some("custom"),
+            )
+            .await
+            .unwrap();
+            assert!(!response.success);
+            assert!(!response.error.unwrap().contains("fixture-first"));
+        }
+        write_key("''");
+        let fallback = preview(None, None).await.unwrap().data.unwrap();
+        assert_eq!(fallback[0].remaining, Some(3.0));
+        assert_eq!(fallback[0].extra.as_deref(), Some(""));
+        write_key("fixture-first");
+        p.meta.as_mut().unwrap().usage_script = Some(
+            serde_json::from_value(
+                json!({"enabled":true,"language":"javascript","code":code,"templateType":"custom"}),
+            )
+            .unwrap(),
+        );
+        ProviderService::update(&state, AppType::Dsh, None, p).unwrap();
+        write_key("fixture-second");
+        let result = ProviderService::query_usage(&state, AppType::Dsh, "deepseek")
+            .await
+            .unwrap()
+            .data
+            .unwrap();
+        assert_eq!(result[0].remaining, Some(2.0));
+        assert_eq!(result[0].extra.as_deref(), Some("{{apiKey}}"));
+        let saved = state.db.get_provider_rows(&AppType::Dsh).unwrap();
+        assert!(
+            !serde_json::to_string(&saved.get("deepseek").unwrap().unwrap())
+                .unwrap()
+                .contains("fixture-")
+        );
+    };
+    runtime.block_on(check);
+}
