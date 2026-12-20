@@ -28,6 +28,7 @@ struct AgySyncCursorUpdate<'a> {
     modified: i64,
     size: i64,
     native_state: &'a str,
+    recheck_prompts: bool,
 }
 
 #[cfg(test)]
@@ -88,7 +89,8 @@ fn sync_agy_usage_from_files_with_cursors(
         let size = metadata.len() as i64;
         // Revisit unchanged transcripts once to correct model attribution from user prompts.
         let native_state = native_models::native_state_fingerprint(&path);
-        let parser_state = format!("v8:{native_state}");
+        const PARSER_VERSION: &str = "v9:";
+        let parser_state = format!("{PARSER_VERSION}{native_state}");
         if cursor.is_some_and(|c| {
             c.last_modified == modified
                 && c.last_byte_offset == Some(size)
@@ -135,6 +137,9 @@ fn sync_agy_usage_from_files_with_cursors(
             modified,
             size,
             native_state: &parser_state,
+            recheck_prompts: !cursor
+                .and_then(|c| c.parser_state.as_deref())
+                .is_some_and(|state| state.starts_with(PARSER_VERSION)),
         });
         match import_records_with_cursor(db, &session_id, &rows, transcript, usage, sync_cursor) {
             Ok((imported, skipped)) => {
@@ -217,6 +222,22 @@ fn is_unresolved_worker_target(model: &str) -> bool {
         || id == "gemini-flash"
 }
 
+// Match the old parser's exact display name only when its source was a prompt.
+// This is evidence for clearing a stale attribution, never for assigning a model.
+fn legacy_prompt_model(content: &str) -> Option<&str> {
+    let (_, prompt) = content.split_once("<USER_REQUEST>")?;
+    let (prompt, _) = prompt.split_once("</USER_REQUEST>")?;
+    let (_, rest) = prompt.split_once("Model Selection")?;
+    let (_, tail) = rest.split_once(" to ")?;
+    let end = tail
+        .find(". ")
+        .or_else(|| tail.find('\n'))
+        .or_else(|| tail.find('`'))
+        .unwrap_or(tail.len());
+    let model = tail[..end].trim().trim_matches('.').trim();
+    (!model.is_empty() && !model.eq_ignore_ascii_case("none")).then_some(model)
+}
+
 /// 五个金额（输入、输出、缓存读、缓存写、合计）；查不到价格的记 0。
 fn costs(
     conn: &rusqlite::Connection,
@@ -281,7 +302,10 @@ fn import_records_with_cursor(
     let mut ordered: Vec<&Value> = rows.iter().collect();
     ordered.sort_by_key(|row| row["step_index"].as_u64().unwrap_or(u64::MAX));
     let mut current_model: Option<String> = None;
-    let mut model_by_step = std::collections::HashMap::<u64, String>::new();
+    let recheck_prompts = sync_cursor.as_ref().is_some_and(|c| c.recheck_prompts);
+    let mut prompt_model = None;
+    let mut prompt_by_step = HashMap::new();
+    let mut model_by_step = HashMap::new();
     for row in &ordered {
         let Some(step) = row["step_index"].as_u64() else {
             continue;
@@ -289,10 +313,17 @@ fn import_records_with_cursor(
         if row["type"] == "USER_INPUT" {
             if let Some(model) = row["content"].as_str().and_then(model_from_settings_change) {
                 current_model = Some(model);
+            } else if recheck_prompts && current_model.is_none() {
+                prompt_model = row["content"]
+                    .as_str()
+                    .and_then(legacy_prompt_model)
+                    .or(prompt_model);
             }
         } else if row["type"] == "PLANNER_RESPONSE" {
             if let Some(model) = &current_model {
                 model_by_step.entry(step).or_insert_with(|| model.clone());
+            } else if let Some(model) = prompt_model {
+                prompt_by_step.insert(step, model);
             }
         }
     }
@@ -477,24 +508,12 @@ fn import_records_with_cursor(
         };
         let model = crate::live::project::agy::split_effort_marker(&model)
             .map_or(model.clone(), |(base, _)| base.to_string());
-        if fresh == 0 && recovered_only {
-            let changed = backfill_native_generation(
-                &tx,
-                &mut pricing_cache,
-                &id,
-                &model,
-                &display,
-                timing_by_step.get(&step),
-            )?;
-            imported += u32::from(changed);
-            skipped += u32::from(!changed);
-            continue;
-        }
         // 原生库暂时不可读时，保留已恢复的模型；Token 仍按最新日志更新。
         let (model, display) = if (model == "unknown"
             || is_orchestrator(&model)
             || worker_without_native)
             && fresh == 0
+            && !recovered_only
         {
             let previous = tx
                 .prepare_cached(
@@ -506,6 +525,13 @@ fn import_records_with_cursor(
                 })
                 .optional()?;
             match previous {
+                Some((_, old_display))
+                    if model == "unknown"
+                        && native_ok
+                        && prompt_by_step.get(&step).copied() == Some(old_display.as_str()) =>
+                {
+                    (model, display)
+                }
                 Some((old_model, old_display)) if model == "unknown" => (old_model, old_display),
                 Some((old_model, old_display))
                     if worker_without_native
@@ -529,56 +555,78 @@ fn import_records_with_cursor(
         } else {
             (model, display)
         };
+        // 原生库记的是精确值；读不到时耗时记 0、首字记 NULL，和其它会话日志一样表示「没有计时」。
+        let timing = timing_by_step.get(&step);
+        let latency_ms = timing.map_or(0, |t| t.latency_ms);
+        let first_token_ms = timing.map(|t| t.first_token_ms);
+        // Fill missing attribution before pricing either source. Native generations
+        // have stricter timing and model checks in backfill_native_generation.
+        let metadata_changed = if fresh == 0 {
+            let export = (!recovered_only).then_some(&display);
+            let exported_timing = timing.filter(|_| !recovered_only);
+            tx.prepare_cached(
+                "UPDATE proxy_request_logs SET
+                    provider_id=CASE WHEN provider_id='_agy_session' AND ?2!='' THEN ?2 ELSE provider_id END,
+                    created_at=CASE WHEN created_at=0 AND ?3>0 THEN ?3 ELSE created_at END,
+                    request_model=COALESCE(?4,request_model),
+                    latency_ms=CASE WHEN ?5>0 THEN ?5 ELSE latency_ms END,
+                    first_token_ms=COALESCE(?6,first_token_ms)
+                 WHERE request_id=?1 AND data_source='agy_session' AND (
+                    (provider_id='_agy_session' AND ?2 NOT IN ('','_agy_session'))
+                    OR (created_at=0 AND ?3>0) OR (?4 IS NOT NULL AND request_model IS NOT ?4)
+                    OR (?5>0 AND latency_ms!=?5) OR (?6 IS NOT NULL AND first_token_ms IS NOT ?6))",
+            )?
+            .execute(params![
+                id, provider_id, created_at, export,
+                exported_timing.map(|t| t.latency_ms),
+                exported_timing.map(|t| t.first_token_ms),
+            ])? > 0
+        } else {
+            false
+        };
+        if fresh == 0 && recovered_only {
+            let changed =
+                backfill_native_generation(&tx, &mut pricing_cache, &id, &model, &display, timing)?
+                    || metadata_changed;
+            imported += u32::from(changed);
+            skipped += u32::from(!changed);
+            continue;
+        }
         let [input_cost, output_cost, cache_cost, write_cost, total_cost] = costs(
             &tx,
             &mut pricing_cache,
             &model,
             [input, output, cache, write],
         );
-        // 原生库记的是精确值；读不到时耗时记 0、首字记 NULL，和其它会话日志一样表示「没有计时」。
-        let timing = timing_by_step.get(&step);
-        let latency_ms = timing.map_or(0, |t| t.latency_ms);
-        let first_token_ms = timing.map(|t| t.first_token_ms);
         if fresh == 0 {
-            // A rewritten completed step may correct counters; update retained detail only.
-            // If retention already removed it, its tombstone still forbids resurrection.
-            // Timing is only ever filled in: an unreadable native database keeps what was stored.
-            // Only fill the session placeholder and an absent timestamp. A later stack
-            // mapping or transcript rewrite must not reassign a previously attributed step.
+            // A missing price must not zero the bill for unchanged usage.
+            let priced = pricing_cache.get(&model).is_some_and(Option::is_some);
             let retained_start = tx
                 .prepare_cached(
-                    "UPDATE proxy_request_logs SET model=?2, request_model=?7,
+                    "UPDATE proxy_request_logs SET model=?2,
                         input_tokens=?3, output_tokens=?4, cache_read_tokens=?5, cache_creation_tokens=?6,
-                        input_cost_usd=?8, output_cost_usd=?9, cache_read_cost_usd=?10,
-                        cache_creation_cost_usd=?11, total_cost_usd=?12,
-                        latency_ms=CASE WHEN ?13>0 THEN ?13 ELSE latency_ms END,
-                        first_token_ms=COALESCE(?14,first_token_ms),
-                        provider_id=CASE WHEN provider_id='_agy_session' AND ?15!='' THEN ?15 ELSE provider_id END,
-                        created_at=CASE WHEN created_at=0 AND ?16>0 THEN ?16 ELSE created_at END
+                        input_cost_usd=?7, output_cost_usd=?8, cache_read_cost_usd=?9,
+                        cache_creation_cost_usd=?10, total_cost_usd=?11
                      WHERE request_id=?1 AND data_source='agy_session' AND (
-                        model!=?2 OR request_model!=?7 OR input_tokens!=?3 OR output_tokens!=?4
+                        model!=?2 OR input_tokens!=?3 OR output_tokens!=?4
                         OR cache_read_tokens!=?5 OR cache_creation_tokens!=?6
-                        OR (pricing_tier IS NULL AND total_cost_usd!=?12)
-                        OR (?13>0 AND latency_ms!=?13) OR (?14 IS NOT NULL AND first_token_ms IS NOT ?14)
-                        OR (provider_id='_agy_session' AND ?15 NOT IN ('','_agy_session'))
-                        OR (created_at=0 AND ?16>0))
+                        OR (?12 AND pricing_tier IS NULL AND total_cost_usd!=?11))
                      RETURNING created_at",
                 )?
                 .query_row(
                     params![
-                        id, model, input, output, cache, write, display, input_cost, output_cost,
-                        cache_cost, write_cost, total_cost, latency_ms, first_token_ms, provider_id,
-                        created_at,
+                        id, model, input, output, cache, write, input_cost, output_cost,
+                        cache_cost, write_cost, total_cost, priced,
                     ],
                     |row| row.get(0),
                 )
                 .optional()?;
             if let Some(started_at) = retained_start {
                 Database::apply_session_peak_pricing(&tx, &id, &model, None, Some(started_at))?;
-                imported += 1;
-            } else {
-                skipped += 1;
             }
+            let changed = metadata_changed || retained_start.is_some();
+            imported += u32::from(changed);
+            skipped += u32::from(!changed);
             continue;
         }
         // Native agy was verified with a local mock: input excludes cache, output includes
@@ -908,7 +956,7 @@ mod tests {
             assert_eq!((kept.1, kept.2, kept.3, kept.4), (7, 3, 0, 0));
             // A cursor written by the previous parser must not hide the history.
             conn.execute_batch(
-                "UPDATE session_log_sync SET parser_state=replace(parser_state,'v8:','v7:');
+                "UPDATE session_log_sync SET parser_state=replace(parser_state,'v9:','v8:');
                  DELETE FROM proxy_request_logs WHERE request_id='agy:history:1';
                  DELETE FROM session_usage_dedup WHERE request_id='agy:history:1';",
             )
@@ -1039,7 +1087,8 @@ mod tests {
             assert_eq!(r.deferred_files, 0);
             (r.imported, r.skipped)
         };
-        assert_eq!(sync(), (3, 2));
+        // Three new rows and two missing timestamps, even before generation 0 arrives.
+        assert_eq!(sync(), (5, 0));
         db.conn.lock().unwrap().execute_batch(
             "UPDATE proxy_request_logs SET latency_ms=900 WHERE request_id='agy:late:2';
              UPDATE proxy_request_logs SET first_token_ms=0,total_cost_usd='1.25' WHERE request_id='agy:late:3';
@@ -1493,7 +1542,9 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn late_models_use_the_retained_request_time_for_peak_pricing() {
+        let _home = crate::test_support::TestHome::new();
         let db = Database::memory().unwrap();
         db.conn
             .lock()
@@ -1549,6 +1600,94 @@ mod tests {
         )
         .unwrap());
         assert_price("agy:native:1", "0.15");
+
+        // Resolving just the stack key must preserve all five costs without a price.
+        row["model"] = json!("ccs-ds--deepseek-flash");
+        row["created_at"] = json!("2026-12-21T08:00:00+08:00");
+        row["input_tokens"] = json!(1_000_000);
+        assert_eq!(sync("stack", &row), (1, 0));
+        let bill = || -> [String; 5] {
+            let conn = db.conn.lock().unwrap();
+            conn.query_row(
+                "SELECT input_cost_usd,output_cost_usd,cache_read_cost_usd,
+                        cache_creation_cost_usd,total_cost_usd
+                 FROM proxy_request_logs WHERE request_id='agy:stack:1'",
+                [],
+                |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?]),
+            )
+            .unwrap()
+        };
+        let original = bill();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "DELETE FROM model_pricing WHERE model_id='deepseek-flash'",
+                [],
+            )
+            .unwrap();
+        crate::mode::state::update(&DeviceStore::for_device(), |live| {
+            let agy = live.apps.entry("agy".into()).or_default();
+            agy.stack.keys.insert("ds".into(), "ds".into());
+        })
+        .unwrap();
+        assert_eq!(sync("stack", &row), (1, 0));
+        assert_price("agy:stack:1", "0.15");
+        assert_eq!(bill(), original);
+        assert_eq!(sync("stack", &row), (0, 1));
+    }
+
+    #[test]
+    fn rescan_removes_only_models_inferred_from_prompt_text() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("brain/history/.system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let path = logs.join("transcript_full.jsonl");
+        let db = Database::memory().unwrap();
+        let mut rows = [
+            json!({"step_index":0,"type":"USER_INPUT","content":"<USER_REQUEST>Change Model Selection to Gemini 4 Argon. How can I do that?</USER_REQUEST>"}),
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":10}),
+            json!({"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":10}),
+        ];
+        let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
+        std::fs::write(&path, text).unwrap();
+        rows[1]["model"] = json!("Gemini 4 Argon");
+        rows[2]["model"] = json!("gemini-4-hydrogen");
+        import_records(&db, "history", &rows, None).unwrap();
+        let sync =
+            || sync_agy_usage_from_files(&db, vec![("history".into(), path.clone())]).unwrap();
+        let model = |step| {
+            let conn = db.conn.lock().unwrap();
+            conn.query_row(
+                "SELECT model FROM proxy_request_logs WHERE request_id=?1",
+                [format!("agy:history:{step}")],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        std::fs::create_dir(dir.path().join("conversations")).unwrap();
+        let native = dir.path().join("conversations/history.db");
+        std::fs::write(&native, "unreadable").unwrap();
+        assert_eq!(sync().imported, 0);
+        assert_eq!(model(1), "gemini-4-argon");
+        std::fs::remove_file(&native).unwrap();
+        assert_eq!(sync().imported, 1);
+        assert_eq!(model(1), "unknown");
+        assert_eq!(model(2), "gemini-4-hydrogen");
+        assert_eq!(sync().imported, 0);
+
+        // After migration the same name may come from a real native generation.
+        drop(native_models::write_test_database(
+            &native,
+            &[(1, 1, "Gemini 4 Argon")],
+        ));
+        assert_eq!(sync().imported, 1);
+        std::fs::remove_file(native).unwrap();
+        assert_eq!(sync().imported, 0);
+        assert_eq!(model(1), "gemini-4-argon");
     }
 
     #[test]
@@ -1581,6 +1720,12 @@ mod tests {
         assert_eq!(sync(&rows), (3, 0));
         assert_eq!(metadata(1), ("_agy_session".into(), 0));
 
+        // Two more steps lose their export before the stack key is registered.
+        let mut native_rows = rows[..2].to_vec();
+        native_rows[0]["step_index"] = json!(4);
+        native_rows[1]["step_index"] = json!(5);
+        assert_eq!(sync(&native_rows), (2, 0));
+
         // A new model and time, a newly resolvable key alone, and a time alone.
         register("original");
         rows[0]["model"] = json!("ccs-ds--m");
@@ -1592,6 +1737,22 @@ mod tests {
         assert_eq!(metadata(3), ("_agy_session".into(), 1_700_000_001));
         assert_eq!(result, (3, 0));
         assert_eq!(sync(&rows), (0, 3));
+
+        // Native timestamps and stack keys fill both unknown and known models.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("late.db");
+        let native =
+            native_models::write_test_database(&path, &[(4, 4, "ccs-ds--m"), (5, 5, "ccs-ds--m")]);
+        for step in [4, 5] {
+            native_models::set_test_step_usage(&native, step, step as u64, 3, "");
+        }
+        drop(native);
+        let sync_native =
+            || sync_agy_usage_from_files(&db, vec![("late".into(), path.clone())]).unwrap();
+        assert_eq!(sync_native().imported, 2);
+        assert_eq!(metadata(4), ("original".into(), 1_700_000_000));
+        assert_eq!(metadata(5), ("original".into(), 1_700_000_000));
+        assert_eq!(sync_native().imported, 0);
 
         // A later registry or timestamp change cannot reassign existing history.
         register("other");
