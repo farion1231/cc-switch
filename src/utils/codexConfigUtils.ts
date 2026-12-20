@@ -47,6 +47,7 @@ const TOML_PROVIDER_NAME_REPLACE_PATTERN =
 export const CODEX_RESERVED_MODEL_PROVIDER_IDS = new Set([
   "amazon-bedrock",
   "amazon-bedrock-runtime",
+  "gcp",
   "openai",
   "ollama",
   "lmstudio",
@@ -483,6 +484,14 @@ export const CODEX_ANTHROPIC_WIRE_API_VALUES: readonly string[] = [
   "claude",
 ];
 
+export const CODEX_GEMINI_NATIVE_WIRE_API_VALUES: readonly string[] = [
+  "gemini_native",
+  "gemini-native",
+  "gemini",
+  "google_generative_ai",
+  "google-generative-ai",
+];
+
 // 判断给定的 wire_api 字符串是否表示 Codex 的 Chat Completions 协议
 export const isCodexChatWireApi = (
   wireApi: string | undefined | null,
@@ -496,11 +505,19 @@ export const isCodexAnthropicWireApi = (
     (wireApi ?? "").trim().toLowerCase(),
   );
 
+export const isCodexGeminiNativeWireApi = (
+  wireApi: string | undefined | null,
+): boolean =>
+  CODEX_GEMINI_NATIVE_WIRE_API_VALUES.includes(
+    (wireApi ?? "").trim().toLowerCase(),
+  );
+
 export const codexApiFormatFromWireApi = (
   wireApi: string | undefined | null,
 ): CodexApiFormat | undefined => {
   if (isCodexChatWireApi(wireApi)) return "openai_chat";
   if (isCodexAnthropicWireApi(wireApi)) return "anthropic";
+  if (isCodexGeminiNativeWireApi(wireApi)) return "gemini_native";
   switch ((wireApi ?? "").trim().toLowerCase()) {
     case "responses":
     case "openai_responses":
@@ -1499,8 +1516,10 @@ export const extractCodexMultiAgentV2Total = (
 
 // ========== Codex top-level integer field utils ==========
 
+// TOML 十进制整数允许 `+` 号和数字间的下划线（`1_000_000`），
+// 认不出来会在写入时再追加一行同名键，整份配置变成非法 TOML
 const tomlTopLevelIntPattern = (field: string) =>
-  new RegExp(`^\\s*${field}\\s*=\\s*(\\d+)\\s*(?:#.*)?$`);
+  new RegExp(`^\\s*${field}\\s*=\\s*\\+?(\\d+(?:_\\d+)*)\\s*(?:#.*)?$`);
 
 const findTopLevelIntMatch = (
   lines: string[],
@@ -1511,7 +1530,7 @@ const findTopLevelIntMatch = (
   for (let i = 0; i < topLevelEndIndex; i += 1) {
     const m = lines[i].match(pattern);
     if (m) {
-      return { index: i, value: Number(m[1]) };
+      return { index: i, value: Number(m[1].replace(/_/g, "")) };
     }
   }
   return undefined;

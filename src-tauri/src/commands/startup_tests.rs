@@ -7,8 +7,9 @@ use tauri::Manager;
 
 use crate::app_config::AppType;
 use crate::database::Database;
+use crate::mode::current::{provider_for, Purpose};
 use crate::provider::{Provider, UniversalProvider};
-use crate::services::model_pricing::ModelPricingInfo;
+use crate::services::model_pricing::{ModelPricingInfo, ModelsDevSyncResult};
 use crate::store::AppState;
 use crate::test_support::{self, EnvVars};
 
@@ -33,14 +34,22 @@ impl TestHome {
 }
 
 /// Hold the same connection mutex as session sync, then poll the actual command.
+/// Start with cold reads so the command really needs the database connection.
 /// It must yield before the lock is released, including on a single-thread runtime.
 /// The watchdog only prevents a regression from hanging the test process.
 fn while_connection_locked<F: Future>(db: &Arc<Database>, name: &str, command: F) -> F::Output {
+    // Clear the in-memory read cache so consecutive queries (e.g. get_current_provider
+    // followed by get_app_mode) must hit SQLite and block on `db.conn` rather than
+    // racing to completion on a cache hit before the first poll returns.
+    db.read_cache.invalidate_all();
     let (locked_tx, locked_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     let db = db.clone();
     let holder = std::thread::spawn(move || {
-        let _guard = db.conn.lock().unwrap();
+        let conn = db.conn.lock().unwrap();
+        // Use the real rollback hook to invalidate reads warmed by earlier queries.
+        // The empty transaction leaves the fixture's rows unchanged.
+        conn.execute_batch("BEGIN; ROLLBACK;").unwrap();
         locked_tx.send(()).unwrap();
         release_rx.recv_timeout(Duration::from_secs(5)).is_ok()
     });
@@ -66,6 +75,32 @@ fn while_connection_locked<F: Future>(db: &Arc<Database>, name: &str, command: F
             .await
             .unwrap_or_else(|_| panic!("{name} did not complete after releasing the database"))
     })
+}
+
+#[test]
+#[serial_test::serial]
+fn connection_contention_probe_starts_with_a_cold_read_cache() {
+    let _home = TestHome::new();
+    let db = Arc::new(Database::memory().unwrap());
+    assert!(provider_for(&db, &AppType::Claude, Purpose::Direct)
+        .unwrap()
+        .is_none());
+    assert_eq!(db.read_cache.current_provider.get("claude"), Some(None));
+
+    let read_db = db.clone();
+    let current = while_connection_locked(&db, "cached current provider", async move {
+        assert!(
+            read_db.read_cache.current_provider.get("claude").is_none(),
+            "a warm cache must not bypass the database contention being tested"
+        );
+        tauri::async_runtime::spawn_blocking(move || {
+            provider_for(&read_db, &AppType::Claude, Purpose::Direct)
+        })
+        .await
+        .unwrap()
+    })
+    .unwrap();
+    assert!(current.is_none());
 }
 
 #[test]
@@ -120,16 +155,31 @@ fn startup_database_commands_yield_during_session_sync_contention() {
         cache_creation_cost_per_million: "0".into(),
     };
     let sync = query!(get_models_dev_sync_config);
+    let source = sync.config.source;
     query!(save_models_dev_sync_config, sync.config);
-    assert_eq!(query!(update_model_pricing_batch, vec![pricing.clone()]), 1);
+    assert_eq!(
+        query!(
+            record_models_dev_sync_result,
+            source,
+            false,
+            ModelsDevSyncResult::Success {
+                synced_at: 1234,
+                entries: vec![pricing.clone()]
+            }
+        ),
+        Some(1)
+    );
     let prices = query!(get_model_pricing);
     assert!(prices
         .iter()
         .any(|entry| entry.model_id == pricing.model_id));
     query!(
         record_models_dev_sync_result,
-        Some(1234),
-        Some("offline".into())
+        source,
+        false,
+        ModelsDevSyncResult::Failure {
+            error: "offline".into()
+        }
     );
     let sync = query!(get_models_dev_sync_config);
     assert_eq!(sync.config.last_sync_at, Some(1234));
@@ -143,12 +193,17 @@ fn startup_database_commands_yield_during_session_sync_contention() {
         "invalid".into()
     ))
     .is_err());
-    let error = tauri::async_runtime::block_on(super::update_model_pricing_batch(
+    let error = tauri::async_runtime::block_on(super::record_models_dev_sync_result(
         app.state(),
-        vec![ModelPricingInfo {
-            model_id: String::new(),
-            ..pricing
-        }],
+        source,
+        false,
+        ModelsDevSyncResult::Success {
+            synced_at: 2345,
+            entries: vec![ModelPricingInfo {
+                model_id: String::new(),
+                ..pricing
+            }],
+        },
     ))
     .unwrap_err();
     assert!(matches!(

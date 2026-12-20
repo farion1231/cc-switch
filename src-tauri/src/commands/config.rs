@@ -12,6 +12,7 @@ use std::str::FromStr;
 pub async fn get_config_status(
     state: State<'_, AppState>,
     app: String,
+    workbuddy_edition: Option<crate::workbuddy_config::WorkBuddyEdition>,
 ) -> Result<ConfigStatus, String> {
     match AppType::from_str(&app)? {
         AppType::Claude => Ok(config::get_claude_config_status()),
@@ -130,7 +131,9 @@ pub async fn get_config_status(
             })
         }
         AppType::WorkBuddy => {
-            let directory = crate::workbuddy_config::data_dir();
+            let directory = workbuddy_edition
+                .map(crate::workbuddy_config::data_dir_for)
+                .unwrap_or_else(crate::workbuddy_config::data_dir);
             Ok(ConfigStatus {
                 exists: directory.join("models.json").exists()
                     || crate::workbuddy_config::dir_has_workbuddy_data(&directory),
@@ -165,10 +168,14 @@ pub async fn get_config_status(
 
 /// 本机有没有装这个桌面应用（只查应用本体，不看配置文件）。
 #[tauri::command]
-pub async fn is_desktop_app_installed(app: String) -> Result<bool, String> {
+pub async fn is_desktop_app_installed(
+    app: String,
+    workbuddy_edition: Option<crate::workbuddy_config::WorkBuddyEdition>,
+) -> Result<bool, String> {
     match AppType::from_str(&app)? {
         AppType::WorkBuddy => {
-            let edition = crate::workbuddy_config::current_edition();
+            let edition =
+                workbuddy_edition.unwrap_or_else(crate::workbuddy_config::current_edition);
             tokio::task::spawn_blocking(move || crate::workbuddy_config::is_app_installed(edition))
                 .await
                 .map_err(|e| format!("检测 {} 失败: {e}", edition.display_name()))
@@ -181,10 +188,17 @@ pub async fn is_desktop_app_installed(app: String) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub async fn get_agy_desktop_status() -> Result<crate::agy_config::AgyDesktopStatus, String> {
+pub async fn get_agy_desktop_status() -> Result<crate::desktop_app::DesktopAppStatus, String> {
     tokio::task::spawn_blocking(crate::agy_config::desktop_status)
         .await
         .map_err(|e| format!("检测 Antigravity 桌面应用失败: {e}"))
+}
+
+#[tauri::command]
+pub async fn get_dsh_desktop_status() -> Result<crate::desktop_app::DesktopAppStatus, String> {
+    tokio::task::spawn_blocking(crate::dsh_config::desktop_status)
+        .await
+        .map_err(|e| format!("检测 DeepSeek Harness 桌面应用失败: {e}"))
 }
 
 /// 开着网关、会压过 CC Switch 设置的 Antigravity 系统级配置的路径；没有则为 `None`。

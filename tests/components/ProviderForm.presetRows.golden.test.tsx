@@ -303,7 +303,9 @@ async function submitPresetRow(appId: GoldenAppId, testCase: GoldenCase) {
   await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
   expect(toastMocks.error).not.toHaveBeenCalled();
   // 软校验确认框没弹出：说明预设 + Key 已满足提交条件
-  expect(screen.queryByText("仍要保存")).not.toBeInTheDocument();
+  expect(
+    screen.queryByText("providerForm.softValidation.saveAnyway"),
+  ).not.toBeInTheDocument();
 
   const values = onSubmit.mock.calls[0][0] as ProviderFormValues;
 
@@ -317,6 +319,29 @@ async function submitPresetRow(appId: GoldenAppId, testCase: GoldenCase) {
 describe("ProviderForm 预设新增行金标", () => {
   beforeEach(() => {
     toastMocks.error.mockReset();
+  });
+
+  it("saves Anthropic API keys without OAuth or gateway defaults", async () => {
+    const { row } = await submitPresetRow("claude", {
+      preset: "Anthropic API",
+      fillApiKey: true,
+    });
+    expect(row).toMatchObject({
+      presetCategory: "cn_official",
+      meta: { apiKeyField: "ANTHROPIC_API_KEY" },
+    });
+    expect(row).not.toHaveProperty("meta.authBinding");
+    expect(row.settingsConfig).toEqual({
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.anthropic.com",
+        ANTHROPIC_API_KEY: TEST_API_KEY,
+        ANTHROPIC_MODEL: "claude-opus-5-5",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-5",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5",
+        ANTHROPIC_DEFAULT_FABLE_MODEL: "claude-fable-5-2",
+      },
+    });
   });
 
   describe.each<[GoldenAppId, GoldenCase[]]>([

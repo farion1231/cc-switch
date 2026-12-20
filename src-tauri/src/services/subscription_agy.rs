@@ -4,23 +4,25 @@
 //! 这是唯一的查询方式：CC Switch 不拿 agy 的令牌、也不冒充 agy 的客户端标识去问 Google，
 //! 所以只能查 agy 现在登着的那个号（别的号显示切走前最后一次查到的，见 `agy_account`）。
 
+use std::path::Path;
 use std::process::{Output, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use futures::future::try_join3;
 use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use serde::Deserialize;
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 
 use super::agy_account::{
-    keychain::{self, AgyLoginStore, SystemKeychain},
-    refresh_token_of,
+    acp_login::{apply_browser_suppression, parse_authorization_url},
+    keychain, refresh_token_of,
 };
 use super::subscription::{CredentialStatus, QuotaTier, SubscriptionQuota};
 use crate::error::AppError;
 
 const TOOL: &str = "agy";
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// 提前拿到有效 `/usage` JSON 后，在后台等待 `agy` 自行退出的宽限时间，超时再清理进程树。
+const EARLY_RETURN_GRACE: Duration = Duration::from_secs(5);
 
 pub const TIER_AGY_GEMINI_FIVE_HOUR: &str = "agy_gemini_five_hour";
 pub const TIER_AGY_GEMINI_WEEKLY: &str = "agy_gemini_weekly";
@@ -126,9 +128,21 @@ fn collect_tiers(
 enum CommandExecError {
     Io(std::io::Error),
     Timeout,
+    AuthRequired,
 }
 
 struct ChildTreeGuard(Option<Box<dyn ChildWrapper>>);
+
+impl ChildTreeGuard {
+    async fn kill_and_wait(&mut self) {
+        if let Some(child) = self.0.as_mut() {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+        }
+        // 等待期间保留 guard 所有权，future 被取消时 Drop 仍会清理进程组。
+        self.0 = None;
+    }
+}
 
 impl Drop for ChildTreeGuard {
     fn drop(&mut self) {
@@ -159,48 +173,118 @@ fn wrap_background_command(mut command: tokio::process::Command) -> CommandWrap 
     wrapped
 }
 
-async fn run_command_output(
+#[derive(Debug)]
+enum UsageCommandResult {
+    EarlyTiers(Vec<QuotaTier>),
+    Completed(Output),
+}
+
+async fn read_usage_stdout<A: AsyncRead + Unpin>(
+    stdout: Option<A>,
+    send: tokio::sync::oneshot::Sender<Vec<QuotaTier>>,
+) -> Result<Vec<u8>, CommandExecError> {
+    let mut bytes = Vec::new();
+    if let Some(stdout) = stdout {
+        let mut reader = BufReader::new(stdout);
+        let mut line = Vec::new();
+        loop {
+            let count = reader
+                .read_until(b'\n', &mut line)
+                .await
+                .map_err(CommandExecError::Io)?;
+            if count == 0 {
+                break;
+            }
+            // agy 1.5.24 writes the complete quota before shutting down.
+            if let Some(tiers) = parse_usage(&line) {
+                let _ = send.send(tiers);
+                tokio::io::copy(&mut reader, &mut tokio::io::sink())
+                    .await
+                    .map_err(CommandExecError::Io)?;
+                break;
+            }
+            if parse_authorization_url(&String::from_utf8_lossy(&line)).is_some() {
+                return Err(CommandExecError::AuthRequired);
+            }
+            bytes.extend_from_slice(&line);
+            line.clear();
+        }
+    }
+    Ok(bytes)
+}
+
+async fn read_usage_stderr<A: AsyncRead + Unpin>(
+    stderr: Option<A>,
+) -> Result<Vec<u8>, CommandExecError> {
+    let mut bytes = Vec::new();
+    if let Some(stderr) = stderr {
+        let mut reader = BufReader::new(stderr);
+        loop {
+            let start = bytes.len();
+            let count = reader
+                .read_until(b'\n', &mut bytes)
+                .await
+                .map_err(CommandExecError::Io)?;
+            if count == 0 {
+                break;
+            }
+            if parse_authorization_url(&String::from_utf8_lossy(&bytes[start..])).is_some() {
+                return Err(CommandExecError::AuthRequired);
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+async fn run_usage_command(
     command: tokio::process::Command,
     timeout: Duration,
-) -> Result<Output, CommandExecError> {
+) -> Result<UsageCommandResult, CommandExecError> {
     let mut wrapped = wrap_background_command(command);
     let mut guard = ChildTreeGuard(Some(wrapped.spawn().map_err(CommandExecError::Io)?));
-    let outcome = tokio::time::timeout(timeout, async {
-        async fn read_to_end<A: AsyncRead + Unpin>(io: &mut Option<A>) -> std::io::Result<Vec<u8>> {
-            let mut vec = Vec::new();
-            if let Some(io) = io.as_mut() {
-                io.read_to_end(&mut vec).await?;
-            }
-            Ok(vec)
+    let (send, mut ready) = tokio::sync::oneshot::channel();
+    let mut completion = Box::pin(async move {
+        let outcome = async {
+            let child = guard.0.as_mut().expect("child present");
+            let stdout = child.stdout().take();
+            let stderr = child.stderr().take();
+            let read_stdout = read_usage_stdout(stdout, send);
+            let read_stderr = read_usage_stderr(stderr);
+            let (stdout, stderr) = tokio::try_join!(read_stdout, read_stderr)?;
+            let status = child.wait().await.map_err(CommandExecError::Io)?;
+            Ok::<_, CommandExecError>(Output {
+                status,
+                stdout,
+                stderr,
+            })
         }
+        .await;
+        if outcome.is_ok() {
+            drop(guard.0.take());
+        } else {
+            // 两个管道已关闭，先清理整棵进程树再返回登录提示或执行错误。
+            guard.kill_and_wait().await;
+        }
+        outcome
+    });
 
-        let mut stdout_pipe = guard.0.as_mut().expect("child present").stdout().take();
-        let mut stderr_pipe = guard.0.as_mut().expect("child present").stderr().take();
-
-        let child = guard.0.as_mut().expect("child present");
-        let (status, stdout, stderr) = try_join3(
-            child.wait(),
-            read_to_end(&mut stdout_pipe),
-            read_to_end(&mut stderr_pipe),
-        )
-        .await?;
-
-        drop(stdout_pipe);
-        drop(stderr_pipe);
-        guard.0 = None;
-        Ok::<_, std::io::Error>(Output {
-            status,
-            stdout,
-            stderr,
-        })
-    })
-    .await;
-
-    match outcome {
-        Ok(Ok(output)) => Ok(output),
-        Ok(Err(error)) => Err(CommandExecError::Io(error)),
-        Err(_) => Err(CommandExecError::Timeout),
+    let result = tokio::select! {
+        Ok(tiers) = &mut ready => {
+            // Keep both pipes open until agy exits. The guard kills the process tree on timeout.
+            tokio::spawn(async move {
+                let _ = tokio::time::timeout(EARLY_RETURN_GRACE, completion).await;
+            });
+            return Ok(UsageCommandResult::EarlyTiers(tiers));
+        }
+        result = tokio::time::timeout(timeout, &mut completion) => result,
+    };
+    // The process may finish in the same poll that yields its quota.
+    if let Ok(tiers) = ready.try_recv() {
+        return Ok(UsageCommandResult::EarlyTiers(tiers));
     }
+    result
+        .map_err(|_| CommandExecError::Timeout)?
+        .map(UsageCommandResult::Completed)
 }
 
 /// `config.json` 开着网关（启用的是第三方卡）：agy 走网关，官方登录没在用，`/usage` 只会
@@ -212,8 +296,8 @@ pub(crate) async fn gateway_in_use() -> bool {
 }
 
 /// 构造后台查询 Antigravity 额度的命令：带全局代理与自动更新禁用，固定中性工作目录，
-/// 并在 Windows 上对原生 `.exe` 清空 `PATH` 与当前目录回退以防拉起外部控制台子进程。
-fn build_usage_command(bin: &std::path::Path) -> tokio::process::Command {
+/// 并拦截 agy 在交互式登录回退时拉起浏览器。
+fn build_usage_command(bin: &Path, data_dir: &Path) -> tokio::process::Command {
     let mut command = crate::agy_config::background_command(bin);
     if let Some(dir) = crate::agy_config::override_root_dir() {
         command.arg(format!("--gemini_dir={}", dir.display()));
@@ -224,7 +308,7 @@ fn build_usage_command(bin: &std::path::Path) -> tokio::process::Command {
         .env_remove("GEMINI_API_KEY")
         .env_remove("GOOGLE_GEMINI_BASE_URL");
     crate::agy_config::apply_neutral_current_dir(&mut command);
-    crate::agy_config::isolate_windows_background_exe(&mut command, bin);
+    apply_browser_suppression(&mut command, bin, data_dir);
     command
 }
 
@@ -281,41 +365,80 @@ fn keychain_quota_failure(read: Result<Option<String>, AppError>) -> Option<Subs
 /// 时按「没有凭据」处理（卡片不显示）；已找到可执行文件但启动失败、超时、没登录或输出看不懂
 /// 都写成查询失败，错误里不带 agy 的原始输出。
 pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, String> {
+    get_agy_subscription_quota_with_login(false).await
+}
+
+/// Recheck gateway mode after waiting for the live-query lock.
+pub(crate) async fn get_agy_subscription_quota_with_login(
+    known_login: bool,
+) -> Result<SubscriptionQuota, String> {
     if gateway_in_use().await {
         return Ok(SubscriptionQuota::not_found(TOOL));
     }
-    let Some(bin) = tokio::task::spawn_blocking(crate::agy_config::real_agy_bin)
+    let Some(bin) = tokio::task::spawn_blocking(crate::agy_config::agy_bin_for_cc_switch)
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??
     else {
         log::debug!("[AgyQuota] 未找到 agy 可执行文件，跳过额度查询");
         return Ok(SubscriptionQuota::not_found(TOOL));
     };
     // 查额度是后台操作，缺少可用的钥匙串凭据时别让 agy 回退到交互式登录。
     // ADC 和文件凭据模式不依赖这个钥匙串条目。
-    if keychain::supported()
+    if !known_login
+        && keychain::supported()
         && !std::env::var("AGY_ADC_AUTH").is_ok_and(|value| value.eq_ignore_ascii_case("true"))
         && !uses_file_token_storage(|name| std::env::var_os(name).is_some())
     {
         let failure =
-            tokio::task::spawn_blocking(|| keychain_quota_failure(SystemKeychain::agy().read()))
-                .await
-                .map_err(|e| e.to_string())?;
+            tokio::task::spawn_blocking(
+                || keychain_quota_failure(keychain::read_active_keychain()),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
         if let Some(quota) = failure {
             return Ok(quota);
         }
     }
     // build_usage_command 带上设置里的全局代理并隔离后台子进程环境；进程树的清理
-    // 和 Windows 隐藏窗口由 run_command_output 负责。
-    let command = build_usage_command(&bin);
-    quota_from_command_result(run_command_output(command, TIMEOUT).await)
+    // 和 Windows 隐藏窗口由 run_usage_command 负责。
+    query_usage_quota(&bin, &crate::config::get_app_config_dir(), TIMEOUT).await
 }
 
-fn quota_from_command_result(
-    result: Result<Output, CommandExecError>,
+async fn query_usage_quota(
+    bin: &Path,
+    data_dir: &Path,
+    timeout: Duration,
 ) -> Result<SubscriptionQuota, String> {
-    let output = match result {
-        Ok(output) => output,
+    let command = build_usage_command(bin, data_dir);
+    quota_from_usage_result(run_usage_command(command, timeout).await)
+}
+
+fn quota_from_usage_result(
+    result: Result<UsageCommandResult, CommandExecError>,
+) -> Result<SubscriptionQuota, String> {
+    let tiers = match result {
+        Ok(UsageCommandResult::EarlyTiers(tiers)) => tiers,
+        Ok(UsageCommandResult::Completed(output)) => {
+            let tiers = output
+                .status
+                .success()
+                .then(|| parse_usage(&output.stdout))
+                .flatten();
+            let Some(tiers) = tiers else {
+                log::warn!(
+                    "[AgyQuota] agy /usage 未返回有效额度（exit={:?}, stdout={}B, stderr={}B）",
+                    output.status.code(),
+                    output.stdout.len(),
+                    output.stderr.len()
+                );
+                return Ok(SubscriptionQuota::error(
+                    TOOL,
+                    CredentialStatus::Valid,
+                    "Antigravity did not return quota. Sign in with agy and try again.".to_string(),
+                ));
+            };
+            tiers
+        }
         Err(CommandExecError::Io(error)) => {
             log::warn!("[AgyQuota] 启动或执行 agy 失败: {error}");
             return Ok(SubscriptionQuota::error(
@@ -329,24 +452,14 @@ fn quota_from_command_result(
             log::warn!("[AgyQuota] agy /usage 查询超时（{}s）", TIMEOUT.as_secs());
             return Err("Antigravity quota query timed out".to_string());
         }
-    };
-    let tiers = output
-        .status
-        .success()
-        .then(|| parse_usage(&output.stdout))
-        .flatten();
-    let Some(tiers) = tiers else {
-        log::warn!(
-            "[AgyQuota] agy /usage 未返回有效额度（exit={:?}, stdout={}B, stderr={}B）",
-            output.status.code(),
-            output.stdout.len(),
-            output.stderr.len()
-        );
-        return Ok(SubscriptionQuota::error(
-            TOOL,
-            CredentialStatus::Valid,
-            "Antigravity did not return quota. Sign in with agy and try again.".to_string(),
-        ));
+        Err(CommandExecError::AuthRequired) => {
+            log::warn!("[AgyQuota] agy /usage 触发交互式登录回退，已中止后台查询");
+            return Ok(SubscriptionQuota::error(
+                TOOL,
+                CredentialStatus::Expired,
+                "Antigravity sign-in required. Sign in again and retry.".to_string(),
+            ));
+        }
     };
     Ok(SubscriptionQuota {
         tool: TOOL.to_string(),
@@ -483,8 +596,131 @@ mod tests {
         .is_none());
     }
 
+    #[cfg(unix)]
+    mod unix {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::PathBuf;
+        use std::time::Instant;
+
+        const AUTH_URL: &str = concat!(
+            "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=test",
+            "&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback",
+            "&response_type=code&state=test-state",
+        );
+
+        fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+            let path = dir.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            path
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn suppresses_browser_and_fails_fast_on_stderr_auth_prompt() {
+            let dir = tempfile::tempdir().unwrap();
+            let opener = crate::services::agy_account::acp_login::BROWSER_OPENER_BIN;
+            let marker = dir.path().join("browser-opened");
+            write_script(
+                dir.path(),
+                opener,
+                r#"printf 'opened\n' > "$CC_SWITCH_TEST_AGY_BROWSER_MARKER""#,
+            );
+            let mut path_entries = vec![dir.path().to_path_buf()];
+            if let Some(path) = std::env::var_os("PATH") {
+                path_entries.extend(std::env::split_paths(&path));
+            }
+            let _env = crate::test_support::EnvVars::new()
+                .set("PATH", std::env::join_paths(path_entries).unwrap())
+                .set("CC_SWITCH_TEST_AGY_BROWSER_MARKER", &marker);
+
+            let bin = write_script(
+                dir.path(),
+                "agy",
+                &format!(
+                    r#"
+{opener} '{AUTH_URL}' >&2
+/bin/sleep 60 &
+printf '%s\n' 'Authentication required. Please visit the URL to log in:' \
+  '  {AUTH_URL}' '' 'Waiting for authentication (timeout 60s)...' \
+  'Or, paste the authorization code here and press Enter:' >&2
+wait
+"#
+                ),
+            );
+            let data_dir = dir.path().join("app-data");
+            let start = Instant::now();
+            let quota = query_usage_quota(&bin, &data_dir, Duration::from_secs(30))
+                .await
+                .unwrap();
+
+            assert!(!marker.exists());
+            assert!(start.elapsed() < Duration::from_secs(5));
+            assert!(!quota.success);
+            assert!(matches!(quota.credential_status, CredentialStatus::Expired));
+            assert_eq!(
+                quota.error.as_deref(),
+                Some("Antigravity sign-in required. Sign in again and retry.")
+            );
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn detects_stdout_auth_url_after_non_utf8_crlf_output() {
+            let dir = tempfile::tempdir().unwrap();
+            let bin = write_script(
+                dir.path(),
+                "agy",
+                &format!(r"printf '\377\r\n  %s\r\n' '{AUTH_URL}'"),
+            );
+            let quota = query_usage_quota(&bin, dir.path(), Duration::from_secs(5))
+                .await
+                .unwrap();
+
+            assert!(!quota.success);
+            assert!(matches!(quota.credential_status, CredentialStatus::Expired));
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn parses_successful_usage_output() {
+            let dir = tempfile::tempdir().unwrap();
+            let bin = write_script(
+                dir.path(),
+                "agy",
+                &format!("/bin/cat <<'USAGE_JSON'\n{SAMPLE}\nUSAGE_JSON"),
+            );
+            let quota = query_usage_quota(&bin, dir.path(), Duration::from_secs(5))
+                .await
+                .unwrap();
+
+            assert!(quota.success);
+            assert!(matches!(quota.credential_status, CredentialStatus::Valid));
+            assert_eq!(quota.tiers.len(), 5);
+            assert_eq!(quota.tiers[0].name, TIER_AGY_GEMINI_FIVE_HOUR);
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn preserves_error_for_nonzero_exit_without_auth_url() {
+            let dir = tempfile::tempdir().unwrap();
+            let bin = write_script(
+                dir.path(),
+                "agy",
+                "printf '%s' 'quota unavailable' >&2\nexit 1",
+            );
+            let quota = query_usage_quota(&bin, dir.path(), Duration::from_secs(5))
+                .await
+                .unwrap();
+
+            assert!(!quota.success);
+            assert!(matches!(quota.credential_status, CredentialStatus::Valid));
+        }
+    }
+
     #[tokio::test]
-    async fn run_command_output_captures_stdout_and_times_out_cleanly() {
+    async fn run_usage_command_captures_stdout_at_eof() {
         #[cfg(windows)]
         let ok_cmd = {
             let mut cmd = tokio::process::Command::new("cmd");
@@ -497,36 +733,23 @@ mod tests {
             cmd.args(["-c", "printf 'agy-ok\\n'"]);
             cmd
         };
-        let output = run_command_output(ok_cmd, Duration::from_secs(5))
-            .await
-            .unwrap();
+        let UsageCommandResult::Completed(output) =
+            run_usage_command(ok_cmd, Duration::from_secs(5))
+                .await
+                .unwrap()
+        else {
+            panic!("non-quota output should reach EOF");
+        };
         assert!(output.status.success());
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "agy-ok");
-
-        #[cfg(windows)]
-        let slow_cmd = {
-            let mut cmd = tokio::process::Command::new("cmd");
-            cmd.args(["/C", "ping -n 10 127.0.0.1 >nul"]);
-            cmd
-        };
-        #[cfg(not(windows))]
-        let slow_cmd = {
-            let mut cmd = tokio::process::Command::new("sh");
-            cmd.args(["-c", "sleep 10"]);
-            cmd
-        };
-        let err = run_command_output(slow_cmd, Duration::from_millis(150))
-            .await
-            .unwrap_err();
-        assert!(matches!(err, CommandExecError::Timeout));
     }
 
     #[test]
     fn usage_command_disables_auto_update_and_isolates_windows_exe() {
         use std::ffi::OsStr;
-        use std::path::Path;
 
-        let exe_cmd = build_usage_command(Path::new(r"C:\agy\agy.exe"));
+        let dir = tempfile::tempdir().unwrap();
+        let exe_cmd = build_usage_command(Path::new(r"C:\agy\agy.exe"), dir.path());
         let std_exe = exe_cmd.as_std();
         let envs: Vec<(&OsStr, Option<&OsStr>)> = std_exe.get_envs().collect();
         assert!(envs.contains(&(
@@ -545,7 +768,7 @@ mod tests {
             )));
             assert!(envs.contains(&(OsStr::new("PATH"), Some(OsStr::new("")))));
 
-            let cmd_wrapper = build_usage_command(Path::new(r"C:\agy\agy.cmd"));
+            let cmd_wrapper = build_usage_command(Path::new(r"C:\agy\agy.cmd"), dir.path());
             let cmd_envs: Vec<(&OsStr, Option<&OsStr>)> = cmd_wrapper.as_std().get_envs().collect();
             assert!(cmd_envs.contains(&(
                 OsStr::new("NoDefaultCurrentDirectoryInExePath"),
@@ -560,9 +783,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn wrap_background_command_preserves_create_no_window_with_job_object() {
-        use std::path::Path;
-
-        let cmd = build_usage_command(Path::new(r"C:\agy\agy.exe"));
+        let dir = tempfile::tempdir().unwrap();
+        let cmd = build_usage_command(Path::new(r"C:\agy\agy.exe"), dir.path());
         let wrapped = wrap_background_command(cmd);
         let flags = wrapped
             .get_wrap::<process_wrap::tokio::CreationFlags>()
@@ -573,7 +795,7 @@ mod tests {
 
     #[test]
     fn io_exec_error_maps_to_valid_credential_error_instead_of_not_found() {
-        let quota = quota_from_command_result(Err(CommandExecError::Io(std::io::Error::new(
+        let quota = quota_from_usage_result(Err(CommandExecError::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "spawn failed",
         ))))
@@ -584,5 +806,118 @@ mod tests {
             quota.error.as_deref(),
             Some("Failed to run agy to query quota. Check your agy installation and try again.")
         );
+    }
+
+    #[tokio::test]
+    async fn run_usage_command_returns_early_on_valid_json_without_waiting_for_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let sample_path = dir.path().join("usage.json");
+        let compact = SAMPLE.split_whitespace().collect::<Vec<_>>().join(" ");
+        std::fs::write(&sample_path, format!("{compact}\n")).unwrap();
+
+        #[cfg(windows)]
+        let slow_exit_cmd = {
+            let mut cmd = tokio::process::Command::new("cmd");
+            cmd.current_dir(dir.path())
+                .args(["/C", "type usage.json & ping -n 6 127.0.0.1 >nul"]);
+            cmd
+        };
+        #[cfg(not(windows))]
+        let slow_exit_cmd = {
+            let mut cmd = tokio::process::Command::new("sh");
+            cmd.args([
+                "-c",
+                "cat \"$1\"; sleep 5",
+                "_",
+                &sample_path.to_string_lossy(),
+            ]);
+            cmd
+        };
+
+        let started = std::time::Instant::now();
+        let quota = quota_from_usage_result(
+            run_usage_command(slow_exit_cmd, Duration::from_secs(10)).await,
+        )
+        .unwrap();
+        assert!(quota.success);
+        assert_eq!(quota.tiers.len(), 5);
+        assert_eq!(quota.tiers[0].name, TIER_AGY_GEMINI_FIVE_HOUR);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "expected early return before child exit, elapsed={:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn run_usage_command_preserves_error_and_timeout_semantics() {
+        #[cfg(windows)]
+        let bad_cmd = {
+            let mut cmd = tokio::process::Command::new("cmd");
+            cmd.args(["/C", "echo not-json && exit /b 1"]);
+            cmd
+        };
+        #[cfg(not(windows))]
+        let bad_cmd = {
+            let mut cmd = tokio::process::Command::new("sh");
+            cmd.args(["-c", "printf 'not-json\\n'; exit 1"]);
+            cmd
+        };
+        let quota =
+            quota_from_usage_result(run_usage_command(bad_cmd, Duration::from_secs(5)).await)
+                .unwrap();
+        assert!(!quota.success);
+        assert!(matches!(quota.credential_status, CredentialStatus::Valid));
+
+        #[cfg(windows)]
+        let timeout_cmd = {
+            let mut cmd = tokio::process::Command::new("cmd");
+            cmd.args(["/C", "ping -n 10 127.0.0.1 >nul"]);
+            cmd
+        };
+        #[cfg(not(windows))]
+        let timeout_cmd = {
+            let mut cmd = tokio::process::Command::new("sh");
+            cmd.args(["-c", "sleep 10"]);
+            cmd
+        };
+        let err = run_usage_command(timeout_cmd, Duration::from_millis(150))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CommandExecError::Timeout));
+    }
+
+    #[tokio::test]
+    async fn run_usage_command_accepts_valid_success_line_even_if_child_exits_nonzero() {
+        let dir = tempfile::tempdir().unwrap();
+        let sample_path = dir.path().join("usage.json");
+        let compact = SAMPLE.split_whitespace().collect::<Vec<_>>().join(" ");
+        std::fs::write(&sample_path, format!("{compact}\n")).unwrap();
+
+        #[cfg(windows)]
+        let nonzero_cmd = {
+            let mut cmd = tokio::process::Command::new("cmd");
+            cmd.current_dir(dir.path())
+                .args(["/C", "type usage.json & exit /b 1"]);
+            cmd
+        };
+        #[cfg(not(windows))]
+        let nonzero_cmd = {
+            let mut cmd = tokio::process::Command::new("sh");
+            cmd.args([
+                "-c",
+                "cat \"$1\"; exit 1",
+                "_",
+                &sample_path.to_string_lossy(),
+            ]);
+            cmd
+        };
+
+        let quota =
+            quota_from_usage_result(run_usage_command(nonzero_cmd, Duration::from_secs(5)).await)
+                .unwrap();
+        assert!(quota.success);
+        assert_eq!(quota.tiers.len(), 5);
+        assert_eq!(quota.tiers[0].name, TIER_AGY_GEMINI_FIVE_HOUR);
     }
 }

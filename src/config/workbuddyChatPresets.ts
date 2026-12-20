@@ -58,6 +58,7 @@ const qwenCodingPlanModels = (): PiPresetModel[] => [
 ];
 
 const stepFunApiModels = (): PiPresetModel[] => [
+  piModel("stepfun/step-5", { id: "step-5" }),
   piModel("stepfun/step-3.7-flash", { id: "step-3.7-flash" }),
   piModel("stepfun/step-3.5-flash", { id: "step-3.5-flash" }),
 ];
@@ -85,10 +86,10 @@ const model = (
 // 同一地址也提供 Chat Completions 的中转，模型用各家 GPT 分组的 gpt-6.2-sol。
 const GPT_RELAYS: [name: string, baseUrl: string, modelId?: string][] = [
   ["88API", "https://api.88api.net/v1"],
-  ["9527CODE", "https://9527.codes/v1"],
+  ["9527CODE", "https://9527code.fun/v1"],
   // Key 按产品分开，用 Codex 那把 GPT Key；Chat 路径上 gpt-6.2-sol 能过模型路由（假 Key 报
   // Key 无效，假模型名报 MODEL_ROUTE_NOT_FOUND）
-  ["AICodeMirror", "https://api.aicodemirror.ai/v1"],
+  ["AICodeMirror", "https://api.aicodemirror.net/v1"],
   ["AICodeWith", "https://api.aicodewith.ai/v1"],
   ["AICoding", "https://api.aicoding.inc/v1"],
   ["AIComing", "https://api.aicoming.top/v1"],
@@ -112,12 +113,12 @@ const GPT_RELAYS: [name: string, baseUrl: string, modelId?: string][] = [
   ["Modelflare", "https://modelflare.dev/v1"],
   ["NekoCode", "https://nekoapi.ai/v1"],
   ["OspreyAI", "https://open.ospreyai.cn/v1"],
-  ["PackyCode", "https://www.packyapi.ai/v1"],
+  ["PackyCode", "https://www.packyapi.net/v1"],
   // 文档（docs.pipellm.ai/guides/chat.md）的 Chat 地址是 api，不是其他应用用的 cc-api
   ["PIPELLM", "https://api.pipellm.ai/v1"],
   // 网关先验 Key 再分路由，探测不出路径；首页写明支持 Chat Completions，地址用 GPT 分组的
   ["RightCode", "https://www.rightapi.ai/codex/v1"],
-  ["RunAPI", "https://runapi.host/v1"],
+  ["RunAPI", "https://runapi.site/v1"],
   ["RunToken", "https://www.runtoken.ai/v1"],
   [
     "Shengsuanyun",
@@ -325,7 +326,12 @@ const CHAT_PRESETS: ChatPreset[] = [
     providerKey: "cc-switch-openai-api",
     baseUrl: "https://api.openai.com/v1",
     models: [
-      piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol", reasoning: false }),
+      // 2026-12-11。WorkBuddy 会对 api.openai.com 去掉思考参数，所以仍关闭思考。
+      piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol", reasoning: false }),
+      piModel("openai/gpt-6.3-astra", {
+        id: "gpt-6.3-astra",
+        reasoning: false,
+      }),
       piModel("openai/gpt-6-luna", { id: "gpt-6-luna", reasoning: false }),
     ],
   },

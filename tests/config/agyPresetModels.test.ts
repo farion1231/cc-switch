@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agyGatewayFromSettings,
-  agyGatewayIssue,
+  agyRowsWithIssue,
   agyGatewayToSettings,
 } from "@/components/providers/forms/AgyGatewayFields";
 import {
@@ -20,7 +20,7 @@ describe("Antigravity preset models", () => {
       (preset) => preset.name === "PackyCode",
     )!;
     expect(agyPresetSettings(packy)).toMatchObject({
-      env: { GOOGLE_GEMINI_BASE_URL: "https://www.packyapi.ai" },
+      env: { GOOGLE_GEMINI_BASE_URL: "https://www.packyapi.net" },
       gateway: {
         models: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
         defaultModel: "gemini-4-hydrogen",
@@ -58,7 +58,7 @@ describe("Antigravity preset models", () => {
       expect(new Set(preset.agyModels).size).toBe(preset.agyModels!.length);
       const settings = agyPresetSettings(preset) as { gateway: unknown };
       const draft = agyGatewayFromSettings(settings);
-      expect(agyGatewayIssue(draft)).toBeNull();
+      expect(agyRowsWithIssue(draft)).toEqual([]);
       expect(agyGatewayToSettings(draft)).toEqual(settings.gateway);
     },
   );

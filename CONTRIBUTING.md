@@ -20,7 +20,7 @@ There are many ways to contribute:
 
 ### Prerequisites
 
-- **Node.js** 20.19+ or 22.12+ (`.node-version` at the repository root is 22.12.0)
+- **Node.js** 20.19+ or 22.12+ (`.node-version` at the repository root is 22.23.4)
 - **pnpm** 10: the version is pinned by the `packageManager` field in `package.json`; run `corepack enable` once and that version is used automatically. To upgrade pnpm, edit this field directly (Dependabot no longer does it)
 - **Rust** 1.95: pinned by `rust-toolchain.toml`; rustup installs it automatically on the first build
 - Platform-specific [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/): Windows needs the Microsoft C++ Build Tools and WebView2 (usually preinstalled on Windows 10/11); macOS needs the Xcode Command Line Tools; on Debian / Ubuntu you can use the install command from CI:
@@ -94,7 +94,7 @@ For a debug build, append `--debug` to the command above. This single-quote form
 
 **Frontend**: vitest runs `*.test.ts(x)` under `tests/` and `src/`; Tauri calls are mocked with MSW (see `tests/msw/`); component tests use @testing-library/react.
 
-**Backend**: unit tests live next to the source (`#[cfg(test)]`), and integration tests are modules of the single test binary in `src-tauri/tests/integration/` (register new ones in its `main.rs`; every top-level file under `tests/` would link the whole app again). CI runs `cargo test` on Linux, macOS, and Windows.
+**Backend**: unit tests live next to the source (`#[cfg(test)]`), and integration tests are modules of the single test binary in `src-tauri/tests/integration/` (register new ones in its `main.rs`; every top-level file under `tests/` would link the whole app again). CI runs backend tests with `cargo nextest run --profile ci` on Linux, macOS, and Windows. On macOS, some PRs only get a compilation check, depending on the files changed. For local testing, `cargo test` is sufficient.
 
 > **Isolate your real config**: some backend tests read and write directories such as `~/.cc-switch` and `~/.codex`. When running them locally, point `CC_SWITCH_TEST_HOME` at a temporary directory:
 >
@@ -181,7 +181,7 @@ Backend (Tauri 2 + Rust)
 
 ## Code Style
 
-- **Frontend**: Prettier for formatting (`src/` only, default config), strict TypeScript (`pnpm typecheck`); the project does not use ESLint
+- **Frontend**: Prettier for formatting (`src/` and `tests/`, default config), strict TypeScript (`pnpm typecheck`); the project does not use ESLint
 - **Backend**: `cargo fmt` for formatting, `cargo clippy --all-targets -- -D warnings` for linting
 - **Tauri 2 commands**: the command name is the Rust function name and stays snake_case; when calling `invoke` from the frontend, write argument names in camelCase (e.g., Rust `provider_id` becomes `providerId` on the frontend). Register new commands in `generate_handler!` in `src-tauri/src/lib.rs`, and put the frontend wrappers in `src/lib/api/`
 - **Rules the frontend mirrors from the backend** (constants, URL detection, app capabilities, languages): don't rely on a "keep in sync" comment. A Rust test writes the backend values to a JSON fixture in `tests/config/` and a vitest test compares the frontend copy with it, so changing one side alone fails a test. See `src-tauri/src/frontend_parity_tests.rs` and `tests/config/backendConstants.test.ts`; after an intended backend change, regenerate with `CC_SWITCH_UPDATE_GOLDEN=1 cargo test <test name>` and review the fixture diff
@@ -189,7 +189,7 @@ Backend (Tauri 2 + Rust)
 Run the same checks as CI before submitting:
 
 ```bash
-pnpm typecheck && pnpm format:check && pnpm test:unit && pnpm build:renderer
+pnpm typecheck && pnpm format:check && pnpm knip && pnpm test:unit && pnpm build:renderer
 cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
@@ -205,6 +205,7 @@ cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings &
 
 - [ ] `pnpm typecheck` passes
 - [ ] `pnpm format:check` passes
+- [ ] `pnpm knip` passes (no unused files, exports or dependencies)
 - [ ] `pnpm test:unit` passes
 - [ ] If Rust code changed: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` pass
 - [ ] If user-facing text changed: all eight locale files are updated
@@ -288,7 +289,7 @@ Tray texts are not in the JSON files: the native tray menu (`src-tauri/src/tray.
 
 ### 前提条件
 
-- **Node.js** 20.19+ 或 22.12+（仓库根目录的 `.node-version` 为 22.12.0）
+- **Node.js** 20.19+ 或 22.12+（仓库根目录的 `.node-version` 为 22.23.4）
 - **pnpm** 10：版本由 `package.json` 的 `packageManager` 字段固定，执行一次 `corepack enable` 后会自动使用该版本；升级 pnpm 时直接修改这个字段（不再由 Dependabot 代劳）
 - **Rust** 1.95：由 `rust-toolchain.toml` 固定，rustup 会在首次构建时自动安装
 - 各平台的 [Tauri 2 前置依赖](https://v2.tauri.app/zh-cn/start/prerequisites/)：Windows 需要 Microsoft C++ 生成工具和 WebView2（Windows 10/11 通常已预装 WebView2）；macOS 需要 Xcode Command Line Tools；Debian / Ubuntu 可以参考 CI 使用的安装命令：
@@ -362,7 +363,7 @@ pnpm tauri build -c '{"bundle":{"createUpdaterArtifacts":false}}'
 
 **前端**：使用 vitest 运行 `tests/` 和 `src/` 下的 `*.test.ts(x)`；Tauri 调用由 MSW 模拟（见 `tests/msw/`）；组件测试使用 @testing-library/react。
 
-**后端**：单元测试写在源码旁边（`#[cfg(test)]`），集成测试是 `src-tauri/tests/integration/` 这一个测试二进制里的模块（新文件在它的 `main.rs` 里登记；`tests/` 顶层每多一个文件就要把整个应用再链接一遍）。CI 会在 Linux、macOS 和 Windows 上运行 `cargo test`。
+**后端**：单元测试写在源码旁边（`#[cfg(test)]`），集成测试是 `src-tauri/tests/integration/` 这一个测试二进制里的模块（新文件在它的 `main.rs` 里登记；`tests/` 顶层每多一个文件就要把整个应用再链接一遍）。CI 使用 `cargo nextest run --profile ci` 在 Linux、macOS 和 Windows 上运行后端测试。根据改动的文件，部分 PR 在 macOS 上只做编译检查。本地测试用 `cargo test` 即可。
 
 > **隔离真实配置**：部分后端测试会读写 `~/.cc-switch`、`~/.codex` 等目录。本地运行时，建议把 `CC_SWITCH_TEST_HOME` 指向一个临时目录：
 >
@@ -449,7 +450,7 @@ Backend (Tauri 2 + Rust)
 
 ## 代码规范
 
-- **前端**：Prettier 格式化（仅 `src/`，使用默认配置）、严格 TypeScript（`pnpm typecheck`）；项目没有使用 ESLint
+- **前端**：Prettier 格式化（`src/` 和 `tests/`，使用默认配置）、严格 TypeScript（`pnpm typecheck`）；项目没有使用 ESLint
 - **后端**：`cargo fmt` 格式化，`cargo clippy --all-targets -- -D warnings` 检查
 - **Tauri 2 命令**：命令名就是 Rust 函数名，保持 snake_case；前端 `invoke` 传参时，参数名要写成 camelCase（例如 Rust 的 `provider_id` 在前端写成 `providerId`）。新命令需要在 `src-tauri/src/lib.rs` 的 `generate_handler!` 中注册，前端封装放在 `src/lib/api/`
 - **前端照抄后端的规则**（常量、URL 识别、应用能力、语言列表）：不要只靠“改一边要改另一边”的注释。由 Rust 测试把后端的值写进 `tests/config/` 下的 JSON fixture，再由 vitest 测试把前端那份和它比对，只改一边测试就会失败。参考 `src-tauri/src/frontend_parity_tests.rs` 和 `tests/config/backendConstants.test.ts`；后端有意改动后，用 `CC_SWITCH_UPDATE_GOLDEN=1 cargo test <测试名>` 重新生成，再审 fixture 的 diff
@@ -457,7 +458,7 @@ Backend (Tauri 2 + Rust)
 提交前运行与 CI 相同的检查：
 
 ```bash
-pnpm typecheck && pnpm format:check && pnpm test:unit && pnpm build:renderer
+pnpm typecheck && pnpm format:check && pnpm knip && pnpm test:unit && pnpm build:renderer
 cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
@@ -473,6 +474,7 @@ cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings &
 
 - [ ] `pnpm typecheck` 通过
 - [ ] `pnpm format:check` 通过
+- [ ] `pnpm knip` 通过（没有未使用的文件、导出或依赖）
 - [ ] `pnpm test:unit` 通过
 - [ ] 如修改了 Rust 代码：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test` 通过
 - [ ] 如修改了用户可见文本，已同步更新八个语言文件

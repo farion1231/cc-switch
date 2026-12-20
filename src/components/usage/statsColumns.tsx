@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { HelpTip } from "@/components/ui/help-tip";
+import { MetricHelpBody } from "./MetricHelpBody";
 import { cn } from "@/lib/utils";
 import {
   fmtInt,
@@ -172,7 +173,13 @@ export function PerformanceHeaders(props: StatsSortProps) {
         sortKey="speed"
         help={
           <HelpTip title={t("usage.speedSumHelpTitle")} align="end">
-            {t("usage.speedSumHelp")}
+            <MetricHelpBody
+              summary={t("usage.speedSumHelp")}
+              routedLabel={t("usage.metricHelpRoutedLabel")}
+              routed={t("usage.speedSumHelpRouted")}
+              estimatedLabel={t("usage.metricHelpEstimatedLabel")}
+              estimated={t("usage.speedSumHelpEstimated")}
+            />
           </HelpTip>
         }
       >
@@ -183,7 +190,13 @@ export function PerformanceHeaders(props: StatsSortProps) {
         sortKey="firstToken"
         help={
           <HelpTip title={t("usage.firstTokenSumHelpTitle")} align="end">
-            {t("usage.firstTokenSumHelp")}
+            <MetricHelpBody
+              summary={t("usage.firstTokenSumHelp")}
+              routedLabel={t("usage.metricHelpRoutedLabel")}
+              routed={t("usage.firstTokenSumHelpRouted")}
+              estimatedLabel={t("usage.metricHelpEstimatedLabel")}
+              estimated={t("usage.firstTokenSumHelpEstimated")}
+            />
           </HelpTip>
         }
       >

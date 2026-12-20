@@ -54,8 +54,11 @@ export function fillCodexCatalogModel<T extends CodexCatalogModel>(
   }
   // 只补「支持图片」：没写时后端按注册表判断、认不出就当支持；查到只收文字就写
   // ["text"] 会关掉 Codex 的图片入口，而编辑界面又没有改回来的地方（#8682）。
+  // 查到收音频的一并写上 audio，Codex 才会把音频附件当音频发，而不是发成文件路径。
   if (!row.inputModalities && metadata.inputModalities?.includes("image")) {
-    next.inputModalities = textImageModalities(metadata.inputModalities);
+    next.inputModalities = metadata.inputModalities.includes("audio")
+      ? ["text", "image", "audio"]
+      : ["text", "image"];
   }
   return next;
 }

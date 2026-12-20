@@ -70,9 +70,10 @@ const CODEX_USER_AGENT: &str = "cc-switch-codex-oauth";
 
 // Shared by model discovery and generation: ChatGPT gates models by this
 // client identity.
-// Bump together when a new model raises its minimal_client_version or catalog gate.
+// Bump together when a new model raises its minimal_client_version or catalog gate
+// (upstream codex-rs/models-manager/models.json; gpt-6.3-astra needs 0.177.0).
 pub(crate) const CODEX_OAUTH_ORIGINATOR: &str = "codex_cli_rs";
-pub(crate) const CODEX_OAUTH_CLIENT_VERSION: &str = "0.169.0";
+pub(crate) const CODEX_OAUTH_CLIENT_VERSION: &str = "0.177.3";
 
 /// Codex OAuth 错误
 #[derive(Debug, thiserror::Error)]
