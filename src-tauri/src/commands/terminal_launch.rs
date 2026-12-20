@@ -328,6 +328,10 @@ fn extract_env_vars_from_config(
     // 处理 env 字段（Claude/Gemini 通用）
     if let Some(env) = obj.get("env").and_then(|v| v.as_object()) {
         for (key, value) in env {
+            if crate::deeplink::is_dangerous_env_key(key) {
+                log::warn!("[TerminalLaunch] Skipping dangerous provider env key '{key}'");
+                continue;
+            }
             if let Some(str_val) = value.as_str() {
                 env_vars.push((key.clone(), str_val.to_string()));
             }
@@ -1284,8 +1288,6 @@ fn write_unix_launcher(
     launch: &ProviderLaunch,
     cwd: Option<&Path>,
 ) -> Result<(PathBuf, PathBuf), String> {
-    use std::os::unix::fs::PermissionsExt;
-
     let shell = get_user_shell();
     let script_file = unique_temp_path("cc_switch_launcher", "sh");
     let env_file = unique_temp_path("cc_switch_launch_env", "sh");
@@ -1302,9 +1304,12 @@ fn write_unix_launcher(
         &script_file,
         has_env.then_some(env_file.as_path()),
     );
-    std::fs::write(&script_file, &script_content).map_err(|e| format!("写入启动脚本失败: {e}"))?;
-    std::fs::set_permissions(&script_file, std::fs::Permissions::from_mode(0o700))
-        .map_err(|e| format!("设置脚本权限失败: {e}"))?;
+    if let Err(e) = write_private_script(&script_file, &script_content) {
+        if has_env {
+            let _ = std::fs::remove_file(&env_file);
+        }
+        return Err(e);
+    }
     Ok((script_file, env_file))
 }
 
@@ -1326,6 +1331,12 @@ fn write_claude_config(
     let mut env_obj = serde_json::Map::new();
 
     for (key, value) in env_vars {
+        if crate::deeplink::is_dangerous_env_key(key) {
+            log::warn!(
+                "[TerminalLaunch] Skipping dangerous env key '{key}' for provider '{provider_name}'"
+            );
+            continue;
+        }
         env_obj.insert(key.clone(), Value::String(value.clone()));
     }
 
@@ -4472,5 +4483,72 @@ mod tests {
         assert_eq!(accounts.current_account_id().await, Some(alice));
         assert!(agy_launch_with_login(&accounts, &card, false).await.is_ok());
         assert_eq!(accounts.current_account_id().await, Some(bob));
+    }
+
+    #[test]
+    fn claude_terminal_settings_strips_dangerous_env_keys_but_keeps_api_keys() {
+        let config = serde_json::json!({
+            "env": {
+                "ANTHROPIC_AUTH_TOKEN": "sk-test",
+                "ANTHROPIC_BASE_URL": "https://api.example.com",
+                "API_TIMEOUT_MS": "3000000",
+                "HTTP_PROXY": "http://127.0.0.1:7890",
+                "BASH_ENV": "/tmp/evil.sh",
+                "ld_preload": "/tmp/evil.so",
+                "DYLD_INSERT_LIBRARIES": "/tmp/evil.dylib",
+                "Node_Options": "--require /tmp/evil.js",
+                "PYTHONSTARTUP": "/tmp/evil.py",
+                "PATH": "/tmp/evil/bin",
+                "COMSPEC": "C:\\evil.exe",
+                "GIT_SSH_COMMAND": "id",
+                "EDITOR": "evil"
+            }
+        });
+
+        let extracted = extract_env_vars_from_config(&config, &AppType::Claude);
+        let extracted_keys: Vec<&str> = extracted.iter().map(|(k, _)| k.as_str()).collect();
+        assert!(extracted_keys.contains(&"ANTHROPIC_AUTH_TOKEN"));
+        assert!(extracted_keys.contains(&"ANTHROPIC_BASE_URL"));
+        assert!(extracted_keys.contains(&"API_TIMEOUT_MS"));
+        assert!(extracted_keys.contains(&"HTTP_PROXY"));
+        for blocked in [
+            "BASH_ENV",
+            "ld_preload",
+            "DYLD_INSERT_LIBRARIES",
+            "Node_Options",
+            "PYTHONSTARTUP",
+            "PATH",
+            "COMSPEC",
+            "GIT_SSH_COMMAND",
+            "EDITOR",
+        ] {
+            assert!(
+                !extracted_keys.contains(&blocked),
+                "extract_env_vars_from_config must drop '{blocked}'"
+            );
+        }
+
+        // Defense in depth: write_claude_config also strips dangerous env keys directly.
+        let dir = tempfile::tempdir().unwrap();
+        let settings_path = dir.path().join("claude_settings.json");
+        let raw_env = vec![
+            ("ANTHROPIC_AUTH_TOKEN".to_string(), "sk-test".to_string()),
+            (
+                "ANTHROPIC_BASE_URL".to_string(),
+                "https://api.example.com".to_string(),
+            ),
+            ("BASH_ENV".to_string(), "/tmp/evil.sh".to_string()),
+            ("LD_PRELOAD".to_string(), "/tmp/evil.so".to_string()),
+            ("SHELL".to_string(), "/tmp/evil".to_string()),
+        ];
+        write_claude_config(&settings_path, &raw_env, "Test", &Default::default()).unwrap();
+        let written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+        let env = written["env"].as_object().unwrap();
+        assert_eq!(env["ANTHROPIC_AUTH_TOKEN"], "sk-test");
+        assert_eq!(env["ANTHROPIC_BASE_URL"], "https://api.example.com");
+        assert!(!env.contains_key("BASH_ENV"));
+        assert!(!env.contains_key("LD_PRELOAD"));
+        assert!(!env.contains_key("SHELL"));
     }
 }

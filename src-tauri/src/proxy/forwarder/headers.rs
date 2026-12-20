@@ -289,6 +289,8 @@ pub(super) fn is_protected_local_proxy_override_header(name: &http::HeaderName) 
             | "content-length"
             | "transfer-encoding"
             | "connection"
+            | "keep-alive"
+            | "proxy-connection"
             | "proxy-authorization"
             | "proxy-authenticate"
             | "te"
@@ -412,11 +414,23 @@ pub(super) struct OutboundHeaderPlan<'a> {
     pub(super) copilot_auto_session_token: Option<http::HeaderValue>,
 }
 
+/// `Connection` 头里点名的字段属于逐跳头（RFC 9110 §7.6.1），不得转发给上游。
+fn connection_listed_headers(headers: &http::HeaderMap) -> Vec<http::HeaderName> {
+    headers
+        .get_all(http::header::CONNECTION)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .filter_map(|name| http::HeaderName::from_bytes(name.trim().as_bytes()).ok())
+        .collect()
+}
+
 impl OutboundHeaderPlan<'_> {
     /// The outbound headers in the client's order: managed headers replace the
     /// client's copy in place, and the ones the client did not send are appended.
     pub(super) fn build(self, headers: &http::HeaderMap) -> http::HeaderMap {
         let mut ordered_headers = http::HeaderMap::new();
+        let connection_listed = connection_listed_headers(headers);
         let mut saw_auth = false;
         let mut saw_accept_encoding = false;
         let mut saw_accept = false;
@@ -441,11 +455,20 @@ impl OutboundHeaderPlan<'_> {
                 continue;
             }
 
-            // --- 连接 / 追踪 / CDN 类 — 无条件跳过 ---
+            // --- 逐跳头 / 客户端 Cookie / 代理鉴权 / 追踪 / CDN 类 — 无条件跳过 ---
             if matches!(
                 key_str,
                 "content-length"
                     | "transfer-encoding"
+                    | "connection"
+                    | "keep-alive"
+                    | "proxy-connection"
+                    | "proxy-authorization"
+                    | "proxy-authenticate"
+                    | "cookie"
+                    | "te"
+                    | "trailer"
+                    | "upgrade"
                     | "x-forwarded-host"
                     | "x-forwarded-port"
                     | "x-forwarded-proto"
@@ -471,7 +494,8 @@ impl OutboundHeaderPlan<'_> {
                     | "x-b3-sampled"
                     | "traceparent"
                     | "tracestate"
-            ) {
+            ) || connection_listed.contains(key)
+            {
                 continue;
             }
 

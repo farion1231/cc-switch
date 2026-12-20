@@ -182,28 +182,47 @@ pub async fn fetch_models(
     }
 
     for url in &candidates {
+        for (listen_address, listen_port) in crate::proxy::http_client::active_proxy_listeners() {
+            crate::proxy::upstream_guard::reject_self_forwarding(url, &listen_address, listen_port)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
         log::debug!(
             "[ModelFetch] Trying endpoint: {}",
             crate::url_for_log_with_secrets(url, &known_secrets)
         );
-        let request = crate::proxy::http_client::get_for_url(url)
+        let client = crate::proxy::http_client::no_redirect_for_url(url)?;
+        let request = client
             .get(url)
             .headers(headers.clone())
             .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS));
         let response = match request.send().await {
             Ok(r) => r,
             Err(e) => {
-                return Err(format!("Request failed: {e}"));
+                let detail = crate::redact_known_secrets_strict(
+                    &crate::proxy::error::describe_reqwest_error(e),
+                    &known_secrets,
+                );
+                return Err(format!("Request failed: {detail}"));
             }
         };
 
         let status = response.status();
 
+        if status.is_redirection() && status != StatusCode::NOT_MODIFIED {
+            return Err(format!(
+                "HTTP {status}: Redirects are not followed when fetching models"
+            ));
+        }
+
         if status.is_success() {
-            let resp: ModelsResponse = response
-                .json()
-                .await
-                .map_err(|e| format!("Failed to parse response: {e}"))?;
+            let resp: ModelsResponse = response.json().await.map_err(|e| {
+                let detail = crate::redact_known_secrets_strict(
+                    &crate::proxy::error::describe_reqwest_error(e),
+                    &known_secrets,
+                );
+                format!("Failed to parse response: {detail}")
+            })?;
 
             return Ok(models_from_response(
                 resp,
@@ -913,5 +932,86 @@ mod tests {
             catalog_model_ids(resp.models, false),
             vec!["glm".to_string()]
         );
+    }
+
+    #[tokio::test]
+    async fn fetch_models_blocks_redirects_and_redacts_request_error_urls() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        // 1. Redirect target must never receive credentials or any request at all.
+        let trap_hits = Arc::new(AtomicUsize::new(0));
+        let trap_hits_srv = trap_hits.clone();
+        let trap_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let trap_addr = trap_listener.local_addr().unwrap();
+        let trap_task = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = trap_listener.accept().await {
+                trap_hits_srv.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"data\":[]}")
+                    .await;
+            }
+        });
+
+        let redirect_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redirect_addr = redirect_listener.local_addr().unwrap();
+        let location = format!("http://{trap_addr}/v1/models");
+        let redirect_task = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = redirect_listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let err = fetch_models(
+            &format!("http://{redirect_addr}"),
+            "sk-super-secret",
+            false,
+            None,
+            None,
+            Some("anthropic-messages"),
+            None,
+            false,
+        )
+        .await
+        .expect_err("3xx redirect must fail closed");
+        assert!(err.contains("302"), "{err}");
+        assert_eq!(
+            trap_hits.load(Ordering::SeqCst),
+            0,
+            "redirect target must not be contacted"
+        );
+        trap_task.abort();
+        redirect_task.abort();
+
+        // 2. Network error must not leak raw URL query parameters or userinfo.
+        let dead_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead_port = dead_listener.local_addr().unwrap().port();
+        drop(dead_listener);
+        let err = fetch_models(
+            &format!("http://user:pass-secret@127.0.0.1:{dead_port}"),
+            "sk-super-secret",
+            false,
+            Some(&format!(
+                "http://user:pass-secret@127.0.0.1:{dead_port}/v1/models?key=query-secret"
+            )),
+            None,
+            None,
+            None,
+            false,
+        )
+        .await
+        .expect_err("closed port must error");
+        assert!(err.starts_with("Request failed: "), "{err}");
+        for secret in ["pass-secret", "query-secret", "sk-super-secret"] {
+            assert!(!err.contains(secret), "error leaked '{secret}': {err}");
+        }
     }
 }

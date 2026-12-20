@@ -146,6 +146,34 @@ value = "array-table-secret"
     expect(preview?.type).toBe("codex");
     expect(preview?.tomlConfig).not.toContain("secret-config-key");
   });
+
+  it("previews both claude and claude-desktop config.env entries", () => {
+    const config = encodeBase64(
+      JSON.stringify({
+        env: {
+          ANTHROPIC_AUTH_TOKEN: "sk-ant-secret",
+          ANTHROPIC_BASE_URL: "https://relay.example/v1",
+          API_TIMEOUT_MS: "3000000",
+        },
+      }),
+    );
+
+    for (const app of ["claude", "claude-desktop"] as const) {
+      const preview = parseDeepLinkConfigPreview({
+        app,
+        config,
+        configFormat: "json",
+      });
+      expect(preview).toEqual({
+        type: "claude",
+        env: {
+          ANTHROPIC_AUTH_TOKEN: "sk-ant-secret",
+          ANTHROPIC_BASE_URL: "https://relay.example/v1",
+          API_TIMEOUT_MS: "3000000",
+        },
+      });
+    }
+  });
 });
 
 it("previews agy wrapped and flat configs without unrelated native options", () => {

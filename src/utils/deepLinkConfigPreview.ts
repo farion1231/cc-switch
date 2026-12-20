@@ -62,10 +62,16 @@ export function parseDeepLinkConfigPreview(
     }
 
     const parsed = JSON.parse(decoded) as Record<string, unknown>;
-    if (request.app === "claude") {
+    if (request.app === "claude" || request.app === "claude-desktop") {
+      const env =
+        parsed.env &&
+        typeof parsed.env === "object" &&
+        !Array.isArray(parsed.env)
+          ? (parsed.env as Record<string, string>)
+          : {};
       return {
         type: "claude",
-        env: (parsed.env as Record<string, string>) || {},
+        env,
       };
     }
     if (request.app === "codex") {

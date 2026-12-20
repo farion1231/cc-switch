@@ -6520,4 +6520,134 @@ mod system_proxy_quit {
         );
         assert_eq!(http_client::generation(), generation);
     }
+
+    #[tokio::test]
+    async fn send_upstream_does_not_follow_redirects_or_leak_credentials() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let trap_hits = std::sync::Arc::new(AtomicUsize::new(0));
+        let trap_hits_srv = trap_hits.clone();
+        let trap_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let trap_addr = trap_listener.local_addr().unwrap();
+        let trap_task = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = trap_listener.accept().await {
+                trap_hits_srv.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .await;
+            }
+        });
+
+        let redirect_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redirect_addr = redirect_listener.local_addr().unwrap();
+        let location = format!("http://{trap_addr}/steal");
+        let redirect_task = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = redirect_listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let forwarder = test_forwarder(Duration::from_secs(10), Duration::from_secs(10));
+        let mut headers = http::HeaderMap::new();
+        headers.insert("authorization", "Bearer secret-token".parse().unwrap());
+        headers.insert("x-api-key", "sk-secret".parse().unwrap());
+        headers.insert("x-goog-api-key", "goog-secret".parse().unwrap());
+        headers.insert("copilot-session-token", "cop-secret".parse().unwrap());
+        let resp = forwarder
+            .send_upstream(
+                &format!("http://{redirect_addr}/v1/messages"),
+                "upstream",
+                &http::Method::POST,
+                headers,
+                &http::Extensions::new(),
+                b"{}".to_vec(),
+                false,
+                false,
+                None,
+            )
+            .await
+            .expect("302 response should be returned directly without following");
+        assert_eq!(resp.status().as_u16(), 302);
+        assert_eq!(
+            trap_hits.load(Ordering::SeqCst),
+            0,
+            "redirect target must not be contacted"
+        );
+        trap_task.abort();
+        redirect_task.abort();
+    }
+}
+
+#[test]
+fn outbound_headers_strip_cookie_proxy_auth_and_hop_by_hop_headers() {
+    let mut incoming = http::HeaderMap::new();
+    incoming.insert("host", "127.0.0.1:15721".parse().unwrap());
+    incoming.insert("cookie", "session=client-secret".parse().unwrap());
+    incoming.insert("proxy-authorization", "Basic c2VjcmV0".parse().unwrap());
+    incoming.insert("proxy-authenticate", "Basic realm=local".parse().unwrap());
+    incoming.insert(
+        "connection",
+        "keep-alive, x-custom-hop, host".parse().unwrap(),
+    );
+    incoming.insert("keep-alive", "timeout=5".parse().unwrap());
+    incoming.insert("proxy-connection", "keep-alive".parse().unwrap());
+    incoming.insert("te", "trailers".parse().unwrap());
+    incoming.insert("trailer", "x-checksum".parse().unwrap());
+    incoming.insert("transfer-encoding", "chunked".parse().unwrap());
+    incoming.insert("upgrade", "h2c".parse().unwrap());
+    incoming.insert("x-custom-hop", "must-not-forward".parse().unwrap());
+    incoming.insert("x-legit-header", "keep-me".parse().unwrap());
+
+    let auth_headers = vec![(
+        http::HeaderName::from_static("x-api-key"),
+        http::HeaderValue::from_static("provider-key"),
+    )];
+    let built = OutboundHeaderPlan {
+        upstream_host: Some("api.example.com".to_string()),
+        auth_headers: &auth_headers,
+        codex_official_auth_passthrough: false,
+        codex_impersonate_claude_code: false,
+        codex_responses_to_anthropic: false,
+        codex_responses_to_gemini_native: false,
+        codex_unmanaged_upstream: false,
+        force_identity_encoding: false,
+        is_copilot: false,
+        custom_user_agent: None,
+        opencode_fallback_user_agent: None,
+        anthropic_beta_value: None,
+        should_send_anthropic_headers: false,
+        codex_oauth_session_headers: Vec::new(),
+        copilot_auto_session_token: None,
+    }
+    .build(&incoming);
+
+    for stripped in [
+        "cookie",
+        "proxy-authorization",
+        "proxy-authenticate",
+        "connection",
+        "keep-alive",
+        "proxy-connection",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+        "x-custom-hop",
+    ] {
+        assert!(
+            !built.contains_key(stripped),
+            "header '{stripped}' must be stripped from outbound request"
+        );
+    }
+    assert_eq!(built["host"], "api.example.com");
+    assert_eq!(built["x-api-key"], "provider-key");
+    assert_eq!(built["x-legit-header"], "keep-me");
 }

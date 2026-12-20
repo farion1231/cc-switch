@@ -118,7 +118,7 @@ impl RequestForwarder {
                             && !deadline_passed
                             && is_stale_system_proxy_refusal(&error, url)
                         {
-                            crate::proxy::http_client::system_proxy_candidate()
+                            crate::proxy::http_client::system_proxy_no_redirect_candidate()
                         } else {
                             None
                         };
@@ -134,7 +134,10 @@ impl RequestForwarder {
             };
             let response = response?;
             if let Some(seen_generation) = candidate_generation {
-                crate::proxy::http_client::adopt_system_proxy_candidate(client, seen_generation);
+                crate::proxy::http_client::adopt_system_proxy_no_redirect_candidate(
+                    client,
+                    seen_generation,
+                );
             }
             ProxyResponse::Reqwest(response)
         } else {

@@ -15,7 +15,7 @@
 use super::server::ProxyState;
 use axum::{
     extract::{Request, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, Method, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
     Json,
@@ -44,6 +44,7 @@ pub(super) async fn reject_browser_requests(
     let client_host = crate::settings::get_proxy_client_host();
     let conn_addrs = request.extensions().get::<ConnectionAddrs>().copied();
     match check_request(
+        request.method(),
         request.uri().path(),
         request.headers(),
         &listen_address,
@@ -72,14 +73,24 @@ pub(super) async fn reject_browser_requests(
 }
 
 fn check_request(
+    method: &Method,
     path: &str,
     headers: &HeaderMap,
     listen_address: &str,
     conn_addrs: Option<ConnectionAddrs>,
     client_host: Option<&str>,
 ) -> Result<(), &'static str> {
-    if !path.starts_with(TOKEN_PROTECTED_PREFIX) && headers.contains_key(header::ORIGIN) {
-        return Err("requests from web pages are not accepted");
+    if !path.starts_with(TOKEN_PROTECTED_PREFIX) {
+        if headers.contains_key(header::ORIGIN) {
+            return Err("requests from web pages are not accepted");
+        }
+        // Browsers omit `Origin` on cross-site GET/HEAD requests (e.g. `<img>`,
+        // `<script>`, `no-cors` fetch, or top-level cross-site navigation), but
+        // send `Sec-Fetch-Site: cross-site`. CLI clients do not send it, and
+        // same-origin / direct navigation (`same-origin` / `none`) still pass.
+        if matches!(*method, Method::GET | Method::HEAD) && is_cross_site_fetch(headers) {
+            return Err("cross-site browser requests are not accepted");
+        }
     }
     if is_loopback_listener(listen_address) || is_same_host_peer(conn_addrs) {
         if let Some(host) = headers.get(header::HOST) {
@@ -90,6 +101,15 @@ fn check_request(
         }
     }
     Ok(())
+}
+
+fn is_cross_site_fetch(headers: &HeaderMap) -> bool {
+    headers.get_all("sec-fetch-site").iter().any(|value| {
+        value
+            .to_str()
+            .ok()
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("cross-site"))
+    })
 }
 
 /// Even when the proxy binds `0.0.0.0` or `::` for WSL/Docker/LAN clients, a browser
@@ -165,13 +185,24 @@ mod tests {
         for host in ["127.0.0.1:15721", "localhost:15721", "[::1]:15721"] {
             let h = headers(&[("host", host)]);
             assert_eq!(
-                check_request("/v1/messages", &h, "127.0.0.1", None, None),
+                check_request(&Method::POST, "/v1/messages", &h, "127.0.0.1", None, None),
+                Ok(())
+            );
+            assert_eq!(
+                check_request(&Method::GET, "/v1/models", &h, "127.0.0.1", None, None),
                 Ok(())
             );
         }
         // No Host at all (HTTP/1.0 clients) is not a browser.
         assert_eq!(
-            check_request("/v1/messages", &HeaderMap::new(), "127.0.0.1", None, None),
+            check_request(
+                &Method::POST,
+                "/v1/messages",
+                &HeaderMap::new(),
+                "127.0.0.1",
+                None,
+                None
+            ),
             Ok(())
         );
     }
@@ -181,10 +212,58 @@ mod tests {
         for origin in ["https://evil.example", "null", "tauri://localhost"] {
             let h = headers(&[("host", "127.0.0.1:15721"), ("origin", origin)]);
             for path in ["/v1/messages", "/v1/responses", "/v1beta/models", "/status"] {
-                assert!(check_request(path, &h, "127.0.0.1", None, None).is_err());
+                assert!(check_request(&Method::POST, path, &h, "127.0.0.1", None, None).is_err());
             }
             // LAN listeners are covered too: the Origin rule does not depend on Host.
-            assert!(check_request("/v1/messages", &h, "0.0.0.0", None, None).is_err());
+            assert!(
+                check_request(&Method::POST, "/v1/messages", &h, "0.0.0.0", None, None).is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn cross_site_get_with_sec_fetch_site_is_rejected_while_safe_values_pass() {
+        for site in ["cross-site", "Cross-Site", " cross-site "] {
+            let h = headers(&[("host", "127.0.0.1:15721"), ("sec-fetch-site", site)]);
+            for path in ["/status", "/v1/models", "/v1/messages"] {
+                assert!(
+                    check_request(&Method::GET, path, &h, "127.0.0.1", None, None).is_err(),
+                    "GET {path} with Sec-Fetch-Site: {site} must be rejected"
+                );
+                assert!(
+                    check_request(&Method::HEAD, path, &h, "127.0.0.1", None, None).is_err(),
+                    "HEAD {path} with Sec-Fetch-Site: {site} must be rejected"
+                );
+            }
+            assert!(
+                check_request(&Method::GET, "/status", &h, "0.0.0.0", None, None).is_err(),
+                "wildcard listener must also reject cross-site GET"
+            );
+            // Claude Desktop namespace keeps its token check exemption.
+            assert_eq!(
+                check_request(
+                    &Method::GET,
+                    "/claude-desktop/v1/models",
+                    &h,
+                    "127.0.0.1",
+                    None,
+                    None
+                ),
+                Ok(())
+            );
+        }
+
+        // Preserve same-origin, none, same-site, and absent Sec-Fetch-Site (CLI tools).
+        for site in [Some("same-origin"), Some("none"), Some("same-site"), None] {
+            let mut h = headers(&[("host", "127.0.0.1:15721")]);
+            if let Some(site) = site {
+                h.insert("sec-fetch-site", site.parse().unwrap());
+            }
+            assert_eq!(
+                check_request(&Method::GET, "/v1/models", &h, "127.0.0.1", None, None),
+                Ok(()),
+                "GET with Sec-Fetch-Site={site:?} should pass"
+            );
         }
     }
 
@@ -192,12 +271,27 @@ mod tests {
     fn claude_desktop_keeps_its_token_check_only() {
         let h = headers(&[("host", "127.0.0.1:15721"), ("origin", "app://claude")]);
         assert_eq!(
-            check_request("/claude-desktop/v1/messages", &h, "127.0.0.1", None, None),
+            check_request(
+                &Method::POST,
+                "/claude-desktop/v1/messages",
+                &h,
+                "127.0.0.1",
+                None,
+                None
+            ),
             Ok(())
         );
         // Rebinding still applies there: the Host rule is not exempted.
         let h = headers(&[("host", "rebind.evil.example:15721")]);
-        assert!(check_request("/claude-desktop/v1/models", &h, "127.0.0.1", None, None).is_err());
+        assert!(check_request(
+            &Method::GET,
+            "/claude-desktop/v1/models",
+            &h,
+            "127.0.0.1",
+            None,
+            None
+        )
+        .is_err());
     }
 
     #[test]
@@ -209,15 +303,23 @@ mod tests {
         ] {
             let h = headers(&[("host", host)]);
             assert!(
-                check_request("/status", &h, "127.0.0.1", None, None).is_err(),
+                check_request(&Method::GET, "/status", &h, "127.0.0.1", None, None).is_err(),
                 "{host}"
             );
             assert!(
-                check_request("/status", &h, "::1", None, None).is_err(),
+                check_request(&Method::GET, "/status", &h, "::1", None, None).is_err(),
                 "{host}"
             );
             assert!(
-                check_request("/status", &h, "[::ffff:127.0.0.1]", None, None).is_err(),
+                check_request(
+                    &Method::GET,
+                    "/status",
+                    &h,
+                    "[::ffff:127.0.0.1]",
+                    None,
+                    None
+                )
+                .is_err(),
                 "{host}"
             );
         }
@@ -234,7 +336,7 @@ mod tests {
         ] {
             let h = headers(&[("host", host)]);
             assert_eq!(
-                check_request("/v1/messages", &h, "127.0.0.1", None, None),
+                check_request(&Method::POST, "/v1/messages", &h, "127.0.0.1", None, None),
                 Ok(()),
                 "{host}"
             );
@@ -242,6 +344,7 @@ mod tests {
         let h = headers(&[("host", "Devbox.Example.com:15721")]);
         assert_eq!(
             check_request(
+                &Method::POST,
                 "/v1/messages",
                 &h,
                 "127.0.0.1",
@@ -260,11 +363,25 @@ mod tests {
             local: Some("192.168.1.5:15721".parse().unwrap()),
         });
         assert_eq!(
-            check_request("/v1/messages", &h, "0.0.0.0", remote_lan, None),
+            check_request(
+                &Method::POST,
+                "/v1/messages",
+                &h,
+                "0.0.0.0",
+                remote_lan,
+                None
+            ),
             Ok(())
         );
         assert_eq!(
-            check_request("/v1/messages", &h, "192.168.1.5", remote_lan, None),
+            check_request(
+                &Method::POST,
+                "/v1/messages",
+                &h,
+                "192.168.1.5",
+                remote_lan,
+                None
+            ),
             Ok(())
         );
 
@@ -292,11 +409,27 @@ mod tests {
             },
         ] {
             assert!(
-                check_request("/status", &rebind, "0.0.0.0", Some(same_host), None).is_err(),
+                check_request(
+                    &Method::GET,
+                    "/status",
+                    &rebind,
+                    "0.0.0.0",
+                    Some(same_host),
+                    None
+                )
+                .is_err(),
                 "0.0.0.0 listener must reject rebinding Host from same-host peer {same_host:?}"
             );
             assert!(
-                check_request("/status", &rebind, "::", Some(same_host), None).is_err(),
+                check_request(
+                    &Method::GET,
+                    "/status",
+                    &rebind,
+                    "::",
+                    Some(same_host),
+                    None
+                )
+                .is_err(),
                 ":: listener must reject rebinding Host from same-host peer {same_host:?}"
             );
         }
@@ -306,7 +439,14 @@ mod tests {
             local: Some("[::ffff:192.168.1.5]:15721".parse().unwrap()),
         });
         assert_eq!(
-            check_request("/v1/messages", &h, "::", mapped_remote_lan, None),
+            check_request(
+                &Method::POST,
+                "/v1/messages",
+                &h,
+                "::",
+                mapped_remote_lan,
+                None
+            ),
             Ok(())
         );
 
@@ -315,11 +455,20 @@ mod tests {
             local: Some("192.168.1.5:15721".parse().unwrap()),
         });
         assert!(
-            check_request("/v1/messages", &h, "0.0.0.0", same_host_lan, None).is_err(),
+            check_request(
+                &Method::POST,
+                "/v1/messages",
+                &h,
+                "0.0.0.0",
+                same_host_lan,
+                None
+            )
+            .is_err(),
             "same-host peer using custom hostname on 0.0.0.0 requires proxy_client_host"
         );
         assert_eq!(
             check_request(
+                &Method::POST,
                 "/v1/messages",
                 &h,
                 "0.0.0.0",

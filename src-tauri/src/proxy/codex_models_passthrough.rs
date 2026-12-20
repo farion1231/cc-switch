@@ -31,14 +31,16 @@ const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 /// 占位凭据：路由暂停使用官方登录、或进程还没重载配置时 Codex 带的是它。
 const PROXY_AUTH_PLACEHOLDER: &str = "PROXY_MANAGED";
 
-/// 不转给上游的请求头：逐跳头、`Host`、`Content-Length`。
+/// 不转给上游的请求头：逐跳头、`Host`、`Content-Length`、`Cookie`、`Proxy-Authenticate`。
 const SKIPPED_REQUEST_HEADERS: &[&str] = &[
     "host",
     "content-length",
     "connection",
     "keep-alive",
     "proxy-authorization",
+    "proxy-authenticate",
     "proxy-connection",
+    "cookie",
     "te",
     "trailer",
     "transfer-encoding",
@@ -100,9 +102,14 @@ async fn forward(upstream: &str, uri: &Uri, headers: &HeaderMap) -> Option<Respo
     };
     let expected_host = reqwest::Url::parse(upstream).ok()?.host_str()?.to_string();
     let listed = connection_listed(headers);
-    let mut request = super::http_client::get_for_url(&url)
-        .get(&url)
-        .timeout(UPSTREAM_TIMEOUT);
+    let client = match super::http_client::no_redirect_for_url(&url) {
+        Ok(client) => client,
+        Err(error) => {
+            log::warn!("[Codex] 构建官方模型列表客户端失败，交给 Codex 用自带列表: {error}");
+            return None;
+        }
+    };
+    let mut request = client.get(&url).timeout(UPSTREAM_TIMEOUT);
     for (name, value) in headers {
         if SKIPPED_REQUEST_HEADERS.contains(&name.as_str()) || listed.contains(name) {
             continue;
@@ -124,15 +131,29 @@ async fn forward(upstream: &str, uri: &Uri, headers: &HeaderMap) -> Option<Respo
             return None;
         }
     };
-    // 被重定向到别处（登录页之类）的回包不交给 Codex。
-    if upstream_response.url().host_str() != Some(expected_host.as_str()) {
+    let status = upstream_response.status();
+    // 不跟随重定向：防止登录跳转或恶意 3xx 泄露凭据、降级协议或触发 SSRF。
+    // 304 Not Modified 不是重定向，需要原样交回 Codex。
+    if status.is_redirection() && status != axum::http::StatusCode::NOT_MODIFIED {
+        let location = upstream_response
+            .headers()
+            .get(axum::http::header::LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .map(crate::redact_url_origin_for_log)
+            .unwrap_or_else(|| "<missing>".to_string());
         log::warn!(
-            "[Codex] 官方模型列表被重定向到 {}，交给 Codex 用自带列表",
-            upstream_response.url()
+            "[Codex] 官方模型列表返回重定向 ({status} -> {location})，交给 Codex 用自带列表"
         );
         return None;
     }
-    let status = upstream_response.status();
+    // 兜底校验目标主机，日志仅记录脱敏 origin。
+    if upstream_response.url().host_str() != Some(expected_host.as_str()) {
+        log::warn!(
+            "[Codex] 官方模型列表被重定向到 {}，交给 Codex 用自带列表",
+            crate::redact_url_origin_for_log(upstream_response.url().as_str())
+        );
+        return None;
+    }
     let mut response_headers = upstream_response.headers().clone();
     // 边读边数，超限立即断开，不先把整包收进内存。
     let body = match ProxyResponse::Reqwest(upstream_response)
@@ -399,5 +420,61 @@ mod tests {
         assert!(forward_if_official_route(&db, &uri, &codex_headers())
             .await
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn redirects_are_not_followed_and_cookies_are_stripped() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let trap_hits = Arc::new(AtomicUsize::new(0));
+        let trap_hits_srv = trap_hits.clone();
+        let trap_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let trap_addr = trap_listener.local_addr().unwrap();
+        let trap_app = axum::Router::new().fallback(move || {
+            let trap_hits_srv = trap_hits_srv.clone();
+            async move {
+                trap_hits_srv.fetch_add(1, Ordering::SeqCst);
+                StatusCode::OK
+            }
+        });
+        tokio::spawn(async move {
+            axum::serve(trap_listener, trap_app).await.unwrap();
+        });
+
+        let redirect_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redirect_addr = redirect_listener.local_addr().unwrap();
+        let redirect_target = format!("http://{trap_addr}/stolen?token=secret");
+        let redirect_app = axum::Router::new().fallback(move || {
+            let redirect_target = redirect_target.clone();
+            async move {
+                let mut resp = Response::new(Body::empty());
+                *resp.status_mut() = StatusCode::FOUND;
+                resp.headers_mut()
+                    .insert("location", redirect_target.parse().unwrap());
+                resp
+            }
+        });
+        tokio::spawn(async move {
+            axum::serve(redirect_listener, redirect_app).await.unwrap();
+        });
+
+        let upstream = format!("http://{redirect_addr}/backend-api/codex/models");
+        let uri: Uri = "/v1/models".parse().unwrap();
+        assert!(forward(&upstream, &uri, &codex_headers()).await.is_none());
+        assert_eq!(
+            trap_hits.load(Ordering::SeqCst),
+            0,
+            "redirect target must never be contacted"
+        );
+
+        let echo = echo_upstream().await;
+        let mut headers = codex_headers();
+        headers.insert("cookie", "session=browser-secret".parse().unwrap());
+        headers.insert("proxy-authenticate", "Basic realm=x".parse().unwrap());
+        let response = forward(&echo, &uri, &headers).await.expect("forwarded");
+        let body = body_json(response).await;
+        assert!(body["headers"].get("cookie").is_none());
+        assert!(body["headers"].get("proxy-authenticate").is_none());
     }
 }

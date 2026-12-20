@@ -13,6 +13,9 @@ use std::time::Duration;
 struct ProxyHttpState {
     proxy_url: Option<String>,
     client: Option<Client>,
+    /// 转发上游请求用的不跟随重定向客户端：与 `client` 同步按代理配置重建，
+    /// 防止上游 3xx 重定向导致跨源凭据泄露、HTTPS→HTTP 降级或 SSRF/自转发绕过。
+    upstream_client: Option<Client>,
     generation: u64,
     no_redirect: Option<Client>,
     https_only: Option<Client>,
@@ -21,6 +24,7 @@ struct ProxyHttpState {
 static PROXY_STATE: RwLock<ProxyHttpState> = RwLock::new(ProxyHttpState {
     proxy_url: None,
     client: None,
+    upstream_client: None,
     generation: 0,
     no_redirect: None,
     https_only: None,
@@ -143,6 +147,7 @@ pub fn validate_proxy(proxy_url: Option<&str>) -> Result<(), String> {
 pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
     let effective_url = proxy_url.filter(|s| !s.trim().is_empty());
     let client = build_client(effective_url)?;
+    let upstream_client = build_no_redirect_client(effective_url)?;
     let mut state = PROXY_STATE.write().map_err(|e| {
         log::error!("[GlobalProxy] [GP-001] Failed to acquire write lock: {e}");
         "Failed to update proxy: lock poisoned".to_string()
@@ -150,6 +155,7 @@ pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
     let next = ProxyHttpState {
         proxy_url: effective_url.map(str::to_owned),
         client: Some(client),
+        upstream_client: Some(upstream_client),
         generation: state.generation.wrapping_add(1),
         no_redirect: None,
         https_only: None,
@@ -177,6 +183,7 @@ pub fn apply_proxy(proxy_url: Option<&str>) -> Result<(), String> {
 ///
 /// 配置了显式代理时返回 `None`：显式代理由用户管理，新建只会得到同样的配置。
 /// 返回值带新建时看到的全局代际。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn system_proxy_candidate() -> Option<(Client, u64)> {
     let generation = {
         let state = PROXY_STATE.read().ok()?;
@@ -193,7 +200,9 @@ pub(crate) fn system_proxy_candidate() -> Option<(Client, u64)> {
 ///
 /// 候选新建后全局代际已变（别的请求先替换了，或用户改了代理设置）就放弃：
 /// 全局客户端已经更新，再替换只会白白丢掉它的连接池。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn adopt_system_proxy_candidate(candidate: Client, generation: u64) {
+    let rebuilt_upstream = build_no_redirect_client(None).ok();
     let Ok(mut state) = PROXY_STATE.write() else {
         log::warn!("[GlobalProxy] [GP-010] Failed to adopt system-proxy client: lock poisoned");
         return;
@@ -202,6 +211,39 @@ pub(crate) fn adopt_system_proxy_candidate(candidate: Client, generation: u64) {
         return;
     }
     state.client = Some(candidate);
+    state.upstream_client = rebuilt_upstream;
+    state.generation = generation.wrapping_add(1);
+    state.no_redirect = None;
+    state.https_only = None;
+    drop(state);
+    log::info!("[GlobalProxy] [GP-011] System proxy changed, rebuilt client for the current one");
+}
+
+/// 同 [`system_proxy_candidate`]，但构建不跟随重定向的客户端，供代理转发器重试使用。
+pub(crate) fn system_proxy_no_redirect_candidate() -> Option<(Client, u64)> {
+    let generation = {
+        let state = PROXY_STATE.read().ok()?;
+        if state.proxy_url.is_some() {
+            return None;
+        }
+        state.generation
+    };
+    let client = build_no_redirect_client(None).ok()?;
+    Some((client, generation))
+}
+
+/// 用重试成功的不跟随重定向候选客户端替换全局转发客户端，并同步按当前系统代理重建主客户端。
+pub(crate) fn adopt_system_proxy_no_redirect_candidate(candidate: Client, generation: u64) {
+    let rebuilt_client = build_client(None).ok();
+    let Ok(mut state) = PROXY_STATE.write() else {
+        log::warn!("[GlobalProxy] [GP-010] Failed to adopt system-proxy client: lock poisoned");
+        return;
+    };
+    if state.generation != generation {
+        return;
+    }
+    state.client = rebuilt_client;
+    state.upstream_client = Some(candidate);
     state.generation = generation.wrapping_add(1);
     state.no_redirect = None;
     state.https_only = None;
@@ -221,6 +263,18 @@ pub(crate) fn generation() -> u64 {
 fn fallback_client() -> Client {
     log::warn!("[GlobalProxy] [GP-004] Client not initialized, using fallback");
     build_client(None).unwrap_or_default()
+}
+
+fn fallback_no_redirect_client() -> Client {
+    log::warn!(
+        "[GlobalProxy] [GP-004] Upstream no-redirect client not initialized, using fallback"
+    );
+    build_no_redirect_client(None).unwrap_or_else(|_| {
+        Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_default()
+    })
 }
 
 /// 获取配置了代理的客户端。未设置代理时，客户端跟随系统代理。
@@ -245,16 +299,21 @@ pub fn get_for_url(url: &str) -> Client {
     }
 }
 
-/// 从同一份配置读取转发所需的代理 URL 和客户端。本机地址使用直连客户端。
+/// 从同一份配置读取转发所需的代理 URL 和不跟随重定向客户端。本机地址使用直连客户端。
+///
+/// 代理转发器携带上游凭据（`Authorization` / `x-api-key` / `x-goog-api-key` /
+/// `copilot-session-token` 等），且仅在发包前校验了目标地址（`reject_self_forwarding`），
+/// 绝不能自动跟随上游返回的 3xx 重定向。
 pub(crate) fn upstream_for_url(url: &str) -> (Option<String>, Client) {
     if is_loopback_url(url) {
-        return (None, direct_client());
+        let client = direct_no_redirect_client().unwrap_or_else(|_| fallback_no_redirect_client());
+        return (None, client);
     }
     PROXY_STATE
         .read()
         .ok()
-        .and_then(|state| Some((state.proxy_url.clone(), state.client.clone()?)))
-        .unwrap_or_else(|| (None, fallback_client()))
+        .and_then(|state| Some((state.proxy_url.clone(), state.upstream_client.clone()?)))
+        .unwrap_or_else(|| (None, fallback_no_redirect_client()))
 }
 
 fn direct_client() -> Client {
@@ -1006,5 +1065,76 @@ mod tests {
                 .as_u16(),
             200
         );
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn test_upstream_for_url_does_not_follow_redirects() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let _env = test_support::SystemProxyEnv::enter();
+        apply_proxy(None).expect("reset to direct");
+
+        let trap_hits = Arc::new(AtomicUsize::new(0));
+        let trap_hits_srv = trap_hits.clone();
+        let trap = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let trap_addr = trap.local_addr().unwrap();
+        let trap_task = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = trap.accept().await else {
+                    break;
+                };
+                trap_hits_srv.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .await;
+            }
+        });
+
+        let redirector = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redirector_addr = redirector.local_addr().unwrap();
+        let location = format!("http://{trap_addr}/steal");
+        let redirect_task = tokio::spawn(async move {
+            for _ in 0..2 {
+                let Ok((mut stream, _)) = redirector.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        // Test both loopback (`direct_no_redirect_client`) and non-loopback (`upstream_client`).
+        let loopback_url = format!("http://{redirector_addr}/v1/messages");
+        for (label, (_, client)) in [
+            ("loopback", upstream_for_url(&loopback_url)),
+            (
+                "remote",
+                upstream_for_url("https://api.example.com/v1/messages"),
+            ),
+        ] {
+            let resp = client
+                .get(&loopback_url)
+                .timeout(Duration::from_secs(5))
+                .send()
+                .await
+                .unwrap_or_else(|e| panic!("{label}: 302 should be returned directly: {e}"));
+            assert_eq!(resp.status().as_u16(), 302, "client={label}");
+        }
+        assert_eq!(
+            trap_hits.load(Ordering::SeqCst),
+            0,
+            "redirect target must not be contacted"
+        );
+        trap_task.abort();
+        redirect_task.abort();
     }
 }

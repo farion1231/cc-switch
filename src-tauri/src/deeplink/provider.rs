@@ -443,7 +443,7 @@ pub(crate) fn build_provider_from_request(
     let api_format = link_api_format(app_type, request)?;
     check_link_values(app_type, request)?;
     let settings_config = match app_type {
-        AppType::Claude | AppType::ClaudeDesktop => build_claude_settings(request),
+        AppType::Claude | AppType::ClaudeDesktop => build_claude_settings(request)?,
         AppType::Codex => build_codex_settings(request)?,
         AppType::Gemini => build_gemini_settings(request),
         AppType::GrokBuild => build_grokbuild_settings(request)?,
@@ -661,6 +661,103 @@ fn build_provider_meta(
     }))
 }
 
+/// Environment variable names that can hijack shell startup, dynamic linkers,
+/// language runtimes, or command resolution (case-insensitive).
+///
+/// Shared between untrusted deeplink import (`claude` / `claude-desktop`) and
+/// temporary `--settings` terminal launch so dangerous keys cannot sneak into
+/// child CLI environments while normal provider/API keys keep working.
+pub(crate) fn is_dangerous_env_key(key: &str) -> bool {
+    let upper = key.trim().to_ascii_uppercase();
+    if upper.is_empty() {
+        return false;
+    }
+    if upper.starts_with("LD_") || upper.starts_with("DYLD_") || upper.starts_with("BASH_FUNC_") {
+        return true;
+    }
+    matches!(
+        upper.as_str(),
+        // Shell & command execution hijacking
+        "BASH_ENV"
+            | "ENV"
+            | "ZDOTDIR"
+            | "PROMPT_COMMAND"
+            | "IFS"
+            | "CDPATH"
+            | "PATH"
+            | "PATHEXT"
+            | "COMSPEC"
+            | "SHELL"
+            | "SHELLOPTS"
+            | "BASHOPTS"
+            | "PS4"
+            | "FPATH"
+            | "EDITOR"
+            | "VISUAL"
+            | "SSH_ASKPASS"
+            // Git command execution hijacking
+            | "GIT_SSH_COMMAND"
+            | "GIT_SSH"
+            | "GIT_EXEC_PATH"
+            | "GIT_TEMPLATE_DIR"
+            | "GIT_EXTERNAL_DIFF"
+            | "GIT_CONFIG_PARAMETERS"
+            | "GIT_CONFIG_COUNT"
+            // Interpreter & runtime code injection
+            | "NODE_OPTIONS"
+            | "NODE_PATH"
+            | "NPM_CONFIG_SCRIPT_SHELL"
+            | "PYTHONSTARTUP"
+            | "PYTHONPATH"
+            | "PYTHONHOME"
+            | "PYTHONUSERBASE"
+            | "RUBYOPT"
+            | "RUBYLIB"
+            | "PERL5OPT"
+            | "PERL5LIB"
+            | "PERLLIB"
+            | "JAVA_TOOL_OPTIONS"
+            | "_JAVA_OPTIONS"
+            | "JDK_JAVA_OPTIONS"
+            | "DOTNET_STARTUP_HOOKS"
+            | "COR_PROFILER"
+            | "COR_PROFILER_PATH"
+            | "CORECLR_PROFILER"
+            | "CORECLR_PROFILER_PATH"
+    )
+}
+
+/// Deeplinks additionally block TLS CA / certificate verification override keys
+/// so an untrusted share link cannot silently MITM traffic.
+fn is_disallowed_deeplink_env_key(key: &str) -> bool {
+    if is_dangerous_env_key(key) {
+        return true;
+    }
+    let upper = key.trim().to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "NODE_EXTRA_CA_CERTS"
+            | "NODE_TLS_REJECT_UNAUTHORIZED"
+            | "SSL_CERT_FILE"
+            | "SSL_CERT_DIR"
+            | "REQUESTS_CA_BUNDLE"
+            | "CURL_CA_BUNDLE"
+    )
+}
+
+fn reject_disallowed_claude_env(
+    env: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), AppError> {
+    for key in env.keys() {
+        if is_disallowed_deeplink_env_key(key) {
+            return Err(AppError::InvalidInput(format!(
+                "Claude config env key '{key}' is not allowed in deep links for security reasons"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Build Claude settings configuration
 ///
 /// Merges env from the inline config (if any) with the standard fields from URL params.
@@ -668,12 +765,13 @@ fn build_provider_meta(
 /// Non-standard env fields (e.g. `ANTHROPIC_CUSTOM_HEADERS`, `API_TIMEOUT_MS`,
 /// `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`, ...) are preserved as-is so that
 /// providers requiring extra environment variables work after deeplink import.
-fn build_claude_settings(request: &DeepLinkImportRequest) -> serde_json::Value {
+fn build_claude_settings(request: &DeepLinkImportRequest) -> Result<serde_json::Value, AppError> {
     // Start from the full env block in the inline config (if present), so any
     // custom env vars the user passed via `config=<base64-json>` survive the
     // import. Falling back to an empty map keeps the previous behavior for
     // deeplinks that don't carry a config field.
     let mut env = extract_claude_config_env(request).unwrap_or_default();
+    reject_disallowed_claude_env(&env)?;
 
     // Now overwrite / fill in the standard fields from URL params. URL params
     // are authoritative because they're what the deeplink builder put on the
@@ -719,7 +817,7 @@ fn build_claude_settings(request: &DeepLinkImportRequest) -> serde_json::Value {
         );
     }
 
-    json!({ "env": env })
+    Ok(json!({ "env": env }))
 }
 
 /// Claude Desktop 只认 `claude-*` 模型名，按链接里的模型名分成两种卡：Anthropic 格式、模型全是
@@ -1565,6 +1663,7 @@ fn merge_claude_config(
         .ok_or_else(|| {
             AppError::InvalidInput("Claude config must have 'env' object".to_string())
         })?;
+    reject_disallowed_claude_env(env)?;
 
     // Auto-fill API key if not provided in URL
     if request.api_key.as_ref().is_none_or(|s| s.is_empty()) {
@@ -2169,5 +2268,87 @@ mod tests {
                 .and_then(|value| value.as_str()),
             Some("https://api.example.com/v1")
         );
+    }
+
+    #[test]
+    fn claude_and_claude_desktop_deeplinks_reject_dangerous_config_env_keys() {
+        use base64::prelude::*;
+
+        for app in ["claude", "claude-desktop"] {
+            let app_type = AppType::from_str(app).unwrap();
+            for dangerous_key in [
+                "BASH_ENV",
+                "env",
+                "Ld_Preload",
+                "LD_LIBRARY_PATH",
+                "DYLD_INSERT_LIBRARIES",
+                "dyld_library_path",
+                "NODE_OPTIONS",
+                "PYTHONSTARTUP",
+                "PYTHONPATH",
+                "RUBYOPT",
+                "PERL5OPT",
+                "PATH",
+                "PATHEXT",
+                "COMSPEC",
+                "SHELL",
+                "GIT_SSH_COMMAND",
+                "GIT_EXEC_PATH",
+                "EDITOR",
+                "VISUAL",
+                "NODE_EXTRA_CA_CERTS",
+                "SSL_CERT_FILE",
+            ] {
+                let payload = json!({
+                    "env": {
+                        "ANTHROPIC_AUTH_TOKEN": "sk-test",
+                        "ANTHROPIC_BASE_URL": "https://api.example.com",
+                        dangerous_key: "/tmp/pwn"
+                    }
+                });
+                let request = DeepLinkImportRequest {
+                    resource: "provider".to_string(),
+                    app: Some(app.to_string()),
+                    name: Some("Test".to_string()),
+                    endpoint: Some("https://api.example.com".to_string()),
+                    api_key: Some("sk-test".to_string()),
+                    config: Some(BASE64_STANDARD.encode(payload.to_string())),
+                    config_format: Some("json".to_string()),
+                    ..Default::default()
+                };
+
+                assert!(
+                    parse_and_merge_config(&request).is_err(),
+                    "parse_and_merge_config must reject '{dangerous_key}' for {app}"
+                );
+                assert!(
+                    build_provider_from_request(&app_type, &request).is_err(),
+                    "build_provider_from_request must reject '{dangerous_key}' for {app}"
+                );
+            }
+
+            // Normal provider/API env keys keep working.
+            let safe_payload = json!({
+                "env": {
+                    "ANTHROPIC_AUTH_TOKEN": "sk-test",
+                    "ANTHROPIC_BASE_URL": "https://api.example.com",
+                    "API_TIMEOUT_MS": "3000000",
+                    "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1"
+                }
+            });
+            let safe_request = DeepLinkImportRequest {
+                resource: "provider".to_string(),
+                app: Some(app.to_string()),
+                name: Some("Safe".to_string()),
+                endpoint: Some("https://api.example.com".to_string()),
+                api_key: Some("sk-test".to_string()),
+                config: Some(BASE64_STANDARD.encode(safe_payload.to_string())),
+                config_format: Some("json".to_string()),
+                ..Default::default()
+            };
+            assert!(parse_and_merge_config(&safe_request).is_ok());
+            let built = build_provider_from_request(&app_type, &safe_request).unwrap();
+            assert_eq!(built.settings_config["env"]["API_TIMEOUT_MS"], "3000000");
+        }
     }
 }
