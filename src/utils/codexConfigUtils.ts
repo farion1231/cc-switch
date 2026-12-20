@@ -1516,8 +1516,10 @@ export const extractCodexMultiAgentV2Total = (
 
 // ========== Codex top-level integer field utils ==========
 
+// TOML 十进制整数允许 `+` 号和数字间的下划线（`1_000_000`），
+// 认不出来会在写入时再追加一行同名键，整份配置变成非法 TOML
 const tomlTopLevelIntPattern = (field: string) =>
-  new RegExp(`^\\s*${field}\\s*=\\s*(\\d+)\\s*(?:#.*)?$`);
+  new RegExp(`^\\s*${field}\\s*=\\s*\\+?(\\d+(?:_\\d+)*)\\s*(?:#.*)?$`);
 
 const findTopLevelIntMatch = (
   lines: string[],
@@ -1528,7 +1530,7 @@ const findTopLevelIntMatch = (
   for (let i = 0; i < topLevelEndIndex; i += 1) {
     const m = lines[i].match(pattern);
     if (m) {
-      return { index: i, value: Number(m[1]) };
+      return { index: i, value: Number(m[1].replace(/_/g, "")) };
     }
   }
   return undefined;
