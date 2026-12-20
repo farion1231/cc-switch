@@ -57,6 +57,7 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
         apiKey: "",
       },
       models: {
+        "GLM-5.4": { name: "GLM-5.4" },
         "GLM-5.3": { name: "GLM-5.3" },
         "GLM-5.3-Flash": { name: "GLM-5.3 Flash" },
       },
@@ -86,6 +87,7 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
         apiKey: "",
       },
       models: {
+        "GLM-5.4": { name: "GLM-5.4" },
         "GLM-5.3": { name: "GLM-5.3" },
         "GLM-5.3-Flash": { name: "GLM-5.3 Flash" },
       },
@@ -368,6 +370,46 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
       apiKey: {
         label: "API Key",
         placeholder: "ok_live_...",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    // https://router.open-design.ai/models/ (Chat Completions, base URL ends in /v1).
+    // Only models the entry Go plan includes; limits from each model page.
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    settingsConfig: {
+      name: "OpenDesign",
+      kind: "openai-compatible",
+      enabled: true,
+      source: "custom",
+      options: {
+        baseURL: "https://amr-link.open-design.ai/v1",
+        apiKey: "",
+      },
+      models: {
+        "deepseek-v4.1-flash": {
+          name: "DeepSeek V4.1 Flash",
+          limit: { context: 1000000, output: 393216 },
+        },
+        "glm-5.3-flash": {
+          name: "GLM-5.3 Flash",
+          limit: { context: 1000000, output: 131072 },
+        },
+        "minimax-m4": {
+          name: "MiniMax M4",
+          limit: { context: 1000000, output: 32000 },
+        },
+      },
+    },
+    category: "third_party",
+    icon: "opendesign",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
         editorValue: "",
       },
     },

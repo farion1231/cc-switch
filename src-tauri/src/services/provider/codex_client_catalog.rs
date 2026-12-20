@@ -415,17 +415,26 @@ fn acknowledged(store: &DeviceStore, catalog: &str, login: Option<&str>) -> Ackn
     ack
 }
 
-/// 提示对应的是哪一份目录和登录（给前端）：用户关掉提示之后，这个值变了（目录或登录又改了）
-/// 才是新的提示，要重新显示。
-pub(crate) fn revision() -> String {
+/// 提示对应的是哪一代目录和登录（给前端）。用户关掉提示之后，这个值变了才重新显示。
+/// 除了现在的目录和登录，还带上两份历史最后一代的 `since_ms`：同一份反复写入不会新增一代，
+/// 只切换应用时值不变，关掉的提示保持关闭；切走再切回会新增一代，开始时间不同，提示再出现。
+pub(crate) fn revision(store: &DeviceStore) -> String {
     sha256_hex(
         format!(
-            "{}\n{:?}",
+            "{}\n{:?}\n{:?}\n{:?}",
             current_fingerprint(),
-            current_login_fingerprint()
+            current_login_fingerprint(),
+            last_since_ms(store, HISTORY_FILENAME),
+            last_since_ms(store, LOGIN_HISTORY_FILENAME),
         )
         .as_bytes(),
     )
+}
+
+fn last_since_ms(store: &DeviceStore, filename: &str) -> Option<u64> {
+    read_history(store, filename)
+        .last()
+        .map(|generation| generation.since_ms)
 }
 
 /// 用户关掉「可能还在用旧的」提示：记下现在的目录和登录，同一份不再提示，再变才提示。
@@ -1259,17 +1268,111 @@ mod tests {
     #[test]
     #[serial]
     fn the_revision_changes_with_the_catalog_and_the_login() {
-        let _scope = Scope::new();
+        let scope = Scope::new();
+        let store = scope.store();
         point_at_catalog(Some("{\"models\":[1]}"));
-        let first = revision();
-        assert_eq!(revision(), first, "same catalog, same notice");
+        let first = revision(&store);
+        assert_eq!(revision(&store), first, "same catalog, same notice");
 
         point_at_catalog(Some("{\"models\":[2]}"));
-        let second = revision();
+        let second = revision(&store);
         assert_ne!(second, first, "the catalog changed again");
 
         write_file_login("a");
-        assert_ne!(revision(), second, "the login changed");
+        assert_ne!(revision(&store), second, "the login changed");
+    }
+
+    /// 关掉直连上的提示后，进路由、重启 Codex、再回直连：守护进程拿着路由的目录，仍是旧的，
+    /// 但已经是新的一代。连走两轮，两次都要提示，而且 revision 各不相同。同一份再读一次不变。
+    /// 登录 A → B → A 同样换代。
+    #[test]
+    #[serial]
+    fn returning_after_a_round_trip_is_a_new_revision() {
+        let scope = Scope::new();
+        let store = scope.store();
+        let clock = Arc::new(AtomicU64::new(1_000_000));
+        let table = Arc::new(Mutex::new(String::new()));
+        let daemon_started = Arc::new(AtomicU64::new(880_000));
+        fake_env(
+            clock.clone(),
+            table.clone(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        write_daemon_pid(59013);
+        let show_daemon = || {
+            let elapsed = clock
+                .load(Ordering::SeqCst)
+                .saturating_sub(daemon_started.load(Ordering::SeqCst))
+                / 1000;
+            *table.lock().unwrap() = format!(
+                "59013 {:02}:{:02} {DAEMON} app-server --listen unix:// --managed-daemon",
+                elapsed / 60,
+                elapsed % 60
+            );
+        };
+        let stale_daemon = Some(StaleClients {
+            daemon: true,
+            others: false,
+            auth: false,
+            unverified: false,
+        });
+
+        point_at_catalog(Some("direct"));
+        show_daemon();
+        assert_eq!(stale_clients(&store, true), stale_daemon);
+        let mut previous = revision(&store);
+        assert_eq!(revision(&store), previous, "the same generation stays put");
+
+        for step in 0..2 {
+            clock.store(1_100_000 + step * 200_000, Ordering::SeqCst);
+            point_at_catalog(Some("route"));
+            show_daemon();
+            stale_clients(&store, true);
+
+            clock.store(1_120_000 + step * 200_000, Ordering::SeqCst);
+            daemon_started.store(1_110_000 + step * 200_000, Ordering::SeqCst);
+            show_daemon();
+            assert_eq!(
+                stale_clients(&store, true),
+                None,
+                "restarting on the route catalog clears the notice"
+            );
+
+            clock.store(1_200_000 + step * 200_000, Ordering::SeqCst);
+            point_at_catalog(Some("direct"));
+            show_daemon();
+            assert_eq!(
+                stale_clients(&store, true),
+                stale_daemon,
+                "the daemon still has the route catalog"
+            );
+            let again = revision(&store);
+            assert_ne!(again, previous, "coming back is a new generation");
+            assert_eq!(revision(&store), again, "reading the same generation again");
+            previous = again;
+        }
+
+        write_file_login("a");
+        observe(&store);
+        let account_a = revision(&store);
+        clock.store(1_500_000, Ordering::SeqCst);
+        write_file_login("b");
+        observe(&store);
+        clock.store(1_600_000, Ordering::SeqCst);
+        write_file_login("a");
+        observe(&store);
+        let account_a_again = revision(&store);
+        assert_ne!(
+            account_a_again, account_a,
+            "account A → B → A is a new generation"
+        );
+        clock.store(1_700_000, Ordering::SeqCst);
+        observe(&store);
+        assert_eq!(
+            revision(&store),
+            account_a_again,
+            "writing the same login again is not a new generation"
+        );
     }
 
     #[test]

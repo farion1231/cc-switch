@@ -136,6 +136,16 @@ function modelCatalog(
 // that uses it. Every call builds fresh objects, so presets never share state.
 const stepFunApiModels = (): CodexCatalogModel[] =>
   modelCatalog([
+    // 2026-12-18：Step 5 正式版，1M 窗口；Responses 参考页列出 step-5，effort 五档，
+    // 日常推荐 high（platform.stepfun.com/docs/zh/guides/models/step-5）
+    {
+      model: "step-5",
+      displayName: "Step 5",
+      contextWindow: 1000000,
+      inputModalities: ["text", "image"],
+      reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
+      defaultReasoningLevel: "high",
+    },
     {
       model: "step-3.7-flash",
       displayName: "Step 3.7 Flash",
@@ -152,7 +162,16 @@ const stepFunModels = (): CodexCatalogModel[] =>
     // 3.7-flash 三档默认 medium、2603 两档；无后缀 3.5-flash 官方未暴露
     // effort，不填。全系无关思考形态，none 一律不列。effort 下发由后端
     // 按模型推断（2603=low_high 收敛、3.7=passthrough），预设不加
-    // codexChatReasoning——显式声明是 provider 级会丢 per-model 门控
+    // codexChatReasoning——显式声明是 provider 级会丢 per-model 门控。
+    // step-5（2026-12-18）五档、日常推荐 high，后端同样按 passthrough 下发
+    {
+      model: "step-5",
+      displayName: "Step 5",
+      contextWindow: 1000000,
+      inputModalities: ["text", "image"],
+      reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
+      defaultReasoningLevel: "high",
+    },
     {
       model: "step-3.7-flash",
       displayName: "Step 3.7 Flash",
@@ -1854,10 +1873,12 @@ requires_openai_auth = true`,
     websiteUrl: "https://platform.openai.com",
     apiKeyUrl: "https://platform.openai.com/api-keys",
     auth: generateThirdPartyAuth(""),
+    // 2026-12-11：日常默认 gpt-6.2-sol。gpt-6.3-astra 由后端镜像的官方目录
+    // 带出，不写进默认模型。Codex 对 Sol 的默认窗口是 500K。
     config: generateThirdPartyConfig(
       "openai",
       "https://api.openai.com/v1",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://api.openai.com/v1"],
     category: "cn_official",
@@ -1964,7 +1985,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "zhipu_glm",
       "https://open.bigmodel.cn/api/v1",
-      "glm-5.3",
+      "glm-5.4",
     ),
     endpointCandidates: ["https://open.bigmodel.cn/api/v1"],
     // 官方 Codex 接入页（docs.bigmodel.cn/cn/coding-plan/tool/codex，2026-09-04
@@ -1972,7 +1993,8 @@ requires_openai_auth = true`,
     // → NativeResponses profile（shell_command 编辑、不发 freeform apply_patch；
     // 官方目录虽声明 freeform，无真机验证前按保守口径，不引入 400 风险）
     apiFormat: "openai_responses",
-    // 档位/上下文/模态照抄官方 models.json：glm-5.3 low/high/max 默认 max；
+    // 档位/上下文/模态照抄官方 models.json：glm-5.4（2026-12-18 核对，多模态）与
+    // glm-5.3 均为 low/high/max 默认 max；
     // glm-5-turbo 官方档位为空、默认 max——cc-switch 表达不了空档位（回落会得到
     // 模板 none/high，none 在原生直连下没有转换层兜底、会原样发给严格网关），
     // 按官方默认收成单档 max。两模型为纯文本、并行工具调用 true。
@@ -1983,6 +2005,15 @@ requires_openai_auth = true`,
     // glm-5.3 行改名成 flash（改名会连带继承该行隐藏的 ["text"] 声明，Codex
     // 因此拦截图片，见 #7688）。
     modelCatalog: modelCatalog([
+      {
+        model: "glm-5.4",
+        displayName: "GLM-5.4",
+        contextWindow: 1048576,
+        inputModalities: ["text", "image"],
+        supportsParallelToolCalls: true,
+        reasoningLevels: ["low", "high", "max"],
+        defaultReasoningLevel: "max",
+      },
       {
         model: "glm-5.3",
         displayName: "GLM-5.3",
@@ -2022,17 +2053,27 @@ requires_openai_auth = true`,
     apiKeyUrl: "https://z.ai/subscribe",
     auth: generateThirdPartyAuth(""),
     // 国际站同上（docs.z.ai/devpack/tool/others + devpack/tool/codex，2026-09-04
-    // 核对）：Responses 端点 /api/v1，官方 models.json 仅列 glm-5.3。
+    // 核对）：Responses 端点 /api/v1。官方 models.json 2026-12-18 起只列 glm-5.4，
+    // glm-5.3 保留给已在用的会话。
     // glm-5.3-flash 同国内站：依据国际站模型页 docs.z.ai/guides/vlm/glm-5.3-flash
     // （Coding Plan 同样全量开放），models.json 尚未收录（2026-09-26 核对）
     config: generateThirdPartyConfig(
       "zhipu_glm_en",
       "https://api.z.ai/api/v1",
-      "glm-5.3",
+      "glm-5.4",
     ),
     endpointCandidates: ["https://api.z.ai/api/v1"],
     apiFormat: "openai_responses",
     modelCatalog: modelCatalog([
+      {
+        model: "glm-5.4",
+        displayName: "GLM-5.4",
+        contextWindow: 1048576,
+        inputModalities: ["text", "image"],
+        supportsParallelToolCalls: true,
+        reasoningLevels: ["low", "high", "max"],
+        defaultReasoningLevel: "max",
+      },
       {
         model: "glm-5.3",
         displayName: "GLM-5.3",
@@ -2281,7 +2322,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "qianwenai_token_plan",
       "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
-      "qwen3.8-max",
+      "qwen4-max",
     ),
     endpointCandidates: [
       "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
@@ -2291,6 +2332,17 @@ requires_openai_auth = true`,
     // 档位与窗口照抄官方 Codex model-catalogs.json（qwen3.8 系只收
     // low/medium/xhigh，默认 xhigh；无 high 档，勿按常规四档补齐）
     modelCatalog: modelCatalog([
+      // 2026-12-18：官方 Token Plan 目录（个人版与团队版）已列 qwen4-max，档位
+      // low/high/xhigh、默认 high（与 qwen3.8 系不同）；按量计费目录未列，不复制过去
+      {
+        model: "qwen4-max",
+        displayName: "Qwen4 Max",
+        contextWindow: 983616,
+        inputModalities: ["text", "image"],
+        supportsParallelToolCalls: false,
+        reasoningLevels: ["low", "high", "xhigh"],
+        defaultReasoningLevel: "high",
+      },
       {
         model: "qwen3.8-max",
         displayName: "Qwen3.8 Max",
@@ -2432,7 +2484,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "qwencloud_token_plan",
       "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
-      "qwen3.8-max",
+      "qwen4-max",
     ),
     endpointCandidates: [
       "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
@@ -2442,6 +2494,17 @@ requires_openai_auth = true`,
     // 档位与窗口照抄官方 Codex model-catalogs.json（qwen3.8 系只收
     // low/medium/xhigh，默认 xhigh；无 high 档，勿按常规四档补齐）
     modelCatalog: modelCatalog([
+      // 2026-12-18：官方 Token Plan 目录（个人版与团队版）已列 qwen4-max，档位
+      // low/high/xhigh、默认 high（与 qwen3.8 系不同）；按量计费目录未列，不复制过去
+      {
+        model: "qwen4-max",
+        displayName: "Qwen4 Max",
+        contextWindow: 983616,
+        inputModalities: ["text", "image"],
+        supportsParallelToolCalls: false,
+        reasoningLevels: ["low", "high", "xhigh"],
+        defaultReasoningLevel: "high",
+      },
       {
         model: "qwen3.8-max",
         displayName: "Qwen3.8 Max",
@@ -3055,9 +3118,9 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "stepfun_api",
       "https://api.stepfun.com/v1",
-      "step-3.7-flash",
+      "step-5",
     ),
-    // 常规 API Responses 官方仅列 step-3.7-flash（2026-09-15）：
+    // 常规 API Responses 官方列 step-5 / step-5-preview / step-3.7-flash（2026-12-18）：
     // platform.stepfun.com/docs/zh/api-reference/responses/responses-create。
     // Step Plan 的 /step_plan/v1 仍单列 Chat，不与按量接口混用。
     endpointCandidates: ["https://api.stepfun.com/v1"],
@@ -3078,7 +3141,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "stepfun_api_en",
       "https://api.stepfun.ai/v1",
-      "step-3.7-flash",
+      "step-5",
     ),
     // 国际站使用独立域名/Key；与 Step Plan 国际预设分别计费。
     endpointCandidates: ["https://api.stepfun.ai/v1"],
@@ -3099,7 +3162,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "stepfun",
       "https://api.stepfun.com/step_plan/v1",
-      "step-3.7-flash",
+      "step-5",
     ),
     endpointCandidates: ["https://api.stepfun.com/step_plan/v1"],
     apiFormat: "openai_chat",
@@ -3119,7 +3182,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "stepfun_en",
       "https://api.stepfun.ai/step_plan/v1",
-      "step-3.7-flash",
+      "step-5",
     ),
     endpointCandidates: ["https://api.stepfun.ai/step_plan/v1"],
     apiFormat: "openai_chat",
@@ -3220,7 +3283,7 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "longcat",
       "https://api.longcat.chat/openai/v1",
-      "LongCat-2.0",
+      "LongCat-2.5",
     ),
     endpointCandidates: ["https://api.longcat.chat/openai/v1"],
     // 美团 LongCat 官方 Codex 文档用 wire_api=responses 对自家 base_url，原生 Responses，无需路由接管转换
@@ -3229,8 +3292,8 @@ requires_openai_auth = true`,
     // 注：LongCat 的 /responses 工具类型契约文档化程度最低，建议真机冒烟一次
     modelCatalog: modelCatalog([
       {
-        model: "LongCat-2.0",
-        displayName: "LongCat 2.0",
+        model: "LongCat-2.5",
+        displayName: "LongCat 2.5",
         contextWindow: 1048576,
         // LongCat 无档位可调：全站唯一 effort 证据=官方 Codex 示例的 high；
         // 关思考走另一字段 thinking:{type:disabled}（effort 拼写无文档），
@@ -4102,6 +4165,8 @@ requires_openai_auth = true`,
   },
   {
     name: "Vercel AI Gateway",
+    family: "vercel",
+    planKey: "payg",
     websiteUrl: "https://vercel.com/ai-gateway",
     apiKeyUrl:
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
@@ -4164,6 +4229,61 @@ requires_openai_auth = true`,
         model: "anthropic/claude-opus-5.5",
         displayName: "Claude Opus 5.5",
         contextWindow: 1000000,
+        inputModalities: ["text", "image"],
+        supportsParallelToolCalls: true,
+        reasoningLevels: ["low", "medium", "high", "xhigh"],
+      },
+    ]),
+    category: "aggregator",
+    icon: "vercel",
+  },
+  {
+    name: "Vercel Token Pass",
+    family: "vercel",
+    planKey: "tokenPass",
+    websiteUrl: "https://vercel.com/docs/ai-gateway/token-pass",
+    apiKeyUrl:
+      "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    auth: generateThirdPartyAuth(""),
+    // 与按量付费版同一个端点。只列 Token Pass 包含的型号，其余型号会扣充值余额；
+    // 默认型号同官方示例（token-pass/coding-agents）。未经 Key 实测（2026-12-19）
+    config: generateThirdPartyConfig(
+      "vercel_token_pass",
+      "https://ai-gateway.vercel.sh/codex/v1",
+      "zai/glm-5.3",
+    ),
+    endpointCandidates: ["https://ai-gateway.vercel.sh/codex/v1"],
+    apiFormat: "openai_responses",
+    // 窗口、模态、档位取 GET https://ai-gateway.vercel.sh/codex/v1/models
+    modelCatalog: modelCatalog([
+      {
+        model: "zai/glm-5.3",
+        displayName: "GLM-5.3",
+        contextWindow: 1000000,
+        inputModalities: ["text"],
+        supportsParallelToolCalls: true,
+        reasoningLevels: ["low", "medium", "high", "xhigh"],
+      },
+      {
+        model: "zai/glm-5.3-flash",
+        displayName: "GLM-5.3 Flash",
+        contextWindow: 1000000,
+        inputModalities: ["text", "image"],
+        supportsParallelToolCalls: true,
+        reasoningLevels: ["low", "medium", "high", "xhigh"],
+      },
+      {
+        model: "moonshotai/kimi-k3.1-pro",
+        displayName: "Kimi K3.1 Pro",
+        contextWindow: 1000000,
+        inputModalities: ["text", "image"],
+        supportsParallelToolCalls: true,
+        reasoningLevels: ["low", "medium", "high", "xhigh"],
+      },
+      {
+        model: "deepseek/deepseek-v4.1-flash",
+        displayName: "DeepSeek V4.1 Flash",
+        contextWindow: 1048576,
         inputModalities: ["text", "image"],
         supportsParallelToolCalls: true,
         reasoningLevels: ["low", "medium", "high", "xhigh"],
@@ -4705,12 +4825,13 @@ requires_openai_auth = true`,
     config: generateThirdPartyConfig(
       "cloudflare_ai_gateway",
       "https://gateway.ai.cloudflare.com/v1/YOUR_ACCOUNT_ID/default/openai",
-      "gpt-6.1-sol",
+      "gpt-6.2-sol",
     ),
     // 透传端点后面就是 OpenAI 自己的 /v1/responses，custom 工具（apply_patch）
     // 原生支持；后端给 GPT 行镜像官方目录条目（档位、窗口随官方），同 OpenRouter
-    // 不写 modelCatalog。gpt-6.1-sol 须 Codex ≥ 0.153.0。不用 REST 统一 API 的
-    // /ai/v1/responses：那一层是否原样转发 custom 工具未证实
+    // 不写 modelCatalog。2026-12-11 日常默认改为 gpt-6.2-sol；gpt-6.3-astra
+    // 随官方目录出现。不用 REST 统一 API 的 /ai/v1/responses：那一层是否原样
+    // 转发 custom 工具未证实
     apiFormat: "openai_responses",
     category: "cloud_provider",
     icon: "cloudflare",
@@ -5053,6 +5174,46 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
       },
     ]),
     icon: "openkodo",
+  },
+  {
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    category: "third_party",
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig(
+      "opendesign",
+      "https://amr-link.open-design.ai/v1",
+      "deepseek-v4.1-flash",
+    ),
+    endpointCandidates: ["https://amr-link.open-design.ai/v1"],
+    // 型号页 router.open-design.ai/models/<型号> 的 Codex 示例：原生 Responses。只列最低档
+    // Go 就含的型号，档位取自型号页；MiniMax M4 没写明档位，不列。未经 Key 实测（2026-12-18）
+    apiFormat: "openai_responses",
+    modelCatalog: modelCatalog([
+      {
+        model: "deepseek-v4.1-flash",
+        displayName: "DeepSeek V4.1 Flash",
+        inputModalities: ["text", "image"],
+        contextWindow: 1000000,
+        reasoningLevels: ["low", "medium", "high", "max"],
+      },
+      {
+        model: "glm-5.3-flash",
+        displayName: "GLM-5.3 Flash",
+        inputModalities: ["text", "image"],
+        contextWindow: 1000000,
+        reasoningLevels: ["low", "medium", "high"],
+      },
+      {
+        model: "gpt-6-luna",
+        displayName: "GPT-6 Luna",
+        inputModalities: ["text", "image"],
+        contextWindow: 272000,
+        reasoningLevels: ["low", "medium", "high", "xhigh", "max"],
+      },
+    ]),
+    icon: "opendesign",
   },
   {
     name: "模力方舟",

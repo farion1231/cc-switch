@@ -67,9 +67,10 @@ fn sync_from_database(
             message_id: None,
         };
         let native_cost: Option<f64> = row.get(9)?;
+        let native_cost = native_cost.filter(|cost| cost.is_finite() && *cost >= 0.0);
         let cost = match native_cost {
-            Some(cost) if cost.is_finite() && cost >= 0.0 => cost.to_string(),
-            _ => {
+            Some(cost) => cost.to_string(),
+            None => {
                 let [.., total] = cost_columns(
                     "mcode",
                     &usage,
@@ -93,6 +94,22 @@ fn sync_from_database(
                 usage.cache_read_tokens, usage.cache_creation_tokens, cost, session_id,
                 ts / 1000, INPUT_TOKEN_SEMANTICS_FRESH],
         )?;
+        // MCode 不认识的模型报 0（用户加的供应商都是），之后会按价格表回填，所以也要记下档位
+        if changed > 0 && native_cost.is_none_or(|cost| cost == 0.0) {
+            // 用户加的供应商写成 `custom_provider:<供应商 ID>/<模型>`
+            let provider = native_model
+                .as_deref()
+                .and_then(|native| native.strip_prefix("custom_provider:"))
+                .and_then(|native| native.split_once('/'))
+                .map(|(provider, _)| provider);
+            Database::apply_session_peak_pricing(
+                &tx,
+                &request_id,
+                model,
+                provider,
+                Some(ts / 1000),
+            )?;
+        }
         result.imported += changed as u32;
         result.skipped += u32::from(changed == 0);
         cursor = id;
@@ -376,6 +393,44 @@ mod tests {
                 "unknown"
             ]
         );
+    }
+
+    /// 两家设置不同时按日志里的供应商 ID 认；MCode 给自定义供应商报的费用是 0，照样分时段。
+    #[test]
+    fn mcode_custom_provider_prefix_picks_the_peak_pricing_setting() {
+        let source = rusqlite::Connection::open_in_memory().unwrap();
+        // 2026-12-21（周一）北京时间 10:00
+        source
+            .execute_batch(
+                "CREATE TABLE local_runtime_token_usage (
+            id INTEGER PRIMARY KEY,session_id TEXT,model TEXT,ts INTEGER,input_tokens INTEGER,
+            output_tokens INTEGER,reasoning_tokens INTEGER,cache_read_tokens INTEGER,
+            cache_write_tokens INTEGER,cost_usd REAL);
+            INSERT INTO local_runtime_token_usage VALUES
+            (1,'s1','custom_provider:official/deepseek-v4.1-flash',1797818400000,1000000,0,0,0,0,0),
+            (2,'s1','custom_provider:relay/deepseek-v4.1-flash',1797818400000,1000000,0,0,0,0,0);",
+            )
+            .unwrap();
+        let db = Database::memory().unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                r#"INSERT INTO providers (id, app_type, name, settings_config, meta) VALUES
+                ('official','mcode','a','{"u":"https://api.deepseek.com","m":"deepseek-v4.1-flash"}','{}'),
+                ('relay','mcode','b','{"u":"https://relay.example","m":"deepseek-v4.1-flash"}','{}');"#,
+            )
+            .unwrap();
+        sync_from_database(&db, &source, "mcode-test").unwrap();
+        let conn = db.conn.lock().unwrap();
+        let tiers: Vec<Option<String>> = conn
+            .prepare("SELECT pricing_tier FROM proxy_request_logs ORDER BY request_id")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(tiers, [Some("peak".to_string()), None]);
     }
 
     #[test]

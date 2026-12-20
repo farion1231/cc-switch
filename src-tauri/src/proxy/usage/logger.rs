@@ -2,13 +2,14 @@
 
 use super::calculator::{CostBreakdown, CostCalculator, ModelPricing};
 use super::parser::TokenUsage;
+use super::peak_pricing::{self, PeakTier};
 use crate::app_config::AppType;
 use crate::database::{Database, PRICING_SOURCE_REQUEST, PRICING_SOURCE_RESPONSE};
 use crate::error::AppError;
+use crate::provider::BillingRates;
 use crate::services::sql_helpers::{INPUT_TOKEN_SEMANTICS_FRESH, INPUT_TOKEN_SEMANTICS_TOTAL};
 use crate::services::usage_stats::is_placeholder_pricing_model;
 use rusqlite::OptionalExtension;
-use rust_decimal::Decimal;
 use sha2::{Digest, Sha256};
 
 /// `proxy_request_logs.error_message` 的字符数上限。上游错误体（中转站整页
@@ -99,16 +100,36 @@ pub struct RequestLog {
     pub is_streaming: bool,
     /// 成本倍数
     pub cost_multiplier: String,
+    /// 计价档位：Codex 加价（`fast` / `long_context`，逗号分隔，见 `codex_pricing::pricing_tier`）
+    /// 或 DeepSeek 峰谷（`peak` / `off_peak`，见 `peak_pricing`）
+    pub pricing_tier: Option<&'static str>,
 }
 
 /// 使用量记录器
 pub struct UsageLogger<'a> {
     db: &'a Database,
+    reasoning_effort: Option<&'a str>,
+    fast: bool,
 }
 
 impl<'a> UsageLogger<'a> {
     pub fn new(db: &'a Database) -> Self {
-        Self { db }
+        Self {
+            db,
+            reasoning_effort: None,
+            fast: false,
+        }
+    }
+
+    pub fn with_reasoning_effort(mut self, effort: Option<&'a str>) -> Self {
+        self.reasoning_effort = effort;
+        self
+    }
+
+    /// 请求按 Codex Fast 档计费（上游回报或客户端请求的 service_tier）
+    pub fn with_fast(mut self, fast: bool) -> Self {
+        self.fast = fast;
+        self
     }
 
     /// 记录成功的请求
@@ -190,8 +211,9 @@ impl<'a> UsageLogger<'a> {
                 input_token_semantics,
                 input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
                 latency_ms, first_token_ms, status_code, error_message, session_id,
-                provider_type, is_streaming, cost_multiplier, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)"
+                provider_type, is_streaming, cost_multiplier, created_at, reasoning_effort,
+                pricing_tier
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
         );
         let affected_rows = conn
             .execute(
@@ -222,6 +244,8 @@ impl<'a> UsageLogger<'a> {
                     log.is_streaming as i64,
                     log.cost_multiplier,
                     created_at,
+                    self.reasoning_effort,
+                    log.pricing_tier,
                 ],
             )
             .map_err(|e| AppError::Database(format!("记录请求日志失败: {e}")))?;
@@ -306,6 +330,7 @@ impl<'a> UsageLogger<'a> {
             provider_type,
             is_streaming,
             cost_multiplier: "1.0".to_string(),
+            pricing_tier: None,
         };
 
         self.log_request(&log)
@@ -341,13 +366,13 @@ impl<'a> UsageLogger<'a> {
         }
     }
 
-    /// 计算并记录请求
+    /// 计算并记录请求。`rates` 是供应商的计费倍率和峰谷时段，Codex Fast 加价在这里叠上。
     #[allow(clippy::too_many_arguments)]
     pub fn log_with_calculation(
         &self,
         request_id: String,
         provider_id: String,
-        multiplier: Decimal,
+        rates: impl Into<BillingRates>,
         app_type: String,
         model: String,
         request_model: String,
@@ -360,6 +385,23 @@ impl<'a> UsageLogger<'a> {
         provider_type: Option<String>,
         is_streaming: bool,
     ) -> Result<(), AppError> {
+        let rates = rates.into();
+        let multiplier = super::codex_pricing::proxy_multiplier(
+            &app_type,
+            &pricing_model,
+            self.fast,
+            rates.multiplier,
+        );
+        // 按开始时间分时段：日志在请求结束时才记
+        let started_at = chrono::Utc::now().timestamp() - (latency_ms / 1000) as i64;
+        let peak_tier = peak_pricing::tier(rates.peak, &pricing_model, started_at);
+        let pricing_tier = super::codex_pricing::pricing_tier(
+            &app_type,
+            &pricing_model,
+            self.fast,
+            usage.input_tokens,
+        )
+        .or(peak_tier.map(PeakTier::as_str));
         let mut pricing = self.get_model_pricing(&pricing_model)?;
         if let Some(price) = pricing.as_mut() {
             super::codex_pricing::adjust_context(
@@ -368,6 +410,9 @@ impl<'a> UsageLogger<'a> {
                 &pricing_model,
                 usage.input_tokens,
             );
+            if let Some(tier) = peak_tier {
+                peak_pricing::adjust(price, &pricing_model, tier);
+            }
         }
 
         let has_usage = usage.input_tokens > 0
@@ -399,6 +444,7 @@ impl<'a> UsageLogger<'a> {
             provider_type,
             is_streaming,
             cost_multiplier: multiplier.normalize().to_string(),
+            pricing_tier,
         };
 
         self.log_request(&log)
@@ -408,6 +454,77 @@ impl<'a> UsageLogger<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rust_decimal::Decimal;
+
+    #[test]
+    fn peak_tier_follows_the_request_start_and_stacks_with_the_multiplier() -> Result<(), AppError>
+    {
+        let db = Database::memory()?;
+        let mut provider = crate::provider::Provider::with_id(
+            "ds".into(),
+            "DeepSeek".into(),
+            serde_json::json!({"env": {"ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic"}}),
+            None,
+        );
+        provider.meta = Some(crate::provider::ProviderMeta {
+            billing_multiplier: Some("0.5".into()),
+            ..Default::default()
+        });
+        let mut disabled = provider.clone();
+        disabled.meta.as_mut().unwrap().peak_pricing = Some(false);
+        for (id, provider, start, model) in [
+            ("peak", &provider, "2026-12-18T02:00:00Z", "deepseek-v4-pro"),
+            ("off", &provider, "2026-12-18T04:00:00Z", "deepseek-v4-pro"),
+            (
+                "disabled",
+                &disabled,
+                "2026-12-18T04:00:00Z",
+                "deepseek-v4-pro",
+            ),
+            ("other", &provider, "2026-12-18T04:00:00Z", "deepseek-v3.2"),
+        ] {
+            let start = chrono::DateTime::parse_from_rfc3339(start).unwrap();
+            let elapsed = chrono::Utc::now().timestamp() - start.timestamp();
+            UsageLogger::new(&db).log_with_calculation(
+                id.into(),
+                "ds".into(),
+                crate::provider::billing_rates(provider),
+                "claude".into(),
+                model.into(),
+                model.into(),
+                model.into(),
+                TokenUsage {
+                    input_tokens: 1000000,
+                    ..Default::default()
+                },
+                elapsed as u64 * 1000,
+                None,
+                200,
+                None,
+                None,
+                false,
+            )?;
+        }
+        let conn = crate::database::lock_conn!(db.conn);
+        for (id, tier, total) in [
+            ("peak", Some("peak"), Some(0.66)),
+            ("off", Some("off_peak"), Some(0.33)),
+            ("disabled", None, Some(0.66)),
+            ("other", None, None),
+        ] {
+            let (stored, cost): (Option<String>, f64) = conn.query_row(
+                "SELECT pricing_tier, CAST(total_cost_usd AS REAL) FROM proxy_request_logs
+                 WHERE request_id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            assert_eq!(stored.as_deref(), tier, "{id}");
+            if let Some(total) = total {
+                assert!((cost - total).abs() < 1e-9, "{id}: {cost}");
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn billing_multiplier_applies_to_all_models_and_preserves_history() -> Result<(), AppError> {
@@ -555,7 +672,102 @@ mod tests {
             provider_type: Some("codex".to_string()),
             is_streaming: true,
             cost_multiplier: "1".to_string(),
+            pricing_tier: None,
         }
+    }
+
+    #[test]
+    fn codex_surcharges_are_labelled_and_stack_on_the_provider_multiplier() -> Result<(), AppError>
+    {
+        let db = Database::memory()?;
+        let log = |id: &str, fast: bool, input_tokens: u32| {
+            UsageLogger::new(&db).with_fast(fast).log_with_calculation(
+                id.to_string(),
+                "provider-1".into(),
+                Decimal::new(15, 1),
+                "codex".into(),
+                "gpt-6.3-astra".into(),
+                "gpt-6.3-astra".into(),
+                "gpt-6.3-astra".into(),
+                TokenUsage {
+                    input_tokens,
+                    output_tokens: 5,
+                    ..Default::default()
+                },
+                10,
+                None,
+                200,
+                None,
+                None,
+                false,
+            )
+        };
+        log("standard", false, 10)?;
+        log("fast", true, 10)?;
+        log("both", true, 300_000)?;
+        log("long", false, 300_000)?;
+
+        for (id, multiplier, tier) in [
+            ("standard", "1.5", None),
+            ("fast", "3", Some("fast")),
+            ("both", "3", Some("fast,long_context")),
+            ("long", "1.5", Some("long_context")),
+        ] {
+            let detail = db.get_request_detail(id)?.expect("logged request");
+            assert_eq!(detail.cost_multiplier, multiplier, "{id}");
+            assert_eq!(detail.pricing_tier.as_deref(), tier, "{id}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_codex_session_rows_get_a_derived_tier() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        crate::database::lock_conn!(db.conn).execute_batch(
+            "INSERT INTO proxy_request_logs (request_id, provider_id, app_type, model,
+                input_tokens, input_token_semantics, cost_multiplier, latency_ms, status_code,
+                created_at, data_source)
+             VALUES
+                ('session-fast', '_codex_session', 'codex', 'gpt-6.3-astra', 10, 1, '2', 0, 200, 1, 'codex_session'),
+                ('session-long', '_codex_session', 'codex', 'gpt-6.3-astra', 300000, 1, '1', 0, 200, 2, 'codex_session'),
+                ('proxy-two', 'provider-1', 'codex', 'gpt-6.3-astra', 10, 1, '2', 0, 200, 3, 'proxy');",
+        )?;
+        for (id, tier) in [
+            ("session-fast", Some("fast")),
+            ("session-long", Some("long_context")),
+            // A routed ×2 may be the provider's own multiplier.
+            ("proxy-two", None),
+        ] {
+            let detail = db.get_request_detail(id)?.expect("stored request");
+            assert_eq!(detail.pricing_tier.as_deref(), tier, "{id}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_reasoning_effort_round_trips_through_usage_queries() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        UsageLogger::new(&db)
+            .with_reasoning_effort(Some("xhigh"))
+            .log_request(&request_log("with-effort", 10))?;
+        UsageLogger::new(&db).log_request(&request_log("without-effort", 20))?;
+
+        let logs =
+            db.get_request_logs(&crate::services::usage_stats::LogFilters::default(), 0, 20)?;
+        assert_eq!(logs.total, 2);
+        for log in logs.data {
+            let expected = (log.request_id == "with-effort").then_some("xhigh");
+            assert_eq!(log.reasoning_effort.as_deref(), expected);
+            let detail = db.get_request_detail(&log.request_id)?.unwrap();
+            assert_eq!(detail.reasoning_effort.as_deref(), expected);
+            let json = serde_json::to_value(&detail).unwrap();
+            assert_eq!(
+                json.get("reasoningEffort")
+                    .and_then(serde_json::Value::as_str),
+                expected
+            );
+        }
+        Ok(())
     }
 
     #[test]
@@ -869,6 +1081,7 @@ mod tests {
             provider_type: Some("grokbuild".to_string()),
             is_streaming: false,
             cost_multiplier: "1".to_string(),
+            pricing_tier: None,
         };
 
         logger.log_request(&log)?;

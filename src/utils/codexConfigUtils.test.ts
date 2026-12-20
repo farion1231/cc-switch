@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   codexApiFormatFromWireApi,
   isCodexAnthropicWireApi,
+  isCodexGeminiNativeWireApi,
   extractCodexBaseUrl,
   extractCodexExperimentalBearerToken,
   extractCodexModelName,
@@ -32,6 +33,17 @@ describe("Codex wire API helpers", () => {
     }
     expect(codexApiFormatFromWireApi("responses")).toBe("openai_responses");
     expect(codexApiFormatFromWireApi("chat_completions")).toBe("openai_chat");
+    for (const wireApi of [
+      "gemini_native",
+      "gemini-native",
+      "gemini",
+      "google_generative_ai",
+      "google-generative-ai",
+    ]) {
+      expect(isCodexGeminiNativeWireApi(wireApi)).toBe(true);
+      expect(codexApiFormatFromWireApi(wireApi)).toBe("gemini_native");
+    }
+    expect(isCodexGeminiNativeWireApi("responses")).toBe(false);
   });
 });
 

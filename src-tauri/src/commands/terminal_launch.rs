@@ -1807,15 +1807,20 @@ fn launch_linux_terminal(script_file: &std::path::Path) -> Result<(), String> {
     Err(last_error)
 }
 
-/// Check if a command exists using `which`
+/// 在 PATH 里查命令，不调用外部 `which`（Arch 的 base 默认不带）
 #[cfg(target_os = "linux")]
 fn which_command(cmd: &str) -> bool {
-    use std::process::Command;
-    Command::new("which")
-        .arg(cmd)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    std::env::var_os("PATH").is_some_and(|path| command_in_path(cmd, &path))
+}
+
+#[cfg(target_os = "linux")]
+fn command_in_path(cmd: &str, path: &std::ffi::OsStr) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::env::split_paths(path).any(|dir| {
+        dir.join(cmd)
+            .metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    })
 }
 
 /// Windows: 根据用户首选终端启动
@@ -3191,6 +3196,25 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn command_in_path_finds_only_executable_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("my-term");
+        std::fs::write(&exe, "").unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.path().join("not-exe"), "").unwrap();
+        std::fs::create_dir(dir.path().join("a-dir")).unwrap();
+
+        let path = std::env::join_paths(["/nonexistent", dir.path().to_str().unwrap()]).unwrap();
+        assert!(command_in_path("my-term", &path));
+        assert!(!command_in_path("not-exe", &path));
+        assert!(!command_in_path("a-dir", &path));
+        assert!(!command_in_path("missing", &path));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn linux_terminal_candidates_include_system_launchers() {
         let candidates = linux_terminal_candidates(None);
 
@@ -3716,13 +3740,17 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
         let rc_marker = tmp.path().join("rc-ran");
+        // A login shell can prepend system paths (macOS path_helper). Put the stub first
+        // from the rc itself so an installed agy never receives the fixture arguments.
+        let fixture_path = format!("{}:/usr/bin:/bin", bin.display());
         // A user rc that exports its own Gemini variables must not win.
         // The marker proves the rc file actually ran.
         std::fs::write(
             home.join(rc_name),
             format!(
-                "set -a\nexport GEMINI_API_KEY=from-rc\nexport GOOGLE_GEMINI_BASE_URL=https://rc.test\ntouch '{}'\n",
-                rc_marker.display()
+                "export PATH={}\nset -a\nexport GEMINI_API_KEY=from-rc\nexport GOOGLE_GEMINI_BASE_URL=https://rc.test\ntouch {}\n",
+                shell_single_quote(&fixture_path),
+                shell_single_quote(&rc_marker.to_string_lossy())
             ),
         )
         .unwrap();
@@ -3755,7 +3783,7 @@ mod tests {
         let status = std::process::Command::new("sh")
             .arg(&script)
             .env("HOME", &home)
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("PATH", &fixture_path)
             .env("GEMINI_API_KEY", "from-gui")
             .status()
             .unwrap();
