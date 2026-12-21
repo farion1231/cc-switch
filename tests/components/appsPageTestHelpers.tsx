@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   settings: {} as {
     visibleApps?: Record<string, boolean>;
+    manualVisibleApps?: string[];
     appOrder?: string[];
     preferredTerminal?: string;
   },

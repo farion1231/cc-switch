@@ -1,8 +1,10 @@
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { useQueries } from "@tanstack/react-query";
 import type { AppId } from "@/lib/api";
 import * as authApi from "@/lib/api/auth";
 import type { ManagedAuthProvider } from "@/lib/api/auth";
+import { useVisibleApps } from "@/hooks/useVisibleApps";
 import { useProxyStatusQuery } from "@/lib/query/proxy";
 import { proxyApi } from "@/lib/api/proxy";
 import { useSettingsQuery } from "@/lib/query";
@@ -30,18 +32,20 @@ const MANAGED_AUTH_PROVIDERS: ManagedAuthProvider[] = [
  * 侧栏需要的状态：每个应用的模式标签和提醒、今日花费与 Token、授权中心是否有账号要重新登录。
  */
 export function useSidebarStatus() {
+  const { i18n } = useTranslation();
   const { data: settings } = useSettingsQuery();
+  const { visibleApps } = useVisibleApps(settings, i18n?.language);
   const { data: proxyStatus } = useProxyStatusQuery();
   const visibleAuthTargets = useMemo(() => {
     const { visibleSections } = resolveAuthSections({
-      visibleApps: settings?.visibleApps,
+      visibleApps,
       appOrder: settings?.appOrder,
       authSectionOrder: settings?.authSectionOrder,
       hiddenAuthSections: settings?.hiddenAuthSections,
     });
     return new Set<string>(visibleSections.map((section) => section.target));
   }, [
-    settings?.visibleApps,
+    visibleApps,
     settings?.appOrder,
     settings?.authSectionOrder,
     settings?.hiddenAuthSections,

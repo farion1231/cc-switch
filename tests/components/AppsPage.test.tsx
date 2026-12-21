@@ -1026,6 +1026,117 @@ describe("AppsPage visibility column", () => {
     });
   });
 
+  it("defaults uninstalled app switches to off while allowing manual enable and disable", async () => {
+    vi.resetModules();
+    missing.add("codex");
+    mocks.updateSettings.mockReset();
+    mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    await renderApps();
+
+    const codexSwitch = card("Codex").getByRole("switch", {
+      name: /appsPage\.showInSidebar/,
+    });
+    expect(codexSwitch).not.toBeChecked();
+    expect(codexSwitch).toBeEnabled();
+
+    fireEvent.click(codexSwitch);
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      visibleApps: expect.objectContaining({ codex: true }),
+      manualVisibleApps: ["codex"],
+    });
+    expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+      visibleApps: expect.objectContaining({ codex: true }),
+      manualVisibleApps: ["codex"],
+    });
+  });
+
+  it("keeps a manually enabled uninstalled app on and clears manualVisibleApps when toggled off", async () => {
+    vi.resetModules();
+    missing.add("codex");
+    mocks.settings = {
+      visibleApps: { claude: true, codex: true },
+      manualVisibleApps: ["codex"],
+    };
+    mocks.updateSettings.mockReset();
+    mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    try {
+      await renderApps();
+      const codexSwitch = card("Codex").getByRole("switch", {
+        name: /appsPage\.showInSidebar/,
+      });
+      expect(codexSwitch).toBeChecked();
+
+      fireEvent.click(codexSwitch);
+      expect(mocks.updateSettings).toHaveBeenCalledWith({
+        visibleApps: expect.objectContaining({ codex: false }),
+        manualVisibleApps: undefined,
+      });
+      expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+        visibleApps: expect.objectContaining({ codex: false }),
+        manualVisibleApps: undefined,
+      });
+    } finally {
+      mocks.settings = {};
+    }
+  });
+
+  it("keeps one fallback app visible and disabled when no apps are installed", async () => {
+    vi.resetModules();
+    const { TOOL_NAMES } = await import("@/components/apps/useToolManagement");
+    for (const tool of TOOL_NAMES) missing.add(tool);
+    mocks.desktopStatus = {
+      supported: true,
+      installed: false,
+      configured: false,
+    };
+    mocks.getConfigStatus.mockResolvedValue({ exists: false, path: "" });
+    mocks.isDesktopAppInstalled.mockResolvedValue(false);
+
+    await renderApps();
+
+    const claudeSwitch = card("Claude Code").getByRole("switch", {
+      name: /appsPage\.showInSidebar/,
+    });
+    const codexSwitch = card("Codex").getByRole("switch", {
+      name: /appsPage\.showInSidebar/,
+    });
+    expect(claudeSwitch).toBeChecked();
+    expect(claudeSwitch).toBeDisabled();
+    expect(codexSwitch).not.toBeChecked();
+    expect(codexSwitch).toBeEnabled();
+  });
+
+  it("does not auto-enable an uninstalled app after installing it", async () => {
+    vi.resetModules();
+    missing.add("codex");
+    mocks.settings = {
+      visibleApps: Object.fromEntries(
+        APP_IDS.map((app) => [app, app !== "codex"]),
+      ),
+    };
+    try {
+      await renderApps();
+      expect(rowApps("appsPage.sectionNotInstalled")).toContain("codex");
+      expect(
+        card("Codex").getByRole("switch", { name: /appsPage\.showInSidebar/ }),
+      ).not.toBeChecked();
+
+      // Simulate installing codex and re-checking versions.
+      missing.delete("codex");
+      await userEvent.click(
+        screen.getByRole("button", { name: /appsPage\.checkUpdates/ }),
+      );
+      await waitFor(() =>
+        expect(rowApps("appsPage.sectionInstalled")).toContain("codex"),
+      );
+      expect(
+        card("Codex").getByRole("switch", { name: /appsPage\.showInSidebar/ }),
+      ).not.toBeChecked();
+    } finally {
+      mocks.settings = {};
+    }
+  });
+
   it("keeps CodeBuddy on when it is the last visible app", async () => {
     vi.resetModules();
     mocks.updateSettings.mockReset();

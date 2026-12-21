@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { workbuddyAppName, workbuddyEdition } from "@/config/workbuddy";
+import { useVisibleApps } from "@/hooks/useVisibleApps";
 import { settingsApi, type AuthCenterTarget } from "@/lib/api";
 import { useSettingsQuery } from "@/lib/query/queries";
 import { toast } from "@/lib/toast";
@@ -169,16 +170,18 @@ export function AuthSectionsControl({
     workbuddyEdition(settings, i18n.language),
   );
 
+  const { visibleApps } = useVisibleApps(settings, i18n?.language);
+
   const { orderedEligible } = useMemo(
     () =>
       resolveAuthSections({
-        visibleApps: settings?.visibleApps,
+        visibleApps,
         appOrder: settings?.appOrder,
         authSectionOrder: settings?.authSectionOrder,
         hiddenAuthSections: settings?.hiddenAuthSections,
       }),
     [
-      settings?.visibleApps,
+      visibleApps,
       settings?.appOrder,
       settings?.authSectionOrder,
       settings?.hiddenAuthSections,

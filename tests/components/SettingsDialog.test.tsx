@@ -12,7 +12,6 @@ import type { ComponentProps } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { SettingsPage } from "@/components/settings/SettingsPage";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
-import { orderAppIds } from "@/config/appConfig";
 import { APP_IDS } from "@/config/appSpecs";
 import { writeInstalledAppsCache } from "@/hooks/useAppDisplayOrder";
 import { createTestQueryClient } from "../utils/testQueryClient";
@@ -691,7 +690,7 @@ describe("SettingsPage", () => {
       expect(document.activeElement).toBe(buttons[0]);
     });
 
-    it("orders app config cards and side nav identically to AppsPage (installed first in appOrder)", () => {
+    it("filters uninstalled apps by default and shows manually enabled uninstalled apps after the separator", () => {
       const installedMap = Object.fromEntries(
         APP_IDS.map((id) => [id, id === "codex" || id === "pi"]),
       ) as Record<(typeof APP_IDS)[number], boolean>;
@@ -703,15 +702,37 @@ describe("SettingsPage", () => {
           appOrder: ["pi", "codex", "claude"],
         },
       });
-      const { container } = renderSettingsPage({ section: "appConfig" });
+      const { container, rerenderWith } = renderSettingsPage({
+        section: "appConfig",
+      });
 
-      const expectedBaseOrder = orderAppIds(["pi", "codex", "claude"]);
-      const expectedOrder = [
-        ...expectedBaseOrder.filter((id) => installedMap[id]),
-        ...expectedBaseOrder.filter((id) => !installedMap[id]),
-      ];
+      // Uninstalled apps are hidden by default: only installed visible apps appear, without a separator.
+      const defaultSectionIds = Array.from(
+        container.querySelectorAll('section[id^="app-config-"]'),
+      ).map((el) => el.id.replace("app-config-", ""));
+      expect(defaultSectionIds).toEqual(["pi", "codex"]);
 
-      // Both AppConfigSection cards and AppConfigSideNav icons follow the exact same order
+      const defaultNav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      expect(
+        within(defaultNav)
+          .getAllByRole("button")
+          .map((button) => button.getAttribute("data-app-nav")),
+      ).toEqual(["pi", "codex"]);
+      expect(within(defaultNav).queryByRole("separator")).toBeNull();
+
+      // When an uninstalled app (claude) is manually enabled, it appears after the separator.
+      settingsMock = createSettingsMock({
+        settings: {
+          ...savedSettings,
+          appOrder: ["pi", "codex", "claude"],
+          manualVisibleApps: ["claude"],
+        },
+      });
+      rerenderWith({ section: "appConfig" });
+
+      const expectedOrder = ["pi", "codex", "claude"];
       const sectionIds = Array.from(
         container.querySelectorAll('section[id^="app-config-"]'),
       ).map((el) => el.id.replace("app-config-", ""));
@@ -729,7 +750,7 @@ describe("SettingsPage", () => {
       const separator = within(nav).getByRole("separator");
       expect(separator).toBeInTheDocument();
 
-      // Installed apps (pi, codex) precede the separator; uninstalled apps follow it
+      // Installed apps (pi, codex) precede the separator; manually enabled uninstalled apps follow it
       const lastInstalledBtn = buttons[1];
       const firstUninstalledBtn = buttons[2];
       expect(
@@ -745,7 +766,7 @@ describe("SettingsPage", () => {
       fireEvent.keyDown(lastInstalledBtn, { key: "ArrowDown" });
       expect(document.activeElement).toBe(firstUninstalledBtn);
 
-      // Scrollspy tracks the reordered list (bottom reaches last item in expectedOrder)
+      // Scrollspy tracks the filtered & ordered list (bottom reaches last item in expectedOrder)
       const scrollContainer =
         container.querySelector<HTMLDivElement>("#main-content")!;
       Object.defineProperties(scrollContainer, {
@@ -761,6 +782,35 @@ describe("SettingsPage", () => {
         "aria-current",
         "location",
       );
+    });
+
+    it("keeps one fallback app in appConfig when 0 apps are installed", () => {
+      const installedMap = Object.fromEntries(
+        APP_IDS.map((id) => [id, false]),
+      ) as Record<(typeof APP_IDS)[number], boolean>;
+      writeInstalledAppsCache(installedMap);
+
+      settingsMock = createSettingsMock({
+        settings: {
+          ...savedSettings,
+          appOrder: ["codex", "claude"],
+        },
+      });
+      const { container } = renderSettingsPage({ section: "appConfig" });
+
+      const sectionIds = Array.from(
+        container.querySelectorAll('section[id^="app-config-"]'),
+      ).map((el) => el.id.replace("app-config-", ""));
+      expect(sectionIds).toEqual(["codex"]);
+
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      expect(
+        within(nav)
+          .getAllByRole("button")
+          .map((button) => button.getAttribute("data-app-nav")),
+      ).toEqual(["codex"]);
     });
 
     it("shows top/bottom overflow cues and step-scrolls when the dock overflows", () => {

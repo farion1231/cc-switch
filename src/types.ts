@@ -534,8 +534,10 @@ export interface Settings {
   // 官方账号额度只在手动刷新时查询（授权中心开关，#8990；默认自动查询）
   officialQuotaManualOnly?: boolean;
 
-  // 主页面显示的应用（默认全部显示）
+  // 主页面显示的应用（已安装默认显示、未安装默认关闭）
   visibleApps?: VisibleApps;
+  // 未安装状态下由用户手动开启显示的应用 ID；安装后会由同步逻辑清理
+  manualVisibleApps?: string[];
   // 应用页和侧栏的应用顺序（应用 ID，拖动排序后写入；缺的应用按默认顺序插回）
   appOrder?: string[];
   // Auth Center section IDs explicitly hidden by the user

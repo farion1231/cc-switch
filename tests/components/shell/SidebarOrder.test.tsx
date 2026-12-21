@@ -61,14 +61,16 @@ const renderSidebar = (
 
 describe("Sidebar app ordering", () => {
   beforeEach(() => {
+    localStorage.removeItem("cc-switch-cache:installed-apps");
     localStorage.setItem("cc-switch-sidebar-collapsed", "false");
   });
 
   afterEach(() => {
+    localStorage.removeItem("cc-switch-cache:installed-apps");
     localStorage.removeItem("cc-switch-sidebar-collapsed");
   });
 
-  it("matches AppsPage order: installed visible apps first in appOrder, then uninstalled visible apps", () => {
+  it("hides uninstalled apps by default and orders installed visible apps in appOrder", () => {
     const installedMap = Object.fromEntries(
       APP_IDS.map((id) => [id, id === "pi" || id === "codex"]),
     ) as Record<(typeof APP_IDS)[number], boolean>;
@@ -91,12 +93,49 @@ describe("Sidebar app ordering", () => {
           ?.getAttribute("data-app-glyph"),
       );
 
-    const baseOrder = orderAppIds(appOrder).filter((id) => visibleApps[id]);
-    const expectedOrder = [
-      ...baseOrder.filter((id) => installedMap[id]),
-      ...baseOrder.filter((id) => !installedMap[id]),
-    ];
-    expect(renderedIds).toEqual(expectedOrder);
+    expect(renderedIds).toEqual(["pi", "codex"]);
+  });
+
+  it("shows manually enabled uninstalled apps after installed apps in appOrder", () => {
+    const installedMap = Object.fromEntries(
+      APP_IDS.map((id) => [id, id === "pi" || id === "codex"]),
+    ) as Record<(typeof APP_IDS)[number], boolean>;
+    writeInstalledAppsCache(installedMap);
+
+    const appOrder = ["pi", "codex", "claude", "gemini"];
+    renderSidebar({ appOrder, manualVisibleApps: ["gemini", "claude"] });
+
+    const appsGroup = screen.getByRole("group", { name: "nav.appsGroup" });
+    const renderedIds = within(appsGroup)
+      .getAllByRole("button")
+      .map((button) =>
+        button
+          .querySelector("[data-app-glyph]")
+          ?.getAttribute("data-app-glyph"),
+      );
+
+    expect(renderedIds).toEqual(["pi", "codex", "claude", "gemini"]);
+  });
+
+  it("keeps one fallback app in the sidebar when 0 apps are installed", () => {
+    const installedMap = Object.fromEntries(
+      APP_IDS.map((id) => [id, false]),
+    ) as Record<(typeof APP_IDS)[number], boolean>;
+    writeInstalledAppsCache(installedMap);
+
+    const appOrder = ["codex", "claude"];
+    renderSidebar({ appOrder });
+
+    const appsGroup = screen.getByRole("group", { name: "nav.appsGroup" });
+    const renderedIds = within(appsGroup)
+      .getAllByRole("button")
+      .map((button) =>
+        button
+          .querySelector("[data-app-glyph]")
+          ?.getAttribute("data-app-glyph"),
+      );
+
+    expect(renderedIds).toEqual(["codex"]);
   });
 
   it("falls back to appOrder when installation status has not been cached yet", () => {
@@ -139,10 +178,6 @@ describe("Sidebar app ordering", () => {
       writeInstalledAppsCache(installedMap);
     });
 
-    const baseOrder = orderAppIds(appOrder);
-    expect(getIds()).toEqual([
-      "claude",
-      ...baseOrder.filter((id) => id !== "claude"),
-    ]);
+    expect(getIds()).toEqual(["claude"]);
   });
 });

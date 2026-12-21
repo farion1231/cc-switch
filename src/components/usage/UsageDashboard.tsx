@@ -50,8 +50,7 @@ import {
 } from "@/lib/query/usage";
 import { useSettingsQuery } from "@/lib/query";
 import type { AppId } from "@/lib/api/types";
-import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
-import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
+import { useVisibleApps } from "@/hooks/useVisibleApps";
 import { useUsageEventBridge } from "@/hooks/useUsageEventBridge";
 import { useUsageAutoRefresh } from "@/hooks/useUsageAutoRefresh";
 import { usageApi } from "@/lib/api/usage";
@@ -569,16 +568,15 @@ export function UsageDashboard({
   // DeepSeek Harness（Web 与 Desktop 的会话用量合并记在 dsh 下）在 Desktop 显示时也算，
   // 当前选中的即使被隐藏也留着，免得筛选状态无处可见
   const { data: settings } = useSettingsQuery();
-  const { orderedApps } = useAppDisplayOrder(settings, i18n?.language);
+  const { orderedApps, visibleApps } = useVisibleApps(settings, i18n?.language);
   const filterApps = useMemo(() => {
-    const visible = { ...DEFAULT_VISIBLE_APPS, ...settings?.visibleApps };
     const rank = new Map(orderedApps.map((app, index) => [app, index]));
     const position = (apps: readonly AppId[]) =>
       Math.min(...apps.map((app) => rank.get(app) ?? Infinity));
     return KNOWN_APP_TYPES.flatMap((app) => {
       const sourceApps: readonly AppId[] =
         app === "claude" ? ["claude", "claude-desktop"] : [app];
-      const shownApps = sourceApps.filter((id) => visible[id]);
+      const shownApps = sourceApps.filter((id) => visibleApps[id]);
       if (shownApps.length === 0 && app !== appType) return [];
       return [
         {
@@ -589,7 +587,7 @@ export function UsageDashboard({
     })
       .sort((a, b) => a.position - b.position)
       .map(({ app }) => app);
-  }, [settings?.visibleApps, orderedApps, appType]);
+  }, [visibleApps, orderedApps, appType]);
   const appFilterIndicator = useSlidingIndicator<HTMLDivElement>(
     '[aria-pressed="true"]',
     `${appType}:${filterApps.join(",")}`,

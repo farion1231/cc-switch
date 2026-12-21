@@ -52,15 +52,17 @@ import type {
   ToolInstallation,
   ToolInstallationReport,
 } from "@/lib/api/settings";
-import type { VisibleApps } from "@/types";
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { orderAppIds } from "@/config/appConfig";
 import {
   getDesktopAppStatus,
   isToolPresent,
   resolveCliInstalledStatus,
-  useAppDisplayOrder,
   useWorkbuddyStatus,
 } from "@/hooks/useAppDisplayOrder";
+import {
+  buildVisibilitySettingsUpdate,
+  useVisibleApps,
+} from "@/hooks/useVisibleApps";
 import { useSettings } from "@/hooks/useSettings";
 import { toast } from "@/lib/toast";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -377,9 +379,15 @@ export function AppsPage() {
     staleTime: 30_000,
   });
 
-  // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
-  const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
-    useAppDisplayOrder(settings, i18n.language, { workbuddyStatusEnabled });
+  // 与侧栏、应用配置共用探测结果、可见状态及冷启动缓存，避免查询尚未完成时顺序或开关状态不同。
+  const {
+    orderedApps,
+    installedApps,
+    notInstalledApps,
+    hasInstalledGrouping,
+    visibleApps,
+    visibleCount,
+  } = useVisibleApps(settings, i18n.language, { workbuddyStatusEnabled });
   // 拖动仍更新完整的基准顺序，分组只影响展示。
   const appOrder = orderAppIds(settings?.appOrder);
   const toRow = (app: AppId): Row =>
@@ -459,22 +467,32 @@ export function AppsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tools.toolDiagnostics]);
 
-  const visibleApps: VisibleApps = {
-    ...DEFAULT_VISIBLE_APPS,
-    ...settings?.visibleApps,
-  };
-  const visibleCount = Object.values(visibleApps).filter(Boolean).length;
-
   const setVisible = (app: AppId, visible: boolean) => {
     if (!settings) return;
     // 至少留一个应用在侧栏
     if (!visible && visibleCount <= 1) return;
-    const next = { ...visibleApps, [app]: visible };
-    const previous = settings.visibleApps;
-    updateSettings({ visibleApps: next });
-    void autoSaveSettings({ visibleApps: next }).catch(() =>
-      updateSettings({ visibleApps: previous }),
-    );
+    const { visibleApps: next, manualVisibleApps: nextManual } =
+      buildVisibilitySettingsUpdate({
+        app,
+        visible,
+        visibleApps,
+        manualVisibleApps: settings.manualVisibleApps,
+        installedApps,
+        hasInstalledGrouping,
+      });
+    const includeManual =
+      nextManual !== undefined || settings.manualVisibleApps !== undefined;
+    const updates = includeManual
+      ? { visibleApps: next, manualVisibleApps: nextManual }
+      : { visibleApps: next };
+    const previous = includeManual
+      ? {
+          visibleApps: settings.visibleApps,
+          manualVisibleApps: settings.manualVisibleApps,
+        }
+      : { visibleApps: settings.visibleApps };
+    updateSettings(updates);
+    void autoSaveSettings(updates).catch(() => updateSettings(previous));
   };
 
   const visibilitySwitch = (app: AppId) => (

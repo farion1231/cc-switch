@@ -15,6 +15,7 @@ import type { AuthCenterTarget } from "@/lib/api";
 import { ToggleCard } from "@/components/settings/auth/ToggleCard";
 import { AutoQuotaToggle } from "@/components/settings/auth/AutoQuotaToggle";
 import { resolveAuthSections } from "@/components/settings/auth/authSectionOrder";
+import { useVisibleApps } from "@/hooks/useVisibleApps";
 import { useSettingsQuery } from "@/lib/query";
 
 interface AuthCenterPanelProps {
@@ -91,9 +92,10 @@ const AUTH_CARD_RENDERERS: Record<
 };
 
 function useOrderedAuthCards(pinned: AuthCenterTarget | null | undefined) {
+  const { i18n } = useTranslation();
   const { data: settings } = useSettingsQuery();
+  const { visibleApps } = useVisibleApps(settings, i18n?.language);
   const appOrder = settings?.appOrder;
-  const visibleApps = settings?.visibleApps;
   const authSectionOrder = settings?.authSectionOrder;
   const hiddenAuthSections = settings?.hiddenAuthSections;
   return useMemo(

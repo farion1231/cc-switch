@@ -20,7 +20,7 @@ import {
   Search,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { Provider, VisibleApps } from "@/types";
+import type { Provider } from "@/types";
 import { KNOWN_APP_TYPES, type AppTypeFilter } from "@/types/usage";
 import type { EnvConflict } from "@/types/env";
 import type { SubscriptionQuota } from "@/types/subscription";
@@ -138,7 +138,17 @@ import {
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
+import { isTauriRuntime } from "@/hooks/useAppDisplayOrder";
+import {
+  areStringListsEqual,
+  areVisibleAppsEqual,
+  buildVisibilitySettingsUpdate,
+  needsVisibleAppsSync,
+  normalizeManualVisibleApps,
+  resolveVisibleApps,
+  useVisibleApps,
+} from "@/hooks/useVisibleApps";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
 import { DesktopAppRestartHost } from "@/components/shell/DesktopAppRestartHost";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
@@ -312,26 +322,134 @@ function App() {
   // Windows 一律去掉系统标题栏，用页头里的应用内窗口按钮；Linux 由设置决定
   const useAppWindowControls =
     isWindows() || (isLinux() && (settingsData?.useAppWindowControls ?? false));
-  const visibleApps = useMemo<VisibleApps>(
-    () => ({
-      ...DEFAULT_VISIBLE_APPS,
-      ...settingsData?.visibleApps,
-    }),
-    [settingsData?.visibleApps],
+  const {
+    visibleApps,
+    visibleCount,
+    orderedApps,
+    installedApps,
+    hasInstalledGrouping,
+    isLiveResolved,
+    visibleOrderedApps,
+    normalizedManualVisibleApps,
+  } = useVisibleApps(settingsData, i18n.language);
+
+  const inTauri = isTauriRuntime();
+  const visibleSyncKey = useMemo(
+    () =>
+      JSON.stringify([
+        APP_IDS.map((app) => (visibleApps[app] ? 1 : 0)).join(""),
+        normalizedManualVisibleApps ?? [],
+      ]),
+    [visibleApps, normalizedManualVisibleApps],
   );
+  const syncVisibleSeqRef = useRef(0);
+  const syncingVisibleKeyRef = useRef<string | null>(null);
+  const failedVisibleKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!inTauri || !settingsData || !hasInstalledGrouping || !isLiveResolved) {
+      return;
+    }
+    if (
+      !needsVisibleAppsSync(
+        settingsData,
+        visibleApps,
+        normalizedManualVisibleApps,
+      )
+    ) {
+      failedVisibleKeyRef.current = null;
+      return;
+    }
+    if (
+      syncingVisibleKeyRef.current === visibleSyncKey ||
+      failedVisibleKeyRef.current === visibleSyncKey
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const seq = ++syncVisibleSeqRef.current;
+    syncingVisibleKeyRef.current = visibleSyncKey;
+    const expectedSavedVisible = settingsData.visibleApps;
+    const expectedSavedManual = settingsData.manualVisibleApps;
+
+    void (async () => {
+      try {
+        const current = await settingsApi.get();
+        if (cancelled) return;
+        const currentVisibleResolved = {
+          ...DEFAULT_VISIBLE_APPS,
+          ...current.visibleApps,
+        };
+        if (
+          !areVisibleAppsEqual(expectedSavedVisible, currentVisibleResolved) ||
+          !areStringListsEqual(expectedSavedManual, current.manualVisibleApps)
+        ) {
+          return;
+        }
+        const latestVisible = resolveVisibleApps({
+          visibleApps: current.visibleApps,
+          manualVisibleApps: current.manualVisibleApps,
+          orderedApps,
+          installedApps,
+          hasInstalledGrouping,
+        });
+        const latestManual = normalizeManualVisibleApps(
+          latestVisible,
+          installedApps,
+          hasInstalledGrouping,
+          current.manualVisibleApps,
+        );
+        if (!needsVisibleAppsSync(current, latestVisible, latestManual)) {
+          return;
+        }
+        await settingsApi.save({
+          ...current,
+          visibleApps: latestVisible,
+          manualVisibleApps: latestManual,
+        });
+        await queryClient.invalidateQueries({ queryKey: ["settings"] });
+      } catch (error) {
+        console.warn(
+          "[App] Failed to sync visible apps with install state",
+          error,
+        );
+        failedVisibleKeyRef.current = visibleSyncKey;
+      } finally {
+        if (syncVisibleSeqRef.current === seq) {
+          syncingVisibleKeyRef.current = null;
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (syncVisibleSeqRef.current === seq) {
+        syncingVisibleKeyRef.current = null;
+      }
+    };
+  }, [
+    inTauri,
+    settingsData,
+    hasInstalledGrouping,
+    isLiveResolved,
+    visibleApps,
+    normalizedManualVisibleApps,
+    visibleSyncKey,
+    orderedApps,
+    installedApps,
+    queryClient,
+  ]);
 
   const getFirstVisibleApp = (): AppId => {
-    return (
-      orderAppIds(settingsData?.appOrder).find((app) => visibleApps[app]) ??
-      "claude"
-    );
+    return visibleOrderedApps[0] ?? "claude";
   };
 
   useEffect(() => {
     if (!visibleApps[activeApp]) {
       setActiveApp(getFirstVisibleApp());
     }
-  }, [visibleApps, activeApp]);
+  }, [visibleApps, visibleOrderedApps, activeApp]);
 
   // 启动后把其他可见应用的供应商列表预取进缓存：第一次切过去直接有数据，不先画骨架
   const providersPrefetchedRef = useRef(false);
@@ -1462,13 +1580,22 @@ function App() {
   };
 
   const handleHideActiveApp = async () => {
-    const visibleCount = Object.values(visibleApps).filter(Boolean).length;
     if (visibleCount <= 1) return;
     try {
       const current = await settingsApi.get();
+      const { visibleApps: nextVisibleApps, manualVisibleApps: nextManual } =
+        buildVisibilitySettingsUpdate({
+          app: activeApp,
+          visible: false,
+          visibleApps,
+          manualVisibleApps: current.manualVisibleApps,
+          installedApps,
+          hasInstalledGrouping,
+        });
       await settingsApi.save({
         ...current,
-        visibleApps: { ...visibleApps, [activeApp]: false },
+        visibleApps: nextVisibleApps,
+        manualVisibleApps: nextManual,
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
     } catch (error) {
@@ -1533,7 +1660,7 @@ function App() {
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
-          disabled={Object.values(visibleApps).filter(Boolean).length <= 1}
+          disabled={visibleCount <= 1}
           onSelect={() => void handleHideActiveApp()}
         >
           {t("appPage.hideFromSidebar")}
