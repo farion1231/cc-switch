@@ -7,14 +7,16 @@
 //!   缓存，删掉后下次打开会话页会重建；关掉「搜索消息正文」时在库内清空正文，
 //!   会话元数据（`session_meta`）与库内状态保留。同一个文件可能同时被别的进程打开，
 //!   所以清空与损坏修复都优先在库内完成，删文件只是最后手段（spec「设计 4」）
-//! - 每条消息一行，只收用户与 Agent 的正文（Text 块）；思考、工具参数与输出、
-//!   注入内容（AGENTS.md、system-reminder…）不收
+//! - 每个范围一组三张表（spec「设计 4」）：`message_*` 收主会话里用户与 Agent 的正文
+//!   （Text 块）；`tool_*` 收主会话的工具行（调用标题、失败结果预览、子代理报告预览，入库前
+//!   遮盖凭据，见 `tool_rows`）；`agent_*` 收子来源（子代理转录）的正文。思考、工具参数全文、
+//!   成功的工具输出、注入内容（AGENTS.md、system-reminder…）不收
 //! - trigram 支持长词子串匹配；无正文、无位置信息的短词索引收录一字/两字，避免正文扫描
 //! - 增量：文件使用 `(mtime, len)`，SQLite 使用会话原始行 revision；没变的会话不再解析
 //!
-//! 原文只在 `message_body` 存一份；`message_text`（trigram）与 `message_short`（短词）
-//! 都是 contentless 表，只存倒排。三张表共用同一个 id：「源 id × 2^24 + 消息序号」，
-//! 重建一个会话时三张表按这个区间一起删除，不必扫全表。
+//! 每组里原文只在 `*_body` 存一份；`*_text`（trigram）与 `*_short`（短词）都是 contentless
+//! 表，只存倒排。九张表共用同一种 id：「源 id × 2^24 + 消息序号」，同一条消息的正文行与工具行
+//! 在各自的表里 id 相同；重建一个来源时九张表按这个区间一起删除，不必扫全表。
 
 use crate::sync_utils::MutexExt;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -40,12 +42,12 @@ const INDEX_FILE: &str = "session-index.db";
 /// 正文索引的格式版本（两层版本策略的第一层，存在 `user_version`）。只在正文索引的格式变化时
 /// 加一：FTS 表结构、分词方式、收录规则、rowid 编码。格式版本更低的库由有写入权的进程重建正文，
 /// 更高的库不读不写。其余改动（加列、加表、加 `index_state` 的 key）走 `schema` 的加列式迁移
-pub(super) const INDEX_VERSION: i64 = 5;
+pub(super) const INDEX_VERSION: i64 = 6;
 /// rowid 里留给消息序号的位数（单个会话最多 1600 万条消息，超出部分不收）
 const ROW_SHIFT: u32 = 24;
-const MAX_MESSAGES_PER_SOURCE: usize = 1 << ROW_SHIFT;
+pub(super) const MAX_MESSAGES_PER_SOURCE: usize = 1 << ROW_SHIFT;
 /// 单条消息收录的最大字符数
-const MAX_ROW_CHARS: usize = 20_000;
+pub(super) const MAX_ROW_CHARS: usize = 20_000;
 /// 一次查询最多返回的会话数
 pub const DEFAULT_LIMIT: usize = 200;
 /// 每个会话默认给几条摘录（[`SearchFilter::snippets_per_session`] 的默认值）
@@ -269,16 +271,112 @@ impl From<Fingerprint> for StoredFingerprint {
     }
 }
 
-/// 收录进索引的一条消息
+/// 收录进索引的一条消息（正文行或工具行）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageRow {
     /// 消息在会话里的序号（与 `load_messages` 的下标一致）
     pub index: usize,
-    /// `user` 或 `assistant`
+    /// 正文行：`user` 或 `assistant`；工具行：`assistant` 或 `tool`
     pub role: &'static str,
-    /// 截断到 `MAX_ROW_CHARS` 的原文
+    /// 截断到 `MAX_ROW_CHARS` 的原文（工具行是遮盖后的）
     pub text: String,
 }
+
+/// 一个来源要写进索引的全部行（spec「设计 3」「设计 4」）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceRows {
+    /// 主来源（会话文件本身）：正文行进 `message_*`，工具行进 `tool_*`
+    Main {
+        text: Vec<MessageRow>,
+        tool: Vec<MessageRow>,
+    },
+    /// 子来源（子代理转录）：只有正文行，进 `agent_*`；`indexed_sources` 里记上父会话的
+    /// `source_path` 与给 `show --agent` 用的标识
+    // 子来源的同步（T03）接入前只有测试在用
+    #[cfg_attr(not(test), allow(dead_code))]
+    Child {
+        parent_path: String,
+        agent: String,
+        text: Vec<MessageRow>,
+    },
+}
+
+impl SourceRows {
+    /// 主来源的行：[`message_rows`] 与 [`tool_rows`](super::tool_rows::tool_rows)
+    pub fn main(messages: &[SessionMessage]) -> Self {
+        Self::Main {
+            text: message_rows(messages),
+            tool: super::tool_rows::tool_rows(messages),
+        }
+    }
+
+    /// 子来源的行：只有 [`message_rows`]
+    // 子来源的同步（T03）接入前只有测试在用
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn child(
+        parent_path: impl Into<String>,
+        agent: impl Into<String>,
+        messages: &[SessionMessage],
+    ) -> Self {
+        Self::Child {
+            parent_path: parent_path.into(),
+            agent: agent.into(),
+            text: message_rows(messages),
+        }
+    }
+
+    /// `indexed_sources` 的 `(parent_path, agent)`；主来源都是 `None`
+    fn parent(&self) -> (Option<&str>, Option<&str>) {
+        match self {
+            Self::Main { .. } => (None, None),
+            Self::Child {
+                parent_path, agent, ..
+            } => (Some(parent_path.as_str()), Some(agent.as_str())),
+        }
+    }
+
+    /// 各组表与要写进去的行
+    fn groups(&self) -> Vec<(TableGroup, &[MessageRow])> {
+        match self {
+            Self::Main { text, tool } => {
+                vec![
+                    (TEXT_TABLES, text.as_slice()),
+                    (TOOL_TABLES, tool.as_slice()),
+                ]
+            }
+            Self::Child { text, .. } => vec![(AGENT_TABLES, text.as_slice())],
+        }
+    }
+}
+
+/// 一个范围的三张正文表（spec「设计 4」）：原文表与两张 contentless FTS 表，结构各组相同
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TableGroup {
+    body: &'static str,
+    text: &'static str,
+    short: &'static str,
+}
+
+/// 范围 text：主来源的正文行
+const TEXT_TABLES: TableGroup = TableGroup {
+    body: "message_body",
+    text: "message_text",
+    short: "message_short",
+};
+/// 范围 tool：主来源的工具行
+const TOOL_TABLES: TableGroup = TableGroup {
+    body: "tool_body",
+    text: "tool_text",
+    short: "tool_short",
+};
+/// 范围 agent：子来源的正文行
+const AGENT_TABLES: TableGroup = TableGroup {
+    body: "agent_body",
+    text: "agent_text",
+    short: "agent_short",
+};
+/// 全部三组；删除、清空、整理都按它覆盖九张表
+const TABLE_GROUPS: [TableGroup; 3] = [TEXT_TABLES, TOOL_TABLES, AGENT_TABLES];
 
 /// 一条消息的可见文本（不截断）：用户与 Agent 的 Text 块，跳过注入内容。
 /// 不可见（注入、其他角色、没有文本）返回 `None`。索引（`message_rows`）与 CLI 的 `show` 共用。
@@ -328,7 +426,7 @@ pub fn message_rows(messages: &[SessionMessage]) -> Vec<MessageRow> {
         .collect()
 }
 
-fn truncate_chars(text: &str, max: usize) -> String {
+pub(super) fn truncate_chars(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((cut, _)) => text[..cut].to_string(),
         None => text.to_string(),
@@ -604,6 +702,10 @@ impl ProcessLease {
     /// 本进程已持有 `lock` 的租约就直接共用；否则在 `wait` 内反复尝试取得。
     /// 等满上限仍被别的进程占着时返回 `Ok(None)`；锁库打不开等其他失败返回 `Err`。
     pub fn acquire(lock: &Path, wait: Duration) -> rusqlite::Result<Option<Self>> {
+        if let Some(dir) = lock.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        make_private(lock);
         let deadline = Instant::now().checked_add(wait);
         loop {
             {
@@ -643,6 +745,57 @@ pub(super) fn lease_for(path: &Path, access: Access) -> Result<ProcessLease, Ind
             source,
         }),
     }
+}
+
+/// 索引库与锁库只给属主读写（D83）：文件不存在就以 0600 新建（SQLite 随后打开这个空文件，
+/// 它的 `-wal`、`-shm` 沿用库文件的权限）；已存在就按 [`tighten_permissions`] 尽力收紧。
+/// 只在取得写入权的路径上调用（打开写连接、取租约）。非 unix 平台什么也不做。
+fn make_private(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+        {
+            Ok(_) => return,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                log::warn!(
+                    "以 0600 新建会话索引文件失败（{}）: {error}",
+                    path.display()
+                );
+                return;
+            }
+        }
+    }
+    tighten_permissions(path);
+}
+
+/// 已存在的索引文件对同组或其他用户可读写时改成 0600；文件不存在时什么也不做，
+/// 失败只记日志（D83）。非 unix 平台什么也不做。
+fn tighten_permissions(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = match fs::metadata(path) {
+            Ok(meta) => meta.permissions().mode(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => {
+                log::warn!("读取会话索引文件权限失败（{}）: {error}", path.display());
+                return;
+            }
+        };
+        if mode & 0o077 != 0 {
+            if let Err(error) = fs::set_permissions(path, fs::Permissions::from_mode(0o600)) {
+                log::warn!("收紧会话索引文件权限失败（{}）: {error}", path.display());
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 pub(super) fn format_version(conn: &Connection) -> rusqlite::Result<i64> {
@@ -687,6 +840,12 @@ impl SessionIndex {
     fn open_with(path: &Path, schema: &[KnownTable], access: Access) -> Result<Self, IndexError> {
         if access == Access::ReadOnly {
             return Err(IndexError::ReadOnly);
+        }
+        make_private(path);
+        for suffix in ["-wal", "-shm"] {
+            let mut file = path.as_os_str().to_owned();
+            file.push(suffix);
+            tighten_permissions(Path::new(&file));
         }
         let conn = Connection::open(path).map_err(IndexError::open_failed)?;
         conn.busy_timeout(WRITE_BUSY_TIMEOUT)
@@ -778,7 +937,10 @@ impl SessionIndex {
             .optional()
     }
 
-    /// 用新解析的正文替换一个会话的全部索引行（幂等整事务，BUSY 时整体重试）
+    /// 用新解析的正文替换一个主来源的全部索引行，只写正文行（工具行、子来源用
+    /// [`Self::write_source`]）。幂等整事务，BUSY 时整体重试。同步已改走
+    /// [`Self::write_source`]，这个只有正文行的入口留给测试
+    #[cfg(test)]
     pub fn replace_source(
         &mut self,
         provider_id: &str,
@@ -791,6 +953,21 @@ impl SessionIndex {
         })
     }
 
+    /// 用新解析的各范围的行替换一个来源（主来源或子来源）的全部索引行：九张表里该来源的
+    /// 旧行一起删掉，按 [`SourceRows`] 写进对应的组，`indexed_sources` 的指纹与父信息一起更新。
+    /// 幂等整事务，BUSY 时整体重试
+    pub fn write_source(
+        &mut self,
+        provider_id: &str,
+        source_path: &str,
+        fingerprint: StoredFingerprint,
+        rows: &SourceRows,
+    ) -> rusqlite::Result<()> {
+        self.idempotent_write(|conn| {
+            write_source_rows(conn, provider_id, source_path, fingerprint, rows)
+        })
+    }
+
     /// 幂等的整个写事务：每次尝试都是一个完整的 [`write_transaction`]，遇到 BUSY 时
     /// 按 [`retry_busy`] 整体重来。只能用于整体重放结果不变的事务。
     pub(super) fn idempotent_write<T>(
@@ -800,17 +977,17 @@ impl SessionIndex {
         retry_busy(|| write_transaction(&self.conn, &mut work))
     }
 
-    /// 合并两张 FTS 表的段并 VACUUM（`message_body` 是普通表，由 VACUUM 整理；
+    /// 合并三组共六张 FTS 表的段并 VACUUM（`*_body` 是普通表，由 VACUUM 整理；
     /// 会持锁数秒，只在大批量重建后调用）
     pub fn compact(&self) -> rusqlite::Result<()> {
-        self.conn.execute(
-            "INSERT INTO message_text (message_text) VALUES ('optimize')",
-            [],
-        )?;
-        self.conn.execute(
-            "INSERT INTO message_short (message_short) VALUES ('optimize')",
-            [],
-        )?;
+        for group in TABLE_GROUPS {
+            for table in [group.text, group.short] {
+                self.conn.execute(
+                    &format!("INSERT INTO {table} ({table}) VALUES ('optimize')"),
+                    [],
+                )?;
+            }
+        }
         self.conn.execute_batch("VACUUM;")?;
         self.checkpoint()
     }
@@ -1265,14 +1442,52 @@ fn aggregate_sql(
     Ok((sql, values))
 }
 
-/// 删除一个来源在三张正文表里的全部行（同一个 rowid 区间）
-/// [`SessionIndex::replace_source`] 的事务体；由调用方开事务
+/// [`SessionIndex::replace_source`] 的事务体（主来源、只有正文行）；由调用方开事务
+#[cfg(test)]
 fn replace_source_rows(
     conn: &Connection,
     provider_id: &str,
     source_path: &str,
     fingerprint: StoredFingerprint,
     rows: &[MessageRow],
+) -> rusqlite::Result<()> {
+    write_rows(
+        conn,
+        provider_id,
+        source_path,
+        fingerprint,
+        (None, None),
+        &[(TEXT_TABLES, rows)],
+    )
+}
+
+/// [`SessionIndex::write_source`] 的事务体；由调用方开事务
+fn write_source_rows(
+    conn: &Connection,
+    provider_id: &str,
+    source_path: &str,
+    fingerprint: StoredFingerprint,
+    rows: &SourceRows,
+) -> rusqlite::Result<()> {
+    write_rows(
+        conn,
+        provider_id,
+        source_path,
+        fingerprint,
+        rows.parent(),
+        &rows.groups(),
+    )
+}
+
+/// 删掉一个来源在九张正文表里的全部行（同一个 rowid 区间），更新或插入它在
+/// `indexed_sources` 里的指纹与父信息，再把 `groups` 里的行写进各自的表。由调用方开事务
+fn write_rows(
+    conn: &Connection,
+    provider_id: &str,
+    source_path: &str,
+    fingerprint: StoredFingerprint,
+    (parent_path, agent): (Option<&str>, Option<&str>),
+    groups: &[(TableGroup, &[MessageRow])],
 ) -> rusqlite::Result<()> {
     let existing: Option<i64> = conn
         .query_row(
@@ -1285,37 +1500,58 @@ fn replace_source_rows(
         Some(id) => {
             delete_rows(conn, id)?;
             conn.execute(
-                "UPDATE indexed_sources SET modified_ns = ?1, len = ?2 WHERE id = ?3",
-                params![fingerprint.modified_ns, fingerprint.len, id],
+                "UPDATE indexed_sources SET modified_ns = ?1, len = ?2, parent_path = ?3, agent = ?4
+                 WHERE id = ?5",
+                params![
+                    fingerprint.modified_ns,
+                    fingerprint.len,
+                    parent_path,
+                    agent,
+                    id
+                ],
             )?;
             id
         }
         None => {
             conn.execute(
-                "INSERT INTO indexed_sources (provider_id, source_path, modified_ns, len)
-                 VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO indexed_sources
+                     (provider_id, source_path, modified_ns, len, parent_path, agent)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     provider_id,
                     source_path,
                     fingerprint.modified_ns,
-                    fingerprint.len
+                    fingerprint.len,
+                    parent_path,
+                    agent
                 ],
             )?;
             conn.last_insert_rowid()
         }
     };
-    let mut body_insert =
-        conn.prepare("INSERT INTO message_body (id, role, text) VALUES (?1, ?2, ?3)")?;
-    let mut text_insert =
-        conn.prepare("INSERT INTO message_text (rowid, normalized) VALUES (?1, ?2)")?;
-    let mut short_insert =
-        conn.prepare("INSERT INTO message_short (rowid, grams) VALUES (?1, ?2)")?;
-    for row in rows {
-        let rowid = (id << ROW_SHIFT) + row.index as i64;
-        let normalized = row.text.to_lowercase();
-        body_insert.execute(params![rowid, row.role, row.text])?;
-        text_insert.execute(params![rowid, normalized])?;
-        short_insert.execute(params![rowid, short_grams(&normalized)])?;
+    for (group, rows) in groups {
+        if rows.is_empty() {
+            continue;
+        }
+        let mut body_insert = conn.prepare(&format!(
+            "INSERT INTO {} (id, role, text) VALUES (?1, ?2, ?3)",
+            group.body
+        ))?;
+        let mut text_insert = conn.prepare(&format!(
+            "INSERT INTO {} (rowid, normalized) VALUES (?1, ?2)",
+            group.text
+        ))?;
+        let mut short_insert = conn.prepare(&format!(
+            "INSERT INTO {} (rowid, grams) VALUES (?1, ?2)",
+            group.short
+        ))?;
+        for row in *rows {
+            let rowid = (id << ROW_SHIFT) + row.index as i64;
+            let normalized = row.text.to_lowercase();
+            body_insert.execute(params![rowid, row.role, row.text])?;
+            text_insert.execute(params![rowid, normalized])?;
+            short_insert.execute(params![rowid, short_grams(&normalized)])?;
+        }
     }
     Ok(())
 }
@@ -1412,14 +1648,23 @@ fn retry_busy<T>(mut attempt: impl FnMut() -> rusqlite::Result<T>) -> rusqlite::
     }
 }
 
+/// 删除一个来源在三组九张正文表里的全部行（同一个 rowid 区间）
 fn delete_rows(conn: &Connection, source_id: i64) -> rusqlite::Result<()> {
     let (start, end) = (source_id << ROW_SHIFT, (source_id + 1) << ROW_SHIFT);
-    for sql in [
-        "DELETE FROM message_short WHERE rowid >= ?1 AND rowid < ?2",
-        "DELETE FROM message_text WHERE rowid >= ?1 AND rowid < ?2",
-        "DELETE FROM message_body WHERE id >= ?1 AND id < ?2",
-    ] {
-        conn.execute(sql, params![start, end])?;
+    for group in TABLE_GROUPS {
+        for sql in [
+            format!(
+                "DELETE FROM {} WHERE rowid >= ?1 AND rowid < ?2",
+                group.short
+            ),
+            format!(
+                "DELETE FROM {} WHERE rowid >= ?1 AND rowid < ?2",
+                group.text
+            ),
+            format!("DELETE FROM {} WHERE id >= ?1 AND id < ?2", group.body),
+        ] {
+            conn.execute(&sql, params![start, end])?;
+        }
     }
     Ok(())
 }
@@ -1861,8 +2106,8 @@ pub fn clear() -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
-/// 库内清空正文（spec「清空与损坏处理」）：持写入租约，在一个事务里清空 `indexed_sources`、
-/// `message_body`、`message_text`、`message_short` 并删掉 `content_synced_at` 与
+/// 库内清空正文（spec「清空与损坏处理」）：持写入租约，在一个事务里清空 `indexed_sources`
+/// 与三组九张正文表（`message_*`、`tool_*`、`agent_*`）并删掉 `content_synced_at` 与
 /// `content_skipped_sources`；
 /// `session_meta`、心跳和不认识的表、列、key 都不动，文件也不删。提交后尽力 VACUUM 一次，
 /// 失败只记日志。库文件不存在时什么也不做；格式版本更高时报 [`IndexError::Newer`]，不改动。
@@ -1903,14 +2148,19 @@ pub(super) fn clear_in(
     }
 }
 
-/// [`clear_in`] 的事务体：只动四张正文表和描述正文同步的两个 `index_state` key
+/// [`clear_in`] 的事务体：只动 `indexed_sources`、九张正文表和描述正文同步的 `index_state` key
 fn clear_content(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute_batch(
-        "DELETE FROM indexed_sources;
-         DELETE FROM message_body;
-         INSERT INTO message_text (message_text) VALUES ('delete-all');
-         INSERT INTO message_short (message_short) VALUES ('delete-all');",
-    )?;
+    conn.execute_batch("DELETE FROM indexed_sources;")?;
+    for group in TABLE_GROUPS {
+        conn.execute_batch(&format!(
+            "DELETE FROM {body};
+             INSERT INTO {text} ({text}) VALUES ('delete-all');
+             INSERT INTO {short} ({short}) VALUES ('delete-all');",
+            body = group.body,
+            text = group.text,
+            short = group.short,
+        ))?;
+    }
     delete_content_sync_state(conn)
 }
 
@@ -2656,17 +2906,17 @@ fn index_source(
         stored,
         fingerprint,
         || super::load_messages(&source.provider_id, &source.load_path()),
-        |rows| {
-            with_index(|index| index.replace_source(provider_id, source_path, fingerprint, rows))
-        },
+        |rows| with_index(|index| index.write_source(provider_id, source_path, fingerprint, rows)),
     )
 }
 
+/// 指纹变了就用 `load` 读出消息，产出主来源的正文行与工具行（[`SourceRows::main`]），交给
+/// `replace` 写入
 fn index_changed_source(
     stored: Option<StoredFingerprint>,
     fingerprint: StoredFingerprint,
     load: impl FnOnce() -> Result<Vec<SessionMessage>, String>,
-    replace: impl FnOnce(&[MessageRow]) -> Result<(), String>,
+    replace: impl FnOnce(&SourceRows) -> Result<(), String>,
 ) -> SourceSync {
     if stored == Some(fingerprint) {
         return SourceSync::Unchanged;
@@ -2679,7 +2929,7 @@ fn index_changed_source(
             return SourceSync::Skipped;
         }
     };
-    let rows = message_rows(&messages);
+    let rows = SourceRows::main(&messages);
     match replace(&rows) {
         Ok(()) => SourceSync::Rebuilt,
         Err(e) => {
@@ -2730,7 +2980,7 @@ mod tests {
         let stored = index.stored_fingerprint("codex", "/a.jsonl").unwrap();
         index_changed_source(stored, fingerprint, load, |rows| {
             index
-                .replace_source("codex", "/a.jsonl", fingerprint, rows)
+                .write_source("codex", "/a.jsonl", fingerprint, rows)
                 .map_err(|e| e.to_string())
         })
     }
@@ -2807,7 +3057,7 @@ mod tests {
                             },
                             |rows| {
                                 index
-                                    .replace_source(provider, &id, fingerprint, rows)
+                                    .write_source(provider, &id, fingerprint, rows)
                                     .map_err(|e| e.to_string())
                             },
                         ) == SourceSync::Rebuilt,
@@ -2905,7 +3155,7 @@ mod tests {
                 fp(2),
                 || super::super::providers::claude::load_messages(&path),
                 |rows| index
-                    .replace_source("claude", &source, fp(2), rows)
+                    .write_source("claude", &source, fp(2), rows)
                     .map_err(|error| error.to_string())
             ),
             SourceSync::Rebuilt
@@ -4670,13 +4920,13 @@ mod tests {
     }
 
     #[test]
-    fn schema_v5_stores_body_once_and_indexes_normalized_first() {
+    fn schema_v6_stores_body_once_and_indexes_normalized_first() {
         let mut index = SessionIndex::open_in_memory().unwrap();
         let version: i64 = index
             .conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
 
         let messages = vec![
             SessionMessage::from_blocks("user", None, vec![SessionBlock::text("Deploy 代理 ΟΣ")]),
@@ -4781,6 +5031,8 @@ mod tests {
                 column("source_path", "TEXT", true, 0),
                 column("modified_ns", "INTEGER", false, 0),
                 column("len", "INTEGER", true, 0),
+                column("parent_path", "TEXT", false, 0),
+                column("agent", "TEXT", false, 0),
             ]
         );
         assert_eq!(
@@ -4846,6 +5098,585 @@ mod tests {
                 .unwrap();
             assert_eq!(sql.contains("WITHOUT ROWID"), without_rowid, "{table}");
         }
+    }
+
+    // ── 每个范围一组表（spec「设计 4」，D81–D83）──────────────────────────────
+
+    /// 主来源的行：正文行按下标、角色 user；工具行带下标、角色 assistant
+    fn main_rows(text: &[&str], tool: &[(usize, &str)]) -> SourceRows {
+        SourceRows::Main {
+            text: rows(text),
+            tool: tool
+                .iter()
+                .map(|(index, text)| MessageRow {
+                    index: *index,
+                    role: "assistant",
+                    text: text.to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    fn child_rows(parent_path: &str, agent: &str, text: &[&str]) -> SourceRows {
+        SourceRows::Child {
+            parent_path: parent_path.into(),
+            agent: agent.into(),
+            text: rows(text),
+        }
+    }
+
+    /// 一个来源在九张正文表里各有几行：按 text、tool、agent 分组，组内按 body、text、short
+    fn group_rows(index: &SessionIndex, source_id: i64) -> [[i64; 3]; 3] {
+        TABLE_GROUPS.map(|group| {
+            [group.body, group.text, group.short].map(|table| {
+                index
+                    .conn
+                    .query_row(
+                        &format!("SELECT count(*) FROM {table} WHERE rowid >= ?1 AND rowid < ?2"),
+                        params![source_id << ROW_SHIFT, (source_id + 1) << ROW_SHIFT],
+                        |row| row.get(0),
+                    )
+                    .unwrap()
+            })
+        })
+    }
+
+    /// 九张正文表各有几行，排列同 [`group_rows`]
+    fn group_counts(conn: &Connection) -> [[i64; 3]; 3] {
+        TABLE_GROUPS.map(|group| {
+            [group.body, group.text, group.short]
+                .map(|table| count(conn, &format!("SELECT count(*) FROM {table}")))
+        })
+    }
+
+    fn rowids(conn: &Connection, table: &str) -> Vec<i64> {
+        let mut stmt = conn
+            .prepare(&format!("SELECT rowid FROM {table} ORDER BY rowid"))
+            .unwrap();
+        let ids = stmt.query_map([], |row| row.get(0)).unwrap();
+        ids.collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    fn bodies(conn: &Connection, table: &str) -> Vec<(i64, String, String)> {
+        let mut stmt = conn
+            .prepare(&format!("SELECT id, role, text FROM {table} ORDER BY id"))
+            .unwrap();
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap();
+        rows.collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    fn parent_of(index: &SessionIndex, source_path: &str) -> (Option<String>, Option<String>) {
+        index
+            .conn
+            .query_row(
+                "SELECT parent_path, agent FROM indexed_sources WHERE source_path = ?1",
+                [source_path],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    }
+
+    fn tool_call(id: &str, raw_name: &str, title: &str) -> SessionBlock {
+        SessionBlock::ToolCall {
+            id: id.into(),
+            raw_name: raw_name.into(),
+            kind: crate::session_manager::model::ToolKind::Other,
+            title: title.into(),
+            detail: None,
+            server: None,
+            input_preview: String::new(),
+            input_total_len: 0,
+            input_full: None,
+            diff: None,
+            by_user: false,
+        }
+    }
+
+    #[test]
+    fn schema_v6_has_one_table_group_per_scope() {
+        let index = SessionIndex::open_in_memory().unwrap();
+        assert_eq!(format_version(&index.conn).unwrap(), 6);
+        assert_eq!(INDEX_VERSION, 6);
+        let sql_of = |name: &str| -> Option<String> {
+            index
+                .conn
+                .query_row(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    [name],
+                    |row| row.get(0),
+                )
+                .optional()
+                .unwrap()
+        };
+        let mut tables = 0;
+        for group in TABLE_GROUPS {
+            for (table, base) in [
+                (group.body, TEXT_TABLES.body),
+                (group.text, TEXT_TABLES.text),
+                (group.short, TEXT_TABLES.short),
+            ] {
+                // 定义与 message_* 只差表名
+                let sql = sql_of(table).unwrap_or_else(|| panic!("{table} is missing"));
+                assert_eq!(sql, sql_of(base).unwrap().replace(base, table), "{table}");
+                assert_eq!(columns(&index.conn, table), columns(&index.conn, base));
+                // 属于正文索引：格式版本更低时删掉重建
+                assert!(
+                    SCHEMA
+                        .iter()
+                        .any(|known| known.name == table && known.content),
+                    "{table}"
+                );
+                tables += 1;
+            }
+            // contentless：没有存原文的影子表
+            for table in [group.text, group.short] {
+                assert!(sql_of(&format!("{table}_content")).is_none(), "{table}");
+            }
+        }
+        assert_eq!(tables, 9);
+        assert_eq!(
+            column_names(&index.conn, "indexed_sources"),
+            [
+                "id",
+                "provider_id",
+                "source_path",
+                "modified_ns",
+                "len",
+                "parent_path",
+                "agent"
+            ]
+        );
+    }
+
+    #[test]
+    fn rows_are_routed_by_scope() {
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        let messages = vec![
+            SessionMessage::from_blocks("user", None, vec![SessionBlock::text("text zero")]),
+            SessionMessage::from_blocks(
+                "assistant",
+                None,
+                vec![
+                    SessionBlock::text("text one"),
+                    tool_call("c1", "Bash", "cargo test routed"),
+                ],
+            ),
+            SessionMessage::from_blocks(
+                "assistant",
+                None,
+                vec![tool_call("c2", "Read", "/src/lib.rs")],
+            ),
+        ];
+        index
+            .write_source("claude", "/main.jsonl", fp(1), &SourceRows::main(&messages))
+            .unwrap();
+        let child_messages = vec![SessionMessage::from_blocks(
+            "assistant",
+            None,
+            vec![
+                SessionBlock::text("agent zero"),
+                tool_call("c3", "Bash", "cargo build"),
+            ],
+        )];
+        index
+            .write_source(
+                "claude",
+                "/main/subagents/agent-a.jsonl",
+                fp(1),
+                &SourceRows::child("/main.jsonl", "agent-a", &child_messages),
+            )
+            .unwrap();
+        let main = source_id(&index, "/main.jsonl");
+        let child = source_id(&index, "/main/subagents/agent-a.jsonl");
+        let id = |source: i64, message: i64| (source << ROW_SHIFT) + message;
+
+        // 主来源：正文行只在 message_*，工具行只在 tool_*；子来源：正文行只在 agent_*，不产出工具行
+        assert_eq!(group_rows(&index, main), [[2, 2, 2], [2, 2, 2], [0, 0, 0]]);
+        assert_eq!(group_rows(&index, child), [[0, 0, 0], [0, 0, 0], [1, 1, 1]]);
+        assert_eq!(
+            bodies(&index.conn, "message_body"),
+            [
+                (id(main, 0), "user".into(), "text zero".into()),
+                (id(main, 1), "assistant".into(), "text one".into()),
+            ]
+        );
+        assert_eq!(
+            bodies(&index.conn, "tool_body"),
+            [
+                (
+                    id(main, 1),
+                    "assistant".into(),
+                    "[Bash] cargo test routed".into()
+                ),
+                (id(main, 2), "assistant".into(), "[Read] /src/lib.rs".into()),
+            ]
+        );
+        assert_eq!(
+            bodies(&index.conn, "agent_body"),
+            [(id(child, 0), "assistant".into(), "agent zero".into())]
+        );
+        // 同一条消息的正文行与工具行 rowid 相同；每组里三张表的 rowid 一致
+        assert!(rowids(&index.conn, "message_text").contains(&id(main, 1)));
+        assert!(rowids(&index.conn, "tool_text").contains(&id(main, 1)));
+        for group in TABLE_GROUPS {
+            let ids = rowids(&index.conn, group.body);
+            assert_eq!(rowids(&index.conn, group.text), ids, "{}", group.text);
+            assert_eq!(rowids(&index.conn, group.short), ids, "{}", group.short);
+        }
+        // 各组的 FTS 表按 normalized 建了倒排
+        for (table, query, expected) in [
+            ("message_text", "TEXT ONE", vec![id(main, 1)]),
+            ("tool_text", "cargo test routed", vec![id(main, 1)]),
+            ("agent_text", "agent zero", vec![id(child, 0)]),
+            ("tool_text", "agent zero", vec![]),
+        ] {
+            let found: Vec<i64> = {
+                let mut stmt = index
+                    .conn
+                    .prepare(&format!(
+                        "SELECT rowid FROM {table} WHERE {table} MATCH ?1 ORDER BY rowid"
+                    ))
+                    .unwrap();
+                let ids = stmt
+                    .query_map([match_expression(&query.to_lowercase())], |row| row.get(0))
+                    .unwrap();
+                ids.collect::<rusqlite::Result<_>>().unwrap()
+            };
+            assert_eq!(found, expected, "{table} {query}");
+        }
+        // 子来源记下父会话与 agent，主来源没有
+        assert_eq!(parent_of(&index, "/main.jsonl"), (None, None));
+        assert_eq!(
+            parent_of(&index, "/main/subagents/agent-a.jsonl"),
+            (Some("/main.jsonl".into()), Some("agent-a".into()))
+        );
+        // 搜索本卡不变：仍只搜正文
+        assert_eq!(index.search("text one", None, 10).unwrap().len(), 1);
+        assert!(index.search("cargo test", None, 10).unwrap().is_empty());
+        assert!(index.search("agent zero", None, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn replace_and_remove_touch_every_table_group_of_one_source() {
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        index
+            .write_source(
+                "codex",
+                "/a.jsonl",
+                fp(1),
+                &main_rows(
+                    &["a text 0", "a text 1"],
+                    &[(0, "[Bash] a tool 0"), (1, "[Bash] a tool 1")],
+                ),
+            )
+            .unwrap();
+        index
+            .write_source(
+                "codex",
+                "/b.jsonl",
+                fp(1),
+                &main_rows(&["b text"], &[(0, "[Bash] b tool")]),
+            )
+            .unwrap();
+        index
+            .write_source(
+                "codex",
+                "/a/agent-x.jsonl",
+                fp(1),
+                &child_rows("/a.jsonl", "agent-x", &["x 0", "x 1", "x 2"]),
+            )
+            .unwrap();
+        let a = source_id(&index, "/a.jsonl");
+        let b = source_id(&index, "/b.jsonl");
+        let x = source_id(&index, "/a/agent-x.jsonl");
+        const NONE: [i64; 3] = [0, 0, 0];
+        assert_eq!(group_rows(&index, a), [[2, 2, 2], [2, 2, 2], NONE]);
+        assert_eq!(group_rows(&index, b), [[1, 1, 1], [1, 1, 1], NONE]);
+        assert_eq!(group_rows(&index, x), [NONE, NONE, [3, 3, 3]]);
+
+        // 替换 /a：它在每组里的旧行一起换掉，指纹更新；/b 与子来源不动
+        index
+            .write_source(
+                "codex",
+                "/a.jsonl",
+                fp(2),
+                &main_rows(&["a new"], &[(3, "[Read] a new tool")]),
+            )
+            .unwrap();
+        assert_eq!(
+            index.stored_fingerprint("codex", "/a.jsonl").unwrap(),
+            Some(fp(2))
+        );
+        assert_eq!(group_rows(&index, a), [[1, 1, 1], [1, 1, 1], NONE]);
+        assert_eq!(
+            bodies(&index.conn, "tool_body")
+                .into_iter()
+                .map(|(id, _, text)| (id, text))
+                .collect::<Vec<_>>(),
+            [
+                ((a << ROW_SHIFT) + 3, "[Read] a new tool".to_string()),
+                (b << ROW_SHIFT, "[Bash] b tool".to_string()),
+            ]
+        );
+        assert_eq!(group_rows(&index, b), [[1, 1, 1], [1, 1, 1], NONE]);
+        assert_eq!(group_rows(&index, x), [NONE, NONE, [3, 3, 3]]);
+
+        // 只有正文行的旧入口也清掉这个来源的工具行
+        index
+            .replace_source("codex", "/b.jsonl", fp(2), &rows(&["b only text"]))
+            .unwrap();
+        assert_eq!(group_rows(&index, b), [[1, 1, 1], NONE, NONE]);
+        assert_eq!(parent_of(&index, "/b.jsonl"), (None, None));
+
+        // 替换子来源：只动它在 agent_* 里的行
+        index
+            .write_source(
+                "codex",
+                "/a/agent-x.jsonl",
+                fp(2),
+                &child_rows("/a.jsonl", "agent-x", &["x new"]),
+            )
+            .unwrap();
+        assert_eq!(group_rows(&index, x), [NONE, NONE, [1, 1, 1]]);
+        assert_eq!(group_rows(&index, a), [[1, 1, 1], [1, 1, 1], NONE]);
+        assert_eq!(
+            parent_of(&index, "/a/agent-x.jsonl"),
+            (Some("/a.jsonl".into()), Some("agent-x".into()))
+        );
+
+        // 删除 /a：九张表里它的行都没了，指纹也没了；其他来源不变
+        index.remove_source("codex", "/a.jsonl").unwrap();
+        assert_eq!(index.stored_fingerprint("codex", "/a.jsonl").unwrap(), None);
+        assert_eq!(group_rows(&index, a), [NONE, NONE, NONE]);
+        assert_eq!(group_rows(&index, b), [[1, 1, 1], NONE, NONE]);
+        assert_eq!(group_rows(&index, x), [NONE, NONE, [1, 1, 1]]);
+
+        index.remove_source("codex", "/a/agent-x.jsonl").unwrap();
+        assert_eq!(group_rows(&index, x), [NONE, NONE, NONE]);
+        let keep: HashSet<(String, String)> = HashSet::new();
+        index
+            .retain_sources(&keep, &HashSet::from(["codex".into()]))
+            .unwrap();
+        assert_eq!(group_counts(&index.conn), [NONE, NONE, NONE]);
+    }
+
+    #[test]
+    fn clear_rebuild_and_compact_cover_every_table_group() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let fill = |path: &Path| {
+            let mut index = SessionIndex::open(path).unwrap();
+            index
+                .write_source(
+                    "codex",
+                    "/a.jsonl",
+                    fp(1),
+                    &main_rows(&["needle text"], &[(0, "[Bash] needle tool")]),
+                )
+                .unwrap();
+            index
+                .write_source(
+                    "codex",
+                    "/a/agent-x.jsonl",
+                    fp(1),
+                    &child_rows("/a.jsonl", "agent-x", &["needle agent"]),
+                )
+                .unwrap();
+            set_state(&index.conn, schema::CONTENT_SYNCED_AT, 222);
+            // 整理覆盖六张 FTS 表，不报错，也不丢行
+            index.compact().unwrap();
+            assert_eq!(group_counts(&index.conn), [[1, 1, 1]; 3]);
+        };
+        const EMPTY: [[i64; 3]; 3] = [[0, 0, 0]; 3];
+
+        // 清空正文
+        fill(&path);
+        clear_in(
+            &Mutex::new(None),
+            &IndexStatus::default().into(),
+            &path,
+            APP_ACCESS,
+        )
+        .unwrap();
+        let conn = SessionIndex::open_reader(&path).unwrap().conn;
+        assert_eq!(group_counts(&conn), EMPTY);
+        assert_eq!(count(&conn, "SELECT count(*) FROM indexed_sources"), 0);
+        assert_eq!(state(&conn, schema::CONTENT_SYNCED_AT), None);
+        drop(conn);
+
+        // 格式重建（格式版本更低）
+        fill(&path);
+        Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", INDEX_VERSION - 1)
+            .unwrap();
+        let index = SessionIndex::open(&path).unwrap();
+        assert_eq!(format_version(&index.conn).unwrap(), INDEX_VERSION);
+        assert_eq!(group_counts(&index.conn), EMPTY);
+        assert_eq!(
+            count(&index.conn, "SELECT count(*) FROM indexed_sources"),
+            0
+        );
+        assert!(schema::missing(&index.conn, SCHEMA).unwrap().is_empty());
+        drop(index);
+
+        // 损坏后的库内重建：删掉全部表，按当前格式建回九张空表
+        fill(&path);
+        rebuild_in_place(&path).unwrap();
+        let conn = SessionIndex::open_reader(&path).unwrap().conn;
+        assert_eq!(format_version(&conn).unwrap(), INDEX_VERSION);
+        assert!(schema::missing(&conn, SCHEMA).unwrap().is_empty());
+        assert_eq!(group_counts(&conn), EMPTY);
+        assert_eq!(count(&conn, "SELECT count(*) FROM indexed_sources"), 0);
+    }
+
+    #[test]
+    fn reopening_a_v5_index_rebuilds_content_and_keeps_meta() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        // 一个 v5 的库：indexed_sources 没有 parent_path、agent，没有 tool_*、agent_*
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE indexed_sources (
+                     id INTEGER PRIMARY KEY,
+                     provider_id TEXT NOT NULL,
+                     source_path TEXT NOT NULL,
+                     modified_ns INTEGER,
+                     len INTEGER NOT NULL,
+                     UNIQUE (provider_id, source_path)
+                 );",
+            )
+            .unwrap();
+            for table in SCHEMA.iter().filter(|table| {
+                [
+                    "session_meta",
+                    "message_body",
+                    "message_text",
+                    "message_short",
+                    "index_state",
+                ]
+                .contains(&table.name)
+            }) {
+                conn.execute_batch(table.create).unwrap();
+                for index in table.indexes {
+                    conn.execute_batch(index.create).unwrap();
+                }
+            }
+            conn.execute_batch(
+                "INSERT INTO indexed_sources (id, provider_id, source_path, modified_ns, len)
+                 VALUES (1, 'codex', '/a.jsonl', 1, 1);
+                 INSERT INTO message_body (id, role, text) VALUES (16777216, 'user', 'persisted needle');
+                 INSERT INTO message_text (rowid, normalized) VALUES (16777216, 'persisted needle');
+                 INSERT INTO message_short (rowid, grams) VALUES (16777216, 'x');",
+            )
+            .unwrap();
+            insert_meta(&conn, "a", "First");
+            insert_meta(&conn, "b", "Second");
+            set_state(&conn, "app_heartbeat_at", 111);
+            set_state(&conn, "future_key", 7);
+            set_state(&conn, schema::CONTENT_SYNCED_AT, 222);
+            set_state(&conn, schema::CONTENT_SKIPPED_SOURCES, 3);
+            conn.pragma_update(None, "user_version", 5).unwrap();
+        }
+        // 只读：按「未建立」处理，不改动
+        assert!(matches!(
+            search_as(&Mutex::new(None), &path, Access::ReadOnly, "needle"),
+            Err(IndexError::NotBuilt)
+        ));
+        assert_eq!(version_of(&path), 5);
+
+        // 有写入权：升到 v6，正文表清空并按 v6 重建；session_meta 与无关的 key 保留
+        let mut index = SessionIndex::open(&path).unwrap();
+        assert_eq!(format_version(&index.conn).unwrap(), 6);
+        assert!(schema::missing(&index.conn, SCHEMA).unwrap().is_empty());
+        assert_eq!(count(&index.conn, "SELECT count(*) FROM session_meta"), 2);
+        assert_eq!(
+            meta_titles(&index.conn),
+            [
+                ("a".into(), Some("First".into())),
+                ("b".into(), Some("Second".into()))
+            ]
+        );
+        assert_eq!(
+            count(&index.conn, "SELECT count(*) FROM indexed_sources"),
+            0
+        );
+        assert_eq!(group_counts(&index.conn), [[0, 0, 0]; 3]);
+        assert_eq!(state(&index.conn, schema::CONTENT_SYNCED_AT), None);
+        assert_eq!(state(&index.conn, schema::CONTENT_SKIPPED_SOURCES), None);
+        assert_eq!(state(&index.conn, "app_heartbeat_at"), Some(111));
+        assert_eq!(state(&index.conn, "future_key"), Some(7));
+        assert!(column_names(&index.conn, "indexed_sources").contains(&"parent_path".into()));
+        // 之后照常按 v6 写入
+        index
+            .write_source(
+                "codex",
+                "/a/agent-x.jsonl",
+                fp(1),
+                &child_rows("/a.jsonl", "agent-x", &["needle again"]),
+            )
+            .unwrap();
+        assert_eq!(group_counts(&index.conn)[2], [1, 1, 1]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn index_files_are_private_on_unix() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let loosen = |path: &Path| {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let lock = index_lock::lock_path(&path);
+
+        // 新建的库文件与锁库都是 0600；SQLite 的 -wal 沿用库文件的权限
+        let mut index = SessionIndex::open(&path).unwrap();
+        index
+            .write_source("codex", "/a.jsonl", fp(1), &main_rows(&["private"], &[]))
+            .unwrap();
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(&lock), 0o600);
+        let mut wal = path.as_os_str().to_owned();
+        wal.push("-wal");
+        let wal = PathBuf::from(wal);
+        if wal.exists() {
+            assert_eq!(mode(&wal), 0o600);
+        }
+        drop(index);
+
+        // 已存在、权限更宽的文件：打开写连接时收紧库文件，取租约时收紧锁库
+        loosen(&path);
+        loosen(&lock);
+        let index = SessionIndex::open(&path).unwrap();
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(
+            mode(&lock),
+            0o644,
+            "an up-to-date index takes no lease on open"
+        );
+        let lease = lease_for(&path, APP_ACCESS).unwrap();
+        assert_eq!(mode(&lock), 0o600);
+        drop(lease);
+        drop(index);
+
+        // 只读路径不改权限
+        loosen(&path);
+        drop(SessionIndex::open_reader(&path).unwrap());
+        assert_eq!(mode(&path), 0o644);
     }
 
     // ── 两层版本策略、库内清空与损坏恢复（spec「设计 4」）──────────────────
@@ -6439,7 +7270,7 @@ mod tests {
                 let stored = index.stored_fingerprint(provider_id, source_path)?;
                 Ok(index_changed_source(stored, fp(1), load, |rows| {
                     index
-                        .replace_source(provider_id, source_path, fp(1), rows)
+                        .write_source(provider_id, source_path, fp(1), rows)
                         .map_err(|e| e.to_string())
                 }))
             },

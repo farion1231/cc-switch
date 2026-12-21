@@ -12,6 +12,7 @@ mod schema;
 pub mod search;
 mod search_revision;
 pub mod terminal;
+mod tool_rows;
 
 use crate::sync_utils::MutexExt;
 use serde::{Deserialize, Serialize};

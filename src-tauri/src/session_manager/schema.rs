@@ -67,7 +67,7 @@ const fn column(
     }
 }
 
-/// 当前格式（v5）的全部表，按建表顺序。
+/// 当前格式（v6）的全部表，按建表顺序。
 pub(super) static SCHEMA: &[KnownTable] = &[
     // 会话列表元数据：不受「搜索消息正文」开关控制
     KnownTable {
@@ -113,7 +113,7 @@ pub(super) static SCHEMA: &[KnownTable] = &[
         ],
         content: false,
     },
-    // 正文来源与正文指纹
+    // 正文来源与正文指纹；子来源另记父会话与 agent 标识（spec「设计 3」）
     KnownTable {
         name: "indexed_sources",
         create: "CREATE TABLE IF NOT EXISTS indexed_sources (
@@ -122,6 +122,8 @@ pub(super) static SCHEMA: &[KnownTable] = &[
                  source_path TEXT NOT NULL,
                  modified_ns INTEGER,
                  len INTEGER NOT NULL,
+                 parent_path TEXT,
+                 agent TEXT,
                  UNIQUE (provider_id, source_path)
              );",
         columns: &[
@@ -130,6 +132,9 @@ pub(super) static SCHEMA: &[KnownTable] = &[
             column("source_path", "TEXT NOT NULL", "NULL"),
             column("modified_ns", "INTEGER", "NULL"),
             column("len", "INTEGER NOT NULL", "NULL"),
+            // 子来源（子代理转录）才有值：父会话的 source_path 与 `show --agent` 用的标识
+            column("parent_path", "TEXT", "NULL"),
+            column("agent", "TEXT", "NULL"),
         ],
         indexes: &[],
         content: true,
@@ -163,6 +168,72 @@ pub(super) static SCHEMA: &[KnownTable] = &[
     KnownTable {
         name: "message_short",
         create: "CREATE VIRTUAL TABLE IF NOT EXISTS message_short USING fts5(
+                 grams, content='', contentless_delete=1, detail=none, tokenize='ascii');",
+        columns: &[],
+        indexes: &[],
+        content: true,
+    },
+    // 范围 tool：主会话的工具行（spec「设计 1」「设计 4」）；定义与 message_* 只差表名
+    KnownTable {
+        name: "tool_body",
+        create: "CREATE TABLE IF NOT EXISTS tool_body (
+                 id   INTEGER PRIMARY KEY,
+                 role TEXT NOT NULL,
+                 text TEXT NOT NULL
+             );",
+        columns: &[
+            column("id", "INTEGER", "NULL"),
+            column("role", "TEXT NOT NULL", "NULL"),
+            column("text", "TEXT NOT NULL", "NULL"),
+        ],
+        indexes: &[],
+        content: true,
+    },
+    KnownTable {
+        name: "tool_text",
+        create: "CREATE VIRTUAL TABLE IF NOT EXISTS tool_text USING fts5(
+                 normalized, content='', contentless_delete=1,
+                 tokenize='trigram case_sensitive 1');",
+        columns: &[],
+        indexes: &[],
+        content: true,
+    },
+    KnownTable {
+        name: "tool_short",
+        create: "CREATE VIRTUAL TABLE IF NOT EXISTS tool_short USING fts5(
+                 grams, content='', contentless_delete=1, detail=none, tokenize='ascii');",
+        columns: &[],
+        indexes: &[],
+        content: true,
+    },
+    // 范围 agent：子代理转录的正文行；定义与 message_* 只差表名
+    KnownTable {
+        name: "agent_body",
+        create: "CREATE TABLE IF NOT EXISTS agent_body (
+                 id   INTEGER PRIMARY KEY,
+                 role TEXT NOT NULL,
+                 text TEXT NOT NULL
+             );",
+        columns: &[
+            column("id", "INTEGER", "NULL"),
+            column("role", "TEXT NOT NULL", "NULL"),
+            column("text", "TEXT NOT NULL", "NULL"),
+        ],
+        indexes: &[],
+        content: true,
+    },
+    KnownTable {
+        name: "agent_text",
+        create: "CREATE VIRTUAL TABLE IF NOT EXISTS agent_text USING fts5(
+                 normalized, content='', contentless_delete=1,
+                 tokenize='trigram case_sensitive 1');",
+        columns: &[],
+        indexes: &[],
+        content: true,
+    },
+    KnownTable {
+        name: "agent_short",
+        create: "CREATE VIRTUAL TABLE IF NOT EXISTS agent_short USING fts5(
                  grams, content='', contentless_delete=1, detail=none, tokenize='ascii');",
         columns: &[],
         indexes: &[],

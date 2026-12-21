@@ -1,1 +1,1 @@
-{"schemaVersion":2,"error":{"code":"index_newer","message":"Session index was created by a newer version of CC Switch (index format 6, this version supports 5); please upgrade"}}
+{"schemaVersion":2,"error":{"code":"index_newer","message":"Session index was created by a newer version of CC Switch (index format 7, this version supports 6); please upgrade"}}
