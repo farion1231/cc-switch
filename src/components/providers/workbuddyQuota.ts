@@ -503,7 +503,8 @@ export function useWorkBuddyAccountQuota(
   const effectiveCanLiveRefresh =
     canLiveRefresh && effectiveUnavailableReason === null;
 
-  const effectiveLiveData = staleRaceQuota ? undefined : query.data;
+  const effectiveLiveData =
+    staleRaceQuota && policy.manualOnly ? undefined : query.data;
   const bestSnapshot = pickNewerSnapshot(
     effectiveLiveData?.snapshot,
     lastQuotaQuery.data,
@@ -534,8 +535,11 @@ export function useWorkBuddyAccountQuota(
     data = {
       snapshot: bestSnapshot,
       current: true,
-      unavailable: null,
-      error: null,
+      unavailable:
+        effectiveLiveData?.unavailable ?? (query.isError ? "failed" : null),
+      error:
+        effectiveLiveData?.error ??
+        (query.isError ? extractErrorMessage(query.error) || null : null),
     };
   } else if (effectiveLiveData) {
     data = effectiveLiveData;
@@ -553,7 +557,9 @@ export function useWorkBuddyAccountQuota(
       quota?.unavailable &&
       WORKBUDDY_RACE_UNAVAILABLE.has(quota.unavailable)
     ) {
-      return result;
+      const note = workbuddyStaleNote(t, quota);
+      if (note) toast.info(note);
+      return { ...result, isError: true };
     }
     const failed = result.isError || quota?.unavailable === "failed";
     if (failed) {
