@@ -42,6 +42,25 @@ describe("Genesis model discovery", () => {
   });
 });
 
+describe("Tencent Token Plan model discovery", () => {
+  it.each([
+    "https://api.lkeap.cloud.tencent.com/plan/anthropic",
+    "https://api.lkeap.cloud.tencent.com/plan/anthropic/",
+    "https://api.lkeap.cloud.tencent.com/plan/v3",
+    "https://tokenhub.tencentmaas.com/plan/anthropic",
+    "https://tokenhub.tencentmaas.com/plan/v3",
+  ])("maps %s to the migrated tokenhub models endpoint", async (baseUrl) => {
+    await fetchModelsForConfig(baseUrl, "test-key");
+    expect(invoke).toHaveBeenLastCalledWith(
+      "fetch_models_for_config",
+      expect.objectContaining({
+        baseUrl,
+        modelsUrl: "https://tokenhub.tencentmaas.com/plan/v3/models",
+      }),
+    );
+  });
+});
+
 describe("non-chat model filtering", () => {
   it("passes includeNonChatModels through to the backend", async () => {
     await fetchModelsForConfig(

@@ -8,6 +8,18 @@ import { parseHeaderOverrideJson } from "@/lib/requestOverrides";
 const GENESIS_ORIGIN = "https://token.moi.matrixorigin.cn";
 const GENESIS_CHAT_MODELS_URL = `${GENESIS_ORIGIN}/v1/models?type=chat`;
 
+// 腾讯云 Token Plan 已下线 api.lkeap.cloud.tencent.com/plan/v3/models（返回
+// 410001），且 /plan/anthropic/v1/models 返回 404，统一迁移至新域名
+// tokenhub.tencentmaas.com/plan/v3/models。Claude Desktop / Codex 等表单
+// 不读 Claude 预设的 modelsUrl，在此按地址统一映射。
+const TENCENT_TOKEN_PLAN_MODELS_URL =
+  "https://tokenhub.tencentmaas.com/plan/v3/models";
+const TENCENT_TOKEN_PLAN_ORIGINS = new Set([
+  "https://api.lkeap.cloud.tencent.com",
+  "https://tokenhub.tencentmaas.com",
+]);
+const TENCENT_TOKEN_PLAN_PATHS = new Set(["/plan/anthropic", "/plan/v3"]);
+
 export interface FetchedModel {
   id: string;
   ownedBy: string | null;
@@ -88,13 +100,17 @@ export async function fetchModelsForConfig(
   if (!modelsUrl) {
     try {
       const endpoint = new URL(baseUrl);
+      const normalizedPath = endpoint.pathname.replace(/\/+$/, "") || "/";
       if (
         endpoint.origin === GENESIS_ORIGIN &&
-        (endpoint.pathname === "/" ||
-          endpoint.pathname === "/v1" ||
-          endpoint.pathname === "/v1/")
+        (normalizedPath === "/" || normalizedPath === "/v1")
       ) {
         modelsUrl = GENESIS_CHAT_MODELS_URL;
+      } else if (
+        TENCENT_TOKEN_PLAN_ORIGINS.has(endpoint.origin) &&
+        TENCENT_TOKEN_PLAN_PATHS.has(normalizedPath)
+      ) {
+        modelsUrl = TENCENT_TOKEN_PLAN_MODELS_URL;
       }
     } catch {
       // Keep the native fetcher's normal validation for malformed URLs.
