@@ -493,18 +493,30 @@ fn native_entries(config: &Value, env_key: &str) -> Vec<(String, Value)> {
         .collect()
 }
 
-/// The protocol Qwen Code uses for one `modelProviders` entry: its array key,
-/// unless an OpenAI entry picks the API with `wireApi`. Qwen's own `/auth`
-/// stores Responses models under `openai` with `wireApi: "responses"` and sets
-/// `selectedType` to `openai-responses`.
-fn effective_auth_type<'a>(bucket: &'a str, entry: &Value) -> &'a str {
-    if !matches!(bucket, "openai" | "openai-responses") {
-        return bucket;
+/// The protocol a `modelProviders` key stands for. Since Qwen Code 0.19.3 the key
+/// may be a custom provider id mapped to a protocol in `providerProtocol`
+/// (`{"idealab": "openai"}`); `selectedType` then holds the protocol, not the key.
+fn bucket_protocol<'a>(document: &'a Value, bucket: &'a str) -> &'a str {
+    document
+        .get("providerProtocol")
+        .and_then(|protocols| protocols.get(bucket))
+        .and_then(Value::as_str)
+        .filter(|protocol| !protocol.is_empty())
+        .unwrap_or(bucket)
+}
+
+/// The protocol Qwen Code uses for one `modelProviders` entry: the protocol of
+/// its array key, unless an OpenAI entry picks the API with `wireApi`. Qwen's
+/// own `/auth` stores Responses models under `openai` with `wireApi:
+/// "responses"` and sets `selectedType` to `openai-responses`.
+fn effective_auth_type<'a>(protocol: &'a str, entry: &Value) -> &'a str {
+    if !matches!(protocol, "openai" | "openai-responses") {
+        return protocol;
     }
     match entry.get("wireApi").and_then(Value::as_str) {
         Some("responses") => "openai-responses",
         Some("chat-completions") => "openai",
-        _ => bucket,
+        _ => protocol,
     }
 }
 
@@ -516,11 +528,12 @@ fn entries_by_auth_type(document: &Value) -> Vec<(&str, &Value)> {
         .into_iter()
         .flatten()
         .flat_map(|(bucket, entries)| {
-            entries
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(move |entry| (effective_auth_type(bucket, entry), entry))
+            entries.as_array().into_iter().flatten().map(move |entry| {
+                (
+                    effective_auth_type(bucket_protocol(document, bucket), entry),
+                    entry,
+                )
+            })
         })
         .collect()
 }
@@ -1058,6 +1071,56 @@ mod tests {
         assert_eq!(
             current_provider_in(&edited).as_deref(),
             Some("openai-api-key")
+        );
+    }
+
+    /// A custom key mapped through `providerProtocol` (Qwen Code 0.19.3+): the
+    /// models run on the mapped protocol, so they are found as the current
+    /// provider, can't be removed while in use, and selecting them writes the
+    /// protocol (not the key) to `selectedType`.
+    #[test]
+    fn custom_provider_keys_resolve_through_provider_protocol() {
+        let settings = json!({
+            "providerProtocol": {"idealab": "openai", "lab-resp": "openai"},
+            "modelProviders": {
+                "idealab": [
+                    {"id": "qwen3-coder-plus", "baseUrl": "https://idealab.example/v1", "envKey": "IDEALAB_API_KEY"}
+                ],
+                "lab-resp": [
+                    {"id": "gpt-5", "wireApi": "responses", "baseUrl": "https://lab.example/v1", "envKey": "LAB_KEY"}
+                ],
+                "openai": [
+                    {"id": "other", "baseUrl": "https://other.example/v1", "envKey": "OTHER_KEY"}
+                ]
+            },
+            "security": {"auth": {"selectedType": "openai"}},
+            "model": {"name": "qwen3-coder-plus", "baseUrl": "https://idealab.example/v1"}
+        });
+        assert_eq!(bucket_protocol(&settings, "idealab"), "openai");
+        assert_eq!(bucket_protocol(&settings, "anthropic"), "anthropic");
+        assert_eq!(
+            current_provider_in(&settings).as_deref(),
+            Some("idealab-api-key")
+        );
+        assert!(apply_provider(&settings, "idealab-api-key", None, false).is_err());
+
+        // A wireApi entry under a custom key mapped to openai is a Responses route.
+        let mut responses = settings.clone();
+        responses["security"]["auth"]["selectedType"] = json!("openai-responses");
+        responses["model"] = json!({"name": "gpt-5", "baseUrl": "https://lab.example/v1"});
+        assert_eq!(current_provider_in(&responses).as_deref(), Some("lab-key"));
+
+        // Selecting the custom-key provider writes the protocol; the entries stay
+        // under their own key.
+        let mut switched = settings.clone();
+        switched["security"]["auth"]["selectedType"] = json!("anthropic");
+        switched["model"] = json!({"name": "none"});
+        select_provider_model(&mut switched, "IDEALAB_API_KEY").unwrap();
+        assert_eq!(switched["security"]["auth"]["selectedType"], "openai");
+        assert_eq!(switched["model"]["name"], "qwen3-coder-plus");
+        assert_eq!(
+            switched["modelProviders"]["idealab"],
+            settings["modelProviders"]["idealab"]
         );
     }
 
