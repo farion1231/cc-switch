@@ -36,7 +36,7 @@ KEYS = [
     "kimi.oauth.mainland-cn", "kimi.oauth.global", "kimi.oauth.primaryShort",
     "kimi.oauth.signedOut", "kimi.oauth.noSubscription",
     *[f"provider.form.claudeAccount.plan.{k}" for k in (
-        "pro", "max", "max5x", "max20x", "team", "teamPremium", "enterprise",
+        "pro", "max", "ultra", "team", "teamPremium", "enterprise",
     )],
     "managedAuth.usedBy",
     # DeepSeek Harness 账号（DshAccount.tsx）

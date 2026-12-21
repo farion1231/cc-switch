@@ -233,8 +233,8 @@ func claudePlanLabel(_ plan: String?, _ tier: String?) -> String? {
     switch type {
     case "pro": return T("\(key).pro")
     case "max":
-        if tier == "default_claude_max_20x" { return T("\(key).max20x") }
-        if tier == "default_claude_max_5x" { return T("\(key).max5x") }
+        // 2026-10-30 起 Max 20x 改名 Ultra、Max 5x 改名 Max，凭据字段没变
+        if tier == "default_claude_max_20x" { return T("\(key).ultra") }
         return T("\(key).max")
     case "team": return tier == "default_claude_max_5x" ? T("\(key).teamPremium") : T("\(key).team")
     case "enterprise": return T("\(key).enterprise")
@@ -242,7 +242,7 @@ func claudePlanLabel(_ plan: String?, _ tier: String?) -> String? {
     }
 }
 
-/// 账号第二行，照各渠道 *Section.tsx 拼：「Max 20x · 9月12日添加」「github.com · 9月12日登录」……
+/// 账号第二行，照各渠道 *Section.tsx 拼：「Ultra · 9月12日添加」「github.com · 9月12日登录」……
 /// 末尾再加「N 个供应商在用」。
 func accountDetailsLine(_ account: WidgetAccount, now: Date) -> String {
     let d = account.details
