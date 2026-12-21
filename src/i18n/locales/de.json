@@ -571,7 +571,7 @@
     "tabAdvanced": "Erweitert",
     "tabProxy": "Routing",
     "authCenter": {
-      "description": "Verwalten Sie OAuth-Abonnements, deren Zugangsdaten vom Routing-Dienst eingefügt werden (GitHub Copilot, ChatGPT und xAI – als Anbieter im Routing-Modus genutzt, außer bei der Bindung an die offizielle Codex-Anmeldung), sowie den offiziellen Multi-Konten-Wechsel für Claude, Kimi Code, DeepSeek Harness, Antigravity, WorkBuddy, CodeBuddy und Qoder (für die auf der Seite „Apps“ gewählte Edition).",
+      "description": "Verwalten Sie OAuth-Abonnements, deren Zugangsdaten vom Routing-Dienst eingefügt werden (GitHub Copilot, ChatGPT und xAI – als Anbieter im Routing-Modus genutzt, außer bei der Bindung an die offizielle Codex-Anmeldung), den offiziellen Multi-Konten-Wechsel für Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy und Qoder (für die auf der Seite „Apps“ gewählte Edition) sowie die offizielle Anmeldung für DeepSeek Harness (Einzelkonto).",
       "beta": "Beta"
     },
     "advanced": {

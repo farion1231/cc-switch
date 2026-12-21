@@ -383,7 +383,7 @@ paru -S cc-switch-bin
 - **90+ 個供應商預設** — 選擇預設並輸入金鑰即可新增供應商，也可建立自訂設定。新增面板支援依名稱（包含中文名稱）與網域搜尋，同一家廠商的不同方案與地區會合併成一列
 - **只動關鍵欄位** — 切換時只會替換端點、金鑰與模型等連線資訊；外掛、Hook、MCP、你自己加入的設定與註解都保持原樣。編輯器會顯示切換後設定檔的樣子，CC Switch 也會在第一次改寫每個設定檔之前自動備份
 - **專案** — 把 Claude Code 或 Codex 目前的供應商、MCP、Skills 與提示詞檔案儲存為一個專案（Claude Desktop 只儲存供應商），之後可從頁面頂端的專案切換器或系統匣一鍵切換整套設定；切換到另一個專案時，目前的狀態會自動存回前一個專案。專案切換器預設隱藏，請在「設定 → 通用」中開啟「顯示專案切換」
-- **帳號（Beta）** — 在側欄的「授權中心」登入多個 Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、DeepSeek Harness、Antigravity、WorkBuddy、CodeBuddy 與 Qoder 帳號，並將這些訂閱用作供應商（在 Claude Code、Claude Desktop 與 Codex 中跨用戶端使用的訂閱卡如 Copilot、Codex OAuth、xAI OAuth 必須在路由模式下使用）。在官方用戶端之外使用訂閱可能違反廠商的服務條款，請自行評估風險
+- **帳號（Beta）** — 在側欄的「授權中心」登入多個 Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、Antigravity、WorkBuddy、CodeBuddy 與 Qoder 帳號，以及 DeepSeek Harness 的官方登入（單帳號），並將這些訂閱用作供應商（在 Claude Code、Claude Desktop 與 Codex 中跨用戶端使用的訂閱卡如 Copilot、Codex OAuth、xAI OAuth 必須在路由模式下使用）。在官方用戶端之外使用訂閱可能違反廠商的服務條款，請自行評估風險
 - **Claude Desktop 的第三方供應商** — 直接連接 Anthropic 相容端點；對於非 Claude 模型，請選擇「模型映射」，透過本地路由把 Sonnet、Opus、Haiku 等檔位對應到供應商的實際模型
 - **通用供應商** — 一份設定即可同步到 Claude Code、Codex 與 Gemini CLI
 - 一鍵切換、系統匣快速切換（切換式工具切換供應商，共存式工具新增供應商）、拖曳排序、匯入/匯出

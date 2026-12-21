@@ -571,7 +571,7 @@
     "tabAdvanced": "Advanced",
     "tabProxy": "Routing",
     "authCenter": {
-      "description": "Manage OAuth subscriptions injected by the routing service (GitHub Copilot, ChatGPT, and xAI — used as providers in Routing mode, except Codex's official-login binding) as well as official multi-account switching for Claude, Kimi Code, DeepSeek Harness, Antigravity, WorkBuddy, CodeBuddy, and Qoder (for the edition selected on the Apps page).",
+      "description": "Manage OAuth subscriptions injected by the routing service (GitHub Copilot, ChatGPT, and xAI — used as providers in Routing mode, except Codex's official-login binding), official multi-account switching for Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy, and Qoder (for the edition selected on the Apps page), as well as official sign-in for DeepSeek Harness (single account).",
       "beta": "Beta"
     },
     "advanced": {

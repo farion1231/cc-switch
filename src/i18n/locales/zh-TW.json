@@ -571,7 +571,7 @@
     "tabAdvanced": "進階",
     "tabProxy": "路由",
     "authCenter": {
-      "description": "管理用於路由注入的 OAuth 訂閱帳號（GitHub Copilot、ChatGPT、xAI，相關供應商需在路由模式下使用，Codex 官方登入綁定除外），以及 Claude、Kimi Code、DeepSeek Harness、Antigravity、WorkBuddy、CodeBuddy 與 Qoder 的官方多帳號切換（Qoder 管理的是「應用」頁所選的版本）。",
+      "description": "管理用於路由注入的 OAuth 訂閱帳號（GitHub Copilot、ChatGPT、xAI，相關供應商需在路由模式下使用，Codex 官方登入綁定除外），Claude、Kimi Code、Antigravity、WorkBuddy、CodeBuddy 與 Qoder 的官方多帳號切換（Qoder 管理的是「應用」頁所選的版本），以及 DeepSeek Harness 的官方登入（單帳號）。",
       "beta": "Beta"
     },
     "advanced": {

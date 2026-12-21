@@ -571,7 +571,7 @@
     "tabAdvanced": "Gelişmiş",
     "tabProxy": "Yönlendirme",
     "authCenter": {
-      "description": "Yönlendirme hizmetinin kimlik bilgilerini enjekte ettiği OAuth aboneliklerini (GitHub Copilot, ChatGPT ve xAI — Codex'in resmî oturum açma entegrasyonu hariç Yönlendirme modunda sağlayıcı olarak kullanılır) ve Claude, Kimi Code, DeepSeek Harness, Antigravity, WorkBuddy, CodeBuddy ile Qoder (Uygulamalar sayfasında seçilen sürüm için) resmî çoklu hesap geçişlerini yönetin.",
+      "description": "Yönlendirme hizmetinin kimlik bilgilerini enjekte ettiği OAuth aboneliklerini (GitHub Copilot, ChatGPT ve xAI — Codex'in resmî oturum açma entegrasyonu hariç Yönlendirme modunda sağlayıcı olarak kullanılır), Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy ile Qoder (Uygulamalar sayfasında seçilen sürüm için) resmî çoklu hesap geçişlerini ve DeepSeek Harness resmî oturum açmasını (tek hesap) yönetin.",
       "beta": "beta"
     },
     "advanced": {

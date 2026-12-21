@@ -383,7 +383,7 @@ paru -S cc-switch-bin
 - **90개 이상의 공급자 프리셋** — 프리셋을 고르고 키를 입력해 공급자를 추가하거나, 사용자 지정 설정을 만드세요. 추가 패널에서는 이름(중국어 이름 포함)과 도메인으로 검색할 수 있고, 한 벤더의 서로 다른 요금제와 지역은 한 줄로 합쳐집니다
 - **핵심 필드만 교체** — 전환 시 엔드포인트, 키, 모델 같은 연결 정보만 교체하며, 플러그인, 훅, MCP, 직접 추가한 설정, 주석은 그대로 유지됩니다. 편집기에는 전환 후 설정 파일이 어떤 모습이 될지 표시되며, CC Switch는 각 설정 파일을 처음 다시 쓰기 전에 자동으로 백업합니다
 - **프로젝트** — Claude Code 또는 Codex의 현재 공급자, MCP, Skills, 프롬프트 파일을 프로젝트로 저장하고(Claude Desktop은 공급자만 저장), 페이지 상단의 프로젝트 전환기나 트레이에서 한 번의 클릭으로 전체 구성을 전환하세요. 다른 프로젝트로 전환하면 현재 상태가 이전 프로젝트에 자동으로 저장됩니다. 프로젝트 전환기는 기본적으로 숨겨져 있으며, "설정 → 일반"에서 "프로젝트 전환기 표시"를 켜세요
-- **계정 (베타)** — 사이드바의 "인증 센터"에서 여러 Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, DeepSeek Harness, Antigravity, WorkBuddy, CodeBuddy, Qoder 계정에 로그인하고, 그 구독을 공급자로 사용하세요 (Claude Code, Claude Desktop, Codex에서 리버스 프록시로 쓰는 Copilot, Codex OAuth, xAI OAuth 카드는 라우팅 모드로 사용해야 합니다). 공식 클라이언트 밖에서 구독을 사용하면 벤더의 서비스 약관을 위반할 수 있으니 위험은 직접 판단하세요
+- **계정 (베타)** — 사이드바의 "인증 센터"에서 여러 Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, Antigravity, WorkBuddy, CodeBuddy, Qoder 계정과 DeepSeek Harness 공식 로그인(단일 계정)에 로그인하고, 그 구독을 공급자로 사용하세요 (Claude Code, Claude Desktop, Codex에서 리버스 프록시로 쓰는 Copilot, Codex OAuth, xAI OAuth 카드는 라우팅 모드로 사용해야 합니다). 공식 클라이언트 밖에서 구독을 사용하면 벤더의 서비스 약관을 위반할 수 있으니 위험은 직접 판단하세요
 - **Claude Desktop용 서드파티 공급자** — Anthropic 호환 엔드포인트에 직접 연결하세요. Claude가 아닌 모델은 "모델 매핑"을 선택해 Sonnet, Opus, Haiku 같은 등급을 로컬 라우팅을 통해 공급자의 실제 모델에 매핑합니다
 - **범용 공급자** — 하나의 설정을 Claude Code, Codex, Gemini CLI에 동기화합니다
 - 원클릭 전환, 시스템 트레이 빠른 전환 (전환 모드 도구는 공급자 전환, 공존 모드 도구는 공급자 추가), 드래그 앤 드롭 정렬, 가져오기/내보내기

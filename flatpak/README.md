@@ -61,24 +61,26 @@ If you prefer minimal permissions (e.g., for Flathub submission or security conc
   - --filesystem=~/.claude:create
   - --filesystem=~/.claude.json
   - --filesystem=~/.codex:create
-  - --filesystem=~/.gemini:create
+  - --filesystem=~/.gemini:create                # Gemini CLI & Antigravity
   - --filesystem=~/.config/opencode:create
   - --filesystem=~/.openclaw:create
   # Add config directories for any other supported tools you enable, e.g.:
-  # - --filesystem=~/.config/Claude:create       # Claude Desktop
+  # - --filesystem=~/.config/Claude:create       # Claude Desktop (official)
+  # - --filesystem=~/.config/Claude-3p:create    # Claude Desktop (third-party)
   # - --filesystem=~/.grok:create                # Grok Build
   # - --filesystem=~/.hermes:create              # Hermes Agent
   # - --filesystem=~/.pi:create                  # Pi
   # - --filesystem=~/.minimax:create             # MiniMax Code
-  # - --filesystem=~/.kimi:create                # Kimi Code
-  # - --filesystem=~/.deepseek:create            # DeepSeek Harness
-  # - --filesystem=~/.config/antigravity:create  # Antigravity
+  # - --filesystem=~/.kimi-code:create           # Kimi Code
+  # - --filesystem=~/.dsh:create                 # DeepSeek Harness
   # - --filesystem=~/.omp:create                 # Oh My Pi
   # - --filesystem=~/.copilot:create             # GitHub Copilot CLI
-  # - --filesystem=~/.workbuddy:create           # WorkBuddy
+  # - --filesystem=~/.workbuddy:create           # WorkBuddy (CN)
+  # - --filesystem=~/.workbuddy-ai:create        # WorkBuddy (Global)
   # - --filesystem=~/.codebuddy:create           # CodeBuddy CLI
   # - --filesystem=~/.zcode:create               # ZCode
-  # - --filesystem=~/.qoder:create               # Qoder CLI
+  # - --filesystem=~/.qoder:create               # Qoder CLI (Global)
+  # - --filesystem=~/.qoder-cn:create            # Qoder CLI (CN)
 ```
 
 Note: Flatpak's `:create` modifier only works with directories, not files. Therefore, `~/.claude.json` cannot use `:create`. If this file doesn't exist on the user's machine, the app may not be able to create it with restricted permissions. Users should either run Claude Code once to generate it, or manually create an empty JSON file (content: `{}`).
