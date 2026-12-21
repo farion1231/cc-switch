@@ -1,10 +1,10 @@
 # Qwen Code 接入
 
-Qwen Code 是独立应用，应用 ID 为 `qwen`（别名 `qwen-code`、`qwencode`）。接入面向 [QwenLM/qwen-code](https://github.com/QwenLM/qwen-code) 0.26+，配置目录为 `~/.qwen`，设置环境变量 `QWEN_HOME` 后全部跟随该目录（CC Switch 进程需要继承这个环境变量）。
+Qwen Code 是独立应用，应用 ID 为 `qwen`（别名 `qwen-code`、`qwencode`）。接入面向 [QwenLM/qwen-code](https://github.com/QwenLM/qwen-code) 0.26+，配置目录为 `~/.qwen`，设置环境变量 `QWEN_HOME` 后全部跟随该目录（CC Switch 进程需要继承这个环境变量）；也可以在「设置 → 应用配置」里为 Qwen Code 指定目录，优先于 `QWEN_HOME`（Qwen Code 本身仍按 `QWEN_HOME` 读取，两者需指向同一目录）。
 
 ## 使用方式
 
-1. 在「应用」页安装 Qwen Code。CC Switch 使用官方独立安装脚本（自带运行时，脚本内部在没有独立包时回退到 npm），安装到 `~/.local/bin`；已有客户端升级使用 `qwen update`，失败时重跑官方安装脚本。手动安装可使用 `npm i -g @qwen-code/qwen-code@latest`（需要 Node 22+）或 `brew install qwen-code`。
+1. 在「应用」页安装 Qwen Code。CC Switch 使用官方独立安装脚本（自带运行时，脚本内部在没有独立包时回退到 npm），安装到 `~/.local/bin`（Windows 为 `%LOCALAPPDATA%\qwen-code\bin`）；已有客户端升级使用 `qwen update`，失败时重跑官方安装脚本。手动安装可使用 `npm i -g @qwen-code/qwen-code@latest`（需要 Node 22+）或 `brew install qwen-code`。
 2. 在侧栏选择 **Qwen Code**。`settings.json` 中已有的 `modelProviders` 会按 `envKey` 分组自动出现在列表中。
 3. 「添加供应商」从「模型厂商」「第三方平台」「云服务商」「本地」分组中选择预设，或使用「自定义配置」。预设复用 Pi 的供应商目录，并转换为 Qwen 原生的认证类型和模型字段。
 4. 在「添加供应商」中保存后，供应商及其模型写入 `modelProviders`。「可添加」分组里的卡片点击「添加」只写入原生配置、不改当前模型，模型随即出现在 Qwen Code 的 `/model` 列表中；已在原生配置中的同名条目归 Qwen Code 所有，再次添加不会用 CC Switch 的存档覆盖。多个供应商可以同时启用。
@@ -48,7 +48,7 @@ Qwen OAuth 免费额度已于 2026-04-15 停止，不提供官方登录入口；
 | 全局提示词 | `~/.qwen/QWEN.md`，通过统一提示词页面管理 |
 | 会话 | `<运行目录>/projects/<规范化工作目录>/chats/<sessionId>.jsonl`；运行目录依次取 `QWEN_RUNTIME_DIR`、`advanced.runtimeOutputDir`、配置目录 |
 | 恢复会话 | 在原工作目录执行 `qwen --resume <sessionId>` |
-| 用量 | 从 assistant 记录的 `usageMetadata` 导入输入／输出／缓存／思考 token，模型取记录上的 `model` |
+| 用量 | 优先读取会话日志里 `qwen-code.api_response` 遥测事件（含子代理调用、耗时和首字时间）；没有该事件的旧日志回退到 assistant 记录的 `usageMetadata`。导入输入／输出／缓存读取 token，模型取记录上的 `model` |
 
 `settings.json` 是 JSONC。CC Switch 只修改 `modelProviders`、`env`、`security.auth.selectedType`、`model.name`、`model.baseUrl`、`mcpServers` 中自己负责的节点，保留注释、其他键和格式；新建文件时写入 `"$version": 4`。
 
@@ -61,3 +61,5 @@ Qwen Code 使用原生多供应商配置，因此此接入采用共存模式。�
 - 无法解析的 `settings.json` 会报错并保留原文件。供应商和 MCP 的原生写入与数据库保存之间发生失败时，恢复写入前的文件。
 - 会话删除在 Qwen Code 中完成（`qwen sessions`），以保持索引与归档一致。
 - 用量使用日志中当时的模型，不从当前供应商推断历史归属；缺少价格时费用为 `0`，并不表示免费。
+- Qwen 的遥测没有单独的缓存写入字段，Anthropic 协议的缓存写入 token 计入普通输入，费用会略低于实际。
+- `advanced.runtimeOutputDir` 为相对路径时 Qwen Code 按各项目目录解析，CC Switch 无法统一扫描这类会话；请使用绝对路径或 `~/` 开头的路径。
