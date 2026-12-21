@@ -838,8 +838,8 @@ mod tests {
         assert_eq!(current.title.as_deref(), Some("My label"));
         assert_eq!(current.last_active_at, Some(9000));
         assert_eq!(
-            current.source_path.as_deref(),
-            Some(format!("openclaw-sqlite:{}:current", db_path.display()).as_str())
+            current.source_path.as_deref().and_then(parse_sqlite_source),
+            Some((db_path, "current".to_string()))
         );
 
         // The label and the activity belong to the current window
