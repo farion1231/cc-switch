@@ -49,7 +49,9 @@ import {
   useSessionUsageLastSync,
 } from "@/lib/query/usage";
 import { useSettingsQuery } from "@/lib/query";
+import type { AppId } from "@/lib/api/types";
 import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
+import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
 import { useUsageEventBridge } from "@/hooks/useUsageEventBridge";
 import { useUsageAutoRefresh } from "@/hooks/useUsageAutoRefresh";
 import { usageApi } from "@/lib/api/usage";
@@ -519,7 +521,10 @@ export function UsageDashboard({
         });
 
   const headerActions = (
-    <div className="flex h-8 shrink-0 items-stretch overflow-hidden rounded-control border border-border-strong bg-surface">
+    <div
+      data-tour="usage-actions"
+      className="flex h-8 shrink-0 items-stretch overflow-hidden rounded-control border border-border-strong bg-surface"
+    >
       <HoverTip
         content={
           sessionAutoSyncEnabled
@@ -559,22 +564,35 @@ export function UsageDashboard({
 
   // ── 筛选行 ───────────────────────────────────────────────────────────
   // 选中块是单独的滑块（SegmentThumb），切换应用时滑过去
-  // 只列「应用」页设为显示的应用；Claude Code 的用量在 Claude Desktop 显示时也算，
+  // 跟侧栏 / 应用页走：已安装优先、再按「应用」页拖出来的顺序排，只列设为显示的应用；
+  // Claude Code 的用量在 Claude Desktop 显示时也算（排在两者在侧栏中更靠前的位置），
   // DeepSeek Harness（Web 与 Desktop 的会话用量合并记在 dsh 下）在 Desktop 显示时也算，
   // 当前选中的即使被隐藏也留着，免得筛选状态无处可见
   const { data: settings } = useSettingsQuery();
+  const { orderedApps } = useAppDisplayOrder(settings, i18n?.language);
   const filterApps = useMemo(() => {
     const visible = { ...DEFAULT_VISIBLE_APPS, ...settings?.visibleApps };
-    return KNOWN_APP_TYPES.filter(
-      (app) =>
-        visible[app] ||
-        (app === "claude" && visible["claude-desktop"]) ||
-        app === appType,
-    );
-  }, [settings?.visibleApps, appType]);
+    const rank = new Map(orderedApps.map((app, index) => [app, index]));
+    const position = (apps: readonly AppId[]) =>
+      Math.min(...apps.map((app) => rank.get(app) ?? Infinity));
+    return KNOWN_APP_TYPES.flatMap((app) => {
+      const sourceApps: readonly AppId[] =
+        app === "claude" ? ["claude", "claude-desktop"] : [app];
+      const shownApps = sourceApps.filter((id) => visible[id]);
+      if (shownApps.length === 0 && app !== appType) return [];
+      return [
+        {
+          app,
+          position: position(shownApps.length ? shownApps : sourceApps),
+        },
+      ];
+    })
+      .sort((a, b) => a.position - b.position)
+      .map(({ app }) => app);
+  }, [settings?.visibleApps, orderedApps, appType]);
   const appFilterIndicator = useSlidingIndicator<HTMLDivElement>(
     '[aria-pressed="true"]',
-    appType,
+    `${appType}:${filterApps.join(",")}`,
   );
   const chipClass = (pressed: boolean) =>
     cn(
@@ -586,7 +604,10 @@ export function UsageDashboard({
 
   // 范围栏：决定下面所有数据的四个条件放一组、左对齐；时间排第一，图表和指标都跟着它
   const filterRow = (
-    <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 px-6 py-2">
+    <div
+      data-tour="usage-filters"
+      className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 px-6 py-2"
+    >
       <UsageDateRangePicker
         selection={range}
         triggerLabel={rangeLabel}
@@ -906,6 +927,7 @@ export function UsageDashboard({
           providerName={providerName}
           model={model}
           refreshIntervalMs={0}
+          onApplyRange={applyRange}
         />
       ) : (
         <UsageTrendChart

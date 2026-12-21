@@ -30,8 +30,12 @@ pub(crate) const AUTH_TYPES: [&str; 5] = [
 /// Qwen Code's current settings schema version (`SETTINGS_VERSION`).
 const SETTINGS_VERSION: u64 = 4;
 
-/// `QWEN_HOME`, else `~/.qwen`. Qwen expands a leading `~/` itself.
+/// The directory set in CC Switch settings, else `QWEN_HOME`, else `~/.qwen`.
+/// Qwen expands a leading `~/` itself.
 pub(crate) fn data_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Qwen) {
+        return dir;
+    }
     match std::env::var("QWEN_HOME") {
         Ok(value) if !value.trim().is_empty() => expand_home(value.trim()),
         _ => get_home_dir().join(".qwen"),
@@ -1201,5 +1205,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read(&path).unwrap()["$version"], SETTINGS_VERSION);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn settings_override_takes_precedence_over_env_var() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_dir = dir.path().join("from-env");
+        let override_dir = dir.path().join("from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("QWEN_HOME", &env_dir);
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.qwen_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(data_dir(), override_dir);
+        assert_eq!(config_path(), override_dir.join("settings.json"));
+
+        crate::settings::update_settings(prev).unwrap();
+        assert_eq!(data_dir(), env_dir);
     }
 }

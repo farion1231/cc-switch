@@ -167,6 +167,8 @@ const CHILD_A_PAGE_2_ID: &str = "00000000-0000-4000-8000-000000000006";
 thread_local! {
     static CODEX_PARSE_COUNTS: std::cell::RefCell<HashMap<PathBuf, usize>> =
         std::cell::RefCell::new(HashMap::new());
+    static FORK_EVIDENCE_READ_COUNTS: std::cell::RefCell<HashMap<PathBuf, usize>> =
+        std::cell::RefCell::new(HashMap::new());
 }
 
 pub(super) fn record_codex_parse(path: &Path) {
@@ -177,6 +179,16 @@ pub(super) fn record_codex_parse(path: &Path) {
 
 fn codex_parse_count(path: &Path) -> usize {
     CODEX_PARSE_COUNTS.with(|counts| counts.borrow().get(path).copied().unwrap_or(0))
+}
+
+pub(super) fn record_fork_evidence_read(path: &Path) {
+    FORK_EVIDENCE_READ_COUNTS.with(|counts| {
+        *counts.borrow_mut().entry(path.to_path_buf()).or_default() += 1;
+    });
+}
+
+fn fork_evidence_read_count(path: &Path) -> usize {
+    FORK_EVIDENCE_READ_COUNTS.with(|counts| counts.borrow().get(path).copied().unwrap_or(0))
 }
 
 fn retryable_parent_and_child(dir: &Path) -> (PathBuf, PathBuf) {
@@ -610,6 +622,737 @@ fn assert_unchanged_codex_file_is_skipped(db: &Database, file: &Path) -> Result<
         changes_after, changes_before,
         "unchanged file rewrote its cursor"
     );
+    Ok(())
+}
+
+#[test]
+#[serial_test::serial]
+fn test_archived_legacy_idle_fork_recovery_and_append() -> Result<(), AppError> {
+    for compressed in [false, true] {
+        clear_codex_replay_caches();
+        let db = Database::memory()?;
+        let dir = tempdir().unwrap();
+        let (parent, child) = archived_legacy_fork(dir.path());
+        let parent = if compressed {
+            compress_rollout(&parent)
+        } else {
+            parent
+        };
+        let files = [parent.as_path(), child.as_path()];
+        // The parent has additional usage after the child's copied prefix:
+        // a rewind must not require replaying the parent's entire history.
+        assert_eq!(sync_test_file(&db, &parent, &files)?.imported, 3);
+        let result = sync_test_file(&db, &child, &files)?;
+        assert_eq!(
+            (result.imported, result.skipped, result.deferred),
+            (1, 2, false)
+        );
+        assert_unchanged_codex_file_is_skipped(&db, &child)?;
+        clear_codex_replay_caches();
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute("DELETE FROM session_log_sync", [])?;
+        }
+        assert_eq!(sync_test_file(&db, &child, &files)?.imported, 0);
+        append_jsonl(
+            &child,
+            token_count_with_last_at(275, 140, 28, 25, 15, 3, "codex", "2026-07-10T03:00:22Z"),
+        );
+        assert_eq!(sync_test_file(&db, &child, &files)?.imported, 1);
+        // A genuine child compaction fallback keeps its native response ID.
+        append_jsonl(
+            &child,
+            token_usage_record_at("resp_child_compact", 40, 20, 4, "2026-07-10T03:00:23Z"),
+        );
+        append_jsonl(
+            &child,
+            token_count_with_last_at(315, 160, 32, 0, 0, 0, "codex", "2026-07-10T03:00:23Z"),
+        );
+        assert_eq!(sync_test_file(&db, &child, &files)?.imported, 1);
+        assert_eq!(sync_test_file(&db, &child, &files)?.imported, 0);
+        let conn = lock_conn!(db.conn);
+        let usage: (i64, i64, i64, i64) = conn.query_row(
+            "SELECT COUNT(*), SUM(input_tokens), SUM(cache_read_tokens), SUM(output_tokens)
+                 FROM proxy_request_logs WHERE session_id = ?1",
+            [CHILD_A_ID],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        assert_eq!(usage, (3, 115, 60, 12));
+    }
+    Ok(())
+}
+
+fn archived_legacy_fork(dir: &Path) -> (PathBuf, PathBuf) {
+    let archive = dir.join("archived_sessions");
+    fs::create_dir_all(&archive).unwrap();
+    let parent = rollout_path(&archive, PARENT_ID);
+    let child = rollout_path(dir, CHILD_A_ID);
+    write_jsonl(
+        &parent,
+        &[
+            session_meta(PARENT_ID),
+            token_count_with_last_at(100, 50, 10, 100, 50, 10, "codex", "2026-07-10T03:00:01Z"),
+            token_count_with_last_at(200, 100, 20, 100, 50, 10, "codex", "2026-07-10T03:00:02Z"),
+            token_count_with_last_at(300, 150, 30, 100, 50, 10, "codex", "2026-07-10T03:00:03Z"),
+        ],
+    );
+    write_jsonl(
+        &child,
+        &[
+            session_meta_at(CHILD_A_ID, Some(PARENT_ID), None, "2026-07-10T03:00:20Z"),
+            turn_context_at("2026-07-10T03:00:20Z"),
+            token_count_with_last_at(
+                100,
+                50,
+                10,
+                100,
+                50,
+                10,
+                "codex",
+                "2026-07-10T03:00:20.001Z",
+            ),
+            token_count_with_last_at(
+                200,
+                100,
+                20,
+                100,
+                50,
+                10,
+                "codex",
+                "2026-07-10T03:00:20.002Z",
+            ),
+            token_count_with_last_at(250, 125, 25, 50, 25, 5, "codex", "2026-07-10T03:00:21Z"),
+        ],
+    );
+    (parent, child)
+}
+
+fn owned_legacy_fork(dir: &Path) -> (PathBuf, PathBuf) {
+    let (archived, child) = archived_legacy_fork(dir);
+    let active = dir.join("sessions");
+    fs::create_dir_all(&active).unwrap();
+    let parent = active.join(archived.file_name().unwrap());
+    fs::rename(archived, &parent).unwrap();
+    for (path, is_child) in [(&parent, false), (&child, true)] {
+        let values = fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        let mut records = Vec::new();
+        let mut request = 0;
+        for value in values {
+            if value
+                .pointer("/payload/type")
+                .and_then(serde_json::Value::as_str)
+                == Some("token_count")
+            {
+                request += 1;
+                let own_request = is_child && request == 3;
+                // The parent's copied requests can themselves belong to an
+                // ancestor; comparing ownership only with parent_id is wrong.
+                let owner = if own_request { CHILD_A_ID } else { CHILD_B_ID };
+                let response_id = if own_request {
+                    "resp_child".to_string()
+                } else {
+                    format!("resp_inherited_{request}")
+                };
+                let usage = value
+                    .pointer("/payload/info/last_token_usage")
+                    .unwrap()
+                    .clone();
+                records.push(serde_json::json!({
+                        "timestamp": value["timestamp"], "type": "token_usage_record",
+                        "payload": { "response_id": response_id, "thread_id": owner, "session_id": owner, "usage": usage }
+                    }));
+            }
+            records.push(value);
+        }
+        write_jsonl(path, &records);
+    }
+    (parent, child)
+}
+
+#[test]
+#[serial_test::serial]
+fn test_owned_legacy_fork_recovers_from_active_idle_parent() -> Result<(), AppError> {
+    for compressed in [false, true] {
+        clear_codex_replay_caches();
+        let dir = tempdir().unwrap();
+        let db = Database::memory()?;
+        let (parent, child) = owned_legacy_fork(dir.path());
+        let parent = if compressed {
+            compress_rollout(&parent)
+        } else {
+            parent
+        };
+        let files = [parent.as_path(), child.as_path()];
+        let result = sync_test_file(&db, &child, &files)?;
+        assert_eq!(
+            (result.imported, result.skipped, result.deferred),
+            (1, 2, false)
+        );
+        assert_unchanged_codex_file_is_skipped(&db, &child)?;
+        lock_conn!(db.conn).execute("DELETE FROM session_log_sync", [])?;
+        clear_codex_replay_caches();
+        assert_eq!(sync_test_file(&db, &child, &files)?.imported, 0);
+        let mut usage = token_usage_record_at("resp_append", 25, 15, 3, "2026-07-10T03:00:22Z");
+        usage["payload"]["thread_id"] = serde_json::json!(CHILD_A_ID);
+        usage["payload"]["session_id"] = serde_json::json!(CHILD_A_ID);
+        append_jsonl(&child, usage);
+        append_jsonl(
+            &child,
+            token_count_with_last_at(275, 140, 28, 25, 15, 3, "codex", "2026-07-10T03:00:22Z"),
+        );
+        assert_eq!(sync_test_file(&db, &child, &files)?.imported, 1);
+        let mut compaction =
+            token_usage_record_at("resp_compact_owned", 40, 20, 4, "2026-07-10T03:00:23Z");
+        compaction["payload"]["thread_id"] = serde_json::json!(CHILD_A_ID);
+        append_jsonl(&child, compaction);
+        append_jsonl(
+            &child,
+            token_count_with_last_at(315, 160, 32, 0, 0, 0, "codex", "2026-07-10T03:00:23Z"),
+        );
+        assert_eq!(sync_test_file(&db, &child, &files)?.imported, 1);
+        assert_eq!(sync_test_file(&db, &child, &files)?.imported, 0);
+        assert_eq!(codex_usage_rows(&db)?.len(), 3);
+    }
+    Ok(())
+}
+
+#[test]
+#[serial_test::serial]
+fn test_owned_legacy_fork_rejects_unverified_request_identity() -> Result<(), AppError> {
+    for case in [
+        "missing_record",
+        "missing_response",
+        "foreign_live_owner",
+        "forged_replay_response",
+        "replay_usage_mismatch",
+        "conflicting_session",
+        "duplicate_response",
+    ] {
+        clear_codex_replay_caches();
+        let dir = tempdir().unwrap();
+        let db = Database::memory()?;
+        let (parent, child) = owned_legacy_fork(dir.path());
+        let mut records = fs::read_to_string(&child)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        let positions = records
+            .iter()
+            .enumerate()
+            .filter_map(|(i, v)| (v["type"] == "token_usage_record").then_some(i))
+            .collect::<Vec<_>>();
+        let first = positions[0];
+        let last = positions[2];
+        match case {
+            "missing_record" => {
+                records.remove(last);
+            }
+            "missing_response" => {
+                records[last]["payload"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("response_id");
+            }
+            "foreign_live_owner" => {
+                records[last]["payload"]["thread_id"] = serde_json::json!(CHILD_B_ID);
+                records[last]["payload"]["session_id"] = serde_json::json!(CHILD_B_ID);
+            }
+            "forged_replay_response" => {
+                records[first]["payload"]["response_id"] = serde_json::json!("resp_unknown")
+            }
+            "replay_usage_mismatch" => {
+                records[first]["payload"]["usage"]["input_tokens"] = serde_json::json!(999)
+            }
+            "conflicting_session" => {
+                records[last]["payload"]["session_id"] = serde_json::json!(CHILD_B_ID)
+            }
+            "duplicate_response" => {
+                records[last]["payload"]["response_id"] =
+                    records[first]["payload"]["response_id"].clone()
+            }
+            _ => unreachable!(),
+        }
+        write_jsonl(&child, &records);
+        let result = sync_test_file(&db, &child, &[&parent, &child])?;
+        assert!(result.deferred, "{case}");
+        assert!(codex_usage_rows(&db)?.is_empty(), "{case}");
+    }
+    Ok(())
+}
+
+fn read_test_records(path: &Path) -> Vec<serde_json::Value> {
+    fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+#[serial_test::serial]
+fn test_normal_forks_skip_request_evidence_reads() -> Result<(), AppError> {
+    for owned in [false, true] {
+        for compressed in [false, true] {
+            clear_codex_replay_caches();
+            let dir = tempdir().unwrap();
+            let db = Database::memory()?;
+            let (parent, child) = if owned {
+                owned_legacy_fork(dir.path())
+            } else {
+                archived_legacy_fork(dir.path())
+            };
+            append_jsonl(&parent, turn_context_at("2026-07-10T03:00:30Z"));
+            let parent = if compressed {
+                compress_rollout(&parent)
+            } else {
+                parent
+            };
+            let files = [parent.as_path(), child.as_path()];
+            assert_eq!(sync_test_file(&db, &child, &files)?.imported, 1);
+            append_jsonl(
+                &child,
+                token_count_with_last_at(275, 140, 28, 25, 15, 3, "codex", "2026-07-10T03:00:22Z"),
+            );
+            assert_eq!(sync_test_file(&db, &child, &files)?.imported, 1);
+            assert_eq!(fork_evidence_read_count(&parent), 0);
+            assert_eq!(fork_evidence_read_count(&child), 0);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[serial_test::serial]
+fn test_legacy_idle_fork_without_request_records_skips_evidence_reads() -> Result<(), AppError> {
+    let dir = tempdir().unwrap();
+    let db = Database::memory()?;
+    let (archive, child) = archived_legacy_fork(dir.path());
+    let parent = rollout_path(dir.path(), PARENT_ID);
+    fs::rename(archive, &parent).unwrap();
+    let result = sync_test_file(&db, &child, &[&parent, &child])?;
+    assert!(result.deferred);
+    assert_eq!(fork_evidence_read_count(&parent), 0);
+    assert_eq!(fork_evidence_read_count(&child), 0);
+    Ok(())
+}
+
+#[test]
+#[serial_test::serial]
+fn test_owned_fork_caches_prefix_and_parent_evidence_on_append() -> Result<(), AppError> {
+    for compressed in [false, true] {
+        clear_codex_replay_caches();
+        let dir = tempdir().unwrap();
+        let db = Database::memory()?;
+        let (parent, child) = owned_legacy_fork(dir.path());
+        let parent = if compressed {
+            compress_rollout(&parent)
+        } else {
+            parent
+        };
+        let files = [parent.as_path(), child.as_path()];
+        assert_eq!(sync_test_file(&db, &child, &files)?.imported, 1);
+        assert_eq!(
+            replay_caches()
+                .lock()
+                .unwrap()
+                .replay_prefixes
+                .get(&child)
+                .unwrap()
+                .prefix,
+            2
+        );
+        assert_eq!(fork_evidence_read_count(&parent), 1);
+        assert_eq!(fork_evidence_read_count(&child), 1);
+        // Force a reparse with an unchanged child: a prefix-cache hit must
+        // bypass ownership recovery, not just reuse evidence after rereading.
+        lock_conn!(db.conn).execute("DELETE FROM session_log_sync", [])?;
+        assert_eq!(sync_test_file(&db, &child, &files)?.imported, 0);
+        assert_eq!(fork_evidence_read_count(&parent), 1);
+        assert_eq!(fork_evidence_read_count(&child), 1);
+        let mut usage = token_usage_record_at("resp_new_cached", 25, 15, 3, "2026-07-10T03:00:22Z");
+        usage["payload"]["thread_id"] = serde_json::json!(CHILD_A_ID);
+        append_jsonl(&child, usage);
+        append_jsonl(
+            &child,
+            token_count_with_last_at(275, 140, 28, 25, 15, 3, "codex", "2026-07-10T03:00:22Z"),
+        );
+        assert_eq!(sync_test_file(&db, &child, &files)?.imported, 1);
+        assert_eq!(
+            fork_evidence_read_count(&parent),
+            1,
+            "unchanged parent must not be decompressed again"
+        );
+        assert_eq!(fork_evidence_read_count(&child), 2);
+    }
+    Ok(())
+}
+
+#[test]
+#[serial_test::serial]
+fn test_owned_fork_ignores_heartbeats_without_losing_pending_record() -> Result<(), AppError> {
+    let dir = tempdir().unwrap();
+    let db = Database::memory()?;
+    let (parent, child) = owned_legacy_fork(dir.path());
+    for path in [&parent, &child] {
+        let mut result = Vec::new();
+        for value in read_test_records(path) {
+            let is_record = value["type"] == "token_usage_record";
+            let timestamp = value["timestamp"].clone();
+            result.push(value);
+            if is_record {
+                for payload in [
+                    serde_json::Value::Null,
+                    serde_json::json!({}),
+                    serde_json::json!({"type": null}),
+                    serde_json::json!({"type": "token_count", "info": null}),
+                    serde_json::json!({"type": "token_count", "info": {}}),
+                ] {
+                    result.push(serde_json::json!({"timestamp":timestamp,"type":"event_msg","payload":payload}));
+                }
+                result.push(serde_json::json!({"timestamp":timestamp,"type":"event_msg"}));
+            }
+        }
+        write_jsonl(path, &result);
+    }
+    let result = sync_test_file(&db, &child, &[&parent, &child])?;
+    assert_eq!(
+        (result.imported, result.skipped, result.deferred),
+        (1, 2, false)
+    );
+    Ok(())
+}
+
+#[test]
+#[serial_test::serial]
+fn test_valid_total_only_event_consumes_pending_evidence_like_main_parser() -> Result<(), AppError>
+{
+    let dir = tempdir().unwrap();
+    let db = Database::memory()?;
+    let (parent, child) = owned_legacy_fork(dir.path());
+    let mut values = read_test_records(&child);
+    let last_usage = values
+        .iter()
+        .rposition(|v| v["type"] == "token_usage_record")
+        .unwrap();
+    values.insert(
+        last_usage + 1,
+        token_count_at(250, 125, 25, "2026-07-10T03:00:20.999Z"),
+    );
+    write_jsonl(&child, &values);
+    // A valid total-only snapshot consumes the pending record in the main
+    // parser too. Do not attach that stale identity to the following request.
+    let result = sync_test_file(&db, &child, &[&parent, &child])?;
+    assert!(result.deferred);
+    assert!(codex_usage_rows(&db)?.is_empty());
+    assert!(!read_fork_file_evidence(&child)
+        .unwrap()
+        .token_lines
+        .contains_key(&(values.len() as i64)));
+    Ok(())
+}
+
+#[test]
+#[serial_test::serial]
+fn test_legacy_recovery_only_checks_events_after_copied_prefix() -> Result<(), AppError> {
+    for owned in [false, true] {
+        for mode in ["original_timestamp", "same_millisecond", "cumulative_only"] {
+            clear_codex_replay_caches();
+            let dir = tempdir().unwrap();
+            let db = Database::memory()?;
+            let (parent, child) = if owned {
+                owned_legacy_fork(dir.path())
+            } else {
+                archived_legacy_fork(dir.path())
+            };
+            for path in [&parent, &child] {
+                let mut values = read_test_records(path);
+                let mut tokens = 0;
+                for value in &mut values {
+                    if value
+                        .pointer("/payload/type")
+                        .and_then(serde_json::Value::as_str)
+                        == Some("token_count")
+                    {
+                        tokens += 1;
+                        if tokens <= 2 {
+                            if path == &child {
+                                value["timestamp"] =
+                                    serde_json::json!(if mode == "original_timestamp" {
+                                        "2026-07-10T03:00:02Z"
+                                    } else {
+                                        "2026-07-10T03:00:20Z"
+                                    });
+                            }
+                            if mode == "cumulative_only" {
+                                value["payload"]["info"]
+                                    .as_object_mut()
+                                    .unwrap()
+                                    .remove("last_token_usage");
+                            }
+                        }
+                    }
+                }
+                write_jsonl(path, &values);
+            }
+            let result = sync_test_file(&db, &child, &[&parent, &child])?;
+            assert_eq!(
+                (result.imported, result.skipped, result.deferred),
+                (1, 2, false),
+                "{owned} {mode}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[serial_test::serial]
+fn test_legacy_recovery_still_rejects_invalid_live_request_boundaries() -> Result<(), AppError> {
+    for owned in [false, true] {
+        for mode in ["before_fork", "at_fork", "missing_last"] {
+            clear_codex_replay_caches();
+            let dir = tempdir().unwrap();
+            let db = Database::memory()?;
+            let (parent, child) = if owned {
+                owned_legacy_fork(dir.path())
+            } else {
+                archived_legacy_fork(dir.path())
+            };
+            let mut values = read_test_records(&child);
+            let last = values.last_mut().unwrap();
+            match mode {
+                "before_fork" => last["timestamp"] = serde_json::json!("2026-07-10T03:00:19Z"),
+                "at_fork" => last["timestamp"] = serde_json::json!("2026-07-10T03:00:20Z"),
+                "missing_last" => {
+                    last["payload"]["info"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("last_token_usage");
+                }
+                _ => unreachable!(),
+            }
+            write_jsonl(&child, &values);
+            assert!(
+                sync_test_file(&db, &child, &[&parent, &child])?.deferred,
+                "{owned} {mode}"
+            );
+            assert!(codex_usage_rows(&db)?.is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[serial_test::serial]
+fn test_request_evidence_keeps_latest_duplicate_timestamp() {
+    let dir = tempdir().unwrap();
+    let (_, child) = owned_legacy_fork(dir.path());
+    let mut values = read_test_records(&child);
+    let record = values
+        .iter()
+        .find(|v| v["type"] == "token_usage_record")
+        .unwrap()
+        .clone();
+    let id = record["payload"]["response_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut future = record.clone();
+    future["timestamp"] = serde_json::json!("2026-07-10T03:00:30Z");
+    values.push(future);
+    values.push(record);
+    write_jsonl(&child, &values);
+    let evidence = read_fork_file_evidence(&child).unwrap();
+    assert_eq!(
+        evidence.requests[&id].0,
+        "2026-07-10T03:00:30Z".parse::<DateTime<Utc>>().unwrap()
+    );
+}
+
+#[test]
+#[serial_test::serial]
+fn test_owned_fork_rejects_child_changed_since_primary_parse() -> Result<(), AppError> {
+    let dir = tempdir().unwrap();
+    let (parent, child) = owned_legacy_fork(dir.path());
+    let parsed = parse_codex_file(&child, Some(CHILD_A_ID.to_string()))?;
+    let stamp = ParentFileStamp::from_file(&fs::File::open(&child).unwrap()).unwrap();
+    let index = build_rollout_index(&[parent.clone(), child.clone()]);
+    assert_eq!(
+        verified_owned_fork_prefix(&parsed, &child, &index, Some(stamp)),
+        Some(2)
+    );
+    append_jsonl(&child, turn_context_at("2026-07-10T03:00:22Z"));
+    assert_eq!(
+        verified_owned_fork_prefix(&parsed, &child, &index, Some(stamp)),
+        None
+    );
+    assert_eq!(
+        verified_owned_fork_prefix(&parsed, &child, &index, None),
+        None
+    );
+    Ok(())
+}
+
+#[test]
+#[serial_test::serial]
+fn test_transient_final_parent_stamp_failure_does_not_poison_cache() -> Result<(), AppError> {
+    clear_codex_replay_caches();
+    let dir = tempdir().unwrap();
+    let (parent, _) = owned_legacy_fork(dir.path());
+    let stamp = ParentFileStamp::from_file(&fs::File::open(&parent).unwrap()).unwrap();
+    let incomplete = Arc::new(ParentTokenTimeline {
+        events: Vec::new(),
+        max_timestamp: None,
+        has_token_without_timestamp: false,
+        high_water: None,
+        verified_snapshot: false,
+    });
+    cache_parent_timeline(&parent, Some(stamp), None, &incomplete);
+    assert!(!replay_caches()
+        .lock()
+        .unwrap()
+        .parent_timelines
+        .contains_key(&parent));
+    let mut changed = stamp;
+    changed.size += 1;
+    cache_parent_timeline(&parent, Some(stamp), Some(changed), &incomplete);
+    assert!(!replay_caches()
+        .lock()
+        .unwrap()
+        .parent_timelines
+        .contains_key(&parent));
+    // Once metadata is readable again, the unchanged parent must be read
+    // successfully rather than reuse a permanently unverified timeline.
+    let recovered = load_parent_timeline(&parent).unwrap();
+    assert!(recovered.verified_snapshot);
+    assert_eq!(recovered.events.len(), 3);
+    assert!(replay_caches()
+        .lock()
+        .unwrap()
+        .parent_timelines
+        .contains_key(&parent));
+    Ok(())
+}
+
+#[test]
+#[serial_test::serial]
+fn test_archived_legacy_idle_fork_rejects_unverified_parent() -> Result<(), AppError> {
+    for case in [
+        "live_copy",
+        "malformed_json",
+        "invalid_utf8",
+        "conflicting_copy",
+        "missing_timestamp",
+    ] {
+        clear_codex_replay_caches();
+        let db = Database::memory()?;
+        let dir = tempdir().unwrap();
+        let (parent, child) = archived_legacy_fork(dir.path());
+        let mut files = vec![parent.clone(), child.clone()];
+        match case {
+            "live_copy" | "conflicting_copy" => {
+                let copy_dir = if case == "live_copy" {
+                    dir.path().join("sessions")
+                } else {
+                    dir.path().join("other").join("archived_sessions")
+                };
+                fs::create_dir_all(&copy_dir).unwrap();
+                let copy = rollout_path(&copy_dir, PARENT_ID);
+                fs::copy(&parent, &copy).unwrap();
+                if case == "conflicting_copy" {
+                    append_jsonl(&copy, token_count_at(999, 0, 99, "2026-07-10T03:00:04Z"));
+                }
+                files.push(copy);
+            }
+            "missing_timestamp" => append_jsonl(&parent, token_count_without_timestamp(999, 0, 99)),
+            _ => {
+                use std::io::Write;
+                let mut file = fs::OpenOptions::new().append(true).open(&parent).unwrap();
+                file.write_all(if case == "invalid_utf8" {
+                    b"\xff\n"
+                } else {
+                    b"{unfinished"
+                })
+                .unwrap();
+            }
+        }
+        let paths = files.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+        let result = sync_test_file(&db, &child, &paths)?;
+        assert!(result.deferred, "{case}");
+        assert!(codex_usage_rows(&db)?.is_empty(), "{case}");
+        assert_eq!(get_sync_state(&db, &child.to_string_lossy())?, (0, 0));
+    }
+    Ok(())
+}
+
+#[test]
+#[serial_test::serial]
+fn test_archived_legacy_idle_fork_rejects_ambiguous_replay() -> Result<(), AppError> {
+    for case in [
+        "no_match",
+        "cumulative_only",
+        "bounded_history",
+        "copied_fallback",
+        "replay_after_live",
+    ] {
+        clear_codex_replay_caches();
+        let db = Database::memory()?;
+        let dir = tempdir().unwrap();
+        let (parent, child) = archived_legacy_fork(dir.path());
+        let mut records = fs::read_to_string(&child)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        match case {
+            "no_match" => {
+                records.drain(2..4);
+            }
+            "cumulative_only" => {
+                records[4]["payload"]["info"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("last_token_usage");
+            }
+            "bounded_history" => {
+                records[0]["payload"]["history_base"] = serde_json::json!({"thread_id": PARENT_ID});
+            }
+            "copied_fallback" => {
+                records.insert(
+                    3,
+                    token_usage_record_at("resp_copied", 40, 20, 4, "2026-07-10T03:00:20.001Z"),
+                );
+                records.insert(
+                    4,
+                    token_count_with_last_at(
+                        200,
+                        100,
+                        20,
+                        0,
+                        0,
+                        0,
+                        "codex",
+                        "2026-07-10T03:00:20.001Z",
+                    ),
+                );
+                // This zero-last snapshot is part of the parent's history too.
+                let mut inherited = records[4].clone();
+                inherited["timestamp"] = serde_json::json!("2026-07-10T03:00:02.001Z");
+                append_jsonl(&parent, inherited);
+            }
+            "replay_after_live" => records.push(records[2].clone()),
+            _ => unreachable!(),
+        }
+        write_jsonl(&child, &records);
+        let result = sync_test_file(&db, &child, &[&parent, &child])?;
+        assert!(result.deferred, "{case}");
+        assert!(codex_usage_rows(&db)?.is_empty(), "{case}");
+    }
     Ok(())
 }
 
@@ -1583,14 +2326,14 @@ fn test_cache_write_tokens_are_billed_as_cache_creation() -> Result<(), AppError
         },
     )?;
     assert_eq!((fresh, cache_read, cache_creation), (100, 300, 600));
-    // gpt-5.6-sol: $4 input, $20 output, $0.40 cache read, $5 cache write per MTok.
+    // gpt-5.6-sol: $5 input, $30 output, $0.50 cache read, $6.25 cache write per MTok.
     assert_eq!(
         cache_creation_cost.parse::<Decimal>().unwrap(),
-        "0.003".parse().unwrap()
+        "0.00375".parse().unwrap()
     );
     assert_eq!(
         total_cost.parse::<Decimal>().unwrap(),
-        "0.00452".parse().unwrap()
+        "0.0059".parse().unwrap()
     );
     Ok(())
 }
@@ -1782,6 +2525,419 @@ fn test_thread_settings_model_switch_imports_correct_usage_and_cost() -> Result<
             row.6,
             format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{PARENT_ID}:{index}")
         );
+    }
+    Ok(())
+}
+
+fn assert_codex_costs(db: &Database, expected: &[(&str, i64, &str)]) -> Result<(), AppError> {
+    let conn = lock_conn!(db.conn);
+    let mut stmt = conn.prepare(
+        "SELECT model, cost_multiplier, total_cost_usd FROM proxy_request_logs ORDER BY created_at",
+    )?;
+    let mut rows = stmt.query([])?;
+    for &(model, multiplier, cost) in expected {
+        let row = rows.next()?.unwrap();
+        assert_eq!(row.get::<_, String>(0)?, model);
+        assert_eq!(
+            row.get::<_, String>(1)?.parse::<Decimal>().unwrap(),
+            Decimal::from(multiplier)
+        );
+        assert_eq!(
+            row.get::<_, String>(2)?.parse::<Decimal>().unwrap(),
+            cost.parse::<Decimal>().unwrap()
+        );
+    }
+    assert!(rows.next()?.is_none());
+    Ok(())
+}
+
+fn assert_codex_tiers(db: &Database, expected: &[Option<&str>]) -> Result<(), AppError> {
+    let conn = lock_conn!(db.conn);
+    let tiers = conn
+        .prepare("SELECT pricing_tier FROM proxy_request_logs ORDER BY created_at")?
+        .query_map([], |row| row.get::<_, Option<String>>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(
+        tiers,
+        expected
+            .iter()
+            .map(|t| t.map(str::to_string))
+            .collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
+#[test]
+fn codex_fast_pricing_follows_each_request_and_survives_backfill() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:03Z");
+    fast["payload"]["thread_settings"]["service_tier"] = serde_json::json!("priority");
+    let mut reset = turn_context_for_model_at(model, "2026-07-10T03:00:06Z");
+    reset["payload"]["service_tier"] = serde_json::Value::Null;
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            turn_context_for_model_at(model, "2026-07-10T03:00:01Z"),
+            token_count(100, 50, 10),
+            fast,
+            // Desktop emits turn_context without repeating the thread's service tier.
+            turn_context_for_model_at(model, "2026-07-10T03:00:04Z"),
+            token_count_at(200, 100, 20, "2026-07-10T03:00:05Z"),
+            reset,
+            token_count_at(300, 150, 30, "2026-07-10T03:00:07Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 3);
+    assert_unchanged_codex_file_is_skipped(&db, &file)?;
+
+    // 50 fresh input, 50 cached input and 10 output tokens cost $0.00082.
+    let expected = [
+        (model, 1, "0.00082"),
+        (model, 2, "0.00164"),
+        (model, 1, "0.00082"),
+    ];
+    assert_codex_costs(&db, &expected)?;
+    assert_codex_tiers(&db, &[None, Some("fast"), None])?;
+    lock_conn!(db.conn).execute("UPDATE proxy_request_logs SET total_cost_usd = '0'", [])?;
+    assert_eq!(db.backfill_missing_usage_costs()?, 3);
+    assert_codex_costs(&db, &expected)
+}
+
+#[test]
+fn codex_long_context_uses_total_input_and_does_not_mutate_cached_prices() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count(272_000, 272_000, 10),
+            token_count_at(544_001, 544_000, 20, "2026-07-10T03:00:03Z"),
+            token_count_at(544_101, 544_050, 30, "2026-07-10T03:00:04Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 3);
+    let expected = [
+        (model, 2, "0.2184"),
+        (model, 2, "0.436432"),
+        (model, 2, "0.00164"),
+    ];
+    assert_codex_costs(&db, &expected)?;
+    // 272,000 is the threshold itself; only the second request goes over it.
+    assert_codex_tiers(
+        &db,
+        &[Some("fast"), Some("fast,long_context"), Some("fast")],
+    )?;
+    lock_conn!(db.conn).execute("UPDATE proxy_request_logs SET total_cost_usd='0'", [])?;
+    assert_eq!(db.backfill_missing_usage_costs()?, 3);
+    assert_codex_costs(&db, &expected)
+}
+
+#[test]
+fn legacy_codex_cursor_repairs_only_matching_retained_requests_once() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count(100, 50, 10),
+            token_count_at(200, 100, 20, "2026-07-10T03:00:03Z"),
+            token_count_at(300, 150, 30, "2026-07-10T03:00:04Z"),
+            token_count_at(400, 200, 40, "2026-07-10T03:00:05Z"),
+            token_count_at(272_401, 272_200, 50, "2026-07-10T03:00:06Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 5);
+    lock_conn!(db.conn).execute_batch(
+        "UPDATE session_log_sync SET parser_state=NULL;
+         UPDATE proxy_request_logs SET cost_multiplier='1.0', total_cost_usd='0.00082', pricing_tier=NULL;
+         UPDATE proxy_request_logs SET total_cost_usd='0.109208' WHERE input_tokens=272001;
+         UPDATE proxy_request_logs SET output_tokens=11 WHERE created_at=strftime('%s','2026-07-10T03:00:03Z');
+         UPDATE proxy_request_logs SET total_cost_usd='77' WHERE created_at=strftime('%s','2026-07-10T03:00:04Z');
+         DELETE FROM proxy_request_logs WHERE created_at=strftime('%s','2026-07-10T03:00:05Z');"
+    )?;
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 0);
+    assert_codex_costs(
+        &db,
+        &[
+            (model, 2, "0.00164"),
+            (model, 1, "0.00082"),
+            (model, 1, "77"),
+            (model, 2, "0.436432"),
+        ],
+    )?;
+    // Labels follow the repaired prices: rows left at their old cost stay unlabelled.
+    assert_codex_tiers(&db, &[Some("fast"), None, None, Some("fast,long_context")])?;
+    assert_unchanged_codex_file_is_skipped(&db, &file)
+}
+
+#[test]
+fn codex_fast_pricing_keeps_the_tier_of_pending_compaction() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.2-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("fast");
+    let mut reset = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:03Z");
+    reset["payload"]["thread_settings"]["service_tier"] = serde_json::json!("default");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_usage_record_at("resp_compact", 100, 50, 10, "2026-07-10T03:00:02Z"),
+            reset,
+            token_count_with_last_at(0, 0, 0, 0, 0, 0, "default", "2026-07-10T03:00:04Z"),
+            token_count_at(100, 50, 10, "2026-07-10T03:00:05Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 2);
+    assert_codex_costs(&db, &[(model, 2, "0.00164"), (model, 1, "0.00082")])
+}
+
+#[test]
+fn codex_fast_pricing_matches_request_before_tier_change_and_skips_other_models(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = turn_context_for_model_at(model, "2026-07-10T03:00:01Z");
+    fast["payload"]["service_tier"] = serde_json::json!("priority");
+    let mut usage = token_usage_record_at("resp_turn", 100, 50, 10, "2026-07-10T03:00:02Z");
+    usage["payload"]["usage"]["cache_write_input_tokens"] = serde_json::json!(20);
+    let mut count =
+        token_count_with_last_at(100, 50, 10, 100, 50, 10, "default", "2026-07-10T03:00:04Z");
+    count["payload"]["info"]["last_token_usage"] = usage["payload"]["usage"].clone();
+    let next_model = "gpt-6.2-sol";
+    let mut reset = thread_settings_at(serde_json::json!(next_model), "2026-07-10T03:00:03Z");
+    reset["payload"]["thread_settings"]["service_tier"] = serde_json::json!("auto");
+    let mut custom = turn_context_for_model_at("gpt-6-custom", "2026-07-10T03:00:06Z");
+    custom["payload"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            usage,
+            reset,
+            count,
+            token_count_at(200, 100, 20, "2026-07-10T03:00:05Z"),
+            custom,
+            token_count_at(300, 150, 30, "2026-07-10T03:00:07Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 3);
+    assert_codex_costs(
+        &db,
+        &[
+            (model, 2, "0.00172"),
+            (next_model, 1, "0.000205"),
+            ("gpt-6-custom", 1, "0"),
+        ],
+    )
+}
+
+#[test]
+fn codex_fast_pricing_ends_when_a_snapshot_omits_the_tier() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.3-astra";
+    let mut fast = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:01Z");
+    fast["payload"]["thread_settings"]["service_tier"] = serde_json::json!("priority");
+    // ThreadSettingsSnapshot is complete and skips `service_tier` once cleared.
+    let cleared = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:03Z");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count_at(100, 50, 10, "2026-07-10T03:00:02Z"),
+            cleared,
+            token_count_at(200, 100, 20, "2026-07-10T03:00:04Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 2);
+    assert_codex_costs(&db, &[(model, 2, "0.00164"), (model, 1, "0.00082")])
+}
+
+#[test]
+#[serial_test::serial]
+fn codex_continuation_page_inherits_the_previous_page_tier() -> Result<(), AppError> {
+    clear_codex_replay_caches();
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let model = "gpt-6.3-astra";
+    let first = rollout_path(dir.path(), PARENT_ID);
+    let page = dir.path().join(format!(
+        "rollout-2026-07-10T03-00-20-{PARENT_ID}_{PARENT_PAGE_ID}.jsonl"
+    ));
+    let mut fast = thread_settings_at(serde_json::json!(model), "2026-07-10T03:00:01Z");
+    fast["payload"]["thread_settings"]["service_tier"] = serde_json::json!("priority");
+    write_jsonl(
+        &first,
+        &[
+            session_meta(PARENT_ID),
+            fast,
+            token_count_at(100, 50, 10, "2026-07-10T03:00:02Z"),
+        ],
+    );
+    write_jsonl(
+        &page,
+        &[
+            paginated_session_meta_at(
+                PARENT_ID,
+                None,
+                None,
+                Some(PARENT_ID),
+                "2026-07-10T03:00:20Z",
+            ),
+            // turn_context does not carry the tier, so the page has no tier signal of its own.
+            turn_context_for_model_at(model, "2026-07-10T03:00:21Z"),
+            token_count_at(200, 100, 20, "2026-07-10T03:00:22Z"),
+        ],
+    );
+    let files = [first.as_path(), page.as_path()];
+    assert_eq!(sync_test_file(&db, &first, &files)?.imported, 1);
+    assert_eq!(sync_test_file(&db, &page, &files)?.imported, 1);
+    assert_codex_costs(&db, &[(model, 2, "0.00164"), (model, 2, "0.00164")])
+}
+
+#[test]
+fn test_reasoning_effort_backfills_remote_compaction_usage_records() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let mut turn = turn_context();
+    turn["payload"]["effort"] = serde_json::json!("xhigh");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            turn,
+            token_usage_record_at("resp_compact", 26_705, 0, 491, "2026-07-10T03:00:02Z"),
+            token_count_with_last_at(0, 0, 0, 0, 0, 0, "default", "2026-07-10T03:00:02Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 1);
+    let request_id = format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{PARENT_ID}:usage:resp_compact");
+    lock_conn!(db.conn).execute_batch(
+        "UPDATE proxy_request_logs SET reasoning_effort = NULL;
+         UPDATE session_log_sync SET reasoning_effort_synced = 0;",
+    )?;
+
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 0);
+
+    let detail = db.get_request_detail(&request_id)?.unwrap();
+    assert_eq!(detail.reasoning_effort.as_deref(), Some("xhigh"));
+    Ok(())
+}
+
+#[test]
+fn test_reasoning_effort_backfills_unchanged_history_without_reimport() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let mut turn = turn_context();
+    turn["payload"]["effort"] = serde_json::json!("xhigh");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            turn,
+            token_count(100, 50, 10),
+            token_count_at(200, 100, 20, "2026-07-10T03:00:04Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 2);
+    let kept = format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{PARENT_ID}:1");
+    let pruned = format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{PARENT_ID}:2");
+    let before = db.get_request_detail(&kept)?.unwrap();
+    let cursor = crate::services::session_usage::load_sync_cursors(&db)?
+        [file.to_string_lossy().as_ref()]
+    .clone();
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "DELETE FROM proxy_request_logs WHERE request_id = ?1",
+            [&pruned],
+        )?;
+        conn.execute_batch(
+            "UPDATE proxy_request_logs SET reasoning_effort = NULL;
+            UPDATE session_log_sync SET reasoning_effort_synced = 0;",
+        )?;
+    }
+    for _ in 0..2 {
+        assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 0);
+    }
+    let after = db.get_request_detail(&kept)?.unwrap();
+    assert_eq!(after.reasoning_effort.as_deref(), Some("xhigh"));
+    assert_eq!(after.total_cost_usd, before.total_cost_usd);
+    assert_eq!(after.input_tokens, before.input_tokens);
+    assert!(db.get_request_detail(&pruned)?.is_none());
+    let new_cursor = crate::services::session_usage::load_sync_cursors(&db)?
+        [file.to_string_lossy().as_ref()]
+    .clone();
+    assert!(new_cursor.reasoning_effort_synced);
+    assert_eq!(new_cursor.last_modified, cursor.last_modified);
+    assert_eq!(new_cursor.last_line_offset, cursor.last_line_offset);
+    assert_eq!(new_cursor.last_byte_offset, cursor.last_byte_offset);
+    Ok(())
+}
+
+#[test]
+fn test_reasoning_effort_follows_turn_context_and_thread_settings() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let mut turn = turn_context();
+    turn["payload"]["effort"] = serde_json::json!("high");
+    let mut settings = thread_settings_at(serde_json::json!("gpt-5.6-sol"), "2026-07-10T03:00:03Z");
+    settings["payload"]["thread_settings"]["reasoning_effort"] = serde_json::json!("xhigh");
+    let mut cleared = settings.clone();
+    cleared["payload"]["thread_settings"]["reasoning_effort"] = serde_json::Value::Null;
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            turn.clone(),
+            token_count(100, 50, 10),
+            settings,
+            token_count_at(200, 100, 20, "2026-07-10T03:00:04Z"),
+            cleared,
+            token_count_at(300, 150, 30, "2026-07-10T03:00:06Z"),
+            turn,
+            token_count_at(400, 200, 40, "2026-07-10T03:00:08Z"),
+            turn_context_at("2026-07-10T03:00:09Z"),
+            token_count_at(500, 250, 50, "2026-07-10T03:00:10Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 5);
+    assert_unchanged_codex_file_is_skipped(&db, &file)?;
+    for (index, expected) in [Some("high"), Some("xhigh"), None, Some("high"), None]
+        .into_iter()
+        .enumerate()
+    {
+        let request_id = format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{PARENT_ID}:{}", index + 1);
+        let detail = db.get_request_detail(&request_id)?.unwrap();
+        assert_eq!(detail.reasoning_effort.as_deref(), expected);
     }
     Ok(())
 }
@@ -4381,4 +5537,130 @@ fn test_latency_does_not_inherit_the_start_of_an_aborted_request() {
     ];
 
     assert_eq!(parsed_latencies(&lines), vec![Some(30_090), Some(10_100)]);
+}
+
+#[test]
+#[serial_test::serial]
+fn test_prune_codex_replay_caches_drops_deleted_and_oversized_entries() {
+    clear_codex_replay_caches();
+
+    let live = PathBuf::from("/tmp/codex-live.jsonl");
+    let stale = PathBuf::from("/tmp/codex-stale.jsonl");
+    {
+        let mut caches = replay_caches().lock().unwrap();
+        caches.replay_prefixes.insert(
+            live.clone(),
+            CachedReplayPrefix {
+                modified: 1,
+                size: 10,
+                prefix: 2,
+            },
+        );
+        caches.replay_prefixes.insert(
+            stale.clone(),
+            CachedReplayPrefix {
+                modified: 1,
+                size: 10,
+                prefix: 1,
+            },
+        );
+        caches.pending.insert(
+            stale.clone(),
+            PendingEntry {
+                modified: 1,
+                size: 10,
+                reason: PendingReason::Stable("stale".to_string()),
+            },
+        );
+    }
+
+    prune_codex_replay_caches(std::slice::from_ref(&live));
+    {
+        let caches = replay_caches().lock().unwrap();
+        assert!(caches.replay_prefixes.contains_key(&live));
+        assert!(!caches.replay_prefixes.contains_key(&stale));
+        assert!(caches.pending.is_empty());
+    }
+
+    // Exceeding the cache caps evicts only the oldest excess entries from
+    // `parent_timelines` and `replay_prefixes`, while live `pending` entries
+    // stay intact to avoid repeated deferred re-parses and WARN spam.
+    let total_live = MAX_REPLAY_PREFIX_CACHE_ENTRIES + 88; // 600 live files
+    let many_live: Vec<PathBuf> = (0..total_live)
+        .map(|i| PathBuf::from(format!("/tmp/codex-live-{i:04}.jsonl")))
+        .collect();
+    {
+        let mut caches = replay_caches().lock().unwrap();
+        caches.replay_prefixes.clear();
+        for (i, path) in many_live.iter().enumerate() {
+            caches.replay_prefixes.insert(
+                path.clone(),
+                CachedReplayPrefix {
+                    modified: i as i64,
+                    size: 10,
+                    prefix: 1,
+                },
+            );
+            caches.pending.insert(
+                path.clone(),
+                PendingEntry {
+                    modified: i as i64,
+                    size: 10,
+                    reason: PendingReason::MissingParent(format!("parent-{i}")),
+                },
+            );
+            if i < MAX_PARENT_TIMELINE_CACHE_ENTRIES + 20 {
+                caches.parent_timelines.insert(
+                    path.clone(),
+                    CachedParentTimeline {
+                        stamp: ParentFileStamp {
+                            modified_nanos: i as i64,
+                            size: 10,
+                            #[cfg(unix)]
+                            device: 0,
+                            #[cfg(unix)]
+                            inode: i as u64,
+                            #[cfg(windows)]
+                            identity: None,
+                        },
+                        timeline: Arc::new(ParentTokenTimeline {
+                            events: Vec::new(),
+                            max_timestamp: None,
+                            has_token_without_timestamp: false,
+                            high_water: None,
+                            verified_snapshot: false,
+                        }),
+                    },
+                );
+            }
+        }
+    }
+    prune_codex_replay_caches(&many_live);
+    {
+        let caches = replay_caches().lock().unwrap();
+        assert_eq!(caches.pending.len(), total_live);
+        assert_eq!(
+            caches.replay_prefixes.len(),
+            MAX_REPLAY_PREFIX_CACHE_ENTRIES
+        );
+        assert!(!caches.replay_prefixes.contains_key(&many_live[0]));
+        assert!(!caches.replay_prefixes.contains_key(&many_live[87]));
+        assert!(caches.replay_prefixes.contains_key(&many_live[88]));
+        assert!(caches
+            .replay_prefixes
+            .contains_key(&many_live[total_live - 1]));
+
+        assert_eq!(
+            caches.parent_timelines.len(),
+            MAX_PARENT_TIMELINE_CACHE_ENTRIES
+        );
+        assert!(!caches.parent_timelines.contains_key(&many_live[0]));
+        assert!(!caches.parent_timelines.contains_key(&many_live[19]));
+        assert!(caches.parent_timelines.contains_key(&many_live[20]));
+        assert!(caches
+            .parent_timelines
+            .contains_key(&many_live[MAX_PARENT_TIMELINE_CACHE_ENTRIES + 19]));
+    }
+
+    clear_codex_replay_caches();
 }

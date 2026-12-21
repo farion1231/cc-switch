@@ -3,6 +3,7 @@
 //! 读取 CLI 工具的已有 OAuth 凭据，查询官方订阅额度。
 //! 第一层：仅读取凭据，不实现登录/刷新。
 
+use crate::provider::PaceWindow;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -34,6 +35,8 @@ pub struct QuotaTier {
     pub utilization: f64,
     /// ISO 8601 重置时间
     pub resets_at: Option<String>,
+    #[serde(default, skip_serializing_if = "PaceWindow::is_by_tier")]
+    pub pace_window: PaceWindow,
     /// ZenMux: 已用额度（USD）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub used_value_usd: Option<f64>,
@@ -86,7 +89,27 @@ pub struct SubscriptionQuota {
     pub queried_at: Option<i64>,
 }
 
+/// Google 自 2026-06-18 起不再为个人账号（免费、AI Pro、AI Ultra）提供 Gemini CLI 服务。
+/// 查到这种账号时写进 `credential_message`，卡片和托盘按它显示本地化的说明；
+/// 凭据本身没坏，重新登录也没用，所以不记成登录过期。
+pub const GEMINI_CLI_DISCONTINUED: &str = "gemini_cli_discontinued";
+
 impl SubscriptionQuota {
+    pub(crate) fn gemini_cli_discontinued() -> Self {
+        let mut quota = Self::error(
+            "gemini",
+            CredentialStatus::Valid,
+            "Google 已停止为个人账号提供 Gemini CLI 服务 (Google no longer serves Gemini CLI to personal accounts)"
+                .to_string(),
+        );
+        quota.credential_message = Some(GEMINI_CLI_DISCONTINUED.to_string());
+        quota
+    }
+
+    pub(crate) fn is_gemini_cli_discontinued(&self) -> bool {
+        self.credential_message.as_deref() == Some(GEMINI_CLI_DISCONTINUED)
+    }
+
     pub(crate) fn not_found(tool: &str) -> Self {
         Self {
             tool: tool.to_string(),
@@ -205,7 +228,8 @@ fn claude_keychain_json_with(
     None
 }
 
-/// 默认登录的套餐：和默认登录的额度读同一份凭据（钥匙串优先，再是 Claude 配置目录里的文件）。
+/// 默认登录的套餐：和默认登录的额度读同一份凭据（钥匙串优先，再是 Claude 配置目录里的文件）；
+/// 套餐显示名读和这份凭据配套的 `.claude.json`。
 pub fn read_claude_default_plan() -> Option<crate::services::claude_account::AccountPlan> {
     #[cfg(target_os = "macos")]
     {
@@ -213,22 +237,34 @@ pub fn read_claude_default_plan() -> Option<crate::services::claude_account::Acc
         if let Some(json) =
             claude_keychain_json_with(account.as_deref(), |command| command.output())
         {
-            return plan_from_credentials_json(&json);
+            use crate::services::claude_account::snapshot::store::Slot;
+
+            // 这一条是默认槽位（`~/.claude`）的登录，资料在默认槽位的 `.claude.json`
+            let profile: Option<serde_json::Value> =
+                config::read_json_file(&Slot::default_slot().global_config()).ok();
+            return plan_from_credentials_json(&json, profile.as_ref());
         }
     }
     let json =
         std::fs::read_to_string(config::get_claude_config_dir().join(".credentials.json")).ok()?;
-    plan_from_credentials_json(&json)
+    // 配置目录里的登录：资料是这个目录对应的 `.claude.json`（改过配置目录时在那个目录里）
+    let profile: Option<serde_json::Value> =
+        config::read_json_file(&config::get_claude_mcp_path()).ok();
+    plan_from_credentials_json(&json, profile.as_ref())
 }
 
-/// 凭据 JSON 里 Claude Code 记的套餐；没写套餐时为 `None`。
-fn plan_from_credentials_json(json: &str) -> Option<crate::services::claude_account::AccountPlan> {
+/// 凭据 JSON 里 Claude Code 记的套餐，带上同一份登录的资料（`profile`，配套的 `.claude.json`）
+/// 里缓存的显示名；凭据里没写套餐时为 `None`。
+fn plan_from_credentials_json(
+    json: &str,
+    profile: Option<&serde_json::Value>,
+) -> Option<crate::services::claude_account::AccountPlan> {
     use crate::services::claude_account::snapshot;
 
     let serde_json::Value::Object(map) = serde_json::from_str(json).ok()? else {
         return None;
     };
-    Some(snapshot::credential_plan(&snapshot::store::Secret(map)))
+    Some(snapshot::login_plan(&snapshot::store::Secret(map), profile))
         .filter(|plan| plan.subscription_type.is_some())
 }
 
@@ -414,9 +450,13 @@ pub const TIER_SEVEN_DAY_SONNET: &str = "seven_day_sonnet";
 pub const TIER_WEEKLY_LIMIT: &str = "weekly_limit";
 
 /// 月窗口 tier 名。火山方舟 Agent Plan / Coding Plan 有 5h / 周 / 月 三个展示
-/// 窗口（Kimi / MiniMax 只有 5h + 周），月窗口共用此标识；前端 `TIER_I18N_KEYS`
+/// 窗口，月窗口共用此标识；前端 `TIER_I18N_KEYS`
 /// 映射到 `subscription.monthly`。
 pub const TIER_MONTHLY: &str = "monthly";
+
+/// Kimi 新套餐的月总额度与月编程额度，分别展示，不能合并或当作周额度。
+pub const TIER_KIMI_MONTHLY_TOTAL: &str = "kimi_monthly_total";
+pub const TIER_KIMI_MONTHLY_CODE: &str = "kimi_monthly_code";
 
 /// Codex 免费方案的 30 天（月）滚动窗口 tier 名。付费方案的次要窗口是 7 天
 /// (`seven_day`)，免费方案则是 30 天。由 `window_seconds_to_tier_name` 产出、
@@ -517,6 +557,7 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
                         utilization: util,
                         resets_at: w.resets_at,
                         used_value_usd: None,
+                        pace_window: Default::default(),
                         max_value_usd: None,
                     });
                 }
@@ -537,6 +578,7 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
                         utilization: util,
                         resets_at: w.resets_at,
                         used_value_usd: None,
+                        pace_window: Default::default(),
                         max_value_usd: None,
                     });
                 }
@@ -583,6 +625,7 @@ fn parse_claude_quota(body: &serde_json::Value) -> SubscriptionQuota {
                 utilization: window.percent,
                 resets_at: window.resets_at,
                 used_value_usd: None,
+                pace_window: Default::default(),
                 max_value_usd: None,
             };
             if let Some(existing) = tiers.iter_mut().find(|t| t.name == tier_name) {
@@ -832,16 +875,27 @@ pub(crate) fn parse_codex_credentials_json(content: &str) -> CodexCredentials {
         }
     };
 
-    // 检查 token 是否可能过期（距上次刷新 > 8 天）
-    if let Some(ref last_refresh) = auth.last_refresh {
-        if is_codex_token_stale(last_refresh) {
-            return (
-                Some(access_token),
-                tokens.account_id,
-                CredentialStatus::Expired,
-                Some("Codex token may be stale (>8 days since last refresh)".to_string()),
-            );
-        }
+    // 和 Codex 判断要不要刷新一致：access token 的 JWT 带 `exp` 就按它算，读不出 `exp`
+    // 才退回「距上次刷新超过 8 天」。Codex 在 token 没到期时不刷新，`last_refresh` 超过
+    // 8 天而 token 照样能用很常见，只看 8 天会把在用的登录当成过期（#10509）。
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let stale = match codex_access_token_exp(&access_token) {
+        Some(exp) => exp <= now_secs,
+        None => auth
+            .last_refresh
+            .as_deref()
+            .is_some_and(|last_refresh| is_codex_token_stale(last_refresh, now_secs)),
+    };
+    if stale {
+        return (
+            Some(access_token),
+            tokens.account_id,
+            CredentialStatus::Expired,
+            Some("Codex token may be stale (expired, or >8 days since last refresh)".to_string()),
+        );
     }
 
     (
@@ -852,19 +906,23 @@ pub(crate) fn parse_codex_credentials_json(content: &str) -> CodexCredentials {
     )
 }
 
-/// 判断 Codex token 是否可能过期（Codex CLI 在 >8 天时自动刷新）
-fn is_codex_token_stale(last_refresh: &str) -> bool {
-    let now_secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+/// access token（JWT）里的 `exp`（Unix 秒）。不是 JWT 或没有 `exp` 时为 `None`。
+fn codex_access_token_exp(access_token: &str) -> Option<i64> {
+    use base64::Engine as _;
+    let payload = access_token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .ok()?;
+    serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()?
+        .get("exp")?
+        .as_i64()
+}
 
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(last_refresh) {
-        let age_secs = now_secs.saturating_sub(dt.timestamp() as u64);
-        age_secs > 8 * 24 * 3600
-    } else {
-        false
-    }
+/// 读不出 `exp` 时的退路：距上次刷新超过 8 天算可能过期（Codex 同样的规则）。
+fn is_codex_token_stale(last_refresh: &str, now_secs: i64) -> bool {
+    chrono::DateTime::parse_from_rfc3339(last_refresh)
+        .is_ok_and(|dt| now_secs.saturating_sub(dt.timestamp()) > 8 * 24 * 3600)
 }
 
 // ── Codex API 查询 ──────────────────────────────────────
@@ -1053,10 +1111,17 @@ pub(crate) async fn query_codex_quota(
     tool_label: &str,
     expired_message: &str,
 ) -> Result<SubscriptionQuota, String> {
-    let (quota, reset_credits) = tokio::join!(
-        query_codex_usage(access_token, account_id, tool_label, expired_message),
-        query_codex_reset_credits(access_token, account_id),
-    );
+    use crate::proxy::codex_quota_protection::{begin_quota_refresh, observe_quota};
+
+    let usage = async {
+        let start_revision = begin_quota_refresh();
+        let quota =
+            query_codex_usage(access_token, account_id, tool_label, expired_message).await?;
+        observe_quota(access_token, account_id, &quota, start_revision);
+        Ok::<_, String>(quota)
+    };
+    let (quota, reset_credits) =
+        tokio::join!(usage, query_codex_reset_credits(access_token, account_id));
     let mut quota = quota?;
     if quota.success {
         quota.reset_credits = reset_credits;
@@ -1144,6 +1209,7 @@ pub(crate) async fn query_codex_usage(
                         window.reset_at.and_then(unix_ts_to_iso)
                     },
                     used_value_usd: None,
+                    pace_window: Default::default(),
                     max_value_usd: None,
                 });
             }
@@ -1451,6 +1517,42 @@ fn classify_gemini_model(model_id: &str) -> &str {
     }
 }
 
+/// loadCodeAssist 说这个客户端已不服务这个账号：没有当前档位，且不可用的档位里写着
+/// `UNSUPPORTED_CLIENT`（个人账号停服后就是这样）。有当前档位的企业账号不算。
+fn gemini_client_unsupported(load_raw: &[u8]) -> bool {
+    let Ok(body) = serde_json::from_slice::<serde_json::Value>(load_raw) else {
+        return false;
+    };
+    let has_tier = |key: &str| body.get(key).is_some_and(|tier| !tier.is_null());
+    if has_tier("currentTier") || has_tier("paidTier") {
+        return false;
+    }
+    body.get("ineligibleTiers")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|tiers| {
+            tiers.iter().any(|tier| {
+                tier.get("reasonCode").and_then(serde_json::Value::as_str)
+                    == Some("UNSUPPORTED_CLIENT")
+            })
+        })
+}
+
+/// retrieveUserQuota 的 403 是「这个账号没有该产品的许可」（`SUBSCRIPTION_REQUIRED`），
+/// 而不是凭据失效：重新登录解决不了。
+fn gemini_subscription_required(body: &str) -> bool {
+    let Ok(body) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    body.pointer("/error/details")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|details| {
+            details.iter().any(|detail| {
+                detail.get("reason").and_then(serde_json::Value::as_str)
+                    == Some("SUBSCRIPTION_REQUIRED")
+            })
+        })
+}
+
 /// 查询 Gemini 官方订阅额度
 ///
 /// 两步 API 调用：
@@ -1513,6 +1615,10 @@ async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, Str
         }
     };
 
+    if gemini_client_unsupported(&load_raw) {
+        return Ok(SubscriptionQuota::gemini_cli_discontinued());
+    }
+
     let project_id = load_body
         .cloudaicompanion_project
         .as_ref()
@@ -1539,9 +1645,7 @@ async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, Str
     };
 
     let quota_status = quota_resp.status();
-    if quota_status == reqwest::StatusCode::UNAUTHORIZED
-        || quota_status == reqwest::StatusCode::FORBIDDEN
-    {
+    if quota_status == reqwest::StatusCode::UNAUTHORIZED {
         return Ok(SubscriptionQuota::error(
             "gemini",
             CredentialStatus::Expired,
@@ -1550,6 +1654,16 @@ async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, Str
     }
     if !quota_status.is_success() {
         let body = quota_resp.text().await.unwrap_or_default();
+        if quota_status == reqwest::StatusCode::FORBIDDEN {
+            if gemini_subscription_required(&body) {
+                return Ok(SubscriptionQuota::gemini_cli_discontinued());
+            }
+            return Ok(SubscriptionQuota::error(
+                "gemini",
+                CredentialStatus::Expired,
+                format!("Authentication failed (HTTP {quota_status})."),
+            ));
+        }
         return Ok(SubscriptionQuota::error(
             "gemini",
             CredentialStatus::Valid,
@@ -1610,6 +1724,7 @@ async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, Str
             utilization: (1.0 - remaining) * 100.0,
             resets_at: reset_time,
             used_value_usd: None,
+            pace_window: Default::default(),
             max_value_usd: None,
         })
         .collect();
@@ -1625,7 +1740,7 @@ async fn query_gemini_quota(access_token: &str) -> Result<SubscriptionQuota, Str
         extra_usage: None,
         reset_credits: None,
         credits_balance: None,
-        plan_name: crate::services::agy_account::quota::code_assist_plan(&load_raw),
+        plan_name: crate::services::code_assist_plan::code_assist_plan(&load_raw),
         error: None,
         queried_at: Some(now_millis()),
     })
@@ -1878,7 +1993,8 @@ pub async fn get_subscription_quota(tool: &str) -> Result<SubscriptionQuota, Str
                     // 刷新失败，尝试用旧 token
                     if let Some(ref token) = token {
                         let result = query_gemini_quota(token).await?;
-                        if result.success {
+                        // 停服不是登录问题，别被下面改写成「登录已过期」
+                        if result.success || result.is_gemini_cli_discontinued() {
                             return Ok(result);
                         }
                     }
@@ -1913,6 +2029,43 @@ fn now_millis() -> i64 {
 mod tests {
     use super::*;
 
+    // 2026-12 个人账号（停服后）loadCodeAssist 的真实结构（文案有删节）
+    const PERSONAL_LOAD_CODE_ASSIST: &str = r#"{
+      "allowedTiers": [{"id": "standard-tier", "name": "Gemini Code Assist", "isDefault": true}],
+      "ineligibleTiers": [{"reasonCode": "UNSUPPORTED_CLIENT", "reasonMessage": "This client is no longer supported ...", "tierId": "free-tier"}],
+      "isWorkspaceUser": false
+    }"#;
+
+    #[test]
+    fn personal_account_after_shutdown_is_discontinued_not_expired() {
+        assert!(gemini_client_unsupported(
+            PERSONAL_LOAD_CODE_ASSIST.as_bytes()
+        ));
+        let quota = SubscriptionQuota::gemini_cli_discontinued();
+        assert!(quota.is_gemini_cli_discontinued());
+        assert!(!quota.success);
+        assert!(matches!(quota.credential_status, CredentialStatus::Valid));
+    }
+
+    #[test]
+    fn account_with_a_current_tier_is_still_supported() {
+        let body = r#"{"currentTier": {"id": "standard-tier", "name": "Gemini Code Assist"},
+          "ineligibleTiers": [{"reasonCode": "UNSUPPORTED_CLIENT", "tierId": "free-tier"}]}"#;
+        assert!(!gemini_client_unsupported(body.as_bytes()));
+        assert!(!gemini_client_unsupported(b"{}"));
+        assert!(!gemini_client_unsupported(b"not json"));
+    }
+
+    #[test]
+    fn only_subscription_required_403_means_discontinued() {
+        let body = r#"{"error": {"code": 403, "status": "PERMISSION_DENIED", "details": [
+          {"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "SUBSCRIPTION_REQUIRED"}]}}"#;
+        assert!(gemini_subscription_required(body));
+        let other = r#"{"error": {"code": 403, "details": [{"reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}"#;
+        assert!(!gemini_subscription_required(other));
+        assert!(!gemini_subscription_required(""));
+    }
+
     // ── 绑号卡额度：令牌过期时才借 Claude Code 的缓存，太旧的缓存不用 ──
 
     fn expired_quota() -> SubscriptionQuota {
@@ -1936,6 +2089,7 @@ mod tests {
     fn default_plan_reads_the_plan_next_to_the_login() {
         let plan = plan_from_credentials_json(
             r#"{"claudeAiOauth":{"accessToken":"at","subscriptionType":"team","rateLimitTier":"default_claude_max_5x"}}"#,
+            None,
         )
         .unwrap();
         assert_eq!(plan.subscription_type.as_deref(), Some("team"));
@@ -1943,8 +2097,33 @@ mod tests {
             plan.rate_limit_tier.as_deref(),
             Some("default_claude_max_5x")
         );
-        assert_eq!(plan_from_credentials_json(r#"{"claudeAiOauth":{}}"#), None);
-        assert_eq!(plan_from_credentials_json("not json"), None);
+        assert_eq!(
+            plan_from_credentials_json(r#"{"claudeAiOauth":{}}"#, None),
+            None
+        );
+        assert_eq!(plan_from_credentials_json("not json", None), None);
+    }
+
+    #[test]
+    fn default_plan_carries_the_plan_name_cached_for_the_same_login() {
+        let credentials = r#"{"claudeAiOauth":{"accessToken":"at","refreshToken":"rt","subscriptionType":"max","rateLimitTier":"default_claude_max_20x"},"organizationUuid":"org-1"}"#;
+        let profile = serde_json::json!({
+            "oauthAccount": {"accountUuid": "acc-1", "organizationUuid": "org-1", "planDisplayName": "Ultra"}
+        });
+        let plan = plan_from_credentials_json(credentials, Some(&profile)).unwrap();
+        assert_eq!(plan.display_name.as_deref(), Some("Ultra"));
+        assert_eq!(
+            serde_json::to_value(&plan).unwrap()["displayName"],
+            serde_json::json!("Ultra")
+        );
+
+        // 读不到配套的资料：只有凭据里的套餐，返回给前端的 JSON 里也没有 displayName
+        let plan = plan_from_credentials_json(credentials, None).unwrap();
+        assert_eq!(plan.display_name, None);
+        assert!(serde_json::to_value(&plan)
+            .unwrap()
+            .get("displayName")
+            .is_none());
     }
 
     #[test]
@@ -2101,6 +2280,51 @@ mod tests {
         assert_eq!(calls, 1);
         assert_eq!(token.as_deref(), Some("expired-token"));
         assert!(matches!(status, CredentialStatus::Expired));
+    }
+
+    fn codex_auth_json(access_token: &str, last_refresh: &str) -> String {
+        serde_json::json!({
+            "auth_mode": "chatgpt",
+            "tokens": { "access_token": access_token, "account_id": "ws" },
+            "last_refresh": last_refresh,
+        })
+        .to_string()
+    }
+
+    fn jwt_with_exp(exp: i64) -> String {
+        use base64::Engine as _;
+        let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        format!(
+            "{}.{}.sig",
+            engine.encode(r#"{"alg":"none"}"#),
+            engine.encode(serde_json::json!({ "exp": exp }).to_string())
+        )
+    }
+
+    #[test]
+    fn codex_token_staleness_follows_jwt_exp_before_last_refresh() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let long_ago = "2020-01-01T00:00:00Z";
+        let just_now = chrono::Utc::now().to_rfc3339();
+
+        // 超过 8 天没刷新，但 token 还没到期：照常可用（#10509）。
+        let (_, _, status, _) =
+            parse_codex_credentials_json(&codex_auth_json(&jwt_with_exp(now + 3600), long_ago));
+        assert!(matches!(status, CredentialStatus::Valid));
+
+        // 刚刷新过，但 token 已经到期：算过期。
+        let (_, _, status, _) =
+            parse_codex_credentials_json(&codex_auth_json(&jwt_with_exp(now - 60), &just_now));
+        assert!(matches!(status, CredentialStatus::Expired));
+
+        // 读不出 exp：退回 8 天规则。
+        let (_, _, status, _) = parse_codex_credentials_json(&codex_auth_json("opaque", long_ago));
+        assert!(matches!(status, CredentialStatus::Expired));
+        let (_, _, status, _) = parse_codex_credentials_json(&codex_auth_json("opaque", &just_now));
+        assert!(matches!(status, CredentialStatus::Valid));
     }
 
     #[test]

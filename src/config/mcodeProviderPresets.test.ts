@@ -13,12 +13,25 @@ const piPreset = (name: string) =>
   )!;
 
 describe("mcodeProviderPresets", () => {
-  it("passes Pi's model compat through verbatim but never its thinkingLevelMap", () => {
+  it("prefills unique keys without Pi's cc-switch- prefix", () => {
+    const keys = mcodeProviderPresets.map((preset) => preset.providerKey);
+    for (const key of keys) {
+      expect(key).not.toMatch(/^cc-switch-/);
+      expect(key).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+    }
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(mcodePreset("Kimi For Coding")?.providerKey).toBe("kimi-for-coding");
+  });
+
+  it("passes Pi's model compat through, minus deferredToolsMode, but never its thinkingLevelMap", () => {
     for (const preset of mcodeProviderPresets) {
       const piModels = piPreset(preset.name).settingsConfig.models;
       for (const [id, model] of Object.entries(preset.settingsConfig.models)) {
         const piModel = piModels.find((candidate) => candidate.id === id)!;
-        expect(model.compat, `${preset.name}/${id}`).toEqual(piModel.compat);
+        // toEqual 把值为 undefined 的键当作不存在
+        expect(model.compat, `${preset.name}/${id}`).toEqual(
+          piModel.compat && { ...piModel.compat, deferredToolsMode: undefined },
+        );
         expect(model, `${preset.name}/${id}`).not.toHaveProperty(
           "thinkingLevelMap",
         );
@@ -56,13 +69,17 @@ describe("mcodeProviderPresets", () => {
     });
   });
 
-  it("skips only the models whose compat MCode cannot express", () => {
-    const models = Object.keys(mcodePreset("Kimi")!.settingsConfig.models);
-    expect(models).toContain("kimi-k2.7-code");
-    expect(models).not.toContain("kimi-k3");
-    expect(
-      piPreset("Kimi").settingsConfig.models.map((model) => model.id),
-    ).toContain("kimi-k3");
+  it("keeps Kimi K3 models without the deferred tools key MCode cannot read", () => {
+    for (const name of ["Kimi", "Kimi Global"]) {
+      const models = mcodePreset(name)!.settingsConfig.models;
+      const source = piPreset(name).settingsConfig.models;
+      expect(Object.keys(models)).toEqual(source.map((model) => model.id));
+      for (const model of source) {
+        const { deferredToolsMode, ...compat } = model.compat!;
+        expect(deferredToolsMode).toBe("kimi");
+        expect(models[model.id].compat).toEqual(compat);
+      }
+    }
   });
 
   it("inherits both Volcengine plans with their own endpoints", () => {

@@ -17,12 +17,15 @@ const SESSION_PROVIDER_APPS: Record<string, AppId> = {
   "Kimi Code (Session)": "kimi",
   "Qwen Code (Session)": "qwen",
   "WorkBuddy (Session)": "workbuddy",
-  "CodeBuddy Code (Session)": "codebuddy",
+  "CodeBuddy (Session)": "codebuddy",
   "Pi (Session)": "pi",
   "Oh My Pi (Session)": "omp",
   "Antigravity (Session)": "agy",
   "Copilot CLI (Session)": "copilot",
   "DeepSeek Harness (Session)": "dsh",
+  "ZCode (Session)": "zcode",
+  "Qoder CLI (Session)": "qoder",
+  "Qoder CLI CN (Session)": "qoder",
 };
 
 /**

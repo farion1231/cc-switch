@@ -1,0 +1,33 @@
+{
+  "version": "4.0.55",
+  "items": [
+    {
+      "type": "fix",
+      "zh": "修复部分老用户升级后无法启动的问题",
+      "zh-TW": "修復部分老用戶升級後無法啟動的問題",
+      "en": "Fixed an upgrade failure that kept some long-time users from starting the app",
+      "ja": "一部の既存ユーザーがアップグレード後に起動できない問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "Antigravity 开启 Unified 登录后可正常添加和切换账号",
+      "zh-TW": "Antigravity 開啟 Unified 登入後可正常新增和切換帳號",
+      "en": "Antigravity accounts can be added and switched with Unified Google Session on",
+      "ja": "Antigravity の Unified ログイン有効時もアカウントの追加と切り替えが可能に"
+    },
+    {
+      "type": "new",
+      "zh": "Codex 给支持音频的模型附上的音频会作为音频发出",
+      "zh-TW": "Codex 給支援音訊的模型附上的音訊會作為音訊送出",
+      "en": "Codex audio attachments reach audio-capable models as audio",
+      "ja": "Codex で音声対応モデルに添付した音声が音声として送られるように"
+    },
+    {
+      "type": "fix",
+      "zh": "托盘显示 Codex OAuth 卡的额度，深链接冷启动正常弹出导入框",
+      "zh-TW": "托盤顯示 Codex OAuth 卡的額度，深層連結冷啟動正常彈出匯入框",
+      "en": "The tray shows Codex OAuth quota, and deep-link cold starts show the import dialog",
+      "ja": "トレイに Codex OAuth カードの残量を表示、ディープリンク起動時のインポート画面も表示"
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ComponentProps, PropsWithChildren } from "react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -233,5 +234,30 @@ describe("CodexFormFields reasoning effort", () => {
     expect(screen.getByTestId("reasoning-state")).toHaveTextContent(
       '"effortParam":"reasoning_effort"',
     );
+  });
+
+  it("lets the thinking field be turned off for reasoning_effort-only upstreams (#8970)", async () => {
+    // jsdom 没有 scrollIntoView，下拉打开时会调
+    Element.prototype.scrollIntoView = vi.fn();
+    const user = userEvent.setup();
+    renderReasoningForm();
+
+    await user.click(screen.getByRole("combobox", { name: "思考开关字段" }));
+    await user.click(await screen.findByRole("option", { name: "不发送" }));
+
+    expect(screen.getByTestId("reasoning-state")).toHaveTextContent(
+      '"thinkingParam":"none"',
+    );
+    expect(screen.getByTestId("reasoning-state")).toHaveTextContent(
+      '"supportsEffort":true',
+    );
+  });
+
+  it("hides the thinking field when thinking support is off", () => {
+    renderReasoningForm();
+    fireEvent.click(screen.getByRole("switch", { name: "支持思考模式" }));
+    expect(
+      screen.queryByRole("combobox", { name: "思考开关字段" }),
+    ).not.toBeInTheDocument();
   });
 });

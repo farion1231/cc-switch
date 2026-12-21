@@ -1,6 +1,8 @@
+import { useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { proxyApi } from "@/lib/api/proxy";
 import { toast } from "@/lib/toast";
+import { subscribeWindowFocus } from "@/lib/windowActivity";
 import { useTranslation } from "react-i18next";
 import type {
   AppModeView,
@@ -11,6 +13,9 @@ import type {
 } from "@/types/proxy";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { getAppLabel } from "@/config/appConfig";
+import { appHas } from "@/config/appSpecs";
+import type { AppId } from "@/lib/api";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 
 export const proxyKeys = {
   status: ["proxyStatus"] as const,
@@ -62,6 +67,7 @@ export function useAppMode(appType: string, enabled = true) {
     queryKey: ["providers", appType, "mode"] as const,
     queryFn: () => proxyApi.getAppMode(appType),
     enabled,
+    staleTime: 30_000,
     placeholderData: (previous: AppModeView | undefined) => previous,
   });
 }
@@ -70,11 +76,21 @@ export function useAppMode(appType: string, enabled = true) {
  * Stack 模型名单。放在 ["providers", appId] 前缀下：编辑、删除供应商时随列表一起失效。
  */
 export function useProxyStack(appType: string, enabled: boolean) {
-  return useQuery({
+  const query = useQuery({
     queryKey: ["providers", appType, "stack"] as const,
     queryFn: () => proxyApi.getProxyStack(appType),
     enabled,
   });
+  const { refetch } = query;
+  // Codex 的「仍在用旧配置」随这份结果返回，用户在别的窗口重启 Codex 后要重查才会消失。
+  // refetchOnWindowFocus 只在窗口由隐藏变可见时触发（见 windowActivity），切回一直可见的窗口得自己监听。
+  useEffect(() => {
+    if (!enabled || appType !== "codex") return;
+    return subscribeWindowFocus(() => {
+      void refetch({ cancelRefetch: false });
+    });
+  }, [appType, enabled, refetch]);
+  return query;
 }
 
 function isStackWriteError(error: unknown): error is ProxyStackWriteError {
@@ -106,22 +122,37 @@ export function useSetProxyStackMember() {
       enabled: boolean;
     }) => proxyApi.setProxyStackMember(appType, providerId, enabled),
     onSuccess: (notice, variables) => {
-      toast.success(
-        t(
-          // 这两个客户端只在启动时读配置（Desktop 的模型列表写在配置里）
-          variables.appType === "codex" ||
-            variables.appType === "claude-desktop"
-            ? "provider.stackSaved"
-            : "provider.stackSavedLive",
-          { client: getAppLabel(variables.appType) },
-        ),
-        {
-          description: variables.enabled
-            ? t("provider.stackReselectHint")
-            : undefined,
-          closeButton: true,
-        },
+      const stackMessage = t(
+        // 这两个客户端只在启动时读配置（Desktop 的模型列表写在配置里）
+        variables.appType === "codex" || variables.appType === "claude-desktop"
+          ? "provider.stackSaved"
+          : "provider.stackSavedLive",
+        { client: getAppLabel(variables.appType) },
       );
+      const stackOptions = {
+        description: variables.enabled
+          ? t("provider.stackReselectHint")
+          : undefined,
+        closeButton: true,
+      };
+      if (
+        appHas(variables.appType, "desktopApp") &&
+        appHas(variables.appType, "restartToApply")
+      ) {
+        showDesktopRestartableToast({
+          app: variables.appType as AppId,
+          message: stackMessage,
+          t,
+          options: stackOptions,
+          queryClient,
+          requireRunning: false,
+          appendRestartHint:
+            variables.appType !== "codex" &&
+            variables.appType !== "claude-desktop",
+        });
+      } else {
+        toast.success(stackMessage, stackOptions);
+      }
       if (notice) {
         toast.warning(t(`provider.${notice}`), { closeButton: true });
       }
@@ -157,7 +188,14 @@ export function useAdoptCodexStackCatalog() {
   return useMutation({
     mutationFn: () => proxyApi.adoptCodexStackCatalog(),
     onSuccess: (notice) => {
-      toast.success(t("provider.adoptCatalogDone"), { closeButton: true });
+      showDesktopRestartableToast({
+        app: "codex",
+        message: t("provider.adoptCatalogDone"),
+        t,
+        options: { closeButton: true },
+        queryClient,
+        requireRunning: false,
+      });
       if (notice) {
         toast.warning(t(`provider.${notice}`), { closeButton: true });
       }

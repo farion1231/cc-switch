@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
@@ -108,7 +108,6 @@ export function QwenProviderForm({
   submitLabel,
   showButtons = true,
   onSubmittingChange,
-  onSubmitReadyChange,
 }: ProviderFormProps) {
   const { t } = useTranslation();
   const darkMode = useDarkMode();
@@ -172,9 +171,6 @@ export function QwenProviderForm({
       !problems.missingBaseUrl &&
       !problems.invalidBaseUrl,
   );
-  useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
 
   // Metadata may arrive after later edits; fills apply to the latest config.
   const configRef = useRef(config);
