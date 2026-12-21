@@ -412,9 +412,14 @@
       "bodyThirdParty": "{{path}}에서 서드파티 API 설정이 감지되었습니다. 이 디렉터리를 Claude Code 설정 디렉터리로 지정하고 가져올까요?",
       "useAndImport": "디렉터리 지정 및 가져오기",
       "useDirectory": "디렉터리 지정",
-      "importedSuccess": "Claude 설정 디렉터리를 지정하고 기존 설정을 가져왔습니다",
-      "appliedSuccess": "Claude 설정 디렉터리가 업데이트되었습니다"
-    }
+      "importedSuccess": "Claude 설정 디렉터리를 업데이트하고 기존 설정을 가져온 뒤 MCP/Skills를 동기화했습니다",
+      "bodyNeedsDirect": "{{path}}에서 기존 설정을 감지했습니다. 설정 디렉터리를 변경하고 가져오려면 먼저 직접 모드로 돌아가세요.",
+      "bodyDirectoryOnly": "기존 설정 파일 {{path}}을(를) 찾았습니다(settings.json 없음). Claude Code 설정 디렉터리로만 지정할까요?",
+      "appliedNoImport": "Claude 설정 디렉터리를 업데이트했습니다(가져올 공급자 설정 없음, MCP/Skills 동기화 완료)",
+      "importedSyncWarning": "디렉터리를 업데이트하고 공급자를 가져왔으나 MCP/Skills 동기화가 일부 실패했습니다",
+      "appliedSyncWarning": "디렉터리를 업데이트했으나 현재 설정 및 MCP/Skills 동기화가 일부 실패했습니다"
+    },
+    "importSkipped": "가져올 새 공급자가 없거나 이미 일치하는 카드가 있습니다"
   },
   "claudeCode": {
     "needsRouting": "라우팅 필요"

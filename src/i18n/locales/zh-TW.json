@@ -412,9 +412,14 @@
       "bodyThirdParty": "在 {{path}} 中偵測到第三方介面設定，是否將其設為 Claude Code 的設定目錄並匯入？",
       "useAndImport": "設為目錄並匯入",
       "useDirectory": "設為設定目錄",
-      "importedSuccess": "已設定 Claude 設定目錄並匯入現有設定",
-      "appliedSuccess": "已將此目錄設為 Claude 設定目錄"
-    }
+      "importedSuccess": "已設定 Claude 設定目錄、匯入現有設定並同步 MCP 與 Skills",
+      "bodyNeedsDirect": "在 {{path}} 中偵測到現有設定。目前處於路由或聚合模式，請先切回直連後再更換設定目錄並匯入。",
+      "bodyDirectoryOnly": "發現現有設定檔 {{path}}（未偵測到 settings.json），是否僅將其設為 Claude Code 的設定目錄？",
+      "appliedNoImport": "已將此目錄設為 Claude 設定目錄（未找到可匯入的供應商設定，已同步 MCP 與 Skills）",
+      "importedSyncWarning": "已設定目錄並匯入供應商，但同步 MCP/Skills 到新目錄時部分失敗",
+      "appliedSyncWarning": "已設定目錄，但同步目前設定與 MCP/Skills 到新目錄時部分失敗"
+    },
+    "importSkipped": "目前設定中暫無可匯入的新供應商，或已有對應卡片"
   },
   "claudeCode": {
     "needsRouting": "需要路由"

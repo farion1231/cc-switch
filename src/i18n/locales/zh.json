@@ -412,9 +412,14 @@
       "bodyThirdParty": "在 {{path}} 中检测到第三方接口配置，是否将其设为 Claude Code 的配置目录并导入？",
       "useAndImport": "设为目录并导入",
       "useDirectory": "设为配置目录",
-      "importedSuccess": "已设置 Claude 配置目录并导入现有配置",
-      "appliedSuccess": "已将此目录设为 Claude 配置目录"
-    }
+      "importedSuccess": "已设置 Claude 配置目录、导入现有配置并同步 MCP 与 Skills",
+      "bodyNeedsDirect": "在 {{path}} 中检测到现有配置。当前处于路由或聚合模式，请先切回直连后再更换配置目录并导入。",
+      "bodyDirectoryOnly": "发现现有配置文件 {{path}}（未检测到 settings.json），是否仅将其设为 Claude Code 的配置目录？",
+      "appliedNoImport": "已将此目录设为 Claude 配置目录（未找到可导入的供应商配置，已同步 MCP 与 Skills）",
+      "importedSyncWarning": "已设置配置目录并导入供应商，但同步 MCP/Skills 到新目录时部分失败",
+      "appliedSyncWarning": "已设置配置目录，但同步当前配置与 MCP/Skills 到新目录时部分失败"
+    },
+    "importSkipped": "当前配置中暂无可导入的新供应商，或已有对应卡片"
   },
   "claudeCode": {
     "needsRouting": "需要路由"

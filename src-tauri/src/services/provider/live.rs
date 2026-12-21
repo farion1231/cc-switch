@@ -1475,6 +1475,82 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
     Ok(true) // 真正导入了
 }
 
+/// 从当前 Claude Code live `settings.json` 导入为新供应商卡片并设为当前供应商。
+///
+/// 与 `import_default_config` 不同：即使列表里已有 `default` 或其他第三方卡，
+/// 也会使用不冲突的 ID（`claude-env`、`claude-env-2`...）保留原有卡片并导入新目录配置。
+/// 路由/聚合模式下拒绝执行，避免未退出路由时覆盖用户原有配置。
+pub fn import_claude_live_as_new_provider(state: &AppState) -> Result<bool, AppError> {
+    if crate::mode::current::is_proxy(&AppType::Claude) {
+        return Err(AppError::localized(
+            "provider.import.proxy_mode_active",
+            "Claude Code 当前处于路由或聚合模式，请先切回直连后再更换配置目录并导入。",
+            "Claude Code is currently in route or stack mode. Switch back to direct mode before changing the config directory and importing.",
+        ));
+    }
+
+    let settings_path = get_claude_settings_path();
+    if !settings_path.exists() {
+        return Ok(false);
+    }
+
+    if state
+        .proxy_service
+        .live_has_proxy_placeholder(&AppType::Claude)
+    {
+        return Err(AppError::localized(
+            "provider.import.live_taken_over",
+            "Live 配置当前处于代理接管状态（包含占位符），不能导入为供应商。请先关闭代理接管或恢复 Live 配置后重试。",
+            "The live config is currently taken over by the proxy (contains placeholders) and cannot be imported as a provider. Disable proxy takeover or restore the live config first.",
+        ));
+    }
+
+    let mut settings_config = read_json_file::<Value>(&settings_path)?;
+    let _ = normalize_claude_models_in_value(&mut settings_config);
+
+    let existing_ids = state.db.get_provider_ids(&AppType::Claude)?;
+    let (id, name) = if !existing_ids.contains("default") {
+        ("default".to_string(), "default".to_string())
+    } else {
+        let mut suffix = 1u32;
+        let id = loop {
+            let candidate = if suffix == 1 {
+                "claude-env".to_string()
+            } else {
+                format!("claude-env-{suffix}")
+            };
+            if !existing_ids.contains(&candidate) {
+                break candidate;
+            }
+            suffix += 1;
+        };
+        let dir_name = crate::config::get_claude_config_dir()
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let name = match (dir_name, suffix) {
+            (Some(dir), 1) => format!("default ({dir})"),
+            (Some(dir), n) => format!("default ({dir}) #{n}"),
+            (None, 1) => "CLAUDE_CONFIG_DIR".to_string(),
+            (None, n) => format!("CLAUDE_CONFIG_DIR #{n}"),
+        };
+        (id, name)
+    };
+
+    let mut provider = Provider::with_id(id, name, settings_config, None);
+    provider.category = Some("custom".to_string());
+
+    state.db.save_provider(&AppType::Claude, &provider)?;
+    state
+        .db
+        .set_current_provider(&AppType::Claude, &provider.id)?;
+    crate::settings::set_current_provider(&AppType::Claude, Some(provider.id.as_str()))?;
+
+    Ok(true)
+}
+
 /// 这个应用是否从 live 导入 `default` 供应商：切换式应用都导入；累加式应用里只有 Copilot
 /// （它的官方登录卡是启动式，从 settings.json 的模型导入，自带模型卡才是累加式）。
 pub(crate) fn imports_default_config(app_type: &AppType) -> bool {

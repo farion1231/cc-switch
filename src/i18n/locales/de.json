@@ -412,9 +412,14 @@
       "bodyThirdParty": "Drittanbieter-API-Einstellungen in {{path}} erkannt. Dieses Verzeichnis für Claude Code verwenden und importieren?",
       "useAndImport": "Verzeichnis nutzen & importieren",
       "useDirectory": "Verzeichnis nutzen",
-      "importedSuccess": "Claude-Konfigurationsverzeichnis gesetzt und Konfiguration importiert",
-      "appliedSuccess": "Claude-Konfigurationsverzeichnis aktualisiert"
-    }
+      "importedSuccess": "Claude-Konfigurationsverzeichnis aktualisiert, Konfiguration importiert und MCP/Skills synchronisiert",
+      "bodyNeedsDirect": "Vorhandene Konfiguration unter {{path}} erkannt. Bitte wechseln Sie zuerst zurück in den Direktmodus, bevor Sie das Konfigurationsverzeichnis ändern und importieren.",
+      "bodyDirectoryOnly": "Vorhandene Konfigurationsdatei {{path}} gefunden (keine settings.json erkannt). Nur als Claude-Code-Konfigurationsverzeichnis festlegen?",
+      "appliedNoImport": "Claude-Konfigurationsverzeichnis aktualisiert (keine Anbieterkonfiguration zum Importieren gefunden; MCP/Skills synchronisiert)",
+      "importedSyncWarning": "Verzeichnis aktualisiert und Anbieter importiert, aber die Synchronisierung von MCP/Skills ist teilweise fehlgeschlagen",
+      "appliedSyncWarning": "Verzeichnis aktualisiert, aber die Synchronisierung von Konfiguration und MCP/Skills ist teilweise fehlgeschlagen"
+    },
+    "importSkipped": "Kein neuer Anbieter zum Importieren gefunden oder eine passende Karte existiert bereits"
   },
   "claudeCode": {
     "needsRouting": "Routing erforderlich"

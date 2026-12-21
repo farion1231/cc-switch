@@ -412,9 +412,14 @@
       "bodyThirdParty": "{{path}} にサードパーティ API 設定を検出しました。このディレクトリを Claude Code の設定先として使い、インポートしますか？",
       "useAndImport": "設定してインポート",
       "useDirectory": "設定ディレクトリに指定",
-      "importedSuccess": "Claude の設定ディレクトリを更新し、既存設定をインポートしました",
-      "appliedSuccess": "Claude の設定ディレクトリを更新しました"
-    }
+      "importedSuccess": "Claude の設定ディレクトリを更新し、既存設定をインポートして MCP/Skills を同期しました",
+      "bodyNeedsDirect": "{{path}} に既存設定を検出しました。設定ディレクトリを変更してインポートする前に、ダイレクトモードへ戻してください。",
+      "bodyDirectoryOnly": "既存の設定ファイル {{path}} が見つかりました（settings.json は未検出）。Claude Code の設定ディレクトリとしてのみ指定しますか？",
+      "appliedNoImport": "Claude の設定ディレクトリを更新しました（インポート対象のプロバイダー設定は未検出、MCP/Skills を同期済み）",
+      "importedSyncWarning": "ディレクトリを更新してプロバイダーをインポートしましたが、MCP/Skills の同期に一部失敗しました",
+      "appliedSyncWarning": "ディレクトリを更新しましたが、現在設定と MCP/Skills の同期に一部失敗しました"
+    },
+    "importSkipped": "インポート可能な新しいプロバイダーが見つからないか、対応するカードが既に存在します"
   },
   "claudeCode": {
     "needsRouting": "ルーティングが必要"

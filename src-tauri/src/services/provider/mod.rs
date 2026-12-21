@@ -46,9 +46,10 @@ use crate::store::AppState;
 
 // Re-export sub-module functions for external access
 pub use live::{
-    import_default_config, import_hermes_providers_from_live, import_openclaw_providers_from_live,
-    import_opencode_providers_from_live, import_zcode_providers_from_live, read_live_settings,
-    should_import_default_config_on_startup, sync_current_to_live,
+    import_claude_live_as_new_provider, import_default_config, import_hermes_providers_from_live,
+    import_openclaw_providers_from_live, import_opencode_providers_from_live,
+    import_zcode_providers_from_live, read_live_settings, should_import_default_config_on_startup,
+    sync_current_to_live,
 };
 
 pub fn import_pi_providers_from_live(state: &AppState) -> Result<usize, AppError> {
@@ -8484,6 +8485,10 @@ impl ProviderService {
     /// Sync current provider to live configuration (re-export)
     pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
         sync_current_to_live(state)
+    }
+
+    pub fn import_claude_live_as_new_provider(state: &AppState) -> Result<bool, AppError> {
+        import_claude_live_as_new_provider(state)
     }
 
     pub fn sync_current_provider_for_app(

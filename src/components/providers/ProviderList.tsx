@@ -58,7 +58,10 @@ import { extractProviderBaseUrl } from "@/utils/codexConfigUtils";
 import { usePiCurrentState } from "@/lib/query/pi";
 import { useQoderOfficialCards } from "@/lib/query/qoder";
 import { useCodebuddyOfficialCards } from "@/lib/query/codebuddy";
-import { isOfficialAccount } from "@/utils/providerCapabilities";
+import {
+  isOfficialAccount,
+  isOfficialSeedOrAccountCardId,
+} from "@/utils/providerCapabilities";
 import { isHermesReadOnlyProvider } from "@/config/hermesProviderMeta";
 import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
 import { useWorkBuddyOfficial } from "@/components/providers/useWorkBuddyOfficial";
@@ -329,7 +332,7 @@ export function ProviderList({
         void providersApi.updateTrayMenu().catch(() => {});
         toast.success(t("provider.importCurrentDescription"));
       } else {
-        toast.info(t("provider.noProviders"));
+        toast.info(t("provider.importSkipped"));
       }
     },
     onError: (error: unknown) => {
@@ -448,6 +451,18 @@ export function ProviderList({
     appId !== "dsh" &&
     appId !== "workbuddy" &&
     appId !== "codebuddy";
+
+  const usesDedicatedLiveImport =
+    appId === "opencode" ||
+    appId === "openclaw" ||
+    appId === "hermes" ||
+    appId === "zcode" ||
+    appId === "claude-desktop";
+
+  const canImportFromOfficialGuide =
+    supportsDefaultImport &&
+    (usesDedicatedLiveImport ||
+      sortedProviders.every((p) => isOfficialSeedOrAccountCardId(p.id)));
 
   const isOfficialOnlyList =
     sortedProviders.length > 0 &&
@@ -957,7 +972,7 @@ export function ProviderList({
                 <Plus className="h-3.5 w-3.5" />
                 {t("provider.addProvider")}
               </Button>
-              {supportsDefaultImport && (
+              {canImportFromOfficialGuide && (
                 <Button
                   type="button"
                   variant="neutral"

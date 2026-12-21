@@ -9,6 +9,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useState, type ReactElement } from "react";
 import { http, HttpResponse } from "msw";
+import { toast } from "sonner";
 import type { Provider } from "@/types";
 import {
   ProviderList,
@@ -1956,5 +1957,101 @@ describe("ProviderList official-only quick-start guide", () => {
       over: { id: official.id },
     } as any);
     expect(sortCalled).toBe(false);
+  });
+
+  it("hides import button on official-only guide when Codex has an auto-imported official default card", async () => {
+    const codexOfficial = createProvider({
+      id: "codex-official",
+      name: "OpenAI Official",
+      category: "official",
+    });
+    const importedOfficial = createProvider({
+      id: "default",
+      name: "default",
+      category: "official",
+    });
+    useDragSortMock.mockReturnValue({
+      sortedProviders: [codexOfficial, importedOfficial],
+      sensors: [],
+      handleDragEnd: vi.fn(),
+    });
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_config_status`, () =>
+        HttpResponse.json({
+          exists: true,
+          path: "/Users/alice/.codex/auth.json",
+        }),
+      ),
+    );
+
+    renderWithQueryClient(
+      <ProviderList
+        providers={{
+          [codexOfficial.id]: codexOfficial,
+          [importedOfficial.id]: importedOfficial,
+        }}
+        currentProviderId={importedOfficial.id}
+        appId="codex"
+        switchMode={makeSwitchMode("direct")}
+        onSwitch={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onOpenWebsite={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    );
+
+    expect(
+      await screen.findByText("provider.officialOnlyGuide.title"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("provider.officialOnlyGuide.liveConfigFound"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "provider.importCurrent" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows importSkipped toast instead of noProviders when importDefault returns false", async () => {
+    vi.mocked(toast.info).mockClear();
+    const official = createProvider({
+      id: "claude-official",
+      name: "Claude Official",
+      category: "official",
+    });
+    useDragSortMock.mockReturnValue({
+      sortedProviders: [official],
+      sensors: [],
+      handleDragEnd: vi.fn(),
+    });
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/import_default_config`, () =>
+        HttpResponse.json(false),
+      ),
+    );
+
+    renderWithQueryClient(
+      <ProviderList
+        providers={{ [official.id]: official }}
+        currentProviderId={official.id}
+        appId="claude"
+        switchMode={makeSwitchMode("direct")}
+        onSwitch={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onOpenWebsite={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "provider.importCurrent" }),
+    );
+    await waitFor(() =>
+      expect(toast.info).toHaveBeenCalledWith("provider.importSkipped"),
+    );
+    expect(toast.info).not.toHaveBeenCalledWith("provider.noProviders");
   });
 });

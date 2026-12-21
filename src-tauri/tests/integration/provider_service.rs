@@ -4076,3 +4076,145 @@ fn provider_service_switch_missing_provider_returns_error() {
         other => panic!("expected Message error for provider not found, got {other:?}"),
     }
 }
+
+#[test]
+fn import_claude_live_as_new_provider_preserves_existing_and_syncs_mcp() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let home = ensure_test_home();
+
+    let state = create_test_state().expect("create test state");
+    let existing = Provider::with_id(
+        "default".to_string(),
+        "Existing".to_string(),
+        json!({
+            "env": {
+                "ANTHROPIC_BASE_URL": "https://old.example.com",
+                "ANTHROPIC_AUTH_TOKEN": "sk-old"
+            }
+        }),
+        None,
+    );
+    state
+        .db
+        .save_provider(&AppType::Claude, &existing)
+        .expect("save existing");
+    state
+        .db
+        .set_current_provider(&AppType::Claude, "default")
+        .expect("set current");
+
+    // Enable a Claude MCP server before switching live dir and importing
+    let mcp = McpServer {
+        id: "demo-mcp".to_string(),
+        name: "Demo MCP".to_string(),
+        server: json!({ "command": "npx", "args": ["-y", "demo-mcp"] }),
+        apps: McpApps {
+            claude: true,
+            ..Default::default()
+        },
+        description: None,
+        homepage: None,
+        docs: None,
+        tags: vec![],
+    };
+    state.db.save_mcp_server(&mcp).expect("save mcp");
+
+    // Write a new third-party settings.json in Claude's live directory
+    let settings_path = get_claude_settings_path();
+    std::fs::create_dir_all(settings_path.parent().unwrap()).expect("mkdir .claude");
+    std::fs::write(
+        &settings_path,
+        serde_json::to_string_pretty(&json!({
+            "env": {
+                "ANTHROPIC_BASE_URL": "https://new-env.example.com",
+                "ANTHROPIC_AUTH_TOKEN": "sk-new-env"
+            }
+        }))
+        .unwrap(),
+    )
+    .expect("write settings.json");
+
+    let imported =
+        ProviderService::import_claude_live_as_new_provider(&state).expect("import should succeed");
+    assert!(imported);
+
+    let providers = state.db.get_all_providers(&AppType::Claude).unwrap();
+    assert!(providers.contains_key("default"), "existing card kept");
+    assert!(
+        providers.contains_key("claude-env"),
+        "new card uses non-conflicting id"
+    );
+    assert_eq!(
+        state
+            .db
+            .get_current_provider(&AppType::Claude)
+            .unwrap()
+            .as_deref(),
+        Some("claude-env")
+    );
+
+    ProviderService::sync_current_to_live(&state).expect("sync_current_to_live succeeds");
+
+    let synced_settings: serde_json::Value = read_json_file(&settings_path).unwrap();
+    assert_eq!(
+        synced_settings["env"]["ANTHROPIC_BASE_URL"],
+        json!("https://new-env.example.com")
+    );
+    assert_eq!(
+        synced_settings["env"]["ANTHROPIC_AUTH_TOKEN"],
+        json!("sk-new-env")
+    );
+
+    let claude_json_path = home.join(".claude.json");
+    assert!(
+        claude_json_path.exists(),
+        ".claude.json should be created with enabled MCP"
+    );
+    let claude_json: serde_json::Value = read_json_file(&claude_json_path).unwrap();
+    assert!(
+        claude_json["mcpServers"]["demo-mcp"].is_object(),
+        "enabled MCP should be synced into new config dir"
+    );
+}
+
+#[test]
+fn import_claude_live_as_new_provider_returns_false_when_settings_missing() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    let state = create_test_state().expect("create test state");
+    let imported =
+        ProviderService::import_claude_live_as_new_provider(&state).expect("should succeed");
+    assert!(!imported);
+}
+
+#[test]
+fn import_claude_live_as_new_provider_rejects_proxy_placeholder_live() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    let state = create_test_state().expect("create test state");
+    let settings_path = get_claude_settings_path();
+    std::fs::create_dir_all(settings_path.parent().unwrap()).expect("mkdir .claude");
+    std::fs::write(
+        &settings_path,
+        serde_json::to_string_pretty(&json!({
+            "env": {
+                "ANTHROPIC_BASE_URL": "http://127.0.0.1:15721",
+                "ANTHROPIC_AUTH_TOKEN": "PROXY_MANAGED"
+            }
+        }))
+        .unwrap(),
+    )
+    .expect("write placeholder settings.json");
+
+    let err = ProviderService::import_claude_live_as_new_provider(&state)
+        .expect_err("proxy placeholder live must be rejected");
+    assert!(
+        format!("{err:?}").contains("live_taken_over"),
+        "expected live_taken_over error, got {err:?}"
+    );
+}

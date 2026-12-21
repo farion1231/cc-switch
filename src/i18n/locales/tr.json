@@ -412,9 +412,14 @@
       "bodyThirdParty": "{{path}} içinde üçüncü taraf API ayarları algılandı. Bu dizin Claude Code için kullanılsın ve içe aktarılsın mı?",
       "useAndImport": "Dizini kullan ve içe aktar",
       "useDirectory": "Dizini kullan",
-      "importedSuccess": "Claude yapılandırma dizini güncellendi ve mevcut yapılandırma içe aktarıldı",
-      "appliedSuccess": "Claude yapılandırma dizini güncellendi"
-    }
+      "importedSuccess": "Claude yapılandırma dizini güncellendi, yapılandırma içe aktarıldı ve MCP/Skills eşitlendi",
+      "bodyNeedsDirect": "{{path}} konumunda mevcut yapılandırma algılandı. Claude Code yapılandırma dizinini değiştirip içe aktarmadan önce doğrudan moda dönün.",
+      "bodyDirectoryOnly": "Mevcut yapılandırma dosyası {{path}} bulundu (settings.json algılanmadı). Yalnızca Claude Code yapılandırma dizini olarak ayarlansın mı?",
+      "appliedNoImport": "Claude yapılandırma dizini güncellendi (içe aktarılacak sağlayıcı yapılandırması bulunamadı; MCP/Skills eşitlendi)",
+      "importedSyncWarning": "Dizin güncellendi ve sağlayıcı içe aktarıldı, ancak MCP/Skills eşitlemesi kısmen başarısız oldu",
+      "appliedSyncWarning": "Dizin güncellendi, ancak mevcut yapılandırma ve MCP/Skills eşitlemesi kısmen başarısız oldu"
+    },
+    "importSkipped": "İçe aktarılacak yeni sağlayıcı bulunamadı veya eşleşen bir kart zaten mevcut"
   },
   "claudeCode": {
     "needsRouting": "Yönlendirme Gerekiyor"

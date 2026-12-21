@@ -19,6 +19,27 @@ import {
 export const CODEX_OFFICIAL_PROVIDER_ID = "codex-official";
 export const GROKBUILD_OFFICIAL_PROVIDER_ID = "grokbuild-official";
 
+const OFFICIAL_SEED_PROVIDER_IDS = new Set([
+  "claude-official",
+  "claude-desktop-official",
+  CODEX_OFFICIAL_PROVIDER_ID,
+  "gemini-official",
+  GROKBUILD_OFFICIAL_PROVIDER_ID,
+]);
+
+const OFFICIAL_ACCOUNT_CARD_ID_RE =
+  /^(?:claude|codex|grokbuild|agy|copilot|workbuddy|codebuddy)-official-acct-[0-9a-fA-F]{16}$/;
+
+/**
+ * 与后端 `Database::has_non_official_seed_provider` 保持一致：
+ * 仅识别内置官方 seed ID 或官方账号卡片 ID（不包含 `default` 或演示卡）。
+ */
+export function isOfficialSeedOrAccountCardId(id: string): boolean {
+  return (
+    OFFICIAL_SEED_PROVIDER_IDS.has(id) || OFFICIAL_ACCOUNT_CARD_ID_RE.test(id)
+  );
+}
+
 export type CodexOfficialIdentity =
   | "native_login"
   | "managed_account"

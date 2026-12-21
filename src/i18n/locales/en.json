@@ -412,9 +412,14 @@
       "bodyThirdParty": "Detected third-party API settings in {{path}}. Use this directory for Claude Code and import it?",
       "useAndImport": "Use directory & import",
       "useDirectory": "Use directory",
-      "importedSuccess": "Claude config directory updated and existing config imported",
-      "appliedSuccess": "Claude config directory updated"
-    }
+      "importedSuccess": "Claude config directory updated, config imported, and MCP/Skills synced",
+      "bodyNeedsDirect": "Detected existing config at {{path}}. Switch back to direct mode before changing the Claude Code config directory and importing.",
+      "bodyDirectoryOnly": "Found existing config file {{path}} (no settings.json detected). Set this as the Claude Code config directory only?",
+      "appliedNoImport": "Claude config directory updated (no provider config found to import; MCP/Skills synced)",
+      "importedSyncWarning": "Config directory updated and provider imported, but syncing MCP/Skills partially failed",
+      "appliedSyncWarning": "Config directory updated, but syncing current config and MCP/Skills partially failed"
+    },
+    "importSkipped": "No new provider found to import, or a matching card already exists"
   },
   "claudeCode": {
     "needsRouting": "Needs Routing"

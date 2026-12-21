@@ -29,10 +29,8 @@ import {
 } from "@/lib/query/failover";
 import { useModeActions } from "@/hooks/useModeActions";
 import { getRoutingReason } from "@/utils/routingReason";
-import {
-  CODEX_OFFICIAL_PROVIDER_ID,
-  isOfficialAccount,
-} from "@/utils/providerCapabilities";
+import { CODEX_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
+import { syncCurrentProvidersLiveSafe } from "@/utils/postChangeSync";
 import {
   routeSwitchNeedsRestart,
   routeSwitchNotification,
@@ -230,11 +228,16 @@ export function SwitchModePanel({
   }, [needsRouteRequest?.nonce, providers]);
 
   const providerList = useMemo(() => Object.values(providers), [providers]);
-  const canImportDefaultFromClaudeEnv = providerList.every((p) =>
-    isOfficialAccount(app, p),
+  const claudeEnvHasSettingsFile = Boolean(
+    claudeEnvHint && /[\\/]settings\.json$/i.test(claudeEnvHint.settingsPath),
   );
+  const claudeEnvNeedsDirect = active !== "direct";
   const applyClaudeEnvDir = async () => {
     if (!claudeEnvHint || applyingClaudeEnvDir) return;
+    if (active !== "direct") {
+      setDialog({ kind: "exit" });
+      return;
+    }
     setApplyingClaudeEnvDir(true);
     try {
       const current = await settingsApi.get();
@@ -245,25 +248,31 @@ export function SwitchModePanel({
       });
 
       let imported = false;
-      if (canImportDefaultFromClaudeEnv) {
-        try {
-          imported = await providersApi.importDefault("claude");
-        } catch (error) {
-          await settingsApi
-            .save({
-              ...rest,
-              claudeConfigDir: current.claudeConfigDir,
-            })
-            .catch(() => {});
-          await Promise.all([
-            queryClient.invalidateQueries({ queryKey: ["settings"] }),
-            queryClient.invalidateQueries({
-              queryKey: ["claudeEnvConfigHint"],
-            }),
-          ]);
-          toast.error(extractErrorMessage(error) || t("settings.importFailed"));
-          return;
-        }
+      try {
+        imported = await providersApi.importClaudeLiveConfig();
+      } catch (error) {
+        await settingsApi
+          .save({
+            ...rest,
+            claudeConfigDir: current.claudeConfigDir,
+          })
+          .catch(() => {});
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["settings"] }),
+          queryClient.invalidateQueries({
+            queryKey: ["claudeEnvConfigHint"],
+          }),
+        ]);
+        toast.error(extractErrorMessage(error) || t("settings.importFailed"));
+        return;
+      }
+
+      const syncResult = await syncCurrentProvidersLiveSafe();
+      if (!syncResult.ok) {
+        console.warn(
+          "[SwitchModePanel] Failed to sync live config after applying CLAUDE_CONFIG_DIR",
+          syncResult.error,
+        );
       }
 
       await Promise.all([
@@ -276,11 +285,19 @@ export function SwitchModePanel({
         queryClient.invalidateQueries({ queryKey: ["claude-login-switch"] }),
       ]);
       void providersApi.updateTrayMenu().catch(() => {});
-      toast.success(
-        imported
-          ? t("provider.claudeEnvDir.importedSuccess")
-          : t("provider.claudeEnvDir.appliedSuccess"),
-      );
+      if (!syncResult.ok) {
+        toast.warning(
+          t(
+            imported
+              ? "provider.claudeEnvDir.importedSyncWarning"
+              : "provider.claudeEnvDir.appliedSyncWarning",
+          ),
+        );
+      } else if (imported) {
+        toast.success(t("provider.claudeEnvDir.importedSuccess"));
+      } else {
+        toast.success(t("provider.claudeEnvDir.appliedNoImport"));
+      }
     } catch (error) {
       toast.error(
         extractErrorMessage(error) ||
@@ -553,9 +570,11 @@ export function SwitchModePanel({
               onClick={() => void applyClaudeEnvDir()}
             >
               {t(
-                canImportDefaultFromClaudeEnv
-                  ? "provider.claudeEnvDir.useAndImport"
-                  : "provider.claudeEnvDir.useDirectory",
+                claudeEnvNeedsDirect
+                  ? "mode.notice.backToDirect"
+                  : claudeEnvHasSettingsFile
+                    ? "provider.claudeEnvDir.useAndImport"
+                    : "provider.claudeEnvDir.useDirectory",
               )}
             </Button>
             {listCallbacks.onOpenAppConfigSettings && (
@@ -573,9 +592,13 @@ export function SwitchModePanel({
       >
         <span className="block break-all">
           {t(
-            claudeEnvHint.hasThirdPartyConfig
-              ? "provider.claudeEnvDir.bodyThirdParty"
-              : "provider.claudeEnvDir.body",
+            claudeEnvNeedsDirect
+              ? "provider.claudeEnvDir.bodyNeedsDirect"
+              : !claudeEnvHasSettingsFile
+                ? "provider.claudeEnvDir.bodyDirectoryOnly"
+                : claudeEnvHint.hasThirdPartyConfig
+                  ? "provider.claudeEnvDir.bodyThirdParty"
+                  : "provider.claudeEnvDir.body",
             { path: claudeEnvHint.settingsPath },
           )}
         </span>
