@@ -108,7 +108,7 @@ cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 pnpm build:renderer
 ```
 
-初版接入只覆盖直连模式。后续版本已加入本地路由、故障转移和聚合模式，设计与适用范围见[路由模式和聚合模式](agy-route-stack-design-zh.md)。
+已加入本地路由、故障转移和聚合模式，设计与适用范围见[路由模式和聚合模式](agy-route-stack-design-zh.md)。
 
 ## 原生联网复核与回归
 
