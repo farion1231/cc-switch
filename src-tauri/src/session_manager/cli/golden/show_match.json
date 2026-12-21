@@ -1,1 +1,1 @@
-{"schemaVersion":2,"session":{"providerId":"claude","sessionId":"delta","title":"Session delta","projectDir":"/w/delta","createdAt":1772199400000},"messages":[{"messageIndex":6,"role":"assistant","text":"a long one","truncated":true,"textOffset":23}],"totalMessages":6}
+{"schemaVersion":2,"session":{"providerId":"claude","sessionId":"delta","title":"Session delta","projectDir":"/w/delta","createdAt":"2026-02-27T21:36:40+08:00"},"messages":[{"messageIndex":6,"role":"assistant","text":"a long one","truncated":true,"textOffset":23}],"totalMessages":6}

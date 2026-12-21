@@ -314,6 +314,7 @@ impl Fixture {
             data_dir: Some(self.data.path().to_path_buf()),
             scan: &scan,
             now_ms: &now_ms,
+            utc_offset: &|_| TEST_UTC_OFFSET_SECS,
             id_groups: &id_groups,
         };
         let mut stdout = Vec::new();
@@ -382,13 +383,32 @@ impl Fixture {
             }
         }
         let text = unify_separators_after_tokens(&text);
-        let volatile = regex::Regex::new(r#""(scannedAt|syncedAt|durationMs)":\d+"#).unwrap();
-        volatile.replace_all(&text, r#""$1":0"#).into_owned()
+        // 运行时刻不固定的字段换成固定值；时间占位值同样是合法的 RFC 3339 字符串
+        let volatile_ms = regex::Regex::new(r#""durationMs":\d+"#).unwrap();
+        let text = volatile_ms.replace_all(&text, r#""durationMs":0"#);
+        let volatile_time = regex::Regex::new(r#""(scannedAt|syncedAt)":"[^"]*""#).unwrap();
+        volatile_time
+            .replace_all(&text, r#""$1":"1970-01-01T08:00:00+08:00""#)
+            .into_owned()
     }
 
     fn assert_golden(&self, name: &str, run: &Run) {
         assert_golden(name, &self.normalize(&run.stdout));
     }
+}
+
+/// 测试里注入的本地时区偏移：`+08:00`
+const TEST_UTC_OFFSET_SECS: i32 = 8 * 3600;
+
+/// 毫秒时间戳在 `+08:00` 下的 RFC 3339 写法（到秒）
+fn rfc3339_at_8(ms: i64) -> String {
+    use chrono::TimeZone;
+    chrono::FixedOffset::east_opt(TEST_UTC_OFFSET_SECS)
+        .unwrap()
+        .timestamp_millis_opt(ms)
+        .unwrap()
+        .format("%Y-%m-%dT%H:%M:%S%:z")
+        .to_string()
 }
 
 /// 一个目录在 JSON 输出里可能的写法：JSON 转义后的原样路径与规范化路径
@@ -904,7 +924,7 @@ fn search_completes_the_sync_within_the_timeout() {
     let doc = run.json();
     assert_eq!(doc["sync"], "completed");
     assert_eq!(doc["stale"], false);
-    assert!(doc["syncedAt"].as_i64().unwrap() > 1);
+    assert!(doc["syncedAt"].is_string(), "{doc}");
     assert_eq!(run.session_ids("hits"), ["delta", "beta", "alpha", "gamma"]);
 }
 
@@ -1720,8 +1740,17 @@ fn assert_full_session(fx: &Fixture, item: &Value, extra: &[&str]) {
         .as_str()
         .expect("sourcePath")
         .to_string();
-    let expected = serde_json::to_string(&meta_by_source(fx, &source)).unwrap();
-    assert_eq!(serde_json::to_string(&object).unwrap(), expected);
+    // 时间字段只是类型变了（毫秒数 → RFC 3339 字符串，D93），键与顺序仍相同
+    let mut expected = serde_json::to_value(meta_by_source(fx, &source)).unwrap();
+    for key in ["createdAt", "lastActiveAt"] {
+        if let Some(ms) = expected.get(key).and_then(Value::as_i64) {
+            expected[key] = Value::String(rfc3339_at_8(ms));
+        }
+    }
+    assert_eq!(
+        serde_json::to_string(&object).unwrap(),
+        serde_json::to_string(&expected).unwrap()
+    );
 }
 
 #[test]
@@ -1953,18 +1982,18 @@ fn a_session_without_last_active_reports_created_at_in_compact_output() {
         assert_eq!(run.code, 0, "{}", run.stdout);
         for item in run.json()[key].as_array().unwrap() {
             if item["sessionId"] == "zeta" {
-                assert_eq!(item["createdAt"], zeta_created, "{item}");
+                assert_eq!(item["createdAt"], rfc3339_at_8(zeta_created), "{item}");
                 assert!(item.get("lastActiveAt").is_none(), "{item}");
             } else {
                 assert!(item.get("createdAt").is_none(), "{item}");
-                assert!(item["lastActiveAt"].is_i64(), "{item}");
+                assert!(item["lastActiveAt"].is_string(), "{item}");
             }
         }
     }
     let show = fx.run(&["show", "--session", "zeta"]);
     assert_eq!(show.code, 0, "{}", show.stdout);
     let session = &show.json()["session"];
-    assert_eq!(session["createdAt"], zeta_created);
+    assert_eq!(session["createdAt"], rfc3339_at_8(zeta_created));
     assert!(session.get("lastActiveAt").is_none());
     assert!(session.get("sourcePath").is_none());
 }
@@ -2026,7 +2055,7 @@ fn list_scans_once_when_the_snapshot_was_never_written() {
     let run = fx.run(&["list"]);
     assert_eq!(run.code, 0, "{}", run.stdout);
     assert_eq!(run.session_ids("sessions"), ["beta", "alpha", "gamma"]);
-    assert!(run.json()["scannedAt"].as_i64().is_some());
+    assert!(run.json()["scannedAt"].is_string());
     // 有写入权：快照写进了库，下次直接读
     let stored = meta::read_sessions(&MetaFilter::default()).unwrap();
     assert_eq!(stored.total, 3);

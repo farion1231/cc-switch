@@ -132,7 +132,10 @@ fn show_outputs_match_golden() {
     assert_eq!(doc["session"]["sessionRecords"], 2);
     assert_eq!(doc["totalMessages"], 6);
     assert_eq!(indexes(&run), [1, 3, 4]);
-    assert_eq!(doc["messages"][1]["ts"], 1_772_193_600_000_i64);
+    assert_eq!(
+        doc["messages"][1]["ts"],
+        super::rfc3339_at_8(1_772_193_600_000_i64)
+    );
     assert!(doc["messages"][0].get("ts").is_none());
 
     let full = fx.run(&[&["--full"][..], &by_source[..], &window[..]].concat());
@@ -497,13 +500,13 @@ fn ambiguous_session_lists_structured_candidates() {
                 "providerId": "claude",
                 "sourcePath": newer,
                 "title": "Session dup-b",
-                "lastActiveAt": DELTA_LAST_ACTIVE,
+                "lastActiveAt": super::rfc3339_at_8(DELTA_LAST_ACTIVE),
             },
             {
                 "providerId": "claude",
                 "sourcePath": older,
                 "title": "Session dup-a",
-                "lastActiveAt": DELTA_LAST_ACTIVE - 1,
+                "lastActiveAt": super::rfc3339_at_8(DELTA_LAST_ACTIVE - 1),
             },
         ])
     );
@@ -993,4 +996,87 @@ fn empty_match_is_a_usage_error() {
     let run = fx.run(&["show", "--session", "delta", "--match", ""]);
     assert_eq!(run.code, 2);
     assert_eq!(run.error_code(), "usage");
+}
+
+#[test]
+#[serial]
+fn times_are_rfc3339_with_the_local_offset() {
+    if skip() {
+        return;
+    }
+    let shape = regex::Regex::new(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+08:00$").unwrap();
+    let is_time = |value: &Value| value.as_str().is_some_and(|text| shape.is_match(text));
+    let fx = Fixture::new();
+    add_delta(&fx);
+    add_raw(
+        &fx,
+        "dup-a",
+        "dup",
+        DELTA_LAST_ACTIVE - 1,
+        &[user("dup", "from a", None)],
+    );
+    add_raw(
+        &fx,
+        "dup-b",
+        "dup",
+        DELTA_LAST_ACTIVE,
+        &[user("dup", "from b", None)],
+    );
+
+    // list：会话对象的 createdAt / lastActiveAt 与 scannedAt（`--refresh` 一定带它）
+    let list = fx.run(&["list", "--full", "--refresh"]);
+    assert_eq!(list.code, 0, "{}", list.stdout);
+    let doc = list.json();
+    assert!(is_time(&doc["scannedAt"]), "{doc}");
+    for session in doc["sessions"].as_array().unwrap() {
+        assert!(is_time(&session["createdAt"]), "{session}");
+        assert!(is_time(&session["lastActiveAt"]), "{session}");
+    }
+
+    fx.sync();
+    // search：命中的会话对象与 syncedAt；lastActiveAt 原样传给 --since / --until 能选中该会话
+    let search = fx.run(&["search", "from b", "--no-sync"]);
+    assert_eq!(search.code, 0, "{}", search.stdout);
+    let doc = search.json();
+    assert!(is_time(&doc["syncedAt"]), "{doc}");
+    let hit = &doc["hits"][0];
+    assert!(is_time(&hit["lastActiveAt"]), "{hit}");
+    let at = hit["lastActiveAt"].as_str().unwrap();
+    assert_eq!(at, super::rfc3339_at_8(DELTA_LAST_ACTIVE));
+    let window = fx.run(&["list", "--since", at, "--until", at]);
+    assert_eq!(window.code, 0, "{}", window.stdout);
+    assert!(
+        window.json()["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|session| session["lastActiveAt"] == at),
+        "{}",
+        window.stdout
+    );
+
+    // show：messages[].ts
+    let show = fx.run(&["show", "--session", "delta", "--full"]);
+    assert_eq!(show.code, 0, "{}", show.stdout);
+    let doc = show.json();
+    assert!(is_time(&doc["session"]["createdAt"]), "{doc}");
+    let stamps: Vec<&Value> = doc["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|message| message.get("ts"))
+        .collect();
+    assert!(!stamps.is_empty());
+    assert!(stamps.iter().all(|ts| is_time(ts)), "{doc}");
+
+    // error.candidates[].lastActiveAt
+    let ambiguous = fx.run(&["show", "--session", "dup"]);
+    ambiguous.assert_error("ambiguous_session", 4);
+    let doc = ambiguous.json();
+    let candidates = doc["error"]["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 2);
+    assert!(
+        candidates.iter().all(|c| is_time(&c["lastActiveAt"])),
+        "{doc}"
+    );
 }

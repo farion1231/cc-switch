@@ -26,6 +26,7 @@ use super::args::{ShowArgs, ShowSelect, ShowTarget};
 use super::list::{self, IdGroups};
 use super::output::{
     BareSession, CandidateOut, CliError, MessageOut, SessionOut, ShowOut, ShowSession, ShowSummary,
+    Stamp,
 };
 use super::Env;
 
@@ -52,7 +53,7 @@ pub(crate) fn run(args: &ShowArgs, env: &Env<'_>) -> Result<ShowOut, CliError> {
                 index,
                 role,
                 text,
-                ts: message.ts,
+                ts: message.ts.map(Stamp::from),
             })
         })
         .collect();
@@ -95,7 +96,7 @@ struct VisibleRow {
     index: usize,
     role: &'static str,
     text: String,
-    ts: Option<i64>,
+    ts: Option<Stamp>,
 }
 
 /// 要显示的区间 `[start, end)`（可见消息的下标）
@@ -228,15 +229,20 @@ fn candidates(matches: Vec<SessionMeta>) -> Vec<CandidateOut> {
             provider_id: session.provider_id,
             source_path: session.source_path.unwrap_or_default(),
             title: session.title,
-            last_active_at: session.last_active_at,
+            last_active_at: session.last_active_at.map(Stamp::from),
         })
         .collect();
     candidates.sort_by(|a, b| {
-        (Reverse(a.last_active_at), &a.provider_id, &a.source_path).cmp(&(
-            Reverse(b.last_active_at),
-            &b.provider_id,
-            &b.source_path,
-        ))
+        (
+            Reverse(a.last_active_at.map(|at| at.ms)),
+            &a.provider_id,
+            &a.source_path,
+        )
+            .cmp(&(
+                Reverse(b.last_active_at.map(|at| at.ms)),
+                &b.provider_id,
+                &b.source_path,
+            ))
     });
     candidates
 }

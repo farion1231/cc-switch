@@ -16,7 +16,7 @@ use super::super::ownership::{self, WriteDecision};
 use super::super::search::IndexError;
 use super::super::{SessionMeta, SessionScan};
 use super::args::{Filters, ListArgs};
-use super::output::{CliError, ListOut, ListSummary, SessionOut};
+use super::output::{CliError, ListOut, ListSummary, SessionOut, Stamp};
 use super::{Env, IdGroupCounts};
 
 pub(crate) fn run(args: &ListArgs, env: &Env<'_>) -> Result<ListOut, CliError> {
@@ -184,7 +184,7 @@ fn list_out(Listed { list, groups }: Listed) -> ListOut {
             total: list.total,
             truncated,
             next_offset,
-            scanned_at: list.scanned_at,
+            scanned_at: list.scanned_at.map(Stamp::from),
         },
     }
 }

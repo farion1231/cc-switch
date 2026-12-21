@@ -41,6 +41,9 @@ pub(crate) struct Env<'a> {
     pub scan: &'a dyn Fn() -> SessionScan,
     /// 现在（毫秒）
     pub now_ms: &'a dyn Fn() -> i64,
+    /// 某个时间点（毫秒）的本地 UTC 偏移（秒，东为正）；输出里的时间按它写成 RFC 3339（D93）。
+    /// 生产用系统本地时区、每个时间点各自的偏移；测试固定为 `+08:00`
+    pub utc_offset: &'a dyn Fn(i64) -> i32,
     /// 读 `session_meta` 里的同 id 组（整张表计，`meta::read_session_id_groups`）
     pub id_groups: &'a dyn Fn() -> Result<IdGroupCounts, IndexError>,
 }
@@ -52,6 +55,7 @@ impl Env<'static> {
             data_dir: dirs::data_dir(),
             scan: &super::scan_sessions_with_status,
             now_ms: &super::ownership::now_ms,
+            utc_offset: &output::system_utc_offset,
             id_groups: &super::meta::read_session_id_groups,
         }
     }
@@ -87,7 +91,7 @@ where
         .collect::<Result<Vec<String>, CliError>>()
     {
         Ok(args) => args,
-        Err(error) => return output::write_error(&error, stdout, stderr),
+        Err(error) => return output::write_error(&error, env.utc_offset, stdout, stderr),
     };
     let context = ParseContext {
         cwd: env.cwd.as_deref(),
@@ -103,7 +107,7 @@ where
             return 0;
         }
         Ok(Parsed::Run(invocation)) => invocation,
-        Err(error) => return output::write_error(&error, stdout, stderr),
+        Err(error) => return output::write_error(&error, env.utc_offset, stdout, stderr),
     };
     config_dir::apply(invocation.config_dir.as_deref(), env.data_dir.as_deref());
     let result = match &invocation.command {
@@ -115,14 +119,17 @@ where
     // 一次性进程用不着常驻的写连接；也让同一进程里的下一次调用（测试）按新的配置目录重新打开
     super::search::release_idle_connection();
     match result {
-        Ok(output) => match output.write(invocation.format, invocation.full, stdout) {
-            Ok(()) => 0,
-            Err(error) => output::write_error(
-                &CliError::internal(format!("failed to write the output: {error}")),
-                &mut std::io::sink(),
-                stderr,
-            ),
-        },
-        Err(error) => output::write_error(&error, stdout, stderr),
+        Ok(output) => {
+            match output.write(invocation.format, invocation.full, env.utc_offset, stdout) {
+                Ok(()) => 0,
+                Err(error) => output::write_error(
+                    &CliError::internal(format!("failed to write the output: {error}")),
+                    env.utc_offset,
+                    &mut std::io::sink(),
+                    stderr,
+                ),
+            }
+        }
+        Err(error) => output::write_error(&error, env.utc_offset, stdout, stderr),
     }
 }

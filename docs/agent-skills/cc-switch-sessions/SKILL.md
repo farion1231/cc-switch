@@ -140,8 +140,8 @@ Used by `list` (each element of `sessions`), by `search` (the base of each eleme
 | `sessionId` | string, optional | yes | yes | The agent's own session id. Always present in `list` and `show --session`; a `search` hit whose session is not in the saved list has none (the key is absent), so identify it by `providerId` and `sourcePath`. |
 | `title` | string, optional | yes | yes | |
 | `projectDir` | string, optional | yes | yes | Directory the session ran in. |
-| `lastActiveAt` | number, optional | yes | yes | Last activity, milliseconds since the Unix epoch. Absent when the last records of the session file carry no time. |
-| `createdAt` | number, optional | only when `lastActiveAt` is absent | yes | Creation time, milliseconds since the Unix epoch. Filters and order use `lastActiveAt`, or `createdAt` when it is absent; the compact output gives the one actually used. |
+| `lastActiveAt` | string, optional | yes | yes | Last activity, an RFC 3339 local time with its UTC offset, such as `2026-12-15T19:38:38+08:00`, to the second; it can be passed as is to `--since` / `--until`. Absent when the last records of the session file carry no time. |
+| `createdAt` | string, optional | only when `lastActiveAt` is absent | yes | Creation time, same format as `lastActiveAt`. Filters and order use `lastActiveAt`, or `createdAt` when it is absent; the compact output gives the one actually used. |
 | `sessionRecords` | number, optional | when greater than 1 | when greater than 1 | Number of records in the saved session list with this `providerId` and `sessionId` (for example a Codex session split over several files, each with its own `messageIndex` numbers). Counted over the whole list, whatever the filters and `--limit`. When present, `show --session` cannot pick one record: use `sourcePath`. |
 | `sourcePath` | string, optional | only when `sessionId` is absent or `sessionRecords` is present (on every session when the records could not be counted) | yes | Pass with `providerId` to `show --provider <providerId> --source <sourcePath>`. |
 | `summary` | string, optional | no | yes | Text of the last message. |
@@ -161,7 +161,7 @@ Same in both tiers, apart from the session objects in `sessions`.
 | `total` | number | Sessions matching the filters, before `--limit`. |
 | `truncated` | boolean | True when more sessions follow this page (`--limit` cut the list). |
 | `nextOffset` | number, optional | Present when `truncated` is true: the `--offset` of the next page (this page's `--offset` plus its number of sessions). |
-| `scannedAt` | number, optional | When this list was scanned (milliseconds). |
+| `scannedAt` | string, optional | When this list was scanned (same format as `lastActiveAt`). |
 
 ### Output: search
 
@@ -186,7 +186,7 @@ Same in both tiers, apart from the session objects in `sessions`.
 | `incomplete` | boolean | yes | yes | The index is missing content, however fresh it is: `skippedSources` is greater than 0 or `incompleteProviders` is not empty. Always present. |
 | `skippedSources` | number | yes | yes | Sources (session files) that the last full sync of the content index had to skip because they failed validation or could not be read or written. Their messages are missing from the index or out of date. Always present, `0` when none. It comes from the last full sync stored in the index, so it is reported with `--no-sync` and while the app is running too. |
 | `incompleteProviders` | array of string | yes | yes | Providers whose scan was incomplete in the last full sync (for example a directory or file could not be read). Sessions of those providers that the scan did not reach keep their indexed messages, which may be out of date; sessions never indexed before cannot be found. Always present, `[]` when none; stored like `skippedSources`. |
-| `syncedAt` | number, optional | yes | yes | When the content index was last fully synced (milliseconds). |
+| `syncedAt` | string, optional | yes | yes | When the content index was last fully synced (same format as `lastActiveAt`). |
 
 `stale` is true when `sync` is `timed_out`, or when `sync` is not `completed` and `syncedAt` is more than 15 minutes old. It says nothing about missing content: that is `incomplete`, which can stay true for a long time (for example while one file cannot be read) and does not go away by searching again. An empty `hits` array with no error means no match in the indexed text, which may not be the whole history when `incomplete` is true.
 
@@ -201,7 +201,7 @@ Same in both tiers, apart from `session`.
 | `messages[].messageIndex` | number | Position in the whole session. |
 | `messages[].role` | `"user"` or `"assistant"` | |
 | `messages[].text` | string | Possibly cut by `--max-chars`. |
-| `messages[].ts` | number, optional | Message time (milliseconds). |
+| `messages[].ts` | string, optional | Message time (same format as `lastActiveAt`). |
 | `messages[].truncated` | boolean | True when `text` was cut by `--max-chars`, at either end. |
 | `messages[].textOffset` | number, optional | Present when `text` does not start at the message start (see `--match`): the character position where the window starts. Counted in characters, the same unit as `--max-chars`. |
 | `totalMessages` | number | Visible messages in the session. |
@@ -234,7 +234,7 @@ On failure stdout holds `{"schemaVersion":2,"error":{"code":"...","message":"...
 | `candidates[].providerId` | string | |
 | `candidates[].sourcePath` | string | Pass with `providerId` to `show --provider <providerId> --source <sourcePath>`. |
 | `candidates[].title` | string, optional | |
-| `candidates[].lastActiveAt` | number, optional | Milliseconds since the Unix epoch. |
+| `candidates[].lastActiveAt` | string, optional | Same format as `lastActiveAt`. |
 
 | Exit code | `error.code` | When | What to do |
 |---|---|---|---|
@@ -330,9 +330,9 @@ The full path, step by step. Values in `<...>` come from the output of the step 
 
    ```
    {"schemaVersion":2,"query":"rollout","rank":"recent","hits":[
-    {"providerId":"claude","sessionId":"aaaaaaaa-1111-2222-3333-444444444444","title":"How should we handle the rollout of the new cache?","projectDir":"/tmp/demo","lastActiveAt":1797761580000,"matchCount":14,
+    {"providerId":"claude","sessionId":"aaaaaaaa-1111-2222-3333-444444444444","title":"How should we handle the rollout of the new cache?","projectDir":"/tmp/demo","lastActiveAt":"2026-12-20T18:13:00+08:00","matchCount":14,
      "snippets":[{"messageIndex":17,"role":"assistant","text":"Message 13: rollout step 13, details about the cache and the rollout plan."}, ...]},
-    {"providerId":"codex","sessionId":"019c0000-0000-7000-8000-000000000001","title":"Plan the rollout part one","projectDir":"/tmp/proj","lastActiveAt":1797332402000,"sessionRecords":2,"sourcePath":"/.../rollout-2026-12-15T11-00-00-019c0000-0000-7000-8000-000000000001.jsonl","matchCount":2,
+    {"providerId":"codex","sessionId":"019c0000-0000-7000-8000-000000000001","title":"Plan the rollout part one","projectDir":"/tmp/proj","lastActiveAt":"2026-12-15T19:00:02+08:00","sessionRecords":2,"sourcePath":"/.../rollout-2026-12-15T11-00-00-019c0000-0000-7000-8000-000000000001.jsonl","matchCount":2,
      "snippets":[{"messageIndex":1,"role":"assistant","text":"The rollout is staged part one"}, ...]}],
     "totalSessions":3,"totalMatches":18,"truncated":true, ...}
    ```
@@ -348,7 +348,7 @@ The full path, step by step. Values in `<...>` come from the output of the step 
    ```
 
    ```
-   {"schemaVersion":2,"session":{...},"messages":[{"messageIndex":4,"role":"assistant","text":"Message 3: rollout step 3, details about the cache and the rollout plan.","ts":1797760980000,"truncated":false}],"totalMessages":14,"nextFrom":5}
+   {"schemaVersion":2,"session":{...},"messages":[{"messageIndex":4,"role":"assistant","text":"Message 3: rollout step 3, details about the cache and the rollout plan.","ts":"2026-12-20T18:03:00+08:00","truncated":false}],"totalMessages":14,"nextFrom":5}
    ```
 
    Use `-n 3` instead of `-n 0` to get three messages on each side. For the second kind of hit the command is `show --provider <providerId> --source <sourcePath> --around <messageIndex> -n 0 --match <the same word>`.
@@ -388,5 +388,5 @@ If `incomplete` is true, part of the history is not in the content index, howeve
 
 ## Version history
 
-- `2`: `sessionId` is optional (absent for a `search` hit whose session is not in the saved list; it used to be an empty string). New fields `skippedSources` (`search`) and `content.skippedSources` (`sync`). `--until` with a bare date now includes that whole day. `show --session` scans once when the saved list was never written, instead of failing with `not_found`. Revisions after testing on real data, also part of `2` because the command had not been released: `stale` is only about time and no longer depends on `skippedSources`; new `search` fields `incomplete` and `incompleteProviders`; new `sync` value `skipped_fresh` (a full sync less than 60 seconds old is reused); new `show` option `--match` and field `messages[].textOffset` (a long message is cut around the match instead of from its start); the update before searching waits for another writer for 1 second at most and does not start the scan once `--sync-timeout` has passed. Usability revisions, also part of `2`: `list`, `search` and `show` print a compact set of fields by default and every field with the new global option `--full` (`summary`, `resumeCommand` and `snippets[].highlights` only with `--full`; in the compact output `createdAt` only when `lastActiveAt` is absent, and `sourcePath` only when `sessionId` is absent or shared by several records); new session field `sessionRecords`; new `search` options `--session`, `--snippets` and `--snippet-chars` (with `--snippets 0` a hit has no `snippets` key); new `list` option `--offset` and field `nextOffset` (`truncated` now means more sessions follow this page); `show` selects messages by `messageIndex` only: new options `--from` and `--tail` and field `nextFrom` replace `--offset` and `nextOffset`, the default `-n` is 10 with `--from` or `--tail` (was 20), the default `--max-chars` is 2000 (was 4000); `ambiguous_session` lists the matching records in `error.candidates` and `error.message` no longer lists their paths; stderr is one line `cc-switch-sessions: <code>: <message>`, the message cut to 200 characters.
+- `2`: All times are RFC 3339 strings in the local time zone with the UTC offset, to the second (`createdAt`, `lastActiveAt`, `candidates[].lastActiveAt`, `messages[].ts`, `syncedAt`, `scannedAt`), no longer millisecond numbers; `durationMs` is unchanged, and the values can be passed as is to `--since` / `--until`. `sessionId` is optional (absent for a `search` hit whose session is not in the saved list; it used to be an empty string). New fields `skippedSources` (`search`) and `content.skippedSources` (`sync`). `--until` with a bare date now includes that whole day. `show --session` scans once when the saved list was never written, instead of failing with `not_found`. Revisions after testing on real data, also part of `2` because the command had not been released: `stale` is only about time and no longer depends on `skippedSources`; new `search` fields `incomplete` and `incompleteProviders`; new `sync` value `skipped_fresh` (a full sync less than 60 seconds old is reused); new `show` option `--match` and field `messages[].textOffset` (a long message is cut around the match instead of from its start); the update before searching waits for another writer for 1 second at most and does not start the scan once `--sync-timeout` has passed. Usability revisions, also part of `2`: `list`, `search` and `show` print a compact set of fields by default and every field with the new global option `--full` (`summary`, `resumeCommand` and `snippets[].highlights` only with `--full`; in the compact output `createdAt` only when `lastActiveAt` is absent, and `sourcePath` only when `sessionId` is absent or shared by several records); new session field `sessionRecords`; new `search` options `--session`, `--snippets` and `--snippet-chars` (with `--snippets 0` a hit has no `snippets` key); new `list` option `--offset` and field `nextOffset` (`truncated` now means more sessions follow this page); `show` selects messages by `messageIndex` only: new options `--from` and `--tail` and field `nextFrom` replace `--offset` and `nextOffset`, the default `-n` is 10 with `--from` or `--tail` (was 20), the default `--max-chars` is 2000 (was 4000); `ambiguous_session` lists the matching records in `error.candidates` and `error.message` no longer lists their paths; stderr is one line `cc-switch-sessions: <code>: <message>`, the message cut to 200 characters.
 - `1`: first version.

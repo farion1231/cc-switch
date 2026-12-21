@@ -1,3 +1,3 @@
-{"providerId":"claude","sessionId":"beta","title":"API notes","projectDir":"/w/app/api","lastActiveAt":1772100000000}
-{"providerId":"claude","sessionId":"echo","title":"Echo one","projectDir":"/w/echo/one","lastActiveAt":1772050000000,"sessionRecords":2,"sourcePath":"<HOME>/.claude/projects/-w-echo-1/echo-1.jsonl"}
-{"schemaVersion":2,"total":6,"truncated":true,"nextOffset":2,"scannedAt":0}
+{"providerId":"claude","sessionId":"beta","title":"API notes","projectDir":"/w/app/api","lastActiveAt":"2026-02-26T18:00:00+08:00"}
+{"providerId":"claude","sessionId":"echo","title":"Echo one","projectDir":"/w/echo/one","lastActiveAt":"2026-02-26T04:06:40+08:00","sessionRecords":2,"sourcePath":"<HOME>/.claude/projects/-w-echo-1/echo-1.jsonl"}
+{"schemaVersion":2,"total":6,"truncated":true,"nextOffset":2,"scannedAt":"1970-01-01T08:00:00+08:00"}

@@ -10,6 +10,7 @@
 
 use std::io::{self, Write};
 
+use chrono::TimeZone;
 use serde::Serialize;
 
 use super::super::search::{ContentHit, IndexError};
@@ -90,7 +91,7 @@ pub(crate) struct CandidateOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_active_at: Option<i64>,
+    pub last_active_at: Option<Stamp>,
 }
 
 /// stderr 那一行里说明部分的上限（按字符计），超过时截断（D71）
@@ -186,7 +187,18 @@ struct ErrorBody<'a> {
 /// 写出错误：stdout 一个完整的错误文档（JSON 与 JSONL 相同，都是一行）；stderr 一行
 /// `cc-switch-sessions: <code>: <message>`，说明超过 [`STDERR_MESSAGE_CHARS`] 个字符时截断，
 /// 只给人看一眼，不承载数据（D71）。返回退出码。
-pub(crate) fn write_error(error: &CliError, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
+pub(crate) fn write_error(
+    error: &CliError,
+    offset: UtcOffset<'_>,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let mut candidates = error.candidates.clone();
+    for candidate in &mut candidates {
+        if let Some(at) = candidate.last_active_at.as_mut() {
+            at.localize(offset);
+        }
+    }
     let message = one_line(&error.message);
     let code = error.code.as_str();
     let doc = ErrorDoc {
@@ -195,7 +207,7 @@ pub(crate) fn write_error(error: &CliError, stdout: &mut dyn Write, stderr: &mut
             code,
             message: &message,
             candidates: (error.code == ErrorCode::AmbiguousSession)
-                .then_some(error.candidates.as_slice()),
+                .then_some(candidates.as_slice()),
         },
     };
     let _ = write_line(stdout, &doc);
@@ -226,6 +238,70 @@ fn write_line(out: &mut dyn Write, value: &impl Serialize) -> io::Result<()> {
     out.write_all(b"\n")
 }
 
+// ── 时间 ────────────────────────────────────────────────────────────────
+
+/// 某个时间点的 UTC 偏移（秒，东为正）；参数是该时间点的毫秒时间戳，夏令时地区每个点各算各的
+pub(crate) type UtcOffset<'a> = &'a dyn Fn(i64) -> i32;
+
+/// 输出里的一个时间点。内部始终是毫秒数；写出时（[`Output::write`]、[`write_error`]）定下偏移，
+/// 序列化成 `YYYY-MM-DDTHH:MM:SS±HH:MM`（本地时区、到秒，D93）。没定偏移时退回毫秒数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Stamp {
+    pub ms: i64,
+    offset_secs: Option<i32>,
+}
+
+impl From<i64> for Stamp {
+    fn from(ms: i64) -> Self {
+        Self {
+            ms,
+            offset_secs: None,
+        }
+    }
+}
+
+impl Stamp {
+    fn localize(&mut self, offset: UtcOffset<'_>) {
+        self.offset_secs = Some(offset(self.ms));
+    }
+
+    /// 写成 RFC 3339；毫秒数超出可表示范围时为 `None`
+    fn rfc3339(&self) -> Option<String> {
+        let zone = chrono::FixedOffset::east_opt(self.offset_secs?)?;
+        let time = zone.timestamp_millis_opt(self.ms).single()?;
+        Some(time.format("%Y-%m-%dT%H:%M:%S%:z").to_string())
+    }
+}
+
+impl Serialize for Stamp {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.rfc3339() {
+            Some(text) => serializer.serialize_str(&text),
+            None => serializer.serialize_i64(self.ms),
+        }
+    }
+}
+
+fn stamp_at(ms: Option<i64>, offset: UtcOffset<'_>) -> Option<Stamp> {
+    let mut stamp = ms.map(Stamp::from);
+    localize_opt(&mut stamp, offset);
+    stamp
+}
+
+fn localize_opt(stamp: &mut Option<Stamp>, offset: UtcOffset<'_>) {
+    if let Some(stamp) = stamp {
+        stamp.localize(offset);
+    }
+}
+
+/// 系统本地时区在这个时间点的 UTC 偏移（秒）；时间点不在可表示范围时取 0
+pub(crate) fn system_utc_offset(ms: i64) -> i32 {
+    chrono::Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map_or(0, |time| time.offset().local_minus_utc())
+}
+
 // ── 会话对象 ────────────────────────────────────────────────────────────
 
 /// 会话对象：`list` 的元素、`search` 命中的基础字段、`show` 的 `session`。装的是 `--full` 的
@@ -244,9 +320,9 @@ pub(crate) struct SessionOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_dir: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub created_at: Option<i64>,
+    pub created_at: Option<Stamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_active_at: Option<i64>,
+    pub last_active_at: Option<Stamp>,
     /// 同 id 组的大小，大于 1 才有（两档都输出；spec「设计 2」）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_records: Option<usize>,
@@ -268,8 +344,8 @@ impl From<SessionMeta> for SessionOut {
             title: meta.title,
             summary: meta.summary,
             project_dir: meta.project_dir,
-            created_at: meta.created_at,
-            last_active_at: meta.last_active_at,
+            created_at: meta.created_at.map(Stamp::from),
+            last_active_at: meta.last_active_at.map(Stamp::from),
             session_records: None,
             source_path: meta.source_path,
             resume_command: meta.resume_command,
@@ -279,6 +355,11 @@ impl From<SessionMeta> for SessionOut {
 }
 
 impl SessionOut {
+    fn localize(&mut self, offset: UtcOffset<'_>) {
+        localize_opt(&mut self.created_at, offset);
+        localize_opt(&mut self.last_active_at, offset);
+    }
+
     /// 精简档：去掉 `summary`、`resumeCommand`；`createdAt` 只在没有 `lastActiveAt` 时保留
     /// （D70）；`sourcePath` 只在 [`SessionOut::needs_source_path`] 时保留（D58）
     fn compact(&self) -> Self {
@@ -303,7 +384,7 @@ pub(crate) struct ListSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_offset: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub scanned_at: Option<i64>,
+    pub scanned_at: Option<Stamp>,
 }
 
 #[derive(Debug, Clone)]
@@ -456,7 +537,9 @@ pub(crate) struct SearchTail {
     pub skipped_sources: usize,
     /// 最近一次完整同步所用的扫描里扫描不完整的来源；空时也输出 `[]`（D50）
     pub incomplete_providers: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// 毫秒数，不直接序列化：`syncedAt` 由 [`SearchDoc`] 在写出时带着偏移输出（它是 `tail` 的
+    /// 最后一个键，位置不变）
+    #[serde(skip)]
     pub synced_at: Option<i64>,
 }
 
@@ -477,6 +560,8 @@ struct SearchDoc<'a> {
     hits: Option<&'a [HitOut]>,
     #[serde(flatten)]
     tail: &'a SearchTail,
+    #[serde(rename = "syncedAt", skip_serializing_if = "Option::is_none")]
+    synced_at: Option<Stamp>,
 }
 
 // ── sync ────────────────────────────────────────────────────────────────
@@ -522,7 +607,7 @@ pub(crate) struct MessageOut {
     pub role: &'static str,
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ts: Option<i64>,
+    pub ts: Option<Stamp>,
     /// 文本在开头或结尾任一侧被 `--max-chars` 截断
     pub truncated: bool,
     /// `text` 不是从消息开头起时，窗口起点的字符位置（按字符计，与 `--max-chars` 同一单位）
@@ -608,14 +693,16 @@ impl Output {
     /// 按格式写到 `out`。JSON：一个文档一行；JSONL：每条结果一行，最后一行是汇总
     /// （汇总 = 文档去掉结果数组）。没有结果数组的文档（`sync`）在 JSONL 下也是一行。
     /// `full` 为 false 时 `list` / `search` / `show` 先换成精简档，对 `sync` 没有作用。
-    pub(crate) fn write(&self, format: Format, full: bool, out: &mut dyn Write) -> io::Result<()> {
-        let compacted;
-        let output = if full {
-            self
-        } else {
-            compacted = self.compact();
-            &compacted
-        };
+    pub(crate) fn write(
+        &self,
+        format: Format,
+        full: bool,
+        offset: UtcOffset<'_>,
+        out: &mut dyn Write,
+    ) -> io::Result<()> {
+        let mut localized = if full { self.clone() } else { self.compact() };
+        localized.localize(offset);
+        let output = &localized;
         match (output, format) {
             (Self::List(list), Format::Json) => write_line(
                 out,
@@ -644,6 +731,7 @@ impl Output {
                     head: &search.head,
                     hits: Some(&search.hits),
                     tail: &search.tail,
+                    synced_at: stamp_at(search.tail.synced_at, offset),
                 },
             ),
             (Self::Search(search), Format::Jsonl) => {
@@ -657,6 +745,7 @@ impl Output {
                         head: &search.head,
                         hits: None,
                         tail: &search.tail,
+                        synced_at: stamp_at(search.tail.synced_at, offset),
                     },
                 )
             }
@@ -690,6 +779,31 @@ impl Output {
                     body: sync,
                 },
             ),
+        }
+    }
+
+    /// 把所有时间点各自按 `offset` 的偏移定好写法（D93）
+    fn localize(&mut self, offset: UtcOffset<'_>) {
+        match self {
+            Self::List(list) => {
+                list.sessions.iter_mut().for_each(|s| s.localize(offset));
+                localize_opt(&mut list.summary.scanned_at, offset);
+            }
+            Self::Search(search) => {
+                search
+                    .hits
+                    .iter_mut()
+                    .for_each(|hit| hit.session.localize(offset));
+            }
+            Self::Show(show) => {
+                if let ShowSession::Known(session) = &mut show.session {
+                    session.localize(offset);
+                }
+                for message in &mut show.messages {
+                    localize_opt(&mut message.ts, offset);
+                }
+            }
+            Self::Sync(_) => {}
         }
     }
 
