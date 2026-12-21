@@ -136,6 +136,7 @@ export function QwenProviderForm({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [saveAttempted, setSaveAttempted] = useState(false);
   const { data: existing } = useProvidersQuery("qwen");
   const isEdit = Boolean(initialData);
   const duplicate =
@@ -159,18 +160,32 @@ export function QwenProviderForm({
   });
   const name = form.watch("name");
   const problems = qwenConfigProblems(config);
-  const ready = Boolean(
-    jsonValid &&
-      name.trim() &&
-      keyValid &&
-      !duplicate &&
-      !problems.noModels &&
-      !problems.emptyModelId &&
-      problems.duplicateModelIds.size === 0 &&
-      !problems.invalidContext &&
-      !problems.missingBaseUrl &&
-      !problems.invalidBaseUrl,
-  );
+  // The save button always works (the dialog footer has no ready state), so a
+  // blocked save says why at the top of the form instead of doing nothing.
+  const blockedReason = !jsonValid
+    ? t("jsonEditor.invalidJson")
+    : !name.trim()
+      ? t("providerForm.fillSupplierName")
+      : !isEdit && !providerKey
+        ? t("opencode.providerKeyRequired")
+        : duplicate
+          ? t("opencode.providerKeyDuplicate")
+          : !keyValid
+            ? t("opencode.providerKeyInvalid")
+            : problems.missingBaseUrl
+              ? t("qwen.baseUrlRequired")
+              : problems.invalidBaseUrl
+                ? t("qwen.baseUrlInvalid")
+                : problems.noModels
+                  ? t("opencode.modelsRequired")
+                  : problems.emptyModelId
+                    ? t("providerForm.validation.modelIdRequired")
+                    : problems.duplicateModelIds.size > 0
+                      ? t("qwen.duplicateModelId")
+                      : problems.invalidContext
+                        ? t("qwen.contextWindowInvalid")
+                        : "";
+  const ready = !blockedReason;
 
   // Metadata may arrive after later edits; fills apply to the latest config.
   const configRef = useRef(config);
@@ -339,7 +354,9 @@ export function QwenProviderForm({
         id="provider-form"
         className="space-y-6"
         onSubmit={form.handleSubmit(async (identity) => {
-          if (!ready || busy) return;
+          if (busy) return;
+          setSaveAttempted(true);
+          if (!ready) return;
           setBusy(true);
           onSubmittingChange?.(true);
           setError("");
@@ -376,6 +393,7 @@ export function QwenProviderForm({
             category={category}
             onPresetChange={(id) => {
               setPresetId(id);
+              setSaveAttempted(false);
               const next =
                 id === "custom" ? undefined : qwenProviderPresets[Number(id)];
               setCategory(next?.category ?? "custom");
@@ -396,9 +414,9 @@ export function QwenProviderForm({
             }}
           />
         )}
-        {error && (
+        {((saveAttempted && blockedReason) || error) && (
           <p role="alert" className="text-sm text-destructive">
-            {error}
+            {(saveAttempted && blockedReason) || error}
           </p>
         )}
         <fieldset

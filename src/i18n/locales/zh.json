@@ -5781,6 +5781,7 @@
     "modelOverride": "此模型单独使用的协议和请求地址（来自原生配置）",
     "removeModel": "移除模型",
     "contextWindowSize": "上下文窗口",
+    "contextWindowInvalid": "上下文窗口必须是正整数。",
     "duplicateModelId": "模型 ID 重复。",
     "empty": {
       "title": "添加 Qwen Code 供应商",

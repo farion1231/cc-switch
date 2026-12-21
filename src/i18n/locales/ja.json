@@ -5781,6 +5781,7 @@
     "modelOverride": "このモデル専用のプロトコルとリクエスト先（ネイティブ設定から）",
     "removeModel": "モデルを削除",
     "contextWindowSize": "コンテキストウィンドウ",
+    "contextWindowInvalid": "コンテキストウィンドウは正の整数で指定してください。",
     "duplicateModelId": "このモデル ID は重複しています。",
     "empty": {
       "title": "Qwen Code プロバイダーを追加",

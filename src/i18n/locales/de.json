@@ -5781,6 +5781,7 @@
     "modelOverride": "Protokoll und Endpunkt nur für dieses Modell (aus der nativen Konfiguration)",
     "removeModel": "Modell entfernen",
     "contextWindowSize": "Kontextfenster",
+    "contextWindowInvalid": "Das Kontextfenster muss eine positive ganze Zahl sein.",
     "duplicateModelId": "Diese Modell-ID wird bereits verwendet.",
     "empty": {
       "title": "Qwen-Code-Anbieter hinzufügen",

@@ -5781,6 +5781,7 @@
     "modelOverride": "Protocol and endpoint used only by this model (from the native config)",
     "removeModel": "Remove model",
     "contextWindowSize": "Context window",
+    "contextWindowInvalid": "The context window must be a positive integer.",
     "duplicateModelId": "This model ID is already used.",
     "empty": {
       "title": "Add a Qwen Code provider",

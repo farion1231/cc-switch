@@ -140,6 +140,50 @@ describe("QwenProviderForm", () => {
     expect(save()).toBeDisabled();
   });
 
+  it("says what blocks saving when the dialog footer submits the form", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <QwenProviderForm
+          appId="qwen"
+          submitLabel="Save"
+          onSubmit={onSubmit}
+          onCancel={() => {}}
+          showButtons={false}
+        />
+        <button type="submit" form="provider-form">
+          Footer save
+        </button>
+      </QueryClientProvider>,
+    );
+    const footer = screen.getByRole("button", { name: "Footer save" });
+    expect(footer).toBeEnabled();
+    fireEvent.click(footer);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "providerForm.fillSupplierName",
+    );
+    fireEvent.change(screen.getByLabelText(/provider\.name/), {
+      target: { value: "My Provider" },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "opencode.providerKeyRequired",
+    );
+    fireEvent.change(screen.getByLabelText("opencode.providerKey"), {
+      target: { value: "my-key" },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "opencode.modelsRequired",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /opencode\.addModel/ }));
+    fireEvent.change(screen.getByLabelText("opencode.modelId"), {
+      target: { value: "qwen3-coder-plus" },
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.click(footer);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+  });
+
   it("fetches models from the endpoint and fills picked ones", async () => {
     const user = userEvent.setup();
     let request: Record<string, unknown> | undefined;

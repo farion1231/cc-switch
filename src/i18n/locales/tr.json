@@ -5694,6 +5694,7 @@
     "modelOverride": "Yalnızca bu modelin kullandığı protokol ve uç nokta (yerel yapılandırmadan)",
     "removeModel": "Modeli kaldır",
     "contextWindowSize": "Bağlam penceresi",
+    "contextWindowInvalid": "Bağlam penceresi pozitif bir tam sayı olmalıdır.",
     "duplicateModelId": "Bu model kimliği zaten kullanılıyor.",
     "empty": {
       "title": "Qwen Code sağlayıcısı ekleyin",

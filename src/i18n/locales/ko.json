@@ -5781,6 +5781,7 @@
     "modelOverride": "이 모델만 사용하는 프로토콜 및 엔드포인트(기본 설정에서 가져옴)",
     "removeModel": "모델 제거",
     "contextWindowSize": "컨텍스트 창",
+    "contextWindowInvalid": "컨텍스트 창은 양의 정수여야 합니다.",
     "duplicateModelId": "이미 사용 중인 모델 ID입니다.",
     "empty": {
       "title": "Qwen Code 공급자 추가",
