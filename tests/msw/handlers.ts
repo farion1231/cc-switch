@@ -362,6 +362,19 @@ export const handlers = [
     return success(app === "claude" ? "/default/claude" : "/default/codex");
   }),
 
+  http.post(`${TAURI_ENDPOINT}/get_config_status`, async ({ request }) => {
+    const { app } = await withJson<{ app: AppId }>(request);
+    return success({
+      exists: false,
+      path:
+        app === "claude" ? "/default/claude/settings.json" : `/default/${app}`,
+    });
+  }),
+
+  http.post(`${TAURI_ENDPOINT}/detect_claude_config_dir_env`, () =>
+    success(null),
+  ),
+
   http.post(`${TAURI_ENDPOINT}/is_portable_mode`, () => success(false)),
 
   http.post(`${TAURI_ENDPOINT}/pick_directory`, async ({ request }) => {

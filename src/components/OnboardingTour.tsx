@@ -33,6 +33,7 @@ export type TourAnchor =
   | "apps"
   | "nav-apps"
   | "provider-card"
+  | "provider-official-only"
   | "provider-empty"
   | "add-provider"
   | "mode-tabs"
@@ -130,12 +131,25 @@ export const TOUR_STEPS: TourStep[] = [
     targets: [{ groups: [["apps"], ["nav-apps"]] }],
   },
   {
+    id: "add",
+    icon: Plus,
+    titleKey: "tutorial.add.title",
+    bodyKeys: ["tutorial.add.body"],
+    targets: [{ groups: [["add-provider"]] }],
+  },
+  {
     id: "providers",
     icon: ArrowLeftRight,
     titleKey: "tutorial.providers.title",
     bodyKeys: ["tutorial.providers.body"],
     calloutKey: "firstRunNotice.bodyOfficial",
     targets: [
+      // 列表里只有内置官方卡（新装最常见）：圈下方引导卡片，说明如何先加第三方供应商再切换
+      {
+        groups: [["provider-official-only"]],
+        bodyKeys: ["tutorial.providers.officialOnly"],
+        calloutKey: "firstRunNotice.bodyOfficial",
+      },
       { groups: [["provider-card"]] },
       // 新装、还没有供应商：圈空列表内容区，说明如何添加第一家
       {
@@ -144,13 +158,6 @@ export const TOUR_STEPS: TourStep[] = [
         calloutKey: null,
       },
     ],
-  },
-  {
-    id: "add",
-    icon: Plus,
-    titleKey: "tutorial.add.title",
-    bodyKeys: ["tutorial.add.body"],
-    targets: [{ groups: [["add-provider"]] }],
   },
   {
     id: "modes",

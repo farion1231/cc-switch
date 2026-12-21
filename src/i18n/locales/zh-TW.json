@@ -71,12 +71,13 @@
     },
     "providers": {
       "title": "切換與管理供應商",
-      "body": "每張卡片是一個供應商。點卡片右側的「切換」就會寫入這個應用的設定檔；能同時使用多家供應商的應用（如 OpenCode）按鈕則是「加入」和「移除」。系統匣選單裡也能快速切換。",
-      "empty": "這個應用還沒有供應商。可以先點擊下方的「匯入目前設定」或「新增供應商」建立第一張卡片，之後點卡片右側的「切換」或「加入」即可使用。"
+      "body": "每張卡片是一個供應商。點卡片右側的「切換」就會寫入這個應用的設定檔；能同時使用多家供應商的應用（如 OpenCode）按鈕則是「加入」和「移除」。切換後如有需要，重新開啟對應客戶端即可生效。系統匣選單裡也能快速切換。",
+      "empty": "這個應用還沒有供應商。可以先點擊下方的「匯入目前設定」或「新增供應商」建立第一張卡片，之後點卡片右側的「切換」或「加入」即可使用。",
+      "officialOnly": "目前清單裡只有內建的官方卡片。如果使用第三方 API，請先透過上一步的「+」新增供應商，再點卡片右側的「切換」使其生效；已有本機設定時也可以直接點下方的「匯入目前設定」。"
     },
     "add": {
       "title": "新增供應商",
-      "body": "點這裡新增供應商。常見服務商都準備好了預設，選中後只需填入 API Key；也支援自訂請求位址與模型。"
+      "body": "點右上角「+」新增供應商。常見服務商（如 DeepSeek、智譜等）都準備好了預設，選中後填入 API Key 即可；也支援自訂請求位址與模型。"
     },
     "modes": {
       "title": "連線模式：直連、路由與聚合",
@@ -375,7 +376,27 @@
     "formSubtitleStack": "{{app}}（聚合模式）",
     "editCurrentNoticeFile": "這是正在使用的供應商。儲存後會立即寫進",
     "editCurrentNoticeFileEnd": "，下一次請求生效。",
-    "editCurrentNotice": "這是正在使用的供應商。儲存後立即生效，下一次請求就用新的設定。"
+    "editCurrentNotice": "這是正在使用的供應商。儲存後立即生效，下一次請求就用新的設定。",
+    "claudeOfficialPrerequisite": "需要 Anthropic 官方帳號且位於支援地區；否則請新增第三方供應商。",
+    "openDirectorySettings": "開啟目錄設定",
+    "officialOnlyGuide": {
+      "title": "快速開始：新增並使用你的供應商",
+      "step1": "點擊下方「新增供應商」或右上角「+」，選擇預設（如 DeepSeek、智譜等）或手動填寫位址與 API Key。",
+      "step2Switch": "儲存後，在新建的卡片右側點擊「切換」，將設定寫入目前應用的設定檔。",
+      "step2Additive": "儲存後，在新建的卡片右側點擊「加入」，將設定寫入目前應用的設定檔。",
+      "step3": "部分客戶端於啟動時讀取設定，切換後重新開啟客戶端或新開終端機即可生效。",
+      "liveConfigFound": "偵測到目前設定檔：{{path}}",
+      "liveConfigPath": "目前設定路徑：{{path}}"
+    },
+    "claudeEnvDir": {
+      "title": "偵測到 CLAUDE_CONFIG_DIR 環境變數",
+      "body": "發現現有設定檔 {{path}}，是否將其設為 Claude Code 的設定目錄並匯入？",
+      "bodyThirdParty": "在 {{path}} 中偵測到第三方介面設定，是否將其設為 Claude Code 的設定目錄並匯入？",
+      "useAndImport": "設為目錄並匯入",
+      "useDirectory": "設為設定目錄",
+      "importedSuccess": "已設定 Claude 設定目錄並匯入現有設定",
+      "appliedSuccess": "已將此目錄設為 Claude 設定目錄"
+    }
   },
   "claudeCode": {
     "needsRouting": "需要路由"

@@ -71,12 +71,13 @@
     },
     "providers": {
       "title": "Switch & manage providers",
-      "body": "Each card is a provider. Click Switch on the right of a card to write it into that app's config file. Apps that can use several providers at once (such as OpenCode) show Add and Remove instead. You can also switch quickly from the tray menu.",
-      "empty": "This app has no providers yet. Click “Import current” or “Add provider” below to create your first card, then click Switch or Add on the right of the card to use it."
+      "body": "Each card is a provider. Click Switch on the right of a card to write it into that app's config file. Apps that can use several providers at once (such as OpenCode) show Add and Remove instead. Reopen the client if needed so the change takes effect. You can also switch quickly from the tray menu.",
+      "empty": "This app has no providers yet. Click “Import current” or “Add provider” below to create your first card, then click Switch or Add on the right of the card to use it.",
+      "officialOnly": "Only the built-in official card is listed right now. If you use a third-party API, add a provider with \"+\" from the previous step, then click Switch on its card. If you already have a local config, click \"Import Current Config\" below."
     },
     "add": {
       "title": "Add a provider",
-      "body": "Click here to add a provider. Presets are ready for common services—pick one and paste your API key, or enter a custom endpoint and models."
+      "body": "Click \"+\" in the top right to add a provider. Presets are ready for common services (such as DeepSeek and Zhipu)—pick one and paste your API key, or enter a custom endpoint and models."
     },
     "modes": {
       "title": "Connection modes",
@@ -375,7 +376,27 @@
     "formSubtitleStack": "{{app}} (Aggregation mode)",
     "editCurrentNoticeFile": "This is the provider in use. Saving writes it to",
     "editCurrentNoticeFileEnd": " right away; the next request uses it.",
-    "editCurrentNotice": "This is the provider in use. Saving takes effect right away; the next request uses the new settings."
+    "editCurrentNotice": "This is the provider in use. Saving takes effect right away; the next request uses the new settings.",
+    "claudeOfficialPrerequisite": "Requires an Anthropic account in a supported region; otherwise add a third-party provider.",
+    "openDirectorySettings": "Open directory settings",
+    "officialOnlyGuide": {
+      "title": "Quick start: add and activate your provider",
+      "step1": "Click \"Add Provider\" below or \"+\" in the top right, then pick a preset (such as DeepSeek or Zhipu) or enter a custom endpoint and API key.",
+      "step2Switch": "After saving, click Switch on the new card to write it into this app's config file.",
+      "step2Additive": "After saving, click Add on the new card to write it into this app's config file.",
+      "step3": "Some clients read config only at startup—reopen the client or start a new terminal for changes to take effect.",
+      "liveConfigFound": "Detected live config file: {{path}}",
+      "liveConfigPath": "Live config path: {{path}}"
+    },
+    "claudeEnvDir": {
+      "title": "CLAUDE_CONFIG_DIR detected",
+      "body": "Found an existing config file at {{path}}. Use this directory for Claude Code and import it?",
+      "bodyThirdParty": "Detected third-party API settings in {{path}}. Use this directory for Claude Code and import it?",
+      "useAndImport": "Use directory & import",
+      "useDirectory": "Use directory",
+      "importedSuccess": "Claude config directory updated and existing config imported",
+      "appliedSuccess": "Claude config directory updated"
+    }
   },
   "claudeCode": {
     "needsRouting": "Needs Routing"

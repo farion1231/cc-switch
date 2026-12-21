@@ -630,6 +630,15 @@ export function ProviderCard({
           ) : (
             oauthSubtitle
           )}
+          {appId === "claude" &&
+            isOfficial &&
+            !claudeBoundAccountId &&
+            !manualNote &&
+            !claudeDefaultPlanLabel && (
+              <p className="mt-0.5 text-caption text-fg-3">
+                {t("provider.claudeOfficialPrerequisite")}
+              </p>
+            )}
         </div>
 
         <div className="flex shrink-0 items-center gap-3">

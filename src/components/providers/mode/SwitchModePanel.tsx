@@ -29,7 +29,10 @@ import {
 } from "@/lib/query/failover";
 import { useModeActions } from "@/hooks/useModeActions";
 import { getRoutingReason } from "@/utils/routingReason";
-import { CODEX_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
+import {
+  CODEX_OFFICIAL_PROVIDER_ID,
+  isOfficialAccount,
+} from "@/utils/providerCapabilities";
 import {
   routeSwitchNeedsRestart,
   routeSwitchNotification,
@@ -74,9 +77,28 @@ type ListCallbacks = Pick<
   | "onOpenWebsite"
   | "onOpenTerminal"
   | "onCreate"
+  | "onOpenAppConfigSettings"
   | "searchOpen"
   | "onSearchOpenChange"
 >;
+
+const CLAUDE_ENV_DIR_DISMISS_KEY = "cc-switch:dismissed-claude-env-dir";
+
+function readDismissedClaudeEnvDir(): string | null {
+  try {
+    return window.localStorage.getItem(CLAUDE_ENV_DIR_DISMISS_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveDismissedClaudeEnvDir(dir: string): void {
+  try {
+    window.localStorage.setItem(CLAUDE_ENV_DIR_DISMISS_KEY, dir);
+  } catch {
+    // 隐私模式或存储不可用时仅在本次会话内关闭
+  }
+}
 
 interface SwitchModePanelProps extends ListCallbacks {
   app: AppIdWith<"routeMode">;
@@ -166,6 +188,21 @@ export function SwitchModePanel({
     refetchInterval: 5000,
     enabled: app === "agy",
   });
+  const canCheckClaudeEnvDir =
+    app === "claude" && settings !== undefined && !settings.claudeConfigDir;
+  const { data: claudeEnvHintRaw } = useQuery({
+    queryKey: ["claudeEnvConfigHint", settings?.claudeConfigDir ?? ""],
+    queryFn: () => settingsApi.detectClaudeConfigDirEnv(),
+    enabled: canCheckClaudeEnvDir,
+    staleTime: 60_000,
+  });
+  const claudeEnvHint = canCheckClaudeEnvDir
+    ? (claudeEnvHintRaw ?? null)
+    : null;
+  const [applyingClaudeEnvDir, setApplyingClaudeEnvDir] = useState(false);
+  const [dismissedClaudeEnvDir, setDismissedClaudeEnvDir] = useState<
+    string | null
+  >(readDismissedClaudeEnvDir);
 
   const [dialog, setDialog] = useState<ModeDialogState | null>(null);
   const [routeSettingsOpen, setRouteSettingsOpen] = useState(false);
@@ -193,6 +230,66 @@ export function SwitchModePanel({
   }, [needsRouteRequest?.nonce, providers]);
 
   const providerList = useMemo(() => Object.values(providers), [providers]);
+  const canImportDefaultFromClaudeEnv = providerList.every((p) =>
+    isOfficialAccount(app, p),
+  );
+  const applyClaudeEnvDir = async () => {
+    if (!claudeEnvHint || applyingClaudeEnvDir) return;
+    setApplyingClaudeEnvDir(true);
+    try {
+      const current = await settingsApi.get();
+      const { webdavSync: _w, s3Sync: _s, ...rest } = current;
+      await settingsApi.save({
+        ...rest,
+        claudeConfigDir: claudeEnvHint.dir,
+      });
+
+      let imported = false;
+      if (canImportDefaultFromClaudeEnv) {
+        try {
+          imported = await providersApi.importDefault("claude");
+        } catch (error) {
+          await settingsApi
+            .save({
+              ...rest,
+              claudeConfigDir: current.claudeConfigDir,
+            })
+            .catch(() => {});
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["settings"] }),
+            queryClient.invalidateQueries({
+              queryKey: ["claudeEnvConfigHint"],
+            }),
+          ]);
+          toast.error(extractErrorMessage(error) || t("settings.importFailed"));
+          return;
+        }
+      }
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["settings"] }),
+        queryClient.invalidateQueries({ queryKey: ["providers", "claude"] }),
+        queryClient.invalidateQueries({ queryKey: ["claudeEnvConfigHint"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["configStatus", "claude"],
+        }),
+        queryClient.invalidateQueries({ queryKey: ["claude-login-switch"] }),
+      ]);
+      void providersApi.updateTrayMenu().catch(() => {});
+      toast.success(
+        imported
+          ? t("provider.claudeEnvDir.importedSuccess")
+          : t("provider.claudeEnvDir.appliedSuccess"),
+      );
+    } catch (error) {
+      toast.error(
+        extractErrorMessage(error) ||
+          t("settings.saveFailedGeneric", { defaultValue: "保存失败，请重试" }),
+      );
+    } finally {
+      setApplyingClaudeEnvDir(false);
+    }
+  };
   const nameOf = (id: string | null) =>
     (id && providers[id]?.name) || t("mode.noProvider");
 
@@ -433,6 +530,56 @@ export function SwitchModePanel({
           </>
         }
       />,
+    );
+  }
+  if (claudeEnvHint && dismissedClaudeEnvDir !== claudeEnvHint.dir) {
+    notices.push(
+      <Notice
+        key="claudeEnvConfigDir"
+        tone="direct"
+        title={t("provider.claudeEnvDir.title")}
+        onDismiss={() => {
+          saveDismissedClaudeEnvDir(claudeEnvHint.dir);
+          setDismissedClaudeEnvDir(claudeEnvHint.dir);
+        }}
+        dismissLabel={t("common.close")}
+        actions={
+          <>
+            <Button
+              type="button"
+              variant="solid"
+              size="compact"
+              disabled={applyingClaudeEnvDir}
+              onClick={() => void applyClaudeEnvDir()}
+            >
+              {t(
+                canImportDefaultFromClaudeEnv
+                  ? "provider.claudeEnvDir.useAndImport"
+                  : "provider.claudeEnvDir.useDirectory",
+              )}
+            </Button>
+            {listCallbacks.onOpenAppConfigSettings && (
+              <Button
+                type="button"
+                variant="neutral"
+                size="compact"
+                onClick={listCallbacks.onOpenAppConfigSettings}
+              >
+                {t("provider.openDirectorySettings")}
+              </Button>
+            )}
+          </>
+        }
+      >
+        <span className="block break-all">
+          {t(
+            claudeEnvHint.hasThirdPartyConfig
+              ? "provider.claudeEnvDir.bodyThirdParty"
+              : "provider.claudeEnvDir.body",
+            { path: claudeEnvHint.settingsPath },
+          )}
+        </span>
+      </Notice>,
     );
   }
   if (desktopMessages.length > 0) {

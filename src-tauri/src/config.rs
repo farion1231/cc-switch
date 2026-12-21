@@ -1425,3 +1425,261 @@ pub fn get_claude_config_status() -> ConfigStatus {
         path: path.to_string_lossy().to_string(),
     }
 }
+
+/// 检测到 `CLAUDE_CONFIG_DIR` 环境变量指向与当前生效目录不同的现有 Claude 配置时返回的只读提示。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaudeEnvConfigHint {
+    pub dir: String,
+    pub settings_path: String,
+    pub has_third_party_config: bool,
+}
+
+fn has_third_party_claude_env(settings_path: &Path) -> bool {
+    let Ok(value) = read_json_file::<Value>(settings_path) else {
+        return false;
+    };
+    let Some(env) = value.get("env").and_then(Value::as_object) else {
+        return false;
+    };
+    [
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_API_KEY",
+    ]
+    .iter()
+    .any(|key| {
+        env.get(*key)
+            .and_then(Value::as_str)
+            .is_some_and(|v| !v.trim().is_empty())
+    })
+}
+
+pub(crate) fn detect_claude_config_dir_env_from(
+    env_value: Option<&std::ffi::OsStr>,
+    active_dir: &Path,
+    has_override: bool,
+    app_config_dir: &Path,
+) -> Option<ClaudeEnvConfigHint> {
+    if has_override {
+        return None;
+    }
+
+    let raw = env_value?;
+    let lossy = raw.to_string_lossy();
+    let trimmed = lossy.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let env_dir = PathBuf::from(trimmed);
+    if !env_dir.is_absolute() {
+        return None;
+    }
+
+    if path_eq_lexical(&env_dir, active_dir) {
+        return None;
+    }
+
+    // 忽略 CC Switch 自己管理的 Claude 官方账号目录和暂存目录
+    if crate::services::claude_account::layout::is_account_config_dir(app_config_dir, trimmed)
+        || crate::services::claude_account::layout::is_stash_dir(app_config_dir, &env_dir)
+    {
+        return None;
+    }
+
+    let settings_file = env_dir.join("settings.json");
+    let legacy_file = env_dir.join("claude.json");
+    let settings_path = if settings_file.is_file() {
+        settings_file
+    } else if legacy_file.is_file() {
+        legacy_file
+    } else {
+        return None;
+    };
+
+    let has_third_party_config = has_third_party_claude_env(&settings_path);
+
+    Some(ClaudeEnvConfigHint {
+        dir: env_dir.to_string_lossy().into_owned(),
+        settings_path: settings_path.to_string_lossy().into_owned(),
+        has_third_party_config,
+    })
+}
+
+/// 只读检测 `CLAUDE_CONFIG_DIR` 环境变量，不静默修改 `get_claude_config_dir()`。
+pub fn detect_claude_config_dir_env() -> Option<ClaudeEnvConfigHint> {
+    let has_override =
+        crate::settings::get_override_dir(&crate::app_config::AppType::Claude).is_some();
+    detect_claude_config_dir_env_from(
+        std::env::var_os("CLAUDE_CONFIG_DIR").as_deref(),
+        &get_claude_config_dir(),
+        has_override,
+        &get_app_config_dir(),
+    )
+}
+
+#[cfg(test)]
+mod claude_env_config_hint_tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn returns_none_when_override_is_set_or_env_missing_or_relative() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app_dir = tmp.path().join(".cc-switch");
+        let active_dir = tmp.path().join(".claude");
+        let env_dir = tmp.path().join("custom-claude");
+        fs::create_dir_all(&env_dir).expect("create env dir");
+        fs::write(env_dir.join("settings.json"), r#"{"env":{}}"#).expect("write settings");
+
+        assert!(detect_claude_config_dir_env_from(
+            Some(env_dir.as_os_str()),
+            &active_dir,
+            true,
+            &app_dir,
+        )
+        .is_none());
+
+        assert!(detect_claude_config_dir_env_from(None, &active_dir, false, &app_dir).is_none());
+        assert!(detect_claude_config_dir_env_from(
+            Some(OsStr::new("   ")),
+            &active_dir,
+            false,
+            &app_dir,
+        )
+        .is_none());
+        assert!(detect_claude_config_dir_env_from(
+            Some(OsStr::new("relative/claude")),
+            &active_dir,
+            false,
+            &app_dir,
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn returns_none_when_env_matches_active_dir_or_managed_sandboxes() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app_dir = tmp.path().join(".cc-switch");
+        let active_dir = tmp.path().join(".claude");
+        fs::create_dir_all(&active_dir).expect("create active dir");
+        fs::write(active_dir.join("settings.json"), r#"{"env":{}}"#).expect("write settings");
+
+        let active_with_dot = active_dir.join(".");
+        assert!(detect_claude_config_dir_env_from(
+            Some(active_with_dot.as_os_str()),
+            &active_dir,
+            false,
+            &app_dir,
+        )
+        .is_none());
+
+        let account_dir = app_dir
+            .join("claude-accounts")
+            .join("0123456789abcdef0123456789abcdef")
+            .join("config");
+        fs::create_dir_all(&account_dir).expect("create account dir");
+        fs::write(account_dir.join("settings.json"), r#"{"env":{}}"#).expect("write settings");
+        assert!(detect_claude_config_dir_env_from(
+            Some(account_dir.as_os_str()),
+            &active_dir,
+            false,
+            &app_dir,
+        )
+        .is_none());
+
+        let stash_dir = app_dir
+            .join("claude-login-stash")
+            .join("0123456789abcdef")
+            .join("config");
+        fs::create_dir_all(&stash_dir).expect("create stash dir");
+        fs::write(stash_dir.join("settings.json"), r#"{"env":{}}"#).expect("write settings");
+        assert!(detect_claude_config_dir_env_from(
+            Some(stash_dir.as_os_str()),
+            &active_dir,
+            false,
+            &app_dir,
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn returns_none_when_no_settings_file_exists() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app_dir = tmp.path().join(".cc-switch");
+        let active_dir = tmp.path().join(".claude");
+        let env_dir = tmp.path().join("empty-claude");
+        fs::create_dir_all(&env_dir).expect("create env dir");
+
+        assert!(detect_claude_config_dir_env_from(
+            Some(env_dir.as_os_str()),
+            &active_dir,
+            false,
+            &app_dir,
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn detects_third_party_env_and_empty_env_in_settings_json() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app_dir = tmp.path().join(".cc-switch");
+        let active_dir = tmp.path().join(".claude");
+        let env_dir = tmp.path().join("custom-claude");
+        fs::create_dir_all(&env_dir).expect("create env dir");
+        let settings_path = env_dir.join("settings.json");
+
+        for content in [
+            r#"{"env":{"ANTHROPIC_BASE_URL":"https://api.deepseek.com/anthropic"}}"#,
+            r#"{"env":{"ANTHROPIC_AUTH_TOKEN":"sk-test"}}"#,
+            r#"{"env":{"ANTHROPIC_API_KEY":"sk-api"}}"#,
+        ] {
+            fs::write(&settings_path, content).expect("write settings");
+            let hint = detect_claude_config_dir_env_from(
+                Some(env_dir.as_os_str()),
+                &active_dir,
+                false,
+                &app_dir,
+            )
+            .expect("expected hint");
+            assert_eq!(hint.dir, env_dir.to_string_lossy());
+            assert_eq!(hint.settings_path, settings_path.to_string_lossy());
+            assert!(hint.has_third_party_config);
+        }
+
+        fs::write(&settings_path, r#"{"env":{"ANTHROPIC_BASE_URL":"   "}}"#)
+            .expect("write empty env");
+        let hint = detect_claude_config_dir_env_from(
+            Some(env_dir.as_os_str()),
+            &active_dir,
+            false,
+            &app_dir,
+        )
+        .expect("expected hint");
+        assert!(!hint.has_third_party_config);
+    }
+
+    #[test]
+    fn falls_back_to_legacy_claude_json_when_settings_json_is_absent() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app_dir = tmp.path().join(".cc-switch");
+        let active_dir = tmp.path().join(".claude");
+        let env_dir = tmp.path().join("legacy-claude");
+        fs::create_dir_all(&env_dir).expect("create env dir");
+        let legacy_path = env_dir.join("claude.json");
+        fs::write(&legacy_path, r#"{"env":{"ANTHROPIC_API_KEY":"sk-legacy"}}"#)
+            .expect("write legacy config");
+
+        let hint = detect_claude_config_dir_env_from(
+            Some(env_dir.as_os_str()),
+            &active_dir,
+            false,
+            &app_dir,
+        )
+        .expect("expected hint");
+        assert_eq!(hint.dir, env_dir.to_string_lossy());
+        assert_eq!(hint.settings_path, legacy_path.to_string_lossy());
+        assert!(hint.has_third_party_config);
+    }
+}

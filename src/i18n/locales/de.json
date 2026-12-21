@@ -71,12 +71,13 @@
     },
     "providers": {
       "title": "Anbieter wechseln & verwalten",
-      "body": "Jede Karte steht für einen Anbieter. Klicken Sie rechts auf der Karte auf „Wechseln“, um ihn in die Konfigurationsdatei der App zu schreiben. Apps, die mehrere Anbieter gleichzeitig nutzen können (z. B. OpenCode), zeigen stattdessen „Hinzufügen“ und „Entfernen“. Über das Tray-Menü können Sie ebenfalls schnell wechseln.",
-      "empty": "Diese App hat noch keine Anbieter. Klicken Sie unten auf „Aktuelle Konfiguration importieren“ oder „Anbieter hinzufügen“, um Ihre erste Karte anzulegen, und klicken Sie dann rechts auf der Karte auf „Wechseln“ oder „Hinzufügen“."
+      "body": "Jede Karte steht für einen Anbieter. Klicken Sie rechts auf der Karte auf „Wechseln“, um ihn in die Konfigurationsdatei der App zu schreiben. Apps, die mehrere Anbieter gleichzeitig nutzen können (z. B. OpenCode), zeigen stattdessen „Hinzufügen“ und „Entfernen“. Öffnen Sie den Client bei Bedarf neu, damit die Änderung greift. Über das Tray-Menü können Sie ebenfalls schnell wechseln.",
+      "empty": "Diese App hat noch keine Anbieter. Klicken Sie unten auf „Aktuelle Konfiguration importieren“ oder „Anbieter hinzufügen“, um Ihre erste Karte anzulegen, und klicken Sie dann rechts auf der Karte auf „Wechseln“ oder „Hinzufügen“.",
+      "officialOnly": "Derzeit ist nur die integrierte offizielle Karte vorhanden. Wenn Sie eine Drittanbieter-API nutzen, fügen Sie im vorherigen Schritt über „+“ einen Anbieter hinzu und klicken Sie dann auf „Wechseln“. Falls bereits eine lokale Konfiguration vorliegt, können Sie unten auf „Aktuelle Konfiguration importieren“ klicken."
     },
     "add": {
       "title": "Anbieter hinzufügen",
-      "body": "Klicken Sie hier, um einen Anbieter hinzuzufügen. Für gängige Dienste gibt es fertige Voreinstellungen – einfach auswählen und API-Schlüssel einfügen, oder einen eigenen Endpunkt samt Modellen eintragen."
+      "body": "Klicken Sie oben rechts auf „+“, um einen Anbieter hinzuzufügen. Für gängige Dienste (z. B. DeepSeek, Zhipu) gibt es fertige Voreinstellungen – einfach auswählen und API-Schlüssel einfügen, oder einen eigenen Endpunkt samt Modellen eintragen."
     },
     "modes": {
       "title": "Verbindungsmodi",
@@ -375,7 +376,27 @@
     "formSubtitleStack": "{{app}} (Aggregationsmodus)",
     "editCurrentNoticeFile": "Dies ist der verwendete Anbieter. Beim Speichern wird er sofort geschrieben nach",
     "editCurrentNoticeFileEnd": "; die nächste Anfrage verwendet ihn.",
-    "editCurrentNotice": "Dies ist der verwendete Anbieter. Das Speichern wirkt sofort; die nächste Anfrage verwendet die neuen Einstellungen."
+    "editCurrentNotice": "Dies ist der verwendete Anbieter. Das Speichern wirkt sofort; die nächste Anfrage verwendet die neuen Einstellungen.",
+    "claudeOfficialPrerequisite": "Erfordert ein Anthropic-Konto in einer unterstützten Region; andernfalls fügen Sie einen Drittanbieter hinzu.",
+    "openDirectorySettings": "Verzeichniseinstellungen öffnen",
+    "officialOnlyGuide": {
+      "title": "Schnellstart: Anbieter hinzufügen und aktivieren",
+      "step1": "Klicken Sie unten auf „Anbieter hinzufügen“ oder oben rechts auf „+“, wählen Sie eine Voreinstellung (z. B. DeepSeek, Zhipu) oder geben Sie Endpunkt und API-Schlüssel manuell ein.",
+      "step2Switch": "Klicken Sie nach dem Speichern rechts auf der neuen Karte auf „Wechseln“, um die Konfiguration zu schreiben.",
+      "step2Additive": "Klicken Sie nach dem Speichern rechts auf der neuen Karte auf „Hinzufügen“, um die Konfiguration zu schreiben.",
+      "step3": "Manche Clients lesen die Konfiguration nur beim Start – starten Sie den Client neu oder öffnen Sie ein neues Terminal.",
+      "liveConfigFound": "Gefundene Live-Konfigurationsdatei: {{path}}",
+      "liveConfigPath": "Live-Konfigurationspfad: {{path}}"
+    },
+    "claudeEnvDir": {
+      "title": "CLAUDE_CONFIG_DIR erkannt",
+      "body": "Vorhandene Konfigurationsdatei unter {{path}} gefunden. Dieses Verzeichnis für Claude Code verwenden und importieren?",
+      "bodyThirdParty": "Drittanbieter-API-Einstellungen in {{path}} erkannt. Dieses Verzeichnis für Claude Code verwenden und importieren?",
+      "useAndImport": "Verzeichnis nutzen & importieren",
+      "useDirectory": "Verzeichnis nutzen",
+      "importedSuccess": "Claude-Konfigurationsverzeichnis gesetzt und Konfiguration importiert",
+      "appliedSuccess": "Claude-Konfigurationsverzeichnis aktualisiert"
+    }
   },
   "claudeCode": {
     "needsRouting": "Routing erforderlich"

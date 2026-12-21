@@ -170,4 +170,45 @@ describe("ProviderCard with a Claude official account", () => {
       [true, false],
     );
   });
+
+  it("shows prerequisite hint only on unbound Claude Official cards without note or plan", async () => {
+    const unbound: Provider = {
+      id: "claude-official",
+      name: "Claude Official",
+      category: "official",
+      websiteUrl: "https://www.anthropic.com/claude-code",
+      settingsConfig: { env: {} },
+    };
+
+    const first = renderCard(unbound);
+    expect(
+      screen.getByText("provider.claudeOfficialPrerequisite"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("https://www.anthropic.com/claude-code"),
+    ).toBeInTheDocument();
+    first.unmount();
+
+    const withNote = renderCard({ ...unbound, notes: "Work account" });
+    expect(
+      screen.queryByText("provider.claudeOfficialPrerequisite"),
+    ).not.toBeInTheDocument();
+    withNote.unmount();
+
+    const withBound = renderCard(boundCard());
+    expect(
+      screen.queryByText("provider.claudeOfficialPrerequisite"),
+    ).not.toBeInTheDocument();
+    withBound.unmount();
+
+    getClaudeDefaultPlan.mockReset().mockResolvedValue({
+      subscriptionType: "max",
+      rateLimitTier: "default_claude_max_20x",
+    });
+    renderCard({ ...unbound, meta: officialUsage(true) });
+    expect(await screen.findByText("· Ultra")).toBeInTheDocument();
+    expect(
+      screen.queryByText("provider.claudeOfficialPrerequisite"),
+    ).not.toBeInTheDocument();
+  });
 });

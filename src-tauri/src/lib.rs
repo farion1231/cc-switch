@@ -1668,6 +1668,7 @@ pub fn run() {
             commands::ensure_claude_desktop_official_provider,
             commands::ensure_grokbuild_official_provider,
             commands::get_config_status,
+            commands::detect_claude_config_dir_env,
             commands::is_desktop_app_installed,
             commands::get_desktop_app_status,
             commands::restart_desktop_app,

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 import type { Provider } from "@/types";
@@ -1255,5 +1255,178 @@ describe("SwitchModePanel — pause the Codex official login", () => {
     expect(
       screen.queryByRole("switch", { name: TOGGLE }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("SwitchModePanel — CLAUDE_CONFIG_DIR env hint", () => {
+  const envHint = {
+    dir: "/Users/alice/custom-claude",
+    settingsPath: "/Users/alice/custom-claude/settings.json",
+    hasThirdPartyConfig: true,
+  };
+
+  const officialClaude: Provider = {
+    id: "claude-official",
+    name: "Claude Official",
+    category: "official",
+    settingsConfig: { env: {} },
+  };
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    vi.mocked(toast.error).mockClear();
+    setSettings({ claudeConfigDir: undefined });
+  });
+  afterEach(() => {
+    window.localStorage.clear();
+  });
+
+  it("shows notice for Claude, saves override, and imports when only official cards exist", async () => {
+    const user = userEvent.setup();
+    mockMode("direct", "claude-official");
+    let importCalled = false;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/detect_claude_config_dir_env`, () =>
+        HttpResponse.json(getSettings().claudeConfigDir ? null : envHint),
+      ),
+      http.post(`${TAURI_ENDPOINT}/import_default_config`, () => {
+        importCalled = true;
+        return HttpResponse.json(true);
+      }),
+    );
+
+    renderPanel("claude", { [officialClaude.id]: officialClaude });
+
+    expect(
+      await screen.findByText("provider.claudeEnvDir.title"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("provider.claudeEnvDir.bodyThirdParty"),
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "provider.claudeEnvDir.useAndImport",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(getSettings().claudeConfigDir).toBe(envHint.dir),
+    );
+    expect(importCalled).toBe(true);
+    expect(toast.success).toHaveBeenCalledWith(
+      "provider.claudeEnvDir.importedSuccess",
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByText("provider.claudeEnvDir.title"),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it("rolls back claudeConfigDir and shows error toast when import fails", async () => {
+    const user = userEvent.setup();
+    mockMode("direct", "claude-official");
+    const savedDirs: Array<string | undefined> = [];
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/detect_claude_config_dir_env`, () =>
+        HttpResponse.json(envHint),
+      ),
+      http.post(`${TAURI_ENDPOINT}/save_settings`, async ({ request }) => {
+        const body = (await request.json()) as {
+          settings: { claudeConfigDir?: string };
+        };
+        savedDirs.push(body.settings.claudeConfigDir);
+        setSettings({
+          ...body.settings,
+          claudeConfigDir: body.settings.claudeConfigDir,
+        });
+        return HttpResponse.json(true);
+      }),
+      http.post(`${TAURI_ENDPOINT}/import_default_config`, () =>
+        HttpResponse.json("invalid json", { status: 500 }),
+      ),
+    );
+
+    renderPanel("claude", { [officialClaude.id]: officialClaude });
+
+    expect(
+      await screen.findByText("provider.claudeEnvDir.title"),
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "provider.claudeEnvDir.useAndImport",
+      }),
+    );
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(savedDirs).toEqual([envHint.dir, undefined]));
+  });
+
+  it("stays hidden when claudeConfigDir is set, when dismissed, or for other apps with pre-warmed cache", async () => {
+    const user = userEvent.setup();
+    mockMode("direct", "claude-official");
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/detect_claude_config_dir_env`, () =>
+        HttpResponse.json(envHint),
+      ),
+    );
+
+    setSettings({ claudeConfigDir: "/already/set" });
+    const withOverride = renderPanel("claude", {
+      [officialClaude.id]: officialClaude,
+    });
+    await screen.findByTestId("card-claude-official");
+    expect(
+      screen.queryByText("provider.claudeEnvDir.title"),
+    ).not.toBeInTheDocument();
+    withOverride.unmount();
+
+    // Non-Claude app must not leak a pre-warmed cache entry
+    setSettings({ claudeConfigDir: undefined });
+    const codexClient = createTestQueryClient();
+    codexClient.setQueryData(["claudeEnvConfigHint", ""], envHint);
+    const statusSlot = document.createElement("div");
+    const codexView = render(
+      <QueryClientProvider client={codexClient}>
+        <div
+          ref={(node) => {
+            node?.appendChild(statusSlot);
+          }}
+        />
+        <SwitchModePanel
+          app="codex"
+          statusSlot={statusSlot}
+          providers={{ route: provider("route") }}
+          currentProviderId="route"
+          isLoading={false}
+          onSwitch={vi.fn()}
+          onOpenRoutingSettings={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onDuplicate={vi.fn()}
+          onOpenWebsite={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId("card-route");
+    expect(
+      screen.queryByText("provider.claudeEnvDir.title"),
+    ).not.toBeInTheDocument();
+    codexView.unmount();
+
+    // Dismiss persists in localStorage
+    renderPanel("claude", { [officialClaude.id]: officialClaude });
+    expect(
+      await screen.findByText("provider.claudeEnvDir.title"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "common.close" }));
+    expect(
+      screen.queryByText("provider.claudeEnvDir.title"),
+    ).not.toBeInTheDocument();
+    expect(
+      window.localStorage.getItem("cc-switch:dismissed-claude-env-dir"),
+    ).toBe(envHint.dir);
   });
 });

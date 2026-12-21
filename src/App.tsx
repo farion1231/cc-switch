@@ -1690,6 +1690,7 @@ function App() {
         ? setTerminalProvider
         : undefined,
     onCreate: () => openAddProvider(currentModeView),
+    onOpenAppConfigSettings: () => openSettings("appConfig", activeApp),
     searchOpen: providerSearchOpen,
     onSearchOpenChange: setProviderSearchOpen,
   };

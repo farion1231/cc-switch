@@ -71,12 +71,13 @@
     },
     "providers": {
       "title": "Sağlayıcı değiştirin ve yönetin",
-      "body": "Her kart bir sağlayıcıdır. Uygulamanın yapılandırma dosyasına yazmak için kartın sağındaki Geçiş yap düğmesine tıklayın. Aynı anda birden fazla sağlayıcı kullanabilen uygulamalarda (ör. OpenCode) bunun yerine Ekle ve Kaldır düğmeleri görünür. Tepsi menüsünden de hızlıca geçiş yapabilirsiniz.",
-      "empty": "Bu uygulamada henüz sağlayıcı yok. İlk kartınızı oluşturmak için aşağıdaki “Mevcut Yapılandırmayı İçe Aktar” veya “Sağlayıcı Ekle” düğmesini kullanın; ardından kartın sağındaki Geçiş yap ya da Ekle düğmesine tıklayın."
+      "body": "Her kart bir sağlayıcıdır. Uygulamanın yapılandırma dosyasına yazmak için kartın sağındaki Geçiş yap düğmesine tıklayın. Aynı anda birden fazla sağlayıcı kullanabilen uygulamalarda (ör. OpenCode) bunun yerine Ekle ve Kaldır düğmeleri görünür. Değişikliğin etkili olması için gerekirse istemciyi yeniden açın. Tepsi menüsünden de hızlıca geçiş yapabilirsiniz.",
+      "empty": "Bu uygulamada henüz sağlayıcı yok. İlk kartınızı oluşturmak için aşağıdaki “Mevcut Yapılandırmayı İçe Aktar” veya “Sağlayıcı Ekle” düğmesini kullanın; ardından kartın sağındaki Geçiş yap ya da Ekle düğmesine tıklayın.",
+      "officialOnly": "Şu anda yalnızca yerleşik resmi kart görünüyor. Üçüncü taraf API kullanıyorsanız önceki adımdaki “+” ile bir sağlayıcı ekleyin ve ardından karttaki Geçiş yap düğmesine tıklayın. Mevcut bir yerel yapılandırmanız varsa aşağıdaki “Mevcut Yapılandırmayı İçe Aktar” düğmesini kullanabilirsiniz."
     },
     "add": {
       "title": "Sağlayıcı ekleyin",
-      "body": "Yeni bir sağlayıcı eklemek için buraya tıklayın. Yaygın hizmetler için hazır ön ayarlar bulunur; birini seçip API anahtarınızı yapıştırmanız yeterlidir veya özel uç nokta tanımlayabilirsiniz."
+      "body": "Yeni bir sağlayıcı eklemek için sağ üstteki “+” düğmesine tıklayın. Yaygın hizmetler (ör. DeepSeek, Zhipu) için hazır ön ayarlar bulunur; birini seçip API anahtarınızı yapıştırmanız yeterlidir veya özel uç nokta tanımlayabilirsiniz."
     },
     "modes": {
       "title": "Bağlantı modları",
@@ -375,7 +376,27 @@
     "formSubtitleStack": "{{app}} (Birleştirme modu)",
     "editCurrentNoticeFile": "Bu, kullanımda olan sağlayıcıdır. Kaydetme şunu yazar:",
     "editCurrentNoticeFileEnd": "hemen; sonraki istek bunu kullanır.",
-    "editCurrentNotice": "Bu, kullanımda olan sağlayıcıdır. Kaydetme hemen etkili olur; sonraki istek yeni ayarları kullanır."
+    "editCurrentNotice": "Bu, kullanımda olan sağlayıcıdır. Kaydetme hemen etkili olur; sonraki istek yeni ayarları kullanır.",
+    "claudeOfficialPrerequisite": "Desteklenen bir bölgede Anthropic hesabı gerektirir; aksi hâlde üçüncü taraf bir sağlayıcı ekleyin.",
+    "openDirectorySettings": "Dizin ayarlarını aç",
+    "officialOnlyGuide": {
+      "title": "Hızlı başlangıç: sağlayıcınızı ekleyin ve etkinleştirin",
+      "step1": "Aşağıdaki “Sağlayıcı Ekle”ye veya sağ üstteki “+” düğmesine tıklayın; bir ön ayar seçin (ör. DeepSeek, Zhipu) ya da uç nokta ve API anahtarını girin.",
+      "step2Switch": "Kaydettikten sonra yeni kartın sağındaki Geçiş yap düğmesine tıklayarak yapılandırmayı yazın.",
+      "step2Additive": "Kaydettikten sonra yeni kartın sağındaki Ekle düğmesine tıklayarak yapılandırmayı yazın.",
+      "step3": "Bazı istemciler yapılandırmayı yalnızca başlangıçta okur; değişikliğin geçerli olması için istemciyi yeniden açın veya yeni bir terminal başlatın.",
+      "liveConfigFound": "Algılanan mevcut yapılandırma dosyası: {{path}}",
+      "liveConfigPath": "Mevcut yapılandırma yolu: {{path}}"
+    },
+    "claudeEnvDir": {
+      "title": "CLAUDE_CONFIG_DIR algılandı",
+      "body": "{{path}} konumunda mevcut bir yapılandırma dosyası bulundu. Bu dizin Claude Code için kullanılsın ve içe aktarılsın mı?",
+      "bodyThirdParty": "{{path}} içinde üçüncü taraf API ayarları algılandı. Bu dizin Claude Code için kullanılsın ve içe aktarılsın mı?",
+      "useAndImport": "Dizini kullan ve içe aktar",
+      "useDirectory": "Dizini kullan",
+      "importedSuccess": "Claude yapılandırma dizini güncellendi ve mevcut yapılandırma içe aktarıldı",
+      "appliedSuccess": "Claude yapılandırma dizini güncellendi"
+    }
   },
   "claudeCode": {
     "needsRouting": "Yönlendirme Gerekiyor"
