@@ -73,6 +73,7 @@ fn meta_filter(filters: &Filters, limit: usize) -> MetaFilter {
         since: filters.since,
         until: filters.until,
         limit: Some(limit),
+        offset: 0,
     }
 }
 
@@ -134,6 +135,7 @@ pub(super) fn filter_scan(scan: SessionScan, filter: &MetaFilter, scanned_at: i6
     MetaList {
         sessions,
         total,
+        offset: 0,
         scanned_at: Some(scanned_at),
     }
 }

@@ -11,7 +11,7 @@
 //! - 更新已有行时只更新本程序认识的列（冲突时更新），不认识的列保持原值
 //! - 格式版本更高的库不读不写，返回 [`IndexError::Newer`]，由调用方回退到真实扫描
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
@@ -48,6 +48,8 @@ pub struct MetaFilter {
     pub until: Option<i64>,
     /// 最多返回几条；`None` 为不限
     pub limit: Option<usize>,
+    /// 过滤、排序之后先跳过前几条，再套 `limit`；默认 0
+    pub offset: usize,
 }
 
 /// 读到的持久化列表
@@ -55,16 +57,23 @@ pub struct MetaFilter {
 pub struct MetaList {
     /// 按活跃时间降序（`last_active_at`，取不到用 `created_at`，都没有的排最后），截断到 `limit`
     pub sessions: Vec<SessionMeta>,
-    /// 符合条件的会话数（截断前）
+    /// 符合条件的会话数（跳过与截断前）
     pub total: usize,
+    /// 本页从第几条开始（即读取时的 `offset`）
+    pub offset: usize,
     /// 最近一次写入快照的时间（毫秒）；`None` 表示元数据从未写入过
     pub scanned_at: Option<i64>,
 }
 
 impl MetaList {
-    /// `sessions` 只是符合条件的一部分（被 `limit` 截断）
+    /// 这一页之后还有记录
     pub fn truncated(&self) -> bool {
-        self.total > self.sessions.len()
+        self.total > self.next_offset()
+    }
+
+    /// 下一页的起点：偏移加本页条数
+    pub fn next_offset(&self) -> usize {
+        self.offset.saturating_add(self.sessions.len())
     }
 }
 
@@ -137,13 +146,17 @@ pub(super) fn read_sessions_at(path: &Path, filter: &MetaFilter) -> Result<MetaL
         .limit
         .map_or(-1, |limit| i64::try_from(limit).unwrap_or(i64::MAX));
     values.push(Value::Integer(limit));
+    values.push(Value::Integer(
+        i64::try_from(filter.offset).unwrap_or(i64::MAX),
+    ));
     let sql = format!(
         "SELECT provider_id, session_id, source_path, title, summary, project_dir,
                 created_at, last_active_at, resume_command
          FROM {source}
          ORDER BY COALESCE(last_active_at, created_at, 0) DESC,
                   provider_id, session_id, source_path
-         LIMIT ?{}",
+         LIMIT ?{} OFFSET ?{}",
+        values.len() - 1,
         values.len()
     );
     let mut stmt = tx.prepare(&sql)?;
@@ -165,8 +178,47 @@ pub(super) fn read_sessions_at(path: &Path, filter: &MetaFilter) -> Result<MetaL
     Ok(MetaList {
         sessions,
         total: usize::try_from(total).unwrap_or(0),
+        offset: filter.offset,
         scanned_at,
     })
+}
+
+/// `session_meta` 里记录数大于 1 的 `(provider_id, session_id)` 及其记录数（整张表计，
+/// 不接受过滤条件）。只读连接，规则同 [`read_sessions`]：库或表不存在返回空，
+/// 格式版本更高返回 [`IndexError::Newer`]。
+// CLI 的 `sessionRecords`（T06）接入前没有调用方
+#[allow(dead_code)]
+pub fn read_session_id_groups() -> Result<HashMap<(String, String), usize>, IndexError> {
+    read_session_id_groups_at(&search::index_path())
+}
+
+/// [`read_session_id_groups`] 的实现，路径可替换
+pub(super) fn read_session_id_groups_at(
+    path: &Path,
+) -> Result<HashMap<(String, String), usize>, IndexError> {
+    let _lifetime = INDEX_LIFETIME
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !path.exists() {
+        return Ok(HashMap::new());
+    }
+    let conn = SessionIndex::open_reader(path)?.conn;
+    search::refuse_newer(search::format_version(&conn)?)?;
+    if !schema::table_exists(&conn, "session_meta")? {
+        return Ok(HashMap::new());
+    }
+    let mut stmt = conn.prepare(
+        "SELECT provider_id, session_id, COUNT(*) FROM session_meta
+         GROUP BY provider_id, session_id HAVING COUNT(*) > 1",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        let count: i64 = row.get(2)?;
+        Ok((
+            (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
+            usize::try_from(count).unwrap_or(0),
+        ))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// 把过滤条件拼成 WHERE 子句与按序号绑定的参数（`?1`、`?2`…）
@@ -1018,6 +1070,89 @@ mod tests {
         });
         assert!(zero.sessions.is_empty());
         assert_eq!(zero.total, 7);
+    }
+
+    #[test]
+    fn meta_counts_records_sharing_a_session_id() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        // 库不存在
+        assert!(read_session_id_groups_at(&path).unwrap().is_empty());
+        let slot = Mutex::new(None);
+        snapshot(
+            &slot,
+            &path,
+            vec![
+                session("codex", "dup", Some("/c/a.jsonl"), None, Some(1)),
+                session("codex", "dup", Some("/c/b.jsonl"), None, Some(2)),
+                session("codex", "dup", Some("/c/c.jsonl"), None, Some(3)),
+                session("claude", "dup", Some("/d/a.jsonl"), None, Some(4)),
+                session("claude", "dup", Some("/d/b.jsonl"), None, Some(5)),
+                session("codex", "solo1", Some("/c/s1.jsonl"), None, Some(6)),
+                session("gemini", "solo2", Some("/g/s2.jsonl"), None, Some(7)),
+            ],
+            &[],
+            1,
+        );
+        let groups = read_session_id_groups_at(&path).unwrap();
+        assert_eq!(groups.get(&pair("codex", "dup")), Some(&3));
+        assert_eq!(groups.get(&pair("claude", "dup")), Some(&2));
+        assert_eq!(groups.len(), 2);
+
+        // 表不存在
+        raw(&path).execute_batch("DROP TABLE session_meta").unwrap();
+        assert!(read_session_id_groups_at(&path).unwrap().is_empty());
+    }
+
+    #[test]
+    fn meta_reads_a_page_with_offset() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let slot = Mutex::new(None);
+        snapshot(
+            &slot,
+            &path,
+            (1..=5)
+                .map(|i| session("codex", &format!("s{i}"), None, None, Some(i * 100)))
+                .collect(),
+            &[],
+            1,
+        );
+        let read = |offset: usize, limit: Option<usize>| {
+            read_sessions_at(
+                &path,
+                &MetaFilter {
+                    limit,
+                    offset,
+                    ..MetaFilter::default()
+                },
+            )
+            .unwrap()
+        };
+        let whole = read(0, None);
+        let mut joined = Vec::new();
+        let mut flags = Vec::new();
+        for offset in [0, 2, 4] {
+            let page = read(offset, Some(2));
+            assert_eq!(page.total, 5);
+            assert_eq!(page.next_offset(), (offset + 2).min(5));
+            flags.push(page.truncated());
+            joined.extend(ids(&page).into_iter().map(String::from));
+        }
+        assert_eq!(flags, [true, true, false]);
+        assert_eq!(joined, ids(&whole));
+        assert!(!whole.truncated());
+
+        let beyond = read(9, Some(2));
+        assert!(beyond.sessions.is_empty());
+        assert_eq!(beyond.total, 5);
+        assert!(!beyond.truncated());
     }
 
     #[test]
