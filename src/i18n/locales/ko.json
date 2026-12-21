@@ -252,6 +252,7 @@
       "agyBindingMissing": "이 카드에 연결된 Antigravity 계정이 이 컴퓨터에 없습니다. 인증 센터에서 추가하거나 이번 실행에 agy의 현재 로그인 계정을 사용하세요.",
       "agyUseCurrentLogin": "이번 실행에 agy의 현재 로그인 계정 사용",
       "agySwitchBody": "터미널을 열기 전에 agy 로그인 계정을 {{account}}(으)로 변경합니다. 이후 새로 실행하는 모든 agy는 이 계정을 사용합니다.",
+      "isolationBodyAgy": "이 터미널은 현재 공급자를 변경하지 않고 ‘{{name}}’을 계속 사용합니다. agy는 이 카드의 권한 규칙을 별도로 저장하므로 다른 곳에서 허용한 작업도 다시 확인할 수 있습니다.",
       "isolationBodyCopilot": "이 터미널의 copilot은 --model로 「{{name}}」의 첫 번째 모델을 선택해 실행되며 이번 세션에만 적용됩니다. 엔드포인트와 키는 Copilot의 providers.json에서 읽으므로 다른 터미널에서도 /model로 선택할 수 있습니다.",
       "skipPermissions": "권한 확인 건너뛰기",
       "extraArgs": "추가 인수(선택 사항)",
