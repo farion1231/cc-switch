@@ -1,9 +1,7 @@
 //! Codex (OpenAI) Provider Adapter
 //!
-//! 仅透传模式，支持直连 OpenAI API
-//!
-//! ## 客户端检测
-//! 支持检测官方 Codex 客户端 (codex_vscode, codex_cli_rs)
+//! 支持 Responses API 透传、协议转换（OpenAI Chat Completions、Anthropic Messages、
+//! Gemini Native）以及 OAuth 适配器。
 
 use super::{AuthInfo, AuthStrategy, ProviderAdapter};
 use crate::codex_config::{

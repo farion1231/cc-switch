@@ -255,7 +255,7 @@ pub struct McpRoot {
     /// OpenCode MCP 配置（v4.0.0+，实际使用 opencode.json）
     #[serde(default, skip_serializing_if = "McpConfig::is_empty")]
     pub opencode: McpConfig,
-    /// OpenClaw MCP 配置（v4.1.0+，实际使用 openclaw.json）
+    /// OpenClaw MCP 配置（历史保留字段，OpenClaw 不通过 CC Switch 管理 MCP）
     #[serde(default, skip_serializing_if = "McpConfig::is_empty")]
     pub openclaw: McpConfig,
     /// Hermes MCP 配置（实际使用 config.yaml）
@@ -1073,7 +1073,7 @@ impl MultiAppConfig {
                 AppType::Gemini => &self.mcp.gemini.servers,
                 AppType::GrokBuild => continue,
                 AppType::OpenCode => &self.mcp.opencode.servers,
-                AppType::OpenClaw => continue, // OpenClaw MCP is still in development, skip
+                AppType::OpenClaw => continue, // OpenClaw does not use CC Switch MCP management, skip
                 AppType::Hermes => continue,   // Hermes didn't exist in v3.6.x, skip
                 AppType::Pi
                 | AppType::Mcode
@@ -1085,7 +1085,7 @@ impl MultiAppConfig {
                 | AppType::Omp
                 | AppType::Copilot
                 | AppType::WorkBuddy
-                | AppType::Codebuddy => continue, // Pi didn't exist in v3.6.x, skip
+                | AppType::Codebuddy => continue, // Apps added after v3.6.x, skip
             };
 
             for (id, entry) in old_servers {
