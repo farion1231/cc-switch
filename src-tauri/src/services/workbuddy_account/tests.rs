@@ -2492,3 +2492,29 @@ fn system_manager_picks_up_runtime_per_edition_dir_overrides() {
 
     crate::settings::update_settings(prev).unwrap();
 }
+
+#[test]
+fn last_quota_reads_saved_snapshot_locally_without_probing_process() {
+    let fx = Fixture::new();
+    fx.sign_in("u-1", 0);
+    let manager = fx.manager();
+    manager
+        .import_current_edition(WorkBuddyEdition::Cn)
+        .unwrap();
+
+    assert!(manager.last_quota("u-1").is_none());
+    assert!(manager.last_quota("missing").is_none());
+
+    let snapshot = WorkBuddyQuotaSnapshot {
+        plan_name: Some("Pro".to_string()),
+        is_paid: true,
+        total: 1500.0,
+        remaining: 900.0,
+        used: 600.0,
+        unlimited: false,
+        queried_at: 1_700_000_000_000,
+        expiries: None,
+    };
+    assert!(manager.save_quota("u-1", snapshot.clone()).unwrap());
+    assert_eq!(manager.last_quota("u-1"), Some(snapshot));
+}

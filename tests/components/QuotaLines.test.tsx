@@ -291,4 +291,40 @@ describe("reset countdown on the card", () => {
     });
     expect(refreshButton).toHaveClass("me-1", "pe-1");
   });
+
+  it("keeps SplitQuotaColumn interactive without onRefresh and shows refreshHint in tooltip", () => {
+    render(
+      <QuotaLines
+        lines={[
+          lines[0],
+          {
+            key: "expiry",
+            left: Infinity,
+            tone: "warning",
+            text: "200 expiring",
+            breakdown: {
+              title: "Expiries",
+              openLabel: "Open expiries",
+              items: [
+                { key: "d1", label: "Nov 1", value: "200", tone: "warning" },
+              ],
+            },
+          },
+        ]}
+        refreshHint="Open app to refresh"
+      />,
+    );
+
+    expect(screen.queryByTestId("quota-refresh-icon")).not.toBeInTheDocument();
+    expect(
+      screen
+        .getByText(/5 小时剩余/)
+        .closest("[title]")
+        ?.getAttribute("title"),
+    ).toContain("Open app to refresh");
+    fireEvent.click(screen.getByRole("button", { name: "Open expiries" }));
+    expect(
+      screen.getByRole("dialog", { name: "Expiries" }),
+    ).toBeInTheDocument();
+  });
 });

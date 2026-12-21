@@ -2026,6 +2026,7 @@ pub fn run() {
             commands::workbuddy_account_prepare_new_login,
             commands::workbuddy_account_open_app,
             commands::workbuddy_account_quota,
+            commands::workbuddy_account_last_quota,
             commands::codebuddy_account_live,
             commands::codebuddy_account_import_current,
             commands::codebuddy_account_open_login_terminal,

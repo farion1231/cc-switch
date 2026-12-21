@@ -29,7 +29,7 @@ export function useQuotaPlansByKey(
     JSON.stringify(
       entries.map(([name, key]): [string, string | null | false] => {
         const data = queryClient.getQueryData(key);
-        if (data === undefined) {
+        if (data == null) {
           return [name, false];
         }
         if ((data as PlanCarrier).success === false) {

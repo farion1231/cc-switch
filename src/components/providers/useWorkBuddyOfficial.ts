@@ -17,7 +17,10 @@ import {
   workbuddyStatusKey,
   type WorkBuddyOfficialState,
 } from "./workbuddyOfficial";
-import { WORKBUDDY_QUOTA_KEY } from "./workbuddyQuota";
+import {
+  WORKBUDDY_LAST_QUOTA_KEY,
+  invalidateWorkBuddyQuotaCaches,
+} from "./workbuddyQuota";
 
 export const openWorkBuddyApp = (edition?: WorkBuddyEdition) =>
   authApi.workbuddyAccountOpenApp(edition).catch((error) => {
@@ -34,16 +37,17 @@ export function useWorkBuddySwitch() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
 
-  const refresh = useCallback(
-    () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: WORKBUDDY_STATUS_KEY }),
-        queryClient.invalidateQueries({ queryKey: WORKBUDDY_LIVE_KEY }),
-        // 切号后「当前账号」变了：额度要按新的当前账号重新判断
-        queryClient.invalidateQueries({ queryKey: WORKBUDDY_QUOTA_KEY }),
-      ]),
-    [queryClient],
-  );
+  const refresh = useCallback(async () => {
+    // 先等状态与运行态刷新落地，再失效额度缓存，避免切号瞬间旧当前号在自动模式下误发一次 WBIPC
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: WORKBUDDY_STATUS_KEY }),
+      queryClient.invalidateQueries({ queryKey: WORKBUDDY_LIVE_KEY }),
+    ]);
+    await Promise.all([
+      invalidateWorkBuddyQuotaCaches(queryClient),
+      queryClient.invalidateQueries({ queryKey: WORKBUDDY_LAST_QUOTA_KEY }),
+    ]);
+  }, [queryClient]);
 
   const { mutateAsync, isPending } = useMutation({
     mutationFn: (accountId: string) =>
@@ -161,16 +165,26 @@ export function useWorkBuddyOfficial(enabled: boolean) {
     [edition, switchToAccount],
   );
 
-  const running = activeLive?.running ?? false;
-  // 客户端刚打开时当前账号的额度就查得到了：别等 5 分钟的轮询
-  const prevRunning = useRef(running);
+  const liveRunning = activeLive?.running;
+  const running = liveRunning ?? false;
+  // 客户端刚打开时当前账号的额度就查得到了：别等 5 分钟的轮询；
+  // 区分「尚未加载（undefined）」与「明确未运行（false）」，避免首次挂载或切版本时误触发失效，
+  // 并同步清理手动模式下竞态留下的 unavailable 缓存。
+  const prevRunning = useRef<{
+    edition: WorkBuddyEdition | undefined;
+    running: boolean | undefined;
+  }>({ edition, running: liveRunning });
   useEffect(() => {
-    const was = prevRunning.current;
-    prevRunning.current = running;
-    if (!was && running) {
-      void queryClient.invalidateQueries({ queryKey: WORKBUDDY_QUOTA_KEY });
+    const prev = prevRunning.current;
+    prevRunning.current = { edition, running: liveRunning };
+    if (
+      prev.edition === edition &&
+      prev.running === false &&
+      liveRunning === true
+    ) {
+      void invalidateWorkBuddyQuotaCaches(queryClient);
     }
-  }, [running, queryClient]);
+  }, [edition, liveRunning, queryClient]);
 
   const state = useMemo<WorkBuddyOfficialState>(
     () => ({
