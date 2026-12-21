@@ -44,6 +44,10 @@ export interface AppCaps {
   editorView: boolean;
   /** 官方卡能查订阅额度（后端 `get_subscription_quota`） */
   officialSubscription: boolean;
+  /** 支持桌面端安装探测与优雅重启，只给改了配置必须重启的桌面版做（后端 `AppSpec::desktop_app`） */
+  desktopApp: boolean;
+  /** 改写客户端配置后要提示重启才能生效，累加式一律为 false（后端 `AppSpec::restart_to_apply`） */
+  restartToApply: boolean;
 }
 
 /** 键的顺序就是应用的默认顺序（侧栏、应用页）。 */
@@ -61,6 +65,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: true,
     officialSubscription: true,
+    desktopApp: false,
+    restartToApply: false,
   },
   "claude-desktop": {
     localProxy: false,
@@ -75,6 +81,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
+    desktopApp: true,
+    restartToApply: true,
   },
   codex: {
     localProxy: true,
@@ -89,6 +97,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: true,
     officialSubscription: true,
+    desktopApp: true,
+    restartToApply: true,
   },
   gemini: {
     localProxy: true,
@@ -103,6 +113,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: true,
     officialSubscription: true,
+    desktopApp: false,
+    restartToApply: true,
   },
   grokbuild: {
     localProxy: true,
@@ -117,6 +129,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: true,
     officialSubscription: true,
+    desktopApp: false,
+    restartToApply: true,
   },
   opencode: {
     localProxy: false,
@@ -131,6 +145,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   openclaw: {
     localProxy: false,
@@ -145,6 +161,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   hermes: {
     localProxy: false,
@@ -159,6 +177,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   pi: {
     localProxy: false,
@@ -173,6 +193,8 @@ export const APP_SPECS = {
     piFamily: true,
     editorView: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   mcode: {
     localProxy: false,
@@ -187,6 +209,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   kimi: {
     localProxy: false,
@@ -201,6 +225,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   dsh: {
     localProxy: false,
@@ -215,6 +241,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   agy: {
     localProxy: true,
@@ -229,6 +257,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: true,
     officialSubscription: true,
+    desktopApp: true,
+    restartToApply: true,
   },
   omp: {
     localProxy: false,
@@ -243,6 +273,8 @@ export const APP_SPECS = {
     piFamily: true,
     editorView: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   copilot: {
     localProxy: false,
@@ -257,6 +289,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   workbuddy: {
     localProxy: false,
@@ -271,6 +305,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   codebuddy: {
     localProxy: false,
@@ -285,6 +321,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   zcode: {
     localProxy: false,
@@ -299,6 +337,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
   // Qoder CLI：国际版 / 国内版是同一个应用，设置里的 qoderEdition 决定读写哪个目录。
   // 累加式：卡片「添加」写进当前版本 settings.json 的 providers；官方账号卡一号一张，添加＝切号。
@@ -315,6 +355,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
 } as const satisfies Record<AppId, AppCaps>;
 

@@ -6,6 +6,7 @@ import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 import type { Provider } from "@/types";
 import type { AppMode } from "@/types/proxy";
+import { resetDismissedCodexStaleRevision } from "@/components/providers/mode/codexStaleDismiss";
 import { SwitchModePanel } from "@/components/providers/mode/SwitchModePanel";
 import { server } from "../msw/server";
 import { getSettings, setSettings } from "../msw/state";
@@ -115,6 +116,7 @@ function renderPanel(
 }
 
 beforeEach(() => {
+  resetDismissedCodexStaleRevision();
   vi.mocked(toast.info).mockClear();
   vi.mocked(toast.success).mockClear();
   // jsdom 没有 scrollIntoView，确认框里的下拉打开时会调
@@ -346,6 +348,185 @@ describe("SwitchModePanel — Stack mode", () => {
     expect(
       await screen.findByText("proxy.stackMode.codexStale.title"),
     ).toBeInTheDocument();
+  });
+
+  it("keeps a dismissed Codex stale notice dismissed after leaving and reopening Codex", async () => {
+    let revision = "r1";
+    let acknowledged = 0;
+    mockMode("direct", "route");
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: false,
+          members: [],
+          staleClients: { daemon: false, others: true },
+          staleRevision: revision,
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/acknowledge_codex_stale_clients`, () => {
+        acknowledged += 1;
+        return HttpResponse.json(null);
+      }),
+    );
+    const first = renderPanel("codex", { route: provider("route") });
+    await screen.findByText("proxy.stackMode.codexStale.title");
+    fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+    expect(acknowledged).toBe(0);
+    first.unmount();
+
+    const again = renderPanel("codex", { route: provider("route") });
+    await waitFor(() => {
+      expect(
+        again.queryClient.getQueryData(["providers", "codex", "stack"]),
+      ).toEqual(expect.objectContaining({ staleRevision: "r1" }));
+      expect(
+        screen.queryByText("proxy.stackMode.codexStale.title"),
+      ).not.toBeInTheDocument();
+    });
+
+    revision = "r2";
+    await again.queryClient.invalidateQueries({
+      queryKey: ["providers", "codex"],
+    });
+    expect(
+      await screen.findByText("proxy.stackMode.codexStale.title"),
+    ).toBeInTheDocument();
+    expect(acknowledged).toBe(0);
+  });
+
+  it("keeps a dismissed Codex stale notice dismissed when the mode changes on the same list", async () => {
+    let mode: AppMode = "direct";
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_app_mode`, () =>
+        HttpResponse.json({
+          mode,
+          attached: mode !== "direct",
+          routeProviderId: "route",
+          directProviderId: "route",
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/get_proxy_status`, () =>
+        HttpResponse.json({ running: true }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: mode === "stack",
+          members: [],
+          staleClients: { daemon: false, others: true },
+          staleRevision: "r1",
+        }),
+      ),
+    );
+    const { queryClient } = renderPanel("codex", { route: provider("route") });
+    await screen.findByText("proxy.stackMode.codexStale.title");
+    fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+
+    mode = "route";
+    await queryClient.invalidateQueries({ queryKey: ["providers", "codex"] });
+    expect(
+      await screen.findByLabelText(/mode\.status\.routeLead/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("proxy.stackMode.codexStale.title"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a dismissed Codex stale notice again after a config round trip and restart", async () => {
+    let mode: AppMode = "direct";
+    let revision = "direct-1";
+    let stale = true;
+    let acknowledged = 0;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_app_mode`, () =>
+        HttpResponse.json({
+          mode,
+          attached: mode !== "direct",
+          routeProviderId: "route",
+          directProviderId: "route",
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/get_proxy_status`, () =>
+        HttpResponse.json({ running: true }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: mode === "stack",
+          members: [],
+          ...(stale
+            ? {
+                staleClients: { daemon: true, others: false },
+                staleRevision: revision,
+              }
+            : {}),
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/acknowledge_codex_stale_clients`, () => {
+        acknowledged += 1;
+        return HttpResponse.json(null);
+      }),
+    );
+    const { queryClient } = renderPanel("codex", { route: provider("route") });
+    await screen.findByText("proxy.stackMode.codexStale.title");
+    fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+    expect(
+      screen.queryByText("proxy.stackMode.codexStale.title"),
+    ).not.toBeInTheDocument();
+
+    // 进路由：目录换代，提示又出现。按提示重启之后自己消失，不再点一次 X。
+    mode = "route";
+    revision = "route-1";
+    await queryClient.invalidateQueries({ queryKey: ["providers", "codex"] });
+    expect(
+      await screen.findByText("proxy.stackMode.codexStale.title"),
+    ).toBeInTheDocument();
+    stale = false;
+    await queryClient.invalidateQueries({ queryKey: ["providers", "codex"] });
+    await waitFor(() =>
+      expect(
+        screen.queryByText("proxy.stackMode.codexStale.title"),
+      ).not.toBeInTheDocument(),
+    );
+
+    // 回到直连：守护进程还拿着路由的目录，是新的一代，提示和重启按钮都要回来。
+    mode = "direct";
+    revision = "direct-2";
+    stale = true;
+    await queryClient.invalidateQueries({ queryKey: ["providers", "codex"] });
+    expect(
+      await screen.findByText("proxy.stackMode.codexStale.title"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "proxy.stackMode.codexStale.restart",
+      }),
+    ).toBeInTheDocument();
+    expect(acknowledged).toBe(0);
+  });
+
+  it("clears the Codex stale notice when the still visible window regains focus", async () => {
+    let stale = true;
+    mockMode("stack", "route");
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: true,
+          members: [],
+          staleClients: { daemon: false, others: stale },
+          staleRevision: "r1",
+        }),
+      ),
+    );
+    renderPanel("codex", { route: provider("route") });
+    await screen.findByText("proxy.stackMode.codexStale.title");
+
+    // 用户退出并重启了 Codex，再切回一直没被隐藏的 CC Switch：只有 focus，没有 visibilitychange。
+    stale = false;
+    fireEvent.focus(window);
+    await waitFor(() =>
+      expect(
+        screen.queryByText("proxy.stackMode.codexStale.title"),
+      ).not.toBeInTheDocument(),
+    );
   });
 
   it.each(["direct", "route", "stack"] as const)(

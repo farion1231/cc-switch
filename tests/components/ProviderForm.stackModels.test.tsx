@@ -212,7 +212,11 @@ describe("ProviderForm Stack layout (Claude Code)", () => {
     }
     expect(screen.queryByDisplayValue("m-a")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
-    fireEvent.click(await screen.findByRole("button", { name: "仍要保存" }));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "providerForm.softValidation.saveAnyway",
+      }),
+    );
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     const values = onSubmit.mock.calls[0][0] as ProviderFormValues;

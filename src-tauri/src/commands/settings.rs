@@ -517,8 +517,7 @@ async fn install_and_restart(
     #[cfg(not(target_os = "windows"))]
     {
         // macOS/Linux install() 会返回；先安装，避免安装失败时误停代理/撤回接管。
-        update
-            .install(bytes)
+        crate::app_update::install_update(&update, &bytes)
             .map_err(|e| format!("安装更新失败: {e}"))?;
 
         crate::save_window_state_before_exit(&app);

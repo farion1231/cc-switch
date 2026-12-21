@@ -388,6 +388,21 @@ describe("providerNeedsRouting", () => {
       ).toBe(true);
     });
 
+    it("Gemini Native 格式需要路由", () => {
+      expect(
+        providerNeedsRouting(
+          "codex",
+          mkProvider({ meta: { apiFormat: "gemini_native" } }),
+        ),
+      ).toBe(true);
+      expect(
+        providerNeedsRouting(
+          "grokbuild",
+          mkProvider({ meta: { apiFormat: "gemini_native" } }),
+        ),
+      ).toBe(true);
+    });
+
     it("config 里 wire_api=chat_completions 需要路由", () => {
       expect(
         providerNeedsRouting(

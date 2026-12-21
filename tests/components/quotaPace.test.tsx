@@ -2,7 +2,10 @@ import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { TFunction } from "i18next";
 import { QuotaMeter } from "@/components/quota/QuotaMeter";
-import { QuotaPaceBadge } from "@/components/quota/QuotaPaceBadge";
+import {
+  QuotaPaceBadge,
+  QuotaPaceSlot,
+} from "@/components/quota/QuotaPaceBadge";
 import {
   calendarMonthWindowMs,
   computeQuotaPace,
@@ -303,6 +306,56 @@ describe("quotaPace", () => {
   });
 });
 
+describe("computeQuotaPace runsOutAt", () => {
+  const now = Date.UTC(2026, 11, 18, 12, 0, 0);
+  const windowMs = 5 * 3600_000;
+
+  it("projects run-out from the average burn rate when it lands before reset", () => {
+    // 5 小时窗口过了一半（2.5h）已用 90%：每小时 36%，剩下 10% 约 17 分钟用完
+    const pace = computeQuotaPace({
+      left: 10,
+      resetsAt: new Date(now + 2.5 * 3600_000).toISOString(),
+      windowMs,
+      now,
+    })!;
+    expect(pace.status).toBe("fast");
+    expect(pace.runsOutAt).not.toBeNull();
+    expect(Math.round((pace.runsOutAt! - now) / 60_000)).toBe(17);
+  });
+
+  it("is null when the quota lasts until reset or nothing has been used", () => {
+    // 截图场景：剩 1h44m、剩余 85%，按平均速度撑得到重置
+    const roomy = computeQuotaPace({
+      left: 85,
+      resetsAt: new Date(now + 104 * 60_000).toISOString(),
+      windowMs,
+      now,
+    })!;
+    expect(roomy.status).toBe("behind");
+    expect(roomy.runsOutAt).toBeNull();
+
+    const untouched = computeQuotaPace({
+      left: 100,
+      resetsAt: new Date(now + 3600_000).toISOString(),
+      windowMs,
+      now,
+    })!;
+    expect(untouched.runsOutAt).toBeNull();
+  });
+
+  it("anchors the projection at the query time for stale snapshots", () => {
+    const queriedAt = now - 30 * 60_000;
+    const pace = computeQuotaPace({
+      left: 10,
+      resetsAt: new Date(queriedAt + 2.5 * 3600_000).toISOString(),
+      windowMs,
+      now,
+      queriedAt,
+    })!;
+    expect(Math.round((pace.runsOutAt! - queriedAt) / 60_000)).toBe(17);
+  });
+});
+
 describe("QuotaMeter", () => {
   it("renders a pace marker and over-pace styling without breaking track child structure", () => {
     const { container, rerender } = render(
@@ -318,6 +371,7 @@ describe("QuotaMeter", () => {
           elapsedRounded: 20,
           deltaPercent: -15,
           status: "behind",
+          runsOutAt: null,
         }}
       />,
     );
@@ -345,6 +399,7 @@ describe("QuotaMeter", () => {
           elapsedRounded: 20,
           deltaPercent: 15,
           status: "ahead",
+          runsOutAt: null,
         }}
       />,
     );
@@ -373,6 +428,7 @@ describe("QuotaMeter", () => {
           elapsedRounded: 20,
           deltaPercent: 30,
           status: "fast",
+          runsOutAt: null,
         }}
       />,
     );
@@ -399,6 +455,7 @@ describe("QuotaMeter", () => {
           elapsedRounded: 20,
           deltaPercent: 30,
           status: "fast",
+          runsOutAt: null,
         }}
       />,
     );
@@ -425,6 +482,7 @@ describe("QuotaPaceBadge", () => {
       elapsedRounded: 32,
       deltaPercent: -7,
       status: "behind" as const,
+      runsOutAt: null,
     };
     const onPace = {
       markerPercent: 68,
@@ -434,6 +492,7 @@ describe("QuotaPaceBadge", () => {
       elapsedRounded: 32,
       deltaPercent: 1,
       status: "on_pace" as const,
+      runsOutAt: null,
     };
     const ahead = {
       markerPercent: 68,
@@ -443,6 +502,7 @@ describe("QuotaPaceBadge", () => {
       elapsedRounded: 32,
       deltaPercent: 12,
       status: "ahead" as const,
+      runsOutAt: null,
     };
     const fast = {
       markerPercent: 68,
@@ -452,6 +512,7 @@ describe("QuotaPaceBadge", () => {
       elapsedRounded: 32,
       deltaPercent: 23,
       status: "fast" as const,
+      runsOutAt: null,
     };
 
     const { container, rerender } = render(<QuotaPaceBadge pace={behind} />);
@@ -460,10 +521,11 @@ describe("QuotaPaceBadge", () => {
     expect(roomy?.textContent).toBe("quota.pace.badgeRoomy");
     expect(roomy).toHaveClass("bg-success-soft", "text-success-text");
 
-    rerender(<QuotaPaceBadge pace={behind} showTarget />);
+    // 宽裕撑得到重置：明细弹窗里也只留状态词，不再带时间百分比
+    rerender(<QuotaPaceBadge pace={behind} showRunOut />);
     expect(
       container.querySelector<HTMLElement>("[data-pace-badge]")?.textContent,
-    ).toBe("quota.pace.targetRoomy");
+    ).toBe("quota.pace.badgeRoomy");
 
     rerender(<QuotaPaceBadge pace={onPace} />);
     const normal = container.querySelector<HTMLElement>("[data-pace-badge]");
@@ -471,20 +533,143 @@ describe("QuotaPaceBadge", () => {
     expect(normal?.textContent).toBe("quota.pace.badgeNormal");
     expect(normal).toHaveClass("bg-success-soft", "text-success-text");
 
-    rerender(<QuotaPaceBadge pace={ahead} showTarget />);
+    rerender(
+      <QuotaPaceBadge
+        pace={{ ...ahead, runsOutAt: 1_000 + 40 * 60_000 }}
+        showRunOut
+        now={1_000}
+      />,
+    );
     const aheadBadge =
       container.querySelector<HTMLElement>("[data-pace-badge]");
     expect(aheadBadge).toHaveAttribute("data-pace-badge", "ahead");
-    expect(aheadBadge?.textContent).toBe("quota.pace.targetAhead");
+    expect(aheadBadge?.textContent).toBe("quota.pace.runsOutIn");
     expect(aheadBadge).toHaveClass("bg-warning-soft", "text-warning-text");
 
-    rerender(<QuotaPaceBadge pace={fast} showTarget />);
+    rerender(
+      <QuotaPaceBadge
+        pace={{ ...fast, runsOutAt: 1_000 + 17 * 60_000 }}
+        showRunOut
+        now={1_000}
+      />,
+    );
     const fastBadge = container.querySelector<HTMLElement>("[data-pace-badge]");
     expect(fastBadge).toHaveAttribute("data-pace-badge", "fast");
-    expect(fastBadge?.textContent).toBe("quota.pace.targetFast");
+    expect(fastBadge?.textContent).toBe("quota.pace.runsOutIn");
     expect(fastBadge).toHaveClass("bg-danger-soft", "text-danger-text");
+
+    // 旧快照推算的用完时刻已过：退回状态词，不显示 0m
+    rerender(
+      <QuotaPaceBadge
+        pace={{ ...fast, runsOutAt: 1_000 }}
+        showRunOut
+        now={2_000}
+      />,
+    );
+    expect(
+      container.querySelector<HTMLElement>("[data-pace-badge]")?.textContent,
+    ).toBe("quota.pace.badgeFast");
 
     rerender(<QuotaPaceBadge pace={null} />);
     expect(container.querySelector("[data-pace-badge]")).toBeNull();
+  });
+});
+
+describe("quotaLinePace before the window starts", () => {
+  const now = Date.UTC(2026, 11, 18, 12, 0, 0);
+
+  it("reads an untouched tier without a reset time as roomy, with no marker", () => {
+    // Antigravity 的 Claude 档：一点没用、接口不给重置时间
+    const line = tierLine(
+      t,
+      { name: "agy_third_party_five_hour", utilization: 0, resetsAt: null },
+      "Claude 5 小时",
+    );
+    const pace = quotaLinePace(line, now)!;
+    expect(pace).toMatchObject({
+      status: "behind",
+      notStarted: true,
+      runsOutAt: null,
+    });
+    expect(formatQuotaPaceHint(t, pace)).toBe("quota.pace.notStarted");
+
+    const { container } = render(
+      <QuotaMeter percent={100} fillClassName="bg-chart-1" pace={pace} />,
+    );
+    expect(container.querySelector("[data-pace-marker]")).toBeNull();
+  });
+
+  it("stays silent when something was used, the window is unknown or pace is off", () => {
+    const used = tierLine(
+      t,
+      { name: "five_hour", utilization: 3, resetsAt: null },
+      "5 小时",
+    );
+    expect(quotaLinePace(used, now)).toBeNull();
+
+    const unknown = tierLine(
+      t,
+      { name: "mystery_tier", utilization: 0, resetsAt: null },
+      "?",
+    );
+    expect(quotaLinePace(unknown, now)).toBeNull();
+
+    const disabled = tierLine(
+      t,
+      { name: "five_hour", utilization: 0, resetsAt: null },
+      "5 小时",
+      { paceDisabled: true },
+    );
+    expect(quotaLinePace(disabled, now)).toBeNull();
+  });
+});
+
+describe("QuotaPaceSlot", () => {
+  const roomy = {
+    markerPercent: 36,
+    markerRounded: 36,
+    display: "left" as const,
+    elapsedPercent: 64,
+    elapsedRounded: 64,
+    deltaPercent: -49,
+    status: "behind" as const,
+    runsOutAt: null,
+  };
+
+  it("reserves the column's badge width on rows without a badge", () => {
+    // 截图场景：第一行有「宽裕」，第二行 Claude 没有节奏，也要留同宽空位
+    const { container } = render(
+      <QuotaPaceSlot pace={null} columnStatuses={["behind", "ahead"]} />,
+    );
+    const slot = container.firstElementChild as HTMLElement;
+    expect(slot).not.toBeNull();
+    expect(container.querySelector("[data-pace-badge]")).toBeNull();
+    const ghosts = slot.querySelectorAll('[aria-hidden="true"]');
+    expect([...ghosts].map((ghost) => ghost.textContent)).toEqual([
+      "quota.pace.badgeRoomy",
+      "quota.pace.badgeAhead",
+    ]);
+    ghosts.forEach((ghost) => expect(ghost).toHaveClass("invisible"));
+  });
+
+  it("stacks the row's own badge over ghosts of the other statuses only", () => {
+    const { container } = render(
+      <QuotaPaceSlot pace={roomy} columnStatuses={["behind", "fast"]} />,
+    );
+    const badges = container.querySelectorAll("[data-pace-badge]");
+    expect(badges).toHaveLength(1);
+    expect(badges[0]).toHaveAttribute("data-pace-badge", "behind");
+    expect(
+      [...container.querySelectorAll('[aria-hidden="true"]')].map(
+        (ghost) => ghost.textContent,
+      ),
+    ).toEqual(["quota.pace.badgeFast"]);
+  });
+
+  it("takes no space when the column has no badge at all", () => {
+    const { container } = render(
+      <QuotaPaceSlot pace={null} columnStatuses={[]} />,
+    );
+    expect(container.firstChild).toBeNull();
   });
 });

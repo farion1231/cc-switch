@@ -50,6 +50,29 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/fetch_models_dev`, () =>
     success(JSON.stringify({})),
   ),
+  http.post(`${TAURI_ENDPOINT}/fetch_modelinfo_dev`, () =>
+    success({
+      models: JSON.stringify({ object: "list", data: [] }),
+      vendors: JSON.stringify({ object: "list", data: [] }),
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/record_models_dev_sync_result`, () =>
+    success(0),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_models_dev_sync_config`, () =>
+    success({
+      configPath: "C:/Users/test/.cc-switch/model-pricing.json",
+      config: {
+        source: "models.dev",
+        autoSyncEnabled: true,
+        includeCommonModels: true,
+        selectedModelKeys: [],
+        excludedCommonModelKeys: [],
+        lastSyncAt: null,
+        lastSyncError: null,
+      },
+    }),
+  ),
   http.post(`${TAURI_ENDPOINT}/get_migration_result`, () => success(false)),
   http.post(`${TAURI_ENDPOINT}/get_skills_migration_result`, () =>
     success(null),
@@ -136,7 +159,7 @@ export const handlers = [
 
     const newId = provider.id ?? `mock-${Date.now()}`;
     addProvider(app, { ...provider, id: newId });
-    return success(true);
+    return success({ clientConfigChanged: false });
   }),
 
   // 编辑器显示：测试里没有真实的 live 文件，关键字段直接取这一行（等于切到它之后的
@@ -157,13 +180,13 @@ export const handlers = [
       app: AppId;
     }>(request);
     updateProvider(app, provider);
-    return success(true);
+    return success({ clientConfigChanged: false });
   }),
 
   http.post(`${TAURI_ENDPOINT}/delete_provider`, async ({ request }) => {
     const { id, app } = await withJson<{ id: string; app: AppId }>(request);
     deleteProvider(app, id);
-    return success(true);
+    return success({ clientConfigChanged: false });
   }),
 
   http.post(`${TAURI_ENDPOINT}/add_provider_to_live_config`, () =>
@@ -567,7 +590,14 @@ export const handlers = [
       installed: false,
       version: null,
       installPath: null,
-      dataDirExists: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_dsh_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/get_hermes_memory`, async ({ request }) => {
@@ -683,4 +713,12 @@ export const handlers = [
       domain: null,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/get_desktop_app_status`, () =>
+    success({
+      supported: false,
+      installed: false,
+      running: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/restart_desktop_app`, () => success(null)),
 ];

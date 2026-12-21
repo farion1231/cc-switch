@@ -30,13 +30,22 @@ import {
 import { useModeActions } from "@/hooks/useModeActions";
 import { getRoutingReason } from "@/utils/routingReason";
 import { CODEX_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
-import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
+import {
+  routeSwitchNeedsRestart,
+  routeSwitchNotification,
+} from "@/utils/routeSwitchNotification";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
+import { DESKTOP_CAPABLE_APPS } from "@/lib/api/desktopApp";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ProviderList } from "@/components/providers/ProviderList";
 import { CodexStaleClientsNotice } from "@/components/providers/CodexStaleClientsNotice";
+import {
+  dismissCodexStaleRevision,
+  readDismissedCodexStaleRevision,
+} from "@/components/providers/mode/codexStaleDismiss";
 import {
   blockedFromRouting,
   queueMoveSortUpdates,
@@ -162,11 +171,11 @@ export function SwitchModePanel({
   const [routeSettingsOpen, setRouteSettingsOpen] = useState(false);
   const [stackSettingsOpen, setStackSettingsOpen] = useState(false);
   const [confirmFailover, setConfirmFailover] = useState(false);
-  // 关掉的是哪一份提示（后端的 staleRevision）：目录或登录又变了就是新的一份，重新显示。
-  const [staleDismissed, setStaleDismissed] = useState<string | null>(null);
-  useEffect(() => {
-    setStaleDismissed(null);
-  }, [app, active, directId, routeId, stack?.staleClients?.auth]);
+  // 关掉的是哪一代（staleRevision）。面板按应用卸载，所以记在组件外面。
+  // 只切换应用、目录和登录都没换代，保持关闭。切走再切回会换代，重新显示。
+  const [staleDismissed, setStaleDismissed] = useState<string | null>(
+    readDismissedCodexStaleRevision,
+  );
   const staleRevision = stack?.staleRevision ?? "";
 
   // 供应商还没加载完时先等着，到了再弹
@@ -230,9 +239,24 @@ export function SwitchModePanel({
     try {
       const result = await proxyApi.setProxyRoute(app, provider.id);
       await queryClient.invalidateQueries({ queryKey: ["providers", app] });
-      toast.success(routeSwitchNotification(result, app, provider.name, t), {
-        closeButton: true,
-      });
+      const message = routeSwitchNotification(result, app, provider.name, t);
+      if (
+        DESKTOP_CAPABLE_APPS.has(app) &&
+        routeSwitchNeedsRestart(result, app)
+      ) {
+        showDesktopRestartableToast({
+          app,
+          message,
+          t,
+          options: { closeButton: true },
+          queryClient,
+          requireRunning: false,
+        });
+      } else {
+        toast.success(message, {
+          closeButton: true,
+        });
+      }
     } catch (error) {
       toast.error(
         t("mode.toast.failed", {
@@ -519,7 +543,10 @@ export function SwitchModePanel({
       <CodexStaleClientsNotice
         key="stale"
         staleClients={stack.staleClients}
-        onDismiss={() => setStaleDismissed(staleRevision)}
+        onDismiss={() => {
+          dismissCodexStaleRevision(staleRevision);
+          setStaleDismissed(staleRevision);
+        }}
       />,
     );
   }

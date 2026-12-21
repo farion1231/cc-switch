@@ -3993,6 +3993,28 @@ fn test_hydrogen_orchestrator_pricing_preserves_exact_overrides() -> Result<(), 
 }
 
 #[test]
+fn test_helium_tiered_subagent_ids_use_base_price() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    let base = find_model_pricing_row(&conn, "gemini-helium")?;
+    assert!(base.is_some());
+    for model in [
+        "gemini-helium-tiered",
+        "gemini-helium-tiered-xhigh",
+        "google/gemini-helium-tiered-high",
+    ] {
+        assert_eq!(find_model_pricing_row(&conn, model)?, base, "{model}");
+    }
+    // Only the exact tiered ID falls back, not arbitrary suffixes.
+    assert!(find_model_pricing_row(&conn, "gemini-helium-tiered-preview")?.is_none());
+    assert_eq!(
+        reasoning_tier_merge_targets("gemini-helium-tiered-xhigh"),
+        vec!["gemini-helium", "gemini-helium-tiered"]
+    );
+    Ok(())
+}
+
+#[test]
 fn test_hydrogen_tiered_pricing_preserves_exact_overrides() -> Result<(), AppError> {
     let db = Database::memory()?;
     let conn = lock_conn!(db.conn);
@@ -5455,6 +5477,72 @@ fn pricing_snapshot_matches_sql_and_refreshes_after_mutations() -> Result<(), Ap
             .unwrap()
             .0,
         "9"
+    );
+    Ok(())
+}
+
+#[test]
+fn preset_gateway_model_ids_resolve_to_seeded_pricing() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+
+    for (preset_id, base) in [
+        ("deepseek-v4.1-flash-1017", "deepseek-v4.1-flash"),
+        ("deepseek/deepseek-v4.1-flash-1017", "deepseek-v4.1-flash"),
+        (
+            "deepseek-ai/DeepSeek-V4.1-Flash-1017[1m]",
+            "deepseek-v4.1-flash",
+        ),
+        ("deepseek/deepseek-v4.1-flash-1214", "deepseek-v4.1-flash"),
+        (
+            "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+            "deepseek-v4.1-flash",
+        ),
+        ("mistral-large-4[1m]", "mistral-large-4"),
+        ("MiniMax-M4-Highspeed", "minimax-m4-highspeed"),
+        ("accounts/fireworks/models/glm-5p3", "glm-5.3"),
+        ("accounts/fireworks/models/glm-5p3[1m]", "glm-5.3"),
+        ("accounts/fireworks/models/glm-5p3-flash", "glm-5.3-flash"),
+        (
+            "accounts/fireworks/models/deepseek-v4p1-flash",
+            "deepseek-v4.1-flash",
+        ),
+        ("minimax/m3.1-flash", "minimax-m3.1-flash"),
+    ] {
+        let expected = find_model_pricing_row(&conn, base)?;
+        assert!(expected.is_some(), "{base} should be seeded");
+        assert_eq!(
+            find_model_pricing_row(&conn, preset_id)?,
+            expected,
+            "{preset_id} should price like {base}"
+        );
+    }
+
+    // The vendor rejoin only applies to shortened names and stays exact-only.
+    assert_eq!(
+        rejoin_vendor_shorthand("minimax/minimax-m3"),
+        None,
+        "names that already carry the vendor are left alone"
+    );
+    assert_eq!(rejoin_vendor_shorthand("openai/m3.1-flash"), None);
+    // The dotted fallback is exact-only: a missing base row must not borrow a
+    // longer sibling's price (`gemini-3.1-flash` -> `gemini-3.1-flash-lite`).
+    conn.execute(
+        "INSERT INTO model_pricing (
+            model_id, display_name, input_cost_per_million, output_cost_per_million,
+            cache_read_cost_per_million, cache_creation_cost_per_million
+        ) VALUES ('zz-9.1-flash-lite', 'ZZ', '1', '2', '0', '0')",
+        [],
+    )?;
+    assert_eq!(
+        find_model_pricing_row(&conn, "accounts/fireworks/models/zz-9p1-flash")?,
+        None
+    );
+    // Only a `p` between two digits is a Fireworks version dot.
+    assert_eq!(fireworks_version_dots("gpt-4o-mini"), None);
+    assert_eq!(
+        fireworks_version_dots("llama-v3p1-405b").as_deref(),
+        Some("llama-v3.1-405b")
     );
     Ok(())
 }
