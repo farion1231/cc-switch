@@ -1613,7 +1613,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       npm: "@ai-sdk/anthropic",
       name: "APIKEY.FUN",
       options: {
-        baseURL: "https://api.apikey.fan/v1",
+        baseURL: "https://ai.api.tm/v1",
         apiKey: "",
         setCacheKey: true,
       },
