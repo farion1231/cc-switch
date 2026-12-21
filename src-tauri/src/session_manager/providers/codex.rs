@@ -2401,6 +2401,314 @@ fn collect_jsonl_files_with_status(root: &Path, files: &mut Vec<PathBuf>, status
     }
 }
 
+// ─── 子代理 rollout（子来源，spec「设计 3」，D80）──────────────────────────────
+//
+// 子代理是普通的 rollout 文件，列表扫描不收它（`is_subagent_source`）。正文同步与
+// `show --agent` 把它当作最上层父线程那个会话的子来源：父子关系只在第一条 `session_meta`
+// 的 `source.subagent.thread_spawn.parent_thread_id` 里，可以多层。
+
+/// 一条子代理 rollout：`(父会话的 source_path, rollout 路径, agent)`
+pub(crate) type SubagentRollout = (String, PathBuf, String);
+
+/// 第一条 `session_meta` 里用得到的字段；`base_instructions` 等长字段跳过不分配
+#[derive(Deserialize)]
+struct ThreadMetaLine<'a> {
+    #[serde(rename = "type", default, borrow)]
+    ty: Option<Str<'a>>,
+    #[serde(default, borrow)]
+    payload: Option<ThreadMetaPayload<'a>>,
+}
+
+#[derive(Deserialize)]
+struct ThreadMetaPayload<'a> {
+    #[serde(default, borrow)]
+    id: Option<Str<'a>>,
+    /// 普通会话是字符串（`cli`、`vscode`…），子代理是 `{"subagent": …}`
+    #[serde(default)]
+    source: Option<Value>,
+}
+
+/// 线程从哪里来
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ThreadOrigin {
+    /// 不是子代理
+    Root,
+    /// 子代理；内层是 `thread_spawn.parent_thread_id`（别的子代理形态没有父线程）
+    Subagent(Option<String>),
+}
+
+/// 一份 rollout 的线程信息（取自第一条 `session_meta`）
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ThreadHead {
+    id: Option<String>,
+    origin: ThreadOrigin,
+}
+
+/// 只读开头时的缓冲：[`codex_rollout_file::open_reader`] 的 1 MiB 缓冲会让每份压缩文件
+/// 先解压 1 MiB，发现一轮要读几百份，实测（本机 915 份）耗时约翻倍
+const HEAD_READER_CAPACITY: usize = 64 * 1024;
+
+/// 读开头 [`HEAD_LINES`] 行里的第一条 `session_meta`；没有时为 `Ok(None)`，读不了为 `Err`。
+/// 别的类型的行按行首嗅探跳过，不整行解析。
+fn read_thread_head(path: &Path) -> std::io::Result<Option<ThreadHead>> {
+    let file = File::open(path)?;
+    let mut reader: Box<dyn BufRead> = if codex_rollout_file::is_compressed(path) {
+        Box::new(BufReader::with_capacity(
+            HEAD_READER_CAPACITY,
+            zstd::stream::read::Decoder::new(file)?,
+        ))
+    } else {
+        Box::new(BufReader::with_capacity(HEAD_READER_CAPACITY, file))
+    };
+    let mut line = Vec::new();
+    for _ in 0..HEAD_LINES {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        if sniff_types(&line).is_some_and(|(top, _)| top != "session_meta") {
+            continue;
+        }
+        let Ok(parsed) = serde_json::from_slice::<ThreadMetaLine>(&line) else {
+            continue;
+        };
+        if opt_str(&parsed.ty) != Some("session_meta") {
+            continue;
+        }
+        let Some(payload) = parsed.payload else {
+            continue;
+        };
+        let origin = if is_subagent_source(payload.source.as_ref()) {
+            ThreadOrigin::Subagent(spawn_parent_thread(payload.source.as_ref()))
+        } else {
+            ThreadOrigin::Root
+        };
+        return Ok(Some(ThreadHead {
+            id: owned(&payload.id),
+            origin,
+        }));
+    }
+    Ok(None)
+}
+
+fn spawn_parent_thread(source: Option<&Value>) -> Option<String> {
+    source?
+        .get("subagent")?
+        .get("thread_spawn")?
+        .get("parent_thread_id")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// 线程 id：`session_meta.payload.id`，没有时取文件名里的 UUID（与列表扫描一致）
+fn thread_id(head: Option<&ThreadHead>, path: &Path) -> Option<String> {
+    head.and_then(|head| head.id.clone())
+        .or_else(|| infer_session_id_from_filename(path))
+}
+
+/// `agent`：rollout 文件名去掉扩展名（压缩形态先去掉 `.zst`，两种形态的 `agent` 相同）
+fn rollout_agent(path: &Path) -> Option<String> {
+    let logical = codex_rollout_file::logical_path(path);
+    let name = logical.file_name()?.to_str()?;
+    Some(name.strip_suffix(".jsonl").unwrap_or(name).to_string())
+}
+
+/// 沿父链从 `start` 往上找最上层线程：`is_root(t)` 为真的线程就是它。`parent_of(t)` 给出
+/// 子代理线程 `t` 的父线程，`None` 表示 `t` 不是已知的子代理或没有父线程。链断了或成环时为 `None`。
+fn root_thread(
+    start: &str,
+    mut parent_of: impl FnMut(&str) -> Option<String>,
+    is_root: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let mut visited = HashSet::new();
+    let mut current = start.to_string();
+    loop {
+        if !visited.insert(current.clone()) {
+            return None;
+        }
+        let parent = parent_of(&current)?;
+        if is_root(&parent) {
+            return Some(parent);
+        }
+        current = parent;
+    }
+}
+
+/// 全部根目录下的 rollout（压缩与普通形态并存时只留普通形态），按路径排序
+fn rollout_files(roots: &[PathBuf], status: &mut ScanStatus) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for root in roots {
+        collect_jsonl_files_with_status(root, &mut files, status);
+    }
+    let mut files = codex_rollout_file::dedupe_siblings(files);
+    files.sort();
+    files
+}
+
+/// 给出一轮扫描的全部会话，找出 Codex 会话的全部子代理 rollout，按 `(父会话, rollout 路径)`
+/// 排序。会话列表里没有 Codex 会话时不遍历目录。目录或文件读不了时 `status.incomplete` 置位
+/// （读不了的文件不知道属于哪个父会话），已经读到的照常返回。
+pub(crate) fn subagent_rollouts(
+    sessions: &[SessionMeta],
+    status: &mut ScanStatus,
+) -> Vec<SubagentRollout> {
+    subagent_rollouts_in(&session_roots(), sessions, status)
+}
+
+/// [`subagent_rollouts`] 的实现，根目录可替换（测试用）。
+///
+/// 只读不在会话列表里的 rollout 的第一条 `session_meta`；是子代理的沿 `parent_thread_id`
+/// 找到不是子代理的最上层线程。父线程在列表里有多条记录（D60 的分段）时挂到活跃时间最近
+/// 的那条，取不到活跃时间的排在有的后面、彼此按 `source_path` 取最后一条。链断了（中间的
+/// 子代理不在、父线程不在列表里）的不产出。同一个父会话下 `agent` 重复时只留路径最小的。
+fn subagent_rollouts_in(
+    roots: &[PathBuf],
+    sessions: &[SessionMeta],
+    status: &mut ScanStatus,
+) -> Vec<SubagentRollout> {
+    let mut listed_paths = HashSet::new();
+    let mut records_of: HashMap<&str, Vec<&SessionMeta>> = HashMap::new();
+    for session in sessions
+        .iter()
+        .filter(|session| session.provider_id == PROVIDER_ID)
+    {
+        let Some(path) = session.source_path.as_deref() else {
+            continue;
+        };
+        listed_paths.insert(path);
+        records_of
+            .entry(session.session_id.as_str())
+            .or_default()
+            .push(session);
+    }
+    if records_of.is_empty() {
+        return Vec::new();
+    }
+
+    // 不在列表里的子代理：线程 id → 父线程 id
+    let mut parent_of: HashMap<String, Option<String>> = HashMap::new();
+    let mut subagents = Vec::new();
+    for path in rollout_files(roots, status) {
+        if listed_paths.contains(path.to_string_lossy().as_ref()) {
+            continue;
+        }
+        let Some(head) = status.record(read_thread_head(&path)) else {
+            continue;
+        };
+        let Some(ThreadOrigin::Subagent(parent)) = head.as_ref().map(|head| head.origin.clone())
+        else {
+            continue;
+        };
+        let Some(id) = thread_id(head.as_ref(), &path) else {
+            continue;
+        };
+        parent_of.entry(id.clone()).or_insert(parent);
+        subagents.push((path, id));
+    }
+
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    for (path, id) in subagents {
+        let root = root_thread(
+            &id,
+            |thread| parent_of.get(thread).cloned().flatten(),
+            |thread| records_of.contains_key(thread),
+        );
+        let Some(root) = root else {
+            log::debug!(
+                "Codex subagent rollout has no listed root thread: {}",
+                path.display()
+            );
+            continue;
+        };
+        let Some(agent) = rollout_agent(&path) else {
+            continue;
+        };
+        let Some(parent_path) = records_of
+            .get(root.as_str())
+            .and_then(|records| {
+                records
+                    .iter()
+                    .max_by_key(|record| (record.last_active_at, record.source_path.as_deref()))
+            })
+            .and_then(|record| record.source_path.clone())
+        else {
+            continue;
+        };
+        found.push((parent_path, path, agent));
+    }
+    found.sort();
+    found.retain(|(parent, _, agent)| seen.insert((parent.clone(), agent.clone())));
+    found
+}
+
+/// 父会话 `parent_path` 下 `agent`（[`subagent_rollouts`] 给出的标识）对应的 rollout 路径：
+/// 文件名去掉扩展名等于 `agent`、是子代理、沿父链的最上层线程就是这个会话的线程 id。
+/// 父会话本身是子代理、读不了，或找不到这样的 rollout 时为 `None`。读取前仍要经来源校验。
+pub(crate) fn subagent_rollout_path(parent_path: &Path, agent: &str) -> Option<PathBuf> {
+    subagent_rollout_path_in(&session_roots(), parent_path, agent)
+}
+
+/// [`subagent_rollout_path`] 的实现，根目录可替换（测试用）。中间一层的子代理按文件名里的
+/// 线程 id 找文件，再用它的 `session_meta` 核对。
+fn subagent_rollout_path_in(roots: &[PathBuf], parent_path: &Path, agent: &str) -> Option<PathBuf> {
+    let parent_head = read_thread_head(parent_path).ok()?;
+    if parent_head
+        .as_ref()
+        .is_some_and(|head| head.origin != ThreadOrigin::Root)
+    {
+        return None;
+    }
+    let parent_thread = thread_id(parent_head.as_ref(), parent_path)?;
+
+    let files = rollout_files(roots, &mut ScanStatus::default());
+    // 中间一层子代理的父线程：按文件名里的线程 id 找，`session_meta` 核对过的才算
+    let spawn_parent_by_filename = |thread: &str| -> Option<String> {
+        files
+            .iter()
+            .filter(|path| infer_session_id_from_filename(path).as_deref() == Some(thread))
+            .find_map(|path| {
+                let head = read_thread_head(path).ok().flatten()?;
+                match &head.origin {
+                    ThreadOrigin::Subagent(parent)
+                        if thread_id(Some(&head), path).as_deref() == Some(thread) =>
+                    {
+                        parent.clone()
+                    }
+                    _ => None,
+                }
+            })
+    };
+
+    files
+        .iter()
+        .filter(|path| rollout_agent(path).as_deref() == Some(agent))
+        .find(|path| {
+            let Some(head) = read_thread_head(path).ok().flatten() else {
+                return false;
+            };
+            let ThreadOrigin::Subagent(first_parent) = &head.origin else {
+                return false;
+            };
+            let Some(id) = thread_id(Some(&head), path) else {
+                return false;
+            };
+            root_thread(
+                &id,
+                |thread| {
+                    if thread == id {
+                        first_parent.clone()
+                    } else {
+                        spawn_parent_by_filename(thread)
+                    }
+                },
+                |thread| thread == parent_thread,
+            )
+            .is_some()
+        })
+        .cloned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2840,6 +3148,304 @@ mod tests {
         .expect("write");
 
         assert!(parse_session(&path).is_none());
+    }
+
+    const ROOT_THREAD: &str = "00000000-0000-4000-8000-00000000000a";
+    const OTHER_ROOT: &str = "00000000-0000-4000-8000-00000000000b";
+    const CHILD: &str = "00000000-0000-4000-8000-0000000000c1";
+    const GRANDCHILD: &str = "00000000-0000-4000-8000-0000000000c2";
+    const OTHER_CHILD: &str = "00000000-0000-4000-8000-0000000000d1";
+    const ORPHAN: &str = "00000000-0000-4000-8000-0000000000e1";
+    const MISSING_PARENT: &str = "00000000-0000-4000-8000-0000000000ff";
+    const REVIEW: &str = "00000000-0000-4000-8000-0000000000f1";
+
+    /// 写一份 rollout：第一条是 `session_meta`（带一段长的基础指令），最后一条消息的时间是
+    /// `last_ts`（列表扫描取它作活跃时间）。返回文件路径。
+    fn write_rollout(dir: &Path, stamp: &str, id: &str, source: &str, last_ts: &str) -> PathBuf {
+        std::fs::create_dir_all(dir).expect("dir");
+        let path = dir.join(format!("rollout-{stamp}-{id}.jsonl"));
+        let instructions = "x".repeat(20_000);
+        std::fs::write(
+            &path,
+            format!(
+                "{{\"timestamp\":\"2026-03-06T21:50:12Z\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"/tmp/project\",\"source\":{source},\"base_instructions\":{{\"text\":\"{instructions}\"}}}}}}\n\
+                 {{\"timestamp\":\"{last_ts}\",\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"user\",\"content\":\"hello\"}}}}\n",
+            ),
+        )
+        .expect("write rollout");
+        path
+    }
+
+    fn spawned_by(parent: &str, depth: u32) -> String {
+        format!(
+            "{{\"subagent\":{{\"thread_spawn\":{{\"parent_thread_id\":\"{parent}\",\"depth\":{depth},\"agent_role\":\"explorer\"}}}}}}"
+        )
+    }
+
+    fn agent_of(path: &Path) -> String {
+        rollout_agent(path).expect("agent")
+    }
+
+    /// 两个根线程（根线程 A 有两条分段）、A 下两层子代理（孙代压缩、在 archived_sessions）、
+    /// B 下一个子代理、父线程不存在的孤儿、没有 thread_spawn 的 review 子代理
+    struct SubagentTree {
+        roots: Vec<PathBuf>,
+        older_segment: PathBuf,
+        newer_segment: PathBuf,
+        other_root: PathBuf,
+        child: PathBuf,
+        grandchild: PathBuf,
+        other_child: PathBuf,
+        orphan: PathBuf,
+        review: PathBuf,
+    }
+
+    fn subagent_tree(base: &Path) -> SubagentTree {
+        let sessions = base.join("sessions");
+        let archived = base.join("archived_sessions");
+        let day1 = sessions.join("2026").join("03").join("06");
+        let day2 = sessions.join("2026").join("03").join("07");
+        // 文件名较大的一条活跃时间较早：挂靠按活跃时间，不按路径
+        let newer_segment = write_rollout(
+            &day1,
+            "2026-03-06T21-50-12",
+            ROOT_THREAD,
+            "\"cli\"",
+            "2026-03-08T10:00:00Z",
+        );
+        let older_segment = write_rollout(
+            &day2,
+            "2026-03-07T09-00-00",
+            ROOT_THREAD,
+            "\"vscode\"",
+            "2026-03-07T09:30:00Z",
+        );
+        let other_root = write_rollout(
+            &day1,
+            "2026-03-06T08-00-00",
+            OTHER_ROOT,
+            "\"cli\"",
+            "2026-03-06T08:30:00Z",
+        );
+        let child = write_rollout(
+            &day1,
+            "2026-03-06T22-00-00",
+            CHILD,
+            &spawned_by(ROOT_THREAD, 1),
+            "2026-03-06T22:10:00Z",
+        );
+        let grandchild = compress_like_codex(&write_rollout(
+            &archived,
+            "2026-03-06T22-05-00",
+            GRANDCHILD,
+            &spawned_by(CHILD, 2),
+            "2026-03-06T22:06:00Z",
+        ));
+        let other_child = write_rollout(
+            &day1,
+            "2026-03-06T08-10-00",
+            OTHER_CHILD,
+            &spawned_by(OTHER_ROOT, 1),
+            "2026-03-06T08:20:00Z",
+        );
+        let orphan = write_rollout(
+            &day2,
+            "2026-03-07T11-00-00",
+            ORPHAN,
+            &spawned_by(MISSING_PARENT, 1),
+            "2026-03-07T11:10:00Z",
+        );
+        let review = write_rollout(
+            &day2,
+            "2026-03-07T12-00-00",
+            REVIEW,
+            "{\"subagent\":\"review\"}",
+            "2026-03-07T12:10:00Z",
+        );
+        SubagentTree {
+            roots: vec![sessions, archived],
+            older_segment,
+            newer_segment,
+            other_root,
+            child,
+            grandchild,
+            other_child,
+            orphan,
+            review,
+        }
+    }
+
+    fn path_string(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn codex_subagent_rollouts_attach_to_the_root_thread() {
+        let temp = tempdir().expect("tempdir");
+        let tree = subagent_tree(temp.path());
+        let sessions = scan_sessions_in_roots_with_titles(&tree.roots, &HashMap::new());
+        // 列表扫描不变：只有三条根线程记录，子代理都不在
+        let mut listed: Vec<_> = sessions
+            .iter()
+            .map(|session| session.source_path.clone().unwrap())
+            .collect();
+        listed.sort();
+        let mut expected_listed = vec![
+            path_string(&tree.newer_segment),
+            path_string(&tree.older_segment),
+            path_string(&tree.other_root),
+        ];
+        expected_listed.sort();
+        assert_eq!(listed, expected_listed);
+        let newer = sessions
+            .iter()
+            .find(|s| s.source_path.as_deref() == Some(path_string(&tree.newer_segment).as_str()))
+            .unwrap();
+        let older = sessions
+            .iter()
+            .find(|s| s.source_path.as_deref() == Some(path_string(&tree.older_segment).as_str()))
+            .unwrap();
+        assert!(newer.last_active_at > older.last_active_at);
+
+        // depth 2 的子代理挂到最上层父线程；父线程两条分段时挂到活跃时间较近的那条；
+        // 父线程不存在的孤儿、没有 thread_spawn 的 review 子代理不产出
+        let mut status = ScanStatus::default();
+        let found = subagent_rollouts_in(&tree.roots, &sessions, &mut status);
+        assert!(!status.incomplete);
+        let mut expected = vec![
+            (
+                path_string(&tree.newer_segment),
+                tree.child.clone(),
+                agent_of(&tree.child),
+            ),
+            (
+                path_string(&tree.newer_segment),
+                tree.grandchild.clone(),
+                agent_of(&tree.grandchild),
+            ),
+            (
+                path_string(&tree.other_root),
+                tree.other_child.clone(),
+                agent_of(&tree.other_child),
+            ),
+        ];
+        expected.sort();
+        assert_eq!(found, expected);
+        // agent 是文件名去掉扩展名；压缩形态同样去掉 `.jsonl.zst`
+        assert_eq!(
+            agent_of(&tree.child),
+            format!("rollout-2026-03-06T22-00-00-{CHILD}")
+        );
+        assert_eq!(
+            agent_of(&tree.grandchild),
+            format!("rollout-2026-03-06T22-05-00-{GRANDCHILD}")
+        );
+
+        // 父线程不在列表里：它的子代理不产出（这里 B 不在列表里）
+        let without_other: Vec<_> = sessions
+            .iter()
+            .filter(|s| s.session_id != OTHER_ROOT)
+            .cloned()
+            .collect();
+        let found = subagent_rollouts_in(&tree.roots, &without_other, &mut ScanStatus::default());
+        assert_eq!(
+            found
+                .iter()
+                .map(|(parent, _, _)| parent.clone())
+                .collect::<Vec<_>>(),
+            vec![path_string(&tree.newer_segment); 2]
+        );
+
+        // 父线程两条分段都取不到活跃时间时按 source_path 取最后一条
+        let undated: Vec<_> = sessions
+            .iter()
+            .cloned()
+            .map(|mut s| {
+                s.last_active_at = None;
+                s
+            })
+            .collect();
+        let found = subagent_rollouts_in(&tree.roots, &undated, &mut ScanStatus::default());
+        let child_parent = found
+            .iter()
+            .find(|(_, path, _)| *path == tree.child)
+            .map(|(parent, _, _)| parent.clone());
+        assert_eq!(child_parent, Some(path_string(&tree.older_segment)));
+
+        // 列表里没有 Codex 会话时不产出
+        assert!(subagent_rollouts_in(&tree.roots, &[], &mut ScanStatus::default()).is_empty());
+    }
+
+    #[test]
+    fn codex_subagent_rollout_path_checks_the_root_thread() {
+        let temp = tempdir().expect("tempdir");
+        let tree = subagent_tree(temp.path());
+        let resolve =
+            |parent: &Path, agent: &str| subagent_rollout_path_in(&tree.roots, parent, agent);
+
+        // agent 原样传回得到同一个文件；按线程 id 核对，两条分段都算这个会话
+        for parent in [&tree.newer_segment, &tree.older_segment] {
+            assert_eq!(
+                resolve(parent, &agent_of(&tree.child)),
+                Some(tree.child.clone())
+            );
+            assert_eq!(
+                resolve(parent, &agent_of(&tree.grandchild)),
+                Some(tree.grandchild.clone())
+            );
+        }
+        assert_eq!(
+            resolve(&tree.other_root, &agent_of(&tree.other_child)),
+            Some(tree.other_child.clone())
+        );
+
+        // agent 属于别的父线程：返回 None
+        assert_eq!(
+            resolve(&tree.newer_segment, &agent_of(&tree.other_child)),
+            None
+        );
+        assert_eq!(resolve(&tree.other_root, &agent_of(&tree.child)), None);
+        assert_eq!(resolve(&tree.other_root, &agent_of(&tree.grandchild)), None);
+        // 孤儿、没有父线程的子代理、根线程自己、不存在的 agent、父会话本身是子代理
+        assert_eq!(resolve(&tree.newer_segment, &agent_of(&tree.orphan)), None);
+        assert_eq!(resolve(&tree.newer_segment, &agent_of(&tree.review)), None);
+        assert_eq!(
+            resolve(&tree.newer_segment, &agent_of(&tree.older_segment)),
+            None
+        );
+        assert_eq!(resolve(&tree.newer_segment, "rollout-missing"), None);
+        assert_eq!(resolve(&tree.newer_segment, ""), None);
+        assert_eq!(resolve(&tree.child, &agent_of(&tree.grandchild)), None);
+        // 父会话文件不在
+        assert_eq!(
+            resolve(&temp.path().join("gone.jsonl"), &agent_of(&tree.child)),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_codex_rollout_marks_discovery_incomplete() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempdir().expect("tempdir");
+        let tree = subagent_tree(temp.path());
+        let sessions = scan_sessions_in_roots_with_titles(&tree.roots, &HashMap::new());
+        std::fs::set_permissions(&tree.orphan, std::fs::Permissions::from_mode(0o000))
+            .expect("chmod");
+        if std::fs::File::open(&tree.orphan).is_ok() {
+            // 以 root 运行时权限位不起作用，测不了
+            return;
+        }
+        let mut status = ScanStatus::default();
+        let found = subagent_rollouts_in(&tree.roots, &sessions, &mut status);
+        std::fs::set_permissions(&tree.orphan, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod back");
+        assert!(
+            status.incomplete,
+            "an unreadable rollout may belong to any parent"
+        );
+        assert_eq!(found.len(), 3, "readable rollouts are still returned");
     }
 
     #[test]

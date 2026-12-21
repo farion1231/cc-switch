@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::providers::{claude, utils::ScanStatus};
+use super::providers::{claude, codex, utils::ScanStatus};
 use super::SessionMeta;
 
 /// 一份子代理转录
@@ -39,6 +39,7 @@ pub(crate) struct ChildDiscovery {
 pub(crate) fn discover(sessions: &[SessionMeta]) -> ChildDiscovery {
     let mut found = ChildDiscovery::default();
     discover_claude(sessions, &mut found);
+    discover_codex(sessions, &mut found);
     found
 }
 
@@ -54,6 +55,7 @@ pub(crate) fn transcript_path(
 ) -> Option<PathBuf> {
     match provider_id {
         "claude" => claude::subagent_transcript_path(Path::new(parent_path), agent),
+        "codex" => codex::subagent_rollout_path(Path::new(parent_path), agent),
         _ => None,
     }
 }
@@ -87,4 +89,33 @@ fn discover_claude(sessions: &[SessionMeta], found: &mut ChildDiscovery) {
                 agent,
             }));
     }
+}
+
+/// Codex：遍历会话根目录，子代理 rollout 沿 `parent_thread_id` 挂到最上层父线程（见
+/// [`codex::subagent_rollouts`]）。读不了的目录或文件不知道属于哪个父会话，这时本轮全部
+/// Codex 父会话都记为子来源没读全。
+fn discover_codex(sessions: &[SessionMeta], found: &mut ChildDiscovery) {
+    let mut status = ScanStatus::default();
+    let rollouts = codex::subagent_rollouts(sessions, &mut status);
+    if status.incomplete {
+        found.incomplete_parents.extend(
+            sessions
+                .iter()
+                .filter(|session| session.provider_id == "codex")
+                .filter_map(|session| {
+                    let parent_path = session.source_path.clone()?;
+                    Some((session.provider_id.clone(), parent_path))
+                }),
+        );
+    }
+    found.sources.extend(
+        rollouts
+            .into_iter()
+            .map(|(parent_path, path, agent)| ChildSource {
+                provider_id: "codex".to_string(),
+                source_path: path.to_string_lossy().into_owned(),
+                parent_path,
+                agent,
+            }),
+    );
 }
