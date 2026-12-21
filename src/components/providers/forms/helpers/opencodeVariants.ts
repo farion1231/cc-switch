@@ -28,8 +28,15 @@ export const OPENCODE_SUMMARY_OPTIONS = [
 
 export const OPENCODE_DEFAULT_INCLUDE_ITEM = "reasoning.encrypted_content";
 
-const ANTHROPIC_EFFORT_LEVELS = ["low", "medium", "high", "max"] as const;
-const GOOGLE_GEMINI3_LEVELS = ["minimal", "low", "medium", "high"] as const;
+const ANTHROPIC_ADAPTIVE_46_LEVELS = ["low", "medium", "high", "max"] as const;
+const ANTHROPIC_ADAPTIVE_47_PLUS_LEVELS = [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+const ANTHROPIC_LEGACY_LEVELS = ["low", "medium", "high", "max"] as const;
 const GOOGLE_GEMINI25_LEVELS = ["low", "medium", "high"] as const;
 
 const ANTHROPIC_LEGACY_BUDGETS: Record<string, number> = {
@@ -45,47 +52,141 @@ const GOOGLE_GEMINI25_BUDGETS: Record<string, number> = {
   high: 24576,
 };
 
-// Matches `uses_adaptive_thinking` in src-tauri/src/proxy/thinking_optimizer.rs.
-const ANTHROPIC_ADAPTIVE_MARKERS = [
-  "fable-5",
-  "mythos-5",
-  "mythos-preview",
-  "sonnet-5",
-  "opus-5",
-  "opus-4-8",
-  "opus-4-7",
-  "opus-4-6",
-  "sonnet-4-6",
-] as const;
+const GEMINI_NON_CHAT_SEGMENTS = new Set([
+  "image",
+  "tts",
+  "live",
+  "audio",
+  "transcribe",
+  "translate",
+  "embedding",
+]);
 
-function normalizeModelId(modelId?: string): string {
-  return (modelId ?? "").trim().toLowerCase().replace(/\./g, "-");
+const GEMINI_TIER_SUFFIXES = new Set(["minimal", "low", "medium", "high"]);
+
+type AnthropicThinkingTier = "adaptive-47+" | "adaptive-46" | "legacy";
+
+function stripProviderPrefix(modelId?: string): string {
+  const raw = (modelId ?? "").trim();
+  const lastSlash = raw.lastIndexOf("/");
+  return (lastSlash >= 0 ? raw.slice(lastSlash + 1) : raw).toLowerCase();
 }
 
-function isAdaptiveAnthropicModel(modelId?: string): boolean {
-  const normalized = normalizeModelId(modelId);
-  return ANTHROPIC_ADAPTIVE_MARKERS.some((marker) =>
-    normalized.includes(marker),
+/**
+ * Classifies Claude models by version:
+ * - >= 4.7 (including 5.x Opus/Sonnet/Haiku/Fable/Mythos & Mythos Preview):
+ *   adaptive thinking (`display: "summarized"`) with 5 effort levels (`low..max` incl. `xhigh`).
+ * - 4.6 (`opus-4-6`, `sonnet-4-6`, `haiku-4-6`):
+ *   adaptive thinking (`display: "summarized"`) with 4 effort levels (`low..max`).
+ * - Explicit legacy thinking models (4.0..4.5, 3.7):
+ *   budget-based `thinking: { type: "enabled", budgetTokens }`.
+ * - Unrecognized aliases or older non-thinking models return `null` (no guessed defaults).
+ */
+function parseAnthropicThinkingTier(
+  modelId?: string,
+): AnthropicThinkingTier | null {
+  const normalized = stripProviderPrefix(modelId).replace(/\./g, "-");
+  if (!normalized) return null;
+  if (normalized.includes("mythos-preview")) return "adaptive-47+";
+
+  // Match `<family>-<major>[-<minor>]` (both components capped at 1-2 digits with
+  // `(?!\d)` so date stamps like `claude-3-7-sonnet-20250219` or
+  // `claude-sonnet-4-20250514` are never parsed as version numbers)
+  // or legacy `claude-<major>[-<minor>]-<family>`.
+  const modernMatch = normalized.match(
+    /(?:^|[-_])(?:opus|sonnet|haiku|fable|mythos)-(\d{1,2})(?!\d)(?:-(\d{1,2})(?!\d))?/,
   );
-}
-
-function isLegacyAnthropicModel(modelId?: string): boolean {
-  const normalized = normalizeModelId(modelId);
-  if (!normalized || isAdaptiveAnthropicModel(normalized)) return false;
-  return (
-    normalized.includes("claude-") ||
-    normalized.includes("sonnet-") ||
-    normalized.includes("opus-") ||
-    normalized.includes("haiku-")
+  const legacyMatch = normalized.match(
+    /(?:^|[-_])claude-(\d{1,2})(?!\d)(?:-(\d{1,2})(?!\d))?-(?:opus|sonnet|haiku)/,
   );
+  const match = modernMatch ?? legacyMatch;
+  if (!match) return null;
+
+  const major = Number(match[1]);
+  const minor = match[2] !== undefined ? Number(match[2]) : 0;
+
+  if (major > 4 || (major === 4 && minor >= 7)) return "adaptive-47+";
+  if (major === 4 && minor === 6) return "adaptive-46";
+  if ((major === 4 && minor <= 5) || (major === 3 && minor >= 7)) {
+    return "legacy";
+  }
+  return null;
 }
 
-function isGemini25Model(modelId?: string): boolean {
-  return /gemini[-_.\s]?2\.5/i.test(modelId ?? "");
-}
+type GeminiThinkingProfile =
+  | { kind: "level"; levels: readonly string[] }
+  | { kind: "budget" };
 
-function isGemini3PlusModel(modelId?: string): boolean {
-  return /gemini[-_.\s]?[3-9]/i.test(modelId ?? "");
+/**
+ * Mirrors `gemini_thinking_control` in `src-tauri/src/proxy/providers/transform_gemini.rs`:
+ * - Gemini 3+: `thinkingLevel`, defaulting to `low / medium / high` (`3.0 Pro` omits `medium`);
+ *   `minimal` is added only for confirmed models (`3.0 Flash`, `3.6 Flash`, and `flash-lite`).
+ * - Gemini 2.5 Pro / Flash: `thinkingBudget` (`low / medium / high`).
+ * - Non-chat models, tier-suffixed aliases (e.g. `gemini-3-pro-high`), and unrecognized
+ *   model names return `null` (no guessed defaults).
+ */
+function parseGeminiThinkingProfile(
+  modelId?: string,
+): GeminiThinkingProfile | null {
+  const name = stripProviderPrefix(modelId);
+  if (!name.startsWith("gemini-")) return null;
+
+  const segments = name.split("-");
+  if (segments.some((segment) => GEMINI_NON_CHAT_SEGMENTS.has(segment))) {
+    return null;
+  }
+  if (GEMINI_TIER_SUFFIXES.has(segments[segments.length - 1] ?? "")) {
+    return null;
+  }
+
+  const rest = name.slice("gemini-".length);
+  const dashIndex = rest.indexOf("-");
+  if (dashIndex <= 0) return null;
+
+  const version = rest.slice(0, dashIndex);
+  const family = rest.slice(dashIndex + 1);
+  const versionParts = version.split(".");
+  if (versionParts.length > 2) return null;
+
+  const major = Number(versionParts[0]);
+  const minor = versionParts.length === 2 ? Number(versionParts[1]) : 0;
+  if (
+    !Number.isInteger(major) ||
+    !Number.isInteger(minor) ||
+    major < 0 ||
+    minor < 0
+  ) {
+    return null;
+  }
+
+  if (major >= 3) {
+    const supportsMinimal =
+      family.startsWith("flash-lite") ||
+      (family.startsWith("flash") &&
+        major === 3 &&
+        (minor === 0 || minor === 6));
+    const supportsMedium = !(
+      major === 3 &&
+      minor === 0 &&
+      family.startsWith("pro")
+    );
+    const levels: string[] = [];
+    if (supportsMinimal) levels.push("minimal");
+    levels.push("low");
+    if (supportsMedium) levels.push("medium");
+    levels.push("high");
+    return { kind: "level", levels };
+  }
+
+  if (
+    major === 2 &&
+    minor === 5 &&
+    (family.startsWith("pro") || family.startsWith("flash"))
+  ) {
+    return { kind: "budget" };
+  }
+
+  return null;
 }
 
 export interface OpencodeVariantProfile {
@@ -136,23 +237,39 @@ export function getOpencodeVariantProfile(
             : {},
       };
 
-    case "@ai-sdk/anthropic":
-      if (isAdaptiveAnthropicModel(modelId)) {
+    case "@ai-sdk/anthropic": {
+      const tier = parseAnthropicThinkingTier(modelId);
+      if (tier === "adaptive-47+") {
         return {
-          presetLevels: ANTHROPIC_EFFORT_LEVELS,
-          packageDefaults: ANTHROPIC_EFFORT_LEVELS,
+          presetLevels: ANTHROPIC_ADAPTIVE_47_PLUS_LEVELS,
+          packageDefaults: ANTHROPIC_ADAPTIVE_47_PLUS_LEVELS,
           createConfig: (level) =>
-            (ANTHROPIC_EFFORT_LEVELS as readonly string[]).includes(level)
+            (ANTHROPIC_ADAPTIVE_47_PLUS_LEVELS as readonly string[]).includes(
+              level,
+            )
               ? {
-                  thinking: { type: "adaptive" },
+                  thinking: { type: "adaptive", display: "summarized" },
                   effort: level,
                 }
               : {},
         };
       }
-      if (isLegacyAnthropicModel(modelId)) {
+      if (tier === "adaptive-46") {
         return {
-          presetLevels: ANTHROPIC_EFFORT_LEVELS,
+          presetLevels: ANTHROPIC_ADAPTIVE_46_LEVELS,
+          packageDefaults: ANTHROPIC_ADAPTIVE_46_LEVELS,
+          createConfig: (level) =>
+            (ANTHROPIC_ADAPTIVE_46_LEVELS as readonly string[]).includes(level)
+              ? {
+                  thinking: { type: "adaptive", display: "summarized" },
+                  effort: level,
+                }
+              : {},
+        };
+      }
+      if (tier === "legacy") {
+        return {
+          presetLevels: ANTHROPIC_LEGACY_LEVELS,
           packageDefaults: ["high", "max"],
           createConfig: (level) => {
             const budgetTokens = ANTHROPIC_LEGACY_BUDGETS[level];
@@ -166,9 +283,11 @@ export function getOpencodeVariantProfile(
         presetLevels: [],
         createConfig: () => ({}),
       };
+    }
 
-    case "@ai-sdk/google":
-      if (isGemini25Model(modelId)) {
+    case "@ai-sdk/google": {
+      const gemini = parseGeminiThinkingProfile(modelId);
+      if (gemini?.kind === "budget") {
         return {
           presetLevels: GOOGLE_GEMINI25_LEVELS,
           createConfig: (level) => {
@@ -179,12 +298,12 @@ export function getOpencodeVariantProfile(
           },
         };
       }
-      if (isGemini3PlusModel(modelId)) {
+      if (gemini?.kind === "level") {
         return {
-          presetLevels: GOOGLE_GEMINI3_LEVELS,
-          packageDefaults: GOOGLE_GEMINI3_LEVELS,
+          presetLevels: gemini.levels,
+          packageDefaults: gemini.levels,
           createConfig: (level) =>
-            (GOOGLE_GEMINI3_LEVELS as readonly string[]).includes(level)
+            gemini.levels.includes(level)
               ? {
                   thinkingConfig: {
                     includeThoughts: true,
@@ -198,6 +317,7 @@ export function getOpencodeVariantProfile(
         presetLevels: [],
         createConfig: () => ({}),
       };
+    }
 
     default:
       // Includes @ai-sdk/amazon-bedrock (uses reasoningConfig) and unknown custom packages.

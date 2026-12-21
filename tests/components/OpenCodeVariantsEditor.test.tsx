@@ -118,48 +118,104 @@ describe("opencodeVariants helpers", () => {
       reasoningEffort: "high",
     });
 
-    // Anthropic adaptive models: thinking.type=adaptive + effort, only low..max
-    const adaptiveAnthropic = getOpencodeVariantProfile(
-      "@ai-sdk/anthropic",
-      "claude-sonnet-4-6",
-    );
-    expect(adaptiveAnthropic.presetLevels).toEqual([
-      "low",
-      "medium",
-      "high",
-      "max",
-    ]);
-    expect(adaptiveAnthropic.createConfig("high")).toEqual({
-      thinking: { type: "adaptive" },
-      effort: "high",
-    });
-    expect(adaptiveAnthropic.createConfig("none")).toEqual({});
+    // Anthropic 4.6 models: adaptive + display: "summarized", 4 levels (no xhigh)
+    for (const model of ["claude-sonnet-4-6", "claude-opus-4-6"] as const) {
+      const profile = getOpencodeVariantProfile("@ai-sdk/anthropic", model);
+      expect(profile.presetLevels).toEqual(["low", "medium", "high", "max"]);
+      expect(profile.createConfig("high")).toEqual({
+        thinking: { type: "adaptive", display: "summarized" },
+        effort: "high",
+      });
+      expect(profile.createConfig("xhigh")).toEqual({});
+      expect(profile.createConfig("none")).toEqual({});
+    }
 
-    // Anthropic legacy models: budget-based enabled thinking
-    const legacyAnthropic = getOpencodeVariantProfile(
-      "@ai-sdk/anthropic",
+    // Anthropic >= 4.7 models (including Haiku 5.5, Opus 4.7/4.8, 5.x, Mythos Preview):
+    // adaptive + display: "summarized", 5 levels including xhigh
+    for (const model of [
+      "claude-haiku-5-5",
+      "claude-opus-4-7",
+      "claude-opus-4-8",
+      "claude-opus-5-5",
+      "claude-mythos-preview",
+    ] as const) {
+      const profile = getOpencodeVariantProfile("@ai-sdk/anthropic", model);
+      expect(profile.presetLevels).toEqual([
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+      ]);
+      expect(profile.createConfig("xhigh")).toEqual({
+        thinking: { type: "adaptive", display: "summarized" },
+        effort: "xhigh",
+      });
+      expect(profile.createConfig("none")).toEqual({});
+    }
+
+    // Anthropic explicit legacy thinking models (<= 4.5, 3.7): budget-based enabled thinking
+    for (const model of [
       "claude-opus-4-5-20251101",
-    );
-    expect(legacyAnthropic.presetLevels).toEqual([
-      "low",
-      "medium",
-      "high",
-      "max",
-    ]);
-    expect(legacyAnthropic.createConfig("high")).toEqual({
-      thinking: { type: "enabled", budgetTokens: 16000 },
-    });
+      "claude-sonnet-4-20250514",
+      "claude-3-7-sonnet-20250219",
+    ] as const) {
+      const legacyAnthropic = getOpencodeVariantProfile(
+        "@ai-sdk/anthropic",
+        model,
+      );
+      expect(legacyAnthropic.presetLevels).toEqual([
+        "low",
+        "medium",
+        "high",
+        "max",
+      ]);
+      expect(legacyAnthropic.createConfig("high")).toEqual({
+        thinking: { type: "enabled", budgetTokens: 16000 },
+      });
+    }
 
-    // Google Gemini 3+: thinkingLevel, only minimal..high (no none/max)
-    const gemini3 = getOpencodeVariantProfile(
+    // Google Gemini 3.7 / 3.8 Flash and Gemini 4 Argon / Carbon: low..high only (no minimal)
+    for (const model of [
+      "gemini-3.8-flash",
+      "gemini-3.7-flash",
+      "gemini-4-argon",
+      "gemini-4-carbon",
+    ] as const) {
+      const profile = getOpencodeVariantProfile("@ai-sdk/google", model);
+      expect(profile.presetLevels).toEqual(["low", "medium", "high"]);
+      expect(profile.createConfig("medium")).toEqual({
+        thinkingConfig: { includeThoughts: true, thinkingLevel: "medium" },
+      });
+      expect(profile.createConfig("minimal")).toEqual({});
+      expect(profile.createConfig("max")).toEqual({});
+    }
+
+    // Google Gemini 3 Pro: low and high only (no minimal, no medium)
+    const gemini3Pro = getOpencodeVariantProfile(
       "@ai-sdk/google",
-      "gemini-3.6-flash",
+      "gemini-3-pro",
     );
-    expect(gemini3.presetLevels).toEqual(["minimal", "low", "medium", "high"]);
-    expect(gemini3.createConfig("medium")).toEqual({
-      thinkingConfig: { includeThoughts: true, thinkingLevel: "medium" },
-    });
-    expect(gemini3.createConfig("max")).toEqual({});
+    expect(gemini3Pro.presetLevels).toEqual(["low", "high"]);
+    expect(gemini3Pro.createConfig("medium")).toEqual({});
+
+    // Google confirmed minimal-capable models: 3.0 Flash, 3.6 Flash, Flash-Lite
+    for (const model of [
+      "gemini-3-flash",
+      "gemini-3.6-flash",
+      "gemini-3.8-flash-lite",
+    ] as const) {
+      const profile = getOpencodeVariantProfile("@ai-sdk/google", model);
+      expect(profile.presetLevels).toEqual([
+        "minimal",
+        "low",
+        "medium",
+        "high",
+      ]);
+      expect(profile.createConfig("minimal")).toEqual({
+        thinkingConfig: { includeThoughts: true, thinkingLevel: "minimal" },
+      });
+    }
 
     // Google Gemini 2.5: thinkingBudget instead of thinkingLevel
     const gemini25 = getOpencodeVariantProfile(
@@ -171,10 +227,13 @@ describe("opencodeVariants helpers", () => {
       thinkingConfig: { includeThoughts: true, thinkingBudget: 24576 },
     });
 
-    // Bedrock & unrecognized models/packages: no guessed defaults
+    // Bedrock, non-thinking legacy Claude, non-chat/tiered Gemini, and unrecognized models: no guessed defaults
     for (const [pkg, model] of [
       ["@ai-sdk/amazon-bedrock", "global.anthropic.claude-opus-5"],
+      ["@ai-sdk/anthropic", "claude-3-5-sonnet"],
       ["@ai-sdk/anthropic", "my-custom-alias"],
+      ["@ai-sdk/google", "gemini-3-pro-high"],
+      ["@ai-sdk/google", "gemini-2.5-flash-image"],
       ["@ai-sdk/google", "custom-google-model"],
       ["@custom/sdk", "any-model"],
     ] as const) {
@@ -214,21 +273,38 @@ describe("opencodeVariants helpers", () => {
       hasAllPresetOpencodeVariants(filled, OPENCODE_STANDARD_VARIANT_LEVELS),
     ).toBe(true);
 
-    // Anthropic fill only generates low..max with adaptive thinking + effort
-    const anthropicFilled = fillStandardOpencodeVariants(
+    // Anthropic 4.6 fill generates 4 levels; 4.7+ (e.g. Haiku 5.5) generates 5 levels incl. xhigh
+    const anthropic46Filled = fillStandardOpencodeVariants(
       undefined,
       "@ai-sdk/anthropic",
       "claude-opus-4-6",
     );
-    expect(Object.keys(anthropicFilled)).toEqual([
+    expect(Object.keys(anthropic46Filled)).toEqual([
       "low",
       "medium",
       "high",
       "max",
     ]);
-    expect(anthropicFilled.high).toEqual({
-      thinking: { type: "adaptive" },
+    expect(anthropic46Filled.high).toEqual({
+      thinking: { type: "adaptive", display: "summarized" },
       effort: "high",
+    });
+
+    const haiku55Filled = fillStandardOpencodeVariants(
+      undefined,
+      "@ai-sdk/anthropic",
+      "claude-haiku-5-5",
+    );
+    expect(Object.keys(haiku55Filled)).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    expect(haiku55Filled.xhigh).toEqual({
+      thinking: { type: "adaptive", display: "summarized" },
+      effort: "xhigh",
     });
   });
 
