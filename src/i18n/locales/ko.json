@@ -4663,7 +4663,6 @@
     "desktopNotConnected": "연결되지 않음",
     "newVersion": "새 버전 {{version}} 사용 가능",
     "notDetected": "감지되지 않음",
-    "manageInstallations": "관리",
     "cliVersionChoice": "사용할 버전",
     "cliChoiceTerminalNote": "CC Switch 내부 호출에만 적용되며 '터미널 열기'에는 영향을 주지 않습니다",
     "cliUsingAutomatic": "{{channel}} 자동 사용",
@@ -4677,7 +4676,6 @@
     "cliDisabled": "비활성화됨",
     "cliPreferred": "기본",
     "cliPreferenceFailed": "CLI 기본 설정을 저장하지 못했습니다",
-    "inspectInstallations": "설치 상세 보기",
     "updateTarget": "업데이트 대상",
     "desktopSelfUpdates": "데스크톱 앱에서 업데이트합니다",
     "repairInstallation": "복구",
@@ -4693,9 +4691,7 @@
     "updateNeedsNode": "새 버전 {{version}}에는 Node {{required}}가 필요하지만 이 설치는 Node {{current}}을(를) 사용합니다. 먼저 Node를 업그레이드하세요.",
     "toolQueued": "대기 중, 다른 앱의 작업이 끝나기를 기다리는 중입니다",
     "toolElapsed": "{{time}} 경과",
-    "wslFlag": "플래그",
-    "otherInstalls": "추가 설치 {{count}}개",
-    "installsFound": "설치 항목 {{count}}개를 찾았습니다."
+    "wslFlag": "플래그"
   },
   "appPage": {
     "moreActions": "{{name}}에 대한 추가 작업",

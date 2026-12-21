@@ -192,23 +192,16 @@ describe("AppsPage uninstall flows", () => {
     );
     const user = userEvent.setup();
     await renderApps();
-    await user.click(rowMenu("Qoder CLI CN"));
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
-    const details = within(
-      await card("Qoder CLI CN").findByRole("region", {
-        name: "appsPage.inspectInstallations",
-      }),
-    );
-    expect(details.getByText(chinaPlan.path)).toBeVisible();
+    const qoderRow = card("Qoder CLI CN");
+    expect(qoderRow.getByText(chinaPlan.path)).toBeVisible();
     const globalCopy = within(
-      details.getByText(globalPlan.path).closest("li")!,
+      qoderRow.getByText(globalPlan.path).closest("[data-install-row]")!,
     );
     await user.click(
-      globalCopy.getByRole("button", { name: "settings.toolUninstall" }),
+      globalCopy.getByRole("button", { name: "appPage.moreActions" }),
+    );
+    await user.click(
+      await screen.findByRole("menuitem", { name: "settings.toolUninstall" }),
     );
     const dialog = within(await screen.findByRole("dialog"));
     expect(await dialog.findByText(globalPlan.path)).toBeVisible();
@@ -226,7 +219,7 @@ describe("AppsPage uninstall flows", () => {
     );
     expect(mocks.runToolLifecycleAction).toHaveBeenCalledTimes(1);
     expect(mocks.autoSaveSettings).not.toHaveBeenCalled();
-    expect(details.getByText(chinaPlan.path)).toBeVisible();
+    expect(qoderRow.getByText(chinaPlan.path)).toBeVisible();
   });
 
   it("discards a cancelled preview instead of showing it for another tool", async () => {
@@ -590,18 +583,14 @@ describe("AppsPage uninstall flows", () => {
     await renderApps();
     const app = card("Codex");
     const user = userEvent.setup();
-    await user.click(
-      await app.findByRole("button", { name: "appPage.moreActions" }),
+    const npmRow = within(
+      (await app.findByText(npm.path)).closest("[data-install-row]")!,
     );
     await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
+      npmRow.getByRole("button", { name: "appPage.moreActions" }),
     );
     await user.click(
-      await within(
-        app.getByRole("region", { name: "appsPage.inspectInstallations" }),
-      ).findByRole("button", { name: "settings.toolUninstall" }),
+      await screen.findByRole("menuitem", { name: "settings.toolUninstall" }),
     );
     const dialog = within(await screen.findByRole("dialog"));
     expect(await dialog.findByText(npm.path)).toBeVisible();
@@ -661,22 +650,9 @@ describe("AppsPage uninstall flows", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitForOverlayTransition();
     await waitFor(() => expect(rowMenu("Claude Code")).toBeEnabled());
-    const user = userEvent.setup();
-    await user.click(rowMenu("Claude Code"));
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
-    const details = within(
-      await card("Claude Code").findByRole("region", {
-        name: "appsPage.inspectInstallations",
-      }),
-    );
     expect(
-      await details.findByRole("button", { name: "settings.toolUninstall" }),
-    ).toBeEnabled();
-    expect(details.getByText("C:/remaining/claude.exe")).toBeInTheDocument();
+      card("Claude Code").getByText("C:/remaining/claude.exe"),
+    ).toBeInTheDocument();
     expect(mocks.warning).not.toHaveBeenCalled();
   });
 

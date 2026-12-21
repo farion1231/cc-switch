@@ -686,10 +686,7 @@ export function useToolUpdatesAvailable(
   );
 }
 
-export function useToolManagement(
-  expanded: Partial<Record<ToolName, boolean>> = {},
-  qoderTool: QoderTool = "qoder",
-) {
+export function useToolManagement(qoderTool: QoderTool = "qoder") {
   const { t } = useTranslation();
   const {
     toolVersionsCache,
@@ -784,6 +781,7 @@ export function useToolManagement(
       isPrereleaseVersion(info?.latest_version) &&
       isUpdateAvailable(info?.version, info?.latest_version);
     const checkLatest = checkIndependentUpdates || pinPrerelease;
+    const hasDesktopInstallation = Boolean(info?.desktop_installation);
     return {
       tool,
       report,
@@ -791,11 +789,18 @@ export function useToolManagement(
       detectedInstalls,
       checkIndependentUpdates,
       checkLatest,
+      hasDesktopInstallation,
     };
   });
   const installationUpdates = useQueries({
     queries: installationInputs.map(
-      ({ tool, detectedInstalls, usesWsl, checkLatest }) => ({
+      ({
+        tool,
+        detectedInstalls,
+        usesWsl,
+        checkLatest,
+        hasDesktopInstallation,
+      }) => ({
         queryKey: [
           "tool-installation-updates",
           tool,
@@ -811,8 +816,10 @@ export function useToolManagement(
           settingsApi.getToolInstallationUpdates(tool, undefined, checkLatest),
         enabled:
           !usesWsl &&
-          (Boolean(expanded[tool]) ||
-            (!isOtherQoderEdition(tool, qoderTool) && checkLatest)),
+          ((!isOtherQoderEdition(tool, qoderTool) &&
+            (checkLatest || hasDesktopInstallation)) ||
+            (isOtherQoderEdition(tool, qoderTool) &&
+              (detectedInstalls?.length ?? 0) > 0)),
         staleTime: 30_000,
         retry: false,
       }),

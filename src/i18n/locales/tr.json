@@ -4571,7 +4571,6 @@
     "desktopNotConnected": "Bağlı değil",
     "newVersion": "{{version}} mevcut",
     "notDetected": "Algılanamadı",
-    "manageInstallations": "Yönet",
     "cliVersionChoice": "CLI sürümü",
     "cliChoiceTerminalNote": "Yalnızca CC Switch içi çağrılar için geçerlidir; \"Terminali Aç\" işlemini etkilemez",
     "cliUsingAutomatic": "Otomatik: {{channel}}",
@@ -4585,7 +4584,6 @@
     "cliDisabled": "Devre dışı",
     "cliPreferred": "Varsayılan",
     "cliPreferenceFailed": "CLI tercihi kaydedilemedi",
-    "inspectInstallations": "Kurulumları görüntüle",
     "updateTarget": "Güncelleme hedefi",
     "desktopSelfUpdates": "Masaüstü uygulamasında güncellenir",
     "repairInstallation": "Onar",
@@ -4606,9 +4604,7 @@
     "agyDesktopHelp": "Antigravity Desktop kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.gemini/config altındaki MCP, Skills ve istem yapılandırmasını Antigravity CLI ile ve kenar çubuğundaki aynı Antigravity girişini paylaşır; bu girişi yukarıdaki Antigravity satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
     "dshDesktopHelp": "DeepSeek Harness Desktop, birlikte gelen dsh CLI ile birlikte kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.dsh altındaki yapılandırma, MCP, Skills ve istem ayarlarını DeepSeek Harness CLI ile ve kenar çubuğundaki aynı DeepSeek Harness girişini paylaşır; bu girişi yukarıdaki DeepSeek Harness satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
     "opencodeDesktopHelp": "OpenCode Desktop, birlikte gelen opencode-cli ile birlikte kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.config/opencode altındaki yapılandırma, MCP, Skills ve istem ayarlarını OpenCode CLI ile ve kenar çubuğundaki aynı OpenCode girişini paylaşır; bu girişi yukarıdaki OpenCode satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
-    "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır.",
-    "otherInstalls": "{{count}} daha fazla yükleme",
-    "installsFound": "{{count}} kurulum bulundu"
+    "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır."
   },
   "appPage": {
     "moreActions": "{{name}} için diğer işlemler",

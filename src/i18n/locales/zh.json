@@ -4663,7 +4663,6 @@
     "desktopNotConnected": "未接入",
     "newVersion": "有新版本 {{version}}",
     "notDetected": "未检测到",
-    "manageInstallations": "管理",
     "cliVersionChoice": "使用版本",
     "cliChoiceTerminalNote": "仅影响 CC Switch 内部调用，不影响“打开终端”",
     "cliUsingAutomatic": "自动使用 {{channel}}",
@@ -4677,7 +4676,6 @@
     "cliDisabled": "已禁用",
     "cliPreferred": "默认",
     "cliPreferenceFailed": "无法保存 CLI 首选",
-    "inspectInstallations": "查看安装详情",
     "updateTarget": "升级目标",
     "desktopSelfUpdates": "由桌面应用自行管理更新",
     "repairInstallation": "修复",
@@ -4693,9 +4691,7 @@
     "updateNeedsNode": "新版本 {{version}} 要求 Node {{required}}，这处安装用的是 Node {{current}}，需要先升级 Node。",
     "toolQueued": "排队中，等前一个应用完成",
     "toolElapsed": "已用 {{time}}",
-    "wslFlag": "标志",
-    "otherInstalls": "另有 {{count}} 处安装",
-    "installsFound": "检测到 {{count}} 处安装"
+    "wslFlag": "标志"
   },
   "appPage": {
     "moreActions": "{{name}} 的更多操作",

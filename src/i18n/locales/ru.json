@@ -4661,7 +4661,6 @@
     "desktopNotConnected": "Не подключено",
     "newVersion": "Доступна {{version}}",
     "notDetected": "Не обнаружено",
-    "manageInstallations": "Управлять",
     "cliVersionChoice": "Версия CLI",
     "cliChoiceTerminalNote": "Влияет только на внутренние вызовы CC Switch и не затрагивает «Открыть терминал»",
     "cliUsingAutomatic": "Автовыбор: {{channel}}",
@@ -4675,7 +4674,6 @@
     "cliDisabled": "Отключено",
     "cliPreferred": "Основной",
     "cliPreferenceFailed": "Не удалось сохранить настройку CLI",
-    "inspectInstallations": "Показать установки",
     "updateTarget": "Цель обновления",
     "desktopSelfUpdates": "Обновляется в настольном приложении",
     "repairInstallation": "Восстановить",
@@ -4691,9 +4689,7 @@
     "updateNeedsNode": "Для {{version}} требуется Node {{required}}, но эта установка работает на Node {{current}}. Сначала обновите Node.",
     "toolQueued": "В очереди, ждёт завершения другого приложения",
     "toolElapsed": "Прошло {{time}}",
-    "wslFlag": "Флаг",
-    "otherInstalls": "Других установок: {{count}}",
-    "installsFound": "Найдено установок: {{count}}"
+    "wslFlag": "Флаг"
   },
   "appPage": {
     "moreActions": "Другие действия для {{name}}",

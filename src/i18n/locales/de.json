@@ -4663,7 +4663,6 @@
     "desktopNotConnected": "Nicht verbunden",
     "newVersion": "{{version}} verfügbar",
     "notDetected": "Nicht erkannt",
-    "manageInstallations": "Verwalten",
     "cliVersionChoice": "CLI-Version",
     "cliChoiceTerminalNote": "Gilt nur für interne Aufrufe von CC Switch; beeinflusst „Terminal öffnen“ nicht",
     "cliUsingAutomatic": "Automatisch: {{channel}}",
@@ -4677,7 +4676,6 @@
     "cliDisabled": "Deaktiviert",
     "cliPreferred": "Standard",
     "cliPreferenceFailed": "CLI-Einstellung konnte nicht gespeichert werden",
-    "inspectInstallations": "Installationen anzeigen",
     "updateTarget": "Updateziel",
     "desktopSelfUpdates": "Aktualisierung in der Desktop-App",
     "repairInstallation": "Reparieren",
@@ -4693,9 +4691,7 @@
     "updateNeedsNode": "{{version}} erfordert Node {{required}}, diese Installation läuft aber mit Node {{current}}. Aktualisieren Sie zuerst Node.",
     "toolQueued": "In der Warteschlange, wartet auf eine andere App",
     "toolElapsed": "{{time}} vergangen",
-    "wslFlag": "Flag",
-    "otherInstalls": "{{count}} weitere Installation(en)",
-    "installsFound": "{{count}} Installationen gefunden"
+    "wslFlag": "Flag"
   },
   "appPage": {
     "moreActions": "Weitere Aktionen für {{name}}",

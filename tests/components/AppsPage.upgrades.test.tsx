@@ -1195,18 +1195,14 @@ describe("AppsPage concurrent CLI upgrades", () => {
           expect.anything(),
         );
         fireEvent.click(dialog.getByRole("button", { name: "common.close" }));
-        if (withDesktop) {
-          fireEvent.click(
-            card("Codex").getByRole("button", {
-              name: "appsPage.otherInstalls",
-            }),
-          );
-        }
+        const newPathNodes = await card("Codex").findAllByText(newPath);
+        expect(newPathNodes.length).toBeGreaterThan(0);
+        const newInstallRow = newPathNodes[0].closest("[data-install-row]");
         expect(
-          (await card("Codex").findAllByText(newPath)).length,
-        ).toBeGreaterThan(0);
-        expect(
-          card("Codex").getByRole("button", {
+          within(
+            (newInstallRow ??
+              newPathNodes[0].closest("[data-tool-row]")) as HTMLElement,
+          ).getByRole("button", {
             name: "appPage.moreActions",
           }),
         ).toBeInTheDocument();

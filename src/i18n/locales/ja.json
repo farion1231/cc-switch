@@ -4663,7 +4663,6 @@
     "desktopNotConnected": "未接続",
     "newVersion": "新しいバージョン {{version}}",
     "notDetected": "検出されませんでした",
-    "manageInstallations": "管理",
     "cliVersionChoice": "使用するバージョン",
     "cliChoiceTerminalNote": "CC Switch 内部からの呼び出しのみに適用され、「ターミナルを開く」には影響しません",
     "cliUsingAutomatic": "{{channel}} を自動使用",
@@ -4677,7 +4676,6 @@
     "cliDisabled": "無効",
     "cliPreferred": "既定",
     "cliPreferenceFailed": "CLI の設定を保存できませんでした",
-    "inspectInstallations": "インストールの詳細",
     "updateTarget": "更新対象",
     "desktopSelfUpdates": "デスクトップアプリ内で更新します",
     "repairInstallation": "修復",
@@ -4693,9 +4691,7 @@
     "updateNeedsNode": "{{version}} には Node {{required}} が必要ですが、このインストールは Node {{current}} で動いています。先に Node を更新してください。",
     "toolQueued": "順番待ち中（前のアプリの完了待ち）",
     "toolElapsed": "経過 {{time}}",
-    "wslFlag": "フラグ",
-    "otherInstalls": "ほかに {{count}} 件のインストール",
-    "installsFound": "{{count}} 件のインストールを検出"
+    "wslFlag": "フラグ"
   },
   "appPage": {
     "moreActions": "{{name}} のその他の操作",

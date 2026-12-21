@@ -1,7 +1,6 @@
 import {
   createContext,
   useContext,
-  useId,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -33,7 +32,6 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   AlertTriangle,
   ArrowUpCircle,
-  ChevronDown,
   Download,
   GripVertical,
   Info,
@@ -96,10 +94,7 @@ import {
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import { ToolUpgradeConfirmDialog } from "@/components/settings/ToolUpgradeConfirmDialog";
-import {
-  getToolInstallSourceLabel,
-  ToolInstallRow,
-} from "@/components/settings/ToolInstallRow";
+import { getToolInstallSourceLabel } from "@/components/settings/ToolInstallRow";
 import { ToolErrorMessage } from "@/components/settings/ToolErrorMessage";
 import { ToolUninstallConfirmDialog } from "./ToolUninstallConfirmDialog";
 import {
@@ -210,9 +205,6 @@ function formatCheckedAt(timestamp: number, locale: string): string {
  */
 export function AppsPage() {
   const { t, i18n } = useTranslation();
-  const [expanded, setExpanded] = useState<Partial<Record<ToolName, boolean>>>(
-    {},
-  );
   const [desktopInstalling, setDesktopInstalling] = useState(false);
   const { settings, updateSettings, autoSaveSettings } = useSettings({
     loadDirectories: false,
@@ -221,8 +213,7 @@ export function AppsPage() {
   // Qoder CLI 的国际版 / 国内版是同一个应用，这里只显示设置里选的那个版本
   const edition = qoderEdition(settings, i18n.language);
   const qoderTool = qoderToolId(edition);
-  const otherQoderTool = qoderTool === "qoder" ? "qodercn" : "qoder";
-  const tools = useToolManagement(expanded, qoderTool);
+  const tools = useToolManagement(qoderTool);
   const [savingEdition, setSavingEdition] = useState(false);
   const changeQoderEdition = async (next: QoderEdition) => {
     if (!settings || savingEdition || next === edition) return;
@@ -432,9 +423,7 @@ export function AppsPage() {
   useLayoutEffect(() => {
     const table = tableRef.current;
     if (!table) return;
-    const actions = Array.from(
-      table.querySelectorAll<HTMLElement>("[data-tool-actions]"),
-    );
+    let actions: HTMLElement[] = [];
     const updateActionWidth = () => {
       const width = Math.max(
         0,
@@ -442,12 +431,29 @@ export function AppsPage() {
       );
       table.style.setProperty("--apps-actions-width", `${Math.ceil(width)}px`);
     };
-    updateActionWidth();
-    // 按钮增减、文案或字体变化时同步整列，避免各行自行收缩后版本列错位。
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(updateActionWidth);
-    actions.forEach((action) => observer.observe(action));
-    return () => observer.disconnect();
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(updateActionWidth)
+        : null;
+    const observeActions = () => {
+      resizeObserver?.disconnect();
+      actions = Array.from(
+        table.querySelectorAll<HTMLElement>("[data-tool-actions]"),
+      );
+      actions.forEach((action) => resizeObserver?.observe(action));
+      updateActionWidth();
+    };
+    observeActions();
+    // 异步探测后单行会切换为多安装树状子行，需重新观察新挂载的操作列
+    const mutationObserver =
+      typeof MutationObserver !== "undefined"
+        ? new MutationObserver(observeActions)
+        : null;
+    mutationObserver?.observe(table, { childList: true, subtree: true });
+    return () => {
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+    };
   }, [sectionLayoutKey]);
 
   const [installCommandsFor, setInstallCommandsFor] = useState<{
@@ -462,17 +468,6 @@ export function AppsPage() {
     tool: ToolName;
     path?: string;
   } | null>(null);
-  // 「诊断安装冲突」（和升级后的自动补诊）有结果的行自动展开，否则点了诊断看起来没反应
-  const diagnosedTools = Object.keys(tools.toolDiagnostics) as ToolName[];
-  useEffect(() => {
-    if (diagnosedTools.length === 0) return;
-    setExpanded((prev) => {
-      const next = { ...prev };
-      for (const tool of diagnosedTools) next[tool] = true;
-      return next;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tools.toolDiagnostics]);
 
   const visibleApps: VisibleApps = {
     ...DEFAULT_VISIBLE_APPS,
@@ -668,16 +663,6 @@ export function AppsPage() {
           setInstallCommandsFor({ tool: row.tool, manualUpdate })
         }
         onUninstall={(tool, path) => setPendingUninstall({ tool, path })}
-        expanded={expanded[row.tool] ?? false}
-        onToggleExpanded={() =>
-          setExpanded((prev) => ({
-            ...prev,
-            [row.tool]: !prev[row.tool],
-            ...(row.tool === qoderTool && {
-              [otherQoderTool]: !prev[row.tool],
-            }),
-          }))
-        }
         visibility={visibilitySwitch(TOOL_APP_IDS[row.tool])}
         subRow={row.tool === qoderTool ? qoderEditionSubRow : undefined}
         companionDesktop={
@@ -1095,8 +1080,6 @@ function ToolRow({
   tools,
   onInstall,
   onUninstall,
-  expanded,
-  onToggleExpanded,
   visibility,
   subRow,
   companionDesktop,
@@ -1105,14 +1088,11 @@ function ToolRow({
   tools: ReturnType<typeof useToolManagement>;
   onInstall: (manualUpdate: boolean) => void;
   onUninstall: (tool: ToolName, path?: string) => void;
-  expanded: boolean;
-  onToggleExpanded: () => void;
   visibility: React.ReactNode;
   subRow?: React.ReactNode;
   companionDesktop?: CompanionDesktopInfo;
 }) {
   const { t } = useTranslation();
-  const installationPanelId = useId();
   const queryClient = useQueryClient();
   const info = tools.toolVersionByName.get(tool);
   const report: ToolInstallationReport | undefined =
@@ -1126,8 +1106,7 @@ function ToolRow({
     tools.lastCheckedAt,
     report?.installs.map(({ path, real_path }) => [path, real_path]),
   ] as const;
-  const preferredEnabled =
-    !usesWsl && (expanded || isToolPresent(info, report));
+  const preferredEnabled = !usesWsl && isToolPresent(info, report);
   const preferred = useQuery({
     queryKey: preferenceKey,
     queryFn: () => settingsApi.getPreferredToolInstallation(tool),
@@ -1181,7 +1160,6 @@ function ToolRow({
     : otherGroup?.updates.data?.length
       ? otherGroup.updates.data.map(({ installation }) => installation)
       : (otherGroup?.detectedInstalls ?? []);
-  const canInspect = Boolean(desktop || installs.length || otherCopies.length);
 
   const detailsByPath = new Map(
     installationUpdates.data?.map((entry) => [entry.installation.path, entry]),
@@ -1548,7 +1526,7 @@ function ToolRow({
     ) : null;
 
   const nodeLine =
-    !isVersionLoading && primaryNodeGap && !(expanded && copyNodeGap) ? (
+    !isVersionLoading && primaryNodeGap ? (
       <p className="flex items-start gap-1 text-caption text-warning-text">
         <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         {t("appsPage.updateNeedsNode", {
@@ -1691,13 +1669,11 @@ function ToolRow({
       <ToolErrorMessage message={info.error} />
     ) : null;
 
-  const loadingDetails = expanded && installationUpdates.isFetching;
   const shownPath = usesWsl
     ? undefined
     : usingBundled && desktop
       ? desktop.path
       : (primaryInstall?.path ?? desktop?.path);
-  const otherInstalls = Math.max(0, rows.length - 1);
   const selectionIssue =
     policy?.supported &&
     (!desktop || cliCopies.length > 0 || policy.selected_path) &&
@@ -1718,50 +1694,14 @@ function ToolRow({
   const rowMeta = progressMeta ? (
     progressMeta
   ) : policy?.supported && policy.selection === "disabled" ? (
-    <>
-      <span role="status" className="truncate text-warning-text">
-        {selectionIssue}
-      </span>
-      {canInspect && (
-        <button
-          type="button"
-          onClick={onToggleExpanded}
-          aria-expanded={expanded}
-          aria-controls={expanded ? installationPanelId : undefined}
-          className="inline-flex shrink-0 items-center gap-0.5 font-medium text-warning-text hover:underline"
-        >
-          {t("appsPage.manageInstallations")}
-          <ChevronDown
-            className={cn(
-              "h-3 w-3 transition-transform",
-              expanded && "rotate-180",
-            )}
-          />
-        </button>
-      )}
-    </>
+    <span role="status" className="truncate text-warning-text">
+      {selectionIssue}
+    </span>
   ) : shownPath ? (
     <>
       <span className="min-w-0 truncate font-mono" title={shownPath}>
         {shownPath}
       </span>
-      {otherInstalls > 0 && (
-        <button
-          type="button"
-          onClick={onToggleExpanded}
-          aria-expanded={expanded}
-          aria-controls={expanded ? installationPanelId : undefined}
-          className="inline-flex shrink-0 items-center gap-0.5 font-medium text-warning-text hover:underline"
-        >
-          {t("appsPage.otherInstalls", { count: otherInstalls })}
-          <ChevronDown
-            className={cn(
-              "h-3 w-3 transition-transform",
-              expanded && "rotate-180",
-            )}
-          />
-        </button>
-      )}
       {selectionIssue && (
         <span
           role="status"
@@ -1795,216 +1735,50 @@ function ToolRow({
       independent: otherGroup.checkIndependentUpdates,
     });
   }
+  const hasMultiInstall =
+    !usesWsl && (rows.length > 1 || otherCopies.length > 0);
+  const useTreeLayout = Boolean(companionDesktop) || hasMultiInstall;
   const showCliTerminalNote = Boolean(
     policy?.supported &&
       (versionSelector || selectionMessage || policy.disabled_paths.length > 0),
   );
-  const installationList =
-    expanded && canInspect ? (
-      <section
-        id={installationPanelId}
-        aria-label={t("appsPage.inspectInstallations")}
-        className="overflow-hidden rounded-control border border-border"
-      >
-        {(rows.length > 1 ||
-          selectionMessage ||
-          versionSelector ||
-          showCliTerminalNote ||
-          installationUpdates.isError) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-subtle px-3 py-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption">
-              <span className="font-medium text-fg-1">
-                {t("appsPage.installsFound", {
-                  count: rows.length + otherCopies.length,
-                })}
+  const controlsBar =
+    versionSelector ||
+    selectionMessage ||
+    showCliTerminalNote ||
+    installationUpdates.isError ? (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border/70 bg-subtle px-3 py-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption">
+          {selectionMessage ? (
+            <span role="status" className="text-fg-2">
+              {selectionMessage}
+            </span>
+          ) : (
+            versionSelector && (
+              <span className="font-medium text-fg-2">
+                {t("appsPage.cliVersionChoice")}
               </span>
-              {selectionMessage && (
-                <span role="status" className="text-fg-2">
-                  {selectionMessage}
-                </span>
-              )}
-            </div>
-            <div className="ms-auto flex items-center gap-2">
-              {versionSelector}
-              {installationUpdates.isError && (
-                <Button
-                  variant="quiet"
-                  size="compact"
-                  onClick={() => void installationUpdates.refetch()}
-                >
-                  {t("common.retry")}
-                </Button>
-              )}
-            </div>
-            {showCliTerminalNote && (
-              <p className="w-full text-caption text-fg-2">
-                {t("appsPage.cliChoiceTerminalNote")}
-              </p>
-            )}
-          </div>
+            )
+          )}
+        </div>
+        <div className="ms-auto flex items-center gap-2">
+          {versionSelector}
+          {installationUpdates.isError && (
+            <Button
+              variant="quiet"
+              size="compact"
+              onClick={() => void installationUpdates.refetch()}
+            >
+              {t("common.retry")}
+            </Button>
+          )}
+        </div>
+        {showCliTerminalNote && (
+          <p className="w-full text-caption text-fg-2">
+            {t("appsPage.cliChoiceTerminalNote")}
+          </p>
         )}
-        {installationGroups
-          .filter(({ copies }) => copies.length)
-          .map(({ owner, copies, details, independent }) => (
-            <div key={owner}>
-              {otherEdition && (
-                <h4 className="px-3 pt-2 text-caption font-medium text-fg-2">
-                  {t(
-                    owner === "qoder"
-                      ? "qoder.globalEdition"
-                      : "qoder.chinaEdition",
-                  )}
-                </h4>
-              )}
-              <ul className="divide-y divide-border bg-surface">
-                {copies.map((install) => {
-                  const detail = details.get(install.path);
-                  const disabled = owner === tool && isCliDisabled(install);
-                  const updatePlan = independent
-                    ? availableInstallationUpdate(detail)
-                    : undefined;
-                  const copyVersion =
-                    install.version ?? detail?.package_version;
-                  const copyHasUpdate = Boolean(
-                    independent &&
-                      detail?.latest_version &&
-                      isUpdateAvailable(copyVersion, detail.latest_version),
-                  );
-                  const isPreferred =
-                    owner === tool &&
-                    explicitSelection &&
-                    (usingBundled
-                      ? install.source === "official"
-                      : selectedCopy?.path === install.path);
-                  const managedDesktop =
-                    install.source === "official" ||
-                    install.source === "desktop";
-                  return (
-                    <li
-                      key={install.path}
-                      className="flex flex-wrap items-start gap-x-4 gap-y-1.5 px-3 py-2"
-                    >
-                      <div className="min-w-0 flex-1 basis-52">
-                        <div className="flex min-h-7 min-w-0 items-center gap-2 whitespace-nowrap [&>div]:shrink-0">
-                          <ToolInstallRow
-                            inst={install}
-                            packageVersion={detail?.package_version}
-                            hidePath
-                          />
-                          {install.source === "official" &&
-                            desktop?.bundled_cli_version && (
-                              <span className="shrink-0 text-caption text-fg-2">
-                                {t("appsPage.bundledCliVersion", {
-                                  version: desktop.bundled_cli_version,
-                                })}
-                              </span>
-                            )}
-                          {managedDesktop && (
-                            <span
-                              className="truncate text-caption text-fg-2"
-                              title={t("appsPage.desktopSelfUpdates")}
-                            >
-                              {t("appsPage.desktopSelfUpdates")}
-                            </span>
-                          )}
-                          {isPreferred && (
-                            <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-primary/30 bg-primary/10 px-1.5 text-badge font-medium text-primary">
-                              {t("appsPage.cliPreferred")}
-                            </span>
-                          )}
-                          {disabled && <Pill>{t("appsPage.cliDisabled")}</Pill>}
-                        </div>
-                        <p className="break-all whitespace-normal font-mono text-caption text-fg-2">
-                          {install.path}
-                        </p>
-                        {independent &&
-                          detail?.latest_version &&
-                          isUpdateAvailable(
-                            copyVersion,
-                            detail.latest_version,
-                          ) && (
-                            <p className="text-caption text-fg-2">
-                              {t("appsPage.newVersion", {
-                                version: detail.latest_version,
-                              })}
-                            </p>
-                          )}
-                        {install.error && !install.runnable && (
-                          <ToolErrorMessage message={install.error} />
-                        )}
-                        {detail?.update_blocked_by_node && (
-                          <p className="text-caption text-warning-text">
-                            {t("appsPage.updateNeedsNode", {
-                              version: detail.latest_version,
-                              required: detail.update_blocked_by_node.required,
-                              current: detail.update_blocked_by_node.current,
-                            })}
-                          </p>
-                        )}
-                      </div>
-                      {!managedDesktop && (
-                        <div className="ms-auto flex min-h-7 shrink-0 items-center gap-1">
-                          {updatePlan && (
-                            <Button
-                              size="compact"
-                              variant="quiet"
-                              disabled={tools.busyTools.has(owner)}
-                              onClick={() =>
-                                tools.handleSelectInstallUpdate(
-                                  owner,
-                                  copies,
-                                  updatePlan,
-                                )
-                              }
-                            >
-                              {t("settings.toolUpdate")}
-                            </Button>
-                          )}
-                          {!updatePlan &&
-                            copyHasUpdate &&
-                            !detail?.update_blocked_by_node && (
-                              <Button
-                                size="compact"
-                                variant="quiet"
-                                disabled={tools.busyTools.has(owner)}
-                                onClick={() => onInstall(true)}
-                              >
-                                {t("appsPage.manualUpdateGuide")}
-                              </Button>
-                            )}
-                          {policy?.supported && disabled && (
-                            <Button
-                              size="compact"
-                              variant="quiet"
-                              disabled={isBusy || selectPreferred.isPending}
-                              onClick={() =>
-                                selectPreferred.mutate({
-                                  path: install.path,
-                                  enabled: true,
-                                })
-                              }
-                            >
-                              {t("appsPage.cliEnable")}
-                            </Button>
-                          )}
-                          <Button
-                            size="compact"
-                            variant="quiet"
-                            disabled={tools.busyTools.has(owner)}
-                            className="text-danger-text"
-                            onClick={() => onUninstall(owner, install.path)}
-                          >
-                            {t("settings.toolUninstall")}
-                          </Button>
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
-      </section>
+      </div>
     ) : null;
 
   const desktopLine =
@@ -2015,15 +1789,42 @@ function ToolRow({
       </p>
     ) : null;
   const footer =
-    desktopLine || wslControls || errorLine || nodeLine || installationList ? (
+    desktopLine ||
+    wslControls ||
+    errorLine ||
+    nodeLine ||
+    (!useTreeLayout && controlsBar) ? (
       <div className="space-y-2">
         {errorLine}
         {nodeLine}
         {desktopLine}
         {wslControls}
-        {installationList}
+        {!useTreeLayout && controlsBar}
       </div>
     ) : undefined;
+
+  const singleCopyDisabled =
+    !hasMultiInstall &&
+    rows.length === 1 &&
+    Boolean(policy?.supported) &&
+    isCliDisabled(rows[0]) &&
+    rows[0].source !== "official" &&
+    rows[0].source !== "desktop";
+  const singleEnableButton = singleCopyDisabled ? (
+    <Button
+      size="compact"
+      variant="neutral"
+      disabled={isBusy || selectPreferred.isPending}
+      onClick={() =>
+        selectPreferred.mutate({
+          path: rows[0].path,
+          enabled: true,
+        })
+      }
+    >
+      {t("appsPage.cliEnable")}
+    </Button>
+  ) : null;
 
   const cliAction =
     repairPlan && !actionButton ? (
@@ -2035,11 +1836,16 @@ function ToolRow({
       >
         {t("appsPage.repairInstallation")}
       </Button>
+    ) : singleEnableButton ? (
+      <>
+        {actionButton}
+        {singleEnableButton}
+      </>
     ) : (
       actionButton
     );
 
-  const menu = (canInspect || canUninstall || busyAction === "uninstall") && (
+  const menu = (canUninstall || busyAction === "uninstall") && (
     <DropdownMenu>
       <HoverTip content={t("common.more")}>
         <DropdownMenuTrigger asChild>
@@ -2050,11 +1856,9 @@ function ToolRow({
               name: toolDisplayName(tool),
             })}
             disabled={isVersionLoading || isBusy}
-            aria-busy={
-              busyAction === "uninstall" || loadingDetails || undefined
-            }
+            aria-busy={busyAction === "uninstall" || undefined}
           >
-            {busyAction === "uninstall" || loadingDetails ? (
+            {busyAction === "uninstall" ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
               <MoreHorizontal className="h-4 w-4" strokeWidth={1.5} />
@@ -2063,129 +1867,497 @@ function ToolRow({
         </DropdownMenuTrigger>
       </HoverTip>
       <DropdownMenuContent align="end" className="min-w-[160px]">
-        {canInspect && (
-          <DropdownMenuItem onSelect={onToggleExpanded}>
-            {t("appsPage.manageInstallations")}
-          </DropdownMenuItem>
-        )}
-        {(canUninstall || busyAction === "uninstall") && (
-          <DropdownMenuItem
-            onSelect={() => onUninstall(tool)}
-            className="text-danger-text focus:text-danger-text"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            {t("settings.toolUninstall")}
-          </DropdownMenuItem>
-        )}
+        <DropdownMenuItem
+          onSelect={() => onUninstall(tool)}
+          className="text-danger-text focus:text-danger-text"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          {t("settings.toolUninstall")}
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
 
-  if (companionDesktop) {
+  if (useTreeLayout) {
     const appId = TOOL_APP_IDS[tool];
-    const { status, isPending, title, helpKey } = companionDesktop;
-    return (
-      <AppRow
-        app={appId}
-        name={<span className="truncate">{APP_DISPLAY_NAME[appId]}</span>}
-        visibility={visibility}
-        subRow={
-          <div className="mt-1">
-            <div data-cli-subrow={appId} className="relative">
-              <span
+    const branches: Array<{
+      key: string;
+      cliSubrow?: AppId;
+      desktopSubrow?: AppId;
+      installPath?: string;
+      content: React.ReactNode;
+      footer?: React.ReactNode;
+    }> = [];
+
+    if (!hasMultiInstall) {
+      branches.push({
+        key: `cli:${appId}`,
+        cliSubrow: appId,
+        content: (
+          <div className={cn(APP_ROW_GRID, "min-h-10")}>
+            <div className="flex min-w-0 items-center gap-2.5 ps-7">
+              <Terminal
+                className="h-3.5 w-3.5 shrink-0 text-fg-2"
                 aria-hidden="true"
-                className="pointer-events-none absolute -top-1 bottom-0 start-[11px] w-px bg-border"
               />
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute start-[11px] top-5 h-px w-3.5 bg-border"
-              />
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 items-center gap-1.5 text-body font-medium text-fg-1">
+                  <span className="truncate">CLI</span>
+                  {summaryChannel && <Pill>{summaryChannel}</Pill>}
+                  {envBadge && <Pill>{envBadge}</Pill>}
+                  {singleCopyDisabled && (
+                    <Pill>{t("appsPage.cliDisabled")}</Pill>
+                  )}
+                </div>
+                {rowMeta && (
+                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
+                    {rowMeta}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="text-end">{version}</div>
+            <div
+              data-tool-actions
+              className="flex w-max items-center justify-self-end gap-2 [&>button]:shrink-0"
+            >
+              {cliAction}
+            </div>
+            <div />
+            <div className="flex justify-end">{menu}</div>
+          </div>
+        ),
+        footer,
+      });
+    } else {
+      for (const {
+        owner,
+        copies,
+        details,
+        independent,
+      } of installationGroups) {
+        if (!copies.length) continue;
+        const editionPill =
+          otherEdition && otherCopies.length > 0
+            ? t(
+                owner === "qoder"
+                  ? "qoder.globalEdition"
+                  : "qoder.chinaEdition",
+              )
+            : null;
+        for (const install of copies) {
+          const detail = details.get(install.path);
+          const managedDesktop =
+            install.source === "official" || install.source === "desktop";
+          const isOfficialDesktop = install.source === "official";
+          const disabled = owner === tool && isCliDisabled(install);
+          const isPreferred =
+            owner === tool &&
+            explicitSelection &&
+            (usingBundled
+              ? install.source === "official"
+              : selectedCopy?.path === install.path);
+          const copyVersion =
+            install.version ??
+            detail?.package_version ??
+            (install.is_path_default ? report?.package_version : undefined);
+          const updatePlan =
+            !managedDesktop && independent
+              ? availableInstallationUpdate(detail)
+              : undefined;
+          const copyRepairPlan =
+            !install.runnable && !managedDesktop
+              ? [
+                  detail?.package_version ||
+                  (install.is_path_default && report?.package_version)
+                    ? (detail?.plan ??
+                      (report?.update_plan?.path === install.path
+                        ? report.update_plan
+                        : null))
+                    : null,
+                ].find((plan) => plan?.source === "npm")
+              : undefined;
+          const copyNodeGap =
+            detail?.update_blocked_by_node ??
+            (install.is_path_default && owner === tool
+              ? info?.update_blocked_by_node
+              : null);
+          const copyLatestVersion = managedDesktop
+            ? null
+            : independent && detail?.latest_version
+              ? isUpdateAvailable(copyVersion, detail.latest_version)
+                ? detail.latest_version
+                : null
+              : !detail &&
+                  owner === tool &&
+                  install.is_path_default &&
+                  !desktopManaged &&
+                  hasNewVersion &&
+                  info?.latest_version
+                ? info.latest_version
+                : null;
+          const copyHasUpdate = Boolean(copyLatestVersion);
+          const copyBusy = tools.busyTools.has(owner);
+          const copyProgressMeta =
+            copyBusy &&
+            owner === tool &&
+            (selectedCopy
+              ? selectedCopy.path === install.path
+              : install.is_path_default)
+              ? progressMeta
+              : null;
+          const channelPill =
+            install.source === "desktop"
+              ? t("appsPage.desktopInstallation")
+              : cliSourceLabel(install);
+          const copyError =
+            install.error && !install.runnable ? (
+              <ToolErrorMessage message={install.error} />
+            ) : null;
+          const copyNodeLine = copyNodeGap ? (
+            <p className="flex items-start gap-1 text-caption text-warning-text">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              {t("appsPage.updateNeedsNode", {
+                version: detail?.latest_version ?? info?.latest_version,
+                required: copyNodeGap.required,
+                current: copyNodeGap.current,
+              })}
+            </p>
+          ) : null;
+          branches.push({
+            key: `${owner}:${install.path}`,
+            cliSubrow: isOfficialDesktop ? undefined : appId,
+            installPath: install.path,
+            content: (
               <div className={cn(APP_ROW_GRID, "min-h-10")}>
                 <div className="flex min-w-0 items-center gap-2.5 ps-7">
-                  <Terminal
-                    className="h-3.5 w-3.5 shrink-0 text-fg-2"
-                    aria-hidden="true"
-                  />
+                  {isOfficialDesktop ? (
+                    <Monitor
+                      className="h-3.5 w-3.5 shrink-0 text-fg-2"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Terminal
+                      className="h-3.5 w-3.5 shrink-0 text-fg-2"
+                      aria-hidden="true"
+                    />
+                  )}
                   <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 items-center gap-1.5 text-body font-medium text-fg-1">
-                      <span className="truncate">CLI</span>
-                      {summaryChannel && <Pill>{summaryChannel}</Pill>}
-                      {envBadge && <Pill>{envBadge}</Pill>}
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-body font-medium text-fg-1">
+                      {isOfficialDesktop ? (
+                        <span className="truncate">Official</span>
+                      ) : (
+                        <>
+                          <span className="truncate">CLI</span>
+                          <Pill>{channelPill}</Pill>
+                          {editionPill && <Pill>{editionPill}</Pill>}
+                        </>
+                      )}
+                      {isOfficialDesktop && desktop?.bundled_cli_version && (
+                        <span className="shrink-0 text-caption font-normal text-fg-2">
+                          {t("appsPage.bundledCliVersion", {
+                            version: desktop.bundled_cli_version,
+                          })}
+                        </span>
+                      )}
+                      {managedDesktop && (
+                        <span
+                          className="truncate text-caption font-normal text-fg-2"
+                          title={t("appsPage.desktopSelfUpdates")}
+                        >
+                          {t("appsPage.desktopSelfUpdates")}
+                        </span>
+                      )}
+                      {isPreferred && (
+                        <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-primary/30 bg-primary/10 px-1.5 text-badge font-medium text-primary">
+                          {t("appsPage.cliPreferred")}
+                        </span>
+                      )}
+                      {disabled && <Pill>{t("appsPage.cliDisabled")}</Pill>}
                     </div>
-                    {rowMeta && (
-                      <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
-                        {rowMeta}
-                      </div>
-                    )}
+                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
+                      {copyProgressMeta ?? (
+                        <span
+                          className="min-w-0 truncate font-mono"
+                          title={install.path}
+                        >
+                          {install.path}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
-                <div className="text-end">{version}</div>
+                <div className="text-end">
+                  {!install.runnable ? (
+                    <div>
+                      {copyVersion && (
+                        <div className="font-mono text-body font-medium tabular-nums text-fg-1">
+                          {copyVersion}
+                        </div>
+                      )}
+                      <span className="inline-flex items-center gap-1 text-caption font-medium text-warning-text">
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        {t("appsPage.notRunnable")}
+                      </span>
+                    </div>
+                  ) : copyVersion ? (
+                    <div>
+                      <div className="font-mono text-body font-medium tabular-nums text-fg-1">
+                        {copyVersion}
+                      </div>
+                      {copyLatestVersion && (
+                        <div className="text-caption text-fg-2">
+                          {t("appsPage.newVersion", {
+                            version: copyLatestVersion,
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-caption text-fg-2">
+                      {t("appsPage.detectedInstalled")}
+                    </span>
+                  )}
+                </div>
                 <div
                   data-tool-actions
                   className="flex w-max items-center justify-self-end gap-2 [&>button]:shrink-0"
                 >
-                  {cliAction}
+                  {!managedDesktop && (
+                    <>
+                      {copyRepairPlan ? (
+                        <Button
+                          size="compact"
+                          variant="neutral"
+                          disabled={copyBusy}
+                          onClick={() =>
+                            tools.handleSelectInstallUpdate(
+                              owner,
+                              copies,
+                              copyRepairPlan,
+                            )
+                          }
+                        >
+                          {t("appsPage.repairInstallation")}
+                        </Button>
+                      ) : updatePlan && !copyNodeGap ? (
+                        <Button
+                          size="compact"
+                          variant="neutral"
+                          disabled={copyBusy}
+                          onClick={() =>
+                            tools.handleSelectInstallUpdate(
+                              owner,
+                              copies,
+                              updatePlan,
+                            )
+                          }
+                        >
+                          <ArrowUpCircle className="h-3.5 w-3.5" />
+                          {t("settings.toolUpdate")}
+                        </Button>
+                      ) : !updatePlan && copyHasUpdate && !copyNodeGap ? (
+                        <Button
+                          size="compact"
+                          variant="neutral"
+                          disabled={copyBusy}
+                          onClick={() => onInstall(true)}
+                        >
+                          <ArrowUpCircle className="h-3.5 w-3.5" />
+                          {t("appsPage.manualUpdateGuide")}
+                        </Button>
+                      ) : null}
+                      {policy?.supported && disabled && (
+                        <Button
+                          size="compact"
+                          variant="neutral"
+                          disabled={isBusy || selectPreferred.isPending}
+                          onClick={() =>
+                            selectPreferred.mutate({
+                              path: install.path,
+                              enabled: true,
+                            })
+                          }
+                        >
+                          {t("appsPage.cliEnable")}
+                        </Button>
+                      )}
+                    </>
+                  )}
                 </div>
                 <div />
-                <div className="flex justify-end">{menu}</div>
-              </div>
-              {footer && <div className="pb-1.5 ps-7 pt-1.5">{footer}</div>}
-            </div>
-            <div data-desktop-subrow={appId} className="relative">
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute start-[11px] top-0 h-5 w-3.5 rounded-bl-sm border-b border-s border-border"
-              />
-              <div className={cn(APP_ROW_GRID, "min-h-10")}>
-                <div className="flex min-w-0 items-center gap-2.5 ps-7">
-                  <Monitor
-                    className="h-3.5 w-3.5 shrink-0 text-fg-2"
-                    aria-hidden="true"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 items-center gap-1.5 text-body font-medium text-fg-1">
-                      <span className="truncate">Desktop</span>
-                    </div>
-                    {status?.installPath && (
-                      <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
-                        <span
-                          className="min-w-0 truncate font-mono"
-                          title={status.installPath}
+                <div className="flex justify-end">
+                  {!managedDesktop && (
+                    <DropdownMenu>
+                      <HoverTip content={t("common.more")}>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            variant="quiet"
+                            size="icon-compact"
+                            aria-label={t("appPage.moreActions", {
+                              name: toolDisplayName(owner),
+                            })}
+                            disabled={isVersionLoading || copyBusy}
+                            aria-busy={
+                              (owner === tool && busyAction === "uninstall") ||
+                              undefined
+                            }
+                          >
+                            {owner === tool && busyAction === "uninstall" ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <MoreHorizontal
+                                className="h-4 w-4"
+                                strokeWidth={1.5}
+                              />
+                            )}
+                          </Button>
+                        </DropdownMenuTrigger>
+                      </HoverTip>
+                      <DropdownMenuContent
+                        align="end"
+                        className="min-w-[160px]"
+                      >
+                        <DropdownMenuItem
+                          onSelect={() => onUninstall(owner, install.path)}
+                          className="text-danger-text focus:text-danger-text"
                         >
-                          {status.installPath}
-                        </span>
-                      </div>
+                          <Trash2 className="h-3.5 w-3.5" />
+                          {t("settings.toolUninstall")}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </div>
+              </div>
+            ),
+            footer:
+              copyError || copyNodeLine ? (
+                <div className="space-y-2">
+                  {copyError}
+                  {copyNodeLine}
+                </div>
+              ) : undefined,
+          });
+        }
+      }
+    }
+
+    if (companionDesktop) {
+      const { status, isPending, title, helpKey } = companionDesktop;
+      branches.push({
+        key: `desktop:${appId}`,
+        desktopSubrow: appId,
+        content: (
+          <div className={cn(APP_ROW_GRID, "min-h-10")}>
+            <div className="flex min-w-0 items-center gap-2.5 ps-7">
+              <Monitor
+                className="h-3.5 w-3.5 shrink-0 text-fg-2"
+                aria-hidden="true"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 items-center gap-1.5 text-body font-medium text-fg-1">
+                  <span className="truncate">Desktop</span>
+                </div>
+                {status?.installPath && (
+                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
+                    <span
+                      className="min-w-0 truncate font-mono"
+                      title={status.installPath}
+                    >
+                      {status.installPath}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="text-end">
+              <span className="inline-flex items-center gap-1 text-caption text-fg-2">
+                {isPending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-3" />
+                ) : status?.supported === false ? (
+                  t("appsPage.desktopUnsupported")
+                ) : status?.installed ? (
+                  status.version ? (
+                    <span className="font-mono text-body font-medium tabular-nums text-fg-1">
+                      {status.version}
+                    </span>
+                  ) : (
+                    t("appsPage.desktopConnected")
+                  )
+                ) : (
+                  t("appsPage.notDetected")
+                )}
+                <HelpTip title={title} align="end">
+                  {t(helpKey)}
+                </HelpTip>
+              </span>
+            </div>
+            <div />
+            <div />
+            <div />
+          </div>
+        ),
+      });
+    }
+
+    return (
+      <AppRow
+        app={appId}
+        name={
+          <span className="truncate">
+            {companionDesktop ? APP_DISPLAY_NAME[appId] : toolDisplayName(tool)}
+          </span>
+        }
+        visibility={visibility}
+        subRow={
+          <>
+            {subRow}
+            {controlsBar && <div className="ms-7 mt-2">{controlsBar}</div>}
+            <div className="mt-1">
+              {branches.map((branch, index) => {
+                const isFirst = index === 0;
+                const isLast = index === branches.length - 1;
+                return (
+                  <div
+                    key={branch.key}
+                    data-cli-subrow={branch.cliSubrow}
+                    data-desktop-subrow={branch.desktopSubrow}
+                    data-install-row={branch.installPath}
+                    className="relative"
+                  >
+                    {isLast ? (
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "pointer-events-none absolute start-[11px] w-3.5 rounded-bl-sm border-b border-s border-border",
+                          isFirst ? "-top-1 h-6" : "top-0 h-5",
+                        )}
+                      />
+                    ) : (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "pointer-events-none absolute bottom-0 start-[11px] w-px bg-border",
+                            isFirst ? "-top-1" : "top-0",
+                          )}
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute start-[11px] top-5 h-px w-3.5 bg-border"
+                        />
+                      </>
+                    )}
+                    {branch.content}
+                    {branch.footer && (
+                      <div className="pb-1.5 ps-7 pt-1.5">{branch.footer}</div>
                     )}
                   </div>
-                </div>
-                <div className="text-end">
-                  <span className="inline-flex items-center gap-1 text-caption text-fg-2">
-                    {isPending ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-3" />
-                    ) : status?.supported === false ? (
-                      t("appsPage.desktopUnsupported")
-                    ) : status?.installed ? (
-                      status.version ? (
-                        <span className="font-mono text-body font-medium tabular-nums text-fg-1">
-                          {status.version}
-                        </span>
-                      ) : (
-                        t("appsPage.desktopConnected")
-                      )
-                    ) : (
-                      t("appsPage.notDetected")
-                    )}
-                    <HelpTip title={title} align="end">
-                      {t(helpKey)}
-                    </HelpTip>
-                  </span>
-                </div>
-                <div />
-                <div />
-                <div />
-              </div>
+                );
+              })}
             </div>
-          </div>
+          </>
         }
       />
     );

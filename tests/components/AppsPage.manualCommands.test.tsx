@@ -776,16 +776,10 @@ describe("AppsPage install commands", () => {
       const user = userEvent.setup();
       const row = card("DeepSeek Harness");
       expect(await row.findByText("0.2.2-rc.5")).toBeVisible();
-      await user.click(
-        row.getByRole("button", { name: "appsPage.otherInstalls" }),
-      );
-      const details = within(
-        await row.findByRole("region", {
-          name: "appsPage.inspectInstallations",
-        }),
-      );
-      expect(details.getByText("0.2.2-rc.5")).toBeVisible();
-      expect(details.getByText("0.2.1")).toBeVisible();
+      expect(row.getByText("0.2.1")).toBeVisible();
+      expect(
+        row.queryByRole("button", { name: "appsPage.otherInstalls" }),
+      ).toBeNull();
       expect(
         row.queryByRole("button", { name: "appsPage.manualCommands" }),
       ).toBeNull();
@@ -1968,15 +1962,7 @@ describe("AppsPage install commands", () => {
 
       const copilotRow = card("GitHub Copilot CLI");
       await userEvent.click(
-        copilotRow.getByRole("button", { name: "appsPage.otherInstalls" }),
-      );
-      const drawer = within(
-        copilotRow.getByRole("region", {
-          name: "appsPage.inspectInstallations",
-        }),
-      );
-      await userEvent.click(
-        drawer.getByRole("button", { name: "appsPage.manualUpdateGuide" }),
+        copilotRow.getByRole("button", { name: "appsPage.manualUpdateGuide" }),
       );
       const dialog = within(screen.getByRole("dialog"));
       expect(dialog.getByText("appsPage.installManualUpdate")).toBeVisible();
@@ -2070,12 +2056,25 @@ describe("AppsPage install commands", () => {
       await renderApps();
 
       const row = card("Claude Code");
+      const npmBranch = within(
+        (await row.findByText(npm.path)).closest("[data-install-row]")!,
+      );
       expect(
-        await row.findByRole("button", { name: "settings.toolUpdate" }),
+        await npmBranch.findByRole("button", { name: "settings.toolUpdate" }),
       ).toBeEnabled();
       expect(
-        row.queryByRole("button", { name: "appsPage.manualUpdateGuide" }),
+        npmBranch.queryByRole("button", {
+          name: "appsPage.manualUpdateGuide",
+        }),
       ).toBeNull();
+      const wingetBranch = within(
+        row.getByText(winget.path).closest("[data-install-row]")!,
+      );
+      expect(
+        wingetBranch.getByRole("button", {
+          name: "appsPage.manualUpdateGuide",
+        }),
+      ).toBeEnabled();
     } finally {
       platform.mockRestore();
     }

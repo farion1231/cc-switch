@@ -23,7 +23,6 @@ import {
   card,
   updateButton,
   renderApps,
-  rowMenu,
   mountApps,
   updateAllButton,
 } from "./appsPageTestHelpers";
@@ -134,12 +133,6 @@ describe("AppsPage installation channels", () => {
     const app = card("OpenCode");
     await waitFor(() => expect(app.getByText("Homebrew")).toBeInTheDocument());
     const user = userEvent.setup();
-    await user.click(app.getByRole("button", { name: "appPage.moreActions" }));
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
     const selector = await app.findByRole("combobox");
     expect(selector).toHaveTextContent("appsPage.cliDefaultUnavailable");
     expect(app.getByText("appsPage.cliUsingAutomatic")).toBeInTheDocument();
@@ -309,24 +302,19 @@ describe("AppsPage installation channels", () => {
     const app = card("OpenCode");
     expect(await app.findByText("1.0.0")).toBeInTheDocument();
     expect(app.getByText("Homebrew")).toBeInTheDocument();
+    expect(app.getAllByText(brew.path)).toHaveLength(1);
     await waitFor(() => {
       expect(app.getAllByText("appsPage.newVersion")).toHaveLength(1);
     });
-    await userEvent.click(
-      app.getByRole("button", { name: "appsPage.otherInstalls" }),
-    );
-    const details = within(
-      app.getByRole("region", { name: "appsPage.inspectInstallations" }),
-    );
     expect(
-      within(details.getByText(brew.path).closest("li")!).getByText(
+      within(app.getByText(brew.path).closest("[data-install-row]")!).getByText(
         "appsPage.newVersion",
       ),
     ).toBeInTheDocument();
     expect(
-      within(details.getByText(curl.path).closest("li")!).queryByText(
-        "appsPage.newVersion",
-      ),
+      within(
+        app.getByText(curl.path).closest("[data-install-row]")!,
+      ).queryByText("appsPage.newVersion"),
     ).toBeNull();
   });
 
@@ -480,21 +468,17 @@ describe("AppsPage installation channels", () => {
     await renderApps();
     if (scenario === "primary Node gap") {
       const codex = card("Codex");
-      await userEvent.click(
-        await codex.findByRole("button", {
-          name: "appsPage.otherInstalls",
-        }),
-      );
-      const details = within(
-        codex.getByRole("region", { name: "appsPage.inspectInstallations" }),
-      );
       await waitFor(() => {
-        const curlRow = within(details.getByText(curl.path).closest("li")!);
+        const curlRow = within(
+          codex.getByText(curl.path).closest("[data-install-row]")!,
+        );
         expect(
           curlRow.getByRole("button", { name: "settings.toolUpdate" }),
         ).toBeEnabled();
       });
-      const npmRow = within(details.getByText(npm.path).closest("li")!);
+      const npmRow = within(
+        codex.getByText(npm.path).closest("[data-install-row]")!,
+      );
       expect(npmRow.getByText("appsPage.updateNeedsNode")).toBeInTheDocument();
       expect(
         npmRow.queryByRole("button", { name: "settings.toolUpdate" }),
@@ -512,16 +496,7 @@ describe("AppsPage installation channels", () => {
       expect(mocks.runToolLifecycleAction.mock.calls[0]?.[6]).toEqual(curlPlan);
       return;
     }
-    await userEvent.click(
-      await card("Codex").findByRole("button", {
-        name: "appsPage.otherInstalls",
-      }),
-    );
-    const codexDetails = within(
-      card("Codex").getByRole("region", {
-        name: "appsPage.inspectInstallations",
-      }),
-    );
+    const codexDetails = card("Codex");
     await waitFor(() => {
       const update = updateAllButton();
       expect(update).toBeEnabled();
@@ -726,29 +701,13 @@ describe("AppsPage installation channels", () => {
     await renderApps();
     const codex = card("Codex");
     const user = userEvent.setup();
-    await user.click(
-      codex.getByRole("button", { name: "appPage.moreActions" }),
-    );
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
     expect(
       await codex.findByText("appsPage.desktopSelfUpdates"),
     ).toBeInTheDocument();
-    expect(
-      within(
-        codex.getByRole("region", { name: "appsPage.inspectInstallations" }),
-      ).getByText("appsPage.bundledCliVersion"),
-    ).toBeInTheDocument();
+    expect(codex.getByText("appsPage.bundledCliVersion")).toBeInTheDocument();
     expect(codex.queryByText("appsPage.pathDefault")).toBeNull();
     expect(codex.queryByText("appsPage.shownInSummary")).toBeNull();
-    expect(
-      within(
-        codex.getByRole("region", { name: "appsPage.inspectInstallations" }),
-      ).getByText("0.170.0"),
-    ).toBeInTheDocument();
+    expect(codex.getByText("0.170.0")).toBeInTheDocument();
     expect(codex.getAllByText("Official").length).toBeGreaterThan(0);
     expect(codex.getAllByText("npm").length).toBeGreaterThan(0);
     await user.click(
@@ -887,9 +846,6 @@ describe("AppsPage installation channels", () => {
     await renderApps();
     const codex = card("Codex");
     const user = userEvent.setup();
-    await user.click(
-      await codex.findByRole("button", { name: "appsPage.otherInstalls" }),
-    );
     expect(
       (await codex.findAllByText("appsPage.newVersion")).length,
     ).toBeGreaterThan(0);
@@ -938,8 +894,6 @@ describe("AppsPage installation channels", () => {
         screen.getByRole("button", { name: "appsPage.checkUpdates" }),
       ).toBeEnabled(),
     );
-    const badge = within(codex.getByText("Codex").parentElement!);
-    expect(await badge.findByText("Official")).toBeInTheDocument();
     expect(
       await codex.findByText("appsPage.cliUsingAutomatic"),
     ).toBeInTheDocument();
@@ -962,7 +916,9 @@ describe("AppsPage installation channels", () => {
       curl.path,
       true,
     );
-    expect(await badge.findByText("curl")).toBeInTheDocument();
+    expect(
+      await codex.findByText("appsPage.cliUsingAutomatic"),
+    ).toBeInTheDocument();
   });
 
   it("shows updates for secondary copies and resolves disabled launcher aliases", async () => {
@@ -1008,9 +964,6 @@ describe("AppsPage installation channels", () => {
     await renderApps();
     const app = card("OpenCode");
     const user = userEvent.setup();
-    await user.click(
-      app.getByRole("button", { name: "appsPage.otherInstalls" }),
-    );
     expect(await app.findByText("appsPage.newVersion")).toBeInTheDocument();
     const picker = await app.findByRole("combobox", {
       name: "appsPage.cliVersionChoice",
@@ -1021,19 +974,14 @@ describe("AppsPage installation channels", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "curl" })).toBeNull();
     await user.keyboard("{Escape}");
-    const details = app.getByRole("region", {
-      name: "appsPage.inspectInstallations",
-    });
     expect(
-      within(details).getByRole("button", { name: "settings.toolUpdate" }),
+      app.getByRole("button", { name: "settings.toolUpdate" }),
     ).toBeEnabled();
     expect(
-      within(details).queryByRole("switch", { name: /^appsPage\.cliEnable/ }),
+      app.queryByRole("switch", { name: /^appsPage\.cliEnable/ }),
     ).toBeNull();
-    expect(within(details).getByText("appsPage.cliDisabled")).toBeVisible();
-    await user.click(
-      within(details).getByRole("button", { name: "appsPage.cliEnable" }),
-    );
+    expect(app.getByText("appsPage.cliDisabled")).toBeVisible();
+    await user.click(app.getByRole("button", { name: "appsPage.cliEnable" }));
     expect(mocks.setPreferredToolInstallation).toHaveBeenCalledWith(
       "opencode",
       secondary.path,
@@ -1128,64 +1076,57 @@ describe("AppsPage installation channels", () => {
     await renderApps();
     const codex = card("Codex");
     expect(await codex.findByText("1.0.0")).toBeInTheDocument();
-    expect(codex.queryByText(npm.path)).toBeNull();
+    expect(codex.getAllByText(npm.path)).toHaveLength(1);
+    expect(codex.getAllByText(brew.path)).toHaveLength(1);
     const user = userEvent.setup();
-    const nameAndBadge = within(codex.getByText("Codex").parentElement!);
-    expect(nameAndBadge.getByText("Homebrew")).toBeInTheDocument();
-    expect(nameAndBadge.queryByText("npm")).toBeNull();
     expect(
       codex.queryByRole("switch", { name: /^appsPage\.cliEnable/ }),
     ).toBeNull();
     expect(
-      codex.queryByRole("region", { name: "appsPage.inspectInstallations" }),
+      codex.queryByRole("button", { name: "appsPage.otherInstalls" }),
     ).toBeNull();
-
-    await user.click(
-      codex.getByRole("button", { name: "appsPage.otherInstalls" }),
-    );
-    const details = codex.getByRole("region", {
-      name: "appsPage.inspectInstallations",
-    });
     expect(
-      await within(details).findByText("appsPage.cliUsingAutomatic"),
+      await codex.findByText("appsPage.cliUsingAutomatic"),
     ).toBeInTheDocument();
     const chooseCLI = async (name: string) => {
       await user.click(
-        within(details).getByRole("combobox", {
+        codex.getByRole("combobox", {
           name: "appsPage.cliVersionChoice",
         }),
       );
       await user.click(await screen.findByRole("option", { name }));
     };
+    const brewRow = () =>
+      within(codex.getByText(brew.path).closest("[data-install-row]")!);
+    const npmRow = () =>
+      within(codex.getByText(npm.path).closest("[data-install-row]")!);
     await chooseCLI("npm");
     expect(mocks.setPreferredToolInstallation).toHaveBeenCalledWith(
       "codex",
       npm.path,
       undefined,
     );
-    expect(await nameAndBadge.findByText("npm")).toBeInTheDocument();
-    expect(nameAndBadge.queryByText("Homebrew")).toBeNull();
     expect(
-      within(details).getByRole("combobox", {
+      await npmRow().findByText("appsPage.cliPreferred"),
+    ).toBeInTheDocument();
+    expect(brewRow().queryByText("appsPage.cliPreferred")).toBeNull();
+    expect(
+      codex.getByRole("combobox", {
         name: "appsPage.cliVersionChoice",
       }),
     ).toHaveTextContent(/^npm$/);
 
-    const npmRow = within(details).getByText(npm.path).closest("li")!;
-    const npmActions = within(npmRow);
-    expect(
-      within(details).queryByRole("switch", { name: /^appsPage\.cliEnable/ }),
-    ).toBeNull();
-    expect(npmActions.getByText("1.1.0")).toBeInTheDocument();
-    expect(npmActions.getByText("appsPage.cliPreferred")).toBeInTheDocument();
+    expect(npmRow().getByText("1.1.0")).toBeInTheDocument();
     await chooseCLI("Homebrew");
     expect(mocks.setPreferredToolInstallation).toHaveBeenCalledWith(
       "codex",
       brew.path,
       undefined,
     );
-    expect(await nameAndBadge.findByText("Homebrew")).toBeInTheDocument();
-    expect(nameAndBadge.queryByText("npm")).toBeNull();
+    expect(
+      await brewRow().findByText("appsPage.cliPreferred"),
+    ).toBeInTheDocument();
+    expect(npmRow().queryByText("appsPage.cliPreferred")).toBeNull();
     await chooseCLI("npm");
     await chooseCLI("common.auto");
     expect(mocks.setPreferredToolInstallation).toHaveBeenCalledWith(
@@ -1193,10 +1134,14 @@ describe("AppsPage installation channels", () => {
       null,
       undefined,
     );
-    const openSelected = () =>
-      user.click(
-        npmActions.getByRole("button", { name: "settings.toolUninstall" }),
+    const openSelected = async () => {
+      await user.click(
+        npmRow().getByRole("button", { name: "appPage.moreActions" }),
       );
+      await user.click(
+        await screen.findByRole("menuitem", { name: "settings.toolUninstall" }),
+      );
+    };
     await openSelected();
     let dialog = within(await screen.findByRole("dialog"));
     expect(
@@ -1207,6 +1152,7 @@ describe("AppsPage installation channels", () => {
     ).toBeNull();
     expect(dialog.queryByText(brew.path)).toBeNull();
     await user.click(dialog.getByRole("button", { name: "common.cancel" }));
+    await waitForOverlayTransition();
 
     await openSelected();
     dialog = within(await screen.findByRole("dialog"));
@@ -1254,30 +1200,22 @@ describe("AppsPage installation channels", () => {
     await renderApps();
     const opencode = card("OpenCode");
     expect(await opencode.findByText("2.3.2")).toBeInTheDocument();
-    expect(opencode.queryByText("1.19.6")).toBeNull();
-    expect(opencode.getAllByText("mise")).toHaveLength(1);
-    fireEvent.click(
-      opencode.getByRole("button", { name: "appsPage.otherInstalls" }),
-    );
-    const details = within(
-      await opencode.findByRole("region", {
-        name: "appsPage.inspectInstallations",
-      }),
-    );
+    expect(opencode.getByText("1.19.6")).toBeInTheDocument();
+    expect(opencode.getAllByText(installs[0].path)).toHaveLength(1);
+    expect(opencode.getAllByText(installs[1].path)).toHaveLength(1);
     expect(
-      opencode.getByRole("button", { name: "appPage.moreActions" }),
-    ).toHaveAttribute("aria-busy", "true");
-    expect(details.queryByText("common.loading")).toBeNull();
+      opencode.queryByRole("button", { name: "appsPage.otherInstalls" }),
+    ).toBeNull();
     await act(async () => metadata.resolve([]));
     expect(
-      within(details.getByText(installs[0].path).closest("li")!).getByText(
-        "mise",
-      ),
+      within(
+        opencode.getByText(installs[0].path).closest("[data-install-row]")!,
+      ).getByText("mise"),
     ).toBeInTheDocument();
     expect(
-      within(details.getByText(installs[1].path).closest("li")!).getByText(
-        "npm",
-      ),
+      within(
+        opencode.getByText(installs[1].path).closest("[data-install-row]")!,
+      ).getByText("npm"),
     ).toBeInTheDocument();
   });
 
@@ -1666,7 +1604,11 @@ describe("AppsPage installation channels", () => {
         screen.getByRole("button", { name: "appsPage.checkUpdates" }),
       ).toBeEnabled();
     });
-    expect(mocks.getToolInstallationUpdates).not.toHaveBeenCalled();
+    // Only the inactive Qoder edition (rendered alongside Qoder CN) fetches per-copy details upfront;
+    // single-channel apps do not trigger getToolInstallationUpdates.
+    for (const call of mocks.getToolInstallationUpdates.mock.calls) {
+      expect(call[0]).toBe("qoder");
+    }
 
     const user = userEvent.setup();
     for (const tool of TOOL_NAMES.filter((tool) => tool !== "qoder")) {
@@ -1675,43 +1617,40 @@ describe("AppsPage installation channels", () => {
           `[data-tool-row="${TOOL_APP_IDS[tool]}"]`,
         )!,
       );
-      expect(app.getByText("2.0.0")).toBeInTheDocument();
+      const expectedCopies = tool === "qodercn" ? ["qodercn", "qoder"] : [tool];
+      expect(app.getAllByText("2.0.0")).toHaveLength(expectedCopies.length);
       expect(
         app.queryByRole("switch", { name: /^appsPage\.cliEnable/ }),
       ).toBeNull();
       if (tool !== "claude") {
         expect(app.getByText(platforms[tool].path)).toBeInTheDocument();
       }
-      await user.click(
-        app.getByRole("button", { name: "appPage.moreActions" }),
-      );
-      await user.click(
-        await screen.findByRole("menuitem", {
-          name: "appsPage.manageInstallations",
-        }),
-      );
-      const management = within(
-        await app.findByRole("region", {
-          name: "appsPage.inspectInstallations",
-        }),
-      );
-      const expectedCopies = tool === "qodercn" ? ["qodercn", "qoder"] : [tool];
       expect(
-        management.getAllByRole("button", { name: "settings.toolUninstall" }),
+        app.getAllByRole("button", { name: "appPage.moreActions" }),
       ).toHaveLength(expectedCopies.length);
       for (const owner of expectedCopies) {
-        const copy = management.getByText(platforms[owner].path).closest("li");
-        expect(copy).not.toBeNull();
-        expect(
-          within(copy!).getByRole("button", { name: "settings.toolUninstall" }),
-        ).toBeEnabled();
+        if (expectedCopies.length > 1) {
+          const copy = app
+            .getByText(platforms[owner].path)
+            .closest("[data-install-row]");
+          expect(copy).not.toBeNull();
+          expect(
+            within(copy as HTMLElement).getByRole("button", {
+              name: "appPage.moreActions",
+            }),
+          ).toBeEnabled();
+        } else {
+          expect(
+            app.getByRole("button", { name: "appPage.moreActions" }),
+          ).toBeEnabled();
+        }
       }
       expect(
-        management.queryByRole("switch", { name: /^appsPage\.cliEnable/ }),
+        app.queryByRole("switch", { name: /^appsPage\.cliEnable/ }),
       ).toBeNull();
       expect(app.queryByRole("combobox")).toBeNull();
       if (tool === "claude") {
-        const enableBtn = await management.findByRole("button", {
+        const enableBtn = await app.findByRole("button", {
           name: "appsPage.cliEnable",
         });
         await user.click(enableBtn);
@@ -1727,18 +1666,10 @@ describe("AppsPage installation channels", () => {
         );
       } else {
         expect(
-          management.queryByRole("button", { name: "appsPage.cliEnable" }),
+          app.queryByRole("button", { name: "appsPage.cliEnable" }),
         ).toBeNull();
       }
       expect(app.queryByText("appsPage.cliUsingAutomatic")).toBeNull();
-
-      await waitFor(() =>
-        expect(mocks.getToolInstallationUpdates).toHaveBeenCalledWith(
-          tool,
-          undefined,
-          false,
-        ),
-      );
     }
     for (const desktop of ["claude-desktop", "workbuddy"]) {
       const app = within(
@@ -1944,9 +1875,6 @@ describe("AppsPage installation channels", () => {
     expect(updateButton("Codex")).toBeEnabled();
 
     const user = userEvent.setup();
-    await user.click(
-      await codex.findByRole("button", { name: "appsPage.otherInstalls" }),
-    );
     const picker = await codex.findByRole("combobox", {
       name: "appsPage.cliVersionChoice",
     });
@@ -1961,13 +1889,14 @@ describe("AppsPage installation channels", () => {
       expect(codex.getAllByText("26.1117.41037").length).toBeGreaterThan(0),
     );
     expect(
-      within(codex.getByText("Codex").parentElement!).getByText("Official"),
+      within(codex.getByText(desktop).closest("[data-install-row]")!).getByText(
+        "appsPage.cliPreferred",
+      ),
     ).toBeInTheDocument();
-    const details = codex.getByRole("region", {
-      name: "appsPage.inspectInstallations",
-    });
     expect(
-      within(details).getByRole("button", { name: "settings.toolUpdate" }),
+      within(
+        codex.getByText(npm.path).closest("[data-install-row]")!,
+      ).getByRole("button", { name: "settings.toolUpdate" }),
     ).toBeEnabled();
     expect(
       codex.getAllByRole("button", { name: "settings.toolUpdate" }),
@@ -2013,28 +1942,11 @@ describe("AppsPage installation channels", () => {
           : [],
     );
 
-    const user = userEvent.setup();
     await renderApps();
     const openclaw = card("OpenClaw");
     expect(
       await openclaw.findByText("appsPage.newVersion"),
     ).toBeInTheDocument();
-    expect(openclaw.getByText("appsPage.updateNeedsNode")).toBeInTheDocument();
-    expect(
-      openclaw.queryByRole("button", { name: "settings.toolUpdate" }),
-    ).toBeNull();
-
-    await user.click(rowMenu("OpenClaw"));
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
-    await openclaw.findByRole("region", {
-      name: "appsPage.inspectInstallations",
-    });
-
-    expect(openclaw.getByText("appsPage.newVersion")).toBeInTheDocument();
     expect(openclaw.getByText("appsPage.updateNeedsNode")).toBeInTheDocument();
     expect(
       openclaw.queryByRole("button", { name: "settings.toolUpdate" }),

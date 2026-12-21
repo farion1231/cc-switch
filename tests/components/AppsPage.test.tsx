@@ -10,6 +10,7 @@ import type { DragEndEvent } from "@dnd-kit/core";
 import { APP_IDS } from "@/config/appSpecs";
 import {
   mocks,
+  mockToolInstallations,
   deferred,
   report,
   candidate,
@@ -697,20 +698,13 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       await screen.findByRole("menuitem", { name: "settings.toolDiagnose" }),
     );
 
-    // 冲突列表直接在行里展开，渠道入口也刷新出来，并有一条提示
+    // 冲突诊断结果直接平铺为树状子行，不重复显示路径也不再提供折叠按钮
+    const claudeRow = card("Claude Code");
+    expect(claudeRow.getAllByText("/usr/local/bin/claude")).toHaveLength(1);
+    expect(claudeRow.getAllByText("/opt/homebrew/bin/claude")).toHaveLength(1);
     expect(
-      await card("Claude Code").findByRole("region", {
-        name: "appsPage.inspectInstallations",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      card("Claude Code").getByText("/opt/homebrew/bin/claude"),
-    ).toBeInTheDocument();
-    expect(
-      card("Claude Code").getByRole("button", {
-        name: "appsPage.otherInstalls",
-      }),
-    ).toHaveAttribute("aria-expanded", "true");
+      claudeRow.queryByRole("button", { name: "appsPage.otherInstalls" }),
+    ).toBeNull();
     expect(mocks.warning).toHaveBeenCalledWith(
       "settings.toolDiagnoseConflicts",
       expect.anything(),
@@ -1215,6 +1209,75 @@ describe("AppsPage visibility column", () => {
         callsBefore,
       ),
     );
+  });
+
+  it("flattens multiple Antigravity CLI copies and Desktop into sibling tree branches without duplication", async () => {
+    missing.clear();
+    mocks.agyDesktopStatus = {
+      supported: true,
+      installed: true,
+      version: "2.42.0",
+      installPath:
+        "C:\\Users\\me\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe",
+    };
+    const psPath = "C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe";
+    const desktopCliPath = "C:\\Users\\me\\.gemini\\bin\\agy.exe";
+    mockToolInstallations("agy", [
+      candidate(null, {
+        source: "powershell",
+        path: psPath,
+        version: "1.6.1",
+        is_path_default: true,
+      }),
+      candidate(null, {
+        source: "desktop",
+        path: desktopCliPath,
+        version: "1.6.1",
+        is_path_default: false,
+      }),
+    ]);
+
+    await renderApps();
+
+    const agyRow = card("Antigravity");
+    expect(
+      agyRow.queryByRole("button", { name: "appsPage.otherInstalls" }),
+    ).toBeNull();
+    expect(agyRow.getAllByText(psPath)).toHaveLength(1);
+    expect(agyRow.getAllByText(desktopCliPath)).toHaveLength(1);
+    expect(
+      agyRow.getAllByText(mocks.agyDesktopStatus.installPath!),
+    ).toHaveLength(1);
+
+    const psBranch = document.querySelector(
+      `[data-tool-row="agy"] [data-install-row="${CSS.escape(psPath)}"]`,
+    ) as HTMLElement;
+    const desktopCliBranch = document.querySelector(
+      `[data-tool-row="agy"] [data-install-row="${CSS.escape(desktopCliPath)}"]`,
+    ) as HTMLElement;
+    const desktopBranch = document.querySelector(
+      '[data-tool-row="agy"] [data-desktop-subrow="agy"]',
+    ) as HTMLElement;
+    expect(psBranch).not.toBeNull();
+    expect(desktopCliBranch).not.toBeNull();
+    expect(desktopBranch).not.toBeNull();
+    expect(within(psBranch).getByText("PowerShell")).toBeInTheDocument();
+    expect(
+      within(psBranch).getByRole("button", { name: "appPage.moreActions" }),
+    ).toBeInTheDocument();
+    expect(
+      within(desktopCliBranch).getByText("appsPage.desktopInstallation"),
+    ).toBeInTheDocument();
+    expect(
+      within(desktopCliBranch).getByText("appsPage.desktopSelfUpdates"),
+    ).toBeInTheDocument();
+    expect(
+      within(desktopCliBranch).queryByRole("button", {
+        name: "appPage.moreActions",
+      }),
+    ).toBeNull();
+    expect(within(desktopBranch).getByText("Desktop")).toBeInTheDocument();
+    expect(within(desktopBranch).getByText("2.42.0")).toBeInTheDocument();
   });
 
   it.each([false, true])(

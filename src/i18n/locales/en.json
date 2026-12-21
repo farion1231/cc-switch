@@ -4663,7 +4663,6 @@
     "desktopNotConnected": "Not connected",
     "newVersion": "{{version}} available",
     "notDetected": "Not detected",
-    "manageInstallations": "Manage",
     "cliVersionChoice": "CLI version",
     "cliChoiceTerminalNote": "Applies to CC Switch calls only; does not affect Open Terminal",
     "cliUsingAutomatic": "Auto uses {{channel}}",
@@ -4677,7 +4676,6 @@
     "cliDisabled": "Disabled",
     "cliPreferred": "Default",
     "cliPreferenceFailed": "Could not save the CLI preference",
-    "inspectInstallations": "View installations",
     "updateTarget": "Update target",
     "desktopSelfUpdates": "Updates in the desktop app",
     "repairInstallation": "Repair",
@@ -4693,9 +4691,7 @@
     "updateNeedsNode": "{{version}} requires Node {{required}}, but this installation runs on Node {{current}}. Upgrade Node first.",
     "toolQueued": "Queued, waiting for another app to finish",
     "toolElapsed": "{{time}} elapsed",
-    "wslFlag": "Flag",
-    "otherInstalls": "{{count}} more install(s)",
-    "installsFound": "{{count}} installs found"
+    "wslFlag": "Flag"
   },
   "appPage": {
     "moreActions": "More actions for {{name}}",
