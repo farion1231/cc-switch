@@ -97,13 +97,16 @@ Reads the messages of one session directly from its file. It does not need the c
 |---|---|---|
 | `--provider <id>` with `--source <sourcePath>` | | Name the session by the `providerId` and `sourcePath` of a `list` or `search` result (the compact output has `sourcePath` only when `--session` cannot identify the session), or of one of `error.candidates`. |
 | `--session <id>` | | Name the session by `sessionId`, looked up in the saved session list (scanned once first if the list was never written). `--provider` narrows the lookup. Do not combine with `--source`. When several records share the id, fails with `ambiguous_session` and lists them in `error.candidates`. |
-| `--around <messageIndex>` | none | Return a window centred on this message. If it is not a visible message, the next visible one is used. Cannot be combined with `--offset`. |
-| `-n <n>` | 3 with `--around`, 20 otherwise | With `--around`: messages on each side. Otherwise: page size (at least 1). |
-| `--offset <k>` | 0 | Without `--around`: index of the first message of the page, counted over visible messages. |
-| `--max-chars <n>` | 4000 | Cut each message to this many characters; 0 means no cut. |
+| `--around <messageIndex>` | none | Return a window centred on this message. If it is not a visible message, the next visible one is used; if no visible message follows, fails with `not_found`. |
+| `--from <messageIndex>` | `0` when none of the three selectors is given | Read forward: start at the first visible message whose `messageIndex` is not less than this, and return `-n` messages in order. If no visible message follows, `messages` is empty and the exit code is 0. |
+| `--tail` | off | Return the last `-n` visible messages. |
+| `-n <n>` | 3 with `--around`, 10 with `--from` or `--tail` | With `--around`: messages on each side, `0` is allowed (only the centre message). With `--from` or `--tail`: how many messages, at least 1. |
+| `--max-chars <n>` | 2000 | Cut each message to this many characters; 0 means no cut. |
 | `--match <text>` | none | When a message is cut and contains this text (substring, case-insensitive, same rule as `search`), the cut window moves to the first match instead of starting at the message start: it begins `--max-chars / 4` characters before the match and never runs past the end. Does not filter messages. Must not be empty. |
 
-Visible messages are the user and assistant text messages (the same set that `search` covers). `messageIndex` is the message's position in the whole session and is the same number that `search` reports in `snippets[].messageIndex`.
+`--around`, `--from` and `--tail` are mutually exclusive (giving two is a `usage` error). `show` has no `--offset`: that option exists only for `list`.
+
+Visible messages are the user and assistant text messages (the same set that `search` covers). `messageIndex` is the message's position in the whole session and is the only message number in the output: it is the same number that `search` reports in `snippets[].messageIndex`, and the one `--around`, `--from` and `nextFrom` use. Hidden messages (tool calls and the like) also take a number, so `messageIndex` is not consecutive and can be larger than `totalMessages`. A message cut by `--max-chars` has `truncated: true`; to read it whole use `--around <messageIndex> -n 0 --max-chars 0`.
 
 ## Output contract
 
@@ -202,7 +205,7 @@ Same in both tiers, apart from `session`.
 | `messages[].truncated` | boolean | True when `text` was cut by `--max-chars`, at either end. |
 | `messages[].textOffset` | number, optional | Present when `text` does not start at the message start (see `--match`): the character position where the window starts. Counted in characters, the same unit as `--max-chars`. |
 | `totalMessages` | number | Visible messages in the session. |
-| `nextOffset` | number, optional | Present when a next page exists; pass it as `--offset`. Never present with `--around`. |
+| `nextFrom` | number, optional | Present when visible messages follow the last returned one: the `messageIndex` of the next visible message. Pass it as `--from`. Applies to `--around` and `--from`; with `--tail` it is never present. |
 
 ### Output: sync
 
@@ -296,10 +299,16 @@ Page through `list`; repeat with `nextOffset` while it is present:
 cc-switch-sessions list --project . --limit 20 --offset <nextOffset>
 ```
 
-Read a session page by page; repeat with `nextOffset` while it is present:
+Read a session page by page; repeat with `--from <nextFrom>` while `nextFrom` is present:
 
 ```
-cc-switch-sessions show --session <sessionId> --offset 0 -n 20 --max-chars 1000
+cc-switch-sessions show --session <sessionId> --from 0 -n 10 --max-chars 1000
+```
+
+Read the end of a session:
+
+```
+cc-switch-sessions show --session <sessionId> --tail -n 5
 ```
 
 Build the content index when `search` fails with `index_not_built`:
@@ -321,5 +330,5 @@ If `incomplete` is true, part of the history is not in the content index, howeve
 
 ## Version history
 
-- `2`: `sessionId` is optional (absent for a `search` hit whose session is not in the saved list; it used to be an empty string). New fields `skippedSources` (`search`) and `content.skippedSources` (`sync`). `--until` with a bare date now includes that whole day. `show --session` scans once when the saved list was never written, instead of failing with `not_found`. Revisions after testing on real data, also part of `2` because the command had not been released: `stale` is only about time and no longer depends on `skippedSources`; new `search` fields `incomplete` and `incompleteProviders`; new `sync` value `skipped_fresh` (a full sync less than 60 seconds old is reused); new `show` option `--match` and field `messages[].textOffset` (a long message is cut around the match instead of from its start); the update before searching waits for another writer for 1 second at most and does not start the scan once `--sync-timeout` has passed. Usability revisions, also part of `2`: `list`, `search` and `show` print a compact set of fields by default and every field with the new global option `--full` (`summary`, `resumeCommand` and `snippets[].highlights` only with `--full`; in the compact output `createdAt` only when `lastActiveAt` is absent, and `sourcePath` only when `sessionId` is absent or shared by several records); new session field `sessionRecords`; new `search` options `--session`, `--snippets` and `--snippet-chars` (with `--snippets 0` a hit has no `snippets` key); new `list` option `--offset` and field `nextOffset` (`truncated` now means more sessions follow this page); `ambiguous_session` lists the matching records in `error.candidates` and `error.message` no longer lists their paths; stderr is one line `cc-switch-sessions: <code>: <message>`, the message cut to 200 characters.
+- `2`: `sessionId` is optional (absent for a `search` hit whose session is not in the saved list; it used to be an empty string). New fields `skippedSources` (`search`) and `content.skippedSources` (`sync`). `--until` with a bare date now includes that whole day. `show --session` scans once when the saved list was never written, instead of failing with `not_found`. Revisions after testing on real data, also part of `2` because the command had not been released: `stale` is only about time and no longer depends on `skippedSources`; new `search` fields `incomplete` and `incompleteProviders`; new `sync` value `skipped_fresh` (a full sync less than 60 seconds old is reused); new `show` option `--match` and field `messages[].textOffset` (a long message is cut around the match instead of from its start); the update before searching waits for another writer for 1 second at most and does not start the scan once `--sync-timeout` has passed. Usability revisions, also part of `2`: `list`, `search` and `show` print a compact set of fields by default and every field with the new global option `--full` (`summary`, `resumeCommand` and `snippets[].highlights` only with `--full`; in the compact output `createdAt` only when `lastActiveAt` is absent, and `sourcePath` only when `sessionId` is absent or shared by several records); new session field `sessionRecords`; new `search` options `--session`, `--snippets` and `--snippet-chars` (with `--snippets 0` a hit has no `snippets` key); new `list` option `--offset` and field `nextOffset` (`truncated` now means more sessions follow this page); `show` selects messages by `messageIndex` only: new options `--from` and `--tail` and field `nextFrom` replace `--offset` and `nextOffset`, the default `-n` is 10 with `--from` or `--tail` (was 20), the default `--max-chars` is 2000 (was 4000); `ambiguous_session` lists the matching records in `error.candidates` and `error.message` no longer lists their paths; stderr is one line `cc-switch-sessions: <code>: <message>`, the message cut to 200 characters.
 - `1`: first version.

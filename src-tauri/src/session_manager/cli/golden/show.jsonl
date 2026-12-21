@@ -1,2 +1,2 @@
 {"messageIndex":5,"role":"user","text":"d5 third question","truncated":false}
-{"schemaVersion":2,"session":{"providerId":"claude","sessionId":"delta","title":"Session delta","projectDir":"/w/delta","lastActiveAt":1772200000000,"sessionRecords":2,"sourcePath":"<HOME>/.claude/projects/-w-delta/delta.jsonl"},"totalMessages":6,"nextOffset":5}
+{"schemaVersion":2,"session":{"providerId":"claude","sessionId":"delta","title":"Session delta","projectDir":"/w/delta","lastActiveAt":1772200000000,"sessionRecords":2,"sourcePath":"<HOME>/.claude/projects/-w-delta/delta.jsonl"},"totalMessages":6,"nextFrom":6}

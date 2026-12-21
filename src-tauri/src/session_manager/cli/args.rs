@@ -20,10 +20,10 @@ pub(crate) const SEARCH_DEFAULT_LIMIT: usize = 20;
 pub(crate) const SEARCH_MAX_LIMIT: usize = 200;
 /// `show -n` 的默认值：配 `--around` 时前后各取几条
 pub(crate) const SHOW_AROUND_DEFAULT_N: usize = 3;
-/// `show -n` 的默认值：不配 `--around` 时一页几条
-pub(crate) const SHOW_PAGE_DEFAULT_N: usize = 20;
+/// `show -n` 的默认值：配 `--from` / `--tail` 时一页几条
+pub(crate) const SHOW_PAGE_DEFAULT_N: usize = 10;
 /// `show --max-chars` 的默认值
-pub(crate) const SHOW_DEFAULT_MAX_CHARS: usize = 4000;
+pub(crate) const SHOW_DEFAULT_MAX_CHARS: usize = 2000;
 /// `search --sync-timeout` 的默认值
 pub(crate) const DEFAULT_SYNC_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -72,9 +72,12 @@ show options (name the session with --provider and --source, or with --session):
   --source <path>      sourcePath from a list or search result
   --session <id>       Session id, looked up in the saved session list
   --around <index>     Centre on this messageIndex (the next visible message if it is hidden)
-  -n <n>               With --around: messages on each side (default 3); otherwise page size (default 20)
-  --offset <k>         Without --around: first message of the page, counted over visible messages
-  --max-chars <n>      Cut each message to n characters, 0 for no limit (default 4000)
+  --from <index>       Read forward from the first visible message at or after this messageIndex
+  --tail               Read the last n visible messages
+                       (--around, --from and --tail are mutually exclusive; default is --from 0)
+  -n <n>               With --around: messages on each side, 0 allowed (default 3);
+                       with --from or --tail: how many messages, at least 1 (default 10)
+  --max-chars <n>      Cut each message to n characters, 0 for no limit (default 2000)
   --match <text>       In a cut message, move the window to the first match of this text
 ";
 
@@ -159,14 +162,23 @@ pub(crate) enum ShowTarget {
     },
 }
 
+/// `show` 取哪些消息（序号都是 `messageIndex`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShowSelect {
+    /// 以这条消息为中心，前后各取 n 条
+    Around(usize),
+    /// 从序号不小于它的第一条可见消息起，顺序取 n 条
+    From(usize),
+    /// 最后 n 条可见消息
+    Tail,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShowArgs {
     pub target: ShowTarget,
-    /// 以这条消息（原始序号）为中心
-    pub around: Option<usize>,
-    /// 已按有无 `--around` 取了默认值
+    pub select: ShowSelect,
+    /// 已按选取方式取了默认值
     pub n: usize,
-    pub offset: usize,
     /// 0 为不截断
     pub max_chars: usize,
     /// 被截断的消息把窗口移到第一处匹配附近
@@ -202,6 +214,8 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--source", true),
     ("--session", true),
     ("--around", true),
+    ("--from", true),
+    ("--tail", false),
     ("-n", true),
     ("--offset", true),
     ("--max-chars", true),
@@ -237,8 +251,9 @@ const SHOW_OPTIONS: &[&str] = &[
     "--source",
     "--session",
     "--around",
+    "--from",
+    "--tail",
     "-n",
-    "--offset",
     "--max-chars",
     "--match",
 ];
@@ -425,19 +440,34 @@ fn show_args(tokens: &Tokens) -> Result<ShowArgs, CliError> {
         }
     };
     let around = number_option(tokens, "--around")?;
-    let offset = number_option(tokens, "--offset")?;
-    if around.is_some() && offset.is_some() {
+    let from = number_option(tokens, "--from")?;
+    let tail = tokens.flag("--tail");
+    if [around.is_some(), from.is_some(), tail]
+        .iter()
+        .filter(|given| **given)
+        .count()
+        > 1
+    {
         return Err(CliError::usage(
-            "--around and --offset cannot be used together",
+            "--around, --from and --tail cannot be used together",
         ));
     }
+    let select = match (around, from) {
+        (Some(around), _) => ShowSelect::Around(around),
+        (None, Some(from)) => ShowSelect::From(from),
+        (None, None) if tail => ShowSelect::Tail,
+        (None, None) => ShowSelect::From(0),
+    };
+    let around_mode = matches!(select, ShowSelect::Around(_));
     let n = match number_option(tokens, "-n")? {
         Some(n) => n,
-        None if around.is_some() => SHOW_AROUND_DEFAULT_N,
+        None if around_mode => SHOW_AROUND_DEFAULT_N,
         None => SHOW_PAGE_DEFAULT_N,
     };
-    if around.is_none() && n == 0 {
-        return Err(CliError::usage("-n must be at least 1 without --around"));
+    if !around_mode && n == 0 {
+        return Err(CliError::usage(
+            "-n must be at least 1 with --from or --tail",
+        ));
     }
     let match_text = tokens.single("--match");
     if match_text.as_deref() == Some("") {
@@ -445,9 +475,8 @@ fn show_args(tokens: &Tokens) -> Result<ShowArgs, CliError> {
     }
     Ok(ShowArgs {
         target,
-        around,
+        select,
         n,
-        offset: offset.unwrap_or(0),
         max_chars: number_option(tokens, "--max-chars")?.unwrap_or(SHOW_DEFAULT_MAX_CHARS),
         match_text,
     })

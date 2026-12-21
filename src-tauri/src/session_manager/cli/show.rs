@@ -11,7 +11,9 @@
 //!   是同一个编号。
 //! - `--around <index>`：以该序号的消息为中心，前后各取 `-n` 条；它不是可见消息时，以它之后
 //!   最近的一条可见消息为中心，之后没有可见消息报 `not_found`。窗口在会话开头、结尾处收窄。
-//!   否则按可见消息分页：从第 `--offset` 条起取 `-n` 条，后面还有时给出 `nextOffset`。
+//! - `--from <index>`（不给选取方式时等同 `--from 0`）：从序号不小于它的第一条可见消息起顺序
+//!   取 `-n` 条，之后没有可见消息时 `messages` 为空；`--tail`：最后 `-n` 条可见消息。
+//! - 三种方式返回的最后一条之后还有可见消息时，`nextFrom` 是下一条的 `messageIndex`。
 //! - `session` 带同 id 组的大小（`sessionRecords`）；`--session` 匹配到多条时报
 //!   `ambiguous_session`，候选放进 `error.candidates`，按 `lastActiveAt` 降序。
 
@@ -20,7 +22,7 @@ use std::cmp::Reverse;
 use super::super::meta::{self, MetaFilter};
 use super::super::search::{first_match_char_offset, visible_message, IndexError};
 use super::super::{content, load_transcript, SessionMeta};
-use super::args::{ShowArgs, ShowTarget};
+use super::args::{ShowArgs, ShowSelect, ShowTarget};
 use super::list::{self, IdGroups};
 use super::output::{
     BareSession, CandidateOut, CliError, MessageOut, SessionOut, ShowOut, ShowSession, ShowSummary,
@@ -54,7 +56,8 @@ pub(crate) fn run(args: &ShowArgs, env: &Env<'_>) -> Result<ShowOut, CliError> {
             })
         })
         .collect();
-    let (start, end, next_offset) = window(&rows, args)?;
+    let (start, end) = window(&rows, args)?;
+    let next_from = rows.get(end).map(|row| row.index);
     let messages = rows[start..end]
         .iter()
         .map(|row| {
@@ -82,7 +85,7 @@ pub(crate) fn run(args: &ShowArgs, env: &Env<'_>) -> Result<ShowOut, CliError> {
         messages,
         summary: ShowSummary {
             total_messages: rows.len(),
-            next_offset,
+            next_from,
         },
     })
 }
@@ -95,10 +98,10 @@ struct VisibleRow {
     ts: Option<i64>,
 }
 
-/// 要显示的区间 `[start, end)`（可见消息的下标）与下一页的起点
-fn window(rows: &[VisibleRow], args: &ShowArgs) -> Result<(usize, usize, Option<usize>), CliError> {
-    match args.around {
-        Some(around) => {
+/// 要显示的区间 `[start, end)`（可见消息的下标）
+fn window(rows: &[VisibleRow], args: &ShowArgs) -> Result<(usize, usize), CliError> {
+    match args.select {
+        ShowSelect::Around(around) => {
             // 它之后（含它）最近的一条可见消息
             let center = rows.partition_point(|row| row.index < around);
             if center == rows.len() {
@@ -111,13 +114,14 @@ fn window(rows: &[VisibleRow], args: &ShowArgs) -> Result<(usize, usize, Option<
                 .saturating_add(args.n)
                 .saturating_add(1)
                 .min(rows.len());
-            Ok((start, end, None))
+            Ok((start, end))
         }
-        None => {
-            let start = args.offset.min(rows.len());
+        ShowSelect::From(from) => {
+            let start = rows.partition_point(|row| row.index < from);
             let end = start.saturating_add(args.n).min(rows.len());
-            Ok((start, end, (end < rows.len()).then_some(end)))
+            Ok((start, end))
         }
+        ShowSelect::Tail => Ok((rows.len().saturating_sub(args.n), rows.len())),
     }
 }
 

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 use serial_test::serial;
 
-use super::super::args::{self, Command, ParseContext, Parsed, ShowTarget};
+use super::super::args::{self, Command, ParseContext, Parsed, ShowSelect, ShowTarget};
 use super::{skip, Fixture, Run};
 use crate::session_manager::SessionMeta;
 
@@ -147,8 +147,8 @@ fn show_outputs_match_golden() {
         "claude",
         "--source",
         &delta,
-        "--offset",
-        "4",
+        "--from",
+        "5",
         "-n",
         "1",
     ]);
@@ -162,9 +162,23 @@ fn show_outputs_match_golden() {
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0]["messageIndex"], 5);
     assert_eq!(lines[1]["totalMessages"], 6);
-    assert_eq!(lines[1]["nextOffset"], 5);
+    assert_eq!(lines[1]["nextFrom"], 6);
     assert_eq!(lines[1]["schemaVersion"], 2);
     assert!(lines[1].get("messages").is_none());
+
+    let tail = fx.run(&[
+        "show",
+        "--provider",
+        "claude",
+        "--source",
+        &delta,
+        "--tail",
+        "-n",
+        "2",
+    ]);
+    assert_eq!(tail.code, 0, "{}", tail.stdout);
+    fx.assert_golden("show_tail.json", &tail);
+    assert_eq!(indexes(&tail), [5, 6]);
 }
 
 #[test]
@@ -198,8 +212,8 @@ fn around_window_narrows_at_the_start_and_the_end_of_the_session() {
     );
     // 指向不可见的 2 号：以它之后最近的可见消息（3 号）为中心
     assert_eq!(indexes(&show(&["--around", "2", "-n", "1"])), [1, 3, 4]);
-    // 配 --around 时不分页
-    assert!(show(&["--around", "3"]).json().get("nextOffset").is_none());
+    // 窗口之后没有可见消息时没有 nextFrom
+    assert!(show(&["--around", "3"]).json().get("nextFrom").is_none());
     // 之后没有可见消息
     let beyond = fx.run(&["show", "--session", "delta", "--around", "7"]);
     beyond.assert_error("not_found", 4);
@@ -207,37 +221,145 @@ fn around_window_narrows_at_the_start_and_the_end_of_the_session() {
 
 #[test]
 #[serial]
-fn offset_pages_over_visible_messages_and_reports_next_offset() {
+fn show_pages_by_message_index() {
     if skip() {
         return;
     }
     let fx = Fixture::new();
     add_delta(&fx);
     fx.sync();
-    let page = |offset: &str| {
-        let run = fx.run(&["show", "--session", "delta", "--offset", offset, "-n", "4"]);
+    let show = |args: &[&str]| {
+        let mut full = vec!["show", "--session", "delta"];
+        full.extend_from_slice(args);
+        let run = fx.run(&full);
         assert_eq!(run.code, 0, "{}", run.stdout);
         run
     };
-    let first = page("0");
-    assert_eq!(indexes(&first), [0, 1, 3, 4]);
-    assert_eq!(first.json()["nextOffset"], 4);
+    // 2 号是隐藏消息：前两条可见消息是 0、1，下一条可见消息的序号是 3，不是 2
+    let first = show(&["--from", "0", "-n", "2"]);
+    assert_eq!(indexes(&first), [0, 1]);
+    assert_eq!(first.json()["nextFrom"], 3);
     assert_eq!(first.json()["totalMessages"], 6);
-    // 把 nextOffset 原样接上，最后一页没有 nextOffset
-    let second = page("4");
-    assert_eq!(indexes(&second), [5, 6]);
-    assert!(second.json().get("nextOffset").is_none());
-    // 恰好取完也没有 nextOffset；越过末尾得到空页
-    let exact = fx.run(&["show", "--session", "delta", "--offset", "2", "-n", "4"]);
+    // 沿 nextFrom 读到底，拼起来等于全部可见消息，最后一次没有 nextFrom
+    let mut seen = Vec::new();
+    let mut from = 0;
+    loop {
+        let page = show(&["--from", &from.to_string(), "-n", "2"]);
+        seen.extend(indexes(&page));
+        match page.json().get("nextFrom") {
+            Some(next) => from = next.as_u64().unwrap(),
+            None => break,
+        }
+    }
+    assert_eq!(seen, [0, 1, 3, 4, 5, 6]);
+    // 从隐藏消息起：取它之后第一条可见消息
+    assert_eq!(indexes(&show(&["--from", "2", "-n", "1"])), [3]);
+    // 恰好取完没有 nextFrom
+    let exact = show(&["--from", "3", "-n", "4"]);
     assert_eq!(indexes(&exact), [3, 4, 5, 6]);
-    assert!(exact.json().get("nextOffset").is_none());
-    let past = page("60");
+    assert!(exact.json().get("nextFrom").is_none());
+    // 超过末尾：空 messages、退出码 0、没有 nextFrom
+    let past = show(&["--from", "60"]);
     assert!(indexes(&past).is_empty());
-    assert!(past.json().get("nextOffset").is_none());
+    assert!(past.json().get("nextFrom").is_none());
     assert_eq!(past.json()["totalMessages"], 6);
-    // 默认一页 20 条
-    let all = fx.run(&["show", "--session", "delta"]);
-    assert_eq!(indexes(&all), [0, 1, 3, 4, 5, 6]);
+    // 不给选取方式等同 --from 0
+    assert_eq!(indexes(&show(&[])), [0, 1, 3, 4, 5, 6]);
+    // --tail：最后 n 条；比会话长时取全部
+    let tail = show(&["--tail", "-n", "2"]);
+    assert_eq!(indexes(&tail), [5, 6]);
+    assert!(tail.json().get("nextFrom").is_none());
+    assert_eq!(indexes(&show(&["--tail", "-n", "50"])), [0, 1, 3, 4, 5, 6]);
+    // --around 的窗口之后还有消息时带 nextFrom
+    let around = show(&["--around", "3", "-n", "1"]);
+    assert_eq!(indexes(&around), [1, 3, 4]);
+    assert_eq!(around.json()["nextFrom"], 5);
+}
+
+#[test]
+#[serial]
+fn show_defaults_are_ten_messages_of_two_thousand_characters() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    let long = "x".repeat(2_500);
+    let mut records = Vec::new();
+    for i in 0..12 {
+        records.push(user("ten", &format!("q{i} {long}"), None));
+        records.push(assistant(
+            "ten",
+            json!([{ "type": "tool_use", "id": format!("t{i}"), "name": "Read", "input": {} }]),
+        ));
+    }
+    add_raw(&fx, "ten", "ten", DELTA_LAST_ACTIVE, &records);
+    fx.sync();
+    // 24 条原始消息里 12 条可见（偶数序号），messageIndex 大于 totalMessages
+    for extra in [&[][..], &["--from", "0"][..], &["--tail"][..]] {
+        let mut args = vec!["show", "--session", "ten"];
+        args.extend_from_slice(extra);
+        let run = fx.run(&args);
+        assert_eq!(run.code, 0, "{}", run.stdout);
+        let doc = run.json();
+        let messages = doc["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 10, "{extra:?}");
+        assert_eq!(doc["totalMessages"], 12);
+        for message in messages {
+            assert_eq!(message["text"].as_str().unwrap().chars().count(), 2_000);
+            assert_eq!(message["truncated"], true);
+        }
+    }
+    let default = fx.run(&["show", "--session", "ten"]);
+    assert_eq!(default.json()["nextFrom"], 20);
+    assert_eq!(indexes(&default).last(), Some(&18));
+    let tail = fx.run(&["show", "--session", "ten", "--tail"]);
+    assert_eq!(indexes(&tail).first(), Some(&4));
+    assert!(tail.json()["totalMessages"].as_u64().unwrap() < 22);
+    // 被截断的消息用 --around -n 0 --max-chars 0 取全文
+    let full = fx.run(&[
+        "show",
+        "--session",
+        "ten",
+        "--around",
+        "20",
+        "-n",
+        "0",
+        "--max-chars",
+        "0",
+    ]);
+    assert_eq!(
+        full.json()["messages"][0]["text"].as_str().unwrap().len(),
+        2_500 + 4
+    );
+}
+
+#[test]
+#[serial]
+fn show_selection_options_are_exclusive() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    add_delta(&fx);
+    fx.sync();
+    let base = ["show", "--session", "delta"];
+    let usage = |extra: &[&str]| {
+        let run = fx.run(&[&base[..], extra].concat());
+        run.assert_error("usage", 2);
+    };
+    usage(&["--around", "1", "--from", "1"]);
+    usage(&["--around", "1", "--tail"]);
+    usage(&["--from", "1", "--tail"]);
+    usage(&["--around", "1", "--from", "1", "--tail"]);
+    usage(&["--offset", "1"]);
+    usage(&["--from", "0", "-n", "0"]);
+    usage(&["--tail", "-n", "0"]);
+    usage(&["-n", "0"]);
+    let around = fx.run(&[&base[..], &["--around", "3", "-n", "0"][..]].concat());
+    assert_eq!(around.code, 0, "{}", around.stdout);
+    assert_eq!(indexes(&around), [3]);
+    // list 的 --offset 不受影响
+    assert_eq!(fx.run(&["list", "--offset", "1"]).code, 0);
 }
 
 #[test]
@@ -261,7 +383,7 @@ fn max_chars_truncates_each_message_and_marks_it() {
             "show",
             "--session",
             session,
-            "--offset",
+            "--from",
             "0",
             "-n",
             "1",
@@ -477,7 +599,7 @@ fn show_reads_the_session_file_without_the_content_index() {
         "claude",
         "--source",
         &delta,
-        "--offset",
+        "--from",
         "5",
     ]);
     assert_eq!(by_source.json()["session"]["sessionId"], "delta");
@@ -560,11 +682,15 @@ fn show_arguments_default_and_validate() {
         }
     );
     assert_eq!(
-        (source.around, source.n, source.offset, source.max_chars),
-        (None, 20, 0, 4000)
+        (source.select, source.n, source.max_chars),
+        (ShowSelect::From(0), 10, 2000)
     );
+    let from = show_args(&["show", "--session", "s", "--from", "7"]);
+    assert_eq!((from.select, from.n), (ShowSelect::From(7), 10));
+    let tail = show_args(&["show", "--session", "s", "--tail", "-n", "2"]);
+    assert_eq!((tail.select, tail.n), (ShowSelect::Tail, 2));
     let around = show_args(&["show", "--session", "s", "--around", "7"]);
-    assert_eq!((around.around, around.n), (Some(7), 3));
+    assert_eq!((around.select, around.n), (ShowSelect::Around(7), 3));
     assert_eq!(
         around.target,
         ShowTarget::Session {
@@ -611,11 +737,18 @@ fn show_arguments_default_and_validate() {
             "b",
         ],
         &["show", "--session", ""],
-        &["show", "--session", "s", "--around", "1", "--offset", "1"],
+        &["show", "--session", "s", "--around", "1", "--from", "1"],
+        &["show", "--session", "s", "--around", "1", "--tail"],
+        &["show", "--session", "s", "--from", "1", "--tail"],
+        &["show", "--session", "s", "--offset", "1"],
+        &["show", "--session", "s", "--from", "0", "-n", "0"],
+        &["show", "--session", "s", "--tail", "-n", "0"],
+        &["show", "--session", "s", "--tail=1"],
+        &["show", "--session", "s", "--from", "x"],
         &["show", "--session", "s", "--around", "x"],
         &["show", "--session", "s", "--around", "-1"],
         &["show", "--session", "s", "-n", "0"],
-        &["show", "--session", "s", "--offset", "1.5"],
+        &["show", "--session", "s", "--from", "1.5"],
         &["show", "--session", "s", "--match", ""],
         &["show", "--session", "s", "--match", "a", "--match", "b"],
         &["show", "--session", "s", "extra"],

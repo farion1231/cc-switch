@@ -535,9 +535,9 @@ pub(crate) struct MessageOut {
 pub(crate) struct ShowSummary {
     /// 可见消息总数
     pub total_messages: usize,
-    /// 还有下一页时给出
+    /// 返回的最后一条之后还有可见消息时，下一条可见消息的 `messageIndex`
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_offset: Option<usize>,
+    pub next_from: Option<usize>,
 }
 
 /// `show` 的 `session`：元数据表里查得到时是完整的会话对象；用 `--source` 且查不到时，只含
