@@ -84,8 +84,19 @@ pub async fn get_configured_apps(state: State<'_, AppState>) -> Result<Vec<Strin
         if let Ok(proxy_apps) = state.db.get_enabled_proxy_apps() {
             configured.extend(proxy_apps);
         }
-        for app_type in AppType::all() {
-            if crate::settings::get_current_provider(&app_type)
+        for (app_type, in_proxy_mode) in AppType::ALL
+            .into_iter()
+            .zip(crate::mode::current::proxy_flags(AppType::ALL))
+        {
+            if configured.contains(&app_type) {
+                continue;
+            }
+            if in_proxy_mode
+                || crate::mode::current::provider_for(
+                    &state.db,
+                    &app_type,
+                    crate::mode::current::Purpose::InUse,
+                )?
                 .is_some_and(|id| !id.trim().is_empty())
             {
                 configured.insert(app_type);
