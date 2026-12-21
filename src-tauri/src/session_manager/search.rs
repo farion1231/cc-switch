@@ -24,7 +24,7 @@ use std::fmt::{self, Write as _};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
+use std::sync::{mpsc, Arc, LazyLock, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rusqlite::{params, params_from_iter, Connection, OpenFlags, OptionalExtension};
@@ -2988,10 +2988,11 @@ impl Interrupts {
 /// [`decide_write`](super::ownership::decide_write) 取得写入权，并在调用期间一直持有 `grant`，
 /// 这一轮直接共用它的租约。
 ///
-/// 每处理完一个来源检查一次：GUI 的心跳新鲜就让出（[`SyncEnd::Yielded`]），过了 `deadline`
-/// 就停下（[`SyncEnd::TimedOut`]）；正在处理的来源不会被打断。中途停下时已写入的来源保留，
-/// `content_synced_at` 不更新。开关关闭时报 [`IndexError::Disabled`]，格式版本更高时报
-/// [`IndexError::Newer`]，本进程已有一轮同步在跑时报 [`IndexError::Busy`]。
+/// 派发每个来源之前、每次写库之前检查一次：GUI 的心跳新鲜就让出（[`SyncEnd::Yielded`]），
+/// 过了 `deadline` 就停下（[`SyncEnd::TimedOut`]）；正在解析或写入的来源不会被打断。中途停下时
+/// 已写入的来源保留，已解析未写入的丢弃，`content_synced_at` 不更新。开关关闭时报
+/// [`IndexError::Disabled`]，格式版本更高时报 [`IndexError::Newer`]，本进程已有一轮同步在跑时报
+/// [`IndexError::Busy`]。
 pub fn sync_blocking(
     _grant: &super::ownership::WriteGrant,
     deadline: Option<Instant>,
@@ -3033,22 +3034,86 @@ fn sync_round(
         &enabled,
         scan,
         children,
+        ParseLimits::for_this_machine(),
         &mut |provider_id, source_path, parent| {
-            index_source(provider_id, source_path, parent, &mut revisions)
+            check_source(provider_id, source_path, parent, &mut revisions)
+        },
+        &mut |provider_id, source_path, fingerprint, rows| {
+            with_index(|index| index.write_source(provider_id, source_path, fingerprint, rows))
         },
         &mut || interrupts.check(),
         &|status| set_status(status, on_status),
     )
 }
 
-/// 同步一个来源：`(provider_id, source_path, 子来源的 (父会话的 source_path, agent))`
-type IndexOne<'a> = dyn FnMut(&str, &str, Option<(&str, &str)>) -> SourceSync + 'a;
+/// 解析用的工作线程最多几个（spec「设计 8」，D92）
+const MAX_PARSE_WORKERS: usize = 4;
+/// 同时在解析的来源大小之和的上限（字节，spec「设计 8」，D92）
+const PARSE_BUDGET_BYTES: u64 = 64 * 1024 * 1024;
+
+/// 一轮同步的解析并发（spec「设计 8」）。同步用 [`ParseLimits::for_this_machine`]，测试可注入
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ParseLimits {
+    /// 工作线程数；小于 1 时按 1
+    workers: usize,
+    /// 同时在解析的来源大小之和不超过它；单个来源超过它时，等别的都解析完再单独解析
+    budget: u64,
+}
+
+impl ParseLimits {
+    /// 工作线程 `min(可用核数 − 1, 4)`、至少 1；预算 64 MB
+    fn for_this_machine() -> Self {
+        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        Self {
+            workers: cores.saturating_sub(1).clamp(1, MAX_PARSE_WORKERS),
+            budget: PARSE_BUDGET_BYTES,
+        }
+    }
+}
+
+/// 解析一个来源：读出消息，产出各范围要写的行（含遮盖）。读取失败返回错误
+type ParseFn<'p> = Box<dyn FnOnce() -> Result<SourceRows, String> + Send + 'p>;
+
+/// 协调线程比完指纹后，一个来源的去向
+enum Checked<'p> {
+    /// 指纹没变：不解析，也不写
+    Unchanged,
+    /// 来源校验不通过或取指纹失败：保留旧正文与旧指纹，计入跳过
+    Skipped,
+    /// 指纹变了（或从没收录过）：解析后写入
+    Changed(ParseJob<'p>),
+}
+
+/// 一个要重新解析的来源
+struct ParseJob<'p> {
+    /// 写入成功时存下的新指纹
+    fingerprint: StoredFingerprint,
+    /// 来源大小（字节），计入同时解析的预算
+    size: u64,
+    /// 文件类来源交给工作线程；SQLite 类来源在协调线程上解析（spec「设计 8」）
+    on_worker: bool,
+    parse: ParseFn<'p>,
+}
+
+/// 比指纹：`(provider_id, source_path, 子来源的 (父会话的 source_path, agent))`
+type CheckOne<'a, 'p> = dyn FnMut(&str, &str, Option<(&str, &str)>) -> Checked<'p> + 'a;
+/// 写库：`(provider_id, source_path, 新指纹, 要写的行)`，一个来源一个事务
+type WriteOne<'a> =
+    dyn FnMut(&str, &str, StoredFingerprint, &SourceRows) -> Result<(), String> + 'a;
 
 /// 一轮同步里的一个来源。子来源带 `(父会话的 source_path, agent)`
 struct RoundSource {
     provider_id: String,
     source_path: String,
     parent: Option<(String, String)>,
+}
+
+impl RoundSource {
+    fn parent(&self) -> Option<(&str, &str)> {
+        self.parent
+            .as_ref()
+            .map(|(parent_path, agent)| (parent_path.as_str(), agent.as_str()))
+    }
 }
 
 /// 一轮同步的来源列表：扫描结果里的主来源按原顺序去重，每个主来源后面紧跟它的子来源。
@@ -3095,17 +3160,20 @@ fn round_sources(
     (sources, seen)
 }
 
-/// [`sync_round`] 的实现，索引槽、路径、开关、扫描结果、子来源、单个来源的处理、来源之间的
-/// 检查都可替换（测试用）。`index_one` 收到来源的 `(provider_id, source_path)`，子来源另带
-/// `(父会话的 source_path, agent)`。`report` 收到进度，总数含子来源。
+/// [`sync_round`] 的实现，索引槽、路径、开关、扫描结果、子来源、解析并发、比指纹、写库、
+/// 来源之间的检查都可替换（测试用）。`check` 收到来源的 `(provider_id, source_path)`，子来源
+/// 另带 `(父会话的 source_path, agent)`；比指纹、解析、写库怎么分工见 [`sync_sources`]。
+/// `report` 收到进度，总数含子来源。
 #[allow(clippy::too_many_arguments)]
-fn sync_round_in(
+fn sync_round_in<'p>(
     slot: &Mutex<Option<SessionIndex>>,
     path: &Path,
     is_enabled: &dyn Fn() -> bool,
     scan: super::SessionScan,
     children: super::children::ChildDiscovery,
-    index_one: &mut IndexOne<'_>,
+    limits: ParseLimits,
+    check: &mut CheckOne<'_, 'p>,
+    write: &mut WriteOne<'_>,
     interrupt: &mut dyn FnMut() -> Option<Interrupt>,
     report: &dyn Fn(IndexStatus),
 ) -> Result<SyncReport, IndexError> {
@@ -3151,40 +3219,29 @@ fn sync_round_in(
         log::warn!("清理会话正文索引失败: {e}");
     }
 
-    let mut changed = 0;
-    let mut skipped = 0;
-    let mut end = SyncEnd::Completed;
-    for source in &sources {
-        if !is_enabled() {
-            end = SyncEnd::Disabled;
-            break;
-        }
-        match interrupt() {
-            Some(Interrupt::Yield) => {
-                log::info!("CC Switch 正在运行，会话正文同步让出写入");
-                end = SyncEnd::Yielded;
-                break;
+    let (end, tally) = sync_sources(
+        &sources,
+        limits,
+        is_enabled,
+        check,
+        write,
+        interrupt,
+        &mut |processed| {
+            if processed % PROGRESS_EVERY == 0 {
+                report(IndexStatus {
+                    running: true,
+                    processed,
+                    total,
+                });
             }
-            Some(Interrupt::Deadline) => {
-                end = SyncEnd::TimedOut;
-                break;
-            }
-            None => {}
-        }
-        let parent = source
-            .parent
-            .as_ref()
-            .map(|(parent_path, agent)| (parent_path.as_str(), agent.as_str()));
-        match index_one(&source.provider_id, &source.source_path, parent) {
-            SourceSync::Unchanged => {}
-            SourceSync::Rebuilt => changed += 1,
-            SourceSync::Skipped => skipped += 1,
-        }
-        status.processed += 1;
-        if status.processed % PROGRESS_EVERY == 0 {
-            report(status);
-        }
-    }
+        },
+    );
+    let Tally {
+        changed,
+        skipped,
+        processed,
+    } = tally;
+    status.processed = processed;
 
     // 中途停下时尽快结束并释放租约：不整理，也不记同步完成时间与跳过数
     if end == SyncEnd::Completed {
@@ -3236,87 +3293,352 @@ fn sync_round_in(
     })
 }
 
+/// 一轮里各来源的计数
+#[derive(Debug, Default)]
+struct Tally {
+    changed: usize,
+    skipped: usize,
+    processed: usize,
+}
+
+impl Tally {
+    /// 记下一个处理完的来源，并把已处理数交给 `on_processed`
+    fn add(&mut self, outcome: SourceSync, on_processed: &mut dyn FnMut(usize)) {
+        match outcome {
+            SourceSync::Unchanged => {}
+            SourceSync::Rebuilt => self.changed += 1,
+            SourceSync::Skipped => self.skipped += 1,
+        }
+        self.processed += 1;
+        on_processed(self.processed);
+    }
+}
+
+/// 派发出去（或在协调线程上解析过）、还没写库的来源
+struct Dispatched {
+    /// 在本轮来源列表里的下标
+    source: usize,
+    fingerprint: StoredFingerprint,
+}
+
+/// 工作线程交回的结果：`None` 表示这一轮已经停下，没有解析
+type ParseDone = (usize, Option<Result<SourceRows, String>>);
+
+/// 协调线程记的解析状态
+#[derive(Default)]
+struct Parsing {
+    /// 正在工作线程上解析的来源及其大小
+    running: HashMap<usize, u64>,
+    /// `running` 的大小之和
+    bytes: u64,
+    /// 解析完、还没写库的结果
+    parsed: HashMap<usize, Result<SourceRows, String>>,
+}
+
+impl Parsing {
+    /// 现在能不能再交给工作线程一个 `size` 字节的来源：有空闲的工作线程，并且没有在解析的，
+    /// 或加上它不超过预算。超过预算的单个来源因此只在别的都解析完时单独解析
+    fn fits(&self, size: u64, workers: usize, budget: u64) -> bool {
+        self.running.len() < workers
+            && (self.running.is_empty() || self.bytes.saturating_add(size) <= budget)
+    }
+
+    fn start(&mut self, source: usize, size: u64) {
+        self.running.insert(source, size);
+        self.bytes = self.bytes.saturating_add(size);
+    }
+
+    fn finish(&mut self, (source, result): ParseDone) {
+        if let Some(size) = self.running.remove(&source) {
+            self.bytes = self.bytes.saturating_sub(size);
+        }
+        let result = result.unwrap_or_else(|| Err("会话正文同步已停下，未解析".into()));
+        self.parsed.insert(source, result);
+    }
+
+    /// 工作线程都已退出：还在解析的来源按解析失败处理
+    fn abandon(&mut self) {
+        for (source, _) in std::mem::take(&mut self.running) {
+            self.parsed
+                .insert(source, Err("会话正文解析线程意外退出".into()));
+        }
+        self.bytes = 0;
+    }
+}
+
+/// 跑一个来源的解析。panic 按这个来源解析失败处理（计入跳过），不影响其他来源
+fn run_parse(parse: ParseFn<'_>) -> Result<SourceRows, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(parse)).unwrap_or_else(|payload| {
+        let reason = payload
+            .downcast_ref::<&str>()
+            .map(|reason| (*reason).to_string())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        Err(format!("解析会话时 panic: {reason}"))
+    })
+}
+
+/// 工作线程：逐个接下解析任务，交回结果。这一轮已停下（`stopped`）时不再开始新的解析
+fn parse_worker(
+    jobs: &Mutex<mpsc::Receiver<(usize, ParseFn<'_>)>>,
+    done: &mpsc::Sender<ParseDone>,
+    stopped: &AtomicBool,
+) {
+    loop {
+        let job = jobs.lock_recover().recv();
+        let Ok((source, parse)) = job else {
+            return;
+        };
+        let result = (!stopped.load(Ordering::SeqCst)).then(|| run_parse(parse));
+        if done.send((source, result)).is_err() {
+            return;
+        }
+    }
+}
+
+/// 逐个来源比指纹、解析、写库（spec「设计 8」）。
+///
+/// 协调线程（当前线程）按来源顺序比指纹。指纹变了的文件类来源交给 `limits.workers` 个工作线程
+/// 解析，SQLite 类来源在协调线程上解析；写库都在协调线程上，按派发顺序一个来源一个事务。
+/// 同时在解析的来源大小之和不超过 `limits.budget`，超过预算的单个来源等别的都解析完再单独解析；
+/// 派发出去、还没写库的来源不超过工作线程数的 2 倍。
+///
+/// 比每个来源的指纹之前、把等预算的来源交出去之前、每次写库之前检查开关与 `interrupt`：要停时
+/// 不再派发，已解析未写库的结果丢弃（指纹没更新，下一轮重来），已写入的保留；正在解析的来源
+/// 解析完才返回，结果同样丢弃。解析失败或 panic 的来源计入跳过。
+fn sync_sources<'p>(
+    sources: &[RoundSource],
+    limits: ParseLimits,
+    is_enabled: &dyn Fn() -> bool,
+    check: &mut CheckOne<'_, 'p>,
+    write: &mut WriteOne<'_>,
+    interrupt: &mut dyn FnMut() -> Option<Interrupt>,
+    on_processed: &mut dyn FnMut(usize),
+) -> (SyncEnd, Tally) {
+    let workers = limits.workers.max(1);
+    let max_pending = workers * 2;
+    let mut tally = Tally::default();
+    let mut halt = || {
+        if !is_enabled() {
+            return Some(SyncEnd::Disabled);
+        }
+        match interrupt()? {
+            Interrupt::Yield => {
+                log::info!("CC Switch 正在运行，会话正文同步让出写入");
+                Some(SyncEnd::Yielded)
+            }
+            Interrupt::Deadline => Some(SyncEnd::TimedOut),
+        }
+    };
+    let stopped = AtomicBool::new(false);
+    let end = std::thread::scope(|scope| {
+        // 0 容量：交出去时已有工作线程接手，任务不在队列里积压
+        let (jobs, job_rx) = mpsc::sync_channel::<(usize, ParseFn<'p>)>(0);
+        let job_rx = Arc::new(Mutex::new(job_rx));
+        let (done_tx, done) = mpsc::channel::<ParseDone>();
+        for _ in 0..workers {
+            let job_rx = Arc::clone(&job_rx);
+            let done_tx = done_tx.clone();
+            let stopped = &stopped;
+            scope.spawn(move || parse_worker(&job_rx, &done_tx, stopped));
+        }
+        // 工作线程都退出后，派发与收结果都会报错，协调线程不会卡住
+        drop(job_rx);
+        drop(done_tx);
+
+        let mut next = 0;
+        // 比过指纹、在等预算或空闲工作线程的来源
+        let mut waiting: Option<(usize, ParseJob<'p>)> = None;
+        let mut pending: VecDeque<Dispatched> = VecDeque::new();
+        let mut parsing = Parsing::default();
+        let end = 'round: loop {
+            // 派发：按来源顺序比指纹，能交给工作线程就交
+            while pending.len() < max_pending {
+                let (source, job, just_checked) = match waiting.take() {
+                    Some((source, job)) => (source, job, false),
+                    None => {
+                        let Some(round_source) = sources.get(next) else {
+                            break;
+                        };
+                        if let Some(end) = halt() {
+                            break 'round end;
+                        }
+                        let source = next;
+                        next += 1;
+                        match check(
+                            &round_source.provider_id,
+                            &round_source.source_path,
+                            round_source.parent(),
+                        ) {
+                            Checked::Unchanged => {
+                                tally.add(SourceSync::Unchanged, on_processed);
+                                continue;
+                            }
+                            Checked::Skipped => {
+                                tally.add(SourceSync::Skipped, on_processed);
+                                continue;
+                            }
+                            Checked::Changed(job) => (source, job, true),
+                        }
+                    }
+                };
+                if !job.on_worker {
+                    parsing.parsed.insert(source, run_parse(job.parse));
+                    pending.push_back(Dispatched {
+                        source,
+                        fingerprint: job.fingerprint,
+                    });
+                    continue;
+                }
+                if !parsing.fits(job.size, workers, limits.budget) {
+                    waiting = Some((source, job));
+                    break;
+                }
+                if !just_checked {
+                    if let Some(end) = halt() {
+                        break 'round end;
+                    }
+                }
+                let ParseJob {
+                    fingerprint,
+                    size,
+                    parse,
+                    ..
+                } = job;
+                match jobs.send((source, parse)) {
+                    Ok(()) => parsing.start(source, size),
+                    Err(_) => {
+                        parsing
+                            .parsed
+                            .insert(source, Err("没有可用的会话正文解析线程".into()));
+                    }
+                }
+                pending.push_back(Dispatched {
+                    source,
+                    fingerprint,
+                });
+            }
+
+            // 写库：按派发顺序，队首解析完就写
+            let Some(front) = pending.front().map(|dispatched| dispatched.source) else {
+                // 没有待写的来源时派发只会因为来源都比完了而停下
+                break SyncEnd::Completed;
+            };
+            let mut received = false;
+            while let Ok(result) = done.try_recv() {
+                parsing.finish(result);
+                received = true;
+            }
+            if !parsing.parsed.contains_key(&front) {
+                // 队首还在解析：收到了别的结果就回去看能不能多派发，否则等任意一个结果回来
+                if !received {
+                    match done.recv() {
+                        Ok(result) => parsing.finish(result),
+                        Err(_) => parsing.abandon(),
+                    }
+                }
+                continue;
+            }
+            if let Some(end) = halt() {
+                break 'round end;
+            }
+            let Dispatched {
+                source,
+                fingerprint,
+            } = pending.pop_front().expect("pending has a front");
+            let result = parsing
+                .parsed
+                .remove(&source)
+                .expect("the front source is parsed");
+            let round_source = &sources[source];
+            let outcome = write_parsed(result, |rows| {
+                write(
+                    &round_source.provider_id,
+                    &round_source.source_path,
+                    fingerprint,
+                    rows,
+                )
+            });
+            tally.add(outcome, on_processed);
+        };
+        // 停下时还没开始的解析不再开始；已解析未写库的结果随 `parsing` 丢弃
+        stopped.store(true, Ordering::SeqCst);
+        end
+    });
+    (end, tally)
+}
+
 /// 仅首次批量建库后压缩，常规增量同步不触发全库 VACUUM。
 fn should_compact(initially_empty: bool, changed: usize) -> bool {
     initially_empty && changed >= COMPACT_AFTER_CHANGES
 }
 
-/// 指纹没变就不动；变了（或从没收录过）就重新解析并替换。来源校验不通过、取指纹失败、
-/// 读取或写入失败时报 [`SourceSync::Skipped`]，旧正文与旧指纹保留。`parent` 是子来源的
+/// 比指纹（协调线程）：指纹没变报 [`Checked::Unchanged`]；来源校验不通过或取指纹失败报
+/// [`Checked::Skipped`]；变了（或从没收录过）就给出解析它的任务。`parent` 是子来源的
 /// `(父会话的 source_path, agent)`：子来源只产出正文行，写进 `agent_*`
-fn index_source(
+fn check_source(
     provider_id: &str,
     source_path: &str,
     parent: Option<(&str, &str)>,
     revisions: &mut super::search_revision::SqliteRevisions,
-) -> SourceSync {
+) -> Checked<'static> {
     let source = match content::validate_source(provider_id, source_path) {
         Ok(source) => source,
         Err(e) => {
             log::warn!("会话正文索引源校验不通过，跳过: {e}");
-            return SourceSync::Skipped;
+            return Checked::Skipped;
         }
     };
-    let fingerprint = match &source.location {
-        content::SourceLocation::Sqlite { .. } => revisions.fingerprint(&source),
-        _ => cache::source_fingerprint(&source)
+    let on_worker = !matches!(source.location, content::SourceLocation::Sqlite { .. });
+    let fingerprint = if on_worker {
+        cache::source_fingerprint(&source)
             .map(StoredFingerprint::from)
-            .map_err(|e| e.to_string()),
+            .map_err(|e| e.to_string())
+    } else {
+        revisions.fingerprint(&source)
     };
     let fingerprint = match fingerprint {
         Ok(fingerprint) => fingerprint,
         Err(e) => {
             log::warn!("读取会话正文索引源指纹失败，跳过: {e}");
-            return SourceSync::Skipped;
+            return Checked::Skipped;
         }
     };
     let stored = with_index(|index| index.stored_fingerprint(provider_id, source_path))
         .ok()
         .flatten();
-    index_changed_source_as(
-        stored,
-        fingerprint,
-        || super::load_messages(&source.provider_id, &source.load_path()),
-        |messages| match parent {
-            Some((parent_path, agent)) => SourceRows::child(parent_path, agent, messages),
-            None => SourceRows::main(messages),
-        },
-        |rows| with_index(|index| index.write_source(provider_id, source_path, fingerprint, rows)),
-    )
-}
-
-/// 指纹变了就用 `load` 读出消息，产出主来源的正文行与工具行（[`SourceRows::main`]），交给
-/// `replace` 写入。同步走 [`index_changed_source_as`]，这个主来源的入口留给测试
-#[cfg(test)]
-fn index_changed_source(
-    stored: Option<StoredFingerprint>,
-    fingerprint: StoredFingerprint,
-    load: impl FnOnce() -> Result<Vec<SessionMessage>, String>,
-    replace: impl FnOnce(&SourceRows) -> Result<(), String>,
-) -> SourceSync {
-    index_changed_source_as(stored, fingerprint, load, SourceRows::main, replace)
-}
-
-/// [`index_changed_source`]，读出的消息由 `rows_of` 产出要写的行（主来源或子来源）
-fn index_changed_source_as(
-    stored: Option<StoredFingerprint>,
-    fingerprint: StoredFingerprint,
-    load: impl FnOnce() -> Result<Vec<SessionMessage>, String>,
-    rows_of: impl FnOnce(&[SessionMessage]) -> SourceRows,
-    replace: impl FnOnce(&SourceRows) -> Result<(), String>,
-) -> SourceSync {
     if stored == Some(fingerprint) {
-        return SourceSync::Unchanged;
+        return Checked::Unchanged;
     }
+    let parent = parent.map(|(parent_path, agent)| (parent_path.to_string(), agent.to_string()));
+    Checked::Changed(ParseJob {
+        fingerprint,
+        size: u64::try_from(fingerprint.len).unwrap_or(0),
+        on_worker,
+        parse: Box::new(move || {
+            let messages = super::load_messages(&source.provider_id, &source.load_path())?;
+            Ok(match parent {
+                Some((parent_path, agent)) => SourceRows::child(parent_path, agent, &messages),
+                None => SourceRows::main(&messages),
+            })
+        }),
+    })
+}
+
+/// 写库（协调线程）：解析成功就交给 `replace` 写入。解析（读取）失败或写入失败都报
+/// [`SourceSync::Skipped`]，旧正文与旧指纹保留，下一轮照常重试
+fn write_parsed(
+    parsed: Result<SourceRows, String>,
+    replace: impl FnOnce(&SourceRows) -> Result<(), String>,
+) -> SourceSync {
     // 读取失败可能只是暂时的：保留旧索引和指纹，让下次同步重试。
-    let messages = match load() {
-        Ok(messages) => messages,
+    let rows = match parsed {
+        Ok(rows) => rows,
         Err(e) => {
             log::warn!("读取会话正文索引源失败: {e}");
             return SourceSync::Skipped;
         }
     };
-    let rows = rows_of(&messages);
     match replace(&rows) {
         Ok(()) => SourceSync::Rebuilt,
         Err(e) => {
@@ -3324,6 +3646,21 @@ fn index_changed_source_as(
             SourceSync::Skipped
         }
     }
+}
+
+/// 单个主来源一步走完比指纹、读取、产出行（[`SourceRows::main`]）、写库（测试用）；
+/// 读取与写库的结果按同步用的 [`write_parsed`] 处理
+#[cfg(test)]
+fn index_changed_source(
+    stored: Option<StoredFingerprint>,
+    fingerprint: StoredFingerprint,
+    load: impl FnOnce() -> Result<Vec<SessionMessage>, String>,
+    replace: impl FnOnce(&SourceRows) -> Result<(), String>,
+) -> SourceSync {
+    if stored == Some(fingerprint) {
+        return SourceSync::Unchanged;
+    }
+    write_parsed(load().map(|messages| SourceRows::main(&messages)), replace)
 }
 
 #[cfg(test)]
@@ -7453,8 +7790,78 @@ mod tests {
         }
     }
 
-    /// 持有写入租约跑一轮 [`sync_round_in`]。`index_one` 收录还没收录过的来源（正文含来源路径），
-    /// 收录后调用 `after(第几个来源, 索引)`。返回本轮结果与真正收录过的来源。
+    /// 测试用的解析并发：4 个工作线程，预算与同步相同
+    const TEST_LIMITS: ParseLimits = ParseLimits {
+        workers: 4,
+        budget: PARSE_BUDGET_BYTES,
+    };
+
+    /// 交给工作线程解析的 [`Checked::Changed`]，大小取指纹里的长度
+    fn changed<'p>(
+        fingerprint: StoredFingerprint,
+        parse: impl FnOnce() -> Result<SourceRows, String> + Send + 'p,
+    ) -> Checked<'p> {
+        Checked::Changed(ParseJob {
+            fingerprint,
+            size: u64::try_from(fingerprint.len).unwrap_or(0),
+            on_worker: true,
+            parse: Box::new(parse),
+        })
+    }
+
+    fn stored_in(
+        slot: &Mutex<Option<SessionIndex>>,
+        path: &Path,
+        provider_id: &str,
+        source_path: &str,
+    ) -> Option<StoredFingerprint> {
+        with_open_index(
+            slot,
+            path,
+            APP_ACCESS,
+            || Ok(()),
+            |index| index.stored_fingerprint(provider_id, source_path),
+        )
+        .unwrap()
+    }
+
+    /// 同步的写库一步：写进 `slot` 里的索引
+    fn write_into(
+        slot: &Mutex<Option<SessionIndex>>,
+        path: &Path,
+        provider_id: &str,
+        source_path: &str,
+        fingerprint: StoredFingerprint,
+        rows: &SourceRows,
+    ) -> Result<(), String> {
+        with_open_index(
+            slot,
+            path,
+            APP_ACCESS,
+            || Ok(()),
+            |index| index.write_source(provider_id, source_path, fingerprint, rows),
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    /// 不经过工作线程一步走完一个来源：比指纹的结果按同步用的 [`run_parse`] 解析、
+    /// [`write_parsed`] 写入
+    fn sync_one(
+        checked: Checked<'_>,
+        write: impl FnOnce(StoredFingerprint, &SourceRows) -> Result<(), String>,
+    ) -> SourceSync {
+        match checked {
+            Checked::Unchanged => SourceSync::Unchanged,
+            Checked::Skipped => SourceSync::Skipped,
+            Checked::Changed(job) => {
+                let fingerprint = job.fingerprint;
+                write_parsed(run_parse(job.parse), |rows| write(fingerprint, rows))
+            }
+        }
+    }
+
+    /// 持有写入租约跑一轮 [`sync_round_in`]。还没收录过的来源交给工作线程解析（正文含来源路径），
+    /// 每写入一个来源后调用 `after(第几次写入, 索引)`。返回本轮结果与真正收录过的来源。
     fn leased_round(
         slot: &Mutex<Option<SessionIndex>>,
         path: &Path,
@@ -7464,61 +7871,73 @@ mod tests {
     ) -> (SyncReport, Vec<String>) {
         let mut indexed = Vec::new();
         let mut count = 0;
-        let mut index_one = |provider_id: &str, source_path: &str| -> SourceSync {
-            count += 1;
-            with_open_index(
-                slot,
-                path,
-                APP_ACCESS,
-                || Ok(()),
-                |index| {
-                    let fresh = index
-                        .stored_fingerprint(provider_id, source_path)?
-                        .is_none();
-                    if fresh {
-                        index.replace_source(
-                            provider_id,
-                            source_path,
-                            fp(1),
-                            &rows(&[format!("needle in {source_path}").as_str()]),
-                        )?;
-                        indexed.push(source_path.to_string());
-                    }
-                    after(count, index);
-                    Ok(if fresh {
-                        SourceSync::Rebuilt
-                    } else {
-                        SourceSync::Unchanged
+        let report = leased_round_with(
+            slot,
+            path,
+            &|| true,
+            ids,
+            &mut |provider_id, source_path| {
+                if stored_in(slot, path, provider_id, source_path).is_some() {
+                    return Checked::Unchanged;
+                }
+                let text = format!("needle in {source_path}");
+                changed(fp(1), move || {
+                    Ok(SourceRows::Main {
+                        text: rows(&[text.as_str()]),
+                        tool: Vec::new(),
                     })
-                },
-            )
-            .unwrap()
-        };
-        let report = leased_round_with(slot, path, &|| true, ids, &mut index_one, &mut || {
-            interrupts.check()
-        });
+                })
+            },
+            &mut |provider_id, source_path, fingerprint, source_rows| {
+                count += 1;
+                with_open_index(
+                    slot,
+                    path,
+                    APP_ACCESS,
+                    || Ok(()),
+                    |index| {
+                        index.write_source(provider_id, source_path, fingerprint, source_rows)?;
+                        indexed.push(source_path.to_string());
+                        after(count, index);
+                        Ok(())
+                    },
+                )
+                .map_err(|e| e.to_string())
+            },
+            &mut || interrupts.check(),
+        );
         (report, indexed)
     }
 
-    /// 持有写入租约跑一轮 [`sync_round_in`]，单个来源的处理与来源之间的检查由调用方给出。
+    /// 持有写入租约跑一轮 [`sync_round_in`]，比指纹、写库与来源之间的检查由调用方给出。
     /// 返回本轮结果，并确认这一轮之后租约已释放。
-    fn leased_round_with(
+    fn leased_round_with<'p>(
         slot: &Mutex<Option<SessionIndex>>,
         path: &Path,
         is_enabled: &dyn Fn() -> bool,
         ids: &[&str],
-        index_one: &mut dyn FnMut(&str, &str) -> SourceSync,
+        check: &mut dyn FnMut(&str, &str) -> Checked<'p>,
+        write: &mut WriteOne<'_>,
         interrupt: &mut dyn FnMut() -> Option<Interrupt>,
     ) -> SyncReport {
-        leased_round_scan(slot, path, is_enabled, scan_of(ids), index_one, interrupt)
+        leased_round_scan(
+            slot,
+            path,
+            is_enabled,
+            scan_of(ids),
+            check,
+            write,
+            interrupt,
+        )
     }
 
-    fn leased_round_scan(
+    fn leased_round_scan<'p>(
         slot: &Mutex<Option<SessionIndex>>,
         path: &Path,
         is_enabled: &dyn Fn() -> bool,
         scan: crate::session_manager::SessionScan,
-        index_one: &mut dyn FnMut(&str, &str) -> SourceSync,
+        check: &mut dyn FnMut(&str, &str) -> Checked<'p>,
+        write: &mut WriteOne<'_>,
         interrupt: &mut dyn FnMut() -> Option<Interrupt>,
     ) -> SyncReport {
         leased_round_children(
@@ -7527,20 +7946,49 @@ mod tests {
             is_enabled,
             scan,
             Default::default(),
-            &mut |provider_id, source_path, _| index_one(provider_id, source_path),
+            &mut |provider_id, source_path, _| check(provider_id, source_path),
+            write,
             interrupt,
         )
     }
 
-    /// [`leased_round_scan`]，另给出本轮的子来源；`index_one` 对子来源另收到
+    /// [`leased_round_scan`]，另给出本轮的子来源；`check` 对子来源另收到
     /// `(父会话的 source_path, agent)`
-    fn leased_round_children(
+    #[allow(clippy::too_many_arguments)]
+    fn leased_round_children<'p>(
         slot: &Mutex<Option<SessionIndex>>,
         path: &Path,
         is_enabled: &dyn Fn() -> bool,
         scan: crate::session_manager::SessionScan,
         children: crate::session_manager::children::ChildDiscovery,
-        index_one: &mut IndexOne<'_>,
+        check: &mut CheckOne<'_, 'p>,
+        write: &mut WriteOne<'_>,
+        interrupt: &mut dyn FnMut() -> Option<Interrupt>,
+    ) -> SyncReport {
+        leased_round_limited(
+            slot,
+            path,
+            is_enabled,
+            scan,
+            children,
+            TEST_LIMITS,
+            check,
+            write,
+            interrupt,
+        )
+    }
+
+    /// [`leased_round_children`]，解析并发由调用方给出
+    #[allow(clippy::too_many_arguments)]
+    fn leased_round_limited<'p>(
+        slot: &Mutex<Option<SessionIndex>>,
+        path: &Path,
+        is_enabled: &dyn Fn() -> bool,
+        scan: crate::session_manager::SessionScan,
+        children: crate::session_manager::children::ChildDiscovery,
+        limits: ParseLimits,
+        check: &mut CheckOne<'_, 'p>,
+        write: &mut WriteOne<'_>,
         interrupt: &mut dyn FnMut() -> Option<Interrupt>,
     ) -> SyncReport {
         let mut report = None;
@@ -7552,7 +8000,9 @@ mod tests {
                 is_enabled,
                 scan,
                 children,
-                index_one,
+                limits,
+                check,
+                write,
                 interrupt,
                 &|_| {},
             ));
@@ -7674,29 +8124,22 @@ mod tests {
         )
     }
 
-    /// 按 [`index_changed_source`] 收录一个来源（指纹固定为 `fp(1)`），正文由 `load` 给出
-    fn index_loaded(
+    /// 按指纹 `fp(1)` 比指纹：已收录报 [`Checked::Unchanged`]，否则交给工作线程，正文由
+    /// `load(source_path)` 给出
+    fn check_loaded(
         slot: &Mutex<Option<SessionIndex>>,
         path: &Path,
         provider_id: &str,
         source_path: &str,
-        load: impl FnOnce() -> Result<Vec<SessionMessage>, String>,
-    ) -> SourceSync {
-        with_open_index(
-            slot,
-            path,
-            APP_ACCESS,
-            || Ok(()),
-            |index| {
-                let stored = index.stored_fingerprint(provider_id, source_path)?;
-                Ok(index_changed_source(stored, fp(1), load, |rows| {
-                    index
-                        .write_source(provider_id, source_path, fp(1), rows)
-                        .map_err(|e| e.to_string())
-                }))
-            },
-        )
-        .unwrap()
+        load: fn(&str) -> Result<Vec<SessionMessage>, String>,
+    ) -> Checked<'static> {
+        if stored_in(slot, path, provider_id, source_path) == Some(fp(1)) {
+            return Checked::Unchanged;
+        }
+        let source_path = source_path.to_string();
+        changed(fp(1), move || {
+            load(&source_path).map(|messages| SourceRows::main(&messages))
+        })
     }
 
     fn body_of(source_path: &str) -> Result<Vec<SessionMessage>, String> {
@@ -7727,13 +8170,14 @@ mod tests {
             &|| true,
             &ids,
             &mut |provider_id, source_path| match source_path {
-                "/outside.jsonl" => index_source(provider_id, source_path, None, &mut revisions),
-                "/unreadable.jsonl" => index_loaded(&slot, &path, provider_id, source_path, || {
+                "/outside.jsonl" => check_source(provider_id, source_path, None, &mut revisions),
+                "/unreadable.jsonl" => check_loaded(&slot, &path, provider_id, source_path, |_| {
                     Err("temporary read failure".into())
                 }),
-                _ => index_loaded(&slot, &path, provider_id, source_path, || {
-                    body_of(source_path)
-                }),
+                _ => check_loaded(&slot, &path, provider_id, source_path, body_of),
+            },
+            &mut |provider_id, source_path, fingerprint, rows| {
+                write_into(&slot, &path, provider_id, source_path, fingerprint, rows)
             },
             &mut || None,
         );
@@ -7760,9 +8204,10 @@ mod tests {
             &|| true,
             &ids,
             &mut |provider_id, source_path| {
-                index_loaded(&slot, &path, provider_id, source_path, || {
-                    body_of(source_path)
-                })
+                check_loaded(&slot, &path, provider_id, source_path, body_of)
+            },
+            &mut |provider_id, source_path, fingerprint, rows| {
+                write_into(&slot, &path, provider_id, source_path, fingerprint, rows)
             },
             &mut || None,
         );
@@ -7833,7 +8278,13 @@ mod tests {
         let path = dir.path().join(INDEX_FILE);
         let slot = Mutex::new(None);
         let ids = ["s1", "s2"];
-        let unchanged = &mut |_: &str, _: &str| SourceSync::Unchanged;
+        let unchanged = &mut |_: &str, _: &str| Checked::Unchanged;
+        let write = &mut |provider_id: &str,
+                          source_path: &str,
+                          fingerprint: StoredFingerprint,
+                          rows: &SourceRows| {
+            write_into(&slot, &path, provider_id, source_path, fingerprint, rows)
+        };
         {
             let index = SessionIndex::open(&path).unwrap();
             set_state(&index.conn, "content_incomplete_providerX", 5);
@@ -7867,6 +8318,7 @@ mod tests {
             &|| true,
             scan_incomplete(&ids, &["pi", "claude"]),
             unchanged,
+            write,
             &mut || None,
         );
         assert_eq!(report.end, SyncEnd::Completed);
@@ -7889,7 +8341,8 @@ mod tests {
                 &path,
                 &|| true,
                 scan_incomplete(&ids, &[]),
-                &mut |_, _| SourceSync::Unchanged,
+                &mut |_, _| Checked::Unchanged,
+                write,
                 &mut || {
                     checks += 1;
                     (checks > 1).then_some(stop)
@@ -7903,6 +8356,7 @@ mod tests {
             &|| false,
             scan_incomplete(&ids, &[]),
             unchanged,
+            write,
             &mut || None,
         );
         assert_eq!(report.end, SyncEnd::Disabled);
@@ -7915,6 +8369,7 @@ mod tests {
             &|| true,
             scan_incomplete(&ids, &["pi"]),
             unchanged,
+            write,
             &mut || None,
         );
         assert_eq!(
@@ -7929,6 +8384,7 @@ mod tests {
             &|| true,
             scan_incomplete(&ids, &[]),
             unchanged,
+            write,
             &mut || None,
         );
         assert!(incomplete_keys_of(&path).is_empty());
@@ -7943,6 +8399,7 @@ mod tests {
                 &|| true,
                 scan_incomplete(&ids, &["claude"]),
                 unchanged,
+                write,
                 &mut || None,
             );
             assert_eq!(incomplete_keys_of(&path).len(), 1);
@@ -7984,9 +8441,10 @@ mod tests {
             &|| true,
             &ids,
             &mut |provider_id, source_path| {
-                index_loaded(&slot, &path, provider_id, source_path, || {
-                    body_of(source_path)
-                })
+                check_loaded(&slot, &path, provider_id, source_path, body_of)
+            },
+            &mut |provider_id, source_path, fingerprint, rows| {
+                write_into(&slot, &path, provider_id, source_path, fingerprint, rows)
             },
             &mut || None,
         );
@@ -8005,7 +8463,10 @@ mod tests {
                 &path,
                 &|| true,
                 &ids,
-                &mut |_, _| SourceSync::Skipped,
+                &mut |_, _| Checked::Skipped,
+                &mut |provider_id, source_path, fingerprint, rows| {
+                    write_into(&slot, &path, provider_id, source_path, fingerprint, rows)
+                },
                 &mut || {
                     checks += 1;
                     (checks > 2).then_some(stop)
@@ -8026,7 +8487,10 @@ mod tests {
             &ids,
             &mut |_, _| {
                 on.store(false, Ordering::SeqCst);
-                SourceSync::Skipped
+                Checked::Skipped
+            },
+            &mut |provider_id, source_path, fingerprint, rows| {
+                write_into(&slot, &path, provider_id, source_path, fingerprint, rows)
             },
             &mut || None,
         );
@@ -8034,6 +8498,454 @@ mod tests {
         assert_eq!((report.processed, report.skipped), (1, 1));
         assert_eq!(skipped_sources_of(&path), Some(0));
         assert_eq!(synced_at(&path), Some(synced));
+    }
+
+    /// 一轮同步后库里的内容：`indexed_sources`（不含 id）、三组原文表的行（按来源路径与消息序号，
+    /// 不含 id）、九张表的行数、存下的跳过数
+    #[allow(clippy::type_complexity)]
+    fn index_contents(
+        path: &Path,
+    ) -> (
+        Vec<(
+            String,
+            String,
+            Option<i64>,
+            i64,
+            Option<String>,
+            Option<String>,
+        )>,
+        Vec<Vec<(String, i64, String, String)>>,
+        [[i64; 3]; 3],
+        Option<i64>,
+    ) {
+        let conn = SessionIndex::open_reader(path).unwrap().conn;
+        let mut stmt = conn
+            .prepare(
+                "SELECT provider_id, source_path, modified_ns, len, parent_path, agent
+                 FROM indexed_sources ORDER BY provider_id, source_path",
+            )
+            .unwrap();
+        let sources = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let bodies = TABLE_GROUPS
+            .iter()
+            .map(|group| {
+                let mut stmt = conn
+                    .prepare(&format!(
+                        "SELECT s.source_path, b.id - (s.id << {ROW_SHIFT}), b.role, b.text
+                         FROM {} b JOIN indexed_sources s
+                           ON b.id >= (s.id << {ROW_SHIFT}) AND b.id < ((s.id + 1) << {ROW_SHIFT})
+                         ORDER BY 1, 2",
+                        group.body
+                    ))
+                    .unwrap();
+                stmt.query_map([], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+            })
+            .collect();
+        (
+            sources,
+            bodies,
+            group_counts(&conn),
+            state(&conn, schema::CONTENT_SKIPPED_SOURCES),
+        )
+    }
+
+    #[test]
+    fn parallel_sync_matches_serial_sync() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let names: Vec<String> = (0..24).map(|i| format!("m{i}")).collect();
+        let ids: Vec<&str> = names.iter().map(String::as_str).collect();
+        // 每三个主来源里有一个带两个子来源
+        let children = crate::session_manager::children::ChildDiscovery {
+            sources: (0..24)
+                .step_by(3)
+                .flat_map(|i| {
+                    (0..2).map(move |k| crate::session_manager::children::ChildSource {
+                        provider_id: "codex".into(),
+                        source_path: format!("/m{i}/agent-{k}.jsonl"),
+                        parent_path: format!("/m{i}.jsonl"),
+                        agent: format!("agent-{k}"),
+                    })
+                })
+                .collect(),
+            incomplete_parents: HashSet::new(),
+        };
+        // 来源路径算出的固定「随机数」：决定大小、要不要跳过、解析失败与解析耗时
+        let hash = |source_path: &str| source_path.bytes().map(u64::from).sum::<u64>();
+        let budget = 64;
+
+        let run = |workers: usize| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(INDEX_FILE);
+            let slot = Mutex::new(None);
+            let mut reports = Vec::new();
+            for round in 1..=2_i64 {
+                let report = leased_round_limited(
+                    &slot,
+                    &path,
+                    &|| true,
+                    scan_of(&ids),
+                    children.clone(),
+                    ParseLimits { workers, budget },
+                    &mut |provider_id, source_path, parent| {
+                        let h = hash(source_path);
+                        if h % 11 == 0 {
+                            return Checked::Skipped;
+                        }
+                        // 第二轮只有一部分来源变了；有一个来源超过预算
+                        let version = if round == 2 && h % 4 == 0 { 2 } else { 1 };
+                        let len = if source_path == "/m5.jsonl" {
+                            budget as i64 * 2
+                        } else {
+                            10 + (h % 50) as i64
+                        };
+                        let fingerprint = StoredFingerprint {
+                            modified_ns: Some(version),
+                            len,
+                        };
+                        if stored_in(&slot, &path, provider_id, source_path) == Some(fingerprint) {
+                            return Checked::Unchanged;
+                        }
+                        let source_path = source_path.to_string();
+                        let parent = parent.map(|(p, a)| (p.to_string(), a.to_string()));
+                        changed(fingerprint, move || {
+                            std::thread::sleep(Duration::from_millis(h % 3));
+                            if round == 1 && h % 7 == 0 {
+                                return Err("temporary read failure".into());
+                            }
+                            let text = rows(&[
+                                format!("needle in {source_path}").as_str(),
+                                format!("round {round} version {version}").as_str(),
+                            ]);
+                            Ok(match parent {
+                                Some((parent_path, agent)) => SourceRows::Child {
+                                    parent_path,
+                                    agent,
+                                    text,
+                                },
+                                None => SourceRows::Main {
+                                    text,
+                                    tool: rows(&[format!("tool {source_path}").as_str()]),
+                                },
+                            })
+                        })
+                    },
+                    &mut |provider_id, source_path, fingerprint, rows| {
+                        write_into(&slot, &path, provider_id, source_path, fingerprint, rows)
+                    },
+                    &mut || None,
+                );
+                reports.push(report);
+            }
+            (reports, index_contents(&path))
+        };
+
+        let serial = run(1);
+        let parallel = run(4);
+        assert_eq!(parallel, serial);
+        // 这组数据确实覆盖了收录、跳过、解析失败、没变化与部分重建
+        let [first, second] = serial.0.as_slice() else {
+            panic!("two rounds");
+        };
+        assert_eq!((first.end, first.total), (SyncEnd::Completed, 40));
+        assert!(first.changed > 20 && first.skipped > 2, "{first:?}");
+        assert!(
+            second.changed > 0 && second.changed < first.changed,
+            "{second:?}"
+        );
+        assert!(serial.1 .1.iter().all(|rows| !rows.is_empty()));
+    }
+
+    #[test]
+    fn parsing_respects_the_byte_budget() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let slot = Mutex::new(None);
+        let budget = 100;
+        let sizes = [
+            ("a", 40),
+            ("b", 40),
+            ("c", 30),
+            ("d", 90),
+            ("big", 150),
+            ("e", 20),
+            ("f", 20),
+            ("g", 60),
+            ("h", 10),
+        ];
+        let ids: Vec<&str> = sizes.iter().map(|(id, _)| *id).collect();
+        // 正在解析的来源，以及每个来源开始解析时（含它自己）正在解析的来源
+        type Snapshot = Vec<(String, i64)>;
+        let running: Mutex<(Snapshot, Vec<Snapshot>)> = Mutex::default();
+        let overlap = (Mutex::new(false), std::sync::Condvar::new());
+
+        let report = leased_round_limited(
+            &slot,
+            &path,
+            &|| true,
+            scan_of(&ids),
+            Default::default(),
+            ParseLimits { workers: 4, budget },
+            &mut |_, source_path, _| {
+                let size = sizes
+                    .iter()
+                    .find(|(id, _)| format!("/{id}.jsonl") == source_path)
+                    .unwrap()
+                    .1;
+                let name = source_path.to_string();
+                let (running, overlap) = (&running, &overlap);
+                changed(fp(size), move || {
+                    {
+                        let mut running = running.lock().unwrap();
+                        running.0.push((name.clone(), size));
+                        let now = running.0.clone();
+                        running.1.push(now);
+                        if running.0.len() > 1 {
+                            *overlap.0.lock().unwrap() = true;
+                            overlap.1.notify_all();
+                        }
+                    }
+                    if name == "/a.jsonl" {
+                        // 预算放得下时解析是并行的：等到另一个来源也开始解析
+                        let seen = overlap.0.lock().unwrap();
+                        let (seen, wait) = overlap
+                            .1
+                            .wait_timeout_while(seen, Duration::from_secs(10), |seen| !*seen)
+                            .unwrap();
+                        drop(seen);
+                        assert!(!wait.timed_out(), "another source starts while a parses");
+                    } else {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    running
+                        .lock()
+                        .unwrap()
+                        .0
+                        .retain(|(other, _)| *other != name);
+                    Ok(SourceRows::Main {
+                        text: rows(&["needle"]),
+                        tool: Vec::new(),
+                    })
+                })
+            },
+            &mut |provider_id, source_path, fingerprint, rows| {
+                write_into(&slot, &path, provider_id, source_path, fingerprint, rows)
+            },
+            &mut || None,
+        );
+
+        assert_eq!(report.end, SyncEnd::Completed);
+        assert_eq!(
+            (report.processed, report.changed, report.skipped),
+            (9, 9, 0)
+        );
+        assert!(
+            *overlap.0.lock().unwrap(),
+            "sources within the budget parse in parallel"
+        );
+        let starts = running.into_inner().unwrap().1;
+        assert_eq!(starts.len(), 9);
+        for now in &starts {
+            let bytes: i64 = now.iter().map(|(_, size)| size).sum();
+            if now.iter().any(|(_, size)| *size > budget as i64) {
+                assert_eq!(now.len(), 1, "an oversized source parses alone: {now:?}");
+            } else {
+                assert!(bytes <= budget as i64, "{now:?}");
+            }
+        }
+        assert!(starts.contains(&vec![("/big.jsonl".to_string(), 150)]));
+    }
+
+    #[test]
+    fn interrupt_stops_dispatch_and_discards_unwritten_results() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let ids = ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8"];
+        let path_of = |id: &str| format!("/{id}.jsonl");
+        for (stop, end) in [
+            (Interrupt::Yield, SyncEnd::Yielded),
+            (Interrupt::Deadline, SyncEnd::TimedOut),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(INDEX_FILE);
+            let slot = Mutex::new(None);
+            let checked = Mutex::new(Vec::new());
+            let started = Mutex::new(Vec::new());
+            let finished = (Mutex::new(0), std::sync::Condvar::new());
+            let stopping = AtomicBool::new(false);
+            let started_at_stop = Mutex::new(None);
+            let waited_out = AtomicBool::new(false);
+            let mut written = Vec::new();
+
+            // 2 个工作线程，派发出去未写库的最多 4 个。s1 等 s2–s4 都解析完才结束，于是
+            // s2–s4 已解析、排在 s1 后面等写库；写完 s1 就要停
+            let report = leased_round_limited(
+                &slot,
+                &path,
+                &|| true,
+                scan_of(&ids),
+                Default::default(),
+                ParseLimits {
+                    workers: 2,
+                    budget: PARSE_BUDGET_BYTES,
+                },
+                &mut |_, source_path, _| {
+                    checked.lock().unwrap().push(source_path.to_string());
+                    let name = source_path.to_string();
+                    let (started, finished, waited_out) = (&started, &finished, &waited_out);
+                    changed(fp(1), move || {
+                        started.lock().unwrap().push(name.clone());
+                        if name == "/s1.jsonl" {
+                            let done = finished.0.lock().unwrap();
+                            let (done, wait) = finished
+                                .1
+                                .wait_timeout_while(done, Duration::from_secs(10), |done| *done < 3)
+                                .unwrap();
+                            drop(done);
+                            waited_out.store(wait.timed_out(), Ordering::SeqCst);
+                        } else {
+                            *finished.0.lock().unwrap() += 1;
+                            finished.1.notify_all();
+                        }
+                        body_of(&name).map(|messages| SourceRows::main(&messages))
+                    })
+                },
+                &mut |provider_id, source_path, fingerprint, rows| {
+                    written.push(source_path.to_string());
+                    stopping.store(true, Ordering::SeqCst);
+                    write_into(&slot, &path, provider_id, source_path, fingerprint, rows)
+                },
+                &mut || {
+                    if !stopping.load(Ordering::SeqCst) {
+                        return None;
+                    }
+                    started_at_stop
+                        .lock()
+                        .unwrap()
+                        .get_or_insert_with(|| started.lock().unwrap().len());
+                    Some(stop)
+                },
+            );
+
+            assert!(
+                !waited_out.load(Ordering::SeqCst),
+                "s2–s4 parse while s1 is still parsing: {end:?}"
+            );
+            assert_eq!(report.end, end);
+            assert_eq!(
+                (
+                    report.processed,
+                    report.changed,
+                    report.skipped,
+                    report.total
+                ),
+                (1, 1, 0, 8),
+                "{end:?}"
+            );
+            assert_eq!(written, [path_of("s1")], "{end:?}");
+            // 停下之后没有新的来源被比指纹或开始解析
+            let mut started = started.into_inner().unwrap();
+            assert_eq!(
+                started_at_stop.into_inner().unwrap(),
+                Some(started.len()),
+                "{end:?}"
+            );
+            started.sort();
+            let first_four: Vec<String> = ids[..4].iter().map(|id| path_of(id)).collect();
+            assert_eq!(started, first_four, "{end:?}");
+            assert_eq!(checked.into_inner().unwrap(), first_four, "{end:?}");
+            // 已写入的保留；已解析未写库的（s2–s4）与没解析的指纹都不变；不算一轮完成
+            assert_eq!(indexed_sources_of(&path), [path_of("s1")], "{end:?}");
+            for id in &ids[1..] {
+                assert_eq!(stored_in(&slot, &path, "codex", &path_of(id)), None);
+            }
+            assert_eq!(synced_at(&path), None, "{end:?}");
+
+            // 下一轮按指纹接着做：s1 不动，其余都收录，记下完成时间
+            let gui = Interrupts::new(&path, false, None);
+            let (report, indexed) = leased_round(&slot, &path, &ids, &gui, |_, _| {});
+            assert_eq!(report.end, SyncEnd::Completed);
+            assert_eq!((report.processed, report.changed), (8, 7));
+            assert_eq!(indexed.len(), 7);
+            assert!(synced_at(&path).is_some());
+        }
+    }
+
+    #[test]
+    fn parse_panic_counts_the_source_as_skipped() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let slot = Mutex::new(None);
+        let ids = ["s1", "s2", "s3", "s4", "s5"];
+
+        // s3 在工作线程上解析时 panic，s5 在协调线程上解析（SQLite 类来源）时 panic：
+        // 两者都计入跳过，其余照常收录，这一轮仍算完整结束，租约照常释放
+        let report = leased_round_with(
+            &slot,
+            &path,
+            &|| true,
+            &ids,
+            &mut |provider_id, source_path| match source_path {
+                "/s3.jsonl" => changed(fp(1), || -> Result<SourceRows, String> {
+                    panic!("parser bug on a worker")
+                }),
+                "/s5.jsonl" => Checked::Changed(ParseJob {
+                    fingerprint: fp(1),
+                    size: 1,
+                    on_worker: false,
+                    parse: Box::new(|| -> Result<SourceRows, String> {
+                        panic!("parser bug on the coordinator")
+                    }),
+                }),
+                _ => check_loaded(&slot, &path, provider_id, source_path, body_of),
+            },
+            &mut |provider_id, source_path, fingerprint, rows| {
+                write_into(&slot, &path, provider_id, source_path, fingerprint, rows)
+            },
+            &mut || None,
+        );
+        assert_eq!(report.end, SyncEnd::Completed);
+        assert_eq!(
+            (
+                report.processed,
+                report.changed,
+                report.skipped,
+                report.total
+            ),
+            (5, 3, 2, 5)
+        );
+        assert_eq!(
+            indexed_sources_of(&path),
+            ["/s1.jsonl", "/s2.jsonl", "/s4.jsonl"]
+        );
+        assert_eq!(skipped_sources_of(&path), Some(2));
+        assert!(synced_at(&path).is_some());
     }
 
     #[test]
@@ -8195,9 +9107,47 @@ mod tests {
         }
     }
 
-    /// 按真实文件同步一个来源：指纹取文件长度，正文用 Claude 的 loader 读，子来源按
-    /// [`SourceRows::child`] 产出行（与 [`index_source`] 相同，只是不做来源校验）。
-    /// 真正写入时把来源路径记进 `writes`
+    /// 按真实文件比指纹：指纹取文件长度，正文用 Claude 的 loader 读，子来源按
+    /// [`SourceRows::child`] 产出行（与 [`check_source`] 相同，只是不做来源校验）
+    fn check_claude_file(
+        slot: &Mutex<Option<SessionIndex>>,
+        path: &Path,
+        source_path: &str,
+        parent: Option<(&str, &str)>,
+    ) -> Checked<'static> {
+        let Ok(meta) = fs::metadata(source_path) else {
+            return Checked::Skipped;
+        };
+        let fingerprint = fp(meta.len() as i64);
+        if stored_in(slot, path, "claude", source_path) == Some(fingerprint) {
+            return Checked::Unchanged;
+        }
+        let file = PathBuf::from(source_path);
+        let parent =
+            parent.map(|(parent_path, agent)| (parent_path.to_string(), agent.to_string()));
+        changed(fingerprint, move || {
+            let messages = super::super::providers::claude::load_messages(&file)?;
+            Ok(match parent {
+                Some((parent_path, agent)) => SourceRows::child(parent_path, agent, &messages),
+                None => SourceRows::main(&messages),
+            })
+        })
+    }
+
+    /// 写入一个来源，并把来源路径记进 `writes`
+    fn write_recorded(
+        slot: &Mutex<Option<SessionIndex>>,
+        path: &Path,
+        writes: &mut Vec<String>,
+        source_path: &str,
+        fingerprint: StoredFingerprint,
+        rows: &SourceRows,
+    ) -> Result<(), String> {
+        writes.push(source_path.to_string());
+        write_into(slot, path, "claude", source_path, fingerprint, rows)
+    }
+
+    /// 不经过工作线程按 [`check_claude_file`] 同步一个来源，真正写入时把来源路径记进 `writes`
     fn index_claude_file(
         slot: &Mutex<Option<SessionIndex>>,
         path: &Path,
@@ -8205,42 +9155,15 @@ mod tests {
         parent: Option<(&str, &str)>,
         writes: &mut Vec<String>,
     ) -> SourceSync {
-        let Ok(meta) = fs::metadata(source_path) else {
-            return SourceSync::Skipped;
-        };
-        let fingerprint = fp(meta.len() as i64);
-        with_open_index(
-            slot,
-            path,
-            APP_ACCESS,
-            || Ok(()),
-            |index| {
-                let stored = index.stored_fingerprint("claude", source_path)?;
-                Ok(index_changed_source_as(
-                    stored,
-                    fingerprint,
-                    || super::super::providers::claude::load_messages(Path::new(source_path)),
-                    |messages| match parent {
-                        Some((parent_path, agent)) => {
-                            SourceRows::child(parent_path, agent, messages)
-                        }
-                        None => SourceRows::main(messages),
-                    },
-                    |rows| {
-                        writes.push(source_path.to_string());
-                        index
-                            .write_source("claude", source_path, fingerprint, rows)
-                            .map_err(|e| e.to_string())
-                    },
-                ))
-            },
+        sync_one(
+            check_claude_file(slot, path, source_path, parent),
+            |fingerprint, rows| write_recorded(slot, path, writes, source_path, fingerprint, rows),
         )
-        .unwrap()
     }
 
     /// 一轮同步：子来源由 [`children::discover`](crate::session_manager::children::discover)
     /// 在真实目录上找出（`incomplete` 里的父会话另记为没读全），单个来源按
-    /// [`index_claude_file`] 处理。返回本轮结果与真正写入过的来源（按处理顺序）
+    /// [`check_claude_file`] 比指纹、交给工作线程解析。返回本轮结果与真正写入过的来源（按写入顺序）
     fn claude_round(
         slot: &Mutex<Option<SessionIndex>>,
         path: &Path,
@@ -8261,8 +9184,9 @@ mod tests {
             &|| true,
             scan,
             children,
-            &mut |_, source_path, parent| {
-                index_claude_file(slot, path, source_path, parent, &mut writes)
+            &mut |_, source_path, parent| check_claude_file(slot, path, source_path, parent),
+            &mut |_, source_path, fingerprint, rows| {
+                write_recorded(slot, path, &mut writes, source_path, fingerprint, rows)
             },
             &mut || None,
         );
@@ -8451,7 +9375,7 @@ mod tests {
         let children = crate::session_manager::children::discover(&scan.sessions);
         assert_eq!(children.sources.len(), 2);
 
-        // agent-a 读取失败（文件在发现之后被删），agent-b 来源校验不通过（真实的 index_source：
+        // agent-a 读取失败（文件在发现之后被删），agent-b 来源校验不通过（真实的 check_source：
         // 临时目录不在 Claude 的会话目录下）：都计入跳过，主来源照常收录，这一轮仍算完整结束
         fs::remove_file(&a).unwrap();
         let mut revisions = super::super::search_revision::SqliteRevisions::default();
@@ -8464,10 +9388,13 @@ mod tests {
             children,
             &mut |provider_id, source_path, parent| {
                 if source_path == b {
-                    index_source(provider_id, source_path, parent, &mut revisions)
+                    check_source(provider_id, source_path, parent, &mut revisions)
                 } else {
-                    index_claude_file(&slot, &path, source_path, parent, &mut writes)
+                    check_claude_file(&slot, &path, source_path, parent)
                 }
+            },
+            &mut |_, source_path, fingerprint, rows| {
+                write_recorded(&slot, &path, &mut writes, source_path, fingerprint, rows)
             },
             &mut || None,
         );
