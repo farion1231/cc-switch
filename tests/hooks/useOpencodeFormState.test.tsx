@@ -42,6 +42,60 @@ describe("useOpencodeFormState", () => {
     });
   });
 
+  it("follows JSON edits while keeping unsaved draft rows", () => {
+    const { result } = renderOpencodeFormState({
+      npm: "@ai-sdk/openai-compatible",
+      options: {},
+      models: {},
+    });
+
+    act(() =>
+      result.current.handleOpencodeHeadersChange({
+        "draft-header:1": "pending-value",
+      }),
+    );
+    act(() =>
+      result.current.syncOpencodeStateFromConfig(
+        JSON.stringify({
+          npm: "@ai-sdk/openai",
+          options: { baseURL: "https://example.invalid/v1", timeout: 5 },
+          models: { demo: { name: "Demo" }, broken: null },
+        }),
+      ),
+    );
+
+    expect(result.current.opencodeNpm).toBe("@ai-sdk/openai");
+    expect(result.current.opencodeBaseUrl).toBe("https://example.invalid/v1");
+    expect(result.current.opencodeModels).toEqual({ demo: { name: "Demo" } });
+    expect(result.current.opencodeHeaders).toEqual({
+      "draft-header:1": "pending-value",
+    });
+    expect(result.current.opencodeExtraOptions).toEqual({ timeout: "5" });
+
+    // A bare declaration carrying `$schema` is still followed.
+    act(() =>
+      result.current.syncOpencodeStateFromConfig(
+        JSON.stringify({
+          $schema: "https://opencode.ai/config.json",
+          npm: "@ai-sdk/openai",
+          models: { other: { name: "Other" } },
+        }),
+      ),
+    );
+    expect(result.current.opencodeModels).toEqual({
+      other: { name: "Other" },
+    });
+
+    // Invalid JSON mid-typing and full configs leave the fields alone.
+    act(() => result.current.syncOpencodeStateFromConfig("{"));
+    act(() =>
+      result.current.syncOpencodeStateFromConfig(
+        JSON.stringify({ provider: { other: { npm: "x" } } }),
+      ),
+    );
+    expect(result.current.opencodeNpm).toBe("@ai-sdk/openai");
+  });
+
   it("hydrates provider headers from options", () => {
     const { result } = renderOpencodeFormState({
       npm: "@ai-sdk/openai-compatible",

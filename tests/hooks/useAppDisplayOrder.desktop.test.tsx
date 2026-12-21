@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   getConfigStatus: vi.fn(),
   isDesktopAppInstalled: vi.fn(),
   getAgyDesktopStatus: vi.fn(async () => ({ installed: false })),
+  getDshDesktopStatus: vi.fn(async () => ({ installed: false })),
 }));
 vi.mock("@/lib/api", () => ({ settingsApi: api }));
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
@@ -66,7 +67,26 @@ describe("desktop application display order", () => {
       ).toEqual({
         connected: false,
         installed: true,
+        appFound: true,
+        official: null,
       });
     },
   );
+
+  it("groups DeepSeek Harness as installed when only Desktop is installed", async () => {
+    api.getConfigStatus.mockResolvedValue({ exists: false, path: "" });
+    api.isDesktopAppInstalled.mockResolvedValue(false);
+    api.getDshDesktopStatus.mockResolvedValueOnce({ installed: true });
+    const client = createTestQueryClient();
+    const view = renderHook(() => useAppDisplayOrder(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => {
+      expect(view.result.current.hasInstalledGrouping).toBe(true);
+      expect(view.result.current.installedApps).toEqual(["dsh"]);
+    });
+    expect(view.result.current.orderedApps[0]).toBe("dsh");
+  });
 });

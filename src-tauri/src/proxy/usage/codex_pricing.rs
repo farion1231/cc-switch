@@ -85,6 +85,21 @@ pub(crate) fn adjust_context(price: &mut ModelPricing, app: &str, model: &str, i
     }
 }
 
+/// The Codex surcharges applied to a request, stored as `pricing_tier`.
+/// Same conditions as [`multiplier`] and [`adjust_context`]: comma-separated
+/// `fast` / `long_context`, or None when the request is billed at standard rates.
+pub(crate) fn pricing_tier(app: &str, model: &str, fast: bool, input: u32) -> Option<&'static str> {
+    if app != "codex" || !supports_tiers(model) {
+        return None;
+    }
+    match (fast, input > LONG_CONTEXT_THRESHOLD) {
+        (true, true) => Some("fast,long_context"),
+        (true, false) => Some("fast"),
+        (false, true) => Some("long_context"),
+        (false, false) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,6 +113,29 @@ mod tests {
         assert!(!stream_fast(&events, true));
         assert!(stream_fast(&[json!({"service_tier":null})], true));
         assert_eq!(response_tier(&json!({"service_tier":"fast"})), Some(true));
+    }
+
+    #[test]
+    fn pricing_tier_names_the_surcharges_that_apply() {
+        let over = LONG_CONTEXT_THRESHOLD + 1;
+        assert_eq!(
+            pricing_tier("codex", "gpt-6.3-astra", true, 10),
+            Some("fast")
+        );
+        assert_eq!(
+            pricing_tier("codex", "gpt-6.3-astra", false, over),
+            Some("long_context")
+        );
+        assert_eq!(
+            pricing_tier("codex", "gpt-6.3-astra", true, over),
+            Some("fast,long_context")
+        );
+        assert_eq!(
+            pricing_tier("codex", "gpt-6.3-astra", false, LONG_CONTEXT_THRESHOLD),
+            None
+        );
+        assert_eq!(pricing_tier("codex", "gpt-5.5", true, over), None);
+        assert_eq!(pricing_tier("claude", "gpt-6.3-astra", true, over), None);
     }
 
     #[test]

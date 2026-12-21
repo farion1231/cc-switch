@@ -19,8 +19,8 @@ use toml_edit::{Item, Table, Value as TomlValue};
 
 use crate::app_config::AppType;
 use crate::codex_config::{
-    apply_codex_auto_review_model, codex_stack_third_party_rows, plan_codex_stack_catalog,
-    CodexCatalogRow, CodexStackCatalogMember, CodexStackRoute,
+    apply_codex_auto_review_model, codex_bundled_models_loaded, codex_stack_third_party_rows,
+    plan_codex_stack_catalog, CodexCatalogRow, CodexStackCatalogMember, CodexStackRoute,
 };
 use crate::codex_config::{
     codex_auth_has_credential_login_material, codex_config_auth_store_mode,
@@ -36,9 +36,10 @@ use crate::live::engine::{digest, read_current, DeviceStore, LiveFile};
 use crate::live::patch::toml::{value_text, TomlDocPatch, TomlSteps};
 use crate::live::patch::{Guarded, LivePatch, WholeFile};
 use crate::live::project::codex::{
-    official_mirror_table, proxy_route_table, requires_openai_auth, row_catalog_pointer,
-    without_row_catalog, CodexConfigPatch, CodexProjection, KnownTable, Route, RouteAuth,
-    RouteWrite, RowInput, ROUTE_ID, WEB_SEARCH_DISABLED,
+    is_cc_switch_route_id, live_catalog_is_ours, official_mirror_table, proxy_route_table,
+    requires_openai_auth, row_catalog_pointer, without_row_catalog, CodexConfigPatch,
+    CodexProjection, KnownTable, Route, RouteAuth, RouteWrite, RowInput, ROUTE_ID,
+    WEB_SEARCH_DISABLED,
 };
 use crate::mode::contract::CONTRACT_VERSION;
 use crate::mode::operation::{AppWrite, FileChange, OperationReport};
@@ -526,12 +527,14 @@ fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
                 .and_then(Item::as_str)
                 .map(|url| url.trim().to_string())
         };
-        // 旧版整份写入时，路由表用的是行自己的 id（custom 是 CC Switch 现在写的，不算）。
+        // 旧版整份写入时，路由表用的是行自己的 id。只收 CC Switch 自己用过的 id（旧版预设、
+        // 旧版归一的名字，见 `is_cc_switch_route_id`；记在这些 id 下的会话已经迁到 custom
+        // 组）；用户自己起的 id 原样写，那张表是用户的，删了记在它下面的会话就续不上。
         let selector = doc
             .get("model_provider")
             .and_then(Item::as_str)
             .map(str::trim)
-            .filter(|id| !id.is_empty() && *id != ROUTE_ID);
+            .filter(|id| *id != ROUTE_ID && is_cc_switch_route_id(id));
         if let Some((id, base_url)) = selector.and_then(|id| Some((id, base_url_of(id)?))) {
             facts.retired.push(KnownTable {
                 id: id.to_string(),
@@ -588,8 +591,8 @@ pub(crate) struct Planned {
     /// 代理的第三方路由可以和官方路由一样写成内置 openai（不写选路，顶层 `openai_base_url`
     /// 指向本地代理）时的代理地址。写入时盘上有登录才这样写，否则仍写 custom 表：内置 openai
     /// 没有登录会卡在登录页。这样路由 / 聚合模式下换哪一家，新会话都记在 `openai` 组，
-    /// Codex 0.167 起不会因为 provider 不一致把另一组会话变成只读。代理负责把请求带着的
-    /// ChatGPT 身份剥掉、换上第三方的 Key。
+    /// 官方和第三方之间换路由时旧会话也都跟着走（Codex 续聊用线程自己记的 provider id）。
+    /// 代理负责把请求带着的 ChatGPT 身份剥掉、换上第三方的 Key。
     openai_route: Option<String>,
     /// 代理契约（直连时也算，没有用处）。
     pub contract: Contract,
@@ -647,9 +650,25 @@ pub(crate) fn plan(
                     None,
                     auth,
                 ),
-                Route::Custom { table, auth: kind } => {
-                    (RouteWrite::Custom(table.clone()), Some(*kind), auth)
-                }
+                Route::Custom {
+                    id,
+                    table,
+                    auth: kind,
+                } if id == ROUTE_ID => (RouteWrite::Custom(table.clone()), Some(*kind), auth),
+                // 用户自己起的 id：选路和表都用它，旧会话和新会话留在同一组。
+                Route::Custom {
+                    id,
+                    table,
+                    auth: kind,
+                } => (
+                    RouteWrite::Own {
+                        id: id.clone(),
+                        table: table.clone(),
+                        dormant_base_url: configured_proxy_base_url(db),
+                    },
+                    Some(*kind),
+                    auth,
+                ),
                 Route::BuiltIn { id, table } => (
                     RouteWrite::BuiltIn {
                         id: id.clone(),
@@ -1126,6 +1145,7 @@ fn contract_of(
     };
     let (selector, table) = match &config.route {
         RouteWrite::Custom(table) => (ROUTE_ID, table_text(table)),
+        RouteWrite::Own { id, table, .. } => (id.as_str(), table_text(table)),
         RouteWrite::OfficialProxy {
             base_url,
             unified: true,
@@ -1347,7 +1367,9 @@ pub(crate) fn run_with_edits(
             unified: false,
         };
     }
-    if let (Some(kind), RouteWrite::Custom(table)) = (planned.stamp, &mut config.route) {
+    if let (Some(kind), RouteWrite::Custom(table) | RouteWrite::Own { table, .. }) =
+        (planned.stamp, &mut config.route)
+    {
         if matches!(kind, RouteAuth::Bearer | RouteAuth::EnvKey) {
             table.insert(
                 "requires_openai_auth",
@@ -1452,6 +1474,35 @@ pub(crate) fn write_direct(
     let prepared = prepare(manager, &owner, &target)?;
     let planned = plan(db, &owner, &target, &prepared)?;
     run(db, op, planned, &prepared, pending)
+}
+
+/// 直连的当前供应商：按现在的官方列表重算模型目录，和盘上的不同就只换目录文件，返回换了
+/// 没有。不走 [`write_direct`]：顶层 `model` 会被换回行里的，冲掉用户在 Codex 里选的模型。
+/// 客户端没指向 CC Switch 的目录，或者还没读到过 Codex 的列表（照写会退回通用模板）时不动。
+/// 调用方持有切换锁。
+pub(crate) fn refresh_catalog(db: &Database, provider: &Provider) -> Result<bool, AppError> {
+    if !codex_bundled_models_loaded() || !live_catalog_is_ours(&read_config_text()) {
+        return Ok(false);
+    }
+    let projection = project(provider)?;
+    let Some(catalog) = plan_codex_model_catalog(
+        &provider.settings_config,
+        &projection.catalog_input_text(),
+        crate::proxy::providers::resolve_codex_catalog_tool_profile(provider),
+    )?
+    .catalog
+    else {
+        return Ok(false);
+    };
+    let patch = WholeFile::Write(sorted_json_bytes(&catalog)?);
+    let write = AppWrite::begin(db, app())?;
+    let changes = [FileChange {
+        file: LiveFile::shared(get_codex_model_catalog_path()),
+        patch: &patch,
+    }];
+    let report = write.run(op::APPLY, &changes, PendingTarget::default());
+    super::codex_client_catalog::observe(&write.store);
+    report.map(|report| !report.changed.is_empty())
 }
 
 /// 只校验，不写：切换前用它挡住会被拒绝的目标（行有问题时指针不能先动）。

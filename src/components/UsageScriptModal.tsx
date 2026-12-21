@@ -639,7 +639,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             ? await subscriptionApi.getClaudeAccountQuota(claudeBoundAccountId)
             : grokBoundAccountId
               ? await subscriptionApi.getXaiOauthQuota(grokBoundAccountId)
-              : await subscriptionApi.getQuota(appId);
+              : await subscriptionApi.getQuota(
+                  appId,
+                  appId === "agy" ? { force: true } : undefined,
+                );
         if (quota.success && quota.tiers.length > 0) {
           const summary = quota.tiers
             .map((tier) => `${tier.name}: ${Math.round(tier.utilization)}%`)

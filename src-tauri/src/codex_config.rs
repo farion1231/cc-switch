@@ -49,16 +49,21 @@ pub(crate) const CODEX_WEB_SEARCH_DISABLED: &str = "disabled";
 /// - the model id's brand prefix (after stripping any `vendor/` path segment).
 ///
 /// Verified 2026-06-28 doc audit — reject: MiMo (hard 400), LongCat (official
-/// config ships `web_search = "disabled"`), MiniMax (tool-type enum `['function']`
-/// only), and Qwen3-Coder models (百炼 marks built-in tools unsupported for
-/// the coder series). Deliberately NOT listed by host: 火山方舟豆包, general
-/// 阿里百炼 Qwen models that support built-in web_search, and GPT-native relays.
+/// config ships `web_search = "disabled"`), and Qwen3-Coder models (百炼 marks
+/// built-in tools unsupported for the coder series).
+///
+/// 2026-12-14 re-audit removed MiniMax (`minimax.io` / `minimax.cn` /
+/// `minimaxi.com` + `minimax` prefix: its Server Tools guide documents
+/// `{"type":"web_search"}` on `/v1/responses`, #10519) and Zhipu (`bigmodel.cn`
+/// / `z.ai` + `glm` prefix: the `/api/v1` Responses spec lists server-executed
+/// `web_search`; the #6944 400 came from the Chat endpoint `/api/coding/paas/v4`,
+/// and DigitalOcean / DeepInfra / 百炼 / TokenHub serve GLM with working search).
+/// Deliberately NOT listed: Kimi, DeepSeek, 火山方舟 / BytePlus, 阿里百炼 /
+/// QwenCloud, 腾讯 TokenHub (search works once its add-on is activated), and
+/// GPT-native relays — all document hosted web_search support.
 const CODEX_WEB_SEARCH_REJECT_HOSTS: &[&str] = &[
     "xiaomimimo.com", // Xiaomi MiMo (api.xiaomimimo.com, token-plan-cn.xiaomimimo.com)
     "longcat.chat",   // Meituan LongCat (api.longcat.chat)
-    "minimax.io",     // MiniMax global (api.minimax.io)
-    "minimax.cn",     // MiniMax CN (current official endpoint)
-    "minimaxi.com",   // MiniMax CN (legacy endpoint)
     // StepFun Responses API currently supports only `function` tools:
     // platform.stepfun.com/docs/zh/api-reference/responses/responses-create
     "stepfun.com",
@@ -68,22 +73,29 @@ const CODEX_WEB_SEARCH_REJECT_HOSTS: &[&str] = &[
     // (cloud.baidu.com/doc/qianfan-docs/s/4mi400l1m). Host-exact; Qianfan's
     // Chat plans on the same domain are ProxyChat and never consult this list.
     "qianfan.baidubce.com",
-    // Conservative (unverified): iFlytek Astron Coding Plan fronts third-party
-    // models behind one Responses gateway with no documented hosted-tool
-    // support (www.xfyun.cn/doc/spark/CodingPlan.html).
+    // iFlytek Astron MaaS (Coding / Token Plan gateways on *.xf-yun.com): the
+    // MaaS Responses doc (www.xfyun.cn/doc/spark/MaaS-OpenAI-Responses.html)
+    // lists hosted tools incl. web_search as unsupported; `tools` accepts only
+    // `function`, any other type returns 400 / 20003. The doc's example host is
+    // tokens.xf-yun.com; same platform as the Coding Plan gateway.
     "xf-yun.com",
-    // Zhipu GLM CN / global (open.bigmodel.cn, api.z.ai): the native Responses
-    // gateway's tool-type enum is `function | web_search_preview |
-    // code_interpreter | mcp` (verbatim from the #6944 400 body) — Codex's
-    // `web_search` hosted tool is not in it. Matched on host labels (see
-    // `codex_url_host_matches_any`), so `xyz.ai` never collides with `z.ai`.
-    "bigmodel.cn",
-    "z.ai",
+    // China Telecom TeleAI MaaS (api-maas.teleai.com.cn): the Responses doc
+    // (updated 2026-12-04) accepts only `function` tools and lists web_search
+    // as unsupported for every MaaS model (Xing*, TeleChat3); the official Codex
+    // guide ships `web_search = "disabled"`. Vendor report (2026-12-14):
+    // Xing4.1-Preview returns 400 `InternalError.Algo.InvalidParameter`. Host,
+    // not a `xing` prefix, so TeleChat3 is covered too.
+    "teleai.com.cn",
+    // Conservative (no 400 observed): Ollama Cloud (ollama.com/v1) does not
+    // support built-in web search per its OpenAI-compatibility doc; its preset
+    // default glm-5.3 used to be caught by the since-removed `glm` prefix.
+    // Host-exact label match, so local Ollama on localhost is untouched.
+    "ollama.com",
 ];
 
 /// Brand prefixes of models whose native gateways reject `web_search`, matched
 /// against the model id's last `/`-segment so aggregator ids like
-/// `MiniMaxAI/MiniMax-M3` are caught. Exact brand names (not a fuzzy heuristic),
+/// `XiaomiMiMo/MiMo-V2.5` are caught. Exact brand names (not a fuzzy heuristic),
 /// so a supporting gateway is never wrongly matched.
 ///
 /// `gemini`: Google ships no native `/responses` endpoint, so a Gemini model on a
@@ -93,7 +105,7 @@ const CODEX_WEB_SEARCH_REJECT_HOSTS: &[&str] = &[
 /// requires a native upstream" #10173). Gemini over Chat Completions (the
 /// official preset) is ProxyChat and never consults this list.
 const CODEX_WEB_SEARCH_REJECT_MODEL_PREFIXES: &[&str] =
-    &["mimo", "longcat", "minimax", "qwen3-coder", "glm", "gemini"];
+    &["mimo", "longcat", "qwen3-coder", "gemini"];
 
 /// The URL without its `scheme://`, or the whole input when it has none. Only a
 /// real scheme (a letter, then letters, digits, `+`, `-`, `.`) counts, so a
@@ -265,6 +277,10 @@ pub enum CodexCatalogToolProfile {
     /// (the transform drops it), so it is always disabled — see
     /// `codex_disables_web_search`.
     Anthropic,
+    /// Codex talks (through cc-switch's proxy) to a Gemini Native
+    /// `generateContent` gateway. Same tool surface constraints as `Anthropic`:
+    /// suppress freeform custom tools and disable Codex's hosted `web_search`.
+    GeminiNative,
 }
 
 impl CodexCatalogToolProfile {
@@ -277,6 +293,7 @@ impl CodexCatalogToolProfile {
     pub fn from_api_format(api_format: Option<&str>) -> Self {
         match api_format {
             Some("anthropic") => CodexCatalogToolProfile::Anthropic,
+            Some("gemini_native") => CodexCatalogToolProfile::GeminiNative,
             // Native (direct) Responses gateways reject Codex's freeform custom
             // tools (apply_patch, etc.); strip them via the NativeResponses profile.
             Some("openai_responses") => CodexCatalogToolProfile::NativeResponses,
@@ -286,8 +303,9 @@ impl CodexCatalogToolProfile {
 }
 
 /// Reserved built-in provider IDs from OpenAI Codex's config/model-provider
-/// catalog. Keep in sync with Codex `RESERVED_MODEL_PROVIDER_IDS` (0.149:
-/// exactly these five; 0.148 is the same minus `amazon-bedrock-runtime`).
+/// catalog. Keep in sync with Codex `RESERVED_MODEL_PROVIDER_IDS` in
+/// codex-rs/config/src/config_toml.rs (0.177.3: exactly these six; `gcp` is
+/// newer than 0.149, and 0.148 also lacks `amazon-bedrock-runtime`).
 /// `oss` / `ollama-chat` are NOT reserved on 0.148/0.149 — both load as
 /// ordinary custom tables — so listing them here would strand their bearer
 /// token in the ignored top level. The frontend copy in codexConfigUtils.ts
@@ -295,6 +313,7 @@ impl CodexCatalogToolProfile {
 pub(crate) const CODEX_RESERVED_MODEL_PROVIDER_IDS: &[&str] = &[
     "amazon-bedrock",
     "amazon-bedrock-runtime",
+    "gcp",
     "openai",
     "ollama",
     "lmstudio",
@@ -1133,12 +1152,25 @@ pub const ANTHROPIC_WIRE_APIS: &[&str] = &[
     "claude",
 ];
 
+/// `wire_api` values that mean Gemini Native (`generateContent`), matched like [`CHAT_WIRE_APIS`].
+pub const GEMINI_NATIVE_WIRE_APIS: &[&str] = &[
+    "gemini_native",
+    "gemini-native",
+    "gemini",
+    "google_generative_ai",
+    "google-generative-ai",
+];
+
 pub fn is_chat_wire_api(value: &str) -> bool {
     CHAT_WIRE_APIS.contains(&value.trim().to_ascii_lowercase().as_str())
 }
 
 pub fn is_anthropic_wire_api(value: &str) -> bool {
     ANTHROPIC_WIRE_APIS.contains(&value.trim().to_ascii_lowercase().as_str())
+}
+
+pub fn is_gemini_native_wire_api(value: &str) -> bool {
+    GEMINI_NATIVE_WIRE_APIS.contains(&value.trim().to_ascii_lowercase().as_str())
 }
 
 pub fn codex_auth_has_login_material(auth: &Value) -> bool {
@@ -1375,7 +1407,18 @@ fn codex_catalog_input_modalities(
         ImageInputCapability::Unsupported => &["text"][..],
         ImageInputCapability::Supported | ImageInputCapability::Unknown => &["text", "image"][..],
     };
-    modalities.iter().map(|item| (*item).to_string()).collect()
+    let mut modalities: Vec<String> = modalities.iter().map(|item| (*item).to_string()).collect();
+    // 音频只认声明，不推断：没声明时 Codex 把音频附件当路径发成文字，请求照常成功；
+    // 声明了它才发 `input_audio`，接不了音频的上游会直接拒收。
+    let declares_audio = declared_modalities.is_some_and(|items| {
+        items
+            .iter()
+            .any(|item| item.trim().eq_ignore_ascii_case("audio"))
+    });
+    if declares_audio {
+        modalities.push("audio".to_string());
+    }
+    modalities
 }
 
 /// Canonical reasoning effort levels Codex understands, with the same
@@ -1460,6 +1503,30 @@ fn apply_codex_reasoning_level_override(
         entry_obj.insert("default_reasoning_level".to_string(), json!(default_level));
     }
     true
+}
+
+/// 持续模式（∞）在官方目录里也是一档，但表单最高只到 ultra，选不了它；用户的档位覆盖
+/// 会整表替换，官方条目带的这一档要补回来。
+const CODEX_PERSISTENT_EFFORT: &str = "persistent";
+
+fn keep_official_persistent_level(
+    entry_obj: &mut serde_json::Map<String, Value>,
+    official: &Value,
+) {
+    let level = official
+        .get("supported_reasoning_levels")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|level| level.get("effort").and_then(Value::as_str) == Some(CODEX_PERSISTENT_EFFORT));
+    if let (Some(level), Some(levels)) = (
+        level,
+        entry_obj
+            .get_mut("supported_reasoning_levels")
+            .and_then(Value::as_array_mut),
+    ) {
+        levels.push(level.clone());
+    }
 }
 
 /// Explicit, non-empty user instructions override the template / official entry
@@ -1761,25 +1828,117 @@ const CODEX_CLI_FIXED_CANDIDATES: &[&str] = &[
 
 /// macOS 桌面版的 bundle 名，新的在前：改名前叫 Codex.app，改名迁移有时会两份都留着
 /// （openai/codex#48052），这时 ChatGPT.app 是新的那份。
-const CODEX_DESKTOP_APP_BUNDLES: &[&str] = &["ChatGPT.app", "Codex.app"];
+pub(crate) const CODEX_DESKTOP_APP_BUNDLES: &[&str] = &["ChatGPT.app", "Codex.app"];
 
 /// bundle 里自带的 Codex CLI，新结构在前：`codex-cli/bin/codex` 是指向同目录 `CodexCLI.app`
 /// 的垫片脚本，更早的版本直接放在 `Resources/codex`。只装了桌面版的人 PATH 上没有 `codex`，
 /// 取 Codex 自带的模型列表只能靠它（#8087）。
-const CODEX_DESKTOP_CLI_IN_BUNDLE: &[&str] = &[
+pub(crate) const CODEX_DESKTOP_CLI_IN_BUNDLE: &[&str] = &[
     "Contents/Resources/codex-cli/bin/codex",
     "Contents/Resources/codex",
 ];
 
-/// 新结构的 bundle 里，自带 CLI 的包描述（`version` 字段就是它的版本）。旧结构没有。
-const CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE: &str = "Contents/Resources/codex-cli/codex-package.json";
+/// Linux 桌面版自带的 Codex CLI（相对根目录）：ChatGPT 的 `.deb` 包装在
+/// `/usr/lib/chatgpt/resources/codex`（`dpkg -S` 归属 `chatgpt` 包，#10445）。
+#[cfg(any(target_os = "linux", test))]
+const CODEX_DESKTOP_CLI_LINUX: &[&str] = &["usr/lib/chatgpt/resources/codex"];
 
-/// 桌面版自带的 Codex CLI 的版本，读文件、不跑子进程：
+/// 新结构的 bundle 里，自带 CLI 的包描述（`version` 字段就是它的版本）。旧结构没有。
+pub(crate) const CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE: &str =
+    "Contents/Resources/codex-cli/codex-package.json";
+
+#[derive(serde::Serialize)]
+pub(crate) struct CodexDesktopInstallation {
+    pub(crate) path: PathBuf,
+    pub(crate) version: Option<String>,
+    pub(crate) bundled_cli_version: Option<String>,
+}
+
+#[cfg(target_os = "macos")]
+fn codex_macos_bundle_installation(bundle: &Path) -> Option<CodexDesktopInstallation> {
+    #[derive(serde::Deserialize)]
+    struct BundleInfo {
+        #[serde(rename = "CFBundleIdentifier")]
+        id: String,
+        #[serde(rename = "CFBundleShortVersionString")]
+        version: Option<String>,
+    }
+
+    let info: BundleInfo = plist::from_file(bundle.join("Contents/Info.plist")).ok()?;
+    if info.id != "com.openai.codex"
+        || !CODEX_DESKTOP_CLI_IN_BUNDLE
+            .iter()
+            .any(|layout| bundle.join(layout).is_file())
+    {
+        return None;
+    }
+
+    Some(CodexDesktopInstallation {
+        path: bundle.to_owned(),
+        version: info.version,
+        bundled_cli_version: codex_bundled_cli_version(bundle),
+    })
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn codex_macos_desktop_installation() -> Option<CodexDesktopInstallation> {
+    codex_macos_desktop_candidates().next()
+}
+
+#[cfg(target_os = "macos")]
+fn codex_macos_desktop_candidates() -> impl Iterator<Item = CodexDesktopInstallation> {
+    let system_apps = PathBuf::from("/Applications");
+    let user_apps = dirs::home_dir().map(|home| home.join("Applications"));
+    CODEX_DESKTOP_APP_BUNDLES
+        .iter()
+        .flat_map(move |name| {
+            [
+                Some(system_apps.join(name)),
+                user_apps.as_ref().map(|root| root.join(name)),
+            ]
+            .into_iter()
+            .flatten()
+        })
+        .filter_map(|path| codex_macos_bundle_installation(&path))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn codex_macos_official_installation() -> Option<CodexDesktopInstallation> {
+    codex_macos_desktop_candidates().find(|install| {
+        crate::config::macos_has_developer_signature(
+            &install.path,
+            "com.openai.codex",
+            "2DC432GLL2",
+        )
+    })
+}
+
+/// Keep the launcher within the verified desktop bundle.
+#[cfg(target_os = "macos")]
+pub(crate) fn codex_macos_official_bundled_cli() -> Option<PathBuf> {
+    let desktop = codex_macos_official_installation()?;
+    let bundle = fs::canonicalize(desktop.path).ok()?;
+    CODEX_DESKTOP_CLI_IN_BUNDLE.iter().find_map(|layout| {
+        let launcher = bundle.join(layout);
+        let real = fs::canonicalize(&launcher).ok()?;
+        (real.starts_with(&bundle) && real.is_file()).then_some(launcher)
+    })
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn codex_macos_desktop_for_cli(path: &Path) -> Option<CodexDesktopInstallation> {
+    path.ancestors()
+        .filter(|ancestor| ancestor.extension().is_some_and(|ext| ext == "app"))
+        .find_map(codex_macos_bundle_installation)
+}
+
+/// 桌面版自带的 Codex CLI 的版本：
 ///
-/// - macOS：ChatGPT.app / Codex.app 里 `codex-cli/codex-package.json` 的 `version`；
+/// - macOS：ChatGPT.app / Codex.app 里 `codex-cli/codex-package.json` 的 `version`（读文件）；
 /// - Windows：`%LOCALAPPDATA%\OpenAI\Codex\bin` 下装着 `codex.exe` 的版本目录名（微软商店
 ///   MSIX 包的 `app\resources` 里没有类似 `codex-package.json` 的 CLI 版本文件，这里保持
-///   不拉起子进程）。
+///   不拉起子进程）；
+/// - Linux：ChatGPT `.deb` 包随附的 CLI 装着时跑一次它的 `--version`（#10554）。
 ///
 /// 桌面版自动更新后、用它建新对话之前，Codex 线程里记的还都是旧版本，而只装桌面版的人 PATH
 /// 上又没有 `codex`：不看这里就一直按旧版本拉官方模型列表。版本号认不认得由调用方判断。
@@ -1787,18 +1946,17 @@ pub(crate) fn codex_desktop_cli_versions() -> Vec<String> {
     codex_desktop_cli_versions_in(&get_home_dir())
 }
 
+fn codex_bundled_cli_version(bundle: &Path) -> Option<String> {
+    let bytes = fs::read(bundle.join(CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE)).ok()?;
+    let package: Value = serde_json::from_slice(&bytes).ok()?;
+    package.get("version")?.as_str().map(str::to_owned)
+}
+
 fn codex_desktop_cli_versions_in(home: &Path) -> Vec<String> {
     let mut versions = Vec::new();
     for bundle in CODEX_DESKTOP_APP_BUNDLES {
         for applications in [PathBuf::from("/Applications"), home.join("Applications")] {
-            let package = applications
-                .join(bundle)
-                .join(CODEX_DESKTOP_CLI_PACKAGE_IN_BUNDLE);
-            let version = fs::read(&package)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                .and_then(|package| package.get("version")?.as_str().map(str::to_string));
-            versions.extend(version);
+            versions.extend(codex_bundled_cli_version(&applications.join(bundle)));
         }
     }
 
@@ -1815,7 +1973,31 @@ fn codex_desktop_cli_versions_in(home: &Path) -> Vec<String> {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    versions.extend(linux_desktop_codex_cli_versions(Path::new("/")));
+
     versions
+}
+
+/// `root` 下 Linux 桌面版自带的 Codex CLI 报的版本（装着、`--version` 跑得通的才算）。
+/// `root` 只为测试可换（测试用 shell 脚本冒充，只在 Unix 上跑）。
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn linux_desktop_codex_cli_versions(root: &Path) -> Vec<String> {
+    let mut candidates = Vec::new();
+    push_linux_desktop_codex_cli_candidates(&mut candidates, &mut HashSet::new(), root);
+    candidates
+        .into_iter()
+        .filter_map(|candidate| {
+            let output = codex_cli_command(&candidate, &["--version"], None)
+                .output()
+                .ok()?;
+            output
+                .status
+                .success()
+                .then(|| parse_codex_cli_version(&String::from_utf8_lossy(&output.stdout)))
+                .flatten()
+        })
+        .collect()
 }
 
 /// `versions_dir` 下装着 `exe` 的子目录名（桌面版按版本号建目录）。
@@ -2148,12 +2330,14 @@ fn codex_cli_candidates() -> Vec<PathBuf> {
     candidates
 }
 
-/// 桌面版自带的 Codex CLI 里先用的那个（macOS 新 bundle 优先，Windows 取最新的版本目录），
-/// 没装桌面版时为 `None`。给找不到独立 CLI 时的运行时命令兜底（#9850）。
+/// 桌面版自带的 Codex CLI 里先用的那个（macOS 新 bundle 优先，Windows 取最新的版本目录，
+/// Linux 取 ChatGPT `.deb` 包随附的 CLI），没装桌面版时为 `None`。给找不到独立 CLI 时的运行时命令兜底（#9850）。
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) fn codex_desktop_cli() -> Option<PathBuf> {
     codex_desktop_cli_in(&get_home_dir())
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 fn codex_desktop_cli_in(home: &Path) -> Option<PathBuf> {
     let mut candidates = Vec::new();
     push_desktop_codex_cli_candidates(&mut candidates, &mut HashSet::new(), home);
@@ -2166,7 +2350,8 @@ fn codex_desktop_cli_in(home: &Path) -> Option<PathBuf> {
 ///   排在前面，不管装在哪个目录（别的系统上不存在，自然跳过）；
 /// - Windows：先取微软商店 MSIX 安装包（`OpenAI.Codex_*`，按包版本号从高到低）里的
 ///   `app\resources\codex.exe`，再兜底 `%LOCALAPPDATA%\OpenAI\Codex\bin\<版本>\codex.exe`
-///   （按修改时间从新到旧）。
+///   （按修改时间从新到旧）；
+/// - Linux：ChatGPT `.deb` 包里的 `/usr/lib/chatgpt/resources/codex`（见 [`CODEX_DESKTOP_CLI_LINUX`]）。
 fn push_desktop_codex_cli_candidates(
     candidates: &mut Vec<PathBuf>,
     seen: &mut HashSet<String>,
@@ -2202,6 +2387,21 @@ fn push_desktop_codex_cli_candidates(
                 "codex.exe",
             );
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    push_linux_desktop_codex_cli_candidates(candidates, seen, Path::new("/"));
+}
+
+/// `root` 下 Linux 桌面版自带的 Codex CLI（存在的才加）。`root` 只为测试可换。
+#[cfg(any(target_os = "linux", test))]
+fn push_linux_desktop_codex_cli_candidates(
+    candidates: &mut Vec<PathBuf>,
+    seen: &mut HashSet<String>,
+    root: &Path,
+) {
+    for relative in CODEX_DESKTOP_CLI_LINUX {
+        push_existing_codex_cli_candidate(candidates, seen, root.join(relative));
     }
 }
 
@@ -2564,11 +2764,8 @@ fn load_codex_native_responses_template() -> Value {
 /// rejection bug.
 const CODEX_DEEPSEEK_OFFICIAL_CATALOG_HOSTS: &[&str] = &["deepseek.com"];
 
-/// Bundled copy of DeepSeek's official Codex models.json — the exact file
-/// their one-click integration script writes (api-docs.deepseek.com →
-/// quick_start/agent_integrations/codex): freeform apply_patch, GPT-5 harness
-/// base_instructions, low/high/max reasoning levels, web_search supported,
-/// 1m context. Declares `minimal_client_version` 0.144.0.
+/// Catalog from DeepSeek's official Codex setup script v1.7.0
+/// (api-docs.deepseek.com/quick_start/agent_integrations/codex).
 fn load_codex_deepseek_official_catalog_models() -> Vec<Value> {
     let text = include_str!("resources/codex_deepseek_catalog_template.json");
     let catalog: Value =
@@ -2969,7 +3166,8 @@ pub(crate) fn apply_codex_auto_review_model(catalog: &mut Value, model: &str) ->
 }
 
 /// Codex 自带的 OpenAI 官方模型列表（`codex debug models --bundled`），给第三方的 GPT
-/// 行按模型名找官方条目用。只缓存成功读到的列表：Codex 升级后要重启 CC Switch 才换新。
+/// 行按模型名找官方条目用。只缓存成功读到的列表。CC Switch 启动后、在应用页升级 Codex
+/// 后重读一次（`codex_official_models::reload_bundled`）；在别处升级的，重启 CC Switch 才换新。
 #[cfg(not(test))]
 static CODEX_OPENAI_OFFICIAL_MODELS_CACHE: std::sync::Mutex<Option<Vec<Value>>> =
     std::sync::Mutex::new(None);
@@ -3006,6 +3204,30 @@ fn codex_openai_official_models() -> Vec<Value> {
     CODEX_OPENAI_OFFICIAL_MODELS_OVERRIDE
         .with(|rows| rows.borrow().clone())
         .unwrap_or_else(codex_static_official_models)
+}
+
+fn with_codex_bundled_models<T>(work: impl FnOnce(&mut Option<Vec<Value>>) -> T) -> T {
+    #[cfg(not(test))]
+    {
+        use crate::sync_utils::MutexExt;
+        work(&mut CODEX_OPENAI_OFFICIAL_MODELS_CACHE.lock_recover())
+    }
+    #[cfg(test)]
+    CODEX_OPENAI_OFFICIAL_MODELS_OVERRIDE.with(|rows| work(&mut rows.borrow_mut()))
+}
+
+/// 有没有读到过 Codex 自带的列表。没有的话第三方 GPT 行只有内置的 gpt-5.5 可对照。
+pub(crate) fn codex_bundled_models_loaded() -> bool {
+    with_codex_bundled_models(|cache| cache.is_some())
+}
+
+/// 换上刚从 Codex 读到的自带列表（校验过的），返回和之前用的是不是不同。
+pub(crate) fn replace_codex_bundled_models(rows: Vec<Value>) -> bool {
+    with_codex_bundled_models(|cache| {
+        let changed = cache.as_ref() != Some(&rows);
+        *cache = Some(rows);
+        changed
+    })
 }
 
 /// 按 Codex 自己查模型信息的规则找官方条目（codex-rs `models-manager/src/manager.rs` 的
@@ -3157,19 +3379,21 @@ fn codex_catalog_from_specs_for_row(
     // ProxyChat and Copilot clone the bundled classic tool template so their
     // proxy paths retain custom<->function tool support.
     let template = match profile {
-        CodexCatalogToolProfile::NativeResponses | CodexCatalogToolProfile::Anthropic => {
-            load_codex_native_responses_template()
-        }
+        CodexCatalogToolProfile::NativeResponses
+        | CodexCatalogToolProfile::Anthropic
+        | CodexCatalogToolProfile::GeminiNative => load_codex_native_responses_template(),
         CodexCatalogToolProfile::ProxyChat | CodexCatalogToolProfile::Copilot => {
             load_codex_classic_tool_template()
         }
     };
     // 命中 OpenAI 官方条目的行照搬官方（写了目录之后 Codex 只认文件里的条目，通用模板
-    // 会顶掉 GPT 自己的提示词），其余行照旧按模板生成。Responses→Anthropic 的转换会丢掉
-    // 官方条目里的 custom 工具，这条路不照搬。Copilot 仍按自身的目录配置生成，
+    // 会顶掉 GPT 自己的提示词），其余行照旧按模板生成。Responses→Anthropic / Gemini Native
+    // 的转换会丢掉官方条目里的 custom 工具，这两条路不照搬。Copilot 仍按自身的目录配置生成，
     // 保留账号模型的上下文窗口和并行工具能力，而不是套用官方 GPT 的能力。
     let official = match profile {
-        CodexCatalogToolProfile::Anthropic | CodexCatalogToolProfile::Copilot => Vec::new(),
+        CodexCatalogToolProfile::Anthropic
+        | CodexCatalogToolProfile::GeminiNative
+        | CodexCatalogToolProfile::Copilot => Vec::new(),
         CodexCatalogToolProfile::NativeResponses | CodexCatalogToolProfile::ProxyChat => {
             codex_openai_official_models()
         }
@@ -3191,11 +3415,16 @@ fn codex_catalog_from_specs_for_row(
                         spec.display_name.as_deref(),
                     );
                     if let Some(obj) = entry.as_object_mut() {
-                        apply_codex_reasoning_level_override(
+                        let overridden = apply_codex_reasoning_level_override(
                             obj,
                             found.get("default_reasoning_level").and_then(Value::as_str),
                             spec,
                         );
+                        // 只给原生 Responses 补：持续模式发的是 `effort: "disabled"`，转成
+                        // Chat 时会被当成关闭思考。
+                        if overridden && profile == CodexCatalogToolProfile::NativeResponses {
+                            keep_official_persistent_level(obj, found);
+                        }
                     }
                     entry
                 }
@@ -3255,7 +3484,9 @@ pub(crate) fn codex_disables_web_search(
     profile: CodexCatalogToolProfile,
 ) -> bool {
     match profile {
-        CodexCatalogToolProfile::Anthropic | CodexCatalogToolProfile::Copilot => true,
+        CodexCatalogToolProfile::Anthropic
+        | CodexCatalogToolProfile::GeminiNative
+        | CodexCatalogToolProfile::Copilot => true,
         CodexCatalogToolProfile::NativeResponses => {
             !codex_catalog_model_specs(settings).is_empty()
                 && codex_native_gateway_rejects_web_search(config_text)
@@ -3829,7 +4060,11 @@ fn build_simplified_catalog_from_texts(config_text: &str, catalog_text: &str) ->
                         || entry.get("default_reasoning_level")
                             != found.get("default_reasoning_level"))
                 {
-                    restored["reasoningLevels"] = json!(levels);
+                    // 持续模式不是用户填的档位，生成时会按官方条目补回。
+                    restored["reasoningLevels"] = levels
+                        .into_iter()
+                        .filter(|effort| effort != CODEX_PERSISTENT_EFFORT)
+                        .collect();
                     if let Some(default) =
                         entry.get("default_reasoning_level").and_then(Value::as_str)
                     {

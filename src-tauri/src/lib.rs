@@ -40,6 +40,8 @@ mod linux_fix;
 #[cfg(target_os = "linux")]
 mod linux_rendering;
 #[cfg(target_os = "linux")]
+mod linux_rpm_update;
+#[cfg(target_os = "linux")]
 mod linux_window_geometry;
 pub mod live;
 #[cfg(target_os = "macos")]
@@ -1212,8 +1214,8 @@ pub fn run() {
             {
                 #[cfg(target_os = "linux")]
                 {
-                    // Use Tauri's path API to get correct path (includes app identifier)
-                    // tauri-plugin-deep-link writes to: ~/.local/share/com.ccswitch.desktop/applications/cc-switch-handler.desktop
+                    // Use Tauri's path API: on Linux data_dir() is $XDG_DATA_HOME or ~/.local/share
+                    // tauri-plugin-deep-link writes to: ~/.local/share/applications/cc-switch-handler.desktop
                     // Only register if .desktop file doesn't exist to avoid overwriting user customizations
                     let should_register = app
                         .path()
@@ -1329,6 +1331,7 @@ pub fn run() {
             );
             // 将同一个实例注入到全局状态，避免重复创建导致的不一致
             app.manage(app_state);
+            app.manage(services::desktop_app::DesktopApps::default());
             app.manage(services::kimi_oauth::KimiOAuthManager::default());
             app.manage(commands::QoderAuthState::default());
 
@@ -1475,19 +1478,19 @@ pub fn run() {
                 }
                 // 启动流程走完：托盘这时才开始报「路由服务没在运行」，并记下退回直连的应用。
                 crate::tray::mark_startup_settled(&app_handle);
-                // Windows 上 AGY 扫描 skills 目录会跳过目录联接/符号链接，后台把存量链接修复为真实目录。
-                #[cfg(windows)]
+                // AGY 读不了链接进 skills 目录的技能（Windows 扫描时跳过，agy 1.5.29 起读文件被拦），
+                // 后台把旧版本建的链接修复为真实目录。
                 {
                     let db_for_agy_skills = state.db.clone();
                     tauri::async_runtime::spawn_blocking(move || {
-                        match crate::services::SkillService::repair_windows_agy_skill_links(
+                        match crate::services::SkillService::repair_agy_skill_links(
                             &db_for_agy_skills,
                         ) {
                             Ok(count) if count > 0 => {
-                                log::info!("✓ Windows AGY Skill 链接自愈完成，共修复 {count} 个");
+                                log::info!("✓ AGY Skill 链接自愈完成，共修复 {count} 个");
                             }
                             Ok(_) => {}
-                            Err(e) => log::warn!("Windows AGY Skill 链接自愈失败: {e}"),
+                            Err(e) => log::warn!("AGY Skill 链接自愈失败: {e}"),
                         }
                     });
                 }
@@ -1547,10 +1550,15 @@ pub fn run() {
                                     log::warn!("Usage cost startup backfill failed: {error}");
                                 }
                             }
-                            if !crate::settings::get_settings().session_auto_sync_enabled {
-                                return crate::services::session_usage::SessionSyncResult::default();
-                            }
-                            crate::services::session_usage::sync_all_unlocked(&db)
+                            let result = if crate::settings::get_settings().session_auto_sync_enabled {
+                                crate::services::session_usage::sync_all_unlocked(&db)
+                            } else {
+                                crate::services::session_usage::SessionSyncResult::default()
+                            };
+                            // 仅在低频后台定时同步与启动回填结束后回收 SQLite 页缓存，
+                            // 不影响前台用量页高频自动刷新的热缓存。
+                            db.shrink_memory();
+                            result
                         });
                         match task.await {
                             Ok(result) if !result.errors.is_empty() => {
@@ -1597,14 +1605,16 @@ pub fn run() {
                 // 放在装饰设置之后，按最终的窗口外框计算。
                 #[cfg(not(target_os = "linux"))]
                 window_fit::fit_to_work_area(&window);
-                // 上次退出时在轻量模式：照旧只留托盘。由深链接冷启动的要给用户看导入对话框，正常启动。
+                // 上次退出时在轻量模式 / 开了静默启动：照旧只留托盘。由深链接冷启动的要给用户看
+                // 导入对话框，两种都按正常启动处理：上面 get_current 已经显示过窗口，在 Windows /
+                // Linux 上是同步显示的，这里再 hide 就会把导入对话框藏起来。
                 if settings.lightweight_mode && !startup_deeplink {
                     if let Err(e) = crate::lightweight::enter_lightweight_mode(app.handle()) {
                         log::error!("启动时恢复轻量模式失败: {e}");
                     } else {
                         log::info!("上次退出时在轻量模式，启动后已恢复");
                     }
-                } else if settings.silent_startup {
+                } else if settings.silent_startup && !startup_deeplink {
                     // 静默启动模式：保持窗口隐藏
                     if window.hide().is_ok() {
                         let _ = window.emit("main-window-visibility-changed", ());
@@ -1651,6 +1661,7 @@ pub fn run() {
             commands::import_default_config,
             commands::get_claude_desktop_status,
             commands::get_agy_desktop_status,
+            commands::get_dsh_desktop_status,
             commands::get_agy_admin_gateway_path,
             commands::get_claude_desktop_default_routes,
             commands::import_claude_desktop_providers_from_claude,
@@ -1658,6 +1669,8 @@ pub fn run() {
             commands::ensure_grokbuild_official_provider,
             commands::get_config_status,
             commands::is_desktop_app_installed,
+            commands::get_desktop_app_status,
+            commands::restart_desktop_app,
             commands::get_config_dir,
             commands::pick_directory,
             commands::open_external,
@@ -1900,12 +1913,12 @@ pub fn run() {
             commands::get_request_detail,
             commands::get_model_pricing,
             commands::update_model_pricing,
-            commands::update_model_pricing_batch,
             commands::delete_model_pricing,
             commands::get_models_dev_sync_config,
             commands::save_models_dev_sync_config,
             commands::record_models_dev_sync_result,
             commands::fetch_models_dev,
+            commands::fetch_modelinfo_dev,
             // Session usage sync
             commands::sync_session_usage,
             commands::rebuild_codex_usage,
@@ -1930,9 +1943,16 @@ pub fn run() {
             commands::launch_session_terminal,
             commands::get_tool_versions,
             commands::run_tool_lifecycle_action,
+            commands::get_install_manager_availability,
             commands::prepare_tool_uninstall,
             commands::probe_tool_installations,
             commands::list_tool_installations,
+            commands::get_tool_installation_reports,
+            commands::get_preferred_tool_installation,
+            commands::set_preferred_tool_installation,
+            commands::get_tool_installation_updates,
+            commands::get_official_claude_desktop_installation,
+            commands::get_official_workbuddy_installation,
             // Provider terminal
             commands::open_provider_terminal,
             // Universal Provider management

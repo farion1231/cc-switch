@@ -21,12 +21,12 @@ use std::process::Command;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::config::{
     atomic_write_private, get_app_config_dir, get_home_dir, write_text_file, ConfigStatus,
 };
+use crate::desktop_app::{self, DesktopAppStatus, DetectedApp};
 use crate::error::AppError;
 use crate::live::patch::json::JsonPatch;
 use crate::live::patch::{KeyPath, LivePatch};
@@ -143,39 +143,8 @@ fn resolve_config_status_in(
 }
 
 /// Antigravity 桌面应用的本机安装状态（仅本机检测，不联网）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgyDesktopStatus {
-    pub supported: bool,
-    pub installed: bool,
-    pub version: Option<String>,
-    pub install_path: Option<String>,
-    pub data_dir_exists: bool,
-}
-
-pub fn desktop_status() -> AgyDesktopStatus {
-    let data_dir_exists = desktop_dir().is_dir();
-    if !cfg!(any(target_os = "macos", windows, target_os = "linux")) {
-        return AgyDesktopStatus {
-            supported: false,
-            installed: false,
-            version: None,
-            install_path: None,
-            data_dir_exists,
-        };
-    }
-    let detected = detect_current_platform_desktop();
-    let (installed, install_path, version) = match detected {
-        Some((path, version)) => (true, Some(path.to_string_lossy().into_owned()), version),
-        None => (false, None, None),
-    };
-    AgyDesktopStatus {
-        supported: true,
-        installed,
-        version,
-        install_path,
-        data_dir_exists,
-    }
+pub fn desktop_status() -> DesktopAppStatus {
+    DesktopAppStatus::from_detected(detect_current_platform_desktop())
 }
 
 /// Antigravity 桌面端能直接启动的入口：检测到的路径是可执行文件（Windows/Linux）或
@@ -198,234 +167,16 @@ fn is_launchable_desktop_path(path: &Path) -> bool {
     path.is_file()
 }
 
-fn sanitize_desktop_version(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    let version = trimmed
-        .strip_prefix('v')
-        .or_else(|| trimmed.strip_prefix('V'))
-        .unwrap_or(trimmed);
-    if version.is_empty()
-        || version.len() > 64
-        || version.chars().any(char::is_control)
-        || !version.starts_with(|c: char| c.is_ascii_digit())
-    {
-        return None;
-    }
-    Some(version.to_string())
-}
-
-/// Windows 卸载注册表里的 DisplayName 是否属于 Antigravity 桌面应用（排除 Antigravity IDE / CLI）。
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
-fn is_agy_desktop_display_name(name: &str) -> bool {
-    let trimmed = name.trim();
-    if trimmed.eq_ignore_ascii_case("antigravity") {
-        return true;
-    }
-    let Some(rest) = trimmed
-        .get(..12)
-        .filter(|prefix| prefix.eq_ignore_ascii_case("antigravity "))
-        .map(|_| trimmed[12..].trim())
-    else {
-        return false;
-    };
-    if rest.is_empty() {
-        return false;
-    }
-    if rest.eq_ignore_ascii_case("desktop") {
-        return true;
-    }
-    let version_part = rest
-        .strip_prefix('v')
-        .or_else(|| rest.strip_prefix('V'))
-        .unwrap_or(rest);
-    version_part.starts_with(|c: char| c.is_ascii_digit())
-}
-
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
-fn strip_wrapping_quotes(raw: &str) -> &str {
-    raw.trim().trim_matches('"').trim()
-}
-
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
-fn parse_display_icon_exe(raw: &str) -> Option<PathBuf> {
-    let trimmed = strip_wrapping_quotes(raw);
-    let path_str = match trimmed.rsplit_once(',') {
-        Some((head, idx))
-            if !idx.is_empty()
-                && idx
-                    .trim()
-                    .trim_start_matches('-')
-                    .chars()
-                    .all(|c| c.is_ascii_digit()) =>
-        {
-            strip_wrapping_quotes(head)
-        }
-        _ => trimmed,
-    };
-    if path_str.is_empty() {
-        return None;
-    }
-    let path = PathBuf::from(path_str);
-    let is_agy_exe = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("antigravity.exe"));
-    is_agy_exe.then_some(path)
-}
-
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
-fn parse_uninstall_dir(raw: &str) -> Option<PathBuf> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let exe_str = if let Some(rest) = trimmed.strip_prefix('"') {
-        rest.split_once('"')?.0
-    } else {
-        trimmed.split_whitespace().next()?
-    };
-    Path::new(exe_str).parent().map(Path::to_path_buf)
-}
-
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
-fn windows_exe_candidates_from_registry(
-    display_icon: Option<&str>,
-    install_location: Option<&str>,
-    uninstall_string: Option<&str>,
-) -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Some(path) = display_icon.and_then(parse_display_icon_exe) {
-        candidates.push(path);
-    }
-    if let Some(dir) = install_location
-        .map(strip_wrapping_quotes)
-        .filter(|s| !s.is_empty())
-    {
-        candidates.push(PathBuf::from(dir).join("Antigravity.exe"));
-    }
-    if let Some(dir) = uninstall_string.and_then(parse_uninstall_dir) {
-        candidates.push(dir.join("Antigravity.exe"));
-    }
-    candidates
-}
-
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
-#[derive(Debug, Clone)]
-struct WindowsUninstallEntry {
-    display_name: String,
-    display_version: Option<String>,
-    display_icon: Option<String>,
-    install_location: Option<String>,
-    uninstall_string: Option<String>,
-}
-
-/// VS Code 系 Antigravity IDE 安装目录包含 `resources/app/product.json`，
-/// 用于与 Antigravity 2.0 桌面应用（Electron `app.asar`）区分，避免误识别。
-#[cfg_attr(not(any(windows, target_os = "linux", test)), allow(dead_code))]
-fn is_vscode_ide_dir(dir: &Path) -> bool {
-    dir.join("resources")
-        .join("app")
-        .join("product.json")
-        .is_file()
-}
-
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
-fn is_valid_windows_desktop_exe(exe: &Path) -> bool {
-    exe.is_file() && exe.parent().is_some_and(|dir| !is_vscode_ide_dir(dir))
-}
-
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
-fn version_from_display_name(name: &str) -> Option<String> {
-    let trimmed = name.trim();
-    let rest = trimmed
-        .get(..12)
-        .filter(|prefix| prefix.eq_ignore_ascii_case("antigravity "))
-        .map(|_| trimmed[12..].trim())?;
-    sanitize_desktop_version(rest)
-}
-
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
-fn detect_windows_desktop(
-    registry_entries: &[WindowsUninstallEntry],
-    standard_exes: &[PathBuf],
-) -> Option<(PathBuf, Option<String>)> {
-    let mut fallback_version: Option<String> = None;
-    for entry in registry_entries {
-        if !is_agy_desktop_display_name(&entry.display_name) {
-            continue;
-        }
-        let version = entry
-            .display_version
-            .as_deref()
-            .and_then(sanitize_desktop_version)
-            .or_else(|| version_from_display_name(&entry.display_name));
-        let candidates = windows_exe_candidates_from_registry(
-            entry.display_icon.as_deref(),
-            entry.install_location.as_deref(),
-            entry.uninstall_string.as_deref(),
-        );
-        for candidate in &candidates {
-            if is_valid_windows_desktop_exe(candidate) {
-                return Some((candidate.clone(), version));
-            }
-        }
-        // 只在注册表项未记录明确路径时，才把版本号留给默认路径兜底；
-        // 明确指向旧路径但文件已不存在的残留项不能污染新安装的版本号。
-        if candidates.is_empty() && fallback_version.is_none() {
-            fallback_version = version;
-        }
-    }
-    for exe in standard_exes {
-        if is_valid_windows_desktop_exe(exe) {
-            return Some((exe.clone(), fallback_version));
-        }
-    }
-    None
-}
-
-/// 从 macOS `Info.plist` XML 提取 `CFBundleShortVersionString`。二进制 plist 返回 `None`。
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
-fn parse_info_plist_version(content: &str) -> Option<String> {
-    if content.starts_with("bplist") {
-        return None;
-    }
-    let key_tag = "<key>CFBundleShortVersionString</key>";
-    let after_key = content.split_once(key_tag)?.1;
-    let after_open = after_key.split_once("<string>")?.1;
-    let value = after_open.split_once("</string>")?.0;
-    sanitize_desktop_version(value)
-}
-
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
-fn detect_macos_desktop(bundles: &[PathBuf]) -> Option<(PathBuf, Option<String>)> {
-    for bundle in bundles {
-        let plist_path = bundle.join("Contents").join("Info.plist");
-        let is_ide_bundle = bundle
-            .join("Contents")
-            .join("Resources")
-            .join("app")
-            .join("product.json")
-            .is_file();
-        if bundle.is_dir() && plist_path.is_file() && !is_ide_bundle {
-            let version = fs::read_to_string(&plist_path)
-                .ok()
-                .and_then(|xml| parse_info_plist_version(&xml));
-            return Some((bundle.clone(), version));
-        }
-    }
-    None
-}
-
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 fn is_electron_desktop_dir(dir: &Path) -> bool {
-    if is_vscode_ide_dir(dir) {
+    if desktop_app::is_vscode_ide(dir) {
         return false;
     }
     let resources = dir.join("resources");
     resources.join("app.asar").is_file() || resources.join("app-update.yml").is_file()
 }
 
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 fn read_package_json_version(exe: &Path) -> Option<String> {
     let pkg = exe
         .parent()?
@@ -436,14 +187,14 @@ fn read_package_json_version(exe: &Path) -> Option<String> {
     let json: Value = serde_json::from_str(&raw).ok()?;
     json.get("version")
         .and_then(Value::as_str)
-        .and_then(sanitize_desktop_version)
+        .and_then(desktop_app::sanitize_version)
 }
 
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
 fn detect_linux_desktop(
     bin_candidates: &[PathBuf],
     user_data_dirs: &[PathBuf],
-) -> Option<(PathBuf, Option<String>)> {
+) -> Option<DetectedApp> {
     for bin in bin_candidates {
         if !bin.is_file() {
             continue;
@@ -468,82 +219,10 @@ fn detect_linux_desktop(
     None
 }
 
-#[cfg(windows)]
-fn read_windows_uninstall_entries() -> Vec<WindowsUninstallEntry> {
-    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-    use winreg::RegKey;
-
-    let roots = [
-        (
-            HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
-        ),
-        (
-            HKEY_LOCAL_MACHINE,
-            r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
-        ),
-        (
-            HKEY_LOCAL_MACHINE,
-            r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
-        ),
-    ];
-    let mut entries = Vec::new();
-    for (hive, subkey) in roots {
-        let Ok(parent) = RegKey::predef(hive).open_subkey(subkey) else {
-            continue;
-        };
-        for name in parent.enum_keys().flatten() {
-            let Ok(item) = parent.open_subkey(&name) else {
-                continue;
-            };
-            let Ok(display_name) = item.get_value::<String, _>("DisplayName") else {
-                continue;
-            };
-            if !is_agy_desktop_display_name(&display_name) {
-                continue;
-            }
-            entries.push(WindowsUninstallEntry {
-                display_name,
-                display_version: item.get_value::<String, _>("DisplayVersion").ok(),
-                display_icon: item.get_value::<String, _>("DisplayIcon").ok(),
-                install_location: item.get_value::<String, _>("InstallLocation").ok(),
-                uninstall_string: item.get_value::<String, _>("UninstallString").ok(),
-            });
-        }
-    }
-    entries
-}
-
-fn detect_current_platform_desktop() -> Option<(PathBuf, Option<String>)> {
-    #[cfg(windows)]
+fn detect_current_platform_desktop() -> Option<DetectedApp> {
+    #[cfg(any(target_os = "macos", windows))]
     {
-        let entries = read_windows_uninstall_entries();
-        let mut standard_exes = Vec::new();
-        if let Some(local_app_data) = dirs::data_local_dir() {
-            standard_exes.push(
-                local_app_data
-                    .join("Programs")
-                    .join("antigravity")
-                    .join("Antigravity.exe"),
-            );
-        }
-        if let Some(program_files) = std::env::var_os("ProgramFiles").filter(|v| !v.is_empty()) {
-            standard_exes.push(
-                PathBuf::from(program_files)
-                    .join("antigravity")
-                    .join("Antigravity.exe"),
-            );
-        }
-        detect_windows_desktop(&entries, &standard_exes)
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        let bundles = [
-            PathBuf::from("/Applications/Antigravity.app"),
-            get_home_dir().join("Applications").join("Antigravity.app"),
-        ];
-        detect_macos_desktop(&bundles)
+        desktop_app::detect("Antigravity", "antigravity")
     }
 
     #[cfg(target_os = "linux")]
@@ -906,7 +585,7 @@ pub(crate) struct AgyLaunch {
 
 /// 打开 Key 卡的终端时要清掉的变量：用户 rc 里 export 的会按字段盖过私有目录里的网关
 /// （实测请求头还会逐个合并进来），旧版的 Key 变量在网关模式下也没用了。
-const LAUNCH_CLEARED_ENV: &[&str] = &[
+pub(crate) const LAUNCH_CLEARED_ENV: &[&str] = &[
     "GEMINI_API_KEY",
     "GOOGLE_GEMINI_BASE_URL",
     "AGY_LLM_GATEWAY_URL",
@@ -1225,6 +904,40 @@ fn real_agy_bin_with_miss_bypass(bypass_miss: bool) -> Option<PathBuf> {
         !cfg!(test) && cfg!(unix),
         bypass_miss,
     )
+}
+
+/// Runtime actions honor the Apps CLI policy without accepting stale installer shims.
+pub(crate) fn agy_bin_for_cc_switch() -> Result<Option<PathBuf>, String> {
+    agy_bin_for_cc_switch_with(real_agy_bin)
+}
+
+pub(crate) fn agy_bin_for_cc_switch_with(
+    fallback: impl FnOnce() -> Option<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    let (_, disabled) = crate::settings::cli_installation_policy("agy");
+    let deadline =
+        crate::commands::CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(10)));
+    let mut eligible = |path: &Path| {
+        (!cfg!(windows)
+            || path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")))
+            && is_real_binary(path)
+            && crate::commands::agy_installation_is_runnable(path, deadline)
+    };
+    match crate::commands::locate_cli_for_cc_switch_typed("agy", deadline, &mut eligible) {
+        Ok(path) => Ok(Some(path)),
+        Err(crate::commands::CliLookupError::Missing) => Ok(fallback().filter(|path| {
+            let real = path.canonicalize().ok();
+            !disabled.iter().any(|saved| {
+                crate::settings::matches_cli_installation(saved, path, real.as_deref())
+            }) && eligible(path)
+        })),
+        Err(error) => Err(format!(
+            "{}; select an enabled CLI in Apps",
+            error.into_message("agy")
+        )),
+    }
 }
 
 /// 清空登录 shell 回退缓存后重新定位 `agy`（用户等待期间刚装好 CLI 时用，如「重新打开终端」）。
@@ -1682,129 +1395,6 @@ mod tests {
         let status = resolve_config_status_in(&cli, &desktop, &shared);
         assert!(status.exists);
         assert_eq!(PathBuf::from(&status.path), shared);
-    }
-
-    #[test]
-    fn windows_desktop_detection_matches_registry_and_ignores_ide_or_stale_entries() {
-        assert!(is_agy_desktop_display_name("Antigravity"));
-        assert!(is_agy_desktop_display_name("Antigravity 2.34.0"));
-        assert!(is_agy_desktop_display_name("Antigravity v2.34.0"));
-        assert!(is_agy_desktop_display_name("Antigravity Desktop"));
-        assert!(!is_agy_desktop_display_name("Antigravity IDE"));
-        assert!(!is_agy_desktop_display_name("Antigravity IDE 1.0.0"));
-        assert!(!is_agy_desktop_display_name("Antigravity CLI"));
-        assert!(!is_agy_desktop_display_name("Other App"));
-
-        let tmp = tempfile::tempdir().unwrap();
-        let custom_dir = tmp.path().join("custom");
-        fs::create_dir_all(&custom_dir).unwrap();
-        let custom_exe = custom_dir.join("Antigravity.exe");
-        fs::write(&custom_exe, b"mz").unwrap();
-        let ide_dir = tmp.path().join("ide");
-        fs::create_dir_all(ide_dir.join("resources/app")).unwrap();
-        let ide_exe = ide_dir.join("Antigravity.exe");
-        fs::write(&ide_exe, b"mz").unwrap();
-        fs::write(ide_dir.join("resources/app/product.json"), "{}").unwrap();
-        let stale_exe = tmp.path().join("gone").join("Antigravity.exe");
-
-        let entries = vec![
-            WindowsUninstallEntry {
-                display_name: "Antigravity IDE 1.0.0".into(),
-                display_version: Some("1.0.0".into()),
-                display_icon: Some(format!("{},0", custom_exe.display())),
-                install_location: None,
-                uninstall_string: None,
-            },
-            WindowsUninstallEntry {
-                display_name: "Antigravity".into(),
-                display_version: Some("1.9.0".into()),
-                display_icon: Some(format!("{},0", ide_exe.display())),
-                install_location: None,
-                uninstall_string: None,
-            },
-            WindowsUninstallEntry {
-                display_name: "Antigravity 2.33.0".into(),
-                display_version: Some("2.33.0".into()),
-                display_icon: Some(format!("{},0", stale_exe.display())),
-                install_location: None,
-                uninstall_string: None,
-            },
-            WindowsUninstallEntry {
-                display_name: "Antigravity 2.34.0".into(),
-                display_version: None,
-                display_icon: Some(format!("\"{}\",0", custom_exe.display())),
-                install_location: None,
-                uninstall_string: None,
-            },
-        ];
-
-        assert_eq!(
-            detect_windows_desktop(&entries, &[]),
-            Some((custom_exe.clone(), Some("2.34.0".into())))
-        );
-
-        // VS Code IDE installation (with resources/app/product.json) must not match Desktop.
-        assert_eq!(detect_windows_desktop(&entries[1..2], &[ide_exe]), None);
-
-        // Stale registry entry alone (no standard exe) must not report installed,
-        // and must not pollute standard_exe fallback with a stale version.
-        assert_eq!(detect_windows_desktop(&entries[2..3], &[]), None);
-        assert_eq!(
-            detect_windows_desktop(&entries[2..3], std::slice::from_ref(&custom_exe)),
-            Some((custom_exe.clone(), None))
-        );
-
-        // Standard exe fallback works without registry entry, and inherits version only from
-        // pathless registry entries.
-        let pathless_entry = WindowsUninstallEntry {
-            display_name: "Antigravity 2.34.0".into(),
-            display_version: Some("2.34.0".into()),
-            display_icon: None,
-            install_location: None,
-            uninstall_string: None,
-        };
-        assert_eq!(
-            detect_windows_desktop(&[], std::slice::from_ref(&custom_exe)),
-            Some((custom_exe.clone(), None))
-        );
-        assert_eq!(
-            detect_windows_desktop(&[pathless_entry], std::slice::from_ref(&custom_exe)),
-            Some((custom_exe, Some("2.34.0".into())))
-        );
-    }
-
-    #[test]
-    fn macos_desktop_detection_reads_info_plist_and_ignores_missing_or_ide_bundles() {
-        let tmp = tempfile::tempdir().unwrap();
-        let missing = tmp.path().join("Missing.app");
-        let empty_bundle = tmp.path().join("Empty.app");
-        fs::create_dir_all(&empty_bundle).unwrap();
-        let ide_bundle = tmp.path().join("Antigravity-IDE.app");
-        fs::create_dir_all(ide_bundle.join("Contents/Resources/app")).unwrap();
-        fs::write(
-            ide_bundle.join("Contents/Info.plist"),
-            "<plist><dict><key>CFBundleShortVersionString</key><string>1.0.0</string></dict></plist>",
-        )
-        .unwrap();
-        fs::write(ide_bundle.join("Contents/Resources/app/product.json"), "{}").unwrap();
-        let bundle = tmp.path().join("Antigravity.app");
-        fs::create_dir_all(bundle.join("Contents")).unwrap();
-        fs::write(
-            bundle.join("Contents/Info.plist"),
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Antigravity</string>
-  <key>CFBundleShortVersionString</key>
-  <string>2.34.0</string>
-</dict></plist>"#,
-        )
-        .unwrap();
-
-        assert_eq!(
-            detect_macos_desktop(&[missing, empty_bundle, ide_bundle, bundle.clone()]),
-            Some((bundle, Some("2.34.0".into())))
-        );
-        assert_eq!(parse_info_plist_version("bplist00..."), None);
     }
 
     #[test]

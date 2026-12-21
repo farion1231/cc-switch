@@ -826,6 +826,30 @@ fn json_migration_imports_provider_data() {
 }
 
 #[test]
+fn schema_model_pricing_seeds_gpt_63_astra() {
+    let db = Database::memory().expect("create memory db");
+    let conn = db.conn.lock().expect("lock conn");
+    let price: (String, String, String, String) = conn
+        .query_row(
+            "SELECT input_cost_per_million, output_cost_per_million,
+                    cache_read_cost_per_million, cache_creation_cost_per_million
+             FROM model_pricing WHERE model_id = 'gpt-6.3-astra'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .expect("query GPT-6.3 Astra price");
+    assert_eq!(
+        price,
+        (
+            "8".to_string(),
+            "40".to_string(),
+            "0.40".to_string(),
+            "10".to_string()
+        )
+    );
+}
+
+#[test]
 fn schema_model_pricing_is_seeded_on_init() {
     let db = Database::memory().expect("create memory db");
 
@@ -1095,6 +1119,8 @@ fn model_pricing_seed_covers_deepseek_v41_flash_aliases() {
     for model_id in [
         "deepseek-flash",
         "deepseek-v4.1-flash",
+        "deepseek-v4.1-flash-1017",
+        "deepseek-v4.1-flash-1214",
         "deepseek-v4-flash",
         "deepseek-v4-flash-0731",
         "deepseek-v4-flash-vision-exp",
@@ -1300,6 +1326,129 @@ fn model_pricing_refresh_finishes_old_repair_chains_and_preserves_custom_prices(
         }
         db.ensure_model_pricing_seeded().unwrap();
     }
+}
+
+#[test]
+fn model_pricing_2026_12_15_audit_seeds_and_repairs_old_prices() {
+    type Price = (String, String, String, String);
+    fn price(db: &Database, model_id: &str) -> Price {
+        let conn = db.conn.lock().expect("lock conn");
+        conn.query_row(
+            "SELECT input_cost_per_million, output_cost_per_million,
+                    cache_read_cost_per_million, cache_creation_cost_per_million
+             FROM model_pricing WHERE model_id = ?1",
+            [model_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap_or_else(|e| panic!("query {model_id} price: {e}"))
+    }
+    fn set_price(db: &Database, model_id: &str, p: [&str; 4]) {
+        let conn = db.conn.lock().expect("lock conn");
+        let changed = conn
+            .execute(
+                "UPDATE model_pricing SET input_cost_per_million = ?2,
+                    output_cost_per_million = ?3, cache_read_cost_per_million = ?4,
+                    cache_creation_cost_per_million = ?5 WHERE model_id = ?1",
+                rusqlite::params![model_id, p[0], p[1], p[2], p[3]],
+            )
+            .expect("set price");
+        assert_eq!(changed, 1, "{model_id}");
+    }
+    let owned = |p: [&str; 4]| -> Price {
+        let [a, b, c, d] = p.map(str::to_string);
+        (a, b, c, d)
+    };
+
+    let db = Database::memory().expect("create memory db");
+    for (model_id, expected) in [
+        ("mistral-large-4", ["0.70", "2.10", "0.07", "0"]),
+        ("minimax-m4-highspeed", ["1.60", "6.20", "0.10", "0"]),
+        ("step-5", ["1.00", "2.70", "0.10", "0"]),
+    ] {
+        assert_eq!(price(&db, model_id), owned(expected), "{model_id}");
+    }
+
+    // 每个曾随正式版写入的旧价都要能走到新价，含缓存列还是 0 的最早形态
+    for (model_id, old, expected) in [
+        (
+            "qwen3.6-plus",
+            ["0.325", "1.95", "0", "0"],
+            ["0.50", "3", "0.05", "0.625"],
+        ),
+        (
+            "qwen3.6-plus",
+            ["0.325", "1.95", "0.065", "0"],
+            ["0.50", "3", "0.05", "0.625"],
+        ),
+        (
+            "qwen3.5-plus",
+            ["0.26", "1.56", "0", "0"],
+            ["0.40", "2.40", "0.04", "0.50"],
+        ),
+        (
+            "qwen3.5-plus",
+            ["0.26", "1.56", "0.052", "0"],
+            ["0.40", "2.40", "0.04", "0.50"],
+        ),
+        (
+            "qwen3.6-flash",
+            ["0.1875", "1.125", "0.0375", "0"],
+            ["0.25", "1.50", "0.025", "0.3125"],
+        ),
+        (
+            "qwen3-coder-flash",
+            ["0.195", "0.975", "0", "0"],
+            ["0.30", "1.50", "0.06", "0.375"],
+        ),
+        (
+            "qwen3-coder-flash",
+            ["0.195", "0.975", "0.039", "0"],
+            ["0.30", "1.50", "0.06", "0.375"],
+        ),
+        (
+            "qwen3.7-max",
+            ["2.50", "7.50", "0.25", "0"],
+            ["2.50", "7.50", "0.50", "3.125"],
+        ),
+        (
+            "qwen3.7-plus",
+            ["0.40", "1.60", "0.08", "0"],
+            ["0.40", "1.60", "0.08", "0.50"],
+        ),
+        (
+            "step-5-preview",
+            ["0.98", "2.80", "0.05", "0"],
+            ["1.00", "2.70", "0.10", "0"],
+        ),
+        (
+            "step-5-preview",
+            ["0.98", "2.80", "0.10", "0"],
+            ["1.00", "2.70", "0.10", "0"],
+        ),
+        (
+            "step-3.7-flash",
+            ["0.19", "1.13", "0.04", "0"],
+            ["0.20", "1.15", "0.04", "0"],
+        ),
+    ] {
+        assert_eq!(price(&db, model_id), owned(expected), "{model_id} seed");
+        set_price(&db, model_id, old);
+        // 跑两遍：结果须稳定，不能来回改写
+        for _ in 0..2 {
+            db.ensure_model_pricing_seeded().expect("repair pricing");
+            assert_eq!(
+                price(&db, model_id),
+                owned(expected),
+                "{model_id} from {old:?}"
+            );
+        }
+    }
+
+    // 用户手填的价格不动
+    let custom = ["0.325", "1.95", "0.01", "0"];
+    set_price(&db, "qwen3.6-plus", custom);
+    db.ensure_model_pricing_seeded().expect("repair pricing");
+    assert_eq!(price(&db, "qwen3.6-plus"), owned(custom));
 }
 
 #[test]
@@ -1517,6 +1666,32 @@ fn model_pricing_seed_includes_gemini_4_carbon() {
             "4.00".to_string(),
             "20.00".to_string(),
             "0.20".to_string(),
+            "0".to_string(),
+        )
+    );
+}
+
+#[test]
+fn model_pricing_seed_includes_gemini_helium() {
+    let db = Database::memory().expect("create memory db");
+    let conn = db.conn.lock().expect("lock conn");
+
+    let price: (String, String, String, String) = conn
+        .query_row(
+            "SELECT input_cost_per_million, output_cost_per_million,
+                    cache_read_cost_per_million, cache_creation_cost_per_million
+             FROM model_pricing WHERE model_id = 'gemini-helium'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .expect("query Gemini Helium price");
+
+    assert_eq!(
+        price,
+        (
+            "1.50".to_string(),
+            "7.50".to_string(),
+            "0.075".to_string(),
             "0".to_string(),
         )
     );
@@ -1968,4 +2143,65 @@ fn migration_from_dev_v27_fills_skill_repo_host_and_keeps_codebuddy_flag() {
         .query_row("SELECT host FROM skill_repos", [], |row| row.get(0))
         .expect("skill_repos.host exists");
     assert_eq!(host, "github.com");
+}
+
+#[test]
+fn proxy_config_rebuild_fills_nulls_left_in_legacy_rows() {
+    // #10558：旧库 proxy_config 的列里有空值，v29 -> v30 重建表时原样拷进 NOT NULL 的新表，
+    // 整次迁移回滚、应用起不来。拷贝时要用列默认值兜底。
+    let conn = Connection::open_in_memory().expect("open memory db");
+    conn.execute_batch(
+        r#"
+        CREATE TABLE proxy_config (
+            app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild')),
+            proxy_enabled INTEGER,
+            listen_address TEXT,
+            listen_port INTEGER,
+            enable_logging INTEGER,
+            enabled INTEGER,
+            auto_failover_enabled INTEGER,
+            max_retries INTEGER,
+            streaming_first_byte_timeout INTEGER,
+            streaming_idle_timeout INTEGER,
+            non_streaming_timeout INTEGER,
+            circuit_failure_threshold INTEGER,
+            circuit_success_threshold INTEGER,
+            circuit_timeout_seconds INTEGER,
+            circuit_error_rate_threshold REAL,
+            circuit_min_requests INTEGER,
+            default_cost_multiplier TEXT,
+            pricing_model_source TEXT,
+            live_takeover_active INTEGER,
+            created_at TEXT,
+            updated_at TEXT
+        );
+        INSERT INTO proxy_config (app_type, max_retries) VALUES ('claude', 5);
+        "#,
+    )
+    .expect("seed v29 proxy_config with nulls");
+    Database::set_user_version(&conn, 29).expect("set user_version=29");
+
+    Database::apply_schema_migrations_on_conn(&conn).expect("upgrade v29 database");
+    assert_eq!(Database::get_user_version(&conn).unwrap(), SCHEMA_VERSION);
+
+    let (multiplier, source, port, retries): (String, String, i64, i64) = conn
+        .query_row(
+            "SELECT default_cost_multiplier, pricing_model_source, listen_port, max_retries
+             FROM proxy_config WHERE app_type = 'claude'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .expect("read migrated claude row");
+    assert_eq!(multiplier, "1");
+    assert_eq!(source, "response");
+    assert_eq!(port, 15721);
+    assert_eq!(retries, 5, "non-null values are kept");
+    let agy_rows: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM proxy_config WHERE app_type = 'agy'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count agy rows");
+    assert_eq!(agy_rows, 1);
 }

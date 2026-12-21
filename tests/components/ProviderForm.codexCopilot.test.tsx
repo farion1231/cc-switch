@@ -337,7 +337,9 @@ describe("Codex Copilot provider form", () => {
       ),
     );
     expect(onEditorBaseChange).toHaveBeenLastCalledWith(base, draft);
-    expect(screen.queryByText("仍要保存")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("providerForm.softValidation.saveAnyway"),
+    ).not.toBeInTheDocument();
   });
 
   it("projects each preset with its own identity instead of stale Copilot metadata", async () => {

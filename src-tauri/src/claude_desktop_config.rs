@@ -288,7 +288,7 @@ pub fn get_status(db: &Database, proxy_running: bool) -> Result<ClaudeDesktopSta
 
     Ok(ClaudeDesktopStatus {
         supported: true,
-        installed: configured || detect_installed(&paths, macos_app_bundle_candidates().as_deref()),
+        installed: configured || installed_on_this_device(&paths),
         configured,
         applied_id,
         profile_path: Some(paths.profile_path.display().to_string()),
@@ -1526,26 +1526,58 @@ fn meta_has_profile_entry(path: &Path) -> bool {
         })
 }
 
+/// 本机装没装 Claude Desktop（推断）。Windows 先查系统「已安装的应用」列表（exe / MSI 安装
+/// 都会登记），再看 [`app_install_markers`]。
+fn installed_on_this_device(paths: &ClaudeDesktopPaths) -> bool {
+    #[cfg(windows)]
+    {
+        if crate::desktop_app::is_installed("Claude") {
+            return true;
+        }
+    }
+    detect_installed(paths, app_install_markers().as_deref())
+}
+
 /// Claude Desktop 没有可调的命令，只能推断装没装。
 ///
-/// - macOS（`app_bundles` 为 `Some`）只认应用包：卸载就是把 Claude.app 拖进废纸篓，
-///   `~/Library/Application Support/Claude` 会留下，数据目录说明不了还装着（#9383）。
-/// - Windows / Linux 没有固定的安装位置可查，认它第一次启动就建的数据目录
+/// - macOS / Windows（`app_markers` 为 `Some`）只认安装本体：卸载后数据目录
+///   （`~/Library/Application Support/Claude`、`%LOCALAPPDATA%\Claude`）会留下，
+///   说明不了还装着（#9383、#10546）。
+/// - Linux 没有固定的安装位置可查，认它第一次启动就建的数据目录
 ///   （`claude_desktop_config.json` 所在的 `Claude`，不看 CC Switch 也会写的 `Claude-3p`）。
-fn detect_installed(paths: &ClaudeDesktopPaths, app_bundles: Option<&[PathBuf]>) -> bool {
-    match app_bundles {
-        Some(bundles) => bundles.iter().any(|bundle| bundle.is_dir()),
+fn detect_installed(paths: &ClaudeDesktopPaths, app_markers: Option<&[PathBuf]>) -> bool {
+    match app_markers {
+        Some(markers) => markers.iter().any(|marker| marker.is_dir()),
         None => paths.normal_config_path.parent().is_some_and(Path::is_dir),
     }
 }
 
-fn macos_app_bundle_candidates() -> Option<Vec<PathBuf>> {
-    cfg!(target_os = "macos").then(|| {
-        vec![
-            PathBuf::from("/Applications/Claude.app"),
-            get_home_dir().join("Applications").join("Claude.app"),
-        ]
-    })
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_app_bundle_candidates() -> Vec<PathBuf> {
+    vec![
+        PathBuf::from("/Applications/Claude.app"),
+        get_home_dir().join("Applications").join("Claude.app"),
+    ]
+}
+
+/// 装着时才有的目录：macOS 是应用包；Windows 是 MSIX 包的数据目录（卸载时系统一并删掉），
+/// exe / MSI 安装由 [`installed_on_this_device`] 查卸载列表。
+#[allow(clippy::needless_return)]
+fn app_install_markers() -> Option<Vec<PathBuf>> {
+    #[cfg(target_os = "macos")]
+    {
+        return Some(macos_app_bundle_candidates());
+    }
+    #[cfg(windows)]
+    {
+        return Some(vec![windows_local_app_data_dir()
+            .join("Packages")
+            .join(WINDOWS_MSIX_PACKAGE)]);
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        None
+    }
 }
 
 fn is_supported_platform() -> bool {
@@ -1627,6 +1659,10 @@ fn macos_paths_from_home(home: &Path) -> ClaudeDesktopPaths {
     paths_from_dirs(app_support.join("Claude"), app_support.join("Claude-3p"))
 }
 
+/// Microsoft Store / MSIX 安装包的包目录名（`%LOCALAPPDATA%\Packages` 下）。
+#[cfg(windows)]
+const WINDOWS_MSIX_PACKAGE: &str = "Claude_pzs8sxrjxfjjc";
+
 #[cfg(windows)]
 fn windows_local_app_data_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
@@ -1691,7 +1727,10 @@ pub(crate) fn bundled_claude_code_cli() -> Option<PathBuf> {
     if let Some(app_data) = std::env::var_os("APPDATA") {
         data_dirs.push(PathBuf::from(app_data).join("Claude"));
     }
-    let package_cache = local_app_data.join(r"Packages\Claude_pzs8sxrjxfjjc\LocalCache");
+    let package_cache = local_app_data
+        .join("Packages")
+        .join(WINDOWS_MSIX_PACKAGE)
+        .join("LocalCache");
     for dir in [r"Local\Claude-3p", r"Roaming\Claude-3p", r"Roaming\Claude"] {
         data_dirs.push(package_cache.join(dir));
     }

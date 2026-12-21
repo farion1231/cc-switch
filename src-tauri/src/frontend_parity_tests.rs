@@ -7,6 +7,31 @@
 use crate::app_config::AppType;
 use serde_json::{json, Map, Value};
 
+/// Base URLs whose default for the DeepSeek peak-pricing switch both sides must agree on.
+const PEAK_PRICING_URLS: &[&str] = &[
+    "https://api.deepseek.com/anthropic",
+    "HTTPS://API.DEEPSEEK.COM",
+    "https://dashscope.aliyuncs.com/apps/anthropic",
+    "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+    "https://api.minimax.cn/v1",
+    "https://api.minimaxi.com/anthropic",
+    "https://api.minimax.io/anthropic",
+    "https://api.cline.bot/api/v1",
+    "https://ollama.com",
+    "https://api.commandcode.ai/provider/v1",
+    "https://opencode.ai/zen/go",
+    "https://opencode.ai/inference/go/anthropic",
+    // Zen shares the host with Go but charges flat prices.
+    "https://opencode.ai/zen/v1",
+    "https://opencode.ai/inference/v1",
+    "https://aihubmix.com/v1",
+    "https://ark.cn-beijing.volces.com/api/v3",
+    "https://api.lkeap.cloud.tencent.com/plan/anthropic",
+    "http://localhost:11434",
+    "https://ollama.com.example.com/v1",
+    "https://relay.example.com/api.deepseek.com",
+];
+
 /// Base URLs whose coding-plan detection both sides must agree on.
 const CODING_PLAN_URLS: &[&str] = &[
     "https://api.kimi.com/coding/",
@@ -46,6 +71,12 @@ const CODING_PLAN_URLS: &[&str] = &[
     "https://token-plan-cn.xiaomimimo.com/v1",
     // MiMo pay-as-you-go uses a different key and is a balance provider, not a plan.
     "https://api.xiaomimimo.com/anthropic",
+    "https://api.openkodo.ai",
+    "https://api.openkodo.ai/v1",
+    // The pre-rename host still serves the same accounts.
+    "https://api.openkodo.dev/v1",
+    "https://openkodo.ai",
+    "https://relay.example.com/api.openkodo.ai/v1",
     "https://api.openai.com/v1",
     // Hosts are matched on label boundaries (port and trailing dot allowed);
     // a plan host inside a relay's path or query, or a look-alike suffix, is not.
@@ -191,6 +222,13 @@ fn backend_constants_match_shared_fixture() {
             (url.to_string(), json!(id))
         })
         .collect();
+    let peak_pricing: Map<String, Value> = PEAK_PRICING_URLS
+        .iter()
+        .map(|url| {
+            let on = crate::proxy::usage::peak_pricing::on_by_default(url);
+            (url.to_string(), json!(on))
+        })
+        .collect();
     let profile_scope: Map<String, Value> = AppType::all()
         .map(|app| {
             let scope = crate::services::profile::ProfileScope::for_app(&app);
@@ -243,6 +281,7 @@ fn backend_constants_match_shared_fixture() {
         },
         "codingPlanProviderByUrl": coding_plan,
         "balanceProviderByUrl": balance,
+        "peakPricingByUrl": peak_pricing,
         "kimiMonthlyTiers": [
             crate::services::subscription::TIER_KIMI_MONTHLY_TOTAL,
             crate::services::subscription::TIER_KIMI_MONTHLY_CODE,

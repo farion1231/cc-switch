@@ -257,6 +257,39 @@ describe("SkillsPage (Discover)", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows the in-repo path for same-named skills from one repository", () => {
+    m.repos = [makeRepo()];
+    m.discoverable = [
+      makeDiscoverable({
+        key: "owner-a/repo-a:skills/security-audit",
+        name: "security-audit",
+        directory: "skills/security-audit",
+      }),
+      makeDiscoverable({
+        key: "owner-a/repo-a:bench/audit-variants/lean",
+        name: "security-audit",
+        directory: "bench/audit-variants/lean",
+      }),
+      makeDiscoverable({
+        key: "owner-a/repo-a:skills/other",
+        name: "other",
+        directory: "skills/other",
+      }),
+      // 别的仓库里同名：仓库名已经能区分，不加路径
+      makeDiscoverable({
+        key: "owner-b/repo-b:skills/other",
+        name: "other",
+        directory: "skills/other",
+        repoOwner: "owner-b",
+        repoName: "repo-b",
+      }),
+    ];
+    renderPage({ source: "repos" });
+    expect(screen.getByText("skills/security-audit")).toBeInTheDocument();
+    expect(screen.getByText("bench/audit-variants/lean")).toBeInTheDocument();
+    expect(screen.queryByText("skills/other")).not.toBeInTheDocument();
+  });
+
   it("says which repositories could not be read when only some failed", async () => {
     m.repos = [makeRepo(), makeRepo({ owner: "composio", name: "awesome" })];
     m.discoverable = [makeDiscoverable()];

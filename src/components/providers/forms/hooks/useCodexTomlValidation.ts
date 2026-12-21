@@ -1,6 +1,17 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import TOML from "smol-toml";
 
+/** TOML 语法错误的说明；能解析（或是空的）返回空串。 */
+export function codexTomlError(text: string): string {
+  if (!text.trim()) return "";
+  try {
+    TOML.parse(text);
+    return "";
+  } catch (error) {
+    return error instanceof Error ? error.message : "TOML 格式错误";
+  }
+}
+
 /**
  * Codex config.toml 格式校验 Hook
  * 使用 smol-toml 进行实时 TOML 语法校验（带 debounce）
@@ -15,22 +26,9 @@ export function useCodexTomlValidation() {
    * @returns 是否校验通过
    */
   const validateToml = useCallback((tomlText: string): boolean => {
-    // 空字符串视为合法（允许为空）
-    if (!tomlText.trim()) {
-      setConfigError("");
-      return true;
-    }
-
-    try {
-      TOML.parse(tomlText);
-      setConfigError("");
-      return true;
-    } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : "TOML 格式错误";
-      setConfigError(errorMessage);
-      return false;
-    }
+    const error = codexTomlError(tomlText);
+    setConfigError(error);
+    return !error;
   }, []);
 
   /**

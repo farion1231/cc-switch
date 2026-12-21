@@ -254,22 +254,6 @@ export function AddProviderDialog({
     }
     closeDialog();
   }, [authSettingsTarget, closeDialog, step]);
-  const [formReadyState, setFormReadyState] = useState({
-    token: formSessionToken,
-    ready: !appHas(appId, "piFamily"),
-  });
-  const isFormReady =
-    formReadyState.token === formSessionToken
-      ? formReadyState.ready
-      : !appHas(appId, "piFamily");
-  const handleSubmitReadyChange = useCallback(
-    (ready: boolean) => {
-      if (currentFormSessionToken.current === formSessionToken) {
-        setFormReadyState({ token: formSessionToken, ready });
-      }
-    },
-    [formSessionToken],
-  );
 
   const handleUniversalProviderSave = useCallback(
     async (provider: UniversalProvider) => {
@@ -570,7 +554,7 @@ export function AddProviderDialog({
           form="provider-form"
           variant="solid"
           size="regular"
-          disabled={isFormSubmitting || !isFormReady}
+          disabled={isFormSubmitting}
         >
           {isFormSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
           {t("common.add")}
@@ -590,7 +574,6 @@ export function AddProviderDialog({
       // 表单里的「管理账号」叠在上面打开，别关掉弹窗丢了已填的内容；只有选预设那步才整体跳到授权中心
       onManageAuthAccounts={setAuthSettingsTarget}
       onSubmittingChange={handleSubmittingChange}
-      onSubmitReadyChange={handleSubmitReadyChange}
       onAccountLoginChange={handleAccountLoginChange}
       showButtons={false}
       claudeLiveBase={

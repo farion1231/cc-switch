@@ -27,4 +27,32 @@ describe("Hermes MiniMax presets", () => {
       expect(flash?.supports_vision).toBe(true);
     },
   );
+
+  it.each(["MiniMax", "MiniMax en"])(
+    "%s uses DeepSeek-Flash for title generation on Token Plan",
+    (name) => {
+      const preset = hermesProviderPresets.find((p) => p.name === name);
+      expect(preset!.planKey).toBe("tokenPlan");
+      expect(preset!.settingsConfig.title_generation_model).toBe(
+        "DeepSeek-Flash",
+      );
+      expect(
+        preset!.settingsConfig.models?.some((m) => m.id === "DeepSeek-Flash"),
+      ).toBe(true);
+    },
+  );
+
+  it.each(["MiniMax Pay-as-you-go", "MiniMax Pay-as-you-go en"])(
+    "%s keeps M3.1-Flash as the small model",
+    (name) => {
+      const preset = hermesProviderPresets.find((p) => p.name === name);
+      expect(preset!.planKey).toBe("payg");
+      expect(preset!.settingsConfig.title_generation_model).toBe(
+        "MiniMax-M3.1-Flash",
+      );
+      expect(
+        preset!.settingsConfig.models?.some((m) => m.id === "DeepSeek-Flash"),
+      ).toBe(false);
+    },
+  );
 });

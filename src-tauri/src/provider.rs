@@ -28,6 +28,32 @@ pub(crate) fn billing_multiplier(provider: &Provider) -> rust_decimal::Decimal {
         .unwrap_or(rust_decimal::Decimal::ONE)
 }
 
+/// 这个供应商的请求怎么计价。请求发出时取一份：之后改了、删了供应商，不影响已经发出的。
+#[derive(Debug, Clone, Copy)]
+pub struct BillingRates {
+    pub(crate) multiplier: rust_decimal::Decimal,
+    pub(crate) peak: Option<crate::proxy::usage::peak_pricing::Schedule>,
+}
+
+impl From<rust_decimal::Decimal> for BillingRates {
+    fn from(multiplier: rust_decimal::Decimal) -> Self {
+        Self {
+            multiplier,
+            peak: None,
+        }
+    }
+}
+
+pub(crate) fn billing_rates(provider: &Provider) -> BillingRates {
+    BillingRates {
+        multiplier: billing_multiplier(provider),
+        peak: crate::proxy::usage::peak_pricing::schedule_of(
+            &provider.settings_config,
+            provider.meta.as_ref().and_then(|meta| meta.peak_pricing),
+        ),
+    }
+}
+
 // SSOT 模式：不再写供应商副本文件
 
 /// 供应商结构体
@@ -628,6 +654,9 @@ pub struct ProviderMeta {
     /// Explicit opt-in multiplier for future proxy cost estimates. Legacy costMultiplier remains inert.
     #[serde(rename = "billingMultiplier", skip_serializing_if = "Option::is_none")]
     pub billing_multiplier: Option<String>,
+    /// DeepSeek 峰谷计价的开关；`None` = 没动过，按地址决定（`KNOWN_PROVIDERS`）
+    #[serde(rename = "peakPricing", skip_serializing_if = "Option::is_none")]
+    pub peak_pricing: Option<bool>,
     /// 已停用：供应商级成本倍率。新版不再读取，只为与旧版设备同步时原样往返保留
     #[serde(rename = "costMultiplier", skip_serializing_if = "Option::is_none")]
     pub cost_multiplier: Option<String>,
@@ -718,6 +747,11 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub local_proxy_request_overrides: Option<LocalProxyRequestOverrides>,
+    /// 本地路由发给上游时用不用流式（#10139、#8884）。缺省 = 跟随客户端；
+    /// "stream" 一律流式、"nonStream" 一律非流式，返回时由代理还原成客户端要的形态
+    /// （见 `proxy::upstream_stream_mode`）。其余值按缺省处理，留给同步往返。
+    #[serde(rename = "upstreamStreamMode", skip_serializing_if = "Option::is_none")]
+    pub upstream_stream_mode: Option<String>,
     /// 累加模式应用中，该 provider 是否已写入 live config。
     /// `None` 表示旧数据/未知状态，`Some(false)` 表示明确仅存在于数据库中。
     #[serde(rename = "liveConfigManaged", skip_serializing_if = "Option::is_none")]

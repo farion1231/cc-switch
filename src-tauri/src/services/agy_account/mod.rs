@@ -523,10 +523,21 @@ impl AgyAccountManager {
         Ok(())
     }
 
-    /// 开始「添加账号」（ACP 应用内模式）：启动 `agy acp --login` 返回 Google 授权链接，
-    /// 不清空钥匙串（仅先把当前未删除/不认识的登录收好，避免后续写入钥匙串丢登录）；
-    /// 失败或取消若导致钥匙串为空且携带了此前未恢复的原登录，仍按约定写回。
+    /// 开始「添加账号」（ACP 应用内模式）：启动 `agy acp --login` 返回 Google 授权链接（只给测试用）。
+    #[cfg(test)]
     pub async fn start_login_acp(&self, bin: &Path) -> Result<LoginStart, AppError> {
+        self.start_login_in_app(bin, acp_login::InAppLoginMode::AcpLogin)
+            .await
+    }
+
+    /// 开始「添加账号」（应用内模式）：按 `mode` 启动 `agy login --no-browser` 或 `agy acp --login`
+    /// 返回 Google 授权链接，不清空钥匙串（仅先把当前未删除/不认识的登录收好，避免后续写入钥匙串丢登录）；
+    /// 失败或取消若导致钥匙串为空且携带了此前未恢复的原登录，仍按约定写回。
+    pub async fn start_login_in_app(
+        &self,
+        bin: &Path,
+        mode: acp_login::InAppLoginMode,
+    ) -> Result<LoginStart, AppError> {
         let _transition = self.login_transition.lock().await;
         if !keychain::supported() {
             return Err(keychain::unsupported_error());
@@ -537,7 +548,13 @@ impl AgyAccountManager {
             let (raw, live) = self.read_live_with_raw(&store, true).await?;
             self.stash_live_before_acp_login(&mut store, raw, live)?;
         }
-        let acp = match acp_login::RunningAcpLogin::start(bin, &self.data_dir, LOGIN_TIMEOUT).await
+        let acp = match acp_login::RunningAcpLogin::start_with_mode(
+            bin,
+            &self.data_dir,
+            LOGIN_TIMEOUT,
+            mode,
+        )
+        .await
         {
             Ok(acp) => acp,
             Err(error) => {
