@@ -29,7 +29,7 @@ pub(crate) const DEFAULT_SYNC_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) const HELP: &str = "\
 cc-switch-sessions: search and list the local session history of AI coding agents.
-Output is JSON (or JSONL); see docs/agent-skills/cc-switch-sessions/SKILL.md.
+Output is JSON (or JSONL). Run `cc-switch-sessions docs` for the full contract.
 
 Usage: cc-switch-sessions [global options] <command> [options]
 
@@ -38,12 +38,13 @@ Commands:
   sync                 Rescan sessions and update the index
   search <query>       Search message text (substring match)
   show                 Read messages of one session (does not use the content index)
+  docs [reference]     Print the agent guide (SKILL.md), or the full reference
 
 Global options:
   --config-dir <dir>   CC Switch config directory (default: same as the app)
   --json               Print one JSON document (default)
   --jsonl              Print one JSON object per line, the summary last
-  --full               Print every field (default: a compact set; see SKILL.md)
+  --full               Print every field (default: a compact set; see `docs`)
   -h, --help           Print this help
   --version            Print the version
 
@@ -86,7 +87,18 @@ show options (name the session with --provider and --source, or with --session):
 pub(crate) enum Parsed {
     Help,
     Version,
+    /// `docs`：打印内嵌的契约文档，不是 JSON，不碰配置目录
+    Docs(DocsTopic),
     Run(Box<Invocation>),
+}
+
+/// `docs` 打印哪份文档
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DocsTopic {
+    /// `SKILL.md`
+    Skill,
+    /// `reference.md`
+    Reference,
 }
 
 /// 一次要执行的调用
@@ -310,7 +322,7 @@ pub(crate) fn parse(args: Vec<String>, context: &ParseContext<'_>) -> Result<Par
         .transpose()?;
     let Some(subcommand) = tokens.subcommand.clone() else {
         return Err(CliError::usage(
-            "missing command; expected one of: list, sync, search, show",
+            "missing command; expected one of: list, sync, search, show, docs",
         ));
     };
     let allowed: &[&str] = match subcommand.as_str() {
@@ -318,9 +330,10 @@ pub(crate) fn parse(args: Vec<String>, context: &ParseContext<'_>) -> Result<Par
         "sync" => &[],
         "search" => SEARCH_OPTIONS,
         "show" => SHOW_OPTIONS,
+        "docs" => &[],
         other => {
             return Err(CliError::usage(format!(
-                "unknown command `{other}`; expected one of: list, sync, search, show"
+                "unknown command `{other}`; expected one of: list, sync, search, show, docs"
             )))
         }
     };
@@ -331,6 +344,23 @@ pub(crate) fn parse(args: Vec<String>, context: &ParseContext<'_>) -> Result<Par
                 "{option} is not an option of `{subcommand}`"
             )));
         }
+    }
+    if subcommand == "docs" {
+        let topic = match tokens.positionals.as_slice() {
+            [] => DocsTopic::Skill,
+            [topic] if topic == "reference" => DocsTopic::Reference,
+            [topic] => {
+                return Err(CliError::usage(format!(
+                    "unknown docs topic `{topic}`; expected `reference` or nothing"
+                )))
+            }
+            [_, extra, ..] => {
+                return Err(CliError::usage(format!(
+                    "unexpected argument `{extra}` for `docs`"
+                )))
+            }
+        };
+        return Ok(Parsed::Docs(topic));
     }
     let command = match subcommand.as_str() {
         "list" => {

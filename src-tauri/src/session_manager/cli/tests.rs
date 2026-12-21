@@ -2442,6 +2442,49 @@ fn help_and_version_print_to_stdout_and_exit_0() {
 }
 
 #[test]
+#[serial]
+fn docs_prints_the_embedded_contract() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    let root = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../docs/agent-skills/cc-switch-sessions"
+    );
+    let skill = std::fs::read_to_string(format!("{root}/SKILL.md")).unwrap();
+    let reference = std::fs::read_to_string(format!("{root}/reference.md")).unwrap();
+
+    let printed = fx.run_raw(&["docs"]);
+    assert_eq!(printed.code, 0);
+    assert_eq!(printed.stdout, skill);
+    assert!(printed.stderr.is_empty());
+    assert!(serde_json::from_str::<serde_json::Value>(&printed.stdout).is_err());
+
+    let printed = fx.run_raw(&["docs", "reference"]);
+    assert_eq!(printed.code, 0);
+    assert_eq!(printed.stdout, reference);
+
+    // 全局参数照常接受；多余的词与未知主题是 usage
+    assert_eq!(fx.run_raw(&["--full", "docs"]).stdout, skill);
+    for args in [
+        &["docs", "nope"][..],
+        &["docs", "reference", "extra"],
+        &["docs", "--limit", "1"],
+    ] {
+        let failed = fx.run_raw(args);
+        assert_eq!(failed.code, 2, "{args:?}");
+        assert!(failed.stdout.contains("\"code\":\"usage\""), "{args:?}");
+    }
+
+    // --help 指向 docs 子命令，不再指向仓库里的相对路径
+    let help = fx.run_raw(&["--help"]).stdout;
+    assert!(!help.contains("docs/agent-skills"));
+    assert!(help.contains("docs [reference]"));
+    assert!(help.contains("cc-switch-sessions docs"));
+}
+
+#[test]
 fn every_scanned_provider_is_reported_when_incomplete() {
     let none = super::sync::incomplete_providers(&HashSet::new());
     assert_eq!(none.len(), 18);

@@ -25,8 +25,13 @@ use std::path::PathBuf;
 
 use super::search::IndexError;
 use super::SessionScan;
-use args::{Command, ParseContext, Parsed};
+use args::{Command, DocsTopic, ParseContext, Parsed};
 use output::{CliError, Output};
+
+/// `docs` 打印的文档，编译进二进制（路径相对本文件，到仓库根是四级）
+const SKILL_DOC: &str = include_str!("../../../../docs/agent-skills/cc-switch-sessions/SKILL.md");
+const REFERENCE_DOC: &str =
+    include_str!("../../../../docs/agent-skills/cc-switch-sessions/reference.md");
 
 /// 同 id 组的读取结果：记录数大于 1 的 `(provider_id, session_id)` 及其记录数
 pub(crate) type IdGroupCounts = HashMap<(String, String), usize>;
@@ -104,6 +109,14 @@ where
         }
         Ok(Parsed::Version) => {
             let _ = writeln!(stdout, "cc-switch-sessions {}", env!("CARGO_PKG_VERSION"));
+            return 0;
+        }
+        Ok(Parsed::Docs(topic)) => {
+            let text = match topic {
+                DocsTopic::Skill => SKILL_DOC,
+                DocsTopic::Reference => REFERENCE_DOC,
+            };
+            let _ = stdout.write_all(text.as_bytes());
             return 0;
         }
         Ok(Parsed::Run(invocation)) => invocation,

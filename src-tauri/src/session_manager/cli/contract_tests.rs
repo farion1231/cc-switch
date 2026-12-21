@@ -1,10 +1,13 @@
-//! 契约一致性：给 Agent 的文档 `docs/agent-skills/cc-switch-sessions/SKILL.md` 是 JSON 契约的
-//! 权威来源，这里保证它与 golden 文件、代码里的 `SCHEMA_VERSION` 不走样。
+//! 契约一致性：给 Agent 的文档 `docs/agent-skills/cc-switch-sessions/` 下的 `SKILL.md`（工作流与
+//! 精简档字段）与 `reference.md`（完整参数、`--full` 才有的字段、`sync`、错误细节）合起来是 JSON
+//! 契约的权威来源（D95），这里保证它们与 golden 文件、代码里的 `SCHEMA_VERSION` 不走样。
 //!
 //! 做法：读 `golden/` 下的每个文件（JSON 或逐行的 JSONL），取出所有字段名，要求每个字段名出现在
-//! 文档中对应小节的表格行的第一列里；`error_*.json` 里的 `error.code` 取值要出现在错误码表的
-//! 第二列里；文档声明的 `schemaVersion` 要等于代码常量。字段名按小节核对，是为了让 `sessions`、
-//! `truncated` 这类在几个输出里同名的字段，在其中一处被删掉时也能发现。
+//! 两个文件之一的对应小节的表格行的第一列里；精简档 golden（文件名不含 `_full`、不以 `sync` 或
+//! `error_` 开头）里的字段必须出现在 `SKILL.md` 里；`error_*.json` 里的 `error.code` 取值要出现在
+//! 错误码表的第二列里；文档声明的 `schemaVersion`（在 `SKILL.md`）要等于代码常量；`SKILL.md` 不超过
+//! [`SKILL_MAX_BYTES`]。字段名按小节核对，是为了让 `sessions`、`truncated` 这类在几个输出里同名的
+//! 字段，在其中一处被删掉时也能发现。
 //!
 //! 两档输出（默认精简、`--full` 完整）：文件名含 `_full` 的 golden 是 `--full` 档，其余是精简档。
 //! 表头里有 `Default` 与 `` `--full` `` 两列的表是分档的表，这两列写 `no` 表示该档不输出，写别的
@@ -25,31 +28,44 @@ const SKILL_DOC: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../docs/agent-skills/cc-switch-sessions/SKILL.md"
 );
+const REFERENCE_DOC: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../docs/agent-skills/cc-switch-sessions/reference.md"
+);
+/// `SKILL.md` 的字节上限：Agent 每次使用都要把它读进上下文
+const SKILL_MAX_BYTES: usize = 16_000;
 const GOLDEN_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/src/session_manager/cli/golden"
 );
 const ERRORS_SECTION: &str = "Errors and exit codes";
 
-/// 文档里标题以 `#` 开头、以 `title` 结尾的小节正文（到下一个标题为止）
-fn section<'a>(doc: &'a str, title: &str) -> &'a str {
+/// 几个文档里标题以 `#` 开头、以 `title` 结尾的小节正文（每个文档至多一节）；一份都没有时 panic
+fn sections_in<'a>(docs: &[&'a str], title: &str) -> Vec<&'a str> {
+    let found: Vec<&str> = docs.iter().filter_map(|doc| section(doc, title)).collect();
+    assert!(
+        !found.is_empty(),
+        "no document has a section titled `{title}`"
+    );
+    found
+}
+
+/// 一个文档里标题以 `#` 开头、以 `title` 结尾的小节正文（到下一个标题为止）
+fn section<'a>(doc: &'a str, title: &str) -> Option<&'a str> {
     let mut start = None;
     let mut offset = 0;
     for line in doc.split_inclusive('\n') {
         let is_heading = line.starts_with('#');
         if let Some(from) = start {
             if is_heading {
-                return &doc[from..offset];
+                return Some(&doc[from..offset]);
             }
         } else if is_heading && line.trim_end().ends_with(title) {
             start = Some(offset + line.len());
         }
         offset += line.len();
     }
-    match start {
-        Some(from) => &doc[from..],
-        None => panic!("SKILL.md has no section titled `{title}`"),
-    }
+    start.map(|from| &doc[from..])
 }
 
 /// 一行表格（以 `|` 开头）的各个单元格，已去掉首尾空白
@@ -147,31 +163,32 @@ fn key_of(span: &str) -> &str {
 }
 
 /// 小节里是否有一行在 `tier` 档输出，且第一列里有一个片段等于 `name` 或以 `.name` 结尾
-fn section_lists_field(section: &str, name: &str, tier: Tier) -> bool {
-    tables(section).iter().any(|table| {
-        table.rows.iter().any(|row| {
-            table.row_in_tier(row, tier)
-                && row
-                    .first()
-                    .is_some_and(|cell| code_spans(cell).iter().any(|span| key_of(span) == name))
+fn sections_list_field(sections: &[&str], name: &str, tier: Tier) -> bool {
+    sections.iter().any(|section| {
+        tables(section).iter().any(|table| {
+            table.rows.iter().any(|row| {
+                table.row_in_tier(row, tier)
+                    && row.first().is_some_and(|cell| {
+                        code_spans(cell).iter().any(|span| key_of(span) == name)
+                    })
+            })
         })
     })
 }
 
 /// 分档的表里在 `tier` 档输出的字段（JSON 键）
-fn tiered_fields(section: &str, tier: Tier) -> BTreeSet<&str> {
-    tables(section)
-        .iter()
-        .filter(|table| table.tiers.is_some())
-        .flat_map(|table| {
-            table
-                .rows
-                .iter()
-                .filter(move |row| table.row_in_tier(row, tier))
-                .filter_map(|row| row.first())
-                .flat_map(|cell| code_spans(cell).into_iter().map(key_of))
-        })
-        .collect()
+fn tiered_fields<'a>(sections: &[&'a str], tier: Tier) -> BTreeSet<&'a str> {
+    let mut fields = BTreeSet::new();
+    for section in sections {
+        for table in tables(section).iter().filter(|table| table.tiers.is_some()) {
+            for row in table.rows.iter().filter(|row| table.row_in_tier(row, tier)) {
+                if let Some(cell) = row.first() {
+                    fields.extend(code_spans(cell).into_iter().map(key_of));
+                }
+            }
+        }
+    }
+    fields
 }
 
 fn collect_keys(value: &Value, keys: &mut BTreeSet<String>) {
@@ -220,6 +237,22 @@ fn sections_for(file_name: &str) -> &'static [&'static str] {
 fn skill_document_lists_every_golden_field_and_the_schema_version() {
     let doc = std::fs::read_to_string(SKILL_DOC)
         .unwrap_or_else(|e| panic!("cannot read {SKILL_DOC}: {e}"));
+    let reference = std::fs::read_to_string(REFERENCE_DOC)
+        .unwrap_or_else(|e| panic!("cannot read {REFERENCE_DOC}: {e}"));
+    // 两个文件合起来是契约；精简档的字段只认 SKILL.md
+    let both = [doc.as_str(), reference.as_str()];
+    let skill_only = [doc.as_str()];
+
+    // 主文件的体量上限，加上它指向 reference.md 的那句话
+    assert!(
+        doc.len() <= SKILL_MAX_BYTES,
+        "SKILL.md is {} bytes, the limit is {SKILL_MAX_BYTES}; move detail to reference.md",
+        doc.len()
+    );
+    assert!(
+        doc.contains("cc-switch-sessions docs reference"),
+        "SKILL.md must point to reference.md"
+    );
 
     // 头部：name 与 description
     let front_matter = doc
@@ -273,13 +306,19 @@ fn skill_document_lists_every_golden_field_and_the_schema_version() {
                 assert_eq!(version, &Value::from(SCHEMA_VERSION), "{file_name}");
             }
         }
+        // 精简档 golden（不含 sync 与错误）的字段必须在 SKILL.md 里，其余在两个文件之一里
+        let compact_golden = tier == Tier::Compact
+            && !file_name.starts_with("sync")
+            && !file_name.starts_with("error_");
+        let docs: &[&str] = if compact_golden { &skill_only } else { &both };
         for key in &keys {
             let listed = sections
                 .iter()
-                .any(|title| section_lists_field(section(&doc, title), key, tier));
+                .any(|title| sections_list_field(&sections_in(docs, title), key, tier));
             if !listed {
                 missing.push(format!(
-                    "{file_name}: field `{key}` (looked in {sections:?} for the {tier:?} tier)"
+                    "{file_name}: field `{key}` (looked in {sections:?} of {} for the {tier:?} tier)",
+                    if compact_golden { "SKILL.md" } else { "SKILL.md and reference.md" }
                 ));
             }
         }
@@ -301,7 +340,7 @@ fn skill_document_lists_every_golden_field_and_the_schema_version() {
                 continue;
             };
             for title in sections_for(command) {
-                for field in tiered_fields(section(&doc, title), tier) {
+                for field in tiered_fields(&sections_in(&both, title), tier) {
                     if !keys.contains(field) {
                         missing.push(format!(
                             "SKILL.md section `{title}` lists `{field}` in the {tier:?} tier, \
@@ -314,9 +353,9 @@ fn skill_document_lists_every_golden_field_and_the_schema_version() {
     }
 
     // 错误码取值在错误码表的第二列里
-    let errors = section(&doc, ERRORS_SECTION);
+    let errors = sections_in(&both, ERRORS_SECTION);
     for code in &error_codes {
-        let listed = table_rows(errors).iter().any(|row| {
+        let listed = errors.iter().flat_map(|text| table_rows(text)).any(|row| {
             row.get(1)
                 .is_some_and(|cell| code_spans(cell).contains(&code.as_str()))
         });
@@ -335,7 +374,7 @@ fn skill_document_lists_every_golden_field_and_the_schema_version() {
     );
     assert!(
         missing.is_empty(),
-        "SKILL.md is out of step with the golden files:\n{}",
+        "SKILL.md and reference.md are out of step with the golden files:\n{}",
         missing.join("\n")
     );
 }
