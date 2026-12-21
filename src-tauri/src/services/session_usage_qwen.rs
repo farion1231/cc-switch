@@ -229,11 +229,17 @@ fn telemetry_entry(record: &Value) -> Option<Entry> {
             .get("event.timestamp")
             .and_then(timestamp_ms)
             .or_else(|| record.get("timestamp").and_then(timestamp_ms))?,
+        // A negative duration would wrap when read back as u64, and a zero TTFT
+        // would pull the first-token median down; treat both as unknown.
         latency_ms: event
             .get("duration_ms")
             .and_then(Value::as_i64)
-            .unwrap_or(0),
-        first_token_ms: event.get("ttft_ms").and_then(Value::as_i64),
+            .unwrap_or(0)
+            .max(0),
+        first_token_ms: event
+            .get("ttft_ms")
+            .and_then(Value::as_i64)
+            .filter(|ms| *ms > 0),
         status: event
             .get("status_code")
             .and_then(Value::as_i64)
@@ -442,6 +448,25 @@ mod tests {
             }}
         })
         .to_string()
+    }
+
+    #[test]
+    fn telemetry_drops_negative_durations_and_zero_first_token_times() {
+        let record = |duration: i64, ttft: i64| {
+            let mut record: Value = serde_json::from_str(&telemetry("t", "m", 10, 0, 5)).unwrap();
+            let event = record.pointer_mut("/systemPayload/uiEvent").unwrap();
+            event["duration_ms"] = duration.into();
+            event["ttft_ms"] = ttft.into();
+            telemetry_entry(&record).unwrap()
+        };
+        let entry = record(-5, 0);
+        assert_eq!(entry.latency_ms, 0);
+        assert_eq!(entry.first_token_ms, None);
+        let entry = record(-5, -1);
+        assert_eq!(entry.first_token_ms, None);
+        let entry = record(296, 293);
+        assert_eq!(entry.latency_ms, 296);
+        assert_eq!(entry.first_token_ms, Some(293));
     }
 
     const ASSISTANT: &str = r#"{"uuid":"a1","sessionId":"s1","timestamp":"2026-10-22T17:29:57.798Z","type":"assistant","model":"m","message":{"role":"model","parts":[{"text":"hi"}]},"usageMetadata":{"promptTokenCount":1200,"candidatesTokenCount":34,"thoughtsTokenCount":0,"cachedContentTokenCount":1000}}"#;
