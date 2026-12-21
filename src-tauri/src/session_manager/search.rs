@@ -99,6 +99,13 @@ pub struct ContentSnippet {
     pub text: String,
     /// 摘录内的高亮范围，UTF-16 半开区间；来自完整正文，不能对裁剪后的文本重新匹配。
     pub highlights: Vec<ContentHighlight>,
+    /// 摘录所在的范围。不序列化给 GUI（D85）
+    #[serde(skip)]
+    pub scope: SearchScope,
+    /// 范围为 [`SearchScope::Agent`] 时是所在子来源的 `agent`（原样传给 `show --agent`），
+    /// `message_index` 是那份转录里的序号；其余范围为 `None`。不序列化给 GUI（D85）
+    #[serde(skip)]
+    pub agent: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -114,12 +121,70 @@ pub struct ContentHit {
     pub provider_id: String,
     pub source_path: String,
     pub snippets: Vec<ContentSnippet>,
-    /// 命中的消息条数
+    /// 命中的消息条数（所选各范围之和）
     pub match_count: usize,
+    /// 各范围的命中消息数，合计等于 `match_count`。不序列化给 GUI（D85）
+    #[serde(skip)]
+    pub scope_matches: ScopeMatches,
     /// 该来源在 `session_meta` 里的元数据；元数据表里没有这个来源时为 `None`。
     /// 供带完整条件的搜索入口（[`search_filtered`]）的调用方填会话字段；GUI 的结果不序列化它。
     #[serde(skip)]
     pub session: Option<SessionMeta>,
+}
+
+/// 正文索引的范围（spec「设计 0」「设计 4」），每个范围一组三张表
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchScope {
+    /// 主会话里用户与 Agent 的文字（`message_*`）
+    Text,
+    /// 主会话的工具行：调用标题、失败结果预览、子代理报告预览（`tool_*`）
+    Tool,
+    /// 子来源（子代理转录）里用户与 Agent 的文字（`agent_*`）
+    Agent,
+}
+
+impl SearchScope {
+    /// 全部范围，按摘录与分档的先后顺序
+    pub const ALL: [SearchScope; 3] = [Self::Text, Self::Tool, Self::Agent];
+
+    /// 这个范围的三张表
+    fn tables(self) -> TableGroup {
+        match self {
+            Self::Text => TEXT_TABLES,
+            Self::Tool => TOOL_TABLES,
+            Self::Agent => AGENT_TABLES,
+        }
+    }
+
+    /// 在 [`Self::ALL`] 里的位置；聚合 SQL 里用它标记命中行的范围
+    fn position(self) -> usize {
+        self as usize
+    }
+}
+
+/// 一个会话在各范围里的命中消息数
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScopeMatches {
+    pub text: usize,
+    pub tool: usize,
+    pub agent: usize,
+}
+
+impl ScopeMatches {
+    /// 某个范围的命中消息数
+    pub fn get(&self, scope: SearchScope) -> usize {
+        match scope {
+            SearchScope::Text => self.text,
+            SearchScope::Tool => self.tool,
+            SearchScope::Agent => self.agent,
+        }
+    }
+
+    /// 各范围之和
+    pub fn total(&self) -> usize {
+        self.text + self.tool + self.agent
+    }
 }
 
 /// 会话的排序方式（spec「设计 2」的排序表）
@@ -159,6 +224,9 @@ pub struct SearchFilter {
     /// 每条摘录在命中词之外带多少字符的上下文，默认 120，范围 40–2000，超出按边界值；
     /// 命中前取 `n/4`，命中后取其余
     pub snippet_chars: usize,
+    /// 搜哪些范围，默认只有 [`SearchScope::Text`]（GUI 的搜索，只查 `message_*`）。顺序与重复
+    /// 无关；空列表匹配不到任何会话。多个范围时按会话归并（spec「设计 3」「设计 5」）
+    pub scopes: Vec<SearchScope>,
 }
 
 impl Default for SearchFilter {
@@ -173,6 +241,7 @@ impl Default for SearchFilter {
             rank: SearchRank::default(),
             snippets_per_session: MAX_SNIPPETS_PER_SESSION,
             snippet_chars: DEFAULT_SNIPPET_CHARS,
+            scopes: vec![SearchScope::Text],
         }
     }
 }
@@ -187,6 +256,14 @@ impl SearchFilter {
     fn snippet_context(&self) -> usize {
         self.snippet_chars
             .clamp(MIN_SNIPPET_CHARS, MAX_SNIPPET_CHARS)
+    }
+
+    /// 所选范围去重后按 [`SearchScope::ALL`] 的顺序排列
+    fn selected_scopes(&self) -> Vec<SearchScope> {
+        SearchScope::ALL
+            .into_iter()
+            .filter(|scope| self.scopes.contains(scope))
+            .collect()
     }
 }
 
@@ -221,6 +298,9 @@ pub struct FilteredSearchResult {
     pub total_sessions: usize,
     /// 符合条件的会话里命中的消息总数
     pub total_matches: usize,
+    /// 符合条件的会话里至少有一处 [`SearchScope::Text`] 命中的会话数（按 `limit` 截断前）；
+    /// 没搜 `text` 时为 0
+    pub text_sessions: usize,
     /// 会话数超过 `limit`、`hits` 只是其中一部分时为 true
     pub truncated: bool,
     /// 实际使用的排序（1–2 字查询请求 bm25 时是 [`SearchRank::Recent`]）
@@ -241,6 +321,8 @@ struct SearchHits {
     hits: Vec<ContentHit>,
     total_sessions: usize,
     total_matches: usize,
+    /// 截断前有 `text` 命中的会话数
+    text_sessions: usize,
     truncated: bool,
     /// 实际使用的排序
     rank: SearchRank,
@@ -1055,9 +1137,16 @@ impl SessionIndex {
     /// 三步与 `content_synced_at` 都在同一个读事务快照里。排序见 [`SearchRank`]：
     /// 1–2 字的查询没有 bm25 可用，一律按最近活跃排序，实际用的排序记在结果的 `rank` 里。
     ///
-    /// 过滤在聚合阶段生效（先于截断）。项目、时间与按 `session_id` 排除都看 `session_meta`：
-    /// `indexed_sources` 里有、`session_meta` 里没有的来源，没有项目或时间条件时照常返回，
-    /// 带项目或时间条件时不返回。一个来源在 `session_meta` 里有多行时，取活跃时间最近的那行
+    /// 范围（spec「设计 5」）：`filter.scopes` 里的每个范围各做一次 MATCH（1–2 字查询用各自的
+    /// 短词表），命中行按会话归并。会话的键是 `(provider_id, parent_path 有值取它，否则取
+    /// source_path)`，子来源的命中计入父会话。取默认值（只有 `text`）时只查 `message_*`。
+    /// 最近活跃排序下会话顺序与范围无关；bm25 下先分档（有 `text` 命中、只有 `tool` 命中、
+    /// 只有 `agent` 命中），档内按该范围里最相关一行的 rank。会话内摘录先 `text`、再 `tool`、
+    /// 再 `agent`；前面的范围已填满摘录条数时，后面的范围不取摘录，但命中照样计数。
+    ///
+    /// 过滤在聚合阶段生效（先于截断），按会话（子来源按父会话）判断。项目、时间与按
+    /// `session_id` 排除都看 `session_meta`：没有元数据的会话，没有项目或时间条件时照常返回，
+    /// 带项目或时间条件时不返回。一个会话在 `session_meta` 里有多行时，取活跃时间最近的那行
     /// 作为它的元数据（过滤、排序与结果里的 `session` 都用这一行）；按 `session_id` 排除或限定时
     /// 任一行的 `session_id` 相等就算。摘录条数与上下文长度按 `filter` 钳制后的值取，
     /// 摘录条数为 0 时跳过第 3 步，命中只有命中数。
@@ -1124,205 +1213,327 @@ impl SessionIndex {
         if filter.providers.as_ref().is_some_and(Vec::is_empty) {
             return Ok(empty);
         }
-        let table = if short {
-            "message_short"
-        } else {
-            "message_text"
-        };
+        let scopes = filter.selected_scopes();
+        if scopes.is_empty() {
+            return Ok(empty);
+        }
         let expression = if short {
             short_query(&normalized)
         } else {
             match_expression(&normalized)
         };
 
-        // 1. 聚合：每个会话的命中消息数与排序键，过滤在这里生效（先于截断）。
+        // 1. 聚合：每个会话的各范围命中消息数与排序键，过滤在这里生效（先于截断）。
         //    不限制命中行数，一个命中很多的会话不会挤掉其他会话。
-        let (sql, arguments) = aggregate_sql(&snapshot, table, expression.clone(), filter, rank)?;
-        // 2. 排序并截断：统计覆盖全部会话，只留下前 limit 个会话的 id、命中数与元数据
-        let mut order: Vec<(i64, usize, Option<SessionMeta>, String, String)> = Vec::new();
+        let (sql, arguments) =
+            aggregate_sql(&snapshot, &scopes, short, expression.clone(), filter, rank)?;
+        // 2. 排序并截断：统计覆盖全部会话，只留下前 limit 个会话的键、命中数与元数据
+        let mut order: Vec<FoundSession> = Vec::new();
         let mut total_sessions = 0;
         let mut total_matches = 0;
+        let mut text_sessions = 0;
         {
             let mut stmt = snapshot.prepare(&sql)?;
             let mut rows = stmt.query(params_from_iter(arguments.iter()))?;
             loop {
                 task.check()?;
                 let Some(row) = rows.next()? else { break };
-                let count = row.get::<_, i64>(1)? as usize;
+                let count = |column: usize| row.get::<_, i64>(column).map(|n| n as usize);
+                let matches = ScopeMatches {
+                    text: count(3)?,
+                    tool: count(4)?,
+                    agent: count(5)?,
+                };
                 total_sessions += 1;
-                total_matches += count;
+                total_matches += matches.total();
+                text_sessions += usize::from(matches.text > 0);
                 if order.len() < limit {
-                    let session = match row.get::<_, Option<String>>(2)? {
+                    let provider_id: String = row.get(1)?;
+                    let source_path: String = row.get(2)?;
+                    let session = match row.get::<_, Option<String>>(6)? {
                         Some(session_id) => Some(SessionMeta {
-                            provider_id: row.get(9)?,
+                            provider_id: provider_id.clone(),
                             session_id,
-                            title: row.get(3)?,
-                            summary: row.get(4)?,
-                            project_dir: row.get(5)?,
-                            created_at: row.get(6)?,
-                            last_active_at: row.get(7)?,
-                            source_path: Some(row.get(10)?),
-                            resume_command: row.get(8)?,
+                            title: row.get(7)?,
+                            summary: row.get(8)?,
+                            project_dir: row.get(9)?,
+                            created_at: row.get(10)?,
+                            last_active_at: row.get(11)?,
+                            source_path: Some(source_path.clone()),
+                            resume_command: row.get(12)?,
                         }),
                         None => None,
                     };
-                    order.push((row.get(0)?, count, session, row.get(9)?, row.get(10)?));
+                    order.push(FoundSession {
+                        main_id: row.get(0)?,
+                        provider_id,
+                        source_path,
+                        matches,
+                        session,
+                    });
                 }
             }
         }
+        let found = SearchHits {
+            total_sessions,
+            total_matches,
+            text_sessions,
+            truncated: total_sessions > limit,
+            ..empty
+        };
         if order.is_empty() {
-            return Ok(SearchHits {
-                total_sessions,
-                total_matches,
-                ..empty
-            });
+            return Ok(found);
         }
 
         let per_session = filter.snippet_limit();
         if per_session == 0 {
             let hits = order
                 .into_iter()
-                .map(
-                    |(_, match_count, session, provider_id, source_path)| ContentHit {
-                        provider_id,
-                        source_path,
-                        snippets: Vec::new(),
-                        match_count,
-                        session,
-                    },
-                )
+                .map(|session| session.into_hit(Vec::new()))
                 .collect();
-            return Ok(SearchHits {
-                hits,
-                total_sessions,
-                total_matches,
-                truncated: total_sessions > limit,
-                ..empty
-            });
+            return Ok(SearchHits { hits, ..found });
         }
         let context = filter.snippet_context();
 
-        // 3. 只为留下的会话取摘录行：每个会话按相关度（最近活跃排序时按消息序号倒序）取前几行
-        let row_order = match rank {
-            SearchRank::Recent => "m.rowid DESC",
-            SearchRank::Bm25 => "m.rank, m.rowid",
-        };
-        let mut top: HashMap<i64, Vec<i64>> = HashMap::with_capacity(order.len());
-        for chunk in order.chunks(900) {
-            task.check()?;
-            let sql = format!(
-                "SELECT rowid FROM (
-                     SELECT m.rowid AS rowid, ROW_NUMBER() OVER (
-                         PARTITION BY m.rowid >> {ROW_SHIFT} ORDER BY {row_order}) AS n
-                     FROM {table} m
-                     WHERE {table} MATCH ?1 AND (m.rowid >> {ROW_SHIFT}) IN ({}))
-                 WHERE n <= {per_session} ORDER BY n",
-                vec!["?"; chunk.len()].join(",")
-            );
-            let mut arguments: Vec<rusqlite::types::Value> = vec![expression.clone().into()];
-            arguments.extend(chunk.iter().map(|(source_id, ..)| (*source_id).into()));
-            let mut stmt = snapshot.prepare(&sql)?;
-            let mut rows = stmt.query(params_from_iter(arguments.iter()))?;
-            loop {
-                task.check()?;
-                let Some(row) = rows.next()? else { break };
-                let rowid: i64 = row.get(0)?;
-                top.entry(rowid >> ROW_SHIFT).or_default().push(rowid);
+        // 3. 只为留下的会话取摘录行：范围按 text、tool、agent 的顺序依次填，每个会话在一个范围里
+        //    按相关度（最近活跃排序时按消息序号倒序）取前几行；前面的范围填满了就不再取
+        let mut remaining = vec![per_session; order.len()];
+        let mut picked: Vec<Vec<(SearchScope, i64)>> = vec![Vec::new(); order.len()];
+        for &scope in &scopes {
+            let wanted: Vec<usize> = (0..order.len())
+                .filter(|&i| remaining[i] > 0 && order[i].matches.get(scope) > 0)
+                .collect();
+            if wanted.is_empty() {
+                continue;
+            }
+            let mut top = top_snippet_rows(
+                &snapshot,
+                task,
+                scope,
+                short,
+                &expression,
+                rank,
+                per_session,
+                &order,
+                &wanted,
+            )?;
+            for i in wanted {
+                // 同一快照里聚合到的命中必有命中行；缺了说明索引不一致，报错而不是给出残缺结果
+                let rowids = top.remove(&i).ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                let take = rowids.len().min(remaining[i]);
+                remaining[i] -= take;
+                picked[i].extend(rowids.into_iter().take(take).map(|rowid| (scope, rowid)));
             }
         }
 
-        let selected: Vec<i64> = order
-            .iter()
-            .flat_map(|(id, ..)| top.get(id).into_iter().flatten().copied())
-            .collect();
-        let mut snippets_by_row = HashMap::with_capacity(selected.len());
-        let mut sources = HashMap::with_capacity(order.len());
-        // DEFAULT_LIMIT needs <=600 parameters. Chunk larger internal callers
-        // too, so this also works with SQLite's conservative variable limit.
-        for chunk in selected.chunks(900) {
-            task.check()?;
-            // 两张 FTS 表都是 contentless，原文只在 message_body 里
-            let sql = format!(
-                "SELECT b.id, b.text, s.id, s.provider_id, s.source_path, b.role
-                 FROM message_body b JOIN indexed_sources s ON s.id = (b.id >> {ROW_SHIFT})
-                 WHERE b.id IN ({})",
-                vec!["?"; chunk.len()].join(",")
-            );
-            let mut stmt = snapshot.prepare(&sql)?;
-            let mut rows = stmt.query(params_from_iter(chunk))?;
-            loop {
+        let mut snippets_by_row: HashMap<(SearchScope, i64), ContentSnippet> =
+            HashMap::with_capacity(picked.iter().map(Vec::len).sum());
+        for &scope in &scopes {
+            let selected: Vec<i64> = picked
+                .iter()
+                .flatten()
+                .filter(|(row_scope, _)| *row_scope == scope)
+                .map(|&(_, rowid)| rowid)
+                .collect();
+            // DEFAULT_LIMIT needs <=600 parameters. Chunk larger internal callers
+            // too, so this also works with SQLite's conservative variable limit.
+            for chunk in selected.chunks(900) {
                 task.check()?;
-                let Some(row) = rows.next()? else { break };
-                let rowid: i64 = row.get(0)?;
-                // Build the small snippet before advancing the batch cursor;
-                // do not retain up to 600 complete 20,000-character messages.
-                let raw: String = row.get(1)?;
-                task.check()?;
-                let (text, highlights) = make_highlighted_snippet(&raw, query, context);
-                snippets_by_row.insert(
-                    rowid,
-                    ContentSnippet {
-                        message_index: (rowid & ((1 << ROW_SHIFT) - 1)) as usize,
-                        role: row.get(5)?,
-                        text,
-                        highlights,
-                    },
+                // 两张 FTS 表都是 contentless，原文只在 *_body 里
+                let sql = format!(
+                    "SELECT b.id, b.text, b.role, s.agent
+                     FROM {} b JOIN indexed_sources s ON s.id = (b.id >> {ROW_SHIFT})
+                     WHERE b.id IN ({})",
+                    scope.tables().body,
+                    vec!["?"; chunk.len()].join(",")
                 );
-                if let std::collections::hash_map::Entry::Vacant(entry) =
-                    sources.entry(row.get::<_, i64>(2)?)
-                {
-                    entry.insert((row.get::<_, String>(3)?, row.get::<_, String>(4)?));
+                let mut stmt = snapshot.prepare(&sql)?;
+                let mut rows = stmt.query(params_from_iter(chunk))?;
+                loop {
+                    task.check()?;
+                    let Some(row) = rows.next()? else { break };
+                    let rowid: i64 = row.get(0)?;
+                    // Build the small snippet before advancing the batch cursor;
+                    // do not retain up to 600 complete 20,000-character messages.
+                    let raw: String = row.get(1)?;
+                    task.check()?;
+                    let (text, highlights) = make_highlighted_snippet(&raw, query, context);
+                    snippets_by_row.insert(
+                        (scope, rowid),
+                        ContentSnippet {
+                            message_index: (rowid & ((1 << ROW_SHIFT) - 1)) as usize,
+                            role: row.get(2)?,
+                            text,
+                            highlights,
+                            scope,
+                            agent: match scope {
+                                SearchScope::Agent => row.get(3)?,
+                                SearchScope::Text | SearchScope::Tool => None,
+                            },
+                        },
+                    );
                 }
             }
         }
         let mut hits = Vec::with_capacity(order.len());
-        for (source_id, match_count, session, ..) in order {
-            // 同一快照里聚合到的会话必有命中行；缺了说明索引不一致，报错而不是给出残缺结果
-            let rowids = top
-                .remove(&source_id)
-                .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-            let (provider_id, source_path) = sources
-                .get(&source_id)
-                .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-            let snippets = rowids
+        for (session, rows) in order.into_iter().zip(picked) {
+            let snippets = rows
                 .iter()
-                .map(|rowid| {
+                .map(|key| {
                     snippets_by_row
-                        .remove(rowid)
+                        .remove(key)
                         .ok_or(rusqlite::Error::QueryReturnedNoRows)
                 })
                 .collect::<rusqlite::Result<_>>()?;
-            hits.push(ContentHit {
-                provider_id: provider_id.clone(),
-                source_path: source_path.clone(),
-                snippets,
-                match_count,
-                session,
-            });
+            hits.push(session.into_hit(snippets));
         }
-        Ok(SearchHits {
-            hits,
-            total_sessions,
-            total_matches,
-            truncated: total_sessions > limit,
-            rank,
-            synced_at,
-            skipped_sources,
-            incomplete_providers: empty.incomplete_providers,
-        })
+        Ok(SearchHits { hits, ..found })
     }
 }
 
+/// 聚合（[`SessionIndex::search_cancellable`] 的第 1 步）留下的一个会话
+struct FoundSession {
+    /// 主来源在 `indexed_sources` 里的 id；只有子来源命中时为 `None`
+    main_id: Option<i64>,
+    provider_id: String,
+    /// 会话的键：主来源的 `source_path`（子来源的 `parent_path`）
+    source_path: String,
+    matches: ScopeMatches,
+    session: Option<SessionMeta>,
+}
+
+impl FoundSession {
+    fn into_hit(self, snippets: Vec<ContentSnippet>) -> ContentHit {
+        ContentHit {
+            provider_id: self.provider_id,
+            source_path: self.source_path,
+            snippets,
+            match_count: self.matches.total(),
+            scope_matches: self.matches,
+            session: self.session,
+        }
+    }
+}
+
+/// 摘录第 3 步里一个范围的摘录行：`wanted` 里的每个会话（`order` 的下标）按会话内的顺序取前
+/// `per_session` 行，返回会话下标到 rowid 的列表（已按先后排好）。`text`、`tool` 一个会话只有
+/// 主来源一个来源，按主来源分组；`agent` 一个会话可以有多个子来源，按会话的键分组，最近活跃
+/// 排序时先按子来源的文件修改时间从新到旧，再按消息序号倒序。
+#[allow(clippy::too_many_arguments)]
+fn top_snippet_rows(
+    conn: &Connection,
+    task: &SearchTask,
+    scope: SearchScope,
+    short: bool,
+    expression: &str,
+    rank: SearchRank,
+    per_session: usize,
+    order: &[FoundSession],
+    wanted: &[usize],
+) -> rusqlite::Result<HashMap<usize, Vec<i64>>> {
+    let tables = scope.tables();
+    let table = if short { tables.short } else { tables.text };
+    let mut top: HashMap<usize, Vec<i64>> = HashMap::with_capacity(wanted.len());
+    for chunk in wanted.chunks(900) {
+        task.check()?;
+        let marks = vec!["?"; chunk.len()].join(",");
+        let mut arguments: Vec<rusqlite::types::Value> = vec![expression.to_string().into()];
+        match scope {
+            SearchScope::Text | SearchScope::Tool => {
+                let row_order = match rank {
+                    SearchRank::Recent => "m.rowid DESC",
+                    SearchRank::Bm25 => "m.rank, m.rowid",
+                };
+                let sql = format!(
+                    "SELECT rowid FROM (
+                         SELECT m.rowid AS rowid, ROW_NUMBER() OVER (
+                             PARTITION BY m.rowid >> {ROW_SHIFT} ORDER BY {row_order}) AS n
+                         FROM {table} m
+                         WHERE {table} MATCH ?1 AND (m.rowid >> {ROW_SHIFT}) IN ({marks}))
+                     WHERE n <= {per_session} ORDER BY n"
+                );
+                let mut by_source = HashMap::with_capacity(chunk.len());
+                for &i in chunk {
+                    // 聚合到 text / tool 命中的会话必有主来源；没有说明索引不一致
+                    let id = order[i]
+                        .main_id
+                        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                    by_source.insert(id, i);
+                    arguments.push(id.into());
+                }
+                let mut stmt = conn.prepare(&sql)?;
+                let mut rows = stmt.query(params_from_iter(arguments.iter()))?;
+                loop {
+                    task.check()?;
+                    let Some(row) = rows.next()? else { break };
+                    let rowid: i64 = row.get(0)?;
+                    if let Some(&i) = by_source.get(&(rowid >> ROW_SHIFT)) {
+                        top.entry(i).or_default().push(rowid);
+                    }
+                }
+            }
+            SearchScope::Agent => {
+                let row_order = match rank {
+                    SearchRank::Recent => "s.modified_ns IS NULL, s.modified_ns DESC, m.rowid DESC",
+                    SearchRank::Bm25 => "m.rank, m.rowid",
+                };
+                let sql = format!(
+                    "SELECT rowid, provider_id, session_path FROM (
+                         SELECT m.rowid AS rowid, s.provider_id AS provider_id,
+                                COALESCE(s.parent_path, s.source_path) AS session_path,
+                                ROW_NUMBER() OVER (
+                                    PARTITION BY s.provider_id, COALESCE(s.parent_path, s.source_path)
+                                    ORDER BY {row_order}) AS n
+                         FROM {table} m JOIN indexed_sources s ON s.id = (m.rowid >> {ROW_SHIFT})
+                         WHERE {table} MATCH ?1
+                           AND COALESCE(s.parent_path, s.source_path) IN ({marks}))
+                     WHERE n <= {per_session} ORDER BY n"
+                );
+                let mut by_key: HashMap<(&str, &str), usize> = HashMap::with_capacity(chunk.len());
+                for &i in chunk {
+                    let session = &order[i];
+                    by_key.insert(
+                        (session.provider_id.as_str(), session.source_path.as_str()),
+                        i,
+                    );
+                    arguments.push(session.source_path.clone().into());
+                }
+                let mut stmt = conn.prepare(&sql)?;
+                let mut rows = stmt.query(params_from_iter(arguments.iter()))?;
+                loop {
+                    task.check()?;
+                    let Some(row) = rows.next()? else { break };
+                    let rowid: i64 = row.get(0)?;
+                    let provider_id: String = row.get(1)?;
+                    let session_path: String = row.get(2)?;
+                    // 另一个应用里同路径的会话不在这次的结果里
+                    if let Some(&i) = by_key.get(&(provider_id.as_str(), session_path.as_str())) {
+                        top.entry(i).or_default().push(rowid);
+                    }
+                }
+            }
+        }
+    }
+    Ok(top)
+}
+
 /// 聚合查询（[`SessionIndex::search_cancellable`] 的第 1 步）的 SQL 与按序号绑定的参数
-/// （`?1` 是 MATCH 表达式）。每行：来源 id、命中消息数、该来源的元数据（`session_id`、
-/// `title`、`summary`、`project_dir`、`created_at`、`last_active_at`、`resume_command`，
-/// 没有元数据时都是 NULL）、`provider_id`、`source_path`，已按 `rank` 排好序。
+/// （`?1` 是 MATCH 表达式）。每行一个会话：主来源 id（只有子来源命中时为 NULL）、`provider_id`、
+/// 会话的键（`source_path`）、`text` / `tool` / `agent` 三个范围的命中消息数、该会话的元数据
+/// （`session_id`、`title`、`summary`、`project_dir`、`created_at`、`last_active_at`、
+/// `resume_command`，没有元数据时都是 NULL），已按 `rank` 排好序。
 ///
-/// 元数据按 `(provider_id, source_path)` 与 `indexed_sources` 关联（两表之间没有外键）。
+/// 每个所选范围一个分支（`UNION ALL`），各自 MATCH 自己的表并按来源计数；再按会话的键
+/// `(provider_id, COALESCE(parent_path, source_path))` 合并。子来源的父会话不必在
+/// `indexed_sources` 里，也不必有元数据。同档同分、同活跃时间时较晚收录的会话在前：会话的收录
+/// 顺序取主来源的 id（主来源不在索引里时取命中子来源里最小的 id），与命中在哪个范围无关。
+///
+/// 元数据按 `(provider_id, 会话的键)` 与 `session_meta` 关联（两表之间没有外键）。
 /// `session_meta` 缺已知列时按默认值读（[`schema::select_list`]），整张表不存在时按没有元数据处理。
 fn aggregate_sql(
     conn: &Connection,
-    table: &str,
+    scopes: &[SearchScope],
+    short: bool,
     expression: String,
     filter: &SearchFilter,
     rank: SearchRank,
@@ -1408,12 +1619,49 @@ fn aggregate_sql(
         conditions.join(" AND ")
     };
 
-    let short = table == "message_short";
     let best = if short { "NULL" } else { "MIN(m.rank)" };
-    // 同 rank、同活跃时间时较新的来源在前
+    let branches: Vec<String> = scopes
+        .iter()
+        .map(|&scope| {
+            let tables = scope.tables();
+            let table = if short { tables.short } else { tables.text };
+            let position = scope.position();
+            // 主来源（text、tool）自己就是会话；子来源（agent）归到父会话，
+            // 会话的收录顺序取父会话主来源的 id
+            let (session_path, order_id) = match scope {
+                SearchScope::Text | SearchScope::Tool => ("s.source_path", "s.id"),
+                SearchScope::Agent => (
+                    "COALESCE(s.parent_path, s.source_path)",
+                    "COALESCE((SELECT p.id FROM indexed_sources p
+                               WHERE p.provider_id = s.provider_id
+                                 AND p.source_path = s.parent_path), s.id)",
+                ),
+            };
+            format!(
+                "SELECT {position} AS scope, s.id AS source_id, {order_id} AS order_id,
+                        s.provider_id AS provider_id, {session_path} AS session_path,
+                        COUNT(*) AS matches, {best} AS best
+                 FROM {table} m JOIN indexed_sources s ON s.id = (m.rowid >> {ROW_SHIFT})
+                 WHERE {table} MATCH ?1 {providers}
+                 GROUP BY s.id"
+            )
+        })
+        .collect();
+    let scope_hits = branches.join(" UNION ALL ");
+    let (text, tool, agent) = (
+        SearchScope::Text.position(),
+        SearchScope::Tool.position(),
+        SearchScope::Agent.position(),
+    );
+
+    // bm25：先分档（有 text 命中、只有 tool 命中、只有 agent 命中），档内按该范围最相关一行的
+    // rank；不同表的 bm25 分数不可比。同档同分、同活跃时间时较新收录的会话在前
     let ordering = match rank {
-        SearchRank::Recent => "meta.active IS NULL, meta.active DESC, h.source_id DESC",
-        SearchRank::Bm25 => "h.best, h.source_id DESC",
+        SearchRank::Recent => "meta.active IS NULL, meta.active DESC, h.order_id DESC".to_string(),
+        SearchRank::Bm25 => format!(
+            "h.tier, CASE h.tier WHEN {text} THEN h.text_best WHEN {tool} THEN h.tool_best
+                     ELSE h.agent_best END, h.order_id DESC"
+        ),
     };
     let active = meta::ACTIVE_AT;
     let sql = format!(
@@ -1425,15 +1673,24 @@ fn aggregate_sql(
                      ORDER BY {active} IS NULL, {active} DESC, session_id) AS pick
                  FROM meta_rows)
              WHERE pick = 1),
+         scope_hits AS ({scope_hits}),
          hits AS (
-             SELECT s.id AS source_id, s.provider_id, s.source_path,
-                    COUNT(*) AS matches, {best} AS best
-             FROM {table} m JOIN indexed_sources s ON s.id = (m.rowid >> {ROW_SHIFT})
-             WHERE {table} MATCH ?1 {providers}
-             GROUP BY s.id)
-         SELECT h.source_id, h.matches, meta.session_id, meta.title, meta.summary,
-                meta.project_dir, meta.created_at, meta.last_active_at, meta.resume_command,
-                h.provider_id, h.source_path
+             SELECT provider_id, session_path AS source_path,
+                    MIN(order_id) AS order_id,
+                    MAX(CASE WHEN scope IN ({text}, {tool}) THEN source_id END) AS main_id,
+                    SUM(CASE WHEN scope = {text} THEN matches ELSE 0 END) AS text_matches,
+                    SUM(CASE WHEN scope = {tool} THEN matches ELSE 0 END) AS tool_matches,
+                    SUM(CASE WHEN scope = {agent} THEN matches ELSE 0 END) AS agent_matches,
+                    MIN(scope) AS tier,
+                    MIN(CASE WHEN scope = {text} THEN best END) AS text_best,
+                    MIN(CASE WHEN scope = {tool} THEN best END) AS tool_best,
+                    MIN(CASE WHEN scope = {agent} THEN best END) AS agent_best
+             FROM scope_hits
+             GROUP BY provider_id, session_path)
+         SELECT h.main_id, h.provider_id, h.source_path,
+                h.text_matches, h.tool_matches, h.agent_matches,
+                meta.session_id, meta.title, meta.summary, meta.project_dir,
+                meta.created_at, meta.last_active_at, meta.resume_command
          FROM hits h LEFT JOIN meta
               ON meta.provider_id = h.provider_id AND meta.source_path = h.source_path
          WHERE {conditions}
@@ -2315,6 +2572,7 @@ fn search_filtered_in(
         hits: found.hits,
         total_sessions: found.total_sessions,
         total_matches: found.total_matches,
+        text_sessions: found.text_sessions,
         truncated: found.truncated,
         rank: found.rank,
         synced_at: found.synced_at,
@@ -2945,6 +3203,7 @@ mod tests {
     use crate::session_manager::model::EventKind;
 
     mod cancellation;
+    mod scopes;
 
     fn fp(len: i64) -> StoredFingerprint {
         StoredFingerprint {
