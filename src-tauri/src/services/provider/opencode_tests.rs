@@ -577,3 +577,87 @@ fn opencode_jsonc_omo_registration_removal_and_failure_rollback() {
     }
     assert_eq!(fs::read_to_string(&fixture.config_path).unwrap(), other);
 }
+
+#[test]
+#[serial]
+fn opencode_reimport_tracks_external_variants_order_and_preserves_it_on_save() {
+    let fixture = Fixture::new();
+    let jsonc_path = fixture.config_path.with_extension("jsonc");
+    let initial = r#"{
+  "provider": {
+    "demo": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Demo",
+      "models": {
+        "gpt-5": {
+          "name": "GPT-5",
+          "variants": {
+            "low": {},
+            "high": {}
+          }
+        }
+      }
+    }
+  }
+}
+"#;
+    fs::write(&jsonc_path, initial).unwrap();
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        0
+    );
+
+    // Externally swap key order to `high, low` in opencode.jsonc.
+    let reordered = r#"{
+  "provider": {
+    "demo": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Demo",
+      "models": {
+        "gpt-5": {
+          "name": "GPT-5",
+          "variants": {
+            "high": {},
+            "low": {}
+          }
+        }
+      }
+    }
+  }
+}
+"#;
+    fs::write(&jsonc_path, reordered).unwrap();
+
+    // First re-import updates 1 provider; second re-import is a no-op (0).
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        1
+    );
+    assert_eq!(
+        import_opencode_providers_from_live(&fixture.state).unwrap(),
+        0
+    );
+
+    // Updating only the provider's display name must preserve `high, low` on disk.
+    let mut stored = fixture
+        .state
+        .db
+        .get_provider_by_id("demo", &AppType::OpenCode)
+        .unwrap()
+        .unwrap();
+    stored.name = "Demo Renamed".into();
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, stored).unwrap();
+
+    let live = opencode_config::read_opencode_config().unwrap();
+    let keys: Vec<&str> = live["provider"]["demo"]["models"]["gpt-5"]["variants"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, vec!["high", "low"]);
+}

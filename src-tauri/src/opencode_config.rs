@@ -170,10 +170,23 @@ fn edit_config(
     })
 }
 
-/// V1 `provider.<id>.models.<model>.variants` key order is semantically significant:
+/// V1 `models.<model>.variants` key order is semantically significant:
 /// OpenCode displays model variants in their declared order.
+fn is_v1_provider_variants_path(path: &[String]) -> bool {
+    path.len() == 3 && path[0] == "models" && path[2] == "variants"
+}
+
 fn is_ordered_opencode_object(path: &[String]) -> bool {
-    path.len() == 5 && path[0] == "provider" && path[2] == "models" && path[4] == "variants"
+    path.len() == 5 && path[0] == "provider" && is_v1_provider_variants_path(&path[2..])
+}
+
+/// Compare two OpenCode provider declarations using the same V1 `variants`
+/// key-order rule as live writes, so external reorders are picked up on import.
+pub(crate) fn provider_configs_equal(a: &Value, b: &Value, format: OpenCodeConfigFormat) -> bool {
+    if format == OpenCodeConfigFormat::V2 {
+        return a == b;
+    }
+    crate::jsonc_document::values_equal_with_order(a, b, is_v1_provider_variants_path)
 }
 
 /// Like `edit_config`, but the edit may reject the change; nothing is written then.

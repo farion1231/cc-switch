@@ -396,32 +396,72 @@ export function extractVariantFields(
   };
 }
 
-export function buildVariantConfig(
-  fields: ParsedVariantFields,
-): OpenCodeVariantConfig {
-  const result: OpenCodeVariantConfig = {};
+export interface VariantFieldPatch {
+  disabled?: boolean;
+  reasoningEffort?: string;
+  reasoningSummary?: string;
+  include?: string[] | undefined;
+  /** When present, replaces only the non-structured (extra) keys on the variant. */
+  extra?: Record<string, unknown>;
+}
 
-  if (fields.disabled) {
-    result.disabled = true;
-  }
-  const effort = fields.reasoningEffort.trim();
-  if (effort) {
-    result.reasoningEffort = effort;
-  }
-  const summary = fields.reasoningSummary.trim();
-  if (summary) {
-    result.reasoningSummary = summary;
-  }
-  if (fields.include && fields.include.length > 0) {
-    result.include = fields.include;
-  }
-  for (const [key, value] of Object.entries(fields.extra)) {
-    if (!Object.prototype.hasOwnProperty.call(result, key)) {
-      result[key] = value;
+/**
+ * Applies only the fields explicitly present in `patch` onto `original`,
+ * preserving untouched keys including explicit `disabled: false` or `include: []`.
+ */
+export function patchVariantConfig(
+  original: OpenCodeVariantConfig,
+  patch: VariantFieldPatch,
+): OpenCodeVariantConfig {
+  const next: OpenCodeVariantConfig = { ...original };
+
+  if ("disabled" in patch) {
+    if (patch.disabled) {
+      next.disabled = true;
+    } else {
+      delete next.disabled;
     }
   }
 
-  return result;
+  if ("reasoningEffort" in patch) {
+    const effort = (patch.reasoningEffort ?? "").trim();
+    if (effort) {
+      next.reasoningEffort = effort;
+    } else {
+      delete next.reasoningEffort;
+    }
+  }
+
+  if ("reasoningSummary" in patch) {
+    const summary = (patch.reasoningSummary ?? "").trim();
+    if (summary) {
+      next.reasoningSummary = summary;
+    } else {
+      delete next.reasoningSummary;
+    }
+  }
+
+  if ("include" in patch) {
+    if (patch.include && patch.include.length > 0) {
+      next.include = patch.include;
+    } else {
+      delete next.include;
+    }
+  }
+
+  if ("extra" in patch && patch.extra !== undefined) {
+    const previousExtraKeys = Object.keys(extractVariantFields(original).extra);
+    for (const key of previousExtraKeys) {
+      delete next[key];
+    }
+    for (const [key, value] of Object.entries(patch.extra)) {
+      if (!Object.prototype.hasOwnProperty.call(next, key)) {
+        next[key] = value;
+      }
+    }
+  }
+
+  return next;
 }
 
 export function parseIncludeInput(raw: string): string[] | undefined {

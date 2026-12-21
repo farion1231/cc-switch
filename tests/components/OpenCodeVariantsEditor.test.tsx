@@ -17,7 +17,6 @@ import { Form } from "@/components/ui/form";
 import { providersApi } from "@/lib/api/providers";
 import { useProvidersQuery } from "@/lib/query/queries";
 import {
-  buildVariantConfig,
   createStandardVariantConfig,
   extractVariantFields,
   fillStandardOpencodeVariants,
@@ -28,6 +27,7 @@ import {
   moveVariantKey,
   OPENCODE_STANDARD_VARIANT_LEVELS,
   parseIncludeInput,
+  patchVariantConfig,
   renameVariantKey,
   toggleOpencodeVariant,
 } from "@/components/providers/forms/helpers/opencodeVariants";
@@ -280,23 +280,41 @@ describe("opencodeVariants helpers", () => {
     expect(cleared).toBeUndefined();
   });
 
-  it("extracts and rebuilds fields losslessly including unknown keys and non-standard types", () => {
+  it("extracts and patches fields without stripping untouched explicit false or empty include", () => {
     const raw = {
-      disabled: true,
-      reasoningEffort: "high",
-      reasoningSummary: "auto",
-      include: ["reasoning.encrypted_content"],
-      thinking: { type: "enabled", budgetTokens: 8000 },
+      disabled: false,
+      include: [],
+      textVerbosity: "low",
     };
-    const fields = extractVariantFields(raw);
-    expect(fields).toEqual({
-      disabled: true,
-      reasoningEffort: "high",
-      reasoningSummary: "auto",
-      include: ["reasoning.encrypted_content"],
-      extra: { thinking: { type: "enabled", budgetTokens: 8000 } },
+    expect(extractVariantFields(raw)).toEqual({
+      disabled: false,
+      reasoningEffort: "",
+      reasoningSummary: "",
+      include: [],
+      extra: { textVerbosity: "low" },
     });
-    expect(buildVariantConfig(fields)).toEqual(raw);
+
+    // Editing only an extra field preserves explicit `disabled: false` and `include: []`.
+    expect(
+      patchVariantConfig(raw, { extra: { textVerbosity: "medium" } }),
+    ).toEqual({
+      disabled: false,
+      include: [],
+      textVerbosity: "medium",
+    });
+
+    // Actively clearing `include` removes the field.
+    expect(
+      patchVariantConfig(
+        {
+          reasoningEffort: "high",
+          include: ["reasoning.encrypted_content"],
+        },
+        { include: undefined },
+      ),
+    ).toEqual({
+      reasoningEffort: "high",
+    });
 
     // Non-matching structured field types stay in extra rather than being dropped.
     const exotic = { include: true, reasoningEffort: 42 };
@@ -304,7 +322,10 @@ describe("opencodeVariants helpers", () => {
     expect(exoticFields.include).toBeUndefined();
     expect(exoticFields.reasoningEffort).toBe("");
     expect(exoticFields.extra).toEqual(exotic);
-    expect(buildVariantConfig(exoticFields)).toEqual(exotic);
+    expect(patchVariantConfig(exotic, { disabled: true })).toEqual({
+      ...exotic,
+      disabled: true,
+    });
   });
 
   it("parses include input, moves keys up/down, and renames keys in place", () => {
@@ -698,6 +719,69 @@ describe("OpenCodeVariantsEditor dropdown integration in OpenCodeFormFields", ()
     expect(
       screen.getByRole("textbox", { name: "Search or type a custom level..." }),
     ).toBeInTheDocument();
+  });
+
+  it("preserves explicit disabled: false and include: [] when editing extra JSON, while allowing include to be cleared", () => {
+    const onModelsChange = vi.fn();
+    const { props, rerender } = renderForm({
+      models: {
+        "gpt-5": {
+          name: "GPT-5",
+          variants: {
+            low: {
+              disabled: false,
+              include: [],
+              textVerbosity: "low",
+            },
+          },
+        },
+      },
+      onModelsChange,
+    });
+
+    expandFirstModel();
+    openVariantsDropdown();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit low parameters" }),
+    );
+
+    const extraTextarea = screen.getByRole("textbox", {
+      name: "Extra fields (JSON)",
+    });
+    fireEvent.change(extraTextarea, {
+      target: { value: '{"textVerbosity": "medium"}' },
+    });
+    expect(onModelsChange.mock.calls.at(-1)![0]["gpt-5"].variants.low).toEqual({
+      disabled: false,
+      include: [],
+      textVerbosity: "medium",
+    });
+
+    // Now render a variant with a non-empty include and actively clear it.
+    rerender(
+      <FormShell>
+        <OpenCodeFormFields
+          {...props}
+          models={{
+            "gpt-5": {
+              name: "GPT-5",
+              variants: {
+                low: {
+                  reasoningEffort: "low",
+                  include: ["reasoning.encrypted_content"],
+                },
+              },
+            },
+          }}
+        />
+      </FormShell>,
+    );
+    const includeInput = screen.getByLabelText("include");
+    fireEvent.change(includeInput, { target: { value: "" } });
+    fireEvent.blur(includeInput);
+    expect(onModelsChange.mock.calls.at(-1)![0]["gpt-5"].variants.low).toEqual({
+      reasoningEffort: "low",
+    });
   });
 
   it("preserves reordered variants across save, query invalidation, and reopen (structuralSharing disabled)", async () => {

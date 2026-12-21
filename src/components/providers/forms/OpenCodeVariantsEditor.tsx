@@ -44,7 +44,6 @@ import { isPlainObject } from "@/lib/requestOverrides";
 import { cn } from "@/lib/utils";
 import { formatReasoningLevelsLabel } from "./shared/ReasoningLevelsPicker";
 import {
-  buildVariantConfig,
   extractVariantFields,
   fillStandardOpencodeVariants,
   getOpencodeVariantProfile,
@@ -55,10 +54,12 @@ import {
   OPENCODE_EFFORT_OPTIONS,
   OPENCODE_SUMMARY_OPTIONS,
   parseIncludeInput,
+  patchVariantConfig,
   renameVariantKey,
   toggleOpencodeVariant,
   type OpenCodeVariantConfig,
   type OpenCodeVariantsMap,
+  type VariantFieldPatch,
 } from "./helpers/opencodeVariants";
 
 const UNSET_VALUE = "__unset__";
@@ -156,8 +157,8 @@ function VariantDetailPane({
     OPENCODE_DEFAULT_INCLUDE_ITEM,
   );
 
-  const commitFields = (patch: Partial<typeof fields>) => {
-    onUpdateConfig(buildVariantConfig({ ...fields, ...patch }));
+  const commitFields = (patch: VariantFieldPatch) => {
+    onUpdateConfig(patchVariantConfig(config, patch));
   };
 
   const commitRename = (rawValue: string): boolean => {
@@ -206,7 +207,7 @@ function VariantDetailPane({
       trimmedId && trimmedId !== variantKey ? trimmedId : undefined;
     const nextConfig =
       normalizedIncludeText !== committedIncludeText
-        ? buildVariantConfig({ ...fields, include: parsedInclude })
+        ? patchVariantConfig(config, { include: parsedInclude })
         : undefined;
 
     if (!nextKey && !nextConfig) {
