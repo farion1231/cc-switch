@@ -487,7 +487,7 @@ function App() {
   };
 
   // Kimi「添加」只写进 config.toml、不改默认模型；「切换」走 switchProvider。
-  // Copilot CLI 的自带模型卡同理：「添加」只写进 providers.json，默认模型在 copilot 里用 /model 选
+  // Copilot CLI（providers.json）与 Qoder 的自带模型卡同理：「添加」仅写入 live 配置、不改默认模型
   const handleAddNativeProvider = async (
     provider: Provider,
     app: "kimi" | "copilot" | "qoder",

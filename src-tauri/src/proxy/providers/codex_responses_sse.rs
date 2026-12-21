@@ -1,11 +1,12 @@
 //! Shared builders for the OpenAI Responses SSE envelope.
 //!
-//! The two Codex streaming converters — `streaming_codex_chat` (Chat Completions SSE →
-//! Responses SSE) and `streaming_codex_anthropic` (Anthropic Messages SSE → Responses
-//! SSE) — have completely different *input* state machines but must emit the identical
-//! Responses event stream the Codex client understands. This module owns that output
-//! envelope so the two converters cannot drift when an event's shape changes: a wire fix
-//! lands here once instead of being mirrored in both files.
+//! The three Codex streaming converters — `streaming_codex_chat` (Chat Completions SSE →
+//! Responses SSE), `streaming_codex_anthropic` (Anthropic Messages SSE → Responses SSE),
+//! and `streaming_codex_gemini` (Gemini Native SSE → Responses SSE) — have completely
+//! different *input* state machines but must emit the identical Responses event stream the
+//! Codex client understands. This module owns that output envelope so the converters cannot
+//! drift when an event's shape changes: a wire fix lands here once instead of being mirrored
+//! across all converter files.
 //!
 //! Each function is pure — it takes primitives or a caller-built `item` `Value` and
 //! returns the exact bytes the converters previously constructed inline. Item shapes that
@@ -27,7 +28,7 @@ pub(crate) fn sse_event(event: &str, data: Value) -> Bytes {
 
 /// 用单调递增的 `sequence_number` 给转换器产出的每个 SSE 事件盖章的通用流适配器。
 ///
-/// 盖在 handlers 的 Responses SSE 出口上（Chat / Anthropic 两条转换路径共用），
+/// 盖在 handlers 的 Responses SSE 出口上（Chat / Anthropic / Gemini 三条转换路径共用），
 /// 以后新增转换路径同样套一层即可，不会漏盖序号。
 pub(crate) fn stamp_sequence_numbers<S, E>(
     stream: S,

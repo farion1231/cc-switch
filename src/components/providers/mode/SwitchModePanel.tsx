@@ -99,7 +99,7 @@ interface SwitchModePanelProps extends ListCallbacks {
   onViewChange?: (app: AppIdWith<"routeMode">, view: AppMode) => void;
 }
 
-/** Gemini CLI、Grok Build、Claude Desktop 没有聚合模式（Q6）：那一格隐藏，前两格位置不变。 */
+/** Gemini CLI、Grok Build 没有聚合模式（Q6）：那一格隐藏，前两格位置不变。 */
 const modesFor = (app: AppIdWith<"routeMode">): AppMode[] =>
   appHas(app, "stack") ? ["direct", "route", "stack"] : ["direct", "route"];
 

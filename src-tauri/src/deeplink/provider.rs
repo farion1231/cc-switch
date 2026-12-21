@@ -1266,10 +1266,10 @@ fn build_additive_app_settings(
 /// Emitting camelCase here — as the OpenClaw path does — would poison the
 /// YAML with unknown root fields the Hermes runtime ignores.
 ///
-/// `api_mode` is always written explicitly. Deeplinks have no field to carry
-/// it, so we default to `chat_completions` (the most widely compatible
-/// protocol) and let the user adjust via the UI after import. We never rely
-/// on Hermes' built-in URL heuristics, which only recognize a handful of
+/// `api_mode` is always written explicitly, derived from `api_format` via
+/// `native_protocol(&AppType::Hermes, api_format)` (defaulting to
+/// `chat_completions` when `apiFormat` is omitted from the deeplink). We never
+/// rely on Hermes' built-in URL heuristics, which only recognize a handful of
 /// official endpoints.
 fn build_hermes_settings(
     request: &DeepLinkImportRequest,
@@ -1421,7 +1421,7 @@ fn build_kimi_settings(
 }
 
 /// Qoder 的 `settings.json.providers` 节点：一家供应商、链接里的一个模型；Key 原样写入
-/// （也可以是 `${ENV}` 引用）。不支持的协议（Gemini 原生）在解析链接时就被拒。
+/// （不支持 `${ENV}` 等动态引用）。不支持的协议（Gemini 原生）在解析链接时就被拒。
 fn build_qoder_settings(
     request: &DeepLinkImportRequest,
     api_format: Option<ApiFormat>,
@@ -1505,9 +1505,9 @@ fn decode_link_config(
     Ok(Some(config_value))
 }
 
-/// Parse and merge configuration from Base64 encoded config or remote URL
+/// Parse and merge configuration from inline Base64-encoded config (remote URLs are not supported)
 ///
-/// Priority: URL params > inline config > remote config
+/// Priority: URL params > inline config
 pub fn parse_and_merge_config(
     request: &DeepLinkImportRequest,
 ) -> Result<DeepLinkImportRequest, AppError> {
@@ -1913,10 +1913,12 @@ fn merge_grokbuild_config(
     Ok(())
 }
 
-/// Merge configuration for additive mode apps (OpenClaw, OpenCode)
+/// Merge configuration for additive mode apps (OpenClaw, OpenCode, Hermes, Pi,
+/// Mcode, Kimi, Dsh, Omp, WorkBuddy, ZCode, etc.)
 ///
-/// These apps use JSON config directly, so we only extract common fields
-/// (api_key, endpoint, model) from the config if not already set in URL params.
+/// These apps use JSON config directly, so we extract common fields
+/// (`api_key`, `endpoint`, and inferred `homepage`) from the config if not
+/// already set in URL params.
 fn merge_additive_config(
     request: &mut DeepLinkImportRequest,
     config: &serde_json::Value,

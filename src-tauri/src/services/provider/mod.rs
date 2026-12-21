@@ -6710,7 +6710,7 @@ impl ProviderService {
         })
     }
 
-    /// 供应商编辑器底部配置的显示内容（Claude Code、Codex、Gemini CLI、Grok Build）：切到
+    /// 供应商编辑器底部配置的显示内容（Claude Code、Codex、Gemini CLI、Grok Build、Antigravity）：切到
     /// 这个供应商之后配置文件会是什么样，以及行里不随切换生效的字段。`category` 用来认出
     /// 官方卡。
     pub fn editor_view(
@@ -9047,7 +9047,7 @@ impl ProviderService {
         //    若它仍带毒而我们照样清了片段、置了完成标记，凭据就会复活，而一次性标记又
         //    保证不会再清第二次。
         //
-        //    带错返回是安全的失败方式：调用方（lib.rs:1189）只记 warn 不中断启动，
+        //    带错返回是安全的失败方式：调用方（`lib.rs` 启动流程）只记 warn 不中断启动，
         //    片段和标记都原样留着，下次启动照原样重来。
         if let Some(backup) = state.db.get_live_backup(&app).await? {
             let original: Value = serde_json::from_str(&backup.original_config)

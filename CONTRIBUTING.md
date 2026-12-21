@@ -128,7 +128,7 @@ Backend (Tauri 2 + Rust)
 - **Atomic writes**: all live configs are written via "temp file + rename" to avoid corruption
 - **Concurrency safety**: the database connection is protected by a Mutex to avoid race conditions
 - **Layered architecture**: Commands (parameter validation and forwarding) → Services (business logic) → DAO → Database; the Commands layer stays thin
-- **Local routing**: a separate path from "writing live configs" that takes over requests from Claude Code, Codex, Gemini CLI, Grok Build, and Antigravity on the local machine (Claude Desktop also routes through it when "Model Mapping" is selected), handling forwarding, format conversion, failover, and billing
+- **Local routing**: a separate path from "writing live configs" that takes over requests from Claude Code, Codex, Gemini CLI, Grok Build, and Antigravity on the local machine (Claude Desktop also routes through it when "Route" or "Aggregation" mode is selected), handling forwarding, format conversion, failover, and billing
 
 ### Core Components
 
@@ -397,7 +397,7 @@ Backend (Tauri 2 + Rust)
 - **原子写入**：所有 live 配置都通过“临时文件 + 重命名”写入，避免配置损坏
 - **并发安全**：数据库连接由 Mutex 保护，避免竞态条件
 - **分层架构**：Commands（参数校验与转发）→ Services（业务逻辑）→ DAO → Database，Commands 层保持精简
-- **本地路由**：独立于“写 live 配置”的另一条路径，在本机接管 Claude Code、Codex、Gemini CLI、Grok Build、Antigravity 的请求（Claude Desktop 选“模型映射”时也经由这里转发），负责转发、格式转换、故障转移和计费
+- **本地路由**：独立于“写 live 配置”的另一条路径，在本机接管 Claude Code、Codex、Gemini CLI、Grok Build、Antigravity 的请求（Claude Desktop 选“路由”或“聚合”模式时也经由这里转发），负责转发、格式转换、故障转移和计费
 
 ### 核心组件
 
