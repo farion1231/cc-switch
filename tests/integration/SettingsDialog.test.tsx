@@ -327,6 +327,12 @@ describe("SettingsPage integration", () => {
 
   it.each([
     ["claude", "claudeConfigDir", "settings.browsePlaceholderClaude", "/env/c"],
+    [
+      "claude-desktop",
+      "claudeDesktopConfigDir",
+      "settings.browsePlaceholderClaudeDesktop",
+      "/env/claude-desktop",
+    ],
     ["codex", "codexConfigDir", "settings.browsePlaceholderCodex", "/env/x"],
     ["gemini", "geminiConfigDir", "settings.browsePlaceholderGemini", "/env/g"],
     ["grokbuild", "grokConfigDir", "settings.browsePlaceholderGrok", "/env/k"],
@@ -349,8 +355,46 @@ describe("SettingsPage integration", () => {
       "/env/hermes-home",
     ],
     ["pi", "piConfigDir", "settings.browsePlaceholderPi", "/env/pi-agent"],
-    ["omp", "ompConfigDir", "settings.browsePlaceholderOmp", "/env/omp-agent"],
+    [
+      "mcode",
+      "mcodeConfigDir",
+      "settings.browsePlaceholderMcode",
+      "/env/mcode",
+    ],
+    ["kimi", "kimiConfigDir", "settings.browsePlaceholderKimi", "/env/kimi"],
     ["dsh", "dshConfigDir", "settings.browsePlaceholderDsh", "/env/dsh-home"],
+    ["agy", "agyConfigDir", "settings.browsePlaceholderAgy", "/env/agy"],
+    ["omp", "ompConfigDir", "settings.browsePlaceholderOmp", "/env/omp-agent"],
+    [
+      "copilot",
+      "copilotConfigDir",
+      "settings.browsePlaceholderCopilot",
+      "/env/copilot",
+    ],
+    [
+      "workbuddy",
+      "workbuddyConfigDir",
+      "settings.browsePlaceholderWorkbuddy",
+      "/env/workbuddy",
+    ],
+    [
+      "codebuddy",
+      "codebuddyConfigDir",
+      "settings.browsePlaceholderCodebuddy",
+      "/env/codebuddy",
+    ],
+    [
+      "zcode",
+      "zcodeConfigDir",
+      "settings.browsePlaceholderZcode",
+      "/env/zcode",
+    ],
+    [
+      "qoder",
+      "qoderCnConfigDir",
+      "settings.browsePlaceholderQoder",
+      "/env/qoder",
+    ],
   ] as const)(
     "restores backend-resolved %s default after draft discard",
     async (targetApp, field, placeholder, backendDefault) => {
@@ -398,16 +442,14 @@ describe("SettingsPage integration", () => {
 
     server.use(
       http.post("http://tauri.local/save_file_dialog", () =>
-        HttpResponse.json(null),
+        HttpResponse.json({ message: "dialog unavailable" }, { status: 500 }),
       ),
     );
     fireEvent.click(screen.getByText("settings.exportConfig"));
 
     await waitFor(() => expect(toastErrorMock).toHaveBeenCalled());
-    const cancelMessage = toastErrorMock.mock.calls.at(-1)?.[0] as string;
-    expect(cancelMessage).toMatch(
-      /settings\.selectFileFailed|请选择.*保存路径/,
-    );
+    const dialogMessage = toastErrorMock.mock.calls.at(-1)?.[0] as string;
+    expect(dialogMessage).toMatch(/settings\.exportFailedError|导出配置失败/);
 
     toastErrorMock.mockClear();
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
@@ -99,7 +99,6 @@ export function LiveAgentProviderForm({
   submitLabel,
   showButtons = true,
   onSubmittingChange,
-  onSubmitReadyChange,
 }: ProviderFormProps) {
   const { t } = useTranslation();
   const dark = useDarkMode();
@@ -142,9 +141,6 @@ export function LiveAgentProviderForm({
           config.baseUrl.trim() &&
           config.apiKey.trim())),
   );
-  useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
   const update = (next: LiveAgentProviderConfig) => {
     setConfig(next);
     setText(JSON.stringify(next, null, 2));

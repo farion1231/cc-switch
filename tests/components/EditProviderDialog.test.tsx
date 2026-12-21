@@ -5,7 +5,6 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Provider } from "@/types";
 
@@ -15,9 +14,8 @@ const apiMocks = vi.hoisted(() => ({
   getLiveProviderSettings: vi.fn(),
   getOpenClawLiveProvider: vi.fn(),
 }));
-let mockFormReady = true;
 let mockCodexManagedAccountSelected = false;
-let submitReadyCallbacks: Array<(isReady: boolean) => void> = [];
+let mockProviderKey: string | undefined;
 
 vi.mock("@/lib/api", () => ({
   providersApi: {
@@ -54,7 +52,6 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
   ProviderForm: ({
     initialData,
     onSubmit,
-    onSubmitReadyChange,
     onManageAuthAccounts,
     isProxyTakeover,
   }: {
@@ -68,6 +65,7 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
       iconColor?: string;
     };
     onSubmit: (values: {
+      providerKey?: string;
       name: string;
       websiteUrl: string;
       notes?: string;
@@ -76,23 +74,17 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
       icon?: string;
       iconColor?: string;
     }) => void;
-    onSubmitReadyChange?: (isReady: boolean) => void;
     onManageAuthAccounts?: (target: "codex_oauth") => void;
     isProxyTakeover?: boolean;
     appId?: string;
   }) => {
-    useEffect(() => {
-      if (onSubmitReadyChange) {
-        submitReadyCallbacks.push(onSubmitReadyChange);
-        onSubmitReadyChange(mockFormReady);
-      }
-    }, [onSubmitReadyChange]);
     return (
       <form
         id="provider-form"
         onSubmit={(event) => {
           event.preventDefault();
           onSubmit({
+            providerKey: mockProviderKey,
             name: initialData.name ?? "",
             websiteUrl: initialData.websiteUrl ?? "",
             notes: initialData.notes,
@@ -142,9 +134,8 @@ const liveConflict = (key: string) =>
 
 describe("EditProviderDialog", () => {
   beforeEach(() => {
-    mockFormReady = true;
     mockCodexManagedAccountSelected = false;
-    submitReadyCallbacks = [];
+    mockProviderKey = undefined;
     apiMocks.getCurrent.mockReset();
     apiMocks.getEditorView.mockReset();
     apiMocks.getEditorView.mockImplementation(
@@ -709,65 +700,66 @@ describe("EditProviderDialog", () => {
     );
   });
 
-  it("重新打开 Pi 编辑表单后忽略上一轮的就绪回调", async () => {
+  it.each(["pi", "omp"] as const)(
+    "submits the renamed %s provider key with its original ID",
+    async (appId) => {
+      const provider: Provider = {
+        id: "saved-provider",
+        name: "Saved provider",
+        settingsConfig: { baseUrl: "https://api.example.com/v1" },
+      };
+      mockProviderKey = "renamed-provider";
+      const onSubmit = vi.fn().mockResolvedValue(undefined);
+      render(
+        <EditProviderDialog
+          open
+          provider={provider}
+          onOpenChange={vi.fn()}
+          onSubmit={onSubmit}
+          appId={appId}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0][0]).toMatchObject({
+        originalId: "saved-provider",
+        provider: { id: "renamed-provider" },
+      });
+    },
+  );
+
+  it("does not reload editorView when isProxyTakeover changes mid-edit", async () => {
     const provider: Provider = {
-      id: "pi-provider",
-      name: "Pi Provider",
-      settingsConfig: { models: [{ id: "model" }] },
+      id: "claude-provider",
+      name: "Claude Provider",
+      settingsConfig: {
+        env: { ANTHROPIC_BASE_URL: "https://api.example.com" },
+      },
     };
+    apiMocks.getEditorView.mockResolvedValue({
+      settings: { env: { ANTHROPIC_BASE_URL: "https://api.example.com" } },
+      inactive: [],
+    });
+
     const props = {
       provider,
       onOpenChange: vi.fn(),
       onSubmit: vi.fn(),
-      appId: "pi" as const,
+      appId: "claude" as const,
     };
-    const { rerender } = render(<EditProviderDialog open {...props} />);
-
-    const saveButton = await screen.findByRole("button", {
-      name: "common.save",
-    });
-    await waitFor(() => expect(saveButton).toBeEnabled());
-    const staleCallback = submitReadyCallbacks.at(-1);
-    expect(staleCallback).toBeDefined();
-
-    rerender(<EditProviderDialog open={false} {...props} />);
-    mockFormReady = false;
-    rerender(<EditProviderDialog open {...props} />);
-    const reopenedButton = await screen.findByRole("button", {
-      name: "common.save",
-    });
-    await waitFor(() => expect(reopenedButton).toBeDisabled());
-
-    act(() => staleCallback?.(true));
-    expect(reopenedButton).toBeDisabled();
-  });
-
-  it("Oh My Pi 编辑表单报告未就绪时禁用保存按钮", async () => {
-    const provider: Provider = {
-      id: "omp-provider",
-      name: "Oh My Pi Provider",
-      settingsConfig: {
-        baseUrl: "https://api.example.com/v1",
-        api: "openai-completions",
-      },
-    };
-    mockFormReady = false;
-    render(
-      <EditProviderDialog
-        open
-        provider={provider}
-        onOpenChange={vi.fn()}
-        onSubmit={vi.fn()}
-        appId="omp"
-      />,
+    const { rerender } = render(
+      <EditProviderDialog open {...props} isProxyTakeover={false} />,
     );
 
-    const saveButton = await screen.findByRole("button", {
-      name: "common.save",
-    });
-    await waitFor(() => expect(saveButton).toBeDisabled());
+    await waitFor(() =>
+      expect(apiMocks.getEditorView).toHaveBeenCalledTimes(1),
+    );
+    await screen.findByRole("button", { name: "common.save" });
 
-    act(() => submitReadyCallbacks.at(-1)?.(true));
-    await waitFor(() => expect(saveButton).toBeEnabled());
+    rerender(<EditProviderDialog open {...props} isProxyTakeover={true} />);
+    await act(async () => {});
+
+    expect(apiMocks.getEditorView).toHaveBeenCalledTimes(1);
   });
 });

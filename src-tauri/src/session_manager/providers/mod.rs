@@ -20,4 +20,6 @@ pub mod dsh;
 pub mod kimi;
 pub mod liveagent;
 pub mod mcode;
+pub mod qoder;
 pub mod workbuddy;
+pub mod zcode;

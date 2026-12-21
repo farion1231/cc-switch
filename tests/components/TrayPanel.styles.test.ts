@@ -24,9 +24,13 @@ afterEach(() => {
   else root.dataset.layout = originalLayout;
 });
 
-function cardFor(platform: "windows" | "macos" | "linux", dark: boolean) {
+function cardFor(
+  platform: "windows" | "macos" | "linux",
+  dark: boolean,
+  glass = platform === "macos" ? "native" : "frosted",
+) {
   root.classList.toggle("dark", dark);
-  root.dataset.glass = platform === "macos" ? "native" : "frosted";
+  root.dataset.glass = glass;
   root.dataset.layout = platform === "macos" ? "floating" : "joined";
   canvas = document.createElement("div");
   canvas.dataset.platform = platform;
@@ -56,6 +60,18 @@ describe("TrayPanel backgrounds stay scoped to each platform", () => {
       expect(getComputedStyle(canvas).backgroundColor).toBe(
         style.backgroundColor,
       );
+    },
+  );
+
+  it.each([false, true])(
+    "uses a translucent tint over compositor blur on Wayland (dark=%s)",
+    (dark) => {
+      const style = cardFor("linux", dark, "wayland-blur");
+      expect(style.backgroundColor).toBe(
+        dark ? "rgba(36, 36, 40, 0.74)" : "rgba(235, 235, 237, 0.76)",
+      );
+      expect(style.getPropertyValue("backdrop-filter")).not.toContain("blur(");
+      expect(getComputedStyle(canvas).backgroundColor).toBe("rgba(0, 0, 0, 0)");
     },
   );
 

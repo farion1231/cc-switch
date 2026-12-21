@@ -15,6 +15,7 @@ export type AppType =
   | "mcode"
   | "kimi"
   | "dsh"
+  | "qoder"
   | "agy"
   | "omp"
   | "copilot"
@@ -35,12 +36,14 @@ export interface SkillApps {
   mcode?: boolean;
   kimi?: boolean;
   dsh?: boolean;
+  qoder?: boolean;
   agy?: boolean;
   omp?: boolean;
   copilot?: boolean;
   liveagent?: boolean;
   workbuddy?: boolean;
   codebuddy?: boolean;
+  zcode?: boolean;
 }
 
 /** 设置了访问令牌的主机（读私有仓库用，令牌本身不经前端读回） */

@@ -17,4 +17,6 @@ export type AppId =
   | "copilot"
   | "liveagent"
   | "workbuddy"
-  | "codebuddy";
+  | "codebuddy"
+  | "zcode"
+  | "qoder";

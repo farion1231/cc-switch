@@ -38,7 +38,8 @@ impl AutoSyncBackend for S3AutoSync {
         db: &'a Database,
         settings: &'a mut S3SyncSettings,
     ) -> impl Future<Output = Result<Value, AppError>> + Send + 'a {
-        s3_sync::upload(db, settings)
+        // Auto-sync never downgrades an encrypted remote snapshot to plaintext.
+        s3_sync::upload(db, settings, false)
     }
 }
 

@@ -147,10 +147,10 @@ pub(crate) fn chat_media_part_from_tool_part(part: &Value, scope: ToolMediaScope
                 "file": file
             })
         }),
-        ToolMediaKind::Audio => part.get("input_audio").map(|input_audio| {
+        ToolMediaKind::Audio => chat_input_audio_from_part(part).map(|input_audio| {
             json!({
                 "type": "input_audio",
-                "input_audio": input_audio.clone()
+                "input_audio": input_audio
             })
         }),
     }?;
@@ -173,6 +173,40 @@ pub(crate) fn chat_file_from_input_file(part: &Value) -> Option<Value> {
         }
     }
     Some(Value::Object(file))
+}
+
+/// Map a Responses `input_audio` block to the Chat `input_audio` payload.
+///
+/// Codex sends `{"type":"input_audio","audio_url":"data:audio/wav;base64,..."}`
+/// (the Responses shape), while Chat Completions wants
+/// `{"input_audio":{"data":"<bare base64>","format":"wav"}}`. A block that
+/// already carries the Chat-shaped object is passed through. Remote URLs and
+/// `file_id` have no Chat equivalent and yield `None`, as before.
+pub(crate) fn chat_input_audio_from_part(part: &Value) -> Option<Value> {
+    if let Some(input_audio) = part.get("input_audio").filter(|value| value.is_object()) {
+        return Some(input_audio.clone());
+    }
+    let audio_url = part.get("audio_url").and_then(Value::as_str)?.trim();
+    let (header, data) = audio_url.split_once(',')?;
+    let header = header.to_ascii_lowercase();
+    let mime = header
+        .strip_prefix("data:")?
+        .strip_suffix(";base64")?
+        .split(';')
+        .next()?;
+    let format = chat_audio_format_from_mime(mime)?;
+    (!data.is_empty()).then(|| json!({ "data": data, "format": format }))
+}
+
+fn chat_audio_format_from_mime(mime: &str) -> Option<&str> {
+    let subtype = mime.strip_prefix("audio/")?;
+    let format = match subtype {
+        "wav" | "wave" | "x-wav" | "vnd.wave" => "wav",
+        "mpeg" | "mp3" | "mpeg3" | "x-mp3" | "x-mpeg" => "mp3",
+        "mp4" | "m4a" | "x-m4a" => "m4a",
+        other => other.strip_prefix("x-").unwrap_or(other),
+    };
+    (!format.is_empty()).then_some(format)
 }
 
 /// Recognize a complete image data URL stored as a scalar string.
@@ -418,7 +452,7 @@ fn tool_media_kind(part: &Value) -> Option<ToolMediaKind> {
         Some("input_file") if part.get("file_id").is_some() || part.get("file_data").is_some() => {
             Some(ToolMediaKind::File)
         }
-        Some("input_audio") if part.get("input_audio").is_some_and(Value::is_object) => {
+        Some("input_audio") if chat_input_audio_from_part(part).is_some() => {
             Some(ToolMediaKind::Audio)
         }
         Some("image") if typed_image_has_payload(part) => Some(ToolMediaKind::Image),
@@ -1023,5 +1057,36 @@ mod tests {
         assert_eq!(replaced, 0);
         assert!(media.is_empty());
         assert_eq!(canonical_json_string(&value), before);
+    }
+
+    #[test]
+    fn maps_responses_audio_url_to_chat_input_audio() {
+        let audio = |url: &str| {
+            chat_input_audio_from_part(&json!({ "type": "input_audio", "audio_url": url }))
+        };
+
+        assert_eq!(
+            audio("data:audio/x-wav;base64,UklG"),
+            Some(json!({ "data": "UklG", "format": "wav" }))
+        );
+        assert_eq!(
+            audio("DATA:AUDIO/MP4;base64,AAAA"),
+            Some(json!({ "data": "AAAA", "format": "m4a" }))
+        );
+        assert_eq!(
+            audio("data:audio/flac;base64,ZkxhQw"),
+            Some(json!({ "data": "ZkxhQw", "format": "flac" }))
+        );
+        assert_eq!(audio("data:application/octet-stream;base64,AAAA"), None);
+        assert_eq!(audio("data:audio/wav;base64,"), None);
+        assert_eq!(audio("https://example.com/a.wav"), None);
+        assert_eq!(
+            chat_input_audio_from_part(&json!({
+                "type": "input_audio",
+                "input_audio": { "data": "UklG", "format": "wav" }
+            })),
+            Some(json!({ "data": "UklG", "format": "wav" })),
+            "an already Chat-shaped block passes through"
+        );
     }
 }

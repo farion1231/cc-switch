@@ -26,10 +26,16 @@ pub fn enter_lightweight_mode(app: &tauri::AppHandle) -> Result<(), String> {
 
     LIGHTWEIGHT_MODE.store(true, Ordering::Release);
     crate::session_manager::cache::global().set_enabled(false);
+    crate::session_manager::search::release_idle_connection();
+    crate::session_manager::providers::agy::clear_trajectory_cache();
+    crate::services::session_usage_codex::clear_codex_replay_caches();
     persist_lightweight_mode(true);
     // 托盘面板也是一个 WebView：收着的当场释放，开着的（在面板里点的轻量模式）收起时释放。
     crate::tray_panel::release_if_lightweight(app);
     crate::tray::refresh_tray_menu(app);
+    if let Some(state) = app.try_state::<crate::store::AppState>() {
+        state.db.shrink_memory();
+    }
     log::info!("进入轻量模式");
     Ok(())
 }
@@ -61,7 +67,7 @@ pub fn exit_lightweight_mode(app: &tauri::AppHandle) -> Result<(), String> {
         .map_err(|e| format!("创建主窗口失败: {e}"))?;
 
     if let Some(window) = app.get_webview_window("main") {
-        // 重建时 window-state 插件同样会恢复旧位置和尺寸，reveal_main_window 会在显示前调用 fit_to_work_area
+        // 重建会重新注册平台的窗口状态恢复钩子。
         crate::tray::reveal_main_window(&window, "lightweight-recreated");
     }
 

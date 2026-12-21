@@ -214,7 +214,19 @@ fn transport(spec: &Value) -> Value {
     s
 }
 
-pub(crate) fn import(state: &AppState) -> Result<usize, AppError> {
+/// Read importable names without modifying the native file or database.
+pub(crate) fn discover_ids() -> Result<Vec<String>, AppError> {
+    Ok(liveagent_config::read_mcp()?
+        .iter()
+        .filter(|(id, native)| !id.eq_ignore_ascii_case("cua-driver") && unified(native).is_ok())
+        .map(|(id, _)| id.clone())
+        .collect())
+}
+
+pub(crate) fn import(
+    state: &AppState,
+    selection: super::ImportSelection<'_>,
+) -> Result<usize, AppError> {
     let servers = liveagent_config::read_mcp()?;
     let (mut existing, unreadable) = state
         .db
@@ -225,6 +237,9 @@ pub(crate) fn import(state: &AppState) -> Result<usize, AppError> {
     for (id, native) in &servers {
         // LiveAgent manages its own computer-use server.
         if id.eq_ignore_ascii_case("cua-driver") {
+            continue;
+        }
+        if super::outside_selection(selection, id) {
             continue;
         }
         // An unreadable stored row must not be overwritten as if it were missing.
@@ -357,7 +372,7 @@ mod tests {
         };
         McpService::upsert_server(&state, server).unwrap();
         // Re-importing our own entry is not a conflict.
-        assert_eq!(import(&state).unwrap(), 0);
+        assert_eq!(import(&state, None).unwrap(), 0);
         McpService::toggle_app(&state, "argless", AppType::LiveAgent, false).unwrap();
         McpService::delete_server(&state, "argless").unwrap();
         assert!(liveagent_config::read_mcp()
@@ -421,7 +436,7 @@ mod tests {
         let state = AppState::new(std::sync::Arc::new(Database::memory().unwrap()));
 
         // Import reflects what K-brain uses: the sidecar, not config.json.mcp.
-        assert_eq!(import(&state).unwrap(), 3);
+        assert_eq!(import(&state, None).unwrap(), 3);
         let saved = state.db.get_all_mcp_servers().unwrap();
         assert!(!saved.contains_key("stale") && !saved.contains_key("cua-driver"));
         assert_eq!(saved["argless"].server["args"], json!(["kb"]));
@@ -504,7 +519,7 @@ mod tests {
         let root = liveagent_config::test_support::TestRoot::new();
         std::fs::write(root.dir.path().join("config.json"),json!({"providers":{},"mcp":{"test":{"command":["node","server.js"],"enabled":true,"toolTimeout":1000}}}).to_string()).unwrap();
         let state = AppState::new(std::sync::Arc::new(Database::memory().unwrap()));
-        assert_eq!(import(&state).unwrap(), 1);
+        assert_eq!(import(&state, None).unwrap(), 1);
         assert!(
             state.db.get_all_mcp_servers().unwrap()["test"]
                 .apps
@@ -577,7 +592,7 @@ mod tests {
             .unwrap();
         let stored = read_raw();
 
-        let error = import(&state).unwrap_err().to_string();
+        let error = import(&state, None).unwrap_err().to_string();
         assert!(
             error.contains("Imported 1") && error.contains("skipped 1"),
             "{error}"

@@ -1,39 +1,41 @@
 # Unified Codex Session History: Feature Overview and Usage Guide (CC Switch)
 
-> Applies to CC Switch v3.16.x and later. This guide is based on the current code; every command and path can be verified by hand. Examples use de-identified data and contain no real session content or API keys.
+> Applies to CC Switch v3.16.x and later; UI text follows v4.0.54, and Codex behavior is described for version 0.168 and later. This guide is based on the current code; every command and path can be verified by hand. Examples use de-identified data and contain no real session content or API keys.
 
 ## What this feature is
 
-"Unified Codex session history" is a switch that CC Switch v3.16.x adds for Codex. You'll find it under **Settings -> General -> the "Codex App Enhancements" group** ("Codex App Enhancements" is the group title; the switch itself is called "Unified Codex session history"). Once enabled, **sessions from your official subscription (ChatGPT login / OpenAI API key) appear in the same history / resume list as sessions from every third-party provider CC Switch manages**—they are no longer split into two lists that can't see each other.
+"Unified Codex session history" is a switch that CC Switch v3.16.x adds for Codex. You'll find it under **Settings -> App config -> the "Codex" block** (earlier versions put it in the "Codex App Enhancements" group under Settings -> General, which no longer exists; the switch itself is called "Unified Codex session history"). Once enabled, **your official subscription (ChatGPT login / OpenAI API key) and every third-party provider CC Switch manages share one session group**: after you switch between official and third-party, old sessions on both sides follow the newly selected provider when you resume them.
 
 ## What problem it solves
 
-Codex classifies sessions by a "provider tag" (a field called `model_provider`), and **the resume / history list only shows sessions whose tag matches your currently active provider**. As a result, sessions are naturally sorted into two separate "drawers":
+Codex classifies sessions by a "provider tag" (a field called `model_provider`), and **when you resume an old session, it looks up the provider by the tag that session itself recorded**, regardless of which provider you currently have selected. As a result, sessions are naturally sorted into two separate "drawers":
 
 - Sessions from your official subscription go under Codex's built-in **`openai`** tag;
 - Every third-party provider CC Switch manages goes under the **`custom`** tag.
 
-The two drawers can't see each other. If you **switch frequently between official and third-party**, you'll hit this kind of fragmentation: "the session I was just chatting in with the official account disappeared from the history list after I switched to a third-party provider"—it isn't actually gone, it's just been sorted into the other drawer. This split both makes it easy to believe a session was lost, and makes it inconvenient to review and resume all your sessions in one place.
+The two drawers each go their own way. If you **switch frequently between official and third-party**, you'll hit this kind of fragmentation: "I switched to a third-party provider and kept chatting in the session I'd started with the official account, but the requests still went to the official subscription"; conversely, an old third-party session resumed after switching back to official goes looking for that third-party table, and may fail to connect outright if local routing isn't on. CC Switch also warns you when you switch across groups: "N sessions from … won't move to the new provider."
 
-**This switch exists to eliminate that fragmentation**: it makes the official subscription run under the `custom` tag too, so official and third-party sessions merge into one list and everything is easy to find and resume in a single place.
+(Older Codex versions also filtered the history list by the current tag, so sessions in the other drawer didn't show up at all; 0.167 made them read-only. Since 0.168 it behaves as described above.)
 
-> ✅ **One important premise that runs through this whole guide, please remember it first**: this feature (unify / migrate / restore) **only ever rewrites that one classification tag `model_provider` in your session records, and it automatically makes a backup of the original file before every rewrite**. It never deletes, clears, or overwrites a single line of your conversations. So whenever this guide later mentions "some sessions are no longer visible," it almost always means "they've been sorted into the other drawer," not "the data is gone." If you're truly worried, jump straight to the [symptom reference table](#i-feel-like-my-sessions-are-gone-symptom-reference-table) and [verify the files are still there by hand](#verify-by-hand-your-session-files-are-still-on-disk-the-most-important-section).
+**This switch exists to eliminate that fragmentation**: it makes the official subscription run under the `custom` tag too, so official and third-party sessions merge into one drawer, and whichever provider you switch to, old sessions resume on the currently selected provider.
+
+> ✅ **One important premise that runs through this whole guide, please remember it first**: this feature (unify / migrate / restore) **only ever rewrites that one classification tag `model_provider` in your session records, and it automatically makes a backup of the original file before every rewrite**. It never deletes, clears, or overwrites a single line of your conversations. So whenever this guide later mentions "some sessions didn't follow the switch / can't be found," it almost always means "they've been sorted into the other drawer," not "the data is gone." If you're truly worried, jump straight to the [symptom reference table](#i-feel-like-my-sessions-are-gone-symptom-reference-table) and [verify the files are still there by hand](#verify-by-hand-your-session-files-are-still-on-disk-the-most-important-section).
 
 ## How it works (one-line version)
 
 Think of it as **two drawers + automatic backup**:
 
-- By default, official sessions live in the `openai` drawer and third-party sessions live in the `custom` drawer, invisible to each other;
-- The switch makes **the official side use the `custom` drawer too**, merging the two drawers into one shared list;
-- You can optionally choose to "move" your **existing official sessions** into the shared drawer as well (this step is called **migration**; it's optional and requires you to opt in by checking a box), and **before anything is moved a backup copy is made first**, so the whole process is **reversible**;
+- By default, official sessions live in the `openai` drawer and third-party sessions live in the `custom` drawer, and each resumes on its own provider;
+- The switch makes **the official side use the `custom` drawer too**, merging the two drawers into one, so every session resumes on the currently selected provider;
+- You can optionally choose to "move" your **existing official sessions** into the shared drawer as well (this step is called **migration**; it's optional and checked by default when you enable), and **before anything is moved a backup copy is made first**, so the whole process is **reversible**;
 - **Authentication is completely unaffected**—your official subscription still uses your ChatGPT login and still goes through the official backend; only the session's classification tag changes.
 
 For the full mechanism (what gets injected, why it's reversible, how migration / restore guarantee no data loss) see [The core mental model](#the-core-mental-model-two-drawers--automatic-backup) and the [Advanced mechanism appendix](#advanced-mechanism-appendix-for-users-who-want-to-truly-understand-how-it-works) at the end.
 
 ## How to use it (at a glance)
 
-1. **Enable**: Settings -> General -> Codex App Enhancements -> turn on "Unified Codex session history" -> in the dialog decide whether to check "Also migrate existing official session history" (check it if you want your **earlier** official sessions merged into the unified list too; leave it unchecked if you only want unification from now on) -> confirm. See [What happens when you enable it](#what-happens-when-you-enable-it-step-by-step).
-2. **Disable**: turn the same switch off -> in the dialog keep "restore exactly from backup" checked (it's checked by default) -> confirm, and the official sessions you migrated in will be precisely flipped back to the official list. See [What happens when you disable it](#what-happens-when-you-disable-it-step-by-step).
+1. **Enable**: Settings -> App config -> Codex -> turn on "Unified Codex session history" -> in the dialog decide whether to keep "Also migrate existing official session history" checked (it's checked by default: your **earlier** official sessions are merged in too, and on every later launch CC Switch also migrates sessions newly left in the official group; uncheck it if you only want unification from now on) -> confirm. See [What happens when you enable it](#what-happens-when-you-enable-it-step-by-step).
+2. **Disable**: turn the same switch off -> in the dialog keep "restore exactly from backup" checked (it's checked by default) -> confirm, and the official sessions you migrated in will be precisely flipped back to the official group. See [What happens when you disable it](#what-happens-when-you-disable-it-step-by-step).
 3. **Feel like a session is gone?** Don't panic—jump to the [symptom reference table](#i-feel-like-my-sessions-are-gone-symptom-reference-table) to locate it by symptom, and use the commands in the [verify by hand](#verify-by-hand-your-session-files-are-still-on-disk-the-most-important-section) section to see for yourself that the files are all there.
 
 ---
@@ -44,12 +46,12 @@ To understand this feature, you only need to remember two things: **drawers** an
 
 ### Drawers: how Codex classifies sessions
 
-Every time you start a Codex session, Codex records a tag `model_provider` in the session file header, marking "which provider this session was chatted with." Codex's **resume / history list is filtered precisely by the currently active tag**—it only shows sessions whose tag matches "the provider you're on right now."
+Every time you start a Codex session, Codex records a tag `model_provider` in the session file header, marking "which provider this session was chatted with." **When resuming, Codex uses this tag to look up the provider table of the same name in `config.toml`**, rather than the provider you currently have selected.
 
 - Sessions from your official subscription (ChatGPT login / OpenAI API key) carry the built-in tag **`openai`**.
 - Every third-party provider CC Switch manages uses the tag **`custom`**.
 
-So by default, official sessions and third-party sessions are inherently invisible to each other—they live in two different drawers. This is **Codex's own design**, not CC Switch losing anything.
+So by default, official sessions and third-party sessions each go their own way—switching providers only affects old sessions in the same drawer. This is **Codex's own design**, not CC Switch losing anything.
 
 ```text
 Default state (unified switch off):
@@ -58,20 +60,20 @@ Default state (unified switch off):
    │  (official sessions)  │     │  (third-party sessions)  │
    └───────────────────────┘     └──────────────────────────┘
        ▲                             ▲
-     visible only while            visible only while
-     on the official provider       on a third-party provider
+     resumes on the                resumes on the current
+     official subscription         third-party table
 
-   The two drawers can't see each other.
+   Switching providers only affects old sessions in the same drawer.
 ```
 
-**What the "Unified Codex session history" switch does is make the official subscription run under the `custom` tag too, merging the two drawers into one**, so official and third-party sessions appear in the same resume list. Note: **authentication doesn't change**—your official subscription still uses your ChatGPT login and still goes through the official backend; only the session's "classification tag" changes from `openai` to `custom`.
+**What the "Unified Codex session history" switch does is make the official subscription run under the `custom` tag too, merging the two drawers into one**, so whether you switch to official or third-party, every old session resumes on the provider you switched to. Note: **authentication doesn't change**—your official subscription still uses your ChatGPT login and still goes through the official backend; only the session's "classification tag" changes from `openai` to `custom`.
 
 ```text
 After the unified switch is on:
    ┌──────────────────────────────────────────────┐
    │             custom shared drawer             │
    │  official sessions  +  third-party sessions  │
-   │  (appear in the same history / resume list)  │
+   │     (all resume on the current provider)     │
    └──────────────────────────────────────────────┘
 ```
 
@@ -94,16 +96,16 @@ Remember these two words—**drawer** (a session just gets reclassified) and **b
 ### Step 1: Find the switch
 
 ```text
-Settings -> General -> Codex App Enhancements
+Settings -> App config -> Codex
 ```
 
-In the "Codex App Enhancements" block there are two rows of switches; the **second row** (the blue history icon) is the subject of this guide:
+The "Codex" block lists "Official quota protection", "Keep official login for direct switches", "Unified Codex session history", and "Compress old Codex sessions"; the row named "Unified Codex session history" is the subject of this guide:
 
 > **Unified Codex session history**
 
-Below it is a line of description text (verbatim):
+Click the "?" next to its name to see its description (verbatim):
 
-> When enabled, the official subscription runs under the shared "custom" provider id so official and third-party sessions appear in one history list, optionally migrating existing official sessions in (backed up first). When turning it off, the migrated sessions can be restored from backup. Note: resuming an old session across providers may fail because its encrypted_content reasoning can only be decrypted by the backend that created it.
+> Official subscriptions run under the same "custom" provider id as third-party providers, so all sessions share one group. Codex continues each session under the provider id it recorded: with this off, old sessions in the other group don't follow a switch between official and third-party providers. Turn this on if you switch between official and third-party providers. You can optionally migrate official sessions into the shared group (backed up first) and restore them from backup when you turn it off. Note: resuming an old session across providers may fail because its encrypted_content reasoning can only be decrypted by the backend that created it.
 
 > **Note**: this single line of description already previews three things—sessions will appear in one list, you can optionally migrate them in with an automatic backup, and resuming across providers "may fail." Here, "fail" means **you can't resume / can't generate a new turn**, not "the record is lost." This is exactly the core misunderstanding we'll dig into below.
 
@@ -114,22 +116,24 @@ The moment you flip the switch on, CC Switch **does not save immediately**; inst
 - **Title**: Unified Codex session history
 - **Body**:
 
-  > When enabled, the official subscription and third-party providers share one session history list. Note: resuming an old session across providers may fail because its encrypted_content reasoning cannot be decrypted by another backend.
+  > When enabled, the official subscription runs under the shared "custom" provider id, so official and third-party sessions share one group: when you switch between official and third-party, old sessions on both sides follow the newly selected provider.
   >
-  > You can also migrate your existing official session history into the shared list (originals are backed up to ~/.cc-switch/backups first and can be restored when you turn this off).
+  > You can also migrate your existing official sessions; if you do, CC Switch also moves any official sessions left behind on every launch (backed up to ~/.cc-switch/backups first; you can restore them when turning this off). Sessions you don't migrate keep using the official subscription when continued. Restart Codex after the migration.
+  >
+  > Note: resuming an old session across providers may fail because the other backend cannot decrypt its encrypted_content reasoning.
 
 - **Checkbox**: Also migrate existing official session history
 - **Confirm button**: I understand, enable
 - **Cancel button**: Cancel
 
-**This checkbox is unchecked by default.** This is an important fork in the road:
+**This checkbox is checked by default.** This is an important fork in the road:
 
 | Your choice | Effect | Where your data is right now |
 |---|---|---|
-| **Unchecked** (default) | Only switches the tag. **Only official sessions created after enabling** land in the `custom` shared drawer | Your official sessions from **before** enabling keep the `openai` tag, stay exactly where they were, still in `~/.codex/sessions/` |
-| **Checked** | In addition to switching the tag, also migrates your **existing official sessions** from the `openai` drawer into the `custom` drawer | After being **copied to backup**, the old sessions' tag is rewritten to `custom`; the original data is covered by the backup |
+| **Checked** (default) | In addition to switching the tag, also migrates your **existing official sessions** from the `openai` drawer into the `custom` drawer; on every later launch of CC Switch, it also migrates sessions still left in the official group | After being **copied to backup**, the old sessions' tag is rewritten to `custom`; the original data is covered by the backup |
+| **Unchecked** | Only switches the tag. **Only official sessions created after enabling** land in the `custom` shared drawer | Your official sessions from **before** enabling keep the `openai` tag, stay exactly where they were, still in `~/.codex/sessions/`; they still resume on the official subscription |
 
-> **If you want "my earlier official sessions to appear in the unified list too," you must opt in by checking this box.** Otherwise you'll run into "scenario A" in the reference table below—the old sessions look "gone," when in fact they're just sitting in the original drawer.
+> **If you want "my earlier official sessions to follow the switch too," just keep this box checked.** If you uncheck it, you'll run into "scenario A" in the reference table below—after you switch to a third-party provider the old sessions still resume on the official subscription, when in fact they're just sitting in the original drawer.
 
 Click "Cancel" or click outside the dialog: the switch flips straight back to off and nothing happens.
 Click "I understand, enable": the switch is saved as on, and CC Switch persists the configuration in the background (and runs the migration if you checked it).
@@ -151,9 +155,9 @@ For each official (openai tag) session file:
 - **What's changed**: only the value of the single field `model_provider`. Your conversation content, reasoning content, and all body text are **kept exactly as is**.
 - **What's deleted**: **nothing**. The backup is a "copy," the rewrite is an "atomic replacement of the same file," and at no point is any session or index deleted. The file is complete at every moment (either the old content or the new content, never empty or half-written).
 
-After a successful migration, these existing official sessions show up in the unified list. **At this moment your data is**: ① the original copy in the backup directory; ② in the active file, only the classification tag changed, the content intact.
+After a successful migration, these existing official sessions belong to the shared drawer, and once you restart Codex they resume on the current provider. **At this moment your data is**: ① the original copy in the backup directory; ② in the active file, only the classification tag changed, the content intact.
 
-> **Note**: enabling and migration themselves **do not pop a success toast**. Migration runs as a side task on the backend during save; in the UI you'll only see the switch turn on. So "I didn't see a migration-success popup" is normal and does not mean failure.
+> **Note**: migration runs in the background after save, and a toast appears only when sessions were actually migrated: "Migrated N old sessions. Restart Codex to continue them."; on failure it says "Failed to migrate old sessions: …. CC Switch will retry on next launch." When there are no official sessions to migrate (or migration was safely skipped, see scenario C), no toast appears, and that does not mean failure.
 
 ---
 
@@ -166,17 +170,17 @@ When disabling, CC Switch **first spends a moment probing whether there's a migr
 - **Title**: Turn off unified session history
 - **Body**:
 
-  > After turning this off, the official subscription and third-party providers return to separate history lists. Sessions created while it was on cannot be attributed to a provider, so they stay in the third-party history and the official subscription will not see them.
+  > When turned off, official and third-party sessions split into two groups again: when you switch between official and third-party, old sessions in the other group no longer follow the switch. Sessions created while this was on can't be told apart, so they stay in the third-party group.
 
-- **Checkbox** (shown conditionally): Restore the official sessions migrated at enable time back to the official history (exact restore from backup)
+- **Checkbox** (shown conditionally): Restore the migrated official sessions to the official group (exact restore from backup)
 - **Confirm button**: Turn off
 - **Cancel button**: Cancel
 
-> **Key point**: the body says the official subscription **will not see them**—**won't see**, not **delete**. The new sessions you chatted during the unified period are still fully present in the `custom` drawer; after disabling, the official side simply won't see them.
+> **Key point**: the body says they **stay in the third-party group**—they **stay where they are**, not **deleted**. The new sessions you chatted during the unified period are still fully present in the `custom` drawer; after disabling, they just won't follow you onto the official subscription when you switch back.
 
-**This restore checkbox is checked by default.** In other words, the default behavior is "restore the official sessions you migrated in back to the official history at the same time you disable." You only need to keep it checked and click "Turn off."
+**This restore checkbox is checked by default.** In other words, the default behavior is "restore the official sessions you migrated in back to the official group at the same time you disable." You only need to keep it checked and click "Turn off."
 
-If the checkbox **doesn't appear**, the system has determined there's no backup that needs restoring (either you never checked migration, or no backup was found)—in that case your existing official sessions were never touched, and turning off the switch returns them to the `openai` drawer on their own.
+If the checkbox **doesn't appear**, the system has determined there's no backup that needs restoring (either you never checked migration, or no backup was found)—in that case your existing official sessions were never touched and have been in the `openai` drawer all along.
 
 ### Step 2: How restore runs (precise flip-back per the backup ledger)
 
@@ -192,7 +196,7 @@ If you keep the box checked and click "Turn off," CC Switch's restore flow goes 
 
 Note the **dual condition** in step ③—it must be in the ledger (proving it really was migrated from the official side) AND currently still `custom` (showing you haven't manually changed it). Only when both conditions hold does it get flipped back. This guarantees the restore is both precise and free of collateral damage.
 
-**At this moment your data is**: the migrated-back official sessions have their tag changed back to `openai` and reappear in the official list; meanwhile both the migration backup and the restore backup copies are still on disk.
+**At this moment your data is**: the migrated-back official sessions have their tag changed back to `openai` and return to the official group; meanwhile both the migration backup and the restore backup copies are still on disk.
 
 ### Step 3: Read the toast, confirm the result
 
@@ -212,30 +216,28 @@ Only the "disable + check restore" path pops a result toast. The toasts you may 
 
 ## "I feel like my sessions are gone?" symptom reference table
 
-The six scenarios below are the situations where users most easily believe "sessions are gone." **The truth in every one is: the data is intact, it just moved drawers or is temporarily out of sight.** Use this table to locate your symptom first, then read the detailed explanation below.
+The six scenarios below are the situations where users most easily believe "sessions are gone." **The truth in every one is: the data is intact, it's just sorted into the other drawer.** Use this table to locate your symptom first, then read the detailed explanation below.
 
 | Scenario | What you see | The data truth | One-line fix |
 |---|---|---|---|
-| **A** Didn't check migration | Old official sessions not in the unified list | All present, still carry the `openai` tag | Re-enable and check migration, or turn off the switch |
+| **A** Didn't check migration | Old official sessions still resume on official after you switch to a third-party provider | All present, still carry the `openai` tag | Turn the switch off, then re-enable with migration kept checked |
 | **B** Cross-provider resume fails | Can't resume / errors out | Files intact, the ciphertext just can't be decrypted across backends | Resume on the original provider; to only read content, read the jsonl directly |
-| **C** Routing takeover / injection refused | No migration and no restore | Migration was safely skipped, files untouched | Exit takeover -> restart and retry; or just turn off the switch |
-| **D** New sessions didn't return to official after restore | New sessions from the unified period aren't on the official side | They're in the `custom` drawer, untouched by design | Switch to a third-party provider to see them |
-| **E** Toast "no restorable backup" | Restore "failed" | Usually nothing was ever migrated, sessions are in the original drawer | Turn off the switch and the official sessions reappear automatically |
+| **C** Config not unified / injection refused | No migration and no restore | Migration was safely skipped, files untouched | Clear up the conflict, then restart CC Switch to retry; or just turn off the switch |
+| **D** New sessions didn't return to official after restore | New sessions from the unified period stay in the third-party group | They're in the `custom` drawer, untouched by design | Switch to a third-party provider before resuming |
+| **E** Toast "no restorable backup" | Restore "failed" | Usually nothing was ever migrated, sessions are in the original drawer | The official sessions have been in the official group all along; nothing to restore |
 | **F** Toast "switch was re-enabled, restore skipped" | Restore refused | Prevents a torn data state, nothing was changed | Fully turn off the switch first, then restore |
 
-### Scenario A: You enabled the switch but didn't check migration -> old official sessions "disappear"
+### Scenario A: You enabled the switch but didn't check migration -> old official sessions "didn't follow the switch"
 
-**Symptom**: you turned on the unified switch, but didn't check "Also migrate existing official session history" in the enable dialog (it's unchecked by default). After enabling, your earlier official sessions seem to be gone from the list.
+**Symptom**: you turned on the unified switch, but unchecked "Also migrate existing official session history" in the enable dialog. Later you switch to a third-party provider and keep chatting in one of your earlier official sessions, yet the requests still go to the official subscription.
 
-**The truth**: 100% of your data is present, not a single line moved. The switch only takes effect on official sessions "created after enabling"; your official sessions from **before** enabling still carry the `openai` tag and sit untouched in `~/.codex/sessions/`. You're now on the `custom` drawer, so naturally you can't see the old sessions left in the `openai` drawer—that's the entire reason for the "apparent disappearance."
+**The truth**: 100% of your data is present, not a single line moved. The switch only takes effect on official sessions "created after enabling"; your official sessions from **before** enabling still carry the `openai` tag and sit untouched in `~/.codex/sessions/`. When resuming, Codex follows the tag the session itself recorded, so they keep going to the official subscription—that's the entire reason they "didn't follow the switch."
 
-**What to do** (pick either):
-1. **Re-enable the switch and check "Also migrate existing official session history,"** which moves the old sessions to the `custom` drawer and they immediately appear in the unified list (automatic backup before the rewrite).
-2. **Or simply turn off the unified switch**, the official side runs on the `openai` drawer again, and the old sessions reappear right where they were.
+**What to do**: **turn the switch off and on again, this time keeping "Also migrate existing official session history" checked**, which moves the old sessions to the `custom` drawer; after you restart Codex they'll follow the current provider (automatic backup before the rewrite). If you actually want your old official sessions to keep using the official subscription, just leave things as they are.
 
 ### Scenario B: Cross-provider resume of an old session fails -> you think "this session is broken / gone"
 
-**Symptom**: after unification, the list shows an old session chatted with "another provider." You switch to your current provider and click "Resume," but it errors out or can't connect.
+**Symptom**: after unification, you want to keep chatting in an old session that was chatted with "another provider." You switch to your current provider and click "Resume," but it errors out or can't connect.
 
 **The truth**: the session file is intact; what's lost is not data, it's "cross-backend decryption ability." A Codex session stores an encrypted block of reasoning content `encrypted_content`, and **this ciphertext can only be decrypted by the backend that originally generated it**. Using provider B to resume a session generated by provider A means B can't decrypt A's ciphertext -> resume fails. This is **a design limitation of upstream Codex (by design)** and has nothing to do with whether CC Switch touched the file. The text content of the session is readable at any time.
 
@@ -248,28 +250,28 @@ The six scenarios below are the situations where users most easily believe "sess
 
 ### Scenario C: You enabled the switch and checked migration, but migration was silently skipped -> you think "migration lost the sessions"
 
-**Symptom**: you enabled the switch and checked migration, but the old official sessions neither entered the unified list nor could be restored when you turned the switch off (or the restore checkbox didn't even appear in the disable dialog, see scenario E). You suspect migration lost the sessions during the process.
+**Symptom**: you enabled the switch and checked migration, but you never saw a migration toast and the old official sessions didn't follow the switch either, and when you turned the switch off to restore, you were told there was nothing to restore (or the restore checkbox didn't even appear in the disable dialog, see scenario E). You suspect migration lost the sessions during the process.
 
 **The truth**: migration **never ran**, so it couldn't have lost anything—not a single character of your sessions was changed. CC Switch has a safety gate before migration: it checks whether Codex's live config (`~/.codex/config.toml`) is **actually** routed to the shared `custom` drawer right now, and only migrates if the routing truly went there. The following two situations are judged "not yet unified" (internal reason code `live_not_unified`), so CC Switch **deliberately skips the migration, preserves your switch and migration intent, and migrates later once the conditions are met**:
 
-- **During routing takeover**: CC Switch's local routing has taken over the live config, and the live config during takeover doesn't carry the unified routing marker.
+- **The current config doesn't select `custom`**: for example, the current Codex provider uses a provider id you named yourself (CC Switch keeps such ids as-is rather than renaming them to `custom`). In routing mode with the unified switch on, routing writes the `custom` table, so migration isn't skipped.
 - **Injection refused**: your `config.toml` already has a manually specified `model_provider`, or there's already a differently-shaped `[model_providers.custom]` table (possibly with a third-party address). To avoid incorrectly routing official traffic to a third-party backend, CC Switch would rather not inject and not migrate.
 
 Skipping migration = touching no session files. **No migration means nothing moved, so there's nothing to lose.** This is "safe deferral," not "failure with data loss."
 
 **What to do**:
-- Exit routing takeover -> **restart CC Switch**: on startup it automatically retries migration (your migration intent is preserved the whole time).
+- Switch to `OpenAI Official` or a third-party provider created by CC Switch -> **restart CC Switch**: on startup it automatically retries migration (your migration intent is preserved the whole time).
 - Check `~/.codex/config.toml`: if there's a conflicting route you wrote by hand, clean up the conflict before enabling the switch.
-- If you'd rather not bother: just turn off the switch, the official sessions still display normally on the `openai` drawer, completely intact.
+- If you'd rather not bother: just turn off the switch, the official sessions still resume normally in the `openai` drawer, completely intact.
 
 ### Scenario D: You turned off the switch and restored, but "the new sessions chatted during the unified period" didn't return to official -> you think "the new sessions are gone"
 
 **Symptom**: during the unified period, you chatted a few more new sessions with the official account. Later you turned off the switch, checked restore, and after restoring you find those new sessions didn't return to the official drawer.
 
-**The truth**: this is **intentional** design; the new sessions are perfectly fine in the `custom` drawer, visible and resumable. Restore is based on "the backup ledger from migration time"—**only sessions that were originally migrated in from the `openai` drawer** are recorded in the backup and get precisely flipped back to `openai`. The sessions you **created during the unified period** are in no backup ledger; and after unification both official and third-party use the `custom` tag, so **CC Switch can't tell whether a new session was chatted with the official account or a third-party**. To avoid wrongly stuffing third-party sessions into the official history, the product decision is: these new sessions all stay in the `custom` (third-party) history and are never moved automatically. The disable dialog's text says this explicitly too—"Sessions created while it was on cannot be attributed to a provider, so they stay in the third-party history."
+**The truth**: this is **intentional** design; the new sessions are perfectly fine in the `custom` drawer and still show up in the history list as usual. Restore is based on "the backup ledger from migration time"—**only sessions that were originally migrated in from the `openai` drawer** are recorded in the backup and get precisely flipped back to `openai`. The sessions you **created during the unified period** are in no backup ledger; and after unification both official and third-party use the `custom` tag, so **CC Switch can't tell whether a new session was chatted with the official account or a third-party**. To avoid wrongly stuffing third-party sessions into the official history, the product decision is: these new sessions all stay in the `custom` (third-party) history and are never moved automatically. The disable dialog's text says this explicitly too—"Sessions created while this was on can't be told apart, so they stay in the third-party group."
 
 **What to do**:
-- Switch to any third-party provider (the `custom` drawer) to see these sessions in the history list.
+- These sessions resume on the current `custom` table: switch to a third-party provider and keep chatting. If you switch back to official in direct mode, the `custom` table points at local routing, so they can't connect unless routing is on.
 - To read content, read the `.jsonl` directly; to resume, follow scenario B's rule (go back to the backend that originally generated it).
 - If you really want to manually return **one specific** session to official: there's currently no automatic button (deliberately omitted, to avoid misjudging the direction). Advanced users can, **after backing up** that file first, manually change `model_provider` in the `session_meta` of the first line of its `.jsonl` from `custom` back to `openai` (an advanced operation; always make a copy before editing).
 
@@ -279,7 +281,7 @@ Skipping migration = touching no session files. **No migration means nothing mov
 
 **The truth**: "nothing to restore" ≠ "data is lost." On the contrary, it's usually because **there was no migration that needed restoring**. Common reasons:
 
-- **You never checked "migrate existing official sessions" in the first place**: with no migration, there's naturally no migration backup and no sessions to flip back. Your old official sessions have been in the `openai` drawer all along and reappear after you turn off the switch (same as scenario A). (In this case, the disable dialog may **not even show the restore checkbox**—because the system can't find any backup.)
+- **You never checked "migrate existing official sessions" in the first place**: with no migration, there's naturally no migration backup and no sessions to flip back. Your old official sessions have been in the `openai` drawer all along and still resume on the official subscription as usual (same as scenario A). (In this case, the disable dialog may **not even show the restore checkbox**—because the system can't find any backup.)
 - **You've already restored once**: the session tags have all been flipped back to `openai`, so clicking again naturally finds "no targets still in custom to restore"—this is **idempotent protection, not failure**.
 - **You switched Codex directories**: restore only recognizes the backup ledger belonging to the **current** directory; switch directories and it can't find the old directory's ledger. Just switch the directory back.
 
@@ -295,7 +297,7 @@ In all three cases, no session was deleted.
 
 **What to do**: to truly restore, **turn the switch off and keep it off** (don't immediately turn it back on), then do disable + check restore; to keep things unified, don't restore, and let the sessions stay in the `custom` shared drawer for normal use.
 
-**The overriding principle: CC Switch's unify / migrate / restore only ever changes a single tag field in a session, and automatically backs up before every rewrite. It never deletes your conversations. Out of sight ≠ gone—look in the other drawer, or use the commands below to confirm with your own eyes.**
+**The overriding principle: CC Switch's unify / migrate / restore only ever changes a single tag field in a session, and automatically backs up before every rewrite. It never deletes your conversations. Didn't follow the switch / can't resume ≠ gone—switch back to the matching provider, or use the commands below to confirm with your own eyes.**
 
 ---
 
@@ -316,7 +318,7 @@ No amount of text beats seeing it for yourself. Below are the **real paths** (ta
 |---|---|---|
 | **Session body (the core)** | `~/.codex/sessions/` (includes date-based subdirectories, recursive) | One `.jsonl` text file per session—**this is your conversation content** |
 | **Archived sessions** | `~/.codex/archived_sessions/` | Also `.jsonl` |
-| **Session index database** | `~/.codex/state_5.sqlite` | The `model_provider` column of the `threads` table is the "drawer tag"—**this is the actual classification source the resume list reads** |
+| **Session index database** | `~/.codex/state_5.sqlite` | The `model_provider` column of the `threads` table is the "drawer tag"—**this is what Codex reads when resuming** |
 | **Migration backup** (auto-created when migration is enabled) | `~/.cc-switch/backups/codex-official-history-unify-v1/<timestamp>/` | Contains `jsonl/`, `state/`, `meta.json` |
 | **Restore backup** (auto-created when you restore) | `~/.cc-switch/backups/codex-official-history-unify-restore-v1/<timestamp>/` | A safety copy taken before restore |
 
@@ -408,7 +410,7 @@ Get-ChildItem "$env:USERPROFILE\.cc-switch\backups\codex-official-history-unify-
 
 ### 1. The bucketing mechanism (the essence of the drawers)
 
-Codex's resume / history list filters by the currently active `model_provider` id with **exact string matching**. The **first line** of a session's `.jsonl` file is a `type:"session_meta"` record whose `payload.model_provider` is the drawer that session belongs to (`grep -rl` counts a file as long as the tag appears once anywhere in it, so no line-by-line parsing is needed; sessions from old versions that didn't write the field can't be counted). What actually drives the resume list is the `threads.model_provider` column of the index database `state_5.sqlite`. When `config.toml` has no explicit `model_provider`, the official subscription falls into the built-in default id `openai`; all of CC Switch's third-party providers uniformly use `custom`.
+Since 0.168, when resuming an old session Codex uses the session's own recorded `model_provider` id to look up the provider table of the same name in `config.toml` (earlier versions filtered the history list by the current id with **exact string matching**). The **first line** of a session's `.jsonl` file is a `type:"session_meta"` record whose `payload.model_provider` is the drawer that session belongs to (`grep -rl` counts a file as long as the tag appears once anywhere in it, so no line-by-line parsing is needed; sessions from old versions that didn't write the field can't be counted). What Codex reads is the `threads.model_provider` column of the index database `state_5.sqlite`. When `config.toml` has no explicit `model_provider`, the official subscription falls into the built-in default id `openai`; all of CC Switch's third-party providers uniformly use `custom`.
 
 ### 2. What the switch does (injection, lives only in live)
 
@@ -460,8 +462,8 @@ The reasoning ciphertext inside a session can only be decrypted by the backend t
 
 - [Keep Codex Remote Control and Official Plugins While Using Third-Party APIs: CC Switch Setup Guide](./codex-official-auth-preservation-guide-en.md)
 - [Using Chat-Format APIs in Codex: Local Routing Guide](./codex-deepseek-routing-guide-en.md)
-- The "Codex App Enhancements" section in the CC Switch user manual
+- [CC Switch user manual: Settings -> App config](../user-manual/en/1-getting-started/1.5-settings.md#app-config)
 
 ---
 
-**One last word for you**: what you see as "sessions disappeared / resume failed" is essentially **the session being moved to another history list (drawer), or the other backend being unable to decrypt the old reasoning content**; the files always sit untouched in `~/.codex/sessions/` (and `state_5.sqlite`). Checking "restore from backup" when you turn off the switch precisely flips the official sessions you migrated in back to the official list; and even if you don't restore, both the original `.jsonl` files and the backup copies under `~/.cc-switch/backups/codex-official-history-unify-*/` are all still there—**the data is never truly lost.**
+**One last word for you**: what you see as "sessions didn't follow the switch / resume failed" is essentially **the session being sorted into the other drawer, or the other backend being unable to decrypt the old reasoning content**; the files always sit untouched in `~/.codex/sessions/` (and `state_5.sqlite`). Checking "restore from backup" when you turn off the switch precisely flips the official sessions you migrated in back to the official group; and even if you don't restore, both the original `.jsonl` files and the backup copies under `~/.cc-switch/backups/codex-official-history-unify-*/` are all still there—**the data is never truly lost.**
