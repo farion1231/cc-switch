@@ -1075,6 +1075,25 @@ function Pill({ children }: { children: React.ReactNode }) {
   );
 }
 
+function SubRowBadge({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="inline-flex h-[18px] shrink-0 items-center rounded bg-subtle px-1.5 text-badge font-medium text-fg-2">
+      {children}
+    </span>
+  );
+}
+
+function SubRowIcon({ children }: { children: React.ReactNode }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-subtle/80 text-fg-2"
+    >
+      {children}
+    </span>
+  );
+}
+
 function ToolRow({
   tool,
   tools,
@@ -1894,23 +1913,24 @@ function ToolRow({
         key: `cli:${appId}`,
         cliSubrow: appId,
         content: (
-          <div className={cn(APP_ROW_GRID, "min-h-10")}>
-            <div className="flex min-w-0 items-center gap-2.5 ps-7">
-              <Terminal
-                className="h-3.5 w-3.5 shrink-0 text-fg-2"
-                aria-hidden="true"
-              />
+          <div className={cn(APP_ROW_GRID, "py-2.5")}>
+            <div className="flex min-w-0 items-center gap-2.5 ps-[38px]">
+              <SubRowIcon>
+                <Terminal className="h-3.5 w-3.5" />
+              </SubRowIcon>
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-1.5 text-body font-medium text-fg-1">
                   <span className="truncate">CLI</span>
-                  {summaryChannel && <Pill>{summaryChannel}</Pill>}
-                  {envBadge && <Pill>{envBadge}</Pill>}
+                  {summaryChannel && (
+                    <SubRowBadge>{summaryChannel}</SubRowBadge>
+                  )}
+                  {envBadge && <SubRowBadge>{envBadge}</SubRowBadge>}
                   {singleCopyDisabled && (
-                    <Pill>{t("appsPage.cliDisabled")}</Pill>
+                    <SubRowBadge>{t("appsPage.cliDisabled")}</SubRowBadge>
                   )}
                 </div>
                 {rowMeta && (
-                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
+                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-3">
                     {rowMeta}
                   </div>
                 )}
@@ -2029,19 +2049,15 @@ function ToolRow({
             cliSubrow: isOfficialDesktop ? undefined : appId,
             installPath: install.path,
             content: (
-              <div className={cn(APP_ROW_GRID, "min-h-10")}>
-                <div className="flex min-w-0 items-center gap-2.5 ps-7">
-                  {isOfficialDesktop ? (
-                    <Monitor
-                      className="h-3.5 w-3.5 shrink-0 text-fg-2"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <Terminal
-                      className="h-3.5 w-3.5 shrink-0 text-fg-2"
-                      aria-hidden="true"
-                    />
-                  )}
+              <div className={cn(APP_ROW_GRID, "py-2.5")}>
+                <div className="flex min-w-0 items-center gap-2.5 ps-[38px]">
+                  <SubRowIcon>
+                    {isOfficialDesktop ? (
+                      <Monitor className="h-3.5 w-3.5" />
+                    ) : (
+                      <Terminal className="h-3.5 w-3.5" />
+                    )}
+                  </SubRowIcon>
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-body font-medium text-fg-1">
                       {isOfficialDesktop ? (
@@ -2049,33 +2065,45 @@ function ToolRow({
                       ) : (
                         <>
                           <span className="truncate">CLI</span>
-                          <Pill>{channelPill}</Pill>
-                          {editionPill && <Pill>{editionPill}</Pill>}
+                          <SubRowBadge>{channelPill}</SubRowBadge>
+                          {editionPill && (
+                            <SubRowBadge>{editionPill}</SubRowBadge>
+                          )}
                         </>
                       )}
                       {isOfficialDesktop && desktop?.bundled_cli_version && (
-                        <span className="shrink-0 text-caption font-normal text-fg-2">
+                        <span className="shrink-0 text-caption font-normal text-fg-3">
                           {t("appsPage.bundledCliVersion", {
                             version: desktop.bundled_cli_version,
                           })}
                         </span>
                       )}
                       {managedDesktop && (
-                        <span
-                          className="truncate text-caption font-normal text-fg-2"
-                          title={t("appsPage.desktopSelfUpdates")}
-                        >
-                          {t("appsPage.desktopSelfUpdates")}
-                        </span>
+                        <>
+                          <span
+                            aria-hidden="true"
+                            className="text-caption font-normal text-fg-3"
+                          >
+                            ·
+                          </span>
+                          <span
+                            className="truncate text-caption font-normal text-fg-3"
+                            title={t("appsPage.desktopSelfUpdates")}
+                          >
+                            {t("appsPage.desktopSelfUpdates")}
+                          </span>
+                        </>
                       )}
                       {isPreferred && (
                         <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-primary/30 bg-primary/10 px-1.5 text-badge font-medium text-primary">
                           {t("appsPage.cliPreferred")}
                         </span>
                       )}
-                      {disabled && <Pill>{t("appsPage.cliDisabled")}</Pill>}
+                      {disabled && (
+                        <SubRowBadge>{t("appsPage.cliDisabled")}</SubRowBadge>
+                      )}
                     </div>
-                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
+                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-3">
                       {copyProgressMeta ?? (
                         <span
                           className="min-w-0 truncate font-mono"
@@ -2249,18 +2277,20 @@ function ToolRow({
         key: `desktop:${appId}`,
         desktopSubrow: appId,
         content: (
-          <div className={cn(APP_ROW_GRID, "min-h-10")}>
-            <div className="flex min-w-0 items-center gap-2.5 ps-7">
-              <Monitor
-                className="h-3.5 w-3.5 shrink-0 text-fg-2"
-                aria-hidden="true"
-              />
+          <div className={cn(APP_ROW_GRID, "py-2.5")}>
+            <div className="flex min-w-0 items-center gap-2.5 ps-[38px]">
+              <SubRowIcon>
+                <Monitor className="h-3.5 w-3.5" />
+              </SubRowIcon>
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-1.5 text-body font-medium text-fg-1">
                   <span className="truncate">Desktop</span>
+                  <HelpTip title={title} align="start">
+                    {t(helpKey)}
+                  </HelpTip>
                 </div>
                 {status?.installPath && (
-                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
+                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-3">
                     <span
                       className="min-w-0 truncate font-mono"
                       title={status.installPath}
@@ -2272,26 +2302,29 @@ function ToolRow({
               </div>
             </div>
             <div className="text-end">
-              <span className="inline-flex items-center gap-1 text-caption text-fg-2">
-                {isPending ? (
+              {isPending ? (
+                <span className="inline-flex justify-end">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-3" />
-                ) : status?.supported === false ? (
-                  t("appsPage.desktopUnsupported")
-                ) : status?.installed ? (
-                  status.version ? (
-                    <span className="font-mono text-body font-medium tabular-nums text-fg-1">
-                      {status.version}
-                    </span>
-                  ) : (
-                    t("appsPage.desktopConnected")
-                  )
+                </span>
+              ) : status?.supported === false ? (
+                <span className="text-caption text-fg-2">
+                  {t("appsPage.desktopUnsupported")}
+                </span>
+              ) : status?.installed ? (
+                status.version ? (
+                  <div className="font-mono text-body font-medium tabular-nums text-fg-1">
+                    {status.version}
+                  </div>
                 ) : (
-                  t("appsPage.notDetected")
-                )}
-                <HelpTip title={title} align="end">
-                  {t(helpKey)}
-                </HelpTip>
-              </span>
+                  <span className="text-caption text-fg-2">
+                    {t("appsPage.desktopConnected")}
+                  </span>
+                )
+              ) : (
+                <span className="text-caption text-fg-2">
+                  {t("appsPage.notDetected")}
+                </span>
+              )}
             </div>
             <div />
             <div />
@@ -2313,49 +2346,35 @@ function ToolRow({
         subRow={
           <>
             {subRow}
-            {controlsBar && <div className="ms-7 mt-2">{controlsBar}</div>}
-            <div className="mt-1">
-              {branches.map((branch, index) => {
-                const isFirst = index === 0;
-                const isLast = index === branches.length - 1;
-                return (
-                  <div
-                    key={branch.key}
-                    data-cli-subrow={branch.cliSubrow}
-                    data-desktop-subrow={branch.desktopSubrow}
-                    data-install-row={branch.installPath}
-                    className="relative"
-                  >
-                    {isLast ? (
-                      <span
-                        aria-hidden="true"
-                        className={cn(
-                          "pointer-events-none absolute start-[11px] w-3.5 rounded-bl-sm border-b border-s border-border",
-                          isFirst ? "-top-1 h-6" : "top-0 h-5",
-                        )}
-                      />
-                    ) : (
-                      <>
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            "pointer-events-none absolute bottom-0 start-[11px] w-px bg-border",
-                            isFirst ? "-top-1" : "top-0",
-                          )}
-                        />
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute start-[11px] top-5 h-px w-3.5 bg-border"
-                        />
-                      </>
-                    )}
+            {controlsBar && <div className="ms-[38px] mt-2">{controlsBar}</div>}
+            <div className="relative mt-1.5">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-3 start-[10.5px] top-0 w-[1.5px] rounded-full bg-border/80"
+              />
+              {branches.map((branch, index) => (
+                <div
+                  key={branch.key}
+                  data-cli-subrow={branch.cliSubrow}
+                  data-desktop-subrow={branch.desktopSubrow}
+                  data-install-row={branch.installPath}
+                >
+                  {index > 0 && (
+                    <div
+                      aria-hidden="true"
+                      className="ms-[38px] border-t border-border/50"
+                    />
+                  )}
+                  <div className="-mx-2 rounded-control px-2 transition-colors hover:bg-subtle/40">
                     {branch.content}
                     {branch.footer && (
-                      <div className="pb-1.5 ps-7 pt-1.5">{branch.footer}</div>
+                      <div className="pb-2.5 ps-[72px] pt-0.5">
+                        {branch.footer}
+                      </div>
                     )}
                   </div>
-                );
-              })}
+                </div>
+              ))}
             </div>
           </>
         }
