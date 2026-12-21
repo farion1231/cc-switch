@@ -104,6 +104,7 @@ fn parse_provider_deeplink(
             | "pi"
             | "mcode"
             | "kimi"
+            | "cline"
             | "dsh"
             | "omp"
             | "workbuddy"
@@ -143,10 +144,11 @@ fn parse_provider_deeplink(
     // Extract optional fields
     let model = params.get("model").cloned();
     // 这几家的节点没有模型就选不到任何模型（见 `provider::build_pi_family_settings`）；
-    // WorkBuddy 的卡至少要一个模型才能保存，ZCode 的自定义地址没有内置模型可回落
+    // WorkBuddy 的卡至少要一个模型才能保存，ZCode 的自定义地址没有内置模型可回落，
+    // Cline 的自定义供应商要在 models.json 里登记模型
     if matches!(
         app.as_str(),
-        "pi" | "mcode" | "kimi" | "dsh" | "omp" | "workbuddy" | "zcode"
+        "pi" | "mcode" | "kimi" | "cline" | "dsh" | "omp" | "workbuddy" | "zcode"
     ) && model.as_deref().is_none_or(|model| model.trim().is_empty())
     {
         return Err(AppError::InvalidInput(format!(

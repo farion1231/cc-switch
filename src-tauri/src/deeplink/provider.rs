@@ -1577,7 +1577,7 @@ pub fn parse_and_merge_config(
         "copilot" => merge_copilot_config(&mut merged, &config_value)?,
         "grokbuild" => merge_grokbuild_config(&mut merged, &config_value)?,
         // Additive mode apps use JSON config directly; pass through as-is
-        "openclaw" | "opencode" | "hermes" | "pi" | "mcode" | "kimi" | "dsh" | "omp"
+        "openclaw" | "opencode" | "hermes" | "pi" | "mcode" | "kimi" | "cline" | "dsh" | "omp"
         | "workbuddy" | "zcode" => {
             merge_additive_config(&mut merged, &config_value)?;
             // 从 config 里补来的地址和 Key 同样要查，让确认框当场报错
@@ -1968,26 +1968,29 @@ fn merge_additive_config(
     config: &serde_json::Value,
 ) -> Result<(), AppError> {
     // Extract api_key from config if not provided in URL. MCode / DeepSeek Harness / ZCode nodes
-    // keep it under `options`, Kimi Code under `provider`.
+    // keep it under `options`, Kimi Code under `provider`, Cline under `settings`.
     if request.api_key.as_ref().is_none_or(|s| s.is_empty()) {
         if let Some(api_key) = config
             .get("apiKey")
             .or_else(|| config.get("api_key"))
             .or_else(|| config.pointer("/options/apiKey"))
             .or_else(|| config.pointer("/provider/api_key"))
+            .or_else(|| config.pointer("/settings/apiKey"))
             .and_then(|v| v.as_str())
         {
             request.api_key = Some(api_key.to_string());
         }
     }
 
-    // Extract endpoint from config if not provided in URL. WorkBuddy cards keep it as `url`.
+    // Extract endpoint from config if not provided in URL. WorkBuddy cards keep it as `url`,
+    // Cline custom providers as `provider.baseUrl`.
     if request.endpoint.as_ref().is_none_or(|s| s.is_empty()) {
         if let Some(base_url) = config
             .get("baseUrl")
             .or_else(|| config.get("base_url"))
             .or_else(|| config.get("options").and_then(|o| o.get("baseURL")))
             .or_else(|| config.pointer("/provider/base_url"))
+            .or_else(|| config.pointer("/provider/baseUrl"))
             .or_else(|| config.get("url"))
             .and_then(|v| v.as_str())
         {

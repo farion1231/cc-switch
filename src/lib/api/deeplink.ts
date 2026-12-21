@@ -21,6 +21,7 @@ export interface DeepLinkImportRequest {
     | "pi"
     | "mcode"
     | "kimi"
+    | "cline"
     | "dsh"
     | "omp"
     | "workbuddy"

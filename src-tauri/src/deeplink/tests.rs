@@ -230,7 +230,16 @@ fn parse_rejects_malformed_and_unsupported_deeplinks() {
 
 #[test]
 fn parse_provider_deeplink_requires_model_for_model_mandatory_apps() {
-    for app in ["pi", "mcode", "kimi", "dsh", "omp", "workbuddy", "zcode"] {
+    for app in [
+        "pi",
+        "mcode",
+        "kimi",
+        "cline",
+        "dsh",
+        "omp",
+        "workbuddy",
+        "zcode",
+    ] {
         let request = parse_deeplink_url(&provider_link(app, None))
             .unwrap_or_else(|err| panic!("{app} link should parse: {err}"));
         assert_eq!(request.app.as_deref(), Some(app));
@@ -2012,6 +2021,10 @@ fn test_pi_family_inline_config_fills_each_apps_native_connection_fields() {
             "workbuddy",
             r#"{"url":"https://cfg.example.com/v1","apiKey":"sk-from-config"}"#,
         ),
+        (
+            "cline",
+            r#"{"settings":{"apiKey":"sk-from-config"},"provider":{"baseUrl":"https://cfg.example.com/v1"}}"#,
+        ),
     ] {
         let encoded = BASE64_STANDARD.encode(config);
         let url = format!(
@@ -2025,6 +2038,42 @@ fn test_pi_family_inline_config_fills_each_apps_native_connection_fields() {
             "{app}"
         );
     }
+}
+
+#[test]
+#[serial_test::serial]
+fn cline_link_imports_a_custom_provider_into_cline_files() {
+    let home = TempUserHome::new();
+    let _cline = EnvVars::new().set("CLINE_DIR", home.path().join(".cline"));
+
+    let state = AppState::new(Arc::new(Database::memory().expect("create memory db")));
+    let request = parse_deeplink_url(&provider_link("cline", None)).expect("cline link parses");
+    let id = super::import_provider_from_deeplink(&state, request).unwrap();
+    assert!(
+        id.starts_with(crate::cline_config::CUSTOM_ID_PREFIX),
+        "{id}"
+    );
+    assert!(state
+        .db
+        .get_provider_by_id(&id, &AppType::Cline)
+        .unwrap()
+        .is_some());
+
+    let read = |path: std::path::PathBuf| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    };
+    let providers = read(crate::cline_config::providers_path());
+    assert_eq!(
+        providers.pointer(&format!("/providers/{id}/settings/apiKey")),
+        Some(&json!("sk-test")),
+        "{providers}"
+    );
+    let models = read(crate::cline_config::models_path());
+    assert!(
+        models.to_string().contains("https://api.example.com/v1")
+            && models.to_string().contains("example-model"),
+        "{models}"
+    );
 }
 
 #[test]
