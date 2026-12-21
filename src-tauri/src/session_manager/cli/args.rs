@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
 
-use super::super::search::SearchRank;
+use super::super::search::{SearchRank, SearchScope};
 use super::output::{CliError, Format};
 
 /// `list --limit` 的默认值
@@ -36,7 +36,7 @@ Usage: cc-switch-sessions [global options] <command> [options]
 Commands:
   list                 List sessions from the saved session list
   sync                 Rescan sessions and update the index
-  search <query>       Search message text (substring match)
+  search <query>       Search session content (substring match)
   show                 Read messages of one session (does not use the content index)
   docs [reference]     Print the agent guide (SKILL.md), or the full reference
 
@@ -61,6 +61,9 @@ search options:
   --provider, --project, --since, --until   As for list
   --limit <n>          At most n sessions (default 20, at most 200)
   --rank <recent|bm25> Session order (default recent)
+  --in <scopes>        Where to search: text (the conversation), tool (tool calls and
+                       failed results), agent (subagent transcripts) or all (default all);
+                       comma-separated or repeated
   --exclude-session <id>   Skip the session with this id or source path (repeatable)
   --session <id>       Search only the session with this id or source path (repeatable)
   --snippets <n>       Excerpts per session, 0 to 20 (default 3; 0 leaves out `snippets`)
@@ -155,6 +158,8 @@ pub(crate) struct SearchArgs {
     pub snippets: Option<usize>,
     /// `--snippet-chars`；没给时用搜索核心的默认值
     pub snippet_chars: Option<usize>,
+    /// `--in`：搜哪些范围，去重后按 [`SearchScope::ALL`] 的顺序；没给时是全部（D86）
+    pub scopes: Vec<SearchScope>,
     pub no_sync: bool,
     pub sync_timeout: Duration,
 }
@@ -218,6 +223,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--limit", true),
     ("--refresh", false),
     ("--rank", true),
+    ("--in", true),
     ("--exclude-session", true),
     ("--snippets", true),
     ("--snippet-chars", true),
@@ -251,6 +257,7 @@ const SEARCH_OPTIONS: &[&str] = &[
     "--until",
     "--limit",
     "--rank",
+    "--in",
     "--exclude-session",
     "--session",
     "--snippets",
@@ -270,7 +277,7 @@ const SHOW_OPTIONS: &[&str] = &[
     "--match",
 ];
 /// 可以重复给的参数
-const REPEATABLE: &[&str] = &["--provider", "--exclude-session", "--session"];
+const REPEATABLE: &[&str] = &["--provider", "--exclude-session", "--session", "--in"];
 
 /// 切分好的命令行：子命令、位置参数、按出现顺序的参数
 struct Tokens {
@@ -412,6 +419,7 @@ pub(crate) fn parse(args: Vec<String>, context: &ParseContext<'_>) -> Result<Par
                 sessions: tokens.values("--session"),
                 snippets: number_option(&tokens, "--snippets")?,
                 snippet_chars: number_option(&tokens, "--snippet-chars")?,
+                scopes: scopes(&tokens)?,
                 no_sync: tokens.flag("--no-sync"),
                 sync_timeout,
             })
@@ -510,6 +518,36 @@ fn show_args(tokens: &Tokens) -> Result<ShowArgs, CliError> {
         max_chars: number_option(tokens, "--max-chars")?.unwrap_or(SHOW_DEFAULT_MAX_CHARS),
         match_text,
     })
+}
+
+/// `--in`：每个值可用逗号连接多个范围，参数也可重复给出；`all` 等于三者全选。没给时是全部
+/// 范围。结果去重后按 [`SearchScope::ALL`] 的顺序排列（spec「设计 6」，D86）
+fn scopes(tokens: &Tokens) -> Result<Vec<SearchScope>, CliError> {
+    let values = tokens.values("--in");
+    if values.is_empty() {
+        return Ok(SearchScope::ALL.to_vec());
+    }
+    let mut chosen = Vec::new();
+    for raw in &values {
+        for name in raw.split(',') {
+            match name.trim() {
+                "text" => chosen.push(SearchScope::Text),
+                "tool" => chosen.push(SearchScope::Tool),
+                "agent" => chosen.push(SearchScope::Agent),
+                "all" => chosen.extend(SearchScope::ALL),
+                other => {
+                    return Err(CliError::usage(format!(
+                        "invalid --in `{other}`; expected text, tool, agent or all, \
+                         comma-separated"
+                    )))
+                }
+            }
+        }
+    }
+    Ok(SearchScope::ALL
+        .into_iter()
+        .filter(|scope| chosen.contains(scope))
+        .collect())
 }
 
 /// 非负整数参数；没给为 `None`

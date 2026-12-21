@@ -7,13 +7,17 @@
 //! 写出时不带 `--full` 就先换成精简档（[`Output::compact`]）：会话对象去掉 `summary`、
 //! `resumeCommand`，`createdAt` 只在没有 `lastActiveAt` 时保留，`sourcePath` 只在
 //! `show --session` 定位不到唯一一条记录时保留；摘录去掉 `highlights`。
+//!
+//! 范围标注（会话检索 CLI 召回补齐 spec「设计 6」，D87）两档都输出，缺省即正文：顶层 `in`、
+//! `textSessions`；命中的 `matchIn` 只列大于 0 的非正文范围；摘录的 `in` 在正文时省略，`agent`
+//! 只在子代理摘录上有。
 
 use std::io::{self, Write};
 
 use chrono::TimeZone;
 use serde::Serialize;
 
-use super::super::search::{ContentHit, IndexError};
+use super::super::search::{ContentHit, IndexError, ScopeMatches, SearchScope};
 use super::super::SessionMeta;
 
 /// 输出契约的版本，每个文档顶层的 `schemaVersion`。只在这里定义。
@@ -414,7 +418,14 @@ pub(crate) struct HighlightOut {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SnippetOut {
     pub message_index: usize,
+    /// `user`、`assistant`，工具行所在的消息不是 Agent 发的时为 `tool`
     pub role: String,
+    /// 摘录的范围；正文（[`SearchScope::Text`]）时为 `None`，不输出
+    #[serde(rename = "in", skip_serializing_if = "Option::is_none")]
+    pub scope: Option<SearchScope>,
+    /// 子代理摘录所在的转录（原样传给 `show --agent`）；其余范围没有
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     pub text: String,
     /// 只在 `--full` 下输出（为空时也输出 `[]`）
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -427,17 +438,44 @@ pub(crate) struct HitOut {
     #[serde(flatten)]
     pub session: SessionOut,
     pub match_count: usize,
+    /// 非正文范围里的命中消息数；全部命中都在正文时为 `None`，不输出
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_in: Option<MatchInOut>,
     /// `--snippets 0` 时没有这个键
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub snippets: Vec<SnippetOut>,
 }
 
+/// `hits[].matchIn`：`tool`、`agent` 范围的命中消息数，只列大于 0 的
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct MatchInOut {
+    #[serde(skip_serializing_if = "is_zero")]
+    pub tool: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub agent: usize,
+}
+
+impl MatchInOut {
+    /// 两个非正文范围都没有命中时为 `None`
+    fn of(matches: ScopeMatches) -> Option<Self> {
+        (matches.tool > 0 || matches.agent > 0).then_some(Self {
+            tool: matches.tool,
+            agent: matches.agent,
+        })
+    }
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
 impl HitOut {
-    /// 精简档：会话字段按 [`SessionOut::compact`]，摘录去掉 `highlights`
+    /// 精简档：会话字段按 [`SessionOut::compact`]，摘录去掉 `highlights`；范围标注两档都有
     fn compact(&self) -> Self {
         Self {
             session: self.session.compact(),
             match_count: self.match_count,
+            match_in: self.match_in,
             snippets: self
                 .snippets
                 .iter()
@@ -472,12 +510,15 @@ impl From<ContentHit> for HitOut {
         Self {
             session,
             match_count: hit.match_count,
+            match_in: MatchInOut::of(hit.scope_matches),
             snippets: hit
                 .snippets
                 .into_iter()
                 .map(|snippet| SnippetOut {
                     message_index: snippet.message_index,
                     role: snippet.role,
+                    scope: (snippet.scope != SearchScope::Text).then_some(snippet.scope),
+                    agent: snippet.agent,
                     text: snippet.text,
                     highlights: Some(
                         snippet
@@ -519,6 +560,9 @@ pub(crate) enum SyncState {
 pub(crate) struct SearchHead {
     pub query: String,
     pub rank: super::super::search::SearchRank,
+    /// 实际搜的范围，按 `text`、`tool`、`agent` 的顺序
+    #[serde(rename = "in")]
+    pub scopes: Vec<SearchScope>,
 }
 
 /// 结果里排在 `hits` 后面的字段
@@ -526,6 +570,8 @@ pub(crate) struct SearchHead {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SearchTail {
     pub total_sessions: usize,
+    /// `total_sessions` 里至少有一处正文命中的会话数；没搜 `text` 时为 0
+    pub text_sessions: usize,
     pub total_matches: usize,
     pub truncated: bool,
     pub sync: SyncState,

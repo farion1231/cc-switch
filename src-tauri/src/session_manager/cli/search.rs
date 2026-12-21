@@ -72,7 +72,7 @@ pub(crate) fn run(args: &SearchArgs, env: &Env<'_>) -> Result<SearchOut, CliErro
         rank: args.rank,
         snippets_per_session: args.snippets.unwrap_or(defaults.snippets_per_session),
         snippet_chars: args.snippet_chars.unwrap_or(defaults.snippet_chars),
-        scopes: defaults.scopes,
+        scopes: args.scopes.clone(),
     };
     let found = search::search_filtered(&args.query, &filter, args.limit, Access::ReadOnly)?;
     let Some(synced_at) = found.synced_at else {
@@ -93,10 +93,12 @@ pub(crate) fn run(args: &SearchArgs, env: &Env<'_>) -> Result<SearchOut, CliErro
         head: SearchHead {
             query: args.query.clone(),
             rank: found.rank,
+            scopes: args.scopes.clone(),
         },
         hits,
         tail: SearchTail {
             total_sessions: found.total_sessions,
+            text_sessions: found.text_sessions,
             total_matches: found.total_matches,
             truncated: found.truncated,
             sync,

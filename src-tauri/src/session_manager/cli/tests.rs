@@ -113,6 +113,90 @@ const ECHO_SUMMARY: &str = "The rollout goes on.";
 /// 夹具里扫描不完整的来源
 const INCOMPLETE: &str = "gemini";
 
+// 范围（`search --in`）用的夹具：`kappa` 只有正文命中；`delta` 在正文、工具痕迹（会话文件里的
+// 工具调用）、子代理转录（直接写进库的子来源）三个范围都有 `migrate` 的命中
+
+/// 只在正文里提到 `migrate` 的会话
+const KAPPA: Session<'static> = Session {
+    id: "kappa",
+    project_dir: "/w/docs",
+    title: "Docs plan",
+    last_active_at: 1_772_200_000_000,
+    lines: &[("user", "We migrate the docs after the release.")],
+};
+
+/// 三个范围都有命中的会话；工具记录由 [`delta_tool_records`] 接在这两条正文之后
+const DELTA: Session<'static> = Session {
+    id: "delta",
+    project_dir: "/w/tools",
+    title: "Schema change",
+    last_active_at: 1_772_250_000_000,
+    lines: &[
+        ("user", "Please migrate the index to the new schema."),
+        ("assistant", "Done: the index is unlocked now."),
+    ],
+};
+
+/// `delta` 的工具调用里带的令牌；入库前要被遮盖
+const DELTA_TOKEN: &str = "sk-ant-api03-Zq7XyLm4Np2Rt8Vw6Bc0Df5Gh";
+
+/// `delta` 的子代理转录的 `agent`
+const DELTA_AGENT: &str = "agent-a1";
+
+/// `delta` 接在正文之后的工具记录（消息序号 2–5）：一次 Bash 调用与它失败的结果（结果里有
+/// `migrate`），一次带令牌的 Bash 调用与它成功的结果（成功的结果不收录）
+fn delta_tool_records() -> Vec<Value> {
+    let record = |role: &str, content: Value| {
+        serde_json::json!({
+            "sessionId": DELTA.id,
+            "type": role,
+            "message": { "role": role, "content": content },
+        })
+    };
+    let call = |id: &str, command: String, description: &str| {
+        record(
+            "assistant",
+            serde_json::json!([{
+                "type": "tool_use",
+                "id": id,
+                "name": "Bash",
+                "input": { "command": command, "description": description },
+            }]),
+        )
+    };
+    let result = |id: &str, text: &str, is_error: bool| {
+        record(
+            "user",
+            serde_json::json!([{
+                "type": "tool_result",
+                "tool_use_id": id,
+                "content": text,
+                "is_error": is_error,
+            }]),
+        )
+    };
+    vec![
+        call(
+            "toolu_1",
+            "cargo run --bin schema-step".into(),
+            "apply the new schema",
+        ),
+        result(
+            "toolu_1",
+            "error: cannot migrate while the index is locked",
+            true,
+        ),
+        call(
+            "toolu_2",
+            format!(
+                "curl -H \"Authorization: Bearer {DELTA_TOKEN}\" https://deploy.example.com/hook"
+            ),
+            "notify the deploy hook",
+        ),
+        result("toolu_2", "ok", false),
+    ]
+}
+
 struct Fixture {
     home: TestHome,
     config: tempfile::TempDir,
@@ -165,14 +249,13 @@ impl Fixture {
 
     /// 同 [`Fixture::add`]，会话文件名用 `file`（同一个会话 id 可以有几个文件）
     fn add_file(&self, file: &str, session: &Session<'_>) -> SessionMeta {
-        let dir = self
-            .home
-            .path()
-            .join(".claude")
-            .join("projects")
-            .join(format!("-w-{file}"));
-        std::fs::create_dir_all(&dir).expect("session dir");
-        let path = dir.join(format!("{file}.jsonl"));
+        self.add_records(file, session, &[])
+    }
+
+    /// 同 [`Fixture::add_file`]，`session.lines` 之后再写 `extra` 里的原始记录
+    fn add_records(&self, file: &str, session: &Session<'_>, extra: &[Value]) -> SessionMeta {
+        let path = self.session_path(file);
+        std::fs::create_dir_all(path.parent().unwrap()).expect("session dir");
         let body: String = session
             .lines
             .iter()
@@ -187,9 +270,9 @@ impl Fixture {
                     "type": role,
                     "message": { "role": role, "content": content },
                 })
-                .to_string()
-                    + "\n"
             })
+            .chain(extra.iter().cloned())
+            .map(|record| record.to_string() + "\n")
             .collect();
         std::fs::write(&path, body).expect("write session");
         let meta = SessionMeta {
@@ -205,6 +288,59 @@ impl Fixture {
         };
         self.sessions.borrow_mut().push(meta.clone());
         meta
+    }
+
+    /// 会话文件 `file` 在临时 home 里的路径
+    fn session_path(&self, file: &str) -> PathBuf {
+        self.home
+            .path()
+            .join(".claude")
+            .join("projects")
+            .join(format!("-w-{file}"))
+            .join(format!("{file}.jsonl"))
+    }
+
+    /// 范围用的会话：`kappa`，以及带工具记录的 `delta`
+    fn add_kappa_and_delta(&self) {
+        self.add(&KAPPA);
+        self.add_records(DELTA.id, &DELTA, &delta_tool_records());
+    }
+
+    /// 给 `delta` 写一份子代理转录（子来源，进 `agent_*`）。同步会清掉扫描里没有的子来源，所以
+    /// 在同步之后写，之后的搜索带 `--no-sync`
+    fn add_delta_agent(&self) {
+        let parent = self.session_path(DELTA.id);
+        let child = parent
+            .with_extension("")
+            .join("subagents")
+            .join(format!("{DELTA_AGENT}.jsonl"));
+        let rows = [
+            (0, "user", "Find every caller that would migrate the index."),
+            (1, "assistant", "Two callers migrate it: open and rebuild."),
+        ]
+        .into_iter()
+        .map(|(index, role, text)| index::MessageRow {
+            index,
+            role,
+            text: text.to_string(),
+        })
+        .collect();
+        let mut writer = index::SessionIndex::open(&self.index_path()).expect("open index");
+        writer
+            .write_source(
+                "claude",
+                &child.to_string_lossy(),
+                index::StoredFingerprint {
+                    modified_ns: Some(1),
+                    len: 1,
+                },
+                &index::SourceRows::Child {
+                    parent_path: parent.to_string_lossy().into_owned(),
+                    agent: DELTA_AGENT.to_string(),
+                    text: rows,
+                },
+            )
+            .expect("write the subagent transcript");
     }
 
     /// 两档输出与 golden 用的另三条会话：同 id 组 `echo`（`echo-1` 带 `summary`、`echo-2`），
@@ -244,6 +380,21 @@ impl Fixture {
         };
         self.sessions.borrow_mut().push(meta.clone());
         meta
+    }
+
+    /// 同一个会话 id 只留最后加入的那条记录（重写了会话文件之后用）
+    fn remove_duplicate_of(&self, session_id: &str) {
+        let mut sessions = self.sessions.borrow_mut();
+        let last = sessions
+            .iter()
+            .rposition(|meta| meta.session_id == session_id)
+            .expect("a session with this id");
+        let mut index = 0;
+        sessions.retain(|meta| {
+            let keep = meta.session_id != session_id || index == last;
+            index += 1;
+            keep
+        });
     }
 
     /// 让扫描不再返回这个会话
@@ -643,6 +794,43 @@ fn search_outputs_match_golden() {
     fx.assert_golden("search.jsonl", &jsonl);
     let summary: Value = serde_json::from_str(jsonl.stdout.lines().last().unwrap()).unwrap();
     assert_eq!(summary["sync"], "completed");
+}
+
+/// 范围用的夹具：基础三条会话加 `kappa`、`delta`，同步后写上 `delta` 的子代理转录
+fn scoped_fixture() -> Fixture {
+    let fx = Fixture::new();
+    fx.add_kappa_and_delta();
+    fx.sync();
+    fx.add_delta_agent();
+    fx
+}
+
+#[test]
+#[serial]
+fn search_scope_outputs_match_golden() {
+    if skip() {
+        return;
+    }
+    let fx = scoped_fixture();
+    // 两档各一份：`delta` 的三条摘录分别来自正文、工具痕迹、子代理转录
+    let run = fx.run(&["search", "migrate", "--no-sync"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    fx.assert_golden("search_scopes.json", &run);
+    let full = fx.run(&["--full", "search", "migrate", "--no-sync"]);
+    assert_eq!(full.code, 0, "{}", full.stdout);
+    fx.assert_golden("search_scopes_full.json", &full);
+    for doc in [run.json(), full.json()] {
+        let scopes: Vec<Value> = doc["hits"][0]["snippets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|snippet| snippet.get("in").cloned().unwrap_or(Value::Null))
+            .collect();
+        assert_eq!(
+            scopes,
+            [Value::Null, Value::from("tool"), Value::from("agent")]
+        );
+    }
 }
 
 #[test]
@@ -1478,6 +1666,266 @@ fn snippet_count_and_length_are_adjustable() {
     // 不带这两个参数与带上默认值的输出逐字节相同
     let explicit = search(&["--snippets", "3", "--snippet-chars", "120"]);
     assert_eq!(explicit.stdout, default.stdout);
+}
+
+// ── 范围：`--in` 与来源标注 ─────────────────────────────────────────────
+
+/// 结果里与范围无关、`--in text` 必须与本 spec 之前相同的部分
+fn hits_and_totals(run: &Run) -> (Value, Value, Value) {
+    let doc = run.json();
+    (
+        doc["hits"].clone(),
+        doc["totalSessions"].clone(),
+        doc["totalMatches"].clone(),
+    )
+}
+
+#[test]
+#[serial]
+fn search_defaults_to_every_scope_and_in_narrows_it() {
+    if skip() {
+        return;
+    }
+    // 本 spec 之前：索引里只有正文。先只写 `delta` 的两条正文消息（工具记录接在它们之后，
+    // 加上去不改变正文消息的序号），记下各个查询的结果
+    let fx = Fixture::new();
+    fx.add(&KAPPA);
+    fx.add(&DELTA);
+    fx.sync();
+    let queries = ["migrate", "index", "rollout", "mi"];
+    let search = |extra: &[&str], query: &str| {
+        let mut args = vec!["search", query, "--no-sync"];
+        args.extend_from_slice(extra);
+        let run = fx.run(&args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stdout);
+        run
+    };
+    let before: Vec<_> = queries
+        .iter()
+        .map(|query| hits_and_totals(&search(&[], query)))
+        .collect();
+
+    // 加上工具记录与子代理转录
+    fx.add_records(DELTA.id, &DELTA, &delta_tool_records());
+    fx.remove_duplicate_of(DELTA.id);
+    fx.sync();
+    fx.add_delta_agent();
+
+    for (query, before) in queries.iter().zip(&before) {
+        // 默认搜三个范围
+        let default = search(&[], query);
+        assert_eq!(
+            default.json()["in"],
+            serde_json::json!(["text", "tool", "agent"]),
+            "{query}"
+        );
+        // `--in text` 与本 spec 之前相同
+        let text = search(&["--in", "text"], query);
+        assert_eq!(text.json()["in"], serde_json::json!(["text"]));
+        assert_eq!(&hits_and_totals(&text), before, "{query}");
+        // 逗号连接与重复给出等价，顺序与重复无关；`all` 是三者全选
+        let joined = search(&["--in", "tool,agent"], query);
+        assert_eq!(joined.json()["in"], serde_json::json!(["tool", "agent"]));
+        for same in [
+            &["--in", "tool", "--in", "agent"][..],
+            &["--in", "agent,tool"],
+            &["--in", "agent", "--in", "tool,agent"],
+        ] {
+            assert_eq!(search(same, query).stdout, joined.stdout, "{same:?}");
+        }
+        for all in [
+            &["--in", "all"][..],
+            &["--in", "text,tool,agent"],
+            &["--in", "tool,all"],
+        ] {
+            assert_eq!(search(all, query).stdout, default.stdout, "{all:?}");
+        }
+    }
+    // 三个范围都搜到的比只搜正文多
+    let default = search(&[], "migrate").json();
+    let text = search(&["--in", "text"], "migrate").json();
+    assert_eq!(text["totalMatches"], 2);
+    assert_eq!(default["totalMatches"], 5);
+
+    for bad in ["nope", "", "text,", "Text", "output"] {
+        let run = fx.run(&["search", "migrate", "--no-sync", "--in", bad]);
+        run.assert_error("usage", 2);
+        assert!(run.stdout.contains("--in"), "{bad:?}: {}", run.stdout);
+    }
+    let cwd = Path::new("/work");
+    let Ok(Parsed::Run(invocation)) = parse(&["search", "q"], cwd, 0) else {
+        panic!("parse failed");
+    };
+    let Command::Search(parsed) = invocation.command else {
+        panic!("not a search");
+    };
+    assert_eq!(parsed.scopes, index::SearchScope::ALL);
+    let help = fx.run_raw(&["--help"]).stdout;
+    assert!(help.contains("--in <scopes>"), "{help}");
+}
+
+#[test]
+#[serial]
+fn snippets_are_labelled_with_their_scope() {
+    if skip() {
+        return;
+    }
+    let fx = scoped_fixture();
+    for tier in [&[][..], &["--full"]] {
+        let mut args = vec!["search", "migrate", "--no-sync"];
+        args.extend_from_slice(tier);
+        let run = fx.run(&args);
+        assert_eq!(run.code, 0, "{}", run.stdout);
+        let doc = run.json();
+        assert_eq!(run.session_ids("hits"), ["delta", "kappa"]);
+        assert_eq!(doc["totalSessions"], 2);
+        assert_eq!(doc["textSessions"], 2);
+
+        // delta：正文 1 条、工具 1 条、子代理 2 条
+        let delta = &doc["hits"][0];
+        assert_eq!(delta["matchCount"], 4);
+        assert_eq!(delta["matchIn"], serde_json::json!({"tool": 1, "agent": 2}));
+        let snippets = delta["snippets"].as_array().unwrap();
+        assert_eq!(snippets.len(), 3);
+        // 正文摘录没有 `in`、`agent` 键
+        assert!(snippets[0].get("in").is_none(), "{}", snippets[0]);
+        assert!(snippets[0].get("agent").is_none());
+        assert_eq!(snippets[0]["messageIndex"], 0);
+        assert_eq!(snippets[0]["role"], "user");
+        // 工具摘录：失败的工具结果，所在消息不是 Agent 发的，`role` 为 `tool`
+        assert_eq!(snippets[1]["in"], "tool");
+        assert_eq!(snippets[1]["role"], "tool");
+        assert_eq!(snippets[1]["messageIndex"], 3);
+        assert!(snippets[1].get("agent").is_none());
+        assert!(snippets[1]["text"].as_str().unwrap().contains("[error]"));
+        // 子代理摘录：带 `agent`，`messageIndex` 是那份转录里的序号（最近的在前）
+        assert_eq!(snippets[2]["in"], "agent");
+        assert_eq!(snippets[2]["agent"], DELTA_AGENT);
+        assert_eq!(snippets[2]["messageIndex"], 1);
+        assert_eq!(snippets[2]["role"], "assistant");
+
+        // kappa：全是正文命中，没有 `matchIn` 键
+        let kappa = &doc["hits"][1];
+        assert_eq!(kappa["matchCount"], 1);
+        assert!(kappa.get("matchIn").is_none(), "{kappa}");
+        assert!(kappa["snippets"][0].get("in").is_none());
+    }
+
+    // 只搜非正文范围：`matchIn` 等于 `matchCount`，`textSessions` 为 0
+    let run = fx.run(&["search", "migrate", "--no-sync", "--in", "tool,agent"]);
+    let doc = run.json();
+    assert_eq!(run.session_ids("hits"), ["delta"]);
+    assert_eq!(doc["textSessions"], 0);
+    assert_eq!(doc["totalSessions"], 1);
+    assert_eq!(doc["hits"][0]["matchCount"], 3);
+    assert_eq!(
+        doc["hits"][0]["matchIn"],
+        serde_json::json!({"tool": 1, "agent": 2})
+    );
+    // `matchIn` 只列大于 0 的范围
+    let tool = fx
+        .run(&["search", "migrate", "--no-sync", "--in", "tool"])
+        .json();
+    assert_eq!(tool["hits"][0]["matchIn"], serde_json::json!({"tool": 1}));
+    let agent = fx
+        .run(&["search", "migrate", "--no-sync", "--in", "agent"])
+        .json();
+    assert_eq!(agent["hits"][0]["matchIn"], serde_json::json!({"agent": 2}));
+    // 只搜正文：没有 `matchIn`、摘录没有 `in`
+    let text = fx
+        .run(&["search", "migrate", "--no-sync", "--in", "text"])
+        .json();
+    assert_eq!(text["textSessions"], 2);
+    for hit in text["hits"].as_array().unwrap() {
+        assert!(hit.get("matchIn").is_none(), "{hit}");
+        for snippet in hit["snippets"].as_array().unwrap() {
+            assert!(snippet.get("in").is_none(), "{snippet}");
+        }
+    }
+
+    // `textSessions` 是截断前的统计，受过滤条件影响
+    let limited = fx
+        .run(&["search", "migrate", "--no-sync", "--limit", "1"])
+        .json();
+    assert_eq!(limited["textSessions"], 2);
+    assert_eq!(limited["truncated"], true);
+    let filtered = fx
+        .run(&["search", "migrate", "--no-sync", "--project", "/w/docs"])
+        .json();
+    assert_eq!(filtered["textSessions"], 1);
+    assert_eq!(filtered["totalSessions"], 1);
+
+    // JSONL：顶层的 `in`、`textSessions` 在最后一行的汇总里，结果行里没有
+    let jsonl = fx.run(&["search", "migrate", "--no-sync", "--jsonl"]);
+    let lines: Vec<Value> = jsonl
+        .stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let (summary, items) = lines.split_last().unwrap();
+    assert_eq!(summary["in"], serde_json::json!(["text", "tool", "agent"]));
+    assert_eq!(summary["textSessions"], 2);
+    assert_eq!(
+        items[0]["matchIn"],
+        serde_json::json!({"tool": 1, "agent": 2})
+    );
+    for item in items {
+        assert!(item.get("textSessions").is_none() && item.get("in").is_none());
+    }
+
+    // 键的顺序：顶层 `in` 紧跟 `rank`，`textSessions` 紧跟 `totalSessions`；摘录里
+    // `role`、`in`、`agent`、`text`；命中里 `matchCount`、`matchIn`、`snippets`
+    let stdout = fx.run(&["search", "migrate", "--no-sync"]).stdout;
+    for ordered in [
+        r#""rank":"recent","in":["text","tool","agent"],"hits":"#,
+        r#""totalSessions":2,"textSessions":2,"totalMatches":5,"#,
+        r#""role":"assistant","in":"agent","agent":"agent-a1","text":"#,
+        r#""matchCount":4,"matchIn":{"tool":1,"agent":2},"snippets":"#,
+    ] {
+        assert!(stdout.contains(ordered), "{ordered} not in {stdout}");
+    }
+}
+
+#[test]
+#[serial]
+fn show_tool_rows_are_redacted() {
+    if skip() {
+        return;
+    }
+    // `search` 部分（T08）：夹具里带令牌的命令在 `search --in tool` 的输出里不含原值。
+    // `show --tools` 部分随 `show` 的改动补上
+    let fx = scoped_fixture();
+    for args in [
+        &["search", "deploy", "--no-sync", "--in", "tool"][..],
+        &[
+            "search",
+            "Authorization",
+            "--no-sync",
+            "--in",
+            "tool",
+            "--full",
+        ],
+        &["search", "Bearer", "--no-sync", "--snippet-chars", "2000"],
+    ] {
+        let run = fx.run(args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stdout);
+        assert_eq!(run.session_ids("hits"), ["delta"], "{args:?}");
+        let snippet = &run.json()["hits"][0]["snippets"][0];
+        assert_eq!(snippet["in"], "tool", "{args:?}");
+        let text = snippet["text"].as_str().unwrap();
+        assert!(text.contains("[REDACTED]"), "{args:?}: {text}");
+        assert!(text.contains("Bearer"), "{args:?}: {text}");
+        assert!(
+            !run.stdout.contains(DELTA_TOKEN),
+            "{args:?}: {}",
+            run.stdout
+        );
+        assert!(!run.stdout.contains("Zq7XyLm4"), "{args:?}: {}", run.stdout);
+    }
+    // 令牌本身搜不到
+    let run = fx.run(&["search", "Zq7XyLm4", "--no-sync"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(run.json()["totalSessions"], 0);
 }
 
 #[test]
