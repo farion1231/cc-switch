@@ -13,6 +13,9 @@ import type {
 } from "@/types/proxy";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { getAppLabel } from "@/config/appConfig";
+import { appHas } from "@/config/appSpecs";
+import type { AppId } from "@/lib/api";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 
 export const proxyKeys = {
   status: ["proxyStatus"] as const,
@@ -119,22 +122,37 @@ export function useSetProxyStackMember() {
       enabled: boolean;
     }) => proxyApi.setProxyStackMember(appType, providerId, enabled),
     onSuccess: (notice, variables) => {
-      toast.success(
-        t(
-          // 这两个客户端只在启动时读配置（Desktop 的模型列表写在配置里）
-          variables.appType === "codex" ||
-            variables.appType === "claude-desktop"
-            ? "provider.stackSaved"
-            : "provider.stackSavedLive",
-          { client: getAppLabel(variables.appType) },
-        ),
-        {
-          description: variables.enabled
-            ? t("provider.stackReselectHint")
-            : undefined,
-          closeButton: true,
-        },
+      const stackMessage = t(
+        // 这两个客户端只在启动时读配置（Desktop 的模型列表写在配置里）
+        variables.appType === "codex" || variables.appType === "claude-desktop"
+          ? "provider.stackSaved"
+          : "provider.stackSavedLive",
+        { client: getAppLabel(variables.appType) },
       );
+      const stackOptions = {
+        description: variables.enabled
+          ? t("provider.stackReselectHint")
+          : undefined,
+        closeButton: true,
+      };
+      if (
+        appHas(variables.appType, "desktopApp") &&
+        appHas(variables.appType, "restartToApply")
+      ) {
+        showDesktopRestartableToast({
+          app: variables.appType as AppId,
+          message: stackMessage,
+          t,
+          options: stackOptions,
+          queryClient,
+          requireRunning: false,
+          appendRestartHint:
+            variables.appType !== "codex" &&
+            variables.appType !== "claude-desktop",
+        });
+      } else {
+        toast.success(stackMessage, stackOptions);
+      }
       if (notice) {
         toast.warning(t(`provider.${notice}`), { closeButton: true });
       }
@@ -170,7 +188,14 @@ export function useAdoptCodexStackCatalog() {
   return useMutation({
     mutationFn: () => proxyApi.adoptCodexStackCatalog(),
     onSuccess: (notice) => {
-      toast.success(t("provider.adoptCatalogDone"), { closeButton: true });
+      showDesktopRestartableToast({
+        app: "codex",
+        message: t("provider.adoptCatalogDone"),
+        t,
+        options: { closeButton: true },
+        queryClient,
+        requireRunning: false,
+      });
       if (notice) {
         toast.warning(t(`provider.${notice}`), { closeButton: true });
       }

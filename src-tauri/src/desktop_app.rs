@@ -4,9 +4,7 @@
 //! 误报「未安装」；Antigravity 和 DeepSeek Harness 则是命令行之外另有桌面版，还要显示路径和版本。
 
 use serde::Serialize;
-#[cfg(any(windows, target_os = "linux", test))]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// 「应用」页桌面版子行的数据。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -51,7 +49,7 @@ pub fn is_installed(product_name: &str) -> bool {
     }
     #[cfg(windows)]
     {
-        !read_uninstall_entries(product_name).is_empty()
+        !read_windows_uninstall_entries(|name| is_display_name_of(name, product_name)).is_empty()
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
@@ -60,18 +58,34 @@ pub fn is_installed(product_name: &str) -> bool {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn is_macos_bundle(path: &Path) -> bool {
+    path.is_dir() && path.join("Contents/Info.plist").is_file()
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn find_macos_bundle_in(
+    dirs: &[PathBuf],
+    bundle_name: &str,
+    predicate: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    dirs.iter()
+        .map(|dir| dir.join(bundle_name))
+        .find(|bundle| is_macos_bundle(bundle) && predicate(bundle))
+}
+
 #[cfg(target_os = "macos")]
 fn bundle_in(applications: &[PathBuf], product_name: &str) -> bool {
     let bundle = format!("{product_name}.app");
     applications
         .iter()
-        .any(|dir| dir.join(&bundle).join("Contents/Info.plist").is_file())
+        .any(|dir| is_macos_bundle(&dir.join(&bundle)))
 }
 
 /// 卸载注册表里的一项。
 #[cfg(any(windows, test))]
 #[derive(Debug, Clone, Default)]
-struct UninstallEntry {
+pub(crate) struct UninstallEntry {
     display_name: String,
     display_version: Option<String>,
     display_icon: Option<String>,
@@ -80,7 +94,9 @@ struct UninstallEntry {
 }
 
 #[cfg(windows)]
-fn read_uninstall_entries(product_name: &str) -> Vec<UninstallEntry> {
+pub(crate) fn read_windows_uninstall_entries(
+    predicate: impl Fn(&str) -> bool,
+) -> Vec<UninstallEntry> {
     use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
     use winreg::RegKey;
 
@@ -108,9 +124,7 @@ fn read_uninstall_entries(product_name: &str) -> Vec<UninstallEntry> {
                 continue;
             };
             let value = |name: &str| item.get_value::<String, _>(name).ok();
-            let Some(display_name) =
-                value("DisplayName").filter(|name| is_display_name_of(name, product_name))
-            else {
+            let Some(display_name) = value("DisplayName").filter(|name| predicate(name)) else {
                 continue;
             };
             entries.push(UninstallEntry {
@@ -128,7 +142,7 @@ fn read_uninstall_entries(product_name: &str) -> Vec<UninstallEntry> {
 /// 卸载列表里的显示名是不是这个应用：产品名本身，或后面只跟 `Desktop` 或版本号
 /// （electron-builder 默认写 `ZCode 4.0.0`）。`WorkBuddy AI 5.9.4` 是另一个应用，数据目录也不同，不能算成 WorkBuddy。
 #[cfg(any(windows, test))]
-fn is_display_name_of(display_name: &str, product_name: &str) -> bool {
+pub(crate) fn is_display_name_of(display_name: &str, product_name: &str) -> bool {
     let name = display_name.trim().to_ascii_lowercase();
     let Some(rest) = name.strip_prefix(&product_name.to_ascii_lowercase()) else {
         return false;
@@ -286,7 +300,7 @@ pub(crate) fn detect(product_name: &str, windows_dir: &str) -> Option<DetectedAp
         .collect();
         detect_windows(
             product_name,
-            &read_uninstall_entries(product_name),
+            &read_windows_uninstall_entries(|name| is_display_name_of(name, product_name)),
             &default_exes,
         )
     }
@@ -308,9 +322,178 @@ pub(crate) fn sanitize_version(raw: &str) -> Option<String> {
     .then(|| version.to_string())
 }
 
+#[cfg(windows)]
+pub(crate) fn windows_package_roots(filter: impl Fn(&str) -> bool) -> Vec<(String, PathBuf)> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    const SUBKEY: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    let Ok(parent) = RegKey::predef(HKEY_CURRENT_USER).open_subkey(SUBKEY) else {
+        return Vec::new();
+    };
+    let mut packages = Vec::new();
+    for full_name in parent.enum_keys().flatten() {
+        if !filter(&full_name) {
+            continue;
+        }
+        let Ok(item) = parent.open_subkey(&full_name) else {
+            continue;
+        };
+        let Ok(root) = item.get_value::<String, _>("PackageRootFolder") else {
+            continue;
+        };
+        let trimmed = root.trim();
+        if !trimmed.is_empty() {
+            packages.push((full_name, PathBuf::from(trimmed)));
+        }
+    }
+    packages
+}
+
+#[cfg(any(windows, test))]
+fn split_windows_path(path: &str) -> (Option<&str>, &str) {
+    let trimmed = path.trim_end_matches(['\\', '/']);
+    match trimmed.rfind(['\\', '/']) {
+        Some(idx) => {
+            let parent = &trimmed[..idx];
+            let name = &trimmed[idx + 1..];
+            let parent = if parent.is_empty() {
+                None
+            } else if parent.ends_with(':') {
+                Some(&trimmed[..=idx])
+            } else {
+                Some(parent)
+            };
+            (parent, name)
+        }
+        None => (None, trimmed),
+    }
+}
+
+#[cfg(any(windows, test))]
+fn parse_display_icon_exe(raw: &str, exe_names: &[&str]) -> Option<PathBuf> {
+    let trimmed = unquote(raw);
+    let path_str = match trimmed.rsplit_once(',') {
+        Some((head, idx))
+            if !idx.is_empty()
+                && idx
+                    .trim()
+                    .trim_start_matches('-')
+                    .chars()
+                    .all(|c| c.is_ascii_digit()) =>
+        {
+            unquote(head)
+        }
+        _ => trimmed,
+    };
+    if path_str.is_empty() {
+        return None;
+    }
+    let (_, file_name) = split_windows_path(path_str);
+    exe_names
+        .iter()
+        .any(|expected| file_name.eq_ignore_ascii_case(expected))
+        .then(|| PathBuf::from(path_str))
+}
+
+#[cfg(any(windows, test))]
+fn join_windows_path(dir: &str, child: &str) -> PathBuf {
+    let trimmed = dir.trim_end_matches(['\\', '/']);
+    if trimmed.is_empty() {
+        PathBuf::from(child)
+    } else {
+        PathBuf::from(format!("{trimmed}\\{child}"))
+    }
+}
+
+#[cfg(any(windows, test))]
+fn parse_uninstall_dir(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let exe_str = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split_once('"')?.0
+    } else if let Some(idx) = trimmed.to_ascii_lowercase().find(".exe") {
+        &trimmed[..idx + 4]
+    } else {
+        trimmed.split_whitespace().next()?
+    };
+    split_windows_path(exe_str).0
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn windows_exe_candidates_from_uninstall(
+    entry: &UninstallEntry,
+    exe_names: &[&str],
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let mut push_unique = |path: PathBuf| {
+        if !candidates.contains(&path) {
+            candidates.push(path);
+        }
+    };
+    if let Some(icon_exe) = entry
+        .display_icon
+        .as_deref()
+        .and_then(|raw| parse_display_icon_exe(raw, exe_names))
+    {
+        push_unique(icon_exe);
+    }
+    for dir in [
+        entry
+            .install_location
+            .as_deref()
+            .map(unquote)
+            .filter(|s| !s.is_empty()),
+        entry
+            .uninstall_string
+            .as_deref()
+            .and_then(parse_uninstall_dir),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for exe in exe_names {
+            push_unique(join_windows_path(dir, exe));
+        }
+    }
+    candidates
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uninstall_entry_collects_icon_install_and_uninstall_candidates() {
+        let entry = UninstallEntry {
+            display_icon: Some(r#""D:\Apps\Claude\Claude.exe",0"#.to_string()),
+            install_location: Some(r#""D:\Apps\Claude""#.to_string()),
+            uninstall_string: Some(r#""D:\Apps\Claude\Uninstall.exe" /S"#.to_string()),
+            ..Default::default()
+        };
+        let candidates = windows_exe_candidates_from_uninstall(&entry, &["Claude.exe"]);
+        assert_eq!(
+            candidates,
+            vec![PathBuf::from(r"D:\Apps\Claude\Claude.exe")]
+        );
+
+        let distinct = UninstallEntry {
+            display_icon: Some(r#""D:\Icon\Claude\Claude.exe",0"#.to_string()),
+            install_location: Some(r#""D:\Install\Claude""#.to_string()),
+            uninstall_string: Some(r#""D:\Uninstall\Claude\Uninstall.exe" /S"#.to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            windows_exe_candidates_from_uninstall(&distinct, &["Claude.exe"]),
+            vec![
+                PathBuf::from(r"D:\Icon\Claude\Claude.exe"),
+                PathBuf::from(r"D:\Install\Claude\Claude.exe"),
+                PathBuf::from(r"D:\Uninstall\Claude\Claude.exe"),
+            ]
+        );
+    }
 
     #[test]
     fn display_name_matches_the_product_with_or_without_a_version() {
@@ -334,7 +517,8 @@ mod tests {
         let other = contents(&dirs[0], "WorkBuddy AI.app");
         std::fs::create_dir_all(&other).unwrap();
         std::fs::write(other.join("Info.plist"), "").unwrap();
-        assert!(!bundle_in(&dirs, "WorkBuddy"));
+        assert!(!is_macos_bundle(&dirs[0].join("WorkBuddy.app")));
+        assert!(is_macos_bundle(&dirs[0].join("WorkBuddy AI.app")));
 
         let installed = contents(&dirs[1], "WorkBuddy.app");
         std::fs::create_dir_all(&installed).unwrap();

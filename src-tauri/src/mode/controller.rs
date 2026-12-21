@@ -1751,28 +1751,36 @@ pub async fn resync_codex_proxy(state: &AppState) -> Result<(), String> {
 }
 
 /// 路由供应商的行或代理地址变了：按新契约重写客户端（契约没变就什么都不做）。调用方
-/// 持有切换锁。
-pub async fn resync_route_locked(state: &AppState, app: &AppType) -> Result<(), String> {
+/// 持有切换锁。返回客户端配置文件是否发生变化。
+pub async fn resync_route_locked(state: &AppState, app: &AppType) -> Result<bool, String> {
     let Some((_, route)) = attached_route(state, app)? else {
-        return Ok(());
+        return Ok(false);
     };
-    switch_route_locked(state, app, &route).await.map(|_| ())
+    switch_route_locked(state, app, &route)
+        .await
+        .map(|result| result.client_config_changed)
 }
 
 /// 代理模式下存好了 `provider` 的行：它是代理路由时按新行重写代理契约；在 Stack 名单里时，
 /// 它发布的模型、窗口在契约里，按当前路由重算。契约没变就不碰客户端文件，其余情况什么
-/// 都不做。调用方持有切换锁。
+/// 都不做。调用方持有切换锁。返回客户端配置是否发生变化（Antigravity 路由模式切换模型
+/// 表也视为需要重启桌面端）。
 pub async fn resync_saved_row_locked(
     state: &AppState,
     app: &AppType,
     provider: &Provider,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let mode = current::mode_state(app);
     if !mode.is_proxy() {
-        return Ok(());
+        return Ok(false);
     }
     if mode.routes_to(&provider.id) {
-        return switch_route_locked(state, app, provider).await.map(|_| ());
+        return switch_route_locked(state, app, provider)
+            .await
+            .map(|result| {
+                result.client_config_changed
+                    || (*app == AppType::Agy && result.kind == RouteSwitchKind::Route)
+            });
     }
     let in_stack = stack::is_member(app, &provider.id).unwrap_or_else(|error| {
         log::warn!("读取 {} 的 Stack 模型失败: {error}", app.as_str());
@@ -1781,12 +1789,12 @@ pub async fn resync_saved_row_locked(
     if in_stack {
         return resync_route_locked(state, app).await;
     }
-    Ok(())
+    Ok(false)
 }
 
 pub async fn resync_route(state: &AppState, app: &AppType) -> Result<(), String> {
     let _guard = lock_settled(state, app).await.map_err(|e| e.to_string())?;
-    resync_route_locked(state, app).await
+    resync_route_locked(state, app).await.map(|_| ())
 }
 
 /// 后台检查（CC Switch 启动时和之后每 15 分钟）：Codex 官方做路由、发布了 Stack 模型时，
@@ -1836,7 +1844,7 @@ async fn resync_codex_models(state: &AppState) -> Result<(), String> {
     let app = AppType::Codex;
     let _guard = lock_settled(state, &app).await.map_err(err)?;
     if current::is_proxy(&app) {
-        return resync_route_locked(state, &app).await;
+        return resync_route_locked(state, &app).await.map(|_| ());
     }
     let Some(provider) = direct_provider(state, &app)? else {
         return Ok(());

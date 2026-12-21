@@ -30,7 +30,12 @@ import {
 import { useModeActions } from "@/hooks/useModeActions";
 import { getRoutingReason } from "@/utils/routingReason";
 import { CODEX_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
-import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
+import {
+  routeSwitchNeedsRestart,
+  routeSwitchNotification,
+} from "@/utils/routeSwitchNotification";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
+import { DESKTOP_CAPABLE_APPS } from "@/lib/api/desktopApp";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
@@ -234,9 +239,24 @@ export function SwitchModePanel({
     try {
       const result = await proxyApi.setProxyRoute(app, provider.id);
       await queryClient.invalidateQueries({ queryKey: ["providers", app] });
-      toast.success(routeSwitchNotification(result, app, provider.name, t), {
-        closeButton: true,
-      });
+      const message = routeSwitchNotification(result, app, provider.name, t);
+      if (
+        DESKTOP_CAPABLE_APPS.has(app) &&
+        routeSwitchNeedsRestart(result, app)
+      ) {
+        showDesktopRestartableToast({
+          app,
+          message,
+          t,
+          options: { closeButton: true },
+          queryClient,
+          requireRunning: false,
+        });
+      } else {
+        toast.success(message, {
+          closeButton: true,
+        });
+      }
     } catch (error) {
       toast.error(
         t("mode.toast.failed", {
