@@ -7,7 +7,7 @@ description: Search and read the user's past AI coding agent conversations (Clau
 
 `cc-switch-sessions` is the command-line companion of CC Switch. It reads the history of conversations that the user had with AI coding agents on this machine, across agents (`providerId` tells which one), and prints JSON.
 
-Full options and the `--full` fields are in `reference.md`, or run `cc-switch-sessions docs reference`. This file (`cc-switch-sessions docs`) holds the workflow and the compact output fields. Together they are the authoritative JSON contract; a test checks them against the CLI's golden outputs.
+Full options and the `--full` fields are in `reference.md`, or run `cc-switch-sessions docs reference`. This file (`cc-switch-sessions docs`) holds the workflow and the compact output fields. Together they are the authoritative JSON contract.
 
 ## When to use it
 
@@ -24,8 +24,8 @@ Full options and the `--full` fields are in `reference.md`, or run `cc-switch-se
 ## Workflow: search, then show
 
 1. `cc-switch-sessions search <word> [--project .] [--provider claude] [--since 7d]`. Add `--exclude-session <your own sessionId>` when you run inside a session (it usually comes first: look for a `lastActiveAt` within minutes and excerpts that are this conversation).
-2. Pick a hit. Name its session: `--session <sessionId>`, or, when the hit has `sourcePath`, `--provider <providerId> --source <sourcePath>`. Take a `snippets[].messageIndex` (an excerpt with `agent` numbers the messages of that subagent transcript, not of the session).
-3. `cc-switch-sessions show --session <sessionId> --around <messageIndex> -n 0 --match <the same word>` reads that message (`-n 3` adds three on each side). Read on with `--from <nextFrom>` while `nextFrom` is present; `--tail -n 5` reads the end.
+2. Pick a hit. Name its session: `--session <sessionId>`, or, when the hit has `sourcePath`, `--provider <providerId> --source <sourcePath>`. Take a `snippets[].messageIndex`. If that excerpt has `agent`, add `--agent <agent>` (as is) in step 3: its `messageIndex` counts in that subagent transcript, not in the session.
+3. `cc-switch-sessions show --session <sessionId> [--agent <agent>] --around <messageIndex> -n 0 --match <the same word>` reads that message, a tool call or result included (`"in":"tool"`); `-n 3` adds three on each side. Read on with `--from <nextFrom>` while `nextFrom` is present; `--tail -n 5` reads the end. Add `--tools` to also see the tool calls and failed results between the messages.
 
 An excerpt without `in` is from the conversation, `"in":"tool"` from a tool call or result, `"in":"agent"` from a subagent. `matchIn` counts matches outside `text`; when it adds up to `matchCount`, the word was only touched while working (a command, an error, a subagent), never discussed. `textSessions` counts the sessions that discuss it; `--in text` keeps only those.
 
@@ -53,7 +53,7 @@ Output goes to stdout, compact, ending in a newline. Optional fields whose value
 | `list` | `--provider <id>`, `--project <dir>`, `--since <time>`, `--until <time>`, `--limit <n>` (50), `--offset <k>`, `--refresh` |
 | `sync` | none. Rescans sessions and updates the content index. Run it when `search` reports `index_not_built`. |
 | `search <query>` | the `list` filters, `--in <text,tool,agent\|all>` (all), `--limit <n>` (20, at most 200), `--rank <recent\|bm25>`, `--session <id>`, `--exclude-session <id>`, `--snippets <n>` (3), `--snippet-chars <n>` (120), `--no-sync`, `--sync-timeout <s>` (10) |
-| `show` | `--session <id>` or `--provider <id> --source <path>`; `--around <i>`, `--from <i>`, `--tail`, `-n <n>`, `--max-chars <n>` (2000), `--match <text>` |
+| `show` | `--session <id>` or `--provider <id> --source <path>`; `--agent <agent>`, `--tools`, `--around <i>`, `--from <i>`, `--tail`, `-n <n>`, `--max-chars <n>` (2000), `--match <text>` |
 
 `<time>` is RFC 3339, a date (`2026-03-06`, local midnight) or a relative value (`30m`, `24h`, `7d` ago). `--provider`, `--in`, `--session` and `--exclude-session` can repeat. `search` needs "message content search" turned on in CC Switch (Sessions page); it cannot be turned on from the command line. It brings the index up to date first when it can, and the result says how (`sync`, `stale`, `incomplete`). `show` reads the session file directly and does not need the index.
 
@@ -65,7 +65,7 @@ Current schema version: `2`
 
 Check it and fail loudly if it is not the one you were written for (`reference.md` says when it changes). With `--jsonl`, `list`, `search` and `show` print the result elements (`sessions`, `hits`, `messages`) one per line, then a summary line with `schemaVersion` and the other fields. All times are RFC 3339 local time with a UTC offset, to the second, and can be passed to `--since` / `--until`.
 
-The `Default` and `--full` columns say in which tier a field appears: `yes`, `no`, or the condition. `reference.md` lists the fields that only `--full` adds (`summary`, `resumeCommand`, `snippets[].highlights`).
+The `Default` and `--full` columns say in which tier a field appears: `yes`, `no`, or the condition. `reference.md` lists the fields that only `--full` adds (`summary`, `resumeCommand` outside `show`, `snippets[].highlights`).
 
 ### Output: envelope
 
@@ -132,17 +132,23 @@ An empty `hits` with no error means no match in the indexed text, which is not t
 
 Same in both tiers, apart from `session`.
 
+| Field | Type | Default | `--full` | Meaning |
+|---|---|---|---|---|
+| `session.resumeCommand` | string, optional | yes | yes | Resumes the session in its agent; run it in `projectDir`. |
+
 | Field | Type | Meaning |
 |---|---|---|
-| `session` | session | See above. |
-| `messages` | array | The selected messages, in order. |
-| `messages[].messageIndex` | number | Position in the whole session. |
-| `messages[].role` | `"user"` or `"assistant"` | |
+| `session` | session | See above. With `--agent`, still the session that started the subagent. |
+| `agent` | string, optional | The `--agent` given. |
+| `messages` | array | The selected messages, in order. With `--tools` a message with text and tool calls gives two elements, text first. |
+| `messages[].messageIndex` | number | Position in the whole session (with `--agent`, in that transcript). |
+| `messages[].role` | `"user"`, `"assistant"` or `"tool"` | `tool` for a tool result. |
+| `messages[].in` | `"tool"`, optional | The element holds the message's tool calls, failed results or subagent reports, redacted like `search`; absent for text. |
 | `messages[].text` | string | Possibly cut by `--max-chars`. |
 | `messages[].ts` | string, optional | Message time. |
 | `messages[].truncated` | boolean | True when `text` was cut by `--max-chars`. |
 | `messages[].textOffset` | number, optional | Present when `text` does not start at the message start (see `--match`): the character where the window starts. |
-| `totalMessages` | number | Visible messages in the session. |
+| `totalMessages` | number | Visible messages in the session (with `--tools`, also those with only tool calls). `-n` and `nextFrom` count messages too, not elements. |
 | `nextFrom` | number, optional | The `messageIndex` of the next visible message; pass it as `--from`. Never present with `--tail`. |
 
 ## Errors and exit codes

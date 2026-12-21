@@ -1892,8 +1892,8 @@ fn show_tool_rows_are_redacted() {
     if skip() {
         return;
     }
-    // `search` 部分（T08）：夹具里带令牌的命令在 `search --in tool` 的输出里不含原值。
-    // `show --tools` 部分随 `show` 的改动补上
+    // 夹具里带令牌的命令（`delta` 的 4 号消息）在 `search --in tool` 与 `show --tools` 的输出里
+    // 都不含原值
     let fx = scoped_fixture();
     for args in [
         &["search", "deploy", "--no-sync", "--in", "tool"][..],
@@ -1926,6 +1926,50 @@ fn show_tool_rows_are_redacted() {
     let run = fx.run(&["search", "Zq7XyLm4", "--no-sync"]);
     assert_eq!(run.code, 0, "{}", run.stdout);
     assert_eq!(run.json()["totalSessions"], 0);
+
+    // `show`：带 `--tools` 读整个会话，以及不带 `--tools` 以这条只有工具行的消息为中心；
+    // 不截断、两档都一样
+    for args in [
+        &["show", "--session", "delta", "--tools", "--max-chars", "0"][..],
+        &["show", "--session", "delta", "--tools", "--full"],
+        &["show", "--session", "delta", "--around", "4", "-n", "0"],
+        &[
+            "show",
+            "--session",
+            "delta",
+            "--around",
+            "4",
+            "-n",
+            "0",
+            "--max-chars",
+            "40",
+            "--match",
+            "Bearer",
+        ],
+    ] {
+        let run = fx.run(args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stdout);
+        let doc = run.json();
+        let row = doc["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|message| message["messageIndex"] == 4)
+            .unwrap_or_else(|| panic!("{args:?}: no message 4 in {}", run.stdout))
+            .clone();
+        assert_eq!(row["in"], "tool", "{args:?}");
+        assert_eq!(row["role"], "assistant", "{args:?}");
+        assert!(
+            row["text"].as_str().unwrap().contains("[REDACTED]"),
+            "{args:?}: {row}"
+        );
+        assert!(
+            !run.stdout.contains(DELTA_TOKEN),
+            "{args:?}: {}",
+            run.stdout
+        );
+        assert!(!run.stdout.contains("Zq7XyLm4"), "{args:?}: {}", run.stdout);
+    }
 }
 
 #[test]
@@ -2231,6 +2275,7 @@ fn default_output_is_compact_and_full_restores_every_field() {
         }
     }
     assert_eq!(show.code, 0, "{}", show.stdout);
+    // `show` 的会话在精简档也带 `resumeCommand`（D91）；`list` / `search` 的精简档不带
     assert_eq!(
         keys_of(&show.json()["session"]),
         [
@@ -2238,15 +2283,17 @@ fn default_output_is_compact_and_full_restores_every_field() {
             "sessionId",
             "title",
             "projectDir",
-            "lastActiveAt"
+            "lastActiveAt",
+            "resumeCommand"
         ]
     );
-    for run in [&list, &search, &show] {
+    for (run, resume) in [(&list, false), (&search, false), (&show, true)] {
         let mut keys = HashSet::new();
         all_keys(&run.json(), &mut keys);
-        for absent in ["summary", "resumeCommand", "highlights"] {
+        for absent in ["summary", "highlights"] {
             assert!(!keys.contains(absent), "`{absent}` in {}", run.stdout);
         }
+        assert_eq!(keys.contains("resumeCommand"), resume, "{}", run.stdout);
     }
 
     // --full：全部字段；可以出现在任何位置
@@ -2879,7 +2926,9 @@ fn help_and_version_print_to_stdout_and_exit_0() {
     let help = fx.run_raw(&["--help"]);
     assert_eq!(help.code, 0);
     assert!(help.stdout.contains("Usage: cc-switch-sessions"));
-    assert!(help.stdout.contains("--full"));
+    for option in ["--full", "--agent <agent>", "--tools"] {
+        assert!(help.stdout.contains(option), "{option}");
+    }
     assert!(help.stderr.is_empty());
     let version = fx.run_raw(&["--version"]);
     assert_eq!(version.code, 0);

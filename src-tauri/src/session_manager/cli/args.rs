@@ -75,7 +75,10 @@ show options (name the session with --provider and --source, or with --session):
   --provider <id>      Provider of the session (with --session: narrows the lookup)
   --source <path>      sourcePath from a list or search result
   --session <id>       Session id, looked up in the saved session list
-  --around <index>     Centre on this messageIndex (the next visible message if it is hidden)
+  --agent <agent>      Read this subagent transcript of the session (`agent` of an excerpt)
+  --tools              Also return tool rows (tool calls, failed results, subagent reports)
+  --around <index>     Centre on this messageIndex, returned even when it holds only tool calls
+                       (the next visible message if it holds neither text nor tool calls)
   --from <index>       Read forward from the first visible message at or after this messageIndex
   --tail               Read the last n visible messages
                        (--around, --from and --tail are mutually exclusive; default is --from 0)
@@ -200,6 +203,10 @@ pub(crate) struct ShowArgs {
     pub max_chars: usize,
     /// 被截断的消息把窗口移到第一处匹配附近
     pub match_text: Option<String>,
+    /// `--agent`：读这个会话的某份子代理转录（不透明标识，取自搜索摘录的 `agent`）
+    pub agent: Option<String>,
+    /// `--tools`：工具行也当作可见消息返回
+    pub tools: bool,
 }
 
 /// 解析时用到的外部状态
@@ -238,6 +245,8 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--offset", true),
     ("--max-chars", true),
     ("--match", true),
+    ("--agent", true),
+    ("--tools", false),
 ];
 
 /// 各子命令接受的参数（全局参数之外）
@@ -275,6 +284,8 @@ const SHOW_OPTIONS: &[&str] = &[
     "-n",
     "--max-chars",
     "--match",
+    "--agent",
+    "--tools",
 ];
 /// 可以重复给的参数
 const REPEATABLE: &[&str] = &["--provider", "--exclude-session", "--session", "--in"];
@@ -511,12 +522,23 @@ fn show_args(tokens: &Tokens) -> Result<ShowArgs, CliError> {
     if match_text.as_deref() == Some("") {
         return Err(CliError::usage("--match needs a non-empty text"));
     }
+    let agent = tokens.single("--agent");
+    if agent
+        .as_deref()
+        .is_some_and(|agent| agent.trim().is_empty())
+    {
+        return Err(CliError::usage(
+            "--agent needs the `agent` of a search excerpt",
+        ));
+    }
     Ok(ShowArgs {
         target,
         select,
         n,
         max_chars: number_option(tokens, "--max-chars")?.unwrap_or(SHOW_DEFAULT_MAX_CHARS),
         match_text,
+        agent,
+        tools: tokens.flag("--tools"),
     })
 }
 

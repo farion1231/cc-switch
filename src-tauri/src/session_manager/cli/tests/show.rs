@@ -2,7 +2,8 @@
 //! `sync` → `search` → `show --around` 的端到端用例。
 //!
 //! 夹具会话 `delta` 是手写的 Claude 会话文件，里面夹了一条只有工具调用的助手消息
-//! （不是可见消息），所以原始序号与可见序号不一样；重新生成 golden 的方法见上一层模块的说明。
+//! （不带 `--tools` 时不是可见消息），所以原始序号与可见序号不一样；重新生成 golden 的方法见
+//! 上一层模块的说明。`--tools`、中心消息总返回与 `--agent` 的用例在文件末尾。
 
 use std::path::PathBuf;
 
@@ -213,8 +214,8 @@ fn around_window_narrows_at_the_start_and_the_end_of_the_session() {
         indexes(&show(&["--around", "3", "-n", "50"])),
         [0, 1, 3, 4, 5, 6]
     );
-    // 指向不可见的 2 号：以它之后最近的可见消息（3 号）为中心
-    assert_eq!(indexes(&show(&["--around", "2", "-n", "1"])), [1, 3, 4]);
+    // 指向只有工具调用的 2 号：中心总返回它（工具行），邻居只取可见的正文消息
+    assert_eq!(indexes(&show(&["--around", "2", "-n", "1"])), [1, 2, 3]);
     // 窗口之后没有可见消息时没有 nextFrom
     assert!(show(&["--around", "3"]).json().get("nextFrom").is_none());
     // 之后没有可见消息
@@ -767,6 +768,43 @@ fn show_arguments_default_and_validate() {
         show_args(&["show", "--session", "s", "--around", "1", "-n", "0"]).n,
         0
     );
+    // --agent、--tools：默认没有、关；与两种指定会话的方式都能一起给
+    assert_eq!((source.agent, source.tools), (None, false));
+    let agent = show_args(&[
+        "show",
+        "--session",
+        "s",
+        "--agent",
+        "workflows/wf/agent-1",
+        "--tools",
+    ]);
+    assert_eq!(
+        (agent.agent.as_deref(), agent.tools),
+        (Some("workflows/wf/agent-1"), true)
+    );
+    let by_source = show_args(&[
+        "show",
+        "--provider",
+        "claude",
+        "--source",
+        "/p/a.jsonl",
+        "--agent=agent-1",
+    ]);
+    assert_eq!(by_source.agent.as_deref(), Some("agent-1"));
+    for bad in [
+        &["show", "--session", "s", "--agent", ""][..],
+        &["show", "--session", "s", "--agent", " "],
+        &["show", "--session", "s", "--agent", "a", "--agent", "b"],
+        &["show", "--session", "s", "--agent"],
+        &["show", "--session", "s", "--tools=1"],
+        &["show", "--session", "s", "--tools", "--tools"],
+        &["search", "q", "--tools"],
+        &["search", "q", "--agent", "a"],
+        &["list", "--agent", "a"],
+    ] {
+        let error = parse(bad).expect_err(&format!("{bad:?} should be rejected"));
+        assert_eq!(error.code.exit_code(), 2, "{bad:?}");
+    }
 }
 
 #[test]
@@ -1079,4 +1117,517 @@ fn times_are_rfc3339_with_the_local_offset() {
         candidates.iter().all(|c| is_time(&c["lastActiveAt"])),
         "{doc}"
     );
+}
+
+// ── `--tools`、中心消息总返回、`--agent`、精简档的 `resumeCommand`（召回补齐 spec「设计 6」）──
+
+/// 只有工具调用的助手消息
+fn tool_use(session_id: &str, id: &str, command: &str, description: &str) -> Value {
+    assistant(
+        session_id,
+        json!([tool_use_block(id, command, description)]),
+    )
+}
+
+fn tool_use_block(id: &str, command: &str, description: &str) -> Value {
+    json!({
+        "type": "tool_use",
+        "id": id,
+        "name": "Bash",
+        "input": { "command": command, "description": description },
+    })
+}
+
+/// 只有一个工具结果的用户消息
+fn tool_result(session_id: &str, id: &str, text: &str, is_error: bool) -> Value {
+    json!({
+        "sessionId": session_id,
+        "type": "user",
+        "message": {
+            "role": "user",
+            "content": [{
+                "type": "tool_result",
+                "tool_use_id": id,
+                "content": text,
+                "is_error": is_error,
+            }],
+        },
+    })
+}
+
+/// 七条消息：0、5、6 只有正文；1 既有正文又有工具调用；2 只有失败的工具结果（工具行，
+/// `role` 为 `tool`）；3 只有工具调用（工具行，`role` 为 `assistant`）；4 只有成功的工具结果
+/// （既无正文也无工具行）。不带 `--tools` 时可见的是 0、1、5、6，带时是 0、1、2、3、5、6
+fn add_tooly(fx: &Fixture) -> PathBuf {
+    add_raw(
+        fx,
+        "tooly",
+        "tooly",
+        DELTA_LAST_ACTIVE,
+        &[
+            user("tooly", "t0 please migrate the schema", None),
+            assistant(
+                "tooly",
+                json!([
+                    { "type": "text", "text": "t1 running the migration" },
+                    tool_use_block(
+                        "toolu_a",
+                        "cargo run --bin migrate-step",
+                        "run the schema migration",
+                    ),
+                ]),
+            ),
+            tool_result(
+                "tooly",
+                "toolu_a",
+                "error: migrate-step failed, the index is locked",
+                true,
+            ),
+            tool_use(
+                "tooly",
+                "toolu_b",
+                "rm -f index.lock",
+                "remove the stale lock",
+            ),
+            tool_result("tooly", "toolu_b", "", false),
+            say("tooly", "t5 the migration finished"),
+            user("tooly", "t6 thanks", None),
+        ],
+    )
+}
+
+/// 返回的每个元素的 `(messageIndex, in)`；正文元素没有 `in`
+fn entries(run: &Run) -> Vec<(u64, Option<String>)> {
+    run.json()["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .map(|m| {
+            (
+                m["messageIndex"].as_u64().unwrap(),
+                m.get("in").map(|scope| scope.as_str().unwrap().to_string()),
+            )
+        })
+        .collect()
+}
+
+fn text_entry(index: u64) -> (u64, Option<String>) {
+    (index, None)
+}
+
+fn tool_entry(index: u64) -> (u64, Option<String>) {
+    (index, Some("tool".to_string()))
+}
+
+fn show_tooly<'a>(fx: &'a Fixture) -> impl Fn(&[&str]) -> Run + 'a {
+    move |args: &[&str]| {
+        let mut full = vec!["show", "--session", "tooly"];
+        full.extend_from_slice(args);
+        let run = fx.run(&full);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stdout);
+        run
+    }
+}
+
+#[test]
+#[serial]
+fn show_always_returns_the_centre_message() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    add_tooly(&fx);
+    fx.sync();
+    let show = show_tooly(&fx);
+
+    // 2 号只有工具行（失败的结果）：不带 --tools 也作为中心返回，邻居只有正文消息
+    let run = show(&["--around", "2", "-n", "1"]);
+    assert_eq!(entries(&run), [text_entry(1), tool_entry(2), text_entry(5)]);
+    let doc = run.json();
+    let centre = &doc["messages"][1];
+    assert_eq!(centre["role"], "tool");
+    assert_eq!(
+        centre["text"],
+        "[error] error: migrate-step failed, the index is locked"
+    );
+    // 中心不计入 totalMessages（按不带 --tools 的可见消息计）；nextFrom 照常
+    assert_eq!(doc["totalMessages"], 4);
+    assert_eq!(doc["nextFrom"], 6);
+    // 正文邻居与本卡之前一样，不带工具行
+    assert_eq!(doc["messages"][0]["text"], "t1 running the migration");
+
+    // 带 --tools：邻居里也有工具行
+    let tools = show(&["--around", "2", "-n", "1", "--tools"]);
+    assert_eq!(
+        entries(&tools),
+        [text_entry(1), tool_entry(1), tool_entry(2), tool_entry(3)]
+    );
+
+    // 3 号只有工具调用：作为中心返回，role 是 assistant
+    let call = show(&["--around", "3", "-n", "0"]);
+    assert_eq!(entries(&call), [tool_entry(3)]);
+    assert_eq!(call.json()["messages"][0]["role"], "assistant");
+    assert_eq!(
+        call.json()["messages"][0]["text"],
+        "[Bash] rm -f index.lock (remove the stale lock)"
+    );
+
+    // 4 号既无正文也无工具行：保持现状，以它之后最近的可见消息为中心
+    assert_eq!(
+        entries(&show(&["--around", "4", "-n", "0"])),
+        [text_entry(5)]
+    );
+    assert_eq!(
+        entries(&show(&["--around", "4", "-n", "0", "--tools"])),
+        [text_entry(5)]
+    );
+    // 中心是正文消息时只返回正文，与本卡之前相同
+    assert_eq!(
+        entries(&show(&["--around", "1", "-n", "0"])),
+        [text_entry(1)]
+    );
+
+    // --max-chars、--match、textOffset、truncated 对工具行同样适用
+    let cut = show(&[
+        "--around",
+        "2",
+        "-n",
+        "0",
+        "--max-chars",
+        "12",
+        "--match",
+        "LOCKED",
+    ]);
+    let message = cut.json()["messages"][0].clone();
+    assert_eq!(message["in"], "tool");
+    assert_eq!(message["truncated"], true);
+    assert!(
+        message["text"].as_str().unwrap().contains("locked"),
+        "{message}"
+    );
+    assert_eq!(message["text"].as_str().unwrap().chars().count(), 12);
+    assert!(message["textOffset"].as_u64().unwrap() > 0, "{message}");
+}
+
+#[test]
+#[serial]
+fn show_tools_counts_messages_not_entries() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    add_tooly(&fx);
+    fx.sync();
+    let show = show_tooly(&fx);
+
+    // 一条既有正文又有工具行的消息：两个元素，正文在前，messageIndex 相同
+    let both = show(&["--tools", "--around", "1", "-n", "0"]);
+    assert_eq!(entries(&both), [text_entry(1), tool_entry(1)]);
+    let doc = both.json();
+    assert_eq!(doc["messages"][0]["text"], "t1 running the migration");
+    assert_eq!(doc["messages"][0]["role"], "assistant");
+    assert_eq!(doc["messages"][1]["role"], "assistant");
+    assert_eq!(
+        doc["messages"][1]["text"],
+        "[Bash] cargo run --bin migrate-step (run the schema migration)"
+    );
+    fx.assert_golden(
+        "show_tools.json",
+        &show(&["--tools", "--around", "2", "-n", "1"]),
+    );
+
+    // -n 按消息计：-n 1 仍返回这两个元素
+    let one = show(&["--tools", "--from", "1", "-n", "1"]);
+    assert_eq!(entries(&one), [text_entry(1), tool_entry(1)]);
+    assert_eq!(one.json()["nextFrom"], 2);
+    // totalMessages 按消息计
+    assert_eq!(one.json()["totalMessages"], 6);
+    assert_eq!(show(&[]).json()["totalMessages"], 4);
+
+    // 沿 nextFrom 翻到底不重不漏
+    let all = show(&["--tools", "-n", "50"]);
+    let expected = [
+        text_entry(0),
+        text_entry(1),
+        tool_entry(1),
+        tool_entry(2),
+        tool_entry(3),
+        text_entry(5),
+        text_entry(6),
+    ];
+    assert_eq!(entries(&all), expected);
+    assert!(all.json().get("nextFrom").is_none());
+    for n in ["1", "2", "4"] {
+        let mut seen = Vec::new();
+        let mut from = 0;
+        loop {
+            let from_text = from.to_string();
+            let page = show(&["--tools", "--from", &from_text, "-n", n]);
+            seen.extend(entries(&page));
+            match page.json().get("nextFrom") {
+                Some(next) => from = next.as_u64().unwrap(),
+                None => break,
+            }
+        }
+        assert_eq!(seen, expected, "-n {n}");
+    }
+    // --tail 也按消息计
+    assert_eq!(
+        entries(&show(&["--tools", "--tail", "-n", "3"])),
+        [tool_entry(3), text_entry(5), text_entry(6)]
+    );
+    assert_eq!(
+        entries(&show(&["--tools", "--tail", "-n", "5"])),
+        [
+            text_entry(1),
+            tool_entry(1),
+            tool_entry(2),
+            tool_entry(3),
+            text_entry(5),
+            text_entry(6),
+        ]
+    );
+
+    // 不带 --tools、中心不是纯工具消息：messages 与本卡之前相同（只有正文，没有 `in`）
+    for args in [
+        &[][..],
+        &["--around", "5", "-n", "3"],
+        &["--from", "1", "-n", "2"],
+        &["--tail", "-n", "3"],
+    ] {
+        let run = show(args);
+        let doc = run.json();
+        let messages = doc["messages"].as_array().unwrap();
+        assert!(messages.iter().all(|m| m.get("in").is_none()), "{args:?}");
+        assert!(
+            messages
+                .iter()
+                .all(|m| m["text"].as_str().unwrap().starts_with('t')),
+            "{args:?}: {}",
+            run.stdout
+        );
+    }
+    assert_eq!(
+        entries(&show(&[])),
+        [text_entry(0), text_entry(1), text_entry(5), text_entry(6)]
+    );
+    assert_eq!(
+        entries(&show(&["--around", "5", "-n", "1"])),
+        [text_entry(1), text_entry(5), text_entry(6)]
+    );
+}
+
+/// 子代理转录的一条记录（Claude 的 `isSidechain` 记录）
+fn sidechain(session_id: &str, kind: &str, uuid: &str, text: &str) -> Value {
+    json!({
+        "type": kind,
+        "isSidechain": true,
+        "sessionId": session_id,
+        "uuid": uuid,
+        "timestamp": "2026-02-27T12:30:00Z",
+        "message": {
+            "role": kind,
+            "id": format!("msg-{uuid}"),
+            "content": [{ "type": "text", "text": text }],
+        },
+    })
+}
+
+/// 会话文件 `parent` 旁的子代理转录 `subagents/<agent>.jsonl`
+fn write_subagent(parent: &std::path::Path, agent: &str, records: &[Value]) {
+    let path = parent
+        .with_extension("")
+        .join("subagents")
+        .join(format!("{agent}.jsonl"));
+    std::fs::create_dir_all(path.parent().unwrap()).expect("subagent dir");
+    let body: String = records.iter().map(|line| line.to_string() + "\n").collect();
+    std::fs::write(path, body).expect("write subagent transcript");
+}
+
+#[test]
+#[serial]
+fn show_reads_a_subagent_transcript() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    let parent = add_raw(
+        &fx,
+        "pa",
+        "pa",
+        DELTA_LAST_ACTIVE,
+        &[
+            user("pa", "pa0 audit the callers", None),
+            say("pa", "pa1 handing it to a subagent"),
+        ],
+    );
+    write_subagent(
+        &parent,
+        "agent-x1",
+        &[
+            sidechain("pa", "user", "u1", "x0 list the callers"),
+            sidechain("pa", "assistant", "a1", "x1 reading the sources"),
+            sidechain("pa", "assistant", "a2", "x2 nothing yet"),
+            sidechain(
+                "pa",
+                "assistant",
+                "a3",
+                "x3 the gizmo is called from open()",
+            ),
+        ],
+    );
+    write_subagent(
+        &parent,
+        "workflows/wf1/agent-x2",
+        &[sidechain("pa", "user", "u9", "w0 a gizmo in a workflow")],
+    );
+    let parent = parent.to_string_lossy().into_owned();
+    fx.sync();
+
+    // 用搜索摘录里的 agent 与 messageIndex 去读
+    let search = fx.run(&["search", "gizmo", "--in", "agent", "--no-sync"]);
+    assert_eq!(search.code, 0, "{}", search.stdout);
+    let doc = search.json();
+    assert_eq!(doc["hits"][0]["sessionId"], "pa");
+    let snippet = doc["hits"][0]["snippets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|snippet| snippet["agent"] == "agent-x1")
+        .unwrap_or_else(|| panic!("no excerpt from agent-x1: {}", search.stdout))
+        .clone();
+    let agent = snippet["agent"].as_str().unwrap().to_string();
+    let index = snippet["messageIndex"].as_u64().unwrap();
+    // 编号是那份转录里的：父会话只有两条消息
+    assert_eq!(index, 3);
+    let around = index.to_string();
+    let run = fx.run(&[
+        "show",
+        "--session",
+        "pa",
+        "--agent",
+        &agent,
+        "--around",
+        &around,
+        "-n",
+        "0",
+        "--match",
+        "gizmo",
+    ]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    fx.assert_golden("show_agent.json", &run);
+    let doc = run.json();
+    assert_eq!(indexes(&run), [index]);
+    assert!(doc["messages"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("gizmo"));
+    assert_eq!(doc["session"]["sessionId"], "pa");
+    assert_eq!(doc["agent"], agent.as_str());
+    // 不带 --agent 的同一条命令读的是父会话：那里没有 3 号之后的消息
+    fx.run(&["show", "--session", "pa", "--around", &around])
+        .assert_error("not_found", 4);
+    // 子代理转录没有工具行，--tools 没有效果
+    let with_tools = fx.run(&[
+        "show",
+        "--session",
+        "pa",
+        "--agent",
+        &agent,
+        "--around",
+        &around,
+        "-n",
+        "0",
+        "--match",
+        "gizmo",
+        "--tools",
+    ]);
+    assert_eq!(with_tools.stdout, run.stdout);
+    // 按 --provider 加 --source（父会话）读到同样的消息
+    let by_source = fx.run(&[
+        "show",
+        "--provider",
+        "claude",
+        "--source",
+        &parent,
+        "--agent",
+        &agent,
+        "--from",
+        "0",
+    ]);
+    assert_eq!(by_source.code, 0, "{}", by_source.stdout);
+    assert_eq!(indexes(&by_source), [0, 1, 2, 3]);
+    assert_eq!(by_source.json()["session"]["sessionId"], "pa");
+    assert_eq!(by_source.json()["agent"], agent.as_str());
+    // 工作流里的子代理：agent 含 `/`
+    let nested = fx.run(&[
+        "show",
+        "--session",
+        "pa",
+        "--agent",
+        "workflows/wf1/agent-x2",
+    ]);
+    assert_eq!(nested.code, 0, "{}", nested.stdout);
+    assert_eq!(
+        nested.json()["messages"][0]["text"],
+        "w0 a gizmo in a workflow"
+    );
+
+    // 不存在的、含 `..` 的、不像子代理转录的 agent：not_found，消息里不带路径
+    for bad in [
+        "agent-nope",
+        "../pa",
+        "../../-w-pa/pa",
+        "workflows/../agent-x1",
+        "workflows/wf1/../../agent-x1",
+        "agent-x1/..",
+        "pa",
+        "/agent-x1",
+    ] {
+        let run = fx.run(&["show", "--session", "pa", "--agent", bad]);
+        run.assert_error("not_found", 4);
+        assert!(!run.stdout.contains(&parent), "{bad}: {}", run.stdout);
+    }
+    // 父会话找不到时照旧
+    fx.run(&["show", "--session", "nope", "--agent", &agent])
+        .assert_error("not_found", 4);
+}
+
+#[test]
+#[serial]
+fn show_session_carries_the_resume_command_in_compact_output() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    add_delta(&fx);
+    fx.sync();
+    for args in [
+        &["show", "--session", "delta", "--around", "4", "-n", "0"][..],
+        &["show", "--session", "delta", "--tail", "--jsonl"],
+        &["show", "--session", "delta", "--full"],
+    ] {
+        let run = fx.run(args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stdout);
+        let summary: Value = serde_json::from_str(run.stdout.lines().last().unwrap()).unwrap();
+        assert_eq!(
+            summary["session"]["resumeCommand"], "claude --resume delta",
+            "{args:?}"
+        );
+    }
+    // list / search 的精简档仍没有 resumeCommand
+    for args in [
+        &["list"][..],
+        &["list", "--jsonl"],
+        &["search", "question", "--no-sync"],
+        &["search", "question", "--no-sync", "--jsonl"],
+    ] {
+        let run = fx.run(args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stdout);
+        assert!(
+            !run.stdout.contains("resumeCommand"),
+            "{args:?}: {}",
+            run.stdout
+        );
+    }
 }

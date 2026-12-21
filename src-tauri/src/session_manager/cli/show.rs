@@ -3,14 +3,21 @@
 //! - 会话由 `--provider` 加 `--source` 直接指定，或由 `--session` 在 `session_meta` 里按
 //!   `session_id` 查（多于一个匹配报 `ambiguous_session`，没有匹配报 `not_found`）；元数据表
 //!   从未写入过时先像 `list` 那样自动扫描一次（有写入权才入库），仍查不到才报 `not_found`。
+//! - `--agent <agent>`（召回补齐 spec「设计 6」，D90）：先照上面解析出父会话，再由
+//!   `children::transcript_path` 得到这份子代理转录的路径（找不到报 `not_found`），读它而不是
+//!   父会话文件。`session` 仍是父会话，顶层回显 `agent`；子代理转录没有工具行。
 //! - 来源先经 `content::validate_source` 校验，不通过一律报 `not_found`，消息里不带校验细节；
 //!   通过后经 `load_transcript` 直接解析会话文件。不读正文索引、不写库、不看正文开关，
 //!   GUI 在运行时也照常工作。
 //! - 可见消息与正文索引的收录范围用的是同一个判断（`search::visible_message`）：用户与 Agent
-//!   的 Text 块，跳过注入内容。`messageIndex` 是消息在整个会话里的原始序号，与搜索结果里的
-//!   是同一个编号。
-//! - `--around <index>`：以该序号的消息为中心，前后各取 `-n` 条；它不是可见消息时，以它之后
-//!   最近的一条可见消息为中心，之后没有可见消息报 `not_found`。窗口在会话开头、结尾处收窄。
+//!   的 Text 块，跳过注入内容。`--tools` 时只有工具行的消息也可见；工具行由正文索引同一个函数
+//!   （`tool_rows::tool_rows`）生成，所以是遮盖后的。一条消息既有正文又有工具行时返回两个
+//!   元素、正文在前，`messageIndex` 相同；`-n`、`totalMessages`、`nextFrom` 都按消息计。
+//!   `messageIndex` 是消息在整份转录里的原始序号，与搜索结果里的是同一个编号。
+//! - `--around <index>`：以该序号的消息为中心，前后各取 `-n` 条。它只有工具行时，不带
+//!   `--tools` 也把它（工具行）作为中心返回，邻居仍只取正文消息，`totalMessages` 不计它；
+//!   它既无正文也无工具行时，以它之后最近的一条可见消息为中心，之后没有可见消息报
+//!   `not_found`。窗口在会话开头、结尾处收窄。
 //! - `--from <index>`（不给选取方式时等同 `--from 0`）：从序号不小于它的第一条可见消息起顺序
 //!   取 `-n` 条，之后没有可见消息时 `messages` 为空；`--tail`：最后 `-n` 条可见消息。
 //! - 三种方式返回的最后一条之后还有可见消息时，`nextFrom` 是下一条的 `messageIndex`。
@@ -19,8 +26,13 @@
 
 use std::cmp::Reverse;
 
+use super::super::children;
 use super::super::meta::{self, MetaFilter};
-use super::super::search::{first_match_char_offset, visible_message, IndexError};
+use super::super::model::SessionMessage;
+use super::super::search::{
+    first_match_char_offset, visible_message, IndexError, MessageRow, SearchScope,
+};
+use super::super::tool_rows::tool_rows;
 use super::super::{content, load_transcript, SessionMeta};
 use super::args::{ShowArgs, ShowSelect, ShowTarget};
 use super::list::{self, IdGroups};
@@ -31,7 +43,18 @@ use super::output::{
 use super::Env;
 
 pub(crate) fn run(args: &ShowArgs, env: &Env<'_>) -> Result<ShowOut, CliError> {
-    let (provider_id, source_path, known) = resolve(&args.target, env)?;
+    let (provider_id, parent_path, known) = resolve(&args.target, env)?;
+    let source_path = match args.agent.as_deref() {
+        None => parent_path.clone(),
+        Some(agent) => children::transcript_path(&provider_id, &parent_path, agent)
+            .map(|path| path.to_string_lossy().into_owned())
+            .ok_or_else(|| {
+                CliError::not_found(format!(
+                    "this session has no subagent transcript `{agent}`; \
+                     pass the `agent` of a search excerpt as is"
+                ))
+            })?,
+    };
     // 校验不通过一律是 not_found，不把校验失败的原因（含路径）带出去
     if content::validate_source(&provider_id, &source_path).is_err() {
         log::debug!("show: source of provider {provider_id} failed validation");
@@ -41,71 +64,144 @@ pub(crate) fn run(args: &ShowArgs, env: &Env<'_>) -> Result<ShowOut, CliError> {
     }
     let loaded = load_transcript(&provider_id, &source_path)
         .map_err(|error| CliError::internal(format!("failed to read the session: {error}")))?;
-    let transcript = &loaded.transcript;
-    // 与正文索引同一个可见性判断，但不按索引的 20,000 字符截断
-    let rows: Vec<VisibleRow> = transcript
-        .messages
+    let messages = &loaded.transcript.messages;
+    // 子代理转录只有正文（spec「设计 1」）
+    let main_source = args.agent.is_none();
+    let mut units = units(
+        messages,
+        if args.tools && main_source {
+            tool_rows(messages)
+        } else {
+            Vec::new()
+        },
+    );
+    let total_messages = units.len();
+    if let ShowSelect::Around(around) = args.select {
+        if !args.tools && main_source {
+            insert_tool_centre(&mut units, messages, around);
+        }
+    }
+    let (start, end) = window(&units, args)?;
+    let next_from = units.get(end).map(|unit| unit.index);
+    let messages = units[start..end]
         .iter()
-        .enumerate()
-        .filter_map(|(index, message)| {
-            let (role, text) = visible_message(message)?;
-            Some(VisibleRow {
-                index,
-                role,
-                text,
-                ts: message.ts.map(Stamp::from),
+        .flat_map(|unit| {
+            unit.entries.iter().map(move |entry| {
+                let (text, truncated, text_offset) =
+                    cut(&entry.text, args.max_chars, args.match_text.as_deref());
+                MessageOut {
+                    message_index: unit.index,
+                    role: entry.role,
+                    scope: entry.scope,
+                    text,
+                    ts: unit.ts,
+                    truncated,
+                    text_offset,
+                }
             })
-        })
-        .collect();
-    let (start, end) = window(&rows, args)?;
-    let next_from = rows.get(end).map(|row| row.index);
-    let messages = rows[start..end]
-        .iter()
-        .map(|row| {
-            let (text, truncated, text_offset) =
-                cut(&row.text, args.max_chars, args.match_text.as_deref());
-            MessageOut {
-                message_index: row.index,
-                role: row.role,
-                text,
-                ts: row.ts,
-                truncated,
-                text_offset,
-            }
         })
         .collect();
     let session = match known {
         Some(known) => ShowSession::Known(known),
         None => ShowSession::Bare(BareSession {
             provider_id,
-            source_path,
+            source_path: parent_path,
         }),
     };
     Ok(ShowOut {
         session,
+        agent: args.agent.clone(),
         messages,
         summary: ShowSummary {
-            total_messages: rows.len(),
+            total_messages,
             next_from,
         },
     })
 }
 
-/// 一条可见消息：原始序号、角色、完整正文
-struct VisibleRow {
+/// 一条可见消息：原始序号、时间，以及要返回的元素（正文在前，工具行在后）
+struct VisibleUnit {
     index: usize,
-    role: &'static str,
-    text: String,
     ts: Option<Stamp>,
+    entries: Vec<Entry>,
+}
+
+/// 一个要返回的元素：正文（`scope` 为 `None`）或工具行
+struct Entry {
+    role: &'static str,
+    scope: Option<SearchScope>,
+    text: String,
+}
+
+impl Entry {
+    fn tool(row: MessageRow) -> Self {
+        Self {
+            role: row.role,
+            scope: Some(SearchScope::Tool),
+            text: row.text,
+        }
+    }
+}
+
+/// 按序号升序的可见消息：有正文（与正文索引同一个判断，但不按索引的 20,000 字符截断）或在
+/// `tool_rows` 里有工具行的消息。`tool_rows` 按序号升序
+fn units(messages: &[SessionMessage], tool_rows: Vec<MessageRow>) -> Vec<VisibleUnit> {
+    let mut tools = tool_rows.into_iter().peekable();
+    messages
+        .iter()
+        .enumerate()
+        .filter_map(|(index, message)| {
+            let mut entries = Vec::new();
+            if let Some((role, text)) = visible_message(message) {
+                entries.push(Entry {
+                    role,
+                    scope: None,
+                    text,
+                });
+            }
+            if let Some(row) = tools.next_if(|row| row.index == index) {
+                entries.push(Entry::tool(row));
+            }
+            (!entries.is_empty()).then(|| VisibleUnit {
+                index,
+                ts: message.ts.map(Stamp::from),
+                entries,
+            })
+        })
+        .collect()
+}
+
+/// 中心消息总返回（D90）：`--around` 指向的消息不在可见消息里、但有工具行时，把它（只含工具行）
+/// 插到它的位置上，作为中心
+fn insert_tool_centre(units: &mut Vec<VisibleUnit>, messages: &[SessionMessage], around: usize) {
+    let at = units.partition_point(|unit| unit.index < around);
+    if units.get(at).is_some_and(|unit| unit.index == around) || around >= messages.len() {
+        return;
+    }
+    // 工具行要看整份转录（`Agent` 类调用与它的结果按 `call_id` 配对）
+    let Some(row) = tool_rows(messages)
+        .into_iter()
+        .find(|row| row.index == around)
+    else {
+        return;
+    };
+    units.insert(
+        at,
+        VisibleUnit {
+            index: around,
+            ts: messages[around].ts.map(Stamp::from),
+            entries: vec![Entry::tool(row)],
+        },
+    );
 }
 
 /// 要显示的区间 `[start, end)`（可见消息的下标）
-fn window(rows: &[VisibleRow], args: &ShowArgs) -> Result<(usize, usize), CliError> {
+fn window(units: &[VisibleUnit], args: &ShowArgs) -> Result<(usize, usize), CliError> {
     match args.select {
         ShowSelect::Around(around) => {
             // 它之后（含它）最近的一条可见消息
-            let center = rows.partition_point(|row| row.index < around);
-            if center == rows.len() {
+            let center = units.partition_point(|unit| unit.index < around);
+            if center == units.len() {
                 return Err(CliError::not_found(format!(
                     "no visible message at or after messageIndex {around}"
                 )));
@@ -114,15 +210,15 @@ fn window(rows: &[VisibleRow], args: &ShowArgs) -> Result<(usize, usize), CliErr
             let end = center
                 .saturating_add(args.n)
                 .saturating_add(1)
-                .min(rows.len());
+                .min(units.len());
             Ok((start, end))
         }
         ShowSelect::From(from) => {
-            let start = rows.partition_point(|row| row.index < from);
-            let end = start.saturating_add(args.n).min(rows.len());
+            let start = units.partition_point(|unit| unit.index < from);
+            let end = start.saturating_add(args.n).min(units.len());
             Ok((start, end))
         }
-        ShowSelect::Tail => Ok((rows.len().saturating_sub(args.n), rows.len())),
+        ShowSelect::Tail => Ok((units.len().saturating_sub(args.n), units.len())),
     }
 }
 

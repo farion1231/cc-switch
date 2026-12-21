@@ -6,7 +6,8 @@
 //! 输出分两档（会话检索 CLI 可用性改进 spec「设计 1」，D56）：结构体里装的是全部字段，
 //! 写出时不带 `--full` 就先换成精简档（[`Output::compact`]）：会话对象去掉 `summary`、
 //! `resumeCommand`，`createdAt` 只在没有 `lastActiveAt` 时保留，`sourcePath` 只在
-//! `show --session` 定位不到唯一一条记录时保留；摘录去掉 `highlights`。
+//! `show --session` 定位不到唯一一条记录时保留；摘录去掉 `highlights`。`show` 的 `session`
+//! 例外，精简档也保留 `resumeCommand`（召回补齐 spec D91，见 [`ShowSession::compact`]）。
 //!
 //! 范围标注（会话检索 CLI 召回补齐 spec「设计 6」，D87）两档都输出，缺省即正文：顶层 `in`、
 //! `textSessions`；命中的 `matchIn` 只列大于 0 的非正文范围；摘录的 `in` 在正文时省略，`agent`
@@ -650,7 +651,11 @@ struct SyncDoc<'a> {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct MessageOut {
     pub message_index: usize,
+    /// `user`、`assistant`；工具行所在的消息不是 Agent 发的时为 `tool`
     pub role: &'static str,
+    /// 这个元素是工具行时为 [`SearchScope::Tool`]；正文为 `None`，不输出
+    #[serde(rename = "in", skip_serializing_if = "Option::is_none")]
+    pub scope: Option<SearchScope>,
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ts: Option<Stamp>,
@@ -664,7 +669,7 @@ pub(crate) struct MessageOut {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ShowSummary {
-    /// 可见消息总数
+    /// 可见消息总数（按消息计，带 `--tools` 时含只有工具行的消息；一条消息的正文与工具行算一条）
     pub total_messages: usize,
     /// 返回的最后一条之后还有可见消息时，下一条可见消息的 `messageIndex`
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -681,10 +686,15 @@ pub(crate) enum ShowSession {
 }
 
 impl ShowSession {
-    /// 精简档：查得到的会话按 [`SessionOut::compact`]；只含 `providerId` 与 `sourcePath` 的不变
+    /// 精简档：查得到的会话按 [`SessionOut::compact`]，但保留 `resumeCommand`（走到 `show` 说明
+    /// 已经选定了这个会话，恢复命令正是下一步要用的，D91）；只含 `providerId` 与 `sourcePath`
+    /// 的不变
     fn compact(&self) -> Self {
         match self {
-            Self::Known(session) => Self::Known(session.compact()),
+            Self::Known(session) => Self::Known(SessionOut {
+                resume_command: session.resume_command.clone(),
+                ..session.compact()
+            }),
             Self::Bare(bare) => Self::Bare(bare.clone()),
         }
     }
@@ -699,7 +709,10 @@ pub(crate) struct BareSession {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ShowOut {
+    /// 带 `--agent` 时仍是父会话
     pub session: ShowSession,
+    /// `--agent` 的回显
+    pub agent: Option<String>,
     pub messages: Vec<MessageOut>,
     pub summary: ShowSummary,
 }
@@ -709,6 +722,8 @@ pub(crate) struct ShowOut {
 struct ShowDoc<'a> {
     schema_version: u32,
     session: &'a ShowSession,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     messages: Option<&'a [MessageOut]>,
     #[serde(flatten)]
@@ -800,6 +815,7 @@ impl Output {
                 &ShowDoc {
                     schema_version: SCHEMA_VERSION,
                     session: &show.session,
+                    agent: show.agent.as_deref(),
                     messages: Some(&show.messages),
                     summary: &show.summary,
                 },
@@ -813,6 +829,7 @@ impl Output {
                     &ShowDoc {
                         schema_version: SCHEMA_VERSION,
                         session: &show.session,
+                        agent: show.agent.as_deref(),
                         messages: None,
                         summary: &show.summary,
                     },
@@ -867,6 +884,7 @@ impl Output {
             }),
             Self::Show(show) => Self::Show(ShowOut {
                 session: show.session.compact(),
+                agent: show.agent.clone(),
                 messages: show.messages.clone(),
                 summary: show.summary.clone(),
             }),
