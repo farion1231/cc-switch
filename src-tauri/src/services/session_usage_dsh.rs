@@ -67,7 +67,7 @@ pub(crate) const DSH_APP_TYPE: &str = "dsh";
 
 /// `session_usage_dedup` / `proxy_request_logs.data_source` 里的来源标识。
 const DSH_DATA_SOURCE: &str = "dsh_session";
-/// 占位供应商 ID：会话日志不知道用户在 CC Switch 里建过哪张卡，和其余应用一致。
+/// 占位供应商 ID：日志缺失路由名或路由名非法时回退到此值，无法归属到具体供应商。
 const DSH_PROVIDER_ID: &str = "_dsh_session";
 /// `provider_type`：详情面板里标明这条记录来自会话日志导入。
 const DSH_PROVIDER_TYPE: &str = "dsh_session";
@@ -75,8 +75,65 @@ const DSH_PROVIDER_TYPE: &str = "dsh_session";
 /// 登录账号和 API Key 供应商各用了多少。Web 和 Desktop 共用同一份登录。
 const DSH_ACCOUNT_PROVIDER_ID: &str = crate::proxy::usage::peak_pricing::DSH_ACCOUNT_PROVIDER_ID;
 const DSH_ACCOUNT_PROVIDER_TYPE: &str = "dsh_account_session";
+/// DeepSeek 官方 API Key（DSH 保留路由 `deepseek-official`）的占位供应商，
+/// 避免与 `providers` 表里的卡片 ID 冲突，同时在峰谷计价中固定按官方时段处理。
+const DSH_OFFICIAL_PROVIDER_ID: &str = crate::proxy::usage::peak_pricing::DSH_OFFICIAL_PROVIDER_ID;
 /// DSH 账号路由在会话日志 `source.provider` 里的名字（`@deepseek-ai/dsh-llm-deepseek-account`）。
 const DSH_ACCOUNT_ROUTE: &str = "deepseek-account";
+/// DSH 官方 API Key 路由在会话日志 `source.provider` 里的名字（`dsh_config` 中保留）。
+const DSH_OFFICIAL_ROUTE: &str = "deepseek-official";
+/// 会话日志供应商路由标识的最大字节数（与 Pi 导入器的标签上限一致）。
+const MAX_PROVIDER_ID_BYTES: usize = 512;
+/// `session_log_sync.parser_state` 版本号：升级为带版本对象后，旧的裸数组游标会
+/// 触发一次从头重扫，把历史上统一写成 `_dsh_session` 的未归档行回填为真实路由。
+const DSH_PARSER_STATE_VERSION: u32 = 2;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct DshParserState {
+    v: u32,
+    #[serde(rename = "stepStarts")]
+    step_starts: Vec<((u64, u64), i64)>,
+}
+
+fn decode_parser_state(raw: Option<&str>) -> Option<DshParserState> {
+    let state: DshParserState = serde_json::from_str(raw?).ok()?;
+    (state.v == DSH_PARSER_STATE_VERSION).then_some(state)
+}
+
+/// 将 DSH 会话日志中的 `provider` 路由名映射到 `proxy_request_logs` 的 `(provider_id, provider_type)`。
+fn resolve_provider(raw: Option<&str>) -> (String, &'static str) {
+    let Some(trimmed) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return (DSH_PROVIDER_ID.to_owned(), DSH_PROVIDER_TYPE);
+    };
+    if trimmed == DSH_ACCOUNT_ROUTE {
+        return (
+            DSH_ACCOUNT_PROVIDER_ID.to_owned(),
+            DSH_ACCOUNT_PROVIDER_TYPE,
+        );
+    }
+    if trimmed == DSH_OFFICIAL_ROUTE {
+        return (DSH_OFFICIAL_PROVIDER_ID.to_owned(), DSH_PROVIDER_TYPE);
+    }
+    // 拒绝以下划线开头或含控制字符的值，避免外部路由名冒充内部占位符。
+    if trimmed.starts_with('_') || trimmed.chars().any(char::is_control) {
+        return (DSH_PROVIDER_ID.to_owned(), DSH_PROVIDER_TYPE);
+    }
+    (
+        truncate_utf8(trimmed, MAX_PROVIDER_ID_BYTES).to_owned(),
+        DSH_PROVIDER_TYPE,
+    )
+}
+
+fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
+    if value.len() <= max_bytes {
+        return value;
+    }
+    let mut end = max_bytes;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
+}
 
 /// zstd 帧魔数（little-endian 字节序）。
 const ZSTD_MAGIC: u32 = 0xFD2F_B528;
@@ -90,8 +147,8 @@ struct PendingRequest {
     latency_ms: i64,
     first_token_ms: Option<i64>,
     session_id: String,
-    /// 走的是 DeepSeek 账号（OAuth）路由
-    via_account: bool,
+    provider_id: String,
+    provider_type: &'static str,
 }
 
 /// 扫描并导入 DSH 会话用量（后台定时任务与手动同步共用）。
@@ -198,21 +255,22 @@ fn sync_file(
     let modified = metadata_modified_nanos(&metadata);
     let size = metadata.len() as i64;
     let cursor = cursors.get(key);
+    let saved_state = cursor.and_then(|cursor| decode_parser_state(cursor.parser_state.as_deref()));
     // 上次已经处理到文件末尾、文件也没变：直接跳过。
     if cursor.is_some_and(|cursor| {
-        cursor.last_modified == modified
-            && cursor.last_byte_offset == Some(size)
-            && cursor.parser_state.is_some()
-    }) {
+        cursor.last_modified == modified && cursor.last_byte_offset == Some(size)
+    }) && saved_state.is_some()
+    {
         return Ok(SessionSyncResult::default());
     }
 
     // 从上次处理到的字节位置续读。会话日志只会追加，整份重读/重解压是 O(文件长度) 的
     // 无谓开销：一个长会话每次同步都要把所有历史重新解一遍。
     let mut start = cursor
-        // Older cursors did not save step timestamps. Replay once to recover the context;
-        // the durable request ledger prevents previously imported usage from being counted twice.
-        .filter(|cursor| cursor.parser_state.is_some())
+        // Older cursors either omitted step timestamps or used an unversioned array before
+        // provider attribution was added. Replay once to recover context and backfill existing
+        // `_dsh_session` rows; the durable request ledger prevents double counting.
+        .filter(|_| saved_state.is_some())
         .and_then(|cursor| cursor.last_byte_offset)
         .filter(|offset| (0..=size).contains(offset))
         .unwrap_or(0);
@@ -231,20 +289,18 @@ fn sync_file(
         });
     }
     let mut step_starts: HashMap<(u64, u64), i64> = if start > 0 {
-        serde_json::from_str::<Vec<((u64, u64), i64)>>(
-            cursor
-                .and_then(|cursor| cursor.parser_state.as_deref())
-                .unwrap_or("[]"),
-        )
-        .map_err(|error| AppError::Config(format!("Invalid DSH session parser state: {error}")))?
-        .into_iter()
-        .collect()
+        saved_state
+            .map(|state| state.step_starts.into_iter().collect())
+            .unwrap_or_default()
     } else {
         HashMap::new()
     };
     let pending = collect_requests(&chunk.text, session_id, &mut step_starts);
-    let parser_state = serde_json::to_string(&step_starts.into_iter().collect::<Vec<_>>())
-        .map_err(|error| AppError::Config(error.to_string()))?;
+    let parser_state = serde_json::to_string(&DshParserState {
+        v: DSH_PARSER_STATE_VERSION,
+        step_starts: step_starts.into_iter().collect(),
+    })
+    .map_err(|error| AppError::Config(error.to_string()))?;
     // 游标推进到这批增量最后一个完整帧的末尾：下一轮只读新追加的部分。测试与真实日志里
     // 一次 append 就是一帧，所以窗口边界永远落在帧边界上。
     let next_offset = chunk
@@ -267,7 +323,31 @@ fn sync_file(
             rusqlite::params![DSH_DATA_SOURCE, request.request_id],
         )? == 0
         {
-            result.skipped += 1;
+            let backfilled = if request.provider_id != DSH_PROVIDER_ID {
+                tx.execute(
+                    "UPDATE proxy_request_logs
+                     SET provider_id = ?2, provider_type = ?3
+                     WHERE request_id = ?1
+                       AND app_type = ?4
+                       AND data_source = ?5
+                       AND provider_id = ?6",
+                    rusqlite::params![
+                        request.request_id,
+                        request.provider_id,
+                        request.provider_type,
+                        DSH_APP_TYPE,
+                        DSH_DATA_SOURCE,
+                        DSH_PROVIDER_ID,
+                    ],
+                )? > 0
+            } else {
+                false
+            };
+            if backfilled {
+                result.imported += 1;
+            } else {
+                result.skipped += 1;
+            }
             continue;
         }
         // DSH 的模型 id 可能带 `<路由>:<模型>` 前缀（如 `global:deepseek-v4.1-flash`）。
@@ -291,11 +371,7 @@ fn sync_file(
             ) VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 200, ?17, ?18, 1, '1', ?19, ?20, ?21)",
             rusqlite::params![
                 request.request_id,
-                if request.via_account {
-                    DSH_ACCOUNT_PROVIDER_ID
-                } else {
-                    DSH_PROVIDER_ID
-                },
+                request.provider_id,
                 DSH_APP_TYPE,
                 request.model,
                 pricing_model,
@@ -311,11 +387,7 @@ fn sync_file(
                 request.latency_ms,
                 request.first_token_ms,
                 request.session_id,
-                if request.via_account {
-                    DSH_ACCOUNT_PROVIDER_TYPE
-                } else {
-                    DSH_PROVIDER_TYPE
-                },
+                request.provider_type,
                 request.created_at_ms / 1000,
                 DSH_DATA_SOURCE,
                 INPUT_TOKEN_SEMANTICS_FRESH,
@@ -573,10 +645,11 @@ fn parse_assistant_message(
         .and_then(Value::as_str)
         .filter(|model| !model.is_empty())
         .unwrap_or("unknown");
-    let via_account = message
-        .and_then(|message| message.pointer("/source/provider"))
-        .and_then(Value::as_str)
-        == Some(DSH_ACCOUNT_ROUTE);
+    let (provider_id, provider_type) = resolve_provider(
+        message
+            .and_then(|message| message.pointer("/source/provider"))
+            .and_then(Value::as_str),
+    );
 
     let step_start = step_starts.get(&(
         data.get("turn").and_then(Value::as_u64).unwrap_or(u64::MAX),
@@ -606,7 +679,8 @@ fn parse_assistant_message(
         latency_ms,
         first_token_ms,
         session_id: session_id.to_owned(),
-        via_account,
+        provider_id,
+        provider_type,
     })
 }
 
@@ -625,6 +699,7 @@ fn parse_compaction_summary(value: &Value, session_id: &str) -> Option<PendingRe
     };
     let compaction_id = text("compactionId")?;
     let model = text("model").unwrap_or("unknown");
+    let (provider_id, provider_type) = resolve_provider(text("provider"));
     Some(PendingRequest {
         request_id: format!("dsh:compaction:{compaction_id}"),
         model: model.to_owned(),
@@ -636,7 +711,8 @@ fn parse_compaction_summary(value: &Value, session_id: &str) -> Option<PendingRe
         latency_ms: 0,
         first_token_ms: None,
         session_id: session_id.to_owned(),
-        via_account: text("provider") == Some(DSH_ACCOUNT_ROUTE),
+        provider_id,
+        provider_type,
     })
 }
 
@@ -865,7 +941,7 @@ mod tests {
                 rows,
                 vec![
                     expected("c1", DSH_ACCOUNT_PROVIDER_ID, time + 9_000),
-                    expected("c2", DSH_PROVIDER_ID, time + 20_000),
+                    expected("c2", "my-relay", time + 20_000),
                 ]
             );
         }
@@ -982,7 +1058,7 @@ mod tests {
                     ),
                     (
                         "dsh".to_string(),
-                        "_dsh_session".to_string(),
+                        "gateway".to_string(),
                         "deepseek-pro".to_string(),
                         20,
                         10,
@@ -1702,6 +1778,328 @@ mod tests {
         assert_eq!(result.imported, 2);
         assert_eq!(result.skipped, 1);
         assert_eq!(row_count(&db), 2);
+    }
+
+    #[test]
+    fn dsh_usage_attributes_providers_and_falls_back_for_invalid_routes() {
+        let db = Database::memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("--proj--")
+            .join("session-routes")
+            .join("session.v4.jsonl");
+        let make = |step: u64, id: &str, ts: i64, provider: Option<&str>| {
+            let mut msg = assistant_message(1, step, id, ts, "deepseek-flash", 10, 5, 0, ts);
+            match provider {
+                Some(value) => msg["data"]["message"]["source"]["provider"] = json!(value),
+                None => {
+                    msg["data"]["message"]["source"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("provider");
+                }
+            }
+            msg
+        };
+        let oversized = "界".repeat(MAX_PROVIDER_ID_BYTES);
+        let events = [
+            header(),
+            make(1, "acct", 1_700_000_001_000, Some("deepseek-account")),
+            make(2, "official", 1_700_000_002_000, Some("deepseek-official")),
+            make(3, "custom-relay", 1_700_000_003_000, Some(" custom-relay ")),
+            make(4, "missing", 1_700_000_004_000, None),
+            make(5, "blank", 1_700_000_005_000, Some("   ")),
+            make(6, "spoof", 1_700_000_006_000, Some("_session")),
+            make(7, "ctrl", 1_700_000_007_000, Some("bad\nroute")),
+            make(8, "long", 1_700_000_008_000, Some(&oversized)),
+        ];
+        write_lines(&path, &events);
+
+        let sync = sync_dsh_usage_from(&db, dir.path()).unwrap();
+        assert_eq!(sync.imported, 8);
+        assert!(sync.errors.is_empty(), "{:?}", sync.errors);
+
+        let conn = db.conn.lock().unwrap();
+        let rows: Vec<(String, String, String)> = conn
+            .prepare(
+                "SELECT request_id, provider_id, provider_type
+                 FROM proxy_request_logs ORDER BY created_at",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let expected_long = truncate_utf8(&oversized, MAX_PROVIDER_ID_BYTES).to_string();
+        assert!(expected_long.len() <= MAX_PROVIDER_ID_BYTES);
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    "dsh:acct".into(),
+                    DSH_ACCOUNT_PROVIDER_ID.into(),
+                    DSH_ACCOUNT_PROVIDER_TYPE.into()
+                ),
+                (
+                    "dsh:official".into(),
+                    DSH_OFFICIAL_PROVIDER_ID.into(),
+                    DSH_PROVIDER_TYPE.into()
+                ),
+                (
+                    "dsh:custom-relay".into(),
+                    "custom-relay".into(),
+                    DSH_PROVIDER_TYPE.into()
+                ),
+                (
+                    "dsh:missing".into(),
+                    DSH_PROVIDER_ID.into(),
+                    DSH_PROVIDER_TYPE.into()
+                ),
+                (
+                    "dsh:blank".into(),
+                    DSH_PROVIDER_ID.into(),
+                    DSH_PROVIDER_TYPE.into()
+                ),
+                (
+                    "dsh:spoof".into(),
+                    DSH_PROVIDER_ID.into(),
+                    DSH_PROVIDER_TYPE.into()
+                ),
+                (
+                    "dsh:ctrl".into(),
+                    DSH_PROVIDER_ID.into(),
+                    DSH_PROVIDER_TYPE.into()
+                ),
+                ("dsh:long".into(), expected_long, DSH_PROVIDER_TYPE.into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn dsh_usage_replays_legacy_cursor_to_backfill_provider_ids() {
+        let db = Database::memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("--proj--")
+            .join("session-legacy")
+            .join("session.v4.jsonl");
+        let make = |step: u64, id: &str, ts: i64, provider: &str| {
+            let mut msg = assistant_message(1, step, id, ts, "deepseek-flash", 10, 5, 0, ts);
+            msg["data"]["message"]["source"]["provider"] = json!(provider);
+            msg
+        };
+        let events = [
+            header(),
+            make(1, "acct", 1_700_000_001_000, "deepseek-account"),
+            make(2, "official", 1_700_000_002_000, "deepseek-official"),
+            make(3, "custom-relay", 1_700_000_003_000, "custom-relay"),
+            make(4, "pruned", 1_700_000_004_000, "custom-relay"),
+        ];
+        write_lines(&path, &events);
+        let meta = fs::metadata(&path).unwrap();
+        let key = format!("dsh:{}", path.to_string_lossy());
+        let size = meta.len() as i64;
+        let modified = metadata_modified_nanos(&meta);
+
+        // 模拟旧版本留下的裸数组游标、去重收据与 `_dsh_session` 占位行；
+        // `pruned` 只有收据没有明细行，重扫后不能复活。
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO session_log_sync
+                     (file_path, last_modified, last_line_offset, last_synced_at, last_byte_offset, parser_state)
+                 VALUES (?1, ?2, ?3, 1, ?3, '[]')",
+                rusqlite::params![key, modified, size],
+            )
+            .unwrap();
+            for (req, pid, ptype, cost, ts) in [
+                (
+                    "dsh:acct",
+                    DSH_ACCOUNT_PROVIDER_ID,
+                    DSH_ACCOUNT_PROVIDER_TYPE,
+                    "0.1",
+                    1_700_000_001i64,
+                ),
+                (
+                    "dsh:official",
+                    DSH_PROVIDER_ID,
+                    DSH_PROVIDER_TYPE,
+                    "0.2",
+                    1_700_000_002i64,
+                ),
+                (
+                    "dsh:custom-relay",
+                    DSH_PROVIDER_ID,
+                    DSH_PROVIDER_TYPE,
+                    "0.3",
+                    1_700_000_003i64,
+                ),
+            ] {
+                conn.execute(
+                    "INSERT INTO session_usage_dedup (data_source, request_id, semantic_id, has_entry_id)
+                     VALUES (?1, ?2, ?2, 1)",
+                    rusqlite::params![DSH_DATA_SOURCE, req],
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model, request_model,
+                        input_tokens, output_tokens, total_cost_usd, latency_ms,
+                        status_code, provider_type, created_at, data_source, input_token_semantics
+                     ) VALUES (?1, ?2, 'dsh', 'deepseek-flash', 'deepseek-flash',
+                               10, 5, ?3, 0, 200, ?4, ?5, ?6, ?7)",
+                    rusqlite::params![
+                        req,
+                        pid,
+                        cost,
+                        ptype,
+                        ts,
+                        DSH_DATA_SOURCE,
+                        INPUT_TOKEN_SEMANTICS_FRESH
+                    ],
+                )
+                .unwrap();
+            }
+            conn.execute(
+                "INSERT INTO session_usage_dedup (data_source, request_id, semantic_id, has_entry_id)
+                 VALUES (?1, 'dsh:pruned', 'dsh:pruned', 1)",
+                [DSH_DATA_SOURCE],
+            )
+            .unwrap();
+        }
+
+        let first = sync_dsh_usage_from(&db, dir.path()).unwrap();
+        assert_eq!(first.files_scanned, 1);
+        assert_eq!(first.imported, 2);
+        assert_eq!(first.skipped, 2);
+        assert_eq!(row_count(&db), 3, "已被汇总删除的行不应复活");
+
+        {
+            let conn = db.conn.lock().unwrap();
+            let rows: Vec<(String, String, String, String)> = conn
+                .prepare(
+                    "SELECT request_id, provider_id, provider_type, total_cost_usd
+                     FROM proxy_request_logs ORDER BY created_at",
+                )
+                .unwrap()
+                .query_map([], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(
+                rows,
+                vec![
+                    (
+                        "dsh:acct".into(),
+                        DSH_ACCOUNT_PROVIDER_ID.into(),
+                        DSH_ACCOUNT_PROVIDER_TYPE.into(),
+                        "0.1".into()
+                    ),
+                    (
+                        "dsh:official".into(),
+                        DSH_OFFICIAL_PROVIDER_ID.into(),
+                        DSH_PROVIDER_TYPE.into(),
+                        "0.2".into()
+                    ),
+                    (
+                        "dsh:custom-relay".into(),
+                        "custom-relay".into(),
+                        DSH_PROVIDER_TYPE.into(),
+                        "0.3".into()
+                    ),
+                ]
+            );
+            let saved: String = conn
+                .query_row(
+                    "SELECT parser_state FROM session_log_sync WHERE file_path = ?1",
+                    [&key],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(decode_parser_state(Some(&saved)).is_some());
+        }
+
+        // 游标已升级为 v2，文件未变化时应直接跳过。
+        let second = sync_dsh_usage_from(&db, dir.path()).unwrap();
+        assert_eq!(second.files_scanned, 0);
+        assert_eq!(second.imported, 0);
+    }
+
+    #[test]
+    fn dsh_usage_applies_peak_pricing_by_attributed_provider() {
+        let db = Database::memory().unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO providers (id, app_type, name, settings_config, meta)
+                 VALUES ('custom-relay', 'dsh', 'Custom Relay',
+                         '{\"api\":\"openai-completions\",\"options\":{\"baseURL\":\"https://relay.example.com/v1\"}}',
+                         '{}')",
+                [],
+            )
+            .unwrap();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("--proj--")
+            .join("session-peak")
+            .join("session.v4.jsonl");
+        let peak_ms = chrono::DateTime::parse_from_rfc3339("2026-12-21T10:00:00+08:00")
+            .unwrap()
+            .timestamp_millis();
+        let make = |step: u64, id: &str, provider: &str| {
+            let mut msg = assistant_message(
+                1,
+                step,
+                id,
+                peak_ms,
+                "deepseek-flash",
+                1000,
+                500,
+                0,
+                peak_ms,
+            );
+            msg["data"]["message"]["source"]["provider"] = json!(provider);
+            msg
+        };
+        write_lines(
+            &path,
+            &[
+                header(),
+                make(1, "official", "deepseek-official"),
+                make(2, "custom-relay", "custom-relay"),
+            ],
+        );
+
+        assert_eq!(sync_dsh_usage_from(&db, dir.path()).unwrap().imported, 2);
+
+        let conn = db.conn.lock().unwrap();
+        let tiers: Vec<(String, String, Option<String>)> = conn
+            .prepare(
+                "SELECT request_id, provider_id, pricing_tier
+                 FROM proxy_request_logs ORDER BY request_id",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            tiers,
+            vec![
+                ("dsh:custom-relay".into(), "custom-relay".into(), None),
+                (
+                    "dsh:official".into(),
+                    DSH_OFFICIAL_PROVIDER_ID.into(),
+                    Some("peak".into())
+                ),
+            ]
+        );
     }
 
     #[test]

@@ -3052,6 +3052,11 @@
       "short": "DeepSeek 계정",
       "label": "{{app}} · DeepSeek 계정(OAuth)",
       "hint": "DeepSeek 계정으로 로그인하여 보낸 요청의 사용량을 세션 로그에서 읽습니다. Web과 Desktop이 로그인 정보를 공유하므로 사용량을 합산합니다"
+    },
+    "sessionOfficialProvider": {
+      "short": "DeepSeek 공식 API",
+      "label": "{{app}} · DeepSeek 공식 API",
+      "hint": "DeepSeek 공식 API 키 경로(deepseek-official)로 보낸 요청의 사용량을 세션 로그에서 읽습니다. 공식 피크/비피크 시간대 기준으로 계산됩니다"
     }
   },
   "usageScript": {

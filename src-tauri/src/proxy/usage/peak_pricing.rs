@@ -18,6 +18,9 @@ const STARTED_AT: i64 = 1_786_896_000;
 
 /// DSH 用 DeepSeek 账号登录时的占位供应商：扣的是 DeepSeek 开放平台的余额，按官方时段。
 pub(crate) const DSH_ACCOUNT_PROVIDER_ID: &str = "_dsh_account_session";
+/// DSH 用 DeepSeek 官方 API Key（保留路由 `deepseek-official`）时的占位供应商：
+/// 同样走 DeepSeek 开放平台计费，按官方时段。
+pub(crate) const DSH_OFFICIAL_PROVIDER_ID: &str = "_dsh_official_session";
 
 /// 中国法定节假日里落在周一到周五的日子，官方全天按空闲价；调休上班的周末也是空闲价，
 /// 不用列。国务院办公厅每年 11 月公布下一年的安排，届时补上；没有列出的年份只看星期几。
@@ -316,7 +319,10 @@ fn session_schedule(
     provider_id: &str,
     model: &str,
 ) -> Result<Option<Schedule>, AppError> {
-    if provider_id == DSH_ACCOUNT_PROVIDER_ID {
+    if matches!(
+        provider_id,
+        DSH_ACCOUNT_PROVIDER_ID | DSH_OFFICIAL_PROVIDER_ID
+    ) {
         return Ok(Some(Schedule::DeepSeek));
     }
     let recorded = conn
@@ -665,6 +671,10 @@ base_url = "{base_url}"
 
         assert_eq!(
             tier("dsh", DSH_ACCOUNT_PROVIDER_ID, "deepseek-flash"),
+            Some(Peak)
+        );
+        assert_eq!(
+            tier("dsh", DSH_OFFICIAL_PROVIDER_ID, "deepseek-flash"),
             Some(Peak)
         );
         Ok(())

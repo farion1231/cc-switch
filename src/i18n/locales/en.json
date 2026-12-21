@@ -2665,6 +2665,11 @@
       "label": "{{app}} · DeepSeek account (OAuth)",
       "hint": "Read from session logs for requests made with the DeepSeek account sign-in; Web and Desktop share this sign-in, so their usage is combined"
     },
+    "sessionOfficialProvider": {
+      "short": "DeepSeek Official",
+      "label": "{{app}} · DeepSeek Official (API)",
+      "hint": "Read from session logs for requests sent via DeepSeek's official API key route (deepseek-official); priced using official peak/off-peak hours"
+    },
     "stream": "Stream",
     "nonStream": "Non-stream",
     "source": "Source",

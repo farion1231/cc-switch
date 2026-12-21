@@ -2664,6 +2664,11 @@
       "label": "{{app}} · Аккаунт DeepSeek (OAuth)",
       "hint": "Считывается из логов сессий для запросов, выполненных через вход в аккаунт DeepSeek; Web и Desktop используют общий вход, поэтому их использование объединено"
     },
+    "sessionOfficialProvider": {
+      "short": "DeepSeek Official",
+      "label": "{{app}} · DeepSeek Official (API)",
+      "hint": "Считывается из логов сессий для запросов через официальный маршрут API-ключа DeepSeek (deepseek-official); расчёт выполняется по официальным пиковым и непиковым часам"
+    },
     "stream": "Потоковый",
     "nonStream": "Без потока",
     "source": "Источник",

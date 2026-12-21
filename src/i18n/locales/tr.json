@@ -2578,6 +2578,11 @@
       "label": "{{app}} · DeepSeek hesabı (OAuth)",
       "hint": "DeepSeek hesabı oturumuyla yapılan istekler için oturum günlüklerinden okunur; Web ve Desktop bu oturumu paylaştığından kullanımları birleştirilir"
     },
+    "sessionOfficialProvider": {
+      "short": "DeepSeek Resmi API",
+      "label": "{{app}} · DeepSeek Resmi API",
+      "hint": "Resmi DeepSeek API anahtarı rotası (deepseek-official) üzerinden gönderilen istekler için oturum günlüklerinden okunur; resmi yoğun/düşük saat tarifesiyle hesaplanır"
+    },
     "stream": "Akış",
     "nonStream": "Yayın dışı",
     "source": "Kaynak",

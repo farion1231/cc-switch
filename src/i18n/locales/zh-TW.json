@@ -2665,6 +2665,11 @@
       "label": "{{app}} · DeepSeek 帳號（OAuth）",
       "hint": "從工作階段記錄讀取，使用的是 DeepSeek 帳號登入；Web 和 Desktop 共用這份登入，用量合併統計"
     },
+    "sessionOfficialProvider": {
+      "short": "DeepSeek 官方 API",
+      "label": "{{app}} · DeepSeek 官方 API",
+      "hint": "從工作階段記錄讀取，使用的是 DeepSeek 官方 API Key 路由（deepseek-official）；依官方尖離峰時段計費"
+    },
     "stream": "串流",
     "nonStream": "非串流",
     "source": "來源",

@@ -3422,6 +3422,66 @@ fn test_get_provider_stats_labels_opencode_session_provider() -> Result<(), AppE
 }
 
 #[test]
+fn test_get_provider_stats_resolves_dsh_attributed_and_placeholder_providers(
+) -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "INSERT INTO providers (id, app_type, name, settings_config)
+             VALUES ('custom-relay', 'dsh', 'Custom Relay', '{}')",
+            [],
+        )?;
+        for (req, pid) in [
+            ("dsh-official", "_dsh_official_session"),
+            ("dsh-account", "_dsh_account_session"),
+            ("dsh-fallback", "_dsh_session"),
+            ("dsh-card", "custom-relay"),
+            ("dsh-unmanaged", "my-relay"),
+        ] {
+            insert_usage_log(
+                &conn,
+                req,
+                "dsh",
+                pid,
+                "deepseek-flash",
+                "dsh_session",
+                1000,
+                100,
+                50,
+                0,
+                0,
+                200,
+                "0.01",
+            )?;
+        }
+    }
+
+    let stats = db.get_provider_stats(None, None, Some("dsh"), None, None)?;
+    let mut pairs: Vec<(&str, &str)> = stats
+        .iter()
+        .map(|s| (s.provider_id.as_str(), s.provider_name.as_str()))
+        .collect();
+    pairs.sort_unstable();
+    assert_eq!(
+        pairs,
+        vec![
+            ("_dsh_account_session", "DeepSeek Harness (OAuth)"),
+            ("_dsh_official_session", "DeepSeek Harness (Official)"),
+            ("_dsh_session", "DeepSeek Harness (Session)"),
+            ("custom-relay", "Custom Relay"),
+            ("my-relay", "my-relay"),
+        ]
+    );
+
+    let filtered = db.get_usage_summary(None, None, Some("dsh"), Some("Custom Relay"), None)?;
+    assert_eq!(filtered.total_requests, 1);
+
+    Ok(())
+}
+
+#[test]
 fn test_get_provider_stats_excludes_partial_rollup_boundary_days() -> Result<(), AppError> {
     let db = Database::memory()?;
     let start = local_ts(2024, 2, 1, 12, 0, 0);
