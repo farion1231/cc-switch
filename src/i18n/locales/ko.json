@@ -571,13 +571,13 @@
     "tabAdvanced": "고급",
     "tabProxy": "라우팅",
     "authCenter": {
-      "description": "GitHub Copilot, ChatGPT 및 xAI 구독을 공급자로 사용할 수 있습니다. 자격 증명은 라우팅 서비스가 주입하므로 관련 공급자는 라우팅 모드에서 사용해야 합니다(Codex 공식 로그인 연결 제외). Antigravity 계정은 agy의 공식 로그인을 전환하는 데 사용합니다. Qoder 계정은 앱 페이지에서 선택한 에디션의 Qoder CLI 공식 로그인을 전환합니다.",
+      "description": "라우팅 서비스가 자격 증명을 주입하는 OAuth 구독(GitHub Copilot, ChatGPT, xAI — 라우팅 모드에서 공급자로 사용, Codex 공식 로그인 연결 제외)과 Claude, Kimi Code, DeepSeek Harness, Antigravity, WorkBuddy, CodeBuddy 및 Qoder(앱 페이지에서 선택한 에디션 대상)의 공식 멀티 계정 전환을 관리합니다.",
       "beta": "베타"
     },
     "advanced": {
       "configDir": {
         "title": "설정 디렉터리",
-        "description": "Claude, Codex 및 Gemini 설정에 대한 스토리지 경로 관리"
+        "description": "지원되는 앱의 설정 스토리지 경로 관리"
       },
       "proxy": {
         "title": "로컬 라우팅",
@@ -3162,7 +3162,7 @@
   "errors": {
     "usage_query_failed": "사용량 조회 실패",
     "configLoadFailedTitle": "설정 로드 실패",
-    "configLoadFailedMessage": "설정 파일을 읽을 수 없습니다:\n{{path}}\n\n오류 세부정보:\n{{detail}}\n\nJSON이 유효한지 직접 확인하거나 같은 디렉터리의 백업 파일(예: config.json.bak)에서 복원하세요.\n\n문제를 수정할 수 있도록 앱이 종료됩니다.",
+    "configLoadFailedMessage": "설정 파일을 읽을 수 없습니다:\n{{path}}\n\n오류 세부정보:\n{{detail}}\n\n파일이나 권한을 확인하거나 같은 디렉터리의 backups 폴더에 있는 백업에서 복원하세요.\n\n문제를 수정할 수 있도록 앱이 종료됩니다.",
     "frontendCrashTitle": "인터페이스에 문제가 발생했습니다.",
     "frontendCrashMessage": "오류를 앱 진단 로그에 기록하려고 시도했습니다. 인터페이스를 다시 불러오세요. 문제가 계속되면 Issue를 제출할 때 로그를 첨부하세요.",
     "reloadInterface": "인터페이스 새로 고침"

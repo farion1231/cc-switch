@@ -571,13 +571,13 @@
     "tabAdvanced": "Advanced",
     "tabProxy": "Routing",
     "authCenter": {
-      "description": "Use GitHub Copilot, ChatGPT and xAI subscriptions as providers. The routing service injects their credentials, so these providers run in Routing mode (except Codex's official-login binding). Antigravity accounts switch agy's official sign-in. Qoder accounts switch the Qoder CLI official sign-in for the edition selected on the Apps page.",
+      "description": "Manage OAuth subscriptions injected by the routing service (GitHub Copilot, ChatGPT, and xAI — used as providers in Routing mode, except Codex's official-login binding) as well as official multi-account switching for Claude, Kimi Code, DeepSeek Harness, Antigravity, WorkBuddy, CodeBuddy, and Qoder (for the edition selected on the Apps page).",
       "beta": "Beta"
     },
     "advanced": {
       "configDir": {
         "title": "Configuration Directory",
-        "description": "Manage storage paths for Claude, Codex and Gemini configurations"
+        "description": "Manage configuration storage paths for supported apps"
       },
       "proxy": {
         "title": "Local Routing",
@@ -3162,7 +3162,7 @@
   "errors": {
     "usage_query_failed": "Usage query failed",
     "configLoadFailedTitle": "Configuration Load Failed",
-    "configLoadFailedMessage": "Unable to read configuration file:\n{{path}}\n\nError details:\n{{detail}}\n\nPlease check if the JSON is valid, or restore from a backup file (e.g., config.json.bak) in the same directory.\n\nThe app will exit so you can fix this.",
+    "configLoadFailedMessage": "Unable to read configuration file:\n{{path}}\n\nError details:\n{{detail}}\n\nPlease check the file and permissions, or restore from a backup in the backups folder in the same directory.\n\nThe app will exit so you can fix this.",
     "frontendCrashTitle": "Something went wrong in the interface",
     "frontendCrashMessage": "An attempt was made to write the error to the application diagnostic log. Reload the interface, and attach the log when opening an issue if the problem continues.",
     "reloadInterface": "Reload interface"

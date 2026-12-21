@@ -416,36 +416,6 @@ export function ProviderList({
         queue: switchMode.queue.filter((id) => known.has(id)),
       });
     }
-    if (appId === "agy") {
-      // Antigravity 只有直连：经 config.json 的 Enterprise Gateway 块切换，没有路由和聚合
-      const none = () => undefined;
-      return buildSwitchSections({
-        app: appId,
-        t,
-        providers: filteredProviders,
-        active: "direct",
-        view: "direct",
-        directId: currentProviderId || null,
-        routeId: null,
-        failoverOn: false,
-        queue: [],
-        stackMembers: new Map(),
-        routingReason: () => "",
-        serviceRunning: false,
-        actions: {
-          switchDirect: onSwitch,
-          needsRouteDialog: onSwitch,
-          exitAndUse: onSwitch,
-          routeTo: none,
-          queueAdd: none,
-          queueRemove: none,
-          queueMove: none,
-          stackAdd: none,
-          stackRemove: none,
-          stackSetDefault: none,
-        },
-      });
-    }
     const defaultPrimary =
       (appId === "openclaw"
         ? openclawDefaultModel?.primary
