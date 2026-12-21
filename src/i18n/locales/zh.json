@@ -2527,8 +2527,8 @@
     "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
     "variants": {
       "title": "推理等级 (variants)",
-      "hint": "自定义档位会整体替换 SDK 包默认注入的档位，并按声明顺序保存在配置中。",
-      "fillStandard": "补全 7 档",
+      "hint": "按声明顺序保存在配置中。OpenCode v1 会与内置默认档位合并；v2 会用此处配置替换默认档位。",
+      "fillStandard": "补全 {{count}} 档",
       "clear": "清空",
       "remove": "删除档位",
       "backToList": "返回",
@@ -2545,7 +2545,7 @@
       "duplicateId": "该档位名称已存在",
       "disabledBadge": "已禁用",
       "disabledLabel": "屏蔽该档位",
-      "disabledHint": "写入 {\"disabled\": true}，用于在 OpenCode 中隐藏某个内置默认档位。",
+      "disabledHint": "写入 {\"disabled\": true}。在 OpenCode v1 中用于隐藏某个内置默认档位；v2 迁移旧格式配置时会忽略该字段。",
       "unset": "不设置",
       "extraJsonLabel": "其他字段 (JSON)",
       "extraJsonInvalid": "必须是合法的 JSON 对象"

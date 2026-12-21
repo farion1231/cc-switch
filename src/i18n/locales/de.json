@@ -2527,8 +2527,8 @@
     "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
     "variants": {
       "title": "Reasoning-Stufen (variants)",
-      "hint": "Benutzerdefinierte Stufen ersetzen die Standardliste des SDK-Pakets und werden in der definierten Reihenfolge gespeichert.",
-      "fillStandard": "7 Stufen ausfüllen",
+      "hint": "Wird in der definierten Reihenfolge gespeichert. OpenCode v1 führt diese Stufen mit den integrierten Standardstufen zusammen; v2 ersetzt die Standardstufen durch diese Liste.",
+      "fillStandard": "{{count}} Stufen ausfüllen",
       "clear": "Leeren",
       "remove": "Stufe entfernen",
       "backToList": "Zurück",
@@ -2545,7 +2545,7 @@
       "duplicateId": "Diese Stufen-ID existiert bereits",
       "disabledBadge": "Deaktiviert",
       "disabledLabel": "Stufe ausblenden",
-      "disabledHint": "Schreibt {\"disabled\": true}, um eine integrierte Standardstufe in OpenCode auszublenden.",
+      "disabledHint": "Schreibt {\"disabled\": true}. Blendet in OpenCode v1 eine integrierte Standardstufe aus; OpenCode v2 ignoriert dieses Feld beim Lesen von V1-Konfigurationen.",
       "unset": "Nicht festgelegt",
       "extraJsonLabel": "Weitere Felder (JSON)",
       "extraJsonInvalid": "Muss ein gültiges JSON-Objekt sein"

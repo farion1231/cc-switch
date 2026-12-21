@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  type MutableRefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDown,
@@ -39,15 +45,14 @@ import { cn } from "@/lib/utils";
 import { formatReasoningLevelsLabel } from "./shared/ReasoningLevelsPicker";
 import {
   buildVariantConfig,
-  createStandardVariantConfig,
   extractVariantFields,
   fillStandardOpencodeVariants,
-  hasAllStandardOpencodeVariants,
+  getOpencodeVariantProfile,
+  hasAllPresetOpencodeVariants,
+  isCanonicalVariantOrder,
   moveVariantKey,
   OPENCODE_DEFAULT_INCLUDE_ITEM,
   OPENCODE_EFFORT_OPTIONS,
-  OPENCODE_PACKAGE_DEFAULT_VARIANTS,
-  OPENCODE_STANDARD_VARIANT_LEVELS,
   OPENCODE_SUMMARY_OPTIONS,
   parseIncludeInput,
   renameVariantKey,
@@ -66,13 +71,20 @@ interface OpenCodeVariantsEditorProps {
   className?: string;
 }
 
+interface VariantDraftCommit {
+  nextKey?: string;
+  nextConfig?: OpenCodeVariantConfig;
+}
+
 interface VariantDetailPaneProps {
   modelKey: string;
   variantKey: string;
   config: OpenCodeVariantConfig;
+  flushRef: MutableRefObject<(() => boolean) | null>;
   onBack: () => void;
   onRename: (nextKey: string) => boolean;
   onUpdateConfig: (nextConfig: OpenCodeVariantConfig) => void;
+  onCommitDrafts: (draft: VariantDraftCommit) => boolean;
   onRemove: () => void;
 }
 
@@ -80,9 +92,11 @@ function VariantDetailPane({
   modelKey,
   variantKey,
   config,
+  flushRef,
   onBack,
   onRename,
   onUpdateConfig,
+  onCommitDrafts,
   onRemove,
 }: VariantDetailPaneProps) {
   const { t } = useTranslation();
@@ -92,15 +106,19 @@ function VariantDetailPane({
     () => (extraKeys.length > 0 ? JSON.stringify(fields.extra, null, 2) : ""),
     [extraKeys.length, fields.extra],
   );
+  const committedIncludeText = useMemo(
+    () => (fields.include ?? []).join(", "),
+    [fields.include],
+  );
 
   const [idDraft, setIdDraft] = useState(variantKey);
   const [idError, setIdError] = useState<string | null>(null);
-  const [includeDraft, setIncludeDraft] = useState(
-    (fields.include ?? []).join(", "),
-  );
+  const [includeDraft, setIncludeDraft] = useState(committedIncludeText);
   const [extraDraft, setExtraDraft] = useState(serializedExtra);
   const [extraError, setExtraError] = useState<string | null>(null);
   const isEditingExtraRef = useRef(false);
+  const idInputRef = useRef<HTMLInputElement>(null);
+  const includeInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setIdDraft(variantKey);
@@ -108,8 +126,8 @@ function VariantDetailPane({
   }, [variantKey]);
 
   useEffect(() => {
-    setIncludeDraft((fields.include ?? []).join(", "));
-  }, [fields.include]);
+    setIncludeDraft(committedIncludeText);
+  }, [committedIncludeText]);
 
   useEffect(() => {
     if (!isEditingExtraRef.current) {
@@ -142,16 +160,16 @@ function VariantDetailPane({
     onUpdateConfig(buildVariantConfig({ ...fields, ...patch }));
   };
 
-  const commitRename = (rawValue: string) => {
+  const commitRename = (rawValue: string): boolean => {
     const trimmed = rawValue.trim();
     if (!trimmed) {
       setIdDraft(variantKey);
       setIdError(null);
-      return;
+      return true;
     }
     if (trimmed === variantKey) {
       setIdError(null);
-      return;
+      return true;
     }
     if (!onRename(trimmed)) {
       setIdError(
@@ -160,16 +178,58 @@ function VariantDetailPane({
         }),
       );
       setIdDraft(variantKey);
-      return;
+      return false;
     }
     setIdError(null);
+    return true;
   };
 
   const commitIncludeText = (rawValue: string) => {
     const parsed = parseIncludeInput(rawValue);
-    setIncludeDraft((parsed ?? []).join(", "));
-    commitFields({ include: parsed });
+    const normalizedText = (parsed ?? []).join(", ");
+    setIncludeDraft(normalizedText);
+    if (normalizedText !== committedIncludeText) {
+      commitFields({ include: parsed });
+    }
   };
+
+  // Commit pending ID / include edits atomically before the detail pane unmounts
+  // (e.g. clicking outside the popover or pressing Back without blurring first).
+  flushRef.current = () => {
+    const rawId = idInputRef.current?.value ?? idDraft;
+    const rawInclude = includeInputRef.current?.value ?? includeDraft;
+    const trimmedId = rawId.trim();
+    const parsedInclude = parseIncludeInput(rawInclude);
+    const normalizedIncludeText = (parsedInclude ?? []).join(", ");
+
+    const nextKey =
+      trimmedId && trimmedId !== variantKey ? trimmedId : undefined;
+    const nextConfig =
+      normalizedIncludeText !== committedIncludeText
+        ? buildVariantConfig({ ...fields, include: parsedInclude })
+        : undefined;
+
+    if (!nextKey && !nextConfig) {
+      return true;
+    }
+    const accepted = onCommitDrafts({ nextKey, nextConfig });
+    if (!accepted && nextKey) {
+      setIdError(
+        t("opencode.variants.duplicateId", {
+          defaultValue: "Variant ID already exists",
+        }),
+      );
+      setIdDraft(variantKey);
+      return false;
+    }
+    return true;
+  };
+
+  useEffect(() => {
+    return () => {
+      flushRef.current = null;
+    };
+  }, [flushRef]);
 
   const toggleDefaultInclude = () => {
     const current = fields.include ?? [];
@@ -219,7 +279,11 @@ function VariantDetailPane({
           type="button"
           variant="ghost"
           size="sm"
-          onClick={onBack}
+          onClick={() => {
+            if (flushRef.current?.() !== false) {
+              onBack();
+            }
+          }}
           className="-ml-1 h-7 gap-1 px-2 text-xs"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
@@ -256,6 +320,7 @@ function VariantDetailPane({
             {t("opencode.variants.idLabel", { defaultValue: "Variant ID" })}
           </Label>
           <ImeSafeInput
+            ref={idInputRef}
             id={`${baseId}-id`}
             value={idDraft}
             onValueChange={(value) => {
@@ -295,7 +360,7 @@ function VariantDetailPane({
             >
               {t("opencode.variants.disabledHint", {
                 defaultValue:
-                  'Writes {"disabled": true} to hide a built-in default level in OpenCode.',
+                  'Writes {"disabled": true}. Hides a built-in default level in OpenCode v1; OpenCode v2 ignores this field when reading V1 configs.',
               })}
             </HelpTip>
           </div>
@@ -404,6 +469,7 @@ function VariantDetailPane({
             </Button>
           </div>
           <ImeSafeInput
+            ref={includeInputRef}
             id={`${baseId}-include`}
             value={includeDraft}
             onValueChange={setIncludeDraft}
@@ -482,43 +548,46 @@ export function OpenCodeVariantsEditor({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [editingKey, setEditingKey] = useState<string | null>(null);
+  const detailFlushRef = useRef<(() => boolean) | null>(null);
+
+  const profile = useMemo(
+    () => getOpencodeVariantProfile(npm, modelKey),
+    [modelKey, npm],
+  );
+  const { presetLevels, packageDefaults } = profile;
 
   const currentMap = useMemo(() => variants ?? {}, [variants]);
   const entries = useMemo(() => Object.entries(currentMap), [currentMap]);
   const configuredKeys = useMemo(() => entries.map(([key]) => key), [entries]);
-  const allStandardPresent = hasAllStandardOpencodeVariants(variants);
-  const packageDefaults = OPENCODE_PACKAGE_DEFAULT_VARIANTS[npm];
+  const allPresetsPresent = hasAllPresetOpencodeVariants(
+    variants,
+    presetLevels,
+  );
 
   const handleOpenChange = (nextOpen: boolean) => {
-    setOpen(nextOpen);
     if (!nextOpen) {
+      // Commit pending Variant ID / include drafts before unmounting the detail view.
+      detailFlushRef.current?.();
       setSearch("");
       setEditingKey(null);
     }
+    setOpen(nextOpen);
   };
 
-  // Keep canonical slot stability when standard keys are in ascending order;
-  // once custom-reordered, list configured keys first in exact saved order.
+  // Use fixed preset slots only when preset keys are ascending AND all custom
+  // keys sit strictly after preset keys; otherwise show exact saved order first.
   const orderedOptions = useMemo(() => {
-    const standardOrder = OPENCODE_STANDARD_VARIANT_LEVELS as readonly string[];
-    const standardSelectedPositions = configuredKeys
-      .filter((key) => standardOrder.includes(key))
-      .map((key) => standardOrder.indexOf(key));
-    const isCanonical = standardSelectedPositions.every(
-      (pos, idx) => idx === 0 || pos > standardSelectedPositions[idx - 1],
-    );
-
-    if (isCanonical) {
+    if (isCanonicalVariantOrder(configuredKeys, presetLevels)) {
       const customKeys = configuredKeys.filter(
-        (key) => !standardOrder.includes(key),
+        (key) => !presetLevels.includes(key),
       );
-      return [...standardOrder, ...customKeys];
+      return [...presetLevels, ...customKeys];
     }
-    const unselectedStandard = standardOrder.filter(
+    const unselectedPresets = presetLevels.filter(
       (level) => !Object.prototype.hasOwnProperty.call(currentMap, level),
     );
-    return [...configuredKeys, ...unselectedStandard];
-  }, [configuredKeys, currentMap]);
+    return [...configuredKeys, ...unselectedPresets];
+  }, [configuredKeys, currentMap, presetLevels]);
 
   const normalizedSearch = search.trim();
   const filteredOptions = useMemo(() => {
@@ -584,7 +653,7 @@ export function OpenCodeVariantsEditor({
   }, [disabledKeys, enabledKeys, entries.length, npm, packageDefaults, t]);
 
   const handleToggleLevel = (level: string) => {
-    onChange(toggleOpencodeVariant(variants, level, npm));
+    onChange(toggleOpencodeVariant(variants, level, npm, modelKey));
   };
 
   const handleCreateCustom = () => {
@@ -592,7 +661,7 @@ export function OpenCodeVariantsEditor({
     const key = normalizedSearch;
     onChange({
       ...currentMap,
-      [key]: createStandardVariantConfig(key, npm),
+      [key]: profile.createConfig(key),
     });
     setSearch("");
     setEditingKey(key);
@@ -620,6 +689,40 @@ export function OpenCodeVariantsEditor({
       next[key] = key === targetKey ? nextConfig : value;
     }
     onChange(next);
+  };
+
+  const handleCommitDrafts = (
+    oldKey: string,
+    draft: VariantDraftCommit,
+  ): boolean => {
+    const trimmedKey = draft.nextKey?.trim();
+    const wantsRename = Boolean(trimmedKey && trimmedKey !== oldKey);
+    if (
+      wantsRename &&
+      trimmedKey &&
+      Object.prototype.hasOwnProperty.call(currentMap, trimmedKey)
+    ) {
+      if (draft.nextConfig) {
+        handleUpdateConfig(oldKey, draft.nextConfig);
+      }
+      return false;
+    }
+    if (!wantsRename && !draft.nextConfig) return true;
+
+    const next: OpenCodeVariantsMap = {};
+    for (const [key, value] of entries) {
+      if (key === oldKey) {
+        next[wantsRename && trimmedKey ? trimmedKey : key] =
+          draft.nextConfig ?? value;
+      } else {
+        next[key] = value;
+      }
+    }
+    onChange(next);
+    if (wantsRename && trimmedKey) {
+      setEditingKey(trimmedKey);
+    }
+    return true;
   };
 
   const handleRemove = (targetKey: string) => {
@@ -652,7 +755,7 @@ export function OpenCodeVariantsEditor({
         >
           {t("opencode.variants.hint", {
             defaultValue:
-              "Custom variants replace the SDK package's default levels and are saved in declaration order.",
+              "Saved in declaration order. OpenCode v1 merges these with built-in default levels; v2 replaces default levels with this list.",
           })}
         </HelpTip>
       </div>
@@ -696,11 +799,13 @@ export function OpenCodeVariantsEditor({
               modelKey={modelKey}
               variantKey={editingKey}
               config={activeEditingConfig}
+              flushRef={detailFlushRef}
               onBack={() => setEditingKey(null)}
               onRename={(nextKey) => handleRename(editingKey, nextKey)}
               onUpdateConfig={(nextConfig) =>
                 handleUpdateConfig(editingKey, nextConfig)
               }
+              onCommitDrafts={(draft) => handleCommitDrafts(editingKey, draft)}
               onRemove={() => handleRemove(editingKey)}
             />
           ) : (
@@ -880,47 +985,68 @@ export function OpenCodeVariantsEditor({
                 )}
               </div>
 
-              {/* Footer: Fill 7 levels, Clear, and package defaults reference */}
-              <div className="shrink-0 space-y-1.5 border-t border-border p-2">
-                <div className="flex items-center justify-between gap-1.5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      onChange(fillStandardOpencodeVariants(variants, npm))
-                    }
-                    disabled={allStandardPresent}
-                    className="h-7 gap-1 px-2 text-xs"
-                  >
-                    <Sparkles className="h-3 w-3" />
-                    {t("opencode.variants.fillStandard", {
-                      defaultValue: "Fill 7 levels",
-                    })}
-                  </Button>
-                  {entries.length > 0 && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => onChange(undefined)}
-                      className="h-7 gap-1 px-2 text-xs text-fg-2 hover:text-destructive"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      {t("opencode.variants.clear", { defaultValue: "Clear" })}
-                    </Button>
+              {/* Footer: Fill preset levels, Clear, and package defaults reference */}
+              {(presetLevels.length > 0 ||
+                entries.length > 0 ||
+                packageDefaults) && (
+                <div className="shrink-0 space-y-1.5 border-t border-border p-2">
+                  {(presetLevels.length > 0 || entries.length > 0) && (
+                    <div className="flex items-center justify-between gap-1.5">
+                      {presetLevels.length > 0 ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            onChange(
+                              fillStandardOpencodeVariants(
+                                variants,
+                                npm,
+                                modelKey,
+                              ),
+                            )
+                          }
+                          disabled={allPresetsPresent}
+                          className="h-7 gap-1 px-2 text-xs"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          {t("opencode.variants.fillStandard", {
+                            count: presetLevels.length,
+                            defaultValue: "Fill {{count}} levels",
+                          })}
+                        </Button>
+                      ) : (
+                        <span />
+                      )}
+                      {entries.length > 0 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => onChange(undefined)}
+                          className="h-7 gap-1 px-2 text-xs text-fg-2 hover:text-destructive"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          {t("opencode.variants.clear", {
+                            defaultValue: "Clear",
+                          })}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                  {packageDefaults && (
+                    <p className="truncate text-[11px] text-fg-3">
+                      {t("opencode.variants.packageDefaults", {
+                        pkg: npm,
+                        levels: formatReasoningLevelsLabel([
+                          ...packageDefaults,
+                        ]),
+                        defaultValue: "Package defaults ({{pkg}}): {{levels}}",
+                      })}
+                    </p>
                   )}
                 </div>
-                {packageDefaults && (
-                  <p className="truncate text-[11px] text-fg-3">
-                    {t("opencode.variants.packageDefaults", {
-                      pkg: npm,
-                      levels: formatReasoningLevelsLabel([...packageDefaults]),
-                      defaultValue: "Package defaults ({{pkg}}): {{levels}}",
-                    })}
-                  </p>
-                )}
-              </div>
+              )}
             </>
           )}
         </PopoverContent>

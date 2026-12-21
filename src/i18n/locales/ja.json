@@ -2527,8 +2527,8 @@
     "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
     "variants": {
       "title": "推論レベル (variants)",
-      "hint": "カスタムレベルは SDK パッケージのデフォルト一覧を置き換え、宣言順に保存されます。",
-      "fillStandard": "7段階を補完",
+      "hint": "宣言順に保存されます。OpenCode v1 では組み込み既定レベルにマージされ、v2 ではこの一覧で既定レベルを置き換えます。",
+      "fillStandard": "{{count}} 段階を補完",
       "clear": "クリア",
       "remove": "レベル削除",
       "backToList": "戻る",
@@ -2545,7 +2545,7 @@
       "duplicateId": "このレベル名は既に存在します",
       "disabledBadge": "無効",
       "disabledLabel": "このレベルを非表示",
-      "disabledHint": "{\"disabled\": true} を書き込み、OpenCode で組み込み既定レベルを非表示にします。",
+      "disabledHint": "{\"disabled\": true} を書き込みます。OpenCode v1 では組み込み既定レベルを非表示にしますが、v2 は V1 設定読み込み時にこのフィールドを無視します。",
       "unset": "未設定",
       "extraJsonLabel": "その他のフィールド (JSON)",
       "extraJsonInvalid": "有効な JSON オブジェクトを入力してください"

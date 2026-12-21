@@ -51,6 +51,9 @@ export const providersQueryOptions = (appId: AppId) => ({
   queryKey: ["providers", appId] as const,
   // 列表很小：没人订阅时也一直留在缓存里，过了默认的 5 分钟再切过去也不画骨架
   gcTime: Infinity,
+  // OpenCode V1 的 model.variants 靠对象键序决定档位顺序；TanStack Query 默认的
+  // structuralSharing 比较对象时不看键序，仅调序后重取会沿用旧对象导致重开仍是旧序。
+  ...(appId === "opencode" ? { structuralSharing: false } : {}),
   // 不设 staleTime：Pi、Kimi、Copilot CLI 等应用的列表现读客户端自己的文件，终端里改完
   // 切回窗口要立刻重读。只想复用缓存的地方（如授权中心）在自己的订阅上加 staleTime。
   queryFn: async (): Promise<ProvidersQueryData> => {

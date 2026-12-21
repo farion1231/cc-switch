@@ -1,16 +1,29 @@
-import { fireEvent, screen } from "@testing-library/react";
+import {
+  fireEvent,
+  render as rawRender,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import type { ComponentProps, PropsWithChildren } from "react";
 import { useForm } from "react-hook-form";
 import { describe, expect, it, vi } from "vitest";
-import { renderWithQueryClient as render } from "../utils/testQueryClient";
+import {
+  createTestQueryClient,
+  renderWithQueryClient as render,
+} from "../utils/testQueryClient";
 import { OpenCodeFormFields } from "@/components/providers/forms/OpenCodeFormFields";
 import { Form } from "@/components/ui/form";
+import { providersApi } from "@/lib/api/providers";
+import { useProvidersQuery } from "@/lib/query/queries";
 import {
   buildVariantConfig,
   createStandardVariantConfig,
   extractVariantFields,
   fillStandardOpencodeVariants,
-  hasAllStandardOpencodeVariants,
+  getOpencodeVariantProfile,
+  hasAllPresetOpencodeVariants,
+  isCanonicalVariantOrder,
   isOpencodeVariantsMap,
   moveVariantKey,
   OPENCODE_STANDARD_VARIANT_LEVELS,
@@ -18,6 +31,7 @@ import {
   renameVariantKey,
   toggleOpencodeVariant,
 } from "@/components/providers/forms/helpers/opencodeVariants";
+import type { OpenCodeModel, Provider } from "@/types";
 
 type OpenCodeFormFieldsProps = ComponentProps<typeof OpenCodeFormFields>;
 
@@ -83,21 +97,94 @@ describe("opencodeVariants helpers", () => {
     expect(isOpencodeVariantsMap({ bad: null })).toBe(false);
   });
 
-  it("creates package-appropriate defaults for OpenAI, Anthropic, and Google", () => {
-    expect(createStandardVariantConfig("max", "@ai-sdk/openai")).toEqual({
+  it("produces package- and model-safe defaults without leaking OpenAI-only fields", () => {
+    // OpenAI Responses: full 3 fields
+    expect(
+      createStandardVariantConfig("max", "@ai-sdk/openai", "gpt-5"),
+    ).toEqual({
       reasoningEffort: "max",
       reasoningSummary: "auto",
       include: ["reasoning.encrypted_content"],
     });
-    expect(createStandardVariantConfig("high", "@ai-sdk/anthropic")).toEqual({
+
+    // OpenAI-compatible: only reasoningEffort (no reasoningSummary / include)
+    expect(
+      createStandardVariantConfig(
+        "high",
+        "@ai-sdk/openai-compatible",
+        "deepseek-r1",
+      ),
+    ).toEqual({
+      reasoningEffort: "high",
+    });
+
+    // Anthropic adaptive models: thinking.type=adaptive + effort, only low..max
+    const adaptiveAnthropic = getOpencodeVariantProfile(
+      "@ai-sdk/anthropic",
+      "claude-sonnet-4-6",
+    );
+    expect(adaptiveAnthropic.presetLevels).toEqual([
+      "low",
+      "medium",
+      "high",
+      "max",
+    ]);
+    expect(adaptiveAnthropic.createConfig("high")).toEqual({
+      thinking: { type: "adaptive" },
       effort: "high",
     });
-    expect(createStandardVariantConfig("medium", "@ai-sdk/google")).toEqual({
+    expect(adaptiveAnthropic.createConfig("none")).toEqual({});
+
+    // Anthropic legacy models: budget-based enabled thinking
+    const legacyAnthropic = getOpencodeVariantProfile(
+      "@ai-sdk/anthropic",
+      "claude-opus-4-5-20251101",
+    );
+    expect(legacyAnthropic.presetLevels).toEqual([
+      "low",
+      "medium",
+      "high",
+      "max",
+    ]);
+    expect(legacyAnthropic.createConfig("high")).toEqual({
+      thinking: { type: "enabled", budgetTokens: 16000 },
+    });
+
+    // Google Gemini 3+: thinkingLevel, only minimal..high (no none/max)
+    const gemini3 = getOpencodeVariantProfile(
+      "@ai-sdk/google",
+      "gemini-3.6-flash",
+    );
+    expect(gemini3.presetLevels).toEqual(["minimal", "low", "medium", "high"]);
+    expect(gemini3.createConfig("medium")).toEqual({
       thinkingConfig: { includeThoughts: true, thinkingLevel: "medium" },
     });
+    expect(gemini3.createConfig("max")).toEqual({});
+
+    // Google Gemini 2.5: thinkingBudget instead of thinkingLevel
+    const gemini25 = getOpencodeVariantProfile(
+      "@ai-sdk/google",
+      "gemini-2.5-flash",
+    );
+    expect(gemini25.presetLevels).toEqual(["low", "medium", "high"]);
+    expect(gemini25.createConfig("high")).toEqual({
+      thinkingConfig: { includeThoughts: true, thinkingBudget: 24576 },
+    });
+
+    // Bedrock & unrecognized models/packages: no guessed defaults
+    for (const [pkg, model] of [
+      ["@ai-sdk/amazon-bedrock", "global.anthropic.claude-opus-5"],
+      ["@ai-sdk/anthropic", "my-custom-alias"],
+      ["@ai-sdk/google", "custom-google-model"],
+      ["@custom/sdk", "any-model"],
+    ] as const) {
+      const profile = getOpencodeVariantProfile(pkg, model);
+      expect(profile.presetLevels).toEqual([]);
+      expect(profile.createConfig("high")).toEqual({});
+    }
   });
 
-  it("fills the 7 standard levels in canonical order while preserving existing customizations", () => {
+  it("fills package-scoped preset levels in canonical order while preserving customizations", () => {
     const filled = fillStandardOpencodeVariants(
       {
         max: { reasoningEffort: "max", textVerbosity: "high" },
@@ -105,6 +192,7 @@ describe("opencodeVariants helpers", () => {
         none: { disabled: true },
       },
       "@ai-sdk/openai",
+      "gpt-5",
     );
 
     expect(Object.keys(filled)).toEqual([
@@ -122,20 +210,73 @@ describe("opencodeVariants helpers", () => {
       include: ["reasoning.encrypted_content"],
     });
     expect(filled.custom).toEqual({ effort: "custom" });
-    expect(hasAllStandardOpencodeVariants(filled)).toBe(true);
+    expect(
+      hasAllPresetOpencodeVariants(filled, OPENCODE_STANDARD_VARIANT_LEVELS),
+    ).toBe(true);
+
+    // Anthropic fill only generates low..max with adaptive thinking + effort
+    const anthropicFilled = fillStandardOpencodeVariants(
+      undefined,
+      "@ai-sdk/anthropic",
+      "claude-opus-4-6",
+    );
+    expect(Object.keys(anthropicFilled)).toEqual([
+      "low",
+      "medium",
+      "high",
+      "max",
+    ]);
+    expect(anthropicFilled.high).toEqual({
+      thinking: { type: "adaptive" },
+      effort: "high",
+    });
+  });
+
+  it("detects canonical order only when all custom keys come after preset keys", () => {
+    const presets = ["low", "medium", "high"];
+    expect(isCanonicalVariantOrder(["low", "high", "turbo"], presets)).toBe(
+      true,
+    );
+    expect(isCanonicalVariantOrder(["low", "turbo", "high"], presets)).toBe(
+      false,
+    );
+    expect(isCanonicalVariantOrder(["turbo", "low", "high"], presets)).toBe(
+      false,
+    );
+    expect(isCanonicalVariantOrder(["high", "low"], presets)).toBe(false);
   });
 
   it("toggles levels in canonical order and removes variants when the last level is unchecked", () => {
-    const first = toggleOpencodeVariant(undefined, "high", "@ai-sdk/openai");
-    expect(Object.keys(first!)).toEqual(["high"]);
+    const first = toggleOpencodeVariant(
+      undefined,
+      "high",
+      "@ai-sdk/openai-compatible",
+      "deepseek-r1",
+    );
+    expect(first).toEqual({ high: { reasoningEffort: "high" } });
 
-    const second = toggleOpencodeVariant(first, "low", "@ai-sdk/openai");
+    const second = toggleOpencodeVariant(
+      first,
+      "low",
+      "@ai-sdk/openai-compatible",
+      "deepseek-r1",
+    );
     expect(Object.keys(second!)).toEqual(["low", "high"]);
 
-    const third = toggleOpencodeVariant(second, "high", "@ai-sdk/openai");
+    const third = toggleOpencodeVariant(
+      second,
+      "high",
+      "@ai-sdk/openai-compatible",
+      "deepseek-r1",
+    );
     expect(Object.keys(third!)).toEqual(["low"]);
 
-    const cleared = toggleOpencodeVariant(third, "low", "@ai-sdk/openai");
+    const cleared = toggleOpencodeVariant(
+      third,
+      "low",
+      "@ai-sdk/openai-compatible",
+      "deepseek-r1",
+    );
     expect(cleared).toBeUndefined();
   });
 
@@ -257,7 +398,36 @@ describe("OpenCodeVariantsEditor dropdown integration in OpenCodeFormFields", ()
     },
   );
 
-  it("toggles levels, fills all 7 standard levels, adds custom levels, reorders, and clears", () => {
+  it("scopes presets and fill button by package and omits guessed defaults for Bedrock", () => {
+    const onModelsChange = vi.fn();
+    renderForm({
+      npm: "@ai-sdk/amazon-bedrock",
+      models: { "global.anthropic.claude-opus-5": { name: "Claude Opus 5" } },
+      onModelsChange,
+    });
+
+    expandFirstModel();
+    openVariantsDropdown();
+
+    expect(
+      screen.queryByRole("button", { name: /Fill .* levels/i }),
+    ).not.toBeInTheDocument();
+    const searchInput = screen.getByRole("textbox", {
+      name: "Search or type a custom level...",
+    });
+    fireEvent.change(searchInput, { target: { value: "high" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: 'Add custom level "high"' }),
+    );
+    expect(onModelsChange.mock.calls.at(-1)![0]).toEqual({
+      "global.anthropic.claude-opus-5": {
+        name: "Claude Opus 5",
+        variants: { high: {} },
+      },
+    });
+  });
+
+  it("toggles levels, fills presets, adds custom levels, reorders, and clears", () => {
     const onModelsChange = vi.fn();
     const { props, rerender } = renderForm({ onModelsChange });
 
@@ -326,7 +496,7 @@ describe("OpenCodeVariantsEditor dropdown integration in OpenCodeFormFields", ()
       </FormShell>,
     );
 
-    // Type a custom level name in the dropdown search input and add it
+    // Type a custom level name in the dropdown search input and add it (creates empty {})
     const searchInput = screen.getByRole("textbox", {
       name: "Search or type a custom level...",
     });
@@ -335,7 +505,91 @@ describe("OpenCodeVariantsEditor dropdown integration in OpenCodeFormFields", ()
       screen.getByRole("button", { name: 'Add custom level "turbo"' }),
     );
     const customModels = onModelsChange.mock.calls.at(-1)![0];
-    expect(Object.keys(customModels["gpt-5"].variants)).toEqual(["turbo"]);
+    expect(customModels["gpt-5"].variants).toEqual({ turbo: {} });
+  });
+
+  it("visually moves a custom variant above a preset variant in the dropdown list", () => {
+    const onModelsChange = vi.fn();
+    const initialModels = {
+      "gpt-5": {
+        name: "GPT-5",
+        variants: {
+          low: { reasoningEffort: "low" },
+          high: { reasoningEffort: "high" },
+          turbo: {},
+        },
+      },
+    };
+    const { props, rerender } = renderForm({
+      models: initialModels,
+      onModelsChange,
+    });
+
+    expandFirstModel();
+    openVariantsDropdown();
+
+    fireEvent.click(screen.getByRole("button", { name: "Move turbo up" }));
+    const afterMove = onModelsChange.mock.calls.at(-1)![0];
+    expect(Object.keys(afterMove["gpt-5"].variants)).toEqual([
+      "low",
+      "turbo",
+      "high",
+    ]);
+
+    rerender(
+      <FormShell>
+        <OpenCodeFormFields {...props} models={afterMove} />
+      </FormShell>,
+    );
+
+    // Rendered list must reflect `low`, `turbo`, `high` in exact saved order
+    const checkedLabels = screen
+      .getAllByRole("checkbox")
+      .filter((el) => el.getAttribute("aria-checked") === "true")
+      .map((el) => el.querySelector("span")?.textContent);
+    expect(checkedLabels).toEqual(["low", "turbo", "high"]);
+  });
+
+  it("flushes pending Variant ID and include drafts when closing the popover without blurring", () => {
+    const onModelsChange = vi.fn();
+    renderForm({
+      models: {
+        "gpt-5": {
+          name: "GPT-5",
+          variants: {
+            low: { reasoningEffort: "low" },
+            high: { reasoningEffort: "high" },
+          },
+        },
+      },
+      onModelsChange,
+    });
+
+    expandFirstModel();
+    openVariantsDropdown();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit low parameters" }),
+    );
+
+    // Edit Variant ID and include without blurring either input
+    fireEvent.change(screen.getByLabelText("Variant ID"), {
+      target: { value: "fast" },
+    });
+    fireEvent.change(screen.getByLabelText("include"), {
+      target: { value: "reasoning.encrypted_content" },
+    });
+    expect(onModelsChange).not.toHaveBeenCalled();
+
+    // Dismiss the popover directly (Escape / outside click triggers onOpenChange(false))
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+
+    expect(onModelsChange).toHaveBeenCalledTimes(1);
+    const saved = onModelsChange.mock.calls[0][0]["gpt-5"].variants;
+    expect(Object.keys(saved)).toEqual(["fast", "high"]);
+    expect(saved.fast).toEqual({
+      reasoningEffort: "low",
+      include: ["reasoning.encrypted_content"],
+    });
   });
 
   it("edits individual variant parameters inside the dropdown detail view", () => {
@@ -444,5 +698,113 @@ describe("OpenCodeVariantsEditor dropdown integration in OpenCodeFormFields", ()
     expect(
       screen.getByRole("textbox", { name: "Search or type a custom level..." }),
     ).toBeInTheDocument();
+  });
+
+  it("preserves reordered variants across save, query invalidation, and reopen (structuralSharing disabled)", async () => {
+    let storedVariants: Record<string, Record<string, unknown>> = {
+      low: { reasoningEffort: "low" },
+      high: { reasoningEffort: "high" },
+    };
+
+    const getAllSpy = vi
+      .spyOn(providersApi, "getAll")
+      .mockImplementation(async () => ({
+        cpa: {
+          id: "cpa",
+          name: "CPA",
+          settingsConfig: {
+            npm: "@ai-sdk/openai-compatible",
+            options: { baseURL: "https://example.com/v1", apiKey: "sk-test" },
+            models: {
+              "gpt-5": {
+                name: "GPT-5",
+                variants: { ...storedVariants },
+              },
+            },
+          },
+        } as Provider,
+      }));
+    const getCurrentSpy = vi
+      .spyOn(providersApi, "getCurrent")
+      .mockResolvedValue("cpa");
+
+    const client = createTestQueryClient();
+    const ReopenHarness = ({ openForm }: { openForm: boolean }) => {
+      const { data } = useProvidersQuery("opencode");
+      const models = (data?.providers.cpa?.settingsConfig?.models ??
+        {}) as Record<string, OpenCodeModel>;
+      if (!openForm || !data?.providers.cpa) return null;
+      return (
+        <FormShell>
+          <OpenCodeFormFields
+            npm="@ai-sdk/openai-compatible"
+            onNpmChange={vi.fn()}
+            apiKey="sk-test"
+            onApiKeyChange={vi.fn()}
+            shouldShowApiKeyLink={false}
+            websiteUrl=""
+            baseUrl="https://example.com/v1"
+            onBaseUrlChange={vi.fn()}
+            headers={{}}
+            onHeadersChange={vi.fn()}
+            models={models}
+            onModelsChange={vi.fn()}
+            extraOptions={{}}
+            onExtraOptionsChange={vi.fn()}
+          />
+        </FormShell>
+      );
+    };
+
+    try {
+      const view = rawRender(
+        <QueryClientProvider client={client}>
+          <ReopenHarness openForm />
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Toggle model details" }),
+        ).toBeInTheDocument(),
+      );
+      expandFirstModel();
+      expect(
+        screen.getByRole("combobox", { name: "Reasoning Variants" }),
+      ).toHaveTextContent("low, high");
+
+      // Simulate saving reordered variants (same values, reversed key order) and closing form
+      storedVariants = {
+        high: { reasoningEffort: "high" },
+        low: { reasoningEffort: "low" },
+      };
+      view.rerender(
+        <QueryClientProvider client={client}>
+          <ReopenHarness openForm={false} />
+        </QueryClientProvider>,
+      );
+
+      await client.invalidateQueries({ queryKey: ["providers", "opencode"] });
+      await waitFor(() => expect(getAllSpy).toHaveBeenCalledTimes(2));
+
+      // Reopen form from cached query data: must reflect the new `high, low` order
+      view.rerender(
+        <QueryClientProvider client={client}>
+          <ReopenHarness openForm />
+        </QueryClientProvider>,
+      );
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Toggle model details" }),
+        ).toBeInTheDocument(),
+      );
+      expandFirstModel();
+      expect(
+        screen.getByRole("combobox", { name: "Reasoning Variants" }),
+      ).toHaveTextContent("high, low");
+    } finally {
+      getAllSpy.mockRestore();
+      getCurrentSpy.mockRestore();
+    }
   });
 });

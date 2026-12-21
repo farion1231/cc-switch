@@ -2440,8 +2440,8 @@
     "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
     "variants": {
       "title": "Akıl Yürütme Seviyeleri (variants)",
-      "hint": "Özel seviyeler SDK paketinin varsayılan listesinin yerini alır ve tanımlandığı sırayla kaydedilir.",
-      "fillStandard": "7 seviyeyi doldur",
+      "hint": "Tanımlandığı sırayla kaydedilir. OpenCode v1 bunları yerleşik varsayılan seviyelerle birleştirir; v2 ise varsayılan seviyeleri bu listeyle değiştirir.",
+      "fillStandard": "{{count}} seviyeyi doldur",
       "clear": "Temizle",
       "remove": "Seviyeyi kaldır",
       "backToList": "Geri",
@@ -2458,7 +2458,7 @@
       "duplicateId": "Bu seviye ID'si zaten var",
       "disabledBadge": "Devre dışı",
       "disabledLabel": "Seviyeyi gizle",
-      "disabledHint": "OpenCode'da yerleşik bir varsayılan seviyeyi gizlemek için {\"disabled\": true} yazar.",
+      "disabledHint": "{\"disabled\": true} yazar. OpenCode v1'de yerleşik bir varsayılan seviyeyi gizler; OpenCode v2, V1 yapılandırmalarını okurken bu alanı yoksayar.",
       "unset": "Ayarlanmadı",
       "extraJsonLabel": "Ek alanlar (JSON)",
       "extraJsonInvalid": "Geçerli bir JSON nesnesi olmalıdır"
