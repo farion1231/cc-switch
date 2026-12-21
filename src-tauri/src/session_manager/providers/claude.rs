@@ -379,6 +379,105 @@ fn collect_jsonl_files_with_status(root: &Path, files: &mut Vec<PathBuf>, status
     }
 }
 
+// ─── 子代理转录（spec「设计 3」，D79）────────────────────────────────────
+//
+// 子代理转录放在会话文件旁的 `<会话id>/subagents/` 下（工作流里的在
+// `subagents/workflows/<wf>/`），文件名 `agent-*.jsonl`。它们不进会话列表（见
+// `is_agent_session`），只在正文同步与 `show --agent` 时作为父会话的「子来源」被找出来。
+
+/// 会话文件旁的子代理目录：`<会话文件去扩展名>/subagents`
+fn subagents_dir(session_path: &Path) -> PathBuf {
+    session_path.with_extension("").join("subagents")
+}
+
+/// 文件名形如 `agent-*.jsonl`：子代理转录（`journal.jsonl`、`.meta.json` 不是）
+fn is_subagent_transcript(path: &Path) -> bool {
+    path.extension().and_then(|ext| ext.to_str()) == Some("jsonl")
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("agent-"))
+}
+
+/// 一个会话的全部子代理转录：递归 `<会话id>/subagents/`，只取 `agent-*.jsonl`，返回
+/// `(转录路径, agent)`，按路径排序。`agent` 是转录相对 `subagents/` 的路径去掉 `.jsonl`，
+/// 分隔符一律为 `/`（如 `agent-a1`、`workflows/wf_407a/agent-9f`）。
+///
+/// 会话文件不在时不产出；没有 `subagents/` 目录是正常情况。目录或会话文件读不了时
+/// `status.incomplete` 置位，已经读到的照常返回。
+pub(crate) fn subagent_transcripts(
+    session_path: &Path,
+    status: &mut ScanStatus,
+) -> Vec<(PathBuf, String)> {
+    if !status
+        .metadata(session_path)
+        .is_some_and(|meta| meta.is_file())
+    {
+        return Vec::new();
+    }
+    let root = subagents_dir(session_path);
+    let mut files = Vec::new();
+    collect_subagent_transcripts(&root, &mut files, status);
+    files.sort();
+    files
+        .into_iter()
+        .filter_map(|path| {
+            let agent = subagent_id(&root, &path)?;
+            Some((path, agent))
+        })
+        .collect()
+}
+
+fn collect_subagent_transcripts(dir: &Path, files: &mut Vec<PathBuf>, status: &mut ScanStatus) {
+    for entry in status.entries(dir) {
+        let path = entry.path();
+        if status.is_dir(&path) {
+            collect_subagent_transcripts(&path, files, status);
+        } else if is_subagent_transcript(&path) {
+            files.push(path);
+        }
+    }
+}
+
+/// 转录相对 `subagents/` 的路径去掉 `.jsonl`；路径不是合法 UTF-8 时为 `None`
+fn subagent_id(root: &Path, path: &Path) -> Option<String> {
+    let relative = path.strip_prefix(root).ok()?;
+    let segments = relative
+        .components()
+        .map(|component| match component {
+            std::path::Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let joined = segments.join("/");
+    joined.strip_suffix(".jsonl").map(str::to_string)
+}
+
+/// `agent`（[`subagent_transcripts`] 给出的标识）对应的转录路径。`agent` 必须是
+/// `subagents/` 之下的相对路径：空段、`.`、`..`、绝对路径、反斜杠或盘符都拒绝；最后一段
+/// 必须是 `agent-*`。会话文件或转录文件不在时为 `None`。只按字面拼路径，不跟随链接判断归属，
+/// 读取前仍要经来源校验（`validate_source`）
+pub(crate) fn subagent_transcript_path(session_path: &Path, agent: &str) -> Option<PathBuf> {
+    let segments: Vec<&str> = agent.split('/').collect();
+    let (last, dirs) = segments.split_last()?;
+    let unsafe_segment = |segment: &&str| {
+        segment.is_empty()
+            || *segment == "."
+            || *segment == ".."
+            || segment.contains(['\\', ':', '\0'])
+    };
+    if segments.iter().any(unsafe_segment) || !last.starts_with("agent-") {
+        return None;
+    }
+    if !session_path.is_file() {
+        return None;
+    }
+    let mut path = subagents_dir(session_path);
+    path.extend(dirs);
+    path.push(format!("{last}.jsonl"));
+    path.is_file().then_some(path)
+}
+
 fn remove_path_if_exists(path: &Path) -> std::io::Result<()> {
     match std::fs::metadata(path) {
         Ok(meta) => {
@@ -403,6 +502,8 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     let file = File::open(path).map_err(|e| format!("Failed to open session file: {e}"))?;
     let mut lines = LineSpans::new(BufReader::with_capacity(256 * 1024, file));
     let mut builder = TranscriptBuilder::new(path.with_extension(""));
+    // 子代理转录的记录都带 `isSidechain: true`，读它时不能跳过（spec「设计 3」）
+    builder.accept_sidechain = is_subagent_transcript(path);
 
     // 读错误（文件被截断/替换）时保留已解析部分，与旧实现跳过坏行的行为一致
     while let Ok(Some(span)) = lines.next_line() {
@@ -447,6 +548,8 @@ struct TranscriptBuilder {
     calls: HashMap<String, CallSlot>,
     /// pr-link 会在每轮结束时重复写入，同一个 URL 只出一次
     pr_urls: HashSet<String>,
+    /// 接受 `isSidechain` 记录：读子代理转录（`agent-*.jsonl`）时为 true，主会话文件为 false
+    accept_sidechain: bool,
 }
 
 impl TranscriptBuilder {
@@ -456,6 +559,7 @@ impl TranscriptBuilder {
             drafts: Vec::new(),
             calls: HashMap::new(),
             pr_urls: HashSet::new(),
+            accept_sidechain: false,
         }
     }
 
@@ -477,7 +581,7 @@ impl TranscriptBuilder {
     }
 
     fn push(&mut self, record: RawRecord<'_>, line: JsonlSpan) {
-        if is_true(&record.is_sidechain) || is_true(&record.is_meta) {
+        if (is_true(&record.is_sidechain) && !self.accept_sidechain) || is_true(&record.is_meta) {
             return;
         }
         let ts = record.timestamp.as_ref().and_then(parse_timestamp_to_ms);
@@ -2572,6 +2676,267 @@ mod tests {
 
             assert_eq!(is_agent_session(&path), excluded, "{case}");
         }
+    }
+
+    // ── 子代理转录（spec「设计 3」，D79）────────────────────────────────────
+
+    const SESSION: &str = "5c1d0e2a-0000-4000-8000-000000000000";
+
+    fn sidechain_record(kind: &str, uuid: &str, text: &str) -> Value {
+        serde_json::json!({
+            "type": kind,
+            "isSidechain": true,
+            "sessionId": SESSION,
+            "uuid": uuid,
+            "timestamp": "2026-03-06T10:02:00Z",
+            "message": {
+                "role": kind,
+                "id": format!("msg-{uuid}"),
+                "content": [{ "type": "text", "text": text }],
+            },
+        })
+    }
+
+    /// `projects/proj/<SESSION>.jsonl` 与它的子代理目录：两份转录（一份在工作流里），
+    /// 外加 `journal.jsonl`、`.meta.json` 与 `tool-results/`；另有一个没有会话文件的
+    /// `orphan/subagents/`。返回 `(projects 根目录, 会话文件)`
+    fn session_with_subagents(temp: &Path) -> (PathBuf, PathBuf) {
+        let root = temp.join("projects");
+        let project = root.join("proj");
+        let session = project.join(format!("{SESSION}.jsonl"));
+        let subagents = project.join(SESSION).join("subagents");
+        let workflow = subagents.join("workflows").join("wf");
+        std::fs::create_dir_all(&workflow).unwrap();
+        std::fs::create_dir_all(project.join(SESSION).join("tool-results")).unwrap();
+        write_records(
+            &session,
+            &[
+                user_record(Value::String("main question".into())),
+                assistant_record(serde_json::json!([{ "type": "text", "text": "main answer" }])),
+            ],
+        );
+        write_records(
+            &subagents.join("agent-a.jsonl"),
+            &[
+                sidechain_record("user", "u1", "subagent task alpha"),
+                sidechain_record("assistant", "a1", "subagent report alpha"),
+            ],
+        );
+        std::fs::write(subagents.join("agent-a.meta.json"), "{}").unwrap();
+        std::fs::write(subagents.join("journal.jsonl"), "{}\n").unwrap();
+        write_records(
+            &workflow.join("agent-b.jsonl"),
+            &[sidechain_record("user", "u2", "workflow task beta")],
+        );
+        std::fs::write(workflow.join("journal.jsonl"), "{}\n").unwrap();
+        std::fs::write(
+            project.join(SESSION).join("tool-results").join("t.txt"),
+            "out",
+        )
+        .unwrap();
+        let orphan = project.join("orphan").join("subagents");
+        std::fs::create_dir_all(&orphan).unwrap();
+        write_records(
+            &orphan.join("agent-c.jsonl"),
+            &[sidechain_record("user", "u3", "orphan task")],
+        );
+        (root, session)
+    }
+
+    #[test]
+    fn subagent_transcripts_are_discovered_under_the_session_directory() {
+        use crate::session_manager::children;
+
+        let temp = tempdir().unwrap();
+        let (root, session) = session_with_subagents(temp.path());
+        let subagents = session.with_extension("").join("subagents");
+        let agent_a = subagents.join("agent-a.jsonl");
+        let agent_b = subagents.join("workflows").join("wf").join("agent-b.jsonl");
+
+        // 按会话文件找：递归 subagents/，只取 agent-*.jsonl
+        let mut status = ScanStatus::default();
+        assert_eq!(
+            subagent_transcripts(&session, &mut status),
+            [
+                (agent_a.clone(), "agent-a".to_string()),
+                (agent_b.clone(), "workflows/wf/agent-b".to_string()),
+            ]
+        );
+        assert!(!status.incomplete);
+
+        // 同步用的入口：给出一轮扫描的全部会话，孤儿目录（没有同名会话文件）不产出
+        let sessions = scan_sessions_in_root(&root, &mut ScanStatus::default());
+        assert_eq!(sessions.len(), 1);
+        let parent = session.to_string_lossy().into_owned();
+        let found = children::discover(&sessions);
+        assert_eq!(
+            found
+                .sources
+                .iter()
+                .map(|child| (
+                    child.provider_id.as_str(),
+                    child.source_path.as_str(),
+                    child.parent_path.as_str(),
+                    child.agent.as_str(),
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    "claude",
+                    agent_a.to_str().unwrap(),
+                    parent.as_str(),
+                    "agent-a"
+                ),
+                (
+                    "claude",
+                    agent_b.to_str().unwrap(),
+                    parent.as_str(),
+                    "workflows/wf/agent-b"
+                ),
+            ]
+        );
+        assert!(found.incomplete_parents.is_empty());
+        let orphan = root.join("proj").join("orphan.jsonl");
+        assert!(subagent_transcripts(&orphan, &mut ScanStatus::default()).is_empty());
+        // 没有子代理目录的会话不产出，也不算没读全
+        let mut plain = ScanStatus::default();
+        assert!(subagent_transcripts(&root.join("proj").join("x.jsonl"), &mut plain).is_empty());
+        assert!(!plain.incomplete);
+
+        // show --agent 用的入口：agent 原样传回得到同一个路径；不在 subagents/ 之下的拒绝
+        for (agent, expected) in [
+            ("agent-a", Some(agent_a.clone())),
+            ("workflows/wf/agent-b", Some(agent_b.clone())),
+            ("agent-missing", None),
+            ("journal", None),
+            ("workflows/wf/journal", None),
+            ("", None),
+            ("/agent-a", None),
+            ("../agent-a", None),
+            ("workflows/../agent-a", None),
+            ("./agent-a", None),
+            ("workflows//wf/agent-b", None),
+            ("workflows\\wf\\agent-b", None),
+            ("C:agent-a", None),
+            ("../../../../etc/agent-a", None),
+        ] {
+            assert_eq!(
+                children::transcript_path("claude", &parent, agent),
+                expected,
+                "agent {agent:?}"
+            );
+        }
+        assert_eq!(
+            children::transcript_path("claude", orphan.to_str().unwrap(), "agent-c"),
+            None,
+            "the parent session file must exist"
+        );
+        assert_eq!(children::transcript_path("pi", &parent, "agent-a"), None);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn unreadable_subagent_directory_marks_the_parent_incomplete() {
+        use crate::session_manager::children;
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempdir().unwrap();
+        let (root, session) = session_with_subagents(temp.path());
+        let workflows = session
+            .with_extension("")
+            .join("subagents")
+            .join("workflows");
+        let permissions = std::fs::metadata(&workflows).unwrap().permissions();
+        std::fs::set_permissions(&workflows, std::fs::Permissions::from_mode(0o0)).unwrap();
+        let read_error = std::fs::read_dir(&workflows).err();
+        let sessions = scan_sessions_in_root(&root, &mut ScanStatus::default());
+        let found = children::discover(&sessions);
+        std::fs::set_permissions(&workflows, permissions).unwrap();
+        assert!(
+            read_error.is_some(),
+            "regression requires an unprivileged test process"
+        );
+        // 读到的照常返回，父会话记为没读全
+        assert_eq!(
+            found
+                .sources
+                .iter()
+                .map(|child| child.agent.as_str())
+                .collect::<Vec<_>>(),
+            ["agent-a"]
+        );
+        assert_eq!(
+            found.incomplete_parents,
+            HashSet::from([("claude".to_string(), session.to_string_lossy().into_owned())])
+        );
+    }
+
+    #[test]
+    fn subagent_transcript_loads_sidechain_records() {
+        let temp = tempdir().unwrap();
+        let (_, session) = session_with_subagents(temp.path());
+        let agent_a = session
+            .with_extension("")
+            .join("subagents")
+            .join("agent-a.jsonl");
+        let texts = |messages: &[SessionMessage]| {
+            messages
+                .iter()
+                .map(|message| (message.role.clone(), message.content.clone()))
+                .collect::<Vec<_>>()
+        };
+
+        // 子代理转录：isSidechain 记录照常读出，isMeta 仍跳过
+        let mut records = vec![
+            sidechain_record("user", "u1", "subagent task alpha"),
+            sidechain_record("assistant", "a1", "subagent report alpha"),
+        ];
+        let mut meta = sidechain_record("user", "m1", "meta caveat");
+        meta["isMeta"] = Value::Bool(true);
+        records.push(meta);
+        write_records(&agent_a, &records);
+        assert_eq!(
+            texts(&load_messages(&agent_a).unwrap()),
+            [
+                ("user".to_string(), "subagent task alpha".to_string()),
+                ("assistant".to_string(), "subagent report alpha".to_string()),
+            ]
+        );
+
+        // 主会话文件：isSidechain 记录仍被跳过
+        write_records(
+            &session,
+            &[
+                user_record(Value::String("main question".into())),
+                sidechain_record("assistant", "a9", "sidechain in main"),
+            ],
+        );
+        assert_eq!(
+            texts(&load_messages(&session).unwrap()),
+            [("user".to_string(), "main question".to_string())]
+        );
+    }
+
+    #[test]
+    fn scan_results_do_not_list_subagent_transcripts() {
+        let temp = tempdir().unwrap();
+        let (root, session) = session_with_subagents(temp.path());
+        let with_subagents = scan_sessions_in_root(&root, &mut ScanStatus::default());
+
+        // 同一棵目录去掉子代理目录后再扫一次：结果相同
+        std::fs::remove_dir_all(session.with_extension("")).unwrap();
+        std::fs::remove_dir_all(root.join("proj").join("orphan")).unwrap();
+        let mut status = ScanStatus::default();
+        let without = scan_sessions_in_root(&root, &mut status);
+        assert!(!status.incomplete);
+        assert_eq!(with_subagents, without);
+        assert_eq!(
+            with_subagents
+                .iter()
+                .map(|meta| meta.source_path.clone())
+                .collect::<Vec<_>>(),
+            [Some(session.to_string_lossy().into_owned())]
+        );
     }
 }
 

@@ -1,4 +1,5 @@
 pub mod cache;
+mod children;
 pub mod cli;
 pub mod content;
 #[cfg(windows)]

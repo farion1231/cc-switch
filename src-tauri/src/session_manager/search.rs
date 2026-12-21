@@ -374,8 +374,6 @@ pub enum SourceRows {
     },
     /// 子来源（子代理转录）：只有正文行，进 `agent_*`；`indexed_sources` 里记上父会话的
     /// `source_path` 与给 `show --agent` 用的标识
-    // 子来源的同步（T03）接入前只有测试在用
-    #[cfg_attr(not(test), allow(dead_code))]
     Child {
         parent_path: String,
         agent: String,
@@ -393,8 +391,6 @@ impl SourceRows {
     }
 
     /// 子来源的行：只有 [`message_rows`]
-    // 子来源的同步（T03）接入前只有测试在用
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn child(
         parent_path: impl Into<String>,
         agent: impl Into<String>,
@@ -1085,19 +1081,57 @@ impl SessionIndex {
         self.idempotent_write(|conn| remove_source_rows(conn, provider_id, source_path))
     }
 
+    /// 删除一个会话连同它的子来源（`parent_path` 等于它的来源）的全部索引行，一个事务
+    /// （幂等，BUSY 时整体重试）。GUI 删除会话时用（spec「设计 3」）
+    pub fn remove_source_and_children(
+        &mut self,
+        provider_id: &str,
+        source_path: &str,
+    ) -> rusqlite::Result<()> {
+        self.idempotent_write(|conn| {
+            let children: Vec<String> = {
+                let mut stmt = conn.prepare(
+                    "SELECT source_path FROM indexed_sources
+                     WHERE provider_id = ?1 AND parent_path = ?2",
+                )?;
+                let rows = stmt.query_map(params![provider_id, source_path], |row| row.get(0))?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            for child in children {
+                remove_source_rows(conn, provider_id, &child)?;
+            }
+            remove_source_rows(conn, provider_id, source_path)
+        })
+    }
+
     /// 删掉已经不在会话列表里的源（会话在外部被删、移走）；扫描不完整的提供商保留旧正文和指纹。
+    /// `keep` 含本轮见到的主来源与子来源；子来源属于 `incomplete_parents` 里的父会话
+    /// （它的子来源本轮没读全）时同样保留。
     pub fn retain_sources(
         &mut self,
         keep: &HashSet<(String, String)>,
         complete_providers: &HashSet<String>,
+        incomplete_parents: &HashSet<(String, String)>,
     ) -> rusqlite::Result<()> {
         let stale: Vec<(String, String)> = {
             let mut stmt = self
                 .conn
-                .prepare("SELECT provider_id, source_path FROM indexed_sources")?;
-            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                .prepare("SELECT provider_id, source_path, parent_path FROM indexed_sources")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((
+                    (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })?;
             rows.filter_map(Result::ok)
-                .filter(|key| complete_providers.contains(&key.0) && !keep.contains(key))
+                .filter(|(key, parent)| {
+                    complete_providers.contains(&key.0)
+                        && !keep.contains(key)
+                        && !parent.as_ref().is_some_and(|parent| {
+                            incomplete_parents.contains(&(key.0.clone(), parent.clone()))
+                        })
+                })
+                .map(|(key, _)| key)
                 .collect()
         };
         for (provider_id, source_path) in stale {
@@ -2491,12 +2525,25 @@ fn has_content(path: &Path) -> Result<bool, IndexError> {
     Ok(false)
 }
 
-/// 会话删除后同步移除索引行；索引没开或功能关闭时什么也不做
+/// 会话删除后同步移除索引行，连同它的子来源（子代理转录）；索引没开或功能关闭时什么也不做
 pub fn forget_source(provider_id: &str, source_path: &str) {
-    if !enabled() {
+    forget_source_in(&INDEX, &index_path(), &enabled, provider_id, source_path);
+}
+
+/// [`forget_source`] 的实现，索引槽、路径、开关可替换（测试用）
+fn forget_source_in(
+    slot: &Mutex<Option<SessionIndex>>,
+    path: &Path,
+    is_enabled: &dyn Fn() -> bool,
+    provider_id: &str,
+    source_path: &str,
+) {
+    if !is_enabled() {
         return;
     }
-    if let Err(e) = with_index(|index| index.remove_source(provider_id, source_path)) {
+    if let Err(e) = with_index_in(slot, path, is_enabled, |index| {
+        index.remove_source_and_children(provider_id, source_path)
+    }) {
         log::warn!("移除会话正文索引失败: {e}");
     }
 }
@@ -2977,26 +3024,88 @@ fn sync_round(
     interrupts: &Interrupts,
 ) -> Result<SyncReport, IndexError> {
     let scan = super::scan_for_index();
+    // 子来源（子代理转录）由同步自己找，不进扫描结果（spec「设计 3」）
+    let children = super::children::discover(&scan.sessions);
     let mut revisions = super::search_revision::SqliteRevisions::default();
     sync_round_in(
         &INDEX,
         &index_path(),
         &enabled,
         scan,
-        &mut |provider_id, source_path| index_source(provider_id, source_path, &mut revisions),
+        children,
+        &mut |provider_id, source_path, parent| {
+            index_source(provider_id, source_path, parent, &mut revisions)
+        },
         &mut || interrupts.check(),
         &|status| set_status(status, on_status),
     )
 }
 
-/// [`sync_round`] 的实现，索引槽、路径、开关、扫描结果、单个来源的处理、来源之间的检查都可
-/// 替换（测试用）。`report` 收到进度。
+/// 同步一个来源：`(provider_id, source_path, 子来源的 (父会话的 source_path, agent))`
+type IndexOne<'a> = dyn FnMut(&str, &str, Option<(&str, &str)>) -> SourceSync + 'a;
+
+/// 一轮同步里的一个来源。子来源带 `(父会话的 source_path, agent)`
+struct RoundSource {
+    provider_id: String,
+    source_path: String,
+    parent: Option<(String, String)>,
+}
+
+/// 一轮同步的来源列表：扫描结果里的主来源按原顺序去重，每个主来源后面紧跟它的子来源。
+/// 父会话不在扫描结果里的子来源不收。同时返回本轮见到的全部来源（主来源与子来源）
+fn round_sources(
+    sessions: Vec<SessionMeta>,
+    children: Vec<super::children::ChildSource>,
+) -> (Vec<RoundSource>, HashSet<(String, String)>) {
+    let mut children_of: HashMap<(String, String), Vec<super::children::ChildSource>> =
+        HashMap::new();
+    for child in children {
+        children_of
+            .entry((child.provider_id.clone(), child.parent_path.clone()))
+            .or_default()
+            .push(child);
+    }
+    let mut seen = HashSet::new();
+    let mut sources = Vec::new();
+    for session in sessions {
+        let Some(source_path) = session.source_path else {
+            continue;
+        };
+        let key = (session.provider_id, source_path);
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        let kids = children_of.remove(&key).unwrap_or_default();
+        let (provider_id, source_path) = key;
+        sources.push(RoundSource {
+            provider_id,
+            source_path,
+            parent: None,
+        });
+        for child in kids {
+            if seen.insert((child.provider_id.clone(), child.source_path.clone())) {
+                sources.push(RoundSource {
+                    provider_id: child.provider_id,
+                    source_path: child.source_path,
+                    parent: Some((child.parent_path, child.agent)),
+                });
+            }
+        }
+    }
+    (sources, seen)
+}
+
+/// [`sync_round`] 的实现，索引槽、路径、开关、扫描结果、子来源、单个来源的处理、来源之间的
+/// 检查都可替换（测试用）。`index_one` 收到来源的 `(provider_id, source_path)`，子来源另带
+/// `(父会话的 source_path, agent)`。`report` 收到进度，总数含子来源。
+#[allow(clippy::too_many_arguments)]
 fn sync_round_in(
     slot: &Mutex<Option<SessionIndex>>,
     path: &Path,
     is_enabled: &dyn Fn() -> bool,
     scan: super::SessionScan,
-    index_one: &mut dyn FnMut(&str, &str) -> SourceSync,
+    children: super::children::ChildDiscovery,
+    index_one: &mut IndexOne<'_>,
     interrupt: &mut dyn FnMut() -> Option<Interrupt>,
     report: &dyn Fn(IndexStatus),
 ) -> Result<SyncReport, IndexError> {
@@ -3006,13 +3115,7 @@ fn sync_round_in(
         .collect();
     incomplete_providers.sort_unstable();
     incomplete_providers.dedup();
-    let mut seen = HashSet::new();
-    let sources: Vec<(String, String)> = scan
-        .sessions
-        .into_iter()
-        .filter_map(|session| Some((session.provider_id, session.source_path?)))
-        .filter(|key| seen.insert(key.clone()))
-        .collect();
+    let (sources, seen) = round_sources(scan.sessions, children.sources);
     let total = sources.len();
     let mut status = IndexStatus {
         running: true,
@@ -3039,7 +3142,11 @@ fn sync_round_in(
         Err(_) => false,
     };
     if let Err(e) = with_index_in(slot, path, is_enabled, |index| {
-        index.retain_sources(&seen, &scan.complete_providers)
+        index.retain_sources(
+            &seen,
+            &scan.complete_providers,
+            &children.incomplete_parents,
+        )
     }) {
         log::warn!("清理会话正文索引失败: {e}");
     }
@@ -3047,7 +3154,7 @@ fn sync_round_in(
     let mut changed = 0;
     let mut skipped = 0;
     let mut end = SyncEnd::Completed;
-    for (provider_id, source_path) in &sources {
+    for source in &sources {
         if !is_enabled() {
             end = SyncEnd::Disabled;
             break;
@@ -3064,7 +3171,11 @@ fn sync_round_in(
             }
             None => {}
         }
-        match index_one(provider_id, source_path) {
+        let parent = source
+            .parent
+            .as_ref()
+            .map(|(parent_path, agent)| (parent_path.as_str(), agent.as_str()));
+        match index_one(&source.provider_id, &source.source_path, parent) {
             SourceSync::Unchanged => {}
             SourceSync::Rebuilt => changed += 1,
             SourceSync::Skipped => skipped += 1,
@@ -3131,10 +3242,12 @@ fn should_compact(initially_empty: bool, changed: usize) -> bool {
 }
 
 /// 指纹没变就不动；变了（或从没收录过）就重新解析并替换。来源校验不通过、取指纹失败、
-/// 读取或写入失败时报 [`SourceSync::Skipped`]，旧正文与旧指纹保留
+/// 读取或写入失败时报 [`SourceSync::Skipped`]，旧正文与旧指纹保留。`parent` 是子来源的
+/// `(父会话的 source_path, agent)`：子来源只产出正文行，写进 `agent_*`
 fn index_source(
     provider_id: &str,
     source_path: &str,
+    parent: Option<(&str, &str)>,
     revisions: &mut super::search_revision::SqliteRevisions,
 ) -> SourceSync {
     let source = match content::validate_source(provider_id, source_path) {
@@ -3160,20 +3273,36 @@ fn index_source(
     let stored = with_index(|index| index.stored_fingerprint(provider_id, source_path))
         .ok()
         .flatten();
-    index_changed_source(
+    index_changed_source_as(
         stored,
         fingerprint,
         || super::load_messages(&source.provider_id, &source.load_path()),
+        |messages| match parent {
+            Some((parent_path, agent)) => SourceRows::child(parent_path, agent, messages),
+            None => SourceRows::main(messages),
+        },
         |rows| with_index(|index| index.write_source(provider_id, source_path, fingerprint, rows)),
     )
 }
 
 /// 指纹变了就用 `load` 读出消息，产出主来源的正文行与工具行（[`SourceRows::main`]），交给
-/// `replace` 写入
+/// `replace` 写入。同步走 [`index_changed_source_as`]，这个主来源的入口留给测试
+#[cfg(test)]
 fn index_changed_source(
     stored: Option<StoredFingerprint>,
     fingerprint: StoredFingerprint,
     load: impl FnOnce() -> Result<Vec<SessionMessage>, String>,
+    replace: impl FnOnce(&SourceRows) -> Result<(), String>,
+) -> SourceSync {
+    index_changed_source_as(stored, fingerprint, load, SourceRows::main, replace)
+}
+
+/// [`index_changed_source`]，读出的消息由 `rows_of` 产出要写的行（主来源或子来源）
+fn index_changed_source_as(
+    stored: Option<StoredFingerprint>,
+    fingerprint: StoredFingerprint,
+    load: impl FnOnce() -> Result<Vec<SessionMessage>, String>,
+    rows_of: impl FnOnce(&[SessionMessage]) -> SourceRows,
     replace: impl FnOnce(&SourceRows) -> Result<(), String>,
 ) -> SourceSync {
     if stored == Some(fingerprint) {
@@ -3187,7 +3316,7 @@ fn index_changed_source(
             return SourceSync::Skipped;
         }
     };
-    let rows = SourceRows::main(&messages);
+    let rows = rows_of(&messages);
     match replace(&rows) {
         Ok(()) => SourceSync::Rebuilt,
         Err(e) => {
@@ -3353,7 +3482,9 @@ mod tests {
         } else {
             HashSet::from(["claude".into()])
         };
-        index.retain_sources(&seen, &complete).unwrap();
+        index
+            .retain_sources(&seen, &complete, &HashSet::new())
+            .unwrap();
         (count, !status.incomplete)
     }
 
@@ -3447,7 +3578,7 @@ mod tests {
             .unwrap();
         let seen = HashSet::from([("claude".into(), "/visible.jsonl".into())]);
         index
-            .retain_sources(&seen, &HashSet::from(["codex".into()]))
+            .retain_sources(&seen, &HashSet::from(["codex".into()]), &HashSet::new())
             .unwrap();
         assert_eq!(index.search("body", None, 10).unwrap().len(), 2);
         assert_eq!(
@@ -3461,7 +3592,11 @@ mod tests {
             None
         );
         index
-            .retain_sources(&seen, &HashSet::from(["claude".into(), "codex".into()]))
+            .retain_sources(
+                &seen,
+                &HashSet::from(["claude".into(), "codex".into()]),
+                &HashSet::new(),
+            )
             .unwrap();
         assert_eq!(index.search("body", None, 10).unwrap().len(), 1);
         assert_eq!(
@@ -5159,7 +5294,11 @@ mod tests {
 
         let keep: HashSet<(String, String)> = HashSet::new();
         index
-            .retain_sources(&keep, &HashSet::from(["claude".into(), "codex".into()]))
+            .retain_sources(
+                &keep,
+                &HashSet::from(["claude".into(), "codex".into()]),
+                &HashSet::new(),
+            )
             .unwrap();
         assert!(index.search("new words", None, 10).unwrap().is_empty());
         assert_eq!(content_rows(&index, a), [0, 0, 0]);
@@ -5716,7 +5855,7 @@ mod tests {
         assert_eq!(group_rows(&index, x), [NONE, NONE, NONE]);
         let keep: HashSet<(String, String)> = HashSet::new();
         index
-            .retain_sources(&keep, &HashSet::from(["codex".into()]))
+            .retain_sources(&keep, &HashSet::from(["codex".into()]), &HashSet::new())
             .unwrap();
         assert_eq!(group_counts(&index.conn), [NONE, NONE, NONE]);
     }
@@ -7382,6 +7521,28 @@ mod tests {
         index_one: &mut dyn FnMut(&str, &str) -> SourceSync,
         interrupt: &mut dyn FnMut() -> Option<Interrupt>,
     ) -> SyncReport {
+        leased_round_children(
+            slot,
+            path,
+            is_enabled,
+            scan,
+            Default::default(),
+            &mut |provider_id, source_path, _| index_one(provider_id, source_path),
+            interrupt,
+        )
+    }
+
+    /// [`leased_round_scan`]，另给出本轮的子来源；`index_one` 对子来源另收到
+    /// `(父会话的 source_path, agent)`
+    fn leased_round_children(
+        slot: &Mutex<Option<SessionIndex>>,
+        path: &Path,
+        is_enabled: &dyn Fn() -> bool,
+        scan: crate::session_manager::SessionScan,
+        children: crate::session_manager::children::ChildDiscovery,
+        index_one: &mut IndexOne<'_>,
+        interrupt: &mut dyn FnMut() -> Option<Interrupt>,
+    ) -> SyncReport {
         let mut report = None;
         let lock = index_lock::lock_path(path);
         let outcome = run_leased(&lock, Duration::ZERO, || {
@@ -7390,6 +7551,7 @@ mod tests {
                 path,
                 is_enabled,
                 scan,
+                children,
                 index_one,
                 interrupt,
                 &|_| {},
@@ -7565,7 +7727,7 @@ mod tests {
             &|| true,
             &ids,
             &mut |provider_id, source_path| match source_path {
-                "/outside.jsonl" => index_source(provider_id, source_path, &mut revisions),
+                "/outside.jsonl" => index_source(provider_id, source_path, None, &mut revisions),
                 "/unreadable.jsonl" => index_loaded(&slot, &path, provider_id, source_path, || {
                     Err("temporary read failure".into())
                 }),
@@ -7966,6 +8128,387 @@ mod tests {
                     "query {query}"
                 );
             }
+        }
+    }
+
+    // ── 子来源（子代理转录）的同步（spec「设计 3」，D78、D79、D98）──────────────
+
+    /// 一行 Claude 记录；`sidechain` 时带 `isSidechain: true`（子代理转录里的记录都这样）
+    fn claude_record(kind: &str, uuid: &str, text: &str, sidechain: bool) -> String {
+        let record = serde_json::json!({
+            "type": kind,
+            "isSidechain": sidechain,
+            "sessionId": "s",
+            "uuid": uuid,
+            "message": {
+                "role": kind,
+                "id": format!("msg-{uuid}"),
+                "content": [{ "type": "text", "text": text }],
+            },
+        });
+        format!("{record}\n")
+    }
+
+    /// `<dir>/<name>.jsonl` 一个 Claude 会话文件；`agents` 里的每一项在
+    /// `<dir>/<name>/subagents/<agent>.jsonl` 写一份子代理转录。返回会话文件路径
+    fn claude_session(dir: &Path, name: &str, agents: &[&str]) -> String {
+        let session = dir.join(format!("{name}.jsonl"));
+        fs::write(
+            &session,
+            claude_record("user", "u0", &format!("main body of {name}"), false),
+        )
+        .unwrap();
+        for agent in agents {
+            let transcript = dir
+                .join(name)
+                .join("subagents")
+                .join(format!("{agent}.jsonl"));
+            fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+            fs::write(
+                &transcript,
+                claude_record("user", "u1", &format!("subagent needle {agent}"), true)
+                    + &claude_record("assistant", "a1", "subagent done", true),
+            )
+            .unwrap();
+        }
+        session.to_string_lossy().into_owned()
+    }
+
+    /// 这些 Claude 会话文件组成的一次完整扫描（claude 算完整，其余来源不算）
+    fn claude_scan(sources: &[&str]) -> crate::session_manager::SessionScan {
+        crate::session_manager::SessionScan {
+            sessions: sources
+                .iter()
+                .map(|source| crate::session_manager::SessionMeta {
+                    provider_id: "claude".into(),
+                    session_id: (*source).into(),
+                    title: None,
+                    summary: None,
+                    project_dir: None,
+                    created_at: None,
+                    last_active_at: None,
+                    source_path: Some((*source).into()),
+                    resume_command: None,
+                })
+                .collect(),
+            complete_providers: HashSet::from(["claude".to_string()]),
+        }
+    }
+
+    /// 按真实文件同步一个来源：指纹取文件长度，正文用 Claude 的 loader 读，子来源按
+    /// [`SourceRows::child`] 产出行（与 [`index_source`] 相同，只是不做来源校验）。
+    /// 真正写入时把来源路径记进 `writes`
+    fn index_claude_file(
+        slot: &Mutex<Option<SessionIndex>>,
+        path: &Path,
+        source_path: &str,
+        parent: Option<(&str, &str)>,
+        writes: &mut Vec<String>,
+    ) -> SourceSync {
+        let Ok(meta) = fs::metadata(source_path) else {
+            return SourceSync::Skipped;
+        };
+        let fingerprint = fp(meta.len() as i64);
+        with_open_index(
+            slot,
+            path,
+            APP_ACCESS,
+            || Ok(()),
+            |index| {
+                let stored = index.stored_fingerprint("claude", source_path)?;
+                Ok(index_changed_source_as(
+                    stored,
+                    fingerprint,
+                    || super::super::providers::claude::load_messages(Path::new(source_path)),
+                    |messages| match parent {
+                        Some((parent_path, agent)) => {
+                            SourceRows::child(parent_path, agent, messages)
+                        }
+                        None => SourceRows::main(messages),
+                    },
+                    |rows| {
+                        writes.push(source_path.to_string());
+                        index
+                            .write_source("claude", source_path, fingerprint, rows)
+                            .map_err(|e| e.to_string())
+                    },
+                ))
+            },
+        )
+        .unwrap()
+    }
+
+    /// 一轮同步：子来源由 [`children::discover`](crate::session_manager::children::discover)
+    /// 在真实目录上找出（`incomplete` 里的父会话另记为没读全），单个来源按
+    /// [`index_claude_file`] 处理。返回本轮结果与真正写入过的来源（按处理顺序）
+    fn claude_round(
+        slot: &Mutex<Option<SessionIndex>>,
+        path: &Path,
+        sources: &[&str],
+        incomplete: &[&str],
+    ) -> (SyncReport, Vec<String>) {
+        let scan = claude_scan(sources);
+        let mut children = crate::session_manager::children::discover(&scan.sessions);
+        children.incomplete_parents.extend(
+            incomplete
+                .iter()
+                .map(|parent| ("claude".to_string(), parent.to_string())),
+        );
+        let mut writes = Vec::new();
+        let report = leased_round_children(
+            slot,
+            path,
+            &|| true,
+            scan,
+            children,
+            &mut |_, source_path, parent| {
+                index_claude_file(slot, path, source_path, parent, &mut writes)
+            },
+            &mut || None,
+        );
+        (report, writes)
+    }
+
+    /// `indexed_sources` 里的 `(source_path, parent_path, agent)`，按 `source_path` 排序
+    fn source_tree_of(path: &Path) -> Vec<(String, Option<String>, Option<String>)> {
+        let conn = SessionIndex::open_reader(path).unwrap().conn;
+        let mut stmt = conn
+            .prepare(
+                "SELECT source_path, parent_path, agent FROM indexed_sources
+                 ORDER BY source_path",
+            )
+            .unwrap();
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap();
+        rows.collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    /// 某个来源在 text、tool、agent 三组正文表里各有几条原文
+    fn scope_rows_of(path: &Path, source_path: &str) -> [i64; 3] {
+        let conn = SessionIndex::open_reader(path).unwrap().conn;
+        let id: i64 = conn
+            .query_row(
+                "SELECT id FROM indexed_sources WHERE source_path = ?1",
+                [source_path],
+                |row| row.get(0),
+            )
+            .unwrap();
+        TABLE_GROUPS.map(|group| {
+            conn.query_row(
+                &format!(
+                    "SELECT count(*) FROM {} WHERE id >= ?1 AND id < ?2",
+                    group.body
+                ),
+                params![id << ROW_SHIFT, (id + 1) << ROW_SHIFT],
+                |row| row.get(0),
+            )
+            .unwrap()
+        })
+    }
+
+    #[test]
+    fn sync_indexes_child_sources_and_removes_them_with_the_parent() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let slot = Mutex::new(None);
+        let sessions = dir.path().join("proj");
+        fs::create_dir(&sessions).unwrap();
+        let p = claude_session(&sessions, "p", &["agent-a", "workflows/wf/agent-b"]);
+        let q = claude_session(&sessions, "q", &[]);
+        let sub = |agent: &str| {
+            Path::new(&p)
+                .with_extension("")
+                .join("subagents")
+                .join(format!("{agent}.jsonl"))
+                .to_string_lossy()
+                .into_owned()
+        };
+        let (a, b) = (sub("agent-a"), sub("workflows/wf/agent-b"));
+        let child = |source: &str, agent: &str| {
+            (source.to_string(), Some(p.clone()), Some(agent.to_string()))
+        };
+        let full_tree = {
+            let mut tree = vec![
+                (p.clone(), None, None),
+                (q.clone(), None, None),
+                child(&a, "agent-a"),
+                child(&b, "workflows/wf/agent-b"),
+            ];
+            tree.sort();
+            tree
+        };
+
+        // 第一轮：每个主来源后面紧跟它的子来源；总数含子来源；子来源只有 agent_* 的行
+        let (report, writes) = claude_round(&slot, &path, &[&p, &q], &[]);
+        assert_eq!(report.end, SyncEnd::Completed);
+        assert_eq!(
+            (
+                report.total,
+                report.processed,
+                report.changed,
+                report.skipped
+            ),
+            (4, 4, 4, 0)
+        );
+        assert_eq!(writes, [p.clone(), a.clone(), b.clone(), q.clone()]);
+        assert_eq!(source_tree_of(&path), full_tree);
+        assert_eq!(scope_rows_of(&path, &p), [1, 0, 0]);
+        assert_eq!(scope_rows_of(&path, &a), [0, 0, 2]);
+        assert_eq!(scope_rows_of(&path, &b), [0, 0, 2]);
+        let found = search_filtered_in(
+            &slot,
+            &path,
+            || true,
+            APP_ACCESS,
+            "subagent needle",
+            &SearchFilter {
+                scopes: vec![SearchScope::Agent],
+                ..SearchFilter::default()
+            },
+            10,
+            &SearchTask::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            found
+                .hits
+                .iter()
+                .map(|hit| (hit.source_path.as_str(), hit.match_count))
+                .collect::<Vec<_>>(),
+            [(p.as_str(), 2)],
+            "child hits are grouped under the parent session"
+        );
+
+        // 子代理文件没变：下一轮不重写；只改了父会话时只重写父会话
+        let (report, writes) = claude_round(&slot, &path, &[&p, &q], &[]);
+        assert_eq!((report.total, report.changed), (4, 0));
+        assert!(writes.is_empty());
+        let mut file = fs::OpenOptions::new().append(true).open(&p).unwrap();
+        std::io::Write::write_all(
+            &mut file,
+            claude_record("assistant", "a0", "main answer", false).as_bytes(),
+        )
+        .unwrap();
+        drop(file);
+        let (report, writes) = claude_round(&slot, &path, &[&p, &q], &[]);
+        assert_eq!((report.total, report.changed), (4, 1));
+        assert_eq!(writes, std::slice::from_ref(&p));
+
+        // 转录被删：父会话的子来源读全了，就跟着删；没读全时保留已收录的
+        fs::remove_file(&b).unwrap();
+        let (report, _) = claude_round(&slot, &path, &[&p, &q], &[&p]);
+        assert_eq!(report.total, 3);
+        assert_eq!(source_tree_of(&path), full_tree);
+        let (report, _) = claude_round(&slot, &path, &[&p, &q], &[]);
+        assert_eq!(report.total, 3);
+        assert!(!source_tree_of(&path).contains(&child(&b, "workflows/wf/agent-b")));
+        assert!(source_tree_of(&path).contains(&child(&a, "agent-a")));
+
+        // 父会话从扫描结果里消失（会话文件被删）且这一轮 claude 扫描完整：父子一起删除
+        let saved = fs::read(&p).unwrap();
+        fs::remove_file(&p).unwrap();
+        let (report, writes) = claude_round(&slot, &path, &[&q], &[]);
+        assert_eq!((report.total, report.changed), (1, 0));
+        assert!(writes.is_empty());
+        assert_eq!(source_tree_of(&path), [(q.clone(), None, None)]);
+
+        // 父会话回来：子来源重新收录；GUI 删除会话（forget_source）时连同子来源一起删
+        fs::write(&p, saved).unwrap();
+        let (report, writes) = claude_round(&slot, &path, &[&p, &q], &[]);
+        assert_eq!((report.total, report.changed), (3, 2));
+        assert_eq!(writes, [p.clone(), a.clone()]);
+        forget_source_in(&slot, &path, &|| true, "claude", &p);
+        assert_eq!(source_tree_of(&path), [(q.clone(), None, None)]);
+        assert_eq!(
+            group_counts(&SessionIndex::open_reader(&path).unwrap().conn)[2],
+            [0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn unreadable_child_source_counts_as_skipped() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let slot = Mutex::new(None);
+        let p = claude_session(dir.path(), "p", &["agent-a", "agent-b"]);
+        let transcript = |agent: &str| {
+            Path::new(&p)
+                .with_extension("")
+                .join("subagents")
+                .join(format!("{agent}.jsonl"))
+                .to_string_lossy()
+                .into_owned()
+        };
+        let (a, b) = (transcript("agent-a"), transcript("agent-b"));
+        let scan = claude_scan(&[&p]);
+        let children = crate::session_manager::children::discover(&scan.sessions);
+        assert_eq!(children.sources.len(), 2);
+
+        // agent-a 读取失败（文件在发现之后被删），agent-b 来源校验不通过（真实的 index_source：
+        // 临时目录不在 Claude 的会话目录下）：都计入跳过，主来源照常收录，这一轮仍算完整结束
+        fs::remove_file(&a).unwrap();
+        let mut revisions = super::super::search_revision::SqliteRevisions::default();
+        let mut writes = Vec::new();
+        let report = leased_round_children(
+            &slot,
+            &path,
+            &|| true,
+            scan,
+            children,
+            &mut |provider_id, source_path, parent| {
+                if source_path == b {
+                    index_source(provider_id, source_path, parent, &mut revisions)
+                } else {
+                    index_claude_file(&slot, &path, source_path, parent, &mut writes)
+                }
+            },
+            &mut || None,
+        );
+        assert_eq!(report.end, SyncEnd::Completed);
+        assert_eq!(
+            (
+                report.total,
+                report.processed,
+                report.changed,
+                report.skipped
+            ),
+            (3, 3, 1, 2)
+        );
+        assert_eq!(writes, std::slice::from_ref(&p));
+        assert_eq!(skipped_sources_of(&path), Some(2));
+        assert_eq!(indexed_sources_of(&path), std::slice::from_ref(&p));
+
+        // 读取失败（文件在、打不开）同样跳过，旧行与旧指纹保留
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut writes = Vec::new();
+            assert_eq!(
+                index_claude_file(&slot, &path, &b, Some((&p, "agent-b")), &mut writes),
+                SourceSync::Rebuilt
+            );
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&b)
+                .and_then(|mut file| std::io::Write::write_all(&mut file, b"\n"))
+                .unwrap();
+            fs::set_permissions(&b, fs::Permissions::from_mode(0o0)).unwrap();
+            let unreadable = fs::File::open(&b).is_err();
+            let result = index_claude_file(&slot, &path, &b, Some((&p, "agent-b")), &mut writes);
+            fs::set_permissions(&b, fs::Permissions::from_mode(0o600)).unwrap();
+            assert!(
+                unreadable,
+                "regression requires an unprivileged test process"
+            );
+            assert_eq!(result, SourceSync::Skipped);
+            assert_eq!(scope_rows_of(&path, &b), [0, 0, 2]);
         }
     }
 
