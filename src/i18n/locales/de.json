@@ -1053,6 +1053,8 @@
       "resumedToast": "Offizielle Anmeldung wieder aktiv. Beenden Sie Codex vollständig und öffnen Sie es erneut, damit es wirksam wird",
       "saveFailed": "Speichern fehlgeschlagen: {{error}}"
     },
+    "autoRestartCodexOnSwitch": "Codex Desktop beim Kontowechsel automatisch neu starten",
+    "autoRestartCodexOnSwitchDescription": "Beim Wechsel zwischen verwalteten offiziellen Konten in der Anbieterliste im Direktmodus wird die laufende Desktop-App sofort ohne Bestätigung neu gestartet. Laufende Aufgaben können unterbrochen werden.",
     "preserveCodexOfficialAuthOnSwitch": "Offizielle Anmeldung bei direkten Wechseln beibehalten",
     "preserveCodexOfficialAuthOnSwitchDescription": "Steuert Wechsel zu Drittanbietern, wenn das lokale Routing ausgeschaltet ist. Die Routing-Übernahme behält die offizielle Codex-Anmeldung immer bei.",
     "unifyCodexSessionHistory": "Einheitlicher Codex-Sitzungsverlauf",

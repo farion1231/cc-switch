@@ -1053,6 +1053,8 @@
       "resumedToast": "공식 로그인 사용을 재개했습니다. Codex를 완전히 종료하고 다시 실행하면 적용됩니다.",
       "saveFailed": "저장하지 못했습니다: {{error}}"
     },
+    "autoRestartCodexOnSwitch": "계정 전환 시 Codex 데스크톱 앱 자동 재시작",
+    "autoRestartCodexOnSwitchDescription": "직접 연결 모드의 공급자 목록에서 관리 중인 공식 계정 간에 전환하면 실행 중인 데스크톱 앱이 확인 없이 즉시 다시 시작됩니다. 진행 중인 작업이 중단될 수 있습니다.",
     "preserveCodexOfficialAuthOnSwitch": "직접 연결 전환 시 공식 로그인 유지",
     "preserveCodexOfficialAuthOnSwitchDescription": "라우팅이 앱 설정을 관리하지 않는 상태에서 타사 공급자로 전환할 때 Codex 공식 로그인을 유지할지 정합니다. 라우팅이 앱 설정을 관리하는 동안에는 항상 공식 로그인을 유지합니다.",
     "unifyCodexSessionHistory": "Codex 세션 기록 통합",

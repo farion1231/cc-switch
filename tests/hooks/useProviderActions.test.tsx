@@ -3,6 +3,8 @@ import { renderHook, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { useProviderActions } from "@/hooks/useProviderActions";
+import { desktopAppApi } from "@/lib/api/desktopApp";
+import { setAutoRestartCodex } from "@/utils/codexAccountRestart";
 import type { Provider, UsageScript } from "@/types";
 
 const toastSuccessMock = vi.fn();
@@ -50,6 +52,7 @@ vi.mock("@/lib/query", () => ({
 }));
 
 const providersApiUpdateMock = vi.fn();
+const getCurrent = vi.fn();
 const providersApiUpdateTrayMenuMock = vi.fn();
 const piApiUpdateProviderUsageScriptMock = vi.fn();
 const settingsApiGetMock = vi.fn();
@@ -66,6 +69,7 @@ vi.mock("@/lib/api", () => ({
       piApiUpdateProviderUsageScriptMock(...args),
   },
   providersApi: {
+    getCurrent: (app: string) => getCurrent(app),
     update: (...args: unknown[]) => providersApiUpdateMock(...args),
     updateTrayMenu: (...args: unknown[]) =>
       providersApiUpdateTrayMenuMock(...args),
@@ -114,6 +118,7 @@ function createProvider(overrides: Partial<Provider> = {}): Provider {
 }
 
 beforeEach(() => {
+  getCurrent.mockReset();
   addProviderMutateAsync.mockReset();
   updateProviderMutateAsync.mockReset();
   deleteProviderMutateAsync.mockReset();
@@ -140,6 +145,61 @@ beforeEach(() => {
 });
 
 describe("useProviderActions", () => {
+  it.each([
+    { enabled: true, running: true, account: "b", expected: 1 },
+    { enabled: false, running: true, account: "b", expected: 0 },
+    { enabled: true, running: false, account: "b", expected: 0 },
+    { enabled: true, running: true, account: "a", expected: 0 },
+  ])(
+    "restarts only a running desktop on an opted-in Codex account change ($enabled, $running, $account)",
+    async ({ enabled, running, account, expected }) => {
+      const ua = vi
+        .spyOn(navigator, "userAgent", "get")
+        .mockReturnValue("Windows");
+      const status = vi.spyOn(desktopAppApi, "getStatus").mockResolvedValue({
+        installed: true,
+        supported: true,
+        running,
+      });
+      const restart = vi.spyOn(desktopAppApi, "restart").mockResolvedValue();
+      const card = (id: string, accountId: string) =>
+        createProvider({
+          id,
+          settingsConfig: { auth: {} },
+          meta: {
+            authBinding: {
+              source: "managed_account",
+              authProvider: "codex_oauth",
+              accountId,
+            },
+          },
+        });
+      try {
+        setAutoRestartCodex(enabled);
+        const { wrapper, queryClient } = createWrapper();
+        queryClient.setQueryData(["providers", "codex"], {
+          currentProviderId: "old",
+          providers: { old: card("old", "a") },
+        });
+        getCurrent.mockResolvedValueOnce("old").mockResolvedValueOnce("new");
+        switchProviderMutateAsync.mockResolvedValueOnce({ warnings: [] });
+        const { result } = renderHook(() => useProviderActions("codex"), {
+          wrapper,
+        });
+        await act(async () =>
+          result.current.switchProvider(card("new", account)),
+        );
+        expect(switchProviderMutateAsync).toHaveBeenCalledWith("new");
+        expect(restart).toHaveBeenCalledTimes(expected);
+      } finally {
+        setAutoRestartCodex(false);
+        restart.mockRestore();
+        status.mockRestore();
+        ua.mockRestore();
+      }
+    },
+  );
+
   it("enables the balance query when an 88API provider is added", async () => {
     addProviderMutateAsync.mockResolvedValueOnce(undefined);
     const { wrapper } = createWrapper();

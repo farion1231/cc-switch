@@ -1053,6 +1053,8 @@
       "resumedToast": "Resmî giriş sürdürüldü. Etkili olması için Codex'ten tamamen çıkıp yeniden açın",
       "saveFailed": "Kaydedilemedi: {{error}}"
     },
+    "autoRestartCodexOnSwitch": "Hesap değiştirildiğinde Codex masaüstü uygulamasını otomatik yeniden başlat",
+    "autoRestartCodexOnSwitchDescription": "Doğrudan bağlantı modunda sağlayıcı listesindeki yönetilen resmî hesaplar arasında geçiş yaptığınızda çalışan masaüstü uygulaması onay alınmadan hemen yeniden başlatılır. Devam eden görevler kesintiye uğrayabilir.",
     "preserveCodexOfficialAuthOnSwitch": "Doğrudan geçişler için resmi giriş bilgilerini koruyun",
     "preserveCodexOfficialAuthOnSwitchDescription": "Yerel yönlendirme kapalıyken üçüncü taraf anahtarları kontrol eder. Devralma yönlendirmesi her zaman Codex resmi giriş bilgilerini korur.",
     "unifyCodexSessionHistory": "Birleşik Codex oturum geçmişi",

@@ -5,6 +5,11 @@ import type { SettingsFormState } from "@/hooks/useSettings";
 import { SettingsSwitchRow } from "@/components/settings/SettingsLayout";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { settingsApi } from "@/lib/api";
+import { isWindows } from "@/lib/platform";
+import {
+  autoRestartCodexEnabled,
+  setAutoRestartCodex,
+} from "@/utils/codexAccountRestart";
 import { formatBytes } from "@/components/settings/BackupStorageSection";
 import { CodexQuotaProtectionSettings } from "./CodexQuotaProtectionSettings";
 
@@ -24,6 +29,7 @@ export function CodexAuthSettings({
   codexConfigDir,
 }: CodexAuthSettingsProps) {
   const { t } = useTranslation();
+  const [autoRestart, setAutoRestart] = useState(autoRestartCodexEnabled);
   const [showEnableConfirm, setShowEnableConfirm] = useState(false);
   const [showDisableConfirm, setShowDisableConfirm] = useState(false);
   const [hasUnifyBackup, setHasUnifyBackup] = useState(false);
@@ -137,6 +143,21 @@ export function CodexAuthSettings({
   return (
     <>
       <CodexQuotaProtectionSettings settings={settings} onChange={onChange} />
+      {isWindows() && (
+        <SettingsSwitchRow
+          label={t("settings.autoRestartCodexOnSwitch")}
+          description={t("settings.autoRestartCodexOnSwitchDescription")}
+          checked={autoRestart}
+          onCheckedChange={(enabled) => {
+            try {
+              setAutoRestartCodex(enabled);
+              setAutoRestart(enabled);
+            } catch {
+              toast.error(t("notifications.saveFailedGeneric"));
+            }
+          }}
+        />
+      )}
       <SettingsSwitchRow
         label={t("settings.preserveCodexOfficialAuthOnSwitch")}
         help={{

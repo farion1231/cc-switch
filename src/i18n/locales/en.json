@@ -1053,6 +1053,8 @@
       "resumedToast": "Official login resumed. Fully quit and reopen Codex for it to take effect",
       "saveFailed": "Failed to save: {{error}}"
     },
+    "autoRestartCodexOnSwitch": "Restart Codex Desktop automatically on account switch",
+    "autoRestartCodexOnSwitchDescription": "In direct mode, switching between managed official accounts from the provider list restarts the running desktop app without confirmation. This may interrupt active tasks.",
     "preserveCodexOfficialAuthOnSwitch": "Keep official login for direct switches",
     "preserveCodexOfficialAuthOnSwitchDescription": "Controls third-party switches when local routing is off. Takeover routing always preserves the Codex official login.",
     "unifyCodexSessionHistory": "Unified Codex session history",

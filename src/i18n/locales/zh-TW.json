@@ -1053,6 +1053,8 @@
       "resumedToast": "已恢復使用官方登入，徹底結束並重新開啟 Codex 後生效",
       "saveFailed": "儲存失敗：{{error}}"
     },
+    "autoRestartCodexOnSwitch": "切換帳號後自動重新啟動 Codex 桌面版",
+    "autoRestartCodexOnSwitchDescription": "在供應商清單中以直連模式切換兩個受管理的官方帳號時，立即重新啟動執行中的桌面版，無需再次確認。進行中的工作可能會中斷。",
     "preserveCodexOfficialAuthOnSwitch": "非接管切換時保留官方登入",
     "preserveCodexOfficialAuthOnSwitchDescription": "控制未開啟本機路由時切換第三方供應商是否保留 Codex 官方登入；路由接管期間一律保留",
     "unifyCodexSessionHistory": "統一 Codex 會話歷史",

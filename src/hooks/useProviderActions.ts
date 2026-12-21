@@ -41,7 +41,14 @@ import { supportsOfficialProxyTakeover } from "@/utils/providerCapabilities";
 import { getRoutingReason } from "@/utils/routingReason";
 import { logFrontendInfo } from "@/lib/frontendLogger";
 import { codexHistorySplitToastExtras } from "@/utils/codexHistorySplitHint";
-import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
+import {
+  executeDesktopAppRestart,
+  showDesktopRestartableToast,
+} from "@/utils/desktopRestartToast";
+import {
+  runningCodexAfterSwitch,
+  shouldRestartForCodexSwitch,
+} from "@/utils/codexAccountRestart";
 import { appHas } from "@/config/appSpecs";
 
 /**
@@ -262,6 +269,11 @@ export function useProviderActions(
       }
 
       try {
+        const restartCodex =
+          activeApp === "codex" &&
+          !isProxyTakeover &&
+          !proxyRequiredReason &&
+          (await shouldRestartForCodexSwitch(provider, queryClient));
         const result = await switchProviderMutation.mutateAsync(provider.id);
         await syncClaudePlugin(provider);
 
@@ -347,6 +359,19 @@ export function useProviderActions(
             closeButton: true,
             ...splitExtras,
           };
+          if (restartCodex && !result?.route) {
+            const displayName = await runningCodexAfterSwitch(provider.id);
+            if (displayName) {
+              toast.success(t("notifications.switchSuccess"), toastOptions);
+              await executeDesktopAppRestart({
+                app: "codex",
+                displayName,
+                t,
+                queryClient,
+              });
+              return;
+            }
+          }
           if (
             appHas(activeApp, "desktopApp") &&
             (!result?.route || routeSwitchNeedsRestart(result.route, activeApp))

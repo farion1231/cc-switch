@@ -1053,6 +1053,8 @@
       "resumedToast": "公式ログインの使用を再開しました。Codex を完全に終了して開き直すと反映されます",
       "saveFailed": "保存に失敗しました：{{error}}"
     },
+    "autoRestartCodexOnSwitch": "アカウント切り替え時に Codex デスクトップ版を自動で再起動",
+    "autoRestartCodexOnSwitchDescription": "直接接続モードでプロバイダー一覧から管理対象の公式アカウントを切り替えると、起動中のデスクトップ版を確認なしですぐに再起動します。実行中のタスクが中断されることがあります。",
     "preserveCodexOfficialAuthOnSwitch": "直接切替時に公式ログインを保持",
     "preserveCodexOfficialAuthOnSwitchDescription": "ローカルルーティングが無効な場合のサードパーティ切替を制御します。ルーティング接管中は常に Codex の公式ログインを保持します。",
     "unifyCodexSessionHistory": "Codex セッション履歴を統一",
