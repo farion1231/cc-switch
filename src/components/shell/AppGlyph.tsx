@@ -48,7 +48,7 @@ const APP_ICON_NAME: Record<AppId, string> = {
   zcode: "zcode",
 };
 
-export type AppGlyphBadge = "terminal" | "desktop";
+type AppGlyphBadge = "terminal" | "desktop";
 
 const BADGE_ICON: Record<AppGlyphBadge, typeof Terminal> = {
   terminal: Terminal,

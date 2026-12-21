@@ -39,8 +39,10 @@ import {
   Info,
   LayoutGrid,
   Loader2,
+  Monitor,
   MoreHorizontal,
   RefreshCw,
+  Terminal,
   Trash2,
 } from "lucide-react";
 import { settingsApi, type AppId } from "@/lib/api";
@@ -92,11 +94,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
-import {
-  APP_DISPLAY_NAME,
-  AppGlyph,
-  type AppGlyphBadge,
-} from "@/components/shell/AppGlyph";
+import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import { ToolUpgradeConfirmDialog } from "@/components/settings/ToolUpgradeConfirmDialog";
 import {
   getToolInstallSourceLabel,
@@ -177,6 +175,13 @@ type DragHandle = {
   attributes: DraggableAttributes;
   listeners: DraggableSyntheticListeners;
   isDragging: boolean;
+};
+
+type CompanionDesktopInfo = {
+  title: string;
+  helpKey: string;
+  status: DesktopAppStatus | undefined;
+  isPending: boolean;
 };
 
 /** 可拖动的行把拖动把手交给里面的 `AppRow`（ToolRow 自己渲染 AppRow，不必逐层传参）。 */
@@ -554,101 +559,6 @@ export function AppsPage() {
     </Button>
   );
 
-  const renderCompanionDesktopSubRow = ({
-    app,
-    title,
-    helpKey,
-    status,
-    isPending,
-  }: {
-    app: "agy" | "dsh" | "opencode";
-    title: string;
-    helpKey: string;
-    status: DesktopAppStatus | undefined;
-    isPending: boolean;
-  }) => (
-    <div
-      data-desktop-subrow={app}
-      className={cn(
-        APP_ROW_GRID,
-        "mt-2.5 min-h-10 border-t border-border/60 pt-2.5",
-      )}
-    >
-      <div className="flex min-w-0 items-center gap-4">
-        <AppGlyph
-          app={app}
-          size={20}
-          badge="desktop"
-          badgeClassName="bg-surface"
-        />
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-1.5 text-strong text-fg-1">
-            <span className="truncate">{title}</span>
-          </div>
-          {status?.installPath && (
-            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
-              <span
-                className="min-w-0 truncate font-mono"
-                title={status.installPath}
-              >
-                {status.installPath}
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
-      <div className="text-end">
-        <span className="inline-flex items-center gap-1 text-caption text-fg-2">
-          {isPending ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-3" />
-          ) : status?.supported === false ? (
-            t("appsPage.desktopUnsupported")
-          ) : status?.installed ? (
-            status.version ? (
-              <span className="font-mono text-body font-medium tabular-nums text-fg-1">
-                {status.version}
-              </span>
-            ) : (
-              t("appsPage.desktopConnected")
-            )
-          ) : (
-            t("appsPage.notDetected")
-          )}
-          <HelpTip title={title} align="end">
-            {t(helpKey)}
-          </HelpTip>
-        </span>
-      </div>
-      <div />
-      <div />
-      <div />
-    </div>
-  );
-
-  const agyDesktopSubRow = renderCompanionDesktopSubRow({
-    app: "agy",
-    title: "Antigravity Desktop",
-    helpKey: "appsPage.agyDesktopHelp",
-    status: agyDesktopStatus,
-    isPending: isAgyDesktopStatusPending,
-  });
-
-  const dshDesktopSubRow = renderCompanionDesktopSubRow({
-    app: "dsh",
-    title: "DeepSeek Harness Desktop",
-    helpKey: "appsPage.dshDesktopHelp",
-    status: dshDesktopStatus,
-    isPending: isDshDesktopStatusPending,
-  });
-
-  const opencodeDesktopSubRow = renderCompanionDesktopSubRow({
-    app: "opencode",
-    title: "OpenCode Desktop",
-    helpKey: "appsPage.opencodeDesktopHelp",
-    status: opencodeDesktopStatus,
-    isPending: isOpencodeDesktopStatusPending,
-  });
-
   // 没接入时：应用在本机写「未接入」，应用和配置文件都没找到写「未检测到」，免得被当成检测到了
   const notConnectedLabel = (section: RowSection["key"]) =>
     t(
@@ -769,20 +679,30 @@ export function AppsPage() {
           }))
         }
         visibility={visibilitySwitch(TOOL_APP_IDS[row.tool])}
-        subRow={
-          row.tool === qoderTool
-            ? qoderEditionSubRow
-            : row.tool === "agy" &&
-                (section !== "installed" || agyDesktopStatus?.installed)
-              ? agyDesktopSubRow
-              : row.tool === "dsh" &&
-                  (section !== "installed" || dshDesktopStatus?.installed)
-                ? dshDesktopSubRow
-                : row.tool === "opencode" &&
-                    (section !== "installed" ||
-                      opencodeDesktopStatus?.installed)
-                  ? opencodeDesktopSubRow
-                  : undefined
+        subRow={row.tool === qoderTool ? qoderEditionSubRow : undefined}
+        companionDesktop={
+          row.tool === "agy"
+            ? {
+                title: "Antigravity Desktop",
+                helpKey: "appsPage.agyDesktopHelp",
+                status: agyDesktopStatus,
+                isPending: isAgyDesktopStatusPending,
+              }
+            : row.tool === "dsh"
+              ? {
+                  title: "DeepSeek Harness Desktop",
+                  helpKey: "appsPage.dshDesktopHelp",
+                  status: dshDesktopStatus,
+                  isPending: isDshDesktopStatusPending,
+                }
+              : row.tool === "opencode"
+                ? {
+                    title: "OpenCode Desktop",
+                    helpKey: "appsPage.opencodeDesktopHelp",
+                    status: opencodeDesktopStatus,
+                    isPending: isOpencodeDesktopStatusPending,
+                  }
+                : undefined
         }
       />
     );
@@ -1019,23 +939,13 @@ export function AppsPage() {
             if (app === "claude-desktop") {
               return Boolean(officialClaude || desktopStatus?.installed);
             }
-            const cliInstalled = resolveCliInstalledStatus(app, {
-              toolVersionByName: tools.toolVersionByName,
-              overviews: tools.overviews,
-              installReports: tools.installReports,
-            });
-            // 桌面版装在本机，说明不了 WSL 里装没装
-            if (
-              cliInstalled === false &&
-              tools.toolVersionByName.get(app)?.env_type !== "wsl"
-            ) {
-              if (app === "agy") return Boolean(agyDesktopStatus?.installed);
-              if (app === "dsh") return Boolean(dshDesktopStatus?.installed);
-              if (app === "opencode") {
-                return Boolean(opencodeDesktopStatus?.installed);
-              }
-            }
-            return cliInstalled === true;
+            return (
+              resolveCliInstalledStatus(app, {
+                toolVersionByName: tools.toolVersionByName,
+                overviews: tools.overviews,
+                installReports: tools.installReports,
+              }) === true
+            );
           }}
           onInstall={installFromChannel}
           isInstallBusy={(app) =>
@@ -1100,7 +1010,6 @@ export function AppsPage() {
 
 function AppRow({
   app,
-  badge,
   name,
   meta,
   version,
@@ -1111,7 +1020,6 @@ function AppRow({
   subRow,
 }: {
   app: AppId;
-  badge?: AppGlyphBadge;
   name: React.ReactNode;
   meta?: React.ReactNode;
   version?: React.ReactNode;
@@ -1146,12 +1054,7 @@ function AppRow({
       )}
       <div className={cn(APP_ROW_GRID, "min-h-10")}>
         <div className="flex min-w-0 items-center gap-4">
-          <AppGlyph
-            app={app}
-            size={20}
-            badge={badge}
-            badgeClassName="bg-surface"
-          />
+          <AppGlyph app={app} size={20} badgeClassName="bg-surface" />
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-1.5 text-strong text-fg-1">
               {name}
@@ -1196,6 +1099,7 @@ function ToolRow({
   onToggleExpanded,
   visibility,
   subRow,
+  companionDesktop,
 }: {
   tool: ToolName;
   tools: ReturnType<typeof useToolManagement>;
@@ -1205,6 +1109,7 @@ function ToolRow({
   onToggleExpanded: () => void;
   visibility: React.ReactNode;
   subRow?: React.ReactNode;
+  companionDesktop?: CompanionDesktopInfo;
 }) {
   const { t } = useTranslation();
   const installationPanelId = useId();
@@ -2120,14 +2025,175 @@ function ToolRow({
       </div>
     ) : undefined;
 
+  const cliAction =
+    repairPlan && !actionButton ? (
+      <Button
+        size="compact"
+        variant="neutral"
+        disabled={isBusy}
+        onClick={() => tools.handleSelectInstallUpdate(tool, rows, repairPlan)}
+      >
+        {t("appsPage.repairInstallation")}
+      </Button>
+    ) : (
+      actionButton
+    );
+
+  const menu = (canInspect || canUninstall || busyAction === "uninstall") && (
+    <DropdownMenu>
+      <HoverTip content={t("common.more")}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="quiet"
+            size="icon-compact"
+            aria-label={t("appPage.moreActions", {
+              name: toolDisplayName(tool),
+            })}
+            disabled={isVersionLoading || isBusy}
+            aria-busy={
+              busyAction === "uninstall" || loadingDetails || undefined
+            }
+          >
+            {busyAction === "uninstall" || loadingDetails ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <MoreHorizontal className="h-4 w-4" strokeWidth={1.5} />
+            )}
+          </Button>
+        </DropdownMenuTrigger>
+      </HoverTip>
+      <DropdownMenuContent align="end" className="min-w-[160px]">
+        {canInspect && (
+          <DropdownMenuItem onSelect={onToggleExpanded}>
+            {t("appsPage.manageInstallations")}
+          </DropdownMenuItem>
+        )}
+        {(canUninstall || busyAction === "uninstall") && (
+          <DropdownMenuItem
+            onSelect={() => onUninstall(tool)}
+            className="text-danger-text focus:text-danger-text"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {t("settings.toolUninstall")}
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  if (companionDesktop) {
+    const appId = TOOL_APP_IDS[tool];
+    const { status, isPending, title, helpKey } = companionDesktop;
+    return (
+      <AppRow
+        app={appId}
+        name={<span className="truncate">{APP_DISPLAY_NAME[appId]}</span>}
+        visibility={visibility}
+        subRow={
+          <div className="mt-1">
+            <div data-cli-subrow={appId} className="relative">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-1 bottom-0 start-[11px] w-px bg-border"
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute start-[11px] top-5 h-px w-3.5 bg-border"
+              />
+              <div className={cn(APP_ROW_GRID, "min-h-10")}>
+                <div className="flex min-w-0 items-center gap-2.5 ps-7">
+                  <Terminal
+                    className="h-3.5 w-3.5 shrink-0 text-fg-2"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-1.5 text-body font-medium text-fg-1">
+                      <span className="truncate">CLI</span>
+                      {summaryChannel && <Pill>{summaryChannel}</Pill>}
+                      {envBadge && <Pill>{envBadge}</Pill>}
+                    </div>
+                    {rowMeta && (
+                      <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
+                        {rowMeta}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="text-end">{version}</div>
+                <div
+                  data-tool-actions
+                  className="flex w-max items-center justify-self-end gap-2 [&>button]:shrink-0"
+                >
+                  {cliAction}
+                </div>
+                <div />
+                <div className="flex justify-end">{menu}</div>
+              </div>
+              {footer && <div className="pb-1.5 ps-7 pt-1.5">{footer}</div>}
+            </div>
+            <div data-desktop-subrow={appId} className="relative">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute start-[11px] top-0 h-5 w-3.5 rounded-bl-sm border-b border-s border-border"
+              />
+              <div className={cn(APP_ROW_GRID, "min-h-10")}>
+                <div className="flex min-w-0 items-center gap-2.5 ps-7">
+                  <Monitor
+                    className="h-3.5 w-3.5 shrink-0 text-fg-2"
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-1.5 text-body font-medium text-fg-1">
+                      <span className="truncate">Desktop</span>
+                    </div>
+                    {status?.installPath && (
+                      <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-2">
+                        <span
+                          className="min-w-0 truncate font-mono"
+                          title={status.installPath}
+                        >
+                          {status.installPath}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="text-end">
+                  <span className="inline-flex items-center gap-1 text-caption text-fg-2">
+                    {isPending ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-3" />
+                    ) : status?.supported === false ? (
+                      t("appsPage.desktopUnsupported")
+                    ) : status?.installed ? (
+                      status.version ? (
+                        <span className="font-mono text-body font-medium tabular-nums text-fg-1">
+                          {status.version}
+                        </span>
+                      ) : (
+                        t("appsPage.desktopConnected")
+                      )
+                    ) : (
+                      t("appsPage.notDetected")
+                    )}
+                    <HelpTip title={title} align="end">
+                      {t(helpKey)}
+                    </HelpTip>
+                  </span>
+                </div>
+                <div />
+                <div />
+                <div />
+              </div>
+            </div>
+          </div>
+        }
+      />
+    );
+  }
+
   return (
     <AppRow
       app={TOOL_APP_IDS[tool]}
-      badge={
-        tool === "agy" || tool === "dsh" || tool === "opencode"
-          ? "terminal"
-          : undefined
-      }
       name={
         <>
           <span className="truncate">{toolDisplayName(tool)}</span>
@@ -2137,66 +2203,9 @@ function ToolRow({
       }
       meta={rowMeta}
       version={version}
-      action={
-        repairPlan && !actionButton ? (
-          <Button
-            size="compact"
-            variant="neutral"
-            disabled={isBusy}
-            onClick={() =>
-              tools.handleSelectInstallUpdate(tool, rows, repairPlan)
-            }
-          >
-            {t("appsPage.repairInstallation")}
-          </Button>
-        ) : (
-          actionButton
-        )
-      }
+      action={cliAction}
       visibility={visibility}
-      menu={
-        (canInspect || canUninstall || busyAction === "uninstall") && (
-          <DropdownMenu>
-            <HoverTip content={t("common.more")}>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="quiet"
-                  size="icon-compact"
-                  aria-label={t("appPage.moreActions", {
-                    name: toolDisplayName(tool),
-                  })}
-                  disabled={isVersionLoading || isBusy}
-                  aria-busy={
-                    busyAction === "uninstall" || loadingDetails || undefined
-                  }
-                >
-                  {busyAction === "uninstall" || loadingDetails ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <MoreHorizontal className="h-4 w-4" strokeWidth={1.5} />
-                  )}
-                </Button>
-              </DropdownMenuTrigger>
-            </HoverTip>
-            <DropdownMenuContent align="end" className="min-w-[160px]">
-              {canInspect && (
-                <DropdownMenuItem onSelect={onToggleExpanded}>
-                  {t("appsPage.manageInstallations")}
-                </DropdownMenuItem>
-              )}
-              {(canUninstall || busyAction === "uninstall") && (
-                <DropdownMenuItem
-                  onSelect={() => onUninstall(tool)}
-                  className="text-danger-text focus:text-danger-text"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {t("settings.toolUninstall")}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )
-      }
+      menu={menu}
       footer={footer}
       subRow={subRow}
     />
