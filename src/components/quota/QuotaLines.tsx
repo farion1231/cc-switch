@@ -16,6 +16,7 @@ import {
   countdownStr,
   formatRelativeTime,
   hasLiveQuotaLine,
+  isValidTimestampMs,
   lineHint,
   resetText,
   resolveQuotaLine,
@@ -44,7 +45,7 @@ export const TONE_TEXT: Record<QuotaTone, string> = {
 
 export const TONE_FILL: Record<QuotaTone, string> = {
   normal: "bg-chart-1",
-  muted: "bg-chart-1",
+  muted: "bg-fg-3",
   warning: "bg-warning",
   danger: "bg-danger",
   plain: "bg-chart-1",
@@ -307,6 +308,12 @@ interface QuotaLinesProps {
   loading?: boolean;
   /** 返回 refetch() 的 Promise 时，点击后的 ✓ / ✗ 也认请求本身的成败 */
   onRefresh?: () => unknown;
+  /** 不可刷新时悬停说明原因（替代「点击重新查询」） */
+  refreshHint?: string;
+  /** 历史快照下拉明细弹窗标题右侧标出「xx 更新」 */
+  showUpdatedAt?: boolean;
+  /** 历史快照卡片省略行尾重置倒计时（保留在悬停提示与明细弹窗中），避免多张快照卡因过期与否左右错位 */
+  hideReset?: boolean;
   /** 卡片上放不下的各档：整列做成一个下拉（Antigravity 四档，见 tierBreakdown） */
   breakdown?: QuotaBreakdown;
 }
@@ -315,7 +322,8 @@ interface QuotaLinesProps {
  * 卡片右侧的额度列（v7）：最多两行、右对齐、平时灰色；档数多时第一行写窗口最短的那档，
  * 其余并成一行、每段各自上色（cardRows）。点一下重查，悬停说明每档、更新时间和重置时间。
  * 能重查时，悬停 / 键盘聚焦在第一行左边露出 ↻，点了之后它转到查完，再按结果换成 ✓ / ✗ 停一秒。
- * 给了 `breakdown`（卡片只写得下其中几档）时整列是一个下拉，点开逐档列出；重查改点 ↻。
+ * 给了 `breakdown`（卡片只写得下其中几档）时整列是一个下拉，点开逐档列出；能重查时 ↻ 独立挂在下拉左侧，
+ * 不可重查时仍保留下拉弹窗。
  */
 export function QuotaLines({
   lines,
@@ -323,13 +331,17 @@ export function QuotaLines({
   queriedAt,
   loading = false,
   onRefresh,
+  refreshHint,
+  showUpdatedAt = false,
+  hideReset = false,
   breakdown,
 }: QuotaLinesProps) {
   const { t, i18n } = useTranslation();
   const showQuotaPace = useShowQuotaPace();
   const locale = i18n?.language;
+  const hasQueriedAt = isValidTimestampMs(queriedAt) && queriedAt > 0;
   const clockActive =
-    Boolean(queriedAt) || lines.some((line) => hasLiveQuotaLine(line));
+    hasQueriedAt || lines.some((line) => hasLiveQuotaLine(line));
   const now = useNow(clockActive);
   const liveNow = clockActive ? now : undefined;
   const resolvedLines = lines.flatMap((line) => {
@@ -351,13 +363,13 @@ export function QuotaLines({
   const layoutKind =
     rows.length === 0
       ? "empty"
-      : !onRefresh
-        ? "static"
-        : breakdown
-          ? "dropdown"
-          : split
-            ? "split"
-            : "single";
+      : breakdown
+        ? "dropdown"
+        : split
+          ? "split"
+          : onRefresh
+            ? "single"
+            : "static";
   // 实时到期把 SplitQuotaColumn 收回单按钮时，旧节点卸载不会触发 mouseleave，切布局时清掉悬停/静默态
   const prevLayoutRef = useRef(layoutKind);
   useEffect(() => {
@@ -383,13 +395,13 @@ export function QuotaLines({
     queriedAt
       ? t("quota.updatedAt", { time: formatRelativeTime(queriedAt, now, t) })
       : null,
-    onRefresh ? t("quota.clickToRefresh") : null,
+    onRefresh ? t("quota.clickToRefresh") : refreshHint || null,
   ]
     .filter(Boolean)
     .join("\n");
 
-  // 有一档带重置时间，每行后面就都留出倒计时那一格（v7 原来只放进悬停说明，看不到）
-  const showReset = rows.some((row) => rowCountdown(row, now));
+  // 有一档带重置时间且未显式隐藏，每行后面就都留出倒计时那一格（v7 原来只放进悬停说明，看不到）
+  const showReset = !hideReset && rows.some((row) => rowCountdown(row, now));
   // 有单档行带有效时间进度徽标时，为列宽额外预留 --w-quota-pace，避免长档名或非中文截断百分比
   const showPace =
     showQuotaPace &&
@@ -442,34 +454,28 @@ export function QuotaLines({
     loading && !spinning && "opacity-60",
   );
 
-  if (!onRefresh) {
-    return (
-      <span className={className} title={title}>
-        <span className={ROWS_GRID}>{rowNodes}</span>
-      </span>
-    );
-  }
-
   // 用 aria-disabled 不用 disabled：禁用的按钮在 Chromium 里可能收不到 mouseleave，
   // 转圈时把鼠标移走，quiet 就解不开了
   const busy = loading || spinning;
-  const refreshProps = {
-    "aria-busy": busy,
-    "aria-disabled": busy,
-    onClick: (event: MouseEvent) => {
-      event.stopPropagation();
-      if (busy) return;
-      setQuiet(true);
-      refresh.start(onRefresh());
-    },
-    onMouseEnter: () => setHovered(true),
-    onMouseLeave: () => {
-      setHovered(false);
-      setQuiet(false);
-    },
-    onBlur: () => setQuiet(false),
-  };
-  const icon =
+  const refreshProps: RefreshProps | undefined = onRefresh
+    ? {
+        "aria-busy": busy,
+        "aria-disabled": busy,
+        onClick: (event: MouseEvent) => {
+          event.stopPropagation();
+          if (busy) return;
+          setQuiet(true);
+          refresh.start(onRefresh());
+        },
+        onMouseEnter: () => setHovered(true),
+        onMouseLeave: () => {
+          setHovered(false);
+          setQuiet(false);
+        },
+        onBlur: () => setQuiet(false),
+      }
+    : undefined;
+  const icon = onRefresh ? (
     refresh.phase === "succeeded" || refresh.phase === "failed" ? (
       <ResultIcon
         aria-hidden
@@ -498,7 +504,8 @@ export function QuotaLines({
         )}
         strokeWidth={1.75}
       />
-    );
+    )
+  ) : null;
 
   if (breakdown) {
     return (
@@ -507,6 +514,7 @@ export function QuotaLines({
         now={now}
         liveNow={liveNow}
         queriedAt={queriedAt}
+        showUpdatedAt={showUpdatedAt}
         breakdown={breakdown}
         className={className}
         title={title}
@@ -533,6 +541,14 @@ export function QuotaLines({
         resetSlot={resetSlot}
         refreshProps={refreshProps}
       />
+    );
+  }
+
+  if (!refreshProps) {
+    return (
+      <span className={className} title={title}>
+        <span className={ROWS_GRID}>{rowNodes}</span>
+      </span>
     );
   }
 
@@ -575,6 +591,7 @@ function DropdownQuotaColumn({
   now,
   liveNow,
   queriedAt,
+  showUpdatedAt,
   breakdown,
   className,
   title,
@@ -587,40 +604,45 @@ function DropdownQuotaColumn({
   now: number;
   liveNow?: number;
   queriedAt?: number | null;
+  showUpdatedAt?: boolean;
   breakdown: QuotaBreakdown;
   className: string;
   title: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   paceStatuses: readonly QuotaPaceStatus[];
   resetSlot: (row: QuotaLine[]) => ReactNode;
-  refreshProps: RefreshProps;
+  refreshProps?: RefreshProps;
 }) {
   const { t } = useTranslation();
   const showQuotaPace = useShowQuotaPace();
   return (
     <div
       className={cn(className, "flex-row items-start justify-end")}
-      onMouseEnter={refreshProps.onMouseEnter}
-      onMouseLeave={refreshProps.onMouseLeave}
+      title={refreshProps ? undefined : title}
+      onMouseEnter={refreshProps?.onMouseEnter}
+      onMouseLeave={refreshProps?.onMouseLeave}
     >
       <span className="relative flex min-w-0">
-        {/* 绝对定位贴在下拉左边、不占宽度：me-1 对齐下拉的 -mx-1 左缘（无悬停断层），pe-1 给 ↻ 留出 4px 视觉间距 */}
-        <button
-          type="button"
-          title={title}
-          aria-label={t("quota.clickToRefresh")}
-          className="group absolute end-full top-0 me-1 flex h-[18px] items-center rounded-control pe-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          {...refreshProps}
-          // 悬停交给整列：移出这个小按钮、还在列上时 ↻ 不能消失
-          onMouseEnter={undefined}
-          onMouseLeave={undefined}
-        >
-          {icon}
-        </button>
+        {refreshProps && (
+          /* 绝对定位贴在下拉左边、不占宽度：me-1 对齐下拉的 -mx-1 左缘（无悬停断层），pe-1 给 ↻ 留出 4px 视觉间距 */
+          <button
+            type="button"
+            title={title}
+            aria-label={t("quota.clickToRefresh")}
+            className="group absolute end-full top-0 me-1 flex h-[18px] items-center rounded-control pe-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            {...refreshProps}
+            // 悬停交给整列：移出这个小按钮、还在列上时 ↻ 不能消失
+            onMouseEnter={undefined}
+            onMouseLeave={undefined}
+          >
+            {icon}
+          </button>
+        )}
         <QuotaBreakdownRow
           breakdown={breakdown}
           queriedAt={queriedAt}
           liveNow={liveNow}
+          showUpdatedAt={showUpdatedAt}
           align="end"
           // 和 ROWS_GRID 同一张表，多一列放 ⌄
           className="grid min-w-0 grid-cols-[minmax(0,max-content)_auto_auto_auto_auto_auto] items-center text-fg-2"
@@ -685,11 +707,11 @@ function SplitQuotaColumn({
   queriedAt?: number | null;
   className: string;
   title: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   paceStatuses: readonly QuotaPaceStatus[];
   showReset: boolean;
   resetSlot: (row: QuotaLine[]) => ReactNode;
-  refreshProps: RefreshProps;
+  refreshProps?: RefreshProps;
 }) {
   const { t } = useTranslation();
   const showQuotaPace = useShowQuotaPace();
@@ -775,6 +797,21 @@ function SplitQuotaColumn({
                 showQuotaPace && !merged && part.lines.length === 1
                   ? quotaLinePace(part.lines[0], { now, queriedAt })
                   : null;
+              if (!refreshProps) {
+                return (
+                  <span
+                    key={key}
+                    title={title}
+                    className="flex min-w-0 items-center gap-1"
+                  >
+                    <span className="min-w-0 truncate">{text}</span>
+                    <QuotaPaceSlot
+                      pace={singlePace}
+                      columnStatuses={paceStatuses}
+                    />
+                  </span>
+                );
+              }
               if (!mainPlaced) {
                 mainPlaced = true;
                 return (

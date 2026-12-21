@@ -136,6 +136,17 @@ export function toneForLeft(left: number): QuotaTone {
   return "normal";
 }
 
+/** 额度归零且重置时刻已过的旧快照：不再用警戒红误报，降噪为中性灰态。 */
+export function isExpiredDepleted(
+  left: number,
+  resetsAt: string | null | undefined,
+  now = Date.now(),
+): boolean {
+  if (left > 0) return false;
+  const resetMs = parseTimestampMs(resetsAt);
+  return resetMs !== null && resetMs <= now;
+}
+
 /** 中文里档名以字母数字结尾（「每周 Opus」）时，和后面的「剩余」隔一个空格 */
 function labelParams(label: string) {
   return {
@@ -336,29 +347,41 @@ export function resolveQuotaLine(
   locale?: string,
 ): QuotaLine | null {
   const { live } = line;
-  if (!live) return line;
-  const targetLocale = locale ?? live.locale ?? "en";
-  const localeChanged =
-    live.locale !== undefined && locale !== undefined && live.locale !== locale;
-  if (!localeChanged && live.since !== undefined && now <= live.since) {
-    return line;
+  let resolved: QuotaLine | null = line;
+  if (live) {
+    const targetLocale = locale ?? live.locale ?? "en";
+    const localeChanged =
+      live.locale !== undefined &&
+      locale !== undefined &&
+      live.locale !== locale;
+    if (localeChanged || live.since === undefined || now > live.since) {
+      const effectiveNow =
+        live.since !== undefined ? Math.max(now, live.since) : now;
+      if (live.kind === "reset_credits") {
+        resolved = buildResetCreditsLine(t, live.expiresAt, {
+          now: effectiveNow,
+          locale: targetLocale,
+          footer: live.footer,
+        });
+      } else {
+        resolved = buildCreditExpiryOrStaleLine(t, {
+          expiries: live.expiries,
+          expiryKey: live.expiryKey,
+          staleFallback: live.staleFallback,
+          locale: targetLocale,
+          now: effectiveNow,
+        });
+      }
+    }
   }
-  const effectiveNow =
-    live.since !== undefined ? Math.max(now, live.since) : now;
-  if (live.kind === "reset_credits") {
-    return buildResetCreditsLine(t, live.expiresAt, {
-      now: effectiveNow,
-      locale: targetLocale,
-      footer: live.footer,
-    });
+  if (
+    resolved &&
+    resolved.tone === "danger" &&
+    isExpiredDepleted(resolved.left, resolved.resetsAt, now)
+  ) {
+    return { ...resolved, tone: "muted" };
   }
-  return buildCreditExpiryOrStaleLine(t, {
-    expiries: live.expiries,
-    expiryKey: live.expiryKey,
-    staleFallback: live.staleFallback,
-    locale: targetLocale,
-    now: effectiveNow,
-  });
+  return resolved;
 }
 
 /** 计算倒计时的纯时间字符串，如 "2h30m"、"3d12h" */
@@ -417,17 +440,22 @@ export function tierLine(
     display = "left",
     compact = false,
     paceDisabled = false,
+    now = Date.now(),
   }: {
     short?: string;
     display?: QuotaDisplay;
     compact?: boolean;
     paceDisabled?: boolean;
+    now?: number;
   } = {},
 ): QuotaLine {
   const left = Math.max(0, Math.round(100 - (tier.utilization ?? 0)));
   const used = display === "used";
   const shown = used ? 100 - left : left;
   const params = labelParams(label);
+  const tone = isExpiredDepleted(left, tier.resetsAt, now)
+    ? "muted"
+    : toneForLeft(left);
   return {
     key: tier.name,
     tierName: tier.name,
@@ -436,7 +464,7 @@ export function tierLine(
     bar: shown,
     display,
     ...(paceDisabled ? { paceDisabled: true } : {}),
-    tone: toneForLeft(left),
+    tone,
     emphasis: left <= 0 ? undefined : `${shown}%`,
     text:
       left <= 0

@@ -26,10 +26,6 @@ vi.mock("@/lib/toast", () => ({
   },
 }));
 
-vi.mock("@/lib/query/accountPlans", () => ({
-  useAccountQuotaPlans: () => ({}),
-}));
-
 vi.mock("@/components/providers/forms/hooks/useManagedAuth", () => ({
   useManagedAuth: mocks.useManagedAuth,
 }));
@@ -558,5 +554,34 @@ describe("AgyOAuthSection", () => {
     expect(
       screen.getByRole("textbox", { name: "授权代码或回调地址" }),
     ).toBeInTheDocument();
+  });
+
+  it("reads account plan from last_quota cache for non-current or read-only accounts and prefers live quota", () => {
+    const auth = baseAuth();
+    auth.accounts = [
+      account("a", "a@example.com"),
+      account("b", "b@example.com"),
+    ];
+    auth.defaultAccountId = "a";
+    mocks.useManagedAuth.mockReturnValue(auth);
+
+    const client = createTestQueryClient();
+    client.setQueryData(["agy_oauth", "quota", "a"], {
+      success: true,
+      planName: "AI Ultra",
+    });
+    client.setQueryData(["agy_oauth", "last_quota", "a"], {
+      success: true,
+      planName: "AI Pro",
+    });
+    client.setQueryData(["agy_oauth", "last_quota", "b"], {
+      success: true,
+      planName: "AI Pro",
+    });
+
+    renderSection(client);
+
+    expect(screen.getByText(/AI Ultra/)).toBeInTheDocument();
+    expect(screen.getByText(/AI Pro/)).toBeInTheDocument();
   });
 });

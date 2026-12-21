@@ -175,4 +175,53 @@ describe("useModeActions", () => {
     );
     client.clear();
   });
+
+  it("invalidates Antigravity auth status and gateway state on enter and exitToDirect", async () => {
+    server.use(
+      http.post("http://tauri.local/set_proxy_takeover_for_app", () =>
+        HttpResponse.json(null),
+      ),
+      http.post("http://tauri.local/switch_provider", () =>
+        HttpResponse.json({ warnings: [] }),
+      ),
+    );
+
+    const client = createTestQueryClient();
+    const agyStatusKey = ["managed-auth-status", "agy_oauth"];
+    client.setQueryData(agyStatusKey, {
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "alice",
+      gateway_in_use: false,
+      accounts: [],
+    });
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useModeActions("agy"), { wrapper });
+
+    await act(async () => {
+      await result.current.enter("route", "relay", "Relay");
+    });
+    expect(client.getQueryState(agyStatusKey)?.isInvalidated).toBe(true);
+
+    client.setQueryData(agyStatusKey, {
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "alice",
+      gateway_in_use: true,
+      accounts: [],
+    });
+    expect(client.getQueryState(agyStatusKey)?.isInvalidated).toBe(false);
+
+    await act(async () => {
+      await result.current.exitToDirect({
+        directProviderId: "official-alice",
+        providerName: "Antigravity (alice)",
+      });
+    });
+    expect(client.getQueryState(agyStatusKey)?.isInvalidated).toBe(true);
+    client.clear();
+  });
 });

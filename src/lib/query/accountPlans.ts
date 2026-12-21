@@ -16,7 +16,7 @@ const defaultPick: PlanPicker = (data) => (data as PlanCarrier).planName;
  */
 export function useQuotaPlansByKey(
   entries: [string, QueryKey][],
-  pick: PlanPicker,
+  pick: PlanPicker = defaultPick,
 ): Record<string, string> {
   const queryClient = useQueryClient();
   const subscribe = useCallback(
@@ -29,7 +29,7 @@ export function useQuotaPlansByKey(
     JSON.stringify(
       entries.map(([name, key]): [string, string | null | false] => {
         const data = queryClient.getQueryData(key);
-        if (data === undefined) {
+        if (data == null) {
           return [name, false];
         }
         if ((data as PlanCarrier).success === false) {

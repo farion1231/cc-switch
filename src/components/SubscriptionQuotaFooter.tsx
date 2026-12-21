@@ -32,7 +32,15 @@ interface SubscriptionQuotaViewProps {
   quota: SubscriptionQuota | undefined;
   loading: boolean;
   /** 原样传 refetch：额度列靠它返回的结果判断点击重查的成败 */
-  refetch: () => unknown;
+  refetch?: () => unknown;
+  /** 是否允许点击刷新；false 时隐藏 ↻ 并保留下拉明细（单活历史快照态） */
+  refreshable?: boolean;
+  /** 不可刷新时卡片悬停说明原因 */
+  refreshHint?: string;
+  /** 卡片历史快照下拉明细弹窗标题右侧标出「xx 更新」 */
+  showUpdatedAt?: boolean;
+  /** 历史快照卡片省略行尾重置倒计时（保留在悬停提示与明细弹窗中） */
+  hideReset?: boolean;
   /**
    * 用于 `subscription.expiredHint` 的 {tool} 插值（CLI 命令名）；解耦了 hook 的 appId。
    * 不传＝账号由 CC Switch 自管（Codex / xAI OAuth），没有 CLI 命令可跑，提示改为去授权中心重新登录
@@ -353,6 +361,10 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
   quota,
   loading,
   refetch,
+  refreshable = true,
+  refreshHint,
+  showUpdatedAt = false,
+  hideReset = false,
   appIdForExpiredHint,
   inline = false,
   display = "left",
@@ -360,11 +372,12 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
   idle = false,
 }) => {
   const { t, i18n } = useTranslation();
+  const onRefresh = refreshable ? refetch : undefined;
 
   // 只手动查询、还没查过：写一句提示，点刷新再查（首次手动加载期间也保留占位让图标转圈）
-  if (!quota && idle) {
+  if (!quota && idle && onRefresh) {
     return (
-      <ManualQuotaIdle inline={inline} loading={loading} refetch={refetch} />
+      <ManualQuotaIdle inline={inline} loading={loading} refetch={onRefresh} />
     );
   }
 
@@ -385,7 +398,8 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
           lines={lines}
           queriedAt={quota.queriedAt}
           loading={loading}
-          onRefresh={refetch}
+          onRefresh={onRefresh}
+          refreshHint={refreshable ? undefined : refreshHint}
         />
       );
     }
@@ -395,7 +409,7 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
         title={t("subscription.title")}
         rows={[]}
         loading={loading}
-        onRefresh={refetch}
+        onRefresh={onRefresh}
         footer={
           <p className="text-caption">
             <span className="font-medium text-danger-text">
@@ -425,7 +439,8 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
           ]}
           queriedAt={quota.queriedAt}
           loading={loading}
-          onRefresh={refetch}
+          onRefresh={onRefresh}
+          refreshHint={refreshable ? undefined : refreshHint}
         />
       );
     }
@@ -436,7 +451,7 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
         rows={[]}
         queriedAt={quota.queriedAt}
         loading={loading}
-        onRefresh={refetch}
+        onRefresh={onRefresh}
         footer={<p className="text-caption text-fg-3">{emptyText}</p>}
       />
     );
@@ -448,7 +463,10 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
         lines={rows.map((row) => row.line)}
         queriedAt={quota.queriedAt}
         loading={loading}
-        onRefresh={refetch}
+        onRefresh={onRefresh}
+        refreshHint={refreshable ? undefined : refreshHint}
+        showUpdatedAt={showUpdatedAt}
+        hideReset={hideReset}
         breakdown={
           tierBreakdown(t, quota.tiers || [], display, {
             queriedAt: quota.queriedAt,
@@ -467,7 +485,7 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
       rows={rows}
       queriedAt={quota.queriedAt}
       loading={loading}
-      onRefresh={refetch}
+      onRefresh={onRefresh}
       footer={
         extra?.isEnabled ? (
           <div className="mt-2 border-t border-border pt-2 text-caption text-fg-2">
@@ -500,7 +518,7 @@ const SubscriptionQuotaFooter: React.FC<SubscriptionQuotaFooterProps> = ({
   appId,
   inline = false,
   isCurrent = false,
-  autoQueryInterval = 5,
+  autoQueryInterval = appId === "agy" ? 0 : 5,
 }) => {
   const display = useQuotaDisplay();
   const {

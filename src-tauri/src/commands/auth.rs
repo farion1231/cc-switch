@@ -64,6 +64,9 @@ pub struct ManagedAuthStatus {
     /// 提示用户点「收录当前账号」（状态读取不自动收录，见 agy_account 模块文档）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uncollected_login: Option<String>,
+    /// agy-only：当前 `~/.gemini/config/config.json` 开着第三方网关（官方登录没在用，不能实时查额度）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gateway_in_use: Option<bool>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -631,6 +634,7 @@ pub async fn auth_get_status(
                 default_account_id: default_account_id.clone(),
                 migration_error: status.migration_error,
                 uncollected_login: None,
+                gateway_in_use: None,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -650,6 +654,7 @@ pub async fn auth_get_status(
                 default_account_id: default_account_id.clone(),
                 migration_error: None,
                 uncollected_login: None,
+                gateway_in_use: None,
                 accounts: status
                     .accounts
                     .into_iter()
@@ -674,6 +679,7 @@ pub async fn auth_get_status(
                     .map(|account| map_xai_account(account, default_account_id.as_deref()))
                     .collect(),
                 uncollected_login: None,
+                gateway_in_use: None,
             })
         }
         // 「默认账号」在这里是 agy 当前登录的那个号；status() 会顺手收录本机新登录的号，被动补建卡片
@@ -687,6 +693,7 @@ pub async fn auth_get_status(
                 false,
             )
             .await;
+            let gateway_in_use = crate::services::subscription_agy::gateway_in_use().await;
             let current = status.current_account_id;
             Ok(ManagedAuthStatus {
                 provider: auth_provider.to_string(),
@@ -694,6 +701,7 @@ pub async fn auth_get_status(
                 default_account_id: current.clone(),
                 migration_error: None,
                 uncollected_login: status.uncollected_login,
+                gateway_in_use: Some(gateway_in_use),
                 accounts: status
                     .accounts
                     .into_iter()
@@ -728,6 +736,7 @@ pub async fn auth_get_status(
                     .map(|account| map_workbuddy_account(account, current.as_deref()))
                     .collect(),
                 uncollected_login: None,
+                gateway_in_use: None,
             })
         }
         // 「默认账号」在这里是 CodeBuddy 当前登录的那个号；status() 会顺手收录本机新登录的号
@@ -757,6 +766,7 @@ pub async fn auth_get_status(
                     .map(|account| map_codebuddy_account(account, current.as_deref()))
                     .collect(),
                 uncollected_login: None,
+                gateway_in_use: None,
             })
         }
         AUTH_PROVIDER_CLAUDE_OFFICIAL => {
@@ -767,6 +777,7 @@ pub async fn auth_get_status(
                 default_account_id: None,
                 migration_error: None,
                 uncollected_login: None,
+                gateway_in_use: None,
                 accounts: accounts.into_iter().map(map_claude_account).collect(),
             })
         }
@@ -1047,4 +1058,48 @@ pub(crate) async fn logout_codex_oauth_with_switch_lock(
             format!("托管账号已登出，但 Codex 供应商解绑失败；请切换其他账号卡片或前往授权中心重新登录: {error}")
         })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_auth_status_serializes_gateway_in_use_only_when_present() {
+        let non_agy = serde_json::to_value(ManagedAuthStatus {
+            provider: AUTH_PROVIDER_WORKBUDDY_ACCOUNT.to_string(),
+            authenticated: true,
+            default_account_id: Some("u-1".to_string()),
+            migration_error: None,
+            accounts: vec![],
+            uncollected_login: None,
+            gateway_in_use: None,
+        })
+        .unwrap();
+        assert!(non_agy.get("gateway_in_use").is_none());
+
+        let agy_gateway_off = serde_json::to_value(ManagedAuthStatus {
+            provider: AUTH_PROVIDER_AGY_OAUTH.to_string(),
+            authenticated: true,
+            default_account_id: Some("a".to_string()),
+            migration_error: None,
+            accounts: vec![],
+            uncollected_login: None,
+            gateway_in_use: Some(false),
+        })
+        .unwrap();
+        assert_eq!(agy_gateway_off["gateway_in_use"], false);
+
+        let agy_gateway_on = serde_json::to_value(ManagedAuthStatus {
+            provider: AUTH_PROVIDER_AGY_OAUTH.to_string(),
+            authenticated: true,
+            default_account_id: Some("a".to_string()),
+            migration_error: None,
+            accounts: vec![],
+            uncollected_login: None,
+            gateway_in_use: Some(true),
+        })
+        .unwrap();
+        assert_eq!(agy_gateway_on["gateway_in_use"], true);
+    }
 }
