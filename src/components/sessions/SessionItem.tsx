@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Copy, Folder, MoreHorizontal, Play } from "lucide-react";
+import { Copy, Folder, MoreHorizontal, Pin, Play, Star } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -63,6 +63,13 @@ interface SessionItemProps {
   showDir: boolean;
   selectionMode: boolean;
   isChecked: boolean;
+  isFavorite: boolean;
+  onToggleFavorite: () => void;
+  favoriteControls?: {
+    pinned: boolean;
+    priority: number;
+    update: (patch: { pinned?: boolean; priority?: number }) => void;
+  };
   searchQuery?: string;
   /** 正文搜索命中：第二行改显示最相关的摘录，其余摘录列在行下方 */
   contentHit?: SessionContentHit;
@@ -88,6 +95,9 @@ export function SessionItem({
   showDir,
   selectionMode,
   isChecked,
+  isFavorite,
+  onToggleFavorite,
+  favoriteControls,
   searchQuery,
   contentHit,
   onOpenAt,
@@ -110,6 +120,15 @@ export function SessionItem({
   const [menuOpen, setMenuOpen] = useState(false);
 
   const title = formatSessionTitle(session);
+  const favoriteLabel = isFavorite
+    ? t("sessionManager.unfavoriteFor", {
+        defaultValue: "取消收藏「{{title}}」",
+        title,
+      })
+    : t("sessionManager.favoriteFor", {
+        defaultValue: "收藏「{{title}}」",
+        title,
+      });
   const untitled = !session.title && !session.projectDir;
   const lastText = getSessionLastText(session);
   const primarySnippet = contentHit?.snippets[0];
@@ -400,6 +419,102 @@ export function SessionItem({
           </div>
         )}
       </div>
+      {favoriteControls && (
+        <div className="relative z-[1] flex shrink-0 items-center gap-1">
+          <label
+            className="flex items-center gap-1 text-caption text-fg-2"
+            title={t("sessionManager.priorityHint", {
+              defaultValue: "数值越大越靠前，置顶优先",
+            })}
+          >
+            {t("sessionManager.priority", { defaultValue: "排序值" })}
+            <input
+              type="number"
+              step={1}
+              aria-label={t("sessionManager.priorityFor", {
+                defaultValue: "「{{title}}」的排序值",
+                title,
+              })}
+              className="h-7 w-16 rounded-control border border-border bg-surface px-1.5 text-body tabular-nums text-fg-1 focus-visible:ring-2 focus-visible:ring-ring"
+              defaultValue={favoriteControls.priority}
+              onFocus={(event) => event.currentTarget.select()}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.stopPropagation();
+                  event.currentTarget.value = String(favoriteControls.priority);
+                }
+                if (event.key === "Enter" || event.key === "Escape")
+                  event.currentTarget.blur();
+              }}
+              onBlur={(event) => {
+                const input = event.currentTarget;
+                const priority =
+                  input.value === "" && !input.validity.badInput
+                    ? 0
+                    : input.valueAsNumber;
+                if (
+                  Number.isSafeInteger(priority) &&
+                  priority !== favoriteControls.priority
+                ) {
+                  input.value = String(priority);
+                  favoriteControls.update({ priority });
+                } else {
+                  input.value = String(favoriteControls.priority);
+                }
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            aria-pressed={favoriteControls.pinned}
+            aria-label={
+              favoriteControls.pinned
+                ? t("sessionManager.unpinFor", {
+                    defaultValue: "取消置顶「{{title}}」",
+                    title,
+                  })
+                : t("sessionManager.pinFor", {
+                    defaultValue: "置顶「{{title}}」",
+                    title,
+                  })
+            }
+            title={
+              favoriteControls.pinned
+                ? t("sessionManager.unpin", { defaultValue: "取消置顶" })
+                : t("sessionManager.pin", { defaultValue: "置顶" })
+            }
+            onClick={() =>
+              favoriteControls.update({ pinned: !favoriteControls.pinned })
+            }
+            className={cn(
+              rowIconButton,
+              favoriteControls.pinned && "bg-selected text-fg-1",
+            )}
+          >
+            <Pin
+              aria-hidden="true"
+              className={cn(
+                "h-4 w-4",
+                favoriteControls.pinned && "fill-current",
+              )}
+            />
+          </button>
+        </div>
+      )}
+      <button
+        type="button"
+        aria-label={favoriteLabel}
+        title={favoriteLabel}
+        aria-pressed={isFavorite}
+        onClick={onToggleFavorite}
+        className={cn(rowIconButton, "relative z-[1] shrink-0")}
+      >
+        <Star
+          aria-hidden="true"
+          className={cn("h-4 w-4", isFavorite && "fill-current text-red-500")}
+          strokeWidth={1.75}
+        />
+      </button>
     </div>
   );
 

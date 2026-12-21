@@ -88,6 +88,8 @@ import {
 
 const CONTENT_SEARCH_TOGGLE_KEY = ["sessionContentSearchToggle"] as const;
 
+const FAVORITES_STORAGE_KEY = "cc-switch.sessionManager.favorites";
+const FAVORITE_ORDER_KEY = "cc-switch.sessionManager.favoriteOrder";
 const GROUP_MODE_STORAGE_KEY = "cc-switch.sessionManager.groupMode";
 // 按项目分组时默认全部收起，只记住用户手动展开过的项目。
 // 换了新键：旧的 collapsedProjects 记的是「收起了哪些」，语义相反，直接弃用。
@@ -95,7 +97,7 @@ const EXPANDED_STORAGE_KEY = "cc-switch.sessionManager.expandedProjects";
 
 type AppFilter = SessionAppId | "all";
 type ArchiveFilter = "all" | "archived" | "unarchived";
-type GroupMode = "time" | "project";
+type GroupMode = "time" | "project" | "favorites";
 type DeleteSource = "row" | "reader" | "bar";
 
 // 没有会话的应用（或明确传 "all"）落到「全部应用」
@@ -105,17 +107,15 @@ const toAppFilter = (appId: string): AppFilter =>
 const readGroupMode = (): GroupMode => {
   try {
     const stored = window.localStorage.getItem(GROUP_MODE_STORAGE_KEY);
-    return stored === "time" ? "time" : "project";
+    return stored === "time" || stored === "favorites" ? stored : "project";
   } catch {
     return "project";
   }
 };
 
-const readExpanded = (): Set<string> => {
+const readStoredKeys = (storageKey: string): Set<string> => {
   try {
-    const parsed = JSON.parse(
-      window.localStorage.getItem(EXPANDED_STORAGE_KEY) ?? "[]",
-    );
+    const parsed = JSON.parse(window.localStorage.getItem(storageKey) ?? "[]");
     return new Set(
       Array.isArray(parsed)
         ? parsed.filter((v): v is string => typeof v === "string")
@@ -125,6 +125,58 @@ const readExpanded = (): Set<string> => {
     return new Set();
   }
 };
+
+function useStoredKeys(storageKey: string) {
+  const [keys, setKeys] = useState(() => readStoredKeys(storageKey));
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify([...keys].sort()));
+    } catch {
+      // 本地存储不可用时，仍保留当前页面的状态。
+    }
+  }, [keys, storageKey]);
+
+  const toggle = (key: string) => {
+    setKeys((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const remove = (deleted: string[]) => {
+    setKeys((current) => {
+      if (!deleted.some((key) => current.has(key))) return current;
+      const next = new Set(current);
+      deleted.forEach((key) => next.delete(key));
+      return next;
+    });
+  };
+
+  return { keys, toggle, remove };
+}
+
+type FavoriteOrder = { pinned: boolean; priority: number };
+const defaultOrder: FavoriteOrder = { pinned: false, priority: 0 };
+
+function readFavoriteOrder(): Record<string, FavoriteOrder> {
+  try {
+    const data = JSON.parse(
+      window.localStorage.getItem(FAVORITE_ORDER_KEY) ?? "{}",
+    );
+    return Object.fromEntries(
+      Object.entries<FavoriteOrder>(data).filter(
+        ([, value]) =>
+          typeof value?.pinned === "boolean" &&
+          Number.isSafeInteger(value.priority),
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
 
 const openButtonId = (key: string) => `session-open-${encodeURIComponent(key)}`;
 
@@ -182,26 +234,61 @@ export function SessionManagerPage({
   });
   const contentSearchEnabled = settings?.sessionContentSearchEnabled ?? false;
 
-  const [appFilter, setAppFilter] = useState<AppFilter>(() =>
+  const [groupMode, setGroupMode] = useState<GroupMode>(readGroupMode);
+  const inFavorites = groupMode === "favorites";
+  const favorites = useStoredKeys(FAVORITES_STORAGE_KEY);
+  const [favoriteOrder, setFavoriteOrder] = useState(readFavoriteOrder);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        FAVORITE_ORDER_KEY,
+        JSON.stringify(favoriteOrder),
+      );
+    } catch {
+      // 存储不可用时仍可在当前页面排序。
+    }
+  }, [favoriteOrder]);
+
+  const removeFavorites = (keys: string[]) => {
+    favorites.remove(keys);
+    setFavoriteOrder((current) => {
+      const next = { ...current };
+      keys.forEach((key) => delete next[key]);
+      return next;
+    });
+  };
+  const viewSessions = useMemo(
+    () =>
+      inFavorites
+        ? sessions.filter((session) =>
+            favorites.keys.has(getSessionKey(session)),
+          )
+        : sessions,
+    [sessions, inFavorites, favorites.keys],
+  );
+  const [favoriteApp, setFavoriteApp] = useState<AppFilter>("all");
+  const [regularApp, setRegularApp] = useState<AppFilter>(() =>
     toAppFilter(appId),
   );
+  const appFilter = inFavorites ? favoriteApp : regularApp;
+  const setAppFilter = inFavorites ? setFavoriteApp : setRegularApp;
   const [query, setQuery] = useState("");
   const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>("all");
   const activeArchiveFilter = appFilter === "codex" ? archiveFilter : "all";
   const archiveScopedSessions = useMemo(
     () =>
       activeArchiveFilter === "all"
-        ? sessions
-        : sessions.filter(
+        ? viewSessions
+        : viewSessions.filter(
             (session) =>
               session.providerId === "codex" &&
               isArchivedSession(session) ===
                 (activeArchiveFilter === "archived"),
           ),
-    [sessions, activeArchiveFilter],
+    [viewSessions, activeArchiveFilter],
   );
-  const [groupMode, setGroupMode] = useState<GroupMode>(readGroupMode);
-  const [expanded, setExpanded] = useState<Set<string>>(readExpanded);
+  const { keys: expanded, toggle: toggleGroup } =
+    useStoredKeys(EXPANDED_STORAGE_KEY);
   const [readerKey, setReaderKey] = useState<string | null>(null);
   // 点了行下方某条摘录打开的：跳到那条消息，而不是最相关的那条
   const [readerJump, setReaderJump] = useState<{
@@ -221,7 +308,7 @@ export function SessionManagerPage({
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    setAppFilter(toAppFilter(appId));
+    setRegularApp(toAppFilter(appId));
   }, [appId]);
 
   useEffect(() => {
@@ -231,17 +318,6 @@ export function SessionManagerPage({
       // 存不了就算了，下次用默认值
     }
   }, [groupMode]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        EXPANDED_STORAGE_KEY,
-        JSON.stringify(Array.from(expanded).sort()),
-      );
-    } catch {
-      // 同上
-    }
-  }, [expanded]);
 
   const piSessionDiscovery = useQuery({
     queryKey: piKeys.sessionDiscovery,
@@ -264,10 +340,10 @@ export function SessionManagerPage({
 
   const scopedSessions = useMemo(
     () =>
-      sessions.filter((session) =>
+      viewSessions.filter((session) =>
         (availableApps as string[]).includes(session.providerId),
       ),
-    [sessions, availableApps],
+    [viewSessions, availableApps],
   );
 
   const counts = useMemo(() => {
@@ -321,7 +397,7 @@ export function SessionManagerPage({
     [trimmedQuery, expanded],
   );
   // 元数据命中（前端子串扫描）+ 正文命中（后端索引），按会话去重
-  const matches = useMemo(() => {
+  const timeSortedMatches = useMemo(() => {
     const metaMatches = searchSessions(query);
     if (contentHits.size === 0) return sortSessionsByTime(metaMatches);
     const seen = new Set(metaMatches.map(getSessionKey));
@@ -340,6 +416,19 @@ export function SessionManagerPage({
     contentProviderIds,
     contentHitOf,
   ]);
+
+  const matches = useMemo(() => {
+    if (!inFavorites) return timeSortedMatches;
+    // 稳定排序，置顶状态、排序值相同时沿用最近活跃顺序。
+    return [...timeSortedMatches].sort((a, b) => {
+      const left = favoriteOrder[getSessionKey(a)] ?? defaultOrder;
+      const right = favoriteOrder[getSessionKey(b)] ?? defaultOrder;
+      return (
+        Number(right.pinned) - Number(left.pinned) ||
+        right.priority - left.priority
+      );
+    });
+  }, [inFavorites, timeSortedMatches, favoriteOrder]);
 
   // Keep persistence and index cleanup in one operation. Settings refresh before
   // autoSaveSettings finishes (e.g. tray updates); enabling in that gap could
@@ -620,6 +709,7 @@ export function SessionManagerPage({
         // 失败的 toast 由 mutation 统一给
         return;
       }
+      removeFavorites([getSessionKey(target)]);
       setSelectedKeys((current) => {
         const next = new Set(current);
         next.delete(getSessionKey(target));
@@ -654,6 +744,7 @@ export function SessionManagerPage({
         .map((result) => result.error || t("common.unknown"));
 
       if (deletedKeys.length > 0) {
+        removeFavorites(deletedKeys);
         const deletedKeySet = new Set(deletedKeys);
         queryClient.setQueryData<SessionMeta[]>(["sessions"], (current) =>
           (current ?? []).filter(
@@ -716,15 +807,6 @@ export function SessionManagerPage({
     } finally {
       setIsBatchDeleting(false);
     }
-  };
-
-  const toggleGroup = (key: string) => {
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
   };
 
   const refreshList = async () => {
@@ -797,9 +879,27 @@ export function SessionManagerPage({
         key={key}
         session={session}
         showAppIcon={showAppIcon}
-        showDir={groupMode === "time"}
+        showDir={groupMode !== "project"}
         selectionMode={selectionMode}
         isChecked={selectedKeys.has(key)}
+        isFavorite={favorites.keys.has(key)}
+        onToggleFavorite={() =>
+          favorites.keys.has(key)
+            ? removeFavorites([key])
+            : favorites.toggle(key)
+        }
+        favoriteControls={
+          inFavorites
+            ? {
+                ...(favoriteOrder[key] ?? defaultOrder),
+                update: (patch) =>
+                  setFavoriteOrder((current) => ({
+                    ...current,
+                    [key]: { ...(current[key] ?? defaultOrder), ...patch },
+                  })),
+              }
+            : undefined
+        }
         searchQuery={trimmedQuery}
         contentHit={trimmedQuery ? contentHitOf(session) : undefined}
         launchTerminal={terminalName}
@@ -857,6 +957,14 @@ export function SessionManagerPage({
   // 列表虚拟化：几千个会话也只渲染可视区域和前后几行。分组标题和会话行拍平成一列，
   // 项目分组的标题用 rangeExtractor 留在渲染范围里并吸顶（原来的 sticky 效果）。
   const listRows = useMemo<SessionListRow[]>(() => {
+    if (groupMode === "favorites") {
+      return matches.map((session, index) => ({
+        kind: "session" as const,
+        key: getSessionKey(session),
+        session,
+        bordered: index > 0,
+      }));
+    }
     const rows: SessionListRow[] = [];
     if (groupMode === "time") {
       timeGroups.forEach((group, groupIndex) => {
@@ -895,7 +1003,7 @@ export function SessionManagerPage({
       });
     }
     return rows;
-  }, [groupMode, timeGroups, projectGroups, isGroupOpen]);
+  }, [groupMode, timeGroups, projectGroups, isGroupOpen, matches]);
 
   const stickyIndexes = useMemo(
     () =>
@@ -1055,6 +1163,18 @@ export function SessionManagerPage({
   );
 
   // ─── 空状态 ────────────────────────────────────────────────────────────
+  const changeGroupMode = (mode: GroupMode) => {
+    if (mode === groupMode) return;
+    if (inFavorites || mode === "favorites") {
+      exitSelection();
+      setFavoriteApp("all");
+      setArchiveFilter("all");
+      setQuery("");
+      if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
+    }
+    setGroupMode(mode);
+  };
+
   const renderEmpty = () => {
     if (trimmedQuery) {
       // 正文索引查不出来时，空结果不代表「正文里没有这个词」
@@ -1117,6 +1237,22 @@ export function SessionManagerPage({
             setQuery("");
             focusSoon(["session-search"]);
           }}
+        />
+      );
+    }
+    if (inFavorites) {
+      return (
+        <EmptyState
+          action={t("sessionManager.browseSessions", {
+            defaultValue: "浏览会话",
+          })}
+          onAction={() => changeGroupMode("time")}
+          title={t("sessionManager.emptyFavorites", {
+            defaultValue: "当前范围内没有收藏的会话",
+          })}
+          hint={t("sessionManager.favoriteHint", {
+            defaultValue: "在按时间或按项目列表中点击五角星即可收藏",
+          })}
         />
       );
     }
@@ -1471,7 +1607,7 @@ export function SessionManagerPage({
                 defaultValue: "分组方式",
               })}
               value={groupMode}
-              onValueChange={setGroupMode}
+              onValueChange={changeGroupMode}
               className="h-8 shrink-0 rounded-[8px] [&>button]:rounded-[5px] [&>button]:px-3"
               items={[
                 {
@@ -1484,6 +1620,12 @@ export function SessionManagerPage({
                   value: "project",
                   label: t("sessionManager.groupByProject", {
                     defaultValue: "按项目",
+                  }),
+                },
+                {
+                  value: "favorites",
+                  label: t("sessionManager.groupByFavorites", {
+                    defaultValue: "按收藏",
                   }),
                 },
               ]}
