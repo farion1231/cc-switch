@@ -166,6 +166,7 @@ fn scan_transcript(
     let mut project_dir: Option<String> = None;
     let mut created_at: Option<i64> = None;
     let mut first_user_message: Option<String> = None;
+    let mut first_slash_command: Option<String> = None;
     let mut head_custom_title = None;
     let mut ai_title = None;
 
@@ -237,8 +238,8 @@ fn scan_transcript(
         if created_at.is_none() {
             created_at = value.get("timestamp").and_then(parse_timestamp_to_ms);
         }
-        // Extract first real user message as title candidate
-        // Skip system-injected caveats and slash commands (e.g. /clear, /compact)
+        // Extract first real user message as title candidate.
+        // Slash commands are kept aside as a fallback; injected and wrapper-only text is skipped.
         if first_user_message.is_none() {
             let is_user = record_type == Some("user")
                 || value
@@ -247,15 +248,12 @@ fn scan_transcript(
                     .and_then(Value::as_str)
                     == Some("user");
             if is_user {
-                if let Some(message) = value.get("message") {
-                    let text = message.get("content").map(extract_text).unwrap_or_default();
-                    let trimmed = text.trim();
-                    if !trimmed.is_empty()
-                        && !trimmed.starts_with("<command-name>")
-                        && !is_injected_text(trimmed)
-                    {
-                        first_user_message = Some(trimmed.to_string());
+                match title_candidate(&value) {
+                    Some(TitleCandidate::Text(text)) => first_user_message = Some(text),
+                    Some(TitleCandidate::SlashCommand(command)) => {
+                        first_slash_command.get_or_insert(command);
                     }
+                    None => {}
                 }
             }
         }
@@ -289,12 +287,16 @@ fn scan_transcript(
                 continue;
             }
             if let Some(message) = value.get("message") {
-                let text = message.get("content").map(extract_text).unwrap_or_default();
+                let content = message.get("content");
+                let text = content.map(extract_text).unwrap_or_default();
                 let trimmed = text.trim();
                 // A local command run last, such as `/model`, ends the file with its command and output.
+                // Interrupt markers and tool-only messages are not conversation text; keep looking back.
                 if !trimmed.is_empty()
                     && !trimmed.starts_with("<command-name>")
                     && !is_injected_text(trimmed)
+                    && !is_interrupt_marker(trimmed)
+                    && !content.is_some_and(is_tool_only)
                 {
                     summary = Some(text);
                 }
@@ -323,10 +325,12 @@ fn scan_transcript(
         return Ok(None);
     };
 
-    // Title priority: custom-title > first user message > AI title > directory basename
+    // Title priority: custom-title > first user message > AI title > directory basename.
+    // A slash command stands in for the first user message only when no other one was read.
     let title = custom_title
         .or(head_custom_title)
         .or(first_user_message)
+        .or(first_slash_command)
         .or(ai_title)
         .map(|t| truncate_summary(&t, TITLE_MAX_CHARS))
         .or_else(|| {
@@ -1421,6 +1425,93 @@ fn is_injected_text(text: &str) -> bool {
         || text.starts_with("<task-notification>")
 }
 
+/// 用户按 Esc 打断时 Claude Code 写入的占位文本，如 `[Request interrupted by user for tool use]`。
+fn is_interrupt_marker(text: &str) -> bool {
+    text.starts_with("[Request interrupted by user")
+}
+
+/// 内容块里有工具调用或工具结果，此外没有非空文本：这条消息不是对话正文。
+/// 按内容块判断，不看 [`extract_text`] 给出的 `[Tool: X]` 文本。
+fn is_tool_only(content: &Value) -> bool {
+    let Value::Array(items) = content else {
+        return false;
+    };
+    let mut has_tool = false;
+    for item in items {
+        match item.get("type").and_then(Value::as_str) {
+            Some("tool_use" | "toolCall" | "tool_result") => has_tool = true,
+            _ if !extract_text(item).trim().is_empty() => return false,
+            _ => {}
+        }
+    }
+    has_tool
+}
+
+/// 标题候选文本开头可以整块去掉的包装标签（实测会话里以 `<` 开头的标题用到的）。
+/// `pasted_content` 的闭合标签带属性：`</pasted_content id="…">`。
+const TITLE_WRAPPER_TAGS: &[&str] = &["system-reminder", "pasted_content"];
+
+/// 去掉开头连续的包装标签块；块没有闭合标签时原样返回，不认识的标签不动。
+fn strip_leading_wrapper_blocks(text: &str) -> &str {
+    let mut rest = text.trim_start();
+    'blocks: loop {
+        for tag in TITLE_WRAPPER_TAGS {
+            let Some(after_open) = rest.strip_prefix('<').and_then(|r| r.strip_prefix(tag)) else {
+                continue;
+            };
+            if !after_open.starts_with(['>', ' ', '\t', '\r', '\n']) {
+                continue;
+            }
+            let close = format!("</{tag}");
+            let Some(close_at) = after_open.find(&close) else {
+                return rest;
+            };
+            let after_close = &after_open[close_at + close.len()..];
+            let Some(end) = after_close
+                .starts_with(['>', ' '])
+                .then(|| after_close.find('>'))
+                .flatten()
+            else {
+                return rest;
+            };
+            rest = after_close[end + 1..].trim_start();
+            continue 'blocks;
+        }
+        return rest;
+    }
+}
+
+/// 一条用户记录能给标题提供什么。
+enum TitleCandidate {
+    /// 真正的用户输入（已去掉开头的包装标签块）。
+    Text(String),
+    /// 斜杠命令，写成 `/命令 参数`；只在读到的范围内没有别的用户消息时当标题。
+    SlashCommand(String),
+}
+
+/// 用户记录的标题候选；不是用户亲手输入的（元信息、压缩摘要、注入内容、中断标记、
+/// 只有工具结果的）返回 `None`。参照正文索引对可见消息的判断。
+fn title_candidate(value: &Value) -> Option<TitleCandidate> {
+    let flag = |field| value.get(field).and_then(Value::as_bool) == Some(true);
+    if flag("isMeta") || flag("isCompactSummary") {
+        return None;
+    }
+    let content = value.get("message")?.get("content")?;
+    if is_tool_only(content) {
+        return None;
+    }
+    let text = extract_text(content);
+    let trimmed = text.trim();
+    if trimmed.is_empty() || is_injected_text(trimmed) || is_interrupt_marker(trimmed) {
+        return None;
+    }
+    if trimmed.starts_with("<command-") {
+        return slash_command(trimmed).map(TitleCandidate::SlashCommand);
+    }
+    let body = strip_leading_wrapper_blocks(trimmed).trim_end();
+    (!body.is_empty()).then(|| TitleCandidate::Text(body.to_string()))
+}
+
 /// `<command-name>/compact</command-name><command-args>…</command-args>` → `/compact …`
 fn slash_command(text: &str) -> Option<String> {
     if !text.starts_with("<command-") {
@@ -2251,6 +2342,206 @@ mod tests {
             meta.summary.as_deref(),
             Some("The redirect now keeps the return URL.")
         );
+    }
+
+    fn write_records(path: &Path, records: &[Value]) {
+        let body: String = records.iter().map(|record| format!("{record}\n")).collect();
+        std::fs::write(path, body).expect("write");
+    }
+
+    fn user_record(content: Value) -> Value {
+        serde_json::json!({
+            "type": "user",
+            "sessionId": "s",
+            "cwd": "/tmp/project",
+            "timestamp": "2026-03-06T10:00:00Z",
+            "message": { "role": "user", "content": content },
+        })
+    }
+
+    fn assistant_record(content: Value) -> Value {
+        serde_json::json!({
+            "type": "assistant",
+            "sessionId": "s",
+            "cwd": "/tmp/project",
+            "timestamp": "2026-03-06T10:01:00Z",
+            "message": { "role": "assistant", "content": content },
+        })
+    }
+
+    #[test]
+    fn title_skips_wrapper_tags_and_slash_commands() {
+        use serde_json::json;
+        let slash = user_record(json!(
+            "<command-message>run</command-message>\n<command-name>/run</command-name>\n<command-args>T04 fix titles</command-args>"
+        ));
+        let skill_body = {
+            let mut record = user_record(
+                json!([{ "type": "text", "text": "Base directory for this skill: /x" }]),
+            );
+            record["isMeta"] = json!(true);
+            record
+        };
+        let tool_call = assistant_record(
+            json!([{ "type": "tool_use", "id": "t1", "name": "Bash", "input": {} }]),
+        );
+        let tool_result = user_record(
+            json!([{ "type": "tool_result", "tool_use_id": "t1", "content": "abc123 feat: something" }]),
+        );
+        let interrupt =
+            user_record(json!([{ "type": "text", "text": "[Request interrupted by user]" }]));
+        let reply = assistant_record(json!([{ "type": "text", "text": "Done." }]));
+
+        let cases: Vec<(&str, Vec<Value>, &str)> = vec![
+            (
+                "slash command, then a real question",
+                vec![
+                    slash.clone(),
+                    skill_body.clone(),
+                    tool_call.clone(),
+                    tool_result.clone(),
+                    interrupt.clone(),
+                    reply.clone(),
+                    user_record(json!("为什么标题是命令")),
+                ],
+                "为什么标题是命令",
+            ),
+            (
+                "only a slash command",
+                vec![slash.clone(), skill_body.clone(), tool_call, tool_result, reply.clone()],
+                "/run T04 fix titles",
+            ),
+            (
+                "only an old-format slash command",
+                vec![
+                    user_record(json!("<command-name>/clear</command-name>\n<command-message>clear</command-message>")),
+                    reply.clone(),
+                ],
+                "/clear",
+            ),
+            (
+                "pasted block, then the question",
+                vec![user_record(json!(
+                    "\n\n<pasted_content id=\"f696\">\npasted log line\n</pasted_content id=\"f696\">\n\n这段报错是什么原因"
+                ))],
+                "这段报错是什么原因",
+            ),
+            (
+                "system reminders in separate text blocks",
+                vec![user_record(json!([
+                    { "type": "text", "text": "<system-reminder>\nYou are in a worktree.\n</system-reminder>" },
+                    { "type": "text", "text": "<system-reminder>\nMore context.\n</system-reminder>" },
+                    { "type": "text", "text": "Work in the repo and fix the bug" },
+                ]))],
+                "Work in the repo and fix the bug",
+            ),
+            (
+                "wrapper-only message is skipped",
+                vec![
+                    user_record(json!("<pasted_content id=\"a1\">\nonly pasted\n</pasted_content id=\"a1\">")),
+                    reply.clone(),
+                    user_record(json!("look at the paste above")),
+                ],
+                "look at the paste above",
+            ),
+            (
+                "unclosed wrapper is kept as is",
+                vec![user_record(json!("<pasted_content id=\"a2\">\nno end tag"))],
+                "<pasted_content id=\"a2\">\nno end tag",
+            ),
+            (
+                "unknown tag is kept as is",
+                vec![user_record(json!("<div>layout</div> is broken"))],
+                "<div>layout</div> is broken",
+            ),
+            (
+                "custom title wins and is not cleaned",
+                vec![
+                    slash.clone(),
+                    user_record(json!("the real question")),
+                    json!({ "type": "custom-title", "customTitle": "<pasted_content> kept", "sessionId": "s" }),
+                ],
+                "<pasted_content> kept",
+            ),
+            (
+                "slash command fallback still beats the AI title",
+                vec![
+                    json!({ "type": "ai-title", "aiTitle": "Generated title" }),
+                    slash,
+                    reply,
+                ],
+                "/run T04 fix titles",
+            ),
+        ];
+
+        let temp = tempdir().expect("tempdir");
+        let path = temp.path().join("session-title.jsonl");
+        for (case, records, expected) in cases {
+            write_records(&path, &records);
+            let meta = parse_session(&path).unwrap();
+            assert_eq!(meta.title.as_deref(), Some(expected), "{case}");
+        }
+    }
+
+    #[test]
+    fn summary_skips_interrupt_markers_and_tool_only_messages() {
+        use serde_json::json;
+        let question = user_record(json!("fix the flaky test"));
+        let tool_call = assistant_record(json!([
+            { "type": "thinking", "thinking": "let me look" },
+            { "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "ls" } },
+        ]));
+        let tool_result = user_record(json!([
+            { "type": "tool_result", "tool_use_id": "t1", "content": [{ "type": "text", "text": "Exit code 1" }] },
+        ]));
+        let interrupt = user_record(json!([
+            { "type": "text", "text": "[Request interrupted by user for tool use]" },
+        ]));
+
+        let temp = tempdir().expect("tempdir");
+        let path = temp.path().join("session-summary.jsonl");
+
+        write_records(
+            &path,
+            &[
+                question.clone(),
+                assistant_record(
+                    json!([{ "type": "text", "text": "The test now waits for the server." }]),
+                ),
+                tool_call.clone(),
+                tool_result.clone(),
+                interrupt.clone(),
+            ],
+        );
+        let meta = parse_session(&path).unwrap();
+        assert_eq!(
+            meta.summary.as_deref(),
+            Some("The test now waits for the server.")
+        );
+
+        // The 30-line tail holds only tool calls, tool results and interrupt markers.
+        let mut records = vec![question.clone()];
+        for _ in 0..15 {
+            records.extend([tool_call.clone(), tool_result.clone(), interrupt.clone()]);
+        }
+        write_records(&path, &records);
+        let meta = parse_session(&path).unwrap();
+        assert_eq!(meta.summary, None);
+        assert_eq!(meta.title.as_deref(), Some("fix the flaky test"));
+
+        // A reply that starts with a Markdown link is ordinary text.
+        let link = "[PR #462](https://github.com/o/r/pull/462) is merged.";
+        write_records(
+            &path,
+            &[
+                question,
+                tool_call,
+                tool_result,
+                assistant_record(json!([{ "type": "text", "text": link }])),
+            ],
+        );
+        let meta = parse_session(&path).unwrap();
+        assert_eq!(meta.summary.as_deref(), Some(link));
     }
 
     #[test]
