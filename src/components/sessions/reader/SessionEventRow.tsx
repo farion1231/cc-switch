@@ -102,6 +102,8 @@ export const describeEvent = (
         tone: "muted",
       };
     }
+    case "cold_storage":
+      return { label: rt("event.coldStorage"), tone: "muted" };
     case "error":
       return { label: text, detail: extra || undefined, tone: "danger" };
     default:

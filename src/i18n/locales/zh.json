@@ -1695,6 +1695,7 @@
     "mcodeDeleteHint": "请在 MiniMax Code 中删除",
     "codebuddyDeleteHint": "请在 CodeBuddy 中管理此会话：后台任务、团队成员和文件历史都引用它的记录",
     "zcodeDeleteHint": "请在 ZCode 中删除此会话，以保持会话历史和用量记录一致",
+    "openclawDeleteHint": "请在 OpenClaw 中删除此会话，以保持它的数据库和归档一致",
     "groupMeta": "{{count}} 个会话 · {{time}}",
     "bucketToday": "今天",
     "bucketYesterday": "昨天",
@@ -1839,6 +1840,7 @@
         "slashCommand": "运行了 {{command}}",
         "subAgent": "子代理 {{name}}",
         "goal": "目标 · {{status}}",
+        "coldStorage": "对话内容已被 OpenClaw 归档，请在 OpenClaw 中查看",
         "goalPlain": "目标",
         "goalStatus": {
           "active": "进行中",

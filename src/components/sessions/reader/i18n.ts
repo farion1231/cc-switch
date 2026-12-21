@@ -60,6 +60,7 @@ export const READER_DEFAULTS: Record<string, string> = {
   "event.slashCommand": "运行了 {{command}}",
   "event.subAgent": "子代理 {{name}}",
   "event.goal": "目标 · {{status}}",
+  "event.coldStorage": "对话内容已被 OpenClaw 归档，请在 OpenClaw 中查看",
   "event.goalPlain": "目标",
   "event.goalStatus.active": "进行中",
   "event.goalStatus.paused": "已暂停",

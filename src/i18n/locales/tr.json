@@ -1608,6 +1608,7 @@
     "mcodeDeleteHint": "MiniMax Code'de silin",
     "codebuddyDeleteHint": "Bu oturumu CodeBuddy'da yönetin: arka plan işleri, ekip üyeleri ve dosya geçmişi bu kayda başvurur",
     "zcodeDeleteHint": "Geçmişin ve kullanım kayıtlarının tutarlı kalması için bu oturumu ZCode içinde silin",
+    "openclawDeleteHint": "Veritabanının ve arşivlerin tutarlı kalması için bu oturumu OpenClaw içinde silin",
     "groupMeta": "{{count}} oturumları · {{time}}",
     "bucketToday": "Bugün",
     "bucketYesterday": "Dün",
@@ -1752,6 +1753,7 @@
         "slashCommand": "{{command}} koştu",
         "subAgent": "Alt ajan {{name}}",
         "goal": "Hedef · {{status}}",
+        "coldStorage": "İçerik OpenClaw tarafından arşivlendi. OpenClaw içinde görüntüleyin",
         "goalPlain": "Hedef",
         "goalStatus": {
           "active": "Etkin",

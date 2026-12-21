@@ -1695,6 +1695,7 @@
     "mcodeDeleteHint": "Delete it in MiniMax Code",
     "codebuddyDeleteHint": "Manage this session in CodeBuddy: background jobs, teammates and file history refer to its transcript",
     "zcodeDeleteHint": "Delete this session in ZCode so its history and usage records stay consistent",
+    "openclawDeleteHint": "Delete this session in OpenClaw so its database and archives stay consistent",
     "groupMeta": "{{count}} sessions · {{time}}",
     "bucketToday": "Today",
     "bucketYesterday": "Yesterday",
@@ -1839,6 +1840,7 @@
         "slashCommand": "Ran {{command}}",
         "subAgent": "Subagent {{name}}",
         "goal": "Goal · {{status}}",
+        "coldStorage": "OpenClaw has archived this content. View it in OpenClaw",
         "goalPlain": "Goal",
         "goalStatus": {
           "active": "Active",
