@@ -147,7 +147,7 @@ agy 一个网关只有一种 `wireProtocol`，所以：
 
 - `AppType::spec().stack` 置 true；id 编解码在 `mode::stack` 的 `encode` / `decode` 加 agy 分支（`ccs-` 开头且含 `--`）。默认那家照 Codex 不带前缀发布（它的模型表就是路由模式那张），其余成员发布 `agy_models`：成员路由时的模型表（含推理强度变体），id 加前缀、显示名加供应商名。
 - 成员资格：官方卡、只能直连的卡（没 Key、自定义 CA）、和默认那家协议不同的卡都加不进来（`controller::check_stack_member`、`set_stack_member_locked`）。已经在名单里的成员，默认那家换了协议后留在名单里、不发布（`stack::agy_unpublished_reason`：`cannotRoute`、`wireProtocol`、`noModels`），换回同协议的默认后恢复；客户端还带着旧 id 时报错不回落（`StackMiss::WireProtocol`）。没在模型里列出模型的成员没有可发布的，前端标「没有模型」。
-- 契约：openai 把成员的模型接在路由那家的模型表后面写进 `config.json`（`AgyProjection::append_stack_models`），增删成员会改写文件；genai 契约不变，代理代答 `GET /v1beta/models` 时把成员的模型接在后面。路由那家没限定模型时照常向上游取列表，再接上成员的（`agy_upstream_model_list_with`），上游失败原样返回。
+- 契约：openai 把成员的模型接在路由那家的模型表后面写进 `config.json`（`AgyProjection::append_stack_models`），增删成员会改写文件；genai 契约不变，代理代答 `GET /v1beta/models` 时把成员的模型接在后面。路由那家没限定模型时向上游取列表，再接上成员的（`agy_upstream_model_list_with`）：和 agy 直连时一样先问 `/v1beta/models`，取不到再问 `/v1/models`，限时 10 秒（agy 总共只等 15 秒）；都取不到时只返回成员的模型，不让它们跟着消失（#10238）。
 - 代理：`handle_agy` 先解聚合模型（`resolve_agy_stack_target`），genai 改路径里的模型段、openai 改请求体的 `model`，之后再处理推理强度变体，所以 `ccs-<成员>--<模型>@effort-<档位>` 两步都认。聚合请求只发往那个成员，不读不写路由状态，沿用 `RequestContext` 的 Stack 目标。genai 的用量 `model` 记上游模型名，`request_model` 留客户端选的 `ccs-` id。
 - 会话导入：`ccs-<key>--<模型>` 的步骤 `model` 存上游名，供应商按 key 登记簿记成那个成员（key 永不改指向），openai 的聚合请求只靠导入，这样也看得出是哪家。
 - 前端：聚合页「可添加」里协议不同的卡灰掉（`reason.noStackProtocol`），只能直连的卡按原因灰掉；已添加的协议不同成员标「协议不同」；切换确认框按协议分开列出会发布和不发布的成员，并提示要重启；进入聚合的提示同 Claude Desktop（重启后才看得到）。
@@ -209,7 +209,7 @@ CLI 用沙箱（`--gemini_dir` 指向只拷贝不链接的目录，加假 `open`
 
 实现：`models_block` 直连时按 `direct_effort_levels` 发布 `<模型>-<档位>`，没填显示名就不写（agy 用内置的名字）。名单外的模型、直连用不了的档位照写原模型。
 
-预设（2026-12-07）：agy 用 Gemini CLI 的预设，原来不带模型表。实测 agy 自己向上游取到的 `gemini-4-argon` 这类模型 `/effort` 不可调（上游同时列出 `-low`、`-high` 才能在这几档之间切），所以给查得到 Gemini 4 的 34 家中转加了 `agyModels`（`src/config/geminiProviderPresets.ts`），选预设时由 `agyPresetSettings` 转成带档位的 `gateway.models`。型号按各家公开的定价接口、模型广场或文档核对，没有逐家用真 Key 测。没加的：查不到公开资料的、没有 Gemini 4 的、只有一个型号的（写了表会藏掉它的其他模型）、只走 OpenAI 协议的，以及型号带 `google/` 前缀的（agy 不认这种名字的档位）。
+预设（2026-12-07）：agy 用 Gemini CLI 的预设，原来不带模型表。实测 agy 自己向上游取到的 `gemini-4-argon` 这类模型 `/effort` 不可调（上游同时列出 `-low`、`-high` 才能在这几档之间切），所以给查得到 Gemini 4 的 34 家中转加了 `agyModels`（`src/config/geminiProviderPresets.ts`），选预设时由 `agyPresetSettings` 转成带档位的 `gateway.models`。型号按各家公开的定价接口、模型广场或文档核对，没有逐家用真 Key 测。同日又加了九家：七牛按 `api.modelink.ai/v1/models` 填 Hydrogen、Carbon、Argon；AICodeMirror、DMXAPI、PatewayAI、优云智算、hao.ai、SSSAiCode、StringAI、FennoAI 查不到公开列表，按多数中转都有的 Hydrogen、Neon、Carbon 填，没有核对过。七牛和 SSSAiCode 没有 `GET /v1beta/models`，不写表 agy 取不到模型。没加的：没有 Gemini 4 的、只有一个型号的（写了表会藏掉它的其他模型）、只走 OpenAI 协议的，以及型号带 `google/` 前缀的（agy 不认这种名字的档位）。
 
 ## 分期
 

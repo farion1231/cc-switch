@@ -326,7 +326,7 @@ describe("CI backend scope", () => {
     const wslSteps = workflow.jobs.backend.steps.filter((s) =>
       s.name.includes("WSL2"),
     );
-    expect(wslSteps).toHaveLength(4);
+    expect(wslSteps).toHaveLength(5);
     for (const step of wslSteps) {
       expect(step.if, step.name).toBe(
         "runner.os == 'Windows' && needs.changes.outputs.wsl == 'true'",

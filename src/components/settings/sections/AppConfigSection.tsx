@@ -15,6 +15,7 @@ import {
   sanitizeDir,
 } from "@/config/directoryApps";
 import { qoderEdition } from "@/config/qoder";
+import { workbuddyEdition } from "@/config/workbuddy";
 import { CodexAuthSettings } from "@/components/settings/CodexAuthSettings";
 import { CopilotVscodeSettings } from "@/components/settings/CopilotVscodeSettings";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
@@ -29,12 +30,30 @@ interface AppConfigSectionProps {
   settings: SettingsFormState;
   savedSettings?: Settings;
   resolvedDirs: ResolvedDirectories;
+  dirtyApps?: ReadonlySet<DirectoryAppId>;
+  orderedApps?: readonly DirectoryAppId[];
   isSaving: boolean;
   onAutoSave: (updates: Partial<SettingsFormState>) => Promise<boolean>;
   onDirectoryChange: (app: DirectoryAppId, value?: string) => void;
   onBrowseDirectory: (app: DirectoryAppId) => Promise<void>;
   onResetDirectory: (app: DirectoryAppId) => Promise<void>;
   onSaveDirectories: () => Promise<void>;
+}
+
+/** 计算当前存在未保存目录修改的应用集合。 */
+export function getDirtyDirectoryApps(
+  settings: SettingsFormState,
+  savedSettings?: Settings,
+  language?: string,
+): Set<DirectoryAppId> {
+  const dirty = new Set<DirectoryAppId>();
+  for (const { app } of DIRECTORY_APPS) {
+    const field = directoryFieldForApp(app, settings, language);
+    if (sanitizeDir(settings[field]) !== sanitizeDir(savedSettings?.[field])) {
+      dirty.add(app);
+    }
+  }
+  return dirty;
 }
 
 /**
@@ -45,6 +64,8 @@ export function AppConfigSection({
   settings,
   savedSettings,
   resolvedDirs,
+  dirtyApps,
+  orderedApps,
   isSaving,
   onAutoSave,
   onDirectoryChange,
@@ -54,18 +75,26 @@ export function AppConfigSection({
 }: AppConfigSectionProps) {
   const { t, i18n } = useTranslation();
 
+  const appList = orderedApps ?? DIRECTORY_APPS.map(({ app }) => app);
+
   const fieldForApp = (app: DirectoryAppId) =>
     directoryFieldForApp(app, settings, i18n?.language);
 
-  const isDirty = (app: DirectoryAppId) => {
-    const field = fieldForApp(app);
-    return sanitizeDir(settings[field]) !== sanitizeDir(savedSettings?.[field]);
-  };
+  const resolvedDirtyApps =
+    dirtyApps ?? getDirtyDirectoryApps(settings, savedSettings, i18n?.language);
+
+  const isDirty = (app: DirectoryAppId) => resolvedDirtyApps.has(app);
 
   const placeholderForApp = (app: DirectoryAppId) => {
     const text = t(DIRECTORY_APP[app].placeholderKey);
     if (app === "qoder" && qoderEdition(settings, i18n?.language) === "cn") {
       return text.replace(/\.qoder\b/, ".qoder-cn");
+    }
+    if (
+      app === "workbuddy" &&
+      workbuddyEdition(settings, i18n?.language) === "global"
+    ) {
+      return text.replace(/\.workbuddy\b/, ".workbuddy-ai");
     }
     return text;
   };
@@ -112,11 +141,11 @@ export function AppConfigSection({
 
   return (
     <>
-      {DIRECTORY_APPS.map(({ app }) => (
+      {appList.map((app) => (
         <SettingsBlock
           key={app}
           id={`app-config-${app}`}
-          className="rounded-panel"
+          className="scroll-mt-6 rounded-panel"
           title={blockTitle(app)}
           actions={saveButton(app)}
         >

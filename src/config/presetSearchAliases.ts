@@ -3,6 +3,7 @@
  * 不参与显示。新增预设时，名字里搜不到的常用叫法加在这里。
  */
 export const PRESET_SEARCH_ALIASES: Record<string, string> = {
+  "Anthropic API": "claude code",
   "Astron Coding Plan": "讯飞 星火 spark xfyun iflytek",
   "Astron MaaS": "讯飞 星火 星辰 spark xfyun iflytek",
   "AWS Bedrock (AKSK)": "amazon 亚马逊",
@@ -17,6 +18,7 @@ export const PRESET_SEARCH_ALIASES: Record<string, string> = {
   DeepSeek: "深度求索",
   DigitalOcean: "gradient do digital ocean",
   Gemini: "google 谷歌",
+  "Gemini API": "google 谷歌 ai studio",
   "Gemini Native": "google 谷歌",
   "GitHub Copilot": "copilot",
   "Hugging Face": "hf huggingface 抱抱脸",
@@ -34,6 +36,7 @@ export const PRESET_SEARCH_ALIASES: Record<string, string> = {
   ModelScope: "魔搭",
   "Nebius Token Factory": "ai studio nbis",
   "OpenAI API": "chatgpt gpt platform",
+  OpenDesign: "open design go corouter nexu",
   QwenCloud: "通义 阿里 qwen",
   "QwenCloud For Coding": "通义 阿里 qwen",
   "QwenCloud Token Plan": "通义 阿里 qwen",

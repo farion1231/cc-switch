@@ -168,6 +168,7 @@ pub(super) fn apply_codex_copilot_model(
 /// chat endpoint stops prefix caching at the first mid-conversation `system`
 /// message Claude Code inserts, so every turn re-bills the whole history.
 pub(super) fn copilot_api_format_for_model(
+    model_id: Option<&str>,
     vendor: Option<&str>,
     supported_endpoints: &[String],
 ) -> &'static str {
@@ -180,13 +181,22 @@ pub(super) fn copilot_api_format_for_model(
     {
         "anthropic"
     } else if transport_for(supported_endpoints, CodexCopilotApiFormat::OpenaiResponses).is_some()
-        && transport_for(supported_endpoints, CodexCopilotApiFormat::OpenaiChat).is_none()
+        && (transport_for(supported_endpoints, CodexCopilotApiFormat::OpenaiChat).is_none()
+            || model_id.is_some_and(copilot_serves_only_responses))
     {
         // Copilot rejects these models on the chat endpoint (e.g. xAI grok)
         "openai_responses"
     } else {
         "openai_chat"
     }
+}
+
+/// Copilot lists `/chat/completions` for the MAI Code models but answers 400
+/// `no_available_model_endpoints` there; only `/responses` serves them.
+fn copilot_serves_only_responses(model_id: &str) -> bool {
+    model_id
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("mai-"))
 }
 
 /// Auto 选中的模型给 Claude 客户端用哪个端点。
@@ -404,6 +414,7 @@ impl RequestForwarder {
             None => None,
         };
         copilot_api_format_for_model(
+            record.as_ref().map(|model| model.id.as_str()),
             record.as_ref().map(|model| model.vendor.as_str()),
             record
                 .as_ref()

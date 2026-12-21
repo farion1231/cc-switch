@@ -423,7 +423,9 @@ async fn list_accounts(app: &AppHandle) -> Vec<ListedAccount> {
             continue;
         }
         let accounts = crate::commands::auth_get_status(
+            app.clone(),
             auth_provider.to_string(),
+            app.state(),
             app.state(),
             app.state(),
             app.state(),
@@ -521,6 +523,7 @@ fn copilot_quota(
             name: "premium".to_string(),
             utilization: used / premium.entitlement as f64 * 100.0,
             resets_at: Some(usage.quota_reset_date),
+            pace_window: Default::default(),
             used_value_usd: None,
             max_value_usd: None,
         }]
@@ -561,11 +564,16 @@ async fn query(app: &AppHandle, account: &ListedAccount) -> Result<SubscriptionQ
                 .await
         }
         "kimi_oauth" => crate::commands::kimi_oauth_quota(id, app.state()).await,
-        "agy_oauth" => {
-            crate::commands::agy_account_quota(app.clone(), app.state(), id, None, app.state())
-                .await
-                .map(|q| q.quota)
-        }
+        "agy_oauth" => crate::commands::agy_account_quota(
+            app.clone(),
+            app.state(),
+            id,
+            None,
+            None,
+            app.state(),
+        )
+        .await
+        .map(|q| q.quota),
         other => Err(format!("unknown auth provider {other}")),
     }
 }
@@ -818,6 +826,7 @@ mod tests {
             name: name.to_string(),
             utilization: used,
             resets_at: None,
+            pace_window: Default::default(),
             used_value_usd: None,
             max_value_usd: None,
         }

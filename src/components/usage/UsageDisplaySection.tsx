@@ -11,7 +11,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { UsageDisplaySettings } from "@/types";
-import { usageApi } from "@/lib/api";
+import { settingsApi, usageApi } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import {
   DISPLAY_CURRENCIES,
@@ -397,8 +397,14 @@ export function UsageDisplaySection({
                 {/* open.er-api.com 的免费条款要求在使用汇率的页面署名，链接到实际数据源 */}
                 <a
                   href={rateProvider.url}
-                  target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void settingsApi
+                      .openExternal(rateProvider.url)
+                      .catch(() => undefined);
+                  }}
+                  onAuxClick={(event) => event.preventDefault()}
                   className="underline underline-offset-2 hover:text-fg-2"
                 >
                   {t("usage.display.rateAttribution", {

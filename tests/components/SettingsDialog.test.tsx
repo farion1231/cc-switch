@@ -1,10 +1,20 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  act,
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import "@testing-library/jest-dom";
 import type { ComponentProps } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { SettingsPage } from "@/components/settings/SettingsPage";
+import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
+import { orderAppIds } from "@/config/appConfig";
 import { APP_IDS } from "@/config/appSpecs";
+import { writeInstalledAppsCache } from "@/hooks/useAppDisplayOrder";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const toastSuccessMock = vi.fn();
@@ -502,6 +512,325 @@ describe("SettingsPage", () => {
       advanceFrames(12);
       fireEvent.wheel(scrollContainer);
       expect(highlight.cancel).toHaveBeenCalledTimes(1);
+    });
+
+    it("renders the side selector only on appConfig and defaults active to claude", () => {
+      const { rerenderWith } = renderSettingsPage({ section: "general" });
+      expect(
+        screen.queryByRole("navigation", {
+          name: "settings.appConfig.quickJump",
+        }),
+      ).not.toBeInTheDocument();
+
+      rerenderWith({ section: "appConfig" });
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      const buttons = within(nav).getAllByRole("button");
+      expect(
+        buttons.map((button) => button.getAttribute("data-app-nav")),
+      ).toEqual(APP_IDS);
+      expect(
+        buttons.map((button) => button.getAttribute("aria-label")),
+      ).toEqual(APP_IDS.map((id) => APP_DISPLAY_NAME[id]));
+      expect(buttons[0]).toHaveAttribute("aria-current", "location");
+      expect(buttons[1]).not.toHaveAttribute("aria-current");
+    });
+
+    it("marks apps with unsaved directory changes in the side selector", () => {
+      settingsMock = createSettingsMock({
+        settings: { ...savedSettings, codexConfigDir: "/new/codex" },
+      });
+      renderSettingsPage({ section: "appConfig" });
+
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      const codexBtn = nav.querySelector<HTMLButtonElement>(
+        'button[data-app-nav="codex"]',
+      )!;
+      const claudeBtn = nav.querySelector<HTMLButtonElement>(
+        'button[data-app-nav="claude"]',
+      )!;
+      expect(
+        within(codexBtn).getByRole("img", {
+          name: "settings.appConfig.unsavedChanges",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        within(claudeBtn).queryByRole("img", {
+          name: "settings.appConfig.unsavedChanges",
+        }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("jumps to the top of the clicked app and flashes twice", () => {
+      const view = renderSettingsPage({ section: "appConfig" });
+      const container =
+        view.container.querySelector<HTMLDivElement>("#main-content")!;
+      const target =
+        view.container.querySelector<HTMLElement>("#app-config-pi")!;
+      Object.defineProperties(container, {
+        clientHeight: { value: 500 },
+        scrollHeight: { value: 1500 },
+      });
+      vi.spyOn(container, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 700, 500),
+      );
+      vi.spyOn(target, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 824, 700, 100),
+      );
+      const highlight = { cancel: vi.fn(), onfinish: null };
+      const animate = vi.fn().mockReturnValue(highlight);
+      target.animate = animate;
+
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      const piBtn = nav.querySelector<HTMLButtonElement>(
+        'button[data-app-nav="pi"]',
+      )!;
+      fireEvent.click(piBtn);
+
+      expect(piBtn).toHaveAttribute("aria-current", "location");
+      advanceFrames(12);
+      expect(container.scrollTop).toBe(800);
+      expect(animate).toHaveBeenCalledTimes(1);
+      expect(animate).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.objectContaining({ iterations: 2 }),
+      );
+    });
+
+    it("highlights the appConfigScrollTarget in the side selector", () => {
+      const view = renderSettingsPage({
+        section: "appConfig",
+        appConfigScrollTarget: "pi",
+      });
+      const nav = view.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      const piBtn = nav.querySelector<HTMLButtonElement>(
+        'button[data-app-nav="pi"]',
+      )!;
+      expect(piBtn).toHaveAttribute("aria-current", "location");
+    });
+
+    it("updates the active side selector item when scrolling manually", () => {
+      const view = renderSettingsPage({ section: "appConfig" });
+      const container =
+        view.container.querySelector<HTMLDivElement>("#main-content")!;
+      Object.defineProperties(container, {
+        clientHeight: { value: 500, configurable: true },
+        scrollHeight: { value: 2000, configurable: true },
+      });
+      vi.spyOn(container, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 700, 500),
+      );
+
+      // Simulate sections positioned so codex crosses the 64px top threshold
+      APP_IDS.forEach((id, idx) => {
+        const el = view.container.querySelector<HTMLElement>(
+          `#app-config-${id}`,
+        )!;
+        vi.spyOn(el, "getBoundingClientRect").mockImplementation(() => {
+          const top = idx * 120 - container.scrollTop;
+          return new DOMRect(0, top, 700, 100);
+        });
+      });
+
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+
+      // Scroll to codex (idx = 2, offset = 240; at scrollTop = 200, top = 40 <= 64)
+      container.scrollTop = 200;
+      fireEvent.scroll(container);
+      act(() => {
+        advanceFrames(1);
+      });
+
+      expect(nav.querySelector('button[data-app-nav="codex"]')).toHaveAttribute(
+        "aria-current",
+        "location",
+      );
+
+      // Scroll to bottom -> selects the last app
+      const lastApp = APP_IDS[APP_IDS.length - 1];
+      container.scrollTop = 1500;
+      fireEvent.scroll(container);
+      act(() => {
+        advanceFrames(1);
+      });
+
+      expect(
+        nav.querySelector(`button[data-app-nav="${lastApp}"]`),
+      ).toHaveAttribute("aria-current", "location");
+    });
+
+    it("supports Arrow, Home, and End keyboard navigation in the side selector", () => {
+      renderSettingsPage({ section: "appConfig" });
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      const buttons = within(nav).getAllByRole("button");
+
+      buttons[0].focus();
+      expect(document.activeElement).toBe(buttons[0]);
+
+      fireEvent.keyDown(buttons[0], { key: "ArrowDown" });
+      expect(document.activeElement).toBe(buttons[1]);
+
+      fireEvent.keyDown(buttons[1], { key: "ArrowUp" });
+      expect(document.activeElement).toBe(buttons[0]);
+
+      fireEvent.keyDown(buttons[0], { key: "End" });
+      expect(document.activeElement).toBe(buttons[buttons.length - 1]);
+
+      fireEvent.keyDown(buttons[buttons.length - 1], { key: "Home" });
+      expect(document.activeElement).toBe(buttons[0]);
+    });
+
+    it("orders app config cards and side nav identically to AppsPage (installed first in appOrder)", () => {
+      const installedMap = Object.fromEntries(
+        APP_IDS.map((id) => [id, id === "codex" || id === "pi"]),
+      ) as Record<(typeof APP_IDS)[number], boolean>;
+      writeInstalledAppsCache(installedMap);
+
+      settingsMock = createSettingsMock({
+        settings: {
+          ...savedSettings,
+          appOrder: ["pi", "codex", "claude"],
+        },
+      });
+      const { container } = renderSettingsPage({ section: "appConfig" });
+
+      const expectedBaseOrder = orderAppIds(["pi", "codex", "claude"]);
+      const expectedOrder = [
+        ...expectedBaseOrder.filter((id) => installedMap[id]),
+        ...expectedBaseOrder.filter((id) => !installedMap[id]),
+      ];
+
+      // Both AppConfigSection cards and AppConfigSideNav icons follow the exact same order
+      const sectionIds = Array.from(
+        container.querySelectorAll('section[id^="app-config-"]'),
+      ).map((el) => el.id.replace("app-config-", ""));
+      expect(sectionIds).toEqual(expectedOrder);
+
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      const buttons = within(nav).getAllByRole("button");
+      expect(
+        buttons.map((button) => button.getAttribute("data-app-nav")),
+      ).toEqual(expectedOrder);
+      expect(buttons[0]).toHaveAttribute("aria-current", "location");
+
+      const separator = within(nav).getByRole("separator");
+      expect(separator).toBeInTheDocument();
+
+      // Installed apps (pi, codex) precede the separator; uninstalled apps follow it
+      const lastInstalledBtn = buttons[1];
+      const firstUninstalledBtn = buttons[2];
+      expect(
+        lastInstalledBtn.compareDocumentPosition(separator) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        separator.compareDocumentPosition(firstUninstalledBtn) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+
+      lastInstalledBtn.focus();
+      fireEvent.keyDown(lastInstalledBtn, { key: "ArrowDown" });
+      expect(document.activeElement).toBe(firstUninstalledBtn);
+
+      // Scrollspy tracks the reordered list (bottom reaches last item in expectedOrder)
+      const scrollContainer =
+        container.querySelector<HTMLDivElement>("#main-content")!;
+      Object.defineProperties(scrollContainer, {
+        clientHeight: { value: 500, configurable: true },
+        scrollHeight: { value: 2000, configurable: true },
+      });
+      scrollContainer.scrollTop = 1500;
+      fireEvent.scroll(scrollContainer);
+      act(() => {
+        advanceFrames(1);
+      });
+      expect(buttons[buttons.length - 1]).toHaveAttribute(
+        "aria-current",
+        "location",
+      );
+    });
+
+    it("shows top/bottom overflow cues and step-scrolls when the dock overflows", () => {
+      renderSettingsPage({ section: "appConfig" });
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      Object.defineProperties(nav, {
+        clientHeight: { value: 200, configurable: true },
+        scrollHeight: { value: 540, configurable: true },
+      });
+
+      fireEvent.scroll(nav);
+      expect(
+        screen.queryByRole("button", { name: "settings.appConfig.scrollUp" }),
+      ).not.toBeInTheDocument();
+      const downBtn = screen.getByRole("button", {
+        name: "settings.appConfig.scrollDown",
+      });
+      expect(downBtn).toBeInTheDocument();
+
+      // Ensure stepScroll updates scrollTop cleanly even if jsdom defines a no-op scrollBy
+      nav.scrollBy = undefined as unknown as typeof nav.scrollBy;
+      fireEvent.click(downBtn);
+      expect(nav.scrollTop).toBe(112);
+      expect(
+        screen.getByRole("button", { name: "settings.appConfig.scrollUp" }),
+      ).toBeInTheDocument();
+
+      nav.scrollTop = 340;
+      fireEvent.scroll(nav);
+      expect(
+        screen.queryByRole("button", { name: "settings.appConfig.scrollDown" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("cancels pending jump frames and listeners when SettingsPage unmounts mid-scroll", () => {
+      const view = renderSettingsPage({ section: "appConfig" });
+      const container =
+        view.container.querySelector<HTMLDivElement>("#main-content")!;
+      const target =
+        view.container.querySelector<HTMLElement>("#app-config-pi")!;
+      Object.defineProperties(container, {
+        clientHeight: { value: 500 },
+        scrollHeight: { value: 1500 },
+      });
+      vi.spyOn(container, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 700, 500),
+      );
+      vi.spyOn(target, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 824, 700, 100),
+      );
+      const animate = vi.fn();
+      target.animate = animate;
+
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      const piBtn = nav.querySelector<HTMLButtonElement>(
+        'button[data-app-nav="pi"]',
+      )!;
+      fireEvent.click(piBtn);
+      advanceFrames(2);
+      expect(container.scrollTop).toBeGreaterThan(0);
+      const scrollTopAtUnmount = container.scrollTop;
+
+      view.unmount();
+      advanceFrames(12);
+      expect(container.scrollTop).toBe(scrollTopAtUnmount);
+      expect(animate).not.toHaveBeenCalled();
     });
   });
 });

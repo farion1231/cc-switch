@@ -75,13 +75,13 @@ describe("preset model metadata sources", () => {
 
   it("reads OpenCode limits from the preset for the same address", () => {
     expect(
-      resolveModelMetadata("kimi-k2.6", {
-        baseUrl: "https://api.moonshot.cn/v1",
+      resolveModelMetadata("moonshotai/kimi-k3.1-pro", {
+        baseUrl: "https://api.ppio.com/openai/v1",
         presets: opencodePresetModelSources(),
       }),
     ).toMatchObject({
-      contextWindow: 262144,
-      maxOutputTokens: 262144,
+      contextWindow: 1048576,
+      maxOutputTokens: 131072,
       inputModalities: ["text", "image"],
     });
   });

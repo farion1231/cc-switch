@@ -34,6 +34,21 @@ pub enum QoderEdition {
     Cn,
 }
 
+/// WorkBuddy 桌面端的版本：国际版（WorkBuddy AI、`~/.workbuddy-ai`）或国内版（WorkBuddy、`~/.workbuddy`）。
+/// 两个版本的模型、账号、MCP / Skills / MEMORY.md 目录互相独立，CC Switch 只管设备上选中的那一个。
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkBuddyEdition {
+    /// 国际版 WorkBuddy AI（`~/.workbuddy-ai`、`workbuddy-desktop-ai.info`）
+    #[serde(alias = "ai")]
+    Global,
+    /// 国内版 WorkBuddy（`~/.workbuddy`、`workbuddy-desktop.info`）
+    #[default]
+    Cn,
+}
+
 /// 主页面显示的应用配置。缺省值与前端 `DEFAULT_VISIBLE_APPS` 一致（全部显示），
 /// 否则应用页开关显示为开、托盘却不列这个应用
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -660,10 +675,18 @@ pub struct AppSettings {
     /// （前端 `qoderEdition` 同一规则）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qoder_edition: Option<QoderEdition>,
+    /// WorkBuddy 用哪个版本。没选过时按界面语言：中文用国内版，其余用国际版
+    /// （前端 `workbuddyEdition` 同一规则）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbuddy_edition: Option<WorkBuddyEdition>,
     /// 按档的额度百分比写「剩余」还是「已用」（`"left"` / `"used"`，缺省为剩余）。卡片、
     /// 授权中心和托盘一起变；余额、Credits、重置次数不受影响（#8024）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_display: Option<String>,
+    /// 额度消耗节奏显示范围（`"all"` / `"tray"` / `"main"` / `"off"`，缺省为 `"all"`）。
+    /// 分别控制主界面（卡片、明细弹窗、授权中心）与托盘面板是否展示时间进度提示（#10674）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_pace_display: Option<String>,
     /// 官方账号额度只在手动刷新时查询（授权中心开关，#8990）：开着时界面不自动查，托盘
     /// 悬停也不刷新官方账号额度；第三方余额脚本不受影响
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -675,6 +698,16 @@ pub struct AppSettings {
     /// 应用页和侧栏的应用顺序（应用 ID）。缺的应用由前端按默认顺序插回，不认识的忽略
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_order: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub preferred_cli_paths: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub disabled_cli_paths: std::collections::BTreeMap<String, Vec<String>>,
+    /// Auth Center service section IDs explicitly hidden by the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_auth_sections: Option<Vec<String>>,
+    /// Custom display order for Auth Center service sections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_section_order: Option<Vec<String>>,
 
     // ===== 设备级目录覆盖 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -710,6 +743,9 @@ pub struct AppSettings {
     pub copilot_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workbuddy_config_dir: Option<String>,
+    /// 覆盖 WorkBuddy AI（国际版）数据目录（可选）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbuddy_ai_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codebuddy_config_dir: Option<String>,
     /// ZCode 配置根目录（相当于 `~/.zcode`）
@@ -797,7 +833,7 @@ pub struct AppSettings {
 
     // ===== 终端设置 =====
     /// 首选终端应用（可选，默认使用系统默认终端）
-    /// - macOS: "terminal" | "iterm2" | "warp" | "alacritty" | "kitty" | "ghostty" | "otty" | "wezterm" | "kaku"
+    /// - macOS: "terminal" | "iterm2" | "warp" | "alacritty" | "kitty" | "ghostty" | "otty" | "oxideterm" | "wezterm" | "kaku"
     /// - Windows: "cmd" | "powershell" | "wt" (Windows Terminal)
     /// - Linux: "gnome-terminal" | "konsole" | "xfce4-terminal" | "alacritty" | "kitty" | "ghostty" | "ptyxis" | "kgx" | "terminator" | "wezterm" | "foot"
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -868,10 +904,16 @@ impl Default for AppSettings {
             common_config_confirmed: None,
             language: None,
             qoder_edition: None,
+            workbuddy_edition: None,
             quota_display: None,
+            quota_pace_display: None,
             official_quota_manual_only: false,
             visible_apps: None,
             app_order: None,
+            preferred_cli_paths: Default::default(),
+            disabled_cli_paths: Default::default(),
+            hidden_auth_sections: None,
+            auth_section_order: None,
             claude_config_dir: None,
             claude_desktop_config_dir: None,
             codex_config_dir: None,
@@ -888,6 +930,7 @@ impl Default for AppSettings {
             agy_config_dir: None,
             copilot_config_dir: None,
             workbuddy_config_dir: None,
+            workbuddy_ai_config_dir: None,
             codebuddy_config_dir: None,
             zcode_config_dir: None,
             qoder_config_dir: None,
@@ -924,13 +967,14 @@ impl AppSettings {
         self.quota_display.as_deref() == Some("used")
     }
 
+    /// 托盘面板是否显示额度消耗节奏（`"all"` 或 `"tray"`；默认显示）
+    pub fn tray_shows_quota_pace(&self) -> bool {
+        !matches!(self.quota_pace_display.as_deref(), Some("main" | "off"))
+    }
+
     fn settings_path() -> Option<PathBuf> {
         // settings.json 保留用于旧版本迁移和无数据库场景
-        Some(
-            crate::config::get_home_dir()
-                .join(".cc-switch")
-                .join("settings.json"),
-        )
+        Some(crate::config::get_default_app_config_dir().join("settings.json"))
     }
 
     fn normalize_paths(&mut self) {
@@ -951,6 +995,7 @@ impl AppSettings {
             &mut self.agy_config_dir,
             &mut self.copilot_config_dir,
             &mut self.workbuddy_config_dir,
+            &mut self.workbuddy_ai_config_dir,
             &mut self.codebuddy_config_dir,
             &mut self.zcode_config_dir,
             &mut self.qoder_config_dir,
@@ -975,6 +1020,13 @@ impl AppSettings {
             .as_ref()
             .map(|s| s.trim())
             .filter(|s| matches!(*s, "left" | "used"))
+            .map(|s| s.to_string());
+
+        self.quota_pace_display = self
+            .quota_pace_display
+            .as_ref()
+            .map(|s| s.trim())
+            .filter(|s| matches!(*s, "all" | "tray" | "main" | "off"))
             .map(|s| s.to_string());
 
         if let Some(sync) = &mut self.webdav_sync {
@@ -1248,6 +1300,8 @@ pub fn update_settings(mut new_settings: AppSettings) -> Result<(), AppError> {
     new_settings.normalize_paths();
     // 写文件也在写锁内，并发保存时文件和内存的先后顺序一致。
     let mut guard = write_settings();
+    new_settings.preferred_cli_paths = guard.preferred_cli_paths.clone();
+    new_settings.disabled_cli_paths = guard.disabled_cli_paths.clone();
     save_settings_file(&new_settings)?;
     *guard = new_settings;
     Ok(())
@@ -1264,6 +1318,88 @@ where
     save_settings_file(&next)?;
     *guard = next;
     Ok(())
+}
+
+pub(crate) fn cli_installation_policy(tool: &str) -> (Option<String>, Vec<String>) {
+    let settings = read_settings();
+    (
+        settings.preferred_cli_paths.get(tool).cloned(),
+        settings
+            .disabled_cli_paths
+            .get(tool)
+            .cloned()
+            .unwrap_or_default(),
+    )
+}
+
+pub(crate) fn matches_cli_installation(
+    saved: &str,
+    launcher: &std::path::Path,
+    real: Option<&std::path::Path>,
+) -> bool {
+    let saved = std::path::Path::new(saved);
+    saved == launcher
+        || real.is_some_and(|real| {
+            saved.is_absolute()
+                && (saved == real || saved.canonicalize().is_ok_and(|path| path == real))
+        })
+}
+
+pub(crate) fn clear_cli_preference_if_unchanged(
+    tool: &str,
+    expected: &str,
+) -> Result<(), AppError> {
+    mutate_settings(|settings| {
+        if settings
+            .preferred_cli_paths
+            .get(tool)
+            .is_some_and(|saved| saved == expected)
+        {
+            settings.preferred_cli_paths.remove(tool);
+        }
+    })
+}
+
+pub(crate) fn set_cli_installation_policy(
+    tool: String,
+    path: Option<String>,
+    enabled: Option<bool>,
+) -> Result<(), AppError> {
+    mutate_settings(|settings| {
+        if let Some(path) = path {
+            let launcher = std::path::Path::new(&path);
+            let real = launcher
+                .is_absolute()
+                .then(|| launcher.canonicalize().ok())
+                .flatten();
+            let matches = |saved: &str| matches_cli_installation(saved, launcher, real.as_deref());
+            if enabled == Some(false) {
+                if settings
+                    .preferred_cli_paths
+                    .get(&tool)
+                    .is_some_and(|saved| matches(saved))
+                {
+                    settings.preferred_cli_paths.remove(&tool);
+                }
+                let disabled = settings.disabled_cli_paths.entry(tool).or_default();
+                if !disabled.iter().any(|saved| matches(saved)) {
+                    disabled.push(path);
+                }
+            } else {
+                if let Some(disabled) = settings.disabled_cli_paths.get_mut(&tool) {
+                    disabled.retain(|entry| !matches(entry));
+                    if disabled.is_empty() {
+                        settings.disabled_cli_paths.remove(&tool);
+                    }
+                }
+                if enabled.is_none() {
+                    settings.preferred_cli_paths.insert(tool, path);
+                }
+            }
+        } else {
+            settings.preferred_cli_paths.remove(&tool);
+        }
+    })
 }
 
 pub fn is_codex_third_party_history_provider_bucket_migrated() -> bool {
@@ -1428,13 +1564,26 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
         AppType::Dsh => &settings.dsh_config_dir,
         AppType::Agy => &settings.agy_config_dir,
         AppType::Copilot => &settings.copilot_config_dir,
-        AppType::WorkBuddy => &settings.workbuddy_config_dir,
+        AppType::WorkBuddy => match crate::workbuddy_config::edition_for(&settings) {
+            WorkBuddyEdition::Cn => &settings.workbuddy_config_dir,
+            WorkBuddyEdition::Global => &settings.workbuddy_ai_config_dir,
+        },
         AppType::Codebuddy => &settings.codebuddy_config_dir,
         AppType::ZCode => &settings.zcode_config_dir,
         AppType::Qoder => match crate::qoder_config::edition_for(&settings) {
             QoderEdition::Global => &settings.qoder_config_dir,
             QoderEdition::Cn => &settings.qoder_cn_config_dir,
         },
+    };
+    dir.as_deref().map(resolve_override_path)
+}
+
+/// 用户在设置里为指定 WorkBuddy 版本指定的配置目录（国内版 / 国际版彼此独立）。
+pub fn get_workbuddy_override_dir(edition: WorkBuddyEdition) -> Option<PathBuf> {
+    let settings = read_settings();
+    let dir = match edition {
+        WorkBuddyEdition::Cn => &settings.workbuddy_config_dir,
+        WorkBuddyEdition::Global => &settings.workbuddy_ai_config_dir,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1693,6 +1842,30 @@ pub fn update_s3_sync_status(status: WebDavSyncStatus) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn installation_matches_alias_and_real_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("opencode");
+        let alias = directory.path().join("alias");
+        std::fs::write(&binary, []).unwrap();
+        std::os::unix::fs::symlink(&binary, &alias).unwrap();
+        let real = binary.canonicalize().unwrap();
+
+        assert!(matches_cli_installation(
+            alias.to_str().unwrap(),
+            &binary,
+            Some(&real)
+        ));
+        assert!(matches_cli_installation(
+            binary.to_str().unwrap(),
+            &alias,
+            Some(&real)
+        ));
+        assert!(!matches_cli_installation("bundled", &alias, Some(&real)));
+    }
+
     use crate::app_config::AppType;
 
     #[test]
@@ -1719,7 +1892,9 @@ mod tests {
             dsh_config_dir: Some("/custom/dsh".into()),
             agy_config_dir: Some("/custom/agy".into()),
             copilot_config_dir: Some("/custom/copilot".into()),
+            workbuddy_edition: Some(WorkBuddyEdition::Cn),
             workbuddy_config_dir: Some("/custom/workbuddy".into()),
+            workbuddy_ai_config_dir: Some("/custom/workbuddy-ai".into()),
             codebuddy_config_dir: Some("/custom/codebuddy".into()),
             qoder_edition: Some(QoderEdition::Global),
             zcode_config_dir: Some("/custom/zcode".into()),
@@ -1768,6 +1943,16 @@ mod tests {
                 Some(PathBuf::from(format!("/custom/{name}")))
             );
         }
+        poison();
+        assert_eq!(
+            get_workbuddy_override_dir(WorkBuddyEdition::Cn),
+            Some(PathBuf::from("/custom/workbuddy"))
+        );
+        poison();
+        assert_eq!(
+            get_workbuddy_override_dir(WorkBuddyEdition::Global),
+            Some(PathBuf::from("/custom/workbuddy-ai"))
+        );
         poison();
         assert_eq!(
             get_qoder_override_dir(QoderEdition::Global),
@@ -1848,6 +2033,7 @@ mod tests {
             "agyConfigDir",
             "copilotConfigDir",
             "workbuddyConfigDir",
+            "workbuddyAiConfigDir",
             "codebuddyConfigDir",
             "zcodeConfigDir",
             "qoderConfigDir",
@@ -1991,6 +2177,41 @@ mod tests {
         );
         let default = serde_json::to_value(AppSettings::default()).expect("serialize default");
         assert!(default.get("appOrder").is_none());
+    }
+
+    #[test]
+    fn auth_section_preferences_round_trip_as_camel_case() {
+        let settings: AppSettings = serde_json::from_value(serde_json::json!({
+            "hiddenAuthSections": ["github_copilot", "xai_oauth"],
+            "authSectionOrder": ["codex_oauth", "claude_official", "future_section"]
+        }))
+        .expect("parse settings");
+        assert_eq!(
+            settings.hidden_auth_sections.as_deref(),
+            Some(&["github_copilot".to_string(), "xai_oauth".to_string()][..])
+        );
+        assert_eq!(
+            settings.auth_section_order.as_deref(),
+            Some(
+                &[
+                    "codex_oauth".to_string(),
+                    "claude_official".to_string(),
+                    "future_section".to_string()
+                ][..]
+            )
+        );
+        let value = serde_json::to_value(&settings).expect("serialize settings");
+        assert_eq!(
+            value["hiddenAuthSections"],
+            serde_json::json!(["github_copilot", "xai_oauth"])
+        );
+        assert_eq!(
+            value["authSectionOrder"],
+            serde_json::json!(["codex_oauth", "claude_official", "future_section"])
+        );
+        let default = serde_json::to_value(AppSettings::default()).expect("serialize default");
+        assert!(default.get("hiddenAuthSections").is_none());
+        assert!(default.get("authSectionOrder").is_none());
     }
 
     #[test]
@@ -2243,5 +2464,28 @@ mod tests {
         );
         let entries = fs::read_dir(dir.path()).expect("read dir").count();
         assert_eq!(entries, 1, "no temp or backup files left behind");
+    }
+
+    #[test]
+    fn quota_pace_display_controls_tray_and_normalizes_invalid_values() {
+        let mut settings = AppSettings::default();
+        assert!(settings.tray_shows_quota_pace());
+
+        for (mode, expected_tray) in [
+            ("all", true),
+            ("tray", true),
+            ("main", false),
+            ("off", false),
+        ] {
+            settings.quota_pace_display = Some(format!(" {mode} "));
+            settings.normalize_paths();
+            assert_eq!(settings.quota_pace_display.as_deref(), Some(mode));
+            assert_eq!(settings.tray_shows_quota_pace(), expected_tray);
+        }
+
+        settings.quota_pace_display = Some("invalid".to_string());
+        settings.normalize_paths();
+        assert!(settings.quota_pace_display.is_none());
+        assert!(settings.tray_shows_quota_pace());
     }
 }

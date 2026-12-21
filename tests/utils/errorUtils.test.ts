@@ -4,6 +4,7 @@ import {
   translateMcpBackendError,
   translateKimiProviderMutationError,
   translatePiProviderMutationError,
+  translateToolUninstallError,
 } from "@/utils/errorUtils";
 
 describe("error utilities", () => {
@@ -30,7 +31,7 @@ describe("error utilities", () => {
         "无效输入: Pi provider key 'duplicate' already exists in models.json",
         t,
       ),
-    ).toBe("pi.form.providerKeyDuplicate");
+    ).toBe("opencode.providerKeyDuplicate");
   });
 
   it("maps the MCP servers Pi refuses to localized messages", () => {
@@ -75,5 +76,111 @@ describe("error utilities", () => {
       ),
     ).toBe("kimi.error.secondaryModelInUse");
     expect(translateKimiProviderMutationError("other failure", t)).toBe("");
+  });
+
+  it("translates backend tool uninstall preparation and execution errors including Windows paths", () => {
+    const t = vi.fn(
+      (key: string, opts?: Record<string, unknown>) =>
+        `${key}${opts ? JSON.stringify(opts) : ""}`,
+    );
+
+    expect(
+      translateToolUninstallError(
+        "Cannot automatically uninstall Claude Code at C:\\Tools\\claude.exe. Use the original installer or package manager to uninstall it.",
+        t,
+      ),
+    ).toBe(
+      'settings.toolUninstallError.cannotAutoUninstall{"tool":"Claude Code","path":"C:\\\\Tools\\\\claude.exe"}',
+    );
+    expect(
+      translateToolUninstallError(
+        "Claude Code is still installed at C:\\Users\\me\\.local\\bin\\claude.exe. Use the original installer or package manager to uninstall it.",
+        t,
+      ),
+    ).toBe(
+      'settings.toolUninstallError.stillInstalledAt{"tool":"Claude Code","path":"C:\\\\Users\\\\me\\\\.local\\\\bin\\\\claude.exe"}',
+    );
+    expect(
+      translateToolUninstallError(
+        "Cannot remove C:\\Users\\me\\.local\\bin\\claude.exe: Access is denied",
+        t,
+      ),
+    ).toBe(
+      'settings.toolUninstallError.cannotRemoveFile{"path":"C:\\\\Users\\\\me\\\\.local\\\\bin\\\\claude.exe","detail":"Access is denied"}',
+    );
+    expect(
+      translateToolUninstallError(
+        "Cannot verify removal of C:\\Users\\me\\bin\\codex.cmd: permission denied",
+        t,
+      ),
+    ).toBe(
+      'settings.toolUninstallError.cannotVerifyRemoval{"path":"C:\\\\Users\\\\me\\\\bin\\\\codex.cmd","detail":"permission denied"}',
+    );
+    expect(
+      translateToolUninstallError(
+        "This CLI is managed by the desktop application.",
+        t,
+      ),
+    ).toBe("settings.toolUninstallError.desktopManaged");
+    expect(
+      translateToolUninstallError(
+        "Cannot automatically uninstall Codex: Homebrew package my-codex is not a verified owner. Use the original installer or package manager.",
+        t,
+      ),
+    ).toBe(
+      'settings.toolUninstallError.unverifiedHomebrewOwner{"tool":"Codex","package":"my-codex"}',
+    );
+    expect(
+      translateToolUninstallError(
+        "Cannot find the Homebrew executable at /opt/homebrew/bin/brew. Use the original package manager to uninstall this application.",
+        t,
+      ),
+    ).toBe(
+      'settings.toolUninstallError.homebrewExecutableNotFound{"path":"/opt/homebrew/bin/brew"}',
+    );
+    expect(
+      translateToolUninstallError(
+        "Installation changed since the uninstall preview. Check installations and confirm again.",
+        t,
+      ),
+    ).toBe("settings.toolUninstallError.changedSincePreview");
+    expect(
+      translateToolUninstallError(
+        "Installation changed during uninstall. Check installations and try again.",
+        t,
+      ),
+    ).toBe("settings.toolUninstallError.changedDuringUninstall");
+    expect(
+      translateToolUninstallError(
+        "Refusing to remove directory /usr/local/bin",
+        t,
+      ),
+    ).toBe(
+      'settings.toolUninstallError.refusingRemoveDirectory{"path":"/usr/local/bin"}',
+    );
+    expect(
+      translateToolUninstallError(
+        "Cannot inspect WSL installation: wsl failed",
+        t,
+      ),
+    ).toBe(
+      'settings.toolUninstallError.cannotInspectWsl{"detail":"wsl failed"}',
+    );
+    expect(
+      translateToolUninstallError(
+        "Cannot identify the WSL installation paths. Use the original installer to uninstall it.",
+        t,
+      ),
+    ).toBe("settings.toolUninstallError.cannotIdentifyWsl");
+    expect(
+      translateToolUninstallError("Application is still installed", t),
+    ).toBe("settings.toolUninstallError.stillInstalled");
+    expect(
+      translateToolUninstallError(
+        "The uninstall plan does not match the selected tool.",
+        t,
+      ),
+    ).toBe("settings.toolUninstallError.invalidPlan");
+    expect(translateToolUninstallError("unrelated error", t)).toBe("");
   });
 });

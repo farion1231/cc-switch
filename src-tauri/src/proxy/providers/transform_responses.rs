@@ -1991,7 +1991,7 @@ pub fn anthropic_to_responses(
         result["prompt_cache_key"] = json!(key);
     }
 
-    // GPT-6.2 Sol / Astra 在 OpenAI Responses API（含 ChatGPT 反代与标准
+    // GPT-6.2 Sol / Astra 与 GPT-6.3 Astra 在 OpenAI Responses API（含 ChatGPT 反代与标准
     // `/v1/responses` API）只缓存 `input` 前缀，不缓存顶层 `instructions`：
     // 顶层 `instructions` 会拼在 `input` 之后，既不写缓存也不读缓存；放进
     // `input[0]` 的 `developer` 消息后才能命中前缀缓存。
@@ -1999,7 +1999,7 @@ pub fn anthropic_to_responses(
     // 按转换后请求的精确模型 ID 判断：本地路由在格式转换前已完成模型映射与
     // `[1m]` 后缀剥离，无需按 Claude 侧别名或 `gpt-6.2*` 前缀猜测。
     if !has_non_empty_previous_response_id(&body) {
-        promote_gpt62_instructions_to_developer(&mut result, is_codex_oauth);
+        promote_instructions_to_developer(&mut result, is_codex_oauth);
     }
 
     // Codex OAuth (ChatGPT Plus/Pro 反代) 特殊协议约束：
@@ -2078,11 +2078,15 @@ pub fn anthropic_to_responses(
 /// 末尾偶发的动态附注（如子代理角色补充或日期）保持容忍。
 const PROMPT_CACHE_KEY_DEVELOPER_PREFIX_MAX_BYTES: usize = 4096;
 
-/// 精确匹配在 OpenAI Responses API 上不缓存顶层 `instructions` 的 GPT-6.2 模型。
+/// 精确匹配在 OpenAI Responses API 上不缓存顶层 `instructions` 的模型。
 ///
+/// GPT-6.2 Sol / Astra 与 GPT-6.3 Astra 需要将系统提示移入 `input[0]`。
 /// `gpt-6.1-sol` / `gpt-6.1-terra` / `gpt-6-luna` 等模型保持顶层 `instructions` 不变。
-pub(crate) fn uses_gpt62_developer_instructions(model: Option<&str>) -> bool {
-    matches!(model, Some("gpt-6.2-sol" | "gpt-6.2-astra"))
+pub(crate) fn uses_leading_developer_instructions(model: Option<&str>) -> bool {
+    matches!(
+        model,
+        Some("gpt-6.2-sol" | "gpt-6.2-astra" | "gpt-6.3-astra")
+    )
 }
 
 pub(crate) fn has_non_empty_previous_response_id(body: &Value) -> bool {
@@ -2091,18 +2095,15 @@ pub(crate) fn has_non_empty_previous_response_id(body: &Value) -> bool {
         .is_some_and(|id| !id.trim().is_empty())
 }
 
-/// 将 GPT-6.2 请求中的非空顶层 `instructions` 移入 `input[0]` 的 `developer` 消息。
+/// 将请求中的非空顶层 `instructions` 移入 `input[0]` 的 `developer` 消息。
 ///
 /// - 检测到非空 `previous_response_id` 时跳过，避免向续接增量 `input` 注入重复指令。
 /// - `is_codex_oauth = true`：保持字符串 `content`（随后由 OAuth 默认值补回
 ///   `instructions: ""`）。
 /// - `is_codex_oauth = false`：使用标准 Responses 内容块
 ///   `[{"type": "input_text", "text": ...}]`，并移除顶层 `instructions`。
-pub(crate) fn promote_gpt62_instructions_to_developer(
-    result: &mut Value,
-    is_codex_oauth: bool,
-) -> bool {
-    if !uses_gpt62_developer_instructions(result.get("model").and_then(Value::as_str)) {
+pub(crate) fn promote_instructions_to_developer(result: &mut Value, is_codex_oauth: bool) -> bool {
+    if !uses_leading_developer_instructions(result.get("model").and_then(Value::as_str)) {
         return false;
     }
     if has_non_empty_previous_response_id(result) {
@@ -2185,10 +2186,10 @@ fn truncate_utf8_prefix(text: &str, max_bytes: usize) -> &str {
 /// `prompt_cache_key`（格式 `ccs-pck-<32 hex>`，总长 40 字符 ≤ OpenAI 64 字符上限）。
 ///
 /// 仅对非 `previous_response_id` 且存在静态前缀（`tools` 或首条 `developer`）的
-/// GPT-6.2 请求生效，让同模型/同客户端的新会话与 Subagent 复用已预热前缀缓存。
+/// GPT-6.2 / GPT-6.3 Astra 请求生效，让同模型/同客户端的新会话与 Subagent 复用已预热前缀缓存。
 pub(crate) fn derive_stable_responses_prompt_cache_key(request: &Value) -> Option<String> {
     let model = request.get("model").and_then(Value::as_str)?;
-    if !uses_gpt62_developer_instructions(Some(model)) {
+    if !uses_leading_developer_instructions(Some(model)) {
         return None;
     }
     if has_non_empty_previous_response_id(request) {

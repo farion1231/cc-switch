@@ -53,3 +53,26 @@ describe("savedOpenClawModelIds", () => {
     expect(savedOpenClawModelIds("null")).toEqual([]);
   });
 });
+
+describe("千问AI平台 Token Plan preset", () => {
+  // #10542：/apps/anthropic 在 OpenClaw 里 404，改走 OpenAI 兼容层
+  it("uses the OpenAI-compatible endpoint with chat completions", () => {
+    const preset = openclawProviderPresets.find(
+      (p) => p.name === "千问AI平台 Token Plan",
+    );
+    expect(preset).toBeDefined();
+    const url = "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1";
+    expect(preset!.settingsConfig.baseUrl).toBe(url);
+    expect(preset!.settingsConfig.api).toBe("openai-completions");
+    expect(preset!.templateValues?.baseUrl?.defaultValue).toBe(url);
+    expect(preset!.templateValues?.baseUrl?.placeholder).toBe(url);
+    for (const model of preset!.settingsConfig.models ?? []) {
+      // qwen4-max 的中间档是 high，qwen3.8 系是 medium
+      expect(model.compat?.supportedReasoningEfforts).toEqual(
+        model.id === "qwen4-max"
+          ? ["low", "high", "xhigh"]
+          : ["low", "medium", "xhigh"],
+      );
+    }
+  });
+});

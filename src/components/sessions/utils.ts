@@ -40,7 +40,10 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   gemini: ["~/.gemini/tmp/<project>/chats"],
   grokbuild: ["~/.grok/sessions", "~/.grok/archived_sessions"],
   opencode: ["~/.local/share/opencode"],
-  openclaw: ["~/.openclaw/agents/<agent>/sessions"],
+  openclaw: [
+    "~/.openclaw/agents/<agent>/agent/openclaw-agent.sqlite",
+    "~/.openclaw/agents/<agent>/sessions",
+  ],
   hermes: ["~/.hermes/state.db", "~/.hermes/sessions"],
   pi: ["~/.pi/agent/sessions"],
   omp: ["~/.omp/agent/sessions"],
@@ -58,6 +61,7 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
     "~/.gemini/antigravity-ide/brain/<conversation>/.system_generated/logs",
     "~/.gemini/antigravity-acp/brain/<conversation>/.system_generated/logs",
     "~/.t3/userdata/providers/antigravity/<instance>/antigravity-acp/brain/<conversation>/.system_generated/logs",
+    "<app data>/orca/agy-sessions/<chat>/brain/<conversation>/.system_generated/logs",
   ],
   copilot: ["~/.copilot/session-state"],
 };
@@ -75,7 +79,7 @@ const NATIVE_DELETE_HINT_KEYS: Record<string, string> = {
 
 /** Antigravity 只有 CLI 的会话（`antigravity-cli/brain`）能在这里删（后端连索引一起清）；
  *  桌面版（`antigravity/brain`）、独立 IDE（`antigravity-ide/brain`）和 ACP 客户端
- *  （`antigravity-acp/brain`，如 T3 Code）的会话索引由原软件维护，
+ *  （`antigravity-acp/brain`，如 T3 Code；Orca 是 `agy-sessions/<hash>/brain`）的会话索引由原软件维护，
  *  没有导出记录的会话也没有可删的来源。 */
 const agyDeleteBlocked = (session: SessionMeta) =>
   !session.sourcePath ||
@@ -84,12 +88,20 @@ const agyDeleteBlocked = (session: SessionMeta) =>
 /** 不能在 CC Switch 里删除时，提示去哪里删的文案 key。 */
 export const nativeDeleteHintKey = (
   session: SessionMeta,
-): string | undefined =>
-  session.providerId === "agy"
-    ? agyDeleteBlocked(session)
+): string | undefined => {
+  if (session.providerId === "agy") {
+    return agyDeleteBlocked(session)
       ? "sessionManager.agyDeleteHint"
-      : undefined
-    : NATIVE_DELETE_HINT_KEYS[session.providerId];
+      : undefined;
+  }
+  // OpenClaw 数据库里的会话由它的 Gateway 管理；旧版的 JSONL 会话仍可在这里删
+  if (session.providerId === "openclaw") {
+    return session.sourcePath?.startsWith("openclaw-sqlite:")
+      ? "sessionManager.openclawDeleteHint"
+      : undefined;
+  }
+  return NATIVE_DELETE_HINT_KEYS[session.providerId];
+};
 
 export const canDeleteSession = (session: SessionMeta) =>
   Boolean(session.sourcePath) && !nativeDeleteHintKey(session);

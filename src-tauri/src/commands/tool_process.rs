@@ -24,6 +24,28 @@ impl CommandDeadline {
         })
     }
 
+    pub(super) fn for_install_probe(overall: Option<Self>) -> Option<Self> {
+        Self::with_max_timeout(overall, INSTALL_PROBE_TIMEOUT)
+    }
+
+    pub(super) fn with_max_timeout(
+        overall: Option<Self>,
+        timeout: std::time::Duration,
+    ) -> Option<Self> {
+        let probe = Self::from_timeout(Some(timeout))?;
+        match overall {
+            Some(overall) => {
+                overall.remaining().ok()?;
+                Some(if overall.expires_at < probe.expires_at {
+                    overall
+                } else {
+                    probe
+                })
+            }
+            None => Some(probe),
+        }
+    }
+
     fn remaining(self) -> Result<std::time::Duration, String> {
         self.expires_at
             .checked_duration_since(std::time::Instant::now())
@@ -194,6 +216,115 @@ pub(crate) fn is_safe_tool_command_arg(arg: &str) -> bool {
         })
 }
 
+pub(crate) fn locate_cli_for_cc_switch(
+    tool: &str,
+    deadline: Option<CommandDeadline>,
+    probe: impl FnMut(&Path) -> bool,
+) -> Result<PathBuf, String> {
+    locate_cli_for_cc_switch_typed(tool, deadline, probe).map_err(|error| error.into_message(tool))
+}
+
+pub(crate) fn locate_cli_for_cc_switch_typed(
+    tool: &str,
+    deadline: Option<CommandDeadline>,
+    probe: impl FnMut(&Path) -> bool,
+) -> Result<PathBuf, CliLookupError> {
+    let (preferred, disabled_paths) = crate::settings::cli_installation_policy(tool);
+    resolve_cli_installation(
+        tool,
+        deadline,
+        preferred.as_deref(),
+        &disabled_paths,
+        || runtime_bundled_cli(tool),
+        probe,
+    )
+    .map(|(path, _)| path)
+}
+
+pub(super) const BUNDLED_CLI_PREFERENCE: &str = "bundled";
+
+pub(super) fn verified_bundled_cli(tool: &str) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    if tool == "codex" {
+        return crate::codex_config::codex_macos_official_bundled_cli();
+    }
+    let _ = tool;
+    None
+}
+
+pub(super) fn runtime_bundled_cli(tool: &str) -> Option<PathBuf> {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    if tool == "codex" {
+        return crate::codex_config::codex_desktop_cli();
+    }
+    verified_bundled_cli(tool)
+}
+
+fn resolve_cli_with_bundled(
+    preferred: Option<&str>,
+    bundled_cli: impl FnOnce() -> Option<PathBuf>,
+    standalone: impl FnOnce() -> Result<(PathBuf, CliSelection), CliLookupError>,
+) -> Result<(PathBuf, CliSelection), CliLookupError> {
+    if preferred == Some(BUNDLED_CLI_PREFERENCE) {
+        return bundled_cli()
+            .map(|path| (path, CliSelection::Explicit))
+            .map_or_else(standalone, Ok);
+    }
+
+    match standalone() {
+        Err(
+            error @ (CliLookupError::Missing
+            | CliLookupError::Unrunnable
+            | CliLookupError::Disabled),
+        ) => bundled_cli()
+            .map(|path| (path, CliSelection::Bundled))
+            .ok_or(error),
+        result => result,
+    }
+}
+
+pub(super) fn resolve_cli_installation(
+    tool: &str,
+    deadline: Option<CommandDeadline>,
+    preferred: Option<&str>,
+    disabled_paths: &[String],
+    bundled_cli: impl FnOnce() -> Option<PathBuf>,
+    probe: impl FnMut(&Path) -> bool,
+) -> Result<(PathBuf, CliSelection), CliLookupError> {
+    resolve_cli_with_bundled(preferred, bundled_cli, || {
+        resolve_standalone_cli(tool, deadline, preferred, disabled_paths, probe)
+    })
+}
+
+fn resolve_standalone_cli(
+    tool: &str,
+    deadline: Option<CommandDeadline>,
+    preferred: Option<&str>,
+    disabled_paths: &[String],
+    mut probe: impl FnMut(&Path) -> bool,
+) -> Result<(PathBuf, CliSelection), CliLookupError> {
+    let disabled: Vec<_> = disabled_paths
+        .iter()
+        .flat_map(|entry| {
+            let path = PathBuf::from(entry);
+            [std::fs::canonicalize(&path).ok(), Some(path)]
+                .into_iter()
+                .flatten()
+        })
+        .collect();
+    if let Some(path) = preferred.map(PathBuf::from) {
+        if is_discovered_tool_launcher(tool, &path)
+            && !disabled.contains(&path)
+            && !std::fs::canonicalize(&path).is_ok_and(|real| disabled.contains(&real))
+            && probe(&path)
+        {
+            return Ok((path, CliSelection::Explicit));
+        }
+    }
+    locate_enabled_tool(tool, deadline, &disabled, probe)
+        .map(|path| (path, CliSelection::Automatic))
+}
+
 pub(crate) fn run_detected_tool_command_with_timeout(
     tool: &str,
     args: &[&str],
@@ -222,11 +353,11 @@ pub(crate) fn run_detected_tool_command_with_timeout(
         return run_wsl_tool_command(tool, args, &distro, deadline, extra_env, working_dir);
     }
 
-    // Runtime execution only needs the default entry point. Full installation
-    // enumeration runs `--version` for every candidate and belongs to diagnostics.
     #[cfg(target_os = "windows")]
     {
-        let tool_path = locate_tool_to_run(tool, deadline)?;
+        let tool_path = locate_tool_to_run(tool, deadline, |path| {
+            cli_installation_is_runnable(path, deadline)
+        })?;
         let dir = tool_path
             .parent()
             .ok_or_else(|| format!("Invalid {tool} executable path"))?;
@@ -274,26 +405,28 @@ pub(crate) fn locate_detected_tool(tool: &str, timeout: std::time::Duration) -> 
     }
     let deadline = CommandDeadline::from_timeout(Some(timeout));
     #[cfg(target_os = "windows")]
-    let located = locate_tool_to_run(tool, deadline);
+    let located = locate_tool_to_run(tool, deadline, |_| true);
     #[cfg(not(target_os = "windows"))]
-    let located = locate_default_tool(tool, deadline);
+    let located = locate_cli_for_cc_switch(tool, deadline, |_| true);
     located.map(|_| ())
 }
 
-/// 同 [`locate_default_tool`]，只是 Claude Code 没有独立安装时退到 Claude 桌面版自带的
+/// 同 [`locate_cli_for_cc_switch`]，只是 Claude Code 没有独立安装时退到 Claude 桌面版自带的
 /// `claude.exe`（#10352）。`claude` 走到这里的只有插件页，插件在 `~/.claude` 里，桌面版和
-/// 独立 CLI 共用。不放进 `locate_default_tool`：账号登录、查额度也用它，那些不该拿桌面版的
+/// 独立 CLI 共用。不放进 `locate_cli_for_cc_switch`：账号登录、查额度也用它，那些不该拿桌面版的
 /// 文件去跑；应用页的检测、升级、卸载同样只管独立安装的 CLI（#8468）。
 #[cfg(target_os = "windows")]
 fn locate_tool_to_run(
     tool: &str,
     deadline: Option<CommandDeadline>,
+    probe: impl FnMut(&Path) -> bool,
 ) -> Result<std::path::PathBuf, String> {
-    locate_default_tool(tool, deadline).or_else(|error| {
-        if tool == "claude" && error == "claude is not installed" {
-            crate::claude_desktop_config::bundled_claude_code_cli().ok_or(error)
+    locate_cli_for_cc_switch_typed(tool, deadline, probe).or_else(|error| {
+        if tool == "claude" && matches!(error, CliLookupError::Missing) {
+            crate::claude_desktop_config::bundled_claude_code_cli()
+                .ok_or_else(|| error.into_message(tool))
         } else {
-            Err(error)
+            Err(error.into_message(tool))
         }
     })
 }
@@ -320,7 +453,9 @@ pub(crate) fn detected_tool_command(
 
     #[cfg(target_os = "windows")]
     {
-        let tool_path = locate_default_tool(tool, deadline)?;
+        let tool_path = locate_cli_for_cc_switch(tool, deadline, |path| {
+            cli_installation_is_runnable(path, deadline)
+        })?;
         let dir = tool_path
             .parent()
             .ok_or_else(|| format!("Invalid {tool} executable path"))?;
@@ -338,7 +473,9 @@ fn detected_unix_tool_command(
     args: &[&str],
     deadline: Option<CommandDeadline>,
 ) -> Result<std::process::Command, String> {
-    let tool_path = locate_default_tool(tool, deadline)?;
+    let tool_path = locate_cli_for_cc_switch(tool, deadline, |path| {
+        cli_installation_is_runnable(path, deadline)
+    })?;
     let dir = tool_path
         .parent()
         .ok_or_else(|| format!("Invalid {tool} executable path"))?;
@@ -353,6 +490,10 @@ fn detected_unix_tool_command(
         .env("PATH", prepend_search_dir_to_path(dir, &path));
     if let Some(env) = login_env {
         apply_login_shell_vars(&mut cmd, &env.vars);
+    }
+    if verified_volta_manager(&tool_path).is_some() {
+        let root = effective_volta_home().ok_or("Cannot verify the configured Volta home")?;
+        cmd.env("VOLTA_HOME", root);
     }
     isolate_child_process_group(&mut cmd);
     Ok(cmd)
@@ -452,6 +593,7 @@ fn build_wsl_env_argv(extra_env: &[(&str, String)]) -> Result<Vec<String>, Strin
                 | "CODEX_HOME"
                 | "CLAUDE_CONFIG_DIR"
                 | "GROK_HOME"
+                | "MINIMAX_DATA_DIR"
                 | AGY_CONFIG_DIR_ENV
                 | "OPENCLAW_STATE_DIR"
                 | "OPENCLAW_CONFIG_PATH"
@@ -484,7 +626,7 @@ fn wsl_tool_invocation(tool: &str, args: &[&str], agy_config_dir: bool) -> Strin
         .to_string()
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 fn build_wsl_tool_command(
     tool: &str,
     args: &[&str],
@@ -505,6 +647,28 @@ fn build_wsl_tool_command(
         "command -v timeout >/dev/null 2>&1 || {{ echo 'timeout is required for bounded CLI execution' >&2; exit 127; }}; exec timeout --signal=TERM --kill-after=1s {timeout_arg} sh -c {}",
         shell_single_quote(&command)
     ))
+}
+
+/// `wsl.exe` 的参数。必须用 `--exec`：`--` 会把后面整行先交给发行版默认 shell 的
+/// `$SHELL -c` 解析一遍，`command` 里只在内层定义的 `$flag` 被提前展开成空串，恒定退出 127（#10371）。
+/// 默认 shell 本来就不是以登录方式跑的，`$SHELL` 由 WSL 设好，rc 文件由 `command` 里的 `-lic` 读，
+/// 去掉这一层不影响找工具。
+#[cfg(any(target_os = "windows", test))]
+fn wsl_tool_args(
+    distro: &str,
+    linux_working_dir: &str,
+    env_argv: &[String],
+    command: &str,
+) -> Vec<String> {
+    let mut args: Vec<String> = ["-d", distro, "--cd", linux_working_dir, "--exec"]
+        .map(String::from)
+        .into();
+    if !env_argv.is_empty() {
+        args.push("env".to_string());
+        args.extend_from_slice(env_argv);
+    }
+    args.extend(["sh", "-c", command].map(String::from));
+    args
 }
 
 #[cfg(target_os = "windows")]
@@ -530,22 +694,16 @@ fn run_wsl_tool_command(
     let env_argv = build_wsl_env_argv(extra_env).map_err(|e| format!("[WSL:{distro}] {e}"))?;
 
     let mut cmd = Command::new("wsl.exe");
-    cmd.arg("-d")
-        .arg(distro)
-        .arg("--cd")
-        .arg(linux_working_dir)
-        .arg("--");
-    if !env_argv.is_empty() {
-        cmd.arg("env");
-        for item in &env_argv {
-            cmd.arg(item);
-        }
-    }
-    cmd.args(["sh", "-c", &command])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.args(wsl_tool_args(
+        distro,
+        &linux_working_dir,
+        &env_argv,
+        &command,
+    ))
+    .creation_flags(CREATE_NO_WINDOW)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
     let child = cmd
         .spawn()
         .map_err(|e| format!("[WSL:{distro}] failed to run {tool}: {e}"))?;
@@ -569,6 +727,40 @@ fn run_wsl_tool_command(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn antigravity_model_discovery_respects_disabled_cli_installations() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = crate::test_support::TestHome::new();
+        let cli = home.path().join(".local/bin/agy");
+        std::fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        let marker = home.path().join("model-command-ran");
+        std::fs::write(&cli, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let installs = serde_json::to_value(
+            crate::commands::tool_discovery::list_tool_install_locations("agy"),
+        )
+        .unwrap();
+        assert!(installs
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|install| install["path"].as_str() == cli.to_str()));
+        for install in installs.as_array().unwrap() {
+            crate::settings::set_cli_installation_policy(
+                "agy".into(),
+                Some(install["path"].as_str().unwrap().into()),
+                Some(false),
+            )
+            .unwrap();
+        }
+        assert!(crate::commands::model_fetch::get_agy_models(None, None)
+            .await
+            .is_err());
+        assert!(!marker.exists());
+    }
+
     use super::*;
 
     #[cfg(unix)]
@@ -600,6 +792,106 @@ mod tests {
             wsl_tool_invocation("codex", &args, false),
             "codex plugin list --json"
         );
+    }
+
+    /// `wsl.exe --exec` 直接 exec 后面的参数：这里照样跑一遍，登录 shell 和 `timeout` 用假的，
+    /// 覆盖插件页的真实形态（带环境变量、带超时）。
+    #[cfg(unix)]
+    #[test]
+    fn wsl_tool_args_run_the_tool_without_the_default_shell() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        for (name, script) in [
+            // 不认 -lic 的登录 shell，顺带覆盖换 flag 重试
+            (
+                "login-shell",
+                "#!/bin/sh\n[ \"$1\" = -lc ] || exit 2\nexec /bin/sh -c \"$2\"\n",
+            ),
+            ("timeout", "#!/bin/sh\nshift 3\nexec \"$@\"\n"),
+            (
+                "codex",
+                "#!/bin/sh\nprintf '%s\\n' \"$CODEX_HOME\" \"$@\"\n",
+            ),
+        ] {
+            let path = root.path().join(name);
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let deadline = CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(30)));
+        let command =
+            build_wsl_tool_command("codex", &["plugin", "list", "--json"], deadline, false)
+                .unwrap();
+        let env = ["CODEX_HOME=/home/Jane Doe/$x/.codex".to_string()];
+        let args = wsl_tool_args("Ubuntu", "/home/jane", &env, &command);
+        assert_eq!(
+            args[..6],
+            ["-d", "Ubuntu", "--cd", "/home/jane", "--exec", "env"]
+        );
+
+        let output = std::process::Command::new(&args[5])
+            .args(&args[6..])
+            .env("SHELL", root.path().join("login-shell"))
+            .env("PATH", format!("{}:/usr/bin:/bin", root.path().display()))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "/home/Jane Doe/$x/.codex\nplugin\nlist\n--json\n"
+        );
+    }
+
+    /// CI 的 WSL2 契约步骤真跑一遍 `wsl.exe`，用每个发行版都有的 `printenv` 代替 CLI。
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "requires a real WSL2 distro in CC_SWITCH_WSL_DISTRO"]
+    fn wsl2_runs_tool_through_login_shell() {
+        let distro = std::env::var("CC_SWITCH_WSL_DISTRO").expect("WSL distro");
+        let config_dir = format!(r"\\wsl.localhost\{distro}\home\Jane Doe\$x\.codex");
+        let output = run_wsl_tool_command(
+            "printenv",
+            &["CODEX_HOME"],
+            &distro,
+            CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(60))),
+            &[("CODEX_HOME", config_dir)],
+            Path::new(&format!(r"\\wsl.localhost\{distro}\tmp")),
+        )
+        .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        // 登录 shell 的启动文件可能先打印欢迎语，只看最后一行
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).lines().last(),
+            Some("/home/Jane Doe/$x/.codex"),
+            "{output:?}"
+        );
+    }
+
+    #[test]
+    fn bundled_cli_is_selectable_and_replaces_disabled_standalone_cli() {
+        let bundled = || Some(PathBuf::from("/official/codex"));
+        let standalone = || Ok((PathBuf::from("/standalone/codex"), CliSelection::Automatic));
+        assert!(matches!(
+            resolve_cli_with_bundled(None, bundled, standalone),
+            Ok((path, CliSelection::Automatic)) if path == Path::new("/standalone/codex")
+        ));
+        assert!(matches!(
+            resolve_cli_with_bundled(Some(BUNDLED_CLI_PREFERENCE), bundled, || panic!("explicit bundled choice must skip standalone lookup")),
+            Ok((path, CliSelection::Explicit)) if path == Path::new("/official/codex")
+        ));
+        assert!(matches!(
+            resolve_cli_with_bundled(None, bundled, || Err(CliLookupError::Disabled)),
+            Ok((path, CliSelection::Bundled)) if path == Path::new("/official/codex")
+        ));
+        assert!(matches!(
+            resolve_cli_with_bundled(None, || None, || Err(CliLookupError::Disabled)),
+            Err(CliLookupError::Disabled)
+        ));
+        assert!(matches!(
+            resolve_cli_with_bundled(Some(BUNDLED_CLI_PREFERENCE), || None, standalone),
+            Ok((_, CliSelection::Automatic))
+        ));
     }
 
     /// 超时击杀路径：挂死的子进程到点被整组击杀、wait 返回超时错误而非永等。
@@ -645,6 +937,10 @@ mod tests {
             ),
             ("GROK_HOME", r"\\wsl$\Ubuntu\home\jane\.grok".to_string()),
             (
+                "MINIMAX_DATA_DIR",
+                r"\\wsl$\Ubuntu\home\jane\.minimax".to_string(),
+            ),
+            (
                 AGY_CONFIG_DIR_ENV,
                 r"\\wsl$\Ubuntu\home\Jane Doe\custom 'gemini'".to_string(),
             ),
@@ -665,6 +961,7 @@ mod tests {
                 "CODEX_HOME=/home/jane/.codex".to_string(),
                 "CLAUDE_CONFIG_DIR=/home/jane/claude-alt".to_string(),
                 "GROK_HOME=/home/jane/.grok".to_string(),
+                "MINIMAX_DATA_DIR=/home/jane/.minimax".to_string(),
                 "CC_SWITCH_AGY_CONFIG_DIR=/home/Jane Doe/custom 'gemini'".to_string(),
                 "OPENCLAW_STATE_DIR=/home/jane/.openclaw".to_string(),
                 "OPENCLAW_CONFIG_PATH=/home/jane/.openclaw/openclaw.json".to_string(),

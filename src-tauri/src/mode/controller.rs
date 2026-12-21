@@ -45,7 +45,7 @@ use super::contract;
 use super::current::{self, Purpose};
 use super::operation;
 use super::stack::{self, StackModel, StackView};
-use super::state::{op, Contract, Mode, ModeState, PendingTarget, StackState};
+use super::state::{self, op, Contract, Mode, ModeState, PendingTarget, StackState};
 
 /// 有路由模式的应用（[`AppSpec::route_mode`](crate::app_config::AppSpec::route_mode)）：本地路由的
 /// 在前（含 Antigravity），Claude Desktop 在后（它经同一个路由服务转发，只是没有故障转移）。
@@ -274,11 +274,16 @@ const CLAUDE_STACK_ANY_MEMBER_SWITCHES: &[&str] = &[
     "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
     "CLAUDE_CODE_DISABLE_ARTIFACT",
     "CLAUDE_CODE_AUTO_MODE_SERVER",
+    // Claude Code 2.1.304 起默认开，不写等于开：要关的那家写的 "false" 必须传出去。
+    "ENABLE_TOOL_SEARCH",
 ];
 
-/// 打开某个功能的兼容开关：每一家都开了才开，有一家没开就去掉。
+/// 上面这些里写成「关」才是关掉功能的；其余是 `DISABLE_*`，写成「开」才是关掉。
+const CLAUDE_STACK_OFF_WHEN_FALSE: &[&str] =
+    &["CLAUDE_CODE_AUTO_MODE_SERVER", "ENABLE_TOOL_SEARCH"];
+
+/// 打开某个功能的兼容开关（经网关时默认关）：每一家都开了才开，有一家没开就去掉。
 const CLAUDE_STACK_ALL_MEMBER_SWITCHES: &[&str] = &[
-    "ENABLE_TOOL_SEARCH",
     "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT",
     "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING",
 ];
@@ -297,10 +302,10 @@ fn env_switch_on(value: &Value) -> Option<bool> {
     }
 }
 
-/// 这一家要的是关掉功能的那一边：`CLAUDE_CODE_AUTO_MODE_SERVER` 设成关，其余开关设成开。
+/// 这一家要的是关掉功能的那一边（见 [`CLAUDE_STACK_OFF_WHEN_FALSE`]）。
 fn asks_to_turn_off(key: &str, value: &Value) -> bool {
     let on = env_switch_on(value);
-    if key == "CLAUDE_CODE_AUTO_MODE_SERVER" {
+    if CLAUDE_STACK_OFF_WHEN_FALSE.contains(&key) {
         on == Some(false)
     } else {
         on == Some(true)
@@ -1334,6 +1339,28 @@ pub async fn set_route(
     })
 }
 
+/// Replace a removed account's route while holding the switch lock. Only Codex can
+/// route a native login. Older unsupported official routes must return to direct mode.
+pub(crate) async fn replace_removed_account_route_locked(
+    state: &AppState,
+    app: &AppType,
+    native: &Provider,
+) -> Result<(), String> {
+    let store = DeviceStore::for_device();
+    let mut mode = state::mode_state(&store, app.as_str()).map_err(err)?;
+    let routable =
+        crate::services::provider::official_provider_supports_proxy_takeover(app, native);
+    if mode.is_proxy() {
+        if routable {
+            return switch_route_locked(state, app, native).await.map(|_| ());
+        }
+        exit_locked(state, app, false)?;
+        mode = state::mode_state(&store, app.as_str()).map_err(err)?;
+    }
+    mode.proxy_route = routable.then(|| native.id.clone());
+    commit_state(state, app, &PendingTarget::mode(mode))
+}
+
 /// 代理模式下不能切到不支持代理的官方供应商（Codex 官方账号走客户端自己的登录，除外）。
 pub fn reject_unsupported_official(app: &AppType, provider: &Provider) -> Result<(), String> {
     let official = match app {
@@ -1429,6 +1456,19 @@ pub async fn set_stack_member(
     provider_id: &str,
     enabled: bool,
 ) -> Result<Option<&'static str>, StackWriteError> {
+    let _guard = state.proxy_service.lock_switch_for_app(app.as_str()).await;
+    set_stack_member_holding_lock(state, app, provider_id, enabled).await
+}
+
+/// [`set_stack_member`] 的持锁版：调用方已经持有这个应用的切换锁。Antigravity 删供应商时
+/// 拿着原生锁（`services::provider::lock_native_provider_operations`），它就是这把切换锁，
+/// 锁不可重入，再走 [`set_stack_member`] 会永远等下去（#10426）。
+pub(crate) async fn set_stack_member_holding_lock(
+    state: &AppState,
+    app: &AppType,
+    provider_id: &str,
+    enabled: bool,
+) -> Result<Option<&'static str>, StackWriteError> {
     if !app.spec().stack {
         return Err(StackWriteError::unchanged(format!(
             "{} 不支持聚合的模型 ({} does not support aggregated models)",
@@ -1436,9 +1476,7 @@ pub async fn set_stack_member(
             app.as_str()
         )));
     }
-    let _guard = lock_settled(state, app)
-        .await
-        .map_err(|error| StackWriteError::unchanged(error.to_string()))?;
+    settle_locked(state, app).map_err(|error| StackWriteError::unchanged(error.to_string()))?;
     if let Err(message) = set_stack_member_locked(state, app, provider_id, enabled).await {
         let partial = operation::pending_published(&DeviceStore::for_device(), app.as_str())
             .unwrap_or_else(|error| {
@@ -1570,9 +1608,20 @@ pub fn stack_views(state: &AppState, app: &AppType) -> Result<StackView, String>
         _ => (None, Vec::new()),
     };
     // 名单里每一家都列上（含路由那家）：切换到聚合的确认框里还能换默认那家，由前端按默认
-    // 那家去掉它的模型（默认那家不发布 `ccs-*` 模型，选了也写不进去）。
+    // 那家去掉它的 `ccs-*` 模型；官方默认供应商的原生模型保留。
     let subagent_models = match app {
-        AppType::Codex => codex_direct::stack_subagent_choices(&members),
+        AppType::Codex => {
+            let mut choices = codex_direct::stack_subagent_choices(&members);
+            if stack.enabled {
+                if let Some(route) = route {
+                    if let Some(provider) = state.db.get_provider_by_id(route, app).map_err(err)? {
+                        choices
+                            .extend(codex_direct::published_official_subagent_choices(&provider));
+                    }
+                }
+            }
+            choices
+        }
         _ => Vec::new(),
     };
     Ok(StackView {
@@ -1596,9 +1645,10 @@ pub async fn stack_view_with_clients(state: &AppState, app: &AppType) -> Result<
     if matches!(app, AppType::Codex) {
         let check_catalog = view.notice != Some("routeOwnsCatalog");
         (view.stale_clients, view.stale_revision) = codex_direct::off_runtime(move || {
-            let stale =
-                codex_client_catalog::stale_clients(&DeviceStore::for_device(), check_catalog);
-            let revision = stale.map(|_| codex_client_catalog::revision());
+            let store = DeviceStore::for_device();
+            let stale = codex_client_catalog::stale_clients(&store, check_catalog);
+            // `stale_clients` 先记下这一代，revision 再读它的开始时间。
+            let revision = stale.map(|_| codex_client_catalog::revision(&store));
             (stale, revision)
         })
         .await
@@ -1701,28 +1751,36 @@ pub async fn resync_codex_proxy(state: &AppState) -> Result<(), String> {
 }
 
 /// 路由供应商的行或代理地址变了：按新契约重写客户端（契约没变就什么都不做）。调用方
-/// 持有切换锁。
-pub async fn resync_route_locked(state: &AppState, app: &AppType) -> Result<(), String> {
+/// 持有切换锁。返回客户端配置文件是否发生变化。
+pub async fn resync_route_locked(state: &AppState, app: &AppType) -> Result<bool, String> {
     let Some((_, route)) = attached_route(state, app)? else {
-        return Ok(());
+        return Ok(false);
     };
-    switch_route_locked(state, app, &route).await.map(|_| ())
+    switch_route_locked(state, app, &route)
+        .await
+        .map(|result| result.client_config_changed)
 }
 
 /// 代理模式下存好了 `provider` 的行：它是代理路由时按新行重写代理契约；在 Stack 名单里时，
 /// 它发布的模型、窗口在契约里，按当前路由重算。契约没变就不碰客户端文件，其余情况什么
-/// 都不做。调用方持有切换锁。
+/// 都不做。调用方持有切换锁。返回客户端配置是否发生变化（Antigravity 路由模式切换模型
+/// 表也视为需要重启桌面端）。
 pub async fn resync_saved_row_locked(
     state: &AppState,
     app: &AppType,
     provider: &Provider,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let mode = current::mode_state(app);
     if !mode.is_proxy() {
-        return Ok(());
+        return Ok(false);
     }
     if mode.routes_to(&provider.id) {
-        return switch_route_locked(state, app, provider).await.map(|_| ());
+        return switch_route_locked(state, app, provider)
+            .await
+            .map(|result| {
+                result.client_config_changed
+                    || (*app == AppType::Agy && result.kind == RouteSwitchKind::Route)
+            });
     }
     let in_stack = stack::is_member(app, &provider.id).unwrap_or_else(|error| {
         log::warn!("读取 {} 的 Stack 模型失败: {error}", app.as_str());
@@ -1731,12 +1789,12 @@ pub async fn resync_saved_row_locked(
     if in_stack {
         return resync_route_locked(state, app).await;
     }
-    Ok(())
+    Ok(false)
 }
 
 pub async fn resync_route(state: &AppState, app: &AppType) -> Result<(), String> {
     let _guard = lock_settled(state, app).await.map_err(|e| e.to_string())?;
-    resync_route_locked(state, app).await
+    resync_route_locked(state, app).await.map(|_| ())
 }
 
 /// 后台检查（CC Switch 启动时和之后每 15 分钟）：Codex 官方做路由、发布了 Stack 模型时，
@@ -1770,16 +1828,30 @@ async fn refresh_codex_official_models(state: &AppState) {
     .await;
 }
 
-/// 缓存里的官方列表比客户端文件新：按当前路由重写（契约没变就什么都不做）。失败时标记
-/// 放回去，下一个检查点再试。
+/// 缓存里的官方列表比客户端文件新：代理模式按当前路由重写（契约没变就什么都不做），直连
+/// 只重写模型目录。失败时标记放回去，下一个检查点再试。
 pub async fn resync_codex_if_behind(state: &AppState) {
     if !codex_official_models::take_client_behind() {
         return;
     }
-    if let Err(error) = resync_route(state, &AppType::Codex).await {
+    if let Err(error) = resync_codex_models(state).await {
         codex_official_models::mark_client_behind();
         log::warn!("Codex 官方模型列表更新后重写客户端文件失败，下次检查再试: {error}");
     }
+}
+
+async fn resync_codex_models(state: &AppState) -> Result<(), String> {
+    let app = AppType::Codex;
+    let _guard = lock_settled(state, &app).await.map_err(err)?;
+    if current::is_proxy(&app) {
+        return resync_route_locked(state, &app).await.map(|_| ());
+    }
+    let Some(provider) = direct_provider(state, &app)? else {
+        return Ok(());
+    };
+    codex_direct::refresh_catalog(&state.db, &provider)
+        .map(|_| ())
+        .map_err(err)
 }
 
 /// 现在（代理模式、接着、官方做路由、发布了 Stack 模型时）Codex 会用的登录。

@@ -38,7 +38,11 @@ pub(crate) fn sync_workbuddy_usage(
     db: &Database,
     cursors: &crate::services::session_usage::SyncCursors,
 ) -> Result<SessionSyncResult, AppError> {
-    sync_projects_with_cursors(db, &workbuddy::projects_dir(), cursors)
+    let mut result = SessionSyncResult::default();
+    for projects in workbuddy::session_roots() {
+        result.merge(sync_projects_with_cursors(db, &projects, cursors)?);
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -205,6 +209,7 @@ fn sync_file(
                 INPUT_TOKEN_SEMANTICS_FRESH,
             ],
         )?;
+        Database::apply_session_peak_pricing(&tx, &entry.request_id, &entry.model, None, None)?;
         result.imported += 1;
     }
     update_sync_state_on_conn(&tx, key, modified, bytes)?;

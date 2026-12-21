@@ -1,0 +1,463 @@
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import { useQuery } from "@tanstack/react-query";
+import { settingsApi, type AppId } from "@/lib/api";
+import type {
+  ToolInstallationOverview,
+  ToolInstallationReport,
+} from "@/lib/api/settings";
+import { providersApi } from "@/lib/api/providers";
+import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
+import { orderAppIds } from "@/config/appConfig";
+import { APP_IDS } from "@/config/appSpecs";
+import { qoderEdition, qoderToolId } from "@/config/qoder";
+import { workbuddyEdition, type WorkBuddyEdition } from "@/config/workbuddy";
+import { writeLocalCache } from "@/lib/localCache";
+import type { Settings } from "@/types";
+import {
+  ensureInstallReportsLoaded,
+  TOOL_APP_IDS,
+  TOOL_NAMES,
+  useToolInstallState,
+  type ToolName,
+  type ToolVersion,
+} from "@/components/apps/useToolManagement";
+
+/**
+ * WorkBuddy、ZCode 没有命令可探。「接入」看配置文件在不在；「装没装」认应用本体或配置文件：
+ * 装了没打开过时还没有配置文件，装在别处（或 Linux 上）时查不到应用本体。
+ */
+export async function getDesktopAppStatus(
+  app: "workbuddy" | "zcode",
+  edition?: WorkBuddyEdition,
+) {
+  const [config, detected, official] = await Promise.all([
+    settingsApi.getConfigStatus(app, edition),
+    settingsApi.isDesktopAppInstalled(app, edition),
+    edition
+      ? (settingsApi.getOfficialWorkbuddyInstallation?.(edition) ?? null)
+      : null,
+  ]);
+  const appFound = detected || !!official;
+  return {
+    connected: config.exists,
+    installed: config.exists || appFound,
+    appFound,
+    official,
+  };
+}
+
+// 列表分组可以参考配置，下载入口和已安装标记只看当前版本的应用本体。
+export function useWorkbuddyStatus(
+  edition: WorkBuddyEdition,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: ["config-status", "workbuddy", edition],
+    queryFn: () => getDesktopAppStatus("workbuddy", edition),
+    staleTime: 30_000,
+    enabled,
+  });
+}
+
+const INSTALLED_APPS_CACHE_KEY = "installed-apps";
+const INSTALLED_APPS_STORAGE_KEY = `cc-switch-cache:${INSTALLED_APPS_CACHE_KEY}`;
+const installedAppsListeners = new Set<() => void>();
+let lastRawInstalledCache: string | null = null;
+let lastParsedInstalledCache: Partial<Record<AppId, boolean>> | undefined;
+
+function getInstalledAppsCacheSnapshot():
+  | Partial<Record<AppId, boolean>>
+  | undefined {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(INSTALLED_APPS_STORAGE_KEY);
+  } catch {
+    raw = null;
+  }
+  if (raw === lastRawInstalledCache) {
+    return lastParsedInstalledCache;
+  }
+  lastRawInstalledCache = raw;
+  if (!raw) {
+    lastParsedInstalledCache = undefined;
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    lastParsedInstalledCache =
+      parsed && typeof parsed === "object"
+        ? (parsed as Partial<Record<AppId, boolean>>)
+        : undefined;
+  } catch {
+    lastParsedInstalledCache = undefined;
+  }
+  return lastParsedInstalledCache;
+}
+
+function subscribeInstalledAppsCache(listener: () => void): () => void {
+  installedAppsListeners.add(listener);
+  return () => {
+    installedAppsListeners.delete(listener);
+  };
+}
+
+const CLI_TOOL_BY_APP = Object.fromEntries(
+  TOOL_NAMES.filter((tool) => tool !== "qoder" && tool !== "qodercn").map(
+    (tool) => [TOOL_APP_IDS[tool], tool],
+  ),
+) as Partial<Record<AppId, ToolName>>;
+
+/** 本机有这个命令行应用：探到了版本、装了但跑不起来，或安装清单里有安装位置（和「卸载」出现的条件一致）。 */
+export function isToolPresent(
+  info:
+    | {
+        version?: string | null;
+        installed_but_broken?: boolean;
+        desktop_installation?: unknown;
+      }
+    | undefined,
+  report:
+    | Pick<ToolInstallationOverview, "installs">
+    | Pick<ToolInstallationReport, "installs">
+    | undefined,
+): boolean {
+  return Boolean(
+    info?.version ||
+      info?.installed_but_broken ||
+      info?.desktop_installation ||
+      (report?.installs?.length ?? 0) > 0,
+  );
+}
+
+/** 缓存最近一次完整解析到的应用安装状态，供冷启动首屏对齐「应用」页顺序并通知已挂载订阅方。 */
+export function writeInstalledAppsCache(
+  installedByApp: Partial<Record<AppId, boolean>>,
+): void {
+  const normalized: Partial<Record<AppId, boolean>> = {};
+  for (const app of APP_IDS) {
+    const value = installedByApp[app];
+    if (typeof value === "boolean") {
+      normalized[app] = value;
+    }
+  }
+  const serialized = JSON.stringify(normalized);
+  let currentRaw: string | null = null;
+  try {
+    currentRaw = localStorage.getItem(INSTALLED_APPS_STORAGE_KEY);
+  } catch {
+    currentRaw = null;
+  }
+  if (currentRaw === serialized) {
+    return;
+  }
+  writeLocalCache(INSTALLED_APPS_CACHE_KEY, normalized);
+  lastRawInstalledCache = serialized;
+  lastParsedInstalledCache = normalized;
+  installedAppsListeners.forEach((listener) => listener());
+}
+
+export function resolveCliInstalledStatus(
+  tool: ToolName,
+  ctx: {
+    toolVersionByName: ReadonlyMap<string, ToolVersion>;
+    overviews: Partial<Record<ToolName, ToolInstallationOverview>> | null;
+    installReports: Partial<
+      Record<ToolName, ToolInstallationReport | ToolInstallationOverview>
+    > | null;
+  },
+): boolean | null {
+  const info = ctx.toolVersionByName.get(tool);
+  const overview = ctx.overviews?.[tool];
+  const report = ctx.installReports?.[tool];
+  const reportIsWsl = Boolean(report && "is_wsl" in report && report.is_wsl);
+  if (overview && !overview.is_wsl) {
+    return (
+      Boolean(overview.desktop_installed) ||
+      overview.installs.length > 0 ||
+      isToolPresent(info, report)
+    );
+  }
+  if (report && !overview?.is_wsl && !reportIsWsl) {
+    return report.installs.length > 0 || isToolPresent(info, report);
+  }
+  if (!info) {
+    // 版本结果逐个写入；别的工具先返回不能说明当前工具已完成探测。
+    // 尤其 WSL 不能靠本机安装清单判断，未知时继续沿用缓存。
+    return null;
+  }
+  return isToolPresent(info, report);
+}
+
+function resolveAppInstalledStatus(
+  app: AppId,
+  ctx: {
+    toolVersionByName: ReadonlyMap<string, ToolVersion>;
+    overviews: Partial<Record<ToolName, ToolInstallationOverview>> | null;
+    installReports: Partial<
+      Record<ToolName, ToolInstallationReport | ToolInstallationOverview>
+    > | null;
+    qoderTool: ToolName;
+    desktopInstalled: boolean | null;
+    workbuddyInstalled: boolean | null;
+    zcodeInstalled: boolean | null;
+    agyDesktopInstalled: boolean | null;
+    dshDesktopInstalled: boolean | null;
+  },
+): boolean | null {
+  if (app === "claude-desktop") return ctx.desktopInstalled;
+  if (app === "workbuddy") return ctx.workbuddyInstalled;
+  if (app === "zcode") return ctx.zcodeInstalled;
+
+  const tool: ToolName | undefined =
+    app === "qoder" ? ctx.qoderTool : CLI_TOOL_BY_APP[app];
+  if (!tool) return null;
+
+  if (app === "qoder") {
+    const otherQoderTool: ToolName =
+      ctx.qoderTool === "qoder" ? "qodercn" : "qoder";
+    if (resolveCliInstalledStatus(otherQoderTool, ctx) === true) {
+      return true;
+    }
+  }
+
+  const cliInstalled = resolveCliInstalledStatus(tool, ctx);
+
+  if (tool === "agy") {
+    if (cliInstalled === true) return true;
+    if (ctx.agyDesktopInstalled === null || cliInstalled === null) return null;
+    return ctx.agyDesktopInstalled;
+  }
+  if (tool === "dsh") {
+    if (cliInstalled === true) return true;
+    if (ctx.dshDesktopInstalled === null || cliInstalled === null) return null;
+    return ctx.dshDesktopInstalled;
+  }
+  return cliInstalled;
+}
+
+export interface AppDisplayOrderResult {
+  orderedApps: AppId[];
+  installedApps: AppId[];
+  notInstalledApps: AppId[];
+  hasInstalledGrouping: boolean;
+}
+
+/**
+ * 全应用统一排序：与「应用」页保持完全一致。
+ * 先按 `settings.appOrder` 排基准顺序；在安装状态已解析（或有本地缓存）时，
+ * 已安装应用排在前面、未安装应用排在后面，各自内部保持 `appOrder` 的相对次序。
+ */
+export function useAppDisplayOrder(
+  settings?: Pick<
+    Settings,
+    "appOrder" | "qoderEdition" | "workbuddyEdition" | "language"
+  > | null,
+  language?: string,
+  options?: { workbuddyStatusEnabled?: boolean },
+): AppDisplayOrderResult {
+  const inTauri = typeof isTauri === "function" && isTauri();
+  const { installReports, overviews, toolVersionsCache } =
+    useToolInstallState();
+
+  useEffect(() => {
+    if (inTauri) {
+      void ensureInstallReportsLoaded();
+    }
+  }, [inTauri]);
+
+  const { data: desktopStatus, isPending: isDesktopStatusPending } = useQuery({
+    queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
+    queryFn: () =>
+      typeof providersApi?.getClaudeDesktopStatus === "function"
+        ? providersApi.getClaudeDesktopStatus()
+        : Promise.resolve({
+            supported: false,
+            installed: false,
+            configured: false,
+          }),
+    staleTime: 30_000,
+    enabled: inTauri,
+  });
+
+  const wbEdition = workbuddyEdition(settings, language);
+  const workbuddyAllowed = options?.workbuddyStatusEnabled ?? true;
+  const workbuddyStatusEnabled = inTauri && workbuddyAllowed;
+
+  const { data: workbuddyStatus, isPending: isWorkbuddyStatusPending } =
+    useWorkbuddyStatus(wbEdition, workbuddyStatusEnabled);
+
+  const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
+    queryKey: ["config-status", "zcode"],
+    queryFn: () => getDesktopAppStatus("zcode"),
+    staleTime: 30_000,
+    enabled: inTauri,
+  });
+
+  const { data: officialClaude, isPending: isOfficialClaudePending } = useQuery(
+    {
+      queryKey: ["official-claude-desktop-installation"],
+      queryFn: () =>
+        typeof settingsApi?.getOfficialClaudeDesktopInstallation === "function"
+          ? settingsApi.getOfficialClaudeDesktopInstallation()
+          : Promise.resolve(null),
+      staleTime: 30_000,
+      enabled: inTauri,
+    },
+  );
+
+  const { data: agyDesktopStatus, isPending: isAgyDesktopStatusPending } =
+    useQuery({
+      queryKey: ["agy-desktop-status"],
+      queryFn: () =>
+        typeof settingsApi?.getAgyDesktopStatus === "function"
+          ? settingsApi.getAgyDesktopStatus()
+          : Promise.resolve({
+              supported: false,
+              installed: false,
+              version: null,
+              installPath: null,
+            }),
+      staleTime: 30_000,
+      enabled: inTauri,
+    });
+
+  const { data: dshDesktopStatus, isPending: isDshDesktopStatusPending } =
+    useQuery({
+      queryKey: ["dsh-desktop-status"],
+      queryFn: () => settingsApi.getDshDesktopStatus(),
+      staleTime: 30_000,
+      enabled: inTauri,
+    });
+
+  const edition = qoderEdition(settings, language);
+  const qoderTool = qoderToolId(edition);
+  const appOrder = settings?.appOrder;
+
+  const baseOrder = useMemo(() => orderAppIds(appOrder), [appOrder]);
+
+  const toolVersionByName = useMemo(
+    () =>
+      new Map((toolVersionsCache?.data ?? []).map((tool) => [tool.name, tool])),
+    [toolVersionsCache],
+  );
+
+  const desktopInstalled = officialClaude
+    ? true
+    : desktopStatus !== undefined && officialClaude !== undefined
+      ? Boolean(desktopStatus.installed)
+      : !inTauri || isDesktopStatusPending || isOfficialClaudePending
+        ? null
+        : false;
+  const workbuddyInstalled = !workbuddyAllowed
+    ? null
+    : (workbuddyStatus?.installed ??
+      (!inTauri || isWorkbuddyStatusPending ? null : false));
+  const zcodeInstalled =
+    zcodeStatus !== undefined
+      ? Boolean(zcodeStatus.installed)
+      : !inTauri || isZcodeStatusPending
+        ? null
+        : false;
+  const agyDesktopInstalled =
+    agyDesktopStatus !== undefined
+      ? Boolean(agyDesktopStatus.installed)
+      : !inTauri || isAgyDesktopStatusPending
+        ? null
+        : false;
+  const dshDesktopInstalled =
+    dshDesktopStatus !== undefined
+      ? Boolean(dshDesktopStatus.installed)
+      : !inTauri || isDshDesktopStatusPending
+        ? null
+        : false;
+
+  const liveMap = useMemo(() => {
+    const map: Partial<Record<AppId, boolean | null>> = {};
+    for (const app of baseOrder) {
+      map[app] = resolveAppInstalledStatus(app, {
+        toolVersionByName,
+        overviews,
+        installReports,
+        qoderTool,
+        desktopInstalled,
+        workbuddyInstalled,
+        zcodeInstalled,
+        agyDesktopInstalled,
+        dshDesktopInstalled,
+      });
+    }
+    return map;
+  }, [
+    agyDesktopInstalled,
+    baseOrder,
+    desktopInstalled,
+    dshDesktopInstalled,
+    installReports,
+    overviews,
+    qoderTool,
+    toolVersionByName,
+    workbuddyInstalled,
+    zcodeInstalled,
+  ]);
+
+  const liveResolvedKey = useMemo(() => {
+    if (baseOrder.some((app) => liveMap[app] === null)) return null;
+    return baseOrder.map((app) => `${app}:${liveMap[app] ? 1 : 0}`).join(",");
+  }, [baseOrder, liveMap]);
+
+  const lastWrittenKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!liveResolvedKey || lastWrittenKeyRef.current === liveResolvedKey) {
+      return;
+    }
+    lastWrittenKeyRef.current = liveResolvedKey;
+    const payload: Partial<Record<AppId, boolean>> = {};
+    for (const app of baseOrder) {
+      payload[app] = liveMap[app] === true;
+    }
+    writeInstalledAppsCache(payload);
+  }, [baseOrder, liveMap, liveResolvedKey]);
+
+  const cachedInstalled = useSyncExternalStore(
+    subscribeInstalledAppsCache,
+    getInstalledAppsCacheSnapshot,
+  );
+  const mergedCacheKey = baseOrder
+    .map((app) => {
+      const value = liveMap[app] ?? cachedInstalled?.[app] ?? null;
+      return `${app}:${value === null ? "?" : value ? 1 : 0}`;
+    })
+    .join(",");
+
+  return useMemo(() => {
+    const merged: Partial<Record<AppId, boolean>> = {};
+    let allResolved = true;
+    for (const part of mergedCacheKey.split(",")) {
+      const [app, flag] = part.split(":") as [AppId, string];
+      if (flag === "?") {
+        allResolved = false;
+        break;
+      }
+      merged[app] = flag === "1";
+    }
+
+    if (!allResolved) {
+      return {
+        orderedApps: baseOrder,
+        installedApps: baseOrder,
+        notInstalledApps: [],
+        hasInstalledGrouping: false,
+      };
+    }
+
+    const installedApps = baseOrder.filter((app) => merged[app] === true);
+    const notInstalledApps = baseOrder.filter((app) => merged[app] === false);
+    return {
+      orderedApps: [...installedApps, ...notInstalledApps],
+      installedApps,
+      notInstalledApps,
+      hasInstalledGrouping: true,
+    };
+  }, [baseOrder, mergedCacheKey]);
+}

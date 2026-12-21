@@ -442,16 +442,14 @@ describe("SettingsPage integration", () => {
 
     server.use(
       http.post("http://tauri.local/save_file_dialog", () =>
-        HttpResponse.json(null),
+        HttpResponse.json({ message: "dialog unavailable" }, { status: 500 }),
       ),
     );
     fireEvent.click(screen.getByText("settings.exportConfig"));
 
     await waitFor(() => expect(toastErrorMock).toHaveBeenCalled());
-    const cancelMessage = toastErrorMock.mock.calls.at(-1)?.[0] as string;
-    expect(cancelMessage).toMatch(
-      /settings\.selectFileFailed|请选择.*保存路径/,
-    );
+    const dialogMessage = toastErrorMock.mock.calls.at(-1)?.[0] as string;
+    expect(dialogMessage).toMatch(/settings\.exportFailedError|导出配置失败/);
 
     toastErrorMock.mockClear();
 

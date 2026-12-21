@@ -76,6 +76,7 @@ jobs:
               - "rust-toolchain.toml"
               - ".github/workflows/ci.yml"
             wsl:
+              - "src-tauri/src/commands/tool_process.rs"
               - "src-tauri/src/config.rs"
               - "src-tauri/src/error.rs"
               - "src-tauri/src/hermes_config.rs"
@@ -93,9 +94,13 @@ jobs:
             # macOS Clippy 仅在 push/定时/手动或打 full-ci 时运行（Linux/Windows PR 已全量运行 clippy --all-targets）。
             # 未命中时，普通 PR 在 macOS 上仅跑 cargo check --all-targets 守住编译。
             macos_full:
+              - "src-tauri/src/config.rs"
               - "src-tauri/src/agy_config.rs"
               - "src-tauri/src/auto_launch.rs"
               - "src-tauri/src/claude_desktop_config.rs"
+              - "src-tauri/src/codex_config.rs"
+              - "src-tauri/src/codex_config/**"
+              - "src-tauri/src/config.rs"
               - "src-tauri/src/commands/agy_account.rs"
               - "src-tauri/src/commands/misc.rs"
               - "src-tauri/src/commands/terminal_launch.rs"
@@ -103,6 +108,7 @@ jobs:
               - "src-tauri/src/commands/tool_discovery/**"
               - "src-tauri/src/commands/workbuddy_account.rs"
               - "src-tauri/src/desktop_app.rs"
+              - "src-tauri/src/dsh_config.rs"
               - "src-tauri/src/host_open.rs"
               - "src-tauri/src/lib.rs"
               - "src-tauri/src/lightweight.rs"
@@ -111,6 +117,7 @@ jobs:
               - "src-tauri/src/omp_config.rs"
               - "src-tauri/src/services/*_account/**"
               - "src-tauri/src/services/*_account.rs"
+              - "src-tauri/src/services/desktop_app/**"
               - "src-tauri/src/services/provider/mod.rs"
               - "src-tauri/src/services/skill_repo_tokens.rs"
               - "src-tauri/src/services/subscription.rs"
@@ -118,6 +125,7 @@ jobs:
               - "src-tauri/src/session_manager/terminal/**"
               - "src-tauri/src/tray*.rs"
               - "src-tauri/src/tray/**"
+              - "src-tauri/src/workbuddy_config.rs"
               - "src-tauri/tests/**"
               - "src-tauri/.config/nextest.toml"
               - "tests/fixtures/**"
@@ -584,6 +592,19 @@ jobs:
           $testList = & $env:CC_SWITCH_TEST_EXE --list --ignored
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($testList -notcontains "${testName}: test") { throw "Hermes WSL test not discovered" }
+          & $env:CC_SWITCH_TEST_EXE $testName --ignored --exact --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run tool CLIs inside WSL2
+        if: runner.os == 'Windows' && needs.changes.outputs.wsl == 'true'
+        env:
+          CC_SWITCH_WSL_DISTRO: Ubuntu-24.04
+        shell: pwsh
+        run: |
+          $testName = "commands::misc::tool_process::tests::wsl2_runs_tool_through_login_shell"
+          $testList = & $env:CC_SWITCH_TEST_EXE --list --ignored
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($testList -notcontains "${testName}: test") { throw "Tool CLI WSL test not discovered" }
           & $env:CC_SWITCH_TEST_EXE $testName --ignored --exact --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

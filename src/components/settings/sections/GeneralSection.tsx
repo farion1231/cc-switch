@@ -24,6 +24,10 @@ import {
 import { useMacosWidgetAvailableQuery } from "@/lib/query/settings";
 import { TerminalSelect } from "@/components/settings/TerminalSettings";
 import {
+  setSkipDesktopRestartConfirm,
+  useSkipDesktopRestartConfirm,
+} from "@/utils/desktopRestartToast";
+import {
   SettingsBlock,
   SettingsCard,
   SettingsRow,
@@ -45,6 +49,7 @@ export function GeneralSection({
   const { theme, setTheme } = useTheme();
   const { density, zoom } = useInterfacePrefs();
   const { data: macosWidgetAvailable } = useMacosWidgetAvailableQuery();
+  const skipDesktopRestartConfirm = useSkipDesktopRestartConfirm();
 
   return (
     <>
@@ -128,6 +133,46 @@ export function GeneralSection({
                   },
                 ]}
               />
+            }
+          />
+          <SettingsRow
+            label={t("settings.general.quotaPaceDisplay")}
+            help={{
+              title: t("settings.general.quotaPaceDisplay"),
+              body: t("settings.general.quotaPaceDisplayHelp"),
+            }}
+            control={
+              <Select
+                value={settings.quotaPaceDisplay ?? "all"}
+                onValueChange={(value) =>
+                  void onAutoSave({
+                    quotaPaceDisplay: value as NonNullable<
+                      SettingsFormState["quotaPaceDisplay"]
+                    >,
+                  })
+                }
+              >
+                <SelectTrigger
+                  className="w-[160px]"
+                  aria-label={t("settings.general.quotaPaceDisplay")}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">
+                    {t("settings.general.quotaPaceDisplayAll")}
+                  </SelectItem>
+                  <SelectItem value="tray">
+                    {t("settings.general.quotaPaceDisplayTray")}
+                  </SelectItem>
+                  <SelectItem value="main">
+                    {t("settings.general.quotaPaceDisplayMain")}
+                  </SelectItem>
+                  <SelectItem value="off">
+                    {t("settings.general.quotaPaceDisplayOff")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
             }
           />
           <SettingsRow
@@ -262,6 +307,17 @@ export function GeneralSection({
             checked={settings.minimizeToTrayOnClose}
             onCheckedChange={(value) =>
               void onAutoSave({ minimizeToTrayOnClose: value })
+            }
+          />
+          <SettingsSwitchRow
+            label={t("settings.confirmDesktopRestart")}
+            help={{
+              title: t("settings.confirmDesktopRestart"),
+              body: t("settings.general.confirmDesktopRestartHelp"),
+            }}
+            checked={!skipDesktopRestartConfirm}
+            onCheckedChange={(checked) =>
+              setSkipDesktopRestartConfirm(!checked)
             }
           />
           {/* Linux（AppIndicator）只能出原生菜单，没得选 */}

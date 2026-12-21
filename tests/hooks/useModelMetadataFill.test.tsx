@@ -5,6 +5,11 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { modelsDevQueryOptions } from "@/lib/modelsDev";
+import {
+  MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
+  pricingSyncConfigQueryOptions,
+} from "@/lib/modelsDevAutoSync";
 import type { PresetModelSource } from "@/lib/modelMetadata";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
@@ -22,8 +27,7 @@ const presets = (): PresetModelSource[] => [
   },
 ];
 
-const renderFill = () => {
-  const client = createTestQueryClient();
+const renderFill = (client = createTestQueryClient()) => {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
@@ -71,6 +75,78 @@ describe("useModelMetadataFill", () => {
         sources: ["preset", "models-dev"],
       }),
     );
+  });
+
+  it("keeps the source config cached while no one subscribes to it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const client = createTestQueryClient();
+      await client.fetchQuery({
+        ...pricingSyncConfigQueryOptions,
+        queryFn: async () => ({
+          configPath: "/x",
+          config: {
+            source: "models.dev" as const,
+            autoSyncEnabled: true,
+            includeCommonModels: true,
+            selectedModelKeys: [],
+            excludedCommonModelKeys: [],
+            lastSyncAt: null,
+            lastSyncError: null,
+          },
+        }),
+      });
+      vi.advanceTimersByTime(6 * 60 * 1000);
+      expect(
+        client.getQueryData(MODELS_DEV_SYNC_CONFIG_QUERY_KEY),
+      ).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores metadata that arrives after a catalog switch", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = vi.fn();
+    server.use(
+      http.post("http://tauri.local/fetch_models_dev", async () => {
+        started();
+        await gate;
+        return HttpResponse.json(
+          JSON.stringify({
+            example: {
+              api: "https://api.example.com/v1",
+              models: {
+                "model-x": { limit: { context: 1000000, output: 64000 } },
+              },
+            },
+          }),
+        );
+      }),
+    );
+    const client = createTestQueryClient();
+    client.setQueryData(MODELS_DEV_SYNC_CONFIG_QUERY_KEY, {
+      config: { source: "models.dev" },
+    });
+    const { result } = renderFill(client);
+    const apply = vi.fn(() => true);
+    result.current("model-x", apply, { silent: true });
+    await waitFor(() => expect(started).toHaveBeenCalled());
+    client.setQueryData(MODELS_DEV_SYNC_CONFIG_QUERY_KEY, {
+      config: { source: "modelinfo.dev" },
+    });
+    release();
+    await waitFor(() =>
+      expect(client.getQueryData(modelsDevQueryOptions.queryKey)).toBeDefined(),
+    );
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith({
+      contextWindow: 500000,
+      sources: ["preset"],
+    });
   });
 
   it("looks a row up by its own address when it overrides the form's", () => {
@@ -139,5 +215,147 @@ describe("useModelMetadataFill", () => {
     expect(apply).toHaveBeenCalledTimes(1);
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(toastInfo).not.toHaveBeenCalled();
+  });
+
+  it("fetches only modelinfo.dev when the active catalog source is modelinfo.dev", async () => {
+    let calledModelsDev = false;
+    let calledModelInfoDev = false;
+    server.use(
+      http.post("http://tauri.local/get_models_dev_sync_config", () =>
+        HttpResponse.json({
+          configPath: "/x",
+          config: {
+            source: "modelinfo.dev",
+            autoSyncEnabled: true,
+            includeCommonModels: true,
+            selectedModelKeys: [],
+            excludedCommonModelKeys: [],
+            lastSyncAt: null,
+            lastSyncError: null,
+          },
+        }),
+      ),
+      http.post("http://tauri.local/fetch_models_dev", () => {
+        calledModelsDev = true;
+        return HttpResponse.error();
+      }),
+      http.post("http://tauri.local/fetch_modelinfo_dev", () => {
+        calledModelInfoDev = true;
+        return HttpResponse.json({
+          models: JSON.stringify({
+            object: "list",
+            data: [
+              {
+                id: "model-x",
+                owned_by: "example",
+                limits: { context: 1000000, output: 64000 },
+                info: { status: "active" },
+              },
+            ],
+          }),
+          vendors: null,
+        });
+      }),
+    );
+
+    toastInfo.mockClear();
+    const { result } = renderFill();
+    const apply = vi.fn(() => true);
+
+    result.current("model-x", apply);
+
+    await waitFor(() =>
+      expect(apply).toHaveBeenLastCalledWith({
+        contextWindow: 500000,
+        maxOutputTokens: 64000,
+        sources: ["preset", "modelinfo-dev"],
+      }),
+    );
+    await waitFor(() => expect(toastInfo).toHaveBeenCalledTimes(1));
+    expect(toastInfo).toHaveBeenCalledWith(
+      "已补全 model-x 的上下文等参数（来源：预设和 modelinfo.dev），请核对",
+      { id: "model-metadata-filled" },
+    );
+    expect(calledModelInfoDev).toBe(true);
+    expect(calledModelsDev).toBe(false);
+  });
+
+  it("does not leak pre-cached models.dev metadata before sync config loads when source is modelinfo.dev", async () => {
+    server.use(
+      http.post("http://tauri.local/get_models_dev_sync_config", () =>
+        HttpResponse.json({
+          configPath: "/x",
+          config: {
+            source: "modelinfo.dev",
+            autoSyncEnabled: true,
+            includeCommonModels: true,
+            selectedModelKeys: [],
+            excludedCommonModelKeys: [],
+            lastSyncAt: null,
+            lastSyncError: null,
+          },
+        }),
+      ),
+      http.post("http://tauri.local/fetch_modelinfo_dev", () =>
+        HttpResponse.json({
+          models: JSON.stringify({
+            object: "list",
+            data: [
+              {
+                id: "model-x",
+                owned_by: "example",
+                limits: { context: 1000000, output: 128000 },
+                info: { status: "active" },
+              },
+            ],
+          }),
+          vendors: null,
+        }),
+      ),
+    );
+
+    const client = createTestQueryClient();
+    client.setQueryData(modelsDevQueryOptions.queryKey, {
+      example: {
+        api: "https://api.example.com/v1",
+        models: {
+          "model-x": { limit: { context: 1000000, output: 32000 } },
+        },
+      },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () =>
+        useModelMetadataFill({
+          baseUrl: "https://api.example.com/v1",
+          presets,
+          prefetch: false,
+        }),
+      { wrapper },
+    );
+
+    const apply = vi.fn(() => true);
+    result.current("model-x", apply);
+
+    // 同步阶段未拿到 sync config，只能用预设，不能泄漏已缓存的 models.dev
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith({
+      contextWindow: 500000,
+      sources: ["preset"],
+    });
+
+    await waitFor(() =>
+      expect(apply).toHaveBeenLastCalledWith({
+        contextWindow: 500000,
+        maxOutputTokens: 128000,
+        sources: ["preset", "modelinfo-dev"],
+      }),
+    );
+    for (const call of apply.mock.calls as unknown[][]) {
+      const arg = call[0] as { sources?: string[] } | undefined;
+      expect(arg?.sources).not.toContain("models-dev");
+    }
   });
 });
