@@ -7,13 +7,16 @@
 //! Windows 上 go-keyring 存在「凭据管理器」里：普通凭据，目标名 `gemini:antigravity`，
 //! 用户名 `antigravity`，值是裸 JSON 的 UTF-8 字节，最长 2560 字节（系统上限，go-keyring 也这么拦）。
 //! Linux 用 D-Bus Secret Service，条目按 `service` 和 `username` 匹配，值是裸 JSON。
+//! WSL 下 agy 直接读写 CLI 目录下的 `antigravity-oauth-token`（Unified 模式为
+//! `antigravity-oauth-token-unified`，由同目录 `antigravity-oauth-token-unified-session` 切换，
+//! 默认 `~/.gemini/antigravity-cli/`，配置了自定义目录时跟随 `--gemini_dir`）。
 //! agy 1.5 起自己写入时不再带 `id_token`，改成 `id_token_email`（可能带 `writer_id`，1.5.2 有、1.5.3 已去掉），
 //! 认账号的办法见 `AgyAccountManager::read_live`。旧格式 agy 1.5 照样能读（切过去的号 agy
 //! 续期后会改写成新格式），这里不转换，原样读写。
 //!
 //! 只做切换要用的事：读出整条、整条写入，以及「添加账号」时临时删除条目（取消时写回）。
 //! 不碰 `~/.gemini` 下的 Gemini CLI 文件（`oauth_creds.json` 那些是 Gemini CLI 的登录，agy 1.4.3 切号只看钥匙串）。
-//! 读只认系统钥匙串里的整条凭据（agy CLI 也只认它）：钥匙串为空就是没登录，不读别处。
+//! 当前存储为空就是没登录，不读别处。
 //! Desktop standalone language server 使用的 `~/.gemini/jetski-standalone-oauth-token`
 //! 只在已经存在时、切号核验成功后跟着同步，从不当成 agy 的当前登录。
 
@@ -78,25 +81,43 @@ impl AgyLoginStore for EmptyKeychain {
     }
 }
 
-/// Antigravity 原生登录存储：严格按 Antigravity `slottedTokenStorage` 协议读写系统钥匙串。
-/// `~/.gemini/antigravity-unified-session` 存在时激活 Unified Google Session 槽位
+/// Antigravity 原生登录存储：严格按 Antigravity `slottedTokenStorage` 协议读写凭据。
+/// 非 WSL 下 `~/.gemini/antigravity-unified-session` 存在时激活 Unified Google Session 槽位
 /// （`gemini:antigravity-unified`），否则使用旧版槽位（`gemini:antigravity`）。
+/// WSL 下改为读写 `<agy_dir>/antigravity-oauth-token(-unified)`，并跟随同目录下的
+/// `antigravity-oauth-token-unified-session` 切换槽位。
 /// 已存在的 `~/.gemini/jetski-standalone-oauth-token(-unified)` 只在写入核验成功后同步，不参与读取。
+enum UnifiedFlagSource {
+    File(PathBuf),
+    #[cfg(target_os = "linux")]
+    WslCli,
+}
+
 pub(crate) struct AgyLogin {
     legacy: Arc<dyn AgyLoginStore>,
     unified: Arc<dyn AgyLoginStore>,
     file: PathBuf,
     unified_file: PathBuf,
-    unified_flag: PathBuf,
+    unified_flag: UnifiedFlagSource,
 }
 
 impl AgyLogin {
     pub(crate) fn new(file: PathBuf) -> Self {
+        let legacy = SystemKeychain::agy();
+        let unified = SystemKeychain::agy_unified();
+        #[cfg(target_os = "linux")]
+        let unified_flag = if legacy.is_wsl() {
+            UnifiedFlagSource::WslCli
+        } else {
+            UnifiedFlagSource::File(file.with_file_name(UNIFIED_SESSION_FLAG_FILENAME))
+        };
+        #[cfg(not(target_os = "linux"))]
+        let unified_flag =
+            UnifiedFlagSource::File(file.with_file_name(UNIFIED_SESSION_FLAG_FILENAME));
         let unified_file = file.with_file_name(STANDALONE_UNIFIED_TOKEN_FILENAME);
-        let unified_flag = file.with_file_name(UNIFIED_SESSION_FLAG_FILENAME);
         Self {
-            legacy: Arc::new(SystemKeychain::agy()),
-            unified: Arc::new(SystemKeychain::agy_unified()),
+            legacy: Arc::new(legacy),
+            unified: Arc::new(unified),
             file,
             unified_file,
             unified_flag,
@@ -106,7 +127,8 @@ impl AgyLogin {
     #[cfg(test)]
     pub(crate) fn with_keychain(file: PathBuf, keychain: Arc<dyn AgyLoginStore>) -> Self {
         let unified_file = file.with_file_name(STANDALONE_UNIFIED_TOKEN_FILENAME);
-        let unified_flag = file.with_file_name(UNIFIED_SESSION_FLAG_FILENAME);
+        let unified_flag =
+            UnifiedFlagSource::File(file.with_file_name(UNIFIED_SESSION_FLAG_FILENAME));
         Self {
             legacy: keychain,
             unified: Arc::new(EmptyKeychain),
@@ -123,7 +145,8 @@ impl AgyLogin {
         unified: Arc<dyn AgyLoginStore>,
     ) -> Self {
         let unified_file = file.with_file_name(STANDALONE_UNIFIED_TOKEN_FILENAME);
-        let unified_flag = file.with_file_name(UNIFIED_SESSION_FLAG_FILENAME);
+        let unified_flag =
+            UnifiedFlagSource::File(file.with_file_name(UNIFIED_SESSION_FLAG_FILENAME));
         Self {
             legacy,
             unified,
@@ -133,24 +156,65 @@ impl AgyLogin {
         }
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn wsl_for_test(file: PathBuf) -> Self {
+        let unified_file = file.with_file_name(STANDALONE_UNIFIED_TOKEN_FILENAME);
+        Self {
+            legacy: Arc::new(SystemKeychain::wsl_for_test()),
+            unified: Arc::new(SystemKeychain::wsl_unified_for_test()),
+            file,
+            unified_file,
+            unified_flag: UnifiedFlagSource::WslCli,
+        }
+    }
+
+    fn unified_flag_path(&self) -> PathBuf {
+        match &self.unified_flag {
+            UnifiedFlagSource::File(path) => path.clone(),
+            #[cfg(target_os = "linux")]
+            UnifiedFlagSource::WslCli => {
+                crate::agy_config::agy_dir().join(linux::WSL_UNIFIED_SESSION_FLAG_FILENAME)
+            }
+        }
+    }
+
     fn has_unified_flag(&self) -> Result<bool, AppError> {
-        match std::fs::symlink_metadata(&self.unified_flag) {
-            Ok(_) => Ok(true),
+        let path = self.unified_flag_path();
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) => {
+                #[cfg(target_os = "linux")]
+                if matches!(self.unified_flag, UnifiedFlagSource::WslCli) && !meta.is_file() {
+                    return Err(AppError::io(&path, std::io::ErrorKind::InvalidInput.into()));
+                }
+                let _ = meta;
+                Ok(true)
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(AppError::io(&self.unified_flag, error)),
+            Err(error) => Err(AppError::io(&path, error)),
         }
     }
 
     fn remove_unified_flag(&self) -> Result<(), AppError> {
-        match std::fs::remove_file(&self.unified_flag) {
+        let path = self.unified_flag_path();
+        #[cfg(target_os = "linux")]
+        if matches!(self.unified_flag, UnifiedFlagSource::WslCli) {
+            linux::validate_regular_file(&path)?;
+        }
+        match std::fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(AppError::io(&self.unified_flag, error)),
+            Err(error) => Err(AppError::io(&path, error)),
         }
     }
 
     fn write_unified_raw(&self, value: &str) -> Result<(), AppError> {
-        self.write_unified_raw_with(value, |flag| crate::config::atomic_write_private(flag, b""))
+        self.write_unified_raw_with(value, |flag| {
+            #[cfg(target_os = "linux")]
+            if matches!(self.unified_flag, UnifiedFlagSource::WslCli) {
+                linux::validate_regular_file(flag)?;
+            }
+            crate::config::atomic_write_private(flag, b"")
+        })
     }
 
     fn write_unified_raw_with(
@@ -161,7 +225,8 @@ impl AgyLogin {
         let flag_existed = self.has_unified_flag()?;
         self.unified.write(value)?;
         if !flag_existed {
-            if let Err(error) = write_flag(&self.unified_flag) {
+            let flag_path = self.unified_flag_path();
+            if let Err(error) = write_flag(&flag_path) {
                 let _ = self.unified.delete();
                 return Err(error);
             }
@@ -193,8 +258,8 @@ impl AgyLogin {
     }
 }
 
-/// 读取本机当前生效的 Antigravity 钥匙串条目（`~/.gemini/antigravity-unified-session`
-/// 存在时读 `gemini:antigravity-unified`，否则读 `gemini:antigravity`）。
+/// 读取本机当前生效的 Antigravity 凭据条目（非 WSL 按 `~/.gemini/antigravity-unified-session`
+/// 在 `gemini:antigravity-unified` 与 `gemini:antigravity` 间切换；WSL 读 `<agy_dir>/antigravity-oauth-token(-unified)`）。
 pub(crate) fn read_active_keychain() -> Result<Option<String>, AppError> {
     let fallback = crate::config::get_home_dir()
         .join(".gemini")
@@ -242,7 +307,7 @@ impl AgyLoginStore for AgyLogin {
     }
 
     fn write_credential(&self, credential: &Value) -> Result<(), AppError> {
-        // agy CLI 只读钥匙串：写入失败必须报错，回退文件在核验成功后才同步。
+        // 写入失败必须报错，回退文件在核验成功后才同步。
         let encoded = encode(credential)?;
         if is_unified_credential(credential) {
             self.write_unified_raw(&encoded)
@@ -422,14 +487,30 @@ fn encode_bare(credential: &Value) -> Result<String, AppError> {
 pub struct SystemKeychain {
     service: &'static str,
     account: &'static str,
+    #[cfg(target_os = "linux")]
+    wsl_token: Option<linux::WslToken>,
 }
 
 impl SystemKeychain {
+    #[cfg(target_os = "linux")]
+    fn wsl_token_for(filename: &'static str) -> Option<linux::WslToken> {
+        std::fs::read_to_string("/proc/sys/kernel/osrelease")
+            .ok()
+            .and_then(|release| linux::WslToken::for_kernel(&release, filename))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn is_wsl(&self) -> bool {
+        self.wsl_token.is_some()
+    }
+
     /// agy 旧版 standalone 那一条（`gemini:antigravity`）。
     pub fn agy() -> Self {
         Self {
             service: "gemini",
             account: "antigravity",
+            #[cfg(target_os = "linux")]
+            wsl_token: Self::wsl_token_for(linux::WSL_TOKEN_FILENAME),
         }
     }
 
@@ -438,6 +519,8 @@ impl SystemKeychain {
         Self {
             service: "gemini",
             account: "antigravity-unified",
+            #[cfg(target_os = "linux")]
+            wsl_token: Self::wsl_token_for(linux::WSL_UNIFIED_TOKEN_FILENAME),
         }
     }
 
@@ -445,6 +528,32 @@ impl SystemKeychain {
     #[cfg(all(test, any(target_os = "macos", windows)))]
     pub fn named(service: &'static str, account: &'static str) -> Self {
         Self { service, account }
+    }
+
+    /// 非 WSL 的 Linux CI 下测试 WSL 令牌文件分支用。
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn wsl_for_test() -> Self {
+        Self {
+            service: "gemini",
+            account: "antigravity",
+            wsl_token: linux::WslToken::for_kernel(
+                "6.18.58.1-microsoft-standard-WSL2",
+                linux::WSL_TOKEN_FILENAME,
+            ),
+        }
+    }
+
+    /// 非 WSL 的 Linux CI 下测试 WSL Unified 令牌文件分支用。
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn wsl_unified_for_test() -> Self {
+        Self {
+            service: "gemini",
+            account: "antigravity-unified",
+            wsl_token: linux::WslToken::for_kernel(
+                "6.18.58.1-microsoft-standard-WSL2",
+                linux::WSL_UNIFIED_TOKEN_FILENAME,
+            ),
+        }
     }
 }
 
@@ -690,6 +799,9 @@ impl AgyLoginStore for SystemKeychain {
         }
         #[cfg(target_os = "linux")]
         {
+            if let Some(file) = &self.wsl_token {
+                return file.read();
+            }
             linux::read(self.service, self.account, false)
         }
         #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
@@ -700,6 +812,9 @@ impl AgyLoginStore for SystemKeychain {
 
     #[cfg(target_os = "linux")]
     fn read_for_switch(&self) -> Result<Option<String>, AppError> {
+        if let Some(file) = &self.wsl_token {
+            return file.read();
+        }
         linux::read(self.service, self.account, true)
     }
 
@@ -714,6 +829,9 @@ impl AgyLoginStore for SystemKeychain {
         }
         #[cfg(target_os = "linux")]
         {
+            if let Some(file) = &self.wsl_token {
+                return file.write(value);
+            }
             linux::write(self.service, self.account, value)
         }
         #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
@@ -734,6 +852,9 @@ impl AgyLoginStore for SystemKeychain {
         }
         #[cfg(target_os = "linux")]
         {
+            if let Some(file) = &self.wsl_token {
+                return file.delete();
+            }
             linux::delete(self.service, self.account)
         }
         #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
