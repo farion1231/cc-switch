@@ -36,6 +36,7 @@ use super::super::search::{
     self, format_version, Access, SearchFilter, SessionIndex, SyncEnd, INDEX_VERSION,
 };
 use super::args::SearchArgs;
+use super::list::IdGroups;
 use super::output::{CliError, HitOut, SearchHead, SearchOut, SearchTail, SyncState};
 use super::sync::{scan_and_record, sync_content};
 use super::Env;
@@ -73,12 +74,23 @@ pub(crate) fn run(args: &SearchArgs, env: &Env<'_>) -> Result<SearchOut, CliErro
     let Some(synced_at) = found.synced_at else {
         return Err(CliError::not_built());
     };
+    // 同 id 组按整张表计，与这次的过滤条件、`--limit` 无关（D74）
+    let groups = IdGroups::stored(env);
+    let hits = found
+        .hits
+        .into_iter()
+        .map(|hit| {
+            let mut hit = HitOut::from(hit);
+            groups.annotate(&mut hit.session);
+            hit
+        })
+        .collect();
     Ok(SearchOut {
         head: SearchHead {
             query: args.query.clone(),
             rank: found.rank,
         },
-        hits: found.hits.into_iter().map(HitOut::from).collect(),
+        hits,
         tail: SearchTail {
             total_sessions: found.total_sessions,
             total_matches: found.total_matches,

@@ -18,15 +18,20 @@ mod sync;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::PathBuf;
 
+use super::search::IndexError;
 use super::SessionScan;
 use args::{Command, ParseContext, Parsed};
 use output::{CliError, Output};
 
-/// CLI 依赖的外部环境；测试替换扫描、当前目录与系统数据目录。
+/// 同 id 组的读取结果：记录数大于 1 的 `(provider_id, session_id)` 及其记录数
+pub(crate) type IdGroupCounts = HashMap<(String, String), usize>;
+
+/// CLI 依赖的外部环境；测试替换扫描、当前目录、系统数据目录与同 id 组的读取。
 pub(crate) struct Env<'a> {
     /// 当前目录，解析相对路径用；取不到为 `None`
     pub cwd: Option<PathBuf>,
@@ -36,6 +41,8 @@ pub(crate) struct Env<'a> {
     pub scan: &'a dyn Fn() -> SessionScan,
     /// 现在（毫秒）
     pub now_ms: &'a dyn Fn() -> i64,
+    /// 读 `session_meta` 里的同 id 组（整张表计，`meta::read_session_id_groups`）
+    pub id_groups: &'a dyn Fn() -> Result<IdGroupCounts, IndexError>,
 }
 
 impl Env<'static> {
@@ -45,6 +52,7 @@ impl Env<'static> {
             data_dir: dirs::data_dir(),
             scan: &super::scan_sessions_with_status,
             now_ms: &super::ownership::now_ms,
+            id_groups: &super::meta::read_session_id_groups,
         }
     }
 }
@@ -107,7 +115,7 @@ where
     // 一次性进程用不着常驻的写连接；也让同一进程里的下一次调用（测试）按新的配置目录重新打开
     super::search::release_idle_connection();
     match result {
-        Ok(output) => match output.write(invocation.format, stdout) {
+        Ok(output) => match output.write(invocation.format, invocation.full, stdout) {
             Ok(()) => 0,
             Err(error) => output::write_error(
                 &CliError::internal(format!("failed to write the output: {error}")),

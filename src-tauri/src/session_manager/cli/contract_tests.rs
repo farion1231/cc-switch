@@ -5,8 +5,16 @@
 //! 文档中对应小节的表格行的第一列里；`error_*.json` 里的 `error.code` 取值要出现在错误码表的
 //! 第二列里；文档声明的 `schemaVersion` 要等于代码常量。字段名按小节核对，是为了让 `sessions`、
 //! `truncated` 这类在几个输出里同名的字段，在其中一处被删掉时也能发现。
+//!
+//! 两档输出（默认精简、`--full` 完整）：文件名含 `_full` 的 golden 是 `--full` 档，其余是精简档。
+//! 表头里有 `Default` 与 `` `--full` `` 两列的表是分档的表，这两列写 `no` 表示该档不输出，写别的
+//! （`yes` 或出现条件）表示输出。分档的表双向核对：
+//!
+//! - golden 里的字段，在文档里要有一行列出它，且这一行在该档不是 `no`；
+//! - 文档里在某一档不是 `no` 的字段，要出现在同一命令（`list` / `search` / `show`）该档的 golden
+//!   里（几个文件合起来算）。夹具覆盖了每个出现条件，所以删掉 golden 里的字段而不改文档会失败。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde_json::Value;
@@ -44,18 +52,88 @@ fn section<'a>(doc: &'a str, title: &str) -> &'a str {
     }
 }
 
-/// 表格行（以 `|` 开头）的各个单元格，已去掉首尾空白
+/// 一行表格（以 `|` 开头）的各个单元格，已去掉首尾空白
+fn cells(line: &str) -> Vec<&str> {
+    line.trim()
+        .trim_matches('|')
+        .split('|')
+        .map(str::trim)
+        .collect()
+}
+
+/// 表格行（以 `|` 开头）的各个单元格，含表头与分隔行
 fn table_rows(text: &str) -> Vec<Vec<&str>> {
     text.lines()
         .filter(|line| line.trim_start().starts_with('|'))
-        .map(|line| {
-            line.trim()
-                .trim_matches('|')
-                .split('|')
-                .map(str::trim)
-                .collect()
-        })
+        .map(cells)
         .collect()
+}
+
+/// 输出档
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Tier {
+    Compact,
+    Full,
+}
+
+impl Tier {
+    /// 分档的表里这一档的列名
+    fn column(self) -> &'static str {
+        match self {
+            Self::Compact => "Default",
+            Self::Full => "`--full`",
+        }
+    }
+
+    fn of_golden(file_name: &str) -> Self {
+        if file_name.contains("_full") {
+            Self::Full
+        } else {
+            Self::Compact
+        }
+    }
+}
+
+/// 一张表：表头之后的数据行；`tiers` 为分档的表里两档的列号（精简、`--full`）
+struct Table<'a> {
+    rows: Vec<Vec<&'a str>>,
+    tiers: Option<(usize, usize)>,
+}
+
+impl Table<'_> {
+    /// 这一行在 `tier` 档输出：不分档的表总是；分档的表看该档的单元格是不是 `no`
+    fn row_in_tier(&self, row: &[&str], tier: Tier) -> bool {
+        let Some((compact, full)) = self.tiers else {
+            return true;
+        };
+        let column = match tier {
+            Tier::Compact => compact,
+            Tier::Full => full,
+        };
+        row.get(column).is_some_and(|cell| *cell != "no")
+    }
+}
+
+/// 小节里的表格：连续的表格行是一张表，第一行是表头，第二行是分隔行
+fn tables(text: &str) -> Vec<Table<'_>> {
+    let mut tables = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    for line in text.lines().chain(std::iter::once("")) {
+        if line.trim_start().starts_with('|') {
+            current.push(line);
+            continue;
+        }
+        if current.len() >= 2 {
+            let header = cells(current[0]);
+            let position = |tier: Tier| header.iter().position(|cell| *cell == tier.column());
+            tables.push(Table {
+                rows: current[2..].iter().map(|line| cells(line)).collect(),
+                tiers: position(Tier::Compact).zip(position(Tier::Full)),
+            });
+        }
+        current.clear();
+    }
+    tables
 }
 
 /// 单元格里用反引号括起来的片段
@@ -63,16 +141,37 @@ fn code_spans(cell: &str) -> Vec<&str> {
     cell.split('`').skip(1).step_by(2).collect()
 }
 
-/// 小节里是否有一行，其 `column` 列里有一个片段等于 `name`，或以 `.name` 结尾（`hits[].matchCount`）
-fn section_lists_field(section: &str, column: usize, name: &str) -> bool {
-    let suffix = format!(".{name}");
-    table_rows(section).iter().any(|row| {
-        row.get(column).is_some_and(|cell| {
-            code_spans(cell)
-                .iter()
-                .any(|span| *span == name || span.ends_with(&suffix))
+/// 第一列的片段对应的 JSON 键：`hits[].matchCount` → `matchCount`
+fn key_of(span: &str) -> &str {
+    span.rsplit('.').next().unwrap_or(span)
+}
+
+/// 小节里是否有一行在 `tier` 档输出，且第一列里有一个片段等于 `name` 或以 `.name` 结尾
+fn section_lists_field(section: &str, name: &str, tier: Tier) -> bool {
+    tables(section).iter().any(|table| {
+        table.rows.iter().any(|row| {
+            table.row_in_tier(row, tier)
+                && row
+                    .first()
+                    .is_some_and(|cell| code_spans(cell).iter().any(|span| key_of(span) == name))
         })
     })
+}
+
+/// 分档的表里在 `tier` 档输出的字段（JSON 键）
+fn tiered_fields(section: &str, tier: Tier) -> BTreeSet<&str> {
+    tables(section)
+        .iter()
+        .filter(|table| table.tiers.is_some())
+        .flat_map(|table| {
+            table
+                .rows
+                .iter()
+                .filter(move |row| table.row_in_tier(row, tier))
+                .filter_map(|row| row.first())
+                .flat_map(|cell| code_spans(cell).into_iter().map(key_of))
+        })
+        .collect()
 }
 
 fn collect_keys(value: &Value, keys: &mut BTreeSet<String>) {
@@ -151,6 +250,8 @@ fn skill_document_lists_every_golden_field_and_the_schema_version() {
     let mut missing = Vec::new();
     let mut checked_files = 0;
     let mut error_codes = BTreeSet::new();
+    // 按「命令 + 档」合起来的 golden 字段（只算 list / search / show）
+    let mut by_command: BTreeMap<(String, Tier), BTreeSet<String>> = BTreeMap::new();
     let mut entries: Vec<_> = std::fs::read_dir(GOLDEN_DIR)
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -160,6 +261,7 @@ fn skill_document_lists_every_golden_field_and_the_schema_version() {
     for path in entries {
         let file_name = path.file_name().unwrap().to_string_lossy().into_owned();
         let sections = sections_for(&file_name);
+        let tier = Tier::of_golden(&file_name);
         let mut keys = BTreeSet::new();
         for document in golden_documents(&path) {
             collect_keys(&document, &mut keys);
@@ -174,14 +276,41 @@ fn skill_document_lists_every_golden_field_and_the_schema_version() {
         for key in &keys {
             let listed = sections
                 .iter()
-                .any(|title| section_lists_field(section(&doc, title), 0, key));
+                .any(|title| section_lists_field(section(&doc, title), key, tier));
             if !listed {
                 missing.push(format!(
-                    "{file_name}: field `{key}` (looked in {sections:?})"
+                    "{file_name}: field `{key}` (looked in {sections:?} for the {tier:?} tier)"
                 ));
             }
         }
+        let command = file_name.split(['_', '.']).next().unwrap_or_default();
+        if ["list", "search", "show"].contains(&command) {
+            by_command
+                .entry((command.to_string(), tier))
+                .or_default()
+                .extend(keys);
+        }
         checked_files += 1;
+    }
+
+    // 分档的表里在某一档输出的字段，出现在同一命令该档的 golden 里
+    for command in ["list", "search", "show"] {
+        for tier in [Tier::Compact, Tier::Full] {
+            let Some(keys) = by_command.get(&(command.to_string(), tier)) else {
+                missing.push(format!("no {tier:?} golden file for `{command}`"));
+                continue;
+            };
+            for title in sections_for(command) {
+                for field in tiered_fields(section(&doc, title), tier) {
+                    if !keys.contains(field) {
+                        missing.push(format!(
+                            "SKILL.md section `{title}` lists `{field}` in the {tier:?} tier, \
+                             but no {tier:?} golden file of `{command}` has it"
+                        ));
+                    }
+                }
+            }
+        }
     }
 
     // 错误码取值在错误码表的第二列里

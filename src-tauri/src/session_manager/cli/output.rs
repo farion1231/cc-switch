@@ -2,6 +2,11 @@
 //!
 //! 这里的结构体只给 CLI 用，与 GUI 的类型分开定义：GUI 的类型可以随界面需要变，CLI 的字段是
 //! 对外契约，改动要同时改文档、golden 文件和 [`SCHEMA_VERSION`]。
+//!
+//! 输出分两档（会话检索 CLI 可用性改进 spec「设计 1」，D56）：结构体里装的是全部字段，
+//! 写出时不带 `--full` 就先换成精简档（[`Output::compact`]）：会话对象去掉 `summary`、
+//! `resumeCommand`，`createdAt` 只在没有 `lastActiveAt` 时保留，`sourcePath` 只在
+//! `show --session` 定位不到唯一一条记录时保留；摘录去掉 `highlights`。
 
 use std::io::{self, Write};
 
@@ -71,7 +76,25 @@ impl ErrorCode {
 pub(crate) struct CliError {
     pub code: ErrorCode,
     pub message: String,
+    /// `ambiguous_session` 的候选（`error.candidates`），按 `lastActiveAt` 降序；其余错误码为空
+    pub candidates: Vec<CandidateOut>,
 }
+
+/// `ambiguous_session` 的一个候选（D71）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CandidateOut {
+    pub provider_id: String,
+    /// 传给 `show --provider … --source …`
+    pub source_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_active_at: Option<i64>,
+}
+
+/// stderr 那一行里说明部分的上限（按字符计），超过时截断（D71）
+pub(crate) const STDERR_MESSAGE_CHARS: usize = 200;
 
 pub(crate) const DISABLED_MESSAGE: &str = "Session content search is disabled; \
      turn on message content search on the Sessions page of CC Switch";
@@ -89,6 +112,7 @@ impl CliError {
         Self {
             code,
             message: message.into(),
+            candidates: Vec::new(),
         }
     }
 
@@ -112,8 +136,14 @@ impl CliError {
         Self::new(ErrorCode::NotFound, message)
     }
 
-    pub(crate) fn ambiguous_session(message: impl Into<String>) -> Self {
-        Self::new(ErrorCode::AmbiguousSession, message)
+    pub(crate) fn ambiguous_session(
+        message: impl Into<String>,
+        candidates: Vec<CandidateOut>,
+    ) -> Self {
+        Self {
+            candidates,
+            ..Self::new(ErrorCode::AmbiguousSession, message)
+        }
     }
 
     pub(crate) fn owned_by_app() -> Self {
@@ -148,26 +178,47 @@ struct ErrorDoc<'a> {
 struct ErrorBody<'a> {
     code: &'a str,
     message: &'a str,
+    /// 只在 `ambiguous_session` 下出现
+    #[serde(skip_serializing_if = "Option::is_none")]
+    candidates: Option<&'a [CandidateOut]>,
 }
 
-/// 写出错误：stdout 一个错误文档（JSON 与 JSONL 相同，都是一行），stderr 一行可读说明。
-/// 返回退出码。
+/// 写出错误：stdout 一个完整的错误文档（JSON 与 JSONL 相同，都是一行）；stderr 一行
+/// `cc-switch-sessions: <code>: <message>`，说明超过 [`STDERR_MESSAGE_CHARS`] 个字符时截断，
+/// 只给人看一眼，不承载数据（D71）。返回退出码。
 pub(crate) fn write_error(error: &CliError, stdout: &mut dyn Write, stderr: &mut dyn Write) -> i32 {
     let message = one_line(&error.message);
+    let code = error.code.as_str();
     let doc = ErrorDoc {
         schema_version: SCHEMA_VERSION,
         error: ErrorBody {
-            code: error.code.as_str(),
+            code,
             message: &message,
+            candidates: (error.code == ErrorCode::AmbiguousSession)
+                .then_some(error.candidates.as_slice()),
         },
     };
     let _ = write_line(stdout, &doc);
-    let _ = writeln!(stderr, "cc-switch-sessions: {message}");
+    let _ = writeln!(
+        stderr,
+        "cc-switch-sessions: {code}: {}",
+        clip(&message, STDERR_MESSAGE_CHARS)
+    );
     error.code.exit_code()
 }
 
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// 不超过 `max` 个字符：超出时取前 `max - 1` 个再接 `…`
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut clipped: String = text.chars().take(max.saturating_sub(1)).collect();
+    clipped.push('…');
+    clipped
 }
 
 fn write_line(out: &mut dyn Write, value: &impl Serialize) -> io::Result<()> {
@@ -177,7 +228,8 @@ fn write_line(out: &mut dyn Write, value: &impl Serialize) -> io::Result<()> {
 
 // ── 会话对象 ────────────────────────────────────────────────────────────
 
-/// 会话对象：`list` 的元素、`search` 命中的基础字段
+/// 会话对象：`list` 的元素、`search` 命中的基础字段、`show` 的 `session`。装的是 `--full` 的
+/// 全部字段，精简档见 [`SessionOut::compact`]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SessionOut {
@@ -195,10 +247,17 @@ pub(crate) struct SessionOut {
     pub created_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_active_at: Option<i64>,
+    /// 同 id 组的大小，大于 1 才有（两档都输出；spec「设计 2」）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_records: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resume_command: Option<String>,
+    /// 精简档是否保留 `sourcePath`：没有 `sessionId`、同 id 组大于 1，或同 id 组读不出来时为
+    /// true。默认 true（宁可多给），由 `list::IdGroups::annotate` 定准
+    #[serde(skip)]
+    pub needs_source_path: bool,
 }
 
 impl From<SessionMeta> for SessionOut {
@@ -211,8 +270,24 @@ impl From<SessionMeta> for SessionOut {
             project_dir: meta.project_dir,
             created_at: meta.created_at,
             last_active_at: meta.last_active_at,
+            session_records: None,
             source_path: meta.source_path,
             resume_command: meta.resume_command,
+            needs_source_path: true,
+        }
+    }
+}
+
+impl SessionOut {
+    /// 精简档：去掉 `summary`、`resumeCommand`；`createdAt` 只在没有 `lastActiveAt` 时保留
+    /// （D70）；`sourcePath` 只在 [`SessionOut::needs_source_path`] 时保留（D58）
+    fn compact(&self) -> Self {
+        Self {
+            summary: None,
+            created_at: self.created_at.filter(|_| self.last_active_at.is_none()),
+            source_path: self.source_path.clone().filter(|_| self.needs_source_path),
+            resume_command: None,
+            ..self.clone()
         }
     }
 }
@@ -257,7 +332,9 @@ pub(crate) struct SnippetOut {
     pub message_index: usize,
     pub role: String,
     pub text: String,
-    pub highlights: Vec<HighlightOut>,
+    /// 只在 `--full` 下输出（为空时也输出 `[]`）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub highlights: Option<Vec<HighlightOut>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -267,6 +344,24 @@ pub(crate) struct HitOut {
     pub session: SessionOut,
     pub match_count: usize,
     pub snippets: Vec<SnippetOut>,
+}
+
+impl HitOut {
+    /// 精简档：会话字段按 [`SessionOut::compact`]，摘录去掉 `highlights`
+    fn compact(&self) -> Self {
+        Self {
+            session: self.session.compact(),
+            match_count: self.match_count,
+            snippets: self
+                .snippets
+                .iter()
+                .map(|snippet| SnippetOut {
+                    highlights: None,
+                    ..snippet.clone()
+                })
+                .collect(),
+        }
+    }
 }
 
 impl From<ContentHit> for HitOut {
@@ -281,8 +376,10 @@ impl From<ContentHit> for HitOut {
             project_dir: None,
             created_at: None,
             last_active_at: None,
+            session_records: None,
             source_path: None,
             resume_command: None,
+            needs_source_path: true,
         });
         session.provider_id = hit.provider_id;
         session.source_path = Some(hit.source_path);
@@ -296,14 +393,16 @@ impl From<ContentHit> for HitOut {
                     message_index: snippet.message_index,
                     role: snippet.role,
                     text: snippet.text,
-                    highlights: snippet
-                        .highlights
-                        .into_iter()
-                        .map(|h| HighlightOut {
-                            start: h.start,
-                            end: h.end,
-                        })
-                        .collect(),
+                    highlights: Some(
+                        snippet
+                            .highlights
+                            .into_iter()
+                            .map(|h| HighlightOut {
+                                start: h.start,
+                                end: h.end,
+                            })
+                            .collect(),
+                    ),
                 })
                 .collect(),
         }
@@ -445,6 +544,16 @@ pub(crate) enum ShowSession {
     Bare(BareSession),
 }
 
+impl ShowSession {
+    /// 精简档：查得到的会话按 [`SessionOut::compact`]；只含 `providerId` 与 `sourcePath` 的不变
+    fn compact(&self) -> Self {
+        match self {
+            Self::Known(session) => Self::Known(session.compact()),
+            Self::Bare(bare) => Self::Bare(bare.clone()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BareSession {
@@ -493,8 +602,16 @@ struct SummaryLine<'a, T: Serialize> {
 impl Output {
     /// 按格式写到 `out`。JSON：一个文档一行；JSONL：每条结果一行，最后一行是汇总
     /// （汇总 = 文档去掉结果数组）。没有结果数组的文档（`sync`）在 JSONL 下也是一行。
-    pub(crate) fn write(&self, format: Format, out: &mut dyn Write) -> io::Result<()> {
-        match (self, format) {
+    /// `full` 为 false 时 `list` / `search` / `show` 先换成精简档，对 `sync` 没有作用。
+    pub(crate) fn write(&self, format: Format, full: bool, out: &mut dyn Write) -> io::Result<()> {
+        let compacted;
+        let output = if full {
+            self
+        } else {
+            compacted = self.compact();
+            &compacted
+        };
+        match (output, format) {
             (Self::List(list), Format::Json) => write_line(
                 out,
                 &ListDoc {
@@ -568,6 +685,27 @@ impl Output {
                     body: sync,
                 },
             ),
+        }
+    }
+
+    /// 精简档（spec「设计 1」）：结果元素里的会话对象与摘录换成精简字段集，汇总字段不变
+    fn compact(&self) -> Self {
+        match self {
+            Self::List(list) => Self::List(ListOut {
+                sessions: list.sessions.iter().map(SessionOut::compact).collect(),
+                summary: list.summary.clone(),
+            }),
+            Self::Search(search) => Self::Search(SearchOut {
+                head: search.head.clone(),
+                hits: search.hits.iter().map(HitOut::compact).collect(),
+                tail: search.tail.clone(),
+            }),
+            Self::Show(show) => Self::Show(ShowOut {
+                session: show.session.compact(),
+                messages: show.messages.clone(),
+                summary: show.summary.clone(),
+            }),
+            Self::Sync(sync) => Self::Sync(sync.clone()),
         }
     }
 }

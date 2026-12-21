@@ -1,3 +1,3 @@
-{"providerId":"claude","sessionId":"beta","title":"API notes","projectDir":"/w/app/api","createdAt":1772099400000,"lastActiveAt":1772100000000,"sourcePath":"<HOME>/.claude/projects/-w-beta/beta.jsonl","resumeCommand":"claude --resume beta"}
-{"providerId":"claude","sessionId":"alpha","title":"Plan the rollout","projectDir":"/w/app","createdAt":1772000000000,"lastActiveAt":1772000600000,"sourcePath":"<HOME>/.claude/projects/-w-alpha/alpha.jsonl","resumeCommand":"claude --resume alpha"}
-{"schemaVersion":2,"total":3,"truncated":true,"scannedAt":0}
+{"providerId":"claude","sessionId":"beta","title":"API notes","projectDir":"/w/app/api","lastActiveAt":1772100000000}
+{"providerId":"claude","sessionId":"echo","title":"Echo one","projectDir":"/w/echo/one","lastActiveAt":1772050000000,"sessionRecords":2,"sourcePath":"<HOME>/.claude/projects/-w-echo-1/echo-1.jsonl"}
+{"schemaVersion":2,"total":6,"truncated":true,"scannedAt":0}

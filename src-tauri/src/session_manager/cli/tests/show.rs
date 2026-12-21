@@ -109,34 +109,44 @@ fn show_outputs_match_golden() {
         return;
     }
     let fx = Fixture::new();
-    add_delta(&fx);
-    fx.sync();
-    let run = fx.run(&[
-        "show",
-        "--session",
+    // 让 `session` 的字段在两档的 golden 里都出现：delta 带 summary，另有一个文件与它同 id
+    // （所以按 --provider 加 --source 读）；没有 lastActiveAt 的情况见 show_match.json
+    let delta = add_delta(&fx).to_string_lossy().into_owned();
+    fx.edit_last(|meta| meta.summary = Some("d6 the final answer".into()));
+    add_raw(
+        &fx,
+        "delta-copy",
         "delta",
-        "--around",
-        "3",
-        "-n",
-        "1",
-        "--max-chars",
-        "12",
-    ]);
+        DELTA_LAST_ACTIVE - 1,
+        &[user("delta", "copied question", None)],
+    );
+    fx.sync();
+    let window = ["--around", "3", "-n", "1", "--max-chars", "12"];
+    let by_source = ["show", "--provider", "claude", "--source", delta.as_str()];
+    let run = fx.run(&[&by_source[..], &window[..]].concat());
     assert_eq!(run.code, 0, "{}", run.stdout);
     assert!(run.stderr.is_empty());
     fx.assert_golden("show.json", &run);
     let doc = run.json();
     assert_eq!(doc["session"]["sessionId"], "delta");
+    assert_eq!(doc["session"]["sessionRecords"], 2);
     assert_eq!(doc["totalMessages"], 6);
     assert_eq!(indexes(&run), [1, 3, 4]);
     assert_eq!(doc["messages"][1]["ts"], 1_772_193_600_000_i64);
     assert!(doc["messages"][0].get("ts").is_none());
 
+    let full = fx.run(&[&["--full"][..], &by_source[..], &window[..]].concat());
+    assert_eq!(full.code, 0, "{}", full.stdout);
+    fx.assert_golden("show_full.json", &full);
+    assert_eq!(full.json()["messages"], doc["messages"]);
+
     let jsonl = fx.run(&[
         "show",
         "--jsonl",
-        "--session",
-        "delta",
+        "--provider",
+        "claude",
+        "--source",
+        &delta,
         "--offset",
         "4",
         "-n",
@@ -329,45 +339,75 @@ fn unknown_sessions_and_unreadable_sources_exit_4_as_not_found() {
 
 #[test]
 #[serial]
-fn a_session_id_matching_several_sessions_exits_4_listing_the_candidates() {
+fn ambiguous_session_lists_structured_candidates() {
     if skip() {
         return;
     }
     let fx = Fixture::new();
-    let first = add_raw(
+    // 先加的较旧：候选按 lastActiveAt 降序，不按加入顺序
+    let older = add_raw(
         &fx,
         "dup-a",
         "dup",
-        DELTA_LAST_ACTIVE,
+        DELTA_LAST_ACTIVE - 1,
         &[user("dup", "from a", None)],
     );
-    let second = add_raw(
+    let newer = add_raw(
         &fx,
         "dup-b",
         "dup",
-        DELTA_LAST_ACTIVE - 1,
+        DELTA_LAST_ACTIVE,
         &[user("dup", "from b", None)],
+    );
+    let (older, newer) = (
+        older.to_string_lossy().into_owned(),
+        newer.to_string_lossy().into_owned(),
     );
     fx.sync();
     let run = fx.run(&["show", "--session", "dup"]);
     run.assert_error("ambiguous_session", 4);
     fx.assert_golden("error_ambiguous_session.json", &run);
-    let message = run.json()["error"]["message"].as_str().unwrap().to_string();
-    for path in [first, second] {
-        assert!(
-            message.contains(&path.to_string_lossy().into_owned()),
-            "{message}"
-        );
+    let doc = run.json();
+    assert_eq!(
+        doc["error"]["candidates"],
+        json!([
+            {
+                "providerId": "claude",
+                "sourcePath": newer,
+                "title": "Session dup-b",
+                "lastActiveAt": DELTA_LAST_ACTIVE,
+            },
+            {
+                "providerId": "claude",
+                "sourcePath": older,
+                "title": "Session dup-a",
+                "lastActiveAt": DELTA_LAST_ACTIVE - 1,
+            },
+        ])
+    );
+    let message = doc["error"]["message"].as_str().unwrap();
+    for path in [&older, &newer] {
+        assert!(!message.contains(path.as_str()), "{message}");
+        assert!(!run.stderr.contains(path.as_str()), "{}", run.stderr);
     }
-    assert!(message.contains("providerId=claude"));
-    // --provider 不能消歧时仍然歧义；改用 --provider 加 --source 就能读
+    assert!(message.contains("matches 2 sessions"), "{message}");
+    assert!(message.contains("error.candidates"), "{message}");
+    // --provider 不能消歧时仍然歧义；用第一个候选的 --provider 加 --source 就能读
     fx.run(&["show", "--session", "dup", "--provider", "claude"])
         .assert_error("ambiguous_session", 4);
-    let source = fx.sessions.borrow()[3].source_path.clone().unwrap();
-    let picked = fx.run(&["show", "--provider", "claude", "--source", &source]);
+    let first = &doc["error"]["candidates"][0];
+    let picked = fx.run(&[
+        "show",
+        "--provider",
+        first["providerId"].as_str().unwrap(),
+        "--source",
+        first["sourcePath"].as_str().unwrap(),
+    ]);
     assert_eq!(picked.code, 0, "{}", picked.stdout);
-    assert_eq!(picked.json()["messages"][0]["text"], "from a");
+    assert_eq!(picked.json()["messages"][0]["text"], "from b");
     assert_eq!(picked.json()["session"]["sessionId"], "dup");
+    assert_eq!(picked.json()["session"]["sessionRecords"], 2);
+    assert_eq!(picked.json()["session"]["sourcePath"], newer.as_str());
 }
 
 #[test]
@@ -456,22 +496,27 @@ fn search_then_show_around_returns_the_hit_with_its_context() {
     let search = fx.run(&["search", "second answer", "--limit", "1", "--no-sync"]);
     assert_eq!(search.code, 0, "{}", search.stdout);
     let hit = &search.json()["hits"][0];
-    let provider = hit["providerId"].as_str().unwrap().to_string();
-    let source = hit["sourcePath"].as_str().unwrap().to_string();
     let index = hit["snippets"][0]["messageIndex"].as_u64().unwrap();
     assert_eq!(index, 4);
-
-    let run = fx.run(&[
-        "show",
-        "--provider",
-        &provider,
-        "--source",
-        &source,
-        "--around",
-        &index.to_string(),
-        "-n",
-        "2",
-    ]);
+    // 命中没有 sourcePath（id 唯一）：按 sessionId 读；有 sourcePath 时按 --provider 加 --source
+    let target: Vec<String> = match hit.get("sourcePath") {
+        Some(source) => vec![
+            "--provider".into(),
+            hit["providerId"].as_str().unwrap().into(),
+            "--source".into(),
+            source.as_str().unwrap().into(),
+        ],
+        None => vec![
+            "--session".into(),
+            hit["sessionId"].as_str().unwrap().into(),
+        ],
+    };
+    assert_eq!(target[0], "--session");
+    let around = index.to_string();
+    let mut args = vec!["show"];
+    args.extend(target.iter().map(String::as_str));
+    args.extend(["--around", around.as_str(), "-n", "2"]);
+    let run = fx.run(&args);
     assert_eq!(run.code, 0, "{}", run.stdout);
     let doc = run.json();
     let found = doc["messages"]
@@ -782,6 +827,8 @@ fn match_output_matches_golden() {
     }
     let fx = Fixture::new();
     add_delta(&fx);
+    // 没有 lastActiveAt：精简档的 session 给 createdAt（另见 show.json 的说明）
+    fx.edit_last(|meta| meta.last_active_at = None);
     fx.sync();
     let run = fx.run(&[
         "show",

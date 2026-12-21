@@ -1,8 +1,8 @@
 //! 参数解析（手写，不引入 clap，决策 D21）。
 //!
-//! 全局参数（`--config-dir`、`--json`、`--jsonl`、`-h/--help`、`--version`）可以出现在任何位置；
-//! 第一个不是参数的词是子命令，子命令的参数跟在它后面。参数值写成 `--limit 5` 或 `--limit=5`；
-//! `--` 之后的词一律当作位置参数（查询以 `-` 开头时用）。
+//! 全局参数（`--config-dir`、`--json`、`--jsonl`、`--full`、`-h/--help`、`--version`）可以出现在
+//! 任何位置；第一个不是参数的词是子命令，子命令的参数跟在它后面。参数值写成 `--limit 5` 或
+//! `--limit=5`；`--` 之后的词一律当作位置参数（查询以 `-` 开头时用）。
 
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -43,6 +43,7 @@ Global options:
   --config-dir <dir>   CC Switch config directory (default: same as the app)
   --json               Print one JSON document (default)
   --jsonl              Print one JSON object per line, the summary last
+  --full               Print every field (default: a compact set; see SKILL.md)
   -h, --help           Print this help
   --version            Print the version
 
@@ -87,6 +88,8 @@ pub(crate) struct Invocation {
     /// `--config-dir`，相对路径已按当前目录解析
     pub config_dir: Option<PathBuf>,
     pub format: Format,
+    /// `--full`：输出全部字段；否则 `list` / `search` / `show` 输出精简字段集
+    pub full: bool,
     pub command: Command,
 }
 
@@ -171,6 +174,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--config-dir", true),
     ("--json", false),
     ("--jsonl", false),
+    ("--full", false),
     ("--provider", true),
     ("--project", true),
     ("--since", true),
@@ -288,7 +292,7 @@ pub(crate) fn parse(args: Vec<String>, context: &ParseContext<'_>) -> Result<Par
         }
     };
     for (option, _) in &tokens.options {
-        let global = matches!(*option, "--config-dir" | "--json" | "--jsonl");
+        let global = matches!(*option, "--config-dir" | "--json" | "--jsonl" | "--full");
         if !global && !allowed.contains(option) {
             return Err(CliError::usage(format!(
                 "{option} is not an option of `{subcommand}`"
@@ -349,6 +353,7 @@ pub(crate) fn parse(args: Vec<String>, context: &ParseContext<'_>) -> Result<Par
     Ok(Parsed::Run(Invocation {
         config_dir,
         format,
+        full: tokens.flag("--full"),
         command,
     }))
 }

@@ -12,14 +12,18 @@
 //! - `--around <index>`：以该序号的消息为中心，前后各取 `-n` 条；它不是可见消息时，以它之后
 //!   最近的一条可见消息为中心，之后没有可见消息报 `not_found`。窗口在会话开头、结尾处收窄。
 //!   否则按可见消息分页：从第 `--offset` 条起取 `-n` 条，后面还有时给出 `nextOffset`。
+//! - `session` 带同 id 组的大小（`sessionRecords`）；`--session` 匹配到多条时报
+//!   `ambiguous_session`，候选放进 `error.candidates`，按 `lastActiveAt` 降序。
+
+use std::cmp::Reverse;
 
 use super::super::meta::{self, MetaFilter};
 use super::super::search::{first_match_char_offset, visible_message, IndexError};
 use super::super::{content, load_transcript, SessionMeta};
 use super::args::{ShowArgs, ShowTarget};
-use super::list;
+use super::list::{self, IdGroups};
 use super::output::{
-    BareSession, CliError, MessageOut, SessionOut, ShowOut, ShowSession, ShowSummary,
+    BareSession, CandidateOut, CliError, MessageOut, SessionOut, ShowOut, ShowSession, ShowSummary,
 };
 use super::Env;
 
@@ -67,7 +71,7 @@ pub(crate) fn run(args: &ShowArgs, env: &Env<'_>) -> Result<ShowOut, CliError> {
         })
         .collect();
     let session = match known {
-        Some(known) => ShowSession::Known(SessionOut::from(known)),
+        Some(known) => ShowSession::Known(known),
         None => ShowSession::Bare(BareSession {
             provider_id,
             source_path,
@@ -142,11 +146,12 @@ fn cut(text: &str, max_chars: usize, match_text: Option<&str>) -> (String, bool,
     (window, true, Some(start))
 }
 
-/// 解析出要读的来源，以及 `session_meta` 里已知的会话信息（`--source` 时查不到不算错）
+/// 解析出要读的来源，以及 `session_meta` 里已知的会话信息（`--source` 时查不到不算错），
+/// 已标注同 id 组
 fn resolve(
     target: &ShowTarget,
     env: &Env<'_>,
-) -> Result<(String, String, Option<SessionMeta>), CliError> {
+) -> Result<(String, String, Option<SessionOut>), CliError> {
     match target {
         ShowTarget::Source {
             provider_id,
@@ -162,6 +167,7 @@ fn resolve(
                     None
                 }
             };
+            let known = known.map(|meta| IdGroups::stored(env).session_out(meta));
             Ok((provider_id.clone(), source_path.clone(), known))
         }
         ShowTarget::Session {
@@ -173,7 +179,9 @@ fn resolve(
                 providers: provider_id.as_ref().map(|id| vec![id.clone()]),
                 ..MetaFilter::default()
             };
-            let mut matches: Vec<SessionMeta> = list::read_or_scan(&filter, env)?
+            let listed = list::read_or_scan(&filter, env)?;
+            let mut matches: Vec<SessionMeta> = listed
+                .list
                 .sessions
                 .into_iter()
                 .filter(|session| {
@@ -191,29 +199,42 @@ fn resolve(
                 ))),
                 1 => {
                     let session = matches.remove(0);
+                    let provider_id = session.provider_id.clone();
                     let source_path = session.source_path.clone().unwrap_or_default();
-                    Ok((session.provider_id.clone(), source_path, Some(session)))
+                    let session = listed.groups.session_out(session);
+                    Ok((provider_id, source_path, Some(session)))
                 }
-                count => {
-                    let candidates: Vec<String> = matches
-                        .iter()
-                        .map(|session| {
-                            format!(
-                                "providerId={} sourcePath={}",
-                                session.provider_id,
-                                session.source_path.as_deref().unwrap_or_default()
-                            )
-                        })
-                        .collect();
-                    Err(CliError::ambiguous_session(format!(
+                count => Err(CliError::ambiguous_session(
+                    format!(
                         "session id `{session_id}` matches {count} sessions; \
-                         pass --provider and --source to pick one: {}",
-                        candidates.join("; ")
-                    )))
-                }
+                         pass --provider and --source of one of error.candidates"
+                    ),
+                    candidates(matches),
+                )),
             }
         }
     }
+}
+
+/// `ambiguous_session` 的候选：按 `lastActiveAt` 降序（没有的排最后），再按来源、来源路径
+fn candidates(matches: Vec<SessionMeta>) -> Vec<CandidateOut> {
+    let mut candidates: Vec<CandidateOut> = matches
+        .into_iter()
+        .map(|session| CandidateOut {
+            provider_id: session.provider_id,
+            source_path: session.source_path.unwrap_or_default(),
+            title: session.title,
+            last_active_at: session.last_active_at,
+        })
+        .collect();
+    candidates.sort_by(|a, b| {
+        (Reverse(a.last_active_at), &a.provider_id, &a.source_path).cmp(&(
+            Reverse(b.last_active_at),
+            &b.provider_id,
+            &b.source_path,
+        ))
+    });
+    candidates
 }
 
 /// `session_meta` 里（可选地限定来源）的全部会话

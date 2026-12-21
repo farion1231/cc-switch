@@ -80,6 +80,36 @@ const GAMMA: Session<'static> = Session {
     lines: &[("user", "Is the apple rollout on time?")],
 };
 
+/// 同 id 组的第一条（`echo-1.jsonl`），带 `summary`
+const ECHO_ONE: Session<'static> = Session {
+    id: "echo",
+    project_dir: "/w/echo/one",
+    title: "Echo one",
+    last_active_at: 1_772_050_000_000,
+    lines: &[("user", "Echo rollout, part one.")],
+};
+
+/// 同 id 组的第二条（`echo-2.jsonl`）
+const ECHO_TWO: Session<'static> = Session {
+    id: "echo",
+    project_dir: "/w/echo/two",
+    title: "Echo two",
+    last_active_at: 1_771_950_000_000,
+    lines: &[("user", "Echo rollout, part two.")],
+};
+
+/// 没有 `lastActiveAt` 的会话（只有 `createdAt`）
+const ZETA: Session<'static> = Session {
+    id: "zeta",
+    project_dir: "/w/zeta",
+    title: "No activity time",
+    last_active_at: 1_771_800_600_000,
+    lines: &[("user", "Zeta rollout without an activity time.")],
+};
+
+/// `echo-1` 的 `summary`
+const ECHO_SUMMARY: &str = "The rollout goes on.";
+
 /// 夹具里扫描不完整的来源
 const INCOMPLETE: &str = "gemini";
 
@@ -102,6 +132,8 @@ struct Fixture {
     scans: Cell<usize>,
     /// 注入给 CLI 的时钟比真实时间快多少毫秒
     clock_offset: Cell<i64>,
+    /// 为 true 时读同 id 组失败
+    fail_id_groups: Cell<bool>,
 }
 
 impl Fixture {
@@ -117,6 +149,7 @@ impl Fixture {
             all_complete: Cell::new(false),
             scans: Cell::new(0),
             clock_offset: Cell::new(0),
+            fail_id_groups: Cell::new(false),
         };
         for session in [ALPHA, BETA, GAMMA] {
             fixture.add(&session);
@@ -127,14 +160,19 @@ impl Fixture {
 
     /// 写会话文件，并让扫描返回它
     fn add(&self, session: &Session<'_>) -> SessionMeta {
+        self.add_file(session.id, session)
+    }
+
+    /// 同 [`Fixture::add`]，会话文件名用 `file`（同一个会话 id 可以有几个文件）
+    fn add_file(&self, file: &str, session: &Session<'_>) -> SessionMeta {
         let dir = self
             .home
             .path()
             .join(".claude")
             .join("projects")
-            .join(format!("-w-{}", session.id));
+            .join(format!("-w-{file}"));
         std::fs::create_dir_all(&dir).expect("session dir");
-        let path = dir.join(format!("{}.jsonl", session.id));
+        let path = dir.join(format!("{file}.jsonl"));
         let body: String = session
             .lines
             .iter()
@@ -167,6 +205,21 @@ impl Fixture {
         };
         self.sessions.borrow_mut().push(meta.clone());
         meta
+    }
+
+    /// 两档输出与 golden 用的另三条会话：同 id 组 `echo`（`echo-1` 带 `summary`、`echo-2`），
+    /// 没有 `lastActiveAt` 的 `zeta`
+    fn add_echo_and_zeta(&self) {
+        self.add_file("echo-1", &ECHO_ONE);
+        self.edit_last(|meta| meta.summary = Some(ECHO_SUMMARY.into()));
+        self.add_file("echo-2", &ECHO_TWO);
+        self.add(&ZETA);
+        self.edit_last(|meta| meta.last_active_at = None);
+    }
+
+    /// 改最后加入的会话的元数据
+    fn edit_last(&self, edit: impl FnOnce(&mut SessionMeta)) {
+        edit(self.sessions.borrow_mut().last_mut().expect("a session"));
     }
 
     /// 加一个来源在 Claude 会话目录之外的会话：文件可读，但来源校验不通过，同步时被跳过
@@ -249,11 +302,19 @@ impl Fixture {
     fn run_raw(&self, args: &[&str]) -> Run {
         let scan = || self.scan();
         let now_ms = || ownership::now_ms() + self.clock_offset.get();
+        let id_groups = || {
+            if self.fail_id_groups.get() {
+                Err(index::IndexError::Busy)
+            } else {
+                meta::read_session_id_groups()
+            }
+        };
         let env = Env {
             cwd: Some(self.cwd.path().to_path_buf()),
             data_dir: Some(self.data.path().to_path_buf()),
             scan: &scan,
             now_ms: &now_ms,
+            id_groups: &id_groups,
         };
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
@@ -413,14 +474,31 @@ impl Run {
             .collect()
     }
 
-    /// 错误输出：stdout 一个错误文档，stderr 一行说明
+    /// 错误输出：stdout 一个错误文档，stderr 一行 `cc-switch-sessions: <code>: <说明>`，
+    /// 说明不超过 200 个字符；`error.candidates` 只在 `ambiguous_session` 下出现
     fn assert_error(&self, code: &str, exit: i32) {
         assert_eq!(self.code, exit, "stdout: {}", self.stdout);
         assert_eq!(self.error_code(), code);
         assert_eq!(self.json()["schemaVersion"], SCHEMA_VERSION);
         assert_eq!(self.stdout.lines().count(), 1);
+        assert_eq!(
+            self.json()["error"].get("candidates").is_some(),
+            code == "ambiguous_session",
+            "{}",
+            self.stdout
+        );
         assert_eq!(self.stderr.lines().count(), 1, "stderr: {}", self.stderr);
-        assert!(self.stderr.starts_with("cc-switch-sessions: "));
+        assert!(self.stderr.ends_with('\n'), "stderr: {:?}", self.stderr);
+        let prefix = format!("cc-switch-sessions: {code}: ");
+        let explanation = self
+            .stderr
+            .trim_end_matches('\n')
+            .strip_prefix(&prefix)
+            .unwrap_or_else(|| panic!("stderr does not start with {prefix:?}: {}", self.stderr));
+        assert!(
+            explanation.chars().count() <= 200,
+            "stderr explanation is longer than 200 characters: {explanation}"
+        );
     }
 }
 
@@ -471,13 +549,21 @@ fn list_outputs_match_golden() {
         return;
     }
     let fx = Fixture::new();
+    fx.add_echo_and_zeta();
     fx.sync();
     let run = fx.run(&["list"]);
     assert_eq!(run.code, 0, "{}", run.stdout);
     fx.assert_golden("list.json", &run);
-    assert_eq!(run.session_ids("sessions"), ["beta", "alpha", "gamma"]);
-    assert_eq!(run.json()["total"], 3);
+    assert_eq!(
+        run.session_ids("sessions"),
+        ["beta", "echo", "alpha", "echo", "gamma", "zeta"]
+    );
+    assert_eq!(run.json()["total"], 6);
     assert_eq!(run.json()["truncated"], false);
+
+    let full = fx.run(&["list", "--full"]);
+    assert_eq!(full.code, 0, "{}", full.stdout);
+    fx.assert_golden("list_full.json", &full);
 
     let jsonl = fx.run(&["list", "--jsonl", "--limit", "2"]);
     assert_eq!(jsonl.code, 0);
@@ -491,6 +577,7 @@ fn search_outputs_match_golden() {
         return;
     }
     let fx = Fixture::new();
+    fx.add_echo_and_zeta();
     // 从未同步过：搜索前在上限内同步完成
     let run = fx.run(&["search", "rollout"]);
     assert_eq!(run.code, 0, "{}", run.stdout);
@@ -503,9 +590,16 @@ fn search_outputs_match_golden() {
     assert_eq!(doc["incomplete"], true);
     assert_eq!(doc["incompleteProviders"], serde_json::json!([INCOMPLETE]));
     assert_eq!(doc["rank"], "recent");
-    assert_eq!(run.session_ids("hits"), ["beta", "alpha", "gamma"]);
-    assert_eq!(doc["hits"][1]["matchCount"], 2);
-    assert_eq!(doc["totalMatches"], 5);
+    assert_eq!(
+        run.session_ids("hits"),
+        ["beta", "echo", "alpha", "echo", "gamma", "zeta"]
+    );
+    assert_eq!(doc["hits"][2]["matchCount"], 2);
+    assert_eq!(doc["totalMatches"], 8);
+
+    let full = fx.run(&["--full", "search", "rollout", "--no-sync"]);
+    assert_eq!(full.code, 0, "{}", full.stdout);
+    fx.assert_golden("search_full.json", &full);
 
     // 刚同步过：拨过 60 秒的窗口，让 JSONL 这次也照常同步
     fx.move_clock_past_the_fresh_window();
@@ -1363,6 +1457,348 @@ fn a_hit_without_metadata_has_no_session_id_but_is_counted() {
     assert_eq!(list.session_ids("sessions").len(), 2);
 }
 
+// ── 两档输出、同 id 组与错误输出 ────────────────────────────────────────
+
+/// 一个结果元素（会话对象或命中）里的键
+fn keys_of(item: &Value) -> Vec<String> {
+    item.as_object()
+        .expect("an object")
+        .keys()
+        .cloned()
+        .collect()
+}
+
+/// 整个输出里出现过的键（递归）
+fn all_keys(value: &Value, keys: &mut HashSet<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, inner) in map {
+                keys.insert(key.clone());
+                all_keys(inner, keys);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| all_keys(item, keys)),
+        _ => {}
+    }
+}
+
+/// 夹具里来源路径为 `source` 的会话元数据
+fn meta_by_source(fx: &Fixture, source: &str) -> SessionMeta {
+    fx.sessions
+        .borrow()
+        .iter()
+        .find(|meta| meta.source_path.as_deref() == Some(source))
+        .unwrap_or_else(|| panic!("no fixture session at {source}"))
+        .clone()
+}
+
+/// `--full` 的会话对象去掉 `sessionRecords` 后，与 `SessionMeta` 的序列化逐字节相同：后者的
+/// 字段、顺序与省略规则就是本 spec 之前 CLI 会话对象的写法，所以 `--full` 只多出 `sessionRecords`
+fn assert_full_session(fx: &Fixture, item: &Value, extra: &[&str]) {
+    let mut object = item.as_object().expect("an object").clone();
+    // shift_remove 保持其余键的顺序
+    object.shift_remove("sessionRecords");
+    for key in extra {
+        object.shift_remove(*key);
+    }
+    let source = object["sourcePath"]
+        .as_str()
+        .expect("sourcePath")
+        .to_string();
+    let expected = serde_json::to_string(&meta_by_source(fx, &source)).unwrap();
+    assert_eq!(serde_json::to_string(&object).unwrap(), expected);
+}
+
+#[test]
+#[serial]
+fn default_output_is_compact_and_full_restores_every_field() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.add_echo_and_zeta();
+    fx.sync();
+    let unique = ["alpha", "beta", "gamma"];
+    let list = fx.run(&["list"]);
+    let search = fx.run(&["search", "rollout", "--no-sync"]);
+    let show = fx.run(&["show", "--session", "beta", "--around", "0"]);
+    for (run, key) in [(&list, "sessions"), (&search, "hits")] {
+        assert_eq!(run.code, 0, "{}", run.stdout);
+        let doc = run.json();
+        for item in doc[key].as_array().unwrap() {
+            let id = item["sessionId"].as_str().unwrap();
+            if unique.contains(&id) {
+                let keys = keys_of(item);
+                assert!(
+                    !keys.contains(&"sourcePath".to_string())
+                        && !keys.contains(&"createdAt".to_string())
+                        && !keys.contains(&"sessionRecords".to_string()),
+                    "{item}"
+                );
+            }
+        }
+    }
+    assert_eq!(show.code, 0, "{}", show.stdout);
+    assert_eq!(
+        keys_of(&show.json()["session"]),
+        [
+            "providerId",
+            "sessionId",
+            "title",
+            "projectDir",
+            "lastActiveAt"
+        ]
+    );
+    for run in [&list, &search, &show] {
+        let mut keys = HashSet::new();
+        all_keys(&run.json(), &mut keys);
+        for absent in ["summary", "resumeCommand", "highlights"] {
+            assert!(!keys.contains(absent), "`{absent}` in {}", run.stdout);
+        }
+    }
+
+    // --full：全部字段；可以出现在任何位置
+    let full_list = fx.run(&["list", "--full"]);
+    assert_eq!(full_list.code, 0, "{}", full_list.stdout);
+    assert_eq!(fx.run(&["--full", "list"]).stdout, full_list.stdout);
+    let doc = full_list.json();
+    let sessions = doc["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 6);
+    for item in sessions {
+        assert_full_session(&fx, item, &[]);
+    }
+    let full_search = fx.run(&["search", "rollout", "--no-sync", "--full"]);
+    assert_eq!(full_search.code, 0, "{}", full_search.stdout);
+    let doc = full_search.json();
+    for hit in doc["hits"].as_array().unwrap() {
+        assert_full_session(&fx, hit, &["matchCount", "snippets"]);
+        for snippet in hit["snippets"].as_array().unwrap() {
+            assert!(snippet["highlights"].is_array(), "{snippet}");
+        }
+    }
+    let full_show = fx.run(&["show", "--full", "--session", "beta", "--around", "0"]);
+    assert_eq!(full_show.code, 0, "{}", full_show.stdout);
+    assert_full_session(&fx, &full_show.json()["session"], &[]);
+    // summary 与 resumeCommand 在 --full 下出现
+    let mut keys = HashSet::new();
+    all_keys(&full_list.json(), &mut keys);
+    assert!(keys.contains("summary") && keys.contains("resumeCommand"));
+    // 消息与汇总字段两档相同
+    let doc = show.json();
+    let full_doc = full_show.json();
+    assert_eq!(doc["messages"], full_doc["messages"]);
+    assert_eq!(doc["totalMessages"], full_doc["totalMessages"]);
+    // sync 不受影响
+    let sync = fx.run(&["--full", "sync"]);
+    assert_eq!(sync.code, 0, "{}", sync.stdout);
+    assert_eq!(keys_of(&sync.json()), keys_of(&fx.run(&["sync"]).json()));
+}
+
+/// 结果元素里每条的 (sessionId, sessionRecords, 有没有 sourcePath)
+fn flags(run: &Run, key: &str) -> Vec<(String, Option<u64>, bool)> {
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    run.json()[key]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["sessionId"].as_str().unwrap().to_string(),
+                item["sessionRecords"].as_u64(),
+                item.get("sourcePath").is_some(),
+            )
+        })
+        .collect()
+}
+
+fn flagged(id: &str, records: Option<u64>, source: bool) -> (String, Option<u64>, bool) {
+    (id.to_string(), records, source)
+}
+
+#[test]
+#[serial]
+fn sessions_sharing_an_id_are_flagged_and_carry_their_source_path() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.add_echo_and_zeta();
+    fx.sync();
+    let expected = vec![
+        flagged("beta", None, false),
+        flagged("echo", Some(2), true),
+        flagged("alpha", None, false),
+        flagged("echo", Some(2), true),
+        flagged("gamma", None, false),
+        flagged("zeta", None, false),
+    ];
+    assert_eq!(flags(&fx.run(&["list"]), "sessions"), expected);
+    assert_eq!(
+        flags(&fx.run(&["search", "rollout", "--no-sync"]), "hits"),
+        expected
+    );
+    // --full 也有 sessionRecords
+    assert_eq!(
+        flags(&fx.run(&["--full", "list"]), "sessions")[1],
+        flagged("echo", Some(2), true)
+    );
+
+    // 组的大小按整张表计：过滤到只剩其中一条（--provider 加 --project）、--limit 截掉另一条时仍是 2
+    let one = ["--provider", "claude", "--project", "/w/echo/one"];
+    assert_eq!(
+        flags(&fx.run(&[&["list"][..], &one[..]].concat()), "sessions"),
+        [flagged("echo", Some(2), true)]
+    );
+    assert_eq!(
+        flags(
+            &fx.run(&[&["search", "rollout", "--no-sync"][..], &one[..]].concat()),
+            "hits"
+        ),
+        [flagged("echo", Some(2), true)]
+    );
+    assert_eq!(
+        flags(&fx.run(&["list", "--limit", "2"]), "sessions"),
+        [flagged("beta", None, false), flagged("echo", Some(2), true)]
+    );
+    assert_eq!(
+        flags(
+            &fx.run(&["search", "rollout", "--no-sync", "--limit", "2"]),
+            "hits"
+        ),
+        [flagged("beta", None, false), flagged("echo", Some(2), true)]
+    );
+    // show --source 读组里的一条：session 也带 sessionRecords 与 sourcePath
+    let source = fx.sessions.borrow()[3].source_path.clone().unwrap();
+    let show = fx.run(&["show", "--provider", "claude", "--source", &source]);
+    assert_eq!(show.code, 0, "{}", show.stdout);
+    assert_eq!(show.json()["session"]["sessionRecords"], 2);
+    assert_eq!(show.json()["session"]["sourcePath"], source.as_str());
+
+    // 内存路径（GUI 在运行，扫描结果不入库）：按本次扫描计。扫描里多一条 echo，库里没有
+    fx.write_heartbeat();
+    fx.add_file(
+        "echo-3",
+        &Session {
+            last_active_at: 1_771_000_000_000,
+            ..ECHO_TWO
+        },
+    );
+    let memory = flags(&fx.run(&["list", "--refresh"]), "sessions");
+    assert_eq!(memory.len(), 7);
+    for (id, records, source) in &memory {
+        assert_eq!(*records, (id == "echo").then_some(3), "{memory:?}");
+        assert_eq!(*source, id == "echo", "{memory:?}");
+    }
+    assert_eq!(
+        flags(
+            &fx.run(&[&["list", "--refresh"][..], &one[..]].concat()),
+            "sessions"
+        ),
+        [flagged("echo", Some(3), true)]
+    );
+    // 读库的路径仍按库里的整张表计
+    assert_eq!(
+        flags(&fx.run(&["list"]), "sessions")[1],
+        flagged("echo", Some(2), true)
+    );
+
+    // 读同 id 组失败：没有 sessionRecords，精简档每条都带 sourcePath
+    fx.fail_id_groups.set(true);
+    for (run, key) in [
+        (fx.run(&["list"]), "sessions"),
+        (fx.run(&["search", "rollout", "--no-sync"]), "hits"),
+    ] {
+        let all = flags(&run, key);
+        assert_eq!(all.len(), 6);
+        assert!(
+            all.iter()
+                .all(|(_, records, source)| records.is_none() && *source),
+            "{all:?}"
+        );
+    }
+    let show = fx.run(&["show", "--session", "beta"]);
+    assert_eq!(show.code, 0, "{}", show.stdout);
+    assert!(show.json()["session"].get("sourcePath").is_some());
+}
+
+#[test]
+#[serial]
+fn a_session_without_last_active_reports_created_at_in_compact_output() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.add_echo_and_zeta();
+    fx.sync();
+    let zeta_created = ZETA.last_active_at - 600_000;
+    for (run, key) in [
+        (fx.run(&["list"]), "sessions"),
+        (fx.run(&["search", "rollout", "--no-sync"]), "hits"),
+    ] {
+        assert_eq!(run.code, 0, "{}", run.stdout);
+        for item in run.json()[key].as_array().unwrap() {
+            if item["sessionId"] == "zeta" {
+                assert_eq!(item["createdAt"], zeta_created, "{item}");
+                assert!(item.get("lastActiveAt").is_none(), "{item}");
+            } else {
+                assert!(item.get("createdAt").is_none(), "{item}");
+                assert!(item["lastActiveAt"].is_i64(), "{item}");
+            }
+        }
+    }
+    let show = fx.run(&["show", "--session", "zeta"]);
+    assert_eq!(show.code, 0, "{}", show.stdout);
+    let session = &show.json()["session"];
+    assert_eq!(session["createdAt"], zeta_created);
+    assert!(session.get("lastActiveAt").is_none());
+    assert!(session.get("sourcePath").is_none());
+}
+
+#[test]
+#[serial]
+fn stderr_is_one_short_line() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.add_echo_and_zeta();
+    let long_option = format!("--{}", "x".repeat(300));
+    let long_command = "y".repeat(300);
+    let cases: Vec<(Vec<&str>, &str, i32)> = vec![
+        (vec!["search"], "usage", 2),
+        (vec!["list", &long_option], "usage", 2),
+        (vec![&long_command], "usage", 2),
+        (vec!["show", "--session", "nope"], "not_found", 4),
+        (vec!["show", "--session", "echo"], "ambiguous_session", 4),
+    ];
+    for (args, code, exit) in &cases {
+        let run = fx.run(args);
+        run.assert_error(code, *exit);
+    }
+    // 长说明在 stderr 截断，stdout 的错误文档完整
+    let run = fx.run(&["list", &long_option]);
+    let message = run.json()["error"]["message"].as_str().unwrap().to_string();
+    assert!(message.contains(&long_option), "{message}");
+    let explanation = run
+        .stderr
+        .trim_end()
+        .strip_prefix("cc-switch-sessions: usage: ")
+        .unwrap()
+        .to_string();
+    assert_eq!(explanation.chars().count(), 200);
+    assert!(explanation.ends_with('…'));
+    assert!(message.starts_with(explanation.trim_end_matches('…')));
+    // 短说明原样
+    let run = fx.run(&["search"]);
+    assert_eq!(
+        run.stderr,
+        "cc-switch-sessions: usage: missing <query> for `search`\n"
+    );
+    // ambiguous_session 的 stderr 里没有路径
+    let run = fx.run(&["show", "--session", "echo"]);
+    assert!(!run.stderr.contains(".jsonl"), "{}", run.stderr);
+}
+
 // ── list 的扫描与写入归属 ───────────────────────────────────────────────
 
 #[test]
@@ -1685,6 +2121,7 @@ fn arguments_have_the_documented_defaults_and_limits() {
     };
     assert_eq!(invocation.format, super::output::Format::Json);
     assert_eq!(invocation.config_dir, None);
+    assert!(!invocation.full);
     let Command::List(list) = invocation.command else {
         panic!("not a list");
     };
@@ -1700,6 +2137,7 @@ fn arguments_have_the_documented_defaults_and_limits() {
         panic!("parse failed");
     };
     assert_eq!(invocation.format, super::output::Format::Jsonl);
+    assert!(!invocation.full);
     let Command::Search(search) = invocation.command else {
         panic!("not a search");
     };
@@ -1719,6 +2157,21 @@ fn arguments_have_the_documented_defaults_and_limits() {
     assert_eq!(search.limit, 20);
     assert_eq!(search.sync_timeout, Duration::from_millis(2500));
 
+    // --full 是全局参数：任何位置、任何子命令（含 sync）都接受
+    for args in [
+        &["--full", "list"][..],
+        &["list", "--full"],
+        &["search", "q", "--full"],
+        &["show", "--session", "s", "--full"],
+        &["sync", "--full"],
+    ] {
+        let Ok(Parsed::Run(invocation)) = parse(args, cwd, 0) else {
+            panic!("parse failed: {args:?}");
+        };
+        assert!(invocation.full, "{args:?}");
+    }
+    assert!(parse(&["--full", "--full", "list"], cwd, 0).is_err());
+
     assert_eq!(parse(&["search", "--help"], cwd, 0).unwrap(), Parsed::Help);
     assert_eq!(parse(&["-h"], cwd, 0).unwrap(), Parsed::Help);
     assert_eq!(parse(&["--version", "x"], cwd, 0).unwrap(), Parsed::Version);
@@ -1734,6 +2187,7 @@ fn help_and_version_print_to_stdout_and_exit_0() {
     let help = fx.run_raw(&["--help"]);
     assert_eq!(help.code, 0);
     assert!(help.stdout.contains("Usage: cc-switch-sessions"));
+    assert!(help.stdout.contains("--full"));
     assert!(help.stderr.is_empty());
     let version = fx.run_raw(&["--version"]);
     assert_eq!(version.code, 0);
