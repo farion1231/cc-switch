@@ -169,6 +169,37 @@ function LiveAgyQuotaFooter({
     );
   }
 
+  if (!preferredRowsQuota && !lastQuotaLoading && quota?.gatewayInUse) {
+    const gatewayCopy = agyReadOnlyCopy(t, "gateway_in_use");
+    if (inline) {
+      return (
+        <QuotaLines
+          lines={[
+            {
+              key: "agy_gateway_in_use",
+              left: Infinity,
+              tone: "muted",
+              text: gatewayCopy.note,
+            },
+          ]}
+          queriedAt={null}
+          loading={loading}
+          onRefresh={handleRefresh}
+        />
+      );
+    }
+    return (
+      <QuotaBars
+        className="mt-3"
+        title={t("subscription.title")}
+        rows={[]}
+        loading={loading}
+        onRefresh={handleRefresh}
+        footer={<p className="text-caption text-fg-3">{gatewayCopy.note}</p>}
+      />
+    );
+  }
+
   // 与授权中心一致：优先展示较新的本地/实时成功快照（含手动模式回显、刷新失败保留旧值）；
   // 当前可刷新号无快照且拿到 not_found 时与授权中心一致展示失败与可点 ↻，不把整块额度隐藏掉。
   let displayQuota: SubscriptionQuota | undefined;

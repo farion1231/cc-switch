@@ -250,7 +250,7 @@ export function useAgyLiveAccountQuota({
     }
   }, [staleGatewayQuota, queryClient, accountId, policy.manualOnly]);
 
-  const quota = staleGatewayQuota ? undefined : rawQuota;
+  const quota = staleGatewayQuota && policy.manualOnly ? undefined : rawQuota;
   const rowOptions = { inline, display };
 
   const liveSuccess = hasUsableQuotaRows(t, quota, i18n.language, rowOptions)
@@ -318,7 +318,7 @@ export function useAgyLiveAccountQuota({
     if (settledError && isCancelledError(result.error)) return result;
 
     if (settledData && result.data?.gatewayInUse) {
-      return result;
+      return { ...result, isError: true };
     }
 
     const reason = settledError

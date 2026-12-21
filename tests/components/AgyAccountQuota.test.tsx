@@ -2512,11 +2512,19 @@ describe("AgyAccountQuota", () => {
         await vi.advanceTimersByTimeAsync(0);
       });
 
-      // 不应被同毫秒时间戳相等卡死在只读态：授权中心 ↻、卡片 ↻ 与「全部刷新」均立刻恢复可用
+      // 不应被同毫秒时间戳相等卡死在只读态：授权中心 ↻、卡片 ↻ 与「全部刷新」均立刻恢复可用，且卡片不误打 ✓
       expect(
         screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
       ).toHaveAttribute("aria-disabled", "false");
       expect(screen.getByRole("button", { name: /70%/ })).toBeInTheDocument();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(650);
+      });
+      expect(
+        screen.queryByTestId("quota-refresh-succeeded"),
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId("quota-refresh-failed")).toBeInTheDocument();
+      expect(mocks.toastInfo).not.toHaveBeenCalled();
 
       await act(async () => {
         fireEvent.click(
@@ -2566,6 +2574,84 @@ describe("AgyAccountQuota", () => {
       screen.getAllByText(zh.authCenter.agy.quotaGatewayInUse),
     ).toHaveLength(2);
     expect(mocks.getAgyAccountQuota.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
+  it("keeps gateway placeholder and clickable refresh across subsequent agyAuthStatusQuery refreshes in auto mode when agy_account_quota keeps returning gatewayInUse", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-04T12:00:00.000Z"));
+    try {
+      mocks.getSettings.mockResolvedValue({});
+      mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+      mocks.authGetStatus.mockResolvedValue({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        gateway_in_use: false,
+        accounts: [],
+      });
+      mocks.getAgyAccountQuota.mockResolvedValue({
+        ...NOT_FOUND_QUOTA,
+        gatewayInUse: true,
+      });
+
+      const client = newClient();
+      client.setQueryData(["settings"], {});
+      render(
+        <>
+          <AgyAccountQuotaFooter accountId="a" inline isCurrent />
+          <AgyAccountQuota accountId="a" login="a@example.com" isCurrent />
+        </>,
+        { wrapper: wrapperFor(client) },
+      );
+
+      // 初始自动查询与限次重查完成
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(
+        screen.getAllByText(zh.authCenter.agy.quotaGatewayInUse),
+      ).toHaveLength(2);
+      const callsBeforeFocus = mocks.getAgyAccountQuota.mock.calls.length;
+      expect(callsBeforeFocus).toBeLessThanOrEqual(2);
+
+      // 之后窗口重新聚焦刷新 agyAuthStatusQuery（时间戳晚于竞态额度缓存）：
+      // 双端都不能变空或误报 not_found，且放开可点 ↻、不再自动循环重查
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(callsBeforeFocus);
+      expect(
+        screen.getAllByText(zh.authCenter.agy.quotaGatewayInUse),
+      ).toHaveLength(2);
+      expect(
+        screen.queryByText(zh.authCenter.agy.quotaNotFound),
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId("quota-refresh-icon")).toBeInTheDocument();
+      const authRefresh = screen.getByRole("button", {
+        name: "刷新 a@example.com 的额度",
+      });
+      expect(authRefresh).toHaveAttribute("aria-disabled", "false");
+
+      // 网关恢复后，手动点 ↻ 能立刻查回实时额度
+      mocks.getAgyAccountQuota.mockResolvedValueOnce(
+        makeQuota({
+          tiers: [
+            { name: "agy_gemini_five_hour", utilization: 15, resetsAt: null },
+          ],
+        }),
+      );
+      await act(async () => {
+        fireEvent.click(authRefresh);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByText("剩余 85%")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /85%/ })).toBeInTheDocument();
+      expect(screen.getAllByText(/Gemini 5 小时/)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("defaults AgyAccountQuotaFooter autoQueryInterval to 0 (no background polling) while honoring explicit positive intervals", async () => {

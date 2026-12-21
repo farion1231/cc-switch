@@ -611,6 +611,14 @@ function CurrentAgyAccountQuota({
   } else if (lastQuotaLoading) {
     state = null;
     queriedAt = null;
+  } else if (quota?.gatewayInUse) {
+    state = loading
+      ? { kind: "loading" }
+      : {
+          kind: "note",
+          text: agyReadOnlyCopy(t, "gateway_in_use").note,
+        };
+    queriedAt = null;
   } else if (quota?.credentialStatus === "not_found") {
     // 当前账号拿到 not_found 且无历史快照时不能把额度列隐藏，否则 ↻ 重试按钮会一起消失（重试期间保持 loading 避免闪烁）
     state = loading
