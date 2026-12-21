@@ -3819,7 +3819,6 @@
     "skillssh": {
       "searchPlaceholder": "搜索 skills.sh（至少 2 个字符）...",
       "installs": "{{count}} 次安装",
-      "loadMore": "加载更多",
       "loading": "正在搜索 skills.sh...",
       "noResults": "未找到 \"{{query}}\" 相关技能",
       "error": "搜索 skills.sh 失败",

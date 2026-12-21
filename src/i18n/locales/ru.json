@@ -3817,7 +3817,6 @@
     "skillssh": {
       "searchPlaceholder": "Поиск по skills.sh (минимум 2 символа)...",
       "installs": "Установок: {{count}}",
-      "loadMore": "Загрузить ещё",
       "loading": "Поиск по skills.sh...",
       "noResults": "По запросу «{{query}}» навыки не найдены",
       "error": "Не удалось выполнить поиск по skills.sh",

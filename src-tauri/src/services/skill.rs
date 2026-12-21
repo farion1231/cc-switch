@@ -332,7 +332,6 @@ enum PiSkillDeployment {
 struct SkillsShApiResponse {
     pub query: String,
     pub skills: Vec<SkillsShApiSkill>,
-    pub count: usize,
 }
 
 /// skills.sh API 原始技能条目
@@ -351,7 +350,6 @@ struct SkillsShApiSkill {
 #[serde(rename_all = "camelCase")]
 pub struct SkillsShSearchResult {
     pub skills: Vec<SkillsShDiscoverableSkill>,
-    pub total_count: usize,
     pub query: String,
 }
 
