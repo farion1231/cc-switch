@@ -44,6 +44,7 @@ import {
 } from "@/config/codingPlanProviders";
 import { appHas } from "@/config/appSpecs";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
+import { CONFIGURED_APPS_QUERY_KEY } from "@/lib/query/queries";
 
 const API_FORMAT_LABELS: Record<
   NonNullable<DeepLinkImportRequest["apiFormat"]>,
@@ -253,6 +254,9 @@ export function DeepLinkImportDialog() {
       if (result.type === "provider") {
         await queryClient.invalidateQueries({
           queryKey: ["providers", request.app],
+        });
+        await queryClient.invalidateQueries({
+          queryKey: CONFIGURED_APPS_QUERY_KEY,
         });
         // 累加式应用导入时可能直接写进了客户端文件：「已添加」分组要跟着重读
         if (request.app && appHas(request.app, "additive")) {
