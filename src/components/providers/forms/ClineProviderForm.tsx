@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { Plus, Trash2 } from "lucide-react";
@@ -98,7 +98,6 @@ export function ClineProviderForm({
   submitLabel,
   showButtons = true,
   onSubmittingChange,
-  onSubmitReadyChange,
 }: ProviderFormProps) {
   const { t } = useTranslation();
   const darkMode = useDarkMode();
@@ -160,9 +159,6 @@ export function ClineProviderForm({
       (!apiKeyRequired || config.settings.apiKey?.trim()) &&
       (!isCustom || (config.provider?.baseUrl.trim() && rows.length > 0)),
   );
-  useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
 
   const sync = (nextConfig: ClineProviderConfig, nextRows: ModelRow[]) => {
     setConfig(nextConfig);

@@ -18,6 +18,7 @@ import {
   ChevronDown,
   History,
   LayoutGrid,
+  Loader2,
   MoreHorizontal,
 } from "lucide-react";
 import { useSessionSearch } from "@/hooks/useSessionSearch";
@@ -50,8 +51,16 @@ import { HoverTip } from "@/components/ui/hover-tip";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { copyText as copyToClipboard } from "@/lib/clipboard";
 import { isMac } from "@/lib/platform";
 import { SearchField } from "@/components/ui/search-field";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import {
   getSessionRowHeight,
@@ -67,6 +76,7 @@ import {
   getSessionKey,
   groupSessionsByProject,
   groupSessionsByTime,
+  isArchivedSession,
   isSessionAppId,
   SESSION_APP_IDS,
   SESSION_SOURCE_PATHS,
@@ -84,8 +94,13 @@ const GROUP_MODE_STORAGE_KEY = "cc-switch.sessionManager.groupMode";
 const EXPANDED_STORAGE_KEY = "cc-switch.sessionManager.expandedProjects";
 
 type AppFilter = SessionAppId | "all";
+type ArchiveFilter = "all" | "archived" | "unarchived";
 type GroupMode = "time" | "project";
 type DeleteSource = "row" | "reader" | "bar";
+
+// 没有会话的应用（或明确传 "all"）落到「全部应用」
+const toAppFilter = (appId: string): AppFilter =>
+  isSessionAppId(appId) ? appId : "all";
 
 const readGroupMode = (): GroupMode => {
   try {
@@ -142,6 +157,7 @@ const linkButton =
   "h-[22px] rounded-[4px] px-0.5 text-caption text-fg-1 underline decoration-border-strong underline-offset-[3px] hover:decoration-fg-2";
 
 interface SessionManagerPageProps {
+  /** 初始的应用筛选：侧栏进来是 "all"，应用页 ⋯ 进来是那个应用 */
   appId: string;
   /** 侧栏上当前的应用（从 Claude Desktop 进来时要提示一句） */
   fromApp?: AppId;
@@ -160,13 +176,30 @@ export function SessionManagerPage({
     useSessionsQuery();
   const sessions = useMemo(() => data ?? [], [data]);
   const { data: settings } = useSettingsQuery();
-  const { updateSettings, autoSaveSettings } = useSettings();
+  const { updateSettings, autoSaveSettings } = useSettings({
+    loadDirectories: false,
+    loadMetadata: false,
+  });
   const contentSearchEnabled = settings?.sessionContentSearchEnabled ?? false;
 
-  const [appFilter, setAppFilter] = useState<AppFilter>(
-    isSessionAppId(appId) ? appId : "claude",
+  const [appFilter, setAppFilter] = useState<AppFilter>(() =>
+    toAppFilter(appId),
   );
   const [query, setQuery] = useState("");
+  const [archiveFilter, setArchiveFilter] = useState<ArchiveFilter>("all");
+  const activeArchiveFilter = appFilter === "codex" ? archiveFilter : "all";
+  const archiveScopedSessions = useMemo(
+    () =>
+      activeArchiveFilter === "all"
+        ? sessions
+        : sessions.filter(
+            (session) =>
+              session.providerId === "codex" &&
+              isArchivedSession(session) ===
+                (activeArchiveFilter === "archived"),
+          ),
+    [sessions, activeArchiveFilter],
+  );
   const [groupMode, setGroupMode] = useState<GroupMode>(readGroupMode);
   const [expanded, setExpanded] = useState<Set<string>>(readExpanded);
   const [readerKey, setReaderKey] = useState<string | null>(null);
@@ -188,7 +221,7 @@ export function SessionManagerPage({
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    setAppFilter(isSessionAppId(appId) ? appId : "claude");
+    setAppFilter(toAppFilter(appId));
   }, [appId]);
 
   useEffect(() => {
@@ -255,7 +288,7 @@ export function SessionManagerPage({
   );
 
   const { search: searchSessions } = useSessionSearch({
-    sessions,
+    sessions: archiveScopedSessions,
     providerFilter: appFilter,
     providerIds: availableApps,
   });
@@ -292,9 +325,9 @@ export function SessionManagerPage({
     const metaMatches = searchSessions(query);
     if (contentHits.size === 0) return sortSessionsByTime(metaMatches);
     const seen = new Set(metaMatches.map(getSessionKey));
-    const contentOnly = scopedSessions.filter(
+    const contentOnly = archiveScopedSessions.filter(
       (session) =>
-        (appFilter === "all" || session.providerId === appFilter) &&
+        contentProviderIds.includes(session.providerId) &&
         !seen.has(getSessionKey(session)) &&
         contentHitOf(session) !== undefined,
     );
@@ -303,8 +336,8 @@ export function SessionManagerPage({
     searchSessions,
     query,
     contentHits,
-    scopedSessions,
-    appFilter,
+    archiveScopedSessions,
+    contentProviderIds,
     contentHitOf,
   ]);
 
@@ -403,14 +436,14 @@ export function SessionManagerPage({
   const deleteSessionMutation = useDeleteSessionMutation();
   const isDeleting = deleteSessionMutation.isPending || isBatchDeleting;
 
-  // 选择里去掉已经不存在的会话
+  // 清掉消失或不再符合归档条件的选择，避免批量删除包含筛选范围外的会话。
   useEffect(() => {
-    const valid = new Set(sessions.map(getSessionKey));
+    const valid = new Set(archiveScopedSessions.map(getSessionKey));
     setSelectedKeys((current) => {
       const next = new Set([...current].filter((key) => valid.has(key)));
       return next.size === current.size ? current : next;
     });
-  }, [sessions]);
+  }, [archiveScopedSessions]);
 
   const terminalName = useMemo(() => {
     if (!isMac()) return null;
@@ -423,7 +456,7 @@ export function SessionManagerPage({
   const copyText = useCallback(
     async (text: string, message: string) => {
       try {
-        await navigator.clipboard.writeText(text);
+        await copyToClipboard(text);
         toast.success(message);
       } catch (error) {
         toast.error(
@@ -465,7 +498,7 @@ export function SessionManagerPage({
       );
     } catch (error) {
       try {
-        await navigator.clipboard.writeText(command);
+        await copyToClipboard(command);
       } catch {
         // 复制失败时错误信息里照样给出原因
       }
@@ -542,11 +575,11 @@ export function SessionManagerPage({
 
   const selectedSessions = useMemo(
     () =>
-      sessions.filter(
+      archiveScopedSessions.filter(
         (session) =>
           selectedKeys.has(getSessionKey(session)) && canDeleteSession(session),
       ),
-    [sessions, selectedKeys],
+    [archiveScopedSessions, selectedKeys],
   );
   const matchKeys = useMemo(
     () => new Set(matches.map(getSessionKey)),
@@ -730,12 +763,31 @@ export function SessionManagerPage({
   const appName = (app: string) =>
     isSessionAppId(app) ? APP_DISPLAY_NAME[app] : app;
   const showAppIcon = appFilter === "all";
+  const archiveLabels = {
+    all: t("sessionManager.allArchiveStates", { defaultValue: "全部状态" }),
+    archived: t("sessionManager.archived", { defaultValue: "已归档" }),
+    unarchived: t("sessionManager.unarchived", { defaultValue: "未归档" }),
+  };
   const totalCount = scopedSessions.length;
   const currentCount =
     appFilter === "all" ? totalCount : (counts.get(appFilter) ?? 0);
   const noSessionsLabel = t("sessionManager.noSessionsCount", {
     defaultValue: "无会话",
   });
+  const loadingSessionsLabel = t("sessionManager.loadingSessions", {
+    defaultValue: "加载会话中...",
+  });
+  // 首次加载时还不知道各应用有几条会话，计数位先转圈，别显示「0 / 无会话」
+  const countSpinner = (
+    <>
+      <Loader2
+        aria-hidden="true"
+        className="h-3 w-3 animate-spin motion-reduce:animate-none"
+        strokeWidth={2}
+      />
+      <span className="sr-only">{loadingSessionsLabel}</span>
+    </>
+  );
 
   // ─── 列表行 ────────────────────────────────────────────────────────────
   const renderRow = (session: SessionMeta, bordered: boolean) => {
@@ -1068,6 +1120,17 @@ export function SessionManagerPage({
         />
       );
     }
+    if (activeArchiveFilter !== "all") {
+      return (
+        <EmptyState
+          title={t("sessionManager.noArchiveMatches", {
+            defaultValue: "没有符合此归档状态的会话",
+          })}
+          action={archiveLabels.all}
+          onAction={() => setArchiveFilter("all")}
+        />
+      );
+    }
     return (
       <EmptyState
         title={
@@ -1244,7 +1307,7 @@ export function SessionManagerPage({
             readerSession && "hidden",
           )}
         >
-          <div className="flex shrink-0 items-center gap-2 px-6 pt-3.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 px-6 pt-3.5">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -1276,9 +1339,11 @@ export function SessionManagerPage({
                       : appName(appFilter)}
                   </span>
                   <span className="text-caption font-normal tabular-nums text-fg-2">
-                    {currentCount || appFilter === "all"
-                      ? currentCount
-                      : noSessionsLabel}
+                    {isLoading
+                      ? countSpinner
+                      : currentCount || appFilter === "all"
+                        ? currentCount
+                        : noSessionsLabel}
                   </span>
                   <ChevronDown
                     aria-hidden="true"
@@ -1305,27 +1370,34 @@ export function SessionManagerPage({
                   label={t("sessionManager.allApps", {
                     defaultValue: "全部应用",
                   })}
-                  count={String(totalCount)}
+                  count={isLoading ? countSpinner : String(totalCount)}
                   onSelect={() => setAppFilter("all")}
                 />
                 <DropdownMenuSeparator />
                 {menuApps.map((app) => {
                   const count = counts.get(app) ?? 0;
+                  const empty = !isLoading && count === 0;
                   return (
                     <AppMenuItem
                       key={app}
                       pressed={appFilter === app}
-                      dimmed={count === 0}
+                      dimmed={empty}
                       icon={
                         <AppGlyph
                           app={app}
                           size={16}
                           badgeClassName="bg-popover"
-                          className={count === 0 ? "opacity-60" : undefined}
+                          className={empty ? "opacity-60" : undefined}
                         />
                       }
                       label={APP_DISPLAY_NAME[app]}
-                      count={count ? String(count) : noSessionsLabel}
+                      count={
+                        isLoading
+                          ? countSpinner
+                          : count
+                            ? String(count)
+                            : noSessionsLabel
+                      }
                       onSelect={() => setAppFilter(app)}
                     />
                   );
@@ -1333,7 +1405,7 @@ export function SessionManagerPage({
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <div className="relative min-w-0 flex-1">
+            <div className="relative min-w-32 flex-1">
               <SearchField
                 id="session-search"
                 ref={searchRef}
@@ -1366,6 +1438,33 @@ export function SessionManagerPage({
                   : ""}
               </span>
             </div>
+
+            {appFilter === "codex" && (
+              <Select
+                value={archiveFilter}
+                onValueChange={(value: ArchiveFilter) =>
+                  setArchiveFilter(value)
+                }
+              >
+                <SelectTrigger
+                  aria-label={t("sessionManager.archiveStatus", {
+                    defaultValue: "归档状态",
+                  })}
+                  className="h-8 w-auto max-w-48 gap-2"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(["all", "archived", "unarchived"] as const).map(
+                    (status) => (
+                      <SelectItem key={status} value={status}>
+                        {archiveLabels[status]}
+                      </SelectItem>
+                    ),
+                  )}
+                </SelectContent>
+              </Select>
+            )}
 
             <SegmentedControl<GroupMode>
               aria-label={t("sessionManager.groupBy", {
@@ -1503,7 +1602,10 @@ export function SessionManagerPage({
                 className={linkButton}
                 onClick={() =>
                   setSelectedKeys((current) => {
-                    const next = new Set(current);
+                    const next =
+                      activeArchiveFilter === "all"
+                        ? new Set(current)
+                        : new Set<string>();
                     matches
                       .filter(canDeleteSession)
                       .forEach((session) => next.add(getSessionKey(session)));
@@ -1539,10 +1641,16 @@ export function SessionManagerPage({
           )}
 
           {isLoading ? (
-            <div className="flex flex-1 items-center justify-center text-body text-fg-2">
-              {t("sessionManager.loadingSessions", {
-                defaultValue: "加载会话中...",
-              })}
+            <div
+              role="status"
+              className="flex flex-1 items-center justify-center gap-2 text-body text-fg-2"
+            >
+              <Loader2
+                aria-hidden="true"
+                className="h-4 w-4 animate-spin motion-reduce:animate-none"
+                strokeWidth={2}
+              />
+              {loadingSessionsLabel}
             </div>
           ) : matches.length === 0 ? (
             renderEmpty()
@@ -1625,6 +1733,15 @@ export function SessionManagerPage({
 
       <SessionDeleteDialog
         targets={deleteTargets}
+        archiveSelection={
+          appFilter === "codex" && deleteSourceRef.current === "bar"
+            ? {
+                status: archiveLabels[activeArchiveFilter],
+                query: trimmedQuery,
+                hiddenCount: hiddenSelected,
+              }
+            : undefined
+        }
         pending={isDeleting}
         onConfirm={() => void handleDeleteConfirm()}
         onCancel={cancelDelete}
@@ -1649,7 +1766,7 @@ function AppMenuItem({
   dimmed?: boolean;
   icon: React.ReactNode;
   label: string;
-  count: string;
+  count: React.ReactNode;
   onSelect: () => void;
 }) {
   return (

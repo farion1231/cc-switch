@@ -49,7 +49,7 @@ impl CostCalculator {
         )
     }
 
-    fn calculate_with_cache_semantics(
+    pub(crate) fn calculate_with_cache_semantics(
         usage: &TokenUsage,
         pricing: &ModelPricing,
         cost_multiplier: Decimal,

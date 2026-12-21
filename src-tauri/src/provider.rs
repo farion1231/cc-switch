@@ -28,6 +28,32 @@ pub(crate) fn billing_multiplier(provider: &Provider) -> rust_decimal::Decimal {
         .unwrap_or(rust_decimal::Decimal::ONE)
 }
 
+/// 这个供应商的请求怎么计价。请求发出时取一份：之后改了、删了供应商，不影响已经发出的。
+#[derive(Debug, Clone, Copy)]
+pub struct BillingRates {
+    pub(crate) multiplier: rust_decimal::Decimal,
+    pub(crate) peak: Option<crate::proxy::usage::peak_pricing::Schedule>,
+}
+
+impl From<rust_decimal::Decimal> for BillingRates {
+    fn from(multiplier: rust_decimal::Decimal) -> Self {
+        Self {
+            multiplier,
+            peak: None,
+        }
+    }
+}
+
+pub(crate) fn billing_rates(provider: &Provider) -> BillingRates {
+    BillingRates {
+        multiplier: billing_multiplier(provider),
+        peak: crate::proxy::usage::peak_pricing::schedule_of(
+            &provider.settings_config,
+            provider.meta.as_ref().and_then(|meta| meta.peak_pricing),
+        ),
+    }
+}
+
 // SSOT 模式：不再写供应商副本文件
 
 /// 供应商结构体
@@ -205,6 +231,11 @@ impl Provider {
         }
 
         let (base_url, api_key) = match app_type {
+            AppType::Qoder => {
+                let key = str_at(settings.get("apiKey"));
+                let key = crate::qoder_config::resolve_credential(&key);
+                (str_at(settings.get("baseUrl")), key)
+            }
             // Codex keeps its key in `auth.OPENAI_API_KEY` and its base URL
             // inside a TOML `config` string, not in an `env` map.
             AppType::Codex => {
@@ -316,6 +347,14 @@ impl Provider {
                     str_at(options.and_then(|o| o.get("apiKey"))),
                 )
             }
+            // ZCode nests credentials under `options` (baseURL/apiKey), same as OpenCode.
+            AppType::ZCode => {
+                let options = settings.get("options");
+                (
+                    str_at(options.and_then(|o| o.get("baseURL"))),
+                    str_at(options.and_then(|o| o.get("apiKey"))),
+                )
+            }
             // Claude and Claude Desktop both use the Anthropic-style env map, keeping
             // the OpenRouter/Google key fallbacks the JS-script path relies on.
             // Listed explicitly (not `_`) so a new AppType fails to compile here.
@@ -409,9 +448,31 @@ pub struct UsageScript {
     pub team_project_id: Option<String>,
 }
 
+/// 档名能确定周期时沿用默认规则；来源可以提供真实周期，或标明档名是推断的。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PaceWindow {
+    #[default]
+    ByTier,
+    Unknown,
+    Seconds(u64),
+}
+
+impl PaceWindow {
+    pub fn is_by_tier(&self) -> bool {
+        *self == Self::ByTier
+    }
+}
+
 /// 用量数据
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageData {
+    #[serde(
+        rename = "paceWindow",
+        default,
+        skip_serializing_if = "PaceWindow::is_by_tier"
+    )]
+    pub pace_window: PaceWindow,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "planName")]
     pub plan_name: Option<String>,
@@ -594,6 +655,9 @@ pub struct ProviderMeta {
     /// Explicit opt-in multiplier for future proxy cost estimates. Legacy costMultiplier remains inert.
     #[serde(rename = "billingMultiplier", skip_serializing_if = "Option::is_none")]
     pub billing_multiplier: Option<String>,
+    /// DeepSeek 峰谷计价的开关；`None` = 没动过，按地址决定（`KNOWN_PROVIDERS`）
+    #[serde(rename = "peakPricing", skip_serializing_if = "Option::is_none")]
+    pub peak_pricing: Option<bool>,
     /// 已停用：供应商级成本倍率。新版不再读取，只为与旧版设备同步时原样往返保留
     #[serde(rename = "costMultiplier", skip_serializing_if = "Option::is_none")]
     pub cost_multiplier: Option<String>,
@@ -684,6 +748,11 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub local_proxy_request_overrides: Option<LocalProxyRequestOverrides>,
+    /// 本地路由发给上游时用不用流式（#10139、#8884）。缺省 = 跟随客户端；
+    /// "stream" 一律流式、"nonStream" 一律非流式，返回时由代理还原成客户端要的形态
+    /// （见 `proxy::upstream_stream_mode`）。其余值按缺省处理，留给同步往返。
+    #[serde(rename = "upstreamStreamMode", skip_serializing_if = "Option::is_none")]
+    pub upstream_stream_mode: Option<String>,
     /// 累加模式应用中，该 provider 是否已写入 live config。
     /// `None` 表示旧数据/未知状态，`Some(false)` 表示明确仅存在于数据库中。
     #[serde(rename = "liveConfigManaged", skip_serializing_if = "Option::is_none")]
@@ -1183,6 +1252,107 @@ pub struct OpenCodeModelLimit {
     /// 输出 token 限制
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<u64>,
+}
+
+// ============================================================================
+// ZCode 供应商配置结构
+// ============================================================================
+
+/// ZCode 供应商的 settings_config 结构
+///
+/// ZCode (zcode.z.ai) 的个人供应商规则位于 `~/.zcode/v2/provider_config.json`，
+/// 通过 `kind` 字段指定供应商类型（anthropic / openai-compatible / openai），
+/// 凭据嵌套在 `options`（baseURL / apiKey），与 OpenCode 结构类似。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ZCodeProviderConfig {
+    /// 供应商显示名称
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+
+    /// 供应商类型："anthropic" | "openai-compatible" | "openai"
+    #[serde(default)]
+    pub kind: String,
+
+    /// 供应商选项（API 密钥、基础 URL 等）
+    #[serde(default)]
+    pub options: ZCodeProviderOptions,
+
+    /// 是否启用（可为 true/false/null）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+
+    /// 来源标记（如 "custom"）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+
+    /// 模型定义映射（IndexMap 保持用户配置的模型顺序，写入 modelOrder 时不变）
+    #[serde(default)]
+    pub models: IndexMap<String, ZCodeModel>,
+
+    /// 捕获所有未明确定义的顶层字段，确保 import/live-sync 不会丢失
+    /// ZCode 配置中的额外属性。
+    #[serde(flatten, default, skip_serializing_if = "HashMap::is_empty")]
+    pub extra: HashMap<String, Value>,
+}
+
+/// ZCode 供应商选项
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ZCodeProviderOptions {
+    /// API 基础 URL
+    #[serde(rename = "baseURL", skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+
+    /// API 密钥
+    #[serde(rename = "apiKey", skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+
+    /// 额外选项（headers 等）
+    #[serde(flatten, default, skip_serializing_if = "HashMap::is_empty")]
+    pub extra: HashMap<String, Value>,
+}
+
+/// ZCode 模型定义
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ZCodeModel {
+    /// 模型限制（上下文和输出 token 数）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<ZCodeModelLimit>,
+
+    /// 模型输入/输出模态
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modalities: Option<ZCodeModelModalities>,
+
+    /// reasoning 能力描述
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<Value>,
+
+    /// 额外字段
+    #[serde(flatten, default, skip_serializing_if = "HashMap::is_empty")]
+    pub extra: HashMap<String, Value>,
+}
+
+/// ZCode 模型限制
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ZCodeModelLimit {
+    /// 上下文 token 限制
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<u64>,
+
+    /// 输出 token 限制
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<u64>,
+}
+
+/// ZCode 模型输入/输出模态
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ZCodeModelModalities {
+    /// 输入模态（如 ["text"]）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub input: Vec<String>,
+
+    /// 输出模态（如 ["text"]）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub output: Vec<String>,
 }
 
 #[cfg(test)]

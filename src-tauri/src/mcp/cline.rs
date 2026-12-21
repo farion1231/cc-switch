@@ -149,7 +149,20 @@ fn transport_spec(spec: &Value) -> Value {
     spec
 }
 
-pub fn import(state: &AppState) -> Result<usize, AppError> {
+pub(crate) fn discover_ids() -> Result<Vec<String>, AppError> {
+    let document = read(&path())?;
+    Ok(document["mcpServers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, native)| {
+            super::validation::validate_server_spec(&transport_spec(native)).is_ok()
+        })
+        .map(|(id, _)| id.clone())
+        .collect())
+}
+
+pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result<usize, AppError> {
     let document = read(&path())?;
     let (mut existing, unreadable) = state
         .db
@@ -158,6 +171,9 @@ pub fn import(state: &AppState) -> Result<usize, AppError> {
     let mut count = 0;
     let mut skipped = Vec::new();
     for (id, native) in document["mcpServers"].as_object().into_iter().flatten() {
+        if super::outside_selection(selection, id) {
+            continue;
+        }
         if unreadable.contains(id) {
             skipped.push(format!("'{id}': stored server is unreadable"));
             continue;
@@ -346,7 +362,7 @@ mod tests {
             )
             .unwrap();
 
-        let error = import(&state).unwrap_err().to_string();
+        let error = import(&state, None).unwrap_err().to_string();
         assert!(
             error.contains("'shared': stored server is unreadable"),
             "{error}"

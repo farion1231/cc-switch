@@ -10,7 +10,7 @@ use indexmap::IndexMap;
 use rusqlite::{params, OptionalExtension, Row};
 
 const MCP_SERVER_SELECT: &str =
-    "SELECT id, name, server_config, description, homepage, docs, tags, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes, enabled_mcode, enabled_pi, enabled_agy, enabled_kimi, enabled_omp, enabled_dsh, enabled_copilot, enabled_workbuddy, enabled_codebuddy, enabled_cline FROM mcp_servers";
+    "SELECT id, name, server_config, description, homepage, docs, tags, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes, enabled_mcode, enabled_pi, enabled_agy, enabled_kimi, enabled_omp, enabled_dsh, enabled_copilot, enabled_workbuddy, enabled_codebuddy, enabled_zcode, enabled_qoder, enabled_cline FROM mcp_servers";
 
 fn row_to_mcp_server(row: &Row<'_>) -> rusqlite::Result<(String, McpServer)> {
     let id: String = row.get(0)?;
@@ -51,7 +51,9 @@ fn row_to_mcp_server(row: &Row<'_>) -> rusqlite::Result<(String, McpServer)> {
                 copilot: row.get(19)?,
                 workbuddy: row.get(20)?,
                 codebuddy: row.get(21)?,
-                cline: row.get(22)?,
+                zcode: row.get(22)?,
+                qoder: row.get(23)?,
+                cline: row.get(24)?,
             },
             description,
             homepage,
@@ -79,6 +81,8 @@ fn mcp_flag_column(app: &AppType) -> Option<&'static str> {
         AppType::Omp => Some("enabled_omp"),
         AppType::Agy => Some("enabled_agy"),
         AppType::Codebuddy => Some("enabled_codebuddy"),
+        AppType::ZCode => Some("enabled_zcode"),
+        AppType::Qoder => Some("enabled_qoder"),
         AppType::Cline => Some("enabled_cline"),
         AppType::ClaudeDesktop | AppType::OpenClaw => None,
     }
@@ -194,8 +198,8 @@ impl Database {
         conn.execute(
             "INSERT OR REPLACE INTO mcp_servers (
                 id, name, server_config, description, homepage, docs, tags,
-                enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes, enabled_mcode, enabled_pi, enabled_agy, enabled_kimi, enabled_omp, enabled_dsh, enabled_copilot, enabled_workbuddy, enabled_codebuddy, enabled_cline
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+                enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes, enabled_mcode, enabled_pi, enabled_agy, enabled_kimi, enabled_omp, enabled_dsh, enabled_copilot, enabled_workbuddy, enabled_codebuddy, enabled_zcode, enabled_qoder, enabled_cline
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
             params![
                 server.id,
                 server.name,
@@ -222,6 +226,8 @@ impl Database {
                 server.apps.copilot,
                 server.apps.workbuddy,
                 server.apps.codebuddy,
+                server.apps.zcode,
+                server.apps.qoder,
                 server.apps.cline,
             ],
         )

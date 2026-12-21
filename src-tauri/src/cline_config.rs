@@ -87,8 +87,12 @@ fn env_path(key: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// `$CLINE_DIR`, default `~/.cline`. Rules, skills and hooks live here.
+/// The `cline_config_dir` setting, then `$CLINE_DIR`, default `~/.cline`.
+/// Rules, skills and hooks live here.
 pub(crate) fn cline_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Cline) {
+        return dir;
+    }
     env_path("CLINE_DIR").unwrap_or_else(|| get_home_dir().join(".cline"))
 }
 

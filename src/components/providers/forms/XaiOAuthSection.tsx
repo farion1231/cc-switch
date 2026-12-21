@@ -23,6 +23,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { settingsApi } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { useXaiOauth } from "./hooks/useXaiOauth";
 import {
@@ -183,7 +184,7 @@ export const XaiOAuthSection: React.FC<XaiOAuthSectionProps> = ({
         iconName="xai"
         help={t("authCenter.group.xaiHelp", {
           defaultValue:
-            "用于 Claude Code、Claude Desktop、Codex 的 xAI 预设。没指定账号的供应商用「默认」账号。",
+            "用于 Claude Code、Claude Desktop、Codex 的 xAI 预设，以及 Grok Build 官方登录绑定。没指定账号的供应商用「默认」账号。",
         })}
         helpSide={helpSide}
         accounts={rows}
@@ -257,7 +258,7 @@ export const XaiOAuthSection: React.FC<XaiOAuthSectionProps> = ({
               onAccountSelect(value === "none" ? null : value)
             }
           >
-            <SelectTrigger>
+            <SelectTrigger aria-label={t("xaiOauth.selectAccount", "选择账号")}>
               <SelectValue
                 placeholder={t(
                   "xaiOauth.selectAccountPlaceholder",
@@ -419,8 +420,14 @@ export const XaiOAuthSection: React.FC<XaiOAuthSectionProps> = ({
           <div className="text-center">
             <a
               href={deviceCode.verification_uri}
-              target="_blank"
               rel="noopener noreferrer"
+              onClick={(event) => {
+                event.preventDefault();
+                void settingsApi
+                  .openExternal(deviceCode.verification_uri)
+                  .catch(() => undefined);
+              }}
+              onAuxClick={(event) => event.preventDefault()}
               className="inline-flex items-center gap-1 text-sm text-fg-1 hover:underline"
             >
               {deviceCode.verification_uri}

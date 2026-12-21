@@ -91,7 +91,7 @@ describe("clineProviderPresets", () => {
     const anthropic = find("PackyCode").settingsConfig;
     expect(anthropic.provider).toMatchObject({
       name: "PackyCode",
-      baseUrl: "https://www.packyapi.ai/v1",
+      baseUrl: "https://www.packyapi.net/v1",
       protocol: "anthropic",
       client: "anthropic",
     });
@@ -100,7 +100,7 @@ describe("clineProviderPresets", () => {
 
     const chat = find("APINebula").settingsConfig;
     expect(chat.provider).toMatchObject({
-      baseUrl: "https://apinebula.ai/v1",
+      baseUrl: "https://apinebula.cc/v1",
       protocol: "openai-chat",
     });
     expect(chat.provider!.client).toBeUndefined();
