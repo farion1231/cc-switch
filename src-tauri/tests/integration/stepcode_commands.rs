@@ -48,6 +48,8 @@ fn stepcode_provider_lifecycle_and_reserved_step_key() {
     )
     .unwrap();
     assert!(models_path.exists());
+    // The only declared ID belongs to the built-in Step account.
+    assert!(!models_path.with_file_name("config.toml").exists());
     let live: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&models_path).unwrap()).unwrap();
     assert_eq!(
@@ -85,20 +87,19 @@ fn stepcode_directory_override_keeps_provider_and_prompt_in_the_same_tree() {
         ..Default::default()
     })
     .unwrap();
-    ProviderService::add(
-        &state,
-        AppType::StepCode,
-        sample_stepcode_provider("custom"),
-        true,
-    )
-    .unwrap();
+    let mut custom = sample_stepcode_provider("custom");
+    custom.settings_config["models"] = json!([{"id": "step-5-preview"}, {"id": "step-5"}]);
+    ProviderService::add(&state, AppType::StepCode, custom, true).unwrap();
     let prompt: Prompt = serde_json::from_value(json!({
         "id": "p1", "name": "Default", "content": "Custom root", "enabled": true
     }))
     .unwrap();
     PromptService::upsert_prompt(&state, AppType::StepCode, "p1", prompt).unwrap();
     assert!(root.path().join("models.json").exists());
-    assert!(root.path().join("config.toml").exists());
+    let config: toml::Value =
+        toml::from_str(&fs::read_to_string(root.path().join("config.toml")).unwrap()).unwrap();
+    assert_eq!(config["defaultProvider"].as_str(), Some("custom"));
+    assert_eq!(config["defaultModel"].as_str(), Some("step-5"));
     assert_eq!(
         fs::read_to_string(root.path().join("agent/AGENTS.md")).unwrap(),
         "Custom root"

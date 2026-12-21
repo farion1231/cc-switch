@@ -524,7 +524,10 @@ export function PiProviderForm({
   );
   const isEdit = Boolean(initialData);
   const { data: piCurrentState, isLoading: isPiCurrentStateLoading } =
-    usePiCurrentState(isEdit && !isStepCode, isOmp ? "omp" : "pi");
+    usePiCurrentState(
+      isEdit || isStepCode,
+      isStepCode ? "stepcode" : isOmp ? "omp" : "pi",
+    );
   const isProviderKeyLockStateLoading =
     isEdit && !isStepCode && isPiCurrentStateLoading;
   const isProviderKeyLocked =
@@ -1416,7 +1419,8 @@ export function PiProviderForm({
         !canSkipModels ||
         (!isEdit && selectedPreset !== null))
     : isStepCode
-      ? !isEdit || models.length > 0
+      ? (!isEdit || models.length > 0) &&
+        !piCurrentState?.nativeAuthProviderIds?.includes(trimmedProviderKey)
       : !isEdit && selectedPreset !== null;
 
   const detailIssues = (model: PiModelDraft): FormIssue[] => {

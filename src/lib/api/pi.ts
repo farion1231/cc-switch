@@ -6,6 +6,9 @@ export interface PiCurrentState {
   enabledProviderIds: string[];
   defaultProviderId: string | null;
   defaultModel?: string | null;
+  /** Step Code only. No credential values are returned. */
+  nativeAuthProviderIds?: string[];
+  reservedDefaultModelIds?: string[];
 }
 
 export type PiSessionDiscovery =

@@ -6031,6 +6031,7 @@
       "invalidProvider": "Invalid Step Code provider. Check required fields, API format and field types.",
       "duplicateProvider": "This Step Code provider key already exists.",
       "reservedStepKey": "\"step\" is reserved for Step Code's built-in provider. Use another provider key.",
+      "unavailableDefaultModel": "Step Code uses its built-in account for this model ID. Choose a different default model.",
       "renameProvider": "Step Code provider keys cannot be renamed.",
       "providerMissing": "This Step Code provider is no longer saved."
     },

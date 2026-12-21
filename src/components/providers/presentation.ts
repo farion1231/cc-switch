@@ -793,6 +793,8 @@ export interface AdditiveInput {
   qoderAccounts?: QoderAccountsState;
   /** Step Code：官方 Step Plan 卡绑定账号的状态（授权中心收录的账号 + Step Code 现在登着的号） */
   stepcodeAccounts?: StepcodeAccountsState;
+  /** Step Code 启动时强制交给内置账号的模型，不能设为自定义供应商的默认模型。 */
+  stepcodeReservedModelIds?: string[];
   /** Copilot CLI：settings.json 的 `model`（`<卡片 id>/<模型>`）所属的自带模型卡。 */
   copilotDefaultId?: string | null;
   /** 「已添加」里列表外另画的卡（DSH 的 DeepSeek 账号卡），计入标题数字 */
@@ -1599,7 +1601,13 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
     // OpenCode 的顶层 model 一直允许移走所指的那家，这里不改；OpenClaw 不能；Step Code 同 OpenCode
     if (app === "openclaw" || app === "opencode" || app === "stepcode") {
       isDefault = input.defaultModel?.providerId === p.id;
-      const models = input.defaultModelOptions?.(p) ?? [];
+      const declared = input.defaultModelOptions?.(p) ?? [];
+      const models =
+        app === "stepcode"
+          ? declared.filter(
+              (m) => !input.stepcodeReservedModelIds?.includes(m.id.trim()),
+            )
+          : declared;
       if (isDefault) {
         status = { label: t("providerCard.status.default"), dot: "direct" };
         if (input.defaultModel?.model) {
@@ -1615,33 +1623,17 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
           removeReason = t("providerCard.reason.defaultCannotRemove");
         }
       }
-      if (!isDefault) {
-        // 「设为默认」放「更多」菜单，不占卡片上的主操作位；多个模型时展开子菜单选。
-        // OpenCode 内置供应商可以不列模型（运行时才有），给不出选项就不显示
-        if (app === "openclaw" || models.length > 0) {
-          menuItems.push({
-            ...setDefaultMenuItem(t, p, models, actions.setDefault),
-            disabledReason: app === "stepcode" ? piBlocked : undefined,
-          });
-        }
-      } else if (app === "stepcode" && models.length > 1) {
+      // Step Code 允许在同一供应商内换模型，也允许修复已失效的单模型默认项。
+      const canChangeModel =
+        app === "stepcode" &&
+        models.some((m) => m.id.trim() !== input.defaultModel?.model);
+      if (
+        (!isDefault || canChangeModel) &&
+        (app === "openclaw" || models.length > 0)
+      ) {
         menuItems.push({
-          key: "setDefault",
-          label: t("providerCard.action.setDefault"),
-          disabledReason: piBlocked,
-          onSelect: () => actions.setDefault(p, models[0]?.id),
-          submenu: {
-            title: t("openclaw.selectDefaultModel"),
-            options: models.map((model) => ({
-              key: model.id,
-              label: model.name?.trim() || model.id,
-              detail:
-                model.name?.trim() && model.name.trim() !== model.id
-                  ? model.id
-                  : undefined,
-              onSelect: () => actions.setDefault(p, model.id),
-            })),
-          },
+          ...setDefaultMenuItem(t, p, models, actions.setDefault),
+          disabledReason: app === "stepcode" ? piBlocked : undefined,
         });
       }
     }

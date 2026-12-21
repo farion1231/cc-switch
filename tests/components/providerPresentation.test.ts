@@ -896,6 +896,43 @@ describe("buildAdditiveSections", () => {
     expect(item(sections, "relay").menuItems).toBeUndefined();
   });
 
+  it("offers only usable Step Code defaults and lets a single model repair a stale reference", () => {
+    const actions = additiveActions();
+    const reserved = "STEP-3.5-FLASH:high";
+    const sectionsFor = (model: string, ids: string[]) =>
+      buildAdditiveSections({
+        app: "stepcode",
+        t,
+        providers: [relay],
+        isInConfig: () => true,
+        defaultModel: { providerId: relay.id, model },
+        defaultModelOptions: () => ids.map((id) => ({ id })),
+        stepcodeReservedModelIds: [reserved],
+        actions,
+      });
+    const repair = setDefaultItem(
+      sectionsFor("model-a", ["model-b"]),
+      relay.id,
+    );
+    expect(repair.submenu).toBeUndefined();
+    repair.onSelect();
+    expect(actions.setDefault).toHaveBeenCalledWith(relay, "model-b");
+    expect(
+      item(sectionsFor("model-b", ["model-b", reserved]), relay.id).menuItems,
+    ).toBeUndefined();
+    expect(
+      item(sectionsFor("model-b", [reserved]), relay.id).menuItems,
+    ).toBeUndefined();
+    const choose = setDefaultItem(
+      sectionsFor("model-b", [reserved, "model-b", "model-c"]),
+      relay.id,
+    );
+    expect(choose.submenu?.options.map((m) => m.key)).toEqual([
+      "model-b",
+      "model-c",
+    ]);
+  });
+
   it("lets OpenCode set the top-level default model without blocking removal", () => {
     const multi = provider("multi");
     const actions = additiveActions();

@@ -250,8 +250,9 @@ impl StepCodeAccountManager {
         updated.accounts.insert(account.id.clone(), account.clone());
         let is_current_account =
             |live| matches!(live, LiveAuth::Valid(active) if active.id == account.id);
-        if store.accounts.contains_key(&account.id) && is_current_account(read_live_auth()) {
-            // Refresh credentials for this account only, with the same rollback as a switch.
+        if is_current_account(read_live_auth()) {
+            // Even on first collection, sync_live would otherwise restore the old credentials.
+            // Recheck the account under the native lock without changing the default provider.
             write_native_step_auth(
                 &account,
                 |live| Ok(is_current_account(live)),
@@ -1162,5 +1163,54 @@ mod tests {
             .is_err());
         assert!(manager.list_accounts().await.is_empty());
         assert!(!dir.path().join(STORE_FILENAME).exists());
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn first_signin_refreshes_only_the_matching_native_account_and_survives_sync() {
+        let _agent = TestAgentDir::new();
+        let _env = EnvVars::new()
+            .remove("STEPCODE_AUTH_PATH")
+            .remove("STEPCODE_LOGIN_STATE_PATH");
+        let data = tempfile::tempdir().unwrap();
+        let manager = StepCodeAccountManager::new(data.path().to_owned());
+        let auth = get_stepcode_auth_path().unwrap();
+        let login = get_stepcode_login_state_path().unwrap();
+        let config = get_stepcode_config_path().unwrap();
+        let defaults = b"defaultProvider = \"custom\"\ndefaultModel = \"model-a\"\n";
+        fs::write(&config, defaults).unwrap();
+        let native = |profile| {
+            json!({
+                "step": {"type":"oauth", "uid":"same", "profile":profile, "access":"old"},
+                "custom": {"type":"api_key", "key":"fixture"}
+            })
+        };
+        write_private_json_line(&auth, &native(PROFILE_CN)).unwrap();
+        fs::write(&login, br#"{"accessToken":"old"}"#).unwrap();
+        assert_eq!(
+            manager.live_summary().await.unwrap().status,
+            StepCodeLiveStatus::Uncollected
+        );
+        let fresh = finish_test_login(&manager, "same", "fresh").await.unwrap();
+        let updated = read_auth_file(&auth).unwrap();
+        assert_eq!(updated["step"], fresh.auth_entry);
+        assert_eq!(updated["custom"], native(PROFILE_CN)["custom"]);
+        assert!(!login.exists());
+        assert_eq!(fs::read(&config).unwrap(), defaults);
+        let status = manager.status().await.unwrap();
+        assert_eq!(status.current_account_id, Some(fresh.id));
+        assert_eq!(status.accounts[0].auth_entry["access"], "fresh");
+        let reloaded = StepCodeAccountManager::new(data.path().to_owned());
+        assert_eq!(
+            reloaded.list_accounts().await[0].auth_entry,
+            fresh.auth_entry
+        );
+
+        write_private_json_line(&auth, &native(PROFILE_OVERSEA)).unwrap();
+        finish_test_login(&reloaded, "same", "next").await.unwrap();
+        assert_eq!(
+            read_auth_file(&auth).unwrap()["step"],
+            native(PROFILE_OVERSEA)["step"]
+        );
     }
 }

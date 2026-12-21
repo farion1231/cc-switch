@@ -6031,6 +6031,7 @@
       "invalidProvider": "Step Code 공급자 설정이 올바르지 않습니다. 필수 필드, API 형식 및 필드 유형을 확인하세요.",
       "duplicateProvider": "이 Step Code 공급자 키가 이미 존재합니다.",
       "reservedStepKey": "\"step\"은 Step Code 기본 제공 공급자용 예약 키입니다. 다른 공급자 키를 사용하세요.",
+      "unavailableDefaultModel": "이 모델 ID를 사용하면 Step Code가 기본 제공 계정을 사용합니다. 다른 기본 모델을 선택하세요.",
       "renameProvider": "Step Code 공급자 키는 변경할 수 없습니다.",
       "providerMissing": "이 Step Code 공급자는 더 이상 저장된 목록에 없습니다."
     },

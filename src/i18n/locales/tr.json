@@ -6031,6 +6031,7 @@
       "invalidProvider": "Geçersiz Step Code sağlayıcısı. Gerekli alanları, API biçimini ve alan türlerini kontrol edin.",
       "duplicateProvider": "Bu Step Code sağlayıcı anahtarı zaten var.",
       "reservedStepKey": "\"step\" Step Code'un yerleşik sağlayıcısı için ayrılmıştır. Başka bir sağlayıcı anahtarı kullanın.",
+      "unavailableDefaultModel": "Step Code bu model kimliği için yerleşik hesabı kullanır. Varsayılan model olarak başka bir model seçin.",
       "renameProvider": "Step Code sağlayıcı anahtarları yeniden adlandırılamaz.",
       "providerMissing": "Bu Step Code sağlayıcısı artık kayıtlı değil."
     },

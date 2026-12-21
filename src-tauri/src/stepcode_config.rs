@@ -166,23 +166,50 @@ pub(crate) fn get_stepcode_login_state_path() -> Result<PathBuf, AppError> {
     Ok(dir.join("step-login.json"))
 }
 
-/// Returns true if `<auth.json>` contains a non-empty `"step"` credential (`access` or `key`).
-pub(crate) fn has_native_step_login() -> bool {
+fn native_auth() -> Option<Value> {
     let bytes = get_stepcode_auth_path()
         .ok()
         .and_then(|p| read_bytes(&p).ok().flatten());
     let raw = bytes.as_deref().and_then(|b| std::str::from_utf8(b).ok());
-    let doc =
-        raw.and_then(|s| serde_json::from_str::<Value>(s.trim_start_matches('\u{feff}')).ok());
-    let Some(step) = doc.as_ref().and_then(|d| d.get("step")?.as_object()) else {
-        return false;
+    serde_json::from_str(raw?.trim_start_matches('\u{feff}')).ok()
+}
+
+fn has_credential(entry: &Value, key: &str) -> bool {
+    entry
+        .get(key)
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty())
+}
+
+pub(crate) fn has_native_step_login() -> bool {
+    native_auth()
+        .and_then(|doc| {
+            let step = doc.get("step")?;
+            Some(has_credential(step, "access") || has_credential(step, "key"))
+        })
+        .unwrap_or(false)
+}
+
+/// Only provider IDs leave this module. Credentials stay in auth.json, including
+/// when a provider has temporarily been removed from models.json.
+pub(crate) fn native_auth_provider_ids() -> Vec<String> {
+    let Some(Value::Object(entries)) = native_auth() else {
+        return Vec::new();
     };
-    let ok = |k| {
-        step.get(k)
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.trim().is_empty())
-    };
-    ok("access") || ok("key")
+    entries
+        .into_iter()
+        .filter_map(|(id, entry)| {
+            if id.eq_ignore_ascii_case("step") || !is_token(&id) {
+                return None;
+            }
+            let field = match entry.get("type")?.as_str()? {
+                "api_key" => "key",
+                "oauth" => "access",
+                _ => return None,
+            };
+            has_credential(&entry, field).then_some(id)
+        })
+        .collect()
 }
 
 /// Official sign-in cards bind a managed `stepcode_oauth` account and never live in `models.json`.
@@ -369,30 +396,33 @@ fn remove_key_preserving_comments(doc: &mut toml_edit::DocumentMut, key: &str) {
 
 fn edit_config_toml<T>(
     create: bool,
-    default: T,
-    edit: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<(bool, T), AppError>,
+    edit: impl FnOnce(&mut toml_edit::DocumentMut) -> bool,
+    commit: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<T, AppError> {
     let _guard = crate::sync_utils::lock_file_operation(&CONFIG_LOCK);
     let path = get_stepcode_config_path()?;
-    if !create && !path.exists() {
-        return Ok(default);
+    if !create && !path.try_exists().map_err(|e| AppError::io(&path, e))? {
+        return commit();
     }
     ensure_private_parent(&path)?;
     let _file_lock = acquire_config_lock(&path)?;
     let mut doc = match read_config_doc(&path)? {
         Some(doc) => doc,
-        None if !create => return Ok(default),
+        None if !create => return commit(),
         None => toml_edit::DocumentMut::new(),
     };
-    let (changed, out) = edit(&mut doc)?;
-    if changed {
-        let text = doc.to_string();
-        if text.len() as u64 > MAX_FILE_BYTES {
-            return Err(cfg_err("stepcode.errors.fileTooLarge"));
-        }
-        atomic_write_private(&path, text.as_bytes())?;
+    if !edit(&mut doc) {
+        return commit();
     }
-    Ok(out)
+    let text = doc.to_string();
+    if text.len() as u64 > MAX_FILE_BYTES {
+        return Err(cfg_err("stepcode.errors.fileTooLarge"));
+    }
+    crate::mcode_config::write_and_commit(
+        &path,
+        || atomic_write_private(&path, text.as_bytes()),
+        commit,
+    )
 }
 
 /// Update `defaultProvider` (and `defaultModel`, removing it when `None`) in `<configRoot>/config.toml`,
@@ -413,38 +443,93 @@ pub(crate) fn set_stepcode_default_model(
             "Step Code default model ID contains invalid characters",
         ));
     }
-    edit_config_toml(true, (), |doc| {
-        doc["defaultProvider"] = toml_edit::value(pid);
-        match mid {
-            Some(m) => doc["defaultModel"] = toml_edit::value(m),
-            None => remove_key_preserving_comments(doc, "defaultModel"),
-        }
-        Ok((true, ()))
-    })
+    edit_config_toml(
+        true,
+        |doc| {
+            doc["defaultProvider"] = toml_edit::value(pid);
+            match mid {
+                Some(m) => doc["defaultModel"] = toml_edit::value(m),
+                None => remove_key_preserving_comments(doc, "defaultModel"),
+            }
+            true
+        },
+        || Ok(()),
+    )
 }
 
-/// Clear `defaultProvider` and `defaultModel` from `config.toml` only when `defaultProvider`
-/// matches `provider_id`. Never creates `config.toml` or touches unrelated defaults.
-pub(crate) fn clear_stepcode_default_if_matches(provider_id: &str) -> Result<bool, AppError> {
-    let target = provider_id.trim();
-    if target.is_empty() {
-        return Ok(false);
-    }
-    edit_config_toml(false, false, |doc| {
-        let cur = doc
-            .get("defaultProvider")
-            .and_then(|i| i.as_str())
-            .map(str::trim);
-        if cur != Some(target) {
-            return Ok((false, false));
+/// Hold the TOML lock across the models.json write and DB commit. An edit can
+/// only invalidate a model that was actually present in the previous live entry.
+fn reconcile_default_and_commit<T>(
+    id: &str,
+    old: Option<&Value>,
+    new: Option<&Value>,
+    commit: impl FnOnce() -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    if let Some(next) = new {
+        if old.is_none_or(|prev| prev.get("models") == next.get("models")) {
+            return commit();
         }
-        remove_key_preserving_comments(doc, "defaultProvider");
-        remove_key_preserving_comments(doc, "defaultModel");
-        Ok((true, true))
-    })
+    }
+    edit_config_toml(
+        false,
+        |doc| {
+            let current = |key: &str| doc.get(key).and_then(|i| i.as_str()).map(str::trim);
+            if current("defaultProvider") != Some(id) {
+                return false;
+            }
+            if let (Some(prev), Some(next)) = (old, new) {
+                let Some(model) = current("defaultModel") else {
+                    return false;
+                };
+                if !model_ids(prev).any(|m| m == model) || model_ids(next).any(|m| m == model) {
+                    return false;
+                }
+                if let Some(replacement) = first_custom_model_id(next) {
+                    doc["defaultModel"] = toml_edit::value(replacement);
+                    return true;
+                }
+            }
+            remove_key_preserving_comments(doc, "defaultProvider");
+            remove_key_preserving_comments(doc, "defaultModel");
+            true
+        },
+        commit,
+    )
 }
 
 // --- Providers (models.json) ---
+
+/// Step-Code's withStepDefaults (packages/coding-agent/src/step/defaults.ts)
+/// routes these bare IDs to the built-in account even with a custom defaultProvider.
+pub(crate) fn is_builtin_model(id: &str) -> bool {
+    let id = id.trim().to_ascii_lowercase();
+    let base = match id.rsplit_once(':') {
+        Some((base, "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")) => base,
+        _ => id.as_str(),
+    };
+    matches!(
+        base,
+        "step-5-preview"
+            | "step-3.7-flash"
+            | "step-3.5-flash-2603"
+            | "step-3.5-flash"
+            | "step-router-v1"
+    )
+}
+
+pub(crate) fn model_ids(config: &Value) -> impl Iterator<Item = &str> {
+    config["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|model| model["id"].as_str())
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+}
+
+pub(crate) fn first_custom_model_id(config: &Value) -> Option<&str> {
+    model_ids(config).find(|id| !is_builtin_model(id))
+}
 
 fn bad_json() -> AppError {
     cfg_err("stepcode.errors.invalidJson")
@@ -612,13 +697,12 @@ pub(crate) enum Change<'a> {
     Remove,
 }
 
-/// Apply one provider mutation to `models.json` and commit the DB in the same critical section,
-/// rolling back the file if the commit fails or panics.
+/// Lock models first, then defaults. Roll back both files on a failed or panicking DB write.
 pub(crate) fn change_and_commit<T>(
     id: &str,
     config: Option<&Value>,
     change: Change<'_>,
-    commit: impl FnOnce(Option<Value>) -> Result<T, AppError>,
+    commit: impl FnOnce(Option<&Value>) -> Result<T, AppError>,
 ) -> Result<T, AppError> {
     let _guard = crate::sync_utils::lock_file_operation(&MODELS_LOCK);
     let path = get_stepcode_models_path()?;
@@ -636,7 +720,10 @@ pub(crate) fn change_and_commit<T>(
         Change::Insert if old.is_some() => {
             return Err(cfg_err("stepcode.errors.duplicateProvider"))
         }
-        Change::ReplaceIfPresent(_) | Change::Remove if old.is_none() => return commit(None),
+        Change::ReplaceIfPresent(_) if old.is_none() => return commit(None),
+        Change::Remove if old.is_none() => {
+            return reconcile_default_and_commit(id, None, None, || commit(None));
+        }
         Change::ReplaceIfPresent(Some(exp))
             if old
                 .as_ref()
@@ -670,20 +757,22 @@ pub(crate) fn change_and_commit<T>(
         return Err(cfg_err("stepcode.errors.fileTooLarge"));
     }
 
-    crate::mcode_config::write_and_commit(
-        &path,
-        || {
-            if read_bytes(&path)? != before {
-                return Err(AppError::Conflict("stepcode.errors.externalChange".into()));
-            }
-            if before.as_deref() == Some(after.as_slice()) {
-                return Ok(());
-            }
-            ensure_private_parent(&path)?;
-            atomic_write_private(&path, &after)
-        },
-        || commit(old),
-    )
+    reconcile_default_and_commit(id, old.as_ref(), config, || {
+        crate::mcode_config::write_and_commit(
+            &path,
+            || {
+                if read_bytes(&path)? != before {
+                    return Err(AppError::Conflict("stepcode.errors.externalChange".into()));
+                }
+                if before.as_deref() == Some(after.as_slice()) {
+                    return Ok(());
+                }
+                ensure_private_parent(&path)?;
+                atomic_write_private(&path, &after)
+            },
+            || commit(old.as_ref()),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -825,7 +914,7 @@ mod tests {
         let _agent = test_support::TestAgentDir::new();
         let (path, base) = (get_stepcode_models_path().unwrap(), sample());
         let live = || get_providers().unwrap();
-        let run = |id, cfg, ch| change_and_commit(id, cfg, ch, Ok);
+        let run = |id, cfg, ch| change_and_commit(id, cfg, ch, |old| Ok(old.cloned()));
         let fail = |id, cfg, ch| {
             change_and_commit(id, cfg, ch, |_| {
                 Err::<(), _>(AppError::Database("fail".into()))
@@ -882,10 +971,8 @@ mod tests {
         let cfg = get_stepcode_config_path().unwrap();
         let defs = read_stepcode_native_defaults;
         let sd = || read_stepcode_session_dir().unwrap();
-        let (set, clr) = (
-            set_stepcode_default_model,
-            clear_stepcode_default_if_matches,
-        );
+        let set = set_stepcode_default_model;
+        let clr = |id| reconcile_default_and_commit(id, None, None, || Ok(()));
 
         assert!(defs().unwrap() == StepCodeNativeDefaults::default() && sd().is_none());
         w(
@@ -940,9 +1027,10 @@ mod tests {
         assert!(!kept().contains("defaultModel"));
         assert_defs(Some("step"), None);
 
-        assert!(!clr("deepseek").unwrap());
+        clr("deepseek").unwrap();
+        assert_defs(Some("step"), None);
         set("deepseek", Some("deepseek-r1")).unwrap();
-        assert!(clr("deepseek").unwrap());
+        clr("deepseek").unwrap();
         kept();
         assert_defs(None, None);
     }

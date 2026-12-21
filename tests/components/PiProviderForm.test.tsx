@@ -28,16 +28,23 @@ const TAURI_ENDPOINT = "http://tauri.local";
 
 function render(
   ui: ReactElement,
-  { seedCurrentState = true }: { seedCurrentState?: boolean } = {},
+  {
+    seedCurrentState = true,
+    nativeAuthProviderIds = [],
+  }: {
+    seedCurrentState?: boolean;
+    nativeAuthProviderIds?: string[];
+  } = {},
 ) {
   const queryClient = createTestQueryClient();
-  for (const app of ["pi", "omp"]) {
+  for (const app of ["pi", "omp", "stepcode"]) {
     const queryKey = [app, "currentState"];
     queryClient.setQueryDefaults(queryKey, { staleTime: Infinity });
     if (seedCurrentState) {
       queryClient.setQueryData(queryKey, {
         enabledProviderIds: [],
         defaultProviderId: null,
+        ...(app === "stepcode" ? { nativeAuthProviderIds } : {}),
       });
     }
   }
@@ -255,6 +262,33 @@ describe("PiProviderForm", () => {
     },
   );
 
+  it("saves an inactive Step Code provider using auth.json without adding a key to models.json", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <PiProviderForm
+        appId="stepcode"
+        providerId="custom"
+        submitLabel="Save Step Code"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={{
+          name: "Native",
+          settingsConfig: {
+            api: "openai-completions",
+            baseUrl: "https://example.com/v1",
+            models: [completeModel("model-a")],
+          },
+        }}
+      />,
+      { nativeAuthProviderIds: ["custom"] },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save Step Code" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(
+      JSON.parse(onSubmit.mock.calls[0][0].settingsConfig),
+    ).not.toHaveProperty("apiKey");
+  });
+
   it("requires a key for Step Code models even on a local server", async () => {
     const onSubmit = vi.fn();
     render(
@@ -273,6 +307,7 @@ describe("PiProviderForm", () => {
           },
         }}
       />,
+      { nativeAuthProviderIds: ["other"] },
     );
     const save = screen.getByRole("button", { name: "Save Step Code" });
     await expectSaveBlocked(

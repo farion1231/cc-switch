@@ -11,13 +11,6 @@ use serde_json::Value;
 use std::collections::HashSet;
 
 const APP: AppType = AppType::StepCode;
-const BUILTIN_MODELS: &[&str] = &[
-    "step-5-preview",
-    "step-3.7-flash",
-    "step-3.5-flash-2603",
-    "step-3.5-flash",
-    "step-router-v1",
-];
 
 fn lock_stepcode(state: &AppState) -> tokio::sync::OwnedMutexGuard<()> {
     futures::executor::block_on(state.proxy_service.lock_switch_for_app("stepcode"))
@@ -31,22 +24,6 @@ fn official_not_a_model() -> AppError {
     )
 }
 
-fn first_custom_model_id(config: &Value) -> Option<String> {
-    let mut first = None;
-    for m in config.get("models")?.as_array()? {
-        let Some(id) = m.get("id").and_then(Value::as_str).map(str::trim) else {
-            continue;
-        };
-        if !id.is_empty() && !BUILTIN_MODELS.contains(&id) {
-            return Some(id.to_string());
-        }
-        if !id.is_empty() {
-            first.get_or_insert(id);
-        }
-    }
-    first.map(str::to_string)
-}
-
 fn maybe_set_initial_default(p: &Provider) {
     if cfg::is_official_provider(p) || cfg::has_native_step_login() {
         return;
@@ -56,8 +33,10 @@ fn maybe_set_initial_default(p: &Provider) {
         Ok(_) => return,
         Err(e) => return log::warn!("Skipping Step Code initial default for '{}': {e}", p.id),
     }
-    let model = first_custom_model_id(&p.settings_config);
-    if let Err(e) = cfg::set_stepcode_default_model(&p.id, model.as_deref()) {
+    let Some(model) = cfg::first_custom_model_id(&p.settings_config) else {
+        return;
+    };
+    if let Err(e) = cfg::set_stepcode_default_model(&p.id, Some(model)) {
         log::warn!(
             "Failed to set initial Step Code default provider '{}': {e}",
             p.id
@@ -65,16 +44,9 @@ fn maybe_set_initial_default(p: &Provider) {
     }
 }
 
-fn clear_default_if_matches(id: &str) {
-    if let Err(e) = cfg::clear_stepcode_default_if_matches(id) {
-        log::warn!("Failed to clear Step Code default provider '{id}': {e}");
-    }
-}
-
 fn validate_for_write(provider: &Provider) -> Result<(), AppError> {
     ProviderService::validate_provider_settings(&APP, provider)?;
-    // Native overrides without models may inherit credentials. A custom model
-    // needs a key (even a placeholder for a local server) to appear in /model.
+    // Models may use matching credentials stored separately by Step Code.
     let config = &provider.settings_config;
     if !cfg::is_official_provider(provider)
         && config["models"]
@@ -83,6 +55,7 @@ fn validate_for_write(provider: &Provider) -> Result<(), AppError> {
         && config["apiKey"]
             .as_str()
             .is_none_or(|key| key.trim().is_empty())
+        && !cfg::native_auth_provider_ids().contains(&provider.id)
     {
         return Err(AppError::localized(
             "stepcode.provider.api_key_required",
@@ -259,9 +232,7 @@ pub(super) fn delete_holding_lock(state: &AppState, id: &str) -> Result<(), AppE
     }
     cfg::change_and_commit(id, None, Change::Remove, |_| {
         state.db.delete_provider(&APP, id)
-    })?;
-    clear_default_if_matches(id);
-    Ok(())
+    })
 }
 
 pub(super) fn remove(state: &AppState, id: &str) -> Result<(), AppError> {
@@ -269,13 +240,11 @@ pub(super) fn remove(state: &AppState, id: &str) -> Result<(), AppError> {
     let mut p = load_custom(state, id)?;
     cfg::change_and_commit(id, None, Change::Remove, |old| {
         if let Some(config) = old {
-            p.settings_config = config;
+            p.settings_config = config.clone();
             state.db.save_provider(&APP, &p)?;
         }
         Ok(())
-    })?;
-    clear_default_if_matches(id);
-    Ok(())
+    })
 }
 
 pub(super) fn enable(state: &AppState, id: &str) -> Result<SwitchResult, AppError> {
@@ -308,26 +277,34 @@ pub(super) fn set_default_model(
     if pid.eq_ignore_ascii_case("step") {
         return cfg::set_stepcode_default_model("step", explicit);
     }
-    let set_default = |config: &Value| {
-        let fallback = if explicit.is_none() {
-            first_custom_model_id(config)
-        } else {
-            None
-        };
-        cfg::set_stepcode_default_model(pid, explicit.or(fallback.as_deref()))
-    };
     let saved = state.db.get_provider_by_id(pid, &APP)?;
     if saved.as_ref().is_some_and(cfg::is_official_provider) {
         return Err(official_not_a_model());
     }
-    if let Some(native) = cfg::get_providers()?.get(pid) {
-        return set_default(native);
+    let native = cfg::get_providers()?;
+    let (config, enable) = if let Some(config) = native.get(pid) {
+        (config, false)
+    } else {
+        let p = saved
+            .as_ref()
+            .ok_or_else(|| AppError::Config("stepcode.errors.providerMissing".into()))?;
+        validate_for_write(p)?;
+        (&p.settings_config, true)
+    };
+    let model = explicit.or_else(|| cfg::first_custom_model_id(config));
+    if model.is_none_or(cfg::is_builtin_model) {
+        return Err(AppError::InvalidInput(
+            "stepcode.errors.unavailableDefaultModel".into(),
+        ));
     }
-    let p = saved.ok_or_else(|| AppError::Config("stepcode.errors.providerMissing".into()))?;
-    validate_for_write(&p)?;
-    cfg::change_and_commit(pid, Some(&p.settings_config), Change::Insert, |_| {
-        set_default(&p.settings_config)
-    })
+    if explicit.is_some_and(|id| !cfg::model_ids(config).any(|m| m == id)) {
+        return Err(AppError::Conflict("stepcode.errors.externalChange".into()));
+    }
+    let set_default = || cfg::set_stepcode_default_model(pid, model);
+    if !enable {
+        return set_default();
+    }
+    cfg::change_and_commit(pid, Some(config), Change::Insert, |_| set_default())
 }
 
 #[cfg(test)]
@@ -634,5 +611,151 @@ mod tests {
             .unwrap();
         handle.join().unwrap();
         assert!(!live().contains_key("locked-del"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn editing_only_repairs_defaults_invalidated_by_the_live_change() {
+        let _env = EnvVars::new().remove("STEPCODE_AUTH_PATH");
+        let (_agent, s) = env();
+        let mut p = p_id("custom");
+        Svc::add(&s, APP, p.clone(), true).unwrap();
+        assert_defs(Some("custom"), Some("model-a"));
+        let mut edit = |models: Value| {
+            let old = p.settings_config.clone();
+            p.settings_config["models"] = models;
+            update(&s, Some("custom"), p.clone(), Some(&old)).unwrap();
+        };
+        edit(json!([{"id":"model-b"}]));
+        assert_eq!(live()["custom"]["models"][0]["id"], "model-b");
+        assert_defs(Some("custom"), Some("model-b"));
+
+        edit(json!([{"id":"model-c"}, {"id":"model-b"}]));
+        assert_defs(Some("custom"), Some("model-b"));
+        edit(json!([{"id":"STEP-3.5-FLASH:high"}, {"id":"model-c"}]));
+        assert_defs(Some("custom"), Some("model-c"));
+        edit(json!([{"id":"STEP-3.5-FLASH:high"}]));
+        assert_defs(None, None);
+
+        // An unmanaged default was already absent from the old entry.
+        cfg::set_stepcode_default_model("custom", Some("external")).unwrap();
+        edit(json!([{"id":"model-d"}]));
+        assert_defs(Some("custom"), Some("external"));
+        cfg::set_stepcode_default_model("other", Some("model-d")).unwrap();
+        edit(json!([{"id":"model-e"}]));
+        assert_defs(Some("other"), Some("model-d"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn native_auth_allows_edit_and_reenable_without_copying_credentials() {
+        let _env = EnvVars::new().remove("STEPCODE_AUTH_PATH");
+        let (_agent, s) = env();
+        let path = cfg::get_stepcode_auth_path().unwrap();
+        let auth = r#"{"custom":{"type":"api_key","key":"fixture"}}"#;
+        w(&path, auth);
+        w(
+            &mpath(),
+            r#"{"providers":{"custom":{"baseUrl":"https://example.com/v1","api":"openai-completions","models":[{"id":"model-a"}]}}}"#,
+        );
+        let mut p = Svc::list(&s, APP).unwrap()["custom"].clone();
+        p.settings_config["models"][0]["id"] = json!("edited");
+        Svc::update(&s, APP, Some("custom"), p.clone()).unwrap();
+        Svc::remove_from_live_config(&s, APP, "custom").unwrap();
+        assert!(!live().contains_key("custom"));
+        w(&path, r#"{"other":{"type":"api_key","key":"fixture"}}"#);
+        assert!(Svc::switch(&s, APP, "custom").is_err());
+        assert!(!live().contains_key("custom"));
+        w(&path, auth);
+        Svc::switch(&s, APP, "custom").unwrap();
+        assert_eq!(live()["custom"], p.settings_config);
+        assert_eq!(
+            load_custom(&s, "custom").unwrap().settings_config,
+            p.settings_config
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), auth);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn locked_config_or_failed_db_preserves_both_files_and_the_saved_provider() {
+        let _env = EnvVars::new().remove("STEPCODE_AUTH_PATH");
+        let (_agent, s) = env();
+        Svc::add(&s, APP, p_id("custom"), true).unwrap();
+        assert_defs(Some("custom"), Some("model-a"));
+        let config = cfg::get_stepcode_config_path().unwrap();
+        let original =
+            "# keep\ndefaultProvider = 'custom'\ndefaultModel = 'model-a'\n[extra]\nx = 1\n";
+        w(&config, original);
+        let models = fs::read(mpath()).unwrap();
+        let check = || {
+            assert_eq!(fs::read_to_string(&config).unwrap(), original);
+            assert_eq!(fs::read(mpath()).unwrap(), models);
+            assert_eq!(
+                load_custom(&s, "custom").unwrap().settings_config,
+                p_id("custom").settings_config
+            );
+        };
+        let try_changes = || {
+            let mut changed = p_id("custom");
+            changed.settings_config["models"][0]["id"] = json!("model-b");
+            assert!(Svc::update(&s, APP, Some("custom"), changed).is_err());
+            check();
+            assert!(Svc::remove_from_live_config(&s, APP, "custom").is_err());
+            check();
+            assert!(Svc::delete(&s, APP, "custom").is_err());
+            check();
+        };
+        {
+            let _lock = cfg::acquire_config_lock(&config).unwrap();
+            try_changes();
+        }
+        s.db.conn
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA query_only = ON")
+            .unwrap();
+        try_changes();
+        s.db.conn
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA query_only = OFF")
+            .unwrap();
+        Svc::delete(&s, APP, "custom").unwrap();
+        assert_defs(None, None);
+        assert!(!live().contains_key("custom"));
+        assert!(load_custom(&s, "custom").is_err());
+        assert!(fs::read_to_string(config).unwrap().contains("[extra]"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn custom_defaults_never_route_to_the_builtin_step_account() {
+        let _env = EnvVars::new().remove("STEPCODE_AUTH_PATH");
+        let (_agent, s) = env();
+        let id = "cc-switch-step-fun-en";
+        let mut p = p_id(id);
+        let mut models = json!([{"id":"step-3.5-flash"}, {"id":"STEP-5-PREVIEW:XHIGH"}]);
+        p.settings_config["models"] = models.clone();
+        Svc::add(&s, APP, p, false).unwrap();
+        for selection in [None, Some("step-3.5-flash"), Some(" STEP-5-PREVIEW:XHIGH ")] {
+            let err = Svc::set_stepcode_default_model(&s, id, selection).unwrap_err();
+            assert!(
+                matches!(err, AppError::InvalidInput(k) if k == "stepcode.errors.unavailableDefaultModel")
+            );
+            assert!(!live().contains_key(id));
+        }
+        Svc::switch(&s, APP, id).unwrap();
+        assert_defs(None, None);
+        let mut p = p_id("mixed");
+        models.as_array_mut().unwrap().push(json!({"id":"step-5"}));
+        p.settings_config["models"] = models;
+        Svc::add(&s, APP, p, true).unwrap();
+        assert_defs(Some("mixed"), Some("step-5"));
+        assert!(Svc::set_stepcode_default_model(&s, "mixed", Some("step-3.5-flash")).is_err());
+        assert!(Svc::set_stepcode_default_model(&s, "mixed", Some("stale")).is_err());
+        assert_defs(Some("mixed"), Some("step-5"));
+        Svc::set_stepcode_default_model(&s, "step", Some("step-3.5-flash")).unwrap();
+        assert_defs(Some("step"), Some("step-3.5-flash"));
     }
 }

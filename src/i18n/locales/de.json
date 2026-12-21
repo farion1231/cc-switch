@@ -6031,6 +6031,7 @@
       "invalidProvider": "Ungültiger Step-Code-Anbieter. Prüfen Sie Pflichtfelder, API-Format und Feldtypen.",
       "duplicateProvider": "Dieser Step-Code-Anbieterschlüssel existiert bereits.",
       "reservedStepKey": "„step“ ist für den integrierten Anbieter von Step Code reserviert. Verwenden Sie einen anderen Anbieterschlüssel.",
+      "unavailableDefaultModel": "Step Code verwendet für diese Modell-ID das integrierte Konto. Wählen Sie ein anderes Standardmodell.",
       "renameProvider": "Step-Code-Anbieterschlüssel können nicht umbenannt werden.",
       "providerMissing": "Dieser Step-Code-Anbieter ist nicht mehr gespeichert."
     },

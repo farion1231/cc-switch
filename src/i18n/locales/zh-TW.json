@@ -6031,6 +6031,7 @@
       "invalidProvider": "Step Code 供應商設定無效，請檢查必填欄位、API 格式和欄位類型。",
       "duplicateProvider": "此 Step Code 供應商識別碼已存在。",
       "reservedStepKey": "「step」為 Step Code 內建供應商保留識別碼，請改用其他供應商識別碼。",
+      "unavailableDefaultModel": "此模型 ID 會讓 Step Code 使用內建帳號。請選擇其他預設模型。",
       "renameProvider": "Step Code 供應商識別碼不能重新命名。",
       "providerMissing": "此 Step Code 供應商已不在儲存的清單中。"
     },

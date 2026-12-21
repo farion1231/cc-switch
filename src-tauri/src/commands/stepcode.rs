@@ -1,39 +1,56 @@
 use super::run_db_task;
 use crate::error::AppError;
-use crate::services::pi_state::PiCurrentState;
 use crate::services::ProviderService;
+use crate::stepcode_config as cfg;
 use crate::store::AppState;
+use serde::Serialize;
+use std::collections::BTreeSet;
 use tauri::State;
 
-/// Explicit providers in `models.json`, plus `defaultProvider` / `defaultModel` from `config.toml`
-/// (which may name the built-in `step` provider with no explicit node). Same shape as Pi/OMP state.
-fn current_state(state: &AppState) -> Result<PiCurrentState, AppError> {
+/// Extends the Pi state with Step Code's credential availability and routing rules.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StepCodeCurrentState {
+    pub enabled_provider_ids: Vec<String>,
+    pub default_provider_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+    pub native_auth_provider_ids: Vec<String>,
+    pub reserved_default_model_ids: BTreeSet<String>,
+}
+
+fn current_state(state: &AppState) -> Result<StepCodeCurrentState, AppError> {
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("stepcode"));
-    let enabled_provider_ids = crate::stepcode_config::get_providers()?
-        .into_keys()
+    let providers = cfg::get_providers()?;
+    let reserved_default_model_ids = providers
+        .values()
+        .flat_map(cfg::model_ids)
+        .filter(|id| cfg::is_builtin_model(id))
+        .map(str::to_owned)
         .collect();
-    let (default_provider_id, default_model) =
-        match crate::stepcode_config::read_stepcode_native_defaults() {
-            Ok(defaults) => (defaults.default_provider, defaults.default_model),
-            Err(error) => {
-                // `read_stepcode_native_defaults` returns sanitized errors without TOML source
-                // snippets; collapse any internal newlines so log output stays single-line.
-                let sanitized = error.to_string().replace(['\r', '\n'], " ");
-                log::warn!("Failed to read Step Code default provider: {sanitized}");
-                (None, None)
-            }
-        };
-    Ok(PiCurrentState {
-        enabled_provider_ids,
+    let (default_provider_id, default_model) = match cfg::read_stepcode_native_defaults() {
+        Ok(defaults) => (defaults.default_provider, defaults.default_model),
+        Err(error) => {
+            // `read_stepcode_native_defaults` returns sanitized errors without TOML source
+            // snippets; collapse any internal newlines so log output stays single-line.
+            let sanitized = error.to_string().replace(['\r', '\n'], " ");
+            log::warn!("Failed to read Step Code default provider: {sanitized}");
+            (None, None)
+        }
+    };
+    Ok(StepCodeCurrentState {
+        enabled_provider_ids: providers.into_keys().collect(),
         default_provider_id,
         default_model,
+        native_auth_provider_ids: cfg::native_auth_provider_ids(),
+        reserved_default_model_ids,
     })
 }
 
 #[tauri::command]
 pub(crate) async fn get_stepcode_current_state(
     state: State<'_, AppState>,
-) -> Result<PiCurrentState, String> {
+) -> Result<StepCodeCurrentState, String> {
     run_db_task(&state, |state| {
         current_state(state).map_err(|error| error.to_string())
     })
@@ -68,6 +85,39 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("models.json"), models).unwrap();
         fs::write(root.join("config.toml"), config).unwrap();
+    }
+
+    #[test]
+    #[serial]
+    fn state_reports_routing_conflicts_and_auth_ids_without_credentials() {
+        let _agent = TestAgentDir::new();
+        let _env = crate::test_support::EnvVars::new().remove("STEPCODE_AUTH_PATH");
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        write(
+            r#"{"providers":{"custom":{"models":[{"id":"STEP-3.5-FLASH:high"},{"id":"step-5"}]}}}"#,
+            "",
+        );
+        fs::write(
+            cfg::get_stepcode_auth_path().unwrap(),
+            r#"{
+            "step":{"type":"oauth","access":"fixture"},
+            "custom":{"type":"api_key","key":"fixture"},
+            "inactive":{"type":"oauth","access":"fixture"},
+            "empty":{"type":"api_key","key":" "},
+            "invalid":{"type":"oauth","key":"fixture"}
+        }"#,
+        )
+        .unwrap();
+        let data = serde_json::to_value(current_state(&state).unwrap()).unwrap();
+        assert_eq!(
+            data["reservedDefaultModelIds"],
+            serde_json::json!(["STEP-3.5-FLASH:high"])
+        );
+        assert_eq!(
+            data["nativeAuthProviderIds"],
+            serde_json::json!(["custom", "inactive"])
+        );
+        assert!(!data.to_string().contains("fixture"));
     }
 
     #[test]

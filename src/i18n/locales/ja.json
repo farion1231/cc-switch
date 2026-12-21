@@ -6031,6 +6031,7 @@
       "invalidProvider": "Step Code のプロバイダ設定が無効です。必須項目、API 形式、値の型を確認してください。",
       "duplicateProvider": "この Step Code プロバイダキーは既に存在します。",
       "reservedStepKey": "「step」は Step Code の組み込みプロバイダ用に予約されています。別のプロバイダキーを使用してください。",
+      "unavailableDefaultModel": "このモデル ID では Step Code の組み込みアカウントが使われます。別のデフォルトモデルを選択してください。",
       "renameProvider": "Step Code プロバイダキーは変更できません。",
       "providerMissing": "この Step Code プロバイダは保存済みリストにありません。"
     },

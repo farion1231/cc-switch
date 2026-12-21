@@ -6031,6 +6031,7 @@
       "invalidProvider": "Step Code 供应商配置无效，请检查必填字段、API 格式和字段类型。",
       "duplicateProvider": "此 Step Code 供应商标识已存在。",
       "reservedStepKey": "「step」为 Step Code 内置供应商保留标识，请换一个供应商标识。",
+      "unavailableDefaultModel": "这个模型 ID 会让 Step Code 使用内置账号。请选择其他默认模型。",
       "renameProvider": "Step Code 供应商标识不能重命名。",
       "providerMissing": "此 Step Code 供应商已不在保存的列表中。"
     },
