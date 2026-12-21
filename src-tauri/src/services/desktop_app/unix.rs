@@ -9,7 +9,7 @@ use crate::desktop_app::is_macos_bundle;
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::time::Duration;
 #[cfg(any(target_os = "linux", test))]
 use std::{collections::HashMap, sync::OnceLock};
@@ -427,7 +427,7 @@ pub(super) fn stop(target: &Target, key: &CacheKey, label: &str) -> Result<(), S
             unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
         }
     }
-    tracker.wait_for_exit(&mut remaining, GRACEFUL_STOP_TIMEOUT)?;
+    tracker.wait_for_exit(&mut remaining, Duration::from_secs(5))?;
     if remaining.is_empty() {
         return Ok(());
     }

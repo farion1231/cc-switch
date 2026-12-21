@@ -1,5 +1,12 @@
 use std::time::{Duration, Instant};
 
+/// Upper limit for an app to quit on its own before it is terminated. An idle Codex desktop
+/// app takes just over 5 seconds on macOS.
+#[cfg(not(windows))]
+pub(super) const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(15);
+/// Windows can only ask windows to close. Apps that then stay in the tray never exit, so
+/// every restart of theirs waits this long.
+#[cfg(windows)]
 pub(super) const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
