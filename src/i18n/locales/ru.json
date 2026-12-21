@@ -1699,6 +1699,7 @@
     "mcodeDeleteHint": "Удалите её в MiniMax Code",
     "codebuddyDeleteHint": "Управляйте этим сессией в CodeBuddy: фоновые задачи, участники команды и история файлов ссылаются на его журнал",
     "zcodeDeleteHint": "Удалите эту сессию в ZCode, чтобы история и записи об использовании оставались согласованными",
+    "openclawDeleteHint": "Удалите эту сессию в OpenClaw, чтобы база данных и архивы оставались согласованными",
     "groupMeta": "Сессий: {{count}} · {{time}}",
     "bucketToday": "Сегодня",
     "bucketYesterday": "Вчера",
@@ -1843,6 +1844,7 @@
         "slashCommand": "Выполнено {{command}}",
         "subAgent": "Подагент {{name}}",
         "goal": "Цель · {{status}}",
+        "coldStorage": "Содержимое перенесено в архив OpenClaw. Откройте его в OpenClaw",
         "goalPlain": "Цель",
         "goalStatus": {
           "active": "Активна",

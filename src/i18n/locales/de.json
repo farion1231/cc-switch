@@ -1698,6 +1698,7 @@
     "mcodeDeleteHint": "In MiniMax Code löschen",
     "codebuddyDeleteHint": "Verwalten Sie diese Sitzung in CodeBuddy: Hintergrundaufgaben, Teammitglieder und der Dateiverlauf verweisen auf ihr Transkript",
     "zcodeDeleteHint": "Löschen Sie diese Sitzung in ZCode, damit Verlauf und Nutzungsdaten konsistent bleiben",
+    "openclawDeleteHint": "Löschen Sie diese Sitzung in OpenClaw, damit Datenbank und Archive konsistent bleiben",
     "groupMeta": "{{count}} Sitzungen · {{time}}",
     "bucketToday": "Heute",
     "bucketYesterday": "Gestern",
@@ -1842,6 +1843,7 @@
         "slashCommand": "{{command}} ausgeführt",
         "subAgent": "Subagent {{name}}",
         "goal": "Ziel · {{status}}",
+        "coldStorage": "Von OpenClaw archiviert. Bitte in OpenClaw ansehen",
         "goalPlain": "Ziel",
         "goalStatus": {
           "active": "Aktiv",

@@ -1698,6 +1698,7 @@
     "mcodeDeleteHint": "MiniMax Code で削除してください",
     "codebuddyDeleteHint": "このセッションは CodeBuddy で管理してください。バックグラウンドジョブ、チームメンバー、ファイル履歴がその記録を参照しています",
     "zcodeDeleteHint": "履歴と使用量の記録の整合性を保つため、このセッションは ZCode で削除してください",
+    "openclawDeleteHint": "データベースとアーカイブの整合性を保つため、このセッションは OpenClaw で削除してください",
     "groupMeta": "{{count}} 件 · {{time}}",
     "bucketToday": "今日",
     "bucketYesterday": "昨日",
@@ -1842,6 +1843,7 @@
         "slashCommand": "{{command}} を実行",
         "subAgent": "サブエージェント {{name}}",
         "goal": "目標 · {{status}}",
+        "coldStorage": "内容は OpenClaw によりアーカイブ済みです。OpenClaw で確認してください",
         "goalPlain": "目標",
         "goalStatus": {
           "active": "進行中",
