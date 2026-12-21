@@ -4619,6 +4619,7 @@
     "dshDesktopHelp": "DeepSeek Harness Desktop, birlikte gelen dsh CLI ile birlikte kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.dsh altındaki yapılandırma, MCP, Skills ve istem ayarlarını DeepSeek Harness CLI ile ve kenar çubuğundaki aynı DeepSeek Harness girişini paylaşır; bu girişi yukarıdaki DeepSeek Harness satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır.",
     "otherInstalls": "{{count}} daha fazla yükleme",
+    "otherInstallsUpdatable": "{{count}} daha fazla yükleme ({{updatable}} güncellenebilir)",
     "installsFound": "{{count}} kurulum bulundu"
   },
   "appPage": {

@@ -4706,6 +4706,7 @@
     "toolElapsed": "経過 {{time}}",
     "wslFlag": "フラグ",
     "otherInstalls": "ほかに {{count}} 件のインストール",
+    "otherInstallsUpdatable": "ほかに {{count}} 件のインストール（{{updatable}} 件を更新可能）",
     "installsFound": "{{count}} 件のインストールを検出"
   },
   "appPage": {

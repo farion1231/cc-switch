@@ -4706,6 +4706,7 @@
     "toolElapsed": "已用 {{time}}",
     "wslFlag": "标志",
     "otherInstalls": "另有 {{count}} 处安装",
+    "otherInstallsUpdatable": "另有 {{count}} 处安装，{{updatable}} 处可升级",
     "installsFound": "检测到 {{count}} 处安装"
   },
   "appPage": {

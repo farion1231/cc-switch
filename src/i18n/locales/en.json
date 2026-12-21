@@ -4706,6 +4706,7 @@
     "toolElapsed": "{{time}} elapsed",
     "wslFlag": "Flag",
     "otherInstalls": "{{count}} more install(s)",
+    "otherInstallsUpdatable": "{{count}} more install(s), {{updatable}} can be updated",
     "installsFound": "{{count}} installs found"
   },
   "appPage": {

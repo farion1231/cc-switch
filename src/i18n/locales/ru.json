@@ -4704,6 +4704,7 @@
     "toolElapsed": "Прошло {{time}}",
     "wslFlag": "Флаг",
     "otherInstalls": "Других установок: {{count}}",
+    "otherInstallsUpdatable": "Других установок: {{count}}, можно обновить: {{updatable}}",
     "installsFound": "Найдено установок: {{count}}"
   },
   "appPage": {

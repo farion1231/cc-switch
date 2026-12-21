@@ -4706,6 +4706,7 @@
     "toolElapsed": "{{time}} 경과",
     "wslFlag": "플래그",
     "otherInstalls": "추가 설치 {{count}}개",
+    "otherInstallsUpdatable": "추가 설치 {{count}}개, {{updatable}}개 업데이트 가능",
     "installsFound": "설치 항목 {{count}}개를 찾았습니다."
   },
   "appPage": {
