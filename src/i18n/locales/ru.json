@@ -2524,7 +2524,32 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "Параметры SDK",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "variants": {
+      "title": "Уровни рассуждения (variants)",
+      "hint": "Пользовательские уровни заменяют список по умолчанию из SDK-пакета и сохраняются в заданном порядке.",
+      "fillStandard": "Заполнить 7 уровней",
+      "clear": "Очистить",
+      "remove": "Удалить уровень",
+      "backToList": "Назад",
+      "searchOrAdd": "Поиск или ввод своего уровня...",
+      "addCustom": "Добавить свой уровень \"{{level}}\"",
+      "defaultTag": "По умолч.",
+      "moveUp": "Поднять {{level}}",
+      "moveDown": "Опустить {{level}}",
+      "editParams": "Изменить параметры {{level}}",
+      "packageDefaults": "По умолчанию ({{pkg}}): {{levels}}",
+      "disabledOnlySummary": "{{levels}} (откл.)",
+      "disabledTooltip": "Отключены: {{levels}}",
+      "idLabel": "ID уровня",
+      "duplicateId": "Такой ID уровня уже существует",
+      "disabledBadge": "Отключён",
+      "disabledLabel": "Скрыть уровень",
+      "disabledHint": "Записывает {\"disabled\": true}, чтобы скрыть встроенный уровень по умолчанию в OpenCode.",
+      "unset": "Не задано",
+      "extraJsonLabel": "Доп. поля (JSON)",
+      "extraJsonInvalid": "Должен быть корректный JSON-объект"
+    }
   },
   "providerPreset": {
     "label": "Пресет провайдера",

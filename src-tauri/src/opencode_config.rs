@@ -170,6 +170,12 @@ fn edit_config(
     })
 }
 
+/// V1 `provider.<id>.models.<model>.variants` key order is semantically significant:
+/// OpenCode displays model variants in their declared order.
+fn is_ordered_opencode_object(path: &[String]) -> bool {
+    path.len() == 5 && path[0] == "provider" && path[2] == "models" && path[4] == "variants"
+}
+
 /// Like `edit_config`, but the edit may reject the change; nothing is written then.
 fn try_edit_config(
     resolve_path: impl FnOnce() -> Result<PathBuf, AppError>,
@@ -180,7 +186,10 @@ fn try_edit_config(
     let mut document = OpenCodeDocument::load(&path)?;
     let mut desired = document.document.value().clone();
     edit(&mut desired)?;
-    if !document.document.apply(&desired)? {
+    if !document
+        .document
+        .apply_with_ordered_objects(&desired, is_ordered_opencode_object)?
+    {
         return Ok(false);
     }
     document.save()?;
@@ -2432,5 +2441,70 @@ mod tests {
         std::fs::create_dir_all(&winget_dir).unwrap();
         std::fs::write(&winget_exe, b"").unwrap();
         assert!(!is_windows_opencode_desktop_exe(&winget_exe));
+    }
+
+    #[test]
+    fn preserves_v1_variants_key_order_on_reorder_and_insert() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("opencode.jsonc");
+        let initial = "{\n  // user note\n  \"provider\": {\n    \"cpa\": {\n      \"npm\": \"@ai-sdk/openai\",\n      \"models\": {\n        \"gpt-5\": {\n          \"name\": \"GPT-5\",\n          \"variants\": {\n            \"max\": {\n              \"reasoningEffort\": \"max\"\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
+        std::fs::write(&path, initial).unwrap();
+
+        // Fill standard 7 levels before existing `max`.
+        let ordered_levels = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+        let mut variants = Map::new();
+        for level in ordered_levels {
+            variants.insert(
+                level.to_string(),
+                json!({
+                    "reasoningEffort": level,
+                    "reasoningSummary": "auto",
+                    "include": ["reasoning.encrypted_content"],
+                }),
+            );
+        }
+        assert!(edit_config(
+            || Ok(path.clone()),
+            |cfg| {
+                cfg["provider"]["cpa"]["models"]["gpt-5"]["variants"] =
+                    Value::Object(variants.clone());
+            }
+        )
+        .unwrap());
+
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(written.contains("// user note"));
+        let reparsed = read_opencode_config_from_path(&path).unwrap();
+        let keys: Vec<&str> = reparsed["provider"]["cpa"]["models"]["gpt-5"]["variants"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ordered_levels);
+
+        // Reordering without changing any values must still rewrite in the new order.
+        let reversed_levels = ["max", "xhigh", "high", "medium", "low", "minimal", "none"];
+        let mut reversed = Map::new();
+        for level in reversed_levels {
+            reversed.insert(level.to_string(), variants[level].clone());
+        }
+        assert!(edit_config(
+            || Ok(path.clone()),
+            |cfg| {
+                cfg["provider"]["cpa"]["models"]["gpt-5"]["variants"] = Value::Object(reversed);
+            }
+        )
+        .unwrap());
+
+        let reparsed_after = read_opencode_config_from_path(&path).unwrap();
+        let keys_after: Vec<&str> = reparsed_after["provider"]["cpa"]["models"]["gpt-5"]
+            ["variants"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys_after, reversed_levels);
     }
 }

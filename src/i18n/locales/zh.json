@@ -2524,7 +2524,32 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "SDK 选项",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "variants": {
+      "title": "推理等级 (variants)",
+      "hint": "自定义档位会整体替换 SDK 包默认注入的档位，并按声明顺序保存在配置中。",
+      "fillStandard": "补全 7 档",
+      "clear": "清空",
+      "remove": "删除档位",
+      "backToList": "返回",
+      "searchOrAdd": "搜索或输入自定义档位名...",
+      "addCustom": "添加自定义档位 \"{{level}}\"",
+      "defaultTag": "默认",
+      "moveUp": "上移 {{level}}",
+      "moveDown": "下移 {{level}}",
+      "editParams": "编辑 {{level}} 参数",
+      "packageDefaults": "包默认 ({{pkg}})：{{levels}}",
+      "disabledOnlySummary": "{{levels}}（已禁用）",
+      "disabledTooltip": "已禁用：{{levels}}",
+      "idLabel": "档位名称",
+      "duplicateId": "该档位名称已存在",
+      "disabledBadge": "已禁用",
+      "disabledLabel": "屏蔽该档位",
+      "disabledHint": "写入 {\"disabled\": true}，用于在 OpenCode 中隐藏某个内置默认档位。",
+      "unset": "不设置",
+      "extraJsonLabel": "其他字段 (JSON)",
+      "extraJsonInvalid": "必须是合法的 JSON 对象"
+    }
   },
   "providerPreset": {
     "label": "预设供应商",

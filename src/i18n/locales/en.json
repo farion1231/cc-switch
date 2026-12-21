@@ -2524,7 +2524,32 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "SDK Options",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "variants": {
+      "title": "Reasoning Variants",
+      "hint": "Custom variants replace the SDK package's default levels and are saved in declaration order.",
+      "fillStandard": "Fill 7 levels",
+      "clear": "Clear",
+      "remove": "Remove variant",
+      "backToList": "Back",
+      "searchOrAdd": "Search or type a custom level...",
+      "addCustom": "Add custom level \"{{level}}\"",
+      "defaultTag": "Default",
+      "moveUp": "Move {{level}} up",
+      "moveDown": "Move {{level}} down",
+      "editParams": "Edit {{level}} parameters",
+      "packageDefaults": "Package defaults ({{pkg}}): {{levels}}",
+      "disabledOnlySummary": "{{levels}} (disabled)",
+      "disabledTooltip": "Disabled: {{levels}}",
+      "idLabel": "Variant ID",
+      "duplicateId": "Variant ID already exists",
+      "disabledBadge": "Disabled",
+      "disabledLabel": "Mask / disable level",
+      "disabledHint": "Writes {\"disabled\": true} to hide a built-in default level in OpenCode.",
+      "unset": "Not set",
+      "extraJsonLabel": "Extra fields (JSON)",
+      "extraJsonInvalid": "Must be a valid JSON object"
+    }
   },
   "providerPreset": {
     "label": "Provider Preset",

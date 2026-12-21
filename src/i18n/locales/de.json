@@ -2524,7 +2524,32 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "SDK-Optionen",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "variants": {
+      "title": "Reasoning-Stufen (variants)",
+      "hint": "Benutzerdefinierte Stufen ersetzen die Standardliste des SDK-Pakets und werden in der definierten Reihenfolge gespeichert.",
+      "fillStandard": "7 Stufen ausfüllen",
+      "clear": "Leeren",
+      "remove": "Stufe entfernen",
+      "backToList": "Zurück",
+      "searchOrAdd": "Stufe suchen oder benutzerdefiniert eingeben...",
+      "addCustom": "Benutzerdefinierte Stufe \"{{level}}\" hinzufügen",
+      "defaultTag": "Standard",
+      "moveUp": "{{level}} nach oben",
+      "moveDown": "{{level}} nach unten",
+      "editParams": "Parameter für {{level}} bearbeiten",
+      "packageDefaults": "Paket-Standards ({{pkg}}): {{levels}}",
+      "disabledOnlySummary": "{{levels}} (deaktiviert)",
+      "disabledTooltip": "Deaktiviert: {{levels}}",
+      "idLabel": "Stufen-ID",
+      "duplicateId": "Diese Stufen-ID existiert bereits",
+      "disabledBadge": "Deaktiviert",
+      "disabledLabel": "Stufe ausblenden",
+      "disabledHint": "Schreibt {\"disabled\": true}, um eine integrierte Standardstufe in OpenCode auszublenden.",
+      "unset": "Nicht festgelegt",
+      "extraJsonLabel": "Weitere Felder (JSON)",
+      "extraJsonInvalid": "Muss ein gültiges JSON-Objekt sein"
+    }
   },
   "providerPreset": {
     "label": "Anbieter-Vorlage",

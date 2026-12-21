@@ -2524,7 +2524,32 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "SDK オプション",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "variants": {
+      "title": "推論レベル (variants)",
+      "hint": "カスタムレベルは SDK パッケージのデフォルト一覧を置き換え、宣言順に保存されます。",
+      "fillStandard": "7段階を補完",
+      "clear": "クリア",
+      "remove": "レベル削除",
+      "backToList": "戻る",
+      "searchOrAdd": "レベルを検索またはカスタム名を入力...",
+      "addCustom": "カスタムレベル \"{{level}}\" を追加",
+      "defaultTag": "既定",
+      "moveUp": "{{level}} を上へ移動",
+      "moveDown": "{{level}} を下へ移動",
+      "editParams": "{{level}} のパラメータを編集",
+      "packageDefaults": "パッケージ既定 ({{pkg}}): {{levels}}",
+      "disabledOnlySummary": "{{levels}} (無効)",
+      "disabledTooltip": "無効: {{levels}}",
+      "idLabel": "レベル名",
+      "duplicateId": "このレベル名は既に存在します",
+      "disabledBadge": "無効",
+      "disabledLabel": "このレベルを非表示",
+      "disabledHint": "{\"disabled\": true} を書き込み、OpenCode で組み込み既定レベルを非表示にします。",
+      "unset": "未設定",
+      "extraJsonLabel": "その他のフィールド (JSON)",
+      "extraJsonInvalid": "有効な JSON オブジェクトを入力してください"
+    }
   },
   "providerPreset": {
     "label": "プロバイダータイプ",
