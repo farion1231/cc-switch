@@ -19,7 +19,7 @@ KEYS = [
         "fiveHour", "sevenDay", "sevenDayFable", "sevenDayOpus", "sevenDaySonnet", "thirtyDay",
         "geminiPro", "geminiFlash", "geminiFlashLite",
         "agyGeminiFiveHour", "agyGeminiWeekly", "agyGeminiArgonWeekly", "agyThirdPartyFiveHour", "agyThirdPartyWeekly",
-        "monthly", "credits", "copilotPremium", "queryFailed",
+        "monthly", "kimiMonthlyTotal", "kimiMonthlyCode", "credits", "copilotPremium", "queryFailed",
     )],
     # 额度行
     "quota.left", "quota.used", "quota.usedUp", "quota.failed", "quota.tierShort",

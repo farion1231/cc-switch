@@ -66,6 +66,8 @@ private let tierKeys: [String: String] = [
     "agy_third_party_weekly": "subscription.agyThirdPartyWeekly",
     "weekly_limit": "subscription.sevenDay",
     "monthly": "subscription.monthly",
+    "kimi_monthly_total": "subscription.kimiMonthlyTotal",
+    "kimi_monthly_code": "subscription.kimiMonthlyCode",
     "credits": "subscription.credits",
     "premium": "subscription.copilotPremium",
 ]
