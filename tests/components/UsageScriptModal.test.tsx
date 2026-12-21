@@ -601,6 +601,19 @@ describe.each([
     },
     apiKey: "sk-test-kimi",
   },
+  {
+    appId: "trae" as const,
+    settingsConfig: {
+      provider: {
+        name: "DeepSeek",
+        base_url: "https://api.deepseek.com/v1/",
+        wire_api: "responses",
+        experimental_bearer_token: "sk-test-trae",
+      },
+      model: "deepseek-v4",
+    },
+    apiKey: "sk-test-trae",
+  },
 ])(
   "UsageScriptModal $appId credentials",
   ({ appId, settingsConfig, apiKey }) => {
