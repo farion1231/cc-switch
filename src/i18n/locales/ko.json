@@ -257,7 +257,6 @@
       "skipPermissions": "권한 확인 건너뛰기",
       "extraArgs": "추가 인수(선택 사항)",
       "extraArgsPlaceholder": "예: --debug --append-system-prompt \"간결하게 답변하세요\"",
-      "extraArgsPlaceholderAgy": "예: --mode plan",
       "extraArgsHint": "실행 명령 뒤에 추가되며, 이번에 여는 터미널에만 적용됩니다. 인수는 공백으로 구분하고, 공백이 포함된 값은 따옴표로 묶으세요."
     },
     "name": "이름",

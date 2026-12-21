@@ -253,7 +253,6 @@
       "skipPermissions": "跳过权限确认",
       "extraArgs": "附加参数（可选）",
       "extraArgsPlaceholder": "例如 --debug --append-system-prompt \"简洁回答\"",
-      "extraArgsPlaceholderAgy": "例如 --mode plan",
       "extraArgsHint": "接在启动命令后面，只用于这次打开的终端。用空格分隔，含空格的值用引号括起来。",
       "agySwitchTitle": "会切换 agy 的登录",
       "agyBindingMissing": "这张卡绑定的 Antigravity 账号不在本机。你可以在授权中心添加它，或本次使用 agy 当前登录。",

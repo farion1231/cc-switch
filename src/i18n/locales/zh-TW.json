@@ -253,7 +253,6 @@
       "skipPermissions": "略過權限確認",
       "extraArgs": "附加參數（選填）",
       "extraArgsPlaceholder": "例如 --debug --append-system-prompt \"簡潔回答\"",
-      "extraArgsPlaceholderAgy": "例如 --mode plan",
       "extraArgsHint": "接在啟動命令後面，只用於這次開啟的終端機。用空格分隔，含空格的值用引號括起來。",
       "agySwitchTitle": "會切換 agy 的登入",
       "agyBindingMissing": "這張卡片綁定的 Antigravity 帳號不在本機。你可以在授權中心新增該帳號，或本次使用 agy 目前的登入帳號。",

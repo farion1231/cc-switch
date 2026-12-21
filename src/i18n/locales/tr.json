@@ -253,7 +253,6 @@
       "skipPermissions": "İzin onaylarını atla",
       "extraArgs": "Ek argümanlar (isteğe bağlı)",
       "extraArgsPlaceholder": "örn. --debug --append-system-prompt \"Kısa yanıt ver\"",
-      "extraArgsPlaceholderAgy": "örn. --mode plan",
       "extraArgsHint": "Başlatma komutunun sonuna eklenir ve yalnızca bu terminal için geçerlidir. Boşlukla ayırın; boşluk içeren değerleri tırnak içine alın.",
       "agySwitchTitle": "Bu işlem agy'nin oturum açma hesabını değiştirir",
       "agyBindingMissing": "Bu karta bağlı Antigravity hesabı bu bilgisayarda yok. Hesabı Hesaplar bölümünden ekleyin veya bu başlatma için agy'nin mevcut oturumunu kullanın.",

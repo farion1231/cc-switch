@@ -512,9 +512,7 @@ export function OpenTerminalDialog({
                 void handleOpen();
               }}
               placeholder={t(
-                appId === "agy"
-                  ? "provider.openTerminalDialog.extraArgsPlaceholderAgy"
-                  : "provider.openTerminalDialog.extraArgsPlaceholder",
+                "provider.openTerminalDialog.extraArgsPlaceholder",
               )}
               spellCheck={false}
               autoCapitalize="off"

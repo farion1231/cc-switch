@@ -253,7 +253,6 @@
       "skipPermissions": "Berechtigungsabfragen überspringen",
       "extraArgs": "Zusätzliche Argumente (optional)",
       "extraArgsPlaceholder": "z. B. --debug --append-system-prompt \"Be brief\"",
-      "extraArgsPlaceholderAgy": "z. B. --mode plan",
       "extraArgsHint": "Wird nur für dieses Terminal hinter den Startbefehl gesetzt. Mit Leerzeichen trennen; Werte mit Leerzeichen in Anführungszeichen setzen.",
       "agySwitchTitle": "Dadurch wird die Anmeldung von agy gewechselt",
       "agyBindingMissing": "Das mit dieser Karte verknüpfte Antigravity-Konto fehlt auf diesem Computer. Füge es unter „Konten“ hinzu oder verwende für diesen Start die aktuelle agy-Anmeldung.",

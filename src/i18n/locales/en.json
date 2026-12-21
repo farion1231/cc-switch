@@ -253,7 +253,6 @@
       "skipPermissions": "Skip permission prompts",
       "extraArgs": "Extra arguments (optional)",
       "extraArgsPlaceholder": "e.g. --debug --append-system-prompt \"Be brief\"",
-      "extraArgsPlaceholderAgy": "e.g. --mode plan",
       "extraArgsHint": "Added after the launch command, for this terminal only. Separate with spaces; quote values that contain spaces.",
       "agySwitchTitle": "This switches agy's sign-in",
       "agyBindingMissing": "The Antigravity account bound to this card is missing on this computer. Add it in Auth Center or use agy's current sign-in for this launch.",

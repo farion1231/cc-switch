@@ -391,11 +391,6 @@ describe("OpenTerminalDialog", () => {
       screen.getByText("provider.openTerminalDialog.isolationTitle"),
     ).toBeInTheDocument();
     expect(
-      screen.getByPlaceholderText(
-        "provider.openTerminalDialog.extraArgsPlaceholderAgy",
-      ),
-    ).toBeInTheDocument();
-    expect(
       screen.getByText("provider.openTerminalDialog.isolationBodyAgy"),
     ).toBeInTheDocument();
     expect(
@@ -414,11 +409,6 @@ describe("OpenTerminalDialog", () => {
       } as Provider,
       "agy",
     );
-    expect(
-      screen.getByPlaceholderText(
-        "provider.openTerminalDialog.extraArgsPlaceholderAgy",
-      ),
-    ).toBeInTheDocument();
     expect(
       screen.queryByText("provider.openTerminalDialog.isolationTitle"),
     ).not.toBeInTheDocument();

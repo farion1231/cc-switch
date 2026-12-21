@@ -253,7 +253,6 @@
       "skipPermissions": "権限の確認をスキップ",
       "extraArgs": "追加の引数（任意）",
       "extraArgsPlaceholder": "例: --debug --append-system-prompt \"簡潔に答えて\"",
-      "extraArgsPlaceholderAgy": "例: --mode plan",
       "extraArgsHint": "起動コマンドの後ろに付け、今回開くターミナルだけで使います。スペースで区切り、スペースを含む値は引用符で囲んでください。",
       "agySwitchTitle": "agy のログインを切り替えます",
       "agyBindingMissing": "このカードに紐付けられた Antigravity アカウントがこの端末にありません。「アカウント」で追加するか、今回の起動には agy の現在のログインを使用してください。",
