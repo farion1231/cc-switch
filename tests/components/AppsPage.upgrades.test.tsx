@@ -1586,9 +1586,25 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
       ).toBeInTheDocument(),
     );
     expect(
-      card("OpenCode").queryByRole("button", { name: /settings\.toolUpdate/ }),
+      card("OpenCode").queryByRole("button", {
+        name: /settings\.tool(Update|Install|Uninstall)/,
+      }),
     ).toBeNull();
-    expect(card("OpenCode").getByText("OpenCode Desktop")).toBeInTheDocument();
+    const desktopSubRow = document.querySelector(
+      '[data-tool-row="opencode"] [data-desktop-subrow="opencode"]',
+    ) as HTMLElement;
+    expect(desktopSubRow).not.toBeNull();
+    expect(
+      within(desktopSubRow).getByRole("button", { name: "OpenCode Desktop" }),
+    ).toBeInTheDocument();
+    expect(
+      within(desktopSubRow).getByText("appsPage.desktopSelfUpdates"),
+    ).toBeInTheDocument();
+    expect(
+      within(desktopSubRow).getByText(
+        "C:/Program Files/OpenCode/opencode-cli.exe",
+      ),
+    ).toBeInTheDocument();
 
     // 「全部更新」只预检其余过期的工具
     fireEvent.click(updateAllButton());

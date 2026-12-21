@@ -1003,6 +1003,7 @@ function AppRow({
   menu,
   footer,
   subRow,
+  compactHeader,
 }: {
   app: AppId;
   name: React.ReactNode;
@@ -1013,6 +1014,7 @@ function AppRow({
   menu?: React.ReactNode;
   footer?: React.ReactNode;
   subRow?: React.ReactNode;
+  compactHeader?: boolean;
 }) {
   const { t } = useTranslation();
   const dragHandle = useContext(DragHandleContext);
@@ -1020,14 +1022,15 @@ function AppRow({
     <div
       data-tool-row={app}
       data-tour="apps-row"
-      className="group relative px-4 py-3"
+      className={cn("group relative px-4", compactHeader ? "py-2.5" : "py-3")}
     >
       {dragHandle && (
         // 放在行首的内边距里，不占列宽，表头和各列照旧对齐
         <button
           type="button"
           className={cn(
-            "absolute start-0 top-3 flex h-10 w-4 cursor-grab items-center justify-center text-fg-3 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 active:cursor-grabbing",
+            "absolute start-0 flex w-4 cursor-grab items-center justify-center text-fg-3 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 active:cursor-grabbing",
+            compactHeader ? "top-2.5 h-7" : "top-3 h-10",
             dragHandle.isDragging && "cursor-grabbing opacity-100",
           )}
           aria-label={t("appsPage.dragHandle", { name: APP_DISPLAY_NAME[app] })}
@@ -1037,7 +1040,7 @@ function AppRow({
           <GripVertical className="h-4 w-4" />
         </button>
       )}
-      <div className={cn(APP_ROW_GRID, "min-h-10")}>
+      <div className={cn(APP_ROW_GRID, compactHeader ? "min-h-7" : "min-h-10")}>
         <div className="flex min-w-0 items-center gap-4">
           <AppGlyph app={app} size={20} badgeClassName="bg-surface" />
           <div className="min-w-0 flex-1">
@@ -1077,18 +1080,7 @@ function Pill({ children }: { children: React.ReactNode }) {
 
 function SubRowBadge({ children }: { children: React.ReactNode }) {
   return (
-    <span className="inline-flex h-[18px] shrink-0 items-center rounded bg-subtle px-1.5 text-badge font-medium text-fg-2">
-      {children}
-    </span>
-  );
-}
-
-function SubRowIcon({ children }: { children: React.ReactNode }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-subtle/80 text-fg-2"
-    >
+    <span className="inline-flex h-4 shrink-0 items-center rounded bg-subtle px-1.5 text-[11px] font-medium leading-none text-fg-2">
       {children}
     </span>
   );
@@ -1171,6 +1163,28 @@ function ToolRow({
   const installs = desktop
     ? inspected.filter((install) => install.source !== "desktop")
     : inspected;
+  const overviewDesktopCopies: ToolInstallation[] =
+    companionDesktop &&
+    !usesWsl &&
+    inspected.length === 0 &&
+    !tools.overviews?.[tool]?.is_wsl
+      ? (tools.overviews?.[tool]?.installs ?? [])
+          .filter((install) => install.source === "desktop")
+          .map((install) => ({
+            path: install.path,
+            source: install.source,
+            version: info?.version ?? null,
+            runnable: !info?.installed_but_broken,
+            error: info?.error ?? null,
+            is_path_default: install.is_path_default,
+          }))
+      : [];
+  const desktopCliCopies =
+    companionDesktop && !usesWsl
+      ? inspected.length > 0
+        ? inspected.filter((install) => install.source === "desktop")
+        : overviewDesktopCopies
+      : [];
   const otherEdition =
     tool === "qoder" ? "qodercn" : tool === "qodercn" ? "qoder" : undefined;
   const otherGroup = otherEdition && tools.installationsByTool[otherEdition];
@@ -1733,10 +1747,14 @@ function ToolRow({
     </>
   ) : null;
 
+  const standaloneRows =
+    companionDesktop && !usesWsl
+      ? inspected.filter((install) => install.source !== "desktop")
+      : rows;
   const installationGroups = [
     {
       owner: tool,
-      copies: rows,
+      copies: standaloneRows,
       details: detailsByPath,
       independent: checkIndependentUpdates,
     },
@@ -1754,9 +1772,13 @@ function ToolRow({
       independent: otherGroup.checkIndependentUpdates,
     });
   }
+  const showDesktopBranch = Boolean(
+    companionDesktop &&
+      (companionDesktop.status?.installed || desktopCliCopies.length > 0),
+  );
   const hasMultiInstall =
-    !usesWsl && (rows.length > 1 || otherCopies.length > 0);
-  const useTreeLayout = Boolean(companionDesktop) || hasMultiInstall;
+    !usesWsl && (standaloneRows.length > 1 || otherCopies.length > 0);
+  const useTreeLayout = showDesktopBranch || hasMultiInstall;
   const showCliTerminalNote = Boolean(
     policy?.supported &&
       (versionSelector || selectionMessage || policy.disabled_paths.length > 0),
@@ -1909,46 +1931,55 @@ function ToolRow({
     }> = [];
 
     if (!hasMultiInstall) {
-      branches.push({
-        key: `cli:${appId}`,
-        cliSubrow: appId,
-        content: (
-          <div className={cn(APP_ROW_GRID, "py-2.5")}>
-            <div className="flex min-w-0 items-center gap-2.5 ps-[38px]">
-              <SubRowIcon>
-                <Terminal className="h-3.5 w-3.5" />
-              </SubRowIcon>
-              <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-1.5 text-body font-medium text-fg-1">
-                  <span className="truncate">CLI</span>
-                  {summaryChannel && (
-                    <SubRowBadge>{summaryChannel}</SubRowBadge>
-                  )}
-                  {envBadge && <SubRowBadge>{envBadge}</SubRowBadge>}
-                  {singleCopyDisabled && (
-                    <SubRowBadge>{t("appsPage.cliDisabled")}</SubRowBadge>
+      if (
+        !companionDesktop ||
+        standaloneRows.length > 0 ||
+        desktopCliCopies.length === 0 ||
+        usesWsl ||
+        !desktopManaged
+      ) {
+        branches.push({
+          key: `cli:${appId}`,
+          cliSubrow: appId,
+          content: (
+            <div className={cn(APP_ROW_GRID, "py-1.5")}>
+              <div className="flex min-w-0 items-start gap-2 ps-[38px]">
+                <Terminal
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-3"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-1.5 text-caption font-medium text-fg-1">
+                    <span className="truncate">CLI</span>
+                    {summaryChannel && (
+                      <SubRowBadge>{summaryChannel}</SubRowBadge>
+                    )}
+                    {envBadge && <SubRowBadge>{envBadge}</SubRowBadge>}
+                    {singleCopyDisabled && (
+                      <SubRowBadge>{t("appsPage.cliDisabled")}</SubRowBadge>
+                    )}
+                  </div>
+                  {rowMeta && (
+                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-4 text-fg-3">
+                      {rowMeta}
+                    </div>
                   )}
                 </div>
-                {rowMeta && (
-                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-3">
-                    {rowMeta}
-                  </div>
-                )}
               </div>
+              <div className="text-end">{version}</div>
+              <div
+                data-tool-actions
+                className="flex w-max items-center justify-self-end gap-2 [&>button]:shrink-0"
+              >
+                {cliAction}
+              </div>
+              <div />
+              <div className="flex justify-end">{menu}</div>
             </div>
-            <div className="text-end">{version}</div>
-            <div
-              data-tool-actions
-              className="flex w-max items-center justify-self-end gap-2 [&>button]:shrink-0"
-            >
-              {cliAction}
-            </div>
-            <div />
-            <div className="flex justify-end">{menu}</div>
-          </div>
-        ),
-        footer,
-      });
+          ),
+          footer,
+        });
+      }
     } else {
       for (const {
         owner,
@@ -2049,17 +2080,21 @@ function ToolRow({
             cliSubrow: isOfficialDesktop ? undefined : appId,
             installPath: install.path,
             content: (
-              <div className={cn(APP_ROW_GRID, "py-2.5")}>
-                <div className="flex min-w-0 items-center gap-2.5 ps-[38px]">
-                  <SubRowIcon>
-                    {isOfficialDesktop ? (
-                      <Monitor className="h-3.5 w-3.5" />
-                    ) : (
-                      <Terminal className="h-3.5 w-3.5" />
-                    )}
-                  </SubRowIcon>
+              <div className={cn(APP_ROW_GRID, "py-1.5")}>
+                <div className="flex min-w-0 items-start gap-2 ps-[38px]">
+                  {isOfficialDesktop ? (
+                    <Monitor
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-3"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Terminal
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-3"
+                      aria-hidden="true"
+                    />
+                  )}
                   <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-body font-medium text-fg-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-caption font-medium text-fg-1">
                       {isOfficialDesktop ? (
                         <span className="truncate">Official</span>
                       ) : (
@@ -2072,7 +2107,7 @@ function ToolRow({
                         </>
                       )}
                       {isOfficialDesktop && desktop?.bundled_cli_version && (
-                        <span className="shrink-0 text-caption font-normal text-fg-3">
+                        <span className="shrink-0 text-[11px] font-normal text-fg-3">
                           {t("appsPage.bundledCliVersion", {
                             version: desktop.bundled_cli_version,
                           })}
@@ -2082,12 +2117,12 @@ function ToolRow({
                         <>
                           <span
                             aria-hidden="true"
-                            className="text-caption font-normal text-fg-3"
+                            className="text-[11px] font-normal text-fg-3"
                           >
                             ·
                           </span>
                           <span
-                            className="truncate text-caption font-normal text-fg-3"
+                            className="truncate text-[11px] font-normal text-fg-3"
                             title={t("appsPage.desktopSelfUpdates")}
                           >
                             {t("appsPage.desktopSelfUpdates")}
@@ -2095,7 +2130,7 @@ function ToolRow({
                         </>
                       )}
                       {isPreferred && (
-                        <span className="inline-flex h-[18px] shrink-0 items-center rounded-full border border-primary/30 bg-primary/10 px-1.5 text-badge font-medium text-primary">
+                        <span className="inline-flex h-4 shrink-0 items-center rounded bg-primary/10 px-1.5 text-[11px] font-medium leading-none text-primary">
                           {t("appsPage.cliPreferred")}
                         </span>
                       )}
@@ -2103,7 +2138,7 @@ function ToolRow({
                         <SubRowBadge>{t("appsPage.cliDisabled")}</SubRowBadge>
                       )}
                     </div>
-                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-3">
+                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-4 text-fg-3">
                       {copyProgressMeta ?? (
                         <span
                           className="min-w-0 truncate font-mono"
@@ -2119,22 +2154,22 @@ function ToolRow({
                   {!install.runnable ? (
                     <div>
                       {copyVersion && (
-                        <div className="font-mono text-body font-medium tabular-nums text-fg-1">
+                        <div className="font-mono text-caption font-medium tabular-nums text-fg-1">
                           {copyVersion}
                         </div>
                       )}
-                      <span className="inline-flex items-center gap-1 text-caption font-medium text-warning-text">
-                        <AlertTriangle className="h-3.5 w-3.5" />
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-warning-text">
+                        <AlertTriangle className="h-3 w-3" />
                         {t("appsPage.notRunnable")}
                       </span>
                     </div>
                   ) : copyVersion ? (
                     <div>
-                      <div className="font-mono text-body font-medium tabular-nums text-fg-1">
+                      <div className="font-mono text-caption font-medium tabular-nums text-fg-1">
                         {copyVersion}
                       </div>
                       {copyLatestVersion && (
-                        <div className="text-caption text-fg-2">
+                        <div className="text-[11px] text-fg-2">
                           {t("appsPage.newVersion", {
                             version: copyLatestVersion,
                           })}
@@ -2271,26 +2306,71 @@ function ToolRow({
       }
     }
 
-    if (companionDesktop) {
+    if (showDesktopBranch && companionDesktop) {
       const { status, isPending, title, helpKey } = companionDesktop;
+      const primaryDesktopCli =
+        desktopCliCopies.find((copy) => copy.is_path_default) ??
+        desktopCliCopies[0];
+      const bundledVersion = primaryDesktopCli
+        ? (primaryDesktopCli.version ??
+          detailsByPath.get(primaryDesktopCli.path)?.package_version ??
+          (desktopManaged ? info?.version : undefined))
+        : undefined;
+      const bundledBroken =
+        desktopCliCopies.some((copy) => !copy.runnable) ||
+        (desktopManaged && broken);
+      const bundledError =
+        desktopCliCopies.find((copy) => !copy.runnable && copy.error)?.error ??
+        (bundledBroken ? info?.error : null);
+      const desktopFooter =
+        bundledError || (standaloneRows.length === 0 && desktopLine) ? (
+          <div className="space-y-1.5">
+            {bundledError && <ToolErrorMessage message={bundledError} />}
+            {standaloneRows.length === 0 && desktopLine}
+          </div>
+        ) : undefined;
       branches.push({
         key: `desktop:${appId}`,
         desktopSubrow: appId,
         content: (
-          <div className={cn(APP_ROW_GRID, "py-2.5")}>
-            <div className="flex min-w-0 items-center gap-2.5 ps-[38px]">
-              <SubRowIcon>
-                <Monitor className="h-3.5 w-3.5" />
-              </SubRowIcon>
+          <div className={cn(APP_ROW_GRID, "py-1.5")}>
+            <div className="flex min-w-0 items-start gap-2 ps-[38px]">
+              <Monitor
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-3"
+                aria-hidden="true"
+              />
               <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-1.5 text-body font-medium text-fg-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-caption font-medium text-fg-1">
                   <span className="truncate">Desktop</span>
                   <HelpTip title={title} align="start">
                     {t(helpKey)}
                   </HelpTip>
+                  {desktopCliCopies.length > 0 && (
+                    <>
+                      <SubRowBadge>
+                        {bundledVersion
+                          ? t("appsPage.bundledCliVersion", {
+                              version: bundledVersion,
+                            })
+                          : "CLI"}
+                      </SubRowBadge>
+                      <span
+                        aria-hidden="true"
+                        className="text-[11px] font-normal text-fg-3"
+                      >
+                        ·
+                      </span>
+                      <span
+                        className="truncate text-[11px] font-normal text-fg-3"
+                        title={t("appsPage.desktopSelfUpdates")}
+                      >
+                        {t("appsPage.desktopSelfUpdates")}
+                      </span>
+                    </>
+                  )}
                 </div>
                 {status?.installPath && (
-                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-caption text-fg-3">
+                  <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-4 text-fg-3">
                     <span
                       className="min-w-0 truncate font-mono"
                       title={status.installPath}
@@ -2299,6 +2379,24 @@ function ToolRow({
                     </span>
                   </div>
                 )}
+                {desktopCliCopies.map((copy) => (
+                  <div
+                    key={copy.path}
+                    data-install-row={copy.path}
+                    className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] leading-4 text-fg-3"
+                  >
+                    <Terminal
+                      className="h-3 w-3 shrink-0 text-fg-3/80"
+                      aria-hidden="true"
+                    />
+                    <span
+                      className="min-w-0 truncate font-mono"
+                      title={copy.path}
+                    >
+                      {copy.path}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
             <div className="text-end">
@@ -2306,20 +2404,44 @@ function ToolRow({
                 <span className="inline-flex justify-end">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-3" />
                 </span>
+              ) : bundledBroken && !status?.installed ? (
+                <div>
+                  {bundledVersion && (
+                    <div className="font-mono text-caption font-medium tabular-nums text-fg-1">
+                      {bundledVersion}
+                    </div>
+                  )}
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-warning-text">
+                    <AlertTriangle className="h-3 w-3" />
+                    {t("appsPage.notRunnable")}
+                  </span>
+                </div>
               ) : status?.supported === false ? (
                 <span className="text-caption text-fg-2">
                   {t("appsPage.desktopUnsupported")}
                 </span>
               ) : status?.installed ? (
-                status.version ? (
-                  <div className="font-mono text-body font-medium tabular-nums text-fg-1">
-                    {status.version}
-                  </div>
-                ) : (
-                  <span className="text-caption text-fg-2">
-                    {t("appsPage.desktopConnected")}
-                  </span>
-                )
+                <div>
+                  {status.version ? (
+                    <div className="font-mono text-caption font-medium tabular-nums text-fg-1">
+                      {status.version}
+                    </div>
+                  ) : (
+                    <span className="text-caption text-fg-2">
+                      {t("appsPage.desktopConnected")}
+                    </span>
+                  )}
+                  {bundledBroken && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-warning-text">
+                      <AlertTriangle className="h-3 w-3" />
+                      {t("appsPage.notRunnable")}
+                    </span>
+                  )}
+                </div>
+              ) : bundledVersion ? (
+                <div className="font-mono text-caption font-medium tabular-nums text-fg-1">
+                  {bundledVersion}
+                </div>
               ) : (
                 <span className="text-caption text-fg-2">
                   {t("appsPage.notDetected")}
@@ -2331,12 +2453,14 @@ function ToolRow({
             <div />
           </div>
         ),
+        footer: desktopFooter,
       });
     }
 
     return (
       <AppRow
         app={appId}
+        compactHeader
         name={
           <span className="truncate">
             {companionDesktop ? APP_DISPLAY_NAME[appId] : toolDisplayName(tool)}
@@ -2346,11 +2470,13 @@ function ToolRow({
         subRow={
           <>
             {subRow}
-            {controlsBar && <div className="ms-[38px] mt-2">{controlsBar}</div>}
-            <div className="relative mt-1.5">
+            {controlsBar && (
+              <div className="ms-[38px] mt-1.5">{controlsBar}</div>
+            )}
+            <div className="relative mt-1">
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute bottom-3 start-[10.5px] top-0 w-[1.5px] rounded-full bg-border/80"
+                className="pointer-events-none absolute bottom-2 start-[10.5px] top-0.5 w-px rounded-full bg-border/80"
               />
               {branches.map((branch, index) => (
                 <div
@@ -2362,13 +2488,13 @@ function ToolRow({
                   {index > 0 && (
                     <div
                       aria-hidden="true"
-                      className="ms-[38px] border-t border-border/50"
+                      className="ms-[38px] border-t border-border/40"
                     />
                   )}
                   <div className="-mx-2 rounded-control px-2 transition-colors hover:bg-subtle/40">
                     {branch.content}
                     {branch.footer && (
-                      <div className="pb-2.5 ps-[72px] pt-0.5">
+                      <div className="pb-1.5 ps-[60px] pt-0.5">
                         {branch.footer}
                       </div>
                     )}
@@ -2387,7 +2513,16 @@ function ToolRow({
       app={TOOL_APP_IDS[tool]}
       name={
         <>
-          <span className="truncate">{toolDisplayName(tool)}</span>
+          <span className="truncate">
+            {companionDesktop
+              ? APP_DISPLAY_NAME[TOOL_APP_IDS[tool]]
+              : toolDisplayName(tool)}
+          </span>
+          {companionDesktop && (
+            <HelpTip title={companionDesktop.title} align="start">
+              {t(companionDesktop.helpKey)}
+            </HelpTip>
+          )}
           {summaryChannel && <Pill>{summaryChannel}</Pill>}
           {envBadge && <Pill>{envBadge}</Pill>}
         </>
