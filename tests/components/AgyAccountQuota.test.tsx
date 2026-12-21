@@ -2599,6 +2599,7 @@ describe("AgyAccountQuota", () => {
       render(
         <>
           <AgyAccountQuotaFooter accountId="a" inline isCurrent />
+          <AgyAccountQuotaFooter accountId="a" isCurrent />
           <AgyAccountQuota accountId="a" login="a@example.com" isCurrent />
         </>,
         { wrapper: wrapperFor(client) },
@@ -2610,12 +2611,12 @@ describe("AgyAccountQuota", () => {
       });
       expect(
         screen.getAllByText(zh.authCenter.agy.quotaGatewayInUse),
-      ).toHaveLength(2);
+      ).toHaveLength(3);
       const callsBeforeFocus = mocks.getAgyAccountQuota.mock.calls.length;
       expect(callsBeforeFocus).toBeLessThanOrEqual(2);
 
       // 之后窗口重新聚焦刷新 agyAuthStatusQuery（时间戳晚于竞态额度缓存）：
-      // 双端都不能变空或误报 not_found，且放开可点 ↻、不再自动循环重查
+      // 三处（内联卡片、展开 QuotaBars、授权中心）都不能变空或误报 not_found，且放开可点 ↻、不再自动循环重查
       await act(async () => {
         await vi.advanceTimersByTimeAsync(5_000);
         window.dispatchEvent(new Event("focus"));
@@ -2624,17 +2625,35 @@ describe("AgyAccountQuota", () => {
       expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(callsBeforeFocus);
       expect(
         screen.getAllByText(zh.authCenter.agy.quotaGatewayInUse),
-      ).toHaveLength(2);
+      ).toHaveLength(3);
       expect(
         screen.queryByText(zh.authCenter.agy.quotaNotFound),
       ).not.toBeInTheDocument();
       expect(screen.getByTestId("quota-refresh-icon")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: zh.subscription.refresh }),
+      ).not.toBeDisabled();
       const authRefresh = screen.getByRole("button", {
         name: "刷新 a@example.com 的额度",
       });
       expect(authRefresh).toHaveAttribute("aria-disabled", "false");
 
-      // 网关恢复后，手动点 ↻ 能立刻查回实时额度
+      // 后端仍返回 gatewayInUse 时手动点一次 ↻：只触发 1 次查询，不再二次自动冷启动 agy
+      await act(async () => {
+        fireEvent.click(authRefresh);
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(
+        callsBeforeFocus + 1,
+      );
+
+      // 再次聚焦放开 ↻ 后，网关恢复时手动点 ↻ 能立刻查回实时额度
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(authRefresh).toHaveAttribute("aria-disabled", "false");
       mocks.getAgyAccountQuota.mockResolvedValueOnce(
         makeQuota({
           tiers: [
@@ -2646,9 +2665,75 @@ describe("AgyAccountQuota", () => {
         fireEvent.click(authRefresh);
         await vi.advanceTimersByTimeAsync(0);
       });
-      expect(screen.getByText("剩余 85%")).toBeInTheDocument();
+      expect(screen.getAllByText("剩余 85%").length).toBeGreaterThanOrEqual(2);
       expect(screen.getByRole("button", { name: /85%/ })).toBeInTheDocument();
-      expect(screen.getAllByText(/Gemini 5 小时/)).toHaveLength(2);
+      expect(screen.getAllByText(/Gemini 5 小时/)).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("surfaces rejection error across inline card, expanded QuotaBars, and Auth Center when manual retry rejects after staleGatewayQuota", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-04T12:00:00.000Z"));
+    try {
+      mocks.getSettings.mockResolvedValue({});
+      mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+      mocks.authGetStatus.mockResolvedValue({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        gateway_in_use: false,
+        accounts: [],
+      });
+      mocks.getAgyAccountQuota.mockResolvedValue({
+        ...NOT_FOUND_QUOTA,
+        gatewayInUse: true,
+      });
+
+      const client = newClient();
+      client.setQueryData(["settings"], {});
+      render(
+        <>
+          <AgyAccountQuotaFooter accountId="a" inline isCurrent />
+          <AgyAccountQuotaFooter accountId="a" isCurrent />
+          <AgyAccountQuota accountId="a" login="a@example.com" isCurrent />
+        </>,
+        { wrapper: wrapperFor(client) },
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(100);
+      });
+
+      const authRefresh = screen.getByRole("button", {
+        name: "刷新 a@example.com 的额度",
+      });
+      expect(authRefresh).toHaveAttribute("aria-disabled", "false");
+
+      mocks.getAgyAccountQuota.mockRejectedValueOnce(
+        new Error("agy IPC timeout"),
+      );
+      await act(async () => {
+        fireEvent.click(authRefresh);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(
+        screen.queryByText(zh.authCenter.agy.quotaGatewayInUse),
+      ).not.toBeInTheDocument();
+      expect(screen.getAllByText(zh.quota.failed)).toHaveLength(3);
+      expect(screen.getAllByText("agy IPC timeout")).toHaveLength(3);
+      expect(screen.getByTestId("quota-refresh-icon")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: zh.subscription.refresh }),
+      ).not.toBeDisabled();
+      expect(authRefresh).toHaveAttribute("aria-disabled", "false");
     } finally {
       vi.useRealTimers();
     }

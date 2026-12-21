@@ -126,6 +126,8 @@ export function useAgyLiveAccountQuota({
 
   const {
     data: rawQuota,
+    isError: liveIsError,
+    error: liveError,
     isFetching: loading,
     refetch,
     manualIdle: rawManualIdle,
@@ -136,6 +138,16 @@ export function useAgyLiveAccountQuota({
       ? { autoQueryIntervalMinutes }
       : {}),
   });
+  const effectiveRawQuota: AgyAccountQuotaResult | undefined =
+    liveIsError && rawQuota && !rawQuota.success
+      ? {
+          ...rawQuota,
+          credentialStatus: "valid",
+          success: false,
+          gatewayInUse: false,
+          error: extractErrorMessage(liveError) || null,
+        }
+      : rawQuota;
   const { data: lastQuota, isLoading: lastQuotaLoading } =
     useAgyAccountLastQuota(accountId);
 
@@ -167,12 +179,17 @@ export function useAgyLiveAccountQuota({
   if (autoResetGuardRef.current.accountId !== accountId) {
     autoResetGuardRef.current = { accountId, exhausted: false };
   }
-  if (rawQuota && !rawQuota.gatewayInUse) {
+  if (effectiveRawQuota && !effectiveRawQuota.gatewayInUse) {
     autoResetGuardRef.current.exhausted = false;
   }
 
-  const gatewayRace = isAgyGatewayRace(queryClient, accountId, rawQuota);
-  const staleGatewayQuota = Boolean(rawQuota?.gatewayInUse) && !gatewayRace;
+  const gatewayRace = isAgyGatewayRace(
+    queryClient,
+    accountId,
+    effectiveRawQuota,
+  );
+  const staleGatewayQuota =
+    Boolean(effectiveRawQuota?.gatewayInUse) && !gatewayRace;
 
   useEffect(() => {
     if (!gatewayRace) return;
@@ -250,7 +267,8 @@ export function useAgyLiveAccountQuota({
     }
   }, [staleGatewayQuota, queryClient, accountId, policy.manualOnly]);
 
-  const quota = staleGatewayQuota && policy.manualOnly ? undefined : rawQuota;
+  const quota =
+    staleGatewayQuota && policy.manualOnly ? undefined : effectiveRawQuota;
   const rowOptions = { inline, display };
 
   const liveSuccess = hasUsableQuotaRows(t, quota, i18n.language, rowOptions)
@@ -270,7 +288,7 @@ export function useAgyLiveAccountQuota({
   }
   if (!liveSuccess) {
     liveGoodAtRef.current.at = null;
-  } else if (rawLiveState?.data?.success && !staleGatewayQuota) {
+  } else if (rawLiveState?.data?.success && !rawLiveState.data.gatewayInUse) {
     liveGoodAtRef.current.at = rawLiveState.dataUpdatedAt || Date.now();
   }
 
@@ -288,7 +306,6 @@ export function useAgyLiveAccountQuota({
     liveSuccess && !preferSnapshotOverLive ? liveSuccess : snapshot;
 
   const handleRefresh = async () => {
-    autoResetGuardRef.current.exhausted = false;
     const targetAccountId = accountId;
     const prevState = queryClient.getQueryState<AgyAccountQuotaResult>([
       "agy_oauth",

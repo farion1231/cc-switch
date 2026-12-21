@@ -61,6 +61,13 @@ export function isAgyGatewayRace(
     "quota",
     accountId,
   ]);
+  if (
+    quota === undefined &&
+    quotaState?.status === "error" &&
+    (quotaState.errorUpdatedAt ?? 0) >= (quotaState.dataUpdatedAt ?? 0)
+  ) {
+    return false;
+  }
   const effectiveQuota = quota ?? quotaState?.data;
   if (!effectiveQuota?.gatewayInUse) return false;
   const statusState = queryClient.getQueryState<ManagedAuthStatus>(
