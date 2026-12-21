@@ -613,6 +613,26 @@ describe("OpenCodeVariantsEditor dropdown integration in OpenCodeFormFields", ()
     });
   });
 
+  it("leaves imported include entries untouched on blur and dismissal", () => {
+    const onModelsChange = vi.fn();
+    const low = { include: ["item", "item", "custom,value"] };
+    renderForm({
+      models: { "gpt-5": { name: "GPT-5", variants: { low } } },
+      onModelsChange,
+    });
+    expandFirstModel();
+    openVariantsDropdown();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit low parameters" }),
+    );
+    const input = screen.getByLabelText("include");
+    fireEvent.focus(input);
+    fireEvent.blur(input);
+    expect(onModelsChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onModelsChange).not.toHaveBeenCalled();
+  });
+
   it("edits individual variant parameters inside the dropdown detail view", () => {
     const onModelsChange = vi.fn();
     const initialModels = {

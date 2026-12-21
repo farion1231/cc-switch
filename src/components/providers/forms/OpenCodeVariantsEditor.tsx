@@ -186,6 +186,7 @@ function VariantDetailPane({
   };
 
   const commitIncludeText = (rawValue: string) => {
+    if (rawValue === committedIncludeText) return;
     const parsed = parseIncludeInput(rawValue);
     const normalizedText = (parsed ?? []).join(", ");
     setIncludeDraft(normalizedText);
@@ -206,6 +207,7 @@ function VariantDetailPane({
     const nextKey =
       trimmedId && trimmedId !== variantKey ? trimmedId : undefined;
     const nextConfig =
+      rawInclude !== committedIncludeText &&
       normalizedIncludeText !== committedIncludeText
         ? patchVariantConfig(config, { include: parsedInclude })
         : undefined;
