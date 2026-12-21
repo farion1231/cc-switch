@@ -41,10 +41,10 @@
     "createUpdaterArtifacts": true,
     "publisher": "CC Switch",
     "homepage": "https://ccswitch.io",
-    "copyright": "Copyright (c) 2025 Jason Young",
+    "copyright": "Copyright (c) 2025-2026 Jason Young",
     "category": "DeveloperTool",
-    "shortDescription": "All-in-One Assistant for Claude Code, Codex & Gemini CLI",
-    "longDescription": "CC Switch is an All-in-One Assistant for Claude Code, Codex & Gemini CLI.",
+    "shortDescription": "All-in-One Assistant for Claude Code, Codex, Gemini CLI & more AI coding tools",
+    "longDescription": "CC Switch is an All-in-One Assistant for Claude Code, Codex, Gemini CLI & more AI coding tools.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

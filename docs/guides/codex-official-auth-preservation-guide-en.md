@@ -43,7 +43,7 @@ Do not manually copy or share the contents of `~/.codex/auth.json`. It stores of
 
 ## Step 1: Switch back to OpenAI Official and complete official login
 
-Open CC Switch and switch to the top-level `Codex` tab. First select the `OpenAI Official` provider, or add it from the preset providers if it is missing, and make it the current provider.
+Open CC Switch and select `Codex` in the left sidebar. First select the `OpenAI Official` provider, or add it from the preset providers if it is missing, and make it the current provider.
 
 ![OpenAI Official and third-party providers in the Codex provider list](../images/codex-deepseek-routing/01-codex-providers-require-routing.png)
 

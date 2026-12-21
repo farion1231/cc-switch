@@ -10,9 +10,8 @@
 
 ![Codex 供应商列表里的需要路由标记](../images/codex-deepseek-routing/01-codex-providers-require-routing.png)
 
-- **带 `需要路由` 徽章** → 这个供应商走 Chat 格式，本文全部适用。
-- **没有徽章** → 它已经是 Responses 原生直连，本文的路由步骤对它没有意义，可以直接用。
-- **带 `不支持路由` 徽章** → 这是官方供应商，CC Switch 会阻止它走本地路由（见文末常见问题）。
+- **带 `需要路由` 徽章** → 这个供应商走 Chat 格式（或 Anthropic / Gemini Native 格式），需要开启本地路由，本文全部适用。
+- **没有徽章** → 它已经是 Responses 原生直连，本文的路由步骤对它没有意义，可以直接用；Codex 的 `OpenAI Official` 同样支持本地路由（以及作为聚合模式的默认供应商），见文末常见问题。
 
 徽章由供应商保存时记录的 API 格式决定，所以升级 CC Switch **不会**改变已有供应商的行为。具体到 DeepSeek，有三种情况：
 
@@ -51,17 +50,18 @@ CC Switch 的做法是让 Codex 始终连本机路由，仍以 Responses API 发
 
 ## 第一步：添加 Codex 供应商
 
-打开 CC Switch，切到顶部的 `Codex` 标签，点击右上角的加号添加供应商。
+打开 CC Switch，在左侧栏选择 `Codex`，点击右上角的加号添加供应商。
 
 **用预设**（推荐）：在预设列表里选中目标供应商，填入 API Key，保存即可。预设已经内置请求地址、默认模型、模型菜单，并会自动设好上游格式；Chat 格式的预设保存后卡片上就会出现 `需要路由` 徽章。思考参数（thinking / reasoning）预设已自动配置好，不需要手动填。
 
-**用自定义配置**：按对方文档填 API Key 和 base URL，然后展开表单底部的 `高级选项`，把 `上游格式` 选为 `Chat Completions（需开启路由）`。这个下拉共有三个选项：
+**用自定义配置**：按对方文档填 API Key 和 base URL，然后展开表单底部的 `高级选项`，把 `上游格式` 选为 `Chat Completions（需开启路由）`。这个下拉共有四个选项：
 
 - `Responses（原生）`——上游原生支持 Responses API，直连不转换，无需路由。
 - `Chat Completions（需开启路由）`——本文讲的情况。
 - `Anthropic Messages（需开启路由）`——上游只提供原生 Anthropic 协议，同样由路由转换。
+- `Gemini Native（需开启路由）`——上游使用 Gemini 原生接口，同样由本地路由转换。
 
-只有 `Responses（原生）` 不需要开启路由接管，另外两个都需要。自定义供应商的思考参数由 CC Switch 按名称与地址自动推断，只有在识别不准时才需要展开 `思考能力` 手动覆盖。
+只有 `Responses（原生）` 不需要开启路由接管，另外三个都需要。自定义供应商的思考参数由 CC Switch 按名称与地址自动推断，只有在识别不准时才需要展开 `思考能力` 手动覆盖。
 
 > **改造已有的 DeepSeek 供应商**：把 `上游格式` 改成 `Responses（原生）` 即可，不必删掉重建。下次切换到它时，CC Switch 会认出 `deepseek.com` 地址并套用 DeepSeek 官方的模型目录，freeform `apply_patch`、GPT-5 harness、low/high/max 思考档与 web_search 都会照常生效。
 >
@@ -69,20 +69,17 @@ CC Switch 的做法是让 Codex 始终连本机路由，仍以 Responses API 发
 >
 > 另外，直连所用的官方模型目录要求 Codex CLI **0.144.0 或更新**（它带的 freeform `apply_patch` 注册需要这个版本），CC Switch 不会替你校验；生成的目录文件也会涨到 75 KB 左右，因为其中包含完整的 GPT-5 harness 文本。
 
-## 第二步：开启本地路由并接管 Codex
+## 第二步：让 Codex 进入本地路由模式
 
-进入设置里的 `路由` 页面，展开 `本地路由`，完成两个开关：
-
-1. 打开 `路由总开关`，启动本地服务。默认地址是 `127.0.0.1:15721`。
-2. 在 `路由启用` 中打开 `Codex`。如果只想让 Codex 走路由，可以保持 Claude、Gemini 关闭。
+在左侧栏的 `Codex` 应用页顶部切到 `路由` 标签（只是查看，不会改配置），点击 **`开始路由`** 并确认即可让 Codex 经由本地路由转发。本地路由服务尚未运行时会自动启动，默认监听地址是 `127.0.0.1:15721`；服务参数和启停可在 `设置 → 本地路由` 查看或调整。也可以在直连模式下直接切换到带 `需要路由` 徽章的供应商，并在确认框里选择开启路由并使用它。
 
 ![本地路由页面中启用 Codex 接管](../images/codex-deepseek-routing/03-local-route-codex-takeover.png)
 
-接管后，CC Switch 会把 Codex 的 live 配置指向本机路由，并用占位符管理认证。真实 API Key 仍保存在 CC Switch 的 Provider 配置里，由本地路由在转发时注入，不需要你把 Key 暴露给 Codex live 配置。
+进入路由模式后，CC Switch 只会改写 `~/.codex/config.toml` 将请求指向本机路由（不会覆盖 `~/.codex/auth.json` 中的官方登录）。真实 API Key 仍保存在 CC Switch 的供应商配置里，由本地路由在转发时注入，不需要你把 Key 暴露给 Codex live 配置。
 
 ## 第三步：切换供应商并重启 Codex
 
-回到 Codex 供应商列表，点击目标供应商的 `启用`。如果它带 `需要路由` 标记而路由没有启动，CC Switch 会弹出“需要路由服务才能正常使用”的提示。
+在 `Codex` 页面确认已处于 `路由` 模式后，点击目标供应商卡片上的 **`路由到此`**（若服务未运行，页面会提示启动服务或回到直连）。
 
 切换后建议重启当前 Codex 终端会话。原因是：
 
@@ -117,16 +114,16 @@ CC Switch 的做法是让 Codex 始终连本机路由，仍以 Responses API 发
 
 **开了路由但请求仍走错供应商**
 
-确认三处状态一致：Codex 标签下当前供应商正确；本地路由服务正在运行；`路由启用` 里 Codex 开关已打开。
+确认三处状态一致：在左侧栏的 `Codex` 页面顶部已处于 `路由` 模式；目标供应商卡片已设为当前路由目标；`设置 → 本地路由` 中的本地路由服务正在运行。
 
 **可以用官方 OpenAI Codex 账号走本地路由吗**
 
-不建议。CC Switch 会在本地路由接管模式下阻止切到官方供应商，因为用代理访问官方 API 可能带来账号风险。路由主要用于第三方、聚合或协议转换场景。
+可以。Codex 的 `OpenAI Official` 支持经本地路由使用（也可作为聚合模式的默认供应商）：在 `路由` 标签里对它点 `路由到此` 即可，转发官方请求时会使用 Codex 自身的 ChatGPT 登录，`设置 → 应用配置 → Codex` 里的「官方额度保护」也对经本地路由的官方请求生效。如果不需要路由或聚合，也可以随时点 `回到直连`。
 
 ## 参考链接
 
 - [CC Switch 用户手册：添加供应商](../user-manual/zh/2-providers/2.1-add.md)
-- [CC Switch 用户手册：代理服务](../user-manual/zh/4-proxy/4.1-service.md)
+- [CC Switch 用户手册：本地路由服务](../user-manual/zh/4-proxy/4.1-service.md)
 - [CC Switch 用户手册：应用路由](../user-manual/zh/4-proxy/4.2-routing.md)
 - [DeepSeek API 文档：Integrate with Codex](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/)（官方 Codex 集成说明，含 `wire_api = "responses"` 与模型支持范围）
 - [DeepSeek API 文档：Using the Responses API](https://api-docs.deepseek.com/guides/responses_api/)

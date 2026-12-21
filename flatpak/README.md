@@ -1,6 +1,6 @@
 # Flatpak Build Guide
 
-This directory contains the Flatpak manifest (`com.ccswitch.desktop`) for CC Switch, used to convert the generated `.deb` artifact into an installable `.flatpak` package via CI or local builds.
+This directory contains the Flatpak manifest (`com.ccswitch.desktop`) for CC Switch, used to convert a locally built `.deb` artifact into an installable `.flatpak` package.
 
 ## Dependencies
 
@@ -64,6 +64,21 @@ If you prefer minimal permissions (e.g., for Flathub submission or security conc
   - --filesystem=~/.gemini:create
   - --filesystem=~/.config/opencode:create
   - --filesystem=~/.openclaw:create
+  # Add config directories for any other supported tools you enable, e.g.:
+  # - --filesystem=~/.config/Claude:create       # Claude Desktop
+  # - --filesystem=~/.grok:create                # Grok Build
+  # - --filesystem=~/.hermes:create              # Hermes Agent
+  # - --filesystem=~/.pi:create                  # Pi
+  # - --filesystem=~/.minimax:create             # MiniMax Code
+  # - --filesystem=~/.kimi:create                # Kimi Code
+  # - --filesystem=~/.deepseek:create            # DeepSeek Harness
+  # - --filesystem=~/.config/antigravity:create  # Antigravity
+  # - --filesystem=~/.omp:create                 # Oh My Pi
+  # - --filesystem=~/.copilot:create             # GitHub Copilot CLI
+  # - --filesystem=~/.workbuddy:create           # WorkBuddy
+  # - --filesystem=~/.codebuddy:create           # CodeBuddy CLI
+  # - --filesystem=~/.zcode:create               # ZCode
+  # - --filesystem=~/.qoder:create               # Qoder CLI
 ```
 
 Note: Flatpak's `:create` modifier only works with directories, not files. Therefore, `~/.claude.json` cannot use `:create`. If this file doesn't exist on the user's machine, the app may not be able to create it with restricted permissions. Users should either run Claude Code once to generate it, or manually create an empty JSON file (content: `{}`).
