@@ -65,7 +65,7 @@ async function mount(headers?: Record<string, string>) {
       />
     </QueryClientProvider>,
   );
-  await screen.findByText("该供应商已添加到应用配置中，供应商标识不可修改");
+  await screen.findByText("opencode.providerKeyLockedHint");
   const section = screen
     .getByText("发送 User-Agent")
     .closest("div.border-l") as HTMLElement;

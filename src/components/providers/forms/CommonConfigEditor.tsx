@@ -10,9 +10,7 @@ import { InactiveFieldsPanel } from "./InactiveFieldsPanel";
 /** 编辑框上方的快捷开关，顺序即显示顺序；文案在 `claudeConfig.<key>` 和 `claudeConfig.<key>Help`。 */
 const QUICK_TOGGLES = [
   "hideAttribution",
-  "enableToolSearch",
   "disableAutoUpgrade",
-  "disableArtifact",
   "disableAutoModeServer",
 ] as const;
 
@@ -92,15 +90,9 @@ export function CommonConfigEditor({
           config?.attribution?.commit === "" &&
           config?.attribution?.pr === "" &&
           config?.attribution?.sessionUrl === false,
-        enableToolSearch:
-          config?.env?.ENABLE_TOOL_SEARCH === "true" ||
-          config?.env?.ENABLE_TOOL_SEARCH === "1",
         disableAutoUpgrade:
           config?.env?.DISABLE_AUTOUPDATER === "1" ||
           config?.env?.DISABLE_AUTOUPDATER === 1,
-        disableArtifact:
-          config?.env?.CLAUDE_CODE_DISABLE_ARTIFACT === "1" ||
-          config?.env?.CLAUDE_CODE_DISABLE_ARTIFACT === 1,
         disableAutoModeServer:
           config?.env?.[CLAUDE_AUTO_MODE_SERVER_ENV] === "0" ||
           config?.env?.[CLAUDE_AUTO_MODE_SERVER_ENV] === 0,
@@ -108,9 +100,7 @@ export function CommonConfigEditor({
     } catch {
       return {
         hideAttribution: false,
-        enableToolSearch: false,
         disableAutoUpgrade: false,
-        disableArtifact: false,
         disableAutoModeServer: false,
       };
     }
@@ -129,33 +119,12 @@ export function CommonConfigEditor({
               delete config.attribution;
             }
             break;
-          case "enableToolSearch":
-            if (!config.env) config.env = {};
-            if (checked) {
-              config.env.ENABLE_TOOL_SEARCH = "true";
-            } else {
-              delete config.env.ENABLE_TOOL_SEARCH;
-              if (Object.keys(config.env).length === 0) delete config.env;
-            }
-            break;
           case "disableAutoUpgrade":
             if (!config.env) config.env = {};
             if (checked) {
               config.env.DISABLE_AUTOUPDATER = "1";
             } else {
               delete config.env.DISABLE_AUTOUPDATER;
-              if (Object.keys(config.env).length === 0) delete config.env;
-            }
-            break;
-          case "disableArtifact":
-            // 第三方网关（如 DeepSeek）用严格 JSON Schema 校验工具定义，
-            // Artifact 工具灰度中的 \p{..} 正则会让每个请求 400；
-            // 该变量让 Claude Code 压根不把 Artifact 放进 tools 数组。
-            if (!config.env) config.env = {};
-            if (checked) {
-              config.env.CLAUDE_CODE_DISABLE_ARTIFACT = "1";
-            } else {
-              delete config.env.CLAUDE_CODE_DISABLE_ARTIFACT;
               if (Object.keys(config.env).length === 0) delete config.env;
             }
             break;
@@ -232,6 +201,7 @@ export function CommonConfigEditor({
         ))}
       </div>
       <JsonEditor
+        id="settingsConfig"
         value={localValue}
         onChange={handleLocalChange}
         ariaLabel={t("provider.configJson")}

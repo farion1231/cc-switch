@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { usageApi } from "@/lib/api/usage";
+import { pricingSyncConfigQueryOptions } from "@/lib/modelsDevAutoSync";
 import { resolveUsageRange } from "@/lib/usageRange";
 import type {
   LogFilters,
@@ -576,39 +577,6 @@ export function useUsageProjects(
   });
 }
 
-export function useProjectProviderStats(
-  projectKey: string,
-  range: UsageRangeSelection,
-  appType?: string,
-  options?: UsageQueryOptions,
-) {
-  return useQuery({
-    queryKey: [
-      ...usageKeys.all,
-      "project-provider-stats",
-      projectKey,
-      range.preset,
-      range.customStartDate ?? 0,
-      range.customEndDate ?? 0,
-      range.liveEndTime ?? false,
-      appType === "all" ? null : (appType ?? null),
-    ] as const,
-    queryFn: () => {
-      const { startDate, endDate } = resolveUsageRange(range);
-      return usageApi.getProjectProviderStats(
-        projectKey,
-        startDate,
-        endDate,
-        appType === "all" ? undefined : appType,
-      );
-    },
-    enabled: true,
-    placeholderData: keepPreviousData,
-    refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS,
-    refetchIntervalInBackground: options?.refetchIntervalInBackground ?? false,
-  });
-}
-
 export function useUsageDataQuality(
   range: UsageRangeSelection,
   filters?: UsageScopeFilters,
@@ -647,6 +615,10 @@ export function useUsageDataQuality(
     refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS,
     refetchIntervalInBackground: options?.refetchIntervalInBackground ?? false,
   });
+}
+
+export function usePricingSyncConfig() {
+  return useQuery(pricingSyncConfigQueryOptions);
 }
 
 export function useUpdateModelPricing() {

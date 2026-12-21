@@ -62,16 +62,14 @@ describe("Hermes provider key shadowed by a built-in provider", () => {
       await screen.findByTestId("hermes-key-builtin-warning"),
     ).toHaveTextContent("hermes.form.providerKeyBuiltin");
     expect(
-      screen.queryByText(/^Lowercase letters, numbers, and hyphens only/),
+      screen.queryByText("hermes.form.providerKeyHint"),
     ).not.toBeInTheDocument();
 
     fireEvent.change(input, { target: { value: "cc-switch-deepseek" } });
     expect(
       screen.queryByTestId("hermes-key-builtin-warning"),
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/^Lowercase letters, numbers, and hyphens only/),
-    ).toBeInTheDocument();
+    expect(screen.getByText("hermes.form.providerKeyHint")).toBeInTheDocument();
   });
 
   it("does not warn for an alias that still reaches the custom provider", async () => {

@@ -1,10 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Form } from "@/components/ui/form";
-import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Label } from "@/components/ui/label";
 import JsonEditor from "@/components/JsonEditor";
 import { useDarkMode } from "@/hooks/useDarkMode";
@@ -19,16 +18,32 @@ import {
 } from "@/config/dshProviderPresets";
 import { mcodePresetModelSources } from "@/config/presetModelMetadata";
 import { BasicFormFields } from "./BasicFormFields";
-import { OpenCodeFormFields } from "./OpenCodeFormFields";
+import { useFormIssues, useModelIdIssues } from "./hooks";
+import {
+  NAME_FIELD,
+  type FormIssue,
+  apiKeyIssues,
+  modelIssues,
+  nameIssues,
+  providerKeyIssues,
+  urlIssues,
+} from "./helpers/formIssues";
+import { normalizeProviderKey } from "./helpers/providerKey";
+import { OPENCODE_FIELD_IDS, OpenCodeFormFields } from "./OpenCodeFormFields";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
-import { usePresetStep } from "./presetStep";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
 import {
   yamlNodeFromText,
   yamlNodeToText,
   type YamlNodeError,
 } from "./helpers/yamlNode";
-import { NativeConfigEditor } from "./shared";
+import {
+  NativeConfigEditor,
+  OfficialAccountAddForm,
+  useOfficialAccountAddStep,
+  FieldError,
+  ProviderKeyField,
+} from "./shared";
 import {
   mergeOpencodeExtraOptionRows,
   toOpencodeExtraOptions,
@@ -73,8 +88,6 @@ const configSchema = z
   .passthrough();
 type McodeConfig = z.infer<typeof configSchema>;
 const KEY_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const normalizeKey = (value: string) =>
-  value.toLowerCase().replace(/[^a-z0-9-]/g, "");
 // MiniMax Code 的供应商在 config.yaml 的 `custom_provider.<标识>` 下；
 // 编辑器按这个位置显示 YAML。DSH 的补丁结构另说，仍显示 JSON。
 const MCODE_SECTION = "custom_provider";
@@ -89,7 +102,6 @@ export function McodeProviderForm({
   submitLabel,
   showButtons = true,
   onSubmittingChange,
-  onSubmitReadyChange,
   onAccountLoginChange,
   onManageAuthAccounts,
 }: ProviderFormProps) {
@@ -128,13 +140,9 @@ export function McodeProviderForm({
     YamlNodeError | { kind: "schema" } | null
   >(null);
   const [presetId, setPresetId] = useState("custom");
-  const step = usePresetStep();
   const isAccountLogin = !initialData && presetId === DSH_ACCOUNT_PRESET_ID;
-  const showAccountLogin = isAccountLogin && (!step || step.step === "form");
-  useEffect(() => {
-    onAccountLoginChange?.(showAccountLogin);
-    return () => onAccountLoginChange?.(false);
-  }, [showAccountLogin, onAccountLoginChange]);
+  const { showOfficialAccountAdd: showAccountLogin } =
+    useOfficialAccountAddStep(isAccountLogin, onAccountLoginChange);
   const preset =
     presetId === "custom" || isAccountLogin
       ? undefined
@@ -156,8 +164,6 @@ export function McodeProviderForm({
       existing?.providers ?? {},
       providerKey,
     );
-  const keyInvalid =
-    !isEdit && providerKey !== "" && !KEY_PATTERN.test(providerKey);
   const form = useForm<ProviderFormData>({
     defaultValues: {
       name: initialData?.name ?? "",
@@ -169,19 +175,41 @@ export function McodeProviderForm({
     },
   });
   const name = form.watch("name");
-  const ready = Boolean(
-    !isAccountLogin &&
-      jsonValid &&
-      name.trim() &&
-      (isEdit || (providerKey && !keyInvalid && !keyTaken)) &&
-      config.options?.baseURL?.trim() &&
-      (config.options?.apiKey?.trim() ||
-        (appId === "dsh" && config.apiKeyEnv)) &&
-      Object.keys(config.models ?? {}).length,
-  );
-  useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
+  const apiKeyRequired = !(appId === "dsh" && config.apiKeyEnv);
+  const { modelIdIssues, onModelIdIssue } = useModelIdIssues();
+  const issues: FormIssue[] = !jsonValid
+    ? [
+        {
+          field: "mcode-settings-config",
+          message: isNative ? "" : t("providerForm.configJsonError"),
+          live: true,
+        },
+      ]
+    : [
+        ...(isEdit
+          ? []
+          : providerKeyIssues(t, "mcode-provider-key", {
+              value: providerKey,
+              valid: KEY_PATTERN.test(providerKey),
+              duplicate: keyTaken,
+            })),
+        ...nameIssues(t, name),
+        ...apiKeyIssues(
+          t,
+          OPENCODE_FIELD_IDS.apiKey,
+          !apiKeyRequired || Boolean(config.options?.apiKey?.trim()),
+        ),
+        ...urlIssues(
+          t,
+          OPENCODE_FIELD_IDS.baseUrl,
+          config.options?.baseURL ?? "",
+        ),
+        ...(Object.keys(config.models ?? {}).length
+          ? []
+          : modelIssues(t, OPENCODE_FIELD_IDS.addModel, [])),
+        ...modelIdIssues,
+      ];
+  const { errorFor, blockSave } = useFormIssues(issues, presetId);
   const update = (next: McodeConfig, key = providerKey) => {
     setConfig(next);
     setJsonText(renderText(next, key));
@@ -229,29 +257,13 @@ export function McodeProviderForm({
   );
   if (isAccountLogin) {
     return (
-      <Form {...form}>
-        <form
-          id="provider-form"
-          className="space-y-6"
-          onSubmit={(event) => event.preventDefault()}
-        >
-          {presetSelector}
-          {showAccountLogin && (
-            <div className="space-y-3">
-              <p className="text-body text-fg-2">
-                {t("dsh.account.presetDescription")}
-              </p>
-              <Button
-                type="button"
-                variant="neutral"
-                onClick={() => onManageAuthAccounts?.("dsh_account")}
-              >
-                {t("dsh.account.manageAccounts")}
-              </Button>
-            </div>
-          )}
-        </form>
-      </Form>
+      <OfficialAccountAddForm
+        form={form}
+        presetSelector={presetSelector}
+        showPanel={showAccountLogin}
+        authProvider="dsh_account"
+        onManageAuthAccounts={onManageAuthAccounts}
+      />
     );
   }
   return (
@@ -260,7 +272,7 @@ export function McodeProviderForm({
         id="provider-form"
         className="space-y-6"
         onSubmit={form.handleSubmit(async (identity) => {
-          if (!ready || busy) return;
+          if (busy || blockSave()) return;
           setBusy(true);
           onSubmittingChange?.(true);
           setError("");
@@ -304,44 +316,25 @@ export function McodeProviderForm({
         >
           <BasicFormFields
             form={form}
+            nameError={errorFor(NAME_FIELD)}
             beforeNameSlot={
-              <div className="space-y-2">
-                <Label htmlFor="mcode-provider-key">
-                  {t("opencode.providerKey")}
-                  <span aria-hidden="true" className="text-destructive ml-1">
-                    *
-                  </span>
-                </Label>
-                <ImeSafeInput
-                  id="mcode-provider-key"
-                  value={providerKey}
-                  onValueChange={(next) => {
-                    setProviderKey(next);
-                    // 编辑器里的 custom_provider.<标识> 跟着改
-                    if (isNative) update(config, next);
-                  }}
-                  normalize={normalizeKey}
-                  disabled={isEdit}
-                  placeholder={t("opencode.providerKeyPlaceholder")}
-                  autoComplete="off"
-                  className={keyTaken || keyInvalid ? "border-destructive" : ""}
-                />
-                <p
-                  className={
-                    keyTaken || keyInvalid
-                      ? "text-xs text-destructive"
-                      : "text-xs text-fg-2"
-                  }
-                >
-                  {keyTaken
-                    ? t("opencode.providerKeyDuplicate")
-                    : keyInvalid
-                      ? t("opencode.providerKeyInvalid")
-                      : isEdit
-                        ? t("opencode.providerKeyLockedHint")
-                        : t("opencode.providerKeyHint")}
-                </p>
-              </div>
+              <ProviderKeyField
+                id="mcode-provider-key"
+                value={providerKey}
+                locked={isEdit}
+                normalize={normalizeProviderKey}
+                onChange={(next) => {
+                  setProviderKey(next);
+                  // 编辑器里的 custom_provider.<标识> 跟着改
+                  if (isNative) update(config, next);
+                }}
+                hint={
+                  isEdit
+                    ? t("opencode.providerKeyLockedHint")
+                    : t("opencode.providerKeyHint")
+                }
+                error={errorFor("mcode-provider-key")}
+              />
             }
           />
           <OpenCodeFormFields
@@ -372,6 +365,9 @@ export function McodeProviderForm({
               mergeOpencodeExtraOptionRows(options, draft);
               update({ ...config, options });
             }}
+            required={{ apiKey: apiKeyRequired, baseUrl: true, models: true }}
+            errorFor={errorFor}
+            onModelIdIssue={onModelIdIssue}
           />
         </fieldset>
         {isNative ? (
@@ -442,6 +438,10 @@ export function McodeProviderForm({
                 }
               }}
             />
+            <FieldError
+              field="mcode-settings-config"
+              message={errorFor("mcode-settings-config")}
+            />
           </div>
         )}
         {showButtons && (
@@ -454,7 +454,7 @@ export function McodeProviderForm({
             >
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={busy || !ready}>
+            <Button type="submit" disabled={busy}>
               {submitLabel}
             </Button>
           </div>

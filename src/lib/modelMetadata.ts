@@ -3,6 +3,7 @@ import {
   type ModelsDevModel,
   type ModelsDevResponse,
 } from "./modelsDev";
+import type { ModelInfoDevCatalog, ModelInfoDevModel } from "./modelInfoDev";
 
 /**
  * 一个模型的已知参数，供表单在用户从拉取列表里选中模型时补全空着的字段。
@@ -36,8 +37,8 @@ export interface KnownModelMetadata {
   };
 }
 
-/** 参数来自哪里：同地址预设，还是 models.dev。补全提示里告诉用户。 */
-export type ModelMetadataSource = "preset" | "models-dev";
+/** 参数来自哪里：同地址预设，或当前选定的目录数据源（models.dev / modelinfo.dev）。 */
+export type ModelMetadataSource = "preset" | "models-dev" | "modelinfo-dev";
 
 export interface ResolvedModelMetadata extends KnownModelMetadata {
   /** 实际贡献了字段的来源，按优先级排序。 */
@@ -214,6 +215,121 @@ function indexModelsDev(data: ModelsDevResponse): ModelsDevIndex {
   return index;
 }
 
+interface ModelInfoDevIndex {
+  byId: Map<string, ModelInfoDevModel>;
+  byLowerId: Map<string, ModelInfoDevModel>;
+  byNormalizedId: Map<string, ModelInfoDevModel[]>;
+}
+
+const modelInfoIndexCache = new WeakMap<
+  ModelInfoDevCatalog,
+  ModelInfoDevIndex
+>();
+
+function isActiveModelInfo(model: ModelInfoDevModel): boolean {
+  const status = model.info?.status?.toLowerCase();
+  return status !== "deprecated" && status !== "retired";
+}
+
+function indexModelInfoDev(catalog: ModelInfoDevCatalog): ModelInfoDevIndex {
+  const cached = modelInfoIndexCache.get(catalog);
+  if (cached) return cached;
+
+  const byId = new Map<string, ModelInfoDevModel>();
+  const byLowerId = new Map<string, ModelInfoDevModel>();
+  const byNormalizedId = new Map<string, ModelInfoDevModel[]>();
+
+  for (const model of catalog.models) {
+    if (!model || typeof model.id !== "string" || !model.id) continue;
+    const existing = byId.get(model.id);
+    if (
+      !existing ||
+      (!isActiveModelInfo(existing) && isActiveModelInfo(model))
+    ) {
+      byId.set(model.id, model);
+    }
+    const lower = model.id.toLowerCase();
+    const existingLower = byLowerId.get(lower);
+    if (
+      !existingLower ||
+      (!isActiveModelInfo(existingLower) && isActiveModelInfo(model))
+    ) {
+      byLowerId.set(lower, model);
+    }
+    const normalized = normalizeModelsDevModelId(model.id);
+    if (normalized) {
+      const list = byNormalizedId.get(normalized) ?? [];
+      list.push(model);
+      byNormalizedId.set(normalized, list);
+    }
+  }
+
+  const index = { byId, byLowerId, byNormalizedId };
+  modelInfoIndexCache.set(catalog, index);
+  return index;
+}
+
+function findInModelInfoDev(
+  index: ModelInfoDevIndex,
+  modelId: string,
+): ModelInfoDevModel | undefined {
+  const exact = index.byId.get(modelId);
+  if (exact) return exact;
+  const lower = index.byLowerId.get(modelId.toLowerCase());
+  if (lower) return lower;
+  const normalized = normalizeModelsDevModelId(modelId);
+  const candidates = index.byNormalizedId.get(normalized);
+  if (!candidates?.length) return undefined;
+  return candidates.find(isActiveModelInfo) ?? candidates[0];
+}
+
+const MODELINFO_STANDARD_MODALITIES = new Set([
+  "text",
+  "image",
+  "audio",
+  "video",
+  "pdf",
+]);
+
+function normalizeModelInfoModalities(value: unknown): string[] | undefined {
+  const list = stringList(value);
+  if (!list) return undefined;
+  const normalized = [
+    ...new Set(
+      list
+        .map((item) => (item === "document" ? "pdf" : item))
+        .filter((item) => MODELINFO_STANDARD_MODALITIES.has(item)),
+    ),
+  ];
+  return normalized.length > 0 ? normalized : undefined;
+}
+
+function metadataFromModelInfoDev(
+  model: ModelInfoDevModel,
+  baseUrl: string,
+): KnownModelMetadata {
+  let contextWindow =
+    positiveInteger(model.limits?.context) ??
+    positiveInteger(model.limits?.input);
+  if (
+    contextWindow !== undefined &&
+    endpointKey(baseUrl) !== "api.openai.com"
+  ) {
+    contextWindow = capGptContextWindow(model.id, contextWindow);
+  }
+  return {
+    contextWindow,
+    maxOutputTokens: positiveInteger(model.limits?.output),
+    reasoning:
+      typeof model.reasoning?.supported === "boolean"
+        ? model.reasoning.supported
+        : undefined,
+    reasoningEfforts: stringList(model.reasoning?.efforts),
+    inputModalities: normalizeModelInfoModalities(model.modalities?.input),
+    outputModalities: normalizeModelInfoModalities(model.modalities?.output),
+  };
+}
+
 /** 正整数（接受数字字符串，表单里的窗口常存成字符串）；其余返回 undefined。 */
 export function positiveInteger(value: unknown): number | undefined {
   const parsed =
@@ -350,11 +466,10 @@ function fieldCount(metadata: KnownModelMetadata): number {
  * 查一个模型的已知参数。逐字段按优先级取值：
  * 1. 同地址预设里手工核实过的那一行（同一个模型各家部署的窗口差很多，
  *    比如 glm-5.2 从 200K 到 1M 都有，预设写的就是这一家的真实值）；
- * 2. models.dev 里按地址认出的同一家供应商；
- * 3. models.dev 里的原厂条目（不带价格：转售价不等于原厂价；思考档位照用，
- *    中转站绝大多数与原厂一致），
- *    认出了供应商也照样用它补供应商条目里没写的字段。
- * GPT 模型的窗口只在取自原厂条目时按 {@link GPT_CONTEXT_WINDOW_CAP} 封顶。
+ * 2. 选定的外部目录（models.dev 或 modelinfo.dev，严格二选一）：
+ *    - models.dev：先按地址认出的同一家供应商，再回落原厂条目（不带价格）；
+ *    - modelinfo.dev：按模型 ID 查厂商条目（不带价格）。
+ * GPT 模型的窗口在非官方直连或原厂兜底时按 {@link GPT_CONTEXT_WINDOW_CAP} 封顶。
  * 都查不到返回 null。
  */
 export function resolveModelMetadata(
@@ -363,6 +478,7 @@ export function resolveModelMetadata(
     baseUrl: string;
     presets?: readonly PresetModelSource[];
     modelsDev?: ModelsDevResponse;
+    modelInfoDev?: ModelInfoDevCatalog;
   },
 ): ResolvedModelMetadata | null {
   const id = modelId.trim();
@@ -403,6 +519,12 @@ export function resolveModelMetadata(
         vendor.contextWindow = capGptContextWindow(id, vendor.contextWindow);
       }
       add("models-dev", vendor);
+    }
+  } else if (options.modelInfoDev) {
+    const index = indexModelInfoDev(options.modelInfoDev);
+    const model = findInModelInfoDev(index, id);
+    if (model) {
+      add("modelinfo-dev", metadataFromModelInfoDev(model, options.baseUrl));
     }
   }
 

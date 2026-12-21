@@ -11,6 +11,7 @@ import type {
   RequestLog,
   LogFilters,
   ModelPricing,
+  ModelCatalogSource,
   ModelsDevSyncConfig,
   ModelsDevSyncState,
   PaginatedLogs,
@@ -301,10 +302,6 @@ export const usageApi = {
     });
   },
 
-  updateModelPricingBatch: async (entries: ModelPricing[]): Promise<number> => {
-    return invoke("update_model_pricing_batch", { entries });
-  },
-
   getModelsDevSyncConfig: async (): Promise<ModelsDevSyncState> => {
     return invoke("get_models_dev_sync_config");
   },
@@ -315,11 +312,19 @@ export const usageApi = {
     return invoke("save_models_dev_sync_config", { config });
   },
 
+  // A null result means the selected catalog changed or automatic sync was disabled.
   recordModelsDevSyncResult: async (
-    syncedAt: number | null,
-    error: string | null,
-  ): Promise<void> => {
-    return invoke("record_models_dev_sync_result", { syncedAt, error });
+    expectedSource: ModelCatalogSource,
+    force: boolean,
+    result:
+      | { status: "success"; syncedAt: number; entries: ModelPricing[] }
+      | { status: "failure"; error: string },
+  ): Promise<number | null> => {
+    return invoke("record_models_dev_sync_result", {
+      expectedSource,
+      force,
+      result,
+    });
   },
 
   deleteModelPricing: async (modelId: string): Promise<void> => {

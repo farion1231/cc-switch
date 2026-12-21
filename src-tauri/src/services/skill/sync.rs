@@ -290,10 +290,12 @@ impl SkillService {
         crate::settings::get_skill_sync_method()
     }
 
-    /// Windows 上 Antigravity（AGY）扫描 skills 目录时会跳过 NTFS ReparsePoint（含符号链接和目录联接），
-    /// 只识别真实目录，因此必须始终以复制方式落盘。
+    /// Antigravity（AGY）的 skills 目录只能放真实目录，所有平台都以复制方式落盘：
+    /// - Windows：扫描时跳过 NTFS ReparsePoint（符号链接和目录联接），技能直接不加载（#10422）；
+    /// - agy 1.5.29 起：读文件前先解析链接，`~/.gemini/config/skills` 里指向别处的链接
+    ///   会命中 “hardcoded system protection boundary rule”，技能列得出来但 SKILL.md 读不了。
     pub(super) fn app_requires_copy_sync(app: &AppType) -> bool {
-        cfg!(windows) && matches!(app, AppType::Agy)
+        matches!(app, AppType::Agy)
     }
 
     /// 计算应用与目标路径实际应采用的同步方式。
@@ -302,7 +304,7 @@ impl SkillService {
         if Self::app_requires_copy_sync(app) {
             if sync_method != SyncMethod::Copy {
                 log::debug!(
-                    "Windows 上 {:?} 无法识别符号链接/目录联接，改用真实目录复制: {}",
+                    "{:?} 读不了链接进来的 Skill，改用真实目录复制: {}",
                     app,
                     dest.display()
                 );
@@ -683,19 +685,10 @@ impl SkillService {
         Ok(failed)
     }
 
-    /// Windows 启动自愈：把 AGY skills 目录里旧版本遗留的符号链接/目录联接（ReparsePoint）
-    /// 替换为真实目录副本，避免 Antigravity 扫描时静默跳过。
-    /// 指向外部目录的链接会在 `ensure_pi_skill_destination_matches` 中被安全跳过。
-    #[cfg(not(windows))]
-    pub fn repair_windows_agy_skill_links(_db: &Arc<Database>) -> Result<usize> {
-        Ok(0)
-    }
-
-    /// Windows 启动自愈：把 AGY skills 目录里旧版本遗留的符号链接/目录联接（ReparsePoint）
-    /// 替换为真实目录副本，避免 Antigravity 扫描时静默跳过。
-    /// 指向外部目录的链接会在 `ensure_pi_skill_destination_matches` 中被安全跳过。
-    #[cfg(windows)]
-    pub fn repair_windows_agy_skill_links(db: &Arc<Database>) -> Result<usize> {
+    /// 启动自愈：把 AGY skills 目录里旧版本建的符号链接 / 目录联接换成真实目录副本，
+    /// 原因见 `app_requires_copy_sync`。
+    /// 指向外部目录的链接（用户自己建的）会在 `ensure_pi_skill_destination_matches` 中被安全跳过。
+    pub fn repair_agy_skill_links(db: &Arc<Database>) -> Result<usize> {
         let _state_guard = skill_state_write_guard();
         let skills = db.get_all_installed_skills()?;
         let agy_dirs: Vec<String> = skills
@@ -729,14 +722,11 @@ impl SkillService {
             match Self::sync_to_app_dir(&directory, &AppType::Agy) {
                 Ok(()) => {
                     repaired += 1;
-                    log::info!(
-                        "已将 Windows AGY Skill 链接修复为真实目录副本: {}",
-                        dest.display()
-                    );
+                    log::info!("已将 AGY Skill 链接修复为真实目录副本: {}", dest.display());
                 }
                 Err(err) => {
                     log::warn!(
-                        "修复 Windows AGY Skill 链接失败，已跳过 {}: {err:#}",
+                        "修复 AGY Skill 链接失败，已跳过 {}: {err:#}",
                         dest.display()
                     );
                 }

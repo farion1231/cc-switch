@@ -1168,6 +1168,7 @@ mod tests {
             provider_type: None,
             is_streaming: true,
             cost_multiplier: "1".into(),
+            pricing_tier: None,
         };
         crate::proxy::usage::logger::UsageLogger::new(&db).log_request(&log)?;
         {

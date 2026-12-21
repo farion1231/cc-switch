@@ -72,7 +72,7 @@ describe("Pi thinking profiles", () => {
     expect(materialized).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          preset: "Kimi",
+          preset: "Tencent Token Plan Enterprise Pro",
           modelId: "kimi-k2.7-code",
           profileId: "offUnsupported",
         }),

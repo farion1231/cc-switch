@@ -1,3 +1,5 @@
+import type { PaceWindow } from "./types/subscription";
+
 export type ProviderCategory =
   | "official" // 官方
   | "cn_official" // 开源官方（原"国产官方"）
@@ -100,6 +102,7 @@ export function createUsageScript(
 
 // 单个套餐用量数据
 export interface UsageData {
+  paceWindow?: PaceWindow;
   planName?: string; // 套餐名称（可选）
   extra?: string; // 扩展字段，可自由补充需要展示的文本（可选）
   isValid?: boolean; // 套餐是否有效（可选）
@@ -172,6 +175,9 @@ export interface CodexChatReasoning {
 
 export type PromptCacheRoutingMode = "auto" | "enabled" | "disabled";
 
+/** 本地路由发给上游时用不用流式（#10139、#8884）；缺省 = 跟随客户端。 */
+export type UpstreamStreamMode = "stream" | "nonStream";
+
 export interface LocalProxyRequestOverrides {
   headers?: Record<string, string>;
   body?: Record<string, unknown>;
@@ -181,6 +187,8 @@ export interface LocalProxyRequestOverrides {
 export interface ProviderMeta {
   /** Explicit multiplier for future local-proxy reference costs; absent means 1. */
   billingMultiplier?: string;
+  /** DeepSeek 峰谷计价；不存 = 按地址决定（`PeakPricingField`） */
+  peakPricing?: boolean;
   // 自定义端点：以 URL 为键，值为端点信息
   custom_endpoints?: Record<string, CustomEndpoint>;
   // 是否在切换/同步到 live 时应用通用配置片段
@@ -239,6 +247,8 @@ export interface ProviderMeta {
   customUserAgent?: string;
   // Local proxy request overrides. Only applied by the local proxy after route transforms.
   localProxyRequestOverrides?: LocalProxyRequestOverrides;
+  // Upstream streaming for the local proxy; the proxy restores the client's own shape.
+  upstreamStreamMode?: UpstreamStreamMode;
   // Whether this provider is currently projected into an additive app's live config.
   liveConfigManaged?: boolean;
   // Source format is needed for package-less OpenCode built-in overrides.
@@ -285,7 +295,12 @@ export type ClaudeReasoningEffortMode = "off" | "passthrough";
 // - "openai_responses": OpenAI Responses API 格式，直接透传
 // - "openai_chat": OpenAI Chat Completions 格式，需要本地路由转换
 // - "anthropic": native Anthropic Messages format, needs local routing to convert to Responses
-export type CodexApiFormat = "openai_responses" | "openai_chat" | "anthropic";
+// - "gemini_native": Gemini Native generateContent format, needs local routing to convert to Responses
+export type CodexApiFormat =
+  | "openai_responses"
+  | "openai_chat"
+  | "anthropic"
+  | "gemini_native";
 
 export type CodexCopilotApiFormat = "auto" | "openai_responses" | "openai_chat";
 
@@ -510,8 +525,12 @@ export interface Settings {
   language?: Language;
   // Qoder CLI 用哪个版本（设备级）：没设时中文界面默认国内版，其余默认国际版
   qoderEdition?: "global" | "cn";
+  // WorkBuddy 用哪个版本（设备级）：没设时中文界面默认国内版，其余默认国际版
+  workbuddyEdition?: "global" | "cn";
   // 按档的额度百分比写剩余还是已用（默认剩余；余额、Credits 不受影响）
   quotaDisplay?: "left" | "used";
+  // 额度消耗节奏显示范围（默认全部显示；可仅在托盘或主界面显示，或关闭，#10674）
+  quotaPaceDisplay?: "all" | "tray" | "main" | "off";
   // 官方账号额度只在手动刷新时查询（授权中心开关，#8990；默认自动查询）
   officialQuotaManualOnly?: boolean;
 
@@ -519,6 +538,10 @@ export interface Settings {
   visibleApps?: VisibleApps;
   // 应用页和侧栏的应用顺序（应用 ID，拖动排序后写入；缺的应用按默认顺序插回）
   appOrder?: string[];
+  // Auth Center section IDs explicitly hidden by the user
+  hiddenAuthSections?: string[];
+  // Custom display order for Auth Center sections
+  authSectionOrder?: string[];
 
   // ===== 设备级目录覆盖 =====
   // 覆盖 Claude Code 配置目录（可选）
@@ -551,8 +574,10 @@ export interface Settings {
   agyConfigDir?: string;
   // 覆盖 GitHub Copilot CLI 配置目录（可选）
   copilotConfigDir?: string;
-  // 覆盖 WorkBuddy 数据目录（可选）
+  // 覆盖 WorkBuddy（国内版）数据目录（可选）
   workbuddyConfigDir?: string;
+  // 覆盖 WorkBuddy AI（国际版）数据目录（可选）
+  workbuddyAiConfigDir?: string;
   // 覆盖 CodeBuddy 配置目录（可选）
   codebuddyConfigDir?: string;
   // 覆盖 ZCode 配置目录（可选）

@@ -39,9 +39,31 @@ pub struct ModelPricingInfo {
     pub cache_creation_cost_per_million: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ModelCatalogSource {
+    #[default]
+    #[serde(rename = "models.dev")]
+    ModelsDev,
+    #[serde(rename = "modelinfo.dev")]
+    ModelInfoDev,
+}
+
+fn deserialize_model_catalog_source<'de, D>(deserializer: D) -> Result<ModelCatalogSource, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw: Option<String> = Option::deserialize(deserializer)?;
+    Ok(match raw.as_deref() {
+        Some("modelinfo.dev") => ModelCatalogSource::ModelInfoDev,
+        _ => ModelCatalogSource::ModelsDev,
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelsDevSyncConfig {
+    #[serde(default, deserialize_with = "deserialize_model_catalog_source")]
+    pub source: ModelCatalogSource,
     #[serde(default = "default_true")]
     pub auto_sync_enabled: bool,
     #[serde(default = "default_true")]
@@ -59,6 +81,7 @@ pub struct ModelsDevSyncConfig {
 impl Default for ModelsDevSyncConfig {
     fn default() -> Self {
         Self {
+            source: ModelCatalogSource::ModelsDev,
             auto_sync_enabled: true,
             include_common_models: true,
             selected_model_keys: Vec::new(),
@@ -334,35 +357,133 @@ pub fn save_models_dev_sync_config(
     write_file_unlocked(&file)
 }
 
-/// Persist only the outcome of a models.dev sync. Keeping this separate from
-/// `save_models_dev_sync_config` prevents a slow startup fetch from restoring
-/// stale switches or model selections that the user changed in the meantime.
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ModelsDevSyncResult {
+    Success {
+        synced_at: i64,
+        entries: Vec<ModelPricingInfo>,
+    },
+    Failure {
+        error: String,
+    },
+}
+
+/// Compare the requested catalog under the same lock used to save the prices
+/// and sync state. None means this request became obsolete, even on failure.
 pub fn record_models_dev_sync_result(
     db: &Database,
-    synced_at: Option<i64>,
-    error: Option<String>,
-) -> Result<(), AppError> {
+    expected_source: ModelCatalogSource,
+    force: bool,
+    result: ModelsDevSyncResult,
+) -> Result<Option<usize>, AppError> {
     sync_local_model_pricing(db)?;
-    let _file_guard = crate::sync_utils::lock_file_operation(file_lock());
-    let mut file = load_or_create_file_unlocked()?;
-    if let Some(synced_at) = synced_at {
-        file.models_dev_sync.last_sync_at = Some(synced_at);
+    let changed = {
+        let _file_guard = crate::sync_utils::lock_file_operation(file_lock());
+        let mut file = load_or_create_file_unlocked()?;
+        let config = &mut file.models_dev_sync;
+        if config.source != expected_source || (!force && !config.auto_sync_enabled) {
+            return Ok(None);
+        }
+        let entries = match result {
+            ModelsDevSyncResult::Success { synced_at, entries } => {
+                config.last_sync_at = Some(synced_at);
+                config.last_sync_error = None;
+                normalize_pricing_batch(entries)?
+            }
+            ModelsDevSyncResult::Failure { error } => {
+                config.last_sync_error = Some(error);
+                Vec::new()
+            }
+        };
+        file.models_dev_sync = normalize_sync_config(file.models_dev_sync);
+        if entries.is_empty() {
+            write_file_unlocked(&file)?;
+            return Ok(Some(0));
+        }
+        persist_pricing_batch_unlocked(db, file, &entries)?
+    };
+    if changed > 0 {
+        if let Err(error) = db.backfill_missing_usage_costs() {
+            log::warn!("批量更新模型定价后回填历史用量成本失败: {error}");
+        }
     }
-    file.models_dev_sync.last_sync_error = error;
-    file.models_dev_sync = normalize_sync_config(file.models_dev_sync);
-    write_file_unlocked(&file)
+    Ok(Some(changed))
 }
 
 const MODELS_DEV_API_URL: &str = "https://models.dev/api.json";
+const MODELINFO_DEV_MODELS_URL: &str = "https://modelinfo.dev/v1/models";
+const MODELINFO_DEV_VENDORS_URL: &str = "https://modelinfo.dev/v1/vendors";
 /// 整次请求（含读完响应体）的上限。gzip 后约 600KB，但跨境链路或代理慢时 15s 读不完，
 /// 读到一半超时 reqwest 只报「error decoding response body」（#9262），所以放宽到 60s。
 const MODELS_DEV_FETCH_TIMEOUT_SECS: u64 = 60;
-/// 响应大小上限：models.dev api.json 实际几 MB，超限视为异常响应
+/// 响应大小上限：目录 JSON 实际几 MB，超限视为异常响应
 const MODELS_DEV_MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 
-/// 校验 models.dev 响应大小是否超限
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfoDevPayload {
+    pub models: String,
+    pub vendors: Option<String>,
+}
+
+/// 校验目录响应大小是否超限
 fn is_models_dev_response_too_large(len: usize) -> bool {
     len > MODELS_DEV_MAX_RESPONSE_BYTES
+}
+
+/// 拉取远程模型目录 JSON（走全局代理客户端，显式声明 gzip，并限制响应体积）。
+async fn fetch_catalog_json(url: &str, source_label: &str) -> Result<String, String> {
+    let client = crate::proxy::http_client::get();
+    let mut response = client
+        .get(url)
+        .header(reqwest::header::ACCEPT_ENCODING, "gzip")
+        .timeout(Duration::from_secs(MODELS_DEV_FETCH_TIMEOUT_SECS))
+        .send()
+        .await
+        .map_err(|error| {
+            format!(
+                "Request to {source_label} failed: {}",
+                crate::proxy::error::describe_reqwest_error(error)
+            )
+        })?;
+
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("{source_label} returned HTTP {status}"));
+    }
+
+    let encoding = crate::proxy::content_encoding::get_content_encoding(response.headers());
+
+    if let Some(len) = response.content_length() {
+        if is_models_dev_response_too_large(len as usize) {
+            return Err(format!(
+                "{source_label} response too large: {len} bytes (max {MODELS_DEV_MAX_RESPONSE_BYTES})"
+            ));
+        }
+    }
+
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        format!(
+            "Failed to read {source_label} response: {}",
+            crate::proxy::error::describe_reqwest_error(error)
+        )
+    })? {
+        if append_models_dev_chunk(&mut buf, &chunk).is_err() {
+            return Err(format!(
+                "{source_label} response too large: {} bytes (max {MODELS_DEV_MAX_RESPONSE_BYTES})",
+                buf.len()
+            ));
+        }
+    }
+
+    let body = decode_models_dev_body(encoding.as_deref(), buf, source_label)?;
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 /// 拉取 models.dev 数据（api.json），定价同步与表单的模型参数补全共用。
@@ -372,58 +493,35 @@ fn is_models_dev_response_too_large(len: usize) -> bool {
 /// 原样传输，代理环境下很容易在读响应体时超时。
 /// 返回解压后的 JSON 字符串，由前端解析为 ModelsDevResponse。
 pub async fn fetch_models_dev() -> Result<String, String> {
-    let client = crate::proxy::http_client::get();
-    let mut response = client
-        .get(MODELS_DEV_API_URL)
-        .header(reqwest::header::ACCEPT_ENCODING, "gzip")
-        .timeout(Duration::from_secs(MODELS_DEV_FETCH_TIMEOUT_SECS))
-        .send()
-        .await
-        .map_err(|error| {
-            format!(
-                "Request to models.dev failed: {}",
-                crate::proxy::error::describe_reqwest_error(error)
-            )
-        })?;
-
-    let status = response.status();
-    if !status.is_success() {
-        return Err(format!("models.dev returned HTTP {status}"));
-    }
-
-    let encoding = crate::proxy::content_encoding::get_content_encoding(response.headers());
-
-    if let Some(len) = response.content_length() {
-        if is_models_dev_response_too_large(len as usize) {
-            return Err(format!(
-                "models.dev response too large: {len} bytes (max {MODELS_DEV_MAX_RESPONSE_BYTES})"
-            ));
-        }
-    }
-
-    let mut buf: Vec<u8> = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|error| {
-        format!(
-            "Failed to read models.dev response: {}",
-            crate::proxy::error::describe_reqwest_error(error)
-        )
-    })? {
-        if append_models_dev_chunk(&mut buf, &chunk).is_err() {
-            return Err(format!(
-                "models.dev response too large: {} bytes (max {MODELS_DEV_MAX_RESPONSE_BYTES})",
-                buf.len()
-            ));
-        }
-    }
-
-    let body = decode_models_dev_body(encoding.as_deref(), buf)?;
-    Ok(String::from_utf8_lossy(&body).into_owned())
+    fetch_catalog_json(MODELS_DEV_API_URL, "models.dev").await
 }
 
-/// 按响应声明的 content-encoding 解压 models.dev 响应体，解压输出同样受
+/// 拉取 modelinfo.dev 数据（/v1/models 与 /v1/vendors）。
+/// `/v1/vendors` 仅用于厂商显示名映射，失败时降级为 None，不影响 `/v1/models` 使用。
+pub async fn fetch_modelinfo_dev() -> Result<ModelInfoDevPayload, String> {
+    let (models_res, vendors_res) = tokio::join!(
+        fetch_catalog_json(MODELINFO_DEV_MODELS_URL, "modelinfo.dev"),
+        fetch_catalog_json(MODELINFO_DEV_VENDORS_URL, "modelinfo.dev"),
+    );
+    let models = models_res?;
+    let vendors = match vendors_res {
+        Ok(raw) => Some(raw),
+        Err(error) => {
+            log::warn!("拉取 modelinfo.dev /v1/vendors 失败，将回退使用 owned_by: {error}");
+            None
+        }
+    };
+    Ok(ModelInfoDevPayload { models, vendors })
+}
+
+/// 按响应声明的 content-encoding 解压目录响应体，解压输出同样受
 /// `MODELS_DEV_MAX_RESPONSE_BYTES` 约束。请求只声明了 gzip，出现不支持的
 /// 编码时直接报错，不能把压缩字节当 JSON 交给前端。
-fn decode_models_dev_body(encoding: Option<&str>, body: Vec<u8>) -> Result<Vec<u8>, String> {
+fn decode_models_dev_body(
+    encoding: Option<&str>,
+    body: Vec<u8>,
+    source_label: &str,
+) -> Result<Vec<u8>, String> {
     let Some(encoding) = encoding else {
         return Ok(body);
     };
@@ -433,8 +531,10 @@ fn decode_models_dev_body(encoding: Option<&str>, body: Vec<u8>) -> Result<Vec<u
         MODELS_DEV_MAX_RESPONSE_BYTES,
     ) {
         Ok(decompressed) => decompressed
-            .ok_or_else(|| format!("Unsupported models.dev content-encoding: {encoding}")),
-        Err(error) => Err(format!("Failed to decompress models.dev response: {error}")),
+            .ok_or_else(|| format!("Unsupported {source_label} content-encoding: {encoding}")),
+        Err(error) => Err(format!(
+            "Failed to decompress {source_label} response: {error}"
+        )),
     }
 }
 
@@ -451,84 +551,68 @@ fn append_models_dev_chunk(buf: &mut Vec<u8>, chunk: &[u8]) -> Result<(), ()> {
     Ok(())
 }
 
-fn update_model_pricing_batch_inner(
-    db: &Database,
+fn normalize_pricing_batch(
     entries: Vec<ModelPricingInfo>,
-    backfill_all: bool,
-) -> Result<usize, AppError> {
-    if entries.is_empty() {
-        return Ok(0);
-    }
+) -> Result<Vec<ModelPricingInfo>, AppError> {
     let mut normalized = BTreeMap::new();
     for entry in entries {
         let entry = normalize_pricing(entry)?;
         normalized.insert(entry.model_id.clone(), entry);
     }
-    let entries = normalized.into_values().collect::<Vec<_>>();
-    let model_ids = entries
+    Ok(normalized.into_values().collect())
+}
+
+// The caller holds file_lock through both the file write and the SQL commit.
+fn persist_pricing_batch_unlocked(
+    db: &Database,
+    mut file: ModelPricingFile,
+    entries: &[ModelPricingInfo],
+) -> Result<usize, AppError> {
+    let mut file_models = file
+        .models
+        .into_iter()
+        .map(|entry| (entry.model_id.clone(), entry))
+        .collect::<BTreeMap<_, _>>();
+    let updated_ids = entries
         .iter()
         .map(|entry| entry.model_id.clone())
-        .collect::<Vec<_>>();
-
-    sync_local_model_pricing(db)?;
-    let changed = {
-        let _file_guard = crate::sync_utils::lock_file_operation(file_lock());
-        let mut file = load_or_create_file_unlocked()?;
-        let mut file_models = file
-            .models
-            .into_iter()
-            .map(|entry| (entry.model_id.clone(), entry))
-            .collect::<BTreeMap<_, _>>();
-        let updated_ids = entries
-            .iter()
-            .map(|entry| entry.model_id.clone())
-            .collect::<BTreeSet<_>>();
-        for entry in &entries {
-            file_models.insert(entry.model_id.clone(), entry.clone());
-        }
-        file.models = file_models.into_values().collect();
-        file.deleted_model_ids
-            .retain(|model_id| !updated_ids.contains(model_id));
-
-        let mut conn = lock_conn!(db.conn);
-        let transaction = conn.transaction()?;
-        let mut changed = 0;
-        for entry in &entries {
-            changed += upsert_pricing(&transaction, entry)?;
-        }
-        crate::mcode_config::write_and_commit(
-            &model_pricing_file_path(),
-            || write_file_unlocked(&file),
-            || transaction.commit().map_err(AppError::from),
-        )?;
-        changed
-    };
-
-    if changed > 0 {
-        if backfill_all {
-            if let Err(error) = db.backfill_missing_usage_costs() {
-                log::warn!("批量更新模型定价后回填历史用量成本失败: {error}");
-            }
-        } else {
-            for model_id in model_ids {
-                if let Err(error) = db.backfill_missing_usage_costs_for_model(&model_id) {
-                    log::warn!("模型定价更新后回填历史用量成本失败 (model_id={model_id}): {error}");
-                }
-            }
-        }
+        .collect::<BTreeSet<_>>();
+    for entry in entries {
+        file_models.insert(entry.model_id.clone(), entry.clone());
     }
+    file.models = file_models.into_values().collect();
+    file.deleted_model_ids
+        .retain(|model_id| !updated_ids.contains(model_id));
+
+    let mut conn = lock_conn!(db.conn);
+    let transaction = conn.transaction()?;
+    let mut changed = 0;
+    for entry in entries {
+        changed += upsert_pricing(&transaction, entry)?;
+    }
+    crate::mcode_config::write_and_commit(
+        &model_pricing_file_path(),
+        || write_file_unlocked(&file),
+        || transaction.commit().map_err(AppError::from),
+    )?;
     Ok(changed)
 }
 
 pub fn update_model_pricing(db: &Database, entry: ModelPricingInfo) -> Result<usize, AppError> {
-    update_model_pricing_batch_inner(db, vec![entry], false)
-}
-
-pub fn update_model_pricing_batch(
-    db: &Database,
-    entries: Vec<ModelPricingInfo>,
-) -> Result<usize, AppError> {
-    update_model_pricing_batch_inner(db, entries, true)
+    let entry = normalize_pricing(entry)?;
+    sync_local_model_pricing(db)?;
+    let changed = {
+        let _file_guard = crate::sync_utils::lock_file_operation(file_lock());
+        let file = load_or_create_file_unlocked()?;
+        persist_pricing_batch_unlocked(db, file, std::slice::from_ref(&entry))?
+    };
+    if changed > 0 {
+        let model_id = entry.model_id;
+        if let Err(error) = db.backfill_missing_usage_costs_for_model(&model_id) {
+            log::warn!("模型定价更新后回填历史用量成本失败 (model_id={model_id}): {error}");
+        }
+    }
+    Ok(changed)
 }
 
 pub fn delete_model_pricing(db: &Database, model_id: &str) -> Result<(), AppError> {
@@ -611,6 +695,21 @@ mod tests {
                 .commit_hook(Some(move || fs::read(&checked_path).unwrap() != expected));
             let mut changed = sample_pricing();
             changed.input_cost_per_million = "9".into();
+            let success: ModelsDevSyncResult = serde_json::from_value(serde_json::json!({
+                "status": "success",
+                "syncedAt": 456,
+                "entries": [changed.clone()],
+            }))
+            .unwrap();
+            assert!(record_models_dev_sync_result(
+                db,
+                ModelCatalogSource::ModelsDev,
+                false,
+                success
+            )
+            .is_err());
+            // The failed batch must roll back the success timestamp along with the prices.
+            assert_eq!(fs::read(path).unwrap(), original);
             assert!(update_model_pricing(db, changed).is_err());
             assert_eq!(fs::read(path).unwrap(), original);
             assert!(delete_model_pricing(db, "custom-model").is_err());
@@ -659,6 +758,45 @@ mod tests {
 
             let state = get_models_dev_sync_state(db).expect("sync state");
             assert!(!state.config.auto_sync_enabled);
+            assert_eq!(state.config.source, ModelCatalogSource::ModelsDev);
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn persists_model_catalog_source_selection() {
+        with_test_home(|db, path| {
+            let config = ModelsDevSyncConfig {
+                source: ModelCatalogSource::ModelInfoDev,
+                ..ModelsDevSyncConfig::default()
+            };
+            save_models_dev_sync_config(db, config).expect("save source");
+
+            let state = get_models_dev_sync_state(db).expect("reload source");
+            assert_eq!(state.config.source, ModelCatalogSource::ModelInfoDev);
+
+            let content = fs::read_to_string(path).expect("read pricing file");
+            assert!(content.contains(r#""source": "modelinfo.dev""#));
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn unknown_or_null_catalog_source_falls_back_to_models_dev() {
+        with_test_home(|db, path| {
+            fs::create_dir_all(path.parent().expect("pricing file parent"))
+                .expect("create config dir");
+
+            for raw_source in ["null", r#""future-source""#] {
+                fs::write(
+                    path,
+                    format!(r#"{{"version":1,"modelsDevSync":{{"source":{raw_source}}}}}"#),
+                )
+                .expect("write pricing file");
+
+                let state = get_models_dev_sync_state(db).expect("load sync state");
+                assert_eq!(state.config.source, ModelCatalogSource::ModelsDev);
+            }
         });
     }
 
@@ -711,7 +849,15 @@ mod tests {
             update_model_pricing(db, manual).expect("save manual pricing");
 
             let synced = sample_pricing();
-            update_model_pricing_batch(db, vec![synced.clone()]).expect("sync models.dev pricing");
+            let success = ModelsDevSyncResult::Success {
+                synced_at: 123,
+                entries: vec![synced.clone()],
+            };
+            assert_eq!(
+                record_models_dev_sync_result(db, ModelCatalogSource::ModelsDev, false, success)
+                    .expect("sync models.dev pricing"),
+                Some(1)
+            );
 
             let conn = db.conn.lock().expect("lock test database");
             let input: String = conn
@@ -740,8 +886,17 @@ mod tests {
     fn batch_update_and_delete_are_persisted_to_local_file() {
         with_test_home(|db, path| {
             assert_eq!(
-                update_model_pricing_batch(db, vec![sample_pricing()]).expect("batch update"),
-                1
+                record_models_dev_sync_result(
+                    db,
+                    ModelCatalogSource::ModelsDev,
+                    false,
+                    ModelsDevSyncResult::Success {
+                        synced_at: 123,
+                        entries: vec![sample_pricing()],
+                    }
+                )
+                .expect("batch update"),
+                Some(1)
             );
             let content = fs::read_to_string(path).expect("read pricing file");
             let file: ModelPricingFile = serde_json::from_str(&content).expect("parse file");
@@ -871,6 +1026,7 @@ mod tests {
     fn recording_sync_result_preserves_user_selection_and_switches() {
         with_test_home(|db, _path| {
             let config = ModelsDevSyncConfig {
+                source: ModelCatalogSource::ModelInfoDev,
                 auto_sync_enabled: false,
                 include_common_models: false,
                 selected_model_keys: vec!["relay/custom-model".to_string()],
@@ -880,8 +1036,22 @@ mod tests {
             };
             save_models_dev_sync_config(db, config.clone()).expect("save sync config");
 
-            record_models_dev_sync_result(db, Some(456), None).expect("record success");
+            let success = || ModelsDevSyncResult::Success {
+                synced_at: 456,
+                entries: Vec::new(),
+            };
+            assert_eq!(
+                record_models_dev_sync_result(db, config.source, false, success()).unwrap(),
+                None
+            );
+            assert_eq!(get_models_dev_sync_state(db).unwrap().config, config);
+            assert_eq!(
+                record_models_dev_sync_result(db, config.source, true, success())
+                    .expect("record success"),
+                Some(0)
+            );
             let state = get_models_dev_sync_state(db).expect("read sync state");
+            assert_eq!(state.config.source, config.source);
             assert_eq!(state.config.auto_sync_enabled, config.auto_sync_enabled);
             assert_eq!(
                 state.config.include_common_models,
@@ -895,11 +1065,62 @@ mod tests {
             assert_eq!(state.config.last_sync_at, Some(456));
             assert_eq!(state.config.last_sync_error, None);
 
-            record_models_dev_sync_result(db, None, Some("offline".to_string()))
+            let failure = ModelsDevSyncResult::Failure {
+                error: "offline".into(),
+            };
+            record_models_dev_sync_result(db, config.source, true, failure)
                 .expect("record failure");
             let state = get_models_dev_sync_state(db).expect("read failure state");
             assert_eq!(state.config.last_sync_at, Some(456));
             assert_eq!(state.config.last_sync_error.as_deref(), Some("offline"));
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn switched_catalog_rejects_prices_and_outcomes_from_the_previous_source() {
+        with_test_home(|db, path| {
+            let config = ModelsDevSyncConfig {
+                source: ModelCatalogSource::ModelInfoDev,
+                ..Default::default()
+            };
+            save_models_dev_sync_config(db, config.clone()).unwrap();
+            let original = fs::read(path).unwrap();
+            let success = || ModelsDevSyncResult::Success {
+                synced_at: 456,
+                entries: vec![sample_pricing()],
+            };
+            let failure = ModelsDevSyncResult::Failure {
+                error: "offline".into(),
+            };
+            for result in [success(), failure] {
+                assert_eq!(
+                    record_models_dev_sync_result(db, ModelCatalogSource::ModelsDev, true, result)
+                        .unwrap(),
+                    None,
+                );
+                assert_eq!(fs::read(path).unwrap(), original);
+            }
+            let count = || {
+                db.conn
+                    .lock()
+                    .unwrap()
+                    .query_row(
+                        "SELECT count(*) FROM model_pricing WHERE model_id = 'custom-model'",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .unwrap()
+            };
+            assert_eq!(count(), 0);
+            assert_eq!(
+                record_models_dev_sync_result(db, config.source, false, success()).unwrap(),
+                Some(1)
+            );
+            assert_eq!(count(), 1);
+            let file: ModelPricingFile = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert_eq!(file.models, vec![sample_pricing()]);
+            assert_eq!(file.models_dev_sync.last_sync_at, Some(456));
         });
     }
 
@@ -927,7 +1148,8 @@ mod tests {
     #[test]
     fn models_dev_decode_passes_through_plain_body() {
         let body = br#"{"schema_version":1}"#.to_vec();
-        let decoded = decode_models_dev_body(None, body.clone()).expect("pass through");
+        let decoded =
+            decode_models_dev_body(None, body.clone(), "models.dev").expect("pass through");
         assert_eq!(decoded, body);
     }
 
@@ -938,14 +1160,16 @@ mod tests {
         std::io::Write::write_all(&mut encoder, payload).expect("gzip encode");
         let compressed = encoder.finish().expect("finish gzip");
 
-        let decoded = decode_models_dev_body(Some("gzip"), compressed).expect("gunzip");
+        let decoded =
+            decode_models_dev_body(Some("gzip"), compressed, "models.dev").expect("gunzip");
         assert_eq!(decoded, payload);
     }
 
     #[test]
     fn models_dev_decode_rejects_unsupported_encoding() {
         // 不能把压缩字节当 JSON 透传给前端
-        let err = decode_models_dev_body(Some("snappy"), vec![0, 1, 2]).expect_err("reject");
+        let err = decode_models_dev_body(Some("snappy"), vec![0, 1, 2], "models.dev")
+            .expect_err("reject");
         assert!(err.contains("Unsupported models.dev content-encoding"));
     }
 
@@ -957,7 +1181,8 @@ mod tests {
         std::io::Write::write_all(&mut encoder, &payload).expect("gzip encode");
         let compressed = encoder.finish().expect("finish gzip");
 
-        let err = decode_models_dev_body(Some("gzip"), compressed).expect_err("too large");
+        let err =
+            decode_models_dev_body(Some("gzip"), compressed, "models.dev").expect_err("too large");
         assert!(err.contains("Failed to decompress models.dev response"));
     }
 }

@@ -265,7 +265,10 @@ impl ApiFormat {
                 AppType::Claude | AppType::ClaudeDesktop | AppType::Codex | AppType::GrokBuild,
                 OpenAiResponses,
             ) => Some("openai_responses"),
-            (AppType::Claude | AppType::ClaudeDesktop, GeminiNative) => Some("gemini_native"),
+            (
+                AppType::Claude | AppType::ClaudeDesktop | AppType::Codex | AppType::GrokBuild,
+                GeminiNative,
+            ) => Some("gemini_native"),
             (AppType::Codex | AppType::GrokBuild, Anthropic) => Some("anthropic"),
             (AppType::Gemini, GeminiNative) => Some("gemini_native"),
             (AppType::Agy, GeminiNative) => Some(crate::live::project::agy::WIRE_GENAI),
@@ -675,7 +678,7 @@ fn build_claude_settings(request: &DeepLinkImportRequest) -> serde_json::Value {
     // Now overwrite / fill in the standard fields from URL params. URL params
     // are authoritative because they're what the deeplink builder put on the
     // wire — for Claude these are: ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL,
-    // ANTHROPIC_MODEL, and the haiku/sonnet/opus model aliases.
+    // ANTHROPIC_MODEL, and the haiku/sonnet/opus/fable model aliases.
     env.insert(
         "ANTHROPIC_AUTH_TOKEN".to_string(),
         json!(request.api_key.clone().unwrap_or_default()),
@@ -709,6 +712,12 @@ fn build_claude_settings(request: &DeepLinkImportRequest) -> serde_json::Value {
             json!(opus_model),
         );
     }
+    if let Some(fable_model) = &request.fable_model {
+        env.insert(
+            "ANTHROPIC_DEFAULT_FABLE_MODEL".to_string(),
+            json!(fable_model),
+        );
+    }
 
     json!({ "env": env })
 }
@@ -734,6 +743,7 @@ fn fill_claude_desktop_card(
         &request.sonnet_model,
         &request.opus_model,
         &request.haiku_model,
+        &request.fable_model,
     ]
     .into_iter()
     .filter_map(trimmed)
@@ -774,6 +784,7 @@ fn fill_claude_desktop_card(
                 "ANTHROPIC_DEFAULT_SONNET_MODEL" => trimmed(&request.sonnet_model),
                 "ANTHROPIC_DEFAULT_OPUS_MODEL" => trimmed(&request.opus_model),
                 "ANTHROPIC_DEFAULT_HAIKU_MODEL" => trimmed(&request.haiku_model),
+                "ANTHROPIC_DEFAULT_FABLE_MODEL" => trimmed(&request.fable_model),
                 _ => None,
             };
             let upstream = tier.unwrap_or_else(|| primary.clone());
@@ -1521,7 +1532,7 @@ pub fn parse_and_merge_config(
         "grokbuild" => merge_grokbuild_config(&mut merged, &config_value)?,
         // Additive mode apps use JSON config directly; pass through as-is
         "openclaw" | "opencode" | "hermes" | "pi" | "mcode" | "kimi" | "dsh" | "omp"
-        | "workbuddy" => {
+        | "workbuddy" | "zcode" => {
             merge_additive_config(&mut merged, &config_value)?;
             // 从 config 里补来的地址和 Key 同样要查，让确认框当场报错
             if let Ok(app_type) = AppType::from_str(request.app.as_deref().unwrap_or("")) {
@@ -1601,6 +1612,12 @@ fn merge_claude_config(
     if request.opus_model.is_none() {
         request.opus_model = env
             .get("ANTHROPIC_DEFAULT_OPUS_MODEL")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+    }
+    if request.fable_model.is_none() {
+        request.fable_model = env
+            .get("ANTHROPIC_DEFAULT_FABLE_MODEL")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
     }
@@ -1904,8 +1921,8 @@ fn merge_additive_config(
     request: &mut DeepLinkImportRequest,
     config: &serde_json::Value,
 ) -> Result<(), AppError> {
-    // Extract api_key from config if not provided in URL. MCode / DeepSeek Harness nodes keep it
-    // under `options`, Kimi Code under `provider`.
+    // Extract api_key from config if not provided in URL. MCode / DeepSeek Harness / ZCode nodes
+    // keep it under `options`, Kimi Code under `provider`.
     if request.api_key.as_ref().is_none_or(|s| s.is_empty()) {
         if let Some(api_key) = config
             .get("apiKey")
