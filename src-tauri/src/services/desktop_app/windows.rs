@@ -5,19 +5,15 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 use super::process::{args_run_node_script, ProcessTracker, GRACEFUL_STOP_TIMEOUT};
-use super::CacheKey;
 use crate::app_config::AppType;
 use crate::desktop_app::{
-    is_display_name_of, is_windows_opencode_desktop, read_windows_uninstall_entries,
-    windows_exe_candidates_from_uninstall, windows_package_roots,
+    is_display_name_of, read_windows_uninstall_entries, windows_exe_candidates_from_uninstall,
+    windows_package_roots,
 };
-use crate::workbuddy_config::WorkBuddyEdition;
 
 const CODEX_BETA_PACKAGE: &str = "OpenAI.CodexBeta";
 const CODEX_PACKAGES: &[&str] = &["OpenAI.Codex", CODEX_BETA_PACKAGE];
 const CLAUDE_PACKAGES: &[&str] = &["Claude", "Anthropic.Claude"];
-/// OpenCode Desktop 2.6 replaced the Electron app, and with it the executable name.
-const OPENCODE_EXECUTABLES: &[&str] = &["opencode-desktop.exe", "OpenCode.exe"];
 
 // Appx activation needs the AUMID, while process control always needs an exact image path.
 #[derive(Clone, Debug)]
@@ -78,28 +74,17 @@ impl Discovery {
     }
 }
 
-pub(super) fn find_target(key: &CacheKey, home: &Path, discovery: &Discovery) -> Option<Target> {
-    match key.app {
+pub(super) fn find_target(app: &AppType, home: &Path, discovery: &Discovery) -> Option<Target> {
+    match app {
         AppType::Codex => discovery
             .appx_target(CODEX_PACKAGES)
             .or_else(|| find_codex_executable(home).map(Target::application)),
         AppType::ClaudeDesktop => find_claude_executable(home)
             .map(claude_target)
             .or_else(|| discovery.appx_target(CLAUDE_PACKAGES)),
-        AppType::OpenCode => find_opencode_application(home).map(Target::application),
         AppType::Agy => crate::agy_config::desktop_launch_target()
             .filter(|path| is_application_file(path))
             .map(Target::application),
-        AppType::Dsh => find_dsh_executable(home).map(Target::application),
-        AppType::WorkBuddy => {
-            let edition = key
-                .workbuddy_edition
-                .unwrap_or_else(crate::workbuddy_config::current_edition);
-            crate::workbuddy_config::find_windows_exe(edition)
-                .filter(|path| is_application_file(path))
-                .map(|exe| workbuddy_target(exe, edition))
-        }
-        AppType::ZCode => find_zcode_executable(home).map(Target::application),
         _ => None,
     }
 }
@@ -136,30 +121,7 @@ fn squirrel_claude_install_root(executable: &Path) -> Option<PathBuf> {
     None
 }
 
-fn workbuddy_target(executable: PathBuf, edition: WorkBuddyEdition) -> Target {
-    let install_root = workbuddy_install_root(&executable);
-    Target::with_install_root(executable, install_root, edition.windows_process_names())
-}
-
-fn workbuddy_install_root(executable: &Path) -> PathBuf {
-    let Some(parent) = executable.parent() else {
-        return executable.to_path_buf();
-    };
-    if let Some(versions_dir) = parent.parent() {
-        if versions_dir
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case("versions"))
-        {
-            if let Some(root) = versions_dir.parent() {
-                return root.to_path_buf();
-            }
-        }
-    }
-    parent.to_path_buf()
-}
-
-pub(super) fn is_current(target: &Target, key: &CacheKey) -> bool {
+pub(super) fn is_current(target: &Target, app: &AppType) -> bool {
     let path = &target.executable;
     if !is_application_file(path) {
         return false;
@@ -167,17 +129,10 @@ pub(super) fn is_current(target: &Target, key: &CacheKey) -> bool {
     if target.app_id.is_some() {
         return true;
     }
-    match key.app {
+    match app {
         AppType::Codex => has_image_name(path, "Codex.exe") && has_codex_resources(path),
         AppType::ClaudeDesktop => has_image_name(path, "Claude.exe"),
-        AppType::OpenCode => is_windows_opencode_desktop(path),
         AppType::Agy => !path.parent().is_some_and(crate::desktop_app::is_vscode_ide),
-        AppType::Dsh => has_image_name(path, "DeepSeek Harness.exe"),
-        AppType::WorkBuddy => target
-            .extra_process_names
-            .iter()
-            .any(|name| has_image_name(path, name)),
-        AppType::ZCode => has_image_name(path, "ZCode.exe"),
         _ => false,
     }
 }
@@ -194,15 +149,15 @@ fn has_image_name(path: &Path, name: &str) -> bool {
         .is_some_and(|file| file.eq_ignore_ascii_case(OsStr::new(name)))
 }
 
-pub(super) fn is_running(target: &Target, key: &CacheKey) -> Result<bool, String> {
-    let mut matcher = ProcessMatcher::new(target, key).ok_or("Invalid desktop executable")?;
+pub(super) fn is_running(target: &Target, app: &AppType) -> Result<bool, String> {
+    let mut matcher = ProcessMatcher::new(target, app).ok_or("Invalid desktop executable")?;
     Ok(!matcher.matching_pids()?.is_empty())
 }
 
-pub(super) fn stop(target: &Target, key: &CacheKey, label: &str) -> Result<(), String> {
+pub(super) fn stop(target: &Target, app: &AppType, label: &str) -> Result<(), String> {
     let mut matcher =
-        ProcessMatcher::new(target, key).ok_or_else(|| format!("Invalid {label} executable"))?;
-    ensure_current(target, key, label)?;
+        ProcessMatcher::new(target, app).ok_or_else(|| format!("Invalid {label} executable"))?;
+    ensure_current(target, app, label)?;
     let mut remaining = matcher.matching_pids()?;
     if remaining.is_empty() {
         return Ok(());
@@ -215,7 +170,7 @@ pub(super) fn stop(target: &Target, key: &CacheKey, label: &str) -> Result<(), S
     }
 
     // Recheck the installation and each image through the handle used for termination.
-    ensure_current(target, key, label)?;
+    ensure_current(target, app, label)?;
     for &process_id in &remaining {
         matcher.terminate_matching_process(process_id);
     }
@@ -234,8 +189,8 @@ pub(super) fn stop(target: &Target, key: &CacheKey, label: &str) -> Result<(), S
     ))
 }
 
-fn ensure_current(target: &Target, key: &CacheKey, label: &str) -> Result<(), String> {
-    if is_current(target, key) {
+fn ensure_current(target: &Target, app: &AppType, label: &str) -> Result<(), String> {
+    if is_current(target, app) {
         Ok(())
     } else {
         Err(format!("{label} desktop executable is no longer available"))
@@ -318,127 +273,6 @@ fn find_claude_executable(home: &Path) -> Option<PathBuf> {
             .map(|root| root.join("Claude/Claude.exe")),
     )
     .find(|path| is_application_file(path))
-}
-
-fn find_opencode_application(home: &Path) -> Option<PathBuf> {
-    for entry in read_windows_uninstall_entries(|name| {
-        is_display_name_of(name, "OpenCode") || is_display_name_of(name, "OpenCode Desktop")
-    }) {
-        for candidate in windows_exe_candidates_from_uninstall(&entry, OPENCODE_EXECUTABLES) {
-            if is_application_file(&candidate) && is_windows_opencode_desktop(&candidate) {
-                return Some(candidate);
-            }
-        }
-    }
-    find_opencode_application_in_roots(&local_app_data(home), &program_files_roots())
-}
-
-fn find_opencode_application_in_roots(
-    local_app_data: &Path,
-    program_files_roots: &[PathBuf],
-) -> Option<PathBuf> {
-    [
-        "Programs/ai.opencode.desktop/opencode-desktop.exe",
-        // 2.6 can stay in the folder of the Electron app it replaced.
-        "Programs/@opencode-aidesktop/opencode-desktop.exe",
-        "Programs/@opencode-aidesktop/OpenCode.exe",
-        "Programs/OpenCode/OpenCode.exe",
-        "OpenCode/OpenCode.exe",
-    ]
-    .into_iter()
-    .map(|relative| local_app_data.join(relative))
-    .chain(program_files_roots.iter().flat_map(|root| {
-        [
-            root.join("@opencode-aidesktop/OpenCode.exe"),
-            root.join("OpenCode/OpenCode.exe"),
-        ]
-    }))
-    .find(|path| is_application_file(path) && is_windows_opencode_desktop(path))
-}
-
-fn find_dsh_executable(home: &Path) -> Option<PathBuf> {
-    for entry in read_windows_uninstall_entries(|name| is_display_name_of(name, "DeepSeek Harness"))
-    {
-        for candidate in windows_exe_candidates_from_uninstall(&entry, &["DeepSeek Harness.exe"]) {
-            if is_application_file(&candidate) {
-                return Some(candidate);
-            }
-        }
-    }
-    find_dsh_executable_in_roots(
-        &local_app_data(home),
-        &program_files_roots(),
-        &scoop_roots(home),
-    )
-}
-
-fn find_dsh_executable_in_roots(
-    local_app_data: &Path,
-    program_files_roots: &[PathBuf],
-    scoop_roots: &[PathBuf],
-) -> Option<PathBuf> {
-    for scoop_root in scoop_roots {
-        let apps_dir = scoop_root.join("apps");
-        if let Ok(entries) = std::fs::read_dir(&apps_dir) {
-            for entry in entries.flatten() {
-                let candidate = entry.path().join("current").join("DeepSeek Harness.exe");
-                if is_application_file(&candidate) {
-                    return Some(candidate);
-                }
-            }
-        }
-    }
-    [
-        local_app_data.join("Programs/DeepSeek Harness/DeepSeek Harness.exe"),
-        local_app_data.join("DeepSeek Harness/DeepSeek Harness.exe"),
-    ]
-    .into_iter()
-    .chain(
-        program_files_roots
-            .iter()
-            .map(|root| root.join("DeepSeek Harness/DeepSeek Harness.exe")),
-    )
-    .find(|path| is_application_file(path))
-}
-
-fn find_zcode_executable(home: &Path) -> Option<PathBuf> {
-    for entry in read_windows_uninstall_entries(|name| is_display_name_of(name, "ZCode")) {
-        for candidate in windows_exe_candidates_from_uninstall(&entry, &["ZCode.exe"]) {
-            if is_application_file(&candidate) {
-                return Some(candidate);
-            }
-        }
-    }
-    find_zcode_executable_in_roots(&local_app_data(home), &program_files_roots())
-}
-
-fn find_zcode_executable_in_roots(
-    local_app_data: &Path,
-    program_files_roots: &[PathBuf],
-) -> Option<PathBuf> {
-    [
-        local_app_data.join("Programs/ZCode/ZCode.exe"),
-        local_app_data.join("ZCode/ZCode.exe"),
-    ]
-    .into_iter()
-    .chain(
-        program_files_roots
-            .iter()
-            .map(|root| root.join("ZCode/ZCode.exe")),
-    )
-    .find(|path| is_application_file(path))
-}
-
-fn scoop_roots(home: &Path) -> Vec<PathBuf> {
-    let mut roots = Vec::new();
-    if let Some(scoop) = std::env::var_os("SCOOP").filter(|v| !v.is_empty()) {
-        roots.push(PathBuf::from(scoop));
-    }
-    let default_scoop = home.join("scoop");
-    if !roots.contains(&default_scoop) {
-        roots.push(default_scoop);
-    }
-    roots
 }
 
 fn local_app_data(home: &Path) -> PathBuf {
@@ -710,8 +544,8 @@ fn push_unique_wide_path(list: &mut Vec<Vec<u16>>, path: &Path, trailing_sep: bo
 }
 
 impl ProcessMatcher {
-    fn new(target: &Target, key: &CacheKey) -> Option<Self> {
-        let is_expected_app = match (&target.app_id, &key.app) {
+    fn new(target: &Target, app: &AppType) -> Option<Self> {
+        let is_expected_app = match (&target.app_id, app) {
             (Some(id), AppType::Codex) => {
                 desktop_package_name(id).is_some_and(|name| CODEX_PACKAGES.contains(&name))
             }
@@ -1060,49 +894,14 @@ mod tests {
     }
 
     #[test]
-    fn detects_dsh_via_scoop_and_zcode_via_standard_dir() {
+    fn rejects_a_standalone_codex_cli_binary() {
         let tmp = tempfile::tempdir().unwrap();
         let local = tmp.path().join("local");
-        let scoop = tmp.path().join("scoop");
-        let dsh_exe = write_file(
-            &scoop,
-            "apps/deepseek-harness-pre/current/DeepSeek Harness.exe",
-            "",
-        );
-        assert_eq!(
-            find_dsh_executable_in_roots(&local, &[], &[scoop]),
-            Some(dsh_exe)
-        );
-
-        let zcode_exe = write_file(&local, "Programs/ZCode/ZCode.exe", "");
-        assert_eq!(find_zcode_executable_in_roots(&local, &[]), Some(zcode_exe));
-    }
-
-    #[test]
-    fn rejects_standalone_codex_and_opencode_cli_binaries() {
-        let tmp = tempfile::tempdir().unwrap();
-        let local = tmp.path().join("local");
-        write_file(&local, "Programs/OpenAI/Codex/Codex.exe", "");
+        let gui = write_file(&local, "Programs/OpenAI/Codex/Codex.exe", "");
         assert!(find_codex_executable_in_roots(&local, &[]).is_none());
 
-        write_file(&local, "Programs/OpenCode/OpenCode.exe", "");
-        assert!(find_opencode_application_in_roots(&local, &[]).is_none());
-
-        let gui = write_file(&local, "Programs/OpenCode/OpenCode.exe", "");
-        write_file(&local, "Programs/OpenCode/resources/app.asar", "");
-        assert_eq!(find_opencode_application_in_roots(&local, &[]), Some(gui));
-
-        for folder in ["@opencode-aidesktop", "ai.opencode.desktop"] {
-            let native = write_file(
-                &local,
-                &format!("Programs/{folder}/opencode-desktop.exe"),
-                "",
-            );
-            assert_eq!(
-                find_opencode_application_in_roots(&local, &[]),
-                Some(native)
-            );
-        }
+        write_file(&local, "Programs/OpenAI/Codex/resources/app.asar", "");
+        assert_eq!(find_codex_executable_in_roots(&local, &[]), Some(gui));
     }
 
     #[test]
@@ -1112,30 +911,6 @@ mod tests {
             OwnedHandle::open(PROCESS_QUERY_LIMITED_INFORMATION, std::process::id()).unwrap();
         let expected: Vec<String> = std::env::args().collect();
         assert_eq!(process_args(handle.0), Some(expected));
-    }
-
-    #[test]
-    fn workbuddy_matcher_isolates_cn_and_global_install_roots() {
-        let tmp = tempfile::tempdir().unwrap();
-        let cn_launcher = write_file(tmp.path(), "WorkBuddy/WorkBuddy.exe", "");
-        let cn_app = write_file(
-            tmp.path(),
-            "WorkBuddy/versions/5.12.1/WorkBuddy-app.exe",
-            "",
-        );
-        let global_app = write_file(tmp.path(), "WorkBuddyAI/WorkBuddyAI.exe", "");
-
-        let target = workbuddy_target(cn_app.clone(), WorkBuddyEdition::Cn);
-        assert_eq!(target.install_root, Some(tmp.path().join("WorkBuddy")));
-
-        let key = CacheKey {
-            app: AppType::WorkBuddy,
-            workbuddy_edition: Some(WorkBuddyEdition::Cn),
-        };
-        let matcher = ProcessMatcher::new(&target, &key).unwrap();
-        assert!(matcher.image_slice_matches(&wide_normalized(&cn_launcher)));
-        assert!(matcher.image_slice_matches(&wide_normalized(&cn_app)));
-        assert!(!matcher.image_slice_matches(&wide_normalized(&global_app)));
     }
 
     #[test]
@@ -1151,11 +926,7 @@ mod tests {
             Some(tmp.path().join("AnthropicClaude"))
         );
 
-        let key = CacheKey {
-            app: AppType::ClaudeDesktop,
-            workbuddy_edition: None,
-        };
-        let matcher = ProcessMatcher::new(&target, &key).unwrap();
+        let matcher = ProcessMatcher::new(&target, &AppType::ClaudeDesktop).unwrap();
         assert!(matcher.image_slice_matches(&wide_normalized(&stub)));
         assert!(matcher.image_slice_matches(&wide_normalized(&versioned)));
         assert!(!matcher.image_slice_matches(&wide_normalized(&unrelated)));

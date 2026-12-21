@@ -404,28 +404,27 @@ describe("useAddProviderMutation", () => {
     expect(toastMocks.warning).not.toHaveBeenCalled();
   });
 
-  it("attaches desktop restart action and hint only when backend reports clientConfigChanged and restartToApply is enabled", async () => {
+  it("attaches desktop restart action and hint only when the backend changed the config of an app with a desktop client", async () => {
     server.use(
       http.post("http://tauri.local/get_desktop_app_status", () =>
         HttpResponse.json({
           supported: true,
           installed: true,
           running: false,
-          displayName: "DeepSeek Harness",
+          displayName: "Codex",
         }),
       ),
     );
 
     apiMocks.add.mockResolvedValueOnce({ clientConfigChanged: true });
     const { wrapper } = createWrapper();
-    const { result } = renderHook(() => useAddProviderMutation("dsh"), {
+    const { result } = renderHook(() => useAddProviderMutation("codex"), {
       wrapper,
     });
 
     await act(async () => {
       await result.current.mutateAsync({
-        name: "DSH Live",
-        providerKey: "dsh-live",
+        name: "Codex First",
         settingsConfig: {},
       });
     });
@@ -447,9 +446,7 @@ describe("useAddProviderMutation", () => {
 
     await act(async () => {
       await result.current.mutateAsync({
-        name: "DSH Saved Only",
-        providerKey: "dsh-saved-only",
-        addToLive: false,
+        name: "Codex Second",
         settingsConfig: {},
       });
     });
@@ -462,15 +459,14 @@ describe("useAddProviderMutation", () => {
 
     toastMocks.success.mockClear();
     apiMocks.add.mockResolvedValueOnce({ clientConfigChanged: true });
-    const { result: wbResult } = renderHook(
-      () => useAddProviderMutation("workbuddy"),
+    const { result: geminiResult } = renderHook(
+      () => useAddProviderMutation("gemini"),
       { wrapper },
     );
 
     await act(async () => {
-      await wbResult.current.mutateAsync({
-        name: "WorkBuddy Hot Reload",
-        providerKey: "wb-live",
+      await geminiResult.current.mutateAsync({
+        name: "Gemini First",
         settingsConfig: {},
       });
     });

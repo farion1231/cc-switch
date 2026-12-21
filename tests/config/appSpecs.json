@@ -50,8 +50,8 @@
     "localProxy": false,
     "routeMode": false,
     "stack": false,
-    "desktopApp": true,
-    "restartToApply": true
+    "desktopApp": false,
+    "restartToApply": false
   },
   {
     "id": "openclaw",
@@ -104,8 +104,8 @@
     "localProxy": false,
     "routeMode": false,
     "stack": false,
-    "desktopApp": true,
-    "restartToApply": true
+    "desktopApp": false,
+    "restartToApply": false
   },
   {
     "id": "agy",
@@ -140,7 +140,7 @@
     "localProxy": false,
     "routeMode": false,
     "stack": false,
-    "desktopApp": true,
+    "desktopApp": false,
     "restartToApply": false
   },
   {
@@ -158,8 +158,8 @@
     "localProxy": false,
     "routeMode": false,
     "stack": false,
-    "desktopApp": true,
-    "restartToApply": true
+    "desktopApp": false,
+    "restartToApply": false
   },
   {
     "id": "qoder",

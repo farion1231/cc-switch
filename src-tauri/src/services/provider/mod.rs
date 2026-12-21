@@ -180,7 +180,18 @@ impl EditorSaveKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderMutationResult {
+    /// 客户端文件改了没有，前端据此提示重启。累加式应用不提示重启，一律报 `false`。
     pub client_config_changed: bool,
+}
+
+impl ProviderMutationResult {
+    const UNCHANGED: Self = Self {
+        client_config_changed: false,
+    };
+
+    fn additive<T>(_: T) -> Self {
+        Self::UNCHANGED
+    }
 }
 
 /// Provider business logic service
@@ -6457,25 +6468,16 @@ impl ProviderService {
             ));
         }
         if app_type == AppType::Pi {
-            pi::add(state, provider, add_to_live)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: add_to_live,
-            });
+            return pi::add(state, provider, add_to_live).map(ProviderMutationResult::additive);
         }
         if app_type == AppType::Qoder {
-            qoder::add(state, provider, add_to_live)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: add_to_live,
-            });
+            return qoder::add(state, provider, add_to_live).map(ProviderMutationResult::additive);
         }
         // CodeBuddy 官方登录卡只绑定账号，永远不写进 models.json
         let add_to_live = add_to_live && !Self::is_codebuddy_official(&app_type, &provider);
 
         if app_type == AppType::Omp {
-            omp::add(state, provider, add_to_live)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: add_to_live,
-            });
+            return omp::add(state, provider, add_to_live).map(ProviderMutationResult::additive);
         }
 
         let mut provider = provider;
@@ -6518,10 +6520,8 @@ impl ProviderService {
                     provider.id
                 )));
             }
-            Self::save_native_provider(state, &app_type, &provider, add_to_live, true)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: add_to_live,
-            });
+            return Self::save_native_provider(state, &app_type, &provider, add_to_live, true)
+                .map(ProviderMutationResult::additive);
         }
 
         // 还没有当前供应商时这一家会被写进 live：和进入代理、切换互斥（同 `update`）。
@@ -6533,9 +6533,7 @@ impl ProviderService {
         {
             Self::set_provider_live_config_managed(&mut provider, false);
             state.db.save_provider(&app_type, &provider)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: false,
-            });
+            return Ok(ProviderMutationResult::UNCHANGED);
         }
 
         // WorkBuddy: models.json may refuse the entries (model ID owned by someone else);
@@ -6548,9 +6546,7 @@ impl ProviderService {
                 }
                 return Err(error);
             }
-            return Ok(ProviderMutationResult {
-                client_config_changed: true,
-            });
+            return Ok(ProviderMutationResult::UNCHANGED);
         }
 
         // 累加式写 live 失败（如配置文件解析不了）时要撤回这一行，先记下原来的
@@ -6581,25 +6577,19 @@ impl ProviderService {
             {
                 // Do not auto-enable newly added OMO / OMO Slim providers.
                 // Users must explicitly switch/apply an OMO provider to activate it.
-                return Ok(ProviderMutationResult {
-                    client_config_changed: false,
-                });
+                return Ok(ProviderMutationResult::UNCHANGED);
             }
             if !add_to_live {
-                return Ok(ProviderMutationResult {
-                    client_config_changed: false,
-                });
+                return Ok(ProviderMutationResult::UNCHANGED);
             }
-            Self::keep_row_if_written(
+            return Self::keep_row_if_written(
                 state,
                 &app_type,
                 &provider.id,
                 existing_row.as_ref(),
                 write_live_for_state(state, &app_type, &provider),
-            )?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: true,
-            });
+            )
+            .map(ProviderMutationResult::additive);
         }
 
         // For other apps: Check if sync is needed (if this is current provider, or no current provider)
@@ -6666,9 +6656,7 @@ impl ProviderService {
             });
         }
 
-        Ok(ProviderMutationResult {
-            client_config_changed: false,
-        })
+        Ok(ProviderMutationResult::UNCHANGED)
     }
 
     /// 新增 Codex 供应商。还没有当前供应商时，它就是第一个：行、live 和指针一起提交，
@@ -6685,9 +6673,7 @@ impl ProviderService {
         )?;
         if current.is_some() {
             state.db.save_provider(&app_type, &provider)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: false,
-            });
+            return Ok(ProviderMutationResult::UNCHANGED);
         }
 
         // 行有问题（会把官方登录发给第三方等）在存行之前就拒绝。
@@ -7222,24 +7208,16 @@ impl ProviderService {
             }
         }
         if app_type == AppType::Pi {
-            pi::update(state, original_id, provider)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: false,
-            });
+            return pi::update(state, original_id, provider).map(ProviderMutationResult::additive);
         }
 
         if app_type == AppType::Omp {
-            omp::update(state, original_id, provider)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: false,
-            });
+            return omp::update(state, original_id, provider).map(ProviderMutationResult::additive);
         }
 
         if app_type == AppType::Qoder {
-            qoder::update(state, original_id, provider)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: false,
-            });
+            return qoder::update(state, original_id, provider)
+                .map(ProviderMutationResult::additive);
         }
 
         let original_id = original_id.unwrap_or(provider.id.as_str()).to_string();
@@ -7334,9 +7312,7 @@ impl ProviderService {
                 crate::settings::set_current_provider(&app_type, Some(provider.id.as_str()))?;
             }
 
-            return Ok(ProviderMutationResult {
-                client_config_changed: false,
-            });
+            return Ok(ProviderMutationResult::UNCHANGED);
         }
 
         // Additive mode apps (OpenCode, OpenClaw): only sync to live when the provider
@@ -7373,18 +7349,14 @@ impl ProviderService {
                     }
                     return Err(err);
                 }
-                return Ok(ProviderMutationResult {
-                    client_config_changed: is_current,
-                });
+                return Ok(ProviderMutationResult::UNCHANGED);
             }
             if app_type == AppType::WorkBuddy
                 && crate::workbuddy_config::is_official_provider(&provider)
             {
                 Self::set_provider_live_config_managed(&mut provider, false);
                 state.db.save_provider(&app_type, &provider)?;
-                return Ok(ProviderMutationResult {
-                    client_config_changed: false,
-                });
+                return Ok(ProviderMutationResult::UNCHANGED);
             }
             let live_config_managed = !Self::is_codebuddy_official(&app_type, &provider)
                 && Self::check_live_config_exists(
@@ -7409,16 +7381,14 @@ impl ProviderService {
                     | AppType::Codebuddy
                     | AppType::Copilot
             ) {
-                Self::save_native_provider(
+                return Self::save_native_provider(
                     state,
                     &app_type,
                     &provider,
                     live_config_managed,
                     false,
-                )?;
-                return Ok(ProviderMutationResult {
-                    client_config_changed: live_config_managed,
-                });
+                )
+                .map(ProviderMutationResult::additive);
             }
 
             // WorkBuddy's write can be refused (a model ID owned by someone else in
@@ -7427,20 +7397,16 @@ impl ProviderService {
             if app_type == AppType::WorkBuddy && live_config_managed {
                 write_live_for_state(state, &app_type, &provider)?;
                 state.db.save_provider(&app_type, &provider)?;
-                return Ok(ProviderMutationResult {
-                    client_config_changed: true,
-                });
+                return Ok(ProviderMutationResult::UNCHANGED);
             }
             if app_type == AppType::OpenCode {
-                Self::update_opencode(
+                return Self::update_opencode(
                     state,
                     &provider,
                     existing_provider.as_ref(),
                     live_config_managed,
-                )?;
-                return Ok(ProviderMutationResult {
-                    client_config_changed: live_config_managed,
-                });
+                )
+                .map(ProviderMutationResult::additive);
             }
 
             // Save to database after live-config presence is resolved so parse errors
@@ -7448,14 +7414,10 @@ impl ProviderService {
             state.db.save_provider(&app_type, &provider)?;
 
             if !live_config_managed {
-                return Ok(ProviderMutationResult {
-                    client_config_changed: false,
-                });
+                return Ok(ProviderMutationResult::UNCHANGED);
             }
             write_live_for_state(state, &app_type, &provider)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: true,
-            });
+            return Ok(ProviderMutationResult::UNCHANGED);
         }
 
         // For other apps: 是否是直连指针那家。代理模式下是不是代理路由或 Stack 名单里的一家，
@@ -7533,9 +7495,7 @@ impl ProviderService {
         let mode = crate::mode::current::mode_state(&app_type);
         if !mode.is_proxy() && !is_direct_current {
             state.db.save_provider(&app_type, provider)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: false,
-            });
+            return Ok(ProviderMutationResult::UNCHANGED);
         }
         if !mode.is_proxy() {
             codex_direct::preflight(state.db.as_ref(), provider)?;
@@ -7711,24 +7671,16 @@ impl ProviderService {
     ) -> Result<ProviderMutationResult, AppError> {
         if state.db.get_unreadable_provider(&app_type, id)?.is_some() {
             Self::delete_unreadable(state, &app_type, id)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: false,
-            });
+            return Ok(ProviderMutationResult::UNCHANGED);
         }
         if app_type == AppType::Pi {
-            pi::delete(state, id)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: false,
-            });
+            return pi::delete(state, id).map(ProviderMutationResult::additive);
         }
         if matches!(app_type, AppType::Dsh) {
-            let was_in_live = crate::dsh_config::provider_key_exists(id)?;
-            crate::dsh_config::save_and_commit(id, None, false, || {
+            return crate::dsh_config::save_and_commit(id, None, false, || {
                 state.db.delete_provider(&app_type, id)
-            })?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: was_in_live,
-            });
+            })
+            .map(ProviderMutationResult::additive);
         }
         if app_type == AppType::Copilot {
             // 官方卡不在文件里；自带模型卡连同 providers.json 里的条目一起删（默认那家拒绝）。
@@ -7737,17 +7689,15 @@ impl ProviderService {
                 .get_provider_by_id(id, &AppType::Copilot)?
                 .is_some_and(|row| copilot_direct::is_official(&row));
             if official {
-                state.db.delete_provider(&AppType::Copilot, id)?;
-                return Ok(ProviderMutationResult {
-                    client_config_changed: false,
-                });
+                return state
+                    .db
+                    .delete_provider(&AppType::Copilot, id)
+                    .map(ProviderMutationResult::additive);
             }
-            crate::copilot_config::save_and_commit(id, None, false, || {
-                state.db.delete_provider(&app_type, id)
-            })?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: false,
-            });
+            return crate::copilot_config::save_and_commit(id, None, false, || {
+                state.db.delete_provider(&AppType::Copilot, id)
+            })
+            .map(ProviderMutationResult::additive);
         }
         if app_type == AppType::Kimi {
             Self::ensure_kimi_provider_editable(id)?;
@@ -7764,22 +7714,14 @@ impl ProviderService {
                     log::warn!("[Kimi] 删除卡片后清理凭据失败: {error}");
                 }
             }
-            return Ok(ProviderMutationResult {
-                client_config_changed: false,
-            });
+            return Ok(ProviderMutationResult::UNCHANGED);
         }
 
         if app_type == AppType::Omp {
-            omp::delete(state, id)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: false,
-            });
+            return omp::delete(state, id).map(ProviderMutationResult::additive);
         }
         if app_type == AppType::Qoder {
-            qoder::delete(state, id)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: false,
-            });
+            return qoder::delete(state, id).map(ProviderMutationResult::additive);
         }
 
         // Additive mode apps - no current provider concept
@@ -7816,9 +7758,7 @@ impl ProviderService {
                         }
                         return Err(err);
                     }
-                    return Ok(ProviderMutationResult {
-                        client_config_changed: was_current,
-                    });
+                    return Ok(ProviderMutationResult::UNCHANGED);
                 }
             }
 
@@ -7841,23 +7781,19 @@ impl ProviderService {
                     crate::workbuddy_config::remove_provider_from_all_editions(id)?;
                 }
                 state.db.delete_provider(&app_type, id)?;
-                return Ok(ProviderMutationResult {
-                    client_config_changed: false,
-                });
+                return Ok(ProviderMutationResult::UNCHANGED);
             }
             let codebuddy_official = existing
                 .as_ref()
                 .is_some_and(|provider| Self::is_codebuddy_official(&app_type, provider));
-            let was_in_live = !workbuddy_official
+            if !workbuddy_official
                 && !codebuddy_official
-                && Self::check_live_config_exists(&app_type, id, live_managed)?;
-            if was_in_live {
+                && Self::check_live_config_exists(&app_type, id, live_managed)?
+            {
                 remove_provider_from_live(&app_type, id)?;
             }
             state.db.delete_provider(&app_type, id)?;
-            return Ok(ProviderMutationResult {
-                client_config_changed: was_in_live,
-            });
+            return Ok(ProviderMutationResult::UNCHANGED);
         }
 
         // For other apps: 本地记录、DB、代理路由任何一处指着它都不能删。
@@ -9967,11 +9903,11 @@ mod client_config_changed_tests {
 
     #[test]
     #[serial_test::serial]
-    fn opencode_mutations_report_client_config_changed_only_for_live_managed_cards() {
+    fn additive_apps_never_report_client_config_changed() {
         let (_home, state) = test_state();
-        let db_only = Provider::with_id(
-            "oc-db".into(),
-            "OpenCode DB Only".into(),
+        let card = Provider::with_id(
+            "oc-live".into(),
+            "OpenCode Live".into(),
             json!({
                 "npm": "@ai-sdk/openai",
                 "options": { "baseURL": "https://example.invalid/v1", "apiKey": "sk-1" },
@@ -9979,57 +9915,14 @@ mod client_config_changed_tests {
             }),
             None,
         );
-        let db_add =
-            ProviderService::add_with_outcome(&state, AppType::OpenCode, db_only.clone(), false)
-                .expect("add db-only opencode");
-        assert!(!db_add.client_config_changed);
-
-        let mut db_edited = db_only.clone();
-        db_edited.name = "DB Edited".into();
-        let db_update = ProviderService::update_from_editor_with_outcome(
-            &state,
-            AppType::OpenCode,
-            None,
-            db_edited,
-            None,
-        )
-        .expect("update db-only opencode");
-        assert!(!db_update.client_config_changed);
-
-        let db_delete = ProviderService::delete_with_outcome(&state, AppType::OpenCode, "oc-db")
-            .expect("delete db-only opencode");
-        assert!(!db_delete.client_config_changed);
-
-        let live_card = Provider::with_id(
-            "oc-live".into(),
-            "OpenCode Live".into(),
-            json!({
-                "npm": "@ai-sdk/openai",
-                "options": { "baseURL": "https://example.invalid/v1", "apiKey": "sk-2" },
-                "models": { "m1": { "name": "m1" } }
-            }),
-            None,
-        );
-        let live_add =
-            ProviderService::add_with_outcome(&state, AppType::OpenCode, live_card.clone(), true)
-                .expect("add live opencode");
-        assert!(live_add.client_config_changed);
-
-        let mut live_edited = live_card.clone();
-        live_edited.name = "Live Edited".into();
-        let live_update = ProviderService::update_from_editor_with_outcome(
-            &state,
-            AppType::OpenCode,
-            None,
-            live_edited,
-            None,
-        )
-        .expect("update live opencode");
-        assert!(live_update.client_config_changed);
-
-        let live_delete =
-            ProviderService::delete_with_outcome(&state, AppType::OpenCode, "oc-live")
-                .expect("delete live opencode");
-        assert!(live_delete.client_config_changed);
+        let app = AppType::OpenCode;
+        let added =
+            ProviderService::add_with_outcome(&state, app.clone(), card.clone(), true).unwrap();
+        let updated =
+            ProviderService::update_with_outcome(&state, app.clone(), None, card).unwrap();
+        let deleted = ProviderService::delete_with_outcome(&state, app, "oc-live").unwrap();
+        for result in [added, updated, deleted] {
+            assert!(!result.client_config_changed);
+        }
     }
 }

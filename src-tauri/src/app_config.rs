@@ -363,9 +363,10 @@ pub struct AppSpec {
     pub route_mode: bool,
     /// 支持 Stack 模式（`mode::stack`）
     pub stack: bool,
-    /// 支持桌面端安装探测与优雅重启
+    /// 支持桌面端安装探测与优雅重启（只给改了配置必须重启的桌面版做）
     pub desktop_app: bool,
-    /// 改写客户端配置后需要重启客户端才能生效（热加载配置的应用如 WorkBuddy 为 false）
+    /// 改写客户端配置后要提示重启才能生效。累加式一律为 false：DSH、ZCode、WorkBuddy 和
+    /// OpenCode 2.x 会自己重读配置；OpenCode 1.x 不会，由用户自己重启
     pub restart_to_apply: bool,
 }
 
@@ -424,8 +425,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
-                desktop_app: true,
-                restart_to_apply: true,
+                desktop_app: false,
+                restart_to_apply: false,
             },
             AppType::OpenClaw => AppSpec {
                 id: "openclaw",
@@ -478,8 +479,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
-                desktop_app: true,
-                restart_to_apply: true,
+                desktop_app: false,
+                restart_to_apply: false,
             },
             AppType::Agy => AppSpec {
                 id: "agy",
@@ -514,7 +515,7 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
-                desktop_app: true,
+                desktop_app: false,
                 restart_to_apply: false,
             },
             AppType::Codebuddy => AppSpec {
@@ -532,8 +533,8 @@ impl AppType {
                 local_proxy: false,
                 route_mode: false,
                 stack: false,
-                desktop_app: true,
-                restart_to_apply: true,
+                desktop_app: false,
+                restart_to_apply: false,
             },
             // 国际版、国内版是同一个应用，按设备设置 `qoderEdition` 选数据目录和 CLI。
             // 累加式（同 Kimi）：卡片存库，「添加」写进所选版本 settings.json 的 providers。

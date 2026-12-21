@@ -6,15 +6,11 @@ import { server } from "../msw/server";
 const TAURI_ENDPOINT = "http://tauri.local";
 
 describe("desktopAppApi", () => {
-  it("declares all 7 compatible desktop applications", () => {
+  it("covers only the desktop apps that must restart to apply a change", () => {
     expect([...DESKTOP_CAPABLE_APPS].sort()).toEqual([
       "agy",
       "claude-desktop",
       "codex",
-      "dsh",
-      "opencode",
-      "workbuddy",
-      "zcode",
     ]);
   });
 
@@ -56,14 +52,14 @@ describe("desktopAppApi", () => {
       displayName: "Codex",
     });
 
-    await desktopAppApi.restart("dsh");
+    await desktopAppApi.restart("agy");
 
     expect(calls).toEqual([
       {
         url: "get_desktop_app_status",
         body: { app: "codex", forceRefresh: true },
       },
-      { url: "restart_desktop_app", body: { app: "dsh" } },
+      { url: "restart_desktop_app", body: { app: "agy" } },
     ]);
   });
 });

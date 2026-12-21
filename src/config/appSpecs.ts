@@ -44,9 +44,9 @@ export interface AppCaps {
   editorView: boolean;
   /** 官方卡能查订阅额度（后端 `get_subscription_quota`） */
   officialSubscription: boolean;
-  /** 支持桌面端安装探测与优雅重启（后端 `AppSpec::desktop_app`） */
+  /** 支持桌面端安装探测与优雅重启，只给改了配置必须重启的桌面版做（后端 `AppSpec::desktop_app`） */
   desktopApp: boolean;
-  /** 改写客户端配置后需要重启客户端才能生效（后端 `AppSpec::restart_to_apply`） */
+  /** 改写客户端配置后要提示重启才能生效，累加式一律为 false（后端 `AppSpec::restart_to_apply`） */
   restartToApply: boolean;
 }
 
@@ -145,8 +145,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
-    desktopApp: true,
-    restartToApply: true,
+    desktopApp: false,
+    restartToApply: false,
   },
   openclaw: {
     localProxy: false,
@@ -241,8 +241,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
-    desktopApp: true,
-    restartToApply: true,
+    desktopApp: false,
+    restartToApply: false,
   },
   agy: {
     localProxy: true,
@@ -305,7 +305,7 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
-    desktopApp: true,
+    desktopApp: false,
     restartToApply: false,
   },
   codebuddy: {
@@ -337,8 +337,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
-    desktopApp: true,
-    restartToApply: true,
+    desktopApp: false,
+    restartToApply: false,
   },
   // Qoder CLI：国际版 / 国内版是同一个应用，设置里的 qoderEdition 决定读写哪个目录。
   // 累加式：卡片「添加」写进当前版本 settings.json 的 providers；官方账号卡一号一张，添加＝切号。

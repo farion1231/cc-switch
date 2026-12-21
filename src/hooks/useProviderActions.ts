@@ -347,25 +347,9 @@ export function useProviderActions(
             closeButton: true,
             ...splitExtras,
           };
-          const directNeedsRestart =
-            activeApp === "codex" ||
-            activeApp === "claude-desktop" ||
-            activeApp === "agy";
-          const routeNeedsRestart = result?.route
-            ? routeSwitchNeedsRestart(result.route, activeApp)
-            : false;
-          const additiveNeedsRestart =
-            !result?.route &&
-            appHas(activeApp, "additive") &&
-            activeApp !== "hermes" &&
-            activeApp !== "kimi" &&
-            appHas(activeApp, "desktopApp") &&
-            appHas(activeApp, "restartToApply");
           if (
             appHas(activeApp, "desktopApp") &&
-            appHas(activeApp, "restartToApply") &&
-            ((result?.route ? routeNeedsRestart : directNeedsRestart) ||
-              additiveNeedsRestart)
+            (!result?.route || routeSwitchNeedsRestart(result.route, activeApp))
           ) {
             showDesktopRestartableToast({
               app: activeApp,
@@ -374,7 +358,6 @@ export function useProviderActions(
               options: toastOptions,
               queryClient,
               requireRunning: false,
-              appendRestartHint: additiveNeedsRestart,
             });
           } else {
             toast.success(message, toastOptions);
@@ -486,17 +469,12 @@ export function useProviderActions(
         await queryClient.invalidateQueries({
           queryKey: ["opencodeDefaultModel"],
         });
-        showDesktopRestartableToast({
-          app: "opencode",
-          message: t("notifications.openclawDefaultModelSet", {
+        toast.success(
+          t("notifications.openclawDefaultModelSet", {
             defaultValue: "已设为默认模型",
           }),
-          t,
-          options: { closeButton: true },
-          queryClient,
-          requireRunning: false,
-          appendRestartHint: true,
-        });
+          { closeButton: true },
+        );
       } catch (error) {
         toast.error(
           extractErrorMessage(error) ||

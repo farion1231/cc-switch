@@ -1,8 +1,6 @@
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use super::process::{env_selects_node_mode, ProcessTracker, GRACEFUL_STOP_TIMEOUT};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-use super::CacheKey;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::app_config::AppType;
 #[cfg(target_os = "macos")]
 use crate::desktop_app::is_macos_bundle;
@@ -66,58 +64,44 @@ fn find_macos_codex_bundle_in(dirs: &[PathBuf]) -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn find_target(key: &CacheKey, home: &Path, _discovery: &Discovery) -> Option<Target> {
-    use crate::desktop_app::find_macos_bundle;
-
-    match key.app {
+pub(super) fn find_target(app: &AppType, home: &Path, _discovery: &Discovery) -> Option<Target> {
+    match app {
         AppType::Codex => {
             find_macos_codex_bundle_in(&[PathBuf::from("/Applications"), home.join("Applications")])
         }
         AppType::ClaudeDesktop => crate::claude_desktop_config::macos_app_bundle_candidates()
             .into_iter()
             .find(|path| is_macos_bundle(path)),
-        AppType::OpenCode => find_macos_bundle(home, "OpenCode.app"),
         AppType::Agy => {
             crate::agy_config::desktop_launch_target().filter(|path| is_macos_bundle(path))
         }
-        AppType::Dsh => find_macos_bundle(home, "DeepSeek Harness.app"),
-        AppType::WorkBuddy => {
-            let edition = key
-                .workbuddy_edition
-                .unwrap_or_else(crate::workbuddy_config::current_edition);
-            edition
-                .mac_app_bundle_names()
-                .iter()
-                .find_map(|bundle| find_macos_bundle(home, bundle))
-        }
-        AppType::ZCode => find_macos_bundle(home, "ZCode.app"),
         _ => None,
     }
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn is_current(target: &Path, key: &CacheKey) -> bool {
+pub(super) fn is_current(target: &Path, app: &AppType) -> bool {
     if !is_macos_bundle(target) {
         return false;
     }
-    if key.app == AppType::Codex {
+    if *app == AppType::Codex {
         return is_macos_codex_desktop_bundle(target);
     }
-    if key.app == AppType::Agy {
+    if *app == AppType::Agy {
         return !target.join("Contents/Resources/app/product.json").is_file();
     }
     true
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn is_running(target: &Path, _key: &CacheKey) -> Result<bool, String> {
+pub(super) fn is_running(target: &Path, _app: &AppType) -> Result<bool, String> {
     let mut tracker = MacOsProcessTracker::new(target);
     Ok(!tracker.matching_pids()?.is_empty())
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn stop(target: &Path, key: &CacheKey, label: &str) -> Result<(), String> {
-    if !is_current(target, key) {
+pub(super) fn stop(target: &Path, app: &AppType, label: &str) -> Result<(), String> {
+    if !is_current(target, app) {
         return Err(format!("{label} desktop bundle is no longer available"));
     }
     let mut tracker = MacOsProcessTracker::new(target);
@@ -319,8 +303,8 @@ fn macos_comm_matches_bundle_prefixes(comm: &str, bundle_prefixes: &[PathBuf]) -
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn is_current(target: &Target, key: &CacheKey) -> bool {
-    if key.app == AppType::Agy
+pub(super) fn is_current(target: &Target, app: &AppType) -> bool {
+    if *app == AppType::Agy
         && target
             .executable
             .parent()
@@ -328,37 +312,19 @@ pub(super) fn is_current(target: &Target, key: &CacheKey) -> bool {
     {
         return false;
     }
-    if key.app == AppType::WorkBuddy {
-        let edition = key
-            .workbuddy_edition
-            .unwrap_or_else(crate::workbuddy_config::current_edition);
-        return LinuxTarget::resolve(key.app.as_str(), &target.launcher, Some(edition)).as_ref()
-            == Some(target);
-    }
-    LinuxTarget::resolve(key.app.as_str(), &target.launcher, None).as_ref() == Some(target)
+    LinuxTarget::resolve(app.as_str(), &target.launcher).as_ref() == Some(target)
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn find_target(key: &CacheKey, home: &Path, discovery: &Discovery) -> Option<Target> {
-    if key.app == AppType::Agy {
+pub(super) fn find_target(app: &AppType, home: &Path, discovery: &Discovery) -> Option<Target> {
+    if *app == AppType::Agy {
         if let Some(path) = crate::agy_config::desktop_launch_target() {
-            if let Some(resolved) = LinuxTarget::resolve(key.app.as_str(), &path, None) {
+            if let Some(resolved) = LinuxTarget::resolve(app.as_str(), &path) {
                 return Some(resolved);
             }
         }
     }
-    if key.app == AppType::WorkBuddy {
-        let edition = key
-            .workbuddy_edition
-            .unwrap_or_else(crate::workbuddy_config::current_edition);
-        if let Some(bin) = crate::workbuddy_config::find_linux_bin(edition) {
-            if let Some(resolved) = LinuxTarget::resolve("workbuddy", &bin, Some(edition)) {
-                return Some(resolved);
-            }
-        }
-    }
-
-    let packages: &[&str] = match key.app {
+    let packages: &[&str] = match app {
         AppType::Codex => &[
             "/usr/lib/chatgpt/codex-launcher",
             "/usr/lib/chatgpt/ChatGPT",
@@ -371,19 +337,11 @@ pub(super) fn find_target(key: &CacheKey, home: &Path, discovery: &Discovery) ->
             "/usr/lib/codex-desktop/codex-desktop",
         ],
         AppType::ClaudeDesktop => CLAUDE_PACKAGES,
-        AppType::OpenCode => &[],
         AppType::Agy => &[
             "/opt/Antigravity/antigravity",
             "/usr/bin/antigravity",
             "/usr/local/bin/antigravity",
         ],
-        AppType::Dsh => &[
-            "/opt/DeepSeek Harness/deepseek-harness",
-            "/opt/deepseek-harness/deepseek-harness",
-            "/usr/lib/deepseek-harness/deepseek-harness",
-        ],
-        AppType::WorkBuddy => &[],
-        AppType::ZCode => &["/opt/ZCode/zcode", "/opt/zcode/zcode"],
         _ => return None,
     };
 
@@ -392,18 +350,18 @@ pub(super) fn find_target(key: &CacheKey, home: &Path, discovery: &Discovery) ->
         data_directories: linux_desktop_data_directories(home),
         ..Default::default()
     });
-    index.find(key.app.as_str(), home, packages, key.workbuddy_edition)
+    index.find(app.as_str(), home, packages)
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn is_running(target: &Target, _key: &CacheKey) -> Result<bool, String> {
+pub(super) fn is_running(target: &Target, _app: &AppType) -> Result<bool, String> {
     let mut tracker = LinuxProcessTracker::new(target);
     Ok(!tracker.matching_pids()?.is_empty())
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn stop(target: &Target, key: &CacheKey, label: &str) -> Result<(), String> {
-    if !is_current(target, key) {
+pub(super) fn stop(target: &Target, app: &AppType, label: &str) -> Result<(), String> {
+    if !is_current(target, app) {
         return Err(format!("{label} desktop executable is no longer available"));
     }
     let mut tracker = LinuxProcessTracker::new(target);
@@ -573,17 +531,6 @@ impl ProcessTracker for LinuxProcessTracker {
 const CLAUDE_PACKAGES: &[&str] = &["/opt/Claude/claude", "/opt/claude-desktop/claude"];
 
 #[cfg(any(target_os = "linux", test))]
-const OPENCODE_DESKTOP_NAMES: &[&str] = &[
-    "ai.opencode.desktop",
-    "ai.opencode.desktop.beta",
-    "ai.opencode.desktop.dev",
-    "opencode-desktop",
-    "@opencode-aidesktop",
-    "OpenCode",
-    "OpenCode Desktop",
-];
-
-#[cfg(any(target_os = "linux", test))]
 #[derive(Default)]
 struct LinuxDesktopIndex {
     executable_directories: Vec<PathBuf>,
@@ -594,23 +541,11 @@ struct LinuxDesktopIndex {
 
 #[cfg(any(target_os = "linux", test))]
 impl LinuxDesktopIndex {
-    fn find(
-        &self,
-        app: &str,
-        home: &Path,
-        packages: &[&str],
-        workbuddy_edition: Option<crate::workbuddy_config::WorkBuddyEdition>,
-    ) -> Option<LinuxTarget> {
+    fn find(&self, app: &str, home: &Path, packages: &[&str]) -> Option<LinuxTarget> {
         let names: &[&str] = match app {
             "codex" => &["chatgpt", "codex-desktop"],
             "claude-desktop" => &["claude-desktop"],
-            "opencode" => OPENCODE_DESKTOP_NAMES,
             "agy" => &["antigravity"],
-            "dsh" => &["deepseek-harness", "dsh-desktop"],
-            "workbuddy" => workbuddy_edition
-                .map(|ed| ed.linux_bin_names())
-                .unwrap_or(&["workbuddy", "workbuddy-app"]),
-            "zcode" => &["zcode"],
             _ => return None,
         };
         let direct = self
@@ -619,7 +554,7 @@ impl LinuxDesktopIndex {
             .flat_map(|directory| names.iter().map(move |name| directory.join(name)));
         if let Some(path) = direct
             .chain(packages.iter().map(PathBuf::from))
-            .find_map(|path| LinuxTarget::resolve(app, &path, workbuddy_edition))
+            .find_map(|path| LinuxTarget::resolve(app, &path))
         {
             return Some(path);
         }
@@ -627,15 +562,7 @@ impl LinuxDesktopIndex {
         let entries = self.entries.get_or_init(|| {
             scan_linux_desktop_entries(&self.data_directories, &self.executable_directories)
         });
-        let entry_key = if app == "workbuddy" {
-            match workbuddy_edition {
-                Some(crate::workbuddy_config::WorkBuddyEdition::Global) => "workbuddy:global",
-                _ => "workbuddy:cn",
-            }
-        } else {
-            app
-        };
-        if let Some(target) = entries.get(entry_key) {
+        if let Some(target) = entries.get(app) {
             return Some(target.clone());
         }
 
@@ -720,29 +647,18 @@ fn scan_linux_desktop_entries(
                 .and_then(|s| s.to_str())
                 .unwrap_or_default()
                 .to_ascii_lowercase();
-            let Some((entry_key, command)) = parse_linux_desktop_entry(&stem, &content) else {
+            let Some((app, command)) = parse_linux_desktop_entry(&stem, &content) else {
                 continue;
             };
-            if found.contains_key(entry_key) {
+            if found.contains_key(app) {
                 continue;
             }
             let Some(command_path) = resolve_desktop_command(&command, executable_directories)
             else {
                 continue;
             };
-            let (app, edition) = match entry_key {
-                "workbuddy:cn" => (
-                    "workbuddy",
-                    Some(crate::workbuddy_config::WorkBuddyEdition::Cn),
-                ),
-                "workbuddy:global" => (
-                    "workbuddy",
-                    Some(crate::workbuddy_config::WorkBuddyEdition::Global),
-                ),
-                other => (other, None),
-            };
-            if let Some(target) = LinuxTarget::resolve(app, &command_path, edition) {
-                found.insert(entry_key, target);
+            if let Some(target) = LinuxTarget::resolve(app, &command_path) {
+                found.insert(app, target);
             }
         }
     }
@@ -765,7 +681,7 @@ fn scan_linux_appimages(home: &Path) -> HashMap<&'static str, LinuxTarget> {
             let Some(app) = linux_appimage_app(&path) else {
                 continue;
             };
-            if let Some(target) = LinuxTarget::resolve(app, &path, None) {
+            if let Some(target) = LinuxTarget::resolve(app, &path) {
                 found.entry(app).or_insert(target);
             }
         }
@@ -779,11 +695,7 @@ fn parse_linux_desktop_entry(stem: &str, content: &str) -> Option<(&'static str,
     let mut exec: Option<&str> = None;
     let mut codex = is_codex_desktop_identifier(stem);
     let mut claude = stem.contains("claude") && !stem.contains("claude-code");
-    let mut opencode = stem.contains("opencode");
     let mut agy = stem.contains("antigravity");
-    let mut dsh = stem.contains("deepseek-harness") || stem.contains("deepseek_harness");
-    let mut workbuddy = stem.contains("workbuddy");
-    let mut zcode = stem.contains("zcode");
 
     for line in content.lines() {
         let trimmed = line.trim();
@@ -810,31 +722,19 @@ fn parse_linux_desktop_entry(stem: &str, content: &str) -> Option<(&'static str,
                 let lower = value.to_ascii_lowercase();
                 codex |= is_codex_desktop_identifier(&lower);
                 claude |= lower == "claude" || lower == "claude desktop";
-                opencode |= lower == "opencode"
-                    || lower.starts_with("opencode beta")
-                    || lower.starts_with("opencode dev")
-                    || lower == "opencode desktop";
                 agy |= lower == "antigravity" || lower == "antigravity desktop";
-                dsh |= lower == "deepseek harness" || lower == "deepseek-harness";
-                workbuddy |= lower == "workbuddy" || lower == "workbuddy ai";
-                zcode |= lower == "zcode";
             }
             "Icon" | "StartupWMClass" => {
                 let lower = value.to_ascii_lowercase();
                 codex |= is_codex_desktop_identifier(&lower);
                 claude |= lower.contains("claude") && !lower.contains("claude-code");
-                opencode |= lower.starts_with("ai.opencode.desktop")
-                    || matches!(lower.as_str(), "@opencode-aidesktop" | "opencode");
                 agy |= lower.contains("antigravity");
-                dsh |= lower.contains("deepseek-harness") || lower.contains("deepseek harness");
-                workbuddy |= lower.contains("workbuddy");
-                zcode |= lower.contains("zcode");
             }
             _ => {}
         }
     }
 
-    if !(codex || claude || opencode || agy || dsh || workbuddy || zcode) {
+    if !(codex || claude || agy) {
         return None;
     }
 
@@ -843,18 +743,14 @@ fn parse_linux_desktop_entry(stem: &str, content: &str) -> Option<(&'static str,
     if Path::new(&command).file_name().and_then(|s| s.to_str()) == Some("env") {
         command = tokens.find(|token| !token.contains('='))?;
     }
-    let entry_key = linux_gui_command(Path::new(&command))?;
-    let matches = match entry_key {
+    let app = linux_gui_command(Path::new(&command))?;
+    let matches = match app {
         "codex" => codex && !stem.contains("codex-cli") && !stem.contains("codex_cli"),
         "claude-desktop" => claude,
-        "opencode" => opencode,
         "agy" => agy,
-        "dsh" => dsh,
-        "workbuddy:cn" | "workbuddy:global" => workbuddy,
-        "zcode" => zcode,
         _ => false,
     };
-    matches.then_some((entry_key, command))
+    matches.then_some((app, command))
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -879,13 +775,7 @@ fn linux_appimage_app(path: &Path) -> Option<&'static str> {
     if !lower.ends_with(".appimage") {
         return None;
     }
-    if lower.contains("opencode") || lower.contains("ai.opencode.desktop") {
-        Some("opencode")
-    } else if lower.contains("deepseek-harness") || lower.contains("deepseek_harness") {
-        Some("dsh")
-    } else if lower.contains("zcode") {
-        Some("zcode")
-    } else if lower.contains("claude") && !lower.contains("claude-code") {
+    if lower.contains("claude") && !lower.contains("claude-code") {
         Some("claude-desktop")
     } else {
         None
@@ -898,7 +788,6 @@ fn linux_gui_command(path: &Path) -> Option<&'static str> {
         return Some(app);
     }
     let name = path.file_name()?.to_str()?;
-    let lower = name.to_ascii_lowercase();
     if name.eq_ignore_ascii_case("chatgpt")
         || matches!(
             name,
@@ -912,27 +801,8 @@ fn linux_gui_command(path: &Path) -> Option<&'static str> {
             .any(|package| path == Path::new(package))
     {
         Some("claude-desktop")
-    } else if OPENCODE_DESKTOP_NAMES
-        .iter()
-        .any(|expected| expected.eq_ignore_ascii_case(name))
-    {
-        Some("opencode")
-    } else if lower == "antigravity" {
+    } else if name.eq_ignore_ascii_case("antigravity") {
         Some("agy")
-    } else if matches!(
-        lower.as_str(),
-        "deepseek-harness" | "deepseek harness" | "dsh-desktop"
-    ) {
-        Some("dsh")
-    } else if matches!(lower.as_str(), "workbuddy" | "workbuddy-app") {
-        Some("workbuddy:cn")
-    } else if matches!(
-        lower.as_str(),
-        "workbuddy-ai" | "workbuddyai" | "workbuddy-ai-app"
-    ) {
-        Some("workbuddy:global")
-    } else if lower == "zcode" {
-        Some("zcode")
     } else {
         None
     }
@@ -940,22 +810,12 @@ fn linux_gui_command(path: &Path) -> Option<&'static str> {
 
 #[cfg(any(target_os = "linux", test))]
 impl LinuxTarget {
-    fn resolve(
-        app: &str,
-        launcher: &Path,
-        workbuddy_edition: Option<crate::workbuddy_config::WorkBuddyEdition>,
-    ) -> Option<Self> {
+    fn resolve(app: &str, launcher: &Path) -> Option<Self> {
         if !linux_executable(launcher) {
             return None;
         }
         let resolved = std::fs::canonicalize(launcher).ok()?;
-        let gui = linux_gui_command(&resolved)?;
-        let resolved_app = if gui.starts_with("workbuddy:") {
-            "workbuddy"
-        } else {
-            gui
-        };
-        if resolved_app != app {
+        if linux_gui_command(&resolved)? != app {
             return None;
         }
         if app == "agy"
@@ -964,18 +824,6 @@ impl LinuxTarget {
                 .is_some_and(crate::desktop_app::is_vscode_ide)
         {
             return None;
-        }
-        if app == "workbuddy" {
-            if let Some(edition) = workbuddy_edition {
-                let name = resolved.file_name()?.to_str()?;
-                if !edition
-                    .linux_bin_names()
-                    .iter()
-                    .any(|expected| name.eq_ignore_ascii_case(expected))
-                {
-                    return None;
-                }
-            }
         }
         let executable = if app == "codex" {
             linux_codex_image(resolved)?
@@ -1093,18 +941,10 @@ mod tests {
     }
 
     #[test]
-    fn macos_bundle_matching_isolates_editions() {
-        let prefixes = macos_bundle_process_prefixes(Path::new("/Applications/WorkBuddy.app"));
-        assert!(macos_comm_matches_bundle_prefixes(
-            "/Applications/WorkBuddy.app/Contents/MacOS/Electron",
-            &prefixes
-        ));
-        assert!(macos_comm_matches_bundle_prefixes(
-            "/Applications/WorkBuddy.app/Contents/Frameworks/WorkBuddy Helper.app/Contents/MacOS/WorkBuddy Helper",
-            &prefixes
-        ));
+    fn macos_bundle_matching_covers_only_the_bundles_own_processes() {
+        let prefixes = macos_bundle_process_prefixes(Path::new("/Applications/Claude.app"));
         assert!(!macos_comm_matches_bundle_prefixes(
-            "/Applications/WorkBuddy AI.app/Contents/MacOS/Electron",
+            "/Applications/Claude Beta.app/Contents/MacOS/Claude",
             &prefixes
         ));
 
@@ -1193,120 +1033,29 @@ mod tests {
             data_directories: vec![dir.path().to_path_buf()],
             ..Default::default()
         };
-        let resolved = index.find("codex", dir.path(), &[], None).unwrap();
+        let resolved = index.find("codex", dir.path(), &[]).unwrap();
         assert_eq!(resolved.launcher, gui);
     }
 
     #[test]
-    fn linux_desktop_entries_resolve_opencode_agy_dsh_and_zcode() {
-        let dir = tempfile::tempdir().unwrap();
-        let opencode = dir.path().join("opencode-desktop");
-        let agy = dir.path().join("antigravity");
-        let dsh = dir.path().join("deepseek-harness");
-        let zcode = dir.path().join("zcode");
-        for bin in [&opencode, &agy, &dsh, &zcode] {
-            write_executable(bin, b"");
-        }
-
-        fs::write(
-            dir.path().join("opencode.desktop"),
-            format!(
-                "[Desktop Entry]\nType=Application\nName=OpenCode\nExec=\"{}\"\n",
-                desktop_exec_path(&opencode)
-            ),
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("antigravity.desktop"),
-            format!(
-                "[Desktop Entry]\nType=Application\nName=Antigravity\nExec=\"{}\"\n",
-                desktop_exec_path(&agy)
-            ),
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("deepseek-harness.desktop"),
-            format!(
-                "[Desktop Entry]\nType=Application\nName=DeepSeek Harness\nExec=\"{}\"\n",
-                desktop_exec_path(&dsh)
-            ),
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("zcode.desktop"),
-            format!(
-                "[Desktop Entry]\nType=Application\nName=ZCode\nExec=\"{}\"\n",
-                desktop_exec_path(&zcode)
-            ),
-        )
-        .unwrap();
-
-        let index = LinuxDesktopIndex {
-            executable_directories: vec![],
-            data_directories: vec![dir.path().to_path_buf()],
-            ..Default::default()
-        };
-        assert_eq!(
-            index
-                .find("opencode", dir.path(), &[], None)
-                .unwrap()
-                .launcher,
-            opencode
-        );
-        assert_eq!(
-            index.find("agy", dir.path(), &[], None).unwrap().launcher,
-            agy
-        );
-        assert_eq!(
-            index.find("dsh", dir.path(), &[], None).unwrap().launcher,
-            dsh
-        );
-        assert_eq!(
-            index.find("zcode", dir.path(), &[], None).unwrap().launcher,
-            zcode
-        );
-    }
-
-    #[test]
-    fn linux_agy_excludes_vscode_ide_installations() {
-        let dir = tempfile::tempdir().unwrap();
-        let ide_bin = dir.path().join("antigravity");
-        write_executable(&ide_bin, b"");
-        fs::create_dir_all(dir.path().join("resources/app")).unwrap();
-        fs::write(dir.path().join("resources/app/product.json"), "{}").unwrap();
-        assert!(LinuxTarget::resolve("agy", &ide_bin, None).is_none());
-    }
-
-    #[test]
-    fn linux_index_isolates_workbuddy_editions_and_resolves_bare_exec() {
-        use crate::workbuddy_config::WorkBuddyEdition;
-
+    fn linux_desktop_entries_resolve_quoted_and_bare_exec() {
         let dir = tempfile::tempdir().unwrap();
         let bin_dir = dir.path().join("bin");
         let apps_dir = dir.path().join("applications");
         fs::create_dir_all(&bin_dir).unwrap();
         fs::create_dir_all(&apps_dir).unwrap();
 
-        let wb_cn = bin_dir.join("workbuddy-app");
-        let wb_global = bin_dir.join("workbuddy-ai-app");
+        let agy = dir.path().join("antigravity");
         let claude = bin_dir.join("claude-desktop");
-        for bin in [&wb_cn, &wb_global, &claude] {
+        for bin in [&agy, &claude] {
             write_executable(bin, b"");
         }
 
         fs::write(
-            apps_dir.join("workbuddy.desktop"),
+            apps_dir.join("antigravity.desktop"),
             format!(
-                "[Desktop Entry]\nType=Application\nName=WorkBuddy\nExec=\"{}\"\n",
-                desktop_exec_path(&wb_cn)
-            ),
-        )
-        .unwrap();
-        fs::write(
-            apps_dir.join("workbuddy-ai.desktop"),
-            format!(
-                "[Desktop Entry]\nType=Application\nName=WorkBuddy AI\nExec=\"{}\"\n",
-                desktop_exec_path(&wb_global)
+                "[Desktop Entry]\nType=Application\nName=Antigravity\nExec=\"{}\"\n",
+                desktop_exec_path(&agy)
             ),
         )
         .unwrap();
@@ -1322,23 +1071,10 @@ mod tests {
             data_directories: vec![apps_dir],
             ..Default::default()
         };
+        assert_eq!(index.find("agy", dir.path(), &[]).unwrap().launcher, agy);
         assert_eq!(
             index
-                .find("workbuddy", dir.path(), &[], Some(WorkBuddyEdition::Cn))
-                .unwrap()
-                .launcher,
-            wb_cn
-        );
-        assert_eq!(
-            index
-                .find("workbuddy", dir.path(), &[], Some(WorkBuddyEdition::Global))
-                .unwrap()
-                .launcher,
-            wb_global
-        );
-        assert_eq!(
-            index
-                .find("claude-desktop", dir.path(), &[], None)
+                .find("claude-desktop", dir.path(), &[])
                 .unwrap()
                 .launcher,
             claude
@@ -1346,33 +1082,31 @@ mod tests {
     }
 
     #[test]
-    fn linux_appimages_are_discovered_and_pass_target_resolution() {
+    fn linux_agy_excludes_vscode_ide_installations() {
+        let dir = tempfile::tempdir().unwrap();
+        let ide_bin = dir.path().join("antigravity");
+        write_executable(&ide_bin, b"");
+        fs::create_dir_all(dir.path().join("resources/app")).unwrap();
+        fs::write(dir.path().join("resources/app/product.json"), "{}").unwrap();
+        assert!(LinuxTarget::resolve("agy", &ide_bin).is_none());
+    }
+
+    #[test]
+    fn linux_claude_appimage_is_discovered_and_passes_target_resolution() {
         let dir = tempfile::tempdir().unwrap();
         let apps_dir = dir.path().join("Applications");
         fs::create_dir_all(&apps_dir).unwrap();
+        let appimage = apps_dir.join("Claude-Desktop-1.0.0.AppImage");
+        write_executable(&appimage, b"");
 
-        let cases = [
-            ("opencode", "OpenCode-1.0.0.AppImage"),
-            ("dsh", "DeepSeek-Harness-0.2.2.AppImage"),
-            ("zcode", "ZCode-4.0.0.AppImage"),
-            ("claude-desktop", "Claude-Desktop-1.0.0.AppImage"),
-        ];
-        for (_, filename) in cases {
-            write_executable(&apps_dir.join(filename), b"");
-        }
-
-        let index = LinuxDesktopIndex::default();
-        for (app, filename) in cases {
-            let expected = apps_dir.join(filename);
-            let target = index
-                .find(app, dir.path(), &[], None)
-                .unwrap_or_else(|| panic!("expected AppImage target for {app}"));
-            assert_eq!(target.launcher, expected);
-            assert_eq!(target.executable, fs::canonicalize(&expected).unwrap());
-            assert_eq!(
-                LinuxTarget::resolve(app, &target.launcher, None),
-                Some(target)
-            );
-        }
+        let target = LinuxDesktopIndex::default()
+            .find("claude-desktop", dir.path(), &[])
+            .expect("AppImage target");
+        assert_eq!(target.launcher, appimage);
+        assert_eq!(target.executable, fs::canonicalize(&appimage).unwrap());
+        assert_eq!(
+            LinuxTarget::resolve("claude-desktop", &target.launcher),
+            Some(target)
+        );
     }
 }

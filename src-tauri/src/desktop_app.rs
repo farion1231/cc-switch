@@ -75,15 +75,6 @@ pub(crate) fn find_macos_bundle_in(
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn find_macos_bundle(home: &Path, bundle_name: &str) -> Option<PathBuf> {
-    find_macos_bundle_in(
-        &[PathBuf::from("/Applications"), home.join("Applications")],
-        bundle_name,
-        |_| true,
-    )
-}
-
-#[cfg(target_os = "macos")]
 fn bundle_in(applications: &[PathBuf], product_name: &str) -> bool {
     let bundle = format!("{product_name}.app");
     applications
@@ -470,85 +461,36 @@ pub(crate) fn windows_exe_candidates_from_uninstall(
     candidates
 }
 
-#[cfg(any(windows, test))]
-pub(crate) fn is_windows_opencode_desktop(path: &Path) -> bool {
-    let has_name = |expected: &str| {
-        path.file_name()
-            .is_some_and(|name| name.eq_ignore_ascii_case(expected))
-    };
-    // 2.6 起桌面版主程序单独叫这个名字，不会和命令行 `opencode.exe` 混淆
-    if has_name("opencode-desktop.exe") {
-        return path.is_file();
-    }
-    if !has_name("OpenCode.exe") || !path.is_file() {
-        return false;
-    }
-    let Some(parent) = path.parent() else {
-        return false;
-    };
-    let resources = parent.join("resources");
-    parent.join("opencode-cli.exe").is_file()
-        || resources.join("opencode-cli.exe").is_file()
-        || resources.join("app.asar").is_file()
-        || parent.join("WebView2Loader.dll").is_file()
-        || resources.join("app-update.yml").is_file()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn windows_opencode_desktop_requires_gui_layout_not_bare_cli() {
-        let dir = tempfile::tempdir().unwrap();
-        let cli_only = dir.path().join("shim/OpenCode.exe");
-        std::fs::create_dir_all(cli_only.parent().unwrap()).unwrap();
-        std::fs::write(&cli_only, b"").unwrap();
-        assert!(!is_windows_opencode_desktop(&cli_only));
-
-        let desktop = dir.path().join("desktop/OpenCode.exe");
-        std::fs::create_dir_all(desktop.parent().unwrap().join("resources")).unwrap();
-        std::fs::write(&desktop, b"").unwrap();
-        std::fs::write(desktop.parent().unwrap().join("resources/app.asar"), b"").unwrap();
-        assert!(is_windows_opencode_desktop(&desktop));
-
-        let native = dir.path().join("native/opencode-desktop.exe");
-        assert!(!is_windows_opencode_desktop(&native));
-        std::fs::create_dir_all(native.parent().unwrap()).unwrap();
-        std::fs::write(&native, b"").unwrap();
-        assert!(is_windows_opencode_desktop(&native));
-
-        let wrong_name = dir.path().join("desktop/opencode-cli.exe");
-        std::fs::write(&wrong_name, b"").unwrap();
-        assert!(!is_windows_opencode_desktop(&wrong_name));
-    }
-
-    #[test]
     fn uninstall_entry_collects_icon_install_and_uninstall_candidates() {
         let entry = UninstallEntry {
-            display_icon: Some(r#""D:\Apps\DSH\DeepSeek Harness.exe",0"#.to_string()),
-            install_location: Some(r#""D:\Apps\DSH""#.to_string()),
-            uninstall_string: Some(r#""D:\Apps\DSH\Uninstall.exe" /S"#.to_string()),
+            display_icon: Some(r#""D:\Apps\Claude\Claude.exe",0"#.to_string()),
+            install_location: Some(r#""D:\Apps\Claude""#.to_string()),
+            uninstall_string: Some(r#""D:\Apps\Claude\Uninstall.exe" /S"#.to_string()),
             ..Default::default()
         };
-        let candidates = windows_exe_candidates_from_uninstall(&entry, &["DeepSeek Harness.exe"]);
+        let candidates = windows_exe_candidates_from_uninstall(&entry, &["Claude.exe"]);
         assert_eq!(
             candidates,
-            vec![PathBuf::from(r"D:\Apps\DSH\DeepSeek Harness.exe")]
+            vec![PathBuf::from(r"D:\Apps\Claude\Claude.exe")]
         );
 
         let distinct = UninstallEntry {
-            display_icon: Some(r#""D:\Icon\DSH\DeepSeek Harness.exe",0"#.to_string()),
-            install_location: Some(r#""D:\Install\DSH""#.to_string()),
-            uninstall_string: Some(r#""D:\Uninstall\DSH\Uninstall.exe" /S"#.to_string()),
+            display_icon: Some(r#""D:\Icon\Claude\Claude.exe",0"#.to_string()),
+            install_location: Some(r#""D:\Install\Claude""#.to_string()),
+            uninstall_string: Some(r#""D:\Uninstall\Claude\Uninstall.exe" /S"#.to_string()),
             ..Default::default()
         };
         assert_eq!(
-            windows_exe_candidates_from_uninstall(&distinct, &["DeepSeek Harness.exe"]),
+            windows_exe_candidates_from_uninstall(&distinct, &["Claude.exe"]),
             vec![
-                PathBuf::from(r"D:\Icon\DSH\DeepSeek Harness.exe"),
-                PathBuf::from(r"D:\Install\DSH\DeepSeek Harness.exe"),
-                PathBuf::from(r"D:\Uninstall\DSH\DeepSeek Harness.exe"),
+                PathBuf::from(r"D:\Icon\Claude\Claude.exe"),
+                PathBuf::from(r"D:\Install\Claude\Claude.exe"),
+                PathBuf::from(r"D:\Uninstall\Claude\Claude.exe"),
             ]
         );
     }
@@ -559,10 +501,6 @@ mod tests {
             assert!(is_display_name_of(name, "ZCode"), "{name}");
         }
         assert!(is_display_name_of("WorkBuddy 5.12.1", "WorkBuddy"));
-        assert!(is_display_name_of(
-            "DeepSeek Harness 0.2.2",
-            "DeepSeek Harness"
-        ));
         for name in ["WorkBuddy AI", "WorkBuddy AI 5.9.4", "WorkBuddyX", ""] {
             assert!(!is_display_name_of(name, "WorkBuddy"), "{name}");
         }

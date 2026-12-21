@@ -141,7 +141,6 @@ import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
 import { DesktopAppRestartHost } from "@/components/shell/DesktopAppRestartHost";
-import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
 import { preloadOnIdle } from "@/lib/preloadOnIdle";
 import { useCreateEditProviderStore } from "@/components/providers/editProviderStore";
@@ -522,15 +521,7 @@ function App() {
   const handleDisableOmo = () => {
     disableOmoMutation.mutate(undefined, {
       onSuccess: () => {
-        showDesktopRestartableToast({
-          app: "opencode",
-          message: t("omo.disabled", { defaultValue: "OMO 已停用" }),
-          t,
-          options: { closeButton: true },
-          queryClient,
-          requireRunning: false,
-          appendRestartHint: true,
-        });
+        toast.success(t("omo.disabled", { defaultValue: "OMO 已停用" }));
       },
       onError: (error: Error) => {
         toast.error(
@@ -547,15 +538,7 @@ function App() {
   const handleDisableOmoSlim = () => {
     disableOmoSlimMutation.mutate(undefined, {
       onSuccess: () => {
-        showDesktopRestartableToast({
-          app: "opencode",
-          message: t("omo.disabled", { defaultValue: "OMO 已停用" }),
-          t,
-          options: { closeButton: true },
-          queryClient,
-          requireRunning: false,
-          appendRestartHint: true,
-        });
+        toast.success(t("omo.disabled", { defaultValue: "OMO 已停用" }));
       },
       onError: (error: Error) => {
         toast.error(
@@ -1216,34 +1199,16 @@ function App() {
           error,
         );
       });
-      if (appHas(activeApp, "piFamily")) {
-        toast.success(
-          t(`${activeApp}.provider.removed`, {
-            defaultValue: "已从 Pi 移除",
-          }),
-          { closeButton: true },
-        );
-      } else {
-        const removedMessage = t("notifications.removeFromConfigSuccess", {
-          defaultValue: "已从配置移除",
-        });
-        if (
-          appHas(activeApp, "desktopApp") &&
-          appHas(activeApp, "restartToApply")
-        ) {
-          showDesktopRestartableToast({
-            app: activeApp,
-            message: removedMessage,
-            t,
-            options: { closeButton: true },
-            queryClient,
-            requireRunning: false,
-            appendRestartHint: true,
-          });
-        } else {
-          toast.success(removedMessage, { closeButton: true });
-        }
-      }
+      toast.success(
+        appHas(activeApp, "piFamily")
+          ? t(`${activeApp}.provider.removed`, {
+              defaultValue: "已从 Pi 移除",
+            })
+          : t("notifications.removeFromConfigSuccess", {
+              defaultValue: "已从配置移除",
+            }),
+        { closeButton: true },
+      );
     } else {
       try {
         await deleteProvider(provider.id);

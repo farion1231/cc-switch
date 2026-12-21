@@ -129,13 +129,13 @@ describe("showDesktopRestartableToast and DesktopAppRestartHost", () => {
           supported: true,
           installed: true,
           running: false,
-          displayName: "ZCode",
+          displayName: "Claude Desktop",
         }),
       ),
     );
 
     showDesktopRestartableToast({
-      app: "zcode",
+      app: "claude-desktop",
       message: "notifications.addToConfigSuccess",
       t,
       requireRunning: true,
@@ -227,7 +227,7 @@ describe("showDesktopRestartableToast and DesktopAppRestartHost", () => {
           supported: true,
           installed: true,
           running: false,
-          displayName: "DeepSeek Harness",
+          displayName: "Antigravity",
         }),
       ),
       http.post(`${TAURI_ENDPOINT}/restart_desktop_app`, () => {
@@ -238,7 +238,7 @@ describe("showDesktopRestartableToast and DesktopAppRestartHost", () => {
 
     render(<DesktopAppRestartHost />);
     showDesktopRestartableToast({
-      app: "dsh",
+      app: "agy",
       message: "switch ok",
       t,
     });
@@ -264,7 +264,7 @@ describe("showDesktopRestartableToast and DesktopAppRestartHost", () => {
           supported: true,
           installed: true,
           running: false,
-          displayName: "ZCode",
+          displayName: "Claude Desktop",
         }),
       ),
     );
@@ -275,7 +275,7 @@ describe("showDesktopRestartableToast and DesktopAppRestartHost", () => {
         : key) as unknown as TFunction;
 
     showDesktopRestartableToast({
-      app: "zcode",
+      app: "claude-desktop",
       message: "notifications.addToConfigSuccess",
       t: hintT,
       options: { closeButton: true },
@@ -287,7 +287,7 @@ describe("showDesktopRestartableToast and DesktopAppRestartHost", () => {
       2,
       "notifications.addToConfigSuccess",
       expect.objectContaining({
-        description: "重启 ZCode 后生效。",
+        description: "重启 Claude Desktop 后生效。",
         closeButton: true,
         action: expect.objectContaining({
           label: "appPage.desktopApp.restartApp",
@@ -296,7 +296,7 @@ describe("showDesktopRestartableToast and DesktopAppRestartHost", () => {
     );
 
     showDesktopRestartableToast({
-      app: "zcode",
+      app: "claude-desktop",
       message: "notifications.addToConfigSuccess",
       t: hintT,
       options: { description: "custom description", closeButton: true },

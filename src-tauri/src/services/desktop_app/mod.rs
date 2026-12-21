@@ -6,7 +6,6 @@
 use std::sync::{Arc, Mutex};
 
 use crate::app_config::AppType;
-use crate::workbuddy_config::WorkBuddyEdition;
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod cache;
@@ -32,31 +31,6 @@ pub struct DesktopAppStatus {
     pub display_name: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct CacheKey {
-    pub app: AppType,
-    pub workbuddy_edition: Option<WorkBuddyEdition>,
-}
-
-impl CacheKey {
-    pub(super) fn for_app(app: &AppType) -> Self {
-        let workbuddy_edition =
-            (*app == AppType::WorkBuddy).then(crate::workbuddy_config::current_edition);
-        Self {
-            app: app.clone(),
-            workbuddy_edition,
-        }
-    }
-
-    pub(super) fn display_name(&self) -> &'static str {
-        if let Some(edition) = self.workbuddy_edition {
-            edition.display_name()
-        } else {
-            self.app.display_name()
-        }
-    }
-}
-
 fn desktop_app(id: &str) -> Option<AppType> {
     let app = id.parse::<AppType>().ok()?;
     app.spec().desktop_app.then_some(app)
@@ -74,35 +48,33 @@ impl DesktopApps {
         let Some(app) = desktop_app(id) else {
             return Ok(DesktopAppStatus::default());
         };
-        let key = CacheKey::for_app(&app);
-        let target = self.target(&key, force_refresh)?;
+        let target = self.target(&app, force_refresh)?;
         Ok(DesktopAppStatus {
             supported: true,
             installed: target.is_some(),
             running: match target.as_deref() {
-                Some(target) => platform::is_running(target, &key)?,
+                Some(target) => platform::is_running(target, &app)?,
                 None => false,
             },
-            display_name: Some(key.display_name().to_string()),
+            display_name: Some(app.display_name().to_string()),
         })
     }
 
     pub fn restart(&self, id: &str) -> Result<(), String> {
         let app = desktop_app(id).ok_or("Desktop app controls are not supported")?;
-        let key = CacheKey::for_app(&app);
-        let label = key.display_name();
-        let mut target = self.target(&key, false)?;
+        let label = app.display_name();
+        let mut target = self.target(&app, false)?;
         // An update can move an MSIX package or remove an executable. Re-resolve
         // before stopping anything; never retry an action that had side effects.
         if target
             .as_deref()
-            .is_some_and(|t| !platform::is_current(t, &key))
+            .is_some_and(|t| !platform::is_current(t, &app))
         {
-            target = self.target(&key, true)?;
+            target = self.target(&app, true)?;
         }
         let target = target.ok_or_else(|| format!("{label} desktop app is not installed"))?;
-        self.perform(&key, &target, || {
-            platform::stop(&target, &key, label)?;
+        self.perform(&app, &target, || {
+            platform::stop(&target, &app, label)?;
             platform::launch(&target, label)
         })
     }

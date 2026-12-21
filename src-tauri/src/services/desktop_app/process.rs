@@ -39,10 +39,10 @@ pub(super) trait ProcessTracker {
     }
 }
 
-// An Electron app's bundled CLI often runs the desktop executable itself as Node
-// (DeepSeek Harness: `ELECTRON_RUN_AS_NODE=1 exec ".../DeepSeek Harness" cli.js`), so the
-// image path alone cannot tell a terminal session from the desktop app. The desktop app's
-// own Node children exit with it and need no tracking either.
+// An Electron app can run its own executable as plain Node (Antigravity puts an `agy-node`
+// wrapper on PATH: `ELECTRON_RUN_AS_NODE=1 exec ".../Antigravity Helper" script.js`), so the
+// image path alone cannot tell such a script from the desktop app. The desktop app's own
+// Node children exit with it and need no tracking either.
 
 /// Whether a process environment puts an Electron executable in Node mode. This is what
 /// Electron itself checks; argv is unreliable because `process.title` overwrites it.
@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn node_scripts_are_told_apart_from_desktop_command_lines() {
-        const EXE: &str = r"C:\Programs\DeepSeek Harness\DeepSeek Harness.exe";
+        const EXE: &str = r"C:\Programs\Antigravity\Antigravity.exe";
         let runs_script = |args: &[&str]| {
             let args: Vec<String> = std::iter::once(&EXE)
                 .chain(args)
@@ -95,16 +95,16 @@ mod tests {
         };
         assert!(runs_script(&[
             "--expose-internals",
-            r"C:\Programs\DeepSeek Harness\resources\app.asar\lib\cli.js",
-            "web",
+            r"C:\work\server.js",
+            "--port=3000",
         ]));
         assert!(runs_script(&[r"C:\app.asar\subprocess\Runner.MJS"]));
 
         assert!(!runs_script(&[]));
-        assert!(!runs_script(&["--hidden", "dsh://open/session"]));
+        assert!(!runs_script(&["--hidden", "antigravity://open/session"]));
         assert!(!runs_script(&[
             "--type=renderer",
-            r"--user-data-dir=C:\Users\me\AppData\Roaming\DeepSeek Harness",
+            r"--user-data-dir=C:\Users\me\AppData\Roaming\Antigravity",
             "--js-flags=--max-old-space-size=4096",
         ]));
         // The executable's own path never counts.

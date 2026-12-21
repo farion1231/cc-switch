@@ -198,7 +198,7 @@ describe("useUpdateProviderMutation", () => {
     });
   });
 
-  it("attaches desktop restart action only when clientConfigChanged is true and restartToApply is enabled", async () => {
+  it("attaches desktop restart action only when the config of an app with a desktop client changed", async () => {
     server.use(
       http.post("http://tauri.local/get_desktop_app_status", () =>
         HttpResponse.json({
@@ -242,13 +242,13 @@ describe("useUpdateProviderMutation", () => {
 
     vi.mocked(toast.success).mockClear();
     apiMocks.update.mockResolvedValueOnce({ clientConfigChanged: true });
-    const { result: wbResult } = renderHook(
-      () => useUpdateProviderMutation("workbuddy"),
+    const { result: geminiResult } = renderHook(
+      () => useUpdateProviderMutation("gemini"),
       { wrapper },
     );
 
     await act(async () => {
-      await wbResult.current.mutateAsync({ provider: createProvider() });
+      await geminiResult.current.mutateAsync({ provider: createProvider() });
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(toast.success).toHaveBeenCalledTimes(1);
