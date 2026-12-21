@@ -718,6 +718,7 @@ fn project_dir_for(source: &ValidatedSource) -> Option<PathBuf> {
         "agy" => super::providers::agy::scan_sessions(),
         "copilot" => super::providers::copilot::scan_sessions(),
         "qoder" => super::providers::qoder::scan_sessions(),
+        "cline" => super::providers::cline::scan_sessions(),
         _ => return None,
     };
     let project = sessions
