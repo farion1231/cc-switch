@@ -318,6 +318,64 @@ cc-switch-sessions sync
 cc-switch-sessions search "rollout"
 ```
 
+### From a search to the surrounding messages
+
+The full path, step by step. Values in `<...>` come from the output of the step before; the outputs are shortened.
+
+1. Search with a distinctive word. Add `--exclude-session` for your own session if you are inside one (see "Your own running session").
+
+   ```
+   cc-switch-sessions search rollout --limit 2
+   ```
+
+   ```
+   {"schemaVersion":2,"query":"rollout","rank":"recent","hits":[
+    {"providerId":"claude","sessionId":"aaaaaaaa-1111-2222-3333-444444444444","title":"How should we handle the rollout of the new cache?","projectDir":"/tmp/demo","lastActiveAt":1797761580000,"matchCount":14,
+     "snippets":[{"messageIndex":17,"role":"assistant","text":"Message 13: rollout step 13, details about the cache and the rollout plan."}, ...]},
+    {"providerId":"codex","sessionId":"019c0000-0000-7000-8000-000000000001","title":"Plan the rollout part one","projectDir":"/tmp/proj","lastActiveAt":1797332402000,"sessionRecords":2,"sourcePath":"/.../rollout-2026-12-15T11-00-00-019c0000-0000-7000-8000-000000000001.jsonl","matchCount":2,
+     "snippets":[{"messageIndex":1,"role":"assistant","text":"The rollout is staged part one"}, ...]}],
+    "totalSessions":3,"totalMatches":18,"truncated":true, ...}
+   ```
+
+2. Pick a hit and take two things from it: how to name the session, and a `snippets[].messageIndex`.
+   - The hit has no `sourcePath` (the first one): name it with `sessionId`, so `--session <sessionId>`.
+   - The hit has `sourcePath` (the second one; its `sessionId` is shared by several records, here `sessionRecords` is 2): name it with `providerId` and `sourcePath`, so `--provider <providerId> --source <sourcePath>`.
+
+3. Read the message with `--around <messageIndex> -n 0`, giving the same word to `--match` so that a long message is cut around the match:
+
+   ```
+   cc-switch-sessions show --session <sessionId> --around <messageIndex> -n 0 --match <the same word>
+   ```
+
+   ```
+   {"schemaVersion":2,"session":{...},"messages":[{"messageIndex":4,"role":"assistant","text":"Message 3: rollout step 3, details about the cache and the rollout plan.","ts":1797760980000,"truncated":false}],"totalMessages":14,"nextFrom":5}
+   ```
+
+   Use `-n 3` instead of `-n 0` to get three messages on each side. For the second kind of hit the command is `show --provider <providerId> --source <sourcePath> --around <messageIndex> -n 0 --match <the same word>`.
+
+4. To read on from there, pass `nextFrom` of the previous output as `--from`, and repeat while `nextFrom` is present:
+
+   ```
+   cc-switch-sessions show --session <sessionId> --from <nextFrom> -n 3
+   ```
+
+   ```
+   {"schemaVersion":2,"session":{...},"messages":[{"messageIndex":5,...},{"messageIndex":6,...},{"messageIndex":8,...}],"totalMessages":14,"nextFrom":9}
+   ```
+
+If `show --session` fails with `ambiguous_session`, take `providerId` and `sourcePath` from one of `error.candidates` (they are listed most recently active first) and use them as in step 2.
+
+### Things to know
+
+- **One message number.** The only message number is `messageIndex`. It is the message's position in the whole session, and hidden messages (tool calls and the like) also take a number. So it is not consecutive (in the output above 6 is followed by 8) and can be larger than `totalMessages`, which counts only the visible messages. Never use `totalMessages` or a count of messages you have read as a position; always take the number from `snippets[].messageIndex`, `messages[].messageIndex` or `nextFrom`. `show` has no other numbering.
+- **`--around <messageIndex> -n 0`** is valid and returns only that message. It is the cheapest way to read a hit, and with `--max-chars 0` it returns the message whole.
+- **Keeping the output small.** The default output is already compact. To shrink it further: lower `--limit`; use `--snippets 0` when you only need to know which sessions mention the word (each hit then has only `matchCount`); lower `show --max-chars` or read with `-n 0`. Raise `--snippet-chars` or `--snippets` only when the excerpts are not enough. Add `--full` only when you need `summary`, `resumeCommand` or `snippets[].highlights`, or `sourcePath` for a session that `sessionId` already identifies. Do not redirect the output to a file to cut it down.
+- **When to use `--rank bm25`.** The default `recent` answers "where did we talk about this lately". Use `bm25` when the word is common and you want the session that discusses it most thoroughly, whenever that was. A query of 1 or 2 characters always uses `recent`; `rank` in the output tells which order was used.
+- **Your own running session.** It usually comes first in a search: it was active a moment ago and contains the words you are searching for. To recognise it, look for a `lastActiveAt` within the last few minutes, a `projectDir` equal to your current directory, and excerpts that are this very conversation. Then repeat the search with `--exclude-session <its sessionId>`. If your environment tells you your own session id, pass that directly. The command cannot find out which session is yours.
+- **Several records with one `sessionId`.** `sessionRecords` is the number of records that share the hit's `providerId` and `sessionId`; it is absent when that number is 1. A Codex session is often written as several rollout files, each of them a record with its own `sourcePath` and its own `messageIndex` numbers: a `messageIndex` is only meaningful for the file of the hit it came from, so always read it with that hit's `sourcePath`.
+- **`resumeCommand`** (only with `--full`) does not contain the directory. Run it in the session's `projectDir` (the CC Switch app also opens its terminal in that directory when it resumes a session).
+- **A missing `lastActiveAt`.** It is absent when the last records of the session file carry no time. Filters and sorting then use `createdAt`, and the compact output gives `createdAt` instead, so you always have one time to sort by.
+
 ### Reading `stale`
 
 If `stale` is true, the newest messages may be missing. The text of `sync` says why: `timed_out` (the update did not finish in `--sync-timeout`; run `sync` or raise the limit), `skipped_busy` (another process is updating), `skipped_app_running` (the app is responsible for the index, or started during the update, and may lag by minutes), `skipped_flag` (you passed `--no-sync`). If a recent conversation is what you need and the result is stale, say so to the user instead of concluding that nothing was discussed, or read the session you suspect directly with `show`.
