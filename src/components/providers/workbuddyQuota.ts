@@ -46,11 +46,27 @@ export const WORKBUDDY_LAST_QUOTA_KEY = [
 
 const REFETCH_INTERVAL = 5 * 60 * 1000;
 
-const WORKBUDDY_RACE_UNAVAILABLE = new Set([
+const WORKBUDDY_RACE_UNAVAILABLE = new Set(["not_running", "not_current"]);
+const WORKBUDDY_RESETTABLE_UNAVAILABLE = new Set([
   "not_running",
   "not_current",
   "not_signed_in",
 ]);
+
+/**
+ * 判断结果是否属于本地运行/当前账号态与 WBIPC 间的竞态（`not_running` / `not_current`，
+ * 或明确标记 `current: false` 的 `not_signed_in`）。
+ * 注意：当前号因 401/403 返回 `{ current: true, unavailable: "not_signed_in" }` 时本地登录文件
+ * 仍是该号，不属于 `not_current` 竞态，不能把 `↻` 锁死为非当前号或清空旧快照的陈旧提示。
+ */
+function isWorkBuddyRaceUnavailable(
+  quota: WorkBuddyQuota | null | undefined,
+): boolean {
+  const unavailable = quota?.unavailable;
+  if (!unavailable) return false;
+  if (WORKBUDDY_RACE_UNAVAILABLE.has(unavailable)) return true;
+  return unavailable === "not_signed_in" && quota.current === false;
+}
 
 let workbuddyForceRefreshEpoch = 0;
 
@@ -71,7 +87,7 @@ export function invalidateWorkBuddyQuotaCaches(queryClient: QueryClient) {
         const unavailable = (query.state.data as WorkBuddyQuota | undefined)
           ?.unavailable;
         return Boolean(
-          unavailable && WORKBUDDY_RACE_UNAVAILABLE.has(unavailable),
+          unavailable && WORKBUDDY_RESETTABLE_UNAVAILABLE.has(unavailable),
         );
       },
     });
@@ -140,8 +156,8 @@ function getWorkBuddyStatusState(
 }
 
 /**
- * 判断 WorkBuddy live 缓存里的竞态 `unavailable`（`not_running` / `not_current` / `not_signed_in`）
- * 是否仍生效；若共享运行/登录状态在更晚时间戳已恢复为运行中或当前账号，则不再把旧竞态视为锁死。
+ * 判断 WorkBuddy live 缓存里的竞态 `unavailable`（`not_running` / `not_current` / 非当前号 `not_signed_in`）
+ * 是否仍生效；若共享运行/登录状态在更晚时间戳已恢复为运行中或当前账号，或更新的查询已报错，则不再把旧竞态视为锁死。
  */
 export function resolveWorkBuddyRaceReason(
   queryClient: QueryClient,
@@ -152,11 +168,18 @@ export function resolveWorkBuddyRaceReason(
     ...WORKBUDDY_QUOTA_KEY,
     accountId,
   ]);
-  const effectiveQuota = quota ?? quotaState?.data;
-  const unavailable = effectiveQuota?.unavailable;
-  if (!unavailable || !WORKBUDDY_RACE_UNAVAILABLE.has(unavailable)) {
+  if (
+    quota === undefined &&
+    quotaState?.status === "error" &&
+    (quotaState.errorUpdatedAt ?? 0) >= (quotaState.dataUpdatedAt ?? 0)
+  ) {
     return null;
   }
+  const effectiveQuota = quota ?? quotaState?.data;
+  if (!isWorkBuddyRaceUnavailable(effectiveQuota)) {
+    return null;
+  }
+  const unavailable = effectiveQuota!.unavailable;
   const quotaUpdatedAt = quotaState?.dataUpdatedAt ?? 0;
   const edition = workbuddyAccountIdEdition(accountId);
 
@@ -368,7 +391,7 @@ export function useWorkBuddyAccountQuota(
     staleTime: ({ state }) => {
       const unavailable = state.data?.unavailable;
       if (!unavailable) return REFETCH_INTERVAL;
-      return WORKBUDDY_RACE_UNAVAILABLE.has(unavailable) ? REFETCH_INTERVAL : 0;
+      return isWorkBuddyRaceUnavailable(state.data) ? REFETCH_INTERVAL : 0;
     },
     refetchInterval:
       autoAllowed && canLiveRefresh && options.autoRefresh
@@ -389,23 +412,46 @@ export function useWorkBuddyAccountQuota(
   if (autoResetGuardRef.current.accountId !== accountId) {
     autoResetGuardRef.current = { accountId, exhausted: false };
   }
-  const rawUnavailable = query.data?.unavailable;
-  if (
-    !canLiveRefresh ||
-    (query.data &&
-      (!rawUnavailable || !WORKBUDDY_RACE_UNAVAILABLE.has(rawUnavailable)))
-  ) {
+  const rawQuota = query.isError ? undefined : query.data;
+  const isRawRace = isWorkBuddyRaceUnavailable(rawQuota);
+  if (!canLiveRefresh || (rawQuota && !isRawRace)) {
     autoResetGuardRef.current.exhausted = false;
   }
 
   const raceReason: WorkBuddyUnrefreshableReason | null =
-    canLiveRefresh && accountId
-      ? resolveWorkBuddyRaceReason(queryClient, accountId, query.data)
+    canLiveRefresh && accountId && !query.isError
+      ? resolveWorkBuddyRaceReason(queryClient, accountId, rawQuota)
       : null;
-  const staleRaceQuota =
+  const staleRaceQuota = canLiveRefresh && isRawRace && raceReason === null;
+
+  const notSignedInCheckedRef = useRef<{
+    accountId: string | null;
+    updateCount: number;
+  }>({ accountId, updateCount: 0 });
+  if (notSignedInCheckedRef.current.accountId !== accountId) {
+    notSignedInCheckedRef.current = { accountId, updateCount: 0 };
+  }
+  const quotaUpdateCount = accountId
+    ? (queryClient.getQueryState<WorkBuddyQuota>([
+        ...WORKBUDDY_QUOTA_KEY,
+        accountId,
+      ])?.dataUpdateCount ?? 0)
+    : 0;
+  const isCurrentNotSignedIn =
     canLiveRefresh &&
-    Boolean(rawUnavailable && WORKBUDDY_RACE_UNAVAILABLE.has(rawUnavailable)) &&
-    raceReason === null;
+    !query.isError &&
+    query.data?.unavailable === "not_signed_in" &&
+    query.data.current !== false;
+  useEffect(() => {
+    if (!isCurrentNotSignedIn || !accountId) return;
+    if (notSignedInCheckedRef.current.updateCount === quotaUpdateCount) {
+      return;
+    }
+    notSignedInCheckedRef.current.updateCount = quotaUpdateCount;
+    // 顺手刷新一次本地账号状态（如客户端已真正登出则切回只读），但不 resetQueries，
+    // 以免 401/403 登录失效但本地仍是当前号时把陈旧提示与「xx 更新」抹掉。
+    void queryClient.invalidateQueries({ queryKey: WORKBUDDY_STATUS_KEY });
+  }, [isCurrentNotSignedIn, accountId, quotaUpdateCount, queryClient]);
 
   useEffect(() => {
     if (!raceReason || !accountId) return;
@@ -459,11 +505,9 @@ export function useWorkBuddyAccountQuota(
         ...WORKBUDDY_QUOTA_KEY,
         accountId,
       ]);
-      const latestUnavailable = latestQuota?.data?.unavailable;
       if (
-        latestUnavailable &&
-        WORKBUDDY_RACE_UNAVAILABLE.has(latestUnavailable) &&
-        latestQuota.dataUpdateCount === raceQuotaUpdateCount
+        isWorkBuddyRaceUnavailable(latestQuota?.data) &&
+        latestQuota?.dataUpdateCount === raceQuotaUpdateCount
       ) {
         void queryClient.resetQueries({
           queryKey: [...WORKBUDDY_QUOTA_KEY, accountId],
@@ -486,11 +530,10 @@ export function useWorkBuddyAccountQuota(
       queryKey: [...WORKBUDDY_QUOTA_KEY, accountId],
       exact: true,
     });
-    const cachedUnavailable = (cached?.state.data as WorkBuddyQuota | undefined)
-      ?.unavailable;
     if (
-      cachedUnavailable &&
-      WORKBUDDY_RACE_UNAVAILABLE.has(cachedUnavailable)
+      isWorkBuddyRaceUnavailable(
+        cached?.state.data as WorkBuddyQuota | undefined,
+      )
     ) {
       void queryClient.resetQueries({
         queryKey: [...WORKBUDDY_QUOTA_KEY, accountId],
@@ -535,11 +578,19 @@ export function useWorkBuddyAccountQuota(
     data = {
       snapshot: bestSnapshot,
       current: true,
-      unavailable:
-        effectiveLiveData?.unavailable ?? (query.isError ? "failed" : null),
-      error:
-        effectiveLiveData?.error ??
-        (query.isError ? extractErrorMessage(query.error) || null : null),
+      unavailable: query.isError
+        ? "failed"
+        : (effectiveLiveData?.unavailable ?? null),
+      error: query.isError
+        ? extractErrorMessage(query.error) || null
+        : (effectiveLiveData?.error ?? null),
+    };
+  } else if (query.isError) {
+    data = {
+      snapshot: null,
+      current: true,
+      unavailable: "failed",
+      error: extractErrorMessage(query.error) || null,
     };
   } else if (effectiveLiveData) {
     data = effectiveLiveData;
@@ -549,25 +600,33 @@ export function useWorkBuddyAccountQuota(
 
   const refresh = async () => {
     if (!effectiveCanLiveRefresh) return undefined;
-    autoResetGuardRef.current.exhausted = false;
     force.current = true;
     const result = await query.refetch();
     const quota = result.data;
+    const stored = queryClient.getQueryData<WorkBuddyQuotaSnapshot | null>([
+      ...WORKBUDDY_LAST_QUOTA_KEY,
+      accountId,
+    ]);
+    const hasSnapshot = Boolean(stored ?? quota?.snapshot);
     if (
+      !result.isError &&
       quota?.unavailable &&
-      WORKBUDDY_RACE_UNAVAILABLE.has(quota.unavailable)
+      WORKBUDDY_RESETTABLE_UNAVAILABLE.has(quota.unavailable)
     ) {
-      const note = workbuddyStaleNote(t, quota);
+      const note = hasSnapshot
+        ? workbuddyStaleNote(t, quota)
+        : quota.unavailable === "not_running"
+          ? t("workbuddy.quota.onlyWhileRunning")
+          : quota.unavailable === "not_current"
+            ? t("workbuddy.quota.notCurrent", {
+                defaultValue: "切到这个号后才能查额度",
+              })
+            : workbuddyStaleNote(t, quota);
       if (note) toast.info(note);
       return { ...result, isError: true };
     }
     const failed = result.isError || quota?.unavailable === "failed";
     if (failed) {
-      const stored = queryClient.getQueryData<WorkBuddyQuotaSnapshot | null>([
-        ...WORKBUDDY_LAST_QUOTA_KEY,
-        accountId,
-      ]);
-      const hasSnapshot = Boolean(stored ?? quota?.snapshot);
       const reason = result.isError
         ? extractErrorMessage(result.error) || t("workbuddy.quota.unavailable")
         : quota?.error || t("workbuddy.quota.unavailable");

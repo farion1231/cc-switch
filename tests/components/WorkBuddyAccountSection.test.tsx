@@ -1447,7 +1447,24 @@ describe("WorkBuddyAccountSection", () => {
       });
       expect(rowRefresh).toHaveAttribute("aria-disabled", "false");
 
-      // 客户端本地接口就绪后，手动点 ↻ 能立刻查回实时额度
+      // 客户端本地接口仍未就绪时手动点 ↻：仅发 1 次请求（不额外自动重查）、提示「仅运行时可查」而非误称「显示的是上次查到的结果」
+      await act(async () => {
+        fireEvent.click(rowRefresh);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(mocks.quota).toHaveBeenCalledTimes(callsBeforePoll + 1);
+      expect(mocks.toastInfo).toHaveBeenCalledWith(
+        "workbuddy.quota.onlyWhileRunning",
+      );
+      expect(mocks.toastInfo).not.toHaveBeenCalledWith(
+        "workbuddy.quota.staleNotRunning",
+      );
+
+      // 下一次 5 秒轮询后 ↻ 再次放开，接口就绪后手动点 ↻ 能立刻查回实时额度
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      expect(rowRefresh).toHaveAttribute("aria-disabled", "false");
       mocks.quota.mockResolvedValueOnce({
         snapshot: {
           planName: "Pro",
@@ -1703,6 +1720,186 @@ describe("WorkBuddyAccountSection", () => {
         screen.queryByTestId("quota-refresh-succeeded"),
       ).not.toBeInTheDocument();
       expect(screen.getByTestId("quota-refresh-failed")).toBeInTheDocument();
+
+      // 本地登录文件仍是 u-1 时，不能被 resetQueries 清掉陈旧态：卡片仍显示「xx 更新」与登录失效提示，双端 ↻ 保持可点
+      const updatedLine = screen.getByText("quota.updatedAt");
+      expect(updatedLine.closest("button")?.getAttribute("title")).toContain(
+        "workbuddy.quota.staleNotSignedIn",
+      );
+      const meter = screen.getByRole("meter", { name: "Pro: 900" });
+      expect(meter.closest("[title]")?.getAttribute("title")).toContain(
+        "workbuddy.quota.staleNotSignedIn",
+      );
+      expect(
+        screen.getByRole("button", { name: "刷新 u-1 的额度" }),
+      ).toHaveAttribute("aria-disabled", "false");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps staleNotSignedIn hint and clickable refresh in auto mode when billing returns 401/403 (not_signed_in) while local file still has the same account", async () => {
+    server.use(
+      http.post("http://tauri.local/get_settings", () => HttpResponse.json({})),
+    );
+    const snapshot = {
+      planName: "Pro",
+      isPaid: true,
+      total: 1500,
+      remaining: 900,
+      used: 600,
+      queriedAt: Date.now() - 10 * 60_000,
+    };
+    mocks.liveState.mockResolvedValue(live({ running: true }));
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "workbuddy_account",
+      authenticated: true,
+      default_account_id: "u-1",
+      accounts: [],
+    });
+    mocks.lastQuota.mockResolvedValue(snapshot);
+    mocks.quota.mockResolvedValue({
+      snapshot,
+      current: true,
+      unavailable: "not_signed_in",
+      error: null,
+    });
+
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    client.setQueryData(["settings"], {});
+    const provider: Provider = {
+      id: "p-u1",
+      name: "WorkBuddy u-1",
+      settingsConfig: {},
+      category: "official",
+      meta: {
+        authBinding: {
+          source: "managed_account",
+          authProvider: "workbuddy_account",
+          accountId: "u-1",
+        },
+      },
+    };
+
+    render(
+      <QueryClientProvider client={client}>
+        <WorkBuddyQuotaFooter provider={provider} />
+        <WorkBuddyAccountQuota
+          accountId="u-1"
+          login="u-1"
+          isCurrent
+          isRunning
+        />
+      </QueryClientProvider>,
+    );
+
+    const updatedLine = await screen.findByText("quota.updatedAt");
+    const cardButton = updatedLine.closest("button");
+    expect(cardButton).not.toBeNull();
+    expect(cardButton?.getAttribute("title")).toContain(
+      "workbuddy.quota.staleNotSignedIn",
+    );
+    expect(cardButton?.getAttribute("title")).not.toContain(
+      "workbuddy.quota.staleNotCurrent",
+    );
+    expect(screen.getByTestId("quota-refresh-icon")).toBeInTheDocument();
+
+    const meter = screen.getByRole("meter", { name: "Pro: 900" });
+    expect(meter.closest("[title]")?.getAttribute("title")).toContain(
+      "workbuddy.quota.staleNotSignedIn",
+    );
+    expect(
+      screen.getByRole("button", { name: "刷新 u-1 的额度" }),
+    ).toHaveAttribute("aria-disabled", "false");
+    expect(mocks.quota).toHaveBeenCalledTimes(1);
+  });
+
+  it("surfaces rejection failure on both card and Auth Center when manual retry rejects after a stale not_running placeholder", async () => {
+    server.use(
+      http.post("http://tauri.local/get_settings", () => HttpResponse.json({})),
+    );
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-04T12:00:00.000Z"));
+    try {
+      mocks.liveState.mockResolvedValue(live({ running: true }));
+      mocks.authGetStatus.mockResolvedValue({
+        provider: "workbuddy_account",
+        authenticated: true,
+        default_account_id: "u-1",
+        accounts: [],
+      });
+      mocks.lastQuota.mockResolvedValue(null);
+      mocks.quota.mockResolvedValue({
+        snapshot: null,
+        current: true,
+        unavailable: "not_running",
+        error: null,
+      });
+
+      const client = new QueryClient({
+        defaultOptions: {
+          queries: { retry: false },
+          mutations: { retry: false },
+        },
+      });
+      client.setQueryData(["settings"], {});
+      const provider: Provider = {
+        id: "p-u1",
+        name: "WorkBuddy u-1",
+        settingsConfig: {},
+        category: "official",
+        meta: {
+          authBinding: {
+            source: "managed_account",
+            authProvider: "workbuddy_account",
+            accountId: "u-1",
+          },
+        },
+      };
+
+      render(
+        <QueryClientProvider client={client}>
+          <WorkBuddyQuotaFooter provider={provider} />
+          <WorkBuddyAccountQuota
+            accountId="u-1"
+            login="u-1"
+            isCurrent
+            isRunning
+          />
+        </QueryClientProvider>,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      const rowRefresh = screen.getByRole("button", {
+        name: "刷新 u-1 的额度",
+      });
+      expect(rowRefresh).toHaveAttribute("aria-disabled", "false");
+
+      mocks.quota.mockRejectedValueOnce(new Error("IPC transport error"));
+      await act(async () => {
+        fireEvent.click(rowRefresh);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(mocks.toastInfo).not.toHaveBeenCalled();
+      expect(screen.getByText("quota.failed")).toBeInTheDocument();
+      expect(screen.getByText("额度查询失败")).toBeInTheDocument();
+      expect(screen.getAllByText("IPC transport error")).toHaveLength(2);
+      expect(
+        screen.queryByText("workbuddy.quota.openToQuery"),
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId("quota-refresh-icon")).toBeInTheDocument();
+      expect(rowRefresh).toHaveAttribute("aria-disabled", "false");
     } finally {
       vi.useRealTimers();
     }

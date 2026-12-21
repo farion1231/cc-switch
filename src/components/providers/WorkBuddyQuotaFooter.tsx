@@ -26,10 +26,13 @@ export function WorkBuddyQuotaFooter({ provider }: { provider: Provider }) {
   });
   const { data, isFetching, refresh, manualIdle } = query;
   const inferredReason: WorkBuddyUnrefreshableReason | null =
-    query.unavailableReason ??
-    (data?.unavailable === "not_current" || data?.unavailable === "not_running"
-      ? data.unavailable
-      : null);
+    query.canLiveRefresh !== undefined
+      ? (query.unavailableReason ?? null)
+      : (query.unavailableReason ??
+        (data?.unavailable === "not_current" ||
+        data?.unavailable === "not_running"
+          ? data.unavailable
+          : null));
   const canLiveRefresh =
     query.canLiveRefresh ??
     (inferredReason === null && (data?.current ?? true));

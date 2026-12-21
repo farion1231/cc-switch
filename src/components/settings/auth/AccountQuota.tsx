@@ -1040,11 +1040,13 @@ export function WorkBuddyAccountQuota({
     manualIdle,
   } = query;
   const inferredReason: WorkBuddyUnrefreshableReason | null =
-    query.unavailableReason ??
-    (quota?.unavailable === "not_current" ||
-    quota?.unavailable === "not_running"
-      ? quota.unavailable
-      : null);
+    query.canLiveRefresh !== undefined
+      ? (query.unavailableReason ?? null)
+      : (query.unavailableReason ??
+        (quota?.unavailable === "not_current" ||
+        quota?.unavailable === "not_running"
+          ? quota.unavailable
+          : null));
   const canLiveRefresh =
     query.canLiveRefresh ??
     (inferredReason === null && (quota?.current ?? true));
