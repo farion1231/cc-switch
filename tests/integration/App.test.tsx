@@ -216,8 +216,7 @@ const sidebarApp = (name: string) =>
     hidden: true,
   });
 
-const renderApp = (AppComponent: ComponentType) => {
-  const client = new QueryClient();
+const renderApp = (AppComponent: ComponentType, client = new QueryClient()) => {
   const result = render(
     <QueryClientProvider client={client}>
       <Suspense fallback={<div data-testid="loading">loading</div>}>
@@ -1414,5 +1413,96 @@ describe("App integration with MSW", () => {
     } finally {
       document.removeEventListener("mousedown", documentMouseDown);
     }
+  });
+
+  it("keeps the last active manually enabled uninstalled app while settings load on startup", async () => {
+    const { APP_IDS } = await import("@/config/appSpecs");
+    const { APP_STORAGE_KEY } = await import("@/lib/navigation");
+    const { writeInstalledAppsCache } = await import(
+      "@/hooks/useAppDisplayOrder"
+    );
+
+    // 模拟冷启动：本地安装缓存同步读到 codex 未安装，上次停留在 codex，且 codex 无供应商但在 manualVisibleApps 里
+    localStorage.setItem(APP_STORAGE_KEY, "codex");
+    setProviders("codex", {});
+    setCurrentProviderId("codex", "");
+    writeInstalledAppsCache(
+      Object.fromEntries(APP_IDS.map((id) => [id, id === "claude"])),
+    );
+    setSettings({ manualVisibleApps: ["codex"] });
+
+    let resolveSettings!: () => void;
+    const settingsGate = new Promise<void>((resolve) => {
+      resolveSettings = resolve;
+    });
+    server.use(
+      http.post("http://tauri.local/get_settings", async () => {
+        await settingsGate;
+        return HttpResponse.json({
+          showInTray: true,
+          minimizeToTrayOnClose: true,
+          enableClaudePluginIntegration: false,
+          language: "zh",
+          manualVisibleApps: ["codex"],
+        });
+      }),
+    );
+
+    const { default: App } = await import("@/App");
+    renderApp(App);
+
+    // settings 还没回来时，不得把上次停留的 codex 提前切回 claude
+    await act(async () => {});
+    expect(localStorage.getItem(APP_STORAGE_KEY)).toBe("codex");
+
+    await act(async () => {
+      resolveSettings();
+    });
+
+    await waitFor(() => {
+      const appsGroup = screen.getByRole("group", { name: "nav.appsGroup" });
+      const codexBtn = within(appsGroup).getByRole("button", {
+        name: "Codex",
+      });
+      expect(codexBtn).toHaveAttribute("aria-current", "page");
+    });
+    expect(localStorage.getItem(APP_STORAGE_KEY)).toBe("codex");
+  });
+
+  it("keeps an undetected app visible in the sidebar when it already has providers", async () => {
+    const { APP_IDS } = await import("@/config/appSpecs");
+    const { CONFIGURED_APPS_QUERY_KEY } = await import("@/lib/query/queries");
+    const { writeInstalledAppsCache } = await import(
+      "@/hooks/useAppDisplayOrder"
+    );
+
+    // Codex 未检测到安装，但后端 get_configured_apps 报告其已有供应商：必须保持显示，不被隐藏
+    writeInstalledAppsCache(
+      Object.fromEntries(APP_IDS.map((id) => [id, id === "claude"])),
+    );
+
+    const configuredApps = await providersApi.getConfiguredApps();
+    expect(configuredApps).toContain("codex");
+    expect(configuredApps).not.toContain("pi");
+
+    const client = new QueryClient();
+    client.setQueryData(CONFIGURED_APPS_QUERY_KEY, configuredApps);
+
+    const { default: App } = await import("@/App");
+    renderApp(App, client);
+
+    await waitFor(() => {
+      const appsGroup = screen.getByRole("group", { name: "nav.appsGroup" });
+      const renderedApps = within(appsGroup)
+        .getAllByRole("button")
+        .map((button) =>
+          button
+            .querySelector("[data-app-glyph]")
+            ?.getAttribute("data-app-glyph"),
+        );
+      expect(renderedApps).toContain("claude");
+      expect(renderedApps).toContain("codex");
+      expect(renderedApps).not.toContain("pi");
+    });
   });
 });

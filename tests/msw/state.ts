@@ -422,6 +422,13 @@ export const deleteSession = (
   return true;
 };
 
+export const getConfiguredApps = (): AppId[] =>
+  (Object.keys(providers) as AppId[]).filter(
+    (app) =>
+      Object.keys(providers[app] ?? {}).length > 0 ||
+      Boolean(current[app]?.trim()),
+  );
+
 export const setSessionFixtures = (
   sessions: SessionMeta[],
   messages: Record<string, SessionMessage[]>,

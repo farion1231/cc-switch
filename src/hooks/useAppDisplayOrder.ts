@@ -299,7 +299,7 @@ export function useAppDisplayOrder(
     }
   }, [inTauri]);
 
-  const { data: desktopStatus, isPending: isDesktopStatusPending } = useQuery(
+  const { data: desktopStatus } = useQuery(
     {
       queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
       queryFn: () =>
@@ -320,10 +320,13 @@ export function useAppDisplayOrder(
   const workbuddyAllowed = options?.workbuddyStatusEnabled ?? true;
   const workbuddyStatusEnabled = inTauri && workbuddyAllowed;
 
-  const { data: workbuddyStatus, isPending: isWorkbuddyStatusPending } =
-    useWorkbuddyStatus(wbEdition, workbuddyStatusEnabled, queryClient);
+  const { data: workbuddyStatus } = useWorkbuddyStatus(
+    wbEdition,
+    workbuddyStatusEnabled,
+    queryClient,
+  );
 
-  const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery(
+  const { data: zcodeStatus } = useQuery(
     {
       queryKey: ["config-status", "zcode"],
       queryFn: () => getDesktopAppStatus("zcode"),
@@ -333,7 +336,7 @@ export function useAppDisplayOrder(
     queryClient,
   );
 
-  const { data: officialClaude, isPending: isOfficialClaudePending } = useQuery(
+  const { data: officialClaude } = useQuery(
     {
       queryKey: ["official-claude-desktop-installation"],
       queryFn: () =>
@@ -346,35 +349,33 @@ export function useAppDisplayOrder(
     queryClient,
   );
 
-  const { data: agyDesktopStatus, isPending: isAgyDesktopStatusPending } =
-    useQuery(
-      {
-        queryKey: ["agy-desktop-status"],
-        queryFn: () =>
-          typeof settingsApi?.getAgyDesktopStatus === "function"
-            ? settingsApi.getAgyDesktopStatus()
-            : Promise.resolve({
-                supported: false,
-                installed: false,
-                version: null,
-                installPath: null,
-              }),
-        staleTime: 30_000,
-        enabled: inTauri,
-      },
-      queryClient,
-    );
+  const { data: agyDesktopStatus } = useQuery(
+    {
+      queryKey: ["agy-desktop-status"],
+      queryFn: () =>
+        typeof settingsApi?.getAgyDesktopStatus === "function"
+          ? settingsApi.getAgyDesktopStatus()
+          : Promise.resolve({
+              supported: false,
+              installed: false,
+              version: null,
+              installPath: null,
+            }),
+      staleTime: 30_000,
+      enabled: inTauri,
+    },
+    queryClient,
+  );
 
-  const { data: dshDesktopStatus, isPending: isDshDesktopStatusPending } =
-    useQuery(
-      {
-        queryKey: ["dsh-desktop-status"],
-        queryFn: () => settingsApi.getDshDesktopStatus(),
-        staleTime: 30_000,
-        enabled: inTauri,
-      },
-      queryClient,
-    );
+  const { data: dshDesktopStatus } = useQuery(
+    {
+      queryKey: ["dsh-desktop-status"],
+      queryFn: () => settingsApi.getDshDesktopStatus(),
+      staleTime: 30_000,
+      enabled: inTauri,
+    },
+    queryClient,
+  );
 
   const edition = qoderEdition(settings, language);
   const qoderTool = qoderToolId(edition);
@@ -388,35 +389,23 @@ export function useAppDisplayOrder(
     [toolVersionsCache],
   );
 
+  // 查询尚未完成或失败时一律按未知（null）处理，不把查询异常误判为未安装。
   const desktopInstalled = officialClaude
     ? true
     : desktopStatus !== undefined && officialClaude !== undefined
       ? Boolean(desktopStatus.installed)
-      : !inTauri || isDesktopStatusPending || isOfficialClaudePending
-        ? null
-        : false;
+      : null;
   const workbuddyInstalled = !workbuddyAllowed
     ? null
-    : (workbuddyStatus?.installed ??
-      (!inTauri || isWorkbuddyStatusPending ? null : false));
+    : workbuddyStatus !== undefined
+      ? Boolean(workbuddyStatus.installed)
+      : null;
   const zcodeInstalled =
-    zcodeStatus !== undefined
-      ? Boolean(zcodeStatus.installed)
-      : !inTauri || isZcodeStatusPending
-        ? null
-        : false;
+    zcodeStatus !== undefined ? Boolean(zcodeStatus.installed) : null;
   const agyDesktopInstalled =
-    agyDesktopStatus !== undefined
-      ? Boolean(agyDesktopStatus.installed)
-      : !inTauri || isAgyDesktopStatusPending
-        ? null
-        : false;
+    agyDesktopStatus !== undefined ? Boolean(agyDesktopStatus.installed) : null;
   const dshDesktopInstalled =
-    dshDesktopStatus !== undefined
-      ? Boolean(dshDesktopStatus.installed)
-      : !inTauri || isDshDesktopStatusPending
-        ? null
-        : false;
+    dshDesktopStatus !== undefined ? Boolean(dshDesktopStatus.installed) : null;
 
   const liveMap = useMemo(() => {
     const map: Partial<Record<AppId, boolean | null>> = {};

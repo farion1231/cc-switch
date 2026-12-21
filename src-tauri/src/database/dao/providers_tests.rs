@@ -298,3 +298,37 @@ fn unreadable_stored_json_is_reported_and_left_untouched() {
         .is_some());
     assert_eq!((raw("newer"), raw("broken")), stored);
 }
+
+#[test]
+fn get_apps_with_user_providers_ignores_inactive_official_seeds() {
+    let db = Database::memory().unwrap();
+    db.init_default_official_providers().unwrap();
+
+    // 仅存在未激活的内置官方种子时，不视为用户已配置/正在使用
+    assert!(db.get_apps_with_user_providers().unwrap().is_empty());
+
+    // 切到官方种子（is_current = 1）视为正在使用
+    {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE providers SET is_current = 1 WHERE app_type = 'claude' AND id = 'claude-official'",
+            [],
+        )
+        .unwrap();
+    }
+
+    // 为其他应用添加非种子供应商也视为已配置
+    let custom = Provider::with_id(
+        "codex-custom".into(),
+        "Custom Codex".into(),
+        serde_json::json!({"auth": {}, "config": ""}),
+        None,
+    );
+    db.save_provider(&AppType::Codex, &custom).unwrap();
+
+    let configured = db.get_apps_with_user_providers().unwrap();
+    assert!(configured.contains(&AppType::Claude));
+    assert!(configured.contains(&AppType::Codex));
+    assert!(!configured.contains(&AppType::Gemini));
+    assert!(!configured.contains(&AppType::GrokBuild));
+}

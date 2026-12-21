@@ -5,6 +5,7 @@ import {
   addProvider,
   deleteProvider,
   deleteSession,
+  getConfiguredApps,
   getCurrentProviderId,
   getLiveProviderIds,
   getSessionMessages,
@@ -94,6 +95,10 @@ export const handlers = [
     const { app } = await withJson<{ app: AppId }>(request);
     return success(getCurrentProviderId(app));
   }),
+
+  http.post(`${TAURI_ENDPOINT}/get_configured_apps`, () =>
+    success(getConfiguredApps()),
+  ),
 
   http.post(
     `${TAURI_ENDPOINT}/update_providers_sort_order`,

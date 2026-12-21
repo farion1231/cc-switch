@@ -128,7 +128,8 @@ pub async fn save_settings(
         || merged.codex_stack_auto_review_model != existing.codex_stack_auto_review_model;
     let tray_style_changed = merged.native_tray_menu != existing.native_tray_menu;
     let visible_apps_changed = merged.visible_apps.clone().unwrap_or_default()
-        != existing.visible_apps.clone().unwrap_or_default();
+        != existing.visible_apps.clone().unwrap_or_default()
+        || merged.auto_hidden_apps != existing.auto_hidden_apps;
     let auto_update_disabled = existing.auto_update_enabled && !merged.auto_update_enabled;
     let without_login_changed =
         merged.codex_proxy_without_official_login != existing.codex_proxy_without_official_login;

@@ -1026,9 +1026,9 @@ describe("AppsPage visibility column", () => {
     });
   });
 
-  it("defaults uninstalled app switches to off while allowing manual enable and disable", async () => {
+  it("defaults uninstalled app switches to off while allowing manual enable without polluting other visibleApps", async () => {
     vi.resetModules();
-    missing.add("codex");
+    missing.add("codex").add("grok");
     mocks.updateSettings.mockReset();
     mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
     await renderApps();
@@ -1041,12 +1041,14 @@ describe("AppsPage visibility column", () => {
 
     fireEvent.click(codexSwitch);
     expect(mocks.updateSettings).toHaveBeenCalledWith({
-      visibleApps: expect.objectContaining({ codex: true }),
+      visibleApps: expect.objectContaining({ codex: true, grokbuild: true }),
       manualVisibleApps: ["codex"],
+      autoHiddenApps: ["grokbuild"],
     });
     expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
-      visibleApps: expect.objectContaining({ codex: true }),
+      visibleApps: expect.objectContaining({ codex: true, grokbuild: true }),
       manualVisibleApps: ["codex"],
+      autoHiddenApps: ["grokbuild"],
     });
   });
 
@@ -1106,9 +1108,9 @@ describe("AppsPage visibility column", () => {
     expect(codexSwitch).toBeEnabled();
   });
 
-  it("does not auto-enable an uninstalled app after installing it", async () => {
+  it("recovers visibility after a missed probe while keeping an explicitly hidden app off", async () => {
     vi.resetModules();
-    missing.add("codex");
+    missing.add("codex").add("grok");
     mocks.settings = {
       visibleApps: Object.fromEntries(
         APP_IDS.map((app) => [app, app !== "codex"]),
@@ -1116,22 +1118,38 @@ describe("AppsPage visibility column", () => {
     };
     try {
       await renderApps();
-      expect(rowApps("appsPage.sectionNotInstalled")).toContain("codex");
+      expect(rowApps("appsPage.sectionNotInstalled")).toEqual(
+        expect.arrayContaining(["codex", "grokbuild"]),
+      );
       expect(
         card("Codex").getByRole("switch", { name: /appsPage\.showInSidebar/ }),
       ).not.toBeChecked();
+      expect(
+        card("Grok Build").getByRole("switch", {
+          name: /appsPage\.showInSidebar/,
+        }),
+      ).not.toBeChecked();
 
-      // Simulate installing codex and re-checking versions.
+      // Simulate detection recovering for both codex (explicitly hidden) and grok (auto-hidden).
       missing.delete("codex");
+      missing.delete("grok");
       await userEvent.click(
         screen.getByRole("button", { name: /appsPage\.checkUpdates/ }),
       );
       await waitFor(() =>
-        expect(rowApps("appsPage.sectionInstalled")).toContain("codex"),
+        expect(rowApps("appsPage.sectionInstalled")).toEqual(
+          expect.arrayContaining(["codex", "grokbuild"]),
+        ),
       );
+      // Explicitly hidden codex stays off; auto-hidden grok recovers automatically.
       expect(
         card("Codex").getByRole("switch", { name: /appsPage\.showInSidebar/ }),
       ).not.toBeChecked();
+      expect(
+        card("Grok Build").getByRole("switch", {
+          name: /appsPage\.showInSidebar/,
+        }),
+      ).toBeChecked();
     } finally {
       mocks.settings = {};
     }

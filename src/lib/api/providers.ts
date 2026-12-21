@@ -113,6 +113,10 @@ export const providersApi = {
     return await invoke("get_current_provider", { app: appId });
   },
 
+  async getConfiguredApps(): Promise<AppId[]> {
+    return await invoke("get_configured_apps");
+  },
+
   async add(
     provider: Provider,
     appId: AppId,

@@ -29,7 +29,11 @@ import {
   invalidateClaudeOfficialLoginCaches,
   invalidateGrokCliLoginCaches,
 } from "@/lib/query/subscription";
-import { providersQueryOptions, useProvidersQuery } from "@/lib/query/queries";
+import {
+  CONFIGURED_APPS_QUERY_KEY,
+  providersQueryOptions,
+  useProvidersQuery,
+} from "@/lib/query/queries";
 import { useSettingsQuery } from "@/lib/query/settings";
 import { proxyKeys } from "@/lib/query/proxy";
 import { piApi } from "@/lib/api/pi";
@@ -138,13 +142,12 @@ import {
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
-import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
 import { isTauriRuntime } from "@/hooks/useAppDisplayOrder";
 import {
   areStringListsEqual,
-  areVisibleAppsEqual,
   buildVisibilitySettingsUpdate,
-  needsVisibleAppsSync,
+  computeAutoHiddenApps,
+  needsAutoVisibilitySync,
   normalizeManualVisibleApps,
   resolveVisibleApps,
   useVisibleApps,
@@ -327,33 +330,39 @@ function App() {
     visibleCount,
     orderedApps,
     installedApps,
+    configuredApps,
     hasInstalledGrouping,
     isLiveResolved,
+    isVisibilityReady,
     visibleOrderedApps,
+    autoHiddenApps,
     normalizedManualVisibleApps,
   } = useVisibleApps(settingsData, i18n.language);
 
   const inTauri = isTauriRuntime();
   const visibleSyncKey = useMemo(
     () =>
-      JSON.stringify([
-        APP_IDS.map((app) => (visibleApps[app] ? 1 : 0)).join(""),
-        normalizedManualVisibleApps ?? [],
-      ]),
-    [visibleApps, normalizedManualVisibleApps],
+      JSON.stringify([autoHiddenApps ?? [], normalizedManualVisibleApps ?? []]),
+    [autoHiddenApps, normalizedManualVisibleApps],
   );
   const syncVisibleSeqRef = useRef(0);
   const syncingVisibleKeyRef = useRef<string | null>(null);
   const failedVisibleKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!inTauri || !settingsData || !hasInstalledGrouping || !isLiveResolved) {
+    if (
+      !inTauri ||
+      !settingsData ||
+      !hasInstalledGrouping ||
+      !isLiveResolved ||
+      !isVisibilityReady
+    ) {
       return;
     }
     if (
-      !needsVisibleAppsSync(
+      !needsAutoVisibilitySync(
         settingsData,
-        visibleApps,
+        autoHiddenApps,
         normalizedManualVisibleApps,
       )
     ) {
@@ -370,19 +379,18 @@ function App() {
     let cancelled = false;
     const seq = ++syncVisibleSeqRef.current;
     syncingVisibleKeyRef.current = visibleSyncKey;
-    const expectedSavedVisible = settingsData.visibleApps;
+    const expectedSavedAutoHidden = settingsData.autoHiddenApps;
     const expectedSavedManual = settingsData.manualVisibleApps;
 
     void (async () => {
       try {
         const current = await settingsApi.get();
         if (cancelled) return;
-        const currentVisibleResolved = {
-          ...DEFAULT_VISIBLE_APPS,
-          ...current.visibleApps,
-        };
         if (
-          !areVisibleAppsEqual(expectedSavedVisible, currentVisibleResolved) ||
+          !areStringListsEqual(
+            expectedSavedAutoHidden,
+            current.autoHiddenApps,
+          ) ||
           !areStringListsEqual(expectedSavedManual, current.manualVisibleApps)
         ) {
           return;
@@ -392,20 +400,28 @@ function App() {
           manualVisibleApps: current.manualVisibleApps,
           orderedApps,
           installedApps,
+          configuredApps,
           hasInstalledGrouping,
         });
+        const latestAutoHidden = computeAutoHiddenApps(
+          current.visibleApps,
+          latestVisible,
+          hasInstalledGrouping,
+        );
         const latestManual = normalizeManualVisibleApps(
           latestVisible,
           installedApps,
+          configuredApps,
           hasInstalledGrouping,
           current.manualVisibleApps,
         );
-        if (!needsVisibleAppsSync(current, latestVisible, latestManual)) {
+        if (!needsAutoVisibilitySync(current, latestAutoHidden, latestManual)) {
           return;
         }
+        // 只写回自动隐藏名单与归一化后的手动开启名单，绝不覆盖用户自己的 visibleApps
         await settingsApi.save({
           ...current,
-          visibleApps: latestVisible,
+          autoHiddenApps: latestAutoHidden,
           manualVisibleApps: latestManual,
         });
         await queryClient.invalidateQueries({ queryKey: ["settings"] });
@@ -433,11 +449,13 @@ function App() {
     settingsData,
     hasInstalledGrouping,
     isLiveResolved,
-    visibleApps,
+    isVisibilityReady,
+    autoHiddenApps,
     normalizedManualVisibleApps,
     visibleSyncKey,
     orderedApps,
     installedApps,
+    configuredApps,
     queryClient,
   ]);
 
@@ -446,10 +464,19 @@ function App() {
   };
 
   useEffect(() => {
+    // 必须等 settingsData 和 configuredApps 就绪后再决定是否回退当前应用，
+    // 避免冷启动同步读到安装缓存而 settings 尚未返回时把 manualVisibleApps / 已配置应用提前切走。
+    if (!settingsData || !isVisibilityReady) return;
     if (!visibleApps[activeApp]) {
       setActiveApp(getFirstVisibleApp());
     }
-  }, [visibleApps, visibleOrderedApps, activeApp]);
+  }, [
+    settingsData,
+    isVisibilityReady,
+    visibleApps,
+    visibleOrderedApps,
+    activeApp,
+  ]);
 
   // 启动后把其他可见应用的供应商列表预取进缓存：第一次切过去直接有数据，不先画骨架
   const providersPrefetchedRef = useRef(false);
@@ -622,6 +649,9 @@ function App() {
       return;
     } finally {
       await queryClient.invalidateQueries({ queryKey: ["providers", app] });
+      await queryClient.invalidateQueries({
+        queryKey: CONFIGURED_APPS_QUERY_KEY,
+      });
     }
     await providersApi.updateTrayMenu().catch((error) => {
       console.error(
@@ -741,6 +771,9 @@ function App() {
 
   useTauriEvent("universal-provider-synced", async () => {
     await queryClient.invalidateQueries({ queryKey: ["providers"] });
+    await queryClient.invalidateQueries({
+      queryKey: CONFIGURED_APPS_QUERY_KEY,
+    });
     try {
       await providersApi.updateTrayMenu();
     } catch (error) {
@@ -1568,6 +1601,9 @@ function App() {
         queryKey: ["providers"],
         type: "all",
       });
+      await queryClient.invalidateQueries({
+        queryKey: CONFIGURED_APPS_QUERY_KEY,
+      });
     } catch (error) {
       console.error("[App] Failed to refresh providers after import", error);
       await refetch();
@@ -1583,19 +1619,26 @@ function App() {
     if (visibleCount <= 1) return;
     try {
       const current = await settingsApi.get();
-      const { visibleApps: nextVisibleApps, manualVisibleApps: nextManual } =
-        buildVisibilitySettingsUpdate({
-          app: activeApp,
-          visible: false,
-          visibleApps,
-          manualVisibleApps: current.manualVisibleApps,
-          installedApps,
-          hasInstalledGrouping,
-        });
+      const {
+        visibleApps: nextVisibleApps,
+        manualVisibleApps: nextManual,
+        autoHiddenApps: nextAutoHidden,
+      } = buildVisibilitySettingsUpdate({
+        app: activeApp,
+        visible: false,
+        savedVisibleApps: current.visibleApps,
+        effectiveVisibleApps: visibleApps,
+        manualVisibleApps: current.manualVisibleApps,
+        orderedApps,
+        installedApps,
+        configuredApps,
+        hasInstalledGrouping,
+      });
       await settingsApi.save({
         ...current,
         visibleApps: nextVisibleApps,
         manualVisibleApps: nextManual,
+        ...(hasInstalledGrouping ? { autoHiddenApps: nextAutoHidden } : {}),
       });
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
     } catch (error) {

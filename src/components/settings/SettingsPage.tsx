@@ -139,27 +139,26 @@ export function SettingsPage({
   const [showRestartPrompt, setShowRestartPrompt] = useState(false);
   const {
     visibleApps,
-    orderedApps: allOrderedAppConfigs,
-    installedApps: allInstalledAppConfigs,
-    notInstalledApps: allNotInstalledAppConfigs,
+    orderedApps: baseOrderedAppConfigs,
     hasInstalledGrouping,
   } = useVisibleApps(settings, i18n?.language);
-  const isAppConfigVisible = useCallback(
-    (app: DirectoryAppId) => visibleApps[app] || app === appConfigScrollTarget,
-    [visibleApps, appConfigScrollTarget],
+  // 保留全部应用以便未检测到的应用（如尚未指定 WSL 配置目录）仍可配置路径；
+  // 与侧栏同步分组：当前显示的应用置顶，其余隐藏/未安装的应用放在分隔线下方。
+  const shownAppConfigs = useMemo(
+    () => baseOrderedAppConfigs.filter((app) => visibleApps[app]),
+    [baseOrderedAppConfigs, visibleApps],
+  );
+  const hiddenAppConfigs = useMemo(
+    () => baseOrderedAppConfigs.filter((app) => !visibleApps[app]),
+    [baseOrderedAppConfigs, visibleApps],
   );
   const orderedAppConfigs = useMemo(
-    () => allOrderedAppConfigs.filter(isAppConfigVisible),
-    [allOrderedAppConfigs, isAppConfigVisible],
+    () => [...shownAppConfigs, ...hiddenAppConfigs],
+    [shownAppConfigs, hiddenAppConfigs],
   );
-  const installedAppConfigs = useMemo(
-    () => allInstalledAppConfigs.filter(isAppConfigVisible),
-    [allInstalledAppConfigs, isAppConfigVisible],
-  );
-  const notInstalledAppConfigs = useMemo(
-    () => allNotInstalledAppConfigs.filter(isAppConfigVisible),
-    [allNotInstalledAppConfigs, isAppConfigVisible],
-  );
+  const hasAppConfigGrouping =
+    hasInstalledGrouping ||
+    (shownAppConfigs.length > 0 && hiddenAppConfigs.length > 0);
   const firstAppConfig = orderedAppConfigs[0] ?? DEFAULT_APP_CONFIG;
   const [activeAppConfig, setActiveAppConfig] = useState<DirectoryAppId>(
     () => appConfigScrollTarget ?? firstAppConfig,
@@ -762,9 +761,9 @@ export function SettingsPage({
             activeApp={activeAppConfig}
             dirtyApps={dirtyDirectoryApps}
             orderedApps={orderedAppConfigs}
-            installedApps={installedAppConfigs}
-            notInstalledApps={notInstalledAppConfigs}
-            hasInstalledGrouping={hasInstalledGrouping}
+            installedApps={shownAppConfigs}
+            notInstalledApps={hiddenAppConfigs}
+            hasInstalledGrouping={hasAppConfigGrouping}
             onSelect={handleJumpToAppConfig}
           />
         )}

@@ -75,6 +75,32 @@ pub async fn get_current_provider(
     )
 }
 
+/// 返回已添加供应商或当前正在使用（已有当前供应商或启用了本地路由）的应用 ID 列表。
+/// 未检测到安装但已在使用的应用保持显示，不会因探测不到而被自动隐藏。
+#[tauri::command]
+pub async fn get_configured_apps(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    run_db_task(&state, |state| {
+        let mut configured = state.db.get_apps_with_user_providers()?;
+        if let Ok(proxy_apps) = state.db.get_enabled_proxy_apps() {
+            configured.extend(proxy_apps);
+        }
+        for app_type in AppType::all() {
+            if crate::settings::get_current_provider(&app_type)
+                .is_some_and(|id| !id.trim().is_empty())
+            {
+                configured.insert(app_type);
+            }
+        }
+        Ok::<_, AppError>(
+            AppType::all()
+                .filter(|app| configured.contains(app))
+                .map(|app| app.as_str().to_string())
+                .collect(),
+        )
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn add_provider(
     app_handle: tauri::AppHandle,

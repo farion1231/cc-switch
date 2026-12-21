@@ -33,6 +33,7 @@ const sortProviders = (
 };
 
 export const CLAUDE_DESKTOP_STATUS_QUERY_KEY = ["claudeDesktopStatus"] as const;
+export const CONFIGURED_APPS_QUERY_KEY = ["configuredApps"] as const;
 
 export interface ProvidersQueryData {
   providers: Record<string, Provider>;

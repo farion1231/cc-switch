@@ -60,6 +60,7 @@ import {
   useWorkbuddyStatus,
 } from "@/hooks/useAppDisplayOrder";
 import {
+  areStringListsEqual,
   buildVisibilitySettingsUpdate,
   useVisibleApps,
 } from "@/hooks/useVisibleApps";
@@ -384,6 +385,7 @@ export function AppsPage() {
     orderedApps,
     installedApps,
     notInstalledApps,
+    configuredApps,
     hasInstalledGrouping,
     visibleApps,
     visibleCount,
@@ -471,26 +473,38 @@ export function AppsPage() {
     if (!settings) return;
     // 至少留一个应用在侧栏
     if (!visible && visibleCount <= 1) return;
-    const { visibleApps: next, manualVisibleApps: nextManual } =
-      buildVisibilitySettingsUpdate({
-        app,
-        visible,
-        visibleApps,
-        manualVisibleApps: settings.manualVisibleApps,
-        installedApps,
-        hasInstalledGrouping,
-      });
+    const {
+      visibleApps: next,
+      manualVisibleApps: nextManual,
+      autoHiddenApps: nextAutoHidden,
+    } = buildVisibilitySettingsUpdate({
+      app,
+      visible,
+      savedVisibleApps: settings.visibleApps,
+      effectiveVisibleApps: visibleApps,
+      manualVisibleApps: settings.manualVisibleApps,
+      orderedApps,
+      installedApps,
+      configuredApps,
+      hasInstalledGrouping,
+    });
     const includeManual =
       nextManual !== undefined || settings.manualVisibleApps !== undefined;
-    const updates = includeManual
-      ? { visibleApps: next, manualVisibleApps: nextManual }
-      : { visibleApps: next };
-    const previous = includeManual
-      ? {
-          visibleApps: settings.visibleApps,
-          manualVisibleApps: settings.manualVisibleApps,
-        }
-      : { visibleApps: settings.visibleApps };
+    const includeAutoHidden =
+      hasInstalledGrouping &&
+      !areStringListsEqual(settings.autoHiddenApps, nextAutoHidden);
+    const updates = {
+      visibleApps: next,
+      ...(includeManual ? { manualVisibleApps: nextManual } : {}),
+      ...(includeAutoHidden ? { autoHiddenApps: nextAutoHidden } : {}),
+    };
+    const previous = {
+      visibleApps: settings.visibleApps,
+      ...(includeManual
+        ? { manualVisibleApps: settings.manualVisibleApps }
+        : {}),
+      ...(includeAutoHidden ? { autoHiddenApps: settings.autoHiddenApps } : {}),
+    };
     updateSettings(updates);
     void autoSaveSettings(updates).catch(() => updateSettings(previous));
   };
