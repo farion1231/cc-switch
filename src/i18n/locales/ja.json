@@ -2163,6 +2163,7 @@
     "fetchModelsNeedEndpoint": "先に API エンドポイントを入力してください",
     "fetchModelsNeedConfig": "先に API エンドポイントと API Key を入力してください",
     "fetchModelsAuthFailed": "API Key が無効か、権限がありません",
+    "fetchModelsAccessDenied": "モデル一覧の取得時にアクセス拒否ページが返されました（HTTP {{status}}）。API の URL とアクセス制限を確認してください。",
     "fetchModelsNotSupported": "このプロバイダーはモデル一覧の取得に対応していません",
     "fetchModelsEndpointNotFound": "利用可能なモデル一覧エンドポイントが見つかりません。Base URL を確認するか、プロバイダーが該当 API を公開しているかご確認ください",
     "fetchModelsTimeout": "リクエストがタイムアウトしました。ネットワーク接続を確認してください",

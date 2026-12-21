@@ -181,7 +181,18 @@ export function showFetchModelsError(
   }
 
   // 解析后端错误字符串
-  const msg = String(err);
+  const msg = err instanceof Error ? err.message : String(err);
+
+  // 网关拦截页也会返回 401/403，仅按状态码会误报密钥错误（#10494）。
+  const deniedPage = msg.match(
+    /^HTTP (401|403)\b[^:]*:\s*<(?:!doctype\s+html|html|head|body|title)\b/i,
+  );
+  if (deniedPage) {
+    toast.error(
+      t("providerForm.fetchModelsAccessDenied", { status: deniedPage[1] }),
+    );
+    return;
+  }
 
   // Google 对无效的 AI Studio Key 回 400 + reason API_KEY_INVALID，而不是 401
   if (

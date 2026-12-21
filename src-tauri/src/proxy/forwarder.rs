@@ -1528,7 +1528,7 @@ impl RequestForwarder {
         self.set_last_outbound_model(None);
 
         // 卡片选了上游流式模式（#10139、#8884）：在任何协议转换之前改 `stream`
-        // （Gemini CLI 改端点），成功响应在下方还原成客户端要的形态。
+        // （Gemini 原生改端点），成功响应在下方还原成客户端要的形态。
         let stream_mode = UpstreamStreamMode::for_provider(provider)
             .filter(|_| upstream_stream_mode::is_conversation_endpoint(app_type, endpoint));
         let client_streaming = upstream_stream_mode::client_wants_streaming(endpoint, &body);
@@ -1537,7 +1537,7 @@ impl RequestForwarder {
         let endpoint: &str = match stream_mode {
             Some(mode) => {
                 stream_mode_endpoint =
-                    upstream_stream_mode::rewrite_request(mode, app_type, endpoint, &mut body);
+                    upstream_stream_mode::rewrite_request(mode, endpoint, &mut body);
                 &stream_mode_endpoint
             }
             None => endpoint,
@@ -2925,6 +2925,7 @@ fn stream_mode_wire(
     }
     match app_type {
         AppType::Gemini => Some(UpstreamWire::GeminiNative),
+        AppType::Agy => UpstreamWire::from_agy_path(split_endpoint_and_query(effective_endpoint).0),
         AppType::Codex | AppType::GrokBuild
             if split_endpoint_and_query(effective_endpoint)
                 .0

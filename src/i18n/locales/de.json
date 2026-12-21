@@ -2163,6 +2163,7 @@
     "fetchModelsNeedEndpoint": "Bitte zuerst den API-Endpunkt eingeben",
     "fetchModelsNeedConfig": "Bitte zuerst API-Endpunkt und API-Schlüssel eingeben",
     "fetchModelsAuthFailed": "Der API-Schlüssel ist ungültig oder hat keine Berechtigung",
+    "fetchModelsAccessDenied": "Der Server hat beim Abrufen der Modellliste eine Seite mit dem Hinweis „Zugriff verweigert“ zurückgegeben (HTTP {{status}}). Prüfen Sie die API-URL und die Zugriffsbeschränkungen.",
     "fetchModelsNotSupported": "Dieser Anbieter unterstützt das Abrufen der Modellliste nicht",
     "fetchModelsEndpointNotFound": "Kein erreichbarer Modell-Endpunkt gefunden. Prüfen Sie die Base-URL oder klären Sie, ob der Anbieter diese API bereitstellt.",
     "fetchModelsTimeout": "Zeitüberschreitung bei der Anfrage, bitte Netzwerkverbindung prüfen",

@@ -1,7 +1,7 @@
 //! 上游流式模式（#10139、#8884）的端到端测试：真实 handler + 模拟上游，
 //! 检查上游收到的 `stream` 和客户端拿到的形态。
 
-use super::handlers::{handle_messages, handle_responses};
+use super::handlers::{handle_agy, handle_messages, handle_responses};
 use super::server::ProxyState;
 use super::sse::{strip_sse_field, SseBlocks};
 use crate::app_config::AppType;
@@ -112,6 +112,21 @@ fn codex_provider(addr: std::net::SocketAddr, mode: Option<&str>) -> Provider {
     )
 }
 
+fn agy_provider(addr: std::net::SocketAddr, protocol: &str, mode: &str) -> Provider {
+    with_mode(
+        Provider::with_id(
+            "agy-stream-mode".into(),
+            "Antigravity".into(),
+            json!({
+                "env": {"GEMINI_API_KEY": "sk-test", "GOOGLE_GEMINI_BASE_URL": format!("http://{addr}")},
+                "gateway": {"wireProtocol": protocol}
+            }),
+            None,
+        ),
+        Some(mode),
+    )
+}
+
 fn post(uri: &str, body: Value) -> axum::extract::Request {
     axum::http::Request::builder()
         .method("POST")
@@ -188,6 +203,62 @@ fn chat_sse() -> String {
     .map(|chunk| format!("data: {chunk}\n\n"))
     .chain(std::iter::once("data: [DONE]\n\n".to_string()))
     .collect()
+}
+
+#[tokio::test]
+async fn agy_genai_requests_whole_reply_and_preserves_tool_calls_in_sse() {
+    let reply = json!({
+        "candidates": [{"content": {"role": "model", "parts": [{
+            "functionCall": {"name": "read", "args": {"path": "a"}},
+            "thoughtSignature": "signature"
+        }]}, "finishReason": "STOP"}],
+        "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 4}
+    });
+    let upstream = spawn_upstream(
+        "/v1beta/models/g:generateContent",
+        reply.clone(),
+        String::new(),
+    )
+    .await;
+    let state = state_with(
+        AppType::Agy,
+        agy_provider(upstream.addr, "genai", "nonStream"),
+    );
+    let uri = "/agy/v1beta/models/g:streamGenerateContent?alt=sse";
+    let response = handle_agy(
+        State(state),
+        uri.parse().unwrap(),
+        post(uri, json!({"contents": []})),
+    )
+    .await
+    .unwrap();
+    let (content_type, body) = into_parts(response).await;
+
+    assert_eq!(*upstream.seen_stream.lock().unwrap(), vec![None]);
+    assert!(content_type.unwrap().contains("text/event-stream"));
+    assert_eq!(sse_payloads(&body), [reply]);
+}
+
+#[tokio::test]
+async fn agy_chat_requests_whole_reply_and_returns_chat_chunks() {
+    let upstream = spawn_upstream("/v1/chat/completions", chat_completion(), chat_sse()).await;
+    let state = state_with(
+        AppType::Agy,
+        agy_provider(upstream.addr, "openai", "nonStream"),
+    );
+    let uri = "/agy/v1/chat/completions";
+    let request = post(uri, json!({"model":"gpt-x","messages":[],"stream":true}));
+    let response = handle_agy(State(state), uri.parse().unwrap(), request)
+        .await
+        .unwrap();
+    let (content_type, body) = into_parts(response).await;
+
+    assert_eq!(*upstream.seen_stream.lock().unwrap(), vec![Some(false)]);
+    assert!(content_type.unwrap().contains("text/event-stream"));
+    assert!(sse_payloads(&body)
+        .iter()
+        .any(|chunk| chunk["choices"][0]["delta"]["content"] == "hello from json"));
+    assert!(body.contains("data: [DONE]"));
 }
 
 #[tokio::test]

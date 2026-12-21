@@ -43,6 +43,10 @@ import { fillAgyModel, metadataFilledAnything } from "./modelMetadataFill";
 import { BillingMultiplierField } from "./BillingMultiplierField";
 import { PeakPricingField } from "./PeakPricingField";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
+import {
+  UpstreamStreamModeField,
+  type UpstreamStreamModeChoice,
+} from "./UpstreamStreamModeField";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
 import { ModelDropdown, TokenLimitInput } from "./shared";
 import { ReasoningLevelsPicker } from "./shared/ReasoningLevelsPicker";
@@ -308,6 +312,8 @@ interface AgyGatewayFieldsProps {
   onChange: (value: AgyGatewayDraft) => void;
   apiKey: string;
   baseUrl: string;
+  upstreamStreamMode: UpstreamStreamModeChoice;
+  onUpstreamStreamModeChange: (value: UpstreamStreamModeChoice) => void;
   /** 费用倍率：只作用于经本地路由的请求；不传就不显示 */
   billingMultiplier?: string;
   onBillingMultiplierChange?: (value: string) => void;
@@ -326,6 +332,8 @@ export function AgyGatewayFields({
   onChange,
   apiKey,
   baseUrl,
+  upstreamStreamMode,
+  onUpstreamStreamModeChange,
   billingMultiplier = "",
   onBillingMultiplierChange,
   peakPricing,
@@ -336,10 +344,11 @@ export function AgyGatewayFields({
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetching, setIsFetching] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  // 倍率、请求头和 CA 证书极少用到，收在「高级选项」里；填过的打开时直接展开（只展开，不自动收起）
+  // 填过高级选项时直接展开，不自动收起
   const hasAdvancedValue =
     Object.keys(value.headers).length > 0 ||
     value.caCertPath.trim() !== "" ||
+    upstreamStreamMode !== "auto" ||
     billingMultiplier.trim() !== "" ||
     peakPricing !== undefined;
   const [advancedExpanded, setAdvancedExpanded] = useState(hasAdvancedValue);
@@ -356,24 +365,24 @@ export function AgyGatewayFields({
   );
   // 元数据补全可能晚到，补的时候按最新的草稿改；commit 先写 ref 再通知父组件
   const [valueRef, commit] = useCommittableRef(value, onChange);
-  const metadataBaseUrl = baseUrl.trim() || GOOGLE_GEMINI_API_URL;
+  const metadataBaseUrl =
+    baseUrl.trim() ||
+    (value.wireProtocol === "genai" ? GOOGLE_GEMINI_API_URL : "");
 
   const handleFetch = useCallback(() => {
-    if (!apiKey.trim()) {
-      showFetchModelsError(null, t, { hasApiKey: false, hasBaseUrl: true });
+    if (!apiKey.trim() || !metadataBaseUrl) {
+      showFetchModelsError(null, t, {
+        hasApiKey: !!apiKey.trim(),
+        hasBaseUrl: !!metadataBaseUrl,
+      });
       return;
     }
     setIsFetching(true);
-    fetchModelsForConfig(
-      metadataBaseUrl,
-      apiKey,
-      false,
-      undefined,
-      undefined,
-      value.wireProtocol === "genai"
-        ? { apiFormat: "google-generative-ai" }
-        : undefined,
-    )
+    fetchModelsForConfig(metadataBaseUrl, apiKey, false, undefined, undefined, {
+      apiFormat:
+        value.wireProtocol === "genai" ? "google-generative-ai" : undefined,
+      requestHeaders: normalizeRequestHeaders(value.headers),
+    })
       .then((models) => {
         setFetchedModels(models);
         // 拉到了就在选择弹窗里列出来，和其他用弹窗的表单一样不再弹成功提示
@@ -381,12 +390,9 @@ export function AgyGatewayFields({
           toast.info(t("providerForm.fetchModelsEmpty"));
         }
       })
-      .catch((err) => {
-        console.warn("[ModelFetch] Failed:", err);
-        showFetchModelsError(err, t);
-      })
+      .catch((err) => showFetchModelsError(err, t))
       .finally(() => setIsFetching(false));
-  }, [apiKey, metadataBaseUrl, value.wireProtocol, t]);
+  }, [apiKey, metadataBaseUrl, value.wireProtocol, value.headers, t]);
 
   const fillModelMetadata = useModelMetadataFill({
     baseUrl: metadataBaseUrl,
@@ -806,6 +812,16 @@ export function AgyGatewayFields({
             <p className="text-caption text-fg-2">
               {t("provider.form.agy.caCertDirectOnly")}
             </p>
+          </div>
+          <div className="space-y-3 border-t border-border pt-3">
+            <p className="text-xs leading-relaxed text-fg-2">
+              {t("codexConfig.routeOnlySettingsHint")}
+            </p>
+            <UpstreamStreamModeField
+              id="agy-upstream-stream-mode"
+              value={upstreamStreamMode}
+              onChange={onUpstreamStreamModeChange}
+            />
           </div>
         </CollapsibleContent>
       </Collapsible>

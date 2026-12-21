@@ -68,6 +68,17 @@ pub(crate) enum UpstreamWire {
 }
 
 impl UpstreamWire {
+    /// Antigravity 的网关使用 Gemini 原生或 OpenAI Chat，转发前已去掉 /agy 前缀。
+    pub(crate) fn from_agy_path(path: &str) -> Option<Self> {
+        match path {
+            "/v1/chat/completions" => Some(Self::OpenAiChat),
+            _ if path.starts_with("/v1beta/models/") && is_gemini_generate_path(path) => {
+                Some(Self::GeminiNative)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn from_claude_api_format(api_format: &str) -> Option<Self> {
         match api_format {
             "anthropic" => Some(Self::AnthropicMessages),
@@ -100,6 +111,7 @@ pub(crate) fn is_conversation_endpoint(app_type: &AppType, endpoint: &str) -> bo
             "/responses" | "/v1/responses" | "/chat/completions" | "/v1/chat/completions"
         ),
         AppType::Gemini => is_gemini_generate_path(path),
+        AppType::Agy => UpstreamWire::from_agy_path(path).is_some(),
         _ => false,
     }
 }
@@ -110,25 +122,24 @@ fn gemini_endpoint_is_streaming(endpoint: &str) -> bool {
         || query.is_some_and(|query| query.split('&').any(|pair| pair == "alt=sse"))
 }
 
-/// 客户端自己要不要流式：和各 handler 的判断一致（看 `stream` 字段；Gemini CLI 看端点）。
+/// 客户端自己要不要流式：看 `stream` 字段，Gemini 原生看端点。
 /// 不看 `Accept` 头：handler 也不看，按它还原出的形态才对得上。
 pub(crate) fn client_wants_streaming(endpoint: &str, body: &Value) -> bool {
     body.get("stream").and_then(Value::as_bool).unwrap_or(false)
         || gemini_endpoint_is_streaming(endpoint)
 }
 
-/// 按模式改写发给上游的请求，返回改写后的端点（只有 Gemini CLI 的端点会变）。
+/// 按模式改写发给上游的请求，返回改写后的端点（只有 Gemini 原生的端点会变）。
 ///
 /// 在协议转换之前调用：各转换器都照抄 `stream`，Claude 侧的 Gemini 原生端点也按它选，
 /// 所以改这一处就够了。
 pub(crate) fn rewrite_request(
     mode: UpstreamStreamMode,
-    app_type: &AppType,
     endpoint: &str,
     body: &mut Value,
 ) -> String {
     let streaming = mode.upstream_streaming();
-    if matches!(app_type, AppType::Gemini) {
+    if is_gemini_generate_path(split_path(endpoint).0) {
         return rewrite_gemini_endpoint(endpoint, streaming);
     }
     if let Some(object) = body.as_object_mut() {
