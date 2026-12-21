@@ -73,7 +73,9 @@
       "title": "Sağlayıcı değiştirin ve yönetin",
       "body": "Her kart bir sağlayıcıdır. Uygulamanın yapılandırma dosyasına yazmak için kartın sağındaki Geçiş yap düğmesine tıklayın. Aynı anda birden fazla sağlayıcı kullanabilen uygulamalarda (ör. OpenCode) bunun yerine Ekle ve Kaldır düğmeleri görünür. Değişikliğin etkili olması için gerekirse istemciyi yeniden açın. Tepsi menüsünden de hızlıca geçiş yapabilirsiniz.",
       "empty": "Bu uygulamada henüz sağlayıcı yok. İlk kartınızı oluşturmak için aşağıdaki “Mevcut Yapılandırmayı İçe Aktar” veya “Sağlayıcı Ekle” düğmesini kullanın; ardından kartın sağındaki Geçiş yap ya da Ekle düğmesine tıklayın.",
-      "officialOnly": "Şu anda yalnızca yerleşik resmi kart görünüyor. Üçüncü taraf API kullanıyorsanız önceki adımdaki “+” ile bir sağlayıcı ekleyin ve ardından karttaki Geçiş yap düğmesine tıklayın. Mevcut bir yerel yapılandırmanız varsa aşağıdaki “Mevcut Yapılandırmayı İçe Aktar” düğmesini kullanabilirsiniz."
+      "officialOnly": "Şu anda yalnızca yerleşik resmi kart görünüyor. Üçüncü taraf API kullanıyorsanız önceki adımdaki “+” ile bir sağlayıcı ekleyin ve ardından karttaki Geçiş yap düğmesine tıklayın. Mevcut bir yerel yapılandırmanız varsa aşağıdaki “Mevcut Yapılandırmayı İçe Aktar” düğmesini kullanabilirsiniz.",
+      "demo": "Yeni sağlayıcı kartınız listede bu şekilde görünür (burada demo kartı olarak gösterilir). Yapılandırma dosyasına yazmak için sağdaki Geçiş yap düğmesine tıklayın; birden fazla sağlayıcıyı aynı anda destekleyen uygulamalarda (ör. OpenCode) Ekle ve Kaldır görünür. Gerekirse istemciyi yeniden açın.",
+      "demoCallout": "Bu demo kartı yalnızca bellekte tutulur ve bu adımdan çıktığınızda veya rehberi kapattığınızda kaldırılır."
     },
     "add": {
       "title": "Sağlayıcı ekleyin",
@@ -113,6 +115,22 @@
       "title": "Hesaplar ve abonelikler",
       "body": "Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek ve diğer abonelik oturumları ile kotaları tek yerden yönetin.",
       "callout": "Ayrı tarayıcı profilleri için bağlantıyı kopyalamak üzere otomatik tarayıcı açmayı kapatabilir veya sağ üstten tüm kotaları tek seferde yenileyebilirsiniz."
+    },
+    "addDemo": {
+      "title": "Demo: ön ayar seçin ve anahtar girin",
+      "body": "Bu, Sağlayıcı Ekle ekranının bir önizlemesidir. Üstten bir ön ayar (DeepSeek, Zhipu veya Kimi gibi) seçtiğinizde aşağıdaki uç nokta ve varsayılan model otomatik doldurulur; ardından API anahtarınızı yapıştırabilirsiniz.",
+      "callout": "Bu adım yalnızca gösterim amaçlı sahte veriler kullanır ve hiçbir yapılandırma kaydetmez."
+    },
+    "demo": {
+      "badge": "Demo",
+      "providerName": "DeepSeek (Demo)",
+      "panelNoticeTitle": "Demo modu: örnek veriler kaydedilmez",
+      "panelNoticeBody": "Aşağıdaki ön ayar ve form değerleri yalnızca gösterim amaçlıdır. Veritabanına veya yapılandırma dosyalarına hiçbir şey yazılmaz.",
+      "presetSectionTitle": "Bir ön ayar seçin (veya özel yapılandırın)",
+      "customPreset": "Özel",
+      "endpointLabel": "Uç nokta URL'si",
+      "apiKeyLabel": "API anahtarı (örnek)",
+      "modelLabel": "Varsayılan model"
     }
   },
   "apiKeyInput": {

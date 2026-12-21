@@ -1,4 +1,10 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  render,
+  renderHook,
+  screen,
+  fireEvent,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useState, type ReactElement } from "react";
@@ -10,6 +16,10 @@ import {
 } from "@/components/providers/ProviderList";
 import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import { hermesKeys } from "@/hooks/useHermes";
+import {
+  TOUR_DEMO_PROVIDER_ID,
+  createTourDemoProvider,
+} from "@/lib/onboardingTour";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -1889,5 +1899,62 @@ describe("ProviderList official-only quick-start guide", () => {
     expect(
       await screen.findByTestId("official-only-guide"),
     ).toBeInTheDocument();
+  });
+
+  it("omits drag handles for the tour demo card and ignores dragging it", async () => {
+    const official = createProvider({
+      id: "claude-official",
+      name: "Claude Official",
+      category: "official",
+    });
+    const demo = createTourDemoProvider("claude", "DeepSeek (Demo)");
+    useDragSortMock.mockReturnValue({
+      sortedProviders: [official, demo],
+      sensors: [],
+      handleDragEnd: vi.fn(),
+    });
+
+    renderWithQueryClient(
+      <ProviderList
+        providers={{ [official.id]: official, [demo.id]: demo }}
+        currentProviderId={official.id}
+        appId="claude"
+        onSwitch={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onOpenWebsite={vi.fn()}
+      />,
+    );
+
+    expect(lastProps(official.id)?.dragHandleProps).toBeDefined();
+    expect(lastProps(TOUR_DEMO_PROVIDER_ID)?.dragHandleProps).toBeUndefined();
+
+    // Real useDragSort must never call update_provider_sort_order for demo cards
+    let sortCalled = false;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/update_providers_sort_order`, () => {
+        sortCalled = true;
+        return HttpResponse.json(true);
+      }),
+    );
+    const { useDragSort: realUseDragSort } = await vi.importActual<
+      typeof import("@/hooks/useDragSort")
+    >("@/hooks/useDragSort");
+    const client = createTestQueryClient();
+    const { result } = renderHook(
+      () =>
+        realUseDragSort({ [official.id]: official, [demo.id]: demo }, "claude"),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    await result.current.handleDragEnd({
+      active: { id: TOUR_DEMO_PROVIDER_ID },
+      over: { id: official.id },
+    } as any);
+    expect(sortCalled).toBe(false);
   });
 });

@@ -32,6 +32,7 @@ vi.mock("@tauri-apps/api/app", () => ({
 }));
 
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
+import { OnboardingProviderDemoPanel } from "@/components/OnboardingProviderDemoPanel";
 import { OnboardingTour, TOUR_STEPS } from "@/components/OnboardingTour";
 import { WindowControlsContext } from "@/components/shell/AppPageHeader";
 import { startOnboardingTour } from "@/lib/onboardingTour";
@@ -308,16 +309,77 @@ describe("OnboardingTour", () => {
     expect(screen.getByText("tutorial.modes.unavailable")).toBeInTheDocument();
   });
 
-  it("places the add step before the providers step", () => {
+  it("places add -> addDemo -> providers in order", () => {
     const addIndex = TOUR_STEPS.findIndex((step) => step.id === "add");
+    const addDemoIndex = TOUR_STEPS.findIndex((step) => step.id === "addDemo");
     const providersIndex = TOUR_STEPS.findIndex(
       (step) => step.id === "providers",
     );
     expect(addIndex).toBeGreaterThan(-1);
-    expect(providersIndex).toBeGreaterThan(addIndex);
+    expect(addDemoIndex).toBe(addIndex + 1);
+    expect(providersIndex).toBe(addDemoIndex + 1);
   });
 
-  it("highlights the official-only guide before falling back to provider-card", () => {
+  it("emits demo stages through the walkthrough and clears on close or unmount", () => {
+    const onDemoStageChange = vi.fn();
+    const { rerender, unmount } = render(
+      <OnboardingTour
+        open
+        onClose={vi.fn()}
+        onDemoStageChange={onDemoStageChange}
+      />,
+    );
+    expect(onDemoStageChange).not.toHaveBeenCalled();
+
+    goTo("addDemo");
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("addDemo");
+
+    next();
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("providerDemo");
+
+    next();
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("none");
+    expect(onDemoStageChange.mock.calls.map((c) => c[0])).toEqual([
+      "addDemo",
+      "providerDemo",
+      "none",
+    ]);
+
+    // 停在演示步骤直接关闭时立即清理
+    fireEvent.click(screen.getByRole("button", { name: "tutorial.back" }));
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("providerDemo");
+    rerender(
+      <OnboardingTour
+        open={false}
+        onClose={vi.fn()}
+        onDemoStageChange={onDemoStageChange}
+      />,
+    );
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("none");
+
+    // 停在演示步骤直接卸载时也清理
+    rerender(
+      <OnboardingTour
+        open
+        onClose={vi.fn()}
+        onDemoStageChange={onDemoStageChange}
+      />,
+    );
+    goTo("addDemo");
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("addDemo");
+    unmount();
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("none");
+  });
+
+  it("prioritizes provider-demo-card over official-only guide and provider-card", () => {
+    const demoCard = addAnchor("provider-demo-card", {
+      top: 80,
+      left: 220,
+      right: 800,
+      bottom: 140,
+      width: 580,
+      height: 60,
+    });
     const guide = addAnchor("provider-official-only", {
       top: 200,
       left: 220,
@@ -334,7 +396,18 @@ describe("OnboardingTour", () => {
       width: 580,
       height: 60,
     });
-    const { unmount } = render(<OnboardingTour open onClose={vi.fn()} />);
+
+    const first = render(<OnboardingTour open onClose={vi.fn()} />);
+    goTo("providers");
+    expect(screen.getByText("tutorial.providers.demo")).toBeInTheDocument();
+    expect(
+      screen.getByText("tutorial.providers.demoCallout"),
+    ).toBeInTheDocument();
+    expect(spotlight().style.top).toBe("74px");
+    first.unmount();
+    demoCard.remove();
+
+    const second = render(<OnboardingTour open onClose={vi.fn()} />);
     goTo("providers");
     expect(
       screen.getByText("tutorial.providers.officialOnly"),
@@ -344,13 +417,37 @@ describe("OnboardingTour", () => {
       screen.queryByText("tutorial.providers.body"),
     ).not.toBeInTheDocument();
     expect(spotlight().style.top).toBe("194px");
-    unmount();
+    second.unmount();
     guide.remove();
 
     render(<OnboardingTour open onClose={vi.fn()} />);
     goTo("providers");
     expect(screen.getByText("tutorial.providers.body")).toBeInTheDocument();
     expect(spotlight().style.top).toBe("114px");
+  });
+
+  it("renders read-only mock presets and fields in OnboardingProviderDemoPanel", () => {
+    mocks.save.mockReset();
+    const { rerender } = render(
+      <OnboardingProviderDemoPanel open={false} appId="claude" />,
+    );
+    expect(screen.queryByTestId("tour-demo-panel")).not.toBeInTheDocument();
+
+    rerender(<OnboardingProviderDemoPanel open appId="claude" />);
+    expect(screen.getByTestId("tour-demo-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("tour-demo-presets")).toHaveAttribute(
+      "data-tour",
+      "demo-add-preset",
+    );
+    expect(screen.getByTestId("tour-demo-fields")).toHaveAttribute(
+      "data-tour",
+      "demo-add-fields",
+    );
+    expect(
+      screen.getByDisplayValue("https://api.deepseek.com/anthropic"),
+    ).toHaveAttribute("readonly");
+    expect(screen.getByRole("button", { name: "common.add" })).toBeDisabled();
+    expect(mocks.save).not.toHaveBeenCalled();
   });
 
   it("opens on the centered welcome step after closing on a highlighted one", () => {

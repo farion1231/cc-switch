@@ -73,7 +73,9 @@
       "title": "Anbieter wechseln & verwalten",
       "body": "Jede Karte steht für einen Anbieter. Klicken Sie rechts auf der Karte auf „Wechseln“, um ihn in die Konfigurationsdatei der App zu schreiben. Apps, die mehrere Anbieter gleichzeitig nutzen können (z. B. OpenCode), zeigen stattdessen „Hinzufügen“ und „Entfernen“. Öffnen Sie den Client bei Bedarf neu, damit die Änderung greift. Über das Tray-Menü können Sie ebenfalls schnell wechseln.",
       "empty": "Diese App hat noch keine Anbieter. Klicken Sie unten auf „Aktuelle Konfiguration importieren“ oder „Anbieter hinzufügen“, um Ihre erste Karte anzulegen, und klicken Sie dann rechts auf der Karte auf „Wechseln“ oder „Hinzufügen“.",
-      "officialOnly": "Derzeit ist nur die integrierte offizielle Karte vorhanden. Wenn Sie eine Drittanbieter-API nutzen, fügen Sie im vorherigen Schritt über „+“ einen Anbieter hinzu und klicken Sie dann auf „Wechseln“. Falls bereits eine lokale Konfiguration vorliegt, können Sie unten auf „Aktuelle Konfiguration importieren“ klicken."
+      "officialOnly": "Derzeit ist nur die integrierte offizielle Karte vorhanden. Wenn Sie eine Drittanbieter-API nutzen, fügen Sie im vorherigen Schritt über „+“ einen Anbieter hinzu und klicken Sie dann auf „Wechseln“. Falls bereits eine lokale Konfiguration vorliegt, können Sie unten auf „Aktuelle Konfiguration importieren“ klicken.",
+      "demo": "So erscheint Ihre neue Anbieterkarte in der Liste (hier als Demo-Karte). Klicken Sie rechts auf „Wechseln“, um sie in die Konfigurationsdatei zu schreiben; Apps mit mehreren gleichzeitigen Anbietern (z. B. OpenCode) zeigen stattdessen „Hinzufügen“ und „Entfernen“. Öffnen Sie den Client bei Bedarf neu.",
+      "demoCallout": "Diese Demo-Karte existiert nur im Arbeitsspeicher und wird beim Verlassen dieses Schritts oder Schließen der Anleitung entfernt."
     },
     "add": {
       "title": "Anbieter hinzufügen",
@@ -113,6 +115,22 @@
       "title": "Konten & Abonnements",
       "body": "Verwalten Sie Anmeldungen und Kontingente für Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek und weitere Dienste an einem Ort.",
       "callout": "Deaktivieren Sie das automatische Öffnen des Browsers für getrennte Browser-Profile, oder aktualisieren Sie oben rechts alle Kontingente auf einmal."
+    },
+    "addDemo": {
+      "title": "Demo: Voreinstellung wählen und Key eingeben",
+      "body": "Dies ist eine Vorschau des Bereichs „Anbieter hinzufügen“. Wählen Sie oben eine Voreinstellung (z. B. DeepSeek, Zhipu oder Kimi), um Endpunkt und Standardmodell automatisch auszufüllen, und fügen Sie dann Ihren API-Schlüssel ein.",
+      "callout": "Dieser Schritt verwendet nur Beispieldaten zur Demonstration und speichert keine Konfiguration."
+    },
+    "demo": {
+      "badge": "Demo",
+      "providerName": "DeepSeek (Demo)",
+      "panelNoticeTitle": "Demo-Modus: Beispieldaten werden nicht gespeichert",
+      "panelNoticeBody": "Die Voreinstellung und Formularwerte unten dienen nur zur Veranschaulichung. Es wird nichts in Datenbank oder Konfigurationsdateien geschrieben.",
+      "presetSectionTitle": "Voreinstellung wählen (oder manuell einrichten)",
+      "customPreset": "Benutzerdefiniert",
+      "endpointLabel": "Endpunkt-URL",
+      "apiKeyLabel": "API-Schlüssel (Demo)",
+      "modelLabel": "Standardmodell"
     }
   },
   "apiKeyInput": {

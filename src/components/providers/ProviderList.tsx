@@ -24,6 +24,7 @@ import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/
 import type { AppId } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
 import { settingsApi } from "@/lib/api/settings";
+import { isTourDemoProvider } from "@/lib/onboardingTour";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import {
   extractErrorMessage,
@@ -1009,11 +1010,14 @@ function SortableProviderCard(props: SortableProviderCardProps) {
     zIndex: isDragging ? 10 : undefined,
   };
 
+  const isDemoCard = isTourDemoProvider(props.provider.id);
   return (
     <div ref={setNodeRef} style={style}>
       <ProviderCard
         {...props}
-        dragHandleProps={{ attributes, listeners, isDragging }}
+        dragHandleProps={
+          isDemoCard ? undefined : { attributes, listeners, isDragging }
+        }
       />
     </div>
   );

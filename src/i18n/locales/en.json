@@ -73,7 +73,9 @@
       "title": "Switch & manage providers",
       "body": "Each card is a provider. Click Switch on the right of a card to write it into that app's config file. Apps that can use several providers at once (such as OpenCode) show Add and Remove instead. Reopen the client if needed so the change takes effect. You can also switch quickly from the tray menu.",
       "empty": "This app has no providers yet. Click “Import current” or “Add provider” below to create your first card, then click Switch or Add on the right of the card to use it.",
-      "officialOnly": "Only the built-in official card is listed right now. If you use a third-party API, add a provider with \"+\" from the previous step, then click Switch on its card. If you already have a local config, click \"Import Current Config\" below."
+      "officialOnly": "Only the built-in official card is listed right now. If you use a third-party API, add a provider with \"+\" from the previous step, then click Switch on its card. If you already have a local config, click \"Import Current Config\" below.",
+      "demo": "This is how your new provider card appears in the list (shown as a demo card here). Click Switch on the right to write it into the app's config file; apps that support multiple providers at once (such as OpenCode) show Add and Remove instead. Reopen the client if needed so the change takes effect.",
+      "demoCallout": "This demo card lives only in memory and is removed as soon as you leave this step or close the tutorial."
     },
     "add": {
       "title": "Add a provider",
@@ -113,6 +115,22 @@
       "title": "Accounts & subscriptions",
       "body": "Manage sign-ins and subscription quotas for Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek, and more in one place.",
       "callout": "Turn off auto-open browser to copy login links for separate browser profiles, or use Refresh all in the header to update every account's quota."
+    },
+    "addDemo": {
+      "title": "Demo: pick a preset and enter a key",
+      "body": "This is a preview of the Add Provider screen. Pick a preset at the top (such as DeepSeek, Zhipu, or Kimi) to pre-fill the endpoint and default model below, then paste your API key.",
+      "callout": "This step uses mock data for demonstration only and does not save or write any config."
+    },
+    "demo": {
+      "badge": "Demo",
+      "providerName": "DeepSeek (Demo)",
+      "panelNoticeTitle": "Demo mode: mock data is not saved",
+      "panelNoticeBody": "The preset and form values below are placeholders for illustration only. Nothing is written to your database or config files.",
+      "presetSectionTitle": "Choose a preset (or configure manually)",
+      "customPreset": "Custom",
+      "endpointLabel": "Endpoint URL",
+      "apiKeyLabel": "API Key (mock)",
+      "modelLabel": "Default model"
     }
   },
   "apiKeyInput": {
