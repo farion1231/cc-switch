@@ -1,4 +1,23 @@
-import type { InstalledSkill, SkillDiscoveryResult } from "@/lib/api/skills";
+import type {
+  InstalledSkill,
+  SkillDiscoveryResult,
+  SkillRepo,
+} from "@/lib/api/skills";
+
+/** 仓库配置也可能被数据库恢复或云同步替换，不能只靠本页的 mutation 使缓存失效。 */
+export function skillRepoConfigKey(repos: SkillRepo[]): string {
+  return JSON.stringify(
+    repos
+      .map((repo) => [
+        repo.host || "github.com",
+        repo.owner,
+        repo.name,
+        repo.branch,
+        repo.enabled,
+      ])
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+  );
+}
 
 /**
  * 合并本次导入结果到已安装缓存，按 id 去重。

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UsageDateRangePicker } from "@/components/usage/UsageDateRangePicker";
 
 const firstDateQuery = vi.hoisted(() => ({
@@ -174,6 +174,118 @@ describe("UsageDateRangePicker bounds", () => {
     days.forEach((btn, index) => {
       if (index > todayIndex) expect(btn).toBeDisabled();
       else expect(btn).not.toBeDisabled();
+    });
+  });
+});
+
+// #4501：从日历或日期框选日期就是选整天，不沿用草稿里原来的时分
+describe("UsageDateRangePicker full-day selection", () => {
+  beforeEach(() => {
+    firstDateQuery.current = {
+      isSuccess: true,
+      isError: false,
+      data: "2025-06-01",
+    };
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 5, 22, 11, 23, 45));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function renderOpen(
+    selection: Parameters<typeof UsageDateRangePicker>[0]["selection"],
+    onApply = vi.fn(),
+  ) {
+    render(
+      <UsageDateRangePicker
+        selection={selection}
+        onApply={onApply}
+        triggerLabel="range"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /range/ }));
+    return onApply;
+  }
+
+  // 日历停在 2026 年 6 月：网格开头是 5 月 31 日，结尾的 7 月几天都晚于今天、不可点
+  function clickJuneDay(day: number) {
+    const button = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"),
+    ).find((btn) => btn.textContent === String(day) && !btn.disabled);
+    expect(button).toBeDefined();
+    fireEvent.click(button!);
+  }
+
+  it("uses the full local day when a single calendar date is selected", () => {
+    const onApply = renderOpen({ preset: "1d" });
+    clickJuneDay(1);
+    fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
+
+    expect(onApply).toHaveBeenCalledWith({
+      preset: "custom",
+      customStartDate: toTs(new Date(2026, 5, 1, 0, 0, 0)),
+      customEndDate: toTs(new Date(2026, 5, 1, 23, 59, 59)),
+      liveEndTime: false,
+    });
+  });
+
+  it("defaults an edited end date to the end of that local day", () => {
+    const start = toTs(new Date(2026, 5, 1, 0, 0, 0));
+    const onApply = renderOpen({
+      preset: "custom",
+      customStartDate: start,
+      customEndDate: toTs(new Date(2026, 5, 1, 23, 59, 59)),
+    });
+    const [, endInput] =
+      document.querySelectorAll<HTMLInputElement>('input[type="date"]');
+    fireEvent.change(endInput, { target: { value: "2026-06-03" } });
+    fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
+
+    expect(onApply).toHaveBeenCalledWith({
+      preset: "custom",
+      customStartDate: start,
+      customEndDate: toTs(new Date(2026, 5, 3, 23, 59, 59)),
+      liveEndTime: false,
+    });
+  });
+
+  it("preserves a drafted end date when refining the start date", () => {
+    const onApply = renderOpen({ preset: "1d" });
+    clickJuneDay(1);
+    clickJuneDay(3);
+    const [startInput] =
+      document.querySelectorAll<HTMLInputElement>('input[type="date"]');
+    fireEvent.focus(startInput);
+    clickJuneDay(2);
+    fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
+
+    expect(onApply).toHaveBeenCalledWith({
+      preset: "custom",
+      customStartDate: toTs(new Date(2026, 5, 2, 0, 0, 0)),
+      customEndDate: toTs(new Date(2026, 5, 3, 23, 59, 59)),
+      liveEndTime: false,
+    });
+  });
+
+  it("treats an end date picked before the start as a new single day", () => {
+    const onApply = renderOpen({
+      preset: "custom",
+      customStartDate: toTs(new Date(2026, 5, 10, 0, 0, 0)),
+      customEndDate: toTs(new Date(2026, 5, 12, 23, 59, 59)),
+    });
+    const [, endInput] =
+      document.querySelectorAll<HTMLInputElement>('input[type="date"]');
+    fireEvent.focus(endInput);
+    clickJuneDay(5);
+    fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
+
+    expect(onApply).toHaveBeenCalledWith({
+      preset: "custom",
+      customStartDate: toTs(new Date(2026, 5, 5, 0, 0, 0)),
+      customEndDate: toTs(new Date(2026, 5, 5, 23, 59, 59)),
+      liveEndTime: false,
     });
   });
 });

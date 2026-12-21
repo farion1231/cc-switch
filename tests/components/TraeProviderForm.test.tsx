@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { TraeProviderForm } from "@/components/providers/forms/TraeProviderForm";
 import { createTestQueryClient } from "../utils/testQueryClient";
+import { expectSaveBlocked } from "../utils/saveBlocked";
 
 beforeAll(() => {
   Element.prototype.scrollIntoView ??= vi.fn();
@@ -82,9 +83,13 @@ describe("TraeProviderForm", () => {
     const model = container.querySelector<HTMLInputElement>("#trae-model")!;
     expect(model.value).toBe("");
     const save = screen.getByRole("button", { name: "Save" });
-    await waitFor(() => expect(save).toBeDisabled());
+    await expectSaveBlocked(
+      save,
+      onSubmit,
+      "trae-model",
+      "providerForm.validation.modelIdRequired",
+    );
     fireEvent.change(model, { target: { value: "gpt-5" } });
-    await waitFor(() => expect(save).toBeEnabled());
     fireEvent.click(save);
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
     expect(JSON.parse(onSubmit.mock.calls[0][0].settingsConfig)).toEqual({
@@ -99,11 +104,15 @@ describe("TraeProviderForm", () => {
       target: { value: "" },
     });
     const save = screen.getByRole("button", { name: "Save" });
-    await waitFor(() => expect(save).toBeDisabled());
+    await expectSaveBlocked(
+      save,
+      onSubmit,
+      "trae-api-key",
+      "providerForm.validation.apiKeyRequired",
+    );
     fireEvent.change(container.querySelector("#trae-env-key")!, {
       target: { value: "MY_KEY" },
     });
-    await waitFor(() => expect(save).toBeEnabled());
     fireEvent.click(save);
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
     const provider = JSON.parse(

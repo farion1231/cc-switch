@@ -21,6 +21,7 @@ const dialogClass =
 
 interface SessionDeleteDialogProps {
   targets: SessionMeta[] | null;
+  archiveSelection?: { status: string; query: string; hiddenCount: number };
   pending: boolean;
   onConfirm: () => void;
   onCancel: () => void;
@@ -29,6 +30,7 @@ interface SessionDeleteDialogProps {
 /** 删除确认：按应用写清删了什么、没删什么。会话删除不经过废纸篓，不给撤销。 */
 export function SessionDeleteDialog({
   targets,
+  archiveSelection,
   pending,
   onConfirm,
   onCancel,
@@ -84,7 +86,7 @@ export function SessionDeleteDialog({
           zIndex="alert"
           className={dialogClass}
         >
-          <div className="flex flex-col gap-1.5">
+          <div className="flex shrink-0 flex-col gap-1.5">
             <DialogTitle className="text-title text-fg-1 [overflow-wrap:anywhere]">
               {single
                 ? t("sessionManager.deleteOneTitle", {
@@ -101,8 +103,29 @@ export function SessionDeleteDialog({
                 defaultValue: "会从磁盘上永久删除，不经过废纸篓，无法撤销。",
               })}
             </DialogDescription>
+            {archiveSelection && (
+              <p className="m-0 break-words text-caption text-fg-2">
+                {archiveSelection.status}
+                {archiveSelection.query && (
+                  <>
+                    {" · "}
+                    <q>{archiveSelection.query}</q>
+                  </>
+                )}
+                {" · "}
+                {t("sessionManager.selectedSessions", {
+                  defaultValue: "已选 {{count}} 个会话",
+                  count: list.length,
+                })}
+                {archiveSelection.hiddenCount > 0 &&
+                  t("sessionManager.hiddenSelected", {
+                    defaultValue: " · 其中 {{count}} 个不在当前结果里",
+                    count: archiveSelection.hiddenCount,
+                  })}
+              </p>
+            )}
           </div>
-          <ul className="m-0 flex list-none flex-col gap-2.5 rounded-panel bg-subtle px-3.5 py-3">
+          <ul className="m-0 flex min-h-0 flex-auto list-none flex-col gap-2.5 overflow-y-auto overscroll-contain rounded-panel bg-subtle px-3.5 py-3">
             {apps.map((app) => {
               const name = isSessionAppId(app)
                 ? APP_DISPLAY_NAME[app as SessionAppId]
@@ -134,7 +157,7 @@ export function SessionDeleteDialog({
               );
             })}
           </ul>
-          <div className="flex flex-wrap justify-end gap-2 pt-1">
+          <div className="flex shrink-0 flex-wrap justify-end gap-2 pt-1">
             <Button
               variant="neutral"
               size="regular"
@@ -171,7 +194,7 @@ interface SessionSourcesDialogProps {
   onClose: () => void;
 }
 
-/** 「会话记录在哪里」：列出 9 个来源的默认位置。 */
+/** 「会话记录在哪里」：列出 18 个来源的默认位置。 */
 export function SessionSourcesDialog({
   open,
   onClose,
@@ -182,10 +205,10 @@ export function SessionSourcesDialog({
       {open && (
         <DialogContent
           zIndex="alert"
-          className={`${dialogClass} max-w-[520px]`}
+          className={`${dialogClass} max-w-[560px]`}
           onInteractOutside={() => onClose()}
         >
-          <div className="flex flex-col gap-1.5">
+          <div className="flex shrink-0 flex-col gap-1.5">
             <DialogTitle className="text-title text-fg-1">
               {t("sessionManager.whereTitle", {
                 defaultValue: "会话记录在哪里",
@@ -198,16 +221,16 @@ export function SessionSourcesDialog({
               })}
             </DialogDescription>
           </div>
-          <ul className="m-0 flex list-none flex-col gap-2 p-0">
+          <ul className="m-0 flex min-h-0 flex-auto list-none flex-col gap-2 overflow-y-auto scroll-stable overscroll-contain p-0 pr-1">
             {SESSION_APP_IDS.map((app) => (
               <li key={app} className="flex items-start gap-2.5 text-body">
                 <span className="flex h-5 w-4 shrink-0 items-center">
                   <AppGlyph app={app} size={14} badgeClassName="bg-surface" />
                 </span>
-                <span className="w-[104px] shrink-0 font-medium text-fg-1">
+                <span className="w-[120px] shrink-0 whitespace-nowrap font-medium text-fg-1">
                   {APP_DISPLAY_NAME[app]}
                 </span>
-                <span className="flex min-w-0 flex-wrap gap-x-3">
+                <span className="flex min-w-0 flex-1 flex-wrap gap-x-3">
                   {SESSION_SOURCE_PATHS[app].map((path) => (
                     <code
                       key={path}
@@ -220,12 +243,12 @@ export function SessionSourcesDialog({
               </li>
             ))}
           </ul>
-          <p className="m-0 text-caption text-fg-2">
+          <p className="m-0 shrink-0 text-caption text-fg-2">
             {t("sessionManager.whereNote", {
               defaultValue: "在设置里改过配置目录的应用，按改过的目录读取。",
             })}
           </p>
-          <div className="flex justify-end">
+          <div className="flex shrink-0 justify-end">
             <Button
               variant="neutral"
               size="regular"

@@ -143,7 +143,10 @@ fn resume_command(id: &str) -> Option<String> {
     {
         return None;
     }
-    let Some(home) = std::env::var_os("TRAE_HOME").filter(|value| !value.is_empty()) else {
+    let home = crate::settings::get_override_dir(&crate::app_config::AppType::Trae)
+        .map(std::ffi::OsString::from)
+        .or_else(|| std::env::var_os("TRAE_HOME").filter(|value| !value.is_empty()));
+    let Some(home) = home else {
         return Some(format!("traecli resume {id}"));
     };
     let home = home.to_string_lossy();

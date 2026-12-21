@@ -34,7 +34,11 @@ pub(crate) const CATALOG_FILE: &str = "cc-switch-model-catalog.json";
 /// Top-level keys CCS may rewrite; everything else is preserved as-is.
 const MANAGED_TOP_KEYS: [&str; 3] = ["model_provider", "model", CATALOG_KEY];
 
+/// 设置页的「TRAE CLI 配置目录」优先，其次 `TRAE_HOME`，最后 `~/.trae`。
 pub(crate) fn data_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Trae) {
+        return dir;
+    }
     std::env::var_os("TRAE_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -613,6 +617,28 @@ fn switch_at<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[serial_test::serial]
+    fn settings_override_takes_precedence_over_trae_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_dir = dir.path().join("from-env");
+        let override_dir = dir.path().join("from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("TRAE_HOME", &env_dir);
+
+        let prev = crate::settings::get_settings();
+        assert_eq!(data_dir(), env_dir);
+        let mut next = prev.clone();
+        next.trae_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(data_dir(), override_dir);
+        assert_eq!(config_path(), override_dir.join("traecli.toml"));
+
+        crate::settings::update_settings(prev).unwrap();
+    }
 
     fn node(model: &str) -> Value {
         json!({

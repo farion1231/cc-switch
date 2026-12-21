@@ -124,7 +124,23 @@ fn transport(spec: &Value) -> Value {
     spec
 }
 
-pub fn import(state: &AppState) -> Result<usize, AppError> {
+/// 只读列出导入会收的名字，不改原生文件和数据库。
+pub(crate) fn discover_ids() -> Result<Vec<String>, AppError> {
+    let document = crate::trae_config::read(&crate::trae_config::config_path())?;
+    Ok(document
+        .get("mcp_servers")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(_, native)| {
+            unified_spec(native)
+                .is_some_and(|spec| super::validation::validate_server_spec(&spec).is_ok())
+        })
+        .map(|(id, _)| id.clone())
+        .collect())
+}
+
+pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result<usize, AppError> {
     let document = crate::trae_config::read(&crate::trae_config::config_path())?;
     let (mut existing, unreadable) = state
         .db
@@ -138,6 +154,9 @@ pub fn import(state: &AppState) -> Result<usize, AppError> {
         .into_iter()
         .flatten()
     {
+        if super::outside_selection(selection, id) {
+            continue;
+        }
         if unreadable.contains(id) {
             skipped.push(format!("'{id}': stored server is unreadable"));
             continue;
@@ -290,7 +309,7 @@ mod tests {
             )
             .unwrap();
 
-        let error = import(&state).unwrap_err().to_string();
+        let error = import(&state, None).unwrap_err().to_string();
         assert!(
             error.contains("'shared': stored server is unreadable"),
             "{error}"

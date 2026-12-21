@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -29,7 +29,22 @@ import { HelpTip } from "@/components/ui/help-tip";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
-import { ApiKeySection, EndpointField, ModelInputWithFetch } from "./shared";
+import {
+  ApiKeySection,
+  EndpointField,
+  FieldError,
+  ModelInputWithFetch,
+  ProviderKeyField,
+} from "./shared";
+import { useFormIssues } from "./hooks";
+import {
+  NAME_FIELD,
+  type FormIssue,
+  apiKeyIssues,
+  nameIssues,
+  providerKeyIssues,
+  urlIssues,
+} from "./helpers/formIssues";
 import {
   FetchedModelPicker,
   type FetchedModelSelection,
@@ -84,7 +99,6 @@ export function TraeProviderForm({
   submitLabel,
   showButtons = true,
   onSubmittingChange,
-  onSubmitReadyChange,
 }: ProviderFormProps) {
   const { t } = useTranslation();
   const isDarkMode = useDarkMode();
@@ -156,19 +170,44 @@ export function TraeProviderForm({
   const baseUrl = custom?.provider.base_url ?? "";
   const apiKey = custom?.provider.experimental_bearer_token ?? "";
   const envKey = custom?.provider.env_key ?? "";
-  const ready = Boolean(
-    jsonValid &&
-      name.trim() &&
-      (isEdit || (providerKey && !keyInvalid && !keyTaken)) &&
-      (official ||
-        (custom &&
-          baseUrl.trim() &&
-          custom.model.trim() &&
-          (apiKey.trim() || envKey.trim()))),
-  );
-  useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
+  // 保存按钮一直能点：点了有问题就标红并跳到第一处（按页面从上到下的顺序）。
+  // JSON 编辑框坏着时上面的字段是锁住的，先改好它（编辑框自己会显示错误）。
+  const issues: FormIssue[] = !jsonValid
+    ? [{ field: "trae-settings-config", message: "" }]
+    : [
+        ...(isEdit || official
+          ? []
+          : providerKeyIssues(t, "trae-provider-key", {
+              value: providerKey,
+              valid: !keyInvalid,
+              duplicate: keyTaken,
+              invalidMessage: t("trae.providerKeyInvalid"),
+            })),
+        ...nameIssues(t, name),
+        // 「TRAE 账号登录」已经有了：上面的提示说明原因，这里只拦保存
+        ...(!isEdit && official && keyTaken
+          ? [{ field: NAME_FIELD, message: "" }]
+          : []),
+        ...(official
+          ? []
+          : [
+              ...apiKeyIssues(
+                t,
+                "trae-api-key",
+                Boolean(apiKey.trim() || envKey.trim()),
+              ),
+              ...urlIssues(t, "trae-base-url", baseUrl),
+              ...(custom?.model.trim()
+                ? []
+                : [
+                    {
+                      field: "trae-model",
+                      message: t("providerForm.validation.modelIdRequired"),
+                    },
+                  ]),
+            ]),
+      ];
+  const { errorFor, blockSave } = useFormIssues(issues, presetId);
 
   const update = (next: TraeProviderConfig) => {
     setConfig(next);
@@ -238,7 +277,7 @@ export function TraeProviderForm({
         id="provider-form"
         className="space-y-6"
         onSubmit={form.handleSubmit(async (identity) => {
-          if (!ready || busy) return;
+          if (busy || blockSave()) return;
           setBusy(true);
           onSubmittingChange?.(true);
           setError("");
@@ -290,42 +329,22 @@ export function TraeProviderForm({
         >
           <BasicFormFields
             form={form}
+            nameError={errorFor(NAME_FIELD)}
             beforeNameSlot={
               official ? undefined : (
-                <div className="space-y-2">
-                  <Label htmlFor="trae-provider-key" className={REQUIRED_LABEL}>
-                    {t("opencode.providerKey")}
-                  </Label>
-                  <Input
-                    id="trae-provider-key"
-                    value={providerKey}
-                    onChange={(event) =>
-                      setProviderKey(
-                        normalizeTraeProviderKey(event.target.value),
-                      )
-                    }
-                    disabled={isEdit}
-                    placeholder={t("opencode.providerKeyPlaceholder")}
-                    autoComplete="off"
-                    aria-required
-                    aria-invalid={keyTaken || keyInvalid}
-                  />
-                  <p
-                    className={
-                      keyTaken || keyInvalid
-                        ? "text-caption text-danger-text"
-                        : "text-caption text-fg-2"
-                    }
-                  >
-                    {keyTaken
-                      ? t("opencode.providerKeyDuplicate")
-                      : keyInvalid
-                        ? t("trae.providerKeyInvalid")
-                        : isEdit
-                          ? t("opencode.providerKeyLockedHint")
-                          : t("trae.providerKeyHint")}
-                  </p>
-                </div>
+                <ProviderKeyField
+                  id="trae-provider-key"
+                  value={providerKey}
+                  normalize={normalizeTraeProviderKey}
+                  onChange={setProviderKey}
+                  locked={isEdit}
+                  hint={
+                    isEdit
+                      ? t("opencode.providerKeyLockedHint")
+                      : t("trae.providerKeyHint")
+                  }
+                  error={errorFor("trae-provider-key")}
+                />
               )
             }
           />
@@ -350,6 +369,7 @@ export function TraeProviderForm({
                 isPartner={preset?.isPartner}
                 partnerPromotionKey={preset?.partnerPromotionKey}
                 required={!envKey.trim()}
+                error={errorFor("trae-api-key")}
               />
               <div className="space-y-2">
                 <div className="flex items-center gap-0.5">
@@ -376,6 +396,7 @@ export function TraeProviderForm({
                 placeholder="https://api.example.com/v1"
                 hint={t("trae.responsesOnlyHint")}
                 required
+                error={errorFor("trae-base-url")}
               />
               <RequestHeadersEditor
                 headers={
@@ -405,6 +426,10 @@ export function TraeProviderForm({
                   fetchedModels={fetchedModels}
                   isLoading={isFetchingModels}
                   onFetch={handleFetchModels}
+                />
+                <FieldError
+                  field="trae-model"
+                  message={errorFor("trae-model")}
                 />
               </div>
               <div className="space-y-2">
@@ -498,7 +523,7 @@ export function TraeProviderForm({
             >
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={busy || !ready}>
+            <Button type="submit" disabled={busy}>
               {submitLabel}
             </Button>
           </div>

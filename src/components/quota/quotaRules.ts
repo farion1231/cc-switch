@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 import type { QuotaTier, ResetCredits } from "@/types/subscription";
+import type { QuotaPace } from "./quotaPace";
 
 /**
  * 额度的文字和颜色（v7 QuotaSpec）：按档的百分比默认写「剩余」，设置里可改成「已用」（见 QuotaDisplay）；
@@ -13,8 +14,49 @@ export type QuotaDisplay = "left" | "used";
 /** plain：数值不表示额度好坏（「已用 $3.20」），不上色 */
 export type QuotaTone = "normal" | "warning" | "danger" | "muted" | "plain";
 
+/** 单笔积分的到期信息（WorkBuddy / CodeBuddy 共用） */
+export interface CreditExpiryEntry {
+  credits: number;
+  expiresAt: number | null;
+}
+
+/** 卡片显示缓存结果（unavailable）且无三天内到期积分时，回落成「xx 更新」 */
+export interface CreditExpiryStaleFallback {
+  key: string;
+  queriedAt: number;
+  detail?: string;
+}
+
+/**
+ * 随当前时间动态变化的额度行描述（纯数据，不含闭包）：
+ * - `reset_credits`：ChatGPT 订阅的限额重置次数及各自到期 ISO 时间；
+ * - `credit_expiry`：WorkBuddy / CodeBuddy 的积分到期列表，卡片在缓存态可附带 `staleFallback`。
+ * 由 QuotaLines / QuotaBars / AccountQuotaColumn 结合 useNow 与当前语言实时重算。
+ */
+export type QuotaLineLive =
+  | {
+      kind: "reset_credits";
+      expiresAt: readonly (string | null)[];
+      footer?: QuotaBreakdownItem[];
+      /** 构造该行时已使用的时间基准（毫秒）；避免父组件在 30s tick 间重渲染时倒回旧时间复活已过期项 */
+      since?: number;
+      /** 构造该行时使用的语言；语言切换时立刻按当前 locale 重算 */
+      locale?: string;
+    }
+  | {
+      kind: "credit_expiry";
+      expiryKey: string;
+      expiries: readonly CreditExpiryEntry[];
+      staleFallback?: CreditExpiryStaleFallback;
+      since?: number;
+      locale?: string;
+    };
+
 export interface QuotaLine {
   key: string;
+  /** 原始档位标识（调用方覆写 React `key` 时仍保留给时间进度计算使用） */
+  tierName?: string;
+  paceWindow?: QuotaTier["paceWindow"];
   text: string;
   /** 不带档名的值（「剩余 62%」），额度条里档名单独一列 */
   value?: string;
@@ -25,6 +67,10 @@ export interface QuotaLine {
   left: number;
   /** 额度条画多长（0–100）；不给时按剩余画（见 barPercent） */
   bar?: number;
+  /** 额度条和数值的展示口径（剩余或已用），供时间进度闸刀对齐方向 */
+  display?: QuotaDisplay;
+  /** 档位窗口仅靠剩余天数推断（如 Grok）时禁用时间进度估算，避免误判 */
+  paceDisabled?: boolean;
   /** 悬停时补充的一句（套餐名、失败原因）；重置时间不写这里，见 resetsAt */
   detail?: string;
   /** 档名（「5 小时」），悬停说明里接在重置倒计时前面 */
@@ -39,6 +85,8 @@ export interface QuotaLine {
   caption?: string;
   /** 一行写不下的明细，点开额度行时逐条列出（重置次数按到期日分组） */
   breakdown?: QuotaBreakdown;
+  /** 随当前时间动态变化的额度行（到期行、缓存更新时间）；由 QuotaLines / QuotaBars / AccountQuotaColumn 按 useNow 重算 */
+  live?: QuotaLineLive;
 }
 
 export interface QuotaBreakdown {
@@ -48,17 +96,36 @@ export interface QuotaBreakdown {
   items: QuotaBreakdownItem[];
   /** 分隔线下面另列的几条（卡片上点开重置次数时，附带 Credits 余额） */
   footer?: QuotaBreakdownItem[];
+  /** 额度查询时刻（毫秒），供弹窗内按需现算节奏徽标时锚定旧快照 */
+  queriedAt?: number | null;
 }
+
+export type QuotaPaceLine = Pick<
+  QuotaLine,
+  | "key"
+  | "tierName"
+  | "left"
+  | "resetsAt"
+  | "display"
+  | "paceDisabled"
+  | "paceWindow"
+>;
 
 export interface QuotaBreakdownItem {
   key: string;
   /** 「10月12日」/「不会过期」 */
   label: string;
-  /** 「8d3h后」 */
+  /** 「8d3h后」；带 `resetsAt` 时由弹窗按当前时间实时生成重置倒计时 */
   hint?: string;
   /** 「2 次」 */
   value: string;
   tone: QuotaTone;
+  /** 相对周期时间进度的节奏状态（各档额度明细展示高低标签用） */
+  pace?: QuotaPace | null;
+  /** 档位行快照（有它时弹窗按当前时间实时重算节奏徽标，不依赖构造时的 Date.now()） */
+  paceLine?: QuotaPaceLine;
+  /** 重置时间（弹窗保持打开时用于实时刷新重置倒计时与隐藏过期徽标） */
+  resetsAt?: string | null;
 }
 
 export const WARN_BELOW_PERCENT = 20;
@@ -77,18 +144,240 @@ function labelParams(label: string) {
   };
 }
 
+/** JS Date 可表示的最大绝对毫秒值（超出此范围调用 new Date(ms).toISOString() 会抛 RangeError） */
+const MAX_DATE_MS = 8.64e15;
+
+/** 是否为可安全转成有效 Date 的毫秒时间戳 */
+export function isValidTimestampMs(
+  ms: number | null | undefined,
+): ms is number {
+  return (
+    typeof ms === "number" && Number.isFinite(ms) && Math.abs(ms) <= MAX_DATE_MS
+  );
+}
+
+/** 解析 ISO 时间戳为有限且在 Date 范围内的毫秒值；缺省、空白或非法字符串返回 null */
+export function parseTimestampMs(
+  iso: string | null | undefined,
+): number | null {
+  const trimmed = iso?.trim();
+  if (!trimmed) return null;
+  const ms = Date.parse(trimmed);
+  return isValidTimestampMs(ms) ? ms : null;
+}
+
+/** ISO 时间戳是否仍在未来（有才需要定时刷新） */
+export function hasPendingTimestamp(
+  iso: string | null | undefined,
+  now = Date.now(),
+): boolean {
+  const ms = parseTimestampMs(iso);
+  return ms !== null && ms > now;
+}
+
+/** 是否有尚未到期的定时积分（有才需要定时刷新倒计时、警告态与过期过滤） */
+export function hasPendingCreditExpiries(
+  expiries: readonly CreditExpiryEntry[] | null | undefined,
+  now = Date.now(),
+): boolean {
+  for (const entry of expiries ?? []) {
+    if (isValidTimestampMs(entry.expiresAt) && entry.expiresAt > now) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 这一行是否仍有随时间变化的内容（未到期的重置 / 过期时间，或相对时间） */
+export function hasLiveQuotaLine(
+  line: Pick<QuotaLine, "resetsAt" | "live">,
+  now = Date.now(),
+): boolean {
+  if (hasPendingTimestamp(line.resetsAt, now)) return true;
+  const { live } = line;
+  if (!live) return false;
+  if (live.kind === "reset_credits") {
+    return live.expiresAt.some((at) => hasPendingTimestamp(at, now));
+  }
+  return (
+    Boolean(live.staleFallback) || hasPendingCreditExpiries(live.expiries, now)
+  );
+}
+
+/** 积分数：一万以上用紧凑写法（「12.3万」「12.3K」） */
+export function formatCompactCredits(value: number, locale: string): string {
+  try {
+    return new Intl.NumberFormat(
+      locale,
+      value >= 10_000
+        ? { notation: "compact", maximumFractionDigits: 1 }
+        : { maximumFractionDigits: value < 100 ? 2 : 0 },
+    ).format(value);
+  } catch {
+    return String(Math.round(value));
+  }
+}
+
+/**
+ * 积分最早哪天到期（不附带 live 描述符的纯计算版本）：
+ * 过滤无效与已过期的条目，按到期时间升序排列（不过期排最后），同一天合并为一条。
+ */
+export function buildCreditExpiryLine(
+  t: TFunction,
+  expiries: readonly CreditExpiryEntry[] | null | undefined,
+  locale: string,
+  lineKey: string,
+  now: number,
+): QuotaLine | null {
+  const active: { credits: number; at: number | null }[] = [];
+  for (const { credits, expiresAt } of expiries ?? []) {
+    if (expiresAt === null) {
+      active.push({ credits, at: null });
+      continue;
+    }
+    if (!isValidTimestampMs(expiresAt) || expiresAt <= now) continue;
+    active.push({ credits, at: expiresAt });
+  }
+  active.sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+
+  const groups = new Map<string, { at: number | null; credits: number }>();
+  for (const { credits, at } of active) {
+    const key =
+      at === null
+        ? "no_expiry"
+        : shortDate(new Date(at).toISOString(), locale, now);
+    const existing = groups.get(key);
+    if (existing) existing.credits += credits;
+    else groups.set(key, { at, credits });
+  }
+  const firstEntry = groups.entries().next().value;
+  if (!firstEntry) return null;
+  const [firstKey, first] = firstEntry;
+  if (first.at === null) return null;
+
+  const soon = (at: number | null) =>
+    at !== null && at - now < RESET_EXPIRING_SOON_MS;
+  const credits = formatCompactCredits(first.credits, locale);
+  const date = firstKey;
+  const items: QuotaBreakdownItem[] = [...groups].map(
+    ([key, { at, credits: groupCredits }]) => {
+      const countdown =
+        at === null ? null : countdownStr(new Date(at).toISOString(), now);
+      return {
+        key,
+        label: at === null ? t("workbuddy.quota.noExpiry") : key,
+        hint: countdown
+          ? t("workbuddy.quota.inTime", { time: countdown })
+          : undefined,
+        value: formatCompactCredits(groupCredits, locale),
+        tone: soon(at) ? "warning" : "plain",
+      };
+    },
+  );
+  return {
+    key: lineKey,
+    left: Infinity,
+    tone: soon(first.at) ? "warning" : "plain",
+    emphasis: date,
+    text: t("workbuddy.quota.expiresOn", { credits, date }),
+    value: credits,
+    caption: t("workbuddy.quota.expiresOnShort", { date }),
+    breakdown:
+      groups.size > 1
+        ? {
+            title: t("workbuddy.quota.expiryTitle"),
+            openLabel: t("workbuddy.quota.expiryShowAll"),
+            items,
+          }
+        : undefined,
+  };
+}
+
+/** 积分到期行，或在卡片缓存态且无三天内到期积分时回落成「xx 更新」 */
+export function buildCreditExpiryOrStaleLine(
+  t: TFunction,
+  {
+    expiries,
+    expiryKey,
+    staleFallback,
+    locale,
+    now,
+  }: {
+    expiries: readonly CreditExpiryEntry[] | null | undefined;
+    expiryKey: string;
+    staleFallback?: CreditExpiryStaleFallback;
+    locale: string;
+    now: number;
+  },
+): QuotaLine | null {
+  const expiry = buildCreditExpiryLine(t, expiries, locale, expiryKey, now);
+  if (expiry && (expiry.tone === "warning" || !staleFallback)) {
+    return expiry;
+  }
+  if (staleFallback) {
+    return {
+      key: staleFallback.key,
+      left: Infinity,
+      tone: "muted",
+      text: t("quota.updatedAt", {
+        time: formatRelativeTime(staleFallback.queriedAt, now, t),
+      }),
+      detail: staleFallback.detail,
+    };
+  }
+  return null;
+}
+
+/** 按当前时间 `now` 与语言展开带 live 描述符的额度行；全部过期不再展示时返回 null */
+export function resolveQuotaLine(
+  t: TFunction,
+  line: QuotaLine,
+  now: number,
+  locale?: string,
+): QuotaLine | null {
+  const { live } = line;
+  if (!live) return line;
+  const targetLocale = locale ?? live.locale ?? "en";
+  const localeChanged =
+    live.locale !== undefined && locale !== undefined && live.locale !== locale;
+  if (!localeChanged && live.since !== undefined && now <= live.since) {
+    return line;
+  }
+  const effectiveNow =
+    live.since !== undefined ? Math.max(now, live.since) : now;
+  if (live.kind === "reset_credits") {
+    return buildResetCreditsLine(t, live.expiresAt, {
+      now: effectiveNow,
+      locale: targetLocale,
+      footer: live.footer,
+    });
+  }
+  return buildCreditExpiryOrStaleLine(t, {
+    expiries: live.expiries,
+    expiryKey: live.expiryKey,
+    staleFallback: live.staleFallback,
+    locale: targetLocale,
+    now: effectiveNow,
+  });
+}
+
 /** 计算倒计时的纯时间字符串，如 "2h30m"、"3d12h" */
 export function countdownStr(
   resetsAt: string | null | undefined,
   now = Date.now(),
 ) {
   if (!resetsAt) return null;
-  const diffMs = new Date(resetsAt).getTime() - now;
+  return durationStr(new Date(resetsAt).getTime() - now);
+}
+
+/** 把一段时长格式化成 "2h30m"、"3d12h"、"5m"；非正数或非有限值为 null */
+export function durationStr(diffMs: number) {
   if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
   const hours = Math.floor(diffMs / (1000 * 60 * 60));
   const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-  if (hours > 24) return `${Math.floor(hours / 24)}d${hours % 24}h`;
-  if (hours > 0) return `${hours}h${minutes}m`;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (hours > 24) return `${Math.floor(hours / 24)}d${pad(hours % 24)}h`;
+  if (hours > 0) return `${hours}h${pad(minutes)}m`;
   return `${minutes}m`;
 }
 
@@ -108,6 +397,8 @@ const TIER_WINDOW_ORDER: Record<string, number> = {
   weekly_limit: 2,
   "30_day": 3,
   monthly: 3,
+  kimi_monthly_total: 3,
+  kimi_monthly_code: 3,
   credits: 3,
   premium: 3,
 };
@@ -119,9 +410,19 @@ const UNKNOWN_WINDOW = 9;
  */
 export function tierLine(
   t: TFunction,
-  tier: Pick<QuotaTier, "name" | "utilization" | "resetsAt">,
+  tier: Pick<QuotaTier, "name" | "utilization" | "resetsAt" | "paceWindow">,
   label: string,
-  { short, display = "left" }: { short?: string; display?: QuotaDisplay } = {},
+  {
+    short,
+    display = "left",
+    compact = false,
+    paceDisabled = false,
+  }: {
+    short?: string;
+    display?: QuotaDisplay;
+    compact?: boolean;
+    paceDisabled?: boolean;
+  } = {},
 ): QuotaLine {
   const left = Math.max(0, Math.round(100 - (tier.utilization ?? 0)));
   const used = display === "used";
@@ -129,17 +430,23 @@ export function tierLine(
   const params = labelParams(label);
   return {
     key: tier.name,
+    tierName: tier.name,
+    paceWindow: tier.paceWindow,
     left,
     bar: shown,
+    display,
+    ...(paceDisabled ? { paceDisabled: true } : {}),
     tone: toneForLeft(left),
     emphasis: left <= 0 ? undefined : `${shown}%`,
     text:
       left <= 0
         ? t("quota.tierUsedUp", params)
-        : t(used ? "quota.tierUsed" : "quota.tierLeft", {
-            ...params,
-            value: shown,
-          }),
+        : compact
+          ? t("quota.tierShort", { label, value: shown })
+          : t(used ? "quota.tierUsed" : "quota.tierLeft", {
+              ...params,
+              value: shown,
+            }),
     value:
       left <= 0
         ? t("quota.usedUp")
@@ -187,9 +494,13 @@ export const RESET_EXPIRING_SOON_MS = 3 * 24 * 60 * 60 * 1000;
 const RESET_CREDITS_WINDOW = UNKNOWN_WINDOW + 1;
 
 /** 「11月30日」；不是今年时带年份 */
-export function shortDate(iso: string, locale: string): string {
+export function shortDate(
+  iso: string,
+  locale: string,
+  now = Date.now(),
+): string {
   const date = new Date(iso);
-  const sameYear = date.getFullYear() === new Date().getFullYear();
+  const sameYear = date.getFullYear() === new Date(now).getFullYear();
   try {
     return new Intl.DateTimeFormat(
       locale,
@@ -202,34 +513,34 @@ export function shortDate(iso: string, locale: string): string {
   }
 }
 
-/**
- * ChatGPT 订阅存下的限额重置 → 额度行；一次都没有时不显示（null）。
- * 查询之后才过期的也在这里去掉（额度会缓存一阵）。
- */
-export function resetCreditsLine(
+function buildResetCreditsLine(
   t: TFunction,
-  credits: ResetCredits | null | undefined,
+  expiresAtList: readonly (string | null)[],
   {
-    now = Date.now(),
+    now,
     locale,
     footer,
-  }: { now?: number; locale: string; footer?: QuotaBreakdownItem[] },
+  }: { now: number; locale: string; footer?: QuotaBreakdownItem[] },
 ): QuotaLine | null {
-  const expiries = (credits?.expiresAt ?? []).filter((at) => {
-    if (!at) return true;
-    const ms = Date.parse(at);
-    return !Number.isFinite(ms) || ms > now;
-  });
-  const count = expiries.length;
+  const parsed: { at: string | null; ms: number | null }[] = [];
+  for (const raw of expiresAtList) {
+    const ms = parseTimestampMs(raw);
+    if (ms !== null && ms <= now) continue;
+    parsed.push({
+      at: raw && ms !== null ? raw.trim() : null,
+      ms,
+    });
+  }
+  const count = parsed.length;
   if (count === 0) return null;
 
-  // 后端已按到期先后排好，不过期的在最后
-  const first = expiries[0];
-  const firstMs = first ? Date.parse(first) : NaN;
-  const date =
-    first && Number.isFinite(firstMs) ? shortDate(first, locale) : null;
+  // 按到期先后排好，不过期的排在最后（即使调用方传了未排序列表也一致）
+  parsed.sort((a, b) => (a.ms ?? Infinity) - (b.ms ?? Infinity));
+
+  const first = parsed[0];
+  const date = first.at !== null ? shortDate(first.at, locale, now) : null;
   const expiringSoon =
-    Number.isFinite(firstMs) && firstMs - now < RESET_EXPIRING_SOON_MS;
+    first.ms !== null && first.ms - now < RESET_EXPIRING_SOON_MS;
 
   return {
     key: "reset_credits",
@@ -252,10 +563,40 @@ export function resetCreditsLine(
         ? {
             title: t("quota.resetCredits.title"),
             openLabel: t("quota.resetCredits.showAll", { count }),
-            items: resetCreditGroups(t, expiries, { now, locale }),
+            items: resetCreditGroups(t, parsed, { now, locale }),
             footer: footer?.length ? footer : undefined,
           }
         : undefined,
+  };
+}
+
+/**
+ * ChatGPT 订阅存下的限额重置 → 额度行；一次都没有时不显示（null）。
+ * 查询之后才过期的也在这里去掉（额度会缓存一阵）；含定时过期项时附带纯数据 `live`
+ * 交由 QuotaLines / QuotaBars / AccountQuotaColumn 按 useNow 实时重算。
+ */
+export function resetCreditsLine(
+  t: TFunction,
+  credits: ResetCredits | null | undefined,
+  {
+    now = Date.now(),
+    locale,
+    footer,
+  }: { now?: number; locale: string; footer?: QuotaBreakdownItem[] },
+): QuotaLine | null {
+  const expiresAt = credits?.expiresAt ?? [];
+  const line = buildResetCreditsLine(t, expiresAt, { now, locale, footer });
+  if (!line) return null;
+  if (!expiresAt.some((at) => hasPendingTimestamp(at, now))) return line;
+  return {
+    ...line,
+    live: {
+      kind: "reset_credits",
+      expiresAt,
+      ...(footer?.length ? { footer } : {}),
+      since: now,
+      locale,
+    },
   };
 }
 
@@ -322,19 +663,21 @@ export function creditsBreakdownItem(
 /** 同一天到期的并成一条（「10月12日 · 8d3h后 · 2 次」），不过期的排最后 */
 function resetCreditGroups(
   t: TFunction,
-  expiries: (string | null)[],
+  expiries: readonly { at: string | null; ms: number | null }[],
   { now, locale }: { now: number; locale: string },
 ): QuotaBreakdownItem[] {
   // 解析不出的到期时间和后端一样当作不过期
-  const groups = new Map<string, { at: string | null; count: number }>();
-  for (const at of expiries) {
-    const known = at && Number.isFinite(Date.parse(at)) ? at : null;
-    const key = known ? shortDate(known, locale) : "no_expiry";
+  const groups = new Map<
+    string,
+    { at: string | null; ms: number | null; count: number }
+  >();
+  for (const { at, ms } of expiries) {
+    const key = at ? shortDate(at, locale, now) : "no_expiry";
     const group = groups.get(key);
     if (group) group.count += 1;
-    else groups.set(key, { at: known, count: 1 });
+    else groups.set(key, { at, ms, count: 1 });
   }
-  return [...groups].map(([key, { at, count }]) => {
+  return [...groups].map(([key, { at, ms, count }]) => {
     const countdown = countdownStr(at, now);
     return {
       key,
@@ -344,9 +687,7 @@ function resetCreditGroups(
         : undefined,
       value: t("quota.resetCredits.times", { count }),
       tone:
-        at && Date.parse(at) - now < RESET_EXPIRING_SOON_MS
-          ? "warning"
-          : "normal",
+        ms !== null && ms - now < RESET_EXPIRING_SOON_MS ? "warning" : "normal",
     };
   });
 }

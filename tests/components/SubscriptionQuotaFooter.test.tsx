@@ -10,8 +10,19 @@ import {
   it,
   vi,
 } from "vitest";
-import { SubscriptionQuotaView } from "@/components/SubscriptionQuotaFooter";
-import type { QuotaTier, SubscriptionQuota } from "@/types/subscription";
+import {
+  quotaFailureReason,
+  SubscriptionQuotaView,
+} from "@/components/SubscriptionQuotaFooter";
+import UsageFooter from "@/components/UsageFooter";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { usageKeys } from "@/lib/query/usage";
+import { createTestQueryClient } from "../utils/testQueryClient";
+import {
+  GEMINI_CLI_DISCONTINUED,
+  type QuotaTier,
+  type SubscriptionQuota,
+} from "@/types/subscription";
 import type { QuotaDisplay } from "@/components/quota/quotaRules";
 import zh from "@/i18n/locales/zh.json";
 import zhTW from "@/i18n/locales/zh-TW.json";
@@ -94,9 +105,16 @@ describe("Claude Fable subscription quota", () => {
       },
     ]);
     // 第一行固定是 5 小时，哪怕它剩得最多；其余两档并成一行，快用完的那段单独标橙
-    const lines = screen.getByRole("button").children;
+    const lines = screen
+      .getByRole("button")
+      .querySelectorAll("[data-quota-row]");
     expect(lines[0]).toHaveTextContent("5 小时剩余 88%");
     expect(lines[1]).toHaveTextContent("每周 75% · Fable 5%");
+    // 单档行拆成「档名 | 数值 | 后缀」，数值一列右对齐；合并行不拆，占满三列
+    expect(lines[0].children[0]).toHaveTextContent("5 小时剩余");
+    expect(lines[0].children[1]).toHaveTextContent("88%");
+    expect(lines[0].children[1]).toHaveClass("justify-self-end");
+    expect(lines[1].children[0]).toHaveClass("col-span-3");
     // 只有数值上色，档名跟着外层灰字
     expect(screen.getByText("75%")).toHaveClass("text-green-600");
     expect(screen.getByText("5%")).toHaveClass("text-orange-500");
@@ -124,7 +142,9 @@ describe("Claude Fable subscription quota", () => {
         ...baseTiers,
         { name: "seven_day_fable", utilization: 95, resetsAt: null },
       ]);
-      const lines = screen.getByRole("button").children;
+      const lines = screen
+        .getByRole("button")
+        .querySelectorAll("[data-quota-row]");
       expect(lines[0]).toHaveTextContent(first);
       expect(lines[1]).toHaveTextContent(merged);
     },
@@ -156,7 +176,9 @@ describe("Claude Fable subscription quota", () => {
       { name: "seven_day_fable", utilization: 95, resetsAt: null },
     ];
     renderQuota(tiers, true, {}, vi.fn(), "used");
-    const lines = screen.getByRole("button").children;
+    const lines = screen
+      .getByRole("button")
+      .querySelectorAll("[data-quota-row]");
     expect(lines[0]).toHaveTextContent("5 小时已用 12%");
     expect(lines[1]).toHaveTextContent("每周 25% · Fable 95%");
     // 颜色仍按剩余：Fable 已用 95% = 剩余 5%
@@ -194,6 +216,115 @@ describe("Claude Fable subscription quota", () => {
   });
 });
 
+describe("Kimi monthly quota", () => {
+  const tiers: QuotaTier[] = [
+    { name: "five_hour", utilization: 23, resetsAt: null },
+    { name: "kimi_monthly_total", utilization: 40, resetsAt: null },
+    { name: "kimi_monthly_code", utilization: 35, resetsAt: null },
+  ];
+
+  it("shows only the tighter monthly pool on the card", () => {
+    renderQuota(tiers, true, { tool: "coding_plan" });
+    const lines = screen.getByRole("button", { name: "查看各档额度" }).children;
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toHaveTextContent("5 小时剩余 77%");
+    expect(lines[1]).toHaveTextContent("每月剩余 60%");
+  });
+
+  it("uses the coding pool when it has less left and keeps its reset time", () => {
+    renderQuota([
+      ...tiers.slice(0, 2),
+      {
+        name: "kimi_monthly_code",
+        utilization: 80,
+        resetsAt: "2026-09-12T00:00:00Z",
+      },
+    ]);
+    const lines = screen.getByRole("button", { name: "查看各档额度" }).children;
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toHaveTextContent("每月剩余 20%");
+    expect(lines[1]).toHaveTextContent("2d12h");
+  });
+
+  it("keeps both monthly pools accessible in the dropdown", async () => {
+    renderQuota(tiers);
+    fireEvent.click(screen.getByRole("button", { name: "查看各档额度" }));
+    const dialog = await screen.findByRole("dialog", { name: "各档额度" });
+    expect(
+      within(dialog)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["5 小时剩余 77%", "月总额度剩余 60%", "月编程额度剩余 65%"]);
+  });
+
+  it("uses a single Monthly line in English", async () => {
+    await i18n.changeLanguage("en");
+    renderQuota(tiers, true, { tool: "coding_plan" });
+    const lines = screen.getByRole("button", {
+      name: "Show all limits",
+    }).children;
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toHaveTextContent("Monthly 60% left");
+  });
+
+  it("also collapses monthly pools on the API-key provider card", () => {
+    const providerId = "kimi-monthly-test";
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(usageKeys.script(providerId, "claude"), {
+      success: true,
+      data: tiers.map((tier) => ({
+        planName: tier.name,
+        used: tier.utilization,
+        unit: "%",
+      })),
+    });
+    render(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={queryClient}>
+          <UsageFooter
+            provider={{
+              id: providerId,
+              name: "Kimi",
+              settingsConfig: {},
+              meta: {
+                usage_script: {
+                  enabled: true,
+                  language: "javascript",
+                  code: "",
+                  templateType: "token_plan",
+                },
+              },
+            }}
+            providerId={providerId}
+            appId="claude"
+            usageEnabled
+            inline
+          />
+        </QueryClientProvider>
+      </I18nextProvider>,
+    );
+    const lines = screen.getByRole("button", { name: "查看各档额度" }).children;
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toHaveTextContent("每月剩余 60%");
+  });
+
+  it.each([
+    ["zh", "月总额度", "月编程额度"],
+    ["zh-TW", "月總額度", "月程式設計額度"],
+    ["en", "Monthly total", "Monthly coding"],
+    ["ja", "月間合計", "月間コーディング"],
+  ])(
+    "shows separate localized monthly bars in %s",
+    async (language, total, coding) => {
+      await i18n.changeLanguage(language);
+      renderQuota(tiers, false, { tool: "coding_plan" });
+      expect(screen.getByText(total)).toBeInTheDocument();
+      expect(screen.getByText(coding)).toBeInTheDocument();
+      expect(screen.getAllByRole("meter")).toHaveLength(3);
+    },
+  );
+});
+
 describe("Antigravity quota groups", () => {
   const agyTiers: QuotaTier[] = [
     { name: "agy_gemini_five_hour", utilization: 10, resetsAt: null },
@@ -206,18 +337,18 @@ describe("Antigravity quota groups", () => {
     { name: "agy_third_party_weekly", utilization: 20, resetsAt: null },
   ];
 
-  it("keeps one line per group on the card: the window with the least left", () => {
+  it("keeps the 5-hour window per group on the card even when weekly is tighter", () => {
     renderQuota(agyTiers);
     const lines = screen.getByRole("button", { name: "查看各档额度" }).children;
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toHaveTextContent("Gemini 剩余 60%");
-    expect(lines[1]).toHaveTextContent("Claude/GPT 剩余 5%");
-    // 倒计时跟着留下的那档（Gemini 每周）
-    expect(screen.getByText("2d12h")).toBeInTheDocument();
+    expect(lines[0]).toHaveTextContent("Gemini 5 小时 90%");
+    expect(lines[1]).toHaveTextContent("Claude 5 小时 5%");
+    // 5 小时档没有重置时间，卡片不显示每周那档的 2d12h
+    expect(screen.queryByText("2d12h")).not.toBeInTheDocument();
   });
 
-  it("counts the Argon weekly window in the Gemini line, so the card stays two rows", () => {
-    // 按后端排好的顺序：Argon 在 Gemini 每周之后、Claude/GPT 之前
+  it("keeps the Gemini 5-hour line even when Argon weekly is tighter, so the card stays two rows", () => {
+    // 按后端排好的顺序：Argon 在 Gemini 每周之后、Claude 之前
     renderQuota([
       ...agyTiers.slice(0, 2),
       { name: "agy_gemini_argon_weekly", utilization: 70, resetsAt: null },
@@ -225,8 +356,8 @@ describe("Antigravity quota groups", () => {
     ]);
     const lines = screen.getByRole("button", { name: "查看各档额度" }).children;
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toHaveTextContent("Gemini 剩余 30%");
-    expect(lines[1]).toHaveTextContent("Claude/GPT 剩余 5%");
+    expect(lines[0]).toHaveTextContent("Gemini 5 小时 90%");
+    expect(lines[1]).toHaveTextContent("Claude 5 小时 5%");
   });
 
   it("opens one dropdown listing all four windows; ↻ still refreshes", async () => {
@@ -241,14 +372,81 @@ describe("Antigravity quota groups", () => {
         .map((item) => item.textContent),
     ).toEqual([
       "Gemini 5 小时剩余 90%",
-      "Gemini 每周2d12h后重置剩余 60%",
-      "Claude/GPT 5 小时剩余 5%",
-      "Claude/GPT 每周剩余 80%",
+      "Gemini 每周2d12h后重置剩余 60%宽裕",
+      "Claude 5 小时剩余 5%",
+      "Claude 每周剩余 80%",
     ]);
+    expect(within(dialog).getByText("宽裕")).toHaveAttribute(
+      "data-pace-badge",
+      "behind",
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "点击重新查询" }));
     expect(refetch).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["off", "tray"] as const)(
+    "hides pace badges and pace markers in main UI when quotaPaceDisplay is %s",
+    async (mode) => {
+      const queryClient = createTestQueryClient();
+      queryClient.setQueryData(["settings"], { quotaPaceDisplay: mode });
+      const { container } = render(
+        <I18nextProvider i18n={i18n}>
+          <QueryClientProvider client={queryClient}>
+            <SubscriptionQuotaView
+              quota={{
+                tool: "agy",
+                planName: null,
+                tiers: agyTiers,
+                success: true,
+                error: null,
+                credentialStatus: "valid",
+                credentialMessage: null,
+                extraUsage: null,
+                queriedAt: Date.now(),
+              }}
+              inline
+              loading={false}
+              refetch={() => {}}
+            />
+            <SubscriptionQuotaView
+              quota={{
+                tool: "agy",
+                planName: null,
+                tiers: agyTiers,
+                success: true,
+                error: null,
+                credentialStatus: "valid",
+                credentialMessage: null,
+                extraUsage: null,
+                queriedAt: Date.now(),
+              }}
+              inline={false}
+              loading={false}
+              refetch={() => {}}
+            />
+          </QueryClientProvider>
+        </I18nextProvider>,
+      );
+
+      expect(container.querySelectorAll("[data-pace-badge]")).toHaveLength(0);
+      expect(container.querySelectorAll("[data-pace-marker]")).toHaveLength(0);
+
+      fireEvent.click(screen.getByRole("button", { name: "查看各档额度" }));
+      const dialog = await screen.findByRole("dialog", { name: "各档额度" });
+      expect(
+        within(dialog)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual([
+        "Gemini 5 小时剩余 90%",
+        "Gemini 每周2d12h后重置剩余 60%",
+        "Claude 5 小时剩余 5%",
+        "Claude 每周剩余 80%",
+      ]);
+      expect(dialog.querySelectorAll("[data-pace-badge]")).toHaveLength(0);
+    },
+  );
 
   it("keeps other cards' quota column clickable to refresh", () => {
     renderQuota([{ name: "five_hour", utilization: 10, resetsAt: null }]);
@@ -262,8 +460,8 @@ describe("Antigravity quota groups", () => {
     for (const name of [
       "Gemini 5 小时: 剩余 90%",
       "Gemini 每周: 剩余 60%",
-      "Claude/GPT 5 小时: 剩余 5%",
-      "Claude/GPT 每周: 剩余 80%",
+      "Claude 5 小时: 剩余 5%",
+      "Claude 每周: 剩余 80%",
     ]) {
       expect(screen.getByRole("meter", { name })).toBeInTheDocument();
     }
@@ -468,5 +666,90 @@ describe("ChatGPT Credits balance", () => {
   it("stays out of sight without a balance", () => {
     renderQuota(usedUp, false, { tool: "codex" });
     expect(screen.queryByText("Credits")).not.toBeInTheDocument();
+  });
+});
+
+describe("quota pace edge cases", () => {
+  it("suppresses pace badges and markers for Grok inferred windows while keeping them for other tools", () => {
+    const tiers: QuotaTier[] = [
+      {
+        name: "weekly_limit",
+        utilization: 20,
+        resetsAt: new Date(now + 5 * 24 * 3600_000).toISOString(),
+      },
+      {
+        name: "monthly",
+        utilization: 30,
+        resetsAt: new Date(now + 15 * 24 * 3600_000).toISOString(),
+      },
+    ];
+
+    for (const tool of ["grokbuild", "xai_oauth"]) {
+      const inlineView = renderQuota(tiers, true, { tool });
+      expect(
+        inlineView.container.querySelector("[data-pace-badge]"),
+      ).toBeNull();
+      inlineView.unmount();
+
+      const expandedView = renderQuota(tiers, false, { tool });
+      expect(
+        expandedView.container.querySelector("[data-pace-marker]"),
+      ).toBeNull();
+      expandedView.unmount();
+    }
+
+    const otherInline = renderQuota(tiers, true, { tool: "coding_plan" });
+    expect(
+      otherInline.container.querySelectorAll("[data-pace-badge]").length,
+    ).toBeGreaterThan(0);
+    otherInline.unmount();
+
+    const otherExpanded = renderQuota(tiers, false, { tool: "coding_plan" });
+    expect(
+      otherExpanded.container.querySelectorAll("[data-pace-marker]"),
+    ).toHaveLength(2);
+    otherExpanded.unmount();
+  });
+
+  it("anchors stale snapshot pace to queriedAt instead of drifting with wall-clock time", () => {
+    // 2 小时前（5 小时已过 20%）查到已用 35% → 超出进度；现在虽已过 60%，未刷新前仍保持 ahead
+    const queriedAt = now - 2 * 3600_000;
+    const resetsAt = new Date(queriedAt + 4 * 3600_000).toISOString();
+    const { container } = renderQuota(
+      [{ name: "five_hour", utilization: 35, resetsAt }],
+      true,
+      { tool: "claude", queriedAt },
+      vi.fn(),
+      "used",
+    );
+    expect(container.querySelector("[data-pace-badge]")).toHaveAttribute(
+      "data-pace-badge",
+      "ahead",
+    );
+  });
+});
+
+describe("Gemini CLI shutdown for personal accounts", () => {
+  const failed = (patch: Partial<SubscriptionQuota>): SubscriptionQuota => ({
+    tool: "gemini",
+    credentialStatus: "valid",
+    credentialMessage: null,
+    success: false,
+    tiers: [],
+    extraUsage: null,
+    error: "raw backend error",
+    queriedAt: now,
+    ...patch,
+  });
+
+  it("explains the shutdown instead of the raw error or a sign-in hint", () => {
+    const t = i18n.getFixedT("zh");
+    expect(
+      quotaFailureReason(
+        t,
+        failed({ credentialMessage: GEMINI_CLI_DISCONTINUED }),
+      ),
+    ).toBe(zh.quota.reason.geminiCliDiscontinued);
+    expect(quotaFailureReason(t, failed({}))).toBe("raw backend error");
   });
 });

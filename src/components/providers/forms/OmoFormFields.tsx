@@ -1,4 +1,11 @@
-import { useState, useCallback, useEffect } from "react";
+import {
+  useState,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  type Ref,
+} from "react";
+import { FieldError, fieldErrorProps } from "./shared";
 import { useTranslation } from "react-i18next";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -77,6 +84,16 @@ interface OmoFormFieldsProps {
   otherFieldsStr: string;
   onOtherFieldsStrChange: (value: string) => void;
   isSlim?: boolean;
+  /** 「其他字段」的红字 */
+  otherFieldsError?: string;
+  actionsRef?: Ref<OmoFormFieldsActions>;
+}
+
+export const OMO_OTHER_FIELDS_ID = "omo-other-fields";
+
+export interface OmoFormFieldsActions {
+  /** 展开「其他字段」：里面的 JSON 有错时先让用户看到 */
+  expandOtherFields: () => void;
 }
 
 export type CustomModelItem = {
@@ -291,7 +308,9 @@ export function mergeCustomModelsIntoStore(
       nextEntry.model = custom.model;
       const currentVariant =
         typeof nextEntry.variant === "string" ? nextEntry.variant : "";
-      if (currentVariant) {
+      // Available choices may exclude a saved variant. Only validate it when
+      // the model changes, not when this or another custom entry is renamed.
+      if (currentVariant && sourceEntry?.model !== custom.model) {
         const validVariants = modelVariantsMap[custom.model] || [];
         if (!validVariants.includes(currentVariant)) {
           delete nextEntry.variant;
@@ -323,6 +342,8 @@ export function OmoFormFields({
   otherFieldsStr,
   onOtherFieldsStrChange,
   isSlim = false,
+  otherFieldsError,
+  actionsRef,
 }: OmoFormFieldsProps) {
   const { t } = useTranslation();
 
@@ -337,6 +358,11 @@ export function OmoFormFields({
   const [subAgentsOpen, setSubAgentsOpen] = useState(true);
   const [categoriesOpen, setCategoriesOpen] = useState(true);
   const [otherFieldsOpen, setOtherFieldsOpen] = useState(false);
+  useImperativeHandle(
+    actionsRef,
+    () => ({ expandOtherFields: () => setOtherFieldsOpen(true) }),
+    [],
+  );
 
   const [expandedAgents, setExpandedAgents] = useState<Record<string, boolean>>(
     {},
@@ -504,6 +530,7 @@ export function OmoFormFields({
       >
         <SelectTrigger
           className="w-28 min-w-0 h-8 overflow-hidden text-xs shrink-0"
+          aria-label={t("omo.variantPlaceholder")}
           title={selectedVariantLabel}
         >
           <span className="min-w-0 flex-1 truncate text-left">
@@ -1320,10 +1347,17 @@ export function OmoFormFields({
         children: (
           <>
             <Textarea
+              id={OMO_OTHER_FIELDS_ID}
               value={otherFieldsStr}
               onChange={(e) => onOtherFieldsStrChange(e.target.value)}
               placeholder='{ "custom_key": "value" }'
               className="font-mono text-xs min-h-[60px]"
+              {...fieldErrorProps(OMO_OTHER_FIELDS_ID, otherFieldsError)}
+            />
+            <FieldError
+              field={OMO_OTHER_FIELDS_ID}
+              message={otherFieldsError}
+              className="mt-1"
             />
             {isSlim && (
               <p className="mt-1 text-badge text-fg-2">

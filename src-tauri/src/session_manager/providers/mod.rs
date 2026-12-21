@@ -19,5 +19,7 @@ pub mod codebuddy;
 pub mod dsh;
 pub mod kimi;
 pub mod mcode;
+pub mod qoder;
 pub mod trae;
 pub mod workbuddy;
+pub mod zcode;

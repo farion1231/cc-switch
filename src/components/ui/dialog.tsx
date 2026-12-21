@@ -40,6 +40,18 @@ const DialogOverlay = React.forwardRef<
 });
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
+function isScrollableForWheel(node: Element, event: WheelEvent): boolean {
+  const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+  if (horizontal) {
+    if (node.scrollWidth <= node.clientWidth + 0.5) return false;
+    const { overflowX } = window.getComputedStyle(node);
+    return overflowX === "auto" || overflowX === "scroll";
+  }
+  if (node.scrollHeight <= node.clientHeight + 0.5) return false;
+  const { overflowY } = window.getComputedStyle(node);
+  return overflowY === "auto" || overflowY === "scroll";
+}
+
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
@@ -52,12 +64,46 @@ const DialogContent = React.forwardRef<
     alert: "z-[60]",
     top: "z-[110]",
   };
+  const cleanupWheelRef = React.useRef<(() => void) | null>(null);
+  const setRefs = React.useCallback(
+    (node: React.ElementRef<typeof DialogPrimitive.Content> | null) => {
+      cleanupWheelRef.current?.();
+      cleanupWheelRef.current = null;
+      if (node) {
+        const onWheel = (event: WheelEvent) => {
+          if (event.ctrlKey) return;
+          for (
+            let current: Element | null =
+              event.target instanceof Element ? event.target : null;
+            current;
+            current = current.parentElement
+          ) {
+            if (isScrollableForWheel(current, event)) {
+              event.stopPropagation();
+              return;
+            }
+            if (current === node) break;
+          }
+        };
+        node.addEventListener("wheel", onWheel, { passive: true });
+        cleanupWheelRef.current = () => {
+          node.removeEventListener("wheel", onWheel);
+        };
+      }
+      if (typeof ref === "function") {
+        ref(node);
+      } else if (ref) {
+        ref.current = node;
+      }
+    },
+    [ref],
+  );
 
   return (
     <DialogPortal>
       <DialogOverlay zIndex={zIndex} />
       <DialogPrimitive.Content
-        ref={ref}
+        ref={setRefs}
         className={cn(
           // 用 inset-0 + m-auto 居中，不用 translate(-50%)：内容高度为奇数时 translate 会落在半像素上，
           // 1x 屏（非 Retina 外接显示器）上 WebKit 按半像素重采样，整个弹窗的文字和描边都发虚（#9238）

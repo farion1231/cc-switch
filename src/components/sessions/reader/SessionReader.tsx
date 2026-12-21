@@ -439,8 +439,18 @@ export function SessionReader({
       t: rt,
       formatCost: moneyCompact,
       includeThinking,
+      filter,
     }),
-    [appName, includeThinking, moneyCompact, rt, session.projectDir, style, t],
+    [
+      appName,
+      filter,
+      includeThinking,
+      moneyCompact,
+      rt,
+      session.projectDir,
+      style,
+      t,
+    ],
   );
 
   const copyTurn = useCallback(
@@ -452,6 +462,8 @@ export function SessionReader({
     [exportOptions, onCopy, rt, turns],
   );
 
+  // 当前视图一行都没有（例如「改动」视图里没有文件改动）时，导出来只剩标题
+  const canCopyMarkdown = !failed && rows.length > 0;
   const copyMarkdown = useCallback(() => {
     onCopy(
       transcriptToMarkdown(title, turns, exportOptions),
@@ -530,9 +542,13 @@ export function SessionReader({
         ? t("sessionManager.noResumeHermes", {
             defaultValue: "暂不支持从命令行恢复 Hermes 会话",
           })
-        : t("sessionManager.noResumeCommand", {
-            defaultValue: "此会话无法恢复",
-          })
+        : session.providerId === "agy"
+          ? t("sessionManager.noResumeAgyDesktop", {
+              defaultValue: "请在 Antigravity 桌面应用中继续此会话",
+            })
+          : t("sessionManager.noResumeCommand", {
+              defaultValue: "此会话无法恢复",
+            })
     : null;
 
   const loadingFirst =
@@ -783,7 +799,7 @@ export function SessionReader({
           launchTerminal={launchTerminal}
           hasPrev={hasPrev}
           hasNext={hasNext}
-          canCopyMarkdown={!failed && turns.length > 0}
+          canCopyMarkdown={canCopyMarkdown}
           includeThinking={includeThinking}
           onIncludeThinkingChange={setIncludeThinking}
           onPrev={onPrev}
@@ -828,6 +844,7 @@ export function SessionReader({
             setFindIndex(1);
           }}
           onStepFind={stepFind}
+          canExportMarkdown={canCopyMarkdown}
           onExportMarkdown={exportMarkdownFile}
         />
         <div className="flex min-h-0 flex-1">

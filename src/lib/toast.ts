@@ -13,8 +13,18 @@ type Message = Parameters<typeof sonnerToast.success>[0];
 const DEFAULT_DURATION = 2000;
 const active = new Map<string, { id: string | number; until: number }>();
 
-function show(kind: Kind, message: Message, options?: ExternalToast) {
-  const key = typeof message === "string" ? `${kind}:${message}` : undefined;
+function show(
+  kind: Kind,
+  message: Message,
+  options?: ExternalToast,
+  scope?: string,
+) {
+  const key =
+    typeof message === "string"
+      ? scope
+        ? `${kind}:${scope}:${message}`
+        : `${kind}:${message}`
+      : undefined;
   const now = Date.now();
   const previous = key ? active.get(key) : undefined;
   const reuse =
@@ -35,6 +45,14 @@ function show(kind: Kind, message: Message, options?: ExternalToast) {
     });
   }
   return id;
+}
+
+export function showScopedSuccess(
+  scope: string,
+  message: Message,
+  options?: ExternalToast,
+) {
+  return show("success", message, options, scope);
 }
 
 export const toast = Object.assign(

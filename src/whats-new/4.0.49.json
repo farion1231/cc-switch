@@ -1,0 +1,33 @@
+{
+  "version": "4.0.49",
+  "items": [
+    {
+      "type": "new",
+      "zh": "全部应用都能在设置里指定配置目录",
+      "zh-TW": "全部應用程式都能在設定裡指定設定目錄",
+      "en": "Every app can use a custom configuration directory in Settings",
+      "ja": "すべてのアプリで設定ディレクトリを設定画面から指定可能に"
+    },
+    {
+      "type": "new",
+      "zh": "Codex 的 Chat 格式供应商可以选择开关思考用的字段",
+      "zh-TW": "Codex 的 Chat 格式供應商可以選擇開關思考用的欄位",
+      "en": "Codex Chat providers can choose the field that toggles thinking",
+      "ja": "Codex の Chat 形式プロバイダーで思考の切替フィールドを選択可能に"
+    },
+    {
+      "type": "fix",
+      "zh": "Linux 上较旧的 WebKitGTK 改回软件渲染，窗口不再用久了卡死",
+      "zh-TW": "Linux 上較舊的 WebKitGTK 改回軟體算繪，視窗不再用久了卡死",
+      "en": "Older WebKitGTK on Linux uses software rendering again, so the window no longer hangs",
+      "ja": "Linux の古い WebKitGTK はソフトウェア描画に戻し、長時間使用でのフリーズを修正"
+    },
+    {
+      "type": "fix",
+      "zh": "Claude Code 附带的文本文件经格式转换后不再被丢掉",
+      "zh-TW": "Claude Code 附帶的文字檔經格式轉換後不再被丟掉",
+      "en": "Text files attached in Claude Code are no longer dropped by format conversion",
+      "ja": "Claude Code で添付したテキストファイルが形式変換で失われる問題を修正"
+    }
+  ]
+}
