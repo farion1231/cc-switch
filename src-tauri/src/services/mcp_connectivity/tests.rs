@@ -163,6 +163,49 @@ async fn http_json_and_sse_responses_require_a_real_mcp_handshake() {
 }
 
 #[tokio::test]
+#[serial]
+async fn http_handshake_falls_back_to_the_next_proxy_with_configured_headers() {
+    use crate::proxy::http_client::{apply_proxy, test_support::SystemProxyEnv};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let _env = SystemProxyEnv::enter();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let primary_proxy = listener.local_addr().unwrap();
+    let rejected = Arc::new(AtomicUsize::new(0));
+    let rejected_by_proxy = rejected.clone();
+    let primary_task = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            // Reject the SOCKS5 greeting during connection setup. A closed port
+            // can take long enough to refuse a connection to exhaust the test deadline.
+            let mut greeting = [0; 2];
+            stream.read_exact(&mut greeting).await.unwrap();
+            assert_eq!(greeting[0], 5);
+            let mut methods = vec![0; usize::from(greeting[1])];
+            stream.read_exact(&mut methods).await.unwrap();
+            rejected_by_proxy.fetch_add(1, Ordering::SeqCst);
+            stream.write_all(&[5, 0xff]).await.unwrap();
+        }
+    });
+
+    let state = MockServer::default();
+    let (backup_proxy, backup_task) = mock_http(state.clone()).await;
+    apply_proxy(Some(&format!("socks5h://{primary_proxy};{backup_proxy}"))).unwrap();
+
+    let spec = http_spec("http://mcp.invalid/mcp", "http");
+    let status = check_server(spec, CHECK_TIMEOUT).await;
+    primary_task.abort();
+    backup_task.abort();
+
+    assert_eq!(status, Connected);
+    assert!(rejected.load(Ordering::SeqCst) > 0);
+    let messages = state.messages.lock().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["method"], "initialize");
+    assert_eq!(messages[1]["method"], "notifications/initialized");
+}
+
+#[tokio::test]
 async fn legacy_sse_uses_configured_headers_and_closes_after_initialize() {
     let state = MockServer::default();
     let (url, task) = mock_http(state.clone()).await;
