@@ -159,6 +159,23 @@ export function ClineProviderForm({
       (!apiKeyRequired || config.settings.apiKey?.trim()) &&
       (!isCustom || (config.provider?.baseUrl.trim() && rows.length > 0)),
   );
+  // The dialog's save button is always enabled, so say what blocks saving.
+  // Invalid JSON is already listed under the editor.
+  const blocker = !jsonValid
+    ? ""
+    : !name.trim()
+      ? t("providerForm.fillSupplierName")
+      : builtinTaken
+        ? t("cline.builtinExists", { id: providerKey })
+        : !providerKey
+          ? t("providerForm.fillParameter", { label: t("cline.providerId") })
+          : apiKeyRequired && !config.settings.apiKey?.trim()
+            ? t("providerForm.fillParameter", { label: "API Key" })
+            : isCustom && !config.provider?.baseUrl.trim()
+              ? t("providerForm.fillParameter", { label: t("cline.baseUrl") })
+              : isCustom && rows.length === 0
+                ? t("providerForm.fillParameter", { label: t("cline.models") })
+                : "";
 
   const sync = (nextConfig: ClineProviderConfig, nextRows: ModelRow[]) => {
     setConfig(nextConfig);
@@ -297,7 +314,11 @@ export function ClineProviderForm({
         id="provider-form"
         className="space-y-6"
         onSubmit={form.handleSubmit(async (identity) => {
-          if (!ready || busy) return;
+          if (busy) return;
+          if (!ready) {
+            setError(blocker);
+            return;
+          }
           const trimmedName = identity.name.trim();
           const settings = {
             ...config.settings,

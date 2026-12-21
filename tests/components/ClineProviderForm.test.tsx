@@ -219,6 +219,16 @@ describe("ClineProviderForm", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
+  it("says what blocks saving when the dialog submits an incomplete form", async () => {
+    const submit = setup({ showButtons: false });
+    fireEvent.submit(document.getElementById("provider-form")!);
+
+    expect(
+      await screen.findByText("providerForm.fillSupplierName"),
+    ).toBeInTheDocument();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it("adds a built-in provider under its Cline id without models", async () => {
     const submit = setup();
     const user = await pickPreset("vendor", "DeepSeek");
