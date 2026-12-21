@@ -568,6 +568,11 @@ fn list_outputs_match_golden() {
     let jsonl = fx.run(&["list", "--jsonl", "--limit", "2"]);
     assert_eq!(jsonl.code, 0);
     fx.assert_golden("list.jsonl", &jsonl);
+
+    let page = fx.run(&["list", "--limit", "2", "--offset", "1"]);
+    assert_eq!(page.code, 0, "{}", page.stdout);
+    assert_eq!(page.json()["nextOffset"], 3);
+    fx.assert_golden("list_offset.json", &page);
 }
 
 #[test]
@@ -1347,6 +1352,216 @@ fn exclude_session_drops_sessions_by_id_or_source_path() {
     assert_eq!(run.code, 0, "{}", run.stdout);
     assert_eq!(run.session_ids("hits"), ["gamma"]);
     assert_eq!(run.json()["totalSessions"], 1);
+}
+
+#[test]
+#[serial]
+fn search_can_be_limited_to_sessions() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.sync();
+    let beta_source = fx.sessions.borrow()[1].source_path.clone().unwrap();
+    let run = fx.run(&["search", "rollout", "--no-sync", "--session", "alpha"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(run.session_ids("hits"), ["alpha"]);
+    assert_eq!(run.json()["totalSessions"], 1);
+    // 按来源路径也能指定
+    let by_path = fx.run(&["search", "rollout", "--no-sync", "--session", &beta_source]);
+    assert_eq!(by_path.session_ids("hits"), ["beta"]);
+    // 可重复
+    let two = fx.run(&[
+        "search",
+        "rollout",
+        "--no-sync",
+        "--session",
+        "gamma",
+        "--session",
+        "alpha",
+    ]);
+    assert_eq!(two.session_ids("hits"), ["alpha", "gamma"]);
+    assert_eq!(two.json()["totalSessions"], 2);
+    // 与 --exclude-session 同一个 id：为空
+    let none = fx.run(&[
+        "search",
+        "rollout",
+        "--no-sync",
+        "--session",
+        "alpha",
+        "--exclude-session",
+        "alpha",
+    ]);
+    assert_eq!(none.code, 0, "{}", none.stdout);
+    assert_eq!(none.json()["hits"], serde_json::json!([]));
+    assert_eq!(none.json()["totalSessions"], 0);
+}
+
+#[test]
+#[serial]
+fn snippet_count_and_length_are_adjustable() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    let long_text = format!("{} needle {}", "before ".repeat(40), "after ".repeat(40));
+    let lines: Vec<(&str, &str)> = (0..8).map(|_| ("user", long_text.as_str())).collect();
+    fx.add(&Session {
+        id: "many",
+        project_dir: "/w/many",
+        title: "Many",
+        last_active_at: 1_772_200_000_000,
+        lines: &lines,
+    });
+    fx.sync();
+    let search = |extra: &[&str]| {
+        let mut args = vec!["search", "needle", "--no-sync"];
+        args.extend_from_slice(extra);
+        let run = fx.run(&args);
+        assert_eq!(run.code, 0, "{}", run.stdout);
+        run
+    };
+    let default = search(&[]);
+    let hit = &default.json()["hits"][0];
+    assert_eq!(hit["matchCount"], 8);
+    assert_eq!(hit["snippets"].as_array().unwrap().len(), 3);
+    let default_len = hit["snippets"][0]["text"].as_str().unwrap().chars().count();
+
+    let none = search(&["--snippets", "0"]);
+    let hit = &none.json()["hits"][0];
+    assert!(hit.as_object().unwrap().get("snippets").is_none());
+    assert_eq!(hit["matchCount"], 8);
+    assert_eq!(none.json()["totalMatches"], 8);
+
+    let five = search(&["--snippets", "5"]);
+    assert_eq!(
+        five.json()["hits"][0]["snippets"].as_array().unwrap().len(),
+        5
+    );
+    let capped = search(&["--snippets", "99"]);
+    assert_eq!(
+        capped.json()["hits"][0]["snippets"]
+            .as_array()
+            .unwrap()
+            .len(),
+        8
+    );
+
+    let longer = search(&["--snippet-chars", "400"]);
+    let text = longer.json()["hits"][0]["snippets"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(text.contains("needle"));
+    assert!(text.chars().count() > default_len, "{text}");
+
+    // 不带这两个参数与带上默认值的输出逐字节相同
+    let explicit = search(&["--snippets", "3", "--snippet-chars", "120"]);
+    assert_eq!(explicit.stdout, default.stdout);
+}
+
+#[test]
+#[serial]
+fn list_pages_with_offset() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.add_echo_and_zeta();
+    fx.sync();
+    let all = fx.run(&["list", "--full"]);
+    let all_json = all.json();
+    assert!(all_json.get("nextOffset").is_none());
+    let expected = all_json["sessions"].as_array().unwrap().clone();
+    assert_eq!(expected.len(), 6);
+
+    let page_through = |args: &[&str]| {
+        let mut pages: Vec<Value> = Vec::new();
+        let mut offset = 0u64;
+        loop {
+            let offset_arg = offset.to_string();
+            let mut full_args = vec!["list", "--full", "--limit", "2", "--offset", &offset_arg];
+            full_args.extend_from_slice(args);
+            let run = fx.run(&full_args);
+            assert_eq!(run.code, 0, "{}", run.stdout);
+            let doc = run.json();
+            assert_eq!(doc["total"], 6);
+            pages.extend(doc["sessions"].as_array().unwrap().iter().cloned());
+            match doc.get("nextOffset") {
+                Some(next) => {
+                    assert_eq!(doc["truncated"], true);
+                    assert_eq!(next, &Value::from(offset + 2));
+                    offset = next.as_u64().unwrap();
+                }
+                None => {
+                    assert_eq!(doc["truncated"], false);
+                    break;
+                }
+            }
+        }
+        pages
+    };
+    assert_eq!(page_through(&[]), expected);
+
+    // 越过末尾：空页，没有 nextOffset
+    let beyond = fx.run(&["list", "--offset", "10"]);
+    assert_eq!(beyond.code, 0, "{}", beyond.stdout);
+    assert_eq!(beyond.json()["sessions"], serde_json::json!([]));
+    assert_eq!(beyond.json()["total"], 6);
+    assert_eq!(beyond.json()["truncated"], false);
+    assert!(beyond.json().get("nextOffset").is_none());
+
+    // 没有写入权：GUI 在运行时 `--refresh` 的扫描结果不入库，翻页结果相同
+    fx.write_heartbeat();
+    let mut memory_pages: Vec<Value> = Vec::new();
+    for offset in ["0", "2", "4"] {
+        let run = fx.run(&[
+            "list",
+            "--full",
+            "--refresh",
+            "--limit",
+            "2",
+            "--offset",
+            offset,
+        ]);
+        assert_eq!(run.code, 0, "{}", run.stdout);
+        memory_pages.extend(run.json()["sessions"].as_array().unwrap().iter().cloned());
+    }
+    let strip = |sessions: &[Value]| -> Vec<Value> {
+        sessions
+            .iter()
+            .map(|session| session["sessionId"].clone())
+            .collect()
+    };
+    assert_eq!(strip(&memory_pages), strip(&expected));
+    let second = fx.run(&["list", "--refresh", "--limit", "2", "--offset", "2"]);
+    assert_eq!(second.json()["nextOffset"], 4);
+    assert_eq!(second.json()["truncated"], true);
+    let last = fx.run(&["list", "--refresh", "--limit", "2", "--offset", "4"]);
+    assert!(last.json().get("nextOffset").is_none());
+}
+
+#[test]
+#[serial]
+fn new_search_and_list_options_reject_bad_values() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    let cases: &[&[&str]] = &[
+        &["search", "x", "--snippets", "x"],
+        &["search", "x", "--snippets", "-1"],
+        &["search", "x", "--snippet-chars", "wide"],
+        &["search", "x", "--offset", "1"],
+        &["list", "--offset", "-1"],
+        &["list", "--offset", "x"],
+        &["list", "--session", "x"],
+        &["list", "--snippets", "1"],
+    ];
+    for args in cases {
+        fx.run(args).assert_error("usage", 2);
+    }
+    assert!(!fx.index_path().exists());
 }
 
 #[test]

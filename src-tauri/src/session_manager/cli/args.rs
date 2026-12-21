@@ -53,6 +53,7 @@ list options:
   --since <time>       Active at or after: RFC 3339, YYYY-MM-DD, or 30m / 24h / 7d ago
   --until <time>       Active at or before (same formats; a bare YYYY-MM-DD includes that whole day)
   --limit <n>          At most n sessions (default 50)
+  --offset <k>         Skip the first k sessions; pass nextOffset to read the next page
   --refresh            Rescan before listing
 
 search options:
@@ -60,6 +61,9 @@ search options:
   --limit <n>          At most n sessions (default 20, at most 200)
   --rank <recent|bm25> Session order (default recent)
   --exclude-session <id>   Skip the session with this id or source path (repeatable)
+  --session <id>       Search only the session with this id or source path (repeatable)
+  --snippets <n>       Excerpts per session, 0 to 20 (default 3; 0 leaves out `snippets`)
+  --snippet-chars <n>  Context around a match, 40 to 2000 characters (default 120)
   --no-sync            Do not update the index before searching
   --sync-timeout <s>   Time limit for updating the index first (default 10)
 
@@ -79,7 +83,7 @@ show options (name the session with --provider and --source, or with --session):
 pub(crate) enum Parsed {
     Help,
     Version,
-    Run(Invocation),
+    Run(Box<Invocation>),
 }
 
 /// 一次要执行的调用
@@ -118,6 +122,8 @@ pub(crate) struct Filters {
 pub(crate) struct ListArgs {
     pub filters: Filters,
     pub limit: usize,
+    /// 跳过排序后的前几条
+    pub offset: usize,
     pub refresh: bool,
 }
 
@@ -128,6 +134,12 @@ pub(crate) struct SearchArgs {
     pub limit: usize,
     pub rank: SearchRank,
     pub exclude_sessions: Vec<String>,
+    /// 只搜这些会话（`--session`，可重复）；空为不限
+    pub sessions: Vec<String>,
+    /// `--snippets`；没给时用搜索核心的默认值
+    pub snippets: Option<usize>,
+    /// `--snippet-chars`；没给时用搜索核心的默认值
+    pub snippet_chars: Option<usize>,
     pub no_sync: bool,
     pub sync_timeout: Duration,
 }
@@ -183,6 +195,8 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--refresh", false),
     ("--rank", true),
     ("--exclude-session", true),
+    ("--snippets", true),
+    ("--snippet-chars", true),
     ("--no-sync", false),
     ("--sync-timeout", true),
     ("--source", true),
@@ -201,6 +215,7 @@ const LIST_OPTIONS: &[&str] = &[
     "--since",
     "--until",
     "--limit",
+    "--offset",
     "--refresh",
 ];
 const SEARCH_OPTIONS: &[&str] = &[
@@ -211,6 +226,9 @@ const SEARCH_OPTIONS: &[&str] = &[
     "--limit",
     "--rank",
     "--exclude-session",
+    "--session",
+    "--snippets",
+    "--snippet-chars",
     "--no-sync",
     "--sync-timeout",
 ];
@@ -225,7 +243,7 @@ const SHOW_OPTIONS: &[&str] = &[
     "--match",
 ];
 /// 可以重复给的参数
-const REPEATABLE: &[&str] = &["--provider", "--exclude-session"];
+const REPEATABLE: &[&str] = &["--provider", "--exclude-session", "--session"];
 
 /// 切分好的命令行：子命令、位置参数、按出现顺序的参数
 struct Tokens {
@@ -305,6 +323,7 @@ pub(crate) fn parse(args: Vec<String>, context: &ParseContext<'_>) -> Result<Par
             Command::List(ListArgs {
                 filters: filters(&tokens, context)?,
                 limit: limit(&tokens, LIST_DEFAULT_LIMIT)?,
+                offset: number_option(&tokens, "--offset")?.unwrap_or(0),
                 refresh: tokens.flag("--refresh"),
             })
         }
@@ -345,17 +364,20 @@ pub(crate) fn parse(args: Vec<String>, context: &ParseContext<'_>) -> Result<Par
                 limit: limit(&tokens, SEARCH_DEFAULT_LIMIT)?.min(SEARCH_MAX_LIMIT),
                 rank,
                 exclude_sessions: tokens.values("--exclude-session"),
+                sessions: tokens.values("--session"),
+                snippets: number_option(&tokens, "--snippets")?,
+                snippet_chars: number_option(&tokens, "--snippet-chars")?,
                 no_sync: tokens.flag("--no-sync"),
                 sync_timeout,
             })
         }
     };
-    Ok(Parsed::Run(Invocation {
+    Ok(Parsed::Run(Box::new(Invocation {
         config_dir,
         format,
         full: tokens.flag("--full"),
         command,
-    }))
+    })))
 }
 
 fn show_args(tokens: &Tokens) -> Result<ShowArgs, CliError> {
@@ -365,6 +387,9 @@ fn show_args(tokens: &Tokens) -> Result<ShowArgs, CliError> {
     }
     let provider_id = providers.into_iter().next();
     let source = tokens.single("--source");
+    if tokens.values("--session").len() > 1 {
+        return Err(CliError::usage("--session is given more than once"));
+    }
     let session = tokens.single("--session");
     let target = match (provider_id, source, session) {
         (provider_id, None, Some(session_id)) => {

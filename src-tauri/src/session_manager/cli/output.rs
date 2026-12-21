@@ -299,6 +299,9 @@ impl SessionOut {
 pub(crate) struct ListSummary {
     pub total: usize,
     pub truncated: bool,
+    /// 这一页之后还有记录时给出：偏移加本页条数，原样传回 `--offset`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scanned_at: Option<i64>,
 }
@@ -343,6 +346,8 @@ pub(crate) struct HitOut {
     #[serde(flatten)]
     pub session: SessionOut,
     pub match_count: usize,
+    /// `--snippets 0` 时没有这个键
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub snippets: Vec<SnippetOut>,
 }
 

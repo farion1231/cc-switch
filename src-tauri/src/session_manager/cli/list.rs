@@ -20,7 +20,7 @@ use super::output::{CliError, ListOut, ListSummary, SessionOut};
 use super::{Env, IdGroupCounts};
 
 pub(crate) fn run(args: &ListArgs, env: &Env<'_>) -> Result<ListOut, CliError> {
-    let filter = meta_filter(&args.filters, args.limit);
+    let filter = meta_filter(&args.filters, args.limit, args.offset);
     let listed = if args.refresh {
         refresh(&filter, env)?
     } else {
@@ -160,19 +160,20 @@ fn refresh(filter: &MetaFilter, env: &Env<'_>) -> Result<Listed, CliError> {
     })
 }
 
-fn meta_filter(filters: &Filters, limit: usize) -> MetaFilter {
+fn meta_filter(filters: &Filters, limit: usize, offset: usize) -> MetaFilter {
     MetaFilter {
         providers: filters.providers.clone(),
         project_dir: filters.project.clone(),
         since: filters.since,
         until: filters.until,
         limit: Some(limit),
-        offset: 0,
+        offset,
     }
 }
 
 fn list_out(Listed { list, groups }: Listed) -> ListOut {
     let truncated = list.truncated();
+    let next_offset = truncated.then(|| list.next_offset());
     ListOut {
         sessions: list
             .sessions
@@ -182,6 +183,7 @@ fn list_out(Listed { list, groups }: Listed) -> ListOut {
         summary: ListSummary {
             total: list.total,
             truncated,
+            next_offset,
             scanned_at: list.scanned_at,
         },
     }
@@ -227,13 +229,15 @@ pub(super) fn filter_scan(scan: SessionScan, filter: &MetaFilter, scanned_at: i6
         key(a).cmp(&key(b))
     });
     let total = sessions.len();
+    let offset = filter.offset.min(total);
+    sessions.drain(..offset);
     if let Some(limit) = filter.limit {
         sessions.truncate(limit);
     }
     MetaList {
         sessions,
         total,
-        offset: 0,
+        offset,
         scanned_at: Some(scanned_at),
     }
 }

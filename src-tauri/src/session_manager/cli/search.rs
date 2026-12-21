@@ -61,14 +61,17 @@ pub(crate) fn run(args: &SearchArgs, env: &Env<'_>) -> Result<SearchOut, CliErro
     } else {
         sync_before_search(args.sync_timeout, env)?
     };
+    let defaults = SearchFilter::default();
     let filter = SearchFilter {
         providers: args.filters.providers.clone(),
         project_dir: args.filters.project.clone(),
         since: args.filters.since,
         until: args.filters.until,
         exclude_sessions: args.exclude_sessions.clone(),
+        sessions: args.sessions.clone(),
         rank: args.rank,
-        ..SearchFilter::default()
+        snippets_per_session: args.snippets.unwrap_or(defaults.snippets_per_session),
+        snippet_chars: args.snippet_chars.unwrap_or(defaults.snippet_chars),
     };
     let found = search::search_filtered(&args.query, &filter, args.limit, Access::ReadOnly)?;
     let Some(synced_at) = found.synced_at else {

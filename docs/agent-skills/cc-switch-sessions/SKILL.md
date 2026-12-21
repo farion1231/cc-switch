@@ -47,6 +47,7 @@ Lists sessions from the saved session list, newest activity first.
 | `--since <time>` | none | Last active at or after this time. |
 | `--until <time>` | none | Last active at or before this time. A bare `YYYY-MM-DD` includes that whole day (until the end of it in the local time zone); a time of day or a relative value is used as given. `--since` with a bare date starts at 0:00 of that day. |
 | `--limit <n>` | 50 | Maximum number of sessions. |
+| `--offset <k>` | 0 | Skip the first `k` sessions of the sorted list. To read the next page, pass `nextOffset` from the previous result. |
 | `--refresh` | off | Rescan the sessions first. |
 
 `<time>` is RFC 3339 (`2026-03-06T21:50:00Z`), a date (`2026-03-06`, local midnight) or a relative value (`30m`, `24h`, `7d`, meaning that long ago). The time of a session is its last activity, or its creation time when that is unknown.
@@ -67,6 +68,9 @@ Rescans the sessions and updates the saved list; when message content search is 
 | `--limit <n>` | 20 | Maximum number of sessions returned; values above 200 are cut to 200. |
 | `--rank <recent\|bm25>` | `recent` | `recent` orders by last activity; `bm25` orders by text relevance. |
 | `--exclude-session <id>` | none | Drop the session whose `sessionId` or `sourcePath` equals this value exactly. Repeatable. |
+| `--session <id>` | none | Search only the sessions whose `sessionId` or `sourcePath` equals this value exactly. Repeatable; combined with the other filters it narrows the result. Given together with `--exclude-session` for the same id, nothing is found. |
+| `--snippets <n>` | 3 | Excerpts per session, 0 to 20 (larger values are cut to 20). With `0` the hits have no `snippets` key and only `matchCount` tells how many messages match. |
+| `--snippet-chars <n>` | 120 | Characters of context around the match in each excerpt, 40 to 2000 (values outside are cut to the nearest). A quarter of it comes before the match, the rest after. |
 | `--no-sync` | off | Do not update the index before searching. |
 | `--sync-timeout <seconds>` | 10 | Time limit for the update before searching. It waits for another writer for 1 second at most (never longer than the limit). The limit is checked before the scan starts and between sources; the scan itself (about 1–2 seconds) and the source being parsed are not interrupted. `0` means no scan and no update. |
 
@@ -152,7 +156,8 @@ Same in both tiers, apart from the session objects in `sessions`.
 |---|---|---|
 | `sessions` | array of session | |
 | `total` | number | Sessions matching the filters, before `--limit`. |
-| `truncated` | boolean | True when `--limit` cut the list. |
+| `truncated` | boolean | True when more sessions follow this page (`--limit` cut the list). |
+| `nextOffset` | number, optional | Present when `truncated` is true: the `--offset` of the next page (this page's `--offset` plus its number of sessions). |
 | `scannedAt` | number, optional | When this list was scanned (milliseconds). |
 
 ### Output: search
@@ -163,7 +168,7 @@ Same in both tiers, apart from the session objects in `sessions`.
 | `rank` | `"recent"` or `"bm25"` | yes | yes | The order actually used. |
 | `hits` | array | yes | yes | Session fields (above, in the same tiers) plus `matchCount` and `snippets`. |
 | `hits[].matchCount` | number | yes | yes | Matching messages in this session. |
-| `hits[].snippets` | array | yes | yes | Excerpts of matching messages. Their order is not significant. |
+| `hits[].snippets` | array | yes | yes | Excerpts of matching messages. Their order is not significant. Absent (not an empty array) with `--snippets 0`. |
 | `snippets[].messageIndex` | number | yes | yes | Position of the message; use with `show --around`. |
 | `snippets[].role` | `"user"` or `"assistant"` | yes | yes | Who wrote the message. |
 | `snippets[].text` | string | yes | yes | Excerpt of the message. |
@@ -279,6 +284,18 @@ When the hit has `sourcePath` (its `sessionId` is absent or shared by several re
 cc-switch-sessions show --provider <providerId> --source <sourcePath> --around <messageIndex> -n 3 --match <the same query>
 ```
 
+Find every place in one session where a word occurs (up to 20 excerpts; raise `--snippet-chars` for longer context):
+
+```
+cc-switch-sessions search "rollout" --session <sessionId> --snippets 20
+```
+
+Page through `list`; repeat with `nextOffset` while it is present:
+
+```
+cc-switch-sessions list --project . --limit 20 --offset <nextOffset>
+```
+
 Read a session page by page; repeat with `nextOffset` while it is present:
 
 ```
@@ -304,5 +321,5 @@ If `incomplete` is true, part of the history is not in the content index, howeve
 
 ## Version history
 
-- `2`: `sessionId` is optional (absent for a `search` hit whose session is not in the saved list; it used to be an empty string). New fields `skippedSources` (`search`) and `content.skippedSources` (`sync`). `--until` with a bare date now includes that whole day. `show --session` scans once when the saved list was never written, instead of failing with `not_found`. Revisions after testing on real data, also part of `2` because the command had not been released: `stale` is only about time and no longer depends on `skippedSources`; new `search` fields `incomplete` and `incompleteProviders`; new `sync` value `skipped_fresh` (a full sync less than 60 seconds old is reused); new `show` option `--match` and field `messages[].textOffset` (a long message is cut around the match instead of from its start); the update before searching waits for another writer for 1 second at most and does not start the scan once `--sync-timeout` has passed. Usability revisions, also part of `2`: `list`, `search` and `show` print a compact set of fields by default and every field with the new global option `--full` (`summary`, `resumeCommand` and `snippets[].highlights` only with `--full`; in the compact output `createdAt` only when `lastActiveAt` is absent, and `sourcePath` only when `sessionId` is absent or shared by several records); new session field `sessionRecords`; `ambiguous_session` lists the matching records in `error.candidates` and `error.message` no longer lists their paths; stderr is one line `cc-switch-sessions: <code>: <message>`, the message cut to 200 characters.
+- `2`: `sessionId` is optional (absent for a `search` hit whose session is not in the saved list; it used to be an empty string). New fields `skippedSources` (`search`) and `content.skippedSources` (`sync`). `--until` with a bare date now includes that whole day. `show --session` scans once when the saved list was never written, instead of failing with `not_found`. Revisions after testing on real data, also part of `2` because the command had not been released: `stale` is only about time and no longer depends on `skippedSources`; new `search` fields `incomplete` and `incompleteProviders`; new `sync` value `skipped_fresh` (a full sync less than 60 seconds old is reused); new `show` option `--match` and field `messages[].textOffset` (a long message is cut around the match instead of from its start); the update before searching waits for another writer for 1 second at most and does not start the scan once `--sync-timeout` has passed. Usability revisions, also part of `2`: `list`, `search` and `show` print a compact set of fields by default and every field with the new global option `--full` (`summary`, `resumeCommand` and `snippets[].highlights` only with `--full`; in the compact output `createdAt` only when `lastActiveAt` is absent, and `sourcePath` only when `sessionId` is absent or shared by several records); new session field `sessionRecords`; new `search` options `--session`, `--snippets` and `--snippet-chars` (with `--snippets 0` a hit has no `snippets` key); new `list` option `--offset` and field `nextOffset` (`truncated` now means more sessions follow this page); `ambiguous_session` lists the matching records in `error.candidates` and `error.message` no longer lists their paths; stderr is one line `cc-switch-sessions: <code>: <message>`, the message cut to 200 characters.
 - `1`: first version.
