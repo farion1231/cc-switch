@@ -67,6 +67,7 @@ pub(crate) fn run(args: &SearchArgs, env: &Env<'_>) -> Result<SearchOut, CliErro
         until: args.filters.until,
         exclude_sessions: args.exclude_sessions.clone(),
         rank: args.rank,
+        ..SearchFilter::default()
     };
     let found = search::search_filtered(&args.query, &filter, args.limit, Access::ReadOnly)?;
     let Some(synced_at) = found.synced_at else {

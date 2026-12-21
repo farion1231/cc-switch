@@ -48,13 +48,18 @@ const MAX_MESSAGES_PER_SOURCE: usize = 1 << ROW_SHIFT;
 const MAX_ROW_CHARS: usize = 20_000;
 /// 一次查询最多返回的会话数
 pub const DEFAULT_LIMIT: usize = 200;
-/// 每个会话最多给几条摘录
+/// 每个会话默认给几条摘录（[`SearchFilter::snippets_per_session`] 的默认值）
 const MAX_SNIPPETS_PER_SESSION: usize = 3;
+/// 每个会话最多给几条摘录；查询条件超过它时按它处理
+const SNIPPETS_PER_SESSION_CAP: usize = 20;
 /// trigram 能用上索引的最短查询（字符数）
 const MIN_MATCH_CHARS: usize = 3;
-/// 摘录里命中词前后保留的字符数
-const SNIPPET_BEFORE: usize = 30;
-const SNIPPET_AFTER: usize = 90;
+/// 摘录里命中词之外保留的上下文字符数（[`SearchFilter::snippet_chars`] 的默认值）：
+/// 命中前取四分之一，命中后取其余，即前 30、后 90
+const DEFAULT_SNIPPET_CHARS: usize = 120;
+/// 摘录上下文字符数的取值范围；查询条件超出时按边界处理
+const MIN_SNIPPET_CHARS: usize = 40;
+const MAX_SNIPPET_CHARS: usize = 2000;
 /// 同步时每处理多少个会话上报一次进度
 const PROGRESS_EVERY: usize = 25;
 /// 首次建库收录了这么多会话后整理索引（合并 FTS 段、VACUUM）；
@@ -128,9 +133,9 @@ pub enum SearchRank {
     Bm25,
 }
 
-/// 正文搜索的查询条件。全部为空时与 GUI 现有的搜索相同（不过滤，按 bm25 排序）。
-/// 过滤在按会话聚合时生效，先于按 `limit` 截断。
-#[derive(Debug, Clone, Default)]
+/// 正文搜索的查询条件。取默认值时与 GUI 现有的搜索相同（不过滤，按 bm25 排序，
+/// 每个会话 3 条摘录，命中前后 30 / 90 字符）。过滤在按会话聚合时生效，先于按 `limit` 截断。
+#[derive(Debug, Clone)]
 pub struct SearchFilter {
     /// 只要这些应用的会话；`None` 为不过滤，空列表匹配不到任何会话
     pub providers: Option<Vec<String>>,
@@ -142,8 +147,45 @@ pub struct SearchFilter {
     pub until: Option<i64>,
     /// 与会话的 `session_id` 或 `source_path` 完全相等的会话不返回
     pub exclude_sessions: Vec<String>,
+    /// 只返回 `session_id` 或 `source_path` 与其中某项完全相等的会话；空为不限。
+    /// 匹配规则与 `exclude_sessions` 相同，两者同时给时都生效
+    pub sessions: Vec<String>,
     /// 请求的排序；实际用的排序见结果里的 `rank`
     pub rank: SearchRank,
+    /// 每个会话最多给几条摘录，默认 3；超过 20 按 20。为 0 时不取摘录，`match_count` 照常
+    pub snippets_per_session: usize,
+    /// 每条摘录在命中词之外带多少字符的上下文，默认 120，范围 40–2000，超出按边界值；
+    /// 命中前取 `n/4`，命中后取其余
+    pub snippet_chars: usize,
+}
+
+impl Default for SearchFilter {
+    fn default() -> Self {
+        Self {
+            providers: None,
+            project_dir: None,
+            since: None,
+            until: None,
+            exclude_sessions: Vec::new(),
+            sessions: Vec::new(),
+            rank: SearchRank::default(),
+            snippets_per_session: MAX_SNIPPETS_PER_SESSION,
+            snippet_chars: DEFAULT_SNIPPET_CHARS,
+        }
+    }
+}
+
+impl SearchFilter {
+    /// 钳制后的每会话摘录条数（0–20）
+    fn snippet_limit(&self) -> usize {
+        self.snippets_per_session.min(SNIPPETS_PER_SESSION_CAP)
+    }
+
+    /// 钳制后的摘录上下文字符数（40–2000）
+    fn snippet_context(&self) -> usize {
+        self.snippet_chars
+            .clamp(MIN_SNIPPET_CHARS, MAX_SNIPPET_CHARS)
+    }
 }
 
 /// 索引进度；`running` 为 false 时 `processed == total` 表示索引已是最新
@@ -329,8 +371,15 @@ pub(super) fn first_match_char_offset(text: &str, query: &str) -> Option<usize> 
 }
 
 /// 取命中词附近的一段原文，并保留完整正文匹配产生的 UTF-16 高亮范围。
-/// 裁剪上下文或压缩空白后重新查找会改变结果（例如词尾 Σ 的大小写规则）。
-fn make_highlighted_snippet(text: &str, query: &str) -> (String, Vec<ContentHighlight>) {
+/// `context` 是命中词之外保留的字符数：命中前取 `context / 4`，命中后取其余；没有命中时从开头取
+/// `context` 个字符。裁剪上下文或压缩空白后重新查找会改变结果（例如词尾 Σ 的大小写规则）。
+fn make_highlighted_snippet(
+    text: &str,
+    query: &str,
+    context: usize,
+) -> (String, Vec<ContentHighlight>) {
+    let before = context / 4;
+    let after = context - before;
     let hay: Vec<char> = text.chars().collect();
     let ranges = match_char_ranges(text, query);
     let mut matched = vec![false; hay.len()];
@@ -339,11 +388,8 @@ fn make_highlighted_snippet(text: &str, query: &str) -> (String, Vec<ContentHigh
     }
     let first = ranges.first().copied();
     let (start, end) = match first {
-        Some((start, end)) => (
-            start.saturating_sub(SNIPPET_BEFORE),
-            (end + SNIPPET_AFTER).min(hay.len()),
-        ),
-        None => (0, (SNIPPET_BEFORE + SNIPPET_AFTER).min(hay.len())),
+        Some((start, end)) => (start.saturating_sub(before), (end + after).min(hay.len())),
+        None => (0, context.min(hay.len())),
     };
 
     let mut snippet = String::new();
@@ -395,7 +441,7 @@ fn make_highlighted_snippet(text: &str, query: &str) -> (String, Vec<ContentHigh
 
 #[cfg(test)]
 fn make_snippet(text: &str, query: &str) -> String {
-    make_highlighted_snippet(text, query).0
+    make_highlighted_snippet(text, query, DEFAULT_SNIPPET_CHARS).0
 }
 
 /// FTS5 短语查询：整段查询按子串匹配
@@ -835,8 +881,9 @@ impl SessionIndex {
     /// 过滤在聚合阶段生效（先于截断）。项目、时间与按 `session_id` 排除都看 `session_meta`：
     /// `indexed_sources` 里有、`session_meta` 里没有的来源，没有项目或时间条件时照常返回，
     /// 带项目或时间条件时不返回。一个来源在 `session_meta` 里有多行时，取活跃时间最近的那行
-    /// 作为它的元数据（过滤、排序与结果里的 `session` 都用这一行）；按 `session_id` 排除时
-    /// 任一行的 `session_id` 相等就排除。
+    /// 作为它的元数据（过滤、排序与结果里的 `session` 都用这一行）；按 `session_id` 排除或限定时
+    /// 任一行的 `session_id` 相等就算。摘录条数与上下文长度按 `filter` 钳制后的值取，
+    /// 摘录条数为 0 时跳过第 3 步，命中只有命中数。
     fn search_cancellable(
         &self,
         query: &str,
@@ -915,7 +962,7 @@ impl SessionIndex {
         //    不限制命中行数，一个命中很多的会话不会挤掉其他会话。
         let (sql, arguments) = aggregate_sql(&snapshot, table, expression.clone(), filter, rank)?;
         // 2. 排序并截断：统计覆盖全部会话，只留下前 limit 个会话的 id、命中数与元数据
-        let mut order: Vec<(i64, usize, Option<SessionMeta>)> = Vec::new();
+        let mut order: Vec<(i64, usize, Option<SessionMeta>, String, String)> = Vec::new();
         let mut total_sessions = 0;
         let mut total_matches = 0;
         {
@@ -942,7 +989,7 @@ impl SessionIndex {
                         }),
                         None => None,
                     };
-                    order.push((row.get(0)?, count, session));
+                    order.push((row.get(0)?, count, session, row.get(9)?, row.get(10)?));
                 }
             }
         }
@@ -953,6 +1000,30 @@ impl SessionIndex {
                 ..empty
             });
         }
+
+        let per_session = filter.snippet_limit();
+        if per_session == 0 {
+            let hits = order
+                .into_iter()
+                .map(
+                    |(_, match_count, session, provider_id, source_path)| ContentHit {
+                        provider_id,
+                        source_path,
+                        snippets: Vec::new(),
+                        match_count,
+                        session,
+                    },
+                )
+                .collect();
+            return Ok(SearchHits {
+                hits,
+                total_sessions,
+                total_matches,
+                truncated: total_sessions > limit,
+                ..empty
+            });
+        }
+        let context = filter.snippet_context();
 
         // 3. 只为留下的会话取摘录行：每个会话按相关度（最近活跃排序时按消息序号倒序）取前几行
         let row_order = match rank {
@@ -968,11 +1039,11 @@ impl SessionIndex {
                          PARTITION BY m.rowid >> {ROW_SHIFT} ORDER BY {row_order}) AS n
                      FROM {table} m
                      WHERE {table} MATCH ?1 AND (m.rowid >> {ROW_SHIFT}) IN ({}))
-                 WHERE n <= {MAX_SNIPPETS_PER_SESSION} ORDER BY n",
+                 WHERE n <= {per_session} ORDER BY n",
                 vec!["?"; chunk.len()].join(",")
             );
             let mut arguments: Vec<rusqlite::types::Value> = vec![expression.clone().into()];
-            arguments.extend(chunk.iter().map(|(source_id, _, _)| (*source_id).into()));
+            arguments.extend(chunk.iter().map(|(source_id, ..)| (*source_id).into()));
             let mut stmt = snapshot.prepare(&sql)?;
             let mut rows = stmt.query(params_from_iter(arguments.iter()))?;
             loop {
@@ -985,7 +1056,7 @@ impl SessionIndex {
 
         let selected: Vec<i64> = order
             .iter()
-            .flat_map(|(id, _, _)| top.get(id).into_iter().flatten().copied())
+            .flat_map(|(id, ..)| top.get(id).into_iter().flatten().copied())
             .collect();
         let mut snippets_by_row = HashMap::with_capacity(selected.len());
         let mut sources = HashMap::with_capacity(order.len());
@@ -1010,7 +1081,7 @@ impl SessionIndex {
                 // do not retain up to 600 complete 20,000-character messages.
                 let raw: String = row.get(1)?;
                 task.check()?;
-                let (text, highlights) = make_highlighted_snippet(&raw, query);
+                let (text, highlights) = make_highlighted_snippet(&raw, query, context);
                 snippets_by_row.insert(
                     rowid,
                     ContentSnippet {
@@ -1028,7 +1099,7 @@ impl SessionIndex {
             }
         }
         let mut hits = Vec::with_capacity(order.len());
-        for (source_id, match_count, session) in order {
+        for (source_id, match_count, session, ..) in order {
             // 同一快照里聚合到的会话必有命中行；缺了说明索引不一致，报错而不是给出残缺结果
             let rowids = top
                 .remove(&source_id)
@@ -1125,6 +1196,20 @@ fn aggregate_sql(
     if let Some(until) = filter.until {
         let mark = bind(&mut values, Value::Integer(until));
         conditions.push(format!("meta.active <= {mark}"));
+    }
+    if !filter.sessions.is_empty() {
+        let marks: Vec<String> = filter
+            .sessions
+            .iter()
+            .map(|id| bind(&mut values, Value::Text(id.clone())))
+            .collect();
+        let marks = marks.join(", ");
+        conditions.push(format!(
+            "(h.source_path IN ({marks}) OR EXISTS (
+                 SELECT 1 FROM meta_rows x
+                 WHERE x.provider_id = h.provider_id AND x.source_path = h.source_path
+                   AND x.session_id IN ({marks})))"
+        ));
     }
     if !filter.exclude_sessions.is_empty() {
         let marks: Vec<String> = filter
@@ -3101,7 +3186,7 @@ mod tests {
     #[test]
     fn unicode_snippet_highlights_preserve_full_source_case_context() {
         let text = format!("A{}Σ", "\u{301}".repeat(100));
-        let (snippet, highlights) = make_highlighted_snippet(&text, "ς");
+        let (snippet, highlights) = make_highlighted_snippet(&text, "ς", DEFAULT_SNIPPET_CHARS);
         assert!(!snippet.to_lowercase().contains('ς'));
         assert_eq!(highlights, vec![ContentHighlight { start: 31, end: 32 }]);
         assert_eq!(
@@ -3112,8 +3197,11 @@ mod tests {
 
     #[test]
     fn unicode_snippet_highlights_survive_whitespace_and_emoji() {
-        let (snippet, highlights) =
-            make_highlighted_snippet("😀 İ\n\t  X and İ\n\t  X", "i\u{307}\n\t  x");
+        let (snippet, highlights) = make_highlighted_snippet(
+            "😀 İ\n\t  X and İ\n\t  X",
+            "i\u{307}\n\t  x",
+            DEFAULT_SNIPPET_CHARS,
+        );
         assert_eq!(snippet, "😀 İ X and İ X");
         assert_eq!(
             highlights,
@@ -3126,7 +3214,7 @@ mod tests {
 
     #[test]
     fn unicode_snippet_ranges_keep_supplementary_and_overlapping_expansions_intact() {
-        let (snippet, highlights) = make_highlighted_snippet("😀𐐀 x𐐨", "𐐨");
+        let (snippet, highlights) = make_highlighted_snippet("😀𐐀 x𐐨", "𐐨", DEFAULT_SNIPPET_CHARS);
         assert_eq!(snippet, "😀𐐀 x𐐨");
         assert_eq!(
             highlights,
@@ -3135,7 +3223,8 @@ mod tests {
                 ContentHighlight { start: 6, end: 8 }
             ]
         );
-        let (snippet, highlights) = make_highlighted_snippet("İİİ", "\u{307}i");
+        let (snippet, highlights) =
+            make_highlighted_snippet("İİİ", "\u{307}i", DEFAULT_SNIPPET_CHARS);
         assert_eq!(snippet, "İİİ");
         assert_eq!(highlights, vec![ContentHighlight { start: 0, end: 3 }]);
     }
@@ -3780,6 +3869,223 @@ mod tests {
             paths.sort_unstable();
             assert_eq!(paths, ["/p2.jsonl", "/p3.jsonl"], "query {query}");
         }
+    }
+
+    #[test]
+    fn search_filters_to_the_given_sessions() {
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        let sources = [
+            ("codex", "/p1.jsonl"),
+            ("codex", "/p2.jsonl"),
+            ("claude", "/p3.jsonl"),
+            ("codex", "/p4.jsonl"),
+            ("codex", "/orphan.jsonl"),
+        ];
+        for (provider, path) in sources {
+            index
+                .replace_source(provider, path, fp(1), &rows(&["needle here"]))
+                .unwrap();
+        }
+        put_meta(
+            &index.conn,
+            "codex",
+            "s1",
+            "/p1.jsonl",
+            None,
+            None,
+            Some(1_000),
+        );
+        put_meta(
+            &index.conn,
+            "codex",
+            "s2",
+            "/p2.jsonl",
+            None,
+            None,
+            Some(2_000),
+        );
+        put_meta(
+            &index.conn,
+            "claude",
+            "s3",
+            "/p3.jsonl",
+            None,
+            None,
+            Some(3_000),
+        );
+        put_meta(
+            &index.conn,
+            "codex",
+            "s4",
+            "/p4.jsonl",
+            None,
+            None,
+            Some(4_000),
+        );
+        // 同一来源的另一行元数据：按 session_id 限定时任一行都算，与排除相同
+        put_meta(
+            &index.conn,
+            "codex",
+            "s1-old",
+            "/p1.jsonl",
+            None,
+            None,
+            Some(10),
+        );
+        // /orphan.jsonl 只在 indexed_sources 里
+
+        let filter = |edit: &dyn Fn(&mut SearchFilter)| {
+            let mut filter = recent();
+            edit(&mut filter);
+            filter
+        };
+        // 3 字以上走 trigram，2 字走短词索引
+        for query in ["needle", "ne"] {
+            let check = |filter: SearchFilter, expected: &[&str]| {
+                let result = search_by(&index, query, &filter, 10);
+                assert_eq!(hit_paths(&result), expected, "query {query}, {filter:?}");
+                assert_eq!(result.total_sessions, expected.len(), "query {query}");
+                assert_eq!(result.total_matches, expected.len(), "query {query}");
+                assert!(!result.truncated);
+            };
+            // 按 session_id、按 source_path 都能限定；没有元数据的来源按 source_path 也能限定
+            check(filter(&|f| f.sessions = vec!["s2".into()]), &["/p2.jsonl"]);
+            check(
+                filter(&|f| f.sessions = vec!["/p3.jsonl".into()]),
+                &["/p3.jsonl"],
+            );
+            check(
+                filter(&|f| f.sessions = vec!["/orphan.jsonl".into()]),
+                &["/orphan.jsonl"],
+            );
+            check(
+                filter(&|f| f.sessions = vec!["s1-old".into(), "s4".into()]),
+                &["/p4.jsonl", "/p1.jsonl"],
+            );
+            // 完全相等才算
+            check(
+                filter(&|f| f.sessions = vec!["s".into(), "/p1".into()]),
+                &[],
+            );
+            // 与排除同时给同一个 id：两者都生效，结果为空
+            check(
+                filter(&|f| {
+                    f.sessions = vec!["s2".into()];
+                    f.exclude_sessions = vec!["s2".into()];
+                }),
+                &[],
+            );
+            check(
+                filter(&|f| {
+                    f.sessions = vec!["s2".into(), "/p3.jsonl".into()];
+                    f.exclude_sessions = vec!["/p2.jsonl".into()];
+                }),
+                &["/p3.jsonl"],
+            );
+            // 与其他条件取交集
+            check(
+                filter(&|f| {
+                    f.sessions = vec!["s1".into(), "s3".into()];
+                    f.providers = Some(vec!["codex".into()]);
+                }),
+                &["/p1.jsonl"],
+            );
+
+            // 过滤先于截断：total_sessions 只数被限定的会话
+            let result = search_by(
+                &index,
+                query,
+                &filter(&|f| f.sessions = vec!["s1".into(), "s2".into(), "/p3.jsonl".into()]),
+                1,
+            );
+            assert_eq!(hit_paths(&result), ["/p3.jsonl"], "query {query}");
+            assert_eq!(result.total_sessions, 3, "query {query}");
+            assert_eq!(result.total_matches, 3, "query {query}");
+            assert!(result.truncated, "query {query}");
+            // bm25 排序时同样生效
+            let result = search_by(
+                &index,
+                query,
+                &SearchFilter {
+                    sessions: vec!["s4".into()],
+                    ..SearchFilter::default()
+                },
+                10,
+            );
+            assert_eq!(hit_paths(&result), ["/p4.jsonl"], "query {query}");
+        }
+    }
+
+    #[test]
+    fn snippets_per_session_follow_the_filter() {
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        let eight: Vec<String> = (0..8).map(|i| format!("deploy step {i}")).collect();
+        let eight: Vec<&str> = eight.iter().map(String::as_str).collect();
+        index
+            .replace_source("codex", "/eight.jsonl", fp(1), &rows(&eight))
+            .unwrap();
+        let many: Vec<String> = (0..30).map(|i| format!("deploy item {i}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        index
+            .replace_source("codex", "/many.jsonl", fp(1), &rows(&many))
+            .unwrap();
+
+        let run = |query: &str, rank: SearchRank, per_session: usize| {
+            let filter = SearchFilter {
+                rank,
+                snippets_per_session: per_session,
+                ..SearchFilter::default()
+            };
+            let result = search_by(&index, query, &filter, 10);
+            assert_eq!(result.total_sessions, 2, "query {query}");
+            assert_eq!(result.total_matches, 38, "query {query}");
+            let find = |path: &str| {
+                result
+                    .hits
+                    .iter()
+                    .find(|hit| hit.source_path == path)
+                    .cloned()
+                    .unwrap()
+            };
+            (find("/eight.jsonl"), find("/many.jsonl"))
+        };
+        // 3 字以上走 trigram，2 字走短词索引
+        for query in ["deploy", "de"] {
+            for rank in [SearchRank::Recent, SearchRank::Bm25] {
+                for (per_session, eight_count, many_count) in
+                    [(0, 0, 0), (5, 5, 5), (20, 8, 20), (99, 8, 20)]
+                {
+                    let (eight, many) = run(query, rank, per_session);
+                    let context = format!("query {query}, {rank:?}, {per_session}");
+                    assert_eq!(eight.match_count, 8, "{context}");
+                    assert_eq!(many.match_count, 30, "{context}");
+                    assert_eq!(eight.snippets.len(), eight_count, "{context}");
+                    assert_eq!(many.snippets.len(), many_count, "{context}");
+                    assert_eq!(eight.provider_id, "codex", "{context}");
+                }
+            }
+            // recent 下摘录按消息序号降序
+            let (eight, many) = run(query, SearchRank::Recent, 5);
+            let indexes: Vec<usize> = eight.snippets.iter().map(|s| s.message_index).collect();
+            assert_eq!(indexes, vec![7, 6, 5, 4, 3], "query {query}");
+            let indexes: Vec<usize> = many.snippets.iter().map(|s| s.message_index).collect();
+            assert_eq!(indexes, vec![29, 28, 27, 26, 25], "query {query}");
+            let (eight, _) = run(query, SearchRank::Recent, 99);
+            let indexes: Vec<usize> = eight.snippets.iter().map(|s| s.message_index).collect();
+            assert_eq!(indexes, (0..8).rev().collect::<Vec<_>>(), "query {query}");
+        }
+        // 为 0 时命中照常带元数据
+        put_meta(
+            &index.conn,
+            "codex",
+            "s8",
+            "/eight.jsonl",
+            None,
+            None,
+            Some(1),
+        );
+        let (eight, _) = run("deploy", SearchRank::Recent, 0);
+        assert_eq!(eight.session.unwrap().session_id, "s8");
     }
 
     #[test]
@@ -5330,6 +5636,88 @@ mod tests {
 
         assert_eq!(make_snippet("Hello World", "world"), "Hello World");
         assert_eq!(make_snippet("short", "missing"), "short");
+    }
+
+    #[test]
+    fn snippet_context_follows_the_filter() {
+        let text = format!("{} needle {}", "a".repeat(600), "b".repeat(3000));
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        index
+            .replace_source("codex", "/long.jsonl", fp(1), &rows(&[text.as_str()]))
+            .unwrap();
+        let snippet_for = |query: &str, chars: Option<usize>| {
+            let mut filter = SearchFilter::default();
+            if let Some(chars) = chars {
+                filter.snippet_chars = chars;
+            }
+            let result = search_by(&index, query, &filter, 10);
+            assert_eq!(result.hits.len(), 1, "query {query}");
+            result.hits[0].snippets[0].clone()
+        };
+        let highlighted = |snippet: &ContentSnippet| -> Vec<String> {
+            let units: Vec<u16> = snippet.text.encode_utf16().collect();
+            snippet
+                .highlights
+                .iter()
+                .map(|range| String::from_utf16(&units[range.start..range.end]).unwrap())
+                .collect()
+        };
+
+        // 默认值的摘录与改动前（前 30、后 90）逐字节相同
+        // 命中前 30 个字符是 29 个 a 和一个空格，命中后 90 个字符是一个空格和 89 个 b
+        let expected = format!("…{} needle {}…", "a".repeat(29), "b".repeat(89));
+        let default = snippet_for("needle", None);
+        assert_eq!(default.text, expected);
+        assert_eq!(
+            default.highlights,
+            vec![ContentHighlight { start: 31, end: 37 }]
+        );
+        assert_eq!(make_snippet(&text, "needle"), expected);
+        assert_eq!(snippet_for("needle", Some(DEFAULT_SNIPPET_CHARS)), default);
+
+        // 3 字以上走 trigram，2 字走短词索引
+        for query in ["needle", "ne"] {
+            let default = snippet_for(query, None);
+            // n 为 400：前 100、后 300，比默认长，仍含命中词，高亮仍指向命中词
+            let long = snippet_for(query, Some(400));
+            assert!(long.text.chars().count() > default.text.chars().count());
+            assert!(long.text.contains("needle"), "query {query}");
+            assert_eq!(highlighted(&long), [query], "query {query}");
+            assert_eq!(
+                long.text,
+                format!(
+                    "…{} needle {}…",
+                    "a".repeat(99),
+                    // 命中后 300 个字符：命中词之后的余下字母、一个空格、其余是 b
+                    "b".repeat(300 - ("needle".len() - query.len()) - 1)
+                ),
+                "query {query}"
+            );
+            // 超出范围按边界：10 按 40，5000 按 2000
+            let short = snippet_for(query, Some(10));
+            assert_eq!(
+                short,
+                snippet_for(query, Some(MIN_SNIPPET_CHARS)),
+                "query {query}"
+            );
+            assert_eq!(
+                short.text,
+                make_highlighted_snippet(&text, query, MIN_SNIPPET_CHARS).0
+            );
+            assert!(short.text.chars().count() < default.text.chars().count());
+            assert_eq!(highlighted(&short), [query], "query {query}");
+            assert_eq!(
+                snippet_for(query, Some(5000)),
+                snippet_for(query, Some(MAX_SNIPPET_CHARS)),
+                "query {query}"
+            );
+        }
+
+        // 没有命中时从开头取 n 个字符
+        assert_eq!(
+            make_highlighted_snippet(&text, "missing", 400).0,
+            format!("{}…", "a".repeat(400))
+        );
     }
 
     #[test]
