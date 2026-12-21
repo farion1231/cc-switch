@@ -72,7 +72,7 @@ function renderModal(
 }
 
 describe("UsageScriptModal Sub2API template", () => {
-  it.each(["qoder"] as const)(
+  it.each(["qoder", "qwen"] as const)(
     "reads %s credentials from its native provider",
     async (appId) => {
       const client = createTestQueryClient();

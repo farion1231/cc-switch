@@ -354,8 +354,13 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               ?.replace(/\/+$/, "")
               .replace(/\/chat\/completions$/, ""),
           };
-        } else if (appId === "openclaw" || appId === "qoder") {
-          // OpenClaw / Qoder: settingsConfig 顶层扁平（camelCase，对应 openclaw.json / Qoder settings.json）
+        } else if (
+          appId === "openclaw" ||
+          appId === "qoder" ||
+          appId === "qwen"
+        ) {
+          // OpenClaw / Qoder / Qwen Code: settingsConfig 顶层扁平（camelCase，对应 openclaw.json /
+          // Qoder settings.json / Qwen Code 供应商的 baseUrl、apiKey）
           return {
             apiKey: (config as any).apiKey,
             baseUrl: (config as any).baseUrl,
