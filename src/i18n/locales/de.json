@@ -116,21 +116,21 @@
       "body": "Verwalten Sie Anmeldungen und Kontingente für Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek und weitere Dienste an einem Ort.",
       "callout": "Deaktivieren Sie das automatische Öffnen des Browsers für getrennte Browser-Profile, oder aktualisieren Sie oben rechts alle Kontingente auf einmal."
     },
-    "addDemo": {
-      "title": "Demo: Voreinstellung wählen und Key eingeben",
-      "body": "Dies ist eine Vorschau des Bereichs „Anbieter hinzufügen“. Wählen Sie oben eine Voreinstellung (z. B. DeepSeek, Zhipu oder Kimi), um Endpunkt und Standardmodell automatisch auszufüllen, und fügen Sie dann Ihren API-Schlüssel ein.",
-      "callout": "Dieser Schritt verwendet nur Beispieldaten zur Demonstration und speichert keine Konfiguration."
-    },
     "demo": {
       "badge": "Demo",
       "providerName": "DeepSeek (Demo)",
       "panelNoticeTitle": "Demo-Modus: Beispieldaten werden nicht gespeichert",
-      "panelNoticeBody": "Die Voreinstellung und Formularwerte unten dienen nur zur Veranschaulichung. Es wird nichts in Datenbank oder Konfigurationsdateien geschrieben.",
-      "presetSectionTitle": "Voreinstellung wählen (oder manuell einrichten)",
-      "customPreset": "Benutzerdefiniert",
-      "endpointLabel": "Endpunkt-URL",
-      "apiKeyLabel": "API-Schlüssel (Demo)",
-      "modelLabel": "Standardmodell"
+      "panelNoticeBody": "Die Voreinstellung und Formularwerte unten dienen nur zur Veranschaulichung. Es wird nichts in Datenbank oder Konfigurationsdateien geschrieben."
+    },
+    "addDemoPick": {
+      "title": "Demo: Schritt 1 · Anbieter-Voreinstellung wählen",
+      "body": "Ein Klick auf „+“ öffnet zuerst die echte Voreinstellungsauswahl. Nutzen Sie die Suchleiste oben oder die Kategorien links (z. B. DeepSeek, Zhipu oder Kimi) oder wählen Sie in der ersten Zeile „Benutzerdefiniert“.",
+      "callout": "Der Demo-Modus ist schreibgeschützt und speichert oder ändert keine Konfiguration."
+    },
+    "addDemoForm": {
+      "title": "Demo: Schritt 2 · API-Schlüssel eingeben",
+      "body": "Nach der Auswahl öffnet sich das echte Formular mit der Voreinstellungsleiste oben (jederzeit wechselbar). Endpunkt und Standardmodell sind vorausgefüllt – fügen Sie einfach Ihren API-Schlüssel unten ein.",
+      "callout": "Der API-Schlüssel unten ist ein Platzhalter. Beim Verlassen dieses Schritts oder Schließen der Tour wird nichts gespeichert."
     }
   },
   "apiKeyInput": {

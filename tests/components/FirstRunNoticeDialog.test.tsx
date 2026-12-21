@@ -32,7 +32,6 @@ vi.mock("@tauri-apps/api/app", () => ({
 }));
 
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
-import { OnboardingProviderDemoPanel } from "@/components/OnboardingProviderDemoPanel";
 import { OnboardingTour, TOUR_STEPS } from "@/components/OnboardingTour";
 import { WindowControlsContext } from "@/components/shell/AppPageHeader";
 import { startOnboardingTour } from "@/lib/onboardingTour";
@@ -309,15 +308,21 @@ describe("OnboardingTour", () => {
     expect(screen.getByText("tutorial.modes.unavailable")).toBeInTheDocument();
   });
 
-  it("places add -> addDemo -> providers in order", () => {
+  it("places add -> addDemoPick -> addDemoForm -> providers in order", () => {
     const addIndex = TOUR_STEPS.findIndex((step) => step.id === "add");
-    const addDemoIndex = TOUR_STEPS.findIndex((step) => step.id === "addDemo");
+    const addDemoPickIndex = TOUR_STEPS.findIndex(
+      (step) => step.id === "addDemoPick",
+    );
+    const addDemoFormIndex = TOUR_STEPS.findIndex(
+      (step) => step.id === "addDemoForm",
+    );
     const providersIndex = TOUR_STEPS.findIndex(
       (step) => step.id === "providers",
     );
     expect(addIndex).toBeGreaterThan(-1);
-    expect(addDemoIndex).toBe(addIndex + 1);
-    expect(providersIndex).toBe(addDemoIndex + 1);
+    expect(addDemoPickIndex).toBe(addIndex + 1);
+    expect(addDemoFormIndex).toBe(addDemoPickIndex + 1);
+    expect(providersIndex).toBe(addDemoFormIndex + 1);
   });
 
   it("emits demo stages through the walkthrough and clears on close or unmount", () => {
@@ -331,8 +336,11 @@ describe("OnboardingTour", () => {
     );
     expect(onDemoStageChange).not.toHaveBeenCalled();
 
-    goTo("addDemo");
-    expect(onDemoStageChange).toHaveBeenLastCalledWith("addDemo");
+    goTo("addDemoPick");
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("addPick");
+
+    next();
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("addForm");
 
     next();
     expect(onDemoStageChange).toHaveBeenLastCalledWith("providerDemo");
@@ -340,7 +348,8 @@ describe("OnboardingTour", () => {
     next();
     expect(onDemoStageChange).toHaveBeenLastCalledWith("none");
     expect(onDemoStageChange.mock.calls.map((c) => c[0])).toEqual([
-      "addDemo",
+      "addPick",
+      "addForm",
       "providerDemo",
       "none",
     ]);
@@ -365,8 +374,8 @@ describe("OnboardingTour", () => {
         onDemoStageChange={onDemoStageChange}
       />,
     );
-    goTo("addDemo");
-    expect(onDemoStageChange).toHaveBeenLastCalledWith("addDemo");
+    goTo("addDemoForm");
+    expect(onDemoStageChange).toHaveBeenLastCalledWith("addForm");
     unmount();
     expect(onDemoStageChange).toHaveBeenLastCalledWith("none");
   });
@@ -424,30 +433,6 @@ describe("OnboardingTour", () => {
     goTo("providers");
     expect(screen.getByText("tutorial.providers.body")).toBeInTheDocument();
     expect(spotlight().style.top).toBe("114px");
-  });
-
-  it("renders read-only mock presets and fields in OnboardingProviderDemoPanel", () => {
-    mocks.save.mockReset();
-    const { rerender } = render(
-      <OnboardingProviderDemoPanel open={false} appId="claude" />,
-    );
-    expect(screen.queryByTestId("tour-demo-panel")).not.toBeInTheDocument();
-
-    rerender(<OnboardingProviderDemoPanel open appId="claude" />);
-    expect(screen.getByTestId("tour-demo-panel")).toBeInTheDocument();
-    expect(screen.getByTestId("tour-demo-presets")).toHaveAttribute(
-      "data-tour",
-      "demo-add-preset",
-    );
-    expect(screen.getByTestId("tour-demo-fields")).toHaveAttribute(
-      "data-tour",
-      "demo-add-fields",
-    );
-    expect(
-      screen.getByDisplayValue("https://api.deepseek.com/anthropic"),
-    ).toHaveAttribute("readonly");
-    expect(screen.getByRole("button", { name: "common.add" })).toBeDisabled();
-    expect(mocks.save).not.toHaveBeenCalled();
   });
 
   it("opens on the centered welcome step after closing on a highlighted one", () => {

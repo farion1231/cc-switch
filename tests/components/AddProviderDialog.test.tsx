@@ -666,4 +666,67 @@ context_window = 500000
 
     expect(handleOpenChange).not.toHaveBeenCalled();
   });
+
+  it("skips live-config IPC, shows demo notice, disables submit, and blocks onSubmit in demoMode", async () => {
+    const getEditorViewSpy = vi.spyOn(providersApi, "getEditorView");
+    const onSubmit = vi.fn();
+    const onOpenChange = vi.fn();
+    mockHasPresetSelector = true;
+
+    const { rerender } = render(
+      <AddProviderDialog
+        open
+        appId="claude"
+        demoMode="pick"
+        onOpenChange={onOpenChange}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    expect(getEditorViewSpy).not.toHaveBeenCalled();
+    expect(screen.getByText("tutorial.demo.badge")).toBeInTheDocument();
+    expect(
+      document.querySelector('[data-tour="demo-add-picker"]'),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "provider.backToList" }),
+    );
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    rerender(
+      <AddProviderDialog
+        open
+        appId="claude"
+        demoMode="form"
+        onOpenChange={onOpenChange}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    expect(getEditorViewSpy).not.toHaveBeenCalled();
+    expect(
+      document.querySelector('[data-tour="demo-add-form"]'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("tutorial.demo.panelNoticeTitle"),
+    ).toBeInTheDocument();
+    const addButton = screen.getByRole("button", { name: "common.add" });
+    expect(addButton).toBeDisabled();
+
+    fireEvent.submit(document.getElementById("provider-form")!);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    // Codex should not receive onEditorBaseChange in demoMode (prevents draft projection IPC)
+    rerender(
+      <AddProviderDialog
+        open
+        appId="codex"
+        demoMode="form"
+        onOpenChange={onOpenChange}
+        onSubmit={onSubmit}
+      />,
+    );
+    expect(getEditorViewSpy).not.toHaveBeenCalled();
+  });
 });

@@ -116,21 +116,21 @@
       "body": "Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek ve diğer abonelik oturumları ile kotaları tek yerden yönetin.",
       "callout": "Ayrı tarayıcı profilleri için bağlantıyı kopyalamak üzere otomatik tarayıcı açmayı kapatabilir veya sağ üstten tüm kotaları tek seferde yenileyebilirsiniz."
     },
-    "addDemo": {
-      "title": "Demo: ön ayar seçin ve anahtar girin",
-      "body": "Bu, Sağlayıcı Ekle ekranının bir önizlemesidir. Üstten bir ön ayar (DeepSeek, Zhipu veya Kimi gibi) seçtiğinizde aşağıdaki uç nokta ve varsayılan model otomatik doldurulur; ardından API anahtarınızı yapıştırabilirsiniz.",
-      "callout": "Bu adım yalnızca gösterim amaçlı sahte veriler kullanır ve hiçbir yapılandırma kaydetmez."
-    },
     "demo": {
       "badge": "Demo",
       "providerName": "DeepSeek (Demo)",
       "panelNoticeTitle": "Demo modu: örnek veriler kaydedilmez",
-      "panelNoticeBody": "Aşağıdaki ön ayar ve form değerleri yalnızca gösterim amaçlıdır. Veritabanına veya yapılandırma dosyalarına hiçbir şey yazılmaz.",
-      "presetSectionTitle": "Bir ön ayar seçin (veya özel yapılandırın)",
-      "customPreset": "Özel",
-      "endpointLabel": "Uç nokta URL'si",
-      "apiKeyLabel": "API anahtarı (örnek)",
-      "modelLabel": "Varsayılan model"
+      "panelNoticeBody": "Aşağıdaki ön ayar ve form değerleri yalnızca gösterim amaçlıdır. Veritabanına veya yapılandırma dosyalarına hiçbir şey yazılmaz."
+    },
+    "addDemoPick": {
+      "title": "Demo: 1. Adım · Sağlayıcı ön ayarı seçin",
+      "body": "“+” düğmesine tıkladığınızda önce gerçek ön ayar seçici açılır. Üstteki arama çubuğunu veya soldaki kategorileri kullanarak yaygın servisleri (DeepSeek, Zhipu, Kimi gibi) bulabilir ya da ilk satırdaki Özel seçeneğini tercih edebilirsiniz.",
+      "callout": "Demo modu salt okunurdur; hiçbir yapılandırmayı kaydetmez veya değiştirmez."
+    },
+    "addDemoForm": {
+      "title": "Demo: 2. Adım · API anahtarınızı girin",
+      "body": "Bir ön ayar seçtikten sonra üstte ön ayar çubuğunun bulunduğu gerçek form açılır (istediğiniz zaman değiştirebilirsiniz). Uç nokta ve varsayılan model otomatik doldurulur; eklemek için API anahtarınızı aşağıya yapıştırmanız yeterlidir.",
+      "callout": "Aşağıdaki API anahtarı sahte bir yer tutucudur. Bu adımdan ayrıldığınızda veya turu kapattığınızda diske ya da veritabanına hiçbir şey yazılmaz."
     }
   },
   "apiKeyInput": {

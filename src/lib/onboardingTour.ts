@@ -4,19 +4,13 @@ import type { Provider, Settings } from "@/types";
 
 const START_EVENT = "cc-switch:onboarding-tour-start";
 
-export type TourDemoStage = "none" | "addDemo" | "providerDemo";
+export type TourDemoStage = "none" | "addPick" | "addForm" | "providerDemo";
 
 export const TOUR_DEMO_PROVIDER_ID = "__cc_switch_tour_demo__";
+export const TOUR_DEMO_API_KEY = "sk-demo-placeholder-key";
 
 export function isTourDemoProvider(id: string): boolean {
   return id === TOUR_DEMO_PROVIDER_ID;
-}
-
-export function getTourDemoEndpoint(appId: AppId): string {
-  if (appId === "claude" || appId === "claude-desktop") {
-    return "https://api.deepseek.com/anthropic";
-  }
-  return "https://api.deepseek.com/v1";
 }
 
 /**

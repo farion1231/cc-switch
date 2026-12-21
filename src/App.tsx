@@ -118,7 +118,6 @@ import { proxyApi } from "@/lib/api/proxy";
 import type { AppMode, StartupAttachFailure } from "@/types/proxy";
 import { DeepLinkImportDialog } from "@/components/DeepLinkImportDialog";
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
-import { OnboardingProviderDemoPanel } from "@/components/OnboardingProviderDemoPanel";
 import {
   TOUR_DEMO_PROVIDER_ID,
   createTourDemoProvider,
@@ -267,6 +266,12 @@ function App() {
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [hasOpenedAdd, setHasOpenedAdd] = useState(false);
   const [tourDemoStage, setTourDemoStage] = useState<TourDemoStage>("none");
+  const tourAddDemoMode: "pick" | "form" | undefined =
+    tourDemoStage === "addPick"
+      ? "pick"
+      : tourDemoStage === "addForm"
+        ? "form"
+        : undefined;
   const [authScrollTarget, setAuthScrollTarget] =
     useState<AuthCenterTarget | null>(null);
   useEffect(() => {
@@ -2080,21 +2085,21 @@ function App() {
       </div>
 
       <Suspense fallback={null}>
-        {(isAddOpen || hasOpenedAdd) && (
+        {(isAddOpen || hasOpenedAdd || Boolean(tourAddDemoMode)) && (
           <AddProviderDialog
-            open={isAddOpen}
-            onOpenChange={setIsAddOpen}
+            open={isAddOpen || Boolean(tourAddDemoMode)}
+            onOpenChange={tourAddDemoMode ? () => {} : setIsAddOpen}
             appId={activeApp}
-            onSubmit={addProvider}
+            onSubmit={
+              isAddOpen && !tourAddDemoMode ? addProvider : () => undefined
+            }
             modeView={formModeView}
-            onOpenAuthCenter={handleOpenAuthCenter}
+            onOpenAuthCenter={
+              tourAddDemoMode ? undefined : handleOpenAuthCenter
+            }
+            demoMode={isAddOpen ? undefined : tourAddDemoMode}
           />
         )}
-
-        <OnboardingProviderDemoPanel
-          open={tourDemoStage === "addDemo"}
-          appId={activeApp}
-        />
 
         <EditProviderHost
           store={editProviderStore}

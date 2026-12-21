@@ -39,8 +39,10 @@ export type TourAnchor =
   | "provider-official-only"
   | "provider-empty"
   | "add-provider"
-  | "demo-add-preset"
-  | "demo-add-fields"
+  | "demo-add-picker"
+  | "demo-add-preset-bar"
+  | "demo-add-apikey"
+  | "demo-add-form"
   | "mode-tabs"
   | "nav-mcp"
   | "nav-skills"
@@ -145,13 +147,28 @@ export const TOUR_STEPS: TourStep[] = [
     targets: [{ groups: [["add-provider"]] }],
   },
   {
-    id: "addDemo",
+    id: "addDemoPick",
+    icon: LayoutGrid,
+    demoStage: "addPick",
+    titleKey: "tutorial.addDemoPick.title",
+    bodyKeys: ["tutorial.addDemoPick.body"],
+    calloutKey: "tutorial.addDemoPick.callout",
+    targets: [
+      { groups: [["demo-add-picker"]] },
+      { groups: [["demo-add-form"]] },
+    ],
+  },
+  {
+    id: "addDemoForm",
     icon: FileText,
-    demoStage: "addDemo",
-    titleKey: "tutorial.addDemo.title",
-    bodyKeys: ["tutorial.addDemo.body"],
-    calloutKey: "tutorial.addDemo.callout",
-    targets: [{ groups: [["demo-add-preset"], ["demo-add-fields"]] }],
+    demoStage: "addForm",
+    titleKey: "tutorial.addDemoForm.title",
+    bodyKeys: ["tutorial.addDemoForm.body"],
+    calloutKey: "tutorial.addDemoForm.callout",
+    targets: [
+      { groups: [["demo-add-preset-bar"], ["demo-add-apikey"]] },
+      { groups: [["demo-add-form"]] },
+    ],
   },
   {
     id: "providers",

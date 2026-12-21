@@ -116,21 +116,21 @@
       "body": "集中管理 Claude、GitHub Copilot、ChatGPT、xAI、Kimi、DeepSeek 等訂閱帳號的登入狀態與額度查詢。",
       "callout": "可關閉「自動開啟瀏覽器」改為複製連結以多帳號登入；右上角「全部重新整理」會一併更新目前所有帳號的額度。"
     },
-    "addDemo": {
-      "title": "示範：選擇預設並填入 Key",
-      "body": "這裡開啟的是「新增供應商」的示範介面：上方選一個預設（如 DeepSeek、智譜或 Kimi），下方會自動帶出介面位址與預設模型，填入你的 API Key 即可。",
-      "callout": "本步驟僅使用模擬資料作示範，不會儲存或寫入任何設定。"
-    },
     "demo": {
       "badge": "示範",
       "providerName": "DeepSeek（示範）",
       "panelNoticeTitle": "示範模式：模擬資料不會儲存",
-      "panelNoticeBody": "下方預設與表單內容均為範例，僅供了解填寫方式，離開本步驟或關閉教學後不會寫入任何資料庫或設定檔。",
-      "presetSectionTitle": "選擇預設（或使用自訂設定）",
-      "customPreset": "自訂設定",
-      "endpointLabel": "介面位址",
-      "apiKeyLabel": "API Key（模擬）",
-      "modelLabel": "預設模型"
+      "panelNoticeBody": "下方預設與表單內容均為範例，僅供了解填寫方式，離開本步驟或關閉教學後不會寫入任何資料庫或設定檔。"
+    },
+    "addDemoPick": {
+      "title": "示範：第一步 · 選擇供應商預設",
+      "body": "點「+」後會先進入真實的預設選擇頁：可以用頂部搜尋欄或左側分類快速找到常見服務商（如 DeepSeek、智譜、Kimi），也可以選第一行的「自訂設定」。",
+      "callout": "目前為示範模式，不會儲存或修改任何設定。"
+    },
+    "addDemoForm": {
+      "title": "示範：第二步 · 填入 API Key",
+      "body": "選好預設後會進入表單頁：頂部「預設列」顯示目前預設並支援隨時更換，介面位址與預設模型已自動填好，只需把你的 API Key 填進下方輸入框即可新增。",
+      "callout": "下方 API Key 為模擬佔位值，離開本步驟或關閉教學後不會寫入任何檔案或資料庫。"
     }
   },
   "apiKeyInput": {

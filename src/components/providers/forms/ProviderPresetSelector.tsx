@@ -154,6 +154,29 @@ interface ProviderPresetSelectorProps {
  * 添加供应商的预设（v7 两步）：第 1 步在添加页的内容区里选（常驻搜索 + 左侧分类 + 两列列表），
  * 第 2 步在表单最上面只剩一条「预设条」，点「更换」回到第 1 步。
  */
+function pickTourDemoPresetId(entries: PresetEntry[]): string {
+  const eligible = entries.filter((entry) => {
+    const category = entry.preset.category;
+    if (
+      category === "official" ||
+      category === "omo" ||
+      category === "omo-slim"
+    ) {
+      return false;
+    }
+    if ("providerType" in entry.preset && entry.preset.providerType) {
+      return false;
+    }
+    return true;
+  });
+  const deepseek = eligible.find(
+    (entry) =>
+      entry.preset.icon?.toLowerCase() === "deepseek" ||
+      entry.preset.name.toLowerCase().includes("deepseek"),
+  );
+  return deepseek?.id ?? eligible[0]?.id ?? "custom";
+}
+
 export function ProviderPresetSelector({
   selectedPresetId,
   presetEntries,
@@ -167,7 +190,22 @@ export function ProviderPresetSelector({
   const registerSelector = step?.registerSelector;
   useEffect(() => registerSelector?.(), [registerSelector]);
 
+  const onPresetChangeRef = useRef(onPresetChange);
+  onPresetChangeRef.current = onPresetChange;
+  const demoAppliedKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (step?.demoMode !== "form") {
+      demoAppliedKeyRef.current = null;
+      return;
+    }
+    const key = `${step.appId}:${presetEntries.length}`;
+    if (demoAppliedKeyRef.current === key) return;
+    demoAppliedKeyRef.current = key;
+    onPresetChangeRef.current(pickTourDemoPresetId(presetEntries));
+  }, [step?.demoMode, step?.appId, presetEntries]);
+
   const pick = (id: string) => {
+    if (step?.demoMode) return;
     const picked = presetEntries.find((item) => item.id === id);
     const authTarget = picked
       ? officialAuthTargetForPreset(
@@ -192,6 +230,7 @@ export function ProviderPresetSelector({
         onPick={pick}
         onUniversalPresetSelect={onUniversalPresetSelect}
         onManageUniversalProviders={onManageUniversalProviders}
+        demoMode={Boolean(step.demoMode)}
       />,
       step.host,
     );
@@ -233,9 +272,13 @@ export function ProviderPresetSelector({
       appId={step.appId}
       entry={entry}
       versions={entry ? presetVersions(presetEntries, entry) : []}
-      onChange={() => step.setStep("pick")}
+      onChange={() => {
+        if (!step.demoMode) step.setStep("pick");
+      }}
       // 换版本 = 选了同一家的另一个预设，表单按它重填
-      onVersionChange={onPresetChange}
+      onVersionChange={(id) => {
+        if (!step.demoMode) onPresetChange(id);
+      }}
     />
   );
 }
@@ -314,6 +357,7 @@ function PresetBar({
   return (
     <div
       data-preset-selector=""
+      data-tour="demo-add-preset-bar"
       className="flex flex-col gap-3 rounded-panel bg-subtle px-3.5 py-3"
     >
       <div className="flex items-center gap-3">
@@ -563,6 +607,7 @@ interface PresetPickerProps {
   onPick: (id: string) => void;
   onUniversalPresetSelect?: (preset: UniversalProviderPreset) => void;
   onManageUniversalProviders?: () => void;
+  demoMode?: boolean;
 }
 
 function PresetPicker({
@@ -572,6 +617,7 @@ function PresetPicker({
   onPick,
   onUniversalPresetSelect,
   onManageUniversalProviders,
+  demoMode = false,
 }: PresetPickerProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
@@ -579,12 +625,14 @@ function PresetPicker({
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    if (demoMode) return;
     const frame = requestAnimationFrame(() => searchRef.current?.focus());
     return () => cancelAnimationFrame(frame);
-  }, []);
+  }, [demoMode]);
 
   // ⌘F / Ctrl+F 回到搜索框（捕获阶段，别让后面供应商列表的同名快捷键接到）
   useEffect(() => {
+    if (demoMode) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
         event.preventDefault();
@@ -594,7 +642,7 @@ function PresetPicker({
     };
     globalThis.addEventListener("keydown", onKeyDown, true);
     return () => globalThis.removeEventListener("keydown", onKeyDown, true);
-  }, []);
+  }, [demoMode]);
 
   const groups = useMemo(() => {
     const byGroup = new Map<PresetGroup, PresetEntry[]>();

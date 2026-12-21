@@ -116,21 +116,21 @@
       "body": "Manage sign-ins and subscription quotas for Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek, and more in one place.",
       "callout": "Turn off auto-open browser to copy login links for separate browser profiles, or use Refresh all in the header to update every account's quota."
     },
-    "addDemo": {
-      "title": "Demo: pick a preset and enter a key",
-      "body": "This is a preview of the Add Provider screen. Pick a preset at the top (such as DeepSeek, Zhipu, or Kimi) to pre-fill the endpoint and default model below, then paste your API key.",
-      "callout": "This step uses mock data for demonstration only and does not save or write any config."
-    },
     "demo": {
       "badge": "Demo",
       "providerName": "DeepSeek (Demo)",
       "panelNoticeTitle": "Demo mode: mock data is not saved",
-      "panelNoticeBody": "The preset and form values below are placeholders for illustration only. Nothing is written to your database or config files.",
-      "presetSectionTitle": "Choose a preset (or configure manually)",
-      "customPreset": "Custom",
-      "endpointLabel": "Endpoint URL",
-      "apiKeyLabel": "API Key (mock)",
-      "modelLabel": "Default model"
+      "panelNoticeBody": "The preset and form values below are placeholders for illustration only. Nothing is written to your database or config files."
+    },
+    "addDemoPick": {
+      "title": "Demo: Step 1 · Pick a provider preset",
+      "body": "Clicking \"+\" opens the real preset picker first. Use the search bar at the top or the categories on the left to find common services (such as DeepSeek, Zhipu, or Kimi), or choose Custom in the first row.",
+      "callout": "Demo mode is read-only and will not save or modify any config."
+    },
+    "addDemoForm": {
+      "title": "Demo: Step 2 · Enter your API key",
+      "body": "After picking a preset, the real form opens with the preset bar at the top (so you can switch anytime). The endpoint and default model are pre-filled—just paste your API key below to add it.",
+      "callout": "The API key below is a mock placeholder. Leaving this step or closing the tour writes nothing to disk or the database."
     }
   },
   "apiKeyInput": {
