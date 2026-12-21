@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -1973,7 +1973,7 @@ fn parse_session(path: &Path) -> Option<SessionMeta> {
 /// 线程标题由调用方在拿到结果后覆盖，这里不带。
 fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMeta>> {
     let lines = read_session_lines(path)?;
-    Ok(parse_session_lines(path, lines, &HashMap::new()))
+    parse_session_lines(path, lines, &HashMap::new())
 }
 
 fn parse_session_with_titles(
@@ -1981,7 +1981,7 @@ fn parse_session_with_titles(
     thread_titles: &HashMap<String, String>,
 ) -> Option<SessionMeta> {
     let lines = read_session_lines(path).ok()?;
-    parse_session_lines(path, lines, thread_titles)
+    parse_session_lines(path, lines, thread_titles).ok()?
 }
 
 /// 列表元数据要读的行：开头取 id / 项目 / 首条消息，结尾取最后活跃时间与预览。
@@ -1990,10 +1990,23 @@ struct SessionLines {
     tail: Vec<String>,
     /// 结尾没读到时间时的兜底（毫秒）
     fallback_last_active: Option<i64>,
+    /// 压缩文件读完开头几行后的读取器：标题要多读时接着用，不用再解压一遍开头
+    rest: Option<HeadRest>,
+}
+
+/// 读完开头几行后停下的读取器，及已读的字节数（解压后，近似：每行按去掉换行的长度加 1）
+struct HeadRest {
+    reader: Box<dyn BufRead + Send>,
+    consumed: u64,
 }
 
 const HEAD_LINES: usize = 10;
 const TAIL_LINES: usize = 30;
+/// 开头 [`HEAD_LINES`] 行里没有可当标题的用户消息时，最多读到第几行
+/// （第一条用户消息常排在会话元数据、开发者说明、AGENTS.md 与环境上下文之后）
+const EXTENDED_HEAD_LINES: usize = 200;
+/// 多读时从文件开头（压缩文件按解压后）算起最多读的字节数：会话元数据与工具输出可能很长
+const EXTENDED_HEAD_BYTES: u64 = 2 * 1024 * 1024;
 
 /// 压缩文件没法跳到结尾，整份解压又太慢（几十 GB 的会话目录每次打开都要等），
 /// 所以只解压开头；最后活跃时间用文件 mtime（Codex 压缩时保留了它），不出预览。
@@ -2004,12 +2017,16 @@ fn read_session_lines(path: &Path) -> std::io::Result<SessionLines> {
             head,
             tail,
             fallback_last_active: None,
+            rest: None,
         });
     }
-    let head = codex_rollout_file::open_reader(path)?
+    let mut reader = codex_rollout_file::open_reader(path)?;
+    let head = reader
+        .by_ref()
         .lines()
         .take(HEAD_LINES)
         .collect::<std::io::Result<Vec<_>>>()?;
+    let consumed = head.iter().map(|line| line.len() as u64 + 1).sum();
     let fallback_last_active = std::fs::metadata(path)
         .and_then(|meta| meta.modified())
         .ok()
@@ -2019,18 +2036,21 @@ fn read_session_lines(path: &Path) -> std::io::Result<SessionLines> {
         head,
         tail: Vec::new(),
         fallback_last_active,
+        rest: Some(HeadRest { reader, consumed }),
     })
 }
 
+/// 读不了多读的开头时返回 `Err`（同 [`scan_session_file`]，不进解析缓存）。
 fn parse_session_lines(
     path: &Path,
     lines: SessionLines,
     thread_titles: &HashMap<String, String>,
-) -> Option<SessionMeta> {
+) -> std::io::Result<Option<SessionMeta>> {
     let SessionLines {
         head,
         tail,
         fallback_last_active,
+        rest,
     } = lines;
     let mut session_id: Option<String> = None;
     let mut project_dir: Option<String> = None;
@@ -2038,6 +2058,7 @@ fn parse_session_lines(
     let mut first_user_message: Option<String> = None;
 
     // Extract metadata and first user message from head lines
+    let may_extend_head = head.len() == HEAD_LINES;
     for line in &head {
         let value: Value = match serde_json::from_str(line) {
             Ok(parsed) => parsed,
@@ -2049,7 +2070,7 @@ fn parse_session_lines(
         if value.get("type").and_then(Value::as_str) == Some("session_meta") {
             if let Some(payload) = value.get("payload") {
                 if is_subagent_source(payload.get("source")) {
-                    return None;
+                    return Ok(None);
                 }
                 if session_id.is_none() {
                     session_id = payload
@@ -2069,19 +2090,8 @@ fn parse_session_lines(
             }
         }
         // Extract first user message as title candidate
-        if first_user_message.is_none()
-            && value.get("type").and_then(Value::as_str) == Some("response_item")
-        {
-            if let Some(payload) = value.get("payload") {
-                if payload.get("type").and_then(Value::as_str) == Some("message")
-                    && payload.get("role").and_then(Value::as_str) == Some("user")
-                {
-                    let text = payload.get("content").map(extract_text).unwrap_or_default();
-                    if let Some(title) = title_candidate_from_user_message(&text) {
-                        first_user_message = Some(title);
-                    }
-                }
-            }
+        if first_user_message.is_none() {
+            first_user_message = user_message_title(&value);
         }
         if session_id.is_some()
             && project_dir.is_some()
@@ -2090,6 +2100,11 @@ fn parse_session_lines(
         {
             break;
         }
+    }
+
+    // 第一条用户消息在开头几行之外：只为标题多读，id / 项目 / 时间仍只取自开头几行
+    if first_user_message.is_none() && may_extend_head {
+        first_user_message = first_user_message_title_after_head(path, rest)?;
     }
 
     // Extract last_active_at and summary from tail lines (reverse order)
@@ -2106,9 +2121,14 @@ fn parse_session_lines(
         }
         if summary.is_none() && value.get("type").and_then(Value::as_str) == Some("response_item") {
             if let Some(payload) = value.get("payload") {
-                if payload.get("type").and_then(Value::as_str) == Some("message") {
+                if payload.get("type").and_then(Value::as_str) == Some("message")
+                    && matches!(
+                        payload.get("role").and_then(Value::as_str),
+                        Some("user" | "assistant")
+                    )
+                {
                     let text = payload.get("content").map(extract_text).unwrap_or_default();
-                    if !text.trim().is_empty() {
+                    if is_summary_text(&text) {
                         summary = Some(text);
                     }
                 }
@@ -2121,7 +2141,9 @@ fn parse_session_lines(
 
     let last_active_at = last_active_at.or(fallback_last_active);
     let session_id = session_id.or_else(|| infer_session_id_from_filename(path));
-    let session_id = session_id?;
+    let Some(session_id) = session_id else {
+        return Ok(None);
+    };
 
     let title = thread_titles
         .get(&session_id)
@@ -2136,7 +2158,7 @@ fn parse_session_lines(
 
     let summary = summary.map(|text| truncate_summary(&text, 160));
 
-    Some(SessionMeta {
+    Ok(Some(SessionMeta {
         provider_id: PROVIDER_ID.to_string(),
         session_id: session_id.clone(),
         title,
@@ -2146,7 +2168,87 @@ fn parse_session_lines(
         last_active_at,
         source_path: Some(path.to_string_lossy().to_string()),
         resume_command: Some(format!("codex resume {session_id}")),
-    })
+    }))
+}
+
+/// 开头 [`HEAD_LINES`] 行之后、[`EXTENDED_HEAD_LINES`] 行与 [`EXTENDED_HEAD_BYTES`] 以内
+/// 第一条能当标题的用户消息。读到就停，只在开头几行里没有时调用。
+/// 有 `rest`（压缩文件）就接着它读，否则重新打开文件跳过开头几行。
+fn first_user_message_title_after_head(
+    path: &Path,
+    rest: Option<HeadRest>,
+) -> std::io::Result<Option<String>> {
+    let lines = match rest {
+        Some(HeadRest { reader, consumed }) => reader
+            .take(EXTENDED_HEAD_BYTES.saturating_sub(consumed))
+            .split(b'\n'),
+        None => {
+            let mut lines = codex_rollout_file::open_reader(path)?
+                .take(EXTENDED_HEAD_BYTES)
+                .split(b'\n');
+            for line in lines.by_ref().take(HEAD_LINES) {
+                line?;
+            }
+            lines
+        }
+    };
+    for line in lines.take(EXTENDED_HEAD_LINES - HEAD_LINES) {
+        let line = line?;
+        // 读到字节上限时最后一行可能不完整，解析失败直接跳过
+        let Ok(value) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        if let Some(title) = user_message_title(&value) {
+            return Ok(Some(title));
+        }
+    }
+    Ok(None)
+}
+
+/// 一行 rollout 是用户消息且有可当标题的正文时，返回这段正文
+fn user_message_title(value: &Value) -> Option<String> {
+    if value.get("type").and_then(Value::as_str) != Some("response_item") {
+        return None;
+    }
+    let payload = value.get("payload")?;
+    if payload.get("type").and_then(Value::as_str) != Some("message")
+        || payload.get("role").and_then(Value::as_str) != Some("user")
+    {
+        return None;
+    }
+    let text = match payload.get("content")? {
+        // 逐段去掉整段是注入块或图片包装标签的内容（同 load_messages 的判断），
+        // 例如 `<recommended_plugins>…` | 提问 | `<environment_context>…` 只留提问
+        Value::Array(items) => items
+            .iter()
+            .map(extract_text)
+            .filter(|text| {
+                let trimmed = text.trim();
+                // 不带属性的 `<image>` 开标签也是图片包装（`is_image_wrapper` 只认带属性的）
+                !trimmed.is_empty()
+                    && !is_image_wrapper(trimmed)
+                    && trimmed != "<image>"
+                    && !is_injected_title_block(trimmed)
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        content => extract_text(content),
+    };
+    title_candidate_from_user_message(&text)
+}
+
+/// 能当摘要的正文：跳过 `<turn_aborted>…` 与只有工具调用的消息
+/// （`extract_text` 给出的整段都是 `[Tool: X]`）。以 `[` 开头的普通正文（Markdown 链接等）照常取。
+fn is_summary_text(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.starts_with("<turn_aborted>") {
+        return false;
+    }
+    !trimmed
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .all(|line| line.starts_with("[Tool: ") && line.ends_with(']'))
 }
 
 fn is_subagent_source(source: Option<&Value>) -> bool {
@@ -2156,8 +2258,61 @@ fn is_subagent_source(source: Option<&Value>) -> bool {
         .unwrap_or(false)
 }
 
+/// Codex 客户端注入、不是用户手打的标签块（按真实数据里以 `<` 开头的标题统计确定）。
+/// 不在这里的标签保持原样。
+const INJECTED_TITLE_TAGS: [&str; 8] = [
+    "recommended_plugins",
+    "external_codex_apps_open_page",
+    "in-app-browser-context",
+    "subagent_notification",
+    "codex_internal_context",
+    "turn_aborted",
+    "environment_context",
+    // `<image name=…>` / `</image>`：图片附件的包装标签，里面没有正文
+    "image",
+];
+/// 同一族、名字带序号的注入标签（`external_codex_apps_selected_page_part_1_of_1` 等）
+const INJECTED_TITLE_TAG_PREFIXES: [&str; 1] = ["external_codex_apps_selected_page_part_"];
+
+/// 开头是已知注入标签时返回标签名（`<name>` 或 `<name 属性…>`）
+fn leading_injected_tag(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix('<')?;
+    let end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .unwrap_or(rest.len());
+    let name = &rest[..end];
+    if !rest[end..].starts_with(|c: char| c == '>' || c.is_whitespace()) {
+        return None;
+    }
+    let known = INJECTED_TITLE_TAGS.contains(&name)
+        || INJECTED_TITLE_TAG_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix) && name.len() > prefix.len());
+    known.then_some(name)
+}
+
+/// 整段就是一个已知注入标签块
+fn is_injected_title_block(text: &str) -> bool {
+    leading_injected_tag(text).is_some_and(|name| text.ends_with(&format!("</{name}>")))
+}
+
+/// 去掉开头连续的已知注入标签块，返回剩下的正文；块没有闭合标签时原样保留
+fn strip_leading_injected_blocks(mut text: &str) -> &str {
+    loop {
+        text = text.trim_start();
+        let Some(name) = leading_injected_tag(text) else {
+            return text;
+        };
+        let closing = format!("</{name}>");
+        let Some(at) = text.find(&closing) else {
+            return text;
+        };
+        text = &text[at + closing.len()..];
+    }
+}
+
 fn title_candidate_from_user_message(text: &str) -> Option<String> {
-    let trimmed = text.trim();
+    let trimmed = strip_leading_injected_blocks(text).trim_end();
     if trimmed.is_empty()
         || trimmed.starts_with("# AGENTS.md")
         || trimmed.starts_with("<environment_context>")
@@ -2705,6 +2860,234 @@ mod tests {
         let title = meta.title.unwrap();
         assert!(title.len() <= TITLE_MAX_CHARS + 3); // +3 for "..."
         assert!(title.ends_with("..."));
+    }
+
+    /// 一行 rollout：会话元数据或 response_item 消息
+    fn meta_line(session_id: &str, cwd: &str) -> String {
+        serde_json::json!({
+            "timestamp": "2026-03-06T21:50:12Z",
+            "type": "session_meta",
+            "payload": {"id": session_id, "cwd": cwd},
+        })
+        .to_string()
+    }
+
+    fn message_line(role: &str, content: Value) -> String {
+        serde_json::json!({
+            "timestamp": "2026-03-06T21:50:13Z",
+            "type": "response_item",
+            "payload": {"type": "message", "role": role, "content": content},
+        })
+        .to_string()
+    }
+
+    fn write_lines(path: &Path, lines: &[String]) {
+        std::fs::write(path, lines.join("\n") + "\n").expect("write session");
+    }
+
+    #[test]
+    fn title_skips_injected_tag_blocks() {
+        use serde_json::json;
+        let plugins = "<recommended_plugins>\nHere is a list of plugins that are available but not installed.\n- Box (box@openai-curated-remote)\n</recommended_plugins>";
+        let env = "<environment_context>\n  <cwd>/tmp/project</cwd>\n</environment_context>";
+        let image_items = json!([
+            {"type": "input_text", "text": "<image name=[Image #1] path=\"/tmp/a.png\">"},
+            {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
+            {"type": "input_text", "text": "</image>"},
+            {"type": "input_text", "text": "分析 [Image #1] 原因"},
+        ]);
+        for (case, messages, title) in [
+            (
+                "plugins block, question and environment as separate items",
+                vec![json!([
+                    {"type": "input_text", "text": plugins},
+                    {"type": "input_text", "text": "How do I deploy?"},
+                    {"type": "input_text", "text": env},
+                ])],
+                "How do I deploy?",
+            ),
+            (
+                "plugins block followed by the question in one string",
+                vec![json!(format!("{plugins}\nHow do I deploy?"))],
+                "How do I deploy?",
+            ),
+            (
+                "message with only injected blocks is skipped",
+                vec![
+                    json!([
+                        {"type": "input_text", "text": plugins},
+                        {"type": "input_text", "text": env},
+                    ]),
+                    json!("Fix the login bug"),
+                ],
+                "Fix the login bug",
+            ),
+            (
+                "apps page, turn_aborted and subagent notices are skipped",
+                vec![
+                    json!("<external_codex_apps_open_page>{\"page_id\":null}</external_codex_apps_open_page>"),
+                    json!("<turn_aborted>\nThe user interrupted the previous turn on purpose.\n</turn_aborted>"),
+                    json!("<subagent_notification>\n{\"agent_path\":\"x\"}\n</subagent_notification>"),
+                    json!("Fix the login bug"),
+                ],
+                "Fix the login bug",
+            ),
+            ("image wrapper tags are dropped", vec![image_items], "分析 [Image #1] 原因"),
+            (
+                "bare image tags after the question are dropped",
+                vec![json!([
+                    {"type": "input_text", "text": "分析一下这个报错"},
+                    {"type": "input_text", "text": "<image>"},
+                    {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
+                    {"type": "input_text", "text": "</image>"},
+                ])],
+                "分析一下这个报错",
+            ),
+            (
+                "unknown tags stay as they are",
+                vec![json!("<div> 为什么不渲染")],
+                "<div> 为什么不渲染",
+            ),
+        ] {
+            let temp = tempdir().expect("tempdir");
+            let path = temp.path().join("session.jsonl");
+            let mut lines = vec![meta_line("test-id", "/tmp/project")];
+            lines.extend(messages.into_iter().map(|m| message_line("user", m)));
+            write_lines(&path, &lines);
+
+            let meta = parse_session(&path).expect(case);
+            assert_eq!(meta.title.as_deref(), Some(title), "{case}");
+        }
+
+        // 线程标题优先，本身不做清理
+        let temp = tempdir().expect("tempdir");
+        let path = temp.path().join("session.jsonl");
+        write_lines(
+            &path,
+            &[
+                meta_line("test-id", "/tmp/project"),
+                message_line("user", json!(format!("{plugins}\nHow do I deploy?"))),
+            ],
+        );
+        let thread_titles = HashMap::from([(
+            "test-id".to_string(),
+            "<recommended_plugins> renamed thread".to_string(),
+        )]);
+        let meta = parse_session_with_titles(&path, &thread_titles).unwrap();
+        assert_eq!(
+            meta.title.as_deref(),
+            Some("<recommended_plugins> renamed thread")
+        );
+    }
+
+    #[test]
+    fn summary_skips_turn_aborted_and_tool_only_messages() {
+        use serde_json::json;
+        let aborted =
+            "<turn_aborted>\nThe previous turn was interrupted on purpose.\n</turn_aborted>";
+        for (case, tail, summary) in [
+            (
+                "body, tool-only message, then turn_aborted",
+                vec![
+                    message_line(
+                        "assistant",
+                        json!([{"type": "output_text", "text": "Deployed to staging."}]),
+                    ),
+                    message_line(
+                        "assistant",
+                        json!([{"type": "tool_use", "name": "Bash", "input": {}}]),
+                    ),
+                    message_line(
+                        "developer",
+                        json!([{"type": "input_text", "text": aborted}]),
+                    ),
+                    message_line("user", json!([{"type": "input_text", "text": aborted}])),
+                ],
+                Some("Deployed to staging."),
+            ),
+            (
+                "a body starting with a Markdown link is a body",
+                vec![
+                    message_line("user", json!("merge it")),
+                    message_line(
+                        "assistant",
+                        json!([{"type": "output_text", "text": "[PR #462](https://example.com/pull/462) is merged."}]),
+                    ),
+                ],
+                Some("[PR #462](https://example.com/pull/462) is merged."),
+            ),
+            (
+                "developer instructions are not a body",
+                vec![
+                    message_line("user", json!("Fix the login bug")),
+                    message_line(
+                        "developer",
+                        json!([{"type": "input_text", "text": "<permissions instructions>"}]),
+                    ),
+                ],
+                Some("Fix the login bug"),
+            ),
+            (
+                "no body in the tail gives no summary",
+                vec![
+                    message_line(
+                        "assistant",
+                        json!([{"type": "tool_use", "name": "Bash", "input": {}}]),
+                    ),
+                    message_line(
+                        "developer",
+                        json!([{"type": "input_text", "text": aborted}]),
+                    ),
+                ],
+                None,
+            ),
+        ] {
+            let temp = tempdir().expect("tempdir");
+            let path = temp.path().join("session.jsonl");
+            let mut lines = vec![meta_line("test-id", "/tmp/project")];
+            lines.extend(tail);
+            write_lines(&path, &lines);
+
+            let meta = parse_session(&path).expect(case);
+            assert_eq!(meta.summary.as_deref(), summary, "{case}");
+        }
+    }
+
+    #[test]
+    fn title_reads_past_head_when_first_user_message_is_late() {
+        use serde_json::json;
+        let injected = |i: usize| {
+            message_line(
+                "user",
+                json!(format!(
+                    "<environment_context>\n  <n>{i}</n>\n</environment_context>"
+                )),
+            )
+        };
+        let session = |filler: usize| {
+            let mut lines = vec![meta_line("test-id", "/tmp/my-project")];
+            lines.extend((0..filler).map(injected));
+            lines.push(message_line("user", json!("Late question")));
+            lines
+        };
+
+        // 第一条用户消息在第 14 行，超出开头的 HEAD_LINES；压缩与否结果相同
+        let temp = tempdir().expect("tempdir");
+        let plain = temp.path().join("rollout-late.jsonl");
+        write_lines(&plain, &session(HEAD_LINES + 3));
+        let meta = parse_session(&plain).unwrap();
+        assert_eq!(meta.title.as_deref(), Some("Late question"));
+        assert_eq!(meta.session_id, "test-id");
+        assert_eq!(meta.project_dir.as_deref(), Some("/tmp/my-project"));
+        let compressed = compress_like_codex(&plain);
+        let meta = scan_session_file(&compressed).unwrap().unwrap();
+        assert_eq!(meta.title.as_deref(), Some("Late question"));
+
+        // 多读有上限：超出 EXTENDED_HEAD_LINES 的仍退回目录名
+        let far = temp.path().join("rollout-far.jsonl");
+        write_lines(&far, &session(EXTENDED_HEAD_LINES));
+        let meta = parse_session(&far).unwrap();
+        assert_eq!(meta.title.as_deref(), Some("my-project"));
     }
 
     #[test]
