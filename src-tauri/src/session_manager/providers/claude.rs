@@ -51,7 +51,7 @@ pub(crate) fn scan_sessions_in_root(root: &Path, status: &mut ScanStatus) -> Vec
     let mut files = Vec::new();
     collect_jsonl_files_with_status(root, &mut files, status);
 
-    PARSE_CACHE.scan_with_status(files, scan_session_file, status)
+    PARSE_CACHE.scan_with_status(files, scan_claude_session_file, status)
 }
 
 pub fn delete_session(_root: &Path, path: &Path, session_id: &str) -> Result<bool, String> {
@@ -90,7 +90,7 @@ pub fn delete_session(_root: &Path, path: &Path, session_id: &str) -> Result<boo
 }
 
 fn parse_session(path: &Path) -> Option<SessionMeta> {
-    scan_session_file(path).ok().flatten()
+    scan_claude_session_file(path).ok().flatten()
 }
 
 /// Claude Code keeps session metadata (`last-prompt`, `custom-title`, `relocated`, …)
@@ -130,9 +130,32 @@ fn last_relocated_cwd(path: &Path) -> Option<String> {
         })
 }
 
+/// 会话 id 先从哪里取；另一处只在前者取不到时使用。
+#[derive(Clone, Copy)]
+enum SessionIdSource {
+    /// 文件名（去扩展名）。Claude 的 fork 文件开头照抄父会话的记录，
+    /// 记录里的 `sessionId` 是父会话的，文件名才是 fork 自己的 id。
+    FileName,
+    /// 第一条带 `sessionId` 的记录。
+    FirstRecord,
+}
+
+/// Claude 列表扫描与删除校验用：会话 id 取文件名。
+fn scan_claude_session_file(path: &Path) -> std::io::Result<Option<SessionMeta>> {
+    scan_transcript(path, SessionIdSource::FileName)
+}
+
+/// 供 Qoder 复用：会话 id 取第一条记录的 `sessionId`，取不到时用文件名。
+pub(super) fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMeta>> {
+    scan_transcript(path, SessionIdSource::FirstRecord)
+}
+
 /// 列表扫描用：读不了（权限、文件被占用等）返回 `Err`，不进解析缓存、下轮重试；
 /// 读到了但不是会话返回 `Ok(None)`，可以缓存。
-pub(super) fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMeta>> {
+fn scan_transcript(
+    path: &Path,
+    id_source: SessionIdSource,
+) -> std::io::Result<Option<SessionMeta>> {
     if is_agent_session(path) {
         return Ok(None);
     }
@@ -292,7 +315,11 @@ pub(super) fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMe
         project_dir = relocated_cwd;
     }
 
-    let Some(session_id) = session_id.or_else(|| infer_session_id_from_filename(path)) else {
+    let session_id = match id_source {
+        SessionIdSource::FileName => infer_session_id_from_filename(path).or(session_id),
+        SessionIdSource::FirstRecord => session_id.or_else(|| infer_session_id_from_filename(path)),
+    };
+    let Some(session_id) = session_id else {
         return Ok(None);
     };
 
@@ -1836,10 +1863,69 @@ mod tests {
         )
         .expect("write session");
 
-        delete_session(temp.path(), &path, "session-123").expect("delete session");
+        delete_session(temp.path(), &path, "abc123-session").expect("delete session");
 
         assert!(!path.exists());
         assert!(!sidecar.exists());
+    }
+
+    #[test]
+    fn fork_file_takes_its_session_id_from_the_file_name() {
+        const PARENT: &str = "0b294b94-0000-4000-8000-000000000000";
+        const FORK: &str = "8f7e936d-0000-4000-8000-000000000000";
+        let record = |session_id: &str, minute: u32, text: &str| {
+            format!(
+                "{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":\"{text}\"}},\"sessionId\":\"{session_id}\",\"cwd\":\"/tmp/project\",\"timestamp\":\"2026-03-06T10:{minute:02}:00Z\"}}\n"
+            )
+        };
+        let temp = tempdir().expect("tempdir");
+        let parent = temp.path().join(format!("{PARENT}.jsonl"));
+        let fork = temp.path().join(format!("{FORK}.jsonl"));
+        let fork_sidecar = temp.path().join(FORK);
+        std::fs::create_dir_all(fork_sidecar.join("tool-results")).expect("sidecar");
+        let inherited = format!(
+            "{}{}",
+            record(PARENT, 0, "Start the work"),
+            record(PARENT, 1, "Keep going")
+        );
+        std::fs::write(&parent, &inherited).expect("write parent");
+        // The fork copies the parent's records, then continues under its own id.
+        std::fs::write(
+            &fork,
+            format!(
+                "{inherited}{}{}",
+                record(FORK, 2, "Try another approach"),
+                record(FORK, 3, "Finish it")
+            ),
+        )
+        .expect("write fork");
+
+        let mut sessions = scan_sessions_in_root(temp.path(), &mut ScanStatus::default());
+        sessions.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+        let ids: Vec<_> = sessions.iter().map(|s| s.session_id.as_str()).collect();
+        assert_eq!(ids, [PARENT, FORK]);
+        let fork_meta = &sessions[1];
+        assert_eq!(fork_meta.source_path.as_deref(), fork.to_str());
+        let resume = fork_meta.resume_command.as_deref().unwrap();
+        assert!(resume.contains(FORK), "{resume}");
+        assert!(!resume.contains(PARENT), "{resume}");
+        assert_eq!(
+            sessions[0].resume_command.as_deref(),
+            Some(format!("claude --resume {PARENT}").as_str())
+        );
+
+        // Qoder reuses `scan_session_file`, whose id still comes from the first record.
+        let qoder_view = scan_session_file(&fork).unwrap().unwrap();
+        assert_eq!(qoder_view.session_id, PARENT);
+
+        let err = delete_session(temp.path(), &fork, PARENT).unwrap_err();
+        assert!(err.contains("mismatch"), "{err}");
+        assert!(fork.exists() && fork_sidecar.exists());
+
+        delete_session(temp.path(), &fork, FORK).expect("delete fork");
+        assert!(!fork.exists());
+        assert!(!fork_sidecar.exists());
+        assert!(parent.exists());
     }
 
     #[test]
