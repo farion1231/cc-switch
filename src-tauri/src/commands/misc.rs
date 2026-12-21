@@ -694,11 +694,11 @@ pub async fn get_tool_installation_updates(
                     latest_version.as_deref(),
                 ) {
                     (Some(plan), Some(current), Some(target))
-                        if plan.source == "npm"
+                        if matches!(plan.source.as_str(), "npm" | "pnpm")
                             && tool_version::compare_semver(current, target)
                                 == Some(std::cmp::Ordering::Less) =>
                     {
-                        tool_node_requirement::selected_npm_update_node_gap(
+                        tool_node_requirement::selected_node_update_node_gap(
                             client,
                             tool,
                             PathBuf::from(&install.path),
