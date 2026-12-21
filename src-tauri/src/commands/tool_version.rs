@@ -194,6 +194,19 @@ pub(super) async fn get_single_tool_version_impl(
             }
             let launcher = locate_default_tool(&tool, deadline).ok()?;
             let real = std::fs::canonicalize(&launcher).ok()?;
+            // NVM for Windows 2.x 的代理查不到 npm 包信息，按它转发到的那处查（#10710）。
+            #[cfg(target_os = "windows")]
+            if nvm_windows_proxy_root(&launcher, &real).is_some() {
+                if let Some(target) = nvm_windows_proxy_target(
+                    &tool,
+                    &launcher,
+                    &real,
+                    &build_tool_search_paths(&tool),
+                ) {
+                    let real = std::fs::canonicalize(&target).ok()?;
+                    return Some((target, real));
+                }
+            }
             Some((launcher, real))
         })
         .await
@@ -237,12 +250,15 @@ pub(super) async fn get_single_tool_version_impl(
         }
     }
     let local = local_version.as_deref();
-    let (manual_update_only, update_check_supported) = if wsl_distro.is_some() {
+    // `npm_prerelease_manual` is held apart: a newer prerelease found below can lift it.
+    let (manual_update_only, npm_prerelease_manual, update_check_supported) = if wsl_distro
+        .is_some()
+    {
         let manual = tool == "opencode"
             && opencode_manual_update_for_version(&env_type, local, || {
                 opencode_install_path(&env_type, wsl_distro.as_deref(), wsl_shell, wsl_shell_flag)
             });
-        (manual, true)
+        (manual, false, true)
     } else if let Some((launcher, real)) = location.clone() {
         let tool_owned = tool.to_owned();
         let env_owned = env_type.clone();
@@ -257,25 +273,22 @@ pub(super) async fn get_single_tool_version_impl(
                 && tool_documents_install_channel(&tool_owned, source, &env_owned);
             let manual = documented_unmanaged
                 || (!unmanaged_external
-                    && (npm_prerelease_requires_manual_update(
-                        &tool_owned,
-                        &launcher,
-                        &real,
-                        local_ref,
-                    ) || (tool_owned == "opencode"
-                        && opencode_manual_update_for_version(&env_owned, local_ref, || {
-                            Some((launcher.clone(), real.clone()))
-                        })
-                        && (tool_documents_install_channel("opencode", source, &env_owned)
-                            || (env_owned == "linux" && source == "system")))));
+                    && tool_owned == "opencode"
+                    && opencode_manual_update_for_version(&env_owned, local_ref, || {
+                        Some((launcher.clone(), real.clone()))
+                    })
+                    && (tool_documents_install_channel("opencode", source, &env_owned)
+                        || (env_owned == "linux" && source == "system")));
+            let npm_prerelease_manual = !unmanaged_external
+                && npm_prerelease_requires_manual_update(&tool_owned, &launcher, &real, local_ref);
             let supported =
                 installation_supports_update_check(&tool_owned, &launcher, &real, local_ref);
-            (manual, supported)
+            (manual, npm_prerelease_manual, supported)
         })
         .await
-        .unwrap_or((false, false))
+        .unwrap_or((false, false, false))
     } else {
-        (false, false)
+        (false, false, false)
     };
     let latest_version = if desktop_managed || local.is_none() || !update_check_supported {
         None
@@ -286,6 +299,10 @@ pub(super) async fn get_single_tool_version_impl(
     } else {
         None
     };
+
+    // The update plan pins a newer prerelease exactly, so it stays on the channel.
+    let manual_update_only = manual_update_only
+        || (npm_prerelease_manual && !pinned_prerelease_update(local, latest_version.as_deref()));
 
     let npm_package = location
         .as_ref()
@@ -346,7 +363,7 @@ async fn wsl_latest_version(
             if package == OPENCODE_V2_NPM_PACKAGE {
                 fetch_opencode_v2_npm_with_fallback(client, local).await
             } else {
-                hedge_with_fallback(
+                prefer_primary_with_late_fallback(
                     fetch_npm_latest_for_tool(client, package, tool, local),
                     || async move {
                         drop_latest_behind_local(
@@ -1023,6 +1040,75 @@ where
         .flatten()
 }
 
+/// 主源优先、兜底后台预取：主源完整保留 `total_timeout`（绝不提前截断，避免慢网络下
+/// 误切滞后兜底或 npm 尚未同步版本引发 ETARGET）。仅当主源快速返回 `None` 时立即执行兜底；
+/// 若主源在 `prefetch_delay`（与 hedge 一致为 2s）后仍未返回，则在后台预取兜底但仍继续等待主源，
+/// 只有在主源返回 `None` 或总超时耗尽时才采用已预取的兜底结果，总耗时仍受 `total_timeout` 封顶。
+async fn prefer_primary_with_late_fallback<P, F, FutF>(
+    primary: P,
+    fallback: F,
+    prefetch_delay: std::time::Duration,
+    total_timeout: std::time::Duration,
+) -> Option<String>
+where
+    P: std::future::Future<Output = Option<String>>,
+    F: FnOnce() -> FutF,
+    FutF: std::future::Future<Output = Option<String>>,
+{
+    tokio::pin!(primary);
+    let total_sleep = tokio::time::sleep(total_timeout);
+    tokio::pin!(total_sleep);
+    let prefetch_sleep = tokio::time::sleep(prefetch_delay.min(total_timeout));
+    tokio::pin!(prefetch_sleep);
+
+    tokio::select! {
+        biased;
+        res = &mut primary => {
+            if res.is_some() {
+                return res;
+            }
+            return tokio::select! {
+                biased;
+                res = fallback() => res,
+                _ = &mut total_sleep => None,
+            };
+        }
+        _ = &mut total_sleep => return None,
+        _ = &mut prefetch_sleep => {}
+    }
+
+    let fallback_fut = fallback();
+    tokio::pin!(fallback_fut);
+    let mut fallback_done = false;
+    let mut fallback_result: Option<String> = None;
+
+    loop {
+        tokio::select! {
+            biased;
+            res = &mut primary => {
+                if res.is_some() {
+                    return res;
+                }
+                if fallback_done {
+                    return fallback_result;
+                }
+                return tokio::select! {
+                    biased;
+                    res = &mut fallback_fut => res,
+                    _ = &mut total_sleep => None,
+                };
+            }
+            res = &mut fallback_fut, if !fallback_done => {
+                fallback_done = true;
+                fallback_result = res;
+            }
+            _ = &mut total_sleep => {
+                return fallback_result;
+            }
+        }
+    }
+}
+
 /// 从 npm dist-tags 中提取非预发布的稳定 `latest` 版本，供各原生安装渠道作为兜底。
 fn stable_npm_latest_from_dist_tags(
     dist_tags: &serde_json::Map<String, serde_json::Value>,
@@ -1185,7 +1271,7 @@ async fn fetch_opencode_v2_npm_with_fallback(
     client: &reqwest::Client,
     local: Option<&str>,
 ) -> Option<String> {
-    hedge_with_fallback(
+    prefer_primary_with_late_fallback(
         fetch_npm_latest_for_tool(client, OPENCODE_V2_NPM_PACKAGE, "opencode", local),
         || async move { drop_latest_behind_local(fetch_opencode_v2_release(client).await, local) },
         LATEST_PROBE_HEDGE_DELAY,
@@ -1358,29 +1444,20 @@ fn drop_latest_behind_local(latest: Option<String>, local_version: Option<&str>)
     (!local_leads).then_some(latest)
 }
 
-/// Hermes 的 PyPI 包已停更于 0.19.0，不能让它在 2s 优先窗口抢跑覆盖较慢的 GitHub 新版；
-/// 仅在 GitHub 失败或超时（留出余量，总耗时仍受 `LATEST_PROBE_TIMEOUT` 封顶）时回退 PyPI。
-const HERMES_GITHUB_PRIMARY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-
 async fn fetch_hermes_latest_version(
     client: &reqwest::Client,
     local_version: Option<&str>,
 ) -> Option<String> {
-    tokio::time::timeout(LATEST_PROBE_TIMEOUT, async move {
-        if let Ok(Some(version)) = tokio::time::timeout(
-            HERMES_GITHUB_PRIMARY_TIMEOUT,
-            fetch_github_latest_version(client, "NousResearch/hermes-agent"),
-        )
-        .await
-        {
-            return Some(version);
-        }
-        let pypi = fetch_pypi_latest_version(client, "hermes-agent").await;
-        drop_latest_behind_local(pypi, local_version)
-    })
+    prefer_primary_with_late_fallback(
+        fetch_github_latest_version(client, "NousResearch/hermes-agent"),
+        || async move {
+            let pypi = fetch_pypi_latest_version(client, "hermes-agent").await;
+            drop_latest_behind_local(pypi, local_version)
+        },
+        LATEST_PROBE_HEDGE_DELAY,
+        LATEST_PROBE_TIMEOUT,
+    )
     .await
-    .ok()
-    .flatten()
 }
 
 /// Helper function to fetch latest version from PyPI
@@ -2861,5 +2938,121 @@ mod tests {
             .as_deref(),
             Some("1.0.130")
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn prefer_primary_with_late_fallback_never_preempts_slow_primary() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        // Fast primary (< 2s) skips fallback completely.
+        let fallback_called = AtomicBool::new(false);
+        let fast = prefer_primary_with_late_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                Some("2.6.1".to_string())
+            },
+            || {
+                fallback_called.store(true, Ordering::SeqCst);
+                async { Some("2.7.0".to_string()) }
+            },
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
+        )
+        .await;
+        assert_eq!(fast.as_deref(), Some("2.6.1"));
+        assert!(!fallback_called.load(Ordering::SeqCst));
+
+        // Slow primary (12s, within 15s total budget) still wins even though fallback finishes at 2.2s.
+        let start = tokio::time::Instant::now();
+        let slow_primary = prefer_primary_with_late_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(12)).await;
+                Some("1.0.6".to_string())
+            },
+            || async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                Some("0.19.0".to_string())
+            },
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
+        )
+        .await;
+        assert_eq!(slow_primary.as_deref(), Some("1.0.6"));
+        assert_eq!(start.elapsed(), Duration::from_secs(12));
+
+        // Fast failure immediately falls back.
+        let start = tokio::time::Instant::now();
+        let fast_fail = prefer_primary_with_late_fallback(
+            async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                None
+            },
+            || async {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                Some("2.6.1".to_string())
+            },
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
+        )
+        .await;
+        assert_eq!(fast_fail.as_deref(), Some("2.6.1"));
+        assert_eq!(start.elapsed(), Duration::from_millis(300));
+
+        // Primary stalled beyond 15s still gets a slow fallback (> 5s, e.g. 8s) because
+        // background prefetch starts at 2s (finishing at 10s, well within the 15s budget).
+        let start = tokio::time::Instant::now();
+        let stalled_primary = prefer_primary_with_late_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Some("1.0.6".to_string())
+            },
+            || async {
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                Some("2.6.1".to_string())
+            },
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
+        )
+        .await;
+        assert_eq!(stalled_primary.as_deref(), Some("2.6.1"));
+        assert_eq!(start.elapsed(), Duration::from_secs(15));
+
+        // Primary failing at 5s reuses the in-flight fallback started at 2s (finishing at 10s,
+        // not 5s + 8s = 13s).
+        let start = tokio::time::Instant::now();
+        let late_fail = prefer_primary_with_late_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                None
+            },
+            || async {
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                Some("2.6.1".to_string())
+            },
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
+        )
+        .await;
+        assert_eq!(late_fail.as_deref(), Some("2.6.1"));
+        assert_eq!(start.elapsed(), Duration::from_secs(10));
+
+        // Both stalled beyond 15s return None at 15s.
+        let start = tokio::time::Instant::now();
+        let both_stalled = prefer_primary_with_late_fallback(
+            async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Some("1.0.6".to_string())
+            },
+            || async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Some("0.19.0".to_string())
+            },
+            LATEST_PROBE_HEDGE_DELAY,
+            LATEST_PROBE_TIMEOUT,
+        )
+        .await;
+        assert_eq!(both_stalled, None);
+        assert_eq!(start.elapsed(), Duration::from_secs(15));
     }
 }

@@ -5,6 +5,7 @@
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::proxy::usage::calculator::ModelPricing;
+use crate::proxy::usage::peak_pricing::{self, PeakTier};
 use crate::services::sql_helpers::{
     fresh_input_sql, real_total_tokens_sql, INPUT_TOKEN_SEMANTICS_FRESH,
     INPUT_TOKEN_SEMANTICS_LEGACY, INPUT_TOKEN_SEMANTICS_TOTAL,
@@ -371,6 +372,11 @@ pub struct RequestLogDetail {
     pub model: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
+    /// Codex 加价档位：`fast` / `long_context`，逗号分隔；DeepSeek 峰谷：`peak` / `off_peak`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pricing_tier: Option<String>,
     pub cost_multiplier: String,
     pub input_tokens: u32,
     pub output_tokens: u32,
@@ -399,19 +405,20 @@ pub struct RequestLogDetail {
     pub pricing_model: Option<String>,
 }
 
-/// 把 27 列的查询结果映射为 `RequestLogDetail`。
+/// 把 29 列的查询结果映射为 `RequestLogDetail`。
 ///
-/// 调用方的 SELECT **必须**按以下顺序返回 27 列：
+/// 调用方的 SELECT **必须**按以下顺序返回 29 列：
 /// `request_id, provider_id, provider_name, app_type, model, request_model,
 ///  cost_multiplier, input_tokens, output_tokens, cache_read_tokens,
 ///  cache_creation_tokens, input_cost_usd, output_cost_usd, cache_read_cost_usd,
 ///  cache_creation_cost_usd, total_cost_usd, is_streaming, latency_ms,
 ///  first_token_ms, duration_ms, status_code, error_message, created_at,
-///  data_source, pricing_model, input_token_semantics, fresh_input_sql(..)`
+///  data_source, pricing_model, input_token_semantics, fresh_input_sql(..),
+///  reasoning_effort, pricing_tier`
 ///
 /// 不需要 provider_name 时（如 backfill）SELECT `NULL AS provider_name` 占位即可。
 fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<RequestLogDetail> {
-    Ok(RequestLogDetail {
+    Ok(with_legacy_pricing_tier(RequestLogDetail {
         request_id: row.get(0)?,
         provider_id: row.get(1)?,
         provider_name: row.get(2)?,
@@ -441,7 +448,38 @@ fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reques
         pricing_model: row.get(24)?,
         input_token_semantics: row.get::<_, i64>(25)?,
         fresh_input_tokens: row.get::<_, i64>(26)? as u32,
-    })
+        reasoning_effort: row.get(27)?,
+        pricing_tier: row.get(28)?,
+    }))
+}
+
+/// 重算费用时的 SELECT 列：同 [`row_to_request_log_detail`] 的顺序，不联查供应商。
+fn backfill_columns(fresh_input: &str) -> String {
+    format!(
+        "request_id, provider_id, NULL AS provider_name, app_type, model, request_model,
+         cost_multiplier, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+         input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd,
+         total_cost_usd, is_streaming, latency_ms, first_token_ms, duration_ms, status_code,
+         error_message, created_at, data_source, pricing_model, input_token_semantics,
+         {fresh_input} AS fresh_input_tokens, reasoning_effort, pricing_tier"
+    )
+}
+
+/// 档位列出现之前导入的 Codex 会话行没有标签，按同样的条件补出来：会话导入的倍率
+/// 只来自 Fast（×2），长上下文只看模型和含缓存的输入量。路由的旧行分不清 Fast
+/// 和供应商倍率，也不能确定写入时已按长上下文计价，不推断。
+fn with_legacy_pricing_tier(mut detail: RequestLogDetail) -> RequestLogDetail {
+    if detail.pricing_tier.is_none() && detail.data_source.as_deref() == Some("codex_session") {
+        let fast = detail.cost_multiplier.parse::<f64>().ok() == Some(2.0);
+        detail.pricing_tier = crate::proxy::usage::codex_pricing::pricing_tier(
+            &detail.app_type,
+            &detail.model,
+            fast,
+            detail.input_tokens,
+        )
+        .map(str::to_string);
+    }
+    detail
 }
 
 /// SQL fragment: resolve provider_name with fallback for session-based entries.
@@ -2278,7 +2316,8 @@ impl Database {
                     l.input_cost_usd, l.output_cost_usd, l.cache_read_cost_usd, l.cache_creation_cost_usd, l.total_cost_usd,
                     l.is_streaming, l.latency_ms, l.first_token_ms, l.duration_ms,
                     l.status_code, l.error_message, l.created_at, l.data_source, l.pricing_model,
-                    l.input_token_semantics, {logs_fresh_input} AS fresh_input_tokens
+                    l.input_token_semantics, {logs_fresh_input} AS fresh_input_tokens,
+                    l.reasoning_effort, l.pricing_tier
              FROM proxy_request_logs l
              LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
              {where_clause}
@@ -2323,7 +2362,8 @@ impl Database {
                     l.input_cost_usd, l.output_cost_usd, l.cache_read_cost_usd, l.cache_creation_cost_usd, l.total_cost_usd,
                     l.is_streaming, l.latency_ms, l.first_token_ms, l.duration_ms,
                     l.status_code, l.error_message, l.created_at, l.data_source, l.pricing_model,
-                    l.input_token_semantics, {detail_fresh_input} AS fresh_input_tokens
+                    l.input_token_semantics, {detail_fresh_input} AS fresh_input_tokens,
+                    l.reasoning_effort, l.pricing_tier
              FROM proxy_request_logs l
              LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
              WHERE l.request_id = ?"
@@ -2363,15 +2403,9 @@ impl Database {
         only_model_id: Option<&str>,
     ) -> Result<u64, AppError> {
         let fresh_input = fresh_input_sql("");
+        let columns = backfill_columns(&fresh_input);
         let base_sql = format!(
-            "SELECT request_id, provider_id, NULL AS provider_name, app_type, model, request_model,
-                        cost_multiplier,
-                        input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                        input_cost_usd, output_cost_usd, cache_read_cost_usd,
-                        cache_creation_cost_usd, total_cost_usd, is_streaming, latency_ms,
-                        first_token_ms, duration_ms, status_code, error_message, created_at,
-                        data_source, pricing_model, input_token_semantics,
-                        {fresh_input} AS fresh_input_tokens
+            "SELECT {columns}
              FROM proxy_request_logs
              WHERE CAST(total_cost_usd AS REAL) <= 0
                AND (input_tokens > 0 OR output_tokens > 0
@@ -2450,9 +2484,76 @@ impl Database {
             return Ok(false);
         }
 
-        let mut pricing = match Self::get_log_model_pricing_cached(conn, pricing_cache, log)? {
-            Some(info) => info,
-            None => return Ok(false),
+        // 单价全为 0（免费模型）时算出来仍是 0，写回去下次照样当缺价，只是白白 UPDATE。
+        match Self::reprice_log(conn, log, multiplier, pricing_cache)? {
+            Some(total) if !total.is_zero() => {}
+            _ => return Ok(false),
+        }
+        Self::store_log_costs(conn, log)?;
+        Ok(true)
+    }
+
+    /// 会话日志刚写入或补全的一行，供应商分峰谷时按这次请求所在的时段重算费用，并记下是哪
+    /// 一档。各个导入器都按价格表原价入库，入库后调一次这里；客户端自己报了费用的行不要调。
+    ///
+    /// 已经有档位的行（补全流式中间值）沿用原来那档，不重新判断。调用方持有连接锁。
+    ///
+    /// - `provider`：日志里记着、但没有写进 `provider_id` 列的供应商
+    /// - `started_at`：请求开始的时间（Unix 秒）；`created_at` 记的是结束时间时传 `None`，
+    ///   用它减去耗时
+    pub(crate) fn apply_session_peak_pricing(
+        conn: &Connection,
+        request_id: &str,
+        model: &str,
+        provider: Option<&str>,
+        started_at: Option<i64>,
+    ) -> Result<(), AppError> {
+        if !peak_pricing::has_peak_hours(model) {
+            return Ok(());
+        }
+        let fresh_input = fresh_input_sql("");
+        let log = conn
+            .prepare_cached(&format!(
+                "SELECT {} FROM proxy_request_logs
+                 WHERE request_id = ?1 AND data_source <> 'proxy'",
+                backfill_columns(&fresh_input)
+            ))?
+            .query_row([request_id], row_to_request_log_detail)
+            .optional()?;
+        let Some(mut log) = log else {
+            return Ok(());
+        };
+        let tier = match PeakTier::parse(log.pricing_tier.as_deref()) {
+            Some(tier) => tier,
+            None => {
+                let started_at =
+                    started_at.unwrap_or(log.created_at - (log.latency_ms / 1000) as i64);
+                let provider = provider.unwrap_or(&log.provider_id);
+                match peak_pricing::session_tier(conn, &log.app_type, provider, model, started_at)?
+                {
+                    Some(tier) => tier,
+                    None => return Ok(()),
+                }
+            }
+        };
+        log.pricing_tier = Some(tier.as_str().to_string());
+        let multiplier = rust_decimal::Decimal::from_str(&log.cost_multiplier)
+            .unwrap_or(rust_decimal::Decimal::ONE);
+        // 查不到价格也要记下档位：以后补上价格，回填按它重算
+        Self::reprice_log(conn, &mut log, multiplier, &mut HashMap::new())?;
+        Self::store_log_costs(conn, &log)
+    }
+
+    /// 按价格表和这一行的档位重算五项费用，写进 `log`；查不到价格返回 `None`。
+    fn reprice_log(
+        conn: &Connection,
+        log: &mut RequestLogDetail,
+        multiplier: rust_decimal::Decimal,
+        pricing_cache: &mut HashMap<String, ModelPricing>,
+    ) -> Result<Option<rust_decimal::Decimal>, AppError> {
+        let Some(mut pricing) = Self::get_log_model_pricing_cached(conn, pricing_cache, log)?
+        else {
+            return Ok(None);
         };
 
         let million = rust_decimal::Decimal::from(1_000_000u64);
@@ -2474,6 +2575,9 @@ impl Database {
             model,
             log.input_tokens,
         );
+        if let Some(tier) = PeakTier::parse(log.pricing_tier.as_deref()) {
+            peak_pricing::adjust(&mut pricing, model, tier);
+        }
 
         // 与 CostCalculator::calculate_for_app 保持一致的计算逻辑：
         // 1. 历史 cache-inclusive 行只包含 cache read；新 total 行还包含 cache write。
@@ -2507,10 +2611,6 @@ impl Database {
         // 总成本 = 基础成本之和 × 倍率
         let base_total = input_cost + output_cost + cache_read_cost + cache_creation_cost;
         let total_cost = base_total * multiplier;
-        // 单价全为 0（免费模型）时算出来仍是 0，写回去下次照样当缺价，只是白白 UPDATE。
-        if total_cost.is_zero() {
-            return Ok(false);
-        }
 
         // 至少 6 位小数、不截断：只存 6 位会把极小额（几个 token、低倍率）写成 0，
         // 下次读取又被当成缺价重算。界面显示时再舍入。
@@ -2527,27 +2627,31 @@ impl Database {
         log.cache_read_cost_usd = cost_string(cache_read_cost);
         log.cache_creation_cost_usd = cost_string(cache_creation_cost);
         log.total_cost_usd = cost_string(total_cost);
+        Ok(Some(total_cost))
+    }
 
+    fn store_log_costs(conn: &Connection, log: &RequestLogDetail) -> Result<(), AppError> {
         conn.execute(
             "UPDATE proxy_request_logs
              SET input_cost_usd = ?1,
                  output_cost_usd = ?2,
                  cache_read_cost_usd = ?3,
                  cache_creation_cost_usd = ?4,
-                 total_cost_usd = ?5
-             WHERE request_id = ?6",
+                 total_cost_usd = ?5,
+                 pricing_tier = ?6
+             WHERE request_id = ?7",
             params![
                 log.input_cost_usd,
                 log.output_cost_usd,
                 log.cache_read_cost_usd,
                 log.cache_creation_cost_usd,
                 log.total_cost_usd,
+                log.pricing_tier,
                 log.request_id
             ],
         )
         .map_err(|e| AppError::Database(format!("更新请求成本失败: {e}")))?;
-
-        Ok(true)
+        Ok(())
     }
 
     fn get_model_pricing_cached(
@@ -3032,11 +3136,12 @@ fn model_pricing_candidates(model_id: &str) -> Vec<PricingCandidate> {
                 allow_prefix_match: false,
             });
         }
-        // AGY records some Hydrogen generations as `gemini-4-hydrogen-tiered[-<effort>]`.
-        // FIFO keeps exact variant prices ahead of this exact-only base estimate.
-        if candidate == "gemini-4-hydrogen-tiered" {
+        // AGY's `flash` / `pro` subagents record `gemini-4-hydrogen-tiered-<effort>` and
+        // `gemini-helium-tiered-<effort>`. FIFO keeps exact variant prices ahead of this
+        // exact-only base estimate.
+        if let Some(base) = known_tiered_base(&candidate) {
             queue.push_back(PricingCandidate {
-                model_id: "gemini-4-hydrogen".to_string(),
+                model_id: base.to_string(),
                 allow_prefix_match: false,
             });
         }
@@ -3253,7 +3358,7 @@ fn strip_statistics_tiered_suffix(model_id: &str) -> Option<&str> {
     let tail = model_id.rsplit_once('/').map_or(model_id, |(_, r)| r);
     let lower_tail = tail.to_ascii_lowercase();
     let normalized_tail = strip_known_model_namespace(&lower_tail).unwrap_or(lower_tail);
-    let is_known_tiered = normalized_tail == "gemini-4-hydrogen-tiered"
+    let is_known_tiered = known_tiered_base(&normalized_tail).is_some()
         || strip_gemini_flash_tiered_suffix(&normalized_tail).is_some();
     is_known_tiered.then_some(stripped)
 }
@@ -3272,6 +3377,15 @@ fn reasoning_tier_merge_targets(model_id: &str) -> Vec<&str> {
         targets.push(base_after_tiered);
     }
     targets
+}
+
+/// Base model of AGY's `-tiered` IDs that carry no `-flash` (exact IDs only).
+fn known_tiered_base(model_id: &str) -> Option<&'static str> {
+    match model_id {
+        "gemini-4-hydrogen-tiered" => Some("gemini-4-hydrogen"),
+        "gemini-helium-tiered" => Some("gemini-helium"),
+        _ => None,
+    }
 }
 
 fn strip_gemini_flash_tiered_suffix(model_id: &str) -> Option<String> {
@@ -3337,8 +3451,9 @@ fn strip_claude_thinking_suffix(model_id: &str) -> Option<String> {
 fn should_try_pricing_prefix_match(model_id: &str) -> bool {
     if matches!(
         model_id,
-        "gemini-4-hydrogen-tiered" | "gemini-4-hydrogen-orchestrator" | "gemini-flash-worker-agy"
-    ) || strip_gemini_flash_tiered_suffix(model_id).is_some()
+        "gemini-4-hydrogen-orchestrator" | "gemini-flash-worker-agy"
+    ) || known_tiered_base(model_id).is_some()
+        || strip_gemini_flash_tiered_suffix(model_id).is_some()
     {
         return false;
     }

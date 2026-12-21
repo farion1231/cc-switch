@@ -2895,3 +2895,78 @@ fn copilot_windows_msi_is_classified_as_msi() {
         "msi"
     );
 }
+
+#[test]
+fn nvm_windows_proxy_resolves_to_its_single_install() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().canonicalize().expect("canonical tempdir");
+    let shim = root.join(".shim");
+    let version = root.join("installs").join("v26.13.1");
+    std::fs::create_dir_all(&shim).expect("shim dir");
+    std::fs::create_dir_all(&version).expect("version dir");
+    std::fs::write(root.join("proxy.exe"), b"nvm proxy").expect("proxy");
+    let proxy = shim.join("opencode.exe");
+    std::fs::write(&proxy, b"nvm proxy").expect("proxy copy");
+    let npm = tool_executable_candidates("opencode", &version).remove(0);
+    std::fs::write(&npm, b"@echo off").expect("npm shim");
+    let search_paths = vec![shim.clone(), version.clone()];
+
+    // The only install belongs to a Node version that is not in use.
+    assert_eq!(
+        nvm_windows_proxy_target("opencode", &proxy, &proxy, std::slice::from_ref(&shim)),
+        None
+    );
+
+    let mut path_default = Some(proxy.clone());
+    let (path, real) = resolve_nvm_windows_proxy_install(
+        "opencode",
+        proxy.clone(),
+        proxy.clone(),
+        &search_paths,
+        &mut path_default,
+    );
+    assert_eq!(path, npm);
+    assert_eq!(real, npm);
+    assert_eq!(path_default, Some(npm.clone()));
+
+    // Another tool installed only in some other place keeps its proxy.
+    assert_eq!(
+        nvm_windows_proxy_target("codex", &proxy, &proxy, &search_paths),
+        None
+    );
+
+    // Two Node versions with the tool: which one the proxy runs is unknown.
+    let other = root.join("installs").join("v24.0.0");
+    std::fs::create_dir_all(&other).expect("other version");
+    let other_npm = tool_executable_candidates("opencode", &other).remove(0);
+    std::fs::write(&other_npm, b"@echo off").expect("other npm shim");
+    let mut path_default = Some(proxy.clone());
+    let (path, _) = resolve_nvm_windows_proxy_install(
+        "opencode",
+        proxy.clone(),
+        proxy.clone(),
+        &search_paths,
+        &mut path_default,
+    );
+    assert_eq!(path, proxy);
+    assert_eq!(path_default, Some(proxy.clone()));
+    std::fs::remove_file(&other_npm).expect("remove other npm shim");
+
+    // A real binary that merely sits next to an nvm root is not a proxy.
+    std::fs::write(&proxy, b"real opencode").expect("real binary");
+    assert_eq!(
+        nvm_windows_proxy_target("opencode", &proxy, &proxy, &search_paths),
+        None
+    );
+    std::fs::write(&proxy, b"nvm proxy").expect("proxy copy");
+    let launcher = shim.join("opencode.cmd");
+    std::fs::write(&launcher, b"nvm proxy").expect("non-exe copy");
+    assert_eq!(
+        nvm_windows_proxy_target("opencode", &launcher, &launcher, &search_paths),
+        None
+    );
+    assert_eq!(
+        nvm_windows_proxy_target("opencode", &proxy, &proxy, &search_paths),
+        Some(npm)
+    );
+}

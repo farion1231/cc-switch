@@ -2784,6 +2784,14 @@ fn locate_tool_installations(
                 &mut path_default,
                 CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
             );
+            #[cfg(target_os = "windows")]
+            let (tool_path, real) = resolve_nvm_windows_proxy_install(
+                tool,
+                tool_path,
+                real,
+                &search_paths,
+                &mut path_default,
+            );
             if only_path.is_some_and(|path| path != tool_path) || !seen.insert(real.clone()) {
                 continue;
             }
@@ -2804,6 +2812,85 @@ fn locate_tool_installations(
     // PATH 默认那处排最前，UI 一眼看到"命令行默认用的是哪处"。
     installs.sort_by_key(|i| std::cmp::Reverse(i.is_path_default));
     (installs, path_default)
+}
+
+/// NVM for Windows 2.x 的 shim 模式给每个全局 CLI 在 `<nvm>\.shim`（PATH 上是指向它的
+/// `.nodejs` 目录联接）放一份 `<nvm>\proxy.exe` 的拷贝，运行时转发到某个
+/// `<nvm>\installs\v<版本>` 下的真实入口。拷贝不是软链，canonicalize 去不了重，于是和
+/// npm 入口算成两处安装（#10710）。返回这类代理所属的 nvm 根目录；只认与根目录
+/// `proxy.exe` 逐字节相同的 `.exe`，其它文件一律不算。
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn nvm_windows_proxy_root(launcher: &Path, real: &Path) -> Option<std::path::PathBuf> {
+    const MAX_PROXY_BYTES: u64 = 64 * 1024 * 1024;
+    if !launcher
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return None;
+    }
+    // 从入口（`.nodejs\x.exe`）而不是真身取根目录：真身带 `\\?\` 前缀，拼出的
+    // `installs` 入口会原样进界面和探测命令。
+    let root = launcher.parent()?.parent()?;
+    let proxy = root.join("proxy.exe");
+    let len = std::fs::metadata(real).ok()?.len();
+    if len == 0 || len > MAX_PROXY_BYTES || std::fs::metadata(&proxy).ok()?.len() != len {
+        return None;
+    }
+    (std::fs::read(real).ok()? == std::fs::read(&proxy).ok()?).then(|| root.to_path_buf())
+}
+
+/// 代理转发到的真实入口：nvm 根目录 `installs` 下恰好只有一个版本装了该工具（和搜索
+/// 目录一样 `.cmd` 优先），且那个版本目录就在搜索目录里（PATH 或当前 Node 的
+/// `npm prefix -g`，即正在用的版本）时取那处，路径按搜索目录的写法返回。多个 Node 版本
+/// 各装了一份、或装了的版本不是正在用的版本时，无从确认代理转发到哪里（还会按
+/// `.nvmrc` 变），返回 None，代理照旧单独列出。
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn nvm_windows_proxy_target(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+    search_paths: &[std::path::PathBuf],
+) -> Option<std::path::PathBuf> {
+    let root = nvm_windows_proxy_root(launcher, real)?;
+    let mut targets = std::fs::read_dir(root.join("installs"))
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|dir| dir.is_dir())
+        .filter_map(|dir| {
+            tool_executable_candidates(tool, &dir)
+                .into_iter()
+                .find(|path| path.is_file())
+        });
+    let target = match (targets.next(), targets.next()) {
+        (Some(target), None) => target,
+        _ => return None,
+    };
+    let version_dir = std::fs::canonicalize(target.parent()?).ok()?;
+    let dir = search_paths
+        .iter()
+        .find(|dir| std::fs::canonicalize(dir).ok().as_ref() == Some(&version_dir))?;
+    Some(dir.join(target.file_name()?))
+}
+
+/// 把 NVM for Windows 2.x 的代理换成它转发到的真实入口再去重（同 mise shim，#9515），
+/// 命令行默认入口若是代理也一并换掉。不是代理或判断不了时原样返回。
+#[cfg(any(target_os = "windows", test))]
+fn resolve_nvm_windows_proxy_install(
+    tool: &str,
+    tool_path: std::path::PathBuf,
+    real: std::path::PathBuf,
+    search_paths: &[std::path::PathBuf],
+    path_default: &mut Option<std::path::PathBuf>,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let Some(target) = nvm_windows_proxy_target(tool, &tool_path, &real, search_paths) else {
+        return (tool_path, real);
+    };
+    let target_real = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+    if path_default.as_ref() == Some(&real) {
+        *path_default = Some(target_real.clone());
+    }
+    (target, target_real)
 }
 
 /// 枚举工具在系统中的所有安装（不短路），并对每个去重后的真实可执行文件都跑一次

@@ -69,6 +69,60 @@ describe("RequestDetailPanel", () => {
     await waitFor(() => expect(copyTextMock).toHaveBeenCalledWith(longId));
   });
 
+  it.each([
+    { reasoningEffort: "high", expected: "high" },
+    { reasoningEffort: "none", expected: "none" },
+    { reasoningEffort: null, expected: "—" },
+    { reasoningEffort: undefined, expected: "—" },
+  ])(
+    "shows recorded reasoning effort $reasoningEffort in the details",
+    ({ reasoningEffort, expected }) => {
+      renderWith(log({ reasoningEffort }));
+
+      const label = screen.getByText("usage.reasoningEffort");
+      expect(label.nextElementSibling).toHaveTextContent(expected);
+    },
+  );
+
+  it("splits Fast and long context out of the provider multiplier", () => {
+    renderWith(
+      log({
+        appType: "codex",
+        costMultiplier: "3",
+        pricingTier: "fast,long_context",
+      }),
+    );
+
+    const value = (label: string) => screen.getByText(label).nextElementSibling;
+    expect(value("usage.fastMode")).toHaveTextContent("×2");
+    expect(value("usage.longContext")).toHaveTextContent(
+      "usage.longContextRate",
+    );
+    expect(value("usage.costMultiplier")).toHaveTextContent("×1.5");
+  });
+
+  it("shows Fast alone without a multiplier row when the provider adds none", () => {
+    renderWith(
+      log({ appType: "codex", costMultiplier: "2", pricingTier: "fast" }),
+    );
+
+    expect(screen.getByText("usage.fastMode")).toBeInTheDocument();
+    expect(screen.queryByText("usage.costMultiplier")).toBeNull();
+    expect(screen.queryByText("usage.longContext")).toBeNull();
+  });
+
+  it.each([
+    ["peak", "usage.peakPrice"],
+    ["off_peak", "usage.offPeakPrice"],
+  ])("names the DeepSeek price period (%s)", (pricingTier, expected) => {
+    renderWith(log({ model: "deepseek-v4.1-flash", pricingTier }));
+
+    expect(
+      screen.getByText("usage.pricePeriod").nextElementSibling,
+    ).toHaveTextContent(expected);
+    expect(screen.queryByText("usage.longContext")).toBeNull();
+  });
+
   it("shows speed, first token and duration for routed requests", () => {
     renderWith(log({}));
 

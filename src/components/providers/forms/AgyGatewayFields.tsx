@@ -41,6 +41,7 @@ import {
 } from "./FetchedModelPicker";
 import { fillAgyModel, metadataFilledAnything } from "./modelMetadataFill";
 import { BillingMultiplierField } from "./BillingMultiplierField";
+import { PeakPricingField } from "./PeakPricingField";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { normalizeRequestHeaders } from "./helpers/requestHeaders";
 import { ModelDropdown, TokenLimitInput } from "./shared";
@@ -310,6 +311,9 @@ interface AgyGatewayFieldsProps {
   /** 费用倍率：只作用于经本地路由的请求；不传就不显示 */
   billingMultiplier?: string;
   onBillingMultiplierChange?: (value: string) => void;
+  /** DeepSeek 峰谷计价；不传 onPeakPricingChange 就不显示 */
+  peakPricing?: boolean;
+  onPeakPricingChange?: (value: boolean | undefined) => void;
   actionsRef?: Ref<AgyGatewayFieldsActions>;
 }
 
@@ -324,6 +328,8 @@ export function AgyGatewayFields({
   baseUrl,
   billingMultiplier = "",
   onBillingMultiplierChange,
+  peakPricing,
+  onPeakPricingChange,
   actionsRef,
 }: AgyGatewayFieldsProps) {
   const { t } = useTranslation();
@@ -334,7 +340,8 @@ export function AgyGatewayFields({
   const hasAdvancedValue =
     Object.keys(value.headers).length > 0 ||
     value.caCertPath.trim() !== "" ||
-    billingMultiplier.trim() !== "";
+    billingMultiplier.trim() !== "" ||
+    peakPricing !== undefined;
   const [advancedExpanded, setAdvancedExpanded] = useState(hasAdvancedValue);
   useEffect(() => {
     if (hasAdvancedValue) setAdvancedExpanded(true);
@@ -758,6 +765,14 @@ export function AgyGatewayFields({
           </Button>
         </CollapsibleTrigger>
         <CollapsibleContent className="space-y-4 pt-2">
+          {onPeakPricingChange && (
+            <PeakPricingField
+              id="agy-peak-pricing"
+              value={peakPricing}
+              baseUrl={baseUrl}
+              onChange={onPeakPricingChange}
+            />
+          )}
           {onBillingMultiplierChange && (
             <BillingMultiplierField
               id="agy-billing-multiplier"

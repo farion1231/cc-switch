@@ -22,7 +22,8 @@ use crate::proxy::usage::calculator::ModelPricing;
 use crate::proxy::usage::codex_pricing;
 use crate::proxy::usage::parser::TokenUsage;
 use crate::services::session_usage::{
-    cost_columns, estimated_first_token_ms, estimated_latency_ms, metadata_modified_nanos,
+    backfill_reasoning_effort_on_conn, cost_columns, estimated_first_token_ms,
+    estimated_latency_ms, mark_reasoning_effort_synced, metadata_modified_nanos,
     parse_timestamp_millis, update_sync_state, update_sync_state_on_conn, EstimatedTiming,
     SessionSyncResult,
 };
@@ -228,6 +229,7 @@ struct ParsedTokenEvent {
     request_suffix: Option<String>,
     model: String,
     fast: bool,
+    reasoning_effort: Option<String>,
     timestamp: Option<String>,
     /// 按事件时间戳估出来的请求耗时（含首字等待）和首字时间；估不出来为 None。
     timing: Option<EstimatedTiming>,
@@ -939,6 +941,18 @@ fn get_codex_sync_state(
     }
 }
 
+/// Codex rollout turn contexts use `effort`; thread settings use `reasoning_effort`.
+fn codex_reasoning_effort(value: &serde_json::Value) -> Option<String> {
+    crate::proxy::usage::reasoning::reasoning_effort(value).or_else(|| {
+        value
+            .get("effort")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|effort| !effort.is_empty())
+            .map(str::to_owned)
+    })
+}
+
 /// 归一化 Codex 模型名
 ///
 /// 处理规则（按顺序）：
@@ -1047,6 +1061,7 @@ struct PendingUsageRecord {
     timestamp: Option<String>,
     model: String,
     fast: bool,
+    reasoning_effort: Option<String>,
 }
 
 fn push_unmatched_usage(
@@ -1073,6 +1088,7 @@ fn push_unmatched_usage(
         request_suffix: Some(format!("usage:{}", pending.key)),
         model: pending.model,
         fast: pending.fast,
+        reasoning_effort: pending.reasoning_effort,
         timestamp: pending.timestamp,
         timing: None,
     });
@@ -1438,6 +1454,7 @@ fn parse_codex_file_with_index(
     // A continuation page may record usage before its own tier signal; it then
     // inherits the tier the previous page ended with (looked up at most once).
     let mut tier_known = false;
+    let mut current_reasoning_effort = None;
     // `total_token_usage` is session-cumulative, including across model and
     // rate-limit bucket changes. Divergent snapshots are handled by preferring
     // exact `last_token_usage`, not by splitting the cumulative baseline.
@@ -1609,6 +1626,8 @@ fn parse_codex_file_with_index(
                         current_fast = fast;
                         tier_known = true;
                     }
+                    current_reasoning_effort = codex_reasoning_effort(payload)
+                        .or_else(|| payload.get("info").and_then(codex_reasoning_effort));
                     if let Some(model) = payload
                         .get("model")
                         .or_else(|| payload.get("info").and_then(|info| info.get("model")))
@@ -1640,6 +1659,14 @@ fn parse_codex_file_with_index(
                         .filter(|model| !model.is_empty())
                     {
                         current_model = normalize_codex_model(model);
+                    }
+                    if let Some(settings) = payload.get("thread_settings") {
+                        if settings.get("reasoning_effort").is_some()
+                            || settings.get("effort").is_some()
+                            || settings.get("reasoning").is_some()
+                        {
+                            current_reasoning_effort = codex_reasoning_effort(settings);
+                        }
                     }
                     continue;
                 }
@@ -1680,6 +1707,7 @@ fn parse_codex_file_with_index(
                 );
                 let mut request_model = None;
                 let mut request_fast = current_fast;
+                let mut request_reasoning_effort = current_reasoning_effort.clone();
                 if let Some(pending) = pending_usage.take() {
                     // 对得上的 last 已经由这条 token_count 入账。last 为 0 是远程压缩
                     // 把本次用量只写在 token_usage_record 里之后的空快照。其它对不上的
@@ -1691,6 +1719,7 @@ fn parse_codex_file_with_index(
                         // 档位和模型可能在请求结束和补写 token_count 之间变更。
                         // 优先使用 token_count 明确回报的模型，否则沿用请求当时的设置。
                         request_fast = pending.fast;
+                        request_reasoning_effort = pending.reasoning_effort;
                         if reported_model.is_none() && pending.model != "unknown" {
                             request_model = Some(pending.model);
                         }
@@ -1810,6 +1839,7 @@ fn parse_codex_file_with_index(
                     request_suffix: None,
                     model: request_model.unwrap_or_else(|| current_model.clone()),
                     fast: request_fast,
+                    reasoning_effort: request_reasoning_effort,
                     timestamp,
                     timing,
                 });
@@ -1854,6 +1884,7 @@ fn parse_codex_file_with_index(
                         .map(str::to_owned),
                     model: current_model.clone(),
                     fast: current_fast,
+                    reasoning_effort: current_reasoning_effort.clone(),
                 });
             }
             _ => {}
@@ -2414,7 +2445,9 @@ fn update_codex_sync_state_on_conn(
 ) -> Result<(), AppError> {
     update_sync_state_on_conn(conn, file_path, modified, parsed.line_offset)?;
     conn.execute(
-        "UPDATE session_log_sync SET last_byte_offset = ?1, parser_state = ?3 WHERE file_path = ?2",
+        "UPDATE session_log_sync
+         SET last_byte_offset = ?1, parser_state = ?3, reasoning_effort_synced = 1
+         WHERE file_path = ?2",
         rusqlite::params![parsed.observed_bytes, file_path, reprice::VERSION],
     )?;
     Ok(())
@@ -2844,6 +2877,54 @@ fn sync_single_codex_file(
     // 检查同步状态
     let (last_modified, last_offset) = get_codex_sync_state(db, file_path, pass)?;
 
+    // 旧游标仍有效。只给现存的精确 request_id 补元数据，不能重放已汇总用量。
+    let effort_synced = pass
+        .cursors
+        .get(&file_path_str)
+        .is_some_and(|cursor| cursor.reasoning_effort_synced);
+    let backfilled = if last_offset > 0 && !effort_synced {
+        let parsed = parse_codex_file_with_index(
+            file_path,
+            thread_id_from_filename(file_path),
+            Some(rollout_index),
+        )?;
+        let conn = lock_conn!(db.conn);
+        let tx = conn.unchecked_transaction()?;
+        let mut updated = 0;
+        if let Some(root) = parsed.root_thread_id.as_deref() {
+            for event in &parsed.token_events {
+                if let Some(index) = event.event_index {
+                    let request_id = format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{root}:{index}");
+                    updated += backfill_reasoning_effort_on_conn(
+                        &tx,
+                        &request_id,
+                        "codex_session",
+                        event.reasoning_effort.as_deref(),
+                    )?;
+                }
+            }
+            for event in &parsed.usage_record_events {
+                if let Some(suffix) = event.request_suffix.as_deref() {
+                    let request_id = format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{root}:{suffix}");
+                    updated += backfill_reasoning_effort_on_conn(
+                        &tx,
+                        &request_id,
+                        "codex_session",
+                        event.reasoning_effort.as_deref(),
+                    )?;
+                }
+            }
+        }
+        mark_reasoning_effort_synced(&tx, &file_path_str)?;
+        tx.commit()?;
+        if updated > 0 {
+            crate::usage_events::notify_log_recorded();
+        }
+        Some(parsed)
+    } else {
+        None
+    };
+
     // Windows may keep mtime unchanged while Codex holds its write handle open.
     // Legacy cursors have no byte offset: rescan once to catch up and persist it.
     let last_byte_offset = pass
@@ -2897,11 +2978,14 @@ fn sync_single_codex_file(
         }
     }
 
-    let parsed = parse_codex_file_with_index(
-        file_path,
-        thread_id_from_filename(file_path),
-        Some(rollout_index),
-    )?;
+    let parsed = match backfilled {
+        Some(parsed) => parsed,
+        None => parse_codex_file_with_index(
+            file_path,
+            thread_id_from_filename(file_path),
+            Some(rollout_index),
+        )?,
+    };
     if !parsed.has_billable_tokens {
         update_codex_sync_state(db, &file_path_str, file_modified, &parsed)?;
         return Ok(CodexFileSyncResult::default());
@@ -3104,6 +3188,8 @@ fn sync_single_codex_file(
                 &event.delta,
                 &event.model,
                 codex_pricing::multiplier(&event.model, event.fast),
+                codex_pricing::pricing_tier("codex", &event.model, event.fast, event.delta.input),
+                event.reasoning_effort.as_deref(),
                 Some(session_thread_id),
                 event.timestamp.as_deref(),
                 event.timing,
@@ -3156,6 +3242,8 @@ fn insert_codex_session_entry(
         delta,
         model,
         Decimal::ONE,
+        None,
+        None,
         session_id,
         timestamp,
         None,
@@ -3177,6 +3265,8 @@ fn insert_codex_session_entry_on_conn(
     delta: &DeltaTokens,
     model: &str,
     multiplier: Decimal,
+    pricing_tier: Option<&str>,
+    reasoning_effort: Option<&str>,
     session_id: Option<&str>,
     timestamp: Option<&str>,
     timing: Option<EstimatedTiming>,
@@ -3233,8 +3323,8 @@ fn insert_codex_session_entry_on_conn(
             input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
             latency_ms, first_token_ms, status_code, error_message, session_id,
             provider_type, is_streaming, cost_multiplier, created_at, data_source,
-            input_token_semantics
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
+            input_token_semantics, reasoning_effort, pricing_tier
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
         )
         .and_then(|mut stmt| stmt.execute(rusqlite::params![
                 request_id,
@@ -3262,8 +3352,13 @@ fn insert_codex_session_entry_on_conn(
                 created_at,
                 "codex_session",     // data_source
                 INPUT_TOKEN_SEMANTICS_TOTAL, // input_tokens 含缓存读写
+                reasoning_effort,
+                pricing_tier,
             ]))
         .map_err(|e| AppError::Database(format!("插入 Codex 会话日志失败: {e}")))?;
+    if inserted_rows > 0 {
+        Database::apply_session_peak_pricing(conn, request_id, model, None, None)?;
+    }
 
     Ok(inserted_rows > 0)
 }

@@ -187,6 +187,8 @@ export interface LocalProxyRequestOverrides {
 export interface ProviderMeta {
   /** Explicit multiplier for future local-proxy reference costs; absent means 1. */
   billingMultiplier?: string;
+  /** DeepSeek 峰谷计价；不存 = 按地址决定（`PeakPricingField`） */
+  peakPricing?: boolean;
   // 自定义端点：以 URL 为键，值为端点信息
   custom_endpoints?: Record<string, CustomEndpoint>;
   // 是否在切换/同步到 live 时应用通用配置片段
@@ -293,7 +295,12 @@ export type ClaudeReasoningEffortMode = "off" | "passthrough";
 // - "openai_responses": OpenAI Responses API 格式，直接透传
 // - "openai_chat": OpenAI Chat Completions 格式，需要本地路由转换
 // - "anthropic": native Anthropic Messages format, needs local routing to convert to Responses
-export type CodexApiFormat = "openai_responses" | "openai_chat" | "anthropic";
+// - "gemini_native": Gemini Native generateContent format, needs local routing to convert to Responses
+export type CodexApiFormat =
+  | "openai_responses"
+  | "openai_chat"
+  | "anthropic"
+  | "gemini_native";
 
 export type CodexCopilotApiFormat = "auto" | "openai_responses" | "openai_chat";
 

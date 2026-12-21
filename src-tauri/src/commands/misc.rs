@@ -657,25 +657,37 @@ pub async fn get_tool_installation_updates(
                 };
                 // The npm-family plan installs @latest. A newer prerelease shown by
                 // discovery does not authorize that plan to install stable.
-                let plan = plan
-                    .and_then(|plan| {
-                        if is_node_package_manager_source(&plan.source) && latest_version.is_some()
-                        {
-                            plan_selected_tool_update_for_version(
-                                tool,
-                                &install,
-                                latest_version.as_deref(),
-                            )
-                        } else {
-                            Some(plan)
-                        }
-                    })
-                    .filter(|plan| {
-                        !is_node_package_manager_source(&plan.source)
-                            || !latest_version
-                                .as_deref()
-                                .is_some_and(tool_version::version_is_prerelease)
-                    });
+                // A copy already on a prerelease may move to the exact newer
+                // prerelease: the unpinned plan was refused, so pin it here.
+                let pinned_prerelease =
+                    pinned_prerelease_update(install.version.as_deref(), latest_version.as_deref());
+                let plan = match plan {
+                    Some(plan)
+                        if !is_node_package_manager_source(&plan.source)
+                            || latest_version.is_none() =>
+                    {
+                        Some(plan)
+                    }
+                    Some(_) => plan_selected_tool_update_for_version(
+                        tool,
+                        &install,
+                        latest_version.as_deref(),
+                    ),
+                    None if pinned_prerelease => plan_selected_tool_update_for_version(
+                        tool,
+                        &install,
+                        latest_version.as_deref(),
+                    )
+                    .filter(|plan| is_node_package_manager_source(&plan.source)),
+                    None => None,
+                }
+                .filter(|plan| {
+                    !is_node_package_manager_source(&plan.source)
+                        || pinned_prerelease
+                        || !latest_version
+                            .as_deref()
+                            .is_some_and(tool_version::version_is_prerelease)
+                });
                 let update_blocked_by_node = match (
                     plan.as_ref(),
                     install.version.as_deref(),
@@ -1942,16 +1954,106 @@ fn curlrc_sets_revocation_option(contents: &str) -> bool {
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn find_existing_windows_curlrc(search_dirs: &[PathBuf]) -> Option<PathBuf> {
-    for dir in search_dirs {
-        for name in [".curlrc", "_curlrc"] {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
+fn push_dot_and_underscore_curlrc(candidates: &mut Vec<PathBuf>, dir: &Path) {
+    candidates.push(dir.join(".curlrc"));
+    candidates.push(dir.join("_curlrc"));
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn push_unique_dir(dirs: &mut Vec<PathBuf>, dir: PathBuf) {
+    if !dirs.iter().any(|existing| existing == &dir) {
+        dirs.push(dir);
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn scoop_shim_target_dir(shim_path: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(shim_path).ok()?;
+    let target = scoop_target_path_from_shim_text(&text)?;
+    let target_path = Path::new(&target);
+    let resolved = if target_path.is_absolute() {
+        target_path.to_path_buf()
+    } else {
+        shim_path.parent()?.join(target_path)
+    };
+    resolved
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(windows_shell_compatible_path)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn find_curl_exe_dirs_in_path(path_env: &str) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for dir in std::env::split_paths(path_env) {
+        if !dir.is_absolute() {
+            continue;
+        }
+        let candidate = dir.join("curl.exe");
+        if candidate.is_file() {
+            // Scoop 的 shim exe 会启动 `.shim` 指向的真身 `curl.exe`，真身读取的是
+            // 其自身所在目录的 `.curlrc`/`_curlrc`，因此真身目录必须排在 shim 目录前面。
+            if let Some(shim_dir) = scoop_shim_target_dir(&dir.join("curl.shim")) {
+                push_unique_dir(&mut dirs, shim_dir);
             }
+            push_unique_dir(&mut dirs, dir.clone());
+            if let Ok(real) = candidate.canonicalize() {
+                if let Some(real_dir) = real.parent() {
+                    push_unique_dir(&mut dirs, windows_shell_compatible_path(real_dir));
+                }
+            }
+            break;
         }
     }
-    None
+    dirs
+}
+
+/// Match curl's Windows config lookup order (`tool_findfile.c`):
+/// `CURL_HOME` (`.curlrc`/`_curlrc`) → `XDG_CONFIG_HOME` (`curlrc`, no dot) →
+/// `HOME` → `USERPROFILE` → `APPDATA` → `USERPROFILE\Application Data` →
+/// `HOME\.config\curlrc` (when `XDG_CONFIG_HOME` is unset) → `curl.exe` directory.
+#[cfg(any(target_os = "windows", test))]
+fn build_windows_curlrc_candidates(
+    curl_home: Option<&Path>,
+    xdg_config_home: Option<&Path>,
+    home: Option<&Path>,
+    userprofile: Option<&Path>,
+    appdata: Option<&Path>,
+    curl_exe_dirs: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(dir) = curl_home {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    if let Some(dir) = xdg_config_home {
+        candidates.push(dir.join("curlrc"));
+    }
+    if let Some(dir) = home {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    if let Some(dir) = userprofile {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    if let Some(dir) = appdata {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    if let Some(dir) = userprofile {
+        push_dot_and_underscore_curlrc(&mut candidates, &dir.join("Application Data"));
+    }
+    if xdg_config_home.is_none() {
+        if let Some(dir) = home {
+            candidates.push(dir.join(".config").join("curlrc"));
+        }
+    }
+    for dir in curl_exe_dirs {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    candidates
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn find_existing_windows_curlrc(candidates: &[PathBuf]) -> Option<PathBuf> {
+    candidates.iter().find(|path| path.is_file()).cloned()
 }
 
 /// Build a temporary `CURL_HOME` config enabling `ssl-revoke-best-effort` so Windows
@@ -1960,8 +2062,8 @@ fn find_existing_windows_curlrc(search_dirs: &[PathBuf]) -> Option<PathBuf> {
 /// curlrc and backs off if the user already configured revocation behavior or if the
 /// existing file cannot be read.
 #[cfg(any(target_os = "windows", test))]
-fn prepare_windows_curl_home(script_dir: &Path, search_dirs: &[PathBuf]) -> Option<PathBuf> {
-    let content = if let Some(existing) = find_existing_windows_curlrc(search_dirs) {
+fn prepare_windows_curl_home(script_dir: &Path, candidates: &[PathBuf]) -> Option<PathBuf> {
+    let content = if let Some(existing) = find_existing_windows_curlrc(candidates) {
         let raw = std::fs::read_to_string(&existing).ok()?;
         let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
         if curlrc_sets_revocation_option(raw) {
@@ -1985,23 +2087,32 @@ fn prepare_windows_curl_home(script_dir: &Path, search_dirs: &[PathBuf]) -> Opti
 }
 
 #[cfg(target_os = "windows")]
-fn windows_curl_search_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    for key in [
-        "CURL_HOME",
-        "XDG_CONFIG_HOME",
-        "HOME",
-        "USERPROFILE",
-        "APPDATA",
-    ] {
-        if let Some(val) = std::env::var_os(key).filter(|v| !v.is_empty()) {
-            dirs.push(PathBuf::from(val));
+fn windows_curlrc_candidates(effective_path: &str) -> Vec<PathBuf> {
+    let env_dir = |key: &str| {
+        std::env::var_os(key)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let curl_home = env_dir("CURL_HOME");
+    let xdg_config_home = env_dir("XDG_CONFIG_HOME");
+    let home = env_dir("HOME");
+    let userprofile = env_dir("USERPROFILE");
+    let appdata = env_dir("APPDATA");
+    let mut curl_exe_dirs = find_curl_exe_dirs_in_path(effective_path);
+    if curl_exe_dirs.is_empty() {
+        let system32 = windows_system32_dir();
+        if system32.join("curl.exe").is_file() {
+            curl_exe_dirs.push(system32);
         }
     }
-    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
-        dirs.push(PathBuf::from(profile).join("Application Data"));
-    }
-    dirs
+    build_windows_curlrc_candidates(
+        curl_home.as_deref(),
+        xdg_config_home.as_deref(),
+        home.as_deref(),
+        userprofile.as_deref(),
+        appdata.as_deref(),
+        &curl_exe_dirs,
+    )
 }
 
 /// Windows `curl.exe` resolves `CURL_HOME` via ANSI file APIs and fails to open `_curlrc`
@@ -2034,13 +2145,17 @@ fn windows_curl_home_path(path: &Path) -> PathBuf {
 }
 
 #[cfg(target_os = "windows")]
-fn apply_windows_curl_revocation_env(cmd: &mut std::process::Command, script_dir: &Path) {
+fn apply_windows_curl_revocation_env(
+    cmd: &mut std::process::Command,
+    script_dir: &Path,
+    effective_path: &str,
+) {
     let resolved_home = windows_curl_home_path(script_dir);
     if !resolved_home.to_string_lossy().is_ascii() {
         return;
     }
-    let search_dirs = windows_curl_search_dirs();
-    if prepare_windows_curl_home(script_dir, &search_dirs).is_some() {
+    let candidates = windows_curlrc_candidates(effective_path);
+    if prepare_windows_curl_home(script_dir, &candidates).is_some() {
         cmd.env("CURL_HOME", resolved_home);
     }
 }
@@ -2077,7 +2192,7 @@ fn run_tool_lifecycle_silently(
     crate::services::claude_account::login::apply_global_proxy_env(&mut command);
     apply_windows_system_proxy_env(&mut command);
     apply_windows_git_bash_env(&mut command, &effective_path);
-    apply_windows_curl_revocation_env(&mut command, script_dir.path());
+    apply_windows_curl_revocation_env(&mut command, script_dir.path(), &effective_path);
     let output = tool_lifecycle_progress::run_with_progress(command, progress);
 
     finish_lifecycle_output(&output.map_err(|e| format!("启动安装进程失败: {e}"))?)
@@ -4089,8 +4204,10 @@ mod tests {
         let script_dir = root.path().join("script_fresh");
         std::fs::create_dir_all(&empty_home).unwrap();
         std::fs::create_dir_all(&script_dir).unwrap();
+        let empty_candidates =
+            build_windows_curlrc_candidates(None, None, None, Some(&empty_home), None, &[]);
         assert_eq!(
-            prepare_windows_curl_home(&script_dir, &[empty_home]),
+            prepare_windows_curl_home(&script_dir, &empty_candidates),
             Some(script_dir.clone())
         );
         assert_eq!(
@@ -4111,8 +4228,10 @@ mod tests {
             "\u{feff}# custom\nconnect-timeout = 20",
         )
         .unwrap();
+        let user_candidates =
+            build_windows_curlrc_candidates(None, None, None, Some(&user_home), None, &[]);
         assert_eq!(
-            prepare_windows_curl_home(&script_merge, &[user_home]),
+            prepare_windows_curl_home(&script_merge, &user_candidates),
             Some(script_merge.clone())
         );
         assert_eq!(
@@ -4120,13 +4239,105 @@ mod tests {
             "# custom\nconnect-timeout = 20\nssl-revoke-best-effort\n"
         );
 
+        // XDG_CONFIG_HOME uses `curlrc` without a leading dot (not `.curlrc` / `_curlrc`).
+        let xdg_dir = root.path().join("xdg");
+        let script_xdg = root.path().join("script_xdg");
+        std::fs::create_dir_all(&xdg_dir).unwrap();
+        std::fs::create_dir_all(&script_xdg).unwrap();
+        std::fs::write(xdg_dir.join(".curlrc"), "proxy = http://ignored:1\n").unwrap();
+        std::fs::write(xdg_dir.join("_curlrc"), "proxy = http://ignored:2\n").unwrap();
+        let xdg_candidates =
+            build_windows_curlrc_candidates(None, Some(&xdg_dir), None, None, None, &[]);
+        assert_eq!(find_existing_windows_curlrc(&xdg_candidates), None);
+        std::fs::write(xdg_dir.join("curlrc"), "proxy = http://127.0.0.1:7890\n").unwrap();
+        assert_eq!(
+            prepare_windows_curl_home(&script_xdg, &xdg_candidates),
+            Some(script_xdg.clone())
+        );
+        assert_eq!(
+            std::fs::read_to_string(script_xdg.join("_curlrc")).unwrap(),
+            "proxy = http://127.0.0.1:7890\nssl-revoke-best-effort\n"
+        );
+
+        // When XDG_CONFIG_HOME is unset, `HOME/.config/curlrc` is checked after `USERPROFILE`.
+        let home_dir = root.path().join("home");
+        let up_dir = root.path().join("userprofile");
+        std::fs::create_dir_all(home_dir.join(".config")).unwrap();
+        std::fs::create_dir_all(&up_dir).unwrap();
+        std::fs::write(
+            home_dir.join(".config").join("curlrc"),
+            "proxy = http://home-cfg\n",
+        )
+        .unwrap();
+        let home_cfg_candidates =
+            build_windows_curlrc_candidates(None, None, Some(&home_dir), Some(&up_dir), None, &[]);
+        assert_eq!(
+            find_existing_windows_curlrc(&home_cfg_candidates),
+            Some(home_dir.join(".config").join("curlrc"))
+        );
+        std::fs::write(up_dir.join("_curlrc"), "proxy = http://up\n").unwrap();
+        assert_eq!(
+            find_existing_windows_curlrc(&home_cfg_candidates),
+            Some(up_dir.join("_curlrc"))
+        );
+
+        // Directory containing `curl.exe` on PATH is checked last for `.curlrc` / `_curlrc`,
+        // skipping relative/empty PATH entries and following a Scoop `curl.shim` target dir.
+        let curl_bin = root.path().join("curl_bin");
+        let script_exe = root.path().join("script_exe");
+        std::fs::create_dir_all(&curl_bin).unwrap();
+        std::fs::create_dir_all(&script_exe).unwrap();
+        std::fs::write(curl_bin.join("curl.exe"), b"").unwrap();
+        std::fs::write(curl_bin.join("_curlrc"), "proxy = http://127.0.0.1:9999\n").unwrap();
+        let path_env = std::env::join_paths([Path::new(""), Path::new("."), &curl_bin]).unwrap();
+        let exe_dirs = find_curl_exe_dirs_in_path(&path_env.to_string_lossy());
+        let exe_candidates =
+            build_windows_curlrc_candidates(None, None, None, None, None, &exe_dirs);
+        assert_eq!(
+            prepare_windows_curl_home(&script_exe, &exe_candidates),
+            Some(script_exe.clone())
+        );
+        assert_eq!(
+            std::fs::read_to_string(script_exe.join("_curlrc")).unwrap(),
+            "proxy = http://127.0.0.1:9999\nssl-revoke-best-effort\n"
+        );
+
+        let scoop_shims = root.path().join("scoop_shims");
+        let scoop_real = root.path().join("scoop_curl_bin");
+        std::fs::create_dir_all(&scoop_shims).unwrap();
+        std::fs::create_dir_all(&scoop_real).unwrap();
+        std::fs::write(scoop_shims.join("curl.exe"), b"").unwrap();
+        // UTF-8 BOM in curl.shim (old Scoop / PowerShell 5.1 Set-Content) must still parse,
+        // and the real Scoop curl dir must take priority over the shim dir when both have curlrc.
+        std::fs::write(
+            scoop_shims.join("curl.shim"),
+            format!(
+                "\u{feff}path = \"{}\"\r\n",
+                scoop_real.join("curl.exe").display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(scoop_shims.join("_curlrc"), "proxy = http://shim-dir\n").unwrap();
+        std::fs::write(scoop_real.join("_curlrc"), "proxy = http://scoop-curl\n").unwrap();
+        let scoop_path = std::env::join_paths([&scoop_shims]).unwrap();
+        let scoop_dirs = find_curl_exe_dirs_in_path(&scoop_path.to_string_lossy());
+        assert_eq!(scoop_dirs.first(), Some(&scoop_real));
+        let scoop_candidates =
+            build_windows_curlrc_candidates(None, None, None, None, None, &scoop_dirs);
+        assert_eq!(
+            find_existing_windows_curlrc(&scoop_candidates),
+            Some(scoop_real.join("_curlrc"))
+        );
+
         let explicit_home = root.path().join("explicit_home");
         let script_skip = root.path().join("script_skip");
         std::fs::create_dir_all(&explicit_home).unwrap();
         std::fs::create_dir_all(&script_skip).unwrap();
         std::fs::write(explicit_home.join(".curlrc"), "no-ssl-revoke-best-effort\n").unwrap();
+        let explicit_candidates =
+            build_windows_curlrc_candidates(Some(&explicit_home), None, None, None, None, &[]);
         assert_eq!(
-            prepare_windows_curl_home(&script_skip, &[explicit_home]),
+            prepare_windows_curl_home(&script_skip, &explicit_candidates),
             None
         );
         assert!(!script_skip.join("_curlrc").exists());

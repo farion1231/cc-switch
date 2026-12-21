@@ -770,16 +770,37 @@ export function useToolManagement(
         detectedInstalls?.some(({ source }) => source === "desktop")
           ? 0
           : 1);
-    return { tool, report, usesWsl, detectedInstalls, checkIndependentUpdates };
+    // An npm-family prerelease copy can only update to an exact newer
+    // prerelease. The offline report cannot pin it, so fetch that plan even
+    // for a single copy.
+    const primary =
+      detectedInstalls?.find((copy) => copy.is_path_default) ??
+      (detectedInstalls?.length === 1 ? detectedInstalls[0] : undefined);
+    const pinPrerelease =
+      !usesWsl &&
+      !info?.manual_update_only &&
+      isNodePackageManagerSource(primary?.source) &&
+      isPrereleaseVersion(info?.version) &&
+      isPrereleaseVersion(info?.latest_version) &&
+      isUpdateAvailable(info?.version, info?.latest_version);
+    const checkLatest = checkIndependentUpdates || pinPrerelease;
+    return {
+      tool,
+      report,
+      usesWsl,
+      detectedInstalls,
+      checkIndependentUpdates,
+      checkLatest,
+    };
   });
   const installationUpdates = useQueries({
     queries: installationInputs.map(
-      ({ tool, detectedInstalls, usesWsl, checkIndependentUpdates }) => ({
+      ({ tool, detectedInstalls, usesWsl, checkLatest }) => ({
         queryKey: [
           "tool-installation-updates",
           tool,
           lastCheckedAt,
-          checkIndependentUpdates,
+          checkLatest,
           detectedInstalls?.map(({ path, version, runnable }) => [
             path,
             version,
@@ -787,15 +808,11 @@ export function useToolManagement(
           ]),
         ],
         queryFn: () =>
-          settingsApi.getToolInstallationUpdates(
-            tool,
-            undefined,
-            checkIndependentUpdates,
-          ),
+          settingsApi.getToolInstallationUpdates(tool, undefined, checkLatest),
         enabled:
           !usesWsl &&
           (Boolean(expanded[tool]) ||
-            (!isOtherQoderEdition(tool, qoderTool) && checkIndependentUpdates)),
+            (!isOtherQoderEdition(tool, qoderTool) && checkLatest)),
         staleTime: 30_000,
         retry: false,
       }),
@@ -821,8 +838,8 @@ export function useToolManagement(
     ) {
       return [];
     }
-    const { checkIndependentUpdates, updates } = installationsByTool[tool];
-    const previews = checkIndependentUpdates
+    const { checkLatest, updates } = installationsByTool[tool];
+    const previews = checkLatest
       ? (updates.data ?? []).flatMap((entry) => {
           const plan = availableInstallationUpdate(entry);
           return plan
@@ -898,9 +915,9 @@ export function useToolManagement(
     0,
   );
   const checkingIndependentUpdates = Object.values(installationsByTool).some(
-    ({ tool, usesWsl, checkIndependentUpdates, updates }) =>
+    ({ tool, usesWsl, checkLatest, updates }) =>
       !isOtherQoderEdition(tool, qoderTool) &&
-      ((checkIndependentUpdates && updates.isFetching) ||
+      ((checkLatest && updates.isFetching) ||
         (installationReportsPending &&
           !usesWsl &&
           isPrereleaseVersion(toolVersionByName.get(tool)?.latest_version))),

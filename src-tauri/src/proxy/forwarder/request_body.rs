@@ -187,10 +187,12 @@ pub(super) fn should_strip_codex_openai_only_fields(
     provider: &Provider,
     codex_responses_to_chat: bool,
     codex_responses_to_anthropic: bool,
+    codex_responses_to_gemini_native: bool,
 ) -> bool {
     matches!(app_type, AppType::Codex)
         && !codex_responses_to_chat
         && !codex_responses_to_anthropic
+        && !codex_responses_to_gemini_native
         && !crate::proxy::providers::is_codex_official_provider(provider)
         && !provider.is_codex_oauth()
 }
