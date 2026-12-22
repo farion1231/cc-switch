@@ -82,10 +82,18 @@ export const SessionFinalReply = memo(function SessionFinalReply({
       : text;
 
   const hiddenMatches = useMemo(() => {
-    const query = searchQuery?.trim();
-    if (!query || !text.toLowerCase().includes(query.toLowerCase())) return [];
-    if (hasHighlightableMarkdownMatch(text, query, projectDir)) return [];
-    return rawSnippets(text, query);
+    if (!searchQuery) return [];
+    const terms =
+      typeof searchQuery === "string" ? [searchQuery.trim()] : searchQuery;
+    const normalized = text.toLowerCase();
+    const snippets: ReturnType<typeof rawSnippets> = [];
+    for (const term of terms) {
+      if (!term || !normalized.includes(term.toLowerCase())) continue;
+      if (hasHighlightableMarkdownMatch(text, term, projectDir)) continue;
+      snippets.push(...rawSnippets(text, term, 3 - snippets.length));
+      if (snippets.length === 3) break;
+    }
+    return snippets;
   }, [projectDir, searchQuery, text]);
 
   const renderLocalImage = useCallback(

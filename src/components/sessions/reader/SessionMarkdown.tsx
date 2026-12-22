@@ -15,7 +15,7 @@ import { useTranslation } from "react-i18next";
 
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
-import { highlightText } from "../utils";
+import { highlightText, type SessionQuery } from "../utils";
 import { fileUrlToPath, PathChip, shortenPath } from "./PathChip";
 import {
   SESSION_INLINE_CODE_CLASS,
@@ -33,7 +33,7 @@ export const MARKDOWN_PARSE_LIMIT = 65536;
 
 export interface SessionMarkdownProps {
   content: string;
-  searchQuery?: string;
+  searchQuery?: SessionQuery;
   /** 会话项目目录：本地路径显示为相对路径 */
   projectDir?: string;
   /** body：最终回复正文；note：过程中的说明（小字、次级色） */
@@ -168,7 +168,7 @@ const resolveImageTargetValue = (value: string): ImageTarget | null => {
   return path ? { kind: "path", path } : null;
 };
 
-const renderText = (text: string, searchQuery?: string) =>
+const renderText = (text: string, searchQuery?: SessionQuery) =>
   searchQuery ? highlightText(text, searchQuery) : text;
 
 const childNodes = (node: MarkdownNode) => {
@@ -187,7 +187,7 @@ type LinkReferences = ReadonlyMap<string, string>;
 const EMPTY_LINK_REFERENCES: LinkReferences = new Map();
 
 interface RenderContext {
-  searchQuery?: string;
+  searchQuery?: SessionQuery;
   linkReferences: LinkReferences;
   projectDir?: string;
 }
@@ -503,7 +503,7 @@ export const splitFencedCode = (content: string): PlainTextBlock[] => {
 
 export interface SessionPlainTextProps {
   content: string;
-  searchQuery?: string;
+  searchQuery?: SessionQuery;
   className?: string;
 }
 
@@ -647,7 +647,7 @@ const MarkdownPathChip = (props: {
   path: string;
   projectDir?: string;
   label?: ReactNode;
-  searchQuery?: string;
+  searchQuery?: SessionQuery;
 }) => <PathChip {...props} />;
 
 /** 本地图片：调用方提供渲染器（阅读页用 SessionImage）时显示图片，否则退回路径 chip */
@@ -655,7 +655,7 @@ const MarkdownLocalImage = (props: {
   path: string;
   alt: string;
   projectDir?: string;
-  searchQuery?: string;
+  searchQuery?: SessionQuery;
 }) => {
   const { renderLocalImage } = useContext(MarkdownActionsContext);
   if (renderLocalImage) return <>{renderLocalImage(props.path, props.alt)}</>;
@@ -671,7 +671,7 @@ const MarkdownLocalImage = (props: {
 interface RemoteImageProps {
   src: string;
   alt: string;
-  searchQuery?: string;
+  searchQuery?: SessionQuery;
 }
 
 const RemoteImage = ({ src, alt, searchQuery }: RemoteImageProps) => {

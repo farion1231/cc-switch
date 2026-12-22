@@ -343,6 +343,13 @@ export const buildCdResumeCommand = (projectDir: string, command: string) =>
     ? `Set-Location '${projectDir.replace(/'/g, "''")}'; ${command}`
     : `cd '${projectDir.replace(/'/g, `'\\''`)}' && ${command}`;
 
+/** A list search can match separate terms. A reader Find string is literal. */
+export type SessionQuery = string | readonly string[];
+
+export const sessionSearchTerms = (query: string) => [
+  ...new Set(query.trim().toLowerCase().split(/\s+/).filter(Boolean)),
+];
+
 /** 非重叠的小写字符串匹配，位置映射回原文的 UTF-16 偏移。 */
 export function* findTextMatches(text: string, query: string) {
   const needle = query.trim().toLowerCase();
@@ -434,8 +441,13 @@ export const highlightTextRanges = (
   return parts;
 };
 
-export const highlightText = (text: string, query: string): ReactNode =>
-  highlightTextRanges(text, [...findTextMatches(text, query)]);
+export const highlightText = (text: string, query: SessionQuery): ReactNode => {
+  const terms = typeof query === "string" ? [query] : query;
+  return highlightTextRanges(
+    text,
+    terms.flatMap((term) => [...findTextMatches(text, term)]),
+  );
+};
 
 /** 截取并压缩空白，把完整原文的命中范围映射到最终摘录的 UTF-16 坐标。 */
 export const createHighlightedSnippet = (
@@ -471,15 +483,18 @@ export const createHighlightedSnippet = (
   };
 };
 
-export const countMatches = (text: string, query: string) => {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return 0;
+export const countMatches = (text: string, query: SessionQuery) => {
+  const terms =
+    typeof query === "string" ? [query.trim().toLowerCase()] : query;
   const haystack = text.toLowerCase();
   let count = 0;
-  let at = haystack.indexOf(needle);
-  while (at >= 0) {
-    count += 1;
-    at = haystack.indexOf(needle, at + needle.length);
+  for (const needle of terms) {
+    if (!needle) continue;
+    let at = haystack.indexOf(needle);
+    while (at >= 0) {
+      count += 1;
+      at = haystack.indexOf(needle, at + needle.length);
+    }
   }
   return count;
 };
