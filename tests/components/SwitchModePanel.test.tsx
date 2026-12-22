@@ -238,6 +238,9 @@ describe("SwitchModePanel — Stack mode", () => {
     expect(screen.getAllByRole("combobox")).toHaveLength(4);
     for (const role of ["Haiku", "Sonnet", "Opus", "Fable"]) {
       expect(screen.getByText(role)).toBeVisible();
+      expect(
+        screen.getByText(`mode.roleBindingUse.${role.toLowerCase()}`),
+      ).toBeVisible();
     }
   });
 
@@ -295,6 +298,15 @@ describe("SwitchModePanel — Stack mode", () => {
         },
       ]),
     );
+    // 重写契约会清掉 `/model` 的选择，要提示重新选
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "provider.roleBindingsSaved",
+        expect.objectContaining({
+          description: "provider.stackReselectHint",
+        }),
+      ),
+    );
   });
 
   it("waits for refreshed bindings before allowing a saved sheet to reopen", async () => {
@@ -337,6 +349,10 @@ describe("SwitchModePanel — Stack mode", () => {
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
     await waitFor(() => expect(resolveRefresh).toBeDefined());
     expect(screen.getByText("mode.roleBindingsTitle")).toBeInTheDocument();
+    // 保存完面板就关，这时再改会丢
+    for (const select of screen.getAllByRole("combobox")) {
+      expect(select).toBeDisabled();
+    }
     resolveRefresh?.();
     await waitFor(() =>
       expect(

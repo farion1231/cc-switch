@@ -4768,7 +4768,13 @@
     },
     "roleBindings": "Model bindings",
     "roleBindingsTitle": "Model bindings",
-    "roleBindingsLead": "Choose a model for each Claude Code tier. Following the default uses the default provider's first model.",
+    "roleBindingsLead": "Choose a model for each Claude Code tier. Following the default uses the default provider's first model. Subagents without a model of their own still follow the main model.",
+    "roleBindingUse": {
+      "haiku": "Small background tasks, such as naming sessions, and subagents set to haiku.",
+      "sonnet": "Deciding whether an action may go ahead in auto mode, and subagents set to sonnet.",
+      "opus": "The default model for new sessions (Default in /model), and subagents set to opus.",
+      "fable": "Sessions and subagents set to fable."
+    },
     "roleBindingDefault": "Follow default",
     "roleBindingInvalidTag": "Unavailable",
     "roleBindingInvalid": "The saved model is no longer in aggregation. Choose another model or follow the default.",

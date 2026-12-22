@@ -207,7 +207,11 @@ export function useSetProxyStackRoleBindings() {
       await queryClient.invalidateQueries({
         queryKey: ["providers", variables.appType],
       });
-      toast.success(t("provider.roleBindingsSaved"), { closeButton: true });
+      // 契约重写会清掉 `/model` 保存的选择，和添加聚合成员时一样提示重新选
+      toast.success(t("provider.roleBindingsSaved"), {
+        description: t("provider.stackReselectHint"),
+        closeButton: true,
+      });
     },
     onError: (error: unknown) => {
       if (isStackWriteError(error) && error.partial) {

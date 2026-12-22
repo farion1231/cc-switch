@@ -4662,7 +4662,13 @@
     "moreRouteSettings": "Daha fazla yönlendirme ayarı",
     "roleBindings": "Model eşlemeleri",
     "roleBindingsTitle": "Model eşlemeleri",
-    "roleBindingsLead": "Claude Code model kademelerinin her biri için bir model seçin. Varsayılanı izlemek, varsayılan sağlayıcının ilk modelini kullanır.",
+    "roleBindingsLead": "Claude Code model kademelerinin her biri için bir model seçin. Varsayılanı izlemek, varsayılan sağlayıcının ilk modelini kullanır. Kendi modeli belirtilmemiş alt ajanlar ana modeli izlemeye devam eder.",
+    "roleBindingUse": {
+      "haiku": "Oturum adı oluşturma gibi küçük arka plan görevleri ve haiku seçilmiş alt ajanlar.",
+      "sonnet": "Otomatik modda (auto mode) bir işlemin devam edip edemeyeceğine karar verme ve sonnet seçilmiş alt ajanlar.",
+      "opus": "Yeni oturumların varsayılan modeli (/model içindeki Default) ve opus seçilmiş alt ajanlar.",
+      "fable": "fable seçilmiş oturumlar ve alt ajanlar."
+    },
     "roleBindingDefault": "Varsayılanı izle",
     "roleBindingInvalidTag": "Kullanılamıyor",
     "roleBindingInvalid": "Kayıtlı model artık toplama listesinde yok. Başka bir model seçin veya varsayılanı izleyin.",
