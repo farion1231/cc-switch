@@ -1220,6 +1220,103 @@ mod tests {
 
     #[tokio::test]
     #[serial_test::serial]
+    async fn first_install_after_restart_keeps_cached_gitlab_documents_under_src_commit() {
+        let home = crate::test_support::TestHome::new();
+        let catalog = SkillRepo {
+            host: "git.example.test".into(),
+            owner: "team/child/src/commit".into(),
+            name: "tools".into(),
+            ..repo()
+        };
+        let api = "https://git.example.test/api/v4/projects/team%2Fchild%2Fsrc%2Fcommit";
+        let modules = "[submodule \"helper\"]\npath = helper\nurl = ../helper.git\n";
+        let parent = archive(
+            &[
+                ("tools/.gitmodules", modules),
+                ("tools/local/SKILL.md", "---\nname: local\n---\n"),
+            ],
+            &[],
+        );
+        let child = archive(&[("helper/SKILL.md", "---\nname: helper\n---\n")], &[]);
+        let tree = serde_json::json!([{"path":"helper","type":"commit","id":CHILD_SHA}]);
+        let responses = Arc::new(HashMap::from([
+            (
+                "https://git.example.test/api/v1/version".into(),
+                b"<html>Sign in</html>".to_vec(),
+            ),
+            (
+                SkillService::build_git_info_refs_url(&catalog).unwrap(),
+                advertised_main(PARENT_SHA),
+            ),
+            (format!("{api}%2Ftools/repository/archive.zip?sha={PARENT_SHA}"), parent),
+            (
+                format!("{api}%2Ftools/repository/tree?recursive=true&ref={PARENT_SHA}&per_page=100&page=1"),
+                tree.to_string().into_bytes(),
+            ),
+            (format!("{api}%2Fhelper/repository/archive.zip?sha={CHILD_SHA}"), child),
+        ]));
+        let new_service = || {
+            let (store, _) = crate::services::skill_repo_tokens::tests::memory_store(home.path());
+            SkillService {
+                submodule_http_fixture: Some(Arc::clone(&responses)),
+                ..SkillService::new().with_repo_tokens(store)
+            }
+        };
+        new_service()
+            .fetch_repo_skills_cached(&catalog, false)
+            .await
+            .unwrap();
+
+        let db = Arc::new(Database::memory().unwrap());
+        let key = SkillService::discovery_cache_key(&catalog);
+        for (directory, document) in [
+            ("local", "tools/-/blob/main/local/SKILL.md".to_owned()),
+            ("helper", format!("helper/-/blob/{CHILD_SHA}/SKILL.md")),
+        ] {
+            let service = new_service();
+            service.ensure_discovery_cache_loaded();
+            let skill = service.discovery_cache.lock_recover()[&key]
+                .skills
+                .iter()
+                .find(|s| s.directory == directory)
+                .unwrap()
+                .clone();
+            assert!(service.platform_cache.lock_recover().is_empty());
+            if directory == "helper" {
+                // A failed probe leaves the host unknown. The catalog can
+                // still download successfully after replacing the child.
+                let mut changed = new_service();
+                let fixtures = Arc::make_mut(changed.submodule_http_fixture.as_mut().unwrap());
+                fixtures.remove("https://git.example.test/api/v1/version");
+                fixtures.insert(
+                    format!("{api}%2Ftools/repository/archive.zip?sha={PARENT_SHA}"),
+                    archive(&[("tools/helper/SKILL.md", "replacement")], &[]),
+                );
+                let error = changed
+                    .install(&db, &skill, &AppType::Claude)
+                    .await
+                    .unwrap_err();
+                assert!(error.to_string().contains("SKILL_DIR_NOT_FOUND"), "{error}");
+            }
+            let installed = service
+                .install(&db, &skill, &AppType::Claude)
+                .await
+                .unwrap();
+            assert_eq!(
+                service.platform_cache.lock_recover().get(&catalog.host),
+                Some(&RepoPlatform::GitLab)
+            );
+            assert_eq!(
+                installed.readme_url,
+                Some(format!(
+                    "https://git.example.test/team/child/src/commit/{document}"
+                ))
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
     async fn root_skill_keeps_its_source_when_a_submodule_uses_its_alias() {
         let test_home = crate::test_support::TestHome::new();
         let modules = "[submodule \"child\"]\n path = catalog\n url = ../child.git\n";

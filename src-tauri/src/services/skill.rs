@@ -760,9 +760,12 @@ impl<'a> RepoDocPath<'a> {
         if platform == Some(RepoPlatform::GitLab) {
             return dashed.or(anchored).filter(accepts);
         }
-        // An unknown host can have two valid interpretations. Apply the caller's
-        // requirements before choosing one, so a branch cannot mask a pinned document.
-        let candidates = if route.starts_with("src/") {
+        // A failed probe can leave the host unknown even after a GitLab download.
+        // Do not let a namespace like src/commit/tools mask a pinned document.
+        let prefer_gitea = route.starts_with("src/")
+            && (anchored.as_ref().and_then(Self::pinned_revision).is_some()
+                || dashed.as_ref().and_then(Self::pinned_revision).is_none());
+        let candidates = if prefer_gitea {
             [anchored, dashed]
         } else {
             [dashed, anchored]
@@ -1175,10 +1178,13 @@ impl SkillService {
             })?;
 
         let mut repo = skill.catalog();
-        let selected = skill
-            .readme_url
-            .as_deref()
-            .and_then(|url| self.document_source(url, &repo));
+        let selected_source = |catalog: &SkillRepo| {
+            skill
+                .readme_url
+                .as_deref()
+                .and_then(|url| self.document_source(url, catalog))
+        };
+        let mut selected = selected_source(&repo);
 
         let dest = ssot_dir.join(&install_name);
         // Inspect the row and directory under one lock. A competing install
@@ -1206,6 +1212,9 @@ impl SkillService {
         if needs_download {
             // 下载仓库
             let (temp_guard, used_branch, mounts) = self.download_repo_bounded(&repo).await?;
+            // Download can identify a cold GitLab host whose namespace looks
+            // like a Gitea route. Use that result for both document identities.
+            selected = selected_source(&repo).or(selected);
             let temp_dir = temp_guard.path();
             repo.branch = used_branch;
 
