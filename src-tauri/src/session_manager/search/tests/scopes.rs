@@ -603,12 +603,16 @@ fn text_matches_rank_first_and_fill_snippets_first() {
         );
     }
 
-    // recent：会话顺序只看活跃时间，与搜了哪些范围无关
+    // recent：正文有命中的在前，其余在后，档内按活跃时间降序（D110）
     let recent_all = search_by(&index, "needle", &filter(SearchRank::Recent, &ALL), 10);
     assert_eq!(
         hit_paths(&recent_all),
-        ["/a.jsonl", "/c.jsonl", "/g.jsonl", "/f.jsonl", "/b.jsonl", "/e.jsonl", "/d.jsonl"]
+        ["/f.jsonl", "/b.jsonl", "/e.jsonl", "/d.jsonl", "/a.jsonl", "/c.jsonl", "/g.jsonl"]
     );
+    // 只搜正文、或没搜正文时只有一档：只看活跃时间
+    let by_activity = [
+        "/a.jsonl", "/c.jsonl", "/g.jsonl", "/f.jsonl", "/b.jsonl", "/e.jsonl", "/d.jsonl",
+    ];
     for scopes in [
         vec![SearchScope::Text],
         vec![SearchScope::Tool],
@@ -616,7 +620,7 @@ fn text_matches_rank_first_and_fill_snippets_first() {
         vec![SearchScope::Tool, SearchScope::Agent],
     ] {
         let result = search_by(&index, "needle", &filter(SearchRank::Recent, &scopes), 10);
-        let expected: Vec<&str> = hit_paths(&recent_all)
+        let expected: Vec<&str> = by_activity
             .into_iter()
             .filter(|path| hit_paths(&result).contains(path))
             .collect();

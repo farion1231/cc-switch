@@ -203,8 +203,10 @@ impl ScopeMatches {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SearchRank {
-    /// 最近活跃的会话在前：`last_active_at` 降序，取不到用 `created_at`，再取不到用来源 id
-    /// 降序；会话内摘录按消息序号降序（最近的在前）。CLI 的默认值
+    /// 分两档：[`SearchScope::Text`] 有命中的会话在前，只在其他范围命中的在后（D110）；只搜
+    /// 正文、或没搜正文时只有一档。档内最近活跃的在前：`last_active_at` 降序，取不到用
+    /// `created_at`，再取不到用来源 id 降序；会话内摘录按消息序号降序（最近的在前）。
+    /// CLI 的默认值
     Recent,
     /// 会话里最相关那一行的 rank 升序；会话内摘录按 rank 升序。GUI 的排序，保持现状。
     /// 1–2 字的查询没有 bm25 可用，按 [`SearchRank::Recent`] 处理
@@ -1304,7 +1306,7 @@ impl SessionIndex {
     /// 短词表；1–2 个 ASCII 字符的查询不搜 `tool`，见 [`SearchFilter::searched_scopes`]），
     /// 命中行按会话归并。会话的键是 `(provider_id, parent_path 有值取它，否则取
     /// source_path)`，子来源的命中计入父会话。取默认值（只有 `text`）时只查 `message_*`。
-    /// 最近活跃排序下会话顺序与范围无关；bm25 下先分档（有 `text` 命中、只有 `tool` 命中、
+    /// 最近活跃排序下先分有、没有 `text` 命中两档（D110）；bm25 下先分三档（有 `text` 命中、只有 `tool` 命中、
     /// 只有 `agent` 命中），档内按该范围里最相关一行的 rank。会话内摘录先 `text`、再 `tool`、
     /// 再 `agent`；前面的范围已填满摘录条数时，后面的范围不取摘录，但命中照样计数。
     ///
@@ -1818,10 +1820,13 @@ fn aggregate_sql(
         SearchScope::Agent.position(),
     );
 
+    // recent：先分两档（有 text 命中、没有 text 命中），档内按活跃时间（D110）。
     // bm25：先分档（有 text 命中、只有 tool 命中、只有 agent 命中），档内按该范围最相关一行的
     // rank；不同表的 bm25 分数不可比。同档同分、同活跃时间时较新收录的会话在前
     let ordering = match rank {
-        SearchRank::Recent => "meta.active IS NULL, meta.active DESC, h.order_id DESC".to_string(),
+        SearchRank::Recent => {
+            format!("h.tier <> {text}, meta.active IS NULL, meta.active DESC, h.order_id DESC")
+        }
         SearchRank::Bm25 => format!(
             "h.tier, CASE h.tier WHEN {text} THEN h.text_best WHEN {tool} THEN h.tool_best
                      ELSE h.agent_best END, h.order_id DESC"
@@ -6685,6 +6690,82 @@ mod tests {
             [SearchScope::Text]
         );
         assert_eq!(index.search("rg", None, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn recent_rank_puts_sessions_with_text_matches_first() {
+        const TEXT: &str = "needle 心跳";
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        // 收录顺序、活跃时间与分档的顺序故意不同；活跃时间为 None 的不写元数据
+        let sources: [(&str, SourceRows, Option<i64>); 7] = [
+            ("/text-untimed", main_rows(&[TEXT], &[]), None),
+            ("/text-old", main_rows(&[TEXT], &[]), Some(300)),
+            ("/text-new", main_rows(&[TEXT], &[(1, TEXT)]), Some(500)),
+            ("/tool-old", main_rows(&["other"], &[(1, TEXT)]), Some(400)),
+            ("/tool-new", main_rows(&["other"], &[(1, TEXT)]), Some(900)),
+            ("/agent", main_rows(&["other"], &[]), Some(800)),
+            ("/agent/sub", child_rows("/agent", "agent-a", &[TEXT]), None),
+        ];
+        for (path, source, active) in sources {
+            index.write_source("claude", path, fp(1), &source).unwrap();
+            if active.is_some() {
+                put_meta(&index.conn, "claude", path, path, None, None, active);
+            }
+        }
+        let run = |query: &str, rank: SearchRank, scopes: &[SearchScope], limit: usize| {
+            let filter = SearchFilter {
+                rank,
+                scopes: scopes.to_vec(),
+                ..SearchFilter::default()
+            };
+            let result = search_by(&index, query, &filter, limit);
+            assert_eq!(result.rank, SearchRank::Recent, "{query:?}");
+            result
+        };
+
+        // 1–2 字查询即使请求 bm25 也按 recent，同样分档
+        for (query, rank) in [
+            ("needle", SearchRank::Recent),
+            ("心跳", SearchRank::Bm25),
+            ("心", SearchRank::Bm25),
+        ] {
+            // 正文有命中的在前（没有活跃时间的也在前一档），档内按活跃时间降序
+            let all = run(query, rank, &SearchScope::ALL, 10);
+            let expected = [
+                "/text-new",
+                "/text-old",
+                "/text-untimed",
+                "/tool-new",
+                "/agent",
+                "/tool-old",
+            ];
+            assert_eq!(hit_paths(&all), expected, "{query:?}");
+            assert!(!all.truncated);
+
+            // 截断在分档之后，统计仍覆盖全部会话
+            for limit in [2, 4] {
+                let top = run(query, rank, &SearchScope::ALL, limit);
+                assert_eq!(hit_paths(&top), expected[..limit], "{query:?}");
+                assert_eq!((top.total_sessions, top.text_sessions), (6, 3));
+                assert_eq!(top.total_matches, 7);
+                assert!(top.truncated);
+            }
+
+            // 只搜正文、或没搜正文时只有一档，就是按活跃时间降序
+            let text = run(query, rank, &[SearchScope::Text], 10);
+            assert_eq!(
+                hit_paths(&text),
+                ["/text-new", "/text-old", "/text-untimed"],
+                "{query:?}"
+            );
+            let rest = run(query, rank, &[SearchScope::Tool, SearchScope::Agent], 10);
+            assert_eq!(
+                hit_paths(&rest),
+                ["/tool-new", "/agent", "/text-new", "/tool-old"],
+                "{query:?}"
+            );
+            assert_eq!(rest.text_sessions, 0);
+        }
     }
 
     #[test]
