@@ -1,3 +1,5 @@
+//! Skill 服务测试：路径校验、更新时本地保留、安装卸载、同步和迁移等流程。
+
 use super::*;
 use crate::test_support::EnvVars;
 use tempfile::tempdir;
@@ -85,6 +87,7 @@ fn refresh_local_skill_metadata_updates_stale_snapshot() {
         installed_at: 1,
         content_hash: Some("stale-hash".to_string()),
         updated_at: 0,
+        preserve_files: Vec::new(),
     };
     db.save_skill(&installed).unwrap();
 
@@ -140,6 +143,7 @@ fn refresh_local_skill_metadata_skips_repo_skills() {
         installed_at: 1,
         content_hash: Some("repo-hash".to_string()),
         updated_at: 0,
+        preserve_files: Vec::new(),
     };
     db.save_skill(&installed).unwrap();
 
@@ -177,6 +181,7 @@ fn refresh_local_skill_metadata_discards_candidates_changed_during_scan() {
         installed_at: 1,
         content_hash: Some("stale-hash".to_string()),
         updated_at: 0,
+        preserve_files: Vec::new(),
     };
     db.save_skill(&installed).unwrap();
 
@@ -2866,6 +2871,7 @@ fn poisoned_skill(id: &str, directory: &str) -> InstalledSkill {
         installed_at: 0,
         content_hash: None,
         updated_at: 0,
+        preserve_files: Vec::new(),
     }
 }
 
@@ -5417,4 +5423,281 @@ fn deployment_hash_protects_user_files_dirs_and_symlinks_around_pycache() {
         );
         SkillService::remove_path(&pyc_junction).unwrap();
     }
+}
+
+#[test]
+fn preserve_file_paths_are_relative_and_normalized() {
+    assert_eq!(
+        SkillService::sanitize_preserve_file_path(" .env "),
+        Some(".env".to_string())
+    );
+    assert_eq!(
+        SkillService::sanitize_preserve_file_path("config\\runtime.conf"),
+        Some("config/runtime.conf".to_string())
+    );
+    assert_eq!(
+        SkillService::sanitize_preserve_file_path("./config/../runtime.conf"),
+        None
+    );
+    for bad in [
+        "",
+        ".",
+        "..",
+        "../secret",
+        "config/../secret",
+        "/etc/passwd",
+        "config/",
+    ] {
+        assert_eq!(
+            SkillService::sanitize_preserve_file_path(bad),
+            None,
+            "path must be rejected: {bad:?}"
+        );
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn update_preserves_whitelisted_local_files_without_changing_upstream_baseline() {
+    let home = tempdir().expect("home");
+    let config_dir = home.path().join(".cc-switch");
+    fs::create_dir_all(&config_dir).expect("isolated config directory");
+    // Keep Windows' legacy-HOME fallback out of this destructive test.
+    fs::File::create(config_dir.join("cc-switch.db")).expect("isolated database sentinel");
+    let _home = TestHomeGuard::set(home.path());
+    let _storage = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
+
+    let remote = tempdir().expect("remote repo");
+    let db = Arc::new(Database::memory().expect("memory db"));
+    let service = SkillService {
+        repo_fixture: Some(remote.path().to_path_buf()),
+        ..SkillService::new()
+    };
+    let directory = "demo-skill";
+    let remote_dir = remote.path().join("skills").join(directory);
+    write_skill(&remote_dir, "Updated Skill");
+    let mut installed = poisoned_skill("owner/repo:demo-skill", directory);
+    installed.repo_owner = Some("owner".to_string());
+    installed.repo_name = Some("repo".to_string());
+    installed.repo_branch = Some("main".to_string());
+    installed.readme_url = SkillService::build_skill_doc_url(
+        RepoPlatform::GitHub,
+        GITHUB_HOST,
+        "owner",
+        "repo",
+        "main",
+        "skills/demo-skill/SKILL.md",
+    );
+    installed.apps = SkillApps::only(&AppType::Claude);
+    installed.preserve_files = vec![
+        ".env".to_string(),
+        "config/runtime.conf".to_string(),
+        "missing.txt".to_string(),
+    ];
+
+    let local = SkillService::get_ssot_dir().unwrap().join(directory);
+    write_skill(&local, "Old Skill");
+    fs::write(local.join(".env"), "ANYSEARCH_API_KEY=local-secret\n").unwrap();
+    fs::create_dir_all(local.join("config")).unwrap();
+    fs::write(local.join("config").join("runtime.conf"), "local command\n").unwrap();
+    fs::write(local.join("not-whitelisted.txt"), "remove me\n").unwrap();
+    installed.content_hash = Some(SkillService::compute_dir_hash(&local).unwrap());
+    db.save_skill(&installed).expect("seed installed skill");
+
+    let updated = service
+        .update_skill(&db, &installed.id)
+        .await
+        .expect("update skill");
+    assert_eq!(
+        fs::read_to_string(local.join(".env")).unwrap(),
+        "ANYSEARCH_API_KEY=local-secret\n"
+    );
+    assert_eq!(
+        fs::read_to_string(local.join("config").join("runtime.conf")).unwrap(),
+        "local command\n"
+    );
+    assert!(!local.join("not-whitelisted.txt").exists());
+    assert_eq!(
+        SkillService::read_skill_name_desc(&local.join("SKILL.md"), directory).0,
+        "Updated Skill"
+    );
+    assert_eq!(
+        updated.content_hash,
+        Some(SkillService::compute_dir_hash(&remote_dir).unwrap()),
+        "the stored baseline must be the upstream hash, not a hash containing preserved local files"
+    );
+    assert_eq!(updated.preserve_files, installed.preserve_files);
+    assert!(service.check_updates(&db).await.unwrap().is_empty());
+
+    write_skill(&remote_dir, "Next Skill");
+    assert_eq!(
+        service.check_updates(&db).await.unwrap().len(),
+        1,
+        "a real upstream change must still be reported when local files are preserved"
+    );
+}
+
+#[test]
+fn preserve_local_files_keeps_upstream_version_and_skips_unlisted_or_invalid_paths() {
+    let root = tempdir().expect("tempdir");
+    let old = root.path().join("old");
+    let new = root.path().join("new");
+    fs::create_dir_all(&old).unwrap();
+    fs::create_dir_all(&new).unwrap();
+    fs::write(old.join("same-name.txt"), "local").unwrap();
+    fs::write(new.join("same-name.txt"), "upstream").unwrap();
+    fs::write(old.join("local-only.txt"), "kept").unwrap();
+    fs::write(old.join("ignored.txt"), "dropped").unwrap();
+    fs::create_dir_all(old.join("config")).unwrap();
+    fs::create_dir_all(new.join("config")).unwrap();
+
+    let preserved = SkillService::preserve_local_files(
+        &old,
+        &new,
+        &[
+            "same-name.txt".to_string(),
+            "config/../local-only.txt".to_string(),
+            "local-only.txt".to_string(),
+        ],
+    )
+    .unwrap();
+
+    assert_eq!(preserved, vec!["local-only.txt"]);
+    assert_eq!(
+        fs::read_to_string(new.join("same-name.txt")).unwrap(),
+        "upstream"
+    );
+    assert_eq!(
+        fs::read_to_string(new.join("local-only.txt")).unwrap(),
+        "kept"
+    );
+    assert!(!new.join("ignored.txt").exists());
+}
+
+#[test]
+fn preserve_local_files_skips_an_upstream_parent_path_conflict() {
+    let root = tempdir().expect("tempdir");
+    let old = root.path().join("old");
+    let new = root.path().join("new");
+    fs::create_dir_all(old.join("config")).unwrap();
+    fs::create_dir_all(&new).unwrap();
+    fs::write(old.join("config").join("runtime.conf"), "local").unwrap();
+    fs::write(new.join("config"), "upstream file").unwrap();
+
+    let preserved =
+        SkillService::preserve_local_files(&old, &new, &["config/runtime.conf".to_string()])
+            .unwrap();
+
+    assert!(preserved.is_empty());
+    assert_eq!(
+        fs::read_to_string(new.join("config")).unwrap(),
+        "upstream file"
+    );
+}
+
+#[test]
+fn preserve_local_files_skips_a_regular_file_at_an_old_parent_path() {
+    let root = tempdir().expect("tempdir");
+    let old = root.path().join("old");
+    let new = root.path().join("new");
+    fs::create_dir_all(&old).unwrap();
+    fs::create_dir_all(&new).unwrap();
+    fs::write(old.join("config"), "old stale file").unwrap();
+
+    let preserved =
+        SkillService::preserve_local_files(&old, &new, &["config/runtime.conf".to_string()])
+            .unwrap();
+
+    assert!(preserved.is_empty());
+    assert!(!new.join("config").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn preserve_local_files_does_not_follow_a_symlinked_source_parent() {
+    let root = tempdir().expect("tempdir");
+    let old = root.path().join("old");
+    let new = root.path().join("new");
+    let outside = root.path().join("outside");
+    fs::create_dir_all(&old).unwrap();
+    fs::create_dir_all(&new).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("runtime.conf"), "outside secret").unwrap();
+    std::os::unix::fs::symlink(&outside, old.join("config")).unwrap();
+
+    let preserved =
+        SkillService::preserve_local_files(&old, &new, &["config/runtime.conf".to_string()])
+            .unwrap();
+
+    assert!(preserved.is_empty());
+    assert!(!new.join("config").exists());
+}
+
+#[test]
+#[serial_test::serial]
+fn set_preserve_files_validates_and_normalizes_the_whole_list() {
+    let temp = tempdir().expect("tempdir");
+    let _home = TestHomeGuard::set(temp.path());
+    let _pi_dir = crate::pi_config::test_support::TestAgentDir::new();
+    let _omp_dir = crate::omp_config::test_support::TestAgentDir::new();
+    let db = Arc::new(Database::memory().expect("memory db"));
+    let installed = poisoned_skill("owner/repo:demo", "demo");
+    db.save_skill(&installed).expect("seed skill");
+    for app in [AppType::Pi, AppType::Omp] {
+        let app_dir = SkillService::get_app_skills_dir(&app)
+            .expect("resolve test app skills dir")
+            .join(&installed.directory);
+        fs::create_dir_all(app_dir).expect("create native skill directory");
+    }
+
+    let updated = SkillService::set_preserve_files(
+        &db,
+        &installed.id,
+        &[
+            " .env ".to_string(),
+            "./.env".to_string(),
+            "config\\runtime.conf".to_string(),
+        ],
+    )
+    .expect("set normalized files");
+    assert_eq!(
+        updated.preserve_files,
+        vec![".env".to_string(), "config/runtime.conf".to_string()]
+    );
+    assert!(updated.apps.pi);
+    assert!(updated.apps.omp);
+
+    let before = db
+        .get_installed_skill(&installed.id)
+        .unwrap()
+        .unwrap()
+        .preserve_files;
+    let invalid_error =
+        SkillService::set_preserve_files(&db, &installed.id, &["../escape".to_string()])
+            .expect_err("invalid path must fail");
+    assert!(invalid_error.to_string().contains("路径不合法"));
+    assert_eq!(
+        db.get_installed_skill(&installed.id)
+            .unwrap()
+            .unwrap()
+            .preserve_files,
+        before,
+        "a rejected list must leave the existing whitelist unchanged"
+    );
+
+    let mut at_limit: Vec<String> = (0..64).map(|index| format!("file-{index}")).collect();
+    at_limit.push(at_limit[0].clone());
+    let updated = SkillService::set_preserve_files(&db, &installed.id, &at_limit)
+        .expect("64 unique files after deduplication must be accepted");
+    assert_eq!(updated.preserve_files.len(), 64);
+
+    let mut too_many: Vec<String> = (0..64).map(|index| format!("file-{index}")).collect();
+    too_many.push("one-too-many".to_string());
+    let limit_error = SkillService::set_preserve_files(&db, &installed.id, &too_many)
+        .expect_err("more than 64 unique files must fail");
+    assert!(limit_error.to_string().contains("最多 64 项"));
+    let missing_error =
+        SkillService::set_preserve_files(&db, "missing", &[]).expect_err("missing Skill must fail");
+    assert!(missing_error.to_string().contains("Skill not found"));
 }

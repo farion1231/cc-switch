@@ -5310,6 +5310,15 @@
     "rowMoreAria": "More actions for {{name}}",
     "rowUpdateAria": "Update {{name}}",
     "openDir": "Open folder",
+    "preserveDialog": {
+      "menu": "Files to keep on update…",
+      "title": "Keep local files when updating {{name}}",
+      "lead": "Updating replaces this Skill with the repository version. These files are carried over from the old version.",
+      "label": "File paths relative to the Skill folder (one per line)",
+      "placeholder": ".env\nruntime.conf",
+      "hint": "No wildcards. Files shipped by the new repository version take precedence.",
+      "saved": "Saved local files to keep on update"
+    },
     "uninstallEllipsis": "Uninstall",
     "listLabel": "Installed Skills",
     "noMatch": "No Skills match “{{query}}”",
@@ -5327,7 +5336,7 @@
       "uninstallBody": "It's removed from every app and the main copy in CC Switch is deleted. A backup is saved to {{path}} first.",
       "uninstallManyButton": "Uninstall {{count}}",
       "updateAll": "Update {{count}} Skills?",
-      "updateBody": "Updating replaces the local folder with the repository's content. Local edits are kept only in the backup ({{path}}).",
+      "updateBody": "Updating replaces the local folder with the repository's content. Files listed under “Files to keep on update” are kept; other local edits remain only in the backup ({{path}}).",
       "updateAllButton": "Update {{count}}",
       "updateListAria": "Skills to update"
     },

@@ -1,4 +1,12 @@
-import { render, screen, waitFor, within, act } from "@testing-library/react";
+/** UnifiedSkillsPanel 组件测试：行操作菜单、批量操作、更新确认与各类对话框。 */
+import {
+  render,
+  screen,
+  waitFor,
+  within,
+  act,
+  fireEvent,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import i18n from "i18next";
@@ -27,6 +35,7 @@ const m = vi.hoisted(() => ({
   restoreBackup: vi.fn(),
   checkUpdates: vi.fn(),
   updateSkill: vi.fn(),
+  setPreserveFiles: vi.fn(),
   resync: vi.fn(),
   refetchBackups: vi.fn(),
   toastError: vi.fn(),
@@ -114,6 +123,10 @@ vi.mock("@/hooks/useSkills", () => ({
   }),
   useUpdateSkill: () => ({
     mutateAsync: m.updateSkill,
+    isPending: false,
+  }),
+  useSetSkillPreserveFiles: () => ({
+    mutate: m.setPreserveFiles,
     isPending: false,
   }),
   useResyncSkillsToApps: () => ({ mutateAsync: m.resync, isPending: false }),
@@ -222,6 +235,7 @@ describe("UnifiedSkillsPanel", () => {
     m.updateSkill
       .mockReset()
       .mockImplementation(async (id: string) => makeSkill({ id }));
+    m.setPreserveFiles.mockReset();
     for (const fn of [
       m.toastError,
       m.toastSuccess,
@@ -708,6 +722,78 @@ describe("UnifiedSkillsPanel", () => {
     );
     expect(openDir).toHaveBeenCalledWith("b-dir");
     openDir.mockRestore();
+  });
+
+  it("edits a repo Skill's update preserve whitelist from the row menu", async () => {
+    m.installed = [makeSkill({ preserveFiles: [".env"] })];
+    m.setPreserveFiles.mockImplementation((_args, options) =>
+      options.onSuccess(),
+    );
+    renderPanel();
+
+    await openMenu("skillsPage.rowMoreAria", "skillsPage.preserveDialog.menu");
+    await waitForOverlayTransition();
+    const field = screen.getByLabelText(
+      "skillsPage.preserveDialog.label",
+    ) as HTMLTextAreaElement;
+    expect(field.value).toBe(".env");
+    fireEvent.change(field, {
+      target: { value: " .env \nconfig/runtime.conf\n\n" },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "common.save" }));
+
+    await waitFor(() =>
+      expect(m.setPreserveFiles).toHaveBeenCalledWith(
+        {
+          id: "owner/repo:alpha-skill",
+          files: [".env", "config/runtime.conf"],
+        },
+        expect.anything(),
+      ),
+    );
+    await waitFor(() =>
+      expect(m.toastSuccess).toHaveBeenCalledWith(
+        "skillsPage.preserveDialog.saved",
+      ),
+    );
+  });
+
+  it("keeps the preserve whitelist dialog open and reports save errors", async () => {
+    m.installed = [makeSkill({ preserveFiles: [".env"] })];
+    m.setPreserveFiles.mockImplementation((_args, options) =>
+      options.onError(new Error("save failed")),
+    );
+    renderPanel();
+
+    await openMenu("skillsPage.rowMoreAria", "skillsPage.preserveDialog.menu");
+    await waitForOverlayTransition();
+    await userEvent.click(screen.getByRole("button", { name: "common.save" }));
+
+    await waitFor(() =>
+      expect(m.toastError).toHaveBeenCalledWith(
+        "common.error",
+        expect.objectContaining({ description: "save failed" }),
+      ),
+    );
+    expect(
+      screen.getByLabelText("skillsPage.preserveDialog.label"),
+    ).toBeInTheDocument();
+  });
+
+  it("does not offer the preserve whitelist menu for a local Skill", async () => {
+    m.installed = [makeSkill({ repoOwner: undefined, repoName: undefined })];
+    renderPanel();
+
+    await waitForOverlayTransition();
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.rowMoreAria" }),
+    );
+    await screen.findByRole("menuitem", { name: "skillsPage.openDir" });
+    expect(
+      screen.queryByRole("menuitem", {
+        name: "skillsPage.preserveDialog.menu",
+      }),
+    ).not.toBeInTheDocument();
   });
 
   it("switches Installed / Discover with page tabs", async () => {

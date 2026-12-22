@@ -12,11 +12,14 @@ use crate::error::AppError;
 use crate::services::skill::SkillRepo;
 use indexmap::IndexMap;
 use rusqlite::params;
+use std::collections::BTreeMap;
 
 const INSTALLED_SKILL_SELECT: &str = "SELECT id, name, description, directory, repo_owner, repo_name, repo_branch,
         readme_url, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild,
         enabled_opencode, enabled_hermes, installed_at, content_hash, updated_at, enabled_mcode, enabled_agy, enabled_kimi, enabled_dsh, enabled_copilot, enabled_workbuddy, repo_host, enabled_codebuddy, enabled_zcode, enabled_qoder
  FROM skills";
+
+const SKILL_PRESERVE_FILES_SETTING_KEY: &str = "skill_preserve_files";
 
 fn row_to_installed_skill(row: &rusqlite::Row<'_>) -> rusqlite::Result<InstalledSkill> {
     Ok(InstalledSkill {
@@ -51,14 +54,40 @@ fn row_to_installed_skill(row: &rusqlite::Row<'_>) -> rusqlite::Result<Installed
         installed_at: row.get(14)?,
         content_hash: row.get(15)?,
         updated_at: row.get::<_, i64>(16).unwrap_or(0),
+        preserve_files: Vec::new(),
     })
 }
 
 impl Database {
     // ========== InstalledSkill CRUD ==========
 
+    /// 读取并解析 Skill 更新时保留文件白名单的持久化映射。
+    ///
+    /// 返回 `skill id -> 相对文件路径列表`。未配置时返回空映射；设置值不是合法
+    /// JSON 对象时返回错误，让写入路径可以避免用空映射覆盖用户的其他配置。
+    fn load_skill_preserve_files_map(&self) -> Result<BTreeMap<String, Vec<String>>, AppError> {
+        let Some(raw) = self.get_setting(SKILL_PRESERVE_FILES_SETTING_KEY)? else {
+            return Ok(BTreeMap::new());
+        };
+        if raw.trim().is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        serde_json::from_str(&raw).map_err(|error| {
+            AppError::Database(format!(
+                "解析 {SKILL_PRESERVE_FILES_SETTING_KEY} 设置失败: {error}"
+            ))
+        })
+    }
+
     /// 获取所有已安装的 Skills
     pub fn get_all_installed_skills(&self) -> Result<IndexMap<String, InstalledSkill>, AppError> {
+        let preserve_files = match self.load_skill_preserve_files_map() {
+            Ok(map) => map,
+            Err(error) => {
+                log::warn!("读取 Skill 本地保留文件白名单失败，按空白名单处理: {error}");
+                BTreeMap::new()
+            }
+        };
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
             .prepare(&format!("{INSTALLED_SKILL_SELECT} ORDER BY name ASC"))
@@ -68,9 +97,10 @@ impl Database {
             .query_map([], row_to_installed_skill)
             .map_err(|e| AppError::Database(e.to_string()))?;
 
-        let mut skills = IndexMap::new();
+        let mut skills: IndexMap<String, InstalledSkill> = IndexMap::new();
         for skill_res in skill_iter {
-            let skill = skill_res.map_err(|e| AppError::Database(e.to_string()))?;
+            let mut skill = skill_res.map_err(|e| AppError::Database(e.to_string()))?;
+            skill.preserve_files = preserve_files.get(&skill.id).cloned().unwrap_or_default();
             skills.insert(skill.id.clone(), skill);
         }
         Ok(skills)
@@ -78,6 +108,9 @@ impl Database {
 
     /// 获取单个已安装的 Skill
     pub fn get_installed_skill(&self, id: &str) -> Result<Option<InstalledSkill>, AppError> {
+        // 更新流程依赖这个读取结果来决定复制哪些本地文件；解析失败时必须报错，
+        // 不能让更新把损坏的白名单当成空名单后删除本地配置。
+        let preserve_files = self.load_skill_preserve_files_map()?;
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
             .prepare(&format!("{INSTALLED_SKILL_SELECT} WHERE id = ?1"))
@@ -86,7 +119,10 @@ impl Database {
         let result = stmt.query_row([id], row_to_installed_skill);
 
         match result {
-            Ok(skill) => Ok(Some(skill)),
+            Ok(mut skill) => {
+                skill.preserve_files = preserve_files.get(&skill.id).cloned().unwrap_or_default();
+                Ok(Some(skill))
+            }
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(AppError::Database(e.to_string())),
         }
@@ -94,44 +130,78 @@ impl Database {
 
     /// 保存 Skill（添加或更新）
     pub fn save_skill(&self, skill: &InstalledSkill) -> Result<(), AppError> {
-        let conn = lock_conn!(self.conn);
-        conn.execute(
-            "INSERT OR REPLACE INTO skills
-             (id, name, description, directory, repo_owner, repo_name, repo_branch,
-              readme_url, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes,
-              installed_at, content_hash, updated_at, enabled_mcode, enabled_agy, enabled_kimi, enabled_dsh, enabled_copilot, enabled_workbuddy, repo_host, enabled_codebuddy, enabled_zcode, enabled_qoder)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
-            params![
-                skill.id,
-                skill.name,
-                skill.description,
-                skill.directory,
-                skill.repo_owner,
-                skill.repo_name,
-                skill.repo_branch,
-                skill.readme_url,
-                skill.apps.claude,
-                skill.apps.codex,
-                skill.apps.gemini,
-                skill.apps.grokbuild,
-                skill.apps.opencode,
-                skill.apps.hermes,
-                skill.installed_at,
-                skill.content_hash,
-                skill.updated_at,
-                skill.apps.mcode,
-                skill.apps.agy,
-                skill.apps.kimi,
-                skill.apps.dsh,
-                skill.apps.copilot,
-                skill.apps.workbuddy,
-                skill.repo_host,
-                skill.apps.codebuddy,
-                skill.apps.zcode,
-                skill.apps.qoder,
-            ],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
+        {
+            let conn = lock_conn!(self.conn);
+            conn.execute(
+                "INSERT OR REPLACE INTO skills
+                 (id, name, description, directory, repo_owner, repo_name, repo_branch,
+                  readme_url, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes,
+                  installed_at, content_hash, updated_at, enabled_mcode, enabled_agy, enabled_kimi, enabled_dsh, enabled_copilot, enabled_workbuddy, repo_host, enabled_codebuddy, enabled_zcode, enabled_qoder)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
+                params![
+                    skill.id,
+                    skill.name,
+                    skill.description,
+                    skill.directory,
+                    skill.repo_owner,
+                    skill.repo_name,
+                    skill.repo_branch,
+                    skill.readme_url,
+                    skill.apps.claude,
+                    skill.apps.codex,
+                    skill.apps.gemini,
+                    skill.apps.grokbuild,
+                    skill.apps.opencode,
+                    skill.apps.hermes,
+                    skill.installed_at,
+                    skill.content_hash,
+                    skill.updated_at,
+                    skill.apps.mcode,
+                    skill.apps.agy,
+                    skill.apps.kimi,
+                    skill.apps.dsh,
+                    skill.apps.copilot,
+                    skill.apps.workbuddy,
+                    skill.repo_host,
+                    skill.apps.codebuddy,
+                    skill.apps.zcode,
+                    skill.apps.qoder,
+                ],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        }
+
+        let mut map = match self.load_skill_preserve_files_map() {
+            Ok(map) => map,
+            Err(error) => {
+                log::warn!("跳过同步 Skill 本地保留文件白名单，避免覆盖无法解析的设置: {error}");
+                return Ok(());
+            }
+        };
+        let changed = match map.get(&skill.id) {
+            Some(existing) => {
+                if skill.preserve_files.is_empty() {
+                    map.remove(&skill.id);
+                    true
+                } else if existing == &skill.preserve_files {
+                    false
+                } else {
+                    map.insert(skill.id.clone(), skill.preserve_files.clone());
+                    true
+                }
+            }
+            None if skill.preserve_files.is_empty() => false,
+            None => {
+                map.insert(skill.id.clone(), skill.preserve_files.clone());
+                true
+            }
+        };
+        if changed {
+            self.set_setting(
+                SKILL_PRESERVE_FILES_SETTING_KEY,
+                &crate::database::to_json_string(&map)?,
+            )?;
+        }
         Ok(())
     }
 
@@ -177,18 +247,39 @@ impl Database {
 
     /// 删除 Skill
     pub fn delete_skill(&self, id: &str) -> Result<bool, AppError> {
-        let conn = lock_conn!(self.conn);
-        let affected = conn
-            .execute("DELETE FROM skills WHERE id = ?1", params![id])
-            .map_err(|e| AppError::Database(e.to_string()))?;
+        let affected = {
+            let conn = lock_conn!(self.conn);
+            conn.execute("DELETE FROM skills WHERE id = ?1", params![id])
+                .map_err(|e| AppError::Database(e.to_string()))?
+        };
+        if affected > 0 {
+            match self.load_skill_preserve_files_map() {
+                Ok(mut map) => {
+                    if map.remove(id).is_some() {
+                        self.set_setting(
+                            SKILL_PRESERVE_FILES_SETTING_KEY,
+                            &crate::database::to_json_string(&map)?,
+                        )?;
+                    }
+                }
+                Err(error) => {
+                    log::warn!("删除 Skill 时跳过清理无法解析的本地保留文件白名单: {error}");
+                }
+            }
+        }
         Ok(affected > 0)
     }
 
     /// 清空所有 Skills（用于迁移）
     pub fn clear_skills(&self) -> Result<(), AppError> {
-        let conn = lock_conn!(self.conn);
-        conn.execute("DELETE FROM skills", [])
-            .map_err(|e| AppError::Database(e.to_string()))?;
+        {
+            let conn = lock_conn!(self.conn);
+            conn.execute("DELETE FROM skills", [])
+                .map_err(|e| AppError::Database(e.to_string()))?;
+        }
+        if self.load_skill_preserve_files_map().is_ok() {
+            self.set_setting(SKILL_PRESERVE_FILES_SETTING_KEY, "{}")?;
+        }
         Ok(())
     }
 
@@ -219,6 +310,34 @@ impl Database {
             )
             .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(affected > 0)
+    }
+
+    /// 只更新更新时保留的本地文件清单。
+    ///
+    /// 成功更新返回 `true`；Skill 不存在返回 `false`。
+    ///
+    /// # Errors
+    ///
+    /// `skill_preserve_files` 设置值无法解析或数据库写入失败时返回错误。
+    pub fn update_skill_preserve_files(
+        &self,
+        id: &str,
+        preserve_files: &[String],
+    ) -> Result<bool, AppError> {
+        if self.get_installed_skill(id)?.is_none() {
+            return Ok(false);
+        }
+        let mut map = self.load_skill_preserve_files_map()?;
+        if preserve_files.is_empty() {
+            map.remove(id);
+        } else {
+            map.insert(id.to_string(), preserve_files.to_vec());
+        }
+        self.set_setting(
+            SKILL_PRESERVE_FILES_SETTING_KEY,
+            &crate::database::to_json_string(&map)?,
+        )?;
+        Ok(true)
     }
 
     // ========== SkillRepo CRUD（保持原有） ==========
@@ -340,6 +459,7 @@ mod tests {
             installed_at: 1,
             content_hash: Some(format!("{name}-hash")),
             updated_at: 2,
+            preserve_files: Vec::new(),
         }
     }
 
@@ -457,5 +577,65 @@ mod tests {
         assert_eq!(stored.name, reinstalled.name);
         assert_eq!(stored.installed_at, reinstalled.installed_at);
         assert_eq!(stored.apps, reinstalled.apps);
+    }
+
+    #[test]
+    fn preserve_files_round_trip_and_update_without_touching_other_columns() {
+        let db = Database::memory().expect("memory db");
+        let installed = skill(
+            "owner/repo:skill",
+            "demo",
+            SkillApps::only(&AppType::Claude),
+        );
+        db.save_skill(&installed).expect("save skill");
+        let files = vec![".env".to_string(), "config/runtime.conf".to_string()];
+        assert!(db
+            .update_skill_preserve_files(&installed.id, &files)
+            .expect("update preserve files"));
+        assert_eq!(
+            db.get_installed_skill(&installed.id)
+                .expect("query skill")
+                .expect("skill exists")
+                .preserve_files,
+            files
+        );
+
+        assert!(db
+            .update_skill_preserve_files(&installed.id, &[".env.local".to_string()])
+            .expect("update preserve files"));
+        let stored = db
+            .get_installed_skill(&installed.id)
+            .expect("query skill")
+            .expect("skill exists");
+        assert_eq!(stored.preserve_files, vec![".env.local"]);
+        assert_eq!(stored.name, installed.name);
+        assert_eq!(stored.apps, installed.apps);
+        assert!(!db
+            .update_skill_preserve_files("missing", &[".env".to_string()])
+            .expect("missing update is not an error"));
+    }
+
+    #[test]
+    fn malformed_preserve_files_setting_is_not_overwritten() {
+        let db = Database::memory().expect("memory db");
+        let installed = skill("owner/repo:skill", "demo", SkillApps::default());
+        db.save_skill(&installed).expect("seed skill");
+        db.set_setting(SKILL_PRESERVE_FILES_SETTING_KEY, "not-json")
+            .expect("corrupt setting");
+
+        let mut updated = installed.clone();
+        updated.preserve_files = vec![".env".to_string()];
+        db.save_skill(&updated)
+            .expect("save row without touching setting");
+        assert_eq!(
+            db.get_setting(SKILL_PRESERVE_FILES_SETTING_KEY)
+                .unwrap()
+                .as_deref(),
+            Some("not-json")
+        );
+        assert!(db
+            .update_skill_preserve_files(&installed.id, &[".env".to_string()])
+            .is_err());
+        assert!(db.get_installed_skill(&installed.id).is_err());
     }
 }

@@ -1,3 +1,5 @@
+//! CC Switch 的 Tauri 后端入口：注册命令、初始化数据库和服务，并管理应用生命周期。
+
 mod agy_config;
 #[cfg(all(test, unix))]
 mod agy_smoke_tests;
@@ -1844,6 +1846,7 @@ pub fn run() {
             commands::check_skill_updates,
             commands::resync_skills_to_apps,
             commands::update_skill,
+            commands::set_skill_preserve_files,
             commands::migrate_skill_storage,
             commands::get_cc_switch_skills_dir,
             commands::open_cc_switch_skills_dir,

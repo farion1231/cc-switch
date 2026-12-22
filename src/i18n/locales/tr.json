@@ -5223,6 +5223,15 @@
     "rowMoreAria": "{{name}} için diğer işlemler",
     "rowUpdateAria": "{{name}} öğesini güncelle",
     "openDir": "Klasörü aç",
+    "preserveDialog": {
+      "menu": "Güncellemede tutulacak dosyalar…",
+      "title": "{{name}} güncellenirken yerel dosyaları koru",
+      "lead": "Güncelleme bu Skill'i depo sürümüyle değiştirir. Aşağıdaki dosyalar eski sürümden yeni sürüme aktarılır.",
+      "label": "Skill klasörüne göre dosya yolları (her satıra bir tane)",
+      "placeholder": ".env\nruntime.conf",
+      "hint": "Joker karakterler desteklenmez. Yeni depo sürümünde aynı adda bir dosya varsa o dosya önceliklidir.",
+      "saved": "Güncellemede tutulacak yerel dosyalar kaydedildi"
+    },
     "uninstallEllipsis": "Kaldır",
     "listLabel": "Yüklü Beceriler",
     "noMatch": "“{{query}}” Beceri eşleşmesi yok",
@@ -5240,7 +5249,7 @@
       "uninstallBody": "Her uygulamadan kaldırılır ve CC Switch’teki ana kopya silinir. Önce {{path}}'ye bir yedekleme kaydedilir.",
       "uninstallManyButton": "{{count}}'yi kaldırın",
       "updateAll": "{{count}} Becerileri güncellensin mi?",
-      "updateBody": "Güncelleme, yerel klasörü depo içeriğiyle değiştirir. Yerel düzenlemeler yalnızca yedeklemede ({{path}}) tutulur.",
+      "updateBody": "Güncelleme, yerel klasörü depo içeriğiyle değiştirir. “Güncellemede tutulacak dosyalar” listesindeki dosyalar korunur; diğer yerel düzenlemeler yalnızca yedeklemede ({{path}}) tutulur.",
       "updateAllButton": "{{count}}'yi güncelleyin",
       "updateListAria": "Güncellenecek beceriler"
     },
