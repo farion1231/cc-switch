@@ -336,9 +336,9 @@ paru -S cc-switch-bin
 - **Skills**: 사이드바에서 "스킬" 클릭 → "스킬 살펴보기" → skills.sh를 검색하거나 GitHub 저장소 탐색 → 지원되는 도구에 원클릭 설치
 - **프로젝트**: 먼저 "설정 → 일반"에서 "프로젝트 전환기 표시"를 켠 다음, Claude Code, Claude Desktop 또는 Codex 페이지 상단의 프로젝트 전환기를 열고 → "새 프로젝트"로 현재 설정을 저장하세요. 이후 전환기에서 선택하면 전체 구성을 한 번에 바꿀 수 있습니다
 - **세션**: 사이드바에서 "세션" 클릭 → 대화 기록을 둘러보고 검색하거나, 읽기 뷰를 열거나, 각 도구의 세션을 복원합니다
-- **계정**: 사이드바의 "인증 센터"를 클릭해 GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code 계정에 로그인하고 구독을 공급자로 사용하세요. Kimi Code는 여러 공식 계정을 지원하며, 각 계정은 별도의 자격 증명과 네이티브 공급자를 가집니다. 첫 로그인은 Kimi의 네이티브 기본 자격 증명 슬롯을 사용합니다. 로그인, 재인증, 로그아웃은 여기에서 관리합니다. 네이티브 설정에 아직 남아 있는 공식 Kimi OAuth 노드는 공급자 페이지에서 보호되며, 저장된 프로필은 네이티브 노드를 제거한 뒤에 삭제할 수 있습니다.
+- **계정**: 사이드바의 "인증 센터"를 클릭해 Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, DeepSeek Harness, Antigravity, WorkBuddy, CodeBuddy, Qoder 계정 로그인을 관리하고 구독을 공급자로 사용하세요. Kimi Code는 여러 공식 계정을 지원하며, 각 계정은 별도의 자격 증명과 네이티브 공급자를 가집니다. 첫 로그인은 Kimi의 네이티브 기본 자격 증명 슬롯을 사용합니다. 로그인, 재인증, 로그아웃은 여기에서 관리합니다. 네이티브 설정에 아직 남아 있는 공식 Kimi OAuth 노드는 공급자 페이지에서 보호되며, 저장된 프로필은 네이티브 노드를 제거한 뒤에 삭제할 수 있습니다.
 
-> **참고**: 처음 실행하면 CC Switch가 기존 Claude Code, Codex, Gemini CLI, Grok Build 설정을 `default`라는 공급자로 자동 가져오고, 이 도구들과 Claude Desktop 각각에 공식 공급자를 추가하므로 기존 설정이 사라지지 않습니다.
+> **참고**: 처음 실행하면 CC Switch가 기존 Claude Code, Codex, Gemini CLI, Grok Build, Antigravity 설정을 `default`라는 공급자로 자동 가져오고, 이 도구들과 Claude Desktop 각각에 공식 공급자를 추가하므로 기존 설정이 사라지지 않습니다.
 
 모든 기능의 자세한 안내는 **[사용자 매뉴얼](docs/user-manual/en/README.md)**을 확인하세요. 공급자 관리, MCP/프롬프트/Skills, 로컬 라우팅 및 장애 조치 등을 다룹니다.
 
@@ -383,14 +383,14 @@ paru -S cc-switch-bin
 - **90개 이상의 공급자 프리셋** — 프리셋을 고르고 키를 입력해 공급자를 추가하거나, 사용자 지정 설정을 만드세요. 추가 패널에서는 이름(중국어 이름 포함)과 도메인으로 검색할 수 있고, 한 벤더의 서로 다른 요금제와 지역은 한 줄로 합쳐집니다
 - **핵심 필드만 교체** — 전환 시 엔드포인트, 키, 모델 같은 연결 정보만 교체하며, 플러그인, 훅, MCP, 직접 추가한 설정, 주석은 그대로 유지됩니다. 편집기에는 전환 후 설정 파일이 어떤 모습이 될지 표시되며, CC Switch는 각 설정 파일을 처음 다시 쓰기 전에 자동으로 백업합니다
 - **프로젝트** — Claude Code 또는 Codex의 현재 공급자, MCP, Skills, 프롬프트 파일을 프로젝트로 저장하고(Claude Desktop은 공급자만 저장), 페이지 상단의 프로젝트 전환기나 트레이에서 한 번의 클릭으로 전체 구성을 전환하세요. 다른 프로젝트로 전환하면 현재 상태가 이전 프로젝트에 자동으로 저장됩니다. 프로젝트 전환기는 기본적으로 숨겨져 있으며, "설정 → 일반"에서 "프로젝트 전환기 표시"를 켜세요
-- **계정 (베타)** — 사이드바의 "인증 센터"에서 여러 GitHub Copilot, ChatGPT, xAI (Grok) 계정에 로그인하고, 그 구독을 Claude Code, Claude Desktop, Codex의 공급자로 사용하세요 (Codex의 OpenAI Official을 제외한 모든 항목은 라우팅 모드로 사용해야 합니다). 공식 클라이언트 밖에서 구독을 사용하면 벤더의 서비스 약관을 위반할 수 있으니 위험은 직접 판단하세요
+- **계정 (베타)** — 사이드바의 "인증 센터"에서 여러 Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, Antigravity, WorkBuddy, CodeBuddy, Qoder 계정과 DeepSeek Harness 공식 로그인(단일 계정)에 로그인하고, 그 구독을 공급자로 사용하세요 (Claude Code, Claude Desktop, Codex에서 리버스 프록시로 쓰는 Copilot, Codex OAuth, xAI OAuth 카드는 라우팅 모드로 사용해야 합니다). 공식 클라이언트 밖에서 구독을 사용하면 벤더의 서비스 약관을 위반할 수 있으니 위험은 직접 판단하세요
 - **Claude Desktop용 서드파티 공급자** — Anthropic 호환 엔드포인트에 직접 연결하세요. Claude가 아닌 모델은 "모델 매핑"을 선택해 Sonnet, Opus, Haiku 같은 등급을 로컬 라우팅을 통해 공급자의 실제 모델에 매핑합니다
 - **범용 공급자** — 하나의 설정을 Claude Code, Codex, Gemini CLI에 동기화합니다
 - 원클릭 전환, 시스템 트레이 빠른 전환 (전환 모드 도구는 공급자 전환, 공존 모드 도구는 공급자 추가), 드래그 앤 드롭 정렬, 가져오기/내보내기
 
 ### 로컬 라우팅 및 장애 조치
 
-- **API 형식 변환** — 로컬 라우팅은 Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, Gemini Native 간에 요청을 변환합니다. Claude Code와 Claude Desktop은 OpenAI나 Gemini 형식 공급자를, Codex와 Grok Build는 Chat Completions나 Anthropic Messages 공급자를 사용할 수 있습니다
+- **API 형식 변환** — 로컬 라우팅은 Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, Gemini Native 간에 요청을 변환합니다. Claude Code와 Claude Desktop은 OpenAI나 Gemini 형식 공급자를, Codex와 Grok Build는 Chat Completions, Anthropic Messages, Gemini Native 공급자를 사용할 수 있습니다
 - **도구별 토글** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, Antigravity는 각각 따로 라우팅 모드에 들어갈 수 있습니다. 페이지 상단의 "라우팅" 탭에서 "라우팅 시작"을 클릭하세요. 라우팅 모드에서는 공급자를 전환하면 이후 요청부터 즉시 적용됩니다 (전환으로 모델이 바뀌면 Codex, Gemini CLI, Grok Build는 재시작이 필요할 수 있고, Claude Desktop과 Antigravity 데스크톱 앱은 다시 시작해야 새 모델 목록이 보입니다). CC Switch를 종료하면 먼저 직접 연결 설정을 다시 기록하고, 다음 실행 시 다시 연결합니다 (Claude Desktop은 예외입니다. 시작할 때만 설정을 읽으므로 라우팅 설정이 그대로 유지되니, 사용하는 동안 CC Switch를 계속 실행해 두세요)
 - **자동 장애 조치** — 도구별로 장애 조치 큐를 설정하세요 (Claude Desktop 제외). 요청이 실패하면 CC Switch가 큐의 다음 공급자로 자동으로 넘어가며, 서킷 브레이커와 공급자 상태 모니터링이 뒷받침합니다
 - **정류기** — 일부 업스트림이 처리하지 못하는 특정 요청을 자동으로 고칩니다 (예: Thinking 서명, 이미지를 지원하지 않을 때의 폴백)
@@ -495,7 +495,7 @@ Claude Code는 영향을 받지 않습니다. 통합 모델 변경은 즉시 적
 
 CC Switch는 "최소 침습" 설계 원칙을 따릅니다. 앱을 삭제하더라도 도구는 계속 정상적으로 동작합니다.
 
-그래서 한 번에 하나의 공급자를 사용하는 도구(Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, Antigravity)는 항상 하나의 설정이 사용 중이어야 합니다. 모든 설정을 삭제하면 해당 도구를 쓸 수 없게 되기 때문이며, 삭제하려면 먼저 다른 공급자로 전환하세요. 마찬가지로 통합 모드의 기본 공급자는 제거할 수 없으므로 먼저 다른 공급자를 기본값으로 지정하세요. 공존 모드 도구(OpenCode, OpenClaw, Hermes, Pi, MiniMax Code)는 이 제한이 없으며 어떤 공급자든 바로 삭제할 수 있습니다. 자주 쓰지 않는 도구는 "앱" 페이지에서 사이드바에서 숨길 수 있습니다. 공식 로그인으로 돌아가는 방법은 다음 질문을 참고하세요.
+그래서 한 번에 하나의 공급자를 사용하는 도구(Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, Antigravity)는 항상 하나의 설정이 사용 중이어야 합니다. 모든 설정을 삭제하면 해당 도구를 쓸 수 없게 되기 때문이며, 삭제하려면 먼저 다른 공급자로 전환하세요. 마찬가지로 통합 모드의 기본 공급자는 제거할 수 없으므로 먼저 다른 공급자를 기본값으로 지정하세요. OpenCode, OpenClaw, Hermes, Pi, MiniMax Code 등 공존 모드 도구는 이 제한이 없으며 어떤 공급자든 바로 삭제할 수 있습니다. 자주 쓰지 않는 도구는 "앱" 페이지에서 사이드바에서 숨길 수 있습니다. 공식 로그인으로 돌아가는 방법은 다음 질문을 참고하세요.
 
 </details>
 
@@ -526,7 +526,7 @@ Codex의 경우 CC Switch 안에서 "Sign in with ChatGPT"로 여러 ChatGPT 계
 
 네, 하지만 라우팅을 사용해야 합니다. 공급자를 편집할 때 "고급 옵션"의 "업스트림 형식"을 공급자의 API에 맞게 설정하세요. Chat Completions 엔드포인트만 제공하는 서비스(많은 로컬 모델 서버가 그렇습니다)는 "OpenAI Chat Completions", Responses 엔드포인트를 제공하는 서비스는 "OpenAI Responses API", Gemini는 "Gemini Native generateContent"를 선택합니다. 그런 다음 Claude Code 페이지의 "라우팅" 탭에서 "라우팅 시작"을 클릭하세요. 형식을 잘못 선택하거나 라우팅을 시작하지 않으면 보통 404 또는 405 오류가 발생합니다.
 
-반대로 Codex나 Grok Build에서 "업스트림 형식"을 "Anthropic Messages"로 선택하면 Claude 형식 공급자를 사용할 수 있으며, 이 경우에도 라우팅이 필요합니다. 자세한 내용은 [Claude Code에서 GPT 사용하기](docs/guides/claude-codex-routing-guide-en.md)와 [Codex에서 Claude 사용하기](docs/guides/codex-claude-routing-guide-en.md)를 참고하세요.
+반대로 Codex나 Grok Build에서 "업스트림 형식"을 "Chat Completions", "Anthropic Messages" 또는 "Gemini Native"로 선택하면 해당 형식의 공급자를 사용할 수 있으며, 이 경우에도 라우팅이 필요합니다. 자세한 내용은 [Claude Code에서 GPT 사용하기](docs/guides/claude-codex-routing-guide-en.md)와 [Codex에서 Claude 사용하기](docs/guides/codex-claude-routing-guide-en.md)를 참고하세요.
 
 </details>
 
@@ -547,7 +547,8 @@ Codex의 경우 CC Switch 안에서 "Sign in with ChatGPT"로 여러 ChatGPT 계
 - **백업**: `backups/` (기본적으로 24시간마다 자동 백업하며 최근 10개를 유지합니다. "설정 → 데이터 → 백업 및 복원"에서 조정할 수 있으며, 그 아래 "기타 백업"에는 다른 모든 백업의 위치와 크기가 나열되어 카테고리별로 정리할 수 있습니다)
 - **Skills**: `skills/` (설정에서 `~/.agents/skills`로 변경할 수 있음), 기본적으로 심볼릭 링크로 각 도구에 동기화되고 실패하면 복사로 대체됩니다
 - **Skill 백업**: `skill-backups/` (스킬을 제거하거나 업데이트하기 전에 자동으로 생성되며 최근 20개를 유지합니다)
-- **OAuth 로그인 자격 증명**: `copilot_auth.json`, `codex_oauth_auth.json`, `xai_oauth_auth.json`
+- **OAuth 및 계정 로그인 자격 증명**: `copilot_auth.json`, `codex_oauth_auth.json`, `xai_oauth_auth.json`, `claude_accounts.json`, `agy_accounts.json`, `kimi_accounts.json`, `qoder_accounts.json`, `codebuddy_accounts.json`, `workbuddy_accounts.json` 및 `claude-accounts/`
+- **세션 검색 인덱스**: `session-index.db` (세션 관리자의 로컬 전체 텍스트 검색 인덱스)
 - **로그**: `logs/cc-switch.log` 및 `crash.log` — 이슈를 보고할 때 첨부해 주세요
 - **기기 상태**: `live-state.json` (각 도구가 현재 직접 연결, 라우팅, 통합 중 어느 모드인지와 마지막으로 기록된 내용), `codex-login-stash.json` (서드파티 공급자로 전환할 때 따로 옮겨 둔 Codex 공식 로그인으로, 공식 공급자로 다시 전환하면 복원됩니다)
 - **원본 설정 파일**: `backups/live-first-write/` (CC Switch가 처음 다시 쓰기 전의 각 도구 설정 파일)

@@ -91,10 +91,10 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 |-------|------|---------|--------------------|-------------------|
 | `claude` | Claude Code | `anthropic` | 四种都可以 | `{"env": {...}}`，`env` 里的变量全部保留 |
 | `claude-desktop` | Claude Desktop | `anthropic` | 四种都可以 | 同 Claude Code |
-| `codex` | Codex | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic` | 整份或部分 `config.toml`，见下文 |
+| `codex` | Codex | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic`、`gemini_native` | 整份或部分 `config.toml`，见下文 |
 | `gemini` | Gemini CLI | `gemini_native` | 只有 `gemini_native` | `GEMINI_API_KEY`、`GOOGLE_GEMINI_BASE_URL`、`GEMINI_MODEL` 三个键，其他忽略 |
 | `agy` | Antigravity CLI | `gemini_native` | `gemini_native`、`openai_chat`（必须带地址） | 扁平 Gemini 环境键或 `{env, config:{model:{name}}}`；URL 参数优先，模型优先取 `config.model.name`；另收 `gateway` 里的模型表（见下面「Antigravity：附带模型表和思考等级」）；其他原生选项忽略 |
-| `grokbuild` | Grok Build | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic` | 一张 `[model."<名称>"]` 表，见下文 |
+| `grokbuild` | Grok Build | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic`、`gemini_native` | 一张 `[model."<名称>"]` 表，见下文 |
 | `opencode` | OpenCode | `openai_chat` | 四种都可以 | 只取地址和 Key |
 | `openclaw` | OpenClaw | `openai_chat` | 四种都可以 | 只取地址和 Key |
 | `hermes` | Hermes | `openai_chat` | `openai_chat`、`openai_responses`、`anthropic` | 只取地址和 Key |
@@ -124,7 +124,7 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 | `endpoint` | 接口地址。可以用英文逗号分隔多个，第一个是主地址，其余加进「端点候选」供用户测速切换 |
 | `apiKey` | API Key。URL 参数和 `config` 里都有时，以 URL 参数为准 |
 | `apiFormat` | 接口格式，见上表。不写用应用的默认格式 |
-| `model` | 默认模型。Claude Code 用原版 Claude 模型时留空；Codex 不写会用 `gpt-5-codex`，Grok Build 不写会用 `grok-4.5`；Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、WorkBuddy、ZCode 必填 |
+| `model` | 默认模型。Claude Code 用原版 Claude 模型时留空；Codex 不写会用 `gpt-5-codex`，Grok Build 不写会用 `grok-4.7`；Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、WorkBuddy、ZCode 必填 |
 | `haikuModel` / `sonnetModel` / `opusModel` / `fableModel` | 仅 Claude Code、Claude Desktop：四档模型别名对应的真实模型名，非原生模型才需要（`fableModel` v4.0.52 起，旧版本会忽略它） |
 | `homepage` | 官网。不写时从地址推断（去掉 `api.` 前缀） |
 | `icon` | CC Switch 内置图标的名字，只能是小写字母、数字和 `. _ -`，其他写法会被丢掉；不认识的名字显示名称首字母。你的品牌没有内置图标时不用写 |

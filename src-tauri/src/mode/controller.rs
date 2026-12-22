@@ -11,7 +11,8 @@
 //! | 接上（启动） | 按保存的路由写代理契约 | 接上 |
 //! | 换路由 | 契约没变就不碰；变了先改写客户端 | 路由、契约 |
 //!
-//! 四个应用的客户端文件都经写入引擎写，只改关键字段（和独有字段），文件和模式状态在
+//! 6 个路由模式应用（`Claude`、`Codex`、`Gemini`、`GrokBuild`、`Agy`、`ClaudeDesktop`，由
+//! `route_mode_apps()` 决定）的客户端文件都经写入引擎写，只改关键字段（和独有字段），文件和模式状态在
 //! 同一个操作里提交，崩溃后按 pending 前滚。进入代理前不回填：直连供应商的行不会因为
 //! 进出代理而改变。
 //!
@@ -1031,8 +1032,8 @@ pub async fn exit(state: &AppState, app: &AppType) -> Result<(), String> {
     Ok(())
 }
 
-/// 设置里在路由和 Stack 之间换：处于另一种模式（`stack` 为真是 Stack 模式）的 Claude Code、
-/// Codex 退回直连，名单留着。返回退回直连的应用。
+/// 设置里在路由和 Stack 之间换：处于另一种模式（`stack` 为真是 Stack 模式）的 Stack 支持应用
+/// （`Claude`、`Codex`、`Agy`、`ClaudeDesktop`，由 `app.spec().stack` 决定）退回直连，名单留着。返回退回直连的应用。
 pub async fn exit_apps_in_mode(state: &AppState, stack: bool) -> Result<Vec<String>, String> {
     let mut exited = Vec::new();
     for app in route_mode_apps().filter(|app| app.spec().stack) {

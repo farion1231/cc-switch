@@ -22,7 +22,7 @@ export interface UnreadableEntry {
 export interface Provider {
   id: string;
   name: string;
-  settingsConfig: Record<string, any>; // 应用配置对象：Claude 为 settings.json；Codex 为 { auth, config }
+  settingsConfig: Record<string, any>; // 应用配置对象：按应用格式存储，如 Claude 为 settings.json、Codex 为 { auth, config } 等
   websiteUrl?: string;
   // 新增：供应商分类（用于差异化提示/能力开关）
   category?: ProviderCategory;
@@ -32,7 +32,7 @@ export interface Provider {
   notes?: string;
   // 新增：是否为商业合作伙伴
   isPartner?: boolean;
-  // 可选：供应商元数据（仅存于 ~/.cc-switch/config.json，不写入 live 配置）
+  // 可选：供应商元数据（仅存于 ~/.cc-switch/cc-switch.db，不写入 live 配置）
   meta?: ProviderMeta;
   // 图标配置
   icon?: string; // 图标名称（如 "openai", "anthropic"）
@@ -183,7 +183,7 @@ export interface LocalProxyRequestOverrides {
   body?: Record<string, unknown>;
 }
 
-// 供应商元数据（字段名与后端一致，保持 snake_case）
+// 供应商元数据（多数采用 camelCase，与后端 #[serde(rename = "...")] 对齐；仅历史字段 custom_endpoints、usage_script 保持 snake_case）
 export interface ProviderMeta {
   /** Explicit multiplier for future local-proxy reference costs; absent means 1. */
   billingMultiplier?: string;
@@ -457,7 +457,7 @@ export interface Settings {
   silentStartup?: boolean;
   // 是否启用主页面本地代理功能（默认关闭）
   enableLocalProxy?: boolean;
-  // 是否在主页面显示 Stack 模式开关（默认关闭）。和 enableLocalProxy 二选一，只影响 Claude Code、Codex
+  // 旧版字段：是否在主页面显示 Stack 模式开关（默认关闭）。和 enableLocalProxy 二选一，适用于支持 Stack 的应用（claude、claude-desktop、codex、agy）；现已由 SwitchModePanel 内的应用级模式页签取代
   enableStackMode?: boolean;
   // User has confirmed the local proxy first-run notice
   proxyConfirmed?: boolean;

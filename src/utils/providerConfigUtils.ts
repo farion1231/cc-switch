@@ -2,7 +2,7 @@
 
 import type { TemplateValueConfig } from "../config/claudeProviderPresets";
 
-// 读取配置中的 API Key（支持 Claude, Codex, Gemini）
+// 读取配置中的 API Key（支持 Bedrock、Kimi、Claude、Codex、Gemini）
 export const getApiKeyFromConfig = (
   jsonString: string,
   appType?: string,

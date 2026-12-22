@@ -172,7 +172,7 @@ export interface FailoverQueueItem {
   sortIndex?: number;
 }
 
-// 全局代理配置（统一字段，三行镜像）
+// 全局代理配置（统一字段，五行镜像：claude / codex / gemini / grokbuild / agy）
 export interface GlobalProxyConfig {
   proxyEnabled: boolean;
   listenAddress: string;

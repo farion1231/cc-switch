@@ -896,7 +896,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     settingsConfig: {
       name: "apikeyfun",
-      base_url: "https://api.apikey.fan",
+      base_url: "https://ai.api.tm",
       api_key: "",
       api_mode: "anthropic_messages",
       models: packyCodeModels(),
