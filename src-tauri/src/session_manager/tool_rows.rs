@@ -125,8 +125,8 @@ fn labelled(label: &str, body: &str) -> String {
 // ── 遮盖（spec「设计 2」）─────────────────────────────────────────────────
 //
 // 只遮值，保留变量名与前后文字。按下面的顺序依次替换：先认整块的（私钥、URL 口令、JWT、
-// 已知前缀的令牌），再认要看上下文的（认证头、赋值、中文标签）。被前面的规则换成 `[REDACTED]`
-// 的值，后面的规则不会再改动它。遮盖是尽力而为，不是保证。规则一变就要升 `search::INDEX_VERSION`：
+// 已知前缀的令牌），再认要看上下文的（认证头、赋值、中文标签、命令行参数）。被前面的规则换成
+// `[REDACTED]` 的值，后面的规则不会再改动它。遮盖是尽力而为，不是保证。规则一变就要升 `search::INDEX_VERSION`：
 // 库里已有的工具行是按旧规则遮的，只有重建才能补上。
 
 /// 私钥：`-----BEGIN … PRIVATE KEY-----` 到对应的 `END` 行，没有 `END` 时到这一段结尾；遮中间内容
@@ -192,7 +192,26 @@ static CHINESE_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     .expect("chinese assignment pattern")
 });
 
-/// 遮盖一段文字里的凭据（spec「设计 2」的表，加性能 spec「设计 5」的两类）：命中的值换成
+/// curl 的用户口令（性能 spec「设计 5」，D117）：同一条 `curl` 命令里（中间不跨换行与 `;`、`|`、`&&`）
+/// 的 `-u` 或 `--user`，后接空白或 `=`、可选引号、`<用户>:<口令>`，用户可以为空；遮冒号后的口令，不限长度。
+/// `-u` 在别的命令里是用户或 uid（`docker run -u 1000:1000`），所以只认 `curl`。整个参数带引号时
+/// 口令到同一种引号为止（里面可以有空格），否则到空白或引号为止
+static CURL_USER_PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?-u:\bcurl\b)(?:[^\n;|&]|&[^\n;|&])*?[ \t](?:-u|--user)(?:[ \t]+|=)(?:"[^\n":]*:(?P<double_quoted>[^\n"]+)|'[^\n':]*:(?P<single_quoted>[^\n']+)|["']?[^\s"'`:]*["']?:["']?(?P<value>[^\s"'`]+))"#,
+    )
+    .expect("curl user password pattern")
+});
+
+/// 空格分隔的口令参数（性能 spec「设计 5」，D117）：`--password` 或 `--token` 后接空白、可选引号，
+/// 值不少于 8 个 ASCII 可见字符（不含引号与反引号），不以 `-`、`<`、`[` 开头（下一个参数、占位符）；
+/// 遮值。全是小写字母的值由 [`is_reference_path_or_word`] 排除
+static PASSWORD_ARGUMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"--(?:password|token)[ \t]+["']?(?P<value>[!-~&&[^"'`\-<\[]][!-~&&[^"'`]]{7,})"#)
+        .expect("password argument pattern")
+});
+
+/// 遮盖一段文字里的凭据（spec「设计 2」的表，加性能 spec「设计 5」的四类）：命中的值换成
 /// `[REDACTED]`，其余原样。没有命中时不分配。工具行入库前与 `show --tools` 都用它。
 pub fn redact(text: &str) -> Cow<'_, str> {
     let mut out = Cow::Borrowed(text);
@@ -204,6 +223,8 @@ pub fn redact(text: &str) -> Cow<'_, str> {
         (&*AUTH_HEADER, always),
         (&*ASSIGNMENT, is_reference_or_path),
         (&*CHINESE_ASSIGNMENT, is_reference_or_path),
+        (&*CURL_USER_PASSWORD, is_reference_or_path),
+        (&*PASSWORD_ARGUMENT, is_reference_path_or_word),
     ] {
         let replaced = match pattern.replace_all(&out, |caps: &Captures| mask(caps, keep)) {
             Cow::Owned(replaced) => Some(replaced),
@@ -234,10 +255,19 @@ fn is_reference_or_path(value: &str) -> bool {
             .any(|prefix| value.starts_with(prefix))
 }
 
-/// 把命中里名为 `value` 的组换成 `[REDACTED]`，其余组原样；`keep` 认为不该遮时整段原样
+/// 在 [`is_reference_or_path`] 之外，值全是小写字母时也不遮，例如说明文字 `--token required`
+fn is_reference_path_or_word(value: &str) -> bool {
+    is_reference_or_path(value) || value.bytes().all(|byte| byte.is_ascii_lowercase())
+}
+
+/// 把命中里名为 `value` 的组（[`CURL_USER_PASSWORD`] 带引号的写法是另外两个组）换成
+/// `[REDACTED]`，其余原样；`keep` 认为不该遮时整段原样
 fn mask(caps: &Captures, keep: fn(&str) -> bool) -> String {
     let whole = caps.get(0).expect("group 0 always matches");
-    let value = caps.name("value").expect("every pattern has a value group");
+    let value = ["value", "double_quoted", "single_quoted"]
+        .iter()
+        .find_map(|name| caps.name(name))
+        .expect("every match has a value group");
     if keep(value.as_str()) {
         return whole.as_str().to_string();
     }
@@ -756,6 +786,117 @@ mod tests {
             // 英文名字加全角分隔符的一支不认星号
             "**password**：hunter2hunter2",
             "**password：** hunter2hunter2",
+        ] {
+            assert_eq!(redact(plain), plain);
+        }
+    }
+
+    #[test]
+    fn redaction_masks_command_line_passwords() {
+        // 样例里的口令都是编造的
+        for (input, output) in [
+            // curl 的用户口令：再短也遮，用户名与其余文字原样
+            (
+                "curl -u admin:pw1 http://127.0.0.1:8080/api",
+                "curl -u admin:[REDACTED] http://127.0.0.1:8080/api",
+            ),
+            (
+                "curl -s --user \"admin:pw1\" http://127.0.0.1:8080/api",
+                "curl -s --user \"admin:[REDACTED]\" http://127.0.0.1:8080/api",
+            ),
+            (
+                "/usr/bin/curl 'http://h/?a=1&b=2' --user='admin:pw1' -o out",
+                "/usr/bin/curl 'http://h/?a=1&b=2' --user='admin:[REDACTED]' -o out",
+            ),
+            // 用户名为空
+            ("curl -u :pw1 http://h", "curl -u :[REDACTED] http://h"),
+            (
+                "curl -u \":pw1\" http://h",
+                "curl -u \":[REDACTED]\" http://h",
+            ),
+            (
+                "curl --user=':my pw' http://h",
+                "curl --user=':[REDACTED]' http://h",
+            ),
+            ("用curl -u admin:pw1 再试", "用curl -u admin:[REDACTED] 再试"),
+            ("`curl -u admin:pw1` 完", "`curl -u admin:[REDACTED]` 完"),
+            // 带引号时整个口令都遮，里面有空格或另一种引号也一样
+            (
+                "curl -u \"admin:my pass's word\" http://h",
+                "curl -u \"admin:[REDACTED]\" http://h",
+            ),
+            (
+                "curl -u 'admin:a\"b;c|d' http://h",
+                "curl -u 'admin:[REDACTED]' http://h",
+            ),
+            (
+                "curl -u \"$USER\":'pw1' http://h",
+                "curl -u \"$USER\":'[REDACTED]' http://h",
+            ),
+            // 一段里有几条命令：各自认各自的
+            (
+                "curl -u a:pw1 http://h && curl -u b:pw2 http://h | docker run -u 1000:1000 x",
+                "curl -u a:[REDACTED] http://h && curl -u b:[REDACTED] http://h | docker run -u 1000:1000 x",
+            ),
+            // 空格分隔的口令参数：正好 8 个字符、带引号、一段里有几处
+            (
+                "tool login --password abcd1234 --verbose",
+                "tool login --password [REDACTED] --verbose",
+            ),
+            (
+                "tool --token 'Fake-Pa55!w0rd' --password  \"hunter2hunter2\" run",
+                "tool --token '[REDACTED]' --password  \"[REDACTED]\" run",
+            ),
+            // 前面的规则已经遮过的值不再改动
+            (
+                "curl -u me:ghp_ABCDEFGHIJKLMNOPQRSTuvwx0123 http://h",
+                "curl -u me:[REDACTED] http://h",
+            ),
+            (
+                "gh auth --token ghp_ABCDEFGHIJKLMNOPQRSTuvwx0123",
+                "gh auth --token [REDACTED]",
+            ),
+        ] {
+            assert_eq!(redact(input), output, "{input:?}");
+        }
+
+        for plain in [
+            // 不是 curl 的 -u，或隔着 `;`、`|`、`&&`、换行
+            "docker run -u 1000:1000 alpine",
+            "curl http://h ; docker run -u 1000:1000 alpine",
+            "curl http://h | docker run -u 1000:1000 alpine",
+            "curl http://h && docker run -u 1000:1000 alpine",
+            "curl http://h\ndocker run -u 1000:1000 alpine",
+            "libcurl -u 1000:1000",
+            // 没有口令
+            "curl -u admin http://127.0.0.1:8080",
+            "curl -u \"$API_USER:\" http://127.0.0.1:8080",
+            "curl -u : --negotiate http://h",
+            "curl -u \":\" --negotiate http://h",
+            "curl -u ':' --negotiate http://h",
+            "curl -u \"\" \"http://h:80/x\"",
+            "curl --user-agent foo:bar http://h",
+            // 变量引用、路径与已遮过的
+            "curl -u \"$USER:$PASS\" http://h",
+            "curl -u $USER:${PASS} http://h",
+            "curl -u \":$PASS\" http://h",
+            "curl -u :$PASS http://h",
+            "curl -u admin:\"$(cat pass.txt)\" http://h",
+            "curl -u admin:./pass.txt http://h",
+            "curl -u admin:[REDACTED] http://h",
+            "tool --token $TOKEN_VALUE",
+            "tool --password \"${DB_PASSWORD}\"",
+            "tool --token ~/.config/token",
+            "tool --token [REDACTED]",
+            // 说明文字、占位符、下一个参数、别的参数
+            "--token required",
+            "--password --verbose",
+            "--token <TOKEN>",
+            "--token <ACCESS_TOKEN>",
+            "--token [ACCESS_TOKEN]",
+            "docker login --password-stdin registry.example.com",
+            // 少于 8 个字符
+            "tool --password abc1234",
         ] {
             assert_eq!(redact(plain), plain);
         }
