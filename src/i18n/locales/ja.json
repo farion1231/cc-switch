@@ -5285,6 +5285,24 @@
       "none": "どのアプリでも無効",
       "inApp": "{{app}} で有効"
     },
+    "appView": {
+      "enable": "有効にする",
+      "disableFailed": "{{app}} での無効化に失敗しました：{{error}}",
+      "overview": "一覧",
+      "byApp": "アプリ別",
+      "inspect": "{{app}} のスキルを表示",
+      "enabled": "有効",
+      "disabled": "無効",
+      "failed": "同期失敗",
+      "switch": "{{app}} で {{name}} を有効にする"
+    },
+    "groups": {
+      "collapse": "すべて折りたたむ",
+      "only": "{{name}} のみ表示",
+      "toggle": "提供元でグループ化",
+      "local": "未分類のローカルスキル",
+      "select": "「{{name}}」のスキルを {{count}} 件選択"
+    },
     "source": {
       "local": "ローカル"
     },

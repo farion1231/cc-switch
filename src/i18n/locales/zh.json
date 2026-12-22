@@ -5285,6 +5285,24 @@
       "none": "未在任何应用启用",
       "inApp": "在 {{app}} 启用"
     },
+    "appView": {
+      "enable": "启用",
+      "disableFailed": "在 {{app}} 停用失败：{{error}}",
+      "overview": "总览",
+      "byApp": "按应用",
+      "inspect": "查看 {{app}} 的 Skills",
+      "enabled": "已启用",
+      "disabled": "未启用",
+      "failed": "同步失败",
+      "switch": "在 {{app}} 中启用 {{name}}"
+    },
+    "groups": {
+      "collapse": "全部收起",
+      "only": "只看 {{name}}",
+      "toggle": "按来源分组",
+      "local": "未分组的本地 Skills",
+      "select": "选择「{{name}}」中的 {{count}} 个 Skill"
+    },
     "source": {
       "local": "本地"
     },

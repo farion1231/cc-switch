@@ -5198,6 +5198,24 @@
       "none": "Hiçbir yerde etkinleştirilmedi",
       "inApp": "{{app}}'de etkinleştirildi"
     },
+    "appView": {
+      "enable": "Etkinleştir",
+      "disableFailed": "{{app}} içinde devre dışı bırakılamadı: {{error}}",
+      "overview": "Genel bakış",
+      "byApp": "Uygulamaya göre",
+      "inspect": "{{app}} becerilerini göster",
+      "enabled": "Etkin",
+      "disabled": "Devre dışı",
+      "failed": "Eşitleme başarısız",
+      "switch": "{{app}} içinde {{name}} becerisini etkinleştir"
+    },
+    "groups": {
+      "collapse": "Tümünü daralt",
+      "only": "Yalnızca {{name}} göster",
+      "toggle": "Kaynağa göre grupla",
+      "local": "Gruplanmamış yerel beceriler",
+      "select": "{{name}} içindeki {{count}} beceriyi seç"
+    },
     "source": {
       "local": "Yerel"
     },

@@ -5285,6 +5285,24 @@
       "none": "활성화된 앱 없음",
       "inApp": "{{app}}에서 활성화됨"
     },
+    "appView": {
+      "enable": "활성화",
+      "disableFailed": "{{app}}에서 비활성화 실패: {{error}}",
+      "overview": "개요",
+      "byApp": "앱별",
+      "inspect": "{{app}} 스킬 보기",
+      "enabled": "활성화",
+      "disabled": "비활성화",
+      "failed": "동기화 실패",
+      "switch": "{{app}}에서 {{name}} 활성화"
+    },
+    "groups": {
+      "collapse": "모두 접기",
+      "only": "{{name}}만 표시",
+      "toggle": "출처별 그룹화",
+      "local": "그룹이 없는 로컬 스킬",
+      "select": "{{name}}에서 스킬 {{count}}개 선택"
+    },
     "source": {
       "local": "로컬"
     },

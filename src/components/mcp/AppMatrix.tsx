@@ -190,6 +190,8 @@ export function ompDiscoveryColumnNote(
 
 interface MatrixColumnHeaderProps {
   app: AppId;
+  /** 可选的应用详情入口。提供时图标进入详情，数字保留批量操作。 */
+  inspect?: { label: string; onClick: () => void };
   /** 列头上的数字：全部行里启用了几个 */
   enabledCount: number;
   totalCount: number;
@@ -215,6 +217,7 @@ interface MatrixColumnHeaderProps {
 
 export function MatrixColumnHeader({
   app,
+  inspect,
   enabledCount,
   totalCount,
   scopeTotal,
@@ -244,6 +247,13 @@ export function MatrixColumnHeader({
   // 悬停 / 键盘聚焦在这一列时亮起；应用名只跟随列头悬停，弹层开着时隐藏。
   const highlighted = activeColumn === app || open;
   const showName = !open && headerHovered;
+  const glyph = (
+    <AppGlyph
+      app={app}
+      size={16}
+      badgeClassName={highlighted ? "bg-selected" : "bg-subtle"}
+    />
+  );
 
   const run = (action: () => void) => {
     setOpen(false);
@@ -253,10 +263,26 @@ export function MatrixColumnHeader({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <span
-        className="relative flex w-9 shrink-0 justify-center"
+        className={cn(
+          "relative flex w-9 shrink-0 justify-center",
+          inspect && "flex-col items-center rounded-control",
+          inspect && highlighted && "bg-selected",
+        )}
         data-column={app}
         {...tracking}
       >
+        {inspect && (
+          <HoverTip content={inspect.label} side="top">
+            <button
+              type="button"
+              aria-label={inspect.label}
+              onClick={inspect.onClick}
+              className="flex h-[22px] w-[34px] items-end justify-center rounded-control outline-none hover:bg-surface focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {glyph}
+            </button>
+          </HoverTip>
+        )}
         <HoverTip content={title} side="top">
           <PopoverTrigger asChild>
             <button
@@ -274,13 +300,10 @@ export function MatrixColumnHeader({
               className={cn(
                 "flex h-10 w-[34px] flex-col items-center justify-center gap-0.5 rounded-control text-fg-2 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
                 highlighted && "bg-selected text-fg-1",
+                inspect && "h-[18px] hover:bg-surface",
               )}
             >
-              <AppGlyph
-                app={app}
-                size={16}
-                badgeClassName={highlighted ? "bg-selected" : "bg-subtle"}
-              />
+              {!inspect && glyph}
               <span
                 className={cn(
                   "text-badge tabular-nums",

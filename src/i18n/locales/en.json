@@ -5285,6 +5285,24 @@
       "none": "Not enabled anywhere",
       "inApp": "Enabled in {{app}}"
     },
+    "appView": {
+      "enable": "Enable",
+      "disableFailed": "Failed to disable in {{app}}: {{error}}",
+      "overview": "Overview",
+      "byApp": "By app",
+      "inspect": "View Skills for {{app}}",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "failed": "Sync failed",
+      "switch": "Enable {{name}} in {{app}}"
+    },
+    "groups": {
+      "collapse": "Collapse all",
+      "only": "Show only {{name}}",
+      "toggle": "Group by source",
+      "local": "Ungrouped local Skills",
+      "select": "Select {{count}} Skills in {{name}}"
+    },
     "source": {
       "local": "Local"
     },
