@@ -537,6 +537,9 @@ fn create_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
 
 fn hide_window(window: &WebviewWindow) {
     PENDING_REVEAL.store(false, Ordering::Release);
+    #[cfg(target_os = "macos")]
+    platform::hide(window);
+    #[cfg(not(target_os = "macos"))]
     let _ = window.hide();
     let _ = window.emit_to(PANEL_LABEL, HIDE_EVENT, ());
     // 面板里已经显示过反馈行了，下次弹出不再显示。
@@ -581,8 +584,13 @@ fn reveal(window: &WebviewWindow) {
     if !PENDING_REVEAL.swap(false, Ordering::AcqRel) {
         return;
     }
-    let _ = window.show();
-    let _ = window.set_focus();
+    #[cfg(target_os = "macos")]
+    platform::reveal(window);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
 }
 
 /// 在 `icon`（物理像素的图标矩形）旁弹出面板。
@@ -787,9 +795,10 @@ mod platform {
     use objc2::{msg_send, sel, MainThreadMarker};
     use objc2_app_kit::{
         NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
-        NSGlassEffectView, NSGlassEffectViewStyle, NSScreen, NSView, NSVisualEffectBlendingMode,
-        NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
-        NSWindowCollectionBehavior, NSWindowOrderingMode,
+        NSApplication, NSBackingStoreType, NSColor, NSGlassEffectView, NSGlassEffectViewStyle,
+        NSPanel, NSScreen, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+        NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowCollectionBehavior,
+        NSWindowOrderingMode, NSWindowStyleMask,
     };
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use tauri::WebviewWindow;
@@ -799,6 +808,74 @@ mod platform {
     thread_local! {
         /// 垫在网页下面的玻璃，一块卡片一块（只在主线程上碰）。
         static GLASS: RefCell<Vec<Retained<NSView>>> = const { RefCell::new(Vec::new()) };
+    }
+
+    // An ordinary WebView window with FullScreenAuxiliary can still be ordered
+    // on the desktop behind another app's fullscreen Space (#9582). A child of
+    // a nonactivating panel follows its Space without reparenting the WebView.
+    thread_local! {
+        static ANCHOR_PANEL: RefCell<Option<Retained<NSPanel>>> = const { RefCell::new(None) };
+    }
+
+    pub fn reveal(window: &WebviewWindow) {
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            if let Some(child) = ns_window(&target) {
+                if child.parentWindow().is_none() && !child.isOnActiveSpace() {
+                    let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
+                        mtm.alloc(),
+                        NSRect::new(child.frame().origin, NSSize::new(1.0, 1.0)),
+                        NSWindowStyleMask::NonactivatingPanel,
+                        NSBackingStoreType::Buffered,
+                        false,
+                    );
+                    panel.setOpaque(false);
+                    panel.setBackgroundColor(Some(&NSColor::clearColor()));
+                    panel.setHasShadow(false);
+                    panel.setIgnoresMouseEvents(true);
+                    panel.setLevel(child.level());
+                    panel.setCollectionBehavior(
+                        NSWindowCollectionBehavior::CanJoinAllSpaces
+                            | NSWindowCollectionBehavior::FullScreenAuxiliary,
+                    );
+                    panel.orderFrontRegardless();
+                    // SAFETY: both windows are live on the main thread, the child
+                    // has no parent and the newly allocated panel has no children.
+                    unsafe { panel.addChildWindow_ordered(child, NSWindowOrderingMode::Above) };
+                    ANCHOR_PANEL.with_borrow_mut(|slot| *slot = Some(panel));
+                }
+            }
+            if target.show().is_err() {
+                hide(&target);
+                return;
+            }
+            let _ = target.set_focus();
+        });
+    }
+
+    pub fn hide(window: &WebviewWindow) {
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let Some(panel) = ANCHOR_PANEL.with_borrow_mut(Option::take) else {
+                let _ = target.hide();
+                return;
+            };
+            if let Some(child) = ns_window(&target) {
+                // Closing our key window while still active can bring the main
+                // window's desktop forward. Leave other apps' focus alone.
+                if child.isKeyWindow() {
+                    if let Some(mtm) = MainThreadMarker::new() {
+                        NSApplication::sharedApplication(mtm).deactivate();
+                    }
+                }
+                child.orderOut(None);
+                panel.removeChildWindow(child);
+            }
+            panel.orderOut(None);
+        });
     }
 
     /// 不用系统窗口阴影：透明窗口的阴影按两块卡片的形状算，向下偏移、连成一片，
