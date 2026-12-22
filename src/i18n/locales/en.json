@@ -4766,7 +4766,6 @@
       "autoReviewUnavailable": "The selected model is no longer in the aggregation (the provider was removed or stopped publishing it), so approvals use the default reviewer for now. It comes back once you add it again.",
       "saveFailed": "Failed to save: {{error}}"
     },
-    "roleBindings": "Model bindings",
     "roleBindingsTitle": "Model bindings",
     "roleBindingsLead": "Choose a model for each Claude Code tier. Following the default uses the default provider's first model. Subagents without a model of their own still follow the main model.",
     "roleBindingUse": {

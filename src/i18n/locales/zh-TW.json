@@ -4766,7 +4766,6 @@
       "autoReviewUnavailable": "所選模型已不在聚合名單裡（成員被移除或模型不再發布），審批暫時使用預設模型；加回來後自動恢復。",
       "saveFailed": "儲存失敗：{{error}}"
     },
-    "roleBindings": "模型綁定",
     "roleBindingsTitle": "模型綁定",
     "roleBindingsLead": "為 Claude Code 的四個模型檔位分別指定模型；選「跟隨預設」時使用預設供應商的第一個模型。沒有指定模型的子代理仍跟隨主模型。",
     "roleBindingUse": {

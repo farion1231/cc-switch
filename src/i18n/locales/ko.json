@@ -4766,7 +4766,6 @@
       "autoReviewUnavailable": "선택한 모델이 통합 목록에서 제외되었습니다. 공급자가 제거되었거나 모델 제공을 중단했으므로 일시적으로 기본 승인 모델을 사용합니다. 다시 추가하면 기존 설정이 복원됩니다.",
       "saveFailed": "저장 실패: {{error}}"
     },
-    "roleBindings": "모델 할당",
     "roleBindingsTitle": "모델 할당",
     "roleBindingsLead": "Claude Code의 각 모델 등급에 사용할 모델을 선택하세요. ‘기본값 따르기’를 선택하면 기본 공급자의 첫 번째 모델을 사용합니다. 모델을 지정하지 않은 서브에이전트는 계속 메인 모델을 따릅니다.",
     "roleBindingUse": {

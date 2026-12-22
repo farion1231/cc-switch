@@ -4766,7 +4766,6 @@
       "autoReviewUnavailable": "Das ausgewählte Modell ist nicht mehr in der Aggregation (der Anbieter wurde entfernt oder veröffentlicht es nicht mehr), daher verwenden Genehmigungen vorerst den Standard-Prüfer. Es kehrt zurück, sobald Sie es erneut hinzufügen.",
       "saveFailed": "Speichern fehlgeschlagen: {{error}}"
     },
-    "roleBindings": "Modellzuordnungen",
     "roleBindingsTitle": "Modellzuordnungen",
     "roleBindingsLead": "Wählen Sie für jede Modellstufe von Claude Code ein Modell. Wenn Sie „Standard verwenden“ wählen, wird das erste Modell des Standardanbieters verwendet. Subagenten ohne eigenes Modell verwenden weiterhin das Hauptmodell.",
     "roleBindingUse": {

@@ -17,6 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { useProxyStack, useSetProxyStackRoleBindings } from "@/lib/query/proxy";
 import {
   STACK_ROLES,
@@ -53,19 +54,19 @@ const samePick = (a: RolePick, b: RolePick): boolean =>
 const roleLabel = (role: StackRole): string =>
   role.charAt(0).toUpperCase() + role.slice(1);
 
-interface RoleBindingsSheetProps {
+interface ClaudeStackSettingsSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
 /**
- * Claude Code 聚合页签上的「模型绑定」：四个档位分别用哪个模型，一次提交保存；
+ * Claude Code 聚合页签上的「聚合设置」：四个档位分别绑定哪个模型，一次提交保存；
  * 选「跟随默认」的档用当前默认供应商。保存的绑定失效时保留原值并提示，不悄悄改掉。
  */
-export function RoleBindingsSheet({
+export function ClaudeStackSettingsSheet({
   open,
   onOpenChange,
-}: RoleBindingsSheetProps) {
+}: ClaudeStackSettingsSheetProps) {
   const { t } = useTranslation();
   const { data: stack, isPending: loading } = useProxyStack("claude", open);
   const setRoleBindings = useSetProxyStackRoleBindings();
@@ -138,11 +139,19 @@ export function RoleBindingsSheet({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent width={420} closeLabel={t("common.close")}>
         <SheetHeader>
-          <SheetTitle>{t("mode.roleBindingsTitle")}</SheetTitle>
-          <SheetDescription>{t("mode.roleBindingsLead")}</SheetDescription>
+          <SheetTitle>{t("mode.stackSettings.title")}</SheetTitle>
+          <SheetDescription>{APP_DISPLAY_NAME.claude}</SheetDescription>
         </SheetHeader>
         <SheetBody>
           <div className="flex flex-col gap-4">
+            <div className="space-y-1">
+              <h3 className="text-body font-semibold text-fg-1">
+                {t("mode.roleBindingsTitle")}
+              </h3>
+              <p className="text-caption text-fg-2">
+                {t("mode.roleBindingsLead")}
+              </p>
+            </div>
             {!stack && !loading && (
               <p className="text-caption text-warning-text">
                 {t("mode.roleBindingsUnavailable")}

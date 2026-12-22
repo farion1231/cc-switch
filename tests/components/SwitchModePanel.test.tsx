@@ -230,7 +230,7 @@ describe("SwitchModePanel — Stack mode", () => {
     );
     renderPanel("claude", { route: provider("route") });
     fireEvent.click(
-      await screen.findByRole("button", { name: "mode.roleBindings" }),
+      await screen.findByRole("button", { name: "mode.stackSettings.title" }),
     );
     expect(
       await screen.findByText("mode.roleBindingsTitle"),
@@ -283,7 +283,7 @@ describe("SwitchModePanel — Stack mode", () => {
     );
     renderPanel("claude", { route: provider("route"), kimi: provider("kimi") });
     fireEvent.click(
-      await screen.findByRole("button", { name: "mode.roleBindings" }),
+      await screen.findByRole("button", { name: "mode.stackSettings.title" }),
     );
     fireEvent.click(await screen.findByRole("combobox", { name: "Opus" }));
     fireEvent.click(await screen.findByRole("option", { name: "K3（Kimi）" }));
@@ -342,7 +342,7 @@ describe("SwitchModePanel — Stack mode", () => {
     );
     renderPanel("claude", { route: provider("route"), kimi: provider("kimi") });
     fireEvent.click(
-      await screen.findByRole("button", { name: "mode.roleBindings" }),
+      await screen.findByRole("button", { name: "mode.stackSettings.title" }),
     );
     fireEvent.click(await screen.findByRole("combobox", { name: "Opus" }));
     fireEvent.click(await screen.findByRole("option", { name: "K3（Kimi）" }));
@@ -359,7 +359,9 @@ describe("SwitchModePanel — Stack mode", () => {
         screen.queryByText("mode.roleBindingsTitle"),
       ).not.toBeInTheDocument(),
     );
-    fireEvent.click(screen.getByRole("button", { name: "mode.roleBindings" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "mode.stackSettings.title" }),
+    );
     expect(
       await screen.findByRole("combobox", { name: "Opus" }),
     ).toHaveTextContent("K3（Kimi）");
@@ -404,7 +406,7 @@ describe("SwitchModePanel — Stack mode", () => {
     );
     renderPanel("claude", { route: provider("route"), kimi: provider("kimi") });
     fireEvent.click(
-      await screen.findByRole("button", { name: "mode.roleBindings" }),
+      await screen.findByRole("button", { name: "mode.stackSettings.title" }),
     );
     fireEvent.click(await screen.findByRole("combobox", { name: "Opus" }));
     fireEvent.click(await screen.findByRole("option", { name: "K3（Kimi）" }));
@@ -414,7 +416,9 @@ describe("SwitchModePanel — Stack mode", () => {
         screen.queryByText("mode.roleBindingsTitle"),
       ).not.toBeInTheDocument(),
     );
-    fireEvent.click(screen.getByRole("button", { name: "mode.roleBindings" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "mode.stackSettings.title" }),
+    );
     expect(
       await screen.findByRole("combobox", { name: "Opus" }),
     ).toHaveTextContent("K3（Kimi）");

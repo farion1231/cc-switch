@@ -61,9 +61,9 @@ import {
 } from "./StackSubagentFields";
 import { RouteSettingsSheet } from "./RouteSettingsSheet";
 import { StackSettingsSheet } from "./StackSettingsSheet";
+import { ClaudeStackSettingsSheet } from "./ClaudeStackSettingsSheet";
 import { useCodexPauseOfficialLogin } from "./CodexPauseOfficialLogin";
 import { useDesktopConfigMessages } from "./useDesktopConfigMessages";
-import { RoleBindingsSheet } from "./RoleBindingsSheet";
 import { type AppIdWith, appHas } from "@/config/appSpecs";
 
 type ListCallbacks = Pick<
@@ -171,7 +171,6 @@ export function SwitchModePanel({
   const [dialog, setDialog] = useState<ModeDialogState | null>(null);
   const [routeSettingsOpen, setRouteSettingsOpen] = useState(false);
   const [stackSettingsOpen, setStackSettingsOpen] = useState(false);
-  const [roleBindingsOpen, setRoleBindingsOpen] = useState(false);
   const [confirmFailover, setConfirmFailover] = useState(false);
   // 关掉的是哪一代（staleRevision）。面板按应用卸载，所以记在组件外面。
   // 只切换应用、目录和登录都没换代，保持关闭。切走再切回会换代，重新显示。
@@ -671,16 +670,13 @@ export function SwitchModePanel({
             : undefined
         }
         onOpenStackSettings={
-          app === "codex" && view === "stack" && active === "stack"
+          // Claude Code 的档位绑定可以在进入聚合之前先设好
+          view === "stack" &&
+          (app === "claude" || (app === "codex" && active === "stack"))
             ? () => setStackSettingsOpen(true)
             : undefined
         }
         searchSlotRef={setSearchSlot}
-        onOpenRoleBindings={
-          view === "stack" && app === "claude"
-            ? () => setRoleBindingsOpen(true)
-            : undefined
-        }
       />
       <div
         ref={scrollRef}
@@ -768,9 +764,9 @@ export function SwitchModePanel({
       )}
 
       {app === "claude" && (
-        <RoleBindingsSheet
-          open={roleBindingsOpen}
-          onOpenChange={setRoleBindingsOpen}
+        <ClaudeStackSettingsSheet
+          open={stackSettingsOpen}
+          onOpenChange={setStackSettingsOpen}
         />
       )}
 

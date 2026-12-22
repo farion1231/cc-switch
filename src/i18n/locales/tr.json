@@ -4660,7 +4660,6 @@
     "routeSettings": "Yönlendirme ayarları",
     "routeSettingsTitle": "Yönlendirme ayarları",
     "moreRouteSettings": "Daha fazla yönlendirme ayarı",
-    "roleBindings": "Model eşlemeleri",
     "roleBindingsTitle": "Model eşlemeleri",
     "roleBindingsLead": "Claude Code model kademelerinin her biri için bir model seçin. Varsayılanı izlemek, varsayılan sağlayıcının ilk modelini kullanır. Kendi modeli belirtilmemiş alt ajanlar ana modeli izlemeye devam eder.",
     "roleBindingUse": {
