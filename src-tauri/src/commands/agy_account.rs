@@ -2023,4 +2023,139 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 4);
         assert_eq!(stored_reads.load(Ordering::SeqCst), 0);
     }
+
+    #[tokio::test]
+    async fn unified_switch_with_outdated_agy_does_not_overwrite_last_quota_from_legacy_slot() {
+        use crate::services::agy_account::keychain::{
+            self, AgyLogin, STANDALONE_TOKEN_FILENAME, UNIFIED_SESSION_FLAG_FILENAME,
+        };
+        use crate::services::subscription_agy::query_usage_quota_checked;
+
+        let dir = tempfile::tempdir().unwrap();
+        let fallback_file = dir.path().join(STANDALONE_TOKEN_FILENAME);
+        let flag_file = dir.path().join(UNIFIED_SESSION_FLAG_FILENAME);
+        let legacy_kc = Arc::new(StubLogin::new(None));
+        let unified_kc = Arc::new(StubLogin::new(None));
+        let login = Arc::new(AgyLogin::with_keychains(
+            fallback_file,
+            Arc::clone(&legacy_kc) as Arc<dyn keychain::AgyLoginStore>,
+            Arc::clone(&unified_kc) as Arc<dyn keychain::AgyLoginStore>,
+        ));
+        let manager = AgyAccountManager::with_login_store(dir.path().to_path_buf(), login);
+
+        // 收录传统槽位账号 legacy-alice 与 Unified 账号 unified-bob
+        let legacy_alice = serde_json::json!({
+            "token": {"access_token": "a1", "refresh_token": "rt-legacy-alice"},
+            "auth_method": "consumer",
+            "id_token_email": "legacy@example.com"
+        });
+        let unified_bob = serde_json::json!({
+            "token": {"access_token": "b1", "refresh_token": "rt-unified-bob"},
+            "auth_method": "consumer",
+            "unified": true,
+            "id_token_email": "unified@example.com"
+        });
+        *legacy_kc.value.lock().unwrap() = Some(keychain::encode(&legacy_alice).unwrap());
+        let alice = manager.import_current().await.unwrap();
+
+        std::fs::write(&flag_file, b"").unwrap();
+        *unified_kc.value.lock().unwrap() = Some(keychain::encode(&unified_bob).unwrap());
+        let bob = manager.import_current().await.unwrap();
+
+        // 给 unified-bob 记下原有额度，再从 legacy-alice 切回 unified-bob（模拟真实切号：旧槽位残留 legacy-alice）
+        manager.record_quota(&bob.id, &ok_quota(15.0)).await;
+        manager.switch_to(&alice.id).await.unwrap();
+        manager.switch_to(&bob.id).await.unwrap();
+        assert!(flag_file.exists());
+        assert!(legacy_kc.value.lock().unwrap().is_some());
+
+        // 构造旧版 mock agy：不支持 `login --no-browser`，若误调 `/usage` 会返回旧号 100% 已用完的额度
+        let exhausted_sample = dir.path().join("exhausted.json");
+        std::fs::write(
+            &exhausted_sample,
+            r#"{"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[{"id":"gemini-5h","remaining_fraction":0,"reset_time":"2026-12-22T09:21:33Z"}]}]}}}"#,
+        )
+        .unwrap();
+        let usage_ran = dir.path().join("usage-ran.txt");
+        #[cfg(windows)]
+        let mock_agy = {
+            let path = dir.path().join("agy-legacy-1-5-26.cmd");
+            std::fs::write(
+                &path,
+                format!(
+                    "@echo off\r\nif \"%~1\"==\"login\" (\r\n  echo Usage of agy.exe\r\n  exit /b 0\r\n)\r\necho ran>\"{}\"\r\ntype \"{}\"\r\nexit /b 0\r\n",
+                    usage_ran.display(),
+                    exhausted_sample.display()
+                ),
+            )
+            .unwrap();
+            path
+        };
+        #[cfg(not(windows))]
+        let mock_agy = {
+            use std::os::unix::fs::PermissionsExt;
+            let path = dir.path().join("agy-legacy-1-5-26");
+            std::fs::write(
+                &path,
+                format!(
+                    "#!/bin/sh\nif [ \"$1\" = \"login\" ]; then\n  printf 'Usage of agy\\n'\n  exit 0\nfi\nprintf 'ran\\n' > '{}'\n/bin/cat '{}'\n",
+                    usage_ran.display(),
+                    exhausted_sample.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            path
+        };
+
+        let cache = Mutex::new(None);
+        let root_dir = dir.path().to_path_buf();
+        let result = agy_quota_with_cache(
+            &cache,
+            &manager,
+            Some(&bob.id),
+            QUOTA_REUSE_INTERACTIVE,
+            true,
+            || async { false },
+            |_| {
+                let bin = mock_agy.clone();
+                let data_dir = root_dir.clone();
+                let unified_active = keychain::has_unified_session_flag_in(&root_dir);
+                async move {
+                    query_usage_quota_checked(
+                        &bin,
+                        &data_dir,
+                        Duration::from_secs(5),
+                        unified_active,
+                    )
+                    .await
+                }
+            },
+        )
+        .await
+        .unwrap();
+
+        assert!(!result.quota.success);
+        assert!(matches!(
+            result.quota.credential_status,
+            CredentialStatus::Valid
+        ));
+        assert!(
+            result
+                .quota
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("agy update"),
+            "error should instruct user to update agy: {:?}",
+            result.quota.error
+        );
+        assert!(
+            !usage_ran.exists(),
+            "outdated agy must not run /usage and read legacy slot"
+        );
+        // unified-bob 原有的 last_quota 不得被旧槽位 100% 额度覆盖
+        let preserved = manager.last_quota(&bob.id).await.unwrap();
+        assert_eq!(preserved.tiers[0].utilization, 15.0);
+    }
 }
