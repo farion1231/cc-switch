@@ -27,7 +27,8 @@ const t = ((key: string, options?: Record<string, unknown>) => {
     "quota.tierUsed": "{{labelSp}}已用 {{value}}%",
     "quota.used": "已用 {{value}}%",
     "quota.balance": "余额 {{value}}",
-    "quota.remainingLimit": "Remaining limit {{value}}",
+    "quota.remainingLimit": "Key left {{value}}",
+    "quota.remainingLimitFull": "Remaining limit {{value}}",
     "quota.usedAmount": "Used {{value}}",
     "quota.tierShort": "{{label}} {{value}}%",
     "quota.resetCredits.left": "重置剩余 {{count}} 次",
@@ -178,7 +179,7 @@ describe("quota lines", () => {
       });
 
     expect(line("left")).toMatchObject({
-      text: "Remaining limit 42.50 USD",
+      text: "Key left 42.50 USD",
       tone: "normal",
       left: 85,
       display: "left",
@@ -217,6 +218,51 @@ describe("quota lines", () => {
       }).text,
     ).toBe("Used 7.50 USD");
     expect(barPercent(line("left", { total: null }))).toBe(100);
+  });
+
+  it("compacts key-limit amounts from 1,000 upward without changing small values", () => {
+    const line = (
+      display: "left" | "used",
+      remaining: number,
+      total: number,
+      used: number,
+    ) =>
+      remainingLimitLine(t, {
+        key: "openrouter",
+        remaining,
+        total,
+        used,
+        unit: "USD",
+        display,
+      });
+
+    expect(line("left", 2000, 5000, 3000)).toMatchObject({
+      text: "Key left 2K USD",
+      emphasis: "2K USD",
+      left: 40,
+    });
+    expect(line("used", 2000, 5000, 3000)).toMatchObject({
+      text: "Used 3K USD",
+      emphasis: "3K USD",
+      bar: 60,
+    });
+    expect(line("left", 12_345.67, 20_000, 7_654.33).text).toBe(
+      "Key left 12.3K USD",
+    );
+    expect(line("left", 2_500_000, 5_000_000, 2_500_000).text).toBe(
+      "Key left 2.5M USD",
+    );
+    expect(line("used", 1_200_000_000, 2_500_000_000, 1_300_000_000).text).toBe(
+      "Used 1.3B USD",
+    );
+    expect(
+      line("left", 999_999_999_999.99, 1_999_999_999_999.98, 1e12).text,
+    ).toBe("Key left 1T USD");
+    expect(line("left", 999.99, 2000, 1000.01).text).toBe(
+      "Key left 999.99 USD",
+    );
+    expect(line("left", 999.999, 2000, 1000.001).text).toBe("Key left 1K USD");
+    expect(line("left", -2000, 5000, 3000).text).toBe("Key left -2K USD");
   });
 
   it("shows a failed query as a red line plus a gray reason", () => {

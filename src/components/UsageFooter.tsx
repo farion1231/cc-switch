@@ -74,12 +74,13 @@ function planLine(
     data.used !== undefined ? `${t("usage.used")} ${amount(data.used)}` : "";
   const remainingLimitDetail =
     isKeyLimit && data.remaining !== undefined
-      ? t("quota.remainingLimit", { value: amount(data.remaining) })
+      ? t("quota.remainingLimitFull", { value: amount(data.remaining) })
       : "";
   const detail = [
     data.planName,
     data.total !== undefined ? `${t("usage.total")} ${amount(data.total)}` : "",
-    display === "used" && isKeyLimit ? remainingLimitDetail : usedDetail,
+    usedDetail,
+    ...(isKeyLimit ? [remainingLimitDetail] : []),
     data.extra,
   ]
     .filter(Boolean)

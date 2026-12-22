@@ -4923,8 +4923,9 @@
     "used": "Использовано {{value}}%",
     "usedUp": "Израсходовано",
     "balance": "Баланс {{value}}",
-    "remainingLimit": "Остаток лимита {{value}}",
-    "usedAmount": "Использовано {{value}}",
+    "remainingLimit": "Осталось {{value}}",
+    "remainingLimitFull": "Остаток лимита {{value}}",
+    "usedAmount": "Потрачено {{value}}",
     "planExpired": "Тариф истёк",
     "failed": "Квота недоступна",
     "reason": {

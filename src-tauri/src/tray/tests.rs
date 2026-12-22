@@ -855,7 +855,7 @@ fn openrouter_key_limit_follows_quota_display_setting() {
             &usage_result(true, vec![key_limit(42.5, 50.0, 7.5)]),
             123
         )),
-        Some(("Remaining limit 42.50 USD".to_string(), false))
+        Some(("Key left 42.50 USD".to_string(), false))
     );
 
     let used_texts = TrayTexts {
@@ -888,7 +888,7 @@ fn openrouter_key_limit_follows_quota_display_setting() {
             &usage_result(true, vec![key_limit(5.0, 100.0, 95.0)]),
             123
         )),
-        Some(("Remaining limit 5.00 USD".to_string(), true))
+        Some(("Key left 5.00 USD".to_string(), true))
     );
 
     let credits = UsageData {
@@ -911,6 +911,59 @@ fn openrouter_key_limit_follows_quota_display_setting() {
         )),
         Some(("Balance 42.50 USD".to_string(), false))
     );
+}
+
+#[test]
+fn openrouter_key_limit_tray_labels_use_short_card_wording() {
+    let key_limit = || UsageData {
+        plan_name: Some("OpenRouter".to_string()),
+        extra: None,
+        is_valid: Some(true),
+        pace_window: Default::default(),
+        invalid_message: None,
+        total: Some(50.0),
+        used: Some(7.5),
+        remaining: Some(42.5),
+        remaining_kind: Some(RemainingKind::KeyLimit),
+        unit: Some("USD".to_string()),
+    };
+    let cases = [
+        ("en", "Key left 42.50 USD", "Used 7.50 USD"),
+        ("de", "Restlimit 42.50 USD", "Verbraucht 7.50 USD"),
+        ("ru", "Осталось 42.50 USD", "Потрачено 7.50 USD"),
+        ("zh", "Key 剩余 42.50 USD", "已用 7.50 USD"),
+        ("zh-TW", "Key 剩餘 42.50 USD", "已用 7.50 USD"),
+        ("ja", "残り上限 42.50 USD", "使用済み 7.50 USD"),
+        ("ko", "남은 한도 42.50 USD", "사용됨 7.50 USD"),
+        ("tr", "Kalan limit 42.50 USD", "Kullanılan 7.50 USD"),
+    ];
+    for (lang, left, used) in cases {
+        let texts = TrayTexts::from_language(lang);
+        assert_eq!(
+            title(format_script_result(
+                &texts,
+                &usage_result(true, vec![key_limit()]),
+                123
+            ))
+            .map(|(text, _)| text),
+            Some(left.to_string()),
+            "left label for {lang}"
+        );
+        let used_texts = TrayTexts {
+            quota_used: true,
+            ..texts
+        };
+        assert_eq!(
+            title(format_script_result(
+                &used_texts,
+                &usage_result(true, vec![key_limit()]),
+                123
+            ))
+            .map(|(text, _)| text),
+            Some(used.to_string()),
+            "used label for {lang}"
+        );
+    }
 }
 
 #[test]
