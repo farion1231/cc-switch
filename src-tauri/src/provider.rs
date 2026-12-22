@@ -77,7 +77,7 @@ pub struct Provider {
     /// 备注信息
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
-    /// 供应商元数据（不写入 live 配置，仅存于 ~/.cc-switch/config.json）
+    /// 供应商元数据（不写入 live 配置，仅存于 SQLite `~/.cc-switch/cc-switch.db` 的 `providers.meta`）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meta: Option<ProviderMeta>,
     /// 图标名称（如 "openai", "anthropic"）
@@ -379,9 +379,8 @@ impl Provider {
             ),
         };
 
-        // Normalize like the JS-script path (extract_base_url_from_provider) so a
-        // future delegation from services/provider/usage.rs is behavior-preserving
-        // and `{{baseUrl}}/path` concatenation never produces a double slash.
+        // Trim trailing slashes so `services/provider/usage.rs` (which delegates here)
+        // never produces a double slash on `{{baseUrl}}/path` concatenation.
         (base_url.trim_end_matches('/').to_string(), api_key)
     }
 }

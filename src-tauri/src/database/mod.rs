@@ -13,14 +13,24 @@
 //! database/
 //! ├── mod.rs        - Database 结构体 + 初始化
 //! ├── schema.rs     - 表结构定义 + Schema 迁移
-//! ├── backup.rs     - SQL 导入导出 + 快照备份
+//! ├── backup.rs     - SQL 导入导出 + 快照备份入口（子模块位于 backup/）
 //! ├── migration.rs  - JSON → SQLite 数据迁移
+//! ├── read_cache.rs - 只读查询缓存
+//! ├── tests.rs      - 数据库单元测试
 //! └── dao/          - 数据访问对象
-//!     ├── providers.rs
+//!     ├── custom_icons.rs
+//!     ├── failover.rs
 //!     ├── mcp.rs
+//!     ├── profiles.rs
 //!     ├── prompts.rs
+//!     ├── providers.rs
+//!     ├── providers_seed.rs
+//!     ├── proxy.rs
+//!     ├── settings.rs
 //!     ├── skills.rs
-//!     └── settings.rs
+//!     ├── stream_check.rs
+//!     ├── universal_providers.rs
+//!     └── usage_rollup.rs
 //! ```
 
 pub(crate) mod backup;

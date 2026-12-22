@@ -96,7 +96,7 @@ const GPT_RELAYS: [name: string, baseUrl: string, modelId?: string][] = [
   ["AIGoCode", "https://api.aigocode.dev/v1"],
   ["AiHubMix", "https://aihubmix.com/v1"],
   ["AllTokens", "https://alltokens.cc/v1"],
-  ["APIKEY.FUN", "https://api.apikey.fan/v1"],
+  ["APIKEY.FUN", "https://ai.api.tm/v1"],
   ["APIONE", "https://api.apione.ai/v1"],
   ["BotCF", "https://botcf.com/v1"],
   ["BuyToken", "https://api.buytoken.work/v1"],

@@ -336,9 +336,9 @@ paru -S cc-switch-bin
 - **Skills**：點擊側欄的「Skills」→「發現技能」→ 搜尋 skills.sh 或瀏覽 GitHub 儲存庫 → 一鍵安裝到支援的工具
 - **專案**：先在「設定 → 通用」中開啟「顯示專案切換」，然後在 Claude Code、Claude Desktop 或 Codex 頁面，開啟頂端的專案切換器 →「新建專案」以儲存目前的設定；之後從切換器中選擇它，就能一次切換整套設定
 - **工作階段**：點擊側欄的「工作階段」→ 瀏覽並搜尋對話歷史、開啟閱讀檢視，或還原各工具的工作階段
-- **帳號**：點擊側欄的「授權中心」，登入 GitHub Copilot、ChatGPT、xAI（Grok）與 Kimi Code 帳號，將你的訂閱用作供應商。Kimi Code 支援多個官方帳號，每個帳號有獨立的憑證與原生供應商；首次登入會使用 Kimi 原生的預設憑證槽位。登入、重新驗證與登出都在這裡管理。仍存在於原生設定中的 Kimi 官方 OAuth 節點會在供應商頁面受到保護；已儲存的設定檔可在其原生節點移除後刪除。
+- **帳號**：點擊側欄的「授權中心」，管理 Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、DeepSeek Harness、Antigravity、WorkBuddy、CodeBuddy、Qoder 帳號登入，將你的訂閱用作供應商。Kimi Code 支援多個官方帳號，每個帳號有獨立的憑證與原生供應商；首次登入會使用 Kimi 原生的預設憑證槽位。登入、重新驗證與登出都在這裡管理。仍存在於原生設定中的 Kimi 官方 OAuth 節點會在供應商頁面受到保護；已儲存的設定檔可在其原生節點移除後刪除。
 
-> **注意**：首次啟動時，CC Switch 會自動把你現有的 Claude Code、Codex、Gemini CLI 與 Grok Build 設定匯入為名為 `default` 的供應商，並為這些工具與 Claude Desktop 各新增一個官方供應商，因此你原有的設定不會遺失。
+> **注意**：首次啟動時，CC Switch 會自動把你現有的 Claude Code、Codex、Gemini CLI、Grok Build 與 Antigravity 設定匯入為名為 `default` 的供應商，並為這些工具與 Claude Desktop 各新增一個官方供應商，因此你原有的設定不會遺失。
 
 各項功能的詳細說明請參閱 **[使用手冊](docs/user-manual/zh/README.md)**，涵蓋供應商管理、MCP/提示詞/Skills、本地路由與故障轉移等內容。
 
@@ -383,14 +383,14 @@ paru -S cc-switch-bin
 - **90+ 個供應商預設** — 選擇預設並輸入金鑰即可新增供應商，也可建立自訂設定。新增面板支援依名稱（包含中文名稱）與網域搜尋，同一家廠商的不同方案與地區會合併成一列
 - **只動關鍵欄位** — 切換時只會替換端點、金鑰與模型等連線資訊；外掛、Hook、MCP、你自己加入的設定與註解都保持原樣。編輯器會顯示切換後設定檔的樣子，CC Switch 也會在第一次改寫每個設定檔之前自動備份
 - **專案** — 把 Claude Code 或 Codex 目前的供應商、MCP、Skills 與提示詞檔案儲存為一個專案（Claude Desktop 只儲存供應商），之後可從頁面頂端的專案切換器或系統匣一鍵切換整套設定；切換到另一個專案時，目前的狀態會自動存回前一個專案。專案切換器預設隱藏，請在「設定 → 通用」中開啟「顯示專案切換」
-- **帳號（Beta）** — 在側欄的「授權中心」登入多個 GitHub Copilot、ChatGPT 與 xAI（Grok）帳號，並將這些訂閱用作 Claude Code、Claude Desktop 與 Codex 的供應商（除 Codex 的 OpenAI Official 外，都必須在路由模式下使用）。在官方用戶端之外使用訂閱可能違反廠商的服務條款，請自行評估風險
+- **帳號（Beta）** — 在側欄的「授權中心」登入多個 Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、Antigravity、WorkBuddy、CodeBuddy 與 Qoder 帳號，以及 DeepSeek Harness 的官方登入（單帳號），並將這些訂閱用作供應商（在 Claude Code、Claude Desktop 與 Codex 中跨用戶端使用的訂閱卡如 Copilot、Codex OAuth、xAI OAuth 必須在路由模式下使用）。在官方用戶端之外使用訂閱可能違反廠商的服務條款，請自行評估風險
 - **Claude Desktop 的第三方供應商** — 直接連接 Anthropic 相容端點；對於非 Claude 模型，請選擇「模型映射」，透過本地路由把 Sonnet、Opus、Haiku 等檔位對應到供應商的實際模型
 - **通用供應商** — 一份設定即可同步到 Claude Code、Codex 與 Gemini CLI
 - 一鍵切換、系統匣快速切換（切換式工具切換供應商，共存式工具新增供應商）、拖曳排序、匯入/匯出
 
 ### 本地路由與故障轉移
 
-- **API 格式轉換** — 本地路由可在 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 與 Gemini Native 之間轉換請求：Claude Code 與 Claude Desktop 可使用 OpenAI 或 Gemini 格式的供應商，Codex 與 Grok Build 則可使用 Chat Completions 或 Anthropic Messages 的供應商
+- **API 格式轉換** — 本地路由可在 Anthropic Messages、OpenAI Chat Completions、OpenAI Responses 與 Gemini Native 之間轉換請求：Claude Code 與 Claude Desktop 可使用 OpenAI 或 Gemini 格式的供應商，Codex 與 Grok Build 則可使用 Chat Completions、Anthropic Messages 或 Gemini Native 的供應商
 - **按工具獨立開關** — Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build 與 Antigravity 可分別進入路由模式：在頁面頂端的「路由」分頁點擊「開始路由」。在路由模式下，切換供應商會立即對後續請求生效（若切換會更動模型，Codex、Gemini CLI 與 Grok Build 可能仍需重新啟動；Claude Desktop 與 Antigravity 桌面版要重新啟動才看得到新的模型清單）。結束 CC Switch 時，它會先把直連設定寫回，並在下次啟動時重新接上（Claude Desktop 除外：它只在啟動時讀取設定，所以路由設定會保留，使用期間請讓 CC Switch 保持執行）
 - **自動故障轉移** — 為每個工具設定故障轉移佇列（Claude Desktop 除外）；請求失敗時，CC Switch 會自動改用佇列中的下一個供應商，並有熔斷器與供應商健康監控作為後盾
 - **整流器** — 自動修正部分上游無法處理的請求（例如 Thinking 簽章，或在不支援圖片時降級處理）
@@ -495,7 +495,7 @@ Claude Code 不受影響：聚合模型的變更會立即生效。
 
 CC Switch 遵循「最小侵入」的設計原則——即使你解除安裝本應用程式，你的工具仍能正常運作。
 
-因此，對於同一時間只使用一個供應商的工具（Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、Antigravity），系統一律會保留一份使用中的設定，因為刪除所有設定會讓對應的工具無法使用；若要刪除，請先切換到其他供應商。同樣地，聚合模式的預設供應商也無法移除；請先將另一個供應商設為預設。共存式工具（OpenCode、OpenClaw、Hermes、Pi 與 MiniMax Code）不受此限制——你可以直接刪除任何供應商。如果你很少使用某個工具，可以在「應用」頁面將它從側欄隱藏。若要切換回官方登入，請見下一個問題。
+因此，對於同一時間只使用一個供應商的工具（Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、Antigravity），系統一律會保留一份使用中的設定，因為刪除所有設定會讓對應的工具無法使用；若要刪除，請先切換到其他供應商。同樣地，聚合模式的預設供應商也無法移除；請先將另一個供應商設為預設。OpenCode、OpenClaw、Hermes、Pi、MiniMax Code 等共存式工具不受此限制——你可以直接刪除任何供應商。如果你很少使用某個工具，可以在「應用」頁面將它從側欄隱藏。若要切換回官方登入，請見下一個問題。
 
 </details>
 
@@ -526,7 +526,7 @@ CC Switch 遵循「最小侵入」的設計原則——即使你解除安裝本�
 
 可以，但需要使用路由。編輯供應商時，請將「進階選項」中的「上游格式」設為與供應商 API 相符：只提供 Chat Completions 端點的服務（許多本地模型伺服器都是如此）請選「OpenAI Chat Completions」，提供 Responses 端點的服務請選「OpenAI Responses API」，Gemini 請選「Gemini Native generateContent」。然後在 Claude Code 頁面的「路由」分頁點擊「開始路由」。選錯格式或沒有開始路由，通常會出現 404 或 405 錯誤。
 
-反過來說，在 Codex 或 Grok Build 中將「上游格式」選為「Anthropic Messages」，就能使用 Claude 格式的供應商；這同樣需要路由。詳情請見[在 Claude Code 中使用 GPT](docs/guides/claude-codex-routing-guide-en.md)與[在 Codex 中使用 Claude](docs/guides/codex-claude-routing-guide-en.md)。
+反過來說，在 Codex 或 Grok Build 中將「上游格式」選為「Chat Completions」、「Anthropic Messages」或「Gemini Native」，就能使用對應格式的供應商；這同樣需要路由。詳情請見[在 Claude Code 中使用 GPT](docs/guides/claude-codex-routing-guide-en.md)與[在 Codex 中使用 Claude](docs/guides/codex-claude-routing-guide-en.md)。
 
 </details>
 
@@ -547,7 +547,8 @@ CC Switch 遵循「最小侵入」的設計原則——即使你解除安裝本�
 - **備份**：`backups/`（預設每 24 小時自動備份一次，保留最近 10 份；可在「設定 → 資料 → 備份與還原」中調整；其下的「其他備份」會列出其他所有備份的位置與大小，可依類別清理）
 - **Skills**：`skills/`（可在設定中改為 `~/.agents/skills`），預設透過符號連結同步到各工具，失敗時退回複製
 - **Skill 備份**：`skill-backups/`（在解除安裝或更新 Skill 之前自動建立，保留最近 20 份）
-- **OAuth 登入憑證**：`copilot_auth.json`、`codex_oauth_auth.json`、`xai_oauth_auth.json`
+- **OAuth 與帳號登入憑證**：`copilot_auth.json`、`codex_oauth_auth.json`、`xai_oauth_auth.json`、`claude_accounts.json`、`agy_accounts.json`、`kimi_accounts.json`、`qoder_accounts.json`、`codebuddy_accounts.json`、`workbuddy_accounts.json` 與 `claude-accounts/`
+- **工作階段搜尋索引**：`session-index.db`（工作階段管理器的本機全文檢索索引）
 - **日誌**：`logs/cc-switch.log` 與 `crash.log`——回報問題時請附上
 - **裝置狀態**：`live-state.json`（各工具目前處於直連、路由或聚合模式，以及最後寫入的內容）、`codex-login-stash.json`（切換到第三方供應商時暫存起來的 Codex 官方登入，切換回官方供應商時會還原）
 - **原始設定檔**：`backups/live-first-write/`（CC Switch 第一次改寫之前各工具設定檔的原樣）

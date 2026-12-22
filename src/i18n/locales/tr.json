@@ -571,13 +571,13 @@
     "tabAdvanced": "Gelişmiş",
     "tabProxy": "Yönlendirme",
     "authCenter": {
-      "description": "Sağlayıcı olarak GitHub Copilot, ChatGPT ve xAI aboneliklerini kullanın. Yönlendirme hizmeti kimlik bilgilerini enjekte eder, böylece bu sağlayıcılar Yönlendirme modunda çalışır (Codex'in resmî oturum açma entegrasyonu hariç). Antigravity hesapları agy'nin resmî oturum açma hesabını değiştirir. Qoder hesapları, Uygulamalar sayfasında seçilen sürüm için resmî Qoder CLI oturumunu değiştirir.",
+      "description": "Yönlendirme hizmetinin kimlik bilgilerini enjekte ettiği OAuth aboneliklerini (GitHub Copilot, ChatGPT ve xAI — Codex'in resmî oturum açma entegrasyonu hariç Yönlendirme modunda sağlayıcı olarak kullanılır), Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy ile Qoder (Uygulamalar sayfasında seçilen sürüm için) resmî çoklu hesap geçişlerini ve DeepSeek Harness resmî oturum açmasını (tek hesap) yönetin.",
       "beta": "beta"
     },
     "advanced": {
       "configDir": {
         "title": "Yapılandırma Dizini",
-        "description": "Claude, Codex ve Gemini yapılandırmaları için depolama yollarını yönetin"
+        "description": "Desteklenen uygulamaların yapılandırma depolama yollarını yönetin"
       },
       "proxy": {
         "title": "Yerel Yönlendirme",
@@ -3079,7 +3079,7 @@
   "errors": {
     "usage_query_failed": "Kullanım sorgusu başarısız oldu",
     "configLoadFailedTitle": "Yapılandırma Yükleme Başarısız Oldu",
-    "configLoadFailedMessage": "Yapılandırma dosyası okunamıyor:\n{{path}}\n\nHata ayrıntıları:\n{{detail}}\n\nLütfen JSON'nin geçerli olup olmadığını kontrol edin veya aynı dizindeki bir yedekleme dosyasından (örn. config.json.bak) geri yükleyin.\n\nBu sorunu düzeltebilmeniz için uygulamadan çıkılacaktır.",
+    "configLoadFailedMessage": "Yapılandırma dosyası okunamıyor:\n{{path}}\n\nHata ayrıntıları:\n{{detail}}\n\nLütfen dosyayı ve izinleri kontrol edin veya aynı dizindeki backups klasöründeki bir yedekten geri yükleyin.\n\nBu sorunu düzeltebilmeniz için uygulamadan çıkılacaktır.",
     "frontendCrashTitle": "Arayüzde bir şeyler ters gitti",
     "frontendCrashMessage": "Hatayı uygulama tanılama günlüğüne yazma girişiminde bulunuldu. Arayüzü yeniden yükleyin ve sorun devam ederse sorunu açarken günlüğü ekleyin.",
     "reloadInterface": "Arayüzü yeniden yükle"
@@ -4622,6 +4622,7 @@
     "dshDesktopHelp": "DeepSeek Harness Desktop, birlikte gelen dsh CLI ile birlikte kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.dsh altındaki yapılandırma, MCP, Skills ve istem ayarlarını DeepSeek Harness CLI ile ve kenar çubuğundaki aynı DeepSeek Harness girişini paylaşır; bu girişi yukarıdaki DeepSeek Harness satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır.",
     "otherInstalls": "{{count}} daha fazla yükleme",
+    "otherInstallsUpdatable": "{{count}} daha fazla yükleme ({{updatable}} güncellenebilir)",
     "installsFound": "{{count}} kurulum bulundu"
   },
   "appPage": {

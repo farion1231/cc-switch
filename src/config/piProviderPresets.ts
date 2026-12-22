@@ -907,7 +907,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     settingsConfig: {
       name: "APIKEY.FUN",
-      baseUrl: "https://api.apikey.fan",
+      baseUrl: "https://ai.api.tm",
       api: "anthropic-messages",
       apiKey: "",
       models: runApiModels(),
