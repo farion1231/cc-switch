@@ -2023,4 +2023,202 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 4);
         assert_eq!(stored_reads.load(Ordering::SeqCst), 0);
     }
+
+    async fn wait_for_marker(path: &Path, timeout: Duration) {
+        let deadline = tokio::time::Instant::now() + timeout;
+        while !path.exists() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for marker {}",
+                path.display()
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    fn slow_usage_marker_command(
+        dir: &Path,
+        started: &Path,
+        clobbered: &Path,
+    ) -> tokio::process::Command {
+        #[cfg(windows)]
+        {
+            let _ = (started, clobbered);
+            let mut cmd = tokio::process::Command::new("cmd");
+            cmd.current_dir(dir).args([
+                "/C",
+                "echo started>started & ping -n 6 127.0.0.1 >nul & echo clobbered>clobbered",
+            ]);
+            cmd
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = dir;
+            let mut cmd = tokio::process::Command::new("sh");
+            cmd.args([
+                "-c",
+                "printf 'started\\n' > \"$1\"; sleep 5; printf 'clobbered\\n' > \"$2\"",
+                "_",
+                &started.to_string_lossy(),
+                &clobbered.to_string_lossy(),
+            ]);
+            cmd
+        }
+    }
+
+    #[tokio::test]
+    async fn switch_to_cancels_inflight_usage_so_it_cannot_clobber_keychain_or_cache() {
+        let store_dir = tempfile::tempdir().unwrap();
+        let marker_dir = tempfile::tempdir().unwrap();
+        let started = marker_dir.path().join("started");
+        let clobbered = marker_dir.path().join("clobbered");
+
+        let (manager, _login) = seed_manager(
+            store_dir.path(),
+            &[("alice", "rt-a"), ("bob", "rt-b")],
+            "alice",
+        )
+        .await;
+        manager.record_quota("alice", &ok_quota(25.0)).await;
+        manager.record_quota("bob", &ok_quota(15.0)).await;
+
+        let cache = Arc::new(Mutex::new(None));
+        let gate = manager.usage_gate();
+        let slow_cmd = slow_usage_marker_command(marker_dir.path(), &started, &clobbered);
+
+        let inflight_task = {
+            let cache = Arc::clone(&cache);
+            let manager = Arc::clone(&manager);
+            let gate = Arc::clone(&gate);
+            tokio::spawn(async move {
+                agy_quota_with_cache(
+                    &cache,
+                    &manager,
+                    Some("alice"),
+                    QUOTA_REUSE_INTERACTIVE,
+                    true,
+                    || async { false },
+                    move |_| async move {
+                        let epoch = gate.cancel_epoch();
+                        crate::services::subscription_agy::quota_from_command_with_gate(
+                            slow_cmd,
+                            Duration::from_secs(10),
+                            &gate,
+                            epoch,
+                        )
+                        .await
+                    },
+                )
+                .await
+            })
+        };
+
+        wait_for_marker(&started, Duration::from_secs(3)).await;
+
+        let switch_started = Instant::now();
+        manager.switch_to("bob").await.unwrap();
+        assert!(
+            switch_started.elapsed() < Duration::from_secs(2),
+            "switch_to should cancel and reap in-flight usage promptly, elapsed={:?}",
+            switch_started.elapsed()
+        );
+        assert!(
+            !clobbered.exists(),
+            "in-flight usage for alice must be terminated before bob is written"
+        );
+        assert_eq!(manager.current_account_id().await.as_deref(), Some("bob"));
+
+        let inflight = tokio::time::timeout(Duration::from_secs(2), inflight_task)
+            .await
+            .expect("cancelled usage query should finish promptly")
+            .unwrap()
+            .unwrap();
+        // 中止的旧查询不报错、不污染缓存、保留 alice 既有快照
+        assert_eq!(inflight.quota.tiers[0].utilization, 25.0);
+        assert!(cache.lock().await.is_none());
+        assert_eq!(
+            manager.last_quota("alice").await.unwrap().tiers[0].utilization,
+            25.0
+        );
+        assert_eq!(
+            manager.last_quota("bob").await.unwrap().tiers[0].utilization,
+            15.0
+        );
+
+        // 切号完成后可立即查询新账号 bob
+        let bob_live = agy_quota_with_cache(
+            &cache,
+            &manager,
+            Some("bob"),
+            QUOTA_REUSE_INTERACTIVE,
+            true,
+            || async { false },
+            |_| async { Ok(ok_quota(40.0)) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(bob_live.quota.tiers[0].utilization, 40.0);
+        assert_eq!(
+            manager.last_quota("bob").await.unwrap().tiers[0].utilization,
+            40.0
+        );
+
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!clobbered.exists());
+    }
+
+    #[tokio::test]
+    async fn start_login_clear_keychain_cancels_inflight_usage() {
+        let store_dir = tempfile::tempdir().unwrap();
+        let marker_dir = tempfile::tempdir().unwrap();
+        let started = marker_dir.path().join("started");
+        let clobbered = marker_dir.path().join("clobbered");
+
+        let (manager, login) = seed_manager(store_dir.path(), &[("alice", "rt-a")], "alice").await;
+        let gate = manager.usage_gate();
+        let epoch = gate.cancel_epoch();
+        let slow_cmd = slow_usage_marker_command(marker_dir.path(), &started, &clobbered);
+
+        let inflight_task = {
+            let gate = Arc::clone(&gate);
+            tokio::spawn(async move {
+                crate::services::subscription_agy::quota_from_command_with_gate(
+                    slow_cmd,
+                    Duration::from_secs(10),
+                    &gate,
+                    epoch,
+                )
+                .await
+            })
+        };
+
+        wait_for_marker(&started, Duration::from_secs(3)).await;
+
+        let start_at = Instant::now();
+        let flow = manager.start_login().await.unwrap();
+        assert!(
+            start_at.elapsed() < Duration::from_secs(2),
+            "start_login should cancel in-flight usage promptly, elapsed={:?}",
+            start_at.elapsed()
+        );
+        assert!(login.value.lock().unwrap().is_none());
+        assert!(!clobbered.exists());
+
+        let quota = tokio::time::timeout(Duration::from_secs(2), inflight_task)
+            .await
+            .expect("cancelled usage query should finish promptly")
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            quota.credential_status,
+            CredentialStatus::NotFound
+        ));
+        assert!(!quota.success);
+
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!clobbered.exists());
+
+        assert!(manager.cancel_login(&flow.flow_id).await);
+        assert_eq!(manager.current_account_id().await.as_deref(), Some("alice"));
+    }
 }
