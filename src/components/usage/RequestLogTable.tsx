@@ -543,6 +543,17 @@ export function RequestLogTable({
           </HoverTip>
         </td>
       ),
+      // 「—」是来源没记录，不代表思考已关闭（关闭时记的是 none / off）
+      reasoningEffort: (
+        <td
+          className={cn(
+            usageTable.td,
+            !log.reasoningEffort && usageTable.muted,
+          )}
+        >
+          {log.reasoningEffort || "—"}
+        </td>
+      ),
       freshInput: (
         <td
           className={usageTable.td}
