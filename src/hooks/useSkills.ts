@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useId } from "react";
 import {
   useIsFetching,
   useIsMutating,
@@ -428,10 +428,22 @@ export function useBulkToggleSkillApp() {
 export function useScanUnmanagedSkills(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: ["skills", "unmanaged"],
-    queryFn: () => skillsApi.scanUnmanaged(),
+    queryFn: () => skillsApi.scanUnmanaged(false),
     enabled: options?.enabled ?? false,
     staleTime: 30 * 1000,
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useScanUnbundledSkills(enabled: boolean) {
+  const dialogId = useId();
+  // Each opening starts with a new disk scan when the filter is first enabled.
+  return useQuery({
+    queryKey: ["skills", "unmanaged", "exclude-bundled-hermes", dialogId],
+    queryFn: () => skillsApi.scanUnmanaged(true),
+    enabled,
+    staleTime: 30 * 1000,
+    gcTime: 0,
   });
 }
 
@@ -439,11 +451,11 @@ export function useScanUnmanagedSkills(options?: { enabled?: boolean }) {
  * 从应用目录导入 Skills
  * 成功后先合并缓存，并在结束后刷新所有可能受影响的列表
  */
-export function useImportSkillsFromApps() {
+export function useImportSkillsFromApps(excludeBundledHermes = false) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (imports: ImportSkillSelection[]) =>
-      skillsApi.importFromApps(imports),
+      skillsApi.importFromApps(imports, excludeBundledHermes),
     onSuccess: (importedSkills) => {
       queryClient.setQueryData<InstalledSkill[]>(
         ["skills", "installed"],

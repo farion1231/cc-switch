@@ -129,10 +129,12 @@ pub async fn toggle_skill_app(
 
 #[tauri::command]
 pub async fn scan_unmanaged_skills(
+    exclude_bundled_hermes: Option<bool>,
     app_state: State<'_, AppState>,
 ) -> Result<Vec<UnmanagedSkill>, String> {
-    run_db_task(&app_state, |state| {
-        SkillService::scan_unmanaged(&state.db).map_err(|e| e.to_string())
+    run_db_task(&app_state, move |state| {
+        SkillService::scan_unmanaged_for_import(&state.db, exclude_bundled_hermes.unwrap_or(false))
+            .map_err(|e| e.to_string())
     })
     .await
 }
@@ -141,10 +143,16 @@ pub async fn scan_unmanaged_skills(
 #[tauri::command]
 pub async fn import_skills_from_apps(
     imports: Vec<ImportSkillSelection>,
+    exclude_bundled_hermes: Option<bool>,
     app_state: State<'_, AppState>,
 ) -> Result<Vec<InstalledSkill>, String> {
     run_db_task(&app_state, move |state| {
-        SkillService::import_from_apps(&state.db, imports).map_err(|e| e.to_string())
+        SkillService::import_from_apps_filtered(
+            &state.db,
+            imports,
+            exclude_bundled_hermes.unwrap_or(false),
+        )
+        .map_err(|e| e.to_string())
     })
     .await
 }
