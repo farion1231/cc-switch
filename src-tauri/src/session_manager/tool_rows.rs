@@ -182,10 +182,12 @@ static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
 /// `凭据`、`凭证`）后接 `:`、`：`、`=`、`＝` 之一，或 [`ASSIGNMENT`] 认的英文名字后接全角的
 /// `：`、`＝`；遮值。值必须是不少于 8 个 ASCII 可见字符（不含引号与反引号）：口令是 ASCII 的，
 /// 「密钥：后面是一段中文说明」不该遮。[`ASSIGNMENT`] 的值不限于 ASCII，所以全角分隔符放在这里。
+/// 中文标签与分隔符之间可以有一个引号或一到三个 `*`，分隔符与值之间可以有一到三个 `*`
+/// （`{"密码": "…"}`、`**密码**：…`、`**密码：** …`），都原样保留。
 /// 英文名字从关键词认起即可，它前面的部分本来就原样保留
 static CHINESE_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?P<before>(?:(?:密码|口令|密钥|秘钥|令牌|凭据|凭证)[ \t]*[:：=＝]|(?i:(?:key|token|secret|password|passwd|pwd|credential|authorization)[a-z0-9_.\-]*)["']?[ \t]*[：＝])[ \t]*["'“「]?)(?P<value>[!-~&&[^"'`]]{8,})"#,
+        r#"(?P<before>(?:(?:密码|口令|密钥|秘钥|令牌|凭据|凭证)(?:["'”」]|\*{1,3})?[ \t]*[:：=＝][ \t]*\*{0,3}|(?i:(?:key|token|secret|password|passwd|pwd|credential|authorization)[a-z0-9_.\-]*)["']?[ \t]*[：＝])[ \t]*["'“「]?)(?P<value>[!-~&&[^"'`]]{8,})"#,
     )
     .expect("chinese assignment pattern")
 });
@@ -676,6 +678,84 @@ mod tests {
             "密码是 hunter2hunter2",
             "密码为 hunter2hunter2",
             "密码 hunter2hunter2",
+        ] {
+            assert_eq!(redact(plain), plain);
+        }
+    }
+
+    #[test]
+    fn redaction_masks_values_when_quotes_or_asterisks_surround_a_chinese_label() {
+        // 七个标签 × 四种分隔符 × 标签两侧的引号或星号：只有值变成 [REDACTED]，引号与星号原样。
+        // 样例里的口令都是编造的
+        let secret = "Fake-Pa55!w0rd";
+        for label in ["密码", "口令", "密钥", "秘钥", "令牌", "凭据", "凭证"] {
+            for separator in [":", "：", "=", "＝", " ： "] {
+                for (open, close) in [
+                    ("\"", "\""),
+                    ("'", "'"),
+                    ("“", "”"),
+                    ("「", "」"),
+                    ("*", "*"),
+                    ("**", "**"),
+                    ("***", "***"),
+                ] {
+                    let text = |value: &str| {
+                        format!("登录 admin，{open}{label}{close}{separator}{value}，然后重试")
+                    };
+                    assert_eq!(redact(&text(secret)), text(REDACTED));
+                }
+                // 加粗把分隔符也包进去
+                for stars in ["*", "**", "***"] {
+                    for gap in ["", " "] {
+                        let text = |value: &str| {
+                            format!("- {stars}{label}{separator}{stars}{gap}{value}，然后重试")
+                        };
+                        assert_eq!(redact(&text(secret)), text(REDACTED));
+                    }
+                }
+            }
+        }
+
+        for (input, output) in [
+            (
+                r#"{"用户": "admin", "密码": "hunter2hunter2", "端口": 22}"#,
+                r#"{"用户": "admin", "密码": "[REDACTED]", "端口": 22}"#,
+            ),
+            (r#"{'密码':'hunter2hunter2'}"#, r#"{'密码':'[REDACTED]'}"#),
+            ("「密码」：「hunter2hunter2」", "「密码」：「[REDACTED]」"),
+            ("**密码：** \"hunter2hunter2\"", "**密码：** \"[REDACTED]\""),
+            // 前面的规则已经遮过的值不再改动
+            ("**密码：** [REDACTED]", "**密码：** [REDACTED]"),
+        ] {
+            assert_eq!(redact(input), output, "{input:?}");
+        }
+
+        for plain in [
+            // 说明文字
+            "**密码**：后面是一段中文说明，不是口令",
+            "**密码：** 见 README 的说明",
+            r#"{"密码": "后面是一段中文说明"}"#,
+            // 少于 8 个字符
+            r#"{"密码": "abc1234"}"#,
+            "**密码**：abc1234",
+            "**密码：** abc1234",
+            "「密码」：abc1234",
+            // 变量引用与路径
+            r#"{"密码": "$DB_PASSWORD"}"#,
+            "**密码**：${DB_PASSWORD}",
+            "**密码：** $DB_PASSWORD",
+            "密码：**$DB_PASSWORD**",
+            r#"{"密钥": "/Users/me/.ssh/id_ed25519"}"#,
+            "**密钥**：~/.ssh/id_ed25519",
+            "**密钥：** ./secrets/prod.key",
+            "「凭据」：../secrets/prod.json",
+            // 多于一个引号、多于三个星号，或引号与分隔符之间隔着别的字
+            r#""密码"": hunter2hunter2"#,
+            "****密码****：hunter2hunter2",
+            "“密码”是：hunter2hunter2",
+            // 英文名字加全角分隔符的一支不认星号
+            "**password**：hunter2hunter2",
+            "**password：** hunter2hunter2",
         ] {
             assert_eq!(redact(plain), plain);
         }
