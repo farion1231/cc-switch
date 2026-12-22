@@ -70,7 +70,10 @@ const MAX_SNIPPET_CHARS: usize = 2000;
 const PROGRESS_EVERY: usize = 25;
 /// 批量模式下一批写入的时长（性能 spec「设计 2」，D101）：从第一个来源开始写算起满这么久就提交
 const BATCH_SPAN: Duration = Duration::from_millis(500);
-/// 一批提交后让出索引槽的时间：等着它的线程（元数据快照、删除会话）得以在下一批之前拿到
+/// 一批留着的行最多多少正文字节（性能 spec「设计 2」）：达到就不等时长、提前提交
+const BATCH_BYTES: usize = 64 * 1024 * 1024;
+/// 一批提交后、逐个重写的每个来源之前，让出索引槽的时间：等着它的线程（元数据快照、删除会话）
+/// 得以在接着写之前拿到
 const BATCH_HANDOFF: Duration = Duration::from_millis(1);
 
 /// FTS5 的合并参数，持久存在各表的 `_config` 影子表里；表里没有这一行就是默认值
@@ -443,6 +446,15 @@ impl SourceRows {
             }
             Self::Child { text, .. } => vec![(AGENT_TABLES, text.as_slice())],
         }
+    }
+
+    /// 全部行的正文字节数
+    fn text_bytes(&self) -> usize {
+        self.groups()
+            .iter()
+            .flat_map(|(_, rows)| rows.iter())
+            .map(|row| row.text.len())
+            .sum()
     }
 }
 
@@ -1887,7 +1899,7 @@ fn replace_source_rows(
     )
 }
 
-/// 写入一个来源的事务体：由调用方开事务，或在一批的事务里开保存点（见 [`SourceWriter`]）
+/// 写入一个来源的事务体：由调用方开事务，批量模式下一批来源共用一个（见 [`SourceWriter`]）
 fn write_source_rows(
     conn: &Connection,
     provider_id: &str,
@@ -3235,7 +3247,7 @@ const MAX_PARSE_WORKERS: usize = 4;
 /// 同时在解析的来源大小之和的上限（字节，spec「设计 8」，D92）
 const PARSE_BUDGET_BYTES: u64 = 64 * 1024 * 1024;
 
-/// 一轮同步的解析并发（spec「设计 8」）与批量模式里一批的时长。同步用
+/// 一轮同步的解析并发（spec「设计 8」）与批量模式里一批的上限。同步用
 /// [`ParseLimits::for_this_machine`]，测试可注入
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ParseLimits {
@@ -3245,16 +3257,19 @@ struct ParseLimits {
     budget: u64,
     /// 批量模式里一批写入的时长；0 就是每个来源写完就提交
     batch_span: Duration,
+    /// 批量模式里一批留着的行的正文字节上限，达到就提前提交
+    batch_bytes: usize,
 }
 
 impl ParseLimits {
-    /// 工作线程 `min(可用核数 − 1, 4)`、至少 1；预算 64 MB；一批 500 ms
+    /// 工作线程 `min(可用核数 − 1, 4)`、至少 1；预算 64 MB；一批 500 ms、64 MB
     fn for_this_machine() -> Self {
         let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         Self {
             workers: cores.saturating_sub(1).clamp(1, MAX_PARSE_WORKERS),
             budget: PARSE_BUDGET_BYTES,
             batch_span: BATCH_SPAN,
+            batch_bytes: BATCH_BYTES,
         }
     }
 }
@@ -3286,8 +3301,8 @@ struct ParseJob<'p> {
 /// 比指纹：`(provider_id, source_path, 子来源的 (父会话的 source_path, agent), 库里存的指纹)`
 type CheckOne<'a, 'p> =
     dyn FnMut(&str, &str, Option<(&str, &str)>, Option<StoredFingerprint>) -> Checked<'p> + 'a;
-/// 写入一个来源的事务体：`(连接, provider_id, source_path, 新指纹, 要写的行)`。事务或保存点由
-/// [`SourceWriter`] 开
+/// 写入一个来源的事务体：`(连接, provider_id, source_path, 新指纹, 要写的行)`。事务由
+/// [`SourceWriter`] 开；批量模式下同一个来源可能写两次（整批回滚后逐个重写）
 type WriteOne<'a> =
     dyn FnMut(&Connection, &str, &str, StoredFingerprint, &SourceRows) -> rusqlite::Result<()> + 'a;
 
@@ -3424,6 +3439,7 @@ fn sync_round_in<'p>(
         is_enabled,
         write,
         batch_span: bulk.then_some(limits.batch_span),
+        batch_bytes: limits.batch_bytes,
         batch: None,
         rebuilt: 0,
         lost: 0,
@@ -3535,11 +3551,18 @@ impl Tally {
         on_processed(self.processed);
     }
 
-    /// 全部写入都有了结果：提交成功的算已重建，所在的批没提交成的算跳过
+    /// 全部写入都有了结果：提交成功的算已重建，没能提交的算跳过
     fn settle(&mut self, writer: &SourceWriter<'_, '_>) {
         self.changed += writer.rebuilt;
         self.skipped += writer.lost;
     }
+}
+
+/// 写进当前这一批的一个来源。行留到这一批提交，整批回滚后要用它重写
+struct BatchedSource<'a> {
+    source: &'a RoundSource,
+    fingerprint: StoredFingerprint,
+    rows: SourceRows,
 }
 
 /// 批量模式里打开着的一批：一个写事务，期间一直拿着索引槽，本进程共用写连接的其他操作
@@ -3548,8 +3571,10 @@ struct Batch<'a> {
     held: HeldIndex<'a>,
     /// 开始写第一个来源的时间
     started: Instant,
-    /// 已写入、等着提交的来源数
-    sources: usize,
+    /// 已写入、等着提交的来源，按写入顺序
+    sources: Vec<BatchedSource<'a>>,
+    /// `sources` 里留着的行的正文字节数
+    bytes: usize,
 }
 
 impl Drop for Batch<'_> {
@@ -3570,8 +3595,10 @@ impl Drop for Batch<'_> {
 /// 提交（性能 spec「设计 2」，D101）：
 ///
 /// - 一批从第一个来源开始写算起满 `batch_span` 就提交：通常在当前来源写完时，写完后要等解析、
-///   或后面都是没变化的来源时，到点也提交，不让别的写入方跟着等
-/// - 批内每个来源一个保存点，写入失败只回滚它自己
+///   或后面都是没变化的来源时，到点也提交，不让别的写入方跟着等。留着的行达到 `batch_bytes`
+///   时不等时长，提前提交
+/// - 批内不设保存点：FTS5 每遇到一个新保存点就落一个段，等于没有按批。有来源写入失败时整批
+///   回滚，再逐个重写，见 [`Self::rewrite_one_by_one`]
 /// - BUSY 只会出现在批开头的 `BEGIN IMMEDIATE`，此时还没写任何东西，按 [`retry_busy`] 重试
 struct SourceWriter<'a, 'w> {
     slot: &'a Mutex<Option<SessionIndex>>,
@@ -3580,15 +3607,17 @@ struct SourceWriter<'a, 'w> {
     write: &'a mut WriteOne<'w>,
     /// 批量模式下一批的时长；平时为 `None`
     batch_span: Option<Duration>,
+    /// 批量模式下一批留着的行的正文字节上限
+    batch_bytes: usize,
     /// 打开着的批；只在批量模式里有
     batch: Option<Batch<'a>>,
     /// 事务已提交的来源数
     rebuilt: usize,
-    /// 写入时成功、但所在的批没能提交的来源数
+    /// 交给了某一批、最后没能提交的来源数：整批没提交成，或逐个重写时仍失败
     lost: usize,
 }
 
-impl SourceWriter<'_, '_> {
+impl<'a> SourceWriter<'a, '_> {
     /// 库里存的指纹；读不出来按没收录过处理。有打开着的批时就用它拿着的连接读
     fn stored_fingerprint(&mut self, source: &RoundSource) -> Option<StoredFingerprint> {
         let (provider_id, source_path) = (&source.provider_id, &source.source_path);
@@ -3606,20 +3635,16 @@ impl SourceWriter<'_, '_> {
         .flatten()
     }
 
-    /// 写入一个来源。批量模式下返回 `Ok` 只表示写进了当前这一批
+    /// 写入一个来源。批量模式下返回 `Ok` 只表示它已归某一批管，写没写成最后计在 `rebuilt` 或
+    /// `lost` 里
     fn write(
         &mut self,
-        source: &RoundSource,
+        source: &'a RoundSource,
         fingerprint: StoredFingerprint,
-        rows: &SourceRows,
+        rows: SourceRows,
     ) -> Result<(), String> {
-        let (provider_id, source_path) = (&source.provider_id, &source.source_path);
         if self.batch_span.is_none() {
-            with_index_in(self.slot, self.path, self.is_enabled, |index| {
-                index.idempotent_write(|conn| {
-                    (self.write)(conn, provider_id, source_path, fingerprint, rows)
-                })
-            })?;
+            self.write_alone(source, fingerprint, &rows)?;
             self.rebuilt += 1;
             return Ok(());
         }
@@ -3628,25 +3653,82 @@ impl SourceWriter<'_, '_> {
         }
         let batch = self.batch.as_mut().expect("a batch is open");
         let conn = &batch.held.index().conn;
-        let result = conn
-            .execute_batch("SAVEPOINT source")
-            .and_then(|()| (self.write)(conn, provider_id, source_path, fingerprint, rows))
-            .and_then(|()| conn.execute_batch("RELEASE source"));
-        match &result {
-            Ok(()) => batch.sources += 1,
-            Err(error) => {
-                // 有些错误（磁盘满、IO 错误等）会让 SQLite 自己结束整个事务
-                let undone = !conn.is_autocommit()
-                    && conn
-                        .execute_batch("ROLLBACK TO source; RELEASE source")
-                        .is_ok();
-                if !undone || is_corruption(error) {
-                    self.abandon(error);
+        let result = (self.write)(
+            conn,
+            &source.provider_id,
+            &source.source_path,
+            fingerprint,
+            &rows,
+        );
+        // 有些错误（磁盘满、IO 错误等）会让 SQLite 自己结束整个事务
+        let ended = conn.is_autocommit();
+        if let Err(error) = &result {
+            if ended || is_corruption(error) {
+                self.abandon(error);
+                return Err(error.to_string());
+            }
+        }
+        batch.bytes = batch.bytes.saturating_add(rows.text_bytes());
+        batch.sources.push(BatchedSource {
+            source,
+            fingerprint,
+            rows,
+        });
+        match result {
+            Err(error) => self.rewrite_one_by_one(&error),
+            Ok(()) if batch.bytes >= self.batch_bytes => self.commit_and_hand_off(),
+            Ok(()) => self.commit_if_due(),
+        }
+        Ok(())
+    }
+
+    /// 用单独一个事务写入一个来源，索引槽只在这期间拿着
+    fn write_alone(
+        &mut self,
+        source: &RoundSource,
+        fingerprint: StoredFingerprint,
+        rows: &SourceRows,
+    ) -> Result<(), String> {
+        with_index_in(self.slot, self.path, self.is_enabled, |index| {
+            index.idempotent_write(|conn| {
+                (self.write)(
+                    conn,
+                    &source.provider_id,
+                    &source.source_path,
+                    fingerprint,
+                    rows,
+                )
+            })
+        })
+    }
+
+    /// 打开着的批里有来源写入失败（最后一个）：整批回滚，再按原顺序逐个重写，每个来源一个
+    /// 事务。仍失败的计入跳过，所以一个来源失败不连累同一批的其他来源
+    fn rewrite_one_by_one(&mut self, error: &rusqlite::Error) {
+        let Some(mut batch) = self.batch.take() else {
+            return;
+        };
+        let sources = std::mem::take(&mut batch.sources);
+        log::warn!(
+            "会话正文索引的一批写入失败，回滚后逐个重写其中 {} 个来源: {error}",
+            sources.len()
+        );
+        drop(batch);
+        for BatchedSource {
+            source,
+            fingerprint,
+            rows,
+        } in sources
+        {
+            std::thread::sleep(BATCH_HANDOFF);
+            match self.write_alone(source, fingerprint, &rows) {
+                Ok(()) => self.rebuilt += 1,
+                Err(error) => {
+                    log::warn!("写入会话正文索引失败: {error}");
+                    self.lost += 1;
                 }
             }
         }
-        self.commit_if_due();
-        result.map_err(|error| error.to_string())
     }
 
     /// 开始一批：拿住索引槽，开写事务
@@ -3670,7 +3752,8 @@ impl SourceWriter<'_, '_> {
         self.batch = Some(Batch {
             held,
             started: Instant::now(),
-            sources: 0,
+            sources: Vec::new(),
+            bytes: 0,
         });
         if let Err(error) = begun {
             self.abandon(&error);
@@ -3685,13 +3768,18 @@ impl SourceWriter<'_, '_> {
         Some(span.saturating_sub(batch.started.elapsed()))
     }
 
-    /// 这一批满了时长就提交，并让一让等着索引槽的线程：锁不保证公平，紧接着开下一批的话
-    /// 它们可能一直抢不到
+    /// 这一批满了时长就提交
     fn commit_if_due(&mut self) {
         if self.time_left().is_some_and(|left| left.is_zero()) {
-            self.commit();
-            std::thread::sleep(BATCH_HANDOFF);
+            self.commit_and_hand_off();
         }
+    }
+
+    /// 提交打开着的批，并让一让等着索引槽的线程：锁不保证公平，紧接着开下一批的话它们可能
+    /// 一直抢不到
+    fn commit_and_hand_off(&mut self) {
+        self.commit();
+        std::thread::sleep(BATCH_HANDOFF);
     }
 
     /// 提交打开着的批；没有就什么也不做
@@ -3701,7 +3789,7 @@ impl SourceWriter<'_, '_> {
         };
         match batch.held.index().conn.execute_batch("COMMIT") {
             Ok(()) => {
-                self.rebuilt += batch.sources;
+                self.rebuilt += batch.sources.len();
                 self.batch = None;
             }
             Err(error) => self.abandon(&error),
@@ -3714,13 +3802,11 @@ impl SourceWriter<'_, '_> {
         let Some(mut batch) = self.batch.take() else {
             return;
         };
-        if batch.sources > 0 {
-            log::warn!(
-                "会话正文索引的一批写入失败，其中 {} 个来源留到下一轮: {error}",
-                batch.sources
-            );
+        let lost = batch.sources.len();
+        if lost > 0 {
+            log::warn!("会话正文索引的一批写入失败，其中 {lost} 个来源留到下一轮: {error}");
         }
-        self.lost += batch.sources;
+        self.lost += lost;
         let generation = Arc::clone(&batch.held.index().generation);
         drop(batch);
         if is_corruption(error) {
@@ -3822,12 +3908,12 @@ fn parse_worker(
 /// 比每个来源的指纹之前、把等预算的来源交出去之前、每次写库之前检查开关与 `interrupt`：要停时
 /// 不再派发，已解析未写库的结果丢弃（指纹没更新，下一轮重来），已写入的保留；正在解析的来源
 /// 解析完才返回，结果同样丢弃。解析失败或 panic 的来源计入跳过。
-fn sync_sources<'p>(
-    sources: &[RoundSource],
+fn sync_sources<'a, 'p>(
+    sources: &'a [RoundSource],
     limits: ParseLimits,
     is_enabled: &dyn Fn() -> bool,
     check: &mut CheckOne<'_, 'p>,
-    writer: &mut SourceWriter<'_, '_>,
+    writer: &mut SourceWriter<'a, '_>,
     interrupt: &mut dyn FnMut() -> Option<Interrupt>,
     on_processed: &mut dyn FnMut(usize),
 ) -> (SyncEnd, Tally) {
@@ -4043,7 +4129,7 @@ fn check_source(
 /// [`SourceSync::Skipped`]，旧正文与旧指纹保留，下一轮照常重试
 fn write_parsed(
     parsed: Result<SourceRows, String>,
-    replace: impl FnOnce(&SourceRows) -> Result<(), String>,
+    replace: impl FnOnce(SourceRows) -> Result<(), String>,
 ) -> SourceSync {
     // 读取失败可能只是暂时的：保留旧索引和指纹，让下次同步重试。
     let rows = match parsed {
@@ -4053,7 +4139,7 @@ fn write_parsed(
             return SourceSync::Skipped;
         }
     };
-    match replace(&rows) {
+    match replace(rows) {
         Ok(()) => SourceSync::Rebuilt,
         Err(e) => {
             log::warn!("写入会话正文索引失败: {e}");
@@ -4074,7 +4160,9 @@ fn index_changed_source(
     if stored == Some(fingerprint) {
         return SourceSync::Unchanged;
     }
-    write_parsed(load().map(|messages| SourceRows::main(&messages)), replace)
+    write_parsed(load().map(|messages| SourceRows::main(&messages)), |rows| {
+        replace(&rows)
+    })
 }
 
 #[cfg(test)]
@@ -8459,6 +8547,7 @@ mod tests {
         workers: 4,
         budget: PARSE_BUDGET_BYTES,
         batch_span: Duration::ZERO,
+        batch_bytes: BATCH_BYTES,
     };
 
     /// 交给工作线程解析的 [`Checked::Changed`]，大小取指纹里的长度
@@ -8501,7 +8590,7 @@ mod tests {
             Checked::Skipped => SourceSync::Skipped,
             Checked::Changed(job) => {
                 let fingerprint = job.fingerprint;
-                write_parsed(run_parse(job.parse), |rows| write(fingerprint, rows))
+                write_parsed(run_parse(job.parse), |rows| write(fingerprint, &rows))
             }
         }
     }
@@ -9959,13 +10048,16 @@ mod tests {
         let path = dir.path().join(INDEX_FILE);
         let slot = Mutex::new(None);
         let ids = ["s1", "s2", "s3", "s4"];
-        // s2 的行都写进去了才失败：只有它的保存点回滚
+        // s2 的行都写进去了才失败：整批回滚后逐个重写，仍失败的只有它。每次写入记下来源与别的
+        // 连接看得到的来源数
+        let mut writes = Vec::new();
         let report = bulk_round(
             &slot,
             &path,
             ONE_BATCH,
             &ids,
             &mut |conn, provider_id, source_path, fingerprint, rows| {
+                writes.push((source_path.to_string(), indexed_sources_of(&path).len()));
                 write_source_rows(conn, provider_id, source_path, fingerprint, rows)?;
                 if source_path == "/s2.jsonl" {
                     conn.execute("INSERT INTO no_such_table (x) VALUES (1)", [])?;
@@ -9975,6 +10067,21 @@ mod tests {
             &mut || None,
         );
         assert_eq!(counts_of(report), (SyncEnd::Completed, 4, 3, 1));
+        let writes: Vec<_> = writes.iter().map(|(s, n)| (s.as_str(), *n)).collect();
+        assert_eq!(
+            writes,
+            [
+                ("/s1.jsonl", 0),
+                ("/s2.jsonl", 0),
+                // 重写：一个来源一个事务，写 s2 时 s1 已经提交
+                ("/s1.jsonl", 0),
+                ("/s2.jsonl", 1),
+                // 新的一批
+                ("/s3.jsonl", 1),
+                ("/s4.jsonl", 1),
+            ]
+        );
+        assert_no_open_transaction(&slot);
         assert_eq!(skipped_sources_of(&path), Some(1));
         assert_eq!(
             indexed_sources_of(&path),
@@ -9997,6 +10104,182 @@ mod tests {
             &mut || None,
         );
         assert_eq!(counts_of(report), (SyncEnd::Completed, 4, 1, 0));
+    }
+
+    /// 重写按平时的规则：只是一时失败的来源这次写成，开关在这期间关掉就不再写
+    #[test]
+    fn rewriting_a_batch_recovers_transient_failures_and_honours_the_switch() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        for switched_off in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(INDEX_FILE);
+            let slot = Mutex::new(None);
+            let (enabled, failed) = (Cell::new(true), Cell::new(false));
+            let report = leased_round_limited(
+                &slot,
+                &path,
+                &|| enabled.get(),
+                scan_of(&["s1", "s2", "s3"]),
+                Default::default(),
+                ONE_BATCH,
+                &mut check_body,
+                &mut |conn, provider_id, source_path, fingerprint, rows| {
+                    write_source_rows(conn, provider_id, source_path, fingerprint, rows)?;
+                    if source_path == "/s2.jsonl" && !failed.replace(true) {
+                        enabled.set(!switched_off);
+                        conn.execute("INSERT INTO no_such_table (x) VALUES (1)", [])?;
+                    }
+                    Ok(())
+                },
+                &mut || None,
+            );
+            assert_no_open_transaction(&slot);
+            let (counts, kept): (_, &[&str]) = if switched_off {
+                ((SyncEnd::Disabled, 2, 0, 2), &[])
+            } else {
+                (
+                    (SyncEnd::Completed, 3, 3, 0),
+                    &["/s1.jsonl", "/s2.jsonl", "/s3.jsonl"],
+                )
+            };
+            assert_eq!(counts_of(report), counts, "switched_off={switched_off}");
+            assert_eq!(indexed_sources_of(&path), kept);
+        }
+    }
+
+    #[test]
+    fn a_batch_is_committed_early_when_it_holds_too_many_bytes() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        // 每个来源的正文行与工具行各 6 字节；每次写入时记下别的连接看得到的来源数
+        for (batch_bytes, committed) in [(24, [0, 0, 2, 2, 4]), (25, [0, 0, 0, 3, 3])] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(INDEX_FILE);
+            let slot = Mutex::new(None);
+            let mut seen = Vec::new();
+            let report = leased_round_limited(
+                &slot,
+                &path,
+                &|| true,
+                scan_of(&["s1", "s2", "s3", "s4", "s5"]),
+                Default::default(),
+                ParseLimits {
+                    batch_bytes,
+                    ..ONE_BATCH
+                },
+                &mut |_, _, _, _| {
+                    changed(fp(1), || {
+                        Ok(SourceRows::Main {
+                            text: rows(&["正文"]),
+                            tool: rows(&["工具"]),
+                        })
+                    })
+                },
+                &mut |conn, provider_id, source_path, fingerprint, rows| {
+                    seen.push(indexed_sources_of(&path).len());
+                    write_source_rows(conn, provider_id, source_path, fingerprint, rows)
+                },
+                &mut || None,
+            );
+            assert_eq!(seen, committed, "batch_bytes={batch_bytes}");
+            assert_eq!(counts_of(report), (SyncEnd::Completed, 5, 5, 0));
+            assert_no_open_transaction(&slot);
+        }
+    }
+
+    #[test]
+    fn bulk_writes_use_no_savepoint() {
+        use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let slot = Mutex::new(None);
+        let savepoints = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        with_index_in(
+            &slot,
+            &path,
+            || true,
+            |index| {
+                let savepoints = Arc::clone(&savepoints);
+                index.conn.authorizer(Some(move |context: AuthContext<'_>| {
+                    if matches!(context.action, AuthAction::Savepoint { .. }) {
+                        savepoints.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Authorization::Allow
+                }));
+                Ok(())
+            },
+        )
+        .unwrap();
+        // 写成的、失败后回滚重写的都算在内
+        let report = bulk_round(
+            &slot,
+            &path,
+            ONE_BATCH,
+            &["s1", "s2", "s3"],
+            &mut |conn, provider_id, source_path, fingerprint, rows| {
+                assert_eq!(bulk_pending(conn), Some(1));
+                write_source_rows(conn, provider_id, source_path, fingerprint, rows)?;
+                if source_path == "/s2.jsonl" {
+                    conn.execute("INSERT INTO no_such_table (x) VALUES (1)", [])?;
+                }
+                Ok(())
+            },
+            &mut || None,
+        );
+        assert_eq!(counts_of(report), (SyncEnd::Completed, 3, 2, 1));
+        assert_eq!(savepoints.load(Ordering::SeqCst), 0);
+        // 同一条连接，计数器确实看得到保存点
+        with_index_in(
+            &slot,
+            &path,
+            || true,
+            |index| index.conn.execute_batch("SAVEPOINT seen; RELEASE seen"),
+        )
+        .unwrap();
+        assert!(savepoints.load(Ordering::SeqCst) > 0);
+    }
+
+    /// SQLite 自己结束了事务（磁盘满、IO 错误等）：不逐个重写，整批计入跳过，这一轮接着做
+    #[test]
+    fn a_batch_ended_by_sqlite_is_not_rewritten() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let slot = Mutex::new(None);
+        let mut writes = Vec::new();
+        let report = bulk_round(
+            &slot,
+            &path,
+            ONE_BATCH,
+            &["s1", "s2", "s3", "s4"],
+            &mut |conn, provider_id, source_path, fingerprint, rows| {
+                writes.push(source_path.to_string());
+                write_source_rows(conn, provider_id, source_path, fingerprint, rows)?;
+                if source_path == "/s3.jsonl" {
+                    conn.execute_batch("ROLLBACK")?;
+                    return Err(rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
+                        None,
+                    ));
+                }
+                Ok(())
+            },
+            &mut || None,
+        );
+        assert_eq!(counts_of(report), (SyncEnd::Completed, 4, 1, 3));
+        assert_eq!(writes, ["/s1.jsonl", "/s2.jsonl", "/s3.jsonl", "/s4.jsonl"]);
+        assert_eq!(indexed_sources_of(&path), ["/s4.jsonl"]);
+        assert_eq!(skipped_sources_of(&path), Some(3));
+        assert_no_open_transaction(&slot);
     }
 
     /// 整批没能提交（提交失败，或写到一半库报损坏）：批里已写入的来源都计入跳过，这一轮接着做
