@@ -3,12 +3,14 @@
 //! 供应商适配器模块，提供统一的接口抽象不同上游供应商的处理逻辑。
 //!
 //! ## 模块结构
-//! - `adapter`: 定义 `ProviderAdapter` trait
-//! - `auth`: 认证类型和策略
-//! - `claude`: Claude (Anthropic) 适配器
-//! - `codex`: Codex (OpenAI) 适配器
-//! - `gemini`: Gemini (Google) 适配器
-//! - `transform`: 格式转换
+//! - 适配器接口与实现：`adapter`（`ProviderAdapter` trait）、`claude`、`codex`、`gemini`、`agy`
+//! - 认证与 OAuth：`auth`、`copilot_auth`、`copilot_auto`、`copilot_model_map`、`copilot_responses`、
+//!   `codex_oauth_auth`、`xai_oauth_auth`、`gemini_shadow`
+//! - 流式响应转换：`streaming`、`streaming_responses`、`streaming_gemini`、`streaming_codex_chat`、
+//!   `streaming_codex_anthropic`、`streaming_codex_gemini`、`codex_responses_sse`
+//! - 协议与请求转换：`transform`、`transform_responses`、`transform_native_responses`、`transform_gemini`、
+//!   `transform_codex_*`、`codex_chat_*`、`claude_reasoning`、`reasoning_bridge`、`inline_think`、
+//!   `gemini_schema`、`codex_compaction`、`codex_responses_arguments`、`responses_late_arguments`
 
 mod adapter;
 pub mod agy;
@@ -121,7 +123,7 @@ pub enum ProviderType {
     GeminiCli,
     /// OpenRouter（已支持 Claude Code 兼容接口，默认透传；保留旧转换逻辑备用）
     OpenRouter,
-    /// GitHub Copilot (OAuth + Copilot Token，需要 Anthropic ↔ OpenAI 转换)
+    /// GitHub Copilot (OAuth + Copilot Token；Anthropic 模型支持原生 `/v1/messages` 透传，其余走 OpenAI/Responses 转换)
     GitHubCopilot,
     /// OpenAI Codex (ChatGPT Plus/Pro OAuth，需要 Anthropic ↔ Responses API 转换)
     CodexOAuth,

@@ -547,12 +547,12 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     settingsConfig: {
       env: {
-        GOOGLE_GEMINI_BASE_URL: "https://api.apikey.fan",
+        GOOGLE_GEMINI_BASE_URL: "https://ai.api.tm",
         GEMINI_API_KEY: "",
         GEMINI_MODEL: "gemini-3.8-flash",
       },
     },
-    baseURL: "https://api.apikey.fan",
+    baseURL: "https://ai.api.tm",
     model: "gemini-3.8-flash",
     // apikey.fan/api/v1/pricing/groups：特价渠道和企业版分组都有这三个（2026-12-20）
     agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
@@ -560,11 +560,7 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     category: "third_party",
     isPartner: true,
     partnerPromotionKey: "apikeyfun",
-    endpointCandidates: [
-      "https://api.apikey.fan",
-      "https://api.apikey.fun",
-      "https://slb.apikey.fun",
-    ],
+    endpointCandidates: ["https://ai.api.tm", "https://slb.api.tm"],
     icon: "apikeyfun",
   },
   {

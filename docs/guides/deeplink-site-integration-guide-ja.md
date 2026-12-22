@@ -91,10 +91,10 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 |-------|------|---------|--------------------|-------------------|
 | `claude` | Claude Code | `anthropic` | 4 種類すべて | `{"env": {...}}`。`env` 内の変数はすべて保持 |
 | `claude-desktop` | Claude Desktop | `anthropic` | 4 種類すべて | Claude Code と同じ |
-| `codex` | Codex | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic` | `config.toml` の全体または一部。後述 |
+| `codex` | Codex | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic`、`gemini_native` | `config.toml` の全体または一部。後述 |
 | `gemini` | Gemini CLI | `gemini_native` | `gemini_native` のみ | `GEMINI_API_KEY`、`GOOGLE_GEMINI_BASE_URL`、`GEMINI_MODEL` の 3 キー。ほかは無視 |
 | `agy` | Antigravity CLI | `gemini_native` | `gemini_native`、`openai_chat`（エンドポイント必須） | Gemini のフラットな環境キー、または `{env, config:{model:{name}}}`。URL パラメーターが優先され、モデルは `GEMINI_MODEL` より `config.model.name` が優先。`gateway` のモデル一覧も受け取る（下の「Antigravity：モデル一覧と思考レベルを同梱する」を参照）。ほかのネイティブ設定は無視 |
-| `grokbuild` | Grok Build | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic` | `[model."<名前>"]` テーブル 1 つ。後述 |
+| `grokbuild` | Grok Build | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic`、`gemini_native` | `[model."<名前>"]` テーブル 1 つ。後述 |
 | `opencode` | OpenCode | `openai_chat` | 4 種類すべて | エンドポイントと Key のみ取得 |
 | `openclaw` | OpenClaw | `openai_chat` | 4 種類すべて | エンドポイントと Key のみ取得 |
 | `hermes` | Hermes | `openai_chat` | `openai_chat`、`openai_responses`、`anthropic` | エンドポイントと Key のみ取得 |
@@ -124,7 +124,7 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 | `endpoint` | API エンドポイント。半角カンマ区切りで複数指定でき、最初が主エンドポイント、残りはエンドポイント候補に追加され、ユーザーが速度テストして切り替えられます |
 | `apiKey` | API Key。URL パラメーターと `config` の両方にある場合は URL パラメーターが優先 |
 | `apiFormat` | API の形式。上の表を参照。省略時はアプリのデフォルト形式 |
-| `model` | デフォルトモデル。Claude Code で純正の Claude モデルを使う場合は空欄。Codex は省略すると `gpt-5-codex`、Grok Build は省略すると `grok-4.5` を使用。Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、WorkBuddy、ZCode は必須 |
+| `model` | デフォルトモデル。Claude Code で純正の Claude モデルを使う場合は空欄。Codex は省略すると `gpt-5-codex`、Grok Build は省略すると `grok-4.7` を使用。Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、WorkBuddy、ZCode は必須 |
 | `haikuModel` / `sonnetModel` / `opusModel` / `fableModel` | Claude Code と Claude Desktop のみ：4 段階のモデルエイリアスに対応する実際のモデル名。ネイティブでないモデルの場合にだけ必要（`fableModel` は v4.0.52 以降。旧バージョンでは無視されます） |
 | `homepage` | 公式サイト。省略時はエンドポイントから推定（`api.` の接頭辞を除く） |
 | `icon` | CC Switch 内蔵アイコンの名前。英小文字・数字と `. _ -` のみ使用でき、それ以外の書き方は捨てられます。知らない名前の場合は名前の頭文字を表示。自社ブランドの内蔵アイコンがなければ書く必要はありません |

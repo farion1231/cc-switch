@@ -5,12 +5,23 @@
 //! ## 模块结构
 //!
 //! - `validation` - 服务器配置验证
+//! - `json_file` - 通用 JSON 配置文件读写辅助
+//! - `agy` - Antigravity MCP 同步和导入
 //! - `claude` - Claude MCP 同步和导入
+//! - `codebuddy` - CodeBuddy MCP 同步和导入
 //! - `codex` - Codex MCP 同步和导入（含 TOML 转换）
+//! - `copilot` - GitHub Copilot CLI MCP 同步和导入
+//! - `dsh` - DeepSeek Harness MCP 同步和导入
 //! - `gemini` - Gemini MCP 同步和导入
-//! - `opencode` - OpenCode MCP 同步和导入（含 local/remote 格式转换）
+//! - `grokbuild` - Grok Build MCP 同步和导入
 //! - `hermes` - Hermes MCP 同步和导入
-//! - `omp` - Omp MCP 同步和导入
+//! - `kimi` - Kimi Code MCP 同步和导入
+//! - `mcode` - MiniMax Code MCP 同步和导入
+//! - `omp` - Oh My Pi MCP 同步和导入
+//! - `opencode` - OpenCode MCP 同步和导入（含 local/remote 格式转换）
+//! - `pi` - Pi MCP 同步和导入
+//! - `qoder` - Qoder MCP 同步和导入
+//! - `workbuddy` - WorkBuddy MCP 同步和导入
 //! - `zcode` - ZCode MCP 同步和导入（标准 stdio 格式，直接透传）
 
 pub mod agy;

@@ -43,7 +43,7 @@ v3.20.1 起切换逻辑又简化了一步：第三方 API Key 一律只写进 `c
 
 ## 第一步：先切回 OpenAI Official 并完成官方登录
 
-打开 CC Switch，切到顶部的 `Codex` 标签页。先选择 `OpenAI Official` 供应商（如果没有的话，就在预设供应商当中添加一个），并把它设为当前供应商。
+打开 CC Switch，在左侧栏切到 `Codex`。先选择 `OpenAI Official` 供应商（如果没有的话，就在预设供应商当中添加一个），并把它设为当前供应商。
 
 ![Codex 供应商列表中的 OpenAI Official 与第三方供应商](../images/codex-deepseek-routing/01-codex-providers-require-routing.png)
 

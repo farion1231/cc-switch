@@ -3,7 +3,7 @@ import type { PresetTheme, TemplateValueConfig } from "./claudeProviderPresets";
 import type { PresetFamilyFields } from "./presetFamilies";
 
 /**
- * ZCode provider "kind" options (config.json provider.<id>.kind).
+ * ZCode provider "kind" options (~/.zcode/v2/provider_config.json).
  * Mirrors the values ZCode.app uses in its built-in model catalog.
  */
 export const zcodeProviderKinds = [
@@ -19,7 +19,7 @@ export interface ZCodeProviderPreset extends PresetFamilyFields {
   settingsConfig: ZCodeProviderConfig;
   isOfficial?: boolean;
   isPartner?: boolean;
-  primePartner?: boolean; // 置顶合作伙伴（顶级）：徽章显示为心形
+  primePartner?: boolean; // 旧版的置顶合作伙伴标记；v7 起界面不再读取，新预设不写
   partnerPromotionKey?: string;
   category?: ProviderCategory;
   templateValues?: Record<string, TemplateValueConfig>;

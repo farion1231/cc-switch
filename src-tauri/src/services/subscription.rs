@@ -1,7 +1,8 @@
 //! 官方订阅额度查询服务
 //!
 //! 读取 CLI 工具的已有 OAuth 凭据，查询官方订阅额度。
-//! 第一层：仅读取凭据，不实现登录/刷新。
+//! 除读取凭据外，还支持刷新过期的 Gemini OAuth 令牌（`refresh_gemini_token`）
+//! 及触发 Claude Code CLI 刷新令牌（`refresh_via_cli`）。
 
 use crate::provider::PaceWindow;
 use serde::{Deserialize, Serialize};

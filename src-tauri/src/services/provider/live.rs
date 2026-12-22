@@ -1,6 +1,6 @@
 //! Live 配置的读取、首次导入和按模式分发的写入。
 //!
-//! 切换式应用（Claude Code、Codex、Gemini CLI、Grok Build）的客户端文件只经写入引擎写
+//! 切换式应用（Claude Code、Codex、Gemini CLI、Grok Build、Antigravity）的客户端文件只经写入引擎写
 //! （`*_direct.rs`），这里只负责分发；Claude Desktop 和累加式应用仍在这里写。
 
 use std::sync::Arc;
@@ -60,7 +60,7 @@ pub(crate) fn provider_exists_in_live_config(
 
 /// 只从累加式应用的 live 配置里删掉这家供应商的条目，不动 DB。
 ///
-/// Pi、Omp、Kimi、DSH、Copilot 的条目和 DB 由各自的服务在同一个操作里提交，调用方在走到
+/// Pi、Omp、Kimi、DSH、Copilot、Qoder 的条目和 DB 由各自的服务在同一个操作里提交，调用方在走到
 /// 这里之前就分流了；切换式应用没有按标识存的条目。这些应用都报错，不静默跳过。
 pub(crate) fn remove_provider_from_live(
     app_type: &AppType,

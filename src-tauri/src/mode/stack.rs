@@ -158,7 +158,7 @@ pub enum Decoded<'a> {
 }
 
 /// 按客户端的格式解码模型 id。Claude：`ccs-claude-` 开头；Codex：`ccs-` 开头且含 `/`；
-/// Antigravity：`ccs-` 开头且含 `--`。
+/// Antigravity：`ccs-` 开头且含 `--`；Claude Desktop：`claude-fable-ccs-<6 位数字>`。
 pub fn decode<'a>(app: &AppType, id: &'a str) -> Decoded<'a> {
     let (rest, separator, one_m) = match app {
         AppType::Claude => {

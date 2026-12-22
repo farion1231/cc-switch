@@ -43,7 +43,7 @@ v3.20.1 からは切り替えロジックがさらに一段シンプルになり
 
 ## Step 1: OpenAI Official に戻して公式ログインを完了する
 
-CC Switch を開き、上部の `Codex` タブへ切り替えます。まず `OpenAI Official` プロバイダーを選択します。存在しない場合は、プリセットプロバイダーから追加して現在のプロバイダーにしてください。
+CC Switch を開き、左サイドバーで `Codex` へ切り替えます。まず `OpenAI Official` プロバイダーを選択します。存在しない場合は、プリセットプロバイダーから追加して現在のプロバイダーにしてください。
 
 ![Codex プロバイダー一覧内の OpenAI Official とサードパーティプロバイダー](../images/codex-deepseek-routing/01-codex-providers-require-routing.png)
 

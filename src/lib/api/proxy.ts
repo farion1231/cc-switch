@@ -78,8 +78,8 @@ export const proxyApi = {
     return invoke("take_startup_attach_failures");
   },
 
-  // 设置里在路由和 Stack 之间换时：处于另一种模式（stack 为真是 Stack 模式）的 Claude Code、
-  // Codex 先退回直连。返回退回直连的应用
+  // 设置里在路由和 Stack 之间换时：处于另一种模式（stack 为真是 Stack 模式）且支持 Stack 的应用
+  // （claude、claude-desktop、codex、agy）先退回直连。返回退回直连的应用
   async exitProxyAppsInMode(stack: boolean): Promise<string[]> {
     return invoke("exit_proxy_apps_in_mode", { stack });
   },

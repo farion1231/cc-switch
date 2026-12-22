@@ -91,10 +91,10 @@ The only required items are `app`, `name`, the endpoint and the key (the last tw
 |-------|------|---------|--------------------|-------------------|
 | `claude` | Claude Code | `anthropic` | All four | `{"env": {...}}`, all variables in `env` are kept |
 | `claude-desktop` | Claude Desktop | `anthropic` | All four | Same as Claude Code |
-| `codex` | Codex | `openai_responses` | `openai_responses`, `openai_chat`, `anthropic` | All or part of a `config.toml`, see below |
+| `codex` | Codex | `openai_responses` | `openai_responses`, `openai_chat`, `anthropic`, `gemini_native` | All or part of a `config.toml`, see below |
 | `gemini` | Gemini CLI | `gemini_native` | Only `gemini_native` | The three keys `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL` and `GEMINI_MODEL`; anything else is ignored |
 | `agy` | Antigravity CLI | `gemini_native` | `gemini_native`, `openai_chat` (needs an endpoint) | Flat Gemini environment keys or `{env, config:{model:{name}}}`; URL parameters take precedence, then `config.model.name` over `GEMINI_MODEL`; the model list in `gateway` is also taken (see "Antigravity: embedded model list and reasoning levels" below); other native options are ignored |
-| `grokbuild` | Grok Build | `openai_responses` | `openai_responses`, `openai_chat`, `anthropic` | One `[model."<name>"]` table, see below |
+| `grokbuild` | Grok Build | `openai_responses` | `openai_responses`, `openai_chat`, `anthropic`, `gemini_native` | One `[model."<name>"]` table, see below |
 | `opencode` | OpenCode | `openai_chat` | All four | Only the endpoint and key |
 | `openclaw` | OpenClaw | `openai_chat` | All four | Only the endpoint and key |
 | `hermes` | Hermes | `openai_chat` | `openai_chat`, `openai_responses`, `anthropic` | Only the endpoint and key |
@@ -124,7 +124,7 @@ Write the endpoint following the convention of the chosen format: for the Anthro
 | `endpoint` | API endpoint. Several can be separated by commas: the first is the primary endpoint, and the rest are added to the provider's endpoint list ("API Endpoint Management") for the user to speed-test and switch between |
 | `apiKey` | API key. When it is both a URL parameter and in `config`, the URL parameter wins |
 | `apiFormat` | API format, see the table above. Without it, the app's default format is used |
-| `model` | Default model. Leave it empty for Claude Code with genuine Claude models; Codex uses `gpt-5-codex` and Grok Build uses `grok-4.5` when it is missing; required for Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Oh My Pi, GitHub Copilot CLI, WorkBuddy and ZCode |
+| `model` | Default model. Leave it empty for Claude Code with genuine Claude models; Codex uses `gpt-5-codex` and Grok Build uses `grok-4.7` when it is missing; required for Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Oh My Pi, GitHub Copilot CLI, WorkBuddy and ZCode |
 | `haikuModel` / `sonnetModel` / `opusModel` / `fableModel` | Claude Code and Claude Desktop only: the real model names behind the four model aliases, needed only for non-native models (`fableModel` from v4.0.52; older versions ignore it) |
 | `homepage` | Website. Inferred from the endpoint when missing (with the `api.` prefix removed) |
 | `icon` | Name of a CC Switch built-in icon. Only lowercase letters, digits and `. _ -` are allowed; anything else is dropped. An unknown name shows the first letter of the provider name. Leave it out if there is no built-in icon for your brand |
