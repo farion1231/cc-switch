@@ -11,7 +11,7 @@
 //!   其余情况使用实色画布。
 //!
 //! 面板只换了外观：每一行沿用原生菜单的事件 id，点击走 `tray::handle_tray_menu_event`，
-//! 切换、路由、故障转移的行为和原生菜单一致。窗口懒创建，失焦即隐藏；轻量模式下会销毁
+//! 切换、路由、故障转移的行为和原生菜单一致。macOS 常规模式提前创建隐藏面板，其他情况按需创建。失焦即隐藏，轻量模式下会销毁
 //! 窗口（`release_if_lightweight`）以释放 WebView 进程，下次打开时重建。
 
 use crate::sync_utils::MutexExt;
@@ -467,6 +467,18 @@ fn panel_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(PANEL_LABEL)
 }
 
+/// Creating the first WebView in another app's fullscreen Space can activate
+/// our desktop before reveal. Prepare it while the user is still on our Space.
+/// Lightweight mode must continue to release WebViews between clicks.
+#[cfg(target_os = "macos")]
+pub(crate) fn prepare(app: &AppHandle) {
+    if crate::settings::get_settings().lightweight_mode || crate::lightweight::is_lightweight_mode()
+    {
+        return;
+    }
+    let _ = ensure_window(app);
+}
+
 fn ensure_window(app: &AppHandle) -> Option<WebviewWindow> {
     if let Some(window) = panel_window(app) {
         return Some(window);
@@ -846,6 +858,21 @@ mod platform {
                     // has no parent and the newly allocated panel has no children.
                     unsafe { panel.addChildWindow_ordered(child, NSWindowOrderingMode::Above) };
                     ANCHOR_PANEL.with_borrow_mut(|slot| *slot = Some(panel));
+                    // Tauri show() calls makeKeyAndOrderFront. On first use this
+                    // can switch Spaces before the child has joined its parent.
+                    child.orderFrontRegardless();
+                    let focus = block2::RcBlock::new(move || {
+                        if ns_window(&target).is_some_and(|w| w.isVisible() && w.isOnActiveSpace())
+                        {
+                            let _ = target.set_focus();
+                        }
+                    });
+                    // SAFETY: the queue copies the block, which owns the window handle.
+                    unsafe {
+                        objc2_foundation::NSOperationQueue::mainQueue()
+                            .addOperationWithBlock(&focus)
+                    };
+                    return;
                 }
             }
             if target.show().is_err() {

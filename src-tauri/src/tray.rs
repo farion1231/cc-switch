@@ -3649,6 +3649,8 @@ pub fn apply_tray_style(app: &tauri::AppHandle) {
             if let Err(e) = tray.set_menu(None::<Menu<tauri::Wry>>) {
                 log::error!("摘掉托盘菜单失败: {e}");
             }
+            #[cfg(target_os = "macos")]
+            crate::tray_panel::prepare(app);
             // 菜单没了，旧句柄不再更新标题。
             TRAY_SECTION_SUBMENUS.lock_recover().clear();
         }

@@ -1323,7 +1323,12 @@ pub fn run() {
 
             let _tray = tray_builder.build(app)?;
             #[cfg(target_os = "macos")]
-            macos_tray_menu::install(&_tray);
+            {
+                macos_tray_menu::install(&_tray);
+                if !native_menu {
+                    tray_panel::prepare(app.handle());
+                }
+            }
             #[cfg(target_os = "windows")]
             tray_compat::install(app.handle());
             crate::services::auto_sync::start_worker::<
