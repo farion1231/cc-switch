@@ -1,7 +1,7 @@
 //! Skills 命令层
 //!
 //! v3.10.0+ 统一管理架构：
-//! - 支持三应用开关（Claude/Codex/Gemini）
+//! - 支持多应用启用开关（覆盖所有支持 Skills 的应用）
 //! - SSOT 存储在 ~/.cc-switch/skills/
 
 use super::run_db_task;

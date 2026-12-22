@@ -1920,7 +1920,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     websiteUrl: "https://apikey.fan",
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     settingsConfig: {
-      baseUrl: "https://api.apikey.fan",
+      baseUrl: "https://ai.api.tm",
       apiKey: "",
       api: "anthropic-messages",
       models: openModelModels(),

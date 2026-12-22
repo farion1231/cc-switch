@@ -27,7 +27,7 @@ export type EditorBaseChange = (
 ) => void;
 
 /**
- * 新增对话框（Codex、Gemini CLI、Grok Build）：把预设或模板投影到当前配置文件上显示，和
+ * 新增对话框（Codex、Gemini CLI、Grok Build、Antigravity）：把预设或模板投影到当前配置文件上显示，和
  * 编辑器同一套规则（投影在后端算）。投影结果交给 `onEditorBaseChange`，保存时作为三方
  * 比较的底；投影进行中或失败时为 `null`，保存退回只存供应商。
  */
