@@ -21,7 +21,7 @@
 use crate::sync_utils::MutexExt;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fmt::{self, Write as _};
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -629,27 +629,43 @@ fn match_expression(query: &str) -> String {
 // Encode code points into ASCII terms so whitespace, punctuation and emoji
 // retain literal substring semantics. Deduplicate postings within each message.
 fn short_grams(normalized: &str) -> String {
-    let mut terms = HashSet::new();
+    // 词项先编码成整数再排序去重：高 32 位是第一个字符，低 32 位在二元词项里是
+    // 第二个字符的码点加一，在一元词项里是 0（U+0000 因此不会与一元词项混淆）。
+    let mut keys = Vec::with_capacity(normalized.len() * 2);
     let mut previous = None;
     for c in normalized.chars() {
-        terms.insert((c, None));
+        keys.push(u64::from(c) << 32);
         if let Some(p) = previous {
-            terms.insert((p, Some(c)));
+            keys.push((u64::from(p) << 32) | (u64::from(c) + 1));
         }
         previous = Some(c);
     }
-    let mut encoded = String::new();
-    for (a, b) in terms {
-        match b {
-            Some(b) => {
-                write!(encoded, "b{:x}z{:x} ", a as u32, b as u32).unwrap();
-            }
-            None => {
-                write!(encoded, "u{:x} ", a as u32).unwrap();
-            }
+    keys.sort_unstable();
+    keys.dedup();
+    let mut encoded = String::with_capacity(keys.len() * 8);
+    for key in keys {
+        let (a, b) = ((key >> 32) as u32, key as u32);
+        if b == 0 {
+            encoded.push('u');
+            push_hex(&mut encoded, a);
+        } else {
+            encoded.push('b');
+            push_hex(&mut encoded, a);
+            encoded.push('z');
+            push_hex(&mut encoded, b - 1);
         }
+        encoded.push(' ');
     }
     encoded
+}
+
+/// 等价于 `{:x}`：小写、不补零。建库时逐词项走 `write!` 太慢。
+fn push_hex(out: &mut String, value: u32) {
+    let digits = (u32::BITS - value.leading_zeros()).div_ceil(4).max(1);
+    for shift in (0..digits).rev() {
+        let nibble = (value >> (shift * 4)) & 0xf;
+        out.push(char::from(b"0123456789abcdef"[nibble as usize]));
+    }
 }
 
 fn short_query(query: &str) -> String {
@@ -3687,6 +3703,7 @@ fn index_changed_source(
 mod tests {
     use super::*;
     use crate::session_manager::model::EventKind;
+    use std::fmt::Write as _;
 
     mod cancellation;
     mod scopes;
@@ -3728,6 +3745,57 @@ mod tests {
                 .write_source("codex", "/a.jsonl", fingerprint, rows)
                 .map_err(|e| e.to_string())
         })
+    }
+
+    /// 换实现之前的 `short_grams`，只用来对比词项集合
+    fn reference_short_grams(normalized: &str) -> String {
+        let mut terms = HashSet::new();
+        let mut previous = None;
+        for c in normalized.chars() {
+            terms.insert((c, None));
+            if let Some(p) = previous {
+                terms.insert((p, Some(c)));
+            }
+            previous = Some(c);
+        }
+        let mut encoded = String::new();
+        for (a, b) in terms {
+            match b {
+                Some(b) => {
+                    write!(encoded, "b{:x}z{:x} ", a as u32, b as u32).unwrap();
+                }
+                None => {
+                    write!(encoded, "u{:x} ", a as u32).unwrap();
+                }
+            }
+        }
+        encoded
+    }
+
+    #[test]
+    fn short_grams_keep_the_same_term_set() {
+        fn sorted(encoded: &str) -> Vec<&str> {
+            let mut terms: Vec<_> = encoded.split_terminator(' ').collect();
+            terms.sort_unstable();
+            terms
+        }
+
+        for sample in [
+            "cargo test --lib session_manager",
+            "首次建库时短词项生成太慢",
+            "done 🎉👍🏽 𠮷野家 \u{10ffff}",
+            " \t\r\n.,;:!?\"'()[]{}<>，。：　\0\0",
+            "aaaaaaaa哈哈哈哈",
+            "a",
+            "",
+        ] {
+            // 不经集合比较：新实现多出重复词项也要失败
+            assert_eq!(
+                sorted(&short_grams(sample)),
+                sorted(&reference_short_grams(sample)),
+                "{sample:?}"
+            );
+        }
     }
 
     #[test]
