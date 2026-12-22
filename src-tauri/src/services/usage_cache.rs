@@ -93,6 +93,30 @@ impl UsageCache {
         }
     }
 
+    /// 用磁盘上的成功历史快照回填托盘缓存：仅在缓存为空，或磁盘快照严格更新于已有记录时写入，
+    /// 不覆盖更新的实时结果或较新的实时失败，也避免重复读盘反复触发托盘重建。
+    pub fn put_agy_account_snapshot(&self, account_id: String, quota: SubscriptionQuota) -> bool {
+        if !quota.success {
+            return false;
+        }
+        let Ok(mut w) = self.agy_account.write() else {
+            return false;
+        };
+        let should_write = match w.get(&account_id) {
+            None => true,
+            Some(existing) => match (quota.queried_at, existing.queried_at) {
+                (Some(new_ts), Some(old_ts)) => new_ts > old_ts,
+                (Some(_), None) => existing.success,
+                _ => false,
+            },
+        };
+        if !should_write {
+            return false;
+        }
+        w.insert(account_id, quota);
+        true
+    }
+
     pub fn with_agy_account<R>(
         &self,
         account_id: &str,
@@ -280,5 +304,67 @@ mod tests {
         assert!(cache
             .with_codex_oauth("account-1", |quota| quota.success)
             .is_none());
+    }
+
+    #[test]
+    fn agy_account_snapshot_seeds_empty_cache_and_respects_newer_entries() {
+        let cache = UsageCache::new();
+        let mut old_snap = fake_quota();
+        old_snap.tool = "agy".to_string();
+        old_snap.queried_at = Some(1_000);
+
+        // 1. 失败快照不写缓存
+        let failed =
+            SubscriptionQuota::error("agy", CredentialStatus::Expired, "expired".to_string());
+        assert!(!cache.put_agy_account_snapshot("bob".to_string(), failed));
+        assert!(cache.with_agy_account("bob", |q| q.success).is_none());
+
+        // 2. 空缓存（如重启后）写入成功快照并返回 true
+        assert!(cache.put_agy_account_snapshot("bob".to_string(), old_snap.clone()));
+        assert_eq!(
+            cache.with_agy_account("bob", |q| q.queried_at),
+            Some(Some(1_000))
+        );
+
+        // 3. 相同或更旧的快照不重复写入（返回 false）
+        assert!(!cache.put_agy_account_snapshot("bob".to_string(), old_snap.clone()));
+        let mut older_snap = old_snap.clone();
+        older_snap.queried_at = Some(500);
+        assert!(!cache.put_agy_account_snapshot("bob".to_string(), older_snap));
+        assert_eq!(
+            cache.with_agy_account("bob", |q| q.queried_at),
+            Some(Some(1_000))
+        );
+
+        // 4. 严格更新的磁盘快照允许更新并返回 true
+        let mut newer_snap = old_snap.clone();
+        newer_snap.queried_at = Some(2_000);
+        assert!(cache.put_agy_account_snapshot("bob".to_string(), newer_snap));
+        assert_eq!(
+            cache.with_agy_account("bob", |q| q.queried_at),
+            Some(Some(2_000))
+        );
+
+        // 5. 已有较新的实时失败（如登录过期）或实时 not_found 时，旧快照不得覆盖
+        let mut live_expired =
+            SubscriptionQuota::error("agy", CredentialStatus::Expired, "expired".to_string());
+        live_expired.queried_at = Some(3_000);
+        cache.put_agy_account("alice".to_string(), live_expired);
+        assert!(!cache.put_agy_account_snapshot("alice".to_string(), old_snap.clone()));
+        assert_eq!(cache.with_agy_account("alice", |q| q.success), Some(false));
+
+        // 若之后磁盘落盘了严格更新的成功快照，仍允许刷新缓存
+        let mut after_relogin = old_snap.clone();
+        after_relogin.queried_at = Some(4_000);
+        assert!(cache.put_agy_account_snapshot("alice".to_string(), after_relogin));
+        assert_eq!(cache.with_agy_account("alice", |q| q.success), Some(true));
+
+        // 实时 not_found（queried_at = None）同样不被磁盘快照覆盖
+        cache.put_agy_account("charlie".to_string(), SubscriptionQuota::not_found("agy"));
+        assert!(!cache.put_agy_account_snapshot("charlie".to_string(), old_snap));
+        assert_eq!(
+            cache.with_agy_account("charlie", |q| q.success),
+            Some(false)
+        );
     }
 }

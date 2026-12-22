@@ -147,6 +147,7 @@ function LiveAgyQuotaFooter({
     loading,
     gatewayRace,
     preferredRowsQuota,
+    autoFailed,
     idle,
     handleRefresh,
   } = useAgyLiveAccountQuota({
@@ -155,6 +156,7 @@ function LiveAgyQuotaFooter({
     inline,
     autoQuery: isCurrent && autoQueryInterval > 0,
     autoQueryIntervalMinutes: autoQueryInterval,
+    keepSnapshotOnAutoFailure: false,
   });
 
   if (gatewayRace) {
@@ -200,12 +202,13 @@ function LiveAgyQuotaFooter({
     );
   }
 
-  // 与授权中心一致：优先展示较新的本地/实时成功快照（含手动模式回显、刷新失败保留旧值）；
-  // 当前可刷新号无快照且拿到 not_found 时与授权中心一致展示失败与可点 ↻，不把整块额度隐藏掉。
+  // 手动模式与自动查询加载中优先展示较新的本地/实时成功快照；
+  // 自动模式下实时查询失败时直接透出失败与原因，不再用无常驻时间戳的旧快照掩盖；
+  // 当前可刷新号拿到 not_found 时与授权中心一致展示失败与可点 ↻，不把整块额度隐藏掉。
   let displayQuota: SubscriptionQuota | undefined;
-  if (preferredRowsQuota) {
+  if (preferredRowsQuota && !autoFailed) {
     displayQuota = preferredRowsQuota;
-  } else if (lastQuotaLoading) {
+  } else if (lastQuotaLoading && !autoFailed) {
     displayQuota = undefined;
   } else if (quota?.credentialStatus === "not_found") {
     displayQuota = {

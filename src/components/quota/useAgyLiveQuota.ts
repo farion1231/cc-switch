@@ -95,13 +95,15 @@ export interface UseAgyLiveAccountQuotaOptions {
   inline?: boolean;
   autoQuery?: boolean;
   autoQueryIntervalMinutes?: number;
+  /** 自动模式下实时查询失败时是否继续保留旧快照（授权中心显示更新时间，保留快照；供应商卡片直接透出失败）。 */
+  keepSnapshotOnAutoFailure?: boolean;
 }
 
 /**
  * Antigravity 当前可实时刷新账号的共享状态机（供应商卡片 `LiveAgyQuotaFooter` 与授权中心
  * `CurrentAgyAccountQuota` 共用）：
  * - 同时订阅实时查询 `["agy_oauth", "quota", accountId]` 与纯本地读盘 `last_quota`，按 `queriedAt`
- *   优先展示较新的有效快照（含手动模式回显、自动模式占位、刷新失败保留旧值）；
+ *   优先展示较新的有效快照（手动模式回显、自动模式加载占位；是否以旧快照掩盖自动查询失败由调用方控制）；
  * - 检测竞态 `gatewayInUse: true` 并结合 `agyAuthStatusQuery` 时间戳避免手动模式下被旧缓存锁死；
  * - 统一处理并发代次取消、失败 toast 提示以及卡片 `isError: true` 回传。
  */
@@ -111,6 +113,7 @@ export function useAgyLiveAccountQuota({
   inline = false,
   autoQuery = false,
   autoQueryIntervalMinutes,
+  keepSnapshotOnAutoFailure = true,
 }: UseAgyLiveAccountQuotaOptions) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
@@ -305,6 +308,12 @@ export function useAgyLiveAccountQuota({
   const preferredRowsQuota =
     liveSuccess && !preferSnapshotOverLive ? liveSuccess : snapshot;
 
+  const autoFailed =
+    policy.autoAllowed &&
+    quota != null &&
+    !quota.success &&
+    !quota.gatewayInUse;
+
   const handleRefresh = async () => {
     const targetAccountId = accountId;
     const prevState = queryClient.getQueryState<AgyAccountQuotaResult>([
@@ -359,8 +368,10 @@ export function useAgyLiveAccountQuota({
       (settledError ||
         (result.data != null && isTransientUsageError(result.data))) &&
       Date.now() - prevLiveGoodAt < KEEP_LAST_GOOD_MS;
+    const keepsStoredSnapshot =
+      hasStoredSnapshot && (!policy.autoAllowed || keepSnapshotOnAutoFailure);
 
-    if (hasStoredSnapshot || keepsLiveRows) {
+    if (keepsStoredSnapshot || keepsLiveRows) {
       toast.error(t("quota.failed", { defaultValue: "额度查询失败" }), {
         description: reason,
       });
@@ -375,6 +386,7 @@ export function useAgyLiveAccountQuota({
     loading,
     gatewayRace,
     preferredRowsQuota,
+    autoFailed,
     idle:
       (rawManualIdle || (staleGatewayQuota && policy.manualOnly)) &&
       !lastQuotaLoading,
