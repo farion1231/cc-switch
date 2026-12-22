@@ -1712,20 +1712,21 @@ fn search_defaults_to_every_scope_and_in_narrows_it() {
     fx.add_delta_agent();
 
     for (query, before) in queries.iter().zip(&before) {
-        // 默认搜三个范围
+        // 默认搜三个范围；1–2 个 ASCII 字符的查询不搜 `tool`（D109）
+        let (all, narrowed) = if *query == "mi" {
+            (&["text", "agent"][..], &["agent"][..])
+        } else {
+            (&["text", "tool", "agent"][..], &["tool", "agent"][..])
+        };
         let default = search(&[], query);
-        assert_eq!(
-            default.json()["in"],
-            serde_json::json!(["text", "tool", "agent"]),
-            "{query}"
-        );
+        assert_eq!(default.json()["in"], serde_json::json!(all), "{query}");
         // `--in text` 与本 spec 之前相同
         let text = search(&["--in", "text"], query);
         assert_eq!(text.json()["in"], serde_json::json!(["text"]));
         assert_eq!(&hits_and_totals(&text), before, "{query}");
         // 逗号连接与重复给出等价，顺序与重复无关；`all` 是三者全选
         let joined = search(&["--in", "tool,agent"], query);
-        assert_eq!(joined.json()["in"], serde_json::json!(["tool", "agent"]));
+        assert_eq!(joined.json()["in"], serde_json::json!(narrowed), "{query}");
         for same in [
             &["--in", "tool", "--in", "agent"][..],
             &["--in", "agent,tool"],
@@ -1762,6 +1763,71 @@ fn search_defaults_to_every_scope_and_in_narrows_it() {
     assert_eq!(parsed.scopes, index::SearchScope::ALL);
     let help = fx.run_raw(&["--help"]).stdout;
     assert!(help.contains("--in <scopes>"), "{help}");
+}
+
+#[test]
+#[serial]
+fn short_ascii_query_reports_the_scopes_actually_searched() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    // 正文与工具行里都有 `ab` 与 `心跳`
+    let call = serde_json::json!({
+        "sessionId": "sigma",
+        "type": "assistant",
+        "message": { "role": "assistant", "content": [{
+            "type": "tool_use",
+            "id": "toolu_1",
+            "name": "Bash",
+            "input": { "command": "echo ab 心跳" },
+        }] },
+    });
+    let sigma = Session {
+        id: "sigma",
+        project_dir: "/w/sigma",
+        title: "Heartbeat",
+        last_active_at: 1_772_260_000_000,
+        lines: &[("user", "ab 心跳")],
+    };
+    fx.add_records(sigma.id, &sigma, &[call]);
+    fx.sync();
+
+    let search = |args: &[&str]| {
+        let run = fx.run(args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stdout);
+        run.json()
+    };
+    let short = search(&["search", "ab", "--no-sync"]);
+    assert_eq!(short["in"], serde_json::json!(["text", "agent"]));
+    assert_eq!(short["totalMatches"], 1);
+    assert!(short["hits"][0].get("matchIn").is_none(), "{short}");
+    let narrowed = search(&["search", "ab", "--no-sync", "--in", "text,tool"]);
+    assert_eq!(narrowed["in"], serde_json::json!(["text"]));
+
+    // 只剩 `tool` 可搜：用法错误，不论之前要不要同步
+    for args in [
+        &["search", "ab", "--in", "tool"][..],
+        &["search", "a", "--in", "tool", "--no-sync"],
+    ] {
+        let run = fx.run(args);
+        run.assert_error("usage", 2);
+        let message = run.json()["error"]["message"].clone();
+        let message = message.as_str().unwrap();
+        assert!(message.contains("`tool`"), "{message}");
+        assert!(message.contains("1 or 2 ASCII characters"), "{message}");
+    }
+
+    // 其余查询照常搜 `tool`
+    for query in ["心跳", "b 心跳", "echo"] {
+        let doc = search(&["search", query, "--no-sync", "--in", "tool"]);
+        assert_eq!(doc["in"], serde_json::json!(["tool"]), "{query}");
+        assert_eq!(doc["totalMatches"], 1, "{query}");
+        assert_eq!(doc["hits"][0]["matchIn"], serde_json::json!({"tool": 1}));
+    }
+    let both = search(&["search", "心跳", "--no-sync"]);
+    assert_eq!(both["in"], serde_json::json!(["text", "tool", "agent"]));
+    assert_eq!(both["totalMatches"], 2);
 }
 
 #[test]

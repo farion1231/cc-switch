@@ -25,6 +25,9 @@
 //! `skippedSources` 与 `incompleteProviders` 取库里存的最近一次完整同步的结果，与 `syncedAt`
 //! 同一个读快照，所以带 `--no-sync`、GUI 在运行时也能报出。它们只决定 `incomplete`，不影响
 //! `stale`（D49）。
+//!
+//! 顶层 `in` 是实际搜的范围：1–2 个 ASCII 字符的查询不搜 `tool`，因此一个范围都不剩时在同步
+//! 之前报 `usage`（性能 spec「设计 6」，D109）。
 
 use std::time::{Duration, Instant};
 
@@ -37,7 +40,9 @@ use super::super::search::{
 };
 use super::args::SearchArgs;
 use super::list::IdGroups;
-use super::output::{CliError, HitOut, SearchHead, SearchOut, SearchTail, SyncState};
+use super::output::{
+    CliError, HitOut, SearchHead, SearchOut, SearchTail, SyncState, SHORT_ASCII_TOOL_MESSAGE,
+};
 use super::sync::{scan_and_record, sync_content};
 use super::Env;
 
@@ -51,16 +56,6 @@ pub(crate) const FRESH_FOR: Duration = Duration::from_secs(60);
 pub(crate) const PRE_SEARCH_LEASE_WAIT: Duration = Duration::from_secs(1);
 
 pub(crate) fn run(args: &SearchArgs, env: &Env<'_>) -> Result<SearchOut, CliError> {
-    if !search::enabled() {
-        return Err(CliError::disabled());
-    }
-    let sync = if args.no_sync {
-        SyncState::SkippedFlag
-    } else if synced_recently((env.now_ms)()) {
-        SyncState::SkippedFresh
-    } else {
-        sync_before_search(args.sync_timeout, env)?
-    };
     let defaults = SearchFilter::default();
     let filter = SearchFilter {
         providers: args.filters.providers.clone(),
@@ -73,6 +68,20 @@ pub(crate) fn run(args: &SearchArgs, env: &Env<'_>) -> Result<SearchOut, CliErro
         snippets_per_session: args.snippets.unwrap_or(defaults.snippets_per_session),
         snippet_chars: args.snippet_chars.unwrap_or(defaults.snippet_chars),
         scopes: args.scopes.clone(),
+    };
+    let scopes = filter.searched_scopes(&args.query);
+    if scopes.is_empty() {
+        return Err(CliError::usage(SHORT_ASCII_TOOL_MESSAGE));
+    }
+    if !search::enabled() {
+        return Err(CliError::disabled());
+    }
+    let sync = if args.no_sync {
+        SyncState::SkippedFlag
+    } else if synced_recently((env.now_ms)()) {
+        SyncState::SkippedFresh
+    } else {
+        sync_before_search(args.sync_timeout, env)?
     };
     let found = search::search_filtered(&args.query, &filter, args.limit, Access::ReadOnly)?;
     let Some(synced_at) = found.synced_at else {
@@ -93,7 +102,7 @@ pub(crate) fn run(args: &SearchArgs, env: &Env<'_>) -> Result<SearchOut, CliErro
         head: SearchHead {
             query: args.query.clone(),
             rank: found.rank,
-            scopes: args.scopes.clone(),
+            scopes,
         },
         hits,
         tail: SearchTail {

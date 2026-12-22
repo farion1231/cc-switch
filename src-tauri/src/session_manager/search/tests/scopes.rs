@@ -218,7 +218,11 @@ fn default_filter_searches_text_only() {
         found.sort();
         found
     };
-    for query in ["needle", "ne"] {
+    // `ne` 是 2 个 ASCII 字符，选了全部范围也不搜工具行（D109）
+    for (query, others) in [
+        ("needle", &["tool_body", "agent_body"][..]),
+        ("ne", &["agent_body"]),
+    ] {
         let read = tables_read(&full, || {
             search_by(&full, query, &SearchFilter::default(), 10);
         });
@@ -227,7 +231,7 @@ fn default_filter_searches_text_only() {
         let read = tables_read(&full, || {
             search_by(&full, query, &filter(SearchRank::Bm25, &ALL), 10);
         });
-        for table in ["tool_body", "agent_body"] {
+        for &table in others {
             assert!(read.contains(table), "query {query}: {read:?}");
         }
     }
@@ -258,22 +262,22 @@ fn search_merges_scopes_into_one_hit_per_session() {
     put_main(
         &mut index,
         "/s.jsonl",
-        &[(0, "needle a"), (1, "needle b"), (2, "plain")],
-        &[(1, "[Bash] grep needle"), (2, "[Read] /x.rs")],
+        &[(0, "needle心跳 a"), (1, "needle心跳 b"), (2, "plain")],
+        &[(1, "[Bash] grep needle心跳"), (2, "[Read] /x.rs")],
     );
     put_child(
         &mut index,
         "/s.jsonl",
         "agent-x",
         1,
-        &[(0, "needle x"), (1, "needle y")],
+        &[(0, "needle心跳 x"), (1, "needle心跳 y")],
     );
-    put_child(&mut index, "/s.jsonl", "agent-y", 1, &[(0, "needle z")]);
-    put_main(&mut index, "/t.jsonl", &[(0, "needle t")], &[]);
+    put_child(&mut index, "/s.jsonl", "agent-y", 1, &[(0, "needle心跳 z")]);
+    put_main(&mut index, "/t.jsonl", &[(0, "needle心跳 t")], &[]);
     meta(&index, "s", "/s.jsonl", None, 200);
     meta(&index, "t", "/t.jsonl", None, 100);
 
-    for query in ["needle", "ne"] {
+    for query in ["needle", "心跳"] {
         for rank in [SearchRank::Recent, SearchRank::Bm25] {
             let result = search_by(&index, query, &filter(rank, &ALL), 10);
             let mut paths = hit_paths(&result);

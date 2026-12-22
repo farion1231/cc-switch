@@ -11,7 +11,8 @@
 //!   （Text 块）；`tool_*` 收主会话的工具行（调用标题、失败结果预览、子代理报告预览，入库前
 //!   遮盖凭据，见 `tool_rows`）；`agent_*` 收子来源（子代理转录）的正文。思考、工具参数全文、
 //!   成功的工具输出、注入内容（AGENTS.md、system-reminder…）不收
-//! - trigram 支持长词子串匹配；无正文、无位置信息的短词索引收录一字/两字，避免正文扫描
+//! - trigram 支持长词子串匹配；无正文、无位置信息的短词索引收录一字/两字，避免正文扫描。
+//!   工具行的短词索引只收含非 ASCII 字符的词项，所以 1–2 个 ASCII 字符的查询不搜 `tool_*`（D109）
 //! - 增量：文件使用 `(mtime, len)`，SQLite 使用会话原始行 revision；没变的会话不再解析
 //!
 //! 每组里原文只在 `*_body` 存一份；`*_text`（trigram）与 `*_short`（短词）都是 contentless
@@ -269,11 +270,16 @@ impl SearchFilter {
             .clamp(MIN_SNIPPET_CHARS, MAX_SNIPPET_CHARS)
     }
 
-    /// 所选范围去重后按 [`SearchScope::ALL`] 的顺序排列
-    fn selected_scopes(&self) -> Vec<SearchScope> {
+    /// 用 `query` 搜索时实际搜的范围：`scopes` 去重后按 [`SearchScope::ALL`] 的顺序排列，再去掉
+    /// 短词表答不了这个查询的范围——折叠后是 1–2 个字符且全是 ASCII 的查询不搜 `tool`（D109）。
+    /// 搜索本身与 CLI 回显的 `in` 都用它
+    pub fn searched_scopes(&self, query: &str) -> Vec<SearchScope> {
+        let normalized = query.trim().to_lowercase();
+        let short_ascii = is_short_query(&normalized) && normalized.is_ascii();
         SearchScope::ALL
             .into_iter()
             .filter(|scope| self.scopes.contains(scope))
+            .filter(|scope| !(short_ascii && scope.tables().short_terms == ShortTerms::NonAscii))
             .collect()
     }
 }
@@ -438,12 +444,23 @@ impl SourceRows {
     }
 }
 
+/// 一个范围的短词表收录哪些一元、二元词项
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShortTerms {
+    /// 全部
+    All,
+    /// 只收至少含一个非 ASCII 字符的（D109）
+    NonAscii,
+}
+
 /// 一个范围的三张正文表（spec「设计 4」）：原文表与两张 contentless FTS 表，结构各组相同
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TableGroup {
     body: &'static str,
     text: &'static str,
     short: &'static str,
+    /// `short` 收录的词项；写入与查询都看它
+    short_terms: ShortTerms,
 }
 
 /// 范围 text：主来源的正文行
@@ -451,18 +468,22 @@ const TEXT_TABLES: TableGroup = TableGroup {
     body: "message_body",
     text: "message_text",
     short: "message_short",
+    short_terms: ShortTerms::All,
 };
-/// 范围 tool：主来源的工具行
+/// 范围 tool：主来源的工具行。工具行几乎全是 ASCII，1–2 个 ASCII 字符基本命中全部会话，没有
+/// 检索价值，短词表不收
 const TOOL_TABLES: TableGroup = TableGroup {
     body: "tool_body",
     text: "tool_text",
     short: "tool_short",
+    short_terms: ShortTerms::NonAscii,
 };
 /// 范围 agent：子来源的正文行
 const AGENT_TABLES: TableGroup = TableGroup {
     body: "agent_body",
     text: "agent_text",
     short: "agent_short",
+    short_terms: ShortTerms::All,
 };
 /// 全部三组；删除、清空、整理都按它覆盖九张表
 const TABLE_GROUPS: [TableGroup; 3] = [TEXT_TABLES, TOOL_TABLES, AGENT_TABLES];
@@ -638,15 +659,20 @@ fn match_expression(query: &str) -> String {
 
 // Encode code points into ASCII terms so whitespace, punctuation and emoji
 // retain literal substring semantics. Deduplicate postings within each message.
-fn short_grams(normalized: &str) -> String {
+fn short_grams(normalized: &str, terms: ShortTerms) -> String {
     // 词项先编码成整数再排序去重：高 32 位是第一个字符，低 32 位在二元词项里是
     // 第二个字符的码点加一，在一元词项里是 0（U+0000 因此不会与一元词项混淆）。
     let mut keys = Vec::with_capacity(normalized.len() * 2);
-    let mut previous = None;
+    let all = terms == ShortTerms::All;
+    let mut previous: Option<char> = None;
     for c in normalized.chars() {
-        keys.push(u64::from(c) << 32);
+        if all || !c.is_ascii() {
+            keys.push(u64::from(c) << 32);
+        }
         if let Some(p) = previous {
-            keys.push((u64::from(p) << 32) | (u64::from(c) + 1));
+            if all || !c.is_ascii() || !p.is_ascii() {
+                keys.push((u64::from(p) << 32) | (u64::from(c) + 1));
+            }
         }
         previous = Some(c);
     }
@@ -676,6 +702,11 @@ fn push_hex(out: &mut String, value: u32) {
         let nibble = (value >> (shift * 4)) & 0xf;
         out.push(char::from(b"0123456789abcdef"[nibble as usize]));
     }
+}
+
+/// 折叠后的查询短于 trigram 的下限，要查短词表
+fn is_short_query(normalized: &str) -> bool {
+    normalized.chars().count() < MIN_MATCH_CHARS
 }
 
 fn short_query(query: &str) -> String {
@@ -1270,7 +1301,8 @@ impl SessionIndex {
     /// 1–2 字的查询没有 bm25 可用，一律按最近活跃排序，实际用的排序记在结果的 `rank` 里。
     ///
     /// 范围（spec「设计 5」）：`filter.scopes` 里的每个范围各做一次 MATCH（1–2 字查询用各自的
-    /// 短词表），命中行按会话归并。会话的键是 `(provider_id, parent_path 有值取它，否则取
+    /// 短词表；1–2 个 ASCII 字符的查询不搜 `tool`，见 [`SearchFilter::searched_scopes`]），
+    /// 命中行按会话归并。会话的键是 `(provider_id, parent_path 有值取它，否则取
     /// source_path)`，子来源的命中计入父会话。取默认值（只有 `text`）时只查 `message_*`。
     /// 最近活跃排序下会话顺序与范围无关；bm25 下先分档（有 `text` 命中、只有 `tool` 命中、
     /// 只有 `agent` 命中），档内按该范围里最相关一行的 rank。会话内摘录先 `text`、再 `tool`、
@@ -1292,7 +1324,7 @@ impl SessionIndex {
         task.check()?;
         let query = query.trim();
         let normalized = query.to_lowercase();
-        let short = normalized.chars().count() < MIN_MATCH_CHARS;
+        let short = is_short_query(&normalized);
         let rank = if short {
             SearchRank::Recent
         } else {
@@ -1345,7 +1377,7 @@ impl SessionIndex {
         if filter.providers.as_ref().is_some_and(Vec::is_empty) {
             return Ok(empty);
         }
-        let scopes = filter.selected_scopes();
+        let scopes = filter.searched_scopes(query);
         if scopes.is_empty() {
             return Ok(empty);
         }
@@ -1939,7 +1971,8 @@ fn write_rows(
             let normalized = row.text.to_lowercase();
             body_insert.execute(params![rowid, row.role, row.text])?;
             text_insert.execute(params![rowid, normalized])?;
-            short_insert.execute(params![rowid, short_grams(&normalized)])?;
+            // 没有可收的词项时写空串：每组三张表的行仍一一对应
+            short_insert.execute(params![rowid, short_grams(&normalized, group.short_terms)])?;
         }
     }
     Ok(())
@@ -4131,7 +4164,7 @@ mod tests {
         ] {
             // 不经集合比较：新实现多出重复词项也要失败
             assert_eq!(
-                sorted(&short_grams(sample)),
+                sorted(&short_grams(sample, ShortTerms::All)),
                 sorted(&reference_short_grams(sample)),
                 "{sample:?}"
             );
@@ -6516,6 +6549,142 @@ mod tests {
         assert_eq!(index.search("text one", None, 10).unwrap().len(), 1);
         assert!(index.search("cargo test", None, 10).unwrap().is_empty());
         assert!(index.search("agent zero", None, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn tool_short_index_only_holds_non_ascii_terms() {
+        const TEXT: &str = "cargo 构建 ok失败";
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        // 第二条工具行没有任何可收的词项
+        index
+            .write_source(
+                "claude",
+                "/main.jsonl",
+                fp(1),
+                &main_rows(&[TEXT], &[(0, TEXT), (1, "cargo test")]),
+            )
+            .unwrap();
+        index
+            .write_source(
+                "claude",
+                "/main/agent-a.jsonl",
+                fp(1),
+                &child_rows("/main.jsonl", "agent-a", &[TEXT]),
+            )
+            .unwrap();
+        let holds = |index: &SessionIndex, table: &str, term: &str| -> bool {
+            index
+                .conn
+                .query_row(
+                    &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE {table} MATCH ?1)"),
+                    [short_query(term)],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        // 纯 ASCII 的一元、二元词项（含空格）只有工具行不收
+        for term in ["c", "k", " ", "ca", "go", "o ", "ok"] {
+            assert!(!holds(&index, "tool_short", term), "{term:?}");
+            assert!(holds(&index, "message_short", term), "{term:?}");
+            assert!(holds(&index, "agent_short", term), "{term:?}");
+        }
+        // 含非 ASCII 字符的都收，包括一个 ASCII 加一个中文
+        for term in ["构", "败", "构建", "失败", " 构", "建 ", "k失"] {
+            for table in ["tool_short", "message_short", "agent_short"] {
+                assert!(holds(&index, table, term), "{table} {term:?}");
+            }
+        }
+
+        // 没有词项的工具行也占一行，三张表一致；替换、删除来源后没有残留
+        let main = source_id(&index, "/main.jsonl");
+        assert_eq!(group_rows(&index, main), [[1; 3], [2; 3], [0; 3]]);
+        index
+            .write_source(
+                "claude",
+                "/main.jsonl",
+                fp(2),
+                &main_rows(&[], &[(4, "ls -la")]),
+            )
+            .unwrap();
+        assert_eq!(group_rows(&index, main), [[0; 3], [1; 3], [0; 3]]);
+        assert!(!holds(&index, "tool_short", "构建"));
+        index.remove_source("claude", "/main.jsonl").unwrap();
+        assert_eq!(group_rows(&index, main), [[0; 3]; 3]);
+    }
+
+    #[test]
+    fn short_ascii_queries_skip_the_tool_scope() {
+        const TEXT: &str = "run rg心跳 now";
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        index
+            .write_source("claude", "/text.jsonl", fp(1), &main_rows(&[TEXT], &[]))
+            .unwrap();
+        index
+            .write_source(
+                "claude",
+                "/tool.jsonl",
+                fp(1),
+                &main_rows(&[], &[(0, TEXT)]),
+            )
+            .unwrap();
+        index
+            .write_source(
+                "claude",
+                "/agent/agent-a.jsonl",
+                fp(1),
+                &child_rows("/agent.jsonl", "agent-a", &[TEXT]),
+            )
+            .unwrap();
+        let scoped = |scopes: &[SearchScope]| SearchFilter {
+            rank: SearchRank::Recent,
+            scopes: scopes.to_vec(),
+            ..SearchFilter::default()
+        };
+        let paths = |query: &str, scopes: &[SearchScope]| -> Vec<String> {
+            let result = search_by(&index, query, &scoped(scopes), 10);
+            let mut paths: Vec<String> =
+                hit_paths(&result).into_iter().map(str::to_owned).collect();
+            paths.sort_unstable();
+            assert_eq!(result.total_sessions, paths.len(), "{query:?}");
+            paths
+        };
+        let all = scoped(&SearchScope::ALL);
+
+        // 判断用的是去掉首尾空白、折叠之后的查询（U+212A 折叠成 `k`）
+        for query in ["rg", "RG", " rg ", "r", "g", "\u{212a}"] {
+            assert_eq!(
+                all.searched_scopes(query),
+                [SearchScope::Text, SearchScope::Agent],
+                "{query:?}"
+            );
+            assert!(scoped(&[SearchScope::Tool])
+                .searched_scopes(query)
+                .is_empty());
+            assert!(paths(query, &[SearchScope::Tool]).is_empty(), "{query:?}");
+        }
+        for query in ["rg", "RG", " rg ", "r"] {
+            assert_eq!(
+                paths(query, &SearchScope::ALL),
+                ["/agent.jsonl", "/text.jsonl"],
+                "{query:?}"
+            );
+        }
+        // 含中文的短查询、3 个字符以上的查询照常搜工具行
+        for query in ["心跳", "心", "g心", "G心", "run"] {
+            assert_eq!(all.searched_scopes(query), SearchScope::ALL, "{query:?}");
+            assert_eq!(
+                paths(query, &SearchScope::ALL),
+                ["/agent.jsonl", "/text.jsonl", "/tool.jsonl"],
+                "{query:?}"
+            );
+            assert_eq!(paths(query, &[SearchScope::Tool]), ["/tool.jsonl"]);
+        }
+        // GUI 用的默认条件只有正文，不受影响
+        assert_eq!(
+            SearchFilter::default().searched_scopes("rg"),
+            [SearchScope::Text]
+        );
+        assert_eq!(index.search("rg", None, 10).unwrap().len(), 1);
     }
 
     #[test]
@@ -10750,7 +10919,7 @@ mod tests {
                 .unwrap();
                 v4.execute(
                     "INSERT INTO message_short (rowid, grams) VALUES (?1, ?2)",
-                    params![rowid, short_grams(&normalized)],
+                    params![rowid, short_grams(&normalized, ShortTerms::All)],
                 )
                 .unwrap();
             }

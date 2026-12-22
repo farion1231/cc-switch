@@ -63,7 +63,8 @@ search options:
   --rank <recent|bm25> Session order (default recent)
   --in <scopes>        Where to search: text (the conversation), tool (tool calls and
                        failed results), agent (subagent transcripts) or all (default all);
-                       comma-separated or repeated
+                       comma-separated or repeated; queries of 1 or 2 ASCII
+                       characters skip tool
   --exclude-session <id>   Skip the session with this id or source path (repeatable)
   --session <id>       Search only the session with this id or source path (repeatable)
   --snippets <n>       Excerpts per session, 0 to 20 (default 3; 0 leaves out `snippets`)

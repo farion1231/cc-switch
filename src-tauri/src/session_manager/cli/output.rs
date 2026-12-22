@@ -112,6 +112,8 @@ pub(crate) const YIELDED_MESSAGE: &str = "CC Switch started during the sync and 
      writing the session index; what was written so far is kept";
 pub(crate) const BUSY_MESSAGE: &str =
     "Another process is writing the session index; try again later";
+pub(crate) const SHORT_ASCII_TOOL_MESSAGE: &str = "the `tool` scope does not support queries \
+     of 1 or 2 ASCII characters; use a longer query or another --in scope";
 
 impl CliError {
     pub(crate) fn new(code: ErrorCode, message: impl Into<String>) -> Self {
@@ -561,7 +563,7 @@ pub(crate) enum SyncState {
 pub(crate) struct SearchHead {
     pub query: String,
     pub rank: super::super::search::SearchRank,
-    /// 实际搜的范围，按 `text`、`tool`、`agent` 的顺序
+    /// 实际搜的范围，按 `text`、`tool`、`agent` 的顺序；可以少于 `--in` 给的（D109）
     #[serde(rename = "in")]
     pub scopes: Vec<SearchScope>,
 }

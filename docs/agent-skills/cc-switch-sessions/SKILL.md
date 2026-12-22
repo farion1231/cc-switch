@@ -15,7 +15,7 @@ Full options and the `--full` fields are in `reference.md`, or run `cc-switch-se
 - You need prior discussion about the current project that is not in your context.
 - You want the exact wording around a hit, not just a summary.
 
-`search` looks in three scopes (`--in`, default all): `text`, the messages the user and the agent exchanged; `tool`, the agent's tool calls (commands, paths, search terms, URLs), failed tool results and subagent reports; `agent`, the messages inside subagent transcripts, counted under the session that started the subagent. Output of successful tool calls, file contents and text injected by the agent harness are not indexed. Matching is a case-insensitive substring match, not a semantic search: search for distinctive words that were actually used.
+`search` looks in three scopes (`--in`, default all): `text`, the messages the user and the agent exchanged; `tool`, the agent's tool calls (commands, paths, search terms, URLs), failed tool results and subagent reports; `agent`, the messages inside subagent transcripts, counted under the session that started the subagent. Output of successful tool calls, file contents and text injected by the agent harness are not indexed. Matching is a case-insensitive substring match, not a semantic search: search for distinctive words that were actually used. A query of 1 or 2 ASCII characters skips `tool` (with `--in tool` alone: a `usage` error).
 
 - `summary` (only with `--full`) is the last message of the session, not a summary of it. Judge relevance by `title` and the excerpts.
 - A name with aliases or several spellings (a project and its code name): search each one separately.
