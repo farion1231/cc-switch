@@ -4767,13 +4767,7 @@
       "saveFailed": "Speichern fehlgeschlagen: {{error}}"
     },
     "roleBindingsTitle": "Modellzuordnungen",
-    "roleBindingsLead": "Wählen Sie für jede Modellstufe von Claude Code ein Modell. Wenn Sie „Standard verwenden“ wählen, wird das erste Modell des Standardanbieters verwendet. Subagenten ohne eigenes Modell verwenden weiterhin das Hauptmodell.",
-    "roleBindingUse": {
-      "haiku": "Kleine Hintergrundaufgaben wie das Benennen von Sitzungen sowie Subagenten mit haiku.",
-      "sonnet": "Die Entscheidung im Auto-Modus (auto mode), ob eine Aktion fortgesetzt werden darf, sowie Subagenten mit sonnet.",
-      "opus": "Das Standardmodell für neue Sitzungen (Default in /model) sowie Subagenten mit opus.",
-      "fable": "Sitzungen und Subagenten mit fable."
-    },
+    "roleBindingsLead": "Wählen Sie für jede Modellstufe von Claude Code ein Modell. Wenn Sie „Standard verwenden“ wählen, wird das erste Modell des Standardanbieters verwendet.",
     "roleBindingDefault": "Standard verwenden",
     "roleBindingInvalidTag": "Nicht verfügbar",
     "roleBindingInvalid": "Das gespeicherte Modell ist nicht mehr in der Aggregation. Wählen Sie ein anderes Modell oder verwenden Sie den Standard.",

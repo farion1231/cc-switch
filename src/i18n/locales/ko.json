@@ -4767,13 +4767,7 @@
       "saveFailed": "저장 실패: {{error}}"
     },
     "roleBindingsTitle": "모델 할당",
-    "roleBindingsLead": "Claude Code의 각 모델 등급에 사용할 모델을 선택하세요. ‘기본값 따르기’를 선택하면 기본 공급자의 첫 번째 모델을 사용합니다. 모델을 지정하지 않은 서브에이전트는 계속 메인 모델을 따릅니다.",
-    "roleBindingUse": {
-      "haiku": "세션 제목 생성 같은 간단한 백그라운드 작업과 haiku를 지정한 서브에이전트에 사용합니다.",
-      "sonnet": "자동 모드(auto mode)에서 작업 허용 여부를 판단할 때와 sonnet을 지정한 서브에이전트에 사용합니다.",
-      "opus": "새 세션의 기본 모델(/model의 Default)과 opus를 지정한 서브에이전트에 사용합니다.",
-      "fable": "fable을 지정한 세션과 서브에이전트에 사용합니다."
-    },
+    "roleBindingsLead": "Claude Code의 각 모델 등급에 사용할 모델을 선택하세요. ‘기본값 따르기’를 선택하면 기본 공급자의 첫 번째 모델을 사용합니다.",
     "roleBindingDefault": "기본값 따르기",
     "roleBindingInvalidTag": "사용할 수 없음",
     "roleBindingInvalid": "저장된 모델이 더 이상 통합 목록에 없습니다. 다른 모델을 선택하거나 기본값을 따르세요.",

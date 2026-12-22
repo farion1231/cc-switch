@@ -4767,13 +4767,7 @@
       "saveFailed": "保存失败：{{error}}"
     },
     "roleBindingsTitle": "模型绑定",
-    "roleBindingsLead": "给 Claude Code 的四个模型档位分别指定用哪个模型；选「跟随默认」的档使用当前默认供应商的第一个模型。没有指定模型的子代理仍跟随主模型。",
-    "roleBindingUse": {
-      "haiku": "后台小任务（如生成会话标题），以及指定用 haiku 的子代理。",
-      "sonnet": "自动模式（auto mode）判断操作能不能放行，以及指定用 sonnet 的子代理。",
-      "opus": "新会话的默认模型（/model 里的 Default），以及指定用 opus 的子代理。",
-      "fable": "指定用 fable 的会话和子代理。"
-    },
+    "roleBindingsLead": "给 Claude Code 的四个模型档位分别指定用哪个模型；选「跟随默认」的档使用当前默认供应商的第一个模型。",
     "roleBindingDefault": "跟随默认",
     "roleBindingInvalidTag": "已失效",
     "roleBindingInvalid": "这档保存的绑定已失效；重新选一个，或改回跟随默认。",

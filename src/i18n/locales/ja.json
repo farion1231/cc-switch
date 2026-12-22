@@ -4767,13 +4767,7 @@
       "saveFailed": "保存に失敗しました：{{error}}"
     },
     "roleBindingsTitle": "モデルの割り当て",
-    "roleBindingsLead": "Claude Code の各モデル種別にモデルを指定します。「デフォルトに従う」はデフォルトのプロバイダーの先頭モデルを使います。モデルを指定していないサブエージェントは、引き続きメインモデルを使います。",
-    "roleBindingUse": {
-      "haiku": "セッション名の生成などの小さなバックグラウンドタスクと、haiku を指定したサブエージェントに使います。",
-      "sonnet": "オートモード（auto mode）で操作を許可するかどうかの判断と、sonnet を指定したサブエージェントに使います。",
-      "opus": "新しいセッションの既定のモデル（/model の Default）と、opus を指定したサブエージェントに使います。",
-      "fable": "fable を指定したセッションとサブエージェントに使います。"
-    },
+    "roleBindingsLead": "Claude Code の各モデル種別にモデルを指定します。「デフォルトに従う」はデフォルトのプロバイダーの先頭モデルを使います。",
     "roleBindingDefault": "デフォルトに従う",
     "roleBindingInvalidTag": "無効",
     "roleBindingInvalid": "保存されたモデルは集約リストにありません。別のモデルを選ぶか、デフォルトに従ってください。",

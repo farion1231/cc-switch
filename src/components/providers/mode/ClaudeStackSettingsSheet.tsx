@@ -175,9 +175,6 @@ export function ClaudeStackSettingsSheet({
                   <span className="text-sm font-medium text-fg-1">
                     {roleLabel(role)}
                   </span>
-                  <p className="text-caption text-fg-2">
-                    {t(`mode.roleBindingUse.${role}`)}
-                  </p>
                   <Select
                     value={encodePick(current)}
                     onValueChange={(value) => pickFor(role, value)}

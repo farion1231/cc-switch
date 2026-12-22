@@ -238,9 +238,6 @@ describe("SwitchModePanel — Stack mode", () => {
     expect(screen.getAllByRole("combobox")).toHaveLength(4);
     for (const role of ["Haiku", "Sonnet", "Opus", "Fable"]) {
       expect(screen.getByText(role)).toBeVisible();
-      expect(
-        screen.getByText(`mode.roleBindingUse.${role.toLowerCase()}`),
-      ).toBeVisible();
     }
   });
 
