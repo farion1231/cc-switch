@@ -1,4 +1,16 @@
 {
+  "codexIdentity": {
+    "title": "Uzaktan denetim ve model kaynağı",
+    "account": "Uzaktan denetim hesabı",
+    "off": "Uzaktan denetim kapalı",
+    "model": "Model sağlayıcısı",
+    "follow": "Seçili hesabı kullan",
+    "choose": "Sağlayıcı seç",
+    "apply": "Uygula",
+    "applied": "Uygulandı. Codex hizmetini ve masaüstü uygulamasını yeniden başlatın.",
+    "missing": "Hesap kullanılamıyor. Yeniden seçin.",
+    "help": "Resmî kartı seçin veya yerel oturumu saklamak için uzaktan denetimi kapatın. Ayrı sağlayıcı kendi API anahtarını ve doğrudan Responses bağlantısını gerektirir. Geçişten önce Codex'i kapatın."
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code, Codex ve Gemini CLI için Hepsi Bir Arada Asistan"

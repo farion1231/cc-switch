@@ -1658,6 +1658,8 @@ pub fn run() {
             commands::add_provider_to_live_config,
             commands::remove_provider_from_live_config,
             commands::switch_provider,
+            commands::switch_codex_identity,
+            commands::codex_identity,
             commands::import_default_config,
             commands::get_claude_desktop_status,
             commands::get_agy_desktop_status,

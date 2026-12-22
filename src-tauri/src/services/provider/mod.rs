@@ -3156,6 +3156,74 @@ requires_openai_auth = true
 
     #[test]
     #[serial]
+    fn codex_identity_switch_round_trip() {
+        with_test_home(|state, _| {
+            crate::settings::reload_settings().unwrap();
+            tauri::async_runtime::block_on(
+                state
+                    .codex_oauth_manager
+                    .add_test_account_with_user_identity("acct-b", "test-managed-token", "user-b"),
+            )
+            .unwrap();
+            let b = managed_codex_provider("official-b", "acct-b");
+            let mut native = managed_codex_provider("local", "unused");
+            native.meta = None;
+            let mut settings = codex_settings("https://relay.invalid/v1", "test-relay-key");
+            settings["config"] = Value::String(
+                settings["config"]
+                    .as_str()
+                    .unwrap()
+                    .replace("\"chat\"", "\"responses\""),
+            );
+            let relay = Provider::with_id("relay".into(), "Relay".into(), settings, None);
+            for card in [&b, &native, &relay] {
+                state.db.save_provider(&AppType::Codex, card).unwrap();
+            }
+            let apply =
+                |account, model| ProviderService::switch_codex_identity(state, account, model);
+            let auth = crate::codex_config::get_codex_auth_path();
+            let config = crate::codex_config::get_codex_config_path();
+            let a = crate::codex_config::codex_managed_oauth_auth_value(
+                "acct-a",
+                "test-native-token",
+                Some(&crate::codex_config::test_codex_id_token("user-a")),
+                "test-native-refresh",
+                "2099-01-02T03:04:05Z",
+            );
+            write_json_file(&auth, &a).unwrap();
+            let login = || serde_json::from_slice::<Value>(&std::fs::read(&auth).unwrap()).unwrap();
+            apply(Some("official-b"), Some("relay")).unwrap();
+            assert_eq!(login()["tokens"]["account_id"], "acct-b");
+            let text = std::fs::read_to_string(&config).unwrap();
+            assert!(
+                text.contains("test-relay-key")
+                    && text.contains("relay.invalid")
+                    && !text.contains("test-managed-token")
+            );
+            assert!(apply(None, None).is_err());
+            assert!(apply(Some("relay"), None).is_err());
+            assert!(apply(None, Some("official-b")).is_err());
+            assert_eq!(text, std::fs::read_to_string(&config).unwrap());
+            apply(None, Some("relay")).unwrap();
+            assert!(!auth.exists());
+            assert!(std::fs::read_to_string(&config)
+                .unwrap()
+                .contains("requires_openai_auth = false"));
+            apply(Some("local"), Some("relay")).unwrap();
+            assert_eq!(login(), a);
+            apply(Some("official-b"), None).unwrap();
+            assert_eq!(login()["tokens"]["account_id"], "acct-b");
+            assert!(!std::fs::read_to_string(&config)
+                .unwrap()
+                .contains("relay.invalid"));
+            assert!(codex_direct::identity::current().unwrap().is_none());
+            apply(Some("local"), None).unwrap();
+            assert_eq!(login(), a);
+        });
+    }
+
+    #[test]
+    #[serial]
     fn switch_from_managed_codex_official_to_unbound_clears_live_without_backfilling_token() {
         with_test_home(|state, _| {
             crate::settings::reload_settings().expect("reload settings");
@@ -8415,6 +8483,55 @@ impl ProviderService {
         if let Err(err) = McpService::sync_enabled_for_app(state, &AppType::Claude) {
             log::warn!("切换供应商后重投影 claude MCP 失败（将在下次同步时自愈）: {err}");
         }
+        Ok(SwitchResult::default())
+    }
+
+    pub(crate) fn switch_codex_identity(
+        state: &AppState,
+        official: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<SwitchResult, AppError> {
+        let app = AppType::Codex;
+        let _native = lock_native_provider_operations(state, &app);
+        let _guard = lock_settled_holding_native(state, &app)?;
+        if crate::mode::current::is_proxy(&app) {
+            return Err(AppError::Message("Switch to direct mode first".into()));
+        }
+        let rows = state.db.get_provider_rows(&app)?;
+        let lookup = |id: &str| {
+            rows.readable
+                .get(id)
+                .ok_or_else(|| AppError::Message("Codex provider unavailable".into()))
+        };
+        let card = official.map(lookup).transpose()?;
+        if card.is_some_and(|p| !codex_direct::is_official(p)) {
+            return Err(AppError::Message("Select a ChatGPT account".into()));
+        }
+        let Some(id) = model else {
+            return Self::switch_codex_direct(
+                state,
+                card.ok_or_else(|| AppError::Message("Choose a model provider".into()))?,
+                &rows.readable,
+            );
+        };
+        let provider = lookup(id)?;
+        let selection = codex_direct::identity::Selection::new(provider, card)?;
+        let current = crate::mode::current::provider_for(
+            &state.db,
+            &app,
+            crate::mode::current::Purpose::Direct,
+        )?;
+        let owner = current
+            .as_deref()
+            .and_then(|id| rows.readable.get(id))
+            .map_or(codex_direct::Owner::None, codex_direct::Owner::Provider);
+        codex_direct::write_selection(
+            &state.db,
+            &state.codex_oauth_manager,
+            owner,
+            provider,
+            selection,
+        )?;
         Ok(SwitchResult::default())
     }
 

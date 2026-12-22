@@ -259,6 +259,28 @@ pub fn switch_provider_test_hook(
 }
 
 #[tauri::command]
+pub fn codex_identity() -> Result<Option<(String, Option<String>)>, String> {
+    crate::services::provider::codex_direct::identity::current()
+        .map(|choice| choice.map(|s| (s.model, s.official)))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn switch_codex_identity(
+    app_handle: tauri::AppHandle,
+    official: Option<String>,
+    model: Option<String>,
+) -> Result<SwitchResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app_handle.state::<AppState>();
+        ProviderService::switch_codex_identity(state.inner(), official.as_deref(), model.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn switch_provider(
     app_handle: tauri::AppHandle,
     app: String,

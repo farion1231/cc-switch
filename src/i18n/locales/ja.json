@@ -1,4 +1,16 @@
 {
+  "codexIdentity": {
+    "title": "リモート操作とモデルの提供元",
+    "account": "リモート操作のアカウント",
+    "off": "リモート操作なし",
+    "model": "モデルの提供元",
+    "follow": "選択したアカウントを使用",
+    "choose": "提供元を選択",
+    "apply": "適用",
+    "applied": "適用しました。Codex デーモンとデスクトップアプリを再起動してください。",
+    "missing": "アカウントを選択し直してください",
+    "help": "公式カードを選択するか、リモート操作を無効にしてローカルログインを一時保存します。別の提供元には専用の API キーと Responses への直接接続が必要です。切り替え前に Codex を終了してください。"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code・Codex・Gemini CLI のためのオールインワンアシスタント"
