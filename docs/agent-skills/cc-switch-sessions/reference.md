@@ -37,7 +37,7 @@ Lists sessions from the saved session list, newest activity first.
 
 `<time>` is RFC 3339 (`2026-03-06T21:50:00Z`), a date (`2026-03-06`, local midnight) or a relative value (`30m`, `24h`, `7d`, meaning that long ago). The time of a session is its last activity, or its creation time when that is unknown.
 
-If the session list has never been saved, `list` scans by itself. With `--refresh`, or in that case, the result is always a fresh scan.
+If the session list has never been saved, `list` scans by itself. With `--refresh`, or in that case, the result is always a fresh scan. Otherwise it is the saved list as it is: `list` has no `--no-sync` (a `usage` error), use `--refresh` when you need it rescanned.
 
 ### sync
 
@@ -77,7 +77,7 @@ Consecutive searches within 60 seconds reuse the last full sync and return in a 
 
 ### show
 
-Reads the messages of one session directly from its file. It does not need the content index and works when message content search is off.
+Reads the messages of one session directly from its file. It does not need the content index and works when message content search is off. It never syncs, and neither does `docs`: `--no-sync` belongs to `search` only, and giving it to another command is a `usage` error (`--no-sync is not an option of ...`).
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -88,7 +88,7 @@ Reads the messages of one session directly from its file. It does not need the c
 | `--around <messageIndex>` | none | Return a window centred on this message. The centre is returned even when the message holds only tool rows, without `--tools` too (as an element with `"in":"tool"`; the neighbours still follow `--tools`), so the `messageIndex` of any excerpt, `"in":"tool"` included, reads that excerpt. If the message holds neither text nor tool rows, the next visible one is used; if no visible message follows, fails with `not_found`. |
 | `--from <messageIndex>` | `0` when none of the three selectors is given | Read forward: start at the first visible message whose `messageIndex` is not less than this, and return `-n` messages in order. If no visible message follows, `messages` is empty and the exit code is 0. |
 | `--tail` | off | Return the last `-n` visible messages. |
-| `-n <n>` | 3 with `--around`, 10 with `--from` or `--tail` | With `--around`: messages on each side, `0` is allowed (only the centre message). With `--from` or `--tail`: how many messages, at least 1. |
+| `-n <n>` | 3 with `--around`, 10 with `--from` or `--tail` | With `--around`: messages on each side, `0` is allowed (only the centre message). With `--from` or `--tail` (also when no selector is given): how many messages, at least 1; `-n 0` there is a `usage` error. |
 | `--max-chars <n>` | 2000 | Cut each message to this many characters; 0 means no cut. |
 | `--match <text>` | none | When a message is cut and contains this text (substring, case-insensitive, same rule as `search`), the cut window moves to the first match instead of starting at the message start: it begins `--max-chars / 4` characters before the match and never runs past the end. Does not filter messages. Must not be empty. |
 
@@ -324,7 +324,7 @@ If `show --session` fails with `ambiguous_session`, take `providerId` and `sourc
 - **When to use `--rank bm25`.** The default `recent` answers "where did we talk about this lately". Use `bm25` when the word is common and you want the session that discusses it most thoroughly, whenever that was. A query of 1 or 2 characters always uses `recent`; `rank` in the output tells which order was used.
 - **Your own running session.** It usually comes first in a search: it was active a moment ago and contains the words you are searching for. To recognise it, look for a `lastActiveAt` within the last few minutes, a `projectDir` equal to your current directory, and excerpts that are this very conversation. Then repeat the search with `--exclude-session <its sessionId>`. If your environment tells you your own session id, pass that directly. The command cannot find out which session is yours.
 - **Several records with one `sessionId`.** `sessionRecords` is the number of records that share the hit's `providerId` and `sessionId`; it is absent when that number is 1. A Codex session is often written as several rollout files, each of them a record with its own `sourcePath` and its own `messageIndex` numbers: a `messageIndex` is only meaningful for the file of the hit it came from, so always read it with that hit's `sourcePath`.
-- **`resumeCommand`** (in `show` always, elsewhere only with `--full`) does not contain the directory. Run it in the session's `projectDir` (the CC Switch app also opens its terminal in that directory when it resumes a session).
+- **`resumeCommand`** (in `show` always, elsewhere only with `--full`: the compact `search` and `list` output does not have it, so pick a session first and take it from `show`) does not contain the directory. Run it in the session's `projectDir` (the CC Switch app also opens its terminal in that directory when it resumes a session).
 - **A missing `lastActiveAt`.** It is absent when the last records of the session file carry no time. Filters and sorting then use `createdAt`, and the compact output gives `createdAt` instead, so you always have one time to sort by.
 
 - **What `[REDACTED]` replaces.** In tool rows (`search` scope `tool`, `show --tools`) a value is masked when it follows a name containing `key`, `token`, `secret`, `password`, `passwd`, `pwd`, `credential` or `authorization` and one of `:`, `=`, `：`, `＝`, or a Chinese label (`密码`, `口令`, `密钥`, `秘钥`, `令牌`, `凭据`, `凭证`) and one of the same separators. The value must have at least 8 characters; after a Chinese label or a full-width separator, 8 visible ASCII characters, so that a Chinese explanation is left alone. Variable references (`$NAME`) and paths are not masked, and neither is a value introduced by other words (`密码是 ...`). The other kinds of masked values are listed under "Sensitive content" in `SKILL.md`. This is best effort, not a guarantee.

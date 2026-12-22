@@ -25,11 +25,11 @@ Full options and the `--full` fields are in `reference.md`, or run `cc-switch-se
 
 1. `cc-switch-sessions search <word> [--project .] [--provider claude] [--since 7d]`. Add `--exclude-session <your own sessionId>` when you run inside a session (it usually comes first: look for a `lastActiveAt` within minutes and excerpts that are this conversation).
 2. Pick a hit. Name its session: `--session <sessionId>`, or, when the hit has `sourcePath`, `--provider <providerId> --source <sourcePath>`. Take a `snippets[].messageIndex`. If that excerpt has `agent`, add `--agent <agent>` (as is) in step 3: its `messageIndex` counts in that subagent transcript, not in the session.
-3. `cc-switch-sessions show --session <sessionId> [--agent <agent>] --around <messageIndex> -n 0 --match <the same word>` reads that message, a tool call or result included (`"in":"tool"`); `-n 3` adds three on each side. Read on with `--from <nextFrom>` while `nextFrom` is present; `--tail -n 5` reads the end. Add `--tools` to also see the tool calls and failed results between the messages.
+3. `cc-switch-sessions show --session <sessionId> [--agent <agent>] --around <messageIndex> -n 0 --match <the same word>` reads that message, a tool call or result included (`"in":"tool"`); `-n 3` adds three on each side. Read on with `--from <nextFrom>` while `nextFrom` is present; `--tail -n 5` reads the end. Add `--tools` to also see the tool calls and failed results between the messages. `-n` may be `0` only with `--around`; with `--from` / `--tail` it is at least 1.
 
 An excerpt without `in` is from the conversation, `"in":"tool"` from a tool call or result, `"in":"agent"` from a subagent. `matchIn` counts matches outside `text`; when it adds up to `matchCount`, the word was only touched while working (a command, an error, a subagent), never discussed. `textSessions` counts the sessions that discuss it; `--in text` keeps only those. The other `totalSessions - textSessions` come last; for tool and subagent matches only, use `--in tool,agent`.
 
-`messageIndex` is the message's position in the whole session. It is the only message number; hidden messages take numbers too, so it is not consecutive and can exceed `totalMessages`. Always take it from `snippets[].messageIndex`, `messages[].messageIndex` or `nextFrom`.
+`messageIndex` is the message's position in the whole session. Hidden messages take numbers too, so it is not consecutive and can exceed `totalMessages`. Always take it from `snippets[].messageIndex`, `messages[].messageIndex` or `nextFrom`.
 
 Keeping output small: lower `--limit`; `--snippets 0` when you only need which sessions match; `show -n 0`; lower `--max-chars`. Do not redirect output to a file to cut it down. The default `--rank recent` lists sessions with a `text` match first, then the rest, each by last activity; use `bm25` to find the session that discusses a common word most.
 
@@ -46,7 +46,7 @@ cc-switch-sessions [global options] <command> [options]
 | `--full` | Print every field (default: the compact set below). |
 | `-h`, `--help`, `--version` | Plain text, exit 0. |
 
-Output goes to stdout, compact, ending in a newline. Optional fields whose value is empty are omitted, so test for presence. On failure stdout holds the error document (see Errors); stderr one line for humans, not to be parsed. `docs` prints this file (`docs reference`: the reference) as plain text.
+Optional fields whose value is empty are omitted, so test for presence. On failure stdout holds the error document (see Errors); stderr one line for humans, not to be parsed.
 
 | Command | Main options |
 |---|---|
@@ -55,7 +55,9 @@ Output goes to stdout, compact, ending in a newline. Optional fields whose value
 | `search <query>` | the `list` filters, `--in <text,tool,agent\|all>` (all), `--limit <n>` (20, at most 200), `--rank <recent\|bm25>`, `--session <id>`, `--exclude-session <id>`, `--snippets <n>` (3), `--snippet-chars <n>` (120), `--no-sync`, `--sync-timeout <s>` (10) |
 | `show` | `--session <id>` or `--provider <id> --source <path>`; `--agent <agent>`, `--tools`, `--around <i>`, `--from <i>`, `--tail`, `-n <n>`, `--max-chars <n>` (2000), `--match <text>` |
 
-`<time>` is RFC 3339, a date (`2026-03-06`, local midnight) or a relative value (`30m`, `24h`, `7d` ago). `--provider`, `--in`, `--session` and `--exclude-session` can repeat. `search` needs "message content search" turned on in CC Switch (Sessions page); it cannot be turned on from the command line. It brings the index up to date first when it can, and the result says how (`sync`, `stale`, `incomplete`). `show` reads the session file directly and does not need the index.
+`<time>` is RFC 3339, a date (`2026-03-06`, local midnight) or a relative value (`30m`, `24h`, `7d` ago). `--provider`, `--in`, `--session` and `--exclude-session` can repeat. `search` needs "message content search" turned on in CC Switch (Sessions page). It brings the index up to date first when it can, and the result says how (`sync`, `stale`, `incomplete`). `show` reads the session file directly and does not need the index.
+
+Only `search` accepts `--no-sync`: `list` reads the saved list (`--refresh` rescans), `show` and `docs` never sync, and adding it to them is a `usage` error.
 
 ## Output contract
 
@@ -63,9 +65,9 @@ Every JSON document has `schemaVersion`.
 
 Current schema version: `2`
 
-Check it and fail loudly if it is not the one you were written for (`reference.md` says when it changes). With `--jsonl`, `list`, `search` and `show` print the result elements (`sessions`, `hits`, `messages`) one per line, then a summary line with `schemaVersion` and the other fields. All times are RFC 3339 local time with a UTC offset, to the second, and can be passed to `--since` / `--until`.
+Check it and fail loudly if it is not the one you were written for (`reference.md` says when it changes). All times are RFC 3339 local time with a UTC offset, to the second, and can be passed to `--since` / `--until`.
 
-The `Default` and `--full` columns say in which tier a field appears: `yes`, `no`, or the condition. `reference.md` lists the fields that only `--full` adds (`summary`, `resumeCommand` outside `show`, `snippets[].highlights`).
+The `Default` and `--full` columns say in which tier a field appears: `yes`, `no`, or the condition. `reference.md` lists the fields that only `--full` adds (`summary`, `resumeCommand`, `snippets[].highlights`). In the compact output only the `session` of `show` has `resumeCommand`: pick a session, then take it from there.
 
 ### Output: envelope
 
