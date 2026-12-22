@@ -799,6 +799,26 @@ fn checked_update_command(
     Ok(command)
 }
 
+/// Windows 的升级执行路径：先过全局 scoop 权限闸门，再走共用的命令解析。
+///
+/// 闸门放在 `resolve_update_command` **之前**：`global && !elevated` 时既不用生成命令（也就
+/// 没有可执行的命令行），直接把原因交给用户。`elevated` 是注入的探针——生产传
+/// `process_elevated`，单测传固定闭包，两条分支都能在无管理员权限的机器上跑。
+#[cfg(target_os = "windows")]
+fn checked_windows_update_command(
+    tool: &str,
+    installs: &[ToolInstallation],
+    confirmed_update: Option<&str>,
+    elevated: fn() -> bool,
+) -> Result<String, String> {
+    if let Some(error) = default_install(installs)
+        .and_then(|install| scoop_global_update_denied_for_path(&install.path, elevated))
+    {
+        return Err(error);
+    }
+    checked_update_command(tool, installs, confirmed_update)
+}
+
 fn build_tool_action_line(
     tool: &str,
     action: ToolLifecycleAction,
@@ -836,7 +856,7 @@ fn build_tool_action_line(
         let command = match action {
             ToolLifecycleAction::Update => {
                 let installs = enumerate_tool_installations(tool);
-                checked_update_command(tool, &installs, confirmed_update)?
+                checked_windows_update_command(tool, &installs, confirmed_update, process_elevated)?
             }
             ToolLifecycleAction::Install => {
                 static_fallback_command_for(tool, ToolLifecycleAction::Install)
@@ -1777,6 +1797,78 @@ pub(super) fn scoop_update_command(bin_path: &str, app: &str, global: bool) -> O
         "{} update{flag} {app}",
         win_quote_path_for_batch(&scoop)
     ))
+}
+
+/// 当前进程拿的是不是**已启用**的 Administrators 组令牌（即 UAC 提升过）。
+///
+/// `CheckTokenMembership(NULL, <Administrators SID>)` 是 IsUserAnAdmin 官方文档推荐的
+/// 替代写法：未提升的进程令牌里 Administrators 是 deny-only，这里返回 false——正好是
+/// 「能不能写 `<global_root>\apps`」需要的那一问。探测失败一律按「没权限」处理：宁可拦
+/// 一次并给出可复制的命令，也不要再回到「看起来成功」。
+#[cfg(target_os = "windows")]
+pub(super) fn process_elevated() -> bool {
+    use windows_sys::Win32::Security::{
+        CheckTokenMembership, CreateWellKnownSid, WinBuiltinAdministratorsSid,
+        SECURITY_MAX_SID_SIZE,
+    };
+
+    // CreateWellKnownSid 直接写进栈上缓冲区，省掉 AllocateAndInitializeSid / FreeSid。
+    let mut sid = [0u8; SECURITY_MAX_SID_SIZE as usize];
+    let mut sid_len = SECURITY_MAX_SID_SIZE;
+    let mut member = 0i32;
+    unsafe {
+        let sid_ptr = sid.as_mut_ptr().cast();
+        if CreateWellKnownSid(
+            WinBuiltinAdministratorsSid,
+            std::ptr::null_mut(),
+            sid_ptr,
+            &mut sid_len,
+        ) == 0
+        {
+            return false;
+        }
+        // NULL 令牌 = 调用线程的有效令牌。
+        CheckTokenMembership(std::ptr::null_mut(), sid_ptr, &mut member) != 0 && member != 0
+    }
+}
+
+/// 全局 scoop 升级的权限闸门（#10452 复核意见）：`global && !elevated` 时返回该给出的
+/// 错误，调用方据此**不执行**命令；其余（本地安装 / 已提升 / 非 scoop）返回 None 照旧。
+///
+/// 为什么不看退出码：`scoop update -g` 缺权限时 `scoop-update.ps1` 打印
+/// `You need admin rights to update global apps.` 再 `exit 1`，但正式版 scoop 的
+/// `bin\scoop.ps1` 调用子命令后没把退出码传出去、`scoop.cmd` 最终返回 0——CC Switch 收到的
+/// 是「成功」，前端只能报成「版本没变」。所以执行前自己查令牌。
+///
+/// `elevated` 由调用方注入（生产是 `process_elevated`，单测传固定闭包）：两条分支都能在
+/// 没有管理员权限的机器上跑。
+#[cfg(target_os = "windows")]
+pub(super) fn scoop_global_update_denied(
+    app: &str,
+    global: bool,
+    elevated: fn() -> bool,
+) -> Option<String> {
+    if !global || elevated() {
+        return None;
+    }
+    Some(format!(
+        "Global Scoop app {app} needs administrator rights. CC Switch is not elevated, so the \
+         update was not run: Scoop prints \"You need admin rights to update global apps.\" and \
+         exits 1, but scoop.cmd drops that exit code and returns 0, which would look like a \
+         silent success. Run this in an elevated terminal: scoop update -g {app}"
+    ))
+}
+
+/// 从一个 shim 路径推出 app 名与「是否全局安装」，再过 `scoop_global_update_denied`。
+/// 认不出 scoop app（含 app 名不合白名单）时返回 None：那种情况上层本来就走 unmanaged
+/// 提示，不在这里编错误文案。
+#[cfg(target_os = "windows")]
+pub(super) fn scoop_global_update_denied_for_path(
+    bin_path: &str,
+    elevated: fn() -> bool,
+) -> Option<String> {
+    let app = scoop_shim_app(bin_path).filter(|app| is_scoop_app_name(app))?;
+    scoop_global_update_denied(&app, scoop_shim_root_is_global(bin_path), elevated)
 }
 
 /// 返回 `<bin_path 同目录>/<exe>` 的绝对路径。bin_path 是命令行命中的入口
@@ -5601,6 +5693,74 @@ mod tests {
             }
             assert_eq!(anchored.as_deref(), Some(expected.as_str()));
             assert_eq!(resolved, UpdateCommand::Anchored(expected));
+        }
+
+        /// 两分支用例（#10452 复核意见的红→绿）：没管理员权限时全局安装不拦就会生成
+        /// 命令执行；有管理员权限时命令生成与既有路径完全一致（`scoop update -g <app>`）。
+        /// 探针是参数，两条分支都能在无管理员权限的开发机上跑。
+        #[test]
+        fn scoop_global_denial_explains_admin_rights_and_command() {
+            let error = scoop_global_update_denied("claude-code", true, || false).expect("blocked");
+            assert!(error.contains("administrator rights"), "{error}");
+            // 可直接粘进管理员终端运行的那条命令
+            assert!(error.contains("scoop update -g claude-code"), "{error}");
+            // 已提升 / 本地安装都不拦
+            assert_eq!(
+                scoop_global_update_denied("claude-code", true, || true),
+                None
+            );
+            assert_eq!(
+                scoop_global_update_denied("claude-code", false, || false),
+                None
+            );
+        }
+
+        /// 执行路径上的闸门：全局安装 + 无管理员权限 → `Err`（没有命令行可执行）；
+        /// 有权限 → 与修前一致地生成 `...scoop.cmd update -g claude-code`。
+        #[test]
+        fn scoop_global_update_is_gated_before_command_build() {
+            let (global, local, bin, local_scoop) =
+                setup_scoop_global_layout("claude-code", "claude");
+            let _env = SCOOP_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+            let previous_scoop = std::env::var_os("SCOOP");
+            let previous_global = std::env::var_os("SCOOP_GLOBAL");
+            std::env::set_var("SCOOP", local.path());
+            std::env::set_var("SCOOP_GLOBAL", global.path());
+            let blocked =
+                checked_windows_update_command("claude", &[tool_install(&bin)], None, || false);
+            let allowed =
+                checked_windows_update_command("claude", &[tool_install(&bin)], None, || true);
+            match previous_scoop {
+                Some(value) => std::env::set_var("SCOOP", value),
+                None => std::env::remove_var("SCOOP"),
+            }
+            match previous_global {
+                Some(value) => std::env::set_var("SCOOP_GLOBAL", value),
+                None => std::env::remove_var("SCOOP_GLOBAL"),
+            }
+            let error = blocked.expect_err("non-elevated global update must not run");
+            assert!(error.contains("administrator rights"), "{error}");
+            assert!(error.contains("scoop update -g claude-code"), "{error}");
+            assert_eq!(
+                allowed,
+                Ok(format!(
+                    "{} update -g claude-code",
+                    win_quote_path_for_batch(&local_scoop)
+                ))
+            );
+        }
+
+        /// 本地安装本来就不需要管理员权限：闸门不能连它一起拦。
+        #[test]
+        fn scoop_local_update_skips_admin_gate() {
+            let (_dir, bin, scoop) = setup_scoop_shim("claude-code", "claude", true);
+            assert_eq!(
+                checked_windows_update_command("claude", &[tool_install(&bin)], None, || false,),
+                Ok(format!(
+                    "{} update claude-code",
+                    win_quote_path_for_batch(&scoop)
+                ))
+            );
         }
 
         /// `.shim` 里的 app 名不合白名单：解析 / 渠道识别照旧，但绝不拼命令，
