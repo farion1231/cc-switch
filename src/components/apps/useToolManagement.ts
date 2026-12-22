@@ -70,6 +70,27 @@ export interface ToolVersion {
   manual_update_only?: boolean;
 }
 
+/** A cached version can outlive the last accessible native installation.
+ * Keep the version visible, but require a retry until a path is available. */
+export function toolDetectionError(
+  info: ToolVersion | undefined,
+  overview: ToolInstallationOverview | undefined,
+  report?: ToolInstallationReport,
+): string | null {
+  if (info?.desktop_installation || info?.desktop_managed) return null;
+  if (!info?.version && !info?.installed_but_broken && info?.error)
+    return info.error;
+  if (
+    info?.env_type === "wsl" ||
+    overview?.is_wsl ||
+    overview?.desktop_installed ||
+    overview?.installs.length ||
+    report?.installs.length
+  )
+    return null;
+  return overview?.error ?? null;
+}
+
 export const TOOL_NAMES = [
   "claude",
   "codex",
@@ -216,6 +237,35 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
 // 对话框按工具名展示（避免在 JSX 里内联 cast、且每次渲染都新建闭包）。
 export function toolDisplayName(tool: string): string {
   return TOOL_DISPLAY_NAMES[tool as ToolName] ?? tool;
+}
+
+// Retry a failed batch independently. Accept only the requested tool's report
+// so a missing response cannot clear a previous diagnosis or supply an update plan.
+async function retryToolProbes(
+  tools: readonly ToolName[],
+  includeLatest = false,
+) {
+  const results = await Promise.allSettled(
+    tools.map((tool) =>
+      includeLatest
+        ? settingsApi.probeToolInstallations([tool], false, undefined, true)
+        : settingsApi.probeToolInstallations([tool]),
+    ),
+  );
+  return results.flatMap((result, index) =>
+    result.status === "fulfilled"
+      ? result.value.filter((report) => report.tool === tools[index])
+      : [],
+  );
+}
+
+function missingToolReports(
+  tools: readonly ToolName[],
+  reports: ToolInstallationReport[],
+) {
+  return tools.filter(
+    (tool) => !reports.some((report) => report.tool === tool),
+  );
 }
 
 export const TOOL_APP_IDS: Record<ToolName, AppId> = {
@@ -698,6 +748,11 @@ export function useToolUpdatesAvailable(
       (tool) =>
         !isOtherQoderEdition(tool.name as ToolName, qoderTool) &&
         !isDesktopManagedTool(tool.name, overviews) &&
+        !toolDetectionError(
+          tool,
+          overviews?.[tool.name as ToolName],
+          installReports?.[tool.name as ToolName],
+        ) &&
         !tool.desktop_managed &&
         !installReports?.[tool.name as ToolName]?.unmanaged &&
         isUpdateAvailable(tool.version, tool.latest_version),
@@ -808,6 +863,7 @@ export function useToolManagement(
       report,
       usesWsl,
       detectedInstalls,
+      detectionError: toolDetectionError(info, overviews?.[tool], report),
       checkIndependentUpdates,
       checkLatest,
     };
@@ -852,6 +908,7 @@ export function useToolManagement(
     const info = toolVersionByName.get(tool);
     if (
       isOtherQoderEdition(tool, qoderTool) ||
+      installationsByTool[tool].detectionError ||
       busyTools.has(tool) ||
       loadingTools[tool]
     ) {
@@ -1254,13 +1311,18 @@ export function useToolManagement(
     [],
   );
 
-  // 顶部按钮：一次性诊断全部 6 个工具，有冲突的写入各自卡片，
-  // 全部无冲突时给一条 info toast。后端逐工具枚举所有安装并判定分歧。
+  // 只更新诊断成功的工具，检查不完整时不能提示「未发现安装冲突」。
   const handleDiagnoseAll = useCallback(async () => {
     setIsDiagnosingAll(true);
     const requestId = ++toolInstallationRequestSequence;
     try {
-      const reports = await settingsApi.probeToolInstallations([...TOOL_NAMES]);
+      const reports = await settingsApi
+        .probeToolInstallations([...TOOL_NAMES])
+        .catch((error) => {
+          console.error("[useToolManagement] Batch diagnosis failed", error);
+          return retryToolProbes(TOOL_NAMES);
+        });
+      const failed = missingToolReports(TOOL_NAMES, reports);
       const next: Partial<Record<ToolName, ToolInstallation[]>> = {};
       let conflicts = 0;
       for (const report of reports) {
@@ -1277,10 +1339,23 @@ export function useToolManagement(
         }
       }
       commitInstallReports(reports, requestId);
-      setToolDiagnostics(next);
-      if (conflicts === 0) {
+      setToolDiagnostics((previous) => {
+        const updated = { ...next };
+        for (const tool of failed) {
+          if (previous[tool]) updated[tool] = previous[tool];
+        }
+        return updated;
+      });
+      if (failed.length) {
+        const notify = reports.length ? toast.warning : toast.error;
+        notify(t("settings.toolDiagnoseFailed"), {
+          description: failed.map(toolDisplayName).join("\n"),
+          closeButton: true,
+        });
+      } else if (conflicts === 0) {
         toast.info(t("settings.toolDiagnoseNoConflict"), { closeButton: true });
-      } else {
+      }
+      if (conflicts > 0) {
         // 冲突列表在对应行里展开（AppsPage 看 toolDiagnostics 自动展开），这里只说一句
         toast.warning(
           t("settings.toolDiagnoseConflicts", { count: conflicts }),
@@ -2015,24 +2090,7 @@ export function useToolManagement(
             error,
           );
           if (fromBatchEntry && unplannedTools.length > 1) {
-            // Retry separately so one failing tool cannot cancel valid plans.
-            const results = await Promise.allSettled(
-              unplannedTools.map((tool) =>
-                settingsApi.probeToolInstallations(
-                  [tool],
-                  false,
-                  undefined,
-                  true,
-                ),
-              ),
-            );
-            reports = results.flatMap((result, index) =>
-              result.status === "fulfilled"
-                ? result.value.filter(
-                    (report) => report.tool === unplannedTools[index],
-                  )
-                : [],
-            );
+            reports = await retryToolProbes(unplannedTools, true);
           } else if (!fromBatchEntry) {
             const hasMultipleCopies = unplannedTools.some(
               (tool) =>
@@ -2052,9 +2110,7 @@ export function useToolManagement(
           }
         }
         const failedChecks = fromBatchEntry
-          ? unplannedTools.filter(
-              (tool) => !reports.some((report) => report.tool === tool),
-            )
+          ? missingToolReports(unplannedTools, reports)
           : [];
         if (failedChecks.length) {
           toast.warning(t("settings.toolDiagnoseFailed"), {

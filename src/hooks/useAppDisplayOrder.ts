@@ -16,6 +16,7 @@ import { writeLocalCache } from "@/lib/localCache";
 import type { Settings } from "@/types";
 import {
   ensureInstallReportsLoaded,
+  toolDetectionError,
   TOOL_APP_IDS,
   TOOL_NAMES,
   useToolInstallState,
@@ -128,18 +129,6 @@ export function isToolPresent(
       info?.desktop_installation ||
       (report?.installs?.length ?? 0) > 0,
   );
-}
-
-/** Detection errors leave installation status unknown, rather than absent. */
-export function toolDetectionError(
-  info: ToolVersion | undefined,
-  overview: ToolInstallationOverview | undefined,
-): string | null {
-  if (info?.version || info?.installed_but_broken || info?.desktop_installation)
-    return null;
-  if (info?.error) return info.error;
-  if (info?.env_type === "wsl" || overview?.is_wsl) return null;
-  return overview?.error ?? null;
 }
 
 /** 缓存最近一次完整解析到的应用安装状态，供冷启动首屏对齐「应用」页顺序并通知已挂载订阅方。 */

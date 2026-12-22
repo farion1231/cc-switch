@@ -1,11 +1,25 @@
 use super::*;
 
 #[test]
-fn inaccessible_candidates_are_not_reported_as_absent() {
+fn only_an_inaccessible_tool_directory_makes_absence_uncertain() {
+    // An invalid path reliably fails metadata even when tests run as root.
     let bad_dir = PathBuf::from("inaccessible\0directory");
-    let probe = scan_cli_version_in("grok", std::slice::from_ref(&bad_dir));
+    let shared = ToolSearchPaths::shared(std::slice::from_ref(&bad_dir));
+    assert!(matches!(
+        scan_cli_version_in("claude", &shared),
+        ShellProbe::NotFound(_)
+    ));
+    let (installs, _, error) = locate_tool_installations_in("claude", shared, Ok(None), None);
+    assert!(installs.is_empty());
+    assert!(error.is_none());
+
+    let mut grok = ToolSearchPaths::default();
+    grok.add_dedicated(bad_dir.clone());
+    // The same directory on PATH must not lose its installer provenance.
+    extend_from_cli_path_env(&mut grok.dirs, Some(bad_dir.into_os_string()));
+    let probe = scan_cli_version_in("grok", &grok);
     assert!(matches!(probe, ShellProbe::Failed(error) if error.contains("Failed to inspect")));
-    let (installs, _, error) = locate_tool_installations_in("grok", vec![bad_dir], Ok(None), None);
+    let (installs, _, error) = locate_tool_installations_in("grok", grok, Ok(None), None);
     assert!(installs.is_empty());
     assert!(error.unwrap().contains("Failed to inspect"));
 
@@ -14,35 +28,51 @@ fn inaccessible_candidates_are_not_reported_as_absent() {
 }
 
 #[test]
-fn installation_scan_keeps_access_errors_and_readable_candidates() {
+fn dedicated_paths_exclude_other_tools_and_shared_manager_directories() {
+    let home = crate::config::get_home_dir();
+    let grok_bin = home.join(".grok").join("bin");
+    let grok = tool_install_search_paths("grok");
+    assert!(grok.dedicated.contains(&grok_bin));
+    let mut claude = tool_install_search_paths("claude");
+    extend_from_cli_path_env(&mut claude.dirs, Some(grok_bin.clone().into_os_string()));
+    assert!(claude.dirs.contains(&grok_bin));
+    assert!(!claude.dedicated.contains(&grok_bin));
+    assert!(!claude.dedicated.contains(&home.join(".local").join("bin")));
+    assert!(!claude.dedicated.contains(&home.join(".bun").join("bin")));
+}
+
+#[test]
+fn readable_installations_survive_directory_errors_and_login_shell_timeouts() {
     let root = tempfile::tempdir().unwrap();
     let executable = root
         .path()
         .join(if cfg!(windows) { "grok.exe" } else { "grok" });
     std::fs::write(&executable, "").unwrap();
+    for selected in [None, Some(executable.as_path())] {
+        let mut paths = ToolSearchPaths::default();
+        paths.add_dedicated(PathBuf::from("inaccessible\0directory"));
+        paths.dirs.insert(root.path().to_path_buf());
+        let (installs, default, error) = locate_tool_installations_in(
+            "grok",
+            paths,
+            Err("Command timed out after 10s".into()),
+            selected,
+        );
+        assert_eq!(installs.len(), 1);
+        assert_eq!(installs[0].path, executable);
+        assert!(!installs[0].is_path_default);
+        assert!(default.is_none());
+        assert!(error.is_none());
+    }
+
     let (installs, _, error) = locate_tool_installations_in(
         "grok",
-        vec![
-            PathBuf::from("inaccessible\0directory"),
-            root.path().to_path_buf(),
-        ],
-        Ok(None),
+        ToolSearchPaths::default(),
+        Err("Command timed out after 10s".into()),
         None,
     );
-    assert_eq!(installs.len(), 1);
-    assert_eq!(installs[0].path, executable);
-    assert!(error.unwrap().contains("Failed to inspect"));
-
-    // Selecting a particular copy must not discard a PATH lookup failure.
-    let (selected, _, error) = locate_tool_installations_in(
-        "grok",
-        vec![root.path().to_path_buf()],
-        Err("Failed to resolve junction: os error 448".into()),
-        Some(&executable),
-    );
-    assert_eq!(selected.len(), 1);
-    assert_eq!(selected[0].path, executable);
-    assert!(error.unwrap().contains("448"));
+    assert!(installs.is_empty());
+    assert!(error.is_none());
 }
 
 #[test]
@@ -52,12 +82,13 @@ fn absent_files_and_same_name_directories_remain_absent() {
     for candidate in tool_executable_candidates("grok", root.path()) {
         std::fs::create_dir_all(candidate).unwrap();
     }
+    let mut paths = ToolSearchPaths::default();
+    paths.add_dedicated(root.path().to_path_buf());
     assert!(matches!(
-        scan_cli_version_in("grok", &[root.path().to_path_buf()]),
+        scan_cli_version_in("grok", &paths),
         ShellProbe::NotFound(_)
     ));
-    let (installs, _, error) =
-        locate_tool_installations_in("grok", vec![root.path().to_path_buf()], Ok(None), None);
+    let (installs, _, error) = locate_tool_installations_in("grok", paths, Ok(None), None);
     assert!(installs.is_empty());
     assert!(error.is_none());
 }
@@ -359,8 +390,9 @@ fn home_search_paths_use_native_separators() {
     // `PathBuf` equality ignores the separator, so compare the raw strings:
     // on Windows `home.join(".local/bin")` displays as `...\.local/bin` (#10454).
     let home = crate::config::get_home_dir();
-    let has_path = |paths: &IndexSet<PathBuf>, expected: &Path| {
+    let has_path = |paths: &ToolSearchPaths, expected: &Path| {
         paths
+            .dirs
             .iter()
             .any(|path| path.as_os_str() == expected.as_os_str())
     };
@@ -1873,7 +1905,10 @@ fn symlinked_vscode_copilot_shim_is_not_an_install() {
     assert!(tool_executable_candidates("copilot", &bin).is_empty());
     assert!(tool_executable_candidates("copilot", shim.parent().unwrap()).is_empty());
     assert!(matches!(
-        scan_cli_version_in("copilot", std::slice::from_ref(&bin)),
+        scan_cli_version_in(
+            "copilot",
+            &ToolSearchPaths::shared(std::slice::from_ref(&bin))
+        ),
         ShellProbe::NotFound(_)
     ));
 
@@ -1891,7 +1926,7 @@ fn symlinked_vscode_copilot_shim_is_not_an_install() {
         vec![real_bin.join("copilot")]
     );
     assert!(matches!(
-        scan_cli_version_in("copilot", &[bin.clone(), real_bin]),
+        scan_cli_version_in("copilot", &ToolSearchPaths::shared(&[bin.clone(), real_bin])),
         ShellProbe::Found(version) if version == "1.0.0"
     ));
     assert_eq!(

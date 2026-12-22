@@ -58,7 +58,6 @@ import {
   getDesktopAppStatus,
   isToolPresent,
   resolveCliInstalledStatus,
-  toolDetectionError,
   useAppDisplayOrder,
   useWorkbuddyStatus,
 } from "@/hooks/useAppDisplayOrder";
@@ -1250,6 +1249,7 @@ function ToolRow({
   const desktop = info?.desktop_installation;
   const {
     detectedInstalls,
+    detectionError,
     checkIndependentUpdates,
     updates: installationUpdates,
   } = tools.installationsByTool[tool];
@@ -1363,9 +1363,9 @@ function ToolRow({
     Boolean(info?.installed_but_broken) && (!desktopManaged || tool === "dsh");
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
-  const detectionError = toolDetectionError(info, tools.overviews?.[tool]);
   const installed = isToolPresent(info, nativeReport);
-  const canUninstall = !desktopManaged && installed;
+  const canUninstall =
+    !desktopManaged && installed && (!detectionError || installs.length > 0);
   // 安装报告只枚举本机路径，不能据此判断 WSL 中是否已安装。
   const hasLocalInstall =
     Boolean(defaultInstall || tools.overviews?.[tool]?.installs?.length) &&
@@ -1781,12 +1781,9 @@ function ToolRow({
       </div>
     ) : null;
 
-  const probeError = info?.error || detectionError;
+  const probeError = detectionError || (!info?.version && info?.error);
   const errorLine =
-    !isVersionLoading &&
-    (!desktopManaged || broken) &&
-    !info?.version &&
-    probeError ? (
+    !isVersionLoading && (!desktopManaged || broken) && probeError ? (
       <ToolErrorMessage message={probeError} />
     ) : null;
 

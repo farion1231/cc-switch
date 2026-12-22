@@ -382,6 +382,26 @@ describe("tool detection recovery", () => {
     expect(view.result.current.installReports?.grok).toEqual(freshDiagnostic);
   });
 
+  it("keeps the last conflict until a successful diagnosis clears it", async () => {
+    const view = await mountTools();
+    const conflict = installationReport({ is_conflict: true });
+    api.probeToolInstallations.mockResolvedValueOnce([conflict]);
+    await act(async () => view.result.current.handleDiagnoseAll());
+
+    api.probeToolInstallations.mockImplementation(async (names: string[]) => {
+      if (names.includes("grok")) throw new Error("os error 448");
+      return names.map((tool) => installationReport({ tool, installs: [] }));
+    });
+    await act(async () => view.result.current.handleDiagnoseAll());
+    expect(view.result.current.toolDiagnostics.grok).toEqual(conflict.installs);
+    expect(view.result.current.installReports?.grok).toEqual(conflict);
+
+    api.probeToolInstallations.mockResolvedValueOnce([installationReport()]);
+    await act(async () => view.result.current.handleDiagnoseAll());
+    expect(view.result.current.toolDiagnostics.grok).toBeUndefined();
+    expect(view.result.current.installReports?.grok?.is_conflict).toBe(false);
+  });
+
   it("retains an initial scan when automatic retry or a newer diagnostic fails", async () => {
     const initialScan = deferred<ToolInstallationReport[]>();
     api.listToolInstallations.mockImplementationOnce(() => initialScan.promise);

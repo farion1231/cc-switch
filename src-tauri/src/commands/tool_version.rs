@@ -2334,7 +2334,8 @@ mod tests {
         let same_name_dir = root.path().join("same-name-dir");
         std::fs::create_dir_all(same_name_dir.join("kimi")).unwrap();
 
-        let broken_detail = |paths: &[PathBuf]| match scan_cli_version_in("kimi", paths) {
+        let scan = |dirs: &[PathBuf]| scan_cli_version_in("kimi", &ToolSearchPaths::shared(dirs));
+        let broken_detail = |paths: &[PathBuf]| match scan(paths) {
             ShellProbe::FoundButFailed(detail) => detail,
             ShellProbe::Found(v) => panic!("expected broken, got version {v}"),
             ShellProbe::NotFound(e) => panic!("expected broken, got not found: {e}"),
@@ -2349,13 +2350,13 @@ mod tests {
         );
         assert_eq!(broken_detail(&[silent.clone(), loud_failure]), "boom");
         // A failed manager path must not hide a working copy later in the search.
-        let inaccessible = PathBuf::from("inaccessible directory");
+        let inaccessible = PathBuf::from("inaccessible\0directory");
         assert!(matches!(
-            scan_cli_version_in("kimi", &[inaccessible, silent, working]),
+            scan(&[inaccessible, silent, working]),
             ShellProbe::Found(v) if v == "1.2.3"
         ));
         assert!(matches!(
-            scan_cli_version_in("kimi", &[empty, same_name_dir]),
+            scan(&[empty, same_name_dir]),
             ShellProbe::NotFound(_)
         ));
     }

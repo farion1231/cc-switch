@@ -21,6 +21,7 @@ import {
   updateButton,
   mountApps,
   openInstallCommands,
+  openUninstall,
   renderApps,
   updateAllButton,
 } from "./appsPageTestHelpers";
@@ -555,6 +556,52 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     },
   );
 
+  it("shows a retry for a cached version when no native path is accessible", async () => {
+    outdated.clear();
+    outdated.add("grok");
+    const error = "Failed to inspect .grok/bin/grok.exe: os error 448";
+    mocks.listToolInstallations.mockResolvedValue([
+      { tool: "grok", installs: [], error },
+    ]);
+    await renderApps();
+    const grok = card("Grok Build");
+    expect(grok.getByText("1.0.0")).toBeInTheDocument();
+    expect(grok.getByText(error)).toBeInTheDocument();
+    expect(grok.getByRole("button", { name: "common.retry" })).toBeEnabled();
+    expect(
+      grok.queryByRole("button", { name: "settings.toolUpdate" }),
+    ).toBeNull();
+    expect(
+      grok.queryByRole("button", { name: "appPage.moreActions" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /settings\.updateAllTools/ }),
+    ).toBeNull();
+  });
+
+  it("keeps update and uninstall available for a working copy after a partial scan", async () => {
+    outdated.add("grok");
+    mocks.listToolInstallations.mockResolvedValue([
+      {
+        tool: "grok",
+        installs: [{ path: "/bin/grok", source: "npm", is_path_default: true }],
+        error: "Failed to inspect .grok/bin/grok.exe: os error 448",
+      },
+    ]);
+    await renderApps();
+    expect(
+      card("Grok Build").queryByText("appsPage.detectionFailed"),
+    ).toBeNull();
+    expect(updateButton("Grok Build")).toBeEnabled();
+    await openUninstall("Grok Build");
+    await waitFor(() =>
+      expect(mocks.prepareToolUninstall).toHaveBeenCalledWith(
+        "grok",
+        expect.anything(),
+      ),
+    );
+  });
+
   it("orders rows by the saved app order within each section", async () => {
     missing.add("codex").add("hermes");
     mocks.settings = {
@@ -768,6 +815,62 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     );
     expect(mocks.info).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    "names failed diagnostics and keeps other results (Claude conflict: %s)",
+    async (conflict) => {
+      mocks.probeToolInstallations.mockImplementation(
+        async (tools: string[]) => {
+          if (tools.includes("grok")) throw new Error("os error 448");
+          return tools.map((tool) =>
+            tool === "claude" && conflict
+              ? report(tool, {
+                  is_conflict: true,
+                  installs: [
+                    candidate(null, {
+                      path: "/bin/claude",
+                      is_path_default: true,
+                    }),
+                    candidate(null, {
+                      path: "/other/claude",
+                      is_path_default: false,
+                    }),
+                  ],
+                })
+              : report(tool),
+          );
+        },
+      );
+      await renderApps();
+      await userEvent.click(
+        screen.getByRole("button", { name: "appsPage.moreActions" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: "settings.toolDiagnose" }),
+      );
+      await waitFor(() =>
+        expect(mocks.warning).toHaveBeenCalledWith(
+          "settings.toolDiagnoseFailed",
+          {
+            description: "Grok Build",
+            closeButton: true,
+          },
+        ),
+      );
+      expect(mocks.info).not.toHaveBeenCalled();
+      if (conflict) {
+        expect(
+          await card("Claude Code").findByText("/other/claude"),
+        ).toBeInTheDocument();
+        expect(mocks.warning).toHaveBeenCalledWith(
+          "settings.toolDiagnoseConflicts",
+          expect.anything(),
+        );
+      } else {
+        expect(mocks.warning).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
 
   it("does not render installSourceUnknown on the main row when source is system", async () => {
     mocks.getToolInstallationReports.mockImplementation(
