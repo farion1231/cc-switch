@@ -3804,6 +3804,82 @@ fn update_lookup_prefers_persisted_source_path_after_metadata_rename() {
     );
 }
 
+async fn discover_foo_fixture(remote: &Path) -> (SkillService, DiscoverableSkill) {
+    let service = SkillService {
+        repo_fixture: Some(remote.to_owned()),
+        ..SkillService::new()
+    };
+    write_skill(&remote.join("skills/foo"), "foo");
+    let mut catalog = service.discover_repo(&repo("owner", "repo", true)).await;
+    (service, catalog.skills.remove(0))
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn stale_catalog_install_cannot_use_an_example_or_unrelated_root() {
+    let _home = crate::test_support::TestHome::new();
+    let remote = tempdir().unwrap();
+    let (service, skill) = discover_foo_fixture(remote.path()).await;
+    fs::remove_dir_all(remote.path().join(&skill.directory)).unwrap();
+    let db = Arc::new(Database::memory().unwrap());
+    let parent = remote.path().join("bar");
+    write_skill(&parent, "bar");
+    write_skill(&parent.join("examples/foo"), "demo");
+    for root_only in [false, true] {
+        if root_only {
+            fs::remove_dir_all(&parent).unwrap();
+            write_skill(remote.path(), "unrelated");
+        }
+        let error = service
+            .install(&db, &skill, &AppType::Claude)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("SKILL_DIR_NOT_FOUND"), "{error}");
+        assert!(db.get_all_installed_skills().unwrap().is_empty());
+        assert!(!SkillService::get_installed_skill_dir("foo")
+            .unwrap()
+            .exists());
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn removed_skill_cannot_move_to_an_example_inside_another_skill() {
+    let _home = crate::test_support::TestHome::new();
+    let remote = tempdir().unwrap();
+    let (service, skill) = discover_foo_fixture(remote.path()).await;
+    let db = Arc::new(Database::memory().unwrap());
+    let installed = service
+        .install(&db, &skill, &AppType::Claude)
+        .await
+        .unwrap();
+    let local = SkillService::get_installed_skill_dir(&installed.directory).unwrap();
+    fs::remove_dir_all(remote.path().join(&skill.directory)).unwrap();
+
+    let parent = remote.path().join("bar");
+    write_skill(&parent.join("examples/foo"), "demo");
+    write_skill(&parent.join("examples/other"), "foo");
+    fs::write(parent.join("examples/other/example.txt"), "example").unwrap();
+    for body in [b"bar".as_slice(), b"bar\xff"] {
+        fs::write(parent.join("SKILL.md"), body).unwrap();
+        let report = service.check_updates_report(&db).await.unwrap();
+        assert!(report.failures.is_empty());
+        assert!(report.updates.is_empty(), "{:?}", report.updates);
+        let error = service.update_skill(&db, &installed.id).await.unwrap_err();
+        assert!(error.to_string().contains("SKILL_DIR_NOT_FOUND"), "{error}");
+    }
+    let saved = db.get_installed_skill(&installed.id).unwrap().unwrap();
+    assert_eq!(saved.readme_url, installed.readme_url);
+    assert_eq!(
+        Some(SkillService::compute_dir_hash(&local).unwrap()),
+        installed.content_hash
+    );
+
+    write_skill(&remote.path().join("new/foo"), "renamed");
+    let updated = service.update_skill(&db, &installed.id).await.unwrap();
+    assert_eq!(updated.name, "renamed");
+}
+
 #[tokio::test]
 #[serial_test::serial]
 async fn update_skill_persists_relocated_source_before_metadata_rename() {

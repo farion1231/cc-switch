@@ -134,19 +134,38 @@ impl SkillService {
                 }
             }
         }
+        // A saved document can identify a nested skill. Name-based moves must
+        // stop at the same SKILL.md boundaries as discovery, including the root.
+        let directories: HashSet<_> = remote_skills
+            .iter()
+            .map(|skill| {
+                if Self::is_repo_root_skill(skill) {
+                    Path::new("")
+                } else {
+                    Path::new(&skill.directory)
+                }
+            })
+            .collect();
+        let visible = same_repo.filter(|skill| {
+            Self::is_repo_root_skill(skill)
+                || !Path::new(&skill.directory)
+                    .ancestors()
+                    .skip(1)
+                    .any(|dir| directories.contains(dir))
+        });
         // A root skill borrows the repository name for installation. A missing
         // child with that basename can move to the root only if its metadata matches.
         let was_child = stored_doc_path
             .as_deref()
             .is_some_and(|path| path != "SKILL.md");
-        let mut named = same_repo
+        let mut named = visible
             .clone()
             .filter(has_install_name)
             .filter(|skill| !was_child || !Self::is_repo_root_skill(skill));
         if let Some(found) = named.next() {
             return named.next().is_none().then_some(found);
         }
-        let mut matches = same_repo.filter(|skill| {
+        let mut matches = visible.filter(|skill| {
             let expected = if was_child && Self::is_repo_root_skill(skill) {
                 installed_display_name.trim()
             } else {

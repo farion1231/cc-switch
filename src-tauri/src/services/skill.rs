@@ -1288,19 +1288,21 @@ impl SkillService {
             )
         });
 
-        // Discovery may predate this checkout. Search results only carry a
-        // homepage, but a discovered child must still occupy its original mount.
+        // Search results only carry a homepage. A discovered document must
+        // still occupy its catalog path even if the branch has changed.
         let actual = downloaded_source
             .as_ref()
             .and_then(|_| self.document_source(readme_url.as_deref()?, &repo));
         if let (Some(_), Some(selected)) = (&downloaded_source, selected.as_ref()) {
-            let matches = actual.as_ref().is_some_and(|actual| {
-                if selected.pinned {
-                    actual == selected && doc_path == format!("{}/SKILL.md", skill.directory)
-                } else {
-                    actual.same_repository(selected)
-                }
-            });
+            let expected_path = if Self::is_repo_root_skill(skill) {
+                "SKILL.md".to_string()
+            } else {
+                format!("{}/SKILL.md", skill.directory)
+            };
+            let matches = doc_path == expected_path
+                && actual.as_ref().is_some_and(|actual| {
+                    actual.same_repository(selected) && (!selected.pinned || actual == selected)
+                });
             if !matches {
                 return Err(anyhow!(format_skill_error(
                     "SKILL_DIR_NOT_FOUND",

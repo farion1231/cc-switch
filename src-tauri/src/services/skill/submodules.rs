@@ -1599,9 +1599,14 @@ mod tests {
             "child"
         );
         fs::remove_dir_all(&child).unwrap();
+        let oversized = format!(
+            "---\nname: child\n#{}\n---\n",
+            "x".repeat(MAX_SKILL_MD_BYTES as usize)
+        );
         for unrelated in [
             "---\nname: catalog\n---\n",
             "# Root without a metadata name",
+            &oversized,
         ] {
             fs::write(root.join("SKILL.md"), unrelated).unwrap();
             let report = service.check_updates_report(&db).await.unwrap();

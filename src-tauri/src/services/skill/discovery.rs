@@ -956,7 +956,7 @@ impl SkillService {
             repo,
             self.known_platform(&repo.host),
             skills,
-            |path, _| Ok(Self::parse_skill_metadata_static(path).ok()),
+            |path, _| Ok(Self::read_bounded_skill_metadata(path, &mut 0).ok()),
         )
     }
 
@@ -987,6 +987,9 @@ impl SkillService {
                     skills.push(Self::build_skill_from_parsed_metadata(
                         meta, &directory, &doc_path, repo, platform, purpose,
                     ));
+                } else {
+                    // An unreadable skill still hides its examples.
+                    continue;
                 }
                 // A skills.sh result may have installed a child that discovery hides.
                 if purpose == SkillScan::Discovery {
