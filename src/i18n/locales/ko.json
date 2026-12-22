@@ -5344,6 +5344,7 @@
       "installedMany": "스킬 {{count}}개를 설치하고 {{apps}}에서 활성화했습니다",
       "enableFailed": "{{apps}}에서 활성화하지 못했습니다. 목록에 표시했습니다",
       "uninstalledMany": "스킬 {{count}}개를 제거했습니다",
+      "missingRemoved": "Skill 기록 {{count}}개를 제거했습니다",
       "backupAt": "{{path}}에 백업했습니다",
       "copiedName": "스킬 이름을 복사했습니다: {{name}}",
       "openDirFailed": "폴더를 열지 못했습니다.",
@@ -5414,6 +5415,18 @@
     },
     "restore": {
       "lead": "복원할 백업을 선택하면 파일을 복원하고 목록에 다시 추가하며 {{apps}}에서 활성화합니다 (탐색의 “설치 대상” 설정 사용)."
+    },
+    "missing": {
+      "title": "Skill {{count}}개의 파일이 없습니다",
+      "body": "CC Switch 밖에서 삭제되었을 수 있습니다. 목록에는 기록만 남아 있습니다.",
+      "review": "확인 후 제거",
+      "badge": "파일 없음",
+      "confirmTitle": "Skill 기록 {{count}}개를 제거할까요?",
+      "confirmTitleOne": "{{name}}의 기록을 제거할까요?",
+      "confirmBody": "CC Switch의 기록만 제거하고 각 앱에 남은 끊어진 링크를 정리합니다. 앱 폴더에 있는 실제 파일은 그대로 두며 백업은 만들지 않습니다. 남은 파일은 나중에 가져오거나 다시 설치할 수 있습니다. Skill을 저장한 디스크가 연결되지 않은 것뿐이라면 먼저 취소하세요.",
+      "uninstallNote": "이 중 {{count}}개는 파일이 이미 없어 기록만 제거하고, 앱 폴더에 있는 실제 파일은 그대로 둡니다.",
+      "confirmButton": "기록 제거",
+      "listAria": "제거할 기록"
     },
     "repoFail": {
       "title": "저장소 {{count}}개를 읽지 못했습니다: {{repos}}",

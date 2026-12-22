@@ -5344,6 +5344,7 @@
       "installedMany": "Installed {{count}} Skills and enabled them in {{apps}}",
       "enableFailed": "Couldn't enable in {{apps}}; marked in the list",
       "uninstalledMany": "Uninstalled {{count}} Skills",
+      "missingRemoved": "Skill records removed: {{count}}",
       "backupAt": "Backed up to {{path}}",
       "copiedName": "Copied {{name}}",
       "openDirFailed": "Couldn't open the folder",
@@ -5414,6 +5415,18 @@
     },
     "restore": {
       "lead": "Pick a backup to restore its files and add it back to the list, enabled in {{apps}} (set by “Install to” in Discover)."
+    },
+    "missing": {
+      "title": "Files are missing for {{count}} Skills",
+      "body": "They may have been deleted outside CC Switch. Only the records are left in the list.",
+      "review": "Review and remove",
+      "badge": "Files missing",
+      "confirmTitle": "Remove {{count}} Skill records?",
+      "confirmTitleOne": "Remove the record for {{name}}?",
+      "confirmBody": "This removes only the records in CC Switch and cleans up broken links to them in your apps. Actual files in app folders are kept, and no backup is made. Later you can import the files that were kept, or reinstall. If the disk that stores your Skills just isn't connected, cancel first.",
+      "uninstallNote": "Files are already missing for {{count}} of them: only their records are removed, and actual files in app folders are kept.",
+      "confirmButton": "Remove records",
+      "listAria": "Records to remove"
     },
     "repoFail": {
       "title": "Couldn't read {{count}} repositories: {{repos}}",

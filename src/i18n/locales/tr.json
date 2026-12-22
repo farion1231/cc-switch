@@ -5257,6 +5257,7 @@
       "installedMany": "{{count}} Becerileri yüklendi ve {{apps}}'de etkinleştirildi",
       "enableFailed": "{{apps}}'de etkinleştirilemedi; listede işaretlendi",
       "uninstalledMany": "Kaldırılan {{count}} Becerileri",
+      "missingRemoved": "{{count}} Skill kaydı kaldırıldı",
       "backupAt": "{{path}}'ye yedeklendi",
       "copiedName": "{{name}} kopyalandı",
       "openDirFailed": "Klasör açılamadı",
@@ -5327,6 +5328,18 @@
     },
     "restore": {
       "lead": "Dosyalarını geri yüklemek için bir yedek seçin ve onu {{apps}}'de etkinleştirilen listeye geri ekleyin (Keşfet'te \"Yükle\" ile ayarlanır)."
+    },
+    "missing": {
+      "title": "{{count}} Skill'in dosyaları yok",
+      "body": "CC Switch dışında silinmiş olabilirler. Listede yalnızca kayıtları kaldı.",
+      "review": "İncele ve kaldır",
+      "badge": "Dosyalar eksik",
+      "confirmTitle": "{{count}} Skill kaydı kaldırılsın mı?",
+      "confirmTitleOne": "{{name}} kaydı kaldırılsın mı?",
+      "confirmBody": "Yalnızca CC Switch'teki kayıtlar kaldırılır ve uygulamalarınızda bunlara giden kırık bağlantılar temizlenir. Uygulama klasörlerindeki gerçek dosyalar korunur, yedek alınmaz. Korunan dosyaları daha sonra içe aktarabilir veya Skill'leri yeniden yükleyebilirsiniz. Yalnızca Skill'lerin bulunduğu disk bağlı değilse önce iptal edin.",
+      "uninstallNote": "Bunlardan {{count}} tanesinin dosyaları zaten yok: yalnızca kayıtları kaldırılır, uygulama klasörlerindeki gerçek dosyalar korunur.",
+      "confirmButton": "Kayıtları kaldır",
+      "listAria": "Kaldırılacak kayıtlar"
     },
     "repoFail": {
       "title": "{{count}} depoları okunamadı: {{repos}}",

@@ -5344,6 +5344,7 @@
       "installedMany": "{{count}} Skills installiert und in {{apps}} aktiviert",
       "enableFailed": "Aktivieren in {{apps}} fehlgeschlagen; in der Liste markiert",
       "uninstalledMany": "{{count}} Skills deinstalliert",
+      "missingRemoved": "Entfernte Skill-Einträge: {{count}}",
       "backupAt": "Gesichert unter {{path}}",
       "copiedName": "{{name}} kopiert",
       "openDirFailed": "Der Ordner konnte nicht geöffnet werden",
@@ -5414,6 +5415,18 @@
     },
     "restore": {
       "lead": "Wählen Sie eine Sicherung aus, um ihre Dateien wiederherzustellen und sie wieder zur Liste hinzuzufügen, aktiviert in {{apps}} (festgelegt durch „Installieren für“ unter „Entdecken“)."
+    },
+    "missing": {
+      "title": "Bei {{count}} Skills fehlen die Dateien",
+      "body": "Sie wurden möglicherweise außerhalb von CC Switch gelöscht. In der Liste sind nur noch die Einträge übrig.",
+      "review": "Prüfen und entfernen",
+      "badge": "Dateien fehlen",
+      "confirmTitle": "{{count}} Skill-Einträge entfernen?",
+      "confirmTitleOne": "Eintrag für {{name}} entfernen?",
+      "confirmBody": "Es werden nur die Einträge in CC Switch entfernt und defekte Verknüpfungen darauf in deinen Apps bereinigt. Vorhandene Dateien in den App-Ordnern bleiben erhalten, eine Sicherung wird nicht erstellt. Später kannst du die erhaltenen Dateien importieren oder die Skills neu installieren. Falls nur das Laufwerk mit den Skills nicht verbunden ist, brich zuerst ab.",
+      "uninstallNote": "Bei {{count}} davon fehlen die Dateien bereits: Es werden nur die Einträge entfernt, vorhandene Dateien in den App-Ordnern bleiben erhalten.",
+      "confirmButton": "Einträge entfernen",
+      "listAria": "Zu entfernende Einträge"
     },
     "repoFail": {
       "title": "{{count}} Repositories konnten nicht gelesen werden: {{repos}}",

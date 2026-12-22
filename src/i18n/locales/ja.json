@@ -5344,6 +5344,7 @@
       "installedMany": "{{count}} 件の Skill をインストールし、{{apps}} で有効にしました",
       "enableFailed": "{{apps}} で有効にできませんでした。リストに印を付けました",
       "uninstalledMany": "{{count}} 件の Skill をアンインストールしました",
+      "missingRemoved": "{{count}} 件の Skill の記録を削除しました",
       "backupAt": "バックアップ先：{{path}}",
       "copiedName": "{{name}} をコピーしました",
       "openDirFailed": "フォルダーを開けませんでした",
@@ -5414,6 +5415,18 @@
     },
     "restore": {
       "lead": "バックアップを選ぶとファイルを復元してリストに戻し、{{apps}} で有効にします（「見つける」の「インストール先」で決まります）。"
+    },
+    "missing": {
+      "title": "{{count}} 個の Skill のファイルが見つかりません",
+      "body": "CC Switch の外で削除された可能性があります。一覧には記録だけが残っています。",
+      "review": "確認して削除",
+      "badge": "ファイルなし",
+      "confirmTitle": "{{count}} 件の Skill の記録を削除しますか？",
+      "confirmTitleOne": "{{name}} の記録を削除しますか？",
+      "confirmBody": "CC Switch 内の記録だけを削除し、各アプリに残った無効なリンクを片付けます。アプリのフォルダーにある実際のファイルは残り、バックアップは作成されません。残ったファイルは後でインポートするか、再インストールできます。Skill を保存しているディスクが接続されていないだけの場合は、キャンセルしてください。",
+      "uninstallNote": "このうち {{count}} 個はファイルがすでにないため、記録だけを削除し、アプリのフォルダーにある実際のファイルは残します。",
+      "confirmButton": "記録を削除",
+      "listAria": "削除する記録"
     },
     "repoFail": {
       "title": "{{count}} 個のリポジトリを読み込めませんでした：{{repos}}",
