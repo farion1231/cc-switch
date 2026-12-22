@@ -9,8 +9,10 @@ const GENESIS_ORIGIN = "https://token.moi.matrixorigin.cn";
 const GENESIS_CHAT_MODELS_URL = `${GENESIS_ORIGIN}/v1/models?type=chat`;
 
 // 腾讯云 Token Plan 个人版已下线 api.lkeap.cloud.tencent.com/plan/v3/models
-// （返回 410001），迁移至 tokenhub.tencentmaas.com/plan/v3/models。除 Claude Code
-// 外的表单不读预设的 modelsUrl，在此仅对旧域名个人版端点做重定向。
+// （返回 410001），迁移至 tokenhub.tencentmaas.com/plan/v3/models；
+// tokenhub.tencentmaas.com/plan/anthropic 同样未提供 /v1/models（404），
+// 仅 /plan/v3 留给后端默认推导。除 Claude Code 外的表单不读预设的 modelsUrl，
+// 在此按地址统一映射。
 const TENCENT_TOKEN_PLAN_LEGACY_ORIGIN = "https://api.lkeap.cloud.tencent.com";
 const TENCENT_TOKEN_PLAN_MODELS_URL =
   "https://tokenhub.tencentmaas.com/plan/v3/models";
@@ -110,6 +112,11 @@ export async function fetchModelsForConfig(
         ) {
           modelsUrl = TENCENT_TOKEN_PLAN_MODELS_URL;
         }
+      } else if (
+        endpoint.origin === "https://tokenhub.tencentmaas.com" &&
+        endpoint.pathname.replace(/\/+$/, "") === "/plan/anthropic"
+      ) {
+        modelsUrl = TENCENT_TOKEN_PLAN_MODELS_URL;
       }
     } catch {
       // Keep the native fetcher's normal validation for malformed URLs.

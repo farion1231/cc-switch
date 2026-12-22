@@ -47,7 +47,9 @@ describe("Tencent Token Plan model discovery", () => {
     "https://api.lkeap.cloud.tencent.com/plan/anthropic",
     "https://api.lkeap.cloud.tencent.com/plan/anthropic/",
     "https://api.lkeap.cloud.tencent.com/plan/v3",
-  ])("maps legacy personal endpoint %s to tokenhub", async (baseUrl) => {
+    "https://tokenhub.tencentmaas.com/plan/anthropic",
+    "https://tokenhub.tencentmaas.com/plan/anthropic/",
+  ])("maps %s to tokenhub /plan/v3/models", async (baseUrl) => {
     await fetchModelsForConfig(baseUrl, "test-key");
     expect(invoke).toHaveBeenLastCalledWith(
       "fetch_models_for_config",
@@ -58,10 +60,8 @@ describe("Tencent Token Plan model discovery", () => {
     );
   });
 
-  it.each([
-    "https://tokenhub.tencentmaas.com/plan/anthropic",
-    "https://tokenhub.tencentmaas.com/plan/v3",
-  ])("does not override enterprise/tokenhub endpoint %s", async (baseUrl) => {
+  it("does not override tokenhub /plan/v3 endpoint", async () => {
+    const baseUrl = "https://tokenhub.tencentmaas.com/plan/v3";
     await fetchModelsForConfig(baseUrl, "test-key");
     expect(invoke).toHaveBeenLastCalledWith(
       "fetch_models_for_config",
