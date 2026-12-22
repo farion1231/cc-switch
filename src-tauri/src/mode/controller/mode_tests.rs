@@ -1098,10 +1098,13 @@ async fn codex_routes_between_official_and_third_party_contracts() {
 
     enter(&state, &AppType::Codex, false).await.expect("enter");
     let third_party = fs::read_to_string(&config_path).unwrap();
-    assert!(
-        third_party.contains(PROXY_TOKEN_PLACEHOLDER),
-        "{third_party}"
-    );
+    let entered: toml::Table = toml::from_str(&third_party).unwrap();
+    let custom = &entered["model_providers"]["custom"];
+    assert_eq!(custom["base_url"], entered["openai_base_url"]);
+    assert_eq!(custom["requires_openai_auth"].as_bool(), Some(true));
+    assert!(custom.get("experimental_bearer_token").is_none());
+    assert!(!third_party.contains("native-access"));
+    assert!(!third_party.contains("sk-relay"));
     assert_eq!(
         auth(),
         native_auth,
@@ -1138,27 +1141,22 @@ async fn codex_routes_between_official_and_third_party_contracts() {
     assert!(state
         .proxy_service
         .live_has_proxy_placeholder(&AppType::Codex));
-    // 第三方路由留下的 custom 表改成休眠形态：指向本地代理、只有占位 Key。
-    let dormant = &doc["model_providers"]["custom"];
-    assert_eq!(
-        dormant["experimental_bearer_token"].as_str(),
-        Some(PROXY_TOKEN_PLACEHOLDER)
-    );
-    assert!(dormant.get("requires_openai_auth").is_none());
+    // 旧 custom 线程和新 openai 线程都能用客户端登录访问同一个本机代理。
+    let resumed = &doc["model_providers"]["custom"];
+    assert_eq!(resumed["base_url"].as_str(), Some(base_url));
+    assert_eq!(resumed["requires_openai_auth"].as_bool(), Some(true));
+    assert!(resumed.get("experimental_bearer_token").is_none());
     assert!(!official_contract.contains("sk-relay"));
     assert_eq!(auth(), native_auth);
 
     // 本机有 ChatGPT 登录：第三方路由也写成内置 openai（和官方路由同一个会话组），
-    // 之前的 custom 表仍是休眠形态，第三方的 Key 不进客户端文件。
+    // 旧 custom 表仍走同一个本机代理，第三方的 Key 不进客户端文件。
     ProviderService::switch(&state, AppType::Codex, "relay").expect("route back");
     let third_party = fs::read_to_string(&config_path).unwrap();
     let doc: toml::Table = toml::from_str(&third_party).unwrap();
     assert!(doc.get("model_provider").is_none(), "{third_party}");
     assert_eq!(doc["openai_base_url"].as_str(), Some(base_url));
-    assert_eq!(
-        doc["model_providers"]["custom"]["experimental_bearer_token"].as_str(),
-        Some(PROXY_TOKEN_PLACEHOLDER)
-    );
+    assert_eq!(&doc["model_providers"]["custom"], resumed);
     assert!(!third_party.contains("sk-relay"), "{third_party}");
     assert_eq!(auth(), native_auth);
     exit(&state, &AppType::Codex).await.expect("exit");
@@ -1972,8 +1970,30 @@ async fn codex_paused_official_login_writes_a_login_free_custom_table() {
             "{route}: {}",
             codex_text()
         );
-        assert!(doc.get("openai_base_url").is_none(), "{}", codex_text());
         let table = &doc["model_providers"]["custom"];
+        let endpoint = table["base_url"].as_str().unwrap();
+        assert!(endpoint.starts_with("http://127.0.0.1:"));
+        assert_eq!(doc["openai_base_url"].as_str(), Some(endpoint));
+        if route == official_id {
+            // 旧 openai 线程仍可能带登录。即使如此，暂停期间也必须在本地拒绝官方请求。
+            let response = reqwest::Client::builder()
+                .no_proxy()
+                .timeout(std::time::Duration::from_secs(5))
+                .build()
+                .unwrap()
+                .post(format!("{endpoint}/responses"))
+                .bearer_auth("test-only")
+                .json(&json!({ "model": "gpt-5.4", "input": "hi" }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN);
+            let error: Value = response.json().await.unwrap();
+            assert_eq!(
+                error["error"]["code"],
+                "cc_switch_codex_official_login_paused"
+            );
+        }
         assert_ne!(
             table
                 .get("requires_openai_auth")
@@ -1994,7 +2014,13 @@ async fn codex_paused_official_login_writes_a_login_free_custom_table() {
     let doc = codex_doc();
     assert!(doc.get("model_provider").is_none(), "{}", codex_text());
     assert!(doc.get("openai_base_url").is_some(), "{}", codex_text());
+    let table = &doc["model_providers"]["custom"];
+    assert_eq!(table["requires_openai_auth"].as_bool(), Some(true));
+    assert!(table.get("experimental_bearer_token").is_none());
+    assert_eq!(table["base_url"], doc["openai_base_url"]);
+    assert_eq!(codex_login_file(), Some(chatgpt_login("acct")));
     exit(&state, &AppType::Codex).await.expect("exit");
+    assert!(codex_doc().get("openai_base_url").is_none());
 }
 
 fn codex_login_on_disk() -> Value {
@@ -5369,6 +5395,12 @@ async fn codex_stack_models_join_the_catalog_and_leave_with_it() {
     assert!(views[0].route);
     assert_eq!(views[1].model_ids, vec!["ccs-deepseek/deepseek-v4-pro"]);
     let doc = codex_doc();
+    // 没有登录，新会话用 custom。之前直连的 openai 会话也需要经本机代理解析 ccs-。
+    assert_eq!(doc["model_provider"].as_str(), Some("custom"));
+    assert_eq!(
+        doc["openai_base_url"],
+        doc["model_providers"]["custom"]["base_url"]
+    );
     assert_eq!(
         doc["model"].as_str(),
         Some("gpt-a"),

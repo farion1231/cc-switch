@@ -3675,6 +3675,58 @@ fn third_party_route_rows_share_the_stack_comp_hash() {
     }
 }
 
+/// 切到同名镜像时不能让 CompHashChanged 把压缩发回已经暂停的官方登录。
+#[test]
+fn official_stack_preserves_only_compatible_native_mirror_history() {
+    let mut native = official_gpt_rows();
+    native[0]["comp_hash"] = json!("different-revision");
+    native[2]["tool_mode"] = json!("direct");
+    let settings = json!({ "modelCatalog": { "models": [
+        { "model": "gpt-6-sol" }, { "model": "gpt-6" }, { "model": "gpt-5.5" },
+        { "model": "gpt-6-sol-alias" }, { "model": "other" }
+    ] } });
+    let member = |key, profile| CodexStackCatalogMember {
+        key,
+        provider_name: "Relay",
+        row: CodexCatalogRow {
+            settings: &settings,
+            config_text: "",
+            profile,
+        },
+    };
+    let catalog = with_official_models(official_gpt_rows(), || {
+        plan_codex_stack_catalog(
+            CodexStackRoute::Official {
+                native,
+                config_text: "",
+            },
+            &[
+                member("relay", CodexCatalogToolProfile::NativeResponses),
+                member("chat", CodexCatalogToolProfile::ProxyChat),
+            ],
+            false,
+        )
+        .unwrap()
+    });
+    let rows = catalog["models"].as_array().unwrap();
+    let hash = |slug: &str| {
+        rows.iter().find(|m| m["slug"] == slug).unwrap()["comp_hash"]
+            .as_str()
+            .unwrap()
+    };
+    assert_eq!(hash("gpt-6-sol"), "3000");
+    assert_eq!(hash("ccs-relay/gpt-6-sol"), hash("gpt-6-sol"));
+    for slug in [
+        "ccs-relay/gpt-6",
+        "ccs-relay/gpt-5.5",
+        "ccs-relay/gpt-6-sol-alias",
+        "ccs-chat/gpt-6-sol",
+    ] {
+        assert_eq!(hash(slug), "cc-switch-code_mode_only", "{slug}");
+    }
+    assert_eq!(hash("ccs-relay/other"), "cc-switch");
+}
+
 /// #8676：共用 `comp_hash` 的行切换时不压缩，所以按工具协议分组。镜像官方条目的第三方
 /// GPT 行（路由那家和 Stack 成员）保留 code mode，自成一组；direct 行仍是原来的值。
 /// 除 `comp_hash` 外，GPT 行和直连目录里的同一行一致。

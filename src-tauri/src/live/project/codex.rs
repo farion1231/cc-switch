@@ -26,7 +26,7 @@ pub const ROUTE_ID: &str = "custom";
 /// 表一删就 resume 不了，新版不再写；live 里留着的只清理。
 pub const OFFICIAL_PROXY_ROUTE_ID: &str = "cc-switch-official";
 /// 把内置 openai 改道到别的地址的顶层键。
-const OPENAI_BASE_URL: &str = "openai_base_url";
+pub(crate) const OPENAI_BASE_URL: &str = "openai_base_url";
 /// CC Switch 生成的模型目录文件名。
 pub const CATALOG_FILENAME: &str = "cc-switch-model-catalog.json";
 pub use super::claude::PROXY_TOKEN_PLACEHOLDER;
@@ -907,10 +907,15 @@ impl CodexConfigPatch {
                 base_url,
                 unified: false,
             } => {
-                // 之前第三方路由留下的 custom 表改成休眠形态（同样指向本地代理）。
+                // 旧线程仍会选 custom。接回本机代理时让它和内置 openai 一样由客户端
+                // 传入登录，避免拿占位 Key 请求官方路由。非回环地址不额外引入登录。
                 if providers.contains_key(ROUTE_ID) {
-                    let dormant = proxy_route_table(ROUTE_ID, base_url, false);
-                    put_table(providers, ROUTE_ID, dormant, container_inline);
+                    let resumed = if crate::proxy::http_client::is_loopback_url(base_url) {
+                        official_mirror_table(Some(base_url), false)
+                    } else {
+                        proxy_route_table(ROUTE_ID, base_url, false)
+                    };
+                    put_table(providers, ROUTE_ID, resumed, container_inline);
                 }
             }
             RouteWrite::OfficialProxy {
@@ -1525,19 +1530,18 @@ command = "keep"
 
     #[test]
     fn the_official_proxy_route_stays_in_the_built_in_openai_bucket() {
-        // 旧版写的 cc-switch-official 表删掉；第三方留下的 custom 表改成休眠形态。
+        // 清掉旧版表和第三方 Key，已有 custom 线程也走本机代理的登录镜像。
         let live = "model_provider = \"cc-switch-official\"\nopenai_base_url = \"https://stale.example/v1\"\nmodel = \"gpt-5.5\"\n\n[model_providers.cc-switch-official]\nname = \"OpenAI\"\nbase_url = \"http://127.0.0.1:15721/v1\"\nrequires_openai_auth = true\n\n[model_providers.custom]\nname = \"custom\"\nbase_url = \"https://relay.example/v1\"\nexperimental_bearer_token = \"sk-relay\"\n";
         let doc = apply(official_proxy(false), live);
         assert!(doc.get("model_provider").is_none(), "{doc}");
         assert_eq!(doc["openai_base_url"].as_str(), Some(PROXY));
         let providers = doc["model_providers"].as_table().unwrap();
         assert!(!providers.contains_key(OFFICIAL_PROXY_ROUTE_ID), "{doc}");
-        let dormant = providers[ROUTE_ID].as_table().unwrap();
-        assert_eq!(dormant["base_url"].as_str(), Some(PROXY));
-        assert_eq!(
-            dormant["experimental_bearer_token"].as_str(),
-            Some(PROXY_TOKEN_PLACEHOLDER)
-        );
+        let resumed = providers[ROUTE_ID].as_table().unwrap();
+        assert_eq!(resumed["base_url"].as_str(), Some(PROXY));
+        assert_eq!(resumed["requires_openai_auth"].as_bool(), Some(true));
+        assert_eq!(resumed["supports_websockets"].as_bool(), Some(false));
+        assert!(resumed.get("experimental_bearer_token").is_none());
         assert!(!doc.to_string().contains("sk-relay"));
 
         // 已有的改道原位改值，重写不挪位置。
@@ -1549,6 +1553,23 @@ command = "keep"
         let bare = apply(official_proxy(false), "model = \"gpt-5.5\"\n");
         assert!(bare.get("model_providers").is_none(), "{bare}");
         assert_eq!(bare["openai_base_url"].as_str(), Some(PROXY));
+    }
+
+    #[test]
+    fn non_loopback_proxy_does_not_add_login_to_an_old_custom_table() {
+        let doc = apply(
+            RouteWrite::OfficialProxy {
+                base_url: "http://192.0.2.1:15721/v1".into(),
+                unified: false,
+            },
+            "[model_providers.custom]\nname = \"custom\"\n",
+        );
+        let table = &doc["model_providers"][ROUTE_ID];
+        assert!(table.get("requires_openai_auth").is_none());
+        assert_eq!(
+            table["experimental_bearer_token"].as_str(),
+            Some(PROXY_TOKEN_PLACEHOLDER)
+        );
     }
 
     #[test]
