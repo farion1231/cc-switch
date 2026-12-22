@@ -3,14 +3,17 @@
 //! 供应商适配器模块，提供统一的接口抽象不同上游供应商的处理逻辑。
 //!
 //! ## 模块结构
-//! - `adapter`: 定义 `ProviderAdapter` trait
-//! - `auth`: 认证类型和策略
-//! - `claude`: Claude (Anthropic) 适配器
-//! - `codex`: Codex (OpenAI) 适配器
-//! - `gemini`: Gemini (Google) 适配器
-//! - `transform`: 格式转换
+//! - 适配器接口与实现：`adapter`（`ProviderAdapter` trait）、`claude`、`codex`、`gemini`、`agy`
+//! - 认证与 OAuth：`auth`、`copilot_auth`、`copilot_auto`、`copilot_model_map`、`copilot_responses`、
+//!   `codex_oauth_auth`、`xai_oauth_auth`、`gemini_shadow`
+//! - 流式响应转换：`streaming`、`streaming_responses`、`streaming_gemini`、`streaming_codex_chat`、
+//!   `streaming_codex_anthropic`、`streaming_codex_gemini`、`codex_responses_sse`
+//! - 协议与请求转换：`transform`、`transform_responses`、`transform_native_responses`、`transform_gemini`、
+//!   `transform_codex_*`、`codex_chat_*`、`claude_reasoning`、`reasoning_bridge`、`inline_think`、
+//!   `gemini_schema`、`codex_compaction`、`codex_responses_arguments`、`responses_late_arguments`
 
 mod adapter;
+pub mod agy;
 mod auth;
 mod claude;
 mod claude_reasoning;
@@ -23,6 +26,7 @@ pub mod codex_oauth_auth;
 pub(crate) mod codex_responses_arguments;
 pub(crate) mod codex_responses_sse;
 pub mod copilot_auth;
+pub mod copilot_auto;
 pub mod copilot_model_map;
 pub(crate) mod copilot_responses;
 mod gemini;
@@ -34,16 +38,21 @@ pub(crate) mod responses_late_arguments;
 pub mod streaming;
 pub mod streaming_codex_anthropic;
 pub mod streaming_codex_chat;
+pub mod streaming_codex_gemini;
 pub mod streaming_gemini;
 pub mod streaming_responses;
 pub mod transform;
 pub mod transform_codex_anthropic;
 pub mod transform_codex_chat;
+pub mod transform_codex_chat_gemini_schema;
 pub mod transform_codex_chat_moonshot_schema;
+pub mod transform_codex_gemini;
 pub mod transform_codex_responses_kimi_history;
 pub mod transform_codex_responses_namespace;
+pub mod transform_codex_responses_reorder;
 pub mod transform_codex_responses_xai_sanitize;
 pub mod transform_gemini;
+pub mod transform_native_responses;
 pub mod transform_responses;
 pub mod xai_oauth_auth;
 
@@ -84,14 +93,16 @@ pub use claude::{
     normalize_anthropic_messages_for_provider, transform_claude_request_for_api_format,
     ClaudeAdapter,
 };
+pub(crate) use codex::has_explicit_codex_third_party_upstream;
 pub use codex::CodexAdapter;
 pub use codex::{
     apply_codex_chat_upstream_model, apply_codex_upstream_model, codex_provider_upstream_model,
     codex_stack_upstream_rejects_web_search, inject_codex_chat_prompt_cache_key,
     is_codex_official_provider, is_codex_responses_endpoint,
     provider_needs_responses_late_arguments_repair, provider_needs_responses_namespace_flatten,
-    resolve_codex_catalog_tool_profile, resolve_codex_chat_reasoning_config,
-    should_convert_codex_responses_to_anthropic, should_convert_codex_responses_to_chat,
+    provider_needs_xai_responses_sanitize, resolve_codex_catalog_tool_profile,
+    resolve_codex_chat_reasoning_config, should_convert_codex_responses_to_anthropic,
+    should_convert_codex_responses_to_chat, should_convert_codex_responses_to_gemini_native,
     strip_codex_hosted_web_search, strip_codex_openai_only_request_fields,
 };
 pub use gemini::GeminiAdapter;
@@ -112,7 +123,7 @@ pub enum ProviderType {
     GeminiCli,
     /// OpenRouter（已支持 Claude Code 兼容接口，默认透传；保留旧转换逻辑备用）
     OpenRouter,
-    /// GitHub Copilot (OAuth + Copilot Token，需要 Anthropic ↔ OpenAI 转换)
+    /// GitHub Copilot (OAuth + Copilot Token；Anthropic 模型支持原生 `/v1/messages` 透传，其余走 OpenAI/Responses 转换)
     GitHubCopilot,
     /// OpenAI Codex (ChatGPT Plus/Pro OAuth，需要 Anthropic ↔ Responses API 转换)
     CodexOAuth,
@@ -126,16 +137,18 @@ pub fn get_adapter(app_type: &AppType) -> Option<Box<dyn ProviderAdapter>> {
         AppType::Claude | AppType::ClaudeDesktop => Box::new(ClaudeAdapter::new()),
         AppType::Codex => Box::new(CodexAdapter::new()),
         AppType::Gemini => Box::new(GeminiAdapter::new()),
+        AppType::Agy => Box::new(agy::AgyAdapter::new()),
         AppType::GrokBuild => Box::new(CodexAdapter::new()),
         AppType::OpenCode | AppType::OpenClaw | AppType::Hermes => Box::new(CodexAdapter::new()),
         AppType::Pi
         | AppType::Mcode
         | AppType::Kimi
         | AppType::Dsh
-        | AppType::Agy
         | AppType::Omp
         | AppType::Copilot
-        | AppType::WorkBuddy => return None,
+        | AppType::WorkBuddy
+        | AppType::Codebuddy => return None,
+        AppType::ZCode | AppType::Qoder => return None,
     })
 }
 

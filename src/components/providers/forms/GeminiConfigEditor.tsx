@@ -5,7 +5,6 @@ import type { ProviderEditorInactiveField } from "@/lib/api/providers";
 import { InactiveFieldsPanel } from "./InactiveFieldsPanel";
 
 interface GeminiConfigEditorProps {
-  isAgy?: boolean;
   envValue: string;
   configValue: string;
   onEnvChange: (value: string) => void;
@@ -58,7 +57,6 @@ const parseConfig = (configText: string): Record<string, unknown> | null => {
 };
 
 const GeminiConfigEditor: React.FC<GeminiConfigEditorProps> = ({
-  isAgy = false,
   envValue,
   configValue,
   onEnvChange,
@@ -102,16 +100,13 @@ const GeminiConfigEditor: React.FC<GeminiConfigEditorProps> = ({
   return (
     <div className="space-y-6">
       <p className="text-xs text-fg-2">
-        {isAgy
-          ? t("provider.form.agy.keyFieldsHint")
-          : t("geminiConfig.keyFieldsHint", {
-              defaultValue:
-                "地址、Key、模型名和认证方式随供应商切换；其余环境变量和 settings.json 是 Gemini CLI 全局设置，保存后对所有供应商生效。",
-            })}
+        {t("geminiConfig.keyFieldsHint", {
+          defaultValue:
+            "地址、Key、模型名和认证方式随供应商切换；其余环境变量和 settings.json 是 Gemini CLI 全局设置，保存后对所有供应商生效。",
+        })}
       </p>
 
       <GeminiEnvSection
-        isAgy={isAgy}
         value={envValue}
         onChange={onEnvChange}
         onBlur={onEnvBlur}
@@ -119,7 +114,6 @@ const GeminiConfigEditor: React.FC<GeminiConfigEditorProps> = ({
       />
 
       <GeminiConfigSection
-        isAgy={isAgy}
         value={configValue}
         onChange={onConfigChange}
         configError={configError}

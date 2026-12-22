@@ -1,6 +1,6 @@
 //! Claude (Anthropic) Provider Adapter
 //!
-//! 支持透传模式和 OpenAI 格式转换模式
+//! 支持透传模式和格式转换模式（OpenAI Chat Completions / OpenAI Responses / Gemini Native）
 //!
 //! ## API 格式
 //! - **anthropic** (默认): Anthropic Messages API 格式，直接透传
@@ -11,8 +11,12 @@
 //! ## 认证模式
 //! - **Claude**: Anthropic 官方 API (x-api-key + anthropic-version)
 //! - **ClaudeAuth**: 中转服务 (仅 Bearer 认证，无 x-api-key)
+//! - **Gemini**: Google Gemini API (x-goog-api-key)
+//! - **GeminiCli**: Google Gemini CLI (OAuth Bearer)
 //! - **OpenRouter**: 已支持 Claude Code 兼容接口，默认透传
 //! - **GitHubCopilot**: GitHub Copilot (OAuth + Copilot Token)
+//! - **CodexOAuth**: OpenAI Codex (ChatGPT Plus/Pro OAuth)
+//! - **XaiOAuth**: xAI Grok OAuth
 
 use super::codex_oauth_auth::{CODEX_OAUTH_CLIENT_VERSION, CODEX_OAUTH_ORIGINATOR};
 use super::{AuthInfo, AuthStrategy, ProviderAdapter, ProviderType};
@@ -364,6 +368,12 @@ fn claude_responses_targets_xai(provider: &Provider) -> bool {
     .any(|url| crate::codex_config::codex_url_host_matches_any(url, &["api.x.ai"]))
 }
 
+fn is_gemini_model_in_body(body: &Value) -> bool {
+    body.get("model")
+        .and_then(Value::as_str)
+        .is_some_and(|model| model.to_ascii_lowercase().contains("gemini"))
+}
+
 pub fn transform_claude_request_for_api_format(
     body: serde_json::Value,
     provider: &Provider,
@@ -427,11 +437,10 @@ pub fn transform_claude_request_for_api_format(
     };
     match api_format {
         "openai_responses" => {
-            log::debug!(
-                "[Cache] OpenAI Responses prompt_cache_key source={cache_key_source}, provider={}, codex_oauth={is_codex_oauth}, has_key={}",
-                provider.id,
-                cache_key.is_some()
-            );
+            let targets_xai = claude_responses_targets_xai(provider);
+            let targets_copilot = is_copilot || ClaudeAdapter::new().is_github_copilot(provider);
+            let body_has_previous_response_id =
+                super::transform_responses::has_non_empty_previous_response_id(&body);
             // Codex OAuth (ChatGPT Plus/Pro 反代) 需要在请求体里强制 store: false
             // + include: ["reasoning.encrypted_content"]，由 transform 层统一处理。
             let codex_fast_mode = provider.codex_fast_mode_enabled();
@@ -441,9 +450,31 @@ pub fn transform_claude_request_for_api_format(
                 is_codex_oauth,
                 codex_fast_mode,
             )?;
+            // 标准 openai_responses 路由上的 GPT-6.2：未显式配置 prompt_cache_key
+            // 时，按 model + tools + developer 前缀哈希生成稳定 key，避免每次新会话 /
+            // Subagent 传入随机 session_id 导致首轮命中冷分片。
+            let mut effective_cache_key_source = cache_key_source;
+            if explicit_cache_key.is_none()
+                && !is_codex_oauth
+                && !targets_copilot
+                && !targets_xai
+                && !body_has_previous_response_id
+            {
+                if let Some(stable_key) =
+                    super::transform_responses::derive_stable_responses_prompt_cache_key(&result)
+                {
+                    result["prompt_cache_key"] = json!(stable_key);
+                    effective_cache_key_source = "prefix_hash";
+                }
+            }
+            log::debug!(
+                "[Cache] OpenAI Responses prompt_cache_key source={effective_cache_key_source}, provider={}, codex_oauth={is_codex_oauth}, has_key={}",
+                provider.id,
+                result.get("prompt_cache_key").is_some()
+            );
             // xAI 不认 Responses 的托管搜索选择器。只改发往 xAI 的请求，
             // OpenAI 自己的 `{"type":"web_search"}` 保持不动。
-            if claude_responses_targets_xai(provider) {
+            if targets_xai {
                 super::transform_responses::rewrite_xai_hosted_web_search_tool_choice(&mut result);
             }
             if provider.is_xai_oauth() {
@@ -460,6 +491,9 @@ pub fn transform_claude_request_for_api_format(
                     include.push(json!(REASONING_MARKER));
                 }
                 result["include"] = json!(include);
+            }
+            if is_gemini_model_in_body(&result) {
+                super::transform_responses::demote_mid_conversation_system_messages(&mut result);
             }
             super::claude_reasoning::apply(&mut result, api_format, effort_plan);
             Ok(result)
@@ -492,17 +526,13 @@ pub fn transform_claude_request_for_api_format(
                 if let Some(obj) = result.as_object_mut() {
                     obj.remove("stop");
                 }
-                // Copilot 的 chat 端点给 Gemini 模型转格式时，把所有 system 消息都提进
-                // 开头的指令；Claude Code 每轮追加的中途 system 消息于是改写请求开头，
-                // 前缀缓存只命中到 system 为止（#9613）。只对 Copilot 的 Gemini 模型
-                // 把中途 system 原位改成 user 发出。
-                let is_gemini = result
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .is_some_and(|model| model.to_ascii_lowercase().contains("gemini"));
-                if is_gemini {
-                    super::transform::demote_mid_conversation_system_messages(&mut result);
-                }
+            }
+            // OpenAI 兼容网关（Copilot、第三方中转站等）给 Gemini 模型转格式时，
+            // 会把所有 system 消息提进开头的 systemInstruction；Claude Code /
+            // Desktop 每轮追加的中途 system 消息于是改写请求开头，打穿前缀缓存
+            // （#9613 / #10090）。对所有 Gemini 模型把中途 system 原位改成 user。
+            if is_gemini_model_in_body(&result) {
+                super::transform::demote_mid_conversation_system_messages(&mut result);
             }
             super::claude_reasoning::apply(&mut result, api_format, effort_plan);
             Ok(result)
@@ -739,6 +769,34 @@ impl Default for ClaudeAdapter {
     }
 }
 
+/// 完整 API 端点路径后缀。`base_url` 以其中之一结尾时，说明用户粘贴的是完整
+/// 端点地址（即使 `isFullUrl` 开关未开启也可能发生）。`build_url` 必须先剥离
+/// 再拼接，否则会产出 `.../chat/completions/v1/messages` 一类的双重路径（404）。
+/// 必须小写；匹配时忽略大小写、尾部斜杠与 query/fragment。
+const FULL_ENDPOINT_SUFFIXES: [&str; 4] = [
+    "/v1/chat/completions",
+    "/chat/completions",
+    "/v1/messages",
+    "/claude/v1/messages",
+];
+
+/// 剥离 `base_url` 尾部的完整端点路径，返回可用于拼接的根地址。
+/// 未命中任何已知后缀时原样返回。
+fn strip_full_endpoint_suffix(base_url: &str) -> &str {
+    let path = base_url
+        .split_once(['?', '#'])
+        .map(|(head, _)| head)
+        .unwrap_or(base_url);
+    let trimmed = path.trim_end_matches('/');
+    let lower = trimmed.to_ascii_lowercase();
+    for suffix in FULL_ENDPOINT_SUFFIXES {
+        if lower.ends_with(suffix) {
+            return &trimmed[..trimmed.len() - suffix.len()];
+        }
+    }
+    base_url
+}
+
 impl ProviderAdapter for ClaudeAdapter {
     fn name(&self) -> &'static str {
         "Claude"
@@ -903,9 +961,11 @@ impl ProviderAdapter for ClaudeAdapter {
         // 现在 OpenRouter 已推出 Claude Code 兼容接口，因此默认直接透传 endpoint。
         // 如需回退旧逻辑，可在 forwarder 中根据 needs_transform 改写 endpoint。
         //
+        // base_url 若已以完整端点路径结尾（如粘贴了 `.../v1/chat/completions`），
+        // 先剥离再拼接，避免双重路径（`.../chat/completions/v1/messages` → 404）。
         let mut base = format!(
             "{}/{}",
-            base_url.trim_end_matches('/'),
+            strip_full_endpoint_suffix(base_url).trim_end_matches('/'),
             endpoint.trim_start_matches('/')
         );
 
@@ -932,7 +992,7 @@ impl ProviderAdapter for ClaudeAdapter {
             AuthStrategy::ClaudeAuth | AuthStrategy::Bearer => {
                 vec![(HeaderName::from_static("authorization"), hv(&bearer)?)]
             }
-            AuthStrategy::Google => vec![(
+            AuthStrategy::Google | AuthStrategy::GoogleWithBearer => vec![(
                 HeaderName::from_static("x-goog-api-key"),
                 hv(&auth.api_key)?,
             )],

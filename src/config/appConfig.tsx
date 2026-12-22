@@ -25,8 +25,11 @@ export const DEFAULT_VISIBLE_APPS = Object.fromEntries(
  * 应用页和侧栏的应用顺序：先按用户拖出来的顺序（`settings.appOrder`，不认识的 ID 忽略），
  * 没在里面的应用（比如新版本加的）插回默认顺序里它前一个应用的后面。
  */
-export function orderAppIds(saved: readonly string[] | undefined): AppId[] {
-  if (!saved?.length) return [...APP_IDS];
+export function orderAppIds(
+  saved: readonly string[] | undefined,
+  defaults: readonly AppId[] = APP_IDS,
+): AppId[] {
+  if (!saved?.length) return [...defaults];
   const known = new Set<string>(APP_IDS);
   const ordered: AppId[] = [];
   for (const id of saved) {
@@ -34,9 +37,10 @@ export function orderAppIds(saved: readonly string[] | undefined): AppId[] {
       ordered.push(id as AppId);
     }
   }
-  APP_IDS.forEach((app, index) => {
+  defaults.forEach((app, index) => {
     if (ordered.includes(app)) return;
-    const previous = APP_IDS.slice(0, index)
+    const previous = defaults
+      .slice(0, index)
       .reverse()
       .find((id) => ordered.includes(id));
     ordered.splice(previous ? ordered.indexOf(previous) + 1 : 0, 0, app);
@@ -170,6 +174,37 @@ export const APP_ICON_MAP: Record<AppId, AppConfig> = {
       "bg-teal-500/10 ring-1 ring-teal-500/20 hover:bg-teal-500/20 text-teal-600 dark:text-teal-400",
     badgeClass:
       "bg-teal-500/10 text-teal-700 dark:text-teal-300 hover:bg-teal-500/20 border-0 gap-1.5",
+  },
+  codebuddy: {
+    label: "CodeBuddy CLI",
+    icon: (
+      <ProviderIcon
+        icon="codebuddy"
+        name="CodeBuddy CLI"
+        size={14}
+        showFallback={false}
+      />
+    ),
+    activeClass:
+      "bg-blue-500/10 ring-1 ring-blue-500/20 hover:bg-blue-500/20 text-blue-600 dark:text-blue-400",
+    badgeClass:
+      "bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20 border-0 gap-1.5",
+  },
+  zcode: {
+    label: "ZCode",
+    icon: <ProviderIcon icon="zcode" name="ZCode" size={14} />,
+    activeClass:
+      "bg-violet-500/10 ring-1 ring-violet-500/20 hover:bg-violet-500/20 text-violet-600 dark:text-violet-400",
+    badgeClass:
+      "bg-violet-500/10 text-violet-700 dark:text-violet-300 hover:bg-violet-500/20 border-0 gap-1.5",
+  },
+  qoder: {
+    label: "Qoder CLI",
+    icon: <ProviderIcon icon="qoder" name="Qoder CLI" size={14} />,
+    activeClass:
+      "bg-green-500/10 ring-1 ring-green-500/20 hover:bg-green-500/20 text-green-600 dark:text-green-400",
+    badgeClass:
+      "bg-green-500/10 text-green-700 dark:text-green-300 hover:bg-green-500/20 border-0 gap-1.5",
   },
   agy: {
     label: "Antigravity",

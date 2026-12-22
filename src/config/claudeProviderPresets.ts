@@ -127,10 +127,13 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_AUTH_TOKEN: "",
         // 2026-11-03 盘点：K2 系列 2026-10-31 起对新用户停售、2026-12 月底
         // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文，thinking 强制开启）
-        ANTHROPIC_MODEL: "kimi-k3.1-pro",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-k3.1-pro",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-k3.1-pro",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-k3.1-pro",
+        // [1m] 标记必带：Claude Code 对非 claude- 前缀 id 默认按 200K 窗口
+        // 自动压缩，只有 id 带 [1m]（或钉 CLAUDE_CODE_MAX_CONTEXT_TOKENS）
+        // 才按 1M 处理，见上游 31038e68
+        ANTHROPIC_MODEL: "kimi-k3.1-pro[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-k3.1-pro[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-k3.1-pro[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-k3.1-pro[1m]",
       },
     },
     category: "cn_official",
@@ -152,10 +155,13 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_AUTH_TOKEN: "",
         // 2026-11-03 盘点：K2 系列 2026-10-31 起对新用户停售、2026-12 月底
         // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文，thinking 强制开启）
-        ANTHROPIC_MODEL: "kimi-k3.1-pro",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-k3.1-pro",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-k3.1-pro",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-k3.1-pro",
+        // [1m] 标记必带：Claude Code 对非 claude- 前缀 id 默认按 200K 窗口
+        // 自动压缩，只有 id 带 [1m]（或钉 CLAUDE_CODE_MAX_CONTEXT_TOKENS）
+        // 才按 1M 处理，见上游 31038e68
+        ANTHROPIC_MODEL: "kimi-k3.1-pro[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-k3.1-pro[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-k3.1-pro[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-k3.1-pro[1m]",
       },
     },
     category: "cn_official",
@@ -214,16 +220,17 @@ export const providerPresets: ProviderPreset[] = [
   },
   {
     name: "PackyCode",
-    websiteUrl: "https://www.packyapi.ai",
-    apiKeyUrl: "https://www.packyapi.ai/register?aff=cc-switch",
+    websiteUrl: "https://www.packyapi.net",
+    apiKeyUrl: "https://www.packyapi.net/register?aff=cc-switch",
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://www.packyapi.ai",
+        ANTHROPIC_BASE_URL: "https://www.packyapi.net",
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
     // 请求地址候选（用于地址管理/测速）
     endpointCandidates: [
+      "https://www.packyapi.net",
       "https://www.packyapi.ai",
       "https://cf.api.fan",
       "https://slb-v1.api.fan",
@@ -236,15 +243,15 @@ export const providerPresets: ProviderPreset[] = [
   },
   {
     name: "APINebula",
-    websiteUrl: "https://apinebula.ai",
-    apiKeyUrl: "https://apinebula.ai/VjM74M",
+    websiteUrl: "https://apinebula.cc",
+    apiKeyUrl: "https://apinebula.cc/VjM74M",
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://apinebula.ai",
+        ANTHROPIC_BASE_URL: "https://apinebula.cc",
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
-    endpointCandidates: ["https://apinebula.ai"],
+    endpointCandidates: ["https://apinebula.cc", "https://apinebula.ai"],
     category: "third_party",
     isPartner: true,
     partnerPromotionKey: "apinebula",
@@ -252,15 +259,19 @@ export const providerPresets: ProviderPreset[] = [
   },
   {
     name: "AICodeMirror",
-    websiteUrl: "https://www.aicodemirror.ai",
-    apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
+    websiteUrl: "https://www.aicodemirror.net",
+    apiKeyUrl: "https://www.aicodemirror.net/register?invitecode=9915W3",
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://api.aicodemirror.ai/api/claudecode",
+        ANTHROPIC_BASE_URL: "https://api.aicodemirror.net",
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
-    endpointCandidates: ["https://api.aicodemirror.ai/api/claudecode"],
+    endpointCandidates: [
+      "https://api.aicodemirror.net",
+      "https://api.claudecode.net.cn",
+      "https://api.aicodemirror.ai",
+    ],
     category: "third_party",
     isPartner: true, // 合作伙伴
     partnerPromotionKey: "aicodemirror", // 促销信息 i18n key
@@ -330,6 +341,21 @@ export const providerPresets: ProviderPreset[] = [
     icon: "haoai",
   },
   {
+    name: "StringAI",
+    websiteUrl: "https://www.string.ink",
+    apiKeyUrl: "https://www.string.ink/register?ref=661AE533A60AF110",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://www.string.ink",
+        ANTHROPIC_AUTH_TOKEN: "",
+      },
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "stringai",
+    icon: "stringai",
+  },
+  {
     name: "FennoAI",
     websiteUrl: "https://api.fenno.ai",
     apiKeyUrl:
@@ -347,19 +373,46 @@ export const providerPresets: ProviderPreset[] = [
   },
   {
     name: "RunAPI",
-    websiteUrl: "https://runapi.host",
-    apiKeyUrl: "https://runapi.host/register?aff=iOKB",
+    websiteUrl: "https://runapi.site",
+    apiKeyUrl: "https://runapi.site/register?aff=iOKB",
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://runapi.host",
+        ANTHROPIC_BASE_URL: "https://runapi.site",
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
-    endpointCandidates: ["https://runapi.host", "https://runapi.co"],
+    endpointCandidates: [
+      "https://runapi.site",
+      "https://runapi.host",
+      "https://runapi.co",
+    ],
     category: "aggregator",
     isPartner: true,
     partnerPromotionKey: "runapi",
     icon: "runapi",
+  },
+  {
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    // 官方 CC Switch 接入文档（modelgo.ai/docs/agents/cc-switch）：base 用根地址，
+    // 不带 /v1。目录里 Claude ID 用点号（claude-sonnet-5.5，非 5-5），没有 Haiku
+    // （modelgo.ai/models，2026-12-16），故四档全部写明、Haiku 指向 Sonnet
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.modelgo.ai",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "claude-sonnet-5.5",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-sonnet-5.5",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5.5",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5.5",
+      },
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
   },
   {
     name: "OpenModel",
@@ -411,33 +464,6 @@ export const providerPresets: ProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "buytoken",
     icon: "buytoken",
-  },
-  {
-    name: "V-API",
-    websiteUrl: "https://gpt.ge",
-    apiKeyUrl: "https://gpt.ge/signup?aff=URNP",
-    // 模型详情页 gpt.ge/models/<id>（2026-10-23 核对）：Claude 走 /v1/messages，
-    // haiku-5-5 / sonnet-5-5 / opus-5-5 都在，不用覆盖模型。令牌须选 Claude
-    // 分组，haiku-5-5 只在 claude_max 分组
-    settingsConfig: {
-      env: {
-        ANTHROPIC_BASE_URL: "https://api.gpt.ge",
-        ANTHROPIC_AUTH_TOKEN: "",
-      },
-    },
-    category: "aggregator",
-    // 备用线路取自 gpt.ge/api/status 的 api_list（2026-10-23）
-    endpointCandidates: [
-      "https://api.gpt.ge",
-      "https://api.vveai.com",
-      "https://run.v3.cm",
-      "https://api1.v3.cm",
-      "https://api2.v3.cm",
-      "https://us.gpt.ge",
-    ],
-    isPartner: true,
-    partnerPromotionKey: "vapi",
-    icon: "vapi",
   },
   {
     name: "TokenFactory",
@@ -496,6 +522,42 @@ export const providerPresets: ProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "fluxa",
     icon: "fluxa",
+  },
+  {
+    name: "SudoCode.chat",
+    family: "sudocode",
+    websiteUrl: "https://sudocode.chat",
+    apiKeyUrl: "https://links.sudocode.chat/cc-switch-app",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.sudocode.chat",
+        ANTHROPIC_AUTH_TOKEN: "",
+      },
+    },
+    endpointCandidates: [
+      "https://api.sudocode.chat",
+      "https://api.sudorelay.com",
+    ],
+    category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "sudocode",
+    icon: "sudocode",
+  },
+  {
+    name: "SudoCode.us",
+    family: "sudocode",
+    websiteUrl: "https://sudocode.us",
+    apiKeyUrl: "https://sudocode.us",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://sudocode.us",
+        ANTHROPIC_AUTH_TOKEN: "",
+      },
+    },
+    endpointCandidates: ["https://sudocode.us", "https://sudocode.run"],
+    category: "third_party",
+    isPartner: true,
+    icon: "sudocode-us",
   },
   {
     name: "AIGoCode",
@@ -607,15 +669,15 @@ export const providerPresets: ProviderPreset[] = [
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://api.88api.ai",
+        ANTHROPIC_BASE_URL: "https://api.88api.net",
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
-    endpointCandidates: ["https://api.88api.ai", "https://88api.ai"],
+    endpointCandidates: ["https://api.88api.net", "https://88api.net"],
     category: "aggregator",
     isPartner: true,
     partnerPromotionKey: "88api",
@@ -627,15 +689,11 @@ export const providerPresets: ProviderPreset[] = [
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://api.apikey.fan",
+        ANTHROPIC_BASE_URL: "https://ai.api.tm",
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
-    endpointCandidates: [
-      "https://api.apikey.fan",
-      "https://api.apikey.fun",
-      "https://slb.apikey.fun",
-    ],
+    endpointCandidates: ["https://ai.api.tm", "https://slb.api.tm"],
     category: "third_party",
     isPartner: true,
     partnerPromotionKey: "apikeyfun",
@@ -643,15 +701,17 @@ export const providerPresets: ProviderPreset[] = [
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527code.fun/register?channel=ccs",
+    apiKeyUrl: "https://9527code.fun/register?channel=ccs",
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://9527.codes",
+        ANTHROPIC_BASE_URL: "https://9527code.fun",
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
     endpointCandidates: [
+      "https://9527code.fun",
+      "https://9527code.fit",
       "https://9527.codes",
       "https://api.9527.codes",
       "https://cdn.9527.codes",
@@ -825,10 +885,10 @@ export const providerPresets: ProviderPreset[] = [
       env: {
         ANTHROPIC_BASE_URL: "https://ark.cn-beijing.volces.com/api/compatible",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "doubao-seed-2-1-pro-260915",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "doubao-seed-2-1-pro-260915",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "doubao-seed-2-1-pro-260915",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "doubao-seed-2-1-pro-260915",
+        ANTHROPIC_MODEL: "doubao-seed-2-1-pro-260915[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "doubao-seed-2-1-pro-260915[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "doubao-seed-2-1-pro-260915[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "doubao-seed-2-1-pro-260915[1m]",
       },
     },
     category: "cn_official",
@@ -1018,8 +1078,6 @@ export const providerPresets: ProviderPreset[] = [
       },
     },
     category: "third_party",
-    isPartner: true,
-    partnerPromotionKey: "rightcode",
     icon: "rc",
     iconColor: "#E96B2C",
   },
@@ -1075,46 +1133,7 @@ export const providerPresets: ProviderPreset[] = [
     // 请求地址候选（用于地址管理/测速），用户可自行选择/覆盖
     endpointCandidates: ["https://www.dmxapi.cn", "https://api.dmxapi.cn"],
     category: "aggregator",
-    isPartner: true, // 合作伙伴
-    partnerPromotionKey: "dmxapi", // 促销信息 i18n key
     icon: "dmxapi",
-  },
-  {
-    name: "SudoCode.chat",
-    family: "sudocode",
-    websiteUrl: "https://sudocode.chat",
-    apiKeyUrl:
-      "https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch",
-    settingsConfig: {
-      env: {
-        ANTHROPIC_BASE_URL: "https://api.sudocode.chat",
-        ANTHROPIC_AUTH_TOKEN: "",
-      },
-    },
-    endpointCandidates: [
-      "https://api.sudocode.chat",
-      "https://api.sudorelay.com",
-    ],
-    category: "third_party",
-    isPartner: true,
-    partnerPromotionKey: "sudocode",
-    icon: "sudocode",
-  },
-  {
-    name: "SudoCode.us",
-    family: "sudocode",
-    websiteUrl: "https://sudocode.us",
-    apiKeyUrl: "https://sudocode.us",
-    settingsConfig: {
-      env: {
-        ANTHROPIC_BASE_URL: "https://sudocode.us",
-        ANTHROPIC_AUTH_TOKEN: "",
-      },
-    },
-    endpointCandidates: ["https://sudocode.us", "https://sudocode.run"],
-    category: "third_party",
-    isPartner: true,
-    icon: "sudocode-us",
   },
   {
     name: "XycAi",
@@ -1174,6 +1193,40 @@ export const providerPresets: ProviderPreset[] = [
     partnerPromotionKey: "alltokens_si",
     icon: "alltokens-si",
   },
+  {
+    name: "APIONE",
+    websiteUrl: "https://apione.ai",
+    apiKeyUrl: "https://apione.ai/zh?source=ccswitch",
+    // 文档 apione.ai/docs/guides/claude-code.md：地址不带 /v1，用 AUTH_TOKEN；
+    // Claude 落地页 apione.ai/zh/claude-api 用官方模型名，透传不覆盖
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.apione.ai",
+        ANTHROPIC_AUTH_TOKEN: "",
+      },
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "apione",
+    icon: "apione",
+  },
+  {
+    name: "FastAIToken",
+    websiteUrl: "https://www.fastaitoken.com",
+    apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",
+    // Sub2API 网关：Key 绑定分组，Claude Code 用 Claude 或「国模」分组的 Key，
+    // 地址填站点根（docs.fastaitoken.com/docs/cc-switch）；Claude 组按官方模型名透传
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://www.fastaitoken.com",
+        ANTHROPIC_AUTH_TOKEN: "",
+      },
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "fastaitoken",
+    icon: "fastaitoken",
+  },
   // ===== 非赞助商预设：应用内展示按显示名排序，此处文件顺序不影响展示 =====
   {
     name: "Tu-zi",
@@ -1223,6 +1276,10 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_SONNET_MODEL: "zai-org/glm-5.3",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "zai-org/glm-5.3",
         CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1",
+        // 平台要求关掉所有 beta 参数，[1m] 后缀会带上 context-1m beta，
+        // 故这里改用不依赖 beta 的环境变量钉 1M 窗口（GLM-5.3 官方 1M）
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1000000",
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000",
       },
     },
     endpointCandidates: ["https://api.atlascloud.ai"],
@@ -1257,10 +1314,11 @@ export const providerPresets: ProviderPreset[] = [
       env: {
         ANTHROPIC_BASE_URL: "https://generativelanguage.googleapis.com",
         ANTHROPIC_API_KEY: "",
-        ANTHROPIC_MODEL: "gemini-3.8-flash",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "gemini-3.8-flash",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "gemini-3.8-flash",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "gemini-3.8-flash",
+        // 2026-12-06 盘点：Gemini 4 Hydrogen（1M 上下文）替代上一代 gemini-3.8-flash
+        ANTHROPIC_MODEL: "gemini-4-hydrogen[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "gemini-4-hydrogen[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "gemini-4-hydrogen[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "gemini-4-hydrogen[1m]",
       },
     },
     category: "third_party",
@@ -1534,10 +1592,12 @@ export const providerPresets: ProviderPreset[] = [
       env: {
         ANTHROPIC_BASE_URL: "https://open.bigmodel.cn/api/anthropic",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "glm-5.3[1m]",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "glm-5.3[1m]",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "glm-5.3[1m]",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "glm-5.3[1m]",
+        // 2026-12-06 盘点：GLM-5.4（1M 上下文、多模态）已上线 Coding Plan，
+        // Haiku 档按官方 Claude Code 指南用 glm-5.3-flash[1m] 降本省配额
+        ANTHROPIC_MODEL: "glm-5.4[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "glm-5.3-flash[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "glm-5.4[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "glm-5.4[1m]",
       },
     },
     category: "cn_official",
@@ -1554,10 +1614,12 @@ export const providerPresets: ProviderPreset[] = [
       env: {
         ANTHROPIC_BASE_URL: "https://api.z.ai/api/anthropic",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "glm-5.3[1m]",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "glm-5.3[1m]",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "glm-5.3[1m]",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "glm-5.3[1m]",
+        // 2026-12-06 盘点：GLM-5.4（1M 上下文、多模态）已上线 Coding Plan，
+        // Haiku 档按官方 Claude Code 指南用 glm-5.3-flash[1m] 降本省配额
+        ANTHROPIC_MODEL: "glm-5.4[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "glm-5.3-flash[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "glm-5.4[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "glm-5.4[1m]",
       },
     },
     category: "cn_official",
@@ -1728,11 +1790,11 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_BASE_URL:
           "https://token-plan.maas.qianwenaiapi.com/apps/anthropic",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "qwen3.8-max[1m]",
+        ANTHROPIC_MODEL: "qwen4-max[1m]",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "qwen3.8-flash[1m]",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "qwen3.7-plus[1m]",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "qwen3.8-max[1m]",
-        // 官方 Token Plan 配置同样钉窗口：qwen3.8 系 context_window = 983616；
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "qwen4-max[1m]",
+        // 官方 Token Plan 配置同样钉窗口：qwen4-max / qwen3.8 系 context_window = 983616；
         // 各档带 [1m] 时以标记为准，这里兜底未勾 1M 的档位
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "983616",
       },
@@ -1807,11 +1869,11 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_BASE_URL:
           "https://token-plan.maas.qwencloudapi.com/apps/anthropic",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "qwen3.8-max[1m]",
+        ANTHROPIC_MODEL: "qwen4-max[1m]",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "qwen3.8-flash[1m]",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "qwen3.7-plus[1m]",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "qwen3.8-max[1m]",
-        // 官方 Claude Code 配置钉的窗口：qwen3.8 系 context_window = 983616；
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "qwen4-max[1m]",
+        // 官方 Claude Code 配置钉的窗口：qwen4-max / qwen3.8 系 context_window = 983616；
         // 各档带 [1m] 时以标记为准，这里兜底未勾 1M 的档位
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "983616",
       },
@@ -1834,10 +1896,11 @@ export const providerPresets: ProviderPreset[] = [
       env: {
         ANTHROPIC_BASE_URL: "https://api.stepfun.com/step_plan",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "step-5-preview",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "step-5-preview",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "step-5-preview",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "step-5-preview",
+        // 2026-12-06 盘点：Step 5 正式版（1M 上下文）替代 step-5-preview
+        ANTHROPIC_MODEL: "step-5[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "step-5[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "step-5[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "step-5[1m]",
       },
     },
     category: "cn_official",
@@ -1855,10 +1918,11 @@ export const providerPresets: ProviderPreset[] = [
       env: {
         ANTHROPIC_BASE_URL: "https://api.stepfun.ai/step_plan",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "step-3.5-flash-2603",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "step-3.5-flash-2603",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "step-3.5-flash-2603",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "step-3.5-flash-2603",
+        // 2026-12-06 盘点：国际站 Step Plan Claude Code 文档同样已切换为 step-5（1M 上下文）
+        ANTHROPIC_MODEL: "step-5[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "step-5[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "step-5[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "step-5[1m]",
       },
     },
     category: "cn_official",
@@ -1932,11 +1996,11 @@ export const providerPresets: ProviderPreset[] = [
       env: {
         ANTHROPIC_BASE_URL: "https://api.longcat.chat/anthropic",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "LongCat-2.0[1m]",
-        ANTHROPIC_SMALL_FAST_MODEL: "LongCat-2.0",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "LongCat-2.0[1m]",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "LongCat-2.0[1m]",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "LongCat-2.0[1m]",
+        ANTHROPIC_MODEL: "LongCat-2.5[1m]",
+        ANTHROPIC_SMALL_FAST_MODEL: "LongCat-2.5",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "LongCat-2.5[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "LongCat-2.5[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "LongCat-2.5[1m]",
         CLAUDE_CODE_MAX_OUTPUT_TOKENS: "131072",
       },
     },
@@ -1945,8 +2009,28 @@ export const providerPresets: ProviderPreset[] = [
     iconColor: "#29E154",
   },
   {
+    name: "XingChenAGI",
+    websiteUrl: "https://www.teleai.com.cn",
+    apiKeyUrl:
+      "https://console.teleai.com.cn/model-service-web/system-management/api-key",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api-maas.teleai.com.cn",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "Xing4.1-Preview[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "Xing4.1-Preview[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "Xing4.1-Preview[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "Xing4.1-Preview[1m]",
+        CLAUDE_CODE_MAX_OUTPUT_TOKENS: "128000",
+      },
+    },
+    category: "cn_official",
+    icon: "xingchenagi",
+  },
+  {
     name: "MiniMax",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "cn",
     websiteUrl: "https://platform.minimax.cn",
     apiKeyUrl: "https://platform.minimax.cn/subscribe/token-plan",
@@ -1955,11 +2039,11 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_BASE_URL: "https://api.minimax.cn/anthropic",
         ANTHROPIC_AUTH_TOKEN: "",
         CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000",
-        ANTHROPIC_MODEL: "MiniMax-M3.1-Flash[1m]",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "MiniMax-M3.1-Flash[1m]",
-        // M3 stays selectable as Opus; a role slot also works through the local route
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "MiniMax-M3[1m]",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "MiniMax-M3.1-Flash[1m]",
+        ANTHROPIC_MODEL: "MiniMax-M4[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "MiniMax-M4[1m]",
+        // M4 is the big model (Sonnet/Opus); DeepSeek-Flash is the small model (Haiku)
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "MiniMax-M4[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "DeepSeek-Flash",
       },
     },
     category: "cn_official",
@@ -1973,6 +2057,7 @@ export const providerPresets: ProviderPreset[] = [
   {
     name: "MiniMax en",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "intl",
     websiteUrl: "https://platform.minimax.io",
     apiKeyUrl: "https://platform.minimax.io/subscribe/coding-plan",
@@ -1981,10 +2066,66 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_BASE_URL: "https://api.minimax.io/anthropic",
         ANTHROPIC_AUTH_TOKEN: "",
         CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000",
-        ANTHROPIC_MODEL: "MiniMax-M3.1-Flash[1m]",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "MiniMax-M3.1-Flash[1m]",
-        // M3 stays selectable as Opus; a role slot also works through the local route
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "MiniMax-M3[1m]",
+        ANTHROPIC_MODEL: "MiniMax-M4[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "MiniMax-M4[1m]",
+        // M4 is the big model (Sonnet/Opus); DeepSeek-Flash is the small model (Haiku)
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "MiniMax-M4[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "DeepSeek-Flash",
+      },
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+  },
+  {
+    name: "MiniMax Pay-as-you-go",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "cn",
+    websiteUrl: "https://platform.minimax.cn",
+    apiKeyUrl:
+      "https://platform.minimax.cn/user-center/basic-information/interface-key",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.minimax.cn/anthropic",
+        ANTHROPIC_AUTH_TOKEN: "",
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000",
+        ANTHROPIC_MODEL: "MiniMax-M4[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "MiniMax-M4[1m]",
+        // M4 is the big model (Sonnet/Opus); M3.1-Flash is the small model (Haiku)
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "MiniMax-M4[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "MiniMax-M3.1-Flash[1m]",
+      },
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+  },
+  {
+    name: "MiniMax Pay-as-you-go en",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "intl",
+    websiteUrl: "https://platform.minimax.io",
+    apiKeyUrl:
+      "https://platform.minimax.io/user-center/basic-information/interface-key",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.minimax.io/anthropic",
+        ANTHROPIC_AUTH_TOKEN: "",
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000",
+        ANTHROPIC_MODEL: "MiniMax-M4[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "MiniMax-M4[1m]",
+        // M4 is the big model (Sonnet/Opus); M3.1-Flash is the small model (Haiku)
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "MiniMax-M4[1m]",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "MiniMax-M3.1-Flash[1m]",
       },
     },
@@ -2148,10 +2289,10 @@ export const providerPresets: ProviderPreset[] = [
       env: {
         ANTHROPIC_BASE_URL: "https://api.novita.ai/anthropic",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "zai-org/glm-5.3",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "zai-org/glm-5.3-flash",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "zai-org/glm-5.3",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "zai-org/glm-5.3",
+        ANTHROPIC_MODEL: "zai-org/glm-5.3[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "zai-org/glm-5.3-flash[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "zai-org/glm-5.3[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "zai-org/glm-5.3[1m]",
       },
     },
     category: "aggregator",
@@ -2340,7 +2481,8 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_SONNET_MODEL: "muse-spark-1.3[1m]",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "muse-spark-1.3[1m]",
         CLAUDE_CODE_SUBAGENT_MODEL: "muse-spark-1.3[1m]",
-        // 非第一方 host 默认关闭 MCP 工具搜索，官方要求打开
+        // 官方文档要求打开 MCP 工具搜索：Claude Code 2.1.304 起已默认开启，
+        // 更早的版本在非第一方 host 下默认关闭
         ENABLE_TOOL_SEARCH: "true",
         // 模型 id 非 claude-* 时 Claude Code 按 200K 默认窗口处理：两款模型
         // 窗口均为 1048576（dev.meta.ai/docs/models.md），各档带 [1m]（表单
@@ -2382,6 +2524,8 @@ export const providerPresets: ProviderPreset[] = [
   },
   {
     name: "Vercel AI Gateway",
+    family: "vercel",
+    planKey: "payg",
     websiteUrl: "https://vercel.com/ai-gateway",
     apiKeyUrl:
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
@@ -2402,6 +2546,34 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "anthropic/claude-haiku-5.5",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "anthropic/claude-sonnet-5.5",
         ANTHROPIC_DEFAULT_OPUS_MODEL: "anthropic/claude-opus-5.5",
+      },
+    },
+    category: "aggregator",
+    endpointCandidates: ["https://ai-gateway.vercel.sh/claude-code"],
+    modelsUrl: "https://ai-gateway.vercel.sh/coding-agent/v1/models",
+    icon: "vercel",
+  },
+  {
+    name: "Vercel Token Pass",
+    family: "vercel",
+    planKey: "tokenPass",
+    websiteUrl: "https://vercel.com/docs/ai-gateway/token-pass",
+    apiKeyUrl:
+      "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    // 月订阅，地址和 Key 与按量付费的 AI Gateway 相同，只按型号区分扣哪边：只包精选开源
+    // 型号，其余型号（含默认的 Claude 槽位）会扣充值余额，限定 Token Pass 的 Key 则报 403。
+    // 故五个模型变量按官方文档（token-pass/coding-agents）全部指到 GLM-5.3（窗口 1M）。
+    // /models 列的是整个网关的型号，大多不在套餐内。未经 Key 实测（2026-12-19）
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://ai-gateway.vercel.sh/claude-code",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_API_KEY: "",
+        ANTHROPIC_MODEL: "zai/glm-5.3[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "zai/glm-5.3[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "zai/glm-5.3[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "zai/glm-5.3[1m]",
+        CLAUDE_CODE_SUBAGENT_MODEL: "zai/glm-5.3[1m]",
       },
     },
     category: "aggregator",
@@ -2780,18 +2952,21 @@ export const providerPresets: ProviderPreset[] = [
         // base_url 由代理后端强制重写为 chatgpt.com/backend-api/codex
         // 用户无需配置
         ANTHROPIC_BASE_URL: "https://chatgpt.com/backend-api/codex",
-        ANTHROPIC_MODEL: "gpt-5.6-sol",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "gpt-5.6-luna",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "gpt-5.6-sol",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "gpt-5.6-sol",
-        // Claude Code falls back to a 200K context window for unrecognized
-        // non-Claude model ids. The ChatGPT Codex backend catalogs gpt-5.6-sol
-        // at a 272K window (Codex budgets 95% of it), not the 1.05M API window;
-        // it was 372K until mid-2026 (openai/codex#31860). Same cap as every
-        // GPT window CC Switch fills (GPT_CONTEXT_WINDOW_CAP). Pin both knobs:
-        // the compact window equals min(model window, value), and the routing
-        // alias gets a 1M model window, so the compact window is what keeps the
-        // trigger under the backend's limit.
+        // 2026-12-02 Codex removed gpt-5.6-sol from the ChatGPT picker; the
+        // replacement is gpt-6.2-sol. GPT-6.3 Astra (2026-12-11) is the
+        // flagship for the hardest work and takes the Fable role. Haiku stays
+        // on gpt-6-luna.
+        // https://developers.openai.com/codex/models
+        ANTHROPIC_MODEL: "gpt-6.2-sol",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "gpt-6-luna",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "gpt-6.2-sol",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "gpt-6.2-sol",
+        ANTHROPIC_DEFAULT_FABLE_MODEL: "gpt-6.3-astra",
+        // Claude Code has one compact window for every role. Codex defaults
+        // are Sol 500K and Astra 272K (either can be raised to 872K); the API
+        // capacity is 1,050,000. Luna's Codex-sized window is the 272K cap
+        // this repo already uses (GPT_CONTEXT_WINDOW_CAP), so the shared pin
+        // stays there instead of advertising Sol's 500K to the Luna role.
         // Tweak these directly in the JSON editor; no form fields on purpose.
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "272000",
         CLAUDE_CODE_AUTO_COMPACT_WINDOW: "272000",
@@ -2837,12 +3012,16 @@ export const providerPresets: ProviderPreset[] = [
       env: {
         ANTHROPIC_BASE_URL: "https://api.openai.com",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "gpt-6.1-sol",
+        // 2026-12-11：日常档 gpt-6.2-sol，最难任务的 Fable 档 gpt-6.3-astra，
+        // Haiku 仍是 gpt-6-luna。三款 API 窗口都是 1,050,000、最大输出 128,000。
+        // 272K 是长上下文计价门槛，不是窗口。Claude Code 只有一个压缩窗口，
+        // 钉 272K（GPT_CONTEXT_WINDOW_CAP）避免整段请求掉进长上下文价。
+        // https://developers.openai.com/api/docs/models/gpt-6.3-astra
+        ANTHROPIC_MODEL: "gpt-6.2-sol",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "gpt-6-luna",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "gpt-6.1-sol",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "gpt-6.1-sol",
-        // 非 Claude 模型名 Claude Code 按 200K 算；272K 以上 OpenAI 按长上下文档加价，
-        // 同「Codex」卡钉两个值（GPT_CONTEXT_WINDOW_CAP）。
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "gpt-6.2-sol",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "gpt-6.2-sol",
+        ANTHROPIC_DEFAULT_FABLE_MODEL: "gpt-6.3-astra",
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "272000",
         CLAUDE_CODE_AUTO_COMPACT_WINDOW: "272000",
       },
@@ -3059,6 +3238,48 @@ export const providerPresets: ProviderPreset[] = [
     icon: "commandcode",
   },
   {
+    name: "OpenKodo",
+    websiteUrl: "https://openkodo.ai",
+    apiKeyUrl: "https://openkodo.ai/dashboard/keys",
+    // 官方指南 openkodo.ai/guides/claude-code：base 用根地址，不带 /v1。
+    // Claude 型号要 Go（仅 Haiku）/ Pro 才有，Lite 调用会 403，故四档都用
+    // 每档套餐都含的 DeepSeek V4.1 Flash；Lite 真 Key 实测通过（2026-12-16）
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.openkodo.ai",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "deepseek-v4.1-flash-1214[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-v4.1-flash-1214[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4.1-flash-1214[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-v4.1-flash-1214[1m]",
+      },
+    },
+    category: "third_party",
+    endpointCandidates: ["https://api.openkodo.ai"],
+    icon: "openkodo",
+  },
+  {
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    // 型号页 router.open-design.ai/models/deepseek-v4-1-flash：base 用根地址，不带 /v1。
+    // Sonnet / Opus 要 Go Plus / Go Pro 起才有，Haiku 4 倍扣额度，故四档都用每档套餐都含的
+    // DeepSeek V4.1 Flash（窗口 1.05M）；未经 Key 实测（2026-12-18）
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://amr-link.open-design.ai",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "deepseek-v4.1-flash[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-v4.1-flash[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4.1-flash[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-v4.1-flash[1m]",
+      },
+    },
+    category: "third_party",
+    endpointCandidates: ["https://amr-link.open-design.ai"],
+    icon: "opendesign",
+  },
+  {
     name: "模力方舟",
     websiteUrl: "https://moark.com",
     apiKeyUrl: "https://moark.com/dashboard/tokens",
@@ -3242,5 +3463,27 @@ export const providerPresets: ProviderPreset[] = [
     category: "aggregator",
     icon: "genesis",
     apiFormat: "openai_chat",
+  },
+  {
+    // Anthropic 官方平台 API Key 直连（按量计费，发 x-api-key，与上方 Claude Official 订阅登录独立）。
+    name: "Anthropic API",
+    websiteUrl: "https://platform.claude.com",
+    apiKeyUrl: "https://platform.claude.com/settings/keys",
+    apiKeyField: "ANTHROPIC_API_KEY",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.anthropic.com",
+        ANTHROPIC_API_KEY: "",
+        ANTHROPIC_MODEL: "claude-opus-5-5",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-5",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5",
+        ANTHROPIC_DEFAULT_FABLE_MODEL: "claude-fable-5-2",
+      },
+    },
+    endpointCandidates: ["https://api.anthropic.com"],
+    category: "cn_official",
+    icon: "anthropic",
+    iconColor: "#D4915D",
   },
 ];

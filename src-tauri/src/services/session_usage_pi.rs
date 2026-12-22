@@ -16,9 +16,10 @@ use crate::services::session_usage::{
 use crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH;
 use crate::services::usage_stats::find_model_pricing;
 use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -26,6 +27,7 @@ use std::str::FromStr;
 
 const UNKNOWN_MODEL: &str = "unknown";
 const MAX_USAGE_LABEL_BYTES: usize = 512;
+const MAX_REASONING_CACHE_ENTRIES: usize = 256;
 const MIN_SQLITE_UNIX_MILLIS: i64 = -62_167_219_200_000;
 const MAX_SQLITE_UNIX_MILLIS: i64 = 253_402_300_799_999;
 const REVISION_TAIL_BYTES: u64 = 4096;
@@ -42,6 +44,10 @@ const COMPAT_REVISION_MARKER: u64 = 0b110;
 // keeps already imported history unchanged.
 const SUBAGENT_REVISION_MARKER: u64 = 0b111;
 const REVISION_SIZE_MASK: u64 = (1 << 28) - 1;
+/// Usage import streams the file line by line, so only a single JSONL line
+/// needs to be held in memory. Long-running Pi sessions routinely grow past
+/// the session browser's whole-file limit and must still be billed.
+const MAX_USAGE_LINE_BYTES: u64 = crate::session_manager::providers::pi::MAX_SESSION_BYTES;
 const PI_REQUEST_DEDUP_SQL: &str = "SELECT EXISTS(
          SELECT 1 FROM session_usage_dedup
          WHERE data_source = ?1 AND request_id = ?2
@@ -144,6 +150,7 @@ struct PiUsageRecord {
     provider_id: String,
     model: String,
     request_model: String,
+    reasoning_effort: Option<String>,
     input_tokens: u32,
     output_tokens: u32,
     cache_read_tokens: u32,
@@ -159,8 +166,151 @@ struct PiUsageRecord {
 #[derive(Debug)]
 struct ParsedPiFile {
     records: Vec<PiUsageRecord>,
+    /// Entries up to an old cursor's boundary: thinking-level backfill only.
+    backfill: Vec<PiUsageRecord>,
     last_complete_line: i64,
     incomplete_tail: bool,
+    reasoning_cache: PiReasoningCache,
+}
+
+/// A bounded checkpoint for normal appends. Older branch parents can be
+/// recovered from the JSONL without importing their usage again.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct PiReasoningCache {
+    recent_levels: VecDeque<(String, String)>,
+    last_entry_id: Option<String>,
+    legacy_level: Option<String>,
+    history_omitted: bool,
+}
+
+/// Keep the levels encountered during this parse so a full replay can resolve
+/// arbitrary branches. Only the bounded cache is written to the database.
+#[derive(Debug)]
+struct PiReasoningContext {
+    levels_by_entry: HashMap<String, String>,
+    cache: PiReasoningCache,
+    history_complete: bool,
+}
+
+impl Default for PiReasoningContext {
+    fn default() -> Self {
+        Self {
+            levels_by_entry: HashMap::new(),
+            cache: PiReasoningCache::default(),
+            history_complete: true,
+        }
+    }
+}
+
+impl PiReasoningContext {
+    fn from_json(json: &str) -> Option<Self> {
+        if let Ok(cache) = serde_json::from_str::<PiReasoningCache>(json) {
+            if cache.recent_levels.len() > MAX_REASONING_CACHE_ENTRIES {
+                return None;
+            }
+            return Some(Self {
+                levels_by_entry: cache.recent_levels.iter().cloned().collect(),
+                history_complete: !cache.history_omitted,
+                cache,
+            });
+        }
+
+        // Accept the earlier, unbounded checkpoint without replaying usage.
+        // Its next successful sync writes only the bounded representation.
+        #[derive(Deserialize)]
+        struct LegacyContext {
+            levels_by_entry: HashMap<String, Option<String>>,
+            legacy_level: Option<String>,
+        }
+        let legacy: LegacyContext = serde_json::from_str(json).ok()?;
+        let levels_by_entry: HashMap<_, _> = legacy
+            .levels_by_entry
+            .into_iter()
+            .filter_map(|(id, level)| level.map(|level| (id, level)))
+            .collect();
+        let cache = PiReasoningCache {
+            recent_levels: levels_by_entry
+                .iter()
+                .take(MAX_REASONING_CACHE_ENTRIES)
+                .map(|(id, level)| (id.clone(), level.clone()))
+                .collect(),
+            legacy_level: legacy.legacy_level,
+            history_omitted: levels_by_entry.len() > MAX_REASONING_CACHE_ENTRIES,
+            last_entry_id: None,
+        };
+        Some(Self {
+            levels_by_entry,
+            cache,
+            history_complete: true,
+        })
+    }
+
+    fn needs_history(&self, entry: &Value, version: u64) -> bool {
+        if self.history_complete
+            || version < 2
+            || valid_entry_id(entry).is_none()
+            || entry.get("type").and_then(Value::as_str) == Some("thinking_level_change")
+        {
+            return false;
+        }
+        nonempty_string(entry.get("parentId"))
+            .filter(|parent| crate::session_manager::providers::pi::is_valid_tree_id(parent))
+            .is_some_and(|parent| {
+                self.cache.last_entry_id.as_deref() != Some(parent)
+                    && !self.levels_by_entry.contains_key(parent)
+            })
+    }
+
+    fn observe(&mut self, entry: &Value, version: u64) -> Option<String> {
+        let entry_id = valid_entry_id(entry);
+        let mut level = if version < 2 || entry_id.is_none() {
+            self.cache.legacy_level.clone()
+        } else {
+            nonempty_string(entry.get("parentId")).and_then(|parent| {
+                if self.cache.last_entry_id.as_deref() == Some(parent) {
+                    // Also covers an unknown-level tail without storing null
+                    // levels for every entry in an ordinary linear session.
+                    self.cache.legacy_level.clone()
+                } else {
+                    self.levels_by_entry.get(parent).cloned()
+                }
+            })
+        };
+        if entry.get("type").and_then(Value::as_str) == Some("thinking_level_change") {
+            level = nonempty_string(entry.get("thinkingLevel"))
+                .map(truncate_usage_label)
+                .map(str::to_owned);
+        }
+        if let Some(id) = entry_id {
+            if let Some(level) = &level {
+                self.levels_by_entry.insert(id.to_string(), level.clone());
+                self.cache
+                    .recent_levels
+                    .push_back((id.to_string(), level.clone()));
+                if self.cache.recent_levels.len() > MAX_REASONING_CACHE_ENTRIES {
+                    self.cache.recent_levels.pop_front();
+                    self.cache.history_omitted = true;
+                }
+            } else {
+                self.levels_by_entry.remove(id);
+                self.cache.recent_levels.retain(|(key, _)| key != id);
+            }
+        }
+        self.cache.last_entry_id = entry_id.map(str::to_owned);
+        self.cache.legacy_level = level.clone();
+        level
+    }
+}
+
+fn valid_entry_id(entry: &Value) -> Option<&str> {
+    nonempty_string(entry.get("id"))
+        .filter(|id| crate::session_manager::providers::pi::is_valid_tree_id(id))
+}
+
+enum PiRecordOutcome {
+    Inserted,
+    Updated,
+    Skipped,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,7 +341,9 @@ impl PiFileRevision {
     fn encoded(self, flavor: &Flavor) -> i64 {
         ((revision_marker(flavor) << REVISION_MARKER_SHIFT)
             | (u64::from(self.complete) << REVISION_COMPLETE_SHIFT)
-            | (self.file_size << REVISION_SIZE_SHIFT)
+            // The exact size lives in `last_byte_offset`; these bits only keep
+            // cursors written before that column was used decodable.
+            | (self.file_size.min(REVISION_SIZE_MASK) << REVISION_SIZE_SHIFT)
             | u64::from(self.tail_fingerprint)) as i64
     }
 }
@@ -200,6 +352,9 @@ impl PiFileRevision {
 struct PiSyncState {
     revision: PiFileRevision,
     last_line_offset: i64,
+    /// Cursors saved before thinking levels were recorded carry no reasoning
+    /// checkpoint; their boundary is still valid for usage.
+    has_reasoning_context: bool,
 }
 
 #[derive(Debug)]
@@ -238,39 +393,66 @@ impl ChildScope {
 
 /// Import usage from every Pi session file under the session browser's current
 /// root and layout rules, including nested subagent sessions.
+#[cfg(test)]
 pub fn sync_pi_usage(db: &Database) -> Result<SessionSyncResult, AppError> {
     sync_flavor(db, &PI)
 }
 
+pub(crate) fn sync_pi_usage_with_cursors(
+    db: &Database,
+    cursors: &crate::services::session_usage::SyncCursors,
+) -> Result<SessionSyncResult, AppError> {
+    sync_flavor_with_cursors(db, &PI, cursors)
+}
+
+#[cfg(test)]
 pub(crate) fn sync_flavor(
     db: &Database,
     flavor: &'static Flavor,
 ) -> Result<SessionSyncResult, AppError> {
-    let files = (flavor.session_files)()
-        .map_err(|error| AppError::Config(format!("无法发现 {} 会话: {error}", flavor.label)))?;
-    Ok(sync_pi_files(db, flavor, &files))
+    sync_flavor_with_cursors(
+        db,
+        flavor,
+        &crate::services::session_usage::load_sync_cursors(db)?,
+    )
 }
 
+pub(crate) fn sync_flavor_with_cursors(
+    db: &Database,
+    flavor: &'static Flavor,
+    cursors: &crate::services::session_usage::SyncCursors,
+) -> Result<SessionSyncResult, AppError> {
+    let files = (flavor.session_files)()
+        .map_err(|error| AppError::Config(format!("无法发现 {} 会话: {error}", flavor.label)))?;
+    Ok(sync_pi_files_with_cursors(db, flavor, &files, cursors))
+}
+
+#[cfg(test)]
 pub(crate) fn sync_pi_files(
     db: &Database,
     flavor: &'static Flavor,
     files: &[PathBuf],
 ) -> SessionSyncResult {
+    match crate::services::session_usage::load_sync_cursors(db) {
+        Ok(cursors) => sync_pi_files_with_cursors(db, flavor, files, &cursors),
+        Err(error) => SessionSyncResult {
+            errors: vec![format!("预取同步游标失败: {error}")],
+            ..Default::default()
+        },
+    }
+}
+
+fn sync_pi_files_with_cursors(
+    db: &Database,
+    flavor: &'static Flavor,
+    files: &[PathBuf],
+    cursors: &crate::services::session_usage::SyncCursors,
+) -> SessionSyncResult {
     let mut result = SessionSyncResult {
         files_scanned: files.len().min(u32::MAX as usize) as u32,
         ..Default::default()
     };
-
-    // 游标预取失败必须中止本轮（不能当空表全量重导，见 load_sync_cursors 文档）
-    let cursors = match crate::services::session_usage::load_sync_cursors(db) {
-        Ok(cursors) => cursors,
-        Err(error) => {
-            result.errors.push(format!("预取同步游标失败: {error}"));
-            return result;
-        }
-    };
-
-    let cutoff = match child_cutoff(db, flavor, &cursors) {
+    let cutoff = match child_cutoff(db, flavor, cursors) {
         Ok(cutoff) => cutoff,
         Err(error) => {
             result
@@ -281,7 +463,7 @@ pub(crate) fn sync_pi_files(
     };
     let scope = ChildScope::new(files, cutoff);
     for file_path in files {
-        match sync_single_pi_file(db, flavor, file_path, &cursors, &scope) {
+        match sync_single_pi_file(db, flavor, file_path, cursors, &scope) {
             Ok(file_result) => result.merge(file_result),
             Err(error) => {
                 let message = format!("{}: {error}", file_path.display());
@@ -345,19 +527,11 @@ fn sync_single_pi_file(
             flavor.label
         )));
     }
-    if metadata.len() > crate::session_manager::providers::pi::MAX_SESSION_BYTES {
-        return Err(AppError::Config(format!(
-            "{} 会话文件超过 {} 字节安全上限",
-            flavor.label,
-            crate::session_manager::providers::pi::MAX_SESSION_BYTES
-        )));
-    }
-
     let file_path_string = file_path.to_string_lossy().to_string();
     let modified = metadata_modified_nanos(&metadata);
     let revision = pi_file_revision(flavor, file_path, &metadata, modified)?;
     let previous = decode_pi_sync_state(flavor, cursors.get(&file_path_string));
-    if previous.is_some_and(|state| state.revision == revision) {
+    if previous.is_some_and(|state| state.has_reasoning_context && state.revision == revision) {
         return Ok(SessionSyncResult::default());
     }
 
@@ -365,7 +539,13 @@ fn sync_single_pi_file(
     // active sessions can seek straight to appended JSONL. Any mismatch is a
     // rewrite and must rescan from the header; the durable request ledger
     // makes that safe.
-    let (start_after_line, start_at_byte) = match previous {
+    let mut reasoning_context = PiReasoningContext::default();
+    let mut backfill_through_line = 0;
+    let (mut start_after_line, mut start_at_byte) = match previous {
+        // Only a cursor without a reasoning checkpoint gets here unchanged.
+        Some(state) if state.revision == revision => {
+            (state.last_line_offset, Some(state.revision.file_size))
+        }
         Some(state)
             if state.revision.complete
                 && revision.file_size > state.revision.file_size
@@ -375,40 +555,63 @@ fn sync_single_pi_file(
         }
         Some(_) | None => (0, None),
     };
+    if start_at_byte.is_some() {
+        let saved = cursors
+            .get(&file_path_string)
+            .and_then(|cursor| cursor.parser_state.as_deref());
+        match saved.and_then(PiReasoningContext::from_json) {
+            Some(context) => reasoning_context = context,
+            None => {
+                // Missing/invalid context cannot seed the append path: replay
+                // from the header to rebuild it. Entries up to the old boundary
+                // were imported under the child sessions present back then, so
+                // they only fill thinking levels and are never inserted again.
+                backfill_through_line = start_after_line;
+                start_after_line = 0;
+                start_at_byte = None;
+            }
+        }
+    }
     let parsed = parse_pi_file(
         flavor,
         file_path,
         start_after_line,
         start_at_byte,
+        backfill_through_line,
         revision.file_size,
         modified,
         scope,
+        reasoning_context,
     )?;
     let conn = lock_conn!(db.conn);
     let tx = conn.unchecked_transaction().map_err(|error| {
         AppError::Database(format!("启动 {} 用量导入事务失败: {error}", flavor.label))
     })?;
     let mut result = SessionSyncResult::default();
+    let mut updated = false;
+    for record in &parsed.backfill {
+        updated |= fill_pi_reasoning_effort(&tx, flavor, record)?;
+        result.skipped = result.skipped.saturating_add(1);
+    }
     for record in &parsed.records {
-        if insert_pi_record(&tx, flavor, record)? {
-            result.imported = result.imported.saturating_add(1);
-        } else {
-            result.skipped = result.skipped.saturating_add(1);
+        match insert_pi_record(&tx, flavor, record)? {
+            PiRecordOutcome::Inserted => result.imported = result.imported.saturating_add(1),
+            outcome => {
+                updated |= matches!(outcome, PiRecordOutcome::Updated);
+                result.skipped = result.skipped.saturating_add(1);
+            }
         }
     }
 
-    update_pi_sync_state_on_conn(
-        &tx,
-        flavor,
-        &file_path_string,
-        revision,
-        parsed.last_complete_line,
-    )?;
+    update_pi_sync_state_on_conn(&tx, flavor, &file_path_string, revision, &parsed)?;
     tx.commit().map_err(|error| {
         AppError::Database(format!("提交 {} 用量导入事务失败: {error}", flavor.label))
     })?;
     if parsed.incomplete_tail {
         result.deferred_files = 1;
+    }
+    if updated {
+        crate::usage_events::notify_log_recorded();
     }
     Ok(result)
 }
@@ -424,9 +627,11 @@ fn decode_pi_sync_state(
     if !accepts_revision_marker(flavor, encoded_revision >> REVISION_MARKER_SHIFT) {
         return None;
     }
-    let file_size = (encoded_revision >> REVISION_SIZE_SHIFT) & REVISION_SIZE_MASK;
-    if file_size > crate::session_manager::providers::pi::MAX_SESSION_BYTES
-        || last_line_offset < 0
+    let file_size = match cursor.last_byte_offset {
+        Some(size) => u64::try_from(size).ok()?,
+        None => (encoded_revision >> REVISION_SIZE_SHIFT) & REVISION_SIZE_MASK,
+    };
+    if last_line_offset < 0
         || last_line_offset > crate::session_manager::providers::pi::MAX_TREE_ENTRIES as i64 + 1
     {
         return None;
@@ -439,6 +644,7 @@ fn decode_pi_sync_state(
             complete: ((encoded_revision >> REVISION_COMPLETE_SHIFT) & 1) == 1,
         },
         last_line_offset,
+        has_reasoning_context: cursor.parser_state.is_some(),
     })
 }
 
@@ -447,14 +653,31 @@ fn update_pi_sync_state_on_conn(
     flavor: &'static Flavor,
     file_path: &str,
     revision: PiFileRevision,
-    last_line_offset: i64,
+    parsed: &ParsedPiFile,
 ) -> Result<(), AppError> {
-    update_sync_state_on_conn(conn, file_path, revision.modified_nanos, last_line_offset)?;
-    // No schema expansion is needed for Pi's append proof. This tagged value
-    // is private to Pi rows; no production consumer interprets last_synced_at.
+    let context = serde_json::to_string(&parsed.reasoning_cache).map_err(|error| {
+        AppError::Database(format!(
+            "序列化 {} 思考强度上下文失败: {error}",
+            flavor.label
+        ))
+    })?;
+    update_sync_state_on_conn(
+        conn,
+        file_path,
+        revision.modified_nanos,
+        parsed.last_complete_line,
+    )?;
+    // Keep the append proof and branch context in the same transaction as
+    // usage rows. The tagged revision is private to Pi's last_synced_at values.
     conn.execute(
-        "UPDATE session_log_sync SET last_synced_at = ?2 WHERE file_path = ?1",
-        rusqlite::params![file_path, revision.encoded(flavor)],
+        "UPDATE session_log_sync SET last_synced_at = ?2, last_byte_offset = ?3, parser_state = ?4
+         WHERE file_path = ?1",
+        rusqlite::params![
+            file_path,
+            revision.encoded(flavor),
+            i64::try_from(revision.file_size).unwrap_or(i64::MAX),
+            context
+        ],
     )
     .map_err(|error| {
         AppError::Database(format!("更新 {} 会话同步状态失败: {error}", flavor.label))
@@ -519,14 +742,17 @@ fn pi_tail_fingerprint(tail: &[u8]) -> u32 {
     u32::from_be_bytes(digest[..4].try_into().unwrap_or_default())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn parse_pi_file(
     flavor: &'static Flavor,
     file_path: &Path,
     start_after_line: i64,
     start_at_byte: Option<u64>,
+    backfill_through_line: i64,
     snapshot_size: u64,
     file_modified_nanos: i64,
     scope: &ChildScope,
+    mut reasoning_context: PiReasoningContext,
 ) -> Result<ParsedPiFile, AppError> {
     let file = File::open(file_path).map_err(|error| {
         AppError::Config(format!("无法打开 {} 会话文件: {error}", flavor.label))
@@ -538,8 +764,10 @@ fn parse_pi_file(
     let mut session_id = None;
     let mut session_timestamp = None;
     let mut records = Vec::new();
+    let mut backfill = Vec::new();
     let mut incomplete_tail = false;
     let nested = scope.is_nested(file_path);
+    let mut version = 1;
 
     loop {
         buffer.clear();
@@ -548,7 +776,7 @@ fn parse_pi_file(
             break;
         }
         let read = Read::by_ref(&mut reader)
-            .take(remaining)
+            .take(remaining.min(MAX_USAGE_LINE_BYTES + 1))
             .read_line(&mut buffer)
             .map_err(|error| {
                 AppError::Config(format!("无法读取 {} 会话文件: {error}", flavor.label))
@@ -559,13 +787,13 @@ fn parse_pi_file(
                 flavor.label
             )));
         }
-        bytes_read = bytes_read.saturating_add(read as u64);
-        if bytes_read > crate::session_manager::providers::pi::MAX_SESSION_BYTES {
+        if read as u64 > MAX_USAGE_LINE_BYTES {
             return Err(AppError::Config(format!(
-                "{} 会话文件读取时超过安全上限",
+                "{} 会话单行超过 {MAX_USAGE_LINE_BYTES} 字节安全上限",
                 flavor.label
             )));
         }
+        bytes_read = bytes_read.saturating_add(read as u64);
         let has_newline = buffer.ends_with('\n');
         let line = buffer.trim();
         let value = if line.is_empty() {
@@ -587,9 +815,6 @@ fn parse_pi_file(
                 flavor.label,
                 crate::session_manager::providers::pi::MAX_TREE_ENTRIES
             )));
-        }
-        if session_id.is_some() && line_number <= start_after_line {
-            continue;
         }
         let Some(value) = value else {
             if !has_newline {
@@ -617,6 +842,7 @@ fn parse_pi_file(
                 .and_then(Value::as_str)
                 .filter(|id| crate::session_manager::providers::pi::is_valid_tree_id(id))
                 .map(str::to_string);
+            version = value.get("version").and_then(Value::as_u64).unwrap_or(1);
             if session_id.is_none() {
                 return Err(AppError::Config(format!(
                     "{} 会话 header 缺少 id",
@@ -634,6 +860,32 @@ fn parse_pi_file(
             }
             continue;
         }
+        if reasoning_context.needs_history(&value, version) {
+            // At most one retry: the fresh context keeps every level while
+            // replaying this snapshot. Only entries after the original cursor
+            // become usage records, so old/pruned requests stay untouched.
+            drop((records, backfill, reasoning_context, reader, buffer));
+            return parse_pi_file(
+                flavor,
+                file_path,
+                start_after_line,
+                None,
+                backfill_through_line,
+                snapshot_size,
+                file_modified_nanos,
+                scope,
+                PiReasoningContext::default(),
+            );
+        }
+        let reasoning_effort = reasoning_context.observe(&value, version);
+        if line_number <= start_after_line {
+            continue;
+        }
+        let target = if line_number <= backfill_through_line {
+            &mut backfill
+        } else {
+            &mut records
+        };
         if let Some(subagent) = parse_subagent_records(
             flavor,
             &value,
@@ -643,14 +895,14 @@ fn parse_pi_file(
         ) {
             // Same rule as below: before the cutoff a nested file's usage is
             // carried by its parent's projection.
-            records.extend(
+            target.extend(
                 subagent
                     .into_iter()
                     .filter(|record| !nested || record.created_at >= scope.cutoff),
             );
             continue;
         }
-        let Some(record) = parse_usage_record(
+        let Some(mut record) = parse_usage_record(
             flavor,
             &value,
             session_id.as_deref().unwrap_or_default(),
@@ -666,7 +918,12 @@ fn parse_pi_file(
         {
             continue;
         }
-        records.push(record);
+        // Tool usage and summaries can use independent models/settings.
+        // Only assistant requests inherit the conversation's thinking level.
+        if value.pointer("/message/role").and_then(Value::as_str) == Some("assistant") {
+            record.reasoning_effort = record.reasoning_effort.or(reasoning_effort);
+        }
+        target.push(record);
     }
 
     if session_id.is_none() && !incomplete_tail {
@@ -677,8 +934,10 @@ fn parse_pi_file(
     }
     Ok(ParsedPiFile {
         records,
+        backfill,
         last_complete_line: line_number,
         incomplete_tail,
+        reasoning_cache: reasoning_context.cache,
     })
 }
 
@@ -942,23 +1201,21 @@ fn parse_usage_record(
 
     let identity = pi_request_identity(flavor, entry, kind, usage_value, carrier);
 
-    // Oh My Pi writes the measured request duration (`duration`, milliseconds,
-    // first-token wait included) on the call itself. Pi initializes an assistant message's timestamp
-    // before the request and appends the entry on message_end, so there the
-    // difference between the two is an estimate that includes first-token
-    // waiting; other usage carriers have no equivalent request-start timestamp.
+    // Oh My Pi writes `duration` (milliseconds) and Pi (v1.10.0+) writes `durationMs`
+    // (monotonic clock from stream creation to finalization) on the message itself;
+    // both include first-token waiting, so they remain estimated latencies. Older Pi
+    // sessions omit both, in which case we fall back to `entry.timestamp - message.timestamp`.
+    // Other usage carriers have no equivalent request-start timestamp.
     let latency_ms = if attributed {
-        carrier
-            .and_then(|value| value.get("duration"))
-            .and_then(Value::as_f64)
-            .filter(|duration| *duration > 0.0)
-            .and_then(|duration| estimated_latency_ms(0, duration.round() as i64))
-            .or_else(|| {
+        match carrier.and_then(measured_duration_ms) {
+            Some(measured) => measured.unwrap_or(0),
+            None => (|| {
                 let start = carrier?.get("timestamp").and_then(parse_timestamp_millis)?;
                 let end = entry.get("timestamp").and_then(parse_timestamp_millis)?;
                 estimated_latency_ms(start, end)
-            })
-            .unwrap_or(0)
+            })()
+            .unwrap_or(0),
+        }
     } else {
         0
     };
@@ -970,6 +1227,10 @@ fn parse_usage_record(
         provider_id,
         model,
         request_model,
+        reasoning_effort: carrier
+            .and_then(|value| nonempty_string(value.get("thinkingLevel")))
+            .map(truncate_usage_label)
+            .map(str::to_owned),
         input_tokens,
         output_tokens,
         cache_read_tokens,
@@ -980,6 +1241,20 @@ fn parse_usage_record(
         error_message,
         created_at,
         session_id: session_id.to_string(),
+    })
+}
+
+fn measured_duration_ms(carrier: &Value) -> Option<Option<i64>> {
+    ["duration", "durationMs"].into_iter().find_map(|key| {
+        let duration = carrier.get(key)?.as_f64()?;
+        if !duration.is_finite() || duration <= 0.0 {
+            return None;
+        }
+        let rounded = duration.round();
+        let bounded = (rounded <= i64::MAX as f64)
+            .then(|| estimated_latency_ms(0, rounded as i64))
+            .flatten();
+        Some(bounded)
     })
 }
 
@@ -1174,38 +1449,107 @@ fn hash_field(hasher: &mut Sha256, value: &[u8]) {
     hasher.update(value);
 }
 
-fn insert_pi_record(
+fn pi_ledger_error(flavor: &Flavor, action: &str, error: rusqlite::Error) -> AppError {
+    AppError::Database(format!(
+        "{action} {} 用量去重账本失败: {error}",
+        flavor.label
+    ))
+}
+
+/// Ledger lookup for an already imported request: `Some(true)` when its
+/// request ID is known, `Some(false)` when only its semantic ID is.
+fn pi_record_seen(
     conn: &rusqlite::Connection,
-    flavor: &'static Flavor,
+    flavor: &Flavor,
     record: &PiUsageRecord,
-) -> Result<bool, AppError> {
-    let ledger_error = |action: &str, error: rusqlite::Error| {
-        AppError::Database(format!(
-            "{action} {} 用量去重账本失败: {error}",
-            flavor.label
-        ))
-    };
+) -> Result<Option<bool>, AppError> {
     let request_seen: bool = conn
         .query_row(
             PI_REQUEST_DEDUP_SQL,
             rusqlite::params![flavor.data_source, record.request_id],
             |row| row.get(0),
         )
-        .map_err(|error| ledger_error("查询", error))?;
-    let already_seen = request_seen
-        || conn
-            .query_row(
-                if record.has_entry_id {
-                    PI_LEGACY_SEMANTIC_DEDUP_SQL
-                } else {
-                    PI_SEMANTIC_DEDUP_SQL
-                },
-                rusqlite::params![flavor.data_source, record.semantic_id],
-                |row| row.get(0),
-            )
-            .map_err(|error| ledger_error("查询", error))?;
-    if already_seen {
+        .map_err(|error| pi_ledger_error(flavor, "查询", error))?;
+    if request_seen {
+        return Ok(Some(true));
+    }
+    let semantic_seen: bool = conn
+        .query_row(
+            if record.has_entry_id {
+                PI_LEGACY_SEMANTIC_DEDUP_SQL
+            } else {
+                PI_SEMANTIC_DEDUP_SQL
+            },
+            rusqlite::params![flavor.data_source, record.semantic_id],
+            |row| row.get(0),
+        )
+        .map_err(|error| pi_ledger_error(flavor, "查询", error))?;
+    Ok(semantic_seen.then_some(false))
+}
+
+/// Fills a missing thinking level on an already imported request. Never
+/// inserts usage: a request the ledger does not know stays unimported.
+fn fill_pi_reasoning_effort(
+    conn: &rusqlite::Connection,
+    flavor: &Flavor,
+    record: &PiUsageRecord,
+) -> Result<bool, AppError> {
+    match pi_record_seen(conn, flavor, record)? {
+        Some(request_seen) => fill_seen_pi_reasoning_effort(conn, flavor, record, request_seen),
+        None => Ok(false),
+    }
+}
+
+fn fill_seen_pi_reasoning_effort(
+    conn: &rusqlite::Connection,
+    flavor: &Flavor,
+    record: &PiUsageRecord,
+    request_seen: bool,
+) -> Result<bool, AppError> {
+    let Some(effort) = &record.reasoning_effort else {
         return Ok(false);
+    };
+    // Keep normal backfills as primary-key lookups. The semantic
+    // fallback is only needed for legacy IDs migrated by Pi.
+    let changed = if request_seen {
+        conn.execute(
+            "UPDATE proxy_request_logs SET reasoning_effort = ?1
+             WHERE data_source = ?2 AND reasoning_effort IS NULL AND request_id = ?3",
+            rusqlite::params![effort, flavor.data_source, record.request_id],
+        )?
+    } else {
+        conn.execute(
+            "UPDATE proxy_request_logs SET reasoning_effort = ?1
+             WHERE data_source = ?2 AND reasoning_effort IS NULL
+               AND request_id IN (
+                   SELECT request_id FROM session_usage_dedup
+                   WHERE data_source = ?2 AND semantic_id = ?3
+                     AND (?4 = 0 OR has_entry_id = 0)
+               )",
+            rusqlite::params![
+                effort,
+                flavor.data_source,
+                record.semantic_id,
+                record.has_entry_id
+            ],
+        )?
+    };
+    Ok(changed > 0)
+}
+
+fn insert_pi_record(
+    conn: &rusqlite::Connection,
+    flavor: &'static Flavor,
+    record: &PiUsageRecord,
+) -> Result<PiRecordOutcome, AppError> {
+    if let Some(request_seen) = pi_record_seen(conn, flavor, record)? {
+        return Ok(
+            if fill_seen_pi_reasoning_effort(conn, flavor, record, request_seen)? {
+                PiRecordOutcome::Updated
+            } else {
+                PiRecordOutcome::Skipped
+            },
+        );
     }
     conn.execute(
         "INSERT OR IGNORE INTO session_usage_dedup
@@ -1218,7 +1562,7 @@ fn insert_pi_record(
             i64::from(record.has_entry_id),
         ],
     )
-    .map_err(|error| ledger_error("写入", error))?;
+    .map_err(|error| pi_ledger_error(flavor, "写入", error))?;
 
     let usage = TokenUsage {
         input_tokens: record.input_tokens,
@@ -1229,7 +1573,9 @@ fn insert_pi_record(
         model: Some(record.model.clone()),
         message_id: None,
     };
-    let costs = record.costs.reported().or_else(|| {
+    let reported = record.costs.reported();
+    let self_priced = reported.is_none();
+    let costs = reported.or_else(|| {
         find_model_pricing(conn, &record.model).map(|pricing| {
             let calculated =
                 CostCalculator::calculate_for_app(flavor.app_type, &usage, &pricing, Decimal::ONE);
@@ -1251,50 +1597,60 @@ fn insert_pi_record(
             Decimal::ZERO,
         ));
 
-    conn.execute(
-        "INSERT OR IGNORE INTO proxy_request_logs (
+    let changed = conn
+        .execute(
+            "INSERT OR IGNORE INTO proxy_request_logs (
             request_id, provider_id, app_type, model, request_model, pricing_model,
             input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
             input_token_semantics,
             input_cost_usd, output_cost_usd, cache_read_cost_usd,
             cache_creation_cost_usd, total_cost_usd,
             latency_ms, first_token_ms, status_code, error_message, session_id,
-            provider_type, is_streaming, cost_multiplier, created_at, data_source
+            provider_type, is_streaming, cost_multiplier, created_at, data_source, reasoning_effort
         ) VALUES (
             ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
-            ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26
+            ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27
         )",
-        rusqlite::params![
-            record.request_id,
-            record.provider_id,
-            flavor.app_type,
-            record.model,
-            record.request_model,
-            record.model,
-            record.input_tokens,
-            record.output_tokens,
-            record.cache_read_tokens,
-            record.cache_write_tokens,
-            INPUT_TOKEN_SEMANTICS_FRESH,
-            input_cost.to_string(),
-            output_cost.to_string(),
-            cache_read_cost.to_string(),
-            cache_write_cost.to_string(),
-            total_cost.to_string(),
-            record.latency_ms,
-            Option::<i64>::None,
-            record.status_code,
-            record.error_message,
-            record.session_id,
-            Some(flavor.data_source),
-            1i64,
-            "1.0",
-            record.created_at,
-            flavor.data_source,
-        ],
-    )
-    .map(|changed| changed > 0)
-    .map_err(|error| AppError::Database(format!("插入 {} 会话用量失败: {error}", flavor.label)))
+            rusqlite::params![
+                record.request_id,
+                record.provider_id,
+                flavor.app_type,
+                record.model,
+                record.request_model,
+                record.model,
+                record.input_tokens,
+                record.output_tokens,
+                record.cache_read_tokens,
+                record.cache_write_tokens,
+                INPUT_TOKEN_SEMANTICS_FRESH,
+                input_cost.to_string(),
+                output_cost.to_string(),
+                cache_read_cost.to_string(),
+                cache_write_cost.to_string(),
+                total_cost.to_string(),
+                record.latency_ms,
+                Option::<i64>::None,
+                record.status_code,
+                record.error_message,
+                record.session_id,
+                Some(flavor.data_source),
+                1i64,
+                "1.0",
+                record.created_at,
+                flavor.data_source,
+                record.reasoning_effort,
+            ],
+        )
+        .map_err(|error| {
+            AppError::Database(format!("插入 {} 会话用量失败: {error}", flavor.label))
+        })?;
+    if changed == 0 {
+        return Ok(PiRecordOutcome::Skipped);
+    }
+    if self_priced {
+        Database::apply_session_peak_pricing(conn, &record.request_id, &record.model, None, None)?;
+    }
+    Ok(PiRecordOutcome::Inserted)
 }
 
 #[cfg(test)]
@@ -1395,6 +1751,426 @@ mod tests {
         format!(
             r#"{{"type":"message","id":"{id}","parentId":null,"timestamp":"{timestamp}","message":{{"role":"assistant","content":[{{"type":"text","text":"ok"}}],"provider":"fixture-provider","model":"fixture-model","responseId":"reused-response-id","timestamp":1700000000000,"usage":{{"input":{input},"output":2,"cacheRead":5,"cacheWrite":2,"totalTokens":999,"cost":{{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}},"stopReason":"stop"}}}}"#
         )
+    }
+
+    fn assistant_child(id: &str, parent: &str) -> String {
+        assistant_line(id, "2023-11-14T22:13:21Z", 10)
+            .replace(r#""parentId":null"#, &format!(r#""parentId":"{parent}""#))
+    }
+
+    fn assert_reasoning_effort(
+        db: &Database,
+        line: &str,
+        expected: Option<&str>,
+    ) -> Result<(), AppError> {
+        let entry: Value = serde_json::from_str(line).unwrap();
+        let record = parse_usage_record(&PI, &entry, "session", None, 0).unwrap();
+        let detail = db.get_request_detail(&record.request_id)?.unwrap();
+        assert_eq!(detail.reasoning_effort.as_deref(), expected);
+        Ok(())
+    }
+
+    #[test]
+    fn reasoning_effort_follows_parent_branches_across_incremental_sync() -> Result<(), AppError> {
+        let temp = tempfile::tempdir().unwrap();
+        let path = session_path(temp.path(), "reasoning-branches");
+        let first = assistant_child("first", "high");
+        let second = assistant_child("second", "low");
+        let branch = assistant_child("branch", "first");
+        let disabled = assistant_child("disabled", "off");
+        let unknown = assistant_child("unknown", "missing");
+        write_lines(
+            &path,
+            &[
+                r#"{"type":"session","version":3,"id":"reasoning"}"#,
+                r#"{"type":"thinking_level_change","id":"high","parentId":null,"thinkingLevel":"high"}"#,
+                &first,
+                r#"{"type":"thinking_level_change","id":"low","parentId":"first","thinkingLevel":"low"}"#,
+                &second,
+            ],
+        );
+        let db = Database::memory()?;
+        let initial = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert!(initial.errors.is_empty(), "{:?}", initial.errors);
+        assert_eq!(initial.imported, 2);
+        assert_reasoning_effort(&db, &first, Some("high"))?;
+        assert_reasoning_effort(&db, &second, Some("low"))?;
+
+        // Only the database cursor carries state across passes; the appended
+        // branch points back before the last level change in the original file.
+        {
+            let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            writeln!(writer, "{branch}").unwrap();
+            let disable = r#"{"type":"thinking_level_change","id":"off","parentId":"branch","thinkingLevel":"off"}"#;
+            writeln!(writer, "{disable}").unwrap();
+            writeln!(writer, "{disabled}").unwrap();
+            writeln!(writer, "{unknown}").unwrap();
+        }
+        let appended = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert!(appended.errors.is_empty(), "{:?}", appended.errors);
+        assert_eq!((appended.imported, appended.skipped), (3, 0));
+        assert_reasoning_effort(&db, &branch, Some("high"))?;
+        assert_reasoning_effort(&db, &disabled, Some("off"))?;
+        assert_reasoning_effort(&db, &unknown, None)?;
+        let serialized: String = lock_conn!(db.conn).query_row(
+            "SELECT parser_state FROM session_log_sync WHERE file_path = ?1",
+            [path.to_string_lossy().as_ref()],
+            |row| row.get(0),
+        )?;
+        let context: PiReasoningCache = serde_json::from_str(&serialized).unwrap();
+        assert!(!context.recent_levels.iter().any(|(id, _)| id == "unknown"));
+        Ok(())
+    }
+
+    #[test]
+    fn reasoning_cache_stays_bounded_and_recovers_old_branches_without_reimport(
+    ) -> Result<(), AppError> {
+        let temp = tempfile::tempdir().unwrap();
+        let path = session_path(temp.path(), "bounded-reasoning");
+        let first = assistant_child("first", "high");
+        let tail_id = format!("node-{}", MAX_REASONING_CACHE_ENTRIES * 16 - 1);
+        let last = assistant_child("last", &tail_id);
+        write_lines(
+            &path,
+            &[
+                r#"{"type":"session","version":3,"id":"bounded-reasoning"}"#,
+                r#"{"type":"thinking_level_change","id":"high","parentId":null,"thinkingLevel":"high"}"#,
+                &first,
+                r#"{"type":"message","id":"unknown","parentId":null,"message":{"role":"user"}}"#,
+                r#"{"type":"thinking_level_change","id":"low","parentId":"first","thinkingLevel":"low"}"#,
+            ],
+        );
+        {
+            let mut writer =
+                std::io::BufWriter::new(fs::OpenOptions::new().append(true).open(&path).unwrap());
+            let mut parent = "low".to_string();
+            for index in 0..MAX_REASONING_CACHE_ENTRIES * 16 {
+                let id = format!("node-{index}");
+                writeln!(
+                    writer,
+                    "{}",
+                    serde_json::json!({
+                        "type": "message", "id": id, "parentId": parent,
+                        "message": {"role": "user", "content": "continue"}
+                    })
+                )
+                .unwrap();
+                parent = id;
+            }
+            writeln!(writer, "{last}").unwrap();
+            writer.flush().unwrap();
+        }
+        let db = Database::memory()?;
+        let initial = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert!(initial.errors.is_empty(), "{:?}", initial.errors);
+        assert_eq!(initial.imported, 2);
+        assert_reasoning_effort(&db, &first, Some("high"))?;
+        assert_reasoning_effort(&db, &last, Some("low"))?;
+
+        let read_cache = || -> Result<String, AppError> {
+            Ok(lock_conn!(db.conn).query_row(
+                "SELECT parser_state FROM session_log_sync WHERE file_path = ?1",
+                [path.to_string_lossy().as_ref()],
+                |row| row.get(0),
+            )?)
+        };
+        let serialized = read_cache()?;
+        let cache: PiReasoningCache = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(cache.recent_levels.len(), MAX_REASONING_CACHE_ENTRIES);
+        assert!(cache.history_omitted);
+        assert!(!cache.recent_levels.iter().any(|(id, _)| id == "first"));
+        assert!(serialized.len() < 16_384, "{} bytes", serialized.len());
+
+        // Normal continuation still starts after the durable cursor.
+        let continued = assistant_child("continued", "last");
+        {
+            let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            writeln!(writer, "{continued}").unwrap();
+        }
+        let appended = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert!(appended.errors.is_empty(), "{:?}", appended.errors);
+        assert_eq!((appended.imported, appended.skipped), (1, 0));
+        assert_reasoning_effort(&db, &continued, Some("low"))?;
+
+        // Replaying only context must not backfill or modify old detail rows.
+        lock_conn!(db.conn).execute(
+            "UPDATE proxy_request_logs SET reasoning_effort = NULL, total_cost_usd = '0.42'",
+            [],
+        )?;
+        let cached = assistant_child("cached-before-miss", "continued");
+        let branch = assistant_child("old-branch", "first");
+        let unknown = assistant_child("unknown-branch", "unknown");
+        let missing = assistant_child("missing-branch", "missing");
+        let another = assistant_child("another-old-branch", "node-0");
+        {
+            let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            for line in [&cached, &branch, &unknown, &missing, &another] {
+                writeln!(writer, "{line}").unwrap();
+            }
+        }
+        let branched = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert!(branched.errors.is_empty(), "{:?}", branched.errors);
+        assert_eq!((branched.imported, branched.skipped), (5, 0));
+        assert_reasoning_effort(&db, &cached, Some("low"))?;
+        assert_reasoning_effort(&db, &branch, Some("high"))?;
+        assert_reasoning_effort(&db, &unknown, None)?;
+        assert_reasoning_effort(&db, &missing, None)?;
+        assert_reasoning_effort(&db, &another, Some("low"))?;
+        let unchanged: i64 = lock_conn!(db.conn).query_row(
+            "SELECT COUNT(*) FROM proxy_request_logs
+             WHERE reasoning_effort IS NULL AND total_cost_usd = '0.42'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(unchanged, 3);
+        assert!(read_cache()?.len() < 16_384);
+
+        // Old parents remain resolvable even after all their usage is rolled up.
+        assert_eq!(db.rollup_and_prune(30)?, 8);
+        let after_prune = assistant_child("after-prune", "first");
+        {
+            let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            writeln!(writer, "{after_prune}").unwrap();
+        }
+        let appended = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert!(appended.errors.is_empty(), "{:?}", appended.errors);
+        assert_eq!((appended.imported, appended.skipped), (1, 0));
+        assert_reasoning_effort(&db, &after_prune, Some("high"))?;
+        let count: i64 = lock_conn!(db.conn).query_row(
+            "SELECT COUNT(*) FROM proxy_request_logs",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(count, 1);
+        let cache_before = read_cache()?;
+        let unchanged = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert_eq!((unchanged.imported, unchanged.skipped), (0, 0));
+        assert_eq!(read_cache()?, cache_before);
+        Ok(())
+    }
+
+    #[test]
+    fn reasoning_cache_preserves_unknown_tails_and_compacts_legacy_checkpoints(
+    ) -> Result<(), AppError> {
+        let temp = tempfile::tempdir().unwrap();
+        let path = session_path(temp.path(), "legacy-checkpoint");
+        let first = assistant_child("first", "high");
+        write_lines(
+            &path,
+            &[
+                r#"{"type":"session","version":3,"id":"legacy-checkpoint"}"#,
+                r#"{"type":"thinking_level_change","id":"high","parentId":null,"thinkingLevel":"high"}"#,
+                &first,
+            ],
+        );
+        let db = Database::memory()?;
+        assert_eq!(
+            sync_pi_files(&db, &PI, std::slice::from_ref(&path)).imported,
+            1
+        );
+        let mut legacy_levels = serde_json::Map::new();
+        legacy_levels.insert("first".into(), Value::from("high"));
+        legacy_levels.insert("unknown".into(), Value::Null);
+        for index in 0..MAX_REASONING_CACHE_ENTRIES * 4 {
+            legacy_levels.insert(format!("old-{index}"), Value::from("low"));
+        }
+        lock_conn!(db.conn).execute(
+            "UPDATE session_log_sync SET parser_state = ?1",
+            [serde_json::json!({
+                "levels_by_entry": legacy_levels, "legacy_level": "high"
+            })
+            .to_string()],
+        )?;
+        let branch = assistant_child("branch", "first");
+        let unknown = assistant_child("unknown-tail", "missing");
+        {
+            let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            writeln!(writer, "{branch}").unwrap();
+            writeln!(writer, "{unknown}").unwrap();
+        }
+        let appended = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert!(appended.errors.is_empty(), "{:?}", appended.errors);
+        assert_eq!((appended.imported, appended.skipped), (2, 0));
+        assert_reasoning_effort(&db, &branch, Some("high"))?;
+        assert_reasoning_effort(&db, &unknown, None)?;
+        let serialized: String = lock_conn!(db.conn).query_row(
+            "SELECT parser_state FROM session_log_sync",
+            [],
+            |row| row.get(0),
+        )?;
+        let context = PiReasoningContext::from_json(&serialized).unwrap();
+        assert!(context.cache.history_omitted);
+        assert!(context.cache.recent_levels.len() <= MAX_REASONING_CACHE_ENTRIES);
+        assert!(!context.levels_by_entry.contains_key("unknown"));
+        assert!(!context.levels_by_entry.contains_key("unknown-tail"));
+        let continued = assistant_child("continued", "unknown-tail");
+        let entry: Value = serde_json::from_str(&continued).unwrap();
+        // Unknown linear tails are known absences, not cache misses.
+        assert!(!context.needs_history(&entry, 3));
+        {
+            let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            writeln!(writer, "{continued}").unwrap();
+        }
+        let appended = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert!(appended.errors.is_empty(), "{:?}", appended.errors);
+        assert_eq!((appended.imported, appended.skipped), (1, 0));
+        assert_reasoning_effort(&db, &continued, None)?;
+        Ok(())
+    }
+
+    #[test]
+    fn reasoning_effort_supports_legacy_sessions_and_resets_after_rewrite() -> Result<(), AppError>
+    {
+        let temp = tempfile::tempdir().unwrap();
+        let path = session_path(temp.path(), "legacy-reasoning");
+        let header = r#"{"type":"session","version":1,"id":"legacy-reasoning"}"#;
+        let first = assistant_line("first", "2023-11-14T22:13:21Z", 1)
+            .replace(r#""id":"first","parentId":null,"#, "");
+        let second = assistant_line("second", "2023-11-14T22:13:22Z", 2)
+            .replace(r#""id":"second","parentId":null,"#, "");
+        write_lines(
+            &path,
+            &[
+                header,
+                r#"{"type":"thinking_level_change","thinkingLevel":"xhigh"}"#,
+                &first,
+            ],
+        );
+        let db = Database::memory()?;
+        assert_eq!(
+            sync_pi_files(&db, &PI, std::slice::from_ref(&path)).imported,
+            1
+        );
+        {
+            let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            writeln!(writer, "{second}").unwrap();
+        }
+        let appended = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert_eq!((appended.imported, appended.skipped), (1, 0));
+        assert_reasoning_effort(&db, &first, Some("xhigh"))?;
+        assert_reasoning_effort(&db, &second, Some("xhigh"))?;
+
+        let replacement = assistant_line("replacement", "2023-11-14T22:13:23Z", 3);
+        write_lines(&path, &[header, &replacement]);
+        assert_eq!(
+            sync_pi_files(&db, &PI, std::slice::from_ref(&path)).imported,
+            1
+        );
+        assert_reasoning_effort(&db, &replacement, None)?;
+        Ok(())
+    }
+
+    #[test]
+    fn reasoning_effort_backfills_old_cursors_without_reimporting_usage() -> Result<(), AppError> {
+        let temp = tempfile::tempdir().unwrap();
+        let path = session_path(temp.path(), "reasoning-backfill");
+        let first = assistant_child("first", "high");
+        write_lines(
+            &path,
+            &[
+                r#"{"type":"session","version":3,"id":"reasoning-backfill"}"#,
+                r#"{"type":"thinking_level_change","id":"high","parentId":null,"thinkingLevel":"high"}"#,
+                &first,
+            ],
+        );
+        let db = Database::memory()?;
+        assert_eq!(
+            sync_pi_files(&db, &PI, std::slice::from_ref(&path)).imported,
+            1
+        );
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute("UPDATE proxy_request_logs SET reasoning_effort = NULL", [])?;
+            conn.execute("UPDATE session_log_sync SET parser_state = NULL", [])?;
+        }
+        crate::usage_events::take_test_notify_count();
+        let result = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!((result.imported, result.skipped), (0, 1));
+        assert_eq!(crate::usage_events::take_test_notify_count(), 1);
+        assert_reasoning_effort(&db, &first, Some("high"))?;
+        let logs =
+            db.get_request_logs(&crate::services::usage_stats::LogFilters::default(), 0, 20)?;
+        assert_eq!(logs.total, 1);
+        assert_eq!(logs.data[0].input_tokens, 10);
+        assert_eq!(logs.data[0].reasoning_effort.as_deref(), Some("high"));
+        let unchanged = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert_eq!((unchanged.imported, unchanged.skipped), (0, 0));
+        assert_eq!(crate::usage_events::take_test_notify_count(), 0);
+
+        // A metadata rescan must not recreate already rolled-up usage.
+        assert_eq!(db.rollup_and_prune(30)?, 1);
+        lock_conn!(db.conn).execute("UPDATE session_log_sync SET parser_state = NULL", [])?;
+        assert_eq!(
+            sync_pi_files(&db, &PI, std::slice::from_ref(&path)).imported,
+            0
+        );
+        let conn = lock_conn!(db.conn);
+        let totals: (i64, i64) = conn.query_row(
+            "SELECT (SELECT COUNT(*) FROM proxy_request_logs), (SELECT SUM(request_count) FROM usage_daily_rollups)",
+            [], |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(totals, (0, 1));
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_cursor_backfill_keeps_projections_of_removed_children_uncounted(
+    ) -> Result<(), AppError> {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let agent_dir = temp.path().join("agent");
+        let _agent = crate::pi_config::test_support::TestAgentDir::at(&agent_dir);
+        let parent = session_path(&agent_dir.join("sessions").join("project"), "parent");
+        let child = run_session(&parent.with_extension(""), "run-a");
+        let parent_call = assistant_line("p1", "2023-11-14T22:13:21Z", 100)
+            .replace(r#""parentId":null"#, r#""parentId":"level""#);
+        write_nested_lines(
+            &parent,
+            &[
+                &session_header("session-parent", None),
+                r#"{"type":"thinking_level_change","id":"level","parentId":null,"thinkingLevel":"high"}"#,
+                &parent_call,
+                &projection_line(
+                    "t-a",
+                    "2023-11-14T22:13:40Z",
+                    "subagent",
+                    json!({"results": [{"sessionFile": child.to_string_lossy()}]}),
+                    10,
+                ),
+            ],
+        );
+        write_nested_lines(
+            &child,
+            &[
+                &session_header("session-a", Some(&parent)),
+                &assistant_line("a1", "2023-11-14T22:13:25Z", 10),
+            ],
+        );
+        let db = Database::memory()?;
+        set_child_cutoff(&db, 1_700_000_000)?;
+        let first = sync_pi_usage(&db)?;
+        assert!(first.errors.is_empty(), "{:?}", first.errors);
+        assert_eq!(pi_rows_input_and_unknown(&db)?, (2, 110, 0));
+
+        // Cursors saved before thinking levels were recorded; the child run
+        // was cleaned up afterwards. The projection that the child's own rows
+        // already account for must stay out of the upgrade backfill.
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute("UPDATE proxy_request_logs SET reasoning_effort = NULL", [])?;
+            conn.execute("UPDATE session_log_sync SET parser_state = NULL", [])?;
+        }
+        fs::remove_file(&child).unwrap();
+        let upgraded = sync_pi_usage(&db)?;
+        assert!(upgraded.errors.is_empty(), "{:?}", upgraded.errors);
+        assert_eq!(upgraded.imported, 0);
+        assert_eq!(pi_rows_input_and_unknown(&db)?, (2, 110, 0));
+        assert_reasoning_effort(&db, &parent_call, Some("high"))?;
+        assert!(crate::services::session_usage::load_sync_cursors(&db)?
+            [parent.to_string_lossy().as_ref()]
+        .parser_state
+        .is_some());
+        Ok(())
     }
 
     fn set_modified(path: &Path, modified: std::time::SystemTime) {
@@ -1521,10 +2297,25 @@ mod tests {
                 0,
             )
             .unwrap();
-            assert!(insert_pi_record(&conn, &PI, &record)?);
+            assert!(matches!(
+                insert_pi_record(&conn, &PI, &record)?,
+                PiRecordOutcome::Inserted
+            ));
             let old_revision = (revision.encoded(&PI) as u64 & ((1 << REVISION_MARKER_SHIFT) - 1))
                 | (0b101 << REVISION_MARKER_SHIFT);
-            update_pi_sync_state_on_conn(&conn, &PI, &path.to_string_lossy(), revision, 3)?;
+            update_pi_sync_state_on_conn(
+                &conn,
+                &PI,
+                &path.to_string_lossy(),
+                revision,
+                &ParsedPiFile {
+                    records: Vec::new(),
+                    backfill: Vec::new(),
+                    last_complete_line: 3,
+                    incomplete_tail: false,
+                    reasoning_cache: PiReasoningCache::default(),
+                },
+            )?;
             conn.execute(
                 "UPDATE session_log_sync SET last_synced_at = ?1 WHERE file_path = ?2",
                 rusqlite::params![old_revision as i64, path.to_string_lossy()],
@@ -1578,8 +2369,23 @@ mod tests {
             {
                 let conn = lock_conn!(db.conn);
                 let record = parse_usage_record(&PI, &entry, "existing-subagent", None, 0).unwrap();
-                assert!(insert_pi_record(&conn, &PI, &record)?);
-                update_pi_sync_state_on_conn(&conn, &PI, &path.to_string_lossy(), revision, 2)?;
+                assert!(matches!(
+                    insert_pi_record(&conn, &PI, &record)?,
+                    PiRecordOutcome::Inserted
+                ));
+                update_pi_sync_state_on_conn(
+                    &conn,
+                    &PI,
+                    &path.to_string_lossy(),
+                    revision,
+                    &ParsedPiFile {
+                        records: Vec::new(),
+                        backfill: Vec::new(),
+                        last_complete_line: 2,
+                        incomplete_tail: false,
+                        reasoning_cache: PiReasoningCache::default(),
+                    },
+                )?;
                 let old_revision = (revision.encoded(&PI) as u64
                     & ((1 << REVISION_MARKER_SHIFT) - 1))
                     | (0b110 << REVISION_MARKER_SHIFT);
@@ -1758,6 +2564,86 @@ mod tests {
     }
 
     #[test]
+    fn reasoning_effort_backfills_legacy_identity_after_pi_migration() -> Result<(), AppError> {
+        let temp = tempfile::tempdir().unwrap();
+        let path = session_path(temp.path(), "migrated-reasoning");
+        let migrated = assistant_child("generated", "high");
+        let legacy = migrated.replace(r#""id":"generated","parentId":"high","#, "");
+        write_lines(
+            &path,
+            &[
+                r#"{"type":"session","version":1,"id":"migrated-reasoning"}"#,
+                r#"{"type":"thinking_level_change","thinkingLevel":"high"}"#,
+                &legacy,
+            ],
+        );
+        let db = Database::memory()?;
+        assert_eq!(
+            sync_pi_files(&db, &PI, std::slice::from_ref(&path)).imported,
+            1
+        );
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute("UPDATE proxy_request_logs SET reasoning_effort = NULL", [])?;
+            conn.execute("UPDATE session_log_sync SET parser_state = NULL", [])?;
+        }
+        write_lines(
+            &path,
+            &[
+                r#"{"type":"session","version":3,"id":"migrated-reasoning"}"#,
+                r#"{"type":"thinking_level_change","id":"high","parentId":null,"thinkingLevel":"high"}"#,
+                &migrated,
+            ],
+        );
+        let result = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!((result.imported, result.skipped), (0, 1));
+        assert_reasoning_effort(&db, &legacy, Some("high"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn reasoning_effort_recovers_an_incomplete_level_change() -> Result<(), AppError> {
+        let temp = tempfile::tempdir().unwrap();
+        let path = session_path(temp.path(), "partial-reasoning");
+        let first = assistant_child("first", "high");
+        let second = assistant_child("second", "low");
+        write_lines(
+            &path,
+            &[
+                r#"{"type":"session","version":3,"id":"partial-reasoning"}"#,
+                r#"{"type":"thinking_level_change","id":"high","parentId":null,"thinkingLevel":"high"}"#,
+                &first,
+            ],
+        );
+        let db = Database::memory()?;
+        assert_eq!(
+            sync_pi_files(&db, &PI, std::slice::from_ref(&path)).imported,
+            1
+        );
+        {
+            let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            let partial = r#"{"type":"thinking_level_change","id":"low","parentId":"first","thinkingLevel":"lo"#;
+            write!(writer, "{partial}").unwrap();
+        }
+        let incomplete = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert!(incomplete.errors.is_empty(), "{:?}", incomplete.errors);
+        assert_eq!((incomplete.imported, incomplete.deferred_files), (0, 1));
+        {
+            let mut writer = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            writer.write_all(b"w\"}\n").unwrap();
+            writeln!(writer, "{second}").unwrap();
+        }
+        assert_eq!(
+            sync_pi_files(&db, &PI, std::slice::from_ref(&path)).imported,
+            1
+        );
+        assert_reasoning_effort(&db, &first, Some("high"))?;
+        assert_reasoning_effort(&db, &second, Some("low"))?;
+        Ok(())
+    }
+
+    #[test]
     fn imports_all_pi_usage_carriers_with_source_semantics() -> Result<(), AppError> {
         let temp = tempfile::tempdir().expect("tempdir");
         let path = session_path(temp.path(), "all-carriers");
@@ -1765,7 +2651,8 @@ mod tests {
             &path,
             &[
                 r#"{"type":"session","version":3,"id":"session-a","timestamp":"2023-11-14T22:13:20Z","cwd":"/work"}"#,
-                r#"{"type":"message","id":"user","parentId":null,"timestamp":"2023-11-14T22:13:20Z","message":{"role":"user","content":"question"}}"#,
+                r#"{"type":"thinking_level_change","id":"high","parentId":null,"thinkingLevel":"high"}"#,
+                r#"{"type":"message","id":"user","parentId":"high","timestamp":"2023-11-14T22:13:20Z","message":{"role":"user","content":"question"}}"#,
                 r#"{"type":"message","id":"assistant","parentId":"user","timestamp":"2023-11-14T22:13:21Z","message":{"role":"assistant","content":[{"type":"text","text":"answer"}],"provider":"custom-pi","model":"requested-model","responseModel":"actual-model","responseId":"response-1","timestamp":1700000000000,"usage":{"input":10,"output":7,"cacheRead":5,"cacheWrite":2,"reasoning":3,"totalTokens":23,"cost":{"input":0.00001,"output":0.000014,"cacheRead":5E-7,"cacheWrite":0.000001,"total":0.0000255}},"stopReason":"stop"}}"#,
                 r#"{"type":"message","id":"tool","parentId":"assistant","timestamp":"2023-11-14T22:13:22Z","message":{"role":"toolResult","toolCallId":"tool-1","toolName":"nested","content":[],"usage":{"input":3,"output":4,"cacheRead":1,"cacheWrite":1,"totalTokens":9,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}"#,
                 r#"{"type":"compaction","id":"compact","parentId":"tool","timestamp":"2023-11-14T22:13:23Z","summary":"summary","usage":{"input":11,"output":12,"cacheRead":2,"cacheWrite":3,"totalTokens":28,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"details":{"retainedTail":[{"type":"message","message":{"role":"assistant","usage":{"input":999,"output":999,"cacheRead":999,"cacheWrite":999}}}]}}"#,
@@ -1842,6 +2729,12 @@ mod tests {
             provider.provider_id == PI.provider_placeholder
                 && provider.provider_name == "Pi (Session)"
         }));
+        let logs =
+            db.get_request_logs(&crate::services::usage_stats::LogFilters::default(), 0, 20)?;
+        for log in logs.data {
+            let expected = (log.provider_id == "custom-pi").then_some("high");
+            assert_eq!(log.reasoning_effort.as_deref(), expected);
+        }
         Ok(())
     }
 
@@ -2380,9 +3273,11 @@ mod tests {
             &path,
             0,
             None,
+            0,
             snapshot_size,
             modified,
             &ChildScope::default(),
+            PiReasoningContext::default(),
         )?;
         assert_eq!(parsed.records.len(), 1);
         assert_eq!(parsed.last_complete_line, 2);
@@ -2620,12 +3515,57 @@ mod tests {
     }
 
     #[test]
-    fn oversized_file_is_reported_instead_of_silently_skipped() -> Result<(), AppError> {
+    fn session_beyond_browser_size_limit_is_still_imported() -> Result<(), AppError> {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let path = session_path(temp.path(), "large");
+        let header = r#"{"type":"session","version":3,"id":"session-large","timestamp":"2023-11-14T22:13:20Z","cwd":"/work"}"#;
+        let filler = format!(
+            r#"{{"type":"custom","customType":"fixture","data":"{}"}}"#,
+            "x".repeat(1024 * 1024)
+        );
+        {
+            let mut file = File::create(&path).expect("create large session");
+            writeln!(file, "{header}").expect("header");
+            while file.metadata().expect("large metadata").len()
+                <= crate::session_manager::providers::pi::MAX_SESSION_BYTES
+            {
+                writeln!(file, "{filler}").expect("filler");
+            }
+            writeln!(
+                file,
+                "{}",
+                assistant_line("first", "2023-11-14T22:13:21Z", 1)
+            )
+            .expect("first row");
+        }
+
+        let db = Database::memory()?;
+        let initial = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert!(initial.errors.is_empty(), "{:?}", initial.errors);
+        assert_eq!(initial.imported, 1);
+
+        writeln!(
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .expect("append large session"),
+            "{}",
+            assistant_line("second", "2023-11-14T22:13:22Z", 2)
+        )
+        .expect("second row");
+        let appended = sync_pi_files(&db, &PI, std::slice::from_ref(&path));
+        assert!(appended.errors.is_empty(), "{:?}", appended.errors);
+        assert_eq!((appended.imported, appended.skipped), (1, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_line_is_reported_instead_of_silently_skipped() -> Result<(), AppError> {
         let temp = tempfile::tempdir().expect("tempdir");
         let path = session_path(temp.path(), "oversized");
         File::create(&path)
             .expect("create sparse session")
-            .set_len(crate::session_manager::providers::pi::MAX_SESSION_BYTES + 1)
+            .set_len(MAX_USAGE_LINE_BYTES + 1)
             .expect("size sparse session");
 
         let db = Database::memory()?;
@@ -2634,6 +3574,28 @@ mod tests {
         assert_eq!(result.errors.len(), 1);
         assert!(result.errors[0].contains("安全上限"));
         Ok(())
+    }
+
+    #[test]
+    fn sync_state_keeps_sizes_beyond_revision_bits() {
+        let revision = PiFileRevision {
+            modified_nanos: 1,
+            file_size: (REVISION_SIZE_MASK + 1) * 3,
+            tail_fingerprint: 0xdead_beef,
+            complete: true,
+        };
+        let cursor = crate::services::session_usage::SyncCursor {
+            last_modified: revision.modified_nanos,
+            last_line_offset: 7,
+            last_byte_offset: Some(revision.file_size as i64),
+            last_tail_fingerprint: None,
+            parser_state: Some("{}".to_string()),
+            last_synced_at: revision.encoded(&PI),
+            reasoning_effort_synced: false,
+        };
+        let state = decode_pi_sync_state(&PI, Some(&cursor)).expect("decodable state");
+        assert_eq!(state.revision, revision);
+        assert_eq!(state.last_line_offset, 7);
     }
 
     #[test]
@@ -2896,5 +3858,79 @@ mod tests {
         assert!(second.errors.is_empty(), "{:?}", second.errors);
         assert_eq!(recorded(&db)?, 42);
         Ok(())
+    }
+
+    #[test]
+    fn prefers_pi_duration_ms_over_timestamp_delta_and_validates_bounds() {
+        let mut entry: Value =
+            serde_json::from_str(&assistant_line("dur-ms", "2023-11-14T22:13:24Z", 10))
+                .expect("assistant entry");
+        // entry.timestamp - message.timestamp is 4_000 ms, while monotonic durationMs is 5_660 ms.
+        entry["message"]["durationMs"] = Value::from(5_660);
+        let record = parse_usage_record(&PI, &entry, "session", None, 0).expect("usage record");
+        assert_eq!(record.latency_ms, 5_660);
+
+        // Fractional durationMs rounds cleanly.
+        entry["message"]["durationMs"] = Value::from(7_501.6);
+        let record = parse_usage_record(&PI, &entry, "session", None, 0).expect("usage record");
+        assert_eq!(record.latency_ms, 7_502);
+
+        // Out-of-bounds positive measured duration rejects timing instead of falling back to wall clock.
+        for out_of_bounds in [Value::from(50), Value::from(3_600_001), Value::from(1e30)] {
+            entry["message"]["durationMs"] = out_of_bounds;
+            let record = parse_usage_record(&PI, &entry, "session", None, 0).expect("usage record");
+            assert_eq!(record.latency_ms, 0, "{entry}");
+        }
+
+        // Missing / null / zero durationMs falls back to entry.timestamp - message.timestamp.
+        for absent in [Value::Null, Value::from(0)] {
+            entry["message"]["durationMs"] = absent;
+            let record = parse_usage_record(&PI, &entry, "session", None, 0).expect("usage record");
+            assert_eq!(record.latency_ms, 4_000, "{entry}");
+        }
+    }
+
+    #[test]
+    fn subagent_child_messages_use_pi_duration_ms_when_present() {
+        let entry = json!({
+            "type": "message",
+            "id": "subagent-call",
+            "timestamp": "2023-11-14T22:14:00Z",
+            "message": {
+                "role": "toolResult",
+                "toolName": "subagent",
+                "details": {
+                    "mode": "single",
+                    "results": [
+                        {
+                            "messages": [
+                                {
+                                    "role": "assistant",
+                                    "provider": "google-ai-ultra",
+                                    "model": "gemini-4-neon",
+                                    "timestamp": 1_700_000_000_000i64,
+                                    "durationMs": 7_501,
+                                    "stopReason": "stop",
+                                    "usage": {"input": 100, "output": 250}
+                                },
+                                {
+                                    "role": "assistant",
+                                    "provider": "google-ai-ultra",
+                                    "model": "gemini-4-neon",
+                                    "timestamp": 1_700_000_010_000i64,
+                                    "stopReason": "stop",
+                                    "usage": {"input": 100, "output": 250}
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        });
+        let records =
+            parse_subagent_records(&PI, &entry, "session", None, 0).expect("subagent records");
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].latency_ms, 7_501);
+        assert_eq!(records[1].latency_ms, 0);
     }
 }

@@ -2,7 +2,10 @@ import type { AppId } from "@/lib/api";
 import type { Provider } from "@/types";
 import { isOAuthProviderType } from "@/config/constants";
 import { isCopilotOfficialCard } from "@/config/copilotConfig";
-import { resolveManagedAccountId } from "@/lib/authBinding";
+import {
+  OFFICIAL_AUTH_TARGET_BY_APP,
+  resolveManagedAccountId,
+} from "@/lib/authBinding";
 import {
   extractCodexBaseUrl,
   extractCodexExperimentalBearerToken,
@@ -10,6 +13,7 @@ import {
   hasExplicitNonOpenAiCodexModelProvider,
   isCodexAnthropicWireApi,
   isCodexChatWireApi,
+  isCodexGeminiNativeWireApi,
 } from "@/utils/codexConfigUtils";
 
 export const CODEX_OFFICIAL_PROVIDER_ID = "codex-official";
@@ -107,6 +111,19 @@ export function isOfficialAccount(
   );
 }
 
+/** Account cards are shared configuration; their local credentials are managed in Auth Center. */
+export function isManagedOfficialAccountCard(
+  appId: AppId,
+  provider: Provider,
+): boolean {
+  const target = OFFICIAL_AUTH_TARGET_BY_APP[appId];
+  return Boolean(
+    target &&
+      isOfficialAccount(appId, provider) &&
+      resolveManagedAccountId(provider.meta, target)?.trim(),
+  );
+}
+
 /**
  * 能进故障转移队列（对应后端 `provider_router::provider_supports_failover`）：
  * Codex 官方账号卡靠客户端自己的登录走路由，不能和别家轮换。
@@ -135,7 +152,8 @@ export function supportsConnectivityCheck(
     appId === "mcode" ||
     appId === "dsh" ||
     appId === "kimi" ||
-    appId === "workbuddy"
+    appId === "workbuddy" ||
+    appId === "codebuddy"
   )
     return false;
   return (
@@ -202,18 +220,20 @@ export function providerNeedsRouting(
 
   if (appId === "codex" || appId === "grokbuild") {
     const fmt = provider.meta?.apiFormat;
-    // Codex 原生是 Responses，仅 Chat / Anthropic 需要转换（Responses 直连）。
+    // Codex 原生是 Responses，Chat / Anthropic / Gemini Native 需要转换（Responses 直连）。
     if (
       provider.meta?.isFullUrl === true ||
       fmt === "openai_chat" ||
-      fmt === "anthropic"
+      fmt === "anthropic" ||
+      fmt === "gemini_native"
     )
       return true;
     const config = (provider.settingsConfig as Record<string, unknown>)?.config;
     return (
       typeof config === "string" &&
       (isCodexChatWireApi(extractCodexWireApi(config)) ||
-        isCodexAnthropicWireApi(extractCodexWireApi(config)))
+        isCodexAnthropicWireApi(extractCodexWireApi(config)) ||
+        isCodexGeminiNativeWireApi(extractCodexWireApi(config)))
     );
   }
 

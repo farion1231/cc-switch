@@ -343,8 +343,19 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               ?.replace(/\/+$/, "")
               .replace(/\/chat\/completions$/, ""),
           };
-        } else if (appId === "openclaw") {
-          // OpenClaw: settingsConfig 顶层扁平（camelCase，对应 openclaw.json）
+        } else if (appId === "codebuddy") {
+          // CodeBuddy models.json entry: url is the full chat/completions endpoint,
+          // same trim as the backend resolver.
+          const root = config as any;
+          const url: string | undefined = root.url;
+          return {
+            apiKey: root.apiKey,
+            baseUrl: url
+              ?.replace(/\/+$/, "")
+              .replace(/\/chat\/completions$/, ""),
+          };
+        } else if (appId === "openclaw" || appId === "qoder") {
+          // OpenClaw / Qoder: settingsConfig 顶层扁平（camelCase，对应 openclaw.json / Qoder settings.json）
           return {
             apiKey: (config as any).apiKey,
             baseUrl: (config as any).baseUrl,
@@ -352,9 +363,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         } else if (
           appId === "opencode" ||
           appId === "dsh" ||
-          appId === "mcode"
+          appId === "mcode" ||
+          appId === "zcode"
         ) {
-          // OpenCode / DeepSeek Harness / MiniMax Code: 凭据嵌在 options.{baseURL, apiKey}。
+          // OpenCode / DeepSeek Harness / MiniMax Code / ZCode: 凭据嵌在 options.{baseURL, apiKey}。
           const options = (config as any).options || {};
           return {
             apiKey: options.apiKey,
@@ -395,9 +407,32 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       ? resolveManagedAccountId(provider.meta, "claude_official")?.trim() ||
         null
       : null;
-  // 绑了账号的官方卡没保存过开关时默认开（卡片和托盘同一规则）
+  // 绑了授权中心 xAI 账号的 Grok 官方卡：额度按这个号查（同 ProviderCard 的 grokBoundAccountId）
+  const grokBoundAccountId =
+    appId === "grokbuild" && isOfficialSubscription
+      ? resolveManagedAccountId(
+          provider.meta,
+          PROVIDER_TYPES.XAI_OAUTH,
+        )?.trim() || null
+      : null;
+  // 绑了账号的官方卡没保存过开关时默认开（卡片和托盘同一规则）；Antigravity 官方卡
+  // 不论绑没绑号都默认开
   const defaultsToEnabled =
-    isBoundCodexOfficial || Boolean(claudeBoundAccountId);
+    isBoundCodexOfficial ||
+    Boolean(claudeBoundAccountId) ||
+    Boolean(grokBoundAccountId) ||
+    (appId === "agy" && isOfficialSubscription);
+
+  // Antigravity 官方额度查询需冷启 agy（~7–10s），默认 0 禁用定时轮询，
+  // 与 ProviderCard 默认值对齐，避免打开弹窗直接保存后开启 5 分钟后台轮询
+  const isInitialAgyOfficialSubscription =
+    appId === "agy" &&
+    (isOfficialSubscription ||
+      provider.meta?.usage_script?.templateType ===
+        TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION);
+  const initialDefaultAutoQueryInterval = isInitialAgyOfficialSubscription
+    ? 0
+    : 5;
 
   const [script, setScript] = useState<UsageScript>(() => {
     const savedScript = provider.meta?.usage_script;
@@ -409,13 +444,24 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       });
     }
     if (savedScript) {
-      const normalizedScript = createUsageScript(savedScript);
+      const explicitInterval =
+        savedScript.autoQueryInterval ?? savedScript.autoIntervalMinutes;
+      const normalizedScript = createUsageScript({
+        ...savedScript,
+        ...(isInitialAgyOfficialSubscription
+          ? {
+              autoQueryInterval:
+                explicitInterval ?? initialDefaultAutoQueryInterval,
+            }
+          : {}),
+      });
       if (
         isOfficialSubscription &&
         normalizedScript.templateType !== TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION
       ) {
         return createUsageScript({
           enabled: defaultsToEnabled ? normalizedScript.enabled : false,
+          autoQueryInterval: initialDefaultAutoQueryInterval,
         });
       }
       // 已有配置：如果是 coding_plan 但没有 codingPlanProvider，自动检测填充
@@ -442,7 +488,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     }
 
     if (isOfficialSubscription) {
-      return createUsageScript({ enabled: defaultsToEnabled });
+      return createUsageScript({
+        enabled: defaultsToEnabled,
+        autoQueryInterval: initialDefaultAutoQueryInterval,
+      });
     }
 
     return createUsageScript({
@@ -551,6 +600,13 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     },
   );
 
+  const defaultAutoQueryInterval =
+    appId === "agy" &&
+    (isOfficialSubscription ||
+      selectedTemplate === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION)
+      ? 0
+      : 5;
+
   const [showApiKey, setShowApiKey] = useState(false);
   const [showAccessToken, setShowAccessToken] = useState(false);
 
@@ -588,9 +644,20 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         return;
       }
     }
+    // 点击保存按钮时（如 macOS WKWebView 未先触发 input onBlur），同样做一次数值归整，
+    // 防止空字符串/小数/负数/超上限值透传给后端 Option<u64> 导致反序列化失败。
+    const rawInterval = script.autoQueryInterval ?? script.autoIntervalMinutes;
+    const normalizedInterval =
+      rawInterval == null
+        ? defaultAutoQueryInterval
+        : validateAndClampInterval(String(rawInterval));
+    const normalizedTimeout =
+      script.timeout == null ? 10 : validateTimeout(String(script.timeout));
     // 保存时记录当前选择的模板类型
     const scriptWithTemplate = {
       ...script,
+      timeout: normalizedTimeout,
+      autoQueryInterval: normalizedInterval,
       templateType: (selectedTemplate ?? undefined) as TemplateType | undefined,
     };
     onSave(scriptWithTemplate);
@@ -613,7 +680,12 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           ? await subscriptionApi.getCodexOauthQuota(accountId)
           : claudeBoundAccountId
             ? await subscriptionApi.getClaudeAccountQuota(claudeBoundAccountId)
-            : await subscriptionApi.getQuota(appId);
+            : grokBoundAccountId
+              ? await subscriptionApi.getXaiOauthQuota(grokBoundAccountId)
+              : await subscriptionApi.getQuota(
+                  appId,
+                  appId === "agy" ? { force: true } : undefined,
+                );
         if (quota.success && quota.tiers.length > 0) {
           const summary = quota.tiers
             .map((tier) => `${tier.name}: ${Math.round(tier.utilization)}%`)
@@ -627,7 +699,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               ? ["codex_oauth", "quota", accountId ?? "default"]
               : claudeBoundAccountId
                 ? ["claude_official", "quota", claudeBoundAccountId]
-                : ["subscription", "quota", appId],
+                : grokBoundAccountId
+                  ? ["xai_oauth", "quota", grokBoundAccountId]
+                  : ["subscription", "quota", appId],
             quota,
           );
         } else {
@@ -703,6 +777,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           // 将结果转换为 UsageResult 格式更新缓存
           const usageData = quota.tiers.map((tier) => ({
             planName: tier.name,
+            extra: tier.resetsAt ?? undefined,
+            paceWindow: tier.paceWindow,
             remaining: 100 - tier.utilization,
             total: 100,
             used: tier.utilization,
@@ -1616,7 +1692,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                   min={0}
                   max={1440}
                   value={
-                    script.autoQueryInterval ?? script.autoIntervalMinutes ?? 5
+                    script.autoQueryInterval ??
+                    script.autoIntervalMinutes ??
+                    defaultAutoQueryInterval
                   }
                   onChange={(e) =>
                     setScript({

@@ -2,7 +2,7 @@ import React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
-import { settingsApi, type AppId } from "@/lib/api";
+import { promptsApi, type AppId } from "@/lib/api";
 import { promptKeys, usePromptFileLocationQuery } from "@/lib/query/prompts";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import type { PromptMoreItem } from "./PromptPageFrame";
@@ -29,7 +29,7 @@ export function usePromptPageCommon(appId: AppId) {
       key: "open-folder",
       label: t("prompts.openFolder"),
       onSelect: () => {
-        settingsApi.openConfigFolder(appId).catch((error: unknown) => {
+        promptsApi.openFolder(appId).catch((error: unknown) => {
           toast.error(t("prompts.openFolderFailed"), {
             description: extractErrorMessage(error) || undefined,
           });

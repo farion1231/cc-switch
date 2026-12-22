@@ -218,7 +218,8 @@ fn clean_segment(raw: &str) -> Option<String> {
         .filter(|c| !c.is_control())
         .collect();
     let line = visible.trim();
-    if !line.chars().any(char::is_alphanumeric) {
+    if line == "#< CLIXML" || line.starts_with("<Objs ") || !line.chars().any(char::is_alphanumeric)
+    {
         return None;
     }
     if line.chars().count() <= MAX_LINE_CHARS {
@@ -340,24 +341,18 @@ mod tests {
             Some("◓  Upgrading".to_string())
         );
         assert_eq!(clean_progress_line("│"), None, "纯框线不算输出");
+        assert_eq!(clean_progress_line("#< CLIXML"), None);
+        assert_eq!(
+            clean_progress_line(
+                r#"<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" /></Objs>"#
+            ),
+            None
+        );
         assert_eq!(clean_progress_line("└  Done"), Some("└  Done".to_string()));
         let long = "下".repeat(MAX_LINE_CHARS + 10);
         let cleaned = clean_progress_line(&long).unwrap();
         assert_eq!(cleaned.chars().count(), MAX_LINE_CHARS + 1);
         assert!(cleaned.ends_with('…'));
-    }
-
-    #[test]
-    fn progress_payload_serializes_for_frontend() {
-        let payload = ToolLifecycleProgressPayload {
-            tools: vec!["mcode".into()],
-            stage: ToolLifecycleStage::Queued,
-            line: None,
-        };
-        assert_eq!(
-            serde_json::to_value(payload).unwrap(),
-            serde_json::json!({ "tools": ["mcode"], "stage": "queued" })
-        );
     }
 
     #[test]

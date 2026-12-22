@@ -113,6 +113,8 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
   const isCodex = session.providerId === "codex";
   const command = session.resumeCommand;
   const deletable = canDeleteSession(session);
+  // 只能在原软件里删的会话：说明去哪里删（与列表项的提示同一来源）
+  const deleteHintKey = nativeDeleteHintKey(session);
 
   const launchLabel = launchTerminal
     ? t("sessionManager.resumeIn", {
@@ -225,7 +227,7 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
               <p className="-mx-1 -mb-1 mt-1 border-t border-border px-3.5 pb-2.5 pt-2 text-caption text-fg-2">
                 {t("sessionManager.codexResumeNote", {
                   defaultValue:
-                    "切换过供应商后，旧会话可能无法继续：Codex 按供应商分开保存历史。",
+                    "Codex 会话按它记下的供应商续聊；那个供应商的配置被删掉后就续不上了。",
                 })}
               </p>
             )}
@@ -351,20 +353,11 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
         >
           {t("sessionManager.deleteEllipsis", { defaultValue: "删除…" })}
         </DropdownMenuItem>
-        {!deletable &&
-          ["mcode", "dsh", "copilot", "workbuddy"].includes(
-            session.providerId,
-          ) && (
-            <p className="px-2.5 pb-1.5 text-caption text-fg-2">
-              {t(
-                nativeDeleteHintKey(session) ??
-                  "sessionManager.mcodeDeleteHint",
-                {
-                  defaultValue: "请在 MiniMax Code 中删除",
-                },
-              )}
-            </p>
-          )}
+        {!deletable && deleteHintKey && (
+          <p className="px-2.5 pb-1.5 text-caption text-fg-2">
+            {t(deleteHintKey)}
+          </p>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -501,6 +494,8 @@ export interface SessionReaderToolbarProps {
   onCloseFind: () => void;
   onFindQueryChange: (query: string) => void;
   onStepFind: (delta: number) => void;
+  /** 当前视图有没有可导出的内容 */
+  canExportMarkdown: boolean;
   /** 导出为 Markdown 文件（和查找、显示选项放在同一行） */
   onExportMarkdown: () => void;
 }
@@ -566,6 +561,7 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
   onCloseFind,
   onFindQueryChange,
   onStepFind,
+  canExportMarkdown,
   onExportMarkdown,
 }: SessionReaderToolbarProps) {
   const { t } = useTranslation();
@@ -663,7 +659,7 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
               <button
                 type="button"
                 aria-label={rt("exportMarkdown")}
-                disabled={turnIndex.length === 0}
+                disabled={!canExportMarkdown}
                 onClick={onExportMarkdown}
                 className={cn(readerIconButton, "h-8 w-8")}
               >

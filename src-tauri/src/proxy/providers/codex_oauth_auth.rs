@@ -1,14 +1,13 @@
 //! Codex OAuth Authentication Module
 //!
-//! 实现 OpenAI ChatGPT Plus/Pro 订阅的 OAuth Device Code 流程。
-//! 支持多账号管理，每个 Provider 可关联不同的 ChatGPT 账号。
+//! 实现 OpenAI ChatGPT Plus/Pro 订阅的 OAuth 认证（支持浏览器 Authorization Code + PKCE
+//! 与 Device Code 两种流程）。支持多账号管理，每个 Provider 可关联不同的 ChatGPT 账号。
 //!
 //! ## 认证流程
-//! 1. 启动 Device Code 流程，获取 device_auth_id 和 user_code
-//! 2. 用户在浏览器中完成 ChatGPT 授权
-//! 3. 轮询获取 authorization_code 和 code_verifier（注意：verifier 由服务端返回）
-//! 4. 使用 code + verifier 换取 access_token + refresh_token + id_token
-//! 5. 自动刷新 access_token（到期前 60 秒）
+//! - **Browser Authorization Code (PKCE)**：启动本地回调并打开浏览器完成授权，使用授权码换取令牌
+//! - **Device Code**：获取 `device_auth_id` 和 `user_code` → 用户在浏览器完成 ChatGPT 授权 →
+//!   轮询获取 `authorization_code` 和 `code_verifier`（verifier 由服务端返回）→ 换取令牌
+//! - 令牌集包含 `access_token` + `refresh_token` + `id_token`，到期前 60 秒自动刷新
 //!
 //! ## 多账号支持
 //! - 每个 ChatGPT 账号独立存储 refresh_token
@@ -70,9 +69,10 @@ const CODEX_USER_AGENT: &str = "cc-switch-codex-oauth";
 
 // Shared by model discovery and generation: ChatGPT gates models by this
 // client identity.
-// Bump together when a new model raises its minimal_client_version or catalog gate.
+// Bump together when a new model raises its minimal_client_version or catalog gate
+// (upstream codex-rs/models-manager/models.json; gpt-6.3-astra needs 0.177.0).
 pub(crate) const CODEX_OAUTH_ORIGINATOR: &str = "codex_cli_rs";
-pub(crate) const CODEX_OAUTH_CLIENT_VERSION: &str = "0.169.0";
+pub(crate) const CODEX_OAUTH_CLIENT_VERSION: &str = "0.177.3";
 
 /// Codex OAuth 错误
 #[derive(Debug, thiserror::Error)]
@@ -107,7 +107,7 @@ pub enum CodexOAuthError {
     #[error("账号不存在: {0}")]
     AccountNotFound(String),
 
-    #[error("绑定的 ChatGPT 账号不可用，请在供应商卡片中点击“选择账号”并重新绑定: {0}")]
+    #[error("绑定的 ChatGPT 账号不可用，请切换到其他账号卡片，或前往授权中心重新登录: {0}")]
     AccountUnavailable(String),
 }
 

@@ -27,7 +27,8 @@ export interface CodingPlanProviderEntry {
     | "opencode_go"
     | "command_code"
     | "ollama_cloud"
-    | "mimo";
+    | "mimo"
+    | "openkodo";
   /** UsageScriptModal 下拉显示用 */
   label: string;
   /** base_url 匹配规则；null 表示不参与自动检测，只能由用户手动选择 */
@@ -35,10 +36,13 @@ export interface CodingPlanProviderEntry {
 }
 
 export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
+  // Kimi For Coding 分国内站（kimi.com / api.kimi.com）与海外站（kimi.ai /
+  // api.kimi.ai，「Kimi For Coding Global」预设），两套账号体系不互通，
+  // 额度端点各自在所属区域的 {host}/coding/v1 下，两个 host 都要认。
   {
     id: "kimi",
     label: "Kimi For Coding",
-    pattern: urlHostPattern(String.raw`api\.kimi\.com`, "/coding"),
+    pattern: urlHostPattern(String.raw`api\.kimi\.(?:com|ai)`, "/coding"),
   },
   {
     id: "zhipu",
@@ -109,6 +113,13 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
     label: "Xiaomi MiMo Token Plan",
     pattern: urlHostPattern(String.raw`token-plan-cn\.xiaomimimo\.com`),
   },
+  {
+    // OpenKodo（GET https://api.openkodo.ai/api/plugin/usage，Bearer 推理 Key）。
+    // 旧域名 api.openkodo.dev 仍在服务，同一套账号。
+    id: "openkodo",
+    label: "OpenKodo",
+    pattern: urlHostPattern(String.raw`api\.openkodo\.(?:ai|dev)`),
+  },
 ] as const;
 
 /** 根据 Base URL 自动检测 Coding Plan 供应商；未命中返回 null */
@@ -168,6 +179,8 @@ export function extractBaseUrlForUsageDetection(
       break;
     case "opencode":
     case "mcode":
+    case "dsh":
+    case "zcode":
       raw = settingsConfig.options?.baseURL;
       break;
     case "pi":

@@ -4,111 +4,170 @@
     "additive": false,
     "localProxy": true,
     "routeMode": true,
-    "stack": true
+    "stack": true,
+    "desktopApp": false,
+    "restartToApply": false
   },
   {
     "id": "claude-desktop",
     "additive": false,
     "localProxy": false,
     "routeMode": true,
-    "stack": true
+    "stack": true,
+    "desktopApp": true,
+    "restartToApply": true
   },
   {
     "id": "codex",
     "additive": false,
     "localProxy": true,
     "routeMode": true,
-    "stack": true
+    "stack": true,
+    "desktopApp": true,
+    "restartToApply": true
   },
   {
     "id": "gemini",
     "additive": false,
     "localProxy": true,
     "routeMode": true,
-    "stack": false
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": true
   },
   {
     "id": "grokbuild",
     "additive": false,
     "localProxy": true,
     "routeMode": true,
-    "stack": false
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": true
   },
   {
     "id": "opencode",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
   },
   {
     "id": "openclaw",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
   },
   {
     "id": "hermes",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
   },
   {
     "id": "pi",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
   },
   {
     "id": "mcode",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
   },
   {
     "id": "kimi",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
   },
   {
     "id": "dsh",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
   },
   {
     "id": "agy",
     "additive": false,
-    "localProxy": false,
-    "routeMode": false,
-    "stack": false
+    "localProxy": true,
+    "routeMode": true,
+    "stack": true,
+    "desktopApp": true,
+    "restartToApply": true
   },
   {
     "id": "omp",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
   },
   {
     "id": "copilot",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
   },
   {
     "id": "workbuddy",
     "additive": true,
     "localProxy": false,
     "routeMode": false,
-    "stack": false
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
+  },
+  {
+    "id": "codebuddy",
+    "additive": true,
+    "localProxy": false,
+    "routeMode": false,
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
+  },
+  {
+    "id": "zcode",
+    "additive": true,
+    "localProxy": false,
+    "routeMode": false,
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
+  },
+  {
+    "id": "qoder",
+    "additive": true,
+    "localProxy": false,
+    "routeMode": false,
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
   }
 ]

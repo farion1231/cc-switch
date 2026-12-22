@@ -2,7 +2,7 @@
 
 # CC Switch
 
-### Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, Oh My Pi를 위한 올인원 관리 도구
+### Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes Agent, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI를 위한 올인원 관리 도구
 
 **API 공급자를 한 번의 클릭으로 전환하고 MCP, Skills, 프롬프트를 한곳에서 관리하세요. 더 이상 JSON / TOML / YAML 설정 파일을 손으로 편집하지 않아도 됩니다.**
 
@@ -45,19 +45,19 @@ Kimi K3.1 Pro는 Moonshot AI가 지금까지 선보인 가장 강력한 3T급 �
 
 <table>
 <tr>
-<td width="180"><a href="https://www.aicodemirror.ai/register?invitecode=9915W3"><img src="assets/partners/logos/aicodemirror.jpg" alt="AICodeMirror" width="150"></a></td>
+<td width="180"><a href="https://www.aicodemirror.net/register?invitecode=9915W3"><img src="assets/partners/logos/aicodemirror.jpg" alt="AICodeMirror" width="150"></a></td>
 <td>이 프로젝트를 후원해 주신 AICodeMirror에 감사드립니다! AICodeMirror는 Claude Code / Codex / Gemini CLI를 위한 공식 고안정성 릴레이 서비스를 제공하며, 엔터프라이즈급 동시성, 빠른 세금계산서 발행, 연중무휴 전담 기술 지원을 갖추고 있습니다.
-Claude Code / Codex / Gemini 공식 채널을 정가의 38% / 2% / 9%에 제공하며, 충전 시 추가 할인도 있습니다! AICodeMirror는 CC Switch 사용자에게 특별 혜택을 드립니다. <a href="https://www.aicodemirror.ai/register?invitecode=9915W3">이 링크</a>로 가입하면 첫 충전 시 20% 할인을 받을 수 있고, 기업 고객은 최대 25% 할인을 받을 수 있습니다!</td>
+Claude Code / Codex / Gemini 공식 채널을 정가의 38% / 2% / 9%에 제공하며, 충전 시 추가 할인도 있습니다! AICodeMirror는 CC Switch 사용자에게 특별 혜택을 드립니다. <a href="https://www.aicodemirror.net/register?invitecode=9915W3">이 링크</a>로 가입하면 첫 충전 시 20% 할인을 받을 수 있고, 기업 고객은 최대 25% 할인을 받을 수 있습니다!</td>
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.packyapi.ai/register?aff=cc-switch"><img src="assets/partners/logos/packycode.png" alt="PackyCode" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 PackyCode에 감사드립니다! PackyCode는 안정적이고 효율적인 API 릴레이 서비스 제공업체로, Claude Code, Codex, Gemini 등의 릴레이 서비스를 제공합니다. PackyCode는 저희 소프트웨어 사용자에게 특별 할인을 제공합니다. <a href="https://www.packyapi.ai/register?aff=cc-switch">이 링크</a>로 가입하고 첫 충전 시 "cc-switch" 프로모션 코드를 입력하면 10% 할인을 받을 수 있습니다.</td>
+<td width="180"><a href="https://www.packyapi.net/register?aff=cc-switch"><img src="assets/partners/logos/packycode.png" alt="PackyCode" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 PackyCode에 감사드립니다! PackyCode는 안정적이고 효율적인 API 릴레이 서비스 제공업체로, Claude Code, Codex, Gemini 등의 릴레이 서비스를 제공합니다. PackyCode는 저희 소프트웨어 사용자에게 특별 할인을 제공합니다. <a href="https://www.packyapi.net/register?aff=cc-switch">이 링크</a>로 가입하고 첫 충전 시 "cc-switch" 프로모션 코드를 입력하면 10% 할인을 받을 수 있습니다.</td>
 </tr>
 
 <tr>
-<td width="180"><a href="https://apinebula.ai/VjM74M"><img src="assets/partners/logos/apinebula_banner.png" alt="APINebula" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 APINEBULA에 감사드립니다! APINEBULA는 Galaxy Video Bureau 산하의 엔터프라이즈급 AI 통합 플랫폼으로, 풍부한 플랫폼 자원을 바탕으로 개발자, 팀, 기업에 안정적이고 가성비 높은 대규모 언어 모델 API 접속을 제공합니다. 이 플랫폼은 Claude, GPT, Gemini 등 최상위 풀 스펙 모델을 통합하여 하나의 API로 세계 최고 수준의 AI 모델에 연결할 수 있게 하며, 가격은 정가의 10%부터 시작합니다. AI 프로그래밍, 에이전트 개발, 업무 시스템 연동을 위해 설계되었으며, 엔터프라이즈급 고동시성, 정식 계약, 법인 계좌 이체, 세금계산서 발행 서비스를 지원합니다. APINEBULA는 저희 소프트웨어 사용자에게 특별 할인을 제공합니다. <a href="https://apinebula.ai/VjM74M">이 링크</a>로 가입하고 첫 충전 시 <strong>"ccswitch"</strong> 프로모션 코드를 입력하면 <strong>10% 할인</strong>을 받을 수 있습니다.</td>
+<td width="180"><a href="https://apinebula.cc/VjM74M"><img src="assets/partners/logos/apinebula_banner.png" alt="APINebula" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 APINEBULA에 감사드립니다! APINEBULA는 Galaxy Video Bureau 산하의 엔터프라이즈급 AI 통합 플랫폼으로, 풍부한 플랫폼 자원을 바탕으로 개발자, 팀, 기업에 안정적이고 가성비 높은 대규모 언어 모델 API 접속을 제공합니다. 이 플랫폼은 Claude, GPT, Gemini 등 최상위 풀 스펙 모델을 통합하여 하나의 API로 세계 최고 수준의 AI 모델에 연결할 수 있게 하며, 가격은 정가의 10%부터 시작합니다. AI 프로그래밍, 에이전트 개발, 업무 시스템 연동을 위해 설계되었으며, 엔터프라이즈급 고동시성, 정식 계약, 법인 계좌 이체, 세금계산서 발행 서비스를 지원합니다. APINEBULA는 저희 소프트웨어 사용자에게 특별 할인을 제공합니다. <a href="https://apinebula.cc/VjM74M">이 링크</a>로 가입하고 첫 충전 시 <strong>"ccswitch"</strong> 프로모션 코드를 입력하면 <strong>10% 할인</strong>을 받을 수 있습니다.</td>
 </tr>
 
 <tr>
@@ -80,8 +80,18 @@ Claude Code / Codex / Gemini 공식 채널을 정가의 38% / 2% / 9%에 제공�
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.string.ink/register?ref=661AE533A60AF110"><img src="assets/partners/logos/stringai-banner.png" alt="StringAI" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 StringAI에 감사드립니다! StringAI는 가성비 좋고 빠르며 안정적인 모델 API 플랫폼으로, AI 코딩, 이미지 생성, 음성 합성(TTS), 동영상 생성의 네 가지 기능을 한곳에서 이용할 수 있습니다. 전 세계의 다양한 유명 모델을 모아 셀프 호스팅, 클라우드 서비스 제공업체, 공식 API 등 여러 리소스를 선택할 수 있어 대학, 기업, 개인 개발자, 스타트업 팀의 요구를 충족하며, 전문 팀이 도입 안내와 기술 지원을 제공합니다. StringAI는 CC Switch 사용자를 위한 특별 혜택을 제공합니다: <a href="https://www.string.ink/register?ref=661AE533A60AF110">이 링크</a>로 가입하면 첫 충전 $3.74에 보너스 크레딧 $3.74를 추가로 드립니다!</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://api.fenno.ai/register?redirect=/purchase?tab=subscription%26group=16&aff=P9MR3D3PLCNL"><img src="assets/partners/logos/fenno-banner.png" alt="Fenno.ai" width="150"></a></td>
 <td>이 프로젝트를 후원해 주신 Fenno.ai에 감사드립니다! Fenno.ai는 안정적이고 효율적인 API 릴레이 서비스 제공업체로, 현재 Codex 릴레이에 집중하고 있습니다. OpenAI 및 Anthropic 프로토콜과 호환되어 Codex, Claude Code, OpenCode 등 주요 코딩 도구에서 유연하게 사용할 수 있습니다. 하루 수천억 토큰 규모의 엔터프라이즈급 워크로드를 안정적으로 지원하며, 국내외 법인을 위한 기업(B2B) 정산 및 세금계산서 발행을 제공합니다. Fenno.ai는 CC Switch 사용자에게 전용 혜택을 드립니다. <a href="https://api.fenno.ai/register?redirect=/purchase?tab=subscription%26group=16&aff=P9MR3D3PLCNL">이 링크</a>로 $50 상당의 크레딧(7일간 유효)이 제공되는 $1.99 체험 요금제에 가입하세요. 또한 최대 20%의 추천 보상을 받을 수 있으니, 더 많이 초대할수록 더 많이 받습니다!</td>
+</tr>
+
+<tr>
+<td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 ModelGo에 감사드립니다! ModelGo는 원스톱 AI 모델 통합 플랫폼입니다. API 키 하나로 Claude, GPT, Gemini, DeepSeek 등 인기 모델은 물론 이미지, 음성, 동영상 모델까지 사용할 수 있습니다. OpenAI 및 Anthropic 프로토콜과 호환되며 Claude Code, Codex, Cursor 등의 도구에 매끄럽게 연결됩니다. 서비스 가용성은 99.99%이며 연중무휴 24시간 기술 지원을 제공합니다. 호출별 요금을 건건이 확인할 수 있고, 시각화 대시보드와 예산 및 지출 한도 관리 기능을 제공합니다. 🎁 <a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">이 링크</a>로 가입하면 최신 DeepSeek V4.1 Flash(1214 버전)를 50% 할인된 가격에 이용할 수 있고, 첫 충전 시 최대 $25의 보너스도 받을 수 있습니다!</td>
 </tr>
 
 <tr>
@@ -100,13 +110,13 @@ Claude Code / Codex / Gemini 공식 채널을 정가의 38% / 2% / 9%에 제공�
 </tr>
 
 <tr>
-<td width="180"><a href="https://gpt.ge/signup?aff=URNP"><img src="assets/partners/logos/vapi-banner.jpg" alt="V-API" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 V-API에 감사드립니다! V-API는 개인, 개발자, 기업에 고품질 LLM API 서비스를 위한 안정적이고 빠르며 안전한 플랫폼을 제공하는 데 전념해 온 3년 차 브랜드로, 정식 계약과 공식 세금계산서(일반 / 특별 부가가치세)를 지원합니다. V-API는 CC Switch 사용자에게 특별 혜택을 제공합니다. <a href="https://gpt.ge/signup?aff=URNP">이 링크</a>로 가입하면 ¥2 할인과 첫 주문 10% 할인을 받을 수 있습니다!</td>
+<td width="180"><a href="https://agentmarket.fluxapay.xyz/marketplace/tokenplans"><img src="assets/partners/logos/fluxa-banner.png" alt="FluxA TokenPlan" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 FluxA &amp; Baidu AI Cloud에 감사드립니다! FluxA와 Baidu AI Cloud는 AI 에이전트가 모델, API, 도구를 스스로 구매하고 관리하며 사용할 수 있게 하는 AgenticPlan을 공동으로 출시했습니다. 최대 40% 할인된 Baidu Qianfan TokenPlan이 포함되어 있으며, DeepSeek V4, GLM 5.2, Kimi 등 주력 모델을 이용할 수 있습니다. 또한 FluxA AgentMarket API 보너스 크레딧으로 검색, 데이터 수집, 소셜 미디어, 금융, 암호화폐, 이미지 생성, 동영상 등 13,000개 이상의 유료 API를 사용할 수 있습니다.<br>사용자의 승인이 있으면 AI 에이전트가 공식 Visa 카드로 직접 결제하여 자원을 조달하고, API 키를 관리하며, 사용량을 모니터링하고 갱신을 계획할 수도 있습니다. 에이전트가 "스스로 작업을 완수하는 단계"에서 진정으로 "스스로 예산을 계획하고 작업을 완수하는 단계"로 나아가게 합니다. <a href="https://agentmarket.fluxapay.xyz/marketplace/tokenplans">이 링크</a>로 구매하세요!</td>
 </tr>
 
 <tr>
-<td width="180"><a href="https://agentmarket.fluxapay.xyz/marketplace/tokenplans"><img src="assets/partners/logos/fluxa-banner.png" alt="FluxA TokenPlan" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 FluxA &amp; Baidu AI Cloud에 감사드립니다! FluxA와 Baidu AI Cloud는 AI 에이전트가 모델, API, 도구를 스스로 구매하고 관리하며 사용할 수 있게 하는 AgenticPlan을 공동으로 출시했습니다. 최대 40% 할인된 Baidu Qianfan TokenPlan이 포함되어 있으며, DeepSeek V4, GLM 5.2, Kimi 등 주력 모델을 이용할 수 있습니다. 또한 FluxA AgentMarket API 보너스 크레딧으로 검색, 데이터 수집, 소셜 미디어, 금융, 암호화폐, 이미지 생성, 동영상 등 13,000개 이상의 유료 API를 사용할 수 있습니다.<br>사용자의 승인이 있으면 AI 에이전트가 공식 Visa 카드로 직접 결제하여 자원을 조달하고, API 키를 관리하며, 사용량을 모니터링하고 갱신을 계획할 수도 있습니다. 에이전트가 "스스로 작업을 완수하는 단계"에서 진정으로 "스스로 예산을 계획하고 작업을 완수하는 단계"로 나아가게 합니다. <a href="https://agentmarket.fluxapay.xyz/marketplace/tokenplans">이 링크</a>로 구매하세요!</td>
+<td width="180"><a href="https://links.sudocode.chat/cc-switch-web"><img src="assets/partners/logos/sudocode-banner.png" alt="SudoCode" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 SudoCode에 감사드립니다! SudoCode는 Claude Code와 Codex가 하나의 API 엔드포인트를 함께 쓰도록 해 주어, 키 하나로 두 도구를 모두 사용할 수 있습니다. 콘솔에서는 요청마다 토큰 사용량과 비용을 모델별로 확인할 수 있어 지출이 한눈에 보입니다. CC Switch 사용자 전용 혜택: <a href="https://links.sudocode.chat/cc-switch-web">이 링크</a>로 가입하면 10위안을 드리며, 팀 요금제는 10% 할인부터 시작합니다. QQ 그룹 1030742788에 참여해 더 많은 혜택과 사용 팁을 나눠 보세요!</td>
 </tr>
 
 <tr>
@@ -132,8 +142,8 @@ TeamoRouter는 통합 청구, 팀 관리, BYOK, 스마트 라우팅, 사용량 �
 </tr>
 
 <tr>
-<td width="180"><a href="https://runapi.host/register?aff=iOKB"><img src="assets/partners/logos/runapi.jpg" alt="RunAPI" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 RunAPI에 감사드립니다! RunAPI는 고성능의 신뢰할 수 있는 AI 모델 API 게이트웨이로, API 키 하나로 OpenAI, Claude, Gemini, DeepSeek, Grok 등 150개 이상의 주요 모델에 접속할 수 있으며, 가격은 공식 요금의 10%까지 낮고 안정성도 뛰어납니다. Claude Code, OpenClaw 등의 도구와 매끄럽게 연동됩니다. CC Switch 사용자 전용 혜택: <a href="https://runapi.host/register?aff=iOKB">이 링크</a>로 가입하면 첫 충전 시 10% 할인을 받을 수 있습니다!</td>
+<td width="180"><a href="https://runapi.site/register?aff=iOKB"><img src="assets/partners/logos/runapi.jpg" alt="RunAPI" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 RunAPI에 감사드립니다! RunAPI는 고성능의 신뢰할 수 있는 AI 모델 API 게이트웨이로, API 키 하나로 OpenAI, Claude, Gemini, DeepSeek, Grok 등 150개 이상의 주요 모델에 접속할 수 있으며, 가격은 공식 요금의 10%까지 낮고 안정성도 뛰어납니다. Claude Code, OpenClaw 등의 도구와 매끄럽게 연동됩니다. CC Switch 사용자 전용 혜택: <a href="https://runapi.site/register?aff=iOKB">이 링크</a>로 가입하면 첫 충전 시 10% 할인을 받을 수 있습니다!</td>
 </tr>
 
 <tr>
@@ -147,8 +157,8 @@ TeamoRouter는 통합 청구, 팀 관리, BYOK, 스마트 라우팅, 사용량 �
 </tr>
 
 <tr>
-<td width="180"><a href="https://88api.ai/sign-up?aff=HSGY"><img src="assets/partners/logos/88api-banner-en.jpg" alt="88API" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 88API 토큰 통합 플랫폼에 감사드립니다! 88API는 홍콩 법인이 운영하는 원스톱 멀티 모델 API 플랫폼으로, 주로 개발자, 크리에이터, AI 애플리케이션 사용자를 위해 만들어졌습니다. 통합 인터페이스로 텍스트, 이미지, 음성, 동영상 모델에 접근할 수 있으며 AI 코딩, 스마트 번역, 콘텐츠 제작, 음성 해설, 이미지 생성, 동영상 생성 등 일반적인 워크플로를 모두 아우릅니다. CC Switch 안에서 공급자로 추가하고 바로 전환할 수 있습니다. 88API는 주요 국제 결제 수단을 지원하고, 세금계산서를 발행할 수 있으며, 엔터프라이즈급 안정적인 서비스를 제공합니다. <a href="https://88api.ai/sign-up?aff=HSGY">이 링크</a>로 가입하면 전용 보너스 크레딧을 받을 수 있습니다!</td>
+<td width="180"><a href="https://88api.net/sign-up?aff=HSGY"><img src="assets/partners/logos/88api-banner-en.jpg" alt="88API" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 88API 토큰 통합 플랫폼에 감사드립니다! 88API는 홍콩 법인이 운영하는 원스톱 멀티 모델 API 플랫폼으로, 주로 개발자, 크리에이터, AI 애플리케이션 사용자를 위해 만들어졌습니다. 통합 인터페이스로 텍스트, 이미지, 음성, 동영상 모델에 접근할 수 있으며 AI 코딩, 스마트 번역, 콘텐츠 제작, 음성 해설, 이미지 생성, 동영상 생성 등 일반적인 워크플로를 모두 아우릅니다. CC Switch 안에서 공급자로 추가하고 바로 전환할 수 있습니다. 88API는 주요 국제 결제 수단을 지원하고, 세금계산서를 발행할 수 있으며, 엔터프라이즈급 안정적인 서비스를 제공합니다. <a href="https://88api.net/sign-up?aff=HSGY">이 링크</a>로 가입하면 전용 보너스 크레딧을 받을 수 있습니다!</td>
 </tr>
 
 <tr>
@@ -157,8 +167,8 @@ TeamoRouter는 통합 청구, 팀 관리, BYOK, 스마트 라우팅, 사용량 �
 </tr>
 
 <tr>
-<td width="180"><a href="https://9527.codes/register?channel=ccs"><img src="assets/partners/logos/9527-banner.png" alt="9527CODE" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 9527CODE에 감사드립니다! 9527 CODE는 안정성과 서비스 품질에 집중하는 엔터프라이즈급 풀 기능 AI 릴레이 플랫폼으로, Claude Code, Codex 등 주요 AI 모델에 빠르고 안정적이며 품질 높은 릴레이 서비스를 제공합니다. 장기적인 안정성, 경로 품질, 지속적인 가용성을 더욱 중시하며, 기업과 헤비 AI 사용자에게 안정적이고 효율적인 원스톱 모델 접속 솔루션을 제공합니다. 1년간의 무중단 운영, 99.9% 서비스 안정성, 연중무휴 7×24 전문 상담원 기술 지원을 갖추고 있습니다. 이 프로젝트의 <a href="https://9527.codes/register?channel=ccs">전용 링크</a>로 가입하세요. 신규 사용자는 고객센터에 문의해 체험 크레딧을 받을 수 있으며, 추천 캐시백은 무제한입니다!</td>
+<td width="180"><a href="https://9527code.fun/register?channel=ccs"><img src="assets/partners/logos/9527-banner.png" alt="9527CODE" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 9527CODE에 감사드립니다! 9527 CODE는 안정성과 서비스 품질에 집중하는 엔터프라이즈급 풀 기능 AI 릴레이 플랫폼으로, Claude Code, Codex 등 주요 AI 모델에 빠르고 안정적이며 품질 높은 릴레이 서비스를 제공합니다. 장기적인 안정성, 경로 품질, 지속적인 가용성을 더욱 중시하며, 기업과 헤비 AI 사용자에게 안정적이고 효율적인 원스톱 모델 접속 솔루션을 제공합니다. 1년간의 무중단 운영, 99.9% 서비스 안정성, 연중무휴 7×24 전문 상담원 기술 지원을 갖추고 있습니다. 이 프로젝트의 <a href="https://9527code.fun/register?channel=ccs">전용 링크</a>로 가입하세요. 신규 사용자는 고객센터에 문의해 체험 크레딧을 받을 수 있으며, 추천 캐시백은 무제한입니다!</td>
 </tr>
 
 <tr>
@@ -212,11 +222,6 @@ TeamoRouter는 통합 청구, 팀 관리, BYOK, 스마트 라우팅, 사용량 �
 </tr>
 
 <tr>
-<td width="180"><a href="https://www.rightapi.ai/register?aff=CCSWITCH"><img src="assets/partners/logos/rightcode.jpg" alt="RightCode" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 Right Code에 감사드립니다! Right Code는 Claude Code, Codex, Gemini 등 모델의 라우팅 서비스를 안정적으로 제공하며, 종량제와 월 구독 과금 옵션을 모두 이용할 수 있습니다. 충전 시 세금계산서를 발행할 수 있고, 기업 및 팀 사용자는 전담 1:1 지원을 받을 수 있습니다. Right Code는 CC Switch 사용자를 위한 전용 할인도 제공합니다. <a href="https://www.rightapi.ai/register?aff=CCSWITCH">이 링크</a>로 가입하면 충전할 때마다 결제 금액의 5%에 해당하는 종량제 크레딧을 받습니다.</td>
-</tr>
-
-<tr>
 <td width="180"><a href="https://cubence.com/signup?code=CCSWITCH&source=ccs"><img src="assets/partners/logos/cubence.png" alt="Cubence" width="150"></a></td>
 <td>이 프로젝트를 후원해 주신 Cubence에 감사드립니다! Cubence는 안정적이고 효율적인 API 릴레이 서비스 제공업체로, Claude Code, Codex, Gemini 등의 릴레이 서비스를 종량제와 월 요금제 등 유연한 과금 옵션과 함께 제공합니다. Cubence는 CC Switch 사용자에게 특별 할인을 제공합니다. <a href="https://cubence.com/signup?code=CCSWITCH&source=ccs">이 링크</a>로 가입하고 충전할 때 "CCSWITCH" 프로모션 코드를 입력하면 모든 충전에서 10% 할인을 받을 수 있습니다!</td>
 </tr>
@@ -224,11 +229,6 @@ TeamoRouter는 통합 청구, 팀 관리, BYOK, 스마트 라우팅, 사용량 �
 <tr>
 <td width="180"><a href="https://crazyrouter.com/register?aff=OZcm&ref=cc-switch"><img src="assets/partners/logos/crazyrouter.png" alt="Crazyrouter" width="150"></a></td>
 <td>이 프로젝트를 후원해 주신 Crazyrouter에 감사드립니다! Crazyrouter는 고성능 AI API 통합 플랫폼으로, API 키 하나로 Claude Code, Codex, Gemini CLI 등을 포함한 300개 이상의 모델을 사용할 수 있습니다. 모든 모델이 공식 가격의 55%이며 자동 장애 조치, 스마트 라우팅, 무제한 동시성을 제공합니다. Crazyrouter는 CC Switch 사용자에게 전용 혜택을 제공합니다. <a href="https://crazyrouter.com/register?aff=OZcm&ref=cc-switch">이 링크</a>로 가입한 뒤 고객 지원에 문의하여 <strong>$2 무료 크레딧</strong>을 받고, 첫 충전 시 프로모션 코드 `CCSWITCH`를 입력하면 추가로 <strong>30% 보너스 크레딧</strong>을 받을 수 있습니다! </td>
-</tr>
-
-<tr>
-<td width="180"><a href="https://www.dmxapi.cn/register?aff=bUHu"><img src="assets/partners/logos/dmx-en.jpg" alt="DMXAPI" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 DMXAPI에 감사드립니다! DMXAPI는 200곳 이상의 기업 사용자에게 글로벌 대형 모델 API 서비스를 제공합니다. API 키 하나로 전 세계 모든 모델을 사용할 수 있습니다. 즉시 세금계산서 발행, 무제한 동시성, $0.15부터 시작, 연중무휴 기술 지원 등의 기능을 제공합니다. GPT/Claude/Gemini는 모두 32% 할인, 중국 모델은 20~50% 할인, Claude Code 전용 모델은 66% 할인! <a href="https://www.dmxapi.cn/register?aff=bUHu">여기에서 가입하세요</a></td>
 </tr>
 
 </table>
@@ -241,9 +241,9 @@ Claude Code, Codex, Gemini CLI 같은 AI 코딩 도구는 저마다 설정 형�
 
 **CC Switch**는 이 모든 것을 하나의 데스크톱 앱으로 모았습니다. 프리셋을 고르고 키를 입력한 뒤 한 번의 클릭으로 전환하세요. 전환 시에는 엔드포인트, 키, 모델 같은 연결 정보만 교체하므로 직접 추가한 플러그인, 훅, MCP, 주석은 그대로 유지됩니다.
 
-- **하나의 앱, 열두 가지 도구** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, Oh My Pi
+- **하나의 앱, 열아홉 가지 도구** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, DeepSeek Harness, Antigravity, Oh My Pi, GitHub Copilot CLI, WorkBuddy, CodeBuddy CLI, ZCode, Qoder CLI
 - **더 이상 수동 편집 불필요** — AWS Bedrock, NVIDIA NIM, 커뮤니티 릴레이를 포함한 90개 이상의 공급자 프리셋
-- **직접 연결, 라우팅, 통합 중 원하는 대로** — 직접 연결은 도구를 공급자에 곧바로 연결합니다. 라우팅은 요청을 내 컴퓨터를 거쳐 전달하면서 API 형식을 변환하고 자동으로 장애 조치하므로 Claude Code에서 GPT를, Codex에서 Claude를 사용할 수 있습니다. 통합은 여러 공급자의 모델을 Claude Code나 Codex의 하나의 모델 목록에 모으고, 각 요청은 선택한 모델의 공급자로 전달됩니다
+- **직접 연결, 라우팅, 통합 중 원하는 대로** — 직접 연결은 도구를 공급자에 곧바로 연결합니다. 라우팅은 요청을 내 컴퓨터를 거쳐 전달하면서 API 형식을 변환하고 자동으로 장애 조치하므로 Claude Code에서 GPT를, Codex에서 Claude를 사용할 수 있습니다. 통합은 여러 공급자의 모델을 Claude Code, Claude Desktop, Codex, Antigravity의 하나의 모델 목록에 모으고, 각 요청은 선택한 모델의 공급자로 전달됩니다
 - **MCP, Skills, 프롬프트 중앙 관리** — MCP 서버와 Skills를 한 번만 추가하고 어떤 도구에 동기화할지 선택하세요. 프롬프트는 도구별로 따로 관리됩니다
 - **읽기 쉬운 세션** — 각 도구의 세션 로그를 읽기 뷰로 바꿔 줍니다. 각 턴이 무엇을 했고, 어떤 파일이 바뀌었으며, 어느 단계가 실패했는지 한눈에 볼 수 있습니다
 - **사용량과 할당량을 한눈에** — 로컬 라우팅 없이도 토큰 사용량과 지출을 추적합니다. 남은 구독 할당량과 계정 잔액은 공급자 카드와 트레이에 바로 표시됩니다
@@ -322,11 +322,11 @@ paru -S cc-switch-bin
 
 1. **공급자 추가**: 사이드바에서 관리할 도구를 선택하고, 페이지 오른쪽 위의 "+"(공급자 추가)를 클릭 → 프리셋을 고르거나 사용자 지정 설정을 만드세요
 2. **공급자 전환**:
-   - 메인 화면: 공급자 선택 → "활성화" 클릭 (OpenCode, OpenClaw, Hermes, MiniMax Code, Kimi Code는 버튼이 "추가", Pi와 Oh My Pi는 "활성화" / "제거"입니다. 이 일곱 가지는 공존 모드 도구이므로 여러 공급자를 동시에 추가할 수 있습니다)
-   - 시스템 트레이: 도구마다 "이름 · 모드 · 공급자 · 할당량" 한 줄이 표시되며, 하위 메뉴에서 공급자 이름을 클릭해 전환합니다 (Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build)
-3. **적용 방법**: Claude Code는 재시작이 필요 없습니다. Codex, Gemini CLI, Grok Build는 터미널 또는 CLI 도구를 다시 시작하세요. Claude Desktop은 앱 자체를 다시 시작하세요 (자주 묻는 질문 참고)
+   - 메인 화면: 공급자 선택 → "활성화" 클릭 (공존 모드 도구는 버튼이 "추가" / "제거", Pi와 Oh My Pi는 "활성화" / "제거"이며, 여러 공급자를 동시에 추가할 수 있습니다. 어떤 도구가 공존 모드인지는 아래 기능 표를 참고하세요)
+   - 시스템 트레이: 도구마다 한 줄이 표시됩니다 (전환 모드 도구는 "이름 · 모드 · 공급자 · 할당량", 공존 모드 도구는 추가된 공급자 수). 하위 메뉴에서 공급자 이름을 클릭하면 전환 모드 도구는 그 공급자로 전환되고, 공존 모드 도구는 그 공급자가 추가됩니다 (제거는 메인 화면에서 합니다)
+3. **적용 방법**: Claude Code는 재시작이 필요 없습니다. Codex, Gemini CLI, Grok Build는 터미널 또는 CLI 도구를 다시 시작하세요. Antigravity는 새로 실행한 `agy`에 바로 적용되고, 데스크톱 앱은 다시 시작해야 합니다. Claude Desktop은 앱 자체를 다시 시작하세요 (자주 묻는 질문 참고)
 4. **공식 로그인으로 돌아가기**: 목록의 기본 제공 공식 공급자(예: "Claude Official")로 전환하고 도구를 다시 시작한 뒤, 해당 도구의 로그인/OAuth 절차를 따르세요
-5. **라우팅 및 통합 (선택 사항)**: Claude Code, Codex, Gemini CLI, Grok Build 페이지 상단에는 "직접 연결" / "라우팅" 탭이 있고, Claude Code와 Codex에는 "통합"도 있습니다. 탭을 클릭하는 것은 보는 화면만 바꿀 뿐 설정에는 영향을 주지 않습니다. 실제로 전환하려면 페이지에서 "라우팅 시작" 또는 "통합 모드로 전환"을 클릭하고, 되돌아가려면 "직접 연결로 돌아가기"를 클릭하세요. 라우팅은 Claude Code에서 OpenAI나 Gemini 형식 공급자를, Codex에서 Claude를 사용할 때 쓰고, 통합은 여러 공급자의 모델을 하나의 모델 목록에 섞을 때 사용합니다
+5. **라우팅 및 통합 (선택 사항)**: Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, Antigravity 페이지 상단에는 "직접 연결" / "라우팅" 탭이 있고, 그중 Claude Code, Claude Desktop, Codex, Antigravity에는 "통합"도 있습니다. 탭을 클릭하는 것은 보는 화면만 바꿀 뿐 설정에는 영향을 주지 않습니다. 실제로 전환하려면 페이지에서 "라우팅 시작" 또는 "통합 모드로 전환"을 클릭하고, 되돌아가려면 "직접 연결로 돌아가기"를 클릭하세요. 라우팅은 Claude Code에서 OpenAI나 Gemini 형식 공급자를, Codex에서 Claude를 사용할 때 쓰고, 통합은 여러 공급자의 모델을 하나의 모델 목록에 섞을 때 사용합니다
 6. **도구 관리**: 사이드바의 "앱" 페이지에서 각 AI 코딩 도구의 버전, 설치 위치, 출처를 한곳에서 볼 수 있으며, 설치, 업그레이드, 전체 업그레이드를 하고 사이드바에 표시할 도구를 선택할 수 있습니다
 
 ### MCP, 프롬프트, Skills, 프로젝트, 세션
@@ -336,9 +336,9 @@ paru -S cc-switch-bin
 - **Skills**: 사이드바에서 "스킬" 클릭 → "스킬 살펴보기" → skills.sh를 검색하거나 GitHub 저장소 탐색 → 지원되는 도구에 원클릭 설치
 - **프로젝트**: 먼저 "설정 → 일반"에서 "프로젝트 전환기 표시"를 켠 다음, Claude Code, Claude Desktop 또는 Codex 페이지 상단의 프로젝트 전환기를 열고 → "새 프로젝트"로 현재 설정을 저장하세요. 이후 전환기에서 선택하면 전체 구성을 한 번에 바꿀 수 있습니다
 - **세션**: 사이드바에서 "세션" 클릭 → 대화 기록을 둘러보고 검색하거나, 읽기 뷰를 열거나, 각 도구의 세션을 복원합니다
-- **계정**: 사이드바의 "인증 센터"를 클릭해 GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code 계정에 로그인하고 구독을 공급자로 사용하세요. Kimi Code는 여러 공식 계정을 지원하며, 각 계정은 별도의 자격 증명과 네이티브 공급자를 가집니다. 첫 로그인은 Kimi의 네이티브 기본 자격 증명 슬롯을 사용합니다. 로그인, 재인증, 로그아웃은 여기에서 관리합니다. 네이티브 설정에 아직 남아 있는 공식 Kimi OAuth 노드는 공급자 페이지에서 보호되며, 저장된 프로필은 네이티브 노드를 제거한 뒤에 삭제할 수 있습니다.
+- **계정**: 사이드바의 "인증 센터"를 클릭해 Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, DeepSeek Harness, Antigravity, WorkBuddy, CodeBuddy, Qoder 계정 로그인을 관리하고 구독을 공급자로 사용하세요. Kimi Code는 여러 공식 계정을 지원하며, 각 계정은 별도의 자격 증명과 네이티브 공급자를 가집니다. 첫 로그인은 Kimi의 네이티브 기본 자격 증명 슬롯을 사용합니다. 로그인, 재인증, 로그아웃은 여기에서 관리합니다. 네이티브 설정에 아직 남아 있는 공식 Kimi OAuth 노드는 공급자 페이지에서 보호되며, 저장된 프로필은 네이티브 노드를 제거한 뒤에 삭제할 수 있습니다.
 
-> **참고**: 처음 실행하면 CC Switch가 기존 Claude Code, Codex, Gemini CLI, Grok Build 설정을 `default`라는 공급자로 자동 가져오고, 이 도구들과 Claude Desktop 각각에 공식 공급자를 추가하므로 기존 설정이 사라지지 않습니다.
+> **참고**: 처음 실행하면 CC Switch가 기존 Claude Code, Codex, Gemini CLI, Grok Build, Antigravity 설정을 `default`라는 공급자로 자동 가져오고, 이 도구들과 Claude Desktop 각각에 공식 공급자를 추가하므로 기존 설정이 사라지지 않습니다.
 
 모든 기능의 자세한 안내는 **[사용자 매뉴얼](docs/user-manual/en/README.md)**을 확인하세요. 공급자 관리, MCP/프롬프트/Skills, 로컬 라우팅 및 장애 조치 등을 다룹니다.
 
@@ -348,25 +348,33 @@ paru -S cc-switch-bin
 
 ### 도구별 지원 기능
 
-| 도구 | 공급자 | 로컬 라우팅 | 통합 | 트레이 전환 | MCP | Skills | 프롬프트 | 세션 | 사용량 통계 |
+| 도구 | 공급자 | 로컬 라우팅 | 통합 | 트레이 | MCP | Skills | 프롬프트 | 세션 | 사용량 통계 |
 | --- | --- | :---: | :---: | :---: | :---: | :---: | --- | :---: | :---: |
-| Claude Code | 전환 | ✓ | ✓ | ✓ | ✓ | ✓ | CLAUDE.md | ✓ | ✓ |
-| Claude Desktop | 전환 | 모델 매핑만 | – | ✓ | – | – | – | – | 모델 매핑만 |
-| Codex | 전환 | ✓ | ✓ | ✓ | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| Gemini CLI | 전환 | ✓ | – | ✓ | ✓ | ✓ | GEMINI.md | ✓ | ✓ |
-| Grok Build | 전환 | ✓ | – | ✓ | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| OpenCode | 공존 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| OpenClaw | 공존 | – | – | – | – | – | 워크스페이스 편집기 | ✓ | – |
-| Hermes | 공존 | – | – | – | ✓ | ✓ | 메모리 | ✓ | – |
-| Pi | 공존 | – | – | – | ✓ | ✓ | AGENTS.md, SYSTEM.md, 프롬프트 템플릿 | ✓ | ✓ |
-| MiniMax Code | 공존 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| Kimi Code | 공존 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
-| Oh My Pi | 공존 | – | – | – | ✓ | ✓ | AGENTS.md | ✓ | – |
+| Claude Code | 전환 | ✓ | ✓ | 전환 | ✓ | ✓ | CLAUDE.md | ✓ | ✓ |
+| Claude Desktop | 전환 | ✓ | ✓ | 전환 | – | – | – | – | 라우팅 시 |
+| Codex | 전환 | ✓ | ✓ | 전환 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Gemini CLI | 전환 | ✓ | – | 전환 | ✓ | ✓ | GEMINI.md | ✓ | ✓ |
+| Grok Build | 전환 | ✓ | – | 전환 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| OpenCode | 공존 | – | – | 추가 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| OpenClaw | 공존 | – | – | 추가 | – | – | 워크스페이스 편집기 | ✓ | – |
+| Hermes | 공존 | – | – | 추가 | ✓ | ✓ | SOUL.md, 메모리 | ✓ | – |
+| Pi | 공존 | – | – | 추가 | ✓ | ✓ | AGENTS.md, SYSTEM.md, 프롬프트 템플릿 | ✓ | ✓ |
+| MiniMax Code | 공존 | – | – | 추가 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Kimi Code | 공존 | – | – | 추가 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| DeepSeek Harness | 공존 | – | – | 추가 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Antigravity | 전환 | ✓ | ✓ | 전환 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Oh My Pi | 공존 | – | – | 추가 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| GitHub Copilot CLI | 공존 / 터미널 열기 | – | – | 추가 | ✓ | ✓ | copilot-instructions.md | ✓ | ✓ |
+| WorkBuddy | 공존 | – | – | 추가 | ✓ | ✓ | MEMORY.md | ✓ | ✓ |
+| CodeBuddy CLI | 공존 | – | – | 추가 | ✓ | ✓ | CODEBUDDY.md | ✓ | ✓ |
+| ZCode | 공존 | – | – | 추가 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
+| Qoder CLI | 공존 | – | – | 추가 | ✓ | ✓ | AGENTS.md | ✓ | ✓ |
 
-- **전환**: 한 번에 하나의 공급자만 활성화됩니다. **공존**: 여러 공급자가 동시에 도구 자체의 설정에 기록되며, 도구 안에서 하나를 선택합니다.
-- **로컬 라우팅**: CC Switch가 내 컴퓨터에서 요청을 전달하고 API 형식을 변환합니다. 아래 [로컬 라우팅 및 장애 조치](#로컬-라우팅-및-장애-조치)를 참고하세요. Claude Desktop 공급자는 "직접 연결" 또는 "모델 매핑"을 사용할 수 있으며, "모델 매핑"에서는 요청이 로컬 라우팅을 거칩니다.
+- **전환**: 한 번에 하나의 공급자만 활성화됩니다. **공존**: 여러 공급자가 동시에 도구 자체의 설정에 기록되며, 도구 안에서 하나를 선택합니다. GitHub Copilot CLI의 자체 모델 카드(BYOK)는 공존 방식이고, 공식 로그인 카드는 터미널 열기만 가능합니다. 이 카드는 도구 설정에 기록하지 않으며, 카드에서 연 터미널이 이 카드의 설정으로 도구를 실행합니다.
+- **로컬 라우팅**: CC Switch가 내 컴퓨터에서 요청을 전달하고 API 형식을 변환합니다. 아래 [로컬 라우팅 및 장애 조치](#로컬-라우팅-및-장애-조치)를 참고하세요. Claude Desktop에도 직접 연결 / 라우팅 두 가지 모드가 있으며 같은 로컬 라우팅을 거치지만 장애 조치는 하지 않습니다. "모델 매핑" 공급자(Claude가 아닌 모델)는 라우팅 모드에서만 사용할 수 있습니다.
 - **통합**: 여러 공급자의 모델을 하나의 모델 목록에 모으고, 각 요청을 선택한 모델의 공급자로 보냅니다. 아래 [통합 모드](#통합-모드)를 참고하세요.
-- **세션**: 대화 기록을 둘러보고 검색하며, 읽기 뷰를 열고, 재개 명령을 복사해 대화를 이어갈 수 있습니다 (OpenClaw와 Hermes 세션 재개는 아직 지원되지 않습니다). Hermes는 최근 세션 500개만 표시합니다.
+- **트레이**: 전환 모드 도구는 트레이에서 공급자를 전환하고, 공존 모드 도구는 트레이에서 공급자를 추가합니다. 제거는 메인 화면에서 합니다.
+- **세션**: 대화 기록을 둘러보고 검색하며, 읽기 뷰를 열고, 재개 명령을 복사해 대화를 이어갈 수 있습니다 (OpenClaw, Hermes, DeepSeek Harness, WorkBuddy, ZCode 세션 재개는 아직 지원되지 않습니다). Hermes는 최근 세션 500개만 표시합니다.
 - **사용량 통계**: 로컬 라우팅을 쓰지 않을 때는 각 도구의 로컬 세션 로그에서 사용량을 수집하며, 로컬 라우팅을 거친 요청도 함께 집계됩니다.
 - Claude Desktop 페이지에서 여는 MCP, Skills, 프롬프트, 세션 패널은 Claude Code에 적용됩니다.
 
@@ -375,16 +383,16 @@ paru -S cc-switch-bin
 - **90개 이상의 공급자 프리셋** — 프리셋을 고르고 키를 입력해 공급자를 추가하거나, 사용자 지정 설정을 만드세요. 추가 패널에서는 이름(중국어 이름 포함)과 도메인으로 검색할 수 있고, 한 벤더의 서로 다른 요금제와 지역은 한 줄로 합쳐집니다
 - **핵심 필드만 교체** — 전환 시 엔드포인트, 키, 모델 같은 연결 정보만 교체하며, 플러그인, 훅, MCP, 직접 추가한 설정, 주석은 그대로 유지됩니다. 편집기에는 전환 후 설정 파일이 어떤 모습이 될지 표시되며, CC Switch는 각 설정 파일을 처음 다시 쓰기 전에 자동으로 백업합니다
 - **프로젝트** — Claude Code 또는 Codex의 현재 공급자, MCP, Skills, 프롬프트 파일을 프로젝트로 저장하고(Claude Desktop은 공급자만 저장), 페이지 상단의 프로젝트 전환기나 트레이에서 한 번의 클릭으로 전체 구성을 전환하세요. 다른 프로젝트로 전환하면 현재 상태가 이전 프로젝트에 자동으로 저장됩니다. 프로젝트 전환기는 기본적으로 숨겨져 있으며, "설정 → 일반"에서 "프로젝트 전환기 표시"를 켜세요
-- **계정 (베타)** — 사이드바의 "인증 센터"에서 여러 GitHub Copilot, ChatGPT, xAI (Grok) 계정에 로그인하고, 그 구독을 Claude Code, Claude Desktop, Codex의 공급자로 사용하세요 (Codex의 OpenAI Official을 제외한 모든 항목은 라우팅 모드로 사용해야 합니다). 공식 클라이언트 밖에서 구독을 사용하면 벤더의 서비스 약관을 위반할 수 있으니 위험은 직접 판단하세요
+- **계정 (베타)** — 사이드바의 "인증 센터"에서 여러 Claude, GitHub Copilot, ChatGPT, xAI (Grok), Kimi Code, Antigravity, WorkBuddy, CodeBuddy, Qoder 계정과 DeepSeek Harness 공식 로그인(단일 계정)에 로그인하고, 그 구독을 공급자로 사용하세요 (Claude Code, Claude Desktop, Codex에서 리버스 프록시로 쓰는 Copilot, Codex OAuth, xAI OAuth 카드는 라우팅 모드로 사용해야 합니다). 공식 클라이언트 밖에서 구독을 사용하면 벤더의 서비스 약관을 위반할 수 있으니 위험은 직접 판단하세요
 - **Claude Desktop용 서드파티 공급자** — Anthropic 호환 엔드포인트에 직접 연결하세요. Claude가 아닌 모델은 "모델 매핑"을 선택해 Sonnet, Opus, Haiku 같은 등급을 로컬 라우팅을 통해 공급자의 실제 모델에 매핑합니다
 - **범용 공급자** — 하나의 설정을 Claude Code, Codex, Gemini CLI에 동기화합니다
-- 원클릭 전환, 시스템 트레이 빠른 전환 (Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build), 드래그 앤 드롭 정렬, 가져오기/내보내기
+- 원클릭 전환, 시스템 트레이 빠른 전환 (전환 모드 도구는 공급자 전환, 공존 모드 도구는 공급자 추가), 드래그 앤 드롭 정렬, 가져오기/내보내기
 
 ### 로컬 라우팅 및 장애 조치
 
-- **API 형식 변환** — 로컬 라우팅은 Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, Gemini Native 간에 요청을 변환합니다. Claude Code와 Claude Desktop은 OpenAI나 Gemini 형식 공급자를, Codex와 Grok Build는 Chat Completions나 Anthropic Messages 공급자를 사용할 수 있습니다
-- **도구별 토글** — Claude Code, Codex, Gemini CLI, Grok Build는 각각 따로 라우팅 모드에 들어갈 수 있습니다. 페이지 상단의 "라우팅" 탭에서 "라우팅 시작"을 클릭하세요. 라우팅 모드에서는 공급자를 전환하면 이후 요청부터 즉시 적용됩니다 (전환으로 모델이 바뀌면 Codex, Gemini CLI, Grok Build는 재시작이 필요할 수 있습니다). CC Switch를 종료하면 먼저 직접 연결 설정을 다시 기록하고, 다음 실행 시 다시 연결합니다
-- **자동 장애 조치** — 도구별로 장애 조치 큐를 설정하세요. 요청이 실패하면 CC Switch가 큐의 다음 공급자로 자동으로 넘어가며, 서킷 브레이커와 공급자 상태 모니터링이 뒷받침합니다
+- **API 형식 변환** — 로컬 라우팅은 Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, Gemini Native 간에 요청을 변환합니다. Claude Code와 Claude Desktop은 OpenAI나 Gemini 형식 공급자를, Codex와 Grok Build는 Chat Completions, Anthropic Messages, Gemini Native 공급자를 사용할 수 있습니다
+- **도구별 토글** — Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, Antigravity는 각각 따로 라우팅 모드에 들어갈 수 있습니다. 페이지 상단의 "라우팅" 탭에서 "라우팅 시작"을 클릭하세요. 라우팅 모드에서는 공급자를 전환하면 이후 요청부터 즉시 적용됩니다 (전환으로 모델이 바뀌면 Codex, Gemini CLI, Grok Build는 재시작이 필요할 수 있고, Claude Desktop과 Antigravity 데스크톱 앱은 다시 시작해야 새 모델 목록이 보입니다). CC Switch를 종료하면 먼저 직접 연결 설정을 다시 기록하고, 다음 실행 시 다시 연결합니다 (Claude Desktop은 예외입니다. 시작할 때만 설정을 읽으므로 라우팅 설정이 그대로 유지되니, 사용하는 동안 CC Switch를 계속 실행해 두세요)
+- **자동 장애 조치** — 도구별로 장애 조치 큐를 설정하세요 (Claude Desktop 제외). 요청이 실패하면 CC Switch가 큐의 다음 공급자로 자동으로 넘어가며, 서킷 브레이커와 공급자 상태 모니터링이 뒷받침합니다
 - **정류기** — 일부 업스트림이 처리하지 못하는 특정 요청을 자동으로 고칩니다 (예: Thinking 서명, 이미지를 지원하지 않을 때의 폴백)
 - 공식 공급자(예: Claude Official)는 로컬 라우팅을 거칠 수 없습니다 (Codex의 OpenAI Official 제외)
 - 라우팅 서비스의 상태, 수신 주소, 장애 조치 설정은 모두 "설정 → 로컬 라우팅"에 있습니다
@@ -392,15 +400,15 @@ paru -S cc-switch-bin
 
 ### 통합 모드
 
-- **하나의 모델 목록, 여러 공급자** — Claude Code 또는 Codex 페이지에서 "통합"으로 전환하고 공급자 몇 개를 추가하면, 그 모델들이 모두 클라이언트의 모델 선택기에 나타납니다. 각 요청은 선택한 모델의 공급자로 전달되므로 CC Switch에서 전환할 필요가 없습니다
-- **언제든 추가하고 제거** — 공급자 카드에서 "추가" 또는 "제거"를 클릭한 다음 공급자 하나를 기본값으로 선택하세요. 통합 모델을 지정하지 않은 요청은 기본 공급자로 갑니다. Codex의 OpenAI Official은 기본 공급자로만 사용할 수 있으며, Claude 공식 구독은 현재 통합에서 지원되지 않습니다
-- **참고** — 통합 모드는 장애 조치를 제공하지 않습니다. Claude Code는 버전 2.1.243 이상이 필요합니다. 통합 목록이 바뀌면 Codex는 재시작이 필요하지만 Claude Code는 필요 없습니다. 세션 중에 모델을 바꾸면 새 모델이 프롬프트 캐시를 다시 만들어야 하므로 첫 턴의 비용이 조금 더 듭니다
+- **하나의 모델 목록, 여러 공급자** — Claude Code, Claude Desktop, Codex 또는 Antigravity 페이지에서 "통합"으로 전환하고 공급자 몇 개를 추가하면, 그 모델들이 모두 클라이언트의 모델 선택기에 나타납니다. 각 요청은 선택한 모델의 공급자로 전달되므로 CC Switch에서 전환할 필요가 없습니다
+- **언제든 추가하고 제거** — 공급자 카드에서 "추가" 또는 "제거"를 클릭한 다음 공급자 하나를 기본값으로 선택하세요. 통합 모델을 지정하지 않은 요청은 기본 공급자로 갑니다. Codex의 OpenAI Official은 기본 공급자로만 사용할 수 있으며, Claude 공식 구독은 현재 통합에서 지원되지 않습니다. Antigravity는 기본 공급자와 같은 프로토콜을 쓰는 공급자만 받습니다
+- **참고** — 통합 모드는 장애 조치를 제공하지 않습니다. Claude Code는 버전 2.1.243 이상이 필요합니다. 통합 목록이 바뀌면 Codex, Claude Desktop, Antigravity는 재시작이 필요하지만 Claude Code는 필요 없습니다. 세션 중에 모델을 바꾸면 새 모델이 프롬프트 캐시를 다시 만들어야 하므로 첫 턴의 비용이 조금 더 듭니다
 - 통합 모드의 설계는 상당 부분 [opencodex](https://github.com/lidge-jun/opencodex)를 참고했습니다. 작성자와 기여자 여러분께 감사드립니다
 - 문서: [통합 모드 매뉴얼](docs/user-manual/en/4-proxy/4.6-aggregation.md) · [그림으로 보는 가이드 (중국어)](docs/guides/aggregation-mode-guide-zh.md)
 
 ### MCP, 프롬프트, Skills
 
-- **통합 MCP 패널** — 모든 MCP 서버를 한곳에서 관리하고, 각각을 어떤 도구에 동기화할지 선택하며(Claude Code, Codex, Gemini CLI, Grok Build, OpenCode, Hermes, Pi, MiniMax Code, Kimi Code, Oh My Pi), 각 도구의 기존 설정을 가져오고, Deep Link로 가져올 수 있습니다
+- **통합 MCP 패널** — 모든 MCP 서버를 한곳에서 관리하고, 각각을 어떤 도구에 동기화할지 선택하며(Claude Desktop과 OpenClaw를 제외한 모든 도구), 각 도구의 기존 설정을 가져오고, Deep Link로 가져올 수 있습니다
 - **프롬프트** — Markdown 편집기를 갖춘 도구별 프롬프트 라이브러리입니다. 프롬프트를 활성화하면 해당 도구의 프롬프트 파일(CLAUDE.md / AGENTS.md / GEMINI.md)에 기록되며, 파일의 기존 내용은 먼저 라이브러리에 저장되므로 아무것도 사라지지 않습니다. Pi는 SYSTEM.md, APPEND_SYSTEM.md, 프롬프트 템플릿도 편집할 수 있습니다
 - **Skills** — skills.sh를 검색하거나 GitHub 저장소 또는 ZIP 파일에서 원클릭으로 설치하고, 업데이트를 확인해 한 번에 모두 업데이트하세요. 각 도구에 자동으로, 심볼릭 링크로만, 또는 복사로만 동기화할 수 있으며, 원하면 `~/.agents/skills`에 저장할 수도 있습니다
 - 세 패널 모두 검색을 지원하고, MCP와 Skills는 도구별로 한 번에 모두 켜거나 끌 수도 있습니다. 공급자, MCP 서버, 프롬프트는 콘텐츠 영역에서 전체 페이지로 편집하며, 저장하지 않은 변경 사항이 있으면 나가기 전에 경고합니다
@@ -431,7 +439,7 @@ paru -S cc-switch-bin
 <details>
 <summary><strong>CC Switch는 어떤 AI 도구를 지원하나요?</strong></summary>
 
-CC Switch는 열두 가지 도구를 지원합니다: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **Oh My Pi**. 각 도구에는 전용 공급자 프리셋과 설정 관리가 있으며, 각각이 무엇을 지원하는지는 [도구별 지원 기능](#도구별-지원-기능)을 참고하세요.
+CC Switch는 열아홉 가지 도구를 지원합니다: **Claude Code**, **Claude Desktop**, **Codex**, **Gemini CLI**, **Grok Build**, **OpenCode**, **OpenClaw**, **Hermes**, **Pi**, **MiniMax Code**, **Kimi Code**, **DeepSeek Harness**, **Antigravity**, **Oh My Pi**, **GitHub Copilot CLI**, **WorkBuddy**, **CodeBuddy CLI**, **ZCode**, **Qoder CLI**. 각 도구에는 전용 공급자 프리셋과 설정 관리가 있으며, 각각이 무엇을 지원하는지는 [도구별 지원 기능](#도구별-지원-기능)을 참고하세요.
 
 </details>
 
@@ -442,9 +450,10 @@ CC Switch는 열두 가지 도구를 지원합니다: **Claude Code**, **Claude 
 
 - **Claude Code**: 공급자 데이터의 핫 스위칭을 지원하므로 재시작이 필요 없습니다.
 - **Codex, Gemini CLI, Grok Build**: 변경 사항을 적용하려면 터미널 또는 CLI 도구를 다시 시작하세요 (전환 후 CC Switch가 알려 줍니다). 라우팅 모드에서는 요청이 즉시 새 공급자로 가지만, 전환으로 모델이 바뀌면 세 도구 모두 재시작이 필요할 수 있습니다.
-- **통합 모드**: Claude Code의 통합 모델 변경은 즉시 적용됩니다. Codex는 통합에 들어가거나 나올 때, 그리고 통합 모델 목록을 바꿀 때 모두 완전한 재시작이 필요합니다. 다음 항목을 참고하세요.
-- **Claude Desktop**: Claude Desktop을 완전히 종료한 뒤 다시 여세요. "모델 매핑"을 사용할 때는 CC Switch도 계속 실행해 두어야 합니다.
-- **OpenCode, OpenClaw, Hermes, Pi, MiniMax Code, Kimi Code, Oh My Pi**: 공존 모드 도구입니다. "추가"(Pi와 Oh My Pi는 "활성화")를 클릭하면 공급자가 다른 공급자와 함께 도구 자체의 설정에 기록되며, 원하는 모델은 도구 안에서 선택합니다. Kimi Code는 공급자의 모델을 선택하는 "전환" 버튼도 제공하며, 주 모델이나 보조 모델로 아직 참조되는 모델은 제거할 수 없습니다. 설정과 계정에 관한 자세한 내용은 [Kimi Code 연동 가이드](docs/kimi-code-integration-zh.md)(중국어)를 참고하세요.
+- **Antigravity**: 새로 실행한 `agy`에는 바로 적용됩니다. Antigravity 데스크톱 앱은 시작할 때만 설정을 읽으므로 다시 시작하세요.
+- **통합 모드**: Claude Code의 통합 모델 변경은 즉시 적용됩니다. Codex는 통합에 들어가거나 나올 때, 그리고 통합 모델 목록을 바꿀 때 모두 완전한 재시작이 필요합니다. 다음 항목을 참고하세요. Claude Desktop과 Antigravity도 다시 시작해야 새 모델 목록이 보입니다.
+- **Claude Desktop**: Claude Desktop을 완전히 종료한 뒤 다시 여세요. 라우팅 모드를 사용할 때는 CC Switch도 계속 실행해 두어야 합니다.
+- **공존 모드 도구**(OpenCode, OpenClaw, Hermes, Pi 등 [도구별 지원 기능](#도구별-지원-기능)에서 "공존"으로 표시된 도구): "추가"(Pi와 Oh My Pi는 "활성화")를 클릭하면 공급자가 다른 공급자와 함께 도구 자체의 설정에 기록되며, 원하는 모델은 도구 안에서 선택합니다. Kimi Code는 공급자의 모델을 선택하는 "전환" 버튼도 제공하며, 주 모델이나 보조 모델로 아직 참조되는 모델은 제거할 수 없습니다. 설정과 계정에 관한 자세한 내용은 [Kimi Code 연동 가이드](docs/kimi-code-integration-zh.md)(중국어)를 참고하세요.
 
 </details>
 
@@ -464,7 +473,7 @@ Claude Code는 영향을 받지 않습니다. 통합 모델 변경은 즉시 적
 <details>
 <summary><strong>공급자를 전환하면 플러그인, 훅 또는 다른 설정이 바뀌나요?</strong></summary>
 
-아니요. Claude Code, Codex, Gemini CLI, Grok Build의 공급자를 전환할 때 CC Switch는 설정 파일의 **핵심 필드**만 교체합니다. 엔드포인트, 키, 모델 이름, API 프로토콜(Codex는 추론 수준, Gemini CLI는 인증 방식 포함)과, 공급자에 속하는 몇 가지 호환성 옵션(예: Claude Code의 "Artifact Tool 비활성화"와 컨텍스트 윈도우)이 해당합니다. 플러그인, 훅, 권한, MCP, 직접 추가한 환경 변수, 주석, 서식은 모두 그대로 유지되며 모든 공급자에 적용됩니다.
+아니요. Claude Code, Codex, Gemini CLI, Grok Build, Antigravity의 공급자를 전환할 때 CC Switch는 설정 파일의 **핵심 필드**만 교체합니다. 엔드포인트, 키, 모델 이름, API 프로토콜(Codex는 추론 수준, Gemini CLI는 인증 방식 포함)과, 공급자에 속하는 몇 가지 호환성 옵션(예: Claude Code의 "Artifact Tool 비활성화"와 컨텍스트 윈도우)이 해당합니다. 플러그인, 훅, 권한, MCP, 직접 추가한 환경 변수, 주석, 서식은 모두 그대로 유지되며 모든 공급자에 적용됩니다.
 
 이 공유 설정은 도구 자체에서 바꾸거나 설정 파일을 직접 편집해서 바꿀 수 있습니다. CC Switch에서 어떤 공급자든 편집할 수도 있습니다. 편집기에는 "이 공급자로 전환한 뒤 설정 파일이 어떤 모습이 될지"가 표시됩니다. 저장하면 핵심 필드는 그 공급자에 저장되고, 그 밖의 모든 변경은 설정 파일에 기록되어 모든 공급자에 적용됩니다.
 
@@ -486,7 +495,7 @@ Claude Code는 영향을 받지 않습니다. 통합 모델 변경은 즉시 적
 
 CC Switch는 "최소 침습" 설계 원칙을 따릅니다. 앱을 삭제하더라도 도구는 계속 정상적으로 동작합니다.
 
-그래서 한 번에 하나의 공급자를 사용하는 도구(Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build)는 항상 하나의 설정이 사용 중이어야 합니다. 모든 설정을 삭제하면 해당 도구를 쓸 수 없게 되기 때문이며, 삭제하려면 먼저 다른 공급자로 전환하세요. 마찬가지로 통합 모드의 기본 공급자는 제거할 수 없으므로 먼저 다른 공급자를 기본값으로 지정하세요. 공존 모드 도구(OpenCode, OpenClaw, Hermes, Pi, MiniMax Code)는 이 제한이 없으며 어떤 공급자든 바로 삭제할 수 있습니다. 자주 쓰지 않는 도구는 "앱" 페이지에서 사이드바에서 숨길 수 있습니다. 공식 로그인으로 돌아가는 방법은 다음 질문을 참고하세요.
+그래서 한 번에 하나의 공급자를 사용하는 도구(Claude Code, Claude Desktop, Codex, Gemini CLI, Grok Build, Antigravity)는 항상 하나의 설정이 사용 중이어야 합니다. 모든 설정을 삭제하면 해당 도구를 쓸 수 없게 되기 때문이며, 삭제하려면 먼저 다른 공급자로 전환하세요. 마찬가지로 통합 모드의 기본 공급자는 제거할 수 없으므로 먼저 다른 공급자를 기본값으로 지정하세요. OpenCode, OpenClaw, Hermes, Pi, MiniMax Code 등 공존 모드 도구는 이 제한이 없으며 어떤 공급자든 바로 삭제할 수 있습니다. 자주 쓰지 않는 도구는 "앱" 페이지에서 사이드바에서 숨길 수 있습니다. 공식 로그인으로 돌아가는 방법은 다음 질문을 참고하세요.
 
 </details>
 
@@ -508,7 +517,7 @@ Codex의 경우 CC Switch 안에서 "Sign in with ChatGPT"로 여러 ChatGPT 계
 
 사이드바 "사용량"의 요청 로그에서 각 요청의 "요청한 모델 → 실제 모델"을 확인할 수 있습니다.
 
-라우팅 모드에서 전환은 라우팅이 사용하는 공급자를 바꿉니다. 라우팅에 들어가기 전에 사용하던 공급자는 그대로 유지되며 카드에 "직접 연결"로 표시됩니다. "직접 연결로 돌아가기"를 클릭하면 설정 파일이 이 직접 연결 공급자의 구성으로 다시 기록됩니다. CC Switch를 종료할 때도 먼저 직접 연결 공급자를 다시 기록하며, 다음에 CC Switch를 시작하면 다시 연결됩니다.
+라우팅 모드에서 전환은 라우팅이 사용하는 공급자를 바꿉니다. 라우팅에 들어가기 전에 사용하던 공급자는 그대로 유지되며 카드에 "직접 연결"로 표시됩니다. "직접 연결로 돌아가기"를 클릭하면 설정 파일이 이 직접 연결 공급자의 구성으로 다시 기록됩니다. CC Switch를 종료할 때도 먼저 직접 연결 공급자를 다시 기록하며, 다음에 CC Switch를 시작하면 다시 연결됩니다. 단, Claude Desktop은 시작할 때만 설정을 읽으므로 CC Switch를 종료해도 라우팅 설정이 그대로 유지됩니다.
 
 </details>
 
@@ -517,7 +526,7 @@ Codex의 경우 CC Switch 안에서 "Sign in with ChatGPT"로 여러 ChatGPT 계
 
 네, 하지만 라우팅을 사용해야 합니다. 공급자를 편집할 때 "고급 옵션"의 "업스트림 형식"을 공급자의 API에 맞게 설정하세요. Chat Completions 엔드포인트만 제공하는 서비스(많은 로컬 모델 서버가 그렇습니다)는 "OpenAI Chat Completions", Responses 엔드포인트를 제공하는 서비스는 "OpenAI Responses API", Gemini는 "Gemini Native generateContent"를 선택합니다. 그런 다음 Claude Code 페이지의 "라우팅" 탭에서 "라우팅 시작"을 클릭하세요. 형식을 잘못 선택하거나 라우팅을 시작하지 않으면 보통 404 또는 405 오류가 발생합니다.
 
-반대로 Codex나 Grok Build에서 "업스트림 형식"을 "Anthropic Messages"로 선택하면 Claude 형식 공급자를 사용할 수 있으며, 이 경우에도 라우팅이 필요합니다. 자세한 내용은 [Claude Code에서 GPT 사용하기](docs/guides/claude-codex-routing-guide-en.md)와 [Codex에서 Claude 사용하기](docs/guides/codex-claude-routing-guide-en.md)를 참고하세요.
+반대로 Codex나 Grok Build에서 "업스트림 형식"을 "Chat Completions", "Anthropic Messages" 또는 "Gemini Native"로 선택하면 해당 형식의 공급자를 사용할 수 있으며, 이 경우에도 라우팅이 필요합니다. 자세한 내용은 [Claude Code에서 GPT 사용하기](docs/guides/claude-codex-routing-guide-en.md)와 [Codex에서 Claude 사용하기](docs/guides/codex-claude-routing-guide-en.md)를 참고하세요.
 
 </details>
 
@@ -538,7 +547,8 @@ Codex의 경우 CC Switch 안에서 "Sign in with ChatGPT"로 여러 ChatGPT 계
 - **백업**: `backups/` (기본적으로 24시간마다 자동 백업하며 최근 10개를 유지합니다. "설정 → 데이터 → 백업 및 복원"에서 조정할 수 있으며, 그 아래 "기타 백업"에는 다른 모든 백업의 위치와 크기가 나열되어 카테고리별로 정리할 수 있습니다)
 - **Skills**: `skills/` (설정에서 `~/.agents/skills`로 변경할 수 있음), 기본적으로 심볼릭 링크로 각 도구에 동기화되고 실패하면 복사로 대체됩니다
 - **Skill 백업**: `skill-backups/` (스킬을 제거하거나 업데이트하기 전에 자동으로 생성되며 최근 20개를 유지합니다)
-- **OAuth 로그인 자격 증명**: `copilot_auth.json`, `codex_oauth_auth.json`, `xai_oauth_auth.json`
+- **OAuth 및 계정 로그인 자격 증명**: `copilot_auth.json`, `codex_oauth_auth.json`, `xai_oauth_auth.json`, `claude_accounts.json`, `agy_accounts.json`, `kimi_accounts.json`, `qoder_accounts.json`, `codebuddy_accounts.json`, `workbuddy_accounts.json` 및 `claude-accounts/`
+- **세션 검색 인덱스**: `session-index.db` (세션 관리자의 로컬 전체 텍스트 검색 인덱스)
 - **로그**: `logs/cc-switch.log` 및 `crash.log` — 이슈를 보고할 때 첨부해 주세요
 - **기기 상태**: `live-state.json` (각 도구가 현재 직접 연결, 라우팅, 통합 중 어느 모드인지와 마지막으로 기록된 내용), `codex-login-stash.json` (서드파티 공급자로 전환할 때 따로 옮겨 둔 Codex 공식 로그인으로, 공식 공급자로 다시 전환하면 복원됩니다)
 - **원본 설정 파일**: `backups/live-first-write/` (CC Switch가 처음 다시 쓰기 전의 각 도구 설정 파일)
@@ -550,7 +560,7 @@ Codex의 경우 CC Switch 안에서 "Sign in with ChatGPT"로 여러 ChatGPT 계
 <details>
 <summary><strong>Windows에서 WSL 안의 도구는 어떻게 관리하나요?</strong></summary>
 
-CC Switch는 WSL을 자동으로 감지하지 않습니다. "설정 → 앱 설정"에서 해당 도구의 설정 디렉터리를 WSL 내부 경로(예: `\\wsl.localhost\Ubuntu\home\<user>\.claude`)로 바꾸세요. 저장하면 CC Switch가 WSL 내부의 설정을 읽고 씁니다 (Claude Code, Codex, Gemini CLI, Grok Build, OpenCode, OpenClaw, Hermes, Pi에서 지원). 이렇게 설정하면 사이드바의 "앱" 페이지도 해당 WSL 배포판에서 그 도구를 감지하고 업그레이드합니다.
+CC Switch는 WSL을 자동으로 감지하지 않습니다. "설정 → 앱 설정"에서 해당 도구의 설정 디렉터리를 WSL 내부 경로(예: `\\wsl.localhost\Ubuntu\home\<user>\.claude`)로 바꾸세요. 저장하면 CC Switch가 WSL 내부의 설정을 읽고 씁니다 (모든 도구의 설정 디렉터리를 여기서 바꿀 수 있습니다). 이렇게 설정하면 사이드바의 "앱" 페이지도 해당 WSL 배포판에서 그 도구를 감지하고 업그레이드합니다.
 
 참고: 라우팅과 통합은 설정에 주소로 `127.0.0.1`을 기록합니다. WSL2의 기본 NAT 네트워킹 모드에서는 WSL 내부의 `127.0.0.1`이 Windows의 로컬 라우팅에 닿지 못하므로, 대신 WSL을 미러드 네트워킹 모드로 전환하세요.
 
@@ -575,6 +585,17 @@ CC_SWITCH_GDK_BACKEND=wayland ./CC-Switch-*.AppImage
 ```
 
 데스크톱 아이콘으로 실행한다면 `.desktop` 파일의 `Exec=` 줄에 추가하거나(예: `env CC_SWITCH_GDK_BACKEND=wayland /path/to/AppImage`) 세션 환경에 설정하세요. 이 변수는 범용입니다. 클릭이 먹히지 않는 타일링 Wayland 컴포지터(sway/Hyprland)에서는 대신 `CC_SWITCH_GDK_BACKEND=x11`을 시도해 보세요. 설정하지 않으면 기본 동작이 유지됩니다.
+
+</details>
+
+<details>
+<summary><strong>Linux: WebView를 소프트웨어 렌더링으로 전환</strong></summary>
+
+WebKitGTK 2.54.4 이상에서 GPU 렌더링 장치를 사용할 수 있으면 CC Switch는 WebView 가속을 켜고 공유 메모리로 화면을 전송합니다. 창이 하얗게 비거나, 화면이 깨지거나, 창 크기를 조절할 때 충돌하면 CC Switch를 종료한 뒤 `CC_SWITCH_DISABLE_GPU=1`로 다시 실행하세요.
+
+```bash
+CC_SWITCH_DISABLE_GPU=1 ./CC-Switch-*.AppImage
+```
 
 </details>
 

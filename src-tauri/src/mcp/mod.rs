@@ -5,12 +5,24 @@
 //! ## 模块结构
 //!
 //! - `validation` - 服务器配置验证
+//! - `json_file` - 通用 JSON 配置文件读写辅助
+//! - `agy` - Antigravity MCP 同步和导入
 //! - `claude` - Claude MCP 同步和导入
+//! - `codebuddy` - CodeBuddy MCP 同步和导入
 //! - `codex` - Codex MCP 同步和导入（含 TOML 转换）
+//! - `copilot` - GitHub Copilot CLI MCP 同步和导入
+//! - `dsh` - DeepSeek Harness MCP 同步和导入
 //! - `gemini` - Gemini MCP 同步和导入
-//! - `opencode` - OpenCode MCP 同步和导入（含 local/remote 格式转换）
+//! - `grokbuild` - Grok Build MCP 同步和导入
 //! - `hermes` - Hermes MCP 同步和导入
-//! - `omp` - Omp MCP 同步和导入
+//! - `kimi` - Kimi Code MCP 同步和导入
+//! - `mcode` - MiniMax Code MCP 同步和导入
+//! - `omp` - Oh My Pi MCP 同步和导入
+//! - `opencode` - OpenCode MCP 同步和导入（含 local/remote 格式转换）
+//! - `pi` - Pi MCP 同步和导入
+//! - `qoder` - Qoder MCP 同步和导入
+//! - `workbuddy` - WorkBuddy MCP 同步和导入
+//! - `zcode` - ZCode MCP 同步和导入（标准 stdio 格式，直接透传）
 
 pub mod agy;
 mod claude;
@@ -36,9 +48,22 @@ pub use omp::{remove_server_from_omp, sync_single_server_to_omp};
 pub use opencode::{
     import_from_opencode, remove_server_from_opencode, sync_single_server_to_opencode,
 };
+pub use zcode::{import_from_zcode, remove_server_from_zcode, sync_single_server_to_zcode};
 
+/// 导入范围：`None` 导入文件里的全部条目，`Some` 只导入列出的名字（MCP 页勾选导入）
+pub(crate) type ImportSelection<'a> = Option<&'a std::collections::HashSet<String>>;
+
+/// 这个名字不在勾选范围里，导入时整条跳过（连「已有同名、只勾上这个应用」也不做）
+pub(crate) fn outside_selection(selection: ImportSelection<'_>, id: &str) -> bool {
+    selection.is_some_and(|ids| !ids.contains(id))
+}
+
+pub(crate) mod codebuddy;
 pub(crate) mod copilot;
 pub(crate) mod kimi;
 pub(crate) mod mcode;
 pub(crate) mod pi;
 pub(crate) mod workbuddy;
+pub(crate) mod zcode;
+
+pub mod qoder;

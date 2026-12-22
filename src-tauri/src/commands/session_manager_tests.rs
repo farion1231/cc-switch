@@ -3,6 +3,20 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
 #[test]
+fn content_search_accepts_cancellation_before_its_first_poll() {
+    let request_id = uuid::Uuid::new_v4().to_string();
+    cancel_session_content_search(request_id.clone());
+    let error = tauri::async_runtime::block_on(search_session_content(
+        "的".into(),
+        None,
+        None,
+        Some(request_id),
+    ))
+    .unwrap_err();
+    assert_eq!(error, "Session content search cancelled");
+}
+
+#[test]
 #[serial_test::serial]
 fn borrowed_session_responses_preserve_the_json_and_channel_contract() {
     let _home = crate::commands::startup_tests::TestHome::new();
@@ -69,5 +83,33 @@ fn failed_session_stream_still_sends_an_error_packet() {
     assert_eq!(
         *chunks.lock().unwrap(),
         [json!({"type":"error", "message":error})]
+    );
+}
+
+#[test]
+fn resume_command_carries_the_global_proxy() {
+    let http = "http://127.0.0.1:7890";
+    assert_eq!(
+        with_resume_proxy("claude --resume abc", Some(http)),
+        "HTTPS_PROXY='http://127.0.0.1:7890' https_proxy='http://127.0.0.1:7890' \
+         HTTP_PROXY='http://127.0.0.1:7890' http_proxy='http://127.0.0.1:7890' \
+         NO_PROXY='localhost,127.0.0.1,::1' no_proxy='localhost,127.0.0.1,::1' claude --resume abc"
+    );
+    // agy (Go) takes SOCKS5 too and needs no NO_PROXY; Node clients skip a SOCKS-only proxy
+    assert_eq!(
+        with_resume_proxy("agy --conversation=x", Some("socks5h://127.0.0.1:1080")),
+        "HTTPS_PROXY='socks5://127.0.0.1:1080' https_proxy='socks5://127.0.0.1:1080' \
+         HTTP_PROXY='socks5://127.0.0.1:1080' http_proxy='socks5://127.0.0.1:1080' \
+         agy --conversation=x"
+    );
+    assert_eq!(
+        with_resume_proxy("codex resume x", Some("socks5://127.0.0.1:1080")),
+        "codex resume x"
+    );
+    // No proxy, or one carrying credentials that would show in the terminal: unchanged
+    assert_eq!(with_resume_proxy("codex resume x", None), "codex resume x");
+    assert_eq!(
+        with_resume_proxy("codex resume x", Some("http://user:secret@127.0.0.1:7890")),
+        "codex resume x"
     );
 }

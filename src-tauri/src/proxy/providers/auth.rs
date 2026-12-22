@@ -62,6 +62,12 @@ pub enum AuthStrategy {
     /// - Header: `x-goog-api-key: <api_key>`
     Google,
 
+    /// Gemini 中转认证方式（仅 Antigravity 路由用）
+    ///
+    /// - Header: `Authorization: Bearer <api_key>`
+    /// - Header: `x-goog-api-key: <api_key>`
+    GoogleWithBearer,
+
     /// Google OAuth 认证方式
     ///
     /// - Header: `Authorization: Bearer <access_token>`
@@ -82,7 +88,7 @@ pub enum AuthStrategy {
     /// - Header: `ChatGPT-Account-Id: <account_id>` (来自 forwarder 注入)
     /// - Header: `originator: codex_cli_rs` + `version: <codex 版本>`（成对，后端按此做模型 cohort 路由）
     ///
-    /// 使用动态获取的 OpenAI access_token（通过 Device Code 流程获取）
+    /// 使用动态获取的 OpenAI access_token（通过 Browser Authorization Code 或 Device Code 流程获取）
     CodexOAuth,
 
     /// xAI OAuth（Grok API）
@@ -147,6 +153,7 @@ mod tests {
             AuthStrategy::ClaudeAuth,
             AuthStrategy::Bearer,
             AuthStrategy::Google,
+            AuthStrategy::GoogleWithBearer,
             AuthStrategy::GoogleOAuth,
             AuthStrategy::GitHubCopilot,
             AuthStrategy::CodexOAuth,

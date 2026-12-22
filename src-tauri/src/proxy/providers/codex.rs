@@ -1,13 +1,12 @@
 //! Codex (OpenAI) Provider Adapter
 //!
-//! 仅透传模式，支持直连 OpenAI API
-//!
-//! ## 客户端检测
-//! 支持检测官方 Codex 客户端 (codex_vscode, codex_cli_rs)
+//! 支持 Responses API 透传、协议转换（OpenAI Chat Completions、Anthropic Messages、
+//! Gemini Native）以及 OAuth 适配器。
 
 use super::{AuthInfo, AuthStrategy, ProviderAdapter};
 use crate::codex_config::{
     active_provider_str, extract_codex_base_url, is_anthropic_wire_api, is_chat_wire_api,
+    is_gemini_native_wire_api,
 };
 use crate::provider::{CodexChatReasoningConfig, Provider};
 use crate::proxy::error::ProxyError;
@@ -196,18 +195,52 @@ pub fn codex_provider_uses_anthropic(provider: &Provider) -> bool {
 }
 
 pub fn should_convert_codex_responses_to_anthropic(provider: &Provider, endpoint: &str) -> bool {
-    let path = endpoint
-        .split_once('?')
-        .map_or(endpoint, |(path, _query)| path);
+    is_codex_responses_endpoint(endpoint) && codex_provider_uses_anthropic(provider)
+}
 
-    matches!(
-        path,
-        "/responses" | "/v1/responses" | "/responses/compact" | "/v1/responses/compact"
-    ) && codex_provider_uses_anthropic(provider)
+/// Whether this Codex provider's real upstream speaks the Gemini Native
+/// `generateContent` protocol. Determined solely from explicit config
+/// (`apiFormat` / `wire_api`); no base_url guessing.
+pub fn codex_provider_uses_gemini_native(provider: &Provider) -> bool {
+    if let Some(api_format) = provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.api_format.as_deref())
+        .or_else(|| {
+            provider
+                .settings_config
+                .get("api_format")
+                .and_then(|v| v.as_str())
+        })
+        .or_else(|| {
+            provider
+                .settings_config
+                .get("apiFormat")
+                .and_then(|v| v.as_str())
+        })
+    {
+        return is_gemini_native_wire_api(api_format);
+    }
+
+    provider
+        .settings_config
+        .get("config")
+        .and_then(|v| v.as_str())
+        .and_then(extract_codex_wire_api_from_toml)
+        .map(|wire_api| is_gemini_native_wire_api(&wire_api))
+        .unwrap_or(false)
+}
+
+pub fn should_convert_codex_responses_to_gemini_native(
+    provider: &Provider,
+    endpoint: &str,
+) -> bool {
+    is_codex_responses_endpoint(endpoint) && codex_provider_uses_gemini_native(provider)
 }
 
 /// Whether a native-Responses Codex upstream needs Codex `namespace`/plugin
-/// tool declarations flattened before forwarding, plus xAI schema sanitization.
+/// tool declarations flattened before forwarding, plus (for xAI) schema
+/// sanitization.
 ///
 /// Codex 0.142+ emits ChatGPT-backend-private `{"type":"namespace",…}` tool
 /// shapes that strict third-party Responses gateways reject with
@@ -221,7 +254,34 @@ pub fn should_convert_codex_responses_to_anthropic(provider: &Provider, endpoint
 /// Copilot. Call only on native Responses paths, with the resolved outbound
 /// model: a Copilot card can serve both Grok and non-Grok models.
 /// See farion1231/cc-switch#6815.
+///
+/// Also covers Muse models served through an OpenCode (Zen) route: Zen
+/// accepts namespace-typed tool declarations, but its Muse backend returns
+/// function calls flattened with a dot (`mcp__x.y`) and without the
+/// `namespace` field, which Codex rejects as an unsupported call. Flattening
+/// to the `<namespace>__<child>` shape (which Zen echoes back unchanged) and
+/// restoring on the way back keeps dispatch working. Other models served by
+/// the same OpenCode route (e.g. DeepSeek) preserve namespaces natively and
+/// deliberately stay on the unflattened passthrough.
+/// See farion1231/cc-switch#10431.
 pub fn provider_needs_responses_namespace_flatten(
+    provider: &Provider,
+    outbound_model: Option<&str>,
+) -> bool {
+    provider_needs_xai_responses_sanitize(provider, outbound_model)
+        || provider_is_opencode_muse_native_responses(provider, outbound_model)
+}
+
+/// Whether a native-Responses Codex upstream needs the xAI-specific
+/// request/response sanitizers (strict-schema stripping, unknown-model
+/// remapping, whole-float argument normalization) that accompany namespace
+/// flattening on xAI routes. Decoupled from
+/// [`provider_needs_responses_namespace_flatten`]: a route can need namespace
+/// flattening without being xAI (OpenCode-routed Muse, #10431), and applying
+/// xAI model remapping / schema stripping there would corrupt foreign
+/// requests. Only call on native Responses paths, with the resolved outbound
+/// model, mirroring the flatten gate.
+pub fn provider_needs_xai_responses_sanitize(
     provider: &Provider,
     outbound_model: Option<&str>,
 ) -> bool {
@@ -237,9 +297,29 @@ pub fn provider_needs_responses_namespace_flatten(
             }))
 }
 
+/// True when this Codex provider talks native Responses to OpenCode's Zen
+/// routes (`opencode.ai`) and the outbound model is a Muse model, whose Zen
+/// backend flattens namespace tool names on the way back (#10431).
+fn provider_is_opencode_muse_native_responses(
+    provider: &Provider,
+    outbound_model: Option<&str>,
+) -> bool {
+    outbound_model.is_some_and(|model| {
+        model
+            .trim()
+            .as_bytes()
+            .get(..5)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"muse-"))
+    }) && provider_is_native_responses_to_hosts(provider, &["opencode.ai"])
+}
+
 /// True when this Codex provider talks native Responses to first-party xAI
 /// (`api.x.ai`), including API-key Grok cards that are not `xai_oauth`.
 fn provider_is_xai_native_responses(provider: &Provider) -> bool {
+    provider_is_native_responses_to_hosts(provider, &["api.x.ai"])
+}
+
+fn provider_is_native_responses_to_hosts(provider: &Provider, hosts: &[&str]) -> bool {
     let config_text = provider
         .settings_config
         .get("config")
@@ -254,19 +334,20 @@ fn provider_is_xai_native_responses(provider: &Provider) -> bool {
     }
 
     extract_codex_base_url(config_text)
-        .is_some_and(|url| crate::codex_config::codex_url_host_matches_any(&url, &["api.x.ai"]))
+        .is_some_and(|url| crate::codex_config::codex_url_host_matches_any(&url, hosts))
 }
 
-/// 原生 Responses 透传的响应要不要补迟到的函数调用参数（见 `responses_late_arguments`）：
-/// 官方以外的上游都补。触发条件是协议违规本身（结束事件参数为空、增量排在后面，实测
-/// MiniMax），不按厂商名：转发 MiniMax 原生流的中转站同样会带过来。顺序正常的流原样放行。
+/// 原生 Responses 透传的响应要不要补齐函数调用的身份与迟到参数（见 `responses_late_arguments`）：
+/// 官方以外的上游都补。触发条件是协议违规本身（结束事件参数为空、增量排在后面，实测 MiniMax；
+/// 结束事件的 name / call_id 为空，实测 MiMo #7671），不按厂商名：转发这些原生流的中转站同样会
+/// 带过来。顺序正常的流原样放行。
 ///
 /// 只在转 Chat / 转 Anthropic / xAI 改写之外的原生透传分支里调用。
 pub fn provider_needs_responses_late_arguments_repair(provider: &Provider) -> bool {
     !is_codex_official_provider(provider)
 }
 
-fn has_explicit_codex_third_party_upstream(provider: &Provider) -> bool {
+pub(crate) fn has_explicit_codex_third_party_upstream(provider: &Provider) -> bool {
     let non_empty_setting = |key: &str| {
         provider
             .settings_config
@@ -424,6 +505,9 @@ pub fn resolve_codex_catalog_tool_profile(
     if codex_provider_uses_anthropic(provider) {
         return CodexCatalogToolProfile::Anthropic;
     }
+    if codex_provider_uses_gemini_native(provider) {
+        return CodexCatalogToolProfile::GeminiNative;
+    }
 
     // Defensive fallback for providers saved in SQLite before their preset
     // switched to `openai_responses` (the #6944 reporter reinstalled to no
@@ -542,9 +626,11 @@ pub fn apply_codex_upstream_model(provider: &Provider, body: &mut JsonValue) -> 
     Some(upstream_model)
 }
 
-/// Stack 请求的上游拒收 Codex 的托管 `web_search`：按这家的地址和模型品牌判断，和它做
-/// 路由时写 `web_search = "disabled"` 的依据相同（归一化后的配置，旧形态的行也认得出
-/// 地址）；另看这次请求的模型：行里配了多个模型时，选中的不一定是行的 `model`。
+/// 判断是否应从 Stack 请求中移除 Codex 托管的 `web_search` 工具。
+/// GitHub Copilot 始终移除；其余情况读取本次选中供应商的归一化配置
+/// （兼容旧格式），若顶层 `web_search = "disabled"` 则移除。
+/// 否则沿用路由模式的地址和模型品牌拒收规则，并额外检查本次请求的模型：
+/// 同一供应商可配置多个模型，请求模型不一定是配置中的默认 `model`。
 pub fn codex_stack_upstream_rejects_web_search(
     provider: &Provider,
     request_model: Option<&str>,
@@ -568,7 +654,8 @@ pub fn codex_stack_upstream_rejects_web_search(
             .and_then(|value| value.as_str())
             .unwrap_or(""),
     };
-    crate::codex_config::codex_native_gateway_rejects_web_search(config_text)
+    crate::codex_config::codex_provider_config_disables_web_search(config_text)
+        || crate::codex_config::codex_native_gateway_rejects_web_search(config_text)
         || request_model.is_some_and(crate::codex_config::codex_model_rejects_web_search)
 }
 
@@ -851,7 +938,8 @@ pub(crate) fn infer_chat_reasoning_config(
 
     // StepFun：官方 reasoning 指南与两站模型页（2026-08-15 盘点）——
     // step-3.5-flash-2603 支持 low/high 两档；step-3.7-flash 支持
-    // low/medium/high 三档（官方默认 medium）；其余 step 模型（含无后缀
+    // low/medium/high 三档（官方默认 medium）；step-5 支持 low..max 五档
+    // （2026-12-18，step-5-preview 的 xhigh/max 由服务端折成 high）；其余 step 模型（含无后缀
     // step-3.5-flash）不暴露 effort。2603 沿用 low_high 收敛映射；
     // 3.7-flash 必须 passthrough——套 low_high 会把 medium 塌成 high，
     // 造出 wire 上无差异的假档位。全系无思考开关（thinking_param 恒 none）。
@@ -859,7 +947,11 @@ pub(crate) fn infer_chat_reasoning_config(
     if haystack.contains("stepfun") || haystack.contains("step-3.5-flash-2603") {
         return Some(CodexChatReasoningConfig {
             supports_thinking: Some(true),
-            supports_effort: Some(model.contains("2603") || model.contains("step-3.7-flash")),
+            supports_effort: Some(
+                model.contains("2603")
+                    || model.contains("step-3.7-flash")
+                    || model.contains("step-5"),
+            ),
             thinking_param: Some("none".to_string()),
             effort_param: Some("reasoning_effort".to_string()),
             effort_value_mode: Some(
@@ -1078,6 +1170,7 @@ impl CodexAdapter {
         if let Some(env) = provider.settings_config.get("env") {
             if let Some(key) = env
                 .get("OPENAI_API_KEY")
+                .or_else(|| env.get("GEMINI_API_KEY"))
                 .and_then(|v| v.as_str())
                 .map(str::trim)
                 .filter(|key| !key.is_empty())
@@ -1089,6 +1182,14 @@ impl CodexAdapter {
         // 2. 尝试从 auth 中获取 (Codex CLI 格式)
         if let Some(auth) = provider.settings_config.get("auth") {
             if let Some(key) = crate::codex_config::extract_codex_auth_api_key(auth) {
+                return Some(key.to_string());
+            }
+            if let Some(key) = auth
+                .get("GEMINI_API_KEY")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+            {
                 return Some(key.to_string());
             }
         }
@@ -1231,6 +1332,19 @@ impl ProviderAdapter for CodexAdapter {
             ));
         }
 
+        if codex_provider_uses_gemini_native(provider) {
+            let key = self.extract_key(provider)?;
+            if key.starts_with("ya29.") || key.starts_with('{') {
+                return match super::gemini::GeminiAdapter::new().parse_oauth_credentials(&key) {
+                    Some(creds) if !creds.access_token.is_empty() => {
+                        Some(AuthInfo::with_access_token(key, creds.access_token))
+                    }
+                    _ => Some(AuthInfo::new(key, AuthStrategy::GoogleOAuth)),
+                };
+            }
+            return Some(AuthInfo::new(key, AuthStrategy::Google));
+        }
+
         // Anthropic upstream: the auth field is chosen by the user in the UI (meta.apiKeyField).
         //   ANTHROPIC_API_KEY    → x-api-key (AuthStrategy::Anthropic)
         //   ANTHROPIC_AUTH_TOKEN → Authorization: Bearer (default, AuthStrategy::Bearer)
@@ -1304,6 +1418,25 @@ impl ProviderAdapter for CodexAdapter {
                 http::HeaderName::from_static("x-api-key"),
                 auth_header_value(&auth.api_key)?,
             )]);
+        }
+        if auth.strategy == AuthStrategy::Google {
+            return Ok(vec![(
+                http::HeaderName::from_static("x-goog-api-key"),
+                auth_header_value(&auth.api_key)?,
+            )]);
+        }
+        if auth.strategy == AuthStrategy::GoogleOAuth {
+            let token = auth.access_token.as_ref().unwrap_or(&auth.api_key);
+            return Ok(vec![
+                (
+                    http::HeaderName::from_static("authorization"),
+                    auth_header_value(&format!("Bearer {token}"))?,
+                ),
+                (
+                    http::HeaderName::from_static("x-goog-api-client"),
+                    http::HeaderValue::from_static("GeminiCLI/1.0"),
+                ),
+            ]);
         }
         Ok(vec![(
             http::HeaderName::from_static("authorization"),

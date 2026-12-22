@@ -107,6 +107,7 @@ fn parse_provider_deeplink(
             | "dsh"
             | "omp"
             | "workbuddy"
+            | "zcode"
     ) {
         return Err(AppError::InvalidInput(format!(
             "Invalid provider app type: '{app}'"
@@ -142,10 +143,10 @@ fn parse_provider_deeplink(
     // Extract optional fields
     let model = params.get("model").cloned();
     // 这几家的节点没有模型就选不到任何模型（见 `provider::build_pi_family_settings`）；
-    // WorkBuddy 的卡至少要一个模型才能保存
+    // WorkBuddy 的卡至少要一个模型才能保存，ZCode 的自定义地址没有内置模型可回落
     if matches!(
         app.as_str(),
-        "pi" | "mcode" | "kimi" | "dsh" | "omp" | "workbuddy"
+        "pi" | "mcode" | "kimi" | "dsh" | "omp" | "workbuddy" | "zcode"
     ) && model.as_deref().is_none_or(|model| model.trim().is_empty())
     {
         return Err(AppError::InvalidInput(format!(
@@ -156,6 +157,7 @@ fn parse_provider_deeplink(
     let haiku_model = params.get("haikuModel").cloned();
     let sonnet_model = params.get("sonnetModel").cloned();
     let opus_model = params.get("opusModel").cloned();
+    let fable_model = params.get("fableModel").cloned();
     // 在解析阶段就核对，用户当场看到「这个应用不支持这种接口」，而不是确认导入之后才失败
     let api_format = params.get("apiFormat").cloned();
     if let Some(ref format) = api_format {
@@ -192,6 +194,12 @@ fn parse_provider_deeplink(
     let usage_script = params.get("usageScript").cloned();
     let usage_api_key = params.get("usageApiKey").cloned();
     let usage_base_url = params.get("usageBaseUrl").cloned();
+    if let Some(ref ubu) = usage_base_url {
+        let trimmed = ubu.trim();
+        if !trimmed.is_empty() {
+            validate_url(trimmed, "usageBaseUrl")?;
+        }
+    }
     let usage_access_token = params.get("usageAccessToken").cloned();
     let usage_user_id = params.get("usageUserId").cloned();
     let usage_auto_interval = params
@@ -213,6 +221,7 @@ fn parse_provider_deeplink(
         haiku_model,
         sonnet_model,
         opus_model,
+        fable_model,
         api_format,
         content: None,
         description: None,
@@ -307,6 +316,7 @@ fn parse_prompt_deeplink(
         haiku_model: None,
         sonnet_model: None,
         opus_model: None,
+        fable_model: None,
         api_format: None,
         apps: None,
         repo: None,
@@ -361,9 +371,12 @@ fn parse_mcp_deeplink(
                 | "copilot"
                 | "workbuddy"
                 | "work-buddy"
+                | "codebuddy"
+                | "zcode"
+                | "qoder"
         ) {
             return Err(AppError::InvalidInput(format!(
-                "Invalid app in 'apps': must be 'claude', 'codex', 'gemini', 'agy', 'grokbuild', 'opencode', 'openclaw', 'hermes', 'pi', 'kimi', 'dsh', 'mcode', 'omp', 'copilot', or 'workbuddy', got '{trimmed}'"
+                "Invalid app in 'apps': must be 'claude', 'codex', 'gemini', 'agy', 'grokbuild', 'opencode', 'openclaw', 'hermes', 'pi', 'kimi', 'dsh', 'mcode', 'omp', 'copilot', 'workbuddy', 'codebuddy', 'zcode', or 'qoder', got '{trimmed}'"
             )));
         }
     }
@@ -393,6 +406,7 @@ fn parse_mcp_deeplink(
         haiku_model: None,
         sonnet_model: None,
         opus_model: None,
+        fable_model: None,
         api_format: None,
         content: None,
         description: None,
@@ -450,6 +464,7 @@ fn parse_skill_deeplink(
         haiku_model: None,
         sonnet_model: None,
         opus_model: None,
+        fable_model: None,
         api_format: None,
         content: None,
         description: None,
@@ -466,4 +481,36 @@ fn parse_skill_deeplink(
         usage_user_id: None,
         usage_auto_interval: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_provider_rejects_invalid_usage_base_url() {
+        for bad in ["javascript:alert(1)", "file:///etc/passwd", "not-a-url"] {
+            let link = Url::parse_with_params(
+                "ccswitch://v1/import",
+                &[
+                    ("resource", "provider"),
+                    ("app", "claude"),
+                    ("name", "Test"),
+                    ("endpoint", "https://api.example.com"),
+                    ("apiKey", "sk-1"),
+                    ("usageBaseUrl", bad),
+                ],
+            )
+            .unwrap()
+            .to_string();
+            let res = parse_deeplink_url(&link);
+            assert!(
+                res.is_err(),
+                "invalid usageBaseUrl '{bad}' must be rejected, got: {res:?}"
+            );
+        }
+
+        let valid = "ccswitch://v1/import?resource=provider&app=claude&name=Test&endpoint=https%3A%2F%2Fapi.example.com&apiKey=sk-1&usageBaseUrl=https%3A%2F%2Fusage.example.com";
+        assert!(parse_deeplink_url(valid).is_ok());
+    }
 }

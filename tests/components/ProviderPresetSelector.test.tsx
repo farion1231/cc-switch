@@ -26,11 +26,13 @@ import {
   sectionPresetRows,
 } from "@/components/providers/forms/presetGroups";
 import { providerPresets } from "@/config/claudeProviderPresets";
+import { PRESET_SORT_WEIGHTS } from "@/config/presetSortOrder";
 import {
   dshAccountPreset,
   DSH_ACCOUNT_PRESET_ID,
 } from "@/config/dshProviderPresets";
 import { codexProviderPresets } from "@/config/codexProviderPresets";
+import { codebuddyProviderPresets } from "@/config/codebuddyProviderPresets";
 import { workbuddyOfficialPreset } from "@/config/workbuddyProviderPresets";
 import {
   PRESET_FAMILIES,
@@ -206,6 +208,38 @@ describe("preset helpers", () => {
       "ollama-local",
       "zhipu",
     ]);
+  });
+
+  it("orders by sort weight within a category, then by name", () => {
+    const withWeighted: PresetEntry[] = [
+      {
+        id: "fastaitoken",
+        preset: preset("FastAIToken", "aggregator", "https://fastaitoken.com"),
+      },
+      {
+        id: "zeta",
+        preset: preset("Zeta", "aggregator", "https://zeta.com"),
+      },
+      ...entries,
+    ];
+    const thirdpartyRows = () =>
+      sectionPresetRows(getVisiblePresetRows(withWeighted, { query: "", t }))
+        .find((section) => section.group === "thirdparty")
+        ?.items.map((item) => item.row.key);
+
+    // FastAIToken 登记了正权重，排在第三方平台最后
+    expect(thirdpartyRows()).toEqual(["gamma", "zeta", "fastaitoken"]);
+    expect(
+      getVisiblePresetEntries(withWeighted, { query: "", t }).at(-1)?.id,
+    ).toBe("fastaitoken");
+
+    // 负权重排在前面
+    PRESET_SORT_WEIGHTS.Zeta = -100;
+    try {
+      expect(thirdpartyRows()).toEqual(["zeta", "gamma", "fastaitoken"]);
+    } finally {
+      delete PRESET_SORT_WEIGHTS.Zeta;
+    }
   });
 
   it("searches display names, domains and aliases but not TLDs", () => {
@@ -547,6 +581,33 @@ describe("ProviderPresetSelector", () => {
       expect(
         (locale.providerPreset.loginWith as Record<string, string>).workbuddy,
       ).toContain("WorkBuddy");
+    }
+  });
+
+  it("shows the CodeBuddy account subtitle for the CodeBuddy official preset", async () => {
+    const codebuddyOfficialPreset = codebuddyProviderPresets.find(
+      (preset) => preset.category === "official",
+    )!;
+    render(
+      <TwoSteps
+        appId="codebuddy"
+        onPresetChange={vi.fn()}
+        presetEntries={[
+          { id: "codebuddy-official", preset: codebuddyOfficialPreset },
+        ]}
+      />,
+    );
+    const host = await screen.findByTestId("host");
+    expect(
+      within(host).getByText("providerPreset.loginWith.codebuddy"),
+    ).toBeInTheDocument();
+    expect(
+      within(host).queryByText("providerPreset.loginWith.claude"),
+    ).not.toBeInTheDocument();
+    for (const locale of [zh, zhTW, en, ja, tr]) {
+      expect(
+        (locale.providerPreset.loginWith as Record<string, string>).codebuddy,
+      ).toContain("CodeBuddy");
     }
   });
 

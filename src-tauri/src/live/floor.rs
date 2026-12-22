@@ -87,9 +87,11 @@ pub fn claude_floor_top(key: &str) -> bool {
 pub const CLAUDE_EXCLUSIVE_ENV: &[&str] = &[
     // AtlasCloud、Soshow 等不接受实验性 beta 头。
     "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
-    // DeepSeek 等严格校验工具 schema，带着 Artifact 工具每个请求都 400。
+    // Claude Code 2.1.265–2.1.267 的 Artifact 工具 schema 会被 DeepSeek 等拒绝，每个请求都
+    // 400，2.1.268 已修。表单不再提供开关，已有的卡仍靠这里在切走时清掉。
     "CLAUDE_CODE_DISABLE_ARTIFACT",
-    // 第三方地址下默认关闭，只有上游转发 tool_reference 块时才能打开。
+    // Claude Code 2.1.304 起第三方地址也默认开启。上游不认搜索字段、又不回
+    // 400/422 的（如 llama.cpp 回 500）要写 "false" 关掉，所以跟着供应商走。
     "ENABLE_TOOL_SEARCH",
     // 官方文档写明给代理、网关、第三方用的兼容选项。
     "CLAUDE_CODE_DISABLE_THINKING",
@@ -207,6 +209,22 @@ pub fn desktop_profile_floor(key: &str) -> bool {
 /// 出站白名单、打开部署模式选择器。
 pub const DESKTOP_PROFILE_SEED: &[&str] =
     &["disableDeploymentModeChooser", "coworkEgressAllowedHosts"];
+
+/// Antigravity `~/.gemini/config/config.json` 顶层的关键字段：Enterprise Gateway 的网关块
+/// （地址、凭据、协议、请求头）和模型清单，各自整块属于供应商。同一个文件里的 `plugins`、
+/// `sidecars`、`userSettings` 归 Antigravity 和用户，CC Switch 不碰。
+///
+/// agy CLI 1.5.20 和桌面版 2.36.0 都读这个位置（实测）；官方文档写的
+/// `~/.antigravity/settings.json` 两者都不读。
+pub const AGY_FLOOR_TOP: &[&str] = &["gateway", "models"];
+
+pub fn agy_floor_top(key: &str) -> bool {
+    AGY_FLOOR_TOP.contains(&key)
+}
+
+/// Antigravity 的供应商独有字段（`config.json` 顶层）：自签证书网关要的 CA 文件路径，
+/// 用户也可能把它设成全局，所以切走时只删上一家带进来、值没被改过的。
+pub const AGY_EXCLUSIVE_TOP: &[&str] = &["caCertPath"];
 
 #[cfg(test)]
 mod tests {
