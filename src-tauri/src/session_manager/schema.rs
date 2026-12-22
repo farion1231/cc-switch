@@ -55,6 +55,11 @@ pub(super) const CONTENT_SKIPPED_SOURCES: &str = "content_skipped_sources";
 /// 值恒为 1；与 `content_synced_at` 一起整组替换、一起删除。
 pub(super) const CONTENT_INCOMPLETE_PROVIDER: &str = "content_incomplete_provider:";
 
+/// `index_state` 里「正文处于批量建库中」（性能 spec「设计 1」），值恒为 1。一轮正文同步开始时
+/// 正文为空就写入，某一轮完整结束、整理完才删除，所以中途停下或崩溃后下一轮接着按批量模式做；
+/// 正文被清空或重建时与 `content_synced_at` 一起删除。
+pub(super) const CONTENT_BULK_PENDING: &str = "content_bulk_pending";
+
 const fn column(
     name: &'static str,
     definition: &'static str,
