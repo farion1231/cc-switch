@@ -1385,13 +1385,13 @@ mod tests {
         assert_eq!(read_all(&path).total, 1);
 
         // 格式版本更高：读、写都返回「不可用」，库不变
-        raw(&path).pragma_update(None, "user_version", 7).unwrap();
+        raw(&path).pragma_update(None, "user_version", 8).unwrap();
         let before = fs::read(&path).unwrap();
         assert!(matches!(
             read_sessions_at(&path, &MetaFilter::default()),
             Err(IndexError::Newer {
-                found: 7,
-                supported: 6
+                found: 8,
+                supported: 7
             })
         ));
         assert!(matches!(
@@ -1402,7 +1402,7 @@ mod tests {
                 APP_ACCESS,
                 2,
             ),
-            Err(IndexError::Newer { found: 7, .. })
+            Err(IndexError::Newer { found: 8, .. })
         ));
         assert_eq!(fs::read(&path).unwrap(), before);
     }

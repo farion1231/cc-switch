@@ -45,7 +45,7 @@ const INDEX_FILE: &str = "session-index.db";
 /// 正文索引的格式版本（两层版本策略的第一层，存在 `user_version`）。只在正文索引的格式变化时
 /// 加一：FTS 表结构、分词方式、收录规则、rowid 编码。格式版本更低的库由有写入权的进程重建正文，
 /// 更高的库不读不写。其余改动（加列、加表、加 `index_state` 的 key）走 `schema` 的加列式迁移
-pub(super) const INDEX_VERSION: i64 = 6;
+pub(super) const INDEX_VERSION: i64 = 7;
 /// rowid 里留给消息序号的位数（单个会话最多 1600 万条消息，超出部分不收）
 const ROW_SHIFT: u32 = 24;
 pub(super) const MAX_MESSAGES_PER_SOURCE: usize = 1 << ROW_SHIFT;
@@ -6080,13 +6080,13 @@ mod tests {
     }
 
     #[test]
-    fn schema_v6_stores_body_once_and_indexes_normalized_first() {
+    fn schema_v7_stores_body_once_and_indexes_normalized_first() {
         let mut index = SessionIndex::open_in_memory().unwrap();
         let version: i64 = index
             .conn
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
 
         let messages = vec![
             SessionMessage::from_blocks("user", None, vec![SessionBlock::text("Deploy 代理 ΟΣ")]),
@@ -6355,10 +6355,10 @@ mod tests {
     }
 
     #[test]
-    fn schema_v6_has_one_table_group_per_scope() {
+    fn schema_v7_has_one_table_group_per_scope() {
         let index = SessionIndex::open_in_memory().unwrap();
-        assert_eq!(format_version(&index.conn).unwrap(), 6);
-        assert_eq!(INDEX_VERSION, 6);
+        assert_eq!(format_version(&index.conn).unwrap(), 7);
+        assert_eq!(INDEX_VERSION, 7);
         let sql_of = |name: &str| -> Option<String> {
             index
                 .conn
@@ -6696,36 +6696,16 @@ mod tests {
     }
 
     #[test]
-    fn reopening_a_v5_index_rebuilds_content_and_keeps_meta() {
+    fn reopening_a_v6_index_rebuilds_content_and_keeps_meta() {
         if crate::config::sqlite_unsupported_in_temp_dir() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(INDEX_FILE);
-        // 一个 v5 的库：indexed_sources 没有 parent_path、agent，没有 tool_*、agent_*
+        // 一个 v6 的库：表结构与 v7 相同，三个范围都有数据，工具行是按旧规则遮的
         {
             let conn = Connection::open(&path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE indexed_sources (
-                     id INTEGER PRIMARY KEY,
-                     provider_id TEXT NOT NULL,
-                     source_path TEXT NOT NULL,
-                     modified_ns INTEGER,
-                     len INTEGER NOT NULL,
-                     UNIQUE (provider_id, source_path)
-                 );",
-            )
-            .unwrap();
-            for table in SCHEMA.iter().filter(|table| {
-                [
-                    "session_meta",
-                    "message_body",
-                    "message_text",
-                    "message_short",
-                    "index_state",
-                ]
-                .contains(&table.name)
-            }) {
+            for table in SCHEMA {
                 conn.execute_batch(table.create).unwrap();
                 for index in table.indexes {
                     conn.execute_batch(index.create).unwrap();
@@ -6733,30 +6713,38 @@ mod tests {
             }
             conn.execute_batch(
                 "INSERT INTO indexed_sources (id, provider_id, source_path, modified_ns, len)
-                 VALUES (1, 'codex', '/a.jsonl', 1, 1);
-                 INSERT INTO message_body (id, role, text) VALUES (16777216, 'user', 'persisted needle');
-                 INSERT INTO message_text (rowid, normalized) VALUES (16777216, 'persisted needle');
-                 INSERT INTO message_short (rowid, grams) VALUES (16777216, 'x');",
+                 VALUES (1, 'codex', '/a.jsonl', 1, 1);",
             )
             .unwrap();
+            for scope in ["message", "tool", "agent"] {
+                conn.execute_batch(&format!(
+                    "INSERT INTO {scope}_body (id, role, text)
+                     VALUES (16777216, 'tool', '密码：persisted-needle');
+                     INSERT INTO {scope}_text (rowid, normalized)
+                     VALUES (16777216, '密码：persisted-needle');
+                     INSERT INTO {scope}_short (rowid, grams) VALUES (16777216, 'x');",
+                ))
+                .unwrap();
+            }
+            assert_eq!(group_counts(&conn), [[1, 1, 1]; 3]);
             insert_meta(&conn, "a", "First");
             insert_meta(&conn, "b", "Second");
             set_state(&conn, "app_heartbeat_at", 111);
             set_state(&conn, "future_key", 7);
             set_state(&conn, schema::CONTENT_SYNCED_AT, 222);
             set_state(&conn, schema::CONTENT_SKIPPED_SOURCES, 3);
-            conn.pragma_update(None, "user_version", 5).unwrap();
+            conn.pragma_update(None, "user_version", 6).unwrap();
         }
         // 只读：按「未建立」处理，不改动
         assert!(matches!(
             search_as(&Mutex::new(None), &path, Access::ReadOnly, "needle"),
             Err(IndexError::NotBuilt)
         ));
-        assert_eq!(version_of(&path), 5);
+        assert_eq!(version_of(&path), 6);
 
-        // 有写入权：升到 v6，正文表清空并按 v6 重建；session_meta 与无关的 key 保留
+        // 有写入权：升到 v7，正文表清空并按 v7 重建；session_meta 与无关的 key 保留
         let mut index = SessionIndex::open(&path).unwrap();
-        assert_eq!(format_version(&index.conn).unwrap(), 6);
+        assert_eq!(format_version(&index.conn).unwrap(), 7);
         assert!(schema::missing(&index.conn, SCHEMA).unwrap().is_empty());
         assert_eq!(count(&index.conn, "SELECT count(*) FROM session_meta"), 2);
         assert_eq!(
@@ -6776,7 +6764,7 @@ mod tests {
         assert_eq!(state(&index.conn, "app_heartbeat_at"), Some(111));
         assert_eq!(state(&index.conn, "future_key"), Some(7));
         assert!(column_names(&index.conn, "indexed_sources").contains(&"parent_path".into()));
-        // 之后照常按 v6 写入
+        // 之后照常按 v7 写入
         index
             .write_source(
                 "codex",

@@ -72,7 +72,7 @@ const fn column(
     }
 }
 
-/// 当前格式（v6）的全部表，按建表顺序。
+/// 当前格式（v7）的全部表，按建表顺序。
 pub(super) static SCHEMA: &[KnownTable] = &[
     // 会话列表元数据：不受「搜索消息正文」开关控制
     KnownTable {

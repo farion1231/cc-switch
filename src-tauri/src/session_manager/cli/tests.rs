@@ -1013,7 +1013,7 @@ fn a_newer_index_format_exits_6_and_is_left_alone() {
     let fx = Fixture::new();
     fx.sync();
     let conn = Connection::open(fx.index_path()).unwrap();
-    conn.pragma_update(None, "user_version", 7).unwrap();
+    conn.pragma_update(None, "user_version", 8).unwrap();
     drop(conn);
     let before = std::fs::read(fx.index_path()).unwrap();
 

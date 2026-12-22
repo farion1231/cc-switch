@@ -158,10 +158,10 @@ fn persisted_session_list_mirrors_the_last_scan_and_never_writes() {
     // 格式版本更高的库：报错（前端不显示占位），且读取不改动库文件
     rusqlite::Connection::open(&index)
         .unwrap()
-        .pragma_update(None, "user_version", 7)
+        .pragma_update(None, "user_version", 8)
         .unwrap();
     let before = std::fs::read(&index).unwrap();
     let error = tauri::async_runtime::block_on(list_persisted_sessions()).unwrap_err();
-    assert!(error.contains('7'), "{error}");
+    assert!(error.contains('8'), "{error}");
     assert_eq!(std::fs::read(&index).unwrap(), before);
 }

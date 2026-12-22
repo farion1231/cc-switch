@@ -125,8 +125,9 @@ fn labelled(label: &str, body: &str) -> String {
 // ── 遮盖（spec「设计 2」）─────────────────────────────────────────────────
 //
 // 只遮值，保留变量名与前后文字。按下面的顺序依次替换：先认整块的（私钥、URL 口令、JWT、
-// 已知前缀的令牌），再认要看上下文的（认证头、赋值）。被前面的规则换成 `[REDACTED]` 的值，
-// 后面的规则不会再改动它。遮盖是尽力而为，不是保证。
+// 已知前缀的令牌），再认要看上下文的（认证头、赋值、中文标签）。被前面的规则换成 `[REDACTED]`
+// 的值，后面的规则不会再改动它。遮盖是尽力而为，不是保证。规则一变就要升 `search::INDEX_VERSION`：
+// 库里已有的工具行是按旧规则遮的，只有重建才能补上。
 
 /// 私钥：`-----BEGIN … PRIVATE KEY-----` 到对应的 `END` 行，没有 `END` 时到这一段结尾；遮中间内容
 static PRIVATE_KEY: LazyLock<Regex> = LazyLock::new(|| {
@@ -177,8 +178,20 @@ static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     .expect("assignment pattern")
 });
 
-/// 遮盖一段文字里的凭据（spec「设计 2」的表）：命中的值换成 `[REDACTED]`，其余原样。
-/// 没有命中时不分配。工具行入库前与 `show --tools` 都用它。
+/// 中文写法的赋值（性能 spec「设计 5」，D108）：中文标签（`密码`、`口令`、`密钥`、`秘钥`、`令牌`、
+/// `凭据`、`凭证`）后接 `:`、`：`、`=`、`＝` 之一，或 [`ASSIGNMENT`] 认的英文名字后接全角的
+/// `：`、`＝`；遮值。值必须是不少于 8 个 ASCII 可见字符（不含引号与反引号）：口令是 ASCII 的，
+/// 「密钥：后面是一段中文说明」不该遮。[`ASSIGNMENT`] 的值不限于 ASCII，所以全角分隔符放在这里。
+/// 英文名字从关键词认起即可，它前面的部分本来就原样保留
+static CHINESE_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?P<before>(?:(?:密码|口令|密钥|秘钥|令牌|凭据|凭证)[ \t]*[:：=＝]|(?i:(?:key|token|secret|password|passwd|pwd|credential|authorization)[a-z0-9_.\-]*)["']?[ \t]*[：＝])[ \t]*["'“「]?)(?P<value>[!-~&&[^"'`]]{8,})"#,
+    )
+    .expect("chinese assignment pattern")
+});
+
+/// 遮盖一段文字里的凭据（spec「设计 2」的表，加性能 spec「设计 5」的两类）：命中的值换成
+/// `[REDACTED]`，其余原样。没有命中时不分配。工具行入库前与 `show --tools` 都用它。
 pub fn redact(text: &str) -> Cow<'_, str> {
     let mut out = Cow::Borrowed(text);
     for (pattern, keep) in [
@@ -188,6 +201,7 @@ pub fn redact(text: &str) -> Cow<'_, str> {
         (&*PREFIXED_TOKEN, always),
         (&*AUTH_HEADER, always),
         (&*ASSIGNMENT, is_reference_or_path),
+        (&*CHINESE_ASSIGNMENT, is_reference_or_path),
     ] {
         let replaced = match pattern.replace_all(&out, |caps: &Captures| mask(caps, keep)) {
             Cow::Owned(replaced) => Some(replaced),
@@ -594,5 +608,76 @@ mod tests {
             tool_rows(&messages)[0].text,
             "[Bash] export OPENAI_API_KEY=[REDACTED]"
         );
+    }
+
+    #[test]
+    fn redaction_masks_values_after_chinese_labels_and_fullwidth_separators() {
+        // 七个标签 × 四种分隔符 × 空白 × 引号：只有值变成 [REDACTED]，标签与前后文字原样。
+        // 样例里的口令都是编造的
+        let secret = "Fake-Pa55!w0rd";
+        for label in ["密码", "口令", "密钥", "秘钥", "令牌", "凭据", "凭证"] {
+            for separator in [":", "：", "=", "＝", " ： ", "\t=\t"] {
+                for (open, close) in [("", ""), ("\"", "\""), ("'", "'"), ("“", "”"), ("「", "」")]
+                {
+                    let text = |value: &str| {
+                        format!("登录 admin 的{label}{separator}{open}{value}{close}，然后重试")
+                    };
+                    assert_eq!(redact(&text(secret)), text(REDACTED));
+                }
+            }
+        }
+
+        for (input, output) in [
+            // 英文名字加全角分隔符
+            ("password：hunter2hunter2 重试", "password：[REDACTED] 重试"),
+            (
+                "export DB_PASSWORD_PROD ＝ \"hunter2hunter2\"",
+                "export DB_PASSWORD_PROD ＝ \"[REDACTED]\"",
+            ),
+            ("X-Api-Key：“0123456789abcdef”", "X-Api-Key：“[REDACTED]”"),
+            // 正好 8 个字符；值到第一个非 ASCII 字符或空白为止
+            ("密码：abcd1234。完", "密码：[REDACTED]。完"),
+            ("密码=a&b:c=d/e 完", "密码=[REDACTED] 完"),
+            // 一段里有几处
+            (
+                "旧密码：hunter2hunter2，新密码：hunter3hunter3",
+                "旧密码：[REDACTED]，新密码：[REDACTED]",
+            ),
+            // 前面的规则已经遮过的值不再改动
+            (
+                "令牌：ghp_ABCDEFGHIJKLMNOPQRSTuvwx0123 完",
+                "令牌：[REDACTED] 完",
+            ),
+            ("密码：[REDACTED]", "密码：[REDACTED]"),
+        ] {
+            assert_eq!(redact(input), output, "{input:?}");
+        }
+
+        for plain in [
+            // 值不是 ASCII：说明文字
+            "密钥：后面是一段中文说明，不是口令",
+            "token：后面是一段中文说明，不是口令",
+            "密码：见 README 的说明",
+            // 少于 8 个字符
+            "密码：abc1234",
+            "password：abc1234",
+            "密码：abc1234，后面接说明",
+            // 变量引用与路径
+            "密码：$DB_PASSWORD",
+            "密钥=\"${API_KEY_VALUE}\"",
+            "口令＝$(cat pass.txt)",
+            "password：$DB_PASSWORD",
+            "密钥：/Users/me/.ssh/id_ed25519",
+            "密钥：~/.ssh/id_ed25519",
+            "凭据: ./secrets/prod.json",
+            "凭证=../secrets/prod.json",
+            "KEY_FILE：~/.ssh/id_ed25519",
+            // 标签与分隔符之间隔着别的字
+            "密码是 hunter2hunter2",
+            "密码为 hunter2hunter2",
+            "密码 hunter2hunter2",
+        ] {
+            assert_eq!(redact(plain), plain);
+        }
     }
 }

@@ -170,7 +170,7 @@ On failure stdout holds `{"schemaVersion":2,"error":{"code":"...","message":"...
 
 ## Sensitive content
 
-The index copies session content; `text` and `agent` are stored as written, pasted secrets included. In `tool`, credential-like values become `[REDACTED]` before indexing (token prefixes such as `sk-` or `ghp_`, JWTs, `Bearer`/`Basic` values, values of names with `key`, `token`, `secret`, `password` or `credential`, URL passwords, private keys); the names stay searchable. This is best effort, not a guarantee. Successful tool output is not indexed: to find text in it, read the session file (`sourcePath`, with `--full`) or use `rg`.
+The index copies session content; `text` and `agent` are stored as written, pasted secrets included. In `tool`, credential-like values become `[REDACTED]` before indexing (token prefixes such as `sk-` or `ghp_`, JWTs, `Bearer`/`Basic` values, values of names with `key`, `token`, `secret`, `password` or `credential`, or after Chinese labels such as `密码：`, URL passwords, private keys); the names stay searchable. This is best effort, not a guarantee. Successful tool output is not indexed: to find text in it, read the session file (`sourcePath`, with `--full`) or use `rg`.
 
 ## Reading `stale` and `incomplete`
 
