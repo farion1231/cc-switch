@@ -1714,7 +1714,14 @@ pub fn stack_views(state: &AppState, app: &AppType) -> Result<StackView, String>
             })
             .collect();
         let (_, invalid) = stack::claude_role_models(&members, &stack.role_bindings);
-        (Some(stack.role_bindings.clone()), candidates, invalid)
+        (
+            Some(stack::claude_current_bindings(
+                &members,
+                &stack.role_bindings,
+            )),
+            candidates,
+            invalid,
+        )
     } else {
         (None, Vec::new(), Vec::new())
     };

@@ -3845,6 +3845,51 @@ async fn a_renamed_model_keeps_its_invalid_binding_while_other_roles_can_change(
 
 #[tokio::test]
 #[serial]
+async fn toggling_one_m_on_a_bound_model_keeps_the_binding() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(AppType::Claude, &stack_rows(), "a").await;
+    enter(&state, &AppType::Claude, true).await.expect("enter");
+    set_member(&state, "kimi", true).await;
+    let bound = StackRoleBindings {
+        opus: Some(state::StackRoleTarget {
+            provider_id: "kimi".into(),
+            model_id: "ccs-claude-kimi--kimi-k3".into(),
+        }),
+        ..Default::default()
+    };
+    set_stack_role_bindings(&state, &AppType::Claude, bound)
+        .await
+        .expect("bind opus");
+
+    for (model, id) in [
+        ("kimi-k3[1M]", "ccs-claude-kimi--kimi-k3[1m]"),
+        ("kimi-k3", "ccs-claude-kimi--kimi-k3"),
+    ] {
+        let mut kimi = state
+            .db
+            .get_provider_by_id("kimi", &AppType::Claude)
+            .unwrap()
+            .unwrap();
+        // 保存时主模型会补进各档，取消 1M 要一起改
+        for key in [
+            "ANTHROPIC_MODEL",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL",
+        ] {
+            kimi.settings_config["env"][key] = json!(model);
+        }
+        ProviderService::update(&state, AppType::Claude, None, kimi).expect("toggle 1M");
+        assert_eq!(settings()["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"], id);
+        let view = stack_views(&state, &AppType::Claude).unwrap();
+        assert!(view.role_invalid.is_empty());
+        assert_eq!(view.role_bindings.unwrap().opus.unwrap().model_id, id);
+    }
+}
+
+#[tokio::test]
+#[serial]
 async fn stack_role_bindings_reject_unpublished_models_and_apply_only_in_stack_mode() {
     let _home = Home::new();
     seed_settings(USER_SETTINGS);

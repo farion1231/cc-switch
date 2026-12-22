@@ -729,14 +729,38 @@ pub fn role_target<'a>(bindings: &'a StackRoleBindings, role: &str) -> Option<&'
     }
 }
 
-/// 按成员身份和完整模型 ID 匹配；不能靠模型名猜测另一家的目标。
+/// 按成员身份和模型 ID 匹配；不能靠模型名猜测另一家的目标。`[1m]` 标记不参与比较：用户给
+/// 这个模型改 1M 勾选只换标记，绑定要跟着走。
 pub fn claude_role_candidate(members: &[Member], target: &StackRoleTarget) -> Option<StackModel> {
     let member = members
         .iter()
         .find(|member| member.provider.id == target.provider_id)?;
     claude_models(&member.key, &member.provider)
         .into_iter()
-        .find(|model| model.id == target.model_id)
+        .find(|model| {
+            strip_one_m_suffix_for_upstream(&model.id)
+                == strip_one_m_suffix_for_upstream(&target.model_id)
+        })
+}
+
+/// 给界面看的绑定：还有效的换成现在发布的 id（1M 标记可能变了），失效的保留原值。
+pub fn claude_current_bindings(
+    members: &[Member],
+    bindings: &StackRoleBindings,
+) -> StackRoleBindings {
+    let current = |target: &Option<StackRoleTarget>| {
+        target.as_ref().map(|target| StackRoleTarget {
+            provider_id: target.provider_id.clone(),
+            model_id: claude_role_candidate(members, target)
+                .map_or_else(|| target.model_id.clone(), |model| model.id),
+        })
+    };
+    StackRoleBindings {
+        haiku: current(&bindings.haiku),
+        sonnet: current(&bindings.sonnet),
+        opus: current(&bindings.opus),
+        fable: current(&bindings.fable),
+    }
 }
 
 pub fn claude_role_models(
