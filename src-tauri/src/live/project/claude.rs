@@ -377,7 +377,7 @@ pub struct StackRoleModel<'a> {
 ///   `/model` 的选择等）一律清空，否则 Claude Code 会绕过代理；
 ///   - 路由模式（`stack_roles` 为 `None`）：稳定的 `claude-*` 别名，显示名跟着路由供应商，
 ///     说明写 `<route_name> · <上游模型名>`，真实模型由代理映射；
-///   - Stack 模式：逐档写解析后的 Stack id；未绑定的档位优先跟随默认供应商首个模型；
+///   - Stack 模式：逐档写解析后的 Stack id；未绑定的档位见 `mode::stack::claude_tier_defaults`；
 /// - 独有字段：路由供应商的。它们在客户端发请求时生效，代理不能替它补上。
 pub fn proxy_projection(
     route: &ClaudeProjection,
@@ -432,10 +432,10 @@ impl Tier {
     /// 菜单里的顺序，和 Claude Code 内置菜单一致。
     const MENU_ORDER: [Tier; 4] = [Tier::Opus, Tier::Fable, Tier::Sonnet, Tier::Haiku];
     /// env 的写入顺序（`serde_json` 保序，改了会让 `settings.json` 里的键挪位置）。
-    const ENV_ORDER: [Tier; 4] = [Tier::Haiku, Tier::Sonnet, Tier::Opus, Tier::Fable];
+    pub(crate) const ENV_ORDER: [Tier; 4] = [Tier::Haiku, Tier::Sonnet, Tier::Opus, Tier::Fable];
 
     /// 档位别名：`--model` 和 `modelPicker` 都认，按 `ANTHROPIC_DEFAULT_*_MODEL` 解析。
-    fn alias(self) -> &'static str {
+    pub(crate) fn alias(self) -> &'static str {
         match self {
             Tier::Opus => "opus",
             Tier::Fable => "fable",
@@ -453,7 +453,7 @@ impl Tier {
         }
     }
 
-    fn model_key(self) -> &'static str {
+    pub(crate) fn model_key(self) -> &'static str {
         match self {
             Tier::Opus => "ANTHROPIC_DEFAULT_OPUS_MODEL",
             Tier::Fable => "ANTHROPIC_DEFAULT_FABLE_MODEL",
@@ -462,7 +462,7 @@ impl Tier {
         }
     }
 
-    fn name_key(self) -> &'static str {
+    pub(crate) fn name_key(self) -> &'static str {
         match self {
             Tier::Opus => "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME",
             Tier::Fable => "ANTHROPIC_DEFAULT_FABLE_MODEL_NAME",

@@ -178,7 +178,7 @@
     "roleBindingsSaved": "モデルの割り当てを保存しました",
     "roleBindingsFailed": "モデルの割り当てを保存できませんでした：{{error}}",
     "stackDefaultCannotRemove": "デフォルトのプロバイダーは削除できません。先に別のプロバイダーをデフォルトに設定してください",
-    "stackDefaultHint": "デフォルトのプロバイダーです：一覧の先頭のモデルが Claude Code の起動時とバックグラウンドタスクを担当します",
+    "stackDefaultHint": "デフォルトのプロバイダーです：Claude Code は起動時に一覧の先頭のモデルを使います",
     "officialModelsBundled": "公式モデル一覧をまだ取得できていないため、Codex 内蔵の一覧を使っています。アカウント専用のモデルが表示されない場合があります",
     "officialModelsUnavailable": "Codex のモデル一覧を読み込めないため、集約したモデルは現在使用できません",
     "officialModelsOutdated": "このコンピューターの Codex が古いため、公式モデル一覧を完全に取得できません。Codex（CLI を含む）を最新版に更新してください",
@@ -4767,10 +4767,12 @@
       "saveFailed": "保存に失敗しました：{{error}}"
     },
     "roleBindingsTitle": "モデルの割り当て",
-    "roleBindingsLead": "Claude Code の各モデル種別にモデルを指定します。「デフォルトに従う」はデフォルトのプロバイダーの先頭モデルを使います。",
+    "roleBindingsLead": "Claude Code の各モデル種別に使うモデルを選びます。「デフォルト」と付いたものはデフォルトのプロバイダーに従います。",
     "roleBindingDefault": "デフォルトに従う",
+    "roleBindingDefaultModel": "{{model}}（デフォルト）",
+    "roleBindingsReset": "すべてデフォルトに戻す",
     "roleBindingInvalidTag": "無効",
-    "roleBindingInvalid": "保存されたモデルは集約リストにありません。別のモデルを選ぶか、デフォルトに従ってください。",
+    "roleBindingInvalid": "このモデルは集約にありません。別のモデルを選ぶか、デフォルトに戻してください。",
     "roleBindingsUnavailable": "集約モデル一覧を読み込めません。しばらくしてからもう一度お試しください。",
     "queueMoved": "{{name}} を {{position}} 番目に移動しました。",
     "status": {

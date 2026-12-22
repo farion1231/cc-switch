@@ -178,7 +178,7 @@
     "roleBindingsSaved": "模型绑定已保存",
     "roleBindingsFailed": "模型绑定保存失败：{{error}}",
     "stackDefaultCannotRemove": "默认供应商不能移除，请先把别的供应商设为默认",
-    "stackDefaultHint": "它是默认供应商：列表里的第一个模型负责 Claude Code 启动和后台任务",
+    "stackDefaultHint": "它是默认供应商：Claude Code 启动时用列表里的第一个模型",
     "officialModelsBundled": "官方模型列表暂未取到，暂用 Codex 内置列表，可能缺少账号专属模型",
     "officialModelsUnavailable": "聚合的模型暂不可用：读取不到 Codex 模型列表",
     "officialModelsOutdated": "本机 Codex 版本过旧，拿不到完整的官方模型列表：请把 Codex（包括命令行）升级到最新版",
@@ -4767,10 +4767,12 @@
       "saveFailed": "保存失败：{{error}}"
     },
     "roleBindingsTitle": "模型绑定",
-    "roleBindingsLead": "给 Claude Code 的四个模型档位分别指定用哪个模型；选「跟随默认」的档使用当前默认供应商的第一个模型。",
+    "roleBindingsLead": "给 Claude Code 的四个模型档位分别选模型。标着「默认」的跟着默认供应商走。",
     "roleBindingDefault": "跟随默认",
+    "roleBindingDefaultModel": "{{model}}（默认）",
+    "roleBindingsReset": "全部恢复默认",
     "roleBindingInvalidTag": "已失效",
-    "roleBindingInvalid": "这档保存的绑定已失效；重新选一个，或改回跟随默认。",
+    "roleBindingInvalid": "这个模型已不在聚合里；重新选一个，或改回默认。",
     "roleBindingsUnavailable": "暂时无法读取聚合模型列表，请稍后重试。",
     "queueMoved": "{{name}} 移到第 {{position}} 位。",
     "status": {

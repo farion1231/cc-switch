@@ -199,7 +199,7 @@ fn claude_proxy_auth(provider: &Provider) -> ProxyAuth {
 }
 
 /// `stack` 是发布的 Stack 模型；`stack_roles` 是四档解析后的有效目标，未绑定的档位
-/// 跟随默认那家列表的第一个模型（见 [`stack::claude_route_default`]）。`others` 是其余
+/// 用默认那家的模型（见 [`stack::claude_tier_defaults`]）。`others` 是其余
 /// 发布模型的成员，它们的兼容开关按 [`with_member_switches`] 并进契约。
 fn claude_contract(
     route: &Provider,
@@ -227,7 +227,7 @@ fn claude_contract(
         claude_proxy_auth(route),
         (!stack_roles.is_empty()).then_some(&role_models),
     );
-    with_stack_models(&mut projection, stack);
+    with_stack_models(&mut projection, stack, stack_roles);
     if !stack.is_empty() {
         let others: Vec<_> = others
             .iter()
@@ -248,8 +248,13 @@ const CLAUDE_MODEL_PICKER: &str = "modelPicker";
 
 /// 发布了 Stack 模型时：`/model` 换成 Stack 模型列表；`CLAUDE_CODE_MAX_CONTEXT_TOKENS` 改由
 /// Stack 模型决定，取非 1M 模型里最小的窗口（等于默认 200K 时不写）。四档别名也写成 Stack id，
-/// 同样受 MAX 约束；1M 的 Stack 模型不受 MAX 影响。没有发布 Stack 模型时契约和原来逐字节一致。
-fn with_stack_models(projection: &mut ClaudeProjection, stack: &[StackModel]) {
+/// 同样受 MAX 约束（档位的模型可以不在发布的列表里，一起算）；1M 的 Stack 模型不受 MAX 影响。
+/// 没有发布 Stack 模型时契约和原来逐字节一致。
+fn with_stack_models(
+    projection: &mut ClaudeProjection,
+    stack: &[StackModel],
+    stack_roles: &BTreeMap<&str, StackModel>,
+) {
     if stack.is_empty() {
         return;
     }
@@ -270,6 +275,7 @@ fn with_stack_models(projection: &mut ClaudeProjection, stack: &[StackModel]) {
     projection.exclusive.shift_remove(CLAUDE_MAX_CONTEXT_ENV);
     let smallest = stack
         .iter()
+        .chain(stack_roles.values())
         .filter(|model| !model.one_m)
         .map(|model| model.window)
         .min();
@@ -1699,44 +1705,40 @@ pub fn stack_views(state: &AppState, app: &AppType) -> Result<StackView, String>
         }
         _ => Vec::new(),
     };
-    let (role_bindings, role_candidates, role_invalid) = if matches!(app, AppType::Claude) {
-        let candidates = members
+    let mut view = StackView {
+        active: mode.is_proxy() && stack.enabled,
+        members: stack::member_views(app, &members),
+        notice,
+        notice_reasons,
+        subagent_models,
+        ..Default::default()
+    };
+    if matches!(app, AppType::Claude) {
+        view.role_bindings = Some(stack::claude_current_bindings(
+            &members,
+            &stack.role_bindings,
+        ));
+        view.role_defaults = stack::claude_tier_defaults(&members)
+            .into_iter()
+            .map(|(role, model)| (role, model.name))
+            .collect();
+        view.role_candidates = members
             .iter()
             .flat_map(|member| {
                 stack::claude_models(&member.key, &member.provider)
                     .into_iter()
                     .map(|model| stack::StackRoleCandidate {
                         provider_id: member.provider.id.clone(),
+                        provider_name: member.provider.name.clone(),
                         model_id: model.id,
+                        name: model.name,
                         display_name: model.display_name,
                     })
-                    .collect::<Vec<_>>()
             })
             .collect();
-        let (_, invalid) = stack::claude_role_models(&members, &stack.role_bindings);
-        (
-            Some(stack::claude_current_bindings(
-                &members,
-                &stack.role_bindings,
-            )),
-            candidates,
-            invalid,
-        )
-    } else {
-        (None, Vec::new(), Vec::new())
-    };
-    Ok(StackView {
-        active: mode.is_proxy() && stack.enabled,
-        members: stack::member_views(app, &members),
-        role_bindings,
-        role_candidates,
-        role_invalid,
-        notice,
-        notice_reasons,
-        stale_clients: None,
-        stale_revision: None,
-        subagent_models,
-    })
+        view.role_invalid = stack::claude_role_models(&members, &stack.role_bindings).1;
+    }
+    Ok(view)
 }
 
 /// [`stack_views`] 再加上 Codex 客户端是否可能缓存旧登录或模型列表（要读进程表，放到阻塞线程

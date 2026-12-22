@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -222,6 +228,8 @@ describe("SwitchModePanel — Stack mode", () => {
             {
               providerId: "route",
               modelId: "ccs-claude-route--m",
+              providerName: "Route",
+              name: "Model",
               displayName: "Model（route）",
             },
           ],
@@ -265,6 +273,8 @@ describe("SwitchModePanel — Stack mode", () => {
             {
               providerId: "kimi",
               modelId: "ccs-claude-kimi--k3",
+              providerName: "Kimi",
+              name: "K3",
               displayName: "K3（Kimi）",
             },
           ],
@@ -283,7 +293,7 @@ describe("SwitchModePanel — Stack mode", () => {
       await screen.findByRole("button", { name: "mode.stackSettings.title" }),
     );
     fireEvent.click(await screen.findByRole("combobox", { name: "Opus" }));
-    fireEvent.click(await screen.findByRole("option", { name: "K3（Kimi）" }));
+    fireEvent.click(await screen.findByRole("option", { name: "K3" }));
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
     await waitFor(() =>
       expect(calls).toEqual([
@@ -303,6 +313,84 @@ describe("SwitchModePanel — Stack mode", () => {
           description: "provider.stackReselectHint",
         }),
       ),
+    );
+  });
+
+  it("shows the model each unbound tier uses, groups choices by provider and resets", async () => {
+    mockMode("stack", "route");
+    const calls: unknown[] = [];
+    const candidate = (providerId: string, providerName: string) => ({
+      providerId,
+      providerName,
+      modelId: `ccs-claude-${providerId}--k3`,
+      name: "K3",
+      displayName: `K3（${providerName}）`,
+    });
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: true,
+          members: [
+            {
+              providerId: "route",
+              modelIds: ["ccs-claude-route--k3"],
+              route: true,
+            },
+            {
+              providerId: "kimi",
+              modelIds: ["ccs-claude-kimi--k3"],
+              route: false,
+            },
+          ],
+          roleBindings: {
+            opus: { providerId: "kimi", modelId: "ccs-claude-kimi--k3" },
+          },
+          roleDefaults: { haiku: "K3 Mini", sonnet: "K3", opus: "K3" },
+          roleCandidates: [
+            candidate("route", "Route"),
+            candidate("kimi", "Kimi"),
+          ],
+        }),
+      ),
+      http.post(
+        `${TAURI_ENDPOINT}/set_proxy_stack_role_bindings`,
+        async ({ request }) => {
+          calls.push(await request.json());
+          return HttpResponse.json(null);
+        },
+      ),
+    );
+    renderPanel("claude", { route: provider("route"), kimi: provider("kimi") });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "mode.stackSettings.title" }),
+    );
+    // 两家的模型同名：收起时要看得出是哪一家的。
+    const opus = await screen.findByRole("combobox", { name: "Opus" });
+    await waitFor(() => expect(opus).toHaveTextContent("K3（Kimi）"));
+    // t() 在测试里返回 key：有默认模型的用带模型名的文案，没有的退回「跟随默认」。
+    expect(screen.getByRole("combobox", { name: "Haiku" })).toHaveTextContent(
+      "mode.roleBindingDefaultModel",
+    );
+    expect(screen.getByRole("combobox", { name: "Fable" }).textContent).toBe(
+      "mode.roleBindingDefault",
+    );
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Haiku" }));
+    const kimi = await screen.findByRole("group", { name: "Kimi" });
+    expect(screen.getByRole("group", { name: "Route" })).toBeInTheDocument();
+    fireEvent.click(within(kimi).getByRole("option", { name: "K3" }));
+    expect(screen.getByRole("combobox", { name: "Haiku" })).toHaveTextContent(
+      "K3（Kimi）",
+    );
+
+    const reset = screen.getByRole("button", {
+      name: "mode.roleBindingsReset",
+    });
+    fireEvent.click(reset);
+    expect(reset).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() =>
+      expect(calls).toEqual([{ appType: "claude", bindings: {} }]),
     );
   });
 
@@ -329,7 +417,14 @@ describe("SwitchModePanel — Stack mode", () => {
             { providerId: "kimi", modelIds: [target.modelId], route: false },
           ],
           roleBindings: saved ? { opus: target } : {},
-          roleCandidates: [{ ...target, displayName: "K3（Kimi）" }],
+          roleCandidates: [
+            {
+              ...target,
+              providerName: "Kimi",
+              name: "K3",
+              displayName: "K3（Kimi）",
+            },
+          ],
         });
       }),
       http.post(`${TAURI_ENDPOINT}/set_proxy_stack_role_bindings`, () => {
@@ -342,7 +437,7 @@ describe("SwitchModePanel — Stack mode", () => {
       await screen.findByRole("button", { name: "mode.stackSettings.title" }),
     );
     fireEvent.click(await screen.findByRole("combobox", { name: "Opus" }));
-    fireEvent.click(await screen.findByRole("option", { name: "K3（Kimi）" }));
+    fireEvent.click(await screen.findByRole("option", { name: "K3" }));
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
     await waitFor(() => expect(resolveRefresh).toBeDefined());
     expect(screen.getByText("mode.roleBindingsTitle")).toBeInTheDocument();
@@ -385,7 +480,14 @@ describe("SwitchModePanel — Stack mode", () => {
                 },
               ],
               roleBindings: savedBindings,
-              roleCandidates: [{ ...target, displayName: "K3（Kimi）" }],
+              roleCandidates: [
+                {
+                  ...target,
+                  providerName: "Kimi",
+                  name: "K3",
+                  displayName: "K3（Kimi）",
+                },
+              ],
             }),
       ),
       http.post(
@@ -406,7 +508,7 @@ describe("SwitchModePanel — Stack mode", () => {
       await screen.findByRole("button", { name: "mode.stackSettings.title" }),
     );
     fireEvent.click(await screen.findByRole("combobox", { name: "Opus" }));
-    fireEvent.click(await screen.findByRole("option", { name: "K3（Kimi）" }));
+    fireEvent.click(await screen.findByRole("option", { name: "K3" }));
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
     await waitFor(() =>
       expect(
@@ -420,7 +522,7 @@ describe("SwitchModePanel — Stack mode", () => {
       await screen.findByRole("combobox", { name: "Opus" }),
     ).toHaveTextContent("K3（Kimi）");
     fireEvent.click(screen.getByRole("combobox", { name: "Sonnet" }));
-    fireEvent.click(await screen.findByRole("option", { name: "K3（Kimi）" }));
+    fireEvent.click(await screen.findByRole("option", { name: "K3" }));
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(calls[1]).toMatchObject({

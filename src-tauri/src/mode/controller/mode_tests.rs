@@ -3781,6 +3781,75 @@ async fn stack_role_bindings_follow_selected_members_and_fall_back_safely() {
 
 #[tokio::test]
 #[serial]
+async fn unbound_tiers_use_the_defaults_mapping_even_outside_its_list() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let mut z = claude(
+        "z",
+        "https://z.example",
+        json!({
+            "ANTHROPIC_MODEL": "big[1m]",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": "big[1m]",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": "small",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME": "Small",
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "128000"
+        }),
+    );
+    z.meta.get_or_insert_with(Default::default).stack_models =
+        serde_json::from_value(json!([{ "model": "big", "oneM": true }])).unwrap();
+    let [a, kimi, _] = stack_rows();
+    let state = state_with(AppType::Claude, &[z, a, kimi], "z").await;
+    enter(&state, &AppType::Claude, true).await.expect("enter");
+    let env = |key: &str| settings()["env"][key].clone();
+
+    assert_eq!(picker(), Some(vec!["ccs-claude-z--big[1m]".to_string()]));
+    assert_eq!(env("ANTHROPIC_DEFAULT_HAIKU_MODEL"), "ccs-claude-z--small");
+    assert_eq!(env("ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME"), "Small");
+    assert_eq!(env("ANTHROPIC_DEFAULT_OPUS_MODEL"), "ccs-claude-z--big[1m]");
+    // 「聚合设置」里显示的默认模型就是实际写进去的。
+    assert_eq!(
+        serde_json::to_value(stack_views(&state, &AppType::Claude).unwrap().role_defaults).unwrap(),
+        json!({ "haiku": "Small", "sonnet": "big", "opus": "big", "fable": "big" })
+    );
+    // 列表里只有 1M 模型，窗口也要按没列出来的 haiku 写。
+    assert_eq!(env(CLAUDE_MAX_CONTEXT_ENV), "128000");
+    let resolved = stack::resolve(
+        &state.db,
+        &DeviceStore::for_device(),
+        &AppType::Claude,
+        "ccs-claude-z--small",
+    )
+    .unwrap();
+    let stack::Resolved::Hit(target) = resolved else {
+        panic!("expected a hit, got {resolved:?}");
+    };
+    assert_eq!(
+        (target.provider.id.as_str(), target.upstream_model.as_str()),
+        ("z", "small")
+    );
+
+    // 绑定优先；绑定失效时回到这一档的映射，不是列表的第一个。
+    set_member(&state, "kimi", true).await;
+    let bound = StackRoleBindings {
+        haiku: Some(state::StackRoleTarget {
+            provider_id: "kimi".into(),
+            model_id: "ccs-claude-kimi--kimi-k3".into(),
+        }),
+        ..Default::default()
+    };
+    set_stack_role_bindings(&state, &AppType::Claude, bound)
+        .await
+        .expect("bind haiku");
+    assert_eq!(
+        env("ANTHROPIC_DEFAULT_HAIKU_MODEL"),
+        "ccs-claude-kimi--kimi-k3"
+    );
+    set_member(&state, "kimi", false).await;
+    assert_eq!(env("ANTHROPIC_DEFAULT_HAIKU_MODEL"), "ccs-claude-z--small");
+}
+
+#[tokio::test]
+#[serial]
 async fn a_renamed_model_keeps_its_invalid_binding_while_other_roles_can_change() {
     let _home = Home::new();
     seed_settings(USER_SETTINGS);
@@ -3956,7 +4025,7 @@ async fn stack_models_join_the_claude_contract_and_leave_with_it() {
     let only_default_bytes = settled_bytes();
     let only_default_contract = mode(&AppType::Claude).contract.unwrap();
 
-    // 进入 Stack 模式时默认那家（a）已经在名单里，照常发布；四档都指向它的第一个模型。
+    // 进入 Stack 模式时默认那家（a）已经在名单里，照常发布；它没分档配模型，四档都指向第一个。
     assert_eq!(stack_state().members, vec!["a"]);
     assert_eq!(
         picker(),
@@ -5102,8 +5171,8 @@ async fn the_first_model_of_the_defaults_list_leads_the_aliases() {
     let state = state_with(AppType::Claude, &stack_rows(), "a").await;
     enter(&state, &AppType::Claude, true).await.expect("enter");
     let mapped_contract = mode(&AppType::Claude).contract.unwrap();
-    let sonnet = || settings()["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"].clone();
-    assert_eq!(sonnet(), "ccs-claude-a--claude-sonnet-4-6");
+    let tier = |role: &str| settings()["env"][format!("ANTHROPIC_DEFAULT_{role}_MODEL")].clone();
+    assert_eq!(tier("OPUS"), "ccs-claude-a--claude-sonnet-4-6");
 
     // 配了列表：整张照常发布，第一个占四档。
     let mut a = state
@@ -5122,7 +5191,8 @@ async fn the_first_model_of_the_defaults_list_leads_the_aliases() {
         views[0].model_ids,
         vec!["ccs-claude-a--a-vision", "ccs-claude-a--claude-sonnet-4-6"]
     );
-    assert_eq!(sonnet(), "ccs-claude-a--a-vision");
+    assert_eq!(tier("OPUS"), "ccs-claude-a--a-vision");
+    assert_eq!(tier("SONNET"), "ccs-claude-a--a-vision");
     assert_eq!(
         settings()["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME"],
         "A Vision"
@@ -5137,14 +5207,14 @@ async fn the_first_model_of_the_defaults_list_leads_the_aliases() {
         .unwrap()
         .reverse();
     ProviderService::update(&state, AppType::Claude, None, a.clone()).expect("reorder a");
-    assert_eq!(sonnet(), "ccs-claude-a--claude-sonnet-4-6");
+    assert_eq!(tier("OPUS"), "ccs-claude-a--claude-sonnet-4-6");
 
     // 用户清空了列表：什么都不发布，四档回到路由契约的写法。
     a.meta.as_mut().unwrap().stack_models = Some(Vec::new());
     ProviderService::update(&state, AppType::Claude, None, a.clone()).expect("clear a");
     let views = stack_views(&state, &AppType::Claude).unwrap().members;
     assert!(views[0].model_ids.is_empty());
-    assert!(!sonnet().as_str().unwrap().starts_with("ccs-claude-"));
+    assert!(!tier("OPUS").as_str().unwrap().starts_with("ccs-claude-"));
 
     // 没配列表：回到按映射发布，第一个是 `ANTHROPIC_MODEL`。
     a.meta.as_mut().unwrap().stack_models = None;

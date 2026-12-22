@@ -178,7 +178,7 @@
     "roleBindingsSaved": "Model bindings saved",
     "roleBindingsFailed": "Failed to save model bindings: {{error}}",
     "stackDefaultCannotRemove": "The default provider cannot be removed; set another provider as the default first",
-    "stackDefaultHint": "This is the default provider: the first model in its list handles Claude Code's startup and background tasks",
+    "stackDefaultHint": "This is the default provider: Claude Code starts with the first model in its list",
     "officialModelsBundled": "The official model list isn't available yet, so Codex's built-in list is used for now and account-specific models may be missing",
     "officialModelsUnavailable": "Aggregated models are unavailable for now: the Codex model list can't be read",
     "officialModelsOutdated": "Codex on this computer is too old to get the full official model list: update Codex (including the CLI) to the latest version",
@@ -4767,10 +4767,12 @@
       "saveFailed": "Failed to save: {{error}}"
     },
     "roleBindingsTitle": "Model bindings",
-    "roleBindingsLead": "Choose a model for each Claude Code tier. Following the default uses the default provider's first model.",
+    "roleBindingsLead": "Choose a model for each Claude Code tier. Tiers marked “default” follow the default provider.",
     "roleBindingDefault": "Follow default",
+    "roleBindingDefaultModel": "{{model}} (default)",
+    "roleBindingsReset": "Reset all to default",
     "roleBindingInvalidTag": "Unavailable",
-    "roleBindingInvalid": "The saved model is no longer in aggregation. Choose another model or follow the default.",
+    "roleBindingInvalid": "This model is no longer in aggregation. Choose another one or go back to the default.",
     "roleBindingsUnavailable": "The aggregated model list is unavailable. Try again shortly.",
     "queueMoved": "{{name}} moved to position {{position}}.",
     "status": {

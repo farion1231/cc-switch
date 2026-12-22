@@ -13,7 +13,9 @@ import { Button } from "@/components/ui/button";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -24,6 +26,7 @@ import {
   type StackRole,
   type StackRoleBinding,
   type StackRoleBindings,
+  type StackRoleCandidate,
 } from "@/types/proxy";
 
 /** Select 里「跟随默认」那项的值；档位绑定用 U+001F 分隔 providerId 和 modelId */
@@ -60,8 +63,9 @@ interface ClaudeStackSettingsSheetProps {
 }
 
 /**
- * Claude Code 聚合页签上的「聚合设置」：四个档位分别绑定哪个模型，一次提交保存；
- * 选「跟随默认」的档用当前默认供应商。保存的绑定失效时保留原值并提示，不悄悄改掉。
+ * Claude Code 聚合页签上的「聚合设置」：四个档位分别用哪个模型，一次提交保存。没绑定的
+ * 档位直接显示它实际会用的模型（默认供应商的），不让用户自己去推。保存的绑定失效时保留原值
+ * 并提示，不悄悄改掉。
  */
 export function ClaudeStackSettingsSheet({
   open,
@@ -75,6 +79,16 @@ export function ClaudeStackSettingsSheet({
     () => stack?.roleCandidates ?? [],
     [stack?.roleCandidates],
   );
+  // 后端按供应商连续排列；同一家的归成一组
+  const groups = useMemo(() => {
+    const byProvider = new Map<string, StackRoleCandidate[]>();
+    for (const item of candidates) {
+      const group = byProvider.get(item.providerId);
+      if (group) group.push(item);
+      else byProvider.set(item.providerId, [item]);
+    }
+    return [...byProvider.entries()];
+  }, [candidates]);
   const invalidRoles = useMemo(
     () => new Set(stack?.roleInvalid ?? []),
     [stack?.roleInvalid],
@@ -159,19 +173,26 @@ export function ClaudeStackSettingsSheet({
             )}
             {STACK_ROLES.map((role) => {
               const current = draft?.[role] ?? null;
-              const inCandidates =
-                current !== null &&
-                candidates.some(
-                  (candidate) =>
-                    candidate.providerId === current.providerId &&
-                    candidate.modelId === current.modelId,
-                );
+              const selected =
+                current &&
+                candidates.find((candidate) => samePick(candidate, current));
+              const inCandidates = !!selected;
+              const defaultModel = stack?.roleDefaults?.[role];
+              const defaultLabel = defaultModel
+                ? t("mode.roleBindingDefaultModel", { model: defaultModel })
+                : t("mode.roleBindingDefault");
+              const invalidLabel =
+                current &&
+                `${current.modelId} · ${t("mode.roleBindingInvalidTag")}`;
               const invalid =
                 (invalidRoles.has(role) &&
                   samePick(current, stack?.roleBindings?.[role] ?? null)) ||
                 (current !== null && !inCandidates);
               return (
-                <div key={role} className="flex flex-col gap-1.5">
+                <div
+                  key={role}
+                  className="grid grid-cols-[64px_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5"
+                >
                   <span className="text-sm font-medium text-fg-1">
                     {roleLabel(role)}
                   </span>
@@ -181,29 +202,40 @@ export function ClaudeStackSettingsSheet({
                     disabled={!draft || setRoleBindings.isPending}
                   >
                     <SelectTrigger aria-label={roleLabel(role)}>
-                      <SelectValue placeholder={t("mode.roleBindingDefault")} />
+                      <SelectValue>
+                        {current
+                          ? (selected?.displayName ?? invalidLabel)
+                          : defaultLabel}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value={DEFAULT_VALUE}>
-                        {t("mode.roleBindingDefault")}
+                        {defaultLabel}
                       </SelectItem>
-                      {candidates.map((candidate) => (
-                        <SelectItem
-                          key={`${candidate.providerId}${SEP}${candidate.modelId}`}
-                          value={`${candidate.providerId}${SEP}${candidate.modelId}`}
-                        >
-                          {candidate.displayName}
-                        </SelectItem>
+                      {groups.map(([providerId, models]) => (
+                        <SelectGroup key={providerId}>
+                          <SelectLabel className="text-caption font-medium text-fg-2">
+                            {models[0].providerName}
+                          </SelectLabel>
+                          {models.map((candidate) => (
+                            <SelectItem
+                              key={candidate.modelId}
+                              value={encodePick(candidate)}
+                            >
+                              {candidate.name}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
                       ))}
                       {current !== null && !inCandidates && (
                         <SelectItem value={encodePick(current)}>
-                          {`${current.modelId} · ${t("mode.roleBindingInvalidTag")}`}
+                          {invalidLabel}
                         </SelectItem>
                       )}
                     </SelectContent>
                   </Select>
                   {invalid && (
-                    <p className="text-caption text-warning-text">
+                    <p className="col-start-2 text-caption text-warning-text">
                       {t("mode.roleBindingInvalid")}
                     </p>
                   )}
@@ -212,7 +244,19 @@ export function ClaudeStackSettingsSheet({
             })}
           </div>
         </SheetBody>
-        <SheetFooter className="justify-end">
+        <SheetFooter className="justify-between">
+          <Button
+            variant="ghost"
+            size="compact"
+            disabled={
+              !draft ||
+              STACK_ROLES.every((role) => draft[role] === null) ||
+              setRoleBindings.isPending
+            }
+            onClick={() => setDraft(emptyDraft())}
+          >
+            {t("mode.roleBindingsReset")}
+          </Button>
           <Button
             variant="solid"
             size="compact"

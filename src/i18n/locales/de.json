@@ -178,7 +178,7 @@
     "roleBindingsSaved": "Modellzuordnungen gespeichert",
     "roleBindingsFailed": "Modellzuordnungen konnten nicht gespeichert werden: {{error}}",
     "stackDefaultCannotRemove": "Der Standardanbieter kann nicht entfernt werden; legen Sie zuerst einen anderen Anbieter als Standard fest",
-    "stackDefaultHint": "Dies ist der Standardanbieter: Das erste Modell in seiner Liste übernimmt den Start und die Hintergrundaufgaben von Claude Code",
+    "stackDefaultHint": "Dies ist der Standardanbieter: Claude Code startet mit dem ersten Modell in seiner Liste",
     "officialModelsBundled": "Die offizielle Modellliste ist noch nicht verfügbar, daher wird vorerst die integrierte Liste von Codex verwendet; kontospezifische Modelle fehlen möglicherweise",
     "officialModelsUnavailable": "Aggregierte Modelle sind derzeit nicht verfügbar: Die Codex-Modellliste kann nicht gelesen werden",
     "officialModelsOutdated": "Codex auf diesem Computer ist zu alt, um die vollständige offizielle Modellliste abzurufen: Aktualisieren Sie Codex (einschließlich der CLI) auf die neueste Version",
@@ -4767,10 +4767,12 @@
       "saveFailed": "Speichern fehlgeschlagen: {{error}}"
     },
     "roleBindingsTitle": "Modellzuordnungen",
-    "roleBindingsLead": "Wählen Sie für jede Modellstufe von Claude Code ein Modell. Wenn Sie „Standard verwenden“ wählen, wird das erste Modell des Standardanbieters verwendet.",
+    "roleBindingsLead": "Wählen Sie für jede Modellstufe von Claude Code ein Modell. Mit „Standard“ markierte Stufen folgen dem Standardanbieter.",
     "roleBindingDefault": "Standard verwenden",
+    "roleBindingDefaultModel": "{{model}} (Standard)",
+    "roleBindingsReset": "Alle auf Standard zurücksetzen",
     "roleBindingInvalidTag": "Nicht verfügbar",
-    "roleBindingInvalid": "Das gespeicherte Modell ist nicht mehr in der Aggregation. Wählen Sie ein anderes Modell oder verwenden Sie den Standard.",
+    "roleBindingInvalid": "Dieses Modell ist nicht mehr in der Aggregation. Wählen Sie ein anderes oder kehren Sie zum Standard zurück.",
     "roleBindingsUnavailable": "Die Liste der aggregierten Modelle ist derzeit nicht verfügbar. Versuchen Sie es in Kürze erneut.",
     "queueMoved": "{{name}} an Position {{position}} verschoben.",
     "status": {

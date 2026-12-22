@@ -144,7 +144,9 @@ export interface ProxyStack {
   subagentModels?: ProxyStackSubagentModel[];
   /** Claude Code：四档模型绑定，缺的档跟随当前默认供应商。 */
   roleBindings?: StackRoleBindings;
-  /** Claude Code：档位可绑的候选模型。 */
+  /** Claude Code：没绑定的档位各用哪个模型（只有模型名）；默认供应商没有模型时为空。 */
+  roleDefaults?: Partial<Record<StackRole, string>>;
+  /** Claude Code：档位可绑的候选模型，按供应商连续排列。 */
   roleCandidates?: StackRoleCandidate[];
   /** 保存的绑定已失效（候选里找不到）的档位。 */
   roleInvalid?: string[];
@@ -167,7 +169,11 @@ export type StackRoleBindings = Partial<Record<StackRole, StackRoleBinding>>;
 /** 档位可绑的一个候选模型。 */
 export interface StackRoleCandidate {
   providerId: string;
+  providerName: string;
   modelId: string;
+  /** 模型自己的显示名，不带供应商名。 */
+  name: string;
+  /** `<模型显示名>（<供应商名>）`，和模型选择器里一样。 */
   displayName: string;
 }
 
