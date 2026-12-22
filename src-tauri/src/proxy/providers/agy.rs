@@ -129,7 +129,8 @@ fn is_version_segment(seg: &str) -> bool {
         Some(d) => {
             !d.is_empty()
                 && d.as_bytes()[0].is_ascii_digit()
-                && d.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
+                && d.bytes()
+                    .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
         }
         None => false,
     }
