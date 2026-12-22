@@ -19,6 +19,7 @@
 //! 在各自的表里 id 相同；重建一个来源时九张表按这个区间一起删除，不必扫全表。
 
 use crate::sync_utils::MutexExt;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::{self, Write as _};
 use std::fs;
@@ -2951,6 +2952,9 @@ enum Interrupt {
     Deadline,
 }
 
+/// 同步途中读 GUI 心跳的最短间隔（性能 spec「设计 4」，D105）
+const HEARTBEAT_READ_INTERVAL: Duration = Duration::from_millis(500);
+
 /// 一轮同步在来源之间做的检查：先看要不要把写入让给 GUI，再看截止时间。
 /// 正在处理的那个来源不会被打断。
 struct Interrupts {
@@ -2958,6 +2962,11 @@ struct Interrupts {
     /// 本进程不是 GUI：GUI 的心跳新鲜时让出
     yield_to_app: bool,
     deadline: Option<Instant>,
+    /// 上次读心跳的时间
+    last_read: Cell<Option<Instant>>,
+    /// 时钟与读心跳，测试里替换
+    clock: Box<dyn Fn() -> Instant>,
+    heartbeat_is_fresh: Box<dyn Fn(&Path) -> bool>,
 }
 
 impl Interrupts {
@@ -2966,17 +2975,28 @@ impl Interrupts {
             path: path.to_path_buf(),
             yield_to_app,
             deadline,
+            last_read: Cell::new(None),
+            clock: Box::new(Instant::now),
+            heartbeat_is_fresh: Box::new(super::ownership::app_heartbeat_is_fresh),
         }
     }
 
+    /// 心跳最多每 [`HEARTBEAT_READ_INTERVAL`] 读一次，没到间隔时当作没有新鲜的心跳；
+    /// 截止时间每次都查。
     fn check(&self) -> Option<Interrupt> {
-        if self.yield_to_app && super::ownership::app_heartbeat_is_fresh(&self.path) {
-            return Some(Interrupt::Yield);
-        }
-        if self
-            .deadline
-            .is_some_and(|deadline| Instant::now() >= deadline)
+        let now = (self.clock)();
+        if self.yield_to_app
+            && self
+                .last_read
+                .get()
+                .is_none_or(|at| now.duration_since(at) >= HEARTBEAT_READ_INTERVAL)
         {
+            self.last_read.set(Some(now));
+            if (self.heartbeat_is_fresh)(&self.path) {
+                return Some(Interrupt::Yield);
+            }
+        }
+        if self.deadline.is_some_and(|deadline| now >= deadline) {
             return Some(Interrupt::Deadline);
         }
         None
@@ -8045,8 +8065,14 @@ mod tests {
         let ids = ["s1", "s2", "s3", "s4"];
         let heartbeat = || super::super::ownership::now_ms();
 
-        // 非 GUI 的同步：处理第 2 个来源时 GUI 启动并写了心跳，处理完它就停下
-        let interrupts = Interrupts::new(&path, true, None);
+        // 非 GUI 的同步：处理第 2 个来源时 GUI 启动并写了心跳，处理完它就停下。
+        // 时钟每次检查前进一个读取间隔，使每次检查都读心跳
+        let mut interrupts = Interrupts::new(&path, true, None);
+        let now = Cell::new(Instant::now());
+        interrupts.clock = Box::new(move || {
+            now.set(now.get() + HEARTBEAT_READ_INTERVAL);
+            now.get()
+        });
         let (report, indexed) = leased_round(&slot, &path, &ids, &interrupts, |n, index| {
             if n == 2 {
                 set_state(&index.conn, "app_heartbeat_at", heartbeat());
@@ -8073,6 +8099,65 @@ mod tests {
         assert_eq!((report.processed, report.changed), (4, 2));
         assert_eq!(indexed, ["/s3.jsonl", "/s4.jsonl"]);
         assert!(synced_at(&path).is_some_and(|at| at >= before));
+    }
+
+    #[test]
+    fn heartbeat_reads_are_rate_limited() {
+        let start = Instant::now();
+        let now = std::rc::Rc::new(Cell::new(start));
+        let reads = std::rc::Rc::new(Cell::new(0));
+        let fresh = std::rc::Rc::new(Cell::new(false));
+        let interrupts = |yield_to_app, deadline| {
+            let mut interrupts = Interrupts::new(Path::new("unused"), yield_to_app, deadline);
+            let (now, reads, fresh) = (now.clone(), reads.clone(), fresh.clone());
+            interrupts.clock = Box::new(move || now.get());
+            interrupts.heartbeat_is_fresh = Box::new(move |_| {
+                reads.set(reads.get() + 1);
+                fresh.get()
+            });
+            interrupts
+        };
+        let at = |millis| now.set(start + Duration::from_millis(millis));
+
+        // 第一次检查一定读；500 ms 内不再读，其间出现的心跳也看不到
+        let cli = interrupts(true, None);
+        assert_eq!(cli.check(), None);
+        assert_eq!(reads.get(), 1);
+        fresh.set(true);
+        for millis in [0, 1, 250, 499] {
+            at(millis);
+            assert_eq!(cli.check(), None);
+        }
+        assert_eq!(reads.get(), 1);
+        // 满 500 ms 再读一次，间隔从这次读取起重新计
+        at(500);
+        assert_eq!(cli.check(), Some(Interrupt::Yield));
+        assert_eq!(reads.get(), 2);
+        at(999);
+        assert_eq!(cli.check(), None);
+        assert_eq!(reads.get(), 2);
+        at(1000);
+        assert_eq!(cli.check(), Some(Interrupt::Yield));
+        assert_eq!(reads.get(), 3);
+
+        // 截止时间每次检查都生效，不受读心跳的间隔限制
+        fresh.set(false);
+        at(0);
+        let timed = interrupts(true, Some(start + Duration::from_millis(100)));
+        assert_eq!(timed.check(), None);
+        at(100);
+        assert_eq!(timed.check(), Some(Interrupt::Deadline));
+        assert_eq!(timed.check(), Some(Interrupt::Deadline));
+        assert_eq!(reads.get(), 4);
+
+        // 本进程是 GUI：从不读心跳
+        fresh.set(true);
+        let gui = interrupts(false, None);
+        for millis in [0, 500, 5000] {
+            at(millis);
+            assert_eq!(gui.check(), None);
+        }
+        assert_eq!(reads.get(), 4);
     }
 
     #[test]
