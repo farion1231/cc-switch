@@ -836,6 +836,34 @@ mod platform {
         previous: Option<Retained<NSRunningApplication>>,
     }
 
+    impl PanelSession {
+        fn remove_anchor(self) {
+            if let Some(anchor) = self.anchor {
+                // This private panel only ever hosts the tray WebView. It may
+                // belong to a previous window after a lightweight-mode rebuild.
+                if let Some(child) = anchor
+                    .childWindows()
+                    .and_then(|windows| windows.firstObject())
+                {
+                    anchor.removeChildWindow(&child);
+                }
+                anchor.orderOut(None);
+            }
+        }
+    }
+
+    // The transparent shadow margin can extend onto a neighboring display.
+    // Center the 1pt anchor inside the panel instead of using the frame corner.
+    fn anchor_frame(frame: NSRect) -> NSRect {
+        NSRect::new(
+            NSPoint::new(
+                frame.origin.x + (frame.size.width - 1.0) / 2.0,
+                frame.origin.y + (frame.size.height - 1.0) / 2.0,
+            ),
+            NSSize::new(1.0, 1.0),
+        )
+    }
+
     thread_local! {
         static SESSION: RefCell<Option<PanelSession>> = const { RefCell::new(None) };
         static HIDING: RefCell<()> = const { RefCell::new(()) };
@@ -847,13 +875,18 @@ mod platform {
             let Some(mtm) = MainThreadMarker::new() else {
                 return;
             };
+            // Detach a stale parent before checking parentWindow or the Space.
+            // Release the RefCell borrow before calling back into AppKit.
+            if let Some(old) = SESSION.take() {
+                old.remove_anchor();
+            }
             // The panel also takes focus when it already belongs to the active Space.
             let previous = crate::macos_tray_window::frontmost_other_app();
             if let Some(child) = ns_window(&target) {
                 if child.parentWindow().is_none() && !child.isOnActiveSpace() {
                     let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
                         mtm.alloc(),
-                        NSRect::new(child.frame().origin, NSSize::new(1.0, 1.0)),
+                        anchor_frame(child.frame()),
                         NSWindowStyleMask::NonactivatingPanel,
                         NSBackingStoreType::Buffered,
                         false,
@@ -871,12 +904,10 @@ mod platform {
                     // SAFETY: both windows are live on the main thread, the child
                     // has no parent and the newly allocated panel has no children.
                     unsafe { panel.addChildWindow_ordered(child, NSWindowOrderingMode::Above) };
-                    SESSION.with_borrow_mut(|slot| {
-                        *slot = Some(PanelSession {
-                            anchor: Some(panel),
-                            previous,
-                        })
-                    });
+                    SESSION.set(Some(PanelSession {
+                        anchor: Some(panel),
+                        previous,
+                    }));
                     // Tauri show() calls makeKeyAndOrderFront. On first use this
                     // can switch Spaces before the child has joined its parent.
                     child.orderFrontRegardless();
@@ -938,24 +969,29 @@ mod platform {
 
     pub(super) fn hide(window: &WebviewWindow, reason: HideReason) {
         dismiss_once(|| {
-            if let Some(session) = SESSION.with_borrow_mut(Option::take) {
+            if let Some(session) = SESSION.take() {
                 if let Some(child) = ns_window(window) {
                     if reason == HideReason::Dismiss && child.isKeyWindow() {
                         restore_focus(&session);
                     }
                     child.orderOut(None);
-                    if let Some(anchor) = &session.anchor {
-                        anchor.removeChildWindow(child);
-                    }
                 }
-                if let Some(anchor) = session.anchor {
-                    anchor.orderOut(None);
-                }
+                session.remove_anchor();
             } else {
                 let _ = window.hide();
             }
             super::did_hide(window, reason);
         });
+    }
+
+    #[test]
+    fn anchor_stays_centered_when_shadow_overlaps_a_display_edge() {
+        for (x, y) in [(-8.0, -8.0), (-1448.0, 0.0), (1432.0, -908.0)] {
+            let frame = NSRect::new(NSPoint::new(x, y), NSSize::new(400.0, 600.0));
+            let anchor = anchor_frame(frame);
+            assert_eq!(anchor.size, NSSize::new(1.0, 1.0));
+            assert_eq!(anchor.origin, NSPoint::new(x + 199.5, y + 299.5));
+        }
     }
 
     #[test]
