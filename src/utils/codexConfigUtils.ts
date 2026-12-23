@@ -1516,8 +1516,13 @@ export const extractCodexMultiAgentV2Total = (
 
 // ========== Codex top-level integer field utils ==========
 
+// TOML 整数允许正负号、数字间的下划线（`1_000_000`）和 0x / 0o / 0b 前缀，
+// 认不出来会在写入时再追加一行同名键，整份配置变成非法 TOML
+const TOML_INTEGER_SOURCE =
+  "[+-]?\\d+(?:_\\d+)*|0x[\\da-fA-F_]+|0o[0-7_]+|0b[01_]+";
+
 const tomlTopLevelIntPattern = (field: string) =>
-  new RegExp(`^\\s*${field}\\s*=\\s*(\\d+)\\s*(?:#.*)?$`);
+  new RegExp(`^\\s*${field}\\s*=\\s*(${TOML_INTEGER_SOURCE})\\s*(?:#.*)?$`);
 
 const findTopLevelIntMatch = (
   lines: string[],
@@ -1525,10 +1530,13 @@ const findTopLevelIntMatch = (
   topLevelEndIndex: number,
 ): { index: number; value: number } | undefined => {
   const pattern = tomlTopLevelIntPattern(fieldName);
+  // 多行字符串里的同名示例是用户写的文字，不是设置
+  const stringLines = getTomlMultilineStringLines(lines);
   for (let i = 0; i < topLevelEndIndex; i += 1) {
+    if (stringLines[i]) continue;
     const m = lines[i].match(pattern);
     if (m) {
-      return { index: i, value: Number(m[1]) };
+      return { index: i, value: Number(m[1].replace(/_/g, "")) };
     }
   }
   return undefined;

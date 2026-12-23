@@ -121,6 +121,8 @@ export function SkillsStorageSheet({
         description: extractErrorMessage(error) || String(error),
       });
     } finally {
+      // 换了目录（或只搬了一部分），「文件已不在」的判断要重查
+      void queryClient.invalidateQueries({ queryKey: ["skills", "installed"] });
       setIsMigrating(false);
     }
   };

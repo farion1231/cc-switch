@@ -175,8 +175,10 @@
     "stackReselectHint": "CC Switch がクライアント設定を書き換えるたびに、モデル選択で集約したモデルを選び直してください",
     "stackPartial": "一部だけ書き込まれました。次の操作時または CC Switch の再起動時に完了します",
     "stackFailed": "集約したモデルの保存に失敗しました：{{error}}",
+    "roleBindingsSaved": "モデルの割り当てを保存しました",
+    "roleBindingsFailed": "モデルの割り当てを保存できませんでした：{{error}}",
     "stackDefaultCannotRemove": "デフォルトのプロバイダーは削除できません。先に別のプロバイダーをデフォルトに設定してください",
-    "stackDefaultHint": "デフォルトのプロバイダーです：一覧の先頭のモデルが Claude Code の起動時とバックグラウンドタスクを担当します",
+    "stackDefaultHint": "デフォルトのプロバイダーです：Claude Code は起動時に一覧の先頭のモデルを使います",
     "officialModelsBundled": "公式モデル一覧をまだ取得できていないため、Codex 内蔵の一覧を使っています。アカウント専用のモデルが表示されない場合があります",
     "officialModelsUnavailable": "Codex のモデル一覧を読み込めないため、集約したモデルは現在使用できません",
     "officialModelsOutdated": "このコンピューターの Codex が古いため、公式モデル一覧を完全に取得できません。Codex（CLI を含む）を最新版に更新してください",
@@ -258,6 +260,7 @@
       "agyBindingMissing": "このカードに紐付けられた Antigravity アカウントがこの端末にありません。「アカウント」で追加するか、今回の起動には agy の現在のログインを使用してください。",
       "agyUseCurrentLogin": "今回の起動には agy の現在のログインを使用する",
       "agySwitchBody": "開く前に agy のログインを {{account}} に切り替えます。以降に起動する agy はこのアカウントを使います。",
+      "isolationBodyAgy": "このターミナルでは「{{name}}」を使い続けます。現在のプロバイダーは変わりません。agy はこのカードの許可ルールを個別に保存するため、他で許可した操作でも再度確認を求めることがあります。",
       "isolationBodyCopilot": "このターミナルの copilot は --model で「{{name}}」の先頭モデルを選んで起動し、このセッションにのみ有効です。エンドポイントとキーは Copilot の providers.json から読むので、ほかのターミナルでも /model で選べます。"
     },
     "name": "名前",
@@ -562,20 +565,21 @@
       "trayStyleMenu": "メニュー",
       "trayStyleHelp": "トレイアイコンをクリックしたときに開くものです（Windows では左クリックで常にメイン画面を開き、右クリックで選択した表示を開きます）。パネル：各アプリの使用中のプロバイダー、クォータ、使用量を表示し、検索して切り替えられます。メニュー：システム標準のメニュー。すぐに反映されます。",
       "minimizeToTrayHelp": "オンのときは閉じるボタンでウィンドウを隠すだけで、CC Switch はシステムトレイで動き続けます（軽量モードはトレイメニューにあります）。オフのときは閉じるボタンで終了します。",
-      "terminalHelp": "プロバイダーカードの「ターミナルを開く」で使うターミナルです。使えない場合はシステムの既定のターミナルを使います。"
+      "terminalHelp": "プロバイダーカードの「ターミナルを開く」で使うターミナルです。使えない場合はシステムの既定のターミナルを使います。",
+      "confirmDesktopRestartHelp": "オフにすると、通知内の「アプリを再起動」をクリックした際に確認ダイアログを省略し、実行中のデスクトップアプリをすぐに再起動します。"
     },
     "tabGeneral": "一般",
     "tabAuth": "認証",
     "tabAdvanced": "詳細",
     "tabProxy": "ルーティング",
     "authCenter": {
-      "description": "GitHub Copilot、ChatGPT、xAI のサブスクリプションをプロバイダーとして使えます。認証情報はルーティングサービスが注入するため、これらのプロバイダーはルーティングモードで使います（Codex の公式ログインのバインドを除く）。Antigravity アカウントは agy の公式ログインの切り替えに使います。Qoder アカウントは Qoder CLI の公式ログインを切り替えます。対象は「アプリ」ページで選んだエディションです。",
+      "description": "ルーティングサービスが認証情報を注入する OAuth サブスクリプション（GitHub Copilot、ChatGPT、xAI：プロバイダーとしてルーティングモードで使用、Codex の公式ログインのバインドを除く）、Claude、Kimi Code、Antigravity、WorkBuddy、CodeBuddy、Qoder（「アプリ」ページで選んだエディションが対象）の公式マルチアカウント切り替え、および DeepSeek Harness の公式ログイン（単一アカウント）を管理します。",
       "beta": "Beta"
     },
     "advanced": {
       "configDir": {
         "title": "設定ディレクトリ",
-        "description": "Claude、Codex、Gemini の設定保存パスを管理"
+        "description": "対応アプリの設定保存パスを管理"
       },
       "proxy": {
         "title": "ローカルルーティング",
@@ -1015,6 +1019,7 @@
     "silentStartupDescription": "起動時にメインウィンドウを表示せず、トレイのみで起動",
     "autoLaunchFailed": "自動起動の設定に失敗しました",
     "minimizeToTray": "閉じるときトレイへ最小化",
+    "confirmDesktopRestart": "デスクトップアプリの再起動前に確認",
     "minimizeToTrayDescription": "チェックすると閉じるボタンでトレイに隠し、オフならアプリを終了します。",
     "useAppWindowControls": "アプリ内ウィンドウボタンを有効化",
     "useAppWindowControlsDescription": "有効にすると、アプリヘッダーに最小化・最大化/復元・閉じるボタンを表示します。",
@@ -1695,6 +1700,7 @@
     "mcodeDeleteHint": "MiniMax Code で削除してください",
     "codebuddyDeleteHint": "このセッションは CodeBuddy で管理してください。バックグラウンドジョブ、チームメンバー、ファイル履歴がその記録を参照しています",
     "zcodeDeleteHint": "履歴と使用量の記録の整合性を保つため、このセッションは ZCode で削除してください",
+    "openclawDeleteHint": "データベースとアーカイブの整合性を保つため、このセッションは OpenClaw で削除してください",
     "groupMeta": "{{count}} 件 · {{time}}",
     "bucketToday": "今日",
     "bucketYesterday": "昨日",
@@ -1839,6 +1845,7 @@
         "slashCommand": "{{command}} を実行",
         "subAgent": "サブエージェント {{name}}",
         "goal": "目標 · {{status}}",
+        "coldStorage": "内容は OpenClaw によりアーカイブ済みです。OpenClaw で確認してください",
         "goalPlain": "目標",
         "goalStatus": {
           "active": "進行中",
@@ -1933,6 +1940,8 @@
     "billingMultiplier": "プロバイダーの料金倍率",
     "billingMultiplierHelp": "このプロバイダーの全モデルの参考価格にこの値を掛けて、ローカルルーティング経由のリクエストにかかった費用を見積もります。0.5 は半額、空欄は 1 倍です。今後のリクエストにのみ適用されます。ルーティングを使わない直結モードでは、セッション記録から取り込んだ使用量は引き続き 1 倍で集計されます。",
     "billingMultiplierInvalid": "0 から 1000 までの数値を入力するか、空欄のまま 1 倍にしてください。",
+    "peakPricing": "DeepSeek のピーク料金",
+    "peakPricingHelp": "このプロバイダーの DeepSeek モデルにピークとオフピークの 2 つの料金がある場合にオンにします。ピーク時の単価はオフピークの 2 倍です。DeepSeek 公式のピーク時間は北京時間の月〜金 9:00〜12:00 と 14:00〜18:00（中国の祝日を除く）で、別の時間帯を使うことが分かっているプロバイダーはその時間帯で計算します。直結・ルーティングの両方で有効で、今後のリクエストにのみ適用されます。DeepSeek 公式、OpenCode Go、Ollama Cloud など、この料金体系を確認済みのプロバイダーでは既定でオンです。",
     "nativeConfig": {
       "title": "設定ファイル {{path}}（このプロバイダーのみ）",
       "hint": "このプロバイダーの部分をアプリ本来の形式で表示し、保存時にこのファイルへ書き込みます。デフォルトモデルなどのグローバル設定はここにはありません。ここに書いたコメントは保存されません。",
@@ -2590,6 +2599,7 @@
       "codingPlan": "Coding Plan",
       "agentPlan": "Agent Plan",
       "tokenPlan": "Token Plan",
+      "tokenPass": "Token Pass",
       "enterpriseLite": "Enterprise Lite",
       "enterprisePro": "Enterprise Pro",
       "stepPlan": "Step Plan",
@@ -2755,6 +2765,10 @@
     "longContext": "ロングコンテキスト",
     "longContextRate": "入力・キャッシュ ×2、出力 ×1.5",
     "longContextHint": "このリクエストの入力（キャッシュを含む）が 272K トークンを超えたため、ロングコンテキスト料金で計算されています",
+    "peakPrice": "ピーク料金",
+    "offPeakPrice": "オフピーク料金",
+    "pricePeriod": "料金の時間帯",
+    "peakPriceHint": "ピーク時の単価はオフピークの 2 倍で、リクエストの開始時刻で判定します",
     "requestDetail": "リクエスト詳細",
     "requestNotFound": "リクエストが見つかりません",
     "requestLoadFailed": "リクエスト詳細を読み込めませんでした",
@@ -3152,7 +3166,7 @@
   "errors": {
     "usage_query_failed": "利用状況の取得に失敗しました",
     "configLoadFailedTitle": "設定の読み込みに失敗しました",
-    "configLoadFailedMessage": "設定ファイルを読み込めません:\n{{path}}\n\nエラー詳細:\n{{detail}}\n\nJSON が正しいか確認するか、同じディレクトリのバックアップファイル（config.json.bak など）から復元してください。\n\nアプリを終了して修正してください。",
+    "configLoadFailedMessage": "設定ファイルを読み込めません:\n{{path}}\n\nエラー詳細:\n{{detail}}\n\nファイルや権限を確認するか、同じディレクトリの backups フォルダ内のバックアップから復元してください。\n\nアプリを終了して修正してください。",
     "frontendCrashTitle": "画面で問題が発生しました",
     "frontendCrashMessage": "エラー情報をアプリ診断ログに保存しようとしました。画面を再読み込みし、問題が続く場合は Issue にログを添付してください。",
     "reloadInterface": "画面を再読み込み"
@@ -4180,6 +4194,7 @@
         "daemon": "CLI：codex を開き直すだけでは反映されません。バックグラウンドのデーモンを再起動する必要があります。",
         "others": "デスクトップ版：完全に終了してから開き直してください（macOS では ⌘Q。ウィンドウを閉じるだけでは不十分です）。エディター拡張：エディターのウィンドウを開き直してください。",
         "restart": "Codex デーモンを再起動",
+        "restartDesktop": "Codex デスクトップを再起動",
         "confirmTitle": "Codex デーモンを再起動しますか？",
         "confirmMessage": "ターミナルで動いているすべての codex がこのデーモンを共有しているため、実行中のタスクは中断されます。再起動後に codex を開き直して現在のアカウントとモデル一覧を読み込んでください。",
         "confirm": "再起動",
@@ -4693,6 +4708,7 @@
     "toolElapsed": "経過 {{time}}",
     "wslFlag": "フラグ",
     "otherInstalls": "ほかに {{count}} 件のインストール",
+    "otherInstallsUpdatable": "ほかに {{count}} 件のインストール（{{updatable}} 件を更新可能）",
     "installsFound": "{{count}} 件のインストールを検出"
   },
   "appPage": {
@@ -4706,7 +4722,16 @@
     "openclawConfig": "設定",
     "memory": "メモリ",
     "webUi": "Web UI",
-    "viewUsage": "このアプリの使用量を見る"
+    "viewUsage": "このアプリの使用量を見る",
+    "desktopApp": {
+      "restartApp": "アプリを再起動",
+      "restarted": "{{name}} を再起動しました",
+      "restartFailed": "{{name}} の再起動に失敗しました：{{error}}",
+      "confirmRestartTitle": "{{name}} を再起動しますか？",
+      "confirmRestartMessage": "{{name}} を終了すると実行中のタスクが中断されます。このまま再起動しますか？",
+      "confirmRestart": "再起動",
+      "dontAskAgain": "次回から表示しない"
+    }
   },
   "mode": {
     "tabsLabel": "接続モード",
@@ -4741,6 +4766,14 @@
       "autoReviewUnavailable": "選択したモデルは集約に含まれなくなったため（プロバイダーの削除またはモデルの公開停止）、承認は一時的に既定のモデルを使います。再び追加すると自動で戻ります。",
       "saveFailed": "保存に失敗しました：{{error}}"
     },
+    "roleBindingsTitle": "モデルの割り当て",
+    "roleBindingsLead": "Claude Code の各モデル種別に使うモデルを選びます。「デフォルト」と付いたものはデフォルトのプロバイダーに従います。",
+    "roleBindingDefault": "デフォルトに従う",
+    "roleBindingDefaultModel": "{{model}}（デフォルト）",
+    "roleBindingsReset": "すべてデフォルトに戻す",
+    "roleBindingInvalidTag": "無効",
+    "roleBindingInvalid": "このモデルは集約にありません。別のモデルを選ぶか、デフォルトに戻してください。",
+    "roleBindingsUnavailable": "集約モデル一覧を読み込めません。しばらくしてからもう一度お試しください。",
     "queueMoved": "{{name}} を {{position}} 番目に移動しました。",
     "status": {
       "directLead": "直接接続が有効 · 接続先",
@@ -5313,6 +5346,7 @@
       "installedMany": "{{count}} 件の Skill をインストールし、{{apps}} で有効にしました",
       "enableFailed": "{{apps}} で有効にできませんでした。リストに印を付けました",
       "uninstalledMany": "{{count}} 件の Skill をアンインストールしました",
+      "missingRemoved": "{{count}} 件の Skill の記録を削除しました",
       "backupAt": "バックアップ先：{{path}}",
       "copiedName": "{{name}} をコピーしました",
       "openDirFailed": "フォルダーを開けませんでした",
@@ -5383,6 +5417,18 @@
     },
     "restore": {
       "lead": "バックアップを選ぶとファイルを復元してリストに戻し、{{apps}} で有効にします（「見つける」の「インストール先」で決まります）。"
+    },
+    "missing": {
+      "title": "{{count}} 個の Skill のファイルが見つかりません",
+      "body": "CC Switch の外で削除された可能性があります。一覧には記録だけが残っています。",
+      "review": "確認して削除",
+      "badge": "ファイルなし",
+      "confirmTitle": "{{count}} 件の Skill の記録を削除しますか？",
+      "confirmTitleOne": "{{name}} の記録を削除しますか？",
+      "confirmBody": "CC Switch 内の記録だけを削除し、各アプリに残った無効なリンクを片付けます。アプリのフォルダーにある実際のファイルは残り、バックアップは作成されません。残ったファイルは後でインポートするか、再インストールできます。Skill を保存しているディスクが接続されていないだけの場合は、キャンセルしてください。",
+      "uninstallNote": "このうち {{count}} 個はファイルがすでにないため、記録だけを削除し、アプリのフォルダーにある実際のファイルは残します。",
+      "confirmButton": "記録を削除",
+      "listAria": "削除する記録"
     },
     "repoFail": {
       "title": "{{count}} 個のリポジトリを読み込めませんでした：{{repos}}",

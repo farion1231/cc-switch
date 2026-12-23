@@ -175,8 +175,10 @@
     "stackReselectHint": "CC Switch 每次改写客户端配置后，如果模型选择器里选的是聚合的模型，需要重新选一次",
     "stackPartial": "已部分写入，将在下次操作或重启 CC Switch 时补完",
     "stackFailed": "聚合的模型保存失败：{{error}}",
+    "roleBindingsSaved": "模型绑定已保存",
+    "roleBindingsFailed": "模型绑定保存失败：{{error}}",
     "stackDefaultCannotRemove": "默认供应商不能移除，请先把别的供应商设为默认",
-    "stackDefaultHint": "它是默认供应商：列表里的第一个模型负责 Claude Code 启动和后台任务",
+    "stackDefaultHint": "它是默认供应商：Claude Code 启动时用列表里的第一个模型",
     "officialModelsBundled": "官方模型列表暂未取到，暂用 Codex 内置列表，可能缺少账号专属模型",
     "officialModelsUnavailable": "聚合的模型暂不可用：读取不到 Codex 模型列表",
     "officialModelsOutdated": "本机 Codex 版本过旧，拿不到完整的官方模型列表：请把 Codex（包括命令行）升级到最新版",
@@ -258,6 +260,7 @@
       "agyBindingMissing": "这张卡绑定的 Antigravity 账号不在本机。你可以在授权中心添加它，或本次使用 agy 当前登录。",
       "agyUseCurrentLogin": "本次使用 agy 当前登录",
       "agySwitchBody": "打开前把 agy 的登录切换到 {{account}}，之后新开的 agy 都用这个号。",
+      "isolationBodyAgy": "此终端固定使用「{{name}}」，不影响当前供应商。agy 单独保存这张卡的权限规则，已在别处允许的操作可能还需确认。",
       "isolationBodyCopilot": "这个终端里的 copilot 以 --model 选中「{{name}}」的第一个模型，只对这次会话生效；地址和 Key 读自 Copilot 的 providers.json，在别的终端里也能用 /model 选到它。"
     },
     "name": "名称",
@@ -562,20 +565,21 @@
       "trayStyleMenu": "菜单",
       "trayStyleHelp": "点托盘图标时弹出什么（Windows 上左键始终打开主界面，右键弹出所选样式）。面板：各应用在用的供应商、额度和用量，可以搜索、切换。菜单：系统原生菜单。切换后立即生效。",
       "minimizeToTrayHelp": "打开时，点关闭按钮只隐藏窗口，CC Switch 留在系统托盘里继续运行（轻量模式在托盘菜单里）；关闭时点关闭按钮直接退出。",
-      "terminalHelp": "点供应商卡片上的「打开终端」时用哪个终端。选的终端不可用时，改用系统默认终端。"
+      "terminalHelp": "点供应商卡片上的「打开终端」时用哪个终端。选的终端不可用时，改用系统默认终端。",
+      "confirmDesktopRestartHelp": "关闭后，点击提示中的「重启应用」将跳过确认框并直接重启正在运行的桌面应用。"
     },
     "tabGeneral": "通用",
     "tabAuth": "认证",
     "tabAdvanced": "高级",
     "tabProxy": "路由",
     "authCenter": {
-      "description": "把 GitHub Copilot、ChatGPT、xAI 订阅当作供应商用。凭据由路由服务注入，相关供应商要在路由模式下使用（Codex 官方登录绑定除外）。Antigravity 账号用来切换 agy 的官方登录。Qoder 账号用来切换 Qoder CLI 的官方登录，管理的是「应用」页所选的版本。",
+      "description": "管理用于路由注入的 OAuth 订阅账号（GitHub Copilot、ChatGPT、xAI，相关供应商需在路由模式下使用，Codex 官方登录绑定除外），Claude、Kimi Code、Antigravity、WorkBuddy、CodeBuddy 与 Qoder 的官方多账号切换（Qoder 管理的是「应用」页所选的版本），以及 DeepSeek Harness 的官方登录（单账号）。",
       "beta": "Beta"
     },
     "advanced": {
       "configDir": {
         "title": "配置文件目录",
-        "description": "管理 Claude、Codex 和 Gemini 的配置存储路径"
+        "description": "管理受支持应用的配置存储路径"
       },
       "proxy": {
         "title": "本地路由",
@@ -1015,6 +1019,7 @@
     "silentStartupDescription": "程序启动时不显示主窗口，仅在系统托盘运行",
     "autoLaunchFailed": "设置开机自启失败",
     "minimizeToTray": "关闭时最小化到托盘",
+    "confirmDesktopRestart": "重启桌面应用前确认",
     "minimizeToTrayDescription": "勾选后点击关闭按钮会隐藏到系统托盘，取消则直接退出应用。",
     "useAppWindowControls": "启用应用级窗口按钮",
     "useAppWindowControlsDescription": "开启后使用应用自建的最小化、最大化/还原、关闭按钮；关闭后沿用系统窗口模式。",
@@ -1695,6 +1700,7 @@
     "mcodeDeleteHint": "请在 MiniMax Code 中删除",
     "codebuddyDeleteHint": "请在 CodeBuddy 中管理此会话：后台任务、团队成员和文件历史都引用它的记录",
     "zcodeDeleteHint": "请在 ZCode 中删除此会话，以保持会话历史和用量记录一致",
+    "openclawDeleteHint": "请在 OpenClaw 中删除此会话，以保持它的数据库和归档一致",
     "groupMeta": "{{count}} 个会话 · {{time}}",
     "bucketToday": "今天",
     "bucketYesterday": "昨天",
@@ -1839,6 +1845,7 @@
         "slashCommand": "运行了 {{command}}",
         "subAgent": "子代理 {{name}}",
         "goal": "目标 · {{status}}",
+        "coldStorage": "对话内容已被 OpenClaw 归档，请在 OpenClaw 中查看",
         "goalPlain": "目标",
         "goalStatus": {
           "active": "进行中",
@@ -1933,6 +1940,8 @@
     "billingMultiplier": "供应商费用倍率",
     "billingMultiplierHelp": "该供应商所有模型的参考价都乘以这个值，用来估算经本地路由的请求花了多少钱。0.5 即半价，留空为 1 倍。只影响之后的请求；不开路由（直连）时从会话记录导入的用量仍按 1 倍统计。",
     "billingMultiplierInvalid": "请输入 0 到 1000 的数字，或留空使用 1 倍。",
+    "peakPricing": "DeepSeek 峰谷计价",
+    "peakPricingHelp": "供应商的 DeepSeek 模型分高峰、空闲两档价时打开，高峰时段的单价是空闲时段的 2 倍。官方的高峰时段是北京时间周一至周五 9:00–12:00、14:00–18:00，法定节假日除外；时段不同的供应商，已知的按它自己的算。直连和路由都生效，只影响之后的请求。DeepSeek 官方、OpenCode Go、Ollama Cloud 等已确认分峰谷的供应商默认打开。",
     "nativeConfig": {
       "title": "配置文件 {{path}}（只显示这一家）",
       "hint": "按应用自己的格式显示这一家在文件里的部分，保存后写进这个文件；默认模型等全局设置不在这里。在这里写的注释不会保存。",
@@ -2590,6 +2599,7 @@
       "codingPlan": "Coding Plan",
       "agentPlan": "Agent Plan",
       "tokenPlan": "Token Plan",
+      "tokenPass": "Token Pass",
       "enterpriseLite": "企业 Lite",
       "enterprisePro": "企业 Pro",
       "stepPlan": "Step Plan",
@@ -2755,6 +2765,10 @@
     "longContext": "长上下文",
     "longContextRate": "输入、缓存 ×2，输出 ×1.5",
     "longContextHint": "这次请求的输入（含缓存）超过 272K token，按长上下文价计费",
+    "peakPrice": "高峰时段价",
+    "offPeakPrice": "空闲时段价",
+    "pricePeriod": "计费时段",
+    "peakPriceHint": "高峰时段的单价是空闲时段的 2 倍，按请求开始的时间算",
     "requestDetail": "请求详情",
     "requestNotFound": "请求未找到",
     "requestLoadFailed": "请求详情加载失败",
@@ -3152,7 +3166,7 @@
   "errors": {
     "usage_query_failed": "用量查询失败",
     "configLoadFailedTitle": "配置加载失败",
-    "configLoadFailedMessage": "无法读取配置文件：\n{{path}}\n\n错误详情：\n{{detail}}\n\n请手动检查 JSON 是否有效，或从同目录的备份文件（如 config.json.bak）恢复。\n\n应用将退出以便您进行修复。",
+    "configLoadFailedMessage": "无法读取配置文件：\n{{path}}\n\n错误详情：\n{{detail}}\n\n请检查文件或权限，或从同目录的 backups 备份文件夹中恢复。\n\n应用将退出以便您进行修复。",
     "frontendCrashTitle": "界面遇到了问题",
     "frontendCrashMessage": "已尝试将错误信息写入应用诊断日志。请重新加载界面；如果问题持续，请在提交 Issue 时附上日志。",
     "reloadInterface": "重新加载界面"
@@ -4180,6 +4194,7 @@
         "daemon": "命令行：重开 codex 不够，要重启后台的守护进程。",
         "others": "桌面版：要彻底退出再重开（macOS 上按 ⌘Q，只关窗口不行）；编辑器插件要重开编辑器窗口。",
         "restart": "重启 Codex 守护进程",
+        "restartDesktop": "重启 Codex 桌面版",
         "confirmTitle": "重启 Codex 守护进程？",
         "confirmMessage": "所有终端里的 codex 共用这个守护进程，正在运行的任务会被中断。重启之后重新打开 codex，载入最新的账号和模型列表。",
         "confirm": "重启",
@@ -4693,6 +4708,7 @@
     "toolElapsed": "已用 {{time}}",
     "wslFlag": "标志",
     "otherInstalls": "另有 {{count}} 处安装",
+    "otherInstallsUpdatable": "另有 {{count}} 处安装，{{updatable}} 处可升级",
     "installsFound": "检测到 {{count}} 处安装"
   },
   "appPage": {
@@ -4706,7 +4722,16 @@
     "openclawConfig": "配置",
     "memory": "记忆",
     "webUi": "Web UI",
-    "viewUsage": "查看此应用的用量"
+    "viewUsage": "查看此应用的用量",
+    "desktopApp": {
+      "restartApp": "重启应用",
+      "restarted": "已重启 {{name}}",
+      "restartFailed": "重启 {{name}} 失败：{{error}}",
+      "confirmRestartTitle": "重启 {{name}}？",
+      "confirmRestartMessage": "关闭 {{name}} 会中断正在进行的任务，是否继续立即重启？",
+      "confirmRestart": "立即重启",
+      "dontAskAgain": "不再提示"
+    }
   },
   "mode": {
     "tabsLabel": "连接模式",
@@ -4741,6 +4766,14 @@
       "autoReviewUnavailable": "所选模型已不在聚合名单里（成员被移除或模型不再发布），审批暂时用默认模型；加回来后自动恢复。",
       "saveFailed": "保存失败：{{error}}"
     },
+    "roleBindingsTitle": "模型绑定",
+    "roleBindingsLead": "给 Claude Code 的四个模型档位分别选模型。标着「默认」的跟着默认供应商走。",
+    "roleBindingDefault": "跟随默认",
+    "roleBindingDefaultModel": "{{model}}（默认）",
+    "roleBindingsReset": "全部恢复默认",
+    "roleBindingInvalidTag": "已失效",
+    "roleBindingInvalid": "这个模型已不在聚合里；重新选一个，或改回默认。",
+    "roleBindingsUnavailable": "暂时无法读取聚合模型列表，请稍后重试。",
     "queueMoved": "{{name}} 移到第 {{position}} 位。",
     "status": {
       "directLead": "直连生效中 · 直接连接",
@@ -5313,6 +5346,7 @@
       "installedMany": "已安装 {{count}} 个 Skill，并在 {{apps}} 启用",
       "enableFailed": "没能在 {{apps}} 启用，已在列表里标出",
       "uninstalledMany": "已卸载 {{count}} 个 Skill",
+      "missingRemoved": "已移除 {{count}} 条 Skill 记录",
       "backupAt": "备份在 {{path}}",
       "copiedName": "已复制 {{name}}",
       "openDirFailed": "没能打开目录",
@@ -5383,6 +5417,18 @@
     },
     "restore": {
       "lead": "选一个备份，把文件恢复到本地并重新加入列表，并在 {{apps}} 启用（「发现」里的「安装到」决定）。"
+    },
+    "missing": {
+      "title": "{{count}} 个 Skill 的文件已不在",
+      "body": "文件可能在 CC Switch 之外被删掉了，列表里只剩记录。",
+      "review": "查看并移除",
+      "badge": "文件缺失",
+      "confirmTitle": "移除 {{count}} 条 Skill 记录？",
+      "confirmTitleOne": "移除 {{name}} 的记录？",
+      "confirmBody": "只移除 CC Switch 里的记录，并清理各应用中指向它们的失效链接。应用目录里的实际文件会保留，移除时不生成备份。之后可以重新导入保留下来的文件，或者重新安装。如果只是存放 Skill 的磁盘没有连接，请先取消。",
+      "uninstallNote": "其中 {{count}} 个的文件已不在，只移除记录，应用目录里的实际文件会保留。",
+      "confirmButton": "移除记录",
+      "listAria": "将要移除的记录"
     },
     "repoFail": {
       "title": "{{count}} 个仓库没有读到：{{repos}}",

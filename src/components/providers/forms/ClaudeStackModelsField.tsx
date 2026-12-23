@@ -104,7 +104,7 @@ interface ClaudeStackModelsFieldProps {
 
 /**
  * Stack 模式下这家发布到 Claude Code 模型选择器里的模型。第一个是这家的默认模型：这家被
- * 设为默认时，Claude Code 启动、后台任务和子代理别名都用它。
+ * 设为默认时，Claude Code 启动用它，没单独配映射的档位也用它。
  */
 export function ClaudeStackModelsField({
   rows,

@@ -722,6 +722,9 @@ fn insert_grok_session_entry(
     // changes() > 0 表示新插入或已更新，== 0 表示值完全相同（无实际变更）
     let changed = conn.changes() > 0;
     if changed {
+        if reported.is_none() {
+            Database::apply_session_peak_pricing(&conn, request_id, model, None, None)?;
+        }
         if let Some(msg) = deferred_warn {
             log::warn!("[GROK-SYNC] {msg}");
         }

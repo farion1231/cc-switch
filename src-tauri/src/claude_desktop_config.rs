@@ -1552,16 +1552,21 @@ fn detect_installed(paths: &ClaudeDesktopPaths, app_markers: Option<&[PathBuf]>)
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_app_bundle_candidates() -> Vec<PathBuf> {
+    vec![
+        PathBuf::from("/Applications/Claude.app"),
+        get_home_dir().join("Applications").join("Claude.app"),
+    ]
+}
+
 /// 装着时才有的目录：macOS 是应用包；Windows 是 MSIX 包的数据目录（卸载时系统一并删掉），
 /// exe / MSI 安装由 [`installed_on_this_device`] 查卸载列表。
 #[allow(clippy::needless_return)]
 fn app_install_markers() -> Option<Vec<PathBuf>> {
     #[cfg(target_os = "macos")]
     {
-        return Some(vec![
-            PathBuf::from("/Applications/Claude.app"),
-            get_home_dir().join("Applications").join("Claude.app"),
-        ]);
+        return Some(macos_app_bundle_candidates());
     }
     #[cfg(windows)]
     {

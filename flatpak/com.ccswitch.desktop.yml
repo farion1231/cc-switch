@@ -78,7 +78,7 @@ modules:
   - name: cc-switch
     buildsystem: simple
     sources:
-      # Placed in flatpak/ directory by CI or local build script
+      # Placed in flatpak/ directory by the local build steps (see flatpak/README.md)
       - type: file
         path: cc-switch.deb
       - type: file

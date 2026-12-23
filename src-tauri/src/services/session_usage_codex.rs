@@ -3356,6 +3356,9 @@ fn insert_codex_session_entry_on_conn(
                 pricing_tier,
             ]))
         .map_err(|e| AppError::Database(format!("插入 Codex 会话日志失败: {e}")))?;
+    if inserted_rows > 0 {
+        Database::apply_session_peak_pricing(conn, request_id, model, None, None)?;
+    }
 
     Ok(inserted_rows > 0)
 }

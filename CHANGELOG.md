@@ -5,6 +5,74 @@ All notable changes to CC Switch will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.60] - 2026-12-21
+
+Switching providers or modes can restart the Codex, Claude Desktop and Antigravity desktop apps from the success message. Codex compaction works on strict native Responses upstreams that reject `tool_choice` without tools, and large requests to the ChatGPT backend are compressed. The Sessions page reads OpenClaw's per-agent SQLite store, and images in the session reader show in packaged builds. Editing Codex context limits no longer adds duplicate keys or changes instruction text. Other changes complete Antigravity's model list in aggregation mode, stop its official cards from polling after saving usage settings, check the Node version for npm and pnpm installs on every platform, add the Anthropic API and Gemini API presets, and replace the retired Gemini 4 Argon.
+
+**Stats**: 22 commits | 247 files changed | +9178 insertions | -1369 deletions
+
+### Added
+
+- **One-Click Desktop App Restart** (#10569, refs #9024, #9715, #10540; d510f7652): When a provider switch, mode change or edit rewrites the client config, the success message offers "Restart app" if the Codex, Claude Desktop or Antigravity desktop app is installed. A running app asks for confirmation first, with a "don't ask again" option mirrored in Settings. The app is asked to quit and is terminated only after a timeout (15 s, 5 s on Windows); executables running as Node are left alone. The Codex stale clients notice gets a restart button for the desktop app. Provider add, update and delete commands now return whether the client config changed.
+- **Anthropic API and Gemini API Presets** (#10854, refs #9639; c80de12e9): Direct API key presets for Claude Code (Anthropic API) and for Gemini CLI and Antigravity (Gemini API). Cards pointing at api.anthropic.com keep the server-side auto mode check.
+
+### Changed
+
+- **Compressed Requests to ChatGPT** (refs #8404; 6aa60364a): Request bodies of 64 KiB and up sent to `https://chatgpt.com/backend-api/codex/responses` are compressed with zstd right before sending; code and chat requests shrank to about a third in live tests. A request rejected because of compression is resent once uncompressed, and that session then stays uncompressed until restart. All other upstreams are unchanged.
+- **Gemini 4 Argon Retired** (a7ef6eedb): Google shut down `gemini-4-argon` on 2026-12-15. Presets that used it default to `gemini-4-carbon`, Argon is dropped from every Antigravity model list, and GrooRoute Pro defaults to `gemini-4-hydrogen`. TheRouter keeps Argon because it lists no other Gemini 4 model. Model metadata and prices stay for past usage, and saved providers are not changed.
+- **APIKEY.FUN Endpoints** (4100eb334): The preset uses `https://ai.api.tm` in every app, with `https://slb.api.tm` as the only alternate where alternates are listed. Saved providers are not changed.
+- **Upgrade Confirmation Dialog** (45c2265a1): Tools are listed in neutral cards, only installs whose active copy cannot be determined show a warning, and long commands wrap instead of being truncated.
+- **Antigravity Terminal Notice** (#10758, refs #10752; 25fba4ff8): The Open Terminal dialog for API key cards says that agy keeps permission rules per card.
+- **Issue Templates** (#10862; e3685f655): The bug, feature and question forms list all supported apps and remind reporters to remove API keys and personal information.
+- **Docs** (#10878; 1acd9133d): Comments, interface text in eight languages, READMEs, the manual and the guides match the current behavior. The manual also covers one-click restart, OpenClaw's SQLite sessions and the default Antigravity quota interval.
+
+### Fixed
+
+- **Codex Compaction on Strict Responses Upstreams** (refs #10850; 56ac21cf1): `tool_choice: "auto"` and `parallel_tool_calls` are removed before forwarding to a third-party native Responses upstream when the request has no callable tools. Local compaction always sends them with an empty tool list, which strict upstreams reject. Requests with tools and the official and ChatGPT account paths are unchanged.
+- **Codex Context Limits** (#10839, fixes #10838; #8789, fixes #8784; d2d5744a7, 7f64fc268): Top-level integers with digit separators, signs, or hexadecimal, octal and binary notation are recognized, so editing no longer appends a duplicate key that makes config.toml invalid. Assignments inside multiline strings such as `developer_instructions` are no longer read or changed.
+- **Codex MCP Timeout** (#10855, fixes #10853; e752202c9): `toolCallTimeoutMs` is written to Codex as `tool_timeout_sec` in seconds; an existing native value wins, and the shared config and other apps are unchanged.
+- **OpenClaw Sessions** (#10866, fixes #10865; 411687cdb): Live sessions are read from each agent's SQLite store, following OpenClaw's active transcript index and reading zstd-compressed events; JSONL transcripts from older installs still work. Transcripts moved to cold storage show a notice, and sessions in the store have to be deleted in OpenClaw.
+- **Session Images in Packaged Builds** (96105c6c9): `blob:` is allowed in the CSP's `img-src`, so images in the session reader are shown instead of their alt text.
+- **Antigravity Aggregation Model List** (#10760; 4badb5c2e): When the routed provider speaks the OpenAI protocol and has no models filled in, `/v1/models` also lists the other members' models. Old sessions pinned to a member that can only connect directly get an error asking to pick a model again.
+- **Antigravity Gateway Form** (#10766; 55d00f76c): Late model lookups are ignored after the address, protocol or API key changes. The OpenAI protocol requires an address before fetching or saving, and duplicate model IDs are reported on save.
+- **Antigravity Quota Polling** (#10873, refs #10580; 82d89314f): The usage dialog defaults to 0 for official Antigravity cards, so saving it unchanged no longer turns polling on. Intervals already saved are left alone. Interval and timeout values are cleaned up on save.
+- **Node Version Check** (#10734; c034f2ec7): npm and pnpm installs are identified by package ownership, so the check before an upgrade also covers npm and pnpm shims on Windows and pnpm wrapper scripts on macOS and Linux.
+- **Collapsed Install Count** (abbe89552): The "N more install(s)" row says how many of those copies can be updated, matching the "Update All" total.
+- **Update Button During Auto Download** (#10769; 8cb37ad54): The About page button is disabled and shows the download status while a new version downloads in the background.
+
+### Internal
+
+- **Test Isolation** (#10764; 3930b0d92): Launcher, connection-error and ZenMux quota tests no longer depend on an installed agy or the system proxy.
+
+## [4.0.59] - 2026-12-19
+
+DeepSeek V4+ Flash and Pro requests are priced by peak and off-peak hours, on by default for the providers known to charge that way. Presets move to GLM-5.4, Step 5, Qwen4 Max, GPT-6.2 Sol and GPT-6.3 Astra, and several Claude Code and Claude Desktop presets declare their 1M context window. StepFun retired `step-5-preview` from Step Plan on 2026-12-18; saved providers are not changed and need `step-5` set by hand. Codex compaction works through native Responses relays that return their own compaction item. In-app RPM updates work on Fedora 45, but v4.0.58 and earlier need one manual install first. Other changes add the OpenDesign and Vercel Token Pass presets, price Gemini Helium, and hide DeepSeek Harness subagent sessions from the session list.
+
+**Stats**: 14 commits | 91 files changed | +3928 insertions | -379 deletions
+
+### Added
+
+- **DeepSeek Peak Pricing** (refs #5296; 212616944, 11ea746c7): DeepSeek V4+ Flash / Pro requests are costed by the hour they started, for routed requests and session imports. A "DeepSeek peak pricing" switch in the advanced options of Claude Code, Claude Desktop, Codex, Grok Build and Antigravity providers controls it. It is on by default, by address, for DeepSeek, Alibaba Cloud Model Studio, MiniMax, ClinePass, Ollama Cloud, Command Code and OpenCode Go; a choice made by hand wins. Providers known to use other hours follow their own. The tier is stored in the existing `pricing_tier` column, so the schema is unchanged, and past requests are not recalculated. The request log marks the tier with a clock icon.
+- **OpenDesign Presets** (refs #8637; b04fbe30b): Added for Claude Code, Claude Desktop, Codex, OpenCode, OpenClaw, Hermes, Pi (and the apps derived from Pi), ZCode and CodeBuddy, listing only models included in the entry Go plan. Not verified with a real key.
+- **Vercel Token Pass Presets** (c3598f121): A second plan of the Vercel AI Gateway preset for Claude Code, Claude Desktop, Codex, Hermes, OpenClaw and Pi (and the apps derived from Pi), listing only models the pass covers. Not verified with a real key.
+- **Gemini Helium Price** (#10737; 0b7e5cba5): 1.50 input, 7.50 output and 0.075 cache read per million tokens. agy's `gemini-helium-tiered-*` IDs fall back to this price and are grouped with it in the model statistics.
+
+### Changed
+
+- **1M Context and Default Models** (#9215; 2e40ec83d): The Kimi, Volcengine Doubao, Gemini Native, StepFun and Novita AI presets declare the 1M context window in Claude Code and Claude Desktop, and AtlasCloud does in Claude Code. In both apps StepFun defaults to `step-5`, Zhipu GLM to `glm-5.4` with `glm-5.3-flash` for the Haiku tier, and Gemini Native to `gemini-4-hydrogen`. OpenAI and Codex presets default to `gpt-6.2-sol` and add `gpt-6.3-astra`. The NewAPI default models are refreshed.
+- **GLM-5.4, Step 5 and Qwen4 Max** (#10749; 57faa2102): Zhipu GLM presets in the other apps default to or list `glm-5.4` first and keep `glm-5.3`. `step-5` replaces `step-5-preview` as the StepFun default, with its reasoning effort passed through in chat conversion. `qwen4-max` is added to the Token Plan presets only, as their default.
+- **Long-Context Icon** (19b4ae51f): The "Long context" tag in the request log is now a small icon after the cost, and the surcharges are listed line by line in a hover tip. Both pricing icons come from a shared `PricingMark` component.
+- **Docs**: The manual covers DeepSeek peak pricing, the one-time manual install on Fedora 45, subagent sessions and the CLI needed for CodeBuddy sign-in.
+
+### Fixed
+
+- **Codex Compaction Through Native Responses Relays** (#10747, fixes #10746; 8b57c574d): A compaction item with encrypted content returned by the upstream is forwarded unchanged instead of being reported as `compaction_summary_empty`. Tools declared inside the input items are detected when the summary turn sets `tool_choice` to none, and it is no longer sent for empty tool lists.
+- **RPM Updates on Fedora 45** (#10755, fixes #10754; e44e00220): After the updater verifies the minisign signature, the package is installed with `rpm -U --nosignature`; digest checks stay on. rpm's own errors are reported directly, and the graphical sudo fallback runs only when pkexec cannot authorize.
+- **Linux Terminal Detection** (#10736; 783cf7dce): PATH is scanned directly for an executable file, so terminals are found on systems without the `which` command.
+- **CLI Upgrades in Unusual Paths** (#10735; 7f8215ee7): On macOS and Linux, install paths are quoted unless they only use safe characters; only paths with spaces were quoted before.
+- **DeepSeek Harness Subagent Sessions** (refs #10740; ac78878b1): Sessions whose header has `origin: "subagent"` or a `delegationDepth` above 0 are left out of the session list. Their usage is still imported.
+- **CodeBuddy Sign-In Without the CLI** (refs #10653; 96a8a8b61): When the terminal cannot find `codebuddy` either, it explains that CodeBuddy CLI has to be installed from the Apps page instead of only showing "command not found".
+
 ## [4.0.58] - 2026-12-18
 
 Codex and Grok Build can use a Gemini Native (generateContent) upstream in routing and aggregation modes. The request log records each request's reasoning effort and marks Codex Fast and long-context pricing. Claude Code's `/model` works again on GitHub Copilot providers, Skills synced to Antigravity are copied on every platform because agy 1.5.29 no longer reads outside links, and multi-source version checks on the Apps page no longer stall on restricted networks. Other changes make quota pace badges easier to read, let DeepSeek Harness pre-releases update in one click, default the LongCat presets to LongCat-2.5, price Mistral Small 4 and LongCat, and fix fresh Oh My Pi installs, valid TOML with smart quotes, duplicate CLI rows under NVM for Windows 2.x and SQL export cancellation.

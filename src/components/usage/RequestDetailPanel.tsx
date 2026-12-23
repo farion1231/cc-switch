@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Copy, Zap } from "lucide-react";
+import { Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { Notice } from "@/components/ui/notice";
@@ -34,6 +34,7 @@ import {
   isSpeedBurstExcluded,
   parseFiniteNumber,
 } from "./format";
+import { PricingMark } from "./PricingMark";
 import { appDisplayName } from "./RequestLogTable";
 import { getUsageProviderLabel } from "./providerLabel";
 
@@ -158,11 +159,7 @@ function useDetailSections(request: RequestLog) {
       value: tiers.fast ? (
         <span className="inline-flex items-center gap-1">
           {request.model}
-          <Zap
-            className="size-3 shrink-0 fill-current"
-            aria-label={t("usage.fastMode")}
-            role="img"
-          />
+          <PricingMark kind="fast" />
         </span>
       ) : (
         request.model
@@ -275,6 +272,14 @@ function useDetailSections(request: RequestLog) {
       label: t("usage.longContext"),
       value: t("usage.longContextRate"),
       title: t("usage.longContextHint"),
+    });
+  }
+  if (tiers.period) {
+    cost.push({
+      key: "period",
+      label: t("usage.pricePeriod"),
+      value: t(`usage.${tiers.period}Price`),
+      title: t("usage.peakPriceHint"),
     });
   }
   if (tiers.fast) {

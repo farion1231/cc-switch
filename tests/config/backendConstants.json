@@ -116,6 +116,28 @@
     "wss://api.deepseek.com/v1": "deepseek",
     "https://api.openai.com/v1": null
   },
+  "peakPricingByUrl": {
+    "https://api.deepseek.com/anthropic": true,
+    "HTTPS://API.DEEPSEEK.COM": true,
+    "https://dashscope.aliyuncs.com/apps/anthropic": true,
+    "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1": true,
+    "https://api.minimax.cn/v1": true,
+    "https://api.minimaxi.com/anthropic": true,
+    "https://api.minimax.io/anthropic": true,
+    "https://api.cline.bot/api/v1": true,
+    "https://ollama.com": true,
+    "https://api.commandcode.ai/provider/v1": true,
+    "https://opencode.ai/zen/go": true,
+    "https://opencode.ai/inference/go/anthropic": true,
+    "https://opencode.ai/zen/v1": false,
+    "https://opencode.ai/inference/v1": false,
+    "https://aihubmix.com/v1": false,
+    "https://ark.cn-beijing.volces.com/api/v3": false,
+    "https://api.lkeap.cloud.tencent.com/plan/anthropic": false,
+    "http://localhost:11434": false,
+    "https://ollama.com.example.com/v1": false,
+    "https://relay.example.com/api.deepseek.com": false
+  },
   "kimiMonthlyTiers": [
     "kimi_monthly_total",
     "kimi_monthly_code"

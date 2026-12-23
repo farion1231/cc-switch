@@ -9,12 +9,12 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Zap } from "lucide-react";
 import { useRequestLogs } from "@/lib/query/usage";
 import { TablePagination } from "./TablePagination";
 import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { MetricHelpBody } from "./MetricHelpBody";
+import { PricingMark } from "./PricingMark";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { AppId } from "@/lib/api";
 import {
@@ -163,15 +163,6 @@ export function formatHitPercent(rate: number): string {
   const percent = Math.max(0, Math.min(100, rate * 100));
   if (percent >= 100) return "100%";
   return `${(Math.floor(percent * 10) / 10).toFixed(1)}%`;
-}
-
-/** 费用旁的加价标签：长上下文（Fast 在模型名前用闪电标） */
-function TierBadge({ children }: { children: string }) {
-  return (
-    <span className="ms-1.5 rounded-[4px] bg-warning-soft px-1 text-badge font-normal text-warning-text">
-      {children}
-    </span>
-  );
 }
 
 function StatusBadge({
@@ -447,6 +438,17 @@ export function RequestLogTable({
       parseFiniteNumber(log.costMultiplier),
       tiers.fast,
     );
+    const costUsd = unpriced ? undefined : usdHint(log.totalCostUsd);
+    // 费用为什么和标价不一样：悬停时逐行列出
+    const costNotes = [
+      tiers.fast && `${t("usage.fastMode")} ×2`,
+      tiers.longContext &&
+        `${t("usage.longContext")}: ${t("usage.longContextRate")}`,
+      tiers.period && t(`usage.${tiers.period}Price`),
+      multiplier != null &&
+        multiplier !== 1 &&
+        `${t("usage.costMultiplier")} ×${multiplier.toFixed(2)}`,
+    ].filter((note): note is string => Boolean(note));
     const modelTitle =
       log.requestModel && log.requestModel !== log.model
         ? `${log.requestModel} → ${log.model}`
@@ -536,16 +538,20 @@ export function RequestLogTable({
               title={log.reasoningEffort || tiers.fast ? undefined : modelTitle}
             >
               {log.model}
-              {/* 和 ChatGPT / Codex 应用一样，用闪电标 Fast */}
-              {tiers.fast && (
-                <Zap
-                  className="size-3 shrink-0 fill-current"
-                  aria-label={t("usage.fastMode")}
-                  role="img"
-                />
-              )}
+              {tiers.fast && <PricingMark kind="fast" />}
             </span>
           </HoverTip>
+        </td>
+      ),
+      // 「—」是来源没记录，不代表思考已关闭（关闭时记的是 none / off）
+      reasoningEffort: (
+        <td
+          className={cn(
+            usageTable.td,
+            !log.reasoningEffort && usageTable.muted,
+          )}
+        >
+          {log.reasoningEffort || "—"}
         </td>
       ),
       freshInput: (
@@ -616,23 +622,29 @@ export function RequestLogTable({
             "font-medium",
             unpriced && "font-normal text-fg-3",
           )}
-          title={
-            [
-              unpriced ? undefined : usdHint(log.totalCostUsd),
-              tiers.fast ? `${t("usage.fastMode")} ×2` : undefined,
-              tiers.longContext
-                ? `${t("usage.longContext")}: ${t("usage.longContextRate")}`
-                : undefined,
-              multiplier != null && multiplier !== 1
-                ? `${t("usage.costMultiplier")} ×${multiplier.toFixed(2)}`
-                : undefined,
-            ]
-              .filter(Boolean)
-              .join(" · ") || undefined
-          }
         >
-          {unpriced ? t("usage.unpriced") : money(log.totalCostUsd, 4)}
-          {tiers.longContext && <TierBadge>{t("usage.longContext")}</TierBadge>}
+          <HoverTip
+            content={
+              costNotes.length > 0 ? (
+                <>
+                  {[costUsd, ...costNotes].filter(Boolean).map((line) => (
+                    <div key={line}>{line}</div>
+                  ))}
+                </>
+              ) : undefined
+            }
+            side="right"
+            disableHoverableContent
+          >
+            <span
+              className="inline-flex items-center gap-1"
+              title={costNotes.length > 0 ? undefined : costUsd}
+            >
+              {unpriced ? t("usage.unpriced") : money(log.totalCostUsd, 4)}
+              {tiers.longContext && <PricingMark kind="longContext" />}
+              {tiers.period && <PricingMark kind={tiers.period} />}
+            </span>
+          </HoverTip>
         </td>
       ),
       speed: (
