@@ -228,8 +228,10 @@ fn agy_install_windows_command() -> String {
 #[cfg(any(target_os = "windows", test))]
 fn agy_windows_update_script(manifest_url: &str, launcher: &Path, curl: &Path) -> String {
     let quote = |value: &str| value.replace('\'', "''");
-    let bin = quote(&windows_shell_compatible_path(launcher).to_string_lossy());
-    let curl = quote(&windows_shell_compatible_path(curl).to_string_lossy());
+    let launcher = windows_shell_compatible_path(launcher);
+    let curl = windows_shell_compatible_path(curl);
+    let bin = quote(&launcher.to_string_lossy());
+    let curl = quote(&curl.to_string_lossy());
     AGY_WINDOWS_UPDATE_SCRIPT_TEMPLATE
         .replace("__AGY_MANIFEST_URL__", &quote(manifest_url))
         .replace("__AGY_LAUNCHER__", &bin)
