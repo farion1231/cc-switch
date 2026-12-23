@@ -376,6 +376,15 @@ export function AppsPage() {
     queryFn: () => settingsApi.getDshDesktopStatus(),
     staleTime: 30_000,
   });
+  const {
+    data: opencodeDesktopStatus,
+    isPending: isOpencodeDesktopStatusPending,
+    refetch: refetchOpencodeDesktopStatus,
+  } = useQuery({
+    queryKey: ["opencode-desktop-status"],
+    queryFn: () => settingsApi.getOpencodeDesktopStatus(),
+    staleTime: 30_000,
+  });
 
   // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
   const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
@@ -551,7 +560,7 @@ export function AppsPage() {
     status,
     isPending,
   }: {
-    app: "agy" | "dsh";
+    app: "agy" | "dsh" | "opencode";
     title: string;
     helpKey: string;
     status: DesktopAppStatus | undefined;
@@ -629,6 +638,14 @@ export function AppsPage() {
     helpKey: "appsPage.dshDesktopHelp",
     status: dshDesktopStatus,
     isPending: isDshDesktopStatusPending,
+  });
+
+  const opencodeDesktopSubRow = renderCompanionDesktopSubRow({
+    app: "opencode",
+    title: "OpenCode Desktop",
+    helpKey: "appsPage.opencodeDesktopHelp",
+    status: opencodeDesktopStatus,
+    isPending: isOpencodeDesktopStatusPending,
   });
 
   // 没接入时：应用在本机写「未接入」，应用和配置文件都没找到写「未检测到」，免得被当成检测到了
@@ -760,7 +777,11 @@ export function AppsPage() {
               : row.tool === "dsh" &&
                   (section !== "installed" || dshDesktopStatus?.installed)
                 ? dshDesktopSubRow
-                : undefined
+                : row.tool === "opencode" &&
+                    (section !== "installed" ||
+                      opencodeDesktopStatus?.installed)
+                  ? opencodeDesktopSubRow
+                  : undefined
         }
       />
     );
@@ -822,6 +843,7 @@ export function AppsPage() {
                   refreshWorkBuddy(),
                   refetchAgyDesktopStatus(),
                   refetchDshDesktopStatus(),
+                  refetchOpencodeDesktopStatus(),
                 ])
               }
             >

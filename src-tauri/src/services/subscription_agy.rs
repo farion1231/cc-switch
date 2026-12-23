@@ -4,6 +4,7 @@
 //! 这是唯一的查询方式：CC Switch 不拿 agy 的令牌、也不冒充 agy 的客户端标识去问 Google，
 //! 所以只能查 agy 现在登着的那个号（别的号显示切走前最后一次查到的，见 `agy_account`）。
 
+use std::future::Future;
 use std::path::Path;
 use std::process::{Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -16,7 +17,9 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::sync::{watch, OwnedRwLockReadGuard, RwLock, RwLockWriteGuard};
 
 use super::agy_account::{
-    acp_login::{apply_browser_suppression, parse_authorization_url},
+    acp_login::{
+        apply_browser_suppression, parse_authorization_url, probe_cli_login, HelpProbeError,
+    },
     keychain, refresh_token_of,
 };
 use super::subscription::{CredentialStatus, QuotaTier, SubscriptionQuota};
@@ -26,6 +29,8 @@ const TOOL: &str = "agy";
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// 提前拿到有效 `/usage` JSON 后，在后台等待 `agy` 自行退出的宽限时间，超时再清理进程树。
 const EARLY_RETURN_GRACE: Duration = Duration::from_secs(5);
+const OUTDATED_CLI_UNIFIED_QUOTA_ERROR: &str =
+    "Antigravity CLI is outdated and cannot query Unified Google Session quota. Run agy update and try again.";
 
 pub const TIER_AGY_GEMINI_FIVE_HOUR: &str = "agy_gemini_five_hour";
 pub const TIER_AGY_GEMINI_WEEKLY: &str = "agy_gemini_weekly";
@@ -527,6 +532,68 @@ fn keychain_quota_failure(read: Result<Option<String>, AppError>) -> Option<Subs
     ))
 }
 
+fn active_unified_session_flag() -> Result<bool, AppError> {
+    if keychain::has_active_unified_session()? {
+        return Ok(true);
+    }
+    if let Some(dir) = crate::agy_config::override_root_dir() {
+        return keychain::has_unified_session_flag_in(&dir);
+    }
+    Ok(false)
+}
+
+/// 当本机处于 Unified Google Session 模式时，旧版 `agy`（< 1.5.28，不支持 `agy login --no-browser`）
+/// 会忽略 `antigravity-unified-session` 与 `gemini:antigravity-unified`，转而读取残留的旧槽位
+/// `gemini:antigravity`，导致把旧账号的额度错记到当前 Unified 账号下。
+/// 在启动 `agy /usage` 前先核对 `agy` 是否支持 Unified Session，不支持或探测失败时一律阻断。
+async fn ensure_unified_session_cli_support<P, PFut>(
+    unified_active: Result<bool, AppError>,
+    probe_unified_cli: P,
+) -> Result<Option<SubscriptionQuota>, String>
+where
+    P: FnOnce() -> PFut,
+    PFut: Future<Output = Result<bool, HelpProbeError>>,
+{
+    match unified_active {
+        Ok(false) => Ok(None),
+        Err(error) => {
+            log::warn!("[AgyQuota] 检查 Unified Google Session 标记失败: {error}");
+            Ok(Some(SubscriptionQuota::error(
+                TOOL,
+                CredentialStatus::Valid,
+                "Could not read the Antigravity sign-in. Check keychain access and try again."
+                    .to_string(),
+            )))
+        }
+        Ok(true) => match probe_unified_cli().await {
+            Ok(true) => Ok(None),
+            Ok(false) => {
+                log::warn!(
+                    "[AgyQuota] 当前为 Unified Google Session，但本机 agy CLI 不支持（缺少 agy login --no-browser），跳过 /usage 查询以避免读取旧槽位账号的额度"
+                );
+                Ok(Some(SubscriptionQuota::error(
+                    TOOL,
+                    CredentialStatus::Valid,
+                    OUTDATED_CLI_UNIFIED_QUOTA_ERROR.to_string(),
+                )))
+            }
+            Err(HelpProbeError::Io(error)) => {
+                log::warn!("[AgyQuota] 探测 agy Unified Google Session 能力失败: {error}");
+                Ok(Some(SubscriptionQuota::error(
+                    TOOL,
+                    CredentialStatus::Valid,
+                    "Failed to run agy to query quota. Check your agy installation and try again."
+                        .to_string(),
+                )))
+            }
+            Err(HelpProbeError::Timeout) => {
+                log::warn!("[AgyQuota] 探测 agy Unified Google Session 能力超时");
+                Err("Antigravity quota query timed out".to_string())
+            }
+        },
+    }
+}
+
 /// 由 `subscription::get_subscription_quota("agy")` 分发。没装 agy、或网关在用（官方登录没在用）
 /// 时按「没有凭据」处理（卡片不显示）；已找到可执行文件但启动失败、超时、没登录或输出看不懂
 /// 都写成查询失败，错误里不带 agy 的原始输出。
@@ -550,11 +617,13 @@ pub(crate) async fn get_agy_subscription_quota_with_login(
         log::debug!("[AgyQuota] 未找到 agy 可执行文件，跳过额度查询");
         return Ok(SubscriptionQuota::not_found(TOOL));
     };
+    let adc_auth =
+        std::env::var("AGY_ADC_AUTH").is_ok_and(|value| value.eq_ignore_ascii_case("true"));
     // 查额度是后台操作，缺少可用的钥匙串凭据时别让 agy 回退到交互式登录。
     // ADC 和文件凭据模式不依赖这个钥匙串条目。
     if !known_login
         && keychain::supported()
-        && !std::env::var("AGY_ADC_AUTH").is_ok_and(|value| value.eq_ignore_ascii_case("true"))
+        && !adc_auth
         && !uses_file_token_storage(|name| std::env::var_os(name).is_some())
     {
         let failure =
@@ -567,16 +636,42 @@ pub(crate) async fn get_agy_subscription_quota_with_login(
             return Ok(quota);
         }
     }
+    let unified_active = if adc_auth {
+        Ok(false)
+    } else {
+        tokio::task::spawn_blocking(active_unified_session_flag)
+            .await
+            .map_err(|e| e.to_string())?
+    };
     // build_usage_command 带上设置里的全局代理并隔离后台子进程环境；进程树的清理
     // 和 Windows 隐藏窗口由 run_usage_command_with_gate 负责。
-    query_usage_quota_with_gate(
+    query_usage_quota_checked(
         &bin,
         &crate::config::get_app_config_dir(),
         TIMEOUT,
+        unified_active,
         &gate,
         start_epoch,
     )
     .await
+}
+
+/// 先确认 agy 认得当前登录槽位，再走 gate 查额度。探测只跑 `login --help`，不读钥匙串，
+/// 不用进 gate；探测期间若切了号，epoch 已过期，后面的 `/usage` 不会启动。
+pub(crate) async fn query_usage_quota_checked(
+    bin: &Path,
+    data_dir: &Path,
+    timeout: Duration,
+    unified_active: Result<bool, AppError>,
+    gate: &UsageQueryGate,
+    expected_epoch: u64,
+) -> Result<SubscriptionQuota, String> {
+    if let Some(quota) =
+        ensure_unified_session_cli_support(unified_active, || probe_cli_login(bin)).await?
+    {
+        return Ok(quota);
+    }
+    query_usage_quota_with_gate(bin, data_dir, timeout, gate, expected_epoch).await
 }
 
 #[cfg(all(test, unix))]
@@ -1338,5 +1433,285 @@ wait
         .unwrap();
         assert!(quota.success);
         assert!(spawned.exists());
+    }
+
+    #[tokio::test]
+    async fn unified_cli_guard_handles_legacy_flag_error_and_probe_failures() {
+        let probed = std::sync::atomic::AtomicBool::new(false);
+        let legacy = ensure_unified_session_cli_support(Ok(false), || {
+            probed.store(true, std::sync::atomic::Ordering::SeqCst);
+            async { Ok(false) }
+        })
+        .await
+        .unwrap();
+        assert!(legacy.is_none());
+        assert!(
+            !probed.load(std::sync::atomic::Ordering::SeqCst),
+            "legacy session must not probe agy login --help"
+        );
+
+        let flag_err = ensure_unified_session_cli_support(
+            Err(AppError::Config("PRIVATE-FLAG-PATH".into())),
+            || {
+                probed.store(true, std::sync::atomic::Ordering::SeqCst);
+                async { Ok(true) }
+            },
+        )
+        .await
+        .unwrap()
+        .expect("flag check error should block quota query");
+        assert!(!flag_err.success);
+        assert!(matches!(
+            flag_err.credential_status,
+            CredentialStatus::Valid
+        ));
+        assert!(!flag_err
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("PRIVATE-FLAG-PATH"));
+        assert!(!probed.load(std::sync::atomic::Ordering::SeqCst));
+
+        let outdated = ensure_unified_session_cli_support(Ok(true), || async { Ok(false) })
+            .await
+            .unwrap()
+            .expect("outdated agy must be rejected under unified session");
+        assert!(!outdated.success);
+        assert!(matches!(
+            outdated.credential_status,
+            CredentialStatus::Valid
+        ));
+        assert_eq!(
+            outdated.error.as_deref(),
+            Some(OUTDATED_CLI_UNIFIED_QUOTA_ERROR)
+        );
+
+        let io_err = ensure_unified_session_cli_support(Ok(true), || async {
+            Err(HelpProbeError::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "permission denied",
+            )))
+        })
+        .await
+        .unwrap()
+        .expect("probe IO error should map to spawn error");
+        assert!(!io_err.success);
+        assert!(matches!(io_err.credential_status, CredentialStatus::Valid));
+        assert_eq!(
+            io_err.error.as_deref(),
+            Some("Failed to run agy to query quota. Check your agy installation and try again.")
+        );
+
+        let timeout =
+            ensure_unified_session_cli_support(Ok(true), || async { Err(HelpProbeError::Timeout) })
+                .await
+                .unwrap_err();
+        assert_eq!(timeout, "Antigravity quota query timed out");
+
+        let supported = ensure_unified_session_cli_support(Ok(true), || async { Ok(true) })
+            .await
+            .unwrap();
+        assert!(supported.is_none());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn active_unified_session_flag_detects_default_home_and_override_dir() {
+        struct SettingsRestore(crate::settings::AppSettings);
+        impl Drop for SettingsRestore {
+            fn drop(&mut self) {
+                let _ = crate::settings::update_settings(self.0.clone());
+            }
+        }
+
+        let _home = crate::test_support::TestHome::new();
+        let prev = crate::settings::get_settings();
+        let _restore = SettingsRestore(prev.clone());
+        assert!(!active_unified_session_flag().unwrap());
+
+        let home_flag = crate::config::get_home_dir()
+            .join(".gemini")
+            .join(keychain::UNIFIED_SESSION_FLAG_FILENAME);
+        std::fs::create_dir_all(home_flag.parent().unwrap()).unwrap();
+        std::fs::write(&home_flag, b"").unwrap();
+        assert!(active_unified_session_flag().unwrap());
+
+        std::fs::remove_file(&home_flag).unwrap();
+        assert!(!active_unified_session_flag().unwrap());
+
+        let override_dir = crate::config::get_home_dir().join("custom-agy-root");
+        std::fs::create_dir_all(&override_dir).unwrap();
+        let mut next = prev;
+        next.agy_config_dir = Some(
+            override_dir
+                .join("antigravity-cli")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        crate::settings::update_settings(next).unwrap();
+        assert!(!active_unified_session_flag().unwrap());
+
+        let override_flag = override_dir.join(keychain::UNIFIED_SESSION_FLAG_FILENAME);
+        std::fs::write(&override_flag, b"").unwrap();
+        assert!(active_unified_session_flag().unwrap());
+    }
+
+    fn write_mock_agy(
+        dir: &Path,
+        name: &str,
+        supports_unified_login: bool,
+        usage_marker: &Path,
+        probe_marker: &Path,
+        sample_file: &Path,
+    ) -> std::path::PathBuf {
+        #[cfg(windows)]
+        {
+            let path = dir.join(format!("{name}.cmd"));
+            let login_help = if supports_unified_login {
+                "echo   --no-browser  Print URL"
+            } else {
+                "echo Usage of agy.exe: legacy help without login subcommand"
+            };
+            let body = format!(
+                "@echo off\r\n\
+                 if \"%~1\"==\"login\" (\r\n\
+                   echo probe>>\"{}\"\r\n\
+                   {login_help}\r\n\
+                   exit /b 0\r\n\
+                 )\r\n\
+                 echo usage>>\"{}\"\r\n\
+                 type \"{}\"\r\n\
+                 exit /b 0\r\n",
+                probe_marker.display(),
+                usage_marker.display(),
+                sample_file.display(),
+            );
+            std::fs::write(&path, body).unwrap();
+            path
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            let path = dir.join(name);
+            let login_help = if supports_unified_login {
+                "printf '  --no-browser  Print URL\\n'"
+            } else {
+                "printf 'Usage of agy: legacy help without login subcommand\\n'"
+            };
+            let body = format!(
+                "#!/bin/sh\n\
+                 if [ \"$1\" = \"login\" ]; then\n\
+                   printf 'probe\\n' >> '{}'\n\
+                   {login_help}\n\
+                   exit 0\n\
+                 fi\n\
+                 printf 'usage\\n' >> '{}'\n\
+                 /bin/cat '{}'\n",
+                probe_marker.display(),
+                usage_marker.display(),
+                sample_file.display(),
+            );
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            path
+        }
+    }
+
+    #[tokio::test]
+    async fn unified_session_blocks_outdated_agy_and_recovers_after_cli_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let sample_file = dir.path().join("usage.json");
+        let compact = SAMPLE.split_whitespace().collect::<Vec<_>>().join(" ");
+        std::fs::write(&sample_file, format!("{compact}\n")).unwrap();
+
+        let usage_marker = dir.path().join("usage-called.txt");
+        let probe_marker = dir.path().join("probe-called.txt");
+
+        // 1. 旧版 agy（不支持 `agy login --no-browser`）在 Unified Google Session 下不得调用 `/usage`
+        let bin = write_mock_agy(
+            dir.path(),
+            "agy-upgrade-test",
+            false,
+            &usage_marker,
+            &probe_marker,
+            &sample_file,
+        );
+        let gate = UsageQueryGate::new();
+        let epoch = gate.cancel_epoch();
+        let blocked = query_usage_quota_checked(
+            &bin,
+            dir.path(),
+            Duration::from_secs(5),
+            Ok(true),
+            &gate,
+            epoch,
+        )
+        .await
+        .unwrap();
+        assert!(!blocked.success);
+        assert!(matches!(blocked.credential_status, CredentialStatus::Valid));
+        assert_eq!(
+            blocked.error.as_deref(),
+            Some(OUTDATED_CLI_UNIFIED_QUOTA_ERROR)
+        );
+        assert!(
+            !usage_marker.exists(),
+            "outdated agy must never run /usage against a stale legacy slot"
+        );
+        assert!(probe_marker.exists());
+
+        // 2. 非 Unified（传统槽位）下旧版 agy 照常跳过 `login --help` 探测并查询 `/usage`
+        let legacy_usage = dir.path().join("legacy-usage.txt");
+        let legacy_probe = dir.path().join("legacy-probe.txt");
+        let legacy_bin = write_mock_agy(
+            dir.path(),
+            "agy-legacy-ok",
+            false,
+            &legacy_usage,
+            &legacy_probe,
+            &sample_file,
+        );
+        let ok_legacy = query_usage_quota_checked(
+            &legacy_bin,
+            dir.path(),
+            Duration::from_secs(5),
+            Ok(false),
+            &gate,
+            epoch,
+        )
+        .await
+        .unwrap();
+        assert!(ok_legacy.success);
+        assert_eq!(ok_legacy.tiers.len(), 5);
+        assert!(legacy_usage.exists());
+        assert!(
+            !legacy_probe.exists(),
+            "legacy session should not incur a login --help probe"
+        );
+
+        // 3. 原地升级 agy（文件内容与长度变化触发缓存失效）后，无需重启即可恢复 Unified 额度查询
+        let upgraded = write_mock_agy(
+            dir.path(),
+            "agy-upgrade-test",
+            true,
+            &usage_marker,
+            &probe_marker,
+            &sample_file,
+        );
+        assert_eq!(upgraded, bin);
+        let recovered = query_usage_quota_checked(
+            &bin,
+            dir.path(),
+            Duration::from_secs(5),
+            Ok(true),
+            &gate,
+            epoch,
+        )
+        .await
+        .unwrap();
+        assert!(recovered.success);
+        assert_eq!(recovered.tiers.len(), 5);
+        assert!(usage_marker.exists());
     }
 }

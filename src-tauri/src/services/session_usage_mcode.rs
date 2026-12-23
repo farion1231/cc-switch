@@ -18,7 +18,14 @@ pub fn sync_mcode_usage(db: &Database) -> Result<SessionSyncResult, AppError> {
     }
     let source = mcode::open_database()?;
     let key = format!("mcode:{}", mcode::database_path().display());
-    sync_from_database(db, &source, &key)
+    let mut result = sync_from_database(db, &source, &key)?;
+    // 顾问（advisor）的用量不在 local_runtime_token_usage 里，单独从消息行补一遍
+    let advisor_key = format!("mcode-advisor:{}", mcode::database_path().display());
+    let advisor = sync_advisor_from_database(db, &source, &advisor_key)?;
+    result.imported += advisor.imported;
+    result.skipped += advisor.skipped;
+    result.errors.extend(advisor.errors);
+    Ok(result)
 }
 
 fn sync_from_database(
@@ -120,6 +127,270 @@ fn sync_from_database(
     fill_timings(&tx, source, key, cursor)?;
     tx.commit()?;
     Ok(result)
+}
+
+/// 顾问（advisor）请求不写 `local_runtime_token_usage`：MCode 只把用量记在
+/// `advisor` / `advisor_review` 消息行的 `tool_call_result_data.details` 里。这里单独导入
+/// 这些行，来源标成 `mcode_advisor`，和主对话的用量分开。
+///
+/// 消息行可能还在流式补全，所以只导入 [`ADVISOR_SETTLE_MS`] 之前的行，水位也只推到那个
+/// 时间点；旧版没有消息行表时直接跳过。
+const ADVISOR_SETTLE_MS: i64 = 2 * 60 * 1000;
+
+fn sync_advisor_from_database(
+    db: &Database,
+    source: &rusqlite::Connection,
+    key: &str,
+) -> Result<SessionSyncResult, AppError> {
+    let mut result = SessionSyncResult::default();
+    let Ok(mut query) = source.prepare(
+        "SELECT id, COALESCE(session_id, ''), COALESCE(msg_id, ''),
+                COALESCE(created_at_ms, 0), COALESCE(data_json, '')
+         FROM local_runtime_message_rows
+         WHERE id > ?1 AND id <= ?2 AND data_json LIKE '%advisor%'
+         ORDER BY id",
+    ) else {
+        return Ok(result);
+    };
+    let settled_before = chrono::Utc::now().timestamp_millis() - ADVISOR_SETTLE_MS;
+    // 水位只推到第一条还没稳定的行之前：回填的行时间戳可能和 id 顺序不一致，
+    // 直接取 MAX(id) 会把夹在中间的近期行永久跳过。
+    let settled_mark: i64 = source.query_row(
+        "SELECT CASE
+            WHEN EXISTS (SELECT 1 FROM local_runtime_message_rows
+                         WHERE COALESCE(created_at_ms, 0) >= ?1)
+            THEN (SELECT COALESCE(MIN(id), 1) - 1 FROM local_runtime_message_rows
+                  WHERE COALESCE(created_at_ms, 0) >= ?1)
+            ELSE (SELECT COALESCE(MAX(id), 0) FROM local_runtime_message_rows)
+         END",
+        [settled_before],
+        |row| row.get::<_, i64>(0),
+    )?;
+    let mut conn = lock_conn!(db.conn);
+    let tx = conn.transaction()?;
+    let cursor = tx.query_row(
+        "SELECT COALESCE(MAX(last_line_offset), 0) FROM session_log_sync WHERE file_path = ?1",
+        [key],
+        |row| row.get::<_, i64>(0),
+    )?;
+    let mark = settled_mark.max(cursor);
+    result.files_scanned = 1;
+    if mark > cursor {
+        let mut rows = query.query(params![cursor, mark])?;
+        while let Some(row) = rows.next()? {
+            let id: i64 = row.get(0)?;
+            let session_id: String = row.get(1)?;
+            let message_id: String = row.get(2)?;
+            let created_at_ms: i64 = row.get(3)?;
+            let data_json: String = row.get(4)?;
+            for usage in advisor_usages(&data_json, &session_id, &message_id, id) {
+                if already_recorded_in_usage_table(source, &session_id, &usage, created_at_ms) {
+                    continue;
+                }
+                let changed = insert_advisor_usage(&tx, &session_id, &usage, created_at_ms)?;
+                result.imported += changed;
+                result.skipped += u32::from(changed == 0);
+            }
+        }
+        drop(rows);
+    }
+    save_watermark(&tx, key, mark)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+/// 旧版 MCode 有时把顾问用量也写进 `local_runtime_token_usage`（同一会话、同一模型、
+/// 同样的计数）。这些行已经由主导入算过一次，不能再按顾问重复导入。顾问请求的
+/// `ts` 是开始时间，消息行的 `created_at_ms` 是结束时间，所以回看一段时长。
+const ADVISOR_DEDUP_LOOKBACK_MS: i64 = 10 * 60 * 1000;
+const ADVISOR_DEDUP_FORWARD_MS: i64 = 60 * 1000;
+
+fn already_recorded_in_usage_table(
+    source: &rusqlite::Connection,
+    session_id: &str,
+    usage: &AdvisorUsage,
+    created_at_ms: i64,
+) -> bool {
+    let model = match usage.provider_id.as_deref() {
+        Some(provider) => format!("{provider}/{}", usage.model),
+        None => return false,
+    };
+    // 用量表的 input_tokens 不含缓存，details 的 inputTokens 是含缓存的合计，
+    // 只能拿合计比；缓存字段缺失时按 0 参与，旧版数据自然对得上。
+    source
+        .query_row(
+            "SELECT 1 FROM local_runtime_token_usage
+              WHERE session_id = ?1 AND model = ?2
+                AND input_tokens + cache_read_tokens + COALESCE(cache_write_tokens, 0) = ?3
+                AND output_tokens + reasoning_tokens = ?4
+                AND ts BETWEEN ?5 AND ?6 LIMIT 1",
+            params![
+                session_id,
+                model,
+                usage.input_total_tokens,
+                usage.output_tokens,
+                created_at_ms - ADVISOR_DEDUP_LOOKBACK_MS,
+                created_at_ms + ADVISOR_DEDUP_FORWARD_MS,
+            ],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()
+        .is_ok_and(|found| found.is_some())
+}
+
+/// 一条顾问咨询：`advisor` 工具或主动 `advisor_review` 的结算用量。
+struct AdvisorUsage {
+    request_id: String,
+    provider_id: Option<String>,
+    model: String,
+    /// 纯输入（已扣掉缓存读 / 缓存写），入库与计费都用它。
+    input_tokens: u32,
+    /// MCode 写的 inputTokens 合计，只用来跟旧版用量表比对去重。
+    input_total_tokens: u32,
+    output_tokens: u32,
+    cache_read_tokens: u32,
+    latency_ms: i64,
+}
+
+/// 从一条消息行的 `data_json` 里取出所有顾问用量。`tool_call_result_data` 是嵌套的
+/// JSON 字符串，解析失败、没有 `details` 或三个计数都是 0（失败且没消耗）的行跳过。
+fn advisor_usages(
+    data_json: &str,
+    session_id: &str,
+    message_id: &str,
+    row_id: i64,
+) -> Vec<AdvisorUsage> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(data_json) else {
+        return Vec::new();
+    };
+    let Some(calls) = value
+        .get("tool_calls")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Vec::new();
+    };
+    calls
+        .iter()
+        .filter_map(|call| {
+            let name = call.get("tool_name").and_then(serde_json::Value::as_str)?;
+            if !matches!(name, "advisor" | "advisor_review") {
+                return None;
+            }
+            let raw = call
+                .get("tool_call_result_data")
+                .and_then(serde_json::Value::as_str)?;
+            let result: serde_json::Value = serde_json::from_str(raw).ok()?;
+            let details = result.get("details")?;
+            let model = details
+                .get("modelId")
+                .and_then(serde_json::Value::as_str)
+                .filter(|model| !model.trim().is_empty())?;
+            // MCode 写进 details 的 inputTokens 是「输入 + 缓存读（+ 缓存写）」的合计，
+            // 不是纯输入。原样当纯输入存，缓存读会既按输入全价、又按缓存价各算一次。
+            let input_total = token_count(details.get("inputTokens"));
+            let output_tokens = token_count(details.get("outputTokens"));
+            // 0.8.8 起才有 cacheReadTokens，旧版没有这个字段，按 0 处理。
+            let cache_read_tokens = token_count(details.get("cacheReadTokens"));
+            let cache_write_tokens = token_count(details.get("cacheWriteTokens"));
+            let input_tokens = input_total
+                .saturating_sub(cache_read_tokens)
+                .saturating_sub(cache_write_tokens);
+            if input_tokens == 0 && output_tokens == 0 && cache_read_tokens == 0 {
+                return None;
+            }
+            let request_id = match call.get("tool_call_id").and_then(|id| id.as_str()) {
+                Some(tool_call_id) => format!("mcode-advisor:{tool_call_id}"),
+                None => format!("mcode-advisor:{session_id}:{message_id}:{row_id}"),
+            };
+            Some(AdvisorUsage {
+                request_id,
+                provider_id: details
+                    .get("providerId")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string),
+                model: model.to_string(),
+                input_tokens,
+                input_total_tokens: input_total,
+                output_tokens,
+                cache_read_tokens,
+                latency_ms: details
+                    .get("durationMs")
+                    .and_then(|ms| ms.as_f64())
+                    .filter(|ms| ms.is_finite() && *ms > 0.0)
+                    .map(|ms| ms.round() as i64)
+                    .unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+fn token_count(value: Option<&serde_json::Value>) -> u32 {
+    value
+        .and_then(serde_json::Value::as_i64)
+        .filter(|count| *count > 0)
+        .unwrap_or(0) as u32
+}
+
+fn insert_advisor_usage(
+    tx: &rusqlite::Transaction,
+    session_id: &str,
+    usage: &AdvisorUsage,
+    created_at_ms: i64,
+) -> Result<u32, AppError> {
+    let model = usage.model.as_str();
+    let token_usage = TokenUsage {
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        cache_read_tokens: usage.cache_read_tokens,
+        cache_creation_tokens: 0,
+        cache_creation_1h_tokens: 0,
+        model: Some(model.into()),
+        message_id: None,
+    };
+    let [.., total] = cost_columns(
+        "mcode",
+        &token_usage,
+        find_model_pricing(tx, model).as_ref(),
+        Decimal::ONE,
+    );
+    // 咨询失败时也会消耗一部分 token，这里只统计用量，状态统一记成功；
+    // 成没成以 MCode 自己的消息行为准。
+    let changed = tx.execute(
+        "INSERT OR IGNORE INTO proxy_request_logs (
+            request_id, provider_id, app_type, model, request_model,
+            input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+            input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd,
+            total_cost_usd, latency_ms, status_code, session_id, provider_type,
+            is_streaming, cost_multiplier, created_at, data_source, input_token_semantics
+         ) VALUES (?1, '_mcode_advisor', 'mcode', ?2, ?2, ?3, ?4, ?5, '0',
+                   '0', '0', '0', '0', ?6, ?7, 200, ?8, 'mcode_advisor', 1, '1', ?9, 'mcode_advisor', ?10)",
+        params![
+            usage.request_id,
+            model,
+            token_usage.input_tokens,
+            token_usage.output_tokens,
+            token_usage.cache_read_tokens,
+            total,
+            usage.latency_ms,
+            session_id,
+            created_at_ms / 1000,
+            INPUT_TOKEN_SEMANTICS_FRESH,
+        ],
+    )?;
+    if changed > 0 {
+        let provider = usage
+            .provider_id
+            .as_deref()
+            .and_then(|provider| provider.strip_prefix("custom_provider:"));
+        Database::apply_session_peak_pricing(
+            tx,
+            &usage.request_id,
+            model,
+            provider,
+            Some(created_at_ms / 1000),
+        )?;
+    }
+    Ok(changed as u32)
 }
 
 fn save_watermark(tx: &rusqlite::Transaction, key: &str, id: i64) -> Result<(), AppError> {
@@ -598,6 +869,347 @@ mod tests {
                 )
                 .unwrap(),
             4
+        );
+    }
+
+    /// `input` 是 MCode 写的 inputTokens 合计（含缓存读），不是纯输入。
+    fn advisor_details(input: i64, output: i64, cache_read: i64) -> serde_json::Value {
+        serde_json::json!({
+            "providerId": "minimax",
+            "modelId": "MiniMax-M3.1-Flash",
+            "durationMs": 7886,
+            "inputTokens": input,
+            "cacheReadTokens": cache_read,
+            "outputTokens": output,
+            "outcome": "advice",
+            "steps": 1,
+        })
+    }
+
+    fn advisor_message(row_id: i64, created_at_ms: i64, details: serde_json::Value) -> String {
+        let result = serde_json::json!({
+            "tool_name": "advisor_review",
+            "text": "ok",
+            "details": details,
+        });
+        serde_json::json!({
+            "msg_id": format!("msg_advisor_review_{row_id}"),
+            "role": "assistant",
+            "timestamp": created_at_ms,
+            "tool_calls": [{
+                "tool_name": "advisor_review",
+                "tool_call_id": format!("call_adv_{row_id}"),
+                "tool_call_status": 2,
+                "tool_call_result_data": result.to_string(),
+            }],
+        })
+        .to_string()
+    }
+
+    fn advisor_source() -> rusqlite::Connection {
+        let source = rusqlite::Connection::open_in_memory().unwrap();
+        source
+            .execute_batch(
+                "CREATE TABLE local_runtime_token_usage (
+            id INTEGER PRIMARY KEY,session_id TEXT,model TEXT,ts INTEGER,input_tokens INTEGER,
+            output_tokens INTEGER,reasoning_tokens INTEGER,cache_read_tokens INTEGER,
+            cache_write_tokens INTEGER,cost_usd REAL);
+            CREATE TABLE local_runtime_message_rows (
+            id INTEGER PRIMARY KEY,session_id TEXT,msg_id TEXT,role TEXT,turn_id TEXT,
+            created_at_ms INTEGER,data_json TEXT);",
+            )
+            .unwrap();
+        source
+    }
+
+    #[test]
+    fn mcode_advisor_usage_comes_from_message_rows() {
+        let source = advisor_source();
+        let old = 100_000_i64;
+        source
+            .execute(
+                "INSERT INTO local_runtime_message_rows
+                 (session_id,msg_id,role,created_at_ms,data_json)
+                 VALUES ('s1','msg_advisor_review_1','assistant',?1,?2)",
+                params![
+                    old,
+                    advisor_message(1, old, advisor_details(28504, 839, 128))
+                ],
+            )
+            .unwrap();
+        // 正文里提到 advisor、但没有顾问工具调用的消息不能导入
+        source
+            .execute(
+                "INSERT INTO local_runtime_message_rows
+                 (session_id,msg_id,role,created_at_ms,data_json)
+                 VALUES ('s1','plain','assistant',?1,
+                         '{\"role\":\"assistant\",\"msg_content\":\"advisor\"}')",
+                params![old],
+            )
+            .unwrap();
+        let db = Database::memory().unwrap();
+        assert_eq!(
+            sync_from_database(&db, &source, "advisor-test")
+                .unwrap()
+                .imported,
+            0
+        );
+        let key = "mcode-advisor:advisor-test";
+        assert_eq!(
+            sync_advisor_from_database(&db, &source, key)
+                .unwrap()
+                .imported,
+            1
+        );
+        {
+            let conn = db.conn.lock().unwrap();
+            let row = conn
+                .query_row(
+                    "SELECT model, input_tokens, output_tokens, cache_read_tokens, latency_ms,
+                            data_source, provider_id, app_type, provider_type
+                     FROM proxy_request_logs WHERE request_id='mcode-advisor:call_adv_1'",
+                    [],
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, i64>(2)?,
+                            r.get::<_, i64>(3)?,
+                            r.get::<_, i64>(4)?,
+                            r.get::<_, String>(5)?,
+                            r.get::<_, String>(6)?,
+                            r.get::<_, String>(7)?,
+                            r.get::<_, String>(8)?,
+                        ))
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                row,
+                (
+                    "MiniMax-M3.1-Flash".into(),
+                    // details 的 28504 是含缓存读的合计，纯输入要扣掉 128。
+                    28376,
+                    839,
+                    128,
+                    7886,
+                    "mcode_advisor".into(),
+                    "_mcode_advisor".into(),
+                    "mcode".into(),
+                    "mcode_advisor".into(),
+                )
+            );
+        }
+        // 水位推过之后不重复导入
+        assert_eq!(
+            sync_advisor_from_database(&db, &source, key)
+                .unwrap()
+                .imported,
+            0
+        );
+    }
+
+    #[test]
+    fn mcode_advisor_skips_recent_and_empty_rows() {
+        let source = advisor_source();
+        let now = chrono::Utc::now().timestamp_millis();
+        // 刚写完的消息行可能还在补全，先等它稳定
+        source
+            .execute(
+                "INSERT INTO local_runtime_message_rows
+                 (session_id,msg_id,role,created_at_ms,data_json)
+                 VALUES ('s1','msg_advisor_review_1','assistant',?1,?2)",
+                params![now, advisor_message(1, now, advisor_details(10, 5, 0))],
+            )
+            .unwrap();
+        let db = Database::memory().unwrap();
+        let key = "advisor-settle";
+        assert_eq!(
+            sync_advisor_from_database(&db, &source, key)
+                .unwrap()
+                .imported,
+            0
+        );
+        source
+            .execute(
+                "UPDATE local_runtime_message_rows SET created_at_ms = ?1 WHERE id = 1",
+                params![now - 10 * 60 * 1000],
+            )
+            .unwrap();
+        assert_eq!(
+            sync_advisor_from_database(&db, &source, key)
+                .unwrap()
+                .imported,
+            1
+        );
+        // 三个计数都是 0（失败且没消耗）的行跳过，但水位照样推过
+        source
+            .execute(
+                "INSERT INTO local_runtime_message_rows
+                 (session_id,msg_id,role,created_at_ms,data_json)
+                 VALUES ('s1','msg_advisor_review_2','assistant',?1,?2)",
+                params![
+                    now - 10 * 60 * 1000,
+                    advisor_message(2, now - 10 * 60 * 1000, advisor_details(0, 0, 0))
+                ],
+            )
+            .unwrap();
+        assert_eq!(
+            sync_advisor_from_database(&db, &source, key)
+                .unwrap()
+                .imported,
+            0
+        );
+        assert_eq!(
+            db.conn
+                .lock()
+                .unwrap()
+                .query_row("SELECT COUNT(*) FROM proxy_request_logs", [], |r| r
+                    .get::<_, i64>(0),)
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn mcode_advisor_does_not_double_count_usage_table_rows() {
+        let source = advisor_source();
+        let old = 100_000_i64;
+        // 旧版 MCode 已经把这次顾问写进了用量表：主导入算一次，顾问导入不能再算。
+        // 用量表的 input_tokens 不含缓存（28376），details 的 inputTokens 是含缓存的合计
+        // （28504 = 28376 + 128），去重按合计比；主导入把 reasoning 并进输出，用 800 + 39
+        // 对顾问的 839。
+        source
+            .execute(
+                "INSERT INTO local_runtime_token_usage VALUES
+                 (1,'s1','minimax/MiniMax-M3.1-Flash',?1,28376,800,39,128,0,0)",
+                params![old - 60_000],
+            )
+            .unwrap();
+        source
+            .execute(
+                "INSERT INTO local_runtime_message_rows
+                 (session_id,msg_id,role,created_at_ms,data_json)
+                 VALUES ('s1','msg_advisor_review_1','assistant',?1,?2)",
+                params![
+                    old,
+                    advisor_message(1, old, advisor_details(28504, 839, 128))
+                ],
+            )
+            .unwrap();
+        let db = Database::memory().unwrap();
+        assert_eq!(
+            sync_from_database(&db, &source, "advisor-dedup")
+                .unwrap()
+                .imported,
+            1
+        );
+        assert_eq!(
+            sync_advisor_from_database(&db, &source, "mcode-advisor:advisor-dedup")
+                .unwrap()
+                .imported,
+            0
+        );
+        assert_eq!(
+            db.conn
+                .lock()
+                .unwrap()
+                .query_row("SELECT COUNT(*) FROM proxy_request_logs", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn mcode_advisor_splits_cache_read_out_of_input() {
+        let source = advisor_source();
+        let old = 100_000_i64;
+        // details 的 inputTokens 100000 里有 90000 是缓存读，纯输入只剩 10000。
+        source
+            .execute(
+                "INSERT INTO local_runtime_message_rows
+                 (session_id,msg_id,role,created_at_ms,data_json)
+                 VALUES ('s1','msg_advisor_review_1','assistant',?1,?2)",
+                params![
+                    old,
+                    advisor_message(1, old, advisor_details(100_000, 1000, 90_000))
+                ],
+            )
+            .unwrap();
+        let db = Database::memory().unwrap();
+        assert_eq!(
+            sync_advisor_from_database(&db, &source, "advisor-cache")
+                .unwrap()
+                .imported,
+            1
+        );
+        let conn = db.conn.lock().unwrap();
+        let row = conn
+            .query_row(
+                "SELECT input_tokens, cache_read_tokens, output_tokens, input_token_semantics
+                 FROM proxy_request_logs WHERE request_id='mcode-advisor:call_adv_1'",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(row, (10_000, 90_000, 1000, INPUT_TOKEN_SEMANTICS_FRESH));
+    }
+
+    #[test]
+    fn mcode_advisor_does_not_double_count_cache_heavy_rows() {
+        let source = advisor_source();
+        let old = 100_000_i64;
+        // 旧版用量表：纯输入 10000 + 缓存读 90000，正好等于 details 的合计 100000。
+        // 只比 input_tokens 会以为这不是同一笔，顾问导入就会重复计费。
+        source
+            .execute(
+                "INSERT INTO local_runtime_token_usage VALUES
+                 (1,'s1','minimax/MiniMax-M3.1-Flash',?1,10000,900,100,90000,0,0)",
+                params![old - 60_000],
+            )
+            .unwrap();
+        source
+            .execute(
+                "INSERT INTO local_runtime_message_rows
+                 (session_id,msg_id,role,created_at_ms,data_json)
+                 VALUES ('s1','msg_advisor_review_1','assistant',?1,?2)",
+                params![
+                    old,
+                    advisor_message(1, old, advisor_details(100_000, 1000, 90_000))
+                ],
+            )
+            .unwrap();
+        let db = Database::memory().unwrap();
+        assert_eq!(
+            sync_from_database(&db, &source, "advisor-cache-dedup")
+                .unwrap()
+                .imported,
+            1
+        );
+        assert_eq!(
+            sync_advisor_from_database(&db, &source, "mcode-advisor:advisor-cache-dedup")
+                .unwrap()
+                .imported,
+            0
+        );
+        assert_eq!(
+            db.conn
+                .lock()
+                .unwrap()
+                .query_row("SELECT COUNT(*) FROM proxy_request_logs", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap(),
+            1
         );
     }
 }

@@ -98,6 +98,27 @@ pub async fn uninstall_skill_unified(
     .await
 }
 
+/// 列出主副本已经不在的 Skill（记录还在），返回 ID
+#[tauri::command]
+pub async fn get_missing_skills(app_state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    run_db_task(&app_state, |state| {
+        SkillService::list_missing(&state.db).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// 只移除主副本已经不在的 Skill 记录，返回实际移除的 ID
+#[tauri::command]
+pub async fn remove_missing_skills(
+    ids: Vec<String>,
+    app_state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    run_db_task(&app_state, move |state| {
+        SkillService::remove_missing(&state.db, &ids).map_err(|e| e.to_string())
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn restore_skill_backup(
     backup_id: String,

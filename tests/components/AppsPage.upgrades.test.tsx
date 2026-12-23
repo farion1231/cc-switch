@@ -31,6 +31,41 @@ import type { ToolVersions } from "./appsPageTestHelpers";
 import userEvent from "@testing-library/user-event";
 
 describe("AppsPage concurrent CLI upgrades", () => {
+  it("reports an unpublished Codex platform package without retrying the update", async () => {
+    outdated.clear();
+    outdated.add("codex");
+    const primary = candidate(null, {
+      path: "C:\\Node 安装\\codex.cmd",
+      source: "nvm",
+      version: "1.0.0",
+      is_path_default: true,
+    });
+    const plan = {
+      tool: "codex",
+      path: primary.path,
+      real_path: primary.path,
+      version: primary.version,
+      target_version: "2.0.0",
+      source: "npm",
+      command: "npm install -g --prefix TEMP @openai/codex@2.0.0",
+    };
+    mocks.probeToolInstallations.mockResolvedValue([
+      report("codex", { installs: [primary], update_plan: plan }),
+    ]);
+    mocks.runToolLifecycleAction.mockRejectedValueOnce(
+      "CODEX_PLATFORM_PACKAGE_UNAVAILABLE",
+    );
+    await renderApps();
+    fireEvent.click(updateButton("Codex"));
+    await waitFor(() => expect(mocks.error).toHaveBeenCalledTimes(1));
+    expect(mocks.runToolLifecycleAction).toHaveBeenCalledTimes(1);
+    expect(mocks.runToolLifecycleAction.mock.calls[0]).toContainEqual(plan);
+    expect(mocks.error.mock.calls[0][1].description).toContain(
+      "appsPage.codexPlatformPackageUnavailable",
+    );
+    expect(mocks.success).not.toHaveBeenCalled();
+  });
+
   it.each([
     { blocked: false, fail: false, mode: "ok" },
     { blocked: false, fail: false, mode: "coupled" },
@@ -1297,7 +1332,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     } finally {
       now.mockRestore();
     }
-    expect(updateButton("Claude Code")).toBeDisabled();
+    await waitFor(() => expect(updateButton("Claude Code")).toBeDisabled());
     expect(updateButton("Claude Code")).toHaveAttribute("aria-busy", "true");
     // 缓存过期，重新挂载时别的工具会重新探测版本；等探测完、按钮出来再点「全部更新」，
     // 不然机器慢时这几行还在加载

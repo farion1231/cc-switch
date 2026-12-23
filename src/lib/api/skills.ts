@@ -240,6 +240,16 @@ export const skillsApi = {
     return await invoke("uninstall_skill_unified", { id });
   },
 
+  /** 主副本已经不在、只剩记录的 Skill，返回 ID */
+  async getMissing(): Promise<string[]> {
+    return await invoke("get_missing_skills");
+  },
+
+  /** 只移除主副本已经不在的 Skill 记录，返回实际移除的 ID */
+  async removeMissing(ids: string[]): Promise<string[]> {
+    return await invoke("remove_missing_skills", { ids });
+  },
+
   /** 从备份恢复 Skill */
   async restoreBackup(
     backupId: string,
