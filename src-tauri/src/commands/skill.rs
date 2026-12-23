@@ -289,12 +289,8 @@ pub async fn open_skill_dir(handle: AppHandle, directory: String) -> Result<bool
 
 /// 搜索 skills.sh 公共目录
 #[tauri::command]
-pub async fn search_skills_sh(
-    query: String,
-    limit: usize,
-    offset: usize,
-) -> Result<SkillsShSearchResult, String> {
-    SkillService::search_skills_sh(&query, limit, offset)
+pub async fn search_skills_sh(query: String, limit: usize) -> Result<SkillsShSearchResult, String> {
+    SkillService::search_skills_sh(&query, limit)
         .await
         .map_err(|e| e.to_string())
 }

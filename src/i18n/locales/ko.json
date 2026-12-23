@@ -3824,7 +3824,6 @@
     "skillssh": {
       "searchPlaceholder": "skills.sh 검색 (최소 2자)...",
       "installs": "설치 {{count}}회",
-      "loadMore": "더 로드하기",
       "loading": "skills.sh 검색 중...",
       "noResults": "‘{{query}}’ 관련 스킬이 없습니다",
       "error": "skills.sh 검색 실패",

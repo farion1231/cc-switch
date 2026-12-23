@@ -3737,7 +3737,6 @@
     "skillssh": {
       "searchPlaceholder": "Skills.sh'de arama yapın (en az 2 karakter)...",
       "installs": "{{count}} yükler",
-      "loadMore": "Daha Fazla Yükle",
       "loading": "Skills.sh aranıyor...",
       "noResults": "\"{{query}}\" için beceri bulunamadı",
       "error": "Skills.sh araması başarısız oldu",

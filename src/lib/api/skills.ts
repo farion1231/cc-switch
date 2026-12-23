@@ -185,7 +185,6 @@ export interface SkillsShDiscoverableSkill {
 /** skills.sh 搜索结果 */
 export interface SkillsShSearchResult {
   skills: SkillsShDiscoverableSkill[];
-  totalCount: number;
   query: string;
 }
 
@@ -332,9 +331,8 @@ export const skillsApi = {
   async searchSkillsSh(
     query: string,
     limit: number,
-    offset: number,
   ): Promise<SkillsShSearchResult> {
-    return await invoke("search_skills_sh", { query, limit, offset });
+    return await invoke("search_skills_sh", { query, limit });
   },
 
   // ========== 仓库管理 ==========

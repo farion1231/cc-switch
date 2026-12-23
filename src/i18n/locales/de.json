@@ -3824,7 +3824,6 @@
     "skillssh": {
       "searchPlaceholder": "skills.sh durchsuchen (mind. 2 Zeichen) …",
       "installs": "{{count}} Installationen",
-      "loadMore": "Mehr laden",
       "loading": "skills.sh wird durchsucht …",
       "noResults": "Keine Skills für „{{query}}“ gefunden",
       "error": "Suche in skills.sh fehlgeschlagen",
