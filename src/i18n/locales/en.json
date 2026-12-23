@@ -2904,6 +2904,8 @@
     "metrics": {
       "label": "Metrics",
       "more": "More metrics",
+      "totalCostHelpTitle": "How total cost is estimated",
+      "totalCostHelp": "Total cost uses the API rates set for each model. Check your provider’s records for actual subscription charges and quota usage.",
       "realTotalHelpTitle": "How total tokens are counted",
       "realTotalHelp": "Fresh input + output + cache writes + cache hits. Fresh input excludes cache; some protocols (such as Gemini) don't report cache writes, so that part may be low.",
       "hitRateHelpTitle": "How the cache hit rate is calculated",
@@ -3053,7 +3055,11 @@
     "settings": {
       "title": "Usage settings",
       "pricingSummary": "Set per-model prices per million tokens, or sync them from models.dev / modelinfo.dev",
-      "managePricing": "Manage pricing…"
+      "managePricing": "Manage pricing…",
+      "codexLongContextTitle": "Codex long-context pricing",
+      "codexLongContextHelp": "Input includes cached tokens. When enabled, the whole request uses 2× the input and cache rates and 1.5× the output rate. This updates estimates for both subscriptions and API keys without changing stored logs. Older daily totals without surcharge data and routed requests without a pricing tier keep their original costs.",
+      "codexLongContextSummary": "Apply a surcharge above 272K input tokens per GPT-6 request. Turn it off to estimate subscription usage.",
+      "codexLongContextSaveFailed": "Failed to save long-context pricing setting"
     }
   },
   "usageScript": {

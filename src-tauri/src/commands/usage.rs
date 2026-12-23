@@ -389,6 +389,23 @@ pub async fn fetch_exchange_rates(
     crate::services::exchange_rates::fetch_usd_rates().await
 }
 
+/// 获取「Codex 长上下文计价（>272K）」开关状态（默认开启）
+#[tauri::command]
+pub async fn get_codex_long_context_pricing(state: State<'_, AppState>) -> Result<bool, AppError> {
+    run_db_query(&state, |db| db.get_codex_long_context_pricing()).await
+}
+
+/// 切换「Codex 长上下文计价（>272K）」开关，并通知各窗口刷新用量统计
+#[tauri::command]
+pub async fn set_codex_long_context_pricing(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), AppError> {
+    run_db_query(&state, move |db| db.set_codex_long_context_pricing(enabled)).await?;
+    crate::usage_events::notify_log_recorded();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

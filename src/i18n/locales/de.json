@@ -2904,6 +2904,8 @@
     "metrics": {
       "label": "Kennzahlen",
       "more": "Weitere Kennzahlen",
+      "totalCostHelpTitle": "Wie die Gesamtkosten geschätzt werden",
+      "totalCostHelp": "Die Schätzung beruht auf den API-Preisen der einzelnen Modelle. Die tatsächlichen Abokosten und den Kontingentverbrauch sehen Sie bei Ihrem Anbieter.",
       "realTotalHelpTitle": "Wie die Token-Gesamtzahl berechnet wird",
       "realTotalHelp": "Neue Eingabe + Ausgabe + Cache-Schreibvorgänge + Cache-Treffer. Die neue Eingabe schließt den Cache aus; einige Protokolle (etwa Gemini) melden keine Cache-Schreibvorgänge, daher kann dieser Anteil zu niedrig ausfallen.",
       "hitRateHelpTitle": "Wie die Cache-Trefferquote berechnet wird",
@@ -3053,7 +3055,11 @@
     "settings": {
       "title": "Nutzungseinstellungen",
       "pricingSummary": "Preise pro Million Token je Modell festlegen oder von models.dev / modelinfo.dev synchronisieren",
-      "managePricing": "Preise verwalten …"
+      "managePricing": "Preise verwalten …",
+      "codexLongContextTitle": "Codex-Langkontextpreise",
+      "codexLongContextHelp": "Cache-Tokens zählen zur Eingabe. Bei aktiviertem Aufschlag gelten für die gesamte Anfrage der doppelte Eingabe- und Cache-Preis und der 1,5-fache Ausgabepreis. Die Schätzung gilt für Abos und API-Schlüssel. Protokolle, alte Tagessummen ohne Aufschlagsdaten und weitergeleitete Anfragen ohne Tarifangabe bleiben unverändert.",
+      "codexLongContextSummary": "Aufschlag ab mehr als 272.000 Eingabetokens pro GPT-6-Anfrage. Für Abos können Sie ihn deaktivieren.",
+      "codexLongContextSaveFailed": "Langkontextpreis-Einstellung konnte nicht gespeichert werden"
     }
   },
   "usageScript": {

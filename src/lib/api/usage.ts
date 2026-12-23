@@ -232,4 +232,9 @@ export const usageApi = {
   fetchExchangeRates: async (): Promise<FetchedExchangeRates> => {
     return invoke("fetch_exchange_rates");
   },
+
+  getCodexLongContextPricing: () =>
+    invoke<boolean>("get_codex_long_context_pricing"),
+  setCodexLongContextPricing: (enabled: boolean) =>
+    invoke<void>("set_codex_long_context_pricing", { enabled }),
 };

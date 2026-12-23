@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Loader2 } from "lucide-react";
 import {
   Sheet,
@@ -21,12 +22,13 @@ import {
 } from "@/components/ui/select";
 import type { UsageDisplaySettings } from "@/types";
 import { useGlobalProxyConfig } from "@/lib/query/proxy";
+import { usageApi } from "@/lib/api/usage";
+import { toast } from "@/lib/toast";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { KNOWN_APP_TYPES } from "@/types/usage";
-import { cn } from "@/lib/utils";
 import { getResolvedLang, joinNames } from "./format";
 import { UsageDisplaySection } from "./UsageDisplaySection";
-import { settingsCardClass, settingsGroupTitleClass } from "./settingsStyles";
+import { settingsGroupTitleClass } from "./settingsStyles";
 
 interface UsageSettingsSheetProps {
   open: boolean;
@@ -131,6 +133,51 @@ function LoggingStatus() {
     <span className="text-body text-fg-2">
       {config.enableLogging ? t("usage.sources.on") : t("usage.sources.off")}
     </span>
+  );
+}
+
+function CodexLongContextSwitch() {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const queryKey = ["codex-long-context-pricing"] as const;
+  const pricing = useQuery({
+    queryKey,
+    queryFn: usageApi.getCodexLongContextPricing,
+  });
+  const save = useMutation({
+    mutationFn: usageApi.setCodexLongContextPricing,
+    // 统计由后端 usage-log-recorded 事件统一刷新。
+    onSuccess: (_, enabled) => client.setQueryData(queryKey, enabled),
+    onError: () => toast.error(t("usage.settings.codexLongContextSaveFailed")),
+  });
+
+  if (pricing.isError) {
+    return (
+      <Button
+        size="compact"
+        variant="neutral"
+        disabled={pricing.isFetching}
+        onClick={() => void pricing.refetch()}
+      >
+        {t("common.retry")}
+      </Button>
+    );
+  }
+  if (pricing.isPending) {
+    return (
+      <Loader2
+        className="h-4 w-4 motion-safe:animate-spin"
+        aria-label={t("common.loading")}
+      />
+    );
+  }
+  return (
+    <Switch
+      checked={pricing.data}
+      disabled={save.isPending || pricing.isFetching}
+      onCheckedChange={save.mutate}
+      aria-label={t("usage.settings.codexLongContextTitle")}
+    />
   );
 }
 
@@ -333,21 +380,35 @@ export function UsageSettingsSheet({
           )}
 
           <SettingsGroup title={t("usage.tabs.pricing")}>
-            <div className={cn(settingsCardClass, "flex-row items-center")}>
-              <p className="m-0 min-w-0 flex-1 text-caption text-fg-2">
-                {t("usage.settings.pricingSummary")}
-              </p>
-              <Button
-                type="button"
-                variant="neutral"
-                size="compact"
-                onClick={() => {
-                  onOpenChange(false);
-                  onOpenPricing();
+            <div className="divide-y divide-border overflow-hidden rounded-panel border border-border">
+              <div className="flex items-center gap-3 px-4 py-3.5">
+                <p className="m-0 min-w-0 flex-1 text-caption text-fg-2">
+                  {t("usage.settings.pricingSummary")}
+                </p>
+                <Button
+                  type="button"
+                  variant="neutral"
+                  size="compact"
+                  onClick={() => {
+                    onOpenChange(false);
+                    onOpenPricing();
+                  }}
+                >
+                  {t("usage.settings.managePricing")}
+                </Button>
+              </div>
+              <SettingsRow
+                title={t("usage.settings.codexLongContextTitle")}
+                help={{
+                  title: t("usage.settings.codexLongContextTitle"),
+                  body: t("usage.settings.codexLongContextHelp"),
                 }}
+                trailing={<CodexLongContextSwitch />}
               >
-                {t("usage.settings.managePricing")}
-              </Button>
+                <p className="m-0 text-caption text-fg-2">
+                  {t("usage.settings.codexLongContextSummary")}
+                </p>
+              </SettingsRow>
             </div>
           </SettingsGroup>
         </SheetBody>

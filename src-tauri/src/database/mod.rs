@@ -59,7 +59,8 @@ pub use dao::UnreadableEntry;
 use crate::app_config::AppType;
 use crate::config::get_app_config_dir;
 use crate::error::AppError;
-use rusqlite::{hooks::Action, Connection};
+use crate::proxy::usage::codex_pricing;
+use rusqlite::{functions::FunctionFlags, hooks::Action, Connection};
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -205,6 +206,13 @@ impl Database {
     }
 
     fn configure_connection(conn: &Connection) -> Result<(), AppError> {
+        // 旧会话的汇总和明细共用模型名归一化规则。
+        conn.create_scalar_function(
+            "codex_supports_tiers",
+            1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            |ctx| Ok(codex_pricing::supports_tiers(&ctx.get::<String>(0)?)),
+        )?;
         conn.execute_batch(
             "PRAGMA busy_timeout = 5000;
             PRAGMA journal_mode = WAL;

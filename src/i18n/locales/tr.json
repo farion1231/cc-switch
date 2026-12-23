@@ -2817,6 +2817,8 @@
     "metrics": {
       "label": "Metrikler",
       "more": "Daha fazla metrik",
+      "totalCostHelpTitle": "Toplam maliyet nasıl tahmin edilir",
+      "totalCostHelp": "Toplam maliyet, her modelin API birim fiyatına göre tahmin edilir. Gerçek abonelik ücretlerini ve kota kullanımını sağlayıcınızdan kontrol edin.",
       "realTotalHelpTitle": "Toplam tokenlar nasıl sayılır?",
       "realTotalHelp": "Yeni giriş + çıkış + önbellek yazma + önbellek isabetleri. Yeni giriş önbelleği hariç tutar; bazı protokoller (Gemini gibi) önbellek yazma işlemlerini raporlamaz, dolayısıyla bu kısım düşük olabilir.",
       "hitRateHelpTitle": "Önbellek isabet oranı nasıl hesaplanır?",
@@ -2966,7 +2968,11 @@
     "settings": {
       "title": "Kullanım ayarları",
       "pricingSummary": "Milyon token başına model fiyatlarını belirleyin veya models.dev / modelinfo.dev üzerinden eşitleyin.",
-      "managePricing": "Fiyatlandırmayı yönet…"
+      "managePricing": "Fiyatlandırmayı yönet…",
+      "codexLongContextTitle": "Codex uzun bağlam fiyatlandırması",
+      "codexLongContextHelp": "Girişe önbellek de dahildir. Açıldığında isteğin tamamında giriş ve önbellek birim fiyatı 2 ile, çıkış birim fiyatı 1,5 ile çarpılır. Hem abonelik hem API anahtarı için tahminler güncellenir. Kayıtlı günlükler, ek ücret verisi olmayan eski günlük toplamlar ve tarife bilgisi olmayan eski yönlendirilmiş istekler değişmez.",
+      "codexLongContextSummary": "Tek bir GPT-6 isteğinde giriş 272 bin tokeni aşarsa ek ücret uygula. Abonelik kullanımını tahmin ederken kapatabilirsiniz.",
+      "codexLongContextSaveFailed": "Uzun bağlam fiyatlandırma ayarı kaydedilemedi"
     }
   },
   "usageScript": {

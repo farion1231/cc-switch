@@ -9,6 +9,7 @@ use rusqlite::params;
 
 impl Database {
     const LEGACY_COMMON_CONFIG_MIGRATED_KEY: &'static str = "common_config_legacy_migrated_v1";
+    const CODEX_LONG_CONTEXT_PRICING_KEY: &'static str = "codex_long_context_pricing";
 
     fn config_snippet_cleared_key(app_type: &AppType) -> String {
         format!("common_config_{app_type}_cleared")
@@ -22,6 +23,7 @@ impl Database {
                 | "optimizer_config"
                 | "copilot_optimizer_config"
                 | "privacy_filter_config"
+                | Self::CODEX_LONG_CONTEXT_PRICING_KEY
         ) {
             return self
                 .read_cache
@@ -71,6 +73,18 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(())
+    }
+
+    /// 默认计入长上下文加价，关闭只改变用量展示。
+    pub fn get_codex_long_context_pricing(&self) -> Result<bool, AppError> {
+        Ok(self
+            .get_setting(Self::CODEX_LONG_CONTEXT_PRICING_KEY)?
+            .as_deref()
+            != Some("false"))
+    }
+
+    pub fn set_codex_long_context_pricing(&self, enabled: bool) -> Result<(), AppError> {
+        self.set_setting(Self::CODEX_LONG_CONTEXT_PRICING_KEY, &enabled.to_string())
     }
 
     // --- 通用配置片段 (Common Config Snippet) ---

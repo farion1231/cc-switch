@@ -353,6 +353,7 @@ impl Database {
                 cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
                 input_token_semantics INTEGER NOT NULL DEFAULT 0,
                 total_cost_usd TEXT NOT NULL DEFAULT '0',
+                long_context_surcharge_usd TEXT NOT NULL DEFAULT '0',
                 avg_latency_ms INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (date, app_type, provider_id, model, request_model, pricing_model)
             )",
@@ -810,6 +811,15 @@ impl Database {
                     }
                 }
                 version = Self::get_user_version(conn)?;
+            }
+            // v10 → v11 会重建日汇总表，在所有迁移完成后再给旧库补列。
+            if Self::table_exists(conn, "usage_daily_rollups")? {
+                Self::add_column_if_missing(
+                    conn,
+                    "usage_daily_rollups",
+                    "long_context_surcharge_usd",
+                    "TEXT NOT NULL DEFAULT '0'",
+                )?;
             }
             Ok(())
         })();
@@ -5827,6 +5837,26 @@ mod tests {
         )?;
         assert_eq!(byte_offset, None, "存量行的字节游标必须为 NULL");
         assert_eq!(fingerprint, None, "存量行的尾部指纹必须为 NULL");
+        Ok(())
+    }
+
+    #[test]
+    fn rollup_migration_preserves_old_costs_without_a_surcharge() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        conn.execute_batch(
+            "ALTER TABLE usage_daily_rollups DROP COLUMN long_context_surcharge_usd;
+             INSERT INTO usage_daily_rollups (date, app_type, provider_id, model, total_cost_usd)
+             VALUES ('2026-01-01', 'codex', 'p', 'gpt-6.3-astra', '42');",
+        )?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        let cost: f64 = conn.query_row(
+            "SELECT total_cost_usd - long_context_surcharge_usd FROM usage_daily_rollups",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(cost, 42.0);
         Ok(())
     }
 }

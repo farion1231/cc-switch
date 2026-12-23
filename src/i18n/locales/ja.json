@@ -2904,6 +2904,8 @@
     "metrics": {
       "label": "指標",
       "more": "その他の指標",
+      "totalCostHelpTitle": "合計コストの算出方法",
+      "totalCostHelp": "合計コストは各モデルの API 単価に基づく概算です。実際の請求額やサブスクリプションの利用枠の消費は、提供元でご確認ください。",
       "realTotalHelpTitle": "実消費 Tokens の計算方法",
       "realTotalHelp": "新規入力 + 出力 + キャッシュ書き込み + キャッシュヒット。新規入力にキャッシュは含みません。一部のプロトコル（Gemini など）はキャッシュ書き込みを報告しないため、その分が少なく出ることがあります。",
       "hitRateHelpTitle": "キャッシュヒット率の計算方法",
@@ -3053,7 +3055,11 @@
     "settings": {
       "title": "使用量の設定",
       "pricingSummary": "モデルごとに 100 万トークンあたりの料金を設定します。models.dev / modelinfo.dev から同期することもできます",
-      "managePricing": "料金を管理…"
+      "managePricing": "料金を管理…",
+      "codexLongContextTitle": "Codex ロングコンテキスト課金",
+      "codexLongContextHelp": "入力にはキャッシュも含みます。オンにすると、リクエスト全体の入力とキャッシュは 2 倍、出力は 1.5 倍の単価で計算します。サブスクリプションと API キーの両方の見積もりに反映されます。保存済みログ、割増額の記録がない過去の日次集計、料金区分のない過去のルーティング記録は変更されません。",
+      "codexLongContextSummary": "GPT-6 の 1 回の入力が 272K トークンを超えると割増料金を適用します。サブスクリプションの見積もり時はオフにできます。",
+      "codexLongContextSaveFailed": "ロングコンテキスト課金設定の保存に失敗しました"
     }
   },
   "usageScript": {
