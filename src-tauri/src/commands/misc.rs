@@ -748,6 +748,7 @@ fn checked_tool_update_command(tool: &str, confirmed: &ToolUpdatePlan) -> Result
     let plan = matching_tool_update_plan(tool, &installs, confirmed).ok_or(
         "Installation changed since the update preview. Check installations and confirm again.",
     )?;
+    tool_node_requirement::check_codex_platform_package(&plan)?;
     #[cfg(target_os = "windows")]
     return Ok(format!(
         "@chcp 65001>nul\r\n@echo off\r\n{}\r\nexit /b %errorlevel%",

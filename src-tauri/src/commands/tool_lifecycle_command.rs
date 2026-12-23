@@ -796,6 +796,14 @@ fn checked_update_command(
             return Err("The installation changed or needs review. Check the installed versions and confirm the update again.".to_string());
         }
     }
+    if tool == "codex" {
+        if let Some(plan) = default_install(installs)
+            .filter(|i| i.runnable)
+            .and_then(|i| plan_selected_tool_update(tool, i))
+        {
+            tool_node_requirement::check_codex_platform_package(&plan)?;
+        }
+    }
     Ok(command)
 }
 
@@ -2718,20 +2726,23 @@ fn probe_pnpm_path(
     prepend_search_dir_to_path(pnpm_dir, &base_path)
 }
 
-fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
+pub(super) fn manager_probe_command(
+    manager: &Path,
+    args: &[&str],
+) -> Option<std::process::Command> {
     use std::process::Stdio;
-    let pnpm_dir = pnpm.parent()?;
+    let dir = manager.parent()?;
     #[cfg(not(target_os = "windows"))]
     let mut cmd = {
         let login_env = cached_login_shell_env();
         let inherited = effective_path_os().unwrap_or_default();
         let path = probe_pnpm_path(
-            pnpm_dir,
+            dir,
             &inherited,
             login_env.and_then(|env| env.path.as_deref()),
         );
-        let mut cmd = std::process::Command::new(pnpm);
-        cmd.arg("--version")
+        let mut cmd = std::process::Command::new(manager);
+        cmd.args(args)
             .env("PATH", path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -2746,20 +2757,25 @@ fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
     let mut cmd = {
         let path = format!(
             "{};{}",
-            windows_shell_compatible_path(pnpm_dir).display(),
+            windows_shell_compatible_path(dir).display(),
             effective_path_string()
         );
-        let mut cmd = build_windows_tool_command(pnpm, &["--version"], &path);
+        let mut cmd = build_windows_tool_command(manager, args, &path);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         cmd
     };
-    cmd.env("COREPACK_ENABLE_NETWORK", "0");
     let home = crate::config::get_home_dir();
     if home.is_dir() {
         cmd.current_dir(home);
     }
+    Some(cmd)
+}
+
+fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
+    let mut cmd = manager_probe_command(pnpm, &["--version"])?;
+    cmd.env("COREPACK_ENABLE_NETWORK", "0");
     let child = cmd.spawn().ok()?;
     let output = wait_child_output(
         child,
@@ -5158,8 +5174,16 @@ mod tests {
                 "echo {\"error\":{\"code\":\"E404\"}}\r\nexit /b 1\r\n"
             )).unwrap();
             let install = tool_install(&launcher);
-            let error = checked_update_command("codex", &[install], None).unwrap_err();
+            let error =
+                checked_update_command("codex", std::slice::from_ref(&install), None).unwrap_err();
             assert_eq!(error, "CODEX_PLATFORM_PACKAGE_UNAVAILABLE");
+            // Failure to reach the registry must leave the original command available.
+            std::fs::write(
+                bin.join("npm.cmd"),
+                "@echo {\"error\":{\"code\":\"ENOTFOUND\"}}\r\n@exit /b 1\r\n",
+            )
+            .unwrap();
+            assert!(checked_update_command("codex", &[install], None).is_ok());
         }
 
         /// #9789：scoop 渠道必须走 `scoop update <app>`。app 名取自 `.shim` 的真身路径
