@@ -139,11 +139,7 @@ impl AgyLogin {
     }
 
     fn has_unified_flag(&self) -> Result<bool, AppError> {
-        match std::fs::symlink_metadata(&self.unified_flag) {
-            Ok(_) => Ok(true),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(AppError::io(&self.unified_flag, error)),
-        }
+        has_unified_flag_path(&self.unified_flag)
     }
 
     fn remove_unified_flag(&self) -> Result<(), AppError> {
@@ -196,6 +192,25 @@ impl AgyLogin {
             slot.read()
         }
     }
+}
+
+fn has_unified_flag_path(flag: &Path) -> Result<bool, AppError> {
+    match std::fs::symlink_metadata(flag) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(AppError::io(flag, error)),
+    }
+}
+
+/// 检查指定 Antigravity 根目录下是否存在 Unified Google Session 标记文件
+/// （`antigravity-unified-session`）。
+pub(crate) fn has_unified_session_flag_in(root: &Path) -> Result<bool, AppError> {
+    has_unified_flag_path(&root.join(UNIFIED_SESSION_FLAG_FILENAME))
+}
+
+/// 本机默认 `~/.gemini` 是否激活了 Antigravity Unified Google Session 槽位。
+pub(crate) fn has_active_unified_session() -> Result<bool, AppError> {
+    has_unified_session_flag_in(&crate::config::get_home_dir().join(".gemini"))
 }
 
 /// 读取本机当前生效的 Antigravity 钥匙串条目（`~/.gemini/antigravity-unified-session`
