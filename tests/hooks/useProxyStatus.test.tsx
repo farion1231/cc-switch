@@ -129,4 +129,39 @@ describe("useProxyStatus", () => {
     expect(invokeMock).toHaveBeenCalledWith("start_proxy_server");
     expect(invokeMock).toHaveBeenCalledWith("stop_proxy_server");
   });
+
+  it("invalidates Antigravity auth status when toggling agy takeover or stopping with restore", async () => {
+    const { wrapper, queryClient } = createWrapper();
+    const agyStatusKey = ["managed-auth-status", "agy_oauth"];
+    queryClient.setQueryData(agyStatusKey, {
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "alice",
+      gateway_in_use: false,
+      accounts: [],
+    });
+
+    const { result } = renderHook(() => useProxyStatus(), { wrapper });
+    await waitFor(() => expect(result.current.status).toBeDefined());
+
+    await act(async () => {
+      await result.current.setTakeoverForApp({
+        appType: "agy",
+        enabled: true,
+      });
+    });
+    expect(queryClient.getQueryState(agyStatusKey)?.isInvalidated).toBe(true);
+
+    queryClient.setQueryData(agyStatusKey, {
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "alice",
+      gateway_in_use: true,
+      accounts: [],
+    });
+    await act(async () => {
+      await result.current.stopWithRestore();
+    });
+    expect(queryClient.getQueryState(agyStatusKey)?.isInvalidated).toBe(true);
+  });
 });

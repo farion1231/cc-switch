@@ -854,15 +854,13 @@ describe("AgyAccountQuota", () => {
         default_account_id: "b",
         accounts: [],
       });
-    mocks.getAgyAccountQuota
-      .mockResolvedValueOnce(NOT_FOUND_QUOTA)
-      .mockResolvedValueOnce(
-        makeQuota({
-          tiers: [
-            { name: "agy_gemini_five_hour", utilization: 20, resetsAt: null },
-          ],
-        }),
-      );
+    mocks.getAgyAccountQuota.mockResolvedValueOnce(
+      makeQuota({
+        tiers: [
+          { name: "agy_gemini_five_hour", utilization: 20, resetsAt: null },
+        ],
+      }),
+    );
 
     const client = newClient();
     render(<AgyAccountQuotaFooter accountId="b" isCurrent />, {
@@ -872,10 +870,11 @@ describe("AgyAccountQuota", () => {
     await waitFor(() =>
       expect(mocks.authGetStatus).toHaveBeenCalledWith("agy_oauth"),
     );
-    await waitFor(() =>
-      expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b", false),
-    );
-    expect(screen.queryByText("剩余 80%")).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(zh.authCenter.agy.quotaNotCurrent),
+    ).toBeInTheDocument();
+    // 非当前号只读本地快照，不发 agy_account_quota
+    expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
 
     act(() => {
       window.dispatchEvent(new Event("focus"));
@@ -883,7 +882,7 @@ describe("AgyAccountQuota", () => {
 
     expect(await screen.findByText("剩余 80%")).toBeInTheDocument();
     expect(mocks.authGetStatus).toHaveBeenCalledTimes(2);
-    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2);
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
     expect(mocks.getAgyAccountQuota).toHaveBeenLastCalledWith("b", false);
   });
 
@@ -919,16 +918,19 @@ describe("AgyAccountQuota", () => {
       });
     });
 
-    const client = newClient();
-    // 目标账号 b 预先有非 not_found 快照，确保无去重时第二次 invalidateQueries 会触发 cancelRefetch 重发请求
-    client.setQueryData(
-      ["agy_oauth", "quota", "b"],
-      makeQuota({
-        tiers: [
-          { name: "agy_gemini_five_hour", utilization: 50, resetsAt: null },
-        ],
-      }),
+    const cachedSnapshotB = makeQuota({
+      tiers: [
+        { name: "agy_gemini_five_hour", utilization: 50, resetsAt: null },
+      ],
+    });
+    mocks.getAgyAccountLastQuota.mockImplementation(async (id: string) =>
+      id === "b" ? cachedSnapshotB : null,
     );
+
+    const client = newClient();
+    // 目标账号 b 预先有本地快照和历史 live 缓存，确保切到 b 后只触发一次去重重查
+    client.setQueryData(["agy_oauth", "last_quota", "b"], cachedSnapshotB);
+    client.setQueryData(["agy_oauth", "quota", "b"], cachedSnapshotB);
 
     render(
       <>
@@ -1086,48 +1088,77 @@ describe("AgyAccountQuota", () => {
     expect(await screen.findByText("25/10")).toBeInTheDocument();
   });
 
-  it("hides current account quota column instead of showing not_found retry when Enterprise Gateway is in use without a snapshot", async () => {
+  it("shows muted gateway note with disabled refresh when Enterprise Gateway is in use without a snapshot", async () => {
     mocks.getSettings.mockResolvedValue({});
+    mocks.getAgyAccountLastQuota.mockResolvedValue(null);
     mocks.getAgyAccountQuota.mockResolvedValue({
       ...NOT_FOUND_QUOTA,
       gatewayInUse: true,
     });
 
-    const { container } = render(
-      <AgyAccountQuota accountId="a" login="a@example.com" isCurrent />,
+    // 1. 已知 gatewayInUse=true 时直接纯本地展示灰字占位，不调 agy_account_quota
+    const direct = render(
+      <AgyAccountQuota
+        accountId="a"
+        login="a@example.com"
+        isCurrent
+        gatewayInUse
+      />,
       { wrapper: wrapperFor(newClient()) },
     );
+    expect(
+      await screen.findByText(zh.authCenter.agy.quotaGatewayInUse),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
+    direct.unmount();
+
+    // 2. 竞态下后端返回 gatewayInUse: true 时同样切到灰字占位与禁用 ↻，不报 not_found
+    render(<AgyAccountQuota accountId="a" login="a@example.com" isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
 
     await waitFor(() =>
       expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", false),
     );
-    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(
+      await screen.findByText(zh.authCenter.agy.quotaGatewayInUse),
+    ).toBeInTheDocument();
     expect(
       screen.queryByText(zh.authCenter.agy.quotaNotFound),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "刷新 a@example.com 的额度" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
+    ).toHaveAttribute("aria-disabled", "true");
   });
 
-  it("still shows stored snapshot when Enterprise Gateway is in use", async () => {
+  it("still shows stored snapshot with disabled refresh when Enterprise Gateway is in use", async () => {
     mocks.getSettings.mockResolvedValue({});
-    mocks.getAgyAccountQuota.mockResolvedValue({
-      ...makeQuota(),
-      gatewayInUse: true,
-    });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(makeQuota());
 
-    render(<AgyAccountQuota accountId="a" login="a@example.com" isCurrent />, {
-      wrapper: wrapperFor(newClient()),
-    });
+    render(
+      <AgyAccountQuota
+        accountId="a"
+        login="a@example.com"
+        isCurrent
+        gatewayInUse
+      />,
+      { wrapper: wrapperFor(newClient()) },
+    );
 
     expect(await screen.findByText("剩余 70%")).toBeInTheDocument();
     expect(
       screen.queryByText(zh.authCenter.agy.quotaNotFound),
     ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
   });
 
-  it("explains why a manual refresh only returns the snapshot when Enterprise Gateway is in use", async () => {
+  it("disables refresh without 5s toast when Enterprise Gateway race returns snapshot on manual click", async () => {
     mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
     mocks.getAgyAccountLastQuota.mockResolvedValue(makeQuota());
     mocks.getAgyAccountQuota.mockResolvedValue({
@@ -1140,15 +1171,14 @@ describe("AgyAccountQuota", () => {
     });
 
     expect(await screen.findByText("剩余 70%")).toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
-    );
+    const refreshBtn = screen.getByRole("button", {
+      name: "刷新 a@example.com 的额度",
+    });
+    fireEvent.click(refreshBtn);
     await waitFor(() =>
-      expect(mocks.toastInfo).toHaveBeenCalledWith(
-        zh.authCenter.agy.quotaRefreshGatewayInUse,
-        { duration: 5000 },
-      ),
+      expect(refreshBtn).toHaveAttribute("aria-disabled", "true"),
     );
+    expect(mocks.toastInfo).not.toHaveBeenCalled();
     expect(mocks.toastError).not.toHaveBeenCalled();
     expect(screen.getByText("剩余 70%")).toBeInTheDocument();
   });
@@ -1886,5 +1916,1156 @@ describe("AgyAccountQuota", () => {
     });
 
     expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(0);
+  });
+
+  it("renders read-only inline card snapshot with dropdown breakdown, timestamp, and expired-0% denoising for non-current agy account", async () => {
+    const now = Date.now();
+    mocks.getSettings.mockResolvedValue({});
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      gateway_in_use: false,
+      accounts: [],
+    });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(
+      makeQuota({
+        queriedAt: now - 2 * 3600_000,
+        tiers: [
+          {
+            name: "agy_gemini_five_hour",
+            utilization: 100,
+            resetsAt: new Date(now - 3600_000).toISOString(),
+          },
+          {
+            name: "agy_gemini_weekly",
+            utilization: 30,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+          {
+            name: "agy_third_party_five_hour",
+            utilization: 20,
+            resetsAt: new Date(now + 3600_000).toISOString(),
+          },
+          {
+            name: "agy_third_party_weekly",
+            utilization: 40,
+            resetsAt: new Date(now + 86_400_000).toISOString(),
+          },
+        ],
+      }),
+    );
+
+    const { container } = render(
+      <AgyAccountQuotaFooter accountId="b" inline isCurrent={false} />,
+      { wrapper: wrapperFor(newClient()) },
+    );
+
+    // 卡片列保留原生两行档位、无刷新入口、省略行尾重置倒计时，不发送实时查询，且不在额度列塞入更新时间
+    expect(await screen.findByText(/Gemini 5 小时/)).toBeInTheDocument();
+    expect(screen.getByText(/Claude 5 小时/)).toBeInTheDocument();
+    expect(screen.queryByText("2 小时前更新")).not.toBeInTheDocument();
+    expect(container.querySelector("span.font-mono")).toBeNull();
+    expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("quota-refresh-icon")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: zh.quota.clickToRefresh }),
+    ).not.toBeInTheDocument();
+
+    // 已过重置时间的旧 0% 降噪为中性灰态（不标红）
+    const cardZero = screen.getByText("Gemini 5 小时已用完");
+    expect(cardZero.className).toContain("text-fg-3");
+    expect(cardZero.className).not.toContain("text-red-500");
+
+    // 保留多档明细下拉弹窗，点开看到全部 4 档与标题右侧快照时间
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.quota.windows.showAll }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: zh.quota.windows.title,
+    });
+    expect(dialog.textContent).toContain("2 小时前更新");
+    expect(dialog.textContent).toContain("Gemini 5 小时");
+    expect(dialog.textContent).toContain("Gemini 每周");
+    expect(dialog.textContent).toContain("Claude 5 小时");
+    expect(dialog.textContent).toContain("Claude 每周");
+    // 弹窗内已过重置时间的 0% 同样降噪为灰态而非标红
+    const expiredLabel = screen
+      .getAllByText(/Gemini 5 小时/)
+      .find((el) => dialog.contains(el));
+    expect(expiredLabel?.className).toContain("text-fg-3");
+    expect(expiredLabel?.className).not.toContain("text-red-500");
+  });
+
+  it("renders read-only inline card note without disappearing when non-current or gateway_in_use has no snapshot", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      gateway_in_use: true,
+      accounts: [],
+    });
+
+    render(
+      <>
+        <AgyAccountQuotaFooter accountId="a" inline isCurrent />
+        <AgyAccountQuotaFooter accountId="b" inline isCurrent={false} />
+      </>,
+      { wrapper: wrapperFor(newClient()) },
+    );
+
+    const gatewayNote = await screen.findByText(
+      zh.authCenter.agy.quotaGatewayInUse,
+    );
+    const notCurrentNote = await screen.findByText(
+      zh.authCenter.agy.quotaNotCurrent,
+    );
+    expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("quota-refresh-icon")).not.toBeInTheDocument();
+
+    // 点击无快照卡片占位不会消失、也不触发任何查额度调用
+    fireEvent.click(gatewayNote);
+    fireEvent.click(notCurrentNote);
+    expect(
+      screen.getByText(zh.authCenter.agy.quotaGatewayInUse),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(zh.authCenter.agy.quotaNotCurrent),
+    ).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
+  });
+
+  it("echoes stored snapshot in manual-only mode on AgyAccountQuotaFooter and shows failure feedback on manual refresh error", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      gateway_in_use: false,
+      accounts: [],
+    });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(makeQuota());
+    mocks.getAgyAccountQuota.mockRejectedValueOnce(
+      new Error("Antigravity timed out"),
+    );
+
+    render(<AgyAccountQuotaFooter accountId="a" inline isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
+
+    const refreshButton = await screen.findByRole("button", { name: /70%/ });
+    expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
+
+    fireEvent.click(refreshButton);
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(zh.quota.failed, {
+        description: "Antigravity timed out",
+      }),
+    );
+    // 保留旧快照且返回失败态，不误打 ✓
+    expect(screen.getByText(/70%/)).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("quota-refresh-failed"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows failure instead of stale snapshot on AgyAccountQuotaFooter when auto query fails with a cached snapshot", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      gateway_in_use: false,
+      accounts: [],
+    });
+    const staleSnapshot = makeQuota({
+      queriedAt: Date.now() - 3 * 24 * 3600_000,
+    });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(staleSnapshot);
+
+    let resolveInitial!: (quota: AgyAccountQuotaResult) => void;
+    mocks.getAgyAccountQuota
+      .mockImplementationOnce(
+        () =>
+          new Promise<AgyAccountQuotaResult>((resolve) => {
+            resolveInitial = resolve;
+          }),
+      )
+      .mockRejectedValueOnce(new Error("Antigravity quota query timed out"))
+      .mockResolvedValueOnce(NOT_FOUND_QUOTA)
+      .mockResolvedValueOnce(
+        makeQuota({
+          tiers: [
+            { name: "agy_gemini_five_hour", utilization: 10, resetsAt: null },
+          ],
+          queriedAt: Date.now(),
+        }),
+      );
+
+    const client = newClient();
+    render(
+      <>
+        <AgyAccountQuotaFooter accountId="a" inline isCurrent />
+        <AgyAccountQuotaFooter accountId="a" isCurrent />
+      </>,
+      { wrapper: wrapperFor(client) },
+    );
+
+    // 1. 自动查询加载中：先用旧快照占位
+    await waitFor(() => expect(screen.getAllByText(/70%/)).toHaveLength(2));
+    expect(screen.getByText("剩余 70%")).toBeInTheDocument();
+    expect(screen.queryByText(zh.quota.failed)).not.toBeInTheDocument();
+
+    // 2. 自动查询返回登录过期：内联卡片与展开视图都直接透出失败说明，不再拿 3 天前快照掩盖
+    await act(async () => {
+      resolveInitial({
+        ...makeQuota(),
+        credentialStatus: "expired",
+        success: false,
+        tiers: [],
+        error: "Sign in with Antigravity before checking quota.",
+        queriedAt: null,
+      });
+    });
+
+    await waitFor(() =>
+      expect(screen.getAllByText(zh.quota.failed)).toHaveLength(2),
+    );
+    expect(screen.getByText(zh.quota.reason.loginExpired)).toBeInTheDocument();
+    expect(screen.queryByText(/70%/)).not.toBeInTheDocument();
+    expect(mocks.toastError).not.toHaveBeenCalled();
+
+    // 3. 在行内失败态手动点刷新再次超时 reject：行内直接更新失败原因、显示 ✗，不重复弹 toast
+    const retryButton = screen.getByRole("button", {
+      name: new RegExp(zh.quota.failed),
+    });
+    fireEvent.click(retryButton);
+    await waitFor(() =>
+      expect(
+        screen.getAllByText("Antigravity quota query timed out"),
+      ).toHaveLength(2),
+    );
+    expect(screen.queryByText(/70%/)).not.toBeInTheDocument();
+    expect(
+      await screen.findByTestId("quota-refresh-failed"),
+    ).toBeInTheDocument();
+    expect(mocks.toastError).not.toHaveBeenCalled();
+
+    // 4. 再次刷新返回 not_found：仍透出未检测到 agy 的失败提示，不回退旧快照
+    fireEvent.click(
+      screen.getByRole("button", { name: new RegExp(zh.quota.failed) }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByText(zh.authCenter.agy.quotaNotFound)).toHaveLength(
+        2,
+      ),
+    );
+    expect(screen.queryByText(/70%/)).not.toBeInTheDocument();
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: new RegExp(zh.quota.failed) }),
+      ).toHaveAttribute("aria-busy", "false"),
+    );
+
+    // 5. 恢复登录后手动刷新成功：卡片重新展示实时额度
+    fireEvent.click(
+      screen.getByRole("button", { name: new RegExp(zh.quota.failed) }),
+    );
+    await waitFor(() => expect(screen.getAllByText(/90%/)).toHaveLength(2));
+    expect(screen.getByText("剩余 90%")).toBeInTheDocument();
+    expect(screen.queryByText(zh.quota.failed)).not.toBeInTheDocument();
+  });
+
+  it("keeps live rows with toast on transient auto-mode error within keep-last-good, then surfaces deterministic failure on AgyAccountQuotaFooter", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      gateway_in_use: false,
+      accounts: [],
+    });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(
+      makeQuota({ queriedAt: Date.now() - 3 * 24 * 3600_000 }),
+    );
+    mocks.getAgyAccountQuota
+      .mockResolvedValueOnce(
+        makeQuota({
+          tiers: [
+            { name: "agy_gemini_five_hour", utilization: 15, resetsAt: null },
+          ],
+          queriedAt: Date.now(),
+        }),
+      )
+      .mockResolvedValueOnce({
+        ...makeQuota(),
+        success: false,
+        tiers: [],
+        error: "API error (HTTP 500)",
+        queriedAt: null,
+      })
+      .mockResolvedValueOnce({
+        ...makeQuota(),
+        credentialStatus: "expired",
+        success: false,
+        tiers: [],
+        error: "Sign in with Antigravity before checking quota.",
+        queriedAt: null,
+      });
+
+    render(<AgyAccountQuotaFooter accountId="a" inline isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
+
+    // 1. 首次自动查询成功：展示实时 85%
+    const refreshButton = await screen.findByRole("button", { name: /85%/ });
+
+    // 2. 10 分钟 keep-last-good 窗口内遇到瞬时 500：保留 85% 并弹 toast 告知失败原因
+    fireEvent.click(refreshButton);
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(zh.quota.failed, {
+        description: "API error (HTTP 500)",
+      }),
+    );
+    expect(screen.getByText(/85%/)).toBeInTheDocument();
+    expect(screen.queryByText(zh.quota.failed)).not.toBeInTheDocument();
+    expect(
+      await screen.findByTestId("quota-refresh-failed"),
+    ).toBeInTheDocument();
+
+    // 3. 遇到确定性失败（登录过期）：立刻透出行内失败，不再回退旧快照也不重复弹 toast
+    mocks.toastError.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: /85%/ }));
+    expect(await screen.findByText(zh.quota.failed)).toBeInTheDocument();
+    expect(screen.getByText(zh.quota.reason.loginExpired)).toBeInTheDocument();
+    expect(screen.queryByText(/85%/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/70%/)).not.toBeInTheDocument();
+    expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+
+  it("does not misclassify stale gatewayInUse as autoFailed when a stored snapshot exists in auto mode", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-04T12:00:00.000Z"));
+    try {
+      mocks.getSettings.mockResolvedValue({});
+      mocks.getAgyAccountLastQuota.mockResolvedValue(makeQuota());
+      mocks.authGetStatus.mockResolvedValue({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        gateway_in_use: false,
+        accounts: [],
+      });
+      mocks.getAgyAccountQuota.mockResolvedValue({
+        ...NOT_FOUND_QUOTA,
+        gatewayInUse: true,
+      });
+
+      const client = newClient();
+      client.setQueryData(["settings"], {});
+      render(<AgyAccountQuotaFooter accountId="a" inline isCurrent />, {
+        wrapper: wrapperFor(client),
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      // 聚焦后 agyAuthStatusQuery 更新，进入 staleGatewayQuota：应保留 70% 快照与可点刷新，不误报 not_found
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(100);
+      });
+
+      expect(screen.getByRole("button", { name: /70%/ })).toBeInTheDocument();
+      expect(screen.queryByText(zh.quota.failed)).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(zh.authCenter.agy.quotaNotFound),
+      ).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows manual-idle prompt on live-refreshable AgyAccountQuotaFooter with no stored snapshot", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      gateway_in_use: false,
+      accounts: [],
+    });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+
+    render(<AgyAccountQuotaFooter accountId="a" inline isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
+
+    expect(await screen.findByText(zh.quota.manualIdle)).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
+  });
+
+  it("skips agy_oauth during Refresh all when gateway_in_use is true", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountQuota.mockResolvedValue(makeQuota());
+
+    const client = newClient();
+    client.setQueryData(agyAuthStatusQuery.queryKey, {
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      gateway_in_use: true,
+      accounts: [],
+    });
+
+    function DirectObserver() {
+      const a = useAgyAccountQuota("a");
+      return <span>{a.data?.success ? "a-loaded" : "a-idle"}</span>;
+    }
+
+    render(
+      <>
+        <DirectObserver />
+        <RefreshAllQuotaButton />
+      </>,
+      { wrapper: wrapperFor(client) },
+    );
+
+    expect(await screen.findByText("a-idle")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
+  });
+
+  it("re-syncs AgyAccountQuotaFooter when gateway_in_use toggles on window focus", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+    mocks.authGetStatus
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        gateway_in_use: true,
+        accounts: [],
+      })
+      .mockResolvedValueOnce({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        gateway_in_use: false,
+        accounts: [],
+      });
+    mocks.getAgyAccountQuota.mockResolvedValueOnce(makeQuota());
+
+    render(<AgyAccountQuotaFooter accountId="a" inline isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
+
+    expect(
+      await screen.findByText(zh.authCenter.agy.quotaGatewayInUse),
+    ).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
+
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    expect(await screen.findByText(/70%/)).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", false);
+  });
+
+  it("shows failed state with clickable retry on live AgyAccountQuotaFooter instead of hiding when not_found has no snapshot", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      gateway_in_use: false,
+      accounts: [],
+    });
+    mocks.getAgyAccountQuota
+      .mockResolvedValueOnce(NOT_FOUND_QUOTA)
+      .mockResolvedValueOnce(
+        makeQuota({
+          tiers: [
+            { name: "agy_gemini_five_hour", utilization: 25, resetsAt: null },
+          ],
+        }),
+      );
+
+    render(<AgyAccountQuotaFooter accountId="a" inline isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
+
+    expect(await screen.findByText(zh.quota.failed)).toBeInTheDocument();
+    expect(
+      screen.getByText(zh.authCenter.agy.quotaNotFound),
+    ).toBeInTheDocument();
+
+    const retryButton = screen.getByRole("button", {
+      name: new RegExp(zh.quota.failed),
+    });
+    fireEvent.click(retryButton);
+
+    expect(await screen.findByText(/75%/)).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenLastCalledWith("a", true);
+  });
+
+  it("skips agy_oauth during Refresh all when cached quota already reports gatewayInUse mid-race", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountQuota.mockResolvedValue(makeQuota());
+
+    const client = newClient();
+    client.setQueryData(agyAuthStatusQuery.queryKey, {
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      gateway_in_use: false,
+      accounts: [],
+    });
+    client.setQueryData(["agy_oauth", "quota", "a"], {
+      ...NOT_FOUND_QUOTA,
+      gatewayInUse: true,
+    });
+
+    function DirectObserver() {
+      const a = useAgyAccountQuota("a");
+      return <span>{a.data?.gatewayInUse ? "a-gateway" : "a-live"}</span>;
+    }
+
+    render(
+      <>
+        <DirectObserver />
+        <RefreshAllQuotaButton />
+      </>,
+      { wrapper: wrapperFor(client) },
+    );
+
+    expect(await screen.findByText("a-gateway")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
+  });
+
+  it("recovers from a manual-mode gatewayInUse race across card, Auth Center, and Refresh All after returning to an official card", async () => {
+    let gatewayInUse = false;
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(makeQuota());
+    mocks.authGetStatus.mockImplementation(async () => ({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      gateway_in_use: gatewayInUse,
+      accounts: [],
+    }));
+    mocks.getAgyAccountQuota
+      .mockImplementationOnce(async () => {
+        gatewayInUse = true;
+        return {
+          ...makeQuota(),
+          gatewayInUse: true,
+        };
+      })
+      .mockResolvedValueOnce(
+        makeQuota({
+          tiers: [
+            { name: "agy_gemini_five_hour", utilization: 15, resetsAt: null },
+          ],
+        }),
+      );
+
+    const client = newClient();
+    function CombinedView() {
+      const { data: status } = useQuery(agyAuthStatusQuery);
+      return (
+        <>
+          <AgyAccountQuotaFooter accountId="a" inline isCurrent />
+          <AgyAccountQuota
+            accountId="a"
+            login="a@example.com"
+            isCurrent
+            gatewayInUse={Boolean(status?.gateway_in_use)}
+          />
+          <RefreshAllQuotaButton />
+        </>
+      );
+    }
+
+    render(<CombinedView />, { wrapper: wrapperFor(client) });
+
+    // 1. 初始手动模式：卡片和授权中心都能点刷新
+    const cardButton = await screen.findByRole("button", { name: /70%/ });
+    const authButton = screen.getByRole("button", {
+      name: "刷新 a@example.com 的额度",
+    });
+    expect(authButton).toHaveAttribute("aria-disabled", "false");
+
+    // 2. 竞态下网关刚开启时点一次刷新 → 进入只读网关态
+    fireEvent.click(cardButton);
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
+      ).toHaveAttribute("aria-disabled", "true"),
+    );
+    expect(
+      screen.queryByRole("button", { name: /70%/ }),
+    ).not.toBeInTheDocument();
+
+    // 3. 切回官方卡（invalidateAgyLoginCaches）→ 清理 gatewayInUse 缓存，不再被永久锁死
+    gatewayInUse = false;
+    await act(async () => {
+      await invalidateAgyLoginCaches(client);
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
+      ).toHaveAttribute("aria-disabled", "false"),
+    );
+    expect(
+      await screen.findByRole("button", { name: /70%/ }),
+    ).toBeInTheDocument();
+
+    // 4. 点「全部刷新」能正常重新查询实时额度
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
+    );
+    expect(await screen.findByText("剩余 85%")).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2);
+  });
+
+  it("recovers from a manual-mode gatewayInUse race when agyAuthStatusQuery refreshes directly without invalidateAgyQuotaCaches", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+    mocks.getAgyAccountQuota.mockResolvedValueOnce(
+      makeQuota({
+        tiers: [
+          { name: "agy_gemini_five_hour", utilization: 10, resetsAt: null },
+        ],
+      }),
+    );
+
+    const client = newClient();
+    const tRace = Date.now() - 10_000;
+    client.setQueryData(
+      ["agy_oauth", "quota", "a"],
+      { ...NOT_FOUND_QUOTA, gatewayInUse: true },
+      { updatedAt: tRace },
+    );
+    // 轮询直接把 agyAuthStatusQuery 刷新为 gateway_in_use: false（时间戳晚于竞态快照，未走 invalidateAgyQuotaCaches）
+    client.setQueryData(
+      agyAuthStatusQuery.queryKey,
+      {
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        gateway_in_use: false,
+        accounts: [],
+      },
+      { updatedAt: tRace + 5_000 },
+    );
+
+    render(
+      <>
+        <AgyAccountQuotaFooter accountId="a" inline isCurrent />
+        <AgyAccountQuota accountId="a" login="a@example.com" isCurrent />
+        <RefreshAllQuotaButton />
+      </>,
+      { wrapper: wrapperFor(client) },
+    );
+
+    // 不被旧 gatewayInUse 锁死，也不误报 not_found；双端正常显示手动待查占位并可刷新
+    await waitFor(() =>
+      expect(screen.getAllByText(zh.quota.manualIdle)).toHaveLength(2),
+    );
+    expect(
+      screen.queryByText(zh.authCenter.agy.quotaGatewayInUse),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(zh.authCenter.agy.quotaNotFound),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
+    ).toHaveAttribute("aria-disabled", "false");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
+    );
+    expect(await screen.findByText("剩余 90%")).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+  });
+
+  it("auto-fetches live quota in auto mode when a stale gatewayInUse cache is superseded by agyAuthStatusQuery without invalidateAgyQuotaCaches", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      gateway_in_use: false,
+      accounts: [],
+    });
+    mocks.getAgyAccountQuota.mockResolvedValueOnce(
+      makeQuota({
+        tiers: [
+          { name: "agy_gemini_five_hour", utilization: 10, resetsAt: null },
+        ],
+      }),
+    );
+
+    const client = newClient();
+    client.setQueryData(["settings"], {});
+    const tRace = Date.now() - 10_000;
+    // 先模拟已挂载后处于 gatewayInUse 竞态（无本地快照），随后 agyAuthStatusQuery 直接轮询更新为 gateway_in_use: false
+    client.setQueryData(
+      ["agy_oauth", "quota", "a"],
+      { ...makeQuota(), gatewayInUse: true },
+      { updatedAt: tRace },
+    );
+    client.setQueryData(
+      agyAuthStatusQuery.queryKey,
+      {
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        gateway_in_use: true,
+        accounts: [],
+      },
+      { updatedAt: tRace },
+    );
+
+    render(<AgyAccountQuota accountId="a" login="a@example.com" isCurrent />, {
+      wrapper: wrapperFor(client),
+    });
+
+    expect(await screen.findByText("剩余 70%")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
+    ).toHaveAttribute("aria-disabled", "true");
+
+    // 外部关闭网关，agyAuthStatusQuery 直接更新为 gateway_in_use: false（未走 invalidateAgyQuotaCaches）
+    act(() => {
+      client.setQueryData(
+        agyAuthStatusQuery.queryKey,
+        {
+          provider: "agy_oauth",
+          authenticated: true,
+          default_account_id: "a",
+          gateway_in_use: false,
+          accounts: [],
+        },
+        { updatedAt: tRace + 5_000 },
+      );
+    });
+
+    // 自动模式下不能被裸 query.reset() 卡死在空白 pending 态，必须自动重查并渲染 90%
+    expect(await screen.findByText("剩余 90%")).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers from a same-millisecond transient gatewayInUse race in manual mode once agyAuthStatusQuery confirms gateway_in_use is false", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-04T12:00:00.000Z"));
+    try {
+      mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+      mocks.getAgyAccountLastQuota.mockResolvedValue(makeQuota());
+      mocks.authGetStatus.mockResolvedValue({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        gateway_in_use: false,
+        accounts: [],
+      });
+      mocks.getAgyAccountQuota
+        .mockResolvedValueOnce({
+          ...makeQuota(),
+          gatewayInUse: true,
+        })
+        .mockResolvedValueOnce(
+          makeQuota({
+            tiers: [
+              { name: "agy_gemini_five_hour", utilization: 15, resetsAt: null },
+            ],
+          }),
+        );
+
+      const client = newClient();
+      render(
+        <>
+          <AgyAccountQuotaFooter accountId="a" inline isCurrent />
+          <AgyAccountQuota accountId="a" login="a@example.com" isCurrent />
+          <RefreshAllQuotaButton />
+        </>,
+        { wrapper: wrapperFor(client) },
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      const cardButton = screen.getByRole("button", { name: /70%/ });
+      const authButton = screen.getByRole("button", {
+        name: "刷新 a@example.com 的额度",
+      });
+      expect(authButton).toHaveAttribute("aria-disabled", "false");
+
+      // 在同一毫秒内：点击刷新返回瞬态 gatewayInUse，随后的 agyAuthStatusQuery 重查立即确认 gateway_in_use: false
+      await act(async () => {
+        fireEvent.click(cardButton);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      // 不应被同毫秒时间戳相等卡死在只读态：授权中心 ↻、卡片 ↻ 与「全部刷新」均立刻恢复可用，且卡片不误打 ✓
+      expect(
+        screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
+      ).toHaveAttribute("aria-disabled", "false");
+      expect(screen.getByRole("button", { name: /70%/ })).toBeInTheDocument();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(650);
+      });
+      expect(
+        screen.queryByTestId("quota-refresh-succeeded"),
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId("quota-refresh-failed")).toBeInTheDocument();
+      expect(mocks.toastInfo).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
+        );
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByText("剩余 85%")).toBeInTheDocument();
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds auto-mode retries when agyAuthStatusQuery says gateway_in_use is false while agy_account_quota keeps returning gatewayInUse", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      gateway_in_use: false,
+      accounts: [],
+    });
+    mocks.getAgyAccountQuota.mockResolvedValue({
+      ...NOT_FOUND_QUOTA,
+      gatewayInUse: true,
+    });
+
+    const client = newClient();
+    render(
+      <>
+        <AgyAccountQuotaFooter accountId="a" inline isCurrent />
+        <AgyAccountQuota accountId="a" login="a@example.com" isCurrent />
+      </>,
+      { wrapper: wrapperFor(client) },
+    );
+
+    // 给足异步结算时间，确认至多做一次自动恢复重查后稳定落在双端网关只读态，不陷入空白或死循环
+    await waitFor(() =>
+      expect(
+        screen.getAllByText(zh.authCenter.agy.quotaGatewayInUse),
+      ).toHaveLength(2),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(
+      screen.getAllByText(zh.authCenter.agy.quotaGatewayInUse),
+    ).toHaveLength(2);
+    expect(mocks.getAgyAccountQuota.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
+  it("keeps gateway placeholder and clickable refresh across subsequent agyAuthStatusQuery refreshes in auto mode when agy_account_quota keeps returning gatewayInUse", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-04T12:00:00.000Z"));
+    try {
+      mocks.getSettings.mockResolvedValue({});
+      mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+      mocks.authGetStatus.mockResolvedValue({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        gateway_in_use: false,
+        accounts: [],
+      });
+      mocks.getAgyAccountQuota.mockResolvedValue({
+        ...NOT_FOUND_QUOTA,
+        gatewayInUse: true,
+      });
+
+      const client = newClient();
+      client.setQueryData(["settings"], {});
+      render(
+        <>
+          <AgyAccountQuotaFooter accountId="a" inline isCurrent />
+          <AgyAccountQuotaFooter accountId="a" isCurrent />
+          <AgyAccountQuota accountId="a" login="a@example.com" isCurrent />
+        </>,
+        { wrapper: wrapperFor(client) },
+      );
+
+      // 初始自动查询与限次重查完成
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(
+        screen.getAllByText(zh.authCenter.agy.quotaGatewayInUse),
+      ).toHaveLength(3);
+      const callsBeforeFocus = mocks.getAgyAccountQuota.mock.calls.length;
+      expect(callsBeforeFocus).toBeLessThanOrEqual(2);
+
+      // 之后窗口重新聚焦刷新 agyAuthStatusQuery（时间戳晚于竞态额度缓存）：
+      // 三处（内联卡片、展开 QuotaBars、授权中心）都不能变空或误报 not_found，且放开可点 ↻、不再自动循环重查
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(callsBeforeFocus);
+      expect(
+        screen.getAllByText(zh.authCenter.agy.quotaGatewayInUse),
+      ).toHaveLength(3);
+      expect(
+        screen.queryByText(zh.authCenter.agy.quotaNotFound),
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId("quota-refresh-icon")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: zh.subscription.refresh }),
+      ).not.toBeDisabled();
+      const authRefresh = screen.getByRole("button", {
+        name: "刷新 a@example.com 的额度",
+      });
+      expect(authRefresh).toHaveAttribute("aria-disabled", "false");
+
+      // 后端仍返回 gatewayInUse 时手动点一次 ↻：只触发 1 次查询，不再二次自动冷启动 agy
+      await act(async () => {
+        fireEvent.click(authRefresh);
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(
+        callsBeforeFocus + 1,
+      );
+
+      // 再次聚焦放开 ↻ 后，网关恢复时手动点 ↻ 能立刻查回实时额度
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(authRefresh).toHaveAttribute("aria-disabled", "false");
+      mocks.getAgyAccountQuota.mockResolvedValueOnce(
+        makeQuota({
+          tiers: [
+            { name: "agy_gemini_five_hour", utilization: 15, resetsAt: null },
+          ],
+        }),
+      );
+      await act(async () => {
+        fireEvent.click(authRefresh);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getAllByText("剩余 85%").length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByRole("button", { name: /85%/ })).toBeInTheDocument();
+      expect(screen.getAllByText(/Gemini 5 小时/)).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("surfaces rejection error across inline card, expanded QuotaBars, and Auth Center when manual retry rejects after staleGatewayQuota", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-04T12:00:00.000Z"));
+    try {
+      mocks.getSettings.mockResolvedValue({});
+      mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+      mocks.authGetStatus.mockResolvedValue({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        gateway_in_use: false,
+        accounts: [],
+      });
+      mocks.getAgyAccountQuota.mockResolvedValue({
+        ...NOT_FOUND_QUOTA,
+        gatewayInUse: true,
+      });
+
+      const client = newClient();
+      client.setQueryData(["settings"], {});
+      render(
+        <>
+          <AgyAccountQuotaFooter accountId="a" inline isCurrent />
+          <AgyAccountQuotaFooter accountId="a" isCurrent />
+          <AgyAccountQuota accountId="a" login="a@example.com" isCurrent />
+        </>,
+        { wrapper: wrapperFor(client) },
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(100);
+      });
+
+      const authRefresh = screen.getByRole("button", {
+        name: "刷新 a@example.com 的额度",
+      });
+      expect(authRefresh).toHaveAttribute("aria-disabled", "false");
+
+      mocks.getAgyAccountQuota.mockRejectedValueOnce(
+        new Error("agy IPC timeout"),
+      );
+      await act(async () => {
+        fireEvent.click(authRefresh);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(
+        screen.queryByText(zh.authCenter.agy.quotaGatewayInUse),
+      ).not.toBeInTheDocument();
+      expect(screen.getAllByText(zh.quota.failed)).toHaveLength(3);
+      expect(screen.getAllByText("agy IPC timeout")).toHaveLength(3);
+      expect(screen.getByTestId("quota-refresh-icon")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: zh.subscription.refresh }),
+      ).not.toBeDisabled();
+      expect(authRefresh).toHaveAttribute("aria-disabled", "false");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("defaults AgyAccountQuotaFooter autoQueryInterval to 0 (no background polling) while honoring explicit positive intervals", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.getSettings.mockResolvedValue({});
+      mocks.authGetStatus.mockResolvedValue({
+        provider: "agy_oauth",
+        authenticated: true,
+        default_account_id: "a",
+        gateway_in_use: false,
+        accounts: [],
+      });
+      mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+      mocks.getAgyAccountQuota.mockImplementation(async () =>
+        makeQuota({ queriedAt: Date.now() }),
+      );
+
+      // Default (autoQueryInterval omitted -> 0): initial fetch runs once, no 5-minute background polling
+      const defaultView = render(
+        <AgyAccountQuotaFooter accountId="a" isCurrent />,
+        { wrapper: wrapperFor(newClient()) },
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      });
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+
+      // Even after staleTime elapses, unchanged window focus does not cold-start agy
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+      defaultView.unmount();
+
+      // Explicit positive interval (5 min): polls automatically every 5 minutes
+      mocks.getAgyAccountQuota.mockClear();
+      const pollingView = render(
+        <AgyAccountQuotaFooter accountId="a" isCurrent autoQueryInterval={5} />,
+        { wrapper: wrapperFor(newClient()) },
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      });
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2);
+      pollingView.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("defaults SubscriptionQuotaFooter autoQueryInterval to 0 for agy (no background polling) while honoring explicit positive intervals", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.getSettings.mockResolvedValue({});
+      mocks.getQuota.mockImplementation(async () =>
+        makeQuota({ queriedAt: Date.now() }),
+      );
+
+      // Default (autoQueryInterval omitted -> 0 for agy): initial fetch runs once, no 5-minute polling or focus cold-start
+      const defaultView = render(
+        <SubscriptionQuotaFooter appId="agy" isCurrent />,
+        { wrapper: wrapperFor(newClient()) },
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(mocks.getQuota).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      });
+      expect(mocks.getQuota).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(mocks.getQuota).toHaveBeenCalledTimes(1);
+      defaultView.unmount();
+
+      // Explicit positive interval (5 min): polls automatically every 5 minutes
+      mocks.getQuota.mockClear();
+      const pollingView = render(
+        <SubscriptionQuotaFooter appId="agy" isCurrent autoQueryInterval={5} />,
+        { wrapper: wrapperFor(newClient()) },
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(mocks.getQuota).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      });
+      expect(mocks.getQuota).toHaveBeenCalledTimes(2);
+      pollingView.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

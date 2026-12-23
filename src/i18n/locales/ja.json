@@ -5628,9 +5628,9 @@
       "reopenTerminal": "ターミナルを再度開く",
       "openDesktop": "Antigravity を開く",
       "quotaNotCurrent": "このアカウントに切り替えると残量を確認できます",
-      "quotaRefreshNotCurrent": "agy で確認できるのは、現在ログイン中のアカウントの残量だけです。ここには切り替える前に最後に確認した値が表示されています。このアカウントに切り替えてから更新してください。",
-      "quotaRefreshGatewayInUse": "Antigravity は現在サードパーティのゲートウェイを使用中のため、公式の残量は公式カードに戻してから更新できます。表示は前回取得した内容です。",
+      "quotaGatewayInUse": "公式カードに戻すと残量を確認できます",
       "quotaRefreshDisabledHint": "このアカウントに切り替えると最新の残量を確認できます",
+      "quotaRefreshGatewayDisabledHint": "サードパーティのゲートウェイを使用中です。公式カードに戻すと最新の残量を確認できます",
       "quotaNotFound": "agy が見つからないか、ログイン状態が変化しました。再試行してください。"
     },
     "codebuddy": {

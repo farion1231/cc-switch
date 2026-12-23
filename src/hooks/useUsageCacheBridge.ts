@@ -75,6 +75,12 @@ export function useUsageCacheBridge() {
         ["agy_oauth", "quota", payload.accountId],
         payload.data,
       );
+      const { gatewayInUse: _gatewayInUse, ...snapshot } = payload.data;
+      setQuotaIfNewer(
+        queryClient,
+        ["agy_oauth", "last_quota", payload.accountId],
+        snapshot,
+      );
     }
   });
 }

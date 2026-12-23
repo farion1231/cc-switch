@@ -19,6 +19,7 @@ import {
 } from "@/components/providers/workbuddyQuota";
 import {
   agyAuthStatusQuery,
+  isAgyGatewayRace,
   markAgyQuotaForceRefresh,
   markCodebuddyQuotaForceRefresh,
 } from "@/lib/query/subscription";
@@ -35,7 +36,7 @@ const QUOTA_SERVICES = new Set([
 ]);
 
 /**
- * 当前页面上（有组件在用）的账号额度。只手动查询时这些 query 是 disabled 的，
+ * 当前页面上（有组件在用）且允许实时刷新的账号额度。只手动查询时这些 query 是 disabled 的，
  * `queryClient.refetchQueries` 会把 disabled 的过滤掉，所以要直接对 query 调 `fetch()`。
  */
 function isShownAccountQuotaQuery(
@@ -45,22 +46,30 @@ function isShownAccountQuotaQuery(
   return (
     query.getObserversCount() > 0 &&
     isAccountQuotaQuery(query) &&
-    !isNonCurrentAgyQuotaQuery(query, queryClient)
+    !isUnrefreshableAgyQuotaQuery(query, queryClient)
   );
 }
 
-/** Antigravity 只能查 agy 当前登着的号；登录状态已知时，非当前号直接跳过，免得多读钥匙串。 */
-function isNonCurrentAgyQuotaQuery(
+/** Antigravity 只能查当前登着的号且未开第三方网关；登录状态已知时，不可实时刷新的号直接跳过。 */
+function isUnrefreshableAgyQuotaQuery(
   query: Query,
   queryClient: QueryClient,
 ): boolean {
   const [service, kind, accountId] = query.queryKey;
   if (service !== "agy_oauth" || kind !== "quota") return false;
+  if (
+    typeof accountId === "string" &&
+    isAgyGatewayRace(queryClient, accountId)
+  ) {
+    return true;
+  }
   const status = queryClient.getQueryData<ManagedAuthStatus>(
     agyAuthStatusQuery.queryKey,
   );
   if (!status) return false;
-  return status.default_account_id !== accountId;
+  return (
+    Boolean(status.gateway_in_use) || status.default_account_id !== accountId
+  );
 }
 
 function isAccountQuotaQuery({ queryKey }: Query): boolean {
@@ -75,13 +84,18 @@ function isAccountQuotaQuery({ queryKey }: Query): boolean {
 }
 
 /**
- * 授权中心页头的「全部刷新」：重查当前页面上所有账号行的额度（DeepSeek 是余额），
- * 跟每行自己的 ↻ 走同一份缓存，所以各行也会一起转圈。
+ * 授权中心页头的「全部刷新」：重查当前页面上所有可实时刷新的账号行额度（DeepSeek 是余额），
+ * 自动跳过非当前号或第三方网关启用的 Antigravity 账号，跟每行自己的 ↻ 走同一份缓存。
  */
 export function RefreshAllQuotaButton() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const fetching = useIsFetching({ predicate: isAccountQuotaQuery }) > 0;
+  const fetching =
+    useIsFetching({
+      predicate: (query) =>
+        isAccountQuotaQuery(query) &&
+        !isUnrefreshableAgyQuotaQuery(query, queryClient),
+    }) > 0;
 
   return (
     <Button
@@ -90,18 +104,23 @@ export function RefreshAllQuotaButton() {
       size="regular"
       disabled={fetching}
       onClick={() => {
-        markAgyQuotaForceRefresh();
-        markCodebuddyQuotaForceRefresh();
-        markDshForceRefresh();
-        markWorkBuddyQuotaForceRefresh();
+        const targets = queryClient.getQueryCache().findAll({
+          predicate: (query) => isShownAccountQuotaQuery(query, queryClient),
+        });
+        if (targets.some((q) => q.queryKey[0] === "agy_oauth")) {
+          markAgyQuotaForceRefresh();
+        }
+        if (targets.some((q) => q.queryKey[0] === "codebuddy_oauth")) {
+          markCodebuddyQuotaForceRefresh();
+        }
+        if (targets.some((q) => q.queryKey[0] === DSH_ACCOUNT_STATUS_KEY[0])) {
+          markDshForceRefresh();
+        }
+        if (targets.some((q) => q.queryKey[0] === WORKBUDDY_QUOTA_KEY[0])) {
+          markWorkBuddyQuotaForceRefresh();
+        }
         void Promise.all(
-          queryClient
-            .getQueryCache()
-            .findAll({
-              predicate: (query) =>
-                isShownAccountQuotaQuery(query, queryClient),
-            })
-            .map((query) => query.fetch().catch(() => undefined)),
+          targets.map((query) => query.fetch().catch(() => undefined)),
         );
       }}
     >

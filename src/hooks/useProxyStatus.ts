@@ -11,6 +11,10 @@ import {
   useProxyStatusQuery,
   useProxyTakeoverStatus,
 } from "@/lib/query/proxy";
+import {
+  agyAuthStatusQuery,
+  invalidateAgyLoginCaches,
+} from "@/lib/query/subscription";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { getAppLabel } from "@/config/appConfig";
 
@@ -95,6 +99,13 @@ export function useProxyStatus() {
       queryClient.invalidateQueries({ queryKey: proxyKeys.takeoverStatus });
       // 退回直连后「当前」显示回直连供应商。
       queryClient.invalidateQueries({ queryKey: ["providers"] });
+      if (
+        queryClient
+          .getQueryCache()
+          .find({ queryKey: agyAuthStatusQuery.queryKey })
+      ) {
+        void invalidateAgyLoginCaches(queryClient, { awaitQuota: false });
+      }
       // 彻底删除所有供应商健康状态缓存（后端已清空数据库记录）
       queryClient.removeQueries({ queryKey: ["providerHealth"] });
       // 彻底删除所有熔断器统计缓存（代理停止后熔断器状态已重置）
@@ -148,6 +159,9 @@ export function useProxyStatus() {
       queryClient.invalidateQueries({
         queryKey: ["providers", variables.appType],
       });
+      if (variables.appType === "agy") {
+        void invalidateAgyLoginCaches(queryClient, { awaitQuota: false });
+      }
     },
     onError: (error: Error) => {
       const detail =
@@ -178,6 +192,9 @@ export function useProxyStatus() {
       queryClient.invalidateQueries({ queryKey: proxyKeys.takeoverStatus });
       for (const app of apps) {
         queryClient.invalidateQueries({ queryKey: ["providers", app] });
+      }
+      if (apps.includes("agy")) {
+        void invalidateAgyLoginCaches(queryClient, { awaitQuota: false });
       }
     },
     onError: (error: Error) => {

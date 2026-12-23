@@ -45,17 +45,58 @@ export const agyAuthStatusQuery = queryOptions<ManagedAuthStatus>({
   refetchOnWindowFocus: "always",
 });
 
+/**
+ * 判断 Antigravity 实时额度缓存里的 `gatewayInUse: true` 是否仍代表当前竞态。
+ * 手动模式下 `agy_oauth` live query 为 `enabled: false`：若之后 `agyAuthStatusQuery`
+ * 更新为 `gateway_in_use: false`（时间戳更晚），即使未经过 `invalidateAgyQuotaCaches`，
+ * 也不能被旧缓存里的 `gatewayInUse: true` 永久锁死在只读态。
+ */
+export function isAgyGatewayRace(
+  queryClient: QueryClient,
+  accountId: string,
+  quota?: AgyAccountQuota | null,
+): boolean {
+  const quotaState = queryClient.getQueryState<AgyAccountQuota>([
+    "agy_oauth",
+    "quota",
+    accountId,
+  ]);
+  if (
+    quota === undefined &&
+    quotaState?.status === "error" &&
+    (quotaState.errorUpdatedAt ?? 0) >= (quotaState.dataUpdatedAt ?? 0)
+  ) {
+    return false;
+  }
+  const effectiveQuota = quota ?? quotaState?.data;
+  if (!effectiveQuota?.gatewayInUse) return false;
+  const statusState = queryClient.getQueryState<ManagedAuthStatus>(
+    agyAuthStatusQuery.queryKey,
+  );
+  if (
+    statusState?.data?.gateway_in_use === false &&
+    statusState.dataUpdatedAt > (quotaState?.dataUpdatedAt ?? 0)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export async function invalidateAgyQuotaCaches(
   queryClient: QueryClient,
   currentAccountId?: string | null,
 ) {
-  // 保留观察者并清掉 not_found，只在下面按最新登录状态决定重查哪个账号。
+  // 保留观察者并清掉 not_found 与 gatewayInUse（手动模式下 enabled: false 不会因 invalidateQueries 重查或清旧值），
+  // 只在下面按最新登录状态决定重查哪个账号。
   notifyManager.batch(() => {
     const queries = queryClient.getQueryCache().findAll({
       queryKey: ["agy_oauth", "quota"],
-      predicate: (query) =>
-        (query.state.data as SubscriptionQuota | undefined)
-          ?.credentialStatus === "not_found",
+      predicate: (query) => {
+        const data = query.state.data as AgyAccountQuota | undefined;
+        return (
+          data?.credentialStatus === "not_found" || Boolean(data?.gatewayInUse)
+        );
+      },
     });
     for (const query of queries) {
       query.reset();
@@ -80,9 +121,12 @@ export async function invalidateAgyQuotaCaches(
     );
     if (currentAccountId) {
       tasks.push(
-        queryClient.invalidateQueries({
-          queryKey: ["agy_oauth", "quota", currentAccountId],
-        }),
+        queryClient.invalidateQueries(
+          {
+            queryKey: ["agy_oauth", "quota", currentAccountId],
+          },
+          { cancelRefetch: false },
+        ),
       );
     }
   }
@@ -106,7 +150,9 @@ export async function invalidateAgyLoginCaches(
   );
   const currentAccountId =
     statusState && !statusState.isInvalidated
-      ? (statusState.data?.default_account_id ?? null)
+      ? statusState.data?.gateway_in_use
+        ? null
+        : (statusState.data?.default_account_id ?? null)
       : undefined;
   const quotaInvalidation = invalidateAgyQuotaCaches(
     queryClient,
@@ -124,7 +170,7 @@ const inFlightAgyFocusStatusSync = new WeakMap<QueryClient, Promise<void>>();
 /**
  * 窗口重新聚焦时同步 Antigravity 登录状态；同一 QueryClient 并发聚焦（如多张绑号卡各自订阅）
  * 共享本次状态检查并在检查完成后立即释放锁，避免卡在后续 7–30 秒额度重查期间而吞掉下一次聚焦切换。
- * 若用户在外部终端换了号，同步清理旧的 not_found 并失效额度缓存。
+ * 若用户在外部终端换了号或开关了第三方网关，同步清理旧的 not_found / gatewayInUse 并失效额度缓存。
  */
 export async function syncAgyLoginOnWindowFocus(queryClient: QueryClient) {
   const inFlight = inFlightAgyFocusStatusSync.get(queryClient);
@@ -150,10 +196,14 @@ export async function syncAgyLoginOnWindowFocus(queryClient: QueryClient) {
       nextState &&
       !nextState.isInvalidated &&
       nextState.data !== undefined &&
-      previous.default_account_id !== nextState.data.default_account_id
+      (previous.default_account_id !== nextState.data.default_account_id ||
+        Boolean(previous.gateway_in_use) !==
+          Boolean(nextState.data.gateway_in_use))
     ) {
       shouldInvalidateQuotas = true;
-      nextAccountId = nextState.data.default_account_id ?? null;
+      nextAccountId = nextState.data.gateway_in_use
+        ? null
+        : (nextState.data.default_account_id ?? null);
     }
   })().finally(() => {
     if (inFlightAgyFocusStatusSync.get(queryClient) === statusSync) {
@@ -646,13 +696,14 @@ export function useAgyAccountQuota(
     },
     enabled: autoAllowed && enabled,
     ...autoRefetch(autoAllowed && autoQuery, autoQueryIntervalMinutes),
-    // 缓存里如果是之前作为非当前号拿到的 not_found，成为当前号重新挂载时立刻重查，不等 5 分钟。
+    // 缓存里如果是之前作为非当前号拿到的 not_found，成为当前号重新挂载时立刻重查，不等 5 分钟；
+    // 但 gatewayInUse（无快照时同样带 not_found）在网关未退出前保持 staleMs，避免重复读盘/探网关。
     staleTime: ({ state }) => {
-      if (state.data?.credentialStatus === "not_found") {
-        return 0;
-      }
       if (state.data?.gatewayInUse) {
         return staleMs;
+      }
+      if (state.data?.credentialStatus === "not_found") {
+        return 0;
       }
       const authStatus = queryClient.getQueryData<ManagedAuthStatus>(
         agyAuthStatusQuery.queryKey,

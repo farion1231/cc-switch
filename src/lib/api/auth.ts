@@ -58,6 +58,8 @@ export interface ManagedAuthStatus {
   accounts: ManagedAuthAccount[];
   /** agy-only：钥匙串里现在的登录还没收录进账号表，这里给出它的显示名，界面凭它提示用户点「收录当前账号」 */
   uncollected_login?: string | null;
+  /** agy-only：当前 `~/.gemini/config/config.json` 开着第三方网关（官方登录没在用，不能实时查额度） */
+  gateway_in_use?: boolean;
 }
 
 export interface ManagedAuthDeviceCodeResponse {
