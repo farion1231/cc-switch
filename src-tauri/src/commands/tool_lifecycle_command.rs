@@ -5133,6 +5133,35 @@ mod tests {
             }
         }
 
+        #[test]
+        fn codex_npm_update_waits_for_the_platform_package() {
+            let (_dir, bin, launcher) = setup_sibling("nvm/Node 测试", "codex.cmd", &["npm.cmd"]);
+            let package = bin.join("node_modules/@openai/codex");
+            std::fs::create_dir_all(&package).unwrap();
+            std::fs::write(
+                package.join("package.json"),
+                r#"{"name":"@openai/codex","version":"1.0.0"}"#,
+            )
+            .unwrap();
+            std::fs::write(
+                &launcher,
+                "@rem node_modules/@openai/codex/bin/codex.js\r\n@echo codex-cli 1.0.0\r\n",
+            )
+            .unwrap();
+            std::fs::write(bin.join("npm.cmd"), concat!(
+                "@echo off\r\n",
+                "if not \"%~1\"==\"view\" exit /b 2\r\n",
+                "if \"%~2\"==\"@openai/codex@latest\" (\r\n",
+                "echo {\"@openai/codex-win32-x64\":\"npm:@openai/codex@2.0.0-platform\",\"@openai/codex-win32-arm64\":\"npm:@openai/codex@2.0.0-platform\"}\r\n",
+                "exit /b 0\r\n)\r\n",
+                "if not \"%~2\"==\"@openai/codex@2.0.0-platform\" exit /b 3\r\n",
+                "echo {\"error\":{\"code\":\"E404\"}}\r\nexit /b 1\r\n"
+            )).unwrap();
+            let install = tool_install(&launcher);
+            let error = checked_update_command("codex", &[install], None).unwrap_err();
+            assert_eq!(error, "CODEX_PLATFORM_PACKAGE_UNAVAILABLE");
+        }
+
         /// #9789：scoop 渠道必须走 `scoop update <app>`。app 名取自 `.shim` 的真身路径
         /// （claude → claude-code、omp → oh-my-pi），不能从命令名猜；有 official_update
         /// 的工具（claude / omp）不得先跑自更新——它们的自更新本质是 npm i -g。
