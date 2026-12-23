@@ -131,7 +131,9 @@ const OMP_INSTALL_WINDOWS_SCRIPT: &str = "irm https://omp.sh/install.ps1 | iex";
 
 /// Antigravity CLI 官方 installer：把原生二进制放进 `~/.local/bin`，再跑 `agy install`
 /// 把该目录加进 shell 配置。目标处已有 `agy` 时它只提示已安装、exit 0，所以只用于新装；
-/// 升级一律走 `agy update`（实测非 TTY 下照常检查并安装）。
+/// 升级一般走 `agy update`（实测非 TTY 下照常检查并安装），但 Windows 默认安装上
+/// `agy update` 自带 10 分钟硬超时，300+ MB 的包在慢网络下必然超时，改由 CC Switch
+/// 按同一份官方清单下载、校验并替换（见 `agy_windows_update_script`）。
 /// Qoder CLI 官方 installer（国际版 / 国内版各一个地址）。`--force` 覆盖已有安装，
 /// 所以同一条命令既能新装，也能给 `qodercli update` 失败时兜底。
 fn qoder_install_url(tool: &str, windows: bool) -> &'static str {
@@ -213,6 +215,112 @@ fn agy_install_windows_command() -> String {
         "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
         powershell_encoded_command(AGY_INSTALL_WINDOWS_SCRIPT)
     )
+}
+
+/// Antigravity CLI 的 `agy update` 自带 10 分钟硬超时，而 Windows 新版本二进制有 300+ MB。
+/// 网络慢时（系统代理只有几十~几百 KB/s）下载还没完就被上游删掉 `.new` 并报
+/// "Update failed, please install from website"（实测每次都在启动后 600 秒整退出）。
+/// 这里按 agy 官方清单自己下载并校验 SHA-512，下载支持断点续传且没有总时长限制；
+/// 校验通过后才替换目标二进制，旧文件在替换前一直可用。
+///
+/// 替换时先把运行中的 `agy.exe` 改名为唯一的 `.old` 再移入新文件（Windows 允许改名
+/// 运行中的 exe，但不允许删除/覆盖）；移入失败会把旧文件改回来，`.old` 留到下次清理。
+///
+/// 只替换 `agi` 默认脚本安装（`%LOCALAPPDATA%\agy\bin\agy.exe`）；Homebrew/Scoop 等
+/// 渠道仍走各自的包管理器升级。校验通过后才会覆盖目标二进制，替换前旧文件保持可用。
+#[cfg(any(target_os = "windows", test))]
+fn agy_windows_update_script(manifest_url: &str, launcher: &Path, curl: &Path) -> String {
+    let quote = |value: &str| value.replace('\'', "''");
+    let launcher = windows_shell_compatible_path(launcher);
+    let curl = windows_shell_compatible_path(curl);
+    let bin = quote(&launcher.to_string_lossy());
+    let curl = quote(&curl.to_string_lossy());
+    AGY_WINDOWS_UPDATE_SCRIPT_TEMPLATE
+        .replace("__AGY_MANIFEST_URL__", &quote(manifest_url))
+        .replace("__AGY_LAUNCHER__", &bin)
+        .replace("__AGY_CURL__", &curl)
+}
+
+#[cfg(any(target_os = "windows", test))]
+const AGY_WINDOWS_UPDATE_SCRIPT_TEMPLATE: &str = r#"$ErrorActionPreference = 'Stop'
+$env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath"
+$manifestUrl = '__AGY_MANIFEST_URL__'
+$bin = '__AGY_LAUNCHER__'
+$curl = '__AGY_CURL__'
+$dir = [System.IO.Path]::GetDirectoryName($bin)
+$a = @('--connect-timeout', '30', '--speed-limit', '1024', '--speed-time', '60', '--ssl-revoke-best-effort')
+$raw = (& $curl -fsSL @a $manifestUrl | Out-String)
+if ($LASTEXITCODE -ne 0) { throw "Antigravity CLI update: failed to fetch manifest (curl exit $LASTEXITCODE)" }
+$manifest = $raw | ConvertFrom-Json
+$version = [string]$manifest.version
+$url = [string]$manifest.url
+$expected = ([string]$manifest.sha512).ToLowerInvariant()
+if (($version -notmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$') -or ($expected -notmatch '^[0-9a-f]{128}$') -or ($url -notmatch '^https?://')) { throw 'Antigravity CLI update: invalid release manifest' }
+$staged = Join-Path $dir ("agy-" + $version + ".download")
+$verified = $false
+if (Test-Path -LiteralPath $staged) {
+  $verified = ((Get-FileHash -LiteralPath $staged -Algorithm SHA512).Hash.ToLowerInvariant() -eq $expected)
+}
+if (-not $verified) {
+  Write-Output ("Downloading Antigravity CLI " + $version + "...")
+  for ($t = 1; $t -le 5; $t++) {
+    & $curl -fL -C - @a --progress-bar $url -o $staged
+    if ($LASTEXITCODE -eq 0) { break }
+    if ($t -lt 5) { Start-Sleep -Seconds 2 }
+  }
+  if ($LASTEXITCODE -ne 0) { throw "Antigravity CLI update: download failed (curl exit $LASTEXITCODE)" }
+  $actual = (Get-FileHash -LiteralPath $staged -Algorithm SHA512).Hash.ToLowerInvariant()
+  if ($actual -ne $expected) {
+    Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+    throw 'Antigravity CLI update: SHA-512 checksum mismatch'
+  }
+}
+Get-ChildItem -LiteralPath $dir -Filter 'agy.exe*.old' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+$old = $bin + "." + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ".old"
+$moved = $false
+if (Test-Path -LiteralPath $bin) {
+  for ($i = 0; $i -lt 20 -and -not $moved; $i++) {
+    try {
+      Move-Item -LiteralPath $bin -Destination $old -ErrorAction Stop
+      $moved = $true
+    } catch {
+      Start-Sleep -Milliseconds 500
+    }
+  }
+  if (-not $moved) { throw ("Antigravity CLI update: cannot move " + $bin + " aside") }
+}
+$replaced = $false
+for ($i = 0; $i -lt 20 -and -not $replaced; $i++) {
+  try {
+    Move-Item -LiteralPath $staged -Destination $bin -ErrorAction Stop
+    $replaced = $true
+  } catch {
+    Start-Sleep -Milliseconds 500
+  }
+}
+if (-not $replaced) {
+  if ($moved) {
+    try { Move-Item -LiteralPath $old -Destination $bin -Force -ErrorAction Stop } catch { }
+  }
+  throw ("Antigravity CLI update: cannot replace " + $bin)
+}
+Get-ChildItem -LiteralPath $dir -Filter 'agy.exe*.old' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+Get-ChildItem -LiteralPath $dir -Filter 'agy-*.download' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+Write-Output ("Updated Antigravity CLI to " + $version)
+"#;
+
+#[cfg(target_os = "windows")]
+pub(super) fn agy_update_windows_script(launcher: &Path, curl: &Path) -> Option<String> {
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        _ => return None,
+    };
+    let manifest_url = format!(
+        "{}/manifests/windows_{arch}.json",
+        super::tool_version::AGY_UPDATER_BASE_URL
+    );
+    Some(agy_windows_update_script(&manifest_url, launcher, curl))
 }
 
 #[cfg(target_os = "windows")]
@@ -6357,6 +6465,57 @@ mod tests {
                 mcode_installer_update_command(&clean_root.to_string_lossy())
             );
         }
+    }
+
+    #[test]
+    fn agy_windows_update_script_quotes_paths_and_verifies_download() {
+        let script = agy_windows_update_script(
+            "https://example.test/manifests/windows_amd64.json",
+            Path::new(r"C:\Users\o'reilly\AppData\Local\agy\bin\agy.exe"),
+            Path::new(r"C:\Windows\System32\curl.exe"),
+        );
+        assert!(
+            script.contains("$manifestUrl = 'https://example.test/manifests/windows_amd64.json'")
+        );
+        assert!(script.contains(r"$bin = 'C:\Users\o''reilly\AppData\Local\agy\bin\agy.exe'"));
+        assert!(script.contains(r"$curl = 'C:\Windows\System32\curl.exe'"));
+        // 无进展超时 + 断点续传循环（不能交给 curl --retry，它会从 0 重下）
+        for flag in [
+            "--connect-timeout",
+            "--speed-limit",
+            "--speed-time",
+            "'--connect-timeout', '30'",
+            "'--speed-limit', '1024'",
+            "'--speed-time', '60'",
+        ] {
+            assert!(script.contains(flag), "missing {flag}: {script}");
+        }
+        assert!(!script.contains("--retry"));
+        assert!(script.contains("-fL -C - @a --progress-bar"));
+        // 校验 SHA-512，先改名旧 exe 再移入，失败时改回
+        assert!(script.contains("Get-FileHash -LiteralPath $staged -Algorithm SHA512"));
+        assert!(script.contains("Move-Item -LiteralPath $bin -Destination $old"));
+        assert!(script.contains("Move-Item -LiteralPath $staged -Destination $bin"));
+        assert!(script.contains("Move-Item -LiteralPath $old -Destination $bin -Force"));
+        assert!(script.contains("SHA-512 checksum mismatch"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn agy_update_windows_script_targets_platform_manifest() {
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "amd64",
+            "aarch64" => "arm64",
+            _ => return,
+        };
+        let launcher = Path::new(r"C:\Users\a-long-user-name\AppData\Local\agy\bin\agy.exe");
+        let curl = Path::new(r"C:\Windows\System32\curl.exe");
+        let script = agy_update_windows_script(launcher, curl).unwrap();
+        assert!(script.contains(&format!(
+            "{}/manifests/windows_{arch}.json",
+            super::super::tool_version::AGY_UPDATER_BASE_URL,
+        )));
+        assert!(script.contains(r"C:\Users\a-long-user-name\AppData\Local\agy\bin\agy.exe"));
     }
 
     #[test]
