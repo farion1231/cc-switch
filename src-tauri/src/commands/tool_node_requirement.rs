@@ -170,7 +170,18 @@ pub(super) fn check_codex_platform_package(plan: &ToolUpdatePlan) -> Result<(), 
 }
 
 fn platform_package_missing(plan: &ToolUpdatePlan) -> Option<bool> {
-    let npm = selected_npm_executable(Path::new(&plan.path))?;
+    let launcher = Path::new(&plan.path);
+    let npm = selected_npm_executable(launcher)?;
+    // Match npm install -g --prefix: each prefix can have its own registry in etc/npmrc.
+    let (prefix, _) = npm_global_package(
+        &plan.tool,
+        launcher,
+        Path::new(&plan.real_path),
+        cfg!(target_os = "windows"),
+    )?;
+    #[cfg(target_os = "windows")]
+    let prefix = windows_shell_compatible_path(&prefix);
+    let prefix = prefix.to_str()?;
     let deadline = CommandDeadline::for_install_probe(None);
     let view = |spec: &str, field: &str| {
         let args = [
@@ -179,6 +190,8 @@ fn platform_package_missing(plan: &ToolUpdatePlan) -> Option<bool> {
             field,
             "--json",
             "--global",
+            "--prefix",
+            prefix,
             "--prefer-online",
             "--fetch-retries=0",
         ];
