@@ -1323,12 +1323,7 @@ pub fn run() {
 
             let _tray = tray_builder.build(app)?;
             #[cfg(target_os = "macos")]
-            {
-                macos_tray_menu::install(&_tray);
-                if !native_menu {
-                    tray_panel::prepare(app.handle());
-                }
-            }
+            macos_tray_menu::install(&_tray);
             #[cfg(target_os = "windows")]
             tray_compat::install(app.handle());
             crate::services::auto_sync::start_worker::<
@@ -1653,6 +1648,9 @@ pub fn run() {
                 }
             }
 
+            // A startup deep link can override the saved lightweight preference.
+            #[cfg(target_os = "macos")]
+            tray_panel::prepare(app.handle());
 
             Ok(())
         })

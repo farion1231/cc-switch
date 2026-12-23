@@ -472,8 +472,7 @@ fn panel_window(app: &AppHandle) -> Option<WebviewWindow> {
 /// Lightweight mode must continue to release WebViews between clicks.
 #[cfg(target_os = "macos")]
 pub(crate) fn prepare(app: &AppHandle) {
-    if crate::settings::get_settings().lightweight_mode || crate::lightweight::is_lightweight_mode()
-    {
+    if uses_native_menu() || crate::lightweight::is_lightweight_mode() {
         return;
     }
     let _ = ensure_window(app);
@@ -535,24 +534,42 @@ fn create_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let handle = window.clone();
     window.on_window_event(move |event| match event {
         tauri::WindowEvent::Focused(false) if handle.is_visible().unwrap_or(false) => {
-            *LAST_BLUR_HIDE.lock_recover() = Some(Instant::now());
-            hide_window(&handle);
+            hide_window(&handle, HideReason::Blur);
         }
         tauri::WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            hide_window(&handle);
+            hide_window(&handle, HideReason::Dismiss);
         }
         _ => {}
     });
     Ok(window)
 }
 
-fn hide_window(window: &WebviewWindow) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HideReason {
+    Blur,
+    Dismiss,
+    Action,
+}
+
+fn hide_window(window: &WebviewWindow, reason: HideReason) {
     PENDING_REVEAL.store(false, Ordering::Release);
     #[cfg(target_os = "macos")]
-    platform::hide(window);
+    {
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || platform::hide(&target, reason));
+    }
     #[cfg(not(target_os = "macos"))]
-    let _ = window.hide();
+    {
+        let _ = window.hide();
+        did_hide(window, reason);
+    }
+}
+
+fn did_hide(window: &WebviewWindow, reason: HideReason) {
+    if reason == HideReason::Blur {
+        *LAST_BLUR_HIDE.lock_recover() = Some(Instant::now());
+    }
     let _ = window.emit_to(PANEL_LABEL, HIDE_EVENT, ());
     // 面板里已经显示过反馈行了，下次弹出不再显示。
     crate::tray::mark_feedback_seen();
@@ -588,7 +605,7 @@ pub fn release_if_lightweight(app: &AppHandle) {
 
 pub fn hide_panel(app: &AppHandle) {
     if let Some(window) = panel_window(app) {
-        hide_window(&window);
+        hide_window(&window, HideReason::Dismiss);
     }
 }
 
@@ -687,7 +704,7 @@ fn set_wayland_glass(app: &AppHandle, enabled: bool) {
 pub fn toggle(app: &AppHandle, rect: &tauri::Rect) {
     if let Some(window) = panel_window(app) {
         if window.is_visible().unwrap_or(false) {
-            hide_window(&window);
+            hide_window(&window, HideReason::Dismiss);
             return;
         }
     }
@@ -807,15 +824,16 @@ mod platform {
     use objc2::{msg_send, sel, MainThreadMarker};
     use objc2_app_kit::{
         NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
-        NSApplication, NSBackingStoreType, NSColor, NSGlassEffectView, NSGlassEffectViewStyle,
-        NSPanel, NSScreen, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
-        NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowCollectionBehavior,
-        NSWindowOrderingMode, NSWindowStyleMask,
+        NSApplication, NSApplicationActivationOptions, NSBackingStoreType, NSColor,
+        NSGlassEffectView, NSGlassEffectViewStyle, NSPanel, NSRunningApplication, NSScreen, NSView,
+        NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
+        NSVisualEffectView, NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode,
+        NSWindowStyleMask, NSWorkspace,
     };
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use tauri::WebviewWindow;
 
-    use super::{style, CardRect, Frame};
+    use super::{style, CardRect, Frame, HideReason};
 
     thread_local! {
         /// 垫在网页下面的玻璃，一块卡片一块（只在主线程上碰）。
@@ -825,8 +843,14 @@ mod platform {
     // An ordinary WebView window with FullScreenAuxiliary can still be ordered
     // on the desktop behind another app's fullscreen Space (#9582). A child of
     // a nonactivating panel follows its Space without reparenting the WebView.
+    struct PanelSession {
+        anchor: Retained<NSPanel>,
+        previous: Option<Retained<NSRunningApplication>>,
+    }
+
     thread_local! {
-        static ANCHOR_PANEL: RefCell<Option<Retained<NSPanel>>> = const { RefCell::new(None) };
+        static SESSION: RefCell<Option<PanelSession>> = const { RefCell::new(None) };
+        static HIDING: RefCell<()> = const { RefCell::new(()) };
     }
 
     pub fn reveal(window: &WebviewWindow) {
@@ -853,11 +877,19 @@ mod platform {
                         NSWindowCollectionBehavior::CanJoinAllSpaces
                             | NSWindowCollectionBehavior::FullScreenAuxiliary,
                     );
+                    let previous = NSWorkspace::sharedWorkspace()
+                        .frontmostApplication()
+                        .filter(|app| *app != NSRunningApplication::currentApplication());
                     panel.orderFrontRegardless();
                     // SAFETY: both windows are live on the main thread, the child
                     // has no parent and the newly allocated panel has no children.
                     unsafe { panel.addChildWindow_ordered(child, NSWindowOrderingMode::Above) };
-                    ANCHOR_PANEL.with_borrow_mut(|slot| *slot = Some(panel));
+                    SESSION.with_borrow_mut(|slot| {
+                        *slot = Some(PanelSession {
+                            anchor: panel,
+                            previous,
+                        })
+                    });
                     // Tauri show() calls makeKeyAndOrderFront. On first use this
                     // can switch Spaces before the child has joined its parent.
                     child.orderFrontRegardless();
@@ -875,34 +907,68 @@ mod platform {
                     return;
                 }
             }
-            if target.show().is_err() {
-                hide(&target);
-                return;
+            if target.show().is_ok() {
+                let _ = target.set_focus();
             }
-            let _ = target.set_focus();
         });
     }
 
-    pub fn hide(window: &WebviewWindow) {
-        let target = window.clone();
-        let _ = window.run_on_main_thread(move || {
-            let Some(panel) = ANCHOR_PANEL.with_borrow_mut(Option::take) else {
-                let _ = target.hide();
+    fn restore_focus(previous: Option<&NSRunningApplication>) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let app = NSApplication::sharedApplication(mtm);
+        if !app.isActive() {
+            return;
+        }
+        let restored = previous.is_some_and(|previous| {
+            !previous.isTerminated()
+                && !previous.isHidden()
+                && previous.activateWithOptions(NSApplicationActivationOptions::empty())
+        });
+        if !restored {
+            app.deactivate();
+        }
+    }
+
+    // Activating another app can synchronously deliver Focused(false) before
+    // orderOut returns. Only the outer dismissal owns the blur timer and event.
+    fn dismiss_once(dismiss: impl FnOnce()) {
+        HIDING.with(|state| {
+            let Ok(_guard) = state.try_borrow_mut() else {
                 return;
             };
-            if let Some(child) = ns_window(&target) {
-                // Closing our key window while still active can bring the main
-                // window's desktop forward. Leave other apps' focus alone.
-                if child.isKeyWindow() {
-                    if let Some(mtm) = MainThreadMarker::new() {
-                        NSApplication::sharedApplication(mtm).deactivate();
-                    }
-                }
-                child.orderOut(None);
-                panel.removeChildWindow(child);
-            }
-            panel.orderOut(None);
+            dismiss();
         });
+    }
+
+    pub(super) fn hide(window: &WebviewWindow, reason: HideReason) {
+        dismiss_once(|| {
+            if let Some(session) = SESSION.with_borrow_mut(Option::take) {
+                if let Some(child) = ns_window(window) {
+                    if reason == HideReason::Dismiss && child.isKeyWindow() {
+                        restore_focus(session.previous.as_deref());
+                    }
+                    child.orderOut(None);
+                    session.anchor.removeChildWindow(child);
+                }
+                session.anchor.orderOut(None);
+            } else {
+                let _ = window.hide();
+            }
+            super::did_hide(window, reason);
+        });
+    }
+
+    #[test]
+    fn synchronous_blur_does_not_dismiss_twice_or_block_the_next_click() {
+        let mut events = Vec::new();
+        dismiss_once(|| {
+            dismiss_once(|| events.push("blur"));
+            events.push("escape");
+        });
+        dismiss_once(|| events.push("next"));
+        assert_eq!(events, ["escape", "next"]);
     }
 
     /// 不用系统窗口阴影：透明窗口的阴影按两块卡片的形状算，向下偏移、连成一片，
@@ -1487,7 +1553,9 @@ pub async fn tray_panel_action(app: AppHandle, id: String) {
     let stays_open =
         id.starts_with("prov:") || id.starts_with("profile_") || id == "lightweight_mode";
     if !stays_open {
-        hide_panel(&app);
+        if let Some(window) = panel_window(&app) {
+            hide_window(&window, HideReason::Action);
+        }
     }
     crate::tray::handle_tray_menu_event(&app, &id);
 }
