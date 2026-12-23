@@ -120,7 +120,14 @@ function endpointKey(url: string): string | null {
       break;
     }
   }
-  const key = [parsed.hostname.toLowerCase(), ...segments].join("/");
+  // 同一台机器上的本地模型服务常用端口区分。URL 已去掉协议的默认端口。
+  const hostname = parsed.hostname.toLowerCase();
+  const loopback =
+    hostname === "localhost" ||
+    hostname === "[::1]" ||
+    /^127\.\d+\.\d+\.\d+$/.test(hostname);
+  const host = loopback ? parsed.host.toLowerCase() : hostname;
+  const key = [host, ...segments].join("/");
   return ENDPOINT_ALIASES[key] ?? key;
 }
 

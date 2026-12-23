@@ -316,6 +316,56 @@ describe("resolveModelMetadata", () => {
     ).toMatchObject({ contextWindow: 200000, sources: ["models-dev"] });
   });
 
+  it.each(["localhost", "127.0.0.1", "127.0.0.2", "[::1]"])(
+    "matches a preset on %s by port regardless of preset order",
+    (host) => {
+      const small = preset(`http://${host}:8000/v1`, {
+        "local-chat": { contextWindow: 8192 },
+      });
+      const large = preset(`http://${host}:8001/v1`, {
+        "local-chat": { contextWindow: 32768 },
+      });
+      const baseUrl = `http://${host}:8001/v1/chat/completions`;
+      for (const presets of [
+        [small, large],
+        [large, small],
+      ]) {
+        expect(
+          resolveModelMetadata("local-chat", { baseUrl, presets })
+            ?.contextWindow,
+        ).toBe(32768);
+      }
+    },
+  );
+
+  it("keeps models.dev prices scoped to the matching localhost port", () => {
+    const cost = { input: 1, output: 3 };
+    const modelsDev = {
+      local: {
+        api: "http://localhost:8080/v1",
+        models: { "local-chat": { cost } },
+      },
+    };
+    const price = (baseUrl: string) =>
+      resolveModelMetadata("local-chat", { baseUrl, modelsDev })?.cost;
+    expect(price("http://localhost:8080/v1/responses")).toEqual(cost);
+    expect(price("http://localhost:8000/v1")).toBeUndefined();
+    expect(price("http://localhost/v1")).toBeUndefined();
+  });
+
+  it.each([
+    ["http://localhost:80/v1", "http://localhost/v1"],
+    ["https://localhost:443/v1", "https://localhost/v1"],
+    ["https://relay.example.com:8443/v1", "https://relay.example.com/v1"],
+  ])("still matches %s with %s", (endpoint, baseUrl) => {
+    const presets = [
+      preset(endpoint, { "local-chat": { contextWindow: 8192 } }),
+    ];
+    expect(
+      resolveModelMetadata("local-chat", { baseUrl, presets })?.contextWindow,
+    ).toBe(8192);
+  });
+
   it("accepts the same endpoint written with or without a version suffix", () => {
     expect(
       resolveModelMetadata("glm-5.3", {
