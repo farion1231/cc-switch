@@ -1704,6 +1704,20 @@ pub async fn run_tool_lifecycle_action(
                 #[cfg(target_os = "windows")]
                 if let Some(plan) = update_plan
                     .as_ref()
+                    .filter(|plan| plan.tool == "agy" && plan.source == "powershell")
+                {
+                    // Upstream `agy update` aborts the 300+ MB download after a fixed
+                    // ten-minute deadline; download the official binary ourselves instead.
+                    // checked_tool_update_command has just revalidated the exact copy.
+                    let curl = resolve_windows_curl()
+                        .ok_or("curl.exe is required to update Antigravity CLI.")?;
+                    let command = agy_update_windows_command(Path::new(&plan.path), &curl)
+                        .ok_or("Unsupported Windows architecture for Antigravity CLI updates.")?;
+                    return run_tool_lifecycle_silently(&command, label, &progress);
+                }
+                #[cfg(target_os = "windows")]
+                if let Some(plan) = update_plan
+                    .as_ref()
                     .filter(|plan| plan.tool == "omp" && plan.source == "curl")
                 {
                     // checked_tool_update_command has just revalidated the exact copy.

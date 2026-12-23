@@ -1197,8 +1197,12 @@ async fn fetch_claude_native_latest_version(
 /// 与「刷新 / 全部升级」按钮会一直等；探测拿不到就退到下一来源或显示未知即可。
 pub(super) const LATEST_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// Antigravity CLI 的 installer 和自升级共用的发布清单地址：`manifests/<平台>.json`。
+pub(super) const AGY_UPDATER_BASE_URL: &str =
+    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app";
+
 /// Helper function to fetch latest version from GitHub releases
-/// Antigravity CLI 的 installer 和自升级共用的发布清单：`manifests/<平台>.json` 的 `version`。
+/// Antigravity CLI 的发布清单：`manifests/<平台>.json` 的 `version`。
 async fn fetch_agy_latest_version(client: &reqwest::Client) -> Option<String> {
     let os = match std::env::consts::OS {
         "macos" => "darwin",
@@ -1211,9 +1215,7 @@ async fn fetch_agy_latest_version(client: &reqwest::Client) -> Option<String> {
         "aarch64" => "arm64",
         _ => return None,
     };
-    let url = format!(
-        "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{os}_{arch}.json"
-    );
+    let url = format!("{AGY_UPDATER_BASE_URL}/manifests/{os}_{arch}.json");
     let resp = client
         .get(&url)
         .timeout(LATEST_PROBE_TIMEOUT)

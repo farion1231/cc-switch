@@ -131,7 +131,9 @@ const OMP_INSTALL_WINDOWS_SCRIPT: &str = "irm https://omp.sh/install.ps1 | iex";
 
 /// Antigravity CLI 官方 installer：把原生二进制放进 `~/.local/bin`，再跑 `agy install`
 /// 把该目录加进 shell 配置。目标处已有 `agy` 时它只提示已安装、exit 0，所以只用于新装；
-/// 升级一律走 `agy update`（实测非 TTY 下照常检查并安装）。
+/// 升级一般走 `agy update`（实测非 TTY 下照常检查并安装），但 Windows 默认安装上
+/// `agy update` 自带 10 分钟硬超时，300+ MB 的包在慢网络下必然超时，改由 CC Switch
+/// 按同一份官方清单下载、校验并替换（见 `agy_windows_update_script`）。
 /// Qoder CLI 官方 installer（国际版 / 国内版各一个地址）。`--force` 覆盖已有安装，
 /// 所以同一条命令既能新装，也能给 `qodercli update` 失败时兜底。
 fn qoder_install_url(tool: &str, windows: bool) -> &'static str {
@@ -213,6 +215,86 @@ fn agy_install_windows_command() -> String {
         "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
         powershell_encoded_command(AGY_INSTALL_WINDOWS_SCRIPT)
     )
+}
+
+/// Antigravity CLI 的 `agy update` 自带 10 分钟硬超时，而 Windows 新版本二进制有 300+ MB。
+/// 网络慢时（系统代理只有几十~几百 KB/s）下载还没完就被上游删掉 `.new` 并报
+/// "Update failed, please install from website"（实测每次都在启动后 600 秒整退出）。
+/// 这里按 agy 官方清单自己下载并校验 SHA-512，下载支持断点续传且没有总时长限制；
+/// 校验通过后才替换目标二进制，旧文件在替换前一直可用。
+///
+/// 只替换 `agi` 默认脚本安装（`%LOCALAPPDATA%\agy\bin\agy.exe`）；Homebrew/Scoop 等
+/// 渠道仍走各自的包管理器升级。校验通过后才会覆盖目标二进制，替换前旧文件保持可用。
+#[cfg(any(target_os = "windows", test))]
+fn agy_windows_update_script(manifest_url: &str, launcher: &Path, curl: &Path) -> String {
+    let quote = |value: &str| value.replace('\'', "''");
+    let bin = quote(&windows_shell_compatible_path(launcher).to_string_lossy());
+    let curl = quote(&windows_shell_compatible_path(curl).to_string_lossy());
+    AGY_WINDOWS_UPDATE_SCRIPT_TEMPLATE
+        .replace("__AGY_MANIFEST_URL__", &quote(manifest_url))
+        .replace("__AGY_LAUNCHER__", &bin)
+        .replace("__AGY_CURL__", &curl)
+}
+
+#[cfg(any(target_os = "windows", test))]
+const AGY_WINDOWS_UPDATE_SCRIPT_TEMPLATE: &str = r#"$ErrorActionPreference = 'Stop'
+$env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath"
+$manifestUrl = '__AGY_MANIFEST_URL__'
+$bin = '__AGY_LAUNCHER__'
+$curl = '__AGY_CURL__'
+$dir = [System.IO.Path]::GetDirectoryName($bin)
+$raw = (& $curl -fsSL --ssl-revoke-best-effort $manifestUrl | Out-String)
+if ($LASTEXITCODE -ne 0) { throw "Antigravity CLI update: failed to fetch manifest (curl exit $LASTEXITCODE)" }
+$manifest = $raw | ConvertFrom-Json
+$version = [string]$manifest.version
+$url = [string]$manifest.url
+$expected = ([string]$manifest.sha512).ToLowerInvariant()
+if (($version -notmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$') -or ($expected -notmatch '^[0-9a-f]{128}$') -or ($url -notmatch '^https?://')) { throw 'Antigravity CLI update: invalid release manifest' }
+$staged = Join-Path $dir ("agy-" + $version + ".download")
+$verified = $false
+if (Test-Path -LiteralPath $staged) {
+  $verified = ((Get-FileHash -LiteralPath $staged -Algorithm SHA512).Hash.ToLowerInvariant() -eq $expected)
+}
+if (-not $verified) {
+  Write-Output ("Downloading Antigravity CLI " + $version + "...")
+  & $curl -fL -C - --retry 5 --retry-delay 2 --ssl-revoke-best-effort --progress-bar $url -o $staged
+  if ($LASTEXITCODE -ne 0) { throw "Antigravity CLI update: download failed (curl exit $LASTEXITCODE)" }
+  $actual = (Get-FileHash -LiteralPath $staged -Algorithm SHA512).Hash.ToLowerInvariant()
+  if ($actual -ne $expected) {
+    Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+    throw 'Antigravity CLI update: SHA-512 checksum mismatch'
+  }
+}
+$replaced = $false
+for ($i = 0; $i -lt 20 -and -not $replaced; $i++) {
+  try {
+    Move-Item -LiteralPath $staged -Destination $bin -Force -ErrorAction Stop
+    $replaced = $true
+  } catch {
+    Start-Sleep -Milliseconds 500
+  }
+}
+if (-not $replaced) { throw ("Antigravity CLI update: cannot replace " + $bin + " (is agy still running?)") }
+Get-ChildItem -LiteralPath $dir -Filter 'agy-*.download' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+Write-Output ("Updated Antigravity CLI to " + $version)
+"#;
+
+#[cfg(target_os = "windows")]
+pub(super) fn agy_update_windows_command(launcher: &Path, curl: &Path) -> Option<String> {
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        _ => return None,
+    };
+    let manifest_url = format!(
+        "{}/manifests/windows_{arch}.json",
+        super::tool_version::AGY_UPDATER_BASE_URL
+    );
+    let script = agy_windows_update_script(&manifest_url, launcher, curl);
+    Some(format!(
+        "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {}",
+        powershell_encoded_command(&script)
+    ))
 }
 
 #[cfg(target_os = "windows")]
@@ -6257,6 +6339,60 @@ mod tests {
                 mcode_installer_update_command(&clean_root.to_string_lossy())
             );
         }
+    }
+
+    #[test]
+    fn agy_windows_update_script_quotes_paths_and_verifies_download() {
+        let script = agy_windows_update_script(
+            "https://example.test/manifests/windows_amd64.json",
+            Path::new(r"C:\Users\o'reilly\AppData\Local\agy\bin\agy.exe"),
+            Path::new(r"C:\Windows\System32\curl.exe"),
+        );
+        assert!(script.contains(
+            "$manifestUrl = 'https://example.test/manifests/windows_amd64.json'"
+        ));
+        assert!(script.contains(
+            r"$bin = 'C:\Users\o''reilly\AppData\Local\agy\bin\agy.exe'"
+        ));
+        assert!(script.contains(r"$curl = 'C:\Windows\System32\curl.exe'"));
+        // 断点续传 + 校验 SHA-512，校验通过后才覆盖目标
+        assert!(script.contains("-fL -C - --retry 5"));
+        assert!(script.contains("Get-FileHash -LiteralPath $staged -Algorithm SHA512"));
+        assert!(script.contains("Move-Item -LiteralPath $staged -Destination $bin -Force"));
+        assert!(script.contains("SHA-512 checksum mismatch"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn agy_update_windows_command_fits_cmd_limit_and_targets_platform_manifest() {
+        let launcher = Path::new(r"C:\Users\a-long-user-name\AppData\Local\agy\bin\agy.exe");
+        let curl = Path::new(r"C:\Windows\System32\curl.exe");
+        let command = agy_update_windows_command(launcher, curl).unwrap();
+        assert!(command.starts_with(
+            "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "
+        ));
+        // 整行写进 .bat 后由 cmd.exe 执行，必须低于其 8191 字符命令行上限。
+        assert!(
+            command.len() < 8191,
+            "encoded update command is too long: {}",
+            command.len()
+        );
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let encoded = command.rsplit(' ').next().unwrap();
+        let bytes = STANDARD.decode(encoded).unwrap();
+        let script = String::from_utf16(
+            &bytes
+                .chunks_exact(2)
+                .map(|b| u16::from_le_bytes([b[0], b[1]]))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        assert!(script.contains(&format!(
+            "{}/manifests/windows_{}.json",
+            super::super::tool_version::AGY_UPDATER_BASE_URL,
+            if cfg!(target_arch = "aarch64") { "arm64" } else { "amd64" }
+        )));
+        assert!(script.contains(r"C:\Users\a-long-user-name\AppData\Local\agy\bin\agy.exe"));
     }
 
     #[test]
