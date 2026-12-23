@@ -480,6 +480,7 @@ fn home_search_paths_use_native_separators() {
 
             let pos = |target: &Path| {
                 opencode_paths
+                    .dirs
                     .iter()
                     .position(|path| path.as_os_str() == target.as_os_str())
             };
@@ -504,12 +505,15 @@ fn home_search_paths_use_native_separators() {
         assert!(!has_path(&claude_paths, &choco_bin));
         assert!(!has_path(&tool_install_search_paths("mcode"), &choco_bin));
         let opencode_v26_pos = opencode_paths
+            .dirs
             .iter()
             .position(|path| path.ends_with("ai.opencode.desktop"));
         let opencode_desktop_pos = opencode_paths
+            .dirs
             .iter()
             .position(|path| path.ends_with("@opencode-aidesktop"));
         let choco_pos = opencode_paths
+            .dirs
             .iter()
             .position(|path| path.as_os_str() == choco_bin.as_os_str())
             .unwrap();
