@@ -36,7 +36,7 @@ Usage: cc-switch-sessions [global options] <command> [options]
 Commands:
   list                 List sessions from the saved session list
   sync                 Rescan sessions and update the index
-  search <query>       Search session content (substring match)
+  search <query>       Search session content (substring match; quote several words)
   show                 Read messages of one session (does not use the content index)
   docs [reference]     Print the agent guide (SKILL.md), or the full reference
 
@@ -65,6 +65,8 @@ search options:
                        failed results), agent (subagent transcripts) or all (default all);
                        comma-separated or repeated; queries of 1 or 2 ASCII
                        characters skip tool
+  --phrase             Match only the whole query text (default: the words of a query with
+                       spaces must all occur, in one message or across the session)
   --exclude-session <id>   Skip the session with this id or source path (repeatable)
   --session <id>       Search only the session with this id or source path (repeatable)
   --snippets <n>       Excerpts per session, 0 to 20 (default 3; 0 leaves out `snippets`)
@@ -165,6 +167,8 @@ pub(crate) struct SearchArgs {
     pub snippet_chars: Option<usize>,
     /// `--in`：搜哪些范围，去重后按 [`SearchScope::ALL`] 的顺序；没给时是全部（D86）
     pub scopes: Vec<SearchScope>,
+    /// `--phrase`：只搜整串；没给时含空格的查询也按各个词匹配（多词 spec D118）
+    pub phrase: bool,
     pub no_sync: bool,
     pub sync_timeout: Duration,
 }
@@ -203,7 +207,7 @@ pub(crate) struct ShowArgs {
     pub n: usize,
     /// 0 为不截断
     pub max_chars: usize,
-    /// 被截断的消息把窗口移到第一处匹配附近
+    /// 被截断的消息把窗口移到它的匹配附近：整串的第一处，或几个词靠得最近的一段
     pub match_text: Option<String>,
     /// `--agent`：读这个会话的某份子代理转录（不透明标识，取自搜索摘录的 `agent`）
     pub agent: Option<String>,
@@ -233,6 +237,7 @@ const OPTIONS: &[(&str, bool)] = &[
     ("--refresh", false),
     ("--rank", true),
     ("--in", true),
+    ("--phrase", false),
     ("--exclude-session", true),
     ("--snippets", true),
     ("--snippet-chars", true),
@@ -269,6 +274,7 @@ const SEARCH_OPTIONS: &[&str] = &[
     "--limit",
     "--rank",
     "--in",
+    "--phrase",
     "--exclude-session",
     "--session",
     "--snippets",
@@ -433,6 +439,7 @@ pub(crate) fn parse(args: Vec<String>, context: &ParseContext<'_>) -> Result<Par
                 snippets: number_option(&tokens, "--snippets")?,
                 snippet_chars: number_option(&tokens, "--snippet-chars")?,
                 scopes: scopes(&tokens)?,
+                phrase: tokens.flag("--phrase"),
                 no_sync: tokens.flag("--no-sync"),
                 sync_timeout,
             })

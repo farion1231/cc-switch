@@ -12,13 +12,18 @@
 //! 范围标注（会话检索 CLI 召回补齐 spec「设计 6」，D87）两档都输出，缺省即正文：顶层 `in`、
 //! `textSessions`；命中的 `matchIn` 只列大于 0 的非正文范围；摘录的 `in` 在正文时省略，`agent`
 //! 只在子代理摘录上有。
+//!
+//! 多词匹配的 `words`、`levels`、`hits[].level`（多词 spec「设计 7」）同样两档都输出；只搜了整串时
+//! 三个都没有。
 
 use std::io::{self, Write};
 
 use chrono::TimeZone;
 use serde::Serialize;
 
-use super::super::search::{ContentHit, IndexError, ScopeMatches, SearchScope};
+use super::super::search::{
+    ContentHit, IndexError, LevelCounts, MatchLevel, ScopeMatches, SearchScope,
+};
 use super::super::SessionMeta;
 
 /// 输出契约的版本，每个文档顶层的 `schemaVersion`。只在这里定义。
@@ -440,6 +445,10 @@ pub(crate) struct SnippetOut {
 pub(crate) struct HitOut {
     #[serde(flatten)]
     pub session: SessionOut,
+    /// 命中的级别；整串命中时为 `None`，不输出
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<MatchLevel>,
+    /// 在 `level` 这一级上命中的消息数；`session` 级是 0（多词 spec D121）
     pub match_count: usize,
     /// 非正文范围里的命中消息数；全部命中都在正文时为 `None`，不输出
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -477,6 +486,7 @@ impl HitOut {
     fn compact(&self) -> Self {
         Self {
             session: self.session.compact(),
+            level: self.level,
             match_count: self.match_count,
             match_in: self.match_in,
             snippets: self
@@ -512,6 +522,7 @@ impl From<ContentHit> for HitOut {
         session.source_path = Some(hit.source_path);
         Self {
             session,
+            level: (hit.level != MatchLevel::Phrase).then_some(hit.level),
             match_count: hit.match_count,
             match_in: MatchInOut::of(hit.scope_matches),
             snippets: hit
@@ -566,6 +577,27 @@ pub(crate) struct SearchHead {
     /// 实际搜的范围，按 `text`、`tool`、`agent` 的顺序；可以少于 `--in` 给的（D109）
     #[serde(rename = "in")]
     pub scopes: Vec<SearchScope>,
+    /// 启用多词匹配时实际用的词；只搜了整串时为 `None`，不输出
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub words: Option<Vec<String>>,
+}
+
+/// 顶层 `levels`：各级别的会话数（按 `--limit` 截断前），为 0 也列出
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct LevelsOut {
+    pub phrase: usize,
+    pub message: usize,
+    pub session: usize,
+}
+
+impl From<LevelCounts> for LevelsOut {
+    fn from(counts: LevelCounts) -> Self {
+        Self {
+            phrase: counts.phrase,
+            message: counts.message,
+            session: counts.session,
+        }
+    }
 }
 
 /// 结果里排在 `hits` 后面的字段
@@ -573,7 +605,10 @@ pub(crate) struct SearchHead {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SearchTail {
     pub total_sessions: usize,
-    /// `total_sessions` 里至少有一处正文命中的会话数；没搜 `text` 时为 0
+    /// 与 [`SearchHead::words`] 同时出现
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub levels: Option<LevelsOut>,
+    /// `total_sessions` 里在所属级别上至少有一处正文命中的会话数；没搜 `text` 时为 0
     pub text_sessions: usize,
     pub total_matches: usize,
     pub truncated: bool,

@@ -107,6 +107,30 @@ const ZETA: Session<'static> = Session {
     lines: &[("user", "Zeta rollout without an activity time.")],
 };
 
+/// 几个词分散开的会话：正文只有 `index`，工具调用（[`theta_tool_record`]）只有 `rollout`。活跃时间
+/// 比 `alpha`、`beta` 都近
+const THETA: Session<'static> = Session {
+    id: "theta",
+    project_dir: "/w/theta",
+    title: "Stale results",
+    last_active_at: 1_772_150_000_000,
+    lines: &[("user", "The index looks stale again.")],
+};
+
+/// `theta` 接在正文之后的一次 Bash 调用（消息序号 1）
+fn theta_tool_record() -> Value {
+    serde_json::json!({
+        "sessionId": THETA.id,
+        "type": "assistant",
+        "message": { "role": "assistant", "content": [{
+            "type": "tool_use",
+            "id": "toolu_1",
+            "name": "Bash",
+            "input": { "command": "./rollout.sh --all", "description": "widen the flag" },
+        }] },
+    })
+}
+
 /// `echo-1` 的 `summary`
 const ECHO_SUMMARY: &str = "The rollout goes on.";
 
@@ -831,6 +855,112 @@ fn search_scope_outputs_match_golden() {
             [Value::Null, Value::from("tool"), Value::from("agent")]
         );
     }
+}
+
+#[test]
+#[serial]
+fn search_words_reports_words_levels_and_level() {
+    if skip() {
+        return;
+    }
+    let fx = Fixture::new();
+    fx.add_records(THETA.id, &THETA, &[theta_tool_record()]);
+    fx.sync();
+    let search = |args: &[&str]| {
+        let mut full = vec!["search", "--no-sync"];
+        full.extend_from_slice(args);
+        let run = fx.run(&full);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stdout);
+        run
+    };
+
+    // beta 有整串；alpha 的一条消息里两个词都有；theta 一个词在正文、一个在工具调用里；gamma 只有
+    // `rollout`，不返回。级别先于活跃时间（theta 最近）
+    let run = search(&["index rollout"]);
+    fx.assert_golden("search_words.json", &run);
+    let full = search(&["index rollout", "--full"]);
+    fx.assert_golden("search_words_full.json", &full);
+    for run in [&run, &full] {
+        let doc = run.json();
+        assert_eq!(run.session_ids("hits"), ["beta", "alpha", "theta"]);
+        assert_eq!(doc["words"], serde_json::json!(["index", "rollout"]));
+        assert_eq!(
+            doc["levels"],
+            serde_json::json!({"phrase": 1, "message": 1, "session": 1})
+        );
+        // 整串命中没有 `level`；`session` 级的 `matchCount` 是 0，没有 `matchIn`
+        let hits = doc["hits"].as_array().unwrap();
+        assert!(hits[0].get("level").is_none(), "{}", hits[0]);
+        assert_eq!(hits[1]["level"], "message");
+        assert_eq!(hits[2]["level"], "session");
+        let counts: Vec<_> = hits.iter().map(|hit| hit["matchCount"].clone()).collect();
+        assert_eq!(counts, [1, 1, 0]);
+        assert!(hits[2].get("matchIn").is_none(), "{}", hits[2]);
+        assert_eq!(hits[2]["snippets"][1]["in"], "tool");
+        assert_eq!(doc["totalSessions"], 3);
+        assert_eq!(doc["textSessions"], 2);
+        assert_eq!(doc["totalMatches"], 2);
+    }
+    // 键的顺序
+    for ordered in [
+        r#""in":["text","tool","agent"],"words":["index","rollout"],"hits":"#,
+        r#""level":"message","matchCount":1,"snippets":"#,
+        r#""totalSessions":3,"levels":{"phrase":1,"message":1,"session":1},"textSessions":2,"#,
+    ] {
+        assert!(run.stdout.contains(ordered), "{ordered}: {}", run.stdout);
+    }
+
+    // `words` 是折叠大小写、去重后的词；`levels` 里为 0 的也列出，按 `--limit` 截断前计
+    let folded = search(&["Rollout INDEX rollout", "--limit", "1"]).json();
+    assert_eq!(folded["words"], serde_json::json!(["rollout", "index"]));
+    assert_eq!(
+        folded["levels"],
+        serde_json::json!({"phrase": 0, "message": 2, "session": 1})
+    );
+    assert_eq!(folded["hits"].as_array().unwrap().len(), 1);
+    assert_eq!(folded["truncated"], true);
+
+    // JSONL：`words`、`levels` 在汇总行，`level` 在结果行
+    let jsonl = search(&["index rollout", "--jsonl"]).stdout;
+    let lines: Vec<Value> = jsonl
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let (summary, items) = lines.split_last().unwrap();
+    assert_eq!(summary["words"], serde_json::json!(["index", "rollout"]));
+    assert_eq!(summary["levels"]["session"], 1);
+    assert_eq!(items[2]["level"], "session");
+
+    // 只搜整串：带 `--phrase`、没有空格、超过 16 个词时三个字段都没有
+    let many = (0..17).map(|i| format!("w{i}")).collect::<Vec<_>>();
+    let many = many.join(" ");
+    for args in [
+        &["index rollout", "--phrase"][..],
+        &["rollout", "--phrase"],
+        &["rollout"],
+        &[many.as_str()],
+    ] {
+        let mut keys = HashSet::new();
+        all_keys(&search(args).json(), &mut keys);
+        for absent in ["words", "levels", "level"] {
+            assert!(!keys.contains(absent), "`{absent}` with {args:?}");
+        }
+    }
+    assert_eq!(
+        search(&["rollout", "--phrase"]).stdout,
+        search(&["rollout"]).stdout
+    );
+    // `--phrase` 的结果就是默认结果里排在最前的整串命中
+    let phrase = search(&["index rollout", "--phrase"]).json();
+    assert_eq!(phrase["totalSessions"], 1);
+    assert_eq!(phrase["hits"][0], run.json()["hits"][0]);
+
+    // 只选 `tool` 而词都是 1–2 个 ASCII 字符：不报错（整个查询不止两个字符）
+    let short = search(&["db rg", "--in", "tool"]).json();
+    assert_eq!(short["words"], serde_json::json!(["db", "rg"]));
+    assert_eq!(short["totalSessions"], 0);
+
+    fx.run(&["list", "--phrase"]).assert_error("usage", 2);
 }
 
 #[test]
@@ -2950,6 +3080,7 @@ fn arguments_have_the_documented_defaults_and_limits() {
     assert_eq!(search.limit, 200);
     assert_eq!(search.rank, index::SearchRank::Recent);
     assert!(!search.no_sync);
+    assert!(!search.phrase);
     assert_eq!(search.sync_timeout, Duration::from_secs(10));
 
     let Ok(Parsed::Run(invocation)) = parse(&["search", "q", "--sync-timeout", "2.5"], cwd, 0)
@@ -2992,7 +3123,7 @@ fn help_and_version_print_to_stdout_and_exit_0() {
     let help = fx.run_raw(&["--help"]);
     assert_eq!(help.code, 0);
     assert!(help.stdout.contains("Usage: cc-switch-sessions"));
-    for option in ["--full", "--agent <agent>", "--tools"] {
+    for option in ["--full", "--agent <agent>", "--tools", "--phrase"] {
         assert!(help.stdout.contains(option), "{option}");
     }
     assert!(help.stderr.is_empty());

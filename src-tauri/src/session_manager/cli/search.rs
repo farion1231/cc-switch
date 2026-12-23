@@ -28,6 +28,9 @@
 //!
 //! 顶层 `in` 是实际搜的范围：1–2 个 ASCII 字符的查询不搜 `tool`，因此一个范围都不剩时在同步
 //! 之前报 `usage`（性能 spec「设计 6」，D109）。
+//!
+//! 含空格的查询默认还按各个词匹配，`--phrase` 只搜整串（多词 spec，D118）；顶层 `words`、`levels`
+//! 只在真的按词匹配过时才有。
 
 use std::time::{Duration, Instant};
 
@@ -41,7 +44,8 @@ use super::super::search::{
 use super::args::SearchArgs;
 use super::list::IdGroups;
 use super::output::{
-    CliError, HitOut, SearchHead, SearchOut, SearchTail, SyncState, SHORT_ASCII_TOOL_MESSAGE,
+    CliError, HitOut, LevelsOut, SearchHead, SearchOut, SearchTail, SyncState,
+    SHORT_ASCII_TOOL_MESSAGE,
 };
 use super::sync::{scan_and_record, sync_content};
 use super::Env;
@@ -68,7 +72,7 @@ pub(crate) fn run(args: &SearchArgs, env: &Env<'_>) -> Result<SearchOut, CliErro
         snippets_per_session: args.snippets.unwrap_or(defaults.snippets_per_session),
         snippet_chars: args.snippet_chars.unwrap_or(defaults.snippet_chars),
         scopes: args.scopes.clone(),
-        match_words: defaults.match_words,
+        match_words: !args.phrase,
     };
     let scopes = filter.searched_scopes(&args.query);
     if scopes.is_empty() {
@@ -88,6 +92,7 @@ pub(crate) fn run(args: &SearchArgs, env: &Env<'_>) -> Result<SearchOut, CliErro
     let Some(synced_at) = found.synced_at else {
         return Err(CliError::not_built());
     };
+    let levels = found.words.is_some().then(|| LevelsOut::from(found.levels));
     // 同 id 组按整张表计，与这次的过滤条件、`--limit` 无关（D74）
     let groups = IdGroups::stored(env);
     let hits = found
@@ -104,10 +109,12 @@ pub(crate) fn run(args: &SearchArgs, env: &Env<'_>) -> Result<SearchOut, CliErro
             query: args.query.clone(),
             rank: found.rank,
             scopes,
+            words: found.words,
         },
         hits,
         tail: SearchTail {
             total_sessions: found.total_sessions,
+            levels,
             text_sessions: found.text_sessions,
             total_matches: found.total_matches,
             truncated: found.truncated,
