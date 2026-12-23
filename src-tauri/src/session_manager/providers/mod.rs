@@ -18,6 +18,7 @@ pub(crate) mod utils;
 pub mod codebuddy;
 pub mod dsh;
 pub mod kimi;
+pub mod liveagent;
 pub mod mcode;
 pub mod qoder;
 pub mod workbuddy;

@@ -1353,7 +1353,8 @@ function App() {
     } else if (
       activeApp === "mcode" ||
       activeApp === "dsh" ||
-      activeApp === "kimi"
+      activeApp === "kimi" ||
+      activeApp === "liveagent"
     ) {
       // The MCode list already includes its live custom nodes; the backend
       // rejects a key that MCode itself owns.
@@ -1578,6 +1579,7 @@ function App() {
             activeApp !== "mcode" &&
             activeApp !== "dsh" &&
             activeApp !== "kimi" &&
+            activeApp !== "liveagent" &&
             activeApp !== "workbuddy" &&
             !isQoder &&
             (settingsData?.showProfileSwitcher ?? false) && (
@@ -1762,7 +1764,8 @@ function App() {
             onSetAsDefault={
               activeApp === "openclaw" ||
               activeApp === "opencode" ||
-              activeApp === "qoder"
+              activeApp === "qoder" ||
+              activeApp === "liveagent"
                 ? (provider, modelId) =>
                     void setAsDefaultModel(provider, modelId)
                 : activeApp === "hermes" || activeApp === "kimi"

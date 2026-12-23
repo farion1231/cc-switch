@@ -103,6 +103,7 @@ impl Database {
             enabled_kimi BOOLEAN NOT NULL DEFAULT 0,
             enabled_dsh BOOLEAN NOT NULL DEFAULT 0,
             enabled_copilot BOOLEAN NOT NULL DEFAULT 0,
+            enabled_liveagent BOOLEAN NOT NULL DEFAULT 0,
             enabled_workbuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_hermes BOOLEAN NOT NULL DEFAULT 0,
@@ -143,6 +144,7 @@ impl Database {
             enabled_kimi BOOLEAN NOT NULL DEFAULT 0,
             enabled_dsh BOOLEAN NOT NULL DEFAULT 0,
             enabled_copilot BOOLEAN NOT NULL DEFAULT 0,
+            enabled_liveagent BOOLEAN NOT NULL DEFAULT 0,
             enabled_workbuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
@@ -803,6 +805,11 @@ impl Database {
                         }
                         Self::set_user_version(conn, 31)?;
                     }
+                    31 => {
+                        log::info!("迁移数据库从 v31 到 v32（MCP/Skills 添加 LiveAgent 支持）");
+                        Self::migrate_v31_to_v32(conn)?;
+                        Self::set_user_version(conn, 32)?;
+                    }
                     _ => {
                         return Err(AppError::Database(format!(
                             "未知的数据库版本 {version}，无法迁移到 {SCHEMA_VERSION}"
@@ -857,6 +864,26 @@ impl Database {
             }
         }
         Self::add_skill_repo_host_columns(conn)?;
+        Ok(())
+    }
+
+    /// v31 -> v32 迁移：LiveAgent 的 MCP 与 Skills 开关。
+    ///
+    /// LiveAgent 早期开发版曾把 `enabled_liveagent` 记作 v26、v27、v28 或 v29 发布；记作
+    /// v28 的库会跳过上游 v27→v28（CodeBuddy），记作 v29 的库会跳过上游 v28→v29（ZCode），
+    /// 记作 v26/v27 的库也可能缺上游 v25→v26（WorkBuddy）或 v26→v27（GitLab 技能仓库）的列。
+    /// 这里先重跑一遍幂等的 v27→v28 补齐上游各列，再按“缺失才加”补齐 `enabled_zcode`、
+    /// `enabled_qoder` 并添加 `enabled_liveagent`，上游与任一开发版来源的库都能升到 v32，
+    /// 且不会改动已有开关。
+    fn migrate_v31_to_v32(conn: &Connection) -> Result<(), AppError> {
+        Self::migrate_v27_to_v28(conn)?;
+        for table in ["mcp_servers", "skills"] {
+            if Self::table_exists(conn, table)? {
+                for column in ["enabled_zcode", "enabled_qoder", "enabled_liveagent"] {
+                    Self::add_column_if_missing(conn, table, column, "BOOLEAN NOT NULL DEFAULT 0")?;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -5597,6 +5624,68 @@ mod tests {
         let read = db.get_all_installed_skills()?;
         assert!(!read["s"].apps.agy);
         assert!(read["s"].apps.gemini);
+        Ok(())
+    }
+
+    #[test]
+    fn liveagent_migration_preserves_existing_flags() -> Result<(), AppError> {
+        // 上游 v26/v27 库，以及本分支早期开发版记作 v28（没有 enabled_codebuddy）或
+        // v29（没有 enabled_zcode）的库：升到最新版本后补齐 enabled_codebuddy、enabled_zcode、
+        // enabled_qoder 与 enabled_liveagent，已有开关保持不变。
+        for start in [26, 27, 28, 29] {
+            let conn = Connection::open_in_memory()?;
+            conn.execute_batch("CREATE TABLE mcp_servers (id TEXT PRIMARY KEY, enabled_pi BOOLEAN DEFAULT 0, enabled_workbuddy BOOLEAN NOT NULL DEFAULT 0); CREATE TABLE skills (id TEXT PRIMARY KEY, enabled_mcode BOOLEAN DEFAULT 0, enabled_workbuddy BOOLEAN NOT NULL DEFAULT 0); INSERT INTO mcp_servers VALUES ('m',1,1); INSERT INTO skills VALUES ('s',1,1);")?;
+            Database::set_user_version(&conn, start)?;
+            Database::apply_schema_migrations_on_conn(&conn)?;
+            for (table, previous) in [("mcp_servers", "enabled_pi"), ("skills", "enabled_mcode")] {
+                let values: (i64, i64, i64, i64, i64, i64) = conn.query_row(
+                    &format!(
+                        "SELECT {previous}, enabled_workbuddy, enabled_codebuddy, enabled_zcode, enabled_qoder, enabled_liveagent FROM {table}"
+                    ),
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                )?;
+                assert_eq!(values, (1, 1, 0, 0, 0, 0), "start={start} table={table}");
+            }
+            assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+            // 重入：再跑一次不应报错
+            Database::apply_schema_migrations_on_conn(&conn)?;
+        }
+
+        // 上游 v31：已打开的 CodeBuddy、ZCode、Qoder 开关升级后保持不变
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch("CREATE TABLE mcp_servers (id TEXT PRIMARY KEY, enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0, enabled_zcode BOOLEAN NOT NULL DEFAULT 0, enabled_qoder BOOLEAN NOT NULL DEFAULT 0); CREATE TABLE skills (id TEXT PRIMARY KEY, enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0, enabled_zcode BOOLEAN NOT NULL DEFAULT 0, enabled_qoder BOOLEAN NOT NULL DEFAULT 0); INSERT INTO mcp_servers VALUES ('m',1,1,1); INSERT INTO skills VALUES ('s',1,1,1);")?;
+        Database::set_user_version(&conn, 31)?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        for table in ["mcp_servers", "skills"] {
+            let values: (i64, i64, i64, i64) = conn.query_row(
+                &format!(
+                    "SELECT enabled_codebuddy, enabled_zcode, enabled_qoder, enabled_liveagent FROM {table}"
+                ),
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+            assert_eq!(values, (1, 1, 1, 0), "table={table}");
+        }
+        Ok(())
+    }
+
+    /// 早期 LiveAgent 开发版把 enabled_liveagent 记作 v26：版本号是 26，但缺上游 v26 的 enabled_workbuddy。
+    #[test]
+    fn liveagent_migration_from_dev_v26_backfills_workbuddy_column() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch("CREATE TABLE mcp_servers (id TEXT PRIMARY KEY, enabled_liveagent BOOLEAN NOT NULL DEFAULT 0); CREATE TABLE skills (id TEXT PRIMARY KEY, enabled_liveagent BOOLEAN NOT NULL DEFAULT 0); INSERT INTO mcp_servers VALUES ('m',1); INSERT INTO skills VALUES ('s',1);")?;
+        Database::set_user_version(&conn, 26)?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        for table in ["mcp_servers", "skills"] {
+            let values: (i64, i64) = conn.query_row(
+                &format!("SELECT enabled_liveagent, enabled_workbuddy FROM {table}"),
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert_eq!(values, (1, 0), "{table}");
+        }
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
         Ok(())
     }
 

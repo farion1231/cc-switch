@@ -23,6 +23,7 @@ pub(crate) mod grok_direct;
 mod grok_editor;
 pub(crate) mod icon;
 mod live;
+mod liveagent;
 pub(crate) mod official_account_cards;
 mod omp;
 #[cfg(test)]
@@ -6146,6 +6147,9 @@ impl ProviderService {
         if app_type == AppType::Pi {
             return pi::list(state);
         }
+        if app_type == AppType::LiveAgent {
+            return liveagent::list(state);
+        }
         if app_type == AppType::Omp {
             return omp::list(state);
         }
@@ -6472,6 +6476,10 @@ impl ProviderService {
         }
         if app_type == AppType::Qoder {
             return qoder::add(state, provider, add_to_live).map(ProviderMutationResult::additive);
+        }
+        if app_type == AppType::LiveAgent {
+            return liveagent::add(state, provider, add_to_live)
+                .map(ProviderMutationResult::additive);
         }
         // CodeBuddy 官方登录卡只绑定账号，永远不写进 models.json
         let add_to_live = add_to_live && !Self::is_codebuddy_official(&app_type, &provider);
@@ -7210,6 +7218,10 @@ impl ProviderService {
         if app_type == AppType::Pi {
             return pi::update(state, original_id, provider).map(ProviderMutationResult::additive);
         }
+        if app_type == AppType::LiveAgent {
+            return liveagent::update(state, original_id, provider)
+                .map(ProviderMutationResult::additive);
+        }
 
         if app_type == AppType::Omp {
             return omp::update(state, original_id, provider).map(ProviderMutationResult::additive);
@@ -7723,6 +7735,9 @@ impl ProviderService {
         if app_type == AppType::Qoder {
             return qoder::delete(state, id).map(ProviderMutationResult::additive);
         }
+        if app_type == AppType::LiveAgent {
+            return liveagent::remove(state, id, true).map(ProviderMutationResult::additive);
+        }
 
         // Additive mode apps - no current provider concept
         if app_type.spec().additive {
@@ -7952,6 +7967,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::remove(state, id);
         }
+        if app_type == AppType::LiveAgent {
+            return liveagent::remove(state, id, false);
+        }
         if app_type == AppType::Qoder {
             return qoder::remove(state, id);
         }
@@ -8103,6 +8121,9 @@ impl ProviderService {
 
         if app_type == AppType::Omp {
             return omp::enable(state, id);
+        }
+        if app_type == AppType::LiveAgent {
+            return liveagent::enable(state, id);
         }
         if app_type == AppType::Qoder {
             return qoder::switch(state, id);
@@ -8607,6 +8628,7 @@ impl ProviderService {
             | AppType::Agy
             | AppType::Omp
             | AppType::Copilot
+            | AppType::LiveAgent
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
             AppType::ZCode | AppType::Qoder => Ok(String::new()),
@@ -8634,6 +8656,7 @@ impl ProviderService {
             | AppType::Agy
             | AppType::Omp
             | AppType::Copilot
+            | AppType::LiveAgent
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
             AppType::ZCode | AppType::Qoder => Ok(String::new()),
@@ -9414,6 +9437,12 @@ impl ProviderService {
             }
             AppType::Kimi => {
                 crate::kimi_config::validate_provider(&provider.id, &provider.settings_config)?
+            }
+            AppType::LiveAgent => {
+                crate::liveagent_config::validate_provider(
+                    &provider.id,
+                    &provider.settings_config,
+                )?;
             }
             AppType::Mcode => {
                 crate::mcode_config::validate_provider(&provider.id, &provider.settings_config)?

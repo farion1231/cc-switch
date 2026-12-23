@@ -47,7 +47,11 @@ import {
   getDirtyDirectoryApps,
 } from "@/components/settings/sections/AppConfigSection";
 import { AppConfigSideNav } from "@/components/settings/sections/AppConfigSideNav";
-import { DIRECTORY_APPS, type DirectoryAppId } from "@/config/directoryApps";
+import {
+  DIRECTORY_APPS,
+  isDirectoryAppId,
+  type DirectoryAppId,
+} from "@/config/directoryApps";
 import { cn } from "@/lib/utils";
 import {
   SettingsBlock,
@@ -138,14 +142,31 @@ export function SettingsPage({
 
   const [showRestartPrompt, setShowRestartPrompt] = useState(false);
   const {
-    orderedApps: orderedAppConfigs,
-    installedApps: installedAppConfigs,
-    notInstalledApps: notInstalledAppConfigs,
+    orderedApps: orderedApps,
+    installedApps: installedApps,
+    notInstalledApps: notInstalledApps,
     hasInstalledGrouping,
   } = useAppDisplayOrder(settings, i18n?.language);
+  // 应用配置只列能改配置目录的应用（LiveAgent 没有目录覆盖项）
+  const orderedAppConfigs = useMemo(
+    () => orderedApps.filter(isDirectoryAppId),
+    [orderedApps],
+  );
+  const installedAppConfigs = useMemo(
+    () => installedApps.filter(isDirectoryAppId),
+    [installedApps],
+  );
+  const notInstalledAppConfigs = useMemo(
+    () => notInstalledApps.filter(isDirectoryAppId),
+    [notInstalledApps],
+  );
+  const appConfigTarget =
+    appConfigScrollTarget && isDirectoryAppId(appConfigScrollTarget)
+      ? appConfigScrollTarget
+      : undefined;
   const firstAppConfig = orderedAppConfigs[0] ?? DEFAULT_APP_CONFIG;
   const [activeAppConfig, setActiveAppConfig] = useState<DirectoryAppId>(
-    () => appConfigScrollTarget ?? firstAppConfig,
+    () => appConfigTarget ?? firstAppConfig,
   );
   const scrollRef = useRef<HTMLDivElement>(null);
   const cancelAppScrollRef = useRef<(() => void) | null>(null);
@@ -169,7 +190,7 @@ export function SettingsPage({
       scrollRef.current.scrollTop = 0;
     }
     if (section === "appConfig") {
-      setActiveAppConfig(appConfigScrollTarget ?? firstAppConfig);
+      setActiveAppConfig(appConfigTarget ?? firstAppConfig);
     }
   }, [section]);
 
@@ -178,8 +199,7 @@ export function SettingsPage({
   const hasSettings = !!settings;
 
   useEffect(() => {
-    if (section !== "appConfig" || appConfigScrollTarget || !hasSettings)
-      return;
+    if (section !== "appConfig" || appConfigTarget || !hasSettings) return;
     const container = scrollRef.current;
     if (
       container &&
@@ -189,7 +209,7 @@ export function SettingsPage({
     ) {
       setActiveAppConfig(firstAppConfig);
     }
-  }, [section, appConfigScrollTarget, hasSettings, firstAppConfig]);
+  }, [section, appConfigTarget, hasSettings, firstAppConfig]);
 
   const scrollToAppConfig = useCallback(
     (targetApp: AppId, align: "nearest" | "top") => {

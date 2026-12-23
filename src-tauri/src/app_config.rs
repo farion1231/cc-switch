@@ -26,6 +26,8 @@ macro_rules! app_flags {
             #[serde(default)]
             pub copilot: bool,
             #[serde(default)]
+            pub liveagent: bool,
+            #[serde(default)]
             pub codebuddy: bool,
             #[serde(default)]
             pub zcode: bool,
@@ -51,7 +53,7 @@ macro_rules! app_flags {
 
         impl $name {
             /// [`Self::enabled_apps`] 的顺序：同步、移除都按它走，不要随意调整
-            const ORDER: [AppType; 17] = [
+            const ORDER: [AppType; 18] = [
                 AppType::Claude,
                 AppType::Codex,
                 AppType::Gemini,
@@ -61,6 +63,7 @@ macro_rules! app_flags {
                 AppType::Copilot,
                 AppType::Dsh,
                 AppType::Kimi,
+                AppType::LiveAgent,
                 AppType::WorkBuddy,
                 AppType::Codebuddy,
                 AppType::Mcode,
@@ -87,6 +90,7 @@ macro_rules! app_flags {
                     AppType::Agy => Some(&mut self.agy),
                     AppType::Copilot => Some(&mut self.copilot),
                     AppType::WorkBuddy => Some(&mut self.workbuddy),
+                    AppType::LiveAgent => Some(&mut self.liveagent),
                     AppType::Codebuddy => Some(&mut self.codebuddy),
                     AppType::ZCode => Some(&mut self.zcode),
                     AppType::Qoder => Some(&mut self.qoder),
@@ -96,7 +100,7 @@ macro_rules! app_flags {
 
             /// 检查指定应用是否启用
             pub fn is_enabled_for(&self, app: &AppType) -> bool {
-                // 只维护一张 `slot` 映射表；读取时复制 17 个 bool 换取不写第二张表
+                // 只维护一张 `slot` 映射表；读取时复制 18 个 bool 换取不写第二张表
                 self.clone().slot(app).is_some_and(|enabled| *enabled)
             }
 
@@ -337,6 +341,7 @@ pub enum AppType {
     Agy,
     Omp,
     Copilot,
+    LiveAgent,
     WorkBuddy,
     Codebuddy,
     ZCode,
@@ -509,6 +514,15 @@ impl AppType {
                 desktop_app: false,
                 restart_to_apply: false,
             },
+            AppType::LiveAgent => AppSpec {
+                id: "liveagent",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+                desktop_app: false,
+                restart_to_apply: false,
+            },
             AppType::WorkBuddy => AppSpec {
                 id: "workbuddy",
                 additive: true,
@@ -574,6 +588,7 @@ impl AppType {
             AppType::Agy => "Antigravity",
             AppType::Omp => "Oh My Pi",
             AppType::Copilot => "Copilot CLI",
+            AppType::LiveAgent => "LiveAgent",
             AppType::Codebuddy => "CodeBuddy CLI",
             AppType::ZCode => "ZCode",
             AppType::Qoder => "Qoder CLI",
@@ -581,7 +596,7 @@ impl AppType {
     }
 
     /// 所有应用，按默认顺序
-    pub const ALL: [AppType; 19] = [
+    pub const ALL: [AppType; 20] = [
         AppType::Claude,
         AppType::ClaudeDesktop,
         AppType::Codex,
@@ -597,6 +612,7 @@ impl AppType {
         AppType::Agy,
         AppType::Omp,
         AppType::Copilot,
+        AppType::LiveAgent,
         AppType::WorkBuddy,
         AppType::Codebuddy,
         AppType::ZCode,
@@ -664,13 +680,14 @@ impl FromStr for AppType {
                 Ok(AppType::Copilot)
             }
             "workbuddy" | "work-buddy" | "work_buddy" => Ok(AppType::WorkBuddy),
+            "liveagent" => Ok(AppType::LiveAgent),
             "codebuddy" | "codebuddy-code" | "codebuddy_code" => Ok(AppType::Codebuddy),
             "zcode" | "z-code" | "z_code" => Ok(AppType::ZCode),
             "qoder" | "qoder-cli" | "qodercli" => Ok(AppType::Qoder),
             other => Err(AppError::localized(
                 "unsupported_app",
-                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder。"),
-                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder."),
+                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, liveagent, codebuddy, zcode, qoder。"),
+                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, liveagent, codebuddy, zcode, qoder."),
             )),
         }
     }
@@ -1030,6 +1047,7 @@ impl MultiAppConfig {
             | AppType::Agy
             | AppType::Omp
             | AppType::Copilot
+            | AppType::LiveAgent
             | AppType::WorkBuddy
             | AppType::Codebuddy => return Ok(false),
         };
@@ -1084,6 +1102,7 @@ impl MultiAppConfig {
                 | AppType::Agy
                 | AppType::Omp
                 | AppType::Copilot
+                | AppType::LiveAgent
                 | AppType::WorkBuddy
                 | AppType::Codebuddy => continue, // Apps added after v3.6.x, skip
             };

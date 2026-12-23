@@ -46,6 +46,8 @@ fn reset_sources() -> SourceFixture {
     for var in [
         "CODEBUDDY_CONFIG_DIR",
         "DSH_HOME",
+        "LIVEAGENT_HOME",
+        "K_BRAIN_HOME",
         "KIMI_CODE_HOME",
         "MINIMAX_DATA_DIR",
         "MAVIS_DATA_DIR",

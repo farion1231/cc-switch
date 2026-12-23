@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 // 其余模型类型从 `session_manager::model` 引用
 pub use model::SessionMessage;
 use providers::{
-    agy, claude, codebuddy, codex, copilot, dsh, gemini, grokbuild, hermes, kimi, mcode, omp,
-    openclaw, opencode, pi, qoder, workbuddy, zcode,
+    agy, claude, codebuddy, codex, copilot, dsh, gemini, grokbuild, hermes, kimi, liveagent, mcode,
+    omp, openclaw, opencode, pi, qoder, workbuddy, zcode,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -97,7 +97,7 @@ pub(crate) struct SessionScan {
 pub(crate) fn scan_sessions_with_status() -> SessionScan {
     use providers::utils::ScanStatus;
     type Scanner = fn(&mut ScanStatus) -> Vec<SessionMeta>;
-    let scanners: [(&str, Scanner); 18] = [
+    let scanners: [(&str, Scanner); 19] = [
         ("codex", codex::scan_sessions_with_status),
         ("claude", claude::scan_sessions_with_status),
         ("opencode", opencode::scan_sessions_with_status),
@@ -109,6 +109,7 @@ pub(crate) fn scan_sessions_with_status() -> SessionScan {
         ("omp", omp::scan_sessions_with_status),
         ("mcode", mcode::scan_sessions_with_status),
         ("copilot", copilot::scan_sessions_with_status),
+        ("liveagent", liveagent::scan_sessions_with_status),
         // 国际版和国内版的会话都归在 qoder 下
         ("qoder", qoder::scan_sessions_with_status),
         // 以下来源的扫描还不报告读取失败，按完整处理
@@ -190,6 +191,7 @@ pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<Session
         "copilot" => copilot::load_messages(path),
         "codebuddy" => codebuddy::load_messages(path),
         "dsh" => dsh::load_messages(path),
+        "liveagent" => liveagent::load_messages(path),
         "workbuddy" => workbuddy::load_messages(path),
         "qoder" => qoder::load_messages(path),
         _ => Err(format!("Unsupported provider: {provider_id}")),
@@ -255,6 +257,12 @@ fn delete_session_source(
         // WorkBuddy 自己的会话列表在 workbuddy.db 和 sessions/ 里，只删 jsonl 会让它的索引失效。
         return Err(
             "Delete this session in WorkBuddy to keep its session list and history consistent"
+                .into(),
+        );
+    }
+    if provider_id == "liveagent" {
+        return Err(
+            "Delete this session in LiveAgent so its runtime state and history are removed together"
                 .into(),
         );
     }
@@ -346,6 +354,7 @@ fn provider_roots(provider_id: &str) -> Result<Vec<PathBuf>, String> {
         "kimi" => kimi::session_roots(),
         "codebuddy" => codebuddy::session_roots(),
         "dsh" => dsh::session_roots(),
+        "liveagent" => liveagent::session_roots(),
         "workbuddy" => workbuddy::session_roots(),
         "agy" => agy::session_roots(),
         "omp" => omp::session_roots(),

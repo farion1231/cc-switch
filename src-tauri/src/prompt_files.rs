@@ -47,6 +47,11 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         AppType::Omp => crate::omp_config::get_omp_agent_dir()?,
         // Copilot CLI 的个人指令是 `~/.copilot/copilot-instructions.md`（`copilot instruction list`）。
         AppType::Copilot => crate::copilot_config::copilot_dir(),
+        AppType::LiveAgent => {
+            return Err(AppError::InvalidInput(
+                "LiveAgent prompts are not managed by CC Switch".into(),
+            ))
+        }
         // WorkBuddy 桌面端关掉了引擎的 CODEBUDDY.md 注入（CODEBUDDY_DISABLE_SYSTEM_REMINDER_MD=1），
         // 用户级说明是当前账号目录下的 MEMORY.md（MemoryCollector 以 <user_instructions> 注入，
         // 每次最多 4000 字）。目录随登录的账号变，没登录时是数据目录本身。
@@ -72,6 +77,7 @@ pub fn prompt_file_path(app: &AppType) -> Result<PathBuf, AppError> {
         | AppType::Dsh
         | AppType::Omp => "AGENTS.md",
         AppType::Copilot => "copilot-instructions.md",
+        AppType::LiveAgent => unreachable!(),
         AppType::WorkBuddy => "MEMORY.md",
         AppType::ZCode | AppType::Qoder => "AGENTS.md",
         AppType::ClaudeDesktop => unreachable!("handled above"),
@@ -197,7 +203,8 @@ mod tests {
             .remove("QODER_CONFIG_DIR")
             .remove("QODERCN_CONFIG_DIR");
         for app in AppType::all() {
-            if matches!(app, AppType::ClaudeDesktop) {
+            // Claude Desktop 没有提示词文件；LiveAgent 的提示词不由 CC Switch 管理
+            if matches!(app, AppType::ClaudeDesktop | AppType::LiveAgent) {
                 assert!(prompt_dir(&app).is_err());
                 continue;
             }

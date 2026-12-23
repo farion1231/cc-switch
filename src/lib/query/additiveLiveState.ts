@@ -44,6 +44,11 @@ export async function refreshAdditiveLiveState(
     ]);
   } else if (app === "zcode") {
     await invalidateZcodeProviderCaches(queryClient);
+  } else if (app === "liveagent") {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["providers", app] }),
+      queryClient.invalidateQueries({ queryKey: ["liveagentSettings"] }),
+    ]);
   } else if (appHas(app, "additive")) {
     await queryClient.invalidateQueries({ queryKey: ["providers", app] });
   }

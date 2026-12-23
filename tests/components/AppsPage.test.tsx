@@ -39,6 +39,11 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       };
       mocks.getConfigStatus.mockResolvedValue({ exists: false, path: "" });
       mocks.isDesktopAppInstalled.mockResolvedValue(false);
+      mocks.liveagentStatus = {
+        installed: false,
+        configured: false,
+        configPath: "",
+      };
       const gate = deferred<void>();
       const [{ TOOL_NAMES }, { writeInstalledAppsCache }, { AppsPage }] =
         await Promise.all([
@@ -202,6 +207,29 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     expect(
       card("Claude Desktop").getByText("appsPage.desktopNotConnected"),
     ).toBeInTheDocument();
+  });
+
+  it("lists LiveAgent as a desktop app with its connection status", async () => {
+    mocks.liveagentStatus = {
+      installed: true,
+      configured: false,
+      configPath: "",
+    };
+    await renderApps();
+    expect(rowApps("appsPage.sectionInstalled")).toContain("liveagent");
+    expect(
+      card("LiveAgent").getByText("appsPage.desktopNotConnected"),
+    ).toBeInTheDocument();
+  });
+
+  it("puts LiveAgent under not installed when neither the app nor its data exist", async () => {
+    mocks.liveagentStatus = {
+      installed: false,
+      configured: false,
+      configPath: "",
+    };
+    await renderApps();
+    expect(rowApps("appsPage.sectionNotInstalled")).toContain("liveagent");
   });
 
   it("shows the verified npm package version even when the CLI cannot run", async () => {
@@ -394,6 +422,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     "grokbuild",
     "hermes",
     "kimi",
+    "liveagent",
     "mcode",
     "omp",
     "openclaw",
@@ -1047,6 +1076,7 @@ describe("AppsPage visibility column", () => {
           "agy",
           "omp",
           "copilot",
+          "liveagent",
           "workbuddy",
           "zcode",
           "qoder",

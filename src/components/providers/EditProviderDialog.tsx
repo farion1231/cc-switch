@@ -236,6 +236,7 @@ export function EditProviderDialog({
         appId === "dsh" ||
         appId === "omp" ||
         appId === "copilot" ||
+        appId === "liveagent" ||
         appId === "workbuddy" ||
         appId === "codebuddy" ||
         appId === "zcode"

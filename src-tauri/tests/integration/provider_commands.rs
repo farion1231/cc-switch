@@ -952,6 +952,7 @@ command = "say"
                 zcode: false,
                 qoder: false,
                 dsh: false,
+                liveagent: false,
                 workbuddy: false,
                 pi: false,
                 omp: false,

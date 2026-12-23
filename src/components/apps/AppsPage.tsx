@@ -45,6 +45,7 @@ import {
 } from "lucide-react";
 import { settingsApi, type AppId } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
+import { liveagentApi } from "@/lib/api/liveagent";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import type {
   DesktopAppStatus,
@@ -57,6 +58,7 @@ import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import {
   getDesktopAppStatus,
   isToolPresent,
+  LIVEAGENT_STATUS_QUERY_KEY,
   resolveCliInstalledStatus,
   useAppDisplayOrder,
   useWorkbuddyStatus,
@@ -125,16 +127,19 @@ import {
 } from "./useToolManagement";
 
 // WorkBuddy、ZCode 与 Claude Desktop 一样是桌面应用、自己负责更新，这里只管侧栏显示
+// LiveAgent 也是桌面应用，没有命令可装 / 升级，只显示接入状态和侧栏开关
 type Row =
   | { kind: "tool"; tool: ToolName }
   | { kind: "desktop" }
   | { kind: "workbuddy" }
-  | { kind: "zcode" };
+  | { kind: "zcode" }
+  | { kind: "liveagent" };
 
 const ROW_BY_APP = Object.fromEntries([
   ["claude-desktop", { kind: "desktop" }],
   ["workbuddy", { kind: "workbuddy" }],
   ["zcode", { kind: "zcode" }],
+  ["liveagent", { kind: "liveagent" }],
   ...TOOL_NAMES.map((tool) => [TOOL_APP_IDS[tool], { kind: "tool", tool }]),
 ]) as Record<AppId, Row>;
 
@@ -156,7 +161,9 @@ const rowKey = (row: Row): AppId =>
       ? "workbuddy"
       : row.kind === "zcode"
         ? "zcode"
-        : TOOL_APP_IDS[row.tool];
+        : row.kind === "liveagent"
+          ? "liveagent"
+          : TOOL_APP_IDS[row.tool];
 
 // 只上下拖，且停在本组的列表框里：列表框裁掉超出的部分，拖出去整行会看不见
 const verticalDragModifiers: Modifier[] = [
@@ -356,6 +363,11 @@ export function AppsPage() {
   const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
     queryKey: ["config-status", "zcode"],
     queryFn: () => getDesktopAppStatus("zcode"),
+    staleTime: 30_000,
+  });
+  const { data: liveagentStatus } = useQuery({
+    queryKey: LIVEAGENT_STATUS_QUERY_KEY,
+    queryFn: () => liveagentApi.getStatus(),
     staleTime: 30_000,
   });
   const {
@@ -640,7 +652,24 @@ export function AppsPage() {
     );
 
   const renderRow = (row: Row, section: RowSection["key"]) =>
-    row.kind === "zcode" ? (
+    row.kind === "liveagent" ? (
+      <AppRow
+        key="liveagent"
+        app="liveagent"
+        name={<span className="truncate">{APP_DISPLAY_NAME.liveagent}</span>}
+        version={
+          <span className="inline-flex items-center gap-1 text-caption text-fg-2">
+            {liveagentStatus?.configured
+              ? t("appsPage.desktopConnected")
+              : notConnectedLabel(section)}
+            <HelpTip title={APP_DISPLAY_NAME.liveagent} align="end">
+              {t("appsPage.liveagentHelp")}
+            </HelpTip>
+          </span>
+        }
+        visibility={visibilitySwitch("liveagent")}
+      />
+    ) : row.kind === "zcode" ? (
       <AppRow
         key="zcode"
         app="zcode"

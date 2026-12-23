@@ -44,6 +44,7 @@ mod linux_rpm_update;
 #[cfg(target_os = "linux")]
 mod linux_window_geometry;
 pub mod live;
+mod liveagent_config;
 #[cfg(target_os = "macos")]
 mod macos_tray_window;
 mod mcode_config;
@@ -1765,6 +1766,9 @@ pub fn run() {
             commands::use_qoder_account,
             commands::delete_qoder_account,
             commands::import_current_qoder_account,
+            commands::liveagent::get_liveagent_status,
+            commands::liveagent::get_liveagent_settings,
+            commands::liveagent::set_liveagent_default_model,
             commands::update_pi_provider_usage_script,
             commands::get_pi_session_discovery,
             // Oh My Pi native provider and session views

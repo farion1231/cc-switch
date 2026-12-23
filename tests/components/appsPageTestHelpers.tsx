@@ -50,6 +50,7 @@ const mocks = vi.hoisted(() => ({
   autoSaveSettings: vi.fn(async () => null),
   dragEndHandlers: [] as ((event: DragEndEvent) => void)[],
   desktopStatus: { supported: true, installed: true, configured: true },
+  liveagentStatus: { installed: true, configured: true, configPath: "" },
   agyDesktopStatus: {
     supported: true,
     installed: false,
@@ -69,6 +70,9 @@ vi.mock("@/lib/api/providers", () => ({
   providersApi: {
     getClaudeDesktopStatus: async () => mocks.desktopStatus,
   },
+}));
+vi.mock("@/lib/api/liveagent", () => ({
+  liveagentApi: { getStatus: async () => mocks.liveagentStatus },
 }));
 vi.mock("@/hooks/useSettings", () => ({
   useSettings: () => ({
@@ -283,6 +287,11 @@ beforeEach(() => {
     supported: true,
     installed: true,
     configured: true,
+  };
+  mocks.liveagentStatus = {
+    installed: true,
+    configured: true,
+    configPath: "",
   };
   mocks.agyDesktopStatus = {
     supported: true,

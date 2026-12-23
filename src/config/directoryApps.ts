@@ -186,11 +186,27 @@ export const directoryFieldForApp = (
   return DIRECTORY_APP[app].field;
 };
 
-// 编译期保证每个 AppId 都在 DIRECTORY_APPS 中有对应条目。
+/**
+ * 没有可改配置目录的应用：LiveAgent 的数据目录由 K-brain 自己按 `LIVEAGENT_HOME` /
+ * `K_BRAIN_HOME` / `~/.liveagent/data-dir.json` 决定，CC Switch 只跟随，不提供覆盖。
+ */
+const APPS_WITHOUT_DIRECTORY = [
+  "liveagent",
+] as const satisfies readonly AppId[];
+
+// 编译期保证除上面列出的应用外，每个 AppId 都在 DIRECTORY_APPS 中有对应条目。
 type _AssertAllAppsCovered =
-  Exclude<AppId, DirectoryAppId> extends never ? true : never;
+  Exclude<
+    AppId,
+    DirectoryAppId | (typeof APPS_WITHOUT_DIRECTORY)[number]
+  > extends never
+    ? true
+    : never;
 const _ALL_APPS_COVERED: _AssertAllAppsCovered = true;
 void _ALL_APPS_COVERED;
+
+export const isDirectoryAppId = (app: AppId): app is DirectoryAppId =>
+  !(APPS_WITHOUT_DIRECTORY as readonly AppId[]).includes(app);
 
 export const DIRECTORY_APP = Object.fromEntries(
   DIRECTORY_APPS.map((entry) => [entry.app, entry]),

@@ -7,6 +7,7 @@ import type {
   ToolInstallationReport,
 } from "@/lib/api/settings";
 import { providersApi } from "@/lib/api/providers";
+import { liveagentApi } from "@/lib/api/liveagent";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
 import { orderAppIds } from "@/config/appConfig";
 import { APP_IDS } from "@/config/appSpecs";
@@ -59,6 +60,9 @@ export function useWorkbuddyStatus(
     enabled,
   });
 }
+
+/** LiveAgent 的安装 / 接入状态（应用页与排序共用一份查询） */
+export const LIVEAGENT_STATUS_QUERY_KEY = ["liveagent-status"] as const;
 
 const INSTALLED_APPS_CACHE_KEY = "installed-apps";
 const INSTALLED_APPS_STORAGE_KEY = `cc-switch-cache:${INSTALLED_APPS_CACHE_KEY}`;
@@ -201,6 +205,7 @@ function resolveAppInstalledStatus(
     desktopInstalled: boolean | null;
     workbuddyInstalled: boolean | null;
     zcodeInstalled: boolean | null;
+    liveagentInstalled: boolean | null;
     agyDesktopInstalled: boolean | null;
     dshDesktopInstalled: boolean | null;
   },
@@ -208,6 +213,7 @@ function resolveAppInstalledStatus(
   if (app === "claude-desktop") return ctx.desktopInstalled;
   if (app === "workbuddy") return ctx.workbuddyInstalled;
   if (app === "zcode") return ctx.zcodeInstalled;
+  if (app === "liveagent") return ctx.liveagentInstalled;
 
   const tool: ToolName | undefined =
     app === "qoder" ? ctx.qoderTool : CLI_TOOL_BY_APP[app];
@@ -294,6 +300,21 @@ export function useAppDisplayOrder(
     enabled: inTauri,
   });
 
+  const { data: liveagentStatus, isPending: isLiveagentStatusPending } =
+    useQuery({
+      queryKey: LIVEAGENT_STATUS_QUERY_KEY,
+      queryFn: () =>
+        typeof liveagentApi?.getStatus === "function"
+          ? liveagentApi.getStatus()
+          : Promise.resolve({
+              installed: false,
+              configured: false,
+              configPath: "",
+            }),
+      staleTime: 30_000,
+      enabled: inTauri,
+    });
+
   const { data: officialClaude, isPending: isOfficialClaudePending } = useQuery(
     {
       queryKey: ["official-claude-desktop-installation"],
@@ -359,6 +380,12 @@ export function useAppDisplayOrder(
       : !inTauri || isZcodeStatusPending
         ? null
         : false;
+  const liveagentInstalled =
+    liveagentStatus !== undefined
+      ? Boolean(liveagentStatus.installed)
+      : !inTauri || isLiveagentStatusPending
+        ? null
+        : false;
   const agyDesktopInstalled =
     agyDesktopStatus !== undefined
       ? Boolean(agyDesktopStatus.installed)
@@ -383,6 +410,7 @@ export function useAppDisplayOrder(
         desktopInstalled,
         workbuddyInstalled,
         zcodeInstalled,
+        liveagentInstalled,
         agyDesktopInstalled,
         dshDesktopInstalled,
       });
@@ -394,6 +422,7 @@ export function useAppDisplayOrder(
     desktopInstalled,
     dshDesktopInstalled,
     installReports,
+    liveagentInstalled,
     overviews,
     qoderTool,
     toolVersionByName,

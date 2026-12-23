@@ -14,11 +14,15 @@ import { SettingsPage } from "@/components/settings/SettingsPage";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { orderAppIds } from "@/config/appConfig";
 import { APP_IDS } from "@/config/appSpecs";
+import { isDirectoryAppId } from "@/config/directoryApps";
 import { writeInstalledAppsCache } from "@/hooks/useAppDisplayOrder";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const toastSuccessMock = vi.fn();
 const toastErrorMock = vi.fn();
+
+// LiveAgent 没有可改的配置目录，应用配置页不列它
+const CONFIG_APP_IDS = APP_IDS.filter(isDirectoryAppId);
 
 vi.mock("sonner", () => ({
   toast: {
@@ -310,7 +314,7 @@ describe("SettingsPage", () => {
       'section[id^="app-config-"]',
     );
     expect(Array.from(appSections).map((el) => el.id)).toEqual(
-      APP_IDS.map((id) => `app-config-${id}`),
+      CONFIG_APP_IDS.map((id) => `app-config-${id}`),
     );
     const copilotSection = container.querySelector("#app-config-copilot");
     expect(copilotSection).not.toBeNull();
@@ -529,10 +533,10 @@ describe("SettingsPage", () => {
       const buttons = within(nav).getAllByRole("button");
       expect(
         buttons.map((button) => button.getAttribute("data-app-nav")),
-      ).toEqual(APP_IDS);
+      ).toEqual(CONFIG_APP_IDS);
       expect(
         buttons.map((button) => button.getAttribute("aria-label")),
-      ).toEqual(APP_IDS.map((id) => APP_DISPLAY_NAME[id]));
+      ).toEqual(CONFIG_APP_IDS.map((id) => APP_DISPLAY_NAME[id]));
       expect(buttons[0]).toHaveAttribute("aria-current", "location");
       expect(buttons[1]).not.toHaveAttribute("aria-current");
     });
@@ -629,7 +633,7 @@ describe("SettingsPage", () => {
       );
 
       // Simulate sections positioned so codex crosses the 64px top threshold
-      APP_IDS.forEach((id, idx) => {
+      CONFIG_APP_IDS.forEach((id, idx) => {
         const el = view.container.querySelector<HTMLElement>(
           `#app-config-${id}`,
         )!;
@@ -656,7 +660,7 @@ describe("SettingsPage", () => {
       );
 
       // Scroll to bottom -> selects the last app
-      const lastApp = APP_IDS[APP_IDS.length - 1];
+      const lastApp = CONFIG_APP_IDS[CONFIG_APP_IDS.length - 1];
       container.scrollTop = 1500;
       fireEvent.scroll(container);
       act(() => {
@@ -705,7 +709,9 @@ describe("SettingsPage", () => {
       });
       const { container } = renderSettingsPage({ section: "appConfig" });
 
-      const expectedBaseOrder = orderAppIds(["pi", "codex", "claude"]);
+      const expectedBaseOrder = orderAppIds(["pi", "codex", "claude"]).filter(
+        isDirectoryAppId,
+      );
       const expectedOrder = [
         ...expectedBaseOrder.filter((id) => installedMap[id]),
         ...expectedBaseOrder.filter((id) => !installedMap[id]),

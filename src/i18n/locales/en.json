@@ -1374,7 +1374,8 @@
     "workbuddy": "WorkBuddy",
     "agy": "Antigravity",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "liveagent": "LiveAgent"
   },
   "mcode": {
     "empty": {
@@ -1698,6 +1699,7 @@
     "selectSessionLabel": "Select {{title}}",
     "agyDeleteHint": "Delete this session in Antigravity to also remove its runtime state",
     "mcodeDeleteHint": "Delete it in MiniMax Code",
+    "liveagentDeleteHint": "Delete this session in LiveAgent to also remove its runtime state",
     "codebuddyDeleteHint": "Manage this session in CodeBuddy: background jobs, teammates and file history refer to its transcript",
     "zcodeDeleteHint": "Delete this session in ZCode so its history and usage records stay consistent",
     "openclawDeleteHint": "Delete this session in OpenClaw so its database and archives stay consistent",
@@ -4666,6 +4668,7 @@
     "columnVersion": "Version",
     "columnVisible": "Show",
     "visibleHelp": "When off, the app no longer appears in the sidebar, the tray menu, the MCP / Skills app columns, or the app pickers on Prompts and Sessions. It is only hidden: its providers, MCP servers and other settings stay, and its own config files are left untouched.",
+    "liveagentHelp": "LiveAgent is a desktop app and can't be installed or upgraded here. CC Switch manages its providers, MCP servers and Skills through its config.json.",
     "desktopHelp": "Use Install to see the available methods for Claude Desktop. CC Switch connects to it through its config file.",
     "workbuddyHelp": "WorkBuddy is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through the selected edition's config file (~/.workbuddy/models.json or ~/.workbuddy-ai/models.json).",
     "agyDesktopHelp": "Antigravity Desktop updates itself and can't be installed or uninstalled here. It shares MCP, Skills, and prompts under ~/.gemini/config with Antigravity CLI, and shares the same Antigravity entry in the sidebar, which the switch on the Antigravity CLI row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
@@ -5918,6 +5921,45 @@
     "installFailed": "Update installation failed",
     "downloadingInline": "Downloading the new version in the background…",
     "downloadedInline": "Downloaded"
+  },
+  "liveagent": {
+    "modelApi": "API protocol (override)",
+    "modelApiInherit": "Same as provider",
+    "noModelsTyped": "LiveAgent loads models for the built-in {{type}} type at runtime. Fetch the list from /v1/models and add models here to make one the default.",
+    "sampling": {
+      "temperature": "Temperature",
+      "top_p": "Top P",
+      "unset": "Not set (model default)"
+    },
+    "apiHint": {
+      "completions": "Most common: the OpenAI-compatible API (/v1/chat/completions). Pick this for most relays and third-party models.",
+      "responses": "OpenAI's newer Responses API (/v1/responses), for OpenAI itself or services that explicitly support it.",
+      "anthropic": "Claude's native API (/v1/messages), for Anthropic or Claude-compatible relays.",
+      "google": "Gemini's native API, for Google AI Studio API keys.",
+      "fromType": "LiveAgent chooses the API from the provider type."
+    },
+    "noModels": "No models yet. Fetch the list from /v1/models or add one manually.",
+    "toggleModelDetails": "Show or hide details for {{model}}",
+    "enableModel": "Enable model {{model}}",
+    "reasoning": "Supports extended thinking",
+    "imageInput": "Supports image input",
+    "restartRequired": "Quit LiveAgent before changing models or MCP servers (a running LiveAgent overwrites these changes), then start it again to apply them. Project-specific Skill settings remain managed by LiveAgent.",
+    "apiFromType": "Automatic from type ({{type}})",
+    "providerKey": "Provider key",
+    "duplicateKey": "This provider key already exists",
+    "api": "API protocol",
+    "baseUrl": "API base URL",
+    "apiKey": "API key or secret reference",
+    "models": "Models",
+    "addModel": "Add model",
+    "modelId": "Model ID",
+    "modelName": "Display name",
+    "removeModel": "Remove model {{model}}",
+    "contextWindow": "Context window",
+    "maxTokens": "Maximum output tokens",
+    "enabled": "Enable model",
+    "advanced": "Advanced JSON configuration",
+    "validationHint": "Enter a name, unique key, API URL, credential and valid models. Model IDs must be unique."
   },
   "unreadableEntry": {
     "title": "“{{name}}” can't be read",

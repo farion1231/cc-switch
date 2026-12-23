@@ -1106,6 +1106,7 @@ describe("UnifiedSkillsPanel", () => {
           workbuddy: false,
           agy: false,
           copilot: false,
+          liveagent: false,
           zcode: true,
           qoder: false,
         },

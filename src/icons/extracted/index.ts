@@ -54,6 +54,7 @@ import _subrouter from "./subrouter.svg?url";
 import _sudocode from "./sudocode.png";
 import _sudocodeUs from "./sudocode-us.png";
 import _teamorouter from "./TeamoRouter-icon-dark.png";
+import _liveagent from "./liveagent.png";
 import _xingchenagi from "./xingchenagi.png";
 import _tuzi from "./tuzi.png";
 import _unity2 from "./unity2.png";
@@ -224,6 +225,7 @@ export const iconUrls: Record<string, string> = {
   fastaitoken: _fastaitoken,
   apione: _apione,
   teamorouter: _teamorouter,
+  liveagent: _liveagent,
   xingchenagi: _xingchenagi,
   tuzi: _tuzi,
   unity2: _unity2,

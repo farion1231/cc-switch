@@ -241,6 +241,7 @@ export type AppType =
   | "agy"
   | "omp"
   | "copilot"
+  | "liveagent"
   | "workbuddy"
   | "codebuddy"
   | "zcode"
@@ -261,6 +262,7 @@ export const KNOWN_APP_TYPES: ReadonlyArray<AppType> = [
   "agy",
   "omp",
   "copilot",
+  "liveagent",
   "workbuddy",
   "codebuddy",
   "zcode",
@@ -286,6 +288,7 @@ const PARTIAL_CACHE_WRITE_APP_TYPES: ReadonlySet<string> = new Set([
   "mcode",
   "kimi",
   "workbuddy",
+  "liveagent",
   "codebuddy",
 ]);
 

@@ -135,6 +135,15 @@
     "restartToApply": false
   },
   {
+    "id": "liveagent",
+    "additive": true,
+    "localProxy": false,
+    "routeMode": false,
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
+  },
+  {
     "id": "workbuddy",
     "additive": true,
     "localProxy": false,

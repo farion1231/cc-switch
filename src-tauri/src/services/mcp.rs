@@ -39,7 +39,7 @@ pub struct McpDiscoveryResult {
 /// 从应用导入 MCP 的范围和顺序，导入和发现共用这一张表。
 /// 新应用支持 MCP 时加在这里，再在 `import_from_app` / `discover_from_app` 的 match 里各补一支
 /// （两处都不写兜底分支，漏写编译不过）。
-const MCP_IMPORT_APPS: [AppType; 17] = [
+const MCP_IMPORT_APPS: [AppType; 18] = [
     AppType::Claude,
     AppType::Codex,
     AppType::Gemini,
@@ -52,6 +52,7 @@ const MCP_IMPORT_APPS: [AppType; 17] = [
     AppType::Dsh,
     AppType::WorkBuddy,
     AppType::Agy,
+    AppType::LiveAgent,
     AppType::Pi,
     AppType::Omp,
     AppType::Copilot,
@@ -71,6 +72,7 @@ fn commits_with_db(app: &AppType) -> bool {
             | AppType::Dsh
             | AppType::Omp
             | AppType::Copilot
+            | AppType::LiveAgent
             | AppType::Codebuddy
             | AppType::WorkBuddy
             | AppType::ZCode
@@ -138,6 +140,7 @@ impl McpService {
             AppType::Pi => return mcp::pi::discover_ids(managed),
             AppType::Omp => return mcp::omp::discover_ids(),
             AppType::Copilot => return mcp::copilot::discover_ids(),
+            AppType::LiveAgent => return mcp::liveagent::discover_ids(),
             AppType::Codebuddy => return mcp::codebuddy::discover_ids(),
             AppType::Qoder => return mcp::qoder::discover_ids(),
             AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(Vec::new()),
@@ -173,6 +176,19 @@ impl McpService {
             .map(|s| s.apps.clone())
             .unwrap_or_default();
 
+        let save_with_liveagent = || {
+            if server.apps.liveagent || prev_apps.liveagent {
+                mcp::liveagent::sync_and_commit(
+                    &server.id,
+                    mcp::liveagent::Change::from_enabled(
+                        server.apps.liveagent.then_some(&server.server),
+                    ),
+                    || state.db.save_mcp_server(&server),
+                )
+            } else {
+                state.db.save_mcp_server(&server)
+            }
+        };
         // Keep our disabled OMP tombstone in step with edits while the checkbox is off.
         let managed_omp = server.apps.omp
             || prev_apps.omp
@@ -185,10 +201,10 @@ impl McpService {
                 mcp::copilot::sync_and_commit(
                     &server.id,
                     server.apps.copilot.then_some(&server.server),
-                    || state.db.save_mcp_server(&server),
+                    save_with_liveagent,
                 )
             } else {
-                state.db.save_mcp_server(&server)
+                save_with_liveagent()
             }
         };
         let save_with_omp = || {
@@ -332,11 +348,20 @@ impl McpService {
         let server = state.db.get_mcp_server_rows()?.readable.shift_remove(id);
 
         if let Some(server) = server {
+            let delete_with_liveagent = || {
+                if server.apps.liveagent {
+                    mcp::liveagent::sync_and_commit(id, mcp::liveagent::Change::Remove, || {
+                        state.db.delete_mcp_server(id)
+                    })
+                } else {
+                    state.db.delete_mcp_server(id)
+                }
+            };
             let delete_with_copilot = || {
                 if server.apps.copilot {
-                    mcp::copilot::delete_and_commit(id, || state.db.delete_mcp_server(id))
+                    mcp::copilot::delete_and_commit(id, delete_with_liveagent)
                 } else {
-                    mcp::copilot::forget_options_and_commit(id, || state.db.delete_mcp_server(id))
+                    mcp::copilot::forget_options_and_commit(id, delete_with_liveagent)
                 }
             };
             let delete_with_workbuddy = || {
@@ -418,6 +443,13 @@ impl McpService {
             }
             // A false agy flag carries no ownership history. Even an identical disabled
             // native entry may belong to the user; leave it intact without proof of ownership.
+            if !server.apps.liveagent {
+                if let Err(err) =
+                    mcp::liveagent::remove_if_managed_and_commit(id, &server.server, || Ok(()))
+                {
+                    log::warn!("Could not clean disabled LiveAgent MCP entry: {err}");
+                }
+            }
             if !server.apps.pi {
                 // 取消勾选只在 Pi 里禁用、条目还留着：服务器删了就一并清掉（尽力而为）
                 if let Err(err) = mcp::pi::remove_disabled_if_managed(id, &server.server) {
@@ -468,7 +500,13 @@ impl McpService {
                         .db
                         .update_mcp_server_app_enabled(server_id, &app, enabled)
                 };
-                if app == AppType::Agy {
+                if app == AppType::LiveAgent {
+                    mcp::liveagent::sync_and_commit(
+                        server_id,
+                        mcp::liveagent::Change::from_enabled(spec),
+                        commit,
+                    )?;
+                } else if app == AppType::Agy {
                     mcp::agy::sync_and_commit(
                         server_id,
                         mcp::agy::AgyChange::from_enabled(spec),
@@ -568,6 +606,9 @@ impl McpService {
             AppType::Hermes => {
                 mcp::sync_single_server_to_hermes(&server.id, &server.server)?;
             }
+            AppType::LiveAgent => {
+                mcp::liveagent::sync(&server.id, mcp::liveagent::Change::Enable(&server.server))?
+            }
             AppType::Mcode => mcp::mcode::sync(&server.id, Some(&server.server))?,
             AppType::Kimi => mcp::kimi::sync(&server.id, Some(&server.server))?,
             AppType::Dsh => mcp::dsh::sync(&server.id, Some(&server.server))?,
@@ -619,6 +660,7 @@ impl McpService {
             AppType::Hermes => {
                 mcp::remove_server_from_hermes(id)?;
             }
+            AppType::LiveAgent => mcp::liveagent::sync(id, mcp::liveagent::Change::Disable)?,
             AppType::Mcode => mcp::mcode::sync(id, None)?,
             AppType::Kimi => mcp::kimi::sync(id, None)?,
             AppType::Dsh => mcp::dsh::sync(id, None)?,
@@ -794,6 +836,7 @@ impl McpService {
             AppType::Pi => return mcp::pi::import(state, selection),
             AppType::Omp => return mcp::omp::import(state, selection),
             AppType::Copilot => return mcp::copilot::import(state, selection),
+            AppType::LiveAgent => return mcp::liveagent::import(state, selection),
             AppType::Codebuddy => return mcp::codebuddy::import(state, selection),
             AppType::Qoder => return mcp::qoder::import(state, selection),
             AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(0),
