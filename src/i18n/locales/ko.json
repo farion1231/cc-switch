@@ -4697,6 +4697,7 @@
     "repairInstallation": "복구",
     "installVerificationIncomplete": "설치 결과를 확인할 수 없음",
     "installSourceUnverified": "{{path}}에서 실행 가능한 CLI를 찾았지만 설치 출처를 확인할 수 없습니다.",
+    "codexPlatformPackageUnavailable": "현재 npm 레지스트리에 이 플랫폼용 Codex 패키지가 아직 없어 기존 버전을 유지했습니다. 나중에 다시 시도하세요.",
     "installUpdateUnverified": "업데이트 후 {{path}}의 설치를 확인하지 못했습니다.",
     "installVersionUnchanged": "{{path}}에서 계속 {{version}} 버전을 보고합니다.",
     "notRunnable": "실행할 수 없습니다",

@@ -796,6 +796,14 @@ fn checked_update_command(
             return Err("The installation changed or needs review. Check the installed versions and confirm the update again.".to_string());
         }
     }
+    if tool == "codex" {
+        if let Some(plan) = default_install(installs)
+            .filter(|i| i.runnable)
+            .and_then(|i| plan_selected_tool_update(tool, i))
+        {
+            tool_node_requirement::check_codex_platform_package(&plan)?;
+        }
+    }
     Ok(command)
 }
 
@@ -2718,20 +2726,23 @@ fn probe_pnpm_path(
     prepend_search_dir_to_path(pnpm_dir, &base_path)
 }
 
-fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
+pub(super) fn manager_probe_command(
+    manager: &Path,
+    args: &[&str],
+) -> Option<std::process::Command> {
     use std::process::Stdio;
-    let pnpm_dir = pnpm.parent()?;
+    let dir = manager.parent()?;
     #[cfg(not(target_os = "windows"))]
     let mut cmd = {
         let login_env = cached_login_shell_env();
         let inherited = effective_path_os().unwrap_or_default();
         let path = probe_pnpm_path(
-            pnpm_dir,
+            dir,
             &inherited,
             login_env.and_then(|env| env.path.as_deref()),
         );
-        let mut cmd = std::process::Command::new(pnpm);
-        cmd.arg("--version")
+        let mut cmd = std::process::Command::new(manager);
+        cmd.args(args)
             .env("PATH", path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -2746,20 +2757,25 @@ fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
     let mut cmd = {
         let path = format!(
             "{};{}",
-            windows_shell_compatible_path(pnpm_dir).display(),
+            windows_shell_compatible_path(dir).display(),
             effective_path_string()
         );
-        let mut cmd = build_windows_tool_command(pnpm, &["--version"], &path);
+        let mut cmd = build_windows_tool_command(manager, args, &path);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         cmd
     };
-    cmd.env("COREPACK_ENABLE_NETWORK", "0");
     let home = crate::config::get_home_dir();
     if home.is_dir() {
         cmd.current_dir(home);
     }
+    Some(cmd)
+}
+
+fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
+    let mut cmd = manager_probe_command(pnpm, &["--version"])?;
+    cmd.env("COREPACK_ENABLE_NETWORK", "0");
     let child = cmd.spawn().ok()?;
     let output = wait_child_output(
         child,
@@ -5131,6 +5147,90 @@ mod tests {
                 is_path_default: true,
                 real: Path::new(path).to_path_buf(),
             }
+        }
+
+        fn codex_npm_install(subdir: &str) -> (tempfile::TempDir, PathBuf, ToolInstallation) {
+            let (dir, bin, launcher) = setup_sibling(subdir, "codex.cmd", &["npm.cmd"]);
+            let package = bin.join("node_modules/@openai/codex");
+            std::fs::create_dir_all(&package).unwrap();
+            std::fs::write(
+                package.join("package.json"),
+                r#"{"name":"@openai/codex","version":"1.0.0"}"#,
+            )
+            .unwrap();
+            std::fs::write(
+                &launcher,
+                "@rem node_modules/@openai/codex/bin/codex.js\r\n@echo codex-cli 1.0.0\r\n",
+            )
+            .unwrap();
+            (dir, bin, tool_install(&launcher))
+        }
+
+        #[test]
+        fn codex_npm_update_waits_for_the_platform_package() {
+            let (_dir, bin, install) = codex_npm_install("nvm/Node 测试");
+            std::fs::write(bin.join("npm.cmd"), concat!(
+                "@echo off\r\n",
+                "if not \"%~1\"==\"view\" exit /b 2\r\n",
+                "if \"%~2\"==\"@openai/codex@latest\" (\r\n",
+                "echo {\"@openai/codex-win32-x64\":\"npm:@openai/codex@2.0.0-platform\",\"@openai/codex-win32-arm64\":\"npm:@openai/codex@2.0.0-platform\"}\r\n",
+                "exit /b 0\r\n)\r\n",
+                "if not \"%~2\"==\"@openai/codex@2.0.0-platform\" exit /b 3\r\n",
+                "echo {\"error\":{\"code\":\"E404\"}}\r\nexit /b 1\r\n"
+            )).unwrap();
+            let error =
+                checked_update_command("codex", std::slice::from_ref(&install), None).unwrap_err();
+            assert_eq!(error, "CODEX_PLATFORM_PACKAGE_UNAVAILABLE");
+            // Failure to reach the registry must leave the original command available.
+            std::fs::write(
+                bin.join("npm.cmd"),
+                "@echo {\"error\":{\"code\":\"ENOTFOUND\"}}\r\n@exit /b 1\r\n",
+            )
+            .unwrap();
+            assert!(checked_update_command("codex", &[install], None).is_ok());
+        }
+
+        #[test]
+        fn codex_npm_update_checks_both_specs_with_the_selected_prefix() {
+            let (_a, default_bin, default) = codex_npm_install("default");
+            let (_b, bin, mut selected) = codex_npm_install(r"nvm\Node 测试");
+            selected.is_path_default = false;
+            let plan =
+                plan_selected_tool_update_for_version("codex", &selected, Some("2.0.0")).unwrap();
+            let plan = matching_tool_update_plan("codex", &[default, selected], &plan).unwrap();
+            std::fs::write(default_bin.join("npm.cmd"), "@echo called>\"%~dp0called\"").unwrap();
+            // Simulate two registries: only the selected prefix lacks the platform version.
+            std::fs::write(bin.join("npm.cmd"), concat!(
+                "@echo off\r\n",
+                "if not \"%~1\"==\"view\" exit /b 2\r\n",
+                "set \"query=%~2 %~3\"\r\n",
+                "set \"registry=default\"\r\n",
+                ":options\r\n",
+                "if \"%~1\"==\"\" goto respond\r\n",
+                "if \"%~1\"==\"--prefix\" if /i \"%~f2\\\"==\"%~dp0\" set \"registry=selected\"\r\n",
+                "shift /1\r\ngoto options\r\n",
+                ":respond\r\n",
+                "echo %registry% %query%>>\"%~dp0queries\"\r\n",
+                "if \"%query%\"==\"@openai/codex@2.0.0 optionalDependencies\" (\r\n",
+                "echo {\"@openai/codex-win32-x64\":\"npm:@openai/codex@2.0.0-win32\",\"@openai/codex-win32-arm64\":\"npm:@openai/codex@2.0.0-win32\"}\r\n",
+                "exit /b 0\r\n)\r\n",
+                "if \"%registry%\"==\"selected\" (\r\n",
+                "echo {\"error\":{\"code\":\"E404\"}}\r\nexit /b 1\r\n)\r\n",
+                "echo \"2.0.0-win32\"\r\n"
+            )).unwrap();
+            let result = tool_node_requirement::check_codex_platform_package(&plan);
+            assert!(!default_bin.join("called").exists());
+            assert_eq!(
+                std::fs::read_to_string(bin.join("queries"))
+                    .unwrap()
+                    .lines()
+                    .collect::<Vec<_>>(),
+                [
+                    "selected @openai/codex@2.0.0 optionalDependencies",
+                    "selected @openai/codex@2.0.0-win32 version"
+                ]
+            );
+            assert_eq!(result.unwrap_err(), "CODEX_PLATFORM_PACKAGE_UNAVAILABLE");
         }
 
         /// #9789：scoop 渠道必须走 `scoop update <app>`。app 名取自 `.shim` 的真身路径

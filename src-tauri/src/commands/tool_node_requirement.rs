@@ -156,6 +156,99 @@ pub(super) async fn ensure_update_node(tool: &str) -> Result<(), String> {
     }
 }
 
+/// npm can report success even when a platform binary is missing. Only a
+/// definite registry miss should block the update; probe failures are advisory.
+pub(super) fn check_codex_platform_package(plan: &ToolUpdatePlan) -> Result<(), String> {
+    // A broken installation has no probed version and uses the existing repair flow.
+    if plan.tool != "codex" || plan.source != "npm" || plan.version.is_none() {
+        return Ok(());
+    }
+    if platform_package_missing(plan) == Some(true) {
+        return Err("CODEX_PLATFORM_PACKAGE_UNAVAILABLE".into());
+    }
+    Ok(())
+}
+
+fn platform_package_missing(plan: &ToolUpdatePlan) -> Option<bool> {
+    let launcher = Path::new(&plan.path);
+    let npm = selected_npm_executable(launcher)?;
+    // Match npm install -g --prefix: each prefix can have its own registry in etc/npmrc.
+    let (prefix, _) = npm_global_package(
+        &plan.tool,
+        launcher,
+        Path::new(&plan.real_path),
+        cfg!(target_os = "windows"),
+    )?;
+    #[cfg(target_os = "windows")]
+    let prefix = windows_shell_compatible_path(&prefix);
+    let prefix = prefix.to_str()?;
+    let deadline = CommandDeadline::for_install_probe(None);
+    let view = |spec: &str, field: &str| {
+        let args = [
+            "view",
+            spec,
+            field,
+            "--json",
+            "--global",
+            "--prefix",
+            prefix,
+            "--prefer-online",
+            "--fetch-retries=0",
+        ];
+        let mut cmd = manager_probe_command(&npm, &args)?;
+        crate::services::claude_account::login::apply_global_proxy_env(&mut cmd);
+        #[cfg(target_os = "windows")]
+        apply_windows_system_proxy_env(&mut cmd);
+        wait_child_output(cmd.spawn().ok()?, deadline).ok()
+    };
+    let package = tool_spec("codex").npm_package?;
+    let target = plan.target_version.as_deref().unwrap_or("latest");
+    let manifest = view(&format!("{package}@{target}"), "optionalDependencies")?;
+    if !manifest.status.success() {
+        return None;
+    }
+    let deps = serde_json::from_slice(&manifest.stdout).ok()?;
+    let spec = codex_platform_spec(&deps, std::env::consts::OS, std::env::consts::ARCH)?;
+    let output = view(&spec, "version")?;
+    Some(
+        !output.status.success()
+            && (npm_not_found(&output.stdout) || npm_not_found(&output.stderr)),
+    )
+}
+
+fn npm_not_found(bytes: &[u8]) -> bool {
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return false;
+    };
+    matches!(json["error"]["code"].as_str(), Some("E404" | "ETARGET"))
+}
+
+fn codex_platform_spec(deps: &serde_json::Value, os: &str, arch: &str) -> Option<String> {
+    let os = match os {
+        "windows" => "win32",
+        "macos" => "darwin",
+        "linux" => "linux",
+        _ => return None,
+    };
+    let arch = match arch {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        _ => return None,
+    };
+    let key = format!("{}-{os}-{arch}", tool_spec("codex").npm_package?);
+    let dep = deps.get(&key)?.as_str()?;
+    // The dependency key can be an alias for a version of the main package.
+    let (name, version) = match dep.strip_prefix("npm:") {
+        Some(alias) => alias.rsplit_once('@')?,
+        None => (key.as_str(), dep),
+    };
+    let spec = format!("{name}@{version}");
+    (name.starts_with("@openai/")
+        && is_safe_tool_command_arg(&spec)
+        && parse_semver(version).is_some())
+    .then_some(spec)
+}
+
 fn push_unique_dir(dirs: &mut Vec<PathBuf>, dir: Option<PathBuf>) {
     if let Some(dir) = dir.filter(|d| !d.as_os_str().is_empty()) {
         if !dirs.iter().any(|existing| existing == &dir) {
@@ -438,6 +531,58 @@ fn comparator(op: &str, parts: &[u64]) -> Option<Vec<Bound>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_platform_dependency_uses_the_published_alias_or_exact_version() {
+        for (os, platform) in [
+            ("windows", "win32"),
+            ("macos", "darwin"),
+            ("linux", "linux"),
+        ] {
+            for (arch, cpu) in [("x86_64", "x64"), ("aarch64", "arm64")] {
+                let key = format!("@openai/codex-{platform}-{cpu}");
+                let deps = serde_json::json!({(key.clone()): "npm:@openai/codex@2.0.0-other"});
+                assert_eq!(
+                    codex_platform_spec(&deps, os, arch).as_deref(),
+                    Some("@openai/codex@2.0.0-other")
+                );
+                let deps = serde_json::json!({(key.clone()): "3.0.0"});
+                assert_eq!(
+                    codex_platform_spec(&deps, os, arch),
+                    Some(format!("{key}@3.0.0"))
+                );
+            }
+        }
+        for value in [
+            "latest",
+            "^1.0.0",
+            "npm:@openai/codex@2.0.0-x&echo",
+            "file:local",
+        ] {
+            let deps = serde_json::json!({"@openai/codex-linux-x64": value});
+            assert_eq!(codex_platform_spec(&deps, "linux", "x86_64"), None);
+        }
+    }
+
+    #[test]
+    fn codex_platform_check_only_blocks_definite_registry_misses() {
+        for code in [
+            "E404",
+            "ETARGET",
+            "ETIMEDOUT",
+            "ENOTFOUND",
+            "ECONNRESET",
+            "E401",
+            "E503",
+        ] {
+            let json = serde_json::json!({"error":{"code":code}});
+            assert_eq!(
+                npm_not_found(json.to_string().as_bytes()),
+                matches!(code, "E404" | "ETARGET")
+            );
+        }
+        assert!(!npm_not_found(b"unstructured error 404"));
+    }
 
     #[cfg(unix)]
     #[test]
