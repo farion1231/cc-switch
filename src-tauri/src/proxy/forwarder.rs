@@ -1582,8 +1582,8 @@ impl RequestForwarder {
         let mut quota_request = None;
 
         if codex_official_auth_passthrough {
-            // 暂停使用官方登录时 Codex 带的是占位 Key，没有官方凭据可透传：本地拒绝并说明
-            // 怎么恢复，不发往上游。
+            // 暂停期间旧 openai 会话仍可能带登录。无论客户端带的是登录还是占位 Key，
+            // 都在本地拒绝官方请求，不发往上游。
             if crate::settings::codex_proxy_without_official_login() {
                 return Err(ProxyError::CodexOfficialLoginPaused);
             }

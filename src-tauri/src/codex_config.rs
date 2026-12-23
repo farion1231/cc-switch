@@ -3591,9 +3591,25 @@ pub(crate) enum CodexStackRoute<'a> {
 /// 第三方路由那家的行也写这个值：否则在它和 Stack 行之间切换都要先用上一家压缩，上一家
 /// 不可用（额度用完）时压缩失败，而自定义供应商不会改用当前模型重试，会话从此每轮都卡在
 /// 上一家（#8485）。代价是加进第一家、移除最后一家时，路由上原本带值的会话会用路由那家
-/// 自己的模型压缩一次。官方路由的原生行不改：失败时 Codex 会改用当前模型重试，官方的
-/// 压缩语义也要保留。
+/// 自己的模型压缩一次。官方路由的原生行不改，同名且兼容的镜像见
+/// [`shares_native_history`]。
 const CODEX_STACK_COMP_HASH: &str = "cc-switch";
+
+/// 官方路由下，原生 Responses 镜像原本就带着官方的压缩标识。两端都确认为同一套
+/// code mode 时保留它，否则暂停官方登录后，切到镜像仍会先用已停用的官方模型压缩。
+/// 不按相似名称匹配，也不把 direct 工具或其他供应商的同值模板并进来。
+fn shares_native_history(native: &[Value], entry: &Value) -> bool {
+    let Some(hash) = entry.get("comp_hash").and_then(Value::as_str) else {
+        return false;
+    };
+    !hash.is_empty()
+        && entry.get("tool_mode").and_then(Value::as_str) == Some("code_mode_only")
+        && native.iter().any(|row| {
+            row.get("slug") == entry.get("slug")
+                && row.get("tool_mode") == entry.get("tool_mode")
+                && row.get("comp_hash") == entry.get("comp_hash")
+        })
+}
 
 /// 让一行加入合并目录里共用历史的那组：`comp_hash` 按工具协议分组，同协议的行共用一个值。
 ///
@@ -3624,6 +3640,10 @@ pub(crate) fn plan_codex_stack_catalog(
     stack: &[CodexStackCatalogMember<'_>],
     classic_subagents: bool,
 ) -> Result<Value, AppError> {
+    let native_count = match &route {
+        CodexStackRoute::Official { native, .. } => native.len(),
+        CodexStackRoute::ThirdParty(_) => 0,
+    };
     let route_speed_tiers = match &route {
         CodexStackRoute::ThirdParty(row) => {
             Some(codex_card_keeps_official_speed_tiers(row.settings))
@@ -3660,10 +3680,14 @@ pub(crate) fn plan_codex_stack_catalog(
     };
     for member in stack {
         for mut entry in codex_stack_third_party_rows(&member.row)? {
+            let keep_native = member.row.profile == CodexCatalogToolProfile::NativeResponses
+                && shares_native_history(&entries[..native_count], &entry);
             let Some(obj) = entry.as_object_mut() else {
                 continue;
             };
-            join_stack_history(obj);
+            if !keep_native {
+                join_stack_history(obj);
+            }
             let Some(model) = obj.get("slug").and_then(Value::as_str).map(str::to_string) else {
                 continue;
             };

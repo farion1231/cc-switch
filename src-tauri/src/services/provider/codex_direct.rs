@@ -38,7 +38,7 @@ use crate::live::patch::{Guarded, LivePatch, WholeFile};
 use crate::live::project::codex::{
     is_cc_switch_route_id, live_catalog_is_ours, official_mirror_table, proxy_route_table,
     requires_openai_auth, row_catalog_pointer, without_row_catalog, CodexConfigPatch,
-    CodexProjection, KnownTable, Route, RouteAuth, RouteWrite, RowInput, ROUTE_ID,
+    CodexProjection, KnownTable, Route, RouteAuth, RouteWrite, RowInput, OPENAI_BASE_URL, ROUTE_ID,
     WEB_SEARCH_DISABLED,
 };
 use crate::mode::contract::CONTRACT_VERSION;
@@ -616,7 +616,7 @@ pub(crate) fn plan(
     let provider = target_provider(target);
     let projection = provider.map(project).transpose()?;
 
-    let (top, mut nested, mut exclusive) = match (&projection, provider) {
+    let (mut top, mut nested, mut exclusive) = match (&projection, provider) {
         (Some(projection), Some(provider)) => (
             projection.top.clone(),
             projection.nested.clone(),
@@ -772,6 +772,16 @@ pub(crate) fn plan(
         (Some(provider), Some(projection)) => stack_catalog(provider, projection, stack, prepared)?,
         _ => None,
     };
+    // 新线程走 custom 时，旧 openai 线程仍按自己的 provider 续聊。保留本机改道，
+    // 避免把 ccs- 模型直发官方或绕过代理的暂停检查。直连和非回环地址不变。
+    if let Target::Proxy { base_url, .. } = target {
+        if (without_login || stack_catalog.is_some())
+            && !matches!(route, RouteWrite::OfficialProxy { unified: false, .. })
+            && crate::proxy::http_client::is_loopback_url(base_url)
+        {
+            top.push((OPENAI_BASE_URL.to_string(), TomlValue::from(*base_url)));
+        }
+    }
     if let Some(catalog) = stack_catalog.as_mut() {
         // 聚合下的自动审批模型用聚合设置里的（卡上的只在直连、路由下用），不在合并目录里就
         // 不写，用 Codex 的默认。
@@ -1186,6 +1196,16 @@ fn contract_of(
     // 第三方路由按登录写成内置 openai：和以前只写 custom 表的契约区分开，升级后接上时重写一次。
     if openai_route {
         parts["openai_route"] = Value::Bool(true);
+    }
+    // 升级时已有的 custom 占位表也需要重新投影一次。
+    if (openai_route
+        || matches!(
+            config.route,
+            RouteWrite::OfficialProxy { unified: false, .. }
+        ))
+        && crate::proxy::http_client::is_loopback_url(base_url)
+    {
+        parts["resume_custom_via_login"] = Value::Bool(true);
     }
     // 暂停使用官方登录改的是不进契约的 `requires_openai_auth`：单独记一笔，开关一动就重写。
     if without_login {
