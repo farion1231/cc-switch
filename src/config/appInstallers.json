@@ -283,6 +283,32 @@
       "command": "irm https://code.kimi.com/kimi-code/install.ps1 | iex"
     }
   },
+  "qwen": {
+    "curl": {
+      "platforms": ["macos", "linux"],
+      "command": "sh -c 'tmp=$(mktemp) || exit; curl -fsSL \"https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh\" -o \"$tmp\" && bash \"$tmp\"; status=$?; rm -f -- \"$tmp\"; exit \"$status\"'"
+    },
+    "npm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g @qwen-code/qwen-code"
+    },
+    "pnpm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "pnpm add -g @qwen-code/qwen-code"
+    },
+    "yarn": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "yarn global add @qwen-code/qwen-code"
+    },
+    "bun": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "bun install -g @qwen-code/qwen-code"
+    },
+    "powershell": {
+      "platforms": ["windows"],
+      "command": "irm https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1 | iex"
+    }
+  },
   "agy": {
     "curl": {
       "platforms": ["macos", "linux"],

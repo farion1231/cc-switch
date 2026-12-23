@@ -99,6 +99,7 @@ export const OFFICIAL_INSTALL_PAGES: Record<
     global: "https://code.minimax.io/about",
   },
   kimi: "https://www.kimi.com/products/download",
+  qwen: "https://github.com/QwenLM/qwen-code",
   dsh: "https://www.deepseek.com/en/harness/",
   agy: "https://antigravity.google/download#antigravity-cli",
   omp: "https://github.com/can1357/oh-my-pi/releases/latest",
@@ -324,6 +325,15 @@ const channels: Record<InstallApp, PlatformChannels> = {
       packageChannel("kimi", "bun", "Bun"),
     ],
     windows: [packageChannel("kimi", "powershell", "PowerShell")],
+  },
+  qwen: {
+    all: [
+      packageChannel("qwen", "npm", "npm"),
+      packageChannel("qwen", "pnpm", "pnpm"),
+      packageChannel("qwen", "yarn", "Yarn"),
+      packageChannel("qwen", "bun", "Bun"),
+    ],
+    windows: [packageChannel("qwen", "powershell", "PowerShell")],
   },
   dsh: {
     all: [

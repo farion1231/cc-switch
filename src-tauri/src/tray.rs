@@ -4084,7 +4084,7 @@ fn handle_provider_click(
     })
 }
 
-/// 累加式应用点一家：和主界面的「添加 / 启用」同一条路（Kimi 的添加不改默认模型，其他走
+/// 累加式应用点一家：和主界面的「添加 / 启用」同一条路（Kimi / Qwen 的添加不改默认模型，其他走
 /// `switch`）。托盘只加不减：移除要确认，默认那家还不能移除，这些都留在主界面。
 fn add_provider_from_tray(
     state: &AppState,
@@ -4104,7 +4104,7 @@ fn add_provider_from_tray(
     if !addable {
         return Ok(ClickOutcome::Unchanged);
     }
-    if matches!(app_type, AppType::Kimi | AppType::Copilot) {
+    if matches!(app_type, AppType::Kimi | AppType::Qwen | AppType::Copilot) {
         crate::services::ProviderService::add_to_live_config(state, app_type.clone(), provider_id)?;
     } else {
         crate::services::ProviderService::switch(state, app_type.clone(), provider_id)?;

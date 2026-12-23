@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::support::{create_test_state, ensure_test_home, reset_test_fs, test_mutex};
 
-const SOURCES: [&str; 17] = [
+const SOURCES: [&str; 18] = [
     ".claude.json",
     ".codex/config.toml",
     ".gemini/settings.json",
@@ -28,6 +28,7 @@ const SOURCES: [&str; 17] = [
     ".codebuddy/.mcp.json",
     ".zcode/cli/config.json",
     ".qoder/settings.json",
+    ".qwen/settings.json",
 ];
 
 struct SourceFixture;
@@ -52,6 +53,7 @@ fn reset_sources() -> SourceFixture {
         "PI_CODING_AGENT_DIR",
         "OMP_PROFILE",
         "PI_PROFILE",
+        "QWEN_HOME",
     ] {
         std::env::remove_var(var);
     }
@@ -113,7 +115,7 @@ fn snapshots(home: &Path) -> BTreeMap<&'static str, Option<Vec<u8>>> {
 }
 
 #[test]
-fn discovery_deduplicates_seventeen_apps_is_read_only_and_import_keeps_flat_ids() {
+fn discovery_deduplicates_eighteen_apps_is_read_only_and_import_keeps_flat_ids() {
     let _guard = test_mutex().lock().unwrap();
     let _sources = reset_sources();
     let state = create_test_state().unwrap();
@@ -179,6 +181,10 @@ fn discovery_deduplicates_seventeen_apps_is_read_only_and_import_keeps_flat_ids(
         SOURCES[16],
         r#"{"mcpServers":{"shared":{"command":"node"},"qoder-disabled":{"command":"node","disabled":true}}}"#,
     );
+    write_source(
+        SOURCES[17],
+        r#"{"mcpServers":{"qwen-only":{"httpUrl":"https://example.com/mcp"}}}"#,
+    );
     let before = snapshots(ensure_test_home());
     let rows_before = serde_json::to_value(state.db.get_all_mcp_servers().unwrap()).unwrap();
 
@@ -196,6 +202,7 @@ fn discovery_deduplicates_seventeen_apps_is_read_only_and_import_keeps_flat_ids(
                 "omp-only",
                 "pi-disabled",
                 "qoder-disabled",
+                "qwen-only",
                 "shared",
                 "workbuddy-only",
                 "zcode-only",
@@ -228,9 +235,11 @@ fn discovery_deduplicates_seventeen_apps_is_read_only_and_import_keeps_flat_ids(
         assert_eq!(snapshots(ensure_test_home()), before);
     }
 
-    assert_eq!(McpService::import_from_all_apps(&state).unwrap(), 12);
+    assert_eq!(McpService::import_from_all_apps(&state).unwrap(), 13);
     let servers = state.db.get_all_mcp_servers().unwrap();
-    assert_eq!(servers.len(), 13);
+    assert_eq!(servers.len(), 14);
+    assert!(servers["qwen-only"].apps.qwen);
+    assert_eq!(servers["qwen-only"].server["type"], "http");
     assert!(servers["codebuddy-only"].apps.codebuddy);
     assert!(servers["zcode-only"].apps.zcode);
     assert_eq!(servers["managed"].name, "Keep my name");

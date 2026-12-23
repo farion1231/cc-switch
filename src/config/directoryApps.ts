@@ -87,6 +87,13 @@ export const DIRECTORY_APPS = [
     syncsLive: false,
   },
   {
+    app: "qwen",
+    field: "qwenConfigDir",
+    defaultFolder: ".qwen",
+    placeholderKey: "settings.browsePlaceholderQwen",
+    syncsLive: false,
+  },
+  {
     app: "dsh",
     field: "dshConfigDir",
     defaultFolder: ".dsh",

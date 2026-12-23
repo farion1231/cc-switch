@@ -1137,6 +1137,7 @@
     "browsePlaceholderPi": "ör. /home/<your-username>/.pi/agent",
     "browsePlaceholderMcode": "örn. /home/<kullanıcı-adınız>/.minimax",
     "browsePlaceholderKimi": "örn. /home/<kullanıcı-adınız>/.kimi-code",
+    "browsePlaceholderQwen": "örn. /home/<kullanıcı-adınız>/.qwen",
     "browsePlaceholderOmp": "ör. /home/<your-username>/.omp/agent",
     "browsePlaceholderDsh": "örn. /home/<kullanıcı-adınız>/.dsh",
     "browsePlaceholderAgy": "örn. /home/<kullanıcı-adınız>/.gemini",
@@ -5700,6 +5701,34 @@
     "error": {
       "defaultModelInUse": "Kimi Code bu sağlayıcıdaki bir modeli kullanıyor. Önce Kimi Code'da /model komutuyla başka bir modele geçin.",
       "secondaryModelInUse": "Kimi Code'un alt ajan modeli bu sağlayıcıdaki bir modeli kullanıyor. Önce Kimi Code'da /secondary-model komutuyla değiştirin."
+    }
+  },
+  "qwen": {
+    "modelSelectionHint": "Sağlayıcıyı geçerli yapmak için karttaki geçiş düğmesini kullanın. Başka bir model kullanmak için Qwen Code içinde /model komutunu çalıştırın.",
+    "authTypes": {
+      "openai": "OpenAI Chat Completions",
+      "openai-responses": "OpenAI Responses",
+      "anthropic": "Anthropic",
+      "gemini": "Gemini",
+      "vertex-ai": "Vertex AI"
+    },
+    "baseUrlRequired": "Anthropic protokolü için istek adresi gereklidir.",
+    "baseUrlInvalid": "İstek adresi http:// veya https:// ile başlamalıdır.",
+    "envKey": "Ortam değişkeni",
+    "envKeyHint": "Bu sağlayıcı anahtarını bu ortam değişkeninden okur. Qwen Code'un yerel yapılandırmasında yönetilir ve burada değiştirilemez.",
+    "modelOverride": "Yalnızca bu modelin kullandığı protokol ve uç nokta (yerel yapılandırmadan)",
+    "removeModel": "Modeli kaldır",
+    "contextWindowSize": "Bağlam penceresi",
+    "contextWindowInvalid": "Bağlam penceresi pozitif bir tam sayı olmalıdır.",
+    "duplicateModelId": "Bu model kimliği zaten kullanılıyor.",
+    "empty": {
+      "title": "Qwen Code sağlayıcısı ekleyin",
+      "description": "Adres, API anahtarı ve modelleri yapılandırın. settings.json içindeki mevcut sağlayıcılar burada otomatik olarak görünür."
+    },
+    "deleteSessionHint": "Dizin ve arşivin birlikte güncellenmesi için oturumu Qwen Code içinden (qwen sessions) silin.",
+    "error": {
+      "currentModelInUse": "Qwen Code bu sağlayıcının bir modelini kullanıyor. Önce başka bir sağlayıcıya geçin ya da Qwen Code içinde /model ile başka bir model seçin.",
+      "modelOwnedByOther": "Aynı uç noktadaki bu model başka bir sağlayıcıya ait. Model kimliğini veya uç noktayı değiştirin."
     }
   },
   "omp": {

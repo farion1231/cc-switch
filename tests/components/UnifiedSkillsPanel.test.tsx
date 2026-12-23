@@ -1101,6 +1101,7 @@ describe("UnifiedSkillsPanel", () => {
           pi: false,
           mcode: false,
           kimi: false,
+          qwen: false,
           codebuddy: false,
           dsh: false,
           workbuddy: false,

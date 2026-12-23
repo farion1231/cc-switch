@@ -127,6 +127,7 @@ const APP_SHORT_NAME: Record<AppId, string> = {
   pi: "Pi",
   mcode: "MiniMax",
   kimi: "Kimi",
+  qwen: "Qwen",
   dsh: "DSH",
   qoder: "Qoder CLI",
   agy: "Antigravity",

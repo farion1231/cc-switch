@@ -803,6 +803,7 @@ impl SkillService {
             AppType::ClaudeDesktop
             | AppType::Mcode
             | AppType::Kimi
+            | AppType::Qwen
             | AppType::Dsh
             | AppType::Copilot
             | AppType::WorkBuddy
@@ -829,6 +830,7 @@ impl SkillService {
             AppType::Mcode => crate::mcode_config::data_dir().join("skills"),
             AppType::Dsh => crate::dsh_config::data_dir().join("skills"),
             AppType::Kimi => crate::kimi_config::data_dir().join("skills"),
+            AppType::Qwen => crate::qwen_config::data_dir().join("skills"),
             AppType::Copilot => crate::copilot_config::skills_dir(),
             AppType::WorkBuddy => crate::workbuddy_config::data_dir().join("skills"),
             AppType::Codebuddy => crate::codebuddy_config::data_dir().join("skills"),
@@ -1199,6 +1201,7 @@ impl SkillService {
                         AppType::Mcode,
                         AppType::Agy,
                         AppType::Kimi,
+                        AppType::Qwen,
                         AppType::Dsh,
                         AppType::Copilot,
                         AppType::WorkBuddy,
@@ -1309,6 +1312,7 @@ impl SkillService {
                                 | AppType::Mcode
                                 | AppType::Agy
                                 | AppType::Kimi
+                                | AppType::Qwen
                                 | AppType::Dsh
                                 | AppType::Omp
                                 | AppType::Copilot
@@ -1534,6 +1538,7 @@ impl SkillService {
                 AppType::Mcode,
                 AppType::Agy,
                 AppType::Kimi,
+                AppType::Qwen,
                 AppType::Dsh,
                 AppType::Copilot,
                 AppType::WorkBuddy,
@@ -1666,6 +1671,7 @@ impl SkillService {
             app,
             AppType::Agy
                 | AppType::Kimi
+                | AppType::Qwen
                 | AppType::Dsh
                 | AppType::Copilot
                 | AppType::WorkBuddy
@@ -1900,6 +1906,7 @@ impl SkillService {
                 AppType::Mcode,
                 AppType::Agy,
                 AppType::Kimi,
+                AppType::Qwen,
                 AppType::Dsh,
                 AppType::Copilot,
                 AppType::WorkBuddy,
@@ -1956,6 +1963,7 @@ impl SkillService {
                         | AppType::Mcode
                         | AppType::Agy
                         | AppType::Kimi
+                        | AppType::Qwen
                         | AppType::Dsh
                         | AppType::Codebuddy
                         | AppType::Omp

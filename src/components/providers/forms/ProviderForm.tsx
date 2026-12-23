@@ -151,6 +151,7 @@ import {
 } from "./CodexFormFields";
 import { GeminiFormFields } from "./GeminiFormFields";
 import { KimiProviderForm } from "./KimiProviderForm";
+import { QwenProviderForm } from "./QwenProviderForm";
 import { QoderProviderForm } from "./QoderProviderForm";
 import { CopilotProviderForm } from "./CopilotProviderForm";
 import {
@@ -441,6 +442,7 @@ function CodexConfigEditorWithName({
 
 export function ProviderForm(props: ProviderFormProps) {
   if (props.appId === "kimi") return <KimiProviderForm {...props} />;
+  if (props.appId === "qwen") return <QwenProviderForm {...props} />;
   if (props.appId === "qoder") return <QoderProviderForm {...props} />;
   if (props.appId === "copilot") return <CopilotProviderForm {...props} />;
   if (props.appId === "mcode" || props.appId === "dsh")

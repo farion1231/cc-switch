@@ -3328,3 +3328,48 @@ fn nvm_windows_proxy_resolves_to_its_single_install() {
         Some(npm)
     );
 }
+
+#[test]
+fn qwen_standalone_bin_dir_follows_the_official_installer_per_platform() {
+    let home = Path::new("/home/me");
+    // Unix 版脚本：`~/.local/bin`
+    assert_eq!(
+        qwen_install_bin_dir(home, None, None, None, false),
+        home.join(".local").join("bin")
+    );
+    // Windows 版脚本：`%LOCALAPPDATA%\qwen-code\bin`，没有 LOCALAPPDATA 时退回 `~\AppData\Local`
+    let local = PathBuf::from("/local-app-data");
+    assert_eq!(
+        qwen_install_bin_dir(home, None, None, Some(local.clone()), true),
+        local.join("qwen-code").join("bin")
+    );
+    assert_eq!(
+        qwen_install_bin_dir(home, None, None, None, true),
+        home.join("AppData")
+            .join("Local")
+            .join("qwen-code")
+            .join("bin")
+    );
+    // QWEN_INSTALL_ROOT / QWEN_INSTALL_BIN_DIR 两个平台都优先
+    let root = std::ffi::OsString::from("/opt/qwen");
+    for windows in [false, true] {
+        assert_eq!(
+            qwen_install_bin_dir(home, None, Some(root.clone()), Some(local.clone()), windows),
+            PathBuf::from("/opt/qwen").join("bin")
+        );
+        assert_eq!(
+            qwen_install_bin_dir(
+                home,
+                Some("/custom/bin".into()),
+                Some(root.clone()),
+                Some(local.clone()),
+                windows
+            ),
+            PathBuf::from("/custom/bin")
+        );
+        assert_eq!(
+            qwen_install_bin_dir(home, Some("".into()), Some("".into()), None, false),
+            home.join(".local").join("bin")
+        );
+    }
+}

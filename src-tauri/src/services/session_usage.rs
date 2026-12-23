@@ -186,6 +186,10 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
                 crate::services::session_usage_kimi::sync_kimi_usage,
             ),
             (
+                "Qwen Code",
+                crate::services::session_usage_qwen::sync_qwen_usage,
+            ),
+            (
                 "ZCode",
                 crate::services::session_usage_zcode::sync_zcode_usage_with_cursors,
             ),

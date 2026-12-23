@@ -63,6 +63,7 @@ mod proxy;
 mod qoder_accounts;
 pub mod qoder_config;
 pub mod qoder_models;
+mod qwen_config;
 mod services;
 mod session_manager;
 mod settings;

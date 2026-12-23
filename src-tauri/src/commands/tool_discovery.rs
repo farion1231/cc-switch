@@ -575,6 +575,35 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
     search_paths.into_iter().collect()
 }
 
+/// Where Qwen Code's standalone installer puts `qwen`: `QWEN_INSTALL_BIN_DIR`, else
+/// `<QWEN_INSTALL_ROOT>/bin`. The default root follows the official scripts: `~/.local`
+/// on Unix, `%LOCALAPPDATA%\qwen-code` on Windows (`~\AppData\Local\qwen-code`
+/// without `LOCALAPPDATA`).
+pub(super) fn qwen_install_bin_dir(
+    home: &Path,
+    bin_dir: Option<std::ffi::OsString>,
+    root: Option<std::ffi::OsString>,
+    local_app_data: Option<PathBuf>,
+    windows: bool,
+) -> PathBuf {
+    if let Some(bin_dir) = bin_dir.filter(|value| !value.is_empty()) {
+        return PathBuf::from(bin_dir);
+    }
+    root.filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            if windows {
+                local_app_data
+                    .filter(|dir| !dir.as_os_str().is_empty())
+                    .unwrap_or_else(|| home.join("AppData").join("Local"))
+                    .join("qwen-code")
+            } else {
+                home.join(".local")
+            }
+        })
+        .join("bin")
+}
+
 /// Paths added by discovery itself, before the user's PATH and manager cache.
 fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
     let home = crate::config::get_home_dir();
@@ -591,6 +620,16 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
     #[cfg(not(target_os = "windows"))]
     if tool_documents_install_channel(tool, "nix", platform) && !home.as_os_str().is_empty() {
         push_unique_path(&mut search_paths, home.join(".nix-profile").join("bin"));
+    }
+    if tool == "qwen" {
+        let bin_dir = qwen_install_bin_dir(
+            &home,
+            std::env::var_os("QWEN_INSTALL_BIN_DIR"),
+            std::env::var_os("QWEN_INSTALL_ROOT"),
+            std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
+            cfg!(target_os = "windows"),
+        );
+        push_unique_path(&mut search_paths, bin_dir);
     }
     if tool == "grok" {
         let extra_paths = grok_extra_search_paths(&home, std::env::var_os("GROK_BIN_DIR"));

@@ -400,6 +400,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     "opencode",
     "pi",
     "qoder",
+    "qwen",
     "workbuddy",
     "zcode",
   ];
@@ -1047,6 +1048,7 @@ describe("AppsPage visibility column", () => {
           "agy",
           "omp",
           "copilot",
+          "qwen",
           "workbuddy",
           "zcode",
           "qoder",

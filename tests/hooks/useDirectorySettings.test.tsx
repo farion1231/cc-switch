@@ -76,6 +76,7 @@ describe("useDirectorySettings", () => {
       if (app === "pi") return "/remote/pi";
       if (app === "mcode") return "/remote/mcode";
       if (app === "kimi") return "/remote/kimi";
+      if (app === "qwen") return "/remote/qwen";
       if (app === "omp") return "/remote/omp";
       if (app === "dsh") return "/remote/dsh";
       if (app === "agy") return "/remote/agy";
@@ -112,6 +113,7 @@ describe("useDirectorySettings", () => {
       pi: "/remote/pi",
       mcode: "/remote/mcode",
       kimi: "/remote/kimi",
+      qwen: "/remote/qwen",
       omp: "/remote/omp",
       dsh: "/remote/dsh",
       agy: "/remote/agy",
@@ -135,6 +137,7 @@ describe("useDirectorySettings", () => {
     ["pi", "piConfigDir"],
     ["mcode", "mcodeConfigDir"],
     ["kimi", "kimiConfigDir"],
+    ["qwen", "qwenConfigDir"],
     ["dsh", "dshConfigDir"],
     ["agy", "agyConfigDir"],
     ["omp", "ompConfigDir"],

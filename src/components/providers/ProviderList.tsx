@@ -224,6 +224,7 @@ export function ProviderList({
     (provider: Provider): boolean => {
       switch (appId) {
         case "kimi":
+        case "qwen":
         case "qoder":
         case "dsh":
         case "mcode":
@@ -603,6 +604,7 @@ export function ProviderList({
             appHas(appId, "piFamily") ||
             appId === "mcode" ||
             appId === "kimi" ||
+            appId === "qwen" ||
             appId === "qoder" ||
             appId === "dsh" ||
             appId === "workbuddy" ||

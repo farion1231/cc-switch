@@ -84,6 +84,8 @@ pub struct VisibleApps {
     #[serde(default = "default_true")]
     pub kimi: bool,
     #[serde(default = "default_true")]
+    pub qwen: bool,
+    #[serde(default = "default_true")]
     pub dsh: bool,
     #[serde(default = "default_true")]
     pub agy: bool,
@@ -113,6 +115,7 @@ impl Default for VisibleApps {
             pi: true,
             mcode: true,
             kimi: true,
+            qwen: true,
             dsh: true,
             agy: true,
             omp: true,
@@ -140,6 +143,7 @@ impl VisibleApps {
             AppType::Pi => self.pi,
             AppType::Mcode => self.mcode,
             AppType::Kimi => self.kimi,
+            AppType::Qwen => self.qwen,
             AppType::Dsh => self.dsh,
             AppType::Agy => self.agy,
             AppType::Omp => self.omp,
@@ -728,6 +732,9 @@ pub struct AppSettings {
     pub mcode_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kimi_config_dir: Option<String>,
+    /// Qwen Code 主目录（相当于 `QWEN_HOME`，优先于环境变量）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qwen_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub omp_config_dir: Option<String>,
     /// DeepSeek Harness 主目录（相当于 `DSH_HOME`，优先于环境变量）
@@ -920,6 +927,7 @@ impl Default for AppSettings {
             pi_config_dir: None,
             mcode_config_dir: None,
             kimi_config_dir: None,
+            qwen_config_dir: None,
             omp_config_dir: None,
             dsh_config_dir: None,
             agy_config_dir: None,
@@ -985,6 +993,7 @@ impl AppSettings {
             &mut self.pi_config_dir,
             &mut self.mcode_config_dir,
             &mut self.kimi_config_dir,
+            &mut self.qwen_config_dir,
             &mut self.omp_config_dir,
             &mut self.dsh_config_dir,
             &mut self.agy_config_dir,
@@ -1555,6 +1564,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
         AppType::Pi => &settings.pi_config_dir,
         AppType::Mcode => &settings.mcode_config_dir,
         AppType::Kimi => &settings.kimi_config_dir,
+        AppType::Qwen => &settings.qwen_config_dir,
         AppType::Omp => &settings.omp_config_dir,
         AppType::Dsh => &settings.dsh_config_dir,
         AppType::Agy => &settings.agy_config_dir,
@@ -1666,6 +1676,7 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         AppType::Pi
         | AppType::Mcode
         | AppType::Kimi
+        | AppType::Qwen
         | AppType::Dsh
         | AppType::Omp
         | AppType::WorkBuddy
@@ -1695,6 +1706,7 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         AppType::Pi
         | AppType::Mcode
         | AppType::Kimi
+        | AppType::Qwen
         | AppType::Dsh
         | AppType::Omp
         | AppType::WorkBuddy
@@ -1883,6 +1895,7 @@ mod tests {
             pi_config_dir: Some("/custom/pi".into()),
             mcode_config_dir: Some("/custom/mcode".into()),
             kimi_config_dir: Some("/custom/kimi".into()),
+            qwen_config_dir: Some("/custom/qwen".into()),
             omp_config_dir: Some("/custom/omp".into()),
             dsh_config_dir: Some("/custom/dsh".into()),
             agy_config_dir: Some("/custom/agy".into()),
@@ -1923,6 +1936,7 @@ mod tests {
             (AppType::Pi, "pi"),
             (AppType::Mcode, "mcode"),
             (AppType::Kimi, "kimi"),
+            (AppType::Qwen, "qwen"),
             (AppType::Omp, "omp"),
             (AppType::Dsh, "dsh"),
             (AppType::Agy, "agy"),
@@ -2023,6 +2037,7 @@ mod tests {
             "piConfigDir",
             "mcodeConfigDir",
             "kimiConfigDir",
+            "qwenConfigDir",
             "ompConfigDir",
             "dshConfigDir",
             "agyConfigDir",
