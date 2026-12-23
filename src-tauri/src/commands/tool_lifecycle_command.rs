@@ -6350,12 +6350,10 @@ mod tests {
             Path::new(r"C:\Users\o'reilly\AppData\Local\agy\bin\agy.exe"),
             Path::new(r"C:\Windows\System32\curl.exe"),
         );
-        assert!(script.contains(
-            "$manifestUrl = 'https://example.test/manifests/windows_amd64.json'"
-        ));
-        assert!(script.contains(
-            r"$bin = 'C:\Users\o''reilly\AppData\Local\agy\bin\agy.exe'"
-        ));
+        assert!(
+            script.contains("$manifestUrl = 'https://example.test/manifests/windows_amd64.json'")
+        );
+        assert!(script.contains(r"$bin = 'C:\Users\o''reilly\AppData\Local\agy\bin\agy.exe'"));
         assert!(script.contains(r"$curl = 'C:\Windows\System32\curl.exe'"));
         // 断点续传 + 校验 SHA-512，校验通过后才覆盖目标
         assert!(script.contains("-fL -C - --retry 5"));
