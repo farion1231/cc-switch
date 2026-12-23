@@ -425,7 +425,13 @@ export function UsageDashboard({
         errors: result.errors.length,
       });
       if (result.errors.length > 0) {
-        toast.warning(message);
+        const firstError = result.errors
+          .find((err) => err.trim().length > 0)
+          ?.trim();
+        toast.warning(
+          message,
+          firstError ? { description: firstError } : undefined,
+        );
       } else {
         toast.success(message);
       }
@@ -618,7 +624,7 @@ export function UsageDashboard({
         ref={appFilterIndicator.ref}
         role="group"
         aria-label={t("usage.appFilter.label")}
-        className="relative flex h-8 shrink-0 items-center gap-0.5 rounded-[8px] border border-border-strong bg-surface p-[2px]"
+        className="no-scrollbar relative flex h-8 max-w-full shrink-0 items-center gap-0.5 overflow-x-auto rounded-[8px] border border-border-strong bg-surface p-[2px]"
       >
         <SegmentThumb
           rect={appFilterIndicator.rect}

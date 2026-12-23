@@ -9,10 +9,13 @@ import {
 import type { ProviderStats } from "@/types/usage";
 
 const useProviderStatsMock = vi.hoisted(() => vi.fn());
+const tMock = vi.hoisted(() =>
+  vi.fn((key: string, _options?: Record<string, unknown>) => key),
+);
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: tMock,
     i18n: { resolvedLanguage: "en", language: "en" },
   }),
 }));
@@ -77,8 +80,8 @@ describe("ProviderStatsTable", () => {
           providerId: "mixed",
           providerName: "Mixed",
           requestCount: 3,
-          speedOutputTokens: 9_200,
-          speedGenerationMs: 100_000,
+          speedOutputTokens: 113_574,
+          speedGenerationMs: 1_234_500,
           estSpeedOutputTokens: 2_500,
           estSpeedDurationMs: 25_000,
         }),
@@ -91,8 +94,21 @@ describe("ProviderStatsTable", () => {
 
     const rows = screen.getAllByRole("row").slice(1);
     expect(speedCell(rows[0])).toHaveTextContent("≈100tok/s");
+    expect(speedCell(rows[0])).toHaveAttribute(
+      "title",
+      "usage.statsSpeedEstimatedTip",
+    );
     expect(speedCell(rows[1])).toHaveTextContent("92tok/s");
     expect(speedCell(rows[1])).not.toHaveTextContent("≈");
+    expect(speedCell(rows[1])).toHaveAttribute("title", "usage.statsSpeedTip");
+    expect(tMock).toHaveBeenCalledWith("usage.statsSpeedEstimatedTip", {
+      tokens: "2,500",
+      duration: "25.0",
+    });
+    expect(tMock).toHaveBeenCalledWith("usage.statsSpeedTip", {
+      tokens: "113,574",
+      duration: "1,234.5",
+    });
   });
 
   it("sorts by requests and replaces average latency with speed", () => {
@@ -261,11 +277,31 @@ describe("ProviderStatsTable", () => {
     );
     const rows = screen.getAllByRole("row").slice(1);
     expect(firstTokenCell(rows[0])).toHaveTextContent("2.6s");
+    expect(firstTokenCell(rows[0])).toHaveAttribute(
+      "title",
+      "usage.statsFirstTokenTip",
+    );
     expect(firstTokenCell(rows[1])).toHaveTextContent("—");
+    expect(firstTokenCell(rows[1])).not.toHaveAttribute("title");
     expect(firstTokenCell(rows[2])).toHaveTextContent("—");
+    expect(firstTokenCell(rows[2])).not.toHaveAttribute("title");
     expect(firstTokenCell(rows[3])).toHaveTextContent("≈3.3s");
+    expect(firstTokenCell(rows[3])).toHaveAttribute(
+      "title",
+      "usage.statsFirstTokenEstimatedTip",
+    );
     expect(firstTokenCell(rows[4])).toHaveTextContent("1.2s");
     expect(firstTokenCell(rows[4])).not.toHaveTextContent("≈");
+    expect(firstTokenCell(rows[4])).toHaveAttribute(
+      "title",
+      "usage.statsFirstTokenTip",
+    );
+    expect(tMock).toHaveBeenCalledWith("usage.statsFirstTokenTip", {
+      ms: "2,640",
+    });
+    expect(tMock).toHaveBeenCalledWith("usage.statsFirstTokenEstimatedTip", {
+      ms: "3,300",
+    });
   });
 
   it.each([false, true])(

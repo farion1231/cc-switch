@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast as sonnerToast } from "sonner";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import {
   UsageDashboard,
@@ -191,6 +192,9 @@ const syncButton = () =>
 describe("UsageDashboard", () => {
   beforeEach(() => {
     resetUsageSyncClockForTests();
+    vi.mocked(sonnerToast.success).mockClear();
+    vi.mocked(sonnerToast.warning).mockClear();
+    vi.mocked(sonnerToast.error).mockClear();
     useProviderStatsMock.mockReset();
     useModelStatsMock.mockReset();
     useSummaryByAppMock.mockReset();
@@ -922,6 +926,51 @@ describe("UsageDashboard", () => {
     await waitFor(() =>
       expect(syncButton()).toHaveTextContent("usage.syncStatus.justNow"),
     );
+  });
+
+  it("surfaces the first sync error in the warning toast description, while keeping transient deferred files as success", async () => {
+    const user = userEvent.setup();
+    renderDashboard({ sessionAutoSyncEnabled: false });
+
+    usageApiMock.syncSessionUsage.mockResolvedValueOnce({
+      imported: 0,
+      skipped: 1,
+      filesScanned: 4,
+      suspectedDuplicates: 0,
+      deferredFiles: 2,
+      errors: [],
+    });
+    await user.click(syncButton());
+    await waitFor(() =>
+      expect(sonnerToast.success).toHaveBeenCalledWith(
+        "usage.sessionSync.syncCompleted:0,4,0",
+      ),
+    );
+    expect(sonnerToast.warning).not.toHaveBeenCalled();
+
+    usageApiMock.syncSessionUsage.mockResolvedValueOnce({
+      imported: 1,
+      skipped: 0,
+      filesScanned: 4,
+      suspectedDuplicates: 0,
+      deferredFiles: 0,
+      errors: ["   ", "Antigravity: permission denied", "Second error"],
+    });
+    await user.click(syncButton());
+    await waitFor(() =>
+      expect(sonnerToast.warning).toHaveBeenCalledWith(
+        "usage.sessionSync.syncCompleted:1,4,3",
+        { description: "Antigravity: permission denied" },
+      ),
+    );
+  });
+
+  it("allows horizontal scrolling on the app filter bar when viewport narrows", () => {
+    renderDashboard();
+    const group = screen.getByRole("group", {
+      name: "usage.appFilter.label",
+    });
+    expect(group).toHaveClass("max-w-full", "overflow-x-auto", "no-scrollbar");
   });
 
   it("shows when the background scan last finished", async () => {

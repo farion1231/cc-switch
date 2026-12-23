@@ -24,10 +24,13 @@ import { cn } from "@/lib/utils";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import {
+  SPEED_ESTIMATE_MIN_DURATION_MS,
   SPEED_ESTIMATE_MIN_OUTPUT_TOKENS,
+  SPEED_MAX_TPS,
   SPEED_MIN_OUTPUT_TOKENS,
   fmtInt,
   formatEstimatedTokensPerSecond,
+  formatFirstTokenSeconds,
   formatOutputTokensPerSecond,
   getLocaleFromLanguage,
   getResolvedLang,
@@ -136,6 +139,10 @@ function useDetailSections(request: RequestLog) {
   const estimatedTps = formatEstimatedTokensPerSecond(request);
   const latency = parseFiniteNumber(request.latencyMs);
   const firstToken = parseFiniteNumber(request.firstTokenMs);
+  const firstTokenText = formatFirstTokenSeconds(firstToken);
+  const isSuccess =
+    request.statusCode == null ||
+    (request.statusCode >= 200 && request.statusCode < 300);
 
   const basic: DetailRow[] = [
     {
@@ -317,6 +324,15 @@ function useDetailSections(request: RequestLog) {
         },
       ];
     } else {
+      const speedReason = !isSuccess
+        ? t("usage.detail.speedFailed")
+        : request.outputTokens < SPEED_ESTIMATE_MIN_OUTPUT_TOKENS
+          ? t("usage.detail.speedEstimateTooFew")
+          : latency < SPEED_ESTIMATE_MIN_DURATION_MS
+            ? t("usage.detail.speedEstimateTooShort")
+            : request.outputTokens * 1000 > SPEED_MAX_TPS * latency
+              ? t("usage.detail.speedBurst")
+              : "—";
       performance = [
         estimatedTps != null
           ? {
@@ -327,10 +343,7 @@ function useDetailSections(request: RequestLog) {
           : {
               key: "speed",
               label: t("usage.speed"),
-              value:
-                request.outputTokens < SPEED_ESTIMATE_MIN_OUTPUT_TOKENS
-                  ? t("usage.detail.speedEstimateTooFew")
-                  : "—",
+              value: speedReason,
               muted: true,
             },
         {
@@ -340,16 +353,26 @@ function useDetailSections(request: RequestLog) {
           title: `${fmtInt(latency, locale)} ms`,
         },
       ];
-      // 首字也是按时间戳推出来的；第一块不是思考、或 Codex 一开头就调工具时推不出来
-      if (firstToken != null) {
+      // 首字来自客户端原生计时或按日志时间戳推算；部分请求可能无首字数据
+      if (firstToken != null && firstTokenText != null) {
         performance.splice(1, 0, {
           key: "ttft",
           label: t("usage.detail.firstTokenEstimated"),
-          value: `${(firstToken / 1000).toFixed(1)}s`,
+          value: firstTokenText,
+          title: `${fmtInt(firstToken, locale)} ms`,
         });
       }
     }
   } else {
+    const speedReason = !isSuccess
+      ? t("usage.detail.speedFailed")
+      : firstTokenText == null
+        ? t("usage.detail.noFirstToken")
+        : request.outputTokens < SPEED_MIN_OUTPUT_TOKENS
+          ? t("usage.detail.speedTooFew")
+          : isSpeedBurstExcluded(request)
+            ? t("usage.detail.speedBurst")
+            : "—";
     const speedRow: DetailRow =
       tps != null
         ? {
@@ -357,39 +380,19 @@ function useDetailSections(request: RequestLog) {
             label: t("usage.speed"),
             value: t("usage.speedValue", { value: tps }),
           }
-        : firstToken == null
-          ? {
-              key: "speed",
-              label: t("usage.speed"),
-              value: t("usage.detail.noFirstToken"),
-              muted: true,
-            }
-          : request.outputTokens < SPEED_MIN_OUTPUT_TOKENS
-            ? {
-                key: "speed",
-                label: t("usage.speed"),
-                value: t("usage.detail.speedTooFew"),
-                muted: true,
-              }
-            : isSpeedBurstExcluded(request)
-              ? {
-                  key: "speed",
-                  label: t("usage.speed"),
-                  value: t("usage.detail.speedBurst"),
-                  muted: true,
-                }
-              : {
-                  key: "speed",
-                  label: t("usage.speed"),
-                  value: "—",
-                  muted: true,
-                };
+        : {
+            key: "speed",
+            label: t("usage.speed"),
+            value: speedReason,
+            muted: true,
+          };
     performance = [speedRow];
-    if (firstToken != null) {
+    if (firstToken != null && firstTokenText != null) {
       performance.push({
         key: "ttft",
         label: t("usage.detail.firstToken"),
-        value: `${(firstToken / 1000).toFixed(1)}s`,
+        value: firstTokenText,
+        title: `${fmtInt(firstToken, locale)} ms`,
       });
     }
     if (latency != null) {

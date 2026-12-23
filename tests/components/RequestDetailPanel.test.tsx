@@ -129,8 +129,8 @@ describe("RequestDetailPanel", () => {
     expect(screen.getByText("usage.requestDetail")).toBeInTheDocument();
     // 1512 / (26.4 - 3.2) ≈ 65
     expect(screen.getByText("usage.speedValue:65")).toBeInTheDocument();
-    expect(screen.getByText("3.2s")).toBeInTheDocument();
-    expect(screen.getByText("26.4s")).toBeInTheDocument();
+    expect(screen.getByText("3.2s")).toHaveAttribute("title", "3,200 ms");
+    expect(screen.getByText("26.4s")).toHaveAttribute("title", "26,400 ms");
     expect(screen.getByText("$0.0670")).toBeInTheDocument();
   });
 
@@ -146,6 +146,20 @@ describe("RequestDetailPanel", () => {
     renderWith(log({ outputTokens: 2_000, latencyMs: 350, firstTokenMs: 200 }));
 
     expect(screen.getByText("usage.detail.speedBurst")).toBeInTheDocument();
+  });
+
+  it("explains failed requests and guards invalid negative first-token values", () => {
+    renderWith(
+      log({
+        statusCode: 500,
+        outputTokens: 500,
+        latencyMs: 4_000,
+        firstTokenMs: -1,
+      }),
+    );
+
+    expect(screen.getByText("usage.detail.speedFailed")).toBeInTheDocument();
+    expect(screen.queryByText("usage.detail.firstToken")).toBeNull();
   });
 
   it("shows an estimated speed and duration for session logs", () => {
@@ -231,6 +245,46 @@ describe("RequestDetailPanel", () => {
       screen.getByText("usage.detail.speedEstimateTooFew"),
     ).toBeInTheDocument();
     expect(screen.getByText("6.0s")).toBeInTheDocument();
+  });
+
+  it("explains why sub-second session-log replies have no estimate and shows exact ms tooltip on TTFT", () => {
+    renderWith(
+      log({
+        appType: "agy",
+        dataSource: "agy_session",
+        outputTokens: 300,
+        latencyMs: 800,
+        firstTokenMs: 420,
+      }),
+    );
+
+    expect(
+      screen.getByText("usage.detail.speedEstimateTooShort"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("0.4s")).toHaveAttribute("title", "420 ms");
+    expect(screen.getByText("0.8s")).toHaveAttribute("title", "800 ms");
+  });
+
+  it("explains burst-capped and failed session-log speed exclusions", () => {
+    renderWith(
+      log({
+        dataSource: "agy_session",
+        outputTokens: 20_000,
+        latencyMs: 1_500,
+        firstTokenMs: 200,
+      }),
+    );
+    expect(screen.getByText("usage.detail.speedBurst")).toBeInTheDocument();
+
+    renderWith(
+      log({
+        dataSource: "pi_session",
+        statusCode: 499,
+        outputTokens: 1_000,
+        latencyMs: 10_000,
+      }),
+    );
+    expect(screen.getByText("usage.detail.speedFailed")).toBeInTheDocument();
   });
 
   it("says session logs have no timing data", () => {

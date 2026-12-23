@@ -417,7 +417,10 @@ export function RequestLogTable({
       latency != null && latency > 0
         ? {
             duration: (latency / 1000).toFixed(1),
-            ttft: firstToken != null ? (firstToken / 1000).toFixed(1) : null,
+            ttft:
+              firstToken != null && firstToken >= 0
+                ? (firstToken / 1000).toFixed(1)
+                : null,
           }
         : null;
     const timingTip =

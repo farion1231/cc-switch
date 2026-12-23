@@ -69,7 +69,9 @@ export function TablePagination({
 
   return (
     <div className="flex h-11 items-center gap-2 border-t border-border bg-subtle px-4 text-caption text-fg-3">
-      <span className="tabular-nums">{t("usage.totalRecords", { total })}</span>
+      <span className="tabular-nums">
+        {t("usage.totalRecords", { total: fmtInt(total, locale) })}
+      </span>
       {resizable && (
         <Select
           value={String(pageSize)}

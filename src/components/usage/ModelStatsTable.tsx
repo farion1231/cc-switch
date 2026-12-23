@@ -128,7 +128,7 @@ export function ModelStatsTable({
                     {formatTokensCompact(stat.totalTokens, locale)}
                   </td>
                   <CacheHitRateCell stat={stat} locale={locale} />
-                  <PerformanceCells stat={stat} />
+                  <PerformanceCells stat={stat} locale={locale} />
                 </tr>
               ))
             )}

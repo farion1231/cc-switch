@@ -121,4 +121,17 @@ describe("useClientPagination + TablePagination", () => {
     expect(screen.getByText("row-21")).toBeInTheDocument();
     expect(screen.getByText("/ 2")).toBeInTheDocument();
   });
+
+  it("formats large record totals with locale thousands separators", () => {
+    render(
+      <TablePagination
+        page={0}
+        totalPages={6991}
+        total={139814}
+        onPageChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("usage.totalRecords:139,814")).toBeInTheDocument();
+    expect(screen.getByText("/ 6,991")).toBeInTheDocument();
+  });
 });

@@ -862,6 +862,36 @@ describe("RequestLogTable optional columns", () => {
     expect(formatHitPercent(0.5)).toBe("50.0%");
     expect(formatHitPercent(0)).toBe("0.0%");
   });
+
+  it("ignores negative firstTokenMs values instead of showing a negative TTFT tooltip", () => {
+    useRequestLogsMock.mockReturnValue({
+      data: {
+        data: [
+          {
+            ...base,
+            requestId: "neg-ttft",
+            appType: "agy",
+            dataSource: "agy_session",
+            outputTokens: 500,
+            latencyMs: 10_000,
+            firstTokenMs: -500,
+            statusCode: 200,
+          },
+        ],
+        total: 1,
+        page: 0,
+        pageSize: 20,
+      },
+      isLoading: false,
+    });
+    render(
+      <RequestLogTable range={{ preset: "today" }} refreshIntervalMs={0} />,
+    );
+    const row = screen.getAllByRole("row")[1];
+    const firstTokenCell = row.lastElementChild;
+    expect(firstTokenCell).toHaveTextContent("—");
+    expect(firstTokenCell).toHaveAttribute("title", "usage.estimatedTimingTip");
+  });
 });
 
 describe("formatLogTime", () => {

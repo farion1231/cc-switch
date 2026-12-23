@@ -9,6 +9,8 @@ import {
   formatFirstTokenSeconds,
   formatTokensPerSecond,
   getAggregateTokensPerSecond,
+  getLocaleFromLanguage,
+  getResolvedLang,
 } from "./format";
 import { usageTable } from "./usageTable";
 import { formatHitPercent } from "./RequestLogTable";
@@ -206,12 +208,26 @@ export function PerformanceHeaders(props: StatsSortProps) {
   );
 }
 
+function formatAggregateSeconds(
+  ms: number | undefined,
+  locale: string,
+): string {
+  return new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  }).format((ms ?? 0) / 1000);
+}
+
 /** 「成功率」「速度」「首字」三列的单元格；精确值缺失时用会话日志的估算值，带 ≈。 */
 export function PerformanceCells({
   stat,
+  locale,
 }: {
   stat: SpeedTotals & { successRate: number };
+  locale?: string;
 }) {
+  const { t, i18n } = useTranslation();
+  const resolvedLocale = locale ?? getLocaleFromLanguage(getResolvedLang(i18n));
   const exactSpeed = getStatsSpeed(stat);
   const estimatedSpeed =
     exactSpeed == null ? getStatsEstimatedSpeed(stat) : null;
@@ -222,12 +238,43 @@ export function PerformanceCells({
       ? formatFirstTokenSeconds(stat.estFirstTokenMedianMs)
       : null;
   const firstToken = exactFirstToken ?? estimatedFirstToken;
+  const speedTitle =
+    exactSpeed != null
+      ? t("usage.statsSpeedTip", {
+          tokens: fmtInt(stat.speedOutputTokens, resolvedLocale),
+          duration: formatAggregateSeconds(
+            stat.speedGenerationMs,
+            resolvedLocale,
+          ),
+        })
+      : estimatedSpeed != null
+        ? t("usage.statsSpeedEstimatedTip", {
+            tokens: fmtInt(stat.estSpeedOutputTokens, resolvedLocale),
+            duration: formatAggregateSeconds(
+              stat.estSpeedDurationMs,
+              resolvedLocale,
+            ),
+          })
+        : undefined;
+  const firstTokenTitle =
+    exactFirstToken != null
+      ? t("usage.statsFirstTokenTip", {
+          ms: fmtInt(stat.firstTokenMedianMs, resolvedLocale),
+        })
+      : estimatedFirstToken != null
+        ? t("usage.statsFirstTokenEstimatedTip", {
+            ms: fmtInt(stat.estFirstTokenMedianMs, resolvedLocale),
+          })
+        : undefined;
   return (
     <>
       <td className={cn(usageTable.td, usageTable.groupGap)}>
         {stat.successRate.toFixed(stat.successRate >= 99.95 ? 0 : 1)}%
       </td>
-      <td className={cn(usageTable.td, speed == null && usageTable.muted)}>
+      <td
+        className={cn(usageTable.td, speed == null && usageTable.muted)}
+        title={speedTitle}
+      >
         {speed == null ? (
           "—"
         ) : (
@@ -240,7 +287,10 @@ export function PerformanceCells({
           </>
         )}
       </td>
-      <td className={cn(usageTable.td, firstToken == null && usageTable.muted)}>
+      <td
+        className={cn(usageTable.td, firstToken == null && usageTable.muted)}
+        title={firstTokenTitle}
+      >
         {estimatedFirstToken != null && "≈"}
         {firstToken ?? "—"}
       </td>
