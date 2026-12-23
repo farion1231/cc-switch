@@ -215,18 +215,20 @@ fn already_recorded_in_usage_table(
         Some(provider) => format!("{provider}/{}", usage.model),
         None => return false,
     };
+    // 用量表的 input_tokens 不含缓存，details 的 inputTokens 是含缓存的合计，
+    // 只能拿合计比；缓存字段缺失时按 0 参与，旧版数据自然对得上。
     source
         .query_row(
             "SELECT 1 FROM local_runtime_token_usage
-              WHERE session_id = ?1 AND model = ?2 AND input_tokens = ?3
-                AND output_tokens + reasoning_tokens = ?4 AND cache_read_tokens = ?5
-                AND ts BETWEEN ?6 AND ?7 LIMIT 1",
+              WHERE session_id = ?1 AND model = ?2
+                AND input_tokens + cache_read_tokens + COALESCE(cache_write_tokens, 0) = ?3
+                AND output_tokens + reasoning_tokens = ?4
+                AND ts BETWEEN ?5 AND ?6 LIMIT 1",
             params![
                 session_id,
                 model,
-                usage.input_tokens,
+                usage.input_total_tokens,
                 usage.output_tokens,
-                usage.cache_read_tokens,
                 created_at_ms - ADVISOR_DEDUP_LOOKBACK_MS,
                 created_at_ms + ADVISOR_DEDUP_FORWARD_MS,
             ],
@@ -241,7 +243,10 @@ struct AdvisorUsage {
     request_id: String,
     provider_id: Option<String>,
     model: String,
+    /// 纯输入（已扣掉缓存读 / 缓存写），入库与计费都用它。
     input_tokens: u32,
+    /// MCode 写的 inputTokens 合计，只用来跟旧版用量表比对去重。
+    input_total_tokens: u32,
     output_tokens: u32,
     cache_read_tokens: u32,
     latency_ms: i64,
@@ -280,9 +285,16 @@ fn advisor_usages(
                 .get("modelId")
                 .and_then(serde_json::Value::as_str)
                 .filter(|model| !model.trim().is_empty())?;
-            let input_tokens = token_count(details.get("inputTokens"));
+            // MCode 写进 details 的 inputTokens 是「输入 + 缓存读（+ 缓存写）」的合计，
+            // 不是纯输入。原样当纯输入存，缓存读会既按输入全价、又按缓存价各算一次。
+            let input_total = token_count(details.get("inputTokens"));
             let output_tokens = token_count(details.get("outputTokens"));
+            // 0.8.8 起才有 cacheReadTokens，旧版没有这个字段，按 0 处理。
             let cache_read_tokens = token_count(details.get("cacheReadTokens"));
+            let cache_write_tokens = token_count(details.get("cacheWriteTokens"));
+            let input_tokens = input_total
+                .saturating_sub(cache_read_tokens)
+                .saturating_sub(cache_write_tokens);
             if input_tokens == 0 && output_tokens == 0 && cache_read_tokens == 0 {
                 return None;
             }
@@ -298,6 +310,7 @@ fn advisor_usages(
                     .map(str::to_string),
                 model: model.to_string(),
                 input_tokens,
+                input_total_tokens: input_total,
                 output_tokens,
                 cache_read_tokens,
                 latency_ms: details
@@ -859,6 +872,7 @@ mod tests {
         );
     }
 
+    /// `input` 是 MCode 写的 inputTokens 合计（含缓存读），不是纯输入。
     fn advisor_details(input: i64, output: i64, cache_read: i64) -> serde_json::Value {
         serde_json::json!({
             "providerId": "minimax",
@@ -974,7 +988,8 @@ mod tests {
                 row,
                 (
                     "MiniMax-M3.1-Flash".into(),
-                    28504,
+                    // details 的 28504 是含缓存读的合计，纯输入要扣掉 128。
+                    28376,
                     839,
                     128,
                     7886,
@@ -1061,11 +1076,13 @@ mod tests {
         let source = advisor_source();
         let old = 100_000_i64;
         // 旧版 MCode 已经把这次顾问写进了用量表：主导入算一次，顾问导入不能再算。
-        // 主导入把 reasoning 并进输出，这里用 800 + 39 对顾问的 839。
+        // 用量表的 input_tokens 不含缓存（28376），details 的 inputTokens 是含缓存的合计
+        // （28504 = 28376 + 128），去重按合计比；主导入把 reasoning 并进输出，用 800 + 39
+        // 对顾问的 839。
         source
             .execute(
                 "INSERT INTO local_runtime_token_usage VALUES
-                 (1,'s1','minimax/MiniMax-M3.1-Flash',?1,28504,800,39,128,0,0)",
+                 (1,'s1','minimax/MiniMax-M3.1-Flash',?1,28376,800,39,128,0,0)",
                 params![old - 60_000],
             )
             .unwrap();
@@ -1089,6 +1106,105 @@ mod tests {
         );
         assert_eq!(
             sync_advisor_from_database(&db, &source, "mcode-advisor:advisor-dedup")
+                .unwrap()
+                .imported,
+            0
+        );
+        assert_eq!(
+            db.conn
+                .lock()
+                .unwrap()
+                .query_row("SELECT COUNT(*) FROM proxy_request_logs", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn mcode_advisor_splits_cache_read_out_of_input() {
+        let source = advisor_source();
+        let old = 100_000_i64;
+        // details 的 inputTokens 100000 里有 90000 是缓存读，纯输入只剩 10000。
+        source
+            .execute(
+                "INSERT INTO local_runtime_message_rows
+                 (session_id,msg_id,role,created_at_ms,data_json)
+                 VALUES ('s1','msg_advisor_review_1','assistant',?1,?2)",
+                params![
+                    old,
+                    advisor_message(1, old, advisor_details(100_000, 1000, 90_000))
+                ],
+            )
+            .unwrap();
+        let db = Database::memory().unwrap();
+        assert_eq!(
+            sync_advisor_from_database(&db, &source, "advisor-cache")
+                .unwrap()
+                .imported,
+            1
+        );
+        let conn = db.conn.lock().unwrap();
+        let row = conn
+            .query_row(
+                "SELECT input_tokens, cache_read_tokens, output_tokens, input_token_semantics
+                 FROM proxy_request_logs WHERE request_id='mcode-advisor:call_adv_1'",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            row,
+            (
+                10_000,
+                90_000,
+                1000,
+                INPUT_TOKEN_SEMANTICS_FRESH.to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn mcode_advisor_does_not_double_count_cache_heavy_rows() {
+        let source = advisor_source();
+        let old = 100_000_i64;
+        // 旧版用量表：纯输入 10000 + 缓存读 90000，正好等于 details 的合计 100000。
+        // 只比 input_tokens 会以为这不是同一笔，顾问导入就会重复计费。
+        source
+            .execute(
+                "INSERT INTO local_runtime_token_usage VALUES
+                 (1,'s1','minimax/MiniMax-M3.1-Flash',?1,10000,900,100,90000,0,0)",
+                params![old - 60_000],
+            )
+            .unwrap();
+        source
+            .execute(
+                "INSERT INTO local_runtime_message_rows
+                 (session_id,msg_id,role,created_at_ms,data_json)
+                 VALUES ('s1','msg_advisor_review_1','assistant',?1,?2)",
+                params![
+                    old,
+                    advisor_message(1, old, advisor_details(100_000, 1000, 90_000))
+                ],
+            )
+            .unwrap();
+        let db = Database::memory().unwrap();
+        assert_eq!(
+            sync_from_database(&db, &source, "advisor-cache-dedup")
+                .unwrap()
+                .imported,
+            1
+        );
+        assert_eq!(
+            sync_advisor_from_database(&db, &source, "mcode-advisor:advisor-cache-dedup")
                 .unwrap()
                 .imported,
             0
