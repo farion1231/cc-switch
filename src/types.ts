@@ -101,6 +101,8 @@ export function createUsageScript(
 }
 
 // 单个套餐用量数据
+export type RemainingKind = "keyLimit";
+
 export interface UsageData {
   paceWindow?: PaceWindow;
   planName?: string; // 套餐名称（可选）
@@ -110,6 +112,7 @@ export interface UsageData {
   total?: number; // 总额度（可选）
   used?: number; // 已用额度（可选）
   remaining?: number; // 剩余额度（可选）
+  remainingKind?: RemainingKind; // remaining 的语义来源；缺省表示账户余额
   unit?: string; // 单位（可选）
 }
 

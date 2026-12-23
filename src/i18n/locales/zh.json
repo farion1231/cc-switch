@@ -4986,6 +4986,9 @@
     "used": "已用 {{value}}%",
     "usedUp": "已用完",
     "balance": "余额 {{value}}",
+    "remainingLimit": "Key 剩余 {{value}}",
+    "remainingLimitFull": "剩余额度 {{value}}",
+    "usedAmount": "已用 {{value}}",
     "planExpired": "套餐已过期",
     "failed": "额度查询失败",
     "reason": {

@@ -462,6 +462,14 @@ impl PaceWindow {
     }
 }
 
+/// `remaining` 字段的语义来源；缺省表示账户余额。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RemainingKind {
+    /// OpenRouter `/key` 回退返回的 Key 当期剩余额度，不是账户余额。
+    KeyLimit,
+}
+
 /// 用量数据
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageData {
@@ -488,6 +496,9 @@ pub struct UsageData {
     pub used: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remaining: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "remainingKind")]
+    pub remaining_kind: Option<RemainingKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
 }

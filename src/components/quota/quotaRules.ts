@@ -692,6 +692,49 @@ function resetCreditGroups(
   });
 }
 
+function formatAmount(value: number, unit?: string | null): string {
+  // 用完也照写金额（欠费就是负数，#8812），整行变红；`|| 0` 把 -0 归成 0，免得显示 -0.00
+  const amount = Number(value.toFixed(2)) || 0;
+  return `${amount.toFixed(2)}${unit ? ` ${unit}` : ""}`;
+}
+
+const COMPACT_AMOUNT_THRESHOLD = 1000;
+const COMPACT_AMOUNT_UNITS = ["K", "M", "B", "T"] as const;
+
+/**
+ * Key-limit main rows use compact amounts from 1,000 upward so long localized
+ * labels still fit the 136px quota column. Tooltips keep full precision.
+ */
+function formatCompactAmount(value: number, unit?: string | null): string {
+  const abs = Math.abs(value);
+  const roundedAbs = Math.round(abs * 100) / 100;
+  if (!Number.isFinite(abs) || roundedAbs < COMPACT_AMOUNT_THRESHOLD) {
+    return formatAmount(value, unit);
+  }
+
+  let index = Math.min(
+    Math.max(Math.floor(Math.log10(roundedAbs) / 3) - 1, 0),
+    COMPACT_AMOUNT_UNITS.length - 1,
+  );
+  let scaled = roundedAbs / 10 ** ((index + 1) * 3);
+  let display = Math.round(scaled * 10) / 10;
+  if (display >= 1000 && index < COMPACT_AMOUNT_UNITS.length - 1) {
+    index += 1;
+    scaled = roundedAbs / 10 ** ((index + 1) * 3);
+    display = Math.round(scaled * 10) / 10;
+  }
+
+  const number = Number.isInteger(display)
+    ? String(display)
+    : display.toFixed(1);
+  return (
+    (value < 0 ? "-" : "") +
+    number +
+    COMPACT_AMOUNT_UNITS[index] +
+    (unit ? ` ${unit}` : "")
+  );
+}
+
 /**
  * 余额一律灰色，只有用完才变红：不做「快用完」的加深。几张卡片的余额深浅不一，
  * 读起来像出了什么错，而不是「快用完了」（10-04 Jason 定）。left 照旧按总额算，
@@ -716,15 +759,68 @@ export function balanceLine(
   const hasTotal = typeof total === "number" && total > 0;
   const left =
     remaining <= 0 ? 0 : hasTotal ? (remaining / total) * 100 : Infinity;
-  // 用完也照写金额（欠费就是负数，#8812），整行变红；`|| 0` 把 -0 归成 0，免得显示 -0.00
-  const amount = Number(remaining.toFixed(2)) || 0;
-  const value = `${amount.toFixed(2)}${unit ? ` ${unit}` : ""}`;
+  const value = formatAmount(remaining, unit);
   return {
     key,
     left,
     tone: remaining <= 0 ? "danger" : "normal",
     emphasis: remaining <= 0 ? undefined : value,
     text: t("quota.balance", { value }),
+    detail,
+  };
+}
+
+/**
+ * OpenRouter `/key` 回退的 Key 额度上限行。
+ * `display = "left"` 写剩余额度，`display = "used"` 写当期已用额度；
+ * 两者都不写成余额。
+ */
+export function remainingLimitLine(
+  t: TFunction,
+  {
+    key = "keyLimit",
+    remaining,
+    total,
+    used,
+    unit,
+    detail,
+    display = "left",
+  }: {
+    key?: string;
+    remaining: number;
+    total?: number | null;
+    used?: number | null;
+    unit?: string | null;
+    detail?: string;
+    display?: QuotaDisplay;
+  },
+): QuotaLine {
+  const hasTotal = typeof total === "number" && total > 0;
+  const left =
+    remaining <= 0 ? 0 : hasTotal ? (remaining / total) * 100 : Infinity;
+  const usedValue =
+    typeof used === "number" && Number.isFinite(used)
+      ? used
+      : hasTotal
+        ? Math.max(0, total - remaining)
+        : null;
+  const showUsed = display === "used" && usedValue !== null;
+  const value = formatCompactAmount(showUsed ? usedValue : remaining, unit);
+  const tone = toneForLeft(left);
+  const usedPercent =
+    hasTotal && usedValue !== null
+      ? Math.min(100, Math.max(0, (usedValue / total) * 100))
+      : undefined;
+  return {
+    key,
+    left,
+    bar: showUsed ? usedPercent : undefined,
+    display,
+    tone,
+    emphasis: tone === "danger" ? undefined : value,
+    text: showUsed
+      ? t("quota.usedAmount", { value })
+      : t("quota.remainingLimit", { value }),
     detail,
   };
 }

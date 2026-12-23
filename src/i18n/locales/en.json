@@ -4986,6 +4986,9 @@
     "used": "{{value}}% used",
     "usedUp": "Used up",
     "balance": "Balance {{value}}",
+    "remainingLimit": "Key left {{value}}",
+    "remainingLimitFull": "Remaining limit {{value}}",
+    "usedAmount": "Used {{value}}",
     "planExpired": "Plan expired",
     "failed": "Quota unavailable",
     "reason": {
