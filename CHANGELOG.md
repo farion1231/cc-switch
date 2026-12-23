@@ -5,6 +5,58 @@ All notable changes to CC Switch will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.61] - 2026-12-23
+
+Aggregation mode binds a model to each Claude Code tier, and unbound tiers follow the default provider's own model mapping. Codex custom tools such as `exec` and `apply_patch` survive conversion to Chat, Anthropic and Gemini formats, and Claude Code keeps DeepSeek's plaintext reasoning on the Responses route. Codex GPT sessions stay usable after leaving aggregation mode. Antigravity account switches also move the official card, leave a third-party gateway and can no longer be overwritten by a running quota query. The Apps page detects OpenCode Desktop, checks that Codex's platform package is published before an npm upgrade, and downloads Antigravity upgrades on Windows directly. Other changes add a reasoning effort column to the request log, read paginated model lists in full, show key limits for OpenRouter, and resolve domains at the SOCKS5 proxy.
+
+**Stats**: 38 commits | 155 files changed | +12657 insertions | -1093 deletions
+
+### Added
+
+- **Claude Code Model Bindings in Aggregation Mode** (#8323, refs #7889, #10912; 53b32e783, cb338c4b2): Haiku, Sonnet, Opus and Fable can each be bound to any published model in Aggregation settings. Unbound Haiku, Sonnet and Fable tiers now follow the default provider's own model mapping, even when the mapped model is not in its aggregation list; a tier that only repeats the main model counts as unset and uses the first model. Opus stays on the first model. A binding whose model leaves the aggregation falls back to the default, is marked unavailable and is restored when the model returns. The settings show the actual model of every tier and can reset all of them.
+- **OpenCode Desktop Detection** (#10678, fixes #10675; #10845; c8388dd25, 04d62a086): OpenCode Desktop is detected on macOS, Windows and Linux and shown as a sub-row on the Apps page. The CLI it bundles is treated as managed by the desktop app: no update checks, upgrades or uninstalls. A standalone CLI is preferred when PATH has no default.
+- **Reasoning Effort Column** (71f5c3565): The request log shows reasoning effort in its own column after Model, on by default; requests without a recorded effort show "—".
+- **Clear Records of Deleted Skills** (refs #2279; 3332f2938): Skills whose main copy was deleted outside CC Switch are marked "Files missing" and can be removed together. Only the records and broken links to the main copy are removed; real directories in app folders are kept.
+- **Model Prices** (310b1c6ce): Claude Opus 5.6 and Sonnet 5.6 at the 5.5 prices, and Mistral 5 Flash and Nano under both of their model IDs.
+
+### Changed
+
+- **Quota Pace Periods** (refs #9404; 0e0f644f2): Xiaomi MiMo Token Plan and the monthly window of the Volcengine Agent Plan use the billing period returned by the vendor. Without a start time both behave as before.
+- **Usage Settings** (#10893; 359f35d59): The session scan card keeps one status line; the schedule and the lists of supported and unsupported apps move into the help tip.
+- **Example Models** (cf4696209): Model input placeholders use DeepSeek V4.1 Flash, `claude-sonnet-5-5` and `gpt-6.2-sol`.
+- **Docs**: The manual covers model bindings, OpenCode Desktop, Antigravity account switching, OpenRouter key limits, missing Skill files and MiniMax Code advisor usage.
+
+### Fixed
+
+- **Codex Custom Tools in a Namespace** (#8927, refs #7565; a2ab4f431): Custom tools declared inside a namespace, as Responses Lite does since Codex 0.147, are forwarded by the Chat, Anthropic and Gemini converters, and calls to them are returned as `custom_tool_call` items with their namespace. A call without the prefix is accepted only when no other declared tool name ends the same way.
+- **Codex Sessions After Leaving Aggregation Mode** (refs #10926; d2317442b): With a third-party default provider, code mode rows in the aggregated catalog use the official `comp_hash`, so switching back to direct mode no longer makes Codex compact with a `ccs-` model that the provider does not know. Nothing changes with an official default. Existing aggregated GPT sessions compact once with their previous model; sessions that are already stuck need a manual `/compact` and a Codex restart.
+- **Plaintext Reasoning on the Claude to Responses Route** (#10933, fixes #10930; 335270b15): Non-empty `content` is kept next to `encrypted_content` when reasoning items are replayed. If OpenAI rejects an item for carrying `content`, the reasoning items are dropped and the request is retried once.
+- **Gemini History Replay** (#10906, fixes #9462; 50ebdaba7): Text-only turns are compared with the stored turn before replay, and the client's own text is kept when they differ.
+- **Claude 5.6 Adaptive Thinking** (da8ed8d18): Codex requests converted to Anthropic Messages no longer send `thinking: disabled` to Claude Opus 5.6 and Sonnet 5.6; effort `none` maps to adaptive thinking at `low`. Not tested against a live upstream.
+- **Antigravity Account Switching** (#10872, refs #10580; #10901; dbc626dd2, bada57295): Switching from Accounts activates that account's official card and turns off a third-party gateway; in routing and aggregation modes the switch fails with a message and the login is unchanged. In direct mode without a gateway, the current card follows the signed-in account.
+- **Antigravity Quota Queries** (#10913, #10908; e8b20d36e, 5a0af9f22): A running query is stopped, and new ones wait, before the keychain changes, so it cannot restore the previous account. Queries are skipped with a prompt to update when the CLI cannot read the unified Google session (before 1.5.28).
+- **Antigravity Upgrades on Windows** (#10924, fixes #10923; 7e27d5b68): Script installs download the binary from the official manifest with resume and no overall time limit, verify its SHA-512, and rename the old executable first so upgrades work while agy is running.
+- **Antigravity Provider Addresses With a Version** (#10895, fixes #10894; fc26151cb): Local routing keeps a version segment such as `/v4` in the address instead of adding `/v1` after it.
+- **Antigravity Usage Models** (#10763; b9c1f1279): Model changes are read only from top-level settings change blocks, not from prompts that mention "Model Selection". Usage already imported is not changed.
+- **Codex npm Upgrades** (#10931, fixes #10925; 45a084dd7): The upgrade stops and keeps the installed version when the registry clearly reports the current platform's package as missing. Network errors and timeouts do not block it.
+- **DeepSeek Harness on npm 12** (#10717, refs #10716; 061cb31c3): Install and update commands allow the install scripts of its four native dependencies.
+- **Global Scoop Installs** (#10565; a8b346e2d): CLIs installed with `scoop install -g` are updated with `scoop update -g`. Without administrator rights the update is not run and the command is shown.
+- **Paginated Model Lists** (1b6355fa8): Anthropic-style `/v1/models` lists are followed to the end, within 20 extra pages and 15 seconds. The first request is unchanged.
+- **Tencent Token Plan Model List** (#10869, fixes #10868; 255625801): The China personal plan reads models from `tokenhub.tencentmaas.com`; saved providers are mapped to it automatically.
+- **OpenRouter Key Limits** (#10632, refs #7917; 9508d0294): When `/credits` returns 403, the key's own limit or total usage is read from `/key`.
+- **MiniMax Code Advisor Usage** (#10914; 8ef5da9a4): `advisor` and `advisor_review` calls are imported as MiniMax Code (Advisor), with cached tokens subtracted from the reported input.
+- **Usage Import After a Clock Change** (refs #10889; 029a67b85): OpenCode and ZCode databases are skipped only when their modification time is unchanged, so a cursor saved while the clock was ahead no longer blocks new usage.
+- **Quota Display** (#10910, #10911; 78df45512, 84edb33c1): Used-up tiers show no pace, orange warning bars keep the red "rapid" segment, and Copilot hover details follow the used / remaining setting.
+- **skills.sh Search** (#10888; 105f98741): Up to 200 results are requested at once, and the "Load More" button that returned the same results is removed.
+- **Universal Providers** (12c76c183, bfaf7bf7f): Blank model names count as unset instead of being written to client configs, the outdated defaults match the presets, and the Codex preview shows the base URL that is actually written.
+- **SOCKS5 Remote DNS** (#10617, #7406, refs #7393; 6c5f88a71): `socks5://` proxies resolve domains at the proxy, and the connection test uses the same client and shows its errors.
+- **macOS Tray Panel** (#10905, #9839, fixes #9582; 2f12cc64c, 43276c48a): The panel and the native menu open over full-screen apps, and the panel takes keyboard focus when the main window is on another display, so Esc and clicking elsewhere dismiss it.
+
+### Upgrade Notes
+
+- No schema migration.
+- Send one message in aggregation mode before switching older aggregated GPT sessions back to direct mode.
+
 ## [4.0.60] - 2026-12-21
 
 Switching providers or modes can restart the Codex, Claude Desktop and Antigravity desktop apps from the success message. Codex compaction works on strict native Responses upstreams that reject `tool_choice` without tools, and large requests to the ChatGPT backend are compressed. The Sessions page reads OpenClaw's per-agent SQLite store, and images in the session reader show in packaged builds. Editing Codex context limits no longer adds duplicate keys or changes instruction text. Other changes complete Antigravity's model list in aggregation mode, stop its official cards from polling after saving usage settings, check the Node version for npm and pnpm installs on every platform, add the Anthropic API and Gemini API presets, and replace the retired Gemini 4 Argon.
