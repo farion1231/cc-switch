@@ -175,8 +175,10 @@
     "stackReselectHint": "CC Switch 每次改写客户端配置后，如果模型选择器里选的是聚合的模型，需要重新选一次",
     "stackPartial": "已部分写入，将在下次操作或重启 CC Switch 时补完",
     "stackFailed": "聚合的模型保存失败：{{error}}",
+    "roleBindingsSaved": "模型绑定已保存",
+    "roleBindingsFailed": "模型绑定保存失败：{{error}}",
     "stackDefaultCannotRemove": "默认供应商不能移除，请先把别的供应商设为默认",
-    "stackDefaultHint": "它是默认供应商：列表里的第一个模型负责 Claude Code 启动和后台任务",
+    "stackDefaultHint": "它是默认供应商：Claude Code 启动时用列表里的第一个模型",
     "officialModelsBundled": "官方模型列表暂未取到，暂用 Codex 内置列表，可能缺少账号专属模型",
     "officialModelsUnavailable": "聚合的模型暂不可用：读取不到 Codex 模型列表",
     "officialModelsOutdated": "本机 Codex 版本过旧，拿不到完整的官方模型列表：请把 Codex（包括命令行）升级到最新版",
@@ -571,13 +573,13 @@
     "tabAdvanced": "高级",
     "tabProxy": "路由",
     "authCenter": {
-      "description": "把 GitHub Copilot、ChatGPT、xAI 订阅当作供应商用。凭据由路由服务注入，相关供应商要在路由模式下使用（Codex 官方登录绑定除外）。Antigravity 账号用来切换 agy 的官方登录。Qoder 账号用来切换 Qoder CLI 的官方登录，管理的是「应用」页所选的版本。",
+      "description": "管理用于路由注入的 OAuth 订阅账号（GitHub Copilot、ChatGPT、xAI，相关供应商需在路由模式下使用，Codex 官方登录绑定除外），Claude、Kimi Code、Antigravity、WorkBuddy、CodeBuddy 与 Qoder 的官方多账号切换（Qoder 管理的是「应用」页所选的版本），以及 DeepSeek Harness 的官方登录（单账号）。",
       "beta": "Beta"
     },
     "advanced": {
       "configDir": {
         "title": "配置文件目录",
-        "description": "管理 Claude、Codex 和 Gemini 的配置存储路径"
+        "description": "管理受支持应用的配置存储路径"
       },
       "proxy": {
         "title": "本地路由",
@@ -3167,7 +3169,7 @@
   "errors": {
     "usage_query_failed": "用量查询失败",
     "configLoadFailedTitle": "配置加载失败",
-    "configLoadFailedMessage": "无法读取配置文件：\n{{path}}\n\n错误详情：\n{{detail}}\n\n请手动检查 JSON 是否有效，或从同目录的备份文件（如 config.json.bak）恢复。\n\n应用将退出以便您进行修复。",
+    "configLoadFailedMessage": "无法读取配置文件：\n{{path}}\n\n错误详情：\n{{detail}}\n\n请检查文件或权限，或从同目录的 backups 备份文件夹中恢复。\n\n应用将退出以便您进行修复。",
     "frontendCrashTitle": "界面遇到了问题",
     "frontendCrashMessage": "已尝试将错误信息写入应用诊断日志。请重新加载界面；如果问题持续，请在提交 Issue 时附上日志。",
     "reloadInterface": "重新加载界面"
@@ -4583,6 +4585,7 @@
     "copilotCompletions": "代码补全",
     "copilotChat": "聊天",
     "copilotCount": "剩余 {{remaining}} / 共 {{total}}",
+    "copilotCountUsed": "已用 {{used}} / 共 {{total}}",
     "copilotNotIncluded": "当前计划不含",
     "utilization": "{{value}}%",
     "resetsIn": "{{time}}后重置",
@@ -4671,6 +4674,7 @@
     "workbuddyHelp": "WorkBuddy 是桌面应用，不能在这里安装或升级，它会自己更新；CC Switch 通过所选版本的配置文件（~/.workbuddy/models.json 或国际版 ~/.workbuddy-ai/models.json）接入。",
     "agyDesktopHelp": "Antigravity 桌面应用会自行更新，不能在这里安装或卸载；它与 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 和提示词配置，并在侧栏共用同一个 Antigravity 入口，是否显示由上方 Antigravity CLI 一行的开关控制。没有通过安装程序安装的版本（例如解压后直接运行）可能显示「未检测到」，不影响配置。",
     "dshDesktopHelp": "DeepSeek Harness 桌面应用会自行更新（连同其自带的 dsh 命令行），不能在这里安装或卸载；它与 DeepSeek Harness CLI 共用 ~/.dsh 下的配置、MCP、Skills 和提示词，并在侧栏共用同一个 DeepSeek Harness 入口，是否显示由上方 DeepSeek Harness 一行的开关控制。没有通过安装程序安装的版本（例如解压后直接运行）可能显示「未检测到」，不影响配置。",
+    "opencodeDesktopHelp": "OpenCode 桌面应用会自行更新（连同其自带的 opencode-cli 命令行），不能在这里安装或卸载；它与 OpenCode CLI 共用 ~/.config/opencode 下的配置、MCP、Skills 和提示词，并在侧栏共用同一个 OpenCode 入口，是否显示由上方 OpenCode 一行的开关控制。没有通过安装程序安装的版本（例如解压后直接运行）可能显示「未检测到」，不影响配置。",
     "zcodeHelp": "ZCode 是桌面应用，不能在这里安装或升级，由它自己更新。CC Switch 通过配置文件（~/.zcode/v2/provider_config.json）与它对接。",
     "desktopUnsupported": "当前系统不支持",
     "desktopConnected": "已接入",
@@ -4697,6 +4701,7 @@
     "repairInstallation": "修复",
     "installVerificationIncomplete": "无法确认安装结果",
     "installSourceUnverified": "在 {{path}} 找到了可运行的 CLI，但无法确认安装来源。",
+    "codexPlatformPackageUnavailable": "当前 npm 源尚未提供此版本的 Codex 平台包，已保留现有版本。请稍后重试。",
     "installUpdateUnverified": "升级后无法核验 {{path}} 的安装状态。",
     "installVersionUnchanged": "{{path}} 仍显示版本 {{version}}。",
     "notRunnable": "无法运行",
@@ -4709,6 +4714,7 @@
     "toolElapsed": "已用 {{time}}",
     "wslFlag": "标志",
     "otherInstalls": "另有 {{count}} 处安装",
+    "otherInstallsUpdatable": "另有 {{count}} 处安装，{{updatable}} 处可升级",
     "installsFound": "检测到 {{count}} 处安装"
   },
   "appPage": {
@@ -4766,6 +4772,14 @@
       "autoReviewUnavailable": "所选模型已不在聚合名单里（成员被移除或模型不再发布），审批暂时用默认模型；加回来后自动恢复。",
       "saveFailed": "保存失败：{{error}}"
     },
+    "roleBindingsTitle": "模型绑定",
+    "roleBindingsLead": "给 Claude Code 的四个模型档位分别选模型。标着「默认」的跟着默认供应商走。",
+    "roleBindingDefault": "跟随默认",
+    "roleBindingDefaultModel": "{{model}}（默认）",
+    "roleBindingsReset": "全部恢复默认",
+    "roleBindingInvalidTag": "已失效",
+    "roleBindingInvalid": "这个模型已不在聚合里；重新选一个，或改回默认。",
+    "roleBindingsUnavailable": "暂时无法读取聚合模型列表，请稍后重试。",
     "queueMoved": "{{name}} 移到第 {{position}} 位。",
     "status": {
       "directLead": "直连生效中 · 直接连接",
@@ -5338,6 +5352,7 @@
       "installedMany": "已安装 {{count}} 个 Skill，并在 {{apps}} 启用",
       "enableFailed": "没能在 {{apps}} 启用，已在列表里标出",
       "uninstalledMany": "已卸载 {{count}} 个 Skill",
+      "missingRemoved": "已移除 {{count}} 条 Skill 记录",
       "backupAt": "备份在 {{path}}",
       "copiedName": "已复制 {{name}}",
       "openDirFailed": "没能打开目录",
@@ -5408,6 +5423,18 @@
     },
     "restore": {
       "lead": "选一个备份，把文件恢复到本地并重新加入列表，并在 {{apps}} 启用（「发现」里的「安装到」决定）。"
+    },
+    "missing": {
+      "title": "{{count}} 个 Skill 的文件已不在",
+      "body": "文件可能在 CC Switch 之外被删掉了，列表里只剩记录。",
+      "review": "查看并移除",
+      "badge": "文件缺失",
+      "confirmTitle": "移除 {{count}} 条 Skill 记录？",
+      "confirmTitleOne": "移除 {{name}} 的记录？",
+      "confirmBody": "只移除 CC Switch 里的记录，并清理各应用中指向它们的失效链接。应用目录里的实际文件会保留，移除时不生成备份。之后可以重新导入保留下来的文件，或者重新安装。如果只是存放 Skill 的磁盘没有连接，请先取消。",
+      "uninstallNote": "其中 {{count}} 个的文件已不在，只移除记录，应用目录里的实际文件会保留。",
+      "confirmButton": "移除记录",
+      "listAria": "将要移除的记录"
     },
     "repoFail": {
       "title": "{{count}} 个仓库没有读到：{{repos}}",

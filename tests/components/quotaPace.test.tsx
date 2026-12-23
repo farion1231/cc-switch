@@ -249,7 +249,7 @@ describe("quotaPace", () => {
     ).toBeNull();
   });
 
-  it("hides pace when reset time is missing, expired, or exceeds window length", () => {
+  it("hides pace when reset time is missing, blank, expired, exhausted, or exceeds window length", () => {
     expect(
       computeQuotaPace({
         left: 95,
@@ -258,6 +258,64 @@ describe("quotaPace", () => {
         now,
       }),
     ).toBeNull();
+    // 空白 resetsAt 与缺失一致，不计算进度
+    expect(
+      computeQuotaPace({
+        left: 95,
+        resetsAt: "   ",
+        windowMs: 5 * 3600_000,
+        now,
+      }),
+    ).toBeNull();
+    // 已用完（含四舍五入后已用 100%）：无论处于窗口中段还是末段都不返回 pace
+    expect(
+      computeQuotaPace({
+        left: 0,
+        resetsAt: new Date(now + 2.5 * 3600_000).toISOString(),
+        windowMs: 5 * 3600_000,
+        now,
+      }),
+    ).toBeNull();
+    expect(
+      computeQuotaPace({
+        left: 0,
+        resetsAt: new Date(now + 3 * 60_000).toISOString(),
+        windowMs: 5 * 3600_000,
+        now,
+      }),
+    ).toBeNull();
+    expect(
+      computeQuotaPace({
+        left: -5,
+        resetsAt: new Date(now + 2.5 * 3600_000).toISOString(),
+        windowMs: 5 * 3600_000,
+        now,
+      }),
+    ).toBeNull();
+    expect(
+      computeQuotaPace({
+        left: 0.4,
+        resetsAt: new Date(now + 2.5 * 3600_000).toISOString(),
+        windowMs: 5 * 3600_000,
+        now,
+      }),
+    ).toBeNull();
+    expect(
+      computeQuotaPace({
+        left: 0.5,
+        resetsAt: new Date(now + 2.5 * 3600_000).toISOString(),
+        windowMs: 5 * 3600_000,
+        now,
+      }),
+    ).toBeNull();
+    expect(
+      computeQuotaPace({
+        left: 0.6,
+        resetsAt: new Date(now + 2.5 * 3600_000).toISOString(),
+        windowMs: 5 * 3600_000,
+        now,
+      }),
+    ).toMatchObject({ status: "fast" });
     // 已过期
     expect(
       computeQuotaPace({
@@ -284,6 +342,34 @@ describe("quotaPace", () => {
         now,
       }),
     ).toBeNull();
+  });
+
+  it("trims padded resetsAt and hides pace for exhausted tiers in quotaLinePace", () => {
+    const resetsAt = new Date(now + 4 * 3600_000).toISOString();
+    const padded = tierLine(
+      t,
+      { name: "five_hour", utilization: 5, resetsAt: `  ${resetsAt}  ` },
+      "5 小时",
+      { display: "used" },
+    );
+    expect(quotaLinePace(padded, now)).toMatchObject({
+      elapsedRounded: 20,
+      status: "behind",
+    });
+
+    const exhausted = tierLine(
+      t,
+      { name: "five_hour", utilization: 100, resetsAt },
+      "5 小时",
+    );
+    expect(quotaLinePace(exhausted, now)).toBeNull();
+
+    const roundedExhausted = tierLine(
+      t,
+      { name: "five_hour", utilization: 99.6, resetsAt },
+      "5 小时",
+    );
+    expect(quotaLinePace(roundedExhausted, now)).toBeNull();
   });
 
   it("uses preserved tierName even when callers override React key (UsageFooter Token Plan)", () => {
@@ -470,6 +556,66 @@ describe("QuotaMeter", () => {
     );
     expect(container.querySelector("[data-pace-marker]")).toBeNull();
   });
+
+  it("keeps the red fast overshoot on warning bars in used mode while suppressing redundant orange", () => {
+    const fastPace = {
+      markerPercent: 20,
+      markerRounded: 20,
+      display: "used" as const,
+      elapsedPercent: 20,
+      elapsedRounded: 20,
+      deltaPercent: 65,
+      status: "fast" as const,
+      runsOutAt: null,
+    };
+    const aheadPace = {
+      markerPercent: 75,
+      markerRounded: 75,
+      display: "used" as const,
+      elapsedPercent: 75,
+      elapsedRounded: 75,
+      deltaPercent: 10,
+      status: "ahead" as const,
+      runsOutAt: null,
+    };
+
+    const { container, rerender } = render(
+      <QuotaMeter
+        percent={85}
+        fillClassName="bg-warning"
+        display="used"
+        tone="warning"
+        pace={fastPace}
+      />,
+    );
+    const fill = () =>
+      container.querySelector<HTMLElement>(".rounded-full > span");
+    expect(fill()?.style.backgroundImage).toContain("var(--quota-pace-fast)");
+
+    // warning 橙条配 ahead 橙段会撞色，继续省略叠加层
+    rerender(
+      <QuotaMeter
+        percent={85}
+        fillClassName="bg-warning"
+        display="used"
+        tone="warning"
+        pace={aheadPace}
+      />,
+    );
+    expect(fill()?.style.backgroundImage).toBe("");
+
+    // danger 红条本身已是红色，不再叠加
+    rerender(
+      <QuotaMeter
+        percent={100}
+        fillClassName="bg-danger"
+        display="used"
+        tone="danger"
+        pace={fastPace}
+      />,
+    );
+    expect(fill()?.style.backgroundImage).toBe("");
+  });
 });
 
 describe("QuotaPaceBadge", () => {
@@ -570,6 +716,41 @@ describe("QuotaPaceBadge", () => {
       container.querySelector<HTMLElement>("[data-pace-badge]")?.textContent,
     ).toBe("quota.pace.badgeFast");
 
+    // 预计用完剩余不足 1 分钟（0 < diff < 60_000）：退回状态词，不显示「约 0m 用完」
+    rerender(
+      <QuotaPaceBadge
+        pace={{ ...fast, runsOutAt: 1_000 + 59_999 }}
+        showRunOut
+        now={1_000}
+      />,
+    );
+    expect(
+      container.querySelector<HTMLElement>("[data-pace-badge]")?.textContent,
+    ).toBe("quota.pace.badgeFast");
+
+    rerender(
+      <QuotaPaceBadge
+        pace={{ ...ahead, runsOutAt: 1_000 + 30_000 }}
+        showRunOut
+        now={1_000}
+      />,
+    );
+    expect(
+      container.querySelector<HTMLElement>("[data-pace-badge]")?.textContent,
+    ).toBe("quota.pace.badgeAhead");
+
+    // 满 1 分钟起恢复显示预计用完倒计时
+    rerender(
+      <QuotaPaceBadge
+        pace={{ ...fast, runsOutAt: 1_000 + 60_000 }}
+        showRunOut
+        now={1_000}
+      />,
+    );
+    expect(
+      container.querySelector<HTMLElement>("[data-pace-badge]")?.textContent,
+    ).toBe("quota.pace.runsOutIn");
+
     rerender(<QuotaPaceBadge pace={null} />);
     expect(container.querySelector("[data-pace-badge]")).toBeNull();
   });
@@ -578,25 +759,28 @@ describe("QuotaPaceBadge", () => {
 describe("quotaLinePace before the window starts", () => {
   const now = Date.UTC(2026, 11, 18, 12, 0, 0);
 
-  it("reads an untouched tier without a reset time as roomy, with no marker", () => {
-    // Antigravity 的 Claude 档：一点没用、接口不给重置时间
-    const line = tierLine(
-      t,
-      { name: "agy_third_party_five_hour", utilization: 0, resetsAt: null },
-      "Claude 5 小时",
-    );
-    const pace = quotaLinePace(line, now)!;
-    expect(pace).toMatchObject({
-      status: "behind",
-      notStarted: true,
-      runsOutAt: null,
-    });
-    expect(formatQuotaPaceHint(t, pace)).toBe("quota.pace.notStarted");
+  it("reads an untouched tier with null or whitespace-only reset time as roomy, with no marker", () => {
+    // Antigravity 的 Claude 档：一点没用、接口不给重置时间（或仅空白串）
+    for (const resetsAt of [null, "   "]) {
+      const line = tierLine(
+        t,
+        { name: "agy_third_party_five_hour", utilization: 0, resetsAt },
+        "Claude 5 小时",
+      );
+      const pace = quotaLinePace(line, now)!;
+      expect(pace).toMatchObject({
+        status: "behind",
+        notStarted: true,
+        runsOutAt: null,
+      });
+      expect(formatQuotaPaceHint(t, pace)).toBe("quota.pace.notStarted");
 
-    const { container } = render(
-      <QuotaMeter percent={100} fillClassName="bg-chart-1" pace={pace} />,
-    );
-    expect(container.querySelector("[data-pace-marker]")).toBeNull();
+      const { container, unmount } = render(
+        <QuotaMeter percent={100} fillClassName="bg-chart-1" pace={pace} />,
+      );
+      expect(container.querySelector("[data-pace-marker]")).toBeNull();
+      unmount();
+    }
   });
 
   it("stays silent when something was used, the window is unknown or pace is off", () => {

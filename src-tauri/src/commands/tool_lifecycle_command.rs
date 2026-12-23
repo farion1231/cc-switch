@@ -131,7 +131,9 @@ const OMP_INSTALL_WINDOWS_SCRIPT: &str = "irm https://omp.sh/install.ps1 | iex";
 
 /// Antigravity CLI 官方 installer：把原生二进制放进 `~/.local/bin`，再跑 `agy install`
 /// 把该目录加进 shell 配置。目标处已有 `agy` 时它只提示已安装、exit 0，所以只用于新装；
-/// 升级一律走 `agy update`（实测非 TTY 下照常检查并安装）。
+/// 升级一般走 `agy update`（实测非 TTY 下照常检查并安装），但 Windows 默认安装上
+/// `agy update` 自带 10 分钟硬超时，300+ MB 的包在慢网络下必然超时，改由 CC Switch
+/// 按同一份官方清单下载、校验并替换（见 `agy_windows_update_script`）。
 /// Qoder CLI 官方 installer（国际版 / 国内版各一个地址）。`--force` 覆盖已有安装，
 /// 所以同一条命令既能新装，也能给 `qodercli update` 失败时兜底。
 fn qoder_install_url(tool: &str, windows: bool) -> &'static str {
@@ -216,6 +218,112 @@ fn agy_install_windows_command() -> String {
         "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
         powershell_encoded_command(AGY_INSTALL_WINDOWS_SCRIPT)
     )
+}
+
+/// Antigravity CLI 的 `agy update` 自带 10 分钟硬超时，而 Windows 新版本二进制有 300+ MB。
+/// 网络慢时（系统代理只有几十~几百 KB/s）下载还没完就被上游删掉 `.new` 并报
+/// "Update failed, please install from website"（实测每次都在启动后 600 秒整退出）。
+/// 这里按 agy 官方清单自己下载并校验 SHA-512，下载支持断点续传且没有总时长限制；
+/// 校验通过后才替换目标二进制，旧文件在替换前一直可用。
+///
+/// 替换时先把运行中的 `agy.exe` 改名为唯一的 `.old` 再移入新文件（Windows 允许改名
+/// 运行中的 exe，但不允许删除/覆盖）；移入失败会把旧文件改回来，`.old` 留到下次清理。
+///
+/// 只替换 `agi` 默认脚本安装（`%LOCALAPPDATA%\agy\bin\agy.exe`）；Homebrew/Scoop 等
+/// 渠道仍走各自的包管理器升级。校验通过后才会覆盖目标二进制，替换前旧文件保持可用。
+#[cfg(any(target_os = "windows", test))]
+fn agy_windows_update_script(manifest_url: &str, launcher: &Path, curl: &Path) -> String {
+    let quote = |value: &str| value.replace('\'', "''");
+    let launcher = windows_shell_compatible_path(launcher);
+    let curl = windows_shell_compatible_path(curl);
+    let bin = quote(&launcher.to_string_lossy());
+    let curl = quote(&curl.to_string_lossy());
+    AGY_WINDOWS_UPDATE_SCRIPT_TEMPLATE
+        .replace("__AGY_MANIFEST_URL__", &quote(manifest_url))
+        .replace("__AGY_LAUNCHER__", &bin)
+        .replace("__AGY_CURL__", &curl)
+}
+
+#[cfg(any(target_os = "windows", test))]
+const AGY_WINDOWS_UPDATE_SCRIPT_TEMPLATE: &str = r#"$ErrorActionPreference = 'Stop'
+$env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath"
+$manifestUrl = '__AGY_MANIFEST_URL__'
+$bin = '__AGY_LAUNCHER__'
+$curl = '__AGY_CURL__'
+$dir = [System.IO.Path]::GetDirectoryName($bin)
+$a = @('--connect-timeout', '30', '--speed-limit', '1024', '--speed-time', '60', '--ssl-revoke-best-effort')
+$raw = (& $curl -fsSL @a $manifestUrl | Out-String)
+if ($LASTEXITCODE -ne 0) { throw "Antigravity CLI update: failed to fetch manifest (curl exit $LASTEXITCODE)" }
+$manifest = $raw | ConvertFrom-Json
+$version = [string]$manifest.version
+$url = [string]$manifest.url
+$expected = ([string]$manifest.sha512).ToLowerInvariant()
+if (($version -notmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$') -or ($expected -notmatch '^[0-9a-f]{128}$') -or ($url -notmatch '^https?://')) { throw 'Antigravity CLI update: invalid release manifest' }
+$staged = Join-Path $dir ("agy-" + $version + ".download")
+$verified = $false
+if (Test-Path -LiteralPath $staged) {
+  $verified = ((Get-FileHash -LiteralPath $staged -Algorithm SHA512).Hash.ToLowerInvariant() -eq $expected)
+}
+if (-not $verified) {
+  Write-Output ("Downloading Antigravity CLI " + $version + "...")
+  for ($t = 1; $t -le 5; $t++) {
+    & $curl -fL -C - @a --progress-bar $url -o $staged
+    if ($LASTEXITCODE -eq 0) { break }
+    if ($t -lt 5) { Start-Sleep -Seconds 2 }
+  }
+  if ($LASTEXITCODE -ne 0) { throw "Antigravity CLI update: download failed (curl exit $LASTEXITCODE)" }
+  $actual = (Get-FileHash -LiteralPath $staged -Algorithm SHA512).Hash.ToLowerInvariant()
+  if ($actual -ne $expected) {
+    Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+    throw 'Antigravity CLI update: SHA-512 checksum mismatch'
+  }
+}
+Get-ChildItem -LiteralPath $dir -Filter 'agy.exe*.old' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+$old = $bin + "." + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ".old"
+$moved = $false
+if (Test-Path -LiteralPath $bin) {
+  for ($i = 0; $i -lt 20 -and -not $moved; $i++) {
+    try {
+      Move-Item -LiteralPath $bin -Destination $old -ErrorAction Stop
+      $moved = $true
+    } catch {
+      Start-Sleep -Milliseconds 500
+    }
+  }
+  if (-not $moved) { throw ("Antigravity CLI update: cannot move " + $bin + " aside") }
+}
+$replaced = $false
+for ($i = 0; $i -lt 20 -and -not $replaced; $i++) {
+  try {
+    Move-Item -LiteralPath $staged -Destination $bin -ErrorAction Stop
+    $replaced = $true
+  } catch {
+    Start-Sleep -Milliseconds 500
+  }
+}
+if (-not $replaced) {
+  if ($moved) {
+    try { Move-Item -LiteralPath $old -Destination $bin -Force -ErrorAction Stop } catch { }
+  }
+  throw ("Antigravity CLI update: cannot replace " + $bin)
+}
+Get-ChildItem -LiteralPath $dir -Filter 'agy.exe*.old' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+Get-ChildItem -LiteralPath $dir -Filter 'agy-*.download' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+Write-Output ("Updated Antigravity CLI to " + $version)
+"#;
+
+#[cfg(target_os = "windows")]
+pub(super) fn agy_update_windows_script(launcher: &Path, curl: &Path) -> Option<String> {
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        _ => return None,
+    };
+    let manifest_url = format!(
+        "{}/manifests/windows_{arch}.json",
+        super::tool_version::AGY_UPDATER_BASE_URL
+    );
+    Some(agy_windows_update_script(&manifest_url, launcher, curl))
 }
 
 #[cfg(target_os = "windows")]
@@ -817,6 +925,14 @@ fn checked_update_command(
         let current = update_confirmation_token(tool, &command, installs);
         if confirmed_update != Some(current.as_str()) {
             return Err("The installation changed or needs review. Check the installed versions and confirm the update again.".to_string());
+        }
+    }
+    if tool == "codex" {
+        if let Some(plan) = default_install(installs)
+            .filter(|i| i.runnable)
+            .and_then(|i| plan_selected_tool_update(tool, i))
+        {
+            tool_node_requirement::check_codex_platform_package(&plan)?;
         }
     }
     Ok(command)
@@ -2384,6 +2500,7 @@ fn installation_update_is_manual(
     (tool == "opencode" && install.source == "desktop")
         || desktop_managed_codex_cli(tool, &install.real)
         || desktop_managed_agy_cli(tool, Path::new(&install.path), &install.real)
+        || desktop_managed_opencode_cli(tool, Path::new(&install.path), &install.real)
         || (npm_prerelease_requires_manual_update(
             tool,
             Path::new(&install.path),
@@ -2841,20 +2958,23 @@ fn probe_pnpm_path(
     prepend_search_dir_to_path(pnpm_dir, &base_path)
 }
 
-fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
+pub(super) fn manager_probe_command(
+    manager: &Path,
+    args: &[&str],
+) -> Option<std::process::Command> {
     use std::process::Stdio;
-    let pnpm_dir = pnpm.parent()?;
+    let dir = manager.parent()?;
     #[cfg(not(target_os = "windows"))]
     let mut cmd = {
         let login_env = cached_login_shell_env();
         let inherited = effective_path_os().unwrap_or_default();
         let path = probe_pnpm_path(
-            pnpm_dir,
+            dir,
             &inherited,
             login_env.and_then(|env| env.path.as_deref()),
         );
-        let mut cmd = std::process::Command::new(pnpm);
-        cmd.arg("--version")
+        let mut cmd = std::process::Command::new(manager);
+        cmd.args(args)
             .env("PATH", path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -2869,20 +2989,25 @@ fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
     let mut cmd = {
         let path = format!(
             "{};{}",
-            windows_shell_compatible_path(pnpm_dir).display(),
+            windows_shell_compatible_path(dir).display(),
             effective_path_string()
         );
-        let mut cmd = build_windows_tool_command(pnpm, &["--version"], &path);
+        let mut cmd = build_windows_tool_command(manager, args, &path);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         cmd
     };
-    cmd.env("COREPACK_ENABLE_NETWORK", "0");
     let home = crate::config::get_home_dir();
     if home.is_dir() {
         cmd.current_dir(home);
     }
+    Some(cmd)
+}
+
+fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
+    let mut cmd = manager_probe_command(pnpm, &["--version"])?;
+    cmd.env("COREPACK_ENABLE_NETWORK", "0");
     let child = cmd.spawn().ok()?;
     let output = wait_child_output(
         child,
@@ -5394,6 +5519,90 @@ mod tests {
             }
         }
 
+        fn codex_npm_install(subdir: &str) -> (tempfile::TempDir, PathBuf, ToolInstallation) {
+            let (dir, bin, launcher) = setup_sibling(subdir, "codex.cmd", &["npm.cmd"]);
+            let package = bin.join("node_modules/@openai/codex");
+            std::fs::create_dir_all(&package).unwrap();
+            std::fs::write(
+                package.join("package.json"),
+                r#"{"name":"@openai/codex","version":"1.0.0"}"#,
+            )
+            .unwrap();
+            std::fs::write(
+                &launcher,
+                "@rem node_modules/@openai/codex/bin/codex.js\r\n@echo codex-cli 1.0.0\r\n",
+            )
+            .unwrap();
+            (dir, bin, tool_install(&launcher))
+        }
+
+        #[test]
+        fn codex_npm_update_waits_for_the_platform_package() {
+            let (_dir, bin, install) = codex_npm_install("nvm/Node 测试");
+            std::fs::write(bin.join("npm.cmd"), concat!(
+                "@echo off\r\n",
+                "if not \"%~1\"==\"view\" exit /b 2\r\n",
+                "if \"%~2\"==\"@openai/codex@latest\" (\r\n",
+                "echo {\"@openai/codex-win32-x64\":\"npm:@openai/codex@2.0.0-platform\",\"@openai/codex-win32-arm64\":\"npm:@openai/codex@2.0.0-platform\"}\r\n",
+                "exit /b 0\r\n)\r\n",
+                "if not \"%~2\"==\"@openai/codex@2.0.0-platform\" exit /b 3\r\n",
+                "echo {\"error\":{\"code\":\"E404\"}}\r\nexit /b 1\r\n"
+            )).unwrap();
+            let error =
+                checked_update_command("codex", std::slice::from_ref(&install), None).unwrap_err();
+            assert_eq!(error, "CODEX_PLATFORM_PACKAGE_UNAVAILABLE");
+            // Failure to reach the registry must leave the original command available.
+            std::fs::write(
+                bin.join("npm.cmd"),
+                "@echo {\"error\":{\"code\":\"ENOTFOUND\"}}\r\n@exit /b 1\r\n",
+            )
+            .unwrap();
+            assert!(checked_update_command("codex", &[install], None).is_ok());
+        }
+
+        #[test]
+        fn codex_npm_update_checks_both_specs_with_the_selected_prefix() {
+            let (_a, default_bin, default) = codex_npm_install("default");
+            let (_b, bin, mut selected) = codex_npm_install(r"nvm\Node 测试");
+            selected.is_path_default = false;
+            let plan =
+                plan_selected_tool_update_for_version("codex", &selected, Some("2.0.0")).unwrap();
+            let plan = matching_tool_update_plan("codex", &[default, selected], &plan).unwrap();
+            std::fs::write(default_bin.join("npm.cmd"), "@echo called>\"%~dp0called\"").unwrap();
+            // Simulate two registries: only the selected prefix lacks the platform version.
+            std::fs::write(bin.join("npm.cmd"), concat!(
+                "@echo off\r\n",
+                "if not \"%~1\"==\"view\" exit /b 2\r\n",
+                "set \"query=%~2 %~3\"\r\n",
+                "set \"registry=default\"\r\n",
+                ":options\r\n",
+                "if \"%~1\"==\"\" goto respond\r\n",
+                "if \"%~1\"==\"--prefix\" if /i \"%~f2\\\"==\"%~dp0\" set \"registry=selected\"\r\n",
+                "shift /1\r\ngoto options\r\n",
+                ":respond\r\n",
+                "echo %registry% %query%>>\"%~dp0queries\"\r\n",
+                "if \"%query%\"==\"@openai/codex@2.0.0 optionalDependencies\" (\r\n",
+                "echo {\"@openai/codex-win32-x64\":\"npm:@openai/codex@2.0.0-win32\",\"@openai/codex-win32-arm64\":\"npm:@openai/codex@2.0.0-win32\"}\r\n",
+                "exit /b 0\r\n)\r\n",
+                "if \"%registry%\"==\"selected\" (\r\n",
+                "echo {\"error\":{\"code\":\"E404\"}}\r\nexit /b 1\r\n)\r\n",
+                "echo \"2.0.0-win32\"\r\n"
+            )).unwrap();
+            let result = tool_node_requirement::check_codex_platform_package(&plan);
+            assert!(!default_bin.join("called").exists());
+            assert_eq!(
+                std::fs::read_to_string(bin.join("queries"))
+                    .unwrap()
+                    .lines()
+                    .collect::<Vec<_>>(),
+                [
+                    "selected @openai/codex@2.0.0 optionalDependencies",
+                    "selected @openai/codex@2.0.0-win32 version"
+                ]
+            );
+            assert_eq!(result.unwrap_err(), "CODEX_PLATFORM_PACKAGE_UNAVAILABLE");
+        }
+
         /// #9789：scoop 渠道必须走 `scoop update <app>`。app 名取自 `.shim` 的真身路径
         /// （claude → claude-code、omp → oh-my-pi），不能从命令名猜；有 official_update
         /// 的工具（claude / omp）不得先跑自更新——它们的自更新本质是 npm i -g。
@@ -6537,6 +6746,57 @@ mod tests {
                 mcode_installer_update_command(&clean_root.to_string_lossy())
             );
         }
+    }
+
+    #[test]
+    fn agy_windows_update_script_quotes_paths_and_verifies_download() {
+        let script = agy_windows_update_script(
+            "https://example.test/manifests/windows_amd64.json",
+            Path::new(r"C:\Users\o'reilly\AppData\Local\agy\bin\agy.exe"),
+            Path::new(r"C:\Windows\System32\curl.exe"),
+        );
+        assert!(
+            script.contains("$manifestUrl = 'https://example.test/manifests/windows_amd64.json'")
+        );
+        assert!(script.contains(r"$bin = 'C:\Users\o''reilly\AppData\Local\agy\bin\agy.exe'"));
+        assert!(script.contains(r"$curl = 'C:\Windows\System32\curl.exe'"));
+        // 无进展超时 + 断点续传循环（不能交给 curl --retry，它会从 0 重下）
+        for flag in [
+            "--connect-timeout",
+            "--speed-limit",
+            "--speed-time",
+            "'--connect-timeout', '30'",
+            "'--speed-limit', '1024'",
+            "'--speed-time', '60'",
+        ] {
+            assert!(script.contains(flag), "missing {flag}: {script}");
+        }
+        assert!(!script.contains("--retry"));
+        assert!(script.contains("-fL -C - @a --progress-bar"));
+        // 校验 SHA-512，先改名旧 exe 再移入，失败时改回
+        assert!(script.contains("Get-FileHash -LiteralPath $staged -Algorithm SHA512"));
+        assert!(script.contains("Move-Item -LiteralPath $bin -Destination $old"));
+        assert!(script.contains("Move-Item -LiteralPath $staged -Destination $bin"));
+        assert!(script.contains("Move-Item -LiteralPath $old -Destination $bin -Force"));
+        assert!(script.contains("SHA-512 checksum mismatch"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn agy_update_windows_script_targets_platform_manifest() {
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "amd64",
+            "aarch64" => "arm64",
+            _ => return,
+        };
+        let launcher = Path::new(r"C:\Users\a-long-user-name\AppData\Local\agy\bin\agy.exe");
+        let curl = Path::new(r"C:\Windows\System32\curl.exe");
+        let script = agy_update_windows_script(launcher, curl).unwrap();
+        assert!(script.contains(&format!(
+            "{}/manifests/windows_{arch}.json",
+            super::super::tool_version::AGY_UPDATER_BASE_URL,
+        )));
+        assert!(script.contains(r"C:\Users\a-long-user-name\AppData\Local\agy\bin\agy.exe"));
     }
 
     #[test]

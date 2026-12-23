@@ -689,15 +689,11 @@ export const providerPresets: ProviderPreset[] = [
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://api.apikey.fan",
+        ANTHROPIC_BASE_URL: "https://ai.api.tm",
         ANTHROPIC_AUTH_TOKEN: "",
       },
     },
-    endpointCandidates: [
-      "https://api.apikey.fan",
-      "https://api.apikey.fun",
-      "https://slb.apikey.fun",
-    ],
+    endpointCandidates: ["https://ai.api.tm", "https://slb.api.tm"],
     category: "third_party",
     isPartner: true,
     partnerPromotionKey: "apikeyfun",

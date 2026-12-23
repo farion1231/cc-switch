@@ -283,7 +283,8 @@ pub(crate) fn switch_with_login(
     switch(state, Some(accounts), id)
 }
 
-/// 授权中心切号时，若当前直连官方卡绑了另一个号，就启用目标账号对应的官方卡。
+/// 授权中心切号时，同步切到目标账号对应的官方卡并退掉可能开着的第三方网关；
+/// 路由 / 聚合模式下明确报错，避免只改钥匙串却继续走代理网关导致状态脱节。
 pub(crate) fn switch_account(
     state: &AppState,
     accounts: &AgyAccountManager,
@@ -292,22 +293,67 @@ pub(crate) fn switch_account(
     let app = AppType::Agy;
     let _guard = lock_native_provider_operations(state, &app);
     crate::mode::controller::settle_locked(state, &app)?;
-    if !crate::mode::current::is_proxy(&app) {
-        let current_binding = crate::mode::current::direct_provider(&state.db, &app)?
+    if crate::mode::current::is_proxy(&app) {
+        let is_stack = crate::mode::state::stack_mode(
+            &crate::live::engine::DeviceStore::for_device(),
+            app.as_str(),
+        )
+        .unwrap_or(false);
+        return Err(if is_stack {
+            AppError::localized(
+                "agy.account.blocked_by_proxy",
+                "Antigravity 当前处于聚合模式，请先退出聚合模式后再切换官方账号。",
+                "Antigravity is currently in aggregation mode. Exit aggregation mode before switching official accounts.",
+            )
+        } else {
+            AppError::localized(
+                "agy.account.blocked_by_proxy",
+                "Antigravity 当前处于路由模式，请先退出路由模式后再切换官方账号。",
+                "Antigravity is currently in routing mode. Exit routing mode before switching official accounts.",
+            )
+        });
+    }
+    let current = crate::mode::current::direct_provider(&state.db, &app)?;
+    let current_binding = current.as_ref().and_then(bound_account_id);
+    let gateway_enabled = agy_config::live_gateway_enabled();
+    if current_binding.as_deref() != Some(account_id) || gateway_enabled {
+        let mut providers = state
+            .db
+            .get_provider_rows(&app)?
+            .into_readable("切换 Antigravity 登录");
+        if let Some(target) = providers
+            .values()
+            .find(|provider| bound_account_id(provider).as_deref() == Some(account_id))
+        {
+            let provider_changed =
+                current.as_ref().map(|p| p.id.as_str()) != Some(target.id.as_str());
+            switch(state, Some(accounts), &target.id)?;
+            return Ok(provider_changed);
+        }
+        // 目标账号还没对应的官方卡，但当前直连的是第三方网关卡或 config.json 网关开着：
+        // 切回（必要时补建）未绑号原生官方卡以退掉网关，避免只换钥匙串却继续走第三方网关。
+        if current
             .as_ref()
-            .and_then(bound_account_id);
-        if current_binding.is_some_and(|id| id != account_id) {
-            let providers = state
-                .db
-                .get_provider_rows(&app)?
-                .into_readable("切换 Antigravity 登录");
-            if let Some(target) = providers
+            .is_some_and(|provider| !is_official(provider))
+            || gateway_enabled
+        {
+            if let Some(native) = providers
                 .values()
-                .find(|provider| bound_account_id(provider).as_deref() == Some(account_id))
+                .find(|provider| is_official(provider) && bound_account_id(provider).is_none())
+                .cloned()
             {
-                switch(state, Some(accounts), &target.id)?;
-                return Ok(true);
+                projection(&native)?;
+                tauri::async_runtime::block_on(accounts.switch_to(account_id))?;
+                let provider_changed =
+                    current.as_ref().map(|p| p.id.as_str()) != Some(native.id.as_str());
+                switch(state, None, &native.id)?;
+                return Ok(provider_changed);
             }
+            tauri::async_runtime::block_on(accounts.switch_to(account_id))?;
+            let native =
+                super::official_account_cards::native_login_card(&state.db, &app, &mut providers)?;
+            switch(state, None, &native.id)?;
+            return Ok(true);
         }
     }
     tauri::async_runtime::block_on(accounts.switch_to(account_id))?;

@@ -175,8 +175,10 @@
     "stackReselectHint": "Wählen Sie das aggregierte Modell im Modellwähler erneut aus, sobald CC Switch die Client-Konfiguration neu schreibt",
     "stackPartial": "Teilweise geschrieben; wird bei der nächsten Änderung oder beim Neustart von CC Switch abgeschlossen",
     "stackFailed": "Aggregierte Modelle konnten nicht gespeichert werden: {{error}}",
+    "roleBindingsSaved": "Modellzuordnungen gespeichert",
+    "roleBindingsFailed": "Modellzuordnungen konnten nicht gespeichert werden: {{error}}",
     "stackDefaultCannotRemove": "Der Standardanbieter kann nicht entfernt werden; legen Sie zuerst einen anderen Anbieter als Standard fest",
-    "stackDefaultHint": "Dies ist der Standardanbieter: Das erste Modell in seiner Liste übernimmt den Start und die Hintergrundaufgaben von Claude Code",
+    "stackDefaultHint": "Dies ist der Standardanbieter: Claude Code startet mit dem ersten Modell in seiner Liste",
     "officialModelsBundled": "Die offizielle Modellliste ist noch nicht verfügbar, daher wird vorerst die integrierte Liste von Codex verwendet; kontospezifische Modelle fehlen möglicherweise",
     "officialModelsUnavailable": "Aggregierte Modelle sind derzeit nicht verfügbar: Die Codex-Modellliste kann nicht gelesen werden",
     "officialModelsOutdated": "Codex auf diesem Computer ist zu alt, um die vollständige offizielle Modellliste abzurufen: Aktualisieren Sie Codex (einschließlich der CLI) auf die neueste Version",
@@ -571,13 +573,13 @@
     "tabAdvanced": "Erweitert",
     "tabProxy": "Routing",
     "authCenter": {
-      "description": "Nutzen Sie GitHub-Copilot-, ChatGPT- und xAI-Abonnements als Anbieter. Der Routing-Dienst fügt deren Zugangsdaten ein, daher laufen diese Anbieter im Routing-Modus (außer bei der Bindung an die offizielle Codex-Anmeldung). Antigravity-Konten wechseln die offizielle Anmeldung von agy. Qoder-Konten wechseln die offizielle Anmeldung von Qoder CLI für die auf der Seite „Apps“ gewählte Edition.",
+      "description": "Verwalten Sie OAuth-Abonnements, deren Zugangsdaten vom Routing-Dienst eingefügt werden (GitHub Copilot, ChatGPT und xAI – als Anbieter im Routing-Modus genutzt, außer bei der Bindung an die offizielle Codex-Anmeldung), den offiziellen Multi-Konten-Wechsel für Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy und Qoder (für die auf der Seite „Apps“ gewählte Edition) sowie die offizielle Anmeldung für DeepSeek Harness (Einzelkonto).",
       "beta": "Beta"
     },
     "advanced": {
       "configDir": {
         "title": "Konfigurationsverzeichnis",
-        "description": "Speicherpfade für die Konfigurationen von Claude, Codex und Gemini verwalten"
+        "description": "Speicherpfade für die Konfigurationen unterstützter Apps verwalten"
       },
       "proxy": {
         "title": "Lokales Routing",
@@ -3167,7 +3169,7 @@
   "errors": {
     "usage_query_failed": "Nutzungsabfrage fehlgeschlagen",
     "configLoadFailedTitle": "Konfiguration konnte nicht geladen werden",
-    "configLoadFailedMessage": "Konfigurationsdatei konnte nicht gelesen werden:\n{{path}}\n\nFehlerdetails:\n{{detail}}\n\nBitte prüfen Sie, ob das JSON gültig ist, oder stellen Sie eine Sicherungsdatei (z. B. config.json.bak) im selben Verzeichnis wieder her.\n\nDie App wird beendet, damit Sie das beheben können.",
+    "configLoadFailedMessage": "Konfigurationsdatei konnte nicht gelesen werden:\n{{path}}\n\nFehlerdetails:\n{{detail}}\n\nBitte prüfen Sie die Datei und die Berechtigungen oder stellen Sie eine Sicherung aus dem Ordner „backups“ im selben Verzeichnis wieder her.\n\nDie App wird beendet, damit Sie das beheben können.",
     "frontendCrashTitle": "In der Oberfläche ist etwas schiefgelaufen",
     "frontendCrashMessage": "Es wurde versucht, den Fehler in das Diagnoseprotokoll der Anwendung zu schreiben. Laden Sie die Oberfläche neu und hängen Sie das Protokoll an, wenn Sie ein Issue eröffnen und das Problem weiterbesteht.",
     "reloadInterface": "Oberfläche neu laden"
@@ -4583,6 +4585,7 @@
     "copilotCompletions": "Vervollständigungen",
     "copilotChat": "Chat",
     "copilotCount": "{{remaining}} von {{total}} übrig",
+    "copilotCountUsed": "{{used}} von {{total}} verbraucht",
     "copilotNotIncluded": "Nicht in Ihrem Tarif enthalten",
     "utilization": "{{value}} %",
     "resetsIn": "Zurücksetzung in {{time}}",
@@ -4671,6 +4674,7 @@
     "workbuddyHelp": "WorkBuddy ist eine Desktop-App und kann hier nicht installiert oder aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über die Konfigurationsdatei der gewählten Edition (~/.workbuddy/models.json oder ~/.workbuddy-ai/models.json).",
     "agyDesktopHelp": "Antigravity Desktop aktualisiert sich selbst und kann hier weder installiert noch deinstalliert werden. Es teilt MCP, Skills und Prompts unter ~/.gemini/config mit der Antigravity CLI und nutzt denselben Antigravity-Eintrag in der Seitenleiste, den der Schalter in der Zeile „Antigravity CLI“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
     "dshDesktopHelp": "DeepSeek Harness Desktop aktualisiert sich selbst (zusammen mit der enthaltenen dsh-CLI) und kann hier weder installiert noch deinstalliert werden. Es teilt Konfiguration, MCP, Skills und Prompts unter ~/.dsh mit der DeepSeek Harness CLI und nutzt denselben DeepSeek-Harness-Eintrag in der Seitenleiste, den der Schalter in der Zeile „DeepSeek Harness“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
+    "opencodeDesktopHelp": "OpenCode Desktop aktualisiert sich selbst (zusammen mit der enthaltenen opencode-cli) und kann hier weder installiert noch deinstalliert werden. Es teilt Konfiguration, MCP, Skills und Prompts unter ~/.config/opencode mit der OpenCode CLI und nutzt denselben OpenCode-Eintrag in der Seitenleiste, den der Schalter in der Zeile „OpenCode“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
     "zcodeHelp": "ZCode ist eine Desktop-App und kann hier nicht installiert oder aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über ihre Konfigurationsdatei (~/.zcode/v2/provider_config.json).",
     "desktopUnsupported": "Auf diesem System nicht unterstützt",
     "desktopConnected": "Verbunden",
@@ -4697,6 +4701,7 @@
     "repairInstallation": "Reparieren",
     "installVerificationIncomplete": "Installation konnte nicht überprüft werden",
     "installSourceUnverified": "Unter {{path}} wurde eine ausführbare CLI gefunden, die Installationsquelle konnte jedoch nicht bestätigt werden.",
+    "codexPlatformPackageUnavailable": "Das Codex-Paket für diese Version und Plattform ist in der konfigurierten npm-Registry noch nicht verfügbar. Die installierte Version bleibt unverändert. Bitte später erneut versuchen.",
     "installUpdateUnverified": "Die Installation unter {{path}} konnte nach dem Update nicht geprüft werden.",
     "installVersionUnchanged": "{{path}} meldet weiterhin Version {{version}}.",
     "notRunnable": "Nicht ausführbar",
@@ -4709,6 +4714,7 @@
     "toolElapsed": "{{time}} vergangen",
     "wslFlag": "Flag",
     "otherInstalls": "{{count}} weitere Installation(en)",
+    "otherInstallsUpdatable": "{{count}} weitere Installation(en), {{updatable}} aktualisierbar",
     "installsFound": "{{count}} Installationen gefunden"
   },
   "appPage": {
@@ -4766,6 +4772,14 @@
       "autoReviewUnavailable": "Das ausgewählte Modell ist nicht mehr in der Aggregation (der Anbieter wurde entfernt oder veröffentlicht es nicht mehr), daher verwenden Genehmigungen vorerst den Standard-Prüfer. Es kehrt zurück, sobald Sie es erneut hinzufügen.",
       "saveFailed": "Speichern fehlgeschlagen: {{error}}"
     },
+    "roleBindingsTitle": "Modellzuordnungen",
+    "roleBindingsLead": "Wählen Sie für jede Modellstufe von Claude Code ein Modell. Mit „Standard“ markierte Stufen folgen dem Standardanbieter.",
+    "roleBindingDefault": "Standard verwenden",
+    "roleBindingDefaultModel": "{{model}} (Standard)",
+    "roleBindingsReset": "Alle auf Standard zurücksetzen",
+    "roleBindingInvalidTag": "Nicht verfügbar",
+    "roleBindingInvalid": "Dieses Modell ist nicht mehr in der Aggregation. Wählen Sie ein anderes oder kehren Sie zum Standard zurück.",
+    "roleBindingsUnavailable": "Die Liste der aggregierten Modelle ist derzeit nicht verfügbar. Versuchen Sie es in Kürze erneut.",
     "queueMoved": "{{name}} an Position {{position}} verschoben.",
     "status": {
       "directLead": "Direkt ist aktiv · verbunden mit",
@@ -5338,6 +5352,7 @@
       "installedMany": "{{count}} Skills installiert und in {{apps}} aktiviert",
       "enableFailed": "Aktivieren in {{apps}} fehlgeschlagen; in der Liste markiert",
       "uninstalledMany": "{{count}} Skills deinstalliert",
+      "missingRemoved": "Entfernte Skill-Einträge: {{count}}",
       "backupAt": "Gesichert unter {{path}}",
       "copiedName": "{{name}} kopiert",
       "openDirFailed": "Der Ordner konnte nicht geöffnet werden",
@@ -5408,6 +5423,18 @@
     },
     "restore": {
       "lead": "Wählen Sie eine Sicherung aus, um ihre Dateien wiederherzustellen und sie wieder zur Liste hinzuzufügen, aktiviert in {{apps}} (festgelegt durch „Installieren für“ unter „Entdecken“)."
+    },
+    "missing": {
+      "title": "Bei {{count}} Skills fehlen die Dateien",
+      "body": "Sie wurden möglicherweise außerhalb von CC Switch gelöscht. In der Liste sind nur noch die Einträge übrig.",
+      "review": "Prüfen und entfernen",
+      "badge": "Dateien fehlen",
+      "confirmTitle": "{{count}} Skill-Einträge entfernen?",
+      "confirmTitleOne": "Eintrag für {{name}} entfernen?",
+      "confirmBody": "Es werden nur die Einträge in CC Switch entfernt und defekte Verknüpfungen darauf in deinen Apps bereinigt. Vorhandene Dateien in den App-Ordnern bleiben erhalten, eine Sicherung wird nicht erstellt. Später kannst du die erhaltenen Dateien importieren oder die Skills neu installieren. Falls nur das Laufwerk mit den Skills nicht verbunden ist, brich zuerst ab.",
+      "uninstallNote": "Bei {{count}} davon fehlen die Dateien bereits: Es werden nur die Einträge entfernt, vorhandene Dateien in den App-Ordnern bleiben erhalten.",
+      "confirmButton": "Einträge entfernen",
+      "listAria": "Zu entfernende Einträge"
     },
     "repoFail": {
       "title": "{{count}} Repositories konnten nicht gelesen werden: {{repos}}",

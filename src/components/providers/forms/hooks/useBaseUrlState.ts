@@ -33,7 +33,7 @@ function readEnvUrl(settingsConfig: string, key: string): string {
 
 /**
  * 管理 Base URL 状态
- * 支持 Claude (JSON) 和 Codex (TOML) 两种格式
+ * 支持 Claude / Claude Desktop / Gemini (JSON) 和 Codex (TOML)
  */
 export function useBaseUrlState({
   appType,
@@ -96,7 +96,7 @@ export function useBaseUrlState({
     setCodexBaseUrl((prev) => (prev === extracted ? prev : extracted));
   }, [appType, category, codexConfig]);
 
-  // 从Claude配置同步到 state（Gemini）
+  // 从 Gemini 配置同步到 state
   useEffect(() => {
     if (appType !== "gemini") return;
     // 只有 official 类别不显示 Base URL 输入框，其他类别都需要回填

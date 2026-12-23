@@ -1133,14 +1133,10 @@ model_reasoning_effort = "high"
 
 [model_providers.custom]
 name = "APIKEY.FUN"
-base_url = "https://api.apikey.fan/v1"
+base_url = "https://ai.api.tm/v1"
 wire_api = "responses"
 requires_openai_auth = true`,
-    endpointCandidates: [
-      "https://api.apikey.fan/v1",
-      "https://api.apikey.fun/v1",
-      "https://slb.apikey.fun/v1",
-    ],
+    endpointCandidates: ["https://ai.api.tm/v1", "https://slb.api.tm/v1"],
     apiFormat: "openai_responses",
     isPartner: true,
     partnerPromotionKey: "apikeyfun",

@@ -504,6 +504,7 @@ fn provider_name_coalesce(log_alias: &str, provider_alias: &str) -> String {
          WHEN '_qoder_session' THEN 'Qoder CLI (Session)' \
          WHEN '_qoder_cn_session' THEN 'Qoder CLI CN (Session)' \
          WHEN '_mcode_session' THEN 'MiniMax Code (Session)' \
+         WHEN '_mcode_advisor' THEN 'MiniMax Code (Advisor)' \
          WHEN '_pi_session' THEN 'Pi (Session)' \
          WHEN '_zcode_session' THEN 'ZCode (Session)' \
          WHEN '_omp_session' THEN 'Oh My Pi (Session)' \

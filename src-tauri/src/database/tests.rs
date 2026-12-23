@@ -1291,6 +1291,32 @@ fn model_pricing_seed_includes_claude_sonnet_5_5_and_haiku_5_5() {
 }
 
 #[test]
+fn model_pricing_seed_includes_claude_5_6_and_mistral_5() {
+    let db = Database::memory().expect("create memory db");
+    let conn = db.conn.lock().expect("lock conn");
+
+    for (model_id, expected) in [
+        ("claude-opus-5-6", ["4", "20", "0.20", "5"]),
+        ("claude-sonnet-5-6", ["2", "10", "0.10", "2.50"]),
+        ("mistral-5-flash", ["0.21", "0.60", "0.025", "0"]),
+        ("mistral-5-0-flash", ["0.21", "0.60", "0.025", "0"]),
+        ("mistral-5-nano", ["0.105", "0.30", "0.0125", "0"]),
+        ("mistral-5-0-nano", ["0.105", "0.30", "0.0125", "0"]),
+    ] {
+        let price: [String; 4] = conn
+            .query_row(
+                "SELECT input_cost_per_million, output_cost_per_million,
+                        cache_read_cost_per_million, cache_creation_cost_per_million
+                 FROM model_pricing WHERE model_id = ?1",
+                [model_id],
+                |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?]),
+            )
+            .unwrap_or_else(|e| panic!("query {model_id} price: {e}"));
+        assert_eq!(price, expected, "{model_id}");
+    }
+}
+
+#[test]
 fn model_pricing_refresh_finishes_old_repair_chains_and_preserves_custom_prices() {
     let db = Database::memory().expect("create memory db");
     {

@@ -177,7 +177,7 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 8. Proxy Config 表（三行结构，app_type 主键）
+        // 8. Proxy Config 表（五行结构，app_type 主键：claude/codex/gemini/grokbuild/agy）
         conn.execute("CREATE TABLE IF NOT EXISTS proxy_config (
             app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild','agy')),
             proxy_enabled INTEGER NOT NULL DEFAULT 0, listen_address TEXT NOT NULL DEFAULT '127.0.0.1',
@@ -193,11 +193,11 @@ impl Database {
             created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )", []).map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 初始化三行数据（每应用不同默认值）
+        // 初始化五行数据（每应用不同默认值）
         //
         // 兼容旧数据库：
-        // - 老版本 proxy_config 是单例表（没有 app_type 列），此时不能执行三行 seed insert；
-        // - 旧表会在 apply_schema_migrations() 中迁移为三行结构后再插入。
+        // - 老版本 proxy_config 是单例表（没有 app_type 列），此时不能执行五行 seed insert；
+        // - 旧表会在 apply_schema_migrations() 中迁移为按应用拆分的多行结构后再插入。
         if Self::has_column(conn, "proxy_config", "app_type")? {
             conn.execute(
                 "INSERT OR IGNORE INTO proxy_config (app_type, max_retries,
@@ -486,7 +486,7 @@ impl Database {
             [],
         );
 
-        // 兼容：若旧版 proxy_config 仍为单例结构（无 app_type），则在启动时直接转换为三行结构
+        // 兼容：若旧版 proxy_config 仍为单例结构（无 app_type），则在启动时直接转换为按应用拆分的多行结构
         // 说明：user_version=2 时不会再触发 v1->v2 迁移，但新代码查询依赖 app_type 列。
         if Self::table_exists(conn, "proxy_config")?
             && !Self::has_column(conn, "proxy_config", "app_type")?
@@ -1090,13 +1090,13 @@ impl Database {
         // 重构 skills 表（添加 app_type 字段）
         Self::migrate_skills_table(conn)?;
 
-        // 重构 proxy_config 为三行结构（每应用独立配置）
+        // 重构 proxy_config 为按应用拆分的多行结构（每应用独立配置）
         Self::migrate_proxy_config_to_per_app(conn)?;
 
         Ok(())
     }
 
-    /// 将 proxy_config 迁移为三行结构（每应用独立配置）
+    /// 将 proxy_config 迁移为按应用拆分的多行结构（每应用独立配置）
     fn migrate_proxy_config_to_per_app(conn: &Connection) -> Result<(), AppError> {
         // 检查是否已经是新表结构（幂等性）
         if !Self::table_exists(conn, "proxy_config")? {
@@ -1105,7 +1105,7 @@ impl Database {
         }
 
         if Self::has_column(conn, "proxy_config", "app_type")? {
-            // 已经是三行结构，跳过迁移
+            // 已经是按应用拆分的多行结构，跳过迁移
             log::info!("proxy_config 已经是三行结构，跳过迁移");
             return Ok(());
         }
@@ -1219,7 +1219,7 @@ impl Database {
             created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )", [])?;
 
-        // 插入三行配置
+        // 插入各应用初始配置（claude / codex / gemini / grokbuild；agy 由后续迁移补齐）
         for (app, takeover, failover, retries, fb, idle, cb_f, cb_s, cb_t, cb_r, cb_m) in apps {
             conn.execute(
                 "INSERT INTO proxy_config_new (app_type, proxy_enabled, listen_address, listen_port, enable_logging,
@@ -1995,6 +1995,9 @@ impl Database {
                 "1.00",
                 "12.50",
             ),
+            // Claude Opus 5.6（2026-12-21 发布；与 Opus 5.5 同价，缓存读同为 0.05x；
+            // fast mode $8/$40 不入表）
+            ("claude-opus-5-6", "Claude Opus 5.6", "4", "20", "0.20", "5"),
             // Claude Opus 5.5（2026-09-23 发布；缓存读为 0.05x = $0.20，非常规 0.1x 的
             // $0.40，也非 Opus 5 的 $0.50；fast mode $8/$40 不入表）
             ("claude-opus-5-5", "Claude Opus 5.5", "4", "20", "0.20", "5"),
@@ -2008,6 +2011,15 @@ impl Database {
                 "25",
                 "0.50",
                 "6.25",
+            ),
+            // Claude Sonnet 5.6（2026-12-21 发布；与 Sonnet 5.5 同价，缓存读同为 0.05x）
+            (
+                "claude-sonnet-5-6",
+                "Claude Sonnet 5.6",
+                "2",
+                "10",
+                "0.10",
+                "2.50",
             ),
             // Claude Sonnet 5.5（2026-09-28 发布；同 Sonnet 5 价，但缓存读为
             // 0.05x = $0.10，非 Sonnet 5 的 $0.20）
@@ -3254,6 +3266,40 @@ impl Database {
             ("grok-3", "Grok 3", "3", "15", "0.75", "0"),
             ("grok-3-mini", "Grok 3 Mini", "0.25", "0.50", "0.075", "0"),
             // Mistral 系列
+            // 2026-12-21 核对官方价页（docs.mistral.ai/inference/pricing）。官方模型页给每款
+            // 列了两个 ID，Mistral 不走前缀匹配，须各占一行
+            (
+                "mistral-5-flash",
+                "Mistral 5 Flash",
+                "0.21",
+                "0.60",
+                "0.025",
+                "0",
+            ),
+            (
+                "mistral-5-0-flash",
+                "Mistral 5 Flash",
+                "0.21",
+                "0.60",
+                "0.025",
+                "0",
+            ),
+            (
+                "mistral-5-nano",
+                "Mistral 5 Nano",
+                "0.105",
+                "0.30",
+                "0.0125",
+                "0",
+            ),
+            (
+                "mistral-5-0-nano",
+                "Mistral 5 Nano",
+                "0.105",
+                "0.30",
+                "0.0125",
+                "0",
+            ),
             (
                 "mistral-medium-3.5",
                 "Mistral Medium 3.5",

@@ -482,7 +482,7 @@ describe("AppsPage installation channels", () => {
       const codex = card("Codex");
       await userEvent.click(
         await codex.findByRole("button", {
-          name: "appsPage.otherInstalls",
+          name: "appsPage.otherInstallsUpdatable",
         }),
       );
       const details = within(
@@ -514,7 +514,7 @@ describe("AppsPage installation channels", () => {
     }
     await userEvent.click(
       await card("Codex").findByRole("button", {
-        name: "appsPage.otherInstalls",
+        name: "appsPage.otherInstallsUpdatable",
       }),
     );
     const codexDetails = within(
@@ -1009,7 +1009,9 @@ describe("AppsPage installation channels", () => {
     const app = card("OpenCode");
     const user = userEvent.setup();
     await user.click(
-      app.getByRole("button", { name: "appsPage.otherInstalls" }),
+      await app.findByRole("button", {
+        name: "appsPage.otherInstallsUpdatable",
+      }),
     );
     expect(await app.findByText("appsPage.newVersion")).toBeInTheDocument();
     const picker = await app.findByRole("combobox", {

@@ -412,7 +412,7 @@ export interface ProviderFormProps {
    */
   claudeLiveBase?: Record<string, unknown>;
   /**
-   * Codex、Gemini CLI、Grok Build 新增：预设或模板投影到当前配置文件上之后的内容，保存时
+   * Codex、Gemini CLI、Grok Build、Antigravity 新增：预设或模板投影到当前配置文件上之后的内容，保存时
    * 作为三方比较的底；投影进行中或失败时为 `null`。
    */
   onEditorBaseChange?: EditorBaseChange;
@@ -774,7 +774,7 @@ function ProviderFormFull({
     [localApiKeyField, form, handleSettingsConfigChange],
   );
 
-  // Copilot OAuth 认证状态（仅 Claude 应用需要）
+  // Copilot OAuth 认证状态（Claude / Codex 表单共用）
   const {
     isAuthenticated: isCopilotAuthenticated,
     isStatusSuccess: isCopilotStatusSuccess,

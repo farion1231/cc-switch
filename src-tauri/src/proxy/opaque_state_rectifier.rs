@@ -315,19 +315,29 @@ fn is_content_array_rejection(message: &str) -> bool {
 }
 
 /// 请求里有把思考原文放在 `content` 里的推理条目（MiniMax 原生 Responses 这样签发）。
+/// Claude Code 转 Responses 时请求体是 Anthropic Messages，推理条目藏在 thinking 签名里。
 fn carries_plaintext_reasoning(request: &Value) -> bool {
-    request
+    let has_plaintext = |item: &Value| {
+        item.get("type").and_then(Value::as_str) == Some("reasoning")
+            && item
+                .get("content")
+                .and_then(Value::as_array)
+                .is_some_and(|content| !content.is_empty())
+    };
+    let in_input = request
         .get("input")
         .and_then(Value::as_array)
-        .is_some_and(|items| {
-            items.iter().any(|item| {
-                item.get("type").and_then(Value::as_str) == Some("reasoning")
-                    && item
-                        .get("content")
-                        .and_then(Value::as_array)
-                        .is_some_and(|content| !content.is_empty())
-            })
-        })
+        .is_some_and(|items| items.iter().any(has_plaintext));
+    in_input
+        || request
+            .get("messages")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|message| message.get("content").and_then(Value::as_array))
+            .flatten()
+            .filter_map(openai_reasoning_item_from_anthropic_block)
+            .any(|item| has_plaintext(&item))
 }
 
 /// 去掉请求里上游可能验不了的状态（按 `rejection` 的两个开关）：

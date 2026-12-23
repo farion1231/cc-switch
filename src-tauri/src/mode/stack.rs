@@ -3,9 +3,9 @@
 //! Stack 模式和路由模式在界面上二选一，内部都是代理模式：Stack 模式多一个开关位
 //! （[`StackState::enabled`]）。Stack 模式下供应商列表是累加式的：添加的每一家（第三方）的
 //! 模型以带保留前缀的 id 发布给客户端，选中后请求直达那一家；不带前缀的请求发往「默认」
-//! 那家（代理路由），不做故障转移。Claude Code 的四档别名（启动默认、后台任务、子代理别名）
-//! 都指向默认那家列表里的第一个模型（[`claude_route_default`]），平时用哪个由用户在
-//! `/model` 里选。
+//! 那家（代理路由），不做故障转移。Claude Code 的四档别名可绑定名单中不同模型，
+//! 没绑定的档位按默认那家的模型映射走（[`claude_tier_defaults`]）；
+//! 平时主对话用哪个模型由用户在 `/model` 里选。
 //!
 //! - 名单和 key 登记簿存在 `live-state.json`（[`StackState`]），增删和客户端文件在同一个
 //!   操作里提交（`controller::set_stack_member`）；默认那家也在名单里，不能移除；
@@ -18,17 +18,18 @@
 
 use serde::Serialize;
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 use crate::app_config::AppType;
 use crate::database::Database;
 use crate::error::AppError;
 use crate::live::engine::DeviceStore;
-use crate::live::project::claude::{env_string, has_one_m_marker, ONE_M_MARKER_FOR_CLIENT};
+use crate::live::project::claude::{env_string, has_one_m_marker, Tier, ONE_M_MARKER_FOR_CLIENT};
 use crate::provider::{ClaudeStackModel, Provider};
 use crate::proxy::model_mapper::strip_one_m_suffix_for_upstream;
 use crate::services::provider::codex_client_catalog::StaleClients;
 
-use super::state::{self, StackState};
+use super::state::{self, StackRoleBindings, StackRoleTarget, StackState};
 
 /// Claude Code 的 Stack 模型 id：`ccs-claude-<key>--<model>`。id 里要有 `claude` 才进
 /// `/model` 选择器，不以 `claude-` 开头 MAX 窗口才生效。
@@ -158,7 +159,7 @@ pub enum Decoded<'a> {
 }
 
 /// 按客户端的格式解码模型 id。Claude：`ccs-claude-` 开头；Codex：`ccs-` 开头且含 `/`；
-/// Antigravity：`ccs-` 开头且含 `--`。
+/// Antigravity：`ccs-` 开头且含 `--`；Claude Desktop：`claude-fable-ccs-<6 位数字>`。
 pub fn decode<'a>(app: &AppType, id: &'a str) -> Decoded<'a> {
     let (rest, separator, one_m) = match app {
         AppType::Claude => {
@@ -570,8 +571,8 @@ fn window_label(window: u64) -> Option<String> {
 }
 
 /// 一家 Stack 供应商发布给客户端的模型 id。Codex 路由那家的整张目录就是默认路由的目录行，
-/// 不再带前缀发布；Claude 路由那家整张列表照常发布（它的第一个模型同时占着四档别名，见
-/// [`claude_route_default`]）。
+/// 不再带前缀发布；Claude 路由那家整张列表照常发布（四档别名也指向它的模型，见
+/// [`claude_tier_defaults`]）。
 fn model_ids_of(
     app: &AppType,
     key: &str,
@@ -706,15 +707,130 @@ pub fn claude_published(members: &[Member]) -> Vec<StackModel> {
         .collect()
 }
 
-/// 默认那家（路由）列表里的第一个模型：Stack 模式下 Claude Code 的四档别名（启动默认、后台
-/// 任务、子代理别名）都指向它。列表的顺序就是模型映射的顺序（`ANTHROPIC_MODEL` 在前），
-/// 所以没配列表的行用的是它的主模型。路由那家不在发布的成员里（Stack 模式关着、它没有模型）
-/// 时没有。
-pub fn claude_route_default(members: &[Member]) -> Option<StackModel> {
-    let route = members.iter().find(|member| member.route)?;
-    claude_models(&route.key, &route.provider)
+/// 未绑定的 Claude Code 档位用默认那家（路由）的哪个模型。路由那家不在发布的成员里或没有
+/// 模型时为空。
+///
+/// - opus 是新会话的 Default，用列表里的第一个（没配列表时是 `ANTHROPIC_MODEL`），和直连时
+///   用主模型启动一样；
+/// - 其余几档和直连、路由一样用行里的模型映射，后台小任务才会走便宜的模型。列表只决定
+///   `/model` 里显示什么，映射的模型不在列表里也照用；
+/// - 映射就是主模型的不算单独配过，跟着第一个走：保存时主模型会补进空着的档位
+///   （`normalize_claude_models_in_value`）。haiku、sonnet、opus 三档一样时也是补进来的，
+///   只是后来换过第一个模型。
+///
+/// 「聚合设置」按它显示每一档没绑定时用哪个（[`StackView::role_defaults`]）。
+pub fn claude_tier_defaults(members: &[Member]) -> BTreeMap<&'static str, StackModel> {
+    let Some(route) = members.iter().find(|member| member.route) else {
+        return BTreeMap::new();
+    };
+    let listed = claude_models(&route.key, &route.provider);
+    let Some(first) = listed.first() else {
+        return BTreeMap::new();
+    };
+    let env = claude_env(&route.provider);
+    let mapped = |key: &str| env.and_then(|env| env_string(env, key));
+    let bare = |model| strip_one_m_suffix_for_upstream(model).trim();
+    let own = |tier: Tier| match tier {
+        Tier::Haiku => mapped(tier.model_key()).or_else(|| mapped("ANTHROPIC_SMALL_FAST_MODEL")),
+        _ => mapped(tier.model_key()),
+    };
+    let main = mapped("ANTHROPIC_MODEL").map(bare);
+    let opus = own(Tier::Opus).map(bare);
+    let filled = [Tier::Haiku, Tier::Sonnet]
         .into_iter()
-        .next()
+        .all(|tier| own(tier).map(bare) == opus);
+    Tier::ENV_ORDER
+        .into_iter()
+        .map(|tier| {
+            let model = own(tier)
+                .filter(|_| tier != Tier::Opus)
+                .filter(|model| {
+                    let model = Some(bare(model));
+                    model != main && !(filled && model == opus)
+                })
+                .and_then(|upstream| {
+                    listed
+                        .iter()
+                        .find(|model| bare(&model.upstream) == bare(upstream))
+                        .cloned()
+                        .or_else(|| {
+                            let mut found = Vec::new();
+                            let name = mapped(tier.name_key()).map(str::to_string);
+                            push_found(&mut found, upstream, name);
+                            stack_models(&route.key, &route.provider, found).pop()
+                        })
+                });
+            (tier.alias(), model.unwrap_or_else(|| first.clone()))
+        })
+        .collect()
+}
+
+pub const CLAUDE_ROLES: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
+
+pub fn role_target<'a>(bindings: &'a StackRoleBindings, role: &str) -> Option<&'a StackRoleTarget> {
+    match role {
+        "haiku" => bindings.haiku.as_ref(),
+        "sonnet" => bindings.sonnet.as_ref(),
+        "opus" => bindings.opus.as_ref(),
+        "fable" => bindings.fable.as_ref(),
+        _ => None,
+    }
+}
+
+/// 按成员身份和模型 ID 匹配；不能靠模型名猜测另一家的目标。`[1m]` 标记不参与比较：用户给
+/// 这个模型改 1M 勾选只换标记，绑定要跟着走。
+pub fn claude_role_candidate(members: &[Member], target: &StackRoleTarget) -> Option<StackModel> {
+    let member = members
+        .iter()
+        .find(|member| member.provider.id == target.provider_id)?;
+    claude_models(&member.key, &member.provider)
+        .into_iter()
+        .find(|model| {
+            strip_one_m_suffix_for_upstream(&model.id)
+                == strip_one_m_suffix_for_upstream(&target.model_id)
+        })
+}
+
+/// 给界面看的绑定：还有效的换成现在发布的 id（1M 标记可能变了），失效的保留原值。
+pub fn claude_current_bindings(
+    members: &[Member],
+    bindings: &StackRoleBindings,
+) -> StackRoleBindings {
+    let current = |target: &Option<StackRoleTarget>| {
+        target.as_ref().map(|target| StackRoleTarget {
+            provider_id: target.provider_id.clone(),
+            model_id: claude_role_candidate(members, target)
+                .map_or_else(|| target.model_id.clone(), |model| model.id),
+        })
+    };
+    StackRoleBindings {
+        haiku: current(&bindings.haiku),
+        sonnet: current(&bindings.sonnet),
+        opus: current(&bindings.opus),
+        fable: current(&bindings.fable),
+    }
+}
+
+pub fn claude_role_models(
+    members: &[Member],
+    bindings: &StackRoleBindings,
+) -> (BTreeMap<&'static str, StackModel>, Vec<&'static str>) {
+    let mut defaults = claude_tier_defaults(members);
+    let mut models = BTreeMap::new();
+    let mut invalid = Vec::new();
+    for role in CLAUDE_ROLES {
+        let selected = role_target(bindings, role).and_then(|target| {
+            let candidate = claude_role_candidate(members, target);
+            if candidate.is_none() {
+                invalid.push(role);
+            }
+            candidate
+        });
+        if let Some(model) = selected.or_else(|| defaults.remove(role)) {
+            models.insert(role, model);
+        }
+    }
+    (models, invalid)
 }
 
 /// 这个应用在 Stack 模式（代理模式且 Stack 模式开着）。读不出状态按不在处理。
@@ -970,7 +1086,7 @@ pub struct StackMemberView {
     pub provider_id: String,
     /// 发布给客户端的模型 id。
     pub model_ids: Vec<String>,
-    /// 这家是默认那家（代理路由）。Claude 的照常发布，第一个模型同时占着四档别名；Codex 的
+    /// 这家是默认那家（代理路由）。Claude 的照常发布，未绑定的档位用它的模型；Codex 的
     /// 模型是默认路由的目录行，`model_ids` 为空，默认换到别家后才带前缀发布。
     pub route: bool,
     /// 这家不做默认、只做成员时发布几个模型。换默认的预览用它：现在的默认那家（Codex、
@@ -997,6 +1113,17 @@ pub struct StackSubagentModel {
     pub default_effort: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StackRoleCandidate {
+    pub provider_id: String,
+    pub provider_name: String,
+    pub model_id: String,
+    /// 模型自己的显示名，不带供应商名。
+    pub name: String,
+    pub display_name: String,
+}
+
 /// 给前端：Stack 模式的状态、名单和提示。
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1004,6 +1131,16 @@ pub struct StackView {
     /// 在 Stack 模式（代理模式且 Stack 模式开着）。
     pub active: bool,
     pub members: Vec<StackMemberView>,
+    /// Claude 四档用户保存的选择；空档跟随当前默认供应商。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_bindings: Option<StackRoleBindings>,
+    /// Claude 四档没绑定时各用哪个模型（只有名字，不带供应商名），见 [`claude_tier_defaults`]。
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub role_defaults: BTreeMap<&'static str, String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub role_candidates: Vec<StackRoleCandidate>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub role_invalid: Vec<&'static str>,
     /// Codex Stack 模型客户端看不到或看不全：`routeOwnsCatalog` 路由那家自己管理模型目录
     /// 文件，Stack 模型不发布；官方做路由时官方模型列表暂未取到：`officialModelsBundled`
     /// 暂用 Codex 自带的列表（可能缺账号专属的模型），`officialModelsUnavailable` Stack 模型
@@ -1416,12 +1553,16 @@ mod tests {
         let all = ids(None);
         assert!(all.contains(&"ccs-claude-kimi--kimi-k3".to_string()));
         assert_eq!(ids(Some("kimi")), all);
-        assert_eq!(claude_route_default(&members(None)), None);
-        let default = claude_route_default(&members(Some("zhipu"))).unwrap();
-        assert_eq!(
-            (default.id.as_str(), default.name.as_str()),
-            ("ccs-claude-zhipu--glm-5.2[1m]", "glm-5.2")
-        );
+        assert!(claude_tier_defaults(&members(None)).is_empty());
+        let defaults = claude_tier_defaults(&members(Some("zhipu")));
+        assert_eq!(defaults.len(), CLAUDE_ROLES.len());
+        for (role, model) in &defaults {
+            assert_eq!(
+                (model.id.as_str(), model.name.as_str()),
+                ("ccs-claude-zhipu--glm-5.2[1m]", "glm-5.2"),
+                "{role}"
+            );
+        }
 
         // 界面上标出路由那家，它的模型 id 照常列出。
         let views = member_views(
@@ -1479,11 +1620,13 @@ mod tests {
         fx.db.save_provider(&AppType::Claude, &kimi).unwrap();
         let stack = state::stack(&fx.store, "claude").unwrap();
         let published = published_members(&fx.db, &AppType::Claude, &stack, Some("kimi")).unwrap();
-        let default = claude_route_default(&published).unwrap();
-        assert_eq!(
-            (default.id.as_str(), default.name.as_str()),
-            ("ccs-claude-kimi--kimi-k3-mini", "K3 Mini")
-        );
+        for (role, model) in claude_tier_defaults(&published) {
+            assert_eq!(
+                (model.id.as_str(), model.name.as_str()),
+                ("ccs-claude-kimi--kimi-k3-mini", "K3 Mini"),
+                "{role}"
+            );
+        }
         let ids: Vec<String> = claude_published(&published)
             .into_iter()
             .map(|model| model.id)
@@ -1495,6 +1638,111 @@ mod tests {
                 "ccs-claude-kimi--kimi-k3".to_string(),
                 "ccs-claude-zhipu--glm-5.2[1m]".to_string(),
             ]
+        );
+    }
+
+    /// 默认那家的四档各用哪个模型（haiku、sonnet、opus、fable）。
+    fn tier_ids(env: Value, models: Value) -> [String; 4] {
+        let row = with_stack_models(provider("z", "Z", None, env), models);
+        let defaults = claude_tier_defaults(&[Member {
+            key: "z".to_string(),
+            provider: row,
+            route: true,
+            model_ids: Vec::new(),
+            unpublished: None,
+        }]);
+        CLAUDE_ROLES.map(|role| {
+            defaults[role]
+                .id
+                .strip_prefix("ccs-claude-z--")
+                .unwrap()
+                .to_string()
+        })
+    }
+
+    #[test]
+    fn unbound_tiers_follow_the_routes_own_mapping() {
+        let mapping = json!({
+            "ANTHROPIC_MODEL": "glm-5.3[1m]",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": "glm-5.3-flash[1m]",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": "glm-5.3-air",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": "glm-5.3[1m]"
+        });
+        let expected = [
+            "glm-5.3-flash[1m]",
+            "glm-5.3-air",
+            "glm-5.3[1m]",
+            "glm-5.3[1m]",
+        ];
+        assert_eq!(tier_ids(mapping.clone(), Value::Null), expected);
+        // 列表只决定 `/model` 里显示什么：没列出来的映射照用。
+        let listed = json!([{ "model": "glm-5.3", "oneM": true }]);
+        assert_eq!(tier_ids(mapping.clone(), listed), expected);
+        // opus 是新会话的 Default：跟着列表的第一个走，不看映射；没单独配的 fable 也是。
+        let starred = json!([{ "model": "glm-5.3-air" }, { "model": "glm-5.3", "oneM": true }]);
+        assert_eq!(
+            tier_ids(mapping, starred),
+            [
+                "glm-5.3-flash[1m]",
+                "glm-5.3-air",
+                "glm-5.3-air",
+                "glm-5.3-air"
+            ]
+        );
+        // 旧字段和路由一样只管 haiku；fable 单独配了就用它的。
+        assert_eq!(
+            tier_ids(
+                json!({
+                    "ANTHROPIC_MODEL": "m",
+                    "ANTHROPIC_SMALL_FAST_MODEL": "s",
+                    "ANTHROPIC_DEFAULT_FABLE_MODEL": "f"
+                }),
+                Value::Null
+            ),
+            ["s", "m", "m", "f"]
+        );
+    }
+
+    #[test]
+    fn a_tier_set_to_the_main_model_stays_on_it() {
+        // 不按名字猜：列表里有 haiku，用户把 haiku 档留给主模型就用主模型。
+        assert_eq!(
+            tier_ids(
+                json!({
+                    "ANTHROPIC_MODEL": "claude-opus-5.5",
+                    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-opus-5.5",
+                    "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5.5",
+                    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5.5"
+                }),
+                json!([
+                    { "model": "claude-opus-5.5" },
+                    { "model": "claude-sonnet-5.5", "oneM": true },
+                    { "model": "claude-haiku-5-5" }
+                ])
+            ),
+            [
+                "claude-opus-5.5",
+                "claude-sonnet-5.5[1m]",
+                "claude-opus-5.5",
+                "claude-opus-5.5"
+            ]
+        );
+    }
+
+    #[test]
+    fn tiers_filled_in_on_save_keep_following_the_first_model() {
+        // 保存时主模型补进了空着的三档；之后把 ★ 换成 new，只有 `ANTHROPIC_MODEL` 跟着变。
+        assert_eq!(
+            tier_ids(
+                json!({
+                    "ANTHROPIC_MODEL": "new",
+                    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "old",
+                    "ANTHROPIC_DEFAULT_SONNET_MODEL": "old[1m]",
+                    "ANTHROPIC_DEFAULT_OPUS_MODEL": "old"
+                }),
+                json!([{ "model": "new" }, { "model": "old" }])
+            ),
+            ["new"; 4]
         );
     }
 

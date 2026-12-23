@@ -4,7 +4,7 @@ import type { AppId } from "@/lib/api/types";
  * 每个应用支持哪些功能，全部写在这一张表里。新增应用时 `satisfies` 要求它把每一项都写成
  * true 或 false，漏写一项就是类型错误；下面的应用列表和类型都从这张表派生，不要再手写应用清单。
  *
- * `localProxy`、`routeMode`、`stack`、`additive` 和后端 `AppType::spec` 是同一份事实，
+ * `localProxy`、`routeMode`、`stack`、`additive`、`desktopApp`、`restartToApply` 和后端 `AppType::spec` 是同一份事实，
  * `tests/config/appSpecs.json` 由后端测试生成，`tests/config/appSpecs.test.ts` 比对两边。
  */
 export interface AppCaps {
