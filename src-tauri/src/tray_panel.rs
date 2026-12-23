@@ -11,8 +11,8 @@
 //!   其余情况使用实色画布。
 //!
 //! 面板只换了外观：每一行沿用原生菜单的事件 id，点击走 `tray::handle_tray_menu_event`，
-//! 切换、路由、故障转移的行为和原生菜单一致。macOS 常规模式提前创建隐藏面板，其他情况按需创建。失焦即隐藏，轻量模式下会销毁
-//! 窗口（`release_if_lightweight`）以释放 WebView 进程，下次打开时重建。
+//! 切换、路由、故障转移的行为和原生菜单一致。面板按需创建，失焦即隐藏。
+//! 轻量模式下会销毁窗口（`release_if_lightweight`）以释放 WebView 进程，下次打开时重建。
 
 use crate::sync_utils::MutexExt;
 
@@ -813,11 +813,10 @@ mod platform {
     use objc2::{msg_send, sel, MainThreadMarker};
     use objc2_app_kit::{
         NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
-        NSApplication, NSApplicationActivationOptions, NSBackingStoreType, NSColor,
-        NSGlassEffectView, NSGlassEffectViewStyle, NSPanel, NSRunningApplication, NSScreen, NSView,
-        NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
-        NSVisualEffectView, NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode,
-        NSWindowStyleMask, NSWorkspace,
+        NSApplication, NSBackingStoreType, NSColor, NSGlassEffectView, NSGlassEffectViewStyle,
+        NSPanel, NSRunningApplication, NSScreen, NSView, NSVisualEffectBlendingMode,
+        NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
+        NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
     };
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use tauri::WebviewWindow;
@@ -833,7 +832,7 @@ mod platform {
     // on the desktop behind another app's fullscreen Space (#9582). A child of
     // a nonactivating panel follows its Space without reparenting the WebView.
     struct PanelSession {
-        anchor: Retained<NSPanel>,
+        anchor: Option<Retained<NSPanel>>,
         previous: Option<Retained<NSRunningApplication>>,
     }
 
@@ -848,6 +847,8 @@ mod platform {
             let Some(mtm) = MainThreadMarker::new() else {
                 return;
             };
+            // The panel also takes focus when it already belongs to the active Space.
+            let previous = crate::macos_tray_window::frontmost_other_app();
             if let Some(child) = ns_window(&target) {
                 if child.parentWindow().is_none() && !child.isOnActiveSpace() {
                     let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
@@ -866,16 +867,13 @@ mod platform {
                         NSWindowCollectionBehavior::CanJoinAllSpaces
                             | NSWindowCollectionBehavior::FullScreenAuxiliary,
                     );
-                    let previous = NSWorkspace::sharedWorkspace()
-                        .frontmostApplication()
-                        .filter(|app| *app != NSRunningApplication::currentApplication());
                     panel.orderFrontRegardless();
                     // SAFETY: both windows are live on the main thread, the child
                     // has no parent and the newly allocated panel has no children.
                     unsafe { panel.addChildWindow_ordered(child, NSWindowOrderingMode::Above) };
                     SESSION.with_borrow_mut(|slot| {
                         *slot = Some(PanelSession {
-                            anchor: panel,
+                            anchor: Some(panel),
                             previous,
                         })
                     });
@@ -896,13 +894,19 @@ mod platform {
                     return;
                 }
             }
+            SESSION.set(Some(PanelSession {
+                anchor: None,
+                previous,
+            }));
             if target.show().is_ok() {
                 let _ = target.set_focus();
+            } else {
+                SESSION.set(None);
             }
         });
     }
 
-    fn restore_focus(previous: Option<&NSRunningApplication>) {
+    fn restore_focus(session: &PanelSession) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
@@ -910,12 +914,13 @@ mod platform {
         if !app.isActive() {
             return;
         }
-        let restored = previous.is_some_and(|previous| {
-            !previous.isTerminated()
-                && !previous.isHidden()
-                && previous.activateWithOptions(NSApplicationActivationOptions::empty())
-        });
-        if !restored {
+        if let Some(previous) = &session.previous {
+            if !crate::macos_tray_window::return_focus(&app, previous) {
+                app.deactivate();
+            }
+        } else if session.anchor.is_some() {
+            // Only a cross-Space dismissal needs this fallback. On our own
+            // desktop the main window may have been key before the panel.
             app.deactivate();
         }
     }
@@ -936,12 +941,16 @@ mod platform {
             if let Some(session) = SESSION.with_borrow_mut(Option::take) {
                 if let Some(child) = ns_window(window) {
                     if reason == HideReason::Dismiss && child.isKeyWindow() {
-                        restore_focus(session.previous.as_deref());
+                        restore_focus(&session);
                     }
                     child.orderOut(None);
-                    session.anchor.removeChildWindow(child);
+                    if let Some(anchor) = &session.anchor {
+                        anchor.removeChildWindow(child);
+                    }
                 }
-                session.anchor.orderOut(None);
+                if let Some(anchor) = session.anchor {
+                    anchor.orderOut(None);
+                }
             } else {
                 let _ = window.hide();
             }

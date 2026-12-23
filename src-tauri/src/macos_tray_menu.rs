@@ -5,9 +5,8 @@ use std::{cell::Cell, ptr::NonNull, rc::Rc};
 use block2::RcBlock;
 use objc2::{rc::Retained, MainThreadMarker};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy as Policy,
-    NSMenuDidBeginTrackingNotification, NSMenuDidEndTrackingNotification, NSRunningApplication,
-    NSWindow, NSWindowStyleMask, NSWorkspace,
+    NSApplication, NSApplicationActivationPolicy as Policy, NSMenuDidBeginTrackingNotification,
+    NSMenuDidEndTrackingNotification, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSOperationQueue};
 use tauri::{tray::TrayIcon, Manager};
@@ -100,16 +99,10 @@ pub fn install(tray: &TrayIcon) {
 // Restoring the Dock icon can asynchronously activate our desktop. Preserve
 // the app in front at dismissal, including a switch made while tracking.
 fn restore_regular_policy(native: &NSApplication) {
-    let front = NSWorkspace::sharedWorkspace()
-        .frontmostApplication()
-        .filter(|app| *app != NSRunningApplication::currentApplication());
-    if !native.setActivationPolicy(Policy::Regular) {
-        return;
-    }
-    if let Some(front) = front {
-        if objc2::available!(macos = 14.0) {
-            native.yieldActivationToApplication(&front);
+    let front = crate::macos_tray_window::frontmost_other_app();
+    if native.setActivationPolicy(Policy::Regular) {
+        if let Some(front) = front {
+            crate::macos_tray_window::return_focus(native, &front);
         }
-        front.activateWithOptions(NSApplicationActivationOptions::empty());
     }
 }
