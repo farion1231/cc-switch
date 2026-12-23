@@ -177,8 +177,9 @@ fn sync_opencode_usage_from_path_with_cursors(
         backfill_opencode_reasoning_effort(db, &opencode_conn, schema, &db_path_str)?;
     }
 
-    // 文件未变化则跳过
-    if file_modified <= last_modified {
+    // 文件未变化则跳过。只比较是否相同，不比较先后：系统时间曾被调快时，
+    // 游标会晚于之后的所有 mtime，按先后比较会一直漏导（#10889）。
+    if file_modified == last_modified {
         return Ok(SessionSyncResult {
             imported: 0,
             skipped: 0,
@@ -1079,6 +1080,75 @@ mod tests {
             vec!["opencode_session:v2:between"]
         );
         assert_eq!(mixed_cutoff(&db, &path), Some(1_700_000_000_000));
+    }
+
+    #[test]
+    fn test_sync_recovers_after_clock_was_set_ahead() {
+        // #10889: the clock ran ahead while OpenCode wrote, then was corrected.
+        // The file cursor is then later than every new mtime.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("opencode.db");
+        let source = rusqlite::Connection::open(&path).unwrap();
+        source
+            .execute_batch(
+                "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, time_updated INTEGER);
+                 CREATE TABLE session_message (
+                     id TEXT PRIMARY KEY, session_id TEXT, type TEXT,
+                     time_created INTEGER, time_updated INTEGER, data TEXT
+                 );",
+            )
+            .unwrap();
+        let add_session = |session_id: &str, updated: i64| {
+            source
+                .execute(
+                    "INSERT INTO session_v2 VALUES (?1, ?2)",
+                    rusqlite::params![session_id, updated],
+                )
+                .unwrap();
+            source
+                .execute(
+                    "INSERT INTO session_message VALUES ('m-' || ?1, ?1, 'assistant', 100, ?2, ?3)",
+                    rusqlite::params![session_id, updated, usage_message(20, true)],
+                )
+                .unwrap();
+        };
+        let set_mtime = |time: SystemTime| {
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+        };
+        let now = SystemTime::now();
+        let db = Database::memory().unwrap();
+
+        add_session("before", 1000);
+        set_mtime(now + std::time::Duration::from_secs(12 * 24 * 3600));
+        assert_eq!(
+            sync_opencode_usage_from_path(&db, &path).unwrap().imported,
+            1
+        );
+        // Its detail row is rolled up and pruned: a rescan must rely on the
+        // session cursor, not on request_id dedup.
+        db.conn
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM proxy_request_logs", [])
+            .unwrap();
+
+        add_session("after", 2000);
+        set_mtime(now);
+        let result = sync_opencode_usage_from_path(&db, &path).unwrap();
+        assert!(result.errors.is_empty());
+        assert_eq!(
+            imported_request_ids(&db),
+            vec!["opencode_session:after:m-after"]
+        );
+        assert_eq!(
+            sync_opencode_usage_from_path(&db, &path).unwrap().imported,
+            0
+        );
     }
 
     #[test]

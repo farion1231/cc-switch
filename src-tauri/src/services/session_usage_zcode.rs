@@ -108,8 +108,9 @@ fn sync_zcode_usage_from_path_with_cursors(
 
     let last_modified = cursors.get(&db_path_str).map_or(0, |c| c.last_modified);
 
-    // 文件未变化则跳过
-    if file_modified <= last_modified {
+    // 文件未变化则跳过。只比较是否相同，不比较先后：系统时间曾被调快时，
+    // 游标会晚于之后的所有 mtime，按先后比较会一直漏导（#10889）。
+    if file_modified == last_modified {
         return Ok(SessionSyncResult {
             imported: 0,
             skipped: 0,
@@ -982,6 +983,43 @@ mod tests {
             count, 0,
             "provided cursor must short-circuit without querying db"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn batch_sync_recovers_after_clock_was_set_ahead() -> Result<(), AppError> {
+        // Same failure as OpenCode in #10889: the clock ran ahead while ZCode
+        // wrote, so the file cursor is later than every mtime after the fix.
+        let (_dir, db_path) = create_zcode_source_db(
+            "('before', 'bigmodel', 'GLM-5.3', 1000, 100, 0, 200, 0, 1500, 400, 'completed', 1700000000000, 's1')",
+        )?;
+        let set_mtime = |time: SystemTime| {
+            fs::File::options()
+                .write(true)
+                .open(&db_path)
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+        };
+        let now = SystemTime::now();
+        let db = crate::database::Database::memory()?;
+
+        set_mtime(now + Duration::from_secs(12 * 24 * 3600));
+        assert_eq!(sync_zcode_usage_from_path(&db, &db_path)?.imported, 1);
+
+        rusqlite::Connection::open(&db_path)?.execute(
+            "INSERT INTO model_usage
+             SELECT 'after', provider_id, model_id, input_tokens, output_tokens, reasoning_tokens,
+                    cache_read_input_tokens, cache_creation_input_tokens, duration_ms,
+                    time_to_first_token_ms, status, started_at + 60000, session_id
+             FROM model_usage WHERE id = 'before'",
+            [],
+        )?;
+        set_mtime(now);
+        let result = sync_zcode_usage_from_path(&db, &db_path)?;
+        assert!(result.errors.is_empty());
+        assert_eq!(result.imported, 1);
+        assert_eq!(sync_zcode_usage_from_path(&db, &db_path)?.imported, 0);
         Ok(())
     }
 
