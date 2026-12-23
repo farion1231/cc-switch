@@ -46,7 +46,10 @@ pub fn install(tray: &TrayIcon) {
                         tracking.set(None);
                         if native.activationPolicy() == Policy::Accessory
                             && app.get_webview_window("main").is_some_and(|w| {
-                                w.is_visible().unwrap_or(false) || w.is_minimized().unwrap_or(false)
+                                // Cmd-H hides the application without minimizing its window.
+                                native.isHidden()
+                                    || w.is_visible().unwrap_or(false)
+                                    || w.is_minimized().unwrap_or(false)
                             })
                         {
                             native.setActivationPolicy(Policy::Regular);
