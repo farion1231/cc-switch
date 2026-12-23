@@ -1422,9 +1422,10 @@ export const providerPresets: ProviderPreset[] = [
     },
     category: "cn_official",
     endpointCandidates: ["https://api.lkeap.cloud.tencent.com/plan/anthropic"],
-    // /plan/v3/models 真 Key 实测可用（2026-08-31，返回套餐内 19 个模型含
-    // 别名）；企业/国际端点无 /models（404），故仅此预设覆写
-    modelsUrl: "https://api.lkeap.cloud.tencent.com/plan/v3/models",
+    // 腾讯云已下线 api.lkeap.cloud.tencent.com/plan/v3/models（返回 410001），
+    // 模型列表接口迁移至 tokenhub.tencentmaas.com/plan/v3/models；
+    // 企业/国际端点不覆写
+    modelsUrl: "https://tokenhub.tencentmaas.com/plan/v3/models",
     icon: "tencent",
     iconColor: "#0052D9",
   },
