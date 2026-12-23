@@ -5149,9 +5149,8 @@ mod tests {
             }
         }
 
-        #[test]
-        fn codex_npm_update_waits_for_the_platform_package() {
-            let (_dir, bin, launcher) = setup_sibling("nvm/Node 测试", "codex.cmd", &["npm.cmd"]);
+        fn codex_npm_install(subdir: &str) -> (tempfile::TempDir, PathBuf, ToolInstallation) {
+            let (dir, bin, launcher) = setup_sibling(subdir, "codex.cmd", &["npm.cmd"]);
             let package = bin.join("node_modules/@openai/codex");
             std::fs::create_dir_all(&package).unwrap();
             std::fs::write(
@@ -5164,6 +5163,12 @@ mod tests {
                 "@rem node_modules/@openai/codex/bin/codex.js\r\n@echo codex-cli 1.0.0\r\n",
             )
             .unwrap();
+            (dir, bin, tool_install(&launcher))
+        }
+
+        #[test]
+        fn codex_npm_update_waits_for_the_platform_package() {
+            let (_dir, bin, install) = codex_npm_install("nvm/Node 测试");
             std::fs::write(bin.join("npm.cmd"), concat!(
                 "@echo off\r\n",
                 "if not \"%~1\"==\"view\" exit /b 2\r\n",
@@ -5173,7 +5178,6 @@ mod tests {
                 "if not \"%~2\"==\"@openai/codex@2.0.0-platform\" exit /b 3\r\n",
                 "echo {\"error\":{\"code\":\"E404\"}}\r\nexit /b 1\r\n"
             )).unwrap();
-            let install = tool_install(&launcher);
             let error =
                 checked_update_command("codex", std::slice::from_ref(&install), None).unwrap_err();
             assert_eq!(error, "CODEX_PLATFORM_PACKAGE_UNAVAILABLE");
@@ -5184,6 +5188,49 @@ mod tests {
             )
             .unwrap();
             assert!(checked_update_command("codex", &[install], None).is_ok());
+        }
+
+        #[test]
+        fn codex_npm_update_checks_both_specs_with_the_selected_prefix() {
+            let (_a, default_bin, default) = codex_npm_install("default");
+            let (_b, bin, mut selected) = codex_npm_install(r"nvm\Node 测试");
+            selected.is_path_default = false;
+            let plan =
+                plan_selected_tool_update_for_version("codex", &selected, Some("2.0.0")).unwrap();
+            let plan = matching_tool_update_plan("codex", &[default, selected], &plan).unwrap();
+            std::fs::write(default_bin.join("npm.cmd"), "@echo called>\"%~dp0called\"").unwrap();
+            // Simulate two registries: only the selected prefix lacks the platform version.
+            std::fs::write(bin.join("npm.cmd"), concat!(
+                "@echo off\r\n",
+                "if not \"%~1\"==\"view\" exit /b 2\r\n",
+                "set \"query=%~2 %~3\"\r\n",
+                "set \"registry=default\"\r\n",
+                ":options\r\n",
+                "if \"%~1\"==\"\" goto respond\r\n",
+                "if \"%~1\"==\"--prefix\" if /i \"%~f2\\\"==\"%~dp0\" set \"registry=selected\"\r\n",
+                "shift /1\r\ngoto options\r\n",
+                ":respond\r\n",
+                "echo %registry% %query%>>\"%~dp0queries\"\r\n",
+                "if \"%query%\"==\"@openai/codex@2.0.0 optionalDependencies\" (\r\n",
+                "echo {\"@openai/codex-win32-x64\":\"npm:@openai/codex@2.0.0-win32\",\"@openai/codex-win32-arm64\":\"npm:@openai/codex@2.0.0-win32\"}\r\n",
+                "exit /b 0\r\n)\r\n",
+                "if \"%registry%\"==\"selected\" (\r\n",
+                "echo {\"error\":{\"code\":\"E404\"}}\r\nexit /b 1\r\n)\r\n",
+                "echo \"2.0.0-win32\"\r\n"
+            )).unwrap();
+            let result = tool_node_requirement::check_codex_platform_package(&plan);
+            assert!(!default_bin.join("called").exists());
+            assert_eq!(
+                std::fs::read_to_string(bin.join("queries"))
+                    .unwrap()
+                    .lines()
+                    .collect::<Vec<_>>(),
+                [
+                    "selected @openai/codex@2.0.0 optionalDependencies",
+                    "selected @openai/codex@2.0.0-win32 version"
+                ]
+            );
+            assert_eq!(result.unwrap_err(), "CODEX_PLATFORM_PACKAGE_UNAVAILABLE");
         }
 
         /// #9789：scoop 渠道必须走 `scoop update <app>`。app 名取自 `.shim` 的真身路径
