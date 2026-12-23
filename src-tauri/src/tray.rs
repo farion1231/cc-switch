@@ -41,12 +41,17 @@ pub const TRAY_ID: &str = "cc-switch";
 pub static TRAY_APPS: std::sync::LazyLock<Vec<AppType>> =
     std::sync::LazyLock::new(|| AppType::ALL.into_iter().collect());
 
-/// 托盘实际显示的应用：应用页里没隐藏的，按应用页排的顺序（`appOrder`）。
+/// 托盘实际显示的应用：应用页里没隐藏、且未被自动隐藏的，按应用页排的顺序（`appOrder`）。
 fn shown_tray_apps(settings: &crate::settings::AppSettings) -> Vec<AppType> {
     let visible_apps = settings.visible_apps.clone().unwrap_or_default();
+    let auto_hidden = settings.auto_hidden_apps.as_deref().unwrap_or(&[]);
     AppType::ordered(settings.app_order.as_deref())
         .into_iter()
-        .filter(|app| TRAY_APPS.contains(app) && visible_apps.is_visible(app))
+        .filter(|app| {
+            TRAY_APPS.contains(app)
+                && visible_apps.is_visible(app)
+                && !auto_hidden.iter().any(|id| id == app.as_str())
+        })
         .collect()
 }
 

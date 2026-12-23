@@ -1026,6 +1026,135 @@ describe("AppsPage visibility column", () => {
     });
   });
 
+  it("defaults uninstalled app switches to off while allowing manual enable without polluting other visibleApps", async () => {
+    vi.resetModules();
+    missing.add("codex").add("grok");
+    mocks.updateSettings.mockReset();
+    mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    await renderApps();
+
+    const codexSwitch = card("Codex").getByRole("switch", {
+      name: /appsPage\.showInSidebar/,
+    });
+    expect(codexSwitch).not.toBeChecked();
+    expect(codexSwitch).toBeEnabled();
+
+    fireEvent.click(codexSwitch);
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      visibleApps: expect.objectContaining({ codex: true, grokbuild: true }),
+      manualVisibleApps: ["codex"],
+      autoHiddenApps: ["grokbuild"],
+    });
+    expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+      visibleApps: expect.objectContaining({ codex: true, grokbuild: true }),
+      manualVisibleApps: ["codex"],
+      autoHiddenApps: ["grokbuild"],
+    });
+  });
+
+  it("keeps a manually enabled uninstalled app on and clears manualVisibleApps when toggled off", async () => {
+    vi.resetModules();
+    missing.add("codex");
+    mocks.settings = {
+      visibleApps: { claude: true, codex: true },
+      manualVisibleApps: ["codex"],
+    };
+    mocks.updateSettings.mockReset();
+    mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
+    try {
+      await renderApps();
+      const codexSwitch = card("Codex").getByRole("switch", {
+        name: /appsPage\.showInSidebar/,
+      });
+      expect(codexSwitch).toBeChecked();
+
+      fireEvent.click(codexSwitch);
+      expect(mocks.updateSettings).toHaveBeenCalledWith({
+        visibleApps: expect.objectContaining({ codex: false }),
+        manualVisibleApps: undefined,
+      });
+      expect(mocks.autoSaveSettings).toHaveBeenCalledWith({
+        visibleApps: expect.objectContaining({ codex: false }),
+        manualVisibleApps: undefined,
+      });
+    } finally {
+      mocks.settings = {};
+    }
+  });
+
+  it("keeps one fallback app visible and disabled when no apps are installed", async () => {
+    vi.resetModules();
+    const { TOOL_NAMES } = await import("@/components/apps/useToolManagement");
+    for (const tool of TOOL_NAMES) missing.add(tool);
+    mocks.desktopStatus = {
+      supported: true,
+      installed: false,
+      configured: false,
+    };
+    mocks.getConfigStatus.mockResolvedValue({ exists: false, path: "" });
+    mocks.isDesktopAppInstalled.mockResolvedValue(false);
+
+    await renderApps();
+
+    const claudeSwitch = card("Claude Code").getByRole("switch", {
+      name: /appsPage\.showInSidebar/,
+    });
+    const codexSwitch = card("Codex").getByRole("switch", {
+      name: /appsPage\.showInSidebar/,
+    });
+    expect(claudeSwitch).toBeChecked();
+    expect(claudeSwitch).toBeDisabled();
+    expect(codexSwitch).not.toBeChecked();
+    expect(codexSwitch).toBeEnabled();
+  });
+
+  it("recovers visibility after a missed probe while keeping an explicitly hidden app off", async () => {
+    vi.resetModules();
+    missing.add("codex").add("grok");
+    mocks.settings = {
+      visibleApps: Object.fromEntries(
+        APP_IDS.map((app) => [app, app !== "codex"]),
+      ),
+    };
+    try {
+      await renderApps();
+      expect(rowApps("appsPage.sectionNotInstalled")).toEqual(
+        expect.arrayContaining(["codex", "grokbuild"]),
+      );
+      expect(
+        card("Codex").getByRole("switch", { name: /appsPage\.showInSidebar/ }),
+      ).not.toBeChecked();
+      expect(
+        card("Grok Build").getByRole("switch", {
+          name: /appsPage\.showInSidebar/,
+        }),
+      ).not.toBeChecked();
+
+      // Simulate detection recovering for both codex (explicitly hidden) and grok (auto-hidden).
+      missing.delete("codex");
+      missing.delete("grok");
+      await userEvent.click(
+        screen.getByRole("button", { name: /appsPage\.checkUpdates/ }),
+      );
+      await waitFor(() =>
+        expect(rowApps("appsPage.sectionInstalled")).toEqual(
+          expect.arrayContaining(["codex", "grokbuild"]),
+        ),
+      );
+      // Explicitly hidden codex stays off; auto-hidden grok recovers automatically.
+      expect(
+        card("Codex").getByRole("switch", { name: /appsPage\.showInSidebar/ }),
+      ).not.toBeChecked();
+      expect(
+        card("Grok Build").getByRole("switch", {
+          name: /appsPage\.showInSidebar/,
+        }),
+      ).toBeChecked();
+    } finally {
+      mocks.settings = {};
+    }
+  });
+
   it("keeps CodeBuddy on when it is the last visible app", async () => {
     vi.resetModules();
     mocks.updateSettings.mockReset();

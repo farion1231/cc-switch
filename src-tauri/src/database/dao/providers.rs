@@ -957,6 +957,37 @@ impl Database {
         Ok(false)
     }
 
+    /// 返回用户在 `providers` 表中添加过供应商或已设为当前供应商的应用集合（排除未激活的内置官方种子）。
+    pub fn get_apps_with_user_providers(&self) -> Result<HashSet<AppType>, AppError> {
+        use crate::database::dao::providers_seed::is_official_seed_id;
+
+        let conn = lock_conn!(self.conn);
+        let mut stmt = conn
+            .prepare("SELECT app_type, id, is_current FROM providers")
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })
+            .map_err(|e| AppError::Database(e.to_string()))?;
+
+        let mut apps = HashSet::new();
+        for row in rows {
+            let (app_str, id, is_current) = row.map_err(|e| AppError::Database(e.to_string()))?;
+            if is_current == 0 && is_official_seed_id(&id) {
+                continue;
+            }
+            if let Ok(app_type) = app_str.parse::<AppType>() {
+                apps.insert(app_type);
+            }
+        }
+        Ok(apps)
+    }
+
     /// 计算指定 app 下一个可用的 sort_index（追加到末尾）。
     pub(crate) fn next_sort_index_for_app(&self, app_type: &AppType) -> Result<usize, AppError> {
         let conn = lock_conn!(self.conn);

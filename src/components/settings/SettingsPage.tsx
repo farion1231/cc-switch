@@ -57,7 +57,7 @@ import {
 } from "@/components/settings/SettingsLayout";
 import { useSettings } from "@/hooks/useSettings";
 import { useImportExport } from "@/hooks/useImportExport";
-import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
+import { useVisibleApps } from "@/hooks/useVisibleApps";
 import type { SettingsFormState } from "@/hooks/useSettings";
 import { isTextEditableTarget } from "@/utils/domUtils";
 
@@ -138,11 +138,27 @@ export function SettingsPage({
 
   const [showRestartPrompt, setShowRestartPrompt] = useState(false);
   const {
-    orderedApps: orderedAppConfigs,
-    installedApps: installedAppConfigs,
-    notInstalledApps: notInstalledAppConfigs,
+    visibleApps,
+    orderedApps: baseOrderedAppConfigs,
     hasInstalledGrouping,
-  } = useAppDisplayOrder(settings, i18n?.language);
+  } = useVisibleApps(settings, i18n?.language);
+  // 保留全部应用以便未检测到的应用（如尚未指定 WSL 配置目录）仍可配置路径；
+  // 与侧栏同步分组：当前显示的应用置顶，其余隐藏/未安装的应用放在分隔线下方。
+  const shownAppConfigs = useMemo(
+    () => baseOrderedAppConfigs.filter((app) => visibleApps[app]),
+    [baseOrderedAppConfigs, visibleApps],
+  );
+  const hiddenAppConfigs = useMemo(
+    () => baseOrderedAppConfigs.filter((app) => !visibleApps[app]),
+    [baseOrderedAppConfigs, visibleApps],
+  );
+  const orderedAppConfigs = useMemo(
+    () => [...shownAppConfigs, ...hiddenAppConfigs],
+    [shownAppConfigs, hiddenAppConfigs],
+  );
+  const hasAppConfigGrouping =
+    hasInstalledGrouping ||
+    (shownAppConfigs.length > 0 && hiddenAppConfigs.length > 0);
   const firstAppConfig = orderedAppConfigs[0] ?? DEFAULT_APP_CONFIG;
   const [activeAppConfig, setActiveAppConfig] = useState<DirectoryAppId>(
     () => appConfigScrollTarget ?? firstAppConfig,
@@ -178,8 +194,12 @@ export function SettingsPage({
   const hasSettings = !!settings;
 
   useEffect(() => {
-    if (section !== "appConfig" || appConfigScrollTarget || !hasSettings)
+    if (section !== "appConfig" || !hasSettings) return;
+    if (!orderedAppConfigs.includes(activeAppConfig)) {
+      setActiveAppConfig(firstAppConfig);
       return;
+    }
+    if (appConfigScrollTarget) return;
     const container = scrollRef.current;
     if (
       container &&
@@ -189,7 +209,14 @@ export function SettingsPage({
     ) {
       setActiveAppConfig(firstAppConfig);
     }
-  }, [section, appConfigScrollTarget, hasSettings, firstAppConfig]);
+  }, [
+    section,
+    appConfigScrollTarget,
+    hasSettings,
+    firstAppConfig,
+    orderedAppConfigs,
+    activeAppConfig,
+  ]);
 
   const scrollToAppConfig = useCallback(
     (targetApp: AppId, align: "nearest" | "top") => {
@@ -734,9 +761,9 @@ export function SettingsPage({
             activeApp={activeAppConfig}
             dirtyApps={dirtyDirectoryApps}
             orderedApps={orderedAppConfigs}
-            installedApps={installedAppConfigs}
-            notInstalledApps={notInstalledAppConfigs}
-            hasInstalledGrouping={hasInstalledGrouping}
+            installedApps={shownAppConfigs}
+            notInstalledApps={hiddenAppConfigs}
+            hasInstalledGrouping={hasAppConfigGrouping}
             onSelect={handleJumpToAppConfig}
           />
         )}

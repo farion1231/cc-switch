@@ -691,7 +691,7 @@ describe("SettingsPage", () => {
       expect(document.activeElement).toBe(buttons[0]);
     });
 
-    it("orders app config cards and side nav identically to AppsPage (installed first in appOrder)", () => {
+    it("keeps all apps configurable while grouping visible apps above hidden/uninstalled apps", () => {
       const installedMap = Object.fromEntries(
         APP_IDS.map((id) => [id, id === "codex" || id === "pi"]),
       ) as Record<(typeof APP_IDS)[number], boolean>;
@@ -703,15 +703,59 @@ describe("SettingsPage", () => {
           appOrder: ["pi", "codex", "claude"],
         },
       });
-      const { container } = renderSettingsPage({ section: "appConfig" });
+      const { container, rerenderWith } = renderSettingsPage({
+        section: "appConfig",
+      });
 
-      const expectedBaseOrder = orderAppIds(["pi", "codex", "claude"]);
-      const expectedOrder = [
-        ...expectedBaseOrder.filter((id) => installedMap[id]),
-        ...expectedBaseOrder.filter((id) => !installedMap[id]),
+      const baseOrder = orderAppIds(["pi", "codex", "claude"]);
+      const defaultExpectedOrder = [
+        "pi",
+        "codex",
+        ...baseOrder.filter((id) => id !== "pi" && id !== "codex"),
       ];
 
-      // Both AppConfigSection cards and AppConfigSideNav icons follow the exact same order
+      // All 19 apps remain configurable (e.g. WSL directory override before detection),
+      // with visible apps above the separator and hidden/uninstalled apps below it.
+      const defaultSectionIds = Array.from(
+        container.querySelectorAll('section[id^="app-config-"]'),
+      ).map((el) => el.id.replace("app-config-", ""));
+      expect(defaultSectionIds).toEqual(defaultExpectedOrder);
+
+      const defaultNav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      const defaultButtons = within(defaultNav).getAllByRole("button");
+      expect(
+        defaultButtons.map((button) => button.getAttribute("data-app-nav")),
+      ).toEqual(defaultExpectedOrder);
+      const defaultSeparator = within(defaultNav).getByRole("separator");
+      expect(
+        defaultButtons[1].compareDocumentPosition(defaultSeparator) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        defaultSeparator.compareDocumentPosition(defaultButtons[2]) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+
+      // Manually enabling an uninstalled app (claude) moves it above the separator.
+      settingsMock = createSettingsMock({
+        settings: {
+          ...savedSettings,
+          appOrder: ["pi", "codex", "claude"],
+          manualVisibleApps: ["claude"],
+        },
+      });
+      rerenderWith({ section: "appConfig" });
+
+      const expectedOrder = [
+        "pi",
+        "codex",
+        "claude",
+        ...baseOrder.filter(
+          (id) => id !== "pi" && id !== "codex" && id !== "claude",
+        ),
+      ];
       const sectionIds = Array.from(
         container.querySelectorAll('section[id^="app-config-"]'),
       ).map((el) => el.id.replace("app-config-", ""));
@@ -729,23 +773,23 @@ describe("SettingsPage", () => {
       const separator = within(nav).getByRole("separator");
       expect(separator).toBeInTheDocument();
 
-      // Installed apps (pi, codex) precede the separator; uninstalled apps follow it
-      const lastInstalledBtn = buttons[1];
-      const firstUninstalledBtn = buttons[2];
+      // Visible apps (pi, codex, claude) precede the separator; hidden uninstalled apps follow it
+      const lastVisibleBtn = buttons[2];
+      const firstHiddenBtn = buttons[3];
       expect(
-        lastInstalledBtn.compareDocumentPosition(separator) &
+        lastVisibleBtn.compareDocumentPosition(separator) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
       expect(
-        separator.compareDocumentPosition(firstUninstalledBtn) &
+        separator.compareDocumentPosition(firstHiddenBtn) &
           Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
 
-      lastInstalledBtn.focus();
-      fireEvent.keyDown(lastInstalledBtn, { key: "ArrowDown" });
-      expect(document.activeElement).toBe(firstUninstalledBtn);
+      lastVisibleBtn.focus();
+      fireEvent.keyDown(lastVisibleBtn, { key: "ArrowDown" });
+      expect(document.activeElement).toBe(firstHiddenBtn);
 
-      // Scrollspy tracks the reordered list (bottom reaches last item in expectedOrder)
+      // Scrollspy tracks the grouped list (bottom reaches last item in expectedOrder)
       const scrollContainer =
         container.querySelector<HTMLDivElement>("#main-content")!;
       Object.defineProperties(scrollContainer, {
@@ -761,6 +805,42 @@ describe("SettingsPage", () => {
         "aria-current",
         "location",
       );
+    });
+
+    it("keeps one fallback app above the separator in appConfig when 0 apps are installed", () => {
+      const installedMap = Object.fromEntries(
+        APP_IDS.map((id) => [id, false]),
+      ) as Record<(typeof APP_IDS)[number], boolean>;
+      writeInstalledAppsCache(installedMap);
+
+      settingsMock = createSettingsMock({
+        settings: {
+          ...savedSettings,
+          appOrder: ["codex", "claude"],
+        },
+      });
+      const { container } = renderSettingsPage({ section: "appConfig" });
+
+      const sectionIds = Array.from(
+        container.querySelectorAll('section[id^="app-config-"]'),
+      ).map((el) => el.id.replace("app-config-", ""));
+      expect(sectionIds[0]).toBe("codex");
+      expect(sectionIds).toHaveLength(APP_IDS.length);
+
+      const nav = screen.getByRole("navigation", {
+        name: "settings.appConfig.quickJump",
+      });
+      const buttons = within(nav).getAllByRole("button");
+      const separator = within(nav).getByRole("separator");
+      expect(buttons[0]).toHaveAttribute("data-app-nav", "codex");
+      expect(
+        buttons[0].compareDocumentPosition(separator) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        separator.compareDocumentPosition(buttons[1]) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
     });
 
     it("shows top/bottom overflow cues and step-scrolls when the dock overflows", () => {

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import type { AppId } from "@/lib/api/types";
-import { DEFAULT_VISIBLE_APPS } from "@/config/appConfig";
+import { useVisibleApps } from "@/hooks/useVisibleApps";
 import { useSettingsQuery } from "@/lib/query";
 
 /**
@@ -8,10 +9,11 @@ import { useSettingsQuery } from "@/lib/query";
  * 已经写进隐藏应用的配置照常保留、照常同步。
  */
 export function useVisibleAppIds<T extends AppId>(appIds: readonly T[]): T[] {
+  const { i18n } = useTranslation();
   const { data: settings } = useSettingsQuery();
-  const visibleApps = settings?.visibleApps;
-  return useMemo(() => {
-    const visible = { ...DEFAULT_VISIBLE_APPS, ...visibleApps };
-    return appIds.filter((app) => visible[app]);
-  }, [appIds, visibleApps]);
+  const { visibleApps } = useVisibleApps(settings, i18n?.language);
+  return useMemo(
+    () => appIds.filter((app) => visibleApps[app]),
+    [appIds, visibleApps],
+  );
 }

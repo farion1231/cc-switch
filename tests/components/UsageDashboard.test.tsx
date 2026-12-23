@@ -643,10 +643,30 @@ describe("UsageDashboard", () => {
       APP_IDS.map((id) => [id, installed.includes(id)]),
     ) as Record<AppId, boolean>;
 
-  it("orders installed visible apps before uninstalled ones, preserving appOrder within each group", async () => {
+  it("hides uninstalled apps by default unless manually enabled", async () => {
     writeInstalledAppsCache(installedAppsMap("pi", "codex"));
     setSettings({
       visibleApps: onlyVisibleApps("claude", "codex", "agy", "pi"),
+      appOrder: [
+        "agy",
+        "pi",
+        "claude",
+        "codex",
+        ...APP_IDS.filter(
+          (app) => !["agy", "pi", "claude", "codex"].includes(app),
+        ),
+      ],
+    });
+    renderDashboard();
+
+    await waitFor(() => expect(appFilterNames()).toEqual(["Pi", "Codex"]));
+  });
+
+  it("orders installed visible apps before manually enabled uninstalled ones, preserving appOrder within each group", async () => {
+    writeInstalledAppsCache(installedAppsMap("pi", "codex"));
+    setSettings({
+      visibleApps: onlyVisibleApps("claude", "codex", "agy", "pi"),
+      manualVisibleApps: ["claude", "agy"],
       appOrder: [
         "agy",
         "pi",
@@ -673,6 +693,7 @@ describe("UsageDashboard", () => {
     writeInstalledAppsCache(installedAppsMap("claude-desktop"));
     setSettings({
       visibleApps: onlyVisibleApps("claude-desktop", "codex", "agy"),
+      manualVisibleApps: ["codex", "agy"],
       appOrder: [
         "codex",
         "agy",
@@ -686,7 +707,7 @@ describe("UsageDashboard", () => {
     renderDashboard();
 
     // Claude Code 本身未安装且隐藏，但 Claude Desktop 已安装且显示：
-    // 折叠后的 Claude 芯片应跟侧栏一致排到已安装组（在未安装的 Codex / Antigravity 前面）
+    // 折叠后的 Claude 芯片应跟侧栏一致排到已安装组（在手动开启的未安装 Codex / Antigravity 前面）
     await waitFor(() =>
       expect(appFilterNames()).toEqual(["Claude Code", "Codex", "Antigravity"]),
     );
@@ -696,6 +717,7 @@ describe("UsageDashboard", () => {
     writeInstalledAppsCache(installedAppsMap("claude-desktop", "codex"));
     setSettings({
       visibleApps: onlyVisibleApps("claude", "claude-desktop", "codex", "agy"),
+      manualVisibleApps: ["claude", "agy"],
       appOrder: [
         "agy",
         "claude",
@@ -708,7 +730,7 @@ describe("UsageDashboard", () => {
     });
     renderDashboard();
 
-    // 已安装组内 Codex 在 Claude Desktop 前面；未安装的 Claude Code 和 Antigravity 排在后面
+    // 已安装组内 Codex 在 Claude Desktop 前面；手动开启的未安装 Antigravity 排在后面
     await waitFor(() =>
       expect(appFilterNames()).toEqual(["Codex", "Claude Code", "Antigravity"]),
     );
@@ -718,6 +740,7 @@ describe("UsageDashboard", () => {
     writeInstalledAppsCache(installedAppsMap("claude-desktop"));
     setSettings({
       visibleApps: onlyVisibleApps("codex", "agy"),
+      manualVisibleApps: ["codex", "agy"],
       appOrder: [
         "codex",
         "agy",
@@ -752,6 +775,7 @@ describe("UsageDashboard", () => {
     try {
       setSettings({
         visibleApps: onlyVisibleApps("claude", "codex", "pi"),
+        manualVisibleApps: ["claude", "codex"],
         appOrder: [
           "claude",
           "codex",
@@ -787,6 +811,7 @@ describe("UsageDashboard", () => {
     writeInstalledAppsCache(installedAppsMap("pi", "codex"));
     setSettings({
       visibleApps: onlyVisibleApps("claude", "codex", "pi"),
+      manualVisibleApps: ["claude"],
       appOrder: [
         "pi",
         "codex",
@@ -796,20 +821,10 @@ describe("UsageDashboard", () => {
     });
     renderDashboard();
 
-    // settings 还没回来时，已先按缓存把已安装应用（Codex、Pi）排在默认顺序最前面
-    const expectedCachedBeforeSettings = [
-      "Codex",
-      "Pi",
-      ...APP_IDS.filter(
-        (id) =>
-          (KNOWN_APP_TYPES as readonly string[]).includes(id) &&
-          id !== "codex" &&
-          id !== "pi",
-      ).map((id) => APP_DISPLAY_NAME[id]),
-    ];
-    expect(appFilterNames()).toEqual(expectedCachedBeforeSettings);
+    // settings 还没回来时，已先按缓存只展示已安装应用（Codex、Pi）并按默认顺序排列
+    expect(appFilterNames()).toEqual(["Codex", "Pi"]);
 
-    // settings 回来后，在已安装组内切到自定义 appOrder（Pi 在 Codex 前）并过滤隐藏项
+    // settings 回来后，在已安装组内切到自定义 appOrder（Pi 在 Codex 前）并补充手动开启的未安装项
     await waitFor(() =>
       expect(appFilterNames()).toEqual(["Pi", "Codex", "Claude Code"]),
     );

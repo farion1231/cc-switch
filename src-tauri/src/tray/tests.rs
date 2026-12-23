@@ -3346,6 +3346,15 @@ fn shown_tray_apps_follow_app_page_order_and_visibility() {
         shown_tray_apps(&crate::settings::AppSettings::default()),
         TRAY_APPS.to_vec()
     );
+
+    let auto_hidden_settings = crate::settings::AppSettings {
+        auto_hidden_apps: Some(vec!["gemini".to_string(), "grokbuild".to_string()]),
+        ..Default::default()
+    };
+    let shown = shown_tray_apps(&auto_hidden_settings);
+    assert!(!shown.contains(&AppType::Gemini));
+    assert!(!shown.contains(&AppType::GrokBuild));
+    assert!(shown.contains(&AppType::Claude));
 }
 
 #[test]

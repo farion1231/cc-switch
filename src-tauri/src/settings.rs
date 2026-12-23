@@ -691,6 +691,13 @@ pub struct AppSettings {
     // ===== 主页面显示的应用 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible_apps: Option<VisibleApps>,
+    /// 未安装状态下由用户手动开启显示的应用 ID，避免启动/探测同步把用户主动打开的未安装应用重新关掉
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manual_visible_apps: Option<Vec<String>>,
+    /// 因未检测到安装且无配置而自动隐藏的应用 ID（与用户显式设置的 visible_apps 分开存，
+    /// 以便探测偶发漏检恢复后自动回到侧栏与托盘）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_hidden_apps: Option<Vec<String>>,
     /// 应用页和侧栏的应用顺序（应用 ID）。缺的应用由前端按默认顺序插回，不认识的忽略
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_order: Option<Vec<String>>,
@@ -904,6 +911,8 @@ impl Default for AppSettings {
             quota_pace_display: None,
             official_quota_manual_only: false,
             visible_apps: None,
+            manual_visible_apps: None,
+            auto_hidden_apps: None,
             app_order: None,
             preferred_cli_paths: Default::default(),
             disabled_cli_paths: Default::default(),
@@ -2207,6 +2216,35 @@ mod tests {
         let default = serde_json::to_value(AppSettings::default()).expect("serialize default");
         assert!(default.get("hiddenAuthSections").is_none());
         assert!(default.get("authSectionOrder").is_none());
+    }
+
+    #[test]
+    fn manual_and_auto_hidden_visible_apps_round_trip_as_camel_case() {
+        let settings: AppSettings = serde_json::from_value(serde_json::json!({
+            "manualVisibleApps": ["pi", "codex"],
+            "autoHiddenApps": ["gemini", "grokbuild"]
+        }))
+        .expect("parse settings");
+        assert_eq!(
+            settings.manual_visible_apps.as_deref(),
+            Some(&["pi".to_string(), "codex".to_string()][..])
+        );
+        assert_eq!(
+            settings.auto_hidden_apps.as_deref(),
+            Some(&["gemini".to_string(), "grokbuild".to_string()][..])
+        );
+        let value = serde_json::to_value(&settings).expect("serialize settings");
+        assert_eq!(
+            value["manualVisibleApps"],
+            serde_json::json!(["pi", "codex"])
+        );
+        assert_eq!(
+            value["autoHiddenApps"],
+            serde_json::json!(["gemini", "grokbuild"])
+        );
+        let default = serde_json::to_value(AppSettings::default()).expect("serialize default");
+        assert!(default.get("manualVisibleApps").is_none());
+        assert!(default.get("autoHiddenApps").is_none());
     }
 
     #[test]

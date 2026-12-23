@@ -3,6 +3,8 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
+import { useVisibleApps } from "@/hooks/useVisibleApps";
+import { CONFIGURED_APPS_QUERY_KEY } from "@/lib/query/queries";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const api = vi.hoisted(() => ({
@@ -10,12 +12,14 @@ const api = vi.hoisted(() => ({
   isDesktopAppInstalled: vi.fn(),
   getAgyDesktopStatus: vi.fn(async () => ({ installed: false })),
   getDshDesktopStatus: vi.fn(async () => ({ installed: false })),
+  getConfiguredApps: vi.fn(async (): Promise<string[]> => []),
 }));
 vi.mock("@/lib/api", () => ({ settingsApi: api }));
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
 vi.mock("@/lib/api/providers", () => ({
   providersApi: {
     getClaudeDesktopStatus: async () => ({ installed: false }),
+    getConfiguredApps: () => api.getConfiguredApps(),
   },
 }));
 vi.mock("@/components/apps/useToolManagement", async (importOriginal) => {
@@ -88,5 +92,70 @@ describe("desktop application display order", () => {
       expect(view.result.current.installedApps).toEqual(["dsh"]);
     });
     expect(view.result.current.orderedApps[0]).toBe("dsh");
+  });
+
+  it("treats a failed desktop status query as unknown instead of uninstalled", async () => {
+    localStorage.removeItem("cc-switch-cache:installed-apps");
+    api.getConfigStatus.mockResolvedValue({ exists: false, path: "" });
+    api.isDesktopAppInstalled.mockResolvedValue(false);
+    api.getDshDesktopStatus.mockRejectedValueOnce(new Error("ipc timeout"));
+    const client = createTestQueryClient();
+    const view = renderHook(() => useAppDisplayOrder(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+
+    await waitFor(() => {
+      expect(client.getQueryState(["dsh-desktop-status"])?.status).toBe(
+        "error",
+      );
+    });
+
+    expect(view.result.current.isLiveResolved).toBe(false);
+    expect(view.result.current.hasInstalledGrouping).toBe(false);
+    expect(view.result.current.notInstalledApps).toEqual([]);
+  });
+
+  it("keeps undetected configured apps visible and fails open if getConfiguredApps rejects", async () => {
+    localStorage.removeItem("cc-switch-cache:installed-apps");
+    api.getConfigStatus.mockResolvedValue({ exists: false, path: "" });
+    api.isDesktopAppInstalled.mockResolvedValue(false);
+    api.getDshDesktopStatus.mockResolvedValue({ installed: true });
+    api.getConfiguredApps.mockResolvedValueOnce(["codex"]);
+
+    const client = createTestQueryClient();
+    const view = renderHook(() => useVisibleApps(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+
+    await waitFor(() => {
+      expect(view.result.current.isVisibilityReady).toBe(true);
+      expect(view.result.current.hasInstalledGrouping).toBe(true);
+    });
+    expect(view.result.current.visibleApps.dsh).toBe(true);
+    expect(view.result.current.visibleApps.codex).toBe(true);
+    expect(view.result.current.visibleApps.pi).toBe(false);
+
+    // 后端查询失败时保守降级为未就绪，不把未检测到的应用隐藏
+    api.getConfiguredApps.mockRejectedValueOnce(new Error("db busy"));
+    const errorClient = createTestQueryClient();
+    const errorView = renderHook(() => useVisibleApps(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={errorClient}>
+          {children}
+        </QueryClientProvider>
+      ),
+    });
+    await waitFor(() => {
+      expect(errorClient.getQueryState(CONFIGURED_APPS_QUERY_KEY)?.status).toBe(
+        "error",
+      );
+    });
+    expect(errorView.result.current.isVisibilityReady).toBe(false);
+    expect(errorView.result.current.hasInstalledGrouping).toBe(false);
+    expect(errorView.result.current.visibleApps.pi).toBe(true);
   });
 });

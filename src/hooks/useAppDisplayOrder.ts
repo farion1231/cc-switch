@@ -1,6 +1,16 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
-import { isTauri } from "@tauri-apps/api/core";
-import { useQuery } from "@tanstack/react-query";
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react";
+import * as tauriCore from "@tauri-apps/api/core";
+import {
+  QueryClient,
+  QueryClientContext,
+  useQuery,
+} from "@tanstack/react-query";
 import { settingsApi, type AppId } from "@/lib/api";
 import type {
   ToolInstallationOverview,
@@ -47,17 +57,36 @@ export async function getDesktopAppStatus(
   };
 }
 
+// 部分单测只对 @tauri-apps/api/core 做了不完整 mock（未导出 isTauri）；
+// 直接读取具名导出会抛 Vitest mock 错误，用安全封装避免非 Tauri 单测崩掉。
+export function isTauriRuntime(): boolean {
+  try {
+    return typeof tauriCore.isTauri === "function" && tauriCore.isTauri();
+  } catch {
+    return false;
+  }
+}
+
+// 供未包裹 QueryClientProvider 的独立测试组件安全回退，所有查询在无 Provider 时均保持 disabled。
+const FALLBACK_QUERY_CLIENT = new QueryClient({
+  defaultOptions: { queries: { retry: false } },
+});
+
 // 列表分组可以参考配置，下载入口和已安装标记只看当前版本的应用本体。
 export function useWorkbuddyStatus(
   edition: WorkBuddyEdition,
   enabled: boolean,
+  queryClient?: QueryClient,
 ) {
-  return useQuery({
-    queryKey: ["config-status", "workbuddy", edition],
-    queryFn: () => getDesktopAppStatus("workbuddy", edition),
-    staleTime: 30_000,
-    enabled,
-  });
+  return useQuery(
+    {
+      queryKey: ["config-status", "workbuddy", edition],
+      queryFn: () => getDesktopAppStatus("workbuddy", edition),
+      staleTime: 30_000,
+      enabled,
+    },
+    queryClient,
+  );
 }
 
 const INSTALLED_APPS_CACHE_KEY = "installed-apps";
@@ -241,6 +270,8 @@ export interface AppDisplayOrderResult {
   installedApps: AppId[];
   notInstalledApps: AppId[];
   hasInstalledGrouping: boolean;
+  /** 本次会话的实时安装探测是否已全部完成（不包含仅来自本地冷启动缓存的结果）。 */
+  isLiveResolved: boolean;
 }
 
 /**
@@ -256,7 +287,9 @@ export function useAppDisplayOrder(
   language?: string,
   options?: { workbuddyStatusEnabled?: boolean },
 ): AppDisplayOrderResult {
-  const inTauri = typeof isTauri === "function" && isTauri();
+  const contextQueryClient = useContext(QueryClientContext);
+  const queryClient = contextQueryClient ?? FALLBACK_QUERY_CLIENT;
+  const inTauri = Boolean(contextQueryClient) && isTauriRuntime();
   const { installReports, overviews, toolVersionsCache } =
     useToolInstallState();
 
@@ -266,35 +299,44 @@ export function useAppDisplayOrder(
     }
   }, [inTauri]);
 
-  const { data: desktopStatus, isPending: isDesktopStatusPending } = useQuery({
-    queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
-    queryFn: () =>
-      typeof providersApi?.getClaudeDesktopStatus === "function"
-        ? providersApi.getClaudeDesktopStatus()
-        : Promise.resolve({
-            supported: false,
-            installed: false,
-            configured: false,
-          }),
-    staleTime: 30_000,
-    enabled: inTauri,
-  });
+  const { data: desktopStatus } = useQuery(
+    {
+      queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
+      queryFn: () =>
+        typeof providersApi?.getClaudeDesktopStatus === "function"
+          ? providersApi.getClaudeDesktopStatus()
+          : Promise.resolve({
+              supported: false,
+              installed: false,
+              configured: false,
+            }),
+      staleTime: 30_000,
+      enabled: inTauri,
+    },
+    queryClient,
+  );
 
   const wbEdition = workbuddyEdition(settings, language);
   const workbuddyAllowed = options?.workbuddyStatusEnabled ?? true;
   const workbuddyStatusEnabled = inTauri && workbuddyAllowed;
 
-  const { data: workbuddyStatus, isPending: isWorkbuddyStatusPending } =
-    useWorkbuddyStatus(wbEdition, workbuddyStatusEnabled);
+  const { data: workbuddyStatus } = useWorkbuddyStatus(
+    wbEdition,
+    workbuddyStatusEnabled,
+    queryClient,
+  );
 
-  const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
-    queryKey: ["config-status", "zcode"],
-    queryFn: () => getDesktopAppStatus("zcode"),
-    staleTime: 30_000,
-    enabled: inTauri,
-  });
+  const { data: zcodeStatus } = useQuery(
+    {
+      queryKey: ["config-status", "zcode"],
+      queryFn: () => getDesktopAppStatus("zcode"),
+      staleTime: 30_000,
+      enabled: inTauri,
+    },
+    queryClient,
+  );
 
-  const { data: officialClaude, isPending: isOfficialClaudePending } = useQuery(
+  const { data: officialClaude } = useQuery(
     {
       queryKey: ["official-claude-desktop-installation"],
       queryFn: () =>
@@ -304,10 +346,11 @@ export function useAppDisplayOrder(
       staleTime: 30_000,
       enabled: inTauri,
     },
+    queryClient,
   );
 
-  const { data: agyDesktopStatus, isPending: isAgyDesktopStatusPending } =
-    useQuery({
+  const { data: agyDesktopStatus } = useQuery(
+    {
       queryKey: ["agy-desktop-status"],
       queryFn: () =>
         typeof settingsApi?.getAgyDesktopStatus === "function"
@@ -320,15 +363,19 @@ export function useAppDisplayOrder(
             }),
       staleTime: 30_000,
       enabled: inTauri,
-    });
+    },
+    queryClient,
+  );
 
-  const { data: dshDesktopStatus, isPending: isDshDesktopStatusPending } =
-    useQuery({
+  const { data: dshDesktopStatus } = useQuery(
+    {
       queryKey: ["dsh-desktop-status"],
       queryFn: () => settingsApi.getDshDesktopStatus(),
       staleTime: 30_000,
       enabled: inTauri,
-    });
+    },
+    queryClient,
+  );
 
   const edition = qoderEdition(settings, language);
   const qoderTool = qoderToolId(edition);
@@ -342,35 +389,23 @@ export function useAppDisplayOrder(
     [toolVersionsCache],
   );
 
+  // 查询尚未完成或失败时一律按未知（null）处理，不把查询异常误判为未安装。
   const desktopInstalled = officialClaude
     ? true
     : desktopStatus !== undefined && officialClaude !== undefined
       ? Boolean(desktopStatus.installed)
-      : !inTauri || isDesktopStatusPending || isOfficialClaudePending
-        ? null
-        : false;
+      : null;
   const workbuddyInstalled = !workbuddyAllowed
     ? null
-    : (workbuddyStatus?.installed ??
-      (!inTauri || isWorkbuddyStatusPending ? null : false));
+    : workbuddyStatus !== undefined
+      ? Boolean(workbuddyStatus.installed)
+      : null;
   const zcodeInstalled =
-    zcodeStatus !== undefined
-      ? Boolean(zcodeStatus.installed)
-      : !inTauri || isZcodeStatusPending
-        ? null
-        : false;
+    zcodeStatus !== undefined ? Boolean(zcodeStatus.installed) : null;
   const agyDesktopInstalled =
-    agyDesktopStatus !== undefined
-      ? Boolean(agyDesktopStatus.installed)
-      : !inTauri || isAgyDesktopStatusPending
-        ? null
-        : false;
+    agyDesktopStatus !== undefined ? Boolean(agyDesktopStatus.installed) : null;
   const dshDesktopInstalled =
-    dshDesktopStatus !== undefined
-      ? Boolean(dshDesktopStatus.installed)
-      : !inTauri || isDshDesktopStatusPending
-        ? null
-        : false;
+    dshDesktopStatus !== undefined ? Boolean(dshDesktopStatus.installed) : null;
 
   const liveMap = useMemo(() => {
     const map: Partial<Record<AppId, boolean | null>> = {};
@@ -430,6 +465,8 @@ export function useAppDisplayOrder(
     })
     .join(",");
 
+  const isLiveResolved = liveResolvedKey !== null;
+
   return useMemo(() => {
     const merged: Partial<Record<AppId, boolean>> = {};
     let allResolved = true;
@@ -448,6 +485,7 @@ export function useAppDisplayOrder(
         installedApps: baseOrder,
         notInstalledApps: [],
         hasInstalledGrouping: false,
+        isLiveResolved: false,
       };
     }
 
@@ -458,6 +496,7 @@ export function useAppDisplayOrder(
       installedApps,
       notInstalledApps,
       hasInstalledGrouping: true,
+      isLiveResolved,
     };
-  }, [baseOrder, mergedCacheKey]);
+  }, [baseOrder, isLiveResolved, mergedCacheKey]);
 }
