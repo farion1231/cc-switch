@@ -85,6 +85,8 @@ pub struct RequestContext {
     /// 用量记录用这个 ID，不按响应现算。Antigravity 的 genai 请求由 `labels` 拼出
     /// `agy:<会话>:<步骤>`，和会话日志导入的 ID 一样，两边才不会各记一份。
     pub usage_request_id: Option<String>,
+    /// Claude Code auto mode 服务端安全检查请求（`/v1/messages` 带 `safeguards`）。
+    pub safeguards: Option<super::safeguards::SafeguardsRequest>,
 }
 
 impl RequestContext {
@@ -267,6 +269,7 @@ impl RequestContext {
             privacy_filter_config,
             is_stack,
             usage_request_id: None,
+            safeguards: super::safeguards::extract_request(body),
         })
     }
 

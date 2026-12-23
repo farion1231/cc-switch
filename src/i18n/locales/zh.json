@@ -613,6 +613,24 @@
         "title": "云同步",
         "description": "通过 WebDAV 在多设备间同步数据"
       },
+      "safeguards": {
+        "title": "Auto Mode 安全检查分类器",
+        "description": "经本地代理使用第三方模型时，由本机用配置的模型回答 Claude Code auto mode 的服务端安全检查（safeguards）",
+        "enabled": "启用本地安全检查分类器",
+        "enabledDescription": "开启后，本地代理会先把每个待执行工具调用交给所选模型审查，再把判定结果写进响应返回 Claude Code。开启期间 Claude 供应商配置里网关兼容用的 CLAUDE_CODE_AUTO_MODE_SERVER=0 不再下发。",
+        "provider": "分类器供应商",
+        "providerPlaceholder": "选择 Claude 供应商",
+        "model": "分类器模型",
+        "modelPlaceholder": "例如 claude-haiku-4-5 或第三方模型 ID",
+        "timeoutSecs": "超时（秒）",
+        "timeoutSecsPlaceholder": "25",
+        "transcriptChars": "对话转录预算（字符）",
+        "transcriptCharsPlaceholder": "24000",
+        "prompt": "自定义分类器提示词",
+        "promptPlaceholder": "留空使用内置安全策略",
+        "hint": "支持 Anthropic、OpenAI Chat 与 OpenAI Responses 供应商。托管 OAuth 供应商（Codex / xAI / Copilot）不能作为分类器。",
+        "saveFailed": "保存安全检查分类器设置失败：{{error}}"
+      },
       "rectifier": {
         "title": "整流器",
         "description": "自动修复 API 请求中的兼容性问题",

@@ -613,6 +613,24 @@
         "title": "Bulut eşitleme",
         "description": "Verileri WebDAV aracılığıyla cihazlar arasında eşitle edin"
       },
+      "safeguards": {
+        "title": "Otomatik Mod Güvenlik Sınıflandırıcısı",
+        "description": "Yerel proxy üzerinden üçüncü taraf model kullanırken Claude Code otomatik mod sunucu taraflı güvenlik kontrollerini (safeguards) yerel olarak yanıtlar",
+        "enabled": "Yerel güvenlik sınıflandırıcısını etkinleştir",
+        "enabledDescription": "Etkinleştirildiğinde yerel proxy her araç çağrısını seçtiğiniz modelle inceler ve sonuçları Claude Code'a döndürür. Etkin olduğu sürece Claude sağlayıcılarında ağ geçidi uyumluluğu için kullanılan CLAUDE_CODE_AUTO_MODE_SERVER=0 uygulanmaz.",
+        "provider": "Sınıflandırıcı sağlayıcısı",
+        "providerPlaceholder": "Bir Claude sağlayıcısı seçin",
+        "model": "Sınıflandırıcı modeli",
+        "modelPlaceholder": "ör. claude-haiku-4-5 veya bir üçüncü taraf model kimliği",
+        "timeoutSecs": "Zaman aşımı (saniye)",
+        "timeoutSecsPlaceholder": "25",
+        "transcriptChars": "Transkript bütçesi (karakter)",
+        "transcriptCharsPlaceholder": "24000",
+        "prompt": "Özel sınıflandırıcı talimatları",
+        "promptPlaceholder": "Yerleşik güvenlik ilkesini kullanmak için boş bırakın",
+        "hint": "Anthropic, OpenAI Chat ve OpenAI Responses sağlayıcılarını destekler. Yönetilen OAuth sağlayıcıları (Codex / xAI / Copilot) sınıflandırıcı olarak kullanılamaz.",
+        "saveFailed": "Güvenlik sınıflandırıcısı ayarları kaydedilemedi: {{error}}"
+      },
       "rectifier": {
         "title": "Uyumluluk düzeltici",
         "description": "API isteği uyumluluk sorunlarını otomatik olarak düzeltin",

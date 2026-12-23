@@ -228,7 +228,19 @@ pub async fn handle_streaming(
         force_response_model,
     );
 
-    let body = axum::body::Body::from_stream(logged_stream);
+    let body = if status.is_success() && stream_content_encoding.is_none() {
+        if let Some(safeguards_request) = ctx.safeguards.clone() {
+            axum::body::Body::from_stream(super::safeguards::wrap_stream(
+                logged_stream,
+                safeguards_request,
+                state.clone(),
+            ))
+        } else {
+            axum::body::Body::from_stream(logged_stream)
+        }
+    } else {
+        axum::body::Body::from_stream(logged_stream)
+    };
     match builder.body(body) {
         Ok(resp) => resp,
         Err(e) => {
@@ -384,6 +396,33 @@ pub async fn handle_non_streaming(
     }
 
     // 构建响应
+    if status.is_success() && get_content_encoding(&response_headers).is_none() {
+        if let Some(safeguards_request) = &ctx.safeguards {
+            if let Ok(mut json_value) = serde_json::from_slice::<Value>(&body_bytes) {
+                if json_value.get("safeguard_results").is_none() {
+                    super::safeguards::inject_into_message(
+                        state,
+                        safeguards_request,
+                        &mut json_value,
+                    )
+                    .await;
+                    match serde_json::to_vec(&json_value) {
+                        Ok(rewritten) => {
+                            body_bytes = Bytes::from(rewritten);
+                            strip_entity_headers_for_rebuilt_body(&mut response_headers);
+                        }
+                        Err(e) => {
+                            log::warn!(
+                                "[{}] failed to serialize safeguards-injected body: {e}",
+                                ctx.tag
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let mut builder = axum::response::Response::builder().status(status);
     for (key, value) in response_headers.iter() {
         builder = builder.header(key, value);

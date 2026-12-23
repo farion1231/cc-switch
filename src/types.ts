@@ -509,6 +509,15 @@ export interface Settings {
   // Codex aggregation: Auto Review (approval reviewer) model, a published
   // `ccs-<key>/<model>` id. Unset = Codex's default reviewer.
   codexStackAutoReviewModel?: string;
+  // Claude Code auto mode server-side safety checks (safeguards) handled by a
+  // local classifier through the proxy. Unset = not handled locally.
+  safeguardsClassifier?: {
+    providerId: string;
+    model: string;
+    timeoutSecs?: number;
+    transcriptChars?: number;
+    prompt?: string;
+  };
   // User has confirmed the failover toggle first-run notice
   failoverConfirmed?: boolean;
   // User has confirmed the first-run welcome notice

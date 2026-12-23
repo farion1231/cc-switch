@@ -613,6 +613,24 @@
         "title": "Cloud Sync",
         "description": "Sync data across devices via WebDAV"
       },
+      "safeguards": {
+        "title": "Auto Mode Safety Classifier",
+        "description": "Answer Claude Code auto mode server-side safety checks (safeguards) with a third-party model when using the local proxy",
+        "enabled": "Enable local safety classifier",
+        "enabledDescription": "When on, the local proxy reviews each tool call with the model you pick and returns safeguard results to Claude Code. While on, the CLAUDE_CODE_AUTO_MODE_SERVER=0 gateway override is not applied to Claude providers.",
+        "provider": "Classifier provider",
+        "providerPlaceholder": "Select a Claude provider",
+        "model": "Classifier model",
+        "modelPlaceholder": "e.g. claude-haiku-4-5 or a third-party model id",
+        "timeoutSecs": "Timeout (seconds)",
+        "timeoutSecsPlaceholder": "25",
+        "transcriptChars": "Transcript budget (characters)",
+        "transcriptCharsPlaceholder": "24000",
+        "prompt": "Custom classifier instructions",
+        "promptPlaceholder": "Leave empty to use the built-in safety policy",
+        "hint": "Supports Anthropic, OpenAI Chat and OpenAI Responses providers. Managed OAuth providers (Codex / xAI / Copilot) cannot be used as the classifier.",
+        "saveFailed": "Failed to save safety classifier settings: {{error}}"
+      },
       "rectifier": {
         "title": "Rectifier",
         "description": "Automatically fix API request compatibility issues",

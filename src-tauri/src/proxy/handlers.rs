@@ -847,6 +847,20 @@ async fn handle_claude_transform(
             force_response_model,
         );
 
+        let body = if status.is_success() {
+            if let Some(safeguards_request) = ctx.safeguards.clone() {
+                axum::body::Body::from_stream(super::safeguards::wrap_stream(
+                    logged_stream,
+                    safeguards_request,
+                    state.clone(),
+                ))
+            } else {
+                axum::body::Body::from_stream(logged_stream)
+            }
+        } else {
+            axum::body::Body::from_stream(logged_stream)
+        };
+
         let mut headers = axum::http::HeaderMap::new();
         headers.insert(
             "Content-Type",
@@ -857,7 +871,6 @@ async fn handle_claude_transform(
             axum::http::HeaderValue::from_static("no-cache"),
         );
 
-        let body = axum::body::Body::from_stream(logged_stream);
         return Ok((headers, body).into_response());
     }
 
@@ -1040,6 +1053,16 @@ async fn handle_claude_transform(
     }
 
     // 构建响应
+    if status.is_success() {
+        if let Some(safeguards_request) = &ctx.safeguards {
+            super::safeguards::inject_into_message(
+                state,
+                safeguards_request,
+                &mut anthropic_response,
+            )
+            .await;
+        }
+    }
     let mut builder = axum::response::Response::builder().status(status);
     strip_entity_headers_for_rebuilt_body(&mut response_headers);
     strip_hop_by_hop_response_headers(&mut response_headers);

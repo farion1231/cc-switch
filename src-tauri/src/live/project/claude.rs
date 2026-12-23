@@ -63,6 +63,18 @@ impl ClaudeProjection {
                     .or_insert(key);
             }
         }
+
+        // 配了本地 auto mode 服务端安全检查分类器时，不再下发网关兼容用的
+        // `CLAUDE_CODE_AUTO_MODE_SERVER=0`：Claude Code 继续发 `safeguards` 请求，
+        // 判定由本地代理补回（见 `proxy::safeguards`）。
+        if crate::settings::safeguards_classifier().is_some()
+            && projection
+                .exclusive
+                .get("CLAUDE_CODE_AUTO_MODE_SERVER")
+                .is_some_and(is_off_switch)
+        {
+            projection.exclusive.remove("CLAUDE_CODE_AUTO_MODE_SERVER");
+        }
         projection
     }
 
@@ -730,6 +742,18 @@ fn is_truthy(value: &Value) -> bool {
         Value::String(text) => matches!(
             text.trim().to_ascii_lowercase().as_str(),
             "1" | "true" | "yes" | "on"
+        ),
+        _ => false,
+    }
+}
+
+fn is_off_switch(value: &Value) -> bool {
+    match value {
+        Value::Bool(flag) => !*flag,
+        Value::Number(number) => number.as_f64() == Some(0.0),
+        Value::String(text) => matches!(
+            text.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "no" | "off" | ""
         ),
         _ => false,
     }
