@@ -60,6 +60,8 @@ const MAX_SNIPPETS_PER_SESSION: usize = 3;
 const SNIPPETS_PER_SESSION_CAP: usize = 20;
 /// trigram 能用上索引的最短查询（字符数）
 const MIN_MATCH_CHARS: usize = 3;
+/// 多词匹配最多用几个词（多词 spec D124）；更多时多半是贴进来的一段原文，只按整串匹配
+const MAX_QUERY_WORDS: usize = 16;
 /// 摘录里命中词之外保留的上下文字符数（[`SearchFilter::snippet_chars`] 的默认值）：
 /// 命中前取四分之一，命中后取其余，即前 30、后 90
 const DEFAULT_SNIPPET_CHARS: usize = 120;
@@ -557,39 +559,144 @@ pub(super) fn truncate_chars(text: &str, max: usize) -> String {
     }
 }
 
-/// 查询词在原文里的全部匹配区间（按字符计，左闭右开，互不重叠）。
+/// 折叠大小写后的原文，连同折叠后每个字符对应的原文下标。
 /// 大小写折叠用整串 `to_lowercase`；小写展开（如 İ → i + combining dot）会改变下标，
 /// 按展开字符数映射回原文。默认 Unicode 小写唯一的上下文规则 Final_Sigma 不改变字符数。
-fn match_char_ranges(text: &str, query: &str) -> Vec<(usize, usize)> {
-    let normalized = text.to_lowercase();
-    let needle = query.to_lowercase();
-    if needle.is_empty() {
-        return Vec::new();
-    }
-    let original_positions: Vec<usize> = text
-        .chars()
-        .enumerate()
-        .flat_map(|(index, c)| std::iter::repeat_n(index, c.to_lowercase().count()))
-        .collect();
-    let needle_chars = needle.chars().count();
-    let mut ranges = Vec::new();
-    let mut previous_byte = 0;
-    let mut normalized_at = 0;
-    for (byte, _) in normalized.match_indices(&needle) {
-        normalized_at += normalized[previous_byte..byte].chars().count();
-        previous_byte = byte;
-        let start = original_positions[normalized_at];
-        let end = original_positions[normalized_at + needle_chars - 1] + 1;
-        ranges.push((start, end));
-    }
-    ranges
+struct FoldedText {
+    normalized: String,
+    original_positions: Vec<usize>,
 }
 
-/// 第一处匹配在原文里的起点（按字符计）；与 `make_highlighted_snippet` 用同一套匹配规则。
+impl FoldedText {
+    fn new(text: &str) -> Self {
+        Self {
+            normalized: text.to_lowercase(),
+            original_positions: text
+                .chars()
+                .enumerate()
+                .flat_map(|(index, c)| std::iter::repeat_n(index, c.to_lowercase().count()))
+                .collect(),
+        }
+    }
+
+    /// `needle`（已折叠）从左到右、互不重叠的全部匹配区间（按原文字符计，左闭右开）
+    fn phrase_ranges(&self, needle: &str) -> Vec<(usize, usize)> {
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let starts = self.normalized.match_indices(needle).map(|(byte, _)| byte);
+        self.original_ranges(needle, starts)
+    }
+
+    /// 一个词（已折叠）的每一处出现，与自身重叠的也算（`哈哈` 在「哈哈哈」里有两处），否则
+    /// [`tightest_span`] 会漏掉更短的一段。起点与终点都不减
+    fn word_ranges(&self, word: &str) -> Vec<(usize, usize)> {
+        let Some(first) = word.chars().next() else {
+            return Vec::new();
+        };
+        let mut from = 0;
+        let starts = std::iter::from_fn(|| {
+            let start = from + self.normalized[from..].find(word)?;
+            from = start + first.len_utf8();
+            Some(start)
+        });
+        self.original_ranges(word, starts)
+    }
+
+    /// 把 `needle` 在折叠文本里的各个起点（字节，升序）换成原文的字符区间
+    fn original_ranges(
+        &self,
+        needle: &str,
+        starts: impl Iterator<Item = usize>,
+    ) -> Vec<(usize, usize)> {
+        let needle_chars = needle.chars().count();
+        let mut previous_byte = 0;
+        let mut normalized_at = 0;
+        starts
+            .map(|byte| {
+                normalized_at += self.normalized[previous_byte..byte].chars().count();
+                previous_byte = byte;
+                let start = self.original_positions[normalized_at];
+                let end = self.original_positions[normalized_at + needle_chars - 1] + 1;
+                (start, end)
+            })
+            .collect()
+    }
+}
+
+/// 查询整串在原文里的全部匹配区间（按字符计，左闭右开，互不重叠）
+fn match_char_ranges(text: &str, query: &str) -> Vec<(usize, usize)> {
+    FoldedText::new(text).phrase_ranges(&query.to_lowercase())
+}
+
+/// 多词匹配用的词（多词 spec「设计 1」）：折叠大小写后按 Unicode 空白拆开，去掉重复的，保留顺序。
+/// 去重之前不足两段，或去重后超过 [`MAX_QUERY_WORDS`] 个词时是 `None`：只按整串匹配
+fn query_words(query: &str) -> Option<Vec<String>> {
+    let normalized = query.to_lowercase();
+    normalized.split_whitespace().nth(1)?;
+    let mut words: Vec<String> = Vec::new();
+    for word in normalized.split_whitespace() {
+        if words.iter().any(|known| known == word) {
+            continue;
+        }
+        if words.len() == MAX_QUERY_WORDS {
+            return None;
+        }
+        words.push(word.to_string());
+    }
+    Some(words)
+}
+
+/// 包含全部词的最短一段（按字符计，左闭右开）；一样短时取最靠前的，有词没出现时是 `None`。
+/// `occurrences` 是每个词的全部出现处（[`FoldedText::word_ranges`]）。
+///
+/// 从后往前扫一遍起点，记住每个词在当前起点之后（含）最近的一处：同一个词越靠前的那处结束得也
+/// 越早，所以以当前起点开头的最短一段就由它们组成。
+fn tightest_span(occurrences: &[Vec<(usize, usize)>]) -> Option<(usize, usize)> {
+    let mut events: Vec<(usize, usize, usize)> = occurrences
+        .iter()
+        .enumerate()
+        .flat_map(|(word, ranges)| ranges.iter().map(move |&(start, end)| (start, end, word)))
+        .collect();
+    events.sort_unstable();
+    let mut next_ends: Vec<Option<usize>> = vec![None; occurrences.len()];
+    let mut best: Option<(usize, usize)> = None;
+    for (start, end, word) in events.into_iter().rev() {
+        next_ends[word] = Some(end);
+        let Some(end) = next_ends
+            .iter()
+            .copied()
+            .try_fold(0, |latest, end| Some(latest.max(end?)))
+        else {
+            continue;
+        };
+        if best.is_none_or(|(best_start, best_end)| end - start <= best_end - best_start) {
+            best = Some((start, end));
+        }
+    }
+    best
+}
+
+/// 查询在原文里首先该看的位置（按字符计，多词 spec「设计 6」）：第一处整串的起点；没有整串而查询
+/// 能拆成几个词时，是包含全部词的最短一段的起点，词不全时是最先出现的那个词的起点。
+/// 整串的匹配规则与 [`make_highlighted_snippet`] 相同。
 pub(super) fn first_match_char_offset(text: &str, query: &str) -> Option<usize> {
-    match_char_ranges(text, query)
-        .first()
-        .map(|&(start, _)| start)
+    let folded = FoldedText::new(text);
+    if let Some(&(start, _)) = folded.phrase_ranges(&query.to_lowercase()).first() {
+        return Some(start);
+    }
+    let occurrences: Vec<_> = query_words(query)?
+        .iter()
+        .map(|word| folded.word_ranges(word))
+        .collect();
+    match tightest_span(&occurrences) {
+        Some((start, _)) => Some(start),
+        None => occurrences
+            .iter()
+            .filter_map(|ranges| ranges.first())
+            .map(|&(start, _)| start)
+            .min(),
+    }
 }
 
 /// 取命中词附近的一段原文，并保留完整正文匹配产生的 UTF-16 高亮范围。
@@ -7936,6 +8043,83 @@ mod tests {
         );
         // İ 小写展开为两个字符，偏移仍按原文字符计
         assert_eq!(first_match_char_offset("İİİ target", "target"), Some(4));
+    }
+
+    #[test]
+    fn query_words_split_fold_and_dedupe() {
+        let words = |query: &str| query_words(query).map(|words| words.join("|"));
+        // 半角、全角空格与换行都拆，首尾空白不算；标点是普通字符
+        assert_eq!(
+            words("  Foo\u{3000}重建\n\tbar "),
+            Some("foo|重建|bar".into())
+        );
+        assert_eq!(words("foo - \"bar\""), Some("foo|-|\"bar\"".into()));
+        // 大小写不同的重复词只留第一个，顺序不变；去重后只剩一个词仍然启用
+        assert_eq!(words("B a b A c"), Some("b|a|c".into()));
+        assert_eq!(words("ÉCOLE école"), Some("école".into()));
+        // 只有一段（或没有）时不启用
+        for query in ["foo", " foo\n", "搜索历史", "", " \u{3000}"] {
+            assert_eq!(words(query), None, "{query:?}");
+        }
+        // 上限按去重后的个数算
+        let numbered = |count: usize| {
+            (0..count)
+                .map(|i| format!("w{i}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let sixteen = query_words(&format!("{} W0 w1", numbered(16))).unwrap();
+        assert_eq!(sixteen.len(), 16);
+        assert_eq!(query_words(&numbered(17)), None);
+    }
+
+    #[test]
+    fn first_match_char_offset_falls_back_to_the_words() {
+        // 有整串时与只按整串找相同，哪怕前面有更短的一段
+        assert_eq!(first_match_char_offset("ba xx a b", "a b"), Some(6));
+        // 没有整串：最短一段的起点，一样短时取最靠前的
+        assert_eq!(
+            first_match_char_offset("foo .... bar .. foo", "foo bar"),
+            Some(9)
+        );
+        assert_eq!(
+            first_match_char_offset("x bar,foo,bar,foo", "foo bar"),
+            Some(2)
+        );
+        // 词与自身重叠的出现处也算；一个词可以落在另一个词里面
+        assert_eq!(first_match_char_offset("哈哈哈x", "x 哈哈"), Some(1));
+        assert_eq!(first_match_char_offset("a xsearch", "sea search"), Some(3));
+        // 小写展开不影响按原文字符计的位置
+        assert_eq!(
+            first_match_char_offset("İİ😀Target İX", "x target"),
+            Some(3)
+        );
+        // 词不全：最先出现的那个词；一个都没有或超过 16 个词：没有
+        assert_eq!(first_match_char_offset("..b..a", "a b zz"), Some(2));
+        assert_eq!(first_match_char_offset("..b..a", "yy zz"), None);
+        let many: Vec<String> = ('a'..='q').map(String::from).collect();
+        assert_eq!(first_match_char_offset("..b..a", &many.join(" ")), None);
+    }
+
+    /// 与逐一比较全部组合的写法结果相同（文本小、字母少，重复与重叠都很多）
+    #[test]
+    fn tightest_span_matches_a_brute_force_search() {
+        let words = ["aba", "b", "aa", "cab"];
+        let mut seed = 7u32;
+        for _ in 0..2_000 {
+            let text: String = (0..14)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                    ['a', 'b', 'c'][(seed >> 16) as usize % 3]
+                })
+                .collect();
+            let folded = FoldedText::new(&text);
+            let occurrences: Vec<_> = words.iter().map(|word| folded.word_ranges(word)).collect();
+            let brute = (1..=text.len())
+                .flat_map(|len| (0..=text.len() - len).map(move |start| (start, start + len)))
+                .find(|&(start, end)| words.iter().all(|word| text[start..end].contains(word)));
+            assert_eq!(tightest_span(&occurrences), brute, "{text}");
+        }
     }
 
     #[test]

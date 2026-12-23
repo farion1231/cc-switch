@@ -90,7 +90,7 @@ Reads the messages of one session directly from its file. It does not need the c
 | `--tail` | off | Return the last `-n` visible messages. |
 | `-n <n>` | 3 with `--around`, 10 with `--from` or `--tail` | With `--around`: messages on each side, `0` is allowed (only the centre message). With `--from` or `--tail` (also when no selector is given): how many messages, at least 1; `-n 0` there is a `usage` error. |
 | `--max-chars <n>` | 2000 | Cut each message to this many characters; 0 means no cut. |
-| `--match <text>` | none | When a message is cut and contains this text (substring, case-insensitive, same rule as `search`), the cut window moves to the first match instead of starting at the message start: it begins `--max-chars / 4` characters before the match and never runs past the end. Does not filter messages. Must not be empty. |
+| `--match <text>` | none | When a message is cut and contains this text (substring, case-insensitive), the cut window moves to the first match instead of starting at the message start: it begins `--max-chars / 4` characters before the match and never runs past the end. When the text has spaces and the message does not contain it as a whole, the window moves to the start of the shortest stretch that contains all of its words (in any order), or, when some word is missing, to the word that appears first. More than 16 different words are only looked for as a whole. Does not filter messages. Must not be empty. |
 
 `--around`, `--from` and `--tail` are mutually exclusive (giving two is a `usage` error). `show` has no `--offset`: that option exists only for `list`.
 

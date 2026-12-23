@@ -86,7 +86,8 @@ show options (name the session with --provider and --source, or with --session):
   -n <n>               With --around: messages on each side, 0 allowed (default 3);
                        with --from or --tail: how many messages, at least 1 (default 10)
   --max-chars <n>      Cut each message to n characters, 0 for no limit (default 2000)
-  --match <text>       In a cut message, move the window to the first match of this text
+  --match <text>       In a cut message, move the window to the first match of this text, or
+                       to where its words are closest together
 ";
 
 /// 解析结果

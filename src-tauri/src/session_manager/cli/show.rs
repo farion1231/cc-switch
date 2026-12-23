@@ -224,8 +224,9 @@ fn window(units: &[VisibleUnit], args: &ShowArgs) -> Result<(usize, usize), CliE
 
 /// 取 `max_chars` 个字符；0 不截断。返回文本、是否被截断、窗口起点（不从开头起时才有）。
 ///
-/// 给了 `--match` 且消息被截断时，窗口起点 = 第一处匹配的起点 − `max_chars / 4`，
-/// 下限 0、上限「消息字符数 − `max_chars`」；消息里没有匹配时与不带 `--match` 相同。
+/// 给了 `--match` 且消息被截断时，窗口起点 = 匹配的起点 − `max_chars / 4`，下限 0、上限
+/// 「消息字符数 − `max_chars`」；消息里没有匹配时与不带 `--match` 相同。匹配的起点见
+/// [`first_match_char_offset`]：先看整串，没有整串时看空格隔开的几个词离得最近的一段。
 fn cut(text: &str, max_chars: usize, match_text: Option<&str>) -> (String, bool, Option<usize>) {
     if max_chars == 0 {
         return (text.to_string(), false, None);

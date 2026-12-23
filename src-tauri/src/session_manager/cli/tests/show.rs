@@ -941,6 +941,62 @@ fn match_folds_case_and_handles_non_ascii_text() {
 
 #[test]
 #[serial]
+fn show_match_with_several_words_centres_on_the_tightest_span() {
+    if skip() {
+        return;
+    }
+    // 按（位置, 内容）拼一条 10,000 字符的消息，其余用「长」填满
+    let text_with = |parts: &[(usize, &str)]| {
+        let mut text = String::new();
+        let mut length = 0;
+        for &(at, part) in parts {
+            text.push_str(&"长".repeat(at - length));
+            text.push_str(part);
+            length = at + part.chars().count();
+        }
+        text.push_str(&"长".repeat(10_000 - length));
+        text
+    };
+    let shown = |text: &str, query: &str| {
+        let fx = long_fixture(text);
+        let run = show_long(&fx, &["--max-chars", "200", "--match", query]);
+        run.json()["messages"][0].clone()
+    };
+
+    // 有整串：对准第一处整串，前面离得更近的几个词不算（与只按整串匹配时相同）
+    let text = text_with(&[
+        (1_000, "重建索引"),
+        (6_000, "索引 重建"),
+        (8_000, "索引 重建"),
+    ]);
+    assert_eq!(shown(&text, "索引 重建")["textOffset"], 5_950);
+
+    // 没有整串：对准包含全部词的最短一段，不管词的顺序与大小写
+    let text = text_with(&[
+        (1_000, "Index"),
+        (3_000, "rebuild"),
+        (7_000, "REBUILD the 😀 index"),
+        (9_000, "index"),
+    ]);
+    let message = shown(&text, "index\u{3000}Rebuild");
+    assert_eq!(message["textOffset"], 6_950);
+    assert_eq!(message["truncated"], true);
+    let window = message["text"].as_str().unwrap();
+    assert_eq!(window.chars().count(), 200);
+    assert!(window.contains("REBUILD the 😀 index"));
+
+    // 词不全：对准最先出现的那个词，不论它在查询里排第几
+    assert_eq!(shown(&text, "absent rebuild index")["textOffset"], 950);
+    // 一个词都没有：与不带 --match 相同
+    assert!(shown(&text, "absent missing").get("textOffset").is_none());
+
+    // 上下限的规则不变：最短一段靠近末尾时窗口贴着末尾
+    let text = text_with(&[(1_000, "beta"), (9_980, "beta, alpha")]);
+    assert_eq!(shown(&text, "alpha beta")["textOffset"], 9_800);
+}
+
+#[test]
+#[serial]
 fn match_without_hit_or_cut_leaves_the_output_unchanged() {
     if skip() {
         return;
