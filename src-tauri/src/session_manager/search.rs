@@ -8493,6 +8493,9 @@ mod tests {
         let garbage = b"this file is not a SQLite database at all".repeat(200);
         fs::write(&path, &garbage).unwrap();
         let garbage_id = file_id(&path);
+        // 一直打开旧文件：否则删除后它的 inode 可能马上分给新文件，下面的比较就不成立
+        #[cfg(unix)]
+        let _garbage_file = fs::File::open(&path).unwrap();
         assert!(matches!(
             with_index_access(&slot, &path, || true, Access::ReadOnly, |_| Ok(())),
             Err(IndexError::ReadOnly)
