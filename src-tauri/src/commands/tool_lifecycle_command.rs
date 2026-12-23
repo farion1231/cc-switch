@@ -915,6 +915,26 @@ fn checked_update_command(
     Ok(command)
 }
 
+/// Windows 的升级执行路径：先过全局 scoop 权限闸门，再走共用的命令解析。
+///
+/// 闸门放在 `resolve_update_command` **之前**：`global && !elevated` 时既不用生成命令（也就
+/// 没有可执行的命令行），直接把原因交给用户。`elevated` 是注入的探针——生产传
+/// `process_elevated`，单测传固定闭包，两条分支都能在无管理员权限的机器上跑。
+#[cfg(target_os = "windows")]
+fn checked_windows_update_command(
+    tool: &str,
+    installs: &[ToolInstallation],
+    confirmed_update: Option<&str>,
+    elevated: fn() -> bool,
+) -> Result<String, String> {
+    if let Some(error) = default_install(installs)
+        .and_then(|install| scoop_global_update_denied_for_path(&install.path, elevated))
+    {
+        return Err(error);
+    }
+    checked_update_command(tool, installs, confirmed_update)
+}
+
 fn build_tool_action_line(
     tool: &str,
     action: ToolLifecycleAction,
@@ -952,7 +972,7 @@ fn build_tool_action_line(
         let command = match action {
             ToolLifecycleAction::Update => {
                 let installs = enumerate_tool_installations(tool);
-                checked_update_command(tool, &installs, confirmed_update)?
+                checked_windows_update_command(tool, &installs, confirmed_update, process_elevated)?
             }
             ToolLifecycleAction::Install => {
                 static_fallback_command_for(tool, ToolLifecycleAction::Install)
@@ -1748,13 +1768,223 @@ pub(super) fn scoop_shim_app(bin_path: &str) -> Option<String> {
     scoop_app_from_shim_text(&std::fs::read_to_string(shim).ok()?)
 }
 
-/// scoop 渠道的升级命令：`<shims>/scoop.cmd update <app>`。用绝对路径而非裸 `scoop`——
-/// GUI 进程的 PATH 由 SCM / explorer 给，不保证含 scoop shims。`scoop.cmd` 不在（自定义
-/// root 没装 scoop 本体等）时返回 None，由上层给出 unmanaged 提示，绝不回 npm。
+/// scoop app 名白名单 `[A-Za-z0-9._-]+`（再挡掉含 `..` 的名字）。
+///
+/// `app` 是从 `.shim` 文本里解析出来的、要原样拼进 batch 命令行的参数，而 `.shim`
+/// 在用户可写的目录里。scoop 自己的 app 名来自 manifest / bucket 文件名，只会是这套
+/// 字符；空格、`&`、`;`、`$`、引号、中文之类出现即说明这份 `.shim` 不是 scoop 写的。
+/// 另外挡住 `..`（路径逆推）与开头的 `-`（会被 scoop 当成 flag）。
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn is_scoop_app_name(app: &str) -> bool {
+    !app.is_empty()
+        && !app.contains("..")
+        && !app.starts_with('-')
+        && app
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// 把 Windows 目录路径归一成可比较形式：去引号 / 空白、分隔符统一成 `/`、
+/// 去尾部 `/`、小写。scoop 的根目录在 env、`.shim` 真身、用户手写配置里三种写法
+/// 都可能出现（`C:\ProgramData\scoop` / `c:/programdata/Scoop/`）。
+#[cfg(any(target_os = "windows", test))]
+fn normalize_dir(path: &str) -> String {
+    path.trim()
+        .trim_matches('"')
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
+/// `.shim` 所在的 `shims` 目录的父目录（= shim 的 scoop root）是不是全局根。
+///
+/// `scoop install -g` 落在全局 root（`SCOOP_GLOBAL`，没设就是 `%ProgramData%\scoop`），
+/// 而 `scoop update <app>` 默认只查用户本地 root —— 全局装的 app 会被报「not
+/// installed」，得显式 `-g` 才按 `<global_root>\apps` 找。这是 scoop 自己的布局约定：
+/// `<root>\shims\<app>.shim`，所以比的是 `.shim` 的 root，不是 app 名。
+///
+/// 纯字符串、不碰 fs / process env（两个 env 值由调用方给）：全平台可单测。
+///
+/// 已知缺口：scoop 自己的优先级是 `SCOOP_GLOBAL` → config 里的 `GLOBAL_PATH` →
+/// `%ProgramData%\scoop`（`lib/core.ps1`），这里没读 scoop 的 config.json——要把
+/// 那种自定义全局根的安装也带上 `-g`，得再加一份 config 读取。
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn scoop_shims_is_global(
+    shims_dir: &str,
+    scoop_global: Option<&str>,
+    program_data: Option<&str>,
+) -> bool {
+    let global_root = match scoop_global.map(str::trim).filter(|root| !root.is_empty()) {
+        Some(explicit) => explicit.to_string(),
+        None => {
+            // `ProgramData` 是系统级 env，正常必在；缺失时按 Windows 默认位置兜一次，
+            // 否则全局安装会漏掉 `-g`（就是本函数要修的那个 bug）。
+            let base = program_data
+                .map(str::trim)
+                .filter(|base| !base.is_empty())
+                .unwrap_or(r"C:\ProgramData");
+            format!("{}\\scoop", base.trim_end_matches(['\\', '/']))
+        }
+    };
+    // 先归一再去一层：尾部 `/` 会让 `parent_dir` 只啃掉那一层（`...\shims\` → `...\shims`）
+    parent_dir(&normalize_dir(shims_dir)) == normalize_dir(&global_root)
+}
+
+/// shim 的 scoop root 是否全局根：env 在这里读一次，判定交给
+/// `scoop_shims_is_global`（scoop 的约定：`SCOOP_GLOBAL` 一旦设置就顶替
+/// `%ProgramData%\scoop`）。
 #[cfg(target_os = "windows")]
-pub(super) fn scoop_update_command(bin_path: &str, app: &str) -> Option<String> {
-    let scoop = sibling_bin_with_ext(bin_path, "scoop", &["cmd", "exe"])?;
-    Some(format!("{} update {app}", win_quote_path_for_batch(&scoop)))
+fn scoop_shim_root_is_global(bin_path: &str) -> bool {
+    let scoop_global = env_dir("SCOOP_GLOBAL");
+    let program_data = env_dir("ProgramData");
+    scoop_shims_is_global(
+        &parent_dir(bin_path),
+        scoop_global.as_deref(),
+        program_data.as_deref(),
+    )
+}
+
+/// 读一个目录类 env 变量（缺失 / 非 UTF-8 都当成没设）。
+#[cfg(target_os = "windows")]
+fn env_dir(key: &str) -> Option<String> {
+    std::env::var_os(key).map(|value| value.to_string_lossy().into_owned())
+}
+
+/// 本地 root 里的 scoop 启动脚本：`<local_root>\shims\scoop.cmd`。
+///
+/// scoop 只把 `scoop.cmd` / `scoop.ps1` 写进**本地** root 的 shims；全局 root 的
+/// shims 里只有各 app 自己的 shim（`%ProgramData%\scoop\shims\claude.exe`），旁边
+/// 没有 scoop 本体。所以全局安装的升级命令不能像本地安装那样从 shim 同目录推导，
+/// 得回头去本地 root 找 launcher。
+///
+/// 本地 root 按 scoop 自己的约定（`lib/core.ps1` 的 `$SCOOP_SHIMS_DIR =
+/// "$SCOOP_DIR\shims"`）：`SCOOP` 一旦设置就顶替 `%USERPROFILE%\scoop`；设了却
+/// 不含 `scoop.cmd` 时返回 None，不回落到 USERPROFILE——那多半是坏安装，交给
+/// 上层给 unmanaged 提示。env 值由调用方给，纯字符串 + 一次 is_file，可单测。
+///
+/// 只有 Windows 的 `scoop_update_command` 调它（单测在 `mod windows` 里），所以
+/// cfg 跟调用方对齐：带 `test` 会让 Linux 的 test 构建编出未使用函数，`-D warnings` 报
+/// dead_code。
+#[cfg(target_os = "windows")]
+fn scoop_cmd_from_local_root(scoop: Option<&str>, user_profile: Option<&str>) -> Option<String> {
+    let root = match scoop.map(str::trim).filter(|root| !root.is_empty()) {
+        Some(explicit) => explicit.trim_end_matches(['\\', '/']).to_string(),
+        None => {
+            let home = user_profile
+                .map(str::trim)
+                .filter(|home| !home.is_empty())?;
+            format!("{}\\scoop", home.trim_end_matches(['\\', '/']))
+        }
+    };
+    let launcher = format!("{root}\\shims\\scoop.cmd");
+    std::path::Path::new(&launcher)
+        .is_file()
+        .then_some(launcher)
+}
+
+/// scoop 渠道的升级命令：`<shims>/scoop.cmd update [-g] <app>`。用绝对路径而非裸
+/// `scoop`——GUI 进程的 PATH 由 SCM / explorer 给，不保证含 scoop shims。`scoop.cmd`
+/// 不在（自定义 root 没装 scoop 本体等）时返回 None，由上层给出 unmanaged 提示，
+/// 绝不回 npm。
+///
+/// `global` = shim 的 scoop root 是不是全局根（`scoop_shim_root_is_global`）：全局
+/// 安装必须带 `-g`，否则 scoop 只在用户本地 root 里找，误报「app 未安装」。launcher
+/// 也跟着换源：本地安装与 scoop 本体同在 `<root>\shims`，同目录推导；全局安装的
+/// 全局 shims 里没有 scoop 本体，得去本地 root 找（`scoop_cmd_from_local_root`），
+/// 否则这里会白返回 None，`-g` 那条分支等于白修。
+///
+/// `app` 来自 `.shim` 文本、会原样拼进命令行，先过 `is_scoop_app_name` 白名单：
+/// 不合法时按「认不出」返回 None → 上层 unmanaged 提示，既不拼命令也不回 npm。
+#[cfg(target_os = "windows")]
+pub(super) fn scoop_update_command(bin_path: &str, app: &str, global: bool) -> Option<String> {
+    if !is_scoop_app_name(app) {
+        return None;
+    }
+    let scoop = if global {
+        scoop_cmd_from_local_root(
+            env_dir("SCOOP").as_deref(),
+            env_dir("USERPROFILE").as_deref(),
+        )?
+    } else {
+        sibling_bin_with_ext(bin_path, "scoop", &["cmd", "exe"])?
+    };
+    let flag = if global { " -g" } else { "" };
+    Some(format!(
+        "{} update{flag} {app}",
+        win_quote_path_for_batch(&scoop)
+    ))
+}
+
+/// 当前进程拿的是不是**已启用**的 Administrators 组令牌（即 UAC 提升过）。
+///
+/// `CheckTokenMembership(NULL, <Administrators SID>)` 是 IsUserAnAdmin 官方文档推荐的
+/// 替代写法：未提升的进程令牌里 Administrators 是 deny-only，这里返回 false——正好是
+/// 「能不能写 `<global_root>\apps`」需要的那一问。探测失败一律按「没权限」处理：宁可拦
+/// 一次并给出可复制的命令，也不要再回到「看起来成功」。
+#[cfg(target_os = "windows")]
+pub(super) fn process_elevated() -> bool {
+    use windows_sys::Win32::Security::{
+        CheckTokenMembership, CreateWellKnownSid, WinBuiltinAdministratorsSid,
+        SECURITY_MAX_SID_SIZE,
+    };
+
+    // CreateWellKnownSid 直接写进栈上缓冲区，省掉 AllocateAndInitializeSid / FreeSid。
+    let mut sid = [0u8; SECURITY_MAX_SID_SIZE as usize];
+    let mut sid_len = SECURITY_MAX_SID_SIZE;
+    let mut member = 0i32;
+    unsafe {
+        let sid_ptr = sid.as_mut_ptr().cast();
+        if CreateWellKnownSid(
+            WinBuiltinAdministratorsSid,
+            std::ptr::null_mut(),
+            sid_ptr,
+            &mut sid_len,
+        ) == 0
+        {
+            return false;
+        }
+        // NULL 令牌 = 调用线程的有效令牌。
+        CheckTokenMembership(std::ptr::null_mut(), sid_ptr, &mut member) != 0 && member != 0
+    }
+}
+
+/// 全局 scoop 升级的权限闸门（#10452 复核意见）：`global && !elevated` 时返回该给出的
+/// 错误，调用方据此**不执行**命令；其余（本地安装 / 已提升 / 非 scoop）返回 None 照旧。
+///
+/// 为什么不看退出码：`scoop update -g` 缺权限时 `scoop-update.ps1` 打印
+/// `You need admin rights to update global apps.` 再 `exit 1`，但正式版 scoop 的
+/// `bin\scoop.ps1` 调用子命令后没把退出码传出去、`scoop.cmd` 最终返回 0——CC Switch 收到的
+/// 是「成功」，前端只能报成「版本没变」。所以执行前自己查令牌。
+///
+/// `elevated` 由调用方注入（生产是 `process_elevated`，单测传固定闭包）：两条分支都能在
+/// 没有管理员权限的机器上跑。
+#[cfg(target_os = "windows")]
+pub(super) fn scoop_global_update_denied(
+    app: &str,
+    global: bool,
+    elevated: fn() -> bool,
+) -> Option<String> {
+    if !global || elevated() {
+        return None;
+    }
+    Some(format!(
+        "Global Scoop app {app} needs administrator rights. CC Switch is not elevated, so the \
+         update was not run: Scoop prints \"You need admin rights to update global apps.\" and \
+         exits 1, but scoop.cmd drops that exit code and returns 0, which would look like a \
+         silent success. Run this in an elevated terminal: scoop update -g {app}"
+    ))
+}
+
+/// 从一个 shim 路径推出 app 名与「是否全局安装」，再过 `scoop_global_update_denied`。
+/// 认不出 scoop app（含 app 名不合白名单）时返回 None：那种情况上层本来就走 unmanaged
+/// 提示，不在这里编错误文案。
+#[cfg(target_os = "windows")]
+pub(super) fn scoop_global_update_denied_for_path(
+    bin_path: &str,
+    elevated: fn() -> bool,
+) -> Option<String> {
+    let app = scoop_shim_app(bin_path).filter(|app| is_scoop_app_name(app))?;
+    scoop_global_update_denied(&app, scoop_shim_root_is_global(bin_path), elevated)
 }
 
 /// 返回 `<bin_path 同目录>/<exe>` 的绝对路径。bin_path 是命令行命中的入口
@@ -2172,7 +2402,7 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
     // kimi 旧版本的 `kimi_legacy_update_command` 绕过 `anchored_command_from_paths` 直接
     // 调本函数，所以 scoop 分支在这里也要认一次（上层已短路，重复调用只是两次 is_file）。
     if let Some(app) = scoop_shim_app(bin_path) {
-        return scoop_update_command(bin_path, &app);
+        return scoop_update_command(bin_path, &app, scoop_shim_root_is_global(bin_path));
     }
     // omp 的 npm 包只能由 bun 运行，这里的 npm / Volta / pnpm 都装不出能跑的 omp。
     if tool == "omp" {
@@ -2248,8 +2478,10 @@ pub(super) fn anchored_command_from_paths(
     //    是 scoop app，只跑 `scoop update <app>`。既不让工具自更新（claude / omp 的
     //    `update` 本质是 npm i -g），也不落到 sibling npm 另装一份（#7650）。
     //    `.shim` 认出来但 `scoop.cmd` 不在 → None → 上层走 Unmanaged 提示，仍不回 npm。
+    //    全局安装（shim 的 root = 全局 root）额外带 `-g`，否则 scoop 只查本地 root
+    //    误报「未安装」；app 名不过白名单同样 None → Unmanaged（不拼命令、不回 npm）。
     if let Some(app) = scoop_shim_app(bin_path) {
-        return scoop_update_command(bin_path, &app);
+        return scoop_update_command(bin_path, &app, scoop_shim_root_is_global(bin_path));
     }
     if tool == "omp" && is_omp_standalone_install(Path::new(bin_path), Path::new(real_target)) {
         return omp_native_update_command(bin_path, &crate::config::get_home_dir());
@@ -2471,7 +2703,11 @@ pub(super) fn selected_tool_update_command(
 ) -> Option<(&'static str, String)> {
     #[cfg(target_os = "windows")]
     if let Some(app) = scoop_shim_app(launcher.to_str()?) {
-        return Some(("scoop", scoop_update_command(launcher.to_str()?, &app)?));
+        let launcher = launcher.to_str()?;
+        return Some((
+            "scoop",
+            scoop_update_command(launcher, &app, scoop_shim_root_is_global(launcher))?,
+        ));
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -5031,9 +5267,109 @@ mod tests {
         assert_eq!(scoop_app_from_shim_text("pathology = x\n"), None);
     }
 
+    /// 全局根判定：默认 `%ProgramData%\scoop` / `SCOOP_GLOBAL` 覆盖 / 本地 root 三条分支。
+    #[test]
+    fn scoop_shims_global_root_detection() {
+        let program_data = Some(r"C:\ProgramData");
+        // 默认全局根 = %ProgramData%\scoop；ProgramData 不在 C: 也跟着走
+        assert!(scoop_shims_is_global(
+            r"C:\ProgramData\scoop\shims",
+            None,
+            program_data
+        ));
+        assert!(scoop_shims_is_global(
+            r"D:\global\scoop\shims",
+            None,
+            Some(r"D:\global\")
+        ));
+        // 用户本地 root / 自定义 SCOOP root 都不是全局：不带 -g
+        assert!(!scoop_shims_is_global(
+            r"C:\Users\me\scoop\shims",
+            None,
+            program_data
+        ));
+        assert!(!scoop_shims_is_global(
+            r"D:\apps\Scoop\shims",
+            None,
+            program_data
+        ));
+        // SCOOP_GLOBAL 一旦设置就顶替默认全局根：两边都按它判
+        assert!(scoop_shims_is_global(
+            r"D:\scoop-global\shims",
+            Some(r"D:\scoop-global"),
+            program_data
+        ));
+        assert!(!scoop_shims_is_global(
+            r"C:\ProgramData\scoop\shims",
+            Some(r"D:\scoop-global"),
+            program_data
+        ));
+        // 大小写 / 分隔符 / 尾部斜杠 / env 里的引号都不影响判定
+        assert!(scoop_shims_is_global(
+            "c:/PROGRAMDATA/Scoop/shims/",
+            None,
+            program_data
+        ));
+        assert!(scoop_shims_is_global(
+            r"C:\ProgramData\scoop\shims",
+            Some("\"C:\\ProgramData\\scoop\" "),
+            None
+        ));
+        // ProgramData 缺失时按 Windows 默认位置兜底
+        assert!(scoop_shims_is_global(
+            r"C:\ProgramData\scoop\shims",
+            None,
+            None
+        ));
+        // 空 / 相对路径判不出全局：不误加 -g
+        assert!(!scoop_shims_is_global("shims", None, program_data));
+        assert!(!scoop_shims_is_global("", None, program_data));
+        // 空白 SCOOP_GLOBAL 视为未设置（scoop 不认空值）
+        assert!(scoop_shims_is_global(
+            r"C:\ProgramData\scoop\shims",
+            Some("  "),
+            program_data
+        ));
+    }
+
+    /// app 名白名单：合法名放行，非法名一律拒（它们会被拼进 batch 命令行）。
+    #[test]
+    fn scoop_app_name_whitelist() {
+        for app in ["claude-code", "oh-my-pi", "opencode2", "node.js", "a_b-c.1"] {
+            assert!(is_scoop_app_name(app), "{app}");
+        }
+        for app in [
+            "",
+            " ",
+            "claude code",
+            "a&b",
+            "a;b",
+            "$app",
+            "a\"b",
+            "a'b",
+            "..",
+            "a..b",
+            "中文",
+            "a/b",
+            "a\\b",
+            "a|b",
+            "a>b",
+            "a<b",
+            "a%b",
+            "-g",
+            "a\nb",
+        ] {
+            assert!(!is_scoop_app_name(app), "{app:?}");
+        }
+    }
+
     #[cfg(target_os = "windows")]
     mod windows {
         use super::super::*;
+
+        /// env 是进程级的：改 `SCOOP` / `SCOOP_GLOBAL` 的用例得串行，否则互相看到
+        /// 对方临时塞的值（一个要 `-g`、一个不要，会随机红）。
+        static SCOOP_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
         fn setup_sibling(
             subdir: &str,
@@ -5244,6 +5580,41 @@ mod tests {
             )
         }
 
+        /// 真实的全局布局：shim 在全局 root 的 `shims` 里（那里**没有** `scoop.cmd`——
+        /// scoop 只给 app 写 shim），scoop 本体只装在本地 root 的 `shims` 里。
+        /// 返回（全局 root, 本地 root, 全局 shim 路径, 本地 scoop.cmd 路径）。
+        fn setup_scoop_global_layout(
+            app: &str,
+            cmd: &str,
+        ) -> (tempfile::TempDir, tempfile::TempDir, String, String) {
+            let global = tempfile::tempdir().unwrap();
+            let local = tempfile::tempdir().unwrap();
+            let shims = global.path().join("shims");
+            std::fs::create_dir_all(&shims).unwrap();
+            let launcher = shims.join(format!("{cmd}.exe"));
+            std::fs::write(&launcher, [0x4d, 0x5a, 0x90, 0x00]).unwrap();
+            let target = global
+                .path()
+                .join("apps")
+                .join(app)
+                .join("current")
+                .join(format!("{cmd}.exe"));
+            std::fs::write(
+                shims.join(format!("{cmd}.shim")),
+                format!("path = \"{}\"\r\n", target.display()),
+            )
+            .unwrap();
+            let local_scoop = local.path().join("shims").join("scoop.cmd");
+            std::fs::create_dir_all(local_scoop.parent().unwrap()).unwrap();
+            std::fs::write(&local_scoop, "").unwrap();
+            (
+                global,
+                local,
+                launcher.to_string_lossy().to_string(),
+                local_scoop.to_string_lossy().to_string(),
+            )
+        }
+
         fn tool_install(path: &str) -> ToolInstallation {
             ToolInstallation {
                 path: path.to_string(),
@@ -5415,6 +5786,214 @@ mod tests {
                     UpdateCommand::Unmanaged,
                     "{tool}"
                 );
+            }
+        }
+
+        /// 本地安装：launcher 从 shim 同目录推导（scoop 本体就装在那儿），不带 `-g`。
+        #[test]
+        fn scoop_local_install_keeps_sibling_launcher_without_global_flag() {
+            let (_dir, bin, scoop) = setup_scoop_shim("claude-code", "claude", true);
+            let quoted = win_quote_path_for_batch(&scoop);
+            for app in ["claude-code", "oh-my-pi", "opencode2", "node.js", "a_b-c.1"] {
+                let expected = format!("{quoted} update {app}");
+                assert_eq!(
+                    scoop_update_command(&bin, app, false).as_deref(),
+                    Some(expected.as_str()),
+                    "{app}"
+                );
+            }
+        }
+
+        /// 维护者指出的真实全局布局：全局 shims 里**没有** `scoop.cmd`，scoop 本体只在
+        /// 本地 root 的 shims。修前这里只能从 shim 同目录找 launcher → None → unmanaged，
+        /// `-g` 那条分支永远走不到。
+        #[test]
+        fn scoop_global_install_uses_local_root_launcher() {
+            let (global, local, bin, local_scoop) =
+                setup_scoop_global_layout("claude-code", "claude");
+            // 前提得真：全局 shims 里没有 scoop.cmd
+            assert!(!global.path().join("shims").join("scoop.cmd").is_file());
+            let _env = SCOOP_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+            let previous_scoop = std::env::var_os("SCOOP");
+            let previous_global = std::env::var_os("SCOOP_GLOBAL");
+            std::env::set_var("SCOOP", local.path());
+            std::env::set_var("SCOOP_GLOBAL", global.path());
+            let anchored = anchored_command_from_paths("claude", &bin, &bin);
+            let resolved = resolve_update_command("claude", &[tool_install(&bin)]);
+            match previous_scoop {
+                Some(value) => std::env::set_var("SCOOP", value),
+                None => std::env::remove_var("SCOOP"),
+            }
+            match previous_global {
+                Some(value) => std::env::set_var("SCOOP_GLOBAL", value),
+                None => std::env::remove_var("SCOOP_GLOBAL"),
+            }
+            let expected = format!(
+                "{} update -g claude-code",
+                win_quote_path_for_batch(&local_scoop)
+            );
+            assert_eq!(anchored.as_deref(), Some(expected.as_str()));
+            assert_eq!(resolved, UpdateCommand::Anchored(expected));
+        }
+
+        /// 本地 root 的 launcher 解析：`SCOOP` 优先于 `%USERPROFILE%\scoop`；`SCOOP`
+        /// 设了却是坏安装（没有 `scoop.cmd`）就只有 None，不偷偷回落。
+        #[test]
+        fn scoop_local_root_launcher_prefers_scoop_env() {
+            let scoop_dir = tempfile::tempdir().unwrap();
+            let home_dir = tempfile::tempdir().unwrap();
+            let scoop_cmd = scoop_dir.path().join("shims").join("scoop.cmd");
+            std::fs::create_dir_all(scoop_cmd.parent().unwrap()).unwrap();
+            std::fs::write(&scoop_cmd, "").unwrap();
+            let home_cmd = home_dir
+                .path()
+                .join("scoop")
+                .join("shims")
+                .join("scoop.cmd");
+            std::fs::create_dir_all(home_cmd.parent().unwrap()).unwrap();
+            std::fs::write(&home_cmd, "").unwrap();
+            let scoop_root = scoop_dir.path().to_string_lossy().to_string();
+            let home_root = home_dir.path().to_string_lossy().to_string();
+            let scoop_cmd = scoop_cmd.to_string_lossy().to_string();
+            let home_cmd = home_cmd.to_string_lossy().to_string();
+            // SCOOP 设置时只认它，%USERPROFILE% 里的那份不参与
+            assert_eq!(
+                scoop_cmd_from_local_root(Some(&scoop_root), Some(&home_root)).as_deref(),
+                Some(scoop_cmd.as_str())
+            );
+            // 没设 / 空白 SCOOP → %USERPROFILE%\scoop
+            for empty in [None, Some(""), Some("  ")] {
+                assert_eq!(
+                    scoop_cmd_from_local_root(empty, Some(&home_root)).as_deref(),
+                    Some(home_cmd.as_str()),
+                    "{empty:?}"
+                );
+            }
+            // 都没有 scoop.cmd → None（含 SCOOP 指向坏安装：不回落）
+            let bare = tempfile::tempdir().unwrap();
+            assert_eq!(
+                scoop_cmd_from_local_root(Some(bare.path().to_string_lossy().as_ref()), None),
+                None
+            );
+            assert_eq!(scoop_cmd_from_local_root(None, None), None);
+        }
+
+        /// `SCOOP_GLOBAL` 要真的接到命令生成上：指到 shim 的 root 就该带 `-g`。
+        /// 临时改 env 是进程级的，改完先恢复再断言，免得影响并发跑的其它用例。
+        #[test]
+        fn scoop_global_env_selects_global_flag() {
+            let (dir, bin, scoop) = setup_scoop_shim("claude-code", "claude", true);
+            let expected = format!("{} update -g claude-code", win_quote_path_for_batch(&scoop));
+            let _env = SCOOP_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+            let previous = std::env::var_os("SCOOP_GLOBAL");
+            let previous_scoop = std::env::var_os("SCOOP");
+            std::env::set_var("SCOOP_GLOBAL", dir.path());
+            // 全局安装的 launcher 来自本地 root，所以本地 root 就是这套 shims
+            std::env::set_var("SCOOP", dir.path());
+            let anchored = anchored_command_from_paths("claude", &bin, &bin);
+            let resolved = resolve_update_command("claude", &[tool_install(&bin)]);
+            match previous {
+                Some(value) => std::env::set_var("SCOOP_GLOBAL", value),
+                None => std::env::remove_var("SCOOP_GLOBAL"),
+            }
+            match previous_scoop {
+                Some(value) => std::env::set_var("SCOOP", value),
+                None => std::env::remove_var("SCOOP"),
+            }
+            assert_eq!(anchored.as_deref(), Some(expected.as_str()));
+            assert_eq!(resolved, UpdateCommand::Anchored(expected));
+        }
+
+        /// 两分支用例（#10452 复核意见的红→绿）：没管理员权限时全局安装不拦就会生成
+        /// 命令执行；有管理员权限时命令生成与既有路径完全一致（`scoop update -g <app>`）。
+        /// 探针是参数，两条分支都能在无管理员权限的开发机上跑。
+        #[test]
+        fn scoop_global_denial_explains_admin_rights_and_command() {
+            let error = scoop_global_update_denied("claude-code", true, || false).expect("blocked");
+            assert!(error.contains("administrator rights"), "{error}");
+            // 可直接粘进管理员终端运行的那条命令
+            assert!(error.contains("scoop update -g claude-code"), "{error}");
+            // 已提升 / 本地安装都不拦
+            assert_eq!(
+                scoop_global_update_denied("claude-code", true, || true),
+                None
+            );
+            assert_eq!(
+                scoop_global_update_denied("claude-code", false, || false),
+                None
+            );
+        }
+
+        /// 执行路径上的闸门：全局安装 + 无管理员权限 → `Err`（没有命令行可执行）；
+        /// 有权限 → 与修前一致地生成 `...scoop.cmd update -g claude-code`。
+        #[test]
+        fn scoop_global_update_is_gated_before_command_build() {
+            let (global, local, bin, local_scoop) =
+                setup_scoop_global_layout("claude-code", "claude");
+            let _env = SCOOP_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+            let previous_scoop = std::env::var_os("SCOOP");
+            let previous_global = std::env::var_os("SCOOP_GLOBAL");
+            std::env::set_var("SCOOP", local.path());
+            std::env::set_var("SCOOP_GLOBAL", global.path());
+            let blocked =
+                checked_windows_update_command("claude", &[tool_install(&bin)], None, || false);
+            let allowed =
+                checked_windows_update_command("claude", &[tool_install(&bin)], None, || true);
+            match previous_scoop {
+                Some(value) => std::env::set_var("SCOOP", value),
+                None => std::env::remove_var("SCOOP"),
+            }
+            match previous_global {
+                Some(value) => std::env::set_var("SCOOP_GLOBAL", value),
+                None => std::env::remove_var("SCOOP_GLOBAL"),
+            }
+            let error = blocked.expect_err("non-elevated global update must not run");
+            assert!(error.contains("administrator rights"), "{error}");
+            assert!(error.contains("scoop update -g claude-code"), "{error}");
+            assert_eq!(
+                allowed,
+                Ok(format!(
+                    "{} update -g claude-code",
+                    win_quote_path_for_batch(&local_scoop)
+                ))
+            );
+        }
+
+        /// 本地安装本来就不需要管理员权限：闸门不能连它一起拦。
+        #[test]
+        fn scoop_local_update_skips_admin_gate() {
+            let (_dir, bin, scoop) = setup_scoop_shim("claude-code", "claude", true);
+            assert_eq!(
+                checked_windows_update_command("claude", &[tool_install(&bin)], None, || false,),
+                Ok(format!(
+                    "{} update claude-code",
+                    win_quote_path_for_batch(&scoop)
+                ))
+            );
+        }
+
+        /// `.shim` 里的 app 名不合白名单：解析 / 渠道识别照旧，但绝不拼命令，
+        /// 也不回 npm——落到 unmanaged 提示（#7650）。
+        #[test]
+        fn scoop_shim_with_unsafe_app_name_stays_unmanaged() {
+            for app in [
+                "claude code",
+                "a&b",
+                "a;b",
+                "$x",
+                "a\"b",
+                "a'b",
+                "..",
+                "中文",
+            ] {
+                let (_dir, bin, _scoop) = setup_scoop_shim(app, "claude", true);
+                for tool in ["claude", "codex"] {
+                    assert_eq!(
+                        resolve_update_command(tool, &[tool_install(&bin)]),
+                        UpdateCommand::Unmanaged,
+                        "{app} {tool}"
+                    );
+                }
             }
         }
 

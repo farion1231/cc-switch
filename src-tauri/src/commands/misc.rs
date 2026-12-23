@@ -749,6 +749,14 @@ fn checked_tool_update_command(tool: &str, confirmed: &ToolUpdatePlan) -> Result
         "Installation changed since the update preview. Check installations and confirm again.",
     )?;
     tool_node_requirement::check_codex_platform_package(&plan)?;
+    // 已确认计划的执行路径也要过全局 scoop 权限闸门（#10452 复核意见）：缺管理员权限时
+    // scoop 只打印 `You need admin rights...` 再 `exit 1`，而正式版 `scoop.cmd` 不传退出码
+    // （返回 0），靠退出码判不了——所以拼 batch 行、执行之前先拦。文案与另一条执行路径共用
+    // `scoop_global_update_denied`。
+    #[cfg(target_os = "windows")]
+    if let Some(error) = scoop_global_update_denied_for_path(&plan.path, process_elevated) {
+        return Err(error);
+    }
     #[cfg(target_os = "windows")]
     return Ok(format!(
         "@chcp 65001>nul\r\n@echo off\r\n{}\r\nexit /b %errorlevel%",
