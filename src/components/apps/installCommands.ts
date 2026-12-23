@@ -99,6 +99,7 @@ export const OFFICIAL_INSTALL_PAGES: Record<
     global: "https://code.minimax.io/about",
   },
   kimi: "https://www.kimi.com/products/download",
+  traecli: "https://docs.trae.cn/cli_about-trae-code-cli-2",
   dsh: "https://www.deepseek.com/en/harness/",
   agy: "https://antigravity.google/download#antigravity-cli",
   omp: "https://github.com/can1357/oh-my-pi/releases/latest",
@@ -324,6 +325,9 @@ const channels: Record<InstallApp, PlatformChannels> = {
       packageChannel("kimi", "bun", "Bun"),
     ],
     windows: [packageChannel("kimi", "powershell", "PowerShell")],
+  },
+  traecli: {
+    windows: [packageChannel("traecli", "powershell", "PowerShell")],
   },
   dsh: {
     all: [

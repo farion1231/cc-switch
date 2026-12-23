@@ -76,6 +76,7 @@ describe("useDirectorySettings", () => {
       if (app === "pi") return "/remote/pi";
       if (app === "mcode") return "/remote/mcode";
       if (app === "kimi") return "/remote/kimi";
+      if (app === "trae") return "/remote/trae";
       if (app === "omp") return "/remote/omp";
       if (app === "dsh") return "/remote/dsh";
       if (app === "agy") return "/remote/agy";
@@ -112,6 +113,7 @@ describe("useDirectorySettings", () => {
       pi: "/remote/pi",
       mcode: "/remote/mcode",
       kimi: "/remote/kimi",
+      trae: "/remote/trae",
       omp: "/remote/omp",
       dsh: "/remote/dsh",
       agy: "/remote/agy",
@@ -135,6 +137,7 @@ describe("useDirectorySettings", () => {
     ["pi", "piConfigDir"],
     ["mcode", "mcodeConfigDir"],
     ["kimi", "kimiConfigDir"],
+    ["trae", "traeConfigDir"],
     ["dsh", "dshConfigDir"],
     ["agy", "agyConfigDir"],
     ["omp", "ompConfigDir"],
@@ -395,6 +398,7 @@ describe("useDirectorySettings", () => {
     ["pi", "piConfigDir", "/home/mock/.pi/agent"],
     ["mcode", "mcodeConfigDir", "/home/mock/.minimax"],
     ["kimi", "kimiConfigDir", "/home/mock/.kimi-code"],
+    ["trae", "traeConfigDir", "/home/mock/.trae"],
     ["dsh", "dshConfigDir", "/home/mock/.dsh"],
     ["agy", "agyConfigDir", "/home/mock/.gemini"],
     ["omp", "ompConfigDir", "/home/mock/.omp/agent"],

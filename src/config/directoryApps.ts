@@ -87,6 +87,13 @@ export const DIRECTORY_APPS = [
     syncsLive: false,
   },
   {
+    app: "trae",
+    field: "traeConfigDir",
+    defaultFolder: ".trae",
+    placeholderKey: "settings.browsePlaceholderTrae",
+    syncsLive: false,
+  },
+  {
     app: "dsh",
     field: "dshConfigDir",
     defaultFolder: ".dsh",

@@ -524,6 +524,14 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
     if tool_documents_install_channel(tool, "nix", platform) && !home.as_os_str().is_empty() {
         push_unique_path(&mut search_paths, home.join(".nix-profile").join("bin"));
     }
+    if tool == "traecli" {
+        for var in ["TRAECLI_INSTALL_DIR", "XDG_BIN_HOME"] {
+            if let Some(dir) = std::env::var_os(var).filter(|value| !value.is_empty()) {
+                push_unique_path(&mut search_paths, PathBuf::from(dir));
+            }
+        }
+        push_unique_path(&mut search_paths, home.join(".local").join("bin"));
+    }
     if tool == "grok" {
         let extra_paths = grok_extra_search_paths(&home, std::env::var_os("GROK_BIN_DIR"));
         for path in extra_paths {

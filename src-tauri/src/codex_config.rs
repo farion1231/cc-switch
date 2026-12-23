@@ -3004,6 +3004,31 @@ fn codex_model_catalog_from_settings(
     Ok(Some(catalog))
 }
 
+/// Catalog for a Codex-derived client that talks to a native `/responses` gateway
+/// directly (TRAE CLI). Same entries as a Codex card with these models: official
+/// GPT / vendor entries when they match, the clean native template otherwise.
+pub(crate) fn native_responses_catalog(
+    base_url: &str,
+    models: &[String],
+) -> Result<Value, AppError> {
+    let specs: Vec<CodexCatalogModelSpec> = models
+        .iter()
+        .map(|model| CodexCatalogModelSpec {
+            model: model.clone(),
+            ..Default::default()
+        })
+        .collect();
+    let config_text = format!(
+        "model_provider = \"ccs\"\n\n[model_providers.ccs]\nbase_url = {}\n",
+        serde_json::to_string(base_url).map_err(|e| AppError::Config(e.to_string()))?
+    );
+    codex_catalog_from_specs_for_row(
+        &specs,
+        &config_text,
+        CodexCatalogToolProfile::NativeResponses,
+    )
+}
+
 /// 模型列表里逐行设的 Fast / Lite / 工具模式（`modelCatalog.models[].fast` / `.lite` /
 /// `.toolMode`），覆盖旧版卡上的「保留官方 Fast 档」、Lite 的默认值（显式目录行默认不用 Lite）和
 /// 模板或官方条目的 `tool_mode`，聚合下也生效。只在原生 Responses 下写进

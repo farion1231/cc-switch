@@ -359,6 +359,7 @@ async fn wsl_latest_version(
     match (tool, npm_package_for_version(tool, local)) {
         ("hermes", _) => fetch_hermes_latest_version(client, local).await,
         ("agy", _) => fetch_agy_latest_version(client).await,
+        ("traecli", _) => fetch_trae_latest_version(client).await,
         ("opencode", Some(package)) => {
             if package == OPENCODE_V2_NPM_PACKAGE {
                 fetch_opencode_v2_npm_with_fallback(client, local).await
@@ -547,6 +548,7 @@ async fn fallback_latest_version(
     match tool {
         "hermes" => fetch_hermes_latest_version(client, local).await,
         "agy" => fetch_agy_latest_version(client).await,
+        "traecli" => fetch_trae_latest_version(client).await,
         _ => {
             let package = fallback_npm_package(tool, local)?;
             if tool == "opencode" && package == OPENCODE_V2_NPM_PACKAGE {
@@ -1193,6 +1195,27 @@ pub(super) const LATEST_PROBE_TIMEOUT: std::time::Duration = std::time::Duration
 
 /// Helper function to fetch latest version from GitHub releases
 /// Antigravity CLI 的 installer 和自升级共用的发布清单：`manifests/<平台>.json` 的 `version`。
+const TRAE_LATEST_MANIFEST_URL: &str =
+    "https://lf-cdn.trae.com.cn/obj/trae-com-cn/trae-cli/v2/public/stable/latest.json";
+
+async fn fetch_trae_latest_version(client: &reqwest::Client) -> Option<String> {
+    let json = client
+        .get(TRAE_LATEST_MANIFEST_URL)
+        .timeout(LATEST_PROBE_TIMEOUT)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json::<serde_json::Value>()
+        .await
+        .ok()?;
+    json.get("binary_version")
+        .or_else(|| json.get("version"))
+        .and_then(|v| v.as_str())
+        .and_then(release_display_version)
+}
+
 async fn fetch_agy_latest_version(client: &reqwest::Client) -> Option<String> {
     let os = match std::env::consts::OS {
         "macos" => "darwin",

@@ -148,6 +148,7 @@ pub fn import_from_zcode(config: &mut MultiAppConfig) -> Result<usize, AppError>
                         pi: false,
                         agy: false,
                         kimi: false,
+                        trae: false,
                         omp: false,
                         copilot: false,
                         dsh: false,

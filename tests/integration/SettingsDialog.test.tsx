@@ -362,6 +362,7 @@ describe("SettingsPage integration", () => {
       "/env/mcode",
     ],
     ["kimi", "kimiConfigDir", "settings.browsePlaceholderKimi", "/env/kimi"],
+    ["trae", "traeConfigDir", "settings.browsePlaceholderTrae", "/env/trae"],
     ["dsh", "dshConfigDir", "settings.browsePlaceholderDsh", "/env/dsh-home"],
     ["agy", "agyConfigDir", "settings.browsePlaceholderAgy", "/env/agy"],
     ["omp", "ompConfigDir", "settings.browsePlaceholderOmp", "/env/omp-agent"],

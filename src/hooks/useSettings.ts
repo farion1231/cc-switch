@@ -586,6 +586,10 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(["providers", "kimi"]);
           invalidateSkillsAndSessions = true;
         }
+        if (dirChanged("traeConfigDir")) {
+          invalidate(["providers", "trae"]);
+          invalidateSkillsAndSessions = true;
+        }
         if (dirChanged("agyConfigDir")) {
           invalidate(["providers", "agy"]);
           invalidate(pluginKeys.installed("agy"));

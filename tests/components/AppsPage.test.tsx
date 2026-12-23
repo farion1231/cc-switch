@@ -400,6 +400,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     "opencode",
     "pi",
     "qoder",
+    "trae",
     "workbuddy",
     "zcode",
   ];
@@ -1043,6 +1044,7 @@ describe("AppsPage visibility column", () => {
           "pi",
           "mcode",
           "kimi",
+          "trae",
           "dsh",
           "agy",
           "omp",

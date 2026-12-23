@@ -14,6 +14,7 @@ export type AppType =
   | "pi"
   | "mcode"
   | "kimi"
+  | "trae"
   | "dsh"
   | "qoder"
   | "agy"
@@ -34,6 +35,7 @@ export interface SkillApps {
   pi: boolean;
   mcode?: boolean;
   kimi?: boolean;
+  trae?: boolean;
   dsh?: boolean;
   qoder?: boolean;
   agy?: boolean;

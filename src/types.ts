@@ -566,6 +566,8 @@ export interface Settings {
   mcodeConfigDir?: string;
   // 覆盖 Kimi Code 主目录（可选）
   kimiConfigDir?: string;
+  // 覆盖 TRAE CLI 主目录（相当于 TRAE_HOME，可选）
+  traeConfigDir?: string;
   // 覆盖 Oh My Pi agent 配置目录（可选）
   ompConfigDir?: string;
   // 覆盖 DeepSeek Harness 主目录（相当于 DSH_HOME，可选）
@@ -913,6 +915,7 @@ export interface McpServerSpec {
 export interface McpApps {
   mcode?: boolean;
   kimi?: boolean;
+  trae?: boolean;
   codebuddy?: boolean;
   dsh?: boolean;
   workbuddy?: boolean;

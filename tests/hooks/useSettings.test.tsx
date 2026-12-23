@@ -383,6 +383,7 @@ describe("useSettings hook", () => {
     ["piConfigDir", 0],
     ["mcodeConfigDir", 0],
     ["kimiConfigDir", 0],
+    ["traeConfigDir", 0],
     ["dshConfigDir", 0],
     ["agyConfigDir", 1],
     ["ompConfigDir", 0],

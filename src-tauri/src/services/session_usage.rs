@@ -186,6 +186,10 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
                 crate::services::session_usage_kimi::sync_kimi_usage,
             ),
             (
+                "TRAE CLI",
+                crate::services::session_usage_trae::sync_trae_usage,
+            ),
+            (
                 "ZCode",
                 crate::services::session_usage_zcode::sync_zcode_usage_with_cursors,
             ),

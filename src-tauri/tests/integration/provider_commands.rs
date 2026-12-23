@@ -947,6 +947,7 @@ command = "say"
                 hermes: false,
                 mcode: false,
                 kimi: false,
+                trae: false,
                 copilot: false,
                 codebuddy: false,
                 zcode: false,

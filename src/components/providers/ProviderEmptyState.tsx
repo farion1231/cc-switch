@@ -29,6 +29,7 @@ export function ProviderEmptyState({
     appId === "mcode" ||
     appId === "dsh" ||
     appId === "kimi" ||
+    appId === "trae" ||
     appId === "qoder" ||
     appId === "omp" ||
     appId === "workbuddy" ||

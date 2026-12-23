@@ -319,6 +319,14 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             apiKey: kimiProvider.api_key,
             baseUrl: kimiProvider.base_url,
           };
+        } else if (appId === "trae") {
+          // TRAE CLI: 凭据在 provider.{base_url, experimental_bearer_token}（对应 traecli.toml），
+          // 与后端 Provider::resolve_usage_credentials 一致
+          const traeProvider = (config as any).provider || {};
+          return {
+            apiKey: traeProvider.experimental_bearer_token,
+            baseUrl: traeProvider.base_url,
+          };
         } else if (appHas(appId, "piFamily")) {
           // Pi / Oh My Pi: provider values are camelCase; a model may override baseUrl.
           const root = config as any;

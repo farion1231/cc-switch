@@ -353,8 +353,8 @@ export const useUpdateProviderMutation = (appId: AppId) => {
         await invalidatePiProviderCaches(queryClient, appId);
       } else if (appId === "agy") {
         await invalidateAgyLoginCaches(queryClient, { awaitQuota: false });
-      } else if (appId === "kimi" || appId === "qoder") {
-        // 默认模型可能在 Kimi Code / Qoder 里改过：失败时也重读，页面上的「默认」才跟得上
+      } else if (appId === "kimi" || appId === "trae" || appId === "qoder") {
+        // 默认模型 / model_provider 可能在 Kimi Code / TRAE CLI / Qoder 里改过：失败时也重读，页面上的「默认」才跟得上
         await queryClient.invalidateQueries({
           queryKey: ["providers", appId],
         });
@@ -465,8 +465,8 @@ export const useDeleteProviderMutation = (appId: AppId) => {
     onSettled: async () => {
       if (appHas(appId, "piFamily")) {
         await invalidatePiProviderCaches(queryClient, appId);
-      } else if (appId === "kimi" || appId === "qoder") {
-        // 默认模型可能在 Kimi Code / Qoder 里改过：失败时也重读，页面上的「默认」才跟得上
+      } else if (appId === "kimi" || appId === "trae" || appId === "qoder") {
+        // 默认模型 / model_provider 可能在 Kimi Code / TRAE CLI / Qoder 里改过：失败时也重读，页面上的「默认」才跟得上
         await queryClient.invalidateQueries({
           queryKey: ["providers", appId],
         });
