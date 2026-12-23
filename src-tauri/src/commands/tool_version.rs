@@ -1641,10 +1641,17 @@ fn try_get_version(tool: &str) -> ShellProbe {
     // Summary and per-copy probes must read the same Volta store. A fresh
     // login shell can otherwise override the cached root used by update plans.
     let deadline = CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT));
-    let volta = resolve_path_default_entry(tool, deadline)
+    let raw_default = resolve_path_default_raw_entry(tool, deadline)
         .ok()
-        .flatten()
-        .filter(|entry| verified_volta_manager(&entry.launcher).is_some());
+        .flatten();
+    #[cfg(target_os = "linux")]
+    if raw_default
+        .as_ref()
+        .is_some_and(|entry| is_linux_opencode_desktop_gui(tool, &entry.launcher, &entry.real))
+    {
+        return ShellProbe::NotFound(NOT_INSTALLED.to_string());
+    }
+    let volta = raw_default.filter(|entry| verified_volta_manager(&entry.launcher).is_some());
     let located_volta = volta.is_some();
     let output = if let Some(entry) = volta {
         let inherited = std::env::var_os("PATH").unwrap_or_default();
@@ -2728,6 +2735,31 @@ mod tests {
             "opencode",
             &opencode_v26_sidecar,
             &opencode_v26_sidecar,
+            Some("2.6.4")
+        ));
+
+        let opencode_mac_bundle = temp.path().join("OpenCode.app");
+        let opencode_mac_sidecar = opencode_mac_bundle.join("Contents/Resources/opencode-cli");
+        std::fs::create_dir_all(opencode_mac_sidecar.parent().unwrap()).unwrap();
+        std::fs::write(opencode_mac_bundle.join("Contents/Info.plist"), "<plist/>").unwrap();
+        std::fs::write(&opencode_mac_sidecar, b"#!/bin/sh\n").unwrap();
+        assert!(!installation_supports_update_check(
+            "opencode",
+            &temp.path().join("usr/local/bin/opencode"),
+            &opencode_mac_sidecar,
+            Some("2.6.4")
+        ));
+
+        let opencode_linux_prefix = temp.path().join("usr");
+        let opencode_linux_sidecar = opencode_linux_prefix.join("share/opencode/opencode-cli");
+        std::fs::create_dir_all(opencode_linux_prefix.join("bin")).unwrap();
+        std::fs::create_dir_all(opencode_linux_sidecar.parent().unwrap()).unwrap();
+        std::fs::write(opencode_linux_prefix.join("bin/opencode"), b"").unwrap();
+        std::fs::write(&opencode_linux_sidecar, b"").unwrap();
+        assert!(!installation_supports_update_check(
+            "opencode",
+            &opencode_linux_sidecar,
+            &opencode_linux_sidecar,
             Some("2.6.4")
         ));
     }

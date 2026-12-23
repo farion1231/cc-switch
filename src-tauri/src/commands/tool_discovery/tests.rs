@@ -2251,6 +2251,103 @@ fn opencode_desktop_sidecar_needs_the_gui_layout() {
         infer_install_source_for_install("opencode", &unrelated, &unrelated),
         "system"
     );
+
+    // macOS bundle sidecar (direct and symlinked via /usr/local/bin/opencode).
+    let mac_bundle = dir.path().join("OpenCode.app");
+    let mac_sidecar = mac_bundle.join("Contents/Resources/opencode-cli");
+    std::fs::create_dir_all(mac_sidecar.parent().unwrap()).unwrap();
+    std::fs::write(mac_bundle.join("Contents/Info.plist"), "<plist/>").unwrap();
+    std::fs::write(&mac_sidecar, b"").unwrap();
+    let mac_link = dir.path().join("usr/local/bin/opencode");
+    assert_eq!(
+        infer_install_source_for_install("opencode", &mac_link, &mac_sidecar),
+        "desktop"
+    );
+    assert!(desktop_managed_opencode_cli(
+        "opencode",
+        &mac_link,
+        &mac_sidecar
+    ));
+
+    // macOS custom bundle name matched by bundle ID in Info.plist.
+    let custom_bundle = dir.path().join("CustomName.app");
+    let custom_sidecar = custom_bundle.join("Contents/Resources/opencode-cli");
+    std::fs::create_dir_all(custom_sidecar.parent().unwrap()).unwrap();
+    std::fs::write(
+        custom_bundle.join("Contents/Info.plist"),
+        "<key>CFBundleIdentifier</key><string>ai.opencode.desktop</string>",
+    )
+    .unwrap();
+    std::fs::write(&custom_sidecar, b"").unwrap();
+    assert!(desktop_managed_opencode_cli(
+        "opencode",
+        &custom_sidecar,
+        &custom_sidecar
+    ));
+
+    // Linux Rune layout: <prefix>/share/opencode/opencode-cli.
+    let linux_prefix = dir.path().join("linux-rune/usr");
+    let linux_sidecar = linux_prefix.join("share/opencode/opencode-cli");
+    std::fs::create_dir_all(linux_prefix.join("bin")).unwrap();
+    std::fs::create_dir_all(linux_sidecar.parent().unwrap()).unwrap();
+    std::fs::write(linux_prefix.join("bin/opencode"), b"").unwrap();
+    std::fs::write(&linux_sidecar, b"").unwrap();
+    assert_eq!(
+        infer_install_source_for_install("opencode", &linux_sidecar, &linux_sidecar),
+        "desktop"
+    );
+    assert!(desktop_managed_opencode_cli(
+        "opencode",
+        &linux_sidecar,
+        &linux_sidecar
+    ));
+
+    // Linux legacy Electron layout: /opt/OpenCode/resources/opencode-cli.
+    let linux_legacy = dir.path().join("opt/OpenCode/resources/opencode-cli");
+    std::fs::create_dir_all(linux_legacy.parent().unwrap()).unwrap();
+    std::fs::write(dir.path().join("opt/OpenCode/resources/app.asar"), b"").unwrap();
+    std::fs::write(&linux_legacy, b"").unwrap();
+    assert_eq!(
+        infer_install_source_for_install("opencode", &linux_legacy, &linux_legacy),
+        "desktop"
+    );
+
+    // 不和 GUI 在一起的 opencode-cli 也不算
+    let unrelated = dir.path().join("standalone/opencode-cli");
+    std::fs::write(&unrelated, b"").unwrap();
+    assert_eq!(
+        infer_install_source_for_install("opencode", &unrelated, &unrelated),
+        "system"
+    );
+}
+
+#[test]
+fn linux_opencode_desktop_gui_guard_distinguishes_gui_from_standalone() {
+    let temp = tempfile::tempdir().unwrap();
+    let desktop_bin = temp.path().join("usr/bin/opencode");
+    std::fs::create_dir_all(desktop_bin.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(temp.path().join("usr/share/opencode")).unwrap();
+    std::fs::write(&desktop_bin, b"").unwrap();
+    std::fs::write(temp.path().join("usr/share/opencode/opencode-cli"), b"").unwrap();
+    assert!(is_linux_opencode_desktop_gui(
+        "opencode",
+        &desktop_bin,
+        &desktop_bin
+    ));
+    assert!(!is_linux_opencode_desktop_gui(
+        "codex",
+        &desktop_bin,
+        &desktop_bin
+    ));
+
+    let standalone_bin = temp.path().join("standalone/bin/opencode");
+    std::fs::create_dir_all(standalone_bin.parent().unwrap()).unwrap();
+    std::fs::write(&standalone_bin, b"").unwrap();
+    assert!(!is_linux_opencode_desktop_gui(
+        "opencode",
+        &standalone_bin,
+        &standalone_bin
+    ));
 }
 
 #[test]

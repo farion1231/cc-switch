@@ -210,14 +210,31 @@ fn detect_windows(
 }
 
 /// 先按卸载注册表找 `exe_names` 里的任意主程序，再看默认安装位置。
-#[cfg(any(windows, test))]
+#[cfg(test)]
 fn detect_windows_exes(
     product_name: &str,
     exe_names: &[&str],
     entries: &[UninstallEntry],
     default_exes: &[PathBuf],
 ) -> Option<DetectedApp> {
-    let is_app = |exe: &Path| exe.is_file() && exe.parent().is_some_and(|dir| !is_vscode_ide(dir));
+    detect_windows_exes_matching(product_name, exe_names, entries, default_exes, |_| true)
+}
+
+/// 先按卸载注册表找 `exe_names` 里满足 `is_valid_exe` 的任意主程序，再看默认安装位置。
+#[cfg(any(windows, test))]
+fn detect_windows_exes_matching<F>(
+    product_name: &str,
+    exe_names: &[&str],
+    entries: &[UninstallEntry],
+    default_exes: &[PathBuf],
+    is_valid_exe: F,
+) -> Option<DetectedApp>
+where
+    F: Fn(&Path) -> bool,
+{
+    let is_app = |exe: &Path| {
+        exe.is_file() && exe.parent().is_some_and(|dir| !is_vscode_ide(dir)) && is_valid_exe(exe)
+    };
     let mut pathless_version = None;
     for entry in entries {
         if !is_display_name_of(&entry.display_name, product_name) {
@@ -306,6 +323,20 @@ pub(crate) fn detect_windows_candidates(
     exe_names: &[&str],
     windows_dirs: &[&str],
 ) -> Option<DetectedApp> {
+    detect_windows_candidates_matching(product_name, exe_names, windows_dirs, |_| true)
+}
+
+/// Windows 上支持多个候选主程序名、默认安装目录名及自定义校验条件的探测。
+#[cfg(windows)]
+pub(crate) fn detect_windows_candidates_matching<F>(
+    product_name: &str,
+    exe_names: &[&str],
+    windows_dirs: &[&str],
+    is_valid_exe: F,
+) -> Option<DetectedApp>
+where
+    F: Fn(&Path) -> bool,
+{
     let roots: Vec<PathBuf> = [
         dirs::data_local_dir().map(|dir| dir.join("Programs")),
         std::env::var_os("ProgramFiles")
@@ -323,11 +354,12 @@ pub(crate) fn detect_windows_candidates(
             }
         }
     }
-    detect_windows_exes(
+    detect_windows_exes_matching(
         product_name,
         exe_names,
         &read_windows_uninstall_entries(|name| is_display_name_of(name, product_name)),
         &default_exes,
+        is_valid_exe,
     )
 }
 
@@ -747,6 +779,56 @@ mod tests {
         assert_eq!(
             detect_windows_exes("OpenCode", &exe_names, &[legacy], &[]),
             Some((v25_exe, Some("2.5.1".into())))
+        );
+    }
+
+    #[test]
+    fn windows_detection_matching_rejects_standalone_cli_registry_entry_and_version_leak() {
+        let tmp = tempfile::tempdir().unwrap();
+        let winget_dir = tmp.path().join("winget/opencode");
+        let winget_exe = winget_dir.join("opencode.exe");
+        std::fs::create_dir_all(&winget_dir).unwrap();
+        std::fs::write(&winget_exe, b"").unwrap();
+
+        let desktop_dir = tmp.path().join("Programs/ai.opencode.desktop");
+        let desktop_exe = desktop_dir.join("opencode-desktop.exe");
+        std::fs::create_dir_all(&desktop_dir).unwrap();
+        std::fs::write(&desktop_exe, b"").unwrap();
+
+        let is_desktop_exe = |exe: &Path| {
+            exe.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("opencode-desktop.exe"))
+        };
+        let exe_names = ["opencode-desktop.exe", "OpenCode.exe"];
+        let winget_entry = UninstallEntry {
+            display_name: "opencode".into(),
+            display_version: Some("1.9.9".into()),
+            display_icon: Some(format!("\"{}\",0", winget_exe.display())),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            detect_windows_exes_matching(
+                "OpenCode",
+                &exe_names,
+                std::slice::from_ref(&winget_entry),
+                &[],
+                is_desktop_exe,
+            ),
+            None
+        );
+
+        // Must not leak the rejected Winget entry's version onto the fallback desktop exe.
+        assert_eq!(
+            detect_windows_exes_matching(
+                "OpenCode",
+                &exe_names,
+                &[winget_entry],
+                std::slice::from_ref(&desktop_exe),
+                is_desktop_exe,
+            ),
+            Some((desktop_exe, None))
         );
     }
 

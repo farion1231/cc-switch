@@ -147,9 +147,6 @@ fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathB
     push_unique_path(paths, program_data.join("scoop").join("shims"));
 }
 
-#[cfg(any(target_os = "windows", test))]
-const OPENCODE_WINDOWS_DESKTOP_DIR_NAMES: &[&str] = &["ai.opencode.desktop", "@opencode-aidesktop"];
-
 const OPENCODE_DESKTOP_GUI_EXES: &[&str] =
     &["opencode-desktop.exe", "opencode.exe", "OpenCode.exe"];
 
@@ -196,7 +193,7 @@ fn opencode_windows_desktop_search_paths(
         .as_deref()
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
-    for dir_name in OPENCODE_WINDOWS_DESKTOP_DIR_NAMES {
+    for dir_name in crate::opencode_config::WINDOWS_DESKTOP_DIRS {
         for local_data in local_data_dirs {
             push_unique_path(&mut paths, local_data.join("Programs").join(dir_name));
         }
@@ -353,6 +350,10 @@ pub(super) fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::pat
     {
         let candidate = dir.join(tool);
         if is_vscode_copilot_shim_launcher(tool, &candidate) {
+            return Vec::new();
+        }
+        #[cfg(target_os = "linux")]
+        if is_linux_opencode_desktop_gui(tool, &candidate, &candidate) {
             return Vec::new();
         }
         vec![candidate]
@@ -880,12 +881,7 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
 
         #[cfg(target_os = "windows")]
         {
-            let detected_exe = crate::desktop_app::detect_windows_candidates(
-                "OpenCode",
-                &["opencode-desktop.exe", "OpenCode.exe"],
-                OPENCODE_WINDOWS_DESKTOP_DIR_NAMES,
-            )
-            .map(|(exe, _)| exe);
+            let detected_exe = crate::opencode_config::detect_windows_desktop().map(|(exe, _)| exe);
             for path in opencode_windows_desktop_search_paths(
                 &windows_local_data_dirs(),
                 std::env::var_os("ProgramFiles"),
@@ -2375,10 +2371,7 @@ fn has_opencode_gui_exe(dir: &Path) -> bool {
         .any(|name| dir.join(name).is_file())
 }
 
-/// OpenCode Desktop 自带的命令行（`opencode-cli.exe`，在 GUI 的 `opencode-desktop.exe` /
-/// `opencode.exe` / `OpenCode.exe` 同目录或其 `resources/` 下）由 Desktop 应用自己更新；
-/// 不和 GUI 在一起的 `opencode-cli.exe` 不算。
-fn is_opencode_desktop_sidecar(path: &Path) -> bool {
+fn is_windows_opencode_desktop_sidecar(path: &Path) -> bool {
     if !path.file_name().is_some_and(|name| {
         name.to_string_lossy()
             .eq_ignore_ascii_case("opencode-cli.exe")
@@ -2397,9 +2390,107 @@ fn is_opencode_desktop_sidecar(path: &Path) -> bool {
         && parent.parent().is_some_and(has_opencode_gui_exe)
 }
 
+fn is_macos_opencode_desktop_sidecar(path: &Path) -> bool {
+    if path.file_name().and_then(|name| name.to_str()) != Some("opencode-cli") {
+        return false;
+    }
+    let Some(resources) = path.parent() else {
+        return false;
+    };
+    let Some(contents) = resources.parent() else {
+        return false;
+    };
+    let Some(bundle) = contents.parent() else {
+        return false;
+    };
+    if resources.file_name().and_then(|name| name.to_str()) != Some("Resources")
+        || contents.file_name().and_then(|name| name.to_str()) != Some("Contents")
+        || !bundle
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+    {
+        return false;
+    }
+    let plist_path = contents.join("Info.plist");
+    if !plist_path.is_file() || bundle.join("Contents/Resources/app/product.json").is_file() {
+        return false;
+    }
+    let name_matches = bundle
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.to_ascii_lowercase().starts_with("opencode"));
+    if name_matches {
+        return true;
+    }
+    std::fs::read_to_string(&plist_path)
+        .ok()
+        .is_some_and(|xml| xml.contains("ai.opencode.desktop"))
+}
+
+fn is_linux_opencode_desktop_sidecar(path: &Path) -> bool {
+    if path.file_name().and_then(|name| name.to_str()) != Some("opencode-cli") {
+        return false;
+    }
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if parent.file_name().and_then(|name| name.to_str()) == Some("opencode")
+        && parent
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            == Some("share")
+    {
+        if let Some(prefix) = parent.parent().and_then(Path::parent) {
+            if prefix.join("bin/opencode").is_file()
+                || prefix.join("share/opencode/apparmor-profile").is_file()
+                || prefix
+                    .join("share/applications/ai.opencode.desktop.desktop")
+                    .is_file()
+            {
+                return true;
+            }
+        }
+    }
+    let root = if parent
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("resources"))
+    {
+        parent.parent()
+    } else {
+        Some(parent)
+    };
+    root.is_some_and(|root| {
+        root.join("resources/app.asar").is_file()
+            || root.join("ai.opencode").is_file()
+            || root.join("opencode-desktop").is_file()
+    })
+}
+
+/// OpenCode Desktop 自带的命令行由 Desktop 应用自己更新：
+/// - Windows：`opencode-cli.exe`（在 GUI 的 `opencode-desktop.exe` / `opencode.exe` / `OpenCode.exe` 同目录或其 `resources/` 下）
+/// - macOS：`<OpenCode>.app/Contents/Resources/opencode-cli`（含 `Install CLI…` 软链到 `/usr/local/bin/opencode` 或 `~/.opencode/bin/opencode` 的情形）
+/// - Linux：`<prefix>/share/opencode/opencode-cli` 或旧版 Electron `<root>/{resources/,}opencode-cli`
+///
+/// 不和 GUI 布局在一起的 `opencode-cli` / `opencode-cli.exe` 不算。
+fn is_opencode_desktop_sidecar(path: &Path) -> bool {
+    is_windows_opencode_desktop_sidecar(path)
+        || is_macos_opencode_desktop_sidecar(path)
+        || is_linux_opencode_desktop_sidecar(path)
+}
+
 pub(super) fn desktop_managed_opencode_cli(tool: &str, launcher: &Path, real: &Path) -> bool {
     tool == "opencode"
         && (is_opencode_desktop_sidecar(launcher) || is_opencode_desktop_sidecar(real))
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn is_linux_opencode_desktop_gui(tool: &str, launcher: &Path, real: &Path) -> bool {
+    tool == "opencode"
+        && (crate::opencode_config::is_linux_desktop_gui_binary(launcher)
+            || crate::opencode_config::is_linux_desktop_gui_binary(real))
 }
 
 /// 从 shell 输出里挑出第一个绝对路径行（trim 后以 `/` 开头），跳过交互式登录 shell
@@ -2573,10 +2664,8 @@ pub(super) struct ResolvedPathDefault {
     pub(super) real: std::path::PathBuf,
 }
 
-/// 用与 `try_get_version` 相同的登录 shell 解析 PATH 默认命中的可执行文件路径，
-/// 同时返回原始入口与 canonicalize 后的真身。
 #[cfg(not(target_os = "windows"))]
-pub(super) fn resolve_path_default_entry(
+pub(super) fn resolve_path_default_raw_entry(
     tool: &str,
     deadline: Option<CommandDeadline>,
 ) -> Result<Option<ResolvedPathDefault>, String> {
@@ -2616,6 +2705,23 @@ pub(super) fn resolve_path_default_entry(
         return Ok(None);
     }
     Ok(Some(ResolvedPathDefault { launcher, real }))
+}
+
+/// 用与 `try_get_version` 相同的登录 shell 解析 PATH 默认命中的可执行文件路径，
+/// 同时返回原始入口与 canonicalize 后的真身。
+#[cfg(not(target_os = "windows"))]
+pub(super) fn resolve_path_default_entry(
+    tool: &str,
+    deadline: Option<CommandDeadline>,
+) -> Result<Option<ResolvedPathDefault>, String> {
+    let entry = resolve_path_default_raw_entry(tool, deadline)?;
+    #[cfg(target_os = "linux")]
+    if let Some(ref found) = entry {
+        if is_linux_opencode_desktop_gui(tool, &found.launcher, &found.real) {
+            return Ok(None);
+        }
+    }
+    Ok(entry)
 }
 
 /// 用与 `try_get_version` 相同的登录 shell 解析 PATH 默认命中的可执行文件路径，
