@@ -1156,20 +1156,12 @@ mod tests {
                         r.get::<_, i64>(0)?,
                         r.get::<_, i64>(1)?,
                         r.get::<_, i64>(2)?,
-                        r.get::<_, String>(3)?,
+                        r.get::<_, i64>(3)?,
                     ))
                 },
             )
             .unwrap();
-        assert_eq!(
-            row,
-            (
-                10_000,
-                90_000,
-                1000,
-                INPUT_TOKEN_SEMANTICS_FRESH.to_string()
-            )
-        );
+        assert_eq!(row, (10_000, 90_000, 1000, INPUT_TOKEN_SEMANTICS_FRESH));
     }
 
     #[test]
