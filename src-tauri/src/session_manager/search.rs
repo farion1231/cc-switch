@@ -9268,6 +9268,7 @@ mod tests {
 
     /// 不经过工作线程一步走完一个来源：比指纹的结果按同步用的 [`run_parse`] 解析、
     /// [`write_parsed`] 写入
+    #[cfg(unix)]
     fn sync_one(
         checked: Checked<'_>,
         write: impl FnOnce(StoredFingerprint, &SourceRows) -> Result<(), String>,
@@ -11462,6 +11463,7 @@ mod tests {
     }
 
     /// 不经过工作线程按 [`check_claude_file`] 同步一个来源，真正写入时把来源路径记进 `writes`
+    #[cfg(unix)]
     fn index_claude_file(
         slot: &Mutex<Option<SessionIndex>>,
         path: &Path,
