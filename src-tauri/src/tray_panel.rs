@@ -807,18 +807,20 @@ struct Frame {
 #[cfg(target_os = "macos")]
 mod platform {
     use std::cell::RefCell;
+    use std::ptr::NonNull;
 
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol};
+    use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject};
     use objc2::{msg_send, sel, MainThreadMarker};
     use objc2_app_kit::{
         NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
-        NSApplication, NSBackingStoreType, NSColor, NSGlassEffectView, NSGlassEffectViewStyle,
-        NSPanel, NSRunningApplication, NSScreen, NSView, NSVisualEffectBlendingMode,
-        NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
-        NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
+        NSApplication, NSApplicationDidBecomeActiveNotification, NSBackingStoreType, NSColor,
+        NSGlassEffectView, NSGlassEffectViewStyle, NSPanel, NSRunningApplication, NSScreen, NSView,
+        NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
+        NSVisualEffectView, NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode,
+        NSWindowStyleMask,
     };
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize};
     use tauri::WebviewWindow;
 
     use super::{style, CardRect, Frame, HideReason};
@@ -834,6 +836,46 @@ mod platform {
     struct PanelSession {
         anchor: Option<Retained<NSPanel>>,
         previous: Option<Retained<NSRunningApplication>>,
+        _activation: Option<ActivationObserver>,
+    }
+
+    struct ActivationObserver(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+
+    impl Drop for ActivationObserver {
+        fn drop(&mut self) {
+            // SAFETY: this is the token returned by the default notification center.
+            unsafe { NSNotificationCenter::defaultCenter().removeObserver(self.0.as_ref()) }
+        }
+    }
+
+    // set_focus() returns before the app is active. When activation completes,
+    // AppKit can hand key status to the main window on another display, leaving
+    // the panel without Esc or a blur event to dismiss it.
+    fn take_key_on_activation(
+        app: &NSApplication,
+        window: &WebviewWindow,
+    ) -> Option<ActivationObserver> {
+        if app.isActive() {
+            return None;
+        }
+        let target = window.clone();
+        let block = block2::RcBlock::new(move |_: NonNull<NSNotification>| {
+            if let Some(panel) = ns_window(&target) {
+                if panel.isVisible() && !panel.isKeyWindow() {
+                    panel.makeKeyWindow();
+                }
+            }
+        });
+        // SAFETY: AppKit posts this on the main thread; the center copies the block.
+        let observer = unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(NSApplicationDidBecomeActiveNotification),
+                None,
+                None,
+                &block,
+            )
+        };
+        Some(ActivationObserver(observer))
     }
 
     impl PanelSession {
@@ -882,6 +924,8 @@ mod platform {
             }
             // The panel also takes focus when it already belongs to the active Space.
             let previous = crate::macos_tray_window::frontmost_other_app();
+            let activation =
+                take_key_on_activation(&NSApplication::sharedApplication(mtm), &target);
             if let Some(child) = ns_window(&target) {
                 if child.parentWindow().is_none() && !child.isOnActiveSpace() {
                     let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
@@ -907,6 +951,7 @@ mod platform {
                     SESSION.set(Some(PanelSession {
                         anchor: Some(panel),
                         previous,
+                        _activation: activation,
                     }));
                     // Tauri show() calls makeKeyAndOrderFront. On first use this
                     // can switch Spaces before the child has joined its parent.
@@ -928,6 +973,7 @@ mod platform {
             SESSION.set(Some(PanelSession {
                 anchor: None,
                 previous,
+                _activation: activation,
             }));
             if target.show().is_ok() {
                 let _ = target.set_focus();
