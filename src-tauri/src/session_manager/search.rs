@@ -138,11 +138,15 @@ pub struct ContentHit {
     pub provider_id: String,
     pub source_path: String,
     pub snippets: Vec<ContentSnippet>,
-    /// 命中的消息条数（所选各范围之和）
+    /// 在这个会话所属级别（`level`）上命中的消息条数（所选各范围之和）；
+    /// [`MatchLevel::Session`] 没有哪条消息单独命中，是 0
     pub match_count: usize,
     /// 各范围的命中消息数，合计等于 `match_count`。不序列化给 GUI（D85）
     #[serde(skip)]
     pub scope_matches: ScopeMatches,
+    /// 命中的级别；只搜整串时恒为 [`MatchLevel::Phrase`]。不序列化给 GUI
+    #[serde(skip)]
+    pub level: MatchLevel,
     /// 该来源在 `session_meta` 里的元数据；元数据表里没有这个来源时为 `None`。
     /// 供带完整条件的搜索入口（[`search_filtered`]）的调用方填会话字段；GUI 的结果不序列化它。
     #[serde(skip)]
@@ -204,6 +208,42 @@ impl ScopeMatches {
     }
 }
 
+/// 一个会话满足查询的最高级别（多词 spec「设计 2」），按先后排序
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MatchLevel {
+    /// 某条消息包含整串
+    #[default]
+    Phrase,
+    /// 某条消息包含全部词，但没有哪条消息包含整串
+    Message,
+    /// 整个会话（所选范围的全部行，含子代理）合起来包含全部词，但没有哪条消息单独包含
+    Session,
+}
+
+/// 各级别的会话数（按 `limit` 截断前），合计等于会话总数
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LevelCounts {
+    pub phrase: usize,
+    pub message: usize,
+    pub session: usize,
+}
+
+impl LevelCounts {
+    /// 三级之和
+    pub fn total(&self) -> usize {
+        self.phrase + self.message + self.session
+    }
+
+    fn add(&mut self, level: MatchLevel) {
+        match level {
+            MatchLevel::Phrase => self.phrase += 1,
+            MatchLevel::Message => self.message += 1,
+            MatchLevel::Session => self.session += 1,
+        }
+    }
+}
+
 /// 会话的排序方式（spec「设计 2」的排序表）
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -246,6 +286,9 @@ pub struct SearchFilter {
     /// 搜哪些范围，默认只有 [`SearchScope::Text`]（GUI 的搜索，只查 `message_*`）。顺序与重复
     /// 无关；空列表匹配不到任何会话。多个范围时按会话归并（spec「设计 3」「设计 5」）
     pub scopes: Vec<SearchScope>,
+    /// 含空格的查询在整串之外，再按 [`MatchLevel::Message`]、[`MatchLevel::Session`] 两级找各个词
+    /// （多词 spec「设计 1」「设计 2」）。默认 false：只匹配整串，GUI 的搜索就是这样
+    pub match_words: bool,
 }
 
 impl Default for SearchFilter {
@@ -261,6 +304,7 @@ impl Default for SearchFilter {
             snippets_per_session: MAX_SNIPPETS_PER_SESSION,
             snippet_chars: DEFAULT_SNIPPET_CHARS,
             scopes: vec![SearchScope::Text],
+            match_words: false,
         }
     }
 }
@@ -316,7 +360,8 @@ pub struct ContentSearchResult {
 /// 带完整条件的正文搜索（[`search_filtered`]）的结果
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilteredSearchResult {
-    /// 截断到 `limit` 个会话后的命中，按 `rank` 排好序；每个命中带上它的元数据（`session`）
+    /// 截断到 `limit` 个会话后的命中，先按级别、级别内按 `rank` 排好序；每个命中带上它的元数据
+    /// （`session`）
     pub hits: Vec<ContentHit>,
     /// 符合条件的会话总数（按 `limit` 截断前）
     pub total_sessions: usize,
@@ -327,6 +372,10 @@ pub struct FilteredSearchResult {
     pub text_sessions: usize,
     /// 会话数超过 `limit`、`hits` 只是其中一部分时为 true
     pub truncated: bool,
+    /// 启用了多词匹配时实际用的词（折叠大小写、去重后，按查询里的顺序）；只搜了整串时为 `None`
+    pub words: Option<Vec<String>>,
+    /// 各级别的会话数（按 `limit` 截断前）
+    pub levels: LevelCounts,
     /// 实际使用的排序（1–2 字查询请求 bm25 时是 [`SearchRank::Recent`]）
     pub rank: SearchRank,
     /// 正文索引最近一次完整同步的时间（`index_state.content_synced_at`，毫秒）；从未完整同步过时为 `None`
@@ -348,6 +397,10 @@ struct SearchHits {
     /// 截断前有 `text` 命中的会话数
     text_sessions: usize,
     truncated: bool,
+    /// 启用了多词匹配时实际用的词
+    words: Option<Vec<String>>,
+    /// 截断前各级别的会话数
+    levels: LevelCounts,
     /// 实际使用的排序
     rank: SearchRank,
     /// `index_state.content_synced_at`
@@ -707,20 +760,108 @@ fn make_highlighted_snippet(
     query: &str,
     context: usize,
 ) -> (String, Vec<ContentHighlight>) {
-    let before = context / 4;
-    let after = context - before;
     let hay: Vec<char> = text.chars().collect();
     let ranges = match_char_ranges(text, query);
-    let mut matched = vec![false; hay.len()];
-    for &(start, end) in &ranges {
-        matched[start..end].fill(true);
-    }
-    let first = ranges.first().copied();
-    let (start, end) = match first {
-        Some((start, end)) => (start.saturating_sub(before), (end + after).min(hay.len())),
+    let window = match ranges.first() {
+        Some(&range) => window_around(range, context, hay.len()),
         None => (0, context.min(hay.len())),
     };
+    render_windows(&hay, &ranges, &[window])
+}
 
+/// 多词命中的摘录（多词 spec「设计 5」），连同这条消息里有哪些词（与 `words` 一一对应）。
+/// 只看消息里有的词：包含它们的最短一段不超过 `context` 个字符时，围着这一段取一个窗口；超过时
+/// 这一段里的每个词各取一小段，按原文顺序用 `…` 连接，重叠的合并。两种情况下选中的几个词之外的
+/// 字符合计都不超过 `context`。高亮是每个词的全部出现处；一个词都没有时从开头取。
+fn make_words_snippet(
+    text: &str,
+    words: &[String],
+    context: usize,
+) -> (String, Vec<ContentHighlight>, Vec<bool>) {
+    let hay: Vec<char> = text.chars().collect();
+    let folded = FoldedText::new(text);
+    let occurrences: Vec<_> = words.iter().map(|word| folded.word_ranges(word)).collect();
+    let present: Vec<bool> = occurrences.iter().map(|found| !found.is_empty()).collect();
+    let occurrences: Vec<_> = occurrences
+        .into_iter()
+        .filter(|found| !found.is_empty())
+        .collect();
+    let windows = match tightest_span(&occurrences) {
+        Some(span) => word_windows(&occurrences, span, context, hay.len()),
+        None => vec![(0, context.min(hay.len()))],
+    };
+    let ranges: Vec<_> = occurrences.into_iter().flatten().collect();
+    let (snippet, highlights) = render_windows(&hay, &ranges, &windows);
+    (snippet, highlights, present)
+}
+
+/// [`make_words_snippet`] 取哪几段（按字符计，左闭右开，升序且互不重叠）。`span` 是
+/// `occurrences` 的 [`tightest_span`]。
+fn word_windows(
+    occurrences: &[Vec<(usize, usize)>],
+    span: (usize, usize),
+    context: usize,
+    len: usize,
+) -> Vec<(usize, usize)> {
+    let width = span.1 - span.0;
+    if width > context {
+        let share = context / occurrences.len();
+        // 每个词在这一段里最靠前的一处；重叠或相接的窗口合成一段
+        let windows = picked_words(occurrences, span)
+            .into_iter()
+            .map(|range| window_around(range, share, len));
+        return merge_ranges(windows);
+    }
+    // 词与词之间的字符也算上下文
+    let matched: usize = merge_ranges(picked_words(occurrences, span))
+        .iter()
+        .map(|(start, end)| end - start)
+        .sum();
+    vec![window_around(span, context - (width - matched), len)]
+}
+
+/// 每个词在 `span` 里最靠前的一处，按起点升序
+fn picked_words(occurrences: &[Vec<(usize, usize)>], span: (usize, usize)) -> Vec<(usize, usize)> {
+    let mut picked: Vec<_> = occurrences
+        .iter()
+        .filter_map(|ranges| ranges.iter().copied().find(|&(start, _)| start >= span.0))
+        .collect();
+    picked.sort_unstable();
+    picked
+}
+
+/// 合并重叠或相接的区间；输入按起点升序
+fn merge_ranges(ranges: impl IntoIterator<Item = (usize, usize)>) -> Vec<(usize, usize)> {
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in ranges {
+        match merged.last_mut().filter(|last| start <= last.1) {
+            Some(last) => last.1 = last.1.max(end),
+            None => merged.push((start, end)),
+        }
+    }
+    merged
+}
+
+/// 在一段命中外面留 `context` 个字符的窗口：之前取 `context / 4`，之后取其余
+fn window_around((start, end): (usize, usize), context: usize, len: usize) -> (usize, usize) {
+    let before = context / 4;
+    (
+        start.saturating_sub(before),
+        (end + context - before).min(len),
+    )
+}
+
+/// 把原文的几段（`windows`，升序、互不重叠）拼成摘录，段与段之间、以及没到原文两端的地方放 `…`；
+/// `matched` 是要高亮的区间，可以重叠、不必有序。
+fn render_windows(
+    hay: &[char],
+    matched: &[(usize, usize)],
+    windows: &[(usize, usize)],
+) -> (String, Vec<ContentHighlight>) {
+    let mut is_match = vec![false; hay.len()];
+    for &(start, end) in matched {
+        is_match[start..end].fill(true);
+    }
     let mut snippet = String::new();
     let mut highlights: Vec<ContentHighlight> = Vec::new();
     let mut utf16_at = 0;
@@ -739,30 +880,35 @@ fn make_highlighted_snippet(
         }
         utf16_at = end;
     };
-    if start > 0 {
+    if windows.first().is_some_and(|&(start, _)| start > 0) {
         append('…', false);
     }
-    // 连续空白压成一个空格；开头的空白直接丢掉。范围跟随实际输出，
-    // 一个压缩空格只要包含命中的原始空白，就保留高亮。
-    let mut pending_space = false;
-    let mut pending_highlight = false;
-    let mut started = false;
-    for index in start..end {
-        let c = hay[index];
-        if c.is_whitespace() {
-            pending_space = started;
-            pending_highlight |= matched[index];
-            continue;
+    for (at, &(start, end)) in windows.iter().enumerate() {
+        if at > 0 {
+            append('…', false);
         }
-        if pending_space {
-            append(' ', pending_highlight);
+        // 连续空白压成一个空格；开头的空白直接丢掉。范围跟随实际输出，
+        // 一个压缩空格只要包含命中的原始空白，就保留高亮。
+        let mut pending_space = false;
+        let mut pending_highlight = false;
+        let mut started = false;
+        for index in start..end {
+            let c = hay[index];
+            if c.is_whitespace() {
+                pending_space = started;
+                pending_highlight |= is_match[index];
+                continue;
+            }
+            if pending_space {
+                append(' ', pending_highlight);
+            }
+            pending_space = false;
+            pending_highlight = false;
+            append(c, is_match[index]);
+            started = true;
         }
-        pending_space = false;
-        pending_highlight = false;
-        append(c, matched[index]);
-        started = true;
     }
-    if end < hay.len() {
+    if windows.last().is_some_and(|&(_, end)| end < hay.len()) {
         append('…', false);
     }
     (snippet, highlights)
@@ -837,6 +983,124 @@ fn short_query(query: &str) -> String {
         Some(b) => format!("b{a:x}z{:x}", b as u32),
         None => format!("u{a:x}"),
     }
+}
+
+/// 哪些行算命中
+#[derive(Clone, Copy)]
+enum RowQuery<'a> {
+    /// 含整串（已折叠）
+    Phrase(&'a str),
+    /// 含全部这些词（已折叠、去重，至少一个）
+    Words(&'a [String]),
+}
+
+/// [`RowQuery`] 在一个范围里的查法：`FROM {table} m WHERE {condition}`
+struct RowMatch {
+    table: &'static str,
+    condition: String,
+    /// 查的是 trigram 表，有 bm25 分数（`m.rank`）
+    scored: bool,
+}
+
+impl RowQuery<'_> {
+    /// 在一个范围里怎么查，参数加进 `values`（条件里按序号引用）。索引答不了时是 `None`：
+    /// 范围 `tool` 里的词全是 1–2 个 ASCII 字符（D109、D122）。
+    ///
+    /// 多个词时先用能查索引的词找出行：有 3 个字符以上的词就查 trigram 表，短词另查短词表；否则只查
+    /// 短词表。短词表不收的词最后用原文核对，只按 ASCII 折叠大小写（D123）。短词条件里的 `+` 不能
+    /// 去掉：没有它，SQLite 会改用 rowid 逐行探测 trigram 表，毫秒级的查询要几秒。
+    fn in_scope(
+        self,
+        scope: SearchScope,
+        values: &mut Vec<rusqlite::types::Value>,
+    ) -> Option<RowMatch> {
+        let tables = scope.tables();
+        let words = match self {
+            Self::Phrase(normalized) => {
+                let scored = !is_short_query(normalized);
+                let (table, expression) = if scored {
+                    (tables.text, match_expression(normalized))
+                } else {
+                    (tables.short, short_query(normalized))
+                };
+                let mark = bind_text(values, expression);
+                return Some(RowMatch {
+                    table,
+                    condition: format!("{table} MATCH {mark}"),
+                    scored,
+                });
+            }
+            Self::Words(words) => words,
+        };
+        let (short, long): (Vec<&str>, Vec<&str>) = words
+            .iter()
+            .map(String::as_str)
+            .partition(|word| is_short_query(word));
+        let (unindexed, short): (Vec<&str>, Vec<&str>) = short
+            .into_iter()
+            .partition(|word| word.is_ascii() && tables.short_terms == ShortTerms::NonAscii);
+        let all_of = |words: &[&str], term: fn(&str) -> String| {
+            words
+                .iter()
+                .map(|word| term(word))
+                .collect::<Vec<_>>()
+                .join(" AND ")
+        };
+        let scored = !long.is_empty();
+        let table = if scored { tables.text } else { tables.short };
+        let mut conditions = Vec::new();
+        if scored {
+            let mark = bind_text(values, all_of(&long, match_expression));
+            conditions.push(format!("{table} MATCH {mark}"));
+        }
+        if !short.is_empty() {
+            let mark = bind_text(values, all_of(&short, short_query));
+            let matched = format!("{} MATCH {mark}", tables.short);
+            conditions.push(if scored {
+                format!(
+                    "+m.rowid IN (SELECT rowid FROM {} WHERE {matched})",
+                    tables.short
+                )
+            } else {
+                matched
+            });
+        }
+        if conditions.is_empty() {
+            return None;
+        }
+        if !unindexed.is_empty() {
+            let checks: Vec<String> = unindexed
+                .into_iter()
+                .map(|word| format!("instr(b.folded, {}) > 0", bind_text(values, word.into())))
+                .collect();
+            // LIMIT 让子查询不被展开，每行原文只折叠一次
+            conditions.push(format!(
+                "EXISTS (SELECT 1 FROM (SELECT lower(text) AS folded FROM {}
+                                        WHERE id = m.rowid LIMIT 1) b
+                         WHERE {})",
+                tables.body,
+                checks.join(" AND ")
+            ));
+        }
+        Some(RowMatch {
+            table,
+            condition: conditions.join(" AND "),
+            scored,
+        })
+    }
+}
+
+/// 绑定一个文本参数，返回它的序号标记；已经绑定过同样的文本时复用
+fn bind_text(values: &mut Vec<rusqlite::types::Value>, text: String) -> String {
+    let value = rusqlite::types::Value::Text(text);
+    let at = values
+        .iter()
+        .position(|bound| *bound == value)
+        .unwrap_or_else(|| {
+            values.push(value);
+            values.len() - 1
+        });
+    format!("?{}", at + 1)
 }
 
 /// 索引操作的失败。格式版本更高、索引未建立、只读、取不到租约各有自己的值，调用方据此区分
@@ -1429,6 +1693,11 @@ impl SessionIndex {
     /// 只有 `agent` 命中），档内按该范围里最相关一行的 rank。会话内摘录先 `text`、再 `tool`、
     /// 再 `agent`；前面的范围已填满摘录条数时，后面的范围不取摘录，但命中照样计数。
     ///
+    /// 多词匹配（多词 spec，`filter.match_words` 且查询能拆成几个词）：第 1 步按级别各做一次聚合，
+    /// 会话归入它满足的最高一级，级别高的整体在前；过滤、统计与截断对三级合起来生效。整串这一级的
+    /// 查询与结果不受影响。级别内的排序见 [`aggregate_sql`]，摘录见 [`pick_rows`] 与
+    /// [`word_by_word_snippets`]。
+    ///
     /// 过滤在聚合阶段生效（先于截断），按会话（子来源按父会话）判断。项目、时间与按
     /// `session_id` 排除都看 `session_meta`：没有元数据的会话，没有项目或时间条件时照常返回，
     /// 带项目或时间条件时不返回。一个会话在 `session_meta` 里有多行时，取活跃时间最近的那行
@@ -1490,6 +1759,7 @@ impl SessionIndex {
             synced_at,
             skipped_sources,
             incomplete_providers,
+            words: filter.match_words.then(|| query_words(query)).flatten(),
             ..SearchHits::default()
         };
         if query.is_empty() || limit == 0 {
@@ -1502,34 +1772,56 @@ impl SessionIndex {
         if scopes.is_empty() {
             return Ok(empty);
         }
-        let expression = if short {
-            short_query(&normalized)
-        } else {
-            match_expression(&normalized)
-        };
+        let words = empty.words.clone().unwrap_or_default();
+        let phrase = [RowQuery::Phrase(&normalized)];
+        let all_words = [RowQuery::Words(&words)];
+        let each_word: Vec<RowQuery<'_>> = words
+            .iter()
+            .map(|word| RowQuery::Words(std::slice::from_ref(word)))
+            .collect();
+        let mut levels: Vec<(MatchLevel, &[RowQuery<'_>])> = vec![(MatchLevel::Phrase, &phrase)];
+        if !words.is_empty() {
+            levels.push((MatchLevel::Message, &all_words));
+        }
+        // 只有一个词时会话级与消息级相同
+        if words.len() > 1 {
+            levels.push((MatchLevel::Session, &each_word));
+        }
 
         // 1. 聚合：每个会话的各范围命中消息数与排序键，过滤在这里生效（先于截断）。
         //    不限制命中行数，一个命中很多的会话不会挤掉其他会话。
-        let (sql, arguments) =
-            aggregate_sql(&snapshot, &scopes, short, expression.clone(), filter, rank)?;
         // 2. 排序并截断：统计覆盖全部会话，只留下前 limit 个会话的键、命中数与元数据
         let mut order: Vec<FoundSession> = Vec::new();
-        let mut total_sessions = 0;
+        let mut counts = LevelCounts::default();
         let mut total_matches = 0;
         let mut text_sessions = 0;
-        {
+        // 已归入更高级别的会话；只搜整串时用不到
+        let mut seen: HashSet<(String, String)> = HashSet::new();
+        for &(level, queries) in &levels {
+            let Some((sql, arguments)) =
+                aggregate_sql(&snapshot, &scopes, level, queries, filter, rank)?
+            else {
+                continue;
+            };
             let mut stmt = snapshot.prepare(&sql)?;
             let mut rows = stmt.query(params_from_iter(arguments.iter()))?;
             loop {
                 task.check()?;
                 let Some(row) = rows.next()? else { break };
+                if levels.len() > 1 && !seen.insert((row.get(1)?, row.get(2)?)) {
+                    continue;
+                }
                 let count = |column: usize| row.get::<_, i64>(column).map(|n| n as usize);
-                let matches = ScopeMatches {
-                    text: count(3)?,
-                    tool: count(4)?,
-                    agent: count(5)?,
+                let matches = match level {
+                    MatchLevel::Phrase | MatchLevel::Message => ScopeMatches {
+                        text: count(3)?,
+                        tool: count(4)?,
+                        agent: count(5)?,
+                    },
+                    // 没有哪条消息单独命中（D121）
+                    MatchLevel::Session => ScopeMatches::default(),
                 };
-                total_sessions += 1;
+                counts.add(level);
                 total_matches += matches.total();
                 text_sessions += usize::from(matches.text > 0);
                 if order.len() < limit {
@@ -1553,17 +1845,20 @@ impl SessionIndex {
                         main_id: row.get(0)?,
                         provider_id,
                         source_path,
+                        level,
                         matches,
                         session,
                     });
                 }
             }
         }
+        let total_sessions = counts.total();
         let found = SearchHits {
             total_sessions,
             total_matches,
             text_sessions,
             truncated: total_sessions > limit,
+            levels: counts,
             ..empty
         };
         if order.is_empty() {
@@ -1580,98 +1875,54 @@ impl SessionIndex {
         }
         let context = filter.snippet_context();
 
-        // 3. 只为留下的会话取摘录行：范围按 text、tool、agent 的顺序依次填，每个会话在一个范围里
-        //    按相关度（最近活跃排序时按消息序号倒序）取前几行；前面的范围填满了就不再取
-        let mut remaining = vec![per_session; order.len()];
-        let mut picked: Vec<Vec<(SearchScope, i64)>> = vec![Vec::new(); order.len()];
-        for &scope in &scopes {
-            let wanted: Vec<usize> = (0..order.len())
-                .filter(|&i| remaining[i] > 0 && order[i].matches.get(scope) > 0)
+        // 3. 只为留下的会话取摘录，按级别各取各的
+        let mut snippets: Vec<Vec<ContentSnippet>> = vec![Vec::new(); order.len()];
+        for &(level, queries) in &levels {
+            let sessions: Vec<usize> = (0..order.len())
+                .filter(|&i| order[i].level == level)
                 .collect();
-            if wanted.is_empty() {
+            if sessions.is_empty() {
                 continue;
             }
-            let mut top = top_snippet_rows(
-                &snapshot,
-                task,
-                scope,
-                short,
-                &expression,
-                rank,
-                per_session,
-                &order,
-                &wanted,
-            )?;
-            for i in wanted {
-                // 同一快照里聚合到的命中必有命中行；缺了说明索引不一致，报错而不是给出残缺结果
-                let rowids = top.remove(&i).ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-                let take = rowids.len().min(remaining[i]);
-                remaining[i] -= take;
-                picked[i].extend(rowids.into_iter().take(take).map(|rowid| (scope, rowid)));
-            }
-        }
-
-        let mut snippets_by_row: HashMap<(SearchScope, i64), ContentSnippet> =
-            HashMap::with_capacity(picked.iter().map(Vec::len).sum());
-        for &scope in &scopes {
-            let selected: Vec<i64> = picked
-                .iter()
-                .flatten()
-                .filter(|(row_scope, _)| *row_scope == scope)
-                .map(|&(_, rowid)| rowid)
-                .collect();
-            // DEFAULT_LIMIT needs <=600 parameters. Chunk larger internal callers
-            // too, so this also works with SQLite's conservative variable limit.
-            for chunk in selected.chunks(900) {
-                task.check()?;
-                // 两张 FTS 表都是 contentless，原文只在 *_body 里
-                let sql = format!(
-                    "SELECT b.id, b.text, b.role, s.agent
-                     FROM {} b JOIN indexed_sources s ON s.id = (b.id >> {ROW_SHIFT})
-                     WHERE b.id IN ({})",
-                    scope.tables().body,
-                    vec!["?"; chunk.len()].join(",")
-                );
-                let mut stmt = snapshot.prepare(&sql)?;
-                let mut rows = stmt.query(params_from_iter(chunk))?;
-                loop {
-                    task.check()?;
-                    let Some(row) = rows.next()? else { break };
-                    let rowid: i64 = row.get(0)?;
-                    // Build the small snippet before advancing the batch cursor;
-                    // do not retain up to 600 complete 20,000-character messages.
-                    let raw: String = row.get(1)?;
-                    task.check()?;
-                    let (text, highlights) = make_highlighted_snippet(&raw, query, context);
-                    snippets_by_row.insert(
-                        (scope, rowid),
-                        ContentSnippet {
-                            message_index: (rowid & ((1 << ROW_SHIFT) - 1)) as usize,
-                            role: row.get(2)?,
-                            text,
-                            highlights,
-                            scope,
-                            agent: match scope {
-                                SearchScope::Agent => row.get(3)?,
-                                SearchScope::Text | SearchScope::Tool => None,
-                            },
-                        },
-                    );
+            match level {
+                MatchLevel::Phrase | MatchLevel::Message => {
+                    let picked = pick_rows(
+                        &snapshot,
+                        task,
+                        &scopes,
+                        queries[0],
+                        rank,
+                        per_session,
+                        &order,
+                        sessions,
+                    )?;
+                    read_snippets(&snapshot, task, &picked, &mut snippets, |_, raw| {
+                        if level == MatchLevel::Phrase {
+                            make_highlighted_snippet(raw, query, context)
+                        } else {
+                            let (text, highlights, _) = make_words_snippet(raw, &words, context);
+                            (text, highlights)
+                        }
+                    })?;
                 }
+                MatchLevel::Session => word_by_word_snippets(
+                    &snapshot,
+                    task,
+                    &scopes,
+                    &words,
+                    per_session,
+                    context,
+                    &order,
+                    sessions,
+                    &mut snippets,
+                )?,
             }
         }
-        let mut hits = Vec::with_capacity(order.len());
-        for (session, rows) in order.into_iter().zip(picked) {
-            let snippets = rows
-                .iter()
-                .map(|key| {
-                    snippets_by_row
-                        .remove(key)
-                        .ok_or(rusqlite::Error::QueryReturnedNoRows)
-                })
-                .collect::<rusqlite::Result<_>>()?;
-            hits.push(session.into_hit(snippets));
-        }
+        let hits = order
+            .into_iter()
+            .zip(snippets)
+            .map(|(session, snippets)| session.into_hit(snippets))
+            .collect();
         Ok(SearchHits { hits, ..found })
     }
 }
@@ -1683,6 +1934,7 @@ struct FoundSession {
     provider_id: String,
     /// 会话的键：主来源的 `source_path`（子来源的 `parent_path`）
     source_path: String,
+    level: MatchLevel,
     matches: ScopeMatches,
     session: Option<SessionMeta>,
 }
@@ -1695,34 +1947,222 @@ impl FoundSession {
             snippets,
             match_count: self.matches.total(),
             scope_matches: self.matches,
+            level: self.level,
             session: self.session,
         }
     }
 }
 
+/// 选好要做摘录的一行：会话在 `order` 里的下标、范围、rowid
+type PickedRow = (usize, SearchScope, i64);
+
+/// 整串与消息两级的摘录行：范围按 text、tool、agent 的顺序依次填，每个会话在一个范围里按相关度
+/// （最近活跃排序时按消息序号倒序）取前几行；前面的范围填满了就不再取。同一会话的行按先后排好。
+#[allow(clippy::too_many_arguments)]
+fn pick_rows(
+    conn: &Connection,
+    task: &SearchTask,
+    scopes: &[SearchScope],
+    query: RowQuery<'_>,
+    rank: SearchRank,
+    per_session: usize,
+    order: &[FoundSession],
+    sessions: Vec<usize>,
+) -> rusqlite::Result<Vec<PickedRow>> {
+    let mut remaining: HashMap<usize, usize> = sessions.iter().map(|&i| (i, per_session)).collect();
+    let mut picked = Vec::new();
+    for &scope in scopes {
+        let wanted: Vec<usize> = sessions
+            .iter()
+            .copied()
+            .filter(|i| remaining[i] > 0 && order[*i].matches.get(scope) > 0)
+            .collect();
+        if wanted.is_empty() {
+            continue;
+        }
+        let mut top =
+            top_snippet_rows(conn, task, scope, query, rank, per_session, order, &wanted)?;
+        for i in wanted {
+            // 同一快照里聚合到的命中必有命中行；缺了说明索引不一致，报错而不是给出残缺结果
+            let rowids = top.remove(&i).ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+            let left = remaining.entry(i).or_default();
+            let take = rowids.len().min(*left);
+            *left -= take;
+            picked.extend(rowids.into_iter().take(take).map(|rowid| (i, scope, rowid)));
+        }
+    }
+    Ok(picked)
+}
+
+/// 会话级的摘录（多词 spec「设计 5」）：按查询里词的顺序，给还没被已取摘录覆盖的词各取一条含它的
+/// 消息，范围按 text、tool、agent 的顺序，同范围内最近的在前，直到用完 `per_session`。
+/// 一条摘录会显示消息里有的全部词（[`make_words_snippet`]），所以同一条消息不会取第二次。
+#[allow(clippy::too_many_arguments)]
+fn word_by_word_snippets(
+    conn: &Connection,
+    task: &SearchTask,
+    scopes: &[SearchScope],
+    words: &[String],
+    per_session: usize,
+    context: usize,
+    order: &[FoundSession],
+    sessions: Vec<usize>,
+    snippets: &mut [Vec<ContentSnippet>],
+) -> rusqlite::Result<()> {
+    let mut covered: HashMap<usize, Vec<bool>> = sessions
+        .iter()
+        .map(|&i| (i, vec![false; words.len()]))
+        .collect();
+    for (at, word) in words.iter().enumerate() {
+        let mut wanted: Vec<usize> = sessions
+            .iter()
+            .copied()
+            .filter(|i| !covered[i][at] && snippets[*i].len() < per_session)
+            .collect();
+        let mut picked: Vec<PickedRow> = Vec::new();
+        for &scope in scopes {
+            // 主来源没有命中任何词的会话只能从子来源取
+            let here: Vec<usize> = wanted
+                .iter()
+                .copied()
+                .filter(|&i| scope == SearchScope::Agent || order[i].main_id.is_some())
+                .collect();
+            if here.is_empty() {
+                continue;
+            }
+            let query = RowQuery::Words(std::slice::from_ref(word));
+            let top = top_snippet_rows(
+                conn,
+                task,
+                scope,
+                query,
+                SearchRank::Recent,
+                1,
+                order,
+                &here,
+            )?;
+            wanted.retain(|i| !top.contains_key(i));
+            picked.extend(
+                top.into_iter()
+                    .flat_map(|(i, rowids)| rowids.into_iter().map(move |row| (i, scope, row))),
+            );
+        }
+        // 同一快照里聚合时每个词都命中过；缺了说明索引不一致，报错而不是给出残缺结果
+        if !wanted.is_empty() {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        read_snippets(conn, task, &picked, snippets, |i, raw| {
+            let (text, highlights, present) = make_words_snippet(raw, words, context);
+            if let Some(covered) = covered.get_mut(&i) {
+                covered
+                    .iter_mut()
+                    .zip(present)
+                    .for_each(|(covered, present)| *covered |= present);
+            }
+            (text, highlights)
+        })?;
+    }
+    Ok(())
+}
+
+/// 读出选好的行，用 `render`（参数是会话的下标与原文）做成摘录，按 `picked` 的顺序接在各会话的
+/// 摘录后面。
+fn read_snippets(
+    conn: &Connection,
+    task: &SearchTask,
+    picked: &[PickedRow],
+    snippets: &mut [Vec<ContentSnippet>],
+    mut render: impl FnMut(usize, &str) -> (String, Vec<ContentHighlight>),
+) -> rusqlite::Result<()> {
+    let mut by_row: HashMap<(SearchScope, i64), ContentSnippet> =
+        HashMap::with_capacity(picked.len());
+    for scope in SearchScope::ALL {
+        let owners: HashMap<i64, usize> = picked
+            .iter()
+            .filter(|(_, row_scope, _)| *row_scope == scope)
+            .map(|&(i, _, rowid)| (rowid, i))
+            .collect();
+        let selected: Vec<i64> = owners.keys().copied().collect();
+        // DEFAULT_LIMIT needs <=600 parameters. Chunk larger internal callers
+        // too, so this also works with SQLite's conservative variable limit.
+        for chunk in selected.chunks(900) {
+            task.check()?;
+            // 两张 FTS 表都是 contentless，原文只在 *_body 里
+            let sql = format!(
+                "SELECT b.id, b.text, b.role, s.agent
+                     FROM {} b JOIN indexed_sources s ON s.id = (b.id >> {ROW_SHIFT})
+                     WHERE b.id IN ({})",
+                scope.tables().body,
+                vec!["?"; chunk.len()].join(",")
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let mut rows = stmt.query(params_from_iter(chunk))?;
+            loop {
+                task.check()?;
+                let Some(row) = rows.next()? else { break };
+                let rowid: i64 = row.get(0)?;
+                // Build the small snippet before advancing the batch cursor;
+                // do not retain up to 600 complete 20,000-character messages.
+                let raw: String = row.get(1)?;
+                task.check()?;
+                let (text, highlights) = render(owners[&rowid], &raw);
+                by_row.insert(
+                    (scope, rowid),
+                    ContentSnippet {
+                        message_index: (rowid & ((1 << ROW_SHIFT) - 1)) as usize,
+                        role: row.get(2)?,
+                        text,
+                        highlights,
+                        scope,
+                        agent: match scope {
+                            SearchScope::Agent => row.get(3)?,
+                            SearchScope::Text | SearchScope::Tool => None,
+                        },
+                    },
+                );
+            }
+        }
+    }
+    for &(i, scope, rowid) in picked {
+        let snippet = by_row
+            .remove(&(scope, rowid))
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        snippets[i].push(snippet);
+    }
+    Ok(())
+}
+
 /// 摘录第 3 步里一个范围的摘录行：`wanted` 里的每个会话（`order` 的下标）按会话内的顺序取前
 /// `per_session` 行，返回会话下标到 rowid 的列表（已按先后排好）。`text`、`tool` 一个会话只有
 /// 主来源一个来源，按主来源分组；`agent` 一个会话可以有多个子来源，按会话的键分组，最近活跃
-/// 排序时先按子来源的文件修改时间从新到旧，再按消息序号倒序。
+/// 排序时先按子来源的文件修改时间从新到旧，再按消息序号倒序。没有 bm25 分数可用时（`query` 只能查
+/// 短词表）一律按最近活跃的顺序。
 #[allow(clippy::too_many_arguments)]
 fn top_snippet_rows(
     conn: &Connection,
     task: &SearchTask,
     scope: SearchScope,
-    short: bool,
-    expression: &str,
+    query: RowQuery<'_>,
     rank: SearchRank,
     per_session: usize,
     order: &[FoundSession],
     wanted: &[usize],
 ) -> rusqlite::Result<HashMap<usize, Vec<i64>>> {
-    let tables = scope.tables();
-    let table = if short { tables.short } else { tables.text };
+    let mut bound = Vec::new();
+    let Some(RowMatch {
+        table,
+        condition,
+        scored,
+    }) = query.in_scope(scope, &mut bound)
+    else {
+        return Ok(HashMap::new());
+    };
+    let rank = if scored { rank } else { SearchRank::Recent };
     let mut top: HashMap<usize, Vec<i64>> = HashMap::with_capacity(wanted.len());
     for chunk in wanted.chunks(900) {
         task.check()?;
         let marks = vec!["?"; chunk.len()].join(",");
-        let mut arguments: Vec<rusqlite::types::Value> = vec![expression.to_string().into()];
+        let mut arguments = bound.clone();
         match scope {
             SearchScope::Text | SearchScope::Tool => {
                 let row_order = match rank {
@@ -1734,7 +2174,7 @@ fn top_snippet_rows(
                          SELECT m.rowid AS rowid, ROW_NUMBER() OVER (
                              PARTITION BY m.rowid >> {ROW_SHIFT} ORDER BY {row_order}) AS n
                          FROM {table} m
-                         WHERE {table} MATCH ?1 AND (m.rowid >> {ROW_SHIFT}) IN ({marks}))
+                         WHERE {condition} AND (m.rowid >> {ROW_SHIFT}) IN ({marks}))
                      WHERE n <= {per_session} ORDER BY n"
                 );
                 let mut by_source = HashMap::with_capacity(chunk.len());
@@ -1770,7 +2210,7 @@ fn top_snippet_rows(
                                     PARTITION BY s.provider_id, COALESCE(s.parent_path, s.source_path)
                                     ORDER BY {row_order}) AS n
                          FROM {table} m JOIN indexed_sources s ON s.id = (m.rowid >> {ROW_SHIFT})
-                         WHERE {table} MATCH ?1
+                         WHERE {condition}
                            AND COALESCE(s.parent_path, s.source_path) IN ({marks}))
                      WHERE n <= {per_session} ORDER BY n"
                 );
@@ -1802,13 +2242,14 @@ fn top_snippet_rows(
     Ok(top)
 }
 
-/// 聚合查询（[`SessionIndex::search_cancellable`] 的第 1 步）的 SQL 与按序号绑定的参数
-/// （`?1` 是 MATCH 表达式）。每行一个会话：主来源 id（只有子来源命中时为 NULL）、`provider_id`、
+/// 一个级别的聚合查询（[`SessionIndex::search_cancellable`] 的第 1 步）的 SQL 与按序号绑定的参数，
+/// 列出 `queries` 里每一项都有命中行的会话；某一项在所选范围里都答不了时是 `None`（没有会话）。
+/// 整串、消息两级只有一项；会话级每个词一项，命中数没有意义，不要用。每行一个会话：主来源 id（只有子来源命中时为 NULL）、`provider_id`、
 /// 会话的键（`source_path`）、`text` / `tool` / `agent` 三个范围的命中消息数、该会话的元数据
 /// （`session_id`、`title`、`summary`、`project_dir`、`created_at`、`last_active_at`、
-/// `resume_command`，没有元数据时都是 NULL），已按 `rank` 排好序。
+/// `resume_command`，没有元数据时都是 NULL），已按级别与 `rank` 排好序（多词 spec「设计 4」）。
 ///
-/// 每个所选范围一个分支（`UNION ALL`），各自 MATCH 自己的表并按来源计数；再按会话的键
+/// 每一项在每个所选范围里一个分支（`UNION ALL`），各自 MATCH 自己的表并按来源计数；再按会话的键
 /// `(provider_id, COALESCE(parent_path, source_path))` 合并。子来源的父会话不必在
 /// `indexed_sources` 里，也不必有元数据。同档同分、同活跃时间时较晚收录的会话在前：会话的收录
 /// 顺序取主来源的 id（主来源不在索引里时取命中子来源里最小的 id），与命中在哪个范围无关。
@@ -1818,17 +2259,29 @@ fn top_snippet_rows(
 fn aggregate_sql(
     conn: &Connection,
     scopes: &[SearchScope],
-    short: bool,
-    expression: String,
+    level: MatchLevel,
+    queries: &[RowQuery<'_>],
     filter: &SearchFilter,
     rank: SearchRank,
-) -> rusqlite::Result<(String, Vec<rusqlite::types::Value>)> {
+) -> rusqlite::Result<Option<(String, Vec<rusqlite::types::Value>)>> {
     use rusqlite::types::Value;
     fn bind(values: &mut Vec<Value>, value: Value) -> String {
         values.push(value);
         format!("?{}", values.len())
     }
-    let mut values = vec![Value::Text(expression)];
+    let mut values = Vec::new();
+    let mut matched: Vec<(usize, SearchScope, RowMatch)> = Vec::new();
+    for (item, query) in queries.iter().enumerate() {
+        let before = matched.len();
+        for &scope in scopes {
+            if let Some(rows) = query.in_scope(scope, &mut values) {
+                matched.push((item, scope, rows));
+            }
+        }
+        if matched.len() == before {
+            return Ok(None);
+        }
+    }
 
     // 按应用过滤放在命中行上，与原来相同
     let providers = match &filter.providers {
@@ -1904,12 +2357,22 @@ fn aggregate_sql(
         conditions.join(" AND ")
     };
 
-    let best = if short { "NULL" } else { "MIN(m.rank)" };
-    let branches: Vec<String> = scopes
+    // 多于一项时各分支带上是第几项，合并后只留每一项都有的会话
+    let several = queries.len() > 1;
+    let branches: Vec<String> = matched
         .iter()
-        .map(|&scope| {
-            let tables = scope.tables();
-            let table = if short { tables.short } else { tables.text };
+        .map(|(item, scope, rows)| {
+            let scope = *scope;
+            let RowMatch {
+                table,
+                condition,
+                scored,
+            } = rows;
+            let item = if several {
+                format!("{item} AS item, ")
+            } else {
+                String::new()
+            };
             let position = scope.position();
             // 主来源（text、tool）自己就是会话；子来源（agent）归到父会话，
             // 会话的收录顺序取父会话主来源的 id
@@ -1922,17 +2385,51 @@ fn aggregate_sql(
                                  AND p.source_path = s.parent_path), s.id)",
                 ),
             };
-            format!(
-                "SELECT {position} AS scope, s.id AS source_id, {order_id} AS order_id,
-                        s.provider_id AS provider_id, {session_path} AS session_path,
-                        COUNT(*) AS matches, {best} AS best
-                 FROM {table} m JOIN indexed_sources s ON s.id = (m.rowid >> {ROW_SHIFT})
-                 WHERE {table} MATCH ?1 {providers}
+            let best = if *scored { "MIN(m.rank)" } else { "NULL" };
+            // 整串级逐行关联来源表。另外两级的词可以很常见、命中行很多，先按来源归并再关联快几倍
+            let (counts, source_hits) = match level {
+                MatchLevel::Phrase => (
+                    format!("COUNT(*) AS matches, {best} AS best"),
+                    format!(
+                        "{table} m JOIN indexed_sources s ON s.id = (m.rowid >> {ROW_SHIFT})
+                 WHERE {condition} {providers}
                  GROUP BY s.id"
+                    ),
+                ),
+                MatchLevel::Message => {
+                    let best = if rank == SearchRank::Bm25 { best } else { "NULL" };
+                    (
+                        "m.matches, m.best".to_string(),
+                        format!(
+                            "(SELECT m.rowid >> {ROW_SHIFT} AS id, COUNT(*) AS matches, {best} AS best
+                              FROM {table} m WHERE {condition} GROUP BY 1) m
+                             JOIN indexed_sources s ON s.id = m.id WHERE 1 {providers}"
+                        ),
+                    )
+                }
+                MatchLevel::Session => (
+                    "0 AS matches, NULL AS best".to_string(),
+                    format!(
+                        "(SELECT DISTINCT m.rowid >> {ROW_SHIFT} AS id
+                          FROM {table} m WHERE {condition}) m
+                         JOIN indexed_sources s ON s.id = m.id WHERE 1 {providers}"
+                    ),
+                ),
+            };
+            format!(
+                "SELECT {item}{position} AS scope, s.id AS source_id, {order_id} AS order_id,
+                        s.provider_id AS provider_id, {session_path} AS session_path,
+                        {counts}
+                 FROM {source_hits}"
             )
         })
         .collect();
     let scope_hits = branches.join(" UNION ALL ");
+    let having = if several {
+        format!(" HAVING COUNT(DISTINCT item) = {}", queries.len())
+    } else {
+        String::new()
+    };
     let (text, tool, agent) = (
         SearchScope::Text.position(),
         SearchScope::Tool.position(),
@@ -1941,15 +2438,18 @@ fn aggregate_sql(
 
     // recent：先分两档（有 text 命中、没有 text 命中），档内按活跃时间（D110）。
     // bm25：先分档（有 text 命中、只有 tool 命中、只有 agent 命中），档内按该范围最相关一行的
-    // rank；不同表的 bm25 分数不可比。同档同分、同活跃时间时较新收录的会话在前
-    let ordering = match rank {
-        SearchRank::Recent => {
-            format!("h.tier <> {text}, meta.active IS NULL, meta.active DESC, h.order_id DESC")
-        }
-        SearchRank::Bm25 => format!(
-            "h.tier, CASE h.tier WHEN {text} THEN h.text_best WHEN {tool} THEN h.tool_best
-                     ELSE h.agent_best END, h.order_id DESC"
-        ),
+    // rank；不同表的 bm25 分数不可比。同档同分、同活跃时间时较新收录的会话在前。
+    // 消息级没有分数时（词都查短词表）档内按活跃时间；会话级不分档，只按活跃时间
+    let by_activity = "meta.active IS NULL, meta.active DESC, h.order_id DESC";
+    let by_score = format!(
+        "h.tier, CASE h.tier WHEN {text} THEN h.text_best WHEN {tool} THEN h.tool_best
+                     ELSE h.agent_best END"
+    );
+    let ordering = match (level, rank) {
+        (MatchLevel::Session, _) => by_activity.to_string(),
+        (_, SearchRank::Recent) => format!("h.tier <> {text}, {by_activity}"),
+        (MatchLevel::Phrase, SearchRank::Bm25) => format!("{by_score}, h.order_id DESC"),
+        (MatchLevel::Message, SearchRank::Bm25) => format!("{by_score}, {by_activity}"),
     };
     let active = meta::ACTIVE_AT;
     let sql = format!(
@@ -1974,7 +2474,7 @@ fn aggregate_sql(
                     MIN(CASE WHEN scope = {tool} THEN best END) AS tool_best,
                     MIN(CASE WHEN scope = {agent} THEN best END) AS agent_best
              FROM scope_hits
-             GROUP BY provider_id, session_path)
+             GROUP BY provider_id, session_path{having})
          SELECT h.main_id, h.provider_id, h.source_path,
                 h.text_matches, h.tool_matches, h.agent_matches,
                 meta.session_id, meta.title, meta.summary, meta.project_dir,
@@ -1984,7 +2484,7 @@ fn aggregate_sql(
          WHERE {conditions}
          ORDER BY {ordering}"
     );
-    Ok((sql, values))
+    Ok(Some((sql, values)))
 }
 
 /// [`SessionIndex::replace_source`] 的事务体（主来源、只有正文行）；由调用方开事务
@@ -2907,6 +3407,8 @@ fn search_filtered_in(
         total_matches: found.total_matches,
         text_sessions: found.text_sessions,
         truncated: found.truncated,
+        words: found.words,
+        levels: found.levels,
         rank: found.rank,
         synced_at: found.synced_at,
         skipped_sources: found.skipped_sources,
@@ -4280,6 +4782,7 @@ mod tests {
 
     mod cancellation;
     mod scopes;
+    mod words;
 
     fn fp(len: i64) -> StoredFingerprint {
         StoredFingerprint {

@@ -5,7 +5,7 @@ use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 
 const ALL: [SearchScope; 3] = SearchScope::ALL;
 
-fn scope_rows(rows: &[(usize, &str)]) -> Vec<MessageRow> {
+pub(super) fn scope_rows(rows: &[(usize, &str)]) -> Vec<MessageRow> {
     rows.iter()
         .map(|&(index, text)| MessageRow {
             index,
@@ -16,7 +16,12 @@ fn scope_rows(rows: &[(usize, &str)]) -> Vec<MessageRow> {
 }
 
 /// 写一个主来源：正文行进 `message_*`，工具行进 `tool_*`
-fn put_main(index: &mut SessionIndex, path: &str, text: &[(usize, &str)], tool: &[(usize, &str)]) {
+pub(super) fn put_main(
+    index: &mut SessionIndex,
+    path: &str,
+    text: &[(usize, &str)],
+    tool: &[(usize, &str)],
+) {
     index
         .write_source(
             "claude",
@@ -31,7 +36,7 @@ fn put_main(index: &mut SessionIndex, path: &str, text: &[(usize, &str)], tool: 
 }
 
 /// 写一个子来源：正文行进 `agent_*`；`modified_ns` 是子代理转录的修改时间
-fn put_child(
+pub(super) fn put_child(
     index: &mut SessionIndex,
     parent: &str,
     agent: &str,
@@ -58,7 +63,13 @@ fn put_child(
         .unwrap();
 }
 
-fn meta(index: &SessionIndex, session_id: &str, path: &str, project: Option<&str>, active: i64) {
+pub(super) fn meta(
+    index: &SessionIndex,
+    session_id: &str,
+    path: &str,
+    project: Option<&str>,
+    active: i64,
+) {
     put_meta(
         &index.conn,
         "claude",
@@ -70,7 +81,7 @@ fn meta(index: &SessionIndex, session_id: &str, path: &str, project: Option<&str
     );
 }
 
-fn filter(rank: SearchRank, scopes: &[SearchScope]) -> SearchFilter {
+pub(super) fn filter(rank: SearchRank, scopes: &[SearchScope]) -> SearchFilter {
     SearchFilter {
         rank,
         scopes: scopes.to_vec(),
@@ -78,7 +89,7 @@ fn filter(rank: SearchRank, scopes: &[SearchScope]) -> SearchFilter {
     }
 }
 
-fn hit<'a>(result: &'a SearchHits, path: &str) -> &'a ContentHit {
+pub(super) fn hit<'a>(result: &'a SearchHits, path: &str) -> &'a ContentHit {
     result
         .hits
         .iter()
@@ -87,14 +98,14 @@ fn hit<'a>(result: &'a SearchHits, path: &str) -> &'a ContentHit {
 }
 
 /// 摘录的（范围、agent、消息序号），按摘录顺序
-fn snippet_keys(hit: &ContentHit) -> Vec<(SearchScope, Option<&str>, usize)> {
+pub(super) fn snippet_keys(hit: &ContentHit) -> Vec<(SearchScope, Option<&str>, usize)> {
     hit.snippets
         .iter()
         .map(|s| (s.scope, s.agent.as_deref(), s.message_index))
         .collect()
 }
 
-fn counts(text: usize, tool: usize, agent: usize) -> ScopeMatches {
+pub(super) fn counts(text: usize, tool: usize, agent: usize) -> ScopeMatches {
     ScopeMatches { text, tool, agent }
 }
 

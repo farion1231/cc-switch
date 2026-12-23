@@ -68,6 +68,7 @@ pub(crate) fn run(args: &SearchArgs, env: &Env<'_>) -> Result<SearchOut, CliErro
         snippets_per_session: args.snippets.unwrap_or(defaults.snippets_per_session),
         snippet_chars: args.snippet_chars.unwrap_or(defaults.snippet_chars),
         scopes: args.scopes.clone(),
+        match_words: defaults.match_words,
     };
     let scopes = filter.searched_scopes(&args.query);
     if scopes.is_empty() {
