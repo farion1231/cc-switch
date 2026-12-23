@@ -169,10 +169,13 @@ export function UniversalProviderFormModal({
     if (!codexEnabled) return null;
     const model = models.codex?.model?.trim() || "gpt-6.2-sol";
     const reasoningEffort = models.codex?.reasoningEffort?.trim() || "high";
-    // 确保 base_url 以 /v1 结尾（Codex 使用 OpenAI 兼容 API）
-    const codexBaseUrl = baseUrl.endsWith("/v1")
-      ? baseUrl
-      : `${baseUrl.replace(/\/+$/, "")}/v1`;
+    // 与后端 to_codex_provider 一致：只有纯域名才补 /v1，带自定义路径的原样保留
+    const trimmedBaseUrl = baseUrl.trim().replace(/\/+$/, "");
+    const originOnly = !trimmedBaseUrl.replace(/^.*?:\/\//, "").includes("/");
+    const codexBaseUrl =
+      originOnly && !trimmedBaseUrl.endsWith("/v1")
+        ? `${trimmedBaseUrl}/v1`
+        : trimmedBaseUrl;
     const configToml = `model_provider = "custom"
 model = "${model}"
 model_reasoning_effort = "${reasoningEffort}"

@@ -139,3 +139,29 @@ describe("UniversalProviderFormModal blank models", () => {
     expect(screen.getByPlaceholderText("claude-opus-5-5")).toHaveValue("");
   });
 });
+
+describe("UniversalProviderFormModal Codex base URL preview", () => {
+  // 与后端 to_codex_provider 的规则对应
+  it.each([
+    ["https://api.example.com", "https://api.example.com/v1"],
+    ["https://api.example.com/", "https://api.example.com/v1"],
+    ["https://api.example.com/v1", "https://api.example.com/v1"],
+    ["https://api.example.com/v1/", "https://api.example.com/v1"],
+    ["https://api.example.com/openai", "https://api.example.com/openai"],
+    ["api.example.com", "api.example.com/v1"],
+  ])("previews %s as %s", (baseUrl, expected) => {
+    render(
+      <UniversalProviderFormModal
+        isOpen
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        editingProvider={{ ...makeProvider("p1", "sk-first"), baseUrl }}
+      />,
+    );
+
+    const { config } = JSON.parse(
+      screen.getAllByTestId("json-editor")[1].textContent!,
+    );
+    expect(config).toContain(`base_url = "${expected}"`);
+  });
+});
