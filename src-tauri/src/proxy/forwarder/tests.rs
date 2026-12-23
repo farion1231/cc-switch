@@ -4611,6 +4611,83 @@ mod codex_stack {
         assert_eq!(upstream.seen.lock().await.len(), 2);
     }
 
+    /// Claude Code 转 Responses（#10930）：DeepSeek 类网关签发的推理条目带着思考原文，会话中途
+    /// 换到 OpenAI 时报「array too long」，同样去掉推理条目重试一次；历史里没有原文就不重试。
+    #[tokio::test]
+    async fn claude_responses_replay_with_plaintext_reasoning_is_retried_once() {
+        use crate::proxy::providers::reasoning_bridge::encode_openai_reasoning_item;
+        let content = json!([{ "type": "reasoning_text", "text": "Need to call lookup." }]);
+        let cases = [
+            (
+                json!({ "type": "reasoning", "id": "rs_1", "summary": [],
+                    "encrypted_content": "uuid-placeholder", "content": content }),
+                true,
+            ),
+            (
+                json!({ "type": "reasoning", "id": "rs_1", "summary": [], "content": content }),
+                true,
+            ),
+            (
+                json!({ "type": "reasoning", "id": "rs_1", "summary": [],
+                    "encrypted_content": "gAAAA" }),
+                false,
+            ),
+        ];
+        for (item, retried) in cases {
+            let request = json!({
+                "model": "gpt-6.1-sol",
+                "max_tokens": 64,
+                "stream": false,
+                "messages": [
+                    { "role": "user", "content": "hi" },
+                    { "role": "assistant", "content": [
+                        { "type": "thinking", "thinking": "Need to call lookup.",
+                          "signature": encode_openai_reasoning_item(&item).unwrap() },
+                        { "type": "tool_use", "id": "c1", "name": "lookup", "input": {} }
+                    ] },
+                    { "role": "user", "content": [
+                        { "type": "tool_result", "tool_use_id": "c1", "content": "ok" }
+                    ] }
+                ]
+            });
+            let too_long = (
+                400,
+                json!({ "error": { "type": "invalid_request_error", "code": "array_above_max_length",
+                    "message": "Invalid 'input[1].content': array too long. Expected an array with maximum length 0, but got an array with length 1 instead." } }),
+            );
+            let upstream = scripted_upstream(vec![too_long, response_ok()]).await;
+            let mut provider = test_provider_with_type(None);
+            provider.settings_config = json!({ "env": {
+                "ANTHROPIC_BASE_URL": upstream.base_url,
+                "ANTHROPIC_AUTH_TOKEN": "sk-third-party",
+            } });
+            provider.meta = Some(crate::provider::ProviderMeta {
+                api_format: Some("openai_responses".to_string()),
+                ..Default::default()
+            });
+            let result = forwarder(false)
+                .forward_with_retry(
+                    &AppType::Claude,
+                    http::Method::POST,
+                    "/v1/messages",
+                    wire_body(request),
+                    HeaderMap::new(),
+                    Extensions::new(),
+                    &[provider],
+                )
+                .await;
+
+            assert_eq!(result.is_ok(), retried, "{item}");
+            let seen = upstream.seen.lock().await;
+            assert_eq!(seen.len(), if retried { 2 } else { 1 }, "{item}");
+            assert_eq!(seen[0].body["input"][1], item);
+            if retried {
+                assert!(!carries_reasoning(&seen[1]));
+                assert_eq!(seen[1].body["input"][1]["type"], "function_call");
+            }
+        }
+    }
+
     /// 其他 400、转换成 Chat 的上游都不触发。
     #[tokio::test]
     async fn blob_retry_only_follows_self_identified_rejections_on_native_upstreams() {
