@@ -4695,6 +4695,7 @@
     "repairInstallation": "Восстановить",
     "installVerificationIncomplete": "Не удалось подтвердить установку",
     "installSourceUnverified": "В {{path}} найден рабочий CLI, но источник установки не подтверждён.",
+    "codexPlatformPackageUnavailable": "В выбранном реестре npm ещё нет пакета Codex этой версии для вашей платформы. Обновление пропущено. Повторите попытку позже.",
     "installUpdateUnverified": "Не удалось проверить установку {{path}} после обновления.",
     "installVersionUnchanged": "{{path}} по-прежнему сообщает версию {{version}}.",
     "notRunnable": "Не запускается",

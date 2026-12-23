@@ -1292,6 +1292,12 @@ export function useToolManagement(
       installMethod?: InstallMethod,
       updatePlans?: ToolUpdatePlans,
     ) => {
+      const actionError = (error: unknown) => {
+        const detail = extractErrorMessage(error) || String(error);
+        return detail === "CODEX_PLATFORM_PACKAGE_UNAVAILABLE"
+          ? t("appsPage.codexPlatformPackageUnavailable")
+          : detail;
+      };
       const isBatch =
         toolNames.length > 1 ||
         Object.entries(updatePlans ?? {}).some(
@@ -1427,7 +1433,7 @@ export function useToolManagement(
                 } catch (error) {
                   failures.push({
                     toolName,
-                    detail: extractErrorMessage(error) || String(error),
+                    detail: actionError(error),
                     soft: false,
                   });
                 }
@@ -1508,7 +1514,7 @@ export function useToolManagement(
                 } catch (error) {
                   failures.push({
                     toolName,
-                    detail: `${plan.path}: ${extractErrorMessage(error) || String(error)}`,
+                    detail: `${plan.path}: ${actionError(error)}`,
                     soft: false,
                   });
                 }
@@ -1791,7 +1797,7 @@ export function useToolManagement(
               }
             }
           } catch (error) {
-            const detail = extractErrorMessage(error) || String(error);
+            const detail = actionError(error);
             if (detail === "TOOL_ACTION_IN_PROGRESS") {
               toast.info(t("settings.toolActionInProgress"), {
                 description: t("settings.toolActionInProgressDetail", {
