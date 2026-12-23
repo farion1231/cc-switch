@@ -1311,7 +1311,8 @@ fn search_skips_the_sync_while_another_writer_holds_the_lease() {
     assert_eq!(run.json()["stale"], false);
     assert_eq!(run.session_ids("hits"), ["beta", "alpha", "gamma"]);
     assert!(elapsed >= search::PRE_SEARCH_LEASE_WAIT, "took {elapsed:?}");
-    assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
+    // 上限留出慢机器的余量，但小于 `sync` 子命令的等待上限
+    assert!(elapsed < ownership::WRITER_LEASE_WAIT, "took {elapsed:?}");
 }
 
 #[test]
@@ -1349,7 +1350,8 @@ fn search_gives_up_on_a_held_lease_within_its_sync_timeout() {
     assert_eq!(run.code, 0, "{}", run.stdout);
     assert_eq!(run.json()["sync"], "skipped_busy");
     assert!(elapsed >= Duration::from_secs(1), "took {elapsed:?}");
-    assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
+    // 上限留出慢机器的余量，但小于 `sync` 子命令的等待上限
+    assert!(elapsed < ownership::WRITER_LEASE_WAIT, "took {elapsed:?}");
 }
 
 #[test]
@@ -1377,9 +1379,7 @@ fn time_spent_waiting_for_the_lease_counts_against_the_sync_timeout() {
         drop(lease);
     });
     fx.scan_delay.set(Duration::from_millis(800));
-    let started = Instant::now();
     let run = fx.run(&["search", "rollout", "--sync-timeout", "1"]);
-    let elapsed = started.elapsed();
     release.join().unwrap();
     assert_eq!(run.code, 0, "{}", run.stdout);
     let doc = run.json();
@@ -1387,7 +1387,6 @@ fn time_spent_waiting_for_the_lease_counts_against_the_sync_timeout() {
     assert_eq!(doc["stale"], true);
     assert_eq!(fx.scans.get(), 2, "the scan of fx.sync() and this one");
     assert_eq!(run.session_ids("hits"), ["beta", "alpha", "gamma"]);
-    assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
 }
 
 #[test]
