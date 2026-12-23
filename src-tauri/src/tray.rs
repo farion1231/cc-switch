@@ -23,7 +23,7 @@ use tauri::{Emitter, Manager};
 
 use crate::app_config::AppType;
 use crate::error::AppError;
-use crate::provider::{PaceWindow, Provider};
+use crate::provider::{PaceWindow, Provider, RemainingKind};
 use crate::provider_kind::ProviderKind;
 use crate::services::usage_cache::UsageCache;
 use crate::store::AppState;
@@ -144,6 +144,8 @@ pub struct TrayTexts {
     pub tier_used: &'static str,
     pub tier_used_up: &'static str,
     pub balance: &'static str,
+    pub remaining_limit: &'static str,
+    pub key_used: &'static str,
     pub plan_expired: &'static str,
     pub used_amount: &'static str,
     pub quota_failed: &'static str,
@@ -272,6 +274,8 @@ impl TrayTexts {
                 tier_used: "{label} {value}% used",
                 tier_used_up: "{label} used up",
                 balance: "Balance {value}",
+                remaining_limit: "Key left {value}",
+                key_used: "Used {value}",
                 plan_expired: "Plan expired",
                 used_amount: "Used {value}",
                 quota_failed: "Quota unavailable",
@@ -342,6 +346,8 @@ impl TrayTexts {
                 tier_used: "{label} {value}% 사용",
                 tier_used_up: "{label} 소진됨",
                 balance: "잔액 {value}",
+                remaining_limit: "남은 한도 {value}",
+                key_used: "사용됨 {value}",
                 plan_expired: "요금제 만료됨",
                 used_amount: "{value} 사용",
                 quota_failed: "할당량 조회 실패",
@@ -414,6 +420,8 @@ impl TrayTexts {
                 tier_used: "{label}: {value} % verbraucht",
                 tier_used_up: "{label}: aufgebraucht",
                 balance: "Guthaben {value}",
+                remaining_limit: "Restlimit {value}",
+                key_used: "Verbraucht {value}",
                 plan_expired: "Tarif abgelaufen",
                 used_amount: "{value} verbraucht",
                 quota_failed: "Kontingent unbekannt",
@@ -484,6 +492,8 @@ impl TrayTexts {
                 tier_used: "{label}: использовано {value}%",
                 tier_used_up: "{label}: исчерпано",
                 balance: "Баланс {value}",
+                remaining_limit: "Осталось {value}",
+                key_used: "Потрачено {value}",
                 plan_expired: "Срок плана истёк",
                 used_amount: "Использовано {value}",
                 quota_failed: "Квота недоступна",
@@ -554,6 +564,8 @@ impl TrayTexts {
                 tier_used: "{label} %{value} kullanıldı",
                 tier_used_up: "{label} tükendi",
                 balance: "Bakiye {value}",
+                remaining_limit: "Kalan limit {value}",
+                key_used: "Kullanılan {value}",
                 plan_expired: "Planın süresi doldu",
                 used_amount: "Kullanılan: {value}",
                 quota_failed: "Kota bilgisi alınamıyor",
@@ -626,6 +638,8 @@ impl TrayTexts {
                 tier_used: "{label} 使用済み {value}%",
                 tier_used_up: "{label} 使い切り",
                 balance: "残高 {value}",
+                remaining_limit: "残り上限 {value}",
+                key_used: "使用済み {value}",
                 plan_expired: "プラン期限切れ",
                 used_amount: "使用 {value}",
                 quota_failed: "残量を取得できません",
@@ -696,6 +710,8 @@ impl TrayTexts {
                 tier_used: "{labelSp}已用 {value}%",
                 tier_used_up: "{labelSp}已用完",
                 balance: "餘額 {value}",
+                remaining_limit: "Key 剩餘 {value}",
+                key_used: "已用 {value}",
                 plan_expired: "方案已過期",
                 used_amount: "已使用 {value}",
                 quota_failed: "額度查詢失敗",
@@ -766,6 +782,8 @@ impl TrayTexts {
                 tier_used: "{labelSp}已用 {value}%",
                 tier_used_up: "{labelSp}已用完",
                 balance: "余额 {value}",
+                remaining_limit: "Key 剩余 {value}",
+                key_used: "已用 {value}",
                 plan_expired: "套餐已过期",
                 used_amount: "已使用 {value}",
                 quota_failed: "额度查询失败",
@@ -1235,6 +1253,41 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
         ));
     }
     if let Some(remaining) = data.remaining {
+        if data.remaining_kind == Some(RemainingKind::KeyLimit) {
+            let left = if remaining <= 0.0 {
+                0.0
+            } else if let Some(total) = total.filter(|total| *total > 0.0) {
+                (remaining / total * 100.0).clamp(0.0, 100.0)
+            } else {
+                f64::INFINITY
+            };
+            let warn = left < WARN_BELOW_PERCENT;
+            let (value, text) = if texts.quota_used {
+                if let Some(used) = data.used.or_else(|| total.map(|total| total - remaining)) {
+                    let value = amount(used, unit);
+                    let text = fill(texts.key_used, &[("value", &value)]);
+                    (value, text)
+                } else {
+                    let value = amount(remaining, unit);
+                    let text = fill(texts.remaining_limit, &[("value", &value)]);
+                    (value, text)
+                }
+            } else {
+                let value = amount(remaining, unit);
+                let text = fill(texts.remaining_limit, &[("value", &value)]);
+                (value, text)
+            };
+            let emphasis = (!warn && left > 0.0).then_some(value);
+            return Some(QuotaLine {
+                text,
+                left,
+                label: None,
+                short_label: None,
+                resets_at: None,
+                window_seconds: None,
+                emphasis,
+            });
+        }
         // 余额不提示「快用完」，只有用完才算（和卡片 `quotaRules.balanceLine` 一致）；
         // 用完也照写金额（欠费就是负数，#8812），整行变色、金额不另上绿色
         let left = if remaining <= 0.0 { 0.0 } else { f64::INFINITY };

@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -202,6 +208,327 @@ describe("SwitchModePanel — Stack mode", () => {
     expect(
       screen.queryByRole("button", { name: "mode.stackSettings.title" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("opens tier binding settings in Claude aggregation", async () => {
+    mockMode("stack", "route");
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: true,
+          members: [
+            {
+              providerId: "route",
+              modelIds: ["ccs-claude-route--m"],
+              route: true,
+            },
+          ],
+          roleBindings: {},
+          roleCandidates: [
+            {
+              providerId: "route",
+              modelId: "ccs-claude-route--m",
+              providerName: "Route",
+              name: "Model",
+              displayName: "Model（route）",
+            },
+          ],
+        }),
+      ),
+    );
+    renderPanel("claude", { route: provider("route") });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "mode.stackSettings.title" }),
+    );
+    expect(
+      await screen.findByText("mode.roleBindingsTitle"),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("combobox")).toHaveLength(4);
+    for (const role of ["Haiku", "Sonnet", "Opus", "Fable"]) {
+      expect(screen.getByText(role)).toBeVisible();
+    }
+  });
+
+  it("saves a selected tier model and leaves other tiers on default", async () => {
+    mockMode("stack", "route");
+    const calls: unknown[] = [];
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: true,
+          members: [
+            {
+              providerId: "route",
+              modelIds: ["ccs-claude-route--m"],
+              route: true,
+            },
+            {
+              providerId: "kimi",
+              modelIds: ["ccs-claude-kimi--k3"],
+              route: false,
+            },
+          ],
+          roleBindings: {},
+          roleCandidates: [
+            {
+              providerId: "kimi",
+              modelId: "ccs-claude-kimi--k3",
+              providerName: "Kimi",
+              name: "K3",
+              displayName: "K3（Kimi）",
+            },
+          ],
+        }),
+      ),
+      http.post(
+        `${TAURI_ENDPOINT}/set_proxy_stack_role_bindings`,
+        async ({ request }) => {
+          calls.push(await request.json());
+          return HttpResponse.json(null);
+        },
+      ),
+    );
+    renderPanel("claude", { route: provider("route"), kimi: provider("kimi") });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "mode.stackSettings.title" }),
+    );
+    fireEvent.click(await screen.findByRole("combobox", { name: "Opus" }));
+    fireEvent.click(await screen.findByRole("option", { name: "K3" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() =>
+      expect(calls).toEqual([
+        {
+          appType: "claude",
+          bindings: {
+            opus: { providerId: "kimi", modelId: "ccs-claude-kimi--k3" },
+          },
+        },
+      ]),
+    );
+    // 重写契约会清掉 `/model` 的选择，要提示重新选
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "provider.roleBindingsSaved",
+        expect.objectContaining({
+          description: "provider.stackReselectHint",
+        }),
+      ),
+    );
+  });
+
+  it("shows the model each unbound tier uses, groups choices by provider and resets", async () => {
+    mockMode("stack", "route");
+    const calls: unknown[] = [];
+    const candidate = (providerId: string, providerName: string) => ({
+      providerId,
+      providerName,
+      modelId: `ccs-claude-${providerId}--k3`,
+      name: "K3",
+      displayName: `K3（${providerName}）`,
+    });
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: true,
+          members: [
+            {
+              providerId: "route",
+              modelIds: ["ccs-claude-route--k3"],
+              route: true,
+            },
+            {
+              providerId: "kimi",
+              modelIds: ["ccs-claude-kimi--k3"],
+              route: false,
+            },
+          ],
+          roleBindings: {
+            opus: { providerId: "kimi", modelId: "ccs-claude-kimi--k3" },
+          },
+          roleDefaults: { haiku: "K3 Mini", sonnet: "K3", opus: "K3" },
+          roleCandidates: [
+            candidate("route", "Route"),
+            candidate("kimi", "Kimi"),
+          ],
+        }),
+      ),
+      http.post(
+        `${TAURI_ENDPOINT}/set_proxy_stack_role_bindings`,
+        async ({ request }) => {
+          calls.push(await request.json());
+          return HttpResponse.json(null);
+        },
+      ),
+    );
+    renderPanel("claude", { route: provider("route"), kimi: provider("kimi") });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "mode.stackSettings.title" }),
+    );
+    // 两家的模型同名：收起时要看得出是哪一家的。
+    const opus = await screen.findByRole("combobox", { name: "Opus" });
+    await waitFor(() => expect(opus).toHaveTextContent("K3（Kimi）"));
+    // t() 在测试里返回 key：有默认模型的用带模型名的文案，没有的退回「跟随默认」。
+    expect(screen.getByRole("combobox", { name: "Haiku" })).toHaveTextContent(
+      "mode.roleBindingDefaultModel",
+    );
+    expect(screen.getByRole("combobox", { name: "Fable" }).textContent).toBe(
+      "mode.roleBindingDefault",
+    );
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Haiku" }));
+    const kimi = await screen.findByRole("group", { name: "Kimi" });
+    expect(screen.getByRole("group", { name: "Route" })).toBeInTheDocument();
+    fireEvent.click(within(kimi).getByRole("option", { name: "K3" }));
+    expect(screen.getByRole("combobox", { name: "Haiku" })).toHaveTextContent(
+      "K3（Kimi）",
+    );
+
+    const reset = screen.getByRole("button", {
+      name: "mode.roleBindingsReset",
+    });
+    fireEvent.click(reset);
+    expect(reset).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() =>
+      expect(calls).toEqual([{ appType: "claude", bindings: {} }]),
+    );
+  });
+
+  it("waits for refreshed bindings before allowing a saved sheet to reopen", async () => {
+    mockMode("stack", "route");
+    const target = { providerId: "kimi", modelId: "ccs-claude-kimi--k3" };
+    let saved = false;
+    let resolveRefresh: (() => void) | undefined;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, async () => {
+        if (saved) {
+          await new Promise<void>((resolve) => {
+            resolveRefresh = resolve;
+          });
+        }
+        return HttpResponse.json({
+          active: true,
+          members: [
+            {
+              providerId: "route",
+              modelIds: ["ccs-claude-route--m"],
+              route: true,
+            },
+            { providerId: "kimi", modelIds: [target.modelId], route: false },
+          ],
+          roleBindings: saved ? { opus: target } : {},
+          roleCandidates: [
+            {
+              ...target,
+              providerName: "Kimi",
+              name: "K3",
+              displayName: "K3（Kimi）",
+            },
+          ],
+        });
+      }),
+      http.post(`${TAURI_ENDPOINT}/set_proxy_stack_role_bindings`, () => {
+        saved = true;
+        return HttpResponse.json(null);
+      }),
+    );
+    renderPanel("claude", { route: provider("route"), kimi: provider("kimi") });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "mode.stackSettings.title" }),
+    );
+    fireEvent.click(await screen.findByRole("combobox", { name: "Opus" }));
+    fireEvent.click(await screen.findByRole("option", { name: "K3" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() => expect(resolveRefresh).toBeDefined());
+    expect(screen.getByText("mode.roleBindingsTitle")).toBeInTheDocument();
+    // 保存完面板就关，这时再改会丢
+    for (const select of screen.getAllByRole("combobox")) {
+      expect(select).toBeDisabled();
+    }
+    resolveRefresh?.();
+    await waitFor(() =>
+      expect(
+        screen.queryByText("mode.roleBindingsTitle"),
+      ).not.toBeInTheDocument(),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "mode.stackSettings.title" }),
+    );
+    expect(
+      await screen.findByRole("combobox", { name: "Opus" }),
+    ).toHaveTextContent("K3（Kimi）");
+  });
+
+  it("preserves saved tiers when refreshing the stack fails before reopening", async () => {
+    mockMode("stack", "route");
+    const target = { providerId: "kimi", modelId: "ccs-claude-kimi--k3" };
+    const calls: Record<string, unknown>[] = [];
+    let savedBindings: Record<string, typeof target> = {};
+    let failRefresh = false;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        failRefresh
+          ? HttpResponse.json({ error: "read failed" }, { status: 500 })
+          : HttpResponse.json({
+              active: true,
+              members: [
+                { providerId: "route", modelIds: [], route: true },
+                {
+                  providerId: "kimi",
+                  modelIds: [target.modelId],
+                  route: false,
+                },
+              ],
+              roleBindings: savedBindings,
+              roleCandidates: [
+                {
+                  ...target,
+                  providerName: "Kimi",
+                  name: "K3",
+                  displayName: "K3（Kimi）",
+                },
+              ],
+            }),
+      ),
+      http.post(
+        `${TAURI_ENDPOINT}/set_proxy_stack_role_bindings`,
+        async ({ request }) => {
+          const call = (await request.json()) as {
+            bindings: Record<string, typeof target>;
+          };
+          calls.push(call);
+          savedBindings = call.bindings;
+          failRefresh = true;
+          return HttpResponse.json(null);
+        },
+      ),
+    );
+    renderPanel("claude", { route: provider("route"), kimi: provider("kimi") });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "mode.stackSettings.title" }),
+    );
+    fireEvent.click(await screen.findByRole("combobox", { name: "Opus" }));
+    fireEvent.click(await screen.findByRole("option", { name: "K3" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText("mode.roleBindingsTitle"),
+      ).not.toBeInTheDocument(),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "mode.stackSettings.title" }),
+    );
+    expect(
+      await screen.findByRole("combobox", { name: "Opus" }),
+    ).toHaveTextContent("K3（Kimi）");
+    fireEvent.click(screen.getByRole("combobox", { name: "Sonnet" }));
+    fireEvent.click(await screen.findByRole("option", { name: "K3" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1]).toMatchObject({
+      bindings: { opus: target, sonnet: target },
+    });
+    expect(savedBindings).toEqual({ opus: target, sonnet: target });
   });
 
   it("adds and removes Stack members through the backend", async () => {

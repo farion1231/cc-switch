@@ -502,13 +502,14 @@ describe("Tencent Token Plan provider presets", () => {
   });
 
   it("overrides modelsUrl only on the domestic personal plan preset", () => {
-    // /plan/v3/models 仅国内个人版端点可用（真 Key 实测 2026-08-31），
-    // 企业/国际端点 /models 404，不覆写
+    // 腾讯云已将国内 Token Plan 模型列表接口迁移至 tokenhub.tencentmaas.com/plan/v3/models
+    //（旧域名 api.lkeap.cloud.tencent.com/plan/v3/models 返回 410001），
+    // 企业/国际端点不覆写
     const personal = providerPresets.find(
       (item) => item.name === "Tencent Token Plan",
     );
     expect(personal?.modelsUrl).toBe(
-      "https://api.lkeap.cloud.tencent.com/plan/v3/models",
+      "https://tokenhub.tencentmaas.com/plan/v3/models",
     );
     for (const other of [
       "Tencent Token Plan (Intl)",
