@@ -91,6 +91,9 @@ struct PendingCodexTool {
     payload: PendingToolPayload,
 }
 
+/// Codex 的默认工具命名空间（codex-rs `DEFAULT_FUNCTION_NAMESPACE`）。
+const CODEX_DEFAULT_TOOL_NAMESPACE: &str = "functions";
+
 fn normalize_tool_namespace(namespace: Option<&str>) -> Option<String> {
     namespace
         .map(str::trim)
@@ -263,9 +266,13 @@ fn collect_response_tool(
                 };
 
                 for child in children {
-                    if child.get("type").and_then(|v| v.as_str()) != Some("function") {
-                        continue;
-                    }
+                    // Responses Lite 把顶层工具都装进 `functions`，Code Mode 的 `exec` 和
+                    // `apply_patch` 是其中的 custom 子项（#7565）。
+                    let is_custom = match child.get("type").and_then(|v| v.as_str()) {
+                        Some("function") => false,
+                        Some("custom") => true,
+                        _ => continue,
+                    };
                     let Some(name) = responses_tool_name(child) else {
                         continue;
                     };
@@ -277,10 +284,20 @@ fn collect_response_tool(
                     out.push(PendingCodexTool {
                         namespace: ns,
                         name,
-                        spec_kind: CodexToolKind::Namespace,
+                        spec_kind: if is_custom {
+                            CodexToolKind::Custom
+                        } else {
+                            CodexToolKind::Namespace
+                        },
                         preferred_chat_name,
-                        payload: PendingToolPayload::Function {
-                            tool: child.clone(),
+                        payload: if is_custom {
+                            PendingToolPayload::Custom {
+                                tool: child.clone(),
+                            }
+                        } else {
+                            PendingToolPayload::Function {
+                                tool: child.clone(),
+                            }
                         },
                     });
                 }
@@ -304,8 +321,27 @@ impl CodexToolContext {
         self.compaction_request = true;
     }
 
+    /// 模型有时不带前缀，直接喊 `functions` 里的工具名（如 `exec`），也要认出来：custom 工具
+    /// 还原成 `function_call`，Codex 会报致命错误。
+    ///
+    /// 还有别的工具也以这个名字结尾时不认：流式里工具名可能分片到达，`mcp__server__exec` 的后半截
+    /// 会被当成 Code Mode 的 `exec`，把 MCP 的参数拿去执行。
     pub(crate) fn lookup_chat_name(&self, chat_name: &str) -> Option<&CodexToolSpec> {
-        self.chat_name_to_spec.get(chat_name)
+        self.chat_name_to_spec.get(chat_name).or_else(|| {
+            let mut same_ending = self
+                .chat_name_to_spec
+                .keys()
+                .filter(|declared| declared.ends_with(chat_name));
+            if same_ending.nth(1).is_some() {
+                return None;
+            }
+            let identity = (
+                Some(CODEX_DEFAULT_TOOL_NAMESPACE.to_string()),
+                chat_name.to_string(),
+            );
+            self.chat_name_to_spec
+                .get(self.identity_to_chat_name.get(&identity)?)
+        })
     }
 
     pub(crate) fn is_custom_tool_chat_name(&self, chat_name: &str) -> bool {
@@ -325,6 +361,19 @@ impl CodexToolContext {
                 .identity_to_chat_name
                 .get(&(normalized_ns.clone(), trimmed_name.to_string()))
             {
+                return chat_name.clone();
+            }
+            // Codex 把不带命名空间和 `functions` 当成同一个工具：官方返回的历史不带，这一轮的
+            // 声明可能带，反过来也有。
+            let alternate_ns = match normalized_ns.as_deref() {
+                None => Some(Some(CODEX_DEFAULT_TOOL_NAMESPACE.to_string())),
+                Some(CODEX_DEFAULT_TOOL_NAMESPACE) => Some(None),
+                Some(_) => None,
+            };
+            if let Some(chat_name) = alternate_ns.and_then(|ns| {
+                self.identity_to_chat_name
+                    .get(&(ns, trimmed_name.to_string()))
+            }) {
                 return chat_name.clone();
             }
         }
@@ -2359,7 +2408,8 @@ fn responses_custom_tool_call_to_chat_tool_call(
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
-    let chat_name = tool_context.chat_name_for_response_function(name, None);
+    let namespace = item.get("namespace").and_then(|v| v.as_str());
+    let chat_name = tool_context.chat_name_for_response_function(name, namespace);
     let input = item.get("input").cloned().unwrap_or_else(|| json!(""));
 
     json!({
@@ -2416,7 +2466,8 @@ fn responses_tool_choice_to_chat(tool_choice: &Value, tool_context: &CodexToolCo
         }
         Value::Object(obj) if obj.get("type").and_then(|v| v.as_str()) == Some("custom") => {
             let name = obj.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let chat_name = tool_context.chat_name_for_response_function(name, None);
+            let namespace = obj.get("namespace").and_then(|v| v.as_str());
+            let chat_name = tool_context.chat_name_for_response_function(name, namespace);
             json!({
                 "type": "function",
                 "function": {
@@ -2814,7 +2865,13 @@ pub(crate) fn response_tool_call_item_from_chat_name(
             response_tool_search_call_item(call_id, status, arguments, reasoning)
         }
         Some(spec) if spec.kind == CodexToolKind::Custom => response_custom_tool_call_item(
-            item_id, status, call_id, &spec.name, arguments, reasoning,
+            item_id,
+            status,
+            call_id,
+            &spec.name,
+            spec.namespace.as_deref(),
+            arguments,
+            reasoning,
         ),
         Some(spec) => response_function_call_item_with_namespace(
             item_id,
@@ -2854,6 +2911,7 @@ fn response_custom_tool_call_item(
     status: &str,
     call_id: &str,
     name: &str,
+    namespace: Option<&str>,
     arguments: &str,
     reasoning: Option<&str>,
 ) -> Value {
@@ -2866,6 +2924,9 @@ fn response_custom_tool_call_item(
         "name": name,
         "input": input
     });
+    if let Some(namespace) = namespace {
+        item["namespace"] = json!(namespace);
+    }
     super::codex_chat_common::attach_optional_reasoning_content_field(&mut item, reasoning);
     item
 }

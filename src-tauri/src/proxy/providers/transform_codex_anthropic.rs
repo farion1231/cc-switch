@@ -511,7 +511,8 @@ fn map_tool_choice_to_anthropic(tool_choice: &Value, tool_context: &CodexToolCon
                     .get("name")
                     .and_then(|value| value.as_str())
                     .unwrap_or("");
-                let upstream_name = tool_context.chat_name_for_response_function(name, None);
+                let namespace = obj.get("namespace").and_then(|value| value.as_str());
+                let upstream_name = tool_context.chat_name_for_response_function(name, namespace);
                 json!({ "type": "tool", "name": upstream_name })
             }
             Some("tool_search") => {
@@ -616,7 +617,8 @@ fn convert_input_to_messages(
                     .get("name")
                     .and_then(|value| value.as_str())
                     .unwrap_or("");
-                let upstream_name = tool_context.chat_name_for_response_function(name, None);
+                let namespace = item.get("namespace").and_then(|value| value.as_str());
+                let upstream_name = tool_context.chat_name_for_response_function(name, namespace);
                 let input = item.get("input").cloned().unwrap_or_else(|| json!(""));
                 push_block(
                     &mut messages,
