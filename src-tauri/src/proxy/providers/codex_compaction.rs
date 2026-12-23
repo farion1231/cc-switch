@@ -272,6 +272,26 @@ fn request_has_tools(body: &Value) -> bool {
         })
 }
 
+/// Codex 的本地压缩（provider 名字不是 "OpenAI" 时走这条）是一个普通的 `/responses` 请求：
+/// 没有 `compaction_trigger`，固定带 `tools: []`、`tool_choice: "auto"` 和
+/// `parallel_tool_calls: false`。严格的上游不收没有工具的 `tool_choice`，每次压缩都失败，
+/// 会话从此卡住（#10850、openai/codex#46773）；流式请求的这个 400 还可能包在 HTTP 200 的
+/// `response.failed` 里，等不到报错后重试，所以在发送前去掉。
+///
+/// 只认 `"auto"`：它就是省略时的默认值，没有工具时两个字段都不起作用，去掉前后语义相同。
+/// 请求里有可调用工具、或 `tool_choice` 是别的值时逐字节不变。返回是否改了请求。
+pub(crate) fn drop_auto_tool_choice_without_tools(body: &mut Value) -> bool {
+    if body.get("tool_choice").and_then(Value::as_str) != Some("auto") || request_has_tools(body) {
+        return false;
+    }
+    let Some(obj) = body.as_object_mut() else {
+        return false;
+    };
+    obj.remove("tool_choice");
+    obj.remove("parallel_tool_calls");
+    true
+}
+
 /// 压缩回合只要一段摘要：有可调用工具时强制 `tool_choice: "none"` 不发起新的工具调用，
 /// 并去掉结构化输出，保持和 Codex 本地压缩请求一致的"只要文字"形态（codex-rs
 /// `compact.rs` 的 Prompt 不带 tools）。
@@ -702,6 +722,47 @@ mod tests {
         assert!(body.get("tools").is_none());
         assert!(body.get("tool_choice").is_none());
         assert!(body.get("parallel_tool_calls").is_none());
+    }
+
+    #[test]
+    fn auto_tool_choice_is_dropped_only_without_callable_tools() {
+        // Codex 0.177 本地压缩请求的实际形态（#10850）。
+        let local_compaction = json!({
+            "model": "glm-5.3-flash",
+            "stream": true,
+            "input": [{ "type": "message", "role": "user", "content": COMPACT_PROMPT }],
+            "tools": [],
+            "tool_choice": "auto",
+            "parallel_tool_calls": false
+        });
+        let mut body = local_compaction.clone();
+        assert!(drop_auto_tool_choice_without_tools(&mut body));
+        let mut expected = local_compaction.clone();
+        let obj = expected.as_object_mut().unwrap();
+        obj.remove("tool_choice");
+        obj.remove("parallel_tool_calls");
+        assert_eq!(body, expected);
+        assert!(!drop_auto_tool_choice_without_tools(&mut body));
+
+        // 没有 `tools` 键同样处理。
+        let mut body = local_compaction.clone();
+        body.as_object_mut().unwrap().remove("tools");
+        assert!(drop_auto_tool_choice_without_tools(&mut body));
+        assert!(body.get("tool_choice").is_none());
+
+        // 有可调用工具（含 Responses Lite 放在 input 里的）、或不是 "auto"：一个字节都不动。
+        let tools = json!([{ "type": "function", "name": "shell" }]);
+        let mut with_tools = local_compaction.clone();
+        with_tools["tools"] = tools.clone();
+        let mut with_input_tools = local_compaction.clone();
+        with_input_tools["input"] = json!([{ "type": "additional_tools", "tools": tools }]);
+        let mut none_choice = local_compaction.clone();
+        none_choice["tool_choice"] = json!("none");
+        for request in [with_tools, with_input_tools, none_choice] {
+            let mut body = request.clone();
+            assert!(!drop_auto_tool_choice_without_tools(&mut body));
+            assert_eq!(body.to_string(), request.to_string());
+        }
     }
 
     #[test]

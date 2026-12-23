@@ -175,8 +175,10 @@
     "stackReselectHint": "CC Switch가 클라이언트 설정을 변경할 때마다, 모델 선택 메뉴에서 통합 모델을 선택해 둔 경우 해당 모델을 다시 선택해야 합니다.",
     "stackPartial": "설정이 일부만 저장되었습니다. 다음 작업을 수행하거나 CC Switch를 다시 시작하면 나머지 설정이 저장됩니다.",
     "stackFailed": "통합된 모델 저장 실패: {{error}}",
+    "roleBindingsSaved": "모델 할당이 저장되었습니다.",
+    "roleBindingsFailed": "모델 할당을 저장하지 못했습니다: {{error}}",
     "stackDefaultCannotRemove": "기본 공급자는 제거할 수 없습니다. 먼저 다른 공급자를 기본값으로 설정하세요",
-    "stackDefaultHint": "기본 공급자입니다. 이 공급자의 모델 목록에서 첫 번째 모델이 Claude Code의 시작 및 백그라운드 작업을 처리합니다.",
+    "stackDefaultHint": "기본 공급자입니다. Claude Code는 이 공급자의 모델 목록에서 첫 번째 모델로 시작합니다.",
     "officialModelsBundled": "공식 모델 목록을 아직 가져오지 못해 임시로 Codex 내장 목록을 사용합니다. 해당 계정에서만 제공되는 모델이 누락될 수 있습니다.",
     "officialModelsUnavailable": "현재 통합된 모델을 사용할 수 없습니다. Codex 모델 목록을 읽을 수 없습니다",
     "officialModelsOutdated": "이 컴퓨터에 설치된 Codex 버전이 오래되어 전체 공식 모델 목록을 가져올 수 없습니다. Codex(CLI 포함)를 최신 버전으로 업데이트하세요.",
@@ -252,6 +254,7 @@
       "agyBindingMissing": "이 카드에 연결된 Antigravity 계정이 이 컴퓨터에 없습니다. 인증 센터에서 추가하거나 이번 실행에 agy의 현재 로그인 계정을 사용하세요.",
       "agyUseCurrentLogin": "이번 실행에 agy의 현재 로그인 계정 사용",
       "agySwitchBody": "터미널을 열기 전에 agy 로그인 계정을 {{account}}(으)로 변경합니다. 이후 새로 실행하는 모든 agy는 이 계정을 사용합니다.",
+      "isolationBodyAgy": "이 터미널은 현재 공급자를 변경하지 않고 ‘{{name}}’을 계속 사용합니다. agy는 이 카드의 권한 규칙을 별도로 저장하므로 다른 곳에서 허용한 작업도 다시 확인할 수 있습니다.",
       "isolationBodyCopilot": "이 터미널의 copilot은 --model로 「{{name}}」의 첫 번째 모델을 선택해 실행되며 이번 세션에만 적용됩니다. 엔드포인트와 키는 Copilot의 providers.json에서 읽으므로 다른 터미널에서도 /model로 선택할 수 있습니다.",
       "skipPermissions": "권한 확인 건너뛰기",
       "extraArgs": "추가 인수(선택 사항)",
@@ -562,20 +565,21 @@
       "trayStyleMenu": "메뉴",
       "trayStyleHelp": "트레이 아이콘을 클릭할 때 열리는 화면입니다. Windows에서는 왼쪽 클릭으로 항상 메인 창을 열고, 오른쪽 클릭으로 선택한 스타일을 엽니다. 패널에서는 각 앱의 사용 중인 공급자, 할당량 및 사용량을 확인하고 검색과 전환을 할 수 있습니다. 메뉴는 시스템 기본 메뉴를 사용합니다. 즉시 적용됩니다.",
       "minimizeToTrayHelp": "켜면 닫기 버튼을 눌러도 창만 숨겨지고 CC Switch는 시스템 트레이에서 계속 실행됩니다(경량 모드는 트레이 메뉴에서 선택할 수 있습니다). 끄면 닫기 버튼을 누를 때 CC Switch가 종료됩니다.",
-      "terminalHelp": "공급자 카드의 ‘터미널 열기’에 사용할 터미널입니다. 사용할 수 없으면 시스템 기본 터미널을 사용합니다."
+      "terminalHelp": "공급자 카드의 ‘터미널 열기’에 사용할 터미널입니다. 사용할 수 없으면 시스템 기본 터미널을 사용합니다.",
+      "confirmDesktopRestartHelp": "끄면 알림에서 '앱 다시 시작'을 클릭할 때 확인 대화상자를 건너뛰고 실행 중인 데스크톱 앱을 즉시 다시 시작합니다."
     },
     "tabGeneral": "일반",
     "tabAuth": "인증",
     "tabAdvanced": "고급",
     "tabProxy": "라우팅",
     "authCenter": {
-      "description": "GitHub Copilot, ChatGPT 및 xAI 구독을 공급자로 사용할 수 있습니다. 자격 증명은 라우팅 서비스가 주입하므로 관련 공급자는 라우팅 모드에서 사용해야 합니다(Codex 공식 로그인 연결 제외). Antigravity 계정은 agy의 공식 로그인을 전환하는 데 사용합니다. Qoder 계정은 앱 페이지에서 선택한 에디션의 Qoder CLI 공식 로그인을 전환합니다.",
+      "description": "라우팅 서비스가 자격 증명을 주입하는 OAuth 구독(GitHub Copilot, ChatGPT, xAI — 라우팅 모드에서 공급자로 사용, Codex 공식 로그인 연결 제외), Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy 및 Qoder(앱 페이지에서 선택한 에디션 대상)의 공식 멀티 계정 전환, 그리고 DeepSeek Harness 공식 로그인(단일 계정)을 관리합니다.",
       "beta": "베타"
     },
     "advanced": {
       "configDir": {
         "title": "설정 디렉터리",
-        "description": "Claude, Codex 및 Gemini 설정에 대한 스토리지 경로 관리"
+        "description": "지원되는 앱의 설정 스토리지 경로 관리"
       },
       "proxy": {
         "title": "로컬 라우팅",
@@ -1015,6 +1019,7 @@
     "silentStartupDescription": "앱 시작 시 메인 창을 표시하지 않고 시스템 트레이에서만 실행합니다.",
     "autoLaunchFailed": "자동 실행을 설정하지 못했습니다.",
     "minimizeToTray": "닫을 때 트레이로 최소화",
+    "confirmDesktopRestart": "데스크톱 앱 다시 시작 전 확인",
     "minimizeToTrayDescription": "켜면 닫기 버튼을 눌러도 앱이 종료되지 않고 시스템 트레이로 숨겨집니다. 끄면 앱이 바로 종료됩니다.",
     "useAppWindowControls": "앱 수준 창 컨트롤 활성화",
     "useAppWindowControlsDescription": "앱 상단에 내장된 최소화, 최대화/복원 및 닫기 버튼을 사용합니다. 끄면 시스템 창 모드를 사용합니다.",
@@ -1694,6 +1699,7 @@
     "mcodeDeleteHint": "MiniMax Code에서 삭제하세요.",
     "codebuddyDeleteHint": "이 세션은 CodeBuddy에서 관리하세요. 백그라운드 작업, 팀원, 파일 기록이 해당 대화 기록을 참조합니다",
     "zcodeDeleteHint": "세션 기록과 사용량 기록이 일치하도록 ZCode에서 이 세션을 삭제하세요.",
+    "openclawDeleteHint": "데이터베이스와 보관 파일이 일치하도록 OpenClaw에서 이 세션을 삭제하세요.",
     "groupMeta": "세션 {{count}}개 · {{time}}",
     "bucketToday": "오늘",
     "bucketYesterday": "어제",
@@ -1838,6 +1844,7 @@
         "slashCommand": "{{command}}을(를) 실행",
         "subAgent": "서브에이전트 {{name}}",
         "goal": "목표 · {{status}}",
+        "coldStorage": "OpenClaw가 내용을 보관 처리했습니다. OpenClaw에서 확인하세요.",
         "goalPlain": "목표",
         "goalStatus": {
           "active": "진행 중",
@@ -3159,7 +3166,7 @@
   "errors": {
     "usage_query_failed": "사용량 조회 실패",
     "configLoadFailedTitle": "설정 로드 실패",
-    "configLoadFailedMessage": "설정 파일을 읽을 수 없습니다:\n{{path}}\n\n오류 세부정보:\n{{detail}}\n\nJSON이 유효한지 직접 확인하거나 같은 디렉터리의 백업 파일(예: config.json.bak)에서 복원하세요.\n\n문제를 수정할 수 있도록 앱이 종료됩니다.",
+    "configLoadFailedMessage": "설정 파일을 읽을 수 없습니다:\n{{path}}\n\n오류 세부정보:\n{{detail}}\n\n파일이나 권한을 확인하거나 같은 디렉터리의 backups 폴더에 있는 백업에서 복원하세요.\n\n문제를 수정할 수 있도록 앱이 종료됩니다.",
     "frontendCrashTitle": "인터페이스에 문제가 발생했습니다.",
     "frontendCrashMessage": "오류를 앱 진단 로그에 기록하려고 시도했습니다. 인터페이스를 다시 불러오세요. 문제가 계속되면 Issue를 제출할 때 로그를 첨부하세요.",
     "reloadInterface": "인터페이스 새로 고침"
@@ -4187,6 +4194,7 @@
         "daemon": "CLI: codex를 다시 여는 것만으로는 부족합니다. 백그라운드 데몬을 다시 시작해야 합니다.",
         "others": "데스크톱 앱은 완전히 종료한 후 다시 여세요(macOS에서는 ⌘Q를 누르세요. 창만 닫아서는 앱이 완전히 종료되지 않습니다). 편집기 확장 프로그램을 사용하는 경우에는 편집기 창을 닫았다가 다시 여세요.",
         "restart": "Codex 데몬 다시 시작",
+        "restartDesktop": "Codex 데스크톱 다시 시작",
         "confirmTitle": "Codex 데몬을 다시 시작하시겠습니까?",
         "confirmMessage": "모든 터미널의 codex 세션이 이 데몬을 공유하므로 실행 중인 작업이 중단됩니다. 이후 codex를 다시 열어 현재 계정과 모델 목록을 불러오세요.",
         "confirm": "다시 시작",
@@ -4668,6 +4676,7 @@
     "workbuddyHelp": "WorkBuddy는 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없으며 자체적으로 업데이트됩니다. CC Switch는 선택한 에디션의 설정 파일(~/.workbuddy/models.json 또는 ~/.workbuddy-ai/models.json)을 통해 연결됩니다.",
     "agyDesktopHelp": "Antigravity 데스크톱 앱은 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.gemini/config 아래의 MCP, 스킬, 프롬프트 설정을 Antigravity CLI와 공유하며 사이드바의 Antigravity 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 Antigravity CLI 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
     "dshDesktopHelp": "DeepSeek Harness 데스크톱 앱은 포함된 dsh CLI와 함께 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.dsh 아래의 구성, MCP, 스킬, 프롬프트 설정을 DeepSeek Harness CLI와 공유하며 사이드바의 DeepSeek Harness 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 DeepSeek Harness 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
+    "opencodeDesktopHelp": "OpenCode 데스크톱 앱은 포함된 opencode-cli와 함께 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.config/opencode 아래의 구성, MCP, 스킬, 프롬프트 설정을 OpenCode CLI와 공유하며 사이드바의 OpenCode 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 OpenCode 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
     "zcodeHelp": "ZCode는 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없으며, 자체 업데이트 기능을 사용합니다. CC Switch는 설정 파일(~/.zcode/v2/provider_config.json)을 통해 ZCode와 연동됩니다.",
     "desktopUnsupported": "이 시스템에서는 지원되지 않습니다",
     "desktopConnected": "연결됨",
@@ -4706,6 +4715,7 @@
     "toolElapsed": "{{time}} 경과",
     "wslFlag": "플래그",
     "otherInstalls": "추가 설치 {{count}}개",
+    "otherInstallsUpdatable": "추가 설치 {{count}}개, {{updatable}}개 업데이트 가능",
     "installsFound": "설치 항목 {{count}}개를 찾았습니다."
   },
   "appPage": {
@@ -4719,7 +4729,16 @@
     "openclawConfig": "설정",
     "memory": "메모리",
     "webUi": "웹 UI",
-    "viewUsage": "이 앱의 사용량 보기"
+    "viewUsage": "이 앱의 사용량 보기",
+    "desktopApp": {
+      "restartApp": "앱 다시 시작",
+      "restarted": "{{name}}을(를) 다시 시작했습니다",
+      "restartFailed": "{{name}} 다시 시작 실패: {{error}}",
+      "confirmRestartTitle": "{{name}}을(를) 다시 시작할까요?",
+      "confirmRestartMessage": "{{name}}을(를) 종료하면 실행 중인 작업이 중단됩니다. 지금 다시 시작할까요?",
+      "confirmRestart": "다시 시작",
+      "dontAskAgain": "다시 묻지 않기"
+    }
   },
   "mode": {
     "tabsLabel": "연결 모드",
@@ -4754,6 +4773,14 @@
       "autoReviewUnavailable": "선택한 모델이 통합 목록에서 제외되었습니다. 공급자가 제거되었거나 모델 제공을 중단했으므로 일시적으로 기본 승인 모델을 사용합니다. 다시 추가하면 기존 설정이 복원됩니다.",
       "saveFailed": "저장 실패: {{error}}"
     },
+    "roleBindingsTitle": "모델 할당",
+    "roleBindingsLead": "Claude Code의 각 모델 등급에 사용할 모델을 선택하세요. ‘기본값’으로 표시된 등급은 기본 공급자를 따릅니다.",
+    "roleBindingDefault": "기본값 따르기",
+    "roleBindingDefaultModel": "{{model}}(기본값)",
+    "roleBindingsReset": "모두 기본값으로 되돌리기",
+    "roleBindingInvalidTag": "사용할 수 없음",
+    "roleBindingInvalid": "이 모델은 더 이상 통합 목록에 없습니다. 다른 모델을 선택하거나 기본값으로 되돌리세요.",
+    "roleBindingsUnavailable": "현재 통합 모델 목록을 불러올 수 없습니다. 잠시 후 다시 시도하세요.",
     "queueMoved": "{{name}} 항목을 {{position}}번째 위치로 이동했습니다.",
     "status": {
       "directLead": "직접 연결 적용 중 · 연결 대상",
@@ -5326,6 +5353,7 @@
       "installedMany": "스킬 {{count}}개를 설치하고 {{apps}}에서 활성화했습니다",
       "enableFailed": "{{apps}}에서 활성화하지 못했습니다. 목록에 표시했습니다",
       "uninstalledMany": "스킬 {{count}}개를 제거했습니다",
+      "missingRemoved": "Skill 기록 {{count}}개를 제거했습니다",
       "backupAt": "{{path}}에 백업했습니다",
       "copiedName": "스킬 이름을 복사했습니다: {{name}}",
       "openDirFailed": "폴더를 열지 못했습니다.",
@@ -5396,6 +5424,18 @@
     },
     "restore": {
       "lead": "복원할 백업을 선택하면 파일을 복원하고 목록에 다시 추가하며 {{apps}}에서 활성화합니다 (탐색의 “설치 대상” 설정 사용)."
+    },
+    "missing": {
+      "title": "Skill {{count}}개의 파일이 없습니다",
+      "body": "CC Switch 밖에서 삭제되었을 수 있습니다. 목록에는 기록만 남아 있습니다.",
+      "review": "확인 후 제거",
+      "badge": "파일 없음",
+      "confirmTitle": "Skill 기록 {{count}}개를 제거할까요?",
+      "confirmTitleOne": "{{name}}의 기록을 제거할까요?",
+      "confirmBody": "CC Switch의 기록만 제거하고 각 앱에 남은 끊어진 링크를 정리합니다. 앱 폴더에 있는 실제 파일은 그대로 두며 백업은 만들지 않습니다. 남은 파일은 나중에 가져오거나 다시 설치할 수 있습니다. Skill을 저장한 디스크가 연결되지 않은 것뿐이라면 먼저 취소하세요.",
+      "uninstallNote": "이 중 {{count}}개는 파일이 이미 없어 기록만 제거하고, 앱 폴더에 있는 실제 파일은 그대로 둡니다.",
+      "confirmButton": "기록 제거",
+      "listAria": "제거할 기록"
     },
     "repoFail": {
       "title": "저장소 {{count}}개를 읽지 못했습니다: {{repos}}",

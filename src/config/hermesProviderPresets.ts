@@ -896,7 +896,7 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     settingsConfig: {
       name: "apikeyfun",
-      base_url: "https://api.apikey.fan",
+      base_url: "https://ai.api.tm",
       api_key: "",
       api_mode: "anthropic_messages",
       models: packyCodeModels(),
@@ -1725,8 +1725,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
           context_length: 1050000,
         },
         {
-          id: "google/gemini-4-argon",
-          name: "Gemini 4 Argon",
+          id: "google/gemini-4-carbon",
+          name: "Gemini 4 Carbon",
           context_length: 1048576,
         },
       ],
@@ -3028,8 +3028,8 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
           context_length: 1000000,
         },
         {
-          id: "google/gemini-4-argon",
-          name: "Gemini 4 Argon",
+          id: "google/gemini-4-carbon",
+          name: "Gemini 4 Carbon",
           context_length: 1000000,
         },
       ],

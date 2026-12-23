@@ -1,6 +1,6 @@
 # CC Switch ユーザーマニュアル
 
-> Claude Code / Claude Desktop / Codex / Gemini CLI / Grok Build / OpenCode / OpenClaw / Hermes / Pi / MiniMax Code オールインワンアシスタント
+> Claude Code / Claude Desktop / Codex / Gemini CLI / Grok Build / OpenCode / OpenClaw / Hermes Agent / Pi / MiniMax Code / Kimi Code / DeepSeek Harness / Antigravity / Oh My Pi / GitHub Copilot CLI / WorkBuddy / CodeBuddy CLI / ZCode / Qoder CLI オールインワンアシスタント
 
 ## 目次構成
 
@@ -110,15 +110,15 @@
 
 ## バージョン情報
 
-- ドキュメントバージョン：v4.0.4
-- 最終更新：2026-10-07
-- CC Switch v4.0.4+ 対応
+- ドキュメントバージョン：v4.0.60
+- 最終更新：2026-12-21
+- CC Switch v4.0.60+ 対応
 
 ### 最近の主な変更（v4.0）
 
 - **インターフェースの刷新**：上部のナビゲーションが左サイドバーになり、使用量、アカウント、MCP、Skills、プロンプト、セッション、アプリがそれぞれ独立したページになりました。設定は一般、アプリ設定、ローカルルーティング、ネットワーク、データ、情報の 6 グループに分かれています — 詳細は [1.3 インターフェース概要](./1-getting-started/1.3-interface.md)、[1.5 個人設定](./1-getting-started/1.5-settings.md)
 - **直接接続 / ルーティング / 集約の 3 つの接続モード**：各アプリページの上部で選び、直接接続へは 1 ステップで戻せます — 詳細は [2.2 プロバイダーの切り替え](./2-providers/2.2-switch.md)
-- **集約モードを追加**：Claude Code と Codex で、1 つのセッションの中で複数のプロバイダーのモデルを使い分けられます — 詳細は [4.6 集約モード](./4-proxy/4.6-aggregation.md)
+- **集約モードを追加**：Claude Code、Claude Desktop、Codex、Antigravity で、1 つのセッションの中で複数のプロバイダーのモデルを使い分けられます — 詳細は [4.6 集約モード](./4-proxy/4.6-aggregation.md)
 - **切り替えはキーとなるフィールドだけを変更**：アドレス、キー、モデルなど以外の設定はそのまま残り、共通設定スニペットは使われなくなりました — 詳細は [2.3 プロバイダーの編集](./2-providers/2.3-edit.md)
 - **アカウント**：ChatGPT、GitHub Copilot、xAI などのログインをサイドバーの「アカウント」でまとめて管理します — 詳細は [1.5 個人設定](./1-getting-started/1.5-settings.md)
 - **「アプリ」ページ**：各 CLI ツールのインストールとアップグレード、サイドバーに表示するアプリの選択ができます — 詳細は [1.2 インストールガイド](./1-getting-started/1.2-installation.md)

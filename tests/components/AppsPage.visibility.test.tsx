@@ -71,6 +71,7 @@ it("scopes startup, grouping, installation scans, manual checks and diagnosis to
   }
   for (const fn of [
     mocks.getDshDesktopStatus,
+    mocks.getOpencodeDesktopStatus,
     mocks.getAgyDesktopStatus,
     mocks.getOfficialClaudeDesktopInstallation,
     mocks.getConfigStatus,

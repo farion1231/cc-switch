@@ -216,7 +216,9 @@ pub(super) async fn get_single_tool_version_impl(
         None
     };
     let desktop_managed = location.as_ref().is_some_and(|(launcher, real)| {
-        desktop_managed_codex_cli(tool, real) || desktop_managed_agy_cli(tool, launcher, real)
+        desktop_managed_codex_cli(tool, real)
+            || desktop_managed_agy_cli(tool, launcher, real)
+            || desktop_managed_opencode_cli(tool, launcher, real)
     });
     #[cfg(target_os = "macos")]
     let desktop_installation = if tool == "codex" {
@@ -390,6 +392,7 @@ pub(super) fn installation_supports_update_check(
 ) -> bool {
     if desktop_managed_codex_cli(tool, real)
         || desktop_managed_agy_cli(tool, launcher, real)
+        || desktop_managed_opencode_cli(tool, launcher, real)
         || is_local_node_modules_bin(tool, launcher, real)
     {
         return false;
@@ -437,7 +440,10 @@ pub(super) async fn latest_version_for_installation(
     real: &Path,
     local: Option<&str>,
 ) -> Option<String> {
-    if desktop_managed_codex_cli(tool, real) || desktop_managed_agy_cli(tool, launcher, real) {
+    if desktop_managed_codex_cli(tool, real)
+        || desktop_managed_agy_cli(tool, launcher, real)
+        || desktop_managed_opencode_cli(tool, launcher, real)
+    {
         return None;
     }
     if verified_volta_manager(launcher).is_some() {
@@ -1635,10 +1641,17 @@ fn try_get_version(tool: &str) -> ShellProbe {
     // Summary and per-copy probes must read the same Volta store. A fresh
     // login shell can otherwise override the cached root used by update plans.
     let deadline = CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT));
-    let volta = resolve_path_default_entry(tool, deadline)
+    let raw_default = resolve_path_default_raw_entry(tool, deadline)
         .ok()
-        .flatten()
-        .filter(|entry| verified_volta_manager(&entry.launcher).is_some());
+        .flatten();
+    #[cfg(target_os = "linux")]
+    if raw_default
+        .as_ref()
+        .is_some_and(|entry| is_linux_opencode_desktop_gui(tool, &entry.launcher, &entry.real))
+    {
+        return ShellProbe::NotFound(NOT_INSTALLED.to_string());
+    }
+    let volta = raw_default.filter(|entry| verified_volta_manager(&entry.launcher).is_some());
     let located_volta = volta.is_some();
     let output = if let Some(entry) = volta {
         let inherited = std::env::var_os("PATH").unwrap_or_default();
@@ -2699,6 +2712,56 @@ mod tests {
                 Some("1.0.100")
             ));
         }
+
+        // OpenCode Desktop bundled CLI sidecar must never trigger remote update checks.
+        let opencode_desktop_dir = temp.path().join("Programs/@opencode-aidesktop");
+        let opencode_sidecar = opencode_desktop_dir.join("resources/opencode-cli.exe");
+        std::fs::create_dir_all(opencode_sidecar.parent().unwrap()).unwrap();
+        std::fs::write(opencode_desktop_dir.join("OpenCode.exe"), b"MZ\x90\x00").unwrap();
+        std::fs::write(&opencode_sidecar, b"MZ\x90\x00").unwrap();
+        assert!(!installation_supports_update_check(
+            "opencode",
+            &opencode_sidecar,
+            &opencode_sidecar,
+            Some("2.5.1")
+        ));
+
+        let opencode_v26_dir = temp.path().join("Programs/ai.opencode.desktop");
+        let opencode_v26_sidecar = opencode_v26_dir.join("opencode-cli.exe");
+        std::fs::create_dir_all(&opencode_v26_dir).unwrap();
+        std::fs::write(opencode_v26_dir.join("opencode-desktop.exe"), b"MZ\x90\x00").unwrap();
+        std::fs::write(&opencode_v26_sidecar, b"MZ\x90\x00").unwrap();
+        assert!(!installation_supports_update_check(
+            "opencode",
+            &opencode_v26_sidecar,
+            &opencode_v26_sidecar,
+            Some("2.6.4")
+        ));
+
+        let opencode_mac_bundle = temp.path().join("OpenCode.app");
+        let opencode_mac_sidecar = opencode_mac_bundle.join("Contents/Resources/opencode-cli");
+        std::fs::create_dir_all(opencode_mac_sidecar.parent().unwrap()).unwrap();
+        std::fs::write(opencode_mac_bundle.join("Contents/Info.plist"), "<plist/>").unwrap();
+        std::fs::write(&opencode_mac_sidecar, b"#!/bin/sh\n").unwrap();
+        assert!(!installation_supports_update_check(
+            "opencode",
+            &temp.path().join("usr/local/bin/opencode"),
+            &opencode_mac_sidecar,
+            Some("2.6.4")
+        ));
+
+        let opencode_linux_prefix = temp.path().join("usr");
+        let opencode_linux_sidecar = opencode_linux_prefix.join("share/opencode/opencode-cli");
+        std::fs::create_dir_all(opencode_linux_prefix.join("bin")).unwrap();
+        std::fs::create_dir_all(opencode_linux_sidecar.parent().unwrap()).unwrap();
+        std::fs::write(opencode_linux_prefix.join("bin/opencode"), b"").unwrap();
+        std::fs::write(&opencode_linux_sidecar, b"").unwrap();
+        assert!(!installation_supports_update_check(
+            "opencode",
+            &opencode_linux_sidecar,
+            &opencode_linux_sidecar,
+            Some("2.6.4")
+        ));
     }
 
     #[tokio::test(start_paused = true)]

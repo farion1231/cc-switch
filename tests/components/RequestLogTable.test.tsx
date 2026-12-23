@@ -293,10 +293,17 @@ describe("RequestLogTable", () => {
     expect(rows).toHaveLength(6);
     const headers = screen.getAllByRole("columnheader");
     expect(headers[3]).toHaveTextContent("usage.model");
-    expect(headers).toHaveLength(10);
-    expect(
-      screen.queryByRole("columnheader", { name: "usage.reasoningEffort" }),
-    ).not.toBeInTheDocument();
+    expect(headers[4]).toHaveTextContent("usage.reasoningEffort");
+    expect(headers).toHaveLength(11);
+    // 没记录的显示「—」；明确关闭的照原样显示 none
+    expect(rows.map((row) => row.children[4].textContent)).toEqual([
+      "xhigh",
+      "none",
+      "—",
+      "high",
+      "—",
+      "—",
+    ]);
     const user = userEvent.setup();
     for (const [index, effort] of [
       [0, "xhigh"],
@@ -525,9 +532,9 @@ describe("RequestLogTable optional columns", () => {
     const headers = screen
       .getAllByRole("columnheader")
       .map((th) => th.textContent);
-    expect(headers).toHaveLength(10);
+    expect(headers).toHaveLength(11);
     expect(headers).not.toContain("usage.logColumns.hitRate");
-    expect(screen.getByText("usage.noData")).toHaveAttribute("colspan", "10");
+    expect(screen.getByText("usage.noData")).toHaveAttribute("colspan", "11");
   });
 
   it("labels Codex surcharges and keeps only the provider's share as the multiplier", async () => {

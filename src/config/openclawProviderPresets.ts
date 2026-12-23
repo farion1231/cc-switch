@@ -1920,7 +1920,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     websiteUrl: "https://apikey.fan",
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     settingsConfig: {
-      baseUrl: "https://api.apikey.fan",
+      baseUrl: "https://ai.api.tm",
       apiKey: "",
       api: "anthropic-messages",
       models: openModelModels(),
@@ -5607,8 +5607,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           cost: { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
         },
         {
-          id: "google/gemini-4-argon",
-          name: "Gemini 4 Argon",
+          id: "google/gemini-4-carbon",
+          name: "Gemini 4 Carbon",
           reasoning: true,
           contextWindow: 1000000,
         },

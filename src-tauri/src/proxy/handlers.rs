@@ -5,7 +5,7 @@
 //! 重构后的结构：
 //! - 通用逻辑提取到 `handler_context` 和 `response_processor` 模块
 //! - 各 handler 只保留独特的业务逻辑
-//! - Claude 的格式转换逻辑保留在此文件（用于 OpenRouter 旧接口回退）
+//! - Claude、Codex、GrokBuild 等端点的主动格式转换逻辑保留在此文件
 
 use super::{
     content_encoding::{
@@ -270,8 +270,8 @@ fn resolve_stack_target(
     }
 }
 
-/// Stack 模型解不出来时的错误体：Claude Code、Claude Desktop 用 Anthropic 的错误信封，Codex 用
-/// OpenAI 的。
+/// Stack 模型解不出来时的错误体：Claude Code、Claude Desktop 用 Anthropic 的错误信封，
+/// Codex、Antigravity 用 OpenAI 的。
 fn stack_miss_body(app_type: &AppType, message: &str) -> Value {
     match app_type {
         AppType::Claude | AppType::ClaudeDesktop => json!({
@@ -295,9 +295,8 @@ fn stack_miss_body(app_type: &AppType, message: &str) -> Value {
 
 /// 处理 /v1/messages 请求（Claude API）
 ///
-/// Claude 处理器包含独特的格式转换逻辑：
-/// - 过去用于 OpenRouter 的 OpenAI Chat Completions 兼容接口（Anthropic ↔ OpenAI 转换）
-/// - 现在 OpenRouter 已推出 Claude Code 兼容接口，默认不再启用该转换（逻辑保留以备回退）
+/// 支持 Anthropic 原生透传，以及按供应商 `api_format` 自动转换为 OpenAI Chat Completions、
+/// OpenAI Responses API 或 Gemini Native 格式。
 pub async fn handle_messages(
     State(state): State<ProxyState>,
     request: axum::extract::Request,
@@ -564,9 +563,7 @@ fn extract_gateway_token(headers: &axum::http::HeaderMap) -> Option<String> {
     None
 }
 
-/// Claude 格式转换处理（独有逻辑）
-///
-/// 支持 OpenAI Chat Completions 和 Responses API 两种格式的转换
+/// Claude 请求的用量日志记录载荷（异步写入 usage logger）
 struct ClaudeUsageLog {
     rates: crate::provider::BillingRates,
     model: String,
@@ -679,6 +676,9 @@ impl ClaudeResponseContext {
     }
 }
 
+/// Claude 格式转换响应处理
+///
+/// 支持 OpenAI Chat Completions、OpenAI Responses API 和 Gemini Native 三种上游格式的响应转换
 async fn handle_claude_transform(
     response: super::hyper_client::ProxyResponse,
     ctx: &RequestContext,

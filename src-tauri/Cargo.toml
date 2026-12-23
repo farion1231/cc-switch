@@ -1,7 +1,7 @@
 [package]
 name = "cc-switch"
-version = "4.0.59"
-description = "All-in-One Assistant for Claude Code, Codex & Gemini CLI"
+version = "4.0.60"
+description = "All-in-One Assistant for Claude Code, Codex, Gemini CLI & more AI coding tools"
 authors = ["Jason Young"]
 license = "MIT"
 repository = "https://github.com/farion1231/cc-switch"
@@ -114,11 +114,13 @@ winreg = "0.52"
 webview2-com = "0.38"
 windows = "0.61"
 windows-sys = { version = "0.61", features = [
+    "Wdk_System_Threading",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
     "Win32_Graphics_Gdi",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_HiDpi",

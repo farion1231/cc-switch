@@ -108,7 +108,7 @@ cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 pnpm build:renderer
 ```
 
-此次不增加 agy 本地代理、故障转移或 Stack 模式；这些能力要求单独适配数据平面，不能仅通过复用 Gemini UI 宣称可用。
+已加入本地路由、故障转移和聚合模式，设计与适用范围见[路由模式和聚合模式](agy-route-stack-design-zh.md)。
 
 ## 原生联网复核与回归
 

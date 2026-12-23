@@ -203,6 +203,7 @@ function resolveAppInstalledStatus(
     zcodeInstalled: boolean | null;
     agyDesktopInstalled: boolean | null;
     dshDesktopInstalled: boolean | null;
+    opencodeDesktopInstalled: boolean | null;
   },
 ): boolean | null {
   if (app === "claude-desktop") return ctx.desktopInstalled;
@@ -232,6 +233,13 @@ function resolveAppInstalledStatus(
     if (cliInstalled === true) return true;
     if (ctx.dshDesktopInstalled === null || cliInstalled === null) return null;
     return ctx.dshDesktopInstalled;
+  }
+  if (tool === "opencode") {
+    if (cliInstalled === true) return true;
+    if (ctx.opencodeDesktopInstalled === null || cliInstalled === null) {
+      return null;
+    }
+    return ctx.opencodeDesktopInstalled;
   }
   return cliInstalled;
 }
@@ -331,6 +339,16 @@ export function useAppDisplayOrder(
       enabled: inTauri && !hiddenApps.has("dsh"),
     });
 
+  const {
+    data: opencodeDesktopStatus,
+    isPending: isOpencodeDesktopStatusPending,
+  } = useQuery({
+    queryKey: ["opencode-desktop-status"],
+    queryFn: () => settingsApi.getOpencodeDesktopStatus(),
+    staleTime: 30_000,
+    enabled: inTauri && !hiddenApps.has("opencode"),
+  });
+
   const edition = qoderEdition(settings, language);
   const qoderTool = qoderToolId(edition);
   const appOrder = settings?.appOrder;
@@ -377,6 +395,12 @@ export function useAppDisplayOrder(
       : !inTauri || isDshDesktopStatusPending
         ? null
         : false;
+  const opencodeDesktopInstalled =
+    opencodeDesktopStatus !== undefined
+      ? Boolean(opencodeDesktopStatus.installed)
+      : !inTauri || isOpencodeDesktopStatusPending
+        ? null
+        : false;
 
   const liveMap = useMemo(() => {
     const map: Partial<Record<AppId, boolean | null>> = {};
@@ -391,6 +415,7 @@ export function useAppDisplayOrder(
         zcodeInstalled,
         agyDesktopInstalled,
         dshDesktopInstalled,
+        opencodeDesktopInstalled,
       });
     }
     return map;
@@ -400,6 +425,7 @@ export function useAppDisplayOrder(
     desktopInstalled,
     dshDesktopInstalled,
     installReports,
+    opencodeDesktopInstalled,
     overviews,
     qoderTool,
     toolVersionByName,

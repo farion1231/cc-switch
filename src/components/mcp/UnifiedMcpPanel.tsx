@@ -408,7 +408,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
       const entries = rowFailsFor(app);
       let ok = true;
       if (WRITE_THEN_SAVE_APPS.has(app) && entries.length > 0) {
-        // MiniMax Code / Pi 写失败时开关没入库：按每行想要的值再写一次
+        // WRITE_THEN_SAVE_APPS 中的应用写失败时开关没入库：按每行想要的值再写一次
         for (const [key, failure] of entries) {
           const id = key.split("\u0000")[0];
           const { failed } = await writeMany([{ id, app }], failure.desired);

@@ -223,9 +223,10 @@ export interface UsageRangeSelection {
  * only ever show a partial number and mislead users into reading it as the
  * Desktop's full usage. The backend collapses `claude-desktop → claude` in
  * every dashboard query (see `folded_app_type_sql`).
- * `opencode`, `pi` and `omp` have no proxy handler; their usage reaches this
- * dashboard through session importers. `openclaw` / `hermes` appear only as
- * managed apps elsewhere.
+ * `opencode`, `pi`, `mcode`, `kimi`, `dsh`, `omp`, `copilot`, `workbuddy`,
+ * `codebuddy`, `zcode` and `qoder` have no proxy handler; their usage reaches
+ * this dashboard through session importers. `openclaw` / `hermes` appear only
+ * as managed apps elsewhere.
  */
 export type AppType =
   | "claude"
@@ -276,8 +277,9 @@ export function omitsCacheWrites(appType: string): boolean {
   return NO_CACHE_WRITE_APP_TYPES.has(appType);
 }
 
-// Pi and Oh My Pi sessions can mix Anthropic and OpenAI APIs, but the dashboard
-// aggregates only by app type. Treat cache-write coverage as partial.
+// Sessions for `pi`, `omp`, `mcode`, `kimi`, `workbuddy` and `codebuddy` can
+// mix providers/APIs with inconsistent cache-write reporting, while the
+// dashboard aggregates only by app type. Treat cache-write coverage as partial.
 const PARTIAL_CACHE_WRITE_APP_TYPES: ReadonlySet<string> = new Set([
   "pi",
   "omp",
