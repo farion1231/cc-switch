@@ -4605,7 +4605,7 @@
     "repairInstallation": "Onar",
     "installVerificationIncomplete": "Kurulum doğrulanamadı",
     "installSourceUnverified": "{{path}} konumunda çalıştırılabilir bir CLI bulundu ancak kurulum kaynağı doğrulanamadı.",
-    "codexPlatformPackageUnavailable": "Yapılandırılmış npm kayıt deposunda bu sürüm ve platform için Codex paketi henüz mevcut değil. Güncelleme atlandı. Daha sonra tekrar deneyin.",
+    "codexPlatformPackageUnavailable": "Yapılandırılmış npm kayıt deposunda bu sürüm ve platform için Codex paketi henüz mevcut değil. Mevcut sürüm korundu. Daha sonra tekrar deneyin.",
     "installUpdateUnverified": "Güncelleme sonrası {{path}} kurulumu doğrulanamadı.",
     "installVersionUnchanged": "{{path}} hâlâ {{version}} sürümünü bildiriyor.",
     "notRunnable": "Çalıştırılamıyor",

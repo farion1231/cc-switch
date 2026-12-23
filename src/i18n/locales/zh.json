@@ -4697,7 +4697,7 @@
     "repairInstallation": "修复",
     "installVerificationIncomplete": "无法确认安装结果",
     "installSourceUnverified": "在 {{path}} 找到了可运行的 CLI，但无法确认安装来源。",
-    "codexPlatformPackageUnavailable": "当前 npm 源尚未提供此版本的 Codex 平台包，已停止升级。请稍后重试。",
+    "codexPlatformPackageUnavailable": "当前 npm 源尚未提供此版本的 Codex 平台包，已保留现有版本。请稍后重试。",
     "installUpdateUnverified": "升级后无法核验 {{path}} 的安装状态。",
     "installVersionUnchanged": "{{path}} 仍显示版本 {{version}}。",
     "notRunnable": "无法运行",

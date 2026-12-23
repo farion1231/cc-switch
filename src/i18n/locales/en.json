@@ -4697,7 +4697,7 @@
     "repairInstallation": "Repair",
     "installVerificationIncomplete": "Installation could not be verified",
     "installSourceUnverified": "A runnable CLI was found at {{path}}, but the installation source could not be verified.",
-    "codexPlatformPackageUnavailable": "The configured npm registry does not yet have the Codex package for this platform and version. Update skipped. Try again later.",
+    "codexPlatformPackageUnavailable": "The configured npm registry does not yet have the Codex package for this platform and version. Your installed version is unchanged. Try again later.",
     "installUpdateUnverified": "Could not verify the installation at {{path}} after the update.",
     "installVersionUnchanged": "{{path}} still reports version {{version}}.",
     "notRunnable": "Can't run",

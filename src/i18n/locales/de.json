@@ -4697,7 +4697,7 @@
     "repairInstallation": "Reparieren",
     "installVerificationIncomplete": "Installation konnte nicht überprüft werden",
     "installSourceUnverified": "Unter {{path}} wurde eine ausführbare CLI gefunden, die Installationsquelle konnte jedoch nicht bestätigt werden.",
-    "codexPlatformPackageUnavailable": "Das Codex-Paket für diese Version und Plattform ist in der konfigurierten npm-Registry noch nicht verfügbar. Update übersprungen. Bitte später erneut versuchen.",
+    "codexPlatformPackageUnavailable": "Das Codex-Paket für diese Version und Plattform ist in der konfigurierten npm-Registry noch nicht verfügbar. Die installierte Version bleibt unverändert. Bitte später erneut versuchen.",
     "installUpdateUnverified": "Die Installation unter {{path}} konnte nach dem Update nicht geprüft werden.",
     "installVersionUnchanged": "{{path}} meldet weiterhin Version {{version}}.",
     "notRunnable": "Nicht ausführbar",

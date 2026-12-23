@@ -4697,7 +4697,7 @@
     "repairInstallation": "修復",
     "installVerificationIncomplete": "インストール結果を確認できませんでした",
     "installSourceUnverified": "{{path}} に実行可能な CLI が見つかりましたが、インストール元を確認できませんでした。",
-    "codexPlatformPackageUnavailable": "設定された npm レジストリに、この環境向けの Codex パッケージがまだないため、更新を中止しました。後でもう一度お試しください。",
+    "codexPlatformPackageUnavailable": "設定された npm レジストリに、この環境向けの Codex パッケージがまだないため、現在のバージョンを維持しました。後でもう一度お試しください。",
     "installUpdateUnverified": "更新後に {{path}} のインストールを確認できませんでした。",
     "installVersionUnchanged": "{{path}} は引き続き {{version}} と報告しています。",
     "notRunnable": "実行できません",
