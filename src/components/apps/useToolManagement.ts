@@ -994,9 +994,8 @@ export function useToolManagement(
     ({ tool, usesWsl, checkLatest, updates }) =>
       !isOtherQoderEdition(tool, qoderTool) &&
       ((checkLatest && updates.isFetching) ||
-        (installationReportsPending.has(tool) &&
-          !usesWsl &&
-          isPrereleaseVersion(toolVersionByName.get(tool)?.latest_version))),
+        // 缓存的概览可能遗漏新副本，等本轮本机扫描完成再开放批量升级。
+        (installationReportsPending.has(tool) && !usesWsl)),
   );
 
   const refreshToolVersions = useCallback(

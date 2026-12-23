@@ -10,6 +10,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { APP_IDS } from "@/config/appSpecs";
 import {
+  candidate,
   deferred,
   mocks,
   mountApps,
@@ -357,6 +358,66 @@ it("keeps ownership checks pending when a restored app finishes first", async ()
   await act(async () => pending.resolve([report("claude")]));
   await waitFor(() => expect(tools.checkingIndependentUpdates).toBe(false));
 });
+
+it.each([false, true])(
+  "waits for secondary copies before enabling stable batch updates (refresh=%s)",
+  async (refresh) => {
+    localStorage.setItem(
+      key,
+      JSON.stringify(APP_IDS.filter((id) => id !== "codex")),
+    );
+    const installs = [
+      candidate(null, { path: "/bin/codex", source: "npm" }),
+      candidate(null, {
+        path: "/other/codex",
+        source: "pnpm",
+        is_path_default: false,
+      }),
+    ];
+    const details = deferred<ReturnType<typeof report>[]>();
+    const overview = deferred<{ tool: string; installs: typeof installs }[]>();
+    if (refresh) {
+      const previous = report("codex", { installs: installs.slice(0, 1) });
+      mocks.listToolInstallations.mockResolvedValueOnce([previous]);
+      mocks.getToolInstallationReports.mockResolvedValueOnce([previous]);
+    }
+    mocks.listToolInstallations.mockReturnValue(overview.promise);
+    mocks.getToolInstallationReports.mockReturnValue(details.promise);
+    const { useToolManagement } = await import(
+      "@/components/apps/useToolManagement"
+    );
+    let tools!: ReturnType<typeof useToolManagement>;
+    mountApps(function TestTools() {
+      tools = useToolManagement();
+      return <></>;
+    });
+    let checking: Promise<void> | undefined;
+    if (refresh) {
+      await waitFor(() =>
+        expect(tools.installReports?.codex?.installs).toHaveLength(1),
+      );
+      act(() => {
+        checking = tools.checkForUpdates();
+      });
+      expect(tools.checkingIndependentUpdates).toBe(true);
+    }
+    await act(async () => overview.resolve([{ tool: "codex", installs }]));
+    expect(tools.overviews?.codex?.installs).toHaveLength(2);
+    expect(tools.checkingIndependentUpdates).toBe(true);
+    expect(mocks.getToolInstallationUpdates).not.toHaveBeenCalled();
+    await act(async () => {
+      details.resolve([report("codex", { installs })]);
+      await checking;
+    });
+    await waitFor(() => expect(tools.checkingIndependentUpdates).toBe(false));
+    expect(mocks.getToolInstallationUpdates).toHaveBeenCalledTimes(1);
+    expect(mocks.getToolInstallationUpdates).toHaveBeenCalledWith(
+      "codex",
+      undefined,
+      true,
+    );
+  },
+);
 
 it.each([false, true])(
   "keeps the installation path when the detailed probe fails (overview arrives last: %s)",
