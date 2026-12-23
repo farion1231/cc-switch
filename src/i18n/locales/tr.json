@@ -4495,6 +4495,7 @@
     "copilotCompletions": "Kod tamamlama",
     "copilotChat": "Sohbet",
     "copilotCount": "{{remaining}} / {{total}} kaldı",
+    "copilotCountUsed": "{{used}} / {{total}} kullanıldı",
     "copilotNotIncluded": "Planınızda yok",
     "utilization": "{{value}}%",
     "resetsIn": "{{time}} sonra sıfırlanır",

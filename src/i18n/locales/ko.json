@@ -4582,6 +4582,7 @@
     "copilotCompletions": "코드 완성",
     "copilotChat": "채팅",
     "copilotCount": "총 {{total}}개 중 {{remaining}}개 남음",
+    "copilotCountUsed": "총 {{total}}개 중 {{used}}개 사용됨",
     "copilotNotIncluded": "현재 요금제에 포함되지 않음",
     "utilization": "{{value}}%",
     "resetsIn": "{{time}} 후 초기화",

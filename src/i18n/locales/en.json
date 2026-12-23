@@ -4582,6 +4582,7 @@
     "copilotCompletions": "Completions",
     "copilotChat": "Chat",
     "copilotCount": "{{remaining}} of {{total}} left",
+    "copilotCountUsed": "{{used}} of {{total}} used",
     "copilotNotIncluded": "Not in your plan",
     "utilization": "{{value}}%",
     "resetsIn": "Resets in {{time}}",

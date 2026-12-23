@@ -4582,6 +4582,7 @@
     "copilotCompletions": "コード補完",
     "copilotChat": "チャット",
     "copilotCount": "残り {{remaining}} / 合計 {{total}}",
+    "copilotCountUsed": "使用済み {{used}} / 合計 {{total}}",
     "copilotNotIncluded": "現在のプランに含まれません",
     "utilization": "{{value}}%",
     "resetsIn": "{{time}}後にリセット",

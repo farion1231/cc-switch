@@ -4582,6 +4582,7 @@
     "copilotCompletions": "代码补全",
     "copilotChat": "聊天",
     "copilotCount": "剩余 {{remaining}} / 共 {{total}}",
+    "copilotCountUsed": "已用 {{used}} / 共 {{total}}",
     "copilotNotIncluded": "当前计划不含",
     "utilization": "{{value}}%",
     "resetsIn": "{{time}}后重置",

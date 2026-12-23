@@ -4580,6 +4580,7 @@
     "copilotCompletions": "Автодополнения",
     "copilotChat": "Чат",
     "copilotCount": "Осталось {{remaining}} из {{total}}",
+    "copilotCountUsed": "Использовано {{used}} из {{total}}",
     "copilotNotIncluded": "Не входит в ваш тариф",
     "utilization": "{{value}}%",
     "resetsIn": "Сброс через {{time}}",

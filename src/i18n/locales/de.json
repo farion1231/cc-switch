@@ -4582,6 +4582,7 @@
     "copilotCompletions": "Vervollständigungen",
     "copilotChat": "Chat",
     "copilotCount": "{{remaining}} von {{total}} übrig",
+    "copilotCountUsed": "{{used}} von {{total}} verbraucht",
     "copilotNotIncluded": "Nicht in Ihrem Tarif enthalten",
     "utilization": "{{value}} %",
     "resetsIn": "Zurücksetzung in {{time}}",
