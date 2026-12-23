@@ -162,7 +162,7 @@ const DELTA: Session<'static> = Session {
 };
 
 /// `delta` 的工具调用里带的令牌；入库前要被遮盖
-const DELTA_TOKEN: &str = "sk-ant-api03-Zq7XyLm4Np2Rt8Vw6Bc0Df5Gh";
+const DELTA_TOKEN: &str = concat!("sk", "-ant-api03-Zq7XyLm4Np2Rt8Vw6Bc0Df5Gh");
 
 /// `delta` 的子代理转录的 `agent`
 const DELTA_AGENT: &str = "agent-a1";

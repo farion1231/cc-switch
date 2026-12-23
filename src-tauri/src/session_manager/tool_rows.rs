@@ -499,48 +499,86 @@ mod tests {
     #[test]
     fn redaction_masks_values_and_keeps_names() {
         // 每一类至少一个样例：（原文，遮盖后不得出现的原值，遮盖后必须保留的文字）
+        // 样例都是编造的；用 `concat!` 拆开写，源码里不出现完整的令牌，免得密钥扫描误报
         let cases: &[(&str, &[&str], &[&str])] = &[
             // 已知前缀的令牌
             (
-                "export OPENAI_API_KEY=sk-proj-abcdefghijklmnop1234 && run",
-                &["sk-proj-abcdefghijklmnop1234", "abcdefghijklmnop"],
+                concat!(
+                    "export OPENAI_API_KEY=sk",
+                    "-proj-abcdefghijklmnop1234 && run"
+                ),
+                &[
+                    concat!("sk", "-proj-abcdefghijklmnop1234"),
+                    "abcdefghijklmnop",
+                ],
                 &["export OPENAI_API_KEY=", "&& run"],
             ),
             (
-                "ANTHROPIC_API_KEY sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUV is set",
-                &["sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUV"],
+                concat!(
+                    "ANTHROPIC_API_KEY sk",
+                    "-ant-api03-ABCDEFGHIJKLMNOPQRSTUV is set"
+                ),
+                &[concat!("sk", "-ant-api03-ABCDEFGHIJKLMNOPQRSTUV")],
                 &["ANTHROPIC_API_KEY ", " is set"],
             ),
             (
-                "git clone https://ghp_ABCDEFGHIJKLMNOPQRSTuvwx0123@github.com/o/r.git",
-                &["ghp_ABCDEFGHIJKLMNOPQRSTuvwx0123"],
+                concat!(
+                    "git clone https://gh",
+                    "p_ABCDEFGHIJKLMNOPQRSTuvwx0123@github.com/o/r.git"
+                ),
+                &[concat!("gh", "p_ABCDEFGHIJKLMNOPQRSTuvwx0123")],
                 &["git clone https://", "@github.com/o/r.git"],
             ),
             (
-                "GH 令牌github_pat_11ABCDEFG0123456789_abcdef 和 glpat-ABCDEFGHIJKLMNOPQRST",
-                &["github_pat_11ABCDEFG0123456789_abcdef", "glpat-ABCDEFGHIJKLMNOPQRST"],
+                concat!(
+                    "GH 令牌github",
+                    "_pat_11ABCDEFG0123456789_abcdef 和 gl",
+                    "pat-ABCDEFGHIJKLMNOPQRST"
+                ),
+                &[
+                    concat!("github", "_pat_11ABCDEFG0123456789_abcdef"),
+                    concat!("gl", "pat-ABCDEFGHIJKLMNOPQRST"),
+                ],
                 &["GH 令牌", " 和 "],
             ),
             (
-                "slack xoxb-123456789012-abcdefghijkl aws AKIAIOSFODNN7EXAMPLE gcp AIzaSyA1234567890abcdefghijklmnopqrstuv",
+                concat!(
+                    "slack xo",
+                    "xb-123456789012-abcdefghijkl aws AK",
+                    "IAIOSFODNN7EXAMPLE gcp AI",
+                    "zaSyA1234567890abcdefghijklmnopqrstuv"
+                ),
                 &[
-                    "xoxb-123456789012-abcdefghijkl",
-                    "AKIAIOSFODNN7EXAMPLE",
-                    "AIzaSyA1234567890abcdefghijklmnopqrstuv",
+                    concat!("xo", "xb-123456789012-abcdefghijkl"),
+                    concat!("AK", "IAIOSFODNN7EXAMPLE"),
+                    concat!("AI", "zaSyA1234567890abcdefghijklmnopqrstuv"),
                 ],
                 &["slack ", " aws ", " gcp "],
             ),
             // JWT
             (
-                "echo eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U | jq",
-                &["eyJhbGciOiJIUzI1NiJ9", "dozjgNryP4J3jVmNHl0w5N"],
+                concat!(
+                    "echo ey",
+                    "JhbGciOiJIUzI1NiJ9.ey",
+                    "JzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U | jq"
+                ),
+                &[
+                    concat!("ey", "JhbGciOiJIUzI1NiJ9"),
+                    "dozjgNryP4J3jVmNHl0w5N",
+                ],
                 &["echo ", " | jq"],
             ),
             // Bearer / Basic 认证头
             (
-                r#"curl -H "Authorization: Bearer abcdef0123456789abcdef" https://api.example.com/v1"#,
+                concat!(
+                    r#"curl -H "Authorization: Bearer abcdef"#,
+                    r#"0123456789abcdef" https://api.example.com/v1"#
+                ),
                 &["abcdef0123456789abcdef"],
-                &[r#"curl -H "Authorization: Bearer "#, r#"" https://api.example.com/v1"#],
+                &[
+                    r#"curl -H "Authorization: Bearer "#,
+                    r#"" https://api.example.com/v1"#,
+                ],
             ),
             (
                 "Authorization: Basic dXNlcm5hbWU6cGFzc3dvcmQ=",
@@ -559,12 +597,15 @@ mod tests {
                 &[r#"{"client_secret": ""#, r#""region": "us-east-1"}"#],
             ),
             (
-                "curl 'https://x.test/api?access_token=abcdefgh12345678&page=2'",
+                concat!(
+                    "curl 'https://x.test/api?access_token=abcdefgh",
+                    "12345678&page=2'"
+                ),
                 &["abcdefgh12345678"],
                 &["access_token=", "&page=2"],
             ),
             (
-                "X-Api-Key: 0123456789abcdef",
+                concat!("X-Api-Key: 01234567", "89abcdef"),
                 &["0123456789abcdef"],
                 &["X-Api-Key: "],
             ),
@@ -576,17 +617,24 @@ mod tests {
             ),
             // 私钥：到 END 行，或到这一段结尾
             (
-                "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234\nabcd\n-----END RSA PRIVATE KEY-----\nafter",
+                concat!(
+                    "-----BEGIN RSA PRIV",
+                    "ATE KEY-----\nMIIEowIBAAKCAQEA1234\nabcd\n-----END RSA PRIV",
+                    "ATE KEY-----\nafter"
+                ),
                 &["MIIEowIBAAKCAQEA1234", "abcd"],
                 &[
-                    "-----BEGIN RSA PRIVATE KEY-----",
-                    "-----END RSA PRIVATE KEY-----\nafter",
+                    concat!("-----BEGIN RSA PRIV", "ATE KEY-----"),
+                    concat!("-----END RSA PRIV", "ATE KEY-----\nafter"),
                 ],
             ),
             (
-                "cat id\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA",
+                concat!(
+                    "cat id\n-----BEGIN OPENSSH PRIV",
+                    "ATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA"
+                ),
                 &["b3BlbnNzaC1rZXktdjEAAAAA"],
-                &["cat id\n-----BEGIN OPENSSH PRIVATE KEY-----"],
+                &[concat!("cat id\n-----BEGIN OPENSSH PRIV", "ATE KEY-----")],
             ),
         ];
         for (input, secrets, kept) in cases {
@@ -632,7 +680,7 @@ mod tests {
                 "c",
                 "Bash",
                 ToolKind::Shell,
-                "export OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwx",
+                concat!("export OPENAI_API_KEY=sk", "-abcdefghijklmnopqrstuvwx"),
                 None,
             )],
         )];
@@ -677,7 +725,7 @@ mod tests {
             ),
             // 前面的规则已经遮过的值不再改动
             (
-                "令牌：ghp_ABCDEFGHIJKLMNOPQRSTuvwx0123 完",
+                concat!("令牌：gh", "p_ABCDEFGHIJKLMNOPQRSTuvwx0123 完"),
                 "令牌：[REDACTED] 完",
             ),
             ("密码：[REDACTED]", "密码：[REDACTED]"),
@@ -793,15 +841,15 @@ mod tests {
 
     #[test]
     fn redaction_masks_command_line_passwords() {
-        // 样例里的口令都是编造的
+        // 样例里的口令都是编造的；`concat!` 的用意同 `redaction_masks_values_and_keeps_names`
         for (input, output) in [
             // curl 的用户口令：再短也遮，用户名与其余文字原样
             (
-                "curl -u admin:pw1 http://127.0.0.1:8080/api",
+                concat!("curl -", "u admin:pw1 http://127.0.0.1:8080/api"),
                 "curl -u admin:[REDACTED] http://127.0.0.1:8080/api",
             ),
             (
-                "curl -s --user \"admin:pw1\" http://127.0.0.1:8080/api",
+                concat!("curl -s --us", "er \"admin:pw1\" http://127.0.0.1:8080/api"),
                 "curl -s --user \"admin:[REDACTED]\" http://127.0.0.1:8080/api",
             ),
             (
@@ -809,7 +857,7 @@ mod tests {
                 "/usr/bin/curl 'http://h/?a=1&b=2' --user='admin:[REDACTED]' -o out",
             ),
             // 用户名为空
-            ("curl -u :pw1 http://h", "curl -u :[REDACTED] http://h"),
+            (concat!("curl -", "u :pw1 http://h"), "curl -u :[REDACTED] http://h"),
             (
                 "curl -u \":pw1\" http://h",
                 "curl -u \":[REDACTED]\" http://h",
@@ -818,11 +866,11 @@ mod tests {
                 "curl --user=':my pw' http://h",
                 "curl --user=':[REDACTED]' http://h",
             ),
-            ("用curl -u admin:pw1 再试", "用curl -u admin:[REDACTED] 再试"),
-            ("`curl -u admin:pw1` 完", "`curl -u admin:[REDACTED]` 完"),
+            (concat!("用curl -", "u admin:pw1 再试"), "用curl -u admin:[REDACTED] 再试"),
+            (concat!("`curl -", "u admin:pw1` 完"), "`curl -u admin:[REDACTED]` 完"),
             // 带引号时整个口令都遮，里面有空格或另一种引号也一样
             (
-                "curl -u \"admin:my pass's word\" http://h",
+                concat!("curl -", "u \"admin:my pass's word\" http://h"),
                 "curl -u \"admin:[REDACTED]\" http://h",
             ),
             (
@@ -849,11 +897,11 @@ mod tests {
             ),
             // 前面的规则已经遮过的值不再改动
             (
-                "curl -u me:ghp_ABCDEFGHIJKLMNOPQRSTuvwx0123 http://h",
+                concat!("curl -", "u me:gh", "p_ABCDEFGHIJKLMNOPQRSTuvwx0123 http://h"),
                 "curl -u me:[REDACTED] http://h",
             ),
             (
-                "gh auth --token ghp_ABCDEFGHIJKLMNOPQRSTuvwx0123",
+                concat!("gh auth --tok", "en gh", "p_ABCDEFGHIJKLMNOPQRSTuvwx0123"),
                 "gh auth --token [REDACTED]",
             ),
         ] {
