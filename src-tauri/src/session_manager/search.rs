@@ -11578,6 +11578,9 @@ mod tests {
                 .with_extension("")
                 .join("subagents")
                 .join(format!("{agent}.jsonl"))
+                // `agent` 里的 `/` 也换成本机的分隔符
+                .components()
+                .collect::<PathBuf>()
                 .to_string_lossy()
                 .into_owned()
         };

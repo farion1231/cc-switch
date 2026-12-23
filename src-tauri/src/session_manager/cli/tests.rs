@@ -304,7 +304,7 @@ impl Fixture {
             session_id: session.id.into(),
             title: Some(session.title.into()),
             summary: None,
-            project_dir: Some(session.project_dir.into()),
+            project_dir: Some(self.native_dir(session.project_dir)),
             created_at: Some(session.last_active_at - 600_000),
             last_active_at: Some(session.last_active_at),
             source_path: Some(path.to_string_lossy().into_owned()),
@@ -312,6 +312,18 @@ impl Fixture {
         };
         self.sessions.borrow_mut().push(meta.clone());
         meta
+    }
+
+    /// 夹具里的项目目录在本机上的写法，与 `--project` 解析同一个值的结果一致：Windows 上
+    /// `/w/app` 是当前盘的 `C:\w\app`，其他系统不变
+    fn native_dir(&self, dir: &str) -> String {
+        self.cwd
+            .path()
+            .join(dir)
+            .components()
+            .collect::<PathBuf>()
+            .to_string_lossy()
+            .into_owned()
     }
 
     /// 会话文件 `file` 在临时 home 里的路径
@@ -557,7 +569,10 @@ impl Fixture {
                 text = text.replace(&form, token);
             }
         }
-        let text = unify_separators_after_tokens(&text);
+        // 项目目录换回夹具里的写法（见 `native_dir`；只有 Windows 上不同）
+        let probe = serde_json::to_string(&self.native_dir("/w/x")).unwrap();
+        let text = text.replace(probe.trim_end_matches("x\""), "\"<PROJECTS>");
+        let text = unify_separators_after_tokens(&text).replace("<PROJECTS>", "/w/");
         // 运行时刻不固定的字段换成固定值；时间占位值同样是合法的 RFC 3339 字符串
         let volatile_ms = regex::Regex::new(r#""durationMs":\d+"#).unwrap();
         let text = volatile_ms.replace_all(&text, r#""durationMs":0"#);
@@ -603,11 +618,11 @@ fn path_forms(dir: &Path) -> Vec<String> {
     forms
 }
 
-/// `<HOME>` / `<CONFIG>` 之后到字符串结束的路径里，把 JSON 转义的 `\\` 换成 `/`（Windows）
+/// `<HOME>` / `<CONFIG>` / `<PROJECTS>` 之后到字符串结束的路径里，把 JSON 转义的 `\\` 换成 `/`（Windows）
 fn unify_separators_after_tokens(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(start) = ["<HOME>", "<CONFIG>"]
+    while let Some(start) = ["<HOME>", "<CONFIG>", "<PROJECTS>"]
         .iter()
         .filter_map(|token| rest.find(token).map(|at| (at, token.len())))
         .min()
