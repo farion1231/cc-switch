@@ -6367,6 +6367,11 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn agy_update_windows_command_fits_cmd_limit_and_targets_platform_manifest() {
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "amd64",
+            "aarch64" => "arm64",
+            _ => return,
+        };
         let launcher = Path::new(r"C:\Users\a-long-user-name\AppData\Local\agy\bin\agy.exe");
         let curl = Path::new(r"C:\Windows\System32\curl.exe");
         let command = agy_update_windows_command(launcher, curl).unwrap();
@@ -6390,9 +6395,8 @@ mod tests {
         )
         .unwrap();
         assert!(script.contains(&format!(
-            "{}/manifests/windows_{}.json",
+            "{}/manifests/windows_{arch}.json",
             super::super::tool_version::AGY_UPDATER_BASE_URL,
-            if cfg!(target_arch = "aarch64") { "arm64" } else { "amd64" }
         )));
         assert!(script.contains(r"C:\Users\a-long-user-name\AppData\Local\agy\bin\agy.exe"));
     }
