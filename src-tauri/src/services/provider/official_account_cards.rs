@@ -343,7 +343,7 @@ pub(crate) fn sync_app_cards(
 }
 
 /// The app's unbound official card (native login), created from the seed when none exists.
-fn native_login_card(
+pub(crate) fn native_login_card(
     db: &Database,
     app: &AppType,
     providers: &mut indexmap::IndexMap<String, Provider>,
@@ -455,6 +455,107 @@ pub(crate) fn release_hidden_current(
         native.id
     );
     Ok(true)
+}
+
+/// Aligns Antigravity's direct pointer with `current_account_id` when direct mode is active
+/// and no third-party gateway is in use.
+///
+/// - `None` or dangling direct pointer: align to the target official card.
+/// - Bound official card for a different account: align to the target official card.
+/// - Unbound native-login official card: only migrate when `adopt_unbound` is true (explicit
+///   import or newly completed sign-in), so passive refreshes and account switches preserve a
+///   deliberate native-login choice.
+/// - Proxy mode, active gateway, third-party card, or empty `current_account_id`: no-op.
+///
+/// When `preferred_card_id` names a card bound to `current_account_id`, that card is chosen
+/// first (e.g. opening a terminal from a specific bound card); otherwise the canonical card ID
+/// is preferred before falling back to any matching bound card.
+///
+/// Callers hold the agy switch lock. Returns whether the direct pointer changed.
+pub(crate) fn reconcile_agy_official_current(
+    db: &Database,
+    current_account_id: Option<&str>,
+    preferred_card_id: Option<&str>,
+    adopt_unbound: bool,
+) -> Result<bool, AppError> {
+    let Some(account_id) = current_account_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    else {
+        return Ok(false);
+    };
+    let app = AppType::Agy;
+    crate::mode::operation::settle(db, app.as_str())?;
+    if crate::mode::current::is_proxy(&app) || crate::agy_config::live_gateway_enabled() {
+        return Ok(false);
+    }
+    let providers = db.get_provider_rows(&app)?.readable;
+    let direct_id =
+        crate::mode::current::provider_for(db, &app, crate::mode::current::Purpose::Direct)?;
+    if let Some(card) = direct_id.as_deref().and_then(|id| providers.get(id)) {
+        if !agy_direct::is_official(card) {
+            return Ok(false);
+        }
+        match bound_official_account_id(&app, card) {
+            Some(bound)
+                if bound == account_id
+                    && preferred_card_id.is_none_or(|preferred| preferred == card.id) =>
+            {
+                return Ok(false);
+            }
+            Some(_) => {}
+            None if !adopt_unbound => return Ok(false),
+            None => {}
+        }
+    }
+    let matches_account =
+        |card: &&Provider| bound_official_account_id(&app, card).as_deref() == Some(account_id);
+    let canonical_id = official_account_card_id(&app, account_id);
+    let Some(target) = preferred_card_id
+        .and_then(|id| providers.get(id))
+        .filter(matches_account)
+        .or_else(|| providers.get(&canonical_id).filter(matches_account))
+        .or_else(|| providers.values().find(matches_account))
+    else {
+        return Ok(false);
+    };
+    if direct_id.as_deref() == Some(target.id.as_str()) {
+        return Ok(false);
+    }
+    let store = crate::live::engine::DeviceStore::for_device();
+    crate::mode::operation::commit_target(
+        db,
+        &store,
+        app.as_str(),
+        &crate::mode::state::PendingTarget::pointer(Some(target.id.clone())),
+    )?;
+    log::info!(
+        "[OfficialAccountCards] Antigravity 直连指针对齐到当前登录账号卡 {}",
+        target.id
+    );
+    Ok(true)
+}
+
+/// Acquires the Antigravity switch lock and aligns the direct pointer to `account_id`
+/// without displacing a deliberate unbound native-login card (`adopt_unbound = false`).
+pub(crate) async fn sync_agy_official_current_for_account(
+    state: &AppState,
+    account_id: &str,
+    preferred_card_id: Option<&str>,
+) -> Result<bool, AppError> {
+    let guard = state
+        .proxy_service
+        .lock_switch_for_app(AppType::Agy.as_str())
+        .await;
+    let db = state.db.clone();
+    let account_id = account_id.to_owned();
+    let preferred_card_id = preferred_card_id.map(str::to_owned);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        reconcile_agy_official_current(&db, Some(&account_id), preferred_card_id.as_deref(), false)
+    })
+    .await
+    .map_err(|e| AppError::Message(format!("同步 Antigravity 直连指针任务失败: {e}")))?
 }
 
 /// Caller holds the app switch lock through credential removal and deletion of the returned rows.
@@ -914,5 +1015,158 @@ mod tests {
             visible[&id].meta.as_ref().unwrap().custom_endpoints.len(),
             1
         );
+    }
+
+    #[test]
+    #[serial]
+    fn reconcile_agy_official_current_aligns_only_in_direct_non_gateway_mode() {
+        let (_home, _env, state) = test_state();
+        let app = AppType::Agy;
+        let accounts = [entry("alice", "Alice"), entry("bob", "Bob")];
+        sync_app_cards(&state.db, &app, &accounts).unwrap();
+        let alice_id = official_account_card_id(&app, "alice");
+        let bob_id = official_account_card_id(&app, "bob");
+        let store = crate::live::engine::DeviceStore::for_device();
+        let current_id = || {
+            crate::mode::current::direct_provider(&state.db, &app)
+                .unwrap()
+                .map(|card| card.id)
+        };
+
+        // None current_account_id is a no-op.
+        assert!(!reconcile_agy_official_current(&state.db, None, None, false).unwrap());
+        assert_eq!(current_id(), None);
+
+        // Initial direct == None without gateway aligns to canonical signed-in account card.
+        assert!(reconcile_agy_official_current(&state.db, Some("alice"), None, false).unwrap());
+        assert_eq!(current_id().as_deref(), Some(alice_id.as_str()));
+
+        // Dangling direct pointer aligns to canonical signed-in account card.
+        crate::mode::operation::commit_target(
+            &state.db,
+            &store,
+            app.as_str(),
+            &crate::mode::state::PendingTarget::pointer(Some("deleted-card".into())),
+        )
+        .unwrap();
+        assert!(reconcile_agy_official_current(&state.db, Some("alice"), None, false).unwrap());
+        assert_eq!(current_id().as_deref(), Some(alice_id.as_str()));
+
+        // External switch to another account updates the direct pointer.
+        assert!(reconcile_agy_official_current(&state.db, Some("bob"), None, false).unwrap());
+        assert_eq!(current_id().as_deref(), Some(bob_id.as_str()));
+
+        // preferred_card_id selects a second card bound to the same account over canonical ID.
+        let mut custom_alice =
+            build_official_card(&app, "custom-alice".into(), Some(&accounts[0]), 99, 0);
+        custom_alice.name = "Custom Alice".into();
+        state.db.save_provider(&app, &custom_alice).unwrap();
+        assert!(reconcile_agy_official_current(
+            &state.db,
+            Some("alice"),
+            Some("custom-alice"),
+            false
+        )
+        .unwrap());
+        assert_eq!(current_id().as_deref(), Some("custom-alice"));
+
+        // Unbound native card stays when adopt_unbound == false (P2-2 regression guard),
+        // and migrates when adopt_unbound == true.
+        let mut native = Provider::with_id(
+            "agy-official".into(),
+            "Antigravity".into(),
+            json!({"env":{},"config":{}}),
+            None,
+        );
+        native.category = Some("official".into());
+        state.db.save_provider(&app, &native).unwrap();
+        crate::mode::operation::commit_target(
+            &state.db,
+            &store,
+            app.as_str(),
+            &crate::mode::state::PendingTarget::pointer(Some(native.id.clone())),
+        )
+        .unwrap();
+        assert!(!reconcile_agy_official_current(&state.db, Some("alice"), None, false).unwrap());
+        assert_eq!(current_id().as_deref(), Some("agy-official"));
+
+        // Unbound native card + active gateway keeps both pointer and gateway intact (P2-1 guard).
+        let gateway = crate::agy_config::gateway_config_path();
+        std::fs::create_dir_all(gateway.parent().unwrap()).unwrap();
+        std::fs::write(&gateway, r#"{"gateway":{"enabled":true}}"#).unwrap();
+        assert!(!reconcile_agy_official_current(&state.db, Some("bob"), None, true).unwrap());
+        assert_eq!(current_id().as_deref(), Some("agy-official"));
+        assert!(crate::agy_config::live_gateway_enabled());
+        std::fs::write(&gateway, r#"{"gateway":{"enabled":false}}"#).unwrap();
+
+        // Explicit import/sign-in migrates unbound native card when gateway is disabled.
+        assert!(reconcile_agy_official_current(&state.db, Some("alice"), None, true).unwrap());
+        assert_eq!(current_id().as_deref(), Some(alice_id.as_str()));
+
+        // Active gateway blocks reconciliation on bound cards too.
+        std::fs::write(&gateway, r#"{"gateway":{"enabled":true}}"#).unwrap();
+        assert!(!reconcile_agy_official_current(&state.db, Some("bob"), None, true).unwrap());
+        assert_eq!(current_id().as_deref(), Some(alice_id.as_str()));
+        assert!(crate::agy_config::live_gateway_enabled());
+        std::fs::write(&gateway, r#"{"gateway":{"enabled":false}}"#).unwrap();
+
+        // Proxy mode blocks reconciliation.
+        crate::mode::state::update(&store, |live| {
+            let entry = live.apps.entry(app.as_str().into()).or_default();
+            entry.mode = Some(crate::mode::state::Mode::Proxy);
+            entry.attached = true;
+            entry.proxy_route = Some(alice_id.clone());
+        })
+        .unwrap();
+        assert!(!reconcile_agy_official_current(&state.db, Some("bob"), None, true).unwrap());
+        assert_eq!(current_id().as_deref(), Some(alice_id.as_str()));
+        crate::mode::state::update(&store, |live| {
+            live.apps.remove(app.as_str());
+        })
+        .unwrap();
+
+        // Third-party direct card is never overwritten.
+        let relay = Provider::with_id(
+            "relay".into(),
+            "Relay".into(),
+            json!({"env":{"GEMINI_API_KEY":"fixture","GOOGLE_GEMINI_BASE_URL":"https://example.test"},"config":{}}),
+            None,
+        );
+        state.db.save_provider(&app, &relay).unwrap();
+        crate::mode::operation::commit_target(
+            &state.db,
+            &store,
+            app.as_str(),
+            &crate::mode::state::PendingTarget::pointer(Some(relay.id.clone())),
+        )
+        .unwrap();
+        assert!(!reconcile_agy_official_current(&state.db, Some("bob"), None, true).unwrap());
+        assert_eq!(current_id().as_deref(), Some("relay"));
+
+        // Async wrapper aligns None pointer and preserves deliberate unbound native card.
+        crate::settings::set_current_provider(&app, None).unwrap();
+        state.db.set_current_provider(&app, "nonexistent").unwrap();
+        assert!(
+            tauri::async_runtime::block_on(sync_agy_official_current_for_account(
+                &state, "alice", None
+            ))
+            .unwrap()
+        );
+        assert_eq!(current_id().as_deref(), Some(alice_id.as_str()));
+
+        crate::mode::operation::commit_target(
+            &state.db,
+            &store,
+            app.as_str(),
+            &crate::mode::state::PendingTarget::pointer(Some(native.id.clone())),
+        )
+        .unwrap();
+        assert!(
+            !tauri::async_runtime::block_on(sync_agy_official_current_for_account(
+                &state, "bob", None
+            ))
+            .unwrap()
+        );
+        assert_eq!(current_id().as_deref(), Some("agy-official"));
     }
 }

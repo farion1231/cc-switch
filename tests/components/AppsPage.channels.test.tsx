@@ -482,7 +482,7 @@ describe("AppsPage installation channels", () => {
       const codex = card("Codex");
       await userEvent.click(
         await codex.findByRole("button", {
-          name: "appsPage.otherInstalls",
+          name: "appsPage.otherInstallsUpdatable",
         }),
       );
       const details = within(
@@ -514,7 +514,7 @@ describe("AppsPage installation channels", () => {
     }
     await userEvent.click(
       await card("Codex").findByRole("button", {
-        name: "appsPage.otherInstalls",
+        name: "appsPage.otherInstallsUpdatable",
       }),
     );
     const codexDetails = within(
@@ -1009,7 +1009,9 @@ describe("AppsPage installation channels", () => {
     const app = card("OpenCode");
     const user = userEvent.setup();
     await user.click(
-      app.getByRole("button", { name: "appsPage.otherInstalls" }),
+      await app.findByRole("button", {
+        name: "appsPage.otherInstallsUpdatable",
+      }),
     );
     expect(await app.findByText("appsPage.newVersion")).toBeInTheDocument();
     const picker = await app.findByRole("combobox", {
@@ -1363,11 +1365,11 @@ describe("AppsPage installation channels", () => {
       pi: [5, 5, 5],
       mcode: [2, 2, 2],
       kimi: [5, 5, 5],
-      dsh: [5, 5, 5],
+      dsh: [6, 6, 6],
       agy: [3, 2, 2],
       omp: [5, 5, 2],
       codebuddy: [6, 6, 5],
-      copilot: [7, 7, 6],
+      copilot: [7, 7, 7],
       qoder: [6, 6, qoderWindowsCount],
       qodercn: [5, 5, qoderWindowsCount],
       workbuddy: [0, 0, 0],
@@ -1505,9 +1507,11 @@ describe("AppsPage installation channels", () => {
               const action =
                 channel.name === "GitHub Releases"
                   ? "installReleasePage"
-                  : ["ChatGPT Desktop", "Antigravity Desktop"].includes(
-                        channel.name,
-                      )
+                  : [
+                        "ChatGPT Desktop",
+                        "Antigravity Desktop",
+                        "DeepSeek Harness Desktop",
+                      ].includes(channel.name)
                     ? "installDownloadPage"
                     : "installDownload";
               const openGuide = dialog.getByRole("button", {

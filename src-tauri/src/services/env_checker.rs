@@ -67,7 +67,7 @@ fn matches_env_keyword(name: &str, keywords: &[EnvKeyword]) -> bool {
     })
 }
 
-/// Check system environment variables (Windows Registry or Unix env)
+/// Check system environment variables (Windows Registry)
 #[cfg(target_os = "windows")]
 fn check_system_env(keywords: &[EnvKeyword]) -> Result<Vec<EnvConflict>, String> {
     let mut conflicts = Vec::new();

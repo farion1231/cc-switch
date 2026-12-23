@@ -1,7 +1,7 @@
 //! Skills 命令层
 //!
 //! v3.10.0+ 统一管理架构：
-//! - 支持三应用开关（Claude/Codex/Gemini）
+//! - 支持多应用启用开关（覆盖所有支持 Skills 的应用）
 //! - SSOT 存储在 ~/.cc-switch/skills/
 
 use super::run_db_task;
@@ -94,6 +94,27 @@ pub async fn uninstall_skill_unified(
 ) -> Result<SkillUninstallResult, String> {
     run_db_task(&app_state, move |state| {
         SkillService::uninstall(&state.db, &id).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// 列出主副本已经不在的 Skill（记录还在），返回 ID
+#[tauri::command]
+pub async fn get_missing_skills(app_state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    run_db_task(&app_state, |state| {
+        SkillService::list_missing(&state.db).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// 只移除主副本已经不在的 Skill 记录，返回实际移除的 ID
+#[tauri::command]
+pub async fn remove_missing_skills(
+    ids: Vec<String>,
+    app_state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    run_db_task(&app_state, move |state| {
+        SkillService::remove_missing(&state.db, &ids).map_err(|e| e.to_string())
     })
     .await
 }
@@ -268,12 +289,8 @@ pub async fn open_skill_dir(handle: AppHandle, directory: String) -> Result<bool
 
 /// 搜索 skills.sh 公共目录
 #[tauri::command]
-pub async fn search_skills_sh(
-    query: String,
-    limit: usize,
-    offset: usize,
-) -> Result<SkillsShSearchResult, String> {
-    SkillService::search_skills_sh(&query, limit, offset)
+pub async fn search_skills_sh(query: String, limit: usize) -> Result<SkillsShSearchResult, String> {
+    SkillService::search_skills_sh(&query, limit)
         .await
         .map_err(|e| e.to_string())
 }

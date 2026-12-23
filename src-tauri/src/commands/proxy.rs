@@ -131,7 +131,7 @@ pub fn take_startup_attach_failures() -> Vec<crate::mode::controller::StartupAtt
 }
 
 /// 设置里在路由和 Stack 之间换的时候：处于另一种模式（`stack` 为真是 Stack 模式）的
-/// Claude Code、Codex 先退回直连。返回退回直连的应用。
+/// Stack 支持应用（`Claude`、`Codex`、`Agy`、`ClaudeDesktop`）先退回直连。返回退回直连的应用。
 #[tauri::command]
 pub async fn exit_proxy_apps_in_mode(
     state: tauri::State<'_, AppState>,
@@ -195,6 +195,18 @@ pub async fn set_proxy_stack_member(
     result
 }
 
+/// Claude Code 聚合模式：一次保存四档绑定，跟客户端契约同一次操作落定。
+#[tauri::command]
+pub async fn set_proxy_stack_role_bindings(
+    state: tauri::State<'_, AppState>,
+    app_type: String,
+    bindings: crate::mode::state::StackRoleBindings,
+) -> Result<(), crate::mode::controller::StackWriteError> {
+    let app = require_proxy_app(&app_type)
+        .map_err(crate::mode::controller::StackWriteError::unchanged)?;
+    crate::mode::controller::set_stack_role_bindings(state.inner(), &app, bindings).await
+}
+
 /// Codex 聚合的模型被别的模型目录挡住时，改用 CC Switch 生成的目录（去掉指向别的文件的
 /// `model_catalog_json`）。返回之后还剩的提示。
 #[tauri::command]
@@ -224,9 +236,9 @@ pub async fn get_global_proxy_config(
 
 /// 更新全局代理配置
 ///
-/// 更新统一的全局配置字段，四行镜像写，各应用自己的重试和超时不碰。设置页的按钮写着
+/// 更新统一的全局配置字段，五行镜像写，各应用自己的重试和超时不碰。设置页的按钮写着
 /// 「保存并重启服务」：服务在跑时地址或端口变了就重启、再按新地址重写接上路由的客户端
-/// （含 Claude Desktop 的模型映射卡），日志开关实时生效；只写库的话服务还在旧端口上听、
+/// （含 Claude Desktop 的路由模式），日志开关实时生效；只写库的话服务还在旧端口上听、
 /// 客户端也还指着旧端口。
 #[tauri::command]
 pub async fn update_global_proxy_config(

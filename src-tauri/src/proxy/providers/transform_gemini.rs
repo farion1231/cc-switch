@@ -390,7 +390,7 @@ enum RequestedThinking {
 
 /// 目标模型用哪种参数控制思考。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum GeminiThinkingControl {
+pub(crate) enum GeminiThinkingControl {
     /// Gemini 2.5：`thinkingBudget`。`off` 是关思考时发的值。
     Budget { off: i64 },
     /// Gemini 3 及以后：`thinkingLevel`。`minimal` / `medium` 表示是否收这一档。
@@ -496,7 +496,7 @@ fn requested_thinking(body: &Value) -> Option<RequestedThinking> {
 
 /// 按模型名判断思考参数（规则见 [`build_thinking_config`]）。带厂商前缀的名字
 /// （`models/gemini-2.5-pro`、`google/gemini-3-flash-preview`）按最后一段判断。
-fn gemini_thinking_control(model: &str) -> Option<GeminiThinkingControl> {
+pub(crate) fn gemini_thinking_control(model: &str) -> Option<GeminiThinkingControl> {
     const NON_CHAT: [&str; 7] = [
         "image",
         "tts",
@@ -653,6 +653,10 @@ fn convert_messages_to_contents(
                             .is_some_and(|parts| {
                                 parts.iter().any(|part| part.get("functionCall").is_some())
                             })
+                        && assistant_text_matches_shadow_parts(
+                            message.get("content"),
+                            &effective_shadow_turns[*index].assistant_content,
+                        )
                 });
             let tool_use_match_index = find_matching_shadow_turn_for_assistant_message(
                 message.get("content"),
@@ -821,7 +825,7 @@ fn coalesce_split_tool_result_messages(messages: &[Value]) -> std::borrow::Cow<'
     }
 }
 
-fn has_function_call(content: &Value) -> bool {
+pub(crate) fn has_function_call(content: &Value) -> bool {
     content
         .get("parts")
         .and_then(Value::as_array)
@@ -870,6 +874,30 @@ fn find_matching_shadow_turn_for_assistant_message(
     })
 }
 
+// Positional replay restores metadata such as thought signatures from the shadow
+// parts, so the visible text must match; otherwise an unrelated turn would replace
+// the client's actual message text.
+fn assistant_text_matches_shadow_parts(content: Option<&Value>, shadow_content: &Value) -> bool {
+    let Some(parts) = stored_parts(shadow_content) else {
+        return true;
+    };
+    let message_texts: Vec<&str> = match content {
+        Some(Value::String(text)) => vec![text.as_str()],
+        Some(Value::Array(blocks)) => blocks
+            .iter()
+            .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+            .filter_map(|block| block.get("text").and_then(Value::as_str))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let shadow_texts: Vec<&str> = parts
+        .iter()
+        .filter(|part| part.get("thought").and_then(Value::as_bool) != Some(true))
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .collect();
+    message_texts == shadow_texts
+}
+
 fn extract_assistant_tool_use_keys(content: Option<&Value>) -> (HashSet<String>, HashSet<String>) {
     let mut tool_use_ids = HashSet::new();
     let mut tool_use_names = HashSet::new();
@@ -903,14 +931,14 @@ fn extract_assistant_tool_use_keys(content: Option<&Value>) -> (HashSet<String>,
     (tool_use_ids, tool_use_names)
 }
 
-fn normalize_tool_name(name: &str) -> &str {
+pub(crate) fn normalize_tool_name(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
 }
 
 /// Splits a user turn that mixes `functionResponse` parts with other parts
 /// into (function responses, everything else), keeping the relative order
 /// within each group. Returns `None` when no split is needed.
-fn split_function_response_parts(parts: &[Value]) -> Option<(Vec<Value>, Vec<Value>)> {
+pub(crate) fn split_function_response_parts(parts: &[Value]) -> Option<(Vec<Value>, Vec<Value>)> {
     let is_function_response = |part: &Value| part.get("functionResponse").is_some();
     if !parts.iter().any(is_function_response) || parts.iter().all(is_function_response) {
         return None;
@@ -1129,7 +1157,7 @@ fn normalize_tool_result_response(content: Option<&Value>) -> Value {
     }
 }
 
-fn plan_gemini_tool_result(content: Option<&Value>) -> (Value, Vec<Value>) {
+pub(crate) fn plan_gemini_tool_result(content: Option<&Value>) -> (Value, Vec<Value>) {
     let Some(content) = content else {
         return (normalize_tool_result_response(None), Vec::new());
     };
@@ -1164,7 +1192,7 @@ fn plan_gemini_tool_result(content: Option<&Value>) -> (Value, Vec<Value>) {
 /// Fill the first unsigned function call of each step in the current turn.
 /// The documented placeholder lets Gemini accept rebuilt history whose original
 /// signature is unavailable, for example after a proxy restart.
-fn fill_skip_thought_signatures(contents: &mut [Value]) -> usize {
+pub(crate) fn fill_skip_thought_signatures(contents: &mut [Value]) -> usize {
     let mut filled = 0;
     for content in contents {
         if content.get("role").and_then(Value::as_str) != Some("model") {
@@ -1203,7 +1231,7 @@ fn fill_skip_thought_signatures(contents: &mut [Value]) -> usize {
     filled
 }
 
-fn is_gemini_3_series(model: &str) -> bool {
+pub(crate) fn is_gemini_3_series(model: &str) -> bool {
     let normalized = model.trim().to_ascii_lowercase();
     normalized.starts_with("gemini-3")
         || normalized
@@ -1212,7 +1240,7 @@ fn is_gemini_3_series(model: &str) -> bool {
             .is_some_and(|tail| tail.starts_with("gemini-3"))
 }
 
-fn gemini_part_from_chat_image(part: &Value) -> Option<Value> {
+pub(crate) fn gemini_part_from_chat_image(part: &Value) -> Option<Value> {
     let image_url = part
         .pointer("/image_url/url")
         .and_then(Value::as_str)
@@ -1239,7 +1267,7 @@ fn gemini_part_from_chat_image(part: &Value) -> Option<Value> {
     None
 }
 
-fn stored_parts(content: &Value) -> Option<&[Value]> {
+pub(crate) fn stored_parts(content: &Value) -> Option<&[Value]> {
     content
         .get("parts")
         .and_then(|value| value.as_array())
@@ -1247,7 +1275,7 @@ fn stored_parts(content: &Value) -> Option<&[Value]> {
         .map(Vec::as_slice)
 }
 
-fn shadow_parts(content: &Value) -> Option<Vec<Value>> {
+pub(crate) fn shadow_parts(content: &Value) -> Option<Vec<Value>> {
     let mut parts = stored_parts(content)?.to_vec();
     // Strip synthesized ids before these parts are replayed into a Gemini
     // request body. The shadow store records the Anthropic-facing id so that
@@ -1446,7 +1474,7 @@ pub fn rectify_tool_call_args(
     true
 }
 
-fn merge_tool_names_from_shadow(
+pub(crate) fn merge_tool_names_from_shadow(
     turn: &GeminiAssistantTurn,
     tool_name_by_id: &mut HashMap<String, String>,
 ) {
@@ -1461,7 +1489,7 @@ fn merge_tool_names_from_shadow(
     }
 }
 
-fn build_tool_name_map_from_shadow_turns(
+pub(crate) fn build_tool_name_map_from_shadow_turns(
     shadow_turns: &[GeminiAssistantTurn],
 ) -> HashMap<String, String> {
     let mut tool_name_by_id = HashMap::new();
@@ -1471,7 +1499,7 @@ fn build_tool_name_map_from_shadow_turns(
     tool_name_by_id
 }
 
-fn build_thought_signature_map_from_shadow_turns(
+pub(crate) fn build_thought_signature_map_from_shadow_turns(
     shadow_turns: &[GeminiAssistantTurn],
 ) -> HashMap<String, String> {
     let mut thought_signature_by_id = HashMap::new();
@@ -1481,7 +1509,7 @@ fn build_thought_signature_map_from_shadow_turns(
     thought_signature_by_id
 }
 
-fn merge_thought_signatures_from_shadow(
+pub(crate) fn merge_thought_signatures_from_shadow(
     turn: &GeminiAssistantTurn,
     thought_signature_by_id: &mut HashMap<String, String>,
 ) {
@@ -1494,7 +1522,10 @@ fn merge_thought_signatures_from_shadow(
     }
 }
 
-fn merge_tool_names_from_parts(parts: &[Value], tool_name_by_id: &mut HashMap<String, String>) {
+pub(crate) fn merge_tool_names_from_parts(
+    parts: &[Value],
+    tool_name_by_id: &mut HashMap<String, String>,
+) {
     for part in parts {
         let Some(function_call) = part.get("functionCall") else {
             continue;
@@ -1511,7 +1542,7 @@ fn merge_tool_names_from_parts(parts: &[Value], tool_name_by_id: &mut HashMap<St
     }
 }
 
-fn extract_tool_call_meta(parts: &[Value]) -> Vec<GeminiToolCallMeta> {
+pub(crate) fn extract_tool_call_meta(parts: &[Value]) -> Vec<GeminiToolCallMeta> {
     parts
         .iter()
         .filter_map(|part| {

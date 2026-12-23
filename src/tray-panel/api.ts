@@ -58,6 +58,8 @@ export interface PanelQuota {
   resetCredits: number | null;
   /** 百分比是否按「已用」展示 */
   showsUsed?: boolean;
+  /** 是否隐藏时间进度基准线和悬停提示（设置里关闭了「显示额度消耗节奏」时为 true） */
+  hidePace?: boolean;
   /** 本份额度数据的查询时间戳（Unix 毫秒），用于把时间进度锚定到查询时刻 */
   queriedAt?: number | null;
 }
