@@ -12,8 +12,8 @@ const STANDARD_OMO_PLUGIN_PREFIXES: [&str; 2] = ["oh-my-openagent", "oh-my-openc
 const SLIM_OMO_PLUGIN_PREFIXES: [&str; 1] = ["oh-my-opencode-slim"];
 #[cfg(windows)]
 const WINDOWS_DESKTOP_EXES: &[&str] = &["opencode-desktop.exe", "OpenCode.exe"];
-#[cfg(windows)]
-const WINDOWS_DESKTOP_DIRS: &[&str] = &["ai.opencode.desktop", "@opencode-aidesktop"];
+#[cfg(any(windows, test))]
+pub(crate) const WINDOWS_DESKTOP_DIRS: &[&str] = &["ai.opencode.desktop", "@opencode-aidesktop"];
 fn opencode_config_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
@@ -978,16 +978,22 @@ fn is_windows_opencode_desktop_exe(exe: &Path) -> bool {
         || parent.join("WebView2Loader.dll").is_file()
 }
 
+/// 找 Windows 上的桌面版主程序；卸载注册表里同名的 winget 独立 CLI 不算。
+#[cfg(windows)]
+pub(crate) fn detect_windows_desktop() -> Option<crate::desktop_app::DetectedApp> {
+    crate::desktop_app::detect_windows_candidates_matching(
+        "OpenCode",
+        WINDOWS_DESKTOP_EXES,
+        WINDOWS_DESKTOP_DIRS,
+        is_windows_opencode_desktop_exe,
+    )
+}
+
 /// 探测当前平台上的 OpenCode Desktop 安装位置与版本（仅查本机，不联网）。
 fn detect_current_platform_desktop() -> Option<crate::desktop_app::DetectedApp> {
     #[cfg(windows)]
     {
-        let (exe, version) = crate::desktop_app::detect_windows_candidates_matching(
-            "OpenCode",
-            WINDOWS_DESKTOP_EXES,
-            WINDOWS_DESKTOP_DIRS,
-            is_windows_opencode_desktop_exe,
-        )?;
+        let (exe, version) = detect_windows_desktop()?;
         let version = version.or_else(|| {
             let dir = exe.parent()?;
             read_sidecar_version_file(dir)

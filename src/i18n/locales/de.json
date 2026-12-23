@@ -175,8 +175,10 @@
     "stackReselectHint": "Wählen Sie das aggregierte Modell im Modellwähler erneut aus, sobald CC Switch die Client-Konfiguration neu schreibt",
     "stackPartial": "Teilweise geschrieben; wird bei der nächsten Änderung oder beim Neustart von CC Switch abgeschlossen",
     "stackFailed": "Aggregierte Modelle konnten nicht gespeichert werden: {{error}}",
+    "roleBindingsSaved": "Modellzuordnungen gespeichert",
+    "roleBindingsFailed": "Modellzuordnungen konnten nicht gespeichert werden: {{error}}",
     "stackDefaultCannotRemove": "Der Standardanbieter kann nicht entfernt werden; legen Sie zuerst einen anderen Anbieter als Standard fest",
-    "stackDefaultHint": "Dies ist der Standardanbieter: Das erste Modell in seiner Liste übernimmt den Start und die Hintergrundaufgaben von Claude Code",
+    "stackDefaultHint": "Dies ist der Standardanbieter: Claude Code startet mit dem ersten Modell in seiner Liste",
     "officialModelsBundled": "Die offizielle Modellliste ist noch nicht verfügbar, daher wird vorerst die integrierte Liste von Codex verwendet; kontospezifische Modelle fehlen möglicherweise",
     "officialModelsUnavailable": "Aggregierte Modelle sind derzeit nicht verfügbar: Die Codex-Modellliste kann nicht gelesen werden",
     "officialModelsOutdated": "Codex auf diesem Computer ist zu alt, um die vollständige offizielle Modellliste abzurufen: Aktualisieren Sie Codex (einschließlich der CLI) auf die neueste Version",
@@ -258,6 +260,7 @@
       "agyBindingMissing": "Das mit dieser Karte verknüpfte Antigravity-Konto fehlt auf diesem Computer. Füge es unter „Konten“ hinzu oder verwende für diesen Start die aktuelle agy-Anmeldung.",
       "agyUseCurrentLogin": "Aktuelle agy-Anmeldung für diesen Start verwenden",
       "agySwitchBody": "Vor dem Öffnen wechselt die Anmeldung von agy zu {{account}}; danach gestartete agy-Sitzungen verwenden dieses Konto.",
+      "isolationBodyAgy": "Dieses Terminal verwendet dauerhaft „{{name}}“, ohne den aktiven Anbieter zu wechseln. agy speichert Berechtigungen für diese Karte separat und fragt bei anderswo erlaubten Aktionen eventuell erneut nach.",
       "isolationBodyCopilot": "copilot startet in diesem Terminal mit --model auf das erste Modell von „{{name}}“, nur für diese Sitzung. Endpunkt und Schlüssel stammen aus der providers.json von Copilot, daher können andere Terminals es ebenfalls mit /model auswählen."
     },
     "name": "Name",
@@ -489,8 +492,7 @@
       "migrationFinished": "{{count}} alte Sitzungen migriert. Starten Sie Codex neu, um sie fortzusetzen.",
       "migrationFailed": "Alte Sitzungen konnten nicht migriert werden: {{error}}. CC Switch versucht es beim nächsten Start erneut."
     },
-    "agyRestartRequired": "Gewechselt. Neu gestartete agy-Sitzungen nutzen es sofort; starten Sie die Antigravity-Desktop-App neu, damit es dort wirksam wird",
-    "opencodeDesktopRestartHint": "Neu gestartete OpenCode-CLI-Sitzungen nutzen es sofort; starten Sie OpenCode Desktop neu, damit es dort wirksam wird"
+    "agyRestartRequired": "Gewechselt. Neu gestartete agy-Sitzungen nutzen es sofort; starten Sie die Antigravity-Desktop-App neu, damit es dort wirksam wird"
   },
   "confirm": {
     "deleteProvider": "Anbieter löschen",
@@ -563,20 +565,21 @@
       "trayStyleMenu": "Menü",
       "trayStyleHelp": "Was sich beim Klick auf das Tray-Symbol öffnet (unter Windows öffnet ein Linksklick immer das Hauptfenster und ein Rechtsklick den gewählten Stil). Panel: der aktive Anbieter, das Kontingent und die Nutzung jeder App, mit Suche und Wechsel. Menü: das native Systemmenü. Wirkt sofort.",
       "minimizeToTrayHelp": "Wenn aktiviert, blendet die Schließen-Schaltfläche das Fenster nur aus und CC Switch läuft weiter im System-Tray (der Lightweight-Modus befindet sich im Tray-Menü). Wenn deaktiviert, beendet die Schließen-Schaltfläche die App.",
-      "terminalHelp": "Das Terminal, das „Terminal öffnen“ auf Anbieterkarten verwendet. Ist es nicht verfügbar, wird das Standardterminal des Systems verwendet."
+      "terminalHelp": "Das Terminal, das „Terminal öffnen“ auf Anbieterkarten verwendet. Ist es nicht verfügbar, wird das Standardterminal des Systems verwendet.",
+      "confirmDesktopRestartHelp": "Wenn deaktiviert, wird beim Klicken auf „App neu starten“ in Benachrichtigungen kein Bestätigungsdialog angezeigt und laufende Desktop-Apps werden sofort neu gestartet."
     },
     "tabGeneral": "Allgemein",
     "tabAuth": "Autorisierung",
     "tabAdvanced": "Erweitert",
     "tabProxy": "Routing",
     "authCenter": {
-      "description": "Nutzen Sie GitHub-Copilot-, ChatGPT- und xAI-Abonnements als Anbieter. Der Routing-Dienst fügt deren Zugangsdaten ein, daher laufen diese Anbieter im Routing-Modus (außer bei der Bindung an die offizielle Codex-Anmeldung). Antigravity-Konten wechseln die offizielle Anmeldung von agy. Qoder-Konten wechseln die offizielle Anmeldung von Qoder CLI für die auf der Seite „Apps“ gewählte Edition.",
+      "description": "Verwalten Sie OAuth-Abonnements, deren Zugangsdaten vom Routing-Dienst eingefügt werden (GitHub Copilot, ChatGPT und xAI – als Anbieter im Routing-Modus genutzt, außer bei der Bindung an die offizielle Codex-Anmeldung), den offiziellen Multi-Konten-Wechsel für Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy und Qoder (für die auf der Seite „Apps“ gewählte Edition) sowie die offizielle Anmeldung für DeepSeek Harness (Einzelkonto).",
       "beta": "Beta"
     },
     "advanced": {
       "configDir": {
         "title": "Konfigurationsverzeichnis",
-        "description": "Speicherpfade für die Konfigurationen von Claude, Codex und Gemini verwalten"
+        "description": "Speicherpfade für die Konfigurationen unterstützter Apps verwalten"
       },
       "proxy": {
         "title": "Lokales Routing",
@@ -1016,6 +1019,7 @@
     "silentStartupDescription": "Im Hintergrund starten, ohne das Hauptfenster anzuzeigen",
     "autoLaunchFailed": "Autostart konnte nicht eingerichtet werden",
     "minimizeToTray": "Beim Schließen in den Tray minimieren",
+    "confirmDesktopRestart": "Vor dem Neustart von Desktop-Apps bestätigen",
     "minimizeToTrayDescription": "Wenn aktiviert, blendet die Schließen-Schaltfläche das Fenster im System-Tray aus, andernfalls wird die App direkt beendet.",
     "useAppWindowControls": "Fenstersteuerung der App aktivieren",
     "useAppWindowControlsDescription": "Integrierte Schaltflächen zum Minimieren, Maximieren/Wiederherstellen und Schließen in der Kopfzeile der App verwenden.",
@@ -1696,6 +1700,7 @@
     "mcodeDeleteHint": "In MiniMax Code löschen",
     "codebuddyDeleteHint": "Verwalten Sie diese Sitzung in CodeBuddy: Hintergrundaufgaben, Teammitglieder und der Dateiverlauf verweisen auf ihr Transkript",
     "zcodeDeleteHint": "Löschen Sie diese Sitzung in ZCode, damit Verlauf und Nutzungsdaten konsistent bleiben",
+    "openclawDeleteHint": "Löschen Sie diese Sitzung in OpenClaw, damit Datenbank und Archive konsistent bleiben",
     "groupMeta": "{{count}} Sitzungen · {{time}}",
     "bucketToday": "Heute",
     "bucketYesterday": "Gestern",
@@ -1840,6 +1845,7 @@
         "slashCommand": "{{command}} ausgeführt",
         "subAgent": "Subagent {{name}}",
         "goal": "Ziel · {{status}}",
+        "coldStorage": "Von OpenClaw archiviert. Bitte in OpenClaw ansehen",
         "goalPlain": "Ziel",
         "goalStatus": {
           "active": "Aktiv",
@@ -1934,6 +1940,8 @@
     "billingMultiplier": "Kostenfaktor des Anbieters",
     "billingMultiplierHelp": "Der Referenzpreis jedes Modells dieses Anbieters wird mit diesem Wert multipliziert, um die Kosten von Anfragen über das lokale Routing zu schätzen. 0,5 bedeutet halber Preis; leer lassen für 1×. Gilt nur für künftige Anfragen; im Direktmodus (Routing aus) wird aus Sitzungsprotokollen importierte Nutzung weiter mit 1× gezählt.",
     "billingMultiplierInvalid": "Gib eine Zahl von 0 bis 1000 ein oder lass das Feld für 1× leer.",
+    "peakPricing": "DeepSeek-Spitzenzeitpreise",
+    "peakPricingHelp": "Aktivieren, wenn dieser Anbieter für DeepSeek-Modelle getrennte Preise für Haupt- und Nebenzeit berechnet; in der Hauptzeit ist der Preis doppelt so hoch. Bei DeepSeek selbst gilt die Hauptzeit montags bis freitags von 9:00–12:00 und 14:00–18:00 Uhr Pekinger Zeit, außer an chinesischen Feiertagen; für Anbieter mit bekannten anderen Zeiten gelten deren eigene. Wirkt im Direkt- und im Routing-Modus und nur für künftige Anfragen. Standardmäßig aktiviert bei Anbietern, die nachweislich so abrechnen, etwa DeepSeek, OpenCode Go und Ollama Cloud.",
     "nativeConfig": {
       "title": "Konfigurationsdatei {{path}} (nur dieser Anbieter)",
       "hint": "Zeigt den Teil der Datei, der zu diesem Anbieter gehört, im eigenen Format der App und schreibt ihn beim Speichern dorthin. Globale Einstellungen wie das Standardmodell sind hier nicht enthalten. Hier eingegebene Kommentare werden nicht gespeichert.",
@@ -2591,6 +2599,7 @@
       "codingPlan": "Coding Plan",
       "agentPlan": "Agent Plan",
       "tokenPlan": "Token Plan",
+      "tokenPass": "Token Pass",
       "enterpriseLite": "Enterprise Lite",
       "enterprisePro": "Enterprise Pro",
       "stepPlan": "Step Plan",
@@ -2756,6 +2765,10 @@
     "longContext": "Langer Kontext",
     "longContextRate": "Eingabe und Cache ×2, Ausgabe ×1,5",
     "longContextHint": "Die Eingabe dieser Anfrage (inklusive Cache) lag über 272K Token und wurde zum Langkontext-Preis abgerechnet",
+    "peakPrice": "Hauptzeitpreis",
+    "offPeakPrice": "Nebenzeitpreis",
+    "pricePeriod": "Preiszeitraum",
+    "peakPriceHint": "In der Hauptzeit ist der Preis doppelt so hoch wie in der Nebenzeit; maßgeblich ist der Beginn der Anfrage",
     "requestDetail": "Anfragedetails",
     "requestNotFound": "Anfrage nicht gefunden",
     "requestLoadFailed": "Anfragedetails konnten nicht geladen werden",
@@ -3153,7 +3166,7 @@
   "errors": {
     "usage_query_failed": "Nutzungsabfrage fehlgeschlagen",
     "configLoadFailedTitle": "Konfiguration konnte nicht geladen werden",
-    "configLoadFailedMessage": "Konfigurationsdatei konnte nicht gelesen werden:\n{{path}}\n\nFehlerdetails:\n{{detail}}\n\nBitte prüfen Sie, ob das JSON gültig ist, oder stellen Sie eine Sicherungsdatei (z. B. config.json.bak) im selben Verzeichnis wieder her.\n\nDie App wird beendet, damit Sie das beheben können.",
+    "configLoadFailedMessage": "Konfigurationsdatei konnte nicht gelesen werden:\n{{path}}\n\nFehlerdetails:\n{{detail}}\n\nBitte prüfen Sie die Datei und die Berechtigungen oder stellen Sie eine Sicherung aus dem Ordner „backups“ im selben Verzeichnis wieder her.\n\nDie App wird beendet, damit Sie das beheben können.",
     "frontendCrashTitle": "In der Oberfläche ist etwas schiefgelaufen",
     "frontendCrashMessage": "Es wurde versucht, den Fehler in das Diagnoseprotokoll der Anwendung zu schreiben. Laden Sie die Oberfläche neu und hängen Sie das Protokoll an, wenn Sie ein Issue eröffnen und das Problem weiterbesteht.",
     "reloadInterface": "Oberfläche neu laden"
@@ -4181,6 +4194,7 @@
         "daemon": "CLI: Codex erneut zu öffnen genügt nicht; der Hintergrund-Daemon muss neu gestartet werden.",
         "others": "Desktop-App: Beenden Sie sie vollständig und öffnen Sie sie erneut (⌘Q unter macOS; das Fenster zu schließen genügt nicht). Editor-Erweiterungen: Öffnen Sie das Editor-Fenster erneut.",
         "restart": "Codex-Daemon neu starten",
+        "restartDesktop": "Codex-Desktop neu starten",
         "confirmTitle": "Codex-Daemon neu starten?",
         "confirmMessage": "Alle Codex-Sitzungen in Ihren Terminals teilen sich diesen Daemon, daher werden laufende Aufgaben unterbrochen. Öffnen Sie Codex danach erneut, um das aktuelle Konto und die Modellliste zu laden.",
         "confirm": "Neu starten",
@@ -4654,7 +4668,7 @@
     "visibleHelp": "Wenn ausgeschaltet, erscheint die App nicht mehr in der Seitenleiste, im Tray-Menü, in den App-Spalten von MCP / Skills oder in den App-Auswahlen bei Prompts und Sitzungen. Sie wird nur ausgeblendet: Ihre Anbieter, MCP-Server und anderen Einstellungen bleiben erhalten, und ihre eigenen Konfigurationsdateien bleiben unberührt.",
     "desktopHelp": "Unter „Installieren“ finden Sie die verfügbaren Installationsmethoden für Claude Desktop. CC Switch verbindet sich über die Konfigurationsdatei mit der App.",
     "workbuddyHelp": "WorkBuddy ist eine Desktop-App und kann hier nicht installiert oder aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über die Konfigurationsdatei der gewählten Edition (~/.workbuddy/models.json oder ~/.workbuddy-ai/models.json).",
-    "agyDesktopHelp": "Antigravity Desktop aktualisiert sich selbst und kann hier weder installiert noch deinstalliert werden. Es teilt MCP, Skills und Prompts unter ~/.gemini/config mit der Antigravity CLI und nutzt denselben Antigravity-Eintrag in der Seitenleiste, den der Schalter in der Zeile „Antigravity“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
+    "agyDesktopHelp": "Antigravity Desktop aktualisiert sich selbst und kann hier weder installiert noch deinstalliert werden. Es teilt MCP, Skills und Prompts unter ~/.gemini/config mit der Antigravity CLI und nutzt denselben Antigravity-Eintrag in der Seitenleiste, den der Schalter in der Zeile „Antigravity CLI“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
     "dshDesktopHelp": "DeepSeek Harness Desktop aktualisiert sich selbst (zusammen mit der enthaltenen dsh-CLI) und kann hier weder installiert noch deinstalliert werden. Es teilt Konfiguration, MCP, Skills und Prompts unter ~/.dsh mit der DeepSeek Harness CLI und nutzt denselben DeepSeek-Harness-Eintrag in der Seitenleiste, den der Schalter in der Zeile „DeepSeek Harness“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
     "opencodeDesktopHelp": "OpenCode Desktop aktualisiert sich selbst (zusammen mit der enthaltenen opencode-cli) und kann hier weder installiert noch deinstalliert werden. Es teilt Konfiguration, MCP, Skills und Prompts unter ~/.config/opencode mit der OpenCode CLI und nutzt denselben OpenCode-Eintrag in der Seitenleiste, den der Schalter in der Zeile „OpenCode“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
     "zcodeHelp": "ZCode ist eine Desktop-App und kann hier nicht installiert oder aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über ihre Konfigurationsdatei (~/.zcode/v2/provider_config.json).",
@@ -4663,6 +4677,7 @@
     "desktopNotConnected": "Nicht verbunden",
     "newVersion": "{{version}} verfügbar",
     "notDetected": "Nicht erkannt",
+    "manageInstallations": "Verwalten",
     "cliVersionChoice": "CLI-Version",
     "cliChoiceTerminalNote": "Gilt nur für interne Aufrufe von CC Switch; beeinflusst „Terminal öffnen“ nicht",
     "cliUsingAutomatic": "Automatisch: {{channel}}",
@@ -4676,6 +4691,7 @@
     "cliDisabled": "Deaktiviert",
     "cliPreferred": "Standard",
     "cliPreferenceFailed": "CLI-Einstellung konnte nicht gespeichert werden",
+    "inspectInstallations": "Installationen anzeigen",
     "updateTarget": "Updateziel",
     "desktopSelfUpdates": "Aktualisierung in der Desktop-App",
     "repairInstallation": "Reparieren",
@@ -4691,7 +4707,10 @@
     "updateNeedsNode": "{{version}} erfordert Node {{required}}, diese Installation läuft aber mit Node {{current}}. Aktualisieren Sie zuerst Node.",
     "toolQueued": "In der Warteschlange, wartet auf eine andere App",
     "toolElapsed": "{{time}} vergangen",
-    "wslFlag": "Flag"
+    "wslFlag": "Flag",
+    "otherInstalls": "{{count}} weitere Installation(en)",
+    "otherInstallsUpdatable": "{{count}} weitere Installation(en), {{updatable}} aktualisierbar",
+    "installsFound": "{{count}} Installationen gefunden"
   },
   "appPage": {
     "moreActions": "Weitere Aktionen für {{name}}",
@@ -4704,7 +4723,16 @@
     "openclawConfig": "Konfiguration",
     "memory": "Memory",
     "webUi": "Web UI",
-    "viewUsage": "Nutzung dieser App ansehen"
+    "viewUsage": "Nutzung dieser App ansehen",
+    "desktopApp": {
+      "restartApp": "App neu starten",
+      "restarted": "{{name}} wurde neu gestartet",
+      "restartFailed": "{{name}} konnte nicht neu gestartet werden: {{error}}",
+      "confirmRestartTitle": "{{name}} neu starten?",
+      "confirmRestartMessage": "Das Schließen von {{name}} unterbricht laufende Aufgaben. Jetzt fortfahren und neu starten?",
+      "confirmRestart": "Neu starten",
+      "dontAskAgain": "Nicht erneut fragen"
+    }
   },
   "mode": {
     "tabsLabel": "Verbindungsmodus",
@@ -4739,6 +4767,14 @@
       "autoReviewUnavailable": "Das ausgewählte Modell ist nicht mehr in der Aggregation (der Anbieter wurde entfernt oder veröffentlicht es nicht mehr), daher verwenden Genehmigungen vorerst den Standard-Prüfer. Es kehrt zurück, sobald Sie es erneut hinzufügen.",
       "saveFailed": "Speichern fehlgeschlagen: {{error}}"
     },
+    "roleBindingsTitle": "Modellzuordnungen",
+    "roleBindingsLead": "Wählen Sie für jede Modellstufe von Claude Code ein Modell. Mit „Standard“ markierte Stufen folgen dem Standardanbieter.",
+    "roleBindingDefault": "Standard verwenden",
+    "roleBindingDefaultModel": "{{model}} (Standard)",
+    "roleBindingsReset": "Alle auf Standard zurücksetzen",
+    "roleBindingInvalidTag": "Nicht verfügbar",
+    "roleBindingInvalid": "Dieses Modell ist nicht mehr in der Aggregation. Wählen Sie ein anderes oder kehren Sie zum Standard zurück.",
+    "roleBindingsUnavailable": "Die Liste der aggregierten Modelle ist derzeit nicht verfügbar. Versuchen Sie es in Kürze erneut.",
     "queueMoved": "{{name}} an Position {{position}} verschoben.",
     "status": {
       "directLead": "Direkt ist aktiv · verbunden mit",
@@ -5311,6 +5347,7 @@
       "installedMany": "{{count}} Skills installiert und in {{apps}} aktiviert",
       "enableFailed": "Aktivieren in {{apps}} fehlgeschlagen; in der Liste markiert",
       "uninstalledMany": "{{count}} Skills deinstalliert",
+      "missingRemoved": "Entfernte Skill-Einträge: {{count}}",
       "backupAt": "Gesichert unter {{path}}",
       "copiedName": "{{name}} kopiert",
       "openDirFailed": "Der Ordner konnte nicht geöffnet werden",
@@ -5381,6 +5418,18 @@
     },
     "restore": {
       "lead": "Wählen Sie eine Sicherung aus, um ihre Dateien wiederherzustellen und sie wieder zur Liste hinzuzufügen, aktiviert in {{apps}} (festgelegt durch „Installieren für“ unter „Entdecken“)."
+    },
+    "missing": {
+      "title": "Bei {{count}} Skills fehlen die Dateien",
+      "body": "Sie wurden möglicherweise außerhalb von CC Switch gelöscht. In der Liste sind nur noch die Einträge übrig.",
+      "review": "Prüfen und entfernen",
+      "badge": "Dateien fehlen",
+      "confirmTitle": "{{count}} Skill-Einträge entfernen?",
+      "confirmTitleOne": "Eintrag für {{name}} entfernen?",
+      "confirmBody": "Es werden nur die Einträge in CC Switch entfernt und defekte Verknüpfungen darauf in deinen Apps bereinigt. Vorhandene Dateien in den App-Ordnern bleiben erhalten, eine Sicherung wird nicht erstellt. Später kannst du die erhaltenen Dateien importieren oder die Skills neu installieren. Falls nur das Laufwerk mit den Skills nicht verbunden ist, brich zuerst ab.",
+      "uninstallNote": "Bei {{count}} davon fehlen die Dateien bereits: Es werden nur die Einträge entfernt, vorhandene Dateien in den App-Ordnern bleiben erhalten.",
+      "confirmButton": "Einträge entfernen",
+      "listAria": "Zu entfernende Einträge"
     },
     "repoFail": {
       "title": "{{count}} Repositories konnten nicht gelesen werden: {{repos}}",

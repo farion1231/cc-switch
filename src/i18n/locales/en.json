@@ -175,8 +175,10 @@
     "stackReselectHint": "Whenever CC Switch rewrites the client config, pick the aggregated model again in the model picker",
     "stackPartial": "Partly written; it will be finished on the next change or when CC Switch restarts",
     "stackFailed": "Failed to save aggregated models: {{error}}",
+    "roleBindingsSaved": "Model bindings saved",
+    "roleBindingsFailed": "Failed to save model bindings: {{error}}",
     "stackDefaultCannotRemove": "The default provider cannot be removed; set another provider as the default first",
-    "stackDefaultHint": "This is the default provider: the first model in its list handles Claude Code's startup and background tasks",
+    "stackDefaultHint": "This is the default provider: Claude Code starts with the first model in its list",
     "officialModelsBundled": "The official model list isn't available yet, so Codex's built-in list is used for now and account-specific models may be missing",
     "officialModelsUnavailable": "Aggregated models are unavailable for now: the Codex model list can't be read",
     "officialModelsOutdated": "Codex on this computer is too old to get the full official model list: update Codex (including the CLI) to the latest version",
@@ -258,6 +260,7 @@
       "agyBindingMissing": "The Antigravity account bound to this card is missing on this computer. Add it in Auth Center or use agy's current sign-in for this launch.",
       "agyUseCurrentLogin": "Use agy's current sign-in for this launch",
       "agySwitchBody": "Before opening, agy's sign-in switches to {{account}}, and agy sessions started afterwards use this account.",
+      "isolationBodyAgy": "This terminal stays on “{{name}}” without changing the active provider. agy saves permission rules separately for this card, so it may ask again about actions you’ve allowed elsewhere.",
       "isolationBodyCopilot": "copilot in this terminal starts with --model set to the first model of \"{{name}}\", for this session only. The endpoint and key come from Copilot's providers.json, so other terminals can pick it with /model too."
     },
     "name": "Name",
@@ -489,8 +492,7 @@
       "migrationFinished": "Migrated {{count}} old sessions. Restart Codex to continue them.",
       "migrationFailed": "Failed to migrate old sessions: {{error}}. CC Switch will retry on next launch."
     },
-    "agyRestartRequired": "Switched. New agy sessions use it right away; restart the Antigravity desktop app for it to take effect there",
-    "opencodeDesktopRestartHint": "New OpenCode CLI sessions use it right away; restart OpenCode Desktop for it to take effect there"
+    "agyRestartRequired": "Switched. New agy sessions use it right away; restart the Antigravity desktop app for it to take effect there"
   },
   "confirm": {
     "deleteProvider": "Delete Provider",
@@ -563,20 +565,21 @@
       "trayStyleMenu": "Menu",
       "trayStyleHelp": "What opens when you click the tray icon (on Windows, left-click always opens the main window and right-click opens the selected style). Panel: each app's in-use provider, quota and usage, with search and switching. Menu: the system's native menu. Takes effect right away.",
       "minimizeToTrayHelp": "When on, the close button only hides the window and CC Switch keeps running in the system tray (lightweight mode is in the tray menu). When off, the close button quits.",
-      "terminalHelp": "The terminal used by “Open terminal” on provider cards. If it isn't available, the system default terminal is used."
+      "terminalHelp": "The terminal used by “Open terminal” on provider cards. If it isn't available, the system default terminal is used.",
+      "confirmDesktopRestartHelp": "When disabled, clicking \"Restart app\" in notifications skips the confirmation dialog and restarts running desktop apps immediately."
     },
     "tabGeneral": "General",
     "tabAuth": "Auth",
     "tabAdvanced": "Advanced",
     "tabProxy": "Routing",
     "authCenter": {
-      "description": "Use GitHub Copilot, ChatGPT and xAI subscriptions as providers. The routing service injects their credentials, so these providers run in Routing mode (except Codex's official-login binding). Antigravity accounts switch agy's official sign-in. Qoder accounts switch the Qoder CLI official sign-in for the edition selected on the Apps page.",
+      "description": "Manage OAuth subscriptions injected by the routing service (GitHub Copilot, ChatGPT, and xAI — used as providers in Routing mode, except Codex's official-login binding), official multi-account switching for Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy, and Qoder (for the edition selected on the Apps page), as well as official sign-in for DeepSeek Harness (single account).",
       "beta": "Beta"
     },
     "advanced": {
       "configDir": {
         "title": "Configuration Directory",
-        "description": "Manage storage paths for Claude, Codex and Gemini configurations"
+        "description": "Manage configuration storage paths for supported apps"
       },
       "proxy": {
         "title": "Local Routing",
@@ -1016,6 +1019,7 @@
     "silentStartupDescription": "Start in background mode without showing main window",
     "autoLaunchFailed": "Failed to set auto-launch",
     "minimizeToTray": "Minimize to tray on close",
+    "confirmDesktopRestart": "Confirm before restarting desktop apps",
     "minimizeToTrayDescription": "When checked, clicking the close button will hide to system tray, otherwise the app will exit directly.",
     "useAppWindowControls": "Enable app-level window controls",
     "useAppWindowControlsDescription": "Use built-in minimize, maximize/restore, and close buttons in the app header.",
@@ -1696,6 +1700,7 @@
     "mcodeDeleteHint": "Delete it in MiniMax Code",
     "codebuddyDeleteHint": "Manage this session in CodeBuddy: background jobs, teammates and file history refer to its transcript",
     "zcodeDeleteHint": "Delete this session in ZCode so its history and usage records stay consistent",
+    "openclawDeleteHint": "Delete this session in OpenClaw so its database and archives stay consistent",
     "groupMeta": "{{count}} sessions · {{time}}",
     "bucketToday": "Today",
     "bucketYesterday": "Yesterday",
@@ -1840,6 +1845,7 @@
         "slashCommand": "Ran {{command}}",
         "subAgent": "Subagent {{name}}",
         "goal": "Goal · {{status}}",
+        "coldStorage": "OpenClaw has archived this content. View it in OpenClaw",
         "goalPlain": "Goal",
         "goalStatus": {
           "active": "Active",
@@ -1934,6 +1940,8 @@
     "billingMultiplier": "Provider cost multiplier",
     "billingMultiplierHelp": "Every model's reference price for this provider is multiplied by this value to estimate what requests through local routing cost. 0.5 means half price; leave blank for 1×. Only affects future requests; in direct mode (routing off), usage imported from session logs is still counted at 1×.",
     "billingMultiplierInvalid": "Enter a number from 0 to 1000, or leave blank for 1×.",
+    "peakPricing": "DeepSeek peak pricing",
+    "peakPricingHelp": "Turn on if this provider charges peak and off-peak prices for DeepSeek models; peak prices are twice the off-peak ones. DeepSeek's own peak hours are Monday to Friday, 9:00–12:00 and 14:00–18:00 Beijing time, excluding Chinese public holidays; providers known to use other hours follow their own. Works in both direct and routing modes and only affects future requests. On by default for providers confirmed to charge this way, such as DeepSeek, OpenCode Go and Ollama Cloud.",
     "nativeConfig": {
       "title": "Config file {{path}} (this provider only)",
       "hint": "Shows this provider's part of the file in the app's own format and writes it there on save. Global settings such as the default model are not here. Comments typed here are not saved.",
@@ -2591,6 +2599,7 @@
       "codingPlan": "Coding Plan",
       "agentPlan": "Agent Plan",
       "tokenPlan": "Token Plan",
+      "tokenPass": "Token Pass",
       "enterpriseLite": "Enterprise Lite",
       "enterprisePro": "Enterprise Pro",
       "stepPlan": "Step Plan",
@@ -2756,6 +2765,10 @@
     "longContext": "Long context",
     "longContextRate": "Input and cache ×2, output ×1.5",
     "longContextHint": "This request's input, including cache, exceeded 272K tokens and was billed at long-context rates",
+    "peakPrice": "Peak price",
+    "offPeakPrice": "Off-peak price",
+    "pricePeriod": "Price period",
+    "peakPriceHint": "Peak prices are twice the off-peak ones, based on when the request started",
     "requestDetail": "Request Detail",
     "requestNotFound": "Request not found",
     "requestLoadFailed": "Couldn't load request details",
@@ -3153,7 +3166,7 @@
   "errors": {
     "usage_query_failed": "Usage query failed",
     "configLoadFailedTitle": "Configuration Load Failed",
-    "configLoadFailedMessage": "Unable to read configuration file:\n{{path}}\n\nError details:\n{{detail}}\n\nPlease check if the JSON is valid, or restore from a backup file (e.g., config.json.bak) in the same directory.\n\nThe app will exit so you can fix this.",
+    "configLoadFailedMessage": "Unable to read configuration file:\n{{path}}\n\nError details:\n{{detail}}\n\nPlease check the file and permissions, or restore from a backup in the backups folder in the same directory.\n\nThe app will exit so you can fix this.",
     "frontendCrashTitle": "Something went wrong in the interface",
     "frontendCrashMessage": "An attempt was made to write the error to the application diagnostic log. Reload the interface, and attach the log when opening an issue if the problem continues.",
     "reloadInterface": "Reload interface"
@@ -4181,6 +4194,7 @@
         "daemon": "CLI: reopening codex isn't enough; its background daemon needs a restart.",
         "others": "Desktop app: quit it completely and reopen it (⌘Q on macOS; closing the window isn't enough). Editor extensions: reopen the editor window.",
         "restart": "Restart Codex daemon",
+        "restartDesktop": "Restart Codex desktop",
         "confirmTitle": "Restart the Codex daemon?",
         "confirmMessage": "Every codex session in your terminals shares this daemon, so running tasks will be interrupted. Reopen codex afterwards to load the current account and model list.",
         "confirm": "Restart",
@@ -4654,7 +4668,7 @@
     "visibleHelp": "When off, the app no longer appears in the sidebar, the tray menu, the MCP / Skills app columns, or the app pickers on Prompts and Sessions. It is only hidden: its providers, MCP servers and other settings stay, and its own config files are left untouched.",
     "desktopHelp": "Use Install to see the available methods for Claude Desktop. CC Switch connects to it through its config file.",
     "workbuddyHelp": "WorkBuddy is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through the selected edition's config file (~/.workbuddy/models.json or ~/.workbuddy-ai/models.json).",
-    "agyDesktopHelp": "Antigravity Desktop updates itself and can't be installed or uninstalled here. It shares MCP, Skills, and prompts under ~/.gemini/config with Antigravity CLI, and shares the same Antigravity entry in the sidebar, which the switch on the Antigravity row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
+    "agyDesktopHelp": "Antigravity Desktop updates itself and can't be installed or uninstalled here. It shares MCP, Skills, and prompts under ~/.gemini/config with Antigravity CLI, and shares the same Antigravity entry in the sidebar, which the switch on the Antigravity CLI row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
     "dshDesktopHelp": "DeepSeek Harness Desktop updates itself (along with its bundled dsh CLI) and can't be installed or uninstalled here. It shares configuration, MCP, Skills, and prompts under ~/.dsh with DeepSeek Harness CLI, and shares the same DeepSeek Harness entry in the sidebar, which the switch on the DeepSeek Harness row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
     "opencodeDesktopHelp": "OpenCode Desktop updates itself (along with its bundled opencode-cli) and can't be installed or uninstalled here. It shares configuration, MCP, Skills, and prompts under ~/.config/opencode with OpenCode CLI, and shares the same OpenCode entry in the sidebar, which the switch on the OpenCode row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
     "zcodeHelp": "ZCode is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.zcode/v2/provider_config.json).",
@@ -4663,6 +4677,7 @@
     "desktopNotConnected": "Not connected",
     "newVersion": "{{version}} available",
     "notDetected": "Not detected",
+    "manageInstallations": "Manage",
     "cliVersionChoice": "CLI version",
     "cliChoiceTerminalNote": "Applies to CC Switch calls only; does not affect Open Terminal",
     "cliUsingAutomatic": "Auto uses {{channel}}",
@@ -4676,6 +4691,7 @@
     "cliDisabled": "Disabled",
     "cliPreferred": "Default",
     "cliPreferenceFailed": "Could not save the CLI preference",
+    "inspectInstallations": "View installations",
     "updateTarget": "Update target",
     "desktopSelfUpdates": "Updates in the desktop app",
     "repairInstallation": "Repair",
@@ -4691,7 +4707,10 @@
     "updateNeedsNode": "{{version}} requires Node {{required}}, but this installation runs on Node {{current}}. Upgrade Node first.",
     "toolQueued": "Queued, waiting for another app to finish",
     "toolElapsed": "{{time}} elapsed",
-    "wslFlag": "Flag"
+    "wslFlag": "Flag",
+    "otherInstalls": "{{count}} more install(s)",
+    "otherInstallsUpdatable": "{{count}} more install(s), {{updatable}} can be updated",
+    "installsFound": "{{count}} installs found"
   },
   "appPage": {
     "moreActions": "More actions for {{name}}",
@@ -4704,7 +4723,16 @@
     "openclawConfig": "Config",
     "memory": "Memory",
     "webUi": "Web UI",
-    "viewUsage": "View usage for this app"
+    "viewUsage": "View usage for this app",
+    "desktopApp": {
+      "restartApp": "Restart app",
+      "restarted": "Restarted {{name}}",
+      "restartFailed": "Failed to restart {{name}}: {{error}}",
+      "confirmRestartTitle": "Restart {{name}}?",
+      "confirmRestartMessage": "Closing {{name}} will interrupt any running tasks. Continue and restart it now?",
+      "confirmRestart": "Restart",
+      "dontAskAgain": "Don't ask again"
+    }
   },
   "mode": {
     "tabsLabel": "Connection mode",
@@ -4739,6 +4767,14 @@
       "autoReviewUnavailable": "The selected model is no longer in the aggregation (the provider was removed or stopped publishing it), so approvals use the default reviewer for now. It comes back once you add it again.",
       "saveFailed": "Failed to save: {{error}}"
     },
+    "roleBindingsTitle": "Model bindings",
+    "roleBindingsLead": "Choose a model for each Claude Code tier. Tiers marked “default” follow the default provider.",
+    "roleBindingDefault": "Follow default",
+    "roleBindingDefaultModel": "{{model}} (default)",
+    "roleBindingsReset": "Reset all to default",
+    "roleBindingInvalidTag": "Unavailable",
+    "roleBindingInvalid": "This model is no longer in aggregation. Choose another one or go back to the default.",
+    "roleBindingsUnavailable": "The aggregated model list is unavailable. Try again shortly.",
     "queueMoved": "{{name}} moved to position {{position}}.",
     "status": {
       "directLead": "Direct is active · connected to",
@@ -5311,6 +5347,7 @@
       "installedMany": "Installed {{count}} Skills and enabled them in {{apps}}",
       "enableFailed": "Couldn't enable in {{apps}}; marked in the list",
       "uninstalledMany": "Uninstalled {{count}} Skills",
+      "missingRemoved": "Skill records removed: {{count}}",
       "backupAt": "Backed up to {{path}}",
       "copiedName": "Copied {{name}}",
       "openDirFailed": "Couldn't open the folder",
@@ -5381,6 +5418,18 @@
     },
     "restore": {
       "lead": "Pick a backup to restore its files and add it back to the list, enabled in {{apps}} (set by “Install to” in Discover)."
+    },
+    "missing": {
+      "title": "Files are missing for {{count}} Skills",
+      "body": "They may have been deleted outside CC Switch. Only the records are left in the list.",
+      "review": "Review and remove",
+      "badge": "Files missing",
+      "confirmTitle": "Remove {{count}} Skill records?",
+      "confirmTitleOne": "Remove the record for {{name}}?",
+      "confirmBody": "This removes only the records in CC Switch and cleans up broken links to them in your apps. Actual files in app folders are kept, and no backup is made. Later you can import the files that were kept, or reinstall. If the disk that stores your Skills just isn't connected, cancel first.",
+      "uninstallNote": "Files are already missing for {{count}} of them: only their records are removed, and actual files in app folders are kept.",
+      "confirmButton": "Remove records",
+      "listAria": "Records to remove"
     },
     "repoFail": {
       "title": "Couldn't read {{count}} repositories: {{repos}}",

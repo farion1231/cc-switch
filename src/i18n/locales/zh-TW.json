@@ -175,8 +175,10 @@
     "stackReselectHint": "CC Switch 每次改寫用戶端設定後，如果模型選擇器裡選的是聚合的模型，需要重新選一次",
     "stackPartial": "已部分寫入，將在下次操作或重新啟動 CC Switch 時補完",
     "stackFailed": "聚合的模型儲存失敗：{{error}}",
+    "roleBindingsSaved": "模型綁定已儲存",
+    "roleBindingsFailed": "模型綁定儲存失敗：{{error}}",
     "stackDefaultCannotRemove": "預設供應商不能移除，請先把別的供應商設為預設",
-    "stackDefaultHint": "它是預設供應商：列表裡的第一個模型負責 Claude Code 啟動和背景任務",
+    "stackDefaultHint": "它是預設供應商：Claude Code 啟動時使用列表裡的第一個模型",
     "officialModelsBundled": "官方模型列表暫未取得，暫用 Codex 內建列表，可能缺少帳號專屬模型",
     "officialModelsUnavailable": "聚合的模型暫不可用：讀取不到 Codex 模型列表",
     "officialModelsOutdated": "本機 Codex 版本過舊，無法取得完整的官方模型列表：請把 Codex（包括命令列）升級到最新版",
@@ -258,6 +260,7 @@
       "agyBindingMissing": "這張卡片綁定的 Antigravity 帳號不在本機。你可以在授權中心新增該帳號，或本次使用 agy 目前的登入帳號。",
       "agyUseCurrentLogin": "本次使用 agy 目前的登入帳號",
       "agySwitchBody": "開啟前把 agy 的登入切換到 {{account}}，之後新開的 agy 都用這個帳號。",
+      "isolationBodyAgy": "這個終端機固定使用「{{name}}」，不會切換目前的供應商。agy 會為這張卡片單獨儲存權限規則，在其他地方已允許的操作可能會再次要求確認。",
       "isolationBodyCopilot": "這個終端機裡的 copilot 以 --model 選中「{{name}}」的第一個模型，只對這次工作階段生效；位址和 Key 讀自 Copilot 的 providers.json，在別的終端機裡也能用 /model 選到它。"
     },
     "name": "名稱",
@@ -489,8 +492,7 @@
       "migrationFinished": "已遷入 {{count}} 個舊會話，重新啟動 Codex 後即可繼續",
       "migrationFailed": "遷入舊會話失敗：{{error}}。下次啟動 CC Switch 會自動重試"
     },
-    "agyRestartRequired": "切換成功。新開的 agy 立即生效，Antigravity 桌面版重新啟動後生效",
-    "opencodeDesktopRestartHint": "新開的 OpenCode CLI 立即生效；OpenCode Desktop 需重新啟動後生效"
+    "agyRestartRequired": "切換成功。新開的 agy 立即生效，Antigravity 桌面版重新啟動後生效"
   },
   "confirm": {
     "deleteProvider": "刪除供應商",
@@ -563,20 +565,21 @@
       "trayStyleMenu": "選單",
       "trayStyleHelp": "點系統匣圖示時彈出什麼（Windows 上左鍵一律開啟主視窗，右鍵彈出所選樣式）。面板：各應用使用中的供應商、額度與用量，可以搜尋、切換。選單：系統原生選單。切換後立即生效。",
       "minimizeToTrayHelp": "開啟時，點關閉按鈕只隱藏視窗，CC Switch 留在系統匣裡繼續執行（輕量模式在系統匣選單裡）；關閉時點關閉按鈕直接結束。",
-      "terminalHelp": "點供應商卡片上的「開啟終端機」時用哪個終端機。選的終端機無法使用時，改用系統預設終端機。"
+      "terminalHelp": "點供應商卡片上的「開啟終端機」時用哪個終端機。選的終端機無法使用時，改用系統預設終端機。",
+      "confirmDesktopRestartHelp": "關閉後，點擊提示中的「重啟應用」將略過確認對話框並直接重啟正在執行的桌面應用。"
     },
     "tabGeneral": "通用",
     "tabAuth": "驗證",
     "tabAdvanced": "進階",
     "tabProxy": "路由",
     "authCenter": {
-      "description": "把 GitHub Copilot、ChatGPT、xAI 訂閱當作供應商用。憑證由路由服務注入，相關供應商要在路由模式下使用（Codex 官方登入綁定除外）。Antigravity 帳號用來切換 agy 的官方登入。Qoder 帳號用來切換 Qoder CLI 的官方登入，管理的是「應用」頁所選的版本。",
+      "description": "管理用於路由注入的 OAuth 訂閱帳號（GitHub Copilot、ChatGPT、xAI，相關供應商需在路由模式下使用，Codex 官方登入綁定除外），Claude、Kimi Code、Antigravity、WorkBuddy、CodeBuddy 與 Qoder 的官方多帳號切換（Qoder 管理的是「應用」頁所選的版本），以及 DeepSeek Harness 的官方登入（單帳號）。",
       "beta": "Beta"
     },
     "advanced": {
       "configDir": {
         "title": "設定檔目錄",
-        "description": "管理 Claude、Codex 和 Gemini 的設定儲存路徑"
+        "description": "管理受支援應用的設定儲存路徑"
       },
       "proxy": {
         "title": "本地路由",
@@ -1016,6 +1019,7 @@
     "silentStartupDescription": "程式啟動時不顯示主視窗，僅在系統匣執行",
     "autoLaunchFailed": "設定開機自動啟動失敗",
     "minimizeToTray": "關閉時最小化至系統匣",
+    "confirmDesktopRestart": "重啟桌面應用前確認",
     "minimizeToTrayDescription": "勾選後點擊關閉按鈕會隱藏至系統匣，取消則直接退出應用程式。",
     "useAppWindowControls": "啟用應用程式等級視窗按鈕",
     "useAppWindowControlsDescription": "開啟後使用應用程式自建的最小化、最大化/還原、關閉按鈕；關閉後沿用系統視窗模式。",
@@ -1695,6 +1699,7 @@
     "mcodeDeleteHint": "請在 MiniMax Code 中刪除",
     "codebuddyDeleteHint": "請在 CodeBuddy 中管理此會話：背景任務、團隊成員和檔案歷史都引用它的記錄",
     "zcodeDeleteHint": "請在 ZCode 中刪除此會話，以保持會話歷史和用量記錄一致",
+    "openclawDeleteHint": "請在 OpenClaw 中刪除此會話，以保持它的資料庫和封存一致",
     "agyDeleteHint": "請在 Antigravity 中刪除工作階段，以同步清理執行狀態",
     "groupMeta": "{{count}} 個工作階段 · {{time}}",
     "bucketToday": "今天",
@@ -1840,6 +1845,7 @@
         "slashCommand": "執行了 {{command}}",
         "subAgent": "子代理 {{name}}",
         "goal": "目標 · {{status}}",
+        "coldStorage": "對話內容已被 OpenClaw 封存，請在 OpenClaw 中檢視",
         "goalPlain": "目標",
         "goalStatus": {
           "active": "進行中",
@@ -1934,6 +1940,8 @@
     "billingMultiplier": "供應商費用倍率",
     "billingMultiplierHelp": "該供應商所有模型的參考價都乘以這個值，用來估算經本機路由的請求花了多少錢。0.5 即半價，留空為 1 倍。只影響之後的請求；不開路由（直連）時從會話記錄匯入的用量仍按 1 倍統計。",
     "billingMultiplierInvalid": "請輸入 0 到 1000 的數字，或留空使用 1 倍。",
+    "peakPricing": "DeepSeek 尖離峰計價",
+    "peakPricingHelp": "供應商的 DeepSeek 模型分尖峰、離峰兩檔價時開啟，尖峰時段的單價是離峰時段的 2 倍。官方的尖峰時段是北京時間週一至週五 9:00–12:00、14:00–18:00，中國法定節假日除外；時段不同的供應商，已知的按它自己的算。直連和路由都生效，只影響之後的請求。DeepSeek 官方、OpenCode Go、Ollama Cloud 等已確認分尖峰離峰的供應商預設開啟。",
     "nativeConfig": {
       "title": "設定檔 {{path}}（只顯示這一家）",
       "hint": "按應用自己的格式顯示這一家在檔案裡的部分，儲存後寫進這個檔案；預設模型等全域設定不在這裡。在這裡寫的註解不會儲存。",
@@ -2591,6 +2599,7 @@
       "codingPlan": "Coding Plan",
       "agentPlan": "Agent Plan",
       "tokenPlan": "Token Plan",
+      "tokenPass": "Token Pass",
       "enterpriseLite": "企業 Lite",
       "enterprisePro": "企業 Pro",
       "stepPlan": "Step Plan",
@@ -2756,6 +2765,10 @@
     "longContext": "長上下文",
     "longContextRate": "輸入、快取 ×2，輸出 ×1.5",
     "longContextHint": "這次請求的輸入（含快取）超過 272K token，按長上下文價計費",
+    "peakPrice": "尖峰時段價",
+    "offPeakPrice": "離峰時段價",
+    "pricePeriod": "計費時段",
+    "peakPriceHint": "尖峰時段的單價是離峰時段的 2 倍，按請求開始的時間算",
     "requestDetail": "請求詳情",
     "requestNotFound": "請求未找到",
     "requestLoadFailed": "請求詳情載入失敗",
@@ -3153,7 +3166,7 @@
   "errors": {
     "usage_query_failed": "用量查詢失敗",
     "configLoadFailedTitle": "設定載入失敗",
-    "configLoadFailedMessage": "無法讀取設定檔：\n{{path}}\n\n錯誤詳情：\n{{detail}}\n\n請手動檢查 JSON 是否有效，或從同目錄的備份檔案（如 config.json.bak）還原。\n\n應用程式將退出以便您進行修復。",
+    "configLoadFailedMessage": "無法讀取設定檔：\n{{path}}\n\n錯誤詳情：\n{{detail}}\n\n請檢查檔案或權限，或從同目錄的 backups 備份資料夾中還原。\n\n應用程式將退出以便您進行修復。",
     "frontendCrashTitle": "介面遇到了問題",
     "frontendCrashMessage": "已嘗試將錯誤資訊寫入應用程式診斷日誌。請重新載入介面；如果問題持續，請在提交 Issue 時附上日誌。",
     "reloadInterface": "重新載入介面"
@@ -4181,6 +4194,7 @@
         "daemon": "命令列：重開 codex 不夠，要重新啟動背景的守護行程。",
         "others": "桌面版：要完全結束再重開（macOS 上按 ⌘Q，只關視窗不行）；編輯器擴充功能要重開編輯器視窗。",
         "restart": "重新啟動 Codex 守護行程",
+        "restartDesktop": "重新啟動 Codex 桌面版",
         "confirmTitle": "重新啟動 Codex 守護行程？",
         "confirmMessage": "所有終端機裡的 codex 共用這個守護行程，正在執行的任務會被中斷。重新啟動後重開 codex，以載入最新的帳號和模型清單。",
         "confirm": "重新啟動",
@@ -4654,7 +4668,7 @@
     "visibleHelp": "關掉後，這個應用不再出現在側欄、系統匣選單、MCP / Skills 的應用欄，以及提示詞和工作階段的應用下拉選單裡。只是不顯示：它的供應商、MCP 等設定都還在，它自己的設定檔也不會被改動。",
     "desktopHelp": "點擊「安裝」查看 Claude Desktop 的可用安裝方式。CC Switch 透過它的設定檔接入。",
     "workbuddyHelp": "WorkBuddy 是桌面應用，不能在這裡安裝或升級，它會自己更新；CC Switch 透過所選版本的設定檔（~/.workbuddy/models.json 或國際版 ~/.workbuddy-ai/models.json）接入。",
-    "agyDesktopHelp": "Antigravity 桌面應用程式會自行更新，無法在這裡安裝或解除安裝；它與 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 與提示詞設定，並在側欄共用同一個 Antigravity 入口，是否顯示由上方 Antigravity 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
+    "agyDesktopHelp": "Antigravity 桌面應用程式會自行更新，無法在這裡安裝或解除安裝；它與 Antigravity CLI 共用 ~/.gemini/config 下的 MCP、Skills 與提示詞設定，並在側欄共用同一個 Antigravity 入口，是否顯示由上方 Antigravity CLI 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
     "dshDesktopHelp": "DeepSeek Harness 桌面應用程式會自行更新（連同其隨附的 dsh 命令列），無法在這裡安裝或解除安裝；它與 DeepSeek Harness CLI 共用 ~/.dsh 下的設定、MCP、Skills 與提示詞，並在側欄共用同一個 DeepSeek Harness 入口，是否顯示由上方 DeepSeek Harness 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
     "opencodeDesktopHelp": "OpenCode 桌面應用程式會自行更新（連同其隨附的 opencode-cli 命令列），無法在這裡安裝或解除安裝；它與 OpenCode CLI 共用 ~/.config/opencode 下的設定、MCP、Skills 與提示詞，並在側欄共用同一個 OpenCode 入口，是否顯示由上方 OpenCode 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
     "zcodeHelp": "ZCode 是桌面應用程式，無法在此安裝或升級，由它自行更新。CC Switch 透過設定檔（~/.zcode/v2/provider_config.json）與它對接。",
@@ -4663,6 +4677,7 @@
     "desktopNotConnected": "未接入",
     "newVersion": "有新版本 {{version}}",
     "notDetected": "未偵測到",
+    "manageInstallations": "管理",
     "cliVersionChoice": "使用版本",
     "cliChoiceTerminalNote": "僅影響 CC Switch 內部呼叫，不影響「開啟終端機」",
     "cliUsingAutomatic": "自動使用 {{channel}}",
@@ -4676,6 +4691,7 @@
     "cliDisabled": "已停用",
     "cliPreferred": "預設",
     "cliPreferenceFailed": "無法儲存 CLI 首選",
+    "inspectInstallations": "查看安裝詳細資料",
     "updateTarget": "更新目標",
     "desktopSelfUpdates": "由桌面應用程式自行更新",
     "repairInstallation": "修復",
@@ -4691,7 +4707,10 @@
     "updateNeedsNode": "新版本 {{version}} 需要 Node {{required}}，這處安裝用的是 Node {{current}}，需要先升級 Node。",
     "toolQueued": "排隊中，等前一個應用完成",
     "toolElapsed": "已用 {{time}}",
-    "wslFlag": "旗標"
+    "wslFlag": "旗標",
+    "otherInstalls": "另有 {{count}} 處安裝",
+    "otherInstallsUpdatable": "另有 {{count}} 處安裝，{{updatable}} 處可更新",
+    "installsFound": "偵測到 {{count}} 處安裝"
   },
   "appPage": {
     "moreActions": "{{name}} 的更多操作",
@@ -4704,7 +4723,16 @@
     "openclawConfig": "設定",
     "memory": "記憶",
     "webUi": "Web UI",
-    "viewUsage": "查看此應用的用量"
+    "viewUsage": "查看此應用的用量",
+    "desktopApp": {
+      "restartApp": "重新啟動應用",
+      "restarted": "已重新啟動 {{name}}",
+      "restartFailed": "重新啟動 {{name}} 失敗：{{error}}",
+      "confirmRestartTitle": "重新啟動 {{name}}？",
+      "confirmRestartMessage": "關閉 {{name}} 會中斷正在執行的任務，是否繼續立即重新啟動？",
+      "confirmRestart": "立即重新啟動",
+      "dontAskAgain": "不再提示"
+    }
   },
   "mode": {
     "tabsLabel": "連線模式",
@@ -4739,6 +4767,14 @@
       "autoReviewUnavailable": "所選模型已不在聚合名單裡（成員被移除或模型不再發布），審批暫時使用預設模型；加回來後自動恢復。",
       "saveFailed": "儲存失敗：{{error}}"
     },
+    "roleBindingsTitle": "模型綁定",
+    "roleBindingsLead": "為 Claude Code 的四個模型檔位分別選擇模型。標示「預設」的會跟隨預設供應商。",
+    "roleBindingDefault": "跟隨預設",
+    "roleBindingDefaultModel": "{{model}}（預設）",
+    "roleBindingsReset": "全部恢復預設",
+    "roleBindingInvalidTag": "已失效",
+    "roleBindingInvalid": "這個模型已不在聚合裡；請重新選擇，或改回預設。",
+    "roleBindingsUnavailable": "暫時無法讀取聚合模型清單，請稍後重試。",
     "queueMoved": "{{name}} 移到第 {{position}} 位。",
     "status": {
       "directLead": "直連生效中 · 直接連線",
@@ -5311,6 +5347,7 @@
       "installedMany": "已安裝 {{count}} 個 Skill，並在 {{apps}} 啟用",
       "enableFailed": "沒能在 {{apps}} 啟用，已在列表裡標出",
       "uninstalledMany": "已解除安裝 {{count}} 個 Skill",
+      "missingRemoved": "已移除 {{count}} 筆 Skill 記錄",
       "backupAt": "備份在 {{path}}",
       "copiedName": "已複製 {{name}}",
       "openDirFailed": "無法開啟資料夾",
@@ -5381,6 +5418,18 @@
     },
     "restore": {
       "lead": "選一個備份，把檔案還原到本機並重新加入列表，並在 {{apps}} 啟用（「探索」裡的「安裝到」決定）。"
+    },
+    "missing": {
+      "title": "{{count}} 個 Skill 的檔案已不在",
+      "body": "檔案可能在 CC Switch 之外被刪除了，清單裡只剩記錄。",
+      "review": "檢視並移除",
+      "badge": "檔案遺失",
+      "confirmTitle": "移除 {{count}} 筆 Skill 記錄？",
+      "confirmTitleOne": "移除 {{name}} 的記錄？",
+      "confirmBody": "只移除 CC Switch 裡的記錄，並清理各應用中指向它們的失效連結。應用目錄裡的實際檔案會保留，移除時不產生備份。之後可以重新匯入保留下來的檔案，或重新安裝。如果只是存放 Skill 的磁碟沒有連接，請先取消。",
+      "uninstallNote": "其中 {{count}} 個的檔案已不在，只移除記錄，應用目錄裡的實際檔案會保留。",
+      "confirmButton": "移除記錄",
+      "listAria": "將要移除的記錄"
     },
     "repoFail": {
       "title": "{{count}} 個倉庫沒有讀到：{{repos}}",

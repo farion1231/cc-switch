@@ -1,9 +1,7 @@
 //! Codex (OpenAI) Provider Adapter
 //!
-//! 仅透传模式，支持直连 OpenAI API
-//!
-//! ## 客户端检测
-//! 支持检测官方 Codex 客户端 (codex_vscode, codex_cli_rs)
+//! 支持 Responses API 透传、协议转换（OpenAI Chat Completions、Anthropic Messages、
+//! Gemini Native）以及 OAuth 适配器。
 
 use super::{AuthInfo, AuthStrategy, ProviderAdapter};
 use crate::codex_config::{
@@ -940,7 +938,8 @@ pub(crate) fn infer_chat_reasoning_config(
 
     // StepFun：官方 reasoning 指南与两站模型页（2026-08-15 盘点）——
     // step-3.5-flash-2603 支持 low/high 两档；step-3.7-flash 支持
-    // low/medium/high 三档（官方默认 medium）；其余 step 模型（含无后缀
+    // low/medium/high 三档（官方默认 medium）；step-5 支持 low..max 五档
+    // （2026-12-18，step-5-preview 的 xhigh/max 由服务端折成 high）；其余 step 模型（含无后缀
     // step-3.5-flash）不暴露 effort。2603 沿用 low_high 收敛映射；
     // 3.7-flash 必须 passthrough——套 low_high 会把 medium 塌成 high，
     // 造出 wire 上无差异的假档位。全系无思考开关（thinking_param 恒 none）。
@@ -948,7 +947,11 @@ pub(crate) fn infer_chat_reasoning_config(
     if haystack.contains("stepfun") || haystack.contains("step-3.5-flash-2603") {
         return Some(CodexChatReasoningConfig {
             supports_thinking: Some(true),
-            supports_effort: Some(model.contains("2603") || model.contains("step-3.7-flash")),
+            supports_effort: Some(
+                model.contains("2603")
+                    || model.contains("step-3.7-flash")
+                    || model.contains("step-5"),
+            ),
             thinking_param: Some("none".to_string()),
             effort_param: Some("reasoning_effort".to_string()),
             effort_value_mode: Some(

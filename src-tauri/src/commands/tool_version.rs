@@ -2713,7 +2713,7 @@ mod tests {
             ));
         }
 
-        // OpenCode Desktop bundled CLI sidecars must never trigger remote update checks.
+        // OpenCode Desktop bundled CLI sidecar must never trigger remote update checks.
         let opencode_desktop_dir = temp.path().join("Programs/@opencode-aidesktop");
         let opencode_sidecar = opencode_desktop_dir.join("resources/opencode-cli.exe");
         std::fs::create_dir_all(opencode_sidecar.parent().unwrap()).unwrap();

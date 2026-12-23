@@ -1195,14 +1195,18 @@ describe("AppsPage concurrent CLI upgrades", () => {
           expect.anything(),
         );
         fireEvent.click(dialog.getByRole("button", { name: "common.close" }));
-        const newPathNodes = await card("Codex").findAllByText(newPath);
-        expect(newPathNodes.length).toBeGreaterThan(0);
-        const newInstallRow = newPathNodes[0].closest("[data-install-row]");
+        if (withDesktop) {
+          fireEvent.click(
+            card("Codex").getByRole("button", {
+              name: "appsPage.otherInstalls",
+            }),
+          );
+        }
         expect(
-          within(
-            (newInstallRow ??
-              newPathNodes[0].closest("[data-tool-row]")) as HTMLElement,
-          ).getByRole("button", {
+          (await card("Codex").findAllByText(newPath)).length,
+        ).toBeGreaterThan(0);
+        expect(
+          card("Codex").getByRole("button", {
             name: "appPage.moreActions",
           }),
         ).toBeInTheDocument();
@@ -1293,7 +1297,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     } finally {
       now.mockRestore();
     }
-    expect(updateButton("Claude Code")).toBeDisabled();
+    await waitFor(() => expect(updateButton("Claude Code")).toBeDisabled());
     expect(updateButton("Claude Code")).toHaveAttribute("aria-busy", "true");
     // 缓存过期，重新挂载时别的工具会重新探测版本；等探测完、按钮出来再点「全部更新」，
     // 不然机器慢时这几行还在加载
@@ -1586,25 +1590,9 @@ describe("AppsPage OpenCode Desktop bundled CLI", () => {
       ).toBeInTheDocument(),
     );
     expect(
-      card("OpenCode").queryByRole("button", {
-        name: /settings\.tool(Update|Install|Uninstall)/,
-      }),
+      card("OpenCode").queryByRole("button", { name: /settings\.toolUpdate/ }),
     ).toBeNull();
-    const desktopSubRow = document.querySelector(
-      '[data-tool-row="opencode"] [data-desktop-subrow="opencode"]',
-    ) as HTMLElement;
-    expect(desktopSubRow).not.toBeNull();
-    expect(
-      within(desktopSubRow).getByRole("button", { name: "OpenCode Desktop" }),
-    ).toBeInTheDocument();
-    expect(
-      within(desktopSubRow).getByText("appsPage.desktopSelfUpdates"),
-    ).toBeInTheDocument();
-    expect(
-      within(desktopSubRow).getByText(
-        "C:/Program Files/OpenCode/opencode-cli.exe",
-      ),
-    ).toBeInTheDocument();
+    expect(card("OpenCode").getByText("OpenCode Desktop")).toBeInTheDocument();
 
     // 「全部更新」只预检其余过期的工具
     fireEvent.click(updateAllButton());

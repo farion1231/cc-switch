@@ -9,6 +9,7 @@ mod headers;
 mod managed_auth;
 mod opencode;
 mod request_body;
+mod request_compression;
 mod response_check;
 mod send;
 
@@ -2342,12 +2343,25 @@ impl RequestForwarder {
             codex_responses_to_chat,
             codex_responses_to_anthropic,
             codex_responses_to_gemini_native,
-        ) && super::providers::strip_codex_openai_only_request_fields(&mut request_body)
-        {
-            log::debug!(
-                "[Codex] Dropped OpenAI-only request fields for a third-party upstream (provider={})",
-                provider.id
-            );
+        ) {
+            if super::providers::strip_codex_openai_only_request_fields(&mut request_body) {
+                log::debug!(
+                    "[Codex] Dropped OpenAI-only request fields for a third-party upstream (provider={})",
+                    provider.id
+                );
+            }
+            // 本地压缩的 `tools: []` + `tool_choice: "auto"` 会被严格的上游拒绝（#10850）。
+            // 官方和 ChatGPT 托管账号不进这里；带工具的请求逐字节不变。
+            if super::providers::is_codex_responses_endpoint(endpoint)
+                && super::providers::codex_compaction::drop_auto_tool_choice_without_tools(
+                    &mut request_body,
+                )
+            {
+                log::debug!(
+                    "[Codex] Dropped tool_choice from a request without tools (provider={})",
+                    provider.id
+                );
+            }
         }
 
         // Stack 请求发往禁用或拒收托管 `web_search` 的原生 Responses 上游时，去掉这个工具，

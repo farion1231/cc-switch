@@ -8,9 +8,6 @@ import type {
 } from "@/lib/api/settings";
 import { providersApi } from "@/lib/api/providers";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
-import { OPENCODE_DESKTOP_STATUS_QUERY_KEY } from "@/utils/opencodeDesktopHint";
-
-export { OPENCODE_DESKTOP_STATUS_QUERY_KEY };
 import { orderAppIds } from "@/config/appConfig";
 import { APP_IDS } from "@/config/appSpecs";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
@@ -345,16 +342,8 @@ export function useAppDisplayOrder(
     data: opencodeDesktopStatus,
     isPending: isOpencodeDesktopStatusPending,
   } = useQuery({
-    queryKey: OPENCODE_DESKTOP_STATUS_QUERY_KEY,
-    queryFn: () =>
-      typeof settingsApi?.getOpencodeDesktopStatus === "function"
-        ? settingsApi.getOpencodeDesktopStatus()
-        : Promise.resolve({
-            supported: false,
-            installed: false,
-            version: null,
-            installPath: null,
-          }),
+    queryKey: ["opencode-desktop-status"],
+    queryFn: () => settingsApi.getOpencodeDesktopStatus(),
     staleTime: 30_000,
     enabled: inTauri,
   });

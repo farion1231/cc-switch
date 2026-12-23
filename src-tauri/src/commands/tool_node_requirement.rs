@@ -14,7 +14,7 @@ pub struct NodeRequirementGap {
     current: String,
 }
 
-/// 升级到 `target` 会不会被 Node 版本挡住。只看 npm 包、且默认那处由 node 运行的安装。
+/// 升级到 `target` 会不会被 Node 版本挡住。只看 npm / pnpm 包、且默认那处由 node 运行的安装。
 pub(super) async fn update_node_gap(
     client: &reqwest::Client,
     tool: &str,
@@ -36,7 +36,7 @@ pub(super) async fn update_node_gap(
     node_gap_for_version(client, package, target, current).await
 }
 
-pub(super) async fn selected_npm_update_node_gap(
+pub(super) async fn selected_node_update_node_gap(
     client: &reqwest::Client,
     tool: &str,
     launcher: PathBuf,
@@ -48,12 +48,9 @@ pub(super) async fn selected_npm_update_node_gap(
     }
     let tool = tool.to_string();
     let (package, current) = tokio::task::spawn_blocking(move || {
-        let (_, manifest) =
-            npm_global_package(&tool, &launcher, &real, cfg!(target_os = "windows"))?;
-        let name = manifest.get("name")?.as_str()?;
-        let package = npm_package_candidates(&tool).find(|candidate| *candidate == name)?;
-        let npm = tool_lifecycle_command::selected_npm_executable(&launcher)?;
-        Some((package, node_version_near(npm.parent()?)?))
+        let (package, bins) = node_managed_install_package_and_bins(&tool, &launcher, &real)?;
+        let refs: Vec<&Path> = bins.iter().map(PathBuf::as_path).collect();
+        Some((package, node_version_near_dirs(&refs)?))
     })
     .await
     .ok()??;
@@ -69,7 +66,7 @@ fn node_gap_error(tool: &str, target: &str, gap: NodeRequirementGap) -> String {
 }
 
 pub(super) async fn ensure_selected_update_node(plan: &ToolUpdatePlan) -> Result<(), String> {
-    if plan.source != "npm" {
+    if !matches!(plan.source.as_str(), "npm" | "pnpm") {
         return Ok(());
     }
     #[cfg(target_os = "windows")]
@@ -84,10 +81,8 @@ pub(super) async fn ensure_selected_update_node(plan: &ToolUpdatePlan) -> Result
         Some(target) => target,
         None => {
             let package = tokio::task::spawn_blocking(move || {
-                let (_, manifest) =
-                    npm_global_package(&tool, &launcher, &real, cfg!(target_os = "windows"))?;
-                let name = manifest.get("name")?.as_str()?;
-                npm_package_candidates(&tool).find(|candidate| *candidate == name)
+                node_managed_install_package_and_bins(&tool, &launcher, &real)
+                    .map(|(package, _)| package)
             })
             .await
             .ok()
@@ -104,7 +99,7 @@ pub(super) async fn ensure_selected_update_node(plan: &ToolUpdatePlan) -> Result
             latest
         }
     };
-    match selected_npm_update_node_gap(
+    match selected_node_update_node_gap(
         &client,
         &plan.tool,
         PathBuf::from(&plan.path),
@@ -161,13 +156,76 @@ pub(super) async fn ensure_update_node(tool: &str) -> Result<(), String> {
     }
 }
 
+fn push_unique_dir(dirs: &mut Vec<PathBuf>, dir: Option<PathBuf>) {
+    if let Some(dir) = dir.filter(|d| !d.as_os_str().is_empty()) {
+        if !dirs.iter().any(|existing| existing == &dir) {
+            dirs.push(dir);
+        }
+    }
+}
+
+/// 校验 `launcher`/`real` 是否归 npm 或 pnpm 全局管理，返回其包名及按执行顺序排列的
+/// `node` 查找目录（先查对应包管理器/入口同级目录，找不到再退回 PATH 默认 `node`）。
+/// Volta（按包绑定 Node）与 Homebrew formula/cask（自管运行时）不走此检查。
+fn node_managed_install_package_and_bins(
+    tool: &str,
+    launcher: &Path,
+    real: &Path,
+) -> Option<(&'static str, Vec<PathBuf>)> {
+    if verified_volta_manager(launcher).is_some() {
+        return None;
+    }
+    #[cfg(not(target_os = "windows"))]
+    if is_brew_managed_path(&real.to_string_lossy()) {
+        return None;
+    }
+    if let Some((_, manifest)) =
+        npm_global_package(tool, launcher, real, cfg!(target_os = "windows"))
+    {
+        let name = manifest.get("name")?.as_str()?;
+        let package = npm_package_candidates(tool).find(|candidate| *candidate == name)?;
+        let mut bins = Vec::new();
+        push_unique_dir(
+            &mut bins,
+            tool_lifecycle_command::selected_npm_executable(launcher)
+                .and_then(|npm| npm.parent().map(Path::to_path_buf)),
+        );
+        push_unique_dir(&mut bins, launcher.parent().map(Path::to_path_buf));
+        return Some((package, bins));
+    }
+    if let Some((pnpm_home, package, _)) = pnpm_global_package(tool, launcher, real) {
+        let mut bins = Vec::new();
+        push_unique_dir(&mut bins, launcher.parent().map(Path::to_path_buf));
+        push_unique_dir(&mut bins, Some(pnpm_home.clone()));
+        push_unique_dir(
+            &mut bins,
+            tool_lifecycle_command::selected_pnpm_executable(&pnpm_home, launcher)
+                .and_then(|pnpm| pnpm.parent().map(Path::to_path_buf)),
+        );
+        return Some((package, bins));
+    }
+    None
+}
+
 /// 升级默认那处时用到的 node 版本：与锚定升级同源，先找安装旁边的 node，再按 PATH 找。
-/// 默认那处不由 node 运行（原生二进制、Homebrew 管、bun）时返回 None。
+/// 默认那处不由 node 运行（原生二进制、Homebrew 管、bun、volta）时返回 None。
 fn update_node_version(tool: &str) -> Option<String> {
     let installs = enumerate_tool_installations(tool);
     let inst = default_install(&installs)?;
+    update_node_version_for_install(tool, inst)
+}
+
+fn update_node_version_for_install(tool: &str, inst: &ToolInstallation) -> Option<String> {
+    if matches!(inst.source.as_str(), "bun" | "volta") {
+        return None;
+    }
+    let launcher = Path::new(&inst.path);
+    if let Some((_, bins)) = node_managed_install_package_and_bins(tool, launcher, &inst.real) {
+        let refs: Vec<&Path> = bins.iter().map(PathBuf::as_path).collect();
+        return node_version_near_dirs(&refs);
+    }
     let real = inst.real.to_string_lossy();
-    if !real.replace('\\', "/").contains("/node_modules/") || inst.source == "bun" {
+    if !real.replace('\\', "/").contains("/node_modules/") {
         return None;
     }
     #[cfg(not(target_os = "windows"))]
@@ -175,16 +233,19 @@ fn update_node_version(tool: &str) -> Option<String> {
         return None;
     }
 
-    node_version_near(Path::new(&inst.path).parent()?)
+    node_version_near(launcher.parent()?)
 }
 
-fn node_version_near(bin: &Path) -> Option<String> {
-    let sibling = bin.join(if cfg!(target_os = "windows") {
+fn resolve_node_executable(bins: &[&Path]) -> Option<PathBuf> {
+    let node_name = if cfg!(target_os = "windows") {
         "node.exe"
     } else {
         "node"
-    });
-    let sibling = sibling.is_file().then_some(sibling);
+    };
+    let sibling = bins
+        .iter()
+        .map(|bin| bin.join(node_name))
+        .find(|candidate| candidate.is_file());
     let node = match sibling {
         Some(node) => node,
         None => resolve_path_default(
@@ -194,6 +255,17 @@ fn node_version_near(bin: &Path) -> Option<String> {
         .ok()
         .flatten()?,
     };
+    #[cfg(target_os = "windows")]
+    let node = windows_shell_compatible_path(&node);
+    Some(node)
+}
+
+fn node_version_near(bin: &Path) -> Option<String> {
+    node_version_near_dirs(&[bin])
+}
+
+fn node_version_near_dirs(bins: &[&Path]) -> Option<String> {
+    let node = resolve_node_executable(bins)?;
     let dir = node.parent()?;
     #[cfg(not(target_os = "windows"))]
     let path = prepend_search_dir_to_path(dir, &effective_path_os().unwrap_or_default());
@@ -388,6 +460,197 @@ mod tests {
                 Some(version),
             );
         }
+    }
+
+    #[test]
+    fn node_managed_install_recognizes_npm_and_pnpm_shims_without_node_modules_real_path() {
+        let temp = tempfile::tempdir().unwrap();
+
+        // 1. npm global installation (Windows `.cmd` shim has `real == launcher`, no `/node_modules/`).
+        let npm_prefix = temp.path().join("npm-root");
+        let (npm_bin, npm_pkg_dir) = if cfg!(windows) {
+            (
+                npm_prefix.clone(),
+                npm_prefix.join("node_modules/@deepseek-ai/dsh"),
+            )
+        } else {
+            (
+                npm_prefix.join("bin"),
+                npm_prefix.join("lib/node_modules/@deepseek-ai/dsh"),
+            )
+        };
+        std::fs::create_dir_all(&npm_bin).unwrap();
+        std::fs::create_dir_all(&npm_pkg_dir).unwrap();
+        std::fs::write(
+            npm_pkg_dir.join("package.json"),
+            r#"{"name":"@deepseek-ai/dsh","version":"0.2.1-rc.5"}"#,
+        )
+        .unwrap();
+        let entry = npm_pkg_dir.join("cli.js");
+        std::fs::write(&entry, "console.log('dsh')").unwrap();
+        std::fs::write(
+            npm_bin.join(if cfg!(windows) { "npm.cmd" } else { "npm" }),
+            "fixture npm",
+        )
+        .unwrap();
+        let dsh_launcher = npm_bin.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" });
+        std::fs::write(
+            &dsh_launcher,
+            "@\"%~dp0\\node_modules\\@deepseek-ai\\dsh\\cli.js\" %*\r\n",
+        )
+        .unwrap();
+        let dsh_real = if cfg!(windows) {
+            dsh_launcher.canonicalize().unwrap()
+        } else {
+            entry.canonicalize().unwrap()
+        };
+        let (pkg, bins) =
+            node_managed_install_package_and_bins("dsh", &dsh_launcher, &dsh_real).unwrap();
+        assert_eq!(pkg, "@deepseek-ai/dsh");
+        assert!(
+            bins.contains(&npm_bin),
+            "expected {} in {:?}",
+            npm_bin.display(),
+            bins
+        );
+
+        // 2. pnpm global installation (both POSIX script and Windows `.cmd` shim lack `/node_modules/` in `real`).
+        let pnpm_home = temp.path().join("pnpm");
+        let pnpm_global = pnpm_home.join("global/5");
+        let pnpm_pkg = pnpm_global.join("node_modules/openclaw");
+        std::fs::create_dir_all(&pnpm_pkg).unwrap();
+        std::fs::write(
+            pnpm_global.join("package.json"),
+            r#"{"dependencies":{"openclaw":"2026.9.2"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            pnpm_pkg.join("package.json"),
+            r#"{"name":"openclaw","version":"2026.9.2"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            pnpm_home.join(if cfg!(windows) { "pnpm.cmd" } else { "pnpm" }),
+            "fixture pnpm",
+        )
+        .unwrap();
+        let openclaw_launcher = pnpm_home.join(if cfg!(windows) {
+            "openclaw.cmd"
+        } else {
+            "openclaw"
+        });
+        std::fs::write(
+            &openclaw_launcher,
+            "\"$basedir/global/5/node_modules/openclaw/bin/openclaw.js\" \"$@\"\n",
+        )
+        .unwrap();
+        let openclaw_real = openclaw_launcher.canonicalize().unwrap();
+        let (pnpm_pkg_name, pnpm_bins) =
+            node_managed_install_package_and_bins("openclaw", &openclaw_launcher, &openclaw_real)
+                .unwrap();
+        assert_eq!(pnpm_pkg_name, "openclaw");
+        assert!(
+            pnpm_bins.contains(&pnpm_home),
+            "expected {} in {:?}",
+            pnpm_home.display(),
+            pnpm_bins
+        );
+
+        // 3. Unrelated native binary must not be classified as Node-managed.
+        let native = temp.path().join(if cfg!(windows) {
+            "native/openclaw.exe"
+        } else {
+            "native/openclaw"
+        });
+        std::fs::create_dir_all(native.parent().unwrap()).unwrap();
+        std::fs::write(&native, b"MZ\x90\x00").unwrap();
+        let native_real = native.canonicalize().unwrap();
+        assert!(node_managed_install_package_and_bins("openclaw", &native, &native_real).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn update_node_version_for_install_probes_pnpm_script_and_skips_bun_and_volta() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let pnpm_home = temp.path().join("pnpm");
+        let pnpm_global = pnpm_home.join("global/5");
+        let pnpm_pkg = pnpm_global.join("node_modules/openclaw");
+        std::fs::create_dir_all(&pnpm_pkg).unwrap();
+        std::fs::write(
+            pnpm_global.join("package.json"),
+            r#"{"dependencies":{"openclaw":"2026.9.2"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            pnpm_pkg.join("package.json"),
+            r#"{"name":"openclaw","version":"2026.9.2"}"#,
+        )
+        .unwrap();
+        std::fs::write(pnpm_home.join("pnpm"), "#!/bin/sh\n").unwrap();
+        let node = pnpm_home.join("node");
+        std::fs::write(&node, "#!/bin/sh\nprintf 'v22.23.2\\n'\n").unwrap();
+        std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let launcher = pnpm_home.join("openclaw");
+        std::fs::write(
+            &launcher,
+            "#!/bin/sh\nexec node \"$basedir/global/5/node_modules/openclaw/bin/openclaw.js\"\n",
+        )
+        .unwrap();
+        let real = launcher.canonicalize().unwrap();
+
+        let inst = ToolInstallation {
+            path: launcher.to_string_lossy().into_owned(),
+            version: Some("2026.9.2".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "pnpm".into(),
+            is_path_default: true,
+            real: real.clone(),
+        };
+        assert_eq!(
+            update_node_version_for_install("openclaw", &inst).as_deref(),
+            Some("22.23.2")
+        );
+
+        for skipped_source in ["bun", "volta"] {
+            let skipped = ToolInstallation {
+                source: skipped_source.into(),
+                ..ToolInstallation {
+                    path: launcher.to_string_lossy().into_owned(),
+                    version: Some("2026.9.2".into()),
+                    runnable: true,
+                    error: None,
+                    exited_with_error: false,
+                    source: "pnpm".into(),
+                    is_path_default: true,
+                    real: real.clone(),
+                }
+            };
+            assert_eq!(update_node_version_for_install("openclaw", &skipped), None);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn resolve_node_executable_strips_windows_verbatim_prefix() {
+        let temp = tempfile::tempdir().unwrap();
+        let bin = temp.path().join("nodejs");
+        std::fs::create_dir_all(&bin).unwrap();
+        let node = bin.join("node.exe");
+        std::fs::write(&node, b"MZ\x90\x00").unwrap();
+        let canonical_bin = bin.canonicalize().unwrap();
+        assert!(canonical_bin.to_string_lossy().starts_with(r"\\?\"));
+
+        let resolved = resolve_node_executable(&[canonical_bin.as_path()]).unwrap();
+        let display = resolved.to_string_lossy();
+        assert!(
+            !display.starts_with(r"\\?\"),
+            "verbatim prefix leaked into resolved node path: {display}"
+        );
+        assert!(resolved.is_file());
     }
 
     #[test]

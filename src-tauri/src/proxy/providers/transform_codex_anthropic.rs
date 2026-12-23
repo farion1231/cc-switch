@@ -317,7 +317,7 @@ pub fn responses_request_to_anthropic(
     let adaptive_by_default = crate::proxy::thinking_optimizer::adaptive_thinking_is_default(model);
     let cannot_disable_thinking =
         crate::proxy::thinking_optimizer::thinking_cannot_be_disabled(model);
-    // Opus 5.5 / Sonnet 5.5 / Fable 5.2 reject `disabled` but accept a tool turn the
+    // Opus / Sonnet 5.5 and 5.6 and Fable 5.2 reject `disabled` but accept a tool turn the
     // model answered without thinking, so unsigned tool history keeps adaptive thinking.
     let thinking_history_is_valid = thinking_history_is_valid
         || crate::proxy::thinking_optimizer::accepts_unsigned_tool_history(model);
@@ -2617,6 +2617,8 @@ mod tests {
             "claude-opus-5-5",
             "claude-opus-5-5[1m]",
             "claude-sonnet-5-5",
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
             "claude-fable-5-2",
         ] {
             let input = json!({
@@ -2650,18 +2652,20 @@ mod tests {
     }
 
     #[test]
-    fn test_explicit_none_effort_keeps_adaptive_thinking_on_opus_5_5() {
-        let input = json!({
-            "model": "claude-opus-5-5",
-            "max_output_tokens": 4096,
-            "reasoning": { "effort": "none" },
-            "input": [{ "role": "user", "content": "hi" }]
-        });
+    fn test_explicit_none_effort_keeps_adaptive_thinking_on_models_that_cannot_disable_it() {
+        for model in ["claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6"] {
+            let input = json!({
+                "model": model,
+                "max_output_tokens": 4096,
+                "reasoning": { "effort": "none" },
+                "input": [{ "role": "user", "content": "hi" }]
+            });
 
-        let result = responses_request_to_anthropic(input, 4096).unwrap();
+            let result = responses_request_to_anthropic(input, 4096).unwrap();
 
-        assert_eq!(result["thinking"]["type"], "adaptive");
-        assert_eq!(result["output_config"]["effort"], "low");
+            assert_eq!(result["thinking"]["type"], "adaptive", "model={model}");
+            assert_eq!(result["output_config"]["effort"], "low", "model={model}");
+        }
     }
 
     #[test]

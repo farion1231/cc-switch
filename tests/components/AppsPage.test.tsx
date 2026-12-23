@@ -10,7 +10,6 @@ import type { DragEndEvent } from "@dnd-kit/core";
 import { APP_IDS } from "@/config/appSpecs";
 import {
   mocks,
-  mockToolInstallations,
   deferred,
   report,
   candidate,
@@ -698,13 +697,20 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       await screen.findByRole("menuitem", { name: "settings.toolDiagnose" }),
     );
 
-    // 冲突诊断结果直接平铺为树状子行，不重复显示路径也不再提供折叠按钮
-    const claudeRow = card("Claude Code");
-    expect(claudeRow.getAllByText("/usr/local/bin/claude")).toHaveLength(1);
-    expect(claudeRow.getAllByText("/opt/homebrew/bin/claude")).toHaveLength(1);
+    // 冲突列表直接在行里展开，渠道入口也刷新出来，并有一条提示
     expect(
-      claudeRow.queryByRole("button", { name: "appsPage.otherInstalls" }),
-    ).toBeNull();
+      await card("Claude Code").findByRole("region", {
+        name: "appsPage.inspectInstallations",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      card("Claude Code").getByText("/opt/homebrew/bin/claude"),
+    ).toBeInTheDocument();
+    expect(
+      card("Claude Code").getByRole("button", {
+        name: "appsPage.otherInstalls",
+      }),
+    ).toHaveAttribute("aria-expanded", "true");
     expect(mocks.warning).toHaveBeenCalledWith(
       "settings.toolDiagnoseConflicts",
       expect.anything(),
@@ -1062,46 +1068,23 @@ describe("AppsPage visibility column", () => {
   });
 
   it.each([false, true])(
-    "shows CLI and Desktop tree sub-rows under an installed Antigravity only when Desktop is installed (%s)",
+    "shows Desktop under an installed Antigravity CLI only when Desktop is installed (%s)",
     async (desktopInstalled) => {
       missing.clear();
       mocks.agyDesktopStatus.installed = desktopInstalled;
-      mocks.agyDesktopStatus.version = desktopInstalled ? "2.34.0" : null;
 
       await renderApps();
 
       expect(rowApps("appsPage.sectionInstalled")).toContain("agy");
-      const row = card("Antigravity");
+      const row = card("Antigravity CLI");
       expect(row.getAllByRole("switch")).toHaveLength(1);
-      expect(row.queryByText("common.notInstalled")).toBeNull();
-      const glyphs = document.querySelectorAll(
-        '[data-tool-row="agy"] [data-app-glyph="agy"]',
+      expect(row.queryByText("Antigravity Desktop") !== null).toBe(
+        desktopInstalled,
       );
-      expect(glyphs).toHaveLength(1);
-      expect(glyphs[0]).not.toHaveAttribute("data-app-glyph-badge");
-      expect(
-        row.getByRole("button", { name: "Antigravity Desktop" }),
-      ).toBeInTheDocument();
-      const cliSubRow = document.querySelector(
-        '[data-tool-row="agy"] [data-cli-subrow="agy"]',
-      ) as HTMLElement | null;
-      const desktopSubRow = document.querySelector(
-        '[data-tool-row="agy"] [data-desktop-subrow="agy"]',
-      ) as HTMLElement | null;
-      if (desktopInstalled) {
-        expect(cliSubRow).not.toBeNull();
-        expect(within(cliSubRow!).getByText("CLI")).toBeInTheDocument();
-        expect(desktopSubRow).not.toBeNull();
-        expect(within(desktopSubRow!).getByText("Desktop")).toBeInTheDocument();
-        expect(within(desktopSubRow!).getByText("2.34.0")).toBeInTheDocument();
-      } else {
-        expect(cliSubRow).toBeNull();
-        expect(desktopSubRow).toBeNull();
-      }
     },
   );
 
-  it("renders Antigravity CLI and Desktop tree sub-rows when only Desktop is installed and shares the single sidebar switch", async () => {
+  it("attaches Antigravity Desktop detection under Antigravity CLI and shares the single sidebar switch", async () => {
     vi.resetModules();
     missing.clear();
     missing.add("agy");
@@ -1121,32 +1104,28 @@ describe("AppsPage visibility column", () => {
       screen.queryByRole("region", { name: "appsPage.sectionNotInstalled" }),
     ).toBeNull();
 
-    const agyRow = card("Antigravity");
+    const agyRow = card("Antigravity CLI");
     // 整行只有一个侧栏显示开关，控制 visibleApps.agy
     const switches = agyRow.getAllByRole("switch");
     expect(switches).toHaveLength(1);
-    const glyphs = document.querySelectorAll(
-      '[data-tool-row="agy"] [data-app-glyph="agy"]',
-    );
-    expect(glyphs).toHaveLength(1);
-    expect(glyphs[0]).not.toHaveAttribute("data-app-glyph-badge");
-    // CLI 未安装保留安装入口，状态只在 CLI 子行显示
-    const cliSubRow = document.querySelector(
-      '[data-tool-row="agy"] [data-cli-subrow="agy"]',
-    ) as HTMLElement;
-    expect(cliSubRow).not.toBeNull();
-    expect(within(cliSubRow).getByText("CLI")).toBeInTheDocument();
+    // CLI 未安装仍保留安装入口，下方挂载 Antigravity Desktop 本机探测结果
     expect(
-      within(cliSubRow).getByText("common.notInstalled"),
-    ).toBeInTheDocument();
-    expect(
-      within(cliSubRow).getByRole("button", { name: "settings.toolInstall" }),
+      agyRow.getByRole("button", { name: "settings.toolInstall" }),
     ).toBeInTheDocument();
     const subRow = document.querySelector(
       '[data-tool-row="agy"] [data-desktop-subrow="agy"]',
     ) as HTMLElement;
     expect(subRow).not.toBeNull();
-    expect(within(subRow).getByText("Desktop")).toBeInTheDocument();
+    const glyphs = Array.from(
+      document.querySelectorAll('[data-tool-row="agy"] [data-app-glyph="agy"]'),
+    );
+    expect(glyphs).toHaveLength(2);
+    expect(glyphs[0]).toHaveAttribute("data-app-glyph-badge", "terminal");
+    const desktopGlyph = subRow.querySelector('[data-app-glyph="agy"]');
+    expect(desktopGlyph).toBe(glyphs[1]);
+    expect(desktopGlyph).toHaveAttribute("data-app-glyph-badge", "desktop");
+    expect(subRow.firstElementChild?.className).not.toContain("ps-9");
+    expect(within(subRow).getByText("Antigravity Desktop")).toBeInTheDocument();
     expect(within(subRow).getByText("2.34.0")).toBeInTheDocument();
     expect(
       within(subRow).getByText("/Applications/Antigravity.app"),
@@ -1178,17 +1157,13 @@ describe("AppsPage visibility column", () => {
     await renderApps();
 
     expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["agy"]);
-    const agyRow = card("Antigravity");
-    expect(agyRow.getByText("common.notInstalled")).toBeInTheDocument();
+    const subRow = document.querySelector(
+      '[data-tool-row="agy"] [data-desktop-subrow="agy"]',
+    ) as HTMLElement;
+    expect(subRow).not.toBeNull();
     expect(
-      agyRow.getByRole("button", { name: "settings.toolInstall" }),
+      within(subRow).getByText("appsPage.notDetected"),
     ).toBeInTheDocument();
-    expect(
-      agyRow.getByRole("button", { name: "Antigravity Desktop" }),
-    ).toBeInTheDocument();
-    expect(
-      document.querySelector('[data-tool-row="agy"] [data-desktop-subrow]'),
-    ).toBeNull();
 
     const callsBefore = mocks.getAgyDesktopStatus.mock.calls.length;
     await userEvent.click(
@@ -1201,117 +1176,24 @@ describe("AppsPage visibility column", () => {
     );
   });
 
-  it("merges Antigravity Desktop-bundled CLI into the Desktop sub-row while keeping standalone CLI separate", async () => {
-    missing.clear();
-    mocks.agyDesktopStatus = {
-      supported: true,
-      installed: true,
-      version: "2.42.0",
-      installPath:
-        "C:\\Users\\me\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe",
-    };
-    const psPath = "C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe";
-    const desktopCliPath = "C:\\Users\\me\\.gemini\\bin\\agy.exe";
-    mockToolInstallations("agy", [
-      candidate(null, {
-        source: "powershell",
-        path: psPath,
-        version: "1.6.1",
-        is_path_default: true,
-      }),
-      candidate(null, {
-        source: "desktop",
-        path: desktopCliPath,
-        version: "1.6.1",
-        is_path_default: false,
-      }),
-    ]);
-
-    await renderApps();
-
-    const agyRow = card("Antigravity");
-    expect(
-      agyRow.queryByRole("button", { name: "appsPage.otherInstalls" }),
-    ).toBeNull();
-    expect(agyRow.getAllByText(psPath)).toHaveLength(1);
-    expect(agyRow.getAllByText(desktopCliPath)).toHaveLength(1);
-    expect(
-      agyRow.getAllByText(mocks.agyDesktopStatus.installPath!),
-    ).toHaveLength(1);
-
-    const cliBranches = document.querySelectorAll(
-      '[data-tool-row="agy"] [data-cli-subrow="agy"]',
-    );
-    expect(cliBranches).toHaveLength(1);
-    const psBranch = cliBranches[0] as HTMLElement;
-    const desktopBranch = document.querySelector(
-      '[data-tool-row="agy"] [data-desktop-subrow="agy"]',
-    ) as HTMLElement;
-    expect(desktopBranch).not.toBeNull();
-    expect(within(psBranch).getByText("PowerShell")).toBeInTheDocument();
-    expect(within(psBranch).getByText(psPath)).toBeInTheDocument();
-    expect(
-      within(psBranch).getByRole("button", { name: "appPage.moreActions" }),
-    ).toBeInTheDocument();
-    expect(within(desktopBranch).getByText("Desktop")).toBeInTheDocument();
-    expect(within(desktopBranch).getByText("2.42.0")).toBeInTheDocument();
-    expect(
-      within(desktopBranch).getByText("appsPage.bundledCliVersion"),
-    ).toBeInTheDocument();
-    expect(within(desktopBranch).getByText(desktopCliPath)).toBeInTheDocument();
-    expect(
-      within(desktopBranch).getByText("appsPage.desktopSelfUpdates"),
-    ).toBeInTheDocument();
-    expect(
-      within(desktopBranch).queryByRole("button", {
-        name: "appPage.moreActions",
-      }),
-    ).toBeNull();
-  });
-
   it.each([false, true])(
-    "shows CLI and Desktop tree sub-rows under an installed DeepSeek Harness only when Desktop is installed (%s)",
+    "shows Desktop under an installed DeepSeek Harness CLI only when Desktop is installed (%s)",
     async (desktopInstalled) => {
       missing.clear();
       mocks.dshDesktopStatus.installed = desktopInstalled;
-      mocks.dshDesktopStatus.version = desktopInstalled ? "0.3.0-rc.2" : null;
 
       await renderApps();
 
       expect(rowApps("appsPage.sectionInstalled")).toContain("dsh");
       const row = card("DeepSeek Harness");
       expect(row.getAllByRole("switch")).toHaveLength(1);
-      expect(row.queryByText("common.notInstalled")).toBeNull();
-      const glyphs = document.querySelectorAll(
-        '[data-tool-row="dsh"] [data-app-glyph="dsh"]',
+      expect(row.queryByText("DeepSeek Harness Desktop") !== null).toBe(
+        desktopInstalled,
       );
-      expect(glyphs).toHaveLength(1);
-      expect(glyphs[0]).not.toHaveAttribute("data-app-glyph-badge");
-      expect(
-        row.getByRole("button", { name: "DeepSeek Harness Desktop" }),
-      ).toBeInTheDocument();
-      const cliSubRow = document.querySelector(
-        '[data-tool-row="dsh"] [data-cli-subrow="dsh"]',
-      ) as HTMLElement | null;
-      const desktopSubRow = document.querySelector(
-        '[data-tool-row="dsh"] [data-desktop-subrow="dsh"]',
-      ) as HTMLElement | null;
-      if (desktopInstalled) {
-        expect(cliSubRow).not.toBeNull();
-        expect(within(cliSubRow!).getByText("CLI")).toBeInTheDocument();
-        expect(desktopSubRow).not.toBeNull();
-        expect(within(desktopSubRow!).getByText("Desktop")).toBeInTheDocument();
-        expect(
-          within(desktopSubRow!).getByText("0.3.0-rc.2"),
-        ).toBeInTheDocument();
-      } else {
-        expect(cliSubRow).toBeNull();
-        expect(desktopSubRow).toBeNull();
-      }
     },
   );
 
-  it("renders DeepSeek Harness CLI and Desktop tree sub-rows when only Desktop is installed and shares the single sidebar switch", async () => {
+  it("attaches DeepSeek Harness Desktop detection under DeepSeek Harness and shares the single sidebar switch", async () => {
     vi.resetModules();
     missing.clear();
     missing.add("dsh");
@@ -1333,27 +1215,25 @@ describe("AppsPage visibility column", () => {
     const dshRow = card("DeepSeek Harness");
     const switches = dshRow.getAllByRole("switch");
     expect(switches).toHaveLength(1);
-    const glyphs = document.querySelectorAll(
-      '[data-tool-row="dsh"] [data-app-glyph="dsh"]',
-    );
-    expect(glyphs).toHaveLength(1);
-    expect(glyphs[0]).not.toHaveAttribute("data-app-glyph-badge");
-    const cliSubRow = document.querySelector(
-      '[data-tool-row="dsh"] [data-cli-subrow="dsh"]',
-    ) as HTMLElement;
-    expect(cliSubRow).not.toBeNull();
-    expect(within(cliSubRow).getByText("CLI")).toBeInTheDocument();
     expect(
-      within(cliSubRow).getByText("common.notInstalled"),
-    ).toBeInTheDocument();
-    expect(
-      within(cliSubRow).getByRole("button", { name: "settings.toolInstall" }),
+      dshRow.getByRole("button", { name: "settings.toolInstall" }),
     ).toBeInTheDocument();
     const subRow = document.querySelector(
       '[data-tool-row="dsh"] [data-desktop-subrow="dsh"]',
     ) as HTMLElement;
     expect(subRow).not.toBeNull();
-    expect(within(subRow).getByText("Desktop")).toBeInTheDocument();
+    const glyphs = Array.from(
+      document.querySelectorAll('[data-tool-row="dsh"] [data-app-glyph="dsh"]'),
+    );
+    expect(glyphs).toHaveLength(2);
+    expect(glyphs[0]).toHaveAttribute("data-app-glyph-badge", "terminal");
+    const desktopGlyph = subRow.querySelector('[data-app-glyph="dsh"]');
+    expect(desktopGlyph).toBe(glyphs[1]);
+    expect(desktopGlyph).toHaveAttribute("data-app-glyph-badge", "desktop");
+    expect(subRow.firstElementChild?.className).not.toContain("ps-9");
+    expect(
+      within(subRow).getByText("DeepSeek Harness Desktop"),
+    ).toBeInTheDocument();
     expect(within(subRow).getByText("0.3.0-rc.2")).toBeInTheDocument();
     expect(
       within(subRow).getByText("/Applications/DeepSeek Harness.app"),
@@ -1385,17 +1265,13 @@ describe("AppsPage visibility column", () => {
     await renderApps();
 
     expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["dsh"]);
-    const dshRow = card("DeepSeek Harness");
-    expect(dshRow.getByText("common.notInstalled")).toBeInTheDocument();
+    const subRow = document.querySelector(
+      '[data-tool-row="dsh"] [data-desktop-subrow="dsh"]',
+    ) as HTMLElement;
+    expect(subRow).not.toBeNull();
     expect(
-      dshRow.getByRole("button", { name: "settings.toolInstall" }),
+      within(subRow).getByText("appsPage.notDetected"),
     ).toBeInTheDocument();
-    expect(
-      dshRow.getByRole("button", { name: "DeepSeek Harness Desktop" }),
-    ).toBeInTheDocument();
-    expect(
-      document.querySelector('[data-tool-row="dsh"] [data-desktop-subrow]'),
-    ).toBeNull();
 
     const callsBefore = mocks.getDshDesktopStatus.mock.calls.length;
     await userEvent.click(
@@ -1403,6 +1279,80 @@ describe("AppsPage visibility column", () => {
     );
     await waitFor(() =>
       expect(mocks.getDshDesktopStatus.mock.calls.length).toBeGreaterThan(
+        callsBefore,
+      ),
+    );
+  });
+
+  it.each([false, true])(
+    "shows Desktop under an installed OpenCode CLI only when Desktop is installed (%s)",
+    async (desktopInstalled) => {
+      missing.clear();
+      mocks.opencodeDesktopStatus.installed = desktopInstalled;
+
+      await renderApps();
+
+      expect(rowApps("appsPage.sectionInstalled")).toContain("opencode");
+      const row = card("OpenCode");
+      expect(row.getAllByRole("switch")).toHaveLength(1);
+      expect(row.queryByText("OpenCode Desktop") !== null).toBe(
+        desktopInstalled,
+      );
+    },
+  );
+
+  it("groups OpenCode as installed when only Desktop is installed and keeps the CLI installable", async () => {
+    vi.resetModules();
+    missing.clear();
+    missing.add("opencode");
+    mocks.opencodeDesktopStatus = {
+      supported: true,
+      installed: true,
+      version: "2.6.4",
+      installPath: "/Applications/OpenCode.app",
+    };
+
+    await renderApps();
+
+    expect(rowApps("appsPage.sectionInstalled")).toContain("opencode");
+    const row = card("OpenCode");
+    expect(row.getAllByRole("switch")).toHaveLength(1);
+    expect(
+      row.getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeInTheDocument();
+    const subRow = document.querySelector(
+      '[data-tool-row="opencode"] [data-desktop-subrow="opencode"]',
+    ) as HTMLElement;
+    expect(subRow).not.toBeNull();
+    expect(within(subRow).getByText("OpenCode Desktop")).toBeInTheDocument();
+    expect(within(subRow).getByText("2.6.4")).toBeInTheDocument();
+    expect(
+      within(subRow).getByText("/Applications/OpenCode.app"),
+    ).toBeInTheDocument();
+  });
+
+  it("groups OpenCode under not-installed when neither CLI nor Desktop is present and refreshes Desktop status on check", async () => {
+    vi.resetModules();
+    missing.clear();
+    missing.add("opencode");
+
+    await renderApps();
+
+    expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["opencode"]);
+    const subRow = document.querySelector(
+      '[data-tool-row="opencode"] [data-desktop-subrow="opencode"]',
+    ) as HTMLElement;
+    expect(subRow).not.toBeNull();
+    expect(
+      within(subRow).getByText("appsPage.notDetected"),
+    ).toBeInTheDocument();
+
+    const callsBefore = mocks.getOpencodeDesktopStatus.mock.calls.length;
+    await userEvent.click(
+      screen.getByRole("button", { name: /appsPage\.checkUpdates/ }),
+    );
+    await waitFor(() =>
+      expect(mocks.getOpencodeDesktopStatus.mock.calls.length).toBeGreaterThan(
         callsBefore,
       ),
     );
@@ -1449,26 +1399,9 @@ describe("AppsPage visibility column", () => {
     await renderApps();
 
     const row = card("DeepSeek Harness");
-    expect(await row.findByText("appsPage.notRunnable")).toBeVisible();
-    expect(
-      document.querySelector('[data-tool-row="dsh"] [data-cli-subrow="dsh"]'),
-    ).toBeNull();
-    const desktopSubRow = document.querySelector(
-      '[data-tool-row="dsh"] [data-desktop-subrow="dsh"]',
-    ) as HTMLElement;
-    expect(desktopSubRow).not.toBeNull();
-    expect(
-      within(desktopSubRow).getByRole("button", {
-        name: "DeepSeek Harness Desktop",
-      }),
-    ).toBeVisible();
-    expect(within(desktopSubRow).getByText("/usr/local/bin/dsh")).toBeVisible();
-    expect(
-      within(desktopSubRow).getByText("appsPage.desktopSelfUpdates"),
-    ).toBeVisible();
-    expect(
-      within(desktopSubRow).getByText(/dsh exited with code 1/),
-    ).toBeVisible();
+    expect(await row.findByText("DeepSeek Harness Desktop")).toBeVisible();
+    expect(row.getByText("appsPage.notRunnable")).toBeVisible();
+    expect(row.getByText(/dsh exited with code 1/)).toBeVisible();
     expect(
       row.queryByRole("button", {
         name: /settings\.tool(Install|Update|Uninstall)/,
@@ -1477,264 +1410,46 @@ describe("AppsPage visibility column", () => {
   });
 
   it.each([
-    ["agy", "Antigravity CLI", "windows"],
-    ["agy", "Antigravity CLI", "wsl"],
-    ["dsh", "DeepSeek Harness", "windows"],
-    ["dsh", "DeepSeek Harness", "wsl"],
-    ["opencode", "OpenCode", "windows"],
-    ["opencode", "OpenCode", "wsl"],
-  ] as const)(
-    "does not mark %s CLI as already installed in the install dialog when only Desktop is installed on %s",
-    async (tool, buttonName, env_type) => {
+    ["windows", true],
+    ["wsl", false],
+  ])(
+    "counts Desktop as installed in the install dialog on %s: %s",
+    async (env_type, expected) => {
       const platform = vi
         .spyOn(navigator, "userAgent", "get")
         .mockReturnValue("Windows NT 10.0");
       missing.clear();
-      missing.add(tool);
-      if (tool === "agy") mocks.agyDesktopStatus.installed = true;
-      if (tool === "dsh") mocks.dshDesktopStatus.installed = true;
-      if (tool === "opencode") mocks.opencodeDesktopStatus.installed = true;
+      missing.add("dsh");
+      mocks.dshDesktopStatus.installed = true;
       const getVersions = mocks.getToolVersions.getMockImplementation()!;
       mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
-        ((await getVersions(tools)) as ToolVersions).map((item) =>
-          item.name === tool
+        ((await getVersions(tools)) as ToolVersions).map((tool) =>
+          tool.name === "dsh"
             ? {
-                ...item,
+                ...tool,
                 env_type,
                 wsl_distro: env_type === "wsl" ? "Ubuntu" : null,
               }
-            : item,
+            : tool,
         ),
       );
       try {
         const user = userEvent.setup();
         await renderApps();
         const dialog = await openInstallCommands(user);
-        await user.click(dialog.getByRole("button", { name: buttonName }));
+        await user.click(
+          dialog.getByRole("button", { name: "DeepSeek Harness" }),
+        );
         if (env_type === "wsl")
           await user.click(dialog.getByRole("button", { name: "WSL" }));
         expect(
-          dialog.queryByText("appsPage.installAlreadyInstalled"),
-        ).toBeNull();
+          dialog.queryByText("appsPage.installAlreadyInstalled") !== null,
+        ).toBe(expected);
       } finally {
         platform.mockRestore();
       }
     },
   );
-
-  it.each([false, true])(
-    "shows CLI and Desktop tree sub-rows under an installed OpenCode only when Desktop is installed (%s)",
-    async (desktopInstalled) => {
-      missing.clear();
-      mocks.opencodeDesktopStatus.installed = desktopInstalled;
-      mocks.opencodeDesktopStatus.version = desktopInstalled ? "2.6.4" : null;
-
-      await renderApps();
-
-      expect(rowApps("appsPage.sectionInstalled")).toContain("opencode");
-      const row = card("OpenCode");
-      expect(row.getAllByRole("switch")).toHaveLength(1);
-      expect(row.queryByText("common.notInstalled")).toBeNull();
-      const glyphs = document.querySelectorAll(
-        '[data-tool-row="opencode"] [data-app-glyph="opencode"]',
-      );
-      expect(glyphs).toHaveLength(1);
-      expect(glyphs[0]).not.toHaveAttribute("data-app-glyph-badge");
-      expect(
-        row.getByRole("button", { name: "OpenCode Desktop" }),
-      ).toBeInTheDocument();
-      const cliSubRow = document.querySelector(
-        '[data-tool-row="opencode"] [data-cli-subrow="opencode"]',
-      ) as HTMLElement | null;
-      const desktopSubRow = document.querySelector(
-        '[data-tool-row="opencode"] [data-desktop-subrow="opencode"]',
-      ) as HTMLElement | null;
-      if (desktopInstalled) {
-        expect(cliSubRow).not.toBeNull();
-        expect(within(cliSubRow!).getByText("CLI")).toBeInTheDocument();
-        expect(desktopSubRow).not.toBeNull();
-        expect(within(desktopSubRow!).getByText("Desktop")).toBeInTheDocument();
-        expect(within(desktopSubRow!).getByText("2.6.4")).toBeInTheDocument();
-      } else {
-        expect(cliSubRow).toBeNull();
-        expect(desktopSubRow).toBeNull();
-      }
-    },
-  );
-
-  it("renders OpenCode CLI and Desktop tree sub-rows when only Desktop is installed and shares the single sidebar switch", async () => {
-    vi.resetModules();
-    missing.clear();
-    missing.add("opencode");
-    mocks.opencodeDesktopStatus = {
-      supported: true,
-      installed: true,
-      version: "2.6.4",
-      installPath:
-        "C:\\Users\\me\\AppData\\Local\\Programs\\ai.opencode.desktop\\opencode-desktop.exe",
-    };
-    mocks.settings = { visibleApps: { claude: true, opencode: true } };
-
-    await renderApps();
-
-    expect(rowApps("appsPage.sectionInstalled")).toContain("opencode");
-    expect(
-      screen.queryByRole("region", { name: "appsPage.sectionNotInstalled" }),
-    ).toBeNull();
-
-    const opencodeRow = card("OpenCode");
-    const switches = opencodeRow.getAllByRole("switch");
-    expect(switches).toHaveLength(1);
-    const glyphs = document.querySelectorAll(
-      '[data-tool-row="opencode"] [data-app-glyph="opencode"]',
-    );
-    expect(glyphs).toHaveLength(1);
-    expect(glyphs[0]).not.toHaveAttribute("data-app-glyph-badge");
-    const cliSubRow = document.querySelector(
-      '[data-tool-row="opencode"] [data-cli-subrow="opencode"]',
-    ) as HTMLElement;
-    expect(cliSubRow).not.toBeNull();
-    expect(within(cliSubRow).getByText("CLI")).toBeInTheDocument();
-    expect(
-      within(cliSubRow).getByText("common.notInstalled"),
-    ).toBeInTheDocument();
-    expect(
-      within(cliSubRow).getByRole("button", { name: "settings.toolInstall" }),
-    ).toBeInTheDocument();
-    const subRow = document.querySelector(
-      '[data-tool-row="opencode"] [data-desktop-subrow="opencode"]',
-    ) as HTMLElement;
-    expect(subRow).not.toBeNull();
-    expect(within(subRow).getByText("Desktop")).toBeInTheDocument();
-    expect(within(subRow).getByText("2.6.4")).toBeInTheDocument();
-    expect(
-      within(subRow).getByText(
-        "C:\\Users\\me\\AppData\\Local\\Programs\\ai.opencode.desktop\\opencode-desktop.exe",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(subRow).getByRole("button", { name: "OpenCode Desktop" }),
-    ).toBeInTheDocument();
-
-    const user = userEvent.setup();
-    await user.click(switches[0]);
-    expect(mocks.updateSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        visibleApps: expect.objectContaining({ opencode: false }),
-      }),
-    );
-  });
-
-  it("groups OpenCode under not-installed when neither CLI nor Desktop is present and refreshes Desktop status on check", async () => {
-    vi.resetModules();
-    missing.clear();
-    missing.add("opencode");
-    mocks.opencodeDesktopStatus = {
-      supported: true,
-      installed: false,
-      version: null,
-      installPath: null,
-    };
-
-    await renderApps();
-
-    expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["opencode"]);
-    const opencodeRow = card("OpenCode");
-    expect(opencodeRow.getByText("common.notInstalled")).toBeInTheDocument();
-    expect(
-      opencodeRow.getByRole("button", { name: "settings.toolInstall" }),
-    ).toBeInTheDocument();
-    expect(
-      opencodeRow.getByRole("button", { name: "OpenCode Desktop" }),
-    ).toBeInTheDocument();
-    expect(
-      document.querySelector(
-        '[data-tool-row="opencode"] [data-desktop-subrow]',
-      ),
-    ).toBeNull();
-
-    const callsBefore = mocks.getOpencodeDesktopStatus.mock.calls.length;
-    await userEvent.click(
-      screen.getByRole("button", { name: /appsPage\.checkUpdates/ }),
-    );
-    await waitFor(() =>
-      expect(mocks.getOpencodeDesktopStatus.mock.calls.length).toBeGreaterThan(
-        callsBefore,
-      ),
-    );
-  });
-
-  it("reports a broken CLI bundled with OpenCode Desktop without offering to change it", async () => {
-    missing.clear();
-    const getVersions = mocks.getToolVersions.getMockImplementation()!;
-    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
-      ((await getVersions(tools)) as ToolVersions).map((tool) =>
-        tool.name === "opencode"
-          ? {
-              ...tool,
-              version: null,
-              latest_version: null,
-              installed_but_broken: true,
-              error: "opencode-cli exited with code 1",
-            }
-          : tool,
-      ),
-    );
-    mocks.getToolInstallationReports.mockImplementation(
-      async (tools: string[]) =>
-        tools.map((tool) =>
-          tool === "opencode"
-            ? {
-                ...report(tool),
-                unmanaged: true,
-                update_plan: null,
-                installs: [
-                  {
-                    path: "/usr/share/opencode/opencode-cli",
-                    version: null,
-                    runnable: false,
-                    error: null,
-                    source: "desktop",
-                    is_path_default: true,
-                  },
-                ],
-              }
-            : report(tool),
-        ),
-    );
-    await renderApps();
-
-    const row = card("OpenCode");
-    expect(await row.findByText("appsPage.notRunnable")).toBeVisible();
-    expect(
-      document.querySelector(
-        '[data-tool-row="opencode"] [data-cli-subrow="opencode"]',
-      ),
-    ).toBeNull();
-    const desktopSubRow = document.querySelector(
-      '[data-tool-row="opencode"] [data-desktop-subrow="opencode"]',
-    ) as HTMLElement;
-    expect(desktopSubRow).not.toBeNull();
-    expect(
-      within(desktopSubRow).getByRole("button", {
-        name: "OpenCode Desktop",
-      }),
-    ).toBeVisible();
-    expect(
-      within(desktopSubRow).getByText("/usr/share/opencode/opencode-cli"),
-    ).toBeVisible();
-    expect(
-      within(desktopSubRow).getByText("appsPage.desktopSelfUpdates"),
-    ).toBeVisible();
-    expect(
-      within(desktopSubRow).getByText(/opencode-cli exited with code 1/),
-    ).toBeVisible();
-    expect(
-      row.queryByRole("button", {
-        name: /settings\.tool(Install|Update|Uninstall)/,
-      }),
-    ).toBeNull();
-  });
 });
 
 describe("AppsPage Qoder edition", () => {

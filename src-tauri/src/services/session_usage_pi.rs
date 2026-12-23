@@ -1573,7 +1573,9 @@ fn insert_pi_record(
         model: Some(record.model.clone()),
         message_id: None,
     };
-    let costs = record.costs.reported().or_else(|| {
+    let reported = record.costs.reported();
+    let self_priced = reported.is_none();
+    let costs = reported.or_else(|| {
         find_model_pricing(conn, &record.model).map(|pricing| {
             let calculated =
                 CostCalculator::calculate_for_app(flavor.app_type, &usage, &pricing, Decimal::ONE);
@@ -1595,8 +1597,9 @@ fn insert_pi_record(
             Decimal::ZERO,
         ));
 
-    conn.execute(
-        "INSERT OR IGNORE INTO proxy_request_logs (
+    let changed = conn
+        .execute(
+            "INSERT OR IGNORE INTO proxy_request_logs (
             request_id, provider_id, app_type, model, request_model, pricing_model,
             input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
             input_token_semantics,
@@ -1608,44 +1611,46 @@ fn insert_pi_record(
             ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
             ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27
         )",
-        rusqlite::params![
-            record.request_id,
-            record.provider_id,
-            flavor.app_type,
-            record.model,
-            record.request_model,
-            record.model,
-            record.input_tokens,
-            record.output_tokens,
-            record.cache_read_tokens,
-            record.cache_write_tokens,
-            INPUT_TOKEN_SEMANTICS_FRESH,
-            input_cost.to_string(),
-            output_cost.to_string(),
-            cache_read_cost.to_string(),
-            cache_write_cost.to_string(),
-            total_cost.to_string(),
-            record.latency_ms,
-            Option::<i64>::None,
-            record.status_code,
-            record.error_message,
-            record.session_id,
-            Some(flavor.data_source),
-            1i64,
-            "1.0",
-            record.created_at,
-            flavor.data_source,
-            record.reasoning_effort,
-        ],
-    )
-    .map(|changed| {
-        if changed > 0 {
-            PiRecordOutcome::Inserted
-        } else {
-            PiRecordOutcome::Skipped
-        }
-    })
-    .map_err(|error| AppError::Database(format!("插入 {} 会话用量失败: {error}", flavor.label)))
+            rusqlite::params![
+                record.request_id,
+                record.provider_id,
+                flavor.app_type,
+                record.model,
+                record.request_model,
+                record.model,
+                record.input_tokens,
+                record.output_tokens,
+                record.cache_read_tokens,
+                record.cache_write_tokens,
+                INPUT_TOKEN_SEMANTICS_FRESH,
+                input_cost.to_string(),
+                output_cost.to_string(),
+                cache_read_cost.to_string(),
+                cache_write_cost.to_string(),
+                total_cost.to_string(),
+                record.latency_ms,
+                Option::<i64>::None,
+                record.status_code,
+                record.error_message,
+                record.session_id,
+                Some(flavor.data_source),
+                1i64,
+                "1.0",
+                record.created_at,
+                flavor.data_source,
+                record.reasoning_effort,
+            ],
+        )
+        .map_err(|error| {
+            AppError::Database(format!("插入 {} 会话用量失败: {error}", flavor.label))
+        })?;
+    if changed == 0 {
+        return Ok(PiRecordOutcome::Skipped);
+    }
+    if self_priced {
+        Database::apply_session_peak_pricing(conn, &record.request_id, &record.model, None, None)?;
+    }
+    Ok(PiRecordOutcome::Inserted)
 }
 
 #[cfg(test)]

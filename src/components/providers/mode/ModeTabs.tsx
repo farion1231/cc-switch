@@ -49,7 +49,7 @@ interface ModeTabsProps {
     onChange: (enabled: boolean) => void;
   };
   onOpenRouteSettings?: () => void;
-  /** Codex 聚合页签上的「聚合设置」（子代理模型、经典子代理） */
+  /** 聚合页签上的「聚合设置」：Codex 的子代理和审批模型，Claude Code 的档位绑定 */
   onOpenStackSettings?: () => void;
   /** 供应商搜索框挂在状态行右侧（由列表通过 portal 渲染进来） */
   searchSlotRef?: (node: HTMLDivElement | null) => void;

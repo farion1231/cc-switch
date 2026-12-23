@@ -31,7 +31,6 @@ import {
 } from "@/lib/query/subscription";
 import { providersQueryOptions, useProvidersQuery } from "@/lib/query/queries";
 import { useSettingsQuery } from "@/lib/query/settings";
-import { opencodeDesktopRestartDescription } from "@/utils/opencodeDesktopHint";
 import { proxyKeys } from "@/lib/query/proxy";
 import { piApi } from "@/lib/api/pi";
 import { providersApi } from "@/lib/api/providers";
@@ -141,6 +140,7 @@ import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
+import { DesktopAppRestartHost } from "@/components/shell/DesktopAppRestartHost";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
 import { preloadOnIdle } from "@/lib/preloadOnIdle";
 import { useCreateEditProviderStore } from "@/components/providers/editProviderStore";
@@ -487,7 +487,7 @@ function App() {
   };
 
   // Kimi「添加」只写进 config.toml、不改默认模型；「切换」走 switchProvider。
-  // Copilot CLI 的自带模型卡同理：「添加」只写进 providers.json，默认模型在 copilot 里用 /model 选
+  // Copilot CLI（providers.json）与 Qoder 的自带模型卡同理：「添加」仅写入 live 配置、不改默认模型
   const handleAddNativeProvider = async (
     provider: Provider,
     app: "kimi" | "copilot" | "qoder",
@@ -511,13 +511,9 @@ function App() {
         error,
       );
     });
-    const restartHint = opencodeDesktopRestartDescription(queryClient, app, t);
     toast.success(
       t("notifications.addToConfigSuccess", { defaultValue: "已添加到配置" }),
-      {
-        closeButton: true,
-        ...(restartHint ? { description: restartHint } : {}),
-      },
+      { closeButton: true },
     );
   };
 
@@ -525,15 +521,7 @@ function App() {
   const handleDisableOmo = () => {
     disableOmoMutation.mutate(undefined, {
       onSuccess: () => {
-        const restartHint = opencodeDesktopRestartDescription(
-          queryClient,
-          "opencode",
-          t,
-        );
-        toast.success(
-          t("omo.disabled", { defaultValue: "OMO 已停用" }),
-          restartHint ? { description: restartHint } : undefined,
-        );
+        toast.success(t("omo.disabled", { defaultValue: "OMO 已停用" }));
       },
       onError: (error: Error) => {
         toast.error(
@@ -550,15 +538,7 @@ function App() {
   const handleDisableOmoSlim = () => {
     disableOmoSlimMutation.mutate(undefined, {
       onSuccess: () => {
-        const restartHint = opencodeDesktopRestartDescription(
-          queryClient,
-          "opencode",
-          t,
-        );
-        toast.success(
-          t("omo.disabled", { defaultValue: "OMO 已停用" }),
-          restartHint ? { description: restartHint } : undefined,
-        );
+        toast.success(t("omo.disabled", { defaultValue: "OMO 已停用" }));
       },
       onError: (error: Error) => {
         toast.error(
@@ -1219,11 +1199,6 @@ function App() {
           error,
         );
       });
-      const restartHint = opencodeDesktopRestartDescription(
-        queryClient,
-        activeApp,
-        t,
-      );
       toast.success(
         appHas(activeApp, "piFamily")
           ? t(`${activeApp}.provider.removed`, {
@@ -1232,10 +1207,7 @@ function App() {
           : t("notifications.removeFromConfigSuccess", {
               defaultValue: "已从配置移除",
             }),
-        {
-          closeButton: true,
-          ...(restartHint ? { description: restartHint } : {}),
-        },
+        { closeButton: true },
       );
     } else {
       try {
@@ -2171,6 +2143,7 @@ function App() {
       />
       <NewLayoutDialog />
       <WhatsNewNotice />
+      <DesktopAppRestartHost />
     </WindowControlsContext.Provider>
   );
 }

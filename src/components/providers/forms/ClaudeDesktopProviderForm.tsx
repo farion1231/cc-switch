@@ -41,6 +41,7 @@ import { CodexOAuthSection } from "./CodexOAuthSection";
 import { CopilotAuthSection } from "./CopilotAuthSection";
 import { CustomUserAgentField } from "./CustomUserAgentField";
 import { BillingMultiplierField } from "./BillingMultiplierField";
+import { PeakPricingField } from "./PeakPricingField";
 import { LocalProxyRequestOverridesField } from "./LocalProxyRequestOverridesField";
 import {
   UpstreamStreamModeField,
@@ -341,6 +342,9 @@ export function ClaudeDesktopProviderForm({
   const [billingMultiplier, setBillingMultiplier] = useState(
     initialData?.meta?.billingMultiplier ?? "",
   );
+  const [peakPricing, setPeakPricing] = useState(
+    initialData?.meta?.peakPricing,
+  );
   const [headersOverride, setHeadersOverride] = useState(() =>
     formatRequestOverrideObject(
       initialData?.meta?.localProxyRequestOverrides?.headers,
@@ -360,6 +364,7 @@ export function ClaudeDesktopProviderForm({
     Boolean(
       customUserAgent ||
         billingMultiplier ||
+        peakPricing !== undefined ||
         headersOverride ||
         bodyOverride ||
         upstreamStreamMode !== "auto",
@@ -1097,6 +1102,7 @@ export function ClaudeDesktopProviderForm({
     if (supportsRequestOverrides) {
       meta.customUserAgent = customUserAgent.trim() || undefined;
       meta.billingMultiplier = billingMultiplier.trim() || undefined;
+      meta.peakPricing = peakPricing;
       meta.localProxyRequestOverrides = overridesResult.overrides;
       meta.upstreamStreamMode = upstreamStreamModeMeta(upstreamStreamMode);
     }
@@ -1703,6 +1709,12 @@ export function ClaudeDesktopProviderForm({
                   </Button>
                 </CollapsibleTrigger>
                 <CollapsibleContent className="space-y-4 pt-2">
+                  <PeakPricingField
+                    id="claude-desktop-peak-pricing"
+                    value={peakPricing}
+                    baseUrl={baseUrl}
+                    onChange={setPeakPricing}
+                  />
                   <p className="text-xs leading-relaxed text-fg-2">
                     {t("codexConfig.routeOnlySettingsHint", {
                       defaultValue: "以下设置只在路由、聚合模式下生效。",

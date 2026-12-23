@@ -39,6 +39,8 @@ struct OpenCodeMessageData {
     cache_write_tokens: u32,
     cost: f64,
     model_id: String,
+    /// opencode.json 里的供应商 key，和卡片 id 相同
+    provider_id: Option<String>,
     reasoning_effort: Option<String>,
     timestamp_ms: i64,
     /// 耗时终点优先取 time.streamed（流式结束，不含工具执行），缺失或异常时
@@ -571,6 +573,11 @@ fn parse_message_data(value: &serde_json::Value) -> Option<OpenCodeMessageData> 
         cache_write_tokens,
         cost,
         model_id,
+        provider_id: value
+            .get("providerID")
+            .or_else(|| value.pointer("/model/providerID"))
+            .and_then(|v| v.as_str())
+            .map(str::to_owned),
         reasoning_effort: opencode_reasoning_effort(value),
         timestamp_ms,
         latency_ms,
@@ -693,6 +700,15 @@ fn insert_opencode_message(
         ],
     )
     .map_err(|e| AppError::Database(format!("插入 OpenCode 会话日志失败: {e}")))?;
+    if inserted_rows > 0 && msg.cost <= 0.0 {
+        Database::apply_session_peak_pricing(
+            &conn,
+            request_id,
+            &msg.model_id,
+            msg.provider_id.as_deref(),
+            Some(created_at),
+        )?;
+    }
 
     Ok(inserted_rows > 0)
 }

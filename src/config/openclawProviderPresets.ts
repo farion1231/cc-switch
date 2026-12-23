@@ -479,6 +479,15 @@ const modelflareModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
 
 const zhipuGlmModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
   {
+    id: "glm-5.4",
+    name: "GLM-5.4",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1048576,
+    maxTokens: 131072,
+    cost: { input: 1.4, output: 4.4, cacheRead: 0.26 },
+  },
+  {
     id: "glm-5.3",
     name: "GLM-5.3",
     contextWindow: 1048576,
@@ -537,6 +546,16 @@ const qwenCloudModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
 
 const stepFunModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
   {
+    // 2026-12-18：正式版替代 step-5-preview，单价见 platform.stepfun.ai 价目页
+    id: "step-5",
+    name: "Step 5",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 1000000,
+    maxTokens: 64000,
+    cost: { input: 1, output: 2.7, cacheRead: 0.1, cacheWrite: 0 },
+  },
+  {
     id: "step-3.5-flash-2603",
     name: "Step 3.5 Flash 2603",
     contextWindow: 262144,
@@ -555,21 +574,19 @@ const stepFunModels = (): NonNullable<OpenClawProviderConfig["models"]> => [
     maxTokens: 256000,
     cost: { input: 0.19, output: 1.13, cacheRead: 0.04, cacheWrite: 0 },
   },
-  {
-    id: "step-5-preview",
-    name: "Step 5 Preview",
-    reasoning: true,
-    input: ["text", "image"],
-    contextWindow: 1000000,
-    maxTokens: 64000,
-    cost: {
-      input: 0.98,
-      output: 2.8,
-      cacheRead: 0.05,
-      cacheWrite: 0,
-    },
-  },
 ];
+
+// 官方 Token Plan 目录：qwen4-max 的推理档位是 low / high / xhigh（2026-12-18）
+const qwen4MaxModel = (): NonNullable<
+  OpenClawProviderConfig["models"]
+>[number] => ({
+  id: "qwen4-max",
+  name: "Qwen4 Max",
+  reasoning: true,
+  input: ["text", "image"],
+  contextWindow: 983616,
+  maxTokens: 131072,
+});
 
 // 千问官方 Codex 模型目录给 qwen3.8 的推理档位只有 low / medium / xhigh
 const qwenReasoningCompat = (): NonNullable<
@@ -1673,13 +1690,24 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       api: "openai-responses",
       models: [
         {
-          id: "gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
+          // 2026-12-11。API 容量是 1,050,000；模板窗口跟 GPT_CONTEXT_WINDOW_CAP
+          //（272K，也是长上下文计价门槛和 Astra 在 Codex 里的默认窗口）。
+          id: "gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
           reasoning: true,
           input: ["text", "image"],
           contextWindow: 272000,
           maxTokens: 128000,
           cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+        },
+        {
+          id: "gpt-6.3-astra",
+          name: "GPT-6.3 Astra",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 272000,
+          maxTokens: 128000,
+          cost: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
         },
         {
           id: "gpt-6-luna",
@@ -1704,10 +1732,11 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     },
     suggestedDefaults: {
       model: {
-        primary: "openai-api/gpt-6.1-sol",
+        primary: "openai-api/gpt-6.2-sol",
       },
       modelCatalog: {
-        "openai-api/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "openai-api/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
+        "openai-api/gpt-6.3-astra": { alias: "GPT-6.3 Astra" },
         "openai-api/gpt-6-luna": { alias: "GPT-6 Luna" },
       },
     },
@@ -1891,7 +1920,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     websiteUrl: "https://apikey.fan",
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     settingsConfig: {
-      baseUrl: "https://api.apikey.fan",
+      baseUrl: "https://ai.api.tm",
       apiKey: "",
       api: "anthropic-messages",
       models: openModelModels(),
@@ -3221,8 +3250,11 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "zhipu/glm-5.3" },
-      modelCatalog: { "zhipu/glm-5.3": { alias: "GLM" } },
+      model: { primary: "zhipu/glm-5.4" },
+      modelCatalog: {
+        "zhipu/glm-5.4": { alias: "GLM" },
+        "zhipu/glm-5.3": { alias: "GLM-5.3" },
+      },
     },
   },
   {
@@ -3254,8 +3286,11 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "zhipu-en/glm-5.3" },
-      modelCatalog: { "zhipu-en/glm-5.3": { alias: "GLM" } },
+      model: { primary: "zhipu-en/glm-5.4" },
+      modelCatalog: {
+        "zhipu-en/glm-5.4": { alias: "GLM" },
+        "zhipu-en/glm-5.3": { alias: "GLM-5.3" },
+      },
     },
   },
   {
@@ -3945,6 +3980,13 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       api: "openai-completions",
       models: [
         {
+          ...qwen4MaxModel(),
+          compat: {
+            supportsReasoningEffort: true,
+            supportedReasoningEfforts: ["low", "high", "xhigh"],
+          },
+        },
+        {
           id: "qwen3.8-max",
           name: "Qwen3.8 Max",
           reasoning: true,
@@ -3983,8 +4025,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "qianwenai-token-plan/qwen3.8-max" },
+      model: { primary: "qianwenai-token-plan/qwen4-max" },
       modelCatalog: {
+        "qianwenai-token-plan/qwen4-max": { alias: "Qwen4 Max" },
         "qianwenai-token-plan/qwen3.8-max": { alias: "Qwen3.8 Max" },
         "qianwenai-token-plan/qwen3.8-flash": { alias: "Qwen3.8 Flash" },
       },
@@ -4107,7 +4150,7 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       baseUrl: "https://token-plan.maas.qwencloudapi.com/apps/anthropic/v1",
       apiKey: "",
       api: "anthropic-messages",
-      models: qwenCloudModels(),
+      models: [qwen4MaxModel(), ...qwenCloudModels()],
     },
     category: "cn_official",
     icon: "qwencloud",
@@ -4128,8 +4171,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "qwencloud-token-plan/qwen3.8-max" },
+      model: { primary: "qwencloud-token-plan/qwen4-max" },
       modelCatalog: {
+        "qwencloud-token-plan/qwen4-max": { alias: "Qwen4 Max" },
         "qwencloud-token-plan/qwen3.8-max": { alias: "Qwen3.8 Max" },
         "qwencloud-token-plan/qwen3.8-flash": { alias: "Qwen3.8 Flash" },
         "qwencloud-token-plan/qwen3.7-max": { alias: "Qwen3.7 Max" },
@@ -4165,8 +4209,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "stepfun/step-3.5-flash-2603" },
+      model: { primary: "stepfun/step-5" },
       modelCatalog: {
+        "stepfun/step-5": { alias: "Step 5" },
         "stepfun/step-3.5-flash-2603": { alias: "StepFun" },
         "stepfun/step-3.5-flash": { alias: "StepFun Flash" },
       },
@@ -4201,8 +4246,9 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "stepfun-en/step-3.5-flash-2603" },
+      model: { primary: "stepfun-en/step-5" },
       modelCatalog: {
+        "stepfun-en/step-5": { alias: "Step 5" },
         "stepfun-en/step-3.5-flash-2603": { alias: "StepFun" },
         "stepfun-en/step-3.5-flash": { alias: "StepFun Flash" },
       },
@@ -5481,6 +5527,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
   },
   {
     name: "Vercel AI Gateway",
+    family: "vercel",
+    planKey: "payg",
     websiteUrl: "https://vercel.com/ai-gateway",
     apiKeyUrl:
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
@@ -5559,8 +5607,8 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
           cost: { input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5 },
         },
         {
-          id: "google/gemini-4-argon",
-          name: "Gemini 4 Argon",
+          id: "google/gemini-4-carbon",
+          name: "Gemini 4 Carbon",
           reasoning: true,
           contextWindow: 1000000,
         },
@@ -5590,6 +5638,85 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       modelCatalog: {
         "vercel-ai-gateway/anthropic/claude-opus-5.5": { alias: "Opus" },
         "vercel-ai-gateway/anthropic/claude-sonnet-5.5": { alias: "Sonnet" },
+      },
+    },
+    icon: "vercel",
+  },
+  {
+    name: "Vercel Token Pass",
+    family: "vercel",
+    planKey: "tokenPass",
+    websiteUrl: "https://vercel.com/docs/ai-gateway/token-pass",
+    apiKeyUrl:
+      "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    // 与按量付费版同一个端点和 Key。只列 Token Pass 包含的型号，其余型号会扣充值余额；
+    // 窗口和价格取 GET https://ai-gateway.vercel.sh/v1/models，GLM-5.3 与 Kimi 的最大
+    // 输出按厂商的 131072（该接口给的是窗口大小或更高值）。未经 Key 实测（2026-12-19）
+    settingsConfig: {
+      baseUrl: "https://ai-gateway.vercel.sh/coding-agent/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: [
+        {
+          id: "zai/glm-5.3",
+          name: "GLM-5.3",
+          reasoning: true,
+          input: ["text"],
+          contextWindow: 1000000,
+          maxTokens: 131072,
+          cost: { input: 1.4, output: 4.4, cacheRead: 0.14 },
+        },
+        {
+          id: "zai/glm-5.3-flash",
+          name: "GLM-5.3 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1000000,
+          maxTokens: 131000,
+          cost: { input: 0.15, output: 0.5, cacheRead: 0.03 },
+        },
+        {
+          id: "moonshotai/kimi-k3.1-pro",
+          name: "Kimi K3.1 Pro",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1000000,
+          maxTokens: 131072,
+          cost: { input: 2, output: 10, cacheRead: 0.2 },
+        },
+        {
+          id: "deepseek/deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1048576,
+          maxTokens: 32768,
+          cost: { input: 0.3, output: 1.2, cacheRead: 0.007 },
+        },
+      ],
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "vercel-token-pass/zai/glm-5.3",
+        fallbacks: ["vercel-token-pass/zai/glm-5.3-flash"],
+      },
+      modelCatalog: {
+        "vercel-token-pass/zai/glm-5.3": { alias: "GLM-5.3" },
+        "vercel-token-pass/zai/glm-5.3-flash": { alias: "GLM-5.3 Flash" },
+        "vercel-token-pass/moonshotai/kimi-k3.1-pro": {
+          alias: "Kimi K3.1 Pro",
+        },
+        "vercel-token-pass/deepseek/deepseek-v4.1-flash": {
+          alias: "DeepSeek V4.1 Flash",
+        },
       },
     },
     icon: "vercel",
@@ -6259,13 +6386,23 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       api: "openai-completions",
       models: [
         {
-          id: "openai/gpt-6.1-sol",
-          name: "GPT-6.1 Sol",
+          id: "openai/gpt-6.2-sol",
+          name: "GPT-6.2 Sol",
           reasoning: true,
           input: ["text", "image"],
           contextWindow: 1050000,
           maxTokens: 128000,
           cost: { input: 2, output: 10, cacheRead: 0.1 },
+        },
+        {
+          // 2026-12-11。与 6.2 Astra 同价；缓存写入官方有，目录未列则不写。
+          id: "openai/gpt-6.3-astra",
+          name: "GPT-6.3 Astra",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1050000,
+          maxTokens: 128000,
+          cost: { input: 8, output: 40, cacheRead: 0.4 },
         },
         {
           id: "openai/gpt-6-luna",
@@ -6297,9 +6434,10 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       },
     },
     suggestedDefaults: {
-      model: { primary: "cloudflare/openai/gpt-6.1-sol" },
+      model: { primary: "cloudflare/openai/gpt-6.2-sol" },
       modelCatalog: {
-        "cloudflare/openai/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "cloudflare/openai/gpt-6.2-sol": { alias: "GPT-6.2 Sol" },
+        "cloudflare/openai/gpt-6.3-astra": { alias: "GPT-6.3 Astra" },
       },
     },
   },
@@ -6896,6 +7034,67 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
         "openkodo/deepseek-v4.1-flash-1214": { alias: "DeepSeek V4.1 Flash" },
         "openkodo/glm-5.3": { alias: "GLM-5.3" },
         "openkodo/glm-5.3-flash": { alias: "GLM-5.3 Flash" },
+      },
+    },
+  },
+  {
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    // 型号页 router.open-design.ai/models/<型号>：Chat Completions 走 /v1。只列最低档 Go 就含的
+    // 型号，窗口与最大输出取自型号页（2026-12-18），未经 Key 实测
+    settingsConfig: {
+      baseUrl: "https://amr-link.open-design.ai/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: [
+        {
+          id: "deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1000000,
+          maxTokens: 393216,
+          cost: { input: 0.3, output: 1.2, cacheRead: 0.006 },
+        },
+        {
+          id: "glm-5.3-flash",
+          name: "GLM-5.3 Flash",
+          reasoning: true,
+          input: ["text", "image"],
+          contextWindow: 1000000,
+          maxTokens: 131072,
+          cost: { input: 0.15, output: 0.5, cacheRead: 0.03 },
+        },
+        {
+          id: "minimax-m4",
+          name: "MiniMax M4",
+          reasoning: true,
+          input: ["text"],
+          contextWindow: 1000000,
+          maxTokens: 32000,
+          cost: { input: 0.8, output: 3.1, cacheRead: 0.05 },
+        },
+      ],
+    },
+    category: "third_party",
+    icon: "opendesign",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "opendesign/deepseek-v4.1-flash",
+        fallbacks: ["opendesign/glm-5.3-flash"],
+      },
+      modelCatalog: {
+        "opendesign/deepseek-v4.1-flash": { alias: "DeepSeek V4.1 Flash" },
+        "opendesign/glm-5.3-flash": { alias: "GLM-5.3 Flash" },
+        "opendesign/minimax-m4": { alias: "MiniMax M4" },
       },
     },
   },

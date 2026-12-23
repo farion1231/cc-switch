@@ -164,7 +164,7 @@ fn windows_local_data_dirs() -> Vec<PathBuf> {
     dirs_set.into_iter().collect()
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 fn opencode_desktop_sidecar_in_dir(dir: &Path) -> Option<PathBuf> {
     let sidecar = dir.join("opencode-cli.exe");
     if sidecar.is_file() {
@@ -175,6 +175,40 @@ fn opencode_desktop_sidecar_in_dir(dir: &Path) -> Option<PathBuf> {
         return Some(bundled_sidecar);
     }
     None
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn opencode_desktop_dir_has_sidecar(dir: &Path) -> bool {
+    opencode_desktop_sidecar_in_dir(dir).is_some()
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn opencode_windows_desktop_search_paths(
+    local_data_dirs: &[PathBuf],
+    program_files: Option<std::ffi::OsString>,
+    detected_exe: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut paths = IndexSet::new();
+    let program_files = program_files
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    for dir_name in crate::opencode_config::WINDOWS_DESKTOP_DIRS {
+        for local_data in local_data_dirs {
+            push_unique_path(&mut paths, local_data.join("Programs").join(dir_name));
+        }
+        if let Some(program_files) = &program_files {
+            push_unique_path(&mut paths, program_files.join(dir_name));
+        }
+    }
+    if let Some(dir) = detected_exe
+        .as_deref()
+        .and_then(Path::parent)
+        .filter(|dir| has_opencode_gui_exe(dir) && opencode_desktop_dir_has_sidecar(dir))
+    {
+        push_unique_path(&mut paths, dir.to_path_buf());
+    }
+    paths.into_iter().collect()
 }
 
 /// OpenCode install.sh 路径优先级（见 https://github.com/anomalyco/opencode README）:
@@ -314,23 +348,15 @@ pub(super) fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::pat
 
     #[cfg(not(target_os = "windows"))]
     {
-        let mut candidates = Vec::new();
         let candidate = dir.join(tool);
-        let skip_copilot_shim = is_vscode_copilot_shim_launcher(tool, &candidate);
-        #[cfg(target_os = "linux")]
-        let skip_linux_gui = tool == "opencode"
-            && candidate.is_file()
-            && is_linux_opencode_desktop_gui(
-                tool,
-                &candidate,
-                &std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone()),
-            );
-        #[cfg(not(target_os = "linux"))]
-        let skip_linux_gui = false;
-        if !skip_copilot_shim && !skip_linux_gui {
-            candidates.push(candidate);
+        if is_vscode_copilot_shim_launcher(tool, &candidate) {
+            return Vec::new();
         }
-        candidates
+        #[cfg(target_os = "linux")]
+        if is_linux_opencode_desktop_gui(tool, &candidate, &candidate) {
+            return Vec::new();
+        }
+        vec![candidate]
     }
 }
 
@@ -852,6 +878,18 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
         for path in extra_paths {
             push_unique_path(&mut search_paths, path);
         }
+
+        #[cfg(target_os = "windows")]
+        {
+            let detected_exe = crate::opencode_config::detect_windows_desktop().map(|(exe, _)| exe);
+            for path in opencode_windows_desktop_search_paths(
+                &windows_local_data_dirs(),
+                std::env::var_os("ProgramFiles"),
+                detected_exe,
+            ) {
+                push_unique_path(&mut search_paths, path);
+            }
+        }
     }
 
     search_paths
@@ -966,21 +1004,22 @@ fn windows_preferred_tool_executable(tool: &str, path: &Path) -> Option<std::pat
     {
         return None;
     }
-    if tool == "opencode"
-        && path.is_file()
-        && path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case("opencode.exe"))
-    {
-        if let Some(parent) = path.parent() {
-            if has_opencode_gui_exe(parent) {
-                if let Some(sidecar) = opencode_desktop_sidecar_in_dir(parent) {
-                    return Some(sidecar);
+    if tool == "opencode" {
+        let file_name = path.file_name().and_then(|name| name.to_str());
+        let is_legacy_gui_name =
+            file_name.is_some_and(|name| name.eq_ignore_ascii_case("opencode.exe"));
+        let is_v26_gui_name =
+            file_name.is_some_and(|name| name.eq_ignore_ascii_case("opencode-desktop.exe"));
+        if is_legacy_gui_name || is_v26_gui_name {
+            if let Some(parent) = path.parent() {
+                if has_opencode_gui_exe(parent) {
+                    if let Some(sidecar) = opencode_desktop_sidecar_in_dir(parent) {
+                        return Some(sidecar);
+                    }
                 }
-            }
-            if parent.join("resources").join("app.asar").is_file() {
-                return None;
+                if is_v26_gui_name || parent.join("resources").join("app.asar").is_file() {
+                    return None;
+                }
             }
         }
     }

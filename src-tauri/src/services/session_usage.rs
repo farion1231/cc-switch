@@ -1555,6 +1555,7 @@ fn refresh_session_log_entry_on_conn(
         ],
     )
     .map_err(|e| AppError::Database(format!("补全会话日志失败: {e}")))?;
+    Database::apply_session_peak_pricing(conn, request_id, &msg.model, None, None)?;
     Ok(SessionRowOutcome::Updated)
 }
 
@@ -1651,6 +1652,9 @@ fn upsert_session_log_entry_on_conn(
             ],
         )
         .map_err(|e| AppError::Database(format!("插入会话日志失败: {e}")))?;
+    if inserted_rows > 0 {
+        Database::apply_session_peak_pricing(conn, request_id, &msg.model, None, None)?;
+    }
 
     Ok(if inserted_rows > 0 {
         SessionRowOutcome::Inserted
