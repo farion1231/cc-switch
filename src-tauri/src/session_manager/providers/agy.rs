@@ -261,13 +261,24 @@ pub(crate) fn transcript_files() -> Vec<(String, PathBuf)> {
 
 /// Session usage can survive in a conversation database after the transcript is absent.
 pub(crate) fn native_usage_files() -> Vec<(String, PathBuf)> {
+    native_usage_files_in_roots(&session_roots())
+}
+
+pub(crate) fn native_usage_files_in_roots(roots: &[PathBuf]) -> Vec<(String, PathBuf)> {
+    let mut seen = HashSet::new();
     let mut files = Vec::new();
-    for root in session_roots() {
-        let Some(base) = root.parent().and_then(|base| base.canonicalize().ok()) else {
+    for root in roots {
+        let Some(conv_dir) = root.parent().map(|base| base.join("conversations")) else {
             continue;
         };
-        let conversations = base.join("conversations");
-        for entry in fs::read_dir(&conversations).into_iter().flatten().flatten() {
+        let Ok(Some(canonical_conv_dir)) = resolve_conversations_dir(&conv_dir) else {
+            continue;
+        };
+        for entry in fs::read_dir(&canonical_conv_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
             let path = entry.path();
             if path.extension().is_none_or(|ext| ext != "db") {
                 continue;
@@ -279,8 +290,10 @@ pub(crate) fn native_usage_files() -> Vec<(String, PathBuf)> {
             else {
                 continue;
             };
-            if let Some(path) = db_file(&conversations, Some(&base), id) {
-                files.push((id.to_owned(), path));
+            if let Ok(Some(path)) = resolve_conversation_db_in(&canonical_conv_dir, id) {
+                if seen.insert(id.to_owned()) {
+                    files.push((id.to_owned(), path));
+                }
             }
         }
     }
@@ -364,12 +377,13 @@ fn scan_root(root: &Path, resume: &ResumeMode) -> Vec<SessionMeta> {
     let conv_dir = base.join("conversations");
     let canonical_root = root.canonicalize().ok();
     let canonical_base = base.canonicalize().ok();
+    let canonical_conv = resolve_conversations_dir(&conv_dir).ok().flatten();
     let mut seen_dbs = HashSet::new();
     let mut index = read_summaries(
         root,
         base,
         canonical_root.as_deref(),
-        canonical_base.as_deref(),
+        canonical_conv.as_deref(),
         resume,
         &mut seen_dbs,
     );
@@ -383,7 +397,7 @@ fn scan_root(root: &Path, resume: &ResumeMode) -> Vec<SessionMeta> {
         // conversation_summaries.db when the index database is present.
         if summary.is_none()
             && (index.has_db
-                || db_file(&conv_dir, canonical_base.as_deref(), &id).is_some_and(|db_path| {
+                || db_file(canonical_conv.as_deref(), &id).is_some_and(|db_path| {
                     seen_dbs.insert(db_path.clone());
                     is_non_main_trajectory(&db_path)
                 }))
@@ -441,7 +455,9 @@ fn scan_root(root: &Path, resume: &ResumeMode) -> Vec<SessionMeta> {
         }
         sessions.push(meta);
     }
-    if let Some(conv_prefix) = canonical_conv_dir(&conv_dir, canonical_base.as_deref()) {
+    if let Some(conv_prefix) =
+        canonical_conv.or_else(|| canonical_base.map(|base| base.join("conversations")))
+    {
         let keep_existing_files = !index.has_db && base.join("conversation_summaries.db").exists();
         prune_trajectory_cache(&conv_prefix, &seen_dbs, keep_existing_files);
     }
@@ -540,11 +556,73 @@ fn open_db_immutable(path: &Path, flags: rusqlite::OpenFlags) -> Option<rusqlite
     Some(conn)
 }
 
-fn canonical_conv_dir(conv_dir: &Path, canonical_base: Option<&Path>) -> Option<PathBuf> {
-    conv_dir
+/// Resolves `conversations/` as its own canonical containment root.
+///
+/// Users may relocate `conversations/` via an NTFS junction or directory symlink while keeping
+/// `brain/` under the profile root. Returns `Ok(None)` only when `conversations/` genuinely does
+/// not exist; broken links, non-directories, or OS access errors (such as Windows
+/// `ERROR_UNTRUSTED_MOUNT_POINT`) return `Err` instead of masquerading as absent.
+pub(crate) fn resolve_conversations_dir(conv_dir: &Path) -> Result<Option<PathBuf>, String> {
+    match conv_dir.canonicalize() {
+        Ok(dir) => {
+            let meta = fs::metadata(&dir).map_err(|error| error.to_string())?;
+            if !meta.is_dir() {
+                return Err("Antigravity conversations path is not a directory".into());
+            }
+            Ok(Some(dir))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            match fs::symlink_metadata(conv_dir) {
+                Err(meta_err) if meta_err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(meta_err) => Err(meta_err.to_string()),
+                Ok(_) => Err(error.to_string()),
+            }
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Resolves `<canonical_conv_dir>/<id>.db` while enforcing strict containment inside
+/// `canonical_conv_dir`.
+///
+/// Individual `<id>.db` symlinks escaping `canonical_conv_dir` (to a file or directory) and
+/// broken symlinks return `Err`; only a genuinely absent entry returns `Ok(None)`.
+pub(crate) fn resolve_conversation_db_in(
+    canonical_conv_dir: &Path,
+    id: &str,
+) -> Result<Option<PathBuf>, String> {
+    if !valid_session_id(id) {
+        return Err("Invalid Antigravity session ID".into());
+    }
+    let candidate = canonical_conv_dir.join(format!("{id}.db"));
+    match fs::symlink_metadata(&candidate) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+        Ok(_) => {}
+    }
+    let canonical_db = candidate
         .canonicalize()
-        .ok()
-        .or_else(|| canonical_base.map(|base| base.join("conversations")))
+        .map_err(|error| error.to_string())?;
+    if !canonical_db.starts_with(canonical_conv_dir) {
+        return Err(
+            "Conversation database is outside the Antigravity conversations directory".into(),
+        );
+    }
+    let meta = fs::metadata(&canonical_db).map_err(|error| error.to_string())?;
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    Ok(Some(canonical_db))
+}
+
+pub(crate) fn resolve_conversation_db(
+    conv_dir: &Path,
+    id: &str,
+) -> Result<Option<PathBuf>, String> {
+    let Some(canonical_conv_dir) = resolve_conversations_dir(conv_dir)? else {
+        return Ok(None);
+    };
+    resolve_conversation_db_in(&canonical_conv_dir, id)
 }
 
 fn trajectory_cache_key(path: &Path) -> PathBuf {
@@ -594,17 +672,13 @@ fn prune_trajectory_cache(
     }
 }
 
-/// Returns the canonicalized path of `conversations/<id>.db` when it exists inside `canonical_base`.
-/// Returning the canonical path keeps `TRAJECTORY_CACHE` keys aligned with `delete_session`.
-fn db_file(conv_dir: &Path, canonical_base: Option<&Path>, id: &str) -> Option<PathBuf> {
-    let path = conv_dir.join(format!("{id}.db"));
-    if !path.is_file() {
-        return None;
-    }
-    let canonical = path.canonicalize().ok()?;
-    canonical_base
-        .is_none_or(|base| canonical.starts_with(base))
-        .then_some(canonical)
+/// Returns the canonicalized path of `<canonical_conv_dir>/<id>.db` when it exists inside
+/// `canonical_conv_dir`. Keeping the canonical path aligns `TRAJECTORY_CACHE` keys with
+/// `delete_session`.
+fn db_file(canonical_conv_dir: Option<&Path>, id: &str) -> Option<PathBuf> {
+    resolve_conversation_db_in(canonical_conv_dir?, id)
+        .ok()
+        .flatten()
 }
 
 const SIDE_QUESTION_TRAJECTORY_TYPE: i64 = 22;
@@ -691,13 +765,12 @@ fn read_summaries(
     root: &Path,
     base: &Path,
     canonical_root: Option<&Path>,
-    canonical_base: Option<&Path>,
+    canonical_conv: Option<&Path>,
     resume: &ResumeMode,
     seen_dbs: &mut HashSet<PathBuf>,
 ) -> SummaryIndex {
     let mut index = SummaryIndex::default();
-    let conv_dir = base.join("conversations");
-    let has_conv_dir = conv_dir.is_dir();
+    let has_conv_dir = canonical_conv.is_some();
     let Some(conn) = open_db(&base.join("conversation_summaries.db")) else {
         return index;
     };
@@ -737,7 +810,7 @@ fn read_summaries(
         if step_count <= 0 {
             continue;
         }
-        let conv_db = db_file(&conv_dir, canonical_base, &id);
+        let conv_db = db_file(canonical_conv, &id);
         if has_conv_dir
             && conv_db.is_none()
             && valid_transcript(root, canonical_root, &id).is_none()
@@ -3999,5 +4072,74 @@ mod tests {
         }
 
         crate::settings::update_settings(prev).unwrap();
+    }
+
+    #[test]
+    fn relocated_conversations_supports_native_usage_summaries_btw_filtering_and_delete() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        use crate::agy_config::create_dir_link;
+        let (ext, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let conv = ext.path().join("conversations");
+        fs::create_dir_all(&conv).unwrap();
+        let fixture = AgyFixture::new("antigravity-cli", &["main-1"]);
+        fs::remove_dir_all(fixture.app.join("conversations")).unwrap();
+        create_dir_link(&conv, &fixture.app.join("conversations")).unwrap();
+        for (id, ty) in [("main-1", 4), ("binary-2", 4), ("btw-3", 22)] {
+            let sql = format!("CREATE TABLE trajectory_meta(trajectory_id TEXT, trajectory_type INTEGER);INSERT INTO trajectory_meta VALUES ('{id}', {ty});");
+            rusqlite::Connection::open(conv.join(format!("{id}.db")))
+                .unwrap()
+                .execute_batch(&sql)
+                .unwrap();
+        }
+        rusqlite::Connection::open(fixture.app.join("conversation_summaries.db")).unwrap().execute_batch(
+            "DROP TABLE conversation_summaries;CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY, title TEXT, workspace_uris TEXT, preview TEXT, last_modified_time TEXT);INSERT INTO conversation_summaries VALUES ('main-1','Main','[]','','2026-10-13T17:26:12Z'),('binary-2','Binary','[]','','2026-10-13T17:26:12Z'),('btw-3','Side','[]','','2026-10-13T17:26:12Z');",
+        ).unwrap();
+        create_dir_link(out.path(), &conv.join("escape-dir.db")).unwrap();
+        #[cfg(unix)]
+        {
+            fs::write(out.path().join("escaped.db"), b"").unwrap();
+            std::os::unix::fs::symlink(out.path().join("escaped.db"), conv.join("escaped-4.db"))
+                .unwrap();
+        }
+
+        let brain = fixture.app.join("brain");
+        let native: HashSet<_> = native_usage_files_in_roots(std::slice::from_ref(&brain))
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert!(["main-1", "binary-2", "btw-3"]
+            .into_iter()
+            .all(|id| native.contains(id)));
+        assert!(!native.contains("escape-dir"));
+        #[cfg(unix)]
+        assert!(!native.contains("escaped-4"));
+
+        let scanned: HashSet<_> = scan_root(&brain, &ResumeMode::Default)
+            .into_iter()
+            .map(|s| s.session_id)
+            .collect();
+        assert!(
+            scanned.contains("main-1")
+                && scanned.contains("binary-2")
+                && !scanned.contains("btw-3")
+        );
+
+        let main_key = conv.join("main-1.db").canonicalize().unwrap();
+        assert!(TRAJECTORY_CACHE.lock_recover().contains_key(&main_key));
+        assert_eq!(fixture.delete("main-1"), Ok(true));
+        assert!(
+            !conv.join("main-1.db").exists()
+                && !TRAJECTORY_CACHE.lock_recover().contains_key(&main_key)
+        );
+        #[cfg(unix)]
+        {
+            let logs = brain.join("escaped-4/.system_generated/logs");
+            fs::create_dir_all(&logs).unwrap();
+            fs::write(logs.join("transcript_full.jsonl"), "{}\n").unwrap();
+            assert_eq!(fixture.delete("escaped-4"), Ok(true));
+            assert!(out.path().join("escaped.db").is_file());
+        }
     }
 }

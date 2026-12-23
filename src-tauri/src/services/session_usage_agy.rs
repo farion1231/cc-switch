@@ -71,6 +71,14 @@ fn sync_agy_usage_from_files_with_cursors(
     if files.is_empty() {
         return Ok(result);
     }
+    let mut warned_native_errors = HashSet::new();
+    let mut log_native_error = |session_id: &str, error: &str| {
+        if warned_native_errors.insert(error.to_owned()) {
+            log::warn!("Antigravity {session_id}: cannot recover native usage: {error}");
+        } else {
+            log::debug!("Antigravity {session_id}: cannot recover native usage: {error}");
+        }
+    };
     for (session_id, path) in files {
         result.files_scanned += 1;
         let cursor_key = format!("agy:{}", path.to_string_lossy());
@@ -88,14 +96,33 @@ fn sync_agy_usage_from_files_with_cursors(
         let size = metadata.len() as i64;
         // Revisit unchanged transcripts once to recover usage their export does not carry.
         let native_state = native_models::native_state_fingerprint(&path);
-        let parser_state = format!("v7:{native_state}");
-        if cursor.is_some_and(|c| {
-            c.last_modified == modified
-                && c.last_byte_offset == Some(size)
-                && c.parser_state.as_deref() == Some(parser_state.as_str())
-        }) {
-            continue;
-        }
+        let parser_state = match &native_state {
+            Ok(state) => {
+                let parser_state = format!("v7:{state}");
+                if cursor.is_some_and(|c| {
+                    c.last_modified == modified
+                        && c.last_byte_offset == Some(size)
+                        && c.parser_state.as_deref() == Some(parser_state.as_str())
+                }) {
+                    continue;
+                }
+                Some(parser_state)
+            }
+            Err(error) => {
+                if cursor.is_some_and(|c| {
+                    c.last_modified == modified
+                        && c.last_byte_offset == Some(size)
+                        && c.parser_state
+                            .as_deref()
+                            .is_some_and(|state| state.starts_with("v7:"))
+                }) {
+                    log_native_error(&session_id, error);
+                    result.deferred_files += 1;
+                    continue;
+                }
+                None
+            }
+        };
         let transcript = (path.extension().is_none_or(|ext| ext != "db")).then_some(path.as_path());
         let rows = match transcript.map(agy::records).transpose() {
             Ok(rows) => rows.unwrap_or_default(),
@@ -104,38 +131,57 @@ fn sync_agy_usage_from_files_with_cursors(
                 continue;
             }
         };
-        // Transcripts written before 2026-10-10 carry no token counts, so a completed
-        // response without any is recovered from the native database like a missing one.
-        let counted = rows
-            .iter()
-            .filter(|row| !is_response(row) || row_tokens(row) != [0; 4])
-            .filter_map(|row| row["step_index"].as_u64())
-            .collect();
-        let native = native_models::native_database_path(&path).and_then(|database| {
-            database
-                .map(|database| native_models::missing_usage(&database, &session_id, &counted))
-                .transpose()
-        });
-        let (recovered, stable) = match native {
-            Ok(recovered) if native_state == native_models::native_state_fingerprint(&path) => {
-                (recovered.unwrap_or_default(), true)
-            }
-            Ok(_) => {
-                result.deferred_files += 1;
-                (Vec::new(), false)
+        let (recovered, stable) = match native_state {
+            Ok(ref state) => {
+                // Transcripts written before 2026-10-10 carry no token counts, so a completed
+                // response without any is recovered from the native database like a missing one.
+                let counted = rows
+                    .iter()
+                    .filter(|row| !is_response(row) || row_tokens(row) != [0; 4])
+                    .filter_map(|row| row["step_index"].as_u64())
+                    .collect();
+                let native = native_models::native_database_path(&path).and_then(|database| {
+                    database
+                        .map(|database| {
+                            native_models::missing_usage(&database, &session_id, &counted)
+                        })
+                        .transpose()
+                });
+                match native {
+                    Ok(recovered) => match native_models::native_state_fingerprint(&path) {
+                        Ok(after) if after == *state => (recovered.unwrap_or_default(), true),
+                        Ok(_) => {
+                            result.deferred_files += 1;
+                            (Vec::new(), false)
+                        }
+                        Err(error) => {
+                            log_native_error(&session_id, &error);
+                            result.deferred_files += 1;
+                            (Vec::new(), false)
+                        }
+                    },
+                    Err(error) => {
+                        log_native_error(&session_id, &error);
+                        result.deferred_files += 1;
+                        (Vec::new(), false)
+                    }
+                }
             }
             Err(error) => {
-                log::debug!("Antigravity {session_id}: cannot recover native usage: {error}");
+                log_native_error(&session_id, &error);
                 result.deferred_files += 1;
                 (Vec::new(), false)
             }
         };
-        let sync_cursor = stable.then_some(AgySyncCursorUpdate {
-            key: &cursor_key,
-            modified,
-            size,
-            native_state: &parser_state,
-        });
+        let sync_cursor = stable
+            .then_some(parser_state.as_deref())
+            .flatten()
+            .map(|native_state| AgySyncCursorUpdate {
+                key: &cursor_key,
+                modified,
+                size,
+                native_state,
+            });
         match import_records_with_cursor(
             db,
             &session_id,
@@ -1892,5 +1938,78 @@ mod tests {
             sync_agy_usage_from_files(&fresh_db, agy::transcript_files_in_roots(&roots)).unwrap();
         assert_eq!(r_rescan_fresh.imported, 0);
         assert_three_unique_rows(&fresh_db);
+    }
+
+    #[test]
+    fn sync_backfills_v7_none_timing_through_relocated_conversations_and_defers_broken_link() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        use native_models::{set_test_generation, test_timing, write_test_database};
+        let (dir, ext) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (brain, conv) = (dir.path().join("brain"), ext.path().join("conversations"));
+        std::fs::create_dir_all(&conv).unwrap();
+        let write_tx = |id: &str| {
+            let logs = brain.join(id).join(".system_generated/logs");
+            std::fs::create_dir_all(&logs).unwrap();
+            let file = logs.join("transcript_full.jsonl");
+            std::fs::write(&file, "{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"model\":\"gemini-4-argon-high\",\"input_tokens\":500,\"output_tokens\":100}\n").unwrap();
+            file
+        };
+        write_tx("reloc-1");
+
+        let db = Database::memory().unwrap();
+        let files = agy::transcript_files_in_roots(std::slice::from_ref(&brain));
+        let key = format!("agy:{}", files[0].1.to_string_lossy());
+        let state = |id: &str, ck: &str| -> (i64, Option<i64>, Option<String>) {
+            let c = db.conn.lock().unwrap();
+            let q = "SELECT latency_ms,first_token_ms FROM proxy_request_logs WHERE request_id=?1";
+            let (lat, ttft) = c
+                .query_row(q, [format!("agy:{id}:1")], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap();
+            let q2 = "SELECT parser_state FROM session_log_sync WHERE file_path=?1";
+            let st = c
+                .query_row(q2, [ck], |r| r.get(0))
+                .optional()
+                .unwrap()
+                .flatten();
+            (lat, ttft, st)
+        };
+        let sync = |f: Vec<(String, PathBuf)>| {
+            let r = sync_agy_usage_from_files(&db, f).unwrap();
+            (r.imported, r.deferred_files)
+        };
+        let v7_none = Some("v7:none".to_string());
+
+        // 1. Without conversations/ -> untimed row + `v7:none`.
+        assert_eq!(sync(files.clone()), (1, 0));
+        assert_eq!(state("reloc-1", &key), (0, None, v7_none.clone()));
+        // 2. Broken link with existing `v7:none` defers without swallowing error.
+        crate::agy_config::create_dir_link(&conv, &dir.path().join("conversations")).unwrap();
+        std::fs::remove_dir_all(&conv).unwrap();
+        assert_eq!(sync(files.clone()), (0, 1));
+        assert_eq!(state("reloc-1", &key), (0, None, v7_none));
+        // 3. Restored relocated target with timed DB -> auto-invalidates `v7:none` & backfills.
+        std::fs::create_dir_all(&conv).unwrap();
+        let native = write_test_database(&conv.join("reloc-1.db"), &[(1, 0, "gemini-4-argon")]);
+        set_test_generation(&native, 0, "gemini-4-argon", &test_timing(1200, 3300));
+        drop(native);
+        assert_eq!(sync(files.clone()), (1, 0));
+        let (lat, ttft, synced) = state("reloc-1", &key);
+        assert_eq!((lat, ttft), (4500, Some(1200)));
+        assert!(synced
+            .as_deref()
+            .is_some_and(|s| s.starts_with("v7:") && s != "v7:none"));
+        // 4. Broken link with existing `v7:<fp>` defers and preserves cursor without re-import.
+        std::fs::remove_dir_all(&conv).unwrap();
+        assert_eq!(sync(files), (0, 1));
+        assert_eq!(state("reloc-1", &key), (4500, Some(1200), synced));
+        // 5. Broken link on a new transcript imports tokens and never commits `v7:none`.
+        let tx2 = write_tx("reloc-2");
+        assert_eq!(sync(vec![("reloc-2".into(), tx2.clone())]), (1, 1));
+        assert_eq!(
+            state("reloc-2", &format!("agy:{}", tx2.to_string_lossy())),
+            (0, None, None)
+        );
     }
 }

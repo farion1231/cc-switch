@@ -127,27 +127,24 @@ pub(super) fn native_database_path(
         .filter(|brain| brain.file_name().is_some_and(|name| name == "brain"))
         .and_then(Path::parent)
         .ok_or("Missing Antigravity root")?;
-    let id = session.file_name().ok_or("Missing session id")?;
-    let path = root.join("conversations").join(id).with_extension("db");
-    if !path.is_file() {
-        return Ok(None);
-    }
-    let root = root.canonicalize().map_err(|error| error.to_string())?;
-    let path = path.canonicalize().map_err(|error| error.to_string())?;
-    if !path.starts_with(root) {
-        return Err("Conversation database is outside the Antigravity root".into());
-    }
-    Ok(Some(path))
+    let id = session
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("Missing session id")?;
+    crate::session_manager::providers::agy::resolve_conversation_db(&root.join("conversations"), id)
 }
 
 /// Fingerprint of the companion `conversations/<id>.db` (and its WAL file when present) so
 /// `session_log_sync` cursors stay valid across steady-state syncs while still re-importing
 /// when the native database is created or updated after the transcript.
-pub(super) fn native_state_fingerprint(transcript: &Path) -> String {
-    let Ok(Some(path)) = native_database_path(transcript) else {
-        return "none".to_string();
-    };
-    database_fingerprint(&path)
+///
+/// Returns `Ok("none")` only when the database is genuinely absent; containment, broken-link,
+/// or OS access errors are propagated as `Err`.
+pub(super) fn native_state_fingerprint(transcript: &Path) -> Result<String, String> {
+    match native_database_path(transcript)? {
+        Some(path) => Ok(database_fingerprint(&path)),
+        None => Ok("none".to_string()),
+    }
 }
 
 fn database_fingerprint(path: &Path) -> String {
@@ -835,5 +832,53 @@ mod tests {
             .path()
             .join("brain/session/.system_generated/logs/transcript_full.jsonl");
         assert!(generations_for_transcript(&transcript, &[1]).is_err());
+    }
+
+    #[test]
+    fn resolves_relocated_conversations_link_and_rejects_escapes_and_broken_links() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        use crate::agy_config::create_dir_link;
+        let dir = tempfile::tempdir().unwrap();
+        let ext = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let (conv, brain) = (ext.path().join("conversations"), ext.path().join("brain"));
+        std::fs::create_dir_all(&conv).unwrap();
+        std::fs::create_dir_all(&brain).unwrap();
+        let db = write_test_database(&conv.join("sess-1.db"), &[(1, 0, "gemini-4-argon")]);
+        set_test_generation(&db, 0, "gemini-4-argon", &test_timing(2100, 1400));
+        drop(db);
+        create_dir_link(&conv, &dir.path().join("conversations")).unwrap();
+        create_dir_link(&brain, &dir.path().join("brain")).unwrap();
+
+        let log = ".system_generated/logs/transcript_full.jsonl";
+        let tx = |id: &str| dir.path().join("brain").join(id).join(log);
+        let want = Timing {
+            latency_ms: 3500,
+            first_token_ms: 2100,
+        };
+        assert_eq!(
+            generations_for_transcript(&tx("sess-1"), &[1]).unwrap()[&1].timing,
+            Some(want)
+        );
+        // Escaping directory link inside conversations/ must fail before checking file type.
+        create_dir_link(out.path(), &conv.join("escape-dir.db")).unwrap();
+        for id in ["bad.id", "escape-dir"] {
+            assert!(native_database_path(&tx(id)).is_err());
+        }
+        #[cfg(unix)]
+        {
+            let secret = out.path().join("secret.db");
+            write_test_database(&secret, &[(1, 0, "gemini-4-argon")]);
+            std::os::unix::fs::symlink(&secret, conv.join("escape-file.db")).unwrap();
+            std::os::unix::fs::symlink(out.path().join("missing.db"), conv.join("broken-db.db"))
+                .unwrap();
+            for id in ["escape-file", "broken-db"] {
+                assert!(native_database_path(&tx(id)).is_err());
+            }
+        }
+        std::fs::remove_dir_all(&conv).unwrap();
+        assert!(native_database_path(&tx("sess-1")).is_err());
     }
 }

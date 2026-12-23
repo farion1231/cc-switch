@@ -236,7 +236,7 @@ fn orchestrator_backfills_timed_history_after_parser_upgrade_once() {
         conn.execute("UPDATE proxy_request_logs SET model='orchestrator-carbon',input_cost_usd='0',output_cost_usd='0',cache_read_cost_usd='0',total_cost_usd='0'", []).unwrap();
         conn.execute(
             "UPDATE session_log_sync SET parser_state=?1",
-            [native_models::native_state_fingerprint(&source)],
+            [native_models::native_state_fingerprint(&source).unwrap()],
         )
         .unwrap();
     }
@@ -433,7 +433,7 @@ fn cli_orchestrator_worker_history_reattributes_after_v2_cursor_upgrade_once() {
             "UPDATE session_log_sync SET parser_state=?1",
             [format!(
                 "v2:{}",
-                native_models::native_state_fingerprint(&source)
+                native_models::native_state_fingerprint(&source).unwrap()
             )],
         )
         .unwrap();
@@ -675,7 +675,7 @@ fn orchestrator_neon_and_g1_pro_aliases_attribute_and_reparse_after_v3_cursor() 
                 "UPDATE session_log_sync SET parser_state=?1",
                 [format!(
                     "v3:{}",
-                    native_models::native_state_fingerprint(&source)
+                    native_models::native_state_fingerprint(&source).unwrap()
                 )],
             )
             .unwrap();
