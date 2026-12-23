@@ -64,6 +64,8 @@ import {
   creditExpiryLine,
   workbuddyCreditsLine,
   workbuddyExpiryLine,
+  workbuddyRefreshDisabledHint,
+  type WorkBuddyUnrefreshableReason,
 } from "@/components/providers/workbuddyQuota";
 
 export interface AccountQuotaRow {
@@ -983,24 +985,18 @@ export function workbuddyQuotaState(
       ],
     };
   }
-  if (quota.unavailable === "not_running" && quota.current) {
-    const caption = t("workbuddy.quota.openToQuery");
+  if (quota.unavailable === "not_current") {
     return {
-      kind: "rows",
-      rows: [
-        {
-          label: t("workbuddy.quota.credits"),
-          line: {
-            key: "workbuddy_not_running",
-            left: Infinity,
-            tone: "muted",
-            text: caption,
-            caption,
-            value: "",
-            detail: t("workbuddy.quota.onlyWhileRunning"),
-          },
-        },
-      ],
+      kind: "note",
+      text: t("workbuddy.quota.notCurrent", {
+        defaultValue: "切到这个号后才能查额度",
+      }),
+    };
+  }
+  if (quota.unavailable === "not_running" && quota.current) {
+    return {
+      kind: "note",
+      text: t("workbuddy.quota.openToQuery"),
     };
   }
   if (quota.unavailable === "failed") {
@@ -1012,19 +1008,29 @@ export function workbuddyQuotaState(
   return null;
 }
 
-/** WorkBuddy 账号的套餐与积分（workbuddy_account_quota(accountId)）：只有当前号能经运行中的 WorkBuddy 刷新 */
+/** WorkBuddy 账号的套餐与积分：仅当前号且 WorkBuddy 运行中时可实时刷新，其余只读本地快照并禁用 ↻ */
 export function WorkBuddyAccountQuota({
   accountId,
   login,
+  isCurrent,
+  isRunning,
   planInLabel = true,
 }: {
   accountId: string;
   login: string;
+  /** 当前账号标记（授权中心由分组直接传入） */
+  isCurrent?: boolean;
+  /** WorkBuddy 是否正在运行（授权中心由分组直接传入） */
+  isRunning?: boolean;
   /** 额度行标签用套餐名；授权中心把套餐放在账号第二行，这里就只写「积分」 */
   planInLabel?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const display = useQuotaDisplay();
+  const query = useWorkBuddyAccountQuota(accountId, {
+    isCurrent,
+    isRunning,
+  });
   const {
     data: quota,
     isFetching: loading,
@@ -1032,9 +1038,20 @@ export function WorkBuddyAccountQuota({
     error,
     refresh,
     manualIdle,
-  } = useWorkBuddyAccountQuota(accountId);
+  } = query;
+  const inferredReason: WorkBuddyUnrefreshableReason | null =
+    query.canLiveRefresh !== undefined
+      ? (query.unavailableReason ?? null)
+      : (query.unavailableReason ??
+        (quota?.unavailable === "not_current" ||
+        quota?.unavailable === "not_running"
+          ? quota.unavailable
+          : null));
+  const canLiveRefresh =
+    query.canLiveRefresh ??
+    (inferredReason === null && (quota?.current ?? true));
   const state: AccountQuotaState =
-    !quota && isError
+    !quota && isError && canLiveRefresh
       ? {
           kind: "failed",
           reason:
@@ -1043,19 +1060,26 @@ export function WorkBuddyAccountQuota({
       : workbuddyQuotaState(
           t,
           quota,
-          loading,
+          canLiveRefresh ? loading : false,
           i18n.language,
           display,
           planInLabel,
         );
+  const refreshHint = inferredReason
+    ? workbuddyRefreshDisabledHint(t, inferredReason)
+    : undefined;
   return (
     <AccountQuotaColumn
       login={login}
       state={state}
       queriedAt={quota?.snapshot?.queriedAt ?? null}
-      loading={loading}
-      onRefresh={() => void refresh()}
-      idle={manualIdle}
+      loading={canLiveRefresh ? loading : false}
+      onRefresh={() => {
+        if (canLiveRefresh) void refresh();
+      }}
+      idle={canLiveRefresh ? manualIdle : false}
+      refreshDisabled={!canLiveRefresh}
+      refreshHint={canLiveRefresh ? undefined : refreshHint}
     />
   );
 }

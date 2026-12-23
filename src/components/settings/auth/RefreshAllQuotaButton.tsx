@@ -8,14 +8,22 @@ import {
 } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { ManagedAuthStatus } from "@/lib/api/auth";
+import type { ManagedAuthStatus, WorkBuddyLiveState } from "@/lib/api/auth";
 import {
   DSH_ACCOUNT_STATUS_KEY,
   markDshForceRefresh,
 } from "@/components/providers/DshAccount";
 import {
+  WORKBUDDY_LIVE_KEY,
+  WORKBUDDY_STATUS_KEY,
+  workbuddyAccountIdEdition,
+  workbuddyLiveKey,
+  workbuddyStatusKey,
+} from "@/components/providers/workbuddyOfficial";
+import {
   WORKBUDDY_QUOTA_KEY,
   markWorkBuddyQuotaForceRefresh,
+  resolveWorkBuddyRaceReason,
 } from "@/components/providers/workbuddyQuota";
 import {
   agyAuthStatusQuery,
@@ -45,7 +53,8 @@ function isShownAccountQuotaQuery(
   return (
     query.getObserversCount() > 0 &&
     isAccountQuotaQuery(query) &&
-    !isNonCurrentAgyQuotaQuery(query, queryClient)
+    !isNonCurrentAgyQuotaQuery(query, queryClient) &&
+    !isUnrefreshableWorkBuddyQuotaQuery(query, queryClient)
   );
 }
 
@@ -61,6 +70,35 @@ function isNonCurrentAgyQuotaQuery(
   );
   if (!status) return false;
   return status.default_account_id !== accountId;
+}
+
+/** WorkBuddy 只能查当前登着的号且客户端运行中；登录 / 运行状态或竞态已知时，不可实时刷新的号直接跳过。 */
+function isUnrefreshableWorkBuddyQuotaQuery(
+  query: Query,
+  queryClient: QueryClient,
+): boolean {
+  const [service, accountId] = query.queryKey;
+  if (service !== WORKBUDDY_QUOTA_KEY[0]) return false;
+  if (typeof accountId !== "string") return true;
+  if (
+    query.observers.length > 0 &&
+    query.observers.every((obs) => obs.options.meta?.refreshable === false)
+  ) {
+    return true;
+  }
+  if (resolveWorkBuddyRaceReason(queryClient, accountId) !== null) {
+    return true;
+  }
+  const edition = workbuddyAccountIdEdition(accountId);
+  const status =
+    queryClient.getQueryData<ManagedAuthStatus>(workbuddyStatusKey(edition)) ??
+    queryClient.getQueryData<ManagedAuthStatus>(WORKBUDDY_STATUS_KEY);
+  const live =
+    queryClient.getQueryData<WorkBuddyLiveState>(workbuddyLiveKey(edition)) ??
+    queryClient.getQueryData<WorkBuddyLiveState>(WORKBUDDY_LIVE_KEY);
+  if (status && status.default_account_id !== accountId) return true;
+  if (live && !live.running) return true;
+  return false;
 }
 
 function isAccountQuotaQuery({ queryKey }: Query): boolean {
@@ -81,7 +119,12 @@ function isAccountQuotaQuery({ queryKey }: Query): boolean {
 export function RefreshAllQuotaButton() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const fetching = useIsFetching({ predicate: isAccountQuotaQuery }) > 0;
+  const fetching =
+    useIsFetching({
+      predicate: (query) =>
+        isAccountQuotaQuery(query) &&
+        !isUnrefreshableWorkBuddyQuotaQuery(query, queryClient),
+    }) > 0;
 
   return (
     <Button
@@ -90,18 +133,23 @@ export function RefreshAllQuotaButton() {
       size="regular"
       disabled={fetching}
       onClick={() => {
-        markAgyQuotaForceRefresh();
-        markCodebuddyQuotaForceRefresh();
-        markDshForceRefresh();
-        markWorkBuddyQuotaForceRefresh();
+        const targets = queryClient.getQueryCache().findAll({
+          predicate: (query) => isShownAccountQuotaQuery(query, queryClient),
+        });
+        if (targets.some((q) => q.queryKey[0] === "agy_oauth")) {
+          markAgyQuotaForceRefresh();
+        }
+        if (targets.some((q) => q.queryKey[0] === "codebuddy_oauth")) {
+          markCodebuddyQuotaForceRefresh();
+        }
+        if (targets.some((q) => q.queryKey[0] === DSH_ACCOUNT_STATUS_KEY[0])) {
+          markDshForceRefresh();
+        }
+        if (targets.some((q) => q.queryKey[0] === WORKBUDDY_QUOTA_KEY[0])) {
+          markWorkBuddyQuotaForceRefresh();
+        }
         void Promise.all(
-          queryClient
-            .getQueryCache()
-            .findAll({
-              predicate: (query) =>
-                isShownAccountQuotaQuery(query, queryClient),
-            })
-            .map((query) => query.fetch().catch(() => undefined)),
+          targets.map((query) => query.fetch().catch(() => undefined)),
         );
       }}
     >

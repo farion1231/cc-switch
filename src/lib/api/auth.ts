@@ -297,6 +297,15 @@ export async function workbuddyAccountQuota(
     force,
   });
 }
+
+/** 只读本地账号表保存的 WorkBuddy 上次额度快照，不探进程、不连 WBIPC。 */
+export async function workbuddyAccountLastQuota(
+  accountId: string,
+): Promise<WorkBuddyQuotaSnapshot | null> {
+  return invoke<WorkBuddyQuotaSnapshot | null>("workbuddy_account_last_quota", {
+    accountId,
+  });
+}
 /** CodeBuddy 凭据文件现在的状态（授权中心顶部的「收录当前账号」提示用）。 */
 export interface CodebuddyLiveSummary {
   state: "none" | "logged_out" | "collected" | "uncollected" | "unrecognized";
