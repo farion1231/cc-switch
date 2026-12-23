@@ -2609,7 +2609,10 @@ fn missing_skills_are_listed_and_only_their_records_are_removed() {
     }
     write_skill(&ssot.join("kept"), "kept");
 
-    assert_eq!(SkillService::list_missing(&db).unwrap(), [gone.id.clone()]);
+    assert_eq!(
+        SkillService::list_missing(&db).unwrap(),
+        std::slice::from_ref(&gone.id)
+    );
 
     let ids = [
         kept.id.clone(),
@@ -2619,7 +2622,7 @@ fn missing_skills_are_listed_and_only_their_records_are_removed() {
     ];
     assert_eq!(
         SkillService::remove_missing(&db, &ids).unwrap(),
-        [gone.id.clone()]
+        std::slice::from_ref(&gone.id)
     );
     assert!(db.get_installed_skill(&gone.id).unwrap().is_none());
     assert!(db.get_installed_skill(&kept.id).unwrap().is_some());
@@ -2730,7 +2733,7 @@ fn removing_missing_skills_cleans_only_links_to_the_main_copy() {
 
     let removed = SkillService::remove_missing(&db, std::slice::from_ref(&skill.id)).unwrap();
 
-    assert_eq!(removed, [skill.id.clone()]);
+    assert_eq!(removed, std::slice::from_ref(&skill.id));
     assert!(!SkillService::is_symlink(&managed));
     assert!(SkillService::is_symlink(&foreign));
 }
