@@ -467,17 +467,6 @@ fn panel_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(PANEL_LABEL)
 }
 
-/// Creating the first WebView in another app's fullscreen Space can activate
-/// our desktop before reveal. Prepare it while the user is still on our Space.
-/// Lightweight mode must continue to release WebViews between clicks.
-#[cfg(target_os = "macos")]
-pub(crate) fn prepare(app: &AppHandle) {
-    if uses_native_menu() || crate::lightweight::is_lightweight_mode() {
-        return;
-    }
-    let _ = ensure_window(app);
-}
-
 fn ensure_window(app: &AppHandle) -> Option<WebviewWindow> {
     if let Some(window) = panel_window(app) {
         return Some(window);

@@ -71,8 +71,6 @@ pub fn exit_lightweight_mode(app: &tauri::AppHandle) -> Result<(), String> {
     LIGHTWEIGHT_MODE.store(false, Ordering::Release);
     crate::session_manager::cache::global().set_enabled(true);
     persist_lightweight_mode(false);
-    #[cfg(target_os = "macos")]
-    crate::tray_panel::prepare(app);
     crate::tray::refresh_tray_menu(app);
     log::info!("退出轻量模式");
     Ok(())

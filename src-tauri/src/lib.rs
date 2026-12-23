@@ -1648,10 +1648,6 @@ pub fn run() {
                 }
             }
 
-            // A startup deep link can override the saved lightweight preference.
-            #[cfg(target_os = "macos")]
-            tray_panel::prepare(app.handle());
-
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
