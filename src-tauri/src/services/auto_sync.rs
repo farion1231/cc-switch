@@ -29,6 +29,9 @@ pub(crate) trait AutoSyncBackend: Send + Sync + 'static {
     /// Event the frontend listens to for auto sync results.
     const STATUS_EVENT: &'static str;
     const POLL_INTERVAL: Option<Duration> = None;
+    fn application_generation() -> u64 {
+        0
+    }
 
     fn state() -> &'static AutoSyncState;
     fn load() -> Option<Self::Settings>;
@@ -151,31 +154,22 @@ async fn run_auto_sync_upload<B: AutoSyncBackend, R: Runtime>(
         let Some(mut sync_settings) = load_if_auto_sync::<B>() else {
             return Ok(None);
         };
+        let before = B::application_generation();
         let mut result = B::upload(db, &mut sync_settings).await;
-        if let Ok(value) = result.as_mut() {
-            if value.get("applied").and_then(Value::as_bool) == Some(true) {
-                if let Some(state) = app.try_state::<crate::store::AppState>() {
-                    let state = state.inner().clone();
-                    let projection = tauri::async_runtime::spawn_blocking(move || {
-                        super::sync_projection::run_post_import_sync(&state)
-                    })
-                    .await;
-                    let warning = match projection {
-                        Ok(Ok(())) => None,
-                        Ok(Err(error)) => Some(error.to_string()),
-                        Err(error) => Some(error.to_string()),
-                    };
-                    if let Some(warning) = warning {
-                        log::warn!("[{}] post-sync projection failed: {warning}", B::NAME);
-                        value["warning"] = Value::String(warning);
-                    }
-                }
-            }
+        let applied = B::application_generation() != before
+            || result
+                .as_ref()
+                .is_ok_and(|value| value.get("applied").and_then(Value::as_bool) == Some(true));
+        let state = app
+            .try_state::<crate::store::AppState>()
+            .map(|state| state.inner().clone());
+        if let Some(state) = state {
+            result = super::sync_projection::project_sync_result(result, state, applied).await;
         }
-        Ok(Some((sync_settings, result)))
+        Ok(Some((sync_settings, result, applied)))
     })
     .await?;
-    let Some((mut sync_settings, result)) = outcome else {
+    let Some((mut sync_settings, result, applied)) = outcome else {
         return Ok(());
     };
     match result {
@@ -185,10 +179,6 @@ async fn run_auto_sync_upload<B: AutoSyncBackend, R: Runtime>(
             } else {
                 "success"
             };
-            let applied = value
-                .get("applied")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
             emit_auto_sync_status_updated::<B, R>(
                 app,
                 status,
@@ -199,7 +189,7 @@ async fn run_auto_sync_upload<B: AutoSyncBackend, R: Runtime>(
         }
         Err(err) => {
             persist_auto_sync_error::<B>(&mut sync_settings, &err);
-            emit_auto_sync_status_updated::<B, R>(app, "error", Some(&err.to_string()), false);
+            emit_auto_sync_status_updated::<B, R>(app, "error", Some(&err.to_string()), applied);
             Err(err)
         }
     }

@@ -399,7 +399,13 @@ export interface WebDavSyncConflict {
 
 export type WebDavMergeResult =
   | { status: "synced" | "unchanged"; applied: boolean; warning?: string }
-  | { status: "conflicts"; token: string; conflicts: WebDavSyncConflict[] };
+  | {
+      status: "conflicts";
+      token: string;
+      conflicts: WebDavSyncConflict[];
+      applied?: boolean;
+      warning?: string;
+    };
 
 export type RemoteEncryptionStatus =
   | "none"

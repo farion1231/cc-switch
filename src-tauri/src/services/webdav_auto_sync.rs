@@ -19,6 +19,9 @@ impl AutoSyncBackend for WebDavAutoSync {
     const NAME: &'static str = "WebDAV";
     const POLL_INTERVAL: Option<std::time::Duration> = Some(std::time::Duration::from_secs(60));
     const STATUS_EVENT: &'static str = "webdav-sync-status-updated";
+    fn application_generation() -> u64 {
+        crate::services::webdav_merge::application_generation()
+    }
 
     fn state() -> &'static AutoSyncState {
         &STATE

@@ -247,11 +247,11 @@ export const settingsApi = {
 
   async webdavSyncUpload(
     allowPlaintextOverwrite = false,
-  ): Promise<WebDavSyncResult> {
+  ): Promise<WebDavMergeResult> {
     return await invoke("webdav_sync_upload", { allowPlaintextOverwrite });
   },
 
-  async webdavSyncDownload(): Promise<WebDavSyncResult> {
+  async webdavSyncDownload(): Promise<WebDavMergeResult> {
     return await invoke("webdav_sync_download");
   },
 

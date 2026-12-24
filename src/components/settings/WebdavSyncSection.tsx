@@ -698,13 +698,17 @@ export function WebdavSyncSection({
     closeDialog();
     setActionState("uploading");
     try {
-      if (allowPlaintext) {
-        await settingsApi.webdavSyncUpload(true);
-      } else {
-        await settingsApi.webdavSyncUpload();
+      const result = allowPlaintext
+        ? await settingsApi.webdavSyncUpload(true)
+        : await settingsApi.webdavSyncUpload();
+      if (result.status === "conflicts") {
+        setConflicts(result);
+        setConflictChoices({});
+        if (result.warning) toast.warning(result.warning);
+        return;
       }
-      toast.success(t("settings.webdavSync.uploadSuccess"));
-      await queryClient.invalidateQueries();
+      if (result.warning) toast.warning(result.warning);
+      else toast.success(t("settings.webdavSync.uploadSuccess"));
     } catch (error) {
       toast.error(
         t("settings.webdavSync.uploadFailed", {
@@ -713,6 +717,7 @@ export function WebdavSyncSection({
       );
     } finally {
       setActionState("idle");
+      await queryClient.invalidateQueries();
     }
   }, [
     closeDialog,
@@ -785,9 +790,14 @@ export function WebdavSyncSection({
     setActionState("downloading");
     try {
       const result = await settingsApi.webdavSyncDownload();
+      if (result.status === "conflicts") {
+        setConflicts(result);
+        setConflictChoices({});
+        if (result.warning) toast.warning(result.warning);
+        return;
+      }
       if (result.warning) toast.warning(result.warning);
       else toast.success(t("settings.webdavSync.downloadSuccess"));
-      await queryClient.invalidateQueries();
     } catch (error) {
       toast.error(
         t("settings.webdavSync.downloadFailed", {
@@ -796,6 +806,7 @@ export function WebdavSyncSection({
       );
     } finally {
       setActionState("idle");
+      await queryClient.invalidateQueries();
     }
   }, [closeDialog, dirty, queryClient, t]);
 
@@ -811,13 +822,13 @@ export function WebdavSyncSection({
         if (result.status === "conflicts") {
           setConflicts(result);
           setConflictChoices({});
+          if (result.warning) toast.warning(result.warning);
           return;
         }
         setConflicts(null);
         setConflictChoices({});
         if (result.warning) toast.warning(result.warning);
         else toast.success(t("settings.webdavSync.synchronizeSuccess"));
-        await queryClient.invalidateQueries();
       } catch (error) {
         toast.error(
           t("settings.webdavSync.synchronizeFailed", {
@@ -826,6 +837,7 @@ export function WebdavSyncSection({
         );
       } finally {
         setActionState("idle");
+        await queryClient.invalidateQueries();
       }
     },
     [dirty, queryClient, t],

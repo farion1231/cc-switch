@@ -200,6 +200,42 @@ describe("WebdavSyncSection", () => {
     expect(settingsApiMock.webdavSyncUpload).not.toHaveBeenCalled();
   });
 
+  it.each(["synchronize", "upload", "download"] as const)(
+    "refreshes data after %s fails following local recovery",
+    async (action) => {
+      const request = {
+        synchronize: settingsApiMock.webdavSynchronize,
+        upload: settingsApiMock.webdavSyncUpload,
+        download: settingsApiMock.webdavSyncDownload,
+      }[action];
+      request.mockRejectedValueOnce(new Error("network failed after recovery"));
+      const { client } = renderSection(baseConfig);
+      const invalidate = vi.spyOn(client, "invalidateQueries");
+
+      fireEvent.click(
+        screen.getByRole("button", { name: `settings.webdavSync.${action}` }),
+      );
+      if (action !== "synchronize") {
+        const confirm =
+          action === "upload" ? "confirmUpload" : "confirmDownload";
+        fireEvent.click(
+          await screen.findByRole("button", {
+            name: `settings.webdavSync.${confirm}.confirm`,
+          }),
+        );
+      }
+
+      await waitFor(() => expect(request).toHaveBeenCalled());
+      await waitFor(() =>
+        expect(toastErrorMock).toHaveBeenCalledWith(
+          `settings.webdavSync.${action}Failed`,
+        ),
+      );
+      expect(toastSuccessMock).not.toHaveBeenCalled();
+      await waitFor(() => expect(invalidate).toHaveBeenCalled());
+    },
+  );
+
   it("resolves individual conflicts using the comparison token", async () => {
     settingsApiMock.webdavSynchronize.mockResolvedValueOnce({
       status: "conflicts",
@@ -235,6 +271,86 @@ describe("WebdavSyncSection", () => {
       }),
     );
   });
+
+  it.each(["upload", "download"] as const)(
+    "opens pending transaction conflicts during overwrite %s",
+    async (action) => {
+      const request =
+        action === "upload"
+          ? settingsApiMock.webdavSyncUpload
+          : settingsApiMock.webdavSyncDownload;
+      request.mockResolvedValueOnce({
+        status: "conflicts",
+        token: "pending-comparison",
+        conflicts: [
+          { id: "pending-edit", entity: "prompts", kind: "edit_edit" },
+        ],
+        warning: "projection incomplete",
+      });
+      renderSection(baseConfig);
+      fireEvent.click(
+        screen.getByRole("button", { name: `settings.webdavSync.${action}` }),
+      );
+      const confirmation =
+        action === "upload" ? "confirmUpload" : "confirmDownload";
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: `settings.webdavSync.${confirmation}.confirm`,
+        }),
+      );
+
+      await screen.findByText("settings.webdavSync.conflicts.title");
+      expect(toastSuccessMock).not.toHaveBeenCalled();
+      expect(toastWarningMock).toHaveBeenCalledWith("projection incomplete");
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "settings.webdavSync.conflicts.local",
+        }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "settings.webdavSync.conflicts.apply",
+        }),
+      );
+      await waitFor(() =>
+        expect(settingsApiMock.webdavSynchronize).toHaveBeenLastCalledWith({
+          token: "pending-comparison",
+          choices: { "pending-edit": "local" },
+        }),
+      );
+    },
+  );
+
+  it.each(["upload", "download"] as const)(
+    "reports projection warnings after overwrite %s",
+    async (action) => {
+      const request =
+        action === "upload"
+          ? settingsApiMock.webdavSyncUpload
+          : settingsApiMock.webdavSyncDownload;
+      request.mockResolvedValueOnce({
+        status: "synced",
+        applied: true,
+        warning: "projection incomplete",
+      });
+      renderSection(baseConfig);
+      fireEvent.click(
+        screen.getByRole("button", { name: `settings.webdavSync.${action}` }),
+      );
+      const confirmation =
+        action === "upload" ? "confirmUpload" : "confirmDownload";
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: `settings.webdavSync.${confirmation}.confirm`,
+        }),
+      );
+
+      await waitFor(() =>
+        expect(toastWarningMock).toHaveBeenCalledWith("projection incomplete"),
+      );
+      expect(toastSuccessMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("shows auto sync error callout when last auto sync failed", () => {
     renderSection({

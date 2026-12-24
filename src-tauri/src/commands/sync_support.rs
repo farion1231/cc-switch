@@ -31,6 +31,9 @@ pub(crate) trait SyncBackend {
     fn normalize_and_validate(settings: &mut Self::Settings) -> Result<(), AppError>;
     /// Keeps this backend's auto sync from reacting to DB writes while alive.
     fn suppress_auto_sync() -> impl Send;
+    fn application_generation() -> u64 {
+        0
+    }
     fn check_connection(
         settings: &Self::Settings,
     ) -> impl Future<Output = Result<(), AppError>> + Send + '_;
@@ -133,7 +136,18 @@ pub(crate) async fn sync_upload<B: SyncBackend>(
     let db = state.db.clone();
     let mut settings = require_enabled_settings::<B>()?;
 
-    let result = run_with_sync_lock(B::upload(&db, &mut settings, allow_plaintext_overwrite)).await;
+    let result = run_with_sync_lock(async {
+        settings = require_enabled_settings::<B>().map_err(AppError::Message)?;
+        let before = B::application_generation();
+        let result = B::upload(&db, &mut settings, allow_plaintext_overwrite).await;
+        crate::services::sync_projection::project_sync_result(
+            result,
+            state.clone(),
+            B::application_generation() != before,
+        )
+        .await
+    })
+    .await;
     map_sync_result(result, |error| {
         persist_sync_error::<B>(&mut settings, error, "manual")
     })
@@ -148,7 +162,20 @@ pub(crate) async fn sync_download<B: SyncBackend>(state: &AppState) -> Result<Va
     // operation. Otherwise another WebDAV/S3 restore can start after the DB
     // apply but before this snapshot has finished projecting its live files.
     let sync_result = run_download_with_lock::<B, _, _, _, _, _>(
-        B::download(&db, &mut settings),
+        async {
+            settings = require_enabled_settings::<B>().map_err(AppError::Message)?;
+            let before = B::application_generation();
+            let result = B::download(&db, &mut settings).await;
+            if result.is_err() && B::application_generation() != before {
+                return crate::services::sync_projection::project_sync_result(
+                    result,
+                    state.clone(),
+                    true,
+                )
+                .await;
+            }
+            result
+        },
         |result| async move {
             let post_sync_result = tauri::async_runtime::spawn_blocking(move || {
                 run_post_import_sync(&app_state_for_sync)
@@ -248,22 +275,25 @@ mod tests {
     use super::{
         attach_warning, map_sync_result, persist_sync_error, post_sync_warning_from_result,
         require_enabled_settings, resolve_secret_for_request, run_download_with_lock,
-        sync_clear_settings, SyncBackend,
+        sync_clear_settings, sync_download, sync_upload, SyncBackend,
     };
     use crate::commands::{s3_sync::S3Backend, webdav_sync::WebDavBackend};
+    use crate::database::Database;
     use crate::error::AppError;
     use crate::services::sync_protocol::{run_with_sync_lock, sync_mutex};
     use crate::settings::{AppSettings, S3SyncSettings, WebDavSyncSettings};
+    use crate::store::AppState;
     use serde::{de::DeserializeOwned, Serialize};
     use serde_json::json;
     use serial_test::serial;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
     use std::time::Duration;
 
     fn webdav_sample(enabled: bool) -> WebDavSyncSettings {
         WebDavSyncSettings {
             enabled,
-            base_url: "https://dav.example.com/dav/".to_string(),
+            base_url: "http://127.0.0.1:1/dav/".to_string(),
             username: "alice".to_string(),
             password: "secret".to_string(),
             remote_root: "cc-switch-sync".to_string(),
@@ -279,6 +309,7 @@ mod tests {
             bucket: "my-bucket".to_string(),
             access_key_id: "AKID".to_string(),
             secret_access_key: "SECRET".to_string(),
+            endpoint: "http://127.0.0.1:1".to_string(),
             ..S3SyncSettings::default()
         }
     }
@@ -450,6 +481,39 @@ mod tests {
         assert!(B::load().is_none(), "the saved config must be gone");
     }
 
+    async fn queued_manual_sync_observes_cleared_settings<B: SyncBackend>(
+        sample: fn(bool) -> B::Settings,
+    ) {
+        for download in [false, true] {
+            use_test_home::<B>("queued-manual");
+            B::store(Some(sample(true))).expect("seed settings");
+            let state = AppState::new(Arc::new(Database::memory().expect("memory database")));
+            let guard = sync_mutex().lock().await;
+            let operation = async {
+                if download {
+                    sync_download::<B>(&state).await
+                } else {
+                    sync_upload::<B>(&state, false).await
+                }
+            };
+            tokio::pin!(operation);
+            assert!(
+                tokio::time::timeout(Duration::from_millis(40), operation.as_mut())
+                    .await
+                    .is_err(),
+                "manual sync must wait while another operation holds the sync lock"
+            );
+
+            B::store(None).expect("clear settings while manual sync is queued");
+            drop(guard);
+            let error = tokio::time::timeout(Duration::from_secs(3), operation.as_mut())
+                .await
+                .expect("manual sync should finish without contacting the old remote")
+                .expect_err("cleared settings must prevent the queued operation");
+            assert_eq!(error, super::localized_error(B::NOT_CONFIGURED));
+        }
+    }
+
     /// Every behavior test runs for each backend, so a backend can only
     /// differ in its `SyncBackend` impl, never in the command logic.
     macro_rules! backend_tests {
@@ -492,6 +556,12 @@ mod tests {
                 #[serial]
                 async fn clear_settings_waits_for_the_sync_lock_then_forgets_the_config() {
                     super::clear_waits_for_lock_then_forgets::<$backend>($sample).await;
+                }
+
+                #[tokio::test]
+                #[serial]
+                async fn queued_manual_sync_observes_cleared_settings() {
+                    super::queued_manual_sync_observes_cleared_settings::<$backend>($sample).await;
                 }
             }
         };

@@ -49,6 +49,9 @@ impl SyncBackend for WebDavBackend {
     fn suppress_auto_sync() -> impl Send {
         webdav_auto_sync::AutoSyncSuppressionGuard::new()
     }
+    fn application_generation() -> u64 {
+        crate::services::webdav_merge::application_generation()
+    }
     async fn check_connection(settings: &WebDavSyncSettings) -> Result<(), AppError> {
         webdav_sync_service::check_connection(settings).await
     }
@@ -81,31 +84,18 @@ pub async fn webdav_synchronize(
         let mut settings = settings::get_webdav_sync_settings()
             .filter(|settings| settings.enabled)
             .ok_or_else(|| AppError::Message("WebDAV sync is not enabled".to_string()))?;
-        let mut result = match webdav_sync_service::synchronize(
-            &app_state.db,
-            &mut settings,
-            resolution,
-        )
-        .await
-        {
-            Ok(result) => result,
-            Err(error) => {
-                settings.status.last_error = Some(error.to_string());
-                settings.status.last_error_source = Some("manual".to_string());
-                let _ = settings::update_webdav_sync_status(settings.status);
-                return Err(error);
-            }
-        };
-        if result.get("applied").and_then(Value::as_bool) == Some(true) {
-            let projection = tauri::async_runtime::spawn_blocking(move || {
-                sync_support::run_post_import_sync(&app_state)
-            })
-            .await
-            .map_err(|error| error.to_string());
-            let warning = sync_support::post_sync_warning_from_result(projection);
-            result = sync_support::attach_warning(result, warning);
+        let before = crate::services::webdav_merge::application_generation();
+        let result =
+            webdav_sync_service::synchronize(&app_state.db, &mut settings, resolution).await;
+        let applied = crate::services::webdav_merge::application_generation() != before;
+        let result =
+            crate::services::sync_projection::project_sync_result(result, app_state, applied).await;
+        if let Err(error) = result.as_ref() {
+            settings.status.last_error = Some(error.to_string());
+            settings.status.last_error_source = Some("manual".to_string());
+            let _ = settings::update_webdav_sync_status(settings.status);
         }
-        Ok(result)
+        result
     })
     .await
     .map_err(|error| error.to_string())
@@ -138,6 +128,7 @@ pub async fn webdav_sync_save_settings(
     settings: WebDavSyncSettings,
     #[allow(non_snake_case)] passwordTouched: Option<bool>,
 ) -> Result<Value, String> {
+    let _sync_guard = crate::services::sync_protocol::sync_mutex().lock().await;
     sync_support::sync_save_settings::<WebDavBackend>(settings, passwordTouched).await
 }
 

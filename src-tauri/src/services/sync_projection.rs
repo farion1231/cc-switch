@@ -9,6 +9,36 @@ use crate::services::{model_pricing, McpService, PromptService, ProviderService,
 use crate::settings;
 use crate::store::AppState;
 
+/// Call inside the sync lock, including when recovery applied data before a later error.
+pub(crate) async fn project_sync_result(
+    result: Result<serde_json::Value, AppError>,
+    state: AppState,
+    applied: bool,
+) -> Result<serde_json::Value, AppError> {
+    let applied = applied
+        || result.as_ref().is_ok_and(|value| {
+            value.get("applied").and_then(serde_json::Value::as_bool) == Some(true)
+        });
+    if !applied {
+        return result;
+    }
+    let projection =
+        tauri::async_runtime::spawn_blocking(move || run_post_import_sync(&state)).await;
+    let warning = match projection {
+        Ok(Ok(())) => None,
+        Ok(Err(error)) => Some(error.to_string()),
+        Err(error) => Some(error.to_string()),
+    };
+    if let Some(warning) = warning {
+        log::warn!("[Sync] post-application projection failed: {warning}");
+        if let Ok(mut value) = result {
+            value["warning"] = serde_json::Value::String(warning);
+            return Ok(value);
+        }
+    }
+    result
+}
+
 /// Serialize database writes and proxy projection in the same order.
 pub(crate) static PROXY_UPDATE: Mutex<()> = Mutex::new(());
 
