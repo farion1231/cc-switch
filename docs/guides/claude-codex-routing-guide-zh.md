@@ -16,7 +16,7 @@ CC Switch 的做法是让 Claude Code 始终连本机路由，仍以 Anthropic M
 这条链路主要分成四步：
 
 1. 接管 Claude Code 后，`~/.claude/settings.json` 里的 `ANTHROPIC_BASE_URL` 会被写成本机路由地址（默认 `http://127.0.0.1:15721`），认证项只留占位符，真实凭据不进 live 配置。
-2. 供应商的 `API 格式` 设为 OpenAI Responses，告诉路由：真实上游说的是 Responses 协议。
+2. 供应商的 `上游格式` 设为 OpenAI Responses，告诉路由：真实上游说的是 Responses 协议。
 3. 路由把 `/v1/messages` 请求转换成 Responses 请求体发给上游；方式二还会带上 OAuth token 与官方客户端身份访问 ChatGPT 的 Codex 服务。
 4. 上游返回后，路由再把 Responses 的 JSON/SSE 转回 Claude Code 能理解的 Messages 形态。
 
@@ -26,7 +26,7 @@ CC Switch 的做法是让 Claude Code 始终连本机路由，仍以 Anthropic M
 
 - 已安装并能启动的 CC Switch（3.17.0 及以上，原因见开头的版本说明）。
 - 已安装 Claude Code，并至少运行过一次。
-- 方式一需要：一个兼容 OpenAI Responses API 的服务端点和对应的 API Key，端点地址与模型名以网关文档为准。注意是 **Responses API**，不是 Chat Completions；网关只提供 Chat 格式时也能走通，见第一步「API 格式」处的说明。
+- 方式一需要：一个兼容 OpenAI Responses API 的服务端点和对应的 API Key，端点地址与模型名以网关文档为准。注意是 **Responses API**，不是 Chat Completions；网关只提供 Chat 格式时也能走通，见第一步「上游格式」处的说明。
 - 方式二需要：一个 ChatGPT Plus/Pro 订阅账号。
 
 ## 第一步：添加供应商
@@ -41,12 +41,12 @@ CC Switch 的做法是让 Claude Code 始终连本机路由，仍以 Anthropic M
 
 然后展开 `高级选项`：
 
-- **API 格式**：从默认的 `Anthropic Messages (原生)` 改成 **`OpenAI Responses API (需开启路由)`**。如果网关只提供 Chat Completions 协议，这里改选 `OpenAI Chat Completions (需开启路由)`，其余步骤完全相同。
-- **认证字段**：保持默认的 `ANTHROPIC_AUTH_TOKEN（默认）`，路由会以 `Authorization: Bearer <key>` 发给上游——这正是 OpenAI 兼容网关期望的认证头。除非网关文档明确要求 `x-api-key`，否则不要改成 `ANTHROPIC_API_KEY`，改错的典型表现是 401/403。
+- **上游格式**：从默认的 `Anthropic Messages (原生)` 改成 **`OpenAI Responses API (需开启路由)`**。如果网关只提供 Chat Completions 协议，这里改选 `OpenAI Chat Completions (需开启路由)`，其余步骤完全相同。
+- **认证**：不用设置。选了 OpenAI 格式后表单不再显示「认证字段」，路由一律以 `Authorization: Bearer <key>` 发给上游。
 - **模型映射**：把 Claude Code 的模型角色映射到网关认识的真实模型。**至少要填 `默认兜底模型`**（例如 `gpt-5.6`，以网关文档为准）——留空时未匹配的请求会以原始 Claude 模型名透传给上游而报错，未单独配置的角色则会回落到它。更精细的做法是按行指定：`Sonnet`/`Opus` 填主力模型，`Haiku` 填一个便宜快速的模型（Claude Code 的后台小任务走这一档）。`显示名称` 只影响 `/model` 菜单里的展示，留空则直接显示真实模型名。
 - **声明支持 1M**：模型映射每行的 `1M` 复选框会向 Claude Code 声明该档支持 1M 上下文。仅当网关确实以 100 万 token 及以上的窗口服务该模型时才勾选（例如按 API 规格提供 gpt-5.6 的网关），否则长对话会在上游真实上限处直接报错。
 
-![方式一：高级选项里把 API 格式设为 OpenAI Responses，认证字段保持默认，并映射到上游真实模型](../images/claude-codex-routing/02-responses-provider-form.png)
+![方式一：高级选项里把上游格式设为 OpenAI Responses，并映射到上游真实模型](../images/claude-codex-routing/02-responses-provider-form.png)
 
 保存后，卡片上会出现 `需要路由` 标记——这类供应商必须在本地路由运行时才能正常工作。
 
@@ -55,8 +55,8 @@ CC Switch 的做法是让 Claude Code 始终连本机路由，仍以 Anthropic M
 同样在左侧栏的 `Claude Code` 页面点加号，在预设列表里选择带 OpenAI 图标的 **`Codex`** 预设——它出现在 Claude Code 页面下没有选错，这个预设就是为「在 Claude Code 里用 ChatGPT 订阅」准备的：
 
 - **不需要 API Key，也不需要填地址**——请求固定发往 ChatGPT 的 Codex 服务，表单里的地址项无需改动。
-- 点击 **`使用 ChatGPT 登录`**。这是设备码流程：CC Switch 会自动打开浏览器并把验证码复制到剪贴板，在浏览器页面粘贴验证码完成授权即可，期间应用内显示 `等待授权中...`。
-- 登录成功后，`认证状态` 显示已登录账号（邮箱）。支持多账号：可 `添加其他账号`、`设为默认`，或在这个供应商上指定使用某个账号；日常管理也可以走左侧栏的 **`授权中心`**。
+- 在「使用的账号」下拉里点「添加或管理 ChatGPT 账号」，会打开授权中心；在 ChatGPT 一组点「添加账号」，在浏览器里登录并同意授权。默认是「浏览器登录」，也可以在旁边改成「设备代码登录」。
+- 登录成功后回到供应商表单，在「使用的账号」里选它；不选就用授权中心里标着「默认」的账号。可以添加多个账号。
 - **FAST 模式**：可选开关，开启后请求携带 `service_tier="priority"` 换取更低延迟，但会按更高速率消耗 ChatGPT 配额，默认保持关闭。
 - 模型档位和上下文窗口已预填好：主模型 / `Sonnet` / `Opus` 对应 `gpt-6.2-sol`，`Haiku` 对应 `gpt-6-luna`（后台小任务走它，更快更省额度），`Fable` 对应 `gpt-6.3-astra`；同时预设会将 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 和 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` 设为 `272000`。
 
@@ -99,7 +99,7 @@ CC Switch 的做法是让 Claude Code 始终连本机路由，仍以 Anthropic M
 
 **上游返回 401 或 403（方式一）**
 
-先确认高级选项里的 `认证字段` 是默认的 `ANTHROPIC_AUTH_TOKEN（默认）`——改成 `ANTHROPIC_API_KEY` 会以 `x-api-key` 发送，绝大多数 OpenAI 兼容网关不接受。再确认 Key 本身有效、有余额。
+先确认 Key 本身有效、有余额，再确认请求地址和「上游格式」与网关文档一致。
 
 **请求 `gpt-5.6-luna` 等新模型报 404 Model not found（方式二）**
 
@@ -109,9 +109,9 @@ CC Switch 的做法是让 Claude Code 始终连本机路由，仍以 Anthropic M
 
 模型菜单和路由地址都是 Claude Code 启动时读取的：首次开启接管后必须重开终端会话；供应商之间切换虽然是热切换，但菜单里的显示名称要新会话才刷新。
 
-**Claude Code 报「Codex OAuth 认证失败」或卡片显示「会话已过期」（方式二）**
+**Claude Code 报「Codex OAuth 认证失败」或卡片显示「登录已过期」（方式二）**
 
-登录凭据已失效。回到供应商表单或左侧栏的 `授权中心`，重新走一遍 `使用 ChatGPT 登录` 即可；无需运行任何命令行操作。
+登录凭据已失效。到左侧栏的「授权中心」，在这个账号的「⋯」菜单里点「重新登录」即可；无需运行任何命令行操作。
 
 **对话进行到一半就自动压缩了**
 
@@ -129,7 +129,7 @@ CC Switch 的做法是让 Claude Code 始终连本机路由，仍以 Anthropic M
 
 方式二把 ChatGPT 订阅额度用在官方 Codex 客户端之外，这并不是灰色玩法：OpenAI Codex 负责人 Thibault Sottiaux（@thsottiaux）就公开演示并鼓励过把 Claude Code（他戏称的「orange crab」）指向 GPT-5.6 Sol 使用——用的正是「本地代理 + 模型别名」，和本文方式二属于同一类做法。作为 Codex 这条产品线的负责人，他主动鼓励大家在竞品客户端里用自家模型，可见用订阅在 Claude Code 里跑 GPT 系模型，是官方乐见并鼓励尝试的用法。
 
-两点实务提醒仍值得留意：一是这部分流量与官方 Codex 客户端合并计入同一份订阅额度，重度使用会更快触顶；二是 CC Switch 认证中心出于稳妥保留了合规提示（「在 Claude Code 中使用您的其他订阅，请注意合规风险。」），是否符合你账号所适用的条款可自行留意。方式一使用第三方网关时，请另行阅读目标网关关于计费、合规与数据留存的条款。
+两点实务提醒仍值得留意：一是这部分流量与官方 Codex 客户端合并计入同一份订阅额度，重度使用会更快触顶；二是这种用法是否符合你账号所适用的条款，需要你自己留意。方式一使用第三方网关时，请另行阅读目标网关关于计费、合规与数据留存的条款。
 
 ## 参考链接
 
