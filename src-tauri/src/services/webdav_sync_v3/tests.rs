@@ -647,6 +647,76 @@ async fn explicit_download_restores_local_data_without_changing_the_remote_head(
 
 #[tokio::test]
 #[serial]
+async fn restoring_an_old_backup_rejoins_without_resurrecting_remote_deletions() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    let db = Database::memory().unwrap();
+    save(&db, "keep", "keep");
+    save(&db, "deleted", "deleted");
+    synchronize(&db, &mut settings, None).await.unwrap();
+    let backup = db.export_sql_string().unwrap();
+    db.delete_mcp_server("deleted").unwrap();
+    synchronize(&db, &mut settings, None).await.unwrap();
+    let published = server.head();
+    db.import_sql_string(&backup).unwrap();
+    assert_eq!(names(&db), ["deleted", "keep"]);
+    let restored_state = webdav_merge::load_state(&db, &scope_key(&settings).unwrap()).unwrap();
+    assert!(restored_state.baseline.is_none());
+    assert!(restored_state.pending.is_none());
+    synchronize(&db, &mut settings, None).await.unwrap();
+    assert_eq!(names(&db), ["keep"]);
+    assert_eq!(server.head(), published);
+}
+
+#[tokio::test]
+#[serial]
+async fn encryption_mismatch_is_rejected_before_any_local_or_remote_commit() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    settings.encryption_key = "shared-key".into();
+    let source = Database::memory().unwrap();
+    let destination = Database::memory().unwrap();
+    save(&source, "remote", "remote");
+    save(&destination, "local", "local");
+    synchronize(&source, &mut settings, None).await.unwrap();
+    let published = server.head();
+    settings.encryption_key = "different-key".into();
+    assert!(synchronize(&destination, &mut settings, None)
+        .await
+        .is_err());
+    assert_eq!(names(&destination), ["local"]);
+    assert_eq!(server.head(), published);
+    settings.encryption_key = "shared-key".into();
+    synchronize(&destination, &mut settings, None)
+        .await
+        .unwrap();
+    assert_eq!(names(&destination), ["local", "remote"]);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_missing_published_head_does_not_turn_into_an_empty_remote_bootstrap() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    let db = Database::memory().unwrap();
+    save(&db, "keep", "keep");
+    synchronize(&db, &mut settings, None).await.unwrap();
+    server
+        .state
+        .lock()
+        .unwrap()
+        .files
+        .remove("/cc-switch-sync/v3/default/head.json");
+    assert!(synchronize(&db, &mut settings, None).await.is_err());
+    assert!(server.head().is_none());
+    assert_eq!(names(&db), ["keep"]);
+}
+
+#[tokio::test]
+#[serial]
 async fn unsafe_conditional_write_servers_are_rejected_before_publishing() {
     let _home = TestHome::new();
     for weak in [false, true] {
