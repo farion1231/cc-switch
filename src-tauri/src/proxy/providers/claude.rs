@@ -861,6 +861,13 @@ impl ProviderAdapter for ClaudeAdapter {
     }
 
     fn extract_auth(&self, provider: &Provider) -> Option<AuthInfo> {
+        if provider.is_raccoon_oauth() {
+            return Some(AuthInfo::new(
+                "raccoon_oauth_placeholder".to_string(),
+                AuthStrategy::RaccoonOAuth,
+            ));
+        }
+
         let provider_type = self.provider_type(provider);
 
         // GitHub Copilot 使用特殊的认证策略
@@ -886,13 +893,6 @@ impl ProviderAdapter for ClaudeAdapter {
             return Some(AuthInfo::new(
                 "xai_oauth_placeholder".to_string(),
                 AuthStrategy::XaiOAuth,
-            ));
-        }
-
-        if provider.is_raccoon_oauth() {
-            return Some(AuthInfo::new(
-                "raccoon_oauth_placeholder".to_string(),
-                AuthStrategy::RaccoonOAuth,
             ));
         }
 

@@ -259,6 +259,7 @@ export async function invalidateManagedAuthQuotaCaches(
       quotaKeys.push(["claude_official", "quota", accountId]);
     }
   } else if (authProvider === "raccoon_oauth") {
+    quotaKeys.push(["raccoon_oauth", "quota", "default"]);
     if (allAccounts) {
       quotaKeys.push(["raccoon_oauth", "quota"]);
     } else if (accountId) {

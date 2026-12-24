@@ -1462,3 +1462,72 @@ describe("useManagedAuth", () => {
     unmount();
   });
 });
+
+describe("useManagedAuth raccoon quota cache invalidation", () => {
+  it("resets the default quota cache on setDefaultAccount and removeAccount", async () => {
+    apiMocks.authGetStatus.mockReset().mockResolvedValue({
+      provider: "raccoon_oauth",
+      authenticated: true,
+      default_account_id: "r-acc-b",
+      accounts: [],
+    });
+    apiMocks.authSetDefaultAccount.mockReset().mockResolvedValue(undefined);
+    apiMocks.authRemoveAccount.mockReset().mockResolvedValue(undefined);
+    apiMocks.authCancelLogin.mockReset().mockResolvedValue(true);
+
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    const resetSpy = vi.spyOn(queryClient, "resetQueries");
+
+    const { result, unmount } = renderHook(
+      () => useManagedAuth("raccoon_oauth"),
+      {
+        wrapper: createWrapper(queryClient),
+      },
+    );
+    await waitFor(() => expect(result.current.isStatusSuccess).toBe(true));
+
+    resetSpy.mockClear();
+    act(() => result.current.setDefaultAccount("r-acc-b"));
+    await waitFor(() =>
+      expect(apiMocks.authSetDefaultAccount).toHaveBeenCalledWith(
+        "raccoon_oauth",
+        "r-acc-b",
+      ),
+    );
+    await waitFor(() =>
+      expect(resetSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          queryKey: ["raccoon_oauth", "quota", "default"],
+        }),
+      ),
+    );
+
+    resetSpy.mockClear();
+    act(() => result.current.removeAccount("r-acc-b"));
+    await waitFor(() =>
+      expect(apiMocks.authRemoveAccount).toHaveBeenCalledWith(
+        "raccoon_oauth",
+        "r-acc-b",
+      ),
+    );
+    await waitFor(() => {
+      expect(resetSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          queryKey: ["raccoon_oauth", "quota", "default"],
+        }),
+      );
+      expect(resetSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          queryKey: ["raccoon_oauth", "quota", "r-acc-b"],
+        }),
+      );
+    });
+
+    unmount();
+  });
+});

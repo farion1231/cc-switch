@@ -133,6 +133,73 @@ impl Database {
         Ok(affected)
     }
 
+    /// Detach Claude and Codex cards from removed Raccoon accounts in one transaction,
+    /// keeping the card on `raccoon_oauth` (with `authBinding` preserved) so it follows
+    /// the default account. Edits raw `meta` JSON so unknown metadata keys survive.
+    pub(crate) fn unbind_raccoon_managed_accounts(
+        &self,
+        account_ids: &[String],
+    ) -> Result<Vec<String>, AppError> {
+        if account_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut conn = lock_conn!(self.conn);
+        let tx = conn
+            .transaction()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let rows = {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT id, app_type, meta,
+                        trim(json_extract(meta, '$.authBinding.accountId')) FROM providers
+                 WHERE app_type IN ('claude', 'codex')
+                   AND json_extract(meta, '$.authBinding.authProvider') = 'raccoon_oauth'
+                 ORDER BY app_type, id",
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                })
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| AppError::Database(e.to_string()))?
+        };
+        let mut affected = Vec::new();
+        for (id, app_type, meta_text, bound) in rows {
+            if !bound.is_some_and(|bound| account_ids.iter().any(|id| id.trim() == bound)) {
+                continue;
+            }
+            let mut meta: serde_json::Value = serde_json::from_str(&meta_text)
+                .map_err(|e| AppError::Database(format!("供应商 {id} meta 配置无效: {e}")))?;
+            let binding = meta
+                .as_object_mut()
+                .ok_or_else(|| AppError::Config(format!("供应商 {id} 的 meta 必须是对象")))?
+                .get_mut("authBinding")
+                .and_then(serde_json::Value::as_object_mut)
+                .ok_or_else(|| {
+                    AppError::Config(format!("供应商 {id} 的 authBinding 必须是对象"))
+                })?;
+            // 与 AuthBinding.account_id 为 None 时的 skip_serializing_if 输出保持一致。
+            binding.remove("accountId");
+            let meta_json = serde_json::to_string(&meta)
+                .map_err(|e| AppError::Database(format!("序列化 meta 失败: {e}")))?;
+            tx.execute(
+                "UPDATE providers SET meta = ?1 WHERE app_type = ?2 AND id = ?3",
+                params![meta_json, app_type, id],
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+            affected.push(id);
+        }
+        tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(affected)
+    }
+
     /// 一行读不出来就整体报错（见 [`super::Rows::into_strict`]）。只展示、不写的地方用
     /// [`Self::get_provider_rows`]。
     pub fn get_all_providers(

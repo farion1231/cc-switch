@@ -2487,6 +2487,7 @@ impl RequestForwarder {
         // 获取认证头（提前准备，用于内联替换），同时保留仅用于日志脱敏的
         // 精确认证材料。实际日志永远不输出这些值。
         let mut log_secrets: Vec<String> = Vec::new();
+        let mut raccoon_used_token: Option<(String, String)> = None;
         let mut auth_headers = if let Some(mut auth) = adapter.extract_auth(provider) {
             // GitHub Copilot 特殊处理：从 CopilotAuthManager 获取真实 token
             if auth.strategy == AuthStrategy::GitHubCopilot {
@@ -2513,7 +2514,8 @@ impl RequestForwarder {
             }
 
             if auth.strategy == AuthStrategy::RaccoonOAuth {
-                let token = self.raccoon_oauth_access_token(provider).await?;
+                let (token, account_id) = self.raccoon_oauth_access_token(provider).await?;
+                raccoon_used_token = Some((account_id, token.clone()));
                 auth = AuthInfo::new(token, AuthStrategy::RaccoonOAuth);
             }
 
@@ -2740,6 +2742,20 @@ impl RequestForwarder {
             is_copilot,
         );
 
+        // Raccoon 本地未到期但上游提前吊销 access_token 时会返回 401：保留一份原始头/体快照用于强制刷新后重发。
+        let raccoon_401_retry = if provider.is_raccoon_oauth() {
+            raccoon_used_token.as_ref().map(|(account_id, used_token)| {
+                (
+                    account_id.clone(),
+                    used_token.clone(),
+                    ordered_headers.clone(),
+                    body_bytes.clone(),
+                )
+            })
+        } else {
+            None
+        };
+
         let mut response = self
             .send_upstream(
                 &url,
@@ -2800,6 +2816,35 @@ impl RequestForwarder {
                         retry_headers,
                         extensions,
                         retry_bytes,
+                        request_is_streaming,
+                        preserve_exact_header_case,
+                        auto_deadline,
+                    )
+                    .await?;
+            }
+        }
+
+        // Raccoon 对话上游 401：强制刷新一次并用新 token 重发（仅一次，不进入故障转移换卡）。
+        if response.status() == http::StatusCode::UNAUTHORIZED {
+            if let Some((account_id, used_token, mut retry_headers, retry_body)) = raccoon_401_retry
+            {
+                log::warn!("[RaccoonOAuth] 对话上游返回 401，强制刷新 access_token 后重试一次");
+                let fresh_token = self
+                    .raccoon_oauth_refresh_after_401(&account_id, &used_token)
+                    .await?;
+                for (name, value) in adapter
+                    .get_auth_headers(&AuthInfo::new(fresh_token, AuthStrategy::RaccoonOAuth))?
+                {
+                    retry_headers.insert(name, value);
+                }
+                response = self
+                    .send_upstream(
+                        &url,
+                        &target_for_log,
+                        method,
+                        retry_headers,
+                        extensions,
+                        retry_body,
                         request_is_streaming,
                         preserve_exact_header_case,
                         auto_deadline,

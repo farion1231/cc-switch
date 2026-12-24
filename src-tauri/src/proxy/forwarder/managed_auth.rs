@@ -164,6 +164,65 @@ impl RequestForwarder {
     pub(super) async fn raccoon_oauth_access_token(
         &self,
         provider: &Provider,
+    ) -> Result<(String, String), ProxyError> {
+        let Some(app_handle) = &self.app_handle else {
+            return Err(ProxyError::AuthError(
+                "小浣熊 OAuth 认证不可用（无 AppHandle）".to_string(),
+            ));
+        };
+        let raccoon_state = app_handle.state::<crate::commands::RaccoonOAuthState>();
+        let manager = &raccoon_state.0;
+        let account_id = provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.managed_account_id_for("raccoon_oauth"));
+
+        // 同时返回实际使用的账号 ID，供上游 401 时对该账号强制刷新。
+        let default_result = |bound_id: Option<String>| async move {
+            match manager.resolve_account_id(None).await {
+                Some(default_id) => {
+                    let result = manager.get_valid_token_for_account(&default_id).await;
+                    (default_id, result)
+                }
+                None => (
+                    bound_id.unwrap_or_else(|| "default".to_string()),
+                    Err(
+                        crate::proxy::providers::raccoon_oauth_auth::RaccoonOAuthError::AccountNotFound(
+                            "default".to_string(),
+                        ),
+                    ),
+                ),
+            }
+        };
+
+        let (used_account_id, token_result) = match &account_id {
+            Some(id) => match manager.get_valid_token_for_account(id).await {
+                Err(
+                    crate::proxy::providers::raccoon_oauth_auth::RaccoonOAuthError::AccountNotFound(
+                        _,
+                    ),
+                ) => {
+                    log::warn!("[RaccoonOAuth] 绑定的账号 {id} 已不存在，回退到默认账号");
+                    default_result(account_id.clone()).await
+                }
+                other => (id.clone(), other),
+            },
+            None => default_result(None).await,
+        };
+
+        token_result
+            .map(|token| (token, used_account_id))
+            .map_err(|error| {
+                log::error!("[RaccoonOAuth] 获取 access_token 失败: {error}");
+                ProxyError::AuthError(format!("小浣熊 OAuth 认证失败: {error}"))
+            })
+    }
+
+    /// 对话上游返回 401 时，对实际发出请求的账号强制刷新一次并重试。
+    pub(super) async fn raccoon_oauth_refresh_after_401(
+        &self,
+        account_id: &str,
+        rejected_access_token: &str,
     ) -> Result<String, ProxyError> {
         let Some(app_handle) = &self.app_handle else {
             return Err(ProxyError::AuthError(
@@ -171,29 +230,13 @@ impl RequestForwarder {
             ));
         };
         let raccoon_state = app_handle.state::<crate::commands::RaccoonOAuthState>();
-        let account_id = provider
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.managed_account_id_for("raccoon_oauth"));
-
-        let token_result = match &account_id {
-            Some(id) => match raccoon_state.0.get_valid_token_for_account(id).await {
-                Err(
-                    crate::proxy::providers::raccoon_oauth_auth::RaccoonOAuthError::AccountNotFound(
-                        _,
-                    ),
-                ) => {
-                    log::warn!("[RaccoonOAuth] 绑定的账号 {id} 已不存在，回退到默认账号");
-                    raccoon_state.0.get_valid_token().await
-                }
-                other => other,
-            },
-            None => raccoon_state.0.get_valid_token().await,
-        };
-
-        token_result.map_err(|error| {
-            log::error!("[RaccoonOAuth] 获取 access_token 失败: {error}");
-            ProxyError::AuthError(format!("小浣熊 OAuth 认证失败: {error}"))
-        })
+        raccoon_state
+            .0
+            .refresh_after_upstream_401(account_id, rejected_access_token)
+            .await
+            .map_err(|error| {
+                log::error!("[RaccoonOAuth] 上游 401 后强制刷新失败: {error}");
+                ProxyError::AuthError(format!("小浣熊 OAuth 认证失败: {error}"))
+            })
     }
 }

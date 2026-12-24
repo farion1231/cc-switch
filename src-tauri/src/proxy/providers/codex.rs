@@ -168,6 +168,9 @@ pub fn inject_codex_chat_prompt_cache_key(
 /// Determined solely from explicit config (apiFormat / wire_api); no base_url
 /// guessing — Anthropic gateway addresses vary widely and guessing easily misfires.
 pub fn codex_provider_uses_anthropic(provider: &Provider) -> bool {
+    if provider.is_raccoon_oauth() {
+        return false;
+    }
     if let Some(api_format) = provider
         .meta
         .as_ref()
@@ -205,6 +208,9 @@ pub fn should_convert_codex_responses_to_anthropic(provider: &Provider, endpoint
 /// `generateContent` protocol. Determined solely from explicit config
 /// (`apiFormat` / `wire_api`); no base_url guessing.
 pub fn codex_provider_uses_gemini_native(provider: &Provider) -> bool {
+    if provider.is_raccoon_oauth() {
+        return false;
+    }
     if let Some(api_format) = provider
         .meta
         .as_ref()
@@ -1253,12 +1259,12 @@ impl ProviderAdapter for CodexAdapter {
             return Ok(super::CHATGPT_CODEX_BASE_URL.to_string());
         }
 
-        if provider.is_github_copilot() {
-            return Ok("https://api.githubcopilot.com".to_string());
-        }
-
         if provider.is_raccoon_oauth() {
             return Ok(super::raccoon_oauth_auth::RACCOON_LLM_BASE.to_string());
+        }
+
+        if provider.is_github_copilot() {
+            return Ok("https://api.githubcopilot.com".to_string());
         }
 
         // xAI OAuth: ignore editable provider base URLs and always use the xAI

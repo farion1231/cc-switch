@@ -414,7 +414,7 @@ pub async fn auth_start_login(
         RACCOON_OAUTH_PROVIDER => {
             let start = raccoon_state
                 .0
-                .start_login()
+                .start_login_for_target(target_account_id)
                 .await
                 .map_err(|e| e.to_string())?;
             Ok(ManagedAuthDeviceCodeResponse {
@@ -836,7 +836,7 @@ pub async fn auth_remove_account(
             .remove_account(&account_id)
             .await
             .map_err(|e| e.to_string())?;
-        unbind_raccoon_accounts_in_db(app_state.inner(), std::slice::from_ref(&account_id));
+        unbind_raccoon_accounts_in_db(app_state.inner(), std::slice::from_ref(&account_id))?;
         crate::tray::schedule_tray_status_check(&app);
         return Ok(());
     }
@@ -960,6 +960,7 @@ pub async fn auth_set_default_account(
     copilot_state: State<'_, CopilotAuthState>,
     codex_state: State<'_, CodexOAuthState>,
     xai_state: State<'_, XaiOAuthState>,
+    raccoon_state: State<'_, RaccoonOAuthState>,
     agy_state: State<'_, AgyAccountState>,
     workbuddy_state: State<'_, WorkBuddyAccountState>,
     codebuddy_state: State<'_, CodebuddyAccountState>,
@@ -988,6 +989,11 @@ pub async fn auth_set_default_account(
                 .await
                 .map_err(|e| e.to_string())
         }
+        RACCOON_OAUTH_PROVIDER => raccoon_state
+            .0
+            .set_default_account(&account_id)
+            .await
+            .map_err(|e| e.to_string()),
         AUTH_PROVIDER_AGY_OAUTH => {
             let state = app_state.inner().clone();
             let accounts = agy_state.0.clone();
@@ -1061,14 +1067,15 @@ pub async fn auth_logout(
             .into_iter()
             .map(|account| account.id)
             .collect();
-        let result = raccoon_state
+        // 只有凭据确实清空成功后才解绑卡片；解绑失败必须向调用方返回错误。
+        raccoon_state
             .0
             .clear_auth()
             .await
-            .map_err(|e| e.to_string());
-        unbind_raccoon_accounts_in_db(app_state.inner(), &ids);
+            .map_err(|e| e.to_string())?;
+        unbind_raccoon_accounts_in_db(app_state.inner(), &ids)?;
         crate::tray::schedule_tray_status_check(&app);
-        return result;
+        return Ok(());
     }
     let result = match auth_provider {
         AUTH_PROVIDER_GITHUB_COPILOT => {
@@ -1113,46 +1120,15 @@ pub async fn auth_logout(
 
 /// 账号删除/登出后，把 Claude 与 Codex 下绑定了这些账号的小浣熊供应商卡改为跟随默认账号
 ///（保留 providerType = raccoon_oauth 与卡片本身，卡片随后自动使用默认小浣熊账号）。
-fn unbind_raccoon_accounts_in_db(state: &AppState, account_ids: &[String]) {
-    if account_ids.is_empty() {
-        return;
-    }
-    for app_type in [AppType::Claude, AppType::Codex] {
-        let rows = match state.db.get_provider_rows(&app_type) {
-            Ok(rows) => rows,
-            Err(error) => {
-                log::warn!(
-                    "[RaccoonOAuth] 读取 {} 供应商失败（解绑跳过）: {error}",
-                    app_type.as_str()
-                );
-                continue;
-            }
-        };
-        for (id, mut provider) in rows.readable {
-            let matched = provider
-                .meta
-                .as_ref()
-                .and_then(|meta| meta.auth_binding.as_ref())
-                .is_some_and(|binding| {
-                    binding.auth_provider.as_deref() == Some(RACCOON_OAUTH_PROVIDER)
-                        && binding
-                            .account_id
-                            .as_deref()
-                            .is_some_and(|bound| account_ids.iter().any(|id| id == bound))
-                });
-            if !matched {
-                continue;
-            }
-            if let Some(meta) = provider.meta.as_mut() {
-                if let Some(binding) = meta.auth_binding.as_mut() {
-                    binding.account_id = None;
-                }
-            }
-            if let Err(error) = state.db.save_provider(&app_type, &provider) {
-                log::warn!("[RaccoonOAuth] 解绑供应商 {id} 失败: {error}");
-            }
-        }
-    }
+/// 在单个事务里只改原始 meta JSON 的 accountId，避免丢未知字段，失败向调用方传播。
+fn unbind_raccoon_accounts_in_db(state: &AppState, account_ids: &[String]) -> Result<(), String> {
+    state
+        .db
+        .unbind_raccoon_managed_accounts(account_ids)
+        .map_err(|error| {
+            format!("小浣熊账号已移除，但供应商解绑失败，请切换其他账号卡片或重试: {error}")
+        })?;
+    Ok(())
 }
 
 pub(crate) async fn logout_codex_oauth_with_switch_lock(

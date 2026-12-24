@@ -8,6 +8,137 @@ fn provider(id: &str) -> Provider {
 }
 
 #[test]
+fn unbind_raccoon_accounts_preserves_raw_meta_and_invalidates_cache() {
+    let db = Database::memory().unwrap();
+    let seed = |id: &str, app: &AppType, meta: serde_json::Value| {
+        let p = provider(id);
+        db.save_provider(app, &p).unwrap();
+        conn_set_meta(&db, id, app.as_str(), &meta);
+    };
+
+    seed(
+        "claude-a",
+        &AppType::Claude,
+        json!({
+            "providerType": "raccoon_oauth",
+            "futureMetaKey": { "keep": 1 },
+            "authBinding": {
+                "source": "managed_account",
+                "authProvider": "raccoon_oauth",
+                "accountId": "acc-1",
+                "futureBindingKey": "keep-binding"
+            }
+        }),
+    );
+    seed(
+        "codex-a",
+        &AppType::Codex,
+        json!({
+            "providerType": "raccoon_oauth",
+            "authBinding": {
+                "source": "managed_account",
+                "authProvider": "raccoon_oauth",
+                "accountId": "acc-1"
+            }
+        }),
+    );
+    seed(
+        "claude-other",
+        &AppType::Claude,
+        json!({
+            "providerType": "raccoon_oauth",
+            "authBinding": {
+                "source": "managed_account",
+                "authProvider": "raccoon_oauth",
+                "accountId": "acc-2"
+            }
+        }),
+    );
+
+    // 预热 get_provider_by_id 缓存
+    let warmed = db
+        .get_provider_by_id("claude-a", &AppType::Claude)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        warmed
+            .meta
+            .unwrap()
+            .auth_binding
+            .unwrap()
+            .account_id
+            .as_deref(),
+        Some("acc-1")
+    );
+
+    let affected = db
+        .unbind_raccoon_managed_accounts(&["acc-1".to_string()])
+        .unwrap();
+    assert_eq!(
+        affected,
+        vec!["claude-a".to_string(), "codex-a".to_string()]
+    );
+    assert!(db.unbind_raccoon_managed_accounts(&[]).unwrap().is_empty());
+
+    {
+        let conn = db.conn.lock().unwrap();
+        let meta_text: String = conn
+            .query_row(
+                "SELECT meta FROM providers WHERE app_type = 'claude' AND id = 'claude-a'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let meta: serde_json::Value = serde_json::from_str(&meta_text).unwrap();
+        assert_eq!(meta["futureMetaKey"], json!({ "keep": 1 }));
+        assert_eq!(meta["authBinding"]["source"], json!("managed_account"));
+        assert_eq!(meta["authBinding"]["authProvider"], json!("raccoon_oauth"));
+        assert_eq!(
+            meta["authBinding"]["futureBindingKey"],
+            json!("keep-binding")
+        );
+        assert!(meta["authBinding"].get("accountId").is_none());
+    }
+
+    // 缓存失效后读到的必须是解绑后的数据，且能正常反序列化为 Provider
+    let after = db
+        .get_provider_by_id("claude-a", &AppType::Claude)
+        .unwrap()
+        .unwrap();
+    let binding = after.meta.unwrap().auth_binding.unwrap();
+    assert_eq!(
+        binding.auth_provider.as_deref(),
+        Some(crate::proxy::providers::raccoon_oauth_auth::RACCOON_OAUTH_PROVIDER)
+    );
+    assert_eq!(binding.account_id, None);
+
+    // 未命中的账号与其他账号保持绑定
+    let other = db
+        .get_provider_by_id("claude-other", &AppType::Claude)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        other
+            .meta
+            .unwrap()
+            .auth_binding
+            .unwrap()
+            .account_id
+            .as_deref(),
+        Some("acc-2")
+    );
+}
+
+fn conn_set_meta(db: &Database, id: &str, app_type: &str, meta: &serde_json::Value) {
+    let conn = db.conn.lock().unwrap();
+    conn.execute(
+        "UPDATE providers SET meta = ?1 WHERE app_type = ?2 AND id = ?3",
+        rusqlite::params![meta.to_string(), app_type, id],
+    )
+    .unwrap();
+}
+
+#[test]
 fn provider_list_batches_endpoints_without_crossing_apps_or_changing_order() {
     let db = Database::memory().unwrap();
     let mut first = provider("z");

@@ -1823,3 +1823,44 @@ fn raccoon_oauth_codex_pins_chat_wire_and_auth() {
         Some("official")
     );
 }
+
+#[test]
+fn raccoon_oauth_codex_protocol_detectors_stay_chat_for_other_formats() {
+    for format in ["anthropic", "gemini_native"] {
+        let mut provider = create_provider(json!({
+            "config": format!("model_provider = \"custom\"\n[model_providers.custom]\nbase_url = \"https://relay.example.com/v1\"\nwire_api = \"{format}\"\n"),
+            "base_url": "https://relay.example.com/v1",
+            "api_format": format
+        }));
+        provider.meta = Some(ProviderMeta {
+            provider_type: Some("raccoon_oauth".to_string()),
+            api_format: Some(format.to_string()),
+            ..ProviderMeta::default()
+        });
+        let adapter = CodexAdapter::new();
+
+        assert!(codex_provider_uses_chat_completions(&provider), "{format}");
+        assert!(!codex_provider_uses_anthropic(&provider), "{format}");
+        assert!(!codex_provider_uses_gemini_native(&provider), "{format}");
+        assert!(should_convert_codex_responses_to_chat(
+            &provider,
+            "/responses"
+        ));
+        assert!(!should_convert_codex_responses_to_anthropic(
+            &provider,
+            "/responses"
+        ));
+        assert!(!should_convert_codex_responses_to_gemini_native(
+            &provider,
+            "/responses"
+        ));
+        assert_eq!(
+            adapter.extract_base_url(&provider).unwrap(),
+            "https://xiaohuanxiong.com/api/web/llm/v2"
+        );
+        assert_eq!(
+            adapter.extract_auth(&provider).unwrap().strategy,
+            AuthStrategy::RaccoonOAuth
+        );
+    }
+}

@@ -33,10 +33,15 @@ impl ProviderKind {
     /// The provider's kind, counting old Copilot data that has no
     /// `providerType` but whose `env.ANTHROPIC_BASE_URL` points at Copilot.
     ///
-    /// The URL wins over any declared kind, matching what
-    /// `Provider::is_github_copilot` has always returned.
+    /// Declared Raccoon providers win over that legacy URL fallback: their
+    /// upstream is pinned to Raccoon while Copilot auth resolves via `of`, so
+    /// letting the URL win here would send a managed Copilot token to Raccoon.
+    /// Other declared kinds keep the historical Copilot URL precedence.
     pub fn of(provider: &Provider) -> Option<Self> {
         let declared = Self::declared(provider);
+        if declared == Some(Self::RaccoonOAuth) {
+            return declared;
+        }
         let legacy_copilot_url = provider
             .settings_config
             .pointer("/env/ANTHROPIC_BASE_URL")
@@ -104,6 +109,21 @@ mod tests {
 
         let plain = provider(None, env_url("https://api.anthropic.com"));
         assert_eq!(ProviderKind::of(&plain), None);
+    }
+
+    #[test]
+    fn of_lets_declared_raccoon_win_over_legacy_copilot_url() {
+        let raccoon = provider(
+            Some("raccoon_oauth"),
+            env_url("https://api.githubcopilot.com"),
+        );
+        assert_eq!(ProviderKind::of(&raccoon), Some(ProviderKind::RaccoonOAuth));
+        assert!(!raccoon.is_github_copilot());
+        assert!(raccoon.is_raccoon_oauth());
+        assert_eq!(
+            ProviderKind::declared(&raccoon),
+            Some(ProviderKind::RaccoonOAuth)
+        );
     }
 
     #[test]

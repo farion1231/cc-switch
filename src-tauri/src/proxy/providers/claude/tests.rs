@@ -2679,3 +2679,29 @@ fn raccoon_oauth_claude_pins_chat_format_base_url_and_auth() {
     provider.meta = None;
     assert!(!provider.is_raccoon_oauth());
 }
+
+#[test]
+fn raccoon_oauth_claude_wins_over_legacy_copilot_url() {
+    let provider = create_provider(json!({
+        "env": {
+            "ANTHROPIC_BASE_URL": "https://api.githubcopilot.com",
+            "ANTHROPIC_AUTH_TOKEN": "dummy"
+        }
+    }));
+    let mut provider = provider;
+    provider.meta = Some(ProviderMeta {
+        provider_type: Some("raccoon_oauth".to_string()),
+        api_format: Some("anthropic".to_string()),
+        ..ProviderMeta::default()
+    });
+    let adapter = ClaudeAdapter::new();
+
+    assert!(!provider.is_github_copilot());
+    assert_eq!(get_claude_api_format(&provider), "openai_chat");
+    assert_eq!(
+        adapter.extract_base_url(&provider).unwrap(),
+        "https://xiaohuanxiong.com/api/web/llm/v2"
+    );
+    let auth = adapter.extract_auth(&provider).unwrap();
+    assert_eq!(auth.strategy, AuthStrategy::RaccoonOAuth);
+}

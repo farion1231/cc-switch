@@ -26,9 +26,11 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex as StdMutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex as StdMutex,
+    },
 };
 use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
@@ -228,6 +230,8 @@ struct CallbackContext {
 
 struct PendingLogin {
     state: String,
+    target_account_id: Option<String>,
+    cancelled: AtomicBool,
     expires_at_ms: i64,
     callback_result: Arc<StdMutex<Option<Result<String, String>>>>,
     exchange_lock: Mutex<()>,
@@ -305,6 +309,13 @@ impl RaccoonOAuthManager {
     // ---- 登录 ----
 
     pub async fn start_login(&self) -> Result<StartRaccoonLogin, RaccoonOAuthError> {
+        self.start_login_for_target(None).await
+    }
+
+    pub async fn start_login_for_target(
+        &self,
+        target_account_id: Option<String>,
+    ) -> Result<StartRaccoonLogin, RaccoonOAuthError> {
         {
             let now_ms = chrono::Utc::now().timestamp_millis();
             let mut pending = self.pending.lock().await;
@@ -368,6 +379,10 @@ impl RaccoonOAuthManager {
 
         let session = Arc::new(PendingLogin {
             state,
+            target_account_id: target_account_id
+                .map(|id| id.trim().to_string())
+                .filter(|id| !id.is_empty()),
+            cancelled: AtomicBool::new(false),
             expires_at_ms: chrono::Utc::now().timestamp_millis() + (LOGIN_TTL_SECS as i64) * 1000,
             callback_result,
             exchange_lock: Mutex::new(()),
@@ -409,6 +424,9 @@ impl RaccoonOAuthManager {
         }
 
         let _exchange_guard = session.exchange_lock.lock().await;
+        if session.cancelled.load(Ordering::SeqCst) {
+            return Err(RaccoonOAuthError::LoginSessionNotFound);
+        }
         if let Some(info) = self.completed_info(&session).await {
             return Ok(Some(info));
         }
@@ -432,7 +450,9 @@ impl RaccoonOAuthManager {
 
         match self.exchange_code(&code).await {
             Ok(exchanged) => {
-                let account = self.complete_login_tokens(exchanged).await?;
+                let account = self
+                    .complete_login_tokens(flow_id, &session, exchanged)
+                    .await?;
                 self.finish_session(&session, account).await;
                 Ok(Some(self.completed_info(&session).await.unwrap()))
             }
@@ -466,12 +486,17 @@ impl RaccoonOAuthManager {
         }
 
         let _exchange_guard = session.exchange_lock.lock().await;
+        if session.cancelled.load(Ordering::SeqCst) {
+            return Err(RaccoonOAuthError::LoginSessionNotFound);
+        }
         if let Some(info) = self.completed_info(&session).await {
             return Ok(info);
         }
 
         let exchanged = self.exchange_code(&code).await?;
-        let account = self.complete_login_tokens(exchanged).await?;
+        let account = self
+            .complete_login_tokens(flow_id, &session, exchanged)
+            .await?;
         self.finish_session(&session, account).await;
         self.completed_info(&session)
             .await
@@ -495,9 +520,12 @@ impl RaccoonOAuthManager {
     }
 
     pub async fn cancel_login(&self, flow_id: &str) -> bool {
+        // 与 complete_login_tokens 的最终提交共用 mutation_lock，保证取消返回后不再写入账号。
+        let _mutation_guard = self.mutation_lock.lock().await;
         let session = self.pending.lock().await.remove(flow_id);
         match session {
             Some(session) => {
+                session.cancelled.store(true, Ordering::SeqCst);
                 session.stop_listener();
                 true
             }
@@ -506,7 +534,9 @@ impl RaccoonOAuthManager {
     }
 
     async fn remove_pending(&self, flow_id: &str) {
-        if let Some(session) = self.pending.lock().await.remove(flow_id) {
+        let session = self.pending.lock().await.remove(flow_id);
+        if let Some(session) = session {
+            session.cancelled.store(true, Ordering::SeqCst);
             session.stop_listener();
         }
     }
@@ -548,6 +578,8 @@ impl RaccoonOAuthManager {
 
     async fn complete_login_tokens(
         &self,
+        flow_id: &str,
+        session: &Arc<PendingLogin>,
         tokens: ExchangedTokens,
     ) -> Result<RaccoonAccountData, RaccoonOAuthError> {
         let expires_at = merge_token_expiry(tokens.expires_at, &tokens.access_token);
@@ -574,6 +606,14 @@ impl RaccoonOAuthManager {
             .map(|p| p.office_identity.clone())
             .unwrap_or_default();
 
+        if let Some(expected) = session.target_account_id.as_deref() {
+            if uid != expected {
+                return Err(RaccoonOAuthError::InvalidGrant(format!(
+                    "本次授权登录的账号与需要重新认证的账号不一致（期望账号 {expected}），未写入任何账号；请切换回原账号后重新授权"
+                )));
+            }
+        }
+
         let data = RaccoonAccountData {
             account_id: uid.clone(),
             uid,
@@ -586,12 +626,23 @@ impl RaccoonOAuthManager {
             authenticated_at: now_secs(),
             requires_reauth: false,
         };
-        self.upsert_account(data.clone()).await?;
-        Ok(data)
-    }
 
-    async fn upsert_account(&self, data: RaccoonAccountData) -> Result<(), RaccoonOAuthError> {
+        // 与 cancel_login / clear_auth 共用 mutation_lock 决定先后：
+        // 取消或登出先拿锁则这里直接中止；提交先拿锁落盘则随后取消/登出负责清掉该账号。
         let _guard = self.mutation_lock.lock().await;
+        {
+            let pending = self.pending.lock().await;
+            let still_active = pending
+                .get(flow_id)
+                .is_some_and(|current| Arc::ptr_eq(current, session));
+            if session.cancelled.load(Ordering::SeqCst)
+                || !still_active
+                || session.is_expired(chrono::Utc::now().timestamp_millis())
+            {
+                return Err(RaccoonOAuthError::LoginSessionNotFound);
+            }
+        }
+
         let mut accounts = self.accounts.read().await.clone();
         accounts.insert(data.account_id.clone(), data.clone());
         let current_default = self.default_account_id.read().await.clone();
@@ -599,7 +650,9 @@ impl RaccoonOAuthManager {
             Some(id) if accounts.contains_key(&id) => Some(id),
             _ => Some(data.account_id.clone()),
         };
-        self.persist_and_commit(accounts, default_account_id).await
+        self.persist_and_commit(accounts, default_account_id)
+            .await?;
+        Ok(data)
     }
 
     // ---- 凭据与自动续期 ----
@@ -637,29 +690,20 @@ impl RaccoonOAuthManager {
             return Err(RaccoonOAuthError::ReauthRequired(account_id.to_string()));
         }
         if account.refresh_token.trim().is_empty() {
-            let mut updated = account.clone();
-            updated.requires_reauth = true;
-            self.replace_account(updated).await?;
+            self.mark_reauth_if_refresh_token_matches(account_id, &account.refresh_token)
+                .await?;
             return Err(RaccoonOAuthError::ReauthRequired(account_id.to_string()));
         }
 
+        let expected_refresh_token = account.refresh_token.clone();
         match self.refresh_upstream(&account).await {
             Ok(tokens) => {
-                let mut updated = account.clone();
-                updated.access_token = tokens.access_token.clone();
-                if !tokens.refresh_token.trim().is_empty() {
-                    updated.refresh_token = tokens.refresh_token.clone();
-                }
-                updated.expires_at = merge_token_expiry(tokens.expires_at, &updated.access_token);
-                updated.requires_reauth = false;
-                self.replace_account(updated).await?;
-                Ok(tokens.access_token)
+                self.commit_refreshed_tokens(account_id, &expected_refresh_token, tokens)
+                    .await
             }
             Err(RaccoonOAuthError::RefreshTokenInvalid) => {
-                let mut updated = account.clone();
-                updated.requires_reauth = true;
-                self.replace_account(updated).await?;
-                Err(RaccoonOAuthError::ReauthRequired(account_id.to_string()))
+                self.handle_invalid_refresh(account_id, &expected_refresh_token)
+                    .await
             }
             Err(error) => Err(error),
         }
@@ -679,18 +723,155 @@ impl RaccoonOAuthManager {
             .get(account_id)
             .cloned()
             .ok_or_else(|| RaccoonOAuthError::AccountNotFound(account_id.to_string()))?;
+        self.force_refresh_locked(account_id, account).await
+    }
+
+    /// 对话请求收到上游 401 时调用：若并发请求已经把被拒的 access_token 换掉了，
+    /// 直接复用新 token 避免重复刷新；否则在 refresh_lock 下强制刷新一次。
+    pub async fn refresh_after_upstream_401(
+        &self,
+        account_id: &str,
+        rejected_access_token: &str,
+    ) -> Result<String, RaccoonOAuthError> {
+        let refresh_lock = self.get_refresh_lock(account_id).await;
+        let _refresh_guard = refresh_lock.lock().await;
+        let account = self
+            .accounts
+            .read()
+            .await
+            .get(account_id)
+            .cloned()
+            .ok_or_else(|| RaccoonOAuthError::AccountNotFound(account_id.to_string()))?;
+        if !account.requires_reauth
+            && !account.access_token.trim().is_empty()
+            && account.access_token != rejected_access_token
+        {
+            return Ok(account.access_token);
+        }
+        self.force_refresh_locked(account_id, account).await
+    }
+
+    /// 调用方必须持有该账号的 refresh_lock。
+    async fn force_refresh_locked(
+        &self,
+        account_id: &str,
+        account: RaccoonAccountData,
+    ) -> Result<String, RaccoonOAuthError> {
         if account.requires_reauth || account.refresh_token.trim().is_empty() {
             return Err(RaccoonOAuthError::ReauthRequired(account_id.to_string()));
         }
-        let tokens = self.refresh_upstream(&account).await?;
-        let mut updated = account;
+        let expected_refresh_token = account.refresh_token.clone();
+        match self.refresh_upstream(&account).await {
+            Ok(tokens) => {
+                self.commit_refreshed_tokens(account_id, &expected_refresh_token, tokens)
+                    .await
+            }
+            Err(RaccoonOAuthError::RefreshTokenInvalid) => {
+                self.handle_invalid_refresh(account_id, &expected_refresh_token)
+                    .await
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// 在 mutation_lock 下提交刷新结果，仅当 refresh_token 仍是发起刷新时使用的那个才覆盖，
+    /// 避免覆盖并发重新登录写入的新凭证。若 refresh_token 已变，直接返回当前有效的新 access_token。
+    async fn commit_refreshed_tokens(
+        &self,
+        account_id: &str,
+        expected_refresh_token: &str,
+        tokens: ExchangedTokens,
+    ) -> Result<String, RaccoonOAuthError> {
+        let _guard = self.mutation_lock.lock().await;
+        let current = self
+            .accounts
+            .read()
+            .await
+            .get(account_id)
+            .cloned()
+            .ok_or_else(|| RaccoonOAuthError::AccountNotFound(account_id.to_string()))?;
+        if current.refresh_token != expected_refresh_token {
+            if !current.requires_reauth && !current.access_token.trim().is_empty() {
+                return Ok(current.access_token);
+            }
+            return Err(RaccoonOAuthError::TokenFetchFailed(
+                "账号认证状态已变化，请重试请求".to_string(),
+            ));
+        }
+        if current.requires_reauth {
+            return Err(RaccoonOAuthError::ReauthRequired(account_id.to_string()));
+        }
+
+        let mut updated = current;
         updated.access_token = tokens.access_token.clone();
         if !tokens.refresh_token.trim().is_empty() {
             updated.refresh_token = tokens.refresh_token;
         }
         updated.expires_at = merge_token_expiry(tokens.expires_at, &updated.access_token);
-        self.replace_account(updated).await?;
+        updated.requires_reauth = false;
+
+        let mut accounts = self.accounts.read().await.clone();
+        accounts.insert(account_id.to_string(), updated);
+        let default_account_id = self.default_account_id.read().await.clone();
+        self.persist_and_commit(accounts, default_account_id)
+            .await?;
         Ok(tokens.access_token)
+    }
+
+    /// 仅当 refresh_token 未变时把账号标为 requires_reauth 并落盘；返回是否已处于待重登状态。
+    async fn mark_reauth_if_refresh_token_matches(
+        &self,
+        account_id: &str,
+        expected_refresh_token: &str,
+    ) -> Result<bool, RaccoonOAuthError> {
+        let _guard = self.mutation_lock.lock().await;
+        let Some(current) = self.accounts.read().await.get(account_id).cloned() else {
+            return Ok(false);
+        };
+        if current.refresh_token != expected_refresh_token {
+            return Ok(false);
+        }
+        if !current.requires_reauth {
+            let mut updated = current;
+            updated.requires_reauth = true;
+            let mut accounts = self.accounts.read().await.clone();
+            accounts.insert(account_id.to_string(), updated);
+            let default_account_id = self.default_account_id.read().await.clone();
+            self.persist_and_commit(accounts, default_account_id)
+                .await?;
+        }
+        Ok(true)
+    }
+
+    /// 上游拒绝 refresh_token 时的统一收尾：仅在凭证未被并发更新时持久化 requires_reauth。
+    /// 必须在持有该账号 refresh_lock 时调用，内部不会再重复获取 refresh_lock。
+    async fn handle_invalid_refresh(
+        &self,
+        account_id: &str,
+        expected_refresh_token: &str,
+    ) -> Result<String, RaccoonOAuthError> {
+        if self
+            .mark_reauth_if_refresh_token_matches(account_id, expected_refresh_token)
+            .await?
+        {
+            return Err(RaccoonOAuthError::ReauthRequired(account_id.to_string()));
+        }
+        let current = self
+            .accounts
+            .read()
+            .await
+            .get(account_id)
+            .cloned()
+            .ok_or_else(|| RaccoonOAuthError::AccountNotFound(account_id.to_string()))?;
+        if current.requires_reauth {
+            return Err(RaccoonOAuthError::ReauthRequired(account_id.to_string()));
+        }
+        if let Some(token) = self.fresh_token_for(account_id).await {
+            return Ok(token);
+        }
+        Err(RaccoonOAuthError::TokenFetchFailed(
+            "账号认证状态已变化，请重试请求".to_string(),
+        ))
     }
 
     async fn fresh_token_for(&self, account_id: &str) -> Option<String> {
@@ -752,17 +933,6 @@ impl RaccoonOAuthManager {
             .clone()
     }
 
-    async fn replace_account(&self, data: RaccoonAccountData) -> Result<(), RaccoonOAuthError> {
-        let _guard = self.mutation_lock.lock().await;
-        let mut accounts = self.accounts.read().await.clone();
-        if !accounts.contains_key(&data.account_id) {
-            return Err(RaccoonOAuthError::AccountNotFound(data.account_id));
-        }
-        accounts.insert(data.account_id.clone(), data);
-        let default_account_id = self.default_account_id.read().await.clone();
-        self.persist_and_commit(accounts, default_account_id).await
-    }
-
     // ---- 账号管理 ----
 
     pub async fn list_accounts(&self) -> Vec<RaccoonAccountInfo> {
@@ -800,14 +970,12 @@ impl RaccoonOAuthManager {
         self.resolve_account_id(None).await
     }
 
-    /// 指定 ID > 默认 ID > 第一个可用（非待重登）账号。显式指定了不可用 ID 时不悄悄换号，返回 None。
+    /// 指定 ID > 默认 ID > 第一个可用（非待重登）账号。显式指定存在的 ID 时保留原 ID（待重登由
+    /// 取 token 环节返回 ReauthRequired，便于额度展示重登提示）；显式指定不存在的 ID 时返回 None。
     pub async fn resolve_account_id(&self, requested: Option<&str>) -> Option<String> {
         let accounts = self.accounts.read().await;
         if let Some(id) = requested.map(str::trim).filter(|s| !s.is_empty()) {
-            return accounts
-                .get(id)
-                .filter(|data| !data.requires_reauth)
-                .map(|_| id.to_string());
+            return accounts.contains_key(id).then(|| id.to_string());
         }
         let default_id = self.default_account_id.read().await.clone();
         if let Some(id) = default_id {
@@ -862,6 +1030,14 @@ impl RaccoonOAuthManager {
 
     pub async fn clear_auth(&self) -> Result<(), RaccoonOAuthError> {
         let _guard = self.mutation_lock.lock().await;
+        let sessions: Vec<Arc<PendingLogin>> = {
+            let mut pending = self.pending.lock().await;
+            pending.drain().map(|(_, session)| session).collect()
+        };
+        for session in sessions {
+            session.cancelled.store(true, Ordering::SeqCst);
+            session.stop_listener();
+        }
         self.persist_and_commit(HashMap::new(), None).await?;
         self.refresh_locks.write().await.clear();
         Ok(())
@@ -965,8 +1141,9 @@ impl RaccoonOAuthManager {
                             queried_at,
                         }),
                     },
-                    Err(RaccoonOAuthError::RefreshTokenInvalid) => {
-                        self.mark_reauth(&id).await?;
+                    Err(RaccoonOAuthError::ReauthRequired(_))
+                    | Err(RaccoonOAuthError::RefreshTokenInvalid) => {
+                        // force_refresh 已在凭证未变时持久化 requires_reauth
                         Ok(RaccoonQuotaSnapshot {
                             success: false,
                             available_points: None,
@@ -1003,15 +1180,6 @@ impl RaccoonOAuthManager {
             .get("available_points")
             .and_then(value_as_i64)
             .unwrap_or(0))
-    }
-
-    async fn mark_reauth(&self, account_id: &str) -> Result<(), RaccoonOAuthError> {
-        let account = self.accounts.read().await.get(account_id).cloned();
-        if let Some(mut data) = account {
-            data.requires_reauth = true;
-            self.replace_account(data).await?;
-        }
-        Ok(())
     }
 
     pub async fn claim_login_reward(
@@ -1386,11 +1554,34 @@ fn parse_callback_query(raw_query: &str, expected_state: &str) -> Result<String,
         .ok_or_else(|| "回调缺少 code 参数，请返回 CC Switch 重试".to_string())
 }
 
+/// 只有携带唯一且与本次会话一致的 state 的回调才属于本次登录会话。
+fn has_expected_state(raw_query: &str, expected_state: &str) -> bool {
+    let mut found = false;
+    for (key, value) in url::form_urlencoded::parse(raw_query.as_bytes()) {
+        if key == "state" {
+            if found || value != expected_state {
+                return false;
+            }
+            found = true;
+        }
+    }
+    found
+}
+
 async fn handle_loopback_callback(
     AxumState(ctx): AxumState<CallbackContext>,
     RawQuery(query): RawQuery,
 ) -> axum::response::Response {
-    let result = parse_callback_query(query.as_deref().unwrap_or_default(), &ctx.expected_state);
+    let raw_query = query.as_deref().unwrap_or("");
+    // state 不匹配的请求（本机其他进程或网页误打/伪造）直接拒绝，不写入回调槽位、不打断登录。
+    if !has_expected_state(raw_query, &ctx.expected_state) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "OAuth state mismatch; this request does not belong to the pending login.",
+        )
+            .into_response();
+    }
+    let result = parse_callback_query(raw_query, &ctx.expected_state);
     let ok = result.is_ok();
     if let Ok(mut slot) = ctx.slot.lock() {
         if slot.is_none() {
@@ -1585,62 +1776,11 @@ fn build_account_info(
 }
 
 fn write_store_atomic(path: &Path, content: &str) -> Result<(), RaccoonOAuthError> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| RaccoonOAuthError::IoError("无效的存储路径".to_string()))?;
-    fs::create_dir_all(parent)?;
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| RaccoonOAuthError::IoError("无效的存储文件名".to_string()))?
-        .to_string_lossy();
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temporary_path = parent.join(format!("{file_name}.tmp.{nonce}"));
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        let result = (|| -> Result<(), std::io::Error> {
-            let mut file = fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .open(&temporary_path)?;
-            file.write_all(content.as_bytes())?;
-            file.flush()?;
-            fs::rename(&temporary_path, path)?;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary_path);
-        }
-        result?;
-    }
-
-    #[cfg(not(unix))]
-    {
-        let result = (|| -> Result<(), std::io::Error> {
-            let mut file = fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&temporary_path)?;
-            file.write_all(content.as_bytes())?;
-            file.flush()?;
-            if path.exists() {
-                fs::remove_file(path)?;
-            }
-            fs::rename(&temporary_path, path)?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary_path);
-        }
-        result?;
-    }
-    Ok(())
+    // stage_write 先关闭临时文件句柄（Unix 在替换前设好 0o600），commit 走 ReplaceFileW/原子 rename，
+    // 不再先删目标文件，失败时临时文件也由 StagedWrite::commit 清理。
+    crate::config::stage_write(path, content.as_bytes(), Some(0o600), true)
+        .and_then(crate::config::StagedWrite::commit)
+        .map_err(|error| RaccoonOAuthError::IoError(error.to_string()))
 }
 
 // ---- 模型目录解析 ----
@@ -1653,6 +1793,9 @@ fn parse_model_catalog(
         RaccoonOAuthError::TokenFetchFailed(format!("小浣熊模型目录不是合法 JSON（HTTP {status}）"))
     })?;
     if let Some(code) = root.get("code").and_then(value_as_i64).filter(|c| *c != 0) {
+        if code == ERR_CODE_AUTH_VERIFY_FAILED {
+            return Err(RaccoonOAuthError::RefreshTokenInvalid);
+        }
         return Err(RaccoonOAuthError::TokenFetchFailed(format!(
             "小浣熊模型目录错误（code={code}）"
         )));
@@ -1978,5 +2121,492 @@ mod tests {
         assert!(body.get("thinking").is_none());
         assert!(body.get("prompt_cache_key").is_none());
         assert!(body.get("messages").is_some());
+    }
+
+    #[test]
+    fn expected_state_requires_unique_exact_match() {
+        assert!(has_expected_state("code=c&state=s1", "s1"));
+        assert!(!has_expected_state("code=c&state=s2", "s1"));
+        assert!(!has_expected_state("code=c", "s1"));
+        assert!(!has_expected_state("state=s1&state=s1", "s1"));
+    }
+
+    #[test]
+    fn catalog_auth_code_200003_maps_to_refresh_token_invalid() {
+        let body = br#"{"code":200003,"message":"authorization_verify_error"}"#;
+        assert!(matches!(
+            parse_model_catalog(200, body),
+            Err(RaccoonOAuthError::RefreshTokenInvalid)
+        ));
+        let other = br#"{"code":50001,"message":"boom"}"#;
+        assert!(matches!(
+            parse_model_catalog(200, other),
+            Err(RaccoonOAuthError::TokenFetchFailed(_))
+        ));
+    }
+
+    #[test]
+    fn write_store_atomic_replaces_without_leftover_temp_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("store.json");
+        write_store_atomic(&path, "{\"v\":1}").unwrap();
+        write_store_atomic(&path, "{\"v\":2}").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"v\":2}");
+        let entries: Vec<_> = fs::read_dir(temp.path()).unwrap().collect();
+        assert_eq!(entries.len(), 1, "临时文件应已清理");
+    }
+
+    struct TestUpstream {
+        delay_exchange: AtomicBool,
+        exchange_entered: tokio::sync::Notify,
+        exchange_release: tokio::sync::Notify,
+        delay_refresh: AtomicBool,
+        refresh_entered: tokio::sync::Notify,
+        refresh_release: tokio::sync::Notify,
+    }
+
+    impl TestUpstream {
+        fn new() -> Self {
+            Self {
+                delay_exchange: AtomicBool::new(false),
+                exchange_entered: tokio::sync::Notify::new(),
+                exchange_release: tokio::sync::Notify::new(),
+                delay_refresh: AtomicBool::new(false),
+                refresh_entered: tokio::sync::Notify::new(),
+                refresh_release: tokio::sync::Notify::new(),
+            }
+        }
+    }
+
+    async fn spawn_test_upstream() -> (
+        RaccoonEndpoints,
+        Arc<TestUpstream>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use axum::routing::post;
+        let state = Arc::new(TestUpstream::new());
+        let app = Router::new()
+            .route(
+                "/login_with_authorization_code",
+                axum::routing::post(
+                    |AxumState(st): AxumState<Arc<TestUpstream>>, axum::Json(body): axum::Json<Value>| {
+                        let st = st.clone();
+                        async move {
+                            let code = body
+                                .get("authorization_code")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            if st.delay_exchange.load(Ordering::SeqCst) {
+                                st.exchange_entered.notify_one();
+                                st.exchange_release.notified().await;
+                            }
+                            let (at, rt, uid) = match code.as_str() {
+                                "code-b" => ("at-b", "rt-b", "u-b"),
+                                "code-a2" => ("at-a2", "rt-a2", "u-a"),
+                                _ => ("at-a", "rt-a", "u-a"),
+                            };
+                            axum::Json(json!({
+                                "code": 0,
+                                "data": { "access_token": at, "refresh_token": rt, "user_id": uid }
+                            }))
+                            .into_response()
+                        }
+                    },
+                ),
+            )
+            .route(
+                "/user_info",
+                get(|headers: HeaderMap| async move {
+                    let auth = headers
+                        .get("authorization")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    let uid = if auth == "Bearer at-b" { "u-b" } else { "u-a" };
+                    axum::Json(json!({ "code": 0, "data": { "id": uid, "name": uid } }))
+                }),
+            )
+            .route(
+                "/refresh",
+                post(
+                    |AxumState(st): AxumState<Arc<TestUpstream>>, axum::Json(body): axum::Json<Value>| {
+                        let st = st.clone();
+                        async move {
+                            if st.delay_refresh.load(Ordering::SeqCst) {
+                                st.refresh_entered.notify_one();
+                                st.refresh_release.notified().await;
+                            }
+                            let rt =
+                                body.get("refresh_token").and_then(Value::as_str).unwrap_or("");
+                            if rt == "rt-revoked" {
+                                return (
+                                    StatusCode::UNAUTHORIZED,
+                                    axum::Json(json!({ "code": 200003, "message": "unauthorized" })),
+                                )
+                                    .into_response();
+                            }
+                            axum::Json(json!({
+                                "code": 0,
+                                "data": { "access_token": "at-refreshed", "refresh_token": "rt-rotated" }
+                            }))
+                            .into_response()
+                        }
+                    },
+                ),
+            )
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base = format!("http://{addr}");
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        (
+            RaccoonEndpoints {
+                origin: base.clone(),
+                llm_base: format!("{base}/llm"),
+                auth_base: base.clone(),
+                points_base: format!("{base}/points"),
+            },
+            state,
+            handle,
+        )
+    }
+
+    fn direct_http_client() -> reqwest::Client {
+        reqwest::Client::builder().no_proxy().build().unwrap()
+    }
+
+    fn state_from_auth_url(auth_url: &str) -> String {
+        url::Url::parse(auth_url)
+            .unwrap()
+            .query_pairs()
+            .into_owned()
+            .find(|(k, _)| k == "state")
+            .unwrap()
+            .1
+    }
+
+    async fn post_loopback_query(redirect_uri: &str, query: &str) -> StatusCode {
+        direct_http_client()
+            .get(format!("{redirect_uri}?{query}"))
+            .send()
+            .await
+            .unwrap()
+            .status()
+    }
+
+    async fn timeout5<F: std::future::Future>(fut: F) -> F::Output {
+        tokio::time::timeout(std::time::Duration::from_secs(5), fut)
+            .await
+            .expect("操作超时")
+    }
+
+    #[tokio::test]
+    async fn loopback_mismatched_state_does_not_poison_session() {
+        let endpoints = RaccoonEndpoints {
+            origin: "http://127.0.0.1:1".into(),
+            llm_base: "http://127.0.0.1:1".into(),
+            auth_base: "http://127.0.0.1:1".into(),
+            points_base: "http://127.0.0.1:1".into(),
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let manager = RaccoonOAuthManager::with_config(temp.path().to_path_buf(), endpoints, 0);
+        let started = manager.start_login().await.unwrap();
+        let state = state_from_auth_url(&started.auth_url);
+
+        assert_eq!(
+            post_loopback_query(&started.redirect_uri, "code=evil-code&state=wrong-state").await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            post_loopback_query(&started.redirect_uri, "code=evil-code").await,
+            StatusCode::BAD_REQUEST
+        );
+        // 乱 state 请求后本轮登录仍在，未被写 slot、未被删除
+        assert!(manager
+            .poll_for_token(&started.flow_id)
+            .await
+            .unwrap()
+            .is_none());
+
+        // state 匹配的拒绝授权回调仍然结束本轮登录
+        assert_eq!(
+            post_loopback_query(
+                &started.redirect_uri,
+                &format!("error=access_denied&state={state}"),
+            )
+            .await,
+            StatusCode::BAD_REQUEST
+        );
+        assert!(manager.poll_for_token(&started.flow_id).await.is_err());
+        manager.cancel_login(&started.flow_id).await;
+    }
+
+    #[tokio::test]
+    async fn cancel_and_logout_during_exchange_prevent_account_restore() {
+        for use_logout in [false, true] {
+            let (endpoints, upstream, server) = spawn_test_upstream().await;
+            let temp = tempfile::tempdir().unwrap();
+            let manager = Arc::new(RaccoonOAuthManager::with_config(
+                temp.path().to_path_buf(),
+                endpoints.clone(),
+                0,
+            ));
+            upstream.delay_exchange.store(true, Ordering::SeqCst);
+
+            let started = manager.start_login().await.unwrap();
+            let state = state_from_auth_url(&started.auth_url);
+            assert_eq!(
+                post_loopback_query(&started.redirect_uri, &format!("code=code-a&state={state}"))
+                    .await,
+                StatusCode::OK
+            );
+
+            let mgr2 = Arc::clone(&manager);
+            let fid = started.flow_id.clone();
+            let poll_task = tokio::spawn(async move { mgr2.poll_for_token(&fid).await });
+            timeout5(upstream.exchange_entered.notified()).await;
+
+            if use_logout {
+                manager.clear_auth().await.unwrap();
+            } else {
+                assert!(manager.cancel_login(&started.flow_id).await);
+            }
+            upstream.exchange_release.notify_one();
+
+            let polled = timeout5(poll_task).await.unwrap();
+            assert!(
+                matches!(polled, Err(RaccoonOAuthError::LoginSessionNotFound)),
+                "取消/登出后不得返回登录成功: {polled:?}"
+            );
+            assert!(manager.list_accounts().await.is_empty());
+            let reloaded =
+                RaccoonOAuthManager::with_config(temp.path().to_path_buf(), endpoints, 0);
+            assert!(reloaded.list_accounts().await.is_empty());
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn targeted_reauth_rejects_different_account_before_saving() {
+        let (endpoints, _upstream, server) = spawn_test_upstream().await;
+        let temp = tempfile::tempdir().unwrap();
+        let manager =
+            RaccoonOAuthManager::with_config(temp.path().to_path_buf(), endpoints.clone(), 0);
+
+        let first = manager.start_login().await.unwrap();
+        manager
+            .submit_callback_url(
+                &first.flow_id,
+                &format!(
+                    "office-raccoon://auth/callback?code=code-a&state={}",
+                    first_url_state(&first.auth_url)
+                ),
+            )
+            .await
+            .unwrap();
+        assert_eq!(manager.list_accounts().await.len(), 1);
+
+        // 定向重登 u-a，但授权回来的是 u-b：拒绝写入且不影响 u-a
+        let flow = manager
+            .start_login_for_target(Some("u-a".to_string()))
+            .await
+            .unwrap();
+        let err = manager
+            .submit_callback_url(
+                &flow.flow_id,
+                &format!(
+                    "office-raccoon://auth/callback?code=code-b&state={}",
+                    first_url_state(&flow.auth_url)
+                ),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, RaccoonOAuthError::InvalidGrant(_)));
+        let accounts = manager.list_accounts().await;
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].id, "u-a");
+
+        // 定向重登 u-a 且确实登录 u-a：正常更新原账号
+        let ok_flow = manager
+            .start_login_for_target(Some("u-a".to_string()))
+            .await
+            .unwrap();
+        let updated = manager
+            .submit_callback_url(
+                &ok_flow.flow_id,
+                &format!(
+                    "office-raccoon://auth/callback?code=code-a2&state={}",
+                    first_url_state(&ok_flow.auth_url)
+                ),
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.id, "u-a");
+        assert_eq!(manager.list_accounts().await.len(), 1);
+
+        let reloaded = RaccoonOAuthManager::with_config(temp.path().to_path_buf(), endpoints, 0);
+        assert_eq!(
+            reloaded.get_valid_token_for_account("u-a").await.unwrap(),
+            "at-a2"
+        );
+        server.abort();
+    }
+
+    fn first_url_state(auth_url: &str) -> String {
+        state_from_auth_url(auth_url)
+    }
+
+    #[tokio::test]
+    async fn refresh_invalid_does_not_clobber_concurrent_relogin() {
+        let (endpoints, upstream, server) = spawn_test_upstream().await;
+        let temp = tempfile::tempdir().unwrap();
+        let manager = Arc::new(RaccoonOAuthManager::with_config(
+            temp.path().to_path_buf(),
+            endpoints.clone(),
+            0,
+        ));
+
+        let first = manager.start_login().await.unwrap();
+        manager
+            .submit_callback_url(
+                &first.flow_id,
+                &format!(
+                    "office-raccoon://auth/callback?code=code-a&state={}",
+                    state_from_auth_url(&first.auth_url)
+                ),
+            )
+            .await
+            .unwrap();
+        {
+            let mut accounts = manager.accounts.write().await;
+            accounts.get_mut("u-a").unwrap().refresh_token = "rt-revoked".to_string();
+        }
+
+        upstream.delay_refresh.store(true, Ordering::SeqCst);
+        let mgr2 = Arc::clone(&manager);
+        let refresh_task =
+            tokio::spawn(async move { mgr2.force_refresh_token_for_account("u-a").await });
+        timeout5(upstream.refresh_entered.notified()).await;
+
+        // 刷新还在等上游时，完成一次定向重新登录写入新凭证（rt-a2 / at-a2）
+        let relogin = manager
+            .start_login_for_target(Some("u-a".to_string()))
+            .await
+            .unwrap();
+        manager
+            .submit_callback_url(
+                &relogin.flow_id,
+                &format!(
+                    "office-raccoon://auth/callback?code=code-a2&state={}",
+                    state_from_auth_url(&relogin.auth_url)
+                ),
+            )
+            .await
+            .unwrap();
+
+        upstream.refresh_release.notify_one();
+        let result = timeout5(refresh_task).await.unwrap();
+        assert_eq!(result.unwrap(), "at-a2", "凭证已更新时应返回新登录的 token");
+
+        assert!(!manager.list_accounts().await[0].requires_reauth);
+        let reloaded = RaccoonOAuthManager::with_config(temp.path().to_path_buf(), endpoints, 0);
+        let acc = reloaded.accounts.read().await.get("u-a").cloned().unwrap();
+        assert!(!acc.requires_reauth);
+        assert_eq!(acc.refresh_token, "rt-a2");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn rejected_force_refresh_persists_requires_reauth_and_keeps_explicit_id() {
+        let (endpoints, _upstream, server) = spawn_test_upstream().await;
+        let temp = tempfile::tempdir().unwrap();
+        let manager =
+            RaccoonOAuthManager::with_config(temp.path().to_path_buf(), endpoints.clone(), 0);
+
+        let first = manager.start_login().await.unwrap();
+        manager
+            .submit_callback_url(
+                &first.flow_id,
+                &format!(
+                    "office-raccoon://auth/callback?code=code-a&state={}",
+                    state_from_auth_url(&first.auth_url)
+                ),
+            )
+            .await
+            .unwrap();
+        {
+            let mut accounts = manager.accounts.write().await;
+            accounts.get_mut("u-a").unwrap().refresh_token = "rt-revoked".to_string();
+        }
+
+        let err = manager
+            .force_refresh_token_for_account("u-a")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, RaccoonOAuthError::ReauthRequired(_)));
+
+        let reloaded = RaccoonOAuthManager::with_config(temp.path().to_path_buf(), endpoints, 0);
+        assert!(
+            reloaded
+                .accounts
+                .read()
+                .await
+                .get("u-a")
+                .unwrap()
+                .requires_reauth,
+            "强制刷新被拒后必须落盘 requires_reauth"
+        );
+
+        // 显式指定待重登账号：保留 ID 并返回带 requires_reauth 的额度快照而不是 AccountNotFound
+        let snapshot = reloaded
+            .fetch_balance_for_account(Some("u-a"))
+            .await
+            .expect("显式存在账号不应误报不存在");
+        assert!(!snapshot.success);
+        assert!(snapshot.requires_reauth);
+        assert_eq!(reloaded.resolve_account_id(Some("missing")).await, None);
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn refresh_after_401_reuses_token_already_rotated_by_peer() {
+        // 上游不可达：若走了刷新网络请求就会报错，返回新 token 说明直接复用了并发刷新的结果
+        let endpoints = RaccoonEndpoints {
+            origin: "http://127.0.0.1:1".into(),
+            llm_base: "http://127.0.0.1:1".into(),
+            auth_base: "http://127.0.0.1:1".into(),
+            points_base: "http://127.0.0.1:1".into(),
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let manager = RaccoonOAuthManager::with_config(temp.path().to_path_buf(), endpoints, 0);
+        let account = RaccoonAccountData {
+            account_id: "u-a".to_string(),
+            uid: "u-a".to_string(),
+            login: "u-a".to_string(),
+            avatar_url: None,
+            access_token: "at-newer".to_string(),
+            refresh_token: "rt-newer".to_string(),
+            expires_at: now_secs() + 3600,
+            office_identity: String::new(),
+            authenticated_at: now_secs(),
+            requires_reauth: false,
+        };
+        let mut map = HashMap::new();
+        map.insert("u-a".to_string(), account);
+        manager
+            .persist_and_commit(map, Some("u-a".to_string()))
+            .await
+            .unwrap();
+
+        let token = manager
+            .refresh_after_upstream_401("u-a", "at-rejected")
+            .await
+            .unwrap();
+        assert_eq!(token, "at-newer");
     }
 }
