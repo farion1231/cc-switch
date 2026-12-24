@@ -5567,3 +5567,88 @@ fn deployment_hash_protects_user_files_dirs_and_symlinks_around_pycache() {
         SkillService::remove_path(&pyc_junction).unwrap();
     }
 }
+
+#[test]
+fn dir_entry_exists_checks_real_dirs_files_and_links() {
+    let temp = tempdir().expect("tempdir");
+    let real_dir = temp.path().join("real-dir");
+    fs::create_dir_all(&real_dir).unwrap();
+    let file = temp.path().join("file.txt");
+    fs::write(&file, "x").unwrap();
+    let missing = temp.path().join("missing");
+
+    assert!(SkillService::dir_entry_exists(&real_dir));
+    assert!(!SkillService::dir_entry_exists(&file));
+    assert!(!SkillService::dir_entry_exists(&missing));
+
+    let link = temp.path().join("dir-link");
+    SkillService::create_symlink(&real_dir, &link).expect("create dir link");
+    assert!(SkillService::dir_entry_exists(&link));
+
+    #[cfg(unix)]
+    {
+        let dangling = temp.path().join("dangling");
+        std::os::unix::fs::symlink(&missing, &dangling).unwrap();
+        assert!(!SkillService::dir_entry_exists(&dangling));
+    }
+}
+
+/// RedirectionGuard 生效的进程里，`Path::is_dir()` 穿过 junction 会得到 448 而被当成
+/// 不存在（#8891：MSI 更新后 Pi 技能列显示 0）。用子进程开启该策略后验证新判断仍能看到。
+#[cfg(windows)]
+#[test]
+fn dir_entry_exists_under_redirection_guard() {
+    const CHILD_ENV: &str = "CC_SWITCH_TEST_DIR_ENTRY_RG";
+    const TEST_NAME: &str = "services::skill::tests::dir_entry_exists_under_redirection_guard";
+
+    let temp = tempdir().expect("tempdir");
+    let source = temp.path().join("ssot").join("demo");
+    write_skill(&source, "demo");
+    let app_dir = temp.path().join("app-skills");
+    fs::create_dir_all(&app_dir).unwrap();
+    let native = app_dir.join("demo");
+    SkillService::create_junction(&source, &native).expect("create junction");
+
+    if std::env::var_os(CHILD_ENV).is_some() {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetProcessMitigationPolicy(policy: i32, buffer: *const u32, length: usize) -> i32;
+        }
+        const PROCESS_REDIRECTION_TRUST_POLICY: i32 = 16;
+        const REDIRECTION_TRUST_ENFORCE: u32 = 1;
+        let enabled = unsafe {
+            SetProcessMitigationPolicy(
+                PROCESS_REDIRECTION_TRUST_POLICY,
+                &REDIRECTION_TRUST_ENFORCE,
+                std::mem::size_of::<u32>(),
+            ) != 0
+        };
+        if !enabled {
+            eprintln!("当前系统不支持 RedirectionTrustPolicy，跳过");
+            return;
+        }
+        assert!(
+            !native.is_dir(),
+            "开启策略后 is_dir() 应被 junction 拦住，否则这个测试没有覆盖到问题"
+        );
+        assert!(SkillService::dir_entry_exists(&native));
+        assert!(
+            !native.join("SKILL.md").is_file(),
+            "traversal should be blocked"
+        );
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TEST_NAME, "--nocapture"])
+        .env(CHILD_ENV, "1")
+        .output()
+        .expect("spawn test child");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "child failed: status={:?}\nstdout={stdout}\nstderr={stderr}",
+        output.status
+    );
+}

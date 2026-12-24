@@ -98,6 +98,38 @@ impl SkillService {
             .unwrap_or(false)
     }
 
+    /// 判断路径是否为目录，且不穿过符号链接/目录联接。
+    ///
+    /// 启用了 RedirectionGuard 的进程（如 MSI 更新后由 msiexec 拉起的 CC Switch，见
+    /// issue #8891）在遍历普通用户创建的 junction 时会被拒绝并返回
+    /// `ERROR_UNTRUSTED_MOUNT_POINT`（os error 448），`Path::is_dir()` 于是把存在的
+    /// 链接误判为不存在。这里先读目录项自身的元数据；是链接就解出目标再判断目标，
+    /// 两步都不经过链接，受限进程里也能得到真实结果。
+    pub(super) fn dir_entry_exists(path: &Path) -> bool {
+        // 链接可能指向另一个链接，逐跳解开；限制次数，避免环导致死循环。
+        let mut current = path.to_path_buf();
+        for _ in 0..8 {
+            match fs::symlink_metadata(&current) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    let Ok(target) = fs::read_link(&current) else {
+                        return false;
+                    };
+                    current = if target.is_absolute() {
+                        target
+                    } else {
+                        current
+                            .parent()
+                            .map(|parent| parent.join(&target))
+                            .unwrap_or(target)
+                    };
+                }
+                Ok(metadata) => return metadata.file_type().is_dir(),
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+
     pub(super) fn skill_exists_in_app(directory: &str, app: &AppType) -> bool {
         let Ok(directory) = Self::require_valid_directory(directory) else {
             return false;
@@ -105,7 +137,7 @@ impl SkillService {
         let Ok(app_dir) = Self::get_app_skills_dir(app) else {
             return false;
         };
-        app_dir.join(directory).is_dir()
+        Self::dir_entry_exists(&app_dir.join(directory))
     }
 
     pub(super) fn preflight_install_destination(
