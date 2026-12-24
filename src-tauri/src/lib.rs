@@ -1172,7 +1172,7 @@ pub fn run() {
                     (crate::app_config::AppType::OpenCode, "OpenCode"),
                     (crate::app_config::AppType::Hermes, "Hermes"),
                 ] {
-                    match crate::services::mcp::McpService::import_from_app(&app_state, &app) {
+                    match crate::services::mcp::McpService::import_from_app_on_startup(&app_state, &app) {
                         Ok(count) if count > 0 => {
                             log::info!("✓ Imported {count} MCP server(s) from {label}");
                         }

@@ -204,6 +204,41 @@ impl Database {
     /// 保存 MCP 服务器
     pub fn save_mcp_server(&self, server: &McpServer) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
+        Self::save_mcp_server_on_connection(&conn, server)
+    }
+
+    /// Startup imports recheck deletion and the current row in the save transaction.
+    /// Return whether a new row was imported, preserving existing metadata and flags.
+    pub(crate) fn save_mcp_server_from_automatic_import(
+        &self,
+        app: &AppType,
+        server: &McpServer,
+    ) -> Result<bool, AppError> {
+        let mut conn = lock_conn!(self.conn);
+        let transaction = conn.transaction()?;
+        let existing = Self::mcp_server_from_connection(&transaction, &server.id)?;
+        let is_new = existing.is_none();
+        if is_new
+            && crate::services::webdav_merge::automatic_native_import_is_deleted(
+                &transaction,
+                "mcp_servers",
+                None,
+                Some(&server.id),
+            )?
+        {
+            return Ok(false);
+        }
+        let mut imported = existing.unwrap_or_else(|| server.clone());
+        imported.apps.set_enabled_for(app, true);
+        Self::save_mcp_server_on_connection(&transaction, &imported)?;
+        transaction.commit()?;
+        Ok(is_new)
+    }
+
+    fn save_mcp_server_on_connection(
+        conn: &rusqlite::Connection,
+        server: &McpServer,
+    ) -> Result<(), AppError> {
         conn.execute(
             "INSERT OR REPLACE INTO mcp_servers (
                 id, name, server_config, description, homepage, docs, tags,

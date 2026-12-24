@@ -30,6 +30,9 @@ pub(crate) use super::webdav_sync::archive::{
 pub(crate) const PROTOCOL_FORMAT: &str = "cc-switch-webdav-sync";
 pub(crate) const PROTOCOL_VERSION: u32 = 2;
 pub(crate) const DB_COMPAT_VERSION: u32 = 6;
+/// db-v6 predates the device-local WebDAV journal added in schema 32.
+/// Keep its SQL readable by schema-31 clients sharing the same S3 namespace.
+pub(crate) const DB_COMPAT_SCHEMA_VERSION: i32 = 31;
 pub(crate) const LEGACY_DB_COMPAT_VERSION: u32 = 5;
 pub(crate) const REMOTE_DB_SQL: &str = "db.sql";
 pub(crate) const REMOTE_SKILLS_ZIP: &str = "skills.zip";

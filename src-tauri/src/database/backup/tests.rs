@@ -1456,6 +1456,69 @@ fn every_sync_preserved_table_is_skipped_from_remote_payloads() {
 
 #[test]
 #[serial]
+fn sync_sql_keeps_schema_31_compatibility_without_downgrading_full_backups() -> Result<(), AppError>
+{
+    let _test_home = TestHomeGuard::new();
+    let source = Database::memory()?;
+    source.set_setting("shared-test", "retained")?;
+    source.conn.lock().unwrap().execute(
+        "INSERT INTO webdav_sync_state(scope,head) VALUES('device-only','head')",
+        [],
+    )?;
+
+    let sync_sql = source.export_sql_string_for_sync()?;
+    let old_client = Connection::open_in_memory()?;
+    old_client.execute_batch(&sync_sql)?;
+    assert_eq!(Database::get_user_version(&old_client)?, 31);
+    assert_eq!(
+        old_client.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name='webdav_sync_state'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?,
+        0
+    );
+    assert_eq!(
+        old_client.query_row(
+            "SELECT value FROM settings WHERE key='shared-test'",
+            [],
+            |row| { row.get::<_, String>(0) }
+        )?,
+        "retained"
+    );
+    Database::validate_imported_schema(&old_client)?;
+
+    let restored = Database::memory()?;
+    restored.import_sql_string_for_sync(&sync_sql)?;
+    assert_eq!(
+        restored.get_setting("shared-test")?.as_deref(),
+        Some("retained")
+    );
+    assert_eq!(
+        Database::get_user_version(&restored.conn.lock().unwrap())?,
+        32
+    );
+
+    let full_backup = Connection::open_in_memory()?;
+    full_backup.execute_batch(&source.export_sql_string()?)?;
+    assert_eq!(Database::get_user_version(&full_backup)?, 32);
+    assert_eq!(
+        full_backup.query_row(
+            "SELECT head FROM webdav_sync_state WHERE scope='device-only'",
+            [],
+            |row| { row.get::<_, String>(0) }
+        )?,
+        "head"
+    );
+    assert_eq!(
+        Database::get_user_version(&source.conn.lock().unwrap())?,
+        32
+    );
+    Ok(())
+}
+
+#[test]
+#[serial]
 fn sync_import_preserves_local_only_tables() -> Result<(), AppError> {
     let _test_home = TestHomeGuard::new();
     let remote_db = Database::memory()?;
