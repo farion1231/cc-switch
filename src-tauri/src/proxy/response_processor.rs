@@ -814,6 +814,10 @@ pub(crate) fn create_usage_collector(
     let model_extractor = parser_config.model_extractor;
     let session_id = ctx.session_id.clone();
     let usage_request_id = ctx.usage_request_id.clone();
+    let classifier_wait = ctx
+        .safeguards
+        .as_ref()
+        .map(|request| request.classifier_wait_tracker());
 
     Some(SseUsageCollector::new(
         start_time,
@@ -823,6 +827,12 @@ pub(crate) fn create_usage_collector(
             if let Some(usage) = stream_parser(&events) {
                 let model = model_extractor(&events, &fallback_model);
                 let latency_ms = start_time.elapsed().as_millis() as u64;
+                let latency_ms = latency_ms.saturating_sub(
+                    classifier_wait
+                        .as_ref()
+                        .map(|tracker| tracker.elapsed_ms())
+                        .unwrap_or(0),
+                );
 
                 let state = state.clone();
                 let provider_id = provider_id.clone();
@@ -856,6 +866,12 @@ pub(crate) fn create_usage_collector(
             } else {
                 let model = model_extractor(&events, &fallback_model);
                 let latency_ms = start_time.elapsed().as_millis() as u64;
+                let latency_ms = latency_ms.saturating_sub(
+                    classifier_wait
+                        .as_ref()
+                        .map(|tracker| tracker.elapsed_ms())
+                        .unwrap_or(0),
+                );
                 let state = state.clone();
                 let provider_id = provider_id.clone();
                 let session_id = session_id.clone();

@@ -238,6 +238,19 @@ pub fn warm_up() {
     LazyLock::force(&FILTER);
 }
 
+/// 当前界面语言对应的占位符
+pub fn placeholders_for_current_language() -> &'static Placeholders {
+    Placeholders::for_language(&crate::tray::tray_language())
+}
+
+/// 按给定占位符脱敏任意文本；没有命中时不复制原文。
+pub fn redact_text<'a>(
+    text: &'a str,
+    placeholders: &Placeholders,
+) -> (std::borrow::Cow<'a, str>, usize) {
+    global().redact_cow(text, placeholders)
+}
+
 // ---------------------------------------------------------------------------
 // 请求体改写
 // ---------------------------------------------------------------------------
