@@ -320,6 +320,66 @@ fn names(db: &Database) -> Vec<String> {
 
 #[tokio::test]
 #[serial]
+async fn v3_first_sync_preserves_hidden_skills_files_and_local_history() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    let db = Database::memory().unwrap();
+    let skills = crate::services::skill::SkillService::get_ssot_dir().unwrap();
+    for (path, bytes) in [
+        ("one/SKILL.md", b"skill".as_slice()),
+        ("one/.env", b"TOKEN=local".as_slice()),
+        ("one/.metadata/config.json", b"metadata".as_slice()),
+        ("one/.git/config", b"local-history".as_slice()),
+        ("one/.cache/result", b"local-cache".as_slice()),
+    ] {
+        let path = skills.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    synchronize(&db, &mut settings, None).await.unwrap();
+
+    assert_eq!(
+        std::fs::read(skills.join("one/.env")).unwrap(),
+        b"TOKEN=local"
+    );
+    assert_eq!(
+        std::fs::read(skills.join("one/.metadata/config.json")).unwrap(),
+        b"metadata"
+    );
+    assert_eq!(
+        std::fs::read(skills.join("one/.git/config")).unwrap(),
+        b"local-history"
+    );
+    assert_eq!(
+        std::fs::read(skills.join("one/.cache/result")).unwrap(),
+        b"local-cache"
+    );
+    let remote = read_remote(&settings, &auth(&settings))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(remote.snapshot.document.files.contains_key("one/.env"));
+    assert!(remote
+        .snapshot
+        .document
+        .files
+        .contains_key("one/.metadata/config.json"));
+    assert!(!remote
+        .snapshot
+        .document
+        .files
+        .contains_key("one/.git/config"));
+    assert!(!remote
+        .snapshot
+        .document
+        .files
+        .contains_key("one/.cache/result"));
+}
+
+#[tokio::test]
+#[serial]
 async fn independent_offline_additions_and_deletions_converge_in_either_order() {
     let _home = TestHome::new();
     for reverse in [false, true] {

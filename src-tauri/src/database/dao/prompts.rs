@@ -7,9 +7,33 @@ use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::prompt::Prompt;
 use indexmap::IndexMap;
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
+
+fn row_to_prompt(row: &rusqlite::Row<'_>) -> rusqlite::Result<Prompt> {
+    Ok(Prompt {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        content: row.get(2)?,
+        description: row.get(3)?,
+        enabled: row.get(4)?,
+        created_at: row.get(5)?,
+        updated_at: row.get(6)?,
+    })
+}
 
 impl Database {
+    pub(crate) fn prompt_from_connection(
+        conn: &rusqlite::Connection,
+        app_type: &str,
+        id: &str,
+    ) -> Result<Option<Prompt>, AppError> {
+        Ok(conn.query_row(
+            "SELECT id,name,content,description,enabled,created_at,updated_at FROM prompts WHERE id=?1 AND app_type=?2",
+            params![id, app_type],
+            row_to_prompt,
+        ).optional()?)
+    }
+
     /// 获取指定应用类型的所有提示词
     pub fn get_prompts(&self, app_type: &AppType) -> Result<IndexMap<String, Prompt>, AppError> {
         let conn = lock_conn!(self.conn);
@@ -23,26 +47,8 @@ impl Database {
 
         let prompt_iter = stmt
             .query_map(params![app_type], |row| {
-                let id: String = row.get(0)?;
-                let name: String = row.get(1)?;
-                let content: String = row.get(2)?;
-                let description: Option<String> = row.get(3)?;
-                let enabled: bool = row.get(4)?;
-                let created_at: Option<i64> = row.get(5)?;
-                let updated_at: Option<i64> = row.get(6)?;
-
-                Ok((
-                    id.clone(),
-                    Prompt {
-                        id,
-                        name,
-                        content,
-                        description,
-                        enabled,
-                        created_at,
-                        updated_at,
-                    },
-                ))
+                let prompt = row_to_prompt(row)?;
+                Ok((prompt.id.clone(), prompt))
             })
             .map_err(|e| AppError::Database(e.to_string()))?;
 

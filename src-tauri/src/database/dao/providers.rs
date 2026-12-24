@@ -46,6 +46,20 @@ fn row_to_provider(row: &rusqlite::Row<'_>) -> rusqlite::Result<Provider> {
 }
 
 impl Database {
+    pub(crate) fn provider_from_connection(
+        conn: &rusqlite::Connection,
+        app_type: &str,
+        id: &str,
+    ) -> Result<Option<Provider>, AppError> {
+        Ok(conn
+            .query_row(
+                &format!("{PROVIDER_SELECT} WHERE id=?1 AND app_type=?2"),
+                params![id, app_type],
+                row_to_provider,
+            )
+            .optional()?)
+    }
+
     /// Detach non-official Codex providers bound to deleted local accounts, atomically.
     /// Logout keeps official cards bound. Explicit removal deletes them separately.
     /// Only this device's account IDs are passed in: provider rows sync across

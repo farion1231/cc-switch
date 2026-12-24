@@ -87,6 +87,17 @@ fn mcp_flag_column(app: &AppType) -> Option<&'static str> {
 }
 
 impl Database {
+    pub(crate) fn mcp_server_from_connection(
+        conn: &rusqlite::Connection,
+        id: &str,
+    ) -> Result<Option<McpServer>, AppError> {
+        Ok(conn
+            .query_row(&format!("{MCP_SERVER_SELECT} WHERE id=?1"), [id], |row| {
+                row_to_mcp_server(row).map(|(_, server)| server)
+            })
+            .optional()?)
+    }
+
     /// 获取所有 MCP 服务器。一行读不出来就整体报错（见 [`super::Rows::into_strict`]）；
     /// 只展示、不写的地方用 [`Self::get_mcp_server_rows`]。
     pub fn get_all_mcp_servers(&self) -> Result<IndexMap<String, McpServer>, AppError> {

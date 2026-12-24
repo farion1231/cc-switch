@@ -12,7 +12,8 @@ use zip::write::SimpleFileOptions;
 use super::skill::{skill_state_read_guard, skill_state_write_guard};
 use super::sync_protocol::{sha256_hex, MAX_SYNC_ARTIFACT_BYTES};
 use super::webdav_sync::archive::{
-    backup_current_skills, restore_skills_zip, restore_skills_zip_journaled, zip_skills_ssot,
+    backup_current_skills, is_local_skills_path, restore_skills_zip, restore_skills_zip_journaled,
+    zip_complete_skills_ssot, zip_shared_skills_ssot,
 };
 
 static APPLICATION_GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -93,6 +94,16 @@ pub(crate) struct LocalSyncState {
     pub head: Option<String>,
     pub pending: Option<PendingTransaction>,
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ProjectionCleanup {
+    pub id: String,
+    pub kind: String,
+    pub payload: Value,
+}
+
+const PROJECTION_CLEANUP_SCOPE: &str = "__projection_cleanup__";
 
 struct TableSpec {
     name: &'static str,
@@ -446,6 +457,14 @@ fn document_from_connection(conn: &Connection) -> Result<SyncDocument, AppError>
                     }
                 }
             }
+            if spec.name == "mcp_servers" {
+                if let Some(config) = object
+                    .get_mut("server_config")
+                    .and_then(Value::as_object_mut)
+                {
+                    config.remove("cwd");
+                }
+            }
             let value = canonical(&Value::Object(object));
             entities.insert(row_key(spec, &value)?, value);
         }
@@ -458,7 +477,7 @@ fn capture_with_connection(conn: &Connection) -> Result<SyncSnapshot, AppError> 
     let temporary = tempfile::tempdir()
         .map_err(|e| error(format!("Create Skills snapshot directory failed: {e}")))?;
     let path = temporary.path().join("skills.zip");
-    zip_skills_ssot(&path)?;
+    zip_shared_skills_ssot(&path)?;
     let skills_zip = std::fs::read(&path).map_err(|e| AppError::io(&path, e))?;
     let mut document = document_from_connection(conn)?;
     document.files = read_files(&skills_zip)?
@@ -596,6 +615,11 @@ fn validate_document(document: &SyncDocument) -> Result<(), AppError> {
                 serde_json::from_value::<super::profile::ProfilePayload>(row["payload"].clone())
                     .map_err(|_| error("Invalid Profile references"))?;
             }
+            if table == "mcp_servers" && row["server_config"].get("cwd").is_some() {
+                return Err(error(
+                    "Device-local MCP working directory in shared configuration",
+                ));
+            }
             if table == "settings" && !shared_setting(row["key"].as_str().unwrap_or("")) {
                 return Err(error("Device-local setting in shared configuration"));
             }
@@ -623,6 +647,9 @@ fn validate_document(document: &SyncDocument) -> Result<(), AppError> {
     let mut folded = BTreeSet::new();
     for (path, meta) in &document.files {
         validate_relative_path(path)?;
+        if is_local_skills_path(path) {
+            return Err(error("Device-local Skills path in shared configuration"));
+        }
         if meta.sha256.len() != 64
             || !meta.sha256.bytes().all(|b| b.is_ascii_hexdigit())
             || meta.mode > 0o777
@@ -994,6 +1021,142 @@ pub(crate) fn create_sync_state_table(conn: &Connection) -> Result<(), AppError>
     Ok(())
 }
 
+fn projection_cleanup_from_connection(
+    conn: &Connection,
+) -> Result<Vec<ProjectionCleanup>, AppError> {
+    let saved: Option<(Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT phase,captured FROM webdav_sync_state WHERE scope=?1",
+            [PROJECTION_CLEANUP_SCOPE],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    match saved {
+        None => Ok(Vec::new()),
+        Some((Some(phase), Some(captured))) if phase == "projection_cleanup" => {
+            deserialize(&captured)
+        }
+        _ => Err(error("Invalid projection cleanup journal")),
+    }
+}
+
+fn enqueue_projection_cleanup(
+    conn: &Connection,
+    pending: impl IntoIterator<Item = ProjectionCleanup>,
+) -> Result<(), AppError> {
+    let mut entries = projection_cleanup_from_connection(conn)?
+        .into_iter()
+        .map(|entry| (entry.id.clone(), entry))
+        .collect::<BTreeMap<_, _>>();
+    for entry in pending {
+        entries.insert(entry.id.clone(), entry);
+    }
+    if entries.is_empty() {
+        conn.execute(
+            "DELETE FROM webdav_sync_state WHERE scope=?1",
+            [PROJECTION_CLEANUP_SCOPE],
+        )?;
+    } else {
+        let entries = entries.into_values().collect::<Vec<_>>();
+        conn.execute(
+            "INSERT INTO webdav_sync_state(scope,phase,captured) VALUES(?1,'projection_cleanup',?2) ON CONFLICT(scope) DO UPDATE SET phase=excluded.phase,captured=excluded.captured",
+            params![PROJECTION_CLEANUP_SCOPE, serialize(&entries)?],
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn pending_projection_cleanup(
+    db: &Database,
+) -> Result<Vec<ProjectionCleanup>, AppError> {
+    let conn = lock_conn!(db.conn);
+    create_sync_state_table(&conn)?;
+    projection_cleanup_from_connection(&conn)
+}
+
+pub(crate) fn acknowledge_projection_cleanup(db: &Database, id: &str) -> Result<(), AppError> {
+    let mut conn = lock_conn!(db.conn);
+    create_sync_state_table(&conn)?;
+    let transaction = conn.transaction()?;
+    let pending = projection_cleanup_from_connection(&transaction)?;
+    transaction.execute(
+        "DELETE FROM webdav_sync_state WHERE scope=?1",
+        [PROJECTION_CLEANUP_SCOPE],
+    )?;
+    enqueue_projection_cleanup(
+        &transaction,
+        pending.into_iter().filter(|entry| entry.id != id),
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn collect_projection_cleanup(
+    conn: &Connection,
+    current: &SyncDocument,
+    target: &SyncDocument,
+) -> Result<Vec<ProjectionCleanup>, AppError> {
+    let mut pending = Vec::new();
+    for (table, kind) in [
+        ("mcp_servers", "mcp"),
+        ("skills", "skill"),
+        ("providers", "provider"),
+        ("prompts", "prompt"),
+    ] {
+        for (key, row) in &current.entities[table] {
+            if target.entities[table].contains_key(key) {
+                continue;
+            }
+            let id = row["id"]
+                .as_str()
+                .ok_or_else(|| error("Invalid cleanup object identity"))?;
+            let payload = match table {
+                "mcp_servers" => Database::mcp_server_from_connection(conn, id)?
+                    .map(|object| json!({"object": object})),
+                "skills" => {
+                    if let Some(object) = Database::installed_skill_from_connection(conn, id)? {
+                        let source_hash =
+                            super::skill::SkillService::cleanup_source_hash(&object.directory)
+                                .map_err(|error| AppError::Config(error.to_string()))?;
+                        Some(json!({"object": object, "source_hash": source_hash}))
+                    } else {
+                        None
+                    }
+                }
+                "providers" => {
+                    let app = row["app_type"]
+                        .as_str()
+                        .ok_or_else(|| error("Invalid cleanup application"))?;
+                    let was_current: bool = conn.query_row(
+                        "SELECT is_current FROM providers WHERE id=?1 AND app_type=?2",
+                        params![id, app],
+                        |row| row.get(0),
+                    )?;
+                    Database::provider_from_connection(conn, app, id)?
+                        .map(|object| json!({"object": object, "app_type": app, "was_current": was_current}))
+                }
+                "prompts" => {
+                    let app = row["app_type"]
+                        .as_str()
+                        .ok_or_else(|| error("Invalid cleanup application"))?;
+                    Database::prompt_from_connection(conn, app, id)?
+                        .map(|object| json!({"object": object, "app_type": app}))
+                }
+                _ => unreachable!(),
+            };
+            if let Some(payload) = payload {
+                let id = sha256_hex(serialize(&(kind, &payload))?.as_bytes());
+                pending.push(ProjectionCleanup {
+                    id,
+                    kind: kind.to_string(),
+                    payload,
+                });
+            }
+        }
+    }
+    Ok(pending)
+}
+
 fn load_state_from_connection(conn: &Connection, scope: &str) -> Result<LocalSyncState, AppError> {
     let row = conn.query_row("SELECT baseline,head,pending_id,captured,target,target_zip,phase FROM webdav_sync_state WHERE scope=?1", [scope], |row| {
         Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, Option<String>>(3)?, row.get::<_, Option<String>>(4)?, row.get::<_, Option<Vec<u8>>>(5)?, row.get::<_, Option<String>>(6)?))
@@ -1157,14 +1320,36 @@ fn apply_entities(
                         |row| row.get(0),
                     )
                     .optional()?;
-                if let (Some(local), Some(meta)) = (
-                    local_meta.and_then(|raw| serde_json::from_str::<Value>(&raw).ok()),
-                    row.get_mut("meta").and_then(Value::as_object_mut),
-                ) {
-                    for field in ["authBinding", "githubAccountId", "liveConfigManaged"] {
-                        if let Some(value) = local.get(field) {
-                            meta.insert(field.to_string(), value.clone());
+                if let Some(meta) = row.get_mut("meta").and_then(Value::as_object_mut) {
+                    if let Some(local) = local_meta {
+                        let local: Value = serde_json::from_str(&local)
+                            .map_err(|_| error("Invalid device-local provider metadata"))?;
+                        for field in ["authBinding", "githubAccountId", "liveConfigManaged"] {
+                            if let Some(value) = local.get(field) {
+                                meta.insert(field.to_string(), value.clone());
+                            }
                         }
+                    } else {
+                        meta.insert("liveConfigManaged".to_string(), json!(false));
+                    }
+                }
+            }
+            if spec.name == "mcp_servers" {
+                let local_config: Option<String> = conn
+                    .query_row(
+                        "SELECT server_config FROM mcp_servers WHERE id=?1",
+                        [row["id"].as_str()],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if let Some(local) = local_config {
+                    let local: Value = serde_json::from_str(&local)
+                        .map_err(|_| error("Invalid device-local MCP configuration"))?;
+                    if let (Some(cwd), Some(config)) = (
+                        local.get("cwd"),
+                        row.get_mut("server_config").and_then(Value::as_object_mut),
+                    ) {
+                        config.insert("cwd".to_string(), cwd.clone());
                     }
                 }
             }
@@ -1267,7 +1452,7 @@ pub(crate) fn capture_skills_archive() -> Result<Vec<u8>, AppError> {
     let temporary = tempfile::tempdir()
         .map_err(|e| error(format!("Create Skills snapshot directory failed: {e}")))?;
     let path = temporary.path().join("skills.zip");
-    zip_skills_ssot(&path)?;
+    zip_complete_skills_ssot(&path)?;
     std::fs::read(&path).map_err(|e| AppError::io(&path, e))
 }
 
@@ -1368,15 +1553,18 @@ pub(crate) fn apply_transaction(
         return Ok(result);
     }
     let applied = assemble_snapshot(result.document.clone(), &current, &desired)?;
+    let projection_cleanup =
+        collect_projection_cleanup(&conn, &current.document, &applied.document)?;
+    let complete_skills = capture_skills_archive()?;
     let backup = Database::backup_database_file_from_conn(&backup_guard, &conn, &[])?;
     if let Some(path) = backup.as_ref() {
         crate::config::atomic_write_private(
             &crate::database::backup::skills_backup_path(path),
-            &current.skills_zip,
+            &complete_skills,
         )?;
     }
     // This image survives process death between moving the old Skills tree and installing the new one.
-    conn.execute("UPDATE webdav_sync_state SET phase='applying',apply_before=?1,apply_before_zip=?2,apply_target=?3,apply_target_zip=?4 WHERE scope=?5 AND pending_id=?6", params![serialize(&current.document)?,current.skills_zip,serialize(&applied.document)?,applied.skills_zip,scope,id])?;
+    conn.execute("UPDATE webdav_sync_state SET phase='applying',apply_before=?1,apply_before_zip=?2,apply_target=?3,apply_target_zip=?4 WHERE scope=?5 AND pending_id=?6", params![serialize(&current.document)?,complete_skills,serialize(&applied.document)?,applied.skills_zip,scope,id])?;
     let skills_backup = backup_current_skills()?;
     let apply_result = (|| {
         restore_skills_zip_journaled(&applied.skills_zip, |path| {
@@ -1384,6 +1572,7 @@ pub(crate) fn apply_transaction(
             Ok(())
         })?;
         let transaction = conn.transaction()?;
+        enqueue_projection_cleanup(&transaction, projection_cleanup)?;
         apply_entities(&transaction, &current.document, &applied.document)?;
         transaction.execute("UPDATE webdav_sync_state SET baseline=?1,head=?2,pending_id=NULL,captured=NULL,target=NULL,target_zip=NULL,phase=NULL,apply_before=NULL,apply_before_zip=NULL,apply_target=NULL,apply_target_zip=NULL,skills_transaction_path=NULL WHERE scope=?3 AND pending_id=?2", params![serialize(&pending.target.document)?,id,scope])?;
         transaction.commit()?;
@@ -1404,9 +1593,15 @@ pub(crate) fn prepare_database_restore(
 ) -> Result<(), AppError> {
     recover_restore_on_connection(current)?;
     recover_missing_skills(current)?;
+    let cleanup = collect_projection_cleanup(
+        current,
+        &document_from_connection(current)?,
+        &document_from_connection(staging)?,
+    )?;
+    let existing_cleanup = projection_cleanup_from_connection(current)?;
     staging.execute("DELETE FROM webdav_sync_state", [])?;
     let mut statement = current
-        .prepare("SELECT scope,head FROM webdav_sync_state WHERE scope!='__backup_restore__'")?;
+        .prepare("SELECT scope,head FROM webdav_sync_state WHERE scope NOT IN ('__backup_restore__','__projection_cleanup__')")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         staging.execute(
@@ -1414,6 +1609,7 @@ pub(crate) fn prepare_database_restore(
             params![row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?],
         )?;
     }
+    enqueue_projection_cleanup(staging, existing_cleanup.into_iter().chain(cleanup))?;
     Ok(())
 }
 
@@ -1647,6 +1843,178 @@ mod tests {
                 params![id, content],
             )
             .unwrap();
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn deleted_projection_objects_are_journaled_atomically_with_local_ownership() {
+        let (_home, _env) = isolated_home();
+        let db = Database::memory().unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute("INSERT INTO mcp_servers(id,name,server_config,enabled_claude) VALUES('m','M','{\"command\":\"old\"}',1)", []).unwrap();
+            conn.execute("INSERT INTO skills(id,name,directory,installed_at,enabled_claude) VALUES('s','S','one',1,1)", []).unwrap();
+            conn.execute("INSERT INTO providers(id,app_type,name,settings_config,meta,is_current) VALUES('p','claude','P','{}','{\"liveConfigManaged\":true}',1)", []).unwrap();
+        }
+        seed_prompt(&db, "q", "native prompt");
+        let root = super::super::skill::SkillService::get_ssot_dir().unwrap();
+        std::fs::create_dir_all(root.join("one")).unwrap();
+        std::fs::write(root.join("one/SKILL.md"), b"old skill").unwrap();
+        let before = capture_local(&db).unwrap();
+        let mut target = before.document.clone();
+        for table in ["mcp_servers", "skills", "providers", "prompts"] {
+            target.entities.get_mut(table).unwrap().clear();
+        }
+        let target = snapshot(target, &[]);
+        prepare_transaction(&db, "scope", "delete", &before.document, &target).unwrap();
+        mark_remote_committed(&db, "scope", "delete").unwrap();
+        apply_transaction(&db, "scope", "delete", None).unwrap();
+        let pending = pending_projection_cleanup(&db).unwrap();
+        assert_eq!(pending.len(), 4);
+        let task = |kind: &str| pending.iter().find(|entry| entry.kind == kind).unwrap();
+        assert_eq!(task("mcp").payload["object"]["apps"]["claude"], true);
+        assert_eq!(task("skill").payload["object"]["apps"]["claude"], true);
+        assert!(task("skill").payload["source_hash"].is_string());
+        assert_eq!(task("provider").payload["was_current"], true);
+        assert_eq!(
+            task("provider").payload["object"]["meta"]["liveConfigManaged"],
+            true
+        );
+        assert_eq!(task("prompt").payload["object"]["content"], "native prompt");
+        recover_interrupted_restore(&db).unwrap();
+        assert_eq!(pending_projection_cleanup(&db).unwrap().len(), 4);
+        acknowledge_projection_cleanup(&db, &pending[0].id).unwrap();
+        acknowledge_projection_cleanup(&db, &pending[0].id).unwrap();
+        assert_eq!(pending_projection_cleanup(&db).unwrap().len(), 3);
+        for entry in pending {
+            acknowledge_projection_cleanup(&db, &entry.id).unwrap();
+        }
+        assert!(pending_projection_cleanup(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn failed_database_deletion_does_not_publish_projection_cleanup() {
+        let (_home, _env) = isolated_home();
+        let db = Database::memory().unwrap();
+        seed_prompt(&db, "q", "keep");
+        let before = capture_local(&db).unwrap();
+        let mut target = before.clone();
+        target.document.entities.get_mut("prompts").unwrap().clear();
+        prepare_transaction(&db, "scope", "delete", &before.document, &target).unwrap();
+        mark_remote_committed(&db, "scope", "delete").unwrap();
+        db.conn.lock().unwrap().execute_batch("CREATE TRIGGER fail_delete BEFORE DELETE ON prompts BEGIN SELECT RAISE(ABORT,'injected deletion failure'); END;").unwrap();
+        assert!(apply_transaction(&db, "scope", "delete", None).is_err());
+        assert!(pending_projection_cleanup(&db).unwrap().is_empty());
+        assert_eq!(
+            db.get_prompts(&crate::app_config::AppType::Claude)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn restore_queues_current_deletions_and_keeps_only_current_pending_cleanup() {
+        let (_home, _env) = isolated_home();
+        let current = Database::memory().unwrap();
+        let restored = Database::memory().unwrap();
+        seed_prompt(&current, "q", "removed by restore");
+        let task = |id: &str| ProjectionCleanup {
+            id: id.to_string(),
+            kind: "mcp".to_string(),
+            payload: json!({"object": {"id": id}}),
+        };
+        {
+            let current_conn = current.conn.lock().unwrap();
+            let restored_conn = restored.conn.lock().unwrap();
+            enqueue_projection_cleanup(&current_conn, [task("current-pending")]).unwrap();
+            enqueue_projection_cleanup(&restored_conn, [task("backup-pending")]).unwrap();
+            prepare_database_restore(&current_conn, &restored_conn).unwrap();
+        }
+        let pending = pending_projection_cleanup(&restored).unwrap();
+        assert_eq!(pending.len(), 2);
+        assert!(pending.iter().any(|entry| entry.id == "current-pending"));
+        assert!(pending
+            .iter()
+            .any(|entry| entry.kind == "prompt" && entry.payload["object"]["id"] == "q"));
+        assert!(!pending.iter().any(|entry| entry.id == "backup-pending"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn remote_new_providers_start_without_local_live_ownership() {
+        let (_home, _env) = isolated_home();
+        let db = Database::memory().unwrap();
+        let before = capture_local(&db).unwrap();
+        let mut target = before.clone();
+        for app in ["opencode", "openclaw", "hermes"] {
+            let row = json!({"id":"new","app_type":app,"name":"Remote provider","settings_config":{},"website_url":null,"category":null,"created_at":null,"sort_index":null,"notes":null,"icon":null,"icon_color":null,"meta":{}});
+            target
+                .document
+                .entities
+                .get_mut("providers")
+                .unwrap()
+                .insert(row_key(&TABLES[0], &row).unwrap(), row);
+        }
+        prepare_transaction(&db, "scope", "new", &before.document, &target).unwrap();
+        mark_remote_committed(&db, "scope", "new").unwrap();
+        apply_transaction(&db, "scope", "new", None).unwrap();
+        for app in ["opencode", "openclaw", "hermes"] {
+            let owned: bool = db.conn.lock().unwrap().query_row("SELECT json_extract(meta,'$.liveConfigManaged') FROM providers WHERE id='new' AND app_type=?1", [app], |row| row.get(0)).unwrap();
+            assert!(!owned, "{app}");
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn mcp_working_directory_stays_local_while_shared_configuration_changes() {
+        let (_home, _env) = isolated_home();
+        let db = Database::memory().unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO mcp_servers(id,name,server_config) VALUES('m','M',?1)",
+                [r#"{"command":"old","cwd":"C:/device-a/private"}"#],
+            )
+            .unwrap();
+        let before = capture_local(&db).unwrap();
+        let mut target = before.clone();
+        let row = target
+            .document
+            .entities
+            .get_mut("mcp_servers")
+            .unwrap()
+            .values_mut()
+            .next()
+            .unwrap();
+        assert!(row["server_config"].get("cwd").is_none());
+        row["server_config"] = json!({"command":"new","args":["--shared"]});
+        prepare_transaction(&db, "scope", "new", &before.document, &target).unwrap();
+        mark_remote_committed(&db, "scope", "new").unwrap();
+        apply_transaction(&db, "scope", "new", None).unwrap();
+        let server = db.get_all_mcp_servers().unwrap().swap_remove("m").unwrap();
+        assert_eq!(server.server["command"], "new");
+        assert_eq!(server.server["cwd"], "C:/device-a/private");
+        let mut malicious = target.document.clone();
+        malicious
+            .entities
+            .get_mut("mcp_servers")
+            .unwrap()
+            .values_mut()
+            .next()
+            .unwrap()["server_config"]["cwd"] = json!("/device-b/private");
+        assert!(validate_document(&malicious).is_err());
+        let mut profile = document(&[]);
+        let row = json!({"id":"q","name":"Q","payload":{"mcp":{"claude":[{"id":"m","server_config":{"cwd":"/remote"}}]}},"sort_order":0,"created_at":0,"updated_at":0});
+        profile
+            .entities
+            .get_mut("profiles")
+            .unwrap()
+            .insert(row_key(&TABLES[6], &row).unwrap(), row);
+        assert!(validate_document(&profile).is_err());
     }
 
     #[test]
