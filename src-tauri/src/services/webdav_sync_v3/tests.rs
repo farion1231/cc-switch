@@ -94,6 +94,8 @@ impl Drop for RemoteServer {
 }
 
 fn respond(mut stream: TcpStream, state: &Mutex<ServerState>) {
+    // Accepted sockets inherit the listener's nonblocking mode on Windows.
+    stream.set_nonblocking(false).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
