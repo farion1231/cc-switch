@@ -6941,13 +6941,16 @@ async fn codex_oauth_401_invalidates_persisted_token_and_retries_once() {
         let manager = crate::proxy::providers::codex_oauth_auth::tests::new_mock_test_manager(
             oauth_path.clone(),
             oauth_url.clone(),
-            Duration::ZERO,
         );
         crate::proxy::providers::codex_oauth_auth::tests::seed_mock_account_with_persisted_token(
             &manager,
             "fwd401",
             "rt-initial",
-            Some(("at-stale", now_ms + 5 * 24 * 3_600_000, now_ms)),
+            Some((
+                "at-stale",
+                now_ms + 5 * 24 * 3_600_000,
+                now_ms - 24 * 3_600_000,
+            )),
         )
         .await
     };
@@ -6956,7 +6959,6 @@ async fn codex_oauth_401_invalidates_persisted_token_and_retries_once() {
         crate::proxy::providers::codex_oauth_auth::tests::new_mock_test_manager(
             oauth_path.clone(),
             oauth_url.clone(),
-            Duration::ZERO,
         ),
     );
 
@@ -7050,9 +7052,7 @@ async fn codex_oauth_401_invalidates_persisted_token_and_retries_once() {
     assert_eq!(oauth_mock.hits.load(std::sync::atomic::Ordering::SeqCst), 1);
 
     let reloaded_after = crate::proxy::providers::codex_oauth_auth::tests::new_mock_test_manager(
-        oauth_path,
-        oauth_url,
-        Duration::ZERO,
+        oauth_path, oauth_url,
     );
     assert_eq!(
         reloaded_after

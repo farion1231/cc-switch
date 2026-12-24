@@ -139,7 +139,6 @@ fn is_transient_token_error(error: &CodexOAuthError) -> bool {
         error,
         CodexOAuthError::NetworkError(_)
             | CodexOAuthError::TokenFetchFailed(_)
-            | CodexOAuthError::RateLimited(_)
             | CodexOAuthError::IoError(_)
     )
 }
@@ -225,16 +224,6 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    #[test]
-    fn rate_limited_is_treated_as_transient_token_error() {
-        assert!(is_transient_token_error(&CodexOAuthError::RateLimited(
-            "429".to_string()
-        )));
-        assert!(!is_transient_token_error(
-            &CodexOAuthError::RefreshTokenInvalid
-        ));
-    }
-
     #[tokio::test]
     #[serial]
     async fn quota_401_invalidates_persisted_token_refreshes_and_retries_once() {
@@ -244,12 +233,16 @@ mod tests {
         let path = temp.path().to_path_buf();
         let now_ms = chrono::Utc::now().timestamp_millis();
 
-        let manager = new_mock_test_manager(path.clone(), url.clone(), Duration::ZERO);
+        let manager = new_mock_test_manager(path.clone(), url.clone());
         let account = seed_mock_account_with_persisted_token(
             &manager,
             "quota401",
             "rt-initial",
-            Some(("at-stale", now_ms + 5 * 24 * 3_600_000, now_ms)),
+            Some((
+                "at-stale",
+                now_ms + 5 * 24 * 3_600_000,
+                now_ms - 24 * 3_600_000,
+            )),
         )
         .await;
 
@@ -306,7 +299,7 @@ mod tests {
         );
         assert_eq!(mock.hits.load(Ordering::SeqCst), 1);
 
-        let reloaded = new_mock_test_manager(path, url, Duration::ZERO);
+        let reloaded = new_mock_test_manager(path, url);
         assert_eq!(
             reloaded
                 .get_valid_token_for_account(&account.id)
@@ -314,6 +307,48 @@ mod tests {
                 .unwrap(),
             "at-rotated-1"
         );
+        assert_eq!(mock.hits.load(Ordering::SeqCst), 1);
+
+        server.abort();
+    }
+
+    /// 换了新 token 仍然 401：后续自动查额度不能每次都再轮换一次 refresh_token。
+    #[tokio::test]
+    #[serial]
+    async fn persistent_quota_401_rotates_the_refresh_token_only_once() {
+        let _home = TestHome::new();
+        let (url, mock, server) = spawn_mock_oauth_server(Duration::ZERO).await;
+        let temp = tempfile::tempdir().unwrap();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+
+        let manager = new_mock_test_manager(temp.path().to_path_buf(), url);
+        let account = seed_mock_account_with_persisted_token(
+            &manager,
+            "quota401loop",
+            "rt-initial",
+            Some((
+                "at-stale",
+                now_ms + 5 * 24 * 3_600_000,
+                now_ms - 24 * 3_600_000,
+            )),
+        )
+        .await;
+
+        for _ in 0..5 {
+            let quota = query_codex_oauth_quota_with(&manager, &account.id, |_, _| async {
+                Ok((
+                    SubscriptionQuota::error(
+                        "codex_oauth",
+                        CredentialStatus::Expired,
+                        "HTTP 401".to_string(),
+                    ),
+                    true,
+                ))
+            })
+            .await
+            .unwrap();
+            assert!(matches!(quota.credential_status, CredentialStatus::Expired));
+        }
         assert_eq!(mock.hits.load(Ordering::SeqCst), 1);
 
         server.abort();
@@ -327,7 +362,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let now_ms = chrono::Utc::now().timestamp_millis();
 
-        let manager = new_mock_test_manager(temp.path().to_path_buf(), url, Duration::ZERO);
+        let manager = new_mock_test_manager(temp.path().to_path_buf(), url);
         let account = seed_mock_account_with_persisted_token(
             &manager,
             "quota403",
@@ -380,12 +415,16 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let now_ms = chrono::Utc::now().timestamp_millis();
 
-        let manager = new_mock_test_manager(temp.path().to_path_buf(), url, Duration::ZERO);
+        let manager = new_mock_test_manager(temp.path().to_path_buf(), url);
         let account = seed_mock_account_with_persisted_token(
             &manager,
             "models401",
             "rt-initial",
-            Some(("at-stale", now_ms + 5 * 24 * 3_600_000, now_ms)),
+            Some((
+                "at-stale",
+                now_ms + 5 * 24 * 3_600_000,
+                now_ms - 24 * 3_600_000,
+            )),
         )
         .await;
 

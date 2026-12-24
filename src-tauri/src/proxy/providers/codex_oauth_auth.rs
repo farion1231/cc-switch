@@ -54,8 +54,9 @@ const DEVICE_REDIRECT_URI: &str = "https://auth.openai.com/deviceauth/callback";
 /// Token 刷新提前量（毫秒）
 const TOKEN_REFRESH_BUFFER_MS: i64 = 60_000;
 
-/// 跨账号刷新网络请求的默认错峰间隔（毫秒）
-const DEFAULT_REFRESH_STAGGER_MS: u64 = 1_500;
+/// access_token 获取后多久之内再遇到上游 401 不重新刷新（毫秒）。刚换来的 token 也被拒，
+/// 说明问题不在 token；自动查额度每几分钟一次，不拦就会每次都轮换 refresh_token。
+const REJECTED_TOKEN_REFRESH_COOLDOWN_MS: i64 = 60 * 60 * 1000;
 
 /// OAuth token/device 端点的单请求超时。共享 HTTP client 默认 600s 超时是给
 /// 大模型流式响应用的，对认证请求过长；网络卡住时应尽快失败而非长时间阻塞。
@@ -91,9 +92,6 @@ pub enum CodexOAuthError {
 
     #[error("OAuth Token 获取失败: {0}")]
     TokenFetchFailed(String),
-
-    #[error("请求过于频繁（429），请稍后重试: {0}")]
-    RateLimited(String),
 
     #[error("codex_oauth_duplicate_account")]
     DuplicateAccount,
@@ -450,12 +448,8 @@ pub struct CodexOAuthManager {
     storage_lock: Arc<Mutex<()>>,
     /// OAuth Token 端点 URL（测试可覆盖）
     oauth_token_url: String,
-    /// 跨账号刷新网络请求的串行信号量（并发上限 = 1）
-    refresh_network_semaphore: Arc<tokio::sync::Semaphore>,
-    /// 上次向 OAuth token 端点发起刷新请求的时间
-    last_network_refresh_at: Arc<Mutex<Option<tokio::time::Instant>>>,
-    /// 连续网络刷新之间的最小错峰间隔
-    refresh_stagger_interval: Duration,
+    /// 跨账号串行化刷新请求：同一时刻只有一个账号在请求 OAuth token 端点
+    refresh_network_lock: Arc<Mutex<()>>,
 }
 
 impl CodexOAuthManager {
@@ -477,9 +471,7 @@ impl CodexOAuthManager {
             storage_path,
             storage_lock: Arc::new(Mutex::new(())),
             oauth_token_url: OAUTH_TOKEN_URL.to_string(),
-            refresh_network_semaphore: Arc::new(tokio::sync::Semaphore::new(1)),
-            last_network_refresh_at: Arc::new(Mutex::new(None)),
-            refresh_stagger_interval: Duration::from_millis(DEFAULT_REFRESH_STAGGER_MS),
+            refresh_network_lock: Arc::new(Mutex::new(())),
         };
 
         if let Err(e) = manager.load_from_disk_sync() {
@@ -492,11 +484,6 @@ impl CodexOAuthManager {
     #[cfg(test)]
     pub(crate) fn set_oauth_token_url_for_test(&mut self, url: impl Into<String>) {
         self.oauth_token_url = url.into();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_refresh_stagger_for_test(&mut self, interval: Duration) {
-        self.refresh_stagger_interval = interval;
     }
 
     // ==================== 设备码流程 ====================
@@ -851,11 +838,6 @@ impl CodexOAuthManager {
                 );
                 return Err(CodexOAuthError::RefreshTokenInvalid);
             }
-            if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-                return Err(CodexOAuthError::RateLimited(format!(
-                    "Refresh 失败: {status} - {text}"
-                )));
-            }
             return Err(CodexOAuthError::TokenFetchFailed(format!(
                 "Refresh 失败: {status} - {text}"
             )));
@@ -867,32 +849,13 @@ impl CodexOAuthManager {
             .map_err(|e| CodexOAuthError::ParseError(e.to_string()))
     }
 
-    /// 带跨账号并发限流（单并发）与轻量错峰的 token 刷新入口
-    async fn refresh_with_token_throttled(
+    /// 跨账号逐个执行的 token 刷新入口
+    async fn refresh_with_token_serialized(
         &self,
         refresh_token: &str,
     ) -> Result<OAuthTokenResponse, CodexOAuthError> {
-        let _permit = self
-            .refresh_network_semaphore
-            .acquire()
-            .await
-            .map_err(|_| CodexOAuthError::TokenFetchFailed("刷新限流器已关闭".to_string()))?;
-
-        let wait_duration = if !self.refresh_stagger_interval.is_zero() {
-            let last = self.last_network_refresh_at.lock().await;
-            last.and_then(|instant| self.refresh_stagger_interval.checked_sub(instant.elapsed()))
-        } else {
-            None
-        };
-        if let Some(delay) = wait_duration {
-            if !delay.is_zero() {
-                tokio::time::sleep(delay).await;
-            }
-        }
-
-        let result = self.refresh_with_token(refresh_token).await;
-        *self.last_network_refresh_at.lock().await = Some(tokio::time::Instant::now());
-        result
+        let _guard = self.refresh_network_lock.lock().await;
+        self.refresh_with_token(refresh_token).await
     }
 
     // ==================== Token 获取（含自动刷新） ====================
@@ -1056,7 +1019,7 @@ impl CodexOAuthManager {
         account_id: &str,
         refresh_token: &mut String,
     ) -> Result<CachedAccessToken, CodexOAuthError> {
-        let new_tokens = match self.refresh_with_token_throttled(refresh_token).await {
+        let new_tokens = match self.refresh_with_token_serialized(refresh_token).await {
             Ok(tokens) => tokens,
             Err(CodexOAuthError::RefreshTokenInvalid) => {
                 // If Codex CLI refreshed between our pre-read and request, reload
@@ -1098,7 +1061,7 @@ impl CodexOAuthManager {
                 } {
                     return Ok(adopted_cached);
                 }
-                match self.refresh_with_token_throttled(refresh_token).await {
+                match self.refresh_with_token_serialized(refresh_token).await {
                     Ok(tokens) => tokens,
                     Err(CodexOAuthError::RefreshTokenInvalid) => {
                         self.clear_persisted_access_token_if_refresh_matches(
@@ -1204,7 +1167,8 @@ impl CodexOAuthManager {
     /// 当上游返回 401 时，按 CAS 语义失效已缓存（含持久化）的 `access_token`。
     ///
     /// 仅当内存或持久化字段与失败请求携带的 `expected_token` 一致时才清理并落盘，
-    /// 避免并发刷新已写入更新一代 token 时误清新缓存。
+    /// 避免并发刷新已写入更新一代 token 时误清新缓存。刚获取不久的 token 不清理，
+    /// 见 [`REJECTED_TOKEN_REFRESH_COOLDOWN_MS`]。
     pub async fn invalidate_access_token_if_matches(
         &self,
         account_id: &str,
@@ -1232,6 +1196,18 @@ impl CodexOAuthManager {
                 .as_deref()
                 .is_some_and(|token| token.trim() == expected);
             if !memory_matches && !persisted_matches {
+                return false;
+            }
+            let obtained_at_ms = if memory_matches {
+                tokens.get(account_id).map(|cached| cached.obtained_at_ms)
+            } else {
+                account.access_token_obtained_at_ms
+            };
+            let age_ms = chrono::Utc::now().timestamp_millis() - obtained_at_ms.unwrap_or(0);
+            if (0..REJECTED_TOKEN_REFRESH_COOLDOWN_MS).contains(&age_ms) {
+                log::warn!(
+                    "[CodexOAuth] 账号 {account_id} 刚获取的 access_token 被上游 401 拒绝，暂不重新刷新"
+                );
                 return false;
             }
             let removed_memory = if memory_matches {
@@ -2017,11 +1993,9 @@ impl CodexOAuthManager {
             refresh_token,
             authenticated_at: now,
             id_token,
-            // Retain imported token timestamps for live-auth freshness checks.
-            token_updated_at_ms: initial_access_token
-                .as_ref()
-                .map(|token| token.obtained_at_ms)
-                .unwrap_or(now_ms),
+            // 用拿到账号锁之后的时间：等锁期间旧凭据可能刚刷新并写进 auth.json，
+            // 用登录时刻会让这次重新登录显得更旧，被旧凭据顶掉。
+            token_updated_at_ms: now_ms,
             access_token: None,
             access_token_expires_at_ms: None,
             access_token_obtained_at_ms: None,
@@ -3998,27 +3972,11 @@ pub(crate) mod tests {
                             tokio::time::sleep(state.handler_delay).await;
                         }
 
-                        if incoming_rt == "rt-rate-limit" {
-                            return (
-                                StatusCode::TOO_MANY_REQUESTS,
-                                Json(serde_json::json!({
-                                    "error": { "code": "rate_limit_exceeded" }
-                                })),
-                            );
-                        }
                         if incoming_rt == "rt-invalid" {
                             return (
                                 StatusCode::BAD_REQUEST,
                                 Json(serde_json::json!({
                                     "error": { "code": "invalid_grant" }
-                                })),
-                            );
-                        }
-                        if incoming_rt == "rt-500-with-429-body" {
-                            return (
-                                StatusCode::INTERNAL_SERVER_ERROR,
-                                Json(serde_json::json!({
-                                    "error": "upstream req_42912345 failed"
                                 })),
                             );
                         }
@@ -4050,14 +4008,9 @@ pub(crate) mod tests {
         )
     }
 
-    pub(crate) fn new_mock_test_manager(
-        path: PathBuf,
-        url: String,
-        stagger: Duration,
-    ) -> CodexOAuthManager {
+    pub(crate) fn new_mock_test_manager(path: PathBuf, url: String) -> CodexOAuthManager {
         let mut manager = CodexOAuthManager::new(path);
         manager.set_oauth_token_url_for_test(url);
-        manager.set_refresh_stagger_for_test(stagger);
         manager
     }
 
@@ -4113,7 +4066,7 @@ pub(crate) mod tests {
         let now_ms = chrono::Utc::now().timestamp_millis();
 
         let account_id = {
-            let manager = new_mock_test_manager(path.clone(), url.clone(), Duration::ZERO);
+            let manager = new_mock_test_manager(path.clone(), url.clone());
             seed_mock_account(
                 &manager,
                 "persist",
@@ -4128,7 +4081,7 @@ pub(crate) mod tests {
             .id
         };
 
-        let reloaded = new_mock_test_manager(path, url, Duration::ZERO);
+        let reloaded = new_mock_test_manager(path, url);
         let token = reloaded
             .get_valid_token_for_account(&account_id)
             .await
@@ -4205,7 +4158,7 @@ pub(crate) mod tests {
         let path = temp.path().to_path_buf();
         let now_ms = chrono::Utc::now().timestamp_millis();
 
-        let manager = new_mock_test_manager(path.clone(), url.clone(), Duration::ZERO);
+        let manager = new_mock_test_manager(path.clone(), url.clone());
         let account = seed_mock_account(
             &manager,
             "cas-inv",
@@ -4213,7 +4166,7 @@ pub(crate) mod tests {
             Some(cached_token(
                 "persisted-at-valid",
                 now_ms + 5 * 24 * 3_600_000,
-                now_ms,
+                now_ms - REJECTED_TOKEN_REFRESH_COOLDOWN_MS,
             )),
         )
         .await;
@@ -4246,7 +4199,7 @@ pub(crate) mod tests {
             assert!(stored.access_token_obtained_at_ms.is_none());
         }
 
-        let reloaded = new_mock_test_manager(path, url, Duration::ZERO);
+        let reloaded = new_mock_test_manager(path, url);
         assert!(!reloaded
             .access_tokens
             .read()
@@ -4271,7 +4224,7 @@ pub(crate) mod tests {
         let path = temp.path().to_path_buf();
         let now_ms = chrono::Utc::now().timestamp_millis();
 
-        let manager = new_mock_test_manager(path.clone(), url.clone(), Duration::ZERO);
+        let manager = new_mock_test_manager(path.clone(), url.clone());
         let account = seed_mock_account(
             &manager,
             "invalid",
@@ -4299,7 +4252,7 @@ pub(crate) mod tests {
             assert!(stored.access_token_obtained_at_ms.is_none());
         }
 
-        let reloaded = new_mock_test_manager(path, url, Duration::ZERO);
+        let reloaded = new_mock_test_manager(path, url);
         assert!(!reloaded
             .access_tokens
             .read()
@@ -4325,7 +4278,7 @@ pub(crate) mod tests {
         let path = temp.path().to_path_buf();
         let now_ms = chrono::Utc::now().timestamp_millis();
 
-        let manager = new_mock_test_manager(path.clone(), url.clone(), Duration::ZERO);
+        let manager = new_mock_test_manager(path.clone(), url.clone());
         let id_token = crate::codex_config::test_codex_id_token("user-cli");
         let account = manager
             .add_account_internal(
@@ -4396,7 +4349,7 @@ pub(crate) mod tests {
             );
         }
 
-        let reloaded = new_mock_test_manager(path, url, Duration::ZERO);
+        let reloaded = new_mock_test_manager(path, url);
         let reloaded_token = reloaded
             .get_valid_token_for_account(&account.id)
             .await
@@ -4408,39 +4361,110 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn http_429_maps_to_rate_limited_and_500_body_429_maps_to_token_fetch_failed() {
+    async fn token_rejected_right_after_it_was_obtained_is_not_refreshed_again() {
         let (url, mock, server) = spawn_mock_oauth_server(Duration::ZERO).await;
         let temp = tempfile::tempdir().unwrap();
-        let manager = new_mock_test_manager(temp.path().to_path_buf(), url, Duration::ZERO);
+        let path = temp.path().to_path_buf();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let expires_at_ms = now_ms + 5 * 24 * 3_600_000;
 
-        let acc_429 = seed_mock_account(&manager, "ratelimit", "rt-rate-limit", None).await;
-        let acc_500 = seed_mock_account(&manager, "err500", "rt-500-with-429-body", None).await;
+        let account = seed_mock_account(
+            &new_mock_test_manager(path.clone(), url.clone()),
+            "fresh",
+            "rt-initial",
+            Some(cached_token("at-fresh", expires_at_ms, now_ms)),
+        )
+        .await;
 
-        let err_429 = manager
-            .get_valid_token_for_account(&acc_429.id)
+        // 重启后照样按获取时间判断
+        let reloaded = new_mock_test_manager(path, url);
+        assert!(
+            !reloaded
+                .invalidate_access_token_if_matches(&account.id, "at-fresh")
+                .await
+        );
+        let token = reloaded
+            .get_valid_token_for_account(&account.id)
             .await
-            .unwrap_err();
-        assert!(matches!(err_429, CodexOAuthError::RateLimited(_)));
+            .unwrap();
+        assert_eq!(token, "at-fresh");
+        assert_eq!(mock.hits.load(std::sync::atomic::Ordering::SeqCst), 0);
 
-        let err_500 = manager
-            .get_valid_token_for_account(&acc_500.id)
+        // 获取时间在未来（系统时钟回拨过）不能一直挡住恢复
+        let skewed = cached_token("at-fresh", expires_at_ms, now_ms + 24 * 3_600_000);
+        reloaded
+            .access_tokens
+            .write()
             .await
-            .unwrap_err();
-        assert!(matches!(err_500, CodexOAuthError::TokenFetchFailed(_)));
-        assert_eq!(mock.hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+            .insert(account.id.clone(), skewed);
+        assert!(
+            reloaded
+                .invalidate_access_token_if_matches(&account.id, "at-fresh")
+                .await
+        );
 
         server.abort();
     }
 
+    /// 重新登录等账号锁期间，旧凭据刷新完并写进了 auth.json：新登录不能被它顶掉。
     #[tokio::test]
-    async fn concurrent_refreshes_are_serialized_and_staggered() {
+    #[serial_test::serial]
+    async fn relogin_is_not_replaced_by_an_overlapping_refresh_of_the_old_login() {
+        let _home = crate::test_support::TestHome::new();
+        let temp = tempfile::tempdir().unwrap();
+        let manager = CodexOAuthManager::new(temp.path().to_path_buf());
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let expires_at_ms = now_ms + 5 * 24 * 3_600_000;
+        let id_token = crate::codex_config::test_codex_id_token("user-relogin");
+        let account = seed_mock_account(
+            &manager,
+            "relogin",
+            "rt-old",
+            Some(cached_token("at-old", expires_at_ms, now_ms - 60_000)),
+        )
+        .await;
+
+        let old_refresh =
+            chrono::DateTime::<chrono::Utc>::from_timestamp_millis(now_ms - 500).unwrap();
+        let live_auth = crate::codex_config::codex_managed_oauth_auth_value(
+            "ws-relogin",
+            "at-old-2",
+            Some(&id_token),
+            "rt-old-2",
+            &old_refresh.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+        );
+        crate::config::write_json_file(&crate::codex_config::get_codex_auth_path(), &live_auth)
+            .unwrap();
+        crate::codex_config::record_codex_managed_oauth_live_auth(&live_auth, &account.id).unwrap();
+
+        manager
+            .add_account_internal(
+                "ws-relogin".to_string(),
+                "rt-login".to_string(),
+                Some("relogin@example.com".to_string()),
+                Some(id_token),
+                Some(cached_token("at-login", expires_at_ms, now_ms - 2_000)),
+                AccountLoginContext {
+                    target_account_id: Some(&account.id),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        let bundle = manager
+            .get_valid_token_bundle_for_account(&account.id)
+            .await
+            .unwrap();
+        assert_eq!(bundle.refresh_token, "rt-login");
+        assert_eq!(bundle.access_token, "at-login");
+    }
+
+    #[tokio::test]
+    async fn concurrent_refreshes_are_serialized_across_accounts() {
         let (url, mock, server) = spawn_mock_oauth_server(Duration::from_millis(25)).await;
         let temp = tempfile::tempdir().unwrap();
-        let manager = Arc::new(new_mock_test_manager(
-            temp.path().to_path_buf(),
-            url,
-            Duration::from_millis(80),
-        ));
+        let manager = Arc::new(new_mock_test_manager(temp.path().to_path_buf(), url));
 
         let mut ids = Vec::new();
         for idx in 0..3 {
@@ -4454,7 +4478,6 @@ pub(crate) mod tests {
             ids.push(acc.id);
         }
 
-        let start = tokio::time::Instant::now();
         let mut set = tokio::task::JoinSet::new();
         for id in ids {
             let m = Arc::clone(&manager);
@@ -4463,17 +4486,12 @@ pub(crate) mod tests {
         while let Some(res) = set.join_next().await {
             res.unwrap().unwrap();
         }
-        let elapsed = start.elapsed();
 
         assert_eq!(mock.hits.load(std::sync::atomic::Ordering::SeqCst), 3);
         assert_eq!(
             mock.max_in_flight.load(std::sync::atomic::Ordering::SeqCst),
             1,
             "network refreshes across accounts must run strictly sequentially"
-        );
-        assert!(
-            elapsed >= Duration::from_millis(150),
-            "expected >= 150ms stagger across 3 refreshes, got {elapsed:?}"
         );
 
         server.abort();
