@@ -572,6 +572,9 @@ context_window = 500000
     #[serial]
     fn projection_cleanup_removes_deleted_mcp_only_from_previously_enabled_apps() {
         let _home = TestHome::new();
+        // Native writers skip applications that have never been initialized.
+        std::fs::create_dir_all(crate::config::get_claude_config_dir()).unwrap();
+        std::fs::create_dir_all(crate::gemini_config::get_gemini_dir()).unwrap();
         let state = AppState::new(Arc::new(Database::memory().unwrap()));
         let previous = McpServer {
             id: "removed".into(),
@@ -588,6 +591,12 @@ context_window = 500000
         crate::mcp::sync_single_server_to_claude(&previous.id, &previous.server).unwrap();
         crate::mcp::sync_single_server_to_claude(&unrelated.id, &unrelated.server).unwrap();
         crate::mcp::sync_single_server_to_gemini(&previous.id, &previous.server).unwrap();
+        let initial_claude = crate::claude_mcp::read_mcp_servers_map().unwrap();
+        assert!(initial_claude.contains_key("removed"));
+        assert!(initial_claude.contains_key("unrelated"));
+        assert!(crate::gemini_mcp::read_mcp_servers_map()
+            .unwrap()
+            .contains_key("removed"));
         queue(
             &state.db,
             json!([{

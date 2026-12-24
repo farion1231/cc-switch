@@ -63,6 +63,43 @@ impl Database {
     /// 保存提示词
     pub fn save_prompt(&self, app_type: &AppType, prompt: &Prompt) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
+        Self::save_prompt_on_connection(&conn, app_type, prompt)
+    }
+
+    /// Bootstrap has no stable generated id, so any deletion for this app blocks it.
+    /// Explicit imports continue to use `save_prompt`.
+    pub(crate) fn save_prompt_from_first_launch(
+        &self,
+        app_type: &AppType,
+        prompt: &Prompt,
+    ) -> Result<bool, AppError> {
+        let mut conn = lock_conn!(self.conn);
+        let transaction = conn.transaction()?;
+        let exists: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM prompts WHERE app_type=?1)",
+            params![app_type],
+            |row| row.get(0),
+        )?;
+        if exists
+            || crate::services::webdav_merge::automatic_native_import_is_deleted(
+                &transaction,
+                "prompts",
+                Some(app_type.as_str()),
+                None,
+            )?
+        {
+            return Ok(false);
+        }
+        Self::save_prompt_on_connection(&transaction, app_type, prompt)?;
+        transaction.commit()?;
+        Ok(true)
+    }
+
+    fn save_prompt_on_connection(
+        conn: &rusqlite::Connection,
+        app_type: &AppType,
+        prompt: &Prompt,
+    ) -> Result<(), AppError> {
         conn.execute(
             "INSERT OR REPLACE INTO prompts (
                 id, app_type, name, content, description, enabled, created_at, updated_at

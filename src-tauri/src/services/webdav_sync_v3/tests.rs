@@ -1187,6 +1187,49 @@ async fn restoring_an_old_backup_rejoins_without_resurrecting_remote_deletions()
 
 #[tokio::test]
 #[serial]
+async fn corrupt_baselines_rejoin_and_keep_remote_deletions() {
+    let _home = TestHome::new();
+    for corrupt_schema in [false, true] {
+        let server = RemoteServer::new();
+        let mut settings = server.settings();
+        let db = Database::memory().unwrap();
+        save(&db, "keep", "keep");
+        save(&db, "deleted", "deleted");
+        synchronize(&db, &mut settings, None).await.unwrap();
+        db.delete_mcp_server("deleted").unwrap();
+        synchronize(&db, &mut settings, None).await.unwrap();
+        let head = server.head();
+        let scope = scope_key(&settings).unwrap();
+        let invalid = if corrupt_schema {
+            let mut document = webdav_merge::load_state(&db, &scope)
+                .unwrap()
+                .baseline
+                .unwrap();
+            document.schema_version = 2;
+            serde_json::to_string(&document).unwrap()
+        } else {
+            "{broken".into()
+        };
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE webdav_sync_state SET baseline=?1 WHERE scope=?2",
+                rusqlite::params![invalid, scope],
+            )
+            .unwrap();
+        save(&db, "deleted", "stale native copy");
+        let state = webdav_merge::load_state(&db, &scope).unwrap();
+        assert!(state.baseline.is_none());
+        assert!(state.head.is_some());
+        synchronize(&db, &mut settings, None).await.unwrap();
+        assert_eq!(names(&db), ["keep"]);
+        assert_eq!(server.head(), head);
+    }
+}
+
+#[tokio::test]
+#[serial]
 async fn encryption_mismatch_is_rejected_before_any_local_or_remote_commit() {
     let _home = TestHome::new();
     let server = RemoteServer::new();
@@ -1220,6 +1263,14 @@ async fn a_missing_published_head_does_not_turn_into_an_empty_remote_bootstrap()
     let db = Database::memory().unwrap();
     save(&db, "keep", "keep");
     synchronize(&db, &mut settings, None).await.unwrap();
+    db.conn
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE webdav_sync_state SET baseline='{broken' WHERE scope=?1",
+            [scope_key(&settings).unwrap()],
+        )
+        .unwrap();
     server
         .state
         .lock()

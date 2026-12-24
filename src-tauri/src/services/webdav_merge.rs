@@ -1521,6 +1521,66 @@ pub(crate) fn automatic_provider_import_is_deleted(
         }))
 }
 
+/// Native startup imports must not recreate identities already deleted by sync.
+/// The caller holds the same database transaction that will save the imported row.
+pub(crate) fn automatic_native_import_is_deleted(
+    conn: &Connection,
+    table: &str,
+    app: Option<&str>,
+    id: Option<&str>,
+) -> Result<bool, AppError> {
+    let kind = match table {
+        "mcp_servers" => "mcp",
+        "prompts" => "prompt",
+        _ => return Err(error("Unsupported native import identity")),
+    };
+    let matches_row = |row: &Value| {
+        app.is_none_or(|app| row["app_type"].as_str() == Some(app))
+            && id.is_none_or(|id| row["id"].as_str() == Some(id))
+    };
+    create_sync_state_table(conn)?;
+    if projection_cleanup_from_connection(conn)?
+        .iter()
+        .any(|entry| {
+            entry.kind == kind
+                && app.is_none_or(|app| entry.payload["app_type"].as_str() == Some(app))
+                && id.is_none_or(|id| entry.payload["object"]["id"].as_str() == Some(id))
+        })
+    {
+        return Ok(true);
+    }
+    let Some(scope) = current_webdav_scope() else {
+        return Ok(false);
+    };
+    let document_deletes_identity = |document: &SyncDocument| {
+        document.tombstones.iter().any(|path| {
+            path.strip_prefix(&format!("{table}/"))
+                .and_then(|key| serde_json::from_str::<Vec<String>>(key).ok())
+                .is_some_and(|parts| match parts.as_slice() {
+                    [deleted_id] if table == "mcp_servers" => id.is_none_or(|id| id == deleted_id),
+                    [deleted_app, deleted_id] if table == "prompts" => {
+                        app.is_none_or(|app| app == deleted_app)
+                            && id.is_none_or(|id| id == deleted_id)
+                    }
+                    _ => false,
+                })
+        })
+    };
+    let state = load_state_from_connection(conn, &scope)?;
+    Ok(state
+        .baseline
+        .as_ref()
+        .is_some_and(document_deletes_identity)
+        || state.pending.as_ref().is_some_and(|pending| {
+            pending.remote_committed
+                && (document_deletes_identity(&pending.target.document)
+                    || pending.captured.entities[table].iter().any(|(key, row)| {
+                        matches_row(row)
+                            && !pending.target.document.entities[table].contains_key(key)
+                    }))
+        }))
+}
+
 fn collect_projection_cleanup(
     conn: &Connection,
     current: &SyncDocument,
@@ -1594,9 +1654,29 @@ fn load_state_from_connection(conn: &Connection, scope: &str) -> Result<LocalSyn
     let Some((baseline, head, id, captured, target, zip, phase)) = row else {
         return Ok(LocalSyncState::default());
     };
-    let baseline = baseline.map(|value| deserialize(&value)).transpose()?;
+    let baseline = baseline.and_then(|value| {
+        let parsed = deserialize::<SyncDocument>(&value).and_then(|document| {
+            validate_document(&document)?;
+            Ok(document)
+        });
+        match parsed {
+            Ok(document) => Some(document),
+            Err(_) => {
+                // A baseline is comparison history, never an instruction to replay.
+                // Rejoin without it while keeping head's missing-remote protection.
+                log::warn!("Invalid WebDAV baseline ignored; the next sync will rejoin");
+                None
+            }
+        }
+    });
     let pending = if let Some(id) = id {
-        Some(PendingTransaction {
+        if !matches!(
+            phase.as_deref(),
+            Some("prepared" | "committed" | "applying")
+        ) {
+            return Err(error("Invalid WebDAV transaction phase"));
+        }
+        let pending = PendingTransaction {
             id,
             captured: deserialize(
                 &captured.ok_or_else(|| error("Incomplete WebDAV transaction journal"))?,
@@ -1608,7 +1688,12 @@ fn load_state_from_connection(conn: &Connection, scope: &str) -> Result<LocalSyn
                 skills_zip: zip.ok_or_else(|| error("Missing WebDAV transaction archive"))?,
             },
             remote_committed: matches!(phase.as_deref(), Some("committed" | "applying")),
-        })
+        };
+        // A damaged journal cannot be discarded as baseline history. Preserve it
+        // and require recovery before another transaction can be prepared.
+        validate_document(&pending.captured)?;
+        validate_document(&pending.target.document)?;
+        Some(pending)
     } else {
         None
     };
@@ -2464,6 +2549,263 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
+    fn startup_native_imports_respect_deleted_mcp_and_prompt_after_cleanup_ack() {
+        use crate::app_config::{AppType, McpApps, McpServer};
+        use crate::services::{mcp::McpService, prompt::PromptService};
+        let _home = crate::test_support::TestHome::new();
+        let settings = automatic_import_settings();
+        let scope = super::super::webdav_sync_v3::scope_key(&settings).unwrap();
+        let db = std::sync::Arc::new(Database::memory().unwrap());
+        let state = crate::store::AppState::new(db.clone());
+        db.save_mcp_server(&McpServer {
+            id: "native".into(),
+            name: "Native".into(),
+            server: json!({"command": "echo"}),
+            apps: McpApps {
+                claude: true,
+                ..Default::default()
+            },
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: vec![],
+        })
+        .unwrap();
+        seed_prompt(&db, "deleted-template", "old prompt");
+        let before = capture_local(&db).unwrap();
+        let mut target = before.clone();
+        for table in ["mcp_servers", "prompts"] {
+            let keys = target.document.entities.get_mut(table).unwrap();
+            for key in keys.keys() {
+                target.document.tombstones.insert(entity_path(table, key));
+            }
+            keys.clear();
+        }
+        crate::config::write_text_file(
+            &crate::codex_config::get_codex_config_path(),
+            "[mcp_servers.native]\ncommand = \"echo\"\n",
+        )
+        .unwrap();
+        let prompt_path = crate::prompt_files::prompt_file_path(&AppType::Claude).unwrap();
+        crate::config::write_text_file(&prompt_path, "unmanaged residual").unwrap();
+        prepare_transaction(&db, &scope, "delete", &before.document, &target).unwrap();
+        mark_remote_committed(&db, &scope, "delete").unwrap();
+        apply_transaction(&db, &scope, "delete", None).unwrap();
+        assert!(super::super::sync_projection::recover_before_startup_imports(&state));
+        assert!(pending_projection_cleanup(&db).unwrap().is_empty());
+
+        assert_eq!(
+            McpService::import_from_app_on_startup(&state, &AppType::Codex).unwrap(),
+            0
+        );
+        assert!(db.get_all_mcp_servers().unwrap().is_empty());
+        assert_eq!(
+            PromptService::import_from_file_on_first_launch(&state, AppType::Claude).unwrap(),
+            0
+        );
+        assert!(db.get_prompts(&AppType::Claude).unwrap().is_empty());
+        assert_eq!(
+            std::fs::read_to_string(&prompt_path).unwrap(),
+            "unmanaged residual"
+        );
+
+        assert_eq!(
+            McpService::import_from_app(&state, &AppType::Codex).unwrap(),
+            1
+        );
+        assert!(db.get_all_mcp_servers().unwrap()["native"].apps.codex);
+        let explicit = PromptService::import_from_file(&state, AppType::Claude).unwrap();
+        assert_eq!(
+            db.get_prompts(&AppType::Claude).unwrap()[&explicit].content,
+            "unmanaged residual"
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn native_bootstrap_uses_current_scope_and_unconsumed_real_deletions() {
+        use crate::app_config::{AppType, McpApps, McpServer};
+        let _home = crate::test_support::TestHome::new();
+        let mut settings = automatic_import_settings();
+        let scope = super::super::webdav_sync_v3::scope_key(&settings).unwrap();
+        let db = Database::memory().unwrap();
+        let server = McpServer {
+            id: "native".into(),
+            name: "Native".into(),
+            server: json!({"command": "echo"}),
+            apps: McpApps::default(),
+            description: None,
+            homepage: None,
+            docs: None,
+            tags: vec![],
+        };
+        let template = crate::prompt::Prompt {
+            id: "deleted-template".into(),
+            name: "Template".into(),
+            content: "body".into(),
+            description: None,
+            enabled: false,
+            created_at: None,
+            updated_at: None,
+        };
+        db.save_mcp_server(&server).unwrap();
+        db.save_prompt(&AppType::Claude, &template).unwrap();
+        let before = capture_local(&db).unwrap();
+        let mut target = before.clone();
+        target
+            .document
+            .entities
+            .get_mut("mcp_servers")
+            .unwrap()
+            .clear();
+        target.document.entities.get_mut("prompts").unwrap().clear();
+        prepare_transaction(&db, &scope, "delete", &before.document, &target).unwrap();
+        mark_remote_committed(&db, &scope, "delete").unwrap();
+        db.delete_mcp_server("native").unwrap();
+        db.delete_prompt(&AppType::Claude, "deleted-template")
+            .unwrap();
+        let mut generated = template.clone();
+        generated.id = "new-timestamp".into();
+        assert!(!db
+            .save_mcp_server_from_automatic_import(&AppType::Codex, &server)
+            .unwrap());
+        assert!(!db
+            .save_prompt_from_first_launch(&AppType::Claude, &generated)
+            .unwrap());
+        assert!(db
+            .save_prompt_from_first_launch(&AppType::Gemini, &generated)
+            .unwrap());
+
+        settings.profile = "other".into();
+        crate::settings::set_webdav_sync_settings(Some(settings)).unwrap();
+        assert!(db
+            .save_mcp_server_from_automatic_import(&AppType::Codex, &server)
+            .unwrap());
+        assert!(db
+            .save_prompt_from_first_launch(&AppType::Claude, &generated)
+            .unwrap());
+        db.delete_mcp_server("native").unwrap();
+        db.delete_prompt(&AppType::Claude, &generated.id).unwrap();
+        enqueue_projection_cleanup(
+            &db.conn.lock().unwrap(),
+            [
+                ProjectionCleanup {
+                    id: "mcp-delete".into(),
+                    kind: "mcp".into(),
+                    payload: json!({"object": server}),
+                },
+                ProjectionCleanup {
+                    id: "prompt-delete".into(),
+                    kind: "prompt".into(),
+                    payload: json!({"object": template, "app_type": "claude"}),
+                },
+            ],
+        )
+        .unwrap();
+        crate::settings::set_webdav_sync_settings(None).unwrap();
+        assert!(!db
+            .save_mcp_server_from_automatic_import(&AppType::Codex, &server)
+            .unwrap());
+        assert!(!db
+            .save_prompt_from_first_launch(&AppType::Claude, &generated)
+            .unwrap());
+        for entry in pending_projection_cleanup(&db).unwrap() {
+            acknowledge_projection_cleanup(&db, &entry.id).unwrap();
+        }
+        assert!(db
+            .save_mcp_server_from_automatic_import(&AppType::Codex, &server)
+            .unwrap());
+        assert!(db
+            .save_prompt_from_first_launch(&AppType::Claude, &generated)
+            .unwrap());
+        assert!(!db
+            .save_prompt_from_first_launch(&AppType::Claude, &generated)
+            .unwrap());
+        let mut current = server.clone();
+        current.name = "Explicitly recreated".into();
+        current.apps.claude = true;
+        db.save_mcp_server(&current).unwrap();
+        assert!(!db
+            .save_mcp_server_from_automatic_import(&AppType::Gemini, &server)
+            .unwrap());
+        let saved = db
+            .get_all_mcp_servers()
+            .unwrap()
+            .shift_remove("native")
+            .unwrap();
+        assert_eq!(saved.name, "Explicitly recreated");
+        assert!(saved.apps.claude && saved.apps.gemini);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn queued_native_bootstrap_rechecks_deletion_in_its_save_transaction() {
+        use crate::app_config::{AppType, McpApps, McpServer};
+        let _home = crate::test_support::TestHome::new();
+        let settings = automatic_import_settings();
+        let scope = super::super::webdav_sync_v3::scope_key(&settings).unwrap();
+        let db = std::sync::Arc::new(Database::memory().unwrap());
+        let mut deleted = document(&[]);
+        deleted
+            .tombstones
+            .insert(entity_path("mcp_servers", &serialize(&["native"]).unwrap()));
+        deleted.tombstones.insert(entity_path(
+            "prompts",
+            &serialize(&["claude", "old-id"]).unwrap(),
+        ));
+        let mut conn = db.conn.lock().unwrap();
+        let (started, waiting) = std::sync::mpsc::channel();
+        let writer_db = db.clone();
+        let writer = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            let mcp = writer_db
+                .save_mcp_server_from_automatic_import(
+                    &AppType::Codex,
+                    &McpServer {
+                        id: "native".into(),
+                        name: "Native".into(),
+                        server: json!({"command": "echo"}),
+                        apps: McpApps::default(),
+                        description: None,
+                        homepage: None,
+                        docs: None,
+                        tags: vec![],
+                    },
+                )
+                .unwrap();
+            let prompt = writer_db
+                .save_prompt_from_first_launch(
+                    &AppType::Claude,
+                    &crate::prompt::Prompt {
+                        id: "new-timestamp".into(),
+                        name: "Template".into(),
+                        content: "body".into(),
+                        description: None,
+                        enabled: true,
+                        created_at: None,
+                        updated_at: None,
+                    },
+                )
+                .unwrap();
+            (mcp, prompt)
+        });
+        waiting.recv().unwrap();
+        let transaction = conn.transaction().unwrap();
+        transaction
+            .execute(
+                "INSERT INTO webdav_sync_state(scope,baseline,head) VALUES(?1,?2,'delete')",
+                params![scope, serialize(&deleted).unwrap()],
+            )
+            .unwrap();
+        transaction.commit().unwrap();
+        drop(conn);
+        assert_eq!(writer.join().unwrap(), (false, false));
+        assert!(db.get_all_mcp_servers().unwrap().is_empty());
+        assert!(db.get_prompts(&AppType::Claude).unwrap().is_empty());
+    }
+
+    #[test]
+    #[serial_test::serial]
     fn automatic_provider_import_keeps_deleted_identity_after_cleanup_ack() {
         let _home = crate::test_support::TestHome::new();
         let mut settings = automatic_import_settings();
@@ -3068,6 +3410,73 @@ mod tests {
             )
             .unwrap();
         assert_eq!(profile, "device-profile");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn damaged_baselines_rejoin_without_losing_the_known_head() {
+        let _home = crate::test_support::TestHome::new();
+        let db = Database::memory().unwrap();
+        let mut unsupported = document(&[]);
+        unsupported.schema_version = 2;
+        for invalid in [
+            "{broken".to_string(),
+            serialize(&unsupported).unwrap(),
+            serialize(&SyncDocument::default()).unwrap(),
+        ] {
+            db.conn.lock().unwrap().execute(
+                "INSERT OR REPLACE INTO webdav_sync_state(scope,baseline,head) VALUES('scope',?1,'known-head')",
+                [&invalid],
+            ).unwrap();
+            let state = load_state(&db, "scope").unwrap();
+            assert!(state.baseline.is_none());
+            assert_eq!(state.head.as_deref(), Some("known-head"));
+            assert!(state.pending.is_none());
+            clear_state(&db, "scope").unwrap();
+            assert!(load_state(&db, "scope").unwrap().head.is_none());
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn damaged_pending_journals_are_preserved_and_rejected_during_rejoin() {
+        let _home = crate::test_support::TestHome::new();
+        let db = Database::memory().unwrap();
+        let valid = snapshot(document(&[]), &[]);
+        let mut unsupported = valid.document.clone();
+        unsupported.schema_version = 2;
+        for (column, invalid) in [
+            ("captured", "{broken".to_string()),
+            ("target", "{broken".to_string()),
+            ("captured", serialize(&unsupported).unwrap()),
+            ("target", serialize(&unsupported).unwrap()),
+            ("phase", "unknown-phase".to_string()),
+        ] {
+            db.conn
+                .lock()
+                .unwrap()
+                .execute("DELETE FROM webdav_sync_state WHERE scope='scope'", [])
+                .unwrap();
+            prepare_transaction(&db, "scope", "pending", &valid.document, &valid).unwrap();
+            db.conn.lock().unwrap().execute(
+                &format!("UPDATE webdav_sync_state SET baseline='broken',head='known-head',{column}=?1 WHERE scope='scope'"),
+                [&invalid],
+            ).unwrap();
+            assert!(load_state(&db, "scope").is_err());
+            assert!(clear_state(&db, "scope").is_err());
+            assert!(
+                prepare_transaction(&db, "scope", "replacement", &valid.document, &valid).is_err()
+            );
+            let conn = db.conn.lock().unwrap();
+            let retained: (String, String) = conn
+                .query_row(
+                    "SELECT pending_id,head FROM webdav_sync_state WHERE scope='scope'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(retained, ("pending".into(), "known-head".into()));
+        }
     }
 
     #[test]

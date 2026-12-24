@@ -75,15 +75,20 @@ impl PromptService {
         if !previous.enabled {
             return Ok(());
         }
-        let _guard = (*app == AppType::Mcode)
-            .then(|| crate::sync_utils::lock_file_operation(&MCODE_PROMPT_LOCK));
+        let _guard = lock_prompt_operations(app);
         let prompts = state.db.get_prompts(app)?;
         if prompts.contains_key(&previous.id) || prompts.values().any(|prompt| prompt.enabled) {
             return Ok(());
         }
         let path = prompt_file_path(app)?;
         match std::fs::read_to_string(&path) {
-            Ok(content) if content == previous.content => write_text_file(&path, ""),
+            Ok(content) if content == previous.content => {
+                #[cfg(test)]
+                if let Some(checkpoint) = BEFORE_DELETED_PROMPT_CLEAR.lock().unwrap().take() {
+                    checkpoint();
+                }
+                write_text_file(&path, "")
+            }
             Ok(content) if content.is_empty() => Ok(()),
             Ok(_) => Err(deleted_prompt_changed()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -103,11 +108,12 @@ impl PromptService {
         let Ok(_sync_guard) = super::sync_protocol::sync_mutex().try_lock() else {
             return state.db.get_prompts(&app);
         };
+        let _guard = lock_prompt_operations(&app);
         let mut prompts = state.db.get_prompts(&app)?;
         // External editors change the live file without updating the saved
         // selection. Refresh only that selection; inactive templates are separate.
         if let Some(prompt) = prompts.values_mut().find(|prompt| prompt.enabled) {
-            match Self::get_current_file_content(app.clone()) {
+            match read_prompt_file_content(&app) {
                 Ok(Some(content)) if !content.trim().is_empty() && prompt.content != content => {
                     prompt.content = content;
                     prompt.updated_at = Some(get_unix_timestamp()?);
@@ -137,6 +143,7 @@ impl PromptService {
             return upsert_mcode_prompt(state, id, prompt, &prompt_file_path(&app)?);
         }
 
+        let _guard = lock_prompt_operations(&app);
         validate_prompt_content(&app, &prompt.content)?;
         let prompts = state.db.get_prompts(&app)?;
         // 只有停用最后一条启用中的提示词时才清空文件；新建、导入或重存
@@ -165,12 +172,8 @@ impl PromptService {
         if matches!(app, AppType::Pi) {
             return delete_pi_prompt(state, id);
         }
-        let _guard = if app == AppType::Mcode {
-            Some(crate::sync_utils::lock_file_operation(&MCODE_PROMPT_LOCK))
-        } else {
-            None
-        };
-        let prompts = Self::get_prompts(state, app.clone())?;
+        let _guard = lock_prompt_operations(&app);
+        let prompts = state.db.get_prompts(&app)?;
 
         if let Some(prompt) = prompts.get(id) {
             if prompt.enabled {
@@ -190,6 +193,7 @@ impl PromptService {
             return enable_mcode_prompt(state, id, &prompt_file_path(&app)?);
         }
 
+        let _guard = lock_prompt_operations(&app);
         // 回填当前 live 文件内容到已启用的提示词，或创建备份
         let target_path = prompt_file_path(&app)?;
         if target_path.exists() {
@@ -300,13 +304,8 @@ impl PromptService {
         if matches!(app, AppType::Pi) {
             return Ok(PiAgentsFileGuard::acquire()?.read()?.content);
         }
-        let file_path = prompt_file_path(&app)?;
-        if !file_path.exists() {
-            return Ok(None);
-        }
-        let content =
-            std::fs::read_to_string(&file_path).map_err(|e| AppError::io(&file_path, e))?;
-        Ok(Some(content))
+        let _guard = lock_prompt_operations(&app);
+        read_prompt_file_content(&app)
     }
 
     /// Project the database SSOT to one application's managed prompt file.
@@ -320,11 +319,11 @@ impl PromptService {
             return Ok(());
         }
 
-        let _guard = if app == AppType::Mcode {
-            Some(crate::sync_utils::lock_file_operation(&MCODE_PROMPT_LOCK))
-        } else {
-            None
-        };
+        let _guard = lock_prompt_operations(&app);
+        Self::sync_to_live_locked(state, app)
+    }
+
+    fn sync_to_live_locked(state: &AppState, app: AppType) -> Result<(), AppError> {
         let prompts = state.db.get_prompts(&app)?;
         let target_path = prompt_file_path(&app)?;
         if let Some(prompt) = prompts.values().find(|prompt| prompt.enabled) {
@@ -346,6 +345,7 @@ impl PromptService {
             return Ok(());
         }
 
+        let _guard = lock_prompt_operations(&app);
         let prompts = state.db.get_prompts(&app)?;
         if prompts.values().any(|prompt| prompt.enabled) {
             let target_path = prompt_file_path(&app)?;
@@ -379,7 +379,7 @@ impl PromptService {
             }
         }
 
-        Self::sync_to_live(state, app)
+        Self::sync_to_live_locked(state, app)
     }
 
     /// Best-effort projection for every Prompt-capable application.
@@ -411,6 +411,12 @@ impl PromptService {
         state: &AppState,
         app: AppType,
     ) -> Result<usize, AppError> {
+        let pi_guard = if app == AppType::Pi {
+            Some(PiAgentsFileGuard::acquire()?)
+        } else {
+            None
+        };
+        let _guard = (app != AppType::Pi).then(|| lock_prompt_operations(&app));
         // 幂等性保护：该应用已有提示词则跳过
         let existing = state.db.get_prompts(&app)?;
         if !existing.is_empty() {
@@ -420,8 +426,8 @@ impl PromptService {
         let file_path = prompt_file_path(&app)?;
 
         // 读取文件内容。Pi 与交互式管理路径共用限长读取和协调锁。
-        let content = if matches!(app, AppType::Pi) {
-            match PiAgentsFileGuard::acquire().and_then(|guard| guard.read()) {
+        let content = if let Some(guard) = pi_guard.as_ref() {
+            match guard.read() {
                 Ok(snapshot) => match snapshot.content {
                     Some(content) => content,
                     None => return Ok(0),
@@ -471,10 +477,12 @@ impl PromptService {
         };
 
         // 保存到数据库
-        state.db.save_prompt(&app, &prompt)?;
-
-        log::info!("自动导入完成: {}", app.as_str());
-        Ok(1)
+        if state.db.save_prompt_from_first_launch(&app, &prompt)? {
+            log::info!("自动导入完成: {}", app.as_str());
+            Ok(1)
+        } else {
+            Ok(0)
+        }
     }
 }
 
@@ -483,6 +491,38 @@ fn deleted_prompt_changed() -> AppError {
 }
 
 static MCODE_PROMPT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static PROMPT_OPERATION_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+#[cfg(test)]
+static BEFORE_DELETED_PROMPT_CLEAR: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> =
+    std::sync::Mutex::new(None);
+#[cfg(test)]
+static PROMPT_LOCK_CONTENTION: std::sync::Mutex<Option<std::sync::mpsc::Sender<bool>>> =
+    std::sync::Mutex::new(None);
+
+/// File ownership checks, DB selection changes, and projection writes share this
+/// guard. Pi uses its native guard and MiniMax Code retains its existing lock.
+fn lock_prompt_operations(app: &AppType) -> std::sync::MutexGuard<'static, ()> {
+    let lock = if *app == AppType::Mcode {
+        &MCODE_PROMPT_LOCK
+    } else {
+        &PROMPT_OPERATION_LOCK
+    };
+    #[cfg(test)]
+    if let Some(observer) = PROMPT_LOCK_CONTENTION.lock().unwrap().take() {
+        let blocked = matches!(lock.try_lock(), Err(std::sync::TryLockError::WouldBlock));
+        observer.send(blocked).unwrap();
+    }
+    crate::sync_utils::lock_file_operation(lock)
+}
+
+fn read_prompt_file_content(app: &AppType) -> Result<Option<String>, AppError> {
+    let file_path = prompt_file_path(app)?;
+    match std::fs::read_to_string(&file_path) {
+        Ok(content) => Ok(Some(content)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(AppError::io(&file_path, error)),
+    }
+}
 
 fn upsert_mcode_prompt(
     state: &AppState,
@@ -716,6 +756,65 @@ mod tests {
             enabled,
             created_at: None,
             updated_at: None,
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn deleted_prompt_cleanup_serializes_with_activation_and_enabled_edits() {
+        use super::{PromptService, BEFORE_DELETED_PROMPT_CLEAR, PROMPT_LOCK_CONTENTION};
+        use crate::{database::Database, store::AppState};
+        use std::sync::{mpsc, Arc};
+        use std::time::Duration;
+
+        let _home = crate::test_support::TestHome::new();
+        for enable_existing in [true, false] {
+            let state = Arc::new(AppState::new(Arc::new(Database::memory().unwrap())));
+            let previous = prompt("deleted", "old body", true);
+            let next = prompt("next", "new body", false);
+            state.db.save_prompt(&AppType::Claude, &next).unwrap();
+            let path = crate::prompt_files::prompt_file_path(&AppType::Claude).unwrap();
+            crate::config::write_text_file(&path, &previous.content).unwrap();
+            let (read, after_read) = mpsc::channel();
+            let (resume, resumed) = mpsc::channel();
+            *BEFORE_DELETED_PROMPT_CLEAR.lock().unwrap() = Some(Box::new(move || {
+                read.send(()).unwrap();
+                resumed.recv().unwrap();
+            }));
+            let cleanup_state = state.clone();
+            let cleanup = std::thread::spawn(move || {
+                PromptService::remove_deleted_projection(
+                    &cleanup_state,
+                    &AppType::Claude,
+                    &previous,
+                )
+            });
+            after_read.recv_timeout(Duration::from_secs(5)).unwrap();
+            let writer_state = state.clone();
+            let (contended, contention) = mpsc::channel();
+            *PROMPT_LOCK_CONTENTION.lock().unwrap() = Some(contended);
+            let writer = std::thread::spawn(move || {
+                if enable_existing {
+                    PromptService::enable_prompt(&writer_state, AppType::Claude, "next")?;
+                } else {
+                    PromptService::upsert_prompt(
+                        &writer_state,
+                        AppType::Claude,
+                        "next",
+                        prompt("next", "new body", true),
+                    )?;
+                }
+                Ok::<_, crate::error::AppError>(())
+            });
+            let writer_waited_for_cleanup = contention.recv_timeout(Duration::from_secs(5));
+            resume.send(()).unwrap();
+            cleanup.join().unwrap().unwrap();
+            writer.join().unwrap().unwrap();
+            assert!(writer_waited_for_cleanup.unwrap());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "new body");
+            let saved = state.db.get_prompts(&AppType::Claude).unwrap();
+            assert!(saved["next"].enabled);
+            assert_eq!(saved["next"].content, "new body");
         }
     }
 

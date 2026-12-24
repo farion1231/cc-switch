@@ -232,9 +232,16 @@ impl Database {
         Self::dump_sql(&snapshot, &[])
     }
 
-    /// Export SQL for sync (WebDAV), skipping local-only tables' data
+    /// Export the existing db-v6 SQL format used by S3 and legacy WebDAV.
     pub fn export_sql_string_for_sync(&self) -> Result<String, AppError> {
         let snapshot = self.snapshot_to_memory()?;
+        // Schema 32 only adds this local journal. Remove it from the disposable
+        // snapshot so older clients can restore the unchanged shared schema.
+        snapshot.execute_batch("DROP TABLE IF EXISTS webdav_sync_state;")?;
+        Self::set_user_version(
+            &snapshot,
+            crate::services::sync_protocol::DB_COMPAT_SCHEMA_VERSION,
+        )?;
         Self::dump_sql(&snapshot, SYNC_SKIP_TABLES)
     }
 
