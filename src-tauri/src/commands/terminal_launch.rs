@@ -2018,6 +2018,16 @@ fn launch_windows_terminal(launch: &ProviderLaunch, cwd: Option<&Path>) -> Resul
     result
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn build_agy_wsl_batch_content(title: &str, batch_line: &str) -> String {
+    // `(goto) 2>nul` 在同一解析行里先退出批处理上下文再删脚本本身，
+    // 避免 cmd.exe 删完 `%~f0` 后回读下一字节时报「找不到批处理文件。」。
+    format!(
+        "@echo off\r\nsetlocal DisableDelayedExpansion\r\necho {title}\r\n{batch_line}\r\nendlocal\r\n(goto) 2>nul & del \"%~f0\" >nul 2>&1\r\n",
+        title = escape_windows_batch_value(title),
+    )
+}
+
 /// Windows: 在指定 WSL 发行版内启动 Antigravity CLI（`.bat` 仅含纯 ASCII `wsl.exe --exec` 行，
 /// 全部用户路径、参数、代理与 POSIX 载荷经 `WslEnvCarrier` / `WSLENV/u` 透传）。
 #[cfg(target_os = "windows")]
@@ -2047,11 +2057,7 @@ fn launch_agy_wsl_terminal(
     let preferred = crate::settings::get_preferred_terminal();
     let terminal = preferred.as_deref().unwrap_or("cmd");
     let bat_file = unique_temp_path("cc_switch_launcher", "bat");
-    let content = format!(
-        "@echo off\r\nsetlocal DisableDelayedExpansion\r\necho {title}\r\n{command}\r\nendlocal\r\ndel \"%~f0\" >nul 2>&1\r\n",
-        title = escape_windows_batch_value(launch.title),
-        command = spec.batch_line,
-    );
+    let content = build_agy_wsl_batch_content(launch.title, &spec.batch_line);
     std::fs::write(&bat_file, &content).map_err(|e| format!("写入批处理文件失败: {e}"))?;
 
     let launch_env: Vec<(&str, &str)> = spec
@@ -4664,6 +4670,17 @@ mod tests {
         assert_eq!(accounts.current_account_id().await, Some(alice));
         assert!(agy_launch_with_login(&accounts, &card, false).await.is_ok());
         assert_eq!(accounts.current_account_id().await, Some(bob));
+    }
+
+    #[test]
+    fn agy_wsl_batch_content_self_deletes_without_batch_not_found_error() {
+        let content = build_agy_wsl_batch_content(
+            "AGY & Test %100%",
+            "wsl.exe -d Ubuntu --exec /bin/sh -lc \"exec agy\"",
+        );
+        assert!(content.contains("echo AGY ^& Test %%100%%\r\n"));
+        assert!(content.contains("wsl.exe -d Ubuntu --exec /bin/sh -lc \"exec agy\"\r\n"));
+        assert!(content.ends_with("endlocal\r\n(goto) 2>nul & del \"%~f0\" >nul 2>&1\r\n"));
     }
 
     #[test]
