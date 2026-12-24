@@ -9,7 +9,8 @@ const MAX_BACKUPS: usize = 10;
 pub struct ConfigService;
 
 impl ConfigService {
-    /// 为当前 config.json 创建备份，返回备份 ID（若文件不存在则返回空字符串）。
+    /// 为历史遗留的 `config.json` 创建备份，返回备份 ID（若文件不存在则返回空字符串）。
+    /// 注：当前版本的主数据已迁移至 SQLite（`cc-switch.db`），此方法仅作为兼容/测试辅助保留。
     pub fn create_backup(config_path: &Path) -> Result<String, AppError> {
         if !config_path.exists() {
             return Ok(String::new());

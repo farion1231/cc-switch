@@ -7,11 +7,13 @@ import {
   flattenModels,
   resolveModelsDevSelection,
   toModelPricing,
+  type ModelsDevEntry,
 } from "@/lib/modelsDevPricing";
 import {
   DEFAULT_MODEL_CATALOG_SOURCE,
   normalizeModelCatalogSource,
   type ModelCatalogSource,
+  type ModelPricing,
   type ModelsDevSyncState,
 } from "@/types/usage";
 
@@ -30,6 +32,9 @@ export const pricingSyncConfigQueryOptions = queryOptions({
   queryKey: MODELS_DEV_SYNC_CONFIG_QUERY_KEY,
   queryFn: usageApi.getModelsDevSyncConfig,
   staleTime: Number.POSITIVE_INFINITY,
+  // 供应商表单只读缓存、不订阅。按默认 5 分钟回收的话，下载目录期间配置可能
+  // 正好被清掉，拿到的参数会被当成「已切换数据源」丢弃。
+  gcTime: Number.POSITIVE_INFINITY,
 });
 export const MODELS_DEV_STARTUP_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
@@ -44,6 +49,19 @@ const errorMessage = (error: unknown) =>
 
 function skippedSync(syncedAt: number | null): ModelsDevSyncResult {
   return { skipped: true, selected: 0, imported: 0, changed: 0, syncedAt };
+}
+
+/** 转成要保存的价格；有没公布的缓存价时，先读现有价格来沿用。 */
+export async function resolveEntryPricing(
+  entries: ModelsDevEntry[],
+): Promise<ModelPricing[]> {
+  const hasUnpublishedPrice = entries.some(
+    (entry) => entry.cacheRead === null || entry.cacheWrite === null,
+  );
+  return toModelPricing(
+    entries,
+    hasUnpublishedPrice ? await usageApi.getModelPricing() : [],
+  );
 }
 
 export async function syncModelsDevPricing(
@@ -83,7 +101,7 @@ export async function syncModelsDevPricing(
       latestState.config,
       requestedSource,
     );
-    const pricing = toModelPricing(selectedEntries);
+    const pricing = await resolveEntryPricing(selectedEntries);
     const syncedAt = Date.now();
     const changed = await usageApi.recordModelsDevSyncResult(
       requestedSource,

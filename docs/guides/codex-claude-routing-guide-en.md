@@ -27,11 +27,11 @@ Prepare these three things first:
 - Codex CLI installed and run at least once, so the `~/.codex/` directory structure exists.
 - An API key that can reach an Anthropic Messages protocol endpoint (`/v1/messages`) — from some Claude-family relay gateway, or an internal enterprise Claude gateway; follow the gateway's documentation for its endpoint and auth method. Note: some providers restrict their Claude API to Claude Code only, so such a key may error out when used through Codex — if you're unsure, check with your provider first.
 
-The Codex tab currently has no built-in Anthropic preset, so the steps below use the `Custom Configuration` path — just four or five fields from start to finish.
+The Codex page currently has no built-in Anthropic preset, so the steps below use the `Custom Configuration` path — just four or five fields from start to finish.
 
 ## Step 1: Add a Codex provider
 
-Open CC Switch, switch to the top-level `Codex` tab, click the plus button in the upper-right corner to add a provider, keep the default `Custom Configuration`, then fill in:
+Open CC Switch, select `Codex` in the left sidebar, click the plus button in the upper-right corner to add a provider, keep the default `Custom Configuration`, then fill in:
 
 - **Provider Name**: anything you like, e.g. `Claude Gateway`.
 - **API Key**: your gateway key. The real key is stored only in CC Switch and injected by the local route when forwarding, so it never enters Codex's live config.
@@ -56,28 +56,25 @@ The `Model Mapping` in the same area is optional: add model ids like `claude-opu
 
 After you save the provider, a `Needs Routing` marker appears on the card — providers like this only work while local routing is running.
 
-## Step 2: Enable local routing and take over Codex
+## Step 2: Put Codex into local routing mode
 
-Go to the `Routing` page in Settings, expand `Local Routing`, and complete two toggles:
-
-1. Turn on the `Routing Master Switch` to start the local service (the first time you enable it, an explanatory confirmation dialog appears). The default address is `127.0.0.1:15721`.
-2. Turn on `Codex` under `Routing Enabled`. If you only want Codex to use routing, you can leave Claude and Gemini off.
+On the `Codex` app page in the left sidebar, switch to the `Routing` tab at the top (viewing only — it changes nothing) and click **`Start routing`**. Confirm the dialog to forward Codex through local routing. If the local routing service isn't running yet, it starts automatically on the default address `127.0.0.1:15721`; listen address, port, and service controls can be viewed or adjusted under `Settings → Local routing`. You can also switch directly to a provider carrying the `Needs Routing` marker while in direct mode and choose to start routing and use it in the confirmation dialog.
 
 ![Enabling Codex takeover on the local routing page](../images/codex-claude-routing/04-local-route-codex-takeover.png)
 
-After takeover, CC Switch points Codex's live config at the local route (`base_url = http://127.0.0.1:15721/v1`), with only a placeholder in `auth.json`. The real Claude key stays in the CC Switch provider config and is injected by the local route on forward, using the auth field you selected.
+After entering routing mode, CC Switch writes only to `~/.codex/config.toml` to point requests at the local route (`http://127.0.0.1:15721/v1`); it **does NOT overwrite `~/.codex/auth.json` with a placeholder**, and any official login stored in `~/.codex/auth.json` is preserved intact. The real Claude key stays in the CC Switch provider config and is injected by the local route on forward, using the auth field you selected.
 
 ## Step 3: Switch providers and restart Codex
 
-Return to the Codex provider list and click `Enable` on the Claude provider. If routing isn't running, CC Switch shows "This provider uses Anthropic Messages API format, requires the routing service to work properly. Start routing first." — just go back to Step 2 and turn it on.
+Once `Codex` is in `Routing` mode, click **`Route here`** on the Claude provider card (if the routing service is stopped, the page prompts you to start it or switch back to direct).
 
 After switching, restart the current Codex terminal session: `config.toml` and the model catalog are read when the Codex process starts, and a running process isn't guaranteed to hot-load them.
 
 Inside Codex you can verify step by step:
 
 - If you configured model mapping, use `/model` to check whether the Claude models now appear in the menu; without a mapping, Codex just uses the default model.
-- Send a small question and watch the "Current Provider" on the Settings → Routing page change from "Waiting for first request..." to your Claude provider, with "Total Requests" starting to climb.
-- In the usage dashboard, these requests show their model names faithfully as `claude-*`, and you can filter by provider to reconcile token usage.
+- Send a small question and watch the request counter in `Settings → Local routing` start to climb, or inspect the routed request logs on the `Usage` page in the left sidebar.
+- In Usage, these requests show their model names faithfully as `claude-*`, and you can filter by provider to reconcile token usage.
 
 ## Capabilities and known limitations
 
@@ -123,7 +120,7 @@ Before using this in the "company bans the client but keeps only the gateway" sc
 
 ## References
 
-- [CC Switch User Manual: Proxy Service](../user-manual/en/4-proxy/4.1-service.md)
+- [CC Switch User Manual: Local Routing Service](../user-manual/en/4-proxy/4.1-service.md)
 - [CC Switch User Manual: App Routing](../user-manual/en/4-proxy/4.2-routing.md)
 - [CC Switch v3.17.0 Release Notes](../release-notes/v3.17.0-en.md)
 - This feature comes from community contribution [#5071](https://github.com/farion1231/cc-switch/pull/5071); thanks @yeeyzy.

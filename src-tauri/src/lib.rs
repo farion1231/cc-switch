@@ -40,8 +40,12 @@ mod linux_fix;
 #[cfg(target_os = "linux")]
 mod linux_rendering;
 #[cfg(target_os = "linux")]
+mod linux_rpm_update;
+#[cfg(target_os = "linux")]
 mod linux_window_geometry;
 pub mod live;
+#[cfg(target_os = "macos")]
+mod macos_tray_menu;
 #[cfg(target_os = "macos")]
 mod macos_tray_window;
 mod mcode_config;
@@ -880,7 +884,7 @@ pub fn run() {
                 Err(e) => log::warn!("✗ Failed to read skills migration flag: {e}"),
             }
 
-            // 1.5. 自动导入 live 配置 + seed 官方预设供应商（Claude / Codex / Gemini）
+            // 1.5. 自动导入 live 配置 + seed 官方预设供应商（Claude / Claude Desktop / Codex / Gemini / Grok Build）
             //
             // 先 import 后 seed 是有意为之：先把用户手动配置的 settings.json / auth.json / .env
             // 落成 "default" provider 设为 current，再追加官方预设（is_current=false）。
@@ -1318,6 +1322,8 @@ pub fn run() {
             }
 
             let _tray = tray_builder.build(app)?;
+            #[cfg(target_os = "macos")]
+            macos_tray_menu::install(&_tray);
             #[cfg(target_os = "windows")]
             tray_compat::install(app.handle());
             crate::services::auto_sync::start_worker::<
@@ -1329,6 +1335,7 @@ pub fn run() {
             );
             // 将同一个实例注入到全局状态，避免重复创建导致的不一致
             app.manage(app_state);
+            app.manage(services::desktop_app::DesktopApps::default());
             app.manage(services::kimi_oauth::KimiOAuthManager::default());
             app.manage(commands::QoderAuthState::default());
 
@@ -1475,19 +1482,19 @@ pub fn run() {
                 }
                 // 启动流程走完：托盘这时才开始报「路由服务没在运行」，并记下退回直连的应用。
                 crate::tray::mark_startup_settled(&app_handle);
-                // Windows 上 AGY 扫描 skills 目录会跳过目录联接/符号链接，后台把存量链接修复为真实目录。
-                #[cfg(windows)]
+                // AGY 读不了链接进 skills 目录的技能（Windows 扫描时跳过，agy 1.5.29 起读文件被拦），
+                // 后台把旧版本建的链接修复为真实目录。
                 {
                     let db_for_agy_skills = state.db.clone();
                     tauri::async_runtime::spawn_blocking(move || {
-                        match crate::services::SkillService::repair_windows_agy_skill_links(
+                        match crate::services::SkillService::repair_agy_skill_links(
                             &db_for_agy_skills,
                         ) {
                             Ok(count) if count > 0 => {
-                                log::info!("✓ Windows AGY Skill 链接自愈完成，共修复 {count} 个");
+                                log::info!("✓ AGY Skill 链接自愈完成，共修复 {count} 个");
                             }
                             Ok(_) => {}
-                            Err(e) => log::warn!("Windows AGY Skill 链接自愈失败: {e}"),
+                            Err(e) => log::warn!("AGY Skill 链接自愈失败: {e}"),
                         }
                     });
                 }
@@ -1641,7 +1648,6 @@ pub fn run() {
                 }
             }
 
-
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1658,6 +1664,8 @@ pub fn run() {
             commands::import_default_config,
             commands::get_claude_desktop_status,
             commands::get_agy_desktop_status,
+            commands::get_dsh_desktop_status,
+            commands::get_opencode_desktop_status,
             commands::get_agy_admin_gateway_path,
             commands::get_claude_desktop_default_routes,
             commands::import_claude_desktop_providers_from_claude,
@@ -1665,6 +1673,8 @@ pub fn run() {
             commands::ensure_grokbuild_official_provider,
             commands::get_config_status,
             commands::is_desktop_app_installed,
+            commands::get_desktop_app_status,
+            commands::restart_desktop_app,
             commands::get_config_dir,
             commands::pick_directory,
             commands::open_external,
@@ -1712,7 +1722,6 @@ pub fn run() {
             commands::apply_claude_plugin_config,
             commands::apply_claude_onboarding_skip,
             commands::clear_claude_onboarding_skip,
-            // Claude MCP management
             // usage query
             commands::queryProviderUsage,
             commands::testUsageScript,
@@ -1724,8 +1733,7 @@ pub fn run() {
             commands::get_xai_oauth_quota,
             commands::get_coding_plan_quota,
             commands::get_balance,
-            // New MCP via config.json (SSOT)
-            // Unified MCP management
+            // Unified MCP management (SQLite SSOT)
             commands::get_mcp_servers,
             commands::scan_unmanaged_mcp_servers,
             commands::get_unreadable_mcp_servers,
@@ -1831,6 +1839,8 @@ pub fn run() {
             commands::delete_skill_backup,
             commands::install_skill_unified,
             commands::uninstall_skill_unified,
+            commands::get_missing_skills,
+            commands::remove_missing_skills,
             commands::restore_skill_backup,
             commands::toggle_skill_app,
             commands::scan_unmanaged_skills,
@@ -1845,7 +1855,7 @@ pub fn run() {
             commands::open_cc_switch_skills_dir,
             commands::open_skill_dir,
             commands::search_skills_sh,
-            // Skill management (legacy API compatibility)
+            // Skill repository / token / ZIP management
             commands::get_skill_repos,
             commands::add_skill_repo,
             commands::remove_skill_repo,
@@ -1884,6 +1894,7 @@ pub fn run() {
             commands::set_pricing_model_source,
             commands::get_proxy_stack,
             commands::set_proxy_stack_member,
+            commands::set_proxy_stack_role_bindings,
             commands::adopt_codex_stack_catalog,
             commands::restart_codex_app_server_daemon,
             commands::acknowledge_codex_stale_clients,

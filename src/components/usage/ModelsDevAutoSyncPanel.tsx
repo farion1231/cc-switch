@@ -52,8 +52,9 @@ import { modelsDevQueryOptions } from "@/lib/modelsDev";
 import {
   flattenModelInfoModels,
   flattenModels,
-  formatPrice,
+  formatPriceLabel,
   getCommonModelKeys,
+  getExcludedModelIds,
   type ModelsDevEntry,
 } from "@/lib/modelsDevPricing";
 import { usageKeys } from "@/lib/query/usage";
@@ -89,9 +90,9 @@ function AutoSyncDialog({ state, onClose, onSaved }: AutoSyncDialogProps) {
   const [selectedModelKeys, setSelectedModelKeys] = useState(
     () => new Set(state.config.selectedModelKeys.filter(matchesActiveSource)),
   );
+  // 两个数据源的排除记录都保留：排除按模型 ID 生效，不分来源。
   const [excludedCommonModelKeys, setExcludedCommonModelKeys] = useState(
-    () =>
-      new Set(state.config.excludedCommonModelKeys.filter(matchesActiveSource)),
+    () => new Set(state.config.excludedCommonModelKeys),
   );
   const [isSaving, setIsSaving] = useState(false);
 
@@ -132,13 +133,20 @@ function AutoSyncDialog({ state, onClose, onSaved }: AutoSyncDialogProps) {
   const effectiveSelectedKeys = useMemo(() => {
     const selected = new Set(selectedModelKeys);
     if (includeCommonModels) {
-      for (const key of commonModelKeys) {
-        if (!excludedCommonModelKeys.has(key)) selected.add(key);
+      const excludedIds = getExcludedModelIds(excludedCommonModelKeys);
+      for (const entry of entries) {
+        if (
+          commonModelKeys.has(entry.key) &&
+          !excludedIds.has(entry.normalizedId)
+        ) {
+          selected.add(entry.key);
+        }
       }
     }
     return selected;
   }, [
     commonModelKeys,
+    entries,
     excludedCommonModelKeys,
     includeCommonModels,
     selectedModelKeys,
@@ -230,9 +238,6 @@ function AutoSyncDialog({ state, onClose, onSaved }: AutoSyncDialogProps) {
       const preservedSelected = state.config.selectedModelKeys.filter(
         (key) => !matchesActiveSource(key),
       );
-      const preservedExcluded = state.config.excludedCommonModelKeys.filter(
-        (key) => !matchesActiveSource(key),
-      );
       const config: ModelsDevSyncConfig = {
         ...state.config,
         source,
@@ -240,9 +245,7 @@ function AutoSyncDialog({ state, onClose, onSaved }: AutoSyncDialogProps) {
         selectedModelKeys: Array.from(
           new Set([...preservedSelected, ...selectedModelKeys]),
         ).sort(),
-        excludedCommonModelKeys: Array.from(
-          new Set([...preservedExcluded, ...excludedCommonModelKeys]),
-        ).sort(),
+        excludedCommonModelKeys: Array.from(excludedCommonModelKeys).sort(),
       };
       await usageApi.saveModelsDevSyncConfig(config);
       onSaved({ ...state, config });
@@ -442,7 +445,7 @@ function AutoSyncDialog({ state, onClose, onSaved }: AutoSyncDialogProps) {
                                   {column.label}
                                 </div>
                                 <div className="font-mono text-caption">
-                                  ${formatPrice(column.value)}
+                                  {formatPriceLabel(column.value)}
                                 </div>
                               </div>
                             ))}
@@ -673,6 +676,11 @@ export function ModelsDevAutoSyncPanel({
                 title={t("usage.pricing.modelsDevHelpTitle", { source })}
               >
                 {t("usage.pricing.modelsDevHelp", { source })}
+                {source === "modelinfo.dev" && (
+                  <span className="mt-1 block text-fg-2">
+                    {t("usage.pricing.modelInfoAttribution")}
+                  </span>
+                )}
               </HelpTip>
             </div>
             <span

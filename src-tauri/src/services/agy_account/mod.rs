@@ -38,6 +38,7 @@ use tokio::sync::Mutex;
 
 use crate::error::AppError;
 use crate::services::subscription::SubscriptionQuota;
+use crate::services::subscription_agy::{global_usage_gate, UsageQueryGate};
 use crate::sync_utils::MutexExt;
 use keychain::AgyLoginStore;
 
@@ -327,6 +328,9 @@ pub struct AgyAccountManager {
     /// 单调递增的钥匙串登录变更版本号：每次切号、清/恢复钥匙串或确认新登录时自增，
     /// 供额度查询拦截「查询期间切走又切回」的 ABA 竞态。
     login_generation: AtomicU64,
+    /// 与后台 `agy /usage` 进程协调的门闸：修改钥匙串前先终止并等待在跑的 `/usage` 子进程退出，
+    /// 防止其刷新旧号过期令牌后回写钥匙串覆盖目标账号。
+    usage_gate: Arc<UsageQueryGate>,
 }
 
 impl AgyAccountManager {
@@ -338,11 +342,12 @@ impl AgyAccountManager {
             data_dir,
             Arc::new(keychain::AgyLogin::new(standalone_token)),
             keychain::default_desktop_user_data_dir(),
+            global_usage_gate(),
         )
     }
 
     pub fn with_login_store(data_dir: PathBuf, login: Arc<dyn AgyLoginStore>) -> Self {
-        Self::with_parts(data_dir, login, None)
+        Self::with_parts(data_dir, login, None, Arc::new(UsageQueryGate::new()))
     }
 
     #[cfg(test)]
@@ -351,13 +356,24 @@ impl AgyAccountManager {
         login: Arc<dyn AgyLoginStore>,
         desktop_user_data_dir: Option<PathBuf>,
     ) -> Self {
-        Self::with_parts(data_dir, login, desktop_user_data_dir)
+        Self::with_parts(
+            data_dir,
+            login,
+            desktop_user_data_dir,
+            Arc::new(UsageQueryGate::new()),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn usage_gate(&self) -> Arc<UsageQueryGate> {
+        Arc::clone(&self.usage_gate)
     }
 
     fn with_parts(
         data_dir: PathBuf,
         login: Arc<dyn AgyLoginStore>,
         desktop_user_data_dir: Option<PathBuf>,
+        usage_gate: Arc<UsageQueryGate>,
     ) -> Self {
         let path = data_dir.join(STORE_FILENAME);
         let store = crate::config::load_json_or_set_aside(&path, "AgyAccount");
@@ -370,6 +386,7 @@ impl AgyAccountManager {
             pending: Mutex::new(HashMap::new()),
             login_transition: Mutex::new(()),
             login_generation: AtomicU64::new(0),
+            usage_gate,
         }
     }
 
@@ -454,6 +471,7 @@ impl AgyAccountManager {
                 }
                 if clear_keychain {
                     self.bump_login_generation();
+                    let _usage_pause = self.usage_gate.pause_for_keychain_write().await;
                     let login = Arc::clone(&self.login);
                     run_blocking(move || login.delete()).await?;
                     remember(&store, Some(None));
@@ -641,6 +659,7 @@ impl AgyAccountManager {
             return Ok(None);
         };
         self.bump_login_generation();
+        let _usage_pause = self.usage_gate.pause_for_keychain_write().await;
         self.forget_stashed(&id);
         let data = store
             .accounts
@@ -854,6 +873,7 @@ impl AgyAccountManager {
         match run_blocking(move || login.read()).await {
             Ok(None) => {
                 self.bump_login_generation();
+                let _usage_pause = self.usage_gate.pause_for_keychain_write().await;
                 let login = Arc::clone(&self.login);
                 let raw = restore.raw;
                 if let Err(error) = run_blocking(move || login.write(&raw)).await {
@@ -984,6 +1004,8 @@ impl AgyAccountManager {
         }
 
         if already_current {
+            self.bump_login_generation();
+            let _usage_pause = self.usage_gate.pause_for_keychain_write().await;
             // read_live/absorb 已拿到当前凭据，重试时不能拿切换前的副本覆盖它。
             let credential = store.accounts[account_id].credential.clone();
             let login = Arc::clone(&self.login);
@@ -996,6 +1018,7 @@ impl AgyAccountManager {
         let credential = target.credential;
         let expected = refresh_token_of(&credential).map(str::to_string);
         self.bump_login_generation();
+        let _usage_pause = self.usage_gate.pause_for_keychain_write().await;
         let login = Arc::clone(&self.login);
         let credential_for_write = credential.clone();
         run_blocking(move || login.write_credential(&credential_for_write)).await?;

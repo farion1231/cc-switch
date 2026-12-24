@@ -14,6 +14,7 @@ import {
   useNow,
 } from "@/components/quota/QuotaLines";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
+import { useShowQuotaPace } from "@/components/quota/useQuotaPaceDisplay";
 import {
   QuotaBreakdownChevron,
   QuotaBreakdownRow,
@@ -112,6 +113,7 @@ export function AccountQuotaColumn({
   refreshHint,
 }: AccountQuotaColumnProps) {
   const { t, i18n } = useTranslation();
+  const showQuotaPace = useShowQuotaPace();
   const locale = i18n?.language;
   const clockActive =
     state?.kind === "rows" &&
@@ -150,7 +152,9 @@ export function AccountQuotaColumn({
       >
         {resolvedRows &&
           resolvedRows.map(({ label, line }) => {
-            const pace = quotaLinePace(line, { now, queriedAt });
+            const pace = showQuotaPace
+              ? quotaLinePace(line, { now, queriedAt })
+              : null;
             const paceHint = formatQuotaPaceHint(t, pace);
             const rowTitle = [lineHint(t, line, now), paceHint]
               .filter(Boolean)

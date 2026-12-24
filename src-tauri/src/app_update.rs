@@ -156,6 +156,20 @@ pub fn begin_install() -> Option<InstallGuard> {
     }
 }
 
+/// 安装已经下载并通过 minisign 校验的更新包。
+///
+/// Linux RPM 版本需要绕开 `tauri-plugin-updater` 的签名校验回退链：rpm 6 会拒绝
+/// 没有 OpenPGP 签名的官方 RPM，而插件会把 rpm 自身的失败当成提权失败继续重试。
+#[cfg(not(target_os = "windows"))]
+pub fn install_update(update: &Update, bytes: &[u8]) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if crate::linux_rpm_update::is_rpm_bundle() {
+        return crate::linux_rpm_update::install_rpm_update(bytes);
+    }
+
+    update.install(bytes).map_err(|e| e.to_string())
+}
+
 pub fn build_updater(app: &AppHandle) -> Result<Updater, String> {
     let builder = app.updater_builder();
     // Windows 上 updater 以 `msiexec /passive /promptrestart` 安装 MSI。passive 没有模态框、

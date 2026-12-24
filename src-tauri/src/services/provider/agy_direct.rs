@@ -57,18 +57,28 @@ pub(crate) fn bound_account_id(provider: &Provider) -> Option<String> {
         .filter(|id| !id.trim().is_empty())
 }
 
-/// 保存卡片。存的是当前卡时按新行重新投影 `config.json`（官方卡换了绑定账号时先换登录）；
-/// 还没有当前卡时（第一张卡）把它设成当前，和 Claude Code 新增第一个供应商一样。非当前卡
-/// 只存行，不碰文件和登录。
-///
-/// `editor` 有值时（编辑器底部显示了 `config.json`）先拆开：行去掉显示用的 `config.json`，
-/// 用户改过的全局设置写进 live；是当前卡时和关键字段在同一次写入里提交。
+#[cfg(test)]
 pub(crate) fn save_from_editor(
     state: &AppState,
     accounts: &AgyAccountManager,
     provider: Provider,
     editor: Option<EditorSave>,
 ) -> Result<bool, AppError> {
+    save_from_editor_with_outcome(state, accounts, provider, editor).map(|_| true)
+}
+
+/// 保存卡片。存的是当前卡时按新行重新投影 `config.json`（官方卡换了绑定账号时先换登录）；
+/// 还没有当前卡时（第一张卡）把它设成当前，和 Claude Code 新增第一个供应商一样。非当前卡
+/// 只存行，不碰文件和登录。
+///
+/// `editor` 有值时（编辑器底部显示了 `config.json`）先拆开：行去掉显示用的 `config.json`，
+/// 用户改过的全局设置写进 live；是当前卡时和关键字段在同一次写入里提交。
+pub(crate) fn save_from_editor_with_outcome(
+    state: &AppState,
+    accounts: &AgyAccountManager,
+    provider: Provider,
+    editor: Option<EditorSave>,
+) -> Result<super::ProviderMutationResult, AppError> {
     let third_party = !is_official(&provider);
     let saved = save_row(state, accounts, provider, editor)?;
     if third_party {
@@ -94,7 +104,7 @@ fn save_row(
     accounts: &AgyAccountManager,
     mut provider: Provider,
     editor: Option<EditorSave>,
-) -> Result<bool, AppError> {
+) -> Result<super::ProviderMutationResult, AppError> {
     let app = AppType::Agy;
     let edits = match editor {
         Some(editor) => {
@@ -134,34 +144,44 @@ fn save_row(
     crate::mode::controller::settle_locked(state, &app)?;
     if crate::mode::current::is_proxy(&app) {
         state.db.save_provider(&app, &provider)?;
+        let mut resync_changed = false;
         let written = (|| {
             if binding_changed && is_current {
                 tauri::async_runtime::block_on(switch_to_bound_account(accounts, &provider))?;
             }
             write_edits(&state.db, &edits)?;
-            futures::executor::block_on(crate::mode::controller::resync_saved_row_locked(
-                state, &app, &provider,
-            ))
-            .map_err(AppError::Message)
+            resync_changed = futures::executor::block_on(
+                crate::mode::controller::resync_saved_row_locked(state, &app, &provider),
+            )
+            .map_err(AppError::Message)?;
+            Ok(())
         })();
-        return ProviderService::keep_row_if_written(
+        ProviderService::keep_row_if_written(
             state,
             &app,
             &provider.id,
             previous.as_ref(),
             written,
-        );
+        )?;
+        return Ok(super::ProviderMutationResult {
+            client_config_changed: !edits.is_empty()
+                || resync_changed
+                || (binding_changed && is_current),
+        });
     }
     if !is_current && current.is_some() {
         state.db.save_provider(&app, &provider)?;
         let written = write_edits(&state.db, &edits);
-        return ProviderService::keep_row_if_written(
+        ProviderService::keep_row_if_written(
             state,
             &app,
             &provider.id,
             previous.as_ref(),
             written,
-        );
+        )?;
+        return Ok(super::ProviderMutationResult {
+            client_config_changed: !edits.is_empty(),
+        });
     }
 
     state.db.save_provider(&app, &provider)?;
@@ -176,7 +196,10 @@ fn save_row(
         }
         Ok(())
     })();
-    ProviderService::keep_row_if_written(state, &app, &provider.id, previous.as_ref(), written)
+    ProviderService::keep_row_if_written(state, &app, &provider.id, previous.as_ref(), written)?;
+    Ok(super::ProviderMutationResult {
+        client_config_changed: true,
+    })
 }
 
 /// 切到 `id`（供应商列表的「启用」）。官方卡绑了授权中心账号时，先换 agy 的登录（`accounts`
@@ -260,7 +283,8 @@ pub(crate) fn switch_with_login(
     switch(state, Some(accounts), id)
 }
 
-/// 授权中心切号时，若当前直连官方卡绑了另一个号，就启用目标账号对应的官方卡。
+/// 授权中心切号时，同步切到目标账号对应的官方卡并退掉可能开着的第三方网关；
+/// 路由 / 聚合模式下明确报错，避免只改钥匙串却继续走代理网关导致状态脱节。
 pub(crate) fn switch_account(
     state: &AppState,
     accounts: &AgyAccountManager,
@@ -269,22 +293,67 @@ pub(crate) fn switch_account(
     let app = AppType::Agy;
     let _guard = lock_native_provider_operations(state, &app);
     crate::mode::controller::settle_locked(state, &app)?;
-    if !crate::mode::current::is_proxy(&app) {
-        let current_binding = crate::mode::current::direct_provider(&state.db, &app)?
+    if crate::mode::current::is_proxy(&app) {
+        let is_stack = crate::mode::state::stack_mode(
+            &crate::live::engine::DeviceStore::for_device(),
+            app.as_str(),
+        )
+        .unwrap_or(false);
+        return Err(if is_stack {
+            AppError::localized(
+                "agy.account.blocked_by_proxy",
+                "Antigravity 当前处于聚合模式，请先退出聚合模式后再切换官方账号。",
+                "Antigravity is currently in aggregation mode. Exit aggregation mode before switching official accounts.",
+            )
+        } else {
+            AppError::localized(
+                "agy.account.blocked_by_proxy",
+                "Antigravity 当前处于路由模式，请先退出路由模式后再切换官方账号。",
+                "Antigravity is currently in routing mode. Exit routing mode before switching official accounts.",
+            )
+        });
+    }
+    let current = crate::mode::current::direct_provider(&state.db, &app)?;
+    let current_binding = current.as_ref().and_then(bound_account_id);
+    let gateway_enabled = agy_config::live_gateway_enabled();
+    if current_binding.as_deref() != Some(account_id) || gateway_enabled {
+        let mut providers = state
+            .db
+            .get_provider_rows(&app)?
+            .into_readable("切换 Antigravity 登录");
+        if let Some(target) = providers
+            .values()
+            .find(|provider| bound_account_id(provider).as_deref() == Some(account_id))
+        {
+            let provider_changed =
+                current.as_ref().map(|p| p.id.as_str()) != Some(target.id.as_str());
+            switch(state, Some(accounts), &target.id)?;
+            return Ok(provider_changed);
+        }
+        // 目标账号还没对应的官方卡，但当前直连的是第三方网关卡或 config.json 网关开着：
+        // 切回（必要时补建）未绑号原生官方卡以退掉网关，避免只换钥匙串却继续走第三方网关。
+        if current
             .as_ref()
-            .and_then(bound_account_id);
-        if current_binding.is_some_and(|id| id != account_id) {
-            let providers = state
-                .db
-                .get_provider_rows(&app)?
-                .into_readable("切换 Antigravity 登录");
-            if let Some(target) = providers
+            .is_some_and(|provider| !is_official(provider))
+            || gateway_enabled
+        {
+            if let Some(native) = providers
                 .values()
-                .find(|provider| bound_account_id(provider).as_deref() == Some(account_id))
+                .find(|provider| is_official(provider) && bound_account_id(provider).is_none())
+                .cloned()
             {
-                switch(state, Some(accounts), &target.id)?;
-                return Ok(true);
+                projection(&native)?;
+                tauri::async_runtime::block_on(accounts.switch_to(account_id))?;
+                let provider_changed =
+                    current.as_ref().map(|p| p.id.as_str()) != Some(native.id.as_str());
+                switch(state, None, &native.id)?;
+                return Ok(provider_changed);
             }
+            tauri::async_runtime::block_on(accounts.switch_to(account_id))?;
+            let native =
+                super::official_account_cards::native_login_card(&state.db, &app, &mut providers)?;
+            switch(state, None, &native.id)?;
+            return Ok(true);
         }
     }
     tauri::async_runtime::block_on(accounts.switch_to(account_id))?;

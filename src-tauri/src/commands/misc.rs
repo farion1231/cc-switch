@@ -296,7 +296,12 @@ static TOOLS: [ToolSpec; 17] = [
         " --ignore-scripts=false --include=optional \"--allow-scripts=@minimax-ai/code,better-sqlite3\"",
     ),
     ToolSpec::npm("kimi", "Kimi Code", "@moonshot-ai/kimi-code").official_update("upgrade --yes"),
-    ToolSpec::npm("dsh", "DeepSeek Harness", "@deepseek-ai/dsh").npm_install_args(" --engine-strict"),
+    // dsh 0.3.x 的运行时依赖（subprocess-local / koffi / node-pty / protobufjs）在
+    // install/postinstall 里准备原生模块；npm 新版默认拦截安装脚本，不放行会导致升级后
+    // dsh 无法正常运行。npm 10/11 上该参数无副作用。
+    ToolSpec::npm("dsh", "DeepSeek Harness", "@deepseek-ai/dsh").npm_install_args(
+        " --engine-strict --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs",
+    ),
     ToolSpec::not_on_npm("agy", "Antigravity CLI").official_update("update"),
     ToolSpec::npm("omp", "Oh My Pi", "@oh-my-pi/pi-coding-agent")
         .not_npm_installable()
@@ -614,7 +619,6 @@ pub async fn get_tool_installation_updates(
         return Ok(Vec::new());
     }
     let selected = tool.clone();
-    let check_selected = path.is_some();
     let installs = tokio::task::spawn_blocking(move || {
         enumerate_tool_installations_at(&selected, path.as_deref())
             .into_iter()
@@ -644,10 +648,7 @@ pub async fn get_tool_installation_updates(
             let client = &client;
             let tool = &tool;
             async move {
-                let latest_version = if include_latest.unwrap_or(true)
-                    && (check_selected || plan.is_some())
-                    && can_check_latest
-                {
+                let latest_version = if include_latest.unwrap_or(true) && can_check_latest {
                     latest_version_for_installation(
                         client,
                         tool,
@@ -661,36 +662,48 @@ pub async fn get_tool_installation_updates(
                 };
                 // The npm-family plan installs @latest. A newer prerelease shown by
                 // discovery does not authorize that plan to install stable.
-                let plan = plan
-                    .and_then(|plan| {
-                        if is_node_package_manager_source(&plan.source) && latest_version.is_some()
-                        {
-                            plan_selected_tool_update_for_version(
-                                tool,
-                                &install,
-                                latest_version.as_deref(),
-                            )
-                        } else {
-                            Some(plan)
-                        }
-                    })
-                    .filter(|plan| {
-                        !is_node_package_manager_source(&plan.source)
-                            || !latest_version
-                                .as_deref()
-                                .is_some_and(tool_version::version_is_prerelease)
-                    });
+                // A copy already on a prerelease may move to the exact newer
+                // prerelease: the unpinned plan was refused, so pin it here.
+                let pinned_prerelease =
+                    pinned_prerelease_update(install.version.as_deref(), latest_version.as_deref());
+                let plan = match plan {
+                    Some(plan)
+                        if !is_node_package_manager_source(&plan.source)
+                            || latest_version.is_none() =>
+                    {
+                        Some(plan)
+                    }
+                    Some(_) => plan_selected_tool_update_for_version(
+                        tool,
+                        &install,
+                        latest_version.as_deref(),
+                    ),
+                    None if pinned_prerelease => plan_selected_tool_update_for_version(
+                        tool,
+                        &install,
+                        latest_version.as_deref(),
+                    )
+                    .filter(|plan| is_node_package_manager_source(&plan.source)),
+                    None => None,
+                }
+                .filter(|plan| {
+                    !is_node_package_manager_source(&plan.source)
+                        || pinned_prerelease
+                        || !latest_version
+                            .as_deref()
+                            .is_some_and(tool_version::version_is_prerelease)
+                });
                 let update_blocked_by_node = match (
                     plan.as_ref(),
                     install.version.as_deref(),
                     latest_version.as_deref(),
                 ) {
                     (Some(plan), Some(current), Some(target))
-                        if plan.source == "npm"
+                        if matches!(plan.source.as_str(), "npm" | "pnpm")
                             && tool_version::compare_semver(current, target)
                                 == Some(std::cmp::Ordering::Less) =>
                     {
-                        tool_node_requirement::selected_npm_update_node_gap(
+                        tool_node_requirement::selected_node_update_node_gap(
                             client,
                             tool,
                             PathBuf::from(&install.path),
@@ -740,6 +753,15 @@ fn checked_tool_update_command(tool: &str, confirmed: &ToolUpdatePlan) -> Result
     let plan = matching_tool_update_plan(tool, &installs, confirmed).ok_or(
         "Installation changed since the update preview. Check installations and confirm again.",
     )?;
+    tool_node_requirement::check_codex_platform_package(&plan)?;
+    // 已确认计划的执行路径也要过全局 scoop 权限闸门（#10452 复核意见）：缺管理员权限时
+    // scoop 只打印 `You need admin rights...` 再 `exit 1`，而正式版 `scoop.cmd` 不传退出码
+    // （返回 0），靠退出码判不了——所以拼 batch 行、执行之前先拦。文案与另一条执行路径共用
+    // `scoop_global_update_denied`。
+    #[cfg(target_os = "windows")]
+    if let Some(error) = scoop_global_update_denied_for_path(&plan.path, process_elevated) {
+        return Err(error);
+    }
     #[cfg(target_os = "windows")]
     return Ok(format!(
         "@chcp 65001>nul\r\n@echo off\r\n{}\r\nexit /b %errorlevel%",
@@ -796,8 +818,11 @@ pub(super) fn app_has_direct_installer(tool: &str, method: &str, platform: &str)
 }
 
 /// Whether `tool` documents `channel` on `platform` in CC Switch's install catalog
-/// (`appInstallers.json` + `installCommands.ts`). Undocumented channels stay unmanaged
-/// and skip update checks/actions.
+/// (`appInstallers.json` + `installCommands.ts`). This only decides which directories to
+/// search and whether a channel CC Switch cannot update itself gets the Update Guide.
+/// Never use it to decide whether an installation can be updated: the catalog lists what
+/// we recommend, so gating on it silently hides updates for every channel it omits.
+/// `resolve_update_command` answers that.
 pub(super) fn tool_documents_install_channel(tool: &str, channel: &str, platform: &str) -> bool {
     match channel {
         "npm" => ["npm", "npm-legacy", "npm-modern"]
@@ -1693,6 +1718,20 @@ pub async fn run_tool_lifecycle_action(
                 #[cfg(target_os = "windows")]
                 if let Some(plan) = update_plan
                     .as_ref()
+                    .filter(|plan| plan.tool == "agy" && plan.source == "powershell")
+                {
+                    // Upstream `agy update` aborts the 300+ MB download after a fixed
+                    // ten-minute deadline; download the official binary ourselves instead.
+                    // checked_tool_update_command has just revalidated the exact copy.
+                    let curl = resolve_windows_curl()
+                        .ok_or("curl.exe is required to update Antigravity CLI.")?;
+                    let script = agy_update_windows_script(Path::new(&plan.path), &curl)
+                        .ok_or("Unsupported Windows architecture for Antigravity CLI updates.")?;
+                    return run_tool_lifecycle_powershell(&script, &progress);
+                }
+                #[cfg(target_os = "windows")]
+                if let Some(plan) = update_plan
+                    .as_ref()
                     .filter(|plan| plan.tool == "omp" && plan.source == "curl")
                 {
                     // checked_tool_update_command has just revalidated the exact copy.
@@ -1919,6 +1958,236 @@ fn apply_windows_system_proxy_env(cmd: &mut std::process::Command) {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn curlrc_sets_revocation_option(contents: &str) -> bool {
+    let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
+    contents.lines().any(|line| {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            return false;
+        }
+        let token = trimmed.strip_prefix("--").unwrap_or(trimmed);
+        let option = token
+            .split(|c: char| c.is_ascii_whitespace() || c == '=' || c == ':')
+            .next()
+            .unwrap_or("");
+        matches!(
+            option,
+            "ssl-revoke-best-effort"
+                | "no-ssl-revoke-best-effort"
+                | "ssl-no-revoke"
+                | "no-ssl-no-revoke"
+        )
+    })
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn push_dot_and_underscore_curlrc(candidates: &mut Vec<PathBuf>, dir: &Path) {
+    candidates.push(dir.join(".curlrc"));
+    candidates.push(dir.join("_curlrc"));
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn push_unique_dir(dirs: &mut Vec<PathBuf>, dir: PathBuf) {
+    if !dirs.iter().any(|existing| existing == &dir) {
+        dirs.push(dir);
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn scoop_shim_target_dir(shim_path: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(shim_path).ok()?;
+    let target = scoop_target_path_from_shim_text(&text)?;
+    let target_path = Path::new(&target);
+    let resolved = if target_path.is_absolute() {
+        target_path.to_path_buf()
+    } else {
+        shim_path.parent()?.join(target_path)
+    };
+    resolved
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(windows_shell_compatible_path)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn find_curl_exe_dirs_in_path(path_env: &str) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for dir in std::env::split_paths(path_env) {
+        if !dir.is_absolute() {
+            continue;
+        }
+        let candidate = dir.join("curl.exe");
+        if candidate.is_file() {
+            // Scoop 的 shim exe 会启动 `.shim` 指向的真身 `curl.exe`，真身读取的是
+            // 其自身所在目录的 `.curlrc`/`_curlrc`，因此真身目录必须排在 shim 目录前面。
+            if let Some(shim_dir) = scoop_shim_target_dir(&dir.join("curl.shim")) {
+                push_unique_dir(&mut dirs, shim_dir);
+            }
+            push_unique_dir(&mut dirs, dir.clone());
+            if let Ok(real) = candidate.canonicalize() {
+                if let Some(real_dir) = real.parent() {
+                    push_unique_dir(&mut dirs, windows_shell_compatible_path(real_dir));
+                }
+            }
+            break;
+        }
+    }
+    dirs
+}
+
+/// Match curl's Windows config lookup order (`tool_findfile.c`):
+/// `CURL_HOME` (`.curlrc`/`_curlrc`) → `XDG_CONFIG_HOME` (`curlrc`, no dot) →
+/// `HOME` → `USERPROFILE` → `APPDATA` → `USERPROFILE\Application Data` →
+/// `HOME\.config\curlrc` (when `XDG_CONFIG_HOME` is unset) → `curl.exe` directory.
+#[cfg(any(target_os = "windows", test))]
+fn build_windows_curlrc_candidates(
+    curl_home: Option<&Path>,
+    xdg_config_home: Option<&Path>,
+    home: Option<&Path>,
+    userprofile: Option<&Path>,
+    appdata: Option<&Path>,
+    curl_exe_dirs: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(dir) = curl_home {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    if let Some(dir) = xdg_config_home {
+        candidates.push(dir.join("curlrc"));
+    }
+    if let Some(dir) = home {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    if let Some(dir) = userprofile {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    if let Some(dir) = appdata {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    if let Some(dir) = userprofile {
+        push_dot_and_underscore_curlrc(&mut candidates, &dir.join("Application Data"));
+    }
+    if xdg_config_home.is_none() {
+        if let Some(dir) = home {
+            candidates.push(dir.join(".config").join("curlrc"));
+        }
+    }
+    for dir in curl_exe_dirs {
+        push_dot_and_underscore_curlrc(&mut candidates, dir);
+    }
+    candidates
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn find_existing_windows_curlrc(candidates: &[PathBuf]) -> Option<PathBuf> {
+    candidates.iter().find(|path| path.is_file()).cloned()
+}
+
+/// Build a temporary `CURL_HOME` config enabling `ssl-revoke-best-effort` so Windows
+/// `curl.exe` (Schannel) does not fail with `CRYPT_E_REVOCATION_OFFLINE` when CRL/OCSP
+/// endpoints are unreachable behind a proxy or firewall. Preserves any existing user
+/// curlrc and backs off if the user already configured revocation behavior or if the
+/// existing file cannot be read.
+#[cfg(any(target_os = "windows", test))]
+fn prepare_windows_curl_home(script_dir: &Path, candidates: &[PathBuf]) -> Option<PathBuf> {
+    let content = if let Some(existing) = find_existing_windows_curlrc(candidates) {
+        let raw = std::fs::read_to_string(&existing).ok()?;
+        let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+        if curlrc_sets_revocation_option(raw) {
+            return None;
+        }
+        if raw.is_empty() {
+            "ssl-revoke-best-effort\n".to_string()
+        } else if raw.ends_with('\n') {
+            format!("{raw}ssl-revoke-best-effort\n")
+        } else {
+            format!("{raw}\nssl-revoke-best-effort\n")
+        }
+    } else {
+        "ssl-revoke-best-effort\n".to_string()
+    };
+
+    for name in ["_curlrc", ".curlrc"] {
+        std::fs::write(script_dir.join(name), content.as_bytes()).ok()?;
+    }
+    Some(script_dir.to_path_buf())
+}
+
+#[cfg(target_os = "windows")]
+fn windows_curlrc_candidates(effective_path: &str) -> Vec<PathBuf> {
+    let env_dir = |key: &str| {
+        std::env::var_os(key)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let curl_home = env_dir("CURL_HOME");
+    let xdg_config_home = env_dir("XDG_CONFIG_HOME");
+    let home = env_dir("HOME");
+    let userprofile = env_dir("USERPROFILE");
+    let appdata = env_dir("APPDATA");
+    let mut curl_exe_dirs = find_curl_exe_dirs_in_path(effective_path);
+    if curl_exe_dirs.is_empty() {
+        let system32 = windows_system32_dir();
+        if system32.join("curl.exe").is_file() {
+            curl_exe_dirs.push(system32);
+        }
+    }
+    build_windows_curlrc_candidates(
+        curl_home.as_deref(),
+        xdg_config_home.as_deref(),
+        home.as_deref(),
+        userprofile.as_deref(),
+        appdata.as_deref(),
+        &curl_exe_dirs,
+    )
+}
+
+/// Windows `curl.exe` resolves `CURL_HOME` via ANSI file APIs and fails to open `_curlrc`
+/// when `CURL_HOME` contains non-ASCII characters (such as localized user profile names).
+/// Convert non-ASCII paths to their 8.3 short path when available.
+#[cfg(target_os = "windows")]
+fn windows_curl_home_path(path: &Path) -> PathBuf {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+
+    let compatible = windows_shell_compatible_path(path);
+    if compatible.to_string_lossy().is_ascii() {
+        return compatible;
+    }
+    let wide: Vec<u16> = compatible
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let needed = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
+    if needed == 0 {
+        return compatible;
+    }
+    let mut buf = vec![0u16; needed as usize];
+    let written = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), needed) };
+    if written == 0 || written >= needed {
+        return compatible;
+    }
+    PathBuf::from(std::ffi::OsString::from_wide(&buf[..written as usize]))
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_curl_revocation_env(
+    cmd: &mut std::process::Command,
+    script_dir: &Path,
+    effective_path: &str,
+) {
+    let resolved_home = windows_curl_home_path(script_dir);
+    if !resolved_home.to_string_lossy().is_ascii() {
+        return;
+    }
+    let candidates = windows_curlrc_candidates(effective_path);
+    if prepare_windows_curl_home(script_dir, &candidates).is_some() {
+        cmd.env("CURL_HOME", resolved_home);
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn apply_windows_git_bash_env(cmd: &mut std::process::Command, effective_path: &str) {
     if std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").is_some_and(|v| !v.is_empty()) {
@@ -1951,9 +2220,53 @@ fn run_tool_lifecycle_silently(
     crate::services::claude_account::login::apply_global_proxy_env(&mut command);
     apply_windows_system_proxy_env(&mut command);
     apply_windows_git_bash_env(&mut command, &effective_path);
+    apply_windows_curl_revocation_env(&mut command, script_dir.path(), &effective_path);
     let output = tool_lifecycle_progress::run_with_progress(command, progress);
 
     finish_lifecycle_output(&output.map_err(|e| format!("启动安装进程失败: {e}"))?)
+}
+
+/// 静默执行一段 PowerShell 脚本：写成带 BOM 的 UTF-16LE `.ps1` 文件后用 `-File` 运行，
+/// 避免大段脚本受 cmd.exe 8191 字符命令行长度限制。脚本文件放在自动清理的临时目录里。
+#[cfg(target_os = "windows")]
+fn run_tool_lifecycle_powershell(
+    script: &str,
+    progress: &ToolLifecycleProgress,
+) -> Result<(), String> {
+    let script_dir = tempfile::Builder::new()
+        .prefix("cc_switch_lifecycle_")
+        .tempdir()
+        .map_err(|e| format!("创建脚本目录失败: {e}"))?;
+    let ps_file = script_dir.path().join("tool_update.ps1");
+    let mut bytes = Vec::with_capacity(2 + script.len() * 2);
+    bytes.extend_from_slice(&[0xFF, 0xFE]);
+    for unit in script.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    std::fs::write(&ps_file, bytes).map_err(|e| format!("写入脚本文件失败: {e}"))?;
+
+    let effective_path = effective_path_string();
+    let powershell = resolve_windows_powershell().ok_or("PowerShell is not available.")?;
+    let mut command = std::process::Command::new(powershell);
+    command
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(windows_shell_compatible_path(&ps_file))
+        .env("PATH", &effective_path)
+        .env("NoDefaultCurrentDirectoryInExePath", "1")
+        .current_dir(script_dir.path())
+        .creation_flags(CREATE_NO_WINDOW);
+    crate::services::claude_account::login::apply_global_proxy_env(&mut command);
+    apply_windows_system_proxy_env(&mut command);
+    apply_windows_curl_revocation_env(&mut command, script_dir.path(), &effective_path);
+    let output = tool_lifecycle_progress::run_with_progress(command, progress);
+
+    finish_lifecycle_output(&output.map_err(|e| format!("启动升级进程失败: {e}"))?)
 }
 
 #[cfg(target_os = "windows")]
@@ -1983,16 +2296,8 @@ fn windows_lifecycle_command(bat_file: &Path, effective_path: &str) -> std::proc
     command
 }
 
-/// Windows PowerShell 5.1 writes `#< CLIXML` to piped stderr whenever `-EncodedCommand` runs.
-/// Extract `<S S="Error">` lines as plain text; return `Some("")` if the CLIXML contains only
-/// progress/information records so `finish_lifecycle_output` can fall back to stdout.
-fn clean_powershell_clixml(raw: &str) -> Option<String> {
-    let trimmed = raw.trim_start();
-    if !trimmed.starts_with("#< CLIXML") {
-        return None;
-    }
-    let mut decoded = String::new();
-    let mut rest = trimmed;
+fn decode_clixml_error_segments(xml: &str, out: &mut Vec<String>) {
+    let mut rest = xml;
     while let Some(start) = rest.find("<S S=\"Error\">") {
         let after_open = &rest[start + "<S S=\"Error\">".len()..];
         let Some(end) = after_open.find("</S>") else {
@@ -2007,13 +2312,51 @@ fn clean_powershell_clixml(raw: &str) -> Option<String> {
             .replace("&quot;", "\"")
             .replace("&apos;", "'")
             .replace("&amp;", "&");
-        if !decoded.is_empty() && !decoded.ends_with('\n') && !segment.starts_with('\n') {
-            decoded.push('\n');
+        let trimmed = segment.trim_matches(['\r', '\n']);
+        if !trimmed.is_empty() {
+            out.push(trimmed.to_string());
         }
-        decoded.push_str(&segment);
         rest = &after_open[end + "</S>".len()..];
     }
-    Some(decoded.trim().to_string())
+}
+
+fn push_non_clixml_lines(plain: &str, out: &mut Vec<String>) {
+    for line in plain.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed == "#< CLIXML" {
+            continue;
+        }
+        out.push(line.trim_end_matches('\r').to_string());
+    }
+}
+
+/// Windows PowerShell 5.1 writes `#< CLIXML` and `<Objs ...>...</Objs>` envelopes to piped
+/// stderr whenever `-EncodedCommand` runs. Native child processes (such as `curl.exe`) and
+/// `[Console]::Error.WriteLine` still write plain text outside those `<Objs>` envelopes.
+/// Strip the CLIXML markers and progress/information/warning envelopes while preserving both
+/// plain-text stderr lines and `<S S="Error">` records; return `Some("")` if stderr contained
+/// only CLIXML noise so `finish_lifecycle_output` can fall back to stdout.
+fn clean_powershell_clixml(raw: &str) -> Option<String> {
+    if !raw.contains("#< CLIXML") {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let mut rest = raw;
+    while let Some(start) = rest.find("<Objs ") {
+        push_non_clixml_lines(&rest[..start], &mut parts);
+        let xml_rest = &rest[start..];
+        if let Some(end) = xml_rest.find("</Objs>") {
+            let block = &xml_rest[..end + "</Objs>".len()];
+            decode_clixml_error_segments(block, &mut parts);
+            rest = &xml_rest[end + "</Objs>".len()..];
+        } else {
+            decode_clixml_error_segments(xml_rest, &mut parts);
+            rest = "";
+            break;
+        }
+    }
+    push_non_clixml_lines(rest, &mut parts);
+    Some(parts.join("\n").trim().to_string())
 }
 
 fn is_generic_installer_failure(stderr: &str) -> bool {
@@ -2030,8 +2373,8 @@ fn finish_lifecycle_output(output: &std::process::Output) -> Result<(), String> 
     if output.status.success() {
         return Ok(());
     }
-    let stderr = decode_command_output(&output.stderr);
-    let stdout = decode_command_output(&output.stdout);
+    let stderr = collapse_progress_updates(&decode_command_output(&output.stderr));
+    let stdout = collapse_progress_updates(&decode_command_output(&output.stdout));
     let cleaned_stderr = clean_powershell_clixml(&stderr);
     let stderr_text = cleaned_stderr.as_deref().unwrap_or(stderr.as_str()).trim();
     let stdout_text = stdout.trim();
@@ -2097,6 +2440,20 @@ fn last_lines(text: &str, n: usize) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.len().saturating_sub(n);
     lines[start..].join("\n")
+}
+
+/// curl `--progress-bar` 等原地刷新输出用 `\r` 覆盖同一行，但 `last_lines` 只按 `\n`
+/// 分行；失败时整段进度条会被当成一行塞进错误提示。这里把每行收敛到最后一次 `\r`
+/// 之后的内容（保留普通 `\r\n` 行尾语义），原始进度事件已在 `read_lines` 中按 `\r` 上报，
+/// 不受影响。
+fn collapse_progress_updates(text: &str) -> String {
+    text.split('\n')
+        .map(|line| {
+            let line = line.trim_end_matches('\r');
+            line.rsplit('\r').next().unwrap_or(line)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn version_probe_error(detail: &str) -> String {
@@ -2888,6 +3245,20 @@ pub async fn set_window_theme(window: tauri::Window, theme: String) -> Result<()
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dsh_install_command_allows_runtime_dependency_scripts() {
+        let command = super::tool_spec("dsh")
+            .npm_install_command()
+            .expect("dsh should have an npm install command");
+        assert!(command.contains("--engine-strict"), "{command}");
+        assert!(
+            command.contains(
+                "--allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs"
+            ),
+            "{command}"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     #[serial_test::serial]
@@ -3864,6 +4235,245 @@ mod tests {
             finish_lifecycle_output(&generic_wrapper).unwrap_err(),
             "line 1\nnetwork timeout reaching downloads.claude.ai\nInstallation failed (exit code 1)"
         );
+
+        let mixed_plain_and_clixml = concat!(
+            "#< CLIXML\r\n",
+            "curl: (35) schannel: next InitializeSecurityContext failed: CRYPT_E_REVOCATION_OFFLINE\r\n",
+            "error: Node.js archive download failed validation.\r\n",
+            "<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\">",
+            "<Obj S=\"progress\"><PR N=\"Record\"><AV>Preparing</AV></PR></Obj>",
+            "<S S=\"warning\">Node.js archive download failed (attempt 1/3)</S>",
+            "</Objs>\r\n",
+            "MiniMax Code installation failed.\r\n"
+        );
+        let mixed_output = Output {
+            status: failed_status,
+            stdout: b"==> Downloading https://nodejs.org/dist/v22.19.0/node-v22.19.0-win-x64.zip\n"
+                .to_vec(),
+            stderr: mixed_plain_and_clixml.as_bytes().to_vec(),
+        };
+        let mixed_err = finish_lifecycle_output(&mixed_output).unwrap_err();
+        assert!(!mixed_err.contains("#< CLIXML"), "{mixed_err}");
+        assert!(!mixed_err.contains("<Objs"), "{mixed_err}");
+        assert!(!mixed_err.contains("attempt 1/3"), "{mixed_err}");
+        assert!(
+            mixed_err.contains("CRYPT_E_REVOCATION_OFFLINE"),
+            "{mixed_err}"
+        );
+        assert!(
+            mixed_err.contains("error: Node.js archive download failed validation."),
+            "{mixed_err}"
+        );
+        assert!(
+            mixed_err.contains("MiniMax Code installation failed."),
+            "{mixed_err}"
+        );
+
+        let plain_before_clixml = concat!(
+            "native stderr before marker\n",
+            "#< CLIXML\n",
+            "<Objs Version=\"1.1.0.1\"><S S=\"Error\">script error_x000D__x000A_</S></Objs>\n"
+        );
+        let pre_marker_output = Output {
+            status: failed_status,
+            stdout: Vec::new(),
+            stderr: plain_before_clixml.as_bytes().to_vec(),
+        };
+        assert_eq!(
+            finish_lifecycle_output(&pre_marker_output).unwrap_err(),
+            "native stderr before marker\nscript error"
+        );
+    }
+
+    #[test]
+    fn finish_lifecycle_output_collapses_curl_progress_updates() {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
+        use std::process::Output;
+
+        let frames = (1..=5000)
+            .map(|i| format!("### {i}%"))
+            .collect::<Vec<_>>()
+            .join("\r");
+        let stderr = format!("{frames}\r\ncurl: (28) Operation timed out\n");
+        let output = Output {
+            status: std::process::ExitStatus::from_raw(1),
+            stdout: Vec::new(),
+            stderr: stderr.into_bytes(),
+        };
+        let err = finish_lifecycle_output(&output).unwrap_err();
+        assert_eq!(err, "### 5000%\ncurl: (28) Operation timed out");
+    }
+
+    #[test]
+    fn windows_curl_revocation_config_preserves_user_curlrc_and_respects_explicit_choice() {
+        assert!(!curlrc_sets_revocation_option(
+            "# ssl-no-revoke\nproxy = http://127.0.0.1:7890\n"
+        ));
+        assert!(curlrc_sets_revocation_option("ssl-revoke-best-effort\n"));
+        assert!(curlrc_sets_revocation_option(
+            "  --no-ssl-revoke-best-effort\n"
+        ));
+        assert!(curlrc_sets_revocation_option("ssl-no-revoke\n"));
+        assert!(curlrc_sets_revocation_option("--no-ssl-no-revoke\n"));
+        assert!(curlrc_sets_revocation_option("\u{feff}ssl-no-revoke\n"));
+
+        let root = tempfile::tempdir().unwrap();
+        let empty_home = root.path().join("empty_home");
+        let script_dir = root.path().join("script_fresh");
+        std::fs::create_dir_all(&empty_home).unwrap();
+        std::fs::create_dir_all(&script_dir).unwrap();
+        let empty_candidates =
+            build_windows_curlrc_candidates(None, None, None, Some(&empty_home), None, &[]);
+        assert_eq!(
+            prepare_windows_curl_home(&script_dir, &empty_candidates),
+            Some(script_dir.clone())
+        );
+        assert_eq!(
+            std::fs::read_to_string(script_dir.join("_curlrc")).unwrap(),
+            "ssl-revoke-best-effort\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(script_dir.join(".curlrc")).unwrap(),
+            "ssl-revoke-best-effort\n"
+        );
+
+        let user_home = root.path().join("user_home");
+        let script_merge = root.path().join("script_merge");
+        std::fs::create_dir_all(&user_home).unwrap();
+        std::fs::create_dir_all(&script_merge).unwrap();
+        std::fs::write(
+            user_home.join("_curlrc"),
+            "\u{feff}# custom\nconnect-timeout = 20",
+        )
+        .unwrap();
+        let user_candidates =
+            build_windows_curlrc_candidates(None, None, None, Some(&user_home), None, &[]);
+        assert_eq!(
+            prepare_windows_curl_home(&script_merge, &user_candidates),
+            Some(script_merge.clone())
+        );
+        assert_eq!(
+            std::fs::read_to_string(script_merge.join("_curlrc")).unwrap(),
+            "# custom\nconnect-timeout = 20\nssl-revoke-best-effort\n"
+        );
+
+        // XDG_CONFIG_HOME uses `curlrc` without a leading dot (not `.curlrc` / `_curlrc`).
+        let xdg_dir = root.path().join("xdg");
+        let script_xdg = root.path().join("script_xdg");
+        std::fs::create_dir_all(&xdg_dir).unwrap();
+        std::fs::create_dir_all(&script_xdg).unwrap();
+        std::fs::write(xdg_dir.join(".curlrc"), "proxy = http://ignored:1\n").unwrap();
+        std::fs::write(xdg_dir.join("_curlrc"), "proxy = http://ignored:2\n").unwrap();
+        let xdg_candidates =
+            build_windows_curlrc_candidates(None, Some(&xdg_dir), None, None, None, &[]);
+        assert_eq!(find_existing_windows_curlrc(&xdg_candidates), None);
+        std::fs::write(xdg_dir.join("curlrc"), "proxy = http://127.0.0.1:7890\n").unwrap();
+        assert_eq!(
+            prepare_windows_curl_home(&script_xdg, &xdg_candidates),
+            Some(script_xdg.clone())
+        );
+        assert_eq!(
+            std::fs::read_to_string(script_xdg.join("_curlrc")).unwrap(),
+            "proxy = http://127.0.0.1:7890\nssl-revoke-best-effort\n"
+        );
+
+        // When XDG_CONFIG_HOME is unset, `HOME/.config/curlrc` is checked after `USERPROFILE`.
+        let home_dir = root.path().join("home");
+        let up_dir = root.path().join("userprofile");
+        std::fs::create_dir_all(home_dir.join(".config")).unwrap();
+        std::fs::create_dir_all(&up_dir).unwrap();
+        std::fs::write(
+            home_dir.join(".config").join("curlrc"),
+            "proxy = http://home-cfg\n",
+        )
+        .unwrap();
+        let home_cfg_candidates =
+            build_windows_curlrc_candidates(None, None, Some(&home_dir), Some(&up_dir), None, &[]);
+        assert_eq!(
+            find_existing_windows_curlrc(&home_cfg_candidates),
+            Some(home_dir.join(".config").join("curlrc"))
+        );
+        std::fs::write(up_dir.join("_curlrc"), "proxy = http://up\n").unwrap();
+        assert_eq!(
+            find_existing_windows_curlrc(&home_cfg_candidates),
+            Some(up_dir.join("_curlrc"))
+        );
+
+        // Directory containing `curl.exe` on PATH is checked last for `.curlrc` / `_curlrc`,
+        // skipping relative/empty PATH entries and following a Scoop `curl.shim` target dir.
+        let curl_bin = root.path().join("curl_bin");
+        let script_exe = root.path().join("script_exe");
+        std::fs::create_dir_all(&curl_bin).unwrap();
+        std::fs::create_dir_all(&script_exe).unwrap();
+        std::fs::write(curl_bin.join("curl.exe"), b"").unwrap();
+        std::fs::write(curl_bin.join("_curlrc"), "proxy = http://127.0.0.1:9999\n").unwrap();
+        let path_env = std::env::join_paths([Path::new(""), Path::new("."), &curl_bin]).unwrap();
+        let exe_dirs = find_curl_exe_dirs_in_path(&path_env.to_string_lossy());
+        let exe_candidates =
+            build_windows_curlrc_candidates(None, None, None, None, None, &exe_dirs);
+        assert_eq!(
+            prepare_windows_curl_home(&script_exe, &exe_candidates),
+            Some(script_exe.clone())
+        );
+        assert_eq!(
+            std::fs::read_to_string(script_exe.join("_curlrc")).unwrap(),
+            "proxy = http://127.0.0.1:9999\nssl-revoke-best-effort\n"
+        );
+
+        let scoop_shims = root.path().join("scoop_shims");
+        let scoop_real = root.path().join("scoop_curl_bin");
+        std::fs::create_dir_all(&scoop_shims).unwrap();
+        std::fs::create_dir_all(&scoop_real).unwrap();
+        std::fs::write(scoop_shims.join("curl.exe"), b"").unwrap();
+        // UTF-8 BOM in curl.shim (old Scoop / PowerShell 5.1 Set-Content) must still parse,
+        // and the real Scoop curl dir must take priority over the shim dir when both have curlrc.
+        std::fs::write(
+            scoop_shims.join("curl.shim"),
+            format!(
+                "\u{feff}path = \"{}\"\r\n",
+                scoop_real.join("curl.exe").display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(scoop_shims.join("_curlrc"), "proxy = http://shim-dir\n").unwrap();
+        std::fs::write(scoop_real.join("_curlrc"), "proxy = http://scoop-curl\n").unwrap();
+        let scoop_path = std::env::join_paths([&scoop_shims]).unwrap();
+        let scoop_dirs = find_curl_exe_dirs_in_path(&scoop_path.to_string_lossy());
+        assert_eq!(scoop_dirs.first(), Some(&scoop_real));
+        let scoop_candidates =
+            build_windows_curlrc_candidates(None, None, None, None, None, &scoop_dirs);
+        assert_eq!(
+            find_existing_windows_curlrc(&scoop_candidates),
+            Some(scoop_real.join("_curlrc"))
+        );
+
+        let explicit_home = root.path().join("explicit_home");
+        let script_skip = root.path().join("script_skip");
+        std::fs::create_dir_all(&explicit_home).unwrap();
+        std::fs::create_dir_all(&script_skip).unwrap();
+        std::fs::write(explicit_home.join(".curlrc"), "no-ssl-revoke-best-effort\n").unwrap();
+        let explicit_candidates =
+            build_windows_curlrc_candidates(Some(&explicit_home), None, None, None, None, &[]);
+        assert_eq!(
+            prepare_windows_curl_home(&script_skip, &explicit_candidates),
+            None
+        );
+        assert!(!script_skip.join("_curlrc").exists());
+
+        #[cfg(target_os = "windows")]
+        {
+            let unicode_dir = root.path().join("cc_switch_测试_curl");
+            std::fs::create_dir_all(&unicode_dir).unwrap();
+            let resolved = windows_curl_home_path(&unicode_dir);
+            assert!(resolved.is_dir(), "{resolved:?}");
+            assert_eq!(
+                resolved.canonicalize().unwrap(),
+                unicode_dir.canonicalize().unwrap()
+            );
+        }
     }
 
     #[test]

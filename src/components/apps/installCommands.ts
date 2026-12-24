@@ -332,6 +332,13 @@ const channels: Record<InstallApp, PlatformChannels> = {
       packageChannel("dsh", "bun", "Bun"),
       command("npx (Web UI)", "npx @deepseek-ai/dsh web", "npxWebUi"),
       guide(
+        "DeepSeek Harness Desktop",
+        "https://www.deepseek.com/en/harness/",
+        {
+          destination: "download",
+        },
+      ),
+      guide(
         "From source",
         "https://github.com/deepseek-ai/deepseek-harness#run-from-source",
         { labelKey: "runFromSource" },

@@ -3993,6 +3993,28 @@ fn test_hydrogen_orchestrator_pricing_preserves_exact_overrides() -> Result<(), 
 }
 
 #[test]
+fn test_helium_tiered_subagent_ids_use_base_price() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = lock_conn!(db.conn);
+    let base = find_model_pricing_row(&conn, "gemini-helium")?;
+    assert!(base.is_some());
+    for model in [
+        "gemini-helium-tiered",
+        "gemini-helium-tiered-xhigh",
+        "google/gemini-helium-tiered-high",
+    ] {
+        assert_eq!(find_model_pricing_row(&conn, model)?, base, "{model}");
+    }
+    // Only the exact tiered ID falls back, not arbitrary suffixes.
+    assert!(find_model_pricing_row(&conn, "gemini-helium-tiered-preview")?.is_none());
+    assert_eq!(
+        reasoning_tier_merge_targets("gemini-helium-tiered-xhigh"),
+        vec!["gemini-helium", "gemini-helium-tiered"]
+    );
+    Ok(())
+}
+
+#[test]
 fn test_hydrogen_tiered_pricing_preserves_exact_overrides() -> Result<(), AppError> {
     let db = Database::memory()?;
     let conn = lock_conn!(db.conn);

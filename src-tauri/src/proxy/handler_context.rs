@@ -53,6 +53,8 @@ pub struct RequestContext {
     pub(crate) route_revision: u64,
     /// 请求中的模型名称
     pub request_model: String,
+    /// 客户端显式请求的思考强度；缺省时不推断。
+    pub reasoning_effort: Option<String>,
     /// 实际发往上游的模型名（路由接管/模型映射后的真值，forward 成功后回填）。
     ///
     /// usage 归因的兜底顺序：上游响应回显 → outbound_model → request_model。
@@ -64,7 +66,7 @@ pub struct RequestContext {
     pub tag: &'static str,
     /// 应用类型字符串（如 "claude"、"codex"、"gemini"）
     pub app_type_str: &'static str,
-    /// 应用类型（预留，目前通过 app_type_str 使用）
+    /// 应用类型
     pub app_type: AppType,
     /// Session ID（从客户端请求提取或新生成）
     pub session_id: String,
@@ -250,6 +252,7 @@ impl RequestContext {
             current_provider_id,
             route_revision,
             request_model,
+            reasoning_effort: super::usage::reasoning::reasoning_effort(body),
             outbound_model: None,
             requested_fast: app_type_str == "codex"
                 && super::usage::codex_pricing::fast_tier(body).unwrap_or(false),

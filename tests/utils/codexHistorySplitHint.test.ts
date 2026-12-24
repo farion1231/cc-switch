@@ -14,6 +14,8 @@ vi.mock("@/lib/toast", () => ({
     success: (...args: unknown[]) => successMock(...args),
     error: (...args: unknown[]) => errorMock(...args),
   },
+  showScopedSuccess: (_scope: string, ...args: unknown[]) =>
+    successMock(...args),
 }));
 
 const t = ((key: string, options?: Record<string, unknown>) =>

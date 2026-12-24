@@ -8,7 +8,7 @@ impl RequestForwarder {
     /// response headers (first-byte timeout); the body is left to the stream
     /// processor's idle timeout.
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn send_upstream(
+    pub(super) async fn send_once(
         &self,
         url: &str,
         target_for_log: &str,
@@ -64,8 +64,8 @@ impl RequestForwarder {
 
         // 发送请求
         Ok(if is_socks_proxy || !preserve_exact_header_case {
-            // OpenAI / Copilot / Codex 类后端不依赖原始 header 大小写；走 reqwest
-            // 连接池，避免 raw TCP/TLS path 每次请求都重新握手。SOCKS5 也只能走 reqwest。
+            // 不需要保留原始 header 大小写时优先走 reqwest 连接池（具备 HTTP/2、系统代理探测
+            // 等完整客户端能力，无需绕经保序/保大小写的 hyper raw 通道）；SOCKS5 也只能走 reqwest。
             log::debug!(
                 "[Forwarder] Using pooled reqwest client (preserve_exact_header_case={preserve_exact_header_case}, socks_proxy={is_socks_proxy})"
             );
