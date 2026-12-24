@@ -13,14 +13,24 @@
 //! database/
 //! ├── mod.rs        - Database 结构体 + 初始化
 //! ├── schema.rs     - 表结构定义 + Schema 迁移
-//! ├── backup.rs     - SQL 导入导出 + 快照备份
+//! ├── backup.rs     - SQL 导入导出 + 快照备份入口（子模块位于 backup/）
 //! ├── migration.rs  - JSON → SQLite 数据迁移
+//! ├── read_cache.rs - 只读查询缓存
+//! ├── tests.rs      - 数据库单元测试
 //! └── dao/          - 数据访问对象
-//!     ├── providers.rs
+//!     ├── custom_icons.rs
+//!     ├── failover.rs
 //!     ├── mcp.rs
+//!     ├── profiles.rs
 //!     ├── prompts.rs
+//!     ├── providers.rs
+//!     ├── providers_seed.rs
+//!     ├── proxy.rs
+//!     ├── settings.rs
 //!     ├── skills.rs
-//!     └── settings.rs
+//!     ├── stream_check.rs
+//!     ├── universal_providers.rs
+//!     └── usage_rollup.rs
 //! ```
 
 pub(crate) mod backup;
@@ -32,11 +42,14 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) use dao::providers_seed::is_official_account_card_id;
+
 // DAO 类型导出供外部使用
 pub use dao::custom_icons::{CustomIconEntry, CUSTOM_ICONS_KEY};
 pub(crate) use dao::providers_seed::{
-    is_official_seed_id, CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID, CODEX_OFFICIAL_PROVIDER_ID,
-    GROKBUILD_OFFICIAL_PROVIDER_ID,
+    is_official_seed_id, official_seed_for_app, CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID,
+    CODEX_OFFICIAL_PROVIDER_ID, GROKBUILD_OFFICIAL_PROVIDER_ID, OFFICIAL_ACCOUNT_CARD_INFIX,
 };
 pub(crate) use dao::proxy::{PRICING_SOURCE_REQUEST, PRICING_SOURCE_RESPONSE};
 pub use dao::FailoverQueueItem;
@@ -230,6 +243,16 @@ impl Database {
             return Err(AppError::Database("WAL checkpoint is busy".into()));
         }
         Ok(())
+    }
+
+    /// 释放 SQLite 页缓存里不再活跃的冷页（如全量扫描、定期维护或进入轻量模式后），
+    /// 避免 16 MiB 页缓存常驻物理内存。热路径配置读写已有 `ProxyReadCache` 兜底。
+    pub fn shrink_memory(&self) {
+        if let Ok(conn) = lock_recovering(&self.conn) {
+            if let Err(e) = conn.execute_batch("PRAGMA shrink_memory;") {
+                log::debug!("PRAGMA shrink_memory 失败: {e}");
+            }
+        }
     }
 
     /// 初始化数据库连接并创建表

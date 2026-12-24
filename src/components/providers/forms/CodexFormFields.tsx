@@ -1,10 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -54,7 +56,6 @@ import {
   Trash2,
 } from "lucide-react";
 import EndpointSpeedTest from "./EndpointSpeedTest";
-import { CodexOAuthSection } from "./CodexOAuthSection";
 import { CopilotAuthSection } from "./CopilotAuthSection";
 import {
   ApiKeySection,
@@ -63,6 +64,7 @@ import {
   FullUrlToggle,
   GptContextWindowHint,
   ModelDropdown,
+  TokenLimitInput,
   type DirectModeFormatNotice,
 } from "./shared";
 import {
@@ -93,7 +95,12 @@ import {
   type FetchedModelSelection,
 } from "./FetchedModelPicker";
 import { LocalProxyRequestOverridesField } from "./LocalProxyRequestOverridesField";
+import {
+  UpstreamStreamModeField,
+  type UpstreamStreamModeChoice,
+} from "./UpstreamStreamModeField";
 import { BillingMultiplierField } from "./BillingMultiplierField";
+import { PeakPricingField } from "./PeakPricingField";
 import { cn } from "@/lib/utils";
 import { useCommittableRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
@@ -171,19 +178,7 @@ interface CodexFormFieldsProps {
   websiteUrl: string;
   isPartner?: boolean;
   partnerPromotionKey?: string;
-  isCodexOauthPreset?: boolean;
-  selectedCodexAccountId?: string | null;
-  onCodexAccountSelect?: (accountId: string | null) => void;
-  onCodexAuthSelectionConfirmed?: () => void;
-  onCodexAuthSelectionInvalidated?: () => void;
   onManageAuthAccounts?: (target: ManagedAuthProvider) => void;
-  codexOauthSelectionLabel?: string;
-  codexOauthNoneOptionLabel?: string;
-  codexOauthNoneOptionDescription?: string;
-  codexOauthAllowUnboundSelection?: boolean;
-  codexOauthAllowUnboundSelectionWithoutStatus?: boolean;
-  codexOauthNativeLoginOnly?: boolean;
-  codexOauthRequireExplicitSelection?: boolean;
 
   // Base URL
   shouldShowSpeedTest: boolean;
@@ -250,10 +245,16 @@ interface CodexFormFieldsProps {
   /** 供应商费用倍率；不传 onBillingMultiplierChange 时不显示（官方卡等）。 */
   billingMultiplier?: string;
   onBillingMultiplierChange?: (value: string) => void;
+  /** DeepSeek 峰谷计价；不传 onPeakPricingChange 就不显示 */
+  peakPricing?: boolean;
+  onPeakPricingChange?: (value: boolean | undefined) => void;
   localProxyHeadersOverride: string;
   onLocalProxyHeadersOverrideChange: (value: string) => void;
   localProxyBodyOverride: string;
   onLocalProxyBodyOverrideChange: (value: string) => void;
+  /** 不传则不显示「上游流式」（官方卡等不走这层的场景）。 */
+  upstreamStreamMode?: UpstreamStreamModeChoice;
+  onUpstreamStreamModeChange?: (value: UpstreamStreamModeChoice) => void;
 
   /**
    * 布局：`classic` 是直连 / 路由用的完整表单；`stack` 是 Stack 模式的简化面板（连接 +
@@ -262,6 +263,17 @@ interface CodexFormFieldsProps {
   variant?: "classic" | "stack";
   /** 应用实际在直连时传：选了要靠路由转换的格式就在格式下面提示后果。 */
   directModeFormatNotice?: DirectModeFormatNotice;
+
+  /** 保存校验（`useFormIssues`）：字段现在该显示的红字 */
+  errorFor?: (field: string) => string | undefined;
+  /** 凭据写在别处（Grok Build 的 `env_key`）时传 false，不标必填 */
+  apiKeyRequired?: boolean;
+  actionsRef?: Ref<CodexFormFieldsActions>;
+}
+
+export interface CodexFormFieldsActions {
+  /** 展开「高级选项」，好聚焦里面出错的字段 */
+  expandAdvanced: () => void;
 }
 
 type CodexCatalogRow = CodexCatalogModel & { rowId: string };
@@ -291,6 +303,18 @@ function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
       ? { defaultReasoningLevel: seed.defaultReasoningLevel }
       : {}),
   };
+}
+
+// 行换了模型 ID：上一个模型的图片输入声明（界面上看不到也改不了）不再算数。去掉后由后端
+// 按纯文本注册表判断，认不出的按支持图片处理；从拉取列表选的模型随后还会按查到的资料补。
+// 留着的话，glm-5.3 行改成 glm-5.3-flash 会沿用 ["text"]，Codex 就拦下图片（#7688）。
+function withCatalogRowModel<T extends CodexCatalogModel>(
+  row: T,
+  model: string,
+): T {
+  if (model.trim() === row.model.trim()) return { ...row, model };
+  const { inputModalities: _previousModel, ...rest } = row;
+  return { ...rest, model } as T;
 }
 
 // 有模型列表时第一行就是默认模型（`model`）。旧数据里默认模型可以是列表的任意一行，
@@ -443,19 +467,7 @@ export function CodexFormFields({
   websiteUrl,
   isPartner,
   partnerPromotionKey,
-  isCodexOauthPreset = false,
-  selectedCodexAccountId,
-  onCodexAccountSelect,
-  onCodexAuthSelectionConfirmed,
-  onCodexAuthSelectionInvalidated,
   onManageAuthAccounts,
-  codexOauthSelectionLabel,
-  codexOauthNoneOptionLabel,
-  codexOauthNoneOptionDescription,
-  codexOauthAllowUnboundSelection,
-  codexOauthAllowUnboundSelectionWithoutStatus,
-  codexOauthNativeLoginOnly,
-  codexOauthRequireExplicitSelection,
   shouldShowSpeedTest,
   codexBaseUrl,
   onBaseUrlChange,
@@ -498,12 +510,19 @@ export function CodexFormFields({
   onCustomUserAgentChange,
   billingMultiplier = "",
   onBillingMultiplierChange,
+  peakPricing,
+  onPeakPricingChange,
   localProxyHeadersOverride,
   onLocalProxyHeadersOverrideChange,
   localProxyBodyOverride,
   onLocalProxyBodyOverrideChange,
+  upstreamStreamMode = "auto",
+  onUpstreamStreamModeChange,
   variant = "classic",
   directModeFormatNotice,
+  errorFor,
+  apiKeyRequired = true,
+  actionsRef,
 }: CodexFormFieldsProps) {
   const { t } = useTranslation();
 
@@ -540,6 +559,7 @@ export function CodexFormFields({
     : apiFormat;
   const isChatFormat = effectiveApiFormat === "openai_chat";
   const isAnthropicFormat = effectiveApiFormat === "anthropic";
+  const isGeminiNativeFormat = effectiveApiFormat === "gemini_native";
   // Grok Build 复用本表单，但语义与 Codex 有差异（无模型映射、协议由 TOML 的
   // api_backend 声明、请求体也不是 Codex 发出的）——提示文案按 appId 分流，
   // 对应词条在 grokBuild.* 下。
@@ -557,14 +577,18 @@ export function CodexFormFields({
   // 高级区在有任何可见配置时自动展开（仅折叠→展开，不会自动折叠）：自定义 UA /
   // 请求覆盖 / 非默认的上游格式 / 已配置思考能力。模型列表在高级区外面，不算。
   const hasRequestOverrides = Boolean(
-    localProxyHeadersOverride.trim() || localProxyBodyOverride.trim(),
+    localProxyHeadersOverride.trim() ||
+      localProxyBodyOverride.trim() ||
+      upstreamStreamMode !== "auto",
   );
   const hasAnyAdvancedValue =
     isCopilotPreset ||
     !!customUserAgent ||
     !!billingMultiplier ||
+    peakPricing !== undefined ||
     hasRequestOverrides ||
     isAnthropicFormat ||
+    isGeminiNativeFormat ||
     supportsThinking ||
     supportsEffort ||
     promptCacheRouting !== "auto" ||
@@ -591,7 +615,19 @@ export function CodexFormFields({
     isFullUrl ||
       !!customUserAgent ||
       !!billingMultiplier ||
+      peakPricing !== undefined ||
       hasRequestOverrides,
+  );
+
+  useImperativeHandle(
+    actionsRef,
+    () => ({
+      expandAdvanced: () => {
+        setAdvancedExpanded(true);
+        setStackAdvancedExpanded(true);
+      },
+    }),
+    [],
   );
 
   // 显示用的顺序。挪动默认那一行不算修改：没动过列表时保存仍是原来的顺序。
@@ -859,6 +895,9 @@ export function CodexFormFields({
           undefined,
           customUserAgent,
           {
+            apiFormat: isGeminiNativeFormat
+              ? "google-generative-ai"
+              : undefined,
             requestHeaders: modelFetchRequestHeaders(localProxyHeadersOverride),
           },
         ),
@@ -873,6 +912,7 @@ export function CodexFormFields({
     codexModel,
     catalogModels,
     isFullUrl,
+    isGeminiNativeFormat,
     customUserAgent,
     isCopilotPreset,
     copilotApiFormat,
@@ -977,7 +1017,16 @@ export function CodexFormFields({
         onModelChange?.(patch.model);
       }
       setCatalogRows((current) =>
-        current.map((row, i) => (i === index ? { ...row, ...patch } : row)),
+        current.map((row, i) =>
+          i === index
+            ? {
+                ...(patch.model === undefined
+                  ? row
+                  : withCatalogRowModel(row, patch.model)),
+                ...patch,
+              }
+            : row,
+        ),
       );
     },
     [linkedDefaultIndex, onModelChange],
@@ -993,8 +1042,7 @@ export function CodexFormFields({
         rows.map((row) =>
           row.rowId === rowId
             ? {
-                ...row,
-                model: modelId,
+                ...withCatalogRowModel(row, modelId),
                 displayName: row.displayName?.trim()
                   ? row.displayName
                   : modelId,
@@ -1285,7 +1333,8 @@ export function CodexFormFields({
           } else if (
             value === "openai_chat" ||
             value === "openai_responses" ||
-            value === "anthropic"
+            value === "anthropic" ||
+            value === "gemini_native"
           ) {
             onApiFormatChange(value);
           }
@@ -1313,18 +1362,25 @@ export function CodexFormFields({
                 })}
           </SelectItem>
           {!isCopilotPreset && (
-            <SelectItem value="anthropic">
-              {t("codexConfig.upstreamFormatAnthropic", {
-                defaultValue: "Anthropic Messages（需转换）",
-              })}
-            </SelectItem>
+            <>
+              <SelectItem value="anthropic">
+                {t("codexConfig.upstreamFormatAnthropic", {
+                  defaultValue: "Anthropic Messages（需转换）",
+                })}
+              </SelectItem>
+              <SelectItem value="gemini_native">
+                {t("codexConfig.upstreamFormatGeminiNative", {
+                  defaultValue: "Gemini Native（需转换）",
+                })}
+              </SelectItem>
+            </>
           )}
         </SelectContent>
       </Select>
-      {/* 直连下 Chat / Anthropic 发不出请求，按实际模式提示后果；Copilot 恒需路由，单独提示。 */}
+      {/* 直连下 Chat / Anthropic / Gemini Native 发不出请求，按实际模式提示后果；Copilot 恒需路由，单独提示。 */}
       {directModeFormatNotice &&
         !isCopilotPreset &&
-        (isChatFormat || isAnthropicFormat) && (
+        (isChatFormat || isAnthropicFormat || isGeminiNativeFormat) && (
           <DirectModeFormatWarning notice={directModeFormatNotice} />
         )}
       {isCopilotPreset && (
@@ -1393,8 +1449,8 @@ export function CodexFormFields({
   const maxOutputTokensField = (
     <div className="space-y-1.5 border-t border-border pt-3">
       {labelWithHelp(
-        t("codexConfig.maxOutputTokensLabel", {
-          defaultValue: "最大输出 tokens",
+        t("providerForm.tokenLimits.maxOutputTokens", {
+          defaultValue: "最大输出 Token",
         }),
         isGrokBuild
           ? t("grokBuild.maxOutputTokensHint", {
@@ -1407,15 +1463,11 @@ export function CodexFormFields({
             }),
         "codex-anthropic-max-output-tokens",
       )}
-      <Input
+      <TokenLimitInput
+        kind="output"
         id="codex-anthropic-max-output-tokens"
-        type="number"
-        min={1}
-        inputMode="numeric"
         value={maxOutputTokens}
-        onChange={(event) =>
-          onMaxOutputTokensChange(event.target.value.replace(/[^\d]/g, ""))
-        }
+        onChange={onMaxOutputTokensChange}
         placeholder={t("codexConfig.maxOutputTokensPlaceholder", {
           defaultValue: "留空则使用默认 32000",
         })}
@@ -1446,7 +1498,11 @@ export function CodexFormFields({
             onPromptCacheRoutingChange(value as PromptCacheRoutingMode)
           }
         >
-          <SelectTrigger>
+          <SelectTrigger
+            aria-label={t("codexConfig.promptCacheRoutingLabel", {
+              defaultValue: "提示词缓存路由",
+            })}
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -1561,10 +1617,18 @@ export function CodexFormFields({
     </>
   );
 
-  // 这一组都只在路由模式下生效：在分组开头说一次，各自的作用收进字段名后的「?」。
+  // 峰谷计价之后的几项只在路由模式下生效：在它们前面说一次，各自的作用收进字段名后的「?」。
   // Copilot 的请求由转发层按 Copilot 客户端的样子发，UA 和请求覆盖都会被跳过，不显示。
   const userAgentAndOverrides = isCopilotPreset ? null : (
     <>
+      {onPeakPricingChange && (
+        <PeakPricingField
+          id="codex-peak-pricing"
+          value={peakPricing}
+          baseUrl={codexBaseUrl}
+          onChange={onPeakPricingChange}
+        />
+      )}
       <p className="text-xs leading-relaxed text-fg-2">
         {isGrokBuild
           ? t("grokBuild.routeOnlySettingsHint", {
@@ -1589,7 +1653,14 @@ export function CodexFormFields({
           defaultValue: "替换转发到供应商的请求里的 User-Agent。",
         })}
       />
-      <div className="border-t border-border pt-3">
+      <div className="space-y-3 border-t border-border pt-3">
+        {onUpstreamStreamModeChange && (
+          <UpstreamStreamModeField
+            id="codex-upstream-stream-mode"
+            value={upstreamStreamMode}
+            onChange={onUpstreamStreamModeChange}
+          />
+        )}
         <LocalProxyRequestOverridesField
           headersJson={localProxyHeadersOverride}
           bodyJson={localProxyBodyOverride}
@@ -1619,7 +1690,7 @@ export function CodexFormFields({
           })}
         </span>
         <span>
-          {t("codexConfig.catalogColumnContext", {
+          {t("providerForm.tokenLimits.contextWindow", {
             defaultValue: "上下文窗口",
           })}
         </span>
@@ -1659,7 +1730,7 @@ export function CodexFormFields({
                     placeholder={t(
                       "codexConfig.catalogDisplayNamePlaceholder",
                       {
-                        defaultValue: "例如: DeepSeek V4 Flash",
+                        defaultValue: "例如: DeepSeek V4.1 Flash",
                       },
                     )}
                     aria-label={t("codexConfig.catalogColumnDisplay", {
@@ -1675,7 +1746,7 @@ export function CodexFormFields({
                         })
                       }
                       placeholder={t("codexConfig.catalogModelPlaceholder", {
-                        defaultValue: "例如: deepseek-v4-flash",
+                        defaultValue: "例如: deepseek-flash",
                       })}
                       aria-label={t("codexConfig.catalogColumnModel", {
                         defaultValue: "实际请求模型",
@@ -1691,22 +1762,12 @@ export function CodexFormFields({
                       />
                     )}
                   </div>
-                  <Input
-                    type="number"
-                    min={1}
-                    inputMode="numeric"
-                    value={row.contextWindow ?? ""}
-                    onChange={(event) =>
-                      handleUpdateCatalogRow(index, {
-                        contextWindow: event.target.value.replace(/[^\d]/g, ""),
-                      })
+                  <TokenLimitInput
+                    kind="context"
+                    value={row.contextWindow}
+                    onChange={(contextWindow) =>
+                      handleUpdateCatalogRow(index, { contextWindow })
                     }
-                    placeholder={t("codexConfig.contextWindowPlaceholder", {
-                      defaultValue: "例如: 128000",
-                    })}
-                    aria-label={t("codexConfig.catalogColumnContext", {
-                      defaultValue: "上下文窗口",
-                    })}
                   />
                   <ReasoningLevelsPicker
                     levels={row.reasoningLevels}
@@ -1774,31 +1835,6 @@ export function CodexFormFields({
         />
       )}
 
-      {/* Codex OAuth 账号选择 */}
-      {isCodexOauthPreset && (
-        <CodexOAuthSection
-          mode="select"
-          selectedAccountId={selectedCodexAccountId}
-          onAccountSelect={onCodexAccountSelect}
-          onSelectionConfirmed={onCodexAuthSelectionConfirmed}
-          onSelectionInvalidated={onCodexAuthSelectionInvalidated}
-          onManageAccounts={
-            onManageAuthAccounts
-              ? () => onManageAuthAccounts("codex_oauth")
-              : undefined
-          }
-          selectionLabel={codexOauthSelectionLabel}
-          noneOptionLabel={codexOauthNoneOptionLabel}
-          noneOptionDescription={codexOauthNoneOptionDescription}
-          allowUnboundSelection={codexOauthAllowUnboundSelection}
-          allowUnboundSelectionWithoutStatus={
-            codexOauthAllowUnboundSelectionWithoutStatus
-          }
-          nativeLoginOnly={codexOauthNativeLoginOnly}
-          requireExplicitSelection={codexOauthRequireExplicitSelection}
-        />
-      )}
-
       {/* xAI OAuth 认证（Grok 订阅托管账号） */}
       {isXaiOauthPreset && (
         <XaiOAuthSection
@@ -1811,15 +1847,16 @@ export function CodexFormFields({
 
   const apiKeySection = (
     <>
-      {/* Codex API Key 输入框（托管 OAuth 预设无需 Key） */}
-      {!isCopilotPreset && !isCodexOauthPreset && !isXaiOauthPreset && (
+      {/* Codex API Key 输入框（托管 OAuth 预设与官方卡无需 Key） */}
+      {!isCopilotPreset && !isXaiOauthPreset && category !== "official" && (
         <ApiKeySection
           id="codexApiKey"
           label="API Key"
           value={codexApiKey}
           onChange={onApiKeyChange}
           category={category}
-          required
+          required={apiKeyRequired}
+          error={errorFor?.("codexApiKey")}
           shouldShowLink={shouldShowApiKeyLink}
           websiteUrl={websiteUrl}
           isPartner={isPartner}
@@ -1846,8 +1883,17 @@ export function CodexFormFields({
           label={t("codexConfig.apiUrlLabel")}
           value={codexBaseUrl}
           onChange={onBaseUrlChange}
-          placeholder={t("providerForm.codexApiEndpointPlaceholder")}
-          help={t("providerForm.codexApiHint")}
+          placeholder={
+            isGeminiNativeFormat
+              ? "https://generativelanguage.googleapis.com"
+              : t("providerForm.codexApiEndpointPlaceholder")
+          }
+          help={
+            isGeminiNativeFormat
+              ? t("providerForm.apiHintGeminiNative")
+              : t("providerForm.codexApiHint")
+          }
+          error={errorFor?.("codexBaseUrl")}
           onManageClick={() => onEndpointModalToggle(true)}
         />
       )}
@@ -1861,6 +1907,7 @@ export function CodexFormFields({
     <FullUrlToggle
       checked={isFullUrl}
       onCheckedChange={onFullUrlChange}
+      geminiNative={isGeminiNativeFormat}
       className="border-t border-border pt-3"
     />
   );
@@ -2079,7 +2126,7 @@ export function CodexFormFields({
                     defaultValue: "例如: grok-4.7",
                   })
                 : t("codexConfig.defaultModelPlaceholder", {
-                    defaultValue: "例如: gpt-5.6",
+                    defaultValue: "例如: gpt-6.2-sol",
                   })
             }
             className="flex-1"
@@ -2207,6 +2254,7 @@ export function CodexFormFields({
                 <FullUrlToggle
                   checked={isFullUrl}
                   onCheckedChange={onFullUrlChange}
+                  geminiNative={isGeminiNativeFormat}
                 />
               )}
               {showFormatFields &&

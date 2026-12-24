@@ -34,14 +34,17 @@ fn stack_exclusive(route: &Provider, others: &[&Provider]) -> Map<String, Value>
         .chain(others.iter().copied())
         .flat_map(|provider| stack::claude_models(&provider.id, provider))
         .collect();
-    let default = stack.first().cloned();
-    let (projection, contract) = claude_contract(
-        route,
-        "http://127.0.0.1:15721",
-        &stack,
-        default.as_ref(),
-        others,
-    );
+    let roles = stack
+        .first()
+        .map(|model| {
+            stack::CLAUDE_ROLES
+                .into_iter()
+                .map(|role| (role, model.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let (projection, contract) =
+        claude_contract(route, "http://127.0.0.1:15721", &stack, &roles, others);
     assert_eq!(contract.exclusive, projection.exclusive);
     projection.exclusive
 }
@@ -93,24 +96,53 @@ fn stack_does_not_take_a_member_switch_that_keeps_the_feature_on() {
 fn stack_keeps_a_feature_on_only_when_every_member_turns_it_on() {
     let route = stack_member(
         "eflow",
-        json!({ "ANTHROPIC_MODEL": "m-1", "ENABLE_TOOL_SEARCH": "true" }),
+        json!({ "ANTHROPIC_MODEL": "m-1", "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT": "1" }),
     );
     let with = stack_member(
         "with",
-        json!({ "ANTHROPIC_MODEL": "m-2", "ENABLE_TOOL_SEARCH": "1" }),
+        json!({ "ANTHROPIC_MODEL": "m-2", "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT": "true" }),
     );
     let without = stack_member("without", json!({ "ANTHROPIC_MODEL": "m-3" }));
 
     assert_env_str(
         &stack_exclusive(&route, &[&with]),
-        "ENABLE_TOOL_SEARCH",
-        Some("true"),
+        "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT",
+        Some("1"),
     );
     assert_env_str(
         &stack_exclusive(&route, &[&with, &without]),
-        "ENABLE_TOOL_SEARCH",
+        "CLAUDE_CODE_ALWAYS_ENABLE_EFFORT",
         None,
     );
+}
+
+/// Tool Search 默认开，不写等于开：有一家写了 "false" 就要写 "false"，不能删键（#9442）。
+#[test]
+fn stack_turns_off_tool_search_when_any_member_does() {
+    let off = stack_member(
+        "llama",
+        json!({ "ANTHROPIC_MODEL": "m-1", "ENABLE_TOOL_SEARCH": "false" }),
+    );
+    let on = stack_member(
+        "eflow",
+        json!({ "ANTHROPIC_MODEL": "m-2", "ENABLE_TOOL_SEARCH": "true" }),
+    );
+    let unset = stack_member("unset", json!({ "ANTHROPIC_MODEL": "m-3" }));
+    let tool_search = |route: &Provider, others: &[&Provider], expected: Option<&str>| {
+        assert_env_str(
+            &stack_exclusive(route, others),
+            "ENABLE_TOOL_SEARCH",
+            expected,
+        );
+    };
+
+    // 默认那家要关、别家要关，都算；默认那家写了 "true" 也让步。
+    tool_search(&off, &[&unset], Some("false"));
+    tool_search(&unset, &[&on, &off], Some("false"));
+    tool_search(&on, &[&off], Some("false"));
+    // 没有哪家要关：只看默认那家自己写没写。
+    tool_search(&on, &[&unset], Some("true"));
+    tool_search(&unset, &[&on], None);
 }
 
 #[test]
@@ -127,7 +159,13 @@ fn route_mode_keeps_only_the_route_switches() {
         }),
     );
     // 没有发布 Stack 模型（路由模式）时契约和原来一样，不看别家。
-    let (projection, _) = claude_contract(&route, "http://127.0.0.1:15721", &[], None, &[&other]);
+    let (projection, _) = claude_contract(
+        &route,
+        "http://127.0.0.1:15721",
+        &[],
+        &BTreeMap::new(),
+        &[&other],
+    );
     assert_env_str(&projection.exclusive, "ENABLE_TOOL_SEARCH", Some("true"));
     assert_env_str(
         &projection.exclusive,
@@ -138,7 +176,13 @@ fn route_mode_keeps_only_the_route_switches() {
 
 /// 以 `live` 为底写入 `provider` 的代理契约，和进入代理时的补丁相同。
 fn takeover(live: &Value, provider: &Provider) -> Value {
-    let (projection, _) = claude_contract(provider, "http://127.0.0.1:15721", &[], None, &[]);
+    let (projection, _) = claude_contract(
+        provider,
+        "http://127.0.0.1:15721",
+        &[],
+        &BTreeMap::new(),
+        &[],
+    );
     let mut doc = live.clone();
     direct_patch(None, &projection)
         .apply_to(Path::new("settings.json"), &mut doc)
@@ -594,7 +638,7 @@ fn normal_claude_takeover_without_token_keeps_auth_token_fallback() {
 
 #[test]
 fn normal_claude_takeover_keeps_api_key_rows_off_the_local_hop() {
-    // #8104：OpenCode Go 这类预设把凭据存在 `ANTHROPIC_API_KEY`（上游跳要
+    // #8104：旧的 OpenCode Go 卡片把凭据存在 `ANTHROPIC_API_KEY`（上游跳要
     // x-api-key），路由模式的本地占位符只能写 `ANTHROPIC_AUTH_TOKEN`；
     // 残留的 `ANTHROPIC_API_KEY` 一并清掉，否则 Claude Code 弹自定义 key
     // 确认框，默认拒绝后就是未登录会话。

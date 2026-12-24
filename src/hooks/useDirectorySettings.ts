@@ -11,6 +11,7 @@ import {
   sanitizeDir,
 } from "@/config/directoryApps";
 import { qoderEdition } from "@/config/qoder";
+import { workbuddyEdition } from "@/config/workbuddy";
 import type { SettingsFormState } from "./useSettingsForm";
 
 type DirectoryKey = "appConfig" | DirectoryAppId;
@@ -52,6 +53,11 @@ function defaultFolderForApp(
 ): string {
   if (app === "qoder") {
     return qoderEdition(settings, language) === "cn" ? ".qoder-cn" : ".qoder";
+  }
+  if (app === "workbuddy") {
+    return workbuddyEdition(settings, language) === "global"
+      ? ".workbuddy-ai"
+      : ".workbuddy";
   }
   if (app === "claude-desktop") {
     if (home.includes("\\")) return "AppData/Local/Claude-3p/configLibrary";
@@ -279,13 +285,41 @@ export function useDirectorySettings({
     const qoderEditionChanged =
       qoderEdition(settings, language) !==
       qoderEdition(previousSettings, previousLanguage);
-    if (qoderEditionChanged && homeDirRef.current !== undefined) {
+    const workbuddyEditionChanged =
+      workbuddyEdition(settings, language) !==
+      workbuddyEdition(previousSettings, previousLanguage);
+    if (
+      (qoderEditionChanged || workbuddyEditionChanged) &&
+      homeDirRef.current !== undefined
+    ) {
       defaultsRef.current = {
         ...defaultsRef.current,
-        qoder: joinHomePath(
-          homeDirRef.current,
-          defaultFolderForApp("qoder", homeDirRef.current, settings, language),
-        ),
+        ...(qoderEditionChanged
+          ? {
+              qoder: joinHomePath(
+                homeDirRef.current,
+                defaultFolderForApp(
+                  "qoder",
+                  homeDirRef.current,
+                  settings,
+                  language,
+                ),
+              ),
+            }
+          : {}),
+        ...(workbuddyEditionChanged
+          ? {
+              workbuddy: joinHomePath(
+                homeDirRef.current,
+                defaultFolderForApp(
+                  "workbuddy",
+                  homeDirRef.current,
+                  settings,
+                  language,
+                ),
+              ),
+            }
+          : {}),
       };
     }
 
@@ -299,7 +333,9 @@ export function useDirectorySettings({
       );
       const nextField = directoryFieldForApp(key, settings, language);
       const value = sanitizeDir(settings[nextField] as string | undefined);
-      const editionSwitched = key === "qoder" && qoderEditionChanged;
+      const editionSwitched =
+        (key === "qoder" && qoderEditionChanged) ||
+        (key === "workbuddy" && workbuddyEditionChanged);
       if (
         !editionSwitched &&
         value === sanitizeDir(previousSettings[prevField] as string | undefined)
@@ -326,7 +362,13 @@ export function useDirectorySettings({
       const request =
         key === "qoder"
           ? settingsApi.getConfigDir(key, qoderEdition(settings, language))
-          : settingsApi.getConfigDir(key);
+          : key === "workbuddy"
+            ? settingsApi.getConfigDir(
+                key,
+                undefined,
+                workbuddyEdition(settings, language),
+              )
+            : settingsApi.getConfigDir(key);
       void request.then(
         (resolved) => {
           setResolvedDirs((prev) =>
@@ -444,7 +486,7 @@ export function useDirectorySettings({
 
   const resetDirectory = useCallback(
     async (app: DirectoryAppId) => {
-      if (!defaultsRef.current[app] || app === "qoder") {
+      if (!defaultsRef.current[app] || app === "qoder" || app === "workbuddy") {
         const fallback =
           homeDirRef.current !== undefined
             ? joinHomePath(

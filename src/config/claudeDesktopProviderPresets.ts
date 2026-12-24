@@ -119,18 +119,28 @@ const mappedRoutes = (
 /**
  * 非 Claude 上游模型用此工厂：route ID 使用 Claude Desktop 能通过校验的
  * Sonnet/Opus/Haiku 路由，真实品牌名只写入 labelOverride 和 upstreamModel。
+ * 传入 fable 时再加一条 Fable 路由；与前三档上游模型相同的会被去重。
  */
 const brandedRoutes = (
   sonnet: string,
   opus: string,
   haiku: string,
   supports1m = false,
+  fable?: string,
 ): ClaudeDesktopRoutePreset[] => {
   const seenUpstream = new Set<string>();
   return [
     { routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.sonnet, upstreamModel: sonnet },
     { routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.opus, upstreamModel: opus },
     { routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.haiku, upstreamModel: haiku },
+    ...(fable
+      ? [
+          {
+            routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.fable,
+            upstreamModel: fable,
+          },
+        ]
+      : []),
   ]
     .map(({ routeId, upstreamModel }) => ({
       routeId,
@@ -211,11 +221,13 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     mode: "proxy",
     apiFormat: "anthropic",
     // 2026-11-03 盘点：K2 系列 2026-10-31 起对新用户停售、2026-12 月底
-    // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文）
+    // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文，supports1m 必开，
+    // 否则 Desktop 按 200K 攒上下文）
     modelRoutes: brandedRoutes(
       "kimi-k3.1-pro",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro",
+      true,
     ),
     partnerPromotionKey: "kimi",
     icon: "kimi",
@@ -234,11 +246,13 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     mode: "proxy",
     apiFormat: "anthropic",
     // 2026-11-03 盘点：K2 系列 2026-10-31 起对新用户停售、2026-12 月底
-    // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文）
+    // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文，supports1m 必开，
+    // 否则 Desktop 按 200K 攒上下文）
     modelRoutes: brandedRoutes(
       "kimi-k3.1-pro",
       "kimi-k3.1-pro",
       "kimi-k3.1-pro",
+      true,
     ),
     partnerPromotionKey: "kimi",
     icon: "kimi",
@@ -276,14 +290,15 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
   },
   {
     name: "PackyCode",
-    websiteUrl: "https://www.packyapi.ai",
-    apiKeyUrl: "https://www.packyapi.ai/register?aff=cc-switch",
+    websiteUrl: "https://www.packyapi.net",
+    apiKeyUrl: "https://www.packyapi.net/register?aff=cc-switch",
     category: "third_party",
-    baseUrl: "https://www.packyapi.ai",
+    baseUrl: "https://www.packyapi.net",
     mode: "direct",
     apiFormat: "anthropic",
     modelRoutes: passthroughRoutes(true),
     endpointCandidates: [
+      "https://www.packyapi.net",
       "https://www.packyapi.ai",
       "https://cf.api.fan",
       "https://slb-v1.api.fan",
@@ -295,28 +310,32 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
   },
   {
     name: "APINebula",
-    websiteUrl: "https://apinebula.ai",
-    apiKeyUrl: "https://apinebula.ai/VjM74M",
+    websiteUrl: "https://apinebula.cc",
+    apiKeyUrl: "https://apinebula.cc/VjM74M",
     category: "third_party",
-    baseUrl: "https://apinebula.ai",
+    baseUrl: "https://apinebula.cc",
     mode: "direct",
     apiFormat: "anthropic",
     modelRoutes: passthroughRoutes(true),
-    endpointCandidates: ["https://apinebula.ai"],
+    endpointCandidates: ["https://apinebula.cc", "https://apinebula.ai"],
     isPartner: true,
     partnerPromotionKey: "apinebula",
     icon: "apinebula",
   },
   {
     name: "AICodeMirror",
-    websiteUrl: "https://www.aicodemirror.ai",
-    apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
+    websiteUrl: "https://www.aicodemirror.net",
+    apiKeyUrl: "https://www.aicodemirror.net/register?invitecode=9915W3",
     category: "third_party",
-    baseUrl: "https://api.aicodemirror.ai/api/claudecode",
+    baseUrl: "https://api.aicodemirror.net",
     mode: "direct",
     apiFormat: "anthropic",
     modelRoutes: passthroughRoutes(true),
-    endpointCandidates: ["https://api.aicodemirror.ai/api/claudecode"],
+    endpointCandidates: [
+      "https://api.aicodemirror.net",
+      "https://api.claudecode.net.cn",
+      "https://api.aicodemirror.ai",
+    ],
     isPartner: true,
     partnerPromotionKey: "aicodemirror",
     icon: "aicodemirror",
@@ -403,17 +422,42 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
   },
   {
     name: "RunAPI",
-    websiteUrl: "https://runapi.host",
-    apiKeyUrl: "https://runapi.host/register?aff=iOKB",
+    websiteUrl: "https://runapi.site",
+    apiKeyUrl: "https://runapi.site/register?aff=iOKB",
     category: "aggregator",
-    baseUrl: "https://runapi.host",
+    baseUrl: "https://runapi.site",
     mode: "direct",
     apiFormat: "anthropic",
     modelRoutes: passthroughRoutes(true),
-    endpointCandidates: ["https://runapi.host", "https://runapi.co"],
+    endpointCandidates: [
+      "https://runapi.site",
+      "https://runapi.host",
+      "https://runapi.co",
+    ],
     isPartner: true,
     partnerPromotionKey: "runapi",
     icon: "runapi",
+  },
+  {
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    category: "aggregator",
+    baseUrl: "https://api.modelgo.ai",
+    // Claude ID 用点号且没有 Haiku（modelgo.ai/models，2026-12-16），不能透传；
+    // Haiku 档映射到 Sonnet
+    mode: "direct",
+    apiFormat: "anthropic",
+    modelRoutes: mappedRoutes(
+      "claude-sonnet-5.5",
+      "claude-opus-5.5",
+      "claude-sonnet-5.5",
+      true,
+    ),
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
   },
   {
     name: "OpenModel",
@@ -679,29 +723,27 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     websiteUrl: "https://apikey.fan",
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     category: "third_party",
-    baseUrl: "https://api.apikey.fan",
+    baseUrl: "https://ai.api.tm",
     mode: "direct",
     apiFormat: "anthropic",
     modelRoutes: passthroughRoutes(true),
-    endpointCandidates: [
-      "https://api.apikey.fan",
-      "https://api.apikey.fun",
-      "https://slb.apikey.fun",
-    ],
+    endpointCandidates: ["https://ai.api.tm", "https://slb.api.tm"],
     isPartner: true,
     partnerPromotionKey: "apikeyfun",
     icon: "apikeyfun",
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527code.fun/register?channel=ccs",
+    apiKeyUrl: "https://9527code.fun/register?channel=ccs",
     category: "aggregator",
-    baseUrl: "https://9527.codes",
+    baseUrl: "https://9527code.fun",
     mode: "direct",
     apiFormat: "anthropic",
     modelRoutes: passthroughRoutes(true),
     endpointCandidates: [
+      "https://9527code.fun",
+      "https://9527code.fit",
       "https://9527.codes",
       "https://api.9527.codes",
       "https://cdn.9527.codes",
@@ -861,6 +903,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
       "doubao-seed-2-1-pro-260915",
       "doubao-seed-2-1-pro-260915",
       "doubao-seed-2-1-pro-260915",
+      true,
     ),
     isPartner: true,
     partnerPromotionKey: "doubaoseed",
@@ -1037,8 +1080,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     mode: "direct",
     apiFormat: "anthropic",
     modelRoutes: passthroughRoutes(true),
-    isPartner: true,
-    partnerPromotionKey: "rightcode",
     icon: "rc",
     iconColor: "#E96B2C",
   },
@@ -1087,8 +1128,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     apiFormat: "anthropic",
     modelRoutes: passthroughRoutes(true),
     endpointCandidates: ["https://www.dmxapi.cn", "https://api.dmxapi.cn"],
-    isPartner: true,
-    partnerPromotionKey: "dmxapi",
     icon: "dmxapi",
   },
   {
@@ -1246,9 +1285,10 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     mode: "proxy",
     apiFormat: "gemini_native",
     modelRoutes: brandedRoutes(
-      "gemini-3.8-flash",
-      "gemini-3.8-flash",
-      "gemini-3.8-flash",
+      "gemini-4-hydrogen",
+      "gemini-4-hydrogen",
+      "gemini-4-hydrogen",
+      true,
     ),
     endpointCandidates: ["https://generativelanguage.googleapis.com"],
     icon: "gemini",
@@ -1280,7 +1320,17 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     apiFormat: "openai_responses",
     providerType: "codex_oauth",
     requiresOAuth: true,
-    modelRoutes: brandedRoutes("gpt-5.6-sol", "gpt-5.6-sol", "gpt-5.6-luna"),
+    // 2026-12-11：ChatGPT Codex 已于 12-02 从选择器撤下 gpt-5.6-sol，
+    // 日常档换 gpt-6.2-sol，最难任务的 Fable 档用 gpt-6.3-astra，Haiku 用
+    // gpt-6-luna。不标 supports1m：Codex 默认为 Sol 500K / Astra 272K，
+    // 可配上限 872K，不是 API 的 1.05M。
+    modelRoutes: brandedRoutes(
+      "gpt-6.2-sol",
+      "gpt-6.2-sol",
+      "gpt-6-luna",
+      false,
+      "gpt-6.3-astra",
+    ),
     icon: "openai",
     iconColor: "#000000",
   },
@@ -1306,7 +1356,16 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.openai.com",
     mode: "proxy",
     apiFormat: "openai_responses",
-    modelRoutes: brandedRoutes("gpt-6.1-sol", "gpt-6.1-sol", "gpt-6-luna"),
+    // 2026-12-11：日常档 gpt-6.2-sol，Fable 档 gpt-6.3-astra，Haiku 仍是
+    // gpt-6-luna。三款 API 窗口都是 1,050,000；不标 supports1m，避免 Desktop
+    // 按 1M 攒上下文后整段请求掉进 272K 以上的长上下文价。
+    modelRoutes: brandedRoutes(
+      "gpt-6.2-sol",
+      "gpt-6.2-sol",
+      "gpt-6-luna",
+      false,
+      "gpt-6.3-astra",
+    ),
     endpointCandidates: ["https://api.openai.com"],
     icon: "openai",
     iconColor: "#00A67E",
@@ -1501,7 +1560,9 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://open.bigmodel.cn/api/anthropic",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: brandedRoutes("glm-5.3", "glm-5.3", "glm-5.3", true),
+    // 2026-12-06 盘点：主/Sonnet/Opus 切 GLM-5.4（1M 上下文），
+    // Haiku 档按官方指南用 glm-5.3-flash 降本省配额
+    modelRoutes: brandedRoutes("glm-5.4", "glm-5.4", "glm-5.3-flash", true),
     icon: "zhipu",
     iconColor: "#0F62FE",
   },
@@ -1515,7 +1576,9 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.z.ai/api/anthropic",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: brandedRoutes("glm-5.3", "glm-5.3", "glm-5.3", true),
+    // 2026-12-06 盘点：主/Sonnet/Opus 切 GLM-5.4（1M 上下文），
+    // Haiku 档按官方指南用 glm-5.3-flash 降本省配额
+    modelRoutes: brandedRoutes("glm-5.4", "glm-5.4", "glm-5.3-flash", true),
     icon: "zhipu",
     iconColor: "#0F62FE",
   },
@@ -1619,7 +1682,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     apiFormat: "anthropic",
     modelRoutes: brandedRoutes(
       "qwen3.7-plus",
-      "qwen3.8-max",
+      "qwen4-max",
       "qwen3.8-flash",
       true,
     ),
@@ -1694,7 +1757,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     // Desktop 对模型能力校验是精确的，误标会被上游拒绝
     modelRoutes: brandedRoutes(
       "qwen3.7-plus",
-      "qwen3.8-max",
+      "qwen4-max",
       "qwen3.8-flash",
       true,
     ),
@@ -1715,11 +1778,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.stepfun.com/step_plan",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: brandedRoutes(
-      "step-5-preview",
-      "step-5-preview",
-      "step-5-preview",
-    ),
+    modelRoutes: brandedRoutes("step-5", "step-5", "step-5", true),
     endpointCandidates: ["https://api.stepfun.com/step_plan"],
     icon: "stepfun",
     iconColor: "#16D6D2",
@@ -1734,11 +1793,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     baseUrl: "https://api.stepfun.ai/step_plan",
     mode: "proxy",
     apiFormat: "anthropic",
-    modelRoutes: brandedRoutes(
-      "step-3.5-flash-2603",
-      "step-3.5-flash-2603",
-      "step-3.5-flash-2603",
-    ),
+    modelRoutes: brandedRoutes("step-5", "step-5", "step-5", true),
     endpointCandidates: ["https://api.stepfun.ai/step_plan"],
     icon: "stepfun",
     iconColor: "#16D6D2",
@@ -1768,9 +1823,9 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     mode: "proxy",
     apiFormat: "anthropic",
     modelRoutes: brandedRoutes(
-      "LongCat-2.0",
-      "LongCat-2.0",
-      "LongCat-2.0",
+      "LongCat-2.5",
+      "LongCat-2.5",
+      "LongCat-2.5",
       true,
     ),
     icon: "longcat",
@@ -1796,9 +1851,75 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
   {
     name: "MiniMax",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "cn",
     websiteUrl: "https://platform.minimax.cn",
     apiKeyUrl: "https://platform.minimax.cn/subscribe/token-plan",
+    category: "cn_official",
+    baseUrl: "https://api.minimax.cn/anthropic",
+    mode: "proxy",
+    apiFormat: "anthropic",
+    modelRoutes: [
+      {
+        routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.sonnet,
+        upstreamModel: "MiniMax-M4",
+        labelOverride: "MiniMax-M4",
+        supports1m: true,
+      },
+      {
+        routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.haiku,
+        upstreamModel: "DeepSeek-Flash",
+        labelOverride: "DeepSeek-Flash",
+        supports1m: false,
+      },
+    ],
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+  },
+  {
+    name: "MiniMax en",
+    family: "minimax",
+    planKey: "tokenPlan",
+    regionKey: "intl",
+    websiteUrl: "https://platform.minimax.io",
+    apiKeyUrl: "https://platform.minimax.io/subscribe/coding-plan",
+    category: "cn_official",
+    baseUrl: "https://api.minimax.io/anthropic",
+    mode: "proxy",
+    apiFormat: "anthropic",
+    modelRoutes: [
+      {
+        routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.sonnet,
+        upstreamModel: "MiniMax-M4",
+        labelOverride: "MiniMax-M4",
+        supports1m: true,
+      },
+      {
+        routeId: CLAUDE_DESKTOP_ROLE_ROUTE_IDS.haiku,
+        upstreamModel: "DeepSeek-Flash",
+        labelOverride: "DeepSeek-Flash",
+        supports1m: false,
+      },
+    ],
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+  },
+  {
+    name: "MiniMax Pay-as-you-go",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "cn",
+    websiteUrl: "https://platform.minimax.cn",
+    apiKeyUrl:
+      "https://platform.minimax.cn/user-center/basic-information/interface-key",
     category: "cn_official",
     baseUrl: "https://api.minimax.cn/anthropic",
     mode: "proxy",
@@ -1817,11 +1938,13 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     iconColor: "#FF6B6B",
   },
   {
-    name: "MiniMax en",
+    name: "MiniMax Pay-as-you-go en",
     family: "minimax",
+    planKey: "payg",
     regionKey: "intl",
     websiteUrl: "https://platform.minimax.io",
-    apiKeyUrl: "https://platform.minimax.io/subscribe/coding-plan",
+    apiKeyUrl:
+      "https://platform.minimax.io/user-center/basic-information/interface-key",
     category: "cn_official",
     baseUrl: "https://api.minimax.io/anthropic",
     mode: "proxy",
@@ -1972,6 +2095,7 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
       "zai-org/glm-5.3",
       "zai-org/glm-5.3",
       "zai-org/glm-5.3-flash",
+      true,
     ),
     endpointCandidates: ["https://api.novita.ai/anthropic"],
     icon: "novita",
@@ -2126,6 +2250,8 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
   },
   {
     name: "Vercel AI Gateway",
+    family: "vercel",
+    planKey: "payg",
     websiteUrl: "https://vercel.com/ai-gateway",
     apiKeyUrl:
       "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
@@ -2141,6 +2267,28 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
       "anthropic/claude-sonnet-5.5",
       "anthropic/claude-opus-5.5",
       "anthropic/claude-haiku-5.5",
+      true,
+    ),
+    endpointCandidates: ["https://ai-gateway.vercel.sh/claude-code"],
+    icon: "vercel",
+  },
+  {
+    name: "Vercel Token Pass",
+    family: "vercel",
+    planKey: "tokenPass",
+    websiteUrl: "https://vercel.com/docs/ai-gateway/token-pass",
+    apiKeyUrl:
+      "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    category: "aggregator",
+    // 同 Claude Code 预设：套餐不含 Claude，三档都映射到 GLM-5.3（窗口 1M），
+    // 否则会扣充值余额；未经 Key 实测（2026-12-19）
+    baseUrl: "https://ai-gateway.vercel.sh/claude-code",
+    mode: "proxy",
+    apiFormat: "anthropic",
+    modelRoutes: brandedRoutes(
+      "zai/glm-5.3",
+      "zai/glm-5.3",
+      "zai/glm-5.3",
       true,
     ),
     endpointCandidates: ["https://ai-gateway.vercel.sh/claude-code"],
@@ -2495,6 +2643,44 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     ),
     endpointCandidates: ["https://api.commandcode.ai/provider"],
     icon: "commandcode",
+  },
+  {
+    name: "OpenKodo",
+    websiteUrl: "https://openkodo.ai",
+    apiKeyUrl: "https://openkodo.ai/dashboard/keys",
+    category: "third_party",
+    // 同 Claude Code 预设：Claude 型号不是每档套餐都有，三档都映射到
+    // DeepSeek V4.1 Flash（窗口 1M）；同一接口已用 Lite 真 Key 测过，桌面版本身未测（2026-12-16）
+    baseUrl: "https://api.openkodo.ai",
+    mode: "proxy",
+    apiFormat: "anthropic",
+    modelRoutes: brandedRoutes(
+      "deepseek-v4.1-flash-1214",
+      "deepseek-v4.1-flash-1214",
+      "deepseek-v4.1-flash-1214",
+      true,
+    ),
+    endpointCandidates: ["https://api.openkodo.ai"],
+    icon: "openkodo",
+  },
+  {
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    category: "third_party",
+    // 同 Claude Code 预设：Claude 旗舰不是每档套餐都有，三档都映射到
+    // DeepSeek V4.1 Flash（窗口 1.05M）；未经 Key 实测（2026-12-18）
+    baseUrl: "https://amr-link.open-design.ai",
+    mode: "proxy",
+    apiFormat: "anthropic",
+    modelRoutes: brandedRoutes(
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash",
+      "deepseek-v4.1-flash",
+      true,
+    ),
+    endpointCandidates: ["https://amr-link.open-design.ai"],
+    icon: "opendesign",
   },
   {
     name: "SoruxGPT",

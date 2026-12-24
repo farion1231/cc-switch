@@ -297,6 +297,8 @@ pub async fn handle_non_streaming(
                 spawn_log_usage(
                     state,
                     ctx,
+                    super::usage::codex_pricing::response_tier(&json_value)
+                        .unwrap_or(ctx.requested_fast),
                     usage,
                     &model,
                     &ctx.request_model,
@@ -314,6 +316,7 @@ pub async fn handle_non_streaming(
                 spawn_log_usage(
                     state,
                     ctx,
+                    false,
                     TokenUsage::default(),
                     &model,
                     &ctx.request_model,
@@ -334,6 +337,7 @@ pub async fn handle_non_streaming(
             spawn_log_usage(
                 state,
                 ctx,
+                false,
                 TokenUsage::default(),
                 ctx.outbound_model.as_deref().unwrap_or(&ctx.request_model),
                 &ctx.request_model,
@@ -751,8 +755,9 @@ pub(crate) fn create_usage_collector(
 
     let state = state.clone();
     let provider_id = ctx.provider.id.clone();
-    let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+    let rates = crate::provider::billing_rates(&ctx.provider);
     let request_model = ctx.request_model.clone();
+    let reasoning_effort = ctx.reasoning_effort.clone();
     // 流式事件缺失模型名时的归因兜底：映射后的出站模型（路由接管真值）优先，
     // 其次才是客户端请求别名
     let fallback_model = ctx
@@ -765,6 +770,7 @@ pub(crate) fn create_usage_collector(
     let app_type_str = ctx.app_type_str;
     let tag = ctx.tag;
     let start_time = ctx.start_time;
+    let requested_fast = ctx.requested_fast;
     let stream_parser = parser_config.stream_parser;
     let model_extractor = parser_config.model_extractor;
     let session_id = ctx.session_id.clone();
@@ -774,6 +780,7 @@ pub(crate) fn create_usage_collector(
         start_time,
         parser_config.stream_event_filter,
         move |events, first_token_ms| {
+            let fast = super::usage::codex_pricing::stream_fast(&events, requested_fast);
             if let Some(usage) = stream_parser(&events) {
                 let model = model_extractor(&events, &fallback_model);
                 let latency_ms = start_time.elapsed().as_millis() as u64;
@@ -782,6 +789,7 @@ pub(crate) fn create_usage_collector(
                 let provider_id = provider_id.clone();
                 let session_id = session_id.clone();
                 let request_model = request_model.clone();
+                let reasoning_effort = reasoning_effort.clone();
                 let outbound_model = fallback_model.clone();
                 let usage_request_id = usage_request_id.clone();
 
@@ -789,11 +797,13 @@ pub(crate) fn create_usage_collector(
                     log_usage_internal(
                         &state,
                         &provider_id,
-                        multiplier,
+                        rates,
+                        fast,
                         app_type_str,
                         &model,
                         &request_model,
                         &outbound_model,
+                        reasoning_effort.as_deref(),
                         usage,
                         latency_ms,
                         first_token_ms,
@@ -811,6 +821,7 @@ pub(crate) fn create_usage_collector(
                 let provider_id = provider_id.clone();
                 let session_id = session_id.clone();
                 let request_model = request_model.clone();
+                let reasoning_effort = reasoning_effort.clone();
                 let outbound_model = fallback_model.clone();
                 let usage_request_id = usage_request_id.clone();
 
@@ -818,11 +829,13 @@ pub(crate) fn create_usage_collector(
                     log_usage_internal(
                         &state,
                         &provider_id,
-                        multiplier,
+                        rates,
+                        fast,
                         app_type_str,
                         &model,
                         &request_model,
                         &outbound_model,
+                        reasoning_effort.as_deref(),
                         TokenUsage::default(),
                         latency_ms,
                         first_token_ms,
@@ -840,9 +853,11 @@ pub(crate) fn create_usage_collector(
 }
 
 /// 异步记录使用量
+#[allow(clippy::too_many_arguments)]
 fn spawn_log_usage(
     state: &ProxyState,
     ctx: &RequestContext,
+    fast: bool,
     usage: TokenUsage,
     model: &str,
     request_model: &str,
@@ -858,10 +873,11 @@ fn spawn_log_usage(
 
     let state = state.clone();
     let provider_id = ctx.provider.id.clone();
-    let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+    let rates = crate::provider::billing_rates(&ctx.provider);
     let app_type_str = ctx.app_type_str.to_string();
     let model = model.to_string();
     let request_model = request_model.to_string();
+    let reasoning_effort = ctx.reasoning_effort.clone();
     // 「按请求计价」模式的锚点：映射后的出站模型，无映射时等于 request_model
     let outbound_model = ctx
         .outbound_model
@@ -875,11 +891,13 @@ fn spawn_log_usage(
         log_usage_internal(
             &state,
             &provider_id,
-            multiplier,
+            rates,
+            fast,
             &app_type_str,
             &model,
             &request_model,
             &outbound_model,
+            reasoning_effort.as_deref(),
             usage,
             latency_ms,
             None,
@@ -910,11 +928,13 @@ pub(crate) fn usage_logging_enabled(state: &ProxyState) -> bool {
 async fn log_usage_internal(
     state: &ProxyState,
     provider_id: &str,
-    multiplier: rust_decimal::Decimal,
+    rates: crate::provider::BillingRates,
+    fast: bool,
     app_type: &str,
     model: &str,
     request_model: &str,
     outbound_model: &str,
+    reasoning_effort: Option<&str>,
     usage: TokenUsage,
     latency_ms: u64,
     first_token_ms: Option<u64>,
@@ -957,8 +977,11 @@ async fn log_usage_internal(
     let model = model.to_string();
     let request_model = request_model.to_string();
     let outbound_model = outbound_model.to_string();
+    let reasoning_effort = reasoning_effort.map(str::to_owned);
     let write = tokio::task::spawn_blocking(move || {
-        let logger = UsageLogger::new(&db);
+        let logger = UsageLogger::new(&db)
+            .with_reasoning_effort(reasoning_effort.as_deref())
+            .with_fast(fast);
         let pricing_model_source = logger.resolve_pricing_model_source(&app_type);
         let pricing_model = if pricing_model_source == PRICING_SOURCE_REQUEST {
             outbound_model
@@ -968,7 +991,7 @@ async fn log_usage_internal(
         logger.log_with_calculation(
             request_id,
             provider_id,
-            multiplier,
+            rates,
             app_type,
             model,
             request_model,
@@ -1620,7 +1643,7 @@ mod tests {
         let selected = db
             .get_provider_by_id("snapshot", &crate::app_config::AppType::Claude)?
             .unwrap();
-        let multiplier = crate::provider::billing_multiplier(&selected);
+        let rates = crate::provider::billing_rates(&selected);
         let state = build_state(db.clone());
         for (index, mutation) in [
             "UPDATE providers SET meta='{}' WHERE id='snapshot'",
@@ -1636,11 +1659,13 @@ mod tests {
             log_usage_internal(
                 &state,
                 "snapshot",
-                multiplier,
+                rates,
+                false,
                 "claude",
                 "resp-model",
                 "resp-model",
                 "resp-model",
+                None,
                 TokenUsage {
                     input_tokens: 1000000,
                     message_id: Some(format!("snapshot-{index}")),
@@ -2337,11 +2362,13 @@ mod tests {
         log_usage_internal(
             &state,
             "provider-1",
-            rust_decimal::Decimal::ONE,
+            rust_decimal::Decimal::ONE.into(),
+            false,
             app_type,
             "resp-model",
             "req-model",
             "req-model",
+            None,
             usage,
             10,
             None,
@@ -2390,11 +2417,13 @@ mod tests {
             log_usage_internal(
                 &state,
                 "packy",
-                rust_decimal::Decimal::ONE,
+                rust_decimal::Decimal::ONE.into(),
+                false,
                 "agy",
                 "gemini-4-argon",
                 "gemini-4-argon",
                 "gemini-4-argon",
+                None,
                 usage,
                 10,
                 None,
@@ -2453,11 +2482,13 @@ mod tests {
         log_usage_internal(
             &state,
             "provider-3",
-            rust_decimal::Decimal::ONE,
+            rust_decimal::Decimal::ONE.into(),
+            false,
             app_type,
             "resp-model",
             "req-model",
             "outbound-model",
+            None,
             usage,
             10,
             None,
@@ -2551,11 +2582,13 @@ mod tests {
             log_usage_internal(
                 &state,
                 "provider-busy",
-                rust_decimal::Decimal::ONE,
+                rust_decimal::Decimal::ONE.into(),
+                false,
                 app_type,
                 "resp-model",
                 "req-model",
                 "req-model",
+                None,
                 usage,
                 10,
                 None,
@@ -2871,6 +2904,82 @@ mod tests {
         assert_eq!(usage.model.as_deref(), Some("grok-4.5-build-free"));
         assert_eq!(usage.input_tokens, 100);
         assert_eq!(usage.output_tokens, 25);
+    }
+
+    #[tokio::test]
+    async fn codex_proxy_bills_reported_tier_before_request_for_json_and_sse() {
+        use crate::app_config::AppType;
+        use crate::mode::stack::StackTarget;
+        use crate::provider::Provider;
+        use crate::proxy::handler_config::CODEX_PARSER_CONFIG;
+        use http_body_util::BodyExt;
+        use serde_json::json;
+
+        let model = "gpt-6.3-astra";
+        for (stream, requested, reported, factor) in [
+            (false, "priority", Some("default"), 1.0),
+            (true, "default", Some("priority"), 2.0),
+            (true, "priority", None, 2.0),
+        ] {
+            let db = Arc::new(Database::memory().unwrap());
+            let state = build_state(db.clone());
+            state.config.write().await.enable_logging = true;
+            let request = json!({"model":model,"stream":stream,"service_tier":requested});
+            let ctx = RequestContext::new(
+                &state,
+                &request,
+                &HeaderMap::new(),
+                AppType::Codex,
+                "Codex",
+                "codex",
+                Some(StackTarget {
+                    provider: Provider::with_id("p1".into(), "P1".into(), json!({}), None),
+                    upstream_model: model.into(),
+                    original_model: model.into(),
+                }),
+            )
+            .await
+            .unwrap();
+            let mut response = json!({"model":model,"usage":{"input_tokens":272001,
+                "input_tokens_details":{"cached_tokens":272000},"output_tokens":10,"total_tokens":272011}});
+            if let Some(tier) = reported {
+                response["service_tier"] = json!(tier);
+            }
+            let mut headers = HeaderMap::new();
+            if stream {
+                let event = json!({"type":"response.completed","response":response});
+                headers.insert("content-type", "text/event-stream".parse().unwrap());
+                let upstream = ProxyResponse::buffered(
+                    http::StatusCode::OK,
+                    headers,
+                    Bytes::from(format!("data: {event}\n\ndata: [DONE]\n\n")),
+                );
+                let result =
+                    handle_streaming(upstream, &ctx, &state, &CODEX_PARSER_CONFIG, None).await;
+                result.into_body().collect().await.unwrap();
+            } else {
+                headers.insert("content-type", "application/json".parse().unwrap());
+                let upstream = ProxyResponse::buffered(
+                    http::StatusCode::OK,
+                    headers,
+                    Bytes::from(response.to_string()),
+                );
+                handle_non_streaming(upstream, &ctx, &state, &CODEX_PARSER_CONFIG, None)
+                    .await
+                    .unwrap();
+            }
+            let (multiplier, cost): (f64,f64) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    let row = db.conn.lock().unwrap().query_row(
+                        "SELECT CAST(cost_multiplier AS REAL), CAST(total_cost_usd AS REAL) FROM proxy_request_logs",
+                        [], |row| Ok((row.get(0)?,row.get(1)?)));
+                    if let Ok(row) = row { break row; }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            }).await.unwrap();
+            assert_eq!(multiplier, factor);
+            assert_eq!(cost, 0.218216 * factor);
+        }
     }
 
     #[tokio::test]

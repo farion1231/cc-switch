@@ -1,5 +1,10 @@
 # 会话管理（Session Manager）需求文档（PRD / Markdown）
 
+> [!NOTE]
+> **历史归档说明 / Historical Archive Notice**：本文档是会话管理功能的早期 v1（仅 macOS、仅 Codex / Claude Code）需求草案，仅作为设计历史保留。当前版本已完整支持 **18 个应用**、覆盖 **Windows / macOS / Linux** 跨平台、提供本地全文检索索引（`~/.cc-switch/session-index.db`）与多终端一键恢复。最新功能与使用说明请参阅用户手册：
+> - 中文：[会话管理手册](docs/user-manual/zh/3-extensions/3.4-sessions.md)
+> - English: [Session Manager Manual](docs/user-manual/en/3-extensions/3.4-sessions.md)
+
 > 目标：对 **Codex / Claude Code** 的本地会话记录进行可视化管理，并提供“一键复制 / 一键终端恢复”能力。
 > 范围：**v1 仅 macOS**，但必须预留多平台扩展入口。
 

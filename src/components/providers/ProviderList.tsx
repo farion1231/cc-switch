@@ -51,7 +51,7 @@ import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
 import { Notice } from "@/components/ui/notice";
 import { cn } from "@/lib/utils";
-import { isTextEditableTarget } from "@/utils/domUtils";
+import { hasOpenFullScreenPanel, isTextEditableTarget } from "@/utils/domUtils";
 import { extractProviderBaseUrl } from "@/utils/codexConfigUtils";
 import { usePiCurrentState } from "@/lib/query/pi";
 import { useQoderOfficialCards } from "@/lib/query/qoder";
@@ -325,7 +325,9 @@ export function ProviderList({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      // 编辑/添加供应商等全屏面板会覆盖列表，但仍与列表共存于 DOM。
+      // 此时不能在隐藏的列表上打开搜索，否则后续输入会写入不可见的搜索框。
+      if (event.defaultPrevented || hasOpenFullScreenPanel()) return;
 
       const key = event.key.toLowerCase();
       if ((event.metaKey || event.ctrlKey) && key === "f") {
@@ -412,36 +414,6 @@ export function ProviderList({
         providers: filteredProviders,
         routeProvider: sortedProviders.find((p) => p.id === switchMode.routeId),
         queue: switchMode.queue.filter((id) => known.has(id)),
-      });
-    }
-    if (appId === "agy") {
-      // Antigravity 只有直连：经 config.json 的 Enterprise Gateway 块切换，没有路由和聚合
-      const none = () => undefined;
-      return buildSwitchSections({
-        app: appId,
-        t,
-        providers: filteredProviders,
-        active: "direct",
-        view: "direct",
-        directId: currentProviderId || null,
-        routeId: null,
-        failoverOn: false,
-        queue: [],
-        stackMembers: new Map(),
-        routingReason: () => "",
-        serviceRunning: false,
-        actions: {
-          switchDirect: onSwitch,
-          needsRouteDialog: onSwitch,
-          exitAndUse: onSwitch,
-          routeTo: none,
-          queueAdd: none,
-          queueRemove: none,
-          queueMove: none,
-          stackAdd: none,
-          stackRemove: none,
-          stackSetDefault: none,
-        },
       });
     }
     const defaultPrimary =

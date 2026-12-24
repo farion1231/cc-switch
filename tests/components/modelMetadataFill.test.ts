@@ -64,6 +64,20 @@ describe("fillCodexCatalogModel", () => {
       contextWindow: "1000000",
     });
   });
+
+  it("keeps audio input so Codex sends audio attachments as audio", () => {
+    expect(
+      fillCodexCatalogModel(
+        { model: "gpt-6.3-astra", contextWindow: "" },
+        { inputModalities: ["text", "image", "audio", "video"] },
+        CODEX_LEVELS,
+      ),
+    ).toEqual({
+      model: "gpt-6.3-astra",
+      contextWindow: "",
+      inputModalities: ["text", "image", "audio"],
+    });
+  });
 });
 
 describe("fillOpenClawModel", () => {

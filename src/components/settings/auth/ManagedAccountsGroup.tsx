@@ -89,6 +89,8 @@ interface ManagedAccountsGroupProps {
   /** 「?」里的说明：这个服务的账号用在哪些预设上、没指定账号时用哪个 */
   help: string;
   helpSide?: "top" | "bottom";
+  /** 标题行下方的说明（如版本提示） */
+  subtitle?: React.ReactNode;
   accounts: GroupAccountRow[];
   status: "loading" | "error" | "ready";
   statusErrorText: string;
@@ -136,6 +138,7 @@ export function ManagedAccountsGroup({
   iconName,
   help,
   helpSide,
+  subtitle,
   accounts,
   status,
   statusErrorText,
@@ -345,6 +348,9 @@ export function ManagedAccountsGroup({
         )}
       </div>
 
+      {subtitle && (
+        <p className="m-0 px-4 pb-2.5 text-caption text-fg-2">{subtitle}</p>
+      )}
       {notice && <div className="px-3 pb-3">{notice}</div>}
       {loginDisabledReason && (
         <div id={blockedId} className="px-3 pb-3">

@@ -28,6 +28,17 @@ interface PiThinkingProfile {
  * defaults" choice.
  */
 export const piThinkingProfiles = {
+  offHighOnly: {
+    map: {
+      off: "none",
+      minimal: null,
+      low: null,
+      medium: null,
+      high: "high",
+      xhigh: null,
+      max: null,
+    },
+  },
   xhighAndMax: {
     map: {
       xhigh: "xhigh",
@@ -340,6 +351,13 @@ export const piThinkingBindings: readonly PiThinkingBinding[] = [
   },
   {
     catalogKey: "openai/gpt-6-astra",
+    api: "openai-responses",
+    profileId: "openaiResponsesGpt6Astra",
+  },
+  {
+    // 2026-12-11：effort 为 low/medium/high/xhigh/max。off 与 minimal 映射为
+    // null。官方建议从 low 起步。
+    catalogKey: "openai/gpt-6.3-astra",
     api: "openai-responses",
     profileId: "openaiResponsesGpt6Astra",
   },

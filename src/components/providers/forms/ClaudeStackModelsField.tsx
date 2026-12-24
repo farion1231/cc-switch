@@ -104,7 +104,7 @@ interface ClaudeStackModelsFieldProps {
 
 /**
  * Stack 模式下这家发布到 Claude Code 模型选择器里的模型。第一个是这家的默认模型：这家被
- * 设为默认时，Claude Code 启动、后台任务和子代理别名都用它。
+ * 设为默认时，Claude Code 启动用它，没单独配映射的档位也用它。
  */
 export function ClaudeStackModelsField({
   rows,
@@ -221,7 +221,7 @@ export function ClaudeStackModelsField({
                   placeholder={
                     modelBase ||
                     t("providerForm.modelDisplayNamePlaceholder", {
-                      defaultValue: "例如 DeepSeek V4 Pro",
+                      defaultValue: "例如 DeepSeek V4.1 Flash",
                     })
                   }
                   aria-label={t("providerForm.modelDisplayNameLabel", {
@@ -236,7 +236,7 @@ export function ClaudeStackModelsField({
                       updateRow(row.rowId, { model: event.target.value })
                     }
                     placeholder={t("providerForm.stackModelPlaceholder", {
-                      defaultValue: "例如 deepseek-v4-pro",
+                      defaultValue: "例如 deepseek-flash",
                     })}
                     aria-label={t("providerForm.requestModelLabel", {
                       defaultValue: "实际请求模型",

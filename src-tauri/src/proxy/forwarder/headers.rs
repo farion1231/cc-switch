@@ -398,6 +398,7 @@ pub(super) struct OutboundHeaderPlan<'a> {
     pub(super) codex_official_auth_passthrough: bool,
     pub(super) codex_impersonate_claude_code: bool,
     pub(super) codex_responses_to_anthropic: bool,
+    pub(super) codex_responses_to_gemini_native: bool,
     /// A Codex request whose upstream is not a managed ChatGPT account.
     pub(super) codex_unmanaged_upstream: bool,
     pub(super) force_identity_encoding: bool,
@@ -510,7 +511,7 @@ impl OutboundHeaderPlan<'_> {
             // identity, preserving session headers used for cache affinity.
             if should_strip_codex_client_fingerprint_header(
                 key_str,
-                self.codex_responses_to_anthropic,
+                self.codex_responses_to_anthropic || self.codex_responses_to_gemini_native,
                 self.codex_official_auth_passthrough,
                 self.codex_unmanaged_upstream,
             ) {

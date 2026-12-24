@@ -26,3 +26,10 @@ describe("describeEvent goal (#9647)", () => {
     expect(display.detail).toBeUndefined();
   });
 });
+
+describe("describeEvent cold storage", () => {
+  it("says where the archived content can be read", () => {
+    const display = describeEvent({ type: "event", kind: "cold_storage" }, rt);
+    expect(display.label).toBe("event.coldStorage");
+  });
+});

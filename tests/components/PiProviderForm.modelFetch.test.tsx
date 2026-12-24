@@ -103,9 +103,12 @@ describe("PiProviderForm model fetching", () => {
     await user.click(
       screen.getByRole("button", { name: "展开或收起模型详情" }),
     );
-    fireEvent.change(screen.getByLabelText("pi.form.maxTokens"), {
-      target: { value: "777" },
-    });
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+      {
+        target: { value: "777" },
+      },
+    );
     openAdvancedOptions();
     await user.click(screen.getByRole("button", { name: "Add header" }));
     const headerName = screen.getByLabelText("Header");
@@ -139,8 +142,12 @@ describe("PiProviderForm model fetching", () => {
     expect(screen.getByLabelText("pi.form.modelName")).toHaveValue(
       "remote-model-b",
     );
-    expect(screen.getByLabelText("pi.form.maxTokens")).toHaveValue(777);
-    expect(screen.getByLabelText("pi.form.contextWindow")).toHaveValue(null);
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+    ).toHaveValue("777");
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+    ).toHaveValue("");
   });
 
   it("ignores a stale model-list response after the request config changes", async () => {
@@ -270,8 +277,12 @@ describe("PiProviderForm model fetching", () => {
       screen.getByRole("button", { name: "展开或收起模型详情" }),
     );
     expect(screen.getByLabelText("pi.form.reasoning")).not.toBeChecked();
-    expect(screen.getByLabelText("pi.form.contextWindow")).toHaveValue(null);
-    expect(screen.getByLabelText("pi.form.maxTokens")).toHaveValue(null);
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+    ).toHaveValue("");
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+    ).toHaveValue("");
   });
 
   it("keeps unknown fetched models on Pi defaults when the endpoint changes", async () => {
@@ -321,8 +332,12 @@ describe("PiProviderForm model fetching", () => {
       screen.getByRole("button", { name: "展开或收起模型详情" }),
     );
     expect(screen.getByLabelText("pi.form.reasoning")).not.toBeChecked();
-    expect(screen.getByLabelText("pi.form.contextWindow")).toHaveValue(null);
-    expect(screen.getByLabelText("pi.form.maxTokens")).toHaveValue(null);
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+    ).toHaveValue("");
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+    ).toHaveValue("");
   });
 
   it("does not enrich an id-only legacy model from fetched ownership data", async () => {
@@ -428,8 +443,12 @@ describe("PiProviderForm model fetching", () => {
     );
     expect(screen.getByLabelText("pi.form.reasoning")).not.toBeChecked();
     expect(screen.getByLabelText("pi.form.imageInput")).not.toBeChecked();
-    expect(screen.getByLabelText("pi.form.contextWindow")).toHaveValue(null);
-    expect(screen.getByLabelText("pi.form.maxTokens")).toHaveValue(null);
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+    ).toHaveValue("");
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+    ).toHaveValue("");
     expect(
       screen.queryByRole("button", { name: "pi.form.restoreModelAutofill" }),
     ).not.toBeInTheDocument();
@@ -510,11 +529,13 @@ describe("PiProviderForm model fetching", () => {
     );
     // models.dev 按地址认出了这家，GPT 窗口照用它登记的值，不封顶。
     await waitFor(() =>
-      expect(screen.getByLabelText("pi.form.contextWindow")).toHaveValue(
-        400000,
-      ),
+      expect(
+        screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      ).toHaveValue("400000"),
     );
-    expect(screen.getByLabelText("pi.form.maxTokens")).toHaveValue(128000);
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+    ).toHaveValue("128000");
     expect(screen.getByLabelText("pi.form.reasoning")).toBeChecked();
     expect(screen.getByLabelText("pi.form.imageInput")).toBeChecked();
     // Chat Completions 会把档位原样作为 reasoning_effort 发出，按 Pi 官方规则生成映射。

@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +12,7 @@ import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 import type { Provider } from "@/types";
 import type { AppMode } from "@/types/proxy";
+import { resetDismissedCodexStaleRevision } from "@/components/providers/mode/codexStaleDismiss";
 import { SwitchModePanel } from "@/components/providers/mode/SwitchModePanel";
 import { server } from "../msw/server";
 import { getSettings, setSettings } from "../msw/state";
@@ -115,6 +122,7 @@ function renderPanel(
 }
 
 beforeEach(() => {
+  resetDismissedCodexStaleRevision();
   vi.mocked(toast.info).mockClear();
   vi.mocked(toast.success).mockClear();
   // jsdom 没有 scrollIntoView，确认框里的下拉打开时会调
@@ -139,6 +147,12 @@ describe("SwitchModePanel — Stack mode", () => {
           ],
           subagentModels: [
             {
+              id: "gpt-official",
+              providerId: "route",
+              displayName: "GPT Official",
+              efforts: ["high"],
+            },
+            {
               id: "ccs-deepseek/deepseek-v4-flash",
               providerId: "deepseek",
               displayName: "DeepSeek V4 Flash（deepseek）",
@@ -149,7 +163,7 @@ describe("SwitchModePanel — Stack mode", () => {
       ),
     );
     renderPanel("codex", {
-      route: provider("route"),
+      route: { ...provider("route"), category: "official" },
       deepseek: provider("deepseek"),
     });
 
@@ -161,6 +175,21 @@ describe("SwitchModePanel — Stack mode", () => {
         name: "mode.stackSettings.subagentModel",
       }),
     ).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("combobox", {
+        name: "mode.stackSettings.subagentModel",
+      }),
+    );
+    await user.click(
+      await screen.findByRole("option", { name: "GPT Official" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", {
+          name: "mode.stackSettings.subagentModel",
+        }),
+      ).toHaveTextContent("GPT Official"),
+    );
   });
 
   it("has no aggregation settings for Claude Code", async () => {
@@ -179,6 +208,327 @@ describe("SwitchModePanel — Stack mode", () => {
     expect(
       screen.queryByRole("button", { name: "mode.stackSettings.title" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("opens tier binding settings in Claude aggregation", async () => {
+    mockMode("stack", "route");
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: true,
+          members: [
+            {
+              providerId: "route",
+              modelIds: ["ccs-claude-route--m"],
+              route: true,
+            },
+          ],
+          roleBindings: {},
+          roleCandidates: [
+            {
+              providerId: "route",
+              modelId: "ccs-claude-route--m",
+              providerName: "Route",
+              name: "Model",
+              displayName: "Model（route）",
+            },
+          ],
+        }),
+      ),
+    );
+    renderPanel("claude", { route: provider("route") });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "mode.stackSettings.title" }),
+    );
+    expect(
+      await screen.findByText("mode.roleBindingsTitle"),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("combobox")).toHaveLength(4);
+    for (const role of ["Haiku", "Sonnet", "Opus", "Fable"]) {
+      expect(screen.getByText(role)).toBeVisible();
+    }
+  });
+
+  it("saves a selected tier model and leaves other tiers on default", async () => {
+    mockMode("stack", "route");
+    const calls: unknown[] = [];
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: true,
+          members: [
+            {
+              providerId: "route",
+              modelIds: ["ccs-claude-route--m"],
+              route: true,
+            },
+            {
+              providerId: "kimi",
+              modelIds: ["ccs-claude-kimi--k3"],
+              route: false,
+            },
+          ],
+          roleBindings: {},
+          roleCandidates: [
+            {
+              providerId: "kimi",
+              modelId: "ccs-claude-kimi--k3",
+              providerName: "Kimi",
+              name: "K3",
+              displayName: "K3（Kimi）",
+            },
+          ],
+        }),
+      ),
+      http.post(
+        `${TAURI_ENDPOINT}/set_proxy_stack_role_bindings`,
+        async ({ request }) => {
+          calls.push(await request.json());
+          return HttpResponse.json(null);
+        },
+      ),
+    );
+    renderPanel("claude", { route: provider("route"), kimi: provider("kimi") });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "mode.stackSettings.title" }),
+    );
+    fireEvent.click(await screen.findByRole("combobox", { name: "Opus" }));
+    fireEvent.click(await screen.findByRole("option", { name: "K3" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() =>
+      expect(calls).toEqual([
+        {
+          appType: "claude",
+          bindings: {
+            opus: { providerId: "kimi", modelId: "ccs-claude-kimi--k3" },
+          },
+        },
+      ]),
+    );
+    // 重写契约会清掉 `/model` 的选择，要提示重新选
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "provider.roleBindingsSaved",
+        expect.objectContaining({
+          description: "provider.stackReselectHint",
+        }),
+      ),
+    );
+  });
+
+  it("shows the model each unbound tier uses, groups choices by provider and resets", async () => {
+    mockMode("stack", "route");
+    const calls: unknown[] = [];
+    const candidate = (providerId: string, providerName: string) => ({
+      providerId,
+      providerName,
+      modelId: `ccs-claude-${providerId}--k3`,
+      name: "K3",
+      displayName: `K3（${providerName}）`,
+    });
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: true,
+          members: [
+            {
+              providerId: "route",
+              modelIds: ["ccs-claude-route--k3"],
+              route: true,
+            },
+            {
+              providerId: "kimi",
+              modelIds: ["ccs-claude-kimi--k3"],
+              route: false,
+            },
+          ],
+          roleBindings: {
+            opus: { providerId: "kimi", modelId: "ccs-claude-kimi--k3" },
+          },
+          roleDefaults: { haiku: "K3 Mini", sonnet: "K3", opus: "K3" },
+          roleCandidates: [
+            candidate("route", "Route"),
+            candidate("kimi", "Kimi"),
+          ],
+        }),
+      ),
+      http.post(
+        `${TAURI_ENDPOINT}/set_proxy_stack_role_bindings`,
+        async ({ request }) => {
+          calls.push(await request.json());
+          return HttpResponse.json(null);
+        },
+      ),
+    );
+    renderPanel("claude", { route: provider("route"), kimi: provider("kimi") });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "mode.stackSettings.title" }),
+    );
+    // 两家的模型同名：收起时要看得出是哪一家的。
+    const opus = await screen.findByRole("combobox", { name: "Opus" });
+    await waitFor(() => expect(opus).toHaveTextContent("K3（Kimi）"));
+    // t() 在测试里返回 key：有默认模型的用带模型名的文案，没有的退回「跟随默认」。
+    expect(screen.getByRole("combobox", { name: "Haiku" })).toHaveTextContent(
+      "mode.roleBindingDefaultModel",
+    );
+    expect(screen.getByRole("combobox", { name: "Fable" }).textContent).toBe(
+      "mode.roleBindingDefault",
+    );
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Haiku" }));
+    const kimi = await screen.findByRole("group", { name: "Kimi" });
+    expect(screen.getByRole("group", { name: "Route" })).toBeInTheDocument();
+    fireEvent.click(within(kimi).getByRole("option", { name: "K3" }));
+    expect(screen.getByRole("combobox", { name: "Haiku" })).toHaveTextContent(
+      "K3（Kimi）",
+    );
+
+    const reset = screen.getByRole("button", {
+      name: "mode.roleBindingsReset",
+    });
+    fireEvent.click(reset);
+    expect(reset).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() =>
+      expect(calls).toEqual([{ appType: "claude", bindings: {} }]),
+    );
+  });
+
+  it("waits for refreshed bindings before allowing a saved sheet to reopen", async () => {
+    mockMode("stack", "route");
+    const target = { providerId: "kimi", modelId: "ccs-claude-kimi--k3" };
+    let saved = false;
+    let resolveRefresh: (() => void) | undefined;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, async () => {
+        if (saved) {
+          await new Promise<void>((resolve) => {
+            resolveRefresh = resolve;
+          });
+        }
+        return HttpResponse.json({
+          active: true,
+          members: [
+            {
+              providerId: "route",
+              modelIds: ["ccs-claude-route--m"],
+              route: true,
+            },
+            { providerId: "kimi", modelIds: [target.modelId], route: false },
+          ],
+          roleBindings: saved ? { opus: target } : {},
+          roleCandidates: [
+            {
+              ...target,
+              providerName: "Kimi",
+              name: "K3",
+              displayName: "K3（Kimi）",
+            },
+          ],
+        });
+      }),
+      http.post(`${TAURI_ENDPOINT}/set_proxy_stack_role_bindings`, () => {
+        saved = true;
+        return HttpResponse.json(null);
+      }),
+    );
+    renderPanel("claude", { route: provider("route"), kimi: provider("kimi") });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "mode.stackSettings.title" }),
+    );
+    fireEvent.click(await screen.findByRole("combobox", { name: "Opus" }));
+    fireEvent.click(await screen.findByRole("option", { name: "K3" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() => expect(resolveRefresh).toBeDefined());
+    expect(screen.getByText("mode.roleBindingsTitle")).toBeInTheDocument();
+    // 保存完面板就关，这时再改会丢
+    for (const select of screen.getAllByRole("combobox")) {
+      expect(select).toBeDisabled();
+    }
+    resolveRefresh?.();
+    await waitFor(() =>
+      expect(
+        screen.queryByText("mode.roleBindingsTitle"),
+      ).not.toBeInTheDocument(),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "mode.stackSettings.title" }),
+    );
+    expect(
+      await screen.findByRole("combobox", { name: "Opus" }),
+    ).toHaveTextContent("K3（Kimi）");
+  });
+
+  it("preserves saved tiers when refreshing the stack fails before reopening", async () => {
+    mockMode("stack", "route");
+    const target = { providerId: "kimi", modelId: "ccs-claude-kimi--k3" };
+    const calls: Record<string, unknown>[] = [];
+    let savedBindings: Record<string, typeof target> = {};
+    let failRefresh = false;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        failRefresh
+          ? HttpResponse.json({ error: "read failed" }, { status: 500 })
+          : HttpResponse.json({
+              active: true,
+              members: [
+                { providerId: "route", modelIds: [], route: true },
+                {
+                  providerId: "kimi",
+                  modelIds: [target.modelId],
+                  route: false,
+                },
+              ],
+              roleBindings: savedBindings,
+              roleCandidates: [
+                {
+                  ...target,
+                  providerName: "Kimi",
+                  name: "K3",
+                  displayName: "K3（Kimi）",
+                },
+              ],
+            }),
+      ),
+      http.post(
+        `${TAURI_ENDPOINT}/set_proxy_stack_role_bindings`,
+        async ({ request }) => {
+          const call = (await request.json()) as {
+            bindings: Record<string, typeof target>;
+          };
+          calls.push(call);
+          savedBindings = call.bindings;
+          failRefresh = true;
+          return HttpResponse.json(null);
+        },
+      ),
+    );
+    renderPanel("claude", { route: provider("route"), kimi: provider("kimi") });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "mode.stackSettings.title" }),
+    );
+    fireEvent.click(await screen.findByRole("combobox", { name: "Opus" }));
+    fireEvent.click(await screen.findByRole("option", { name: "K3" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText("mode.roleBindingsTitle"),
+      ).not.toBeInTheDocument(),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "mode.stackSettings.title" }),
+    );
+    expect(
+      await screen.findByRole("combobox", { name: "Opus" }),
+    ).toHaveTextContent("K3（Kimi）");
+    fireEvent.click(screen.getByRole("combobox", { name: "Sonnet" }));
+    fireEvent.click(await screen.findByRole("option", { name: "K3" }));
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1]).toMatchObject({
+      bindings: { opus: target, sonnet: target },
+    });
+    expect(savedBindings).toEqual({ opus: target, sonnet: target });
   });
 
   it("adds and removes Stack members through the backend", async () => {
@@ -325,6 +675,185 @@ describe("SwitchModePanel — Stack mode", () => {
     expect(
       await screen.findByText("proxy.stackMode.codexStale.title"),
     ).toBeInTheDocument();
+  });
+
+  it("keeps a dismissed Codex stale notice dismissed after leaving and reopening Codex", async () => {
+    let revision = "r1";
+    let acknowledged = 0;
+    mockMode("direct", "route");
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: false,
+          members: [],
+          staleClients: { daemon: false, others: true },
+          staleRevision: revision,
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/acknowledge_codex_stale_clients`, () => {
+        acknowledged += 1;
+        return HttpResponse.json(null);
+      }),
+    );
+    const first = renderPanel("codex", { route: provider("route") });
+    await screen.findByText("proxy.stackMode.codexStale.title");
+    fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+    expect(acknowledged).toBe(0);
+    first.unmount();
+
+    const again = renderPanel("codex", { route: provider("route") });
+    await waitFor(() => {
+      expect(
+        again.queryClient.getQueryData(["providers", "codex", "stack"]),
+      ).toEqual(expect.objectContaining({ staleRevision: "r1" }));
+      expect(
+        screen.queryByText("proxy.stackMode.codexStale.title"),
+      ).not.toBeInTheDocument();
+    });
+
+    revision = "r2";
+    await again.queryClient.invalidateQueries({
+      queryKey: ["providers", "codex"],
+    });
+    expect(
+      await screen.findByText("proxy.stackMode.codexStale.title"),
+    ).toBeInTheDocument();
+    expect(acknowledged).toBe(0);
+  });
+
+  it("keeps a dismissed Codex stale notice dismissed when the mode changes on the same list", async () => {
+    let mode: AppMode = "direct";
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_app_mode`, () =>
+        HttpResponse.json({
+          mode,
+          attached: mode !== "direct",
+          routeProviderId: "route",
+          directProviderId: "route",
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/get_proxy_status`, () =>
+        HttpResponse.json({ running: true }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: mode === "stack",
+          members: [],
+          staleClients: { daemon: false, others: true },
+          staleRevision: "r1",
+        }),
+      ),
+    );
+    const { queryClient } = renderPanel("codex", { route: provider("route") });
+    await screen.findByText("proxy.stackMode.codexStale.title");
+    fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+
+    mode = "route";
+    await queryClient.invalidateQueries({ queryKey: ["providers", "codex"] });
+    expect(
+      await screen.findByLabelText(/mode\.status\.routeLead/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("proxy.stackMode.codexStale.title"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a dismissed Codex stale notice again after a config round trip and restart", async () => {
+    let mode: AppMode = "direct";
+    let revision = "direct-1";
+    let stale = true;
+    let acknowledged = 0;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_app_mode`, () =>
+        HttpResponse.json({
+          mode,
+          attached: mode !== "direct",
+          routeProviderId: "route",
+          directProviderId: "route",
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/get_proxy_status`, () =>
+        HttpResponse.json({ running: true }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: mode === "stack",
+          members: [],
+          ...(stale
+            ? {
+                staleClients: { daemon: true, others: false },
+                staleRevision: revision,
+              }
+            : {}),
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/acknowledge_codex_stale_clients`, () => {
+        acknowledged += 1;
+        return HttpResponse.json(null);
+      }),
+    );
+    const { queryClient } = renderPanel("codex", { route: provider("route") });
+    await screen.findByText("proxy.stackMode.codexStale.title");
+    fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+    expect(
+      screen.queryByText("proxy.stackMode.codexStale.title"),
+    ).not.toBeInTheDocument();
+
+    // 进路由：目录换代，提示又出现。按提示重启之后自己消失，不再点一次 X。
+    mode = "route";
+    revision = "route-1";
+    await queryClient.invalidateQueries({ queryKey: ["providers", "codex"] });
+    expect(
+      await screen.findByText("proxy.stackMode.codexStale.title"),
+    ).toBeInTheDocument();
+    stale = false;
+    await queryClient.invalidateQueries({ queryKey: ["providers", "codex"] });
+    await waitFor(() =>
+      expect(
+        screen.queryByText("proxy.stackMode.codexStale.title"),
+      ).not.toBeInTheDocument(),
+    );
+
+    // 回到直连：守护进程还拿着路由的目录，是新的一代，提示和重启按钮都要回来。
+    mode = "direct";
+    revision = "direct-2";
+    stale = true;
+    await queryClient.invalidateQueries({ queryKey: ["providers", "codex"] });
+    expect(
+      await screen.findByText("proxy.stackMode.codexStale.title"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "proxy.stackMode.codexStale.restart",
+      }),
+    ).toBeInTheDocument();
+    expect(acknowledged).toBe(0);
+  });
+
+  it("clears the Codex stale notice when the still visible window regains focus", async () => {
+    let stale = true;
+    mockMode("stack", "route");
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
+        HttpResponse.json({
+          active: true,
+          members: [],
+          staleClients: { daemon: false, others: stale },
+          staleRevision: "r1",
+        }),
+      ),
+    );
+    renderPanel("codex", { route: provider("route") });
+    await screen.findByText("proxy.stackMode.codexStale.title");
+
+    // 用户退出并重启了 Codex，再切回一直没被隐藏的 CC Switch：只有 focus，没有 visibilitychange。
+    stale = false;
+    fireEvent.focus(window);
+    await waitFor(() =>
+      expect(
+        screen.queryByText("proxy.stackMode.codexStale.title"),
+      ).not.toBeInTheDocument(),
+    );
   });
 
   it.each(["direct", "route", "stack"] as const)(

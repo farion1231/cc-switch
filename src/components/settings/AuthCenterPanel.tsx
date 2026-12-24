@@ -10,13 +10,11 @@ import { KimiAccountLogin } from "@/components/providers/KimiAccountLogin";
 import { DshAccountLogin } from "@/components/providers/DshAccount";
 import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAccountSection";
 import { QoderAuthSection } from "@/components/providers/QoderAuthSection";
-import { canSwitchAgyAccount } from "@/lib/authBinding";
 import { useAuthOpenBrowser, writeAuthOpenBrowser } from "@/lib/authLoginLink";
 import type { AuthCenterTarget } from "@/lib/api";
 import { ToggleCard } from "@/components/settings/auth/ToggleCard";
 import { AutoQuotaToggle } from "@/components/settings/auth/AutoQuotaToggle";
-import type { AppId } from "@/lib/api/types";
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import { resolveAuthSections } from "@/components/settings/auth/authSectionOrder";
 import { useSettingsQuery } from "@/lib/query";
 
 interface AuthCenterPanelProps {
@@ -68,103 +66,47 @@ function findScrollContainer(element: HTMLElement): HTMLElement | null {
 
 type HelpSide = "top" | "bottom";
 
-interface AuthCard {
-  target: AuthCenterTarget;
-  /**
-   * 用到这个账号的应用。卡片排在其中侧栏最靠前的那个的位置；全部隐藏了才隐藏卡片
-   * （Copilot、ChatGPT、xAI 也能在 Claude Code 等应用里当供应商用，只看一个应用会把还在用的卡藏掉）。
-   */
-  apps: readonly AppId[];
-  render: (helpSide: HelpSide) => ReactNode;
-  available?: () => boolean;
-}
+const AUTH_CARD_RENDERERS: Record<
+  AuthCenterTarget,
+  (helpSide: HelpSide) => ReactNode
+> = {
+  claude_official: (helpSide) => <ClaudeOfficialSection helpSide={helpSide} />,
+  github_copilot: (helpSide) => <CopilotAuthSection helpSide={helpSide} />,
+  codex_oauth: (helpSide) => (
+    <CodexOAuthSection showAccountQuota helpSide={helpSide} />
+  ),
+  xai_oauth: (helpSide) => (
+    <XaiOAuthSection mode="manage" helpSide={helpSide} />
+  ),
+  kimi_oauth: (helpSide) => <KimiAccountLogin helpSide={helpSide} />,
+  dsh_account: (helpSide) => <DshAccountLogin helpSide={helpSide} />,
+  agy_oauth: (helpSide) => <AgyOAuthSection helpSide={helpSide} />,
+  workbuddy_account: (helpSide) => (
+    <WorkBuddyAccountSection helpSide={helpSide} />
+  ),
+  codebuddy_oauth: (helpSide) => (
+    <CodebuddyAccountSection helpSide={helpSide} />
+  ),
+  qoder_oauth: () => <QoderAuthSection />,
+};
 
-/** 没拖过侧栏顺序时按这张表的顺序排；排在同一位置的卡片之间也按它排 */
-const AUTH_CARDS: readonly AuthCard[] = [
-  {
-    target: "claude_official",
-    apps: ["claude"],
-    render: (helpSide) => <ClaudeOfficialSection helpSide={helpSide} />,
-  },
-  {
-    target: "github_copilot",
-    apps: ["copilot", "claude", "claude-desktop", "codex"],
-    render: (helpSide) => <CopilotAuthSection helpSide={helpSide} />,
-  },
-  {
-    target: "codex_oauth",
-    apps: ["codex", "claude", "claude-desktop"],
-    render: (helpSide) => (
-      <CodexOAuthSection showAccountQuota helpSide={helpSide} />
-    ),
-  },
-  {
-    target: "xai_oauth",
-    apps: ["grokbuild", "claude", "claude-desktop", "codex"],
-    render: (helpSide) => <XaiOAuthSection mode="manage" helpSide={helpSide} />,
-  },
-  {
-    target: "kimi_oauth",
-    apps: ["kimi"],
-    render: (helpSide) => <KimiAccountLogin helpSide={helpSide} />,
-  },
-  {
-    target: "dsh_account",
-    apps: ["dsh"],
-    render: (helpSide) => <DshAccountLogin helpSide={helpSide} />,
-  },
-  {
-    target: "agy_oauth",
-    apps: ["agy"],
-    render: (helpSide) => <AgyOAuthSection helpSide={helpSide} />,
-    available: canSwitchAgyAccount,
-  },
-  {
-    target: "workbuddy_account",
-    apps: ["workbuddy"],
-    render: (helpSide) => <WorkBuddyAccountSection helpSide={helpSide} />,
-  },
-  {
-    target: "codebuddy_oauth",
-    apps: ["codebuddy"],
-    render: (helpSide) => <CodebuddyAccountSection helpSide={helpSide} />,
-  },
-  {
-    target: "qoder_oauth",
-    apps: ["qoder"],
-    render: () => <QoderAuthSection />,
-  },
-];
-
-/**
- * 跟侧栏走：按「应用」页拖出来的顺序排，对应的应用全部隐藏的卡片不显示。
- * 要定位的那张（供应商表单里点「管理账号」进来）总是显示，免得跳过去扑空。
- */
-function useOrderedAuthCards(
-  pinned: AuthCenterTarget | null | undefined,
-): AuthCard[] {
+function useOrderedAuthCards(pinned: AuthCenterTarget | null | undefined) {
   const { data: settings } = useSettingsQuery();
   const appOrder = settings?.appOrder;
   const visibleApps = settings?.visibleApps;
-  return useMemo(() => {
-    const visible = { ...DEFAULT_VISIBLE_APPS, ...visibleApps };
-    const rank = new Map(orderAppIds(appOrder).map((app, i) => [app, i]));
-    const position = (apps: readonly AppId[]) =>
-      Math.min(...apps.map((app) => rank.get(app) ?? Infinity));
-    return AUTH_CARDS.flatMap((card) => {
-      if (card.available && !card.available()) return [];
-      const shownApps = card.apps.filter((app) => visible[app]);
-      if (shownApps.length === 0 && card.target !== pinned) return [];
-      return [
-        {
-          card,
-          position: position(shownApps.length ? shownApps : card.apps),
-        },
-      ];
-    })
-      .sort((a, b) => a.position - b.position)
-      .map(({ card }) => card);
-  }, [appOrder, visibleApps, pinned]);
+  const authSectionOrder = settings?.authSectionOrder;
+  const hiddenAuthSections = settings?.hiddenAuthSections;
+  return useMemo(
+    () =>
+      resolveAuthSections({
+        visibleApps,
+        appOrder,
+        authSectionOrder,
+        hiddenAuthSections,
+        pinned,
+      }),
+    [appOrder, visibleApps, authSectionOrder, hiddenAuthSections, pinned],
+  );
 }
 
 /**
@@ -181,7 +123,8 @@ export function AuthCenterPanel({
   const { t } = useTranslation();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const sectionRefs = useRef(new Map<AuthCenterTarget, HTMLDivElement>());
-  const cards = useOrderedAuthCards(authScrollTarget);
+  const { orderedEligible, visibleSections: cards } =
+    useOrderedAuthCards(authScrollTarget);
 
   useEffect(() => {
     if (!authScrollTarget) return;
@@ -270,6 +213,14 @@ export function AuthCenterPanel({
         <OpenBrowserToggle />
         <AutoQuotaToggle />
       </div>
+      {cards.length === 0 && orderedEligible.length > 0 && (
+        <div className="rounded-panel border border-border bg-surface px-4 py-6 text-center text-body text-fg-2">
+          {t("authCenter.sections.allHidden", {
+            defaultValue:
+              "All services are hidden. Use Customize to show them again.",
+          })}
+        </div>
+      )}
       {cards.map((card, index) => {
         // 多张卡片时，最后一张贴近底部，说明卡向上弹；只有一张时贴近顶部，照常向下弹
         const helpSide: HelpSide =
@@ -282,7 +233,7 @@ export function AuthCenterPanel({
               else sectionRefs.current.delete(card.target);
             }}
           >
-            {card.render(helpSide)}
+            {AUTH_CARD_RENDERERS[card.target](helpSide)}
           </div>
         );
       })}

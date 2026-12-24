@@ -15,6 +15,7 @@ import {
 import { providerNeedsRouting } from "@/utils/providerCapabilities";
 import { detectBalanceProvider } from "@/config/balanceProviders";
 import { detectCodingPlanProvider } from "@/config/codingPlanProviders";
+import { peakPricingOnByDefault } from "@/components/providers/forms/PeakPricingField";
 import { COPILOT_REASONING_EFFORTS } from "@/config/copilotConfig";
 import {
   HERMES_PROVIDER_SOURCE_CUSTOM_LIST,
@@ -80,6 +81,13 @@ describe("frontend copies of backend constants", () => {
     "detects the same balance provider for %s",
     (url, id) => {
       expect(detectBalanceProvider(url)?.id ?? null).toBe(id);
+    },
+  );
+
+  it.each(Object.entries(backend.peakPricingByUrl))(
+    "defaults the peak pricing switch the same way for %s",
+    (url, on) => {
+      expect(peakPricingOnByDefault(url)).toBe(on);
     },
   );
 
