@@ -201,7 +201,7 @@ export function EditProviderDialog({
             asRecord(provider.settingsConfig) ?? {},
             provider.category,
             provider.id,
-            appId === "codex" || appId === "claude" ? provider.meta : undefined,
+            appId === "codex" ? provider.meta : undefined,
           );
           commitLiveState(true, view.settings, view);
         } catch (error) {

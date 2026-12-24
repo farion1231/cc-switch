@@ -109,14 +109,9 @@ pub struct EditorSave {
     pub on_conflict: ConflictPolicy,
 }
 
-/// 编辑器显示的内容。`settings_config` 是这个供应商的行（新增时是空对象）；
-/// `classifier_model` 非空表示这家配了 auto mode 分类器，投影里会去掉网关兼容开关。
-pub fn view(
-    state: &AppState,
-    settings_config: &Value,
-    classifier_model: Option<&str>,
-) -> Result<EditorView, AppError> {
-    let (_, settings) = switched(state, settings_config, classifier_model.is_some())?;
+/// 编辑器显示的内容。`settings_config` 是这个供应商的行（新增时是空对象）。
+pub fn view(state: &AppState, settings_config: &Value) -> Result<EditorView, AppError> {
+    let (_, settings) = switched(state, settings_config)?;
     Ok(EditorView {
         inactive: inactive_fields(settings_config, &settings),
         settings,
@@ -124,11 +119,7 @@ pub fn view(
 }
 
 /// 当前 live，和在内存里切到这个供应商之后的样子。
-fn switched(
-    state: &AppState,
-    settings_config: &Value,
-    has_classifier: bool,
-) -> Result<(Value, Value), AppError> {
+fn switched(state: &AppState, settings_config: &Value) -> Result<(Value, Value), AppError> {
     let file = claude_direct::settings_file();
     let pre = read_current(&file.path)?;
     let (live, _) = patch_json::parse(&file.path, pre.as_deref())?;
@@ -137,7 +128,7 @@ fn switched(
         &file.path,
         &live,
         prev.as_ref(),
-        &ClaudeProjection::of_with_classifier(settings_config, has_classifier),
+        &ClaudeProjection::of(settings_config),
     )?;
     Ok((live, settings))
 }
@@ -152,9 +143,8 @@ pub struct SwitchDrops {
 /// 「打开终端」用：临时 `--settings` 叠在用户级 settings.json 上，`env` 按键合并、顶层按键
 /// 覆盖，切换会清掉的键不挡住就会带进这个只连一家的终端（代理的占位凭据、别家的模型名、
 /// 聚合模式的窗口上限……）。按切换的规则算，用户自己设的全局独有字段照常留着。
-pub fn switch_drops(state: &AppState, provider: &Provider) -> Result<SwitchDrops, AppError> {
-    let has_classifier = crate::settings::safeguards_classifier_model_for(provider).is_some();
-    let (live, settings) = switched(state, &provider.settings_config, has_classifier)?;
+pub fn switch_drops(state: &AppState, settings_config: &Value) -> Result<SwitchDrops, AppError> {
+    let (live, settings) = switched(state, settings_config)?;
     Ok(drops_between(&live, &settings))
 }
 
@@ -189,7 +179,7 @@ fn live_exclusive_owner(state: &AppState) -> Result<Option<ClaudeProjection>, Ap
     }
     Ok(
         crate::mode::current::direct_provider(&state.db, &AppType::Claude)?
-            .map(|row| ClaudeProjection::of_provider(&row)),
+            .map(|row| ClaudeProjection::of(&row.settings_config)),
     )
 }
 
@@ -419,8 +409,13 @@ pub(crate) fn write_live(
     // 改了当前卡绑的账号（或新增的第一张就是绑号卡）：和切换一样先换登录，写失败时换回去
     let login_target = key_fields.as_ref().map(|write| write.target);
     let key_patch = key_fields.map(|write| {
-        let prev = write.prev.map(ClaudeProjection::of_provider);
-        let mut patch = direct_patch(prev.as_ref(), &ClaudeProjection::of_provider(write.target));
+        let prev = write
+            .prev
+            .map(|provider| ClaudeProjection::of(&provider.settings_config));
+        let mut patch = direct_patch(
+            prev.as_ref(),
+            &ClaudeProjection::of(&write.target.settings_config),
+        );
         // 和切换一样：删掉以前开发版写进去的账号目录
         super::claude_official::strip_from_patch(&mut patch);
         patch

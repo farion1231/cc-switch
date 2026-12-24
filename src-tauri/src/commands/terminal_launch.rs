@@ -279,12 +279,14 @@ pub async fn open_provider_terminal(
                 None => {
                     let env_vars =
                         extract_env_vars_from_config(&provider.settings_config, &app_type);
-                    let drops =
-                        crate::services::provider::claude_switch_drops(state.inner(), provider)
-                            .unwrap_or_else(|e| {
-                                log::warn!("计算终端要挡住的 live 键失败，按原样启动: {e}");
-                                Default::default()
-                            });
+                    let drops = crate::services::provider::claude_switch_drops(
+                        state.inner(),
+                        &provider.settings_config,
+                    )
+                    .unwrap_or_else(|e| {
+                        log::warn!("计算终端要挡住的 live 键失败，按原样启动: {e}");
+                        Default::default()
+                    });
                     claude_terminal_launch(&env_vars, &providerId, &provider.name, &drops)?
                 }
             }

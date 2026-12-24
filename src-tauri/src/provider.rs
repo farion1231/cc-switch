@@ -789,13 +789,6 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub stack_models: Option<Vec<ClaudeStackModel>>,
-    /// Claude Code Auto Mode 服务端安全检查（`safeguards`）本地分类器用的模型。
-    /// 与主请求共用这家 Claude 供应商的地址、凭据和 API 格式。
-    #[serde(
-        rename = "autoModeClassifierModel",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub auto_mode_classifier_model: Option<String>,
 }
 
 /// Stack 模式下 Claude Code 供应商发布的一个模型。
@@ -865,14 +858,6 @@ impl ProviderMeta {
         }
 
         None
-    }
-
-    /// 这家供应商配置的 auto mode 分类器模型；空白视为没配。
-    pub fn auto_mode_classifier_model(&self) -> Option<&str> {
-        self.auto_mode_classifier_model
-            .as_deref()
-            .map(str::trim)
-            .filter(|model| !model.is_empty())
     }
 }
 
@@ -2183,32 +2168,6 @@ mod tests {
         }));
         let (base_url, _) = p.resolve_usage_credentials(&AppType::Claude);
         assert_eq!(base_url, "https://api.deepseek.com/anthropic");
-    }
-
-    #[test]
-    fn auto_mode_classifier_model_is_trimmed_and_absent_when_unset() {
-        let meta = ProviderMeta {
-            auto_mode_classifier_model: Some(" claude-haiku-4-5 ".into()),
-            ..Default::default()
-        };
-        assert_eq!(meta.auto_mode_classifier_model(), Some("claude-haiku-4-5"));
-        let json = serde_json::to_value(&meta).unwrap();
-        assert_eq!(json["autoModeClassifierModel"], " claude-haiku-4-5 ");
-        let decoded: ProviderMeta = serde_json::from_value(json).unwrap();
-        assert_eq!(
-            decoded.auto_mode_classifier_model(),
-            Some("claude-haiku-4-5")
-        );
-
-        let blank = ProviderMeta {
-            auto_mode_classifier_model: Some("   ".into()),
-            ..Default::default()
-        };
-        assert_eq!(blank.auto_mode_classifier_model(), None);
-        assert!(serde_json::to_value(ProviderMeta::default())
-            .unwrap()
-            .get("autoModeClassifierModel")
-            .is_none());
     }
 
     #[test]

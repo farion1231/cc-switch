@@ -2433,12 +2433,12 @@ impl RequestForwarder {
             }
         }
         // 请求体到这里定稿；之后只读不改（日志哈希、序列化）
-        // 这家供应商配了 auto mode 分类器、上游又不是 Anthropic 官方时，去掉 `safeguards` 和对应
+        // 配了本地 auto mode 分类器、上游又不是 Anthropic 官方时，去掉 `safeguards` 和对应
         // beta 头（第三方端点常因未知字段 400），判定由本地代理补回响应。
         let strip_safeguards = adapter.name() == "Claude"
             && matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
             && resolved_claude_api_format.as_deref() == Some("anthropic")
-            && crate::settings::safeguards_classifier_model_for(provider).is_some()
+            && crate::settings::safeguards_classifier().is_some()
             && !super::safeguards::is_official_anthropic_url(&base_url);
         let mut filtered_body = prepare_upstream_request_body(filtered_body);
         if strip_safeguards {

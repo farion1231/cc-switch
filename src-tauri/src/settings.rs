@@ -523,19 +523,21 @@ pub(crate) const LANGUAGES: &[&str] = &["zh", "zh-TW", "en", "de", "ja", "ko", "
 
 /// Claude Code Auto Mode 的服务端安全检查（`safeguards`）本地分类器配置。
 ///
-/// 分类器模型配在各 Claude 供应商的 `ProviderMeta.auto_mode_classifier_model`（和模型映射
-/// 放在一起，分类器请求复用同一家供应商）；这里只保留分类器的全局调参（超时、转录预算、
-/// 自定义提示词）。`provider_id` / `model` 是 v4.0.61 的旧版全局入口，启动时迁移到供应商
-/// 元数据，读取时仍作兼容兜底。
+/// 出现即启用：cc-switch 本地代理收到带 `safeguards` 的 `/v1/messages` 请求时，
+/// 用这里配置的 Claude 供应商和模型给每个待执行的工具调用出 `safeguard_results`。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SafeguardsClassifierSettings {
-    /// 已迁移的旧版全局 Claude 供应商 ID（数据库 `providers` 表）
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// Claude 供应商 ID（数据库 `providers` 表）
+    #[serde(default)]
     pub provider_id: String,
-    /// 已迁移的旧版全局分类器模型名
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// 用作分类器的模型名
+    #[serde(default)]
     pub model: String,
+    /// 分类器接口类型（`anthropic` / `openai_chat` / `openai_responses`）；
+    /// 缺省沿用供应商自己的 API 格式
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_format: Option<String>,
     /// 分类器请求超时（秒）；缺省 25
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u32>,
@@ -1663,71 +1665,13 @@ pub fn codex_stack_subagent() -> (Option<String>, Option<String>) {
     )
 }
 
-/// Claude Code Auto Mode 的服务端安全检查分类器全局调参；没有配置时返回 `None`。
-pub fn safeguards_classifier_options() -> Option<SafeguardsClassifierSettings> {
-    read_settings().safeguards_classifier.clone()
-}
-
-/// v4.0.61 的全局分类器配置（只有供应商 ID 和模型都非空才算配置过）。
-pub fn legacy_safeguards_classifier() -> Option<SafeguardsClassifierSettings> {
+/// Claude Code Auto Mode 的服务端安全检查分类器配置；供应商或模型为空视为未配置。
+pub fn safeguards_classifier() -> Option<SafeguardsClassifierSettings> {
     read_settings()
         .safeguards_classifier
         .as_ref()
         .filter(|config| !config.provider_id.trim().is_empty() && !config.model.trim().is_empty())
         .cloned()
-}
-
-/// 旧版全局分类器指向这个供应商时返回它的模型。
-pub fn legacy_safeguards_classifier_model_for(provider_id: &str) -> Option<String> {
-    let provider_id = provider_id.trim();
-    if provider_id.is_empty() {
-        return None;
-    }
-    read_settings()
-        .safeguards_classifier
-        .as_ref()
-        .filter(|config| config.provider_id.trim() == provider_id)
-        .and_then(|config| {
-            let model = config.model.trim();
-            (!model.is_empty()).then(|| model.to_string())
-        })
-}
-
-/// 这家供应商实际使用的分类器模型：优先供应商元数据，兼容回退到旧版全局配置。
-pub fn safeguards_classifier_model_for(provider: &crate::provider::Provider) -> Option<String> {
-    provider
-        .meta
-        .as_ref()
-        .and_then(|meta| meta.auto_mode_classifier_model())
-        .map(str::to_string)
-        .or_else(|| legacy_safeguards_classifier_model_for(&provider.id))
-}
-
-/// 旧版全局入口已迁移到供应商元数据后，清掉设置里的旧供应商 ID 和模型，保留全局调参。
-pub fn clear_legacy_safeguards_classifier(provider_id: &str, model: &str) -> Result<(), AppError> {
-    let provider_id = provider_id.trim();
-    let model = model.trim();
-    mutate_settings(|settings| {
-        let Some(config) = settings.safeguards_classifier.as_mut() else {
-            return;
-        };
-        if config.provider_id.trim() != provider_id || config.model.trim() != model {
-            return;
-        }
-        config.provider_id.clear();
-        config.model.clear();
-        if config.timeout_secs.is_none()
-            && config.transcript_chars.is_none()
-            && config
-                .prompt
-                .as_deref()
-                .map(str::trim)
-                .unwrap_or("")
-                .is_empty()
-        {
-            settings.safeguards_classifier = None;
-        }
-    })
 }
 
 /// Codex 聚合模式下的自动审批模型 slug，空串当作没设。

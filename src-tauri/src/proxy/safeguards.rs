@@ -24,11 +24,13 @@ use axum::body::Bytes;
 use futures::{Stream, StreamExt};
 use serde_json::{json, Value};
 
+use crate::app_config::AppType;
 use crate::provider::Provider;
 use crate::proxy::providers::{
     get_claude_api_format, transform, transform_claude_request_for_api_format, transform_responses,
     ClaudeAdapter, ProviderAdapter,
 };
+use crate::proxy::server::ProxyState;
 use crate::proxy::sse::{split_sse_lines, strip_sse_field, SseBuffer, MAX_SSE_EVENT_BYTES};
 use crate::settings::SafeguardsClassifierSettings;
 
@@ -292,19 +294,39 @@ fn available_results(entries: BTreeMap<String, Value>) -> Vec<Value> {
     })]
 }
 
-/// 用当前请求命中的供应商给 `tool_uses` 出判定；返回要写进响应的 `safeguard_results` 数组。
+/// 用配置的分类器给 `tool_uses` 出判定；返回要写进响应的 `safeguard_results` 数组。
 async fn produce_results(
-    provider: &Provider,
+    state: &ProxyState,
     request: &SafeguardsRequest,
     tool_uses: &[ToolUseUnderReview],
 ) -> Vec<Value> {
     if tool_uses.is_empty() {
         return Vec::new();
     }
-    let Some(model) = crate::settings::safeguards_classifier_model_for(provider) else {
+    let Some(config) = crate::settings::safeguards_classifier() else {
         return unsupported_results();
     };
-    let options = crate::settings::safeguards_classifier_options().unwrap_or_default();
+
+    let provider_id = config.provider_id.trim().to_string();
+    let db = state.db.clone();
+    let provider = db
+        .run_blocking(move |db| db.get_provider_by_id(&provider_id, &AppType::Claude))
+        .await
+        .ok()
+        .flatten();
+
+    let Some(provider) = provider else {
+        log::warn!(
+            "[Safeguards] 分类器供应商 {} 不存在（或已删除），返回 unavailable",
+            config.provider_id
+        );
+        return available_results(
+            tool_uses
+                .iter()
+                .map(|item| (item.id.clone(), unavailable_entry("error")))
+                .collect(),
+        );
+    };
 
     let complete: Vec<ToolUseUnderReview> = tool_uses
         .iter()
@@ -315,7 +337,7 @@ async fn produce_results(
     let verdict_result = if complete.is_empty() {
         Ok(HashMap::new())
     } else {
-        classify(&options, &model, provider, request, &complete).await
+        classify(&config, &provider, request, &complete).await
     };
 
     match verdict_result {
@@ -323,7 +345,7 @@ async fn produce_results(
             log::warn!(
                 "[Safeguards] 分类器调用失败: provider={}, model={}, reason={}",
                 provider.id,
-                model,
+                config.model,
                 reason.as_str()
             );
             available_results(
@@ -367,18 +389,30 @@ async fn produce_results(
     }
 }
 
+fn classifier_provider_with_api_format(
+    provider: &Provider,
+    configured: Option<&str>,
+) -> Result<Provider, FailureReason> {
+    let mut effective = provider.clone();
+    if let Some(api_format) = configured.map(str::trim).filter(|value| !value.is_empty()) {
+        if !matches!(api_format, "anthropic" | "openai_chat" | "openai_responses") {
+            log::warn!("[Safeguards] 分类器不支持配置的接口类型: {api_format}");
+            return Err(FailureReason::Error);
+        }
+        effective
+            .meta
+            .get_or_insert_with(Default::default)
+            .api_format = Some(api_format.to_string());
+    }
+    Ok(effective)
+}
+
 async fn classify(
-    options: &SafeguardsClassifierSettings,
-    model: &str,
+    config: &SafeguardsClassifierSettings,
     provider: &Provider,
     request: &SafeguardsRequest,
     tool_uses: &[ToolUseUnderReview],
 ) -> Result<HashMap<String, Verdict>, FailureReason> {
-    let api_format = get_claude_api_format(provider);
-    if !matches!(api_format, "anthropic" | "openai_chat" | "openai_responses") {
-        log::warn!("[Safeguards] 分类器不支持 api_format={api_format}");
-        return Err(FailureReason::Error);
-    }
     if provider.is_codex_oauth() || provider.is_xai_oauth() || provider.is_github_copilot() {
         log::warn!(
             "[Safeguards] 分类器不支持托管 OAuth 供应商: {}",
@@ -387,9 +421,16 @@ async fn classify(
         return Err(FailureReason::Error);
     }
 
+    let provider = classifier_provider_with_api_format(provider, config.api_format.as_deref())?;
+    let api_format = get_claude_api_format(&provider);
+    if !matches!(api_format, "anthropic" | "openai_chat" | "openai_responses") {
+        log::warn!("[Safeguards] 分类器不支持 api_format={api_format}");
+        return Err(FailureReason::Error);
+    }
+
     let adapter = ClaudeAdapter::new();
     let base_url = adapter
-        .extract_base_url(provider)
+        .extract_base_url(&provider)
         .map_err(|_| FailureReason::Error)?;
     let endpoint = match api_format {
         "anthropic" => "/v1/messages",
@@ -406,19 +447,21 @@ async fn classify(
     } else {
         adapter.build_url(&base_url, endpoint)
     };
-    let auth = adapter.extract_auth(provider).ok_or(FailureReason::Error)?;
+    let auth = adapter
+        .extract_auth(&provider)
+        .ok_or(FailureReason::Error)?;
     let auth_headers = adapter
         .get_auth_headers(&auth)
         .map_err(|_| FailureReason::Error)?;
 
-    let system_prompt = options
+    let system_prompt = config
         .prompt
         .as_deref()
         .map(str::trim)
         .filter(|prompt| !prompt.is_empty())
         .unwrap_or(DEFAULT_CLASSIFIER_SYSTEM_PROMPT)
         .to_string();
-    let transcript_budget = options
+    let transcript_budget = config
         .transcript_chars
         .map(|chars| chars as usize)
         .filter(|chars| *chars >= 1000)
@@ -426,13 +469,13 @@ async fn classify(
     let user_prompt = build_user_prompt(request, tool_uses, transcript_budget);
 
     let mut body = json!({
-        "model": model.trim(),
+        "model": config.model.trim(),
         "max_tokens": CLASSIFIER_MAX_TOKENS,
         "system": system_prompt,
         "messages": [{ "role": "user", "content": user_prompt }],
     });
     if api_format != "anthropic" {
-        body = transform_claude_request_for_api_format(body, provider, api_format, None, None)
+        body = transform_claude_request_for_api_format(body, &provider, api_format, None, None)
             .map_err(|_| FailureReason::Error)?;
     }
 
@@ -449,7 +492,7 @@ async fn classify(
     }
     http_request = http_request.header("accept", "application/json");
 
-    let timeout_secs = options
+    let timeout_secs = config
         .timeout_secs
         .map(|secs| secs as u64)
         .filter(|secs| *secs > 0)
@@ -650,7 +693,7 @@ fn parse_verdict_entry(entry: &Value) -> Option<Verdict> {
 
 /// 给非流式 Anthropic Messages 响应补上 `safeguard_results`；已有则原样保留。
 pub async fn inject_into_message(
-    provider: &Provider,
+    state: &ProxyState,
     request: &SafeguardsRequest,
     message: &mut Value,
 ) {
@@ -690,7 +733,7 @@ pub async fn inject_into_message(
             last.truncated = true;
         }
     }
-    let results = produce_results(provider, request, &tool_uses).await;
+    let results = produce_results(state, request, &tool_uses).await;
     if let Some(object) = message.as_object_mut() {
         object.insert("safeguard_results".to_string(), Value::Array(results));
     }
@@ -700,7 +743,7 @@ pub async fn inject_into_message(
 pub fn wrap_stream<S>(
     stream: S,
     request: SafeguardsRequest,
-    provider: Provider,
+    state: ProxyState,
 ) -> impl Stream<Item = Result<Bytes, io::Error>> + Send + 'static
 where
     S: Stream<Item = Result<Bytes, io::Error>> + Send + 'static,
@@ -732,7 +775,7 @@ where
                     &mut pending_blocks,
                     &mut last_started_is_tool,
                     &request,
-                    &provider,
+                    &state,
                 )
                 .await
                 {
@@ -766,7 +809,7 @@ async fn handle_stream_block(
     pending_blocks: &mut BTreeMap<usize, PendingToolUse>,
     last_started_is_tool: &mut bool,
     request: &SafeguardsRequest,
-    provider: &Provider,
+    state: &ProxyState,
 ) -> Option<String> {
     let mut data_lines = Vec::new();
     for line in split_sse_lines(block) {
@@ -847,7 +890,7 @@ async fn handle_stream_block(
                 stop_reason.as_deref(),
                 *last_started_is_tool,
             );
-            let results = produce_results(provider, request, &tool_uses).await;
+            let results = produce_results(state, request, &tool_uses).await;
             delta.insert("safeguard_results".to_string(), Value::Array(results));
             let new_data = serde_json::to_string(&value).ok()?;
             Some(rebuild_sse_block(block, &new_data))
@@ -954,6 +997,31 @@ mod tests {
             input,
             truncated: false,
         }
+    }
+
+    #[test]
+    fn classifier_api_format_override_changes_effective_provider() {
+        use crate::provider::ProviderMeta;
+
+        let mut provider = Provider::with_id(
+            "provider-1".to_string(),
+            "Provider 1".to_string(),
+            json!({ "env": { "ANTHROPIC_BASE_URL": "https://example.com" } }),
+            None,
+        );
+        provider.meta = Some(ProviderMeta {
+            api_format: Some("anthropic".to_string()),
+            ..Default::default()
+        });
+
+        let overridden =
+            classifier_provider_with_api_format(&provider, Some("openai_chat")).unwrap();
+        assert_eq!(get_claude_api_format(&overridden), "openai_chat");
+
+        let fallback = classifier_provider_with_api_format(&provider, None).unwrap();
+        assert_eq!(get_claude_api_format(&fallback), "anthropic");
+
+        assert!(classifier_provider_with_api_format(&provider, Some("gemini_native")).is_err());
     }
 
     #[test]

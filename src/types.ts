@@ -262,9 +262,6 @@ export interface ProviderMeta {
   githubAccountId?: string;
   // Stack 模式下这家 Claude Code 供应商发布的模型；没有时按模型映射发布，空列表什么都不发布
   stackModels?: ClaudeStackModel[];
-  // Claude Code auto mode 服务端安全检查（safeguards）本地分类器模型；
-  // 与主请求共用这家 Claude 供应商的地址、凭据和 API 格式
-  autoModeClassifierModel?: string;
 }
 
 // Stack 模式下 Claude Code 供应商发布的一个模型
@@ -512,12 +509,12 @@ export interface Settings {
   // Codex aggregation: Auto Review (approval reviewer) model, a published
   // `ccs-<key>/<model>` id. Unset = Codex's default reviewer.
   codexStackAutoReviewModel?: string;
-  // Claude Code auto mode server-side safety checks (safeguards) tuning.
-  // The classifier model is configured per Claude provider in Model Mapping.
-  // providerId/model are legacy fields migrated into the selected provider's meta.
+  // Claude Code auto mode server-side safety checks (safeguards) handled by a
+  // local classifier through the proxy. Unset = not handled locally.
   safeguardsClassifier?: {
-    providerId?: string;
-    model?: string;
+    providerId: string;
+    model: string;
+    apiFormat?: "anthropic" | "openai_chat" | "openai_responses";
     timeoutSecs?: number;
     transcriptChars?: number;
     prompt?: string;

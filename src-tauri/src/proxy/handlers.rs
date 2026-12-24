@@ -852,7 +852,7 @@ async fn handle_claude_transform(
                 axum::body::Body::from_stream(super::safeguards::wrap_stream(
                     logged_stream,
                     safeguards_request,
-                    ctx.provider.clone(),
+                    state.clone(),
                 ))
             } else {
                 axum::body::Body::from_stream(logged_stream)
@@ -1056,7 +1056,7 @@ async fn handle_claude_transform(
     if status.is_success() {
         if let Some(safeguards_request) = &ctx.safeguards {
             super::safeguards::inject_into_message(
-                &ctx.provider,
+                state,
                 safeguards_request,
                 &mut anthropic_response,
             )

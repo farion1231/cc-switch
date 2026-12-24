@@ -126,7 +126,9 @@ impl LiveNow {
     /// live 里现在由哪个供应商带进来的独有字段。
     fn claude_exclusive_owner(&self) -> Option<ClaudeProjection> {
         match self {
-            Self::Direct(provider) => provider.as_ref().map(ClaudeProjection::of_provider),
+            Self::Direct(provider) => provider
+                .as_ref()
+                .map(|provider| ClaudeProjection::of(&provider.settings_config)),
             Self::Proxy {
                 contract: Some(contract),
                 ..
@@ -137,7 +139,9 @@ impl LiveNow {
             Self::Proxy {
                 contract: None,
                 route,
-            } => route.as_ref().map(ClaudeProjection::of_provider),
+            } => route
+                .as_ref()
+                .map(|provider| ClaudeProjection::of(&provider.settings_config)),
         }
     }
 
@@ -217,7 +221,7 @@ fn claude_contract(
         })
         .collect();
     let mut projection = proxy_projection(
-        &ClaudeProjection::of_provider(route),
+        &ClaudeProjection::of(&route.settings_config),
         &route.name,
         proxy_url,
         claude_proxy_auth(route),
@@ -227,7 +231,7 @@ fn claude_contract(
     if !stack.is_empty() {
         let others: Vec<_> = others
             .iter()
-            .map(|provider| ClaudeProjection::of_provider(provider).exclusive)
+            .map(|provider| ClaudeProjection::of(&provider.settings_config).exclusive)
             .collect();
         with_member_switches(&mut projection.exclusive, &others);
     }
@@ -616,7 +620,8 @@ fn write_direct(
     match app {
         AppType::Claude => {
             let empty = ClaudeProjection::default();
-            let projection = usable_direct(app, direct.as_ref()).map(ClaudeProjection::of_provider);
+            let projection = usable_direct(app, direct.as_ref())
+                .map(|provider| ClaudeProjection::of(&provider.settings_config));
             let mut patch = direct_patch(
                 live_now.claude_exclusive_owner().as_ref(),
                 projection.as_ref().unwrap_or(&empty),

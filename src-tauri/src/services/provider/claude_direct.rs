@@ -72,8 +72,11 @@ fn write(
     target: &Provider,
     pointer: Option<&str>,
 ) -> Result<OperationReport, AppError> {
-    let prev = prev.map(ClaudeProjection::of_provider);
-    let mut patch = direct_patch(prev.as_ref(), &ClaudeProjection::of_provider(target));
+    let prev = prev.map(|provider| ClaudeProjection::of(&provider.settings_config));
+    let mut patch = direct_patch(
+        prev.as_ref(),
+        &ClaudeProjection::of(&target.settings_config),
+    );
     // 删掉以前开发版写进去的账号目录（见 claude_official）
     super::claude_official::strip_from_patch(&mut patch);
     // 先换登录（卡绑了本机账号、没设配置目录覆盖时）：失败就整个不切，指针和
@@ -597,8 +600,8 @@ mod tests {
         write_live(&custom_live());
 
         let patch = direct_patch(
-            Some(&ClaudeProjection::of_provider(&custom())),
-            &ClaudeProjection::of_provider(&official()),
+            Some(&ClaudeProjection::of(&custom().settings_config)),
+            &ClaudeProjection::of(&official().settings_config),
         );
         run(&db, op::DETACH, Some(&patch), PendingTarget::default()).expect("detach");
 

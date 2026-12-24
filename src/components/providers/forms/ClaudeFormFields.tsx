@@ -170,9 +170,6 @@ interface ClaudeFormFieldsProps {
   defaultFableModelName: string;
   subagentModel: string;
   onModelChange: (field: ClaudeModelEnvField, value: string) => void;
-  /** Auto Mode 服务端安全检查（safeguards）本地分类器模型，保存在供应商 meta 中。 */
-  autoModeClassifierModel?: string;
-  onAutoModeClassifierModelChange?: (value: string) => void;
 
   // Speed Test Endpoints
   speedTestEndpoints: EndpointCandidate[];
@@ -283,8 +280,6 @@ export function ClaudeFormFields({
   defaultFableModelName,
   subagentModel,
   onModelChange,
-  autoModeClassifierModel = "",
-  onAutoModeClassifierModelChange,
   speedTestEndpoints,
   apiFormat,
   onApiFormatChange,
@@ -325,7 +320,6 @@ export function ClaudeFormFields({
     defaultOpusModel ||
     defaultFableModel ||
     subagentModel ||
-    autoModeClassifierModel ||
     (!isXaiOauthPreset && !isCodexOauthPreset && apiFormat !== "anthropic") ||
     reasoningEffort !== "auto" ||
     apiKeyField !== "ANTHROPIC_AUTH_TOKEN" ||
@@ -1441,50 +1435,6 @@ export function ClaudeFormFields({
                   </div>
                 );
               })}
-              {onAutoModeClassifierModelChange && (
-                <div
-                  data-testid="claude-auto-mode-classifier-row"
-                  className="grid grid-cols-1 gap-2 md:grid-cols-[120px_1fr_minmax(0,1fr)_104px]"
-                >
-                  <div className="flex h-9 items-center gap-1 rounded-md border border-input bg-subtle px-3 text-sm font-medium text-fg-2">
-                    <span className="truncate">
-                      {t("providerForm.modelRoleAutoModeClassifier", {
-                        defaultValue: "Auto mode classifier",
-                      })}
-                    </span>
-                    <HelpTip
-                      title={t("providerForm.modelRoleAutoModeClassifier", {
-                        defaultValue: "Auto mode classifier",
-                      })}
-                    >
-                      {t("providerForm.modelRoleAutoModeClassifierHint", {
-                        defaultValue:
-                          "Claude Code auto mode server-side safety checks use this model. Requests reuse this provider's endpoint, credentials and API format.",
-                      })}
-                    </HelpTip>
-                  </div>
-                  <div className="flex h-9 items-center rounded-md border border-input bg-subtle px-3 text-sm text-fg-2">
-                    {t("providerForm.modelNoDisplayName", {
-                      defaultValue: "不显示在 /model 菜单",
-                    })}
-                  </div>
-                  {renderModelInput(
-                    "claudeAutoModeClassifierModel",
-                    autoModeClassifierModel,
-                    "ANTHROPIC_MODEL",
-                    t("providerForm.modelAutoModeClassifierPlaceholder", {
-                      defaultValue: "e.g. claude-haiku-4-5",
-                    }),
-                    onAutoModeClassifierModelChange,
-                  )}
-                  <div
-                    className="flex h-9 items-center text-sm text-fg-2"
-                    aria-hidden="true"
-                  >
-                    —
-                  </div>
-                </div>
-              )}
               {copilotOneMMismatches.length > 0 && (
                 <p className="text-xs leading-relaxed text-warning-text">
                   {t("providerForm.copilotOneMMismatch", {
