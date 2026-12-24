@@ -323,6 +323,7 @@ impl Database {
         }
 
         db.apply_schema_migrations()?;
+        crate::services::webdav_merge::recover_interrupted_restore(&db)?;
         if let Err(e) = db.ensure_incremental_auto_vacuum() {
             log::warn!("Failed to ensure incremental auto-vacuum: {e}");
         }

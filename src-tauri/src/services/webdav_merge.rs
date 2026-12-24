@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::{params, types::ValueRef, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -10,7 +11,15 @@ use zip::write::SimpleFileOptions;
 
 use super::skill::{skill_state_read_guard, skill_state_write_guard};
 use super::sync_protocol::{sha256_hex, MAX_SYNC_ARTIFACT_BYTES};
-use super::webdav_sync::archive::{backup_current_skills, restore_skills_zip, zip_skills_ssot};
+use super::webdav_sync::archive::{
+    backup_current_skills, restore_skills_zip, restore_skills_zip_journaled, zip_skills_ssot,
+};
+
+static APPLICATION_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn application_generation() -> u64 {
+    APPLICATION_GENERATION.load(Ordering::Acquire)
+}
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 
@@ -602,15 +611,13 @@ fn validate_document(document: &SyncDocument) -> Result<(), AppError> {
     if document.entities.len() != TABLES.len() {
         return Err(error("Incomplete shared configuration document"));
     }
-    for (key, endpoint) in &document.entities["provider_endpoints"] {
+    for endpoint in document.entities["provider_endpoints"].values() {
         let provider = serialize(&vec![
             endpoint["app_type"].clone(),
             endpoint["provider_id"].clone(),
         ])?;
         if !document.entities["providers"].contains_key(&provider) {
-            return Err(error(format!(
-                "Provider endpoint references absent provider: {key}"
-            )));
+            return Err(error("Provider endpoint references absent provider"));
         }
     }
     let mut folded = BTreeSet::new();
@@ -666,7 +673,11 @@ impl MergeContext<'_> {
             _ => {
                 self.conflicts.push(SyncConflict {
                     id,
-                    entity: path.to_string(),
+                    entity: if path.starts_with("provider_endpoints/") {
+                        format!("provider_endpoints/{}", &sha256_hex(path.as_bytes())[..12])
+                    } else {
+                        path.to_string()
+                    },
                     field: field.map(str::to_string),
                     kind: if kind == "delete_edit" {
                         if local.is_none() {
@@ -713,7 +724,15 @@ impl MergeContext<'_> {
                 .collect::<BTreeSet<_>>();
             for field in fields {
                 let (b, l, r) = (base.get(field), local.get(field), remote.get(field));
-                let value = if l == r {
+                let value = if field == "updated_at" {
+                    l.into_iter()
+                        .chain(r)
+                        .filter_map(Value::as_i64)
+                        .max()
+                        .map(|value| json!(value))
+                        .or_else(|| l.cloned())
+                        .or_else(|| r.cloned())
+                } else if l == r {
                     l.cloned()
                 } else if l == b {
                     r.cloned()
@@ -962,9 +981,16 @@ pub(crate) fn create_sync_state_table(conn: &Connection) -> Result<(), AppError>
         "CREATE TABLE IF NOT EXISTS webdav_sync_state (
         scope TEXT PRIMARY KEY, baseline TEXT, head TEXT,
         pending_id TEXT, captured TEXT, target TEXT, target_zip BLOB, phase TEXT,
-        apply_before TEXT, apply_before_zip BLOB, apply_target TEXT, apply_target_zip BLOB
+        apply_before TEXT, apply_before_zip BLOB, apply_target TEXT, apply_target_zip BLOB,
+        skills_transaction_path TEXT
     );",
     )?;
+    if !Database::has_column(conn, "webdav_sync_state", "skills_transaction_path")? {
+        conn.execute(
+            "ALTER TABLE webdav_sync_state ADD COLUMN skills_transaction_path TEXT",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -1039,7 +1065,7 @@ pub(crate) fn discard_prepared(db: &Database, scope: &str, id: &str) -> Result<(
     {
         return Err(error("Cannot discard a committed WebDAV transaction"));
     }
-    conn.execute("UPDATE webdav_sync_state SET pending_id=NULL,captured=NULL,target=NULL,target_zip=NULL,phase=NULL,apply_before=NULL,apply_before_zip=NULL,apply_target=NULL,apply_target_zip=NULL WHERE scope=?1 AND pending_id=?2", params![scope,id])?;
+    conn.execute("UPDATE webdav_sync_state SET pending_id=NULL,captured=NULL,target=NULL,target_zip=NULL,phase=NULL,apply_before=NULL,apply_before_zip=NULL,apply_target=NULL,apply_target_zip=NULL,skills_transaction_path=NULL WHERE scope=?1 AND pending_id=?2", params![scope,id])?;
     Ok(())
 }
 
@@ -1195,29 +1221,109 @@ fn apply_entities(
 }
 
 fn recover_missing_skills(conn: &Connection) -> Result<(), AppError> {
-    let saved: Option<(Vec<u8>,String)> = conn.query_row("SELECT apply_before_zip,apply_target FROM webdav_sync_state WHERE phase='applying' AND apply_before_zip IS NOT NULL LIMIT 1", [], |row| Ok((row.get(0)?,row.get(1)?))).optional()?;
-    let Some((archive, target)) = saved else {
+    let saved: Option<(Vec<u8>,String)> = conn.query_row("SELECT apply_before_zip,skills_transaction_path FROM webdav_sync_state WHERE phase='applying' AND skills_transaction_path IS NOT NULL LIMIT 1", [], |row| Ok((row.get(0)?,row.get(1)?))).optional()?;
+    let Some((archive, transaction)) = saved else {
         return Ok(());
     };
-    let target: SyncDocument = deserialize(&target)?;
-    // Resolve without creating the missing live directory, which is the interrupted rename signal.
-    let ssot = match crate::settings::get_skill_storage_location() {
+    let ssot = skills_root();
+    let transaction = std::path::PathBuf::from(transaction);
+    if transaction.parent() != ssot.parent()
+        || !transaction
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(".skills-restore-"))
+    {
+        return Err(error("Invalid Skills transaction recovery path"));
+    }
+    // Both trees remain only in the gap between the two renames. An intentionally empty live tree has no staged new tree.
+    if transaction.join("previous").is_dir()
+        && transaction.join("new").is_dir()
+        && (!ssot.exists()
+            || std::fs::read_dir(&ssot)
+                .map_err(|e| AppError::io(&ssot, e))?
+                .next()
+                .is_none())
+    {
+        restore_skills_zip(&archive)?;
+    }
+    Ok(())
+}
+
+fn skills_root() -> std::path::PathBuf {
+    match crate::settings::get_skill_storage_location() {
         super::skill::SkillStorageLocation::CcSwitch => {
             crate::config::get_app_config_dir().join("skills")
         }
         super::skill::SkillStorageLocation::Unified => {
             crate::config::get_home_dir().join(".agents").join("skills")
         }
-    };
-    let absent_or_empty = !ssot.exists()
-        || std::fs::read_dir(&ssot)
-            .map_err(|e| AppError::io(&ssot, e))?
-            .next()
-            .is_none();
-    if absent_or_empty && !target.files.is_empty() {
-        restore_skills_zip(&archive)?;
+    }
+}
+
+pub(crate) fn validate_skills_archive(raw: &[u8]) -> Result<(), AppError> {
+    read_files(raw).map(|_| ())
+}
+
+pub(crate) fn capture_skills_archive() -> Result<Vec<u8>, AppError> {
+    let temporary = tempfile::tempdir()
+        .map_err(|e| error(format!("Create Skills snapshot directory failed: {e}")))?;
+    let path = temporary.path().join("skills.zip");
+    zip_skills_ssot(&path)?;
+    std::fs::read(&path).map_err(|e| AppError::io(&path, e))
+}
+
+pub(crate) fn begin_backup_restore(conn: &Connection, before: &[u8]) -> Result<(), AppError> {
+    conn.execute("INSERT OR REPLACE INTO webdav_sync_state(scope,phase,apply_before_zip,skills_transaction_path) VALUES('__backup_restore__','restoring',?1,?2)",params![before,skills_root().to_string_lossy()])?;
+    Ok(())
+}
+
+fn recover_restore_on_connection(conn: &Connection) -> Result<(), AppError> {
+    let saved: Option<(Vec<u8>,String)> = conn.query_row("SELECT apply_before_zip,skills_transaction_path FROM webdav_sync_state WHERE scope='__backup_restore__' AND phase='restoring'",[],|row| Ok((row.get(0)?,row.get(1)?))).optional()?;
+    if let Some((before, path)) = saved {
+        if std::path::Path::new(&path) != skills_root() {
+            return Err(error(
+                "Skills storage location changed during interrupted backup restore",
+            ));
+        }
+        validate_skills_archive(&before)?;
+        restore_skills_zip(&before)?;
+        conn.execute(
+            "DELETE FROM webdav_sync_state WHERE scope='__backup_restore__'",
+            [],
+        )?;
     }
     Ok(())
+}
+
+pub(crate) fn recover_interrupted_restore(db: &Database) -> Result<(), AppError> {
+    let pending = {
+        let _skills = skill_state_write_guard();
+        let conn = lock_conn!(db.conn);
+        recover_restore_on_connection(&conn)?;
+        recover_missing_skills(&conn)?;
+        let mut statement=conn.prepare("SELECT scope,pending_id FROM webdav_sync_state WHERE phase IN ('committed','applying')")?;
+        let pending = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        pending
+    };
+    for (scope, id) in pending {
+        let result = apply_transaction(db, &scope, &id, None)?;
+        if !result.conflicts.is_empty() {
+            log::warn!("[WebDAV] Interrupted local application has unresolved changes");
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn rollback_backup_restore(conn: &Connection, original: AppError) -> AppError {
+    match recover_restore_on_connection(conn) {
+        Ok(()) => original,
+        Err(rollback) => error(format!(
+            "Backup restore failed: {original}. Skills recovery remains pending: {rollback}"
+        )),
+    }
 }
 
 pub(crate) fn apply_transaction(
@@ -1262,15 +1368,24 @@ pub(crate) fn apply_transaction(
         return Ok(result);
     }
     let applied = assemble_snapshot(result.document.clone(), &current, &desired)?;
-    let _backup = Database::backup_database_file_from_conn(&backup_guard, &conn, &[])?;
+    let backup = Database::backup_database_file_from_conn(&backup_guard, &conn, &[])?;
+    if let Some(path) = backup.as_ref() {
+        crate::config::atomic_write_private(
+            &crate::database::backup::skills_backup_path(path),
+            &current.skills_zip,
+        )?;
+    }
     // This image survives process death between moving the old Skills tree and installing the new one.
     conn.execute("UPDATE webdav_sync_state SET phase='applying',apply_before=?1,apply_before_zip=?2,apply_target=?3,apply_target_zip=?4 WHERE scope=?5 AND pending_id=?6", params![serialize(&current.document)?,current.skills_zip,serialize(&applied.document)?,applied.skills_zip,scope,id])?;
     let skills_backup = backup_current_skills()?;
-    let transaction = conn.transaction()?;
     let apply_result = (|| {
+        restore_skills_zip_journaled(&applied.skills_zip, |path| {
+            conn.execute("UPDATE webdav_sync_state SET skills_transaction_path=?1 WHERE scope=?2 AND pending_id=?3", params![path.to_string_lossy(),scope,id])?;
+            Ok(())
+        })?;
+        let transaction = conn.transaction()?;
         apply_entities(&transaction, &current.document, &applied.document)?;
-        restore_skills_zip(&applied.skills_zip)?;
-        transaction.execute("UPDATE webdav_sync_state SET baseline=?1,head=?2,pending_id=NULL,captured=NULL,target=NULL,target_zip=NULL,phase=NULL,apply_before=NULL,apply_before_zip=NULL,apply_target=NULL,apply_target_zip=NULL WHERE scope=?3 AND pending_id=?2", params![serialize(&pending.target.document)?,id,scope])?;
+        transaction.execute("UPDATE webdav_sync_state SET baseline=?1,head=?2,pending_id=NULL,captured=NULL,target=NULL,target_zip=NULL,phase=NULL,apply_before=NULL,apply_before_zip=NULL,apply_target=NULL,apply_target_zip=NULL,skills_transaction_path=NULL WHERE scope=?3 AND pending_id=?2", params![serialize(&pending.target.document)?,id,scope])?;
         transaction.commit()?;
         Ok::<_, AppError>(())
     })();
@@ -1278,6 +1393,7 @@ pub(crate) fn apply_transaction(
         return Err(skills_backup.rollback_after_import_error(error));
     }
     db.read_cache.invalidate_all();
+    APPLICATION_GENERATION.fetch_add(1, Ordering::Release);
     Ok(result)
 }
 
@@ -1286,9 +1402,11 @@ pub(crate) fn prepare_database_restore(
     current: &Connection,
     staging: &Connection,
 ) -> Result<(), AppError> {
+    recover_restore_on_connection(current)?;
     recover_missing_skills(current)?;
     staging.execute("DELETE FROM webdav_sync_state", [])?;
-    let mut statement = current.prepare("SELECT scope,head FROM webdav_sync_state")?;
+    let mut statement = current
+        .prepare("SELECT scope,head FROM webdav_sync_state WHERE scope!='__backup_restore__'")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         staging.execute(
@@ -1359,11 +1477,14 @@ mod tests {
         let mut remote = base.clone();
         prompt(&mut local, "one")["name"] = json!("renamed");
         prompt(&mut remote, "one")["content"] = json!("remote content");
+        prompt(&mut local, "one")["updated_at"] = json!(10);
+        prompt(&mut remote, "one")["updated_at"] = json!(20);
         let result = merge_documents(Some(&base), &local, &remote, None).unwrap();
         let merged = result.document.entities["prompts"].values().next().unwrap();
         assert!(result.conflicts.is_empty());
         assert_eq!(merged["name"], "renamed");
         assert_eq!(merged["content"], "remote content");
+        assert_eq!(merged["updated_at"], 20);
         prompt(&mut local, "one")["content"] = json!("local content");
         let conflict = merge_documents(Some(&base), &local, &remote, None).unwrap();
         assert_eq!(conflict.conflicts.len(), 1);
@@ -1614,6 +1735,115 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
+    fn database_apply_failure_rolls_skills_back_without_advancing_the_baseline() {
+        let (_home, _env) = isolated_home();
+        let db = Database::memory().unwrap();
+        seed_prompt(&db, "one", "before");
+        let initial = snapshot(
+            capture_local(&db).unwrap().document,
+            &[("one/SKILL.md", b"before")],
+        );
+        restore_skills_zip(&initial.skills_zip).unwrap();
+        prepare_transaction(&db, "scope", "initial", &initial.document, &initial).unwrap();
+        mark_remote_committed(&db, "scope", "initial").unwrap();
+        apply_transaction(&db, "scope", "initial", None).unwrap();
+        let generation = application_generation();
+        let mut target = snapshot(initial.document.clone(), &[("one/SKILL.md", b"after")]);
+        prompt(&mut target.document, "one")["content"] = json!("after");
+        prepare_transaction(&db, "scope", "next", &initial.document, &target).unwrap();
+        mark_remote_committed(&db, "scope", "next").unwrap();
+        db.conn.lock().unwrap().execute_batch("CREATE TRIGGER fail_prompt_apply BEFORE UPDATE ON prompts WHEN NEW.content='after' BEGIN SELECT RAISE(ABORT,'injected apply failure'); END;").unwrap();
+        assert!(apply_transaction(&db, "scope", "next", None).is_err());
+        assert_eq!(capture_local(&db).unwrap().document, initial.document);
+        let state = load_state(&db, "scope").unwrap();
+        assert_eq!(state.baseline.as_ref(), Some(&initial.document));
+        assert_eq!(state.head.as_deref(), Some("initial"));
+        assert_eq!(state.pending.unwrap().id, "next");
+        assert_eq!(application_generation(), generation);
+        db.conn
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER fail_prompt_apply")
+            .unwrap();
+        assert!(apply_transaction(&db, "scope", "next", None)
+            .unwrap()
+            .conflicts
+            .is_empty());
+        assert_eq!(capture_local(&db).unwrap().document, target.document);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn applying_shared_fields_preserves_device_selections_ports_and_account_bindings() {
+        let (_home, _env) = isolated_home();
+        let db = Database::memory().unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute("INSERT INTO providers(id,app_type,name,settings_config,meta,is_current,in_failover_queue) VALUES('p','claude','before','{}',?1,1,1)", [r#"{"authBinding":{"accountId":"device-account"},"githubAccountId":"device-github","liveConfigManaged":true,"apiFormat":"openai_chat"}"#]).unwrap();
+            conn.execute(
+                "UPDATE proxy_config SET listen_port=16543,enabled=1 WHERE app_type='claude'",
+                [],
+            )
+            .unwrap();
+            conn.execute("INSERT INTO settings(key,value) VALUES('current_profile_id_claude','device-profile')", []).unwrap();
+        }
+        let before = capture_local(&db).unwrap();
+        let mut target = before.clone();
+        let provider = target
+            .document
+            .entities
+            .get_mut("providers")
+            .unwrap()
+            .values_mut()
+            .next()
+            .unwrap();
+        assert!(provider["meta"].get("authBinding").is_none());
+        provider["name"] = json!("after");
+        provider["meta"] = json!({"apiFormat":"openai_responses"});
+        let proxy = target
+            .document
+            .entities
+            .get_mut("proxy_config")
+            .unwrap()
+            .values_mut()
+            .find(|row| row["app_type"] == "claude")
+            .unwrap();
+        proxy["max_retries"] = json!(8);
+        prepare_transaction(&db, "scope", "commit", &before.document, &target).unwrap();
+        mark_remote_committed(&db, "scope", "commit").unwrap();
+        assert!(apply_transaction(&db, "scope", "commit", None)
+            .unwrap()
+            .conflicts
+            .is_empty());
+        let conn = db.conn.lock().unwrap();
+        let (name,meta,current,queued): (String,String,bool,bool) = conn.query_row("SELECT name,meta,is_current,in_failover_queue FROM providers WHERE id='p' AND app_type='claude'", [], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))).unwrap();
+        let meta: Value = serde_json::from_str(&meta).unwrap();
+        assert_eq!(name, "after");
+        assert!(current && queued);
+        assert_eq!(meta["authBinding"]["accountId"], "device-account");
+        assert_eq!(meta["githubAccountId"], "device-github");
+        assert_eq!(meta["liveConfigManaged"], true);
+        assert_eq!(meta["apiFormat"], "openai_responses");
+        let proxy: (i64, bool, i64) = conn
+            .query_row(
+                "SELECT listen_port,enabled,max_retries FROM proxy_config WHERE app_type='claude'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(proxy, (16543, true, 8));
+        let profile: String = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key='current_profile_id_claude'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(profile, "device-profile");
+    }
+
+    #[test]
+    #[serial_test::serial]
     fn clearing_connection_keeps_pending_recovery_but_clears_completed_scope() {
         let (_home, _env) = isolated_home();
         let db = Database::memory().unwrap();
@@ -1664,5 +1894,175 @@ mod tests {
         assert_eq!(converted.document, source.document);
         assert!(!home.path().join(".cc-switch/backups").exists());
         assert!(read_legacy_snapshot(b"-- CC Switch SQLite bad", &source.skills_zip).is_err());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn paired_sync_backup_restores_files_and_database_and_rejects_corruption() {
+        let (_home, _env) = isolated_home();
+        let db = Database::memory().unwrap();
+        seed_prompt(&db, "one", "before");
+        let root = super::super::skill::SkillService::get_ssot_dir().unwrap();
+        std::fs::create_dir_all(root.join("one")).unwrap();
+        std::fs::write(root.join("one/SKILL.md"), b"before file").unwrap();
+        let before = capture_local(&db).unwrap();
+        let mut target = snapshot(before.document.clone(), &[("one/SKILL.md", b"after file")]);
+        prompt(&mut target.document, "one")["content"] = json!("after");
+        prepare_transaction(&db, "scope", "commit", &before.document, &target).unwrap();
+        mark_remote_committed(&db, "scope", "commit").unwrap();
+        assert!(apply_transaction(&db, "scope", "commit", None)
+            .unwrap()
+            .conflicts
+            .is_empty());
+        let backup = Database::list_backups().unwrap().remove(0);
+        let path = crate::config::get_app_config_dir()
+            .join("backups")
+            .join(&backup.filename);
+        let sidecar = crate::database::backup::skills_backup_path(&path);
+        let archive = std::fs::read(&sidecar).unwrap();
+        assert!(backup.size_bytes > std::fs::metadata(&path).unwrap().len());
+        std::fs::write(&sidecar, b"corrupt archive").unwrap();
+        assert!(db.restore_from_backup(&backup.filename).is_err());
+        assert_eq!(capture_local(&db).unwrap().document, target.document);
+        assert_eq!(
+            std::fs::read(root.join("one/SKILL.md")).unwrap(),
+            b"after file"
+        );
+        std::fs::write(&sidecar, &archive).unwrap();
+        let renamed = Database::rename_backup(&backup.filename, "paired recovery").unwrap();
+        let renamed_path = path.parent().unwrap().join(&renamed);
+        assert!(crate::database::backup::skills_backup_path(&renamed_path).exists());
+        db.restore_from_backup(&renamed).unwrap();
+        assert_eq!(capture_local(&db).unwrap().document, before.document);
+        assert_eq!(
+            std::fs::read(root.join("one/SKILL.md")).unwrap(),
+            b"before file"
+        );
+        let state = load_state(&db, "scope").unwrap();
+        assert!(state.baseline.is_none());
+        assert!(state.pending.is_none());
+        assert_eq!(state.head.as_deref(), Some("commit"));
+        Database::delete_backup(&renamed).unwrap();
+        assert!(!crate::database::backup::skills_backup_path(&renamed_path).exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn old_database_only_backups_preserve_the_existing_skills_tree() {
+        let (_home, _env) = isolated_home();
+        let db = Database::memory().unwrap();
+        seed_prompt(&db, "before", "before");
+        let backup = db.backup_database_file().unwrap().unwrap();
+        seed_prompt(&db, "after", "after");
+        let root = super::super::skill::SkillService::get_ssot_dir().unwrap();
+        std::fs::write(root.join("kept.txt"), b"kept").unwrap();
+        db.restore_from_backup(backup.file_name().unwrap().to_str().unwrap())
+            .unwrap();
+        assert_eq!(
+            capture_local(&db).unwrap().document.entities["prompts"].len(),
+            1
+        );
+        assert_eq!(std::fs::read(root.join("kept.txt")).unwrap(), b"kept");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn interrupted_backup_restore_rolls_files_back_before_database_is_exposed() {
+        let (_home, _env) = isolated_home();
+        let db = Database::memory().unwrap();
+        let before = snapshot(document(&[]), &[("one/SKILL.md", b"before")]);
+        let after = snapshot(document(&[]), &[("one/SKILL.md", b"after")]);
+        restore_skills_zip(&before.skills_zip).unwrap();
+        begin_backup_restore(&db.conn.lock().unwrap(), &before.skills_zip).unwrap();
+        restore_skills_zip(&after.skills_zip).unwrap();
+        recover_interrupted_restore(&db).unwrap();
+        let current = capture_local(&db).unwrap();
+        assert_eq!(current.document.files, before.document.files);
+        assert!(db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM webdav_sync_state WHERE phase='restoring')",
+                [],
+                |row| row.get::<_, bool>(0)
+            )
+            .unwrap());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn interrupted_skills_rename_recovers_but_legitimate_empty_tree_is_preserved() {
+        let (_home, _env) = isolated_home();
+        let db = Database::memory().unwrap();
+        let initial = snapshot(
+            capture_local(&db).unwrap().document,
+            &[("one/SKILL.md", b"before")],
+        );
+        restore_skills_zip(&initial.skills_zip).unwrap();
+        let target = snapshot(initial.document.clone(), &[("one/SKILL.md", b"after")]);
+        prepare_transaction(&db, "scope", "commit", &initial.document, &target).unwrap();
+        mark_remote_committed(&db, "scope", "commit").unwrap();
+        let root = skills_root();
+        let recovery = root.parent().unwrap().join(".skills-restore-crash-test");
+        std::fs::create_dir_all(recovery.join("new/one")).unwrap();
+        std::fs::write(recovery.join("new/one/SKILL.md"), b"after").unwrap();
+        std::fs::rename(&root, recovery.join("previous")).unwrap();
+        db.conn.lock().unwrap().execute("UPDATE webdav_sync_state SET phase='applying',apply_before=?1,apply_before_zip=?2,apply_target=?3,apply_target_zip=?4,skills_transaction_path=?5 WHERE scope='scope'",params![serialize(&initial.document).unwrap(),initial.skills_zip,serialize(&target.document).unwrap(),target.skills_zip,recovery.to_string_lossy()]).unwrap();
+        recover_interrupted_restore(&db).unwrap();
+        assert_eq!(std::fs::read(root.join("one/SKILL.md")).unwrap(), b"after");
+        assert_eq!(
+            load_state(&db, "scope").unwrap().head.as_deref(),
+            Some("commit")
+        );
+        let captured = capture_local(&db).unwrap();
+        prepare_transaction(&db, "scope", "second", &captured.document, &captured).unwrap();
+        mark_remote_committed(&db, "scope", "second").unwrap();
+        db.conn.lock().unwrap().execute("UPDATE webdav_sync_state SET phase='applying',apply_before=?1,apply_before_zip=?2,apply_target=?1,apply_target_zip=?2 WHERE scope='scope'",params![serialize(&captured.document).unwrap(),captured.skills_zip]).unwrap();
+        std::fs::remove_file(root.join("one/SKILL.md")).unwrap();
+        std::fs::remove_dir(root.join("one")).unwrap();
+        recover_interrupted_restore(&db).unwrap();
+        assert!(capture_local(&db).unwrap().document.files.is_empty());
+        assert_eq!(
+            load_state(&db, "scope").unwrap().head.as_deref(),
+            Some("second")
+        );
+    }
+
+    #[test]
+    fn endpoint_conflicts_never_expose_credentials_embedded_in_the_identity() {
+        let mut base = document(&[]);
+        let provider = json!({"id":"p","app_type":"claude","name":"Provider","settings_config":{},"website_url":null,"category":null,"created_at":null,"sort_index":null,"notes":null,"icon":null,"icon_color":null,"meta":{}});
+        let provider_key = row_key(&TABLES[0], &provider).unwrap();
+        base.entities
+            .get_mut("providers")
+            .unwrap()
+            .insert(provider_key, provider);
+        let endpoint = json!({"provider_id":"p","app_type":"claude","url":"https://user:secret@example.test/api?key=credential","added_at":1});
+        let key = row_key(&TABLES[1], &endpoint).unwrap();
+        base.entities
+            .get_mut("provider_endpoints")
+            .unwrap()
+            .insert(key.clone(), endpoint);
+        let mut local = base.clone();
+        let mut remote = base.clone();
+        local
+            .entities
+            .get_mut("provider_endpoints")
+            .unwrap()
+            .get_mut(&key)
+            .unwrap()["added_at"] = json!(2);
+        remote
+            .entities
+            .get_mut("provider_endpoints")
+            .unwrap()
+            .get_mut(&key)
+            .unwrap()["added_at"] = json!(3);
+        let result = merge_documents(Some(&base), &local, &remote, None).unwrap();
+        assert_eq!(result.conflicts.len(), 1);
+        let display = serialize(&result.conflicts).unwrap();
+        assert!(!display.contains("secret"));
+        assert!(!display.contains("credential"));
+        assert!(!display.contains("example.test"));
     }
 }

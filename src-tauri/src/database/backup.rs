@@ -47,8 +47,35 @@ const BACKUP_TEMP_PREFIX: &str = ".cc-switch-backup-";
 /// A backup temp file is written continuously while its backup runs, so one
 /// that has not changed for this long belongs to no running backup.
 const ORPHAN_BACKUP_TEMP_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
-/// SQLite files that belong to a database file of the same name.
-const SQLITE_SIDECAR_SUFFIXES: &[&str] = &["-journal", "-wal", "-shm"];
+/// Files that belong to a database backup of the same name.
+const SQLITE_SIDECAR_SUFFIXES: &[&str] = &["-journal", "-wal", "-shm", ".skills.zip"];
+
+pub(crate) fn skills_backup_path(database: &Path) -> PathBuf {
+    let mut path = database.as_os_str().to_os_string();
+    path.push(".skills.zip");
+    PathBuf::from(path)
+}
+
+fn read_skills_backup(database: &Path) -> Result<Option<Vec<u8>>, AppError> {
+    let path = skills_backup_path(database);
+    let mut file = match fs::File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(AppError::io(&path, error)),
+    };
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(MAX_SQL_IMPORT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| AppError::io(&path, e))?;
+    if bytes.len() as u64 > MAX_SQL_IMPORT_BYTES {
+        return Err(AppError::InvalidInput(
+            "Skills backup exceeds size limit".to_string(),
+        ));
+    }
+    crate::services::webdav_merge::validate_skills_archive(&bytes)?;
+    Ok(Some(bytes))
+}
 
 /// `dump_sql` 会写出的 PRAGMA。其余 PRAGMA 一律拒绝——`temp_store_directory`
 /// 能把临时文件重定向到任意目录，`writable_schema` 能绕过 schema 完整性检查。
@@ -772,7 +799,10 @@ impl Database {
                 .map(|entry| {
                     let metadata = entry.metadata().ok();
                     let modified = metadata.as_ref().and_then(|m| m.modified().ok());
-                    let len = metadata.map(|m| m.len()).unwrap_or(0);
+                    let len = metadata.map(|m| m.len()).unwrap_or(0)
+                        + fs::metadata(skills_backup_path(&entry.path()))
+                            .map(|m| m.len())
+                            .unwrap_or(0);
                     (entry.path(), modified, len)
                 })
                 .collect::<Vec<_>>(),
@@ -1231,7 +1261,10 @@ impl Database {
             .filter_map(|e| {
                 let metadata = e.metadata().ok()?;
                 let filename = e.file_name().to_string_lossy().to_string();
-                let size_bytes = metadata.len();
+                let size_bytes = metadata.len()
+                    + fs::metadata(skills_backup_path(&e.path()))
+                        .map(|m| m.len())
+                        .unwrap_or(0);
                 let created_at = metadata
                     .modified()
                     .ok()
@@ -1303,6 +1336,8 @@ impl Database {
             )));
         }
 
+        let paired_skills = read_skills_backup(&backup_path)?;
+
         // Open read-only before creating the safety backup. `Connection::open`
         // would recreate a source removed by retention cleanup as an empty DB.
         let source_conn = Connection::open_with_flags(
@@ -1346,7 +1381,27 @@ impl Database {
             )?;
             before_replace(safety_backup.as_deref())?;
             crate::services::webdav_merge::prepare_database_restore(&main_conn, &staging_conn)?;
-            self.replace_from_staging(&staging_conn, &mut main_conn, "恢复主数据库")?;
+            if let Some(skills) = paired_skills.as_ref() {
+                let before = crate::services::webdav_merge::capture_skills_archive()?;
+                if let Some(path) = safety_backup.as_ref() {
+                    crate::config::atomic_write_private(&skills_backup_path(path), &before)?;
+                }
+                crate::services::webdav_merge::begin_backup_restore(&main_conn, &before)?;
+                if let Err(error) =
+                    crate::services::webdav_sync::archive::restore_skills_zip(skills)
+                {
+                    return Err(crate::services::webdav_merge::rollback_backup_restore(
+                        &main_conn, error,
+                    ));
+                }
+            }
+            if let Err(error) =
+                self.replace_from_staging(&staging_conn, &mut main_conn, "恢复主数据库")
+            {
+                return Err(crate::services::webdav_merge::rollback_backup_restore(
+                    &main_conn, error,
+                ));
+            }
             safety_backup
         };
         let safety_id = safety_backup
@@ -1415,7 +1470,22 @@ impl Database {
             )));
         }
 
-        fs::rename(&old_path, &new_path).map_err(|e| AppError::io(&old_path, e))?;
+        let old_skills = skills_backup_path(&old_path);
+        let new_skills = skills_backup_path(&new_path);
+        if new_skills.exists() {
+            return Err(AppError::InvalidInput(
+                "A paired Skills backup already has this name".to_string(),
+            ));
+        }
+        if old_skills.exists() {
+            fs::rename(&old_skills, &new_skills).map_err(|e| AppError::io(&old_skills, e))?;
+        }
+        if let Err(error) = fs::rename(&old_path, &new_path) {
+            if new_skills.exists() {
+                let _ = fs::rename(&new_skills, &old_skills);
+            }
+            return Err(AppError::io(&old_path, error));
+        }
         log::info!("Renamed backup: {old_filename} -> {new_filename}");
         Ok(new_filename)
     }

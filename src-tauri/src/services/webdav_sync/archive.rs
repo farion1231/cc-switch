@@ -89,6 +89,25 @@ fn restore_skills_zip_with_ssot(
     raw: &[u8],
     resolve_ssot: impl FnOnce() -> Result<PathBuf, AppError>,
 ) -> Result<(), AppError> {
+    restore_skills_zip_with_journal(raw, resolve_ssot, |_| Ok(()))
+}
+
+pub(crate) fn restore_skills_zip_journaled(
+    raw: &[u8],
+    on_prepared: impl FnOnce(&Path) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    restore_skills_zip_with_journal(
+        raw,
+        || SkillService::get_ssot_dir().map_err(|e| AppError::Config(e.to_string())),
+        on_prepared,
+    )
+}
+
+fn restore_skills_zip_with_journal(
+    raw: &[u8],
+    resolve_ssot: impl FnOnce() -> Result<PathBuf, AppError>,
+    on_prepared: impl FnOnce(&Path) -> Result<(), AppError>,
+) -> Result<(), AppError> {
     let tmp = tempdir().map_err(|e| {
         io_context_localized(
             "webdav.sync.skills_extract_tmpdir_failed",
@@ -183,7 +202,7 @@ fn restore_skills_zip_with_ssot(
     }
 
     let ssot = resolve_ssot()?;
-    replace_skills_dir(Some(&extracted), &ssot, &RealSkillsFs)
+    replace_skills_dir_with_journal(Some(&extracted), &ssot, &RealSkillsFs, on_prepared)
 }
 
 // Keep filesystem failures injectable without touching process-global state in tests.
@@ -210,6 +229,15 @@ fn replace_skills_dir(
     source: Option<&Path>,
     ssot: &Path,
     operations: &impl SkillsFs,
+) -> Result<(), AppError> {
+    replace_skills_dir_with_journal(source, ssot, operations, |_| Ok(()))
+}
+
+fn replace_skills_dir_with_journal(
+    source: Option<&Path>,
+    ssot: &Path,
+    operations: &impl SkillsFs,
+    on_prepared: impl FnOnce(&Path) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
     if let Some(source) = source {
         // copy_dir_recursive intentionally skips missing sources in other callers.
@@ -249,6 +277,10 @@ fn replace_skills_dir(
     // Disable automatic cleanup BEFORE the first rename: once live skills move
     // here, even unwinding must not delete the only complete original tree.
     let transaction = transaction.keep();
+    if let Err(error) = on_prepared(&transaction) {
+        cleanup_skills_transaction(&transaction, operations);
+        return Err(error);
+    }
     let had_live = ssot.exists();
     if had_live {
         if let Err(error) = operations.rename(ssot, &previous) {
