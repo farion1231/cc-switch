@@ -430,6 +430,26 @@ impl Database {
     }
 
     pub fn save_provider(&self, app_type: &AppType, provider: &Provider) -> Result<(), AppError> {
+        self.save_provider_with_import_policy(app_type, provider, false)
+            .map(|_| ())
+    }
+
+    /// Refresh native rows while keeping sync deletions from being imported again.
+    /// The missing-row check and deletion check share the existing save transaction.
+    pub(crate) fn save_provider_from_automatic_import(
+        &self,
+        app_type: &AppType,
+        provider: &Provider,
+    ) -> Result<bool, AppError> {
+        self.save_provider_with_import_policy(app_type, provider, true)
+    }
+
+    fn save_provider_with_import_policy(
+        &self,
+        app_type: &AppType,
+        provider: &Provider,
+        automatic_import: bool,
+    ) -> Result<bool, AppError> {
         let mut conn = lock_conn!(self.conn);
         let tx = conn
             .transaction()
@@ -446,7 +466,20 @@ impl Database {
                 params![provider.id, app_type],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
-            .ok();
+            .optional()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+
+        if automatic_import
+            && existing.is_none()
+            && crate::services::webdav_merge::automatic_provider_import_is_deleted(
+                &tx,
+                app_type.as_str(),
+                &provider.id,
+                provider.category.as_deref(),
+            )?
+        {
+            return Ok(false);
+        }
 
         let is_update = existing.is_some();
         let (is_current, in_failover_queue) = match existing {
@@ -552,7 +585,7 @@ impl Database {
         }
 
         tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
-        Ok(())
+        Ok(true)
     }
 
     /// Delete all cards for one removed account in a single statement, including their endpoints.

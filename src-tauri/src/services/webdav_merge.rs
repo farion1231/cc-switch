@@ -1444,6 +1444,81 @@ pub(crate) fn acknowledge_projection_cleanup(db: &Database, id: &str) -> Result<
     Ok(())
 }
 
+fn current_webdav_scope() -> Option<String> {
+    let mut settings = crate::settings::get_webdav_sync_settings()?;
+    settings.normalize();
+    settings.validate().ok()?;
+    super::webdav_sync_v3::scope_key(&settings).ok()
+}
+
+fn generated_omo_variant(id: &str) -> Option<&'static str> {
+    let (variant, suffix) = if let Some(suffix) = id.strip_prefix("omo-slim-") {
+        ("omo-slim", suffix)
+    } else {
+        ("omo", id.strip_prefix("omo-")?)
+    };
+    uuid::Uuid::parse_str(suffix).ok()?;
+    Some(variant)
+}
+
+/// Called only while the provider save holds the database connection lock.
+pub(crate) fn automatic_provider_import_is_deleted(
+    conn: &Connection,
+    app: &str,
+    id: &str,
+    category: Option<&str>,
+) -> Result<bool, AppError> {
+    let variant = (app == "opencode")
+        .then(|| generated_omo_variant(id).filter(|variant| Some(*variant) == category))
+        .flatten();
+    let matches_id = |deleted_id: &str| {
+        deleted_id == id
+            || variant.is_some_and(|variant| generated_omo_variant(deleted_id) == Some(variant))
+    };
+    create_sync_state_table(conn)?;
+    if projection_cleanup_from_connection(conn)?
+        .iter()
+        .any(|entry| {
+            entry.kind == "provider"
+                && entry.payload["app_type"].as_str() == Some(app)
+                && entry.payload["object"]["id"]
+                    .as_str()
+                    .is_some_and(matches_id)
+        })
+    {
+        return Ok(true);
+    }
+    let Some(scope) = current_webdav_scope() else {
+        return Ok(false);
+    };
+    let key = row_key(&TABLES[0], &json!({"app_type": app, "id": id}))?;
+    let identity = entity_path("providers", &key);
+    let document_deletes_id = |document: &SyncDocument| {
+        document.tombstones.contains(&identity)
+            || variant.is_some()
+                && document.tombstones.iter().any(|path| {
+                    path.strip_prefix("providers/")
+                        .and_then(|key| serde_json::from_str::<Vec<String>>(key).ok())
+                        .is_some_and(|parts| {
+                            parts.len() == 2 && parts[0] == app && matches_id(&parts[1])
+                        })
+                })
+    };
+    let state = load_state_from_connection(conn, &scope)?;
+    Ok(state.baseline.as_ref().is_some_and(document_deletes_id)
+        || state.pending.as_ref().is_some_and(|pending| {
+            pending.remote_committed
+                && (document_deletes_id(&pending.target.document)
+                    || pending.captured.entities["providers"]
+                        .iter()
+                        .any(|(key, row)| {
+                            row["app_type"].as_str() == Some(app)
+                                && row["id"].as_str().is_some_and(matches_id)
+                                && !pending.target.document.entities["providers"].contains_key(key)
+                        }))
+        }))
+}
+
 fn collect_projection_cleanup(
     conn: &Connection,
     current: &SyncDocument,
@@ -2372,6 +2447,260 @@ mod tests {
                 params![id, content],
             )
             .unwrap();
+    }
+
+    fn automatic_import_settings() -> crate::settings::WebDavSyncSettings {
+        let settings = crate::settings::WebDavSyncSettings {
+            enabled: true,
+            base_url: "https://example.invalid".to_string(),
+            username: "test".to_string(),
+            ..Default::default()
+        };
+        crate::settings::set_webdav_sync_settings(Some(settings.clone())).unwrap();
+        settings
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn automatic_provider_import_keeps_deleted_identity_after_cleanup_ack() {
+        let _home = crate::test_support::TestHome::new();
+        let mut settings = automatic_import_settings();
+        let scope = super::super::webdav_sync_v3::scope_key(&settings).unwrap();
+        let db = Database::memory().unwrap();
+        let app = crate::app_config::AppType::Pi;
+        let mut provider = crate::provider::Provider::with_id(
+            "native".to_string(),
+            "Native".to_string(),
+            json!({}),
+            None,
+        );
+        db.save_provider(&app, &provider).unwrap();
+        let before = capture_local(&db).unwrap();
+        let key = row_key(&TABLES[0], &json!({"app_type": "pi", "id": "native"})).unwrap();
+        let mut target = before.clone();
+        target
+            .document
+            .entities
+            .get_mut("providers")
+            .unwrap()
+            .remove(&key);
+        target
+            .document
+            .tombstones
+            .insert(entity_path("providers", &key));
+        prepare_transaction(&db, &scope, "delete", &before.document, &target).unwrap();
+        mark_remote_committed(&db, &scope, "delete").unwrap();
+        apply_transaction(&db, &scope, "delete", None).unwrap();
+        for entry in pending_projection_cleanup(&db).unwrap() {
+            acknowledge_projection_cleanup(&db, &entry.id).unwrap();
+        }
+        assert!(pending_projection_cleanup(&db).unwrap().is_empty());
+        assert!(!db
+            .save_provider_from_automatic_import(&app, &provider)
+            .unwrap());
+        assert!(!db.provider_exists("native", &app).unwrap());
+        assert!(db
+            .save_provider_from_automatic_import(&crate::app_config::AppType::Omp, &provider)
+            .unwrap());
+
+        settings.profile = "other".to_string();
+        crate::settings::set_webdav_sync_settings(Some(settings.clone())).unwrap();
+        assert!(db
+            .save_provider_from_automatic_import(&app, &provider)
+            .unwrap());
+        db.delete_provider(&app, "native").unwrap();
+        settings.profile = "default".to_string();
+        crate::settings::set_webdav_sync_settings(Some(settings)).unwrap();
+        assert!(!db
+            .save_provider_from_automatic_import(&app, &provider)
+            .unwrap());
+        db.save_provider(&app, &provider).unwrap();
+        provider.name = "Explicitly recreated and refreshed".to_string();
+        assert!(db
+            .save_provider_from_automatic_import(&app, &provider)
+            .unwrap());
+        assert_eq!(
+            db.get_all_providers(&app).unwrap()["native"].name,
+            provider.name
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn automatic_provider_import_respects_global_unconsumed_cleanup() {
+        let _home = crate::test_support::TestHome::new();
+        let mut settings = automatic_import_settings();
+        let scope = super::super::webdav_sync_v3::scope_key(&settings).unwrap();
+        let db = Database::memory().unwrap();
+        let app = crate::app_config::AppType::Pi;
+        let provider = crate::provider::Provider::with_id(
+            "native".to_string(),
+            "Native".to_string(),
+            json!({}),
+            None,
+        );
+        db.save_provider(&app, &provider).unwrap();
+        let before = capture_local(&db).unwrap();
+        let mut target = before.clone();
+        target
+            .document
+            .entities
+            .get_mut("providers")
+            .unwrap()
+            .clear();
+        prepare_transaction(&db, &scope, "delete", &before.document, &target).unwrap();
+        mark_remote_committed(&db, &scope, "delete").unwrap();
+        apply_transaction(&db, &scope, "delete", None).unwrap();
+        assert!(load_state(&db, &scope)
+            .unwrap()
+            .baseline
+            .unwrap()
+            .tombstones
+            .is_empty());
+        settings.profile = "other".to_string();
+        crate::settings::set_webdav_sync_settings(Some(settings)).unwrap();
+        assert!(!db
+            .save_provider_from_automatic_import(&app, &provider)
+            .unwrap());
+        crate::settings::set_webdav_sync_settings(None).unwrap();
+        assert!(!db
+            .save_provider_from_automatic_import(&app, &provider)
+            .unwrap());
+        for entry in pending_projection_cleanup(&db).unwrap() {
+            acknowledge_projection_cleanup(&db, &entry.id).unwrap();
+        }
+        assert!(db
+            .save_provider_from_automatic_import(&app, &provider)
+            .unwrap());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn automatic_omo_import_suppresses_generated_ids_only_within_the_deleted_variant() {
+        let _home = crate::test_support::TestHome::new();
+        let settings = automatic_import_settings();
+        let scope = super::super::webdav_sync_v3::scope_key(&settings).unwrap();
+        let db = Database::memory().unwrap();
+        let app = crate::app_config::AppType::OpenCode;
+        let deleted_id = format!("omo-{}", uuid::Uuid::new_v4());
+        let mut deleted = capture_local(&db).unwrap().document;
+        let key = row_key(
+            &TABLES[0],
+            &json!({"app_type": "opencode", "id": deleted_id}),
+        )
+        .unwrap();
+        deleted.tombstones.insert(entity_path("providers", &key));
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO webdav_sync_state(scope,baseline,head) VALUES(?1,?2,'delete')",
+                params![scope, serialize(&deleted).unwrap()],
+            )
+            .unwrap();
+        let mut standard = crate::provider::Provider::with_id(
+            format!("omo-{}", uuid::Uuid::new_v4()),
+            "Standard".to_string(),
+            json!({}),
+            None,
+        );
+        standard.category = Some("omo".to_string());
+        assert!(!db
+            .save_provider_from_automatic_import(&app, &standard)
+            .unwrap());
+        let mut slim = standard.clone();
+        slim.id = format!("omo-slim-{}", uuid::Uuid::new_v4());
+        slim.category = Some("omo-slim".to_string());
+        assert!(db.save_provider_from_automatic_import(&app, &slim).unwrap());
+        let mut custom = standard.clone();
+        custom.id = "omo-user-key".to_string();
+        assert!(db
+            .save_provider_from_automatic_import(&app, &custom)
+            .unwrap());
+        standard.category = None;
+        assert!(db
+            .save_provider_from_automatic_import(&app, &standard)
+            .unwrap());
+        db.delete_provider(&app, &standard.id).unwrap();
+        standard.category = Some("omo".to_string());
+        assert!(!db
+            .save_provider_from_automatic_import(&app, &standard)
+            .unwrap());
+        db.save_provider(&app, &standard).unwrap();
+        assert!(db
+            .save_provider_from_automatic_import(&app, &standard)
+            .unwrap());
+
+        clear_state(&db, &scope).unwrap();
+        let mut old_slim = slim.clone();
+        db.delete_provider(&app, &slim.id).unwrap();
+        old_slim.id = format!("omo-slim-{}", uuid::Uuid::new_v4());
+        enqueue_projection_cleanup(
+            &db.conn.lock().unwrap(),
+            [ProjectionCleanup {
+                id: "deleted-slim".to_string(),
+                kind: "provider".to_string(),
+                payload: json!({"object": old_slim, "app_type": "opencode", "was_current": false}),
+            }],
+        )
+        .unwrap();
+        assert!(!db.save_provider_from_automatic_import(&app, &slim).unwrap());
+        standard.id = format!("omo-{}", uuid::Uuid::new_v4());
+        assert!(db
+            .save_provider_from_automatic_import(&app, &standard)
+            .unwrap());
+        assert_eq!(generated_omo_variant("omo-user-key"), None);
+        assert_eq!(generated_omo_variant("omo-slim-user-key"), None);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn queued_automatic_provider_import_rechecks_deletion_under_the_database_lock() {
+        let _home = crate::test_support::TestHome::new();
+        let settings = automatic_import_settings();
+        let scope = super::super::webdav_sync_v3::scope_key(&settings).unwrap();
+        let db = std::sync::Arc::new(Database::memory().unwrap());
+        let app = crate::app_config::AppType::Pi;
+        let provider = crate::provider::Provider::with_id(
+            "native".to_string(),
+            "Native".to_string(),
+            json!({}),
+            None,
+        );
+        db.save_provider(&app, &provider).unwrap();
+        let mut deleted = capture_local(&db).unwrap().document;
+        let key = row_key(&TABLES[0], &json!({"app_type": "pi", "id": "native"})).unwrap();
+        deleted.entities.get_mut("providers").unwrap().remove(&key);
+        deleted.tombstones.insert(entity_path("providers", &key));
+        let mut conn = db.conn.lock().unwrap();
+        let (started, waiting) = std::sync::mpsc::channel();
+        let writer_db = db.clone();
+        let writer = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            writer_db
+                .save_provider_from_automatic_import(&app, &provider)
+                .unwrap()
+        });
+        waiting.recv().unwrap();
+        let transaction = conn.transaction().unwrap();
+        transaction
+            .execute(
+                "DELETE FROM providers WHERE app_type='pi' AND id='native'",
+                [],
+            )
+            .unwrap();
+        transaction
+            .execute(
+                "INSERT INTO webdav_sync_state(scope,baseline,head) VALUES(?1,?2,'delete')",
+                params![scope, serialize(&deleted).unwrap()],
+            )
+            .unwrap();
+        transaction.commit().unwrap();
+        drop(conn);
+        assert!(!writer.join().unwrap());
+        assert!(!db
+            .provider_exists("native", &crate::app_config::AppType::Pi)
+            .unwrap());
     }
 
     #[test]
