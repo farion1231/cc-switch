@@ -1149,16 +1149,18 @@ pub(crate) fn merge_documents(
         resolution,
         conflicts: Vec::new(),
     };
-    let mut merged = SyncDocument::default();
-    merged.tombstones = remote
-        .tombstones
-        .union(&local.tombstones)
-        .cloned()
-        .chain(
-            base.into_iter()
-                .flat_map(|base| base.tombstones.iter().cloned()),
-        )
-        .collect();
+    let mut merged = SyncDocument {
+        tombstones: remote
+            .tombstones
+            .union(&local.tombstones)
+            .cloned()
+            .chain(
+                base.into_iter()
+                    .flat_map(|base| base.tombstones.iter().cloned()),
+            )
+            .collect(),
+        ..SyncDocument::default()
+    };
     for spec in TABLES {
         let empty = BTreeMap::new();
         let base_rows = base

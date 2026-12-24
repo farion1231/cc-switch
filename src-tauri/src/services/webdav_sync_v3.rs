@@ -158,7 +158,7 @@ async fn synchronize_mode(
                             settings.encryption_key.trim(),
                         )?;
                         if manifest.common.encryption.is_some()
-                            == !settings.encryption_key.trim().is_empty()
+                            != settings.encryption_key.trim().is_empty()
                         {
                             persist_success(settings, head, Some(etag.clone()));
                             return Ok(
@@ -275,7 +275,7 @@ async fn synchronize_mode(
                     .as_ref()
                     .is_none_or(|snapshot| snapshot.document != target.document)
                     || r.manifest.common.encryption.is_some()
-                        != !settings.encryption_key.trim().is_empty())
+                        == settings.encryption_key.trim().is_empty())
         });
         if !publish
             && same_local_content(&local.document, &target.document)
