@@ -293,6 +293,24 @@ fn publish_successor(state: &mut ServerState, snapshot: &SyncSnapshot) {
     state.head_writes += 1;
 }
 
+fn mutate_published_manifest(server: &RemoteServer, mutate: impl FnOnce(&mut Manifest)) {
+    let mut state = server.state.lock().unwrap();
+    let head_path = "/cc-switch-sync/v3/default/head.json";
+    let mut head: Head = serde_json::from_slice(&state.files[head_path]).unwrap();
+    let manifest_path = format!(
+        "/cc-switch-sync/v3/default/snapshots/{}/manifest.json",
+        head.snapshot_id
+    );
+    let mut manifest: Manifest = serde_json::from_slice(&state.files[&manifest_path]).unwrap();
+    mutate(&mut manifest);
+    let bytes = serde_json::to_vec(&manifest).unwrap();
+    head.manifest_sha256 = sha256_hex(&bytes);
+    state.files.insert(manifest_path, bytes);
+    state
+        .files
+        .insert(head_path.to_string(), serde_json::to_vec(&head).unwrap());
+}
+
 fn save(db: &Database, id: &str, name: &str) {
     db.save_mcp_server(&McpServer {
         id: id.into(),
@@ -360,28 +378,23 @@ async fn v3_first_sync_preserves_hidden_skills_files_and_local_history() {
         .await
         .unwrap()
         .unwrap();
-    assert!(remote.snapshot.document.files.contains_key("one/.env"));
+    let remote = remote.snapshot.unwrap();
+    assert!(remote.document.files.contains_key("one/.env"));
     assert!(remote
-        .snapshot
         .document
         .files
         .contains_key("one/.metadata/config.json"));
-    assert!(!remote
-        .snapshot
-        .document
-        .files
-        .contains_key("one/.git/config"));
-    assert!(!remote
-        .snapshot
-        .document
-        .files
-        .contains_key("one/.cache/result"));
+    assert!(!remote.document.files.contains_key("one/.git/config"));
+    assert!(!remote.document.files.contains_key("one/.cache/result"));
 }
 
 #[tokio::test]
 #[serial]
 async fn independent_offline_additions_and_deletions_converge_in_either_order() {
     let _home = TestHome::new();
+    let database_path = crate::config::get_app_config_dir().join("cc-switch.db");
+    std::fs::create_dir_all(database_path.parent().unwrap()).unwrap();
+    std::fs::write(database_path, b"").unwrap();
     for reverse in [false, true] {
         let server = RemoteServer::new();
         let mut settings = server.settings();
@@ -405,10 +418,21 @@ async fn independent_offline_additions_and_deletions_converge_in_either_order() 
         assert_eq!(names(&a), ["common", "new-a", "new-b"]);
         assert_eq!(names(&b), ["common", "new-a", "new-b"]);
         let previous = server.head();
-        assert_eq!(
-            synchronize(&a, &mut settings, None).await.unwrap()["status"],
-            "unchanged"
-        );
+        let generation = webdav_merge::application_generation();
+        let backup_names = || {
+            Database::list_backups()
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.filename)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let previous_backups = backup_names();
+        assert!(!previous_backups.is_empty());
+        let repeated = synchronize(&a, &mut settings, None).await.unwrap();
+        assert_eq!(repeated["status"], "unchanged");
+        assert_eq!(repeated["applied"], false);
+        assert_eq!(webdav_merge::application_generation(), generation);
+        assert_eq!(backup_names(), previous_backups);
         assert_eq!(server.head(), previous);
     }
 }
@@ -577,6 +601,49 @@ async fn a_confirmed_remote_commit_finishes_local_recovery_before_network_access
 
 #[tokio::test]
 #[serial]
+async fn a_prepared_remote_commit_is_recovered_before_repairing_missing_artifacts() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    let db = Database::memory().unwrap();
+    let remote_db = Database::memory().unwrap();
+    save(&db, "before", "before");
+    save(&remote_db, "committed", "committed");
+    let captured = webdav_merge::capture_local(&db).unwrap();
+    let target = webdav_merge::capture_local(&remote_db).unwrap();
+    let scope = scope_key(&settings).unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    webdav_merge::prepare_transaction(&db, &scope, &id, &captured.document, &target).unwrap();
+    let head = upload_snapshot(&settings, &auth(&settings), &id, None, &target)
+        .await
+        .unwrap();
+    put_bytes_conditional(
+        &file_url(&settings, HEAD_FILE).unwrap(),
+        &auth(&settings),
+        serde_json::to_vec(&head).unwrap(),
+        None,
+    )
+    .await
+    .unwrap();
+    server.state.lock().unwrap().files.remove(&format!(
+        "/cc-switch-sync/v3/default/snapshots/{id}/{CONFIG_FILE}"
+    ));
+    overwrite_upload(&db, &mut settings, false).await.unwrap();
+    let repaired = read_remote(&settings, &auth(&settings))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(repaired.manifest.parent.unwrap().snapshot_id, id);
+    assert_eq!(names(&db), ["committed"]);
+    assert!(webdav_merge::load_state(&db, &scope)
+        .unwrap()
+        .pending
+        .is_none());
+    assert_eq!(server.state.lock().unwrap().head_writes, 2);
+}
+
+#[tokio::test]
+#[serial]
 async fn local_edits_during_upload_are_preserved_and_published() {
     let _home = TestHome::new();
     let server = RemoteServer::new();
@@ -719,6 +786,358 @@ async fn corrupted_remote_artifacts_are_rejected_without_changing_local_data() {
             .baseline
             .is_none()
     );
+}
+
+#[tokio::test]
+#[serial]
+async fn explicit_plaintext_upload_requires_confirmation_when_the_remote_key_is_missing() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    settings.encryption_key = "shared-key".into();
+    let source = Database::memory().unwrap();
+    let destination = Database::memory().unwrap();
+    save(&source, "remote", "remote");
+    save(&source, "known-deleted", "known-deleted");
+    save(&source, "delete-now", "delete-now");
+    save(&destination, "local", "local");
+    synchronize(&source, &mut settings, None).await.unwrap();
+    source.delete_mcp_server("known-deleted").unwrap();
+    synchronize(&source, &mut settings, None).await.unwrap();
+    synchronize(&destination, &mut settings, None)
+        .await
+        .unwrap();
+    destination.delete_mcp_server("remote").unwrap();
+    destination.delete_mcp_server("delete-now").unwrap();
+    let published = server.head();
+    let old_head: Head = serde_json::from_slice(published.as_ref().unwrap()).unwrap();
+    settings.encryption_key.clear();
+    assert!(synchronize(&destination, &mut settings, None)
+        .await
+        .is_err());
+    assert!(overwrite_download(&destination, &mut settings)
+        .await
+        .is_err());
+    assert!(overwrite_upload(&destination, &mut settings, false)
+        .await
+        .is_err());
+    assert_eq!(server.head(), published);
+    assert_eq!(names(&destination), ["local"]);
+
+    overwrite_upload(&destination, &mut settings, true)
+        .await
+        .unwrap();
+    let repaired = read_remote(&settings, &auth(&settings))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(repaired.manifest.common.encryption.is_none());
+    assert_eq!(repaired.head.revision, old_head.revision + 1);
+    assert_eq!(
+        repaired.manifest.parent.unwrap().snapshot_id,
+        old_head.snapshot_id
+    );
+    let snapshot = repaired.snapshot.unwrap();
+    assert_eq!(snapshot.document.entities["mcp_servers"].len(), 1);
+    for id in ["known-deleted", "delete-now", "remote"] {
+        assert!(
+            snapshot
+                .document
+                .tombstones
+                .contains(&format!("mcp_servers/[\"{id}\"]")),
+            "{id}"
+        );
+    }
+    assert_eq!(names(&destination), ["local"]);
+}
+
+#[tokio::test]
+#[serial]
+async fn explicit_upload_repairs_unreadable_artifacts_and_retains_known_deletions() {
+    let _home = TestHome::new();
+    for damage in [
+        "missing-config",
+        "corrupt-config",
+        "missing-skills",
+        "corrupt-skills",
+        "http-error",
+    ] {
+        let server = RemoteServer::new();
+        let mut settings = server.settings();
+        if damage == "corrupt-config" {
+            settings.encryption_key = "shared-key".into();
+        }
+        let db = Database::memory().unwrap();
+        for id in ["keep", "known-deleted", "delete-now"] {
+            save(&db, id, id);
+        }
+        synchronize(&db, &mut settings, None).await.unwrap();
+        db.delete_mcp_server("known-deleted").unwrap();
+        synchronize(&db, &mut settings, None).await.unwrap();
+        db.delete_mcp_server("delete-now").unwrap();
+        let published = server.head();
+        let old_head: Head = serde_json::from_slice(published.as_ref().unwrap()).unwrap();
+        let artifact = if damage.ends_with("skills") {
+            SKILLS_FILE
+        } else {
+            CONFIG_FILE
+        };
+        let path = format!(
+            "/cc-switch-sync/v3/default/snapshots/{}/{artifact}",
+            old_head.snapshot_id
+        );
+        {
+            let mut state = server.state.lock().unwrap();
+            match damage {
+                "missing-config" | "missing-skills" => {
+                    state.files.remove(&path);
+                }
+                "http-error" => state.fail_suffix = Some(path),
+                _ => {
+                    state.files.insert(path, b"corrupt".to_vec());
+                }
+            }
+        }
+        assert!(
+            synchronize(&db, &mut settings, None).await.is_err(),
+            "{damage}"
+        );
+        assert!(
+            overwrite_download(&db, &mut settings).await.is_err(),
+            "{damage}"
+        );
+        assert_eq!(server.head(), published, "{damage}");
+        assert_eq!(names(&db), ["keep"], "{damage}");
+
+        overwrite_upload(&db, &mut settings, false).await.unwrap();
+        let repaired = read_remote(&settings, &auth(&settings))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            repaired.manifest.parent.unwrap().snapshot_id,
+            old_head.snapshot_id,
+            "{damage}"
+        );
+        let snapshot = repaired.snapshot.unwrap();
+        assert!(
+            snapshot
+                .document
+                .tombstones
+                .contains("mcp_servers/[\"known-deleted\"]"),
+            "{damage}"
+        );
+        assert!(
+            snapshot
+                .document
+                .tombstones
+                .contains("mcp_servers/[\"delete-now\"]"),
+            "{damage}"
+        );
+        assert_eq!(
+            snapshot.document.entities["mcp_servers"].len(),
+            1,
+            "{damage}"
+        );
+        assert_eq!(names(&db), ["keep"], "{damage}");
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn explicit_upload_retains_readable_remote_deletion_history_for_every_entity_kind() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    let source = Database::memory().unwrap();
+    let destination = Database::memory().unwrap();
+    save(&source, "remote-only", "remote-only");
+    save(&destination, "local", "local");
+    synchronize(&source, &mut settings, None).await.unwrap();
+    let mut remote = read_remote(&settings, &auth(&settings))
+        .await
+        .unwrap()
+        .unwrap()
+        .snapshot
+        .unwrap();
+    let history = [
+        "providers/[\"claude\",\"deleted\"]",
+        "provider_endpoints/[\"claude\",\"deleted\",\"https://example.test\"]",
+        "mcp_servers/[\"deleted\"]",
+        "prompts/[\"claude\",\"deleted\"]",
+        "skills/[\"deleted\"]",
+        "skill_repos/[\"owner\",\"deleted\"]",
+        "profiles/[\"deleted\"]",
+        "settings/[\"deleted\"]",
+        "proxy_config/[\"deleted\"]",
+        "files/deleted/SKILL.md",
+    ]
+    .map(str::to_string);
+    remote.document.tombstones.extend(history.clone());
+    publish_successor(&mut server.state.lock().unwrap(), &remote);
+    overwrite_upload(&destination, &mut settings, false)
+        .await
+        .unwrap();
+    let uploaded = read_remote(&settings, &auth(&settings))
+        .await
+        .unwrap()
+        .unwrap()
+        .snapshot
+        .unwrap();
+    for identity in history {
+        assert!(
+            uploaded.document.tombstones.contains(&identity),
+            "{identity}"
+        );
+    }
+    assert!(uploaded
+        .document
+        .tombstones
+        .contains("mcp_servers/[\"remote-only\"]"));
+    assert_eq!(uploaded.document.entities["mcp_servers"].len(), 1);
+    assert_eq!(names(&destination), ["local"]);
+}
+
+#[tokio::test]
+#[serial]
+async fn explicit_upload_keeps_encryption_rejections_even_with_plaintext_confirmation() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    settings.encryption_key = "shared-key".into();
+    let source = Database::memory().unwrap();
+    let destination = Database::memory().unwrap();
+    save(&source, "remote", "remote");
+    save(&destination, "local", "local");
+    synchronize(&source, &mut settings, None).await.unwrap();
+    let original_files = server.state.lock().unwrap().files.clone();
+    for invalid in [
+        "wrong-key",
+        "unsupported-version",
+        "malformed-salt",
+        "malformed-key-check",
+        "malformed-with-key",
+    ] {
+        server.state.lock().unwrap().files = original_files.clone();
+        settings.encryption_key = if invalid == "wrong-key" {
+            "different-key".into()
+        } else if invalid == "malformed-with-key" {
+            "shared-key".into()
+        } else {
+            String::new()
+        };
+        if invalid != "wrong-key" {
+            mutate_published_manifest(&server, |manifest| {
+                let encryption = manifest.common.encryption.as_mut().unwrap();
+                match invalid {
+                    "unsupported-version" => encryption.version += 1,
+                    "malformed-key-check" => encryption.key_check = "abcd".into(),
+                    _ => encryption.salt = "not-hex".into(),
+                }
+            });
+        }
+        let published = server.head();
+        assert!(
+            overwrite_upload(&destination, &mut settings, true)
+                .await
+                .is_err(),
+            "{invalid}"
+        );
+        assert_eq!(server.head(), published, "{invalid}");
+        assert_eq!(names(&destination), ["local"], "{invalid}");
+        assert!(
+            webdav_merge::load_state(&destination, &scope_key(&settings).unwrap())
+                .unwrap()
+                .pending
+                .is_none()
+        );
+    }
+    assert_eq!(server.state.lock().unwrap().head_writes, 1);
+}
+
+#[tokio::test]
+#[serial]
+async fn explicit_upload_never_downgrades_head_or_manifest_validation() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    let source = Database::memory().unwrap();
+    let destination = Database::memory().unwrap();
+    save(&source, "remote", "remote");
+    save(&destination, "local", "local");
+    synchronize(&source, &mut settings, None).await.unwrap();
+    let original_files = server.state.lock().unwrap().files.clone();
+    for invalid in [
+        "manifest-hash",
+        "manifest-version",
+        "missing-manifest",
+        "parent-revision",
+        "artifact-hash",
+        "artifact-size",
+        "weak-etag",
+        "head-version",
+    ] {
+        {
+            let mut state = server.state.lock().unwrap();
+            state.files = original_files.clone();
+            state.weak_etags = invalid == "weak-etag";
+        }
+        if matches!(
+            invalid,
+            "manifest-version" | "parent-revision" | "artifact-hash" | "artifact-size"
+        ) {
+            mutate_published_manifest(&server, |manifest| match invalid {
+                "manifest-version" => manifest.common.version += 1,
+                "parent-revision" => {
+                    manifest.parent = Some(Head {
+                        format: PROTOCOL_FORMAT.to_string(),
+                        version: VERSION,
+                        snapshot_id: uuid::Uuid::new_v4().to_string(),
+                        revision: manifest.revision,
+                        manifest_sha256: sha256_hex(b"parent"),
+                    })
+                }
+                "artifact-hash" => {
+                    manifest
+                        .common
+                        .artifacts
+                        .get_mut(CONFIG_FILE)
+                        .unwrap()
+                        .sha256 = "invalid".into()
+                }
+                _ => manifest.common.artifacts.get_mut(CONFIG_FILE).unwrap().size = u64::MAX,
+            });
+        } else if matches!(invalid, "manifest-hash" | "missing-manifest") {
+            let head: Head = serde_json::from_slice(&server.head().unwrap()).unwrap();
+            let path = format!(
+                "/cc-switch-sync/v3/default/snapshots/{}/manifest.json",
+                head.snapshot_id
+            );
+            let mut state = server.state.lock().unwrap();
+            if invalid == "missing-manifest" {
+                state.files.remove(&path);
+            } else {
+                state.files.insert(path, b"tampered".to_vec());
+            }
+        } else if invalid == "head-version" {
+            let mut head: Head = serde_json::from_slice(&server.head().unwrap()).unwrap();
+            head.version += 1;
+            server.state.lock().unwrap().files.insert(
+                "/cc-switch-sync/v3/default/head.json".into(),
+                serde_json::to_vec(&head).unwrap(),
+            );
+        }
+        let published = server.head();
+        assert!(
+            overwrite_upload(&destination, &mut settings, true)
+                .await
+                .is_err(),
+            "{invalid}"
+        );
+        assert_eq!(server.head(), published, "{invalid}");
+        assert_eq!(names(&destination), ["local"], "{invalid}");
+    }
+    assert_eq!(server.state.lock().unwrap().head_writes, 1);
 }
 
 #[tokio::test]

@@ -61,7 +61,7 @@ struct Remote {
     head: Head,
     etag: String,
     manifest: Manifest,
-    snapshot: SyncSnapshot,
+    snapshot: Option<SyncSnapshot>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -143,8 +143,16 @@ async fn synchronize_mode(
             if let Some((head, etag)) = observed.as_ref() {
                 if state.head.as_deref() == Some(head.snapshot_id.as_str()) {
                     let local = webdav_merge::capture_local(db)?;
-                    if state.baseline.as_ref() == Some(&local.document) {
+                    if state
+                        .baseline
+                        .as_ref()
+                        .is_some_and(|baseline| same_local_content(baseline, &local.document))
+                    {
                         let manifest = read_manifest(settings, &auth, head).await?;
+                        validate_encryption_metadata(
+                            &manifest.common,
+                            settings.encryption_key.trim(),
+                        )?;
                         validate_download_against_remote_encryption(
                             &manifest.common,
                             settings.encryption_key.trim(),
@@ -161,13 +169,12 @@ async fn synchronize_mode(
                 }
             }
         }
-        let mut remote = read_remote_at_head(settings, &auth, observed).await?;
         if let Some(pending) = state.pending {
             if pending.remote_committed
                 || is_committed(
                     settings,
                     &auth,
-                    remote.as_ref().map(|r| &r.head),
+                    observed.as_ref().map(|(head, _)| head),
                     &pending.id,
                     state.head.as_deref(),
                 )
@@ -186,6 +193,15 @@ async fn synchronize_mode(
             }
         }
 
+        let mut remote = read_remote_at_head_for_mode(
+            settings,
+            &auth,
+            observed,
+            mode,
+            allow_plaintext_overwrite,
+        )
+        .await?;
+
         let state = webdav_merge::load_state(db, &scope)?;
         if remote.is_none() && state.head.is_some() && mode != Mode::Upload {
             return Err(localized(
@@ -203,7 +219,7 @@ async fn synchronize_mode(
         let empty = empty_snapshot(&local)?;
         let remote_snapshot = remote
             .as_ref()
-            .map(|r| &r.snapshot)
+            .and_then(|r| r.snapshot.as_ref())
             .or(legacy.as_ref())
             .unwrap_or(&empty);
         if mode == Mode::Download && remote.is_none() && legacy.is_none() {
@@ -213,14 +229,7 @@ async fn synchronize_mode(
                 "No downloadable sync data found on the remote.",
             ));
         }
-        if let Some(remote) = remote.as_ref() {
-            validate_upload_against_remote_encryption(
-                Some(&remote.manifest.common),
-                settings.encryption_key.trim(),
-                allow_plaintext_overwrite,
-            )?;
-        }
-        let merged = match mode {
+        let mut merged = match mode {
             Mode::Merge => webdav_merge::merge_documents(
                 state.baseline.as_ref(),
                 &local.document,
@@ -240,6 +249,16 @@ async fn synchronize_mode(
                 None,
             )?,
         };
+        if mode == Mode::Upload {
+            if let Some(baseline) = state.baseline.as_ref() {
+                merged = webdav_merge::merge_documents(
+                    Some(baseline),
+                    &merged.document,
+                    baseline,
+                    None,
+                )?;
+            }
+        }
         if !merged.conflicts.is_empty() {
             return Ok(conflicts(merged, applied));
         }
@@ -251,12 +270,15 @@ async fn synchronize_mode(
         let target = webdav_merge::assemble_snapshot(target_document, &local, remote_snapshot)?;
         let publish = remote.as_ref().is_none_or(|r| {
             mode != Mode::Download
-                && (r.snapshot.document != target.document
+                && (r
+                    .snapshot
+                    .as_ref()
+                    .is_none_or(|snapshot| snapshot.document != target.document)
                     || r.manifest.common.encryption.is_some()
                         != !settings.encryption_key.trim().is_empty())
         });
         if !publish
-            && local.document == target.document
+            && same_local_content(&local.document, &target.document)
             && state.baseline.as_ref() == Some(&target.document)
             && state.head.as_deref() == remote.as_ref().map(|r| r.head.snapshot_id.as_str())
         {
@@ -316,7 +338,7 @@ async fn synchronize_mode(
             if !result.conflicts.is_empty() {
                 return Ok(conflicts(result, applied));
             }
-            applied |= result.document != local.document;
+            applied |= !same_local_content(&result.document, &local.document);
             changed = true;
             resolution = None;
             persist_success(settings, &head, None);
@@ -346,7 +368,7 @@ async fn synchronize_mode(
         if !result.conflicts.is_empty() {
             return Ok(conflicts(result, applied));
         }
-        applied |= result.document != local.document;
+        applied |= !same_local_content(&result.document, &local.document);
         persist_success(settings, &remote.head, Some(remote.etag));
         if result.document != target.document && mode == Mode::Merge {
             resolution = None;
@@ -359,6 +381,12 @@ async fn synchronize_mode(
         "同步期间配置持续变化，已保留本地修改。稍后将重新同步。",
         "Configuration kept changing during sync. Local edits are preserved and synchronization will retry later.",
     ))
+}
+
+fn same_local_content(left: &SyncDocument, right: &SyncDocument) -> bool {
+    left.schema_version == right.schema_version
+        && left.entities == right.entities
+        && left.files == right.files
 }
 
 fn conflicts(result: MergeResult, applied: bool) -> Value {
@@ -518,7 +546,33 @@ async fn read_manifest(
     } else if head.revision != 1 {
         return Err(invalid_remote());
     }
+    for (name, meta) in &manifest.common.artifacts {
+        if meta.sha256.len() != 64 || !meta.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(invalid_remote());
+        }
+        validate_artifact_size_limit(name, meta.size)?;
+    }
     Ok(manifest)
+}
+
+fn validate_encryption_metadata(manifest: &SyncManifest, local_key: &str) -> Result<(), AppError> {
+    if local_key.is_empty()
+        && manifest.encryption.as_ref().is_some_and(|encryption| {
+            sync_crypto::verify_key_check(
+                "",
+                encryption.version,
+                &encryption.salt,
+                &encryption.key_check,
+            ) == sync_crypto::KeyCheckResult::MalformedMetadata
+        })
+    {
+        return Err(localized(
+            "sync.encryption.invalid_metadata",
+            "远端 manifest 中的加密校验信息无效，已停止同步。",
+            "Remote manifest contains invalid encryption metadata. Synchronization stopped.",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -526,21 +580,66 @@ async fn read_remote(
     settings: &WebDavSyncSettings,
     auth: &WebDavAuth,
 ) -> Result<Option<Remote>, AppError> {
-    read_remote_at_head(settings, auth, read_head(settings, auth).await?).await
+    read_remote_at_head_for_mode(
+        settings,
+        auth,
+        read_head(settings, auth).await?,
+        Mode::Merge,
+        false,
+    )
+    .await
 }
 
-async fn read_remote_at_head(
+async fn read_remote_at_head_for_mode(
     settings: &WebDavSyncSettings,
     auth: &WebDavAuth,
     observed: Option<(Head, String)>,
+    mode: Mode,
+    allow_plaintext_overwrite: bool,
 ) -> Result<Option<Remote>, AppError> {
     let Some((head, etag)) = observed else {
         return Ok(None);
     };
     let manifest = read_manifest(settings, auth, &head).await?;
-    validate_download_against_remote_encryption(&manifest.common, settings.encryption_key.trim())?;
-    let config = read_artifact(settings, auth, &head, &manifest, CONFIG_FILE).await?;
-    let skills_zip = read_artifact(settings, auth, &head, &manifest, SKILLS_FILE).await?;
+    let key = settings.encryption_key.trim();
+    validate_encryption_metadata(&manifest.common, key)?;
+    let snapshot = if mode == Mode::Upload {
+        validate_upload_against_remote_encryption(
+            Some(&manifest.common),
+            key,
+            allow_plaintext_overwrite,
+        )?;
+        if manifest.common.encryption.is_some() && key.is_empty() {
+            None
+        } else {
+            match read_snapshot_at_head(settings, auth, &head, &manifest).await {
+                Ok(snapshot) => Some(snapshot),
+                Err(_) => {
+                    log::warn!("[WebDAV] Explicit overwrite could not read remote artifacts. Only locally known deletion history will be retained.");
+                    None
+                }
+            }
+        }
+    } else {
+        validate_download_against_remote_encryption(&manifest.common, key)?;
+        Some(read_snapshot_at_head(settings, auth, &head, &manifest).await?)
+    };
+    Ok(Some(Remote {
+        head,
+        etag,
+        manifest,
+        snapshot,
+    }))
+}
+
+async fn read_snapshot_at_head(
+    settings: &WebDavSyncSettings,
+    auth: &WebDavAuth,
+    head: &Head,
+    manifest: &Manifest,
+) -> Result<SyncSnapshot, AppError> {
+    let config = read_artifact(settings, auth, head, manifest, CONFIG_FILE).await?;
+    let skills_zip = read_artifact(settings, auth, head, manifest, SKILLS_FILE).await?;
     let document: SyncDocument =
         serde_json::from_slice(&config).map_err(|source| AppError::Json {
             path: CONFIG_FILE.into(),
@@ -551,12 +650,7 @@ async fn read_remote_at_head(
         skills_zip,
     };
     webdav_merge::validate_snapshot(&snapshot)?;
-    Ok(Some(Remote {
-        head,
-        etag,
-        manifest,
-        snapshot,
-    }))
+    Ok(snapshot)
 }
 
 async fn read_artifact(
