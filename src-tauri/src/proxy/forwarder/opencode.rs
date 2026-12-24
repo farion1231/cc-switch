@@ -54,7 +54,7 @@ pub(crate) fn conversation_fingerprint(body: &Value) -> Option<String> {
 
 /// A stable session header the client already sends and the gateway recognises
 /// natively (Claude Code, Codex). Checked before deriving an id of our own.
-pub(super) fn native_session_header(headers: &http::HeaderMap) -> Option<&str> {
+pub(crate) fn native_session_header(headers: &http::HeaderMap) -> Option<&str> {
     [
         "x-claude-code-session-id",
         "session-id",

@@ -26,9 +26,20 @@ use serde_json::{json, Value};
 
 use crate::app_config::AppType;
 use crate::provider::Provider;
+use crate::proxy::forwarder::endpoint::{
+    append_query_to_full_url, rewrite_claude_transform_endpoint,
+};
+use crate::proxy::forwarder::headers::{
+    apply_local_proxy_header_overrides, build_native_claude_provider_headers,
+    NativeClaudeHeaderParams,
+};
+use crate::proxy::forwarder::opencode::{conversation_fingerprint, native_session_header};
+use crate::proxy::forwarder::request_body::{
+    apply_local_proxy_body_overrides, prepare_upstream_request_body,
+};
 use crate::proxy::providers::{
-    get_claude_api_format, transform, transform_claude_request_for_api_format, transform_responses,
-    ClaudeAdapter, ProviderAdapter,
+    get_claude_api_format, normalize_anthropic_messages_for_provider, transform,
+    transform_claude_request_for_api_format, transform_responses, ClaudeAdapter, ProviderAdapter,
 };
 use crate::proxy::server::ProxyState;
 use crate::proxy::sse::{split_sse_lines, strip_sse_field, SseBuffer, MAX_SSE_EVENT_BYTES};
@@ -72,10 +83,20 @@ pub struct SafeguardsRequest {
     classifier_context: Value,
     /// 渲染并截断到上限的对话转录
     transcript: String,
+    /// 原始 Claude Code 请求头，用于按正常转发链路构造 provider 请求头
+    client_headers: axum::http::HeaderMap,
+    /// 原始对话的 OpenCode 会话指纹（仅当客户端未提供会话标识时计算）
+    opencode_fingerprint: Option<String>,
+    /// 原始请求里客户端提供的 Claude 会话 ID
+    client_session_id: Option<String>,
 }
 
 /// 从请求体中提取 `safeguards` 上下文；请求不带 `dangerous_tool_use` 时返回 `None`。
-pub fn extract_request(body: &Value) -> Option<SafeguardsRequest> {
+pub fn extract_request(
+    body: &Value,
+    headers: &axum::http::HeaderMap,
+    client_session_id: Option<&str>,
+) -> Option<SafeguardsRequest> {
     let safeguards = body.get("safeguards")?.as_array()?;
     let entry = safeguards
         .iter()
@@ -84,9 +105,20 @@ pub fn extract_request(body: &Value) -> Option<SafeguardsRequest> {
         .get("classifier_context")
         .cloned()
         .unwrap_or(Value::Null);
+    let opencode_fingerprint = if client_session_id.is_none()
+        && native_session_header(headers).is_none()
+        && !headers.contains_key("x-opencode-session")
+    {
+        conversation_fingerprint(body)
+    } else {
+        None
+    };
     Some(SafeguardsRequest {
         classifier_context,
         transcript: render_transcript(body),
+        client_headers: headers.clone(),
+        opencode_fingerprint,
+        client_session_id: client_session_id.map(str::to_string),
     })
 }
 
@@ -407,49 +439,72 @@ fn classifier_provider_with_api_format(
     Ok(effective)
 }
 
-/// 分类器直连上游时需要额外补上的请求头。
-///
-/// OpenCode Go 网关要求客户端带 `User-Agent` 和 `x-opencode-session`（缺少后者会返回
-/// `400 MissingSessionID`）；主转发链路在 forwarder 里补齐，分类器是独立请求，需要同样补上。
-fn classifier_gateway_headers(
+fn classifier_url(
+    provider: &Provider,
+    adapter: &ClaudeAdapter,
+    base_url: &str,
+    api_format: &str,
+    body: &Value,
+) -> String {
+    let (effective_endpoint, passthrough_query) = if api_format == "anthropic" {
+        ("/v1/messages".to_string(), None)
+    } else {
+        rewrite_claude_transform_endpoint("/v1/messages", api_format, false, body)
+    };
+    if provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.is_full_url)
+        .unwrap_or(false)
+    {
+        append_query_to_full_url(base_url, passthrough_query.as_deref())
+    } else {
+        adapter.build_url(base_url, &effective_endpoint)
+    }
+}
+
+/// 按正常 Claude Code 转发的 provider 规则构造分类器请求头：复用客户端指纹
+/// （User-Agent、anthropic-beta、anthropic-version、x-app 等），把鉴权替换成
+/// 分类器供应商自己的凭据，并应用供应商自定义 UA、OpenCode 会话头及本地代理覆盖。
+fn classifier_request_headers(
     provider: &Provider,
     url: &str,
-    body: &Value,
-) -> Vec<(&'static str, String)> {
-    use crate::proxy::forwarder::opencode;
-    let mut headers = Vec::new();
+    api_format: &str,
+    request: &SafeguardsRequest,
+    auth_headers: &[(http::HeaderName, http::HeaderValue)],
+) -> axum::http::HeaderMap {
     let upstream_host = url
         .parse::<http::Uri>()
         .ok()
         .and_then(|uri| uri.authority().map(|authority| authority.to_string()));
-    let is_opencode = opencode::is_opencode_upstream(upstream_host.as_deref());
-
-    let custom_user_agent = provider
-        .meta
-        .as_ref()
-        .and_then(|meta| meta.custom_user_agent_header().ok().flatten());
-    if let Some(value) = custom_user_agent {
-        if let Ok(value) = value.to_str() {
-            headers.push(("user-agent", value.to_string()));
-        }
-    } else if is_opencode {
-        headers.push((
-            "user-agent",
-            concat!("cc-switch/", env!("CARGO_PKG_VERSION")).to_string(),
-        ));
-    }
-
-    if is_opencode {
-        let fingerprint = opencode::conversation_fingerprint(body);
-        if let Some(session) = opencode::pick_opencode_session(
-            None,
-            None,
-            fingerprint.as_deref(),
-            "ccsw-safeguards-classifier",
-        ) {
-            headers.push(("x-opencode-session", session));
-        }
-    }
+    let mut headers = build_native_claude_provider_headers(NativeClaudeHeaderParams {
+        headers: &request.client_headers,
+        provider,
+        upstream_host: upstream_host.as_deref(),
+        auth_headers,
+        api_format,
+        opencode_fingerprint: request.opencode_fingerprint.as_deref(),
+        opencode_client_session: request.client_session_id.as_deref(),
+        opencode_fallback_session: "ccsw-safeguards-classifier",
+        force_identity_encoding: true,
+        strip_safeguards_beta: true,
+    });
+    headers.insert(
+        http::header::CONTENT_TYPE,
+        http::HeaderValue::from_static("application/json"),
+    );
+    headers.insert(
+        http::header::ACCEPT,
+        http::HeaderValue::from_static("application/json"),
+    );
+    apply_local_proxy_header_overrides(
+        &mut headers,
+        provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.local_proxy_request_overrides.as_ref()),
+        false,
+    );
     headers
 }
 
@@ -478,21 +533,6 @@ async fn classify(
     let base_url = adapter
         .extract_base_url(&provider)
         .map_err(|_| FailureReason::Error)?;
-    let endpoint = match api_format {
-        "anthropic" => "/v1/messages",
-        "openai_chat" => "/v1/chat/completions",
-        _ => "/v1/responses",
-    };
-    let url = if provider
-        .meta
-        .as_ref()
-        .and_then(|meta| meta.is_full_url)
-        .unwrap_or(false)
-    {
-        base_url.clone()
-    } else {
-        adapter.build_url(&base_url, endpoint)
-    };
     let auth = adapter
         .extract_auth(&provider)
         .ok_or(FailureReason::Error)?;
@@ -520,25 +560,31 @@ async fn classify(
         "system": system_prompt,
         "messages": [{ "role": "user", "content": user_prompt }],
     });
+    normalize_anthropic_messages_for_provider(&mut body, &provider, api_format);
     if api_format != "anthropic" {
         body = transform_claude_request_for_api_format(body, &provider, api_format, None, None)
             .map_err(|_| FailureReason::Error)?;
     }
+    if let Some(overrides) = provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.local_proxy_request_overrides.as_ref())
+    {
+        apply_local_proxy_body_overrides(&mut body, overrides);
+    }
+    body = prepare_upstream_request_body(body);
 
+    let url = classifier_url(&provider, &adapter, &base_url, api_format, &body);
+
+    let outbound_headers =
+        classifier_request_headers(&provider, &url, api_format, request, &auth_headers);
+    let body_bytes = serde_json::to_vec(&body).map_err(|_| FailureReason::Error)?;
     let client = reqwest::Client::builder()
         .build()
         .map_err(|_| FailureReason::Error)?;
-    let mut http_request = client.post(&url).json(&body);
-    for (name, value) in auth_headers {
-        let value = value.to_str().map_err(|_| FailureReason::Error)?;
-        http_request = http_request.header(name.as_str(), value);
-    }
-    if api_format == "anthropic" {
-        http_request = http_request.header("anthropic-version", "2023-06-01");
-    }
-    http_request = http_request.header("accept", "application/json");
-    for (name, value) in classifier_gateway_headers(&provider, &url, &body) {
-        http_request = http_request.header(name, value);
+    let mut http_request = client.post(&url).body(body_bytes);
+    for (name, value) in &outbound_headers {
+        http_request = http_request.header(name.clone(), value.clone());
     }
 
     let timeout_secs = config
@@ -1048,6 +1094,16 @@ mod tests {
         }
     }
 
+    fn request_with_headers(headers: axum::http::HeaderMap) -> SafeguardsRequest {
+        SafeguardsRequest {
+            classifier_context: json!({}),
+            transcript: String::new(),
+            client_headers: headers,
+            opencode_fingerprint: None,
+            client_session_id: None,
+        }
+    }
+
     #[test]
     fn classifier_api_format_override_changes_effective_provider() {
         use crate::provider::ProviderMeta;
@@ -1074,6 +1130,76 @@ mod tests {
     }
 
     #[test]
+    fn classifier_url_uses_normal_claude_endpoint_rules() {
+        use crate::provider::ProviderMeta;
+
+        let adapter = ClaudeAdapter::new();
+        let mut provider = Provider::with_id(
+            "provider-1".to_string(),
+            "Provider 1".to_string(),
+            json!({}),
+            None,
+        );
+        let body = json!({ "model": "deepseek-v4.1-flash" });
+
+        assert_eq!(
+            classifier_url(
+                &provider,
+                &adapter,
+                "https://example.com",
+                "anthropic",
+                &body
+            ),
+            "https://example.com/v1/messages"
+        );
+        assert_eq!(
+            classifier_url(
+                &provider,
+                &adapter,
+                "https://example.com",
+                "openai_chat",
+                &body
+            ),
+            "https://example.com/v1/chat/completions"
+        );
+        assert_eq!(
+            classifier_url(
+                &provider,
+                &adapter,
+                "https://example.com",
+                "openai_responses",
+                &body
+            ),
+            "https://example.com/v1/responses"
+        );
+        assert_eq!(
+            classifier_url(
+                &provider,
+                &adapter,
+                "https://example.com/v1/messages",
+                "anthropic",
+                &body
+            ),
+            "https://example.com/v1/messages"
+        );
+
+        provider.meta = Some(ProviderMeta {
+            is_full_url: Some(true),
+            ..Default::default()
+        });
+        assert_eq!(
+            classifier_url(
+                &provider,
+                &adapter,
+                "https://gw.example.com/custom/classify",
+                "openai_chat",
+                &body
+            ),
+            "https://gw.example.com/custom/classify"
+        );
+    }
+
+    #[test]
     fn classifier_adds_opencode_gateway_headers() {
         use crate::provider::ProviderMeta;
 
@@ -1083,44 +1209,222 @@ mod tests {
             json!({ "env": { "ANTHROPIC_BASE_URL": "https://opencode.ai/zen/go" } }),
             None,
         );
-        let body = json!({
-            "model": "deepseek-v4.1-flash",
-            "system": "classify",
-            "messages": [{ "role": "user", "content": "review" }],
-        });
+        let auth_headers = vec![(
+            http::HeaderName::from_static("x-api-key"),
+            http::HeaderValue::from_static("provider-key"),
+        )];
+        let request = request_with_headers(Default::default());
 
-        let headers =
-            classifier_gateway_headers(&provider, "https://opencode.ai/zen/go/v1/messages", &body);
-        assert!(headers.iter().any(|(name, value)| {
-            *name == "user-agent" && *value == concat!("cc-switch/", env!("CARGO_PKG_VERSION"))
-        }));
-        assert!(headers.iter().any(|(name, value)| {
-            *name == "x-opencode-session" && value.starts_with("ccsw-") && value.len() > 5
-        }));
+        let headers = classifier_request_headers(
+            &provider,
+            "https://opencode.ai/zen/go/v1/messages",
+            "anthropic",
+            &request,
+            &auth_headers,
+        );
+        assert_eq!(
+            headers
+                .get("user-agent")
+                .and_then(|value| value.to_str().ok()),
+            Some(concat!("cc-switch/", env!("CARGO_PKG_VERSION")))
+        );
+        let session = headers
+            .get("x-opencode-session")
+            .and_then(|value| value.to_str().ok())
+            .expect("opencode session");
+        assert!(session.starts_with("ccsw-") && session.len() > 5);
+        assert_eq!(
+            headers
+                .get("x-api-key")
+                .and_then(|value| value.to_str().ok()),
+            Some("provider-key")
+        );
 
-        let other = classifier_gateway_headers(&provider, "https://example.com/v1/messages", &body);
-        assert!(other.is_empty());
+        let other = classifier_request_headers(
+            &provider,
+            "https://example.com/v1/messages",
+            "anthropic",
+            &request,
+            &auth_headers,
+        );
+        assert!(other.get("x-opencode-session").is_none());
+        assert!(other.get("anthropic-version").is_some());
 
         let mut custom = provider.clone();
         custom.meta = Some(ProviderMeta {
             custom_user_agent: Some("MyClient/1.0".to_string()),
             ..Default::default()
         });
-        let headers =
-            classifier_gateway_headers(&custom, "https://opencode.ai/zen/go/v1/messages", &body);
-        assert!(headers
-            .iter()
-            .any(|(name, value)| *name == "user-agent" && value == "MyClient/1.0"));
-        assert!(headers
-            .iter()
-            .any(|(name, _)| *name == "x-opencode-session"));
+        let headers = classifier_request_headers(
+            &custom,
+            "https://opencode.ai/zen/go/v1/messages",
+            "anthropic",
+            &request,
+            &auth_headers,
+        );
+        assert_eq!(
+            headers
+                .get("user-agent")
+                .and_then(|value| value.to_str().ok()),
+            Some("MyClient/1.0")
+        );
+        assert!(headers.get("x-opencode-session").is_some());
+    }
+
+    #[test]
+    fn classifier_headers_follow_provider_and_client_forwarding_rules() {
+        use crate::provider::{LocalProxyRequestOverrides, ProviderMeta};
+
+        let mut overrides = LocalProxyRequestOverrides {
+            headers: HashMap::new(),
+            body: None,
+        };
+        overrides
+            .headers
+            .insert("x-provider-header".to_string(), "enabled".to_string());
+        let provider = Provider::with_id(
+            "provider-1".to_string(),
+            "Provider 1".to_string(),
+            json!({ "env": { "ANTHROPIC_BASE_URL": "https://example.com" } }),
+            None,
+        );
+        let mut provider = provider;
+        provider.meta = Some(ProviderMeta {
+            custom_user_agent: Some("MyClient/1.0".to_string()),
+            local_proxy_request_overrides: Some(overrides),
+            ..Default::default()
+        });
+
+        let mut client_headers = axum::http::HeaderMap::new();
+        client_headers.insert("host", http::HeaderValue::from_static("127.0.0.1:15721"));
+        client_headers.insert(
+            "user-agent",
+            http::HeaderValue::from_static("claude-cli/2.1.358 (external, cli)"),
+        );
+        client_headers.insert("x-app", http::HeaderValue::from_static("cli"));
+        client_headers.insert(
+            "anthropic-version",
+            http::HeaderValue::from_static("2023-06-01"),
+        );
+        client_headers.insert(
+            "anthropic-beta",
+            http::HeaderValue::from_str(&format!("claude-code-20250219,{}", SAFEGUARDS_BETA))
+                .unwrap(),
+        );
+        client_headers.insert("x-api-key", http::HeaderValue::from_static("local-secret"));
+        client_headers.insert("accept-encoding", http::HeaderValue::from_static("gzip"));
+        client_headers.insert("content-length", http::HeaderValue::from_static("123"));
+        let request = request_with_headers(client_headers);
+
+        let auth_headers = vec![(
+            http::HeaderName::from_static("x-api-key"),
+            http::HeaderValue::from_static("provider-key"),
+        )];
+        let headers = classifier_request_headers(
+            &provider,
+            "https://example.com/v1/messages",
+            "anthropic",
+            &request,
+            &auth_headers,
+        );
+        let value = |name: &str| {
+            headers
+                .get(name)
+                .and_then(|header| header.to_str().ok())
+                .map(str::to_string)
+        };
+        assert_eq!(value("host").as_deref(), Some("example.com"));
+        assert_eq!(value("user-agent").as_deref(), Some("MyClient/1.0"));
+        assert_eq!(value("x-app").as_deref(), Some("cli"));
+        assert_eq!(value("anthropic-version").as_deref(), Some("2023-06-01"));
+        assert_eq!(
+            value("anthropic-beta").as_deref(),
+            Some("claude-code-20250219")
+        );
+        assert_eq!(value("x-api-key").as_deref(), Some("provider-key"));
+        assert_eq!(value("accept-encoding").as_deref(), Some("identity"));
+        assert_eq!(value("x-provider-header").as_deref(), Some("enabled"));
+        assert_eq!(value("content-type").as_deref(), Some("application/json"));
+        assert_eq!(value("accept").as_deref(), Some("application/json"));
+        assert!(headers.get("content-length").is_none());
+
+        let bearer_headers = vec![(
+            http::HeaderName::from_static("authorization"),
+            http::HeaderValue::from_static("Bearer provider-key"),
+        )];
+        let headers = classifier_request_headers(
+            &provider,
+            "https://example.com/v1/chat/completions",
+            "openai_chat",
+            &request,
+            &bearer_headers,
+        );
+        assert_eq!(
+            headers
+                .get("authorization")
+                .and_then(|value| value.to_str().ok()),
+            Some("Bearer provider-key")
+        );
+        assert!(headers.get("x-api-key").is_none());
+        assert!(headers.get("anthropic-version").is_none());
+        assert!(headers.get("anthropic-beta").is_none());
+    }
+
+    #[test]
+    fn classifier_opencode_session_prefers_original_conversation_identity() {
+        let provider = Provider::with_id(
+            "provider-1".to_string(),
+            "Provider 1".to_string(),
+            json!({ "env": { "ANTHROPIC_BASE_URL": "https://opencode.ai/zen/go" } }),
+            None,
+        );
+        let auth_headers = vec![(
+            http::HeaderName::from_static("x-api-key"),
+            http::HeaderValue::from_static("provider-key"),
+        )];
+        let mut request = request_with_headers(Default::default());
+        request.opencode_fingerprint = Some("ccsw-original-conversation".to_string());
+        let headers = classifier_request_headers(
+            &provider,
+            "https://opencode.ai/zen/go/v1/messages",
+            "anthropic",
+            &request,
+            &auth_headers,
+        );
+        assert_eq!(
+            headers
+                .get("x-opencode-session")
+                .and_then(|value| value.to_str().ok()),
+            Some("ccsw-original-conversation")
+        );
+
+        let mut client_headers = axum::http::HeaderMap::new();
+        client_headers.insert(
+            "x-claude-code-session-id",
+            http::HeaderValue::from_static("native-session"),
+        );
+        let request = request_with_headers(client_headers);
+        let headers = classifier_request_headers(
+            &provider,
+            "https://opencode.ai/zen/go/v1/messages",
+            "anthropic",
+            &request,
+            &auth_headers,
+        );
+        assert_eq!(
+            headers
+                .get("x-opencode-session")
+                .and_then(|value| value.to_str().ok()),
+            Some("native-session")
+        );
     }
 
     #[test]
     fn extract_request_requires_dangerous_tool_use() {
+        let empty_headers = axum::http::HeaderMap::new();
         let body = json!({ "safeguards": [{ "type": "other", "classifier_context": {} }] });
-        assert!(extract_request(&body).is_none());
-        assert!(extract_request(&json!({})).is_none());
+        assert!(extract_request(&body, &empty_headers, None).is_none());
+        assert!(extract_request(&json!({}), &empty_headers, None).is_none());
 
         let body = json!({
             "safeguards": [{
@@ -1128,7 +1432,7 @@ mod tests {
                 "classifier_context": { "cwd": "/repo", "rules": ["deny: rm -rf"] }
             }]
         });
-        let request = extract_request(&body).expect("extracts");
+        let request = extract_request(&body, &empty_headers, None).expect("extracts");
         assert_eq!(request.classifier_context["cwd"], "/repo");
     }
 
@@ -1164,11 +1468,15 @@ mod tests {
                 }
             ]
         });
-        let transcript = extract_request(&json!({
-            "safeguards": [{ "type": "dangerous_tool_use", "classifier_context": {} }],
-            "system": body["system"],
-            "messages": body["messages"]
-        }))
+        let transcript = extract_request(
+            &json!({
+                "safeguards": [{ "type": "dangerous_tool_use", "classifier_context": {} }],
+                "system": body["system"],
+                "messages": body["messages"]
+            }),
+            &axum::http::HeaderMap::new(),
+            None,
+        )
         .unwrap()
         .transcript;
         assert!(transcript.contains("[system] You are helpful"));
@@ -1186,7 +1494,9 @@ mod tests {
             "safeguards": [{ "type": "dangerous_tool_use", "classifier_context": {} }],
             "messages": [{ "role": "user", "content": long }]
         });
-        let transcript = extract_request(&body).unwrap().transcript;
+        let transcript = extract_request(&body, &axum::http::HeaderMap::new(), None)
+            .unwrap()
+            .transcript;
         assert_eq!(
             transcript.trim_end().chars().count(),
             "[user] ".len() + ENTRY_CHARS
@@ -1388,6 +1698,9 @@ mod tests {
         let request = SafeguardsRequest {
             classifier_context: json!({ "cwd": "/repo" }),
             transcript: "old-".repeat(2_000) + "recent",
+            client_headers: Default::default(),
+            opencode_fingerprint: None,
+            client_session_id: None,
         };
         let calls = vec![tool_use(
             "toolu_1",

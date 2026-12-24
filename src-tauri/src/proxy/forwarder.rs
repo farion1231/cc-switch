@@ -4,11 +4,11 @@
 
 mod copilot;
 mod diagnostics;
-mod endpoint;
-mod headers;
+pub(crate) mod endpoint;
+pub(crate) mod headers;
 mod managed_auth;
 pub(crate) mod opencode;
-mod request_body;
+pub(crate) mod request_body;
 mod request_compression;
 mod response_check;
 mod send;
@@ -2538,119 +2538,141 @@ impl RequestForwarder {
                 Vec::new()
             };
 
-        // 自定义 User-Agent：与 stream_check / model_fetch 共用 parse_custom_user_agent，
-        // 运行时静默忽略非法值（前端在输入处给非阻断提示，不在保存时阻断）。
-        // Copilot 指纹 UA 不可覆盖。
-        let custom_user_agent = if is_copilot {
-            None
-        } else {
-            provider
-                .meta
-                .as_ref()
-                .and_then(|meta| meta.custom_user_agent_header().ok().flatten())
-        };
-        // Codex→Anthropic emulation: when there is no custom UA, override Codex's
-        // codex_cli_rs UA with the Claude Code UA.
-        let custom_user_agent = if custom_user_agent.is_none() && codex_impersonate_claude_code {
-            Some(http::HeaderValue::from_static(CLAUDE_CODE_USER_AGENT))
-        } else {
-            custom_user_agent
-        };
-
-        // --- Copilot 优化器：动态 header 注入 ---
-        if let Some(context) = copilot_request_context {
-            context.apply_headers(
-                &mut auth_headers,
-                self.copilot_optimizer_config.request_classification,
-            )?;
-        }
-
-        // 预计算上游 host 值（用于在原位替换 host header）
+        // Precompute upstream host for in-place host header replacement.
         let upstream_host = url
             .parse::<http::Uri>()
             .ok()
             .and_then(|u| u.authority().map(|a| a.to_string()));
 
-        // OpenCode Go places two hard requirements on clients
-        // (<https://opencode.ai/docs/go/>); satisfy both, only for its upstream.
-        //
-        // 1) User-Agent: a client that identifies itself is passed through
-        //    untouched (Claude Code, Codex, ...). Only a request that carries no
-        //    UA at all gets this fallback - the gateway sits behind Cloudflare and
-        //    rejects unidentified clients (403 Access denied; a UA clears it).
-        //    The fallback is therefore applied after the header loop, next to the
-        //    custom UA. An explicitly configured custom UA still wins.
-        let opencode_fallback_user_agent =
-            if custom_user_agent.is_none() && is_opencode_upstream(upstream_host.as_deref()) {
-                Some(http::HeaderValue::from_static(concat!(
-                    "cc-switch/",
-                    env!("CARGO_PKG_VERSION")
-                )))
-            } else {
+        let uses_native_claude_header_plan = adapter.name() == "Claude"
+            && matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
+            && !is_copilot
+            && !provider.is_codex_oauth()
+            && !provider.is_xai_oauth();
+        let mut ordered_headers = if uses_native_claude_header_plan {
+            build_native_claude_provider_headers(NativeClaudeHeaderParams {
+                headers,
+                provider,
+                upstream_host: upstream_host.as_deref(),
+                auth_headers: &auth_headers,
+                api_format: resolved_claude_api_format.as_deref().unwrap_or("anthropic"),
+                opencode_fingerprint: opencode_conversation_fingerprint.as_deref(),
+                opencode_client_session: self
+                    .session_client_provided
+                    .then_some(self.session_id.as_str()),
+                opencode_fallback_session: &self.session_id,
+                force_identity_encoding,
+                strip_safeguards_beta: strip_safeguards,
+            })
+        } else {
+            // 自定义 User-Agent：与 stream_check / model_fetch 共用 parse_custom_user_agent，
+            // 运行时静默忽略非法值（前端在输入处给非阻断提示，不在保存时阻断）。
+            // Copilot 指纹 UA 不可覆盖。
+            let custom_user_agent = if is_copilot {
                 None
+            } else {
+                provider_custom_user_agent(provider)
+            };
+            // Codex→Anthropic emulation: when there is no custom UA, override Codex's
+            // codex_cli_rs UA with the Claude Code UA.
+            let custom_user_agent = if custom_user_agent.is_none() && codex_impersonate_claude_code
+            {
+                Some(http::HeaderValue::from_static(CLAUDE_CODE_USER_AGENT))
+            } else {
+                custom_user_agent
             };
 
-        // 2) Session header: without `x-opencode-session` the gateway answers
-        //    400 MissingSessionID. Pass it through when the client already sends
-        //    one, otherwise send the most stable identity we have
-        //    (`pick_opencode_session`) - a native client header, the client's
-        //    session id, the conversation fingerprint, or the generated id.
-        if is_opencode_upstream(upstream_host.as_deref())
-            && !headers.contains_key("x-opencode-session")
-        {
-            let client_id = self
-                .session_client_provided
-                .then_some(self.session_id.as_str());
-            if let Some(session) = pick_opencode_session(
-                native_session_header(headers),
-                client_id,
-                opencode_conversation_fingerprint.as_deref(),
-                &self.session_id,
-            ) {
-                if let Ok(value) = http::HeaderValue::from_str(&session) {
-                    auth_headers.push((http::HeaderName::from_static("x-opencode-session"), value));
+            // --- Copilot 优化器：动态 header 注入 ---
+            if let Some(context) = copilot_request_context {
+                context.apply_headers(
+                    &mut auth_headers,
+                    self.copilot_optimizer_config.request_classification,
+                )?;
+            }
+
+            // OpenCode Go places two hard requirements on clients
+            // (<https://opencode.ai/docs/go/>); satisfy both, only for its upstream.
+            //
+            // 1) User-Agent: a client that identifies itself is passed through
+            //    untouched (Claude Code, Codex, ...). Only a request that carries no
+            //    UA at all gets this fallback - the gateway sits behind Cloudflare and
+            //    rejects unidentified clients (403 Access denied; a UA clears it).
+            //    The fallback is therefore applied after the header loop, next to the
+            //    custom UA. An explicitly configured custom UA still wins.
+            let opencode_fallback_user_agent =
+                if custom_user_agent.is_none() && is_opencode_upstream(upstream_host.as_deref()) {
+                    Some(http::HeaderValue::from_static(concat!(
+                        "cc-switch/",
+                        env!("CARGO_PKG_VERSION")
+                    )))
+                } else {
+                    None
+                };
+
+            // 2) Session header: without `x-opencode-session` the gateway answers
+            //    400 MissingSessionID. Pass it through when the client already sends
+            //    one, otherwise send the most stable identity we have
+            //    (`pick_opencode_session`) - a native client header, the client's
+            //    session id, the conversation fingerprint, or the generated id.
+            if is_opencode_upstream(upstream_host.as_deref())
+                && !headers.contains_key("x-opencode-session")
+            {
+                let client_id = self
+                    .session_client_provided
+                    .then_some(self.session_id.as_str());
+                if let Some(session) = pick_opencode_session(
+                    native_session_header(headers),
+                    client_id,
+                    opencode_conversation_fingerprint.as_deref(),
+                    &self.session_id,
+                ) {
+                    if let Ok(value) = http::HeaderValue::from_str(&session) {
+                        auth_headers
+                            .push((http::HeaderName::from_static("x-opencode-session"), value));
+                    }
                 }
             }
-        }
 
-        let should_send_anthropic_headers = adapter.name() == "Claude"
-            && matches!(resolved_claude_api_format.as_deref(), Some("anthropic"));
+            let should_send_anthropic_headers = adapter.name() == "Claude"
+                && matches!(resolved_claude_api_format.as_deref(), Some("anthropic"));
 
-        let anthropic_beta_value = anthropic_beta_value(
-            headers,
-            should_send_anthropic_headers,
-            codex_impersonate_claude_code,
-            codex_anthropic_one_m,
-        );
+            let anthropic_beta_value = anthropic_beta_value(
+                headers,
+                should_send_anthropic_headers,
+                codex_impersonate_claude_code,
+                codex_anthropic_one_m,
+            );
 
-        let mut ordered_headers = OutboundHeaderPlan {
-            upstream_host,
-            auth_headers: &auth_headers,
-            codex_official_auth_passthrough,
-            codex_impersonate_claude_code,
-            codex_responses_to_anthropic,
-            codex_responses_to_gemini_native,
-            codex_unmanaged_upstream: matches!(app_type, AppType::Codex)
-                && !provider.is_codex_oauth(),
-            force_identity_encoding,
-            is_copilot,
-            custom_user_agent,
-            opencode_fallback_user_agent,
-            anthropic_beta_value,
-            should_send_anthropic_headers,
-            codex_oauth_session_headers,
-            copilot_auto_session_token: auto_route
-                .as_ref()
-                .map(|route| http::HeaderValue::from_str(&route.session_token))
-                .transpose()
-                .map_err(|_| {
-                    ProxyError::ConfigError("Invalid Copilot Auto session token".into())
-                })?,
-        }
-        .build(headers);
-        if strip_safeguards {
-            super::safeguards::strip_safeguards_beta(&mut ordered_headers);
-        }
+            let mut ordered_headers = OutboundHeaderPlan {
+                upstream_host,
+                auth_headers: &auth_headers,
+                codex_official_auth_passthrough,
+                codex_impersonate_claude_code,
+                codex_responses_to_anthropic,
+                codex_responses_to_gemini_native,
+                codex_unmanaged_upstream: matches!(app_type, AppType::Codex)
+                    && !provider.is_codex_oauth(),
+                force_identity_encoding,
+                is_copilot,
+                custom_user_agent,
+                opencode_fallback_user_agent,
+                anthropic_beta_value,
+                should_send_anthropic_headers,
+                codex_oauth_session_headers,
+                copilot_auto_session_token: auto_route
+                    .as_ref()
+                    .map(|route| http::HeaderValue::from_str(&route.session_token))
+                    .transpose()
+                    .map_err(|_| {
+                        ProxyError::ConfigError("Invalid Copilot Auto session token".into())
+                    })?,
+            }
+            .build(headers);
+            if strip_safeguards {
+                super::safeguards::strip_safeguards_beta(&mut ordered_headers);
+            }
+            ordered_headers
+        };
 
         // 序列化请求体。GET/HEAD 是 idempotent/safe 方法，按 HTTP 语义不应携带 body；
         // 强行附带 JSON body 会让某些上游（如 Google Gemini 的 models.list）拒绝请求。

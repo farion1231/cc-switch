@@ -212,7 +212,7 @@ pub(super) fn should_force_identity_encoding(
     is_streaming_request(endpoint, body, headers)
 }
 
-pub(super) fn apply_local_proxy_header_overrides(
+pub(crate) fn apply_local_proxy_header_overrides(
     headers: &mut http::HeaderMap,
     overrides: Option<&LocalProxyRequestOverrides>,
     is_copilot: bool,
@@ -671,4 +671,87 @@ impl OutboundHeaderPlan<'_> {
 
         ordered_headers
     }
+}
+
+/// Provider-level custom `User-Agent` for local proxy forwarding.
+pub(crate) fn provider_custom_user_agent(provider: &Provider) -> Option<http::HeaderValue> {
+    provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.custom_user_agent_header().ok().flatten())
+}
+
+/// Inputs for the native Claude Code provider header pipeline.
+pub(crate) struct NativeClaudeHeaderParams<'a> {
+    pub(crate) headers: &'a http::HeaderMap,
+    pub(crate) provider: &'a Provider,
+    pub(crate) upstream_host: Option<&'a str>,
+    pub(crate) auth_headers: &'a [(http::HeaderName, http::HeaderValue)],
+    pub(crate) api_format: &'a str,
+    pub(crate) opencode_fingerprint: Option<&'a str>,
+    pub(crate) opencode_client_session: Option<&'a str>,
+    pub(crate) opencode_fallback_session: &'a str,
+    pub(crate) force_identity_encoding: bool,
+    pub(crate) strip_safeguards_beta: bool,
+}
+
+/// Build outbound headers for a Claude provider request sent on behalf of a
+/// Claude Code / Claude Desktop client. Shared by normal forwarding and the
+/// safeguards classifier so provider-specific auth, user agent, beta headers,
+/// OpenCode session affinity and local overrides behave identically.
+pub(crate) fn build_native_claude_provider_headers(
+    params: NativeClaudeHeaderParams<'_>,
+) -> http::HeaderMap {
+    let custom_user_agent = provider_custom_user_agent(params.provider);
+    let opencode_fallback_user_agent =
+        if custom_user_agent.is_none() && is_opencode_upstream(params.upstream_host) {
+            Some(http::HeaderValue::from_static(concat!(
+                "cc-switch/",
+                env!("CARGO_PKG_VERSION")
+            )))
+        } else {
+            None
+        };
+
+    let mut auth_headers = params.auth_headers.to_vec();
+    if is_opencode_upstream(params.upstream_host)
+        && !params.headers.contains_key("x-opencode-session")
+    {
+        if let Some(session) = pick_opencode_session(
+            native_session_header(params.headers),
+            params.opencode_client_session,
+            params.opencode_fingerprint,
+            params.opencode_fallback_session,
+        ) {
+            if let Ok(value) = http::HeaderValue::from_str(&session) {
+                auth_headers.push((http::HeaderName::from_static("x-opencode-session"), value));
+            }
+        }
+    }
+
+    let should_send_anthropic_headers = params.api_format == "anthropic";
+    let anthropic_beta_value =
+        anthropic_beta_value(params.headers, should_send_anthropic_headers, false, false);
+    let mut ordered_headers = OutboundHeaderPlan {
+        upstream_host: params.upstream_host.map(ToString::to_string),
+        auth_headers: &auth_headers,
+        codex_official_auth_passthrough: false,
+        codex_impersonate_claude_code: false,
+        codex_responses_to_anthropic: false,
+        codex_responses_to_gemini_native: false,
+        codex_unmanaged_upstream: false,
+        force_identity_encoding: params.force_identity_encoding,
+        is_copilot: false,
+        custom_user_agent,
+        opencode_fallback_user_agent,
+        anthropic_beta_value,
+        should_send_anthropic_headers,
+        codex_oauth_session_headers: Vec::new(),
+        copilot_auto_session_token: None,
+    }
+    .build(params.headers);
+    if params.strip_safeguards_beta {
+        crate::proxy::safeguards::strip_safeguards_beta(&mut ordered_headers);
+    }
+    ordered_headers
 }

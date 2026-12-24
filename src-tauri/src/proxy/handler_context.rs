@@ -246,6 +246,8 @@ impl RequestContext {
             }
         };
 
+        let client_provided_session_id = session_result.client_provided.then(|| session_id.clone());
+
         Ok(Self {
             start_time,
             app_config,
@@ -269,7 +271,11 @@ impl RequestContext {
             privacy_filter_config,
             is_stack,
             usage_request_id: None,
-            safeguards: super::safeguards::extract_request(body),
+            safeguards: super::safeguards::extract_request(
+                body,
+                headers,
+                client_provided_session_id.as_deref(),
+            ),
         })
     }
 
