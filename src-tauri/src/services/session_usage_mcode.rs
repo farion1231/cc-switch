@@ -74,7 +74,10 @@ fn sync_from_database(
             message_id: None,
         };
         let native_cost: Option<f64> = row.get(9)?;
-        let native_cost = native_cost.filter(|cost| cost.is_finite() && *cost >= 0.0);
+        // MCode 对所有本地解析的模型都把模型价目写死为 0（LocalModelResolver
+        // 构造的 model.cost 恒为四项 0），所以原生 0 不是「免费」，而是「没记价」。
+        // 只信 > 0 的原生成本；0 视为缺失，交给 CC Switch 的定价表算。
+        let native_cost = native_cost.filter(|cost| cost.is_finite() && *cost > 0.0);
         let cost = match native_cost {
             Some(cost) => cost.to_string(),
             None => {
@@ -102,7 +105,7 @@ fn sync_from_database(
                 ts / 1000, INPUT_TOKEN_SEMANTICS_FRESH],
         )?;
         // MCode 不认识的模型报 0（用户加的供应商都是），之后会按价格表回填，所以也要记下档位
-        if changed > 0 && native_cost.is_none_or(|cost| cost == 0.0) {
+        if changed > 0 && native_cost.is_none() {
             // 用户加的供应商写成 `custom_provider:<供应商 ID>/<模型>`
             let provider = native_model
                 .as_deref()
@@ -702,6 +705,39 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(tiers, [Some("peak".to_string()), None]);
+    }
+
+    #[test]
+    fn mcode_usage_prices_native_zero_cost_from_pricing_table() {
+        let source = rusqlite::Connection::open_in_memory().unwrap();
+        source
+            .execute_batch(
+                "CREATE TABLE local_runtime_token_usage (
+            id INTEGER PRIMARY KEY,session_id TEXT,model TEXT,ts INTEGER,input_tokens INTEGER,
+            output_tokens INTEGER,reasoning_tokens INTEGER,cache_read_tokens INTEGER,
+            cache_write_tokens INTEGER,cost_usd REAL);
+            INSERT INTO local_runtime_token_usage VALUES (1,'s1','minimax/MiniMax-M3.1-Flash',100000,1000000,200000,0,500000,0,0);",
+            )
+            .unwrap();
+        let db = Database::memory().unwrap();
+        assert_eq!(
+            sync_from_database(&db, &source, "mcode-test")
+                .unwrap()
+                .imported,
+            1
+        );
+        let conn = db.conn.lock().unwrap();
+        let total: String = conn
+            .query_row(
+                "SELECT total_cost_usd FROM proxy_request_logs WHERE app_type='mcode'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let total: f64 = total.parse().unwrap();
+        // MiniMax-M3.1-Flash 定价：输入 $0.15/M、输出 $0.60/M、缓存读 $0.015/M
+        // 1M×0.15 + 0.2M×0.60 + 0.5M×0.015 = 0.15 + 0.12 + 0.0075
+        assert!((total - 0.2775).abs() < 1e-9, "{total}");
     }
 
     #[test]
