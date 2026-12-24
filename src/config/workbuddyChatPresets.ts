@@ -217,11 +217,11 @@ const CHAT_PRESETS: ChatPreset[] = [
     ],
   },
   {
-    // Zen 的 GPT 只走 Responses、Claude 只走 Messages（opencode.ai/zen/v1/models），
+    // Zen 的 GPT 只走 Responses、Claude 只走 Messages（opencode.ai/inference/openai/v1/models），
     // Chat 只有开源和国产模型
     name: "OpenCode Zen",
     providerKey: "cc-switch-opencode-zen",
-    baseUrl: "https://opencode.ai/zen/v1",
+    baseUrl: "https://opencode.ai/inference/openai/v1",
     models: [
       piModel("zai/glm-5.3", { id: "glm-5.3" }),
       piModel("moonshotai/kimi-k3", { id: "kimi-k3" }),

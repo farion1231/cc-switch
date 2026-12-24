@@ -348,7 +348,7 @@ pub(crate) const ONE_M_MARKER_FOR_CLIENT: &str = "[1m]";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxyAuth {
     /// 非托管路由：本地跳（客户端 → 本地代理）只写 `ANTHROPIC_AUTH_TOKEN` 占位符。
-    /// 行里即便配的是 `ANTHROPIC_API_KEY`（如 OpenCode Go 预设，供上游跳用 x-api-key），
+    /// 行里即便配的是 `ANTHROPIC_API_KEY`（如旧的 OpenCode Go 卡片，供上游跳用 x-api-key），
     /// 本地配置也不能带这个键——Claude Code 会把它当成用户自定义 API key 弹确认框，
     /// 默认拒绝后就是未登录会话；两个键都写还会触发「Both ... set」警告（#4919）。
     /// 上游跳用哪种头由路由按行内凭据注入（proxy/providers/claude.rs），与占位符键名无关。
@@ -1150,7 +1150,7 @@ mod tests {
 
     #[test]
     fn route_mode_always_places_the_placeholder_in_auth_token() {
-        // #8104：行里只有 `ANTHROPIC_API_KEY`（如 OpenCode Go 预设，供上游跳用
+        // #8104：行里只有 `ANTHROPIC_API_KEY`（如旧的 OpenCode Go 卡片，供上游跳用
         // x-api-key）时，本地占位符也不能落在这个键上——Claude Code 会把它当成
         // 用户自定义 API key 弹确认框，默认拒绝后就是未登录会话。上游跳用哪种
         // 头由路由按行内凭据注入，与占位符键名无关。
