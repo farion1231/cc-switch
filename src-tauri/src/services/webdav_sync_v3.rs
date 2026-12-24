@@ -349,7 +349,9 @@ fn conflicts(result: MergeResult) -> Value {
 
 fn empty_snapshot(local: &SyncSnapshot) -> Result<SyncSnapshot, AppError> {
     let mut document = local.document.clone();
-    document.entities.clear();
+    for rows in document.entities.values_mut() {
+        rows.clear();
+    }
     document.files.clear();
     document.tombstones.clear();
     let skills_zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()))
