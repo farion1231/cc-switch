@@ -27,15 +27,17 @@ vi.mock("@/components/universal/UniversalProviderFormModal", () => ({
   UniversalProviderFormModal: ({
     isOpen,
     editingProvider,
+    onSave,
     onSaveAndSync,
     onClose,
   }: {
     isOpen: boolean;
     editingProvider?: UniversalProvider | null;
+    onSave: (provider: UniversalProvider) => void;
     onSaveAndSync: (provider: UniversalProvider) => void;
     onClose: () => void;
   }) =>
-    isOpen && editingProvider ? (
+    !isOpen ? null : editingProvider ? (
       <button
         onClick={() => {
           onSaveAndSync({ ...editingProvider, name: "Relay renamed" });
@@ -44,7 +46,16 @@ vi.mock("@/components/universal/UniversalProviderFormModal", () => ({
       >
         save and sync {editingProvider.name}
       </button>
-    ) : null,
+    ) : (
+      <button
+        onClick={() => {
+          onSave(newProvider);
+          onClose();
+        }}
+      >
+        submit new provider
+      </button>
+    ),
 }));
 
 const provider = {
@@ -56,6 +67,94 @@ const provider = {
   apiKey: "sk-test",
   models: {},
 } as unknown as UniversalProvider;
+
+const newProvider = { ...provider, id: "u2", name: "Gateway" };
+
+describe("UniversalProviderPanel add", () => {
+  let stored: Record<string, UniversalProvider>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    stored = {};
+    api.getAll.mockImplementation(async () => ({ ...stored }));
+    api.upsert.mockImplementation(async (next: UniversalProvider) => {
+      stored[next.id] = next;
+      return true;
+    });
+  });
+
+  const addProvider = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(
+      await screen.findByRole("button", { name: "universalProvider.add" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "submit new provider" }),
+    );
+  };
+
+  it("creates the first provider from the button the empty hint points to", async () => {
+    const user = userEvent.setup();
+    api.sync.mockResolvedValue(true);
+    render(<UniversalProviderPanel />);
+
+    await screen.findByText("universalProvider.emptyHint");
+    await addProvider(user);
+
+    await screen.findByText("Gateway");
+    expect(api.sync).toHaveBeenCalledWith("u2");
+    expect(toast.success).toHaveBeenCalledWith(
+      "universalProvider.addedAndSynced",
+    );
+    // The entry stays once the list is no longer empty.
+    expect(
+      screen.getByRole("button", { name: "universalProvider.add" }),
+    ).toBeInTheDocument();
+  });
+
+  it("warns and shows the added provider when only the sync fails", async () => {
+    const user = userEvent.setup();
+    api.sync.mockRejectedValue(new Error("config.toml is not writable"));
+    render(<UniversalProviderPanel />);
+    await addProvider(user);
+
+    await screen.findByText("Gateway");
+    expect(toast.warning).toHaveBeenCalledWith(
+      "universalProvider.addedButSyncFailed",
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+});
+
+describe("UniversalProviderPanel edit during add", () => {
+  it("keeps an editor opened while the new provider is still syncing", async () => {
+    const user = userEvent.setup();
+    vi.clearAllMocks();
+    api.getAll.mockResolvedValue({ u1: provider });
+    api.upsert.mockResolvedValue(true);
+    let finishSync = () => {};
+    api.sync.mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        finishSync = () => resolve(true);
+      }),
+    );
+    render(<UniversalProviderPanel />);
+
+    await user.click(
+      await screen.findByRole("button", { name: "universalProvider.add" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "submit new provider" }),
+    );
+    await user.click(screen.getByRole("button", { name: "common.edit" }));
+    finishSync();
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    await screen.findByText("Relay");
+    expect(
+      screen.getByRole("button", { name: "save and sync Relay" }),
+    ).toBeInTheDocument();
+  });
+});
 
 describe("UniversalProviderPanel duplicate", () => {
   beforeEach(() => {
