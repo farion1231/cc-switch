@@ -26,8 +26,8 @@ use crate::live::engine::{read_current, LiveFile};
 use crate::live::floor;
 use crate::live::patch::toml::parse;
 use crate::live::project::codex::{
-    is_keyless_fallback, official_websocket_preference, CodexProjection, Route, RowInput,
-    OFFICIAL_PROXY_ROUTE_ID, ROUTE_ID,
+    is_keyless_fallback, model_field_paths, official_websocket_preference, CodexProjection, Route,
+    RowInput, OFFICIAL_PROXY_ROUTE_ID, ROUTE_ID,
 };
 use crate::mode::operation::{AppWrite, FileChange};
 use crate::mode::state::{op, PendingTarget};
@@ -37,7 +37,7 @@ use crate::store::AppState;
 
 use super::claude_editor::{ConflictPolicy, EditorView, InactiveField};
 use super::codex_direct::{self, Owner, Prepared, Target};
-use super::editor_toml::{self, config_text, insert_at, render, Entry, TomlEdits};
+use super::editor_toml::{self, config_text, insert_at, item_at, render, Entry, TomlEdits};
 
 fn app() -> &'static str {
     AppType::Codex.as_str()
@@ -101,9 +101,12 @@ fn selected_route(doc: &DocumentMut) -> Option<&str> {
     doc.get("model_provider").and_then(Item::as_str)
 }
 
-/// 编辑器显示的内容。`settings_config` 是这个供应商的行（新增时是空对象）。
+/// 编辑器显示的内容。`settings_config` 是这个供应商的行（新增时是空对象）。`provider_id` 用来
+/// 认出正在用的官方卡：它的行里没写的模型字段显示 live 的值，和保存时留着的一致（见
+/// `codex_direct` 的 `kept_model_fields`）；新增时为 `None`。
 pub fn view(
     state: &AppState,
+    provider_id: Option<&str>,
     settings_config: &Value,
     category: Option<&str>,
     meta: Option<&ProviderMeta>,
@@ -112,8 +115,12 @@ pub fn view(
     let pre = read_current(&path)?;
     let mut doc = parse(&path, pre.as_deref())?;
 
-    let mut provider =
-        Provider::with_id(String::new(), String::new(), settings_config.clone(), None);
+    let mut provider = Provider::with_id(
+        provider_id.unwrap_or_default().to_string(),
+        String::new(),
+        settings_config.clone(),
+        None,
+    );
     provider.category = category.map(str::to_string);
     provider.meta = meta.cloned();
     let live_owner = LiveOwner::read(state)?;
@@ -285,7 +292,8 @@ impl LiveOwner {
                 contract,
                 route: None,
             },
-            _ => self.direct.as_ref().map_or(Owner::None, Owner::Provider),
+            (None, true) => self.direct.as_ref().map_or(Owner::None, Owner::Provider),
+            (_, false) => self.direct.as_ref().map_or(Owner::None, Owner::Current),
         }
     }
 }
@@ -345,7 +353,8 @@ impl Origin {
 ///
 /// 从 live 带进来的独有字段不归这个供应商：用户没动就不收进行、也不写（否则切走时会把
 /// 用户自己的设置删掉，打开编辑器之后客户端改的值也会被盖回去），用户删了就从 live 删。
-/// 哪些是从 live 带进来的见 [`Origin`]。
+/// 哪些是从 live 带进来的见 [`Origin`]。正在用的官方卡显示的模型字段（用户在 Codex 里选的，
+/// 行里没有）同样处理。
 pub(crate) fn plan_save(
     stored_row: Option<&Value>,
     edited: &Value,
@@ -374,8 +383,8 @@ pub(crate) fn plan_save(
         };
     }
 
-    let rendered = |doc: &DocumentMut, key: &str| doc.get(key).map(render);
-    let from_live: Vec<Entry> = exclusive_entries(&base_doc)
+    let rendered = |doc: &DocumentMut, path: &[String]| item_at(doc, path).map(render);
+    let mut from_live: Vec<Entry> = exclusive_entries(&base_doc)
         .into_iter()
         .filter(|entry| match origin {
             Origin::Row(row) => row.get(&entry.path[0]).is_none(),
@@ -384,13 +393,26 @@ pub(crate) fn plan_save(
                 .any(|live| live.path == entry.path && render(&live.item) == render(&entry.item)),
         })
         .collect();
-    projection.exclusive.retain(|(key, _)| {
-        !from_live.iter().any(|entry| entry.path[0] == *key)
-            || rendered(&edited_doc, key) != rendered(&base_doc, key)
-    });
+    if let Origin::Row(row) = origin {
+        from_live.extend(model_field_paths().filter_map(|path| {
+            let item = item_at(&base_doc, &path)?.clone();
+            item_at(row, &path)
+                .is_none()
+                .then_some(Entry { path, item })
+        }));
+    }
+    let belongs_to_row = |path: &[String]| {
+        !from_live.iter().any(|entry| entry.path == path)
+            || rendered(&edited_doc, path) != rendered(&base_doc, path)
+    };
+    let top_belongs_to_row =
+        |(key, _): &(String, toml_edit::Value)| belongs_to_row(std::slice::from_ref(key));
+    projection.exclusive.retain(top_belongs_to_row);
+    projection.top.retain(top_belongs_to_row);
+    projection.nested.retain(|(path, _)| belongs_to_row(path));
     let removed_from_live = from_live
         .into_iter()
-        .filter(|entry| edited_doc.get(&entry.path[0]).is_none());
+        .filter(|entry| item_at(&edited_doc, &entry.path).is_none());
 
     // 打开时和保存时选中的路由表都归供应商：用户在编辑器里把 custom 改名成别的表，那张表
     // 连同里面的 Key 不能当成全局设置留在 live 里。
@@ -541,7 +563,7 @@ pub(crate) fn write_live(
             target,
             set_pointer,
         } => {
-            let owner = prev.map_or(Owner::None, Owner::Provider);
+            let owner = prev.map_or(Owner::None, Owner::Current);
             let spec = Target::Direct(Some(target));
             let prepared = codex_direct::prepare(manager, &owner, &spec)?;
             let planned = codex_direct::plan(db, &owner, &spec, &prepared)?;

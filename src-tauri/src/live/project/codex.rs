@@ -60,6 +60,15 @@ pub(crate) const ROW_TOP_FIELDS: &[&str] = &[
     "plan_mode_reasoning_effort",
 ];
 
+/// 行可以带的模型字段的位置：顶层的 [`ROW_TOP_FIELDS`]，和嵌在用户表里的模型名。
+pub(crate) fn model_field_paths() -> impl Iterator<Item = Vec<String>> {
+    let top = ROW_TOP_FIELDS.iter().map(|key| vec![(*key).to_string()]);
+    let nested = floor::CODEX_FLOOR_NESTED
+        .iter()
+        .map(|segments| segments.iter().map(|s| (*s).to_string()).collect());
+    top.chain(nested)
+}
+
 fn is_built_in_id(id: &str) -> bool {
     BUILT_IN_IDS.contains(&id)
 }
@@ -203,6 +212,12 @@ impl CodexProjection {
             nested,
             exclusive,
         })
+    }
+
+    /// 行里写没写这个模型字段（位置见 [`model_field_paths`]）。
+    pub(crate) fn has_model_field(&self, path: &[String]) -> bool {
+        self.top.iter().any(|(key, _)| path == [key.as_str()])
+            || self.nested.iter().any(|(nested, _)| nested == path)
     }
 
     /// 给模型目录和 `web_search` 判定用的归一化配置：选路、路由表地址、模型名、窗口。
@@ -589,6 +604,8 @@ pub struct CodexConfigPatch {
     pub exclusive: Vec<(String, TomlValue)>,
     /// 上一家带进来的独有字段：live 里的值还相同才删。
     pub outgoing: Vec<(String, TomlValue)>,
+    /// 不清的模型字段：重写正在用的官方卡时，行里没写的留着 live 的值。
+    pub keep: Vec<Vec<String>>,
     pub route: RouteWrite,
     /// 生成了模型目录：行里没有自己的指针时，`model_catalog_json` 写成 CC Switch 的目录。
     pub catalog: bool,
@@ -726,6 +743,7 @@ impl CodexConfigPatch {
                 floor::CODEX_FLOOR_TOP.contains(&key.as_str())
                     && !target_top.contains(&key.as_str())
                     && !route_keys.contains(&key.as_str())
+                    && !self.keep.iter().any(|path| *path == [key.as_str()])
             })
             .collect();
         for key in doomed {
@@ -741,7 +759,9 @@ impl CodexConfigPatch {
             let targeted = self
                 .nested
                 .iter()
-                .any(|(path, _)| path.iter().map(String::as_str).eq(segments.iter().copied()));
+                .map(|(path, _)| path)
+                .chain(&self.keep)
+                .any(|path| path.iter().map(String::as_str).eq(segments.iter().copied()));
             if targeted {
                 continue;
             }
@@ -1344,6 +1364,7 @@ mod tests {
             nested: Vec::new(),
             exclusive: Vec::new(),
             outgoing: Vec::new(),
+            keep: Vec::new(),
             route,
             catalog: false,
             retired: Vec::new(),
@@ -1415,6 +1436,7 @@ command = "keep"
             nested: Vec::new(),
             exclusive: Vec::new(),
             outgoing: Vec::new(),
+            keep: Vec::new(),
             route: RouteWrite::Default,
             catalog: true,
             retired: Vec::new(),
