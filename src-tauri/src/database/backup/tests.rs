@@ -1412,6 +1412,53 @@ fn multi_row_dump_round_trips_special_values() -> Result<(), AppError> {
 
 #[test]
 #[serial]
+fn full_restore_keeps_raw_values_and_queues_only_deleted_objects() -> Result<(), AppError> {
+    let _test_home = TestHomeGuard::new();
+    for raw in [
+        rusqlite::types::Value::Blob(vec![0x00, 0xFF, 0x10]),
+        rusqlite::types::Value::Text("invalid-json".into()),
+    ] {
+        let source = Database::memory()?;
+        let current = Database::memory()?;
+        for db in [&source, &current] {
+            let conn = crate::database::lock_conn!(db.conn);
+            conn.pragma_update(None, "user_version", 32)?;
+            conn.execute(
+                "INSERT INTO providers(id,app_type,name,settings_config,meta)
+                 VALUES('retained','claude','Retained',?1,'{}')",
+                rusqlite::params![&raw],
+            )?;
+        }
+        current.conn.lock().unwrap().execute(
+            "INSERT INTO prompts(id,app_type,name,content,enabled)
+             VALUES('deleted','claude','Deleted','previous prompt',0)",
+            [],
+        )?;
+
+        current.import_sql_string(&source.export_sql_string()?)?;
+
+        let conn = crate::database::lock_conn!(current.conn);
+        let restored: rusqlite::types::Value = conn.query_row(
+            "SELECT settings_config FROM providers WHERE id='retained' AND app_type='claude'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(restored, raw);
+        let prompt_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM prompts", [], |row| row.get(0))?;
+        assert_eq!(prompt_count, 0);
+        drop(conn);
+
+        let cleanup = crate::services::webdav_merge::pending_projection_cleanup(&current)?;
+        assert_eq!(cleanup.len(), 1);
+        assert_eq!(cleanup[0].kind, "prompt");
+        assert_eq!(cleanup[0].payload["object"]["id"], "deleted");
+    }
+    Ok(())
+}
+
+#[test]
+#[serial]
 fn full_sql_backup_still_round_trips_session_cursors() -> Result<(), AppError> {
     let _test_home = TestHomeGuard::new();
     let source = Database::memory()?;
@@ -1460,6 +1507,15 @@ fn sync_sql_keeps_schema_31_compatibility_without_downgrading_full_backups() -> 
 {
     let _test_home = TestHomeGuard::new();
     let source = Database::memory()?;
+    source
+        .conn
+        .lock()
+        .unwrap()
+        .pragma_update(None, "user_version", 32)?;
+    assert_eq!(
+        Database::get_user_version(&source.conn.lock().unwrap())?,
+        32
+    );
     source.set_setting("shared-test", "retained")?;
     source.conn.lock().unwrap().execute(
         "INSERT INTO webdav_sync_state(scope,head) VALUES('device-only','head')",

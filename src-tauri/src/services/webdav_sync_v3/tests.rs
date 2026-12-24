@@ -16,6 +16,8 @@ struct ServerState {
     ignore_conditions: bool,
     weak_etags: bool,
     fail_suffix: Option<String>,
+    fail_method: Option<String>,
+    failed_requests: Vec<(String, String)>,
     lose_head_response: bool,
     fail_head_reads: usize,
     replace_head_before_put: Option<Vec<u8>>,
@@ -164,7 +166,12 @@ fn respond(mut stream: TcpStream, state: &Mutex<ServerState>) {
         .fail_suffix
         .as_ref()
         .is_some_and(|suffix| path.ends_with(suffix))
+        && state
+            .fail_method
+            .as_ref()
+            .is_none_or(|expected| expected == &method)
     {
+        state.failed_requests.push((method.clone(), path.clone()));
         "500 Internal Server Error"
     } else {
         match method.as_str() {
@@ -500,17 +507,35 @@ async fn interrupted_artifact_upload_keeps_the_published_snapshot_unchanged() {
     synchronize(&db, &mut settings, None).await.unwrap();
     let previous = server.head();
     save(&db, "new", "new");
-    server.state.lock().unwrap().fail_suffix = Some("/skills.zip".into());
+    {
+        let mut state = server.state.lock().unwrap();
+        state.fail_suffix = Some("/skills.zip".into());
+        state.fail_method = Some("PUT".into());
+    }
     assert!(synchronize(&db, &mut settings, None).await.is_err());
     assert_eq!(server.head(), previous);
     assert_eq!(names(&db), ["new", "original"]);
-    assert!(
-        webdav_merge::load_state(&db, &scope_key(&settings).unwrap())
-            .unwrap()
-            .pending
-            .is_some()
-    );
-    server.state.lock().unwrap().fail_suffix = None;
+    let pending = webdav_merge::load_state(&db, &scope_key(&settings).unwrap())
+        .unwrap()
+        .pending
+        .expect("an interrupted upload must retain its prepared transaction");
+    assert!(!pending.remote_committed);
+    {
+        let mut state = server.state.lock().unwrap();
+        assert!(!state.failed_requests.is_empty());
+        for (method, path) in &state.failed_requests {
+            assert_eq!(method, "PUT");
+            assert_eq!(
+                path,
+                &format!(
+                    "/cc-switch-sync/v3/default/snapshots/{}/skills.zip",
+                    pending.id
+                )
+            );
+        }
+        state.fail_suffix = None;
+        state.fail_method = None;
+    }
     synchronize(&db, &mut settings, None).await.unwrap();
     assert_ne!(server.head(), previous);
 }

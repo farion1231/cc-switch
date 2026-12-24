@@ -104,6 +104,12 @@ pub(crate) struct ProjectionCleanup {
 }
 
 const PROJECTION_CLEANUP_SCOPE: &str = "__projection_cleanup__";
+const PROJECTION_CLEANUP_TABLES: &[(&str, &str)] = &[
+    ("mcp_servers", "mcp"),
+    ("skills", "skill"),
+    ("providers", "provider"),
+    ("prompts", "prompt"),
+];
 
 struct TableSpec {
     name: &'static str,
@@ -1581,20 +1587,43 @@ pub(crate) fn automatic_native_import_is_deleted(
         }))
 }
 
+fn cleanup_identities_from_connection(
+    conn: &Connection,
+) -> Result<BTreeMap<String, BTreeMap<String, Value>>, AppError> {
+    let mut identities = BTreeMap::new();
+    for spec in TABLES.iter().filter(|spec| {
+        PROJECTION_CLEANUP_TABLES
+            .iter()
+            .any(|(table, _)| *table == spec.name)
+    }) {
+        // Full backups preserve SQLite values that the shared JSON model cannot
+        // represent. Only deleted identities need their previous projection data.
+        let mut statement =
+            conn.prepare(&format!("SELECT {} FROM {}", spec.key.join(","), spec.name))?;
+        let mut rows = statement.query([])?;
+        let mut entities = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let mut object = serde_json::Map::new();
+            for (index, column) in spec.key.iter().enumerate() {
+                object.insert(column.to_string(), Value::String(row.get(index)?));
+            }
+            let value = Value::Object(object);
+            entities.insert(row_key(spec, &value)?, value);
+        }
+        identities.insert(spec.name.to_string(), entities);
+    }
+    Ok(identities)
+}
+
 fn collect_projection_cleanup(
     conn: &Connection,
-    current: &SyncDocument,
-    target: &SyncDocument,
+    current: &BTreeMap<String, BTreeMap<String, Value>>,
+    target: &BTreeMap<String, BTreeMap<String, Value>>,
 ) -> Result<Vec<ProjectionCleanup>, AppError> {
     let mut pending = Vec::new();
-    for (table, kind) in [
-        ("mcp_servers", "mcp"),
-        ("skills", "skill"),
-        ("providers", "provider"),
-        ("prompts", "prompt"),
-    ] {
-        for (key, row) in &current.entities[table] {
-            if target.entities[table].contains_key(key) {
+    for &(table, kind) in PROJECTION_CLEANUP_TABLES {
+        for (key, row) in &current[table] {
+            if target[table].contains_key(key) {
                 continue;
             }
             let id = row["id"]
@@ -2068,8 +2097,11 @@ pub(crate) fn apply_transaction(
         return Ok(result);
     }
     let applied = assemble_snapshot(result.document.clone(), &current, &desired)?;
-    let projection_cleanup =
-        collect_projection_cleanup(&conn, &current.document, &applied.document)?;
+    let projection_cleanup = collect_projection_cleanup(
+        &conn,
+        &current.document.entities,
+        &applied.document.entities,
+    )?;
     let complete_skills = capture_skills_archive()?;
     let backup = Database::backup_database_file_from_conn(&backup_guard, &conn, &[])?;
     if let Some(path) = backup.as_ref() {
@@ -2110,8 +2142,8 @@ pub(crate) fn prepare_database_restore(
     recover_missing_skills(current)?;
     let cleanup = collect_projection_cleanup(
         current,
-        &document_from_connection(current)?,
-        &document_from_connection(staging)?,
+        &cleanup_identities_from_connection(current)?,
+        &cleanup_identities_from_connection(staging)?,
     )?;
     let existing_cleanup = projection_cleanup_from_connection(current)?;
     staging.execute("DELETE FROM webdav_sync_state", [])?;
@@ -2572,6 +2604,15 @@ mod tests {
         })
         .unwrap();
         seed_prompt(&db, "deleted-template", "old prompt");
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE prompts SET enabled=0 WHERE id='deleted-template' AND app_type='claude'",
+                [],
+            )
+            .unwrap();
+        assert!(!db.get_prompts(&AppType::Claude).unwrap()["deleted-template"].enabled);
         let before = capture_local(&db).unwrap();
         let mut target = before.clone();
         for table in ["mcp_servers", "prompts"] {
