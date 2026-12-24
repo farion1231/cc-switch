@@ -346,7 +346,7 @@ describe("CI backend scope", () => {
     expect(macosLibTests.if).toBe(
       "steps.scope.outputs.run_lib_tests == 'true'",
     );
-    expect(String(macosLibTests.env?.CARGO_INCREMENTAL)).toBe("1");
+    expect(macosLibTests.env?.CARGO_INCREMENTAL).toBeUndefined();
     expect(macosLibTests.run).toContain("--lib");
     const macosIntTests = workflow.jobs.backend.steps.find(
       (s) => s.name === "Run macOS integration tests",
@@ -354,7 +354,7 @@ describe("CI backend scope", () => {
     expect(macosIntTests.if).toBe(
       "steps.scope.outputs.run_integration_tests == 'true'",
     );
-    expect(String(macosIntTests.env?.CARGO_INCREMENTAL)).toBe("1");
+    expect(macosIntTests.env?.CARGO_INCREMENTAL).toBeUndefined();
     expect(macosIntTests.run).toContain("--test '*'");
     const wslSteps = workflow.jobs.backend.steps.filter((s) =>
       s.name.includes("WSL2"),

@@ -508,21 +508,17 @@ jobs:
         run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci
 
       # macOS runner 仅 3 vCPU / 7 GB RAM：
-      # 1. 开启 CARGO_INCREMENTAL=1（Cargo 自动将 dev/test codegen-units 从 16 放开到 256），
-      #    在实测 macos-15 暖依赖缓存下冷编 --lib 从 4m24s 降至 3m42s 且 vm.swapusage=0；
-      # 2. 按 --lib 与 --test '*' 两段拆分执行，取代旧的 Prebuild --lib --no-run + 全量 nextest，
-      #    既严格串行化 cc_switch_lib (--test) 与 cc_switch_lib (rlib) 防 7 GB swap，
-      #    又消除 --no-run 后二次调用触发的重复编译，并让常规 macOS PR 跳过重复的 rlib + 集成测试编译。
+      # 按 --lib 与 --test '*' 两段拆分执行，取代旧的 Prebuild --lib --no-run + 全量 nextest，
+      # 既严格串行化 cc_switch_lib (--test) 与 cc_switch_lib (rlib) 防 7 GB swap，
+      # 又消除 --no-run 后二次调用触发的重复编译，并让常规 macOS PR 跳过重复的 rlib + 集成测试编译。
+      # 不开 CARGO_INCREMENTAL：每次都是冷编，开着只多付写增量数据的开销。12 月 main 上的中位数，
+      # clippy 同为约 200s 时，--lib 编译不开 298s（51 次），开了 368s（22 次）。
       - name: Run macOS lib tests
         if: steps.scope.outputs.run_lib_tests == 'true'
-        env:
-          CARGO_INCREMENTAL: 1
         run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci --lib
 
       - name: Run macOS integration tests
         if: steps.scope.outputs.run_integration_tests == 'true'
-        env:
-          CARGO_INCREMENTAL: 1
         run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci --test '*'
 
       # WSL2 契约测试并入 Windows backend，直接复用 nextest 刚编好的 cc_switch_lib 测试二进制，
