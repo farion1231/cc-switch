@@ -112,6 +112,49 @@ fn snapshots(home: &Path) -> BTreeMap<&'static str, Option<Vec<u8>>> {
         .collect()
 }
 
+/// VS Code 不是 AppType，但用户级 mcp.json 也是发现来源：条目标 apps 为
+/// "vscode"，只读不改文件，导入后从发现结果里消失。
+#[test]
+fn discovery_includes_vscode_user_mcp_json() {
+    let _guard = test_mutex().lock().unwrap();
+    let _sources = reset_sources();
+    let state = create_test_state().unwrap();
+    let vscode = if cfg!(windows) {
+        ensure_test_home().join("AppData/Roaming/Code/User/mcp.json")
+    } else if cfg!(target_os = "macos") {
+        ensure_test_home().join("Library/Application Support/Code/User/mcp.json")
+    } else {
+        ensure_test_home().join(".config/Code/User/mcp.json")
+    };
+    fs::create_dir_all(vscode.parent().unwrap()).unwrap();
+    let contents = r#"{
+        // JSONC comment
+        "servers": {
+            "vscode-only": {"type": "streamable-http", "url": "https://example.com/mcp"},
+            "implicit": {"command": "npx", "args": ["-y", "pkg"]},
+        }
+    }"#;
+    fs::write(&vscode, contents).unwrap();
+
+    let discovery = McpService::scan_unmanaged(&state).unwrap();
+    assert_eq!(ids(&discovery), ["implicit", "vscode-only"]);
+    assert_eq!(discovery.servers[0].apps, ["vscode"]);
+    assert!(
+        discovery.failed_apps.is_empty(),
+        "{:?}",
+        discovery.failed_apps
+    );
+    assert!(state.db.get_all_mcp_servers().unwrap().is_empty());
+    assert_eq!(fs::read_to_string(&vscode).unwrap(), contents);
+
+    assert_eq!(McpService::import_from_all_apps(&state).unwrap(), 2);
+    assert!(McpService::scan_unmanaged(&state)
+        .unwrap()
+        .servers
+        .is_empty());
+    let _ = fs::remove_file(&vscode);
+}
+
 #[test]
 fn discovery_deduplicates_seventeen_apps_is_read_only_and_import_keeps_flat_ids() {
     let _guard = test_mutex().lock().unwrap();
