@@ -2579,7 +2579,8 @@
       "github": "用 GitHub 账号登录",
       "xai": "用 xAI 账号登录",
       "google": "用 Google 账号登录",
-      "qoder": "用 Qoder 账号登录"
+      "qoder": "用 Qoder 账号登录",
+      "raccoon": "用小浣熊账号登录"
     },
     "versionCount": "{{domain}} · {{n}} 个版本",
     "matchedVersion": "匹配：{{name}}",
@@ -5565,7 +5566,8 @@
       "workbuddyHelp": "{{app}} 桌面端的官方登录。CC Switch 不能替 {{app}} 登录，只能收录 {{app}} 当前登着的账号（整组登录文件的快照）。要切换账号，在账号的「…」里选「切换 {{app}} 到这个账号」，或在供应商列表里添加绑定了它的「WorkBuddy 官方登录」卡（同一时间只有一张在「已添加」）。快照只在这台电脑上有效，不会随云同步。",
       "claudeHelpTerminal": "Claude Code 的官方订阅账号（Pro / Max / Team）。设置里覆盖了 Claude 配置目录，切卡不会切换 Claude Code 的登录；在官方卡上选一个账号，再从卡片「打开终端」使用。",
       "claudeHelpWsl": "Claude Code 的官方订阅账号（Pro / Max / Team）。Claude 配置目录在 WSL 里时暂不支持，后续会跟进。",
-      "claudeHelp": "Claude Code 的官方订阅账号（Pro / Max / Team）。在 Claude 官方卡上选一个账号，切到这张卡后，Claude Code 的登录会实时换成这个号；想同时用几个号，从卡片「打开终端」。登录令牌只留在本机，不上传、不刷新、不登出。第一次切换会自动收进 Claude Code 现在登录的号；切号后 Remote Control 会断开，提示缓存要重建。"
+      "claudeHelp": "Claude Code 的官方订阅账号（Pro / Max / Team）。在 Claude 官方卡上选一个账号，切到这张卡后，Claude Code 的登录会实时换成这个号；想同时用几个号，从卡片「打开终端」。登录令牌只留在本机，不上传、不刷新、不登出。第一次切换会自动收进 Claude Code 现在登录的号；切号后 Remote Control 会断开，提示缓存要重建。",
+      "raccoonHelp": "用于 Claude Code、Codex 的小浣熊预设（OpenAI Chat 协议经本地路由转换），按账号可用积分与模型目录调用。没指定账号的供应商用「默认」账号。"
     },
     "addAccount": "添加账号",
     "accountMenu": "{{login}} 的更多操作",
@@ -6019,6 +6021,49 @@
       "collectFirst": "Qoder 现在登着还没收录的 {{name}}，切换会覆盖它的登录。请先在授权中心收录。",
       "removeHint": "Qoder 同时只能登录一个账号，添加另一张官方卡即可切换",
       "statusLoading": "正在读取账号…"
+    }
+  },
+  "raccoonOauth": {
+    "manageAccounts": "管理账号",
+    "pasteToggle": "浏览器没有自动跳回？粘贴回调链接",
+    "pasteHint": "复制浏览器地址栏里的完整回调链接（含 code 和 state，http://127.0.0.1:… 或 office-raccoon://… 开头均可）。若页面一直停在官方客户端，请把地址栏链接复制过来。",
+    "pasteLabel": "小浣熊回调链接",
+    "pasteSubmit": "提交",
+    "pasteSubmitted": "回调链接已提交，正在完成登录…",
+    "waitingForAuth": "等待小浣熊授权中…",
+    "pendingNote": "在浏览器里登录并确认授权后，同机浏览器会自动回跳本机完成登录。若授权页跳到了官方客户端或回调未到达，请展开下方手动粘贴回调链接。",
+    "reopenAuthPage": "重新打开授权页面",
+    "serviceName": "小浣熊",
+    "grantPartialError": "部分账号领取失败：{{error}}（成功 {{claimed}} 个，已领过 {{already}} 个）",
+    "grantSuccess": "领取成功：{{claimed}} 个账号共 +{{points}} 积分（一次性登录奖励）",
+    "grantAlready": "{{already}} 个账号均已领取过一次性登录奖励（每日积分自动发放）",
+    "reauthNote": "登录凭据已失效，用到它的供应商无法调用",
+    "statusLoadFailed": "无法加载小浣熊账号状态，请重试。",
+    "claimGrant": "领登录奖励",
+    "modelsTitle": "模型目录与计费倍率",
+    "loadingModels": "正在拉取模型目录…",
+    "reauthRequired": "需要重新登录",
+    "authStatus": "小浣熊账号认证",
+    "selectAccount": "使用账号",
+    "selectAccountPlaceholder": "选择小浣熊账号",
+    "useDefaultAccount": "跟随默认账号",
+    "defaultTag": "默认",
+    "expiredTag": "已失效",
+    "addOrReauth": "添加小浣熊账号 / 重新登录",
+    "login": "登录小浣熊账号",
+    "loginRequired": "请先登录小浣熊账号",
+    "groupPendingNote": "已在浏览器打开小浣熊官方授权页；同机授权后会自动完成登录。若浏览器没有跳回本机，展开下方手动粘贴回调链接。",
+    "callbackTarget": "回调地址：{{uri}}",
+    "removeNote": "只删除 CC Switch 里保存的小浣熊登录凭据，不会退出官方客户端；绑定该账号的供应商卡会改为跟随默认账号。",
+    "notAuthenticated": "未登录",
+    "subtitle": "每日积分由小浣熊服务端自动发放；此处可领官方桌面端的一次性登录奖励（每号一次）。",
+    "statusUnavailable": "账号不可用",
+    "accountCount": "{{total}} 个可用账号"
+  },
+  "raccoon": {
+    "quota": {
+      "available": "可用积分 {{formatted}}",
+      "reauthRequired": "登录已失效，请重新登录"
     }
   }
 }

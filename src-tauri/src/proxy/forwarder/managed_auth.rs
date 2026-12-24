@@ -159,4 +159,41 @@ impl RequestForwarder {
             }
         }
     }
+
+    /// Live access token for the 小浣熊 account bound in provider.meta（未绑定时用默认账号）。
+    pub(super) async fn raccoon_oauth_access_token(
+        &self,
+        provider: &Provider,
+    ) -> Result<String, ProxyError> {
+        let Some(app_handle) = &self.app_handle else {
+            return Err(ProxyError::AuthError(
+                "小浣熊 OAuth 认证不可用（无 AppHandle）".to_string(),
+            ));
+        };
+        let raccoon_state = app_handle.state::<crate::commands::RaccoonOAuthState>();
+        let account_id = provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.managed_account_id_for("raccoon_oauth"));
+
+        let token_result = match &account_id {
+            Some(id) => match raccoon_state.0.get_valid_token_for_account(id).await {
+                Err(
+                    crate::proxy::providers::raccoon_oauth_auth::RaccoonOAuthError::AccountNotFound(
+                        _,
+                    ),
+                ) => {
+                    log::warn!("[RaccoonOAuth] 绑定的账号 {id} 已不存在，回退到默认账号");
+                    raccoon_state.0.get_valid_token().await
+                }
+                other => other,
+            },
+            None => raccoon_state.0.get_valid_token().await,
+        };
+
+        token_result.map_err(|error| {
+            log::error!("[RaccoonOAuth] 获取 access_token 失败: {error}");
+            ProxyError::AuthError(format!("小浣熊 OAuth 认证失败: {error}"))
+        })
+    }
 }

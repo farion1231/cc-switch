@@ -97,6 +97,7 @@ export function useManagedAuth(
       pollingState === "polling"
         ? false
         : authProvider === "xai_oauth" ||
+            authProvider === "raccoon_oauth" ||
             authProvider === "codebuddy_oauth" ||
             authProvider === "agy_oauth"
           ? 15_000
@@ -108,7 +109,11 @@ export function useManagedAuth(
   const invalidateAppProviders = useCallback(
     () =>
       queryClient.invalidateQueries({
-        queryKey: ["providers", appIdForAuthTarget(authProvider)],
+        // 小浣熊供应商卡同时挂在 Claude 与 Codex 下，两个列表都要刷新
+        queryKey:
+          authProvider === "raccoon_oauth"
+            ? ["providers"]
+            : ["providers", appIdForAuthTarget(authProvider)],
         refetchType: "all",
       }),
     [authProvider, queryClient],
@@ -133,6 +138,7 @@ export function useManagedAuth(
         (authProvider !== "codex_oauth" &&
           authProvider !== "agy_oauth" &&
           authProvider !== "codebuddy_oauth" &&
+          authProvider !== "raccoon_oauth" &&
           authProvider !== "claude_official") ||
         !deviceCode
       )

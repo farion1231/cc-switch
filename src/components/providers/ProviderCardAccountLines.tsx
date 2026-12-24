@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { Provider } from "@/types";
 import {
   managedAuthStatusQuery,
+  raccoonAuthStatusQuery,
   xaiAuthStatusQuery,
 } from "@/lib/query/managedAuth";
 import CodebuddyAccountQuotaFooter from "@/components/CodebuddyAccountQuotaFooter";
@@ -236,6 +237,63 @@ export function CodexOauthAccountLine({
       )}
     </div>
   );
+}
+
+/** 小浣熊 OAuth 卡副标题：绑定或默认的小浣熊账号名，读不到且未绑定时回落网址。 */
+export function RaccoonAccountSubtitle({
+  providerName,
+  accountId,
+  manualNote,
+  planSuffix,
+  fallback,
+}: {
+  providerName: string;
+  accountId?: string;
+  manualNote?: string;
+  planSuffix: ReactNode;
+  fallback: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const { data, isSuccess } = useQuery(raccoonAuthStatusQuery);
+  const account = data?.accounts.find(
+    (item) => item.id === (accountId ?? data?.default_account_id),
+  );
+  const providerNameIncludesLogin = Boolean(
+    account?.login && providerName.includes(account.login),
+  );
+
+  if (account) {
+    return (
+      <div className="mt-0.5 flex min-w-0 items-center gap-2 text-caption text-fg-2">
+        <span className="min-w-0 truncate" title={manualNote ?? account.login}>
+          {manualNote ??
+            (providerNameIncludesLogin
+              ? t("raccoonOauth.serviceName", { defaultValue: "小浣熊" })
+              : account.login)}
+        </span>
+        {planSuffix}
+        {account.requires_reauth && (
+          <span className="inline-flex shrink-0 items-center gap-1 text-warning-text">
+            <AlertTriangle className="h-3.5 w-3.5" />
+            {t("raccoonOauth.reauthRequired", { defaultValue: "需要重新登录" })}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  if (accountId && isSuccess) {
+    return (
+      <div className="mt-0.5 flex min-w-0 items-center gap-1 text-caption text-warning-text">
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+        <span className="min-w-0 truncate">
+          {t("raccoonOauth.statusUnavailable", { defaultValue: "账号不可用" })}
+        </span>
+      </div>
+    );
+  }
+
+  return fallback;
 }
 
 /** Copilot 反代卡副标题：绑定或默认 GitHub 账号，读不到且未绑定时回落网址。 */

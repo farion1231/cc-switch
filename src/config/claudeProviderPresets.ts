@@ -61,7 +61,11 @@ export interface ProviderPreset extends PresetFamilyFields {
   // 供应商类型标识（用于特殊供应商检测）
   // - "github_copilot": GitHub Copilot 供应商（需要 OAuth 认证）
   // - "codex_oauth": OpenAI Codex via ChatGPT Plus/Pro 反代（需要 OAuth 认证）
-  providerType?: "github_copilot" | "codex_oauth" | "xai_oauth";
+  providerType?:
+    | "github_copilot"
+    | "codex_oauth"
+    | "xai_oauth"
+    | "raccoon_oauth";
 
   // 是否需要 OAuth 认证（而非 API Key）
   requiresOAuth?: boolean;
@@ -3002,6 +3006,28 @@ export const providerPresets: ProviderPreset[] = [
     requiresOAuth: true,
     icon: "xai",
     iconColor: "#000000",
+  },
+  {
+    // 小浣熊（商汤办公小浣熊）官方账号额度：网页 OAuth 登录，Token 由本地路由按请求注入；
+    // 上游固定 OpenAI Chat Completions。默认模型取自实时 model_catalog（可在表单里拉取最新目录调整）。
+    name: "小浣熊 (Raccoon)",
+    websiteUrl: "https://xiaohuanxiong.com",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://xiaohuanxiong.com/api/web/llm/v2",
+        ANTHROPIC_MODEL: "sn-sensenova-6-9-flash",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "sn-sensenova-6-9-flash",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "sn-sensenova-6-9-flash",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "sn-sensenova-6-9-flash",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "512000",
+      },
+    },
+    category: "third_party",
+    apiFormat: "openai_chat",
+    providerType: "raccoon_oauth",
+    requiresOAuth: true,
+    icon: "raccoon",
+    iconColor: "#0EA5E9",
   },
   {
     // OpenAI 平台 API Key（按量计费，和上面 ChatGPT 登录的「Codex」卡是两套额度），

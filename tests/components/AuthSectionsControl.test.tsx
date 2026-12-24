@@ -202,11 +202,13 @@ describe("authSectionOrder helpers", () => {
       "claude_official",
       "github_copilot",
       "xai_oauth",
+      "raccoon_oauth",
     ]);
     expect(visibleSections.map((s) => s.target)).toEqual([
       "codex_oauth",
       "claude_official",
       "xai_oauth",
+      "raccoon_oauth",
     ]);
   });
 });
@@ -247,7 +249,7 @@ describe("AuthSectionsControl", () => {
     expect(
       queryClient.getQueryData<Settings>(["settings"])?.hiddenAuthSections,
     ).toEqual(["github_copilot"]);
-    expect(screen.getByText("4/5")).toBeInTheDocument();
+    expect(screen.getByText("5/6")).toBeInTheDocument();
   });
 
   it("reorders sections via drag-and-drop and supports Reset", async () => {
@@ -275,6 +277,7 @@ describe("AuthSectionsControl", () => {
             "github_copilot",
             "codex_oauth",
             "xai_oauth",
+            "raccoon_oauth",
           ],
         }),
       );

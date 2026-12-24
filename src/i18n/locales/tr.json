@@ -2492,7 +2492,8 @@
       "github": "GitHub hesabıyla oturum açın",
       "xai": "Bir xAI hesabıyla oturum açın",
       "google": "Google hesabıyla oturum açın",
-      "qoder": "Qoder hesabıyla oturum açın"
+      "qoder": "Qoder hesabıyla oturum açın",
+      "raccoon": "Bir Raccoon hesabıyla oturum açın"
     },
     "versionCount": "{{domain}} · {{n}} versiyonları",
     "matchedVersion": "{{name}} ile eşleşir",
@@ -5478,7 +5479,8 @@
       "claudeHelpTerminal": "Resmi Claude Code abonelik hesapları (Pro / Max / Team). Claude yapılandırma klasörü Ayarlar'da geçersiz kılınmış, bu yüzden kart değiştirmek Claude Code'un oturumunu değiştirmez. Resmi bir kartta hesap seçin ve karttaki Terminal aç seçeneğini kullanın.",
       "claudeHelpWsl": "Resmi Claude Code abonelik hesapları (Pro / Max / Team). Claude yapılandırma klasörü WSL'deyken henüz desteklenmiyor.",
       "claudeHelp": "Resmi Claude Code abonelik hesapları (Pro / Max / Team). Resmi bir Claude kartında hesap seçin: karta geçtiğinizde Claude Code'un oturumu hemen o hesaba değişir. Birden çok hesabı aynı anda kullanmak için karttaki Terminal aç seçeneğini kullanın. Oturum belirteçleri bu bilgisayarda kalır; hiçbir zaman yüklenmez, yenilenmez veya oturumu kapatılmaz. İlk geçişte Claude Code'un o an oturum açtığı hesap kaydedilir; geçiş yapmak Remote Control'ü sonlandırır ve istem önbelleğini yeniden oluşturur.",
-      "workbuddyHelp": "{{app}} masaüstü uygulamasının resmi oturumu. CC Switch sizin yerinize {{app}}'de oturum açamaz; yalnızca {{app}}'nin oturum açtığı hesabı (oturum dosyalarının anlık görüntüsü) kaydedebilir. Hesap değiştirmek için hesabın … menüsünden “{{app}} için bu hesaba geç” seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı WorkBuddy Resmi Oturum kartını ekleyin (aynı anda yalnızca bir resmi kart eklenmiş olur). Anlık görüntüler yalnızca bu bilgisayarda çalışır ve senkronize edilmez."
+      "workbuddyHelp": "{{app}} masaüstü uygulamasının resmi oturumu. CC Switch sizin yerinize {{app}}'de oturum açamaz; yalnızca {{app}}'nin oturum açtığı hesabı (oturum dosyalarının anlık görüntüsü) kaydedebilir. Hesap değiştirmek için hesabın … menüsünden “{{app}} için bu hesaba geç” seçeneğini kullanın ya da sağlayıcı listesinde bu hesaba bağlı WorkBuddy Resmi Oturum kartını ekleyin (aynı anda yalnızca bir resmi kart eklenmiş olur). Anlık görüntüler yalnızca bu bilgisayarda çalışır ve senkronize edilmez.",
+      "raccoonHelp": "Used by the Raccoon presets for Claude Code and Codex (OpenAI Chat converted through local routing), billed against account points. Providers without an explicit binding use the Default account."
     },
     "addAccount": "Hesap ekle",
     "accountMenu": "{{login}} için daha fazla eylem",
@@ -6019,6 +6021,49 @@
       "collectFirst": "Qoder henüz kaydedilmemiş {{name}} ile oturum açmış. Geçiş bu oturumun üzerine yazar; önce Yetkilendirme Merkezi'nde kaydedin.",
       "removeHint": "Qoder aynı anda yalnızca bir hesapta oturum açabilir. Geçmek için başka bir resmi kart ekleyin",
       "statusLoading": "Hesaplar yükleniyor…"
+    }
+  },
+  "raccoonOauth": {
+    "manageAccounts": "Manage accounts",
+    "pasteToggle": "Browser didn't redirect back? Paste the callback URL",
+    "pasteHint": "Paste the full callback URL from your browser's address bar (including code and state, starting with http://127.0.0.1: or office-raccoon://). If the page stays inside the official client, copy its address bar URL here.",
+    "pasteLabel": "Raccoon callback URL",
+    "pasteSubmit": "Submit",
+    "pasteSubmitted": "Callback URL submitted, finishing sign-in…",
+    "waitingForAuth": "Waiting for Raccoon authorization…",
+    "pendingNote": "After signing in and confirming in the browser, the page redirects back to this machine automatically. If it opens the official app instead, paste the callback URL below.",
+    "reopenAuthPage": "Reopen authorization page",
+    "serviceName": "Raccoon",
+    "grantPartialError": "Some accounts failed to claim: {{error}} ({{claimed}} claimed, {{already}} already claimed)",
+    "grantSuccess": "Claimed +{{points}} points across {{claimed}} account(s) (one-time login reward)",
+    "grantAlready": "All {{already}} account(s) already claimed the one-time login reward (daily points are credited automatically)",
+    "reauthNote": "Credentials expired; providers using this account cannot connect",
+    "statusLoadFailed": "Could not load Raccoon account status. Please retry.",
+    "claimGrant": "Claim login reward",
+    "modelsTitle": "Model catalog & billing multipliers",
+    "loadingModels": "Fetching model catalog…",
+    "reauthRequired": "Re-authentication required",
+    "authStatus": "Raccoon account authentication",
+    "selectAccount": "Account to use",
+    "selectAccountPlaceholder": "Select a Raccoon account",
+    "useDefaultAccount": "Follow default account",
+    "defaultTag": "Default",
+    "expiredTag": "Expired",
+    "addOrReauth": "Add Raccoon account / Re-authenticate",
+    "login": "Sign in with Raccoon",
+    "loginRequired": "Please sign in with a Raccoon account first",
+    "groupPendingNote": "The official Raccoon authorization page is open in your browser. Same-machine sign-in completes automatically; if it doesn't return here, paste the callback URL below.",
+    "callbackTarget": "Callback address: {{uri}}",
+    "removeNote": "Only removes the saved login credentials from CC Switch (does not log out the official client). Providers bound to this account will fall back to the default account.",
+    "notAuthenticated": "Not signed in",
+    "subtitle": "Daily points are credited automatically by Raccoon. You can claim the official desktop's one-time login reward here (once per account).",
+    "statusUnavailable": "Account unavailable",
+    "accountCount": "{{total}} usable account(s)"
+  },
+  "raccoon": {
+    "quota": {
+      "available": "{{formatted}} points available",
+      "reauthRequired": "Sign-in expired; please sign in again"
     }
   }
 }

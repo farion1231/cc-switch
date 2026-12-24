@@ -1553,7 +1553,8 @@ impl RequestForwarder {
             .unwrap_or(false)
             && !provider.is_codex_oauth()
             && !provider.is_xai_oauth()
-            && !provider.is_github_copilot();
+            && !provider.is_github_copilot()
+            && !provider.is_raccoon_oauth();
 
         // GitHub Copilot API 使用 /chat/completions（无 /v1 前缀）
         let is_copilot = is_managed_copilot_request(app_type, provider, &base_url);
@@ -2432,6 +2433,9 @@ impl RequestForwarder {
                 privacy_dirty |= apply_local_proxy_body_overrides(&mut filtered_body, overrides);
             }
         }
+        if provider.is_raccoon_oauth() {
+            super::providers::raccoon_oauth_auth::sanitize_raccoon_chat_request(&mut filtered_body);
+        }
         // 请求体到这里定稿；之后只读不改（日志哈希、序列化）
         let mut filtered_body = prepare_upstream_request_body(filtered_body);
         if privacy_dirty {
@@ -2506,6 +2510,11 @@ impl RequestForwarder {
             if auth.strategy == AuthStrategy::XaiOAuth {
                 let token = self.xai_oauth_access_token(provider).await?;
                 auth = AuthInfo::new(token, AuthStrategy::XaiOAuth);
+            }
+
+            if auth.strategy == AuthStrategy::RaccoonOAuth {
+                let token = self.raccoon_oauth_access_token(provider).await?;
+                auth = AuthInfo::new(token, AuthStrategy::RaccoonOAuth);
             }
 
             for secret in std::iter::once(&auth.api_key).chain(auth.access_token.iter()) {
@@ -2870,6 +2879,10 @@ impl RequestForwarder {
         // would silently move the conversation off the selected Grok account
         // and poison the provider's health state for an account-level issue.
         if provider.is_xai_oauth() && matches!(error, ProxyError::AuthError(_)) {
+            return ErrorCategory::NonRetryable;
+        }
+
+        if provider.is_raccoon_oauth() && matches!(error, ProxyError::AuthError(_)) {
             return ErrorCategory::NonRetryable;
         }
 

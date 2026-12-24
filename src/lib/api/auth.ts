@@ -11,6 +11,7 @@ export type ManagedAuthProvider =
   | "agy_oauth"
   | "workbuddy_account"
   | "codebuddy_oauth"
+  | "raccoon_oauth"
   | "claude_official";
 
 export type CodexLoginMethod = "browser" | "device_code";
@@ -365,6 +366,58 @@ export async function claudeAccountSubmitPaste(
   pasted: string,
 ): Promise<void> {
   return invoke("claude_account_submit_paste", { flowId, pasted });
+}
+
+export interface RaccoonQuotaSnapshot {
+  success: boolean;
+  availablePoints: number | null;
+  requiresReauth: boolean;
+  error: string | null;
+  queriedAt: number;
+}
+
+export interface RaccoonGrantResult {
+  granted: boolean;
+  already: boolean;
+  points: number;
+  message: string;
+}
+
+export interface RaccoonModelInfo {
+  id: string;
+  name: string;
+  contextWindow: number;
+  maxTokens: number;
+  supportsImages: boolean;
+  supportsTools: boolean;
+  billingMultiplier: string | null;
+}
+
+/** 小浣熊登录：浏览器回不到本机时，粘贴完整回调链接完成换票。 */
+export async function raccoonOauthSubmitCallback(
+  flowId: string,
+  callbackUrl: string,
+): Promise<ManagedAuthAccount> {
+  return invoke<ManagedAuthAccount>("raccoon_oauth_submit_callback", {
+    flowId,
+    callbackUrl,
+  });
+}
+
+export async function raccoonOauthClaimLoginReward(
+  accountId?: string | null,
+): Promise<RaccoonGrantResult> {
+  return invoke<RaccoonGrantResult>("raccoon_oauth_claim_login_reward", {
+    accountId: accountId || null,
+  });
+}
+
+export async function getRaccoonOauthModelsDetailed(
+  accountId?: string | null,
+): Promise<RaccoonModelInfo[]> {
+  return invoke<RaccoonModelInfo[]>("get_raccoon_oauth_models_detailed", {
+    accountId: accountId || null,
+  });
 }
 
 /** 切卡时切换 Claude Code 登录的状态。 */

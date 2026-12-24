@@ -195,6 +195,7 @@ import {
   useCopilotAuth,
   useCodexOauth,
   useXaiOauth,
+  useRaccoonOauth,
   useFormIssues,
   useModelIdIssues,
   useSoftSaveConfirm,
@@ -247,11 +248,17 @@ type PresetEntry = {
 
 function getPresetProviderType(
   preset: PresetEntry["preset"] | null | undefined,
-): "github_copilot" | "codex_oauth" | "xai_oauth" | undefined {
+):
+  | "github_copilot"
+  | "codex_oauth"
+  | "xai_oauth"
+  | "raccoon_oauth"
+  | undefined {
   if (!preset || !("providerType" in preset)) return undefined;
   return preset.providerType === "github_copilot" ||
     preset.providerType === "codex_oauth" ||
-    preset.providerType === "xai_oauth"
+    preset.providerType === "xai_oauth" ||
+    preset.providerType === "raccoon_oauth"
     ? preset.providerType
     : undefined;
 }
@@ -795,6 +802,10 @@ function ProviderFormFull({
     isAuthenticated: isXaiOauthAuthenticated,
     accounts: xaiOauthAccounts,
   } = useXaiOauth();
+  const {
+    isAuthenticated: isRaccoonOauthAuthenticated,
+    accounts: raccoonOauthAccounts,
+  } = useRaccoonOauth();
 
   // 选中的 GitHub 账号 ID（多账号支持）
   const [selectedGitHubAccountId, setSelectedGitHubAccountId] = useState<
@@ -808,6 +819,9 @@ function ProviderFormFull({
   const [selectedXaiAccountId, setSelectedXaiAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "xai_oauth"));
+  const [selectedRaccoonAccountId, setSelectedRaccoonAccountId] = useState<
+    string | null
+  >(() => resolveManagedAccountId(initialData?.meta, "raccoon_oauth"));
   // Antigravity 第三方卡的网关选项（行的 `gateway` 对象：协议、模型 ID、CA 证书）
   const [agyGateway, setAgyGateway] = useState<AgyGatewayDraft>(() =>
     agyGatewayFromSettings(initialData?.settingsConfig),
@@ -1170,6 +1184,10 @@ function ProviderFormFull({
   const isXaiOauthProvider =
     (appId === "claude" || appId === "codex") &&
     (presetProviderType === "xai_oauth" || initialProviderType === "xai_oauth");
+  const isRaccoonOauthProvider =
+    (appId === "claude" || appId === "codex") &&
+    (presetProviderType === "raccoon_oauth" ||
+      initialProviderType === "raccoon_oauth");
   const wasCodexOfficialManagedOauthBound =
     appId === "codex" &&
     Boolean(resolveManagedAccountId(initialData?.meta, "codex_oauth"));
@@ -1942,6 +1960,14 @@ function ProviderFormFull({
       );
       return;
     }
+    if (isRaccoonOauthProvider && !isRaccoonOauthAuthenticated) {
+      toast.error(
+        t("raccoonOauth.loginRequired", {
+          defaultValue: "请先登录小浣熊账号",
+        }),
+      );
+      return;
+    }
 
     const selectedAccountExists = (
       accountId: string | null,
@@ -1966,6 +1992,11 @@ function ProviderFormFull({
     const selectedXaiAccountIsUsable = (accountId: string | null) =>
       accountId === null ||
       xaiOauthAccounts.some(
+        (account) => account.id === accountId && !account.requires_reauth,
+      );
+    const selectedRaccoonAccountIsUsable = (accountId: string | null) =>
+      accountId === null ||
+      raccoonOauthAccounts.some(
         (account) => account.id === accountId && !account.requires_reauth,
       );
     if (
@@ -2001,6 +2032,17 @@ function ProviderFormFull({
       );
       return;
     }
+    if (
+      isRaccoonOauthProvider &&
+      !selectedRaccoonAccountIsUsable(selectedRaccoonAccountId)
+    ) {
+      toast.error(
+        t("managedAuth.selectedAccountNeedsReauth", {
+          defaultValue: "已绑定账号不存在或需要重新登录",
+        }),
+      );
+      return;
+    }
 
     // 存得下、但多半用不了的问题：问一句，由用户决定是否仍要保存
     const softIssues: string[] = missingTemplateLabels.map((label) =>
@@ -2024,14 +2066,18 @@ function ProviderFormFull({
     } else if (category !== "official" && category !== "cloud_provider") {
       // cloud_provider（如 Bedrock）通过模板变量处理认证，不查地址和 Key
       if (appId === "claude" && !isClaudeCodexOauthProvider) {
-        if (!isXaiOauthProvider)
+        if (!isXaiOauthProvider && !isRaccoonOauthProvider)
           askIfMissing(
             submitBaseUrl,
             isCopilotProviderAtSubmit ? undefined : submitApiKey,
           );
       } else if (appId === "codex") {
         // 托管 OAuth 预设（Copilot/xAI）：端点由 adapter 硬定向、token 由代理注入
-        if (!isCopilotProvider && !isXaiOauthProvider)
+        if (
+          !isCopilotProvider &&
+          !isXaiOauthProvider &&
+          !isRaccoonOauthProvider
+        )
           askIfMissing(codexBaseUrl, codexApiKey);
       } else if (usesGeminiStyleForm(appId)) {
         // agy 的 genai 可用 Google 默认地址，OpenAI 缺地址已在表单校验时拦下。
@@ -2297,7 +2343,9 @@ function ProviderFormFull({
         ? "codex_oauth"
         : isXaiOauthProvider
           ? "xai_oauth"
-          : undefined;
+          : isRaccoonOauthProvider
+            ? "raccoon_oauth"
+            : undefined;
 
     // 动过列表才存；清空了存空列表（什么都不发布），和没配（跟着映射）区分开。
     const stackModels =
@@ -2342,23 +2390,29 @@ function ProviderFormFull({
                   authProvider: "xai_oauth",
                   accountId: selectedXaiAccountId ?? undefined,
                 }
-              : appId === "agy" &&
-                  category === "official" &&
-                  selectedAgyAccountId
+              : isRaccoonOauthProvider
                 ? {
                     source: "managed_account",
-                    authProvider: "agy_oauth",
-                    accountId: selectedAgyAccountId,
+                    authProvider: "raccoon_oauth",
+                    accountId: selectedRaccoonAccountId ?? undefined,
                   }
-                : appId === "claude" &&
+                : appId === "agy" &&
                     category === "official" &&
-                    selectedClaudeAccountId
+                    selectedAgyAccountId
                   ? {
                       source: "managed_account",
-                      authProvider: "claude_official",
-                      accountId: selectedClaudeAccountId,
+                      authProvider: "agy_oauth",
+                      accountId: selectedAgyAccountId,
                     }
-                  : undefined,
+                  : appId === "claude" &&
+                      category === "official" &&
+                      selectedClaudeAccountId
+                    ? {
+                        source: "managed_account",
+                        authProvider: "claude_official",
+                        accountId: selectedClaudeAccountId,
+                      }
+                    : undefined,
       // GitHub Copilot 多账号：保存关联的账号 ID
       githubAccountId:
         isCopilotProviderForSubmit && selectedGitHubAccountId
@@ -2399,13 +2453,17 @@ function ProviderFormFull({
         : undefined,
       apiFormat:
         appId === "claude" && category !== "official"
-          ? isXaiOauthProvider
-            ? "openai_responses"
-            : localApiFormat
-          : appId === "codex" && category !== "official" && !isCopilotProvider
-            ? isXaiOauthProvider
+          ? isRaccoonOauthProvider
+            ? "openai_chat"
+            : isXaiOauthProvider
               ? "openai_responses"
-              : localCodexApiFormat
+              : localApiFormat
+          : appId === "codex" && category !== "official" && !isCopilotProvider
+            ? isRaccoonOauthProvider
+              ? "openai_chat"
+              : isXaiOauthProvider
+                ? "openai_responses"
+                : localCodexApiFormat
             : undefined,
       codexCopilotApiFormat:
         appId === "codex" &&
@@ -2446,6 +2504,7 @@ function ProviderFormFull({
         category !== "official" &&
         !isCopilotProvider &&
         !isXaiOauthProvider &&
+        !isRaccoonOauthProvider &&
         localIsFullUrl
           ? true
           : undefined,
@@ -2919,11 +2978,16 @@ function ProviderFormFull({
               isCopilotPreset={isCopilotProvider}
               isCodexOauthPreset={isClaudeCodexOauthProvider}
               isXaiOauthPreset={isXaiOauthProvider}
+              isRaccoonOauthPreset={isRaccoonOauthProvider}
+              isRaccoonOauthAuthenticated={isRaccoonOauthAuthenticated}
+              selectedRaccoonAccountId={selectedRaccoonAccountId}
+              onRaccoonAccountSelect={setSelectedRaccoonAccountId}
               usesOAuth={
                 templatePreset?.requiresOAuth === true ||
                 isCopilotProvider ||
                 isClaudeCodexOauthProvider ||
-                isXaiOauthProvider
+                isXaiOauthProvider ||
+                isRaccoonOauthProvider
               }
               isCopilotAuthenticated={isCopilotAuthenticated}
               selectedGitHubAccountId={selectedGitHubAccountId}
@@ -3024,6 +3088,10 @@ function ProviderFormFull({
                 isXaiOauthAuthenticated={isXaiOauthAuthenticated}
                 selectedXaiAccountId={selectedXaiAccountId}
                 onXaiAccountSelect={setSelectedXaiAccountId}
+                isRaccoonOauthPreset={isRaccoonOauthProvider}
+                isRaccoonOauthAuthenticated={isRaccoonOauthAuthenticated}
+                selectedRaccoonAccountId={selectedRaccoonAccountId}
+                onRaccoonAccountSelect={setSelectedRaccoonAccountId}
                 codexApiKey={codexApiKey}
                 onApiKeyChange={handleCodexApiKeyChange}
                 category={category}

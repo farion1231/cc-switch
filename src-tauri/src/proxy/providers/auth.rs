@@ -97,6 +97,13 @@ pub enum AuthStrategy {
     ///
     /// access token 由 xAI Device Code 流程获取并由 forwarder 动态注入。
     XaiOAuth,
+
+    /// 小浣熊官方账号 OAuth（OpenAI Chat Completions 上游）
+    ///
+    /// - Header: Authorization Bearer access_token + 小浣熊客户端识别头
+    ///
+    /// access token 由 RaccoonOAuthManager 动态获取/续期并由 forwarder 注入。
+    RaccoonOAuth,
 }
 
 #[cfg(test)]
@@ -157,6 +164,7 @@ mod tests {
             AuthStrategy::GoogleOAuth,
             AuthStrategy::GitHubCopilot,
             AuthStrategy::CodexOAuth,
+            AuthStrategy::RaccoonOAuth,
         ];
 
         for (i, s1) in strategies.iter().enumerate() {

@@ -36,6 +36,11 @@ vi.mock("@/components/providers/forms/XaiOAuthSection", () => ({
     <div data-testid="xai" data-help-side={helpSide} />
   ),
 }));
+vi.mock("@/components/providers/forms/RaccoonOAuthSection", () => ({
+  RaccoonOAuthSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="raccoon" data-help-side={helpSide} />
+  ),
+}));
 vi.mock("@/components/providers/forms/AgyOAuthSection", () => ({
   AgyOAuthSection: ({ helpSide }: { helpSide?: string }) => (
     <div data-testid="agy" data-help-side={helpSide} />
@@ -181,7 +186,7 @@ describe("AuthCenterPanel scroll target", () => {
 });
 
 const CARD_TEST_ID =
-  /^(claude|copilot|codex|xai|kimi|dsh|agy|workbuddy|codebuddy|qoder)$/;
+  /^(claude|copilot|codex|xai|raccoon|kimi|dsh|agy|workbuddy|codebuddy|qoder)$/;
 
 const renderedCards = () => screen.queryAllByTestId(CARD_TEST_ID);
 
@@ -212,6 +217,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "copilot",
       "codex",
       "xai",
+      "raccoon",
       "kimi",
       "dsh",
       "agy",
@@ -240,6 +246,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "copilot",
       "codex",
       "xai",
+      "raccoon",
       "kimi",
       "dsh",
       "codebuddy",
@@ -314,6 +321,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["copilot", "bottom"],
       ["codex", "bottom"],
       ["xai", "bottom"],
+      ["raccoon", "bottom"],
       ["kimi", "bottom"],
       ["dsh", "bottom"],
       ["agy", "bottom"],
@@ -362,7 +370,8 @@ describe("AuthCenterPanel card order and visibility", () => {
     expect(cardHelpSides()).toEqual([
       ["copilot", "bottom"],
       ["xai", "bottom"],
-      ["codex", "top"],
+      ["codex", "bottom"],
+      ["raccoon", "top"],
     ]);
 
     // 只剩一张卡片（即使是原本垫底的 WorkBuddy）时贴近顶部，向下弹
@@ -416,7 +425,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       hiddenAuthSections: ["github_copilot"],
     };
     render(<AuthCenterPanel />);
-    expect(cardOrder()).toEqual(["claude", "codex", "xai", "agy"]);
+    expect(cardOrder()).toEqual(["claude", "codex", "xai", "raccoon", "agy"]);
   });
 
   it("orders cards by authSectionOrder and appends unlisted sections in default order", () => {
@@ -430,7 +439,14 @@ describe("AuthCenterPanel card order and visibility", () => {
       ],
     };
     render(<AuthCenterPanel />);
-    expect(cardOrder()).toEqual(["agy", "codex", "claude", "copilot", "xai"]);
+    expect(cardOrder()).toEqual([
+      "agy",
+      "codex",
+      "claude",
+      "copilot",
+      "xai",
+      "raccoon",
+    ]);
   });
 
   it("still renders a hidden section when navigated to via authScrollTarget", () => {
@@ -450,6 +466,7 @@ describe("AuthCenterPanel card order and visibility", () => {
         "github_copilot",
         "codex_oauth",
         "xai_oauth",
+        "raccoon_oauth",
       ],
     };
     render(<AuthCenterPanel />);

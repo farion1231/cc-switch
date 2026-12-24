@@ -171,6 +171,15 @@ export async function fetchCodexOauthModels(
   });
 }
 
+/** 获取当前小浣熊 OAuth 账号模型目录（id 列表，供模型输入下拉）。 */
+export async function fetchRaccoonOauthModels(
+  accountId?: string | null,
+): Promise<FetchedModel[]> {
+  return invoke("get_raccoon_oauth_models", {
+    accountId: accountId || null,
+  });
+}
+
 /** 获取当前 xAI OAuth 账号可访问的模型列表。 */
 export async function fetchXaiOauthModels(
   accountId?: string | null,

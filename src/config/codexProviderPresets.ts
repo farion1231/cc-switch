@@ -40,7 +40,11 @@ export interface CodexProviderPreset extends PresetFamilyFields {
   // Codex API 格式
   apiFormat?: CodexApiFormat;
   // 仅用于区分托管认证来源；各 OAuth provider 的认证流程彼此独立。
-  providerType?: "codex_oauth" | "xai_oauth" | "github_copilot";
+  providerType?:
+    | "codex_oauth"
+    | "xai_oauth"
+    | "github_copilot"
+    | "raccoon_oauth";
   // OAuth 预设：隐藏 API Key 输入，保存前要求已登录托管账号
   requiresOAuth?: boolean;
   // Codex Chat 本地路由模式下的模型目录
@@ -3782,6 +3786,51 @@ requires_openai_auth = true`,
     category: "third_party",
     icon: "xai",
     iconColor: "#000000",
+  },
+  {
+    // 小浣熊（商汤办公小浣熊）官方账号 OAuth：Token 由本地路由按请求注入，上游固定 Chat Completions。
+    name: "小浣熊 (Raccoon)",
+    websiteUrl: "https://xiaohuanxiong.com",
+    auth: generateThirdPartyAuth(""),
+    config: [
+      'model_provider = "custom"',
+      'model = "sn-sensenova-6-9-flash"',
+      "",
+      "[model_providers.custom]",
+      'name = "xiaohuanxiong"',
+      'base_url = "https://xiaohuanxiong.com/api/web/llm/v2"',
+      'wire_api = "chat"',
+      "requires_openai_auth = false",
+    ].join("\n"),
+    apiFormat: "openai_chat",
+    providerType: "raccoon_oauth",
+    requiresOAuth: true,
+    modelCatalog: modelCatalog([
+      {
+        model: "sn-sensenova-6-9-flash",
+        displayName: "SenseNova-6.9-Flash",
+        contextWindow: 512000,
+        inputModalities: ["text", "image"],
+        supportsParallelToolCalls: true,
+      },
+      {
+        model: "sn-sensenova-6-8-flash-lite",
+        displayName: "SenseNova-6.8-Flash-Lite",
+        contextWindow: 262144,
+        inputModalities: ["text", "image"],
+        supportsParallelToolCalls: true,
+      },
+      {
+        model: "sn-qwen4-max",
+        displayName: "Qwen4-Max",
+        contextWindow: 512000,
+        inputModalities: ["text", "image"],
+        supportsParallelToolCalls: true,
+      },
+    ]),
+    category: "third_party",
+    icon: "raccoon",
+    iconColor: "#0EA5E9",
   },
   {
     name: "Nvidia",

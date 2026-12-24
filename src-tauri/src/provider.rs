@@ -135,6 +135,10 @@ impl Provider {
         ProviderKind::declared(self) == Some(ProviderKind::XaiOAuth)
     }
 
+    pub fn is_raccoon_oauth(&self) -> bool {
+        ProviderKind::declared(self) == Some(ProviderKind::RaccoonOAuth)
+    }
+
     pub fn is_github_copilot(&self) -> bool {
         ProviderKind::of(self) == Some(ProviderKind::GitHubCopilot)
     }
@@ -143,6 +147,7 @@ impl Provider {
         self.is_github_copilot()
             || self.is_codex_oauth()
             || self.is_xai_oauth()
+            || self.is_raccoon_oauth()
             || self.claude_base_url_contains("chatgpt.com/backend-api/codex")
     }
 
@@ -153,7 +158,7 @@ impl Provider {
     /// in auth.json IS its credential, so the `requires_openai_auth = true`
     /// fallback is its correct shape, never a legacy leftover.
     pub fn uses_proxy_injected_oauth(&self) -> bool {
-        self.is_xai_oauth() || self.is_github_copilot()
+        self.is_xai_oauth() || self.is_github_copilot() || self.is_raccoon_oauth()
     }
 
     /// Whether the provider form's "auth field" was explicitly set to
@@ -1396,6 +1401,7 @@ mod tests {
 
         for (provider_type, expected) in [
             ("xai_oauth", true),
+            ("raccoon_oauth", true),
             ("github_copilot", true),
             // the official ChatGPT login IS this card's credential — its
             // auth.json fallback shape must never be neutralized

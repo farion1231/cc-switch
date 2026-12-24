@@ -18,3 +18,8 @@ export const xaiAuthStatusQuery = {
   ...managedAuthStatusQuery("xai_oauth"),
   refetchInterval: 15_000,
 };
+
+export const raccoonAuthStatusQuery = {
+  ...managedAuthStatusQuery("raccoon_oauth"),
+  refetchInterval: 15_000,
+};

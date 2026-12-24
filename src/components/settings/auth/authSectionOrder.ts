@@ -43,6 +43,12 @@ export const AUTH_SECTION_META: readonly AuthSectionMeta[] = [
     apps: ["grokbuild", "claude", "claude-desktop", "codex"],
   },
   {
+    target: "raccoon_oauth",
+    name: "小浣熊",
+    iconName: "raccoon",
+    apps: ["claude", "codex"],
+  },
+  {
     target: "kimi_oauth",
     name: "Kimi Code",
     iconName: "kimi",

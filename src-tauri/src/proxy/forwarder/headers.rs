@@ -196,7 +196,11 @@ pub(super) fn should_preserve_exact_header_case(
         return false;
     }
 
-    if is_copilot || provider.is_codex_oauth() || provider.is_xai_oauth() {
+    if is_copilot
+        || provider.is_codex_oauth()
+        || provider.is_xai_oauth()
+        || provider.is_raccoon_oauth()
+    {
         return false;
     }
 

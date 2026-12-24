@@ -2579,7 +2579,8 @@
       "github": "Mit einem GitHub-Konto anmelden",
       "xai": "Mit einem xAI-Konto anmelden",
       "google": "Mit einem Google-Konto anmelden",
-      "qoder": "Mit einem Qoder-Konto anmelden"
+      "qoder": "Mit einem Qoder-Konto anmelden",
+      "raccoon": "Mit einem Raccoon-Konto anmelden"
     },
     "versionCount": "{{domain}} · {{n}} Versionen",
     "matchedVersion": "Entspricht {{name}}",
@@ -5565,7 +5566,8 @@
       "workbuddyHelp": "Die offizielle Anmeldung der {{app}}-Desktop-App. CC Switch kann sich nicht für Sie bei {{app}} anmelden; es kann nur das Konto speichern, mit dem {{app}} angemeldet ist (ein Snapshot seiner Anmeldedateien). Um das Konto zu wechseln, wählen Sie im …-Menü des Kontos „{{app}} auf dieses Konto umstellen“ oder fügen Sie in der Anbieterliste die damit verknüpfte Karte „WorkBuddy Official Sign-in“ hinzu (es wird jeweils nur eine offizielle Karte hinzugefügt). Snapshots funktionieren nur auf diesem Computer und werden nicht synchronisiert.",
       "claudeHelpTerminal": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Der Claude-Konfigurationsordner ist in den Optionen überschrieben, daher ändert der Kartenwechsel die Anmeldung von Claude Code nicht. Wählen Sie ein Konto auf einer offiziellen Karte und verwenden Sie „Terminal öffnen“ auf der Karte.",
       "claudeHelpWsl": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Wird noch nicht unterstützt, solange der Claude-Konfigurationsordner in WSL liegt.",
-      "claudeHelp": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Wählen Sie ein Konto auf einer offiziellen Claude-Karte: Nach dem Wechsel zur Karte ändert sich die Anmeldung von Claude Code sofort auf dieses Konto. Um mehrere Konten gleichzeitig zu nutzen, verwenden Sie „Terminal öffnen“ auf der Karte. Anmelde-Token bleiben auf diesem Computer und werden nie hochgeladen, erneuert oder abgemeldet. Beim ersten Wechsel wird das Konto gespeichert, mit dem Claude Code gerade angemeldet ist; der Wechsel beendet Remote Control und baut den Prompt-Cache neu auf."
+      "claudeHelp": "Offizielle Claude-Code-Abonnementkonten (Pro / Max / Team). Wählen Sie ein Konto auf einer offiziellen Claude-Karte: Nach dem Wechsel zur Karte ändert sich die Anmeldung von Claude Code sofort auf dieses Konto. Um mehrere Konten gleichzeitig zu nutzen, verwenden Sie „Terminal öffnen“ auf der Karte. Anmelde-Token bleiben auf diesem Computer und werden nie hochgeladen, erneuert oder abgemeldet. Beim ersten Wechsel wird das Konto gespeichert, mit dem Claude Code gerade angemeldet ist; der Wechsel beendet Remote Control und baut den Prompt-Cache neu auf.",
+      "raccoonHelp": "Used by the Raccoon presets for Claude Code and Codex (OpenAI Chat converted through local routing), billed against account points. Providers without an explicit binding use the Default account."
     },
     "addAccount": "Konto hinzufügen",
     "accountMenu": "Weitere Aktionen für {{login}}",
@@ -6019,6 +6021,49 @@
       "collectFirst": "Qoder ist als {{name}} angemeldet, das noch nicht gespeichert ist. Ein Wechsel würde diese Anmeldung überschreiben – speichere sie zuerst im Autorisierungscenter.",
       "removeHint": "Qoder kann jeweils nur bei einem Konto angemeldet sein. Füge eine andere offizielle Karte hinzu, um zu wechseln",
       "statusLoading": "Konten werden geladen…"
+    }
+  },
+  "raccoonOauth": {
+    "manageAccounts": "Manage accounts",
+    "pasteToggle": "Browser didn't redirect back? Paste the callback URL",
+    "pasteHint": "Paste the full callback URL from your browser's address bar (including code and state, starting with http://127.0.0.1: or office-raccoon://). If the page stays inside the official client, copy its address bar URL here.",
+    "pasteLabel": "Raccoon callback URL",
+    "pasteSubmit": "Submit",
+    "pasteSubmitted": "Callback URL submitted, finishing sign-in…",
+    "waitingForAuth": "Waiting for Raccoon authorization…",
+    "pendingNote": "After signing in and confirming in the browser, the page redirects back to this machine automatically. If it opens the official app instead, paste the callback URL below.",
+    "reopenAuthPage": "Reopen authorization page",
+    "serviceName": "Raccoon",
+    "grantPartialError": "Some accounts failed to claim: {{error}} ({{claimed}} claimed, {{already}} already claimed)",
+    "grantSuccess": "Claimed +{{points}} points across {{claimed}} account(s) (one-time login reward)",
+    "grantAlready": "All {{already}} account(s) already claimed the one-time login reward (daily points are credited automatically)",
+    "reauthNote": "Credentials expired; providers using this account cannot connect",
+    "statusLoadFailed": "Could not load Raccoon account status. Please retry.",
+    "claimGrant": "Claim login reward",
+    "modelsTitle": "Model catalog & billing multipliers",
+    "loadingModels": "Fetching model catalog…",
+    "reauthRequired": "Re-authentication required",
+    "authStatus": "Raccoon account authentication",
+    "selectAccount": "Account to use",
+    "selectAccountPlaceholder": "Select a Raccoon account",
+    "useDefaultAccount": "Follow default account",
+    "defaultTag": "Default",
+    "expiredTag": "Expired",
+    "addOrReauth": "Add Raccoon account / Re-authenticate",
+    "login": "Sign in with Raccoon",
+    "loginRequired": "Please sign in with a Raccoon account first",
+    "groupPendingNote": "The official Raccoon authorization page is open in your browser. Same-machine sign-in completes automatically; if it doesn't return here, paste the callback URL below.",
+    "callbackTarget": "Callback address: {{uri}}",
+    "removeNote": "Only removes the saved login credentials from CC Switch (does not log out the official client). Providers bound to this account will fall back to the default account.",
+    "notAuthenticated": "Not signed in",
+    "subtitle": "Daily points are credited automatically by Raccoon. You can claim the official desktop's one-time login reward here (once per account).",
+    "statusUnavailable": "Account unavailable",
+    "accountCount": "{{total}} usable account(s)"
+  },
+  "raccoon": {
+    "quota": {
+      "available": "{{formatted}} points available",
+      "reauthRequired": "Sign-in expired; please sign in again"
     }
   }
 }

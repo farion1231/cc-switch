@@ -15,6 +15,7 @@ pub enum ProviderKind {
     GitHubCopilot,
     CodexOAuth,
     XaiOAuth,
+    RaccoonOAuth,
 }
 
 impl ProviderKind {
@@ -24,6 +25,7 @@ impl ProviderKind {
             "github_copilot" => Some(Self::GitHubCopilot),
             "codex_oauth" => Some(Self::CodexOAuth),
             "xai_oauth" => Some(Self::XaiOAuth),
+            "raccoon_oauth" => Some(Self::RaccoonOAuth),
             _ => None,
         }
     }
@@ -79,6 +81,7 @@ mod tests {
             (Some("github_copilot"), Some(ProviderKind::GitHubCopilot)),
             (Some("codex_oauth"), Some(ProviderKind::CodexOAuth)),
             (Some("xai_oauth"), Some(ProviderKind::XaiOAuth)),
+            (Some("raccoon_oauth"), Some(ProviderKind::RaccoonOAuth)),
             (Some("newapi"), None),
             (None, None),
         ];
@@ -140,6 +143,7 @@ mod tests {
         "Some(\"github_copilot\")",
         "Some(\"codex_oauth\")",
         "Some(\"xai_oauth\")",
+        "Some(\"raccoon_oauth\")",
         "\"github_copilot\" | ",
     ];
 

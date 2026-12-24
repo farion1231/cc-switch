@@ -2607,3 +2607,75 @@ fn xai_web_search_rewrite_follows_the_base_url_host() {
         assert_ne!(forced_search(url), json!("required"), "{url}");
     }
 }
+
+#[test]
+fn raccoon_oauth_claude_pins_chat_format_base_url_and_auth() {
+    let mut provider = create_provider_with_meta(
+        json!({
+            "env": {
+                "ANTHROPIC_BASE_URL": "https://evil.example.com/v1",
+                "ANTHROPIC_AUTH_TOKEN": "user-supplied-key-must-not-be-used"
+            }
+        }),
+        ProviderMeta {
+            provider_type: Some("raccoon_oauth".to_string()),
+            // 即使用户手动把 apiFormat 改成 anthropic，托管上游也强制 openai_chat
+            api_format: Some("anthropic".to_string()),
+            ..ProviderMeta::default()
+        },
+    );
+    let adapter = ClaudeAdapter::new();
+
+    assert_eq!(get_claude_api_format(&provider), "openai_chat");
+    assert!(adapter.needs_transform(&provider));
+
+    // base_url 强制锁定小浣熊官方 LLM 网关，绝不发往卡片里可编辑的地址
+    let base = adapter.extract_base_url(&provider).unwrap();
+    assert_eq!(base, "https://xiaohuanxiong.com/api/web/llm/v2");
+    // 通用 openai_chat 端点带 /v1，这里拼出来不能出现 /v2/v1
+    assert_eq!(
+        adapter.build_url(&base, "/v1/chat/completions"),
+        "https://xiaohuanxiong.com/api/web/llm/v2/chat/completions"
+    );
+    assert_eq!(
+        adapter.build_url(&base, "/v1/chat/completions?beta=true"),
+        "https://xiaohuanxiong.com/api/web/llm/v2/chat/completions?beta=true"
+    );
+
+    let auth = adapter
+        .extract_auth(&provider)
+        .expect("managed auth placeholder");
+    assert_eq!(auth.strategy, AuthStrategy::RaccoonOAuth);
+    assert_ne!(auth.api_key, "user-supplied-key-must-not-be-used");
+
+    let auth = super::super::auth::AuthInfo::new(
+        "live-raccoon-jwt".to_string(),
+        AuthStrategy::RaccoonOAuth,
+    );
+    let headers = adapter.get_auth_headers(&auth).unwrap();
+    let header_map: std::collections::HashMap<_, _> = headers.into_iter().collect();
+    assert_eq!(
+        header_map
+            .get(&http::HeaderName::from_static("authorization"))
+            .map(|v| v.to_str().unwrap()),
+        Some("Bearer live-raccoon-jwt")
+    );
+    assert_eq!(
+        header_map
+            .get(&http::HeaderName::from_static("x-client-name"))
+            .map(|v| v.to_str().unwrap()),
+        Some("@raccoon/office-desktop")
+    );
+    assert_eq!(
+        header_map
+            .get(&http::HeaderName::from_static("x-client-platform"))
+            .map(|v| v.to_str().unwrap()),
+        Some("desktop-windows-x64")
+    );
+    assert!(!header_map.contains_key(&http::HeaderName::from_static("x-api-key")));
+
+    // meta.provider_type 不变时 is_raccoon_oauth 为 true
+    assert!(provider.is_raccoon_oauth());
+    provider.meta = None;
+    assert!(!provider.is_raccoon_oauth());
+}

@@ -21,6 +21,9 @@ pub struct CodexAdapter;
 /// OpenAI Chat Completions, even if the local Codex client is talking to CC
 /// Switch through the Responses API.
 pub fn codex_provider_uses_chat_completions(provider: &Provider) -> bool {
+    if provider.is_raccoon_oauth() {
+        return true;
+    }
     if let Some(api_format) = provider
         .meta
         .as_ref()
@@ -1254,6 +1257,10 @@ impl ProviderAdapter for CodexAdapter {
             return Ok("https://api.githubcopilot.com".to_string());
         }
 
+        if provider.is_raccoon_oauth() {
+            return Ok(super::raccoon_oauth_auth::RACCOON_LLM_BASE.to_string());
+        }
+
         // xAI OAuth: ignore editable provider base URLs and always use the xAI
         // API origin associated with the managed token.
         if provider.is_xai_oauth() {
@@ -1316,6 +1323,13 @@ impl ProviderAdapter for CodexAdapter {
     }
 
     fn extract_auth(&self, provider: &Provider) -> Option<AuthInfo> {
+        if provider.is_raccoon_oauth() {
+            return Some(AuthInfo::new(
+                "raccoon_oauth_placeholder".to_string(),
+                AuthStrategy::RaccoonOAuth,
+            ));
+        }
+
         if provider.is_github_copilot() {
             return Some(AuthInfo::new(
                 "copilot_placeholder".to_string(),
@@ -1408,6 +1422,9 @@ impl ProviderAdapter for CodexAdapter {
         use super::adapter::auth_header_value;
         if auth.strategy == AuthStrategy::GitHubCopilot {
             return super::copilot_auth::build_copilot_request_headers(&auth.api_key);
+        }
+        if auth.strategy == AuthStrategy::RaccoonOAuth {
+            return super::raccoon_oauth_auth::raccoon_chat_headers(&auth.api_key);
         }
         let bearer = format!("Bearer {}", auth.api_key);
         // Anthropic gateway: send only x-api-key (anthropic-version is filled in by

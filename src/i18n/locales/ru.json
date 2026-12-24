@@ -2579,7 +2579,8 @@
       "github": "Войти через аккаунт GitHub",
       "xai": "Войти через аккаунт xAI",
       "google": "Войти через аккаунт Google",
-      "qoder": "Войти через аккаунт Qoder"
+      "qoder": "Войти через аккаунт Qoder",
+      "raccoon": "Войти через аккаунт Raccoon"
     },
     "versionCount": "{{domain}} · версий: {{n}}",
     "matchedVersion": "Совпадает с {{name}}",
@@ -5563,7 +5564,8 @@
       "workbuddyHelp": "Официальный вход настольного приложения {{app}}. CC Switch не может войти в {{app}} за вас; он может только сохранить аккаунт, в который вошёл {{app}} (снимок его файлов входа). Чтобы переключить аккаунт, выберите «Переключить {{app}} на этот аккаунт» в меню «…» аккаунта или добавьте в списке провайдеров привязанную к нему карточку «Официальный вход WorkBuddy» (одновременно добавлена только одна официальная карточка). Снимки работают только на этом компьютере и не синхронизируются.",
       "claudeHelpTerminal": "Официальные аккаунты подписки Claude Code (Pro / Max / Team). В настройках переопределён каталог конфигурации Claude, поэтому переключение карточек не меняет вход Claude Code. Выберите аккаунт на официальной карточке и используйте на ней «Открыть терминал».",
       "claudeHelpWsl": "Официальные аккаунты подписки Claude Code (Pro / Max / Team). Пока не поддерживается, если каталог конфигурации Claude находится в WSL.",
-      "claudeHelp": "Официальные аккаунты подписки Claude Code (Pro / Max / Team). Выберите аккаунт на официальной карточке Claude: после переключения на карточку вход Claude Code сразу сменится на этот аккаунт. Чтобы использовать несколько аккаунтов одновременно, воспользуйтесь «Открыть терминал» на карточке. Токены входа хранятся только на этом компьютере: они никогда не выгружаются и не обновляются, и выход из аккаунта не выполняется. При первом переключении сохраняется аккаунт, в который сейчас выполнен вход в Claude Code; переключение завершает Remote Control и перестраивает кэш промпта."
+      "claudeHelp": "Официальные аккаунты подписки Claude Code (Pro / Max / Team). Выберите аккаунт на официальной карточке Claude: после переключения на карточку вход Claude Code сразу сменится на этот аккаунт. Чтобы использовать несколько аккаунтов одновременно, воспользуйтесь «Открыть терминал» на карточке. Токены входа хранятся только на этом компьютере: они никогда не выгружаются и не обновляются, и выход из аккаунта не выполняется. При первом переключении сохраняется аккаунт, в который сейчас выполнен вход в Claude Code; переключение завершает Remote Control и перестраивает кэш промпта.",
+      "raccoonHelp": "Used by the Raccoon presets for Claude Code and Codex (OpenAI Chat converted through local routing), billed against account points. Providers without an explicit binding use the Default account."
     },
     "addAccount": "Добавить аккаунт",
     "accountMenu": "Другие действия для {{login}}",
@@ -6017,6 +6019,49 @@
       "collectFirst": "В Qoder выполнен вход как {{name}}, и этот аккаунт ещё не сохранён. Переключение перезапишет вход, поэтому сначала сохраните его в центре авторизации.",
       "removeHint": "Qoder может быть авторизован только в одном аккаунте. Добавьте другую официальную карточку, чтобы переключиться",
       "statusLoading": "Загрузка аккаунтов…"
+    }
+  },
+  "raccoonOauth": {
+    "manageAccounts": "Manage accounts",
+    "pasteToggle": "Browser didn't redirect back? Paste the callback URL",
+    "pasteHint": "Paste the full callback URL from your browser's address bar (including code and state, starting with http://127.0.0.1: or office-raccoon://). If the page stays inside the official client, copy its address bar URL here.",
+    "pasteLabel": "Raccoon callback URL",
+    "pasteSubmit": "Submit",
+    "pasteSubmitted": "Callback URL submitted, finishing sign-in…",
+    "waitingForAuth": "Waiting for Raccoon authorization…",
+    "pendingNote": "After signing in and confirming in the browser, the page redirects back to this machine automatically. If it opens the official app instead, paste the callback URL below.",
+    "reopenAuthPage": "Reopen authorization page",
+    "serviceName": "Raccoon",
+    "grantPartialError": "Some accounts failed to claim: {{error}} ({{claimed}} claimed, {{already}} already claimed)",
+    "grantSuccess": "Claimed +{{points}} points across {{claimed}} account(s) (one-time login reward)",
+    "grantAlready": "All {{already}} account(s) already claimed the one-time login reward (daily points are credited automatically)",
+    "reauthNote": "Credentials expired; providers using this account cannot connect",
+    "statusLoadFailed": "Could not load Raccoon account status. Please retry.",
+    "claimGrant": "Claim login reward",
+    "modelsTitle": "Model catalog & billing multipliers",
+    "loadingModels": "Fetching model catalog…",
+    "reauthRequired": "Re-authentication required",
+    "authStatus": "Raccoon account authentication",
+    "selectAccount": "Account to use",
+    "selectAccountPlaceholder": "Select a Raccoon account",
+    "useDefaultAccount": "Follow default account",
+    "defaultTag": "Default",
+    "expiredTag": "Expired",
+    "addOrReauth": "Add Raccoon account / Re-authenticate",
+    "login": "Sign in with Raccoon",
+    "loginRequired": "Please sign in with a Raccoon account first",
+    "groupPendingNote": "The official Raccoon authorization page is open in your browser. Same-machine sign-in completes automatically; if it doesn't return here, paste the callback URL below.",
+    "callbackTarget": "Callback address: {{uri}}",
+    "removeNote": "Only removes the saved login credentials from CC Switch (does not log out the official client). Providers bound to this account will fall back to the default account.",
+    "notAuthenticated": "Not signed in",
+    "subtitle": "Daily points are credited automatically by Raccoon. You can claim the official desktop's one-time login reward here (once per account).",
+    "statusUnavailable": "Account unavailable",
+    "accountCount": "{{total}} usable account(s)"
+  },
+  "raccoon": {
+    "quota": {
+      "available": "{{formatted}} points available",
+      "reauthRequired": "Sign-in expired; please sign in again"
     }
   }
 }

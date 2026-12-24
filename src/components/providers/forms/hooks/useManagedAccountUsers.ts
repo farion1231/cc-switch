@@ -17,6 +17,7 @@ const AUTH_PROVIDER_APPS: Record<
   github_copilot: ["copilot", "claude", "claude-desktop", "codex"],
   codex_oauth: ["codex", "claude", "claude-desktop"],
   xai_oauth: ["grokbuild", "claude", "claude-desktop", "codex"],
+  raccoon_oauth: ["claude", "codex"],
   agy_oauth: ["agy"],
   workbuddy_account: ["workbuddy"],
   codebuddy_oauth: ["codebuddy"],

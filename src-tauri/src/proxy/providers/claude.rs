@@ -38,6 +38,10 @@ const REASONING_VENDOR_HINTS: &[&str] = &["deepseek", "mimo", "xiaomimimo"];
 /// 供 handler/forwarder 外部使用的公开函数。
 /// 优先级：meta.apiFormat > settings_config.api_format > openrouter_compat_mode > 默认 "anthropic"
 pub fn get_claude_api_format(provider: &Provider) -> &'static str {
+    // 小浣熊托管 OAuth 固定走 OpenAI Chat Completions 上游，由本地代理做 Anthropic ↔ Chat 转换。
+    if provider.is_raccoon_oauth() {
+        return "openai_chat";
+    }
     // 0) Managed Responses OAuth providers force their wire protocol. This is
     // an invariant, not a preset default: editable metadata must not be able to
     // send an Anthropic Messages body to a Responses-only upstream.
@@ -803,6 +807,11 @@ impl ProviderAdapter for ClaudeAdapter {
     }
 
     fn extract_base_url(&self, provider: &Provider) -> Result<String, ProxyError> {
+        // 小浣熊 OAuth：强制官方 LLM 网关，避免托管 JWT 被改写地址泄露
+        if provider.is_raccoon_oauth() {
+            return Ok(super::raccoon_oauth_auth::RACCOON_LLM_BASE.to_string());
+        }
+
         // Codex OAuth: 强制使用 ChatGPT 后端 API 端点（忽略用户配置的 base_url）
         if provider.is_codex_oauth() {
             return Ok(super::CHATGPT_CODEX_BASE_URL.to_string());
@@ -880,6 +889,13 @@ impl ProviderAdapter for ClaudeAdapter {
             ));
         }
 
+        if provider.is_raccoon_oauth() {
+            return Some(AuthInfo::new(
+                "raccoon_oauth_placeholder".to_string(),
+                AuthStrategy::RaccoonOAuth,
+            ));
+        }
+
         let key = self.extract_key(provider)?;
 
         match provider_type {
@@ -937,6 +953,24 @@ impl ProviderAdapter for ClaudeAdapter {
     }
 
     fn build_url(&self, base_url: &str, endpoint: &str) -> String {
+        // 小浣熊 LLM 网关基址以 /v2 结尾，通用 openai_chat 会传 /v1/chat/completions；
+        // 固定拼成 {base}/chat/completions，避免 /v2/v1 双版本路径。
+        if base_url == super::raccoon_oauth_auth::RACCOON_LLM_BASE {
+            let query = endpoint.split_once('?').map(|(_, query)| query);
+            return match query {
+                Some(query) if !query.is_empty() => {
+                    format!(
+                        "{}/chat/completions?{query}",
+                        super::raccoon_oauth_auth::RACCOON_LLM_BASE
+                    )
+                }
+                _ => format!(
+                    "{}/chat/completions",
+                    super::raccoon_oauth_auth::RACCOON_LLM_BASE
+                ),
+            };
+        }
+
         // Codex OAuth: 所有请求统一走 /responses 端点
         if base_url == super::CHATGPT_CODEX_BASE_URL {
             let _ = endpoint; // 忽略原始 endpoint
@@ -1027,6 +1061,9 @@ impl ProviderAdapter for ClaudeAdapter {
             AuthStrategy::XaiOAuth => {
                 vec![(HeaderName::from_static("authorization"), hv(&bearer)?)]
             }
+            AuthStrategy::RaccoonOAuth => {
+                super::raccoon_oauth_auth::raccoon_chat_headers(&auth.api_key)?
+            }
             AuthStrategy::GitHubCopilot => {
                 super::copilot_auth::build_copilot_request_headers(&auth.api_key)?
             }
@@ -1044,7 +1081,7 @@ impl ProviderAdapter for ClaudeAdapter {
             return true;
         }
 
-        if provider.is_xai_oauth() {
+        if provider.is_xai_oauth() || provider.is_raccoon_oauth() {
             return true;
         }
 

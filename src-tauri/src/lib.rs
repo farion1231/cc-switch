@@ -1374,6 +1374,18 @@ pub fn run() {
                 log::info!("✓ XaiOAuthManager initialized");
             }
 
+            // 初始化小浣熊 OAuth Manager（授权中心账号 + 本地代理凭据注入）
+            {
+                use crate::proxy::providers::raccoon_oauth_auth::RaccoonOAuthManager;
+                use commands::RaccoonOAuthState;
+
+                let raccoon_oauth_manager = std::sync::Arc::new(RaccoonOAuthManager::new(
+                    crate::config::get_app_config_dir(),
+                ));
+                app.manage(RaccoonOAuthState(raccoon_oauth_manager));
+                log::info!("✓ RaccoonOAuthManager initialized");
+            }
+
             // Antigravity 官方账号（授权中心加号、切 agy 的全局登录）
             {
                 use crate::services::agy_account::AgyAccountManager;
@@ -1731,6 +1743,11 @@ pub fn run() {
             commands::get_codex_oauth_models,
             commands::get_xai_oauth_models,
             commands::get_xai_oauth_quota,
+            commands::get_raccoon_oauth_models,
+            commands::get_raccoon_oauth_models_detailed,
+            commands::get_raccoon_oauth_quota,
+            commands::raccoon_oauth_claim_login_reward,
+            commands::raccoon_oauth_submit_callback,
             commands::get_coding_plan_quota,
             commands::get_balance,
             // Unified MCP management (SQLite SSOT)

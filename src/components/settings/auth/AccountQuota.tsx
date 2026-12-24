@@ -45,7 +45,7 @@ import type {
   AgyAccountQuota as AgyAccountQuotaResult,
   SubscriptionQuota,
 } from "@/types/subscription";
-import type { CodebuddyQuota } from "@/lib/api/auth";
+import type { CodebuddyQuota, RaccoonQuotaSnapshot } from "@/lib/api/auth";
 import { useCopilotQuota } from "@/lib/query/copilot";
 import { copilotQuotaRows } from "@/components/CopilotQuotaFooter";
 import {
@@ -55,6 +55,7 @@ import {
   useClaudeAccountQuota,
   useKimiAccountQuota,
   useXaiOauthQuotaByAccountId,
+  useRaccoonQuotaByAccountId,
 } from "@/lib/query/subscription";
 import { isTransientUsageError, KEEP_LAST_GOOD_MS } from "@/lib/query/queries";
 import { extractErrorMessage } from "@/utils/errorUtils";
@@ -478,6 +479,74 @@ function subscriptionAccountQuota(
 export const XaiAccountQuota = subscriptionAccountQuota(
   useXaiOauthQuotaByAccountId,
 );
+
+/** 小浣熊积分（余额型，没有固定总额，用 note 行写「可用积分 N」，不画假百分比条）。 */
+export function raccoonQuotaState(
+  t: TFunction,
+  quota: RaccoonQuotaSnapshot | undefined,
+  loading: boolean,
+  locale = "zh",
+): AccountQuotaState {
+  if (!quota) return loading ? { kind: "loading" } : null;
+  if (!quota.success) {
+    return {
+      kind: "failed",
+      reason: quota.requiresReauth
+        ? t("raccoon.quota.reauthRequired", {
+            defaultValue: "登录已失效，请重新登录",
+          })
+        : quota.error || t("subscription.queryFailed"),
+    };
+  }
+  const formatted = new Intl.NumberFormat(locale, {
+    maximumFractionDigits: 0,
+  }).format(quota.availablePoints ?? 0);
+  return {
+    kind: "note",
+    text: t("raccoon.quota.available", {
+      formatted,
+      defaultValue: "可用积分 {{formatted}}",
+    }),
+  };
+}
+
+export function RaccoonAccountQuota({
+  accountId,
+  login,
+}: {
+  accountId: string;
+  login: string;
+}) {
+  const { t, i18n } = useTranslation();
+  const {
+    data: quota,
+    isFetching: loading,
+    isError,
+    error,
+    refetch,
+    manualIdle,
+  } = useRaccoonQuotaByAccountId(accountId, {
+    enabled: true,
+    autoQuery: false,
+  });
+  const state =
+    isError && !quota
+      ? {
+          kind: "failed" as const,
+          reason: extractErrorMessage(error) || t("subscription.queryFailed"),
+        }
+      : raccoonQuotaState(t, quota, loading, i18n.language);
+  return (
+    <AccountQuotaColumn
+      login={login}
+      state={state}
+      queriedAt={quota?.queriedAt ?? null}
+      loading={loading}
+      onRefresh={() => void refetch()}
+      idle={manualIdle}
+    />
+  );
+}
 
 /** Kimi 官方账号的剩余额度（kimi_oauth_quota(accountId)，不用先切号） */
 export function KimiAccountQuota({

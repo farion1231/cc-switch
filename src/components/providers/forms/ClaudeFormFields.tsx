@@ -47,6 +47,7 @@ import {
 import { CopilotAuthSection } from "./CopilotAuthSection";
 import { CodexOAuthSection } from "./CodexOAuthSection";
 import { XaiOAuthSection } from "./XaiOAuthSection";
+import { RaccoonOAuthSection } from "./RaccoonOAuthSection";
 import {
   copilotGetModels,
   copilotGetModelsForAccount,
@@ -59,6 +60,7 @@ import {
 import {
   fetchCodexOauthModels,
   fetchXaiOauthModels,
+  fetchRaccoonOauthModels,
   claudeModelFetchApiFormat,
   fetchModelsForConfig,
   modelFetchRequestHeaders,
@@ -139,6 +141,10 @@ interface ClaudeFormFieldsProps {
   isXaiOauthAuthenticated?: boolean;
   selectedXaiAccountId?: string | null;
   onXaiAccountSelect?: (accountId: string | null) => void;
+  isRaccoonOauthPreset?: boolean;
+  isRaccoonOauthAuthenticated?: boolean;
+  selectedRaccoonAccountId?: string | null;
+  onRaccoonAccountSelect?: (accountId: string | null) => void;
 
   // Template Values
   templateValueEntries: Array<[string, TemplateValueConfig]>;
@@ -255,6 +261,10 @@ export function ClaudeFormFields({
   isXaiOauthAuthenticated,
   selectedXaiAccountId,
   onXaiAccountSelect,
+  isRaccoonOauthPreset,
+  isRaccoonOauthAuthenticated,
+  selectedRaccoonAccountId,
+  onRaccoonAccountSelect,
   templateValueEntries,
   templateValues,
   templatePresetName,
@@ -320,7 +330,10 @@ export function ClaudeFormFields({
     defaultOpusModel ||
     defaultFableModel ||
     subagentModel ||
-    (!isXaiOauthPreset && !isCodexOauthPreset && apiFormat !== "anthropic") ||
+    (!isXaiOauthPreset &&
+      !isRaccoonOauthPreset &&
+      !isCodexOauthPreset &&
+      apiFormat !== "anthropic") ||
     reasoningEffort !== "auto" ||
     apiKeyField !== "ANTHROPIC_AUTH_TOKEN" ||
     isFullUrl ||
@@ -330,17 +343,17 @@ export function ClaudeFormFields({
     hasRequestOverrides
   );
   const [advancedExpanded, setAdvancedExpanded] = useState(
-    isXaiOauthPreset ? false : hasAnyAdvancedValue,
+    isXaiOauthPreset || isRaccoonOauthPreset ? false : hasAnyAdvancedValue,
   );
 
   // 预设填充高级值后自动展开（仅从折叠→展开，不会自动折叠）
   useEffect(() => {
-    if (isXaiOauthPreset) {
+    if (isXaiOauthPreset || isRaccoonOauthPreset) {
       setAdvancedExpanded(false);
     } else if (hasAnyAdvancedValue) {
       setAdvancedExpanded(true);
     }
-  }, [hasAnyAdvancedValue, isXaiOauthPreset]);
+  }, [hasAnyAdvancedValue, isXaiOauthPreset, isRaccoonOauthPreset]);
 
   // Stack 布局的高级区只有完整 URL、User-Agent 和请求覆盖，开了或填了才展开。
   const [stackAdvancedExpanded, setStackAdvancedExpanded] = useState(
@@ -377,6 +390,12 @@ export function ClaudeFormFields({
   const [xaiOauthModels, setXaiOauthModels] = useState<FetchedModel[]>([]);
   const [xaiOauthModelsLoading, setXaiOauthModelsLoading] = useState(false);
   const xaiOauthModelsRequestRef = useRef(0);
+  const [raccoonOauthModels, setRaccoonOauthModels] = useState<FetchedModel[]>(
+    [],
+  );
+  const [raccoonOauthModelsLoading, setRaccoonOauthModelsLoading] =
+    useState(false);
+  const raccoonOauthModelsRequestRef = useRef(0);
   const fallbackUsesOneM = hasClaudeOneMMarker(claudeModel);
 
   // 通用模型获取（非 Copilot 供应商）
@@ -565,6 +584,42 @@ export function ClaudeFormFields({
       });
   }, [isXaiOauthAuthenticated, selectedXaiAccountId, showModelFetchResult, t]);
 
+  const handleFetchRaccoonOauthModels = useCallback(() => {
+    if (!isRaccoonOauthAuthenticated) {
+      toast.error(
+        t("raccoonOauth.loginRequired", {
+          defaultValue: "请先登录小浣熊账号",
+        }),
+      );
+      return;
+    }
+
+    const requestId = raccoonOauthModelsRequestRef.current + 1;
+    raccoonOauthModelsRequestRef.current = requestId;
+    setRaccoonOauthModelsLoading(true);
+    fetchRaccoonOauthModels(selectedRaccoonAccountId)
+      .then((models) => {
+        if (raccoonOauthModelsRequestRef.current !== requestId) return;
+        setRaccoonOauthModels(models);
+        showModelFetchResult(models.length);
+      })
+      .catch((err) => {
+        if (raccoonOauthModelsRequestRef.current !== requestId) return;
+        console.warn("[RaccoonOAuth] Failed to fetch models:", err);
+        showFetchModelsError(err, t);
+      })
+      .finally(() => {
+        if (raccoonOauthModelsRequestRef.current === requestId) {
+          setRaccoonOauthModelsLoading(false);
+        }
+      });
+  }, [
+    isRaccoonOauthAuthenticated,
+    selectedRaccoonAccountId,
+    showModelFetchResult,
+    t,
+  ]);
+
   // 已经是空列表时保留原数组：挂载时新建的 [] 会让表单白白多渲染一轮
   useEffect(() => {
     copilotModelsRequestRef.current += 1;
@@ -585,20 +640,34 @@ export function ClaudeFormFields({
     setXaiOauthModelsLoading(false);
   }, [isXaiOauthPreset, isXaiOauthAuthenticated, selectedXaiAccountId]);
 
+  useEffect(() => {
+    raccoonOauthModelsRequestRef.current += 1;
+    setRaccoonOauthModels(keepEmpty);
+    setRaccoonOauthModelsLoading(false);
+  }, [
+    isRaccoonOauthPreset,
+    isRaccoonOauthAuthenticated,
+    selectedRaccoonAccountId,
+  ]);
+
   const modelFetchLoading = isCopilotPreset
     ? modelsLoading
     : isCodexOauthPreset
       ? codexOauthModelsLoading
       : isXaiOauthPreset
         ? xaiOauthModelsLoading
-        : isFetchingModels;
+        : isRaccoonOauthPreset
+          ? raccoonOauthModelsLoading
+          : isFetchingModels;
   const handleModelFetchClick = isCopilotPreset
     ? handleFetchCopilotModels
     : isCodexOauthPreset
       ? handleFetchCodexOauthModels
       : isXaiOauthPreset
         ? handleFetchXaiOauthModels
-        : handleFetchModels;
+        : isRaccoonOauthPreset
+          ? handleFetchRaccoonOauthModels
+          : handleFetchModels;
 
   // The response carries account-wide Auto separately from picker-visible model metadata.
   const copilotFetchedModels: FetchedModel[] = isCopilotPreset
@@ -644,6 +713,19 @@ export function ClaudeFormFields({
           placeholder={placeholder}
           fetchedModels={xaiOauthModels}
           isLoading={xaiOauthModelsLoading}
+        />
+      );
+    }
+
+    if (isRaccoonOauthPreset) {
+      return (
+        <ModelInputWithFetch
+          id={id}
+          value={value}
+          onChange={updateValue}
+          placeholder={placeholder}
+          fetchedModels={raccoonOauthModels}
+          isLoading={raccoonOauthModelsLoading}
         />
       );
     }
@@ -845,6 +927,17 @@ export function ClaudeFormFields({
           onAccountSelect={onXaiAccountSelect}
         />
       )}
+      {isRaccoonOauthPreset && (
+        <RaccoonOAuthSection
+          selectedAccountId={selectedRaccoonAccountId}
+          onAccountSelect={onRaccoonAccountSelect}
+          onManageAccounts={
+            onManageAuthAccounts
+              ? () => onManageAuthAccounts("raccoon_oauth")
+              : undefined
+          }
+        />
+      )}
     </>
   );
 
@@ -921,20 +1014,23 @@ export function ClaudeFormFields({
   const endpointSection = (
     <>
       {/* Base URL 输入框；Codex / xAI 托管账号卡的上游地址由后端固定，不显示 */}
-      {shouldShowSpeedTest && !isCodexOauthPreset && !isXaiOauthPreset && (
-        <EndpointField
-          id="baseUrl"
-          label={t("providerForm.apiEndpoint")}
-          value={baseUrl}
-          onChange={onBaseUrlChange}
-          placeholder={t("providerForm.apiEndpointPlaceholder")}
-          help={endpointHint}
-          showManageButton={showEndpointTools}
-          onManageClick={
-            showEndpointTools ? () => onEndpointModalToggle(true) : undefined
-          }
-        />
-      )}
+      {shouldShowSpeedTest &&
+        !isCodexOauthPreset &&
+        !isXaiOauthPreset &&
+        !isRaccoonOauthPreset && (
+          <EndpointField
+            id="baseUrl"
+            label={t("providerForm.apiEndpoint")}
+            value={baseUrl}
+            onChange={onBaseUrlChange}
+            placeholder={t("providerForm.apiEndpointPlaceholder")}
+            help={endpointHint}
+            showManageButton={showEndpointTools}
+            onManageClick={
+              showEndpointTools ? () => onEndpointModalToggle(true) : undefined
+            }
+          />
+        )}
     </>
   );
 
@@ -974,6 +1070,7 @@ export function ClaudeFormFields({
       {/* 上游格式选择（仅非云服务商显示；xAI、Codex 托管账号卡的格式由后端固定） */}
       {category !== "cloud_provider" &&
         !isXaiOauthPreset &&
+        !isRaccoonOauthPreset &&
         !isCodexOauthPreset && (
           <div className="space-y-2">
             <div className="flex items-center gap-0.5">
@@ -1025,6 +1122,7 @@ export function ClaudeFormFields({
         )}
       {category !== "cloud_provider" &&
         !isXaiOauthPreset &&
+        !isRaccoonOauthPreset &&
         !isCodexOauthPreset &&
         !isCopilotPreset &&
         (apiFormat === "openai_chat" || apiFormat === "openai_responses") && (
@@ -1089,7 +1187,8 @@ export function ClaudeFormFields({
   const fullUrlToggle = shouldShowSpeedTest &&
     showEndpointTools &&
     !isCodexOauthPreset &&
-    !isXaiOauthPreset && (
+    !isXaiOauthPreset &&
+    !isRaccoonOauthPreset && (
       <FullUrlToggle
         checked={isFullUrl}
         onCheckedChange={onFullUrlChange}
@@ -1157,13 +1256,16 @@ export function ClaudeFormFields({
         ? codexOauthModels
         : isXaiOauthPreset
           ? xaiOauthModels
-          : fetchedModels;
+          : isRaccoonOauthPreset
+            ? raccoonOauthModels
+            : fetchedModels;
     // 认证字段只对 Anthropic 格式、自己填 Key 的供应商有意义，放在 Key 旁边。
     const showAuthField =
       shouldShowApiKey &&
       !usesOAuth &&
       !isCodexOauthPreset &&
       !isXaiOauthPreset &&
+      !isRaccoonOauthPreset &&
       apiFormat === "anthropic";
 
     return (
@@ -1263,6 +1365,7 @@ export function ClaudeFormFields({
                 靠它决定占位符写在哪个变量；Codex / xAI 托管账号卡的认证由后端注入。 */}
             {!isCodexOauthPreset &&
               !isXaiOauthPreset &&
+              !isRaccoonOauthPreset &&
               (apiFormat === "anthropic" || isCopilotPreset) &&
               authFieldSelect}
 
