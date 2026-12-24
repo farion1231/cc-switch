@@ -2,7 +2,7 @@ use super::*;
 use std::io::{BufRead, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar};
 use std::thread::JoinHandle;
 
 use crate::app_config::{McpApps, McpServer};
@@ -20,6 +20,9 @@ struct ServerState {
     fail_head_reads: usize,
     replace_head_before_put: Option<Vec<u8>>,
     during_upload: Option<Box<dyn FnOnce() + Send>>,
+    head_gate: Option<Arc<(Mutex<usize>, Condvar)>>,
+    head_gate_remaining: usize,
+    successor_after_lost_response: Option<SyncSnapshot>,
 }
 
 struct RemoteServer {
@@ -39,14 +42,21 @@ impl RemoteServer {
         let server_state = state.clone();
         let server_stopped = stopped.clone();
         let thread = std::thread::spawn(move || {
+            let mut connections = Vec::new();
             while !server_stopped.load(Ordering::SeqCst) {
                 match listener.accept() {
-                    Ok((stream, _)) => respond(stream, &server_state),
+                    Ok((stream, _)) => {
+                        let state = server_state.clone();
+                        connections.push(std::thread::spawn(move || respond(stream, &state)));
+                    }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(2));
                     }
                     Err(error) => panic!("test server accept failed: {error}"),
                 }
+            }
+            for connection in connections {
+                connection.join().unwrap();
             }
         });
         Self {
@@ -122,6 +132,28 @@ fn respond(mut stream: TcpStream, state: &Mutex<ServerState>) {
     if let Some(callback) = callback {
         callback();
     }
+    let gate = {
+        let mut state = state.lock().unwrap();
+        if method == "PUT" && path.ends_with("/head.json") && state.head_gate_remaining > 0 {
+            state.head_gate_remaining -= 1;
+            state.head_gate.clone()
+        } else {
+            None
+        }
+    };
+    if let Some(gate) = gate {
+        let (entered, ready) = &*gate;
+        let mut count = entered.lock().unwrap();
+        *count += 1;
+        ready.notify_all();
+        let (_count, timed_out) = ready
+            .wait_timeout_while(count, Duration::from_secs(5), |count| *count < 2)
+            .unwrap();
+        assert!(
+            !timed_out.timed_out(),
+            "both clients must reach conditional publication"
+        );
+    }
     let mut state = state.lock().unwrap();
     let head = path.ends_with("/head.json");
     let mut response_body = Vec::new();
@@ -181,6 +213,9 @@ fn respond(mut stream: TcpStream, state: &Mutex<ServerState>) {
                         state.head_writes += 1;
                         if state.lose_head_response {
                             state.lose_head_response = false;
+                            if let Some(successor) = state.successor_after_lost_response.take() {
+                                publish_successor(&mut state, &successor);
+                            }
                             let _ = stream.shutdown(Shutdown::Both);
                             return;
                         }
@@ -202,6 +237,60 @@ fn respond(mut stream: TcpStream, state: &Mutex<ServerState>) {
     let _ = stream.write_all(response.as_bytes());
     let _ = stream.write_all(&response_body);
     let _ = stream.shutdown(Shutdown::Both);
+}
+
+fn publish_successor(state: &mut ServerState, snapshot: &SyncSnapshot) {
+    let head_path = "/cc-switch-sync/v3/default/head.json";
+    let parent: Head = serde_json::from_slice(&state.files[head_path]).unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let config = serde_json::to_vec(&snapshot.document).unwrap();
+    let mut artifacts = BTreeMap::new();
+    for (name, bytes) in [
+        (CONFIG_FILE, config),
+        (SKILLS_FILE, snapshot.skills_zip.clone()),
+    ] {
+        artifacts.insert(
+            name.to_owned(),
+            ArtifactMeta {
+                sha256: sha256_hex(&bytes),
+                size: bytes.len() as u64,
+            },
+        );
+        state.files.insert(
+            format!("/cc-switch-sync/v3/default/snapshots/{id}/{name}"),
+            bytes,
+        );
+    }
+    let manifest = Manifest {
+        common: SyncManifest {
+            format: PROTOCOL_FORMAT.into(),
+            version: VERSION,
+            db_compat_version: None,
+            device_name: "Second client".into(),
+            created_at: Utc::now().to_rfc3339(),
+            artifacts,
+            snapshot_id: id.clone(),
+            encryption: None,
+        },
+        revision: parent.revision + 1,
+        parent: Some(parent),
+    };
+    let bytes = serde_json::to_vec(&manifest).unwrap();
+    let head = Head {
+        format: PROTOCOL_FORMAT.into(),
+        version: VERSION,
+        snapshot_id: id.clone(),
+        revision: manifest.revision,
+        manifest_sha256: sha256_hex(&bytes),
+    };
+    state.files.insert(
+        format!("/cc-switch-sync/v3/default/snapshots/{id}/{MANIFEST_FILE}"),
+        bytes,
+    );
+    state
+        .files
+        .insert(head_path.into(), serde_json::to_vec(&head).unwrap());
+    state.head_writes += 1;
 }
 
 fn save(db: &Database, id: &str, name: &str) {
@@ -442,6 +531,118 @@ async fn a_competing_commit_rebases_independent_changes() {
     synchronize(&b, &mut settings, None).await.unwrap();
     assert_eq!(names(&a), ["competitor", "initial", "mine"]);
     assert_eq!(names(&b), ["competitor", "initial", "mine"]);
+}
+
+#[tokio::test]
+#[serial]
+async fn two_clients_publishing_the_same_etag_converge_after_conditional_retry() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings_a = server.settings();
+    let mut settings_b = server.settings();
+    let a = Database::memory().unwrap();
+    let b = Database::memory().unwrap();
+    save(&a, "common", "common");
+    synchronize(&a, &mut settings_a, None).await.unwrap();
+    synchronize(&b, &mut settings_b, None).await.unwrap();
+    save(&a, "a", "a");
+    save(&b, "b", "b");
+    {
+        let mut state = server.state.lock().unwrap();
+        state.head_gate = Some(Arc::new((Mutex::new(0), Condvar::new())));
+        state.head_gate_remaining = 2;
+    }
+    let (result_a, result_b) = tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::join!(
+            synchronize(&a, &mut settings_a, None),
+            synchronize(&b, &mut settings_b, None)
+        )
+    })
+    .await
+    .unwrap();
+    result_a.unwrap();
+    result_b.unwrap();
+    synchronize(&a, &mut settings_a, None).await.unwrap();
+    synchronize(&b, &mut settings_b, None).await.unwrap();
+    assert_eq!(names(&a), ["a", "b", "common"]);
+    assert_eq!(names(&b), ["a", "b", "common"]);
+    assert_eq!(server.state.lock().unwrap().head_writes, 3);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_lost_response_followed_by_another_commit_recovers_through_ancestry() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    let a = Database::memory().unwrap();
+    let successor = Database::memory().unwrap();
+    save(&a, "mine", "mine");
+    save(&successor, "mine", "mine");
+    save(&successor, "successor", "successor");
+    let successor_snapshot = webdav_merge::capture_local(&successor).unwrap();
+    {
+        let mut state = server.state.lock().unwrap();
+        state.lose_head_response = true;
+        state.successor_after_lost_response = Some(successor_snapshot);
+    }
+    synchronize(&a, &mut settings, None).await.unwrap();
+    assert_eq!(names(&a), ["mine", "successor"]);
+    assert_eq!(server.state.lock().unwrap().head_writes, 2);
+    assert!(webdav_merge::load_state(&a, &scope_key(&settings).unwrap())
+        .unwrap()
+        .pending
+        .is_none());
+}
+
+#[tokio::test]
+#[serial]
+async fn corrupted_remote_artifacts_are_rejected_without_changing_local_data() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    let source = Database::memory().unwrap();
+    let destination = Database::memory().unwrap();
+    save(&source, "remote", "remote");
+    save(&destination, "local", "local");
+    synchronize(&source, &mut settings, None).await.unwrap();
+    let head: Head = serde_json::from_slice(&server.head().unwrap()).unwrap();
+    server.state.lock().unwrap().files.insert(
+        format!(
+            "/cc-switch-sync/v3/default/snapshots/{}/config.json",
+            head.snapshot_id
+        ),
+        b"tampered".to_vec(),
+    );
+    assert!(synchronize(&destination, &mut settings, None)
+        .await
+        .is_err());
+    assert_eq!(names(&destination), ["local"]);
+    assert!(
+        webdav_merge::load_state(&destination, &scope_key(&settings).unwrap())
+            .unwrap()
+            .baseline
+            .is_none()
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn explicit_download_restores_local_data_without_changing_the_remote_head() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    let source = Database::memory().unwrap();
+    let destination = Database::memory().unwrap();
+    save(&source, "remote", "remote");
+    save(&destination, "local", "local");
+    synchronize(&source, &mut settings, None).await.unwrap();
+    let before = server.head();
+    overwrite_download(&destination, &mut settings)
+        .await
+        .unwrap();
+    assert_eq!(names(&destination), ["remote"]);
+    assert_eq!(server.head(), before);
 }
 
 #[tokio::test]

@@ -270,6 +270,7 @@ async fn synchronize_mode(
                 remote.as_ref().map(|r| r.etag.as_str()),
             )
             .await;
+            let mut superseded = false;
             match result {
                 Ok(ConditionalPutResult::Written) => {}
                 Ok(ConditionalPutResult::PreconditionFailed) => {
@@ -291,6 +292,9 @@ async fn synchronize_mode(
                     {
                         return Err(error);
                     }
+                    superseded = current
+                        .as_ref()
+                        .is_some_and(|(head, _)| head.snapshot_id != id);
                 }
             }
             webdav_merge::mark_remote_committed(db, &scope, &id)?;
@@ -302,7 +306,7 @@ async fn synchronize_mode(
             changed = true;
             resolution = None;
             persist_success(settings, &head, None);
-            if result.document != target.document && mode == Mode::Merge {
+            if (superseded || result.document != target.document) && mode == Mode::Merge {
                 continue;
             }
             return Ok(json!({ "status": "synced", "applied": applied }));
