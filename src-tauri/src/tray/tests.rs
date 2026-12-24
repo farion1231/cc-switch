@@ -1294,6 +1294,81 @@ fn xai_oauth_card_tray_quota_reads_its_account_cache() {
     );
 }
 
+/// #10958：托盘展开的供应商列表里，每张 Kimi 官方卡显示它自己那个账号查到的额度；
+/// 应用那一行照旧只写已添加几家。
+#[test]
+fn kimi_official_cards_show_their_own_account_quota_in_the_panel_list() {
+    let card = |id: &str, node: serde_json::Value| {
+        let mut row = provider(
+            serde_json::json!({}),
+            serde_json::json!({ "provider": node }),
+        );
+        row.id = id.to_string();
+        (id.to_string(), row)
+    };
+    let official = |key: &str| {
+        serde_json::json!({
+            "type": "kimi",
+            "oauth": { "storage": "file", "key": key }
+        })
+    };
+    let rows: indexmap::IndexMap<String, Provider> = [
+        card("managed:kimi-code", official("oauth/kimi-code")),
+        card("kimi-code-ccs-b", official("oauth/kimi-code-ccs-b")),
+        card(
+            "relay",
+            serde_json::json!({ "type": "kimi", "api_key": "test" }),
+        ),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(
+        tray_usage_source(&AppType::Kimi, &rows["managed:kimi-code"]),
+        Some(TrayUsageSource::KimiAccount(
+            "managed:kimi-code".to_string()
+        ))
+    );
+    assert_eq!(tray_usage_source(&AppType::Kimi, &rows["relay"]), None);
+
+    let mut snapshot = snapshot(
+        AppType::Kimi,
+        TrayMode::Additive,
+        rows.values()
+            .map(|row| provider_entry(&AppType::Kimi, row, &TrayAccountLabels::default()))
+            .collect(),
+    );
+    snapshot.current_id = None;
+    snapshot.added = Some(vec!["managed:kimi-code".to_string()]);
+
+    let cache = UsageCache::new();
+    let quotas = || -> Vec<Option<Vec<String>>> {
+        panel_rows(&cache, &en(), &snapshot, &rows, chrono::Local::now())
+            .1
+            .into_iter()
+            .filter_map(|row| row.provider)
+            .map(|row| {
+                row.quota
+                    .map(|quota| quota.lines.into_iter().map(|line| line.text).collect())
+            })
+            .collect()
+    };
+    assert_eq!(quotas(), vec![None, None, None]);
+
+    cache.put_kimi_account(
+        "managed:kimi-code".to_string(),
+        make_quota("kimi_oauth", true, vec![tier(TIER_FIVE_HOUR, 25.0)]),
+    );
+    let shown = quotas();
+    assert_eq!(shown[0].as_ref().map(Vec::len), Some(1));
+    assert!(shown[0].as_ref().unwrap()[0].contains("75%"), "{shown:?}");
+    assert_eq!(shown[1..], [None, None]);
+    assert_eq!(app_row_title(&en(), &snapshot), "Kimi Code · 1 added");
+
+    // 登录或移除账号后，同一个 id 可能换了人
+    cache.invalidate_kimi_accounts();
+    assert_eq!(quotas(), vec![None, None, None]);
+}
+
 fn codex_oauth_proxy_provider(account_id: Option<&str>, enabled: Option<bool>) -> Provider {
     let mut provider = xai_oauth_provider(None, enabled);
     provider.id = "claude-codex".to_string();
