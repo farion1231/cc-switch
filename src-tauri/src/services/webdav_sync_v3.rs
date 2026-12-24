@@ -123,8 +123,31 @@ async fn synchronize_mode(
     let mut changed = false;
 
     for attempt in 0..MAX_ATTEMPTS {
-        let mut remote = read_remote(settings, &auth).await?;
         let state = webdav_merge::load_state(db, &scope)?;
+        let observed = read_head(settings, &auth).await?;
+        if state.pending.is_none() && mode == Mode::Merge {
+            if let Some((head, etag)) = observed.as_ref() {
+                if state.head.as_deref() == Some(head.snapshot_id.as_str()) {
+                    let local = webdav_merge::capture_local(db)?;
+                    if state.baseline.as_ref() == Some(&local.document) {
+                        let manifest = read_manifest(settings, &auth, head).await?;
+                        validate_download_against_remote_encryption(
+                            &manifest.common,
+                            settings.encryption_key.trim(),
+                        )?;
+                        if manifest.common.encryption.is_some()
+                            == !settings.encryption_key.trim().is_empty()
+                        {
+                            persist_success(settings, head, Some(etag.clone()));
+                            return Ok(
+                                json!({ "status": if changed || applied { "synced" } else { "unchanged" }, "applied": applied }),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let mut remote = read_remote_at_head(settings, &auth, observed).await?;
         if let Some(pending) = state.pending {
             if pending.remote_committed
                 || is_committed(
@@ -132,6 +155,7 @@ async fn synchronize_mode(
                     &auth,
                     remote.as_ref().map(|r| &r.head),
                     &pending.id,
+                    state.head.as_deref(),
                 )
                 .await?
             {
@@ -205,13 +229,18 @@ async fn synchronize_mode(
         if !merged.conflicts.is_empty() {
             return Ok(conflicts(merged));
         }
-        let target = webdav_merge::assemble_snapshot(merged.document, &local, remote_snapshot)?;
-        let publish = remote
-            .as_ref()
-            .is_none_or(|r| r.snapshot.document != target.document)
-            || remote.as_ref().is_some_and(|r| {
-                r.manifest.common.encryption.is_some() != !settings.encryption_key.trim().is_empty()
-            });
+        let target_document = if mode == Mode::Download {
+            remote_snapshot.document.clone()
+        } else {
+            merged.document
+        };
+        let target = webdav_merge::assemble_snapshot(target_document, &local, remote_snapshot)?;
+        let publish = remote.as_ref().is_none_or(|r| {
+            mode != Mode::Download
+                && (r.snapshot.document != target.document
+                    || r.manifest.common.encryption.is_some()
+                        != !settings.encryption_key.trim().is_empty())
+        });
         if !publish
             && local.document == target.document
             && state.baseline.as_ref() == Some(&target.document)
@@ -251,7 +280,14 @@ async fn synchronize_mode(
                 }
                 Err(error) => {
                     let current = read_head(settings, &auth).await?;
-                    if !is_committed(settings, &auth, current.as_ref().map(|(h, _)| h), &id).await?
+                    if !is_committed(
+                        settings,
+                        &auth,
+                        current.as_ref().map(|(h, _)| h),
+                        &id,
+                        remote.as_ref().map(|r| r.head.snapshot_id.as_str()),
+                    )
+                    .await?
                     {
                         return Err(error);
                     }
@@ -465,11 +501,20 @@ async fn read_manifest(
     Ok(manifest)
 }
 
+#[cfg(test)]
 async fn read_remote(
     settings: &WebDavSyncSettings,
     auth: &WebDavAuth,
 ) -> Result<Option<Remote>, AppError> {
-    let Some((head, etag)) = read_head(settings, auth).await? else {
+    read_remote_at_head(settings, auth, read_head(settings, auth).await?).await
+}
+
+async fn read_remote_at_head(
+    settings: &WebDavSyncSettings,
+    auth: &WebDavAuth,
+    observed: Option<(Head, String)>,
+) -> Result<Option<Remote>, AppError> {
+    let Some((head, etag)) = observed else {
         return Ok(None);
     };
     let manifest = read_manifest(settings, auth, &head).await?;
@@ -527,6 +572,7 @@ async fn is_committed(
     auth: &WebDavAuth,
     head: Option<&Head>,
     id: &str,
+    stop_at: Option<&str>,
 ) -> Result<bool, AppError> {
     let mut current = head.cloned();
     for _ in 0..MAX_ANCESTORS {
@@ -535,6 +581,9 @@ async fn is_committed(
         };
         if head.snapshot_id == id {
             return Ok(true);
+        }
+        if stop_at == Some(head.snapshot_id.as_str()) {
+            return Ok(false);
         }
         current = read_manifest(settings, auth, &head).await?.parent;
     }
