@@ -47,6 +47,12 @@ pub async fn get_agy_models(
             crate::services::subscription_agy::CommandExecError::Io(_) => {
                 "Antigravity CLI not found; install agy first".to_string()
             }
+            crate::services::subscription_agy::CommandExecError::AuthRequired => {
+                "Antigravity sign-in required. Sign in again and retry.".to_string()
+            }
+            crate::services::subscription_agy::CommandExecError::Cancelled => {
+                "Antigravity model discovery was cancelled".to_string()
+            }
         })?;
         if !output.status.success() {
             return Err("Antigravity could not list models. Check the API key and endpoint, or sign in with agy for official models.".into());
