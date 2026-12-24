@@ -102,7 +102,7 @@ fn selected_route(doc: &DocumentMut) -> Option<&str> {
 }
 
 /// 编辑器显示的内容。`settings_config` 是这个供应商的行（新增时是空对象）。`provider_id` 用来
-/// 认出正在用的官方卡：它的行里没写的模型字段显示 live 的值，和保存时留着的一致（见
+/// 认出正在用的卡：它的行里没写的模型字段（第三方卡只有推理档位）显示 live 的值，和保存时留着的一致（见
 /// `codex_direct` 的 `kept_model_fields`）；新增时为 `None`。
 pub fn view(
     state: &AppState,
@@ -353,8 +353,8 @@ impl Origin {
 ///
 /// 从 live 带进来的独有字段不归这个供应商：用户没动就不收进行、也不写（否则切走时会把
 /// 用户自己的设置删掉，打开编辑器之后客户端改的值也会被盖回去），用户删了就从 live 删。
-/// 哪些是从 live 带进来的见 [`Origin`]。正在用的官方卡显示的模型字段（用户在 Codex 里选的，
-/// 行里没有）同样处理。
+/// 哪些是从 live 带进来的见 [`Origin`]。正在用的卡显示的模型字段（用户在 Codex 里选的，行里没有）
+/// 同样处理。
 pub(crate) fn plan_save(
     stored_row: Option<&Value>,
     edited: &Value,

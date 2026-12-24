@@ -69,6 +69,12 @@ pub(crate) fn model_field_paths() -> impl Iterator<Item = Vec<String>> {
     top.chain(nested)
 }
 
+/// [`model_field_paths`] 里的推理档位（其余是模型名）。
+pub(crate) fn is_effort_field(path: &[String]) -> bool {
+    path.last()
+        .is_some_and(|key| key.ends_with("reasoning_effort"))
+}
+
 fn is_built_in_id(id: &str) -> bool {
     BUILT_IN_IDS.contains(&id)
 }
@@ -604,7 +610,7 @@ pub struct CodexConfigPatch {
     pub exclusive: Vec<(String, TomlValue)>,
     /// 上一家带进来的独有字段：live 里的值还相同才删。
     pub outgoing: Vec<(String, TomlValue)>,
-    /// 不清的模型字段：重写正在用的官方卡时，行里没写的留着 live 的值。
+    /// 不清的模型字段：重写正在用的同一张卡时，行里没写的留着 live 的值。
     pub keep: Vec<Vec<String>>,
     pub route: RouteWrite,
     /// 生成了模型目录：行里没有自己的指针时，`model_catalog_json` 写成 CC Switch 的目录。

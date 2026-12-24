@@ -3951,6 +3951,136 @@ fn saving_the_current_codex_official_card_keeps_the_model_picked_in_codex() {
     assert!(!read_live().contains("gpt-6.3"), "{}", read_live());
 }
 
+/// 第三方卡的行里没写推理档位时，`/model` 选的档位同样不因保存而丢；模型名照旧只看行。
+#[test]
+fn saving_the_current_codex_third_party_card_keeps_the_effort_picked_in_codex() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    let config = |url: &str| {
+        format!("model_provider = \"custom\"\nmodel = \"glm-5.4\"\n\n[model_providers.custom]\nname = \"relay\"\nbase_url = \"{url}\"\nwire_api = \"responses\"\n")
+    };
+    let mut initial_config = MultiAppConfig::default();
+    {
+        let manager = initial_config
+            .get_manager_mut(&AppType::Codex)
+            .expect("codex manager");
+        manager.current = "relay-b".to_string();
+        for id in ["relay-a", "relay-b"] {
+            let mut provider = Provider::with_id(
+                id.to_string(),
+                id.to_string(),
+                json!({
+                    "auth": { "OPENAI_API_KEY": format!("sk-{id}") },
+                    "config": config(&format!("https://{id}.example.com/v1")),
+                }),
+                None,
+            );
+            provider.category = Some("custom".to_string());
+            manager.providers.insert(id.to_string(), provider);
+        }
+    }
+    let state = create_test_state_with_config(&initial_config).expect("create test state");
+    let path = cc_switch_lib::get_codex_config_path();
+    let read_live = || std::fs::read_to_string(&path).expect("read config.toml");
+    let row = |id: &str| {
+        state
+            .db
+            .get_provider_by_id(id, &AppType::Codex)
+            .expect("read provider")
+            .expect("provider exists")
+    };
+    let open = |id: &str| {
+        let row = row(id);
+        ProviderService::editor_view_with_meta(
+            &state,
+            AppType::Codex,
+            &row.settings_config,
+            Some("custom"),
+            Some(id),
+            row.meta.as_ref(),
+        )
+        .expect("editor view")
+        .settings
+    };
+    let save = |id: &str, base: &serde_json::Value, config: &str| {
+        let mut provider = row(id);
+        provider.settings_config = base.clone();
+        provider.settings_config["config"] = json!(config);
+        ProviderService::update_from_editor(
+            &state,
+            AppType::Codex,
+            None,
+            provider,
+            Some(editor_save(base, "refuse")),
+        )
+        .expect("save");
+    };
+    let pick = || {
+        let picked = format!(
+            "model_reasoning_effort = \"xhigh\"\nplan_mode_reasoning_effort = \"high\"\nreview_model = \"glm-old\"\n{}",
+            read_live()
+        );
+        std::fs::write(&path, picked).expect("pick in codex");
+    };
+
+    ProviderService::switch(&state, AppType::Codex, "relay-a").expect("switch");
+    assert!(!read_live().contains("reasoning_effort"));
+    pick();
+
+    // 编辑器显示档位、不显示行里没有的模型名；没在用的卡都不显示。
+    let base = open("relay-a");
+    let shown = base["config"].as_str().unwrap().to_string();
+    assert!(
+        shown.contains("model_reasoning_effort = \"xhigh\""),
+        "{shown}"
+    );
+    assert!(!shown.contains("glm-old"), "{shown}");
+    assert!(!open("relay-b")["config"]
+        .as_str()
+        .unwrap()
+        .contains("xhigh"));
+
+    // 改地址：档位留着、不收进行，行里没写的模型名照旧清掉。
+    save(
+        "relay-a",
+        &base,
+        &shown.replace("relay-a.example.com", "new.example.com"),
+    );
+    let live = read_live();
+    assert!(live.contains("https://new.example.com/v1"), "{live}");
+    assert!(
+        live.contains("model_reasoning_effort = \"xhigh\""),
+        "{live}"
+    );
+    assert!(
+        live.contains("plan_mode_reasoning_effort = \"high\""),
+        "{live}"
+    );
+    assert!(!live.contains("glm-old"), "{live}");
+    let stored = row("relay-a").settings_config["config"].to_string();
+    assert!(!stored.contains("reasoning_effort"), "{stored}");
+
+    // 改了就存进行，删了就从 live 删。
+    let base = open("relay-a");
+    let edited = base["config"]
+        .as_str()
+        .unwrap()
+        .replace("\"xhigh\"", "\"low\"")
+        .replace("plan_mode_reasoning_effort = \"high\"\n", "");
+    save("relay-a", &base, &edited);
+    let live = read_live();
+    assert!(live.contains("model_reasoning_effort = \"low\""), "{live}");
+    assert!(!live.contains("plan_mode_reasoning_effort"), "{live}");
+    let stored = row("relay-a").settings_config["config"].to_string();
+    assert!(stored.contains("model_reasoning_effort"), "{stored}");
+
+    // 切到另一家照旧清空。
+    ProviderService::switch(&state, AppType::Codex, "relay-b").expect("switch");
+    assert!(!read_live().contains("reasoning_effort"), "{}", read_live());
+}
+
 #[test]
 fn omp_edit_save_keeps_every_byte_outside_the_edited_entry() {
     use cc_switch_lib::update_settings;
