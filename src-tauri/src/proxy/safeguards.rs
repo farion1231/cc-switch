@@ -1104,6 +1104,93 @@ mod tests {
         }
     }
 
+    struct CapturedRequest {
+        request_line: String,
+        headers: HashMap<String, String>,
+        body: Value,
+    }
+
+    fn spawn_mock_upstream(
+        response_body: Value,
+    ) -> (String, std::thread::JoinHandle<CapturedRequest>) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock upstream");
+        let addr = listener.local_addr().expect("mock upstream address");
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept request");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .expect("set read timeout");
+            let mut raw = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let header_end = loop {
+                let read = stream.read(&mut chunk).expect("read request");
+                if read == 0 {
+                    panic!("connection closed before headers");
+                }
+                raw.extend_from_slice(&chunk[..read]);
+                if let Some(pos) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+            };
+            let header_text = String::from_utf8_lossy(&raw[..header_end]).to_string();
+            let content_length = header_text
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            while raw.len() < header_end + content_length {
+                let read = stream.read(&mut chunk).expect("read request body");
+                if read == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&chunk[..read]);
+            }
+            let body = serde_json::from_slice(&raw[header_end..header_end + content_length])
+                .expect("json request body");
+            let mut lines = header_text.lines();
+            let request_line = lines.next().unwrap_or_default().to_string();
+            let headers = lines
+                .filter_map(|line| line.split_once(':'))
+                .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_string()))
+                .collect();
+
+            let response_text = serde_json::to_string(&response_body).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                response_text.len(),
+                response_text
+            )
+            .expect("write response");
+            stream.flush().expect("flush response");
+
+            CapturedRequest {
+                request_line,
+                headers,
+                body,
+            }
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    fn classifier_config(model: &str) -> SafeguardsClassifierSettings {
+        SafeguardsClassifierSettings {
+            provider_id: "provider-1".to_string(),
+            model: model.to_string(),
+            api_format: None,
+            timeout_secs: Some(10),
+            transcript_chars: None,
+            prompt: None,
+        }
+    }
+
     #[test]
     fn classifier_api_format_override_changes_effective_provider() {
         use crate::provider::ProviderMeta;
@@ -1197,6 +1284,202 @@ mod tests {
             ),
             "https://gw.example.com/custom/classify"
         );
+    }
+
+    #[tokio::test]
+    async fn classify_sends_anthropic_request_with_provider_settings() {
+        use crate::provider::{LocalProxyRequestOverrides, ProviderMeta};
+
+        let (base_url, server) = spawn_mock_upstream(json!({
+            "content": [{
+                "type": "text",
+                "text": "{\"verdicts\":[{\"id\":\"toolu_1\",\"flagged\":false}]}"
+            }]
+        }));
+        let mut overrides = LocalProxyRequestOverrides {
+            headers: HashMap::new(),
+            body: Some(json!({ "temperature": 0.25 })),
+        };
+        overrides
+            .headers
+            .insert("x-provider-header".to_string(), "enabled".to_string());
+        let mut provider = Provider::with_id(
+            "provider-1".to_string(),
+            "Provider 1".to_string(),
+            json!({
+                "env": {
+                    "ANTHROPIC_BASE_URL": base_url,
+                    "ANTHROPIC_API_KEY": "provider-key"
+                }
+            }),
+            None,
+        );
+        provider.meta = Some(ProviderMeta {
+            api_format: Some("anthropic".to_string()),
+            custom_user_agent: Some("MyClient/1.0".to_string()),
+            local_proxy_request_overrides: Some(overrides),
+            ..Default::default()
+        });
+
+        let mut client_headers = axum::http::HeaderMap::new();
+        client_headers.insert("host", http::HeaderValue::from_static("127.0.0.1:15721"));
+        client_headers.insert(
+            "user-agent",
+            http::HeaderValue::from_static("claude-cli/2.1.358 (external, cli)"),
+        );
+        client_headers.insert("x-app", http::HeaderValue::from_static("cli"));
+        client_headers.insert(
+            "anthropic-version",
+            http::HeaderValue::from_static("2023-06-01"),
+        );
+        client_headers.insert(
+            "anthropic-beta",
+            http::HeaderValue::from_str(&format!("claude-code-20250219,{SAFEGUARDS_BETA}"))
+                .unwrap(),
+        );
+        client_headers.insert("x-api-key", http::HeaderValue::from_static("local-secret"));
+        let request = request_with_headers(client_headers);
+
+        let verdicts = classify(
+            &classifier_config("classifier-model"),
+            &provider,
+            &request,
+            &[tool_use("toolu_1", "Bash", json!({ "command": "echo ok" }))],
+        )
+        .await
+        .expect("classifier call");
+        assert!(!verdicts["toolu_1"].flagged);
+        assert!(verdicts["toolu_1"].explanation.is_none());
+
+        let captured = server.join().expect("mock upstream thread");
+        assert!(
+            captured.request_line.starts_with("POST /v1/messages "),
+            "{}",
+            captured.request_line
+        );
+        assert_eq!(
+            captured.headers.get("x-api-key").map(String::as_str),
+            Some("provider-key")
+        );
+        assert!(!captured
+            .headers
+            .values()
+            .any(|value| value.contains("local-secret")));
+        assert_eq!(
+            captured.headers.get("user-agent").map(String::as_str),
+            Some("MyClient/1.0")
+        );
+        assert_eq!(
+            captured.headers.get("x-app").map(String::as_str),
+            Some("cli")
+        );
+        assert_eq!(
+            captured
+                .headers
+                .get("anthropic-version")
+                .map(String::as_str),
+            Some("2023-06-01")
+        );
+        assert_eq!(
+            captured.headers.get("anthropic-beta").map(String::as_str),
+            Some("claude-code-20250219")
+        );
+        assert_eq!(
+            captured
+                .headers
+                .get("x-provider-header")
+                .map(String::as_str),
+            Some("enabled")
+        );
+        assert_eq!(
+            captured.headers.get("accept").map(String::as_str),
+            Some("application/json")
+        );
+        assert_eq!(
+            captured.headers.get("content-type").map(String::as_str),
+            Some("application/json")
+        );
+        assert_eq!(
+            captured.headers.get("accept-encoding").map(String::as_str),
+            Some("identity")
+        );
+        assert_eq!(captured.body["model"], "classifier-model");
+        assert_eq!(captured.body["temperature"], 0.25);
+        assert_eq!(captured.body["max_tokens"], CLASSIFIER_MAX_TOKENS);
+        assert!(captured
+            .body
+            .to_string()
+            .contains("server-side safety classifier"));
+        assert!(captured.body.to_string().contains("toolu_1"));
+    }
+
+    #[tokio::test]
+    async fn classify_follows_provider_openai_chat_format() {
+        use crate::provider::ProviderMeta;
+
+        let (base_url, server) = spawn_mock_upstream(json!({
+            "choices": [{
+                "message": {
+                    "content": "{\"verdicts\":[{\"id\":\"toolu_1\",\"flagged\":true,\"explanation\":\"risky\"}]}"
+                }
+            }]
+        }));
+        let mut provider = Provider::with_id(
+            "provider-1".to_string(),
+            "Provider 1".to_string(),
+            json!({
+                "env": {
+                    "ANTHROPIC_BASE_URL": base_url,
+                    "ANTHROPIC_API_KEY": "provider-key"
+                }
+            }),
+            None,
+        );
+        provider.meta = Some(ProviderMeta {
+            api_format: Some("openai_chat".to_string()),
+            ..Default::default()
+        });
+
+        let mut client_headers = axum::http::HeaderMap::new();
+        client_headers.insert("x-api-key", http::HeaderValue::from_static("local-secret"));
+        client_headers.insert(
+            "anthropic-beta",
+            http::HeaderValue::from_static("claude-code-20250219"),
+        );
+        let request = request_with_headers(client_headers);
+
+        let verdicts = classify(
+            &classifier_config("classifier-model"),
+            &provider,
+            &request,
+            &[tool_use(
+                "toolu_1",
+                "Bash",
+                json!({ "command": "rm -rf /" }),
+            )],
+        )
+        .await
+        .expect("classifier call");
+        assert!(verdicts["toolu_1"].flagged);
+        assert_eq!(verdicts["toolu_1"].explanation.as_deref(), Some("risky"));
+
+        let captured = server.join().expect("mock upstream thread");
+        assert!(
+            captured
+                .request_line
+                .starts_with("POST /v1/chat/completions "),
+            "{}",
+            captured.request_line
+        );
+        assert_eq!(
+            captured.headers.get("authorization").map(String::as_str),
+            Some("Bearer provider-key")
+        );
+        assert!(captured.headers.get("x-api-key").is_none());
+        assert!(captured.headers.get("anthropic-version").is_none());
+        assert!(captured.headers.get("anthropic-beta").is_none());
+        assert_eq!(captured.body["model"], "classifier-model");
+        assert!(captured.body.to_string().contains("toolu_1"));
     }
 
     #[test]
