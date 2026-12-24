@@ -565,6 +565,9 @@ pub fn run() {
             if window.label() == tray_panel::PANEL_LABEL {
                 return;
             }
+            if matches!(event, tauri::WindowEvent::Focused(true)) && window.label() == "main" {
+                crate::services::auto_sync::request_sync::<crate::services::webdav_auto_sync::WebDavAutoSync>("foreground");
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 log::info!("收到窗口关闭请求: label={}", window.label());
                 // 数据库版本过新的恢复模式下没有托盘可唤回，关闭即退出，避免应用隐身后台
@@ -1798,6 +1801,7 @@ pub fn run() {
             // theirs: config import/export and dialogs
             commands::export_config_to_file,
             commands::import_config_from_file,
+            commands::webdav_synchronize,
             commands::webdav_test_connection,
             commands::webdav_sync_upload,
             commands::webdav_sync_download,

@@ -811,7 +811,7 @@
       "remoteRoot": "원격 루트 디렉터리",
       "profile": "동기화 프로필 이름",
       "autoSync": "자동 동기화",
-      "autoSyncHint": "켜면 데이터베이스가 변경될 때마다 WebDAV에 자동으로 업로드합니다.",
+      "autoSyncHint": "로컬 변경 후 양방향 동기화하고 매분 원격 및 Skills 파일을 확인합니다.",
       "encryptionKey": "클라우드 데이터 암호화 키",
       "encryptionKeyHint": "동기화 데이터는 업로드 전에 암호화됩니다. 키를 비워 두면 데이터가 원격 저장소에 평문으로 저장됩니다.",
       "encryptionKeyPlaceholder": "암호화 키 입력 (선택 사항)",
@@ -825,12 +825,12 @@
       "save": "설정 저장",
       "saving": "저장 중...",
       "saveFailed": "설정 저장 실패: {{error}}",
-      "upload": "클라우드에 업로드",
+      "upload": "원격 덮어쓰기",
       "uploading": "업로드 중...",
       "uploadSuccess": "WebDAV에 업로드됨",
       "uploadFailed": "업로드 실패: {{error}}",
       "autoSyncFailedToast": "자동 동기화 실패: {{error}}",
-      "download": "클라우드에서 다운로드",
+      "download": "로컬 덮어쓰기",
       "downloading": "다운로드 중...",
       "downloadSuccess": "WebDAV에서 다운로드해 복원했습니다.",
       "downloadFailed": "다운로드 실패: {{error}}",
@@ -894,6 +894,19 @@
         "title": "WebDAV 설정 지우기",
         "message": "이 기기에 저장된 WebDAV 서버 URL, 계정, 비밀번호 및 원격 루트 디렉터리 설정을 삭제하고 자동 동기화를 중지합니다. 서버에 이미 업로드된 데이터는 삭제되지 않습니다.",
         "confirm": "지우기"
+      },
+      "synchronize": "지금 동기화",
+      "synchronizing": "확인 및 병합 중…",
+      "synchronizeSuccess": "동기화 완료",
+      "synchronizeFailed": "동기화 실패 {{error}}",
+      "mergeHint": "설정과 Skills의 독립적인 변경을 자동으로 병합합니다. 덮어쓰기 업로드와 다운로드는 데이터를 교체합니다.",
+      "conflicts": {
+        "title": "동기화 충돌 해결",
+        "description": "양쪽에서 같은 내용을 변경했습니다. 삭제 작업을 포함하여 항목별로 유지할 상태를 선택하세요. 다른 변경은 자동으로 병합됩니다.",
+        "local": "로컬 유지",
+        "remote": "원격 유지",
+        "apply": "선택 적용 및 동기화",
+        "notice": "WebDAV 동기화에 충돌이 있습니다. 동기화 설정에서 지금 동기화를 선택하세요."
       }
     },
     "syncType": {

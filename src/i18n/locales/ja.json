@@ -811,7 +811,7 @@
       "remoteRoot": "リモートルートディレクトリ",
       "profile": "同期プロファイル名",
       "autoSync": "自動同期",
-      "autoSyncHint": "有効にすると、データベース変更のたびに WebDAV へ自動アップロードします。",
+      "autoSyncHint": "ローカルの変更後に双方向同期し、毎分リモートと Skills ファイルを確認します。",
       "encryptionKey": "クラウドデータ暗号化キー",
       "encryptionKeyHint": "アップロード前に同期データを暗号化（空欄で無効）",
       "encryptionKeyPlaceholder": "暗号化キーを入力（任意）",
@@ -825,12 +825,12 @@
       "save": "設定を保存",
       "saving": "保存中...",
       "saveFailed": "設定の保存に失敗しました：{{error}}",
-      "upload": "クラウドにアップロード",
+      "upload": "リモートを上書き",
       "uploading": "アップロード中...",
       "uploadSuccess": "WebDAV にアップロードしました",
       "uploadFailed": "アップロードに失敗しました：{{error}}",
       "autoSyncFailedToast": "自動同期に失敗しました：{{error}}",
-      "download": "クラウドからダウンロード",
+      "download": "ローカルを上書き",
       "downloading": "ダウンロード中...",
       "downloadSuccess": "WebDAV からダウンロード・復元しました",
       "downloadFailed": "ダウンロードに失敗しました：{{error}}",
@@ -894,6 +894,19 @@
         "plaintextDowngradeWarning": "リモートの同期データは現在暗号化されていますが、この端末には暗号化キーが設定されていません。続行すると平文で上書きされます。",
         "plaintextDowngradeCheckbox": "理解したうえで、暗号化されたリモートデータを平文で上書きする",
         "confirm": "アップロードを実行"
+      },
+      "synchronize": "今すぐ同期",
+      "synchronizing": "確認してマージ中…",
+      "synchronizeSuccess": "同期が完了しました",
+      "synchronizeFailed": "同期に失敗しました {{error}}",
+      "mergeHint": "設定と Skills の独立した変更を自動でマージします。上書きアップロードとダウンロードはデータを置き換えます。",
+      "conflicts": {
+        "title": "同期の競合を解決",
+        "description": "両端で同じ内容が変更されました。削除を含め、項目ごとに保持する側の状態を選んでください。その他の変更は自動でマージされます。",
+        "local": "ローカルを保持",
+        "remote": "リモートを保持",
+        "apply": "選択を適用して同期",
+        "notice": "WebDAV 同期に競合があります。同期設定で今すぐ同期を選択してください。"
       }
     },
     "syncType": {

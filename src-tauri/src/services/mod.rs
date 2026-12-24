@@ -47,13 +47,16 @@ pub mod subscription;
 pub mod subscription_agy;
 pub mod subscription_grok;
 pub mod sync_crypto;
+pub(crate) mod sync_projection;
 pub mod sync_protocol;
 pub mod usage_cache;
 pub(crate) mod usage_http;
 pub mod usage_stats;
 pub mod webdav;
 pub mod webdav_auto_sync;
+pub(crate) mod webdav_merge;
 pub mod webdav_sync;
+pub(crate) mod webdav_sync_v3;
 
 pub use config::ConfigService;
 pub use mcp::McpService;

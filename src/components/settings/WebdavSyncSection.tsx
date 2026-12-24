@@ -10,6 +10,7 @@ import {
   Info,
   AlertTriangle,
   Trash2,
+  RefreshCw,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -40,6 +41,8 @@ import type {
   RemoteSnapshotInfo,
   S3SyncSettings,
   WebDavSyncSettings,
+  WebDavConflictResolution,
+  WebDavMergeResult,
 } from "@/types";
 
 // ─── WebDAV service presets ─────────────────────────────────
@@ -199,6 +202,7 @@ type ActionState =
   | "idle"
   | "testing"
   | "saving"
+  | "synchronizing"
   | "uploading"
   | "downloading"
   | "fetching_remote"
@@ -266,6 +270,13 @@ export function WebdavSyncSection({
   const s3PresetLabelId = useId();
   const queryClient = useQueryClient();
   const [actionState, setActionState] = useState<ActionState>("idle");
+  const [conflicts, setConflicts] = useState<Extract<
+    WebDavMergeResult,
+    { status: "conflicts" }
+  > | null>(null);
+  const [conflictChoices, setConflictChoices] = useState<
+    WebDavConflictResolution["choices"]
+  >({});
   const [dirty, setDirty] = useState(false);
   const [passwordTouched, setPasswordTouched] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
@@ -773,8 +784,9 @@ export function WebdavSyncSection({
     closeDialog();
     setActionState("downloading");
     try {
-      await settingsApi.webdavSyncDownload();
-      toast.success(t("settings.webdavSync.downloadSuccess"));
+      const result = await settingsApi.webdavSyncDownload();
+      if (result.warning) toast.warning(result.warning);
+      else toast.success(t("settings.webdavSync.downloadSuccess"));
       await queryClient.invalidateQueries();
     } catch (error) {
       toast.error(
@@ -786,6 +798,38 @@ export function WebdavSyncSection({
       setActionState("idle");
     }
   }, [closeDialog, dirty, queryClient, t]);
+
+  const handleSynchronize = useCallback(
+    async (resolution?: WebDavConflictResolution) => {
+      if (dirty) {
+        toast.error(t("settings.webdavSync.unsavedChanges"));
+        return;
+      }
+      setActionState("synchronizing");
+      try {
+        const result = await settingsApi.webdavSynchronize(resolution);
+        if (result.status === "conflicts") {
+          setConflicts(result);
+          setConflictChoices({});
+          return;
+        }
+        setConflicts(null);
+        setConflictChoices({});
+        if (result.warning) toast.warning(result.warning);
+        else toast.success(t("settings.webdavSync.synchronizeSuccess"));
+        await queryClient.invalidateQueries();
+      } catch (error) {
+        toast.error(
+          t("settings.webdavSync.synchronizeFailed", {
+            error: (error as Error)?.message ?? String(error),
+          }),
+        );
+      } finally {
+        setActionState("idle");
+      }
+    },
+    [dirty, queryClient, t],
+  );
 
   // ─── S3 helpers ────────────────────────────────────────────
 
@@ -1451,6 +1495,18 @@ export function WebdavSyncSection({
             <ActionButton
               type="button"
               size="sm"
+              onClick={() => void handleSynchronize()}
+              disabled={!hasSavedConfig}
+              actionState={actionState}
+              targetState="synchronizing"
+              icon={RefreshCw}
+              activeLabel={t("settings.webdavSync.synchronizing")}
+              idleLabel={t("settings.webdavSync.synchronize")}
+            />
+            <ActionButton
+              type="button"
+              variant="secondary"
+              size="sm"
               onClick={handleUploadClick}
               disabled={!hasSavedConfig}
               actionState={actionState}
@@ -1482,6 +1538,9 @@ export function WebdavSyncSection({
               idleLabel={t("settings.webdavSync.download")}
             />
           </div>
+          <p className="text-xs text-fg-2">
+            {t("settings.webdavSync.mergeHint")}
+          </p>
           {!hasSavedConfig && (
             <p className="text-xs text-fg-2">
               {t("settings.webdavSync.saveBeforeSync")}
@@ -1489,6 +1548,92 @@ export function WebdavSyncSection({
           )}
         </div>
       )}
+
+      <Dialog
+        open={!!conflicts}
+        onOpenChange={(open) => {
+          if (!open && actionState === "idle") setConflicts(null);
+        }}
+      >
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>
+              {t("settings.webdavSync.conflicts.title")}
+            </DialogTitle>
+            <DialogDescription>
+              {t("settings.webdavSync.conflicts.description")}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-80 space-y-3 overflow-y-auto">
+            {conflicts?.conflicts.map((conflict) => (
+              <fieldset
+                key={conflict.id}
+                className="space-y-2 rounded border border-border p-3"
+                disabled={actionState !== "idle"}
+              >
+                <legend className="break-all text-sm">
+                  {conflict.entity}
+                  {conflict.field ? ` / ${conflict.field}` : ""}
+                </legend>
+                <div className="flex flex-wrap gap-2">
+                  {(["local", "remote"] as const).map((choice) => (
+                    <Button
+                      key={choice}
+                      type="button"
+                      size="sm"
+                      variant={
+                        conflictChoices[conflict.id] === choice
+                          ? "default"
+                          : "secondary"
+                      }
+                      aria-pressed={conflictChoices[conflict.id] === choice}
+                      onClick={() =>
+                        setConflictChoices((current) => ({
+                          ...current,
+                          [conflict.id]: choice,
+                        }))
+                      }
+                    >
+                      {t(`settings.webdavSync.conflicts.${choice}`)}
+                      {conflict.kind === `${choice}_deleted` && (
+                        <span> · {t("common.delete")}</span>
+                      )}
+                    </Button>
+                  ))}
+                </div>
+              </fieldset>
+            ))}
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={actionState !== "idle"}
+              onClick={() => setConflicts(null)}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="button"
+              disabled={
+                actionState !== "idle" ||
+                !conflicts?.conflicts.every(
+                  (conflict) => conflictChoices[conflict.id],
+                )
+              }
+              onClick={() => {
+                if (conflicts)
+                  void handleSynchronize({
+                    token: conflicts.token,
+                    choices: conflictChoices,
+                  });
+              }}
+            >
+              {t("settings.webdavSync.conflicts.apply")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ─── S3 form ──────────────────────────────────────── */}
       {syncType === "s3" && (
