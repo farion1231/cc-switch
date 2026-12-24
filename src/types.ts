@@ -383,7 +383,23 @@ export interface S3SyncSettings {
   status?: WebDavSyncStatus;
 }
 
-export type RemoteSnapshotLayout = "current" | "legacy";
+export type RemoteSnapshotLayout = "current" | "legacy" | "v3";
+
+export interface WebDavConflictResolution {
+  token: string;
+  choices: Record<string, "local" | "remote">;
+}
+
+export interface WebDavSyncConflict {
+  id: string;
+  entity: string;
+  field?: string;
+  kind: string;
+}
+
+export type WebDavMergeResult =
+  | { status: "synced" | "unchanged"; applied: boolean; warning?: string }
+  | { status: "conflicts"; token: string; conflicts: WebDavSyncConflict[] };
 
 export type RemoteEncryptionStatus =
   | "none"

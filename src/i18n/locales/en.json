@@ -811,7 +811,7 @@
       "remoteRoot": "Remote Root Directory",
       "profile": "Sync Profile Name",
       "autoSync": "Auto Sync",
-      "autoSyncHint": "When enabled, each database change triggers an automatic WebDAV upload.",
+      "autoSyncHint": "Sync both ways after local changes and check the remote and Skills files every minute.",
       "encryptionKey": "Cloud Data Encryption Key",
       "encryptionKeyHint": "Encrypts synced cloud data; leave empty to disable",
       "encryptionKeyPlaceholder": "Enter encryption key (optional)",
@@ -825,12 +825,12 @@
       "save": "Save Config",
       "saving": "Saving...",
       "saveFailed": "Failed to save config: {{error}}",
-      "upload": "Upload to Cloud",
+      "upload": "Overwrite remote",
       "uploading": "Uploading...",
       "uploadSuccess": "Uploaded to WebDAV",
       "uploadFailed": "Upload failed: {{error}}",
       "autoSyncFailedToast": "Auto sync failed: {{error}}",
-      "download": "Download from Cloud",
+      "download": "Overwrite local",
       "downloading": "Downloading...",
       "downloadSuccess": "Downloaded and restored from WebDAV",
       "downloadFailed": "Download failed: {{error}}",
@@ -894,6 +894,19 @@
         "plaintextDowngradeWarning": "Remote sync data is currently encrypted, but no encryption key is set on this device. Uploading now will overwrite it with unencrypted plaintext.",
         "plaintextDowngradeCheckbox": "I understand and want to overwrite the encrypted remote data with plaintext",
         "confirm": "Confirm Upload"
+      },
+      "synchronize": "Sync now",
+      "synchronizing": "Checking and merging…",
+      "synchronizeSuccess": "Sync complete",
+      "synchronizeFailed": "Sync failed {{error}}",
+      "mergeHint": "Independent configuration and Skills changes merge automatically. Overwrite upload and download explicitly replace data.",
+      "conflicts": {
+        "title": "Resolve sync conflicts",
+        "description": "Both devices changed the same content. Choose each state to keep, including any deletion on that side. Other changes merge automatically.",
+        "local": "Keep local",
+        "remote": "Keep remote",
+        "apply": "Apply choices and sync",
+        "notice": "WebDAV sync has conflicts. Open sync settings and select Sync now."
       }
     },
     "syncType": {

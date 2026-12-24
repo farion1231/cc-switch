@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::mpsc::{channel, Receiver, Sender};
 
@@ -28,6 +28,7 @@ pub(crate) trait AutoSyncBackend: Send + Sync + 'static {
     const NAME: &'static str;
     /// Event the frontend listens to for auto sync results.
     const STATUS_EVENT: &'static str;
+    const POLL_INTERVAL: Option<Duration> = None;
 
     fn state() -> &'static AutoSyncState;
     fn load() -> Option<Self::Settings>;
@@ -112,16 +113,19 @@ fn emit_auto_sync_status_updated<B: AutoSyncBackend, R: Runtime>(
     app: &AppHandle<R>,
     status: &str,
     error: Option<&str>,
+    applied: bool,
 ) {
     let payload = match error {
         Some(message) => json!({
             "source": "auto",
             "status": status,
             "error": message,
+            "applied": applied,
         }),
         None => json!({
             "source": "auto",
             "status": status,
+            "applied": applied,
         }),
     };
 
@@ -147,7 +151,27 @@ async fn run_auto_sync_upload<B: AutoSyncBackend, R: Runtime>(
         let Some(mut sync_settings) = load_if_auto_sync::<B>() else {
             return Ok(None);
         };
-        let result = B::upload(db, &mut sync_settings).await;
+        let mut result = B::upload(db, &mut sync_settings).await;
+        if let Ok(value) = result.as_mut() {
+            if value.get("applied").and_then(Value::as_bool) == Some(true) {
+                if let Some(state) = app.try_state::<crate::store::AppState>() {
+                    let state = state.inner().clone();
+                    let projection = tauri::async_runtime::spawn_blocking(move || {
+                        super::sync_projection::run_post_import_sync(&state)
+                    })
+                    .await;
+                    let warning = match projection {
+                        Ok(Ok(())) => None,
+                        Ok(Err(error)) => Some(error.to_string()),
+                        Err(error) => Some(error.to_string()),
+                    };
+                    if let Some(warning) = warning {
+                        log::warn!("[{}] post-sync projection failed: {warning}", B::NAME);
+                        value["warning"] = Value::String(warning);
+                    }
+                }
+            }
+        }
         Ok(Some((sync_settings, result)))
     })
     .await?;
@@ -155,13 +179,27 @@ async fn run_auto_sync_upload<B: AutoSyncBackend, R: Runtime>(
         return Ok(());
     };
     match result {
-        Ok(_) => {
-            emit_auto_sync_status_updated::<B, R>(app, "success", None);
+        Ok(value) => {
+            let status = if value.get("status").and_then(Value::as_str) == Some("conflicts") {
+                "conflicts"
+            } else {
+                "success"
+            };
+            let applied = value
+                .get("applied")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            emit_auto_sync_status_updated::<B, R>(
+                app,
+                status,
+                value.get("warning").and_then(Value::as_str),
+                applied,
+            );
             Ok(())
         }
         Err(err) => {
             persist_auto_sync_error::<B>(&mut sync_settings, &err);
-            emit_auto_sync_status_updated::<B, R>(app, "error", Some(&err.to_string()));
+            emit_auto_sync_status_updated::<B, R>(app, "error", Some(&err.to_string()), false);
             Err(err)
         }
     }
@@ -174,10 +212,14 @@ pub fn notify_db_changed<B: AutoSyncBackend>(table: &str) {
     if !should_trigger_auto_sync_for_table(table) {
         return;
     }
+    request_sync::<B>(table);
+}
+
+pub(crate) fn request_sync<B: AutoSyncBackend>(reason: &str) {
     let Some(tx) = B::state().tx.get() else {
         return;
     };
-    let _ = enqueue_change_signal(tx, table);
+    let _ = enqueue_change_signal(tx, reason);
 }
 
 pub fn start_worker<B: AutoSyncBackend>(db: Arc<Database>, app: AppHandle) {
@@ -190,6 +232,9 @@ pub fn start_worker<B: AutoSyncBackend>(db: Arc<Database>, app: AppHandle) {
     if B::state().tx.set(tx).is_err() {
         return;
     }
+    if B::POLL_INTERVAL.is_some() {
+        request_sync::<B>("startup");
+    }
 
     tauri::async_runtime::spawn(async move {
         run_worker_loop::<B, _>(db, rx, app).await;
@@ -201,7 +246,17 @@ async fn run_worker_loop<B: AutoSyncBackend, R: Runtime>(
     mut rx: Receiver<String>,
     app: AppHandle<R>,
 ) {
-    while let Some(first_table) = rx.recv().await {
+    let mut poll = tokio::time::interval(B::POLL_INTERVAL.unwrap_or(Duration::from_secs(60)));
+    poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    poll.tick().await;
+    loop {
+        let first_table = tokio::select! {
+            message = rx.recv() => match message {
+                Some(message) => message,
+                None => return,
+            },
+            _ = poll.tick(), if B::POLL_INTERVAL.is_some() => "poll".to_string(),
+        };
         let started_at = Instant::now();
         let mut merged_count = 1usize;
 
@@ -245,6 +300,62 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
     use tokio::sync::mpsc::channel;
+
+    struct PollingBackend;
+    static POLLING_STATE: super::AutoSyncState = super::AutoSyncState::new();
+    static POLLING_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    impl AutoSyncBackend for PollingBackend {
+        type Settings = WebDavSyncSettings;
+        const NAME: &'static str = "Polling test";
+        const STATUS_EVENT: &'static str = "polling-test-updated";
+        const POLL_INTERVAL: Option<Duration> = Some(Duration::from_secs(60));
+
+        fn state() -> &'static super::AutoSyncState {
+            &POLLING_STATE
+        }
+        fn load() -> Option<Self::Settings> {
+            Some(WebDavSyncSettings::default())
+        }
+        fn wants_auto_sync(_: &Self::Settings) -> bool {
+            true
+        }
+        fn status_mut(settings: &mut Self::Settings) -> &mut crate::settings::WebDavSyncStatus {
+            &mut settings.status
+        }
+        fn store_status(_: crate::settings::WebDavSyncStatus) -> Result<(), AppError> {
+            Ok(())
+        }
+        async fn upload(
+            _: &Database,
+            _: &mut Self::Settings,
+        ) -> Result<serde_json::Value, AppError> {
+            POLLING_CALLS.fetch_add(1, Ordering::SeqCst);
+            Ok(serde_json::json!({ "status": "unchanged", "applied": false }))
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[serial]
+    async fn polls_without_local_database_notifications() {
+        POLLING_CALLS.store(0, Ordering::SeqCst);
+        let db = Arc::new(Database::memory().expect("memory database"));
+        let app = tauri::test::mock_app();
+        let (tx, rx) = channel::<String>(1);
+        let worker = tokio::spawn(run_worker_loop::<PollingBackend, _>(
+            db,
+            rx,
+            app.handle().clone(),
+        ));
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_secs(60)).await;
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_millis(AUTO_SYNC_DEBOUNCE_MS)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(POLLING_CALLS.load(Ordering::SeqCst), 1);
+        drop(tx);
+        worker.await.expect("worker completed");
+    }
 
     #[test]
     fn max_wait_caps_flush_latency_for_continuous_events() {

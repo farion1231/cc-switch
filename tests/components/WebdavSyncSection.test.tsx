@@ -79,6 +79,7 @@ const { settingsApiMock } = vi.hoisted(() => ({
     webdavTestConnection: vi.fn(),
     webdavSyncSaveSettings: vi.fn(),
     webdavSyncFetchRemoteInfo: vi.fn(),
+    webdavSynchronize: vi.fn(),
     webdavSyncUpload: vi.fn(),
     webdavSyncDownload: vi.fn(),
     webdavSyncClearSettings: vi.fn(),
@@ -143,6 +144,11 @@ describe("WebdavSyncSection", () => {
     settingsApiMock.webdavTestConnection.mockReset();
     settingsApiMock.webdavSyncSaveSettings.mockReset();
     settingsApiMock.webdavSyncFetchRemoteInfo.mockReset();
+    settingsApiMock.webdavSynchronize.mockReset();
+    settingsApiMock.webdavSynchronize.mockResolvedValue({
+      status: "unchanged",
+      applied: false,
+    });
     settingsApiMock.webdavSyncUpload.mockReset();
     settingsApiMock.webdavSyncDownload.mockReset();
     settingsApiMock.webdavSyncClearSettings.mockReset();
@@ -179,6 +185,55 @@ describe("WebdavSyncSection", () => {
     settingsApiMock.webdavSyncDownload.mockResolvedValue({
       status: "downloaded",
     });
+  });
+
+  it("synchronizes both directions and refreshes the visible data", async () => {
+    const { client } = renderSection(baseConfig);
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.webdavSync.synchronize" }),
+    );
+    await waitFor(() =>
+      expect(settingsApiMock.webdavSynchronize).toHaveBeenCalledWith(undefined),
+    );
+    await waitFor(() => expect(invalidate).toHaveBeenCalled());
+    expect(settingsApiMock.webdavSyncUpload).not.toHaveBeenCalled();
+  });
+
+  it("resolves individual conflicts using the comparison token", async () => {
+    settingsApiMock.webdavSynchronize.mockResolvedValueOnce({
+      status: "conflicts",
+      token: "comparison-1",
+      conflicts: [
+        {
+          id: "provider-name",
+          entity: "providers",
+          field: "name",
+          kind: "edit_edit",
+        },
+      ],
+    });
+    renderSection(baseConfig);
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.webdavSync.synchronize" }),
+    );
+    await screen.findByText("settings.webdavSync.conflicts.title");
+    const confirm = screen.getByRole("button", {
+      name: "settings.webdavSync.conflicts.apply",
+    });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "settings.webdavSync.conflicts.local",
+      }),
+    );
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(settingsApiMock.webdavSynchronize).toHaveBeenLastCalledWith({
+        token: "comparison-1",
+        choices: { "provider-name": "local" },
+      }),
+    );
   });
 
   it("shows auto sync error callout when last auto sync failed", () => {

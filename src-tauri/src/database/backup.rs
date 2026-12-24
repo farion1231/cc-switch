@@ -35,9 +35,9 @@ const INSERT_BATCH_MAX_BYTES: usize = 1024 * 1024;
 /// Serialize every operation that observes or mutates the database-backup
 /// directory. Always acquire this guard before `Database.conn`.
 static BACKUP_FILE_OPERATION_LOCK: Mutex<()> = Mutex::new(());
-type BackupFileOperationGuard = MutexGuard<'static, ()>;
+pub(crate) type BackupFileOperationGuard = MutexGuard<'static, ()>;
 
-fn lock_backup_file_operations() -> BackupFileOperationGuard {
+pub(crate) fn lock_backup_file_operations() -> BackupFileOperationGuard {
     crate::sync_utils::lock_file_operation(&BACKUP_FILE_OPERATION_LOCK)
 }
 
@@ -143,6 +143,7 @@ fn read_sql_file_bounded(source_path: &Path, max_bytes: u64) -> Result<String, A
 
 /// Tables whose data rows are skipped when exporting for WebDAV sync.
 const SYNC_SKIP_TABLES: &[&str] = &[
+    "webdav_sync_state",
     "proxy_request_logs",
     "stream_check_logs",
     "provider_health",
@@ -155,6 +156,7 @@ const SYNC_SKIP_TABLES: &[&str] = &[
 /// Tables whose local data is preserved from the live database during WebDAV import.
 /// Excludes ephemeral tables like provider_health that can safely rebuild at runtime.
 const SYNC_PRESERVE_TABLES: &[&str] = &[
+    "webdav_sync_state",
     "proxy_request_logs",
     "stream_check_logs",
     "proxy_live_backup",
@@ -280,6 +282,42 @@ impl Database {
     where
         F: FnOnce() -> Result<(), AppError>,
     {
+        let (_staging_file, temp_conn) = Self::stage_sql_with_timeout(sql_raw, execution_timeout)?;
+        on_staging_ready()?;
+
+        let backup_file_guard = lock_backup_file_operations();
+        // Keep one main-DB guard across the safety snapshot, local-table read,
+        // and final replacement so neither the rollback point nor preserved
+        // device-local rows can miss writes that arrived during staging.
+        let backup_path = {
+            let mut main_conn = lock_conn!(self.conn);
+            let backup_path =
+                Self::backup_database_file_from_conn(&backup_file_guard, &main_conn, &[])?;
+            if !preserve_tables.is_empty() {
+                Self::restore_tables(&main_conn, &temp_conn, preserve_tables)?;
+            } else {
+                crate::services::webdav_merge::prepare_database_restore(&main_conn, &temp_conn)?;
+            }
+            self.replace_from_staging(&temp_conn, &mut main_conn, "替换主数据库")?;
+            backup_path
+        };
+
+        let backup_id = backup_path
+            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_string()))
+            .unwrap_or_default();
+
+        Ok(backup_id)
+    }
+
+    /// Parse legacy cloud SQL in isolation using the same restrictions as backup import.
+    pub(crate) fn stage_sync_sql(sql_raw: &str) -> Result<(NamedTempFile, Connection), AppError> {
+        Self::stage_sql_with_timeout(sql_raw, SQL_IMPORT_EXECUTION_TIMEOUT)
+    }
+
+    fn stage_sql_with_timeout(
+        sql_raw: &str,
+        execution_timeout: Duration,
+    ) -> Result<(NamedTempFile, Connection), AppError> {
         validate_sql_import_size(sql_raw.len() as u64, MAX_SQL_IMPORT_BYTES)?;
         let sql_content = sql_raw.trim_start_matches('\u{feff}');
         Self::validate_cc_switch_sql_export(sql_content)?;
@@ -353,28 +391,7 @@ impl Database {
         Self::apply_schema_migrations_on_conn(&temp_conn)?;
         // 导入和同步不经过保存时的校验：坏的自定义图标在这里清掉，不带进主库
         crate::services::provider::icon::strip_invalid_custom_icons(&temp_conn)?;
-        on_staging_ready()?;
-
-        let backup_file_guard = lock_backup_file_operations();
-        // Keep one main-DB guard across the safety snapshot, local-table read,
-        // and final replacement so neither the rollback point nor preserved
-        // device-local rows can miss writes that arrived during staging.
-        let backup_path = {
-            let mut main_conn = lock_conn!(self.conn);
-            let backup_path =
-                Self::backup_database_file_from_conn(&backup_file_guard, &main_conn, &[])?;
-            if !preserve_tables.is_empty() {
-                Self::restore_tables(&main_conn, &temp_conn, preserve_tables)?;
-            }
-            self.replace_from_staging(&temp_conn, &mut main_conn, "替换主数据库")?;
-            backup_path
-        };
-
-        let backup_id = backup_path
-            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_string()))
-            .unwrap_or_default();
-
-        Ok(backup_id)
+        Ok((temp_file, temp_conn))
     }
 
     /// 创建内存快照以避免长时间持有数据库锁
@@ -620,7 +637,7 @@ impl Database {
 
     /// Create a safety backup from a connection whose caller already owns both
     /// the backup-file operation guard and the appropriate database guard.
-    fn backup_database_file_from_conn(
+    pub(crate) fn backup_database_file_from_conn(
         backup_file_guard: &BackupFileOperationGuard,
         source_conn: &Connection,
         protected_paths: &[&Path],
@@ -1328,6 +1345,7 @@ impl Database {
                 &[backup_path.as_path()],
             )?;
             before_replace(safety_backup.as_deref())?;
+            crate::services::webdav_merge::prepare_database_restore(&main_conn, &staging_conn)?;
             self.replace_from_staging(&staging_conn, &mut main_conn, "恢复主数据库")?;
             safety_backup
         };

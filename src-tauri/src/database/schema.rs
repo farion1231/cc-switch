@@ -53,6 +53,8 @@ impl Database {
     }
 
     fn create_tables_on_conn_unbatched(conn: &Connection) -> Result<(), AppError> {
+        crate::services::webdav_merge::create_sync_state_table(conn)?;
+
         // 1. Providers 表
         conn.execute(
             "CREATE TABLE IF NOT EXISTS providers (
@@ -802,6 +804,10 @@ impl Database {
                             }
                         }
                         Self::set_user_version(conn, 31)?;
+                    }
+                    31 => {
+                        crate::services::webdav_merge::create_sync_state_table(conn)?;
+                        Self::set_user_version(conn, 32)?;
                     }
                     _ => {
                         return Err(AppError::Database(format!(

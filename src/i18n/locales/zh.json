@@ -811,7 +811,7 @@
       "remoteRoot": "远程根目录",
       "profile": "同步配置名",
       "autoSync": "自动同步",
-      "autoSyncHint": "开启后每次数据库变更都会自动上传到 WebDAV。",
+      "autoSyncHint": "本地更改后自动双向同步，并每分钟检查远端和 Skills 文件。",
       "encryptionKey": "云数据加密密钥",
       "encryptionKeyHint": "上传前加密云端同步数据；留空则以明文存储",
       "encryptionKeyPlaceholder": "输入加密密钥（可选）",
@@ -825,12 +825,12 @@
       "save": "保存配置",
       "saving": "保存中...",
       "saveFailed": "保存配置失败：{{error}}",
-      "upload": "上传到云端",
+      "upload": "覆盖上传",
       "uploading": "上传中...",
       "uploadSuccess": "已上传到 WebDAV",
       "uploadFailed": "上传失败：{{error}}",
       "autoSyncFailedToast": "自动同步失败：{{error}}",
-      "download": "从云端下载",
+      "download": "覆盖下载",
       "downloading": "下载中...",
       "downloadSuccess": "已从 WebDAV 下载并恢复",
       "downloadFailed": "下载失败：{{error}}",
@@ -894,6 +894,19 @@
         "plaintextDowngradeWarning": "远端同步数据当前已加密，但本机未配置加密密钥。继续上传将用明文覆盖远端加密数据。",
         "plaintextDowngradeCheckbox": "我已了解风险，确认用明文覆盖远端已加密的数据",
         "confirm": "确认上传"
+      },
+      "synchronize": "立即同步",
+      "synchronizing": "正在检查与合并…",
+      "synchronizeSuccess": "同步完成",
+      "synchronizeFailed": "同步失败 {{error}}",
+      "mergeHint": "自动合并配置与 Skills 的独立更改。覆盖上传和覆盖下载用于明确替换数据。",
+      "conflicts": {
+        "title": "处理同步冲突",
+        "description": "两端修改了同一内容。请逐项选择要保留的状态，选择某侧也包括该侧的删除操作。其他更改会自动合并。",
+        "local": "保留本地",
+        "remote": "保留远端",
+        "apply": "应用选择并同步",
+        "notice": "WebDAV 同步需要处理冲突。请在同步设置中点击立即同步。"
       }
     },
     "syncType": {
