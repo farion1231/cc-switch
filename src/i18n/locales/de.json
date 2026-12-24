@@ -1,8 +1,4 @@
 {
-  "app": {
-    "title": "CC Switch",
-    "description": "Der All-in-One-Assistent für Claude Code, Codex & Gemini CLI"
-  },
   "common": {
     "unsavedLeaveTitle": "Nicht gespeicherte Änderungen",
     "unsavedLeaveMessage": "Wenn Sie die Seite verlassen, werden die Änderungen in diesem Editor nicht gespeichert.",
@@ -17,12 +13,9 @@
     "confirm": "Bestätigen",
     "close": "Schließen",
     "done": "Fertig",
-    "settings": "Einstellungen",
-    "about": "Info",
     "version": "Version",
     "loading": "Wird geladen …",
     "notInstalled": "Nicht installiert",
-    "success": "Erfolg",
     "error": "Fehler",
     "unknown": "Unbekannt",
     "clear": "Leeren",
@@ -33,23 +26,16 @@
     "view": "Ansehen",
     "back": "Zurück",
     "refresh": "Aktualisieren",
-    "refreshing": "Wird aktualisiert …",
-    "import": "Importieren",
     "all": "Alle",
-    "search": "Suchen",
-    "enableAllForApp": "Alle für {{app}} aktivieren",
-    "disableAllForApp": "Alle für {{app}} deaktivieren",
     "bulkToggleFailed": "{{count}} Element(e) konnten nicht aktualisiert werden",
     "reset": "Zurücksetzen",
     "actions": "Aktionen",
     "deleting": "Wird gelöscht …",
     "auto": "Auto",
-    "enabled": "Aktiviert",
     "notSet": "Nicht festgelegt",
     "collapse": "Einklappen",
     "more": "Mehr",
-    "retry": "Erneut versuchen",
-    "required": "erforderlich"
+    "retry": "Erneut versuchen"
   },
   "firstRunNotice": {
     "title": "Willkommen bei CC Switch",
@@ -126,8 +112,6 @@
     "invalidJson": "Ungültiges JSON-Format"
   },
   "claudeConfig": {
-    "configLabel": "Claude Code settings.json (JSON) *",
-    "fullSettingsHint": "Vollständiger Inhalt der Claude Code settings.json",
     "hideAttribution": "KI-Urheberhinweis ausblenden",
     "hideAttributionHelp": "Von Claude Code erstellte Commits und PRs enthalten keinen Co-Authored-By-Trailer und keinen Sitzungslink mehr. Global: gilt für jeden Anbieter.",
     "disableAutoUpgrade": "Automatisches Upgrade deaktivieren",
@@ -139,14 +123,6 @@
     "addToGlobalSettings": "Zu globalen Einstellungen hinzufügen"
   },
   "header": {
-    "viewOnGithub": "Auf GitHub ansehen",
-    "toggleDarkMode": "Zum dunklen Modus wechseln",
-    "toggleLightMode": "Zum hellen Modus wechseln",
-    "addProvider": "Anbieter hinzufügen",
-    "switchToChinese": "Auf Chinesisch umstellen",
-    "switchToEnglish": "Auf Englisch umstellen",
-    "enterEditMode": "Bearbeitungsmodus starten",
-    "exitEditMode": "Bearbeitungsmodus beenden",
     "windowMinimize": "Fenster minimieren",
     "windowMaximize": "Fenster maximieren",
     "windowRestore": "Fenster wiederherstellen",
@@ -154,21 +130,14 @@
   },
   "provider": {
     "connectivityCheck": "Verbindungsprüfung",
-    "tabProvider": "Anbieter",
-    "tabUniversal": "Universal",
     "noProviders": "Noch keine Anbieter",
     "noProvidersDescription": "Wenn Sie bereits eine Konfiguration haben, klicken Sie auf „Aktuelle Konfiguration importieren“ – alle Daten werden sicher in einem Standardanbieter gespeichert",
     "noProvidersDescriptionKeyFields": "Beim Wechsel des Anbieters werden nur Schlüssel, Endpunkt und Modell ersetzt; Plugins und andere Einstellungen bleiben in der Konfigurationsdatei und gelten für jeden Anbieter",
     "importCurrent": "Aktuelle Konfiguration importieren",
     "importFromClaude": "Vorhandene Anbieter aus Claude Code importieren",
     "importCurrentDescription": "Aktuelle Live-Konfiguration als Standardanbieter importieren",
-    "currentlyUsing": "Aktuell in Verwendung",
-    "inUse": "In Verwendung",
-    "needsRouting": "Routing erforderlich",
-    "directProvider": "Direkt",
     "directProviderHint": "Beim Verlassen des Routing-Modus wird wieder zu diesem Anbieter gewechselt",
     "stackBadge": "Aggregation",
-    "stackBadgeHint": "Im Modellwähler von {{client}} auswählen: {{models}}",
     "stackBadgeNoModels": "Für diesen Anbieter sind keine Modelle konfiguriert, daher erscheint nichts im Modellwähler",
     "stackSaved": "Gespeichert. Starten Sie {{client}} neu, um die Änderung zu übernehmen",
     "stackSavedLive": "Gespeichert. Gilt in {{client}} sofort",
@@ -177,8 +146,6 @@
     "stackFailed": "Aggregierte Modelle konnten nicht gespeichert werden: {{error}}",
     "roleBindingsSaved": "Modellzuordnungen gespeichert",
     "roleBindingsFailed": "Modellzuordnungen konnten nicht gespeichert werden: {{error}}",
-    "stackDefaultCannotRemove": "Der Standardanbieter kann nicht entfernt werden; legen Sie zuerst einen anderen Anbieter als Standard fest",
-    "stackDefaultHint": "Dies ist der Standardanbieter: Claude Code startet mit dem ersten Modell in seiner Liste",
     "officialModelsBundled": "Die offizielle Modellliste ist noch nicht verfügbar, daher wird vorerst die integrierte Liste von Codex verwendet; kontospezifische Modelle fehlen möglicherweise",
     "officialModelsUnavailable": "Aggregierte Modelle sind derzeit nicht verfügbar: Die Codex-Modellliste kann nicht gelesen werden",
     "officialModelsOutdated": "Codex auf diesem Computer ist zu alt, um die vollständige offizielle Modellliste abzurufen: Aktualisieren Sie Codex (einschließlich der CLI) auf die neueste Version",
@@ -197,31 +164,10 @@
     "adoptCatalog": "Modellkatalog von CC Switch verwenden",
     "adoptCatalogDone": "Der Modellkatalog von CC Switch wird jetzt verwendet. Starten Sie Codex neu, um die Änderung zu übernehmen",
     "adoptCatalogFailed": "Wechsel zum Modellkatalog von CC Switch fehlgeschlagen: {{error}}",
-    "blockedByProxyHint": "Im Routing-Modus ist kein Wechsel zu einem offiziellen Anbieter möglich",
-    "editProvider": "Anbieter bearbeiten",
-    "editProviderHint": "Die Konfiguration wird nach der Aktualisierung sofort auf den aktuellen Anbieter angewendet.",
-    "deleteProvider": "Anbieter löschen",
     "addNewProvider": "Anbieter hinzufügen",
-    "addFooterHint": "💡 Füllen Sie nach der Auswahl einer Vorlage die folgenden Felder aus (z. B. API-Schlüssel)",
-    "addClaudeProvider": "Claude-Code-Anbieter hinzufügen",
-    "addCodexProvider": "Codex-Anbieter hinzufügen",
-    "addGeminiProvider": "Gemini-Anbieter hinzufügen",
-    "addOpenCodeProvider": "OpenCode-Anbieter hinzufügen",
-    "addToConfig": "Hinzufügen",
-    "removeFromConfig": "Entfernen",
-    "setAsDefault": "Als Standard festlegen",
-    "isDefault": "Aktueller Standard",
-    "inConfig": "Hinzugefügt",
-    "addProviderHint": "Geben Sie die Daten ein, um in der Liste schnell zwischen Anbietern zu wechseln.",
-    "editClaudeProvider": "Claude-Code-Anbieter bearbeiten",
-    "editCodexProvider": "Codex-Anbieter bearbeiten",
-    "configError": "Konfigurationsfehler",
     "liveConfigReadFailed": "Die {{app}}-Konfigurationsdatei konnte nicht gelesen werden",
     "liveConfigReadFailedHint": "Das Hinzufügen oder Entfernen von Anbietern schlägt fehl, bis die Konfigurationsdatei repariert ist.",
     "notConfigured": "Nicht für die offizielle Website konfiguriert",
-    "applyToClaudePlugin": "Auf Claude-Plugin anwenden",
-    "removeFromClaudePlugin": "Aus Claude-Plugin entfernen",
-    "dragToReorder": "Zum Umsortieren ziehen",
     "dragHandle": "Zum Umsortieren ziehen",
     "searchPlaceholder": "Name, Notizen oder URL suchen …",
     "searchAriaLabel": "Anbieter durchsuchen",
@@ -233,7 +179,6 @@
     "duplicate": "Duplizieren",
     "sortUpdateFailed": "Sortierung konnte nicht aktualisiert werden",
     "configureUsage": "Nutzungsabfrage konfigurieren",
-    "managedByHermes": "Von Hermes verwaltet",
     "managedByHermesHint": "In der providers:-Liste von Hermes definiert. Bearbeiten oder entfernen Sie ihn über die Hermes-Weboberfläche.",
     "openTerminal": "Terminal mit diesem Anbieter öffnen",
     "openTerminalIsolated": "Terminal mit diesem Anbieter öffnen (isoliert)",
@@ -269,13 +214,10 @@
     "notes": "Notizen",
     "notesPlaceholder": "z. B. Dediziertes Firmenkonto",
     "configJson": "Konfigurations-JSON",
-    "configJsonHint": "Bitte die vollständige Claude-Code-Konfiguration eingeben",
     "addProvider": "Anbieter hinzufügen",
     "sortUpdated": "Sortierung aktualisiert",
     "usageSaved": "Konfiguration der Nutzungsabfrage gespeichert",
     "usageSaveFailed": "Konfiguration der Nutzungsabfrage konnte nicht gespeichert werden",
-    "geminiConfig": "Gemini-Konfiguration",
-    "geminiConfigHint": "Gemini im .env-Format konfigurieren",
     "form": {
       "agy": {
         "endpointHelp": "Leer lassen, um die Standard-API von Google zu verwenden. Geben Sie nur die Domain oder das Pfadpräfix an; agy hängt /v1beta oder /v1 selbst an.",
@@ -284,10 +226,7 @@
         "configJson": "Konfigurationsdatei (config.json)",
         "configJsonHelp": "~/.gemini/config/config.json so, wie sie nach dem Wechsel zu dieser Karte aussieht. Die agy-CLI und die Antigravity-Desktop-App lesen beide diese Datei; MCP-Server werden im MCP-Bereich verwaltet.",
         "configJsonInvalid": "config.json muss ein JSON-Objekt sein",
-        "account": "Konto",
-        "accountFollow": "Aktueller Anmeldung von agy folgen",
         "accountMissing": "Ein Konto, das nicht auf diesem Computer vorhanden ist",
-        "accountHelp": "Wenn Sie eine neue Kontoverknüpfung speichern, verwenden neue agy-Sitzungen dieses Konto. Auch beim Öffnen eines Terminals über diese Karte wechselt agy zum verknüpften Konto. Konten können Sie in der Kontoverwaltung hinzufügen.",
         "protocol": "Protokoll",
         "protocolGenai": "Gemini nativ (genai)",
         "protocolOpenai": "OpenAI-kompatibel (Chat Completions)",
@@ -317,8 +256,7 @@
         "model": "Modell",
         "oauthTitle": "OAuth-Authentifizierungsmodus",
         "oauthHint": "Google Official verwendet die persönliche OAuth-Authentifizierung; ein API-Schlüssel ist nicht nötig. Beim ersten Gebrauch öffnet sich automatisch der Browser zur Anmeldung.",
-        "oauthHintGeminiCli": "Seit dem 18. Juni 2026 bietet Google Gemini CLI für private Konten (kostenlos, Google AI Pro, Google AI Ultra) nicht mehr an. Diese Karte funktioniert nur mit der OAuth-Anmeldung für Gemini Code Assist Standard oder Enterprise. Mit einem privaten Konto nutze Antigravity oder wähle eine andere Vorlage und gib einen API-Schlüssel ein.",
-        "apiKeyPlaceholder": "Gemini-API-Schlüssel eingeben"
+        "oauthHintGeminiCli": "Seit dem 18. Juni 2026 bietet Google Gemini CLI für private Konten (kostenlos, Google AI Pro, Google AI Ultra) nicht mehr an. Diese Karte funktioniert nur mit der OAuth-Anmeldung für Gemini Code Assist Standard oder Enterprise. Mit einem privaten Konto nutze Antigravity oder wähle eine andere Vorlage und gib einen API-Schlüssel ein."
       },
       "managedAccount": {
         "label": "Anmeldemethode",
@@ -345,10 +283,6 @@
         }
       },
       "grokAccount": {
-        "default": "Grok-CLI-Anmeldung folgen",
-        "defaultDescription": "Verwendet das Konto, mit dem Grok CLI angemeldet ist",
-        "manage": "xAI-Konten hinzufügen oder verwalten",
-        "help": "Wenn Sie zu dieser Karte wechseln, wird die Anmeldung von Grok CLI (~/.grok/auth.json) auf das ausgewählte Konto umgestellt. Das zuvor angemeldete Konto wird zuerst in der Kontoverwaltung gespeichert und kehrt zurück, wenn Sie zur Karte „Grok-CLI-Anmeldung folgen“ wechseln.",
         "xaiAccount": "xAI-Konto"
       },
       "officialManaged": {
@@ -379,16 +313,8 @@
     "editCurrentNoticeFileEnd": "; die nächste Anfrage verwendet ihn.",
     "editCurrentNotice": "Dies ist der verwendete Anbieter. Das Speichern wirkt sofort; die nächste Anfrage verwendet die neuen Einstellungen."
   },
-  "claudeCode": {
-    "needsRouting": "Routing erforderlich"
-  },
   "codex": {
-    "needsRouting": "Routing erforderlich",
-    "officialRouting": "Routing über offizielles Konto",
-    "nativeLogin": "Codex-Anmeldung",
-    "followCodexLogin": "Codex-Anmeldung folgen",
     "openAiAccount": "OpenAI-Konto",
-    "accountNotSelected": "Kein Konto ausgewählt",
     "chooseAccount": "Konto auswählen",
     "accountStatusUnavailable": "Kontodetails konnten nicht geladen werden",
     "boundAccountUnavailable": "Das verknüpfte Konto ist nicht verfügbar",
@@ -400,10 +326,6 @@
     "modelModeDirect": "Direkt",
     "modelModeProxy": "Modellzuordnung",
     "officialNotice": "Offizielle Claude-Desktop-Anbieter verwenden die integrierte 1P-Anmeldung. Ein API-Schlüssel oder eine Endpunkt-URL ist nicht erforderlich.",
-    "mode": "Modellverarbeitung",
-    "modeDirect": "Direkt",
-    "modeProxy": "Routing erforderlich",
-    "modelMappingToggle": "Modellzuordnung erforderlich",
     "modelModeHint": "Wenn Ihr Anbieter native Claude-Modelle anbietet, können Sie „Direkt“ verwenden. Für Modelle von Drittanbietern wie DeepSeek oder Kimi verwenden Sie die Modellzuordnung.",
     "routeMapTitle": "Modellzuordnung",
     "routeMapHint": "Tragen Sie für jede der Stufen Sonnet, Opus und Haiku das tatsächlich angefragte Modell ein. Verwenden Sie für Marken-Modelle wie DeepSeek oder Kimi den Anzeigenamen aus dem Menü. Jede leere Stufe übernimmt das Modell der Sonnet-Stufe (oder der ersten ausgefüllten Stufe), sodass das von Sub-Agenten aufgerufene Haiku immer verfügbar ist.",
@@ -417,25 +339,16 @@
     "supports1mLabel": "1M angeben",
     "supports1mShort": "1M",
     "directModelListTitle": "Modellliste",
-    "directModelListCollapsedHint": "Anbieter nativer Claude-Modelle benötigen dies in der Regel nicht. Claude Desktop ruft /v1/models automatisch ab.",
     "directModelListHint": "Konfigurieren Sie die Modelle Sonnet, Opus und Haiku, die Claude Desktop zur Verfügung stehen. Im Direktmodus leer lassen, damit Claude Desktop /v1/models automatisch abruft; im Routing-Modus bietet eine leere Liste nur die Standard-Modellnamen von Claude an – tragen Sie die Modelle hier ein, um die des Anbieters zu nutzen. Mit dem Häkchen bei 1M wird Unterstützung für 1M Kontext angegeben.",
     "directModelInvalid": "Direkte Modelle müssen von Claude Desktop erkannte Modell-IDs für Sonnet / Opus / Haiku verwenden",
     "addModel": "Modell hinzufügen",
-    "addRoute": "Modell hinzufügen",
-    "routeInvalid": "Wählen Sie eine Modellrolle und geben Sie das angefragte Modell ein",
     "routesRequired": "Mindestens eine Modellzuordnung ist erforderlich",
     "statusTitle": "Die Claude-Desktop-Konfiguration erfordert Aufmerksamkeit",
     "statusUnsupported": "Diese Plattform unterstützt das Schreiben der Claude-Desktop-3P-Konfiguration noch nicht.",
     "statusStaleRawModels": "Das Claude-Desktop-Profil enthält Modell-IDs außerhalb der Rollenfamilien Sonnet / Opus / Haiku. Neuere Claude-Desktop-Versionen lehnen es möglicherweise ab; wechseln Sie erneut zum aktuellen Anbieter, um es zu reparieren.",
     "statusMissingRouteMappings": "Der geroutete Anbieter hat keine gültige Modellzuordnung. Bearbeiten Sie ihn und fügen Sie mindestens eine Zuordnung hinzu.",
     "statusGatewayTokenMissing": "Das lokale Routing-Token wurde noch nicht erzeugt. Beim erneuten Wechsel zu diesem Anbieter wird ein neues lokales Token geschrieben.",
-    "statusBaseUrlMismatch": "Das Claude-Desktop-Profil verweist auf eine andere URL als der aktuelle Anbieter. Aktuell: {{actual}}; erwartet: {{expected}}. Wechseln Sie erneut zum aktuellen Anbieter, um es zu reparieren.",
-    "route": {
-      "tooltip": {
-        "active": "Das lokale Routing von Claude Desktop läuft – {{address}}:{{port}}",
-        "inactive": "Schalten Sie das lokale Routing von Claude Desktop für Anbieter ein, die Modellzuordnung oder Formatkonvertierung benötigen. Konfigurierte Adresse: {{address}}:{{port}}"
-      }
-    }
+    "statusBaseUrlMismatch": "Das Claude-Desktop-Profil verweist auf eine andere URL als der aktuelle Anbieter. Aktuell: {{actual}}; erwartet: {{expected}}. Wechseln Sie erneut zum aktuellen Anbieter, um es zu reparieren."
   },
   "notifications": {
     "providerAdded": "Anbieter hinzugefügt",
@@ -451,7 +364,6 @@
     "switchFailedTitle": "Wechsel fehlgeschlagen",
     "switchFailed": "Wechsel fehlgeschlagen: {{error}}",
     "addFailed": "Anbieter konnte nicht hinzugefügt werden: {{error}}",
-    "saveFailed": "Speichern fehlgeschlagen: {{error}}",
     "saveFailedGeneric": "Speichern fehlgeschlagen, bitte versuchen Sie es erneut",
     "syncClaudePluginFailed": "Synchronisierung des Claude-Plugins fehlgeschlagen",
     "skipClaudeOnboardingFailed": "Die Bestätigung beim ersten Start von Claude Code konnte nicht übersprungen werden",
@@ -500,11 +412,6 @@
     "removeProvider": "Anbieter entfernen",
     "removeProviderMessage": "Möchten Sie den Anbieter „{{name}}“ wirklich aus der Konfiguration entfernen?\n\nNach dem Entfernen ist dieser Anbieter nicht mehr aktiv, die Konfigurationsdaten bleiben aber in CC Switch erhalten. Sie können ihn jederzeit erneut hinzufügen.",
     "piDefaultProviderWarning": "Der globale Standard von Pi verweist derzeit auf diesen Anbieter. Wenn Sie fortfahren, versucht Pi, ein anderes verfügbares Modell zu verwenden; wählen Sie mit /model eines aus oder melden Sie sich mit /login bei einem anderen Anbieter an.",
-    "proxy": {
-      "title": "Lokales Routing aktivieren",
-      "message": "Lokales Routing ist eine erweiterte Funktion. Bitte stellen Sie sicher, dass Sie die Funktionsweise verstehen, bevor Sie es aktivieren.\n\nWir empfehlen, die zugehörige Dokumentation oder Ihren Anbieter für die korrekte Konfiguration zu Rate zu ziehen.",
-      "confirm": "Verstanden, aktivieren"
-    },
     "failover": {
       "title": "Failover aktivieren",
       "message": "Failover ist eine erweiterte Funktion. Bitte stellen Sie sicher, dass Sie die Funktionsweise verstehen, bevor Sie es aktivieren.\n\nWir empfehlen, zuerst die Anbieterprioritäten in der Failover-Warteschlange zu konfigurieren.",
@@ -534,7 +441,6 @@
     }
   },
   "settings": {
-    "title": "Einstellungen",
     "general": {
       "appearance": "Darstellung",
       "quotaDisplay": "Kontingentanzeige",
@@ -568,34 +474,13 @@
       "terminalHelp": "Das Terminal, das „Terminal öffnen“ auf Anbieterkarten verwendet. Ist es nicht verfügbar, wird das Standardterminal des Systems verwendet.",
       "confirmDesktopRestartHelp": "Wenn deaktiviert, wird beim Klicken auf „App neu starten“ in Benachrichtigungen kein Bestätigungsdialog angezeigt und laufende Desktop-Apps werden sofort neu gestartet."
     },
-    "tabGeneral": "Allgemein",
-    "tabAuth": "Autorisierung",
-    "tabAdvanced": "Erweitert",
-    "tabProxy": "Routing",
     "authCenter": {
       "description": "Verwalten Sie OAuth-Abonnements, deren Zugangsdaten vom Routing-Dienst eingefügt werden (GitHub Copilot, ChatGPT und xAI – als Anbieter im Routing-Modus genutzt, außer bei der Bindung an die offizielle Codex-Anmeldung), den offiziellen Multi-Konten-Wechsel für Claude, Kimi Code, Antigravity, WorkBuddy, CodeBuddy und Qoder (für die auf der Seite „Apps“ gewählte Edition) sowie die offizielle Anmeldung für DeepSeek Harness (Einzelkonto).",
       "beta": "Beta"
     },
     "advanced": {
-      "configDir": {
-        "title": "Konfigurationsverzeichnis",
-        "description": "Speicherpfade für die Konfigurationen unterstützter Apps verwalten"
-      },
-      "proxy": {
-        "title": "Lokales Routing",
-        "description": "Routing-Dienst ein- und ausschalten, Status und Portinformationen anzeigen",
-        "enableStackMode": "Umschalter für den Aggregationsmodus auf der Hauptseite anzeigen",
-        "enableFailoverToggle": "Failover-Schalter auf der Hauptseite anzeigen",
-        "running": "Läuft",
-        "stopped": "Gestoppt"
-      },
       "failover": {
-        "title": "Automatisches Failover",
-        "description": "Failover-Warteschlange und Circuit-Breaker-Strategie konfigurieren"
-      },
-      "pricing": {
-        "title": "Kostenpreise",
-        "description": "Token-Preisregeln für jedes Modell verwalten"
+        "title": "Automatisches Failover"
       },
       "globalProxy": {
         "title": "Globaler ausgehender Proxy",
@@ -669,9 +554,7 @@
       }
     },
     "language": "Sprache",
-    "languageHint": "Die Oberflächensprache wird nach dem Umschalten sofort als Vorschau angezeigt und gilt nach dem Speichern dauerhaft.",
     "theme": "Hell und Dunkel",
-    "themeHint": "Wählen Sie das Erscheinungsbild der App; wirkt sofort.",
     "themeLight": "Light Side of the Moon",
     "themeDark": "Dark Side of the Moon",
     "themeSystem": "System",
@@ -679,12 +562,10 @@
     "importExportHint": "SQL-Sicherungen der Datenbank für Migration oder Wiederherstellung importieren oder exportieren (der Import unterstützt nur von CC Switch exportierte Sicherungen).",
     "exportConfig": "SQL-Sicherung exportieren",
     "selectConfigFile": "SQL-Datei auswählen",
-    "noFileSelected": "Keine Konfigurationsdatei ausgewählt.",
     "import": "Importieren",
     "importing": "Wird importiert …",
     "importSuccess": "Import erfolgreich!",
     "importFailed": "Import fehlgeschlagen",
-    "syncLiveFailed": "Importiert, aber die Synchronisierung mit dem aktuellen Anbieter ist fehlgeschlagen. Bitte wählen Sie den Anbieter erneut manuell aus.",
     "importPartialSuccess": "Konfiguration importiert, aber die Synchronisierung mit dem aktuellen Anbieter ist fehlgeschlagen.",
     "importPartialHint": "Bitte wählen Sie den Anbieter manuell erneut aus, um die Live-Konfiguration zu aktualisieren.",
     "configExported": "Konfiguration exportiert nach:",
@@ -694,7 +575,6 @@
     "backupId": "Sicherungs-ID",
     "backupManager": {
       "title": "Datenbanksicherungen",
-      "description": "Automatische Datenbank-Snapshots zur Wiederherstellung eines früheren Zustands",
       "empty": "Noch keine Sicherungen",
       "restore": "Wiederherstellen",
       "restoring": "Wird wiederhergestellt …",
@@ -920,7 +800,6 @@
         "customHint": "Jeder S3-kompatible Dienst. Ein benutzerdefinierter Endpunkt ist erforderlich."
       },
       "region": "Region",
-      "regionPlaceholder": "z. B. us-east-1",
       "bucket": "Bucket",
       "bucketPlaceholder": "z. B. my-cc-switch-bucket",
       "accessKeyId": "Zugriffsschlüssel-ID",
@@ -939,7 +818,6 @@
       "mutualExclusionTitle": "Synchronisierungstyp wechseln",
       "mutualExclusionMessage": "Beim Aktivieren der S3-Synchronisierung wird die aktuelle WebDAV-Synchronisierung deaktiviert. Fortfahren?",
       "mutualExclusionFailed": "Synchronisierungstyp konnte nicht gewechselt werden: {{error}}",
-      "testConnection": "Verbindung testen",
       "test": "Verbindung testen",
       "testing": "Wird getestet …",
       "testSuccess": "S3-Verbindung erfolgreich",
@@ -979,8 +857,6 @@
       "saveBeforeSync": "Speichern Sie zuerst die Konfiguration, um Upload/Download zu aktivieren.",
       "fetchingRemote": "Remote-Informationen werden abgerufen …",
       "fetchRemoteFailed": "Remote-Informationen konnten nicht abgerufen werden. Bitte prüfen Sie Konfiguration und Netzwerk.",
-      "notConfigured": "S3-Synchronisierung ist nicht konfiguriert",
-      "disabled": "S3-Synchronisierung ist deaktiviert",
       "confirmDownload": {
         "title": "Von S3 wiederherstellen",
         "deviceName": "Hochgeladen von",
@@ -1011,16 +887,12 @@
     "languageOptionKorean": "한국어",
     "languageOptionRussian": "Русский",
     "languageOptionGerman": "Deutsch",
-    "windowBehavior": "Fensterverhalten",
-    "windowBehaviorHint": "Richtlinien für das Minimieren des Fensters und die Integration des Claude-Plugins konfigurieren.",
     "launchOnStartup": "Beim Systemstart starten",
-    "launchOnStartupDescription": "CC Switch beim Start des Systems automatisch ausführen",
     "silentStartup": "Stiller Start",
     "silentStartupDescription": "Im Hintergrund starten, ohne das Hauptfenster anzuzeigen",
     "autoLaunchFailed": "Autostart konnte nicht eingerichtet werden",
     "minimizeToTray": "Beim Schließen in den Tray minimieren",
     "confirmDesktopRestart": "Vor dem Neustart von Desktop-Apps bestätigen",
-    "minimizeToTrayDescription": "Wenn aktiviert, blendet die Schließen-Schaltfläche das Fenster im System-Tray aus, andernfalls wird die App direkt beendet.",
     "useAppWindowControls": "Fenstersteuerung der App aktivieren",
     "useAppWindowControlsDescription": "Integrierte Schaltflächen zum Minimieren, Maximieren/Wiederherstellen und Schließen in der Kopfzeile der App verwenden.",
     "copilotVscode": {
@@ -1035,7 +907,6 @@
     "enableClaudePluginIntegrationDescription": "Wenn aktiviert, wechselt der Anbieter der VS-Code-Erweiterung Claude Code zusammen mit dieser App",
     "skipClaudeOnboarding": "Erstbestätigung von Claude Code überspringen",
     "skipClaudeOnboardingDescription": "Beim ersten Start führt Claude Code einen Einrichtungsablauf aus, in dem Sie ein Design wählen und sich bei einem Anthropic-Konto anmelden sollen. Wenn Sie einen Drittanbieter nutzen, brauchen Sie diese Anmeldung nicht – mit dieser Option wird sie direkt übersprungen. Dazu wird hasCompletedOnboarding: true in ~/.claude.json geschrieben; beim Ausschalten wird dieses Feld entfernt, und die Einrichtung erscheint beim nächsten Start wieder.",
-    "codexAuth": "Erweiterungen für die Codex-App",
     "codexQuotaProtection": {
       "title": "Schutz des offiziellen Kontingents",
       "help": "Pausiert neue offizielle Anfragen, sobald einer der beiden Nutzungsschwellenwerte erreicht ist; Modelle von Drittanbietern bleiben verfügbar. Erfasst nur offizielle Codex-Anfragen über das lokale Routing von CC Switch. Die Nutzung wird aus den Kontingentinformationen gelesen, die offizielle Antworten ohnehin enthalten, sodass die normale Nutzung keine zusätzlichen Anfragen erzeugt; nur die erste Anfrage oder eine Anfrage nach etwa 5 Minuten Leerlauf löst eine separate Kontingentabfrage aus. Schlägt eine Abfrage fehl (z. B. bei Netzwerkproblemen) und hatte die zuletzt bekannte Nutzung bereits einen Schwellenwert erreicht, bleiben Anfragen pausiert, bis das Zeitfenster zurückgesetzt wird oder eine Abfrage gelingt; ohne bekannte Nutzung oder bei abgelaufener Anmeldung werden Anfragen wie gewohnt durchgelassen. Bereits zugelassene Anfragen und andere Apps können die Nutzung dennoch über einen Schwellenwert hinaus treiben; solange pausiert ist, aktiviert eine Erschöpfung des normalen Kontingents die Luna Reserve nicht.",
@@ -1071,8 +942,6 @@
     "unifyCodexHistoryRestoreNothing": "Keine wiederherstellbare Migrationssicherung für das aktuelle Codex-Verzeichnis",
     "unifyCodexHistoryRestoreSkippedToggleOn": "Der einheitliche Sitzungsverlauf wurde erneut aktiviert; Wiederherstellung übersprungen",
     "appVisibility": {
-      "title": "Anzeige auf der Startseite",
-      "description": "Wählen Sie, welche Apps auf der Startseite angezeigt werden",
       "showProfileSwitcher": "Projektumschalter anzeigen",
       "showProfileSwitcherDescription": "Den Projektumschalter in der Kopfzeile der Hauptseite anzeigen",
       "showProviderSearch": "Anbietersuche anzeigen",
@@ -1080,7 +949,6 @@
     },
     "terminal": {
       "title": "Bevorzugtes Terminal",
-      "description": "Wählen Sie, welche Terminal-App beim Klick auf die Terminal-Schaltfläche verwendet wird",
       "options": {
         "macos": {
           "terminal": "Terminal.app",
@@ -1118,14 +986,6 @@
     "appConfigDir": "CC-Switch-Konfigurationsverzeichnis",
     "appConfigDirDescription": "Speicherort der CC-Switch-Konfiguration anpassen (auf einen Cloud-Sync-Ordner verweisen, um die Konfiguration zu synchronisieren)",
     "browsePlaceholderApp": "z. B. C:\\Users\\Administrator\\.cc-switch",
-    "claudeConfigDirDescription": "Überschreibt das Claude-Konfigurationsverzeichnis (settings.json). Benutzerdefinierte Verzeichnisse speichern .claude.json (MCP) innerhalb des Verzeichnisses; das Standardverzeichnis ~/.claude behält den getrennten Pfad ~/.claude.json von Claude Code bei.",
-    "codexConfigDirDescription": "Überschreibt das Codex-Konfigurationsverzeichnis.",
-    "geminiConfigDirDescription": "Überschreibt das Gemini-Konfigurationsverzeichnis (.env).",
-    "grokConfigDirDescription": "Überschreibt das Grok-Build-Konfigurationsverzeichnis (config.toml).",
-    "opencodeConfigDirDescription": "Überschreibt das OpenCode-Konfigurationsverzeichnis (opencode.json / opencode.jsonc).",
-    "openclawConfigDirDescription": "Überschreibt das OpenClaw-Konfigurationsverzeichnis (openclaw.json).",
-    "hermesConfigDirDescription": "Überschreibt das Hermes-Konfigurationsverzeichnis (config.yaml).",
-    "piConfigDirDescription": "Überschreibt das Pi-Konfigurationsverzeichnis (models.json, Anweisungsdateien, Prompts, Skills und Sitzungen).",
     "browsePlaceholderClaude": "z. B. /home/<your-username>/.claude",
     "browsePlaceholderClaudeDesktop": "z. B. /home/<your-username>/.config/Claude-3p/configLibrary",
     "browsePlaceholderCodex": "z. B. /home/<your-username>/.codex",
@@ -1152,24 +1012,19 @@
     "updating": "Wird aktualisiert …",
     "checking": "Wird geprüft …",
     "upToDate": "Auf dem neuesten Stand",
-    "aboutHint": "Versionsinformationen und Update-Status anzeigen.",
     "portableMode": "Portabler Modus: Updates müssen manuell heruntergeladen werden.",
     "portableUpdateHint": "Portabler Modus: Die Schaltfläche oben lädt das neue ZIP herunter. Entpacken Sie es und ersetzen Sie Ihre vorhandene cc-switch.exe. Ihre Einstellungen und Daten liegen in .cc-switch in Ihrem Benutzerordner und sind nicht betroffen.",
     "updateAvailable": "Neue Version verfügbar: {{version}}",
-    "updateBadge": "Update verfügbar",
     "updateFailed": "Die Update-Installation ist fehlgeschlagen, es wurde versucht, die Download-Seite zu öffnen.",
     "checkUpdateFailed": "Die Suche nach Updates ist fehlgeschlagen, bitte versuchen Sie es später erneut.",
     "openReleaseNotesFailed": "Die Versionshinweise konnten nicht geöffnet werden",
     "releaseNotes": "Versionshinweise",
-    "viewReleaseNotes": "Versionshinweise zu dieser Version anzeigen",
-    "viewCurrentReleaseNotes": "Versionshinweise zur aktuellen Version anzeigen",
     "officialWebsite": "Offizielle Website",
     "github": "GitHub",
     "starPrompt": "Wenn Ihnen CC Switch geholfen hat, geben Sie uns bitte einen Stern auf GitHub – das bedeutet uns sehr viel",
     "starOnGithub": "Auf GitHub mit Stern markieren",
     "manualUninstallCommands": "Manuelle Deinstallationsbefehle",
     "manualUninstallHint": "Wählen Sie eine App, um die Deinstallationsbefehle für ihre Umgebung anzuzeigen (standardmäßig automatisch erkannt oder manuell umschaltbar). Kopieren Sie den Befehl für Ihre ursprüngliche Installationsmethode, führen Sie ihn im Terminal aus und klicken Sie anschließend auf „Nach Updates suchen“, um den Status zu aktualisieren.",
-    "manualUninstallMethod": "Installationsmethode",
     "manualUninstallBunLauncherHint": "Bun kann einen OpenClaw-Launcher zurücklassen. Prüfen Sie dessen Kopfzeile „OpenClaw Bun launcher“ und den Paketpfad, bevor Sie diese Datei entfernen; behalten Sie das gemeinsame bin-Verzeichnis.",
     "manualUninstallOpenClawHint": "Führen Sie zuerst erfolgreich openclaw uninstall --service --yes --non-interactive aus, um den Gateway-Dienst zu entfernen und dabei Konfiguration und Workspaces zu behalten. Entfernen Sie danach die CLI mit dem Befehl unten.",
     "manualUninstallEnvironment": "Umgebung",
@@ -1180,11 +1035,7 @@
     "uninstallCommandCopyFailed": "Kopieren fehlgeschlagen. Bitte markieren und kopieren Sie den Befehl manuell.",
     "oneClickInstallHint": "Wähle eine App, um die Installationsmöglichkeiten für deine Plattform anzuzeigen.",
     "installDocsOpenFailed": "Die offizielle Downloadseite konnte nicht geöffnet werden.",
-    "localEnvCheck": "Prüfung der lokalen Umgebung",
     "updateAllTools": "Alle aktualisieren ({{count}})",
-    "currentVersion": "Aktuelle Version",
-    "latestVersion": "Neueste Version",
-    "updateAvailableShort": "Aktualisieren",
     "toolInstall": "Installieren",
     "toolUninstall": "Deinstallieren",
     "toolUninstallConfirmTitle": "{{tool}} deinstallieren?",
@@ -1224,7 +1075,6 @@
       "invalidPlan": "Der Deinstallationsplan ist ungültig oder passt nicht mehr zur ausgewählten App. Öffnen Sie den Bestätigungsdialog erneut."
     },
     "toolUpdate": "Aktualisieren",
-    "toolReady": "Bereit",
     "toolActionDone": "{{action}} für {{count}} Tool(s) abgeschlossen",
     "toolActionPartial": "{{action}} für {{succeeded}} erfolgreich, für {{failed}} fehlgeschlagen",
     "toolActionFailed": "Installations-/Update-Befehl fehlgeschlagen",
@@ -1235,13 +1085,7 @@
     "toolActionVersionUnchangedTitle": "Version hat sich nicht geändert",
     "toolActionVersionUnchanged": "Weiterhin {{version}} (neueste: {{latest}}). Der Updater hat möglicherweise Erfolg gemeldet, ohne das Update anzuwenden.",
     "toolActionInstalledNotRunnable": "Installiert, aber in der aktuellen Umgebung nicht ausführbar – bitte prüfen",
-    "installedNotRunnable": "Installiert · nicht ausführbar",
-    "toolCheckEnv": "Umgebung prüfen",
     "toolDiagnose": "Installationen diagnostizieren",
-    "toolDiagnosing": "Wird diagnostiziert …",
-    "toolConflictTitle": "Mehrere Installationen erkannt",
-    "toolConflictHint": "Die Kommandozeile verwendet die als Standard markierte; ein Upgrade hat möglicherweise in eine andere geschrieben.",
-    "toolConflictDefault": "Standard",
     "toolConflictNotRunnable": "nicht ausführbar",
     "toolDiagnoseNoConflict": "Keine konkurrierenden Installationen gefunden",
     "toolDiagnoseConflicts": "{{count}} Tool(s) haben mehrere Installationen; die Listen sind in ihren Zeilen aufgeklappt",
@@ -1261,7 +1105,6 @@
       "linux": "Linux"
     },
     "wslShell": "Shell",
-    "wslShellFlag": "Flag",
     "installCommandsCopied": "Installationsbefehle kopiert",
     "installCommandsCopyFailed": "Kopieren fehlgeschlagen, bitte manuell kopieren.",
     "importFailedError": "Konfigurationsimport fehlgeschlagen: {{message}}",
@@ -1272,9 +1115,7 @@
     "restartLater": "Später neu starten",
     "restartFailed": "Der Neustart der Anwendung ist fehlgeschlagen, bitte schließen Sie sie manuell und öffnen Sie sie erneut.",
     "devModeRestartHint": "Entwicklungsmodus: Automatischer Neustart wird nicht unterstützt, bitte starten Sie die Anwendung manuell neu.",
-    "saving": "Wird gespeichert …",
     "globalProxy": {
-      "label": "Globaler Proxy",
       "hint": "Alle Anfragen über den Proxy leiten (API, Skills-Download usw.). Ist das lokale Routing aktiviert, läuft auch der App-Verkehr über diesen Proxy. Leer lassen für eine direkte Verbindung.",
       "username": "Benutzername (optional)",
       "password": "Passwort (optional)",
@@ -1310,9 +1151,6 @@
       "unsavedChanges": "Ungespeicherte Änderungen",
       "scrollUp": "App-Liste nach oben scrollen",
       "scrollDown": "App-Liste nach unten scrollen"
-    },
-    "routing": {
-      "service": "Dienst"
     },
     "data": {
       "location": "Speicherort"
@@ -1360,8 +1198,6 @@
   },
   "apps": {
     "claude": "Claude",
-    "claudeCode": "Claude Code",
-    "claudeDesktop": "Claude Desktop",
     "claude-desktop": "Claude Desktop",
     "codex": "Codex",
     "gemini": "Gemini",
@@ -1407,31 +1243,14 @@
     },
     "official": {
       "presetName": "WorkBuddy-Offizielle-Anmeldung",
-      "account": "WorkBuddy-Konto",
-      "chooseAccount": "Konto auswählen",
-      "noAccounts": "Noch keine gespeicherten Konten",
-      "accountHelp": "Die Karte verknüpft nur dieses Konto und wird nie in die Modellkonfiguration von WorkBuddy geschrieben. Ein Klick auf „Hinzufügen“ bei dieser Karte in der Anbieterliste meldet WorkBuddy mit diesem Konto an; es wird immer nur eine offizielle Karte hinzugefügt.",
-      "accountDeleted": "Konto gelöscht. Wählen Sie ein anderes Konto",
-      "accountUnset": "Kein Konto ausgewählt",
       "accountDeletedChip": "Konto gelöscht",
       "accountUnsetChip": "Kein Konto",
-      "emptyTitle": "Noch keine WorkBuddy-Konten",
-      "emptyBody": "Klicken Sie auf „Mit anderem Konto anmelden“ und melden Sie sich in WorkBuddy an; das Konto wird hier automatisch hinzugefügt.",
-      "addAnotherTitle": "Möchten Sie ein anderes Konto verwenden?",
-      "addAnotherBody": "Beenden Sie WorkBuddy vollständig, klicken Sie auf „Mit anderem Konto anmelden“ (WorkBuddy öffnet sich nur auf diesem Computer auf der Anmeldeseite; das aktuelle Konto wird auf dem Server nicht abgemeldet) und melden Sie sich dann in WorkBuddy an. Das Konto erscheint automatisch in der Liste.",
-      "addAnotherRunning": "WorkBuddy läuft. Beenden Sie es vollständig (einschließlich Menüleiste/Tray) und klicken Sie dann auf „Mit anderem Konto anmelden“.",
-      "preparedNewLogin": "Aktuelles Konto gespeichert. WorkBuddy öffnet sich auf der Anmeldeseite; nachdem Sie sich mit einem anderen Konto angemeldet haben, erscheint es automatisch in der Kontoliste.",
       "switching": "Wird gewechselt …",
       "onlyOne": "WorkBuddy kann immer nur mit einem Konto angemeldet sein. Fügen Sie eine weitere offizielle Karte hinzu, um zu wechseln.",
       "quitFirst": "Beenden Sie WorkBuddy, bevor Sie das Konto wechseln",
       "quitFirstBody": "Beenden Sie WorkBuddy vollständig (einschließlich Menüleiste/Tray) und wechseln Sie dann erneut, sonst schreibt es seine aktuelle Anmeldung zurück.",
       "switched": "Zu „{{name}}“ gewechselt. WorkBuddy verwendet dieses Konto beim nächsten Öffnen.",
       "switchFailed": "WorkBuddy-Konto konnte nicht gewechselt werden",
-      "emptyBodyEdition": "Klicken Sie auf „Mit anderem Konto anmelden“ und melden Sie sich in {{app}} an; das Konto wird hier automatisch hinzugefügt.",
-      "notInstalledTitle": "Kein {{app}}-Client erkannt",
-      "notInstalledBody": "Für {{app}} ({{dir}}) wurden keine Installations- oder Anmeldedaten gefunden. Installieren Sie die App, melden Sie sich an und klicken Sie dann hier auf „Konto hinzufügen“, oder wechseln Sie auf der Seite „Apps“ die Edition.",
-      "addAnotherRunningEdition": "{{app}} läuft. Beende die App vollständig (inkl. Menüleiste/Infobereich) und klicke dann auf „Mit anderem Konto anmelden“.",
-      "preparedNewLoginEdition": "Aktuelles Konto gespeichert. {{app}} öffnet sich auf der Anmeldeseite; nachdem Sie sich mit einem anderen Konto angemeldet haben, erscheint es automatisch in der Kontoliste.",
       "quitFirstEdition": "Beende {{app}} vor dem Kontowechsel",
       "quitFirstEditionBody": "Beende {{app}} vollständig (inkl. Menüleiste/Infobereich) und wechsle erneut, sonst wird die aktuelle Anmeldung zurückgeschrieben.",
       "switchedEdition": "Zu „{{name}}“ gewechselt. Beim nächsten Start verwendet {{app}} dieses Konto.",
@@ -1441,7 +1260,6 @@
       "unboundManaged": "Kein offizielles Konto verknüpft. Bitte im Auth-Center anmelden"
     },
     "quota": {
-      "title": "Kontingent",
       "credits": "Credits",
       "leftOf": "{{remaining}} / {{total}} übrig",
       "usedOf": "{{used}} / {{total}} verbraucht",
@@ -1466,8 +1284,7 @@
     },
     "edition": "WorkBuddy-Edition",
     "globalEdition": "International",
-    "chinaEdition": "China",
-    "editionHint": "Verwaltet wird {{app}}. Die Edition wechseln Sie auf der Seite „Apps“."
+    "chinaEdition": "China"
   },
   "pi": {
     "empty": {
@@ -1483,9 +1300,7 @@
     "form": {
       "fixJsonFirst": "Beheben Sie zuerst das Konfigurations-JSON unten, bevor Sie die strukturierten Felder bearbeiten.",
       "credential": "API-Schlüssel",
-      "credentialRequired": "Geben Sie den API-Schlüssel für dieses Preset ein",
       "positiveNumberRequired": "{{label}} muss eine Zahl größer als 0 sein",
-      "models": "Modellkonfiguration",
       "addModel": "Modell hinzufügen",
       "removeModel": "Modell entfernen",
       "modelId": "Modell-ID",
@@ -1604,12 +1419,7 @@
       "templateRestored": "~/.pi/agent/prompts/{{slug}}.md wurde zurückgeschrieben"
     }
   },
-  "appSwitcher": {
-    "more": "Weitere Apps"
-  },
   "grokBuild": {
-    "apiBackend": "API-Backend",
-    "profile": "Client-Modellprofil",
     "rawConfig": "config.toml",
     "invalidToml": "Ungültige config.toml: {{error}}",
     "defaultModelPlaceholder": "z. B. grok-4.5",
@@ -1656,12 +1466,8 @@
     "minutesAgo": "vor {{count}} Min.",
     "hoursAgo": "vor {{count}} Std.",
     "daysAgo": "vor {{count}} Tagen",
-    "roleSystem": "System",
-    "roleTool": "Tool",
     "noResumeCommand": "Diese Sitzung kann nicht fortgesetzt werden",
     "messageCopied": "Nachricht kopiert",
-    "expandContent": "Vollständigen Inhalt anzeigen",
-    "collapseContent": "Einklappen",
     "helpTitle": "Woher Sitzungen stammen",
     "helpBody": "CC Switch liest die Sitzungsaufzeichnungen, die jede App auf diesem Computer ablegt. Siehe „Speicherorte der Sitzungen“ im ⋯-Menü. Claude Desktop hat keine eigenen Sitzungsaufzeichnungen.",
     "moreActions": "Weitere Sitzungsaktionen",
@@ -1735,10 +1541,7 @@
     "nextSession": "Nächste Sitzung",
     "prevShort": "Zurück",
     "nextShort": "Weiter",
-    "copyPathAria": "Pfad {{path}} kopieren",
-    "copyPathTitle": "Pfad kopieren",
     "pathCopied": "{{path}} kopiert",
-    "messageCount": "{{count}} Nachrichten",
     "moreResumeOptions": "Weitere Möglichkeiten zum Fortsetzen",
     "copyCdResume": "Befehl „cd und fortsetzen“ kopieren",
     "cdResumeCopied": "Befehl „cd und fortsetzen“ kopiert",
@@ -1750,9 +1553,6 @@
     "noResumeAgyDesktop": "Setzen Sie diese Sitzung in der Antigravity-Desktop-App fort",
     "launchedIn": "Befehl zum Fortsetzen in {{terminal}} ausgeführt",
     "launchFailed": "{{terminal}} konnte nicht geöffnet werden: {{error}}. Der Befehl zum Fortsetzen wurde kopiert; fügen Sie ihn in ein beliebiges Terminal ein.",
-    "onlyChat": "Nur Chat",
-    "questions": "Prompts",
-    "questionsMenu": "Zu einem Prompt springen",
     "findInSession": "In Sitzung suchen",
     "findShort": "Suchen",
     "findLabel": "Text suchen",
@@ -1771,11 +1571,6 @@
     "copyCode": "Code kopieren",
     "codeCopied": "Code kopiert",
     "codeRegion": "{{lang}}-Code",
-    "toolCalls": "Tool-Aufrufe: ",
-    "toolOutput": "Tool-Ausgabe · {{size}} Zeichen",
-    "toolOutputRegion": "Tool-Ausgabe",
-    "toolOutputMore": "{{count}} weitere Zeilen",
-    "showAll": "Alle anzeigen",
     "jumpLatest": "Zur neuesten Nachricht springen",
     "latest": "Neueste",
     "deleteOneTitle": "Sitzung „{{title}}“ löschen?",
@@ -1930,12 +1725,6 @@
     },
     "copilotDeleteHint": "Löschen Sie diese Sitzung in GitHub Copilot CLI, damit dessen Sitzungsspeicher konsistent bleibt"
   },
-  "console": {
-    "openLinkFailed": "Link konnte nicht geöffnet werden:",
-    "updateFailed": "Update fehlgeschlagen:",
-    "checkUpdateFailed": "Suche nach Updates fehlgeschlagen:",
-    "openReleaseNotesFailed": "Versionshinweise konnten nicht geöffnet werden:"
-  },
   "providerForm": {
     "billingMultiplier": "Kostenfaktor des Anbieters",
     "billingMultiplierHelp": "Der Referenzpreis jedes Modells dieses Anbieters wird mit diesem Wert multipliziert, um die Kosten von Anfragen über das lokale Routing zu schätzen. 0,5 bedeutet halber Preis; leer lassen für 1×. Gilt nur für künftige Anfragen; im Direktmodus (Routing aus) wird aus Sitzungsprotokollen importierte Nutzung weiter mit 1× gezählt.",
@@ -1949,26 +1738,16 @@
       "scope": "Hier gehört nur der Knoten {{section}} hin. Ändern Sie den Anbieter-Schlüssel im Feld oben.",
       "schema": "Bei einigen Feldern stimmt der Typ nicht. Vergleichen Sie sie mit dem Formular oben."
     },
-    "supplierName": "Anbietername",
-    "supplierNameRequired": "Anbietername *",
-    "supplierNamePlaceholder": "z. B. Anthropic Official",
     "websiteUrl": "Website-URL",
     "websiteUrlPlaceholder": "https://example.com (optional)",
     "apiEndpoint": "API-Endpunkt",
     "apiEndpointPlaceholder": "https://your-api-endpoint.com",
     "codexApiEndpointPlaceholder": "https://your-api-endpoint.com/v1",
     "manageAndTest": "Verwalten & Testen",
-    "configContent": "Konfigurationsinhalt",
     "officialNoApiKey": "Die offizielle Anmeldung benötigt keinen API-Schlüssel, einfach speichern",
     "codexOfficialNoApiKey": "Offiziell benötigt keinen API-Schlüssel, einfach speichern",
     "codexApiKeyAutoFill": "Hier ausfüllen, die auth.json unten wird automatisch ergänzt",
     "apiKeyAutoFill": "Hier ausfüllen, die Konfiguration unten wird automatisch ergänzt",
-    "cnOfficialApiKeyHint": "💡 Es genügt, den API-Schlüssel einzugeben, der Endpunkt ist voreingestellt",
-    "aggregatorApiKeyHint": "💡 Es genügt, den API-Schlüssel einzugeben, der Endpunkt ist voreingestellt",
-    "thirdPartyApiKeyHint": "💡 Es genügt, den API-Schlüssel einzugeben, der Endpunkt ist voreingestellt",
-    "customApiKeyHint": "💡 Bei benutzerdefinierter Konfiguration müssen alle erforderlichen Felder manuell ausgefüllt werden",
-    "omoHint": "💡 Die OMO-Konfiguration verwaltet die Modellzuweisungen der Agents und unterstützt sowohl oh-my-openagent.jsonc als auch oh-my-opencode.jsonc",
-    "officialHint": "💡 Der offizielle Anbieter nutzt die Browser-Anmeldung, ein API-Schlüssel ist nicht nötig",
     "providerKeyStatusLoading": "Der Status der Anbieter-Kennung wird noch geladen. Bitte versuchen Sie es gleich noch einmal.",
     "getApiKey": "API-Schlüssel holen",
     "partnerPromotion": {
@@ -2034,19 +1813,12 @@
       "tokenfactory": "TokenFactory"
     },
     "parameterConfig": "Parameterkonfiguration – {{name}} *",
-    "mainModel": "Hauptmodell (optional)",
-    "mainModelPlaceholder": "z. B. GLM-4.6",
-    "fastModel": "Schnelles Modell (optional)",
-    "fastModelPlaceholder": "z. B. GLM-4.5-Air",
-    "modelHint": "💡 Leer lassen, um das Standardmodell des Anbieters zu verwenden",
     "apiHint": "💡 Tragen Sie den Endpunkt eines Claude-API-kompatiblen Dienstes ein, ohne abschließenden Schrägstrich",
     "apiHintOAI": "💡 Tragen Sie den Endpunkt eines mit OpenAI Chat Completions kompatiblen Dienstes ein, ohne abschließenden Schrägstrich",
     "apiHintGeminiNative": "💡 Bevorzugt eine Gemini-Native-Basis-URL wie https://generativelanguage.googleapis.com oder https://generativelanguage.googleapis.com/v1beta; der Proxy hängt models/*:generateContent automatisch an",
     "codexApiHint": "💡 Tragen Sie einen Dienst-Endpunkt ein, der mit dem OpenAI-Response-Format kompatibel ist",
     "fillSupplierName": "Bitte Anbieternamen eingeben",
-    "fillConfigContent": "Bitte Konfigurationsinhalt eingeben",
     "fillParameter": "Bitte {{label}} eingeben",
-    "fillTemplateValue": "Bitte {{label}} eingeben",
     "softValidation": {
       "title": "Die Konfiguration weist folgende Probleme auf",
       "hint": "Trotzdem speichern? Die Verwendung dieses Anbieters kann fehlschlagen; Sie können diese Angaben später nachtragen.",
@@ -2062,13 +1834,6 @@
     },
     "configJsonError": "Konfigurations-JSON ist fehlerhaft, bitte Syntax prüfen",
     "configTomlError": "config.toml ist fehlerhaft, bitte Syntax prüfen",
-    "authJsonRequired": "auth.json muss ein JSON-Objekt sein",
-    "authJsonError": "Format von auth.json ist fehlerhaft, bitte JSON-Syntax prüfen",
-    "fillAuthJson": "Bitte auth.json-Konfiguration eingeben",
-    "fillApiKey": "Bitte OPENAI_API_KEY eingeben",
-    "visitWebsite": "{{url}} besuchen",
-    "anthropicModel": "Hauptmodell",
-    "anthropicSmallFastModel": "Schnelles Modell",
     "apiFormat": "Upstream-Format",
     "customUserAgent": "Benutzerdefinierter User-Agent",
     "customUserAgentInvalid": "Der User-Agent darf keine Steuerzeichen (z. B. Zeilenumbrüche) enthalten; andernfalls wird er ignoriert.",
@@ -2085,21 +1850,12 @@
     "apiFormatOpenAIChat": "OpenAI Chat Completions (erfordert Routing)",
     "apiFormatOpenAIResponses": "OpenAI Responses API (erfordert Routing)",
     "apiFormatGeminiNative": "Gemini Native generateContent (erfordert Routing)",
-    "codexApiFormatResponses": "OpenAI Responses API (nativ)",
-    "codexApiFormatOpenAIChat": "OpenAI Chat Completions (erfordert Routing)",
-    "codexApiFormatHint": "Wählen Sie das Codex-API-Format, das dieser Anbieter tatsächlich unterstützt; die Konfiguration bleibt für neuere Codex-Versionen bei Responses, während Chat Completions über das lokale Routing umgewandelt wird.",
     "authField": "Auth-Feld",
     "authFieldAuthToken": "ANTHROPIC_AUTH_TOKEN (Standard)",
     "authFieldApiKey": "ANTHROPIC_API_KEY",
     "authFieldHint": "Im Direktmodus ist dies der Variablenname, der in settings.json geschrieben wird; beim Routing wird AUTH_TOKEN als Bearer und API_KEY als x-api-key an den Upstream gesendet.",
     "apiHintResponses": "💡 Tragen Sie den Endpunkt eines mit der OpenAI Responses API kompatiblen Dienstes ein, ohne abschließenden Schrägstrich",
-    "anthropicDefaultHaikuModel": "Standard-Haiku-Modell",
-    "anthropicDefaultSonnetModel": "Standard-Sonnet-Modell",
-    "anthropicDefaultOpusModel": "Standard-Opus-Modell",
     "modelPlaceholder": "",
-    "smallModelPlaceholder": "",
-    "haikuModelPlaceholder": "",
-    "modelHelper": "Optional: Legt das zu verwendende Standard-Claude-Modell fest; leer lassen, um den Systemstandard zu verwenden.",
     "modelMappingLabel": "Modellzuordnung",
     "modelMappingHint": "Anzeigenamen wirken sich nur auf das /model-Menü aus; 1M ist lediglich eine Angabe zur Kontextfähigkeit für Claude Code.",
     "stackModelsLabel": "Modelle",
@@ -2107,7 +1863,6 @@
     "stackModelDefaultHelp": "Diese Modelle erscheinen im /model-Menü von Claude Code, und die Auswahl eines Modells sendet Anfragen direkt an diesen Anbieter. Die erste Zeile ist das Standardmodell und wird auch als ANTHROPIC_MODEL dieser Karte geschrieben.",
     "stackModelsEmpty": "Keine Modelle konfiguriert: Dieser Anbieter erscheint nach dem Hinzufügen zur Aggregation nicht in der Modellauswahl",
     "stackModelPlaceholder": "z. B. deepseek-flash",
-    "stackModelDefault": "Standardmodell",
     "stackLayout": {
       "noModels": "Die Modellliste ist leer: Dieser Anbieter erscheint nach dem Hinzufügen zur Aggregation nicht in der Modellauswahl"
     },
@@ -2196,10 +1951,6 @@
   "copilot": {
     "automaticFormat": "Wird automatisch vom Routing gewählt",
     "automaticFormatHint": "Das Routing wählt das Upstream-Format von Copilot pro Modell; manuelle Formateinstellungen werden ignoriert.",
-    "authSection": "GitHub-Copilot-Authentifizierung",
-    "authStatus": "Authentifizierungsstatus",
-    "authenticated": "Angemeldet als {{username}}",
-    "notAuthenticated": "Nicht angemeldet",
     "loginWithGitHub": "Mit GitHub anmelden",
     "githubAccount": "GitHub-Konto",
     "manageAccounts": "Konten verwalten",
@@ -2207,23 +1958,9 @@
     "statusLoading": "Kontostatus wird geladen …",
     "statusUnavailable": "Status nicht verfügbar",
     "statusLoadFailed": "Der Kontostatus von GitHub Copilot konnte nicht geladen werden. Bitte versuchen Sie es erneut.",
-    "waitingForAuth": "Warten auf Autorisierung …",
-    "enterCode": "Bitte geben Sie den Code in Ihrem Browser ein:",
-    "logout": "Abmelden",
-    "authSuccess": "GitHub-Copilot-Authentifizierung erfolgreich",
-    "authFailed": "Authentifizierung fehlgeschlagen: {{error}}",
-    "authTimeout": "Zeitüberschreitung bei der Authentifizierung, bitte versuchen Sie es erneut",
-    "tokenExpired": "Token abgelaufen, bitte erneut authentifizieren",
-    "accountCount": "{{count}} Konto/Konten",
-    "selectAccount": "Konto auswählen",
     "selectAccountPlaceholder": "GitHub-Konto auswählen",
     "useDefaultAccount": "Standardkonto verwenden",
-    "defaultAccount": "Standard",
-    "selected": "Ausgewählt",
-    "removeAccount": "Konto entfernen",
-    "setAsDefault": "Als Standard festlegen",
     "retry": "Erneut versuchen",
-    "copyCode": "Code kopieren",
     "migrationFailed": "Migration der alten Authentifizierung fehlgeschlagen: {{error}}",
     "loadModelsFailed": "Copilot-Modelle konnten nicht geladen werden",
     "noPickerModels": "Für dieses GitHub-Konto sind keine Copilot-Modelle verfügbar. Das ist bei Copilot-Free-Konten typisch; stellen Sie sicher, dass das Konto Copilot Pro oder einen höheren Tarif hat.",
@@ -2237,7 +1974,6 @@
     "form": {
       "officialTitle": "Verwendet die GitHub-Anmeldung der Copilot CLI",
       "officialHint": "„Terminal öffnen“ startet copilot mit dem Modell dieser Karte. Verknüpfen Sie ein Konto aus der Kontoverwaltung, um es mit diesem Konto zu starten.",
-      "followCliLogin": "Eigener Anmeldung von Copilot CLI folgen",
       "byokTitle": "Zur providers.json von Copilot hinzugefügt",
       "byokHint": "„Hinzufügen“ schreibt diesen Anbieter und seine Modelle in die eigene providers.json von Copilot (nur für Ihr Benutzerkonto lesbar). Jeder von Ihnen gestartete copilot kann dann in /model „Karten-ID/Modell“ auswählen. „Entfernen“ löscht nur die Einträge dieses Anbieters und lässt den Rest der Datei unverändert.",
       "apiFormat": "API-Format",
@@ -2264,36 +2000,20 @@
     "terminalNeedsAdd": "Fügen Sie diesen Anbieter zuerst zu Copilot hinzu, damit das Terminal sein Modell auswählen kann."
   },
   "codexOauth": {
-    "authStatus": "Anmeldestatus",
-    "notAuthenticated": "Nicht angemeldet",
     "loginRequired": "Bitte zuerst bei ChatGPT anmelden",
     "statusLoading": "Kontostatus wird geladen …",
-    "statusUnavailable": "Status nicht verfügbar",
     "statusLoadFailed": "Der Status des ChatGPT-Kontos konnte nicht geladen werden. Bitte erneut versuchen.",
-    "waitingForAuth": "Warten auf Autorisierung …",
-    "enterCode": "Geben Sie den Code in Ihrem Browser ein:",
-    "accountCount": "{{count}} Konto/Konten",
     "selectAccount": "Konto auswählen",
     "accountToUse": "Zu verwendendes Konto",
-    "signInMethod": "Anmeldemethode",
-    "manageAccounts": "Konten verwalten",
     "selectAccountPlaceholder": "ChatGPT-Konto auswählen",
     "officialAccountPlaceholder": "Anmeldemethode auswählen",
     "addOrManageAccounts": "ChatGPT-Konten hinzufügen oder verwalten",
-    "explicitSelectionRequired": "Anmeldemethode auswählen",
     "useDefaultAccount": "Standardkonto verwenden",
-    "noneOptionLabel": "Codex-Anmeldung folgen",
     "reauthBadge": "Erneute Anmeldung erforderlich",
     "reauthSelectHint": "Dieses Konto muss sich erneut anmelden, um die verwaltete Bindung zu ermöglichen.",
     "reauthNow": "Jetzt erneut anmelden",
     "duplicateAccount": "Dieses ChatGPT-Konto wurde bereits hinzugefügt. Verwenden Sie das vorhandene Konto.",
-    "defaultAccount": "Standard",
-    "selected": "Ausgewählt",
-    "removeAccount": "Konto entfernen",
-    "setAsDefault": "Als Standard festlegen",
-    "logoutAll": "Alle Konten abmelden",
     "retry": "Erneut versuchen",
-    "copyCode": "Code kopieren",
     "fastMode": "FAST-Modus",
     "fastModeDescription": "Sendet service_tier=„priority“ für geringere Latenz. Standardmäßig aus – die Aktivierung verbraucht Ihr ChatGPT-Kontingent schneller.",
     "loginMethod": "Anmeldemethode",
@@ -2353,7 +2073,6 @@
     "testSpeed": "Testen",
     "testing": "Wird getestet",
     "addEndpointPlaceholder": "https://api.example.com",
-    "done": "Fertig",
     "failed": "Fehlgeschlagen",
     "enterValidUrl": "Bitte geben Sie eine gültige URL ein",
     "invalidUrlFormat": "Ungültiges URL-Format",
@@ -2378,7 +2097,6 @@
     "enableRemoteCompaction": "Remote-Komprimierung aktivieren",
     "remoteCompactionHint": "Wenn aktiviert, wird der Name des aktiven model_providers-Eintrags als OpenAI geschrieben, damit Codex die Remote-Komprimierung versuchen kann.",
     "apiUrlLabel": "API-Anfrage-URL",
-    "saveFailed": "Speichern fehlgeschlagen: {{error}}",
     "upstreamFormatLabel": "Upstream-Format",
     "upstreamFormatAuto": "Automatisch (Modellfähigkeiten)",
     "upstreamFormatCopilotResponses": "Responses (Routing erforderlich)",
@@ -2403,7 +2121,6 @@
     "promptCacheRoutingHint": "Auto: prompt_cache_key nur an bekannt kompatible Upstreams senden. Ein: für andere kompatible Gateways. Aus: vermeidet 400-Fehler bei strengen Gateways, die unbekannte Felder ablehnen.",
     "contextWindow1M": "1M-Kontextfenster",
     "autoCompactLimit": "Limit für automatische Komprimierung",
-    "autoCompactLimitPlaceholder": "z. B. 90000",
     "defaultModelLabel": "Standardmodell",
     "defaultModelPlaceholder": "z. B. gpt-6.2-sol",
     "defaultModelHint": "Das Modell, das Codex standardmäßig anfordert. Sobald Sie eine Modellliste hinzufügen, ist deren erste Zeile das Standardmodell.",
@@ -2527,17 +2244,9 @@
     "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
   },
   "providerPreset": {
-    "label": "Anbieter-Vorlage",
     "custom": "Eigene Konfiguration",
-    "other": "Sonstige",
-    "hint": "Nach der Auswahl einer Vorlage können Sie die folgenden Felder weiter anpassen.",
-    "searchTooltip": "Vorlagen suchen",
     "searchAriaLabel": "Anbieter-Vorlagen suchen",
     "searchPlaceholder": "Name oder URL suchen, z. B. kimi, zhipu, openrouter",
-    "sortAriaLabel": "Vorlagensortierung umschalten",
-    "sortNameAscTooltip": "Nach Name sortieren A–Z",
-    "sortOriginalTooltip": "Ursprüngliche Reihenfolge wiederherstellen",
-    "noSearchResults": "Keine Anbieter-Vorlage passt zu Ihrer Suche.",
     "clearSearch": "Suche löschen",
     "categoriesLabel": "Vorlagenkategorien",
     "group": {
@@ -2589,7 +2298,6 @@
       "volcengine": "Volcengine",
       "tencent": "Tencent Cloud"
     },
-    "version": {},
     "switchVersionTitle": "Zu {{version}} wechseln?",
     "switchVersionMessage": "Das Formular wird für die neue Version neu ausgefüllt. Der eingegebene API-Schlüssel und alle anderen Änderungen gehen verloren.",
     "switchVersionConfirm": "Wechseln",
@@ -2614,11 +2322,7 @@
     "regionLabel": "Region"
   },
   "usage": {
-    "title": "Nutzungsstatistik",
     "subtitle": "Nutzung und Kosten von KI-Modellen ansehen",
-    "today": "24 Stunden",
-    "last7days": "7 Tage",
-    "last30days": "30 Tage",
     "presetToday": "Heute",
     "preset1d": "Letzte 24 Stunden",
     "preset7d": "Letzte 7 Tage",
@@ -2629,15 +2333,7 @@
     "totalCost": "Gesamtkosten",
     "cost": "Kosten",
     "unpriced": "Ohne Preis",
-    "perMillion": "(pro Million)",
-    "trends": "Nutzungstrends",
-    "rangeToday": "Letzte 24 Stunden (stündlich)",
-    "rangeLast7Days": "Letzte 7 Tage",
-    "rangeLast30Days": "Letzte 30 Tage",
-    "totalTokens": "Neue Token (Eingabe+Ausgabe)",
-    "cacheTokens": "Cache-Token",
     "realTotal": "Verarbeitete Token",
-    "realTotalHint": "Eingabe + Ausgabe + Cache-Schreiben + Cache-Lesen",
     "freshInput": "Neue Eingabe",
     "cacheHitRate": "Cache-Trefferquote",
     "requestLogs": "Anfrageprotokolle",
@@ -2645,16 +2341,10 @@
     "modelStats": "Modellstatistik",
     "time": "Zeit",
     "provider": "Anbieter",
-    "billingModel": "Abrechnungsmodell",
     "inputTokens": "Eingabe",
     "outputTokens": "Ausgabe",
     "cacheReadTokens": "Cache-Treffer",
-    "cacheCreationTokens": "Cache-Erstellung",
-    "timingInfo": "Dauer/TTFT",
-    "status": "Status",
-    "multiplier": "Multiplikator",
     "requestModel": "Anfragemodell",
-    "responseModel": "Antwortmodell",
     "noData": "Keine Daten",
     "unknownProvider": "Unbekannter Anbieter",
     "sessionProvider": {
@@ -2667,26 +2357,12 @@
       "label": "{{app}} · DeepSeek-Konto (OAuth)",
       "hint": "Aus Sitzungsprotokollen für Anfragen gelesen, die mit der DeepSeek-Kontoanmeldung gestellt wurden; Web und Desktop teilen sich diese Anmeldung, daher wird ihre Nutzung zusammengefasst"
     },
-    "stream": "Stream",
-    "nonStream": "Kein Stream",
-    "source": "Quelle",
-    "requestsLabel": "Anfragen",
-    "costLabel": "Gesamtkosten",
     "appFilter": {
       "all": "Alle",
-      "claude": "Claude Code",
-      "codex": "Codex",
-      "gemini": "Gemini",
-      "opencode": "OpenCode",
-      "grokbuild": "Grok Build",
-      "pi": "Pi",
-      "mcode": "MiniMax Code",
       "label": "Nach App filtern"
     },
     "rawInputLabel": "Roh",
     "sessionSync": {
-      "title": "Sitzungsprotokolle automatisch scannen",
-      "description": "Scannt regelmäßig die lokalen Sitzungsprotokolle jedes Clients, um die Nutzung zu erfassen; ist die Option aus, werden Protokolle nur bei manueller Synchronisierung gescannt",
       "syncNow": "Jetzt synchronisieren",
       "syncCompleted": "Synchronisierung abgeschlossen: {{imported}} importiert, {{files}} Dateien gescannt, {{errors}} Fehler",
       "syncFailed": "Synchronisierung der Sitzungsnutzung fehlgeschlagen: {{error}}"
@@ -2695,7 +2371,6 @@
       "title": "Codex-Nutzungswartung",
       "description": "Codex-Sitzungsnutzung aus lokalen Rollout-Protokollen neu aufbauen",
       "warning": "Zuerst wird die Datenbank gesichert. Verlauf, dessen JSONL-Quelle gelöscht wurde, lässt sich nicht erneut importieren.",
-      "action": "Codex-Nutzung neu aufbauen",
       "confirmTitle": "Codex-Nutzung neu aufbauen?",
       "confirmMessage": "Dadurch werden vorhandene Codex-Sitzungsdetails und -Aggregate gelöscht und anschließend erneut aus den lokalen Codex-Protokollen importiert.\n\nVerlauf mit gelöschten Protokollen geht verloren. Forks, deren übergeordnetes Rollout fehlt, werden zurückgestellt.",
       "confirmAction": "Sichern und neu aufbauen",
@@ -2706,11 +2381,9 @@
     "totalRecords": "{{total}} Einträge insgesamt",
     "pageSize": "{{count}} pro Seite",
     "pageSizeLabel": "Zeilen pro Seite",
-    "goToPage": "Los",
     "pageInputPlaceholder": "Seite",
     "modelPricing": "Modellpreise",
     "loadPricingError": "Preisdaten konnten nicht geladen werden",
-    "modelPricingDesc": "Token-Kosten für jedes Modell festlegen",
     "noPricingData": "Keine Preisdaten. Klicken Sie auf „Hinzufügen“, um eine Modellpreis-Konfiguration anzulegen.",
     "model": "Modell",
     "reasoningEffort": "Reasoning-Aufwand",
@@ -2723,7 +2396,6 @@
     "deleteConfirmTitle": "Löschen bestätigen",
     "deleteConfirmDesc": "Möchten Sie diesen Modellpreis wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
     "queryFailed": "Abfrage fehlgeschlagen",
-    "refreshUsage": "Nutzung aktualisieren",
     "planUsage": "Tarifnutzung",
     "invalid": "Abgelaufen",
     "total": "Gesamt:",
@@ -2738,12 +2410,8 @@
     "collapse": "Einklappen",
     "modelIdPlaceholder": "z. B. claude-sonnet-5-5",
     "displayNamePlaceholder": "z. B. Claude 3.5 Sonnet",
-    "appType": "App-Typ",
     "statusCode": "Statuscode",
-    "allSources": "Alle Quellen",
     "allModels": "Alle Modelle",
-    "filterBySource": "Nach Quelle filtern",
-    "filterByModel": "Nach Modell filtern",
     "refreshInterval": "Scan-Intervall der Sitzungsprotokolle",
     "timeRange": "Zeitraum",
     "customRange": "Kalenderfilter",
@@ -2758,7 +2426,6 @@
     "cacheWriteNotReported": "Gemini und Grok Build melden die Cache-Erstellung nicht; nur Cache-Treffer werden gemeldet",
     "cacheWritePartial": "Einige Protokolle (z. B. Gemini) melden die Cache-Erstellung nicht; der Wert kann unvollständig sein",
     "cacheRead": "Treffer",
-    "baseCost": "Basis",
     "costMultiplier": "Kostenmultiplikator",
     "withMultiplier": "mit Multiplikator",
     "fastMode": "Fast-Modus",
@@ -2773,27 +2440,18 @@
     "requestNotFound": "Anfrage nicht gefunden",
     "requestLoadFailed": "Anfragedetails konnten nicht geladen werden",
     "basicInfo": "Grunddaten",
-    "tokenUsage": "Token-Nutzung",
-    "cacheCreationCost": "Kosten der Cache-Erstellung",
-    "costBreakdown": "Kostenaufschlüsselung",
-    "performance": "Leistung",
-    "latency": "Latenz",
     "errorMessage": "Fehlermeldung",
     "requests": "Anfragen",
     "tokens": "Token",
     "avgCost": "Durchschnittliche Kosten",
-    "avgLatency": "Durchschnittliche Latenz",
     "successRate": "Erfolgsquote",
     "requestId": "Anfrage-ID",
-    "never": "Nie",
     "modelId": "Modell-ID",
     "modelIdRequired": "Modell-ID ist erforderlich",
     "inputCostPerMillion": "Eingabekosten (pro Million Token, USD)",
     "outputCostPerMillion": "Ausgabekosten (pro Million Token, USD)",
     "invalidPrice": "Der Preis darf nicht negativ sein",
-    "invalidTimeRange": "Bitte vollständige Start- und Endzeit auswählen",
     "invalidTimeRangeOrder": "Die Startzeit darf nicht nach der Endzeit liegen",
-    "timeRangeTooLarge": "Der Zeitraum ist zu groß, bitte einschränken",
     "addPricing": "Preis hinzufügen",
     "editPricing": "Preis bearbeiten",
     "pricingAdded": "Preis hinzugefügt",
@@ -2814,7 +2472,6 @@
     "modelsDevDefaultHint": "Die {{shown}} zuletzt veröffentlichten Modelle (von {{total}}) – tippen Sie, um alle zu durchsuchen",
     "modelsDevAutoSync": {
       "title": "Automatische {{source}}-Preissynchronisierung",
-      "description": "Wenn aktiviert, werden beim Start von CC Switch regelmäßig die ausgewählten Preise abgerufen und in Ihrer lokalen Preisdatei gehalten.",
       "enabled": "Aktiviert",
       "disabled": "Deaktiviert",
       "enableConfirmTitle": "Automatische Preissynchronisierung aktivieren?",
@@ -2835,7 +2492,6 @@
       "syncFailed": "Preissynchronisierung fehlgeschlagen: {{error}}",
       "configLoadFailed": "Lokale Preiskonfiguration konnte nicht geladen werden: {{error}}",
       "neverSynced": "Nie",
-      "lastSync": "Letzte Synchronisierung",
       "lastError": "Letzte automatische Synchronisierung fehlgeschlagen: {{error}}",
       "localFile": "Lokale Preisdatei",
       "openFolder": "Ordner öffnen",
@@ -3063,9 +2719,6 @@
     "title": "Nutzungsabfrage konfigurieren",
     "enableUsageQuery": "Nutzungsabfrage aktivieren",
     "presetTemplate": "Preset-Vorlage",
-    "requestUrl": "Anfrage-URL",
-    "requestUrlPlaceholder": "z. B. https://api.example.com",
-    "method": "HTTP-Methode",
     "templateCustom": "Benutzerdefiniert",
     "templateGeneral": "Allgemein",
     "templateNewAPI": "NewAPI",
@@ -3103,23 +2756,15 @@
     "projectIdPlaceholder": "z. B. proj-xxxxxx",
     "defaultPlan": "Standardtarif",
     "queryFailedMessage": "Abfrage fehlgeschlagen",
-    "queryScript": "Abfrageskript (JavaScript)",
     "timeoutSeconds": "Timeout (Sekunden)",
-    "headers": "Header",
-    "body": "Body",
-    "timeoutHint": "Bereich: 2–30 Sekunden",
     "timeoutMustBeInteger": "Das Zeitlimit muss eine ganze Zahl sein, Nachkommastellen werden ignoriert",
     "timeoutCannotBeNegative": "Der Timeout darf nicht negativ sein",
     "autoIntervalMinutes": "Intervall der automatischen Abfrage (Minuten, 0 zum Deaktivieren)",
-    "autoQueryInterval": "Intervall der automatischen Abfrage (Minuten)",
-    "autoQueryIntervalHint": "0 zum Deaktivieren; empfohlen sind 5–60 Minuten",
     "intervalMustBeInteger": "Das Intervall muss eine ganze Zahl sein, Nachkommastellen werden ignoriert",
     "intervalCannotBeNegative": "Das Intervall darf nicht negativ sein",
     "intervalAdjusted": "Intervall auf {{value}} Minuten angepasst",
     "scriptHelp": "Hinweise zum Schreiben des Skripts:",
     "configFormat": "Konfigurationsformat:",
-    "commentOptional": "optional",
-    "commentResponseIsJson": "response sind die von der API zurückgegebenen JSON-Daten",
     "extractorFormat": "Rückgabeformat des Extraktors (alle Felder optional):",
     "tips": "💡 Tipps:",
     "testing": "Wird getestet …",
@@ -3133,8 +2778,6 @@
     "formatSuccess": "Formatierung erfolgreich",
     "formatFailed": "Formatierung fehlgeschlagen",
     "supportedVariables": "Unterstützte Variablen",
-    "variablesHint": "Unterstützte Variablen: {{apiKey}}, {{baseUrl}} | Die Extraktorfunktion erhält das JSON-Objekt der API-Antwort",
-    "scriptConfig": "Anfragekonfiguration",
     "extractorCode": "Extraktor-Code",
     "extractorHint": "Das zurückgegebene Objekt sollte Felder zum verbleibenden Kontingent enthalten",
     "fieldIsValid": "• isValid: Boolean, ob der Tarif gültig ist",
@@ -3175,97 +2818,15 @@
     "reloadInterface": "Oberfläche neu laden"
   },
   "presetSelector": {
-    "title": "Konfigurationstyp auswählen",
-    "custom": "Benutzerdefiniert",
-    "presetDescription": "Preset-Konfiguration verwenden, nur ein API-Schlüssel erforderlich"
+    "custom": "Benutzerdefiniert"
   },
   "mcp": {
-    "title": "MCP-Verwaltung",
-    "import": "Importieren",
-    "importExisting": "Vorhandene importieren",
-    "addMcp": "MCP hinzufügen",
-    "claudeTitle": "Claude Code MCP-Verwaltung",
-    "codexTitle": "Codex MCP-Verwaltung",
-    "geminiTitle": "Gemini MCP-Verwaltung",
     "unifiedPanel": {
-      "title": "MCP-Server-Verwaltung",
-      "deleteConfirm": "Möchten Sie den Server „{{id}}“ wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
-      "enabledApps": "Aktivierte Apps",
-      "importSuccess": "{{count}} MCP-Server erfolgreich importiert",
-      "searchPlaceholder": "MCP-Name, Beschreibung, Tag oder Befehl suchen …",
-      "searchAriaLabel": "Verwaltete MCP-Server durchsuchen",
-      "noSearchResults": "Kein MCP-Server entspricht Ihrer Suche",
-      "apps": {
-        "claude": "Claude",
-        "codex": "Codex",
-        "gemini": "Gemini",
-        "grokbuild": "Grok Build",
-        "opencode": "OpenCode",
-        "openclaw": "OpenClaw",
-        "hermes": "Hermes",
-        "mcode": "MiniMax Code"
-      }
+      "searchAriaLabel": "Verwaltete MCP-Server durchsuchen"
     },
-    "userLevelPath": "Pfad der MCP-Konfiguration auf Benutzerebene",
-    "serverList": "Server",
     "loading": "Wird geladen …",
-    "empty": "Keine MCP-Server",
-    "emptyDescription": "Klicken Sie oben rechts auf die Schaltfläche, um Ihren ersten MCP-Server hinzuzufügen",
-    "add": "MCP hinzufügen",
-    "addServer": "MCP hinzufügen",
-    "editServer": "MCP bearbeiten",
-    "addClaudeServer": "Claude Code MCP hinzufügen",
-    "editClaudeServer": "Claude Code MCP bearbeiten",
-    "addCodexServer": "Codex MCP hinzufügen",
-    "editCodexServer": "Codex MCP bearbeiten",
-    "configPath": "Konfigurationspfad",
-    "serverCount": "{{count}} MCP-Server konfiguriert",
-    "enabledCount": "{{count}} aktiviert",
-    "template": {
-      "fetch": "Schnellvorlage: mcp-fetch"
-    },
-    "form": {
-      "title": "MCP-Titel (eindeutig)",
-      "name": "Anzeigename",
-      "namePlaceholder": "z. B. mcp-server-time",
-      "enabledApps": "Für Apps aktivieren",
-      "description": "Beschreibung",
-      "descriptionPlaceholder": "Optionale Beschreibung",
-      "tags": "Tags (durch Komma getrennt)",
-      "tagsPlaceholder": "stdio, time, utility",
-      "homepage": "Startseite",
-      "docs": "Doku",
-      "tomlConfig": "Vollständige TOML-Konfiguration"
-    },
     "wizard": {
-      "title": "MCP-Konfigurationsassistent",
-      "hint": "MCP-Server schnell konfigurieren und die JSON-Konfiguration automatisch erzeugen",
-      "type": "Typ",
-      "command": "Befehl",
-      "commandPlaceholder": "npx oder uvx",
-      "args": "Argumente",
-      "env": "Umgebungsvariablen",
-      "url": "URL",
-      "urlPlaceholder": "https://api.example.com/mcp",
-      "urlRequired": "Bitte URL eingeben",
-      "headers": "Header (optional)",
-      "preview": "Konfigurationsvorschau",
-      "apply": "Konfiguration anwenden"
-    },
-    "id": "Kennung (eindeutig)",
-    "type": "Typ",
-    "command": "Befehl",
-    "validateCommand": "Befehl prüfen",
-    "args": "Argumente",
-    "argsPlaceholder": "z. B. mcp-server-fetch --help",
-    "env": "Umgebung (eine pro Zeile, KEY=VALUE)",
-    "envPlaceholder": "FOO=bar\nHELLO=world",
-    "reset": "Zurücksetzen",
-    "msg": {
-      "saved": "Gespeichert",
-      "deleted": "Gelöscht",
-      "enabled": "Aktiviert",
-      "disabled": "Deaktiviert"
+      "urlRequired": "Bitte URL eingeben"
     },
     "error": {
       "idRequired": "Bitte Kennung eingeben",
@@ -3275,41 +2836,22 @@
       "piSseUnsupported": "Pi unterstützt keine SSE-MCP-Server. Verwenden Sie stattdessen HTTP (Streamable HTTP)",
       "piInvalidName": "Pi-MCP-Servernamen dürfen nur Buchstaben, Ziffern, _ und - enthalten: {{id}}",
       "piNameConflict": "Pi behandelt Servernamen, die sich nur durch - und _ unterscheiden, als denselben Server: {{id}} steht im Konflikt mit dem vorhandenen {{other}}",
-      "saveFailed": "Speichern fehlgeschlagen",
-      "deleteFailed": "Löschen fehlgeschlagen"
-    },
-    "validation": {
-      "ok": "Befehl verfügbar",
-      "fail": "Befehl nicht gefunden"
-    },
-    "confirm": {
-      "deleteTitle": "MCP-Server löschen",
-      "deleteMessage": "Möchten Sie den MCP-Server „{{id}}“ wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden."
+      "saveFailed": "Speichern fehlgeschlagen"
     },
     "presets": {
-      "title": "MCP-Typ auswählen",
-      "enable": "Aktivieren",
-      "enabled": "Aktiviert",
-      "installed": "Installiert",
-      "docs": "Doku",
       "fetch": {
-        "name": "mcp-server-fetch",
         "description": "Universelles HTTP-Anfragewerkzeug, unterstützt GET/POST und weitere HTTP-Methoden, geeignet für schnelle API-Anfragen und das Abrufen von Webdaten"
       },
       "time": {
-        "name": "mcp-server-time",
         "description": "Werkzeug für Zeitabfragen mit aktueller Uhrzeit, Zeitzonenumrechnung und Datumsberechnung"
       },
       "memory": {
-        "name": "@modelcontextprotocol/server-memory",
         "description": "Wissensgraph-Gedächtnissystem mit Unterstützung für Entitäten, Relationen und Beobachtungen, das der KI hilft, wichtige Informationen aus Gesprächen zu behalten"
       },
       "sequential-thinking": {
-        "name": "@modelcontextprotocol/server-sequential-thinking",
         "description": "Werkzeug für sequenzielles Denken, das der KI hilft, komplexe Probleme in mehrere Schritte zu zerlegen und tiefer zu durchdenken"
       },
       "context7": {
-        "name": "@upstash/context7-mcp",
         "description": "Context7-Dokumentationssuche mit aktuellen Bibliotheksdokumenten und Codebeispielen, mit höheren Limits bei konfiguriertem Schlüssel"
       }
     }
@@ -3341,7 +2883,6 @@
     "disableFailed": "Deaktivieren fehlgeschlagen",
     "importSuccess": "Erfolgreich importiert",
     "importFailed": "Import fehlgeschlagen",
-    "confirm": {},
     "appSelect": "App auswählen",
     "helpTitle": "So werden Prompts wirksam",
     "helpText": "Pro App ist jeweils ein Prompt aktiviert, der zur Zieldatei wird. Anderswo vorgenommene Änderungen werden beim nächsten Öffnen dieser Seite in den aktivierten Prompt übernommen; Dateiinhalt, der hier noch nicht vorhanden ist, wird als „Originaler Prompt“ gespeichert, bevor ein anderer aktiviert wird.",
@@ -3473,8 +3014,6 @@
     "clearSuccess": "Zu „Kein Projekt“ gewechselt"
   },
   "workspace": {
-    "title": "Workspace-Dateien",
-    "manage": "Workspace",
     "files": {
       "agents": "Agent-Anweisungen und -Regeln",
       "soul": "Persönlichkeit und Kommunikationsstil des Agents",
@@ -3497,7 +3036,6 @@
       "createToday": "Gedächtnis hinzufügen",
       "empty": "Noch keine Dateien des täglichen Gedächtnisses",
       "loadFailed": "Dateien des täglichen Gedächtnisses konnten nicht geladen werden",
-      "createFailed": "Datei des täglichen Gedächtnisses konnte nicht erstellt werden",
       "deleteSuccess": "Datei des täglichen Gedächtnisses gelöscht",
       "deleteFailed": "Datei des täglichen Gedächtnisses konnte nicht gelöscht werden",
       "confirmDeleteTitle": "Tägliches Gedächtnis löschen",
@@ -3512,7 +3050,6 @@
     }
   },
   "openclaw": {
-    "backupCreated": "Backup erstellt: {{path}}",
     "apiProtocol": "API-Protokoll",
     "selectProtocol": "API-Protokoll auswählen",
     "apiProtocolHint": "Wählen Sie den Protokolltyp, der zur API des Anbieters passt. Die meisten Anbieter verwenden das Format OpenAI Completions.",
@@ -3543,12 +3080,8 @@
       "objectRequired": "OpenClaw env muss ein JSON-Objekt sein.",
       "invalidJson": "OpenClaw env muss gültiges JSON sein.",
       "empty": "OpenClaw env darf nicht leer sein. Verwenden Sie {} für ein leeres Objekt.",
-      "keyPlaceholder": "Variablenname",
-      "valuePlaceholder": "Wert",
-      "add": "Variable hinzufügen",
       "saveSuccess": "Umgebungsvariablen gespeichert",
-      "saveFailed": "Umgebungsvariablen konnten nicht gespeichert werden",
-      "loadFailed": "Umgebungsvariablen konnten nicht geladen werden"
+      "saveFailed": "Umgebungsvariablen konnten nicht gespeichert werden"
     },
     "tools": {
       "title": "Tool-Berechtigungen",
@@ -3567,8 +3100,7 @@
       "addAllow": "Erlauben hinzufügen",
       "addDeny": "Sperren hinzufügen",
       "saveSuccess": "Tool-Berechtigungen gespeichert",
-      "saveFailed": "Tool-Berechtigungen konnten nicht gespeichert werden",
-      "loadFailed": "Tool-Berechtigungen konnten nicht geladen werden"
+      "saveFailed": "Tool-Berechtigungen konnten nicht gespeichert werden"
     },
     "agents": {
       "title": "Agent-Konfiguration",
@@ -3590,8 +3122,7 @@
       "legacyTimeoutTitle": "Veralteter Timeout erkannt",
       "legacyTimeoutDescription": "Diese Konfiguration verwendet noch agents.defaults.timeout. Beim Speichern hier wird sie zu timeoutSeconds migriert.",
       "saveSuccess": "Agent-Konfiguration gespeichert",
-      "saveFailed": "Agent-Konfiguration konnte nicht gespeichert werden",
-      "loadFailed": "Agent-Konfiguration konnte nicht geladen werden"
+      "saveFailed": "Agent-Konfiguration konnte nicht gespeichert werden"
     },
     "health": {
       "title": "Warnungen in der OpenClaw-Konfiguration erkannt",
@@ -3631,7 +3162,6 @@
       "rateLimitDelayHint": "Minimale Verzögerung in Sekunden zwischen aufeinanderfolgenden Anfragen (optional). Leer lassen für kein Limit."
     },
     "webui": {
-      "open": "Hermes Web UI öffnen",
       "offline": "Hermes Web UI läuft nicht. Starten Sie es zuerst mit `hermes dashboard`.",
       "openFailed": "Hermes Web UI konnte nicht geöffnet werden",
       "launchConfirmTitle": "Hermes Dashboard läuft nicht",
@@ -3708,41 +3238,21 @@
     }
   },
   "skills": {
-    "manage": "Skills",
-    "title": "Skills-Verwaltung",
-    "description": "Skills aus beliebten Repositories entdecken und installieren, um die Fähigkeiten von Claude Code/Codex/Gemini zu erweitern",
-    "refresh": "Aktualisieren",
-    "refreshing": "Wird aktualisiert …",
-    "repoManager": "Repository-Verwaltung",
-    "count": "{{count}} Skills",
-    "empty": "Keine Skills verfügbar",
-    "emptyDescription": "Fügen Sie Skill-Repositories hinzu, um verfügbare Skills zu entdecken",
     "addRepo": "Skill-Repository hinzufügen",
     "loading": "Wird geladen …",
-    "installed": "Installiert",
     "install": "Installieren",
-    "installing": "Wird installiert …",
     "uninstall": "Deinstallieren",
-    "uninstalling": "Wird deinstalliert …",
-    "view": "Ansehen",
-    "noDescription": "Keine Beschreibung",
-    "loadFailed": "Laden fehlgeschlagen",
-    "installSuccess": "Skill {{name}} installiert",
     "installFailed": "Installation fehlgeschlagen",
     "uninstallSuccess": "Skill {{name}} deinstalliert",
     "uninstallPiPreserved": "Die Kopie in Pi ließ sich nicht als von CC Switch verwaltet bestätigen und wurde belassen: {{path}}",
     "uninstallPiCleanupIncomplete": "Die Bereinigung in Pi konnte nicht abgeschlossen werden. Prüfen Sie das Pi-Skills-Verzeichnis manuell auf eine übrig gebliebene Kopie.",
-    "uninstallFailed": "Deinstallation fehlgeschlagen",
     "update": "Aktualisieren",
-    "updating": "Wird aktualisiert …",
     "updateAvailable": "Aktualisieren",
     "updateSuccess": "Skill {{name}} auf die neueste Version aktualisiert",
     "updateFailed": "Aktualisierung fehlgeschlagen",
     "checkUpdates": "Nach Updates suchen",
     "checkingUpdates": "Wird geprüft …",
     "noUpdates": "Alle Skills sind aktuell",
-    "updateAll": "Alle aktualisieren ({{count}})",
-    "updatingAll": "Wird aktualisiert …",
     "updateAllSuccess": "{{count}} Skill(s) erfolgreich aktualisiert",
     "error": {
       "skillNotFound": "Skill nicht gefunden: {{directory}}",
@@ -3783,12 +3293,10 @@
     },
     "repo": {
       "title": "Skill-Repositories verwalten",
-      "description": "GitHub-, GitLab- und Gitea-Skill-Repository-Quellen hinzufügen oder entfernen",
       "url": "Repository-URL",
       "urlPlaceholder": "owner/name, https://github.com/owner/name oder https://gitlab.com/group/project",
       "branch": "Branch",
       "branchPlaceholder": "main",
-      "path": "Skills-Pfad",
       "add": "Repository hinzufügen",
       "list": "Hinzugefügte Repositories",
       "empty": "Keine Repositories",
@@ -3812,55 +3320,22 @@
       "removeSuccess": "Repository {{owner}}/{{name}} entfernt",
       "skillCount": "{{count}} Skills erkannt"
     },
-    "search": "Skills suchen",
-    "searchPlaceholder": "Skill-Name oder Repository suchen …",
-    "installedSearchPlaceholder": "Name, Beschreibung oder Repository installierter Skills suchen …",
     "installedSearchAriaLabel": "Installierte Skills suchen",
-    "noInstalledSearchResults": "Kein installierter Skill passt zu Ihrer Suche",
-    "searchSource": {
-      "repos": "Repos",
-      "skillssh": "skills.sh"
-    },
     "skillssh": {
-      "searchPlaceholder": "skills.sh durchsuchen (mind. 2 Zeichen) …",
       "installs": "{{count}} Installationen",
       "loading": "skills.sh wird durchsucht …",
-      "noResults": "Keine Skills für „{{query}}“ gefunden",
       "error": "Suche in skills.sh fehlgeschlagen",
       "poweredBy": "Bereitgestellt von skills.sh"
     },
-    "filter": {
-      "placeholder": "Nach Status filtern",
-      "all": "Alle",
-      "installed": "Installiert",
-      "uninstalled": "Nicht installiert",
-      "repo": "Nach Repository filtern"
-    },
-    "noResults": "Keine passenden Skills gefunden",
-    "noInstalled": "Keine Skills installiert",
-    "noInstalledDescription": "Skills aus Repositories entdecken und installieren oder vorhandene Skills importieren",
-    "discover": "Skills entdecken",
-    "import": "Vorhandene importieren",
-    "importDescription": "Skills auswählen, die in die einheitliche Verwaltung von CC Switch importiert werden sollen",
     "importSuccess": "{{count}} Skills erfolgreich importiert",
-    "importSelected": "Auswahl importieren ({{count}})",
     "noUnmanagedFound": "Keine importierbaren Skills gefunden. Alle Skills werden bereits von CC Switch verwaltet.",
-    "unmanagedAvailable": "Importierbare Skills",
-    "foundIn": "Gefunden in",
-    "local": "Lokal",
-    "uninstallConfirm": "Möchten Sie „{{name}}“ wirklich deinstallieren? Der Skill wird aus allen Apps entfernt, zuvor wird eine lokale Sicherung angelegt.",
-    "uninstallInMainPanel": "Bitte Skills im Hauptbereich deinstallieren",
-    "notFound": "Skill nicht gefunden",
     "backup": {
       "location": "Sicherungsort: {{path}}"
     },
     "restoreFromBackup": {
-      "button": "Sicherung wiederherstellen",
       "title": "Aus Sicherung wiederherstellen",
-      "description": "Wählen Sie eine Skills-Sicherung, um ihre Dateien lokal wiederherzustellen und sie wieder zur aktuellen Liste hinzuzufügen.",
       "empty": "Keine Skills-Sicherungen zum Wiederherstellen vorhanden",
       "createdAt": "Gesichert am",
-      "path": "Sicherungspfad",
       "restore": "Wiederherstellen",
       "restoring": "Wird wiederhergestellt …",
       "delete": "Löschen",
@@ -3872,23 +3347,13 @@
       "success": "Skill {{name}} aus Sicherung wiederhergestellt",
       "failed": "Wiederherstellung aus Sicherung fehlgeschlagen"
     },
-    "apps": {
-      "claude": "Claude",
-      "codex": "Codex",
-      "gemini": "Gemini",
-      "opencode": "OpenCode",
-      "openclaw": "OpenClaw"
-    },
     "installFromZip": {
-      "button": "Aus ZIP installieren",
-      "installing": "Wird installiert …",
       "noSkillsFound": "Keine Skills in der ZIP-Datei gefunden (erfordert eine SKILL.md-Datei)",
       "skippedTitle": "{{count}} Skills übersprungen: Ordnername bereits vergeben",
       "allSkipped": "Nichts installiert: Alle {{count}} Skills in der ZIP verwenden bereits vergebene Ordnernamen",
       "skippedItem": "{{directory}} (belegt von {{name}})",
       "skippedBody": "{{list}}. Um die Version aus der ZIP zu verwenden, deinstallieren Sie zuerst den gleichnamigen Skill."
     },
-    "backToInstalled": "Zurück zu Installiert",
     "moreActions": "Weitere Skills-Aktionen",
     "storageSheet": {
       "title": "Speicherung und Synchronisierung",
@@ -3944,7 +3409,6 @@
     "homepage": "Startseite",
     "endpoint": "API-Endpunkt",
     "apiKey": "API-Schlüssel",
-    "icon": "Symbol",
     "model": "Modell",
     "haikuModel": "Haiku-Modell",
     "sonnetModel": "Sonnet-Modell",
@@ -4051,17 +3515,10 @@
       "tooLarge": "Das Bild ist größer als 2 MB",
       "decodeFailed": "Dieses Bild konnte nicht gelesen werden, bitte wählen Sie ein anderes",
       "dimensions": "Das Bild ist zu groß (Breite und Höhe dürfen 4096 px nicht überschreiten)"
-    },
-    "category": {
-      "cloud": "Cloud-Plattformen",
-      "tool": "Entwicklertools",
-      "other": "Sonstige"
     }
   },
   "providerIcon": {
-    "label": "Symbol",
     "selectIcon": "Symbol auswählen",
-    "preview": "Vorschau",
     "clickToChange": "Klicken, um das Symbol zu ändern",
     "clickToSelect": "Klicken, um ein Symbol auszuwählen",
     "change": "Symbol ändern"
@@ -4075,119 +3532,32 @@
   "health": {
     "operational": "Betriebsbereit",
     "degraded": "Eingeschränkt",
-    "failed": "Fehlgeschlagen",
-    "circuitOpen": "Circuit Breaker offen",
-    "consecutiveFailures": "{{count}} aufeinanderfolgende Fehler"
+    "circuitOpen": "Circuit Breaker offen"
   },
   "failover": {
     "enabled": "{{app}}-Failover aktiviert",
     "disabled": "{{app}}-Failover deaktiviert",
     "toggleFailed": "Vorgang fehlgeschlagen: {{detail}}",
     "queueAddFailed": "Hinzufügen zur Warteschlange fehlgeschlagen: {{detail}}",
-    "queueRemoveFailed": "Entfernen aus der Warteschlange fehlgeschlagen: {{detail}}",
-    "inQueue": "In der Warteschlange",
-    "addQueue": "Hinzufügen",
-    "priority": {
-      "tooltip": "Failover-Priorität {{priority}}"
-    },
-    "tooltip": {
-      "enabled": "{{app}}-Failover aktiviert\nAnfragen folgen der Priorität der Warteschlange (P1→P2→...)",
-      "disabled": "{{app}}-Failover aktivieren\nWechselt sofort zu P1 der Warteschlange und weicht bei Fehlern aus"
-    }
+    "queueRemoveFailed": "Entfernen aus der Warteschlange fehlgeschlagen: {{detail}}"
   },
   "proxy": {
-    "panel": {
-      "openSettings": "Routing-Dienst konfigurieren",
-      "stats": {
-        "activeConnections": "Aktive Verbindungen",
-        "totalRequests": "Anfragen gesamt",
-        "successRate": "Erfolgsquote",
-        "uptime": "Laufzeit"
-      }
-    },
     "settings": {
-      "title": "Einstellungen des Routing-Dienstes",
-      "description": "Konfigurieren Sie Abhöradresse, Port und Laufzeitparameter des lokalen Routing-Servers. Änderungen werden nach dem Speichern sofort wirksam.",
-      "basic": {
-        "title": "Grundeinstellungen",
-        "description": "Abhöradresse und Port des Routing-Dienstes konfigurieren."
-      },
-      "advanced": {
-        "title": "Erweiterte Parameter",
-        "description": "Stabilität der Anfragen und Protokollierung steuern."
-      },
-      "timeout": {
-        "title": "Timeout-Einstellungen",
-        "description": "Timeouts für Streaming- und Nicht-Streaming-Anfragen konfigurieren."
-      },
-      "fields": {
-        "listenAddress": {
-          "label": "Abhöradresse",
-          "placeholder": "127.0.0.1",
-          "description": "IP-Adresse, auf der der Routing-Server lauscht (empfohlen: 127.0.0.1)"
-        },
-        "listenPort": {
-          "label": "Abhörport",
-          "placeholder": "15721",
-          "description": "Portnummer, auf der der Routing-Server lauscht (1024 ~ 65535)"
-        },
-        "maxRetries": {
-          "label": "Max. Wiederholungen",
-          "placeholder": "3",
-          "description": "Anzahl der Wiederholungen bei fehlgeschlagener Anfrage (0 ~ 10)"
-        },
-        "requestTimeout": {
-          "label": "Anfrage-Timeout (Sek.)",
-          "placeholder": "0 (unbegrenzt) oder 300",
-          "description": "Maximale Wartezeit für eine einzelne Anfrage (0 = unbegrenzt, oder 10 ~ 600 Sekunden)"
-        },
-        "enableLogging": {
-          "label": "Anfragenutzung aufzeichnen",
-          "description": "Nutzung und Status von Routing-Anfragen in die lokale Statistikdatenbank schreiben"
-        },
-        "streamingFirstByteTimeout": {
-          "label": "Streaming-Timeout für das erste Byte (Sek.)",
-          "description": "Maximale Wartezeit auf den ersten Datenblock"
-        },
-        "streamingIdleTimeout": {
-          "label": "Streaming-Leerlauf-Timeout (Sek.)",
-          "description": "Maximales Intervall zwischen Datenblöcken"
-        },
-        "nonStreamingTimeout": {
-          "label": "Nicht-Streaming-Timeout (Sek.)",
-          "description": "Gesamt-Timeout für Nicht-Streaming-Anfragen"
-        }
-      },
-      "actions": {
-        "save": "Konfiguration speichern"
-      },
       "toast": {
         "saved": "Routing-Konfiguration gespeichert",
         "saveFailed": "Speichern fehlgeschlagen: {{error}}"
       },
       "invalidPort": "Ungültiger Port, bitte geben Sie eine Zahl zwischen 1024 und 65535 ein",
-      "invalidAddress": "Ungültige Adresse. Geben Sie eine IPv4- (z. B. 127.0.0.1), eine IPv6-Adresse (z. B. ::1) oder localhost ein",
-      "configSaved": "Routing-Konfiguration gespeichert",
-      "configSaveFailed": "Konfiguration konnte nicht gespeichert werden",
-      "restartRequired": "Starten Sie den Routing-Dienst neu, damit Änderungen an Adresse oder Port wirksam werden"
+      "invalidAddress": "Ungültige Adresse. Geben Sie eine IPv4- (z. B. 127.0.0.1), eine IPv6-Adresse (z. B. ::1) oder localhost ein"
     },
-    "switchFailed": "Wechsel fehlgeschlagen: {{error}}",
     "takeover": {
-      "ariaLabel": "Lokales Routing für {{appLabel}}",
-      "hint": "Wählen Sie die Apps aus, die geroutet werden sollen – nach dem Aktivieren laufen die Anfragen dieser App über das lokale Routing",
       "enabled": "Routing für {{app}} aktiviert",
       "disabled": "Routing für {{app}} deaktiviert",
-      "failed": "Routing konnte nicht umgeschaltet werden: {{detail}}",
-      "tooltip": {
-        "active": "{{appLabel}} wird geroutet – {{address}}:{{port}}\nDer Anbieterwechsel ändert nur die Route; der Direkt-Anbieter bleibt bestehen",
-        "broken": "{{appLabel}} wird geroutet, aber der Routing-Dienst läuft nicht",
-        "inactive": "Anfragen von {{appLabel}} über das lokale Routing leiten"
-      }
+      "failed": "Routing konnte nicht umgeschaltet werden: {{detail}}"
     },
     "stackMode": {
       "enabled": "{{app}} befindet sich jetzt im Aggregationsmodus",
       "exitedToDirect": "{{apps}} wieder auf Direkt umgestellt",
-      "ariaLabel": "Aggregationsmodus für {{appLabel}}",
       "codexStale": {
         "authTitle": "Codex hat möglicherweise noch das vorherige Konto im Cache; starten Sie dessen Hintergrundserver neu, um die neue Anmeldung zu laden",
         "title": "Codex verwendet noch eine alte Modellliste, daher werden die aktuellen Modelle nicht angezeigt",
@@ -4204,20 +3574,6 @@
         "notRunning": "Der Codex-Daemon läuft nicht. Er lädt die aktuelle Anmeldung und Modellliste beim nächsten Start",
         "failed": "Der Codex-Daemon konnte nicht neu gestartet werden: {{error}}"
       }
-    },
-    "failover": {
-      "proxyRequired": "Der Routing-Dienst muss gestartet sein, um Failover zu konfigurieren"
-    },
-    "failoverQueue": {
-      "title": "Failover-Warteschlange",
-      "description": "Failover-Reihenfolge der Anbieter jeder App verwalten",
-      "info": "Wenn das automatische Failover aktiviert ist, folgen Anfragen der Prioritätsreihenfolge der Warteschlange (P1 zuerst). Bei Fehlern versucht das System den nächsten Anbieter in der Warteschlange.",
-      "empty": "Die Failover-Warteschlange ist leer. Fügen Sie Anbieter hinzu, um das automatische Failover zu aktivieren.",
-      "toggleEnabled": "Aktivieren/Deaktivieren",
-      "addSuccess": "Zur Failover-Warteschlange hinzugefügt",
-      "addFailed": "Hinzufügen fehlgeschlagen",
-      "removeSuccess": "Aus der Failover-Warteschlange entfernt",
-      "toggleFailed": "Status konnte nicht aktualisiert werden"
     },
     "autoFailover": {
       "info": "Enthält die Failover-Warteschlange mehrere Anbieter, versucht das System sie bei fehlgeschlagenen Anfragen in Prioritätsreihenfolge. Erreicht ein Anbieter den Schwellenwert aufeinanderfolgender Fehler, öffnet sich der Circuit Breaker und überspringt ihn vorübergehend.",
@@ -4247,8 +3603,6 @@
       "nonStreamingHint": "Gesamt-Timeout für Nicht-Streaming-Anfragen, Bereich 60–1200 s, Standard 600 s (10 Min.)"
     },
     "logging": {
-      "enabled": "Protokollierung aktiviert",
-      "disabled": "Protokollierung deaktiviert",
       "failed": "Protokollierung konnte nicht umgeschaltet werden"
     },
     "server": {
@@ -4289,19 +3643,6 @@
     "modelsDevSyncDisabled": "Die automatische Synchronisierung der Modellpreise ist aus. Unter Nutzungsstatistik → Modellpreise kannst du sie wieder einschalten.",
     "disableFailed": "Ausschalten fehlgeschlagen: {{error}}"
   },
-  "proxyConfig": {
-    "proxyEnabled": "Routing-Hauptschalter",
-    "circuitBreaker": "Circuit Breaker",
-    "circuitBreakerSettings": "Circuit-Breaker-Einstellungen",
-    "failureThreshold": "Fehlerschwelle",
-    "successThreshold": "Erfolgsschwelle",
-    "errorRateThreshold": "Fehlerratenschwelle",
-    "minRequests": "Min. Anfragen",
-    "timeoutConfig": "Timeout-Konfiguration",
-    "streamingFirstByte": "Timeout für erstes Byte (Streaming)",
-    "streamingIdle": "Leerlauf-Timeout (Streaming)",
-    "nonStreaming": "Timeout (ohne Streaming)"
-  },
   "universalProvider": {
     "duplicate": "Duplizieren",
     "duplicatedAndSynced": "Universalanbieter dupliziert und synchronisiert",
@@ -4329,13 +3670,11 @@
     "synced": "Mit allen Apps synchronisiert",
     "syncError": "Synchronisierung fehlgeschlagen",
     "noAppsEnabled": "Keine Apps aktiviert",
-    "added": "Universalanbieter hinzugefügt",
     "addedAndSynced": "Universalanbieter hinzugefügt und synchronisiert",
     "addedButSyncFailed": "Universalanbieter hinzugefügt, aber die Synchronisierung ist fehlgeschlagen",
     "updated": "Universalanbieter aktualisiert",
     "deleted": "Universalanbieter gelöscht",
     "addFailed": "Universalanbieter konnte nicht hinzugefügt werden",
-    "hint": "App-übergreifende einheitliche Konfiguration, automatische Synchronisierung mit Claude/Codex/Gemini",
     "manage": "Verwalten",
     "loadError": "Universalanbieter konnten nicht geladen werden",
     "saveError": "Universalanbieter konnte nicht gespeichert werden",
@@ -4352,49 +3691,22 @@
     "configJsonPreviewHint": "Die folgenden Konfigurationen werden mit jeder App synchronisiert (nur die angezeigten Felder werden überschrieben, andere benutzerdefinierte Einstellungen bleiben erhalten)"
   },
   "omo": {
-    "editProfile": "OMO-Konfiguration bearbeiten",
-    "newProfile": "Neue OMO-Konfiguration",
-    "profileName": "Name",
     "mainAgents": "Haupt-Agenten",
     "subAgents": "Sub-Agenten",
     "categories": "Kategorien",
     "customAgents": "Benutzerdefinierte Agenten",
-    "noCustomAgents": "Keine benutzerdefinierten Agenten",
     "otherFields": "Weitere Konfiguration",
-    "globalConfig": "Globale OMO-Konfiguration",
-    "globalConfigShort": "OMO-Konfiguration",
     "globalConfigSaved": "Globale Konfiguration gespeichert",
-    "addProfile": "OMO-Anbieter hinzufügen",
-    "disabledItems": "Deaktivierte Elemente",
     "advanced": "Erweiterte Einstellungen",
-    "profileCreated": "OMO-Konfiguration erstellt",
-    "profileUpdated": "OMO-Konfiguration aktualisiert",
     "invalidJson": "„Weitere Felder“ enthält ungültiges JSON",
-    "confirmDelete": "Konfiguration löschen",
-    "confirmDeleteMsg": "„{{name}}“ löschen?",
-    "profileDeleted": "Konfiguration gelöscht",
-    "imported": "Als „{{name}}“ importiert",
-    "import": "Importieren",
-    "global": "Global",
-    "empty": "Noch keine OMO-Konfigurationen. Klicken Sie auf + Hinzufügen oder importieren Sie lokal.",
-    "applied": "Angewendet",
-    "apply": "Anwenden",
-    "enable": "Aktivieren",
-    "enabled": "Aktiviert",
     "disabled": "OMO deaktiviert",
     "disableFailed": "OMO konnte nicht deaktiviert werden: {{error}}",
-    "selectPlaceholder": "Auswählen …",
-    "clear": "Leeren",
-    "clearWrapped": "(Leeren)",
     "defaultWrapped": "(Standard)",
     "variantPlaceholder": "variant",
-    "selectEnabledModel": "Konfiguriertes Modell auswählen",
     "selectModel": "Konfiguriertes Modell auswählen",
     "recommendedHint": "Empfohlen: {{model}}",
     "searchModel": "Modell suchen …",
-    "selectModelFirst": "Wählen Sie zuerst ein Modell aus",
     "noEnabledModels": "Keine konfigurierten Modelle",
-    "noVariantsForModel": "Keine Varianten für das Modell",
     "currentValueNotEnabled": "{{value}} (aktueller Wert, nicht konfiguriert)",
     "currentValueUnavailable": "{{value}} (aktueller Wert, nicht verfügbar)",
     "advancedLabel": "Erweitert",
@@ -4408,7 +3720,6 @@
     "importLocalFailed": "Lokale Datei konnte nicht gelesen werden: {{error}}",
     "agentKeyPlaceholder": "agent key",
     "categoryKeyPlaceholder": "category key",
-    "modelNamePlaceholder": "model-name",
     "custom": "Benutzerdefiniert",
     "customCategories": "Benutzerdefinierte Kategorien",
     "modelConfiguration": "Modellkonfiguration",
@@ -4423,30 +3734,8 @@
     "source": "von:",
     "otherFieldsJson": "Weitere Felder (JSON)",
     "slimOtherFieldsHint": "Verwenden Sie diesen Bereich für OMO-Slim-Konfiguration auf oberster Ebene wie council, fallback, multiplexer, disabled_mcps und todoContinuation.",
-    "searchOrType": "Suchen oder benutzerdefinierten Wert eingeben …",
-    "noMatches": "Keine Treffer",
     "jsonMustBeObject": "{{field}} muss ein JSON-Objekt sein",
-    "jsonInvalid": "{{field}} enthält ungültiges JSON",
-    "importGlobalSuccess": "Globale Konfiguration aus lokaler Datei importiert (nicht gespeichert)",
-    "importGlobalFailed": "Lokale Datei konnte nicht gelesen werden: {{error}}",
     "importLocal": "Lokal importieren",
-    "saveGlobalConfig": "Globale Konfiguration speichern",
-    "schemaUrl": "$schema",
-    "resetDefault": "Zurücksetzen",
-    "sisyphusAgentConfig": "Sisyphus-Agent-Konfiguration",
-    "disabledAgents": "Agenten",
-    "disabledAgentsPlaceholder": "Deaktivierte Agenten",
-    "disabledMcps": "MCPs",
-    "disabledMcpsPlaceholder": "Deaktivierte MCPs",
-    "disabledHooks": "Hooks",
-    "disabledHooksPlaceholder": "Deaktivierte Hooks",
-    "disabledSkills": "Skills",
-    "disabledSkillsPlaceholder": "Deaktivierte Skills",
-    "advancedLsp": "LSP-Konfiguration",
-    "advancedExperimental": "Experimentelle Funktionen",
-    "advancedBackgroundTask": "Hintergrundaufgaben",
-    "advancedBrowserAutomation": "Browser-Automatisierung",
-    "advancedClaudeCode": "Claude Code",
     "agentDesc": {
       "sisyphus": "Haupt-Orchestrator",
       "hephaestus": "Autonomer Deep Worker",
@@ -4512,30 +3801,6 @@
       "council": "Multi-Modell-Konsens-Agent. Führt mehrere nur lesende Councillors parallel aus und lässt dann den Master die endgültige Antwort zusammenführen."
     }
   },
-  "openclawConfig": {
-    "defaultModel": {
-      "title": "Standardmodell",
-      "description": "Primäres Standardmodell und Fallback-Modelle für OpenClaw konfigurieren",
-      "primary": "Primäres Modell",
-      "fallbacks": "Fallback-Modelle",
-      "addFallback": "Fallback-Modell hinzufügen",
-      "saved": "Standardmodell-Konfiguration gespeichert",
-      "saveFailed": "Standardmodell konnte nicht gespeichert werden"
-    },
-    "modelCatalog": {
-      "title": "Modellkatalog",
-      "description": "Modell-Aliasse und Allowlist konfigurieren",
-      "modelId": "Modell-ID",
-      "modelIdPlaceholder": "z. B. deepseek/deepseek-chat",
-      "alias": "Alias",
-      "saved": "Modellkatalog gespeichert",
-      "saveFailed": "Modellkatalog konnte nicht gespeichert werden",
-      "empty": "Keine Einträge im Modellkatalog",
-      "emptyHint": "Fügen Sie dem Katalog Modelle hinzu, um Aliasse zu konfigurieren"
-    },
-    "suggestedDefaults": "Empfohlene Standardwerte anwenden",
-    "suggestedDefaultsHint": "Empfohlene Standardmodell-Konfiguration dieser Vorlage verwenden"
-  },
   "subscription": {
     "title": "Abonnement-Kontingent",
     "short": {
@@ -4575,7 +3840,6 @@
     "agyGeminiArgonWeekly": "Argon wöchentlich",
     "agyThirdPartyFiveHour": "Claude 5 Stunden",
     "agyThirdPartyWeekly": "Claude wöchentlich",
-    "weeklyLimit": "Woche",
     "monthly": "Monat",
     "kimiMonthlyTotal": "Monat gesamt",
     "kimiMonthlyCode": "Monat Coding",
@@ -4586,10 +3850,8 @@
     "copilotCount": "{{remaining}} von {{total}} übrig",
     "copilotCountUsed": "{{used}} von {{total}} verbraucht",
     "copilotNotIncluded": "Nicht in Ihrem Tarif enthalten",
-    "utilization": "{{value}} %",
     "resetsIn": "Zurücksetzung in {{time}}",
     "extraUsage": "Zusätzliche Nutzung",
-    "expired": "Sitzung abgelaufen",
     "expiredHint": "Führen Sie den Befehl {{tool}} aus, um Ihre Anmeldung zu erneuern",
     "expiredHintAccounts": "Melden Sie sich in den Konten erneut bei diesem Konto an",
     "queryFailed": "Abfrage fehlgeschlagen",
@@ -4746,7 +4008,6 @@
       "stack": "Aggregation"
     },
     "active": "aktiv",
-    "activeTitle": "{{mode}} ist aktiv",
     "noProvider": "keiner",
     "failover": "Failover",
     "routeSettings": "Routing-Einstellungen",
@@ -4899,7 +4160,6 @@
       "default": "Standard",
       "models": "{{count}} Modelle",
       "noModels": "Keine Modelle",
-      "direct": "Direkt",
       "hermesManaged": "Von Hermes verwaltet",
       "defaultModel": "Standardmodell {{model}}",
       "otherProtocol": "Anderes Protokoll"
@@ -5654,7 +4914,6 @@
       "unrecognizedNote": "Sie ist möglicherweise von WorkBuddy verschlüsselt. CC Switch lässt sie unverändert und kann keine Konten wechseln.",
       "statusLoadFailed": "CodeBuddy-Konten konnten nicht gelesen werden. Versuchen Sie es erneut.",
       "empty": "Noch keine CodeBuddy-Konten. Klicken Sie auf „Konto hinzufügen“, um sich anzumelden, oder fügen Sie das Konto hinzu, mit dem CodeBuddy angemeldet ist.",
-      "login": "Mit neuem Konto anmelden",
       "current": "Von CodeBuddy verwendet",
       "pendingNote": "codebuddy wurde in einem Terminal geöffnet. Folgen Sie den Anweisungen zur Anmeldung (geben Sie /login ein, falls kein Anmeldebildschirm erscheint); das Konto wird hier hinzugefügt, sobald Sie fertig sind.",
       "reopenTerminal": "Terminal erneut öffnen",
@@ -5672,9 +4931,6 @@
     "workbuddy": {
       "addedOn": "Hinzugefügt am {{date}}",
       "expiredNote": "Anmeldung abgelaufen. Klicken Sie auf „Erneut anmelden“ und melden Sie sich dann in {{app}} mit diesem Konto an",
-      "reauthPrepared": "WorkBuddy öffnet sich auf seiner Anmeldeseite. Melden Sie sich als {{login}} an; CC Switch ersetzt dann seinen Snapshot durch die neue Anmeldung.",
-      "reauthRunningTitle": "WorkBuddy läuft und kann daher nicht auf seine Anmeldeseite geschickt werden",
-      "reauthRunningBody": "Beenden Sie WorkBuddy vollständig (auch in der Menüleiste bzw. im Tray) und klicken Sie auf „Erneut anmelden“, oder melden Sie sich in WorkBuddy ab und dort als {{login}} an. CC Switch ersetzt seinen Snapshot automatisch.",
       "reauthOtherAdded": "Sie haben sich mit einem anderen Konto als {{target}} angemeldet. {{login}} wurde als neues Konto hinzugefügt.",
       "reauthOtherUpdated": "Sie haben sich mit einem anderen Konto als {{target}} angemeldet. {{login}} ist bereits in der Liste; seine Kopie wurde aktualisiert.",
       "statusLoadFailed": "{{app}}-Konten konnten nicht geladen werden. Versuchen Sie es erneut.",
@@ -5690,8 +4946,6 @@
       "importNow": "Hinzufügen",
       "removeNote": "Löscht nur den Snapshot in CC Switch; {{app}} bleibt angemeldet.",
       "localOnly": "Snapshots funktionieren nur auf diesem Computer (die Anmeldung ist an dieses Gerät gebunden) und werden nicht synchronisiert. Fügen Sie die Konten auf einem anderen Computer erneut hinzu.",
-      "runningTitle": "WorkBuddy läuft",
-      "runningBody": "Beenden Sie WorkBuddy vollständig (auch in der Menüleiste bzw. im Tray), bevor Sie das Konto wechseln oder sich mit einem anderen anmelden, sonst schreibt es seine aktuelle Anmeldung zurück.",
       "unrecognizedTitle": "Das aktuelle Konto von {{app}} wird nicht erkannt",
       "unrecognizedBody": "Das Format der Anmeldedatei hat sich möglicherweise geändert, daher kann es noch nicht hinzugefügt werden. Es wird unverändert zwischengespeichert, bevor Sie über die Anbieterliste zu einem anderen Konto wechseln.",
       "notImportedTitle": "{{app}} ist derzeit mit {{login}} angemeldet; dieses Konto wurde noch nicht hier hinzugefügt.",
@@ -5700,7 +4954,6 @@
       "signedOutTitle": "{{app}} ist nicht angemeldet",
       "signedOutBody": "Melden Sie sich in {{app}} an und klicken Sie danach hier auf „Konto hinzufügen“.",
       "prepareNewLogin": "Mit anderem Konto anmelden",
-      "preparedNewLogin": "Aktuelles Konto gespeichert. WorkBuddy öffnet sich auf der Anmeldeseite; nachdem Sie sich mit einem anderen Konto angemeldet haben, erscheint es automatisch in der Kontoliste.",
       "openApp": "WorkBuddy öffnen",
       "reauthPreparedEdition": "{{app}} öffnet auf der Anmeldeseite. Melde dich als {{login}} an; CC Switch ersetzt den Schnappschuss automatisch.",
       "reauthRunningEditionTitle": "{{app}} läuft und kann nicht zur Anmeldeseite geschickt werden",
@@ -5749,7 +5002,6 @@
   "kimi": {
     "oauth": {
       "title": "Offizielle Kimi-Code-Anmeldung",
-      "description": "Fügen Sie Kimi-Coding-Plan-Konten mit separaten Zugangsdaten und Anbietern hinzu. Verwalten Sie die Anmeldung hier und wählen Sie dann ein Konto aus, um dessen offizielle Modelle zu nutzen.",
       "region": "Anmelderegion",
       "mainland-cn": "Festlandchina",
       "global": "Weltweit",
@@ -5767,7 +5019,6 @@
       "dismissConfirm": "{{name}} aus der Liste ausblenden? Dies ist die eigene Anmeldung von Kimi Code; CC Switch meldet sie nicht ab und behält Zugangsdaten und Modelle. Zum Abmelden führen Sie /logout in Kimi Code aus. Bei erneuter Anmeldung erscheint sie wieder in der Liste.",
       "primaryHidden": "Die eigene Anmeldung von Kimi Code wurde aus der Liste entfernt; melden Sie sich beim selben Konto an, um sie zurückzuholen",
       "removeCurrentHint": "Dieses Konto ist in Verwendung. Wechseln Sie zu einem anderen Konto, bevor Sie es entfernen.",
-      "manageAccounts": "Kimi-Konten verwalten",
       "managedHint": "Entfernen Sie zuerst dieses offizielle Konto oder löschen Sie es (samt Anmeldung) in der Kontoverwaltung.",
       "connectionManaged": "Verbindung und Anmeldung werden in der Kontoverwaltung verwaltet; bearbeiten Sie hier nur die Modelle. „Modelle abrufen“ liest die offiziellen Modelle, die diesem Konto derzeit zur Verfügung stehen.",
       "primaryShort": "Eigene Anmeldung von Kimi Code",
@@ -5834,7 +5085,6 @@
       "invalidProvider": "Ungültiger Oh-My-Pi-Anbieter. Prüfen Sie Pflichtfelder, API-Format und Feldtypen.",
       "manualEdit": "Dieses YAML verwendet ein Layout oder Konstrukt, das CC Switch nicht sicher bearbeiten kann. Bearbeiten Sie models.yml von Hand.",
       "duplicateProvider": "Dieser Oh-My-Pi-Anbieterschlüssel existiert bereits.",
-      "renameProvider": "Oh-My-Pi-Anbieterschlüssel können nicht umbenannt werden.",
       "providerMissing": "Dieser Oh-My-Pi-Anbieter ist nicht mehr gespeichert.",
       "legacyModelsJson": "Oh My Pi hat noch eine alte models.json, die omp beim nächsten Start nach models.yml migriert. Führen Sie omp einmal aus und fügen Sie den Anbieter dann erneut hinzu."
     }
@@ -5855,14 +5105,10 @@
     "jsonHint": "Ein Modelleintrag in models.json (seine id stammt aus der Modell-ID oben). CodeBuddy lädt die Datei nach dem Speichern selbst neu.",
     "official": {
       "presetName": "CodeBuddy-Offizielle-Anmeldung",
-      "account": "Konto",
-      "accountHint": "Wählen Sie das CodeBuddy-Konto, das diese Karte verwendet. CodeBuddy kann nur mit einem Konto gleichzeitig angemeldet sein: Klicken Sie in der Anbieterliste bei dieser Karte auf „Hinzufügen“, um CodeBuddy damit anzumelden; ein laufendes CodeBuddy übernimmt es automatisch.",
-      "accountDeleted": "Konto entfernt. Wählen Sie ein anderes aus.",
       "accountDeletedChip": "Konto entfernt",
       "unbound": "Noch kein Konto ausgewählt. Bearbeiten Sie die Karte, um eines auszuwählen.",
       "statusLoading": "Konten werden geladen …",
       "expired": "Die Anmeldung dieses Kontos ist abgelaufen. Melden Sie sich in der Kontoverwaltung erneut an, bevor Sie es hinzufügen.",
-      "importCurrent": "Aktuelle Anmeldung hinzufügen ({{login}})",
       "adding": "Wird hinzugefügt …",
       "added": "{{name}} hinzugefügt. CodeBuddy ist jetzt mit diesem Konto angemeldet; ein laufendes CodeBuddy wechselt automatisch, und neue Sitzungen verwenden es ebenfalls.",
       "addFailed": "Hinzufügen fehlgeschlagen: {{error}}",
@@ -5876,7 +5122,6 @@
       "confirmTitle": "Mit einem anderen CodeBuddy-Konto anmelden",
       "confirmMessage": "CodeBuddy ist als {{login}} angemeldet und kann nur ein Konto gleichzeitig verwenden. Wenn Sie fortfahren, wird dieses Konto zuerst zur Kontoverwaltung hinzugefügt, CodeBuddy dann vorübergehend abgemeldet (die Anmeldung bleibt erhalten, kein Server wird kontaktiert) und ein Terminal zur Anmeldung mit dem neuen Konto geöffnet.\n\nDanach erscheinen laufende CodeBuddy-Sitzungen als abgemeldet, bis Sie die Anmeldung abgeschlossen haben. Brechen Sie ab, können Sie die ursprüngliche Anmeldung mit einem Klick wiederherstellen.",
       "confirm": "Fortfahren",
-      "signedInHint": "Solange CodeBuddy angemeldet ist, wird es bei der Anmeldung mit einem neuen Konto zuerst vom aktuellen abgemeldet: Laufende CodeBuddy-Sitzungen erscheinen als abgemeldet, bis Sie die Anmeldung abgeschlossen haben.",
       "pendingReplacing": "CodeBuddy wurde vorübergehend vom aktuellen Konto abgemeldet und codebuddy in einem Terminal geöffnet. Folgen Sie den Anweisungen, um sich mit dem neuen Konto anzumelden; es wird hier hinzugefügt, sobald Sie fertig sind.",
       "restore": "Ursprüngliche Anmeldung wiederherstellen",
       "restored": "Die ursprüngliche CodeBuddy-Anmeldung wurde wiederhergestellt.",
@@ -5906,8 +5151,6 @@
       "signedIn": "Beim DeepSeek-Konto für Web und Desktop angemeldet",
       "signInFailed": "Anmeldung beim DeepSeek-Konto fehlgeschlagen",
       "presetName": "Offizielle DeepSeek-Anmeldung",
-      "presetDescription": "Nachdem Sie sich im Browser bei Ihrem DeepSeek-Konto angemeldet haben, stellt DeepSeek Harness die Modelle des Kontos direkt bereit; es muss kein Anbieter hinzugefügt werden. Web und Desktop nutzen diese Anmeldung gemeinsam. An- und abmelden können Sie sich in der Kontoverwaltung; nach der Anmeldung erscheint das Konto unter „Hinzugefügt“.",
-      "manageAccounts": "DeepSeek-Konto verwalten",
       "cardSubtitle": "Offizielles Konto · von Web und Desktop gemeinsam genutzt",
       "expiredChip": "Anmeldung abgelaufen",
       "editDisabled": "DeepSeek Harness stellt die Modelle dieses Kontos selbst bereit; es gibt nichts zu bearbeiten.",
