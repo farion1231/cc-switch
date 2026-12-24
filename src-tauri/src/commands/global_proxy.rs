@@ -187,16 +187,6 @@ pub async fn test_proxy_url(url: String) -> Result<ProxyTestResult, String> {
     })
 }
 
-/// 出站代理状态信息
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpstreamProxyStatus {
-    /// 是否启用代理
-    pub enabled: bool,
-    /// 代理 URL
-    pub proxy_url: Option<String>,
-}
-
 /// 检测到的代理信息
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

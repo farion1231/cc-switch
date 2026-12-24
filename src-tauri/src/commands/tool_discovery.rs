@@ -1811,7 +1811,7 @@ fn yarn_global_manifest_with_package(
     owners.next().is_none().then_some(found)
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn yarn_global_manifest(
     tool: &str,
     launcher: &Path,
@@ -1952,7 +1952,7 @@ fn vite_global_manifest_with_package_at(
     None
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn vite_global_manifest_at(
     tool: &str,
     launcher: &Path,

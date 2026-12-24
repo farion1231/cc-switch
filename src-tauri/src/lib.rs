@@ -106,7 +106,7 @@ pub use services::{
         reapply_current_codex_official_live, reapply_current_codex_third_party_live, EditorSave,
     },
     skill::{migrate_skills_to_ssot, ImportSkillSelection},
-    ConfigService, McpService, PromptService, ProviderService, SkillService,
+    McpService, PromptService, ProviderService, SkillService,
 };
 pub use settings::{update_settings, AppSettings, WorkBuddyEdition};
 pub use store::AppState;

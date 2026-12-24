@@ -80,9 +80,6 @@ pub enum CodexOAuthError {
     #[error("等待用户授权中")]
     AuthorizationPending,
 
-    #[error("用户拒绝授权")]
-    AccessDenied,
-
     #[error("Device Code 已过期")]
     ExpiredToken,
 
@@ -1357,16 +1354,6 @@ impl CodexOAuthManager {
             self.save_to_disk().await?;
         }
         Ok(outcome)
-    }
-
-    /// 获取默认账号的有效 token
-    pub async fn get_valid_token(&self) -> Result<String, CodexOAuthError> {
-        match self.resolve_default_account_id().await {
-            Some(id) => self.get_valid_token_for_account(&id).await,
-            None => Err(CodexOAuthError::AccountNotFound(
-                "无可用的 ChatGPT 账号".to_string(),
-            )),
-        }
     }
 
     /// 获取默认账号 ID（热路径使用，避免克隆整个账号 HashMap）

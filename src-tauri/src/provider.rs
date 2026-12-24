@@ -618,12 +618,6 @@ pub struct LocalProxyRequestOverrides {
     pub body: Option<serde_json::Value>,
 }
 
-impl LocalProxyRequestOverrides {
-    pub fn is_empty(&self) -> bool {
-        self.headers.is_empty() && self.body.is_none()
-    }
-}
-
 /// 供应商元数据
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ProviderMeta {
