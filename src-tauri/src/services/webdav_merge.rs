@@ -12,7 +12,7 @@ use zip::write::SimpleFileOptions;
 use super::skill::{skill_state_read_guard, skill_state_write_guard};
 use super::sync_protocol::{sha256_hex, MAX_SYNC_ARTIFACT_BYTES};
 use super::webdav_sync::archive::{
-    backup_current_skills, is_local_skills_path, restore_skills_zip, restore_skills_zip_journaled,
+    is_local_skills_path, restore_skills_zip, restore_skills_zip_journaled,
     zip_complete_skills_ssot, zip_shared_skills_ssot,
 };
 
@@ -519,6 +519,7 @@ fn validate_document(document: &SyncDocument) -> Result<(), AppError> {
     if document.schema_version != 1 {
         return Err(error("Unsupported shared configuration schema"));
     }
+    let mut skill_directories = BTreeSet::new();
     for (table, rows) in &document.entities {
         let spec = TABLES
             .iter()
@@ -624,11 +625,13 @@ fn validate_document(document: &SyncDocument) -> Result<(), AppError> {
                 return Err(error("Device-local setting in shared configuration"));
             }
             if table == "skills" {
-                validate_relative_path(
-                    row["directory"]
-                        .as_str()
-                        .ok_or_else(|| error("Invalid Skill directory"))?,
-                )?;
+                let directory = row["directory"]
+                    .as_str()
+                    .ok_or_else(|| error("Invalid Skill directory"))?;
+                validate_relative_path(directory)?;
+                if !skill_directories.insert(directory.to_lowercase()) {
+                    return Err(error("Multiple Skills own the same directory"));
+                }
             }
         }
     }
@@ -788,6 +791,347 @@ impl MergeContext<'_> {
     }
 }
 
+fn profile_references(row: &Value) -> Result<BTreeSet<(String, String)>, AppError> {
+    let mut references = BTreeSet::new();
+    for (section, table, list) in [
+        ("providers", "providers", false),
+        ("mcp", "mcp_servers", true),
+        ("skills", "skills", true),
+        ("prompts", "prompts", false),
+    ] {
+        let Some(apps) = row["payload"][section].as_object() else {
+            continue;
+        };
+        for (app, value) in apps {
+            let ids = if list {
+                value
+                    .as_array()
+                    .map(|ids| ids.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+                    .unwrap_or_default()
+            } else {
+                value
+                    .as_str()
+                    .into_iter()
+                    .filter(|id| !id.is_empty())
+                    .collect()
+            };
+            for id in ids {
+                let key = if matches!(table, "providers" | "prompts") {
+                    serialize(&[app.as_str(), id])?
+                } else {
+                    serialize(&[id])?
+                };
+                references.insert((table.to_string(), key));
+            }
+        }
+    }
+    Ok(references)
+}
+
+/// Remove only references introduced by this merge. Historical dangling IDs keep
+/// their existing Profile semantics, including an unrecorded (null) application.
+fn remove_new_profile_reference(
+    merged: &mut SyncDocument,
+    base: Option<&SyncDocument>,
+    selected: &SyncDocument,
+    table: &str,
+    key: &str,
+) -> Result<(), AppError> {
+    let identity: Vec<String> = deserialize(key)?;
+    let id = identity
+        .last()
+        .ok_or_else(|| error("Invalid Profile reference identity"))?;
+    let section = match table {
+        "providers" => "providers",
+        "mcp_servers" => "mcp",
+        "skills" => "skills",
+        "prompts" => "prompts",
+        _ => return Ok(()),
+    };
+    let existing = merged.entities[table]
+        .keys()
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    for (profile_key, profile) in merged.entities.get_mut("profiles").unwrap() {
+        let previous = base.and_then(|base| base.entities["profiles"].get(profile_key));
+        let old_references = previous
+            .map(profile_references)
+            .transpose()?
+            .unwrap_or_default();
+        if old_references.contains(&(table.to_string(), key.to_string())) {
+            continue;
+        }
+        let selected_profile = selected.entities["profiles"].get(profile_key);
+        let Some(apps) = profile["payload"][section].as_object_mut() else {
+            continue;
+        };
+        for (app, value) in apps {
+            if matches!(table, "providers" | "prompts") && identity.first() != Some(app) {
+                continue;
+            }
+            let selected_value =
+                selected_profile.and_then(|profile| profile["payload"][section].get(app));
+            if matches!(table, "mcp_servers" | "skills") {
+                if let Some(ids) = value.as_array_mut() {
+                    if ids.iter().any(|value| value.as_str() == Some(id)) {
+                        ids.retain(|value| value.as_str() != Some(id));
+                        if ids.is_empty() && selected_value.is_none_or(Value::is_null) {
+                            *value = Value::Null;
+                        }
+                    }
+                }
+            } else if value.as_str() == Some(id) {
+                let replacement = selected_value.cloned().unwrap_or(Value::Null);
+                let safe = if let Some(replacement_id) =
+                    replacement.as_str().filter(|id| !id.is_empty())
+                {
+                    let replacement_key = serialize(&[app.as_str(), replacement_id])?;
+                    replacement_id != id
+                        && (existing.contains(&replacement_key)
+                            || old_references.contains(&(table.to_string(), replacement_key)))
+                } else {
+                    true
+                };
+                *value = if safe { replacement } else { Value::Null };
+            }
+        }
+    }
+    Ok(())
+}
+
+fn merge_profile_dependencies(
+    context: &mut MergeContext<'_>,
+    merged: &mut SyncDocument,
+    base: Option<&SyncDocument>,
+    local: &SyncDocument,
+    remote: &SyncDocument,
+) -> Result<(), AppError> {
+    let mut missing = BTreeSet::new();
+    for (key, profile) in &merged.entities["profiles"] {
+        let previous = base.and_then(|base| base.entities["profiles"].get(key));
+        let previous = previous
+            .map(profile_references)
+            .transpose()?
+            .unwrap_or_default();
+        for (table, reference) in profile_references(profile)?.difference(&previous) {
+            if !merged.entities[table].contains_key(reference)
+                && [local, remote].iter().any(|side| {
+                    side.entities[table].contains_key(reference)
+                        && side.entities["profiles"].get(key).is_some_and(|row| {
+                            profile_references(row).is_ok_and(|refs| {
+                                refs.contains(&(table.clone(), reference.clone()))
+                            })
+                        })
+                })
+            {
+                missing.insert((table.clone(), reference.clone()));
+            }
+        }
+    }
+    for (table, key) in missing {
+        let path = entity_path(&table, &key);
+        // A reference and a child edit describe the same deletion decision.
+        context.conflicts.retain(|conflict| conflict.entity != path);
+        if table == "skills" {
+            let directories = [local, remote]
+                .iter()
+                .filter_map(|side| side.entities["skills"].get(&key))
+                .filter_map(|row| row["directory"].as_str())
+                .map(str::to_lowercase)
+                .collect::<Vec<_>>();
+            context.conflicts.retain(|conflict| {
+                !conflict.entity.strip_prefix("files/").is_some_and(|file| {
+                    directories
+                        .iter()
+                        .any(|directory| skill_file_in_directory(file, directory))
+                })
+            });
+        }
+        let value = context.choose(
+            &path,
+            None,
+            "delete_edit",
+            local.entities[&table].get(&key),
+            remote.entities[&table].get(&key),
+        );
+        if let Some(value) = value {
+            let source = if local.entities[&table].get(&key) == Some(&value) {
+                local
+            } else {
+                remote
+            };
+            merged
+                .entities
+                .get_mut(&table)
+                .unwrap()
+                .insert(key.clone(), value.clone());
+            merged.tombstones.remove(&path);
+            if table == "providers" {
+                for (endpoint_key, endpoint) in &source.entities["provider_endpoints"] {
+                    if endpoint["app_type"] == value["app_type"]
+                        && endpoint["provider_id"] == value["id"]
+                    {
+                        merged
+                            .entities
+                            .get_mut("provider_endpoints")
+                            .unwrap()
+                            .insert(endpoint_key.clone(), endpoint.clone());
+                        merged
+                            .tombstones
+                            .remove(&entity_path("provider_endpoints", endpoint_key));
+                    }
+                }
+            } else if table == "skills" {
+                let directory = value["directory"]
+                    .as_str()
+                    .ok_or_else(|| error("Invalid Skill directory"))?;
+                for (file, metadata) in &source.files {
+                    if skill_file_in_directory(file, &directory.to_lowercase()) {
+                        merged.files.insert(file.clone(), metadata.clone());
+                        merged.tombstones.remove(&file_path(file));
+                    }
+                }
+            }
+        } else {
+            let source = if !local.entities[&table].contains_key(&key) {
+                local
+            } else {
+                remote
+            };
+            remove_new_profile_reference(merged, base, source, &table, &key)?;
+        }
+    }
+    Ok(())
+}
+
+fn skill_file_in_directory(path: &str, folded_directory: &str) -> bool {
+    path.to_lowercase()
+        .strip_prefix(folded_directory)
+        .is_some_and(|suffix| suffix.starts_with('/'))
+}
+
+#[derive(Clone)]
+struct SkillDirectoryBundle {
+    owner: String,
+    row: Value,
+    files: BTreeMap<String, SkillFileMeta>,
+}
+
+fn skill_directory_bundle(
+    document: &SyncDocument,
+    directory: &str,
+) -> Option<SkillDirectoryBundle> {
+    let (owner, row) = document.entities["skills"].iter().find(|(_, row)| {
+        row["directory"]
+            .as_str()
+            .is_some_and(|value| value.to_lowercase() == directory)
+    })?;
+    Some(SkillDirectoryBundle {
+        owner: owner.clone(),
+        row: row.clone(),
+        files: document
+            .files
+            .iter()
+            .filter(|(file, _)| skill_file_in_directory(file, directory))
+            .map(|(file, meta)| (file.clone(), meta.clone()))
+            .collect(),
+    })
+}
+
+fn merge_skill_directory_owners(
+    context: &mut MergeContext<'_>,
+    merged: &mut SyncDocument,
+    base: Option<&SyncDocument>,
+    local: &SyncDocument,
+    remote: &SyncDocument,
+) -> Result<(), AppError> {
+    let mut owners = BTreeMap::<String, Vec<String>>::new();
+    for (key, row) in &merged.entities["skills"] {
+        let directory = row["directory"]
+            .as_str()
+            .ok_or_else(|| error("Invalid Skill directory"))?;
+        owners
+            .entry(directory.to_lowercase())
+            .or_default()
+            .push(key.clone());
+    }
+    for (directory, owners) in owners.into_iter().filter(|(_, owners)| owners.len() > 1) {
+        let local_bundle = skill_directory_bundle(local, &directory);
+        let remote_bundle = skill_directory_bundle(remote, &directory);
+        let owner_paths = owners
+            .iter()
+            .map(|owner| entity_path("skills", owner))
+            .collect::<BTreeSet<_>>();
+        let file_paths = base
+            .into_iter()
+            .chain([local, remote])
+            .flat_map(|side| side.files.keys())
+            .filter(|file| skill_file_in_directory(file, &directory))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        context.conflicts.retain(|conflict| {
+            !owner_paths.contains(&conflict.entity)
+                && !file_paths
+                    .iter()
+                    .any(|file| conflict.entity == file_path(file))
+        });
+        let path = format!(
+            "skills/directory/{}",
+            &sha256_hex(directory.as_bytes())[..12]
+        );
+        let selected = context.choose(
+            &path,
+            Some("directory"),
+            "identity_collision",
+            local_bundle.as_ref(),
+            remote_bundle.as_ref(),
+        );
+        let source = if selected.as_ref().is_some_and(|bundle| {
+            local_bundle
+                .as_ref()
+                .is_some_and(|local| local.owner == bundle.owner)
+        }) {
+            local
+        } else {
+            remote
+        };
+        for owner in owners {
+            merged.entities.get_mut("skills").unwrap().remove(&owner);
+            merged.tombstones.insert(entity_path("skills", &owner));
+            if selected.as_ref().is_none_or(|bundle| bundle.owner != owner) {
+                remove_new_profile_reference(merged, base, source, "skills", &owner)?;
+            }
+        }
+        let merged_files = merged
+            .files
+            .keys()
+            .filter(|file| skill_file_in_directory(file, &directory))
+            .cloned()
+            .collect::<Vec<_>>();
+        for file in merged_files {
+            merged.files.remove(&file);
+        }
+        for file in file_paths {
+            merged.tombstones.insert(file_path(&file));
+        }
+        if let Some(bundle) = selected {
+            merged
+                .tombstones
+                .remove(&entity_path("skills", &bundle.owner));
+            merged
+                .entities
+                .get_mut("skills")
+                .unwrap()
+                .insert(bundle.owner, bundle.row);
+            for (file, metadata) in bundle.files {
+                merged.tombstones.remove(&file_path(&file));
+                merged.files.insert(file, metadata);
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn merge_documents(
     base: Option<&SyncDocument>,
     local: &SyncDocument,
@@ -938,6 +1282,13 @@ pub(crate) fn merge_documents(
         let Some(directory) = row["directory"].as_str() else {
             continue;
         };
+        if merged.entities["skills"].values().any(|owner| {
+            owner["directory"]
+                .as_str()
+                .is_some_and(|value| value.to_lowercase() == directory.to_lowercase())
+        }) {
+            continue;
+        }
         let prefix = format!("{directory}/");
         let surviving = merged
             .files
@@ -969,6 +1320,8 @@ pub(crate) fn merge_documents(
             }
         }
     }
+    merge_profile_dependencies(&mut context, &mut merged, base, local, remote)?;
+    merge_skill_directory_owners(&mut context, &mut merged, base, local, remote)?;
     if context.conflicts.is_empty() {
         validate_document(&merged)?;
     }
@@ -1565,12 +1918,11 @@ pub(crate) fn apply_transaction(
     }
     // This image survives process death between moving the old Skills tree and installing the new one.
     conn.execute("UPDATE webdav_sync_state SET phase='applying',apply_before=?1,apply_before_zip=?2,apply_target=?3,apply_target_zip=?4 WHERE scope=?5 AND pending_id=?6", params![serialize(&current.document)?,complete_skills,serialize(&applied.document)?,applied.skills_zip,scope,id])?;
-    let skills_backup = backup_current_skills()?;
+    let skills_transaction = restore_skills_zip_journaled(&applied.skills_zip, |path| {
+        conn.execute("UPDATE webdav_sync_state SET skills_transaction_path=?1 WHERE scope=?2 AND pending_id=?3", params![path.to_string_lossy(),scope,id])?;
+        Ok(())
+    })?;
     let apply_result = (|| {
-        restore_skills_zip_journaled(&applied.skills_zip, |path| {
-            conn.execute("UPDATE webdav_sync_state SET skills_transaction_path=?1 WHERE scope=?2 AND pending_id=?3", params![path.to_string_lossy(),scope,id])?;
-            Ok(())
-        })?;
         let transaction = conn.transaction()?;
         enqueue_projection_cleanup(&transaction, projection_cleanup)?;
         apply_entities(&transaction, &current.document, &applied.document)?;
@@ -1579,8 +1931,9 @@ pub(crate) fn apply_transaction(
         Ok::<_, AppError>(())
     })();
     if let Err(error) = apply_result {
-        return Err(skills_backup.rollback_after_import_error(error));
+        return Err(skills_transaction.rollback(error));
     }
+    skills_transaction.commit();
     db.read_cache.invalidate_all();
     APPLICATION_GENERATION.fetch_add(1, Ordering::Release);
     Ok(result)
@@ -1768,6 +2121,182 @@ mod tests {
             document,
             skills_zip: write_files(files).unwrap(),
         }
+    }
+
+    fn add_test_entity(document: &mut SyncDocument, table: &str, row: Value) -> String {
+        let spec = TABLES.iter().find(|spec| spec.name == table).unwrap();
+        let key = row_key(spec, &row).unwrap();
+        document
+            .entities
+            .get_mut(table)
+            .unwrap()
+            .insert(key.clone(), row);
+        key
+    }
+
+    fn skill_row(id: &str, directory: &str) -> Value {
+        json!({"id":id,"name":id,"description":null,"directory":directory,"repo_owner":null,"repo_name":null,"repo_branch":null,"readme_url":null,"repo_host":null})
+    }
+
+    #[test]
+    fn different_skill_owners_require_one_choice_for_metadata_and_the_entire_directory() {
+        let mut local = snapshot(
+            document(&[]),
+            &[("foo/SKILL.md", b"local"), ("foo/local.txt", b"A")],
+        );
+        let mut remote = snapshot(
+            document(&[]),
+            &[("foo/SKILL.md", b"remote"), ("foo/remote.txt", b"B")],
+        );
+        let local_owner = add_test_entity(
+            &mut local.document,
+            "skills",
+            skill_row("repo-a/foo", "foo"),
+        );
+        let remote_owner = add_test_entity(
+            &mut remote.document,
+            "skills",
+            skill_row("repo-b/foo", "foo"),
+        );
+        let conflict = merge_documents(None, &local.document, &remote.document, None).unwrap();
+        assert_eq!(conflict.conflicts.len(), 1);
+        assert_eq!(conflict.conflicts[0].field.as_deref(), Some("directory"));
+        for (choice, expected, rejected) in [
+            ("local", &local, &remote_owner),
+            ("remote", &remote, &local_owner),
+        ] {
+            let resolution = ResolutionRequest {
+                token: conflict.token.clone(),
+                choices: BTreeMap::from([(conflict.conflicts[0].id.clone(), choice.to_string())]),
+            };
+            let merged =
+                merge_documents(None, &local.document, &remote.document, Some(&resolution))
+                    .unwrap();
+            assert!(merged.conflicts.is_empty());
+            assert_eq!(
+                merged.document.entities["skills"],
+                expected.document.entities["skills"]
+            );
+            assert_eq!(merged.document.files, expected.document.files);
+            assert!(merged
+                .document
+                .tombstones
+                .contains(&entity_path("skills", rejected)));
+            let assembled = assemble_snapshot(merged.document, &local, &remote).unwrap();
+            assert_eq!(
+                read_files(&assembled.skills_zip).unwrap(),
+                read_files(&expected.skills_zip).unwrap()
+            );
+        }
+        let mut invalid = local.document.clone();
+        add_test_entity(&mut invalid, "skills", skill_row("other", "FOO"));
+        assert!(validate_document(&invalid).is_err());
+    }
+
+    #[test]
+    fn new_profile_references_conflict_with_deletion_for_each_shared_object_kind() {
+        for (table, section, list) in [
+            ("providers", "providers", false),
+            ("mcp_servers", "mcp", true),
+            ("skills", "skills", true),
+            ("prompts", "prompts", false),
+        ] {
+            let mut base = snapshot(
+                document(&[]),
+                if table == "skills" {
+                    &[("one/SKILL.md", b"skill" as &[u8])][..]
+                } else {
+                    &[]
+                },
+            );
+            let row = match table {
+                "providers" => {
+                    json!({"id":"p","app_type":"claude","name":"P","settings_config":{},"website_url":null,"category":null,"created_at":null,"sort_index":null,"notes":null,"icon":null,"icon_color":null,"meta":{}})
+                }
+                "mcp_servers" => {
+                    json!({"id":"p","name":"P","server_config":{"command":"shared"},"description":null,"homepage":null,"docs":null,"tags":[]})
+                }
+                "skills" => skill_row("p", "one"),
+                "prompts" => document(&["p"]).entities["prompts"]
+                    .values()
+                    .next()
+                    .unwrap()
+                    .clone(),
+                _ => unreachable!(),
+            };
+            let object_key = add_test_entity(&mut base.document, table, row);
+            let profile_key = add_test_entity(
+                &mut base.document,
+                "profiles",
+                json!({"id":"q","name":"Q","payload":{},"sort_order":0,"created_at":0,"updated_at":0}),
+            );
+            let mut local = base.clone();
+            local.document.entities.get_mut(table).unwrap().clear();
+            if table == "skills" {
+                local = snapshot(local.document, &[]);
+            }
+            let mut remote = base.clone();
+            let payload = &mut remote
+                .document
+                .entities
+                .get_mut("profiles")
+                .unwrap()
+                .get_mut(&profile_key)
+                .unwrap()["payload"];
+            payload[section] = json!({"claude": if list { json!(["p"]) } else { json!("p") }});
+            let conflict = merge_documents(
+                Some(&base.document),
+                &local.document,
+                &remote.document,
+                None,
+            )
+            .unwrap();
+            assert_eq!(conflict.conflicts.len(), 1, "{table}");
+            for choice in ["local", "remote"] {
+                let resolution = ResolutionRequest {
+                    token: conflict.token.clone(),
+                    choices: BTreeMap::from([(
+                        conflict.conflicts[0].id.clone(),
+                        choice.to_string(),
+                    )]),
+                };
+                let merged = merge_documents(
+                    Some(&base.document),
+                    &local.document,
+                    &remote.document,
+                    Some(&resolution),
+                )
+                .unwrap();
+                assert!(merged.conflicts.is_empty(), "{table}: {choice}");
+                let references =
+                    profile_references(&merged.document.entities["profiles"][&profile_key])
+                        .unwrap();
+                assert_eq!(
+                    merged.document.entities[table].contains_key(&object_key),
+                    choice == "remote",
+                    "{table}"
+                );
+                assert_eq!(
+                    references.contains(&(table.to_string(), object_key.clone())),
+                    choice == "remote",
+                    "{table}"
+                );
+                assemble_snapshot(merged.document, &local, &remote).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn historical_profile_dangling_references_keep_their_compatibility_semantics() {
+        let mut base = document(&[]);
+        add_test_entity(
+            &mut base,
+            "profiles",
+            json!({"id":"q","name":"Q","payload":{"providers":{"claude":"gone"},"mcp":{"claude":["gone"]},"skills":{"claude":["gone"]},"prompts":{"claude":"gone"}},"sort_order":0,"created_at":0,"updated_at":0}),
+        );
+        let result = merge_documents(Some(&base), &base, &base, None).unwrap();
+        assert!(result.conflicts.is_empty());
+        assert_eq!(result.document, base);
     }
 
     #[test]
@@ -2273,6 +2802,9 @@ mod tests {
         let root = super::super::skill::SkillService::get_ssot_dir().unwrap();
         std::fs::create_dir_all(root.join("one")).unwrap();
         std::fs::write(root.join("one/SKILL.md"), b"before file").unwrap();
+        std::fs::create_dir_all(root.join("one/.git")).unwrap();
+        std::fs::write(root.join("one/.git/config"), b"local history").unwrap();
+        std::fs::write(root.join("one/.env"), b"local environment").unwrap();
         let before = capture_local(&db).unwrap();
         let mut target = snapshot(before.document.clone(), &[("one/SKILL.md", b"after file")]);
         prompt(&mut target.document, "one")["content"] = json!("after");
@@ -2288,6 +2820,9 @@ mod tests {
             .join(&backup.filename);
         let sidecar = crate::database::backup::skills_backup_path(&path);
         let archive = std::fs::read(&sidecar).unwrap();
+        let backup_files = read_files(&archive).unwrap();
+        assert_eq!(backup_files["one/.git/config"].1, b"local history");
+        assert_eq!(backup_files["one/.env"].1, b"local environment");
         assert!(backup.size_bytes > std::fs::metadata(&path).unwrap().len());
         std::fs::write(&sidecar, b"corrupt archive").unwrap();
         assert!(db.restore_from_backup(&backup.filename).is_err());
@@ -2305,6 +2840,14 @@ mod tests {
         assert_eq!(
             std::fs::read(root.join("one/SKILL.md")).unwrap(),
             b"before file"
+        );
+        assert_eq!(
+            std::fs::read(root.join("one/.git/config")).unwrap(),
+            b"local history"
+        );
+        assert_eq!(
+            std::fs::read(root.join("one/.env")).unwrap(),
+            b"local environment"
         );
         let state = load_state(&db, "scope").unwrap();
         assert!(state.baseline.is_none());
@@ -2432,5 +2975,19 @@ mod tests {
         assert!(!display.contains("secret"));
         assert!(!display.contains("credential"));
         assert!(!display.contains("example.test"));
+        local
+            .entities
+            .get_mut("provider_endpoints")
+            .unwrap()
+            .clear();
+        let deleted = merge_documents(Some(&base), &local, &remote, None).unwrap();
+        let display = serialize(&deleted.conflicts).unwrap();
+        assert!(!display.contains("secret"));
+        assert!(!display.contains("credential"));
+        let mut orphaned = base.clone();
+        orphaned.entities.get_mut("providers").unwrap().clear();
+        let message = validate_document(&orphaned).unwrap_err().to_string();
+        assert!(!message.contains("secret"));
+        assert!(!message.contains("example.test"));
     }
 }
