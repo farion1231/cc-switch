@@ -5909,15 +5909,9 @@ fn legacy_copy_deployment_without_state_file_builds_baseline_and_recovers() {
         .unwrap()
         .contains("description: v2"));
 
-    #[cfg(windows)]
-    {
-        fs::remove_file(SkillService::copy_state_path()).unwrap();
-        assert_eq!(
-            SkillService::repair_windows_agy_skill_links(&db).unwrap(),
-            0
-        );
-        assert!(SkillService::recorded_copy_hash(&agy_dest).is_some());
-    }
+    fs::remove_file(SkillService::copy_state_path()).unwrap();
+    assert_eq!(SkillService::repair_agy_skill_links(&db).unwrap(), 0);
+    assert!(SkillService::recorded_copy_hash(&agy_dest).is_some());
 }
 
 #[test]
