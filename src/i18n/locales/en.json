@@ -2373,6 +2373,7 @@
     "authJsonStorageHint": "In Routing mode this shows the stored auth, not the live auth.json.",
     "configToml": "config.toml (TOML)",
     "configTomlHint": "Codex config.toml configuration content",
+    "managedRouteHint": "Official provider routing fields (model_provider, openai_base_url and generated model_providers tables) are managed by CC Switch. Changes to fields that cannot be saved will be reported when you save. Other settings remain editable.",
     "configTomlStorageHint": "In Routing mode this shows the stored config, not the live config.toml.",
     "proxyTakeoverStorageNotice": "💡 This app is in Routing mode. You are editing the stored provider config; the live config is temporarily managed by the routing service.",
     "enableRemoteCompaction": "Enable remote compaction",

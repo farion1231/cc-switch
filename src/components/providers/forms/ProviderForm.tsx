@@ -3329,6 +3329,7 @@ function ProviderFormFull({
                 authValue={codexAuth}
                 configValue={codexConfig}
                 showRemoteCompaction={category !== "official"}
+                isOfficial={category === "official"}
                 isProxyTakeover={isProxyTakeover}
                 onAuthChange={setCodexAuth}
                 onConfigChange={handleCodexConfigChange}

@@ -2373,6 +2373,7 @@
     "authJsonStorageHint": "路由模式下顯示的是儲存的 auth 配置，不是即時的 auth.json",
     "configToml": "config.toml (TOML)",
     "configTomlHint": "Codex config.toml 設定內容",
+    "managedRouteHint": "官方供應商的路由欄位由 CC Switch 自動產生（model_provider、openai_base_url 和產生的 model_providers 表）。儲存時會提示無法儲存的欄位，其他設定仍可編輯。",
     "configTomlStorageHint": "路由模式下顯示的是儲存的 config 配置，不是即時的 config.toml",
     "proxyTakeoverStorageNotice": "💡 目前應用處於路由模式。這裡編輯的是儲存的供應商配置，實際的 live 配置暫由路由服務接管",
     "enableRemoteCompaction": "啟用遠端壓縮",

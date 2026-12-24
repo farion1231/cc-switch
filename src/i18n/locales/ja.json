@@ -2373,6 +2373,7 @@
     "authJsonStorageHint": "ルーティングモード中は保存済みの auth を表示しており、実際の auth.json ではありません。",
     "configToml": "config.toml (TOML)",
     "configTomlHint": "Codex の config.toml 設定内容",
+    "managedRouteHint": "公式プロバイダーのルーティング項目（model_provider、openai_base_url、生成された model_providers テーブル）は CC Switch が管理します。保存できない変更は保存時に通知されます。他の設定は編集できます。",
     "configTomlStorageHint": "ルーティングモード中は保存済みの config を表示しており、実際の config.toml ではありません。",
     "proxyTakeoverStorageNotice": "💡 このアプリはルーティングモードです。ここで編集しているのは保存済みのプロバイダー設定で、実際の live 設定は一時的にルーティングサービスが管理しています。",
     "enableRemoteCompaction": "リモート圧縮を有効化",

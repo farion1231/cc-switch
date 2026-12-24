@@ -2286,6 +2286,7 @@
     "authJsonStorageHint": "Yönlendirme modunda bu, canlı auth.json'u değil, depolanan kimlik doğrulamasını gösterir.",
     "configToml": "config.toml (TOML)",
     "configTomlHint": "Codex config.toml yapılandırma içeriği",
+    "managedRouteHint": "Resmî sağlayıcıların yönlendirme alanları (model_provider, openai_base_url ve oluşturulan model_providers tabloları) CC Switch tarafından yönetilir. Kaydedilemeyen değişiklikler kaydetme sırasında bildirilir. Diğer ayarlar düzenlenebilir.",
     "configTomlStorageHint": "Yönlendirme modunda bu, canlı config.toml'yi değil, depolanan yapılandırmayı gösterir.",
     "proxyTakeoverStorageNotice": "💡 Bu uygulama Yönlendirme modundadır. Saklanan sağlayıcı yapılandırmasını düzenliyorsunuz; canlı yapılandırma, yönlendirme hizmeti tarafından geçici olarak yönetilir.",
     "enableRemoteCompaction": "Uzaktan sıkıştırmayı etkinleştir",
