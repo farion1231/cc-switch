@@ -579,9 +579,7 @@ async fn classify(
     let outbound_headers =
         classifier_request_headers(&provider, &url, api_format, request, &auth_headers);
     let body_bytes = serde_json::to_vec(&body).map_err(|_| FailureReason::Error)?;
-    let client = reqwest::Client::builder()
-        .build()
-        .map_err(|_| FailureReason::Error)?;
+    let (_, client) = crate::proxy::http_client::upstream_for_url(&url);
     let mut http_request = client.post(&url).body(body_bytes);
     for (name, value) in &outbound_headers {
         http_request = http_request.header(name.clone(), value.clone());
