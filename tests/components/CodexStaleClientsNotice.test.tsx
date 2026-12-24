@@ -199,4 +199,37 @@ describe("CodexStaleClientsNotice", () => {
       }),
     ).not.toBeInTheDocument();
   });
+
+  it("shows an optional desktop restart button when Codex Desktop is installed", async () => {
+    let desktopRestarts = 0;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_desktop_app_status`, () =>
+        HttpResponse.json({
+          supported: true,
+          installed: true,
+          running: true,
+          displayName: "Codex",
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/restart_desktop_app`, () => {
+        desktopRestarts += 1;
+        return HttpResponse.json(null);
+      }),
+    );
+
+    renderNotice({ daemon: false, others: true });
+    const desktopRestartBtn = await screen.findByRole("button", {
+      name: "proxy.stackMode.codexStale.restartDesktop",
+    });
+    fireEvent.click(desktopRestartBtn);
+    expect(
+      await screen.findByText("appPage.desktopApp.confirmRestartTitle"),
+    ).toBeInTheDocument();
+    expect(desktopRestarts).toBe(0);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "appPage.desktopApp.confirmRestart" }),
+    );
+    await waitFor(() => expect(desktopRestarts).toBe(1));
+  });
 });

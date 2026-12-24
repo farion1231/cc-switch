@@ -87,6 +87,7 @@ fn plan_and_removals(
 ) -> Result<(ToolUninstallPlan, Vec<PathBuf>), String> {
     if desktop_managed_codex_cli(tool, &inst.real)
         || desktop_managed_agy_cli(tool, Path::new(&inst.path), &inst.real)
+        || desktop_managed_opencode_cli(tool, Path::new(&inst.path), &inst.real)
     {
         return Err("This CLI is managed by the desktop application.".to_string());
     }
@@ -236,6 +237,7 @@ fn brew_uninstall_command(tool: &str, real: &str) -> Result<Option<String>, Stri
                 "agy" => &[("/Caskroom/", "antigravity-cli")],
                 "copilot" => &[("/Caskroom/", "copilot-cli")],
                 "codebuddy" => &[("/Cellar/", "codebuddy-code")],
+                "omp" => &[("/Cellar/", "omp")],
                 _ => &[],
             };
             if !owners.contains(&(marker, token)) {
@@ -2022,6 +2024,7 @@ mod tests {
             ("opencode", "Cellar", "opencode-v2", "--formula"),
             ("agy", "Caskroom", "antigravity-cli", "--cask"),
             ("codebuddy", "Cellar", "codebuddy-code", "--formula"),
+            ("omp", "Cellar", "omp", "--formula"),
         ] {
             let real = format!("{prefix}/{location}/{token}/1/bin/{tool}");
             let command = brew_uninstall_command(tool, &real).unwrap().unwrap();
@@ -2251,6 +2254,52 @@ mod tests {
     }
 
     #[test]
+    fn rejects_uninstall_of_opencode_desktop_bundled_cli() {
+        let temp = tempfile::tempdir().unwrap();
+        let desktop_dir = temp.path().join("Programs/@opencode-aidesktop");
+        let sidecar = desktop_dir.join("resources/opencode-cli.exe");
+        std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+        std::fs::write(desktop_dir.join("OpenCode.exe"), b"MZfixture").unwrap();
+        std::fs::write(&sidecar, b"MZfixture").unwrap();
+        let inst = installation(&sidecar);
+        let error = plan_for_install("opencode", &inst).unwrap_err();
+        assert_eq!(error, "This CLI is managed by the desktop application.");
+
+        let v26_dir = temp.path().join("Programs/ai.opencode.desktop");
+        let v26_sidecar = v26_dir.join("opencode-cli.exe");
+        std::fs::create_dir_all(&v26_dir).unwrap();
+        std::fs::write(v26_dir.join("opencode-desktop.exe"), b"MZfixture").unwrap();
+        std::fs::write(&v26_sidecar, b"MZfixture").unwrap();
+        let v26_inst = installation(&v26_sidecar);
+        let error = plan_for_install("opencode", &v26_inst).unwrap_err();
+        assert_eq!(error, "This CLI is managed by the desktop application.");
+
+        let mac_bundle = temp.path().join("OpenCode.app");
+        let mac_sidecar = mac_bundle.join("Contents/Resources/opencode-cli");
+        std::fs::create_dir_all(mac_sidecar.parent().unwrap()).unwrap();
+        std::fs::write(mac_bundle.join("Contents/Info.plist"), "<plist/>").unwrap();
+        std::fs::write(&mac_sidecar, b"#!/bin/sh\n").unwrap();
+        let mut mac_inst = installation(&mac_sidecar);
+        mac_inst.path = temp
+            .path()
+            .join("usr/local/bin/opencode")
+            .to_string_lossy()
+            .into_owned();
+        let error = plan_for_install("opencode", &mac_inst).unwrap_err();
+        assert_eq!(error, "This CLI is managed by the desktop application.");
+
+        let linux_prefix = temp.path().join("usr");
+        let linux_sidecar = linux_prefix.join("share/opencode/opencode-cli");
+        std::fs::create_dir_all(linux_prefix.join("bin")).unwrap();
+        std::fs::create_dir_all(linux_sidecar.parent().unwrap()).unwrap();
+        std::fs::write(linux_prefix.join("bin/opencode"), b"").unwrap();
+        std::fs::write(&linux_sidecar, b"").unwrap();
+        let linux_inst = installation(&linux_sidecar);
+        let error = plan_for_install("opencode", &linux_inst).unwrap_err();
+        assert_eq!(error, "This CLI is managed by the desktop application.");
+    }
+
+    #[test]
     fn verified_pnpm_and_bun_installs_use_native_manager_uninstall() {
         let temp = tempfile::tempdir().unwrap();
         let pnpm_home = temp.path().join("pnpm");
@@ -2391,6 +2440,114 @@ mod tests {
                     .contains("remove -g '@anthropic-ai/claude-code'"),
             "{}",
             pnpm11_plan.command
+        );
+    }
+
+    #[test]
+    fn custom_prefix_and_scoop_node_npm_uninstall_pin_exact_prefix() {
+        let temp = tempfile::tempdir().unwrap();
+
+        let custom_prefix = temp.path().join("tools/copilot");
+        let custom_bin = if cfg!(windows) {
+            custom_prefix.clone()
+        } else {
+            custom_prefix.join("bin")
+        };
+        let custom_pkg = if cfg!(windows) {
+            custom_prefix.join("node_modules/@github/copilot")
+        } else {
+            custom_prefix.join("lib/node_modules/@github/copilot")
+        };
+        std::fs::create_dir_all(&custom_bin).unwrap();
+        std::fs::create_dir_all(&custom_pkg).unwrap();
+        std::fs::write(
+            custom_pkg.join("package.json"),
+            r#"{"name":"@github/copilot","version":"1.0.123"}"#,
+        )
+        .unwrap();
+        let entry_js = custom_pkg.join("index.js");
+        std::fs::write(&entry_js, "console.log('copilot')").unwrap();
+        let launcher = custom_bin.join(if cfg!(windows) {
+            "copilot.cmd"
+        } else {
+            "copilot"
+        });
+        std::fs::write(
+            &launcher,
+            "@\"%~dp0\\node_modules\\@github\\copilot\\index.js\" %*\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            custom_bin.join(if cfg!(windows) { "npm.cmd" } else { "npm" }),
+            "fixture npm",
+        )
+        .unwrap();
+        let inst = ToolInstallation {
+            real: if cfg!(windows) {
+                launcher.canonicalize().unwrap()
+            } else {
+                entry_js.canonicalize().unwrap()
+            },
+            source: "npm".into(),
+            ..installation(&launcher)
+        };
+        let plan = plan_for_install("copilot", &inst).unwrap();
+        assert!(!plan.native);
+        assert!(plan.command.contains("--prefix"), "{}", plan.command);
+        assert!(
+            plan.command.contains(&custom_prefix.display().to_string()),
+            "{}",
+            plan.command
+        );
+        assert!(plan.command.contains("@github/copilot"), "{}", plan.command);
+
+        // Scoop-managed Node npm install must also uninstall via --prefix.
+        let scoop_prefix = temp.path().join("scoop/apps/nodejs24/current");
+        let scoop_bin = scoop_prefix.join("bin");
+        let scoop_pkg = if cfg!(windows) {
+            scoop_bin.join("node_modules/@deepseek-ai/dsh")
+        } else {
+            scoop_prefix.join("lib/node_modules/@deepseek-ai/dsh")
+        };
+        std::fs::create_dir_all(&scoop_bin).unwrap();
+        std::fs::create_dir_all(&scoop_pkg).unwrap();
+        std::fs::write(
+            scoop_pkg.join("package.json"),
+            r#"{"name":"@deepseek-ai/dsh","version":"0.3.0"}"#,
+        )
+        .unwrap();
+        let scoop_entry = scoop_pkg.join("cli.js");
+        std::fs::write(&scoop_entry, "console.log('dsh')").unwrap();
+        let scoop_launcher = scoop_bin.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" });
+        std::fs::write(
+            &scoop_launcher,
+            "@\"%~dp0\\node_modules\\@deepseek-ai\\dsh\\cli.js\" %*\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            scoop_bin.join(if cfg!(windows) { "npm.cmd" } else { "npm" }),
+            "fixture npm",
+        )
+        .unwrap();
+        let scoop_inst = ToolInstallation {
+            real: if cfg!(windows) {
+                scoop_launcher.canonicalize().unwrap()
+            } else {
+                scoop_entry.canonicalize().unwrap()
+            },
+            source: "npm".into(),
+            ..installation(&scoop_launcher)
+        };
+        let scoop_plan = plan_for_install("dsh", &scoop_inst).unwrap();
+        assert!(
+            scoop_plan.command.contains("--prefix"),
+            "{}",
+            scoop_plan.command
+        );
+        assert!(
+            scoop_plan.command.contains("@deepseek-ai/dsh"),
+            "{}",
+            scoop_plan.command
         );
     }
 }

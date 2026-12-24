@@ -120,15 +120,6 @@ const kimiModels = (): PiPresetModel[] => [
     }),
     compat: { ...KIMI_K3_COMPAT },
   },
-  piModel("moonshotai/kimi-k2.7-code", {
-    id: "kimi-k2.7-code",
-    thinkingProfile: "offUnsupported",
-  }),
-  piModel("moonshotai/kimi-k2.7-code-highspeed", {
-    id: "kimi-k2.7-code-highspeed",
-    thinkingProfile: "offUnsupported",
-  }),
-  piModel("moonshotai/kimi-k2.6", { id: "kimi-k2.6" }),
 ];
 
 const kimiForCodingModels = (): PiPresetModel[] => [
@@ -238,11 +229,17 @@ const modelflareModels = (): PiPresetModel[] => [
 ];
 
 const zhipuGlmModels = (): PiPresetModel[] => [
+  piModel("zai/glm-5.4", { id: "glm-5.4" }),
   piModel("zai/glm-5.3", {
     id: "glm-5.3",
   }),
   piModel("zai/glm-5.3-flash", { id: "glm-5.3-flash" }),
 ];
+
+const qwen4MaxModel = (): PiPresetModel => ({
+  ...piModel("qwen/qwen4-max", { id: "qwen4-max" }),
+  compat: { ...QWEN_THINKING_COMPAT },
+});
 
 const qwenCloudModels = (): PiPresetModel[] => [
   {
@@ -260,6 +257,7 @@ const qwenCloudModels = (): PiPresetModel[] => [
 ];
 
 const stepFunModels = (): PiPresetModel[] => [
+  piModel("stepfun/step-5", { id: "step-5" }),
   piModel("stepfun/step-3.5-flash", {
     id: "step-3.5-flash-2603",
     name: "Step 3.5 Flash 2603",
@@ -268,7 +266,6 @@ const stepFunModels = (): PiPresetModel[] => [
     id: "step-3.5-flash",
   }),
   piModel("stepfun/step-3.7-flash", { id: "step-3.7-flash" }),
-  piModel("stepfun/step-5-preview", { id: "step-5-preview" }),
 ];
 
 const streamLakeModels = (): PiPresetModel[] => [
@@ -910,7 +907,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     settingsConfig: {
       name: "APIKEY.FUN",
-      baseUrl: "https://api.apikey.fan",
+      baseUrl: "https://ai.api.tm",
       api: "anthropic-messages",
       apiKey: "",
       models: runApiModels(),
@@ -1300,8 +1297,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       models: aiCodeMirrorModels(),
     },
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "dmxapi",
     icon: "dmxapi",
   },
   {
@@ -1558,6 +1553,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-completions",
       apiKey: "",
       models: [
+        qwen4MaxModel(),
         {
           ...piModel("qwen/qwen3.8-max", { id: "qwen3.8-max" }),
           compat: { ...QWEN_THINKING_COMPAT },
@@ -1631,7 +1627,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       baseUrl: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1",
       api: "openai-completions",
       apiKey: "",
-      models: qwenCloudModels(),
+      models: [qwen4MaxModel(), ...qwenCloudModels()],
     },
     category: "cn_official",
     icon: "qwencloud",
@@ -1684,11 +1680,11 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       api: "openai-completions",
       apiKey: "",
       models: [
+        piModel("stepfun/step-5", { id: "step-5" }),
         piModel("stepfun/step-3.5-flash", {
           id: "step-3.5-flash",
         }),
         piModel("stepfun/step-3.7-flash", { id: "step-3.7-flash" }),
-        piModel("stepfun/step-5-preview", { id: "step-5-preview" }),
       ],
     },
     category: "cn_official",
@@ -1762,8 +1758,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       apiKey: "",
       models: [
         {
-          ...piModel("longcat/longcat-2.0", {
-            id: "LongCat-2.0",
+          ...piModel("longcat/longcat-2.5", {
+            id: "LongCat-2.5",
             thinkingProfile: "offHighOnly",
           }),
           // LongCat supports a thinking.type toggle, not reasoning_effort.
@@ -1981,7 +1977,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     apiKeyUrl: "https://opencode.ai/go",
     settingsConfig: {
       name: "OpenCode Go",
-      baseUrl: "https://opencode.ai/zen/go/v1",
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
       api: "openai-completions",
       apiKey: "",
       models: [
@@ -2434,6 +2430,8 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
   },
   {
     name: "Vercel AI Gateway",
+    family: "vercel",
+    planKey: "payg",
     // vercel-ai-gateway 是 Pi 内置供应商 ID，同名节点会遮蔽内置定义，故加前缀
     providerKey: "cc-switch-vercel-ai-gateway",
     websiteUrl: "https://vercel.com/ai-gateway",
@@ -2474,6 +2472,51 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
           id: "google/gemini-3.8-flash",
           contextWindow: 1_000_000,
           maxTokens: 65_535,
+        }),
+      ],
+    },
+    category: "aggregator",
+    icon: "vercel",
+  },
+  {
+    name: "Vercel Token Pass",
+    family: "vercel",
+    planKey: "tokenPass",
+    providerKey: "cc-switch-vercel-token-pass",
+    websiteUrl: "https://vercel.com/docs/ai-gateway/token-pass",
+    apiKeyUrl:
+      "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+    settingsConfig: {
+      name: "Vercel Token Pass",
+      // 与按量付费版同一个端点和 Key。只列 Token Pass 包含的型号，其余型号会扣充值余额。
+      // 窗口和档位取 GET https://ai-gateway.vercel.sh/v1/models：GLM、Kimi 只收
+      // low / high / max；reasoning_effort 见 openai-chat-completions/reasoning。
+      // 未经 Key 实测（2026-12-19）
+      baseUrl: "https://ai-gateway.vercel.sh/coding-agent/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: [
+        piModel("zai/glm-5.3", {
+          id: "zai/glm-5.3",
+          contextWindow: 1_000_000,
+          thinkingProfile: "kimi3",
+        }),
+        piModel("zai/glm-5.3-flash", {
+          id: "zai/glm-5.3-flash",
+          contextWindow: 1_000_000,
+          maxTokens: 131_000,
+          thinkingProfile: "kimi3",
+        }),
+        piModel("moonshotai/kimi-k3.1-pro", {
+          id: "moonshotai/kimi-k3.1-pro",
+          contextWindow: 1_000_000,
+          thinkingProfile: "kimi3",
+        }),
+        piModel("deepseek/deepseek-flash", {
+          id: "deepseek/deepseek-v4.1-flash",
+          contextWindow: 1_048_576,
+          maxTokens: 32_768,
+          thinkingProfile: "deepseekV4",
         }),
       ],
     },
@@ -3404,6 +3447,90 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     },
     category: "aggregator",
     icon: "aicoming",
+  },
+  {
+    name: "OpenKodo",
+    providerKey: "cc-switch-openkodo",
+    websiteUrl: "https://openkodo.ai",
+    apiKeyUrl: "https://openkodo.ai/dashboard/keys",
+    // 文档 openkodo.ai/docs/api：Chat Completions 走 /v1。只列 Lite 起每档套餐都含的
+    // 型号，窗口与最大输出取 api.openkodo.ai/api/public/models（2026-12-16），Lite 真 Key 实测通过（2026-12-16）
+    // 档位同该接口的 reasoning_efforts；thinking 字段按文档会原样转给上游
+    settingsConfig: {
+      name: "OpenKodo",
+      baseUrl: "https://api.openkodo.ai/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: [
+        {
+          ...piModel("deepseek/deepseek-flash", {
+            id: "deepseek-v4.1-flash-1214",
+            maxTokens: 65_536,
+            thinkingProfile: "deepseekV4",
+          }),
+          compat: { ...DEEPSEEK_THINKING_COMPAT },
+        },
+        piModel("zai/glm-5.3", {
+          id: "glm-5.3",
+          contextWindow: 1_000_000,
+          thinkingProfile: "lowMediumHighOnly",
+        }),
+        piModel("zai/glm-5.3-flash", {
+          id: "glm-5.3-flash",
+          contextWindow: 1_000_000,
+          thinkingProfile: "lowMediumHighOnly",
+        }),
+      ],
+    },
+    category: "third_party",
+    icon: "openkodo",
+  },
+  {
+    name: "OpenDesign",
+    providerKey: "cc-switch-opendesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    // 型号页 router.open-design.ai/models/<型号>：Chat Completions 走 /v1。只列最低档 Go 就含的
+    // 型号，窗口与最大输出取自型号页（2026-12-18），未经 Key 实测
+    // 思考只写明支持 reasoning_effort，故不发 DeepSeek 的 thinking 字段；M4 没写明档位，不发强度
+    settingsConfig: {
+      name: "OpenDesign",
+      baseUrl: "https://amr-link.open-design.ai/v1",
+      api: "openai-completions",
+      apiKey: "",
+      models: [
+        {
+          ...piModel("deepseek/deepseek-flash", {
+            id: "deepseek-v4.1-flash",
+            name: "DeepSeek V4.1 Flash",
+            maxTokens: 393_216,
+            thinkingProfile: "deepseekV4",
+          }),
+          compat: {
+            ...OPENAI_COMPLETIONS_COMPAT,
+            requiresReasoningContentOnAssistantMessages: true,
+          },
+        },
+        piModel("zai/glm-5.3-flash", {
+          id: "glm-5.3-flash",
+          contextWindow: 1_000_000,
+          thinkingProfile: "lowMediumHighOnly",
+        }),
+        {
+          ...piModel("minimax/minimax-m4", {
+            id: "minimax-m4",
+            input: ["text"],
+            maxTokens: 32_000,
+          }),
+          compat: {
+            ...OPENAI_COMPLETIONS_COMPAT,
+            supportsReasoningEffort: false,
+          },
+        },
+      ],
+    },
+    category: "third_party",
+    icon: "opendesign",
   },
 ];
 

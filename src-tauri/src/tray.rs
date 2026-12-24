@@ -1,9 +1,9 @@
 //! 托盘菜单（v7）
 //!
 //! 结构：问题区（出问题才有）→ 反馈行（托盘里刚做完要重启才生效的操作）→ 打开 CC Switch →
-//! 切换式应用的子菜单（Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build；在「应用」页
-//! 隐藏的不列）→ 轻量模式 → 打开官方网站 / 退出 CC Switch。累加式应用（OpenCode / OpenClaw /
-//! Hermes / Pi / MiniMax Code）不进托盘；托盘里不切模式、不启停路由服务。
+//! 切换式和累加式应用的子菜单（共 19 个，`TRAY_APPS`；在「应用」页隐藏的不列，累加式应用
+//! 使用 `TrayMode::Additive`）→ 轻量模式 → 打开官方网站 / 退出 CC Switch。
+//! 托盘里不切模式、不启停路由服务。
 //!
 //! 分三层：`collect_*` 从数据库和设备状态读出快照，`build_menu_model` 把快照变成纯数据的菜单
 //! 模型（单测覆盖这一层），`attach_*` 把模型挂到 Tauri 原生菜单上。
@@ -23,7 +23,7 @@ use tauri::{Emitter, Manager};
 
 use crate::app_config::AppType;
 use crate::error::AppError;
-use crate::provider::{PaceWindow, Provider};
+use crate::provider::{PaceWindow, Provider, RemainingKind};
 use crate::provider_kind::ProviderKind;
 use crate::services::usage_cache::UsageCache;
 use crate::store::AppState;
@@ -66,7 +66,7 @@ static TRAY_SECTION_SUBMENUS: LazyLock<Mutex<HashMap<AppType, Submenu<tauri::Wry
 
 // ─── 文案 ────────────────────────────────────────────────────────────────────
 
-/// 托盘菜单文本（四语）。托盘文案不走前端的 i18n JSON；和界面同义的词照抄前端的译法。
+/// 托盘菜单文本（八语：zh/zh-TW/en/de/ja/ko/ru/tr）。托盘文案不走前端的 i18n JSON；和界面同义的词照抄前端的译法。
 ///
 /// 模板占位：`{app}` `{name}` `{port}` `{mode}` `{reason}` `{count}` `{value}` `{when}`；
 /// 档名用 `{label}`，中文模板用 `{labelSp}`（档名以字母数字结尾时自动补一个空格）。
@@ -144,6 +144,8 @@ pub struct TrayTexts {
     pub tier_used: &'static str,
     pub tier_used_up: &'static str,
     pub balance: &'static str,
+    pub remaining_limit: &'static str,
+    pub key_used: &'static str,
     pub plan_expired: &'static str,
     pub used_amount: &'static str,
     pub quota_failed: &'static str,
@@ -157,6 +159,8 @@ pub struct TrayTexts {
     pub date_format: &'static str,
     /// 按档的额度写已用百分比（设置里「额度显示」选了已用）；不是文案，跟着文案一起传下去
     pub quota_used: bool,
+    /// 是否展示额度时间进度提示（设置里「显示额度消耗节奏」，默认开）
+    pub show_quota_pace: bool,
 }
 
 /// 将系统区域标识映射为托盘支持的语言码。
@@ -270,6 +274,8 @@ impl TrayTexts {
                 tier_used: "{label} {value}% used",
                 tier_used_up: "{label} used up",
                 balance: "Balance {value}",
+                remaining_limit: "Key left {value}",
+                key_used: "Used {value}",
                 plan_expired: "Plan expired",
                 used_amount: "Used {value}",
                 quota_failed: "Quota unavailable",
@@ -280,6 +286,7 @@ impl TrayTexts {
                 reset_at_time: "{label} quota resets at {when}",
                 date_format: "%b %-d",
                 quota_used: false,
+                show_quota_pace: true,
             },
             "ko" => Self {
                 show_main: "CC Switch 열기",
@@ -339,6 +346,8 @@ impl TrayTexts {
                 tier_used: "{label} {value}% 사용",
                 tier_used_up: "{label} 소진됨",
                 balance: "잔액 {value}",
+                remaining_limit: "남은 한도 {value}",
+                key_used: "사용됨 {value}",
                 plan_expired: "요금제 만료됨",
                 used_amount: "{value} 사용",
                 quota_failed: "할당량 조회 실패",
@@ -349,6 +358,7 @@ impl TrayTexts {
                 reset_at_time: "{when}에 {label} 할당량 초기화",
                 date_format: "%-m월 %-d일",
                 quota_used: false,
+                show_quota_pace: true,
             },
             "de" => Self {
                 show_main: "CC Switch öffnen",
@@ -410,6 +420,8 @@ impl TrayTexts {
                 tier_used: "{label}: {value} % verbraucht",
                 tier_used_up: "{label}: aufgebraucht",
                 balance: "Guthaben {value}",
+                remaining_limit: "Restlimit {value}",
+                key_used: "Verbraucht {value}",
                 plan_expired: "Tarif abgelaufen",
                 used_amount: "{value} verbraucht",
                 quota_failed: "Kontingent unbekannt",
@@ -420,6 +432,7 @@ impl TrayTexts {
                 reset_at_time: "Kontingent {label} wird um {when} zurückgesetzt",
                 date_format: "%-d.%-m.",
                 quota_used: false,
+                show_quota_pace: true,
             },
             "ru" => Self {
                 show_main: "Открыть CC Switch",
@@ -479,6 +492,8 @@ impl TrayTexts {
                 tier_used: "{label}: использовано {value}%",
                 tier_used_up: "{label}: исчерпано",
                 balance: "Баланс {value}",
+                remaining_limit: "Осталось {value}",
+                key_used: "Потрачено {value}",
                 plan_expired: "Срок плана истёк",
                 used_amount: "Использовано {value}",
                 quota_failed: "Квота недоступна",
@@ -489,6 +504,7 @@ impl TrayTexts {
                 reset_at_time: "Квота {label} сбросится в {when}",
                 date_format: "%d.%m",
                 quota_used: false,
+                show_quota_pace: true,
             },
             "tr" => Self {
                 show_main: "CC Switch'i aç",
@@ -548,6 +564,8 @@ impl TrayTexts {
                 tier_used: "{label} %{value} kullanıldı",
                 tier_used_up: "{label} tükendi",
                 balance: "Bakiye {value}",
+                remaining_limit: "Kalan limit {value}",
+                key_used: "Kullanılan {value}",
                 plan_expired: "Planın süresi doldu",
                 used_amount: "Kullanılan: {value}",
                 quota_failed: "Kota bilgisi alınamıyor",
@@ -558,6 +576,7 @@ impl TrayTexts {
                 reset_at_time: "{label} kotası {when} saatinde sıfırlanır",
                 date_format: "%d.%m",
                 quota_used: false,
+                show_quota_pace: true,
             },
             "ja" => Self {
                 show_main: "CC Switch を開く",
@@ -619,6 +638,8 @@ impl TrayTexts {
                 tier_used: "{label} 使用済み {value}%",
                 tier_used_up: "{label} 使い切り",
                 balance: "残高 {value}",
+                remaining_limit: "残り上限 {value}",
+                key_used: "使用済み {value}",
                 plan_expired: "プラン期限切れ",
                 used_amount: "使用 {value}",
                 quota_failed: "残量を取得できません",
@@ -629,6 +650,7 @@ impl TrayTexts {
                 reset_at_time: "{label}の枠は {when} にリセット",
                 date_format: "%-m月%-d日",
                 quota_used: false,
+                show_quota_pace: true,
             },
             "zh-TW" => Self {
                 show_main: "開啟 CC Switch",
@@ -688,6 +710,8 @@ impl TrayTexts {
                 tier_used: "{labelSp}已用 {value}%",
                 tier_used_up: "{labelSp}已用完",
                 balance: "餘額 {value}",
+                remaining_limit: "Key 剩餘 {value}",
+                key_used: "已用 {value}",
                 plan_expired: "方案已過期",
                 used_amount: "已使用 {value}",
                 quota_failed: "額度查詢失敗",
@@ -698,6 +722,7 @@ impl TrayTexts {
                 reset_at_time: "{labelSp}額度 {when} 重置",
                 date_format: "%-m 月 %-d 日",
                 quota_used: false,
+                show_quota_pace: true,
             },
             _ => Self {
                 show_main: "打开 CC Switch",
@@ -757,6 +782,8 @@ impl TrayTexts {
                 tier_used: "{labelSp}已用 {value}%",
                 tier_used_up: "{labelSp}已用完",
                 balance: "余额 {value}",
+                remaining_limit: "Key 剩余 {value}",
+                key_used: "已用 {value}",
                 plan_expired: "套餐已过期",
                 used_amount: "已使用 {value}",
                 quota_failed: "额度查询失败",
@@ -767,6 +794,7 @@ impl TrayTexts {
                 reset_at_time: "{labelSp}额度 {when} 重置",
                 date_format: "%-m 月 %-d 日",
                 quota_used: false,
+                show_quota_pace: true,
             },
         }
     }
@@ -780,6 +808,7 @@ impl TrayTexts {
         };
         Self {
             quota_used: settings.quota_shows_used(),
+            show_quota_pace: settings.tray_shows_quota_pace(),
             ..Self::from_language(language)
         }
     }
@@ -1224,6 +1253,41 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
         ));
     }
     if let Some(remaining) = data.remaining {
+        if data.remaining_kind == Some(RemainingKind::KeyLimit) {
+            let left = if remaining <= 0.0 {
+                0.0
+            } else if let Some(total) = total.filter(|total| *total > 0.0) {
+                (remaining / total * 100.0).clamp(0.0, 100.0)
+            } else {
+                f64::INFINITY
+            };
+            let warn = left < WARN_BELOW_PERCENT;
+            let (value, text) = if texts.quota_used {
+                if let Some(used) = data.used.or_else(|| total.map(|total| total - remaining)) {
+                    let value = amount(used, unit);
+                    let text = fill(texts.key_used, &[("value", &value)]);
+                    (value, text)
+                } else {
+                    let value = amount(remaining, unit);
+                    let text = fill(texts.remaining_limit, &[("value", &value)]);
+                    (value, text)
+                }
+            } else {
+                let value = amount(remaining, unit);
+                let text = fill(texts.remaining_limit, &[("value", &value)]);
+                (value, text)
+            };
+            let emphasis = (!warn && left > 0.0).then_some(value);
+            return Some(QuotaLine {
+                text,
+                left,
+                label: None,
+                short_label: None,
+                resets_at: None,
+                window_seconds: None,
+                emphasis,
+            });
+        }
         // 余额不提示「快用完」，只有用完才算（和卡片 `quotaRules.balanceLine` 一致）；
         // 用完也照写金额（欠费就是负数，#8812），整行变色、金额不另上绿色
         let left = if remaining <= 0.0 { 0.0 } else { f64::INFINITY };
@@ -1632,7 +1696,10 @@ pub(crate) fn provider_needs_routing(app: &AppType, provider: &Provider) -> bool
         AppType::Codex | AppType::GrokBuild => {
             managed_oauth
                 || full_url
-                || matches!(api_format, Some("openai_chat" | "anthropic"))
+                || matches!(
+                    api_format,
+                    Some("openai_chat" | "anthropic" | "gemini_native")
+                )
                 || provider
                     .settings_config
                     .get("config")
@@ -1641,6 +1708,7 @@ pub(crate) fn provider_needs_routing(app: &AppType, provider: &Provider) -> bool
                     .is_some_and(|wire_api| {
                         crate::codex_config::is_chat_wire_api(&wire_api)
                             || crate::codex_config::is_anthropic_wire_api(&wire_api)
+                            || crate::codex_config::is_gemini_native_wire_api(&wire_api)
                     })
         }
         _ => false,
@@ -2740,7 +2808,7 @@ fn app_children(
     let mut children = Vec::new();
 
     let header = match snapshot.mode {
-        // 没有路由模式的应用只有直连，写出来没有信息量（托盘里的应用现在都有路由模式）
+        // 没有路由模式的应用只有直连，写出来没有信息量
         TrayMode::Direct if !snapshot.app.spec().route_mode => None,
         TrayMode::Direct => Some(texts.header_direct.to_string()),
         TrayMode::Route => Some(texts.header_route.to_string()),
@@ -3043,6 +3111,9 @@ pub struct PanelQuota {
     /// 百分比是否按「已用」展示（同设置 `quota_shows_used`）。
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shows_used: bool,
+    /// 是否隐藏时间进度提示（同设置 `show_quota_pace == false`）；默认显示时不序列化。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_pace: bool,
     /// 这份额度快照的查询时间戳（Unix 毫秒），前端用它固定已过时间避免旧数据漂移。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub queried_at: Option<i64>,
@@ -3115,6 +3186,7 @@ fn panel_quota(
             note: None,
             reset_credits: *reset_credits,
             shows_used: texts.quota_used,
+            hide_pace: !texts.show_quota_pace,
             queried_at: *queried_at,
         },
         QuotaView::Failed(_) => PanelQuota {
@@ -3122,6 +3194,7 @@ fn panel_quota(
             note: quota_note(texts, view, now),
             reset_credits: None,
             shows_used: texts.quota_used,
+            hide_pace: !texts.show_quota_pace,
             queried_at: None,
         },
     }

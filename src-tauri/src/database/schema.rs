@@ -175,7 +175,7 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 8. Proxy Config 表（三行结构，app_type 主键）
+        // 8. Proxy Config 表（五行结构，app_type 主键：claude/codex/gemini/grokbuild/agy）
         conn.execute("CREATE TABLE IF NOT EXISTS proxy_config (
             app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild','agy')),
             proxy_enabled INTEGER NOT NULL DEFAULT 0, listen_address TEXT NOT NULL DEFAULT '127.0.0.1',
@@ -191,11 +191,11 @@ impl Database {
             created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )", []).map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 初始化三行数据（每应用不同默认值）
+        // 初始化五行数据（每应用不同默认值）
         //
         // 兼容旧数据库：
-        // - 老版本 proxy_config 是单例表（没有 app_type 列），此时不能执行三行 seed insert；
-        // - 旧表会在 apply_schema_migrations() 中迁移为三行结构后再插入。
+        // - 老版本 proxy_config 是单例表（没有 app_type 列），此时不能执行五行 seed insert；
+        // - 旧表会在 apply_schema_migrations() 中迁移为按应用拆分的多行结构后再插入。
         if Self::has_column(conn, "proxy_config", "app_type")? {
             conn.execute(
                 "INSERT OR IGNORE INTO proxy_config (app_type, max_retries,
@@ -260,6 +260,8 @@ impl Database {
             request_id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, app_type TEXT NOT NULL, model TEXT NOT NULL,
             request_model TEXT,
             pricing_model TEXT,
+            reasoning_effort TEXT,
+            pricing_tier TEXT,
             input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
             cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
             input_token_semantics INTEGER NOT NULL DEFAULT 0,
@@ -373,7 +375,8 @@ impl Database {
                 last_synced_at INTEGER NOT NULL,
                 last_byte_offset INTEGER,
                 last_tail_fingerprint INTEGER,
-                parser_state TEXT
+                parser_state TEXT,
+                reasoning_effort_synced INTEGER NOT NULL DEFAULT 0
             )",
             [],
         )
@@ -381,6 +384,18 @@ impl Database {
 
         // 修复跑过未发布开发版 v24 的库：parser_state 随 v24 定稿，不单独 bump 版本
         Self::add_column_if_missing(conn, "session_log_sync", "parser_state", "TEXT")?;
+
+        // 思考强度的两列不 bump 版本：每次打开库时幂等补列，已发布的库也走这里。
+        // 新增列都可空或有默认值，旧版应用打开补过列的库不受影响。
+        Self::add_column_if_missing(conn, "proxy_request_logs", "reasoning_effort", "TEXT")?;
+        // Codex 的 Fast / 长上下文加价标签，同样只补可空列
+        Self::add_column_if_missing(conn, "proxy_request_logs", "pricing_tier", "TEXT")?;
+        Self::add_column_if_missing(
+            conn,
+            "session_log_sync",
+            "reasoning_effort_synced",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
 
         // Session detail rows are pruned after rollup, so request IDs needed
         // for fork/rewrite deduplication live in a compact durable ledger.
@@ -469,7 +484,7 @@ impl Database {
             [],
         );
 
-        // 兼容：若旧版 proxy_config 仍为单例结构（无 app_type），则在启动时直接转换为三行结构
+        // 兼容：若旧版 proxy_config 仍为单例结构（无 app_type），则在启动时直接转换为按应用拆分的多行结构
         // 说明：user_version=2 时不会再触发 v1->v2 迁移，但新代码查询依赖 app_type 列。
         if Self::table_exists(conn, "proxy_config")?
             && !Self::has_column(conn, "proxy_config", "app_type")?
@@ -1053,13 +1068,13 @@ impl Database {
         // 重构 skills 表（添加 app_type 字段）
         Self::migrate_skills_table(conn)?;
 
-        // 重构 proxy_config 为三行结构（每应用独立配置）
+        // 重构 proxy_config 为按应用拆分的多行结构（每应用独立配置）
         Self::migrate_proxy_config_to_per_app(conn)?;
 
         Ok(())
     }
 
-    /// 将 proxy_config 迁移为三行结构（每应用独立配置）
+    /// 将 proxy_config 迁移为按应用拆分的多行结构（每应用独立配置）
     fn migrate_proxy_config_to_per_app(conn: &Connection) -> Result<(), AppError> {
         // 检查是否已经是新表结构（幂等性）
         if !Self::table_exists(conn, "proxy_config")? {
@@ -1068,7 +1083,7 @@ impl Database {
         }
 
         if Self::has_column(conn, "proxy_config", "app_type")? {
-            // 已经是三行结构，跳过迁移
+            // 已经是按应用拆分的多行结构，跳过迁移
             log::info!("proxy_config 已经是三行结构，跳过迁移");
             return Ok(());
         }
@@ -1182,7 +1197,7 @@ impl Database {
             created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )", [])?;
 
-        // 插入三行配置
+        // 插入各应用初始配置（claude / codex / gemini / grokbuild；agy 由后续迁移补齐）
         for (app, takeover, failover, retries, fb, idle, cb_f, cb_s, cb_t, cb_r, cb_m) in apps {
             conn.execute(
                 "INSERT INTO proxy_config_new (app_type, proxy_enabled, listen_address, listen_port, enable_logging,
@@ -1958,6 +1973,9 @@ impl Database {
                 "1.00",
                 "12.50",
             ),
+            // Claude Opus 5.6（2026-12-21 发布；与 Opus 5.5 同价，缓存读同为 0.05x；
+            // fast mode $8/$40 不入表）
+            ("claude-opus-5-6", "Claude Opus 5.6", "4", "20", "0.20", "5"),
             // Claude Opus 5.5（2026-09-23 发布；缓存读为 0.05x = $0.20，非常规 0.1x 的
             // $0.40，也非 Opus 5 的 $0.50；fast mode $8/$40 不入表）
             ("claude-opus-5-5", "Claude Opus 5.5", "4", "20", "0.20", "5"),
@@ -1971,6 +1989,15 @@ impl Database {
                 "25",
                 "0.50",
                 "6.25",
+            ),
+            // Claude Sonnet 5.6（2026-12-21 发布；与 Sonnet 5.5 同价，缓存读同为 0.05x）
+            (
+                "claude-sonnet-5-6",
+                "Claude Sonnet 5.6",
+                "2",
+                "10",
+                "0.10",
+                "2.50",
             ),
             // Claude Sonnet 5.5（2026-09-28 发布；同 Sonnet 5 价，但缓存读为
             // 0.05x = $0.10，非 Sonnet 5 的 $0.20）
@@ -2410,6 +2437,18 @@ impl Database {
             (
                 "gemini-4-hydrogen",
                 "Gemini 4 Hydrogen",
+                "1.50",
+                "7.50",
+                "0.075",
+                "0",
+            ),
+            // Gemini Helium (released 2026-12-18; successor to Gemini 4 Hydrogen, generation number dropped)
+            // Standard paid tier: 1.50/7.50/0.075/0 (output includes thinking; implicit cache only, 95% off).
+            // Source: https://ai.google.dev/gemini-api/docs/pricing#gemini-helium
+            // Note: Gemini 4 cache-write surcharge (1.25x input) takes effect 2027-01-12; revisit then.
+            (
+                "gemini-helium",
+                "Gemini Helium",
                 "1.50",
                 "7.50",
                 "0.075",
@@ -2967,6 +3006,11 @@ impl Database {
             ),
             ("glm-5-turbo", "GLM-5-Turbo", "1.2", "4", "0.24", "0"),
             ("glm-5v-turbo", "GLM-5V-Turbo", "1.2", "4", "0.24", "0"),
+            // LongCat (美团)：2026-12-18 核对官方价页（longcat.chat/platform/docs/pricing/longcat-2.5），
+            // 标注为上线限时折扣价、未给原价和截止日；无缓存写入项。官网已不再列 LongCat-2.0，
+            // 但预设仍默认用它，暂按同价（models.dev 同为 0.30/1.20/0.006）
+            ("longcat-2.5", "LongCat-2.5", "0.30", "1.20", "0.006", "0"),
+            ("longcat-2.0", "LongCat-2.0", "0.30", "1.20", "0.006", "0"),
             // MiMo (小米)
             (
                 "mimo-v2-flash",
@@ -3200,6 +3244,40 @@ impl Database {
             ("grok-3", "Grok 3", "3", "15", "0.75", "0"),
             ("grok-3-mini", "Grok 3 Mini", "0.25", "0.50", "0.075", "0"),
             // Mistral 系列
+            // 2026-12-21 核对官方价页（docs.mistral.ai/inference/pricing）。官方模型页给每款
+            // 列了两个 ID，Mistral 不走前缀匹配，须各占一行
+            (
+                "mistral-5-flash",
+                "Mistral 5 Flash",
+                "0.21",
+                "0.60",
+                "0.025",
+                "0",
+            ),
+            (
+                "mistral-5-0-flash",
+                "Mistral 5 Flash",
+                "0.21",
+                "0.60",
+                "0.025",
+                "0",
+            ),
+            (
+                "mistral-5-nano",
+                "Mistral 5 Nano",
+                "0.105",
+                "0.30",
+                "0.0125",
+                "0",
+            ),
+            (
+                "mistral-5-0-nano",
+                "Mistral 5 Nano",
+                "0.105",
+                "0.30",
+                "0.0125",
+                "0",
+            ),
             (
                 "mistral-medium-3.5",
                 "Mistral Medium 3.5",
@@ -3208,12 +3286,23 @@ impl Database {
                 "0",
                 "0",
             ),
+            // 2026-12-18 核对官方价页（docs.mistral.ai/inference/pricing）：Small 4 为 0.15/0.60；
+            // 缓存命中价页未单列，按其 prompt caching 文档的默认规则（输入价 10%）取 0.015。
+            // 预设和 API 实际发的是 mistral-small-2603（4 位尾巴不会被剥成日期），须单独一行
             (
                 "mistral-small-4",
                 "Mistral Small 4",
-                "0.10",
-                "0.30",
-                "0.01",
+                "0.15",
+                "0.60",
+                "0.015",
+                "0",
+            ),
+            (
+                "mistral-small-2603",
+                "Mistral Small 4",
+                "0.15",
+                "0.60",
+                "0.015",
                 "0",
             ),
             (
@@ -3356,6 +3445,19 @@ impl Database {
 
     fn repair_current_model_pricing(conn: &Connection) -> Result<(), AppError> {
         let pricing_fixes = [
+            // 2026-12-18 官方价页核价：Mistral Small 4 早先按 0.10/0.30 录入
+            (
+                "mistral-small-4",
+                "Mistral Small 4",
+                "0.15",
+                "0.60",
+                "0.015",
+                "0",
+                "0.10",
+                "0.30",
+                "0.01",
+                "0",
+            ),
             // 2026-10-19 models.dev 审计核价：Kimi K3 官方价页列有缓存写入（默认 5 分钟档 $3），
             // 早先按 0 录入；Step 5 Preview 缓存读取 2026-10-14 起由 0.35 元上调至 0.70 元
             (
@@ -5495,6 +5597,64 @@ mod tests {
         let read = db.get_all_installed_skills()?;
         assert!(!read["s"].apps.agy);
         assert!(read["s"].apps.gemini);
+        Ok(())
+    }
+
+    #[test]
+    fn create_tables_adds_reasoning_columns_to_released_databases() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        conn.execute_batch(
+            "ALTER TABLE proxy_request_logs DROP COLUMN reasoning_effort;
+             ALTER TABLE session_log_sync DROP COLUMN reasoning_effort_synced;
+             INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model, input_tokens, total_cost_usd,
+                latency_ms, status_code, created_at
+             ) VALUES ('existing', 'p', 'codex', 'gpt-5', 123, '0.25', 1, 200, 1);
+             INSERT INTO session_log_sync (
+                file_path, last_modified, last_line_offset, last_synced_at, last_byte_offset,
+                last_tail_fingerprint, parser_state
+             ) VALUES ('session.jsonl', 123, 7, 456, 789, 42, '[]');",
+        )?;
+        Database::set_user_version(&conn, crate::database::SCHEMA_VERSION)?;
+
+        for _ in 0..2 {
+            Database::create_tables_on_conn(&conn)?;
+            Database::apply_schema_migrations_on_conn(&conn)?;
+        }
+
+        assert_eq!(
+            Database::get_user_version(&conn)?,
+            crate::database::SCHEMA_VERSION
+        );
+        let usage: (String, i64, String, Option<String>) = conn.query_row(
+            "SELECT model, input_tokens, total_cost_usd, reasoning_effort
+             FROM proxy_request_logs WHERE request_id = 'existing'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        assert_eq!(usage, ("gpt-5".to_string(), 123, "0.25".to_string(), None));
+        let cursor: (i64, i64, i64, i64, i64, Option<String>, bool) = conn.query_row(
+            "SELECT last_modified, last_line_offset, last_synced_at, last_byte_offset,
+                    last_tail_fingerprint, parser_state, reasoning_effort_synced
+             FROM session_log_sync WHERE file_path = 'session.jsonl'",
+            [],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                ))
+            },
+        )?;
+        assert_eq!(
+            cursor,
+            (123, 7, 456, 789, 42, Some("[]".to_string()), false)
+        );
         Ok(())
     }
 

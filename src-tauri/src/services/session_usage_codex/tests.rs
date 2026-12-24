@@ -2551,6 +2551,22 @@ fn assert_codex_costs(db: &Database, expected: &[(&str, i64, &str)]) -> Result<(
     Ok(())
 }
 
+fn assert_codex_tiers(db: &Database, expected: &[Option<&str>]) -> Result<(), AppError> {
+    let conn = lock_conn!(db.conn);
+    let tiers = conn
+        .prepare("SELECT pricing_tier FROM proxy_request_logs ORDER BY created_at")?
+        .query_map([], |row| row.get::<_, Option<String>>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(
+        tiers,
+        expected
+            .iter()
+            .map(|t| t.map(str::to_string))
+            .collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
 #[test]
 fn codex_fast_pricing_follows_each_request_and_survives_backfill() -> Result<(), AppError> {
     let db = Database::memory()?;
@@ -2585,6 +2601,7 @@ fn codex_fast_pricing_follows_each_request_and_survives_backfill() -> Result<(),
         (model, 1, "0.00082"),
     ];
     assert_codex_costs(&db, &expected)?;
+    assert_codex_tiers(&db, &[None, Some("fast"), None])?;
     lock_conn!(db.conn).execute("UPDATE proxy_request_logs SET total_cost_usd = '0'", [])?;
     assert_eq!(db.backfill_missing_usage_costs()?, 3);
     assert_codex_costs(&db, &expected)
@@ -2615,6 +2632,11 @@ fn codex_long_context_uses_total_input_and_does_not_mutate_cached_prices() -> Re
         (model, 2, "0.00164"),
     ];
     assert_codex_costs(&db, &expected)?;
+    // 272,000 is the threshold itself; only the second request goes over it.
+    assert_codex_tiers(
+        &db,
+        &[Some("fast"), Some("fast,long_context"), Some("fast")],
+    )?;
     lock_conn!(db.conn).execute("UPDATE proxy_request_logs SET total_cost_usd='0'", [])?;
     assert_eq!(db.backfill_missing_usage_costs()?, 3);
     assert_codex_costs(&db, &expected)
@@ -2643,7 +2665,7 @@ fn legacy_codex_cursor_repairs_only_matching_retained_requests_once() -> Result<
     assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 5);
     lock_conn!(db.conn).execute_batch(
         "UPDATE session_log_sync SET parser_state=NULL;
-         UPDATE proxy_request_logs SET cost_multiplier='1.0', total_cost_usd='0.00082';
+         UPDATE proxy_request_logs SET cost_multiplier='1.0', total_cost_usd='0.00082', pricing_tier=NULL;
          UPDATE proxy_request_logs SET total_cost_usd='0.109208' WHERE input_tokens=272001;
          UPDATE proxy_request_logs SET output_tokens=11 WHERE created_at=strftime('%s','2026-07-10T03:00:03Z');
          UPDATE proxy_request_logs SET total_cost_usd='77' WHERE created_at=strftime('%s','2026-07-10T03:00:04Z');
@@ -2659,6 +2681,8 @@ fn legacy_codex_cursor_repairs_only_matching_retained_requests_once() -> Result<
             (model, 2, "0.436432"),
         ],
     )?;
+    // Labels follow the repaired prices: rows left at their old cost stay unlabelled.
+    assert_codex_tiers(&db, &[Some("fast"), None, None, Some("fast,long_context")])?;
     assert_unchanged_codex_file_is_skipped(&db, &file)
 }
 
@@ -2794,6 +2818,128 @@ fn codex_continuation_page_inherits_the_previous_page_tier() -> Result<(), AppEr
     assert_eq!(sync_test_file(&db, &first, &files)?.imported, 1);
     assert_eq!(sync_test_file(&db, &page, &files)?.imported, 1);
     assert_codex_costs(&db, &[(model, 2, "0.00164"), (model, 2, "0.00164")])
+}
+
+#[test]
+fn test_reasoning_effort_backfills_remote_compaction_usage_records() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let mut turn = turn_context();
+    turn["payload"]["effort"] = serde_json::json!("xhigh");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            turn,
+            token_usage_record_at("resp_compact", 26_705, 0, 491, "2026-07-10T03:00:02Z"),
+            token_count_with_last_at(0, 0, 0, 0, 0, 0, "default", "2026-07-10T03:00:02Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 1);
+    let request_id = format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{PARENT_ID}:usage:resp_compact");
+    lock_conn!(db.conn).execute_batch(
+        "UPDATE proxy_request_logs SET reasoning_effort = NULL;
+         UPDATE session_log_sync SET reasoning_effort_synced = 0;",
+    )?;
+
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 0);
+
+    let detail = db.get_request_detail(&request_id)?.unwrap();
+    assert_eq!(detail.reasoning_effort.as_deref(), Some("xhigh"));
+    Ok(())
+}
+
+#[test]
+fn test_reasoning_effort_backfills_unchanged_history_without_reimport() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let mut turn = turn_context();
+    turn["payload"]["effort"] = serde_json::json!("xhigh");
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            turn,
+            token_count(100, 50, 10),
+            token_count_at(200, 100, 20, "2026-07-10T03:00:04Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 2);
+    let kept = format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{PARENT_ID}:1");
+    let pruned = format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{PARENT_ID}:2");
+    let before = db.get_request_detail(&kept)?.unwrap();
+    let cursor = crate::services::session_usage::load_sync_cursors(&db)?
+        [file.to_string_lossy().as_ref()]
+    .clone();
+    {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "DELETE FROM proxy_request_logs WHERE request_id = ?1",
+            [&pruned],
+        )?;
+        conn.execute_batch(
+            "UPDATE proxy_request_logs SET reasoning_effort = NULL;
+            UPDATE session_log_sync SET reasoning_effort_synced = 0;",
+        )?;
+    }
+    for _ in 0..2 {
+        assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 0);
+    }
+    let after = db.get_request_detail(&kept)?.unwrap();
+    assert_eq!(after.reasoning_effort.as_deref(), Some("xhigh"));
+    assert_eq!(after.total_cost_usd, before.total_cost_usd);
+    assert_eq!(after.input_tokens, before.input_tokens);
+    assert!(db.get_request_detail(&pruned)?.is_none());
+    let new_cursor = crate::services::session_usage::load_sync_cursors(&db)?
+        [file.to_string_lossy().as_ref()]
+    .clone();
+    assert!(new_cursor.reasoning_effort_synced);
+    assert_eq!(new_cursor.last_modified, cursor.last_modified);
+    assert_eq!(new_cursor.last_line_offset, cursor.last_line_offset);
+    assert_eq!(new_cursor.last_byte_offset, cursor.last_byte_offset);
+    Ok(())
+}
+
+#[test]
+fn test_reasoning_effort_follows_turn_context_and_thread_settings() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let mut turn = turn_context();
+    turn["payload"]["effort"] = serde_json::json!("high");
+    let mut settings = thread_settings_at(serde_json::json!("gpt-5.6-sol"), "2026-07-10T03:00:03Z");
+    settings["payload"]["thread_settings"]["reasoning_effort"] = serde_json::json!("xhigh");
+    let mut cleared = settings.clone();
+    cleared["payload"]["thread_settings"]["reasoning_effort"] = serde_json::Value::Null;
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            turn.clone(),
+            token_count(100, 50, 10),
+            settings,
+            token_count_at(200, 100, 20, "2026-07-10T03:00:04Z"),
+            cleared,
+            token_count_at(300, 150, 30, "2026-07-10T03:00:06Z"),
+            turn,
+            token_count_at(400, 200, 40, "2026-07-10T03:00:08Z"),
+            turn_context_at("2026-07-10T03:00:09Z"),
+            token_count_at(500, 250, 50, "2026-07-10T03:00:10Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 5);
+    assert_unchanged_codex_file_is_skipped(&db, &file)?;
+    for (index, expected) in [Some("high"), Some("xhigh"), None, Some("high"), None]
+        .into_iter()
+        .enumerate()
+    {
+        let request_id = format!("{CODEX_THREAD_REQUEST_ID_PREFIX}:{PARENT_ID}:{}", index + 1);
+        let detail = db.get_request_detail(&request_id)?.unwrap();
+        assert_eq!(detail.reasoning_effort.as_deref(), expected);
+    }
+    Ok(())
 }
 
 #[test]

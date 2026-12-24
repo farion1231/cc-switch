@@ -448,6 +448,85 @@ describe("Codex TOML utils", () => {
     expect(removed).toContain("[model_providers.custom]");
   });
 
+  it("handles top-level integers written with TOML digit separators", () => {
+    const input = [
+      'model = "gpt-5.5"',
+      "model_context_window = 1_000_000",
+      "model_auto_compact_token_limit = +900_000 # compact early",
+      "",
+      "[model_providers.custom]",
+      'name = "Custom"',
+      "",
+    ].join("\n");
+
+    expect(extractCodexTopLevelInt(input, "model_context_window")).toBe(
+      1000000,
+    );
+    expect(
+      extractCodexTopLevelInt(input, "model_auto_compact_token_limit"),
+    ).toBe(900000);
+
+    const updated = setCodexTopLevelInt(
+      input,
+      "model_auto_compact_token_limit",
+      800000,
+    );
+    expect(updated.match(/^model_auto_compact_token_limit\b/gm)).toHaveLength(
+      1,
+    );
+    expect(parseToml(updated)).toMatchObject({
+      model_context_window: 1000000,
+      model_auto_compact_token_limit: 800000,
+    });
+
+    const removed = removeCodexTopLevelField(input, "model_context_window");
+    expect(removed).not.toMatch(/^model_context_window\b/m);
+    expect(parseToml(removed)).not.toHaveProperty("model_context_window");
+  });
+
+  it.each([
+    ["-1_000", -1000],
+    ["0xF_4240", 1000000],
+    ["0o3_641_100", 1000000],
+    ["0b1111_0100_0010_0100_0000", 1000000],
+  ])("edits the TOML integer literal %s in place", (literal, value) => {
+    const input = `model_context_window = ${literal} # context\n\n[profiles.work]\nmodel_context_window = 64000\n`;
+    const profiles = { work: { model_context_window: 64000 } };
+
+    expect(parseToml(input).model_context_window).toBe(value);
+    expect(extractCodexTopLevelInt(input, "model_context_window")).toBe(value);
+    expect(
+      parseToml(setCodexTopLevelInt(input, "model_context_window", 2000000)),
+    ).toEqual({ model_context_window: 2000000, profiles });
+    expect(
+      parseToml(removeCodexTopLevelField(input, "model_context_window")),
+    ).toEqual({ profiles });
+  });
+
+  it.each(['"""', "'''"])(
+    "leaves integer examples inside %s instructions untouched",
+    (delimiter) => {
+      const field = "model_auto_compact_token_limit";
+      const instructions = `Example:\n${field} = 650000\n`;
+      const input = `developer_instructions = ${delimiter}\n${instructions}${delimiter}\n`;
+
+      expect(extractCodexTopLevelInt(input, field)).toBeUndefined();
+      expect(parseToml(removeCodexTopLevelField(input, field))).toEqual({
+        developer_instructions: instructions,
+      });
+
+      const updated = setCodexTopLevelInt(input, field, 900000);
+      expect(parseToml(updated)).toEqual({
+        developer_instructions: instructions,
+        [field]: 900000,
+      });
+      expect(extractCodexTopLevelInt(updated, field)).toBe(900000);
+      expect(parseToml(removeCodexTopLevelField(updated, field))).toEqual({
+        developer_instructions: instructions,
+      });
+    },
+  );
+
   // P3 回归: 不能在 config 没用 bearer token 模式时, 误为它新增一行
   it("updateCodexExperimentalBearerToken leaves config without the token alone", () => {
     const input = [

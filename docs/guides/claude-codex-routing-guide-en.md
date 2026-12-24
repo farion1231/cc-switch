@@ -33,7 +33,7 @@ The chain has four main steps:
 
 ### Method 1: Third-party Responses gateway (API Key)
 
-Open CC Switch, switch to the top-level `Claude Code` tab, click the plus button in the upper-right corner to add a provider, keep the default `Custom Configuration`, then fill in:
+Open CC Switch, select `Claude Code` in the left sidebar, click the plus button in the upper-right corner to add a provider, keep the default `Custom Configuration`, then fill in:
 
 - **Provider Name**: anything you like, e.g. `GPT Gateway`.
 - **API Key**: your gateway key. The real key is stored only in CC Switch and injected by the local route when forwarding.
@@ -52,38 +52,37 @@ After saving, a `Needs Routing` marker appears on the card — providers like th
 
 ### Method 2: ChatGPT subscription (Codex OAuth)
 
-Again on the `Claude Code` tab, click the plus button and pick the **`Codex`** preset with the OpenAI icon from the preset list — it appearing under the Claude Code tab is not a mistake; this preset is built precisely for "using a ChatGPT subscription inside Claude Code":
+Again on the `Claude Code` page in the left sidebar, click the plus button and pick the **`Codex`** preset with the OpenAI icon from the preset list — it appearing under Claude Code is not a mistake; this preset is built precisely for "using a ChatGPT subscription inside Claude Code":
 
 - **No API Key and no address needed** — requests always go to ChatGPT's Codex service, so the address field in the form needs no changes.
 - Click **`Sign in with ChatGPT`**. This is a device-code flow: CC Switch opens the browser automatically and copies the verification code to the clipboard; paste the code on the browser page to complete authorization, while the app shows `Waiting for authorization...`.
-- After a successful sign-in, `Auth status` shows the signed-in account (email). Multiple accounts are supported: you can `Add another account`, `Set as default`, or pin a specific account to this provider; day-to-day management can also go through `Settings` → `OAuth Authentication Center`.
+- After a successful sign-in, `Auth status` shows the signed-in account (email). Multiple accounts are supported: you can `Add another account`, `Set as default`, or pin a specific account to this provider; day-to-day management can also go through **`Accounts`** in the left sidebar.
 - **FAST mode**: an optional toggle; when on, requests carry `service_tier="priority"` for lower latency but consume ChatGPT quota at a higher rate. Keep it off by default.
-- The model tiers are pre-filled: `Sonnet`/`Opus` map to `gpt-5.6-sol`, and `Haiku` maps to `gpt-5.6-luna` (used for background sub-tasks — faster and lighter on quota).
+- The model tiers and context window are pre-filled: Main / `Sonnet` / `Opus` map to `gpt-6.2-sol`, `Haiku` maps to `gpt-6-luna` (used for background sub-tasks — faster and lighter on quota), and `Fable` maps to `gpt-6.3-astra`; the preset also sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` to `272000`.
 
 ![Method 2: ChatGPT login status and account management in the Codex preset](../images/claude-codex-routing/03-codex-oauth-form.png)
 
 The login credentials are stored in `~/.cc-switch/codex_oauth_auth.json` (not `~/.codex/`), independent of the Codex CLI's own login; the token refreshes automatically before it expires.
 
-## Step 2: Enable local routing and take over Claude Code
+## Step 2: Put Claude Code into local routing mode
 
-Go to the `Routing` page in Settings, expand `Local Routing`, and complete two toggles:
+On the `Claude Code` app page in the left sidebar, switch to the `Routing` tab at the top (viewing only — it changes nothing) and click **`Start routing`**. Confirm the dialog to forward Claude Code through local routing. If the local routing service isn't running yet, it starts automatically on the default address `127.0.0.1:15721`; listen address, port, and service controls can be viewed or adjusted under `Settings → Local routing`.
 
-1. Turn on the `Routing Master Switch` to start the local service (the first time you enable it, an explanatory confirmation dialog appears). The default address is `127.0.0.1:15721`.
-2. Turn on `Claude Code` under `Routing Enabled`. If you only want Claude Code to use routing, leave the other apps off.
+You can also switch directly to a provider carrying the `Needs Routing` marker while in direct mode and choose to start routing and use it in the confirmation dialog.
 
-After takeover, CC Switch points Claude Code's live config at the local route, with only a placeholder in the auth entry; both Method 1's gateway key and Method 2's OAuth token are injected by the local route on forward.
+After entering routing mode, CC Switch points Claude Code's live config at the local route, with only a placeholder in the auth entry; both Method 1's gateway key and Method 2's OAuth token are injected by the local route on forward.
 
-> **Note**: the live config is read when the Claude Code process starts. After you first enable takeover (or disable it to restore a direct connection), if Claude Code is already running, open a new terminal session. Afterward, switching providers in routing mode is a hot switch and needs no further restart.
+> **Note**: the live config is read when the Claude Code process starts. After you first enter routing mode (or click `Back to direct` to restore a direct connection), if Claude Code is already running, open a new terminal session. Afterward, switching providers in routing mode is a hot switch and needs no further restart.
 
 ## Step 3: Switch providers and verify
 
-Return to the Claude Code provider list and click `Enable` on the target provider. If routing isn't running, CC Switch shows "This provider uses OpenAI Responses API format, requires the routing service to work properly. Start routing first." — this notice doesn't block the switch, but with routing off the request is bound to fail, so go back to Step 2 and turn it on.
+Once `Claude Code` is in `Routing` mode, click **`Route here`** on the target provider card (if the routing service is stopped, the page prompts you to start it or switch back to direct).
 
 Inside Claude Code you can verify step by step:
 
-- Open a new session and use `/model` to view the model menu: each tier shows the display name from the model mapping (by default, Method 2 shows `gpt-5.6-sol` and `gpt-5.6-luna`). A few spots in the UI may still show Claude-family model names — those are the internal role aliases the routing takeover uses; this is normal, and the `/model` menu and usage dashboard are authoritative.
-- Send a small question and watch the `Current Provider` on the Settings → Routing page change to your provider and `Total Requests` start to climb.
-- In the usage dashboard, these requests show under the upstream's real models: `gpt-5.6-sol` displays as `GPT-5.6 Sol` (a plain `gpt-5.6` without a suffix, if you enter it manually, also resolves to the Sol tier), while `gpt-5.6-luna` displays as `GPT-5.6 Luna`; you can filter by provider to reconcile token usage.
+- Open a new session and use `/model` to view the model menu: each tier shows the display name from the model mapping (by default, Method 2 shows `gpt-6.2-sol`, `gpt-6-luna`, and `gpt-6.3-astra`). A few spots in the UI may still show Claude-family model names — those are the internal role aliases the routing takeover uses; this is normal, and the `/model` menu and Usage page are authoritative.
+- Send a small question and watch the request counter in `Settings → Local routing` start to climb, or inspect the routed request logs on the `Usage` page in the left sidebar.
+- In Usage, these requests show under the upstream's real models (such as `gpt-6.2-sol`, `gpt-6-luna`, `gpt-6.3-astra`); you can filter by provider to reconcile token usage.
 - The Method 2 provider card also shows subscription quota: utilization and reset countdowns for the 5-hour and 7-day windows, drawn from the ChatGPT account itself and shared with the official Codex client.
 
 ## Capabilities and known limitations
@@ -91,10 +90,10 @@ Inside Claude Code you can verify step by step:
 - **Prompt caching is automatic**: the route injects a stable `prompt_cache_key` per session, and together with OpenAI's automatic prefix caching, long conversations don't resend everything at full price each turn — no configuration needed.
 - **Thinking is mapped to reasoning effort**: Claude Code's thinking toggle and thinking level are mapped to GPT's `reasoning.effort` (low/medium/high); GPT's reasoning content round-trips across turns intact in encrypted form, so multi-turn reasoning coherence is unaffected by the conversion. Method 2 also accesses in stateless mode (`store:false`), leaving no conversation stored on OpenAI's servers.
 - **Tools and multimodal are fully converted**: multi-turn tool calls, image inputs, and PDF inputs are all fully converted.
-- **Context is managed against a 200K window**: Claude Code auto-compacts routed providers against a default 200K window. When the upstream's real window is larger (e.g. gpt-5.6 on ChatGPT's Codex service is 372K), anything beyond 200K currently goes unused — compaction triggers early, which is conservative but safe. The only switch to push past 200K today is the `1M` checkbox in the model mapping (a strict 1M declaration), for use only with Method 1 and only when the upstream truly serves the model at 1M or more; Method 2's upstream ceiling is 372K, short of 1M, so checking it would instead make long conversations error out at the upstream's real ceiling — keep it at the default.
+- **Context window management**: Method 2 (the Codex OAuth preset) automatically sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` to `272000`, matching the ChatGPT Codex backend's context window; do not check the `1M` checkbox in the model mapping for Method 2 (the upstream ceiling is below 1M, so checking it would cause long conversations to fail at the upstream limit). Method 1 (custom gateway) defaults to Claude Code's standard 200K auto-compaction window unless context variables are configured; check the `1M` checkbox only when the gateway truly serves that model with 1M or more context.
 - **Output ceiling**: for Method 2, the output ceiling is controlled by the ChatGPT server (the `max_tokens` in Claude Code's request is not sent downstream); for Method 1, Claude Code's `max_tokens` is passed through as-is — no configuration needed.
 - **Built-in web search depends on upstream support**: the router translates Claude Code's hosted WebSearch tool into the Responses API hosted `web_search` tool. It works with Codex OAuth and compatible Responses gateways that implement that tool. `allowed_domains` is preserved. On API-key Responses routes, `max_uses` maps to the upstream `max_tool_calls` hard limit. The Codex OAuth request contract rejects that field, so the bridge uses a local response-side limit instead: it adds the limit to the model instructions and, when it observes an extra search call, stops the upstream stream and returns `max_uses_exceeded`, whether or not the request forces the hosted tool. This cuts off the entire response, including later text and function calls; if another content block is incomplete, the stream fails with `stream_truncated` rather than returning a partial tool call. This is not a server-enforced quota: excess searches may already have executed upstream before the proxy sees their events. On API-key Responses routes, a non-empty `blocked_domains` maps to the upstream `filters.blocked_domains` (whether it takes effect depends on the upstream). The Codex OAuth backend does not document a deny-list, so a request with a non-empty `blocked_domains` fails explicitly there. Locally executed WebFetch is unaffected.
-- **Dashboard dollar amounts are for reference**: token counts are accurate, but the dollar figures are estimates converted at public API prices — Method 2's subscription traffic is estimated at GPT-5.6's public price, and Method 1's third-party gateways bill at their own rates, so both may differ from what you're actually charged and serve only for comparison. For Method 2, treat the window utilization on the provider card as authoritative for quota consumption.
+- **Usage dollar amounts are for reference**: token counts are accurate, but the dollar figures are estimates converted at public API prices — Method 2's subscription traffic is estimated at the corresponding GPT model's public price, and Method 1's third-party gateways bill at their own rates, so both may differ from what you're actually charged and serve only for comparison. For Method 2, treat the window utilization on the provider card as authoritative for quota consumption.
 
 ## FAQ
 
@@ -112,15 +111,15 @@ Both the model menu and the route address are read when Claude Code starts: afte
 
 **Claude Code reports "Codex OAuth authentication failed", or the card shows "Session expired" (Method 2)**
 
-The login credentials have expired. Go back to the provider form or `Settings` → `OAuth Authentication Center` and run through `Sign in with ChatGPT` again; no command-line steps are needed.
+The login credentials have expired. Go back to the provider form or `Accounts` in the left sidebar and run through `Sign in with ChatGPT` again; no command-line steps are needed.
 
 **The conversation auto-compacts partway through**
 
-See "Capabilities and known limitations": routed providers are managed against a 200K window, so the compaction threshold comes early — this is expected behavior.
+See "Capabilities and known limitations": Method 2 sets the auto-compact window to `272000`, while Method 1 defaults to 200K unless configured otherwise — this is expected behavior.
 
 **Restoring the official Claude setup**
 
-Switch back to an official provider, or turn off the `Claude Code` routing toggle on the Routing page — CC Switch restores the pre-takeover live config, and the official login credentials are unaffected throughout. After restoring, you'll again need to open a new terminal session.
+Switch back to an official provider, or click `Back to direct` at the top of the `Claude Code` page (or `Switch all back to direct` under `Settings → Local routing`) — CC Switch writes the direct config back, and the official login credentials are unaffected throughout. After restoring, you'll again need to open a new terminal session.
 
 **Should you enable FAST mode? (Method 2)**
 
@@ -135,7 +134,7 @@ Two practical reminders are still worth noting: first, this traffic is counted a
 ## References
 
 - [CC Switch User Manual: Add a Provider (incl. Codex OAuth reverse proxy and API formats)](../user-manual/en/2-providers/2.1-add.md)
-- [CC Switch User Manual: Proxy Service](../user-manual/en/4-proxy/4.1-service.md)
+- [CC Switch User Manual: Local Routing Service](../user-manual/en/4-proxy/4.1-service.md)
 - [CC Switch User Manual: App Routing](../user-manual/en/4-proxy/4.2-routing.md)
 - [CC Switch v3.17.0 Release Notes](../release-notes/v3.17.0-en.md)
 - Reverse guide: [Using Claude Models in Codex](./codex-claude-routing-guide-en.md)

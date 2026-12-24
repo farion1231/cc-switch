@@ -9,8 +9,8 @@ use crate::commands::copilot::CopilotAuthState;
 use crate::commands::workbuddy_account::{run_workbuddy, WorkBuddyAccountState};
 use crate::commands::xai_oauth::XaiOAuthState;
 use crate::services::provider::official_account_cards::{
-    ensure_agy_native_login_card, release_hidden_current, sync_app_cards, OfficialAccountEntry,
-    OFFICIAL_CARD_APPS,
+    ensure_agy_native_login_card, reconcile_agy_official_current, release_hidden_current,
+    sync_app_cards, OfficialAccountEntry, OFFICIAL_CARD_APPS,
 };
 use crate::store::AppState;
 
@@ -32,6 +32,7 @@ pub(super) async fn sync_saved_accounts<R: tauri::Runtime>(
     state: &AppState,
     app_type: &AppType,
     edition: Option<crate::workbuddy_config::WorkBuddyEdition>,
+    adopt_unbound_official: bool,
 ) -> Result<(Vec<OfficialAccountEntry>, usize), String> {
     if crate::services::provider::official_account_cards::auth_provider_for_app(app_type).is_none()
     {
@@ -45,6 +46,12 @@ pub(super) async fn sync_saved_accounts<R: tauri::Runtime>(
     let Some(accounts) = collect_saved_official_accounts(app, app_type, edition).await else {
         return Ok((Vec::new(), 0));
     };
+    let agy_current_account_id = (*app_type == AppType::Agy)
+        .then(|| {
+            crate::services::agy_account::last_known_status()
+                .and_then(|status| status.current_account_id)
+        })
+        .flatten();
     let db = state.db.clone();
     let app_type = app_type.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -55,9 +62,16 @@ pub(super) async fn sync_saved_accounts<R: tauri::Runtime>(
             && ensure_agy_native_login_card(&db, |id| {
                 accounts.iter().any(|account| account.id.trim() == id)
             })?;
+        let reconciled = app_type == AppType::Agy
+            && reconcile_agy_official_current(
+                &db,
+                agy_current_account_id.as_deref(),
+                None,
+                adopt_unbound_official,
+            )?;
         Ok((
             accounts,
-            created + usize::from(released) + usize::from(native),
+            created + usize::from(released) + usize::from(native) + usize::from(reconciled),
         ))
     })
     .await
@@ -71,7 +85,7 @@ pub(crate) async fn sync_official_cards_and_emit<R: tauri::Runtime>(
     edition: Option<crate::workbuddy_config::WorkBuddyEdition>,
     notify_account_change: bool,
 ) -> bool {
-    match sync_saved_accounts(app, state, app_type, edition).await {
+    match sync_saved_accounts(app, state, app_type, edition, notify_account_change).await {
         Ok((_, changed)) => {
             if changed > 0 || notify_account_change {
                 emit_official_cards_updated(app, app_type);
@@ -198,6 +212,17 @@ pub(crate) async fn sync_all_official_account_cards_on_startup(app_handle: &taur
     };
     let mut changed = false;
     for (app_type, _) in OFFICIAL_CARD_APPS {
+        if *app_type == AppType::Agy
+            && crate::services::agy_account::last_known_status()
+                .and_then(|status| status.current_account_id)
+                .is_none()
+        {
+            if let Some(agy_state) = app_handle.try_state::<AgyAccountState>() {
+                if !agy_state.0.list().await.is_empty() {
+                    let _ = agy_state.0.current_account_id().await;
+                }
+            }
+        }
         changed |=
             sync_official_cards_and_emit(app_handle, app_state.inner(), app_type, None, false)
                 .await;
@@ -230,7 +255,7 @@ mod tests {
                 .await
                 .unwrap();
             let guard = state.proxy_service.lock_switch_for_app("codex").await;
-            let sync = sync_saved_accounts(app.handle(), &state, &AppType::Codex, None);
+            let sync = sync_saved_accounts(app.handle(), &state, &AppType::Codex, None, false);
             futures::pin_mut!(sync);
             assert!(futures::poll!(sync.as_mut()).is_pending());
             state

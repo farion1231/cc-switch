@@ -144,3 +144,36 @@ describe("DropdownMenu animation guard", () => {
     expect(contextClick.defaultPrevented).toBe(false);
   });
 });
+
+describe("DropdownMenuContent overflow", () => {
+  function openWith(className?: string) {
+    render(
+      <DropdownMenu open>
+        <DropdownMenuTrigger>Filter</DropdownMenuTrigger>
+        <DropdownMenuContent className={className}>
+          <DropdownMenuItem>owner/repo</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    );
+    return screen.getByRole("menu");
+  }
+
+  it("scrolls instead of clipping items that do not fit the window", () => {
+    const menu = openWith("min-w-[220px]");
+
+    expect(menu).toHaveClass(
+      "max-h-[var(--radix-dropdown-menu-content-available-height)]",
+      "overflow-y-auto",
+    );
+    expect(menu).not.toHaveClass("overflow-hidden");
+  });
+
+  it("lets a menu set its own height limit", () => {
+    const menu = openWith("max-h-64 overflow-y-auto");
+
+    expect(menu).toHaveClass("max-h-64", "overflow-y-auto");
+    expect(menu).not.toHaveClass(
+      "max-h-[var(--radix-dropdown-menu-content-available-height)]",
+    );
+  });
+});

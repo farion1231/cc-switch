@@ -251,6 +251,12 @@ pub(crate) struct EditorPlan {
     changes: Vec<JsonChange>,
 }
 
+impl EditorPlan {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.changes.is_empty()
+    }
+}
+
 /// 把编辑器里的完整配置拆开：关键字段、独有字段换进 `stored_row`（新增时为 `None`），
 /// 其余部分和 `base` 比，得出用户改过的全局设置。
 ///
