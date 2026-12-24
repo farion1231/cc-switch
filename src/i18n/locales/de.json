@@ -5639,7 +5639,8 @@
       "quotaRefreshNotCurrent": "agy kann nur das Kontingent des angemeldeten Kontos abfragen. Angezeigt wird der zuletzt vor dem Wechsel abgefragte Stand. Wechsle zu diesem Konto und aktualisiere dann.",
       "quotaRefreshGatewayInUse": "Antigravity nutzt gerade ein Drittanbieter-Gateway. Das offizielle Kontingent lässt sich erst nach dem Wechsel zurück zur offiziellen Karte aktualisieren. Angezeigt wird das letzte Ergebnis.",
       "quotaRefreshDisabledHint": "Wechsle zu diesem Konto, um das aktuelle Kontingent abzufragen",
-      "quotaNotFound": "agy wurde nicht gefunden oder der Anmeldestatus hat sich geändert. Bitte erneut versuchen."
+      "quotaCliMissing": "Zum Abfragen des Kontingents wird die Antigravity CLI (agy) benötigt. Installieren Sie sie auf der Seite „Apps“ und aktualisieren Sie dann.",
+      "quotaNotFound": "Der Anmeldestatus hat sich geändert. Bitte erneut versuchen."
     },
     "codebuddy": {
       "mainland": "China",
