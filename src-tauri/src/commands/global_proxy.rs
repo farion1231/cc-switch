@@ -3,16 +3,12 @@
 //! 提供获取、设置和测试全局代理的 Tauri 命令。
 
 use super::run_db_task;
-use crate::database::Database;
 use crate::proxy::http_client;
+use crate::services::sync_projection::PROXY_UPDATE;
 use crate::store::AppState;
 use serde::Serialize;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
-
-/// 写库和应用代理要按同一顺序完成，避免运行态与数据库记录不一致。
-static PROXY_UPDATE: Mutex<()> = Mutex::new(());
 
 /// Inspect the selected outbound route without persisting or changing it.
 #[tauri::command]
@@ -87,23 +83,6 @@ pub async fn set_global_proxy_url(
             .unwrap_or_else(|| "direct connection".to_string())
     );
 
-    Ok(())
-}
-
-/// 按数据库里的全局代理重建运行态
-///
-/// WebDAV / S3 下载、SQL 导入、备份恢复会整表替换 settings，运行态的代理要跟着新库走：
-/// 新库没配代理就切回直连。新库里的代理无效时同样切回直连（重启后启动流程也是直连），
-/// 错误交给调用方作为导入后的警告。
-pub(crate) fn reload_global_proxy_from_db(db: &Database) -> Result<(), String> {
-    let _update = PROXY_UPDATE
-        .lock()
-        .map_err(|_| "Failed to lock global proxy update".to_string())?;
-    let stored = db.get_global_proxy_url().map_err(|e| e.to_string())?;
-    if let Err(error) = http_client::apply_proxy(stored.as_deref()) {
-        let _ = http_client::apply_proxy(None);
-        return Err(error);
-    }
     Ok(())
 }
 
@@ -266,9 +245,9 @@ pub async fn scan_local_proxies() -> Vec<DetectedProxy> {
 
 #[cfg(test)]
 mod tests {
-    use super::reload_global_proxy_from_db;
     use crate::database::Database;
     use crate::proxy::http_client::{apply_proxy, get_current_proxy_url, lock_proxy_env};
+    use crate::services::sync_projection::reload_global_proxy_from_db;
 
     #[tokio::test]
     async fn test_proxy_url_uses_shared_scheme_validation() {
