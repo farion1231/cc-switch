@@ -49,9 +49,11 @@ dunce = "1"
 toml = "0.8"
 toml_edit = "0.22"
 reqwest = { version = "0.12", features = ["rustls-tls", "json", "stream", "socks"] }
-arboard = "3.6"
+# 只写文字：默认的 image-data 会把 tiff / jpeg 解码器链进来
+arboard = { version = "3.6", default-features = false }
 flate2 = "1"
-brotli = "7"
+# 跟 tauri-utils 用同一版本，否则 122 KB 的内置字典会链两份
+brotli = "8"
 zstd = "0.13"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net", "process"] }
 futures = "0.3"
