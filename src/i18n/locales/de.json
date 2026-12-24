@@ -880,7 +880,7 @@
       },
       "confirmUpload": {
         "title": "In die Cloud hochladen",
-        "content": "Folgendes wird mit dem WebDAV-Server synchronisiert:",
+        "content": "Dieser Upload speichert die folgenden Daten auf dem WebDAV-Server. Falls der Remote-Snapshot nicht lesbar ist, verwirft das Überschreiben unbekannte Löschverläufe und behält nur die diesem Gerät bekannten Löschdatensätze. Ältere Geräte müssen beim erneuten Verbinden möglicherweise manuell geprüft werden.",
         "dbItem": "Datenbank (alle Anbieterkonfigurationen und Daten)",
         "skillsItem": "Skills (alle benutzerdefinierten Skills)",
         "targetPath": "Zielpfad",
@@ -890,7 +890,7 @@
         "path": "Remote-Pfad",
         "dbCompat": "DB-Kompatibilität",
         "warning": "Dadurch werden vorhandene Synchronisierungsdaten auf dem Remote-Server überschrieben",
-        "legacyNotice": "Alte Remote-Daten wurden erkannt. Dieser Upload schreibt in den neuen v2/db-v6-Pfad und überschreibt den alten Pfad nicht.",
+        "legacyNotice": "Ältere Remote-Daten wurden erkannt. Dieser Upload schreibt in einen separaten v3-Pfad und behält den bisherigen Pfad bei.",
         "plaintextDowngradeWarning": "Die Remote-Synchronisierungsdaten sind derzeit verschlüsselt, aber auf diesem Gerät ist kein Verschlüsselungsschlüssel festgelegt. Ein Upload überschreibt sie mit unverschlüsseltem Klartext.",
         "plaintextDowngradeCheckbox": "Ich verstehe das Risiko und möchte die verschlüsselten Remote-Daten mit Klartext überschreiben",
         "confirm": "Upload bestätigen"

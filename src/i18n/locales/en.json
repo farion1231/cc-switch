@@ -880,7 +880,7 @@
       },
       "confirmUpload": {
         "title": "Upload to Cloud",
-        "content": "The following will be synced to the WebDAV server:",
+        "content": "This upload will save the following data to the WebDAV server. If the remote snapshot cannot be read, overwriting discards unknown deletion history and keeps only deletion records known to this device. Older devices may need manual review when reconnecting.",
         "dbItem": "Database (all provider configs and data)",
         "skillsItem": "Skills (all custom skills)",
         "targetPath": "Target path",
@@ -890,7 +890,7 @@
         "path": "Remote path",
         "dbCompat": "DB compatibility",
         "warning": "This will overwrite existing sync data on the remote server",
-        "legacyNotice": "Legacy remote data was detected. This upload will write to the new v2/db-v6 path and will not overwrite the legacy path.",
+        "legacyNotice": "Legacy remote data was detected. This upload will write to a separate v3 path and preserve the legacy path.",
         "plaintextDowngradeWarning": "Remote sync data is currently encrypted, but no encryption key is set on this device. Uploading now will overwrite it with unencrypted plaintext.",
         "plaintextDowngradeCheckbox": "I understand and want to overwrite the encrypted remote data with plaintext",
         "confirm": "Confirm Upload"

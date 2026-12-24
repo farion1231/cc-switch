@@ -880,7 +880,7 @@
       },
       "confirmUpload": {
         "title": "上传到云端",
-        "content": "将同步以下内容到 WebDAV 服务器：",
+        "content": "本次将把以下内容上传到 WebDAV 服务器。远端快照无法读取时，覆盖会丢弃未知的删除历史，仅保留本机已知的删除记录。旧设备重新接入可能需要手动检查。",
         "dbItem": "数据库（所有 Provider 配置和数据）",
         "skillsItem": "技能包（所有自定义技能）",
         "targetPath": "目标路径",
@@ -890,7 +890,7 @@
         "path": "远端路径",
         "dbCompat": "数据库兼容层",
         "warning": "将覆盖云端已有的同步数据",
-        "legacyNotice": "检测到旧版云端路径数据。本次上传将写入新路径 v2/db-v6，不会覆盖旧路径。",
+        "legacyNotice": "检测到旧版云端路径数据。本次上传将写入独立的 v3 路径，并保留旧路径。",
         "plaintextDowngradeWarning": "远端同步数据当前已加密，但本机未配置加密密钥。继续上传将用明文覆盖远端加密数据。",
         "plaintextDowngradeCheckbox": "我已了解风险，确认用明文覆盖远端已加密的数据",
         "confirm": "确认上传"

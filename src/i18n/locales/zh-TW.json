@@ -880,7 +880,7 @@
       },
       "confirmUpload": {
         "title": "上傳至雲端",
-        "content": "將同步以下內容至 WebDAV 伺服器：",
+        "content": "本次會將以下內容上傳至 WebDAV 伺服器。遠端快照無法讀取時，覆寫會捨棄未知的刪除歷史，僅保留本機已知的刪除紀錄。舊裝置重新連線時可能需要手動檢查。",
         "dbItem": "資料庫（所有 Provider 設定和資料）",
         "skillsItem": "技能包（所有自訂技能）",
         "targetPath": "目標路徑",
@@ -890,7 +890,7 @@
         "path": "遠端路徑",
         "dbCompat": "資料庫相容層",
         "warning": "將覆寫雲端已有的同步資料",
-        "legacyNotice": "檢測到舊版雲端路徑資料。本次上傳將寫入新路徑 v2/db-v6，不會覆寫舊路徑。",
+        "legacyNotice": "偵測到舊版雲端路徑資料。本次上傳會寫入獨立的 v3 路徑，並保留舊路徑。",
         "plaintextDowngradeWarning": "遠端同步資料目前已加密，但本機未設定加密金鑰。繼續上傳將以明文覆寫遠端加密資料。",
         "plaintextDowngradeCheckbox": "我已了解風險，確認以明文覆寫遠端已加密的資料",
         "confirm": "確認上傳"

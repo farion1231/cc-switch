@@ -880,7 +880,7 @@
       },
       "confirmUpload": {
         "title": "Buluta Yükle",
-        "content": "Aşağıdakiler WebDAV sunucusuyla eşitle edilecektir:",
+        "content": "Aşağıdaki veriler WebDAV sunucusuna yüklenecek. Uzak anlık görüntü okunamıyorsa üzerine yazma, bilinmeyen silme geçmişini kaldırır ve yalnızca bu cihazın bildiği silme kayıtlarını korur. Eski cihazlar yeniden bağlandığında elle kontrol gerekebilir.",
         "dbItem": "Veritabanı (tüm sağlayıcı yapılandırmaları ve verileri)",
         "skillsItem": "Beceriler (tüm özel beceriler)",
         "targetPath": "Hedef yolu",
@@ -890,7 +890,7 @@
         "path": "Uzak yol",
         "dbCompat": "Veritabanı uyumluluğu",
         "warning": "Bu, uzak sunucudaki mevcut eşitleme verilerinin üzerine yazılacaktır",
-        "legacyNotice": "Eski uzak veriler algılandı. Bu yükleme, yeni v2/db-v6 yoluna yazacak ve eski yolun üzerine yazılmayacaktır.",
+        "legacyNotice": "Eski sürüme ait uzak veriler algılandı. Bu yükleme ayrı bir v3 yoluna yazılacak ve eski yol korunacak.",
         "plaintextDowngradeWarning": "Uzak eşitleme verileri şu anda şifrelenmiş durumda ancak bu cihazda şifreleme anahtarı ayarlı değil. Şimdi yüklerseniz şifrelenmemiş düz metinle üzerine yazılacaktır.",
         "plaintextDowngradeCheckbox": "Riski anlıyorum ve şifrelenmiş uzak verilerin üzerine düz metinle yazmak istiyorum",
         "confirm": "Yüklemeyi Onayla"
