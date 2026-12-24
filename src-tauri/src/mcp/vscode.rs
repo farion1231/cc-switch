@@ -85,7 +85,7 @@ fn transport_spec(spec: &Value) -> Value {
 /// 从 VS Code 的用户级 `mcp.json` 导入。同 transport 的已有条目只报告冲突并跳过；
 /// `inputs` 声明（`${input:...}` 占位符的解析来源）不导入——占位符原样保留在
 /// headers 里，没有任何受管应用解析它，启用后按字面值发送。
-pub fn import(state: &AppState) -> Result<usize, AppError> {
+pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result<usize, AppError> {
     // 源不可用（Windows 缺 APPDATA）= 不是错误：其余来源照常导入。
     let Some(path) = user_config_path() else {
         return Ok(0);
@@ -100,10 +100,20 @@ pub fn import(state: &AppState) -> Result<usize, AppError> {
     // Pi 配置的先例用 JSON5 读语义值。
     let document: Value = json5::from_str(&content)
         .map_err(|error| AppError::Config(format!("invalid {}: {error}", path.display())))?;
-    let mut existing = state.db.get_all_mcp_servers()?;
+    let (mut existing, unreadable) = state
+        .db
+        .get_mcp_server_rows()?
+        .into_readable_and_unreadable_ids();
     let mut count = 0;
     let mut skipped = Vec::new();
     for (id, native) in document["servers"].as_object().into_iter().flatten() {
+        if super::outside_selection(selection, id) {
+            continue;
+        }
+        if unreadable.contains(id) {
+            skipped.push(format!("'{id}': stored server is unreadable"));
+            continue;
+        }
         let spec = unified_spec(native);
         if super::validation::validate_server_spec(&spec).is_err() {
             skipped.push(format!("'{id}': invalid transport configuration"));
@@ -260,7 +270,7 @@ mod tests {
             Database::memory().expect("create in-memory database"),
         ));
         // 第一次导入：新增 2 条；transport 冲突为空，不该报错。
-        let imported = import(&state).expect("import once");
+        let imported = import(&state, None).expect("import once");
         assert_eq!(imported, 2, "both servers are new");
 
         let servers = state.db.get_all_mcp_servers().expect("read servers");
@@ -304,7 +314,7 @@ mod tests {
         }
 
         // 幂等：再导一次，数量不增长
-        import(&state).expect("import twice");
+        import(&state, None).expect("import twice");
         assert_eq!(
             state.db.get_all_mcp_servers().expect("count again").len(),
             2
@@ -339,7 +349,7 @@ mod tests {
         let state = AppState::new(Arc::new(
             Database::memory().expect("create in-memory database"),
         ));
-        let imported = import(&state).expect("import JSONC config");
+        let imported = import(&state, None).expect("import JSONC config");
         assert_eq!(imported, 1, "JSONC server imported");
         let servers = state.db.get_all_mcp_servers().expect("read servers");
         assert_eq!(
@@ -361,7 +371,7 @@ mod tests {
         ));
         let previous = std::env::var_os("APPDATA");
         std::env::remove_var("APPDATA");
-        let imported = import(&state);
+        let imported = import(&state, None);
         match previous {
             Some(value) => std::env::set_var("APPDATA", value),
             None => std::env::remove_var("APPDATA"),
@@ -475,13 +485,45 @@ mod tests {
 
         // 同一条连接（隐式 stdio ≡ 显式 stdio）：Ok(0)、不报冲突、不新增条目。
         // 冲突路径返回 Err，这里 expect 就是最强的断言。
-        let imported = import(&state).expect("same transport must not conflict");
+        let imported = import(&state, None).expect("same transport must not conflict");
         assert_eq!(imported, 0, "existing server, not a new entry");
         assert_eq!(
             state.db.get_all_mcp_servers().expect("read servers").len(),
             1,
             "no duplicate entry"
         );
+    }
+
+    /// 勾选导入只导入选中的名字；没勾的条目（哪怕是新条目）不动。
+    #[test]
+    #[serial]
+    fn import_honors_selection() {
+        let root = tempfile::tempdir().expect("temp user-data root");
+        let _redirect = RedirectedUserDir::to(root.path());
+        std::fs::create_dir_all(_redirect.resolved.parent().expect("user dir"))
+            .expect("create user dir");
+        std::fs::write(
+            _redirect.resolved.clone(),
+            serde_json::json!({
+                "servers": {
+                    "picked": {"type": "stdio", "command": "node", "args": ["a.js"]},
+                    "ignored": {"type": "stdio", "command": "node", "args": ["b.js"]}
+                }
+            })
+            .to_string(),
+        )
+        .expect("write user mcp.json");
+
+        let state = AppState::new(Arc::new(
+            Database::memory().expect("create in-memory database"),
+        ));
+        let selection: std::collections::HashSet<String> = ["picked".to_string()].into();
+
+        let imported = import(&state, Some(&selection)).expect("import selection");
+        assert_eq!(imported, 1, "only the ticked server is imported");
+        let servers = state.db.get_all_mcp_servers().expect("read servers");
+        assert!(servers.contains_key("picked"));
+        assert!(!servers.contains_key("ignored"));
     }
 
     /// 造一条只用于测试的 McpServer（开关全关，连接定义原样存）。
