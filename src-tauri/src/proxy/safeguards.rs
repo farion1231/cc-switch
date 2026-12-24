@@ -145,6 +145,7 @@ pub fn transcript_budget(config: &SafeguardsClassifierSettings) -> usize {
 }
 
 /// 从请求体中提取 `safeguards` 上下文；请求不带 `dangerous_tool_use` 时返回 `None`。
+#[cfg(test)]
 pub fn extract_request(
     body: &Value,
     headers: &axum::http::HeaderMap,
