@@ -519,6 +519,75 @@ impl SkillService {
         Self::remove_from_app_preserving(directory, app, &[])
     }
 
+    /// Capture before replacing the SSOT while holding the Skills state guard.
+    pub(crate) fn cleanup_source_hash(directory: &str) -> Result<Option<String>> {
+        let directory = Self::require_valid_directory(directory)?;
+        let source = Self::get_ssot_dir()?.join(directory);
+        if !source.exists() {
+            return Ok(None);
+        }
+        Self::compute_pi_deployment_hash(&source).map(Some)
+    }
+
+    /// Remove an old managed deployment after its SSOT source has been deleted.
+    pub(crate) fn remove_deleted_deployment(
+        db: &Database,
+        directory: &str,
+        app: &AppType,
+        source_hash: Option<&str>,
+    ) -> Result<()> {
+        if !Self::is_sync_managed_app(app) {
+            return Ok(());
+        }
+        let _state = skill_state_write_guard();
+        let directory = Self::require_valid_directory(directory)?;
+        if db
+            .get_all_installed_skills()?
+            .values()
+            .any(|skill| skill.directory == directory)
+        {
+            return Ok(());
+        }
+        let ssot = Self::get_ssot_dir()?;
+        let source = ssot.join(&directory);
+        let destination = Self::get_distinct_app_skills_dir(&ssot, app)?.join(&directory);
+        if !destination.exists() && !Self::is_symlink(&destination) {
+            return Ok(());
+        }
+        if Self::is_symlink(&destination) {
+            let target = fs::read_link(&destination)?;
+            let resolved = if target.is_absolute() {
+                target
+            } else {
+                destination.parent().unwrap_or(&destination).join(target)
+            };
+            let canonical_entry =
+                |path: &Path| Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?));
+            let same_entry = matches!(
+                (canonical_entry(&resolved), canonical_entry(&source)),
+                (Some(resolved), Some(source)) if resolved == source
+            );
+            if !Self::link_points_to_managed_copy(&resolved, &source) && !same_entry {
+                return Err(anyhow!(
+                    "{} 中的 Skill 链接指向外部目录，保留原样: {directory}",
+                    app.display_name()
+                ));
+            }
+        } else {
+            let unchanged = match source_hash {
+                Some(expected) => Self::compute_pi_deployment_hash(&destination)? == expected,
+                None => false,
+            };
+            if !unchanged {
+                return Err(anyhow!(
+                    "{} 中的 Skill 副本已更改，保留原样: {directory}",
+                    app.display_name()
+                ));
+            }
+        }
+        Self::remove_path(&destination)
+    }
+
     pub(super) fn remove_from_app_preserving(
         directory: &str,
         app: &AppType,
