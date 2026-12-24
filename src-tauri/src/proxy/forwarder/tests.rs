@@ -6620,7 +6620,9 @@ mod system_proxy_quit {
     #[tokio::test]
     #[serial_test::serial]
     async fn never_bypasses_explicit_proxy() {
-        let _env = SystemProxyEnv::enter();
+        let env = SystemProxyEnv::enter();
+        // enter() 会设 NO_PROXY=0.0.0.0/0,::/0 以压制真实系统代理；这里验证显式代理本身不会被绕过
+        env.clear_no_proxy();
         let url = non_loopback_url(&test_support::spawn_ok_server());
         http_client::apply_proxy(Some("http://127.0.0.1:1")).expect("apply explicit proxy");
         let generation = http_client::generation();
