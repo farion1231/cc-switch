@@ -105,3 +105,20 @@ match std::fs::read_to_string(&path) {
 | Refused Bequest | 新增代码没有通过继承或实现后忽略大部分契约的情况。 |
 
 本轮对报告执行 `git diff --check`，检查通过，方案和统一验证记录的相对链接目标存在。初轮四项及历史验证限制保留上述记录。最终 Standards 轴共提出 1 项 P2 并发一致性发现，修复已静态确认闭合，没有遗留实质问题。最终增量未新增独立 smell 问题。静态复核结论不代表实际行为测试通过，最终运行结果以统一验证记录为准。
+
+### 完整恢复修复追加复核
+
+统一行为验证随后发现完整恢复遇到 BLOB 值的真实回归。本次于 2026-12-24 追加静态审查 `f591078c08f0444a096c122ea4988e656d4684ab..20ac553ae2470bfc2614b111b8d01f697508a4c3` 的全部生产与测试增量。唯一生产修改位于 `services/webdav_merge.rs`，另有完整恢复回归和三项测试夹具修正。仍沿用上述工程规范依据，仅给出 Standards 轴结论，保留前轮记录及验证限制。
+
+`cleanup_identities_from_connection` 从 `providers`、`mcp_servers`、`prompts`、`skills` 四张清理表读取身份列，复用既有 `TABLES.key` 和 `row_key` 生成相同身份。SQL 表名及列名来自模块内固定定义。保留行无需经过共享 JSON 文档的正文解析，因此其中的 BLOB 或非 JSON 文本不再因清理比较而阻断完整恢复。普通 WebDAV 合并仍向 `collect_projection_cleanup` 传入已验证的实体映射，未扩展共享数据允许的值类型。
+
+数据库准备、行读取、身份转换和清理对象读取继续通过 `?` 传播错误。真正被删除的行仍使用原有 `mcp_server_from_connection`、`installed_skill_from_connection`、`provider_from_connection` 和 `prompt_from_connection` 读取旧对象，保留应用、启用状态、`was_current` 及 Skills 来源哈希等原清理信息。该修复没有承诺接受无法由 typed DAO 读取的已删除旧行。`prepare_database_restore` 继续把本机已有清理意图与新差集合并写入暂存库，随后由原恢复流程替换主库，未发现吞掉清理错误、丢弃已有清理意图或跳过替换前准备的新路径。
+
+| 测试增量 | 静态核查结果 |
+| --- | --- |
+| `full_restore_keeps_raw_values_and_queues_only_deleted_objects` | 分别写入 SQLite BLOB 和非 JSON 文本，通过完整 SQL 导出及导入恢复，按 SQLite 原始值类型比较恢复结果，同时断言已删除 Prompt 消失且仅生成该条目的清理意图。测试先释放连接锁再读取清理队列，未见递归锁等待。 |
+| `sync_sql_keeps_schema_31_compatibility_without_downgrading_full_backups` | 显式把内存源库设为 schema 32 并断言该前置条件，避免内存夹具的默认版本使兼容性断言失去针对性。 |
+| `startup_native_imports_respect_deleted_mcp_and_prompt_after_cleanup_ack` | 显式停用待删除 Prompt 并断言状态，使遗留未管理正文与清理完成后的启动导入保护场景一致。没有删除原有清理确认、数据库为空及正文保留断言。 |
+| `interrupted_artifact_upload_keeps_the_published_snapshot_unchanged` | 故障注入增加 HTTP 方法条件，明确命中 `PUT`。新增断言确认实际失败请求属于本次 prepared 事务的 `skills.zip`，并确认事务尚未提交远端，随后撤销故障继续原恢复断言。 |
+
+本次修改集中在完整恢复所需的身份比较及相关夹具，复用原有清理分派和 typed DAO，未新增实质 smell 或文档硬规则违规，也未发现新增工程判断缺陷。S-F1 的静态关闭结论保持。收尾检查生产 HEAD、工作区生产差异及未跟踪源码，未发现范围外生产增量。报告差异空白与相对链接检查通过。本代理没有运行构建或行为测试，新增源码的实际行为门禁由统一验证执行，结果仍以 [验证记录](webdav-merge-sync-validation-zh.md) 为准。
