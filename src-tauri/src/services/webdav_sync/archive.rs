@@ -67,7 +67,7 @@ fn zip_skills_ssot_with(dest_path: &Path, contents: ArchiveContents) -> Result<(
     zip_skills_dir_with(&source, dest_path, contents)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn zip_skills_dir(source: &Path, dest_path: &Path) -> Result<(), AppError> {
     zip_skills_dir_with(source, dest_path, ArchiveContents::Legacy)
 }
