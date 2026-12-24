@@ -366,32 +366,6 @@ describe("resolveModelMetadata", () => {
         modelsDev: moved,
       })?.contextWindow,
     ).toBe(200000);
-    for (const baseUrl of [
-      "https://opencode.ai/inference/go/openai/v1",
-      "https://opencode.ai/inference/go/anthropic",
-      "https://opencode.ai/inference/go/v1",
-    ]) {
-      expect(
-        resolveModelMetadata("deepseek-v4.1-flash", {
-          baseUrl,
-          modelsDev: moved,
-        })?.contextWindow,
-        baseUrl,
-      ).toBe(1000000);
-    }
-    for (const baseUrl of [
-      "https://opencode.ai/inference/openai/v1",
-      "https://opencode.ai/inference/anthropic",
-      "https://opencode.ai/inference",
-    ]) {
-      expect(
-        resolveModelMetadata("deepseek-v4.1-flash", {
-          baseUrl,
-          modelsDev: moved,
-        })?.contextWindow,
-        baseUrl,
-      ).toBe(200000);
-    }
   });
 
   it("does not treat a parent path as the plans nested under it", () => {

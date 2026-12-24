@@ -2566,10 +2566,7 @@
       "volcengine": "Volcengine",
       "tencent": "Tencent Cloud"
     },
-    "version": {
-      "v1": "V1",
-      "v2": "V2"
-    },
+    "version": {},
     "switchVersionTitle": "Switch to {{version}}?",
     "switchVersionMessage": "The form will be refilled for the new version. The API key you entered and any other changes will be cleared.",
     "switchVersionConfirm": "Switch",

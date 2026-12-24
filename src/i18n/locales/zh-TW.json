@@ -2566,10 +2566,7 @@
       "volcengine": "火山引擎",
       "tencent": "騰訊雲"
     },
-    "version": {
-      "v1": "V1",
-      "v2": "V2"
-    },
+    "version": {},
     "switchVersionTitle": "切換到 {{version}}？",
     "switchVersionMessage": "表單會按新版本重新填寫，已填的 API Key 和其他修改會清空。",
     "switchVersionConfirm": "切換",

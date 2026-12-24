@@ -404,43 +404,6 @@ describe("Codex Chat provider presets", () => {
     }
   });
 
-  it("ships V2 /inference endpoints and keeps V1 /zen as legacy versions", () => {
-    const pairs = [
-      [
-        "OpenCode Go",
-        "OpenCode Go (V1)",
-        "https://opencode.ai/inference/go/openai/v1",
-        "https://opencode.ai/zen/go/v1",
-        "coding",
-      ],
-      [
-        "OpenCode Zen",
-        "OpenCode Zen (V1)",
-        "https://opencode.ai/inference/openai/v1",
-        "https://opencode.ai/zen/v1",
-        "payg",
-      ],
-    ] as const;
-    for (const [v2Name, v1Name, v2Url, v1Url, planKey] of pairs) {
-      const v2 = codexProviderPresets.find((item) => item.name === v2Name);
-      const v1 = codexProviderPresets.find((item) => item.name === v1Name);
-      expect(v2, v2Name).toMatchObject({
-        family: "opencode",
-        planKey,
-        versionKey: "v2",
-      });
-      expect(v2?.config).toContain(`base_url = "${v2Url}"`);
-      expect(v2?.endpointCandidates).toEqual([v2Url]);
-      expect(v1, v1Name).toMatchObject({
-        family: "opencode",
-        planKey,
-        versionKey: "v1",
-      });
-      expect(v1?.config).toContain(`base_url = "${v1Url}"`);
-      expect(v1?.endpointCandidates).toEqual([v1Url]);
-    }
-  });
-
   it("ships per-model reasoningLevels for OpenCode Go mirroring models.dev", () => {
     // Zen 网关的合法 effort 档位是逐模型的（models.dev reasoning_options，
     // 2026-09-10）：统一并集映射会把 high 发给仅声明 max 的 kimi-k3.1-pro（原 kimi-k3），

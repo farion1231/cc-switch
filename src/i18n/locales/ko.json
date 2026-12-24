@@ -2566,10 +2566,7 @@
       "volcengine": "Volcengine",
       "tencent": "Tencent Cloud"
     },
-    "version": {
-      "v1": "V1",
-      "v2": "V2"
-    },
+    "version": {},
     "switchVersionTitle": "{{version}} 버전으로 전환하시겠습니까?",
     "switchVersionMessage": "새 버전의 설정으로 양식을 다시 채웁니다. 입력한 API 키와 기타 변경 사항은 모두 지워집니다.",
     "switchVersionConfirm": "전환",

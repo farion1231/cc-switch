@@ -217,43 +217,26 @@ function clickPreset(appId: GoldenAppId, presetName: string) {
   }
   const family: PresetFamilyInfo = PRESET_FAMILIES[preset.family];
   clickRow(family.nameKey ?? family.name);
-  const dimensions: [string, string][] = [];
-  if (preset.planKey) {
-    dimensions.push([
-      preset.planKey === "aksk" || preset.planKey === "apiKey"
-        ? "providerPreset.versionLabel"
-        : "providerPreset.planLabel",
-      `providerPreset.plan.${preset.planKey}`,
-    ]);
+  const planLabel = `providerPreset.plan.${preset.planKey}`;
+  const regionLabel = `providerPreset.region.${preset.regionKey}`;
+  const plans = screen.queryByRole("group", {
+    name: "providerPreset.planLabel",
+  });
+  if (plans) {
+    clickButtonIn(plans, planLabel);
+    clickButtonIn(
+      screen.getByRole("group", { name: "providerPreset.regionLabel" }),
+      regionLabel,
+    );
+    return;
   }
-  if (preset.versionKey) {
-    dimensions.push([
-      "providerPreset.versionLabel",
-      `providerPreset.version.${preset.versionKey}`,
-    ]);
-  }
-  if (preset.regionKey) {
-    dimensions.push([
-      "providerPreset.regionLabel",
-      `providerPreset.region.${preset.regionKey}`,
-    ]);
-  }
-  let clicked = false;
-  for (const [ariaLabel, label] of dimensions) {
-    const group = screen.queryByRole("group", { name: ariaLabel });
-    if (group) {
-      clickButtonIn(group, label);
-      clicked = true;
-    }
-  }
-  if (clicked) return;
   const versions = screen.getByRole("group", {
     name: "providerPreset.versionLabel",
   });
   const label = Array.from(versions.querySelectorAll("button"))
     .map((item) => item.textContent)
-    .find((text) => dimensions.some(([, expected]) => expected === text));
-  clickButtonIn(versions, label ?? dimensions[0]?.[1] ?? "");
+    .find((text) => text === planLabel || text === regionLabel);
+  clickButtonIn(versions, label ?? planLabel);
 }
 
 function fillInputById(container: HTMLElement, id: string, value: string) {

@@ -2,12 +2,11 @@
  * 预设的「厂商 / 版本」：同一家的国内站、海外站、各种套餐在添加供应商第 1 步合成一行，
  * 第 2 步的预设条里再选版本。只是显示用的分组，不影响请求和 `category`。
  *
- * 写法：预设上加 `family`（这里的 id），再按版本的实际差别写维度：
- * `planKey`（套餐，见 PRESET_PLAN_KEYS）、`versionKey`（端点版本，见 PRESET_VERSION_KEYS）
- * 和 `regionKey`（地区，见 PRESET_REGION_KEYS）。
+ * 写法：预设上加 `family`（这里的 id），再按版本的实际差别写两个维度：
+ * `planKey`（套餐，见 PRESET_PLAN_KEYS）和 `regionKey`（地区，见 PRESET_REGION_KEYS）。
  * 只在一个维度上有差别的只写那一个（例如智谱只有国内 / 海外，火山只有不同套餐）。
  * 只给在同一个应用里真有多个版本的厂商打；某个应用里只剩一个版本时不打，照旧单独一行。
- * 都没写的版本用它的域名当标签（例如 SudoCode 的 sudocode.chat / sudocode.us）。
+ * 两个都没写的版本用它的域名当标签（例如 SudoCode 的 sudocode.chat / sudocode.us）。
  */
 export interface PresetFamilyInfo {
   /** 合成那一行的名称 */
@@ -16,10 +15,6 @@ export interface PresetFamilyInfo {
   nameKey?: string;
   /** 套餐的显示顺序（设计稿顺序）；不写或没列到的套餐按预设文件里第一次出现的顺序排在后面 */
   planOrder?: readonly PresetPlanKey[];
-  /** 端点版本的显示顺序；不写按预设文件里第一次出现的顺序 */
-  versionOrder?: readonly PresetVersionKey[];
-  /** 从厂商行进入表单时默认选中的版本 */
-  defaultVersionKey?: PresetVersionKey;
 }
 
 export const PRESET_FAMILIES = {
@@ -33,13 +28,10 @@ export const PRESET_FAMILIES = {
     planOrder: ["payg", "coding"],
   },
   minimax: { name: "MiniMax", planOrder: ["tokenPlan", "payg"] },
-  // Go 是编程订阅、Zen 是按量付费，同一个工作区 Key；V2 是官方 /inference
-  // 网关（默认），V1 是旧 /zen 网关，公开保留给兼容选择
+  // Go 是编程订阅、Zen 是按量付费，同一个工作区 Key
   opencode: {
     name: "OpenCode",
     planOrder: ["coding", "payg"],
-    versionOrder: ["v1", "v2"],
-    defaultVersionKey: "v2",
   },
   qianwen: { name: "千问AI平台" },
   qwencloud: { name: "QwenCloud" },
@@ -90,11 +82,6 @@ export const PRESET_REGION_KEYS = ["cn", "intl"] as const;
 
 export type PresetRegionKey = (typeof PRESET_REGION_KEYS)[number];
 
-/** 端点版本，显示为 `providerPreset.version.<key>`（V1 旧网关 / V2 新网关） */
-export const PRESET_VERSION_KEYS = ["v1", "v2"] as const;
-
-export type PresetVersionKey = (typeof PRESET_VERSION_KEYS)[number];
-
 /** 各应用预设接口共用的字段 */
 export interface PresetFamilyFields {
   /** 厂商（同一家的多个版本合成一行），见 PRESET_FAMILIES */
@@ -103,6 +90,4 @@ export interface PresetFamilyFields {
   planKey?: PresetPlanKey;
   /** 地区，见 PRESET_REGION_KEYS */
   regionKey?: PresetRegionKey;
-  /** 端点版本，见 PRESET_VERSION_KEYS */
-  versionKey?: PresetVersionKey;
 }

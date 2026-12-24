@@ -57,17 +57,9 @@ describe("Codex Provider Preset", () => {
 
 describe("OpenCode Go Provider Preset", () => {
   const openCodeGo = providerPresets.find((p) => p.name === "OpenCode Go");
-  const openCodeGoV1 = providerPresets.find(
-    (p) => p.name === "OpenCode Go (V1)",
-  );
 
-  it("V2 uses the documented /inference/go/anthropic endpoint with AUTH_TOKEN", () => {
+  it("should use the documented Go Anthropic endpoint with AUTH_TOKEN", () => {
     expect(openCodeGo).toBeDefined();
-    expect(openCodeGo).toMatchObject({
-      family: "opencode",
-      planKey: "coding",
-      versionKey: "v2",
-    });
 
     const env = (openCodeGo!.settingsConfig as any).env;
     expect(env).toMatchObject({
@@ -81,32 +73,7 @@ describe("OpenCode Go Provider Preset", () => {
     expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
     // 原生 anthropic 直连的预设不写 apiFormat（缺省即免路由）
     expect(openCodeGo!.apiFormat).toBeUndefined();
-    expect(openCodeGo!.apiKeyField).toBe("ANTHROPIC_AUTH_TOKEN");
-    expect(openCodeGo!.endpointCandidates).toEqual([
-      "https://opencode.ai/inference/go/anthropic",
-    ]);
-  });
-
-  it("V1 keeps the legacy /zen/go endpoint with x-api-key", () => {
-    expect(openCodeGoV1).toBeDefined();
-    expect(openCodeGoV1).toMatchObject({
-      family: "opencode",
-      planKey: "coding",
-      versionKey: "v1",
-    });
-
-    const env = (openCodeGoV1!.settingsConfig as any).env;
-    expect(env).toMatchObject({
-      ANTHROPIC_BASE_URL: "https://opencode.ai/zen/go",
-      ANTHROPIC_API_KEY: "",
-      ANTHROPIC_MODEL: "deepseek-v4.1-flash[1m]",
-    });
-    // 旧网关只认 x-api-key，Bearer 被静默忽略
-    expect(env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
-    expect(openCodeGoV1!.apiKeyField).toBe("ANTHROPIC_API_KEY");
-    expect(openCodeGoV1!.endpointCandidates).toEqual([
-      "https://opencode.ai/zen/go",
-    ]);
+    expect(openCodeGo!.apiKeyField).toBeUndefined();
   });
 
   it("should not require local routing in Claude Code", () => {
@@ -127,25 +94,18 @@ describe("OpenCode Go Provider Preset", () => {
 
 describe("OpenCode Zen Provider Preset", () => {
   const openCodeZen = providerPresets.find((p) => p.name === "OpenCode Zen");
-  const openCodeZenV1 = providerPresets.find(
-    (p) => p.name === "OpenCode Zen (V1)",
-  );
 
-  it("V2 connects Claude models to the documented /inference/anthropic endpoint", () => {
+  it("should connect Claude models to Zen directly with AUTH_TOKEN", () => {
     expect(openCodeZen).toBeDefined();
-    expect(openCodeZen).toMatchObject({
-      family: "opencode",
-      planKey: "payg",
-      versionKey: "v2",
-    });
+    expect(openCodeZen!.family).toBe("opencode");
 
     const env = (openCodeZen!.settingsConfig as any).env;
     expect(env.ANTHROPIC_BASE_URL).toBe(
       "https://opencode.ai/inference/anthropic",
     );
-    expect(env).toMatchObject({ ANTHROPIC_AUTH_TOKEN: "" });
+    expect(env).toHaveProperty("ANTHROPIC_AUTH_TOKEN");
     expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
-    expect(openCodeZen!.apiKeyField).toBe("ANTHROPIC_AUTH_TOKEN");
+    expect(openCodeZen!.apiKeyField).toBeUndefined();
     expect(openCodeZen!.apiFormat).toBeUndefined();
     // 免费模型外部调用会被 403，默认模型不能是 *-free / big-pickle
     for (const key of [
@@ -156,20 +116,6 @@ describe("OpenCode Zen Provider Preset", () => {
     ]) {
       expect(env[key]).toMatch(/^claude-/);
     }
-  });
-
-  it("V1 keeps the legacy /zen endpoint with x-api-key", () => {
-    expect(openCodeZenV1).toBeDefined();
-    expect(openCodeZenV1).toMatchObject({
-      family: "opencode",
-      planKey: "payg",
-      versionKey: "v1",
-    });
-    const env = (openCodeZenV1!.settingsConfig as any).env;
-    expect(env.ANTHROPIC_BASE_URL).toBe("https://opencode.ai/zen");
-    expect(env).toMatchObject({ ANTHROPIC_API_KEY: "" });
-    expect(env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
-    expect(openCodeZenV1!.apiKeyField).toBe("ANTHROPIC_API_KEY");
   });
 });
 

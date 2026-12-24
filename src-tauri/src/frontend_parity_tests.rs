@@ -31,8 +31,6 @@ const CODING_PLAN_URLS: &[&str] = &[
     "https://opencode.ai/inference/go/anthropic",
     "https://opencode.ai/inference/go/openai/v1",
     "https://opencode.ai/zen/v1",
-    "https://opencode.ai/inference/openai/v1",
-    "https://opencode.ai/inference/anthropic",
     "https://api.commandcode.ai/provider",
     "https://api.commandcode.ai/provider/v1",
     // /providers continues past the /provider path boundary, so detection

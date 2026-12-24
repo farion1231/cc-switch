@@ -59,8 +59,6 @@
     "https://opencode.ai/inference/go/anthropic": "opencode_go",
     "https://opencode.ai/inference/go/openai/v1": "opencode_go",
     "https://opencode.ai/zen/v1": null,
-    "https://opencode.ai/inference/openai/v1": null,
-    "https://opencode.ai/inference/anthropic": null,
     "https://api.commandcode.ai/provider": "command_code",
     "https://api.commandcode.ai/provider/v1": "command_code",
     "https://api.commandcode.ai/providers": null,

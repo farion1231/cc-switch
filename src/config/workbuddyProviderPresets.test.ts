@@ -86,14 +86,9 @@ describe("workbuddyProviderPresets", () => {
 
   it("labels every version of a vendor that has several", () => {
     const labels = new Map<string, string[]>();
-    for (const {
-      family,
-      planKey,
-      versionKey,
-      regionKey,
-    } of workbuddyProviderPresets) {
+    for (const { family, planKey, regionKey } of workbuddyProviderPresets) {
       if (!family) continue;
-      const label = `${planKey ?? ""}/${versionKey ?? ""}/${regionKey ?? ""}`;
+      const label = `${planKey ?? ""}/${regionKey ?? ""}`;
       labels.set(family, [...(labels.get(family) ?? []), label]);
     }
     for (const [family, list] of labels) {
@@ -101,7 +96,7 @@ describe("workbuddyProviderPresets", () => {
       if (family === "sudocode") continue;
       expect(new Set(list).size, family).toBe(list.length);
     }
-    expect(labels.get("opencode")).toHaveLength(4);
+    expect(labels.get("opencode")).toHaveLength(2);
     expect(labels.get("stepfun")).toHaveLength(4);
   });
 

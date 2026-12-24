@@ -3,12 +3,10 @@ import type { Provider } from "@/types";
 import {
   PRESET_FAMILIES,
   PRESET_REGION_KEYS,
-  PRESET_VERSION_KEYS,
   type PresetFamilyId,
   type PresetFamilyInfo,
   type PresetPlanKey,
   type PresetRegionKey,
-  type PresetVersionKey,
 } from "@/config/presetFamilies";
 import { PRESET_SEARCH_ALIASES } from "@/config/presetSearchAliases";
 import { PRESET_SORT_WEIGHTS } from "@/config/presetSortOrder";
@@ -181,59 +179,30 @@ export function presetVersions(
 
 /**
  * 排版本：先按套餐（PRESET_FAMILIES 里的 planOrder，没列到的按文件里第一次出现的顺序），
- * 再按端点版本（versionOrder），同一套餐/版本里再按地区（先国内后海外）；
- * 都没写的保持文件顺序。
+ * 同一套餐里再按地区（先国内后海外）；都没写的保持文件顺序。
  */
 function sortFamilyVersions(
   family: PresetFamilyId,
   versions: PresetEntry[],
 ): PresetEntry[] {
-  const info = PRESET_FAMILIES[family] as PresetFamilyInfo;
-  const listed: readonly string[] = info.planOrder ?? [];
+  const listed: readonly string[] =
+    (PRESET_FAMILIES[family] as PresetFamilyInfo).planOrder ?? [];
   const plans: string[] = [...listed];
   for (const entry of versions) {
     const plan = entry.preset.planKey;
     if (plan && !plans.includes(plan)) plans.push(plan);
   }
-  const versionListed: readonly string[] = info.versionOrder ?? [];
-  const versionKeys: string[] = [...versionListed];
-  for (const entry of versions) {
-    const version = entry.preset.versionKey;
-    if (version && !versionKeys.includes(version)) versionKeys.push(version);
-  }
   const planRank = (entry: PresetEntry) => {
     const plan = entry.preset.planKey;
     return plan ? plans.indexOf(plan) : plans.length;
-  };
-  const versionRank = (entry: PresetEntry) => {
-    const version = entry.preset.versionKey;
-    return version ? versionKeys.indexOf(version) : versionKeys.length;
   };
   const regionRank = (entry: PresetEntry) => {
     const region = entry.preset.regionKey;
     return region ? PRESET_REGION_KEYS.indexOf(region) : -1;
   };
   return [...versions].sort(
-    (a, b) =>
-      planRank(a) - planRank(b) ||
-      versionRank(a) - versionRank(b) ||
-      regionRank(a) - regionRank(b),
+    (a, b) => planRank(a) - planRank(b) || regionRank(a) - regionRank(b),
   );
-}
-
-/** 从厂商行进入表单时选中的默认预设：优先 family 配置的 defaultVersionKey，否则第一个 */
-export function defaultFamilyPreset(versions: PresetEntry[]): PresetEntry {
-  const family = versions[0]?.preset.family;
-  const defaultVersion = family
-    ? (PRESET_FAMILIES[family] as PresetFamilyInfo).defaultVersionKey
-    : undefined;
-  if (defaultVersion) {
-    const preferred = versions.find(
-      (entry) => entry.preset.versionKey === defaultVersion,
-    );
-    if (preferred) return preferred;
-  }
-  return versions[0];
 }
 
 export function familyDisplayName(family: PresetFamilyId, t: Translate) {
@@ -258,42 +227,27 @@ export function presetRegionLabel(
   return String(t(`providerPreset.region.${region}`));
 }
 
-export function presetVersionKeyLabel(
-  version: PresetVersionKey,
-  t: Translate,
-): string {
-  return String(t(`providerPreset.version.${version}`));
-}
-
-/** 版本标签「套餐 · 端点版本 · 地区」（「Coding subscription · V2」）；都没写的用域名 */
+/** 版本标签「套餐 · 地区」（「编程订阅 · 国内」）；两个都没写的用域名 */
 export function presetVersionLabel(entry: PresetEntry, t: Translate): string {
-  const { planKey, versionKey, regionKey } = entry.preset;
+  const { planKey, regionKey } = entry.preset;
   const parts = [
     planKey ? presetPlanLabel(planKey, t) : "",
-    versionKey ? presetVersionKeyLabel(versionKey, t) : "",
     regionKey ? presetRegionLabel(regionKey, t) : "",
   ].filter(Boolean);
   if (parts.length > 0) return parts.join(" · ");
   return presetDomain(entry.preset) || presetDisplayName(entry.preset, t);
 }
 
-export type PresetDimension = "plan" | "version" | "region";
-
-type PresetGridDimension =
-  | { key: "plan"; values: PresetPlanKey[] }
-  | { key: "version"; values: PresetVersionKey[] }
-  | { key: "region"; values: PresetRegionKey[] };
-
 /**
  * 第 2 步怎么选版本：
- * - `single`：版本只在一个维度（套餐 / 端点版本 / 地区）上不同，或都没写维度、
- *   用域名区分 → 一个分段控件，按钮只写变化的那一维（`dimension` 为 null 时写完整标签）；
- * - `grid`：两个及以上维度都在变，而且恰好构成完整网格 → 每个维度一行分段控件；
- * - `list`：其余（缺格子、标签重复等）→ 下拉，列出完整标签。
+ * - `single`：版本只在一个维度上不同（或都没写维度、用域名区分）→ 一个分段控件，
+ *   按钮只写变化的那一维（`dimension` 为 null 时写完整标签）；
+ * - `grid`：套餐和地区都在变，而且每个套餐 × 每个地区都正好有一个预设 → 套餐、地区各一个分段控件；
+ * - `list`：其余（两维都变但缺格子、标签重复等）→ 下拉，列出「套餐 · 地区」。
  */
 export type PresetVersionLayout =
-  | { kind: "single"; dimension: PresetDimension | null }
-  | { kind: "grid"; dimensions: PresetGridDimension[] }
+  | { kind: "single"; dimension: "plan" | "region" | null }
+  | { kind: "grid"; plans: PresetPlanKey[]; regions: PresetRegionKey[] }
   | { kind: "list" };
 
 function distinct<T>(values: T[]): T[] {
@@ -305,113 +259,53 @@ export function presetVersionLayout(
   versions: PresetEntry[],
 ): PresetVersionLayout {
   const planOf = versions.map((entry) => entry.preset.planKey);
-  const versionOf = versions.map((entry) => entry.preset.versionKey);
   const regionOf = versions.map((entry) => entry.preset.regionKey);
   const plans = distinct(planOf);
-  const versionKeys = distinct(versionOf).sort(
-    (a, b) =>
-      (a ? PRESET_VERSION_KEYS.indexOf(a) : -1) -
-      (b ? PRESET_VERSION_KEYS.indexOf(b) : -1),
-  );
-  const regions = distinct(regionOf).sort(
-    (a, b) =>
-      (a ? PRESET_REGION_KEYS.indexOf(a) : -1) -
-      (b ? PRESET_REGION_KEYS.indexOf(b) : -1),
-  );
+  const regions = distinct(regionOf);
   const unique = (values: unknown[]) =>
     distinct(values).length === versions.length;
 
-  const dimensions = [
-    { key: "plan" as const, values: plans },
-    { key: "version" as const, values: versionKeys },
-    { key: "region" as const, values: regions },
-  ].filter((dimension) => dimension.values.length > 1);
-
-  if (dimensions.length >= 2) {
-    if (dimensions.some((dimension) => dimension.values.includes(undefined))) {
-      return { kind: "list" };
-    }
-    const total = dimensions.reduce(
-      (count, dimension) => count * dimension.values.length,
-      1,
-    );
-    const cells = new Set(
-      versions.map((entry) =>
-        [
-          entry.preset.planKey,
-          entry.preset.versionKey,
-          entry.preset.regionKey,
-        ].join("|"),
-      ),
-    );
-    if (total !== versions.length || cells.size !== versions.length) {
-      return { kind: "list" };
-    }
+  if (plans.length > 1 && regions.length > 1) {
+    const complete =
+      !plans.includes(undefined) &&
+      !regions.includes(undefined) &&
+      plans.length * regions.length === versions.length &&
+      unique(planOf.map((plan, i) => `${plan}|${regionOf[i]}`));
+    if (!complete) return { kind: "list" };
     return {
       kind: "grid",
-      dimensions: dimensions as PresetGridDimension[],
+      plans: plans as PresetPlanKey[],
+      regions: [...(regions as PresetRegionKey[])].sort(
+        (a, b) => PRESET_REGION_KEYS.indexOf(a) - PRESET_REGION_KEYS.indexOf(b),
+      ),
     };
   }
-  if (dimensions.length === 1) {
-    const dimension = dimensions[0];
-    if (dimension.values.includes(undefined)) return { kind: "list" };
-    const values =
-      dimension.key === "plan"
-        ? planOf
-        : dimension.key === "version"
-          ? versionOf
-          : regionOf;
-    return unique(values)
-      ? { kind: "single", dimension: dimension.key }
+  if (plans.length > 1) {
+    return !plans.includes(undefined) && unique(planOf)
+      ? { kind: "single", dimension: "plan" }
       : { kind: "list" };
   }
-  // 各维度都没变化：靠域名区分（SudoCode）；连域名都一样就只能下拉
+  if (regions.length > 1) {
+    return !regions.includes(undefined) && unique(regionOf)
+      ? { kind: "single", dimension: "region" }
+      : { kind: "list" };
+  }
+  // 两维都没变化：靠域名区分（SudoCode）；连域名都一样就只能下拉
   return unique(versions.map((entry) => presetDomain(entry.preset)))
     ? { kind: "single", dimension: null }
     : { kind: "list" };
 }
 
-export function presetDimensionValue(
-  preset: PresetEntry["preset"],
-  dimension: PresetDimension,
-): string | undefined {
-  if (dimension === "plan") return preset.planKey;
-  if (dimension === "version") return preset.versionKey;
-  return preset.regionKey;
-}
-
-export function presetDimensionLabel(
-  dimension: PresetDimension | null,
-  t: Translate,
-): string {
-  if (dimension === "plan") return String(t("providerPreset.planLabel"));
-  if (dimension === "region") return String(t("providerPreset.regionLabel"));
-  return String(t("providerPreset.versionLabel"));
-}
-
-export function presetDimensionValueLabel(
-  dimension: PresetDimension,
-  value: string,
-  t: Translate,
-): string {
-  if (dimension === "plan") {
-    return presetPlanLabel(value as PresetPlanKey, t);
-  }
-  if (dimension === "version") {
-    return presetVersionKeyLabel(value as PresetVersionKey, t);
-  }
-  return presetRegionLabel(value as PresetRegionKey, t);
-}
-
 /** 分段控件按钮上的字：只写变化的那一维 */
 export function presetVersionShortLabel(
   entry: PresetEntry,
-  dimension: PresetDimension | null,
+  dimension: "plan" | "region" | null,
   t: Translate,
 ): string {
-  if (dimension) {
-    const value = presetDimensionValue(entry.preset, dimension);
-    if (value) return presetDimensionValueLabel(dimension, value, t);
+  const { planKey, regionKey } = entry.preset;
+  if (dimension === "plan" && planKey) return presetPlanLabel(planKey, t);
+  if (dimension === "region" && regionKey) {
+    return presetRegionLabel(regionKey, t);
   }
   return presetVersionLabel(entry, t);
 }

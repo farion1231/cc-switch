@@ -167,29 +167,6 @@ describe("OpenCode preset reasoning flags", () => {
     }
   });
 
-  it("ships V2 /inference endpoints and keeps V1 /zen as legacy versions", () => {
-    const v2 = opencodeProviderPresets.find((p) => p.name === "OpenCode Go");
-    const v1 = opencodeProviderPresets.find(
-      (p) => p.name === "OpenCode Go (V1)",
-    );
-    expect(v2).toMatchObject({
-      family: "opencode",
-      planKey: "coding",
-      versionKey: "v2",
-    });
-    expect(v2?.settingsConfig.options?.baseURL).toBe(
-      "https://opencode.ai/inference/go/openai/v1",
-    );
-    expect(v1).toMatchObject({
-      family: "opencode",
-      planKey: "coding",
-      versionKey: "v1",
-    });
-    expect(v1?.settingsConfig.options?.baseURL).toBe(
-      "https://opencode.ai/zen/go/v1",
-    );
-  });
-
   it("offers only OpenCode Go DeepSeek V4.1 Flash's low / high / max efforts", () => {
     const goFlash = opencodeProviderPresets.find(
       (p) => p.name === "OpenCode Go",

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -42,7 +42,6 @@ import {
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
   PRESET_GROUP_ORDER,
-  defaultFamilyPreset,
   familyDisplayName,
   groupPresetRows,
   loginAccountKey,
@@ -50,11 +49,10 @@ import {
   presetDisplayName,
   presetDomain,
   presetGroup,
-  presetDimensionLabel,
-  presetDimensionValue,
-  presetDimensionValueLabel,
   presetMatches,
   presetNeedsRouting,
+  presetPlanLabel,
+  presetRegionLabel,
   presetRowGroup,
   presetRowName,
   presetRowNeedsRouting,
@@ -65,7 +63,6 @@ import {
   sectionPresetRows,
   sortPresetRowsByName,
   sortPresetsByName,
-  type PresetDimension,
   type PresetGroup,
   type PresetRowItem,
 } from "./presetGroups";
@@ -397,9 +394,9 @@ function useFormEditedSince(
 }
 
 /**
- * 选版本（换版本 = 选同一家的另一个预设，表单按它重填）。版本按「套餐 × 端点版本 × 地区」
- * 摆：只有一维在变 → 一个分段控件；多维都变且成完整网格 → 每个维度一行分段控件
- * （切一维时其他维保持不变）；不成网格 → 下拉。见 presetVersionLayout。
+ * 选版本（换版本 = 选同一家的另一个预设，表单按它重填）。版本按「套餐 × 地区」两个维度摆：
+ * 只有一维在变 → 一个分段控件；两维都变且成完整网格 → 套餐、地区各一个分段控件
+ * （切一维时另一维保持不变）；不成网格 → 下拉。见 presetVersionLayout。
  * 用户已经手动改过表单时先确认（后果写在确认框里），没改过直接切。
  */
 function VersionSwitch({
@@ -416,14 +413,6 @@ function VersionSwitch({
   const edited = useFormEditedSince(ref, entry.id);
   const [pending, setPending] = useState<PresetEntry | null>(null);
   const layout = presetVersionLayout(versions);
-  // AWS Bedrock 的 AKSK / API Key 是认证方式，不叫套餐，沿用「Version」标签
-  const singleDimensionLabel =
-    layout.kind === "single"
-      ? layout.dimension === "plan" &&
-        (entry.preset.planKey === "aksk" || entry.preset.planKey === "apiKey")
-        ? t("providerPreset.versionLabel")
-        : presetDimensionLabel(layout.dimension, t)
-      : "";
 
   const request = (id: string) => {
     if (id === entry.id) return;
@@ -436,19 +425,14 @@ function VersionSwitch({
     }
   };
 
-  // 网格里切一维：其他维保持当前值
-  const requestDimension = (dimension: PresetDimension, value: string) => {
-    const otherDimensions: PresetDimension[] = (
-      ["plan", "version", "region"] as const
-    ).filter((item) => item !== dimension);
+  // 网格里切一维：另一维保持当前值
+  const requestCell = (
+    plan = entry.preset.planKey,
+    region = entry.preset.regionKey,
+  ) => {
     const next = versions.find(
       (version) =>
-        presetDimensionValue(version.preset, dimension) === value &&
-        otherDimensions.every(
-          (item) =>
-            presetDimensionValue(version.preset, item) ===
-            presetDimensionValue(entry.preset, item),
-        ),
+        version.preset.planKey === plan && version.preset.regionKey === region,
     );
     if (next) request(next.id);
   };
@@ -462,60 +446,51 @@ function VersionSwitch({
       className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2"
     >
       {layout.kind === "grid" ? (
-        layout.dimensions.map((dimension) => (
-          <Fragment key={dimension.key}>
-            <DimensionLabel>
-              {presetDimensionLabel(dimension.key, t)}
-            </DimensionLabel>
-            <SegmentedControl
-              aria-label={presetDimensionLabel(dimension.key, t)}
-              value={presetDimensionValue(entry.preset, dimension.key) ?? ""}
-              onValueChange={(value) => requestDimension(dimension.key, value)}
-              items={dimension.values.map((value) => ({
-                value,
-                label: presetDimensionValueLabel(dimension.key, value, t),
-                className: "h-[30px]",
-              }))}
-              className={cn(segmentClass, "justify-self-start")}
-            />
-          </Fragment>
-        ))
+        <>
+          <DimensionLabel>{t("providerPreset.planLabel")}</DimensionLabel>
+          <SegmentedControl
+            aria-label={t("providerPreset.planLabel")}
+            value={entry.preset.planKey ?? ""}
+            onValueChange={(plan) =>
+              requestCell(plan as typeof entry.preset.planKey)
+            }
+            items={layout.plans.map((plan) => ({
+              value: plan,
+              label: presetPlanLabel(plan, t),
+              className: "h-[30px]",
+            }))}
+            className={cn(segmentClass, "justify-self-start")}
+          />
+          <DimensionLabel>{t("providerPreset.regionLabel")}</DimensionLabel>
+          <SegmentedControl
+            aria-label={t("providerPreset.regionLabel")}
+            value={entry.preset.regionKey ?? ""}
+            onValueChange={(region) =>
+              requestCell(
+                entry.preset.planKey,
+                region as typeof entry.preset.regionKey,
+              )
+            }
+            items={layout.regions.map((region) => ({
+              value: region,
+              label: presetRegionLabel(region, t),
+              className: "h-[30px]",
+            }))}
+            className={cn(segmentClass, "justify-self-start")}
+          />
+        </>
       ) : layout.kind === "single" ? (
         <>
-          <DimensionLabel>{singleDimensionLabel}</DimensionLabel>
+          <DimensionLabel>{t("providerPreset.versionLabel")}</DimensionLabel>
           <SegmentedControl
-            aria-label={singleDimensionLabel}
-            value={
-              layout.dimension
-                ? (presetDimensionValue(entry.preset, layout.dimension) ?? "")
-                : entry.id
-            }
-            onValueChange={(value) => {
-              if (layout.dimension) {
-                requestDimension(layout.dimension, value);
-              } else {
-                request(value);
-              }
-            }}
-            items={
-              layout.dimension
-                ? versions.map((version) => ({
-                    value:
-                      presetDimensionValue(version.preset, layout.dimension!) ??
-                      version.id,
-                    label: presetVersionShortLabel(
-                      version,
-                      layout.dimension,
-                      t,
-                    ),
-                    className: "h-[30px]",
-                  }))
-                : versions.map((version) => ({
-                    value: version.id,
-                    label: presetVersionShortLabel(version, null, t),
-                    className: "h-[30px]",
-                  }))
-            }
+            aria-label={t("providerPreset.versionLabel")}
+            value={entry.id}
+            onValueChange={request}
+            items={versions.map((version) => ({
+              value: version.id,
+              label: presetVersionShortLabel(version, layout.dimension, t),
+              className: "h-[30px]",
+            }))}
             className={cn(segmentClass, "justify-self-start")}
           />
         </>
@@ -676,11 +651,8 @@ function PresetPicker({
   );
   const renderRow = ({ row, hits }: VisiblePresetRow) => {
     const first = row.versions[0];
-    // 搜索命中多个版本时也在命中项里优先选 family 默认版本（OpenCode 默认 V2）；
-    // 只命中 V1 时仍选中 V1。
-    const target = defaultFamilyPreset(
-      hits.length > 0 ? hits.map((index) => row.versions[index]) : row.versions,
-    );
+    // 搜索命中某个版本时选中那个版本，否则选第一个
+    const target = row.versions[hits[0] ?? 0];
     return (
       <PresetRow
         key={row.key}
@@ -869,10 +841,7 @@ function presetRowDetail(
 ): string {
   const first = row.versions[0];
   if (hits.length > 0) {
-    const matched = defaultFamilyPreset(
-      hits.map((index) => row.versions[index]),
-    );
-    const name = presetDisplayName(matched.preset, t);
+    const name = presetDisplayName(row.versions[hits[0]].preset, t);
     return hits.length > 1
       ? t("providerPreset.matchedVersions", {
           name,

@@ -79,19 +79,12 @@ const REQUEST_SEGMENTS = new Set(["responses", "messages"]);
 
 /**
  * 同一个接口的新旧地址（归一后的写法）。OpenCode 的 Zen / Go 在 models.dev
- * 里改成了 `/inference/...`（2026-10），预设和用户手里的仍是 `/zen/...`，两者
+ * 里改成了 `/inference/...`（2026-10），以前保存的卡片仍是 `/zen/...`，两者
  * 都能用、计费相同。
  */
 const ENDPOINT_ALIASES: Record<string, string> = {
-  // 旧 /zen 入口（V1 预设与存量配置）
   "opencode.ai/zen": "opencode.ai/inference/openai",
   "opencode.ai/zen/go": "opencode.ai/inference/go/openai",
-  // 官方 /inference 入口（V2 预设）：Anthropic 子路径与套餐根路径都对应
-  // models.dev 里的 OpenAI 条目
-  "opencode.ai/inference": "opencode.ai/inference/openai",
-  "opencode.ai/inference/anthropic": "opencode.ai/inference/openai",
-  "opencode.ai/inference/go": "opencode.ai/inference/go/openai",
-  "opencode.ai/inference/go/anthropic": "opencode.ai/inference/go/openai",
 };
 
 /**
