@@ -7132,6 +7132,138 @@ mod copilot_grok_responses_tests {
 }
 
 #[cfg(test)]
+mod gemini_stream_logging_tests {
+    use super::*;
+    use crate::database::Database;
+    use crate::provider::Provider;
+    use http_body_util::BodyExt;
+    use std::convert::Infallible;
+    use std::sync::{Arc, Mutex};
+
+    const THOUGHT: &str = r#"data: {"candidates":[{"content":{"role":"model","parts":[{"text":"checking","thought":true}]}}]}"#;
+    const USAGE: &str = r#"data: {"candidates":[],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2,"totalTokenCount":12}}"#;
+    const ERROR: &str =
+        r#"data: {"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Mock exhausted"}}"#;
+
+    /// 请求日志的一行：ID、状态码、输入 / 输出 Token、错误内容。
+    type Row = (String, u16, u32, u32, Option<String>);
+
+    /// 假上游按顺序回答 `replies`（都是 HTTP 200），每个回答请求一次；返回记下的请求日志。
+    async fn logged(app: AppType, replies: &[String]) -> Vec<Row> {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(
+            replies.to_vec(),
+        )));
+        let upstream = axum::Router::new().fallback(move || {
+            let reply: String = queue.lock().unwrap().pop_front().unwrap();
+            // 分块发，不带 Content-Length，和真实网关一样
+            let body =
+                axum::body::Body::from_stream(futures::stream::iter([Ok::<_, Infallible>(reply)]));
+            async move { ([(http::header::CONTENT_TYPE, "text/event-stream")], body) }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+
+        let state = ProxyState::for_test(Arc::new(Database::memory().unwrap()));
+        let provider = Provider::with_id(
+            "a".into(),
+            "A".into(),
+            json!({"env": {"GEMINI_API_KEY": "k", "GOOGLE_GEMINI_BASE_URL": format!("http://{addr}")},
+                "gateway": {"wireProtocol": "genai"}}),
+            None,
+        );
+        state.db.save_provider(&app, &provider).unwrap();
+        state.db.set_current_provider(&app, &provider.id).unwrap();
+        let mut config = state.db.get_proxy_config_for_app(&app).await.unwrap();
+        config.enabled = true;
+        state.db.update_proxy_config_for_app(config).await.unwrap();
+
+        let agy = app == AppType::Agy;
+        let prefix = if agy { "/agy" } else { "" };
+        let uri: axum::http::Uri =
+            format!("{prefix}/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse")
+                .parse()
+                .unwrap();
+        let body = json!({"contents": [], "labels": {"cascade_id": "s", "last_step_index": "0"}});
+        for (index, reply) in replies.iter().enumerate() {
+            let request = axum::http::Request::post(uri.clone())
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap();
+            let response = if agy {
+                handle_agy(State(state.clone()), uri.clone(), request).await
+            } else {
+                handle_gemini(State(state.clone()), uri.clone(), request).await
+            }
+            .unwrap();
+            // 外层状态和内容原样交给客户端
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(bytes, reply.as_bytes());
+            // 日志在后台写
+            for _ in 0..200 {
+                if rows(&state).len() > index {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
+        server.abort();
+        rows(&state)
+    }
+
+    fn rows(state: &ProxyState) -> Vec<Row> {
+        let conn = state.db.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT request_id, status_code, input_tokens, output_tokens, error_message
+                 FROM proxy_request_logs ORDER BY rowid",
+            )
+            .unwrap();
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })
+            .unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    }
+
+    /// #10960：HTTP 200 的流里报 429 时，Gemini CLI 也记成失败请求，不再是成功的 0 Token。
+    #[tokio::test]
+    async fn gemini_cli_logs_an_error_inside_a_200_stream_as_failed() {
+        let failed = format!("{THOUGHT}\n\n{ERROR}\n\n");
+        // 已经给了用量的仍记成功：会话导入按 Token 去重，只认成功的行
+        let billed = format!("{THOUGHT}\n\n{USAGE}\n\n{ERROR}\n\n");
+        let rows = logged(AppType::Gemini, &[failed, billed]).await;
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        let (_, status, input, output, error) = &rows[0];
+        assert_eq!((*status, *input, *output), (429, 0, 0));
+        assert_eq!(error.as_deref(), Some("HTTP 200 / SSE 429"));
+        let (_, status, input, output, error) = &rows[1];
+        assert_eq!((*status, *input, *output), (200, 10, 2));
+        assert_eq!(*error, None);
+    }
+
+    /// 上游在末尾事件后面少发一个空行，里面的用量和错误也要读得到。
+    #[tokio::test]
+    async fn an_unterminated_last_event_is_logged() {
+        for end in ["\n", ""] {
+            let rows = logged(AppType::Agy, &[format!("{THOUGHT}\n\n{USAGE}{end}")]).await;
+            assert_eq!(rows, [("agy:s:1".to_string(), 200, 10, 2, None)]);
+            let rows = logged(AppType::Agy, &[format!("{THOUGHT}\n\n{ERROR}{end}")]).await;
+            let error = Some("HTTP 200 / SSE 429".to_string());
+            assert_eq!(rows, [("agy:s:1".to_string(), 429, 0, 0, error)]);
+        }
+    }
+}
+
+#[cfg(test)]
 mod agy_model_list_tests {
     use super::*;
     use crate::database::Database;

@@ -775,22 +775,15 @@ pub(crate) fn create_usage_collector(
     let session_id = ctx.session_id.clone();
     let usage_request_id = ctx.usage_request_id.clone();
 
-    let agy_genai = app_type_str == "agy" && parser_config.app_type_str == "gemini";
-    let mut filter = parser_config.stream_event_filter;
-    if agy_genai {
-        // Gemini may send only {"error": ...} after the HTTP 200 headers.
-        filter = Some(|data| {
-            super::handler_config::gemini_stream_usage_event_filter(data)
-                || data.contains("\"error\"")
-        });
-    }
+    // Gemini may send only {"error": ...} after the HTTP 200 headers.
+    let gemini_protocol = parser_config.app_type_str == "gemini";
 
     Some(SseUsageCollector::new(
         start_time,
-        filter,
+        parser_config.stream_event_filter,
         move |events, first_token_ms| {
             let fast = super::usage::codex_pricing::stream_fast(&events, requested_fast);
-            let stream_error = if agy_genai {
+            let stream_error = if gemini_protocol {
                 events.iter().rev().find_map(|event| {
                     let code = event.pointer("/error/code")?.as_u64()?;
                     (400..=599).contains(&code).then_some(code as u16)
@@ -799,6 +792,10 @@ pub(crate) fn create_usage_collector(
                 None
             };
             let usage = stream_parser(&events).unwrap_or_default();
+            // Gemini CLI session logs are matched to proxy rows by tokens, and only to
+            // successful ones: a row with usage must stay a success or it is counted twice.
+            let stream_error =
+                stream_error.filter(|_| app_type_str == "agy" || !usage.has_billable_tokens());
             let model = model_extractor(&events, &fallback_model);
             let latency_ms = start_time.elapsed().as_millis() as u64;
             let state = state.clone();
@@ -1492,12 +1489,21 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                 }
                 None => {
                     // The shared SSE parser also accepts a final event without a
-                    // trailing blank line. Inspect this tail when rewriting models or
-                    // when a protocol callback is present; the ordinary passthrough
-                    // path stays lazy.
-                    if rewrite_active || terminal_hook.is_some() {
+                    // trailing blank line. Inspect this tail when rewriting models, when a
+                    // protocol callback is present, or when collecting usage (Gemini puts
+                    // usageMetadata in the last event); otherwise stay lazy.
+                    if rewrite_active || terminal_hook.is_some() || collector.is_some() {
                         let tail = sse.take_tail();
                         if !tail.trim().is_empty() {
+                            // The callback is handled below, so only feed the collector here.
+                            inspect_sse_event_block(
+                                tag,
+                                &tail,
+                                &collector,
+                                &mut None,
+                                &mut terminal_tracker,
+                            )
+                            .await;
                             if terminal_hook.is_some() {
                                 let tail_lines = super::sse::split_sse_lines(&tail);
                                 let event_name = tail_lines
