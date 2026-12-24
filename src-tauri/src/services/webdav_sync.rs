@@ -209,6 +209,39 @@ pub async fn fetch_remote_info(settings: &WebDavSyncSettings) -> Result<Option<V
     Ok(Some(payload))
 }
 
+/// Read v2 into isolated staging for v3 bootstrap without changing the live database.
+pub(crate) async fn read_legacy_snapshot(
+    settings: &WebDavSyncSettings,
+) -> Result<Option<super::webdav_merge::SyncSnapshot>, AppError> {
+    settings.validate()?;
+    let auth = auth_for(settings);
+    let Some(snapshot) = find_remote_snapshot(settings, &auth).await? else {
+        return Ok(None);
+    };
+    validate_manifest_compat(&snapshot.manifest, snapshot.layout)?;
+    validate_download_against_remote_encryption(
+        &snapshot.manifest,
+        settings.encryption_key.trim(),
+    )?;
+    let sql = download_and_verify(
+        settings,
+        &auth,
+        snapshot.layout,
+        REMOTE_DB_SQL,
+        &snapshot.manifest.artifacts,
+    )
+    .await?;
+    let skills = download_and_verify(
+        settings,
+        &auth,
+        snapshot.layout,
+        REMOTE_SKILLS_ZIP,
+        &snapshot.manifest.artifacts,
+    )
+    .await?;
+    super::webdav_merge::read_legacy_snapshot(&sql, &skills).map(Some)
+}
+
 // ─── Sync status persistence ─────────────────────────────────
 
 fn persist_sync_success(
