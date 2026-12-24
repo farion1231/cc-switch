@@ -418,39 +418,41 @@ pub struct RequestLogDetail {
 ///
 /// 不需要 provider_name 时（如 backfill）SELECT `NULL AS provider_name` 占位即可。
 fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<RequestLogDetail> {
-    Ok(with_legacy_pricing_tier(RequestLogDetail {
-        request_id: row.get(0)?,
-        provider_id: row.get(1)?,
-        provider_name: row.get(2)?,
-        app_type: row.get(3)?,
-        model: row.get(4)?,
-        request_model: row.get(5)?,
-        cost_multiplier: row
-            .get::<_, Option<String>>(6)?
-            .unwrap_or_else(|| "1".to_string()),
-        input_tokens: row.get::<_, i64>(7)? as u32,
-        output_tokens: row.get::<_, i64>(8)? as u32,
-        cache_read_tokens: row.get::<_, i64>(9)? as u32,
-        cache_creation_tokens: row.get::<_, i64>(10)? as u32,
-        input_cost_usd: row.get(11)?,
-        output_cost_usd: row.get(12)?,
-        cache_read_cost_usd: row.get(13)?,
-        cache_creation_cost_usd: row.get(14)?,
-        total_cost_usd: row.get(15)?,
-        is_streaming: row.get::<_, i64>(16)? != 0,
-        latency_ms: row.get::<_, i64>(17)? as u64,
-        first_token_ms: row.get::<_, Option<i64>>(18)?.map(|v| v as u64),
-        duration_ms: row.get::<_, Option<i64>>(19)?.map(|v| v as u64),
-        status_code: row.get::<_, i64>(20)? as u16,
-        error_message: row.get(21)?,
-        created_at: row.get(22)?,
-        data_source: row.get(23)?,
-        pricing_model: row.get(24)?,
-        input_token_semantics: row.get::<_, i64>(25)?,
-        fresh_input_tokens: row.get::<_, i64>(26)? as u32,
-        reasoning_effort: row.get(27)?,
-        pricing_tier: row.get(28)?,
-    }))
+    Ok(with_agy_model_effort(with_legacy_pricing_tier(
+        RequestLogDetail {
+            request_id: row.get(0)?,
+            provider_id: row.get(1)?,
+            provider_name: row.get(2)?,
+            app_type: row.get(3)?,
+            model: row.get(4)?,
+            request_model: row.get(5)?,
+            cost_multiplier: row
+                .get::<_, Option<String>>(6)?
+                .unwrap_or_else(|| "1".to_string()),
+            input_tokens: row.get::<_, i64>(7)? as u32,
+            output_tokens: row.get::<_, i64>(8)? as u32,
+            cache_read_tokens: row.get::<_, i64>(9)? as u32,
+            cache_creation_tokens: row.get::<_, i64>(10)? as u32,
+            input_cost_usd: row.get(11)?,
+            output_cost_usd: row.get(12)?,
+            cache_read_cost_usd: row.get(13)?,
+            cache_creation_cost_usd: row.get(14)?,
+            total_cost_usd: row.get(15)?,
+            is_streaming: row.get::<_, i64>(16)? != 0,
+            latency_ms: row.get::<_, i64>(17)? as u64,
+            first_token_ms: row.get::<_, Option<i64>>(18)?.map(|v| v as u64),
+            duration_ms: row.get::<_, Option<i64>>(19)?.map(|v| v as u64),
+            status_code: row.get::<_, i64>(20)? as u16,
+            error_message: row.get(21)?,
+            created_at: row.get(22)?,
+            data_source: row.get(23)?,
+            pricing_model: row.get(24)?,
+            input_token_semantics: row.get::<_, i64>(25)?,
+            fresh_input_tokens: row.get::<_, i64>(26)? as u32,
+            reasoning_effort: row.get(27)?,
+            pricing_tier: row.get(28)?,
+        },
+    )))
 }
 
 /// 重算费用时的 SELECT 列：同 [`row_to_request_log_detail`] 的顺序，不联查供应商。
@@ -480,6 +482,35 @@ fn with_legacy_pricing_tier(mut detail: RequestLogDetail) -> RequestLogDetail {
         .map(str::to_string);
     }
     detail
+}
+
+/// agy 不单独记思考强度，档位写在模型名里；没有记录时从名字里补出来，历史行也能显示。
+fn with_agy_model_effort(mut detail: RequestLogDetail) -> RequestLogDetail {
+    if detail.reasoning_effort.is_none() && detail.app_type == "agy" {
+        detail.reasoning_effort =
+            agy_model_effort(&detail.model, detail.request_model.as_deref()).map(str::to_string);
+    }
+    detail
+}
+
+/// `@档位` 是 CC Switch 发布的变体标记，只留在 `request_model` 里，任何模型都认。`-档位` 是 agy
+/// 自己的写法（`gemini-4-neon-high`），只认这几个系列：`devstral-medium` 这类是型号名本身。
+fn agy_model_effort(model: &str, request_model: Option<&str>) -> Option<&'static str> {
+    if let Some((_, level)) = request_model.and_then(crate::live::project::agy::split_effort_marker)
+    {
+        return Some(level);
+    }
+    let name = model.rsplit('/').next().unwrap_or(model);
+    if !["gemini-", "claude-", "gpt-"]
+        .iter()
+        .any(|family| name.starts_with(family))
+    {
+        return None;
+    }
+    REASONING_EFFORT_SUFFIXES
+        .iter()
+        .find(|suffix| name.ends_with(**suffix))
+        .map(|suffix| &suffix[1..])
 }
 
 /// SQL fragment: resolve provider_name with fallback for session-based entries.

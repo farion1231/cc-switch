@@ -5546,3 +5546,70 @@ fn preset_gateway_model_ids_resolve_to_seeded_pricing() -> Result<(), AppError> 
     );
     Ok(())
 }
+
+#[test]
+fn agy_effort_is_read_from_the_model_name() {
+    for (model, request_model, expected) in [
+        (
+            "gemini-4-neon-high",
+            Some("gemini-4-neon-high"),
+            Some("high"),
+        ),
+        // 编排模式：`request_model` 是模式名，档位在实际模型里
+        (
+            "gemini-helium-tiered-xhigh",
+            Some("Orchestrator (Carbon)"),
+            Some("xhigh"),
+        ),
+        (
+            "claude-opus-5-5-low",
+            Some("Claude Opus 5.5 (Low)"),
+            Some("low"),
+        ),
+        // CC Switch 发布的变体，新旧两种标记
+        ("deepseek-flash", Some("deepseek-flash@high"), Some("high")),
+        (
+            "kimi-k3.1-pro",
+            Some("ccs-kimi--kimi-k3.1-pro@effort-max"),
+            Some("max"),
+        ),
+        ("gemini-4-argon", Some("gemini-4-argon"), None),
+        // 后缀是型号名的一部分
+        ("devstral-medium", Some("devstral-medium"), None),
+        ("gpt-5.1-codex-max", Some("gpt-5.1-codex-max"), None),
+        ("unknown", None, None),
+    ] {
+        assert_eq!(agy_model_effort(model, request_model), expected, "{model}");
+    }
+}
+
+#[test]
+fn request_logs_fill_missing_effort_for_agy_only() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    {
+        let conn = lock_conn!(db.conn);
+        for (id, app, effort) in [
+            ("agy-missing", "agy", None),
+            ("agy-recorded", "agy", Some("low")),
+            ("gemini-missing", "gemini", None),
+        ] {
+            conn.execute(
+                "INSERT INTO proxy_request_logs
+                     (request_id, provider_id, app_type, model, request_model, input_tokens,
+                      latency_ms, status_code, created_at, reasoning_effort)
+                 VALUES (?1, 'p', ?2, 'gemini-4-neon-high', 'gemini-4-neon-high', 1, 1, 200, 1, ?3)",
+                rusqlite::params![id, app, effort],
+            )?;
+        }
+    }
+    let effort = |id: &str| -> Result<Option<String>, AppError> {
+        Ok(db
+            .get_request_detail(id)?
+            .expect("row exists")
+            .reasoning_effort)
+    };
+    assert_eq!(effort("agy-missing")?.as_deref(), Some("high"));
+    assert_eq!(effort("agy-recorded")?.as_deref(), Some("low"));
+    assert_eq!(effort("gemini-missing")?, None);
+    Ok(())
+}
