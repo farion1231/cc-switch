@@ -123,7 +123,21 @@ async fn synchronize_mode(
     let mut changed = false;
 
     for attempt in 0..MAX_ATTEMPTS {
-        let state = webdav_merge::load_state(db, &scope)?;
+        let mut state = webdav_merge::load_state(db, &scope)?;
+        if let Some(pending) = state
+            .pending
+            .as_ref()
+            .filter(|pending| pending.remote_committed)
+        {
+            let result =
+                webdav_merge::apply_transaction(db, &scope, &pending.id, resolution.as_ref())?;
+            if !result.conflicts.is_empty() {
+                return Ok(conflicts(result, applied));
+            }
+            applied = true;
+            resolution = None;
+            state = webdav_merge::load_state(db, &scope)?;
+        }
         let observed = read_head(settings, &auth).await?;
         if state.pending.is_none() && mode == Mode::Merge {
             if let Some((head, etag)) = observed.as_ref() {
@@ -163,7 +177,7 @@ async fn synchronize_mode(
                 let result =
                     webdav_merge::apply_transaction(db, &scope, &pending.id, resolution.as_ref())?;
                 if !result.conflicts.is_empty() {
-                    return Ok(conflicts(result));
+                    return Ok(conflicts(result, applied));
                 }
                 applied = true;
                 resolution = None;
@@ -227,7 +241,7 @@ async fn synchronize_mode(
             )?,
         };
         if !merged.conflicts.is_empty() {
-            return Ok(conflicts(merged));
+            return Ok(conflicts(merged, applied));
         }
         let target_document = if mode == Mode::Download {
             remote_snapshot.document.clone()
@@ -300,7 +314,7 @@ async fn synchronize_mode(
             webdav_merge::mark_remote_committed(db, &scope, &id)?;
             let result = webdav_merge::apply_transaction(db, &scope, &id, resolution.as_ref())?;
             if !result.conflicts.is_empty() {
-                return Ok(conflicts(result));
+                return Ok(conflicts(result, applied));
             }
             applied |= result.document != local.document;
             changed = true;
@@ -330,7 +344,7 @@ async fn synchronize_mode(
             resolution.as_ref(),
         )?;
         if !result.conflicts.is_empty() {
-            return Ok(conflicts(result));
+            return Ok(conflicts(result, applied));
         }
         applied |= result.document != local.document;
         persist_success(settings, &remote.head, Some(remote.etag));
@@ -347,8 +361,8 @@ async fn synchronize_mode(
     ))
 }
 
-fn conflicts(result: MergeResult) -> Value {
-    json!({ "status": "conflicts", "token": result.token, "conflicts": result.conflicts, "applied": false })
+fn conflicts(result: MergeResult, applied: bool) -> Value {
+    json!({ "status": "conflicts", "token": result.token, "conflicts": result.conflicts, "applied": applied })
 }
 
 fn empty_snapshot(local: &SyncSnapshot) -> Result<SyncSnapshot, AppError> {
