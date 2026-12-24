@@ -7,7 +7,7 @@ mod diagnostics;
 mod endpoint;
 mod headers;
 mod managed_auth;
-mod opencode;
+pub(crate) mod opencode;
 mod request_body;
 mod request_compression;
 mod response_check;

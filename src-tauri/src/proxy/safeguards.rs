@@ -407,6 +407,52 @@ fn classifier_provider_with_api_format(
     Ok(effective)
 }
 
+/// 分类器直连上游时需要额外补上的请求头。
+///
+/// OpenCode Go 网关要求客户端带 `User-Agent` 和 `x-opencode-session`（缺少后者会返回
+/// `400 MissingSessionID`）；主转发链路在 forwarder 里补齐，分类器是独立请求，需要同样补上。
+fn classifier_gateway_headers(
+    provider: &Provider,
+    url: &str,
+    body: &Value,
+) -> Vec<(&'static str, String)> {
+    use crate::proxy::forwarder::opencode;
+    let mut headers = Vec::new();
+    let upstream_host = url
+        .parse::<http::Uri>()
+        .ok()
+        .and_then(|uri| uri.authority().map(|authority| authority.to_string()));
+    let is_opencode = opencode::is_opencode_upstream(upstream_host.as_deref());
+
+    let custom_user_agent = provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.custom_user_agent_header().ok().flatten());
+    if let Some(value) = custom_user_agent {
+        if let Ok(value) = value.to_str() {
+            headers.push(("user-agent", value.to_string()));
+        }
+    } else if is_opencode {
+        headers.push((
+            "user-agent",
+            concat!("cc-switch/", env!("CARGO_PKG_VERSION")).to_string(),
+        ));
+    }
+
+    if is_opencode {
+        let fingerprint = opencode::conversation_fingerprint(body);
+        if let Some(session) = opencode::pick_opencode_session(
+            None,
+            None,
+            fingerprint.as_deref(),
+            "ccsw-safeguards-classifier",
+        ) {
+            headers.push(("x-opencode-session", session));
+        }
+    }
+    headers
+}
+
 async fn classify(
     config: &SafeguardsClassifierSettings,
     provider: &Provider,
@@ -491,6 +537,9 @@ async fn classify(
         http_request = http_request.header("anthropic-version", "2023-06-01");
     }
     http_request = http_request.header("accept", "application/json");
+    for (name, value) in classifier_gateway_headers(&provider, &url, &body) {
+        http_request = http_request.header(name, value);
+    }
 
     let timeout_secs = config
         .timeout_secs
@@ -1022,6 +1071,49 @@ mod tests {
         assert_eq!(get_claude_api_format(&fallback), "anthropic");
 
         assert!(classifier_provider_with_api_format(&provider, Some("gemini_native")).is_err());
+    }
+
+    #[test]
+    fn classifier_adds_opencode_gateway_headers() {
+        use crate::provider::ProviderMeta;
+
+        let provider = Provider::with_id(
+            "provider-1".to_string(),
+            "Provider 1".to_string(),
+            json!({ "env": { "ANTHROPIC_BASE_URL": "https://opencode.ai/zen/go" } }),
+            None,
+        );
+        let body = json!({
+            "model": "deepseek-v4.1-flash",
+            "system": "classify",
+            "messages": [{ "role": "user", "content": "review" }],
+        });
+
+        let headers =
+            classifier_gateway_headers(&provider, "https://opencode.ai/zen/go/v1/messages", &body);
+        assert!(headers.iter().any(|(name, value)| {
+            *name == "user-agent" && *value == concat!("cc-switch/", env!("CARGO_PKG_VERSION"))
+        }));
+        assert!(headers.iter().any(|(name, value)| {
+            *name == "x-opencode-session" && value.starts_with("ccsw-") && value.len() > 5
+        }));
+
+        let other = classifier_gateway_headers(&provider, "https://example.com/v1/messages", &body);
+        assert!(other.is_empty());
+
+        let mut custom = provider.clone();
+        custom.meta = Some(ProviderMeta {
+            custom_user_agent: Some("MyClient/1.0".to_string()),
+            ..Default::default()
+        });
+        let headers =
+            classifier_gateway_headers(&custom, "https://opencode.ai/zen/go/v1/messages", &body);
+        assert!(headers
+            .iter()
+            .any(|(name, value)| *name == "user-agent" && value == "MyClient/1.0"));
+        assert!(headers
+            .iter()
+            .any(|(name, _)| *name == "x-opencode-session"));
     }
 
     #[test]
