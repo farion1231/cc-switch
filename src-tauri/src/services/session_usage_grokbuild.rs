@@ -6,8 +6,16 @@
 //!
 //! ## 数据流
 //! ```text
-//! updates.jsonl（逐轮 turn_completed） → 沉降窗/接管守卫 → 费用计算 → proxy_request_logs
+//! 1.x: updates.jsonl（逐轮 turn_completed） → 沉降窗/接管守卫 → 费用计算 → proxy_request_logs
+//! 2.0: agent-host/sessions/<id>/usage.json（逐轮 turns[]） → 沉降窗/接管守卫 → 费用计算 → proxy_request_logs
 //! ```
+//!
+//! ## Grok Build 2.0（unified / agent-host）
+//! 2.0 把会话改存 `~/.grok/agent-host{,-daemon}/sessions/<uuid>/usage.json`（官方结构化逐轮用量，
+//! 字段口径与 1.x 的 `turn_completed` 相同：`inputTokens` 含 `cachedReadTokens`，可选
+//! `costUsdTicks`/`costIsPartial`）。两路数据源共用同一幂等键前缀（`grok_session:`）、
+//! 沉降窗、接管守卫与费用计算；会话目录带 `grok-imported-*` 标记或 `meta.json` 的 `origin`
+//! 非原生来源（旧版 Grok Build / Cursor CLI 导入副本）时跳过，避免与旧导入器双算。
 //!
 //! ## 事件口径（2026-07-23 单进程双 prompt 实测 + CLI 二进制逆向双重确证）
 //! - `sessionUpdate == "turn_completed"` 事件的 usage 是【该 user prompt 一轮
@@ -37,13 +45,15 @@ use crate::error::AppError;
 use crate::proxy::usage::calculator::CostCalculator;
 use crate::proxy::usage::parser::TokenUsage;
 use crate::services::session_usage::{
-    metadata_modified_nanos, update_byte_sync_state, SessionSyncResult,
+    metadata_modified_nanos, update_byte_sync_state, update_sync_state, SessionSyncResult,
 };
 use crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_TOTAL;
 use crate::services::usage_stats::{
     find_model_pricing, has_recent_grokbuild_proxy_activity, SESSION_PROXY_DEDUP_WINDOW_SECONDS,
 };
 use rust_decimal::Decimal;
+use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -101,7 +111,7 @@ struct GrokUsageEvent {
     per_model: Vec<(String, GrokCounters)>,
 }
 
-/// 同步 Grok Build 使用数据（从 updates.jsonl 会话日志）
+/// 同步 Grok Build 使用数据（1.x 的 updates.jsonl 会话日志 + 2.0 的 usage.json）
 pub(crate) fn sync_grokbuild_usage(
     db: &Database,
     cursors: &crate::services::session_usage::SyncCursors,
@@ -118,6 +128,21 @@ pub(crate) fn sync_grokbuild_usage(
             Ok(file_result) => result.merge(file_result),
             Err(e) => {
                 let msg = format!("Grok Build 会话文件解析失败 {}: {e}", file_path.display());
+                log::warn!("[GROK-SYNC] {msg}");
+                result.errors.push(msg);
+            }
+        }
+    }
+
+    let host_files = collect_host_usage_files();
+    for file_path in &host_files {
+        match sync_single_host_usage_file(db, file_path, cursors) {
+            Ok(file_result) => result.merge(file_result),
+            Err(e) => {
+                let msg = format!(
+                    "Grok Build 2.0 会话用量文件解析失败 {}: {e}",
+                    file_path.display()
+                );
                 log::warn!("[GROK-SYNC] {msg}");
                 result.errors.push(msg);
             }
@@ -144,6 +169,332 @@ fn collect_grok_updates_files() -> Vec<PathBuf> {
         collect_files_named(&root, "updates.jsonl", &mut files, 0);
     }
     files
+}
+
+/// 2.0（unified / agent-host）存储根目录名：CLI 用 `agent-host`，桌面版用 `agent-host-daemon`。
+const HOST_STORAGE_ROOTS: [&str; 2] = ["agent-host", "agent-host-daemon"];
+/// 2.0 会话用量文件上限。usage.json 只有逐轮计数，正常远小于此值；封顶防异常大文件。
+const MAX_HOST_USAGE_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// 收集 Grok Build 2.0 的 `usage.json`：`<grok home>/{agent-host,agent-host-daemon}/sessions/<id>/usage.json`
+fn collect_host_usage_files() -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for root in host_usage_roots() {
+        collect_host_usage_files_in(&root, &mut files);
+    }
+    files
+}
+
+fn host_usage_roots() -> Vec<PathBuf> {
+    let config_dir = crate::grok_config::get_grok_config_dir();
+    HOST_STORAGE_ROOTS
+        .iter()
+        .map(|name| config_dir.join(name).join("sessions"))
+        .collect()
+}
+
+/// 固定深度收集：`<sessions>/<session-id>/usage.json`。跳过 symlink（不跟随）。
+fn collect_host_usage_files_in(sessions_dir: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(sessions_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let session_dir = entry.path();
+        let metadata = entry.metadata();
+        if metadata.as_ref().map(|m| m.is_symlink()).unwrap_or(false) {
+            log::info!(
+                "[GROK-SYNC] 跳过符号链接会话目录（不跟随）: {}",
+                session_dir.display()
+            );
+            continue;
+        }
+        if !metadata.as_ref().map(|m| m.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let usage_path = session_dir.join("usage.json");
+        let Ok(usage_meta) = fs::symlink_metadata(&usage_path) else {
+            continue;
+        };
+        if usage_meta.file_type().is_symlink() || !usage_meta.is_file() {
+            continue;
+        }
+        if usage_meta.len() > MAX_HOST_USAGE_FILE_BYTES {
+            log::warn!(
+                "[GROK-SYNC] 跳过超过 {} 字节的 usage.json: {}",
+                MAX_HOST_USAGE_FILE_BYTES,
+                usage_path.display()
+            );
+            continue;
+        }
+        files.push(usage_path);
+    }
+}
+
+/// 2.0 `usage.json` 顶层结构（只解析用量需要的字段）。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HostUsageFile {
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    turns: Vec<HostUsageTurn>,
+}
+
+/// 单轮用量。字段与 1.x `turn_completed.usage.modelUsage` 口径相同：
+/// `inputTokens` 含 `cachedReadTokens`；`costUsdTicks`/`costIsPartial`/`apiDurationMs` 可选。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HostUsageTurn {
+    #[serde(default)]
+    turn_number: Option<u64>,
+    #[serde(default)]
+    turn_id: Option<String>,
+    #[serde(default)]
+    ended_at: Option<String>,
+    #[serde(default)]
+    input_tokens: u64,
+    #[serde(default)]
+    output_tokens: u64,
+    #[serde(default)]
+    cached_read_tokens: u64,
+    #[serde(default)]
+    model_calls: u64,
+    #[serde(default)]
+    api_duration_ms: u64,
+    #[serde(default)]
+    cost_usd_ticks: u64,
+    #[serde(default)]
+    cost_is_partial: Option<bool>,
+    #[serde(default)]
+    model_usage: BTreeMap<String, HostUsageModelCounters>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HostUsageModelCounters {
+    #[serde(default)]
+    input_tokens: u64,
+    #[serde(default)]
+    output_tokens: u64,
+    #[serde(default)]
+    cached_read_tokens: u64,
+    #[serde(default)]
+    model_calls: u64,
+    #[serde(default)]
+    api_duration_ms: u64,
+    #[serde(default)]
+    cost_usd_ticks: u64,
+    #[serde(default)]
+    cost_is_partial: Option<bool>,
+}
+
+/// `meta.json` 里 `origin` 为这些值时表示会话是从旧版 Grok Build / Cursor CLI 导入的副本，
+/// 用量已由旧 `updates.jsonl` 导入器记账。`migrated-from-renderer-cas` 是 2.0 自身旧格式的
+/// 迁移来源，旧导入器从未读过它，照常计入。
+const IMPORTED_HOST_ORIGINS: [&str; 3] = ["legacy-grok", "cursor-cli", "agent-host-registry"];
+
+/// 2.0 导入旧会话时在会话目录留下的时间标记文件（`grok-imported-created-at` 等）。
+/// 有标记即表示该会话由旧版 Grok Build / Cursor CLI 导入，用量已在旧 `updates.jsonl` 导入器记账。
+const HOST_IMPORT_MARKERS: [&str; 3] = [
+    "grok-imported-created-at",
+    "grok-imported-updated-at",
+    "grok-imported-model",
+];
+
+/// 会话是否由 2.0 从其他存储导入（旧版 Grok Build / Cursor CLI）。导入副本的用量已由
+/// 旧 `updates.jsonl` 导入器记账，跳过以免双算；两个信号任一命中即跳过：
+/// 同目录存在 `grok-imported-*` 标记文件，或 `meta.json` 的 `origin` 非原生来源。
+/// 两者都缺失按原生会话处理。
+fn host_session_is_imported(session_dir: &Path) -> bool {
+    if HOST_IMPORT_MARKERS
+        .iter()
+        .any(|marker| session_dir.join(marker).exists())
+    {
+        return true;
+    }
+    let Ok(raw) = fs::read(session_dir.join("meta.json")) else {
+        return false;
+    };
+    let Ok(meta) = serde_json::from_slice::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    meta.get("origin")
+        .and_then(|v| v.as_str())
+        .map(|origin| IMPORTED_HOST_ORIGINS.contains(&origin))
+        .unwrap_or(false)
+}
+
+/// 2.0 的思考强度存同目录 `grok-session-effort`（两行：`<model>\n<effort>`），只在新轮次导入时读取。
+fn host_session_reasoning_effort(session_dir: &Path) -> Option<String> {
+    let text = fs::read_to_string(session_dir.join("grok-session-effort")).ok()?;
+    let effort = text.lines().nth(1)?.trim().to_ascii_lowercase();
+    (!effort.is_empty()).then_some(effort)
+}
+
+/// 解析 2.0 `usage.json` 为逐轮用量事件（字段口径与 1.x `turn_completed` 相同）
+fn parse_host_usage_events(
+    session_id: &str,
+    content: &str,
+) -> Result<Vec<(String, GrokUsageEvent)>, AppError> {
+    let file: HostUsageFile = serde_json::from_str(content)
+        .map_err(|e| AppError::Config(format!("usage.json 解析失败: {e}")))?;
+    let session_id = file
+        .session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(session_id);
+    let mut events = Vec::new();
+    for turn in file.turns {
+        let Some(created_at) = turn
+            .ended_at
+            .as_deref()
+            .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
+            .map(|dt| dt.timestamp())
+        else {
+            continue;
+        };
+        let mut per_model: Vec<(String, GrokCounters)> = turn
+            .model_usage
+            .iter()
+            .map(|(model, counters)| {
+                (
+                    model.clone(),
+                    GrokCounters {
+                        input: counters.input_tokens,
+                        output: counters.output_tokens,
+                        cached: counters.cached_read_tokens,
+                        api_ms: counters.api_duration_ms,
+                        model_calls: counters.model_calls,
+                        cost_ticks: counters.cost_usd_ticks,
+                        cost_partial: counters.cost_is_partial.unwrap_or(false),
+                    },
+                )
+            })
+            .collect();
+        if per_model.is_empty() {
+            per_model.push((
+                "unknown".to_string(),
+                GrokCounters {
+                    input: turn.input_tokens,
+                    output: turn.output_tokens,
+                    cached: turn.cached_read_tokens,
+                    api_ms: turn.api_duration_ms,
+                    model_calls: turn.model_calls,
+                    cost_ticks: turn.cost_usd_ticks,
+                    cost_partial: turn.cost_is_partial.unwrap_or(false),
+                },
+            ));
+        }
+        per_model.retain(|(_, counters)| !counters.is_zero());
+        if per_model.is_empty() {
+            continue;
+        }
+        per_model.sort_by(|a, b| a.0.cmp(&b.0));
+        let turn_key = turn
+            .turn_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("turn{}", turn.turn_number.unwrap_or(0)));
+        events.push((
+            session_id.to_string(),
+            GrokUsageEvent {
+                created_at,
+                prompt_id: turn_key,
+                cost_is_partial: turn.cost_is_partial.unwrap_or(false),
+                per_model,
+            },
+        ));
+    }
+    Ok(events)
+}
+
+/// 同步单个 2.0 `usage.json`。使用 mtime 游标：文件被整体重写，mtime 变化即重读，
+/// 逐轮 UPSERT 保证幂等。
+fn sync_single_host_usage_file(
+    db: &Database,
+    file_path: &Path,
+    cursors: &std::collections::HashMap<String, crate::services::session_usage::SyncCursor>,
+) -> Result<SessionSyncResult, AppError> {
+    let file_path_str = file_path.to_string_lossy().to_string();
+    let metadata = fs::metadata(file_path)
+        .map_err(|e| AppError::Config(format!("无法读取文件元数据: {e}")))?;
+    let file_modified = metadata_modified_nanos(&metadata);
+    let cursor = cursors.get(&file_path_str);
+    if cursor.is_some_and(|c| file_modified <= c.last_modified) {
+        return Ok(SessionSyncResult::default());
+    }
+
+    let session_dir = file_path.parent().unwrap_or(file_path);
+    if host_session_is_imported(session_dir) {
+        // 导入副本：用量挂在原存储的 session id 下由旧导入器记账，这里只推进游标
+        update_sync_state(db, &file_path_str, file_modified, 0)?;
+        return Ok(SessionSyncResult::default());
+    }
+
+    let content = fs::read_to_string(file_path)
+        .map_err(|e| AppError::Config(format!("无法读取 usage.json: {e}")))?;
+    let session_dir_name = session_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("unknown");
+    let events = parse_host_usage_events(session_dir_name, &content)?;
+    let reasoning_effort = host_session_reasoning_effort(session_dir);
+
+    let mut result = SessionSyncResult {
+        files_scanned: 1,
+        ..Default::default()
+    };
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let mut deferred = false;
+    for (session_id, event) in &events {
+        // 沉降窗：有未沉降的轮次时本轮不推进游标、整文件下轮重读（未沉降轮不导入，
+        // 已沉降轮 UPSERT 无变化计入 skipped）
+        if now.saturating_sub(event.created_at) < SETTLE_WINDOW_SECONDS {
+            deferred = true;
+            continue;
+        }
+        let takeover_active = {
+            let conn = lock_conn!(db.conn);
+            has_recent_grokbuild_proxy_activity(&conn, event.created_at)?
+        };
+        for (model, turn) in &event.per_model {
+            if takeover_active {
+                result.skipped += 1;
+                continue;
+            }
+            let request_id = format!("grok_session:{session_id}:{}:{model}", event.prompt_id);
+            match insert_grok_session_entry(
+                db,
+                &request_id,
+                turn,
+                event.cost_is_partial || turn.cost_partial,
+                model,
+                reasoning_effort.as_deref(),
+                session_id,
+                event.created_at,
+            ) {
+                Ok(true) => result.imported += 1,
+                Ok(false) => result.skipped += 1,
+                Err(e) => {
+                    log::warn!("[GROK-SYNC] 插入失败 ({request_id}): {e}");
+                    result.skipped += 1;
+                }
+            }
+        }
+    }
+
+    if deferred {
+        result.deferred_files += 1;
+    } else {
+        update_sync_state(db, &file_path_str, file_modified, 0)?;
+    }
+    Ok(result)
 }
 
 /// 单行上限。turn_completed 用量事件只有几 KiB；超限的是工具结果/正文
@@ -1771,5 +2122,517 @@ mod tests {
             1,
             "only the real updates.jsonl should be collected; symlink cycle must not crash"
         );
+    }
+
+    // ---- Grok Build 2.0 (agent-host) usage.json ----
+
+    fn host_usage_json(session_id: &str, turns: &[(&str, i64, &str, u64, u64, u64)]) -> String {
+        // turns: (turn_id, epoch, model, input, output, cached)
+        let turn_objs: Vec<String> = turns
+            .iter()
+            .enumerate()
+            .map(|(idx, (turn_id, epoch, model, input, output, cached))| {
+                let ended = epoch_to_rfc3339(*epoch);
+                format!(
+                    r#"{{"turnNumber":{},"turnId":"{turn_id}","endedAt":"{ended}","inputTokens":{input},"outputTokens":{output},"cachedReadTokens":{cached},"cacheCreationTokens":0,"reasoningTokens":0,"totalTokens":{},"modelCalls":1,"turnCount":1,"primaryModelId":"{model}","modelUsage":{{"{model}":{{"inputTokens":{input},"outputTokens":{output},"cachedReadTokens":{cached},"cacheCreationTokens":0,"reasoningTokens":0,"totalTokens":{},"modelCalls":1}}}}}}"#,
+                    idx + 1,
+                    input + output,
+                    input + output
+                )
+            })
+            .collect();
+        format!(
+            r#"{{"sessionId":"{session_id}","updatedAt":"{}","session":{{"inputTokens":0,"outputTokens":0,"cachedReadTokens":0,"modelCalls":1,"turnCount":{},"modelUsage":{{}}}},"turns":[{}]}}"#,
+            epoch_to_rfc3339(OLD_EPOCH),
+            turns.len(),
+            turn_objs.join(",")
+        )
+    }
+
+    /// 写 `<root>/sessions/<session_id>/usage.json`，返回 usage.json 路径
+    fn write_host_usage_file(root: &Path, session_id: &str, content: &str) -> PathBuf {
+        let session_dir = root.join("sessions").join(session_id);
+        std::fs::create_dir_all(&session_dir).expect("create host session dir");
+        let path = session_dir.join("usage.json");
+        std::fs::write(&path, content).expect("write usage.json");
+        path
+    }
+
+    #[test]
+    fn host_usage_json_imports_turns_with_total_semantics() -> Result<(), AppError> {
+        use std::str::FromStr;
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "019f6af2-18b0-7673-958e-d25be650e172";
+        let content = host_usage_json(
+            session_id,
+            &[
+                ("t1", OLD_EPOCH, "grok-4.5-build", 17294, 28, 11136),
+                ("t2", OLD_EPOCH + 60, "grok-4.5-build", 17347, 56, 17280),
+            ],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+
+        let result = sync_single_host_usage_file(
+            &db,
+            &path,
+            &crate::services::session_usage::load_sync_cursors(&db).unwrap(),
+        )?;
+        assert_eq!(result.imported, 2);
+        assert_eq!(result.files_scanned, 1);
+
+        let rows = query_rows(&db)?;
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].1, rows[0].2, rows[0].3), (17294, 28, 11136));
+        assert_eq!((rows[1].1, rows[1].2, rows[1].3), (17347, 56, 17280));
+        assert!(rows.iter().all(|r| r.4 == INPUT_TOKEN_SEMANTICS_TOTAL));
+        assert!(rows[0].0.ends_with(":t1:grok-4.5-build"));
+        assert!(rows[1].0.ends_with(":t2:grok-4.5-build"));
+
+        // 本地定价复算（grok-4.5-build 2/6/0.30）：input=(in-cached)×2/1M + cached×0.30/1M + out×6/1M
+        let cost = query_costs(&db)?;
+        let expected1 = Decimal::from(158_248_000u64) / Decimal::from(10_000_000_000u64);
+        let expected2 = Decimal::from(56_540_000u64) / Decimal::from(10_000_000_000u64);
+        assert_eq!(Decimal::from_str(&cost[0].1).expect("decimal"), expected1);
+        assert_eq!(Decimal::from_str(&cost[1].1).expect("decimal"), expected2);
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_reported_ticks_override_local_pricing() -> Result<(), AppError> {
+        use std::str::FromStr;
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-ticks";
+        let content = format!(
+            r#"{{"sessionId":"{session_id}","turns":[{{"turnNumber":1,"turnId":"t1","endedAt":"{ended}","inputTokens":100,"outputTokens":10,"cachedReadTokens":0,"modelUsage":{{"grok-4.5-build":{{"inputTokens":100,"outputTokens":10,"cachedReadTokens":0,"modelCalls":1,"costUsdTicks":10000000000}}}}}}]}}"#,
+            ended = epoch_to_rfc3339(OLD_EPOCH)
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        assert_eq!(
+            sync_single_host_usage_file(
+                &db,
+                &path,
+                &crate::services::session_usage::load_sync_cursors(&db).unwrap()
+            )?
+            .imported,
+            1
+        );
+        let conn = lock_conn!(db.conn);
+        let (input_cost, total): (String, String) = conn.query_row(
+            "SELECT input_cost_usd, total_cost_usd FROM proxy_request_logs
+             WHERE data_source = 'grok_session'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        // 自报成本 $1.00 优先于本地定价（本地约 $0.00026）
+        assert_eq!(
+            Decimal::from_str(&total).expect("decimal"),
+            Decimal::ONE,
+            "total 以自报 costUsdTicks 为准"
+        );
+        assert_ne!(
+            Decimal::from_str(&input_cost).expect("decimal"),
+            Decimal::ZERO,
+            "分项仍由本地定价计算"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_unpriced_model_without_ticks_records_zero_cost() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-unpriced";
+        // 2.0.21 输出带 modelUsage、无 costUsdTicks（与真实样本一致）；用未 seed 的模型名验证无自报成本路径
+        let content = host_usage_json(
+            session_id,
+            &[("t1", OLD_EPOCH, "unpriced-local-alias-xyz", 100, 10, 0)],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        assert_eq!(
+            sync_single_host_usage_file(
+                &db,
+                &path,
+                &crate::services::session_usage::load_sync_cursors(&db).unwrap()
+            )?
+            .imported,
+            1
+        );
+        let rows = query_rows(&db)?;
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].0.ends_with(":t1:unpriced-local-alias-xyz"));
+        let conn = lock_conn!(db.conn);
+        let total: String = conn.query_row(
+            "SELECT total_cost_usd FROM proxy_request_logs WHERE data_source = 'grok_session'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(total, "0", "无定价且无自报成本时 token 照常入账、成本记 0");
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_skips_zero_turns_and_falls_back_without_model_usage() -> Result<(), AppError>
+    {
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-zero";
+        let content = format!(
+            r#"{{"sessionId":"{session_id}","turns":[
+                {{"turnNumber":1,"turnId":"z1","endedAt":"{ended}","inputTokens":0,"outputTokens":0,"cachedReadTokens":0}},
+                {{"turnNumber":2,"turnId":"t1","endedAt":"{ended}","inputTokens":100,"outputTokens":10,"cachedReadTokens":5}}
+            ]}}"#,
+            ended = epoch_to_rfc3339(OLD_EPOCH)
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        let result = sync_single_host_usage_file(
+            &db,
+            &path,
+            &crate::services::session_usage::load_sync_cursors(&db).unwrap(),
+        )?;
+        assert_eq!(result.imported, 1, "零用量 turn 不进库");
+        let rows = query_rows(&db)?;
+        assert_eq!(rows.len(), 1);
+        assert!(
+            rows[0].0.ends_with(":t1:unknown"),
+            "缺 modelUsage 回退 unknown"
+        );
+        assert_eq!((rows[0].1, rows[0].2, rows[0].3), (100, 10, 5));
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_mtime_cursor_short_circuits_unchanged_file() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-cursor";
+        let content = host_usage_json(
+            session_id,
+            &[("t1", OLD_EPOCH, "grok-4.5-build", 100, 10, 0)],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        assert_eq!(
+            sync_single_host_usage_file(
+                &db,
+                &path,
+                &crate::services::session_usage::load_sync_cursors(&db).unwrap()
+            )?
+            .imported,
+            1
+        );
+
+        let second = sync_single_host_usage_file(
+            &db,
+            &path,
+            &crate::services::session_usage::load_sync_cursors(&db).unwrap(),
+        )?;
+        assert_eq!(second.files_scanned, 0, "mtime 未变直接短路");
+        assert_eq!(second.imported + second.skipped, 0);
+
+        // mtime 变化但内容相同（重写）：重读靠 UPSERT 幂等，imported 为 0
+        let rewritten = host_usage_json(
+            session_id,
+            &[("t1", OLD_EPOCH, "grok-4.5-build", 100, 10, 0)],
+        );
+        std::fs::write(&path, rewritten).expect("rewrite");
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute(
+                "UPDATE session_log_sync SET last_modified = 0 WHERE file_path = ?1",
+                rusqlite::params![path.to_string_lossy().as_ref()],
+            )?;
+        }
+        let third = sync_single_host_usage_file(
+            &db,
+            &path,
+            &crate::services::session_usage::load_sync_cursors(&db).unwrap(),
+        )?;
+        assert_eq!(third.imported, 0);
+        assert_eq!(third.skipped, 1);
+        assert_eq!(query_rows(&db)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_mtime_change_imports_only_new_turn() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-grow";
+        let first = host_usage_json(
+            session_id,
+            &[("t1", OLD_EPOCH, "grok-4.5-build", 100, 10, 0)],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &first);
+        assert_eq!(
+            sync_single_host_usage_file(
+                &db,
+                &path,
+                &crate::services::session_usage::load_sync_cursors(&db).unwrap()
+            )?
+            .imported,
+            1
+        );
+
+        let second = host_usage_json(
+            session_id,
+            &[
+                ("t1", OLD_EPOCH, "grok-4.5-build", 100, 10, 0),
+                ("t2", OLD_EPOCH + 60, "grok-4.5-build", 200, 20, 0),
+            ],
+        );
+        std::fs::write(&path, second).expect("rewrite");
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute(
+                "UPDATE session_log_sync SET last_modified = 0 WHERE file_path = ?1",
+                rusqlite::params![path.to_string_lossy().as_ref()],
+            )?;
+        }
+        let result = sync_single_host_usage_file(
+            &db,
+            &path,
+            &crate::services::session_usage::load_sync_cursors(&db).unwrap(),
+        )?;
+        assert_eq!(result.imported, 1, "只补新轮次");
+        assert_eq!(result.skipped, 1, "旧轮 UPSERT 无变化");
+        assert_eq!(query_rows(&db)?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_defers_recent_turn_without_recording_cursor() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-settle";
+        let now = unix_now();
+        let content = host_usage_json(
+            session_id,
+            &[
+                ("t1", OLD_EPOCH, "grok-4.5-build", 100, 10, 0),
+                ("t2", now, "grok-4.5-build", 250, 30, 0),
+            ],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        let result = sync_single_host_usage_file(
+            &db,
+            &path,
+            &crate::services::session_usage::load_sync_cursors(&db).unwrap(),
+        )?;
+        assert_eq!(result.imported, 1, "已沉降轮照常导入");
+        assert_eq!(result.deferred_files, 1, "未沉降轮延后");
+        assert_eq!(query_rows(&db)?.len(), 1);
+        let (last_modified, _) = get_sync_state(&db, &path.to_string_lossy())?;
+        assert_eq!(last_modified, 0, "延后时不得记录同步状态");
+
+        // 沉降后（改写为旧时间）补入 t2
+        let settled = host_usage_json(
+            session_id,
+            &[
+                ("t1", OLD_EPOCH, "grok-4.5-build", 100, 10, 0),
+                ("t2", OLD_EPOCH + 120, "grok-4.5-build", 250, 30, 0),
+            ],
+        );
+        std::fs::write(&path, settled).expect("rewrite");
+        let rerun = sync_single_host_usage_file(
+            &db,
+            &path,
+            &crate::services::session_usage::load_sync_cursors(&db).unwrap(),
+        )?;
+        assert_eq!(rerun.imported, 1);
+        assert_eq!(rerun.deferred_files, 0);
+        assert_eq!(query_rows(&db)?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_takeover_guard_skips_turns_near_proxy_activity() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    total_cost_usd, latency_ms, status_code, created_at, data_source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                rusqlite::params![
+                    "grok-proxy-host",
+                    "some-provider",
+                    "grokbuild",
+                    "grok-4.5",
+                    "grok-4.5",
+                    999,
+                    88,
+                    0,
+                    0,
+                    "0.01",
+                    100,
+                    200,
+                    OLD_EPOCH + 30,
+                    "proxy"
+                ],
+            )?;
+        }
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-guard";
+        let content = host_usage_json(
+            session_id,
+            &[
+                ("t1", OLD_EPOCH, "grok-4.5-build", 100, 10, 0),
+                (
+                    "t2",
+                    OLD_EPOCH + SESSION_PROXY_DEDUP_WINDOW_SECONDS + 3600,
+                    "grok-4.5-build",
+                    250,
+                    30,
+                    0,
+                ),
+            ],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        let result = sync_single_host_usage_file(
+            &db,
+            &path,
+            &crate::services::session_usage::load_sync_cursors(&db).unwrap(),
+        )?;
+        assert_eq!(result.skipped, 1, "守卫跳过计入 skipped");
+        assert_eq!(result.imported, 1);
+        assert_eq!(query_rows(&db)?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_skips_imported_sessions() -> Result<(), AppError> {
+        for (label, marker, meta) in [
+            (
+                "legacy marker file",
+                Some("grok-imported-created-at"),
+                r#"{"origin":"host-native"}"#,
+            ),
+            ("legacy origin", None, r#"{"origin":"legacy-grok"}"#),
+            ("cursor-cli origin", None, r#"{"origin":"cursor-cli"}"#),
+            (
+                "registry origin",
+                None,
+                r#"{"origin":"agent-host-registry"}"#,
+            ),
+        ] {
+            let db = Database::memory()?;
+            let temp = tempdir().expect("tempdir");
+            let session_id = "sess-host-imported";
+            let content = host_usage_json(
+                session_id,
+                &[("t1", OLD_EPOCH, "grok-4.5-build", 100, 10, 0)],
+            );
+            let path = write_host_usage_file(temp.path(), session_id, &content);
+            let session_dir = path.parent().unwrap();
+            std::fs::write(session_dir.join("meta.json"), meta).expect("meta");
+            if let Some(marker) = marker {
+                std::fs::write(session_dir.join(marker), b"").expect("marker");
+            }
+            let result = sync_single_host_usage_file(
+                &db,
+                &path,
+                &crate::services::session_usage::load_sync_cursors(&db).unwrap(),
+            )?;
+            assert_eq!(result.imported, 0, "{label}: 导入副本不得入账");
+            assert!(
+                query_rows(&db)?.is_empty(),
+                "{label}: 导入副本不得写 proxy_request_logs"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_reads_reasoning_effort_from_session_file() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-effort";
+        let content = host_usage_json(
+            session_id,
+            &[("t1", OLD_EPOCH, "grok-4.5-build", 100, 10, 0)],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        std::fs::write(
+            path.parent().unwrap().join("grok-session-effort"),
+            "grok-4.5-build\nxhigh",
+        )
+        .expect("effort file");
+        assert_eq!(
+            sync_single_host_usage_file(
+                &db,
+                &path,
+                &crate::services::session_usage::load_sync_cursors(&db).unwrap()
+            )?
+            .imported,
+            1
+        );
+        let conn = lock_conn!(db.conn);
+        let effort: Option<String> = conn.query_row(
+            "SELECT reasoning_effort FROM proxy_request_logs
+             WHERE data_source = 'grok_session'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(effort.as_deref(), Some("xhigh"));
+        Ok(())
+    }
+
+    #[test]
+    fn collect_host_usage_files_finds_both_storage_layouts() {
+        let temp = tempdir().expect("tempdir");
+        for root_name in ["agent-host", "agent-host-daemon"] {
+            let root = temp.path().join(root_name);
+            write_host_usage_file(&root, "s1", &host_usage_json("s1", &[]));
+        }
+        let mut files = Vec::new();
+        for root_name in ["agent-host", "agent-host-daemon"] {
+            let sessions = temp.path().join(root_name).join("sessions");
+            collect_host_usage_files_in(&sessions, &mut files);
+        }
+        assert_eq!(files.len(), 2);
+        assert!(files.iter().all(|p| p.ends_with("usage.json")));
+    }
+
+    #[test]
+    fn host_usage_json_keeps_legacy_updates_import_working() -> Result<(), AppError> {
+        // 旧版 updates.jsonl 与新版 usage.json 并存：两路互不影响，旧链路仍按原逻辑导入。
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let lines = vec![usage_event_line(
+            OLD_EPOCH,
+            "p1",
+            &model_counters("grok-4.5-build", 100, 10, 0, 1),
+        )];
+        let legacy_path = write_session_file(temp.path(), "sess-legacy-coexist", &lines);
+        assert_eq!(
+            sync_single_grok_file(
+                &db,
+                &legacy_path,
+                &crate::services::session_usage::load_sync_cursors(&db).unwrap()
+            )?
+            .imported,
+            1
+        );
+
+        let session_id = "sess-host-coexist";
+        let content = host_usage_json(
+            session_id,
+            &[("t1", OLD_EPOCH, "grok-4.5-build", 200, 20, 0)],
+        );
+        let host_path = write_host_usage_file(temp.path(), session_id, &content);
+        assert_eq!(
+            sync_single_host_usage_file(
+                &db,
+                &host_path,
+                &crate::services::session_usage::load_sync_cursors(&db).unwrap()
+            )?
+            .imported,
+            1
+        );
+        assert_eq!(query_rows(&db)?.len(), 2);
+        Ok(())
     }
 }
