@@ -4,9 +4,9 @@ use serde_json::{json, Value};
 
 use crate::database::Database;
 use crate::error::AppError;
+pub(crate) use crate::services::sync_projection::run_post_import_sync;
 use crate::services::sync_protocol::run_with_sync_lock;
-use crate::services::{model_pricing, PromptService, ProviderService};
-use crate::settings::{self, WebDavSyncStatus};
+use crate::settings::WebDavSyncStatus;
 use crate::store::AppState;
 
 /// A remote sync backend (WebDAV or S3). Both backends' Tauri commands run
@@ -202,44 +202,6 @@ pub(crate) async fn sync_fetch_remote_info<B: SyncBackend>() -> Result<Value, St
     let settings = require_enabled_settings::<B>()?;
     let info = B::fetch_remote_info(&settings).await?;
     Ok(info.unwrap_or(json!({ "empty": true })))
-}
-
-pub(crate) fn run_post_import_sync(app_state: &AppState) -> Result<(), AppError> {
-    let mut failures = Vec::new();
-
-    if let Err(error) = ProviderService::sync_current_to_live(app_state) {
-        failures.push(format!("live configuration: {error}"));
-    }
-    if let Err(error) = PromptService::sync_all_to_live(app_state) {
-        failures.push(format!("prompts: {error}"));
-    }
-    if let Err(error) = model_pricing::sync_local_model_pricing(&app_state.db) {
-        failures.push(format!("model pricing: {error}"));
-    }
-    if let Err(error) = settings::reload_settings() {
-        failures.push(format!("settings cache: {error}"));
-    }
-
-    match app_state.db.get_log_config() {
-        Ok(log_config) => log::set_max_level(log_config.to_level_filter()),
-        Err(error) => {
-            log::set_max_level(log::LevelFilter::Info);
-            failures.push(format!("runtime log level: {error}"));
-        }
-    }
-    if let Err(error) = super::global_proxy::reload_global_proxy_from_db(&app_state.db) {
-        failures.push(format!("global proxy: {error}"));
-    }
-    app_state.usage_cache.invalidate_all();
-
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(AppError::Message(format!(
-            "部分导入后同步失败: {}",
-            failures.join("; ")
-        )))
-    }
 }
 
 fn post_sync_warning<E: std::fmt::Display>(err: E) -> String {

@@ -4,6 +4,8 @@ import type {
   WebDavSyncSettings,
   S3SyncSettings,
   RemoteSnapshotInfo,
+  WebDavConflictResolution,
+  WebDavMergeResult,
 } from "@/types";
 import type { AppId } from "./types";
 import type { AutoUpdateStatus, ReadyUpdate } from "@/lib/updater";
@@ -32,6 +34,7 @@ export interface CodexUnifyHistoryRestoreResult {
 
 export interface WebDavSyncResult {
   status: string;
+  warning?: string;
 }
 
 export type InstallMethod =
@@ -225,6 +228,12 @@ export const settingsApi = {
   },
 
   // ─── WebDAV sync ──────────────────────────────────────────
+
+  async webdavSynchronize(
+    resolution?: WebDavConflictResolution,
+  ): Promise<WebDavMergeResult> {
+    return await invoke("webdav_synchronize", { resolution });
+  },
 
   async webdavTestConnection(
     settings: WebDavSyncSettings,

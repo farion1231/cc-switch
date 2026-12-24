@@ -227,6 +227,7 @@ interface SyncStatusUpdatedPayload {
   source?: string;
   status?: string;
   error?: string;
+  applied?: boolean;
 }
 
 type OpenClawConfigTab = "env" | "tools" | "agents";
@@ -656,6 +657,14 @@ function App() {
     async (payload) => {
       const statusPayload = payload ?? {};
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
+      if (statusPayload.applied) await queryClient.invalidateQueries();
+      if (statusPayload.status === "conflicts") {
+        toast.warning(t("settings.webdavSync.conflicts.notice"));
+        return;
+      }
+      if (statusPayload.status === "success" && statusPayload.error) {
+        toast.warning(statusPayload.error);
+      }
       if (statusPayload.source !== "auto" || statusPayload.status !== "error") {
         return;
       }

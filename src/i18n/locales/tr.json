@@ -811,7 +811,7 @@
       "remoteRoot": "Uzak Kök Dizini",
       "profile": "Eşitleme profili adı",
       "autoSync": "Otomatik eşitleme",
-      "autoSyncHint": "Etkinleştirildiğinde, her veritabanı değişikliği otomatik bir WebDAV yüklemesini tetikler.",
+      "autoSyncHint": "Yerel değişikliklerden sonra iki yönlü eşitle ve uzak verilerle Skills dosyalarını her dakika denetle.",
       "encryptionKey": "Bulut Veri Şifreleme Anahtarı",
       "encryptionKeyHint": "Yüklemeden önce bulut eşitleme verilerini şifreler; devre dışı bırakmak için boş bırakın",
       "encryptionKeyPlaceholder": "Şifreleme anahtarını girin (isteğe bağlı)",
@@ -825,12 +825,12 @@
       "save": "Yapılandırmayı Kaydet",
       "saving": "Kaydediliyor...",
       "saveFailed": "Yapılandırma kaydedilemedi: {{error}}",
-      "upload": "Buluta Yükle",
+      "upload": "Uzak verilerin üzerine yaz",
       "uploading": "Yükleniyor...",
       "uploadSuccess": "WebDAV'ye yüklendi",
       "uploadFailed": "Yükleme başarısız oldu: {{error}}",
       "autoSyncFailedToast": "Otomatik eşitleme başarısız oldu: {{error}}",
-      "download": "Buluttan indir",
+      "download": "Yerel verilerin üzerine yaz",
       "downloading": "İndiriliyor...",
       "downloadSuccess": "WebDAV'den indirildi ve geri yüklendi",
       "downloadFailed": "İndirme başarısız oldu: {{error}}",
@@ -894,6 +894,19 @@
         "plaintextDowngradeWarning": "Uzak eşitleme verileri şu anda şifrelenmiş durumda ancak bu cihazda şifreleme anahtarı ayarlı değil. Şimdi yüklerseniz şifrelenmemiş düz metinle üzerine yazılacaktır.",
         "plaintextDowngradeCheckbox": "Riski anlıyorum ve şifrelenmiş uzak verilerin üzerine düz metinle yazmak istiyorum",
         "confirm": "Yüklemeyi Onayla"
+      },
+      "synchronize": "Şimdi eşitle",
+      "synchronizing": "Denetleniyor ve birleştiriliyor…",
+      "synchronizeSuccess": "Eşitleme tamamlandı",
+      "synchronizeFailed": "Eşitleme başarısız {{error}}",
+      "mergeHint": "Bağımsız yapılandırma ve Skills değişiklikleri otomatik birleştirilir. Üzerine yazma, ilgili verileri değiştirir.",
+      "conflicts": {
+        "title": "Eşitleme çakışmalarını çöz",
+        "description": "Her iki cihaz da aynı içeriği değiştirdi. Silmeler dahil her öğe için korunacak tarafın durumunu seçin. Diğer değişiklikler otomatik birleştirilir.",
+        "local": "Yereli koru",
+        "remote": "Uzağı koru",
+        "apply": "Seçimleri uygula ve eşitle",
+        "notice": "WebDAV eşitlemesinde çakışmalar var. Eşitleme ayarlarını açıp Şimdi eşitle seçeneğini kullanın."
       }
     },
     "syncType": {

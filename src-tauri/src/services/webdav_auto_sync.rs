@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::auto_sync::{self, AutoSyncBackend, AutoSyncState};
 use crate::database::Database;
 use crate::error::AppError;
-use crate::services::webdav_sync;
+use crate::services::webdav_sync_v3;
 use crate::settings::{self, WebDavSyncSettings, WebDavSyncStatus};
 
 pub(crate) struct WebDavAutoSync;
@@ -17,6 +17,7 @@ static STATE: AutoSyncState = AutoSyncState::new();
 impl AutoSyncBackend for WebDavAutoSync {
     type Settings = WebDavSyncSettings;
     const NAME: &'static str = "WebDAV";
+    const POLL_INTERVAL: Option<std::time::Duration> = Some(std::time::Duration::from_secs(60));
     const STATUS_EVENT: &'static str = "webdav-sync-status-updated";
 
     fn state() -> &'static AutoSyncState {
@@ -39,7 +40,7 @@ impl AutoSyncBackend for WebDavAutoSync {
         settings: &'a mut WebDavSyncSettings,
     ) -> impl Future<Output = Result<Value, AppError>> + Send + 'a {
         // Auto-sync never downgrades an encrypted remote snapshot to plaintext.
-        webdav_sync::upload(db, settings, false)
+        webdav_sync_v3::synchronize(db, settings, None)
     }
 }
 

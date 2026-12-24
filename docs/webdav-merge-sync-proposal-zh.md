@@ -1,6 +1,6 @@
 # WebDAV 双向合并同步方案
 
-日期为 2026-12-24。本文为设计建议，尚未修改同步实现。本文中的冲突策略、共享范围和轮询间隔均为建议默认值。
+日期为 2026-12-24。本文记录双向合并同步的设计依据与验收要求。使用方式见 [WebDAV 双向合并同步](webdav-merge-sync-zh.md)，具体实现与验证状态以实施记录为准。
 
 建议保留现有 WebDAV 存储、加密和 Skills 打包能力，引入共同基线驱动的三方合并、删除记录、不可变快照与条件提交。配置按业务实体合并，Skills 按文件合并。用户日常操作统一为“立即同步”，各设备自动接收与提交变更。
 
@@ -243,7 +243,7 @@ prepared -> remote_committed -> local_applied -> completed
 
 ## 14. 核对依据与本次验证边界
 
-项目源码已按第 2 节与第 11 节核对。本文只增加方案文档，未运行功能测试、未连接用户的 WebDAV、未执行迁移，也未修改实际同步配置。
+项目源码已按第 2 节与第 11 节核对。本节保留设计阶段的核对依据，实施阶段的测试结果另行记录。未连接用户的真实 WebDAV，也未修改用户的实际同步配置，目标服务兼容性和真实双设备验证不能由本地夹具测试替代。
 
 外部依据包括 floccus 官方指南及源码，以及 HTTP 条件请求规范。floccus 本地读取的源码对应提交 `087e33a130de986886f018e5b8b9e6be6274efe5`，该提交的 `package.json` 声明版本为 `5.15.0`。这里仅标识所核对源码，不声明该版本是最新发布版。
 
@@ -253,4 +253,4 @@ prepared -> remote_committed -> local_applied -> completed
 - floccus `src/lib/adapters/WebDav.ts`，核对锁文件、读取与合并后的文件提交。来源为 `https://github.com/floccusaddon/floccus/blob/087e33a130de986886f018e5b8b9e6be6274efe5/src/lib/adapters/WebDav.ts`。
 - RFC 9110 第 13.1.1、13.1.2 和 15.5.13 节，核对 `If-Match`、`If-None-Match` 与 `412 Precondition Failed`。来源为 `https://www.rfc-editor.org/rfc/rfc9110.html`。
 
-按 ask-matt 的定位，后续实施前应把共享范围、首次接入、冲突选择和目标服务的并发能力整理成规格，再切分实施工作。当前方案先以本文列出的建议默认值供评审。
+共享范围、首次接入、冲突选择和事务恢复的实施规格位于 `.scratch/webdav-merge/spec.md`，按 ask-matt 流程切分实现，并分别审查工程规范与需求覆盖。本文中的设计建议应结合实际验证记录阅读。

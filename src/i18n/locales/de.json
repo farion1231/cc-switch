@@ -811,7 +811,7 @@
       "remoteRoot": "Remote-Stammverzeichnis",
       "profile": "Name des Synchronisierungsprofils",
       "autoSync": "Automatische Synchronisierung",
-      "autoSyncHint": "Wenn aktiviert, löst jede Änderung an der Datenbank automatisch einen WebDAV-Upload aus.",
+      "autoSyncHint": "Nach lokalen Änderungen in beide Richtungen synchronisieren und jede Minute Remote-Daten und Skills-Dateien prüfen.",
       "encryptionKey": "Cloud-Daten-Verschlüsselungsschlüssel",
       "encryptionKeyHint": "Verschlüsselt synchronisierte Cloud-Daten vor dem Hochladen; leer lassen zum Deaktivieren",
       "encryptionKeyPlaceholder": "Verschlüsselungsschlüssel eingeben (optional)",
@@ -825,12 +825,12 @@
       "save": "Konfiguration speichern",
       "saving": "Wird gespeichert …",
       "saveFailed": "Konfiguration konnte nicht gespeichert werden: {{error}}",
-      "upload": "In die Cloud hochladen",
+      "upload": "Remote überschreiben",
       "uploading": "Wird hochgeladen …",
       "uploadSuccess": "Auf WebDAV hochgeladen",
       "uploadFailed": "Upload fehlgeschlagen: {{error}}",
       "autoSyncFailedToast": "Automatische Synchronisierung fehlgeschlagen: {{error}}",
-      "download": "Aus der Cloud herunterladen",
+      "download": "Lokal überschreiben",
       "downloading": "Wird heruntergeladen …",
       "downloadSuccess": "Von WebDAV heruntergeladen und wiederhergestellt",
       "downloadFailed": "Download fehlgeschlagen: {{error}}",
@@ -894,6 +894,19 @@
         "plaintextDowngradeWarning": "Die Remote-Synchronisierungsdaten sind derzeit verschlüsselt, aber auf diesem Gerät ist kein Verschlüsselungsschlüssel festgelegt. Ein Upload überschreibt sie mit unverschlüsseltem Klartext.",
         "plaintextDowngradeCheckbox": "Ich verstehe das Risiko und möchte die verschlüsselten Remote-Daten mit Klartext überschreiben",
         "confirm": "Upload bestätigen"
+      },
+      "synchronize": "Jetzt synchronisieren",
+      "synchronizing": "Prüfen und zusammenführen…",
+      "synchronizeSuccess": "Synchronisierung abgeschlossen",
+      "synchronizeFailed": "Synchronisierung fehlgeschlagen {{error}}",
+      "mergeHint": "Unabhängige Änderungen an Konfiguration und Skills werden automatisch zusammengeführt. Überschreiben ersetzt die jeweiligen Daten.",
+      "conflicts": {
+        "title": "Synchronisierungskonflikte lösen",
+        "description": "Beide Geräte haben denselben Inhalt geändert. Wählen Sie für jeden Eintrag den zu behaltenden Zustand, einschließlich Löschungen. Andere Änderungen werden automatisch zusammengeführt.",
+        "local": "Lokal behalten",
+        "remote": "Remote behalten",
+        "apply": "Auswahl anwenden und synchronisieren",
+        "notice": "WebDAV hat Synchronisierungskonflikte. Öffnen Sie die Synchronisierungseinstellungen und wählen Sie Jetzt synchronisieren."
       }
     },
     "syncType": {

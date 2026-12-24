@@ -4,7 +4,7 @@ use tauri::State;
 use crate::commands::sync_support::{self, SyncBackend};
 use crate::database::Database;
 use crate::error::AppError;
-use crate::services::{webdav_auto_sync, webdav_sync as webdav_sync_service};
+use crate::services::{webdav_auto_sync, webdav_sync_v3 as webdav_sync_service};
 use crate::settings::{self, WebDavSyncSettings, WebDavSyncStatus};
 use crate::store::AppState;
 
@@ -57,14 +57,58 @@ impl SyncBackend for WebDavBackend {
         settings: &mut WebDavSyncSettings,
         allow_plaintext_overwrite: bool,
     ) -> Result<Value, AppError> {
-        webdav_sync_service::upload(db, settings, allow_plaintext_overwrite).await
+        webdav_sync_service::overwrite_upload(db, settings, allow_plaintext_overwrite).await
     }
     async fn download(db: &Database, settings: &mut WebDavSyncSettings) -> Result<Value, AppError> {
-        webdav_sync_service::download(db, settings).await
+        webdav_sync_service::overwrite_download(db, settings).await
     }
     async fn fetch_remote_info(settings: &WebDavSyncSettings) -> Result<Option<Value>, AppError> {
         webdav_sync_service::fetch_remote_info(settings).await
     }
+}
+
+#[tauri::command]
+pub async fn webdav_synchronize(
+    state: State<'_, AppState>,
+    resolution: Option<Value>,
+) -> Result<Value, String> {
+    let app_state = state.inner().clone();
+    let resolution = resolution
+        .map(serde_json::from_value::<webdav_sync_service::ResolutionRequest>)
+        .transpose()
+        .map_err(|error| format!("Invalid conflict resolution: {error}"))?;
+    crate::services::sync_protocol::run_with_sync_lock(async {
+        let mut settings = settings::get_webdav_sync_settings()
+            .filter(|settings| settings.enabled)
+            .ok_or_else(|| AppError::Message("WebDAV sync is not enabled".to_string()))?;
+        let mut result = match webdav_sync_service::synchronize(
+            &app_state.db,
+            &mut settings,
+            resolution,
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(error) => {
+                settings.status.last_error = Some(error.to_string());
+                settings.status.last_error_source = Some("manual".to_string());
+                let _ = settings::update_webdav_sync_status(settings.status);
+                return Err(error);
+            }
+        };
+        if result.get("applied").and_then(Value::as_bool) == Some(true) {
+            let projection = tauri::async_runtime::spawn_blocking(move || {
+                sync_support::run_post_import_sync(&app_state)
+            })
+            .await
+            .map_err(|error| error.to_string());
+            let warning = sync_support::post_sync_warning_from_result(projection);
+            result = sync_support::attach_warning(result, warning);
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -98,8 +142,17 @@ pub async fn webdav_sync_save_settings(
 }
 
 #[tauri::command]
-pub async fn webdav_sync_clear_settings() -> Result<Value, String> {
-    sync_support::sync_clear_settings::<WebDavBackend>().await
+pub async fn webdav_sync_clear_settings(state: State<'_, AppState>) -> Result<Value, String> {
+    crate::services::sync_protocol::run_with_sync_lock(async {
+        if let Some(settings) = settings::get_webdav_sync_settings() {
+            let scope = webdav_sync_service::scope_key(&settings)?;
+            crate::services::webdav_merge::clear_state(&state.db, &scope)?;
+        }
+        settings::set_webdav_sync_settings(None)?;
+        Ok(serde_json::json!({ "success": true }))
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
