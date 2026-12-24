@@ -521,6 +521,42 @@ describe("RequestLogTable optional columns", () => {
     useRequestLogsMock.mockReset();
   });
 
+  it("distinguishes unreported Antigravity stream usage from zero cost", () => {
+    const id = "agy:s:1";
+    useRequestLogsMock.mockReturnValue({
+      data: {
+        data: [
+          {
+            ...base,
+            appType: "agy",
+            model: id,
+            requestId: id,
+            outputTokens: 0,
+            statusCode: 429,
+            latencyMs: 400,
+          },
+        ],
+        total: 1,
+        page: 0,
+        pageSize: 20,
+      },
+      isLoading: false,
+    });
+    render(
+      <RequestLogTable
+        range={{ preset: "today" }}
+        refreshIntervalMs={0}
+        columns={allColumns}
+      />,
+    );
+    screen.getByTitle(id).setAttribute("data-request", id);
+    const cell = cellsOf(id);
+    expect(cell("usage.cost")).toHaveTextContent("common.unknown");
+    expect(cell("usage.freshInput")).toHaveTextContent("—");
+    expect(cell("usage.outputTokens")).toHaveTextContent("—");
+    expect(cell("usage.statusCode")).toHaveTextContent("429");
+  });
+
   it("shows only the default columns unless told otherwise", () => {
     useRequestLogsMock.mockReturnValue({
       data: { data: [], total: 0, page: 0, pageSize: 20 },

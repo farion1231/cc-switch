@@ -110,6 +110,7 @@ pub struct UsageLogger<'a> {
     db: &'a Database,
     reasoning_effort: Option<&'a str>,
     fast: bool,
+    stream_error: Option<u16>,
 }
 
 impl<'a> UsageLogger<'a> {
@@ -118,6 +119,7 @@ impl<'a> UsageLogger<'a> {
             db,
             reasoning_effort: None,
             fast: false,
+            stream_error: None,
         }
     }
 
@@ -129,6 +131,11 @@ impl<'a> UsageLogger<'a> {
     /// 请求按 Codex Fast 档计费（上游回报或客户端请求的 service_tier）
     pub fn with_fast(mut self, fast: bool) -> Self {
         self.fast = fast;
+        self
+    }
+
+    pub(crate) fn with_stream_error(mut self, code: Option<u16>) -> Self {
+        self.stream_error = code;
         self
     }
 
@@ -164,6 +171,24 @@ impl<'a> UsageLogger<'a> {
             };
         let semantic = UsageSemantic::from_log(log, input_token_semantics);
         let existing = Self::load_existing_semantic(&conn, &log.request_id)?;
+
+        // agy may import counters before the stream callback. Enrich the row
+        // with proxy diagnostics without replacing real counters with zeros.
+        if log.app_type == "agy"
+            && log.is_streaming
+            && !log.usage.has_billable_tokens()
+            && matches!(&existing, Some((Some(source), _)) if source == "agy_session")
+        {
+            conn.execute(
+                "UPDATE proxy_request_logs SET provider_id=?2, latency_ms=?3, first_token_ms=COALESCE(?4,first_token_ms),
+                    status_code=?5, error_message=?6, reasoning_effort=?7
+                 WHERE request_id=?1 AND data_source='agy_session'",
+                rusqlite::params![log.request_id, log.provider_id, log.latency_ms, log.first_token_ms,
+                    log.status_code, log.error_message.as_deref().map(bound_error_message), self.reasoning_effort],
+            )?;
+            crate::usage_events::notify_log_recorded();
+            return Ok(());
+        }
 
         let (request_id, replace_session_log, collision) = match existing {
             None => (log.request_id.clone(), false, false),
@@ -438,8 +463,11 @@ impl<'a> UsageLogger<'a> {
             cost,
             latency_ms,
             first_token_ms,
-            status_code,
-            error_message: None,
+            // Preserve both numeric codes, never the arbitrary contents of an SSE frame.
+            status_code: self.stream_error.unwrap_or(status_code),
+            error_message: self
+                .stream_error
+                .map(|code| format!("HTTP {status_code} / SSE {code}")),
             session_id,
             provider_type,
             is_streaming,

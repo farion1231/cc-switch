@@ -333,6 +333,16 @@ export function hasUsageTokens(log: UsageCostLog): boolean {
   );
 }
 
+/** agy 的 Gemini 流可能在收到用量前中断。会话补齐计数前不把占位值显示成免费。 */
+export function isAgyUsagePending(log: RequestLog): boolean {
+  return (
+    log.appType === "agy" &&
+    log.isStreaming &&
+    log.requestId.startsWith("agy:") &&
+    !hasUsageTokens(log)
+  );
+}
+
 /**
  * 请求按哪一档计价。Codex 的两种加价：Fast 把整笔费用 ×2（已并进 costMultiplier），
  * 长上下文改的是单价（输入、缓存 ×2，输出 ×1.5），不进倍率。DeepSeek 的峰谷改的也是单价，
