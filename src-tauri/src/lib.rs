@@ -1469,6 +1469,7 @@ pub fn run() {
                     log::warn!("清理 Gemini 通用配置泄漏凭据失败: {e}");
                 }
 
+                migrate_legacy_safeguards_classifier(&state);
                 initialize_common_config_snippets(&state);
 
                 // 定下各应用的直连 / 代理模式（处理旧版遗留的接管状态），再把代理模式的
@@ -2266,6 +2267,55 @@ pub(crate) fn remove_tray_icon_before_exit(app_handle: &tauri::AppHandle) {
         } else {
             log::info!("已显式从系统托盘移除图标");
         }
+    }
+}
+
+/// v4.0.61 把 auto mode 分类器模型放在全局设置里（指定一家 Claude 供应商）；现在模型跟着
+/// 供应商走（`ProviderMeta.auto_mode_classifier_model`，在模型映射里配）。启动时把旧设置
+/// 搬进对应供应商的元数据，再清掉旧选择，保留超时等全局调参。找不到原供应商时保留旧配置，
+/// 兼容回退仍然生效。
+fn migrate_legacy_safeguards_classifier(state: &store::AppState) {
+    let Some(legacy) = crate::settings::legacy_safeguards_classifier() else {
+        return;
+    };
+    let provider_id = legacy.provider_id.trim().to_string();
+    let model = legacy.model.trim().to_string();
+    let mut provider = match state
+        .db
+        .get_provider_by_id(&provider_id, &crate::app_config::AppType::Claude)
+    {
+        Ok(Some(provider)) => provider,
+        Ok(None) => {
+            log::warn!("旧版 auto mode 分类器供应商 {provider_id} 不存在，保留旧设置作兼容回退");
+            return;
+        }
+        Err(e) => {
+            log::warn!("迁移旧版 auto mode 分类器设置失败（读取供应商 {provider_id}）: {e}");
+            return;
+        }
+    };
+    let already_configured = provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.auto_mode_classifier_model())
+        .is_some();
+    if !already_configured {
+        provider
+            .meta
+            .get_or_insert_with(Default::default)
+            .auto_mode_classifier_model = Some(model.clone());
+        if let Err(e) = state
+            .db
+            .save_provider(&crate::app_config::AppType::Claude, &provider)
+        {
+            log::warn!("迁移旧版 auto mode 分类器设置失败（保存供应商 {provider_id}）: {e}");
+            return;
+        }
+    }
+    if let Err(e) = crate::settings::clear_legacy_safeguards_classifier(&provider_id, &model) {
+        log::warn!("清理旧版 auto mode 分类器全局设置失败: {e}");
+    } else {
+        log::info!("已将旧版 auto mode 分类器模型迁移到 Claude 供应商 {provider_id}");
     }
 }
 

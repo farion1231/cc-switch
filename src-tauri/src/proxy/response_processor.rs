@@ -233,7 +233,7 @@ pub async fn handle_streaming(
             axum::body::Body::from_stream(super::safeguards::wrap_stream(
                 logged_stream,
                 safeguards_request,
-                state.clone(),
+                ctx.provider.clone(),
             ))
         } else {
             axum::body::Body::from_stream(logged_stream)
@@ -401,7 +401,7 @@ pub async fn handle_non_streaming(
             if let Ok(mut json_value) = serde_json::from_slice::<Value>(&body_bytes) {
                 if json_value.get("safeguard_results").is_none() {
                     super::safeguards::inject_into_message(
-                        state,
+                        &ctx.provider,
                         safeguards_request,
                         &mut json_value,
                     )

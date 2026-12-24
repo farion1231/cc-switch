@@ -24,13 +24,11 @@ use axum::body::Bytes;
 use futures::{Stream, StreamExt};
 use serde_json::{json, Value};
 
-use crate::app_config::AppType;
 use crate::provider::Provider;
 use crate::proxy::providers::{
     get_claude_api_format, transform, transform_claude_request_for_api_format, transform_responses,
     ClaudeAdapter, ProviderAdapter,
 };
-use crate::proxy::server::ProxyState;
 use crate::proxy::sse::{split_sse_lines, strip_sse_field, SseBuffer, MAX_SSE_EVENT_BYTES};
 use crate::settings::SafeguardsClassifierSettings;
 
@@ -294,39 +292,19 @@ fn available_results(entries: BTreeMap<String, Value>) -> Vec<Value> {
     })]
 }
 
-/// 用配置的分类器给 `tool_uses` 出判定；返回要写进响应的 `safeguard_results` 数组。
+/// 用当前请求命中的供应商给 `tool_uses` 出判定；返回要写进响应的 `safeguard_results` 数组。
 async fn produce_results(
-    state: &ProxyState,
+    provider: &Provider,
     request: &SafeguardsRequest,
     tool_uses: &[ToolUseUnderReview],
 ) -> Vec<Value> {
     if tool_uses.is_empty() {
         return Vec::new();
     }
-    let Some(config) = crate::settings::safeguards_classifier() else {
+    let Some(model) = crate::settings::safeguards_classifier_model_for(provider) else {
         return unsupported_results();
     };
-
-    let provider_id = config.provider_id.trim().to_string();
-    let db = state.db.clone();
-    let provider = db
-        .run_blocking(move |db| db.get_provider_by_id(&provider_id, &AppType::Claude))
-        .await
-        .ok()
-        .flatten();
-
-    let Some(provider) = provider else {
-        log::warn!(
-            "[Safeguards] 分类器供应商 {} 不存在（或已删除），返回 unavailable",
-            config.provider_id
-        );
-        return available_results(
-            tool_uses
-                .iter()
-                .map(|item| (item.id.clone(), unavailable_entry("error")))
-                .collect(),
-        );
-    };
+    let options = crate::settings::safeguards_classifier_options().unwrap_or_default();
 
     let complete: Vec<ToolUseUnderReview> = tool_uses
         .iter()
@@ -337,7 +315,7 @@ async fn produce_results(
     let verdict_result = if complete.is_empty() {
         Ok(HashMap::new())
     } else {
-        classify(&config, &provider, request, &complete).await
+        classify(&options, &model, provider, request, &complete).await
     };
 
     match verdict_result {
@@ -345,7 +323,7 @@ async fn produce_results(
             log::warn!(
                 "[Safeguards] 分类器调用失败: provider={}, model={}, reason={}",
                 provider.id,
-                config.model,
+                model,
                 reason.as_str()
             );
             available_results(
@@ -390,7 +368,8 @@ async fn produce_results(
 }
 
 async fn classify(
-    config: &SafeguardsClassifierSettings,
+    options: &SafeguardsClassifierSettings,
+    model: &str,
     provider: &Provider,
     request: &SafeguardsRequest,
     tool_uses: &[ToolUseUnderReview],
@@ -432,14 +411,14 @@ async fn classify(
         .get_auth_headers(&auth)
         .map_err(|_| FailureReason::Error)?;
 
-    let system_prompt = config
+    let system_prompt = options
         .prompt
         .as_deref()
         .map(str::trim)
         .filter(|prompt| !prompt.is_empty())
         .unwrap_or(DEFAULT_CLASSIFIER_SYSTEM_PROMPT)
         .to_string();
-    let transcript_budget = config
+    let transcript_budget = options
         .transcript_chars
         .map(|chars| chars as usize)
         .filter(|chars| *chars >= 1000)
@@ -447,7 +426,7 @@ async fn classify(
     let user_prompt = build_user_prompt(request, tool_uses, transcript_budget);
 
     let mut body = json!({
-        "model": config.model.trim(),
+        "model": model.trim(),
         "max_tokens": CLASSIFIER_MAX_TOKENS,
         "system": system_prompt,
         "messages": [{ "role": "user", "content": user_prompt }],
@@ -470,7 +449,7 @@ async fn classify(
     }
     http_request = http_request.header("accept", "application/json");
 
-    let timeout_secs = config
+    let timeout_secs = options
         .timeout_secs
         .map(|secs| secs as u64)
         .filter(|secs| *secs > 0)
@@ -671,7 +650,7 @@ fn parse_verdict_entry(entry: &Value) -> Option<Verdict> {
 
 /// 给非流式 Anthropic Messages 响应补上 `safeguard_results`；已有则原样保留。
 pub async fn inject_into_message(
-    state: &ProxyState,
+    provider: &Provider,
     request: &SafeguardsRequest,
     message: &mut Value,
 ) {
@@ -711,7 +690,7 @@ pub async fn inject_into_message(
             last.truncated = true;
         }
     }
-    let results = produce_results(state, request, &tool_uses).await;
+    let results = produce_results(provider, request, &tool_uses).await;
     if let Some(object) = message.as_object_mut() {
         object.insert("safeguard_results".to_string(), Value::Array(results));
     }
@@ -721,7 +700,7 @@ pub async fn inject_into_message(
 pub fn wrap_stream<S>(
     stream: S,
     request: SafeguardsRequest,
-    state: ProxyState,
+    provider: Provider,
 ) -> impl Stream<Item = Result<Bytes, io::Error>> + Send + 'static
 where
     S: Stream<Item = Result<Bytes, io::Error>> + Send + 'static,
@@ -753,7 +732,7 @@ where
                     &mut pending_blocks,
                     &mut last_started_is_tool,
                     &request,
-                    &state,
+                    &provider,
                 )
                 .await
                 {
@@ -787,7 +766,7 @@ async fn handle_stream_block(
     pending_blocks: &mut BTreeMap<usize, PendingToolUse>,
     last_started_is_tool: &mut bool,
     request: &SafeguardsRequest,
-    state: &ProxyState,
+    provider: &Provider,
 ) -> Option<String> {
     let mut data_lines = Vec::new();
     for line in split_sse_lines(block) {
@@ -868,7 +847,7 @@ async fn handle_stream_block(
                 stop_reason.as_deref(),
                 *last_started_is_tool,
             );
-            let results = produce_results(state, request, &tool_uses).await;
+            let results = produce_results(provider, request, &tool_uses).await;
             delta.insert("safeguard_results".to_string(), Value::Array(results));
             let new_data = serde_json::to_string(&value).ok()?;
             Some(rebuild_sse_block(block, &new_data))

@@ -12,6 +12,7 @@ use crate::live::floor;
 use crate::live::patch::json::{ClearScope, JsonPatch};
 use crate::live::patch::{KeyPath, LiveWriteError};
 use crate::live::residue;
+use crate::provider::Provider;
 
 /// 旧 Bedrock API Key 预设把 Key 写在顶层 `apiKey`，Claude Code 读的是这个变量。
 const BEDROCK_BEARER_ENV: &str = "AWS_BEARER_TOKEN_BEDROCK";
@@ -33,6 +34,19 @@ impl ClaudeProjection {
     /// 存量的 Bedrock API Key 行在这里转换：选了 Bedrock、顶层有 `apiKey` 时，投影成
     /// `env.AWS_BEARER_TOKEN_BEDROCK`（`env` 里已有就以它为准），行本身不改写。
     pub fn of(settings: &Value) -> Self {
+        Self::of_with_classifier(settings, false)
+    }
+
+    /// 按供应商投影：这家配了 auto mode 分类器时，不再下发网关兼容用的
+    /// `CLAUDE_CODE_AUTO_MODE_SERVER=0`，Claude Code 继续发 `safeguards` 请求，
+    /// 判定由本地代理用同一家供应商补回（见 `proxy::safeguards`）。
+    pub fn of_provider(provider: &Provider) -> Self {
+        let has_classifier = crate::settings::safeguards_classifier_model_for(provider).is_some();
+        Self::of_with_classifier(&provider.settings_config, has_classifier)
+    }
+
+    /// 按配置内容投影；`has_classifier` 表示这家供应商是否会由本地代理补出判定。
+    pub fn of_with_classifier(settings: &Value, has_classifier: bool) -> Self {
         let mut projection = Self::default();
         if let Some(root) = settings.as_object() {
             for (key, value) in root {
@@ -64,10 +78,7 @@ impl ClaudeProjection {
             }
         }
 
-        // 配了本地 auto mode 服务端安全检查分类器时，不再下发网关兼容用的
-        // `CLAUDE_CODE_AUTO_MODE_SERVER=0`：Claude Code 继续发 `safeguards` 请求，
-        // 判定由本地代理补回（见 `proxy::safeguards`）。
-        if crate::settings::safeguards_classifier().is_some()
+        if has_classifier
             && projection
                 .exclusive
                 .get("CLAUDE_CODE_AUTO_MODE_SERVER")
@@ -1519,5 +1530,50 @@ mod tests {
         for key in CLAUDE_HOT_UNSET_EXCLUSIVE_ENV {
             assert!(floor::claude_exclusive_env(key), "{key}");
         }
+    }
+
+    #[test]
+    fn provider_with_classifier_keeps_auto_mode_checks_enabled() {
+        let settings = json!({ "env": {
+            "ANTHROPIC_BASE_URL": "https://relay.example",
+            "ANTHROPIC_AUTH_TOKEN": "sk",
+            "CLAUDE_CODE_AUTO_MODE_SERVER": "0"
+        }});
+        let provider = |classifier: Option<&str>| {
+            let mut provider =
+                Provider::with_id("relay".into(), "Relay".into(), settings.clone(), None);
+            provider.meta = classifier.map(|model| crate::provider::ProviderMeta {
+                auto_mode_classifier_model: Some(model.into()),
+                ..Default::default()
+            });
+            provider
+        };
+
+        assert_eq!(
+            ClaudeProjection::of_provider(&provider(Some("claude-haiku-4-5")))
+                .exclusive
+                .get("CLAUDE_CODE_AUTO_MODE_SERVER"),
+            None
+        );
+        assert_eq!(
+            ClaudeProjection::of_provider(&provider(None))
+                .exclusive
+                .get("CLAUDE_CODE_AUTO_MODE_SERVER"),
+            Some(&json!("0"))
+        );
+        assert_eq!(
+            ClaudeProjection::of_provider(&provider(Some("  ")))
+                .exclusive
+                .get("CLAUDE_CODE_AUTO_MODE_SERVER"),
+            Some(&json!("0"))
+        );
+        // 明确开启 auto mode 服务的值不受影响，仍然照常下发。
+        let enabled = json!({ "env": { "CLAUDE_CODE_AUTO_MODE_SERVER": "1" } });
+        assert_eq!(
+            ClaudeProjection::of_with_classifier(&enabled, true)
+                .exclusive
+                .get("CLAUDE_CODE_AUTO_MODE_SERVER"),
+            Some(&json!("1"))
+        );
     }
 }

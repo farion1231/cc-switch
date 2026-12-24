@@ -583,6 +583,9 @@ function ProviderFormFull({
     );
     setPromptCacheRouting(initialData?.meta?.promptCacheRouting ?? "auto");
     setCustomUserAgent(initialData?.meta?.customUserAgent ?? "");
+    setAutoModeClassifierModel(
+      initialData?.meta?.autoModeClassifierModel ?? "",
+    );
     setBillingMultiplier(initialData?.meta?.billingMultiplier ?? "");
     setPeakPricing(initialData?.meta?.peakPricing);
     setLocalProxyHeadersOverride(
@@ -838,6 +841,8 @@ function ProviderFormFull({
   const [customUserAgent, setCustomUserAgent] = useState<string>(
     () => initialData?.meta?.customUserAgent ?? "",
   );
+  const [autoModeClassifierModel, setAutoModeClassifierModel] =
+    useState<string>(() => initialData?.meta?.autoModeClassifierModel ?? "");
   const [billingMultiplier, setBillingMultiplier] = useState(
     initialData?.meta?.billingMultiplier ?? "",
   );
@@ -2388,6 +2393,10 @@ function ProviderFormFull({
         (appId === "claude" || appId === "codex") && category !== "official"
           ? customUserAgent.trim() || undefined
           : undefined,
+      autoModeClassifierModel:
+        appId === "claude" && category !== "official"
+          ? autoModeClassifierModel.trim() || undefined
+          : undefined,
       localProxyRequestOverrides: shouldApplyLocalProxyRequestOverrides
         ? buildLocalProxyRequestOverrides(
             localProxyHeadersOverride,
@@ -2467,6 +2476,12 @@ function ProviderFormFull({
     }
     if (!nextMeta.githubAccountId && "githubAccountId" in nextMeta) {
       delete nextMeta.githubAccountId;
+    }
+    if (
+      !nextMeta.autoModeClassifierModel &&
+      "autoModeClassifierModel" in nextMeta
+    ) {
+      delete nextMeta.autoModeClassifierModel;
     }
 
     if (supportsBillingMultiplier) {
@@ -2975,6 +2990,8 @@ function ProviderFormFull({
               onFullUrlChange={setLocalIsFullUrl}
               customUserAgent={customUserAgent}
               onCustomUserAgentChange={setCustomUserAgent}
+              autoModeClassifierModel={autoModeClassifierModel}
+              onAutoModeClassifierModelChange={setAutoModeClassifierModel}
               billingMultiplier={billingMultiplier}
               onBillingMultiplierChange={
                 supportsBillingMultiplier ? setBillingMultiplier : undefined

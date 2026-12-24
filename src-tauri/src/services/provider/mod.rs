@@ -667,6 +667,68 @@ mod tests {
         });
     }
 
+    #[test]
+    #[serial]
+    fn claude_editor_view_uses_provider_auto_mode_classifier_model() {
+        with_test_home(|state, _home| {
+            crate::settings::reload_settings().expect("reload settings");
+            let settings = json!({"env": {
+                "ANTHROPIC_BASE_URL": "https://relay.example",
+                "ANTHROPIC_AUTH_TOKEN": "editor-key",
+                "ANTHROPIC_MODEL": "claude-sonnet-5",
+                "CLAUDE_CODE_AUTO_MODE_SERVER": "0"
+            }});
+            let meta = ProviderMeta {
+                auto_mode_classifier_model: Some("claude-haiku-4-5".to_string()),
+                ..Default::default()
+            };
+            let mut stored = Provider::with_id(
+                "relay-editor".to_string(),
+                "Relay".to_string(),
+                settings.clone(),
+                None,
+            );
+            stored.meta = Some(meta.clone());
+            state
+                .db
+                .save_provider(&AppType::Claude, &stored)
+                .expect("store Claude provider");
+
+            let without_classifier = ProviderService::editor_view_with_meta(
+                state,
+                AppType::Claude,
+                &settings,
+                None,
+                Some(&stored.id),
+                Some(&ProviderMeta::default()),
+            )
+            .unwrap();
+            assert_eq!(
+                without_classifier.settings["env"]["CLAUDE_CODE_AUTO_MODE_SERVER"],
+                json!("0")
+            );
+
+            for (provider_id, draft_meta) in [(None, Some(&meta)), (Some(stored.id.as_str()), None)]
+            {
+                let view = ProviderService::editor_view_with_meta(
+                    state,
+                    AppType::Claude,
+                    &settings,
+                    None,
+                    provider_id,
+                    draft_meta,
+                )
+                .unwrap();
+                assert!(
+                    view.settings["env"]
+                        .get("CLAUDE_CODE_AUTO_MODE_SERVER")
+                        .is_none(),
+                    "classifier provider preview must keep auto mode checks on"
+                );
+            }
+        });
+    }
+
     fn usage_script_with_credentials(
         api_key: Option<&str>,
         base_url: Option<&str>,
@@ -6733,7 +6795,23 @@ impl ProviderService {
         meta: Option<&ProviderMeta>,
     ) -> Result<EditorView, AppError> {
         match app_type {
-            AppType::Claude => claude_editor::view(state, settings_config),
+            AppType::Claude => {
+                let stored_meta = match (meta, provider_id) {
+                    (None, Some(id)) => state
+                        .db
+                        .get_provider_by_id(id, &AppType::Claude)?
+                        .and_then(|provider| provider.meta),
+                    _ => None,
+                };
+                let classifier_model = meta
+                    .or(stored_meta.as_ref())
+                    .and_then(|meta| meta.auto_mode_classifier_model().map(str::to_string))
+                    .or_else(|| {
+                        provider_id
+                            .and_then(crate::settings::legacy_safeguards_classifier_model_for)
+                    });
+                claude_editor::view(state, settings_config, classifier_model.as_deref())
+            }
             AppType::Codex => {
                 let stored_meta = match (meta, provider_id) {
                     (None, Some(id)) => state
