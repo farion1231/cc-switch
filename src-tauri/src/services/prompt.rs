@@ -52,6 +52,45 @@ fn project_prompt_set_to_path(
 }
 
 impl PromptService {
+    /// Clear only the unchanged live content owned by a deleted local selection.
+    pub(crate) fn remove_deleted_projection(
+        state: &AppState,
+        app: &AppType,
+        previous: &Prompt,
+    ) -> Result<(), AppError> {
+        if *app == AppType::Pi {
+            let guard = PiAgentsFileGuard::acquire()?;
+            let prompts = state.db.get_prompts(app)?;
+            if prompts.contains_key(&previous.id) || prompts.values().any(|prompt| prompt.enabled) {
+                return Ok(());
+            }
+            let snapshot = guard.read()?;
+            match snapshot.content.as_deref() {
+                Some(content) if content == previous.content => guard.delete(&snapshot.revision)?,
+                Some(_) => return Err(deleted_prompt_changed()),
+                None => {}
+            }
+            return Ok(());
+        }
+        if !previous.enabled {
+            return Ok(());
+        }
+        let _guard = (*app == AppType::Mcode)
+            .then(|| crate::sync_utils::lock_file_operation(&MCODE_PROMPT_LOCK));
+        let prompts = state.db.get_prompts(app)?;
+        if prompts.contains_key(&previous.id) || prompts.values().any(|prompt| prompt.enabled) {
+            return Ok(());
+        }
+        let path = prompt_file_path(app)?;
+        match std::fs::read_to_string(&path) {
+            Ok(content) if content == previous.content => write_text_file(&path, ""),
+            Ok(content) if content.is_empty() => Ok(()),
+            Ok(_) => Err(deleted_prompt_changed()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(AppError::io(&path, error)),
+        }
+    }
+
     pub fn get_prompts(
         state: &AppState,
         app: AppType,
@@ -437,6 +476,10 @@ impl PromptService {
         log::info!("自动导入完成: {}", app.as_str());
         Ok(1)
     }
+}
+
+fn deleted_prompt_changed() -> AppError {
+    AppError::Conflict("Deleted prompt's native content changed outside CC Switch".into())
 }
 
 static MCODE_PROMPT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

@@ -10,7 +10,7 @@ use crate::commands::workbuddy_account::{run_workbuddy, WorkBuddyAccountState};
 use crate::commands::xai_oauth::XaiOAuthState;
 use crate::services::provider::official_account_cards::{
     ensure_agy_native_login_card, reconcile_agy_official_current, release_hidden_current,
-    sync_app_cards, OfficialAccountEntry, OFFICIAL_CARD_APPS,
+    sync_app_cards, sync_app_cards_automatically, OfficialAccountEntry, OFFICIAL_CARD_APPS,
 };
 use crate::store::AppState;
 
@@ -56,7 +56,11 @@ pub(super) async fn sync_saved_accounts<R: tauri::Runtime>(
     let app_type = app_type.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
-        let created = sync_app_cards(&db, &app_type, &accounts)?;
+        let created = if adopt_unbound_official {
+            sync_app_cards(&db, &app_type, &accounts)?
+        } else {
+            sync_app_cards_automatically(&db, &app_type, &accounts)?
+        };
         let released = release_hidden_current(&db, &app_type, &accounts)?;
         let native = app_type == AppType::Agy
             && ensure_agy_native_login_card(&db, |id| {

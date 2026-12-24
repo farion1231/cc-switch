@@ -14,6 +14,8 @@ mod codex_login;
 pub(crate) mod codex_official_models;
 pub(crate) mod codex_terminal;
 pub(crate) mod copilot_direct;
+mod deleted_additive;
+mod deleted_switch;
 mod editor_toml;
 mod endpoints;
 mod gemini_auth;
@@ -51,21 +53,14 @@ pub use live::{
     should_import_default_config_on_startup, sync_current_to_live,
 };
 
-pub fn import_pi_providers_from_live(state: &AppState) -> Result<usize, AppError> {
-    pi::import_from_live(state)
-}
-
-pub fn import_omp_providers_from_live(state: &AppState) -> Result<usize, AppError> {
-    omp::import_from_live(state)
-}
-
 pub(crate) use claude_editor::{switch_drops as claude_switch_drops, SwitchDrops};
 pub use claude_editor::{EditorSave, EditorView};
 
 // Internal re-exports (pub(crate))
 pub(crate) use live::{
-    imports_default_config, initialize_dsh_profiles, provider_exists_in_live_config,
-    sync_additive_app_to_live, write_live_for_state, LiveSyncOutcome,
+    import_default_config_on_startup, imports_default_config, initialize_dsh_profiles,
+    provider_exists_in_live_config, sync_additive_app_to_live, write_live_for_state,
+    LiveSyncOutcome,
 };
 
 use live::remove_provider_from_live;
@@ -196,6 +191,46 @@ impl ProviderMutationResult {
 
 /// Provider business logic service
 pub struct ProviderService;
+
+#[derive(Clone, Copy)]
+enum NativeImportMode {
+    Automatic,
+    Explicit,
+}
+
+impl NativeImportMode {
+    fn save(
+        self,
+        state: &AppState,
+        app_type: &AppType,
+        provider: &Provider,
+    ) -> Result<bool, AppError> {
+        match self {
+            Self::Automatic => state
+                .db
+                .save_provider_from_automatic_import(app_type, provider),
+            Self::Explicit => state.db.save_provider(app_type, provider).map(|()| true),
+        }
+    }
+}
+
+pub(crate) fn import_native_on_startup(
+    state: &AppState,
+    app_type: &AppType,
+) -> Result<usize, AppError> {
+    let mode = NativeImportMode::Automatic;
+    match app_type {
+        AppType::OpenCode => live::import_opencode_with_mode(state, mode),
+        AppType::OpenClaw => live::import_openclaw_with_mode(state, mode),
+        AppType::Hermes => live::import_hermes_with_mode(state, mode),
+        AppType::ZCode => live::import_zcode_with_mode(state, mode),
+        AppType::Pi => pi::import_with_mode(state, mode),
+        AppType::Omp => omp::import_with_mode(state, mode),
+        _ => Err(AppError::InvalidInput(
+            "Unsupported automatic native provider import".into(),
+        )),
+    }
+}
 
 /// Native provider lists refresh saved rows as well as reading them. Keep the
 /// entire snapshot/readback under the same per-app lock as provider mutations,
@@ -6015,6 +6050,30 @@ wire_api = "responses"
 }
 
 impl ProviderService {
+    /// Remove a deleted provider's unchanged native projection after a shared import.
+    pub(crate) fn remove_deleted_projection(
+        state: &AppState,
+        app_type: &AppType,
+        previous: &Provider,
+        was_current: bool,
+    ) -> Result<(), AppError> {
+        if !app_type.spec().additive {
+            return deleted_switch::cleanup_deleted_switch(state, app_type, previous, was_current);
+        }
+        let _guard =
+            futures::executor::block_on(state.proxy_service.lock_switch_for_app(app_type.as_str()));
+        if state
+            .db
+            .get_provider_rows(app_type)?
+            .get(&previous.id)?
+            .is_some()
+            || Self::provider_live_config_managed(previous) == Some(false)
+        {
+            return Ok(());
+        }
+        deleted_additive::cleanup(state, app_type, previous)
+    }
+
     pub(crate) fn managed_codex_oauth_account_id(provider: &Provider) -> Option<String> {
         provider
             .meta
@@ -6184,6 +6243,7 @@ impl ProviderService {
                     );
                 }
             }
+            let mut suppressed = Vec::new();
             for (id, provider) in &mut saved {
                 if let Some(config) = native.get(id) {
                     if let Some(name) = config.get("name").and_then(Value::as_str) {
@@ -6198,8 +6258,11 @@ impl ProviderService {
                         nicknames.get(id).map(String::as_str),
                     );
                 }
-                state.db.save_provider(&app_type, provider)?;
+                if !NativeImportMode::Automatic.save(state, &app_type, provider)? {
+                    suppressed.push(id.clone());
+                }
             }
+            saved.retain(|id, _| !suppressed.contains(id));
             return Ok(saved);
         }
         if app_type == AppType::WorkBuddy {
@@ -6261,6 +6324,7 @@ impl ProviderService {
                 );
             }
         }
+        let mut suppressed = Vec::new();
         for (id, provider) in &mut saved {
             let before = (
                 provider.settings_config.clone(),
@@ -6286,10 +6350,12 @@ impl ProviderService {
                     provider.settings_config.clone(),
                     Self::provider_live_config_managed(provider),
                 )
+                && !NativeImportMode::Automatic.save(state, app, provider)?
             {
-                state.db.save_provider(app, provider)?;
+                suppressed.push(id.clone());
             }
         }
+        saved.retain(|id, _| !suppressed.contains(id));
         Ok(saved)
     }
 

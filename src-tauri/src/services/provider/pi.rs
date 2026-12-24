@@ -1,4 +1,4 @@
-use super::{ProviderService, SwitchResult};
+use super::{NativeImportMode, ProviderService, SwitchResult};
 use crate::app_config::AppType;
 use crate::error::AppError;
 use crate::provider::{Provider, ProviderMeta, UsageScript};
@@ -12,7 +12,7 @@ pub(super) fn list(state: &AppState) -> Result<IndexMap<String, Provider>, AppEr
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app(PI_APP));
     match crate::pi_config::read_pi_native_providers() {
         Ok(native) => {
-            if let Err(error) = sync_native_locked(state, &native) {
+            if let Err(error) = sync_native_locked(state, &native, NativeImportMode::Automatic) {
                 log::warn!("Failed to sync Pi providers from native config: {error}");
             }
         }
@@ -23,10 +23,13 @@ pub(super) fn list(state: &AppState) -> Result<IndexMap<String, Provider>, AppEr
     Ok(state.db.get_provider_rows(&AppType::Pi)?.readable)
 }
 
-pub(super) fn import_from_live(state: &AppState) -> Result<usize, AppError> {
+pub(super) fn import_with_mode(
+    state: &AppState,
+    mode: NativeImportMode,
+) -> Result<usize, AppError> {
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app(PI_APP));
     let native = crate::pi_config::read_pi_native_providers()?;
-    sync_native_locked(state, &native)
+    sync_native_locked(state, &native, mode)
 }
 
 pub(super) fn add(
@@ -226,6 +229,7 @@ pub(super) fn enable(state: &AppState, id: &str) -> Result<SwitchResult, AppErro
 fn sync_native_locked(
     state: &AppState,
     native: &IndexMap<String, Value>,
+    mode: NativeImportMode,
 ) -> Result<usize, AppError> {
     let saved = state.db.get_all_providers(&AppType::Pi)?;
     let mut changed = 0;
@@ -247,8 +251,9 @@ fn sync_native_locked(
             continue;
         }
 
-        state.db.save_provider(&AppType::Pi, &provider)?;
-        changed += 1;
+        if mode.save(state, &AppType::Pi, &provider)? {
+            changed += 1;
+        }
     }
 
     Ok(changed)

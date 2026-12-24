@@ -16,7 +16,7 @@ use crate::proxy::providers::codex_oauth_auth::{CodexLiveAuthSwitchGuard, CodexO
 use crate::services::mcp::McpService;
 use crate::store::AppState;
 
-use super::normalize_claude_models_in_value;
+use super::{normalize_claude_models_in_value, NativeImportMode};
 
 pub(crate) fn provider_exists_in_live_config(
     app_type: &AppType,
@@ -1258,6 +1258,21 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
 /// Returns `Ok(true)` if a provider was actually imported,
 /// `Ok(false)` if skipped (providers already exist for this app).
 pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool, AppError> {
+    import_default_config_with_mode(state, app_type, NativeImportMode::Explicit)
+}
+
+pub(crate) fn import_default_config_on_startup(
+    state: &AppState,
+    app_type: AppType,
+) -> Result<bool, AppError> {
+    import_default_config_with_mode(state, app_type, NativeImportMode::Automatic)
+}
+
+fn import_default_config_with_mode(
+    state: &AppState,
+    app_type: AppType,
+    mode: NativeImportMode,
+) -> Result<bool, AppError> {
     // Additive mode apps (OpenCode, OpenClaw) should use their dedicated
     // import_xxx_providers_from_live functions, not this generic default config import.
     // Copilot 例外：自带模型卡是累加式，官方登录卡仍从 settings.json 导入。
@@ -1451,7 +1466,9 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         provider.website_url = Some("https://github.com/features/copilot/cli".to_string());
     }
 
-    state.db.save_provider(&app_type, &provider)?;
+    if !mode.save(state, &app_type, &provider)? {
+        return Ok(false);
+    }
     // Copilot 是累加式，没有直连指针：「默认」看 Copilot 自己的 settings.json。
     if !app_type.spec().additive {
         state.db.set_current_provider(&app_type, &provider.id)?;
@@ -1462,8 +1479,8 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
     // + 播种官方条目"的观感。grokbuild 种子晚于 `official_providers_seeded`
     // flag 引入，存量库的主播种不会再跑，只能挂在导入动作上补。
     // 只在导入成功时执行；live 完全不可导入（文件缺失/语法错误/残缺配置）
-    // 不会到达这里。失败只 warn。
-    if matches!(app_type, AppType::GrokBuild) {
+    // 不会到达这里。失败只 warn。启动播种使用独立的删除保护入口。
+    if matches!(app_type, AppType::GrokBuild) && matches!(mode, NativeImportMode::Explicit) {
         if let Err(e) = state.db.ensure_official_seed_by_id(
             crate::database::GROKBUILD_OFFICIAL_PROVIDER_ID,
             AppType::GrokBuild,
@@ -1522,6 +1539,13 @@ fn remove_opencode_provider_from_live(provider_id: &str) -> Result<(), AppError>
 /// into the CC Switch database. Each provider found will be added to the
 /// database with is_current set to false.
 pub fn import_opencode_providers_from_live(state: &AppState) -> Result<usize, AppError> {
+    import_opencode_with_mode(state, NativeImportMode::Explicit)
+}
+
+pub(super) fn import_opencode_with_mode(
+    state: &AppState,
+    mode: NativeImportMode,
+) -> Result<usize, AppError> {
     use crate::opencode_config;
     use crate::provider::{OpenCodeConfigFormat, OpenCodeProviderConfig};
     use serde::Deserialize;
@@ -1572,13 +1596,15 @@ pub fn import_opencode_providers_from_live(state: &AppState) -> Result<usize, Ap
                             .meta
                             .get_or_insert_with(Default::default)
                             .opencode_config_format = native_format;
-                        if let Err(e) = state.db.save_provider(&AppType::OpenCode, &provider) {
-                            log::warn!(
+                        match mode.save(state, &AppType::OpenCode, &provider) {
+                            Err(e) => log::warn!(
                                 "Failed to update OpenCode provider '{id}' from live config: {e}"
-                            );
-                        } else {
-                            updated += 1;
-                            log::info!("Updated OpenCode provider '{id}' from live config");
+                            ),
+                            Ok(true) => {
+                                updated += 1;
+                                log::info!("Updated OpenCode provider '{id}' from live config");
+                            }
+                            Ok(false) => {}
                         }
                     }
                 }
@@ -1600,9 +1626,13 @@ pub fn import_opencode_providers_from_live(state: &AppState) -> Result<usize, Ap
         });
 
         // Save to database
-        if let Err(e) = state.db.save_provider(&AppType::OpenCode, &provider) {
-            log::warn!("Failed to import OpenCode provider '{id}': {e}");
-            continue;
+        match mode.save(state, &AppType::OpenCode, &provider) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => {
+                log::warn!("Failed to import OpenCode provider '{id}': {e}");
+                continue;
+            }
         }
 
         imported += 1;
@@ -1618,6 +1648,13 @@ pub fn import_opencode_providers_from_live(state: &AppState) -> Result<usize, Ap
 /// 导入时跳过（见 [`crate::zcode_config::is_zcode_user_owned_rule`]）：CC Switch 表达不全
 /// 它们的模板和端点，导入后一回写就会丢字段。
 pub fn import_zcode_providers_from_live(state: &AppState) -> Result<usize, AppError> {
+    import_zcode_with_mode(state, NativeImportMode::Explicit)
+}
+
+pub(super) fn import_zcode_with_mode(
+    state: &AppState,
+    mode: NativeImportMode,
+) -> Result<usize, AppError> {
     let providers = crate::zcode_config::get_providers()?;
     if providers.is_empty() {
         return Ok(0);
@@ -1646,13 +1683,15 @@ pub fn import_zcode_providers_from_live(state: &AppState) -> Result<usize, AppEr
                         let mut provider = existing;
                         provider.name = name;
                         provider.settings_config = merged;
-                        if let Err(e) = state.db.save_provider(&AppType::ZCode, &provider) {
-                            log::warn!(
+                        match mode.save(state, &AppType::ZCode, &provider) {
+                            Err(e) => log::warn!(
                                 "Failed to update ZCode provider '{id}' from live config: {e}"
-                            );
-                        } else {
-                            updated += 1;
-                            log::info!("Updated ZCode provider '{id}' from live config");
+                            ),
+                            Ok(true) => {
+                                updated += 1;
+                                log::info!("Updated ZCode provider '{id}' from live config");
+                            }
+                            Ok(false) => {}
                         }
                     }
                 }
@@ -1673,9 +1712,13 @@ pub fn import_zcode_providers_from_live(state: &AppState) -> Result<usize, AppEr
             ..Default::default()
         });
 
-        if let Err(e) = state.db.save_provider(&AppType::ZCode, &provider) {
-            log::warn!("Failed to import ZCode provider '{id}': {e}");
-            continue;
+        match mode.save(state, &AppType::ZCode, &provider) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => {
+                log::warn!("Failed to import ZCode provider '{id}': {e}");
+                continue;
+            }
         }
 
         imported += 1;
@@ -1758,6 +1801,13 @@ fn merge_zcode_settings(current: &Value, live: &Value) -> Value {
 /// into the CC Switch database. Each provider found will be added to the
 /// database with is_current set to false.
 pub fn import_openclaw_providers_from_live(state: &AppState) -> Result<usize, AppError> {
+    import_openclaw_with_mode(state, NativeImportMode::Explicit)
+}
+
+pub(super) fn import_openclaw_with_mode(
+    state: &AppState,
+    mode: NativeImportMode,
+) -> Result<usize, AppError> {
     use crate::openclaw_config;
 
     let providers = openclaw_config::get_typed_providers()?;
@@ -1795,13 +1845,15 @@ pub fn import_openclaw_providers_from_live(state: &AppState) -> Result<usize, Ap
                     if existing.settings_config != settings_config {
                         let mut provider = existing;
                         provider.settings_config = settings_config;
-                        if let Err(e) = state.db.save_provider(&AppType::OpenClaw, &provider) {
-                            log::warn!(
+                        match mode.save(state, &AppType::OpenClaw, &provider) {
+                            Err(e) => log::warn!(
                                 "Failed to update OpenClaw provider '{id}' from live config: {e}"
-                            );
-                        } else {
-                            updated += 1;
-                            log::info!("Updated OpenClaw provider '{id}' from live config");
+                            ),
+                            Ok(true) => {
+                                updated += 1;
+                                log::info!("Updated OpenClaw provider '{id}' from live config");
+                            }
+                            Ok(false) => {}
                         }
                     }
                 }
@@ -1828,9 +1880,13 @@ pub fn import_openclaw_providers_from_live(state: &AppState) -> Result<usize, Ap
         });
 
         // Save to database
-        if let Err(e) = state.db.save_provider(&AppType::OpenClaw, &provider) {
-            log::warn!("Failed to import OpenClaw provider '{id}': {e}");
-            continue;
+        match mode.save(state, &AppType::OpenClaw, &provider) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => {
+                log::warn!("Failed to import OpenClaw provider '{id}': {e}");
+                continue;
+            }
         }
 
         imported += 1;
@@ -1846,6 +1902,13 @@ pub fn import_openclaw_providers_from_live(state: &AppState) -> Result<usize, Ap
 /// into the CC Switch database. Each provider found will be added to the
 /// database with is_current set to false.
 pub fn import_hermes_providers_from_live(state: &AppState) -> Result<usize, AppError> {
+    import_hermes_with_mode(state, NativeImportMode::Explicit)
+}
+
+pub(super) fn import_hermes_with_mode(
+    state: &AppState,
+    mode: NativeImportMode,
+) -> Result<usize, AppError> {
     use crate::hermes_config;
 
     let providers = hermes_config::get_providers()?;
@@ -1870,13 +1933,15 @@ pub fn import_hermes_providers_from_live(state: &AppState) -> Result<usize, AppE
                     if existing.settings_config != config {
                         let mut provider = existing;
                         provider.settings_config = config;
-                        if let Err(e) = state.db.save_provider(&AppType::Hermes, &provider) {
-                            log::warn!(
+                        match mode.save(state, &AppType::Hermes, &provider) {
+                            Err(e) => log::warn!(
                                 "Failed to update Hermes provider '{name}' from live config: {e}"
-                            );
-                        } else {
-                            updated += 1;
-                            log::info!("Updated Hermes provider '{name}' from live config");
+                            ),
+                            Ok(true) => {
+                                updated += 1;
+                                log::info!("Updated Hermes provider '{name}' from live config");
+                            }
+                            Ok(false) => {}
                         }
                     }
                 }
@@ -1896,9 +1961,13 @@ pub fn import_hermes_providers_from_live(state: &AppState) -> Result<usize, AppE
         });
 
         // Save to database
-        if let Err(e) = state.db.save_provider(&AppType::Hermes, &provider) {
-            log::warn!("Failed to import Hermes provider '{name}': {e}");
-            continue;
+        match mode.save(state, &AppType::Hermes, &provider) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => {
+                log::warn!("Failed to import Hermes provider '{name}': {e}");
+                continue;
+            }
         }
 
         imported += 1;

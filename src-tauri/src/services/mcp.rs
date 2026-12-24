@@ -595,7 +595,7 @@ impl McpService {
         Ok(())
     }
 
-    fn remove_server_from_app(id: &str, app: &AppType) -> Result<(), AppError> {
+    pub(crate) fn remove_server_from_app(id: &str, app: &AppType) -> Result<(), AppError> {
         match app {
             AppType::Claude => {
                 mcp::remove_server_from_claude(id)?;
