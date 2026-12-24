@@ -100,7 +100,7 @@
     },
     "appsPage": {
       "title": "Manage apps & sidebar",
-      "body": "Detect, install, and update supported CLI tools here. Use the switches on the right to control sidebar visibility, and drag installed rows to reorder them.",
+      "body": "Detect, install, and update supported CLI tools here. Use the switches on the right to control sidebar visibility, and drag rows to reorder them.",
       "callout": "Use the top-right actions to check for tool updates, diagnose install conflicts, or copy manual install and uninstall commands."
     },
     "usage": {

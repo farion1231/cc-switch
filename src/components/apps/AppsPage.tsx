@@ -968,8 +968,8 @@ export function AppsPage() {
                   <SectionTitle title={section.title} />
                 </div>
               )}
-              {section.key === "installed" ? (
-                // 只有已安装的能拖：未安装的排在哪无所谓；首次探测时还不知道装没装，也先不给拖
+              {section.key !== "all" ? (
+                // 两组都能拖：未检测到的应用通常只是没认出来，用户仍应能调它的位置（#10903）
                 <DndContext
                   sensors={dragSensors}
                   modifiers={verticalDragModifiers}

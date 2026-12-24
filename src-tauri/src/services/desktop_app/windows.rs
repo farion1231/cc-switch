@@ -13,7 +13,8 @@ use crate::desktop_app::{
 
 const CODEX_BETA_PACKAGE: &str = "OpenAI.CodexBeta";
 const CODEX_PACKAGES: &[&str] = &["OpenAI.Codex", CODEX_BETA_PACKAGE];
-const CLAUDE_PACKAGES: &[&str] = &["Claude", "Anthropic.Claude"];
+// Microsoft Store 版的包身份名是 AnthropicPBC.Claude（和官网的 Claude / Anthropic.Claude 不同，#10903）。
+const CLAUDE_PACKAGES: &[&str] = &["Claude", "Anthropic.Claude", "AnthropicPBC.Claude"];
 
 // Appx activation needs the AUMID, while process control always needs an exact image path.
 #[derive(Clone, Debug)]
@@ -814,6 +815,7 @@ mod tests {
             "OpenAI.CodexBeta",
             "Claude",
             "Anthropic.Claude",
+            "AnthropicPBC.Claude",
         ] {
             let full_name = format!("{}_1.2.3.4_x64__pub", name.to_ascii_lowercase());
             assert_eq!(desktop_package_name(&full_name), Some(name));

@@ -1562,6 +1562,7 @@ pub(crate) fn macos_app_bundle_candidates() -> Vec<PathBuf> {
 
 /// 装着时才有的目录：macOS 是应用包；Windows 是 MSIX 包的数据目录（卸载时系统一并删掉），
 /// exe / MSI 安装由 [`installed_on_this_device`] 查卸载列表。
+/// Microsoft Store 版和官网版是不同的包名，两个都要认（#10903）。
 #[allow(clippy::needless_return)]
 fn app_install_markers() -> Option<Vec<PathBuf>> {
     #[cfg(target_os = "macos")]
@@ -1570,9 +1571,7 @@ fn app_install_markers() -> Option<Vec<PathBuf>> {
     }
     #[cfg(windows)]
     {
-        return Some(vec![windows_local_app_data_dir()
-            .join("Packages")
-            .join(WINDOWS_MSIX_PACKAGE)]);
+        return Some(windows_app_install_markers(&windows_local_app_data_dir()));
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
@@ -1660,8 +1659,21 @@ fn macos_paths_from_home(home: &Path) -> ClaudeDesktopPaths {
 }
 
 /// Microsoft Store / MSIX 安装包的包目录名（`%LOCALAPPDATA%\Packages` 下）。
-#[cfg(windows)]
-const WINDOWS_MSIX_PACKAGE: &str = "Claude_pzs8sxrjxfjjc";
+/// 官网 MSIX 和 Microsoft Store 版的包名不同，两个都要认（#10903）。
+#[cfg(any(windows, test))]
+const WINDOWS_MSIX_PACKAGES: &[&str] =
+    &["Claude_pzs8sxrjxfjjc", "AnthropicPBC.Claude_fnn82j28hfe8t"];
+
+/// Windows 下「装着才有」的目录：每个 MSIX 包在 `%LOCALAPPDATA%\Packages` 下的数据目录
+/// （卸载时系统一并删掉）。官网版和 Store 版的包名不同，两个都算（#10903）。
+#[cfg(any(windows, test))]
+fn windows_app_install_markers(local_app_data: &Path) -> Vec<PathBuf> {
+    let packages = local_app_data.join("Packages");
+    WINDOWS_MSIX_PACKAGES
+        .iter()
+        .map(|package| packages.join(package))
+        .collect()
+}
 
 #[cfg(windows)]
 fn windows_local_app_data_dir() -> PathBuf {
@@ -1727,12 +1739,14 @@ pub(crate) fn bundled_claude_code_cli() -> Option<PathBuf> {
     if let Some(app_data) = std::env::var_os("APPDATA") {
         data_dirs.push(PathBuf::from(app_data).join("Claude"));
     }
-    let package_cache = local_app_data
-        .join("Packages")
-        .join(WINDOWS_MSIX_PACKAGE)
-        .join("LocalCache");
-    for dir in [r"Local\Claude-3p", r"Roaming\Claude-3p", r"Roaming\Claude"] {
-        data_dirs.push(package_cache.join(dir));
+    for package in WINDOWS_MSIX_PACKAGES {
+        let package_cache = local_app_data
+            .join("Packages")
+            .join(package)
+            .join("LocalCache");
+        for dir in [r"Local\Claude-3p", r"Roaming\Claude-3p", r"Roaming\Claude"] {
+            data_dirs.push(package_cache.join(dir));
+        }
     }
     newest_claude_code_in(&data_dirs)
 }
@@ -2138,6 +2152,23 @@ mod tests {
 
         fs::create_dir_all(&bundles[1]).unwrap();
         assert!(detect_installed(&paths, Some(&bundles)));
+    }
+
+    /// Windows 上装着才有的是 MSIX 包的数据目录：官网包名和 Microsoft Store
+    /// 包名（AnthropicPBC.Claude_fnn82j28hfe8t）两个都要认，否则 Store 版
+    /// 会被误报成未检测到（#10903）。
+    #[test]
+    fn app_install_markers_cover_both_claude_msix_package_names() {
+        let local_app_data = Path::new("C:/Users/me/AppData/Local");
+        assert_eq!(
+            windows_app_install_markers(local_app_data),
+            vec![
+                local_app_data.join("Packages").join("Claude_pzs8sxrjxfjjc"),
+                local_app_data
+                    .join("Packages")
+                    .join("AnthropicPBC.Claude_fnn82j28hfe8t"),
+            ]
+        );
     }
 
     #[test]

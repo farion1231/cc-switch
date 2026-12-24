@@ -532,7 +532,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       "hermes",
       "codex",
     ]);
-    // 只有已安装的能拖
+    // 两个分组都能拖：未检测到的应用也允许调整顺序（#10903）
     expect(
       within(
         screen.getByRole("region", { name: "appsPage.sectionInstalled" }),
@@ -541,8 +541,8 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     expect(
       within(
         screen.getByRole("region", { name: "appsPage.sectionNotInstalled" }),
-      ).queryByRole("button", { name: "appsPage.dragHandle" }),
-    ).toBeNull();
+      ).getAllByRole("button", { name: "appsPage.dragHandle" }),
+    ).toHaveLength(2);
   });
 
   it("saves the new order when a row is dropped onto another in its section", async () => {
