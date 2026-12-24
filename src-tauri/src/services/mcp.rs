@@ -106,6 +106,20 @@ impl McpService {
                 }
             }
         }
+        // VS Code 不是 AppType（没有开关位，只作导入源），不进上面的循环。
+        match mcp::vscode::discover_ids() {
+            Ok(ids) => {
+                for id in ids {
+                    if !managed.contains(id.as_str()) {
+                        found.entry(id).or_default().push("vscode".to_string());
+                    }
+                }
+            }
+            Err(err) => {
+                log::warn!("扫描 vscode 的 MCP 配置失败: {err}");
+                failed_apps.push("vscode".to_string());
+            }
+        }
         found.sort_keys();
         Ok(McpDiscoveryResult {
             servers: found

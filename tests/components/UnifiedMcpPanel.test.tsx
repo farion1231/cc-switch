@@ -869,4 +869,24 @@ describe("MCP local discovery", () => {
     ).not.toBeInTheDocument();
     expect(rowNames()).toEqual(["managed"]);
   });
+
+  it("labels VS Code as a discovery source", async () => {
+    mocks.discovery = {
+      servers: [{ id: "vscode-only", apps: ["vscode"] }],
+      failedApps: ["vscode"],
+    };
+    renderPanel();
+    expect(screen.getByText("mcpPage.discovery.available")).toBeInTheDocument();
+    expect(screen.getByText("mcpPage.discovery.partial")).toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "mcpPage.discovery.review" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const search = within(dialog).getByRole("textbox", {
+      name: "mcpPage.discovery.searchAria",
+    });
+    await userEvent.type(search, "VS Code");
+    expect(within(dialog).getByText("vscode-only")).toBeInTheDocument();
+  });
 });

@@ -82,17 +82,14 @@ fn transport_spec(spec: &Value) -> Value {
     Value::Object(fields)
 }
 
-/// 从 VS Code 的用户级 `mcp.json` 导入。同 transport 的已有条目只报告冲突并跳过；
-/// `inputs` 声明（`${input:...}` 占位符的解析来源）不导入——占位符原样保留在
-/// headers 里，没有任何受管应用解析它，启用后按字面值发送。
-pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result<usize, AppError> {
-    // 源不可用（Windows 缺 APPDATA）= 不是错误：其余来源照常导入。
+/// 读取并解析用户级 `mcp.json`：源不可用（Windows 缺 APPDATA）或文件不存在时返回 `None`。
+fn read_document() -> Result<Option<(std::path::PathBuf, Value)>, AppError> {
     let Some(path) = user_config_path() else {
-        return Ok(0);
+        return Ok(None);
     };
     let content = match std::fs::read_to_string(&path) {
         Ok(content) => content,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(AppError::io(&path, error)),
     };
     // VS Code 的 mcp.json 允许注释和尾逗号（官方 schema allowComments/
@@ -100,6 +97,34 @@ pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result
     // Pi 配置的先例用 JSON5 读语义值。
     let document: Value = json5::from_str(&content)
         .map_err(|error| AppError::Config(format!("invalid {}: {error}", path.display())))?;
+    Ok(Some((path, document)))
+}
+
+/// 只读列出导入会收的名字，不改原生文件和数据库。规则与 [`import`] 一致：
+/// 归一化后通过 `validate_server_spec` 的条目才算；源不可用或文件缺失返回空。
+pub(crate) fn discover_ids() -> Result<Vec<String>, AppError> {
+    let Some((_, document)) = read_document()? else {
+        return Ok(Vec::new());
+    };
+    Ok(document["servers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, native)| {
+            super::validation::validate_server_spec(&unified_spec(native)).is_ok()
+        })
+        .map(|(id, _)| id.clone())
+        .collect())
+}
+
+/// 从 VS Code 的用户级 `mcp.json` 导入。同 transport 的已有条目只报告冲突并跳过；
+/// `inputs` 声明（`${input:...}` 占位符的解析来源）不导入——占位符原样保留在
+/// headers 里，没有任何受管应用解析它，启用后按字面值发送。
+pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result<usize, AppError> {
+    // 源不可用（Windows 缺 APPDATA）= 不是错误：其余来源照常导入。
+    let Some((_, document)) = read_document()? else {
+        return Ok(0);
+    };
     let (mut existing, unreadable) = state
         .db
         .get_mcp_server_rows()?
@@ -524,6 +549,41 @@ mod tests {
         let servers = state.db.get_all_mcp_servers().expect("read servers");
         assert!(servers.contains_key("picked"));
         assert!(!servers.contains_key("ignored"));
+    }
+
+    /// 发现只列出导入会收下的名字：隐式 type 归一化后能通过校验的算，
+    /// 缺 command/url 的无效条目不算；文件不存在返回空列表。
+    #[test]
+    #[serial]
+    fn discover_ids_lists_importable_names_only() {
+        let root = tempfile::tempdir().expect("temp user-data root");
+        let _redirect = RedirectedUserDir::to(root.path());
+        assert!(
+            discover_ids()
+                .expect("missing file is no source")
+                .is_empty(),
+            "no mcp.json yet = nothing to discover"
+        );
+
+        std::fs::create_dir_all(_redirect.resolved.parent().expect("user dir"))
+            .expect("create user dir");
+        std::fs::write(
+            _redirect.resolved.clone(),
+            serde_json::json!({
+                "servers": {
+                    "implicit-http": {"url": "https://x/mcp"},
+                    "implicit-stdio": {"command": "npx", "args": ["-y", "pkg"]},
+                    "explicit-http": {"type": "streamable-http", "url": "https://y/mcp"},
+                    "invalid": {"env": {"API_KEY": "unused"}}
+                }
+            })
+            .to_string(),
+        )
+        .expect("write user mcp.json");
+
+        let mut ids = discover_ids().expect("discover ids");
+        ids.sort();
+        assert_eq!(ids, ["explicit-http", "implicit-http", "implicit-stdio"]);
     }
 
     /// 造一条只用于测试的 McpServer（开关全关，连接定义原样存）。

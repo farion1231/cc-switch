@@ -24,7 +24,10 @@ import {
 import { DialogTitle } from "@/components/ui/dialog";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
-import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
+import {
+  APP_DISPLAY_NAME,
+  appOrSourceDisplayName,
+} from "@/components/shell/AppGlyph";
 import { useIsMutating } from "@tanstack/react-query";
 import {
   MCP_UPSERT_MUTATION_KEY,
@@ -215,8 +218,8 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   const discoveryKey = unmanaged.map((server) => server.id).join("\n");
   const showDiscovery =
     unmanaged.length > 0 && dismissedDiscovery !== discoveryKey;
-  const discoveryFailedApps = (discovery.data?.failedApps ?? []).filter((app) =>
-    appHas(app, "mcp"),
+  const discoveryFailedApps = (discovery.data?.failedApps ?? []).filter(
+    (app) => appHas(app, "mcp") || app === "vscode",
   );
   const showDiscoveryFailure =
     discovery.isError || discoveryFailedApps.length > 0;
@@ -821,7 +824,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                   : "mcpPage.discovery.partial",
                 {
                   apps: discoveryFailedApps
-                    .map((app) => APP_DISPLAY_NAME[app])
+                    .map((app) => appOrSourceDisplayName(app))
                     .join(t("mcpPage.listSeparator")),
                 },
               )}
