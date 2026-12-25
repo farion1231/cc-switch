@@ -73,11 +73,14 @@ fn response_id(body: &Value, field: &str) -> Option<String> {
 /// Generative Language API 序列化为 JSON 数字，而 Vertex AI 遵循 protobuf 的
 /// int64→JSON string 映射返回字符串；两种形状都要认，否则 Vertex 形状的
 /// usage 会被整体丢弃。
-fn gemini_token_count(value: &Value) -> Option<u32> {
+pub(crate) fn gemini_token_count_u64(value: &Value) -> Option<u64> {
     value
         .as_u64()
         .or_else(|| value.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
-        .map(|n| n as u32)
+}
+
+fn gemini_token_count(value: &Value) -> Option<u32> {
+    gemini_token_count_u64(value).and_then(|n| u32::try_from(n).ok())
 }
 
 /// Token 使用量统计

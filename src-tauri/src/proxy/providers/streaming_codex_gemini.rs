@@ -18,7 +18,7 @@ use super::transform_codex_chat::{
 use super::transform_codex_gemini::{
     append_stream_tool_calls, build_responses_envelope, extract_thought_text,
     gemini_response_error, gemini_response_status, gemini_response_to_responses_with_shadow,
-    gemini_usage_to_responses_usage,
+    gemini_usage_to_responses_usage, update_gemini_usage,
 };
 use crate::proxy::sse::{strip_sse_field, SseBuffer};
 use bytes::Bytes;
@@ -116,7 +116,7 @@ pub fn create_responses_sse_stream_from_gemini<E: std::error::Error + Send + 'st
                 // `candidates` (where `cachedContentTokenCount` is reported);
                 // always capture `usageMetadata` before inspecting candidates.
                 if let Some(usage) = chunk_json.get("usageMetadata").filter(|v| v.is_object()) {
-                    latest_usage = Some(usage.clone());
+                    update_gemini_usage(&mut latest_usage, usage);
                 }
 
                 let resolved_id = response_id
@@ -542,6 +542,56 @@ mod tests {
             }
         }
         events
+    }
+
+    #[tokio::test]
+    async fn relay_usage_handles_string_counters_and_partial_gemini_trailers() {
+        let chunks = vec![
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":\"8652\",\"cachedContentTokenCount\":\"8558\",\"thoughtsTokenCount\":\"4\",\"totalTokenCount\":8656}}\n\n",
+            "data: {\"candidates\":[],\"usageMetadata\":{\"totalTokenCount\":\"8659\"}}",
+        ];
+        let ctx = CodexToolContext::default();
+        let events = collect_sse_events(chunks.clone(), ctx.clone(), None).await;
+        let buffered =
+            super::super::transform_codex_gemini::gemini_sse_to_response_value(&chunks.concat())
+                .unwrap();
+        let buffered =
+            gemini_response_to_responses_with_shadow(buffered, &ctx, None, None, None, None)
+                .unwrap();
+        for usage in [
+            &events.last().unwrap()["response"]["usage"],
+            &buffered["usage"],
+        ] {
+            assert_eq!(usage["input_tokens"], 8652);
+            assert_eq!(usage["input_tokens_details"]["cached_tokens"], 8558);
+            assert_eq!(usage["output_tokens"], 7);
+            assert_eq!(usage["output_tokens_details"]["reasoning_tokens"], 4);
+            assert_eq!(usage["total_tokens"], 8659);
+        }
+    }
+
+    #[test]
+    fn relay_usage_handles_mixed_gemini_counts_without_a_total() {
+        let usage = gemini_usage_to_responses_usage(Some(&json!({
+            "promptTokenCount": " 42 ", "cachedContentTokenCount": "20",
+            "candidatesTokenCount": 3, "thoughtsTokenCount": "5"
+        })));
+        assert_eq!(usage["input_tokens"], 42);
+        assert_eq!(usage["input_tokens_details"]["cached_tokens"], 20);
+        assert_eq!(usage["output_tokens"], 8);
+        assert_eq!(usage["total_tokens"], 50);
+    }
+
+    #[test]
+    fn relay_usage_preserves_explicit_zero_and_rejects_invalid_values() {
+        let mut latest = Some(json!({"promptTokenCount": 42, "cachedContentTokenCount": 20}));
+        update_gemini_usage(
+            &mut latest,
+            &json!({"cachedContentTokenCount": "0", "promptTokenCount": -1}),
+        );
+        let usage = gemini_usage_to_responses_usage(latest.as_ref());
+        assert_eq!(usage["input_tokens"], 42);
+        assert_eq!(usage["input_tokens_details"]["cached_tokens"], 0);
     }
 
     #[tokio::test]

@@ -26,10 +26,33 @@ use crate::proxy::sse::{strip_sse_field, SseBlocks};
 use crate::proxy::tool_media::{
     strip_and_clamp_media_from_tool_value, ToolMediaScope, TOOL_RESULT_MEDIA_ATTACHED_MARKER,
 };
+use crate::proxy::usage::parser::gemini_token_count_u64;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 
 const ORPHAN_TOOL_OUTPUT_MARKER: &str = "[tool_result without a matching tool_call]";
+
+/// Counts are cumulative. A usage-only trailer can update just the total.
+/// Carry forward only known counters, never arbitrary fields from every chunk.
+pub(super) fn update_gemini_usage(latest: &mut Option<Value>, usage: &Value) {
+    let mut next = usage.clone();
+    if let Some(previous) = latest.as_ref() {
+        for key in [
+            "promptTokenCount",
+            "cachedContentTokenCount",
+            "candidatesTokenCount",
+            "thoughtsTokenCount",
+            "totalTokenCount",
+        ] {
+            if next.get(key).and_then(gemini_token_count_u64).is_none() {
+                if let Some(count) = previous.get(key).and_then(gemini_token_count_u64) {
+                    next[key] = json!(count);
+                }
+            }
+        }
+    }
+    *latest = Some(next);
+}
 
 /// Convert a Gemini `usageMetadata` object into an OpenAI Responses `usage`
 /// object.
@@ -51,21 +74,23 @@ pub(crate) fn gemini_usage_to_responses_usage(usage: Option<&Value>) -> Value {
 
     let prompt_tokens = usage
         .get("promptTokenCount")
-        .and_then(Value::as_u64)
+        .and_then(gemini_token_count_u64)
         .unwrap_or(0);
     let cached_tokens = usage
         .get("cachedContentTokenCount")
-        .and_then(Value::as_u64)
+        .and_then(gemini_token_count_u64)
         .unwrap_or(0);
     let candidates_tokens = usage
         .get("candidatesTokenCount")
-        .and_then(Value::as_u64)
+        .and_then(gemini_token_count_u64)
         .unwrap_or(0);
     let thoughts_tokens = usage
         .get("thoughtsTokenCount")
-        .and_then(Value::as_u64)
+        .and_then(gemini_token_count_u64)
         .unwrap_or(0);
-    let total_tokens_raw = usage.get("totalTokenCount").and_then(Value::as_u64);
+    let total_tokens_raw = usage
+        .get("totalTokenCount")
+        .and_then(gemini_token_count_u64);
     let output_tokens = match total_tokens_raw {
         Some(total) if total >= prompt_tokens => total - prompt_tokens,
         _ => candidates_tokens.saturating_add(thoughts_tokens),
@@ -539,7 +564,7 @@ pub fn gemini_sse_to_response_value(body_str: &str) -> Result<Value, ProxyError>
                 .map(ToString::to_string);
         }
         if let Some(usage) = chunk.get("usageMetadata").filter(|v| v.is_object()) {
-            latest_usage = Some(usage.clone());
+            update_gemini_usage(&mut latest_usage, usage);
         }
         if let Some(error) = chunk.get("error").filter(|error| !error.is_null()) {
             upstream_error = Some(error.clone());
