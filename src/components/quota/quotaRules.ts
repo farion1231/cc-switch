@@ -75,6 +75,8 @@ export interface QuotaLine {
   detail?: string;
   /** 档名（「5 小时」），悬停说明里接在重置倒计时前面 */
   label?: string;
+  /** 最早一张重置卡的到期时间，区别于额度窗口重置 */
+  resetCreditExpiresAt?: string | null;
   /** 这档下次重置的时间；倒计时在渲染时按当前时间现算（resetText / lineHint） */
   resetsAt?: string | null;
   /** 并进卡片合并行时的写法（「每周 64%」）；只有按档的额度行才有 */
@@ -556,6 +558,7 @@ function buildResetCreditsLine(
     detail: date
       ? t("quota.resetCredits.detail", { count, date })
       : t("quota.resetCredits.detailNoExpiry", { count }),
+    resetCreditExpiresAt: first.at,
     window: RESET_CREDITS_WINDOW,
     // 只有一次时行里已经写全了，不用再点开；除非还要附带别的（footer）
     breakdown:

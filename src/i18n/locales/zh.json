@@ -5005,6 +5005,7 @@
       "short": "重置 {{count}} 次",
       "value": "剩余 {{count}} 次",
       "expiresOn": "{{date}}到期",
+      "expiresIn": "{{time}}后到期",
       "noExpiry": "不会过期",
       "detail": "存下的限额重置剩余 {{count}} 次 · 最早 {{date}}到期",
       "detailNoExpiry": "存下的限额重置剩余 {{count}} 次 · 不会过期",

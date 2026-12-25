@@ -5005,6 +5005,7 @@
       "short": "重設 {{count}} 次",
       "value": "剩餘 {{count}} 次",
       "expiresOn": "{{date}}到期",
+      "expiresIn": "{{time}}後到期",
       "noExpiry": "不會過期",
       "detail": "存下的限額重設剩餘 {{count}} 次 · 最早 {{date}}到期",
       "detailNoExpiry": "存下的限額重設剩餘 {{count}} 次 · 不會過期",

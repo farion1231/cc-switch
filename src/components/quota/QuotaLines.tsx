@@ -196,14 +196,21 @@ function columnPaceStatuses(
  */
 export function ResetSlot({
   countdown,
+  isExpiry = false,
   className = "ms-1.5",
 }: {
   countdown: string | null;
+  isExpiry?: boolean;
   className?: string;
 }) {
   const { t } = useTranslation();
+  const expiryHint =
+    isExpiry && countdown
+      ? t("quota.resetCredits.expiresIn", { time: countdown })
+      : undefined;
   return (
     <span
+      title={expiryHint}
       className={cn(
         "inline-flex w-[var(--w-quota-reset,52px)] shrink-0 items-center gap-0.5 text-fg-3",
         className,
@@ -213,7 +220,7 @@ export function ResetSlot({
         <>
           <Clock aria-hidden className="h-2.5 w-2.5 shrink-0" strokeWidth={2} />
           <span className="sr-only">
-            {t("subscription.resetsIn", { time: countdown })}
+            {expiryHint ?? t("subscription.resetsIn", { time: countdown })}
           </span>
           <span aria-hidden className="font-mono">
             {countdown}

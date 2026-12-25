@@ -4918,6 +4918,7 @@
       "short": "{{count}} sıfırlama",
       "value": "{{count}} kaldı",
       "expiresOn": "Süresi doluyor {{date}}",
+      "expiresIn": "{{time}} sonra süresi dolacak",
       "noExpiry": "Son kullanma tarihi yok",
       "detail": "Kaydedilen limit sıfırlamaları kaldı: {{count}} · bir sonraki sona erme süresi {{date}}",
       "detailNoExpiry": "Kaydedilen limit sıfırlamaları kaldı: {{count}} · süre sonu yok",

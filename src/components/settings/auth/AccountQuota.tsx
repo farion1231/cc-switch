@@ -136,7 +136,8 @@ export function AccountQuotaColumn({
   // 倒计时格始终留着（没有重置时间就空着），别的号的条才不会因此变宽或挪位
   const resetCell = (line: QuotaLine) => (
     <ResetSlot
-      countdown={countdownStr(line.resetsAt, now)}
+      countdown={countdownStr(line.resetCreditExpiresAt ?? line.resetsAt, now)}
+      isExpiry={Boolean(line.resetCreditExpiresAt)}
       className="w-[var(--auth-quota-reset)]"
     />
   );

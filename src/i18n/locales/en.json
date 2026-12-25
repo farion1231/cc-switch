@@ -5005,6 +5005,7 @@
       "short": "Resets {{count}}",
       "value": "{{count}} left",
       "expiresOn": "Expires {{date}}",
+      "expiresIn": "Expires in {{time}}",
       "noExpiry": "No expiry",
       "detail": "Saved limit resets left: {{count}} · next expires {{date}}",
       "detailNoExpiry": "Saved limit resets left: {{count}} · no expiry",

@@ -5005,6 +5005,7 @@
       "short": "Zurücksetzungen {{count}}",
       "value": "{{count}} übrig",
       "expiresOn": "Läuft ab am {{date}}",
+      "expiresIn": "Läuft in {{time}} ab",
       "noExpiry": "Kein Ablaufdatum",
       "detail": "Gesparte Limit-Zurücksetzungen übrig: {{count}} · nächste läuft ab am {{date}}",
       "detailNoExpiry": "Gesparte Limit-Zurücksetzungen übrig: {{count}} · ohne Ablaufdatum",

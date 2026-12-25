@@ -5005,6 +5005,7 @@
       "short": "초기화 {{count}}회",
       "value": "{{count}}회 남음",
       "expiresOn": "{{date}} 만료",
+      "expiresIn": "{{time}} 후 만료",
       "noExpiry": "만료 없음",
       "detail": "저장된 한도 초기화 {{count}}회 남음 · 가장 빠른 만료일 {{date}}",
       "detailNoExpiry": "저장된 한도 초기화 {{count}}회 남음 · 만료 없음",

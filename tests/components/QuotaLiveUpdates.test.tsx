@@ -291,6 +291,32 @@ describe("Live resetCreditsLine and tierBreakdown updates", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("distinguishes a single reset credit expiry from a tier reset", () => {
+    const state = subscriptionQuotaState(
+      testI18n.t,
+      makeQuota([{ ...baseTiers[1], resetsAt: iso(START_MS + 2 * HOUR_MS) }], {
+        resetCredits: { expiresAt: [iso(START_MS + HOUR_MS)] },
+      }),
+      false,
+      "zh",
+    );
+    renderWithI18n(
+      <AccountQuotaColumn
+        login="codex@example.com"
+        state={state}
+        queriedAt={null}
+        loading={false}
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("2h00m后重置")).toBeInTheDocument();
+    expect(screen.getByTitle("1h00m后到期")).toContainElement(
+      screen.getByText("1h00m"),
+    );
+    expect(screen.queryByText("1h00m后重置")).not.toBeInTheDocument();
+  });
+
   it("updates resetCreditsLine live inside AccountQuotaColumn without parent re-renders", () => {
     const state = subscriptionQuotaState(
       testI18n.t,
@@ -314,6 +340,7 @@ describe("Live resetCreditsLine and tierBreakdown updates", () => {
     );
 
     expect(screen.getByText("重置")).toBeInTheDocument();
+    expect(screen.getByTitle("1h00m后到期")).toHaveTextContent("1h00m");
     fireEvent.click(
       screen.getByRole("button", { name: "查看 2 次重置各自的到期时间" }),
     );
@@ -324,6 +351,7 @@ describe("Live resetCreditsLine and tierBreakdown updates", () => {
       vi.advanceTimersByTime(2 * MINUTE_MS);
     });
     expect(within(dialog).getByText("58m后")).toBeInTheDocument();
+    expect(screen.getByTitle("58m后到期")).toBeInTheDocument();
 
     act(() => {
       vi.advanceTimersByTime(58 * MINUTE_MS);
@@ -332,6 +360,8 @@ describe("Live resetCreditsLine and tierBreakdown updates", () => {
       screen.queryByRole("dialog", { name: "存下的限额重置" }),
     ).not.toBeInTheDocument();
     expect(screen.getByText("剩余 1 次")).toBeInTheDocument();
+    expect(screen.getByTitle("9d23h后到期")).toHaveTextContent("9d23h");
+    expect(screen.getByText("9d23h后到期")).toBeInTheDocument();
 
     act(() => {
       vi.advanceTimersByTime(10 * DAY_MS);
