@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { formatAppVersion } from "@/lib/version";
 import {
   WHATS_NEW_ITEM_TYPES,
   WHATS_NEW_LANGUAGES,
@@ -28,7 +30,7 @@ function problemsOf(path: string, data: unknown): string[] {
   const name = path.split("/").pop()!;
   const problems: string[] = [];
 
-  if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?\.json$/.test(name)) {
+  if (!/^\d+\.\d+\.\d+(\.\d+)?(-[0-9A-Za-z.-]+)?\.json$/.test(name)) {
     problems.push(`${name}: file name must be <version>.json`);
   }
   if (!isObject(data)) {
@@ -68,6 +70,45 @@ function problemsOf(path: string, data: unknown): string[] {
 }
 
 describe("what's new entries", () => {
+  it("ships the current release with consistent build versions", () => {
+    const read = (path: string) => readFileSync(path, "utf8");
+    const packageVersion = JSON.parse(read("package.json")).version;
+    expect(JSON.parse(read("src-tauri/tauri.conf.json")).version).toBe(
+      packageVersion,
+    );
+    expect(
+      read("src-tauri/Cargo.toml").match(/^version = "([^"]+)"/m)?.[1],
+    ).toBe(packageVersion);
+    expect(
+      read("src-tauri/Cargo.lock").match(
+        /name = "cc-switch"\r?\nversion = "([^"]+)"/,
+      )?.[1],
+    ).toBe(packageVersion);
+    const version = formatAppVersion(packageVersion);
+    if (/\+fork\.\d+$/.test(packageVersion)) {
+      expect(
+        JSON.parse(read("src-tauri/tauri.conf.json")).bundle.windows.wix
+          .version,
+      ).toBe(version);
+      const plist = read("src-tauri/Info.plist");
+      for (const key of ["CFBundleShortVersionString", "CFBundleVersion"]) {
+        expect(
+          plist.match(
+            new RegExp(`<key>${key}</key>\\s*<string>([^<]+)</string>`),
+          )?.[1],
+        ).toBe(version);
+      }
+    }
+    expect(JSON.parse(read(`src/whats-new/${version}.json`)).version).toBe(
+      version,
+    );
+    for (const language of ["zh", "en", "ja"]) {
+      expect(read(`docs/release-notes/v${version}-${language}.md`)).toContain(
+        `# CC Switch v${version}`,
+      );
+    }
+  });
+
   it("follow the format and stay short", () => {
     const problems = Object.entries(files).flatMap(([path, data]) =>
       problemsOf(path, data),

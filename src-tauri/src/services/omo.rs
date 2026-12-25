@@ -558,10 +558,10 @@ impl OmoService {
         Value::Object(result)
     }
 
-    pub fn import_from_local(
+    pub(crate) fn import_from_local_on_startup(
         state: &AppState,
         v: &OmoVariant,
-    ) -> Result<crate::provider::Provider, AppError> {
+    ) -> Result<Option<crate::provider::Provider>, AppError> {
         let location = Self::resolve_local_config_location(v)?;
         let obj = Self::read_config_object(&location)?;
 
@@ -604,12 +604,17 @@ impl OmoService {
             in_failover_queue: false,
         };
 
-        state.db.save_provider(&AppType::OpenCode, &provider)?;
+        if !state
+            .db
+            .save_provider_from_automatic_import(&AppType::OpenCode, &provider)?
+        {
+            return Ok(None);
+        }
         state
             .db
             .set_omo_provider_current(&AppType::OpenCode, &provider.id, v.category)?;
         Self::write_config_to_file(state, v)?;
-        Ok(provider)
+        Ok(Some(provider))
     }
 
     pub fn read_local_file(v: &OmoVariant) -> Result<OmoLocalFileData, AppError> {

@@ -10,6 +10,7 @@ import {
   Info,
   AlertTriangle,
   Trash2,
+  RefreshCw,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -34,12 +35,19 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { settingsApi } from "@/lib/api";
+import {
+  DEFAULT_WEBDAV_AUTO_SYNC_INTERVAL_MINUTES,
+  WEBDAV_AUTO_SYNC_INTERVAL_MINUTES,
+} from "@/config/webdavSync";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { WebdavConflictDialog } from "./WebdavConflictDialog";
 import type { SettingsFormState } from "@/hooks/useSettings";
 import type {
   RemoteSnapshotInfo,
   S3SyncSettings,
   WebDavSyncSettings,
+  WebDavConflictResolution,
+  WebDavMergeResult,
 } from "@/types";
 
 // ─── WebDAV service presets ─────────────────────────────────
@@ -199,6 +207,7 @@ type ActionState =
   | "idle"
   | "testing"
   | "saving"
+  | "synchronizing"
   | "uploading"
   | "downloading"
   | "fetching_remote"
@@ -266,6 +275,10 @@ export function WebdavSyncSection({
   const s3PresetLabelId = useId();
   const queryClient = useQueryClient();
   const [actionState, setActionState] = useState<ActionState>("idle");
+  const [conflicts, setConflicts] = useState<Extract<
+    WebDavMergeResult,
+    { status: "conflicts" }
+  > | null>(null);
   const [dirty, setDirty] = useState(false);
   const [passwordTouched, setPasswordTouched] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
@@ -296,6 +309,10 @@ export function WebdavSyncSection({
     remoteRoot: config?.remoteRoot ?? "cc-switch-sync",
     profile: config?.profile ?? "default",
     autoSync: config?.autoSync ?? false,
+    autoSyncIntervalMinutes: String(
+      config?.autoSyncIntervalMinutes ??
+        DEFAULT_WEBDAV_AUTO_SYNC_INTERVAL_MINUTES,
+    ),
     encryptionKey: config?.encryptionKey ?? "",
   }));
 
@@ -415,6 +432,10 @@ export function WebdavSyncSection({
         remoteRoot: nextRemoteRoot,
         profile: nextProfile,
         autoSync: config.autoSync ?? false,
+        autoSyncIntervalMinutes: String(
+          config.autoSyncIntervalMinutes ??
+            DEFAULT_WEBDAV_AUTO_SYNC_INTERVAL_MINUTES,
+        ),
         encryptionKey: config.encryptionKey ?? "",
       };
     });
@@ -520,6 +541,7 @@ export function WebdavSyncSection({
       remoteRoot: form.remoteRoot.trim() || "cc-switch-sync",
       profile: form.profile.trim() || "default",
       autoSync: form.autoSync,
+      autoSyncIntervalMinutes: Number(form.autoSyncIntervalMinutes),
       encryptionKey: form.encryptionKey,
     };
   }, [form, passwordTouched]);
@@ -615,6 +637,9 @@ export function WebdavSyncSection({
         remoteRoot: "cc-switch-sync",
         profile: "default",
         autoSync: false,
+        autoSyncIntervalMinutes: String(
+          DEFAULT_WEBDAV_AUTO_SYNC_INTERVAL_MINUTES,
+        ),
         encryptionKey: "",
       });
       setPresetId(detectPreset(""));
@@ -687,13 +712,16 @@ export function WebdavSyncSection({
     closeDialog();
     setActionState("uploading");
     try {
-      if (allowPlaintext) {
-        await settingsApi.webdavSyncUpload(true);
-      } else {
-        await settingsApi.webdavSyncUpload();
+      const result = allowPlaintext
+        ? await settingsApi.webdavSyncUpload(true)
+        : await settingsApi.webdavSyncUpload();
+      if (result.status === "conflicts") {
+        setConflicts(result);
+        if (result.warning) toast.warning(result.warning);
+        return;
       }
-      toast.success(t("settings.webdavSync.uploadSuccess"));
-      await queryClient.invalidateQueries();
+      if (result.warning) toast.warning(result.warning);
+      else toast.success(t("settings.webdavSync.uploadSuccess"));
     } catch (error) {
       toast.error(
         t("settings.webdavSync.uploadFailed", {
@@ -702,6 +730,7 @@ export function WebdavSyncSection({
       );
     } finally {
       setActionState("idle");
+      await queryClient.invalidateQueries();
     }
   }, [
     closeDialog,
@@ -773,9 +802,14 @@ export function WebdavSyncSection({
     closeDialog();
     setActionState("downloading");
     try {
-      await settingsApi.webdavSyncDownload();
-      toast.success(t("settings.webdavSync.downloadSuccess"));
-      await queryClient.invalidateQueries();
+      const result = await settingsApi.webdavSyncDownload();
+      if (result.status === "conflicts") {
+        setConflicts(result);
+        if (result.warning) toast.warning(result.warning);
+        return;
+      }
+      if (result.warning) toast.warning(result.warning);
+      else toast.success(t("settings.webdavSync.downloadSuccess"));
     } catch (error) {
       toast.error(
         t("settings.webdavSync.downloadFailed", {
@@ -784,8 +818,40 @@ export function WebdavSyncSection({
       );
     } finally {
       setActionState("idle");
+      await queryClient.invalidateQueries();
     }
   }, [closeDialog, dirty, queryClient, t]);
+
+  const handleSynchronize = useCallback(
+    async (resolution?: WebDavConflictResolution) => {
+      if (dirty) {
+        toast.error(t("settings.webdavSync.unsavedChanges"));
+        return;
+      }
+      setActionState("synchronizing");
+      try {
+        const result = await settingsApi.webdavSynchronize(resolution);
+        if (result.status === "conflicts") {
+          setConflicts(result);
+          if (result.warning) toast.warning(result.warning);
+          return;
+        }
+        setConflicts(null);
+        if (result.warning) toast.warning(result.warning);
+        else toast.success(t("settings.webdavSync.synchronizeSuccess"));
+      } catch (error) {
+        toast.error(
+          t("settings.webdavSync.synchronizeFailed", {
+            error: (error as Error)?.message ?? String(error),
+          }),
+        );
+      } finally {
+        setActionState("idle");
+        await queryClient.invalidateQueries();
+      }
+    },
+    [dirty, queryClient, t],
+  );
 
   // ─── S3 helpers ────────────────────────────────────────────
 
@@ -1373,6 +1439,37 @@ export function WebdavSyncSection({
                 />
               </div>
             </div>
+            <div className="flex items-start gap-4">
+              <label className="w-40 text-xs font-medium text-fg-1 shrink-0">
+                {t("settings.webdavSync.autoSyncInterval")}
+                <span className="block text-badge font-normal text-fg-2">
+                  {t("settings.webdavSync.autoSyncScheduleHint")}
+                </span>
+              </label>
+              <Select
+                value={form.autoSyncIntervalMinutes}
+                onValueChange={(value) =>
+                  updateField("autoSyncIntervalMinutes", value)
+                }
+                disabled={isLoading}
+              >
+                <SelectTrigger
+                  className="text-xs flex-1"
+                  aria-label={t("settings.webdavSync.autoSyncInterval")}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {WEBDAV_AUTO_SYNC_INTERVAL_MINUTES.map((minutes) => (
+                    <SelectItem key={minutes} value={String(minutes)}>
+                      {t("settings.webdavSync.autoSyncIntervalMinutes", {
+                        minutes,
+                      })}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
 
           {/* Last sync time */}
@@ -1451,6 +1548,18 @@ export function WebdavSyncSection({
             <ActionButton
               type="button"
               size="sm"
+              onClick={() => void handleSynchronize()}
+              disabled={!hasSavedConfig}
+              actionState={actionState}
+              targetState="synchronizing"
+              icon={RefreshCw}
+              activeLabel={t("settings.webdavSync.synchronizing")}
+              idleLabel={t("settings.webdavSync.synchronize")}
+            />
+            <ActionButton
+              type="button"
+              variant="secondary"
+              size="sm"
               onClick={handleUploadClick}
               disabled={!hasSavedConfig}
               actionState={actionState}
@@ -1482,12 +1591,25 @@ export function WebdavSyncSection({
               idleLabel={t("settings.webdavSync.download")}
             />
           </div>
+          <p className="text-xs text-fg-2">
+            {t("settings.webdavSync.mergeHint")}
+          </p>
           {!hasSavedConfig && (
             <p className="text-xs text-fg-2">
               {t("settings.webdavSync.saveBeforeSync")}
             </p>
           )}
         </div>
+      )}
+
+      {conflicts && (
+        <WebdavConflictDialog
+          key={conflicts.token}
+          conflicts={conflicts}
+          busy={actionState !== "idle"}
+          onCancel={() => setConflicts(null)}
+          onResolve={(resolution) => void handleSynchronize(resolution)}
+        />
       )}
 
       {/* ─── S3 form ──────────────────────────────────────── */}

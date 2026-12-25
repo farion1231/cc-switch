@@ -1,4 +1,4 @@
-use super::{ProviderService, SwitchResult};
+use super::{NativeImportMode, ProviderService, SwitchResult};
 use crate::{
     app_config::AppType,
     error::AppError,
@@ -22,12 +22,12 @@ fn prepare(provider: &mut Provider) -> Result<(), AppError> {
 
 pub(super) fn list(state: &AppState) -> Result<IndexMap<String, Provider>, AppError> {
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("omp"));
-    if let Err(error) = sync_native(state) {
+    if let Err(error) = sync_native(state, NativeImportMode::Automatic) {
         log::warn!("Failed to read Oh My Pi providers; showing saved catalog: {error}");
     }
     Ok(state.db.get_provider_rows(&AppType::Omp)?.readable)
 }
-fn sync_native(state: &AppState) -> Result<usize, AppError> {
+fn sync_native(state: &AppState, mode: NativeImportMode) -> Result<usize, AppError> {
     let native = omp_config::get_providers()?;
     let saved = state.db.get_all_providers(&AppType::Omp)?;
     let mut changed = 0;
@@ -46,14 +46,18 @@ fn sync_native(state: &AppState) -> Result<usize, AppError> {
             continue;
         }
         provider.settings_config = config;
-        state.db.save_provider(&AppType::Omp, &provider)?;
-        changed += 1;
+        if mode.save(state, &AppType::Omp, &provider)? {
+            changed += 1;
+        }
     }
     Ok(changed)
 }
-pub(super) fn import_from_live(state: &AppState) -> Result<usize, AppError> {
+pub(super) fn import_with_mode(
+    state: &AppState,
+    mode: NativeImportMode,
+) -> Result<usize, AppError> {
     let _guard = futures::executor::block_on(state.proxy_service.lock_switch_for_app("omp"));
-    sync_native(state)
+    sync_native(state, mode)
 }
 pub(super) fn add(
     state: &AppState,

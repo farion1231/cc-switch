@@ -8,7 +8,7 @@
 //!   不写文件。Qoder 同时只登录一个号：在用的那张算「已添加」，其他号的「添加」在前端走
 //!   授权中心的切号命令。默认模型是 `auto`（官方自动选模）时，在用的官方卡就是「默认」。
 //!   另一个版本或别的设备收录的账号卡留在库里、不显示（云同步下删掉会两台设备来回删）。
-use super::{ProviderService, SwitchResult};
+use super::{NativeImportMode, ProviderService, SwitchResult};
 use crate::{
     app_config::AppType,
     error::AppError,
@@ -132,9 +132,14 @@ pub(super) fn list(state: &AppState) -> Result<IndexMap<String, Provider>, AppEr
         Err(error) => log::warn!("Could not read Qoder settings.json: {error}"),
     }
     let visible = match qoder_accounts::saved_accounts(edition) {
-        Ok((accounts, active)) => {
-            sync_official(state, &mut saved, edition, &accounts, active.as_deref())?
-        }
+        Ok((accounts, active)) => sync_official(
+            state,
+            &mut saved,
+            edition,
+            &accounts,
+            active.as_deref(),
+            NativeImportMode::Automatic,
+        )?,
         Err(error) => {
             log::warn!("Could not read saved Qoder accounts: {error}");
             HashSet::new()
@@ -159,10 +164,15 @@ fn sync_custom(
             let mut provider = Provider::with_id(id.clone(), name.into(), config.clone(), None);
             provider.category = Some("custom".into());
             ProviderService::set_provider_live_config_managed(&mut provider, true);
-            state.db.save_provider(&APP, &provider)?;
-            saved.insert(id.clone(), provider);
+            if state
+                .db
+                .save_provider_from_automatic_import(&APP, &provider)?
+            {
+                saved.insert(id.clone(), provider);
+            }
         }
     }
+    let mut suppressed = HashSet::new();
     for (id, provider) in saved.iter_mut() {
         if is_official(provider) {
             continue;
@@ -179,10 +189,15 @@ fn sync_custom(
             }
         }
         ProviderService::set_provider_live_config_managed(provider, native.contains_key(id));
-        if row_changed(Some(&before), provider) {
-            state.db.save_provider(&APP, provider)?;
+        if row_changed(Some(&before), provider)
+            && !state
+                .db
+                .save_provider_from_automatic_import(&APP, provider)?
+        {
+            suppressed.insert(id.clone());
         }
     }
+    saved.retain(|id, _| !suppressed.contains(id));
     Ok(())
 }
 
@@ -192,6 +207,7 @@ fn sync_official(
     edition: QoderEdition,
     accounts: &[QoderAccount],
     active: Option<&str>,
+    mode: NativeImportMode,
 ) -> Result<HashSet<String>, AppError> {
     let mut visible = HashSet::new();
     for account in accounts {
@@ -231,13 +247,38 @@ fn sync_official(
             &mut provider,
             active == Some(account.id.as_str()),
         );
-        if row_changed(existing.as_ref(), &provider) {
-            state.db.save_provider(&APP, &provider)?;
+        if row_changed(existing.as_ref(), &provider) && !mode.save(state, &APP, &provider)? {
+            saved.shift_remove(&id);
+            continue;
         }
         saved.insert(id.clone(), provider);
         visible.insert(id);
     }
     Ok(visible)
+}
+
+/// Explicit sign-in, account collection and account selection may restore a deleted card.
+pub(crate) fn restore_official_card(
+    state: &AppState,
+    edition: QoderEdition,
+    account_id: &str,
+) -> Result<(), AppError> {
+    let _guard = lock(state);
+    let (accounts, active) = qoder_accounts::saved_accounts(edition).map_err(AppError::Message)?;
+    let account = accounts
+        .into_iter()
+        .find(|account| account.id == account_id)
+        .ok_or_else(|| AppError::Config("The saved Qoder account is no longer available".into()))?;
+    let mut saved = state.db.get_all_providers(&APP)?;
+    sync_official(
+        state,
+        &mut saved,
+        edition,
+        &[account],
+        active.as_deref(),
+        NativeImportMode::Explicit,
+    )?;
+    Ok(())
 }
 
 /// 「默认」那家：`model.name` 是 `auto` 时是在用的官方账号卡，否则是模型所属的自带供应商。

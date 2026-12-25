@@ -3,6 +3,7 @@
 use crate::{
     qoder_accounts::{self, AccountProfile, AccountStore, Credential, QoderAccount},
     qoder_config::{self, QoderEdition},
+    store::AppState,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -228,6 +229,7 @@ pub async fn get_qoder_auth_status(
 #[tauri::command]
 pub async fn use_qoder_account(
     state: State<'_, QoderAuthState>,
+    app_state: State<'_, AppState>,
     account_id: String,
 ) -> Result<QoderAuthStatus, String> {
     let app = qoder_config::current_edition();
@@ -277,8 +279,24 @@ pub async fn use_qoder_account(
         }
         return Err(error);
     }
+    restore_explicit_account_card(&app_state, app, &active).await?;
     // 只换登录，不碰模型：自带模型同样要登录才能用，换号不该把用户选的模型顶回 auto
     account_status(app).await
+}
+
+async fn restore_explicit_account_card(
+    state: &AppState,
+    app: QoderEdition,
+    account_id: &str,
+) -> Result<(), String> {
+    let state = state.clone();
+    let account_id = account_id.to_owned();
+    tokio::task::spawn_blocking(move || {
+        crate::services::provider::qoder::restore_official_card(&state, app, &account_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -456,6 +474,7 @@ async fn monitor_login(
 #[tauri::command]
 pub async fn start_qoder_login(
     state: State<'_, QoderAuthState>,
+    app_state: State<'_, AppState>,
     account_id: Option<String>,
 ) -> Result<String, String> {
     let app = qoder_config::current_edition();
@@ -497,6 +516,7 @@ pub async fn start_qoder_login(
     let (progress, receiver) = watch::channel(QoderLoginProgress::default());
     let login_app = app;
     let accounts = state.accounts.clone();
+    let app_state = app_state.inner().clone();
     let task = tokio::spawn(async move {
         let result = run_login(
             login_app,
@@ -507,6 +527,12 @@ pub async fn start_qoder_login(
             target,
         )
         .await;
+        let result = match result {
+            Ok(id) => restore_explicit_account_card(&app_state, login_app, &id)
+                .await
+                .map(|()| id),
+            Err(error) => Err(error),
+        };
         progress.send_modify(|value| {
             value.complete = result.is_ok();
             match result {
@@ -561,6 +587,7 @@ pub async fn cancel_qoder_login(
 #[tauri::command]
 pub async fn import_current_qoder_account(
     state: State<'_, QoderAuthState>,
+    app_state: State<'_, AppState>,
 ) -> Result<QoderAuthStatus, String> {
     let app = qoder_config::current_edition();
     let _guard = state.accounts.lock().await;
@@ -576,6 +603,7 @@ pub async fn import_current_qoder_account(
     let id = store.import(&scope, current, status.profile(), None);
     store.mark_active(&scope, &id);
     store.save()?;
+    restore_explicit_account_card(&app_state, app, &id).await?;
     account_status(app).await
 }
 

@@ -269,6 +269,10 @@ fn backend_constants_match_shared_fixture() {
         })
         .collect();
     let constants = json!({
+        "webdavAutoSync": {
+            "intervalMinutes": crate::settings::WEBDAV_AUTO_SYNC_INTERVAL_MINUTES,
+            "defaultIntervalMinutes": crate::settings::WebDavSyncSettings::default().auto_sync_interval_minutes,
+        },
         "copilotReasoningEfforts": crate::copilot_config::REASONING_EFFORTS,
         "codexReservedModelProviderIds": crate::codex_config::CODEX_RESERVED_MODEL_PROVIDER_IDS,
         "codexWireApis": {

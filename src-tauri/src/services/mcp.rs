@@ -595,7 +595,7 @@ impl McpService {
         Ok(())
     }
 
-    fn remove_server_from_app(id: &str, app: &AppType) -> Result<(), AppError> {
+    pub(crate) fn remove_server_from_app(id: &str, app: &AppType) -> Result<(), AppError> {
         match app {
             AppType::Claude => {
                 mcp::remove_server_from_claude(id)?;
@@ -772,6 +772,24 @@ impl McpService {
         Self::import_selected_from_app(state, app, None)
     }
 
+    /// Bootstrap only the applications with a generic startup import path.
+    /// Saving rechecks the current row and sync deletions in one transaction.
+    pub(crate) fn import_from_app_on_startup(
+        state: &AppState,
+        app: &AppType,
+    ) -> Result<usize, AppError> {
+        let read_live: fn(&mut MultiAppConfig) -> Result<usize, AppError> = match app {
+            AppType::Claude => mcp::import_from_claude,
+            AppType::Codex => mcp::import_from_codex,
+            AppType::Gemini => mcp::import_from_gemini,
+            AppType::GrokBuild => mcp::import_from_grokbuild,
+            AppType::OpenCode => mcp::import_from_opencode,
+            AppType::Hermes => mcp::import_from_hermes,
+            _ => return Ok(0),
+        };
+        Self::import_from_native_config(state, app, None, read_live, true)
+    }
+
     /// 同 [`Self::import_from_app`]，`selection` 为 `Some` 时只导入其中列出的名字。
     fn import_selected_from_app(
         state: &AppState,
@@ -799,6 +817,16 @@ impl McpService {
             AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(0),
         };
 
+        Self::import_from_native_config(state, app, selection, read_live, false)
+    }
+
+    fn import_from_native_config(
+        state: &AppState,
+        app: &AppType,
+        selection: Option<&HashSet<String>>,
+        read_live: fn(&mut MultiAppConfig) -> Result<usize, AppError>,
+        automatic: bool,
+    ) -> Result<usize, AppError> {
         let mut temp_config = MultiAppConfig::default();
         if read_live(&mut temp_config)? == 0 {
             return Ok(0);
@@ -820,6 +848,14 @@ impl McpService {
                     "从 {} 导入 MCP 时跳过 '{}'：库里同名的这一行读不出来",
                     app.as_str(),
                     server.id
+                );
+                continue;
+            }
+            if automatic {
+                new_count += usize::from(
+                    state
+                        .db
+                        .save_mcp_server_from_automatic_import(app, server)?,
                 );
                 continue;
             }

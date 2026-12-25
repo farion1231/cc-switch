@@ -2,8 +2,36 @@
 
 All notable changes to CC Switch will be documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+Fork releases follow the [upstream-based release policy](docs/release-policy-zh.md), with SemVer used for build versions.
+
+## [4.0.61.1] - 2026-12-25
+
+WebDAV sync now merges changes from multiple devices, preserves deletions and recovers interrupted transactions. Conflicts can be resolved in batches with Skill directory groups and a side-by-side diff. Automatic checks default to five minutes, with a configurable interval and a persistent random starting point on each device. Skills use FastCDC blocks so unchanged content can be reused across snapshots.
+
+### Added
+
+- Bidirectional WebDAV merge with a shared baseline, deletion records, conditional publication and recoverable local transactions.
+- Batch conflict selection, select all, invert selection, Skill directory groups and previews using the existing diff component.
+- Skills backups paired with WebDAV database recovery points, including rollback when restoring either part fails.
+
+### Changed
+
+- Automatic WebDAV checks support 1, 3, 5, 10, 20 and 50 minute intervals, defaulting to 5. Each device keeps a random starting point across restarts to spread requests.
+- Skills transfers reuse FastCDC 3.2.1 and the existing WebDAV, encryption and integrity checks. Only missing or changed blocks are transferred when the server and local cache support reuse.
+
+### Fixed
+
+- Conflict selection now handles duplicate IDs consistently, and diff previews preserve lines beginning with `---` or `+++` inside a hunk.
+- Provider, MCP, Prompt and Skill deletions survive background imports and pending projection cleanup. Full backup recovery preserves BLOB and non-JSON values.
+
+### Upgrade Notes
+
+- Upgrade all clients sharing a WebDAV profile together. This release writes protocol version 4 under the existing `v3/<profile>` path, reads version 3 snapshots and migrates version 2 without writing to the old directory. Older clients cannot read version 4 snapshots.
+- The local database migrates to schema 32. Back up before upgrading. S3 sync retains its existing protocol and schema 31 compatible export.
+- The first block transfer is full. Local scanning and ZIP creation still process the complete Skills set. Remote historical blocks are retained and can increase storage use.
+- Fork releases use the upstream version followed by a local revision. The public version `4.0.61.1` maps to the SemVer build version `4.0.61+fork.1`. See the [release policy](docs/release-policy-zh.md).
+- See the [Chinese release notes](docs/release-notes/v4.0.61.1-zh.md) and [performance measurements](docs/webdav-sync-performance-zh.md) for details and verification limits.
 
 ## [4.0.61] - 2026-12-23
 

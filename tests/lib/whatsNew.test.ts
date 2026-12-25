@@ -93,4 +93,13 @@ describe("language and links", () => {
     );
     expect(changelogUrl("zh-TW")).toBe("https://ccswitch.io/zh/changelog");
   });
+
+  it("links fork versions to their release in this repository", () => {
+    expect(changelogUrl("zh", "4.0.61.1")).toBe(
+      "https://github.com/DXShelley/cc-switch/releases/tag/v4.0.61.1",
+    );
+    expect(changelogUrl("en", "4.0.61+fork.1")).toBe(
+      "https://github.com/DXShelley/cc-switch/releases/tag/v4.0.61.1",
+    );
+  });
 });

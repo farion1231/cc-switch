@@ -35,9 +35,9 @@ const INSERT_BATCH_MAX_BYTES: usize = 1024 * 1024;
 /// Serialize every operation that observes or mutates the database-backup
 /// directory. Always acquire this guard before `Database.conn`.
 static BACKUP_FILE_OPERATION_LOCK: Mutex<()> = Mutex::new(());
-type BackupFileOperationGuard = MutexGuard<'static, ()>;
+pub(crate) type BackupFileOperationGuard = MutexGuard<'static, ()>;
 
-fn lock_backup_file_operations() -> BackupFileOperationGuard {
+pub(crate) fn lock_backup_file_operations() -> BackupFileOperationGuard {
     crate::sync_utils::lock_file_operation(&BACKUP_FILE_OPERATION_LOCK)
 }
 
@@ -47,8 +47,35 @@ const BACKUP_TEMP_PREFIX: &str = ".cc-switch-backup-";
 /// A backup temp file is written continuously while its backup runs, so one
 /// that has not changed for this long belongs to no running backup.
 const ORPHAN_BACKUP_TEMP_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
-/// SQLite files that belong to a database file of the same name.
-const SQLITE_SIDECAR_SUFFIXES: &[&str] = &["-journal", "-wal", "-shm"];
+/// Files that belong to a database backup of the same name.
+const SQLITE_SIDECAR_SUFFIXES: &[&str] = &["-journal", "-wal", "-shm", ".skills.zip"];
+
+pub(crate) fn skills_backup_path(database: &Path) -> PathBuf {
+    let mut path = database.as_os_str().to_os_string();
+    path.push(".skills.zip");
+    PathBuf::from(path)
+}
+
+fn read_skills_backup(database: &Path) -> Result<Option<Vec<u8>>, AppError> {
+    let path = skills_backup_path(database);
+    let mut file = match fs::File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(AppError::io(&path, error)),
+    };
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(MAX_SQL_IMPORT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| AppError::io(&path, e))?;
+    if bytes.len() as u64 > MAX_SQL_IMPORT_BYTES {
+        return Err(AppError::InvalidInput(
+            "Skills backup exceeds size limit".to_string(),
+        ));
+    }
+    crate::services::webdav_merge::validate_skills_archive(&bytes)?;
+    Ok(Some(bytes))
+}
 
 /// `dump_sql` 会写出的 PRAGMA。其余 PRAGMA 一律拒绝——`temp_store_directory`
 /// 能把临时文件重定向到任意目录，`writable_schema` 能绕过 schema 完整性检查。
@@ -143,6 +170,7 @@ fn read_sql_file_bounded(source_path: &Path, max_bytes: u64) -> Result<String, A
 
 /// Tables whose data rows are skipped when exporting for WebDAV sync.
 const SYNC_SKIP_TABLES: &[&str] = &[
+    "webdav_sync_state",
     "proxy_request_logs",
     "stream_check_logs",
     "provider_health",
@@ -155,6 +183,7 @@ const SYNC_SKIP_TABLES: &[&str] = &[
 /// Tables whose local data is preserved from the live database during WebDAV import.
 /// Excludes ephemeral tables like provider_health that can safely rebuild at runtime.
 const SYNC_PRESERVE_TABLES: &[&str] = &[
+    "webdav_sync_state",
     "proxy_request_logs",
     "stream_check_logs",
     "proxy_live_backup",
@@ -203,9 +232,16 @@ impl Database {
         Self::dump_sql(&snapshot, &[])
     }
 
-    /// Export SQL for sync (WebDAV), skipping local-only tables' data
+    /// Export the existing db-v6 SQL format used by S3 and legacy WebDAV.
     pub fn export_sql_string_for_sync(&self) -> Result<String, AppError> {
         let snapshot = self.snapshot_to_memory()?;
+        // Schema 32 only adds this local journal. Remove it from the disposable
+        // snapshot so older clients can restore the unchanged shared schema.
+        snapshot.execute_batch("DROP TABLE IF EXISTS webdav_sync_state;")?;
+        Self::set_user_version(
+            &snapshot,
+            crate::services::sync_protocol::DB_COMPAT_SCHEMA_VERSION,
+        )?;
         Self::dump_sql(&snapshot, SYNC_SKIP_TABLES)
     }
 
@@ -280,6 +316,42 @@ impl Database {
     where
         F: FnOnce() -> Result<(), AppError>,
     {
+        let (_staging_file, temp_conn) = Self::stage_sql_with_timeout(sql_raw, execution_timeout)?;
+        on_staging_ready()?;
+
+        let backup_file_guard = lock_backup_file_operations();
+        // Keep one main-DB guard across the safety snapshot, local-table read,
+        // and final replacement so neither the rollback point nor preserved
+        // device-local rows can miss writes that arrived during staging.
+        let backup_path = {
+            let mut main_conn = lock_conn!(self.conn);
+            let backup_path =
+                Self::backup_database_file_from_conn(&backup_file_guard, &main_conn, &[])?;
+            if !preserve_tables.is_empty() {
+                Self::restore_tables(&main_conn, &temp_conn, preserve_tables)?;
+            } else {
+                crate::services::webdav_merge::prepare_database_restore(&main_conn, &temp_conn)?;
+            }
+            self.replace_from_staging(&temp_conn, &mut main_conn, "替换主数据库")?;
+            backup_path
+        };
+
+        let backup_id = backup_path
+            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_string()))
+            .unwrap_or_default();
+
+        Ok(backup_id)
+    }
+
+    /// Parse legacy cloud SQL in isolation using the same restrictions as backup import.
+    pub(crate) fn stage_sync_sql(sql_raw: &str) -> Result<(NamedTempFile, Connection), AppError> {
+        Self::stage_sql_with_timeout(sql_raw, SQL_IMPORT_EXECUTION_TIMEOUT)
+    }
+
+    fn stage_sql_with_timeout(
+        sql_raw: &str,
+        execution_timeout: Duration,
+    ) -> Result<(NamedTempFile, Connection), AppError> {
         validate_sql_import_size(sql_raw.len() as u64, MAX_SQL_IMPORT_BYTES)?;
         let sql_content = sql_raw.trim_start_matches('\u{feff}');
         Self::validate_cc_switch_sql_export(sql_content)?;
@@ -353,28 +425,7 @@ impl Database {
         Self::apply_schema_migrations_on_conn(&temp_conn)?;
         // 导入和同步不经过保存时的校验：坏的自定义图标在这里清掉，不带进主库
         crate::services::provider::icon::strip_invalid_custom_icons(&temp_conn)?;
-        on_staging_ready()?;
-
-        let backup_file_guard = lock_backup_file_operations();
-        // Keep one main-DB guard across the safety snapshot, local-table read,
-        // and final replacement so neither the rollback point nor preserved
-        // device-local rows can miss writes that arrived during staging.
-        let backup_path = {
-            let mut main_conn = lock_conn!(self.conn);
-            let backup_path =
-                Self::backup_database_file_from_conn(&backup_file_guard, &main_conn, &[])?;
-            if !preserve_tables.is_empty() {
-                Self::restore_tables(&main_conn, &temp_conn, preserve_tables)?;
-            }
-            self.replace_from_staging(&temp_conn, &mut main_conn, "替换主数据库")?;
-            backup_path
-        };
-
-        let backup_id = backup_path
-            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_string()))
-            .unwrap_or_default();
-
-        Ok(backup_id)
+        Ok((temp_file, temp_conn))
     }
 
     /// 创建内存快照以避免长时间持有数据库锁
@@ -620,7 +671,7 @@ impl Database {
 
     /// Create a safety backup from a connection whose caller already owns both
     /// the backup-file operation guard and the appropriate database guard.
-    fn backup_database_file_from_conn(
+    pub(crate) fn backup_database_file_from_conn(
         backup_file_guard: &BackupFileOperationGuard,
         source_conn: &Connection,
         protected_paths: &[&Path],
@@ -755,7 +806,10 @@ impl Database {
                 .map(|entry| {
                     let metadata = entry.metadata().ok();
                     let modified = metadata.as_ref().and_then(|m| m.modified().ok());
-                    let len = metadata.map(|m| m.len()).unwrap_or(0);
+                    let len = metadata.map(|m| m.len()).unwrap_or(0)
+                        + fs::metadata(skills_backup_path(&entry.path()))
+                            .map(|m| m.len())
+                            .unwrap_or(0);
                     (entry.path(), modified, len)
                 })
                 .collect::<Vec<_>>(),
@@ -1214,7 +1268,10 @@ impl Database {
             .filter_map(|e| {
                 let metadata = e.metadata().ok()?;
                 let filename = e.file_name().to_string_lossy().to_string();
-                let size_bytes = metadata.len();
+                let size_bytes = metadata.len()
+                    + fs::metadata(skills_backup_path(&e.path()))
+                        .map(|m| m.len())
+                        .unwrap_or(0);
                 let created_at = metadata
                     .modified()
                     .ok()
@@ -1286,6 +1343,8 @@ impl Database {
             )));
         }
 
+        let paired_skills = read_skills_backup(&backup_path)?;
+
         // Open read-only before creating the safety backup. `Connection::open`
         // would recreate a source removed by retention cleanup as an empty DB.
         let source_conn = Connection::open_with_flags(
@@ -1328,7 +1387,28 @@ impl Database {
                 &[backup_path.as_path()],
             )?;
             before_replace(safety_backup.as_deref())?;
-            self.replace_from_staging(&staging_conn, &mut main_conn, "恢复主数据库")?;
+            crate::services::webdav_merge::prepare_database_restore(&main_conn, &staging_conn)?;
+            if let Some(skills) = paired_skills.as_ref() {
+                let before = crate::services::webdav_merge::capture_skills_archive()?;
+                if let Some(path) = safety_backup.as_ref() {
+                    crate::config::atomic_write_private(&skills_backup_path(path), &before)?;
+                }
+                crate::services::webdav_merge::begin_backup_restore(&main_conn, &before)?;
+                if let Err(error) =
+                    crate::services::webdav_sync::archive::restore_skills_zip(skills)
+                {
+                    return Err(crate::services::webdav_merge::rollback_backup_restore(
+                        &main_conn, error,
+                    ));
+                }
+            }
+            if let Err(error) =
+                self.replace_from_staging(&staging_conn, &mut main_conn, "恢复主数据库")
+            {
+                return Err(crate::services::webdav_merge::rollback_backup_restore(
+                    &main_conn, error,
+                ));
+            }
             safety_backup
         };
         let safety_id = safety_backup
@@ -1397,7 +1477,22 @@ impl Database {
             )));
         }
 
-        fs::rename(&old_path, &new_path).map_err(|e| AppError::io(&old_path, e))?;
+        let old_skills = skills_backup_path(&old_path);
+        let new_skills = skills_backup_path(&new_path);
+        if new_skills.exists() {
+            return Err(AppError::InvalidInput(
+                "A paired Skills backup already has this name".to_string(),
+            ));
+        }
+        if old_skills.exists() {
+            fs::rename(&old_skills, &new_skills).map_err(|e| AppError::io(&old_skills, e))?;
+        }
+        if let Err(error) = fs::rename(&old_path, &new_path) {
+            if new_skills.exists() {
+                let _ = fs::rename(&new_skills, &old_skills);
+            }
+            return Err(AppError::io(&old_path, error));
+        }
         log::info!("Renamed backup: {old_filename} -> {new_filename}");
         Ok(new_filename)
     }

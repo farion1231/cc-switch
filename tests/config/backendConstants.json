@@ -1,4 +1,15 @@
 {
+  "webdavAutoSync": {
+    "intervalMinutes": [
+      1,
+      3,
+      5,
+      10,
+      20,
+      50
+    ],
+    "defaultIntervalMinutes": 5
+  },
   "copilotReasoningEfforts": [
     "none",
     "minimal",

@@ -46,6 +46,20 @@ fn row_to_provider(row: &rusqlite::Row<'_>) -> rusqlite::Result<Provider> {
 }
 
 impl Database {
+    pub(crate) fn provider_from_connection(
+        conn: &rusqlite::Connection,
+        app_type: &str,
+        id: &str,
+    ) -> Result<Option<Provider>, AppError> {
+        Ok(conn
+            .query_row(
+                &format!("{PROVIDER_SELECT} WHERE id=?1 AND app_type=?2"),
+                params![id, app_type],
+                row_to_provider,
+            )
+            .optional()?)
+    }
+
     /// Detach non-official Codex providers bound to deleted local accounts, atomically.
     /// Logout keeps official cards bound. Explicit removal deletes them separately.
     /// Only this device's account IDs are passed in: provider rows sync across
@@ -416,6 +430,26 @@ impl Database {
     }
 
     pub fn save_provider(&self, app_type: &AppType, provider: &Provider) -> Result<(), AppError> {
+        self.save_provider_with_import_policy(app_type, provider, false)
+            .map(|_| ())
+    }
+
+    /// Refresh native rows while keeping sync deletions from being imported again.
+    /// The missing-row check and deletion check share the existing save transaction.
+    pub(crate) fn save_provider_from_automatic_import(
+        &self,
+        app_type: &AppType,
+        provider: &Provider,
+    ) -> Result<bool, AppError> {
+        self.save_provider_with_import_policy(app_type, provider, true)
+    }
+
+    fn save_provider_with_import_policy(
+        &self,
+        app_type: &AppType,
+        provider: &Provider,
+        automatic_import: bool,
+    ) -> Result<bool, AppError> {
         let mut conn = lock_conn!(self.conn);
         let tx = conn
             .transaction()
@@ -432,7 +466,20 @@ impl Database {
                 params![provider.id, app_type],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
-            .ok();
+            .optional()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+
+        if automatic_import
+            && existing.is_none()
+            && crate::services::webdav_merge::automatic_provider_import_is_deleted(
+                &tx,
+                app_type.as_str(),
+                &provider.id,
+                provider.category.as_deref(),
+            )?
+        {
+            return Ok(false);
+        }
 
         let is_update = existing.is_some();
         let (is_current, in_failover_queue) = match existing {
@@ -538,7 +585,7 @@ impl Database {
         }
 
         tx.commit().map_err(|e| AppError::Database(e.to_string()))?;
-        Ok(())
+        Ok(true)
     }
 
     /// Delete all cards for one removed account in a single statement, including their endpoints.
@@ -1019,9 +1066,10 @@ impl Database {
             provider.sort_index = Some(next_sort_index);
             provider.created_at = Some(now_ms);
 
-            self.save_provider(app_type, &provider)?;
-            inserted += 1;
-            log::info!("✓ Seeded official provider: {} ({app_type})", seed.name);
+            if self.save_provider_from_automatic_import(app_type, &provider)? {
+                inserted += 1;
+                log::info!("✓ Seeded official provider: {} ({app_type})", seed.name);
+            }
         }
 
         // 即使 inserted=0（例如用户手动创建过同 id）也设置 flag 防止反复检查
@@ -1091,6 +1139,71 @@ mod ensure_official_seed_tests {
         Database, CLAUDE_DESKTOP_OFFICIAL_PROVIDER_ID, CODEX_OFFICIAL_PROVIDER_ID,
         GROKBUILD_OFFICIAL_PROVIDER_ID,
     };
+
+    #[test]
+    #[serial_test::serial]
+    fn automatic_official_seed_respects_sync_tombstones_without_the_seed_flag() {
+        let _home = crate::test_support::TestHome::new();
+        let settings = crate::settings::WebDavSyncSettings {
+            enabled: true,
+            base_url: "https://example.invalid".to_string(),
+            username: "test".to_string(),
+            ..Default::default()
+        };
+        crate::settings::set_webdav_sync_settings(Some(settings.clone())).unwrap();
+        let scope = crate::services::webdav_sync_v3::scope_key(&settings).unwrap();
+        let db = Database::memory().unwrap();
+        assert!(db
+            .ensure_official_seed_by_id(CODEX_OFFICIAL_PROVIDER_ID, AppType::Codex)
+            .unwrap());
+        let before = crate::services::webdav_merge::capture_local(&db).unwrap();
+        let key = before.document.entities["providers"]
+            .iter()
+            .find(|(_, row)| row["id"] == CODEX_OFFICIAL_PROVIDER_ID && row["app_type"] == "codex")
+            .map(|(key, _)| key.clone())
+            .unwrap();
+        let mut deleted = before.clone();
+        deleted
+            .document
+            .entities
+            .get_mut("providers")
+            .unwrap()
+            .remove(&key);
+        deleted
+            .document
+            .tombstones
+            .insert(format!("providers/{key}"));
+        crate::services::webdav_merge::prepare_transaction(
+            &db,
+            &scope,
+            "delete",
+            &before.document,
+            &deleted,
+        )
+        .unwrap();
+        crate::services::webdav_merge::mark_remote_committed(&db, &scope, "delete").unwrap();
+        crate::services::webdav_merge::apply_transaction(&db, &scope, "delete", None).unwrap();
+        for entry in crate::services::webdav_merge::pending_projection_cleanup(&db).unwrap() {
+            crate::services::webdav_merge::acknowledge_projection_cleanup(&db, &entry.id).unwrap();
+        }
+        assert!(!db
+            .get_bool_flag("official_providers_seeded")
+            .unwrap_or(false));
+        assert_eq!(
+            db.init_default_official_providers().unwrap(),
+            crate::database::dao::providers_seed::OFFICIAL_SEEDS.len() - 1
+        );
+        assert!(!db
+            .provider_exists(CODEX_OFFICIAL_PROVIDER_ID, &AppType::Codex)
+            .unwrap());
+        assert!(db.get_bool_flag("official_providers_seeded").unwrap());
+        assert!(db
+            .ensure_official_seed_by_id(CODEX_OFFICIAL_PROVIDER_ID, AppType::Codex)
+            .unwrap());
+        assert!(db
+            .provider_exists(CODEX_OFFICIAL_PROVIDER_ID, &AppType::Codex)
+            .unwrap());
+    }
 
     #[test]
     fn ensure_inserts_when_missing() {

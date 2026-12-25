@@ -11,7 +11,7 @@ use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::services::skill::SkillRepo;
 use indexmap::IndexMap;
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 
 const INSTALLED_SKILL_SELECT: &str = "SELECT id, name, description, directory, repo_owner, repo_name, repo_branch,
         readme_url, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild,
@@ -55,6 +55,19 @@ fn row_to_installed_skill(row: &rusqlite::Row<'_>) -> rusqlite::Result<Installed
 }
 
 impl Database {
+    pub(crate) fn installed_skill_from_connection(
+        conn: &rusqlite::Connection,
+        id: &str,
+    ) -> Result<Option<InstalledSkill>, AppError> {
+        Ok(conn
+            .query_row(
+                &format!("{INSTALLED_SKILL_SELECT} WHERE id=?1"),
+                [id],
+                row_to_installed_skill,
+            )
+            .optional()?)
+    }
+
     // ========== InstalledSkill CRUD ==========
 
     /// 获取所有已安装的 Skills

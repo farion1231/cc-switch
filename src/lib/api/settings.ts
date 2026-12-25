@@ -4,6 +4,9 @@ import type {
   WebDavSyncSettings,
   S3SyncSettings,
   RemoteSnapshotInfo,
+  WebDavConflictResolution,
+  WebDavConflictComparison,
+  WebDavMergeResult,
 } from "@/types";
 import type { AppId } from "./types";
 import type { AutoUpdateStatus, ReadyUpdate } from "@/lib/updater";
@@ -32,6 +35,7 @@ export interface CodexUnifyHistoryRestoreResult {
 
 export interface WebDavSyncResult {
   status: string;
+  warning?: string;
 }
 
 export type InstallMethod =
@@ -226,6 +230,19 @@ export const settingsApi = {
 
   // ─── WebDAV sync ──────────────────────────────────────────
 
+  async webdavSynchronize(
+    resolution?: WebDavConflictResolution,
+  ): Promise<WebDavMergeResult> {
+    return await invoke("webdav_synchronize", { resolution });
+  },
+
+  async webdavSyncPreviewConflict(
+    token: string,
+    conflictId: string,
+  ): Promise<WebDavConflictComparison> {
+    return await invoke("webdav_sync_preview_conflict", { token, conflictId });
+  },
+
   async webdavTestConnection(
     settings: WebDavSyncSettings,
     preserveEmptyPassword = true,
@@ -238,11 +255,11 @@ export const settingsApi = {
 
   async webdavSyncUpload(
     allowPlaintextOverwrite = false,
-  ): Promise<WebDavSyncResult> {
+  ): Promise<WebDavMergeResult> {
     return await invoke("webdav_sync_upload", { allowPlaintextOverwrite });
   },
 
-  async webdavSyncDownload(): Promise<WebDavSyncResult> {
+  async webdavSyncDownload(): Promise<WebDavMergeResult> {
     return await invoke("webdav_sync_download");
   },
 

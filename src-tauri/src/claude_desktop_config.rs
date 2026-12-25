@@ -307,6 +307,12 @@ pub fn get_config_library_path() -> Result<PathBuf, AppError> {
     Ok(current_platform_paths()?.config_library_path)
 }
 
+/// Native configuration files that select Desktop's deployment mode.
+pub(crate) fn get_config_paths() -> Result<[PathBuf; 2], AppError> {
+    let paths = current_platform_paths()?;
+    Ok([paths.normal_config_path, paths.threep_config_path])
+}
+
 pub fn default_proxy_routes() -> Vec<ClaudeDesktopDefaultRoute> {
     DEFAULT_PROXY_ROUTES.to_vec()
 }

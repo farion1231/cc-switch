@@ -29,6 +29,34 @@ pub(crate) struct SkillsBackup {
 }
 
 pub(crate) fn zip_skills_ssot(dest_path: &Path) -> Result<(), AppError> {
+    zip_skills_ssot_with(dest_path, ArchiveContents::Legacy)
+}
+
+pub(crate) fn zip_shared_skills_ssot(dest_path: &Path) -> Result<(), AppError> {
+    zip_skills_ssot_with(dest_path, ArchiveContents::Shared)
+}
+
+pub(crate) fn zip_complete_skills_ssot(dest_path: &Path) -> Result<(), AppError> {
+    zip_skills_ssot_with(dest_path, ArchiveContents::Complete)
+}
+
+#[derive(Clone, Copy)]
+enum ArchiveContents {
+    Legacy,
+    Shared,
+    Complete,
+}
+
+pub(crate) fn is_local_skills_path(path: &str) -> bool {
+    path.split('/').any(|part| {
+        matches!(
+            part.to_ascii_lowercase().as_str(),
+            ".git" | ".hg" | ".svn" | ".cache"
+        )
+    })
+}
+
+fn zip_skills_ssot_with(dest_path: &Path, contents: ArchiveContents) -> Result<(), AppError> {
     let source = SkillService::get_ssot_dir().map_err(|e| {
         localized(
             "webdav.sync.skills_ssot_dir_failed",
@@ -36,10 +64,19 @@ pub(crate) fn zip_skills_ssot(dest_path: &Path) -> Result<(), AppError> {
             format!("Failed to resolve Skills SSOT directory: {e}"),
         )
     })?;
-    zip_skills_dir(&source, dest_path)
+    zip_skills_dir_with(&source, dest_path, contents)
 }
 
+#[cfg(all(test, unix))]
 fn zip_skills_dir(source: &Path, dest_path: &Path) -> Result<(), AppError> {
+    zip_skills_dir_with(source, dest_path, ArchiveContents::Legacy)
+}
+
+fn zip_skills_dir_with(
+    source: &Path,
+    dest_path: &Path,
+    contents: ArchiveContents,
+) -> Result<(), AppError> {
     if let Some(parent) = dest_path.parent() {
         fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
     }
@@ -60,6 +97,7 @@ fn zip_skills_dir(source: &Path, dest_path: &Path) -> Result<(), AppError> {
             &mut writer,
             options,
             &mut visited,
+            contents,
         )?;
     }
 
@@ -89,6 +127,28 @@ fn restore_skills_zip_with_ssot(
     raw: &[u8],
     resolve_ssot: impl FnOnce() -> Result<PathBuf, AppError>,
 ) -> Result<(), AppError> {
+    restore_skills_zip_with_journal(raw, resolve_ssot, |_| Ok(()), false)?.commit();
+    Ok(())
+}
+
+pub(crate) fn restore_skills_zip_journaled(
+    raw: &[u8],
+    on_prepared: impl FnOnce(&Path) -> Result<(), AppError>,
+) -> Result<SkillsRestoreTransaction, AppError> {
+    restore_skills_zip_with_journal(
+        raw,
+        || SkillService::get_ssot_dir().map_err(|e| AppError::Config(e.to_string())),
+        on_prepared,
+        true,
+    )
+}
+
+fn restore_skills_zip_with_journal(
+    raw: &[u8],
+    resolve_ssot: impl FnOnce() -> Result<PathBuf, AppError>,
+    on_prepared: impl FnOnce(&Path) -> Result<(), AppError>,
+    preserve_local: bool,
+) -> Result<SkillsRestoreTransaction, AppError> {
     let tmp = tempdir().map_err(|e| {
         io_context_localized(
             "webdav.sync.skills_extract_tmpdir_failed",
@@ -183,7 +243,94 @@ fn restore_skills_zip_with_ssot(
     }
 
     let ssot = resolve_ssot()?;
-    replace_skills_dir(Some(&extracted), &ssot, &RealSkillsFs)
+    if preserve_local && ssot.is_dir() {
+        overlay_local_skills(&ssot, &ssot, &extracted, &mut HashSet::new())?;
+    }
+    prepare_skills_replacement(Some(&extracted), &ssot, &RealSkillsFs, on_prepared)
+}
+
+/// Retain the original tree until its matching database transaction commits.
+/// Dropping this value intentionally keeps the recovery directory intact.
+pub(crate) struct SkillsRestoreTransaction {
+    path: PathBuf,
+    ssot: PathBuf,
+    had_live: bool,
+}
+
+impl SkillsRestoreTransaction {
+    pub(crate) fn commit(self) {
+        cleanup_skills_transaction(&self.path, &RealSkillsFs);
+    }
+
+    pub(crate) fn rollback(self, original: AppError) -> AppError {
+        self.rollback_with(original, &RealSkillsFs)
+    }
+
+    fn rollback_with(self, original: AppError, operations: &impl SkillsFs) -> AppError {
+        let rollback = (|| {
+            if self.ssot.exists() {
+                let staged = self.path.join("new");
+                operations
+                    .rename(&self.ssot, &staged)
+                    .map_err(|error| skills_rename_error(&self.ssot, &staged, error))?;
+            }
+            if self.had_live {
+                let previous = self.path.join("previous");
+                operations
+                    .rename(&previous, &self.ssot)
+                    .map_err(|error| skills_rename_error(&previous, &self.ssot, error))?;
+            }
+            Ok::<_, AppError>(())
+        })();
+        if let Err(rollback) = rollback {
+            return localized(
+                "sync.db_import_and_rollback_failed",
+                format!("导入数据库失败: {original}; 同时回滚 Skills 失败: {rollback}; 原 Skills 保留在 {}", self.path.join("previous").display()),
+                format!("Database import failed: {original}; Skills rollback also failed: {rollback}; original Skills retained at {}", self.path.join("previous").display()),
+            );
+        }
+        cleanup_skills_transaction(&self.path, operations);
+        original
+    }
+}
+
+fn overlay_local_skills(
+    root: &Path,
+    current: &Path,
+    staged: &Path,
+    visited: &mut HashSet<PathBuf>,
+) -> Result<(), AppError> {
+    if !mark_visited_dir(current, visited)? {
+        return Ok(());
+    }
+    let canonical_root = fs::canonicalize(root).map_err(|e| AppError::io(root, e))?;
+    for entry in fs::read_dir(current).map_err(|e| AppError::io(current, e))? {
+        let entry = entry.map_err(|e| AppError::io(current, e))?;
+        let source = entry.path();
+        let Ok(real_path) = fs::canonicalize(&source) else {
+            continue;
+        };
+        if !real_path.starts_with(&canonical_root) {
+            continue;
+        }
+        let relative = source
+            .strip_prefix(root)
+            .map_err(|e| AppError::Config(e.to_string()))?;
+        if is_local_skills_path(&entry.file_name().to_string_lossy()) {
+            let destination = staged.join(relative);
+            if source.is_dir() {
+                copy_dir_recursive(&source, &destination)?;
+            } else {
+                if let Some(parent) = destination.parent() {
+                    fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+                }
+                fs::copy(&source, &destination).map_err(|e| AppError::io(&destination, e))?;
+            }
+        } else if source.is_dir() {
+            overlay_local_skills(root, &source, staged, visited)?;
+        }
+    }
+    Ok(())
 }
 
 // Keep filesystem failures injectable without touching process-global state in tests.
@@ -211,6 +358,28 @@ fn replace_skills_dir(
     ssot: &Path,
     operations: &impl SkillsFs,
 ) -> Result<(), AppError> {
+    replace_skills_dir_with_journal(source, ssot, operations, |_| Ok(()))
+}
+
+fn replace_skills_dir_with_journal(
+    source: Option<&Path>,
+    ssot: &Path,
+    operations: &impl SkillsFs,
+    on_prepared: impl FnOnce(&Path) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    let transaction = prepare_skills_replacement(source, ssot, operations, on_prepared)?;
+    // Legacy callers commit their files immediately. v3 retains this handle until
+    // the matching database commit and rolls back in the same journaled directory.
+    cleanup_skills_transaction(&transaction.path, operations);
+    Ok(())
+}
+
+fn prepare_skills_replacement(
+    source: Option<&Path>,
+    ssot: &Path,
+    operations: &impl SkillsFs,
+    on_prepared: impl FnOnce(&Path) -> Result<(), AppError>,
+) -> Result<SkillsRestoreTransaction, AppError> {
     if let Some(source) = source {
         // copy_dir_recursive intentionally skips missing sources in other callers.
         // A missing recovery snapshot must not be interpreted as an empty snapshot.
@@ -249,6 +418,10 @@ fn replace_skills_dir(
     // Disable automatic cleanup BEFORE the first rename: once live skills move
     // here, even unwinding must not delete the only complete original tree.
     let transaction = transaction.keep();
+    if let Err(error) = on_prepared(&transaction) {
+        cleanup_skills_transaction(&transaction, operations);
+        return Err(error);
+    }
     let had_live = ssot.exists();
     if had_live {
         if let Err(error) = operations.rename(ssot, &previous) {
@@ -277,10 +450,11 @@ fn replace_skills_dir(
         }
     }
 
-    // Files are committed. Cleanup failure must not report a failed restore and
-    // cause apply_snapshot to skip the matching database import.
-    cleanup_skills_transaction(&transaction, operations);
-    Ok(())
+    Ok(SkillsRestoreTransaction {
+        path: transaction,
+        ssot: ssot.to_path_buf(),
+        had_live,
+    })
 }
 
 fn skills_rename_error(source: &Path, destination: &Path, error: std::io::Error) -> AppError {
@@ -383,6 +557,7 @@ fn zip_dir_recursive(
     writer: &mut zip::ZipWriter<fs::File>,
     options: SimpleFileOptions,
     visited: &mut HashSet<PathBuf>,
+    contents: ArchiveContents,
 ) -> Result<(), AppError> {
     let mut entries: Vec<_> = fs::read_dir(current)
         .map_err(|e| AppError::io(current, e))?
@@ -395,7 +570,9 @@ fn zip_dir_recursive(
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
 
-        if name_str.starts_with('.') {
+        if matches!(contents, ArchiveContents::Legacy) && name_str.starts_with('.')
+            || matches!(contents, ArchiveContents::Shared) && is_local_skills_path(&name_str)
+        {
             continue;
         }
 
@@ -433,6 +610,9 @@ fn zip_dir_recursive(
             )
         })?;
         let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if matches!(contents, ArchiveContents::Shared) && is_local_skills_path(&rel_str) {
+            continue;
+        }
 
         if is_dir {
             if !mark_visited_dir(&real_path, visited)? {
@@ -451,7 +631,7 @@ fn zip_dir_recursive(
                         format!("Failed to write ZIP directory entry: {e}"),
                     )
                 })?;
-            zip_dir_recursive(root, &real_path, writer, options, visited)?;
+            zip_dir_recursive(root, &real_path, writer, options, visited, contents)?;
         } else {
             let file_options = regular_file_zip_options(&real_path, options)?;
             writer.start_file(&rel_str, file_options).map_err(|e| {
@@ -629,7 +809,15 @@ mod tests {
                 .last_modified_time(zip::DateTime::default());
             let mut visited = HashSet::new();
             mark_visited_dir(&root, &mut visited).unwrap();
-            zip_dir_recursive(&root, &root, &mut writer, options, &mut visited).unwrap();
+            zip_dir_recursive(
+                &root,
+                &root,
+                &mut writer,
+                options,
+                &mut visited,
+                super::super::ArchiveContents::Legacy,
+            )
+            .unwrap();
             writer.finish().unwrap();
             zip::ZipArchive::new(fs::File::open(destination).unwrap()).unwrap()
         }
@@ -881,6 +1069,72 @@ mod tests {
                 existed: true,
             }
         }
+    }
+
+    #[test]
+    fn journaled_install_keeps_original_until_the_database_commit() {
+        let fixture = RestoreFixture::new();
+        let mut journal = None;
+        let transaction = super::prepare_skills_replacement(
+            Some(&fixture.source),
+            &fixture.live,
+            &super::RealSkillsFs,
+            |path| {
+                journal = Some(path.to_path_buf());
+                Ok(())
+            },
+        )
+        .unwrap();
+        let journal = journal.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(journal.join("previous/original.txt")).unwrap(),
+            "original skills"
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.live.join("remote.txt")).unwrap(),
+            "remote skills"
+        );
+        transaction.commit();
+        assert!(!journal.exists());
+    }
+
+    #[test]
+    fn database_rollback_failure_retains_both_trees_in_the_original_journal() {
+        let fixture = RestoreFixture::new();
+        let operations = FaultySkillsFs {
+            fail_renames: vec![4],
+            ..Default::default()
+        };
+        let mut journal = None;
+        let transaction = super::prepare_skills_replacement(
+            Some(&fixture.source),
+            &fixture.live,
+            &operations,
+            |path| {
+                journal = Some(path.to_path_buf());
+                Ok(())
+            },
+        )
+        .unwrap();
+        let journal = journal.unwrap();
+        let error = transaction
+            .rollback_with(
+                crate::error::AppError::Message("database import failed".into()),
+                &operations,
+            )
+            .to_string();
+        assert!(error.contains("database import failed"));
+        assert!(error.contains(&journal.display().to_string()));
+        assert!(!fixture.live.exists());
+        assert_eq!(fixture.transactions(), vec![journal.clone()]);
+        assert_eq!(
+            std::fs::read_to_string(journal.join("previous/original.txt")).unwrap(),
+            "original skills"
+        );
+        assert_eq!(
+            std::fs::read_to_string(journal.join("new/remote.txt")).unwrap(),
+            "remote skills"
+        );
     }
 
     #[test]

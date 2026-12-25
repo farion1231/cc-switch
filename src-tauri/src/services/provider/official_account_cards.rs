@@ -299,6 +299,23 @@ pub(crate) fn sync_app_cards(
     app_type: &AppType,
     accounts: &[OfficialAccountEntry],
 ) -> Result<usize, AppError> {
+    sync_app_cards_with_mode(db, app_type, accounts, false)
+}
+
+pub(crate) fn sync_app_cards_automatically(
+    db: &Database,
+    app_type: &AppType,
+    accounts: &[OfficialAccountEntry],
+) -> Result<usize, AppError> {
+    sync_app_cards_with_mode(db, app_type, accounts, true)
+}
+
+fn sync_app_cards_with_mode(
+    db: &Database,
+    app_type: &AppType,
+    accounts: &[OfficialAccountEntry],
+    automatic: bool,
+) -> Result<usize, AppError> {
     if accounts.is_empty() {
         return Ok(0);
     }
@@ -332,7 +349,13 @@ pub(crate) fn sync_app_cards(
         }
         let provider =
             build_official_card(app_type, card_id.clone(), Some(account), next_sort, now_ms);
-        db.save_provider(app_type, &provider)?;
+        if automatic {
+            if !db.save_provider_from_automatic_import(app_type, &provider)? {
+                continue;
+            }
+        } else {
+            db.save_provider(app_type, &provider)?;
+        }
         covered_accounts.insert(account_id.to_string());
         taken_ids.insert(card_id);
         next_sort += 1;
@@ -348,6 +371,16 @@ pub(crate) fn native_login_card(
     app: &AppType,
     providers: &mut indexmap::IndexMap<String, Provider>,
 ) -> Result<Provider, AppError> {
+    native_login_card_with_mode(db, app, providers, false)?
+        .ok_or_else(|| AppError::Config("Explicit native-login fallback was skipped".into()))
+}
+
+fn native_login_card_with_mode(
+    db: &Database,
+    app: &AppType,
+    providers: &mut indexmap::IndexMap<String, Provider>,
+    automatic: bool,
+) -> Result<Option<Provider>, AppError> {
     let seed_id = official_seed_for_app(app)
         .map(|seed| seed.id)
         .unwrap_or("agy-official");
@@ -362,7 +395,7 @@ pub(crate) fn native_login_card(
                     || crate::proxy::providers::is_codex_official_provider(card))
         })
     {
-        return Ok(card.clone());
+        return Ok(Some(card.clone()));
     }
     let id = if db.provider_exists(seed_id, app)? {
         uuid::Uuid::new_v4().to_string()
@@ -376,9 +409,15 @@ pub(crate) fn native_login_card(
         db.next_sort_index_for_app(app)?,
         chrono::Utc::now().timestamp_millis(),
     );
-    db.save_provider(app, &card)?;
+    if automatic {
+        if !db.save_provider_from_automatic_import(app, &card)? {
+            return Ok(None);
+        }
+    } else {
+        db.save_provider(app, &card)?;
+    }
     providers.insert(card.id.clone(), card.clone());
-    Ok(card)
+    Ok(Some(card))
 }
 
 /// Antigravity has no official seed card, and while a third-party card is in use its gateway in
@@ -403,7 +442,9 @@ pub(crate) fn ensure_agy_native_login_card(
     if has_visible_official || !has_third_party {
         return Ok(false);
     }
-    let card = native_login_card(db, &app, &mut providers)?;
+    let Some(card) = native_login_card_with_mode(db, &app, &mut providers, true)? else {
+        return Ok(false);
+    };
     log::info!(
         "[OfficialAccountCards] Antigravity 只有第三方卡，补一张本机登录官方卡 {}",
         card.id

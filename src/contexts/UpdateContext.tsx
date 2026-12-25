@@ -9,6 +9,7 @@ import React, {
 import { listen } from "@tauri-apps/api/event";
 import type { ReadyUpdate, UpdateInfo } from "../lib/updater";
 import { UPDATE_READY_EVENT, checkForUpdate } from "../lib/updater";
+import { formatAppVersion } from "@/lib/version";
 import { settingsApi } from "../lib/api/settings";
 import { extractErrorMessage } from "../utils/errorUtils";
 import { notifyBackgroundTaskFailed } from "../lib/backgroundTaskNotice";
@@ -75,7 +76,12 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
       setAutoUpdateSupported(status.supported);
       setAutoUpdateEnabled(status.enabled);
       setBackendDownloading(status.downloading);
-      setReadyUpdate(status.ready);
+      setReadyUpdate(
+        status.ready && {
+          ...status.ready,
+          version: formatAppVersion(status.ready.version),
+        },
+      );
       setRoutingInUse(status.routingInUse);
     } catch (err) {
       console.error("读取自动更新状态失败:", err);
@@ -106,7 +112,14 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
     let disposed = false;
     // 载荷为 null：下好的版本被撤回，提示收起
     listen<ReadyUpdate | null>(UPDATE_READY_EVENT, (event) => {
-      setReadyUpdate(event.payload ?? null);
+      setReadyUpdate(
+        event.payload
+          ? {
+              ...event.payload,
+              version: formatAppVersion(event.payload.version),
+            }
+          : null,
+      );
       setBackendDownloading(false);
     })
       .then((fn) => {

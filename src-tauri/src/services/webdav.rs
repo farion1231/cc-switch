@@ -232,6 +232,43 @@ pub async fn ensure_remote_directories(
     Ok(())
 }
 
+/// Check an immutable object's length before reusing it in a new snapshot.
+pub(crate) async fn resource_has_size(
+    url: &str,
+    auth: &WebDavAuth,
+    expected: u64,
+) -> Result<bool, AppError> {
+    let response = apply_auth(
+        http_client::get()
+            .head(url)
+            .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS)),
+        auth,
+    )
+    .send()
+    .await
+    .map_err(|e| {
+        webdav_transport_error(
+            "webdav.connection_failed",
+            "HEAD 请求",
+            "HEAD request",
+            url,
+            e,
+        )
+    })?;
+    match response.status() {
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED => {
+            Ok(false)
+        }
+        status if status.is_success() => Ok(response
+            .headers()
+            .get("content-length")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok())
+            == Some(expected)),
+        status => Err(webdav_status_error("HEAD", status, url)),
+    }
+}
+
 /// PUT bytes to a remote WebDAV URL.
 pub async fn put_bytes(
     url: &str,
@@ -288,6 +325,145 @@ fn is_incomplete_http_response(error: &reqwest::Error) -> bool {
         source = cause.source();
     }
     false
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ConditionalPutResult {
+    Written,
+    PreconditionFailed,
+}
+
+pub(crate) fn is_strong_etag(value: &str) -> bool {
+    value.len() >= 2
+        && value.starts_with('"')
+        && value.ends_with('"')
+        && value[1..value.len() - 1]
+            .bytes()
+            .all(|byte| byte >= 0x21 && byte != b'"' && byte != 0x7f)
+}
+
+/// A failed response can hide a successful commit, so callers reconcile its identity.
+pub(crate) async fn put_bytes_conditional(
+    url: &str,
+    auth: &WebDavAuth,
+    bytes: Vec<u8>,
+    expected_etag: Option<&str>,
+) -> Result<ConditionalPutResult, AppError> {
+    put_bytes_conditional_with_client(&http_client::get(), url, auth, bytes, expected_etag).await
+}
+
+async fn put_bytes_conditional_with_client(
+    client: &reqwest::Client,
+    url: &str,
+    auth: &WebDavAuth,
+    bytes: Vec<u8>,
+    expected_etag: Option<&str>,
+) -> Result<ConditionalPutResult, AppError> {
+    let request = client
+        .put(url)
+        .header("Content-Type", "application/octet-stream")
+        .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS))
+        .body(bytes);
+    let request = match expected_etag {
+        Some(etag) if is_strong_etag(etag) => request.header("If-Match", etag),
+        Some(_) => return Err(conditional_writes_unsupported()),
+        None => request.header("If-None-Match", "*"),
+    };
+    let response = apply_auth(request, auth).send().await.map_err(|error| {
+        webdav_transport_error(
+            "webdav.put_failed",
+            "条件 PUT 请求",
+            "conditional PUT request",
+            url,
+            error,
+        )
+    })?;
+    if response.status() == StatusCode::PRECONDITION_FAILED {
+        return Ok(ConditionalPutResult::PreconditionFailed);
+    }
+    if response.status().is_success() {
+        return Ok(ConditionalPutResult::Written);
+    }
+    Err(webdav_status_error(
+        "conditional PUT",
+        response.status(),
+        url,
+    ))
+}
+
+pub(crate) fn conditional_writes_unsupported() -> AppError {
+    AppError::localized(
+        "webdav.sync.conditional_writes_unsupported",
+        "WebDAV 服务未通过强 ETag 和条件写入验证，无法安全执行双向同步。",
+        "The WebDAV server did not pass strong ETag and conditional-write verification required for safe bidirectional sync.",
+    )
+}
+
+/// Probe a unique disposable resource, leaving published snapshots untouched.
+pub(crate) async fn verify_conditional_writes(
+    probe_url: &str,
+    auth: &WebDavAuth,
+) -> Result<(), AppError> {
+    let outcome = async {
+        let first = b"cc-switch-conditional-probe-1".to_vec();
+        let second = b"cc-switch-conditional-probe-2".to_vec();
+        if put_bytes_conditional(probe_url, auth, first.clone(), None).await?
+            != ConditionalPutResult::Written
+        {
+            return Err(conditional_writes_unsupported());
+        }
+        let Some((bytes, Some(etag))) = get_bytes(probe_url, auth, 1024).await? else {
+            return Err(conditional_writes_unsupported());
+        };
+        if bytes != first || !is_strong_etag(&etag) {
+            return Err(conditional_writes_unsupported());
+        }
+        let stale_etag = format!("\"cc-switch-{}\"", uuid::Uuid::new_v4());
+        for condition in [None, Some(stale_etag.as_str())] {
+            if put_bytes_conditional(probe_url, auth, second.clone(), condition).await?
+                != ConditionalPutResult::PreconditionFailed
+            {
+                return Err(conditional_writes_unsupported());
+            }
+        }
+        if put_bytes_conditional(probe_url, auth, second.clone(), Some(&etag)).await?
+            != ConditionalPutResult::Written
+        {
+            return Err(conditional_writes_unsupported());
+        }
+        let Some((bytes, Some(next_etag))) = get_bytes(probe_url, auth, 1024).await? else {
+            return Err(conditional_writes_unsupported());
+        };
+        if bytes != second || !is_strong_etag(&next_etag) || next_etag == etag {
+            return Err(conditional_writes_unsupported());
+        }
+        if put_bytes_conditional(probe_url, auth, first, Some(&etag)).await?
+            != ConditionalPutResult::PreconditionFailed
+        {
+            return Err(conditional_writes_unsupported());
+        }
+        if get_bytes(probe_url, auth, 1024)
+            .await?
+            .map(|(bytes, _)| bytes)
+            != Some(second)
+        {
+            return Err(conditional_writes_unsupported());
+        }
+        Ok(())
+    }
+    .await;
+    let cleanup = apply_auth(
+        http_client::get()
+            .delete(probe_url)
+            .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS)),
+        auth,
+    )
+    .send()
+    .await;
+    if cleanup.is_err() {
+        log::debug!("[WebDAV] Could not remove disposable conditional-write probe");
+    }
+    outcome
 }
 
 /// GET bytes from a remote WebDAV URL. Returns `None` on 404.
@@ -350,34 +526,6 @@ pub async fn get_bytes(
         bytes.extend_from_slice(&chunk);
     }
     Ok(Some((bytes, etag)))
-}
-
-/// HEAD request to retrieve the ETag. Returns `None` on 404.
-pub async fn head_etag(url: &str, auth: &WebDavAuth) -> Result<Option<String>, AppError> {
-    let client = http_client::get();
-    let resp = apply_auth(
-        client
-            .head(url)
-            .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS)),
-        auth,
-    )
-    .send()
-    .await
-    .map_err(|e| {
-        webdav_transport_error("webdav.head_failed", "HEAD 请求", "HEAD request", url, e)
-    })?;
-
-    if resp.status() == StatusCode::NOT_FOUND {
-        return Ok(None);
-    }
-    if !resp.status().is_success() {
-        return Err(webdav_status_error("HEAD", resp.status(), url));
-    }
-    Ok(resp
-        .headers()
-        .get("etag")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string()))
 }
 
 // ─── Internal helpers ────────────────────────────────────────
@@ -502,6 +650,60 @@ mod tests {
     use reqwest::header::{HeaderMap, HeaderValue, CONTENT_LENGTH};
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn conditional_updates_require_a_strong_quoted_etag() {
+        for value in ["\"abc\"", "\"\"", "\"opaque-tag!\""] {
+            assert!(is_strong_etag(value));
+        }
+        for value in ["abc", "W/\"abc\"", "\"a b\"", "\"a\r\nb\"", "\"a\"b\""] {
+            assert!(!is_strong_etag(value));
+        }
+    }
+
+    #[tokio::test]
+    async fn conditional_put_does_not_replay_after_a_lost_commit_response() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/head.json", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(&mut socket);
+            let mut line = String::new();
+            let mut saw_precondition = false;
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
+                if line.to_ascii_lowercase().starts_with("if-match: \"old\"") {
+                    saw_precondition = true;
+                }
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut body = [0; 4];
+            reader.read_exact(&mut body).await.unwrap();
+            assert_eq!(&body, b"head");
+            assert!(saw_precondition);
+            drop(reader);
+            socket.shutdown().await.unwrap();
+            assert!(
+                tokio::time::timeout(Duration::from_millis(200), listener.accept())
+                    .await
+                    .is_err()
+            );
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        assert!(put_bytes_conditional_with_client(
+            &client,
+            &url,
+            &None,
+            b"head".to_vec(),
+            Some("\"old\"")
+        )
+        .await
+        .is_err());
+        server.await.unwrap();
+    }
 
     #[tokio::test]
     async fn put_retries_once_after_an_incomplete_http_response() {

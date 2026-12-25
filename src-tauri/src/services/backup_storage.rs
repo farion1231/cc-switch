@@ -71,7 +71,7 @@ fn categories() -> Vec<Category> {
         Category {
             id: "database",
             dir: app_backups.clone(),
-            scope: Scope::Files(|name| name.ends_with(".db")),
+            scope: Scope::Files(|name| name.ends_with(".db") || name.ends_with(".db.skills.zip")),
             deletable: false,
         },
         whole("skills", app_dir.join("skill-backups")),

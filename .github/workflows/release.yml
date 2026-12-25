@@ -34,6 +34,11 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "${VERSION/+fork./.}" != "${TAG#v}" ]; then
+            echo "::error::Release tag and package version do not match"
+            exit 1
+          fi
           file="src/whats-new/${TAG#v}.json"
           if [ ! -f "$file" ]; then
             echo "::error file=$file::Missing $file. Write the in-app summary for $TAG (see src/whats-new/README.md); use \"items\": [] to skip the popup."
@@ -60,6 +65,7 @@ jobs:
         run: pnpm vitest run tests/config/whatsNewEntries.test.ts
 
   release:
+    if: github.repository == 'farion1231/cc-switch'
     needs: whats-new-check
     runs-on: ${{ matrix.os }}
     environment: release
@@ -357,6 +363,7 @@ jobs:
   # macOS 两个架构分两台机器同时编译（以前在一台机器上串行），再由 macos-release 合并签名。
   # 编译不需要任何 secret；挂 release environment 只是为了和其它平台在开头一起批准一次。
   macos-binary:
+    if: github.repository == 'farion1231/cc-switch'
     name: Build macOS binary (${{ matrix.target }})
     needs: whats-new-check
     runs-on: macos-15
@@ -799,6 +806,179 @@ jobs:
             security delete-keychain "$RUNNER_TEMP/build.keychain-db" || true
           fi
 
+  fork-build:
+    name: Build fork (${{ matrix.platform }} ${{ matrix.arch }})
+    if: github.repository != 'farion1231/cc-switch'
+    needs: whats-new-check
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, platform: Windows, arch: x86_64, target: x86_64-pc-windows-msvc, bundles: msi }
+          - { os: windows-11-arm, platform: Windows, arch: arm64, target: aarch64-pc-windows-msvc, bundles: msi }
+          - { os: ubuntu-22.04, platform: Linux, arch: x86_64, target: x86_64-unknown-linux-gnu, bundles: 'appimage,deb,rpm' }
+          - { os: ubuntu-22.04-arm, platform: Linux, arch: arm64, target: aarch64-unknown-linux-gnu, bundles: 'appimage,deb,rpm' }
+          - { os: macos-15, platform: macOS, arch: arm64, target: aarch64-apple-darwin, bundles: dmg }
+          - { os: macos-15, platform: macOS, arch: x86_64, target: x86_64-apple-darwin, bundles: dmg }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+
+      - name: Read pinned Rust toolchain
+        id: rust-toolchain
+        shell: bash
+        run: |
+          channel=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          targets: ${{ matrix.target }}
+
+      - name: Install Linux system deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev patchelf rpm file xdg-utils
+
+      - name: Setup LLVM for Windows ARM64
+        if: runner.os == 'Windows' && matrix.arch == 'arm64'
+        shell: pwsh
+        run: |
+          $llvmBin = 'C:\Program Files\LLVM\bin'
+          if (-not (Test-Path -LiteralPath $llvmBin)) { throw "LLVM not found at $llvmBin" }
+          "LIBCLANG_PATH=$llvmBin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CLANG_PATH=$(Join-Path $llvmBin 'clang.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $llvmBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Install frontend deps
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        run: |
+          corepack enable
+          corepack install
+          pnpm install --frozen-lockfile
+
+      - name: Configure fork packages
+        shell: bash
+        run: |
+          node --input-type=commonjs <<'NODE'
+          const fs = require('node:fs');
+          const path = 'src-tauri/tauri.conf.json';
+          const config = JSON.parse(fs.readFileSync(path, 'utf8'));
+          config.bundle.createUpdaterArtifacts = false;
+          if (process.platform === 'darwin') config.bundle.macOS.signingIdentity = '-';
+          fs.writeFileSync(path, JSON.stringify(config, null, 2));
+          NODE
+
+      - name: Build fork packages
+        timeout-minutes: 90
+        env:
+          LINUXDEPLOY_EXCLUDED_LIBRARIES: "libwayland-*.so*;libXcursor.so*;libxkbcommon.so*"
+        run: pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      - name: Prepare fork assets
+        shell: bash
+        env:
+          FORK_TARGET: ${{ matrix.target }}
+          FORK_PLATFORM: ${{ matrix.platform }}
+          FORK_ARCH: ${{ matrix.arch }}
+        run: |
+          node --input-type=commonjs <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const version = process.env.GITHUB_REF_NAME.replaceAll('/', '-');
+          const prefix = `CC-Switch-${version}-${process.env.FORK_PLATFORM}-${process.env.FORK_ARCH}`;
+          fs.mkdirSync('release-assets', { recursive: true });
+          function collect(directory) {
+            for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+              const source = path.join(directory, entry.name);
+              if (entry.isDirectory()) collect(source);
+              else if (/\.(msi|dmg|deb|rpm|AppImage)$/.test(entry.name)) {
+                fs.copyFileSync(source, path.join('release-assets', prefix + path.extname(entry.name)));
+              }
+            }
+          }
+          collect(`src-tauri/target/${process.env.FORK_TARGET}/release/bundle`);
+          if (fs.readdirSync('release-assets').length === 0) throw new Error('No fork packages found');
+          NODE
+
+      - name: Prepare fork portable archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          FORK_TARGET: ${{ matrix.target }}
+          FORK_ARCH: ${{ matrix.arch }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:GITHUB_REF_NAME -replace '/', '-'
+          $portableDir = Join-Path $env:RUNNER_TEMP 'cc-switch-portable'
+          New-Item -ItemType Directory -Path $portableDir -Force | Out-Null
+          Copy-Item -LiteralPath "src-tauri/target/$env:FORK_TARGET/release/cc-switch.exe" -Destination $portableDir
+          Set-Content -LiteralPath (Join-Path $portableDir 'portable.ini') -Value "portable=true`narch=$env:FORK_ARCH" -Encoding utf8
+          $suffix = if ($env:FORK_ARCH -eq 'arm64') { '-arm64' } else { '' }
+          Compress-Archive -Path "$portableDir/*" -DestinationPath "release-assets/CC-Switch-$version-Windows$suffix-Portable.zip" -Force
+
+      - name: Upload fork packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: fork-packages-${{ matrix.platform }}-${{ matrix.arch }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  fork-publish:
+    name: Publish fork packages
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: fork-build
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download fork packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: fork-packages-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Prepare release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          cp "docs/release-notes/${TAG}-zh.md" release-body.md
+          cat >> release-body.md <<'NOTES'
+
+          ## 安装包说明
+
+          本仓库的 fork 构建提供 Windows 和 Linux 的 x86_64、ARM64 安装包，以及 macOS 的 Apple Silicon、Intel 独立安装包。
+
+          安装包未使用发行证书签名，macOS 仅使用 ad-hoc 签名，未通过 Apple 公证。系统可能提示未知发布者或阻止直接打开。请核对下载来源并按系统流程允许安装。
+
+          本次提供手动下载安装，不生成 Tauri updater 签名和自动更新清单。
+          NOTES
+
+      - name: Publish fork release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: CC Switch ${{ github.ref_name }}
+          prerelease: true
+          body_path: release-body.md
+          files: release-assets/*
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   publish-release:
     name: Publish GitHub Release
     runs-on: ubuntu-22.04
@@ -809,6 +989,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
       - name: Download built release artifacts
         uses: actions/download-artifact@v8
         with:
@@ -830,7 +1013,11 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          VERSION="${TAG#v}"
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "${VERSION/+fork./.}" != "${TAG#v}" ]; then
+            echo "Release tag and package version do not match"
+            exit 1
+          fi
           PUB_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           base_url="https://github.com/$REPO/releases/download/$TAG"
           # 初始化空平台映射

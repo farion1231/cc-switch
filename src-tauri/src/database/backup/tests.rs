@@ -1412,6 +1412,53 @@ fn multi_row_dump_round_trips_special_values() -> Result<(), AppError> {
 
 #[test]
 #[serial]
+fn full_restore_keeps_raw_values_and_queues_only_deleted_objects() -> Result<(), AppError> {
+    let _test_home = TestHomeGuard::new();
+    for raw in [
+        rusqlite::types::Value::Blob(vec![0x00, 0xFF, 0x10]),
+        rusqlite::types::Value::Text("invalid-json".into()),
+    ] {
+        let source = Database::memory()?;
+        let current = Database::memory()?;
+        for db in [&source, &current] {
+            let conn = crate::database::lock_conn!(db.conn);
+            conn.pragma_update(None, "user_version", 32)?;
+            conn.execute(
+                "INSERT INTO providers(id,app_type,name,settings_config,meta)
+                 VALUES('retained','claude','Retained',?1,'{}')",
+                rusqlite::params![&raw],
+            )?;
+        }
+        current.conn.lock().unwrap().execute(
+            "INSERT INTO prompts(id,app_type,name,content,enabled)
+             VALUES('deleted','claude','Deleted','previous prompt',0)",
+            [],
+        )?;
+
+        current.import_sql_string(&source.export_sql_string()?)?;
+
+        let conn = crate::database::lock_conn!(current.conn);
+        let restored: rusqlite::types::Value = conn.query_row(
+            "SELECT settings_config FROM providers WHERE id='retained' AND app_type='claude'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(restored, raw);
+        let prompt_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM prompts", [], |row| row.get(0))?;
+        assert_eq!(prompt_count, 0);
+        drop(conn);
+
+        let cleanup = crate::services::webdav_merge::pending_projection_cleanup(&current)?;
+        assert_eq!(cleanup.len(), 1);
+        assert_eq!(cleanup[0].kind, "prompt");
+        assert_eq!(cleanup[0].payload["object"]["id"], "deleted");
+    }
+    Ok(())
+}
+
+#[test]
+#[serial]
 fn full_sql_backup_still_round_trips_session_cursors() -> Result<(), AppError> {
     let _test_home = TestHomeGuard::new();
     let source = Database::memory()?;
@@ -1452,6 +1499,78 @@ fn every_sync_preserved_table_is_skipped_from_remote_payloads() {
             "本地保留表 {table} 也必须从远端 payload 中排除"
         );
     }
+}
+
+#[test]
+#[serial]
+fn sync_sql_keeps_schema_31_compatibility_without_downgrading_full_backups() -> Result<(), AppError>
+{
+    let _test_home = TestHomeGuard::new();
+    let source = Database::memory()?;
+    source
+        .conn
+        .lock()
+        .unwrap()
+        .pragma_update(None, "user_version", 32)?;
+    assert_eq!(
+        Database::get_user_version(&source.conn.lock().unwrap())?,
+        32
+    );
+    source.set_setting("shared-test", "retained")?;
+    source.conn.lock().unwrap().execute(
+        "INSERT INTO webdav_sync_state(scope,head) VALUES('device-only','head')",
+        [],
+    )?;
+
+    let sync_sql = source.export_sql_string_for_sync()?;
+    let old_client = Connection::open_in_memory()?;
+    old_client.execute_batch(&sync_sql)?;
+    assert_eq!(Database::get_user_version(&old_client)?, 31);
+    assert_eq!(
+        old_client.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name='webdav_sync_state'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?,
+        0
+    );
+    assert_eq!(
+        old_client.query_row(
+            "SELECT value FROM settings WHERE key='shared-test'",
+            [],
+            |row| { row.get::<_, String>(0) }
+        )?,
+        "retained"
+    );
+    Database::validate_imported_schema(&old_client)?;
+
+    let restored = Database::memory()?;
+    restored.import_sql_string_for_sync(&sync_sql)?;
+    assert_eq!(
+        restored.get_setting("shared-test")?.as_deref(),
+        Some("retained")
+    );
+    assert_eq!(
+        Database::get_user_version(&restored.conn.lock().unwrap())?,
+        32
+    );
+
+    let full_backup = Connection::open_in_memory()?;
+    full_backup.execute_batch(&source.export_sql_string()?)?;
+    assert_eq!(Database::get_user_version(&full_backup)?, 32);
+    assert_eq!(
+        full_backup.query_row(
+            "SELECT head FROM webdav_sync_state WHERE scope='device-only'",
+            [],
+            |row| { row.get::<_, String>(0) }
+        )?,
+        "head"
+    );
+    assert_eq!(
+        Database::get_user_version(&source.conn.lock().unwrap())?,
+        32
+    );
+    Ok(())
 }
 
 #[test]

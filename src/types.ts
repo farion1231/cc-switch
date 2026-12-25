@@ -357,6 +357,7 @@ export interface WebDavSyncStatus {
 export interface WebDavSyncSettings {
   enabled?: boolean;
   autoSync?: boolean;
+  autoSyncIntervalMinutes?: number;
   baseUrl?: string;
   username?: string;
   password?: string;
@@ -383,7 +384,42 @@ export interface S3SyncSettings {
   status?: WebDavSyncStatus;
 }
 
-export type RemoteSnapshotLayout = "current" | "legacy";
+export type RemoteSnapshotLayout = "current" | "legacy" | "v3";
+
+export interface WebDavConflictResolution {
+  token: string;
+  choices: Record<string, "local" | "remote">;
+}
+
+export interface WebDavSyncConflict {
+  id: string;
+  entity: string;
+  field?: string;
+  kind: string;
+}
+
+export interface WebDavConflictPreview {
+  kind: "text" | "json" | "binary" | "deleted" | "unavailable";
+  content: string;
+  truncated: boolean;
+  size?: number;
+  mode?: string;
+}
+
+export interface WebDavConflictComparison {
+  local: WebDavConflictPreview;
+  remote: WebDavConflictPreview;
+}
+
+export type WebDavMergeResult =
+  | { status: "synced" | "unchanged"; applied: boolean; warning?: string }
+  | {
+      status: "conflicts";
+      token: string;
+      conflicts: WebDavSyncConflict[];
+      applied?: boolean;
+      warning?: string;
+    };
 
 export type RemoteEncryptionStatus =
   | "none"

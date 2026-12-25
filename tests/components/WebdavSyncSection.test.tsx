@@ -1,4 +1,10 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import "@testing-library/jest-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -22,7 +28,10 @@ vi.mock("sonner", () => ({
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, options?: Record<string, unknown>) =>
+      key === "settings.webdavSync.conflicts.selectionCount"
+        ? `${options?.selected}/${options?.total}/${options?.resolved}`
+        : key,
   }),
 }));
 
@@ -48,10 +57,15 @@ vi.mock("@/components/ui/switch", () => ({
 }));
 
 vi.mock("@/components/ui/select", () => ({
-  Select: ({ value, onValueChange, children }: any) => (
+  Select: ({ value, onValueChange, children, disabled }: any) => (
     <select
-      data-testid="webdav-preset-select"
+      data-testid={
+        ["1", "3", "5", "10", "20", "50"].includes(value)
+          ? "webdav-interval-select"
+          : "webdav-preset-select"
+      }
       value={value}
+      disabled={disabled}
       onChange={(event) => onValueChange?.(event.target.value)}
     >
       {children}
@@ -79,6 +93,8 @@ const { settingsApiMock } = vi.hoisted(() => ({
     webdavTestConnection: vi.fn(),
     webdavSyncSaveSettings: vi.fn(),
     webdavSyncFetchRemoteInfo: vi.fn(),
+    webdavSynchronize: vi.fn(),
+    webdavSyncPreviewConflict: vi.fn(),
     webdavSyncUpload: vi.fn(),
     webdavSyncDownload: vi.fn(),
     webdavSyncClearSettings: vi.fn(),
@@ -143,6 +159,12 @@ describe("WebdavSyncSection", () => {
     settingsApiMock.webdavTestConnection.mockReset();
     settingsApiMock.webdavSyncSaveSettings.mockReset();
     settingsApiMock.webdavSyncFetchRemoteInfo.mockReset();
+    settingsApiMock.webdavSynchronize.mockReset();
+    settingsApiMock.webdavSyncPreviewConflict.mockReset();
+    settingsApiMock.webdavSynchronize.mockResolvedValue({
+      status: "unchanged",
+      applied: false,
+    });
     settingsApiMock.webdavSyncUpload.mockReset();
     settingsApiMock.webdavSyncDownload.mockReset();
     settingsApiMock.webdavSyncClearSettings.mockReset();
@@ -180,6 +202,556 @@ describe("WebdavSyncSection", () => {
       status: "downloaded",
     });
   });
+
+  it("synchronizes both directions and refreshes the visible data", async () => {
+    const { client } = renderSection(baseConfig);
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.webdavSync.synchronize" }),
+    );
+    await waitFor(() =>
+      expect(settingsApiMock.webdavSynchronize).toHaveBeenCalledWith(undefined),
+    );
+    await waitFor(() => expect(invalidate).toHaveBeenCalled());
+    expect(settingsApiMock.webdavSyncUpload).not.toHaveBeenCalled();
+  });
+
+  it.each(["synchronize", "upload", "download"] as const)(
+    "refreshes data after %s fails following local recovery",
+    async (action) => {
+      const request = {
+        synchronize: settingsApiMock.webdavSynchronize,
+        upload: settingsApiMock.webdavSyncUpload,
+        download: settingsApiMock.webdavSyncDownload,
+      }[action];
+      request.mockRejectedValueOnce(new Error("network failed after recovery"));
+      const { client } = renderSection(baseConfig);
+      const invalidate = vi.spyOn(client, "invalidateQueries");
+
+      fireEvent.click(
+        screen.getByRole("button", { name: `settings.webdavSync.${action}` }),
+      );
+      if (action !== "synchronize") {
+        const confirm =
+          action === "upload" ? "confirmUpload" : "confirmDownload";
+        fireEvent.click(
+          await screen.findByRole("button", {
+            name: `settings.webdavSync.${confirm}.confirm`,
+          }),
+        );
+      }
+
+      await waitFor(() => expect(request).toHaveBeenCalled());
+      await waitFor(() =>
+        expect(toastErrorMock).toHaveBeenCalledWith(
+          `settings.webdavSync.${action}Failed`,
+        ),
+      );
+      expect(toastSuccessMock).not.toHaveBeenCalled();
+      await waitFor(() => expect(invalidate).toHaveBeenCalled());
+    },
+  );
+
+  it("resolves individual conflicts using the comparison token", async () => {
+    settingsApiMock.webdavSynchronize.mockResolvedValueOnce({
+      status: "conflicts",
+      token: "comparison-1",
+      conflicts: [
+        {
+          id: "provider-name",
+          entity: "providers",
+          field: "name",
+          kind: "edit_edit",
+        },
+      ],
+    });
+    renderSection(baseConfig);
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.webdavSync.synchronize" }),
+    );
+    await screen.findByText("settings.webdavSync.conflicts.title");
+    const confirm = screen.getByRole("button", {
+      name: "settings.webdavSync.conflicts.apply",
+    });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "settings.webdavSync.conflicts.local",
+      }),
+    );
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(settingsApiMock.webdavSynchronize).toHaveBeenLastCalledWith({
+        token: "comparison-1",
+        choices: { "provider-name": "local" },
+      }),
+    );
+  });
+
+  it("selects, inverts and resolves only the selected conflicts in bulk", async () => {
+    settingsApiMock.webdavSynchronize.mockResolvedValueOnce({
+      status: "conflicts",
+      token: "bulk-comparison",
+      conflicts: [
+        { id: "a", entity: "first", kind: "edit_edit" },
+        { id: "b", entity: "second", kind: "remote_deleted" },
+        { id: "c", entity: "third", kind: "edit_edit" },
+      ],
+    });
+    renderSection(baseConfig);
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.webdavSync.synchronize" }),
+    );
+    const all = await screen.findByRole("checkbox", {
+      name: "settings.webdavSync.conflicts.selectAll",
+    });
+    const bulkLocal = screen.getByRole("button", {
+      name: "settings.webdavSync.conflicts.bulkLocal",
+    });
+    expect(bulkLocal).toBeDisabled();
+    fireEvent.click(all);
+    fireEvent.click(bulkLocal);
+    const items = screen.getAllByRole("checkbox", {
+      name: "settings.webdavSync.conflicts.selectItem",
+    });
+    fireEvent.click(items[0]);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "settings.webdavSync.conflicts.invertSelection",
+      }),
+    );
+    expect(items[0]).toBeChecked();
+    expect(items[1]).not.toBeChecked();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "settings.webdavSync.conflicts.bulkRemote",
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "settings.webdavSync.conflicts.apply",
+      }),
+    );
+    await waitFor(() =>
+      expect(settingsApiMock.webdavSynchronize).toHaveBeenLastCalledWith({
+        token: "bulk-comparison",
+        choices: { a: "remote", b: "local", c: "local" },
+      }),
+    );
+  });
+
+  it("deduplicates conflict IDs for selection, counts and resolution", async () => {
+    const parent = {
+      id: "parent",
+      entity: "providers/one",
+      field: "endpoints",
+      kind: "remote_deleted",
+    };
+    settingsApiMock.webdavSynchronize.mockResolvedValueOnce({
+      status: "conflicts",
+      token: "duplicates",
+      conflicts: [
+        { id: "a", entity: "provider_endpoints/a", kind: "remote_deleted" },
+        { id: "b", entity: "provider_endpoints/b", kind: "remote_deleted" },
+        parent,
+        parent,
+      ],
+    });
+    renderSection(baseConfig);
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.webdavSync.synchronize" }),
+    );
+    const all = await screen.findByRole("checkbox", {
+      name: "settings.webdavSync.conflicts.selectAll",
+    });
+    expect(
+      screen.getAllByRole("checkbox", {
+        name: "settings.webdavSync.conflicts.selectItem",
+      }),
+    ).toHaveLength(3);
+    fireEvent.click(all);
+    expect(all).toBeChecked();
+    expect(all).not.toBePartiallyChecked();
+    expect(screen.getByRole("status")).toHaveTextContent("3/3/0");
+    fireEvent.click(all);
+    expect(all).not.toBeChecked();
+    expect(screen.getByRole("status")).toHaveTextContent("0/3/0");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "settings.webdavSync.conflicts.invertSelection",
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "settings.webdavSync.conflicts.bulkLocal",
+      }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("3/3/3");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "settings.webdavSync.conflicts.apply",
+      }),
+    );
+    await waitFor(() =>
+      expect(settingsApiMock.webdavSynchronize).toHaveBeenLastCalledWith({
+        token: "duplicates",
+        choices: { a: "local", b: "local", parent: "local" },
+      }),
+    );
+  });
+
+  it("groups skill files by root and links directory and file selection in both directions", async () => {
+    settingsApiMock.webdavSynchronize.mockResolvedValueOnce({
+      status: "conflicts",
+      token: "grouped",
+      conflicts: [
+        { id: "a", entity: "files/alpha/SKILL.md", kind: "edit_edit" },
+        {
+          id: "b",
+          entity: "files/alpha/scripts/nested/a.py",
+          kind: "edit_edit",
+        },
+        { id: "c", entity: "files/beta/README.md", kind: "edit_edit" },
+        { id: "p", entity: "providers/one", field: "name", kind: "edit_edit" },
+      ],
+    });
+    renderSection(baseConfig);
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.webdavSync.synchronize" }),
+    );
+    const alpha = within(await screen.findByRole("group", { name: "alpha" }));
+    const beta = within(screen.getByRole("group", { name: "beta" }));
+    expect(alpha.getByRole("button", { name: "alpha (2)" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(alpha.getByText("SKILL.md")).toBeVisible();
+    expect(alpha.getByText("scripts/nested/a.py")).toBeVisible();
+    const directory = alpha.getByRole("checkbox", {
+      name: "settings.webdavSync.conflicts.selectDirectory",
+    });
+    const files = alpha.getAllByRole("checkbox", {
+      name: "settings.webdavSync.conflicts.selectItem",
+    });
+    fireEvent.click(directory);
+    expect(directory).toBeChecked();
+    files.forEach((file) => expect(file).toBeChecked());
+    expect(
+      beta.getByRole("checkbox", {
+        name: "settings.webdavSync.conflicts.selectDirectory",
+      }),
+    ).not.toBeChecked();
+    fireEvent.click(files[0]);
+    expect(directory).toBePartiallyChecked();
+    fireEvent.click(files[1]);
+    expect(directory).not.toBeChecked();
+    expect(directory).not.toBePartiallyChecked();
+    files.forEach((file) => fireEvent.click(file));
+    expect(directory).toBeChecked();
+    fireEvent.click(directory);
+    files.forEach((file) => expect(file).not.toBeChecked());
+    fireEvent.click(directory);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "settings.webdavSync.conflicts.invertSelection",
+      }),
+    );
+    expect(directory).not.toBeChecked();
+    expect(
+      beta.getByRole("checkbox", {
+        name: "settings.webdavSync.conflicts.selectDirectory",
+      }),
+    ).toBeChecked();
+  });
+
+  it("keeps directory selection and bulk actions when the directory is collapsed", async () => {
+    settingsApiMock.webdavSynchronize.mockResolvedValueOnce({
+      status: "conflicts",
+      token: "collapsed",
+      conflicts: [
+        { id: "a", entity: "files/demo/SKILL.md", kind: "edit_edit" },
+        { id: "b", entity: "files/demo/main.py", kind: "edit_edit" },
+      ],
+    });
+    renderSection(baseConfig);
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.webdavSync.synchronize" }),
+    );
+    const group = within(await screen.findByRole("group", { name: "demo" }));
+    const toggle = group.getByRole("button", { name: "demo (2)" });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(group.queryByText("SKILL.md")).not.toBeInTheDocument();
+    fireEvent.click(
+      group.getByRole("checkbox", {
+        name: "settings.webdavSync.conflicts.selectDirectory",
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "settings.webdavSync.conflicts.bulkRemote",
+      }),
+    );
+    fireEvent.click(toggle);
+    group
+      .getAllByRole("checkbox", {
+        name: "settings.webdavSync.conflicts.selectItem",
+      })
+      .forEach((file) => expect(file).toBeChecked());
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "settings.webdavSync.conflicts.apply",
+      }),
+    );
+    await waitFor(() =>
+      expect(settingsApiMock.webdavSynchronize).toHaveBeenLastCalledWith({
+        token: "collapsed",
+        choices: { a: "remote", b: "remote" },
+      }),
+    );
+  });
+
+  it("loads a conflict comparison on demand without synchronizing again", async () => {
+    settingsApiMock.webdavSynchronize.mockResolvedValueOnce({
+      status: "conflicts",
+      token: "preview-token",
+      conflicts: [
+        { id: "a", entity: "files/demo/SKILL.md", kind: "edit_edit" },
+      ],
+    });
+    settingsApiMock.webdavSyncPreviewConflict.mockResolvedValue({
+      local: {
+        kind: "text",
+        content: "shared\nlocal value\n",
+        truncated: false,
+      },
+      remote: {
+        kind: "text",
+        content: "shared\nremote value\n",
+        truncated: false,
+      },
+    });
+    renderSection(baseConfig);
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.webdavSync.synchronize" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "settings.webdavSync.conflicts.compare",
+      }),
+    );
+    await screen.findByText("local value");
+    expect(screen.getByText("remote value")).toBeInTheDocument();
+    expect(settingsApiMock.webdavSyncPreviewConflict).toHaveBeenCalledWith(
+      "preview-token",
+      "a",
+    );
+    expect(settingsApiMock.webdavSynchronize).toHaveBeenCalledTimes(1);
+  });
+
+  it("resets choices and selection when synchronization returns a new conflict token", async () => {
+    const conflicts = [{ id: "a", entity: "prompts/one", kind: "edit_edit" }];
+    settingsApiMock.webdavSynchronize
+      .mockResolvedValueOnce({
+        status: "conflicts",
+        token: "first",
+        conflicts,
+      })
+      .mockResolvedValueOnce({
+        status: "conflicts",
+        token: "second",
+        conflicts,
+      });
+    renderSection(baseConfig);
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.webdavSync.synchronize" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "settings.webdavSync.conflicts.selectAll",
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "settings.webdavSync.conflicts.bulkLocal",
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "settings.webdavSync.conflicts.apply",
+      }),
+    );
+    await waitFor(() =>
+      expect(settingsApiMock.webdavSynchronize).toHaveBeenCalledTimes(2),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", {
+          name: "settings.webdavSync.conflicts.local",
+        }),
+      ).toHaveAttribute("aria-pressed", "false"),
+    );
+    expect(
+      screen.getByRole("checkbox", {
+        name: "settings.webdavSync.conflicts.selectAll",
+      }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("button", {
+        name: "settings.webdavSync.conflicts.apply",
+      }),
+    ).toBeDisabled();
+  });
+
+  it("shows a preview failure without changing choices or synchronizing", async () => {
+    settingsApiMock.webdavSynchronize.mockResolvedValueOnce({
+      status: "conflicts",
+      token: "old",
+      conflicts: [{ id: "a", entity: "prompts/one", kind: "local_deleted" }],
+    });
+    settingsApiMock.webdavSyncPreviewConflict.mockRejectedValueOnce(
+      new Error("comparison expired"),
+    );
+    renderSection(baseConfig);
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.webdavSync.synchronize" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "settings.webdavSync.conflicts.compare",
+      }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "settings.webdavSync.conflicts.previewFailed",
+    );
+    expect(settingsApiMock.webdavSynchronize).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole("button", {
+        name: "settings.webdavSync.conflicts.apply",
+      }),
+    ).toBeDisabled();
+  });
+
+  it("labels binary, deleted and truncated previews explicitly", async () => {
+    settingsApiMock.webdavSynchronize.mockResolvedValueOnce({
+      status: "conflicts",
+      token: "binary",
+      conflicts: [
+        { id: "a", entity: "files/demo/a.pyc", kind: "remote_deleted" },
+      ],
+    });
+    settingsApiMock.webdavSyncPreviewConflict.mockResolvedValueOnce({
+      local: {
+        kind: "binary",
+        content: '{"bytes":42}',
+        truncated: true,
+        size: 42,
+        mode: "0644",
+      },
+      remote: { kind: "deleted", content: "", truncated: false },
+    });
+    renderSection(baseConfig);
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.webdavSync.synchronize" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "settings.webdavSync.conflicts.compare",
+      }),
+    );
+    expect(
+      await screen.findByText("settings.webdavSync.conflicts.binary"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("settings.webdavSync.conflicts.deleted"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("settings.webdavSync.conflicts.truncated"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("settings.webdavSync.conflicts.fileMetadata"),
+    ).toBeInTheDocument();
+  });
+
+  it.each(["upload", "download"] as const)(
+    "opens pending transaction conflicts during overwrite %s",
+    async (action) => {
+      const request =
+        action === "upload"
+          ? settingsApiMock.webdavSyncUpload
+          : settingsApiMock.webdavSyncDownload;
+      request.mockResolvedValueOnce({
+        status: "conflicts",
+        token: "pending-comparison",
+        conflicts: [
+          { id: "pending-edit", entity: "prompts", kind: "edit_edit" },
+        ],
+        warning: "projection incomplete",
+      });
+      renderSection(baseConfig);
+      fireEvent.click(
+        screen.getByRole("button", { name: `settings.webdavSync.${action}` }),
+      );
+      const confirmation =
+        action === "upload" ? "confirmUpload" : "confirmDownload";
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: `settings.webdavSync.${confirmation}.confirm`,
+        }),
+      );
+
+      await screen.findByText("settings.webdavSync.conflicts.title");
+      expect(toastSuccessMock).not.toHaveBeenCalled();
+      expect(toastWarningMock).toHaveBeenCalledWith("projection incomplete");
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "settings.webdavSync.conflicts.local",
+        }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "settings.webdavSync.conflicts.apply",
+        }),
+      );
+      await waitFor(() =>
+        expect(settingsApiMock.webdavSynchronize).toHaveBeenLastCalledWith({
+          token: "pending-comparison",
+          choices: { "pending-edit": "local" },
+        }),
+      );
+    },
+  );
+
+  it.each(["upload", "download"] as const)(
+    "reports projection warnings after overwrite %s",
+    async (action) => {
+      const request =
+        action === "upload"
+          ? settingsApiMock.webdavSyncUpload
+          : settingsApiMock.webdavSyncDownload;
+      request.mockResolvedValueOnce({
+        status: "synced",
+        applied: true,
+        warning: "projection incomplete",
+      });
+      renderSection(baseConfig);
+      fireEvent.click(
+        screen.getByRole("button", { name: `settings.webdavSync.${action}` }),
+      );
+      const confirmation =
+        action === "upload" ? "confirmUpload" : "confirmDownload";
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: `settings.webdavSync.${confirmation}.confirm`,
+        }),
+      );
+
+      await waitFor(() =>
+        expect(toastWarningMock).toHaveBeenCalledWith("projection incomplete"),
+      );
+      expect(toastSuccessMock).not.toHaveBeenCalled();
+    },
+  );
 
   it("shows auto sync error callout when last auto sync failed", () => {
     renderSection({
@@ -546,11 +1118,56 @@ describe("WebdavSyncSection", () => {
       expect(settingsApiMock.webdavSyncSaveSettings).toHaveBeenCalledWith(
         expect.objectContaining({
           autoSync: true,
+          autoSyncIntervalMinutes: 5,
         }),
         false,
       );
     });
   });
+
+  it("defaults older settings to five minutes and offers all requested intervals", () => {
+    renderSection(baseConfig);
+    const interval = screen.getByTestId(
+      "webdav-interval-select",
+    ) as HTMLSelectElement;
+    expect(interval.value).toBe("5");
+    expect(Array.from(interval.options, (option) => option.value)).toEqual([
+      "1",
+      "3",
+      "5",
+      "10",
+      "20",
+      "50",
+    ]);
+  });
+
+  it.each([1, 3, 5, 10, 20, 50])(
+    "saves a %i minute interval",
+    async (minutes) => {
+      renderSection({
+        ...baseConfig,
+        autoSync: true,
+        autoSyncIntervalMinutes: 10,
+      });
+      const interval = screen.getByTestId(
+        "webdav-interval-select",
+      ) as HTMLSelectElement;
+      expect(interval.value).toBe("10");
+      fireEvent.change(interval, { target: { value: String(minutes) } });
+      fireEvent.click(
+        screen.getByRole("button", { name: "settings.webdavSync.save" }),
+      );
+      await waitFor(() => {
+        expect(settingsApiMock.webdavSyncSaveSettings).toHaveBeenCalledWith(
+          expect.objectContaining({
+            autoSync: true,
+            autoSyncIntervalMinutes: minutes,
+          }),
+          false,
+        );
+      });
+    },
+  );
 
   it("blocks upload when there are unsaved changes", async () => {
     renderSection(baseConfig);
