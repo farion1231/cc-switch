@@ -37,7 +37,7 @@ export function SharedPromptForm({
   const baseId = useId();
   const [name, setName] = useState(initialPrompt?.name ?? "");
   const [position, setPosition] = useState<SharedPromptPosition>(
-    initialPrompt?.position ?? "end",
+    initialPrompt?.position ?? "start",
   );
   const [content, setContent] = useState(initialPrompt?.content ?? "");
   const [attempted, setAttempted] = useState(false);

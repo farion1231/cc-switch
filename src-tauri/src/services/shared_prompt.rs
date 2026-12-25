@@ -47,8 +47,8 @@ static SHARED_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SharedPromptPosition {
-    Start,
     #[default]
+    Start,
     End,
 }
 

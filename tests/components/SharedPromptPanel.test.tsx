@@ -114,7 +114,10 @@ describe("SharedPromptPanel", () => {
     expect(stored[1].apps).toEqual(["claude"]);
   });
 
-  it("adds a prompt with the chosen place and no ticked app", async () => {
+  it.each([
+    { position: "start", clicks: [] },
+    { position: "end", clicks: ["prompts.shared.end"] },
+  ])("adds a prompt at the $position and no ticked app", async (place) => {
     stored = [];
     const { user } = renderPanel();
     await screen.findByText("prompts.shared.emptyTitle");
@@ -123,9 +126,9 @@ describe("SharedPromptPanel", () => {
       screen.getAllByRole("button", { name: "prompts.shared.add" })[0],
     );
     await user.type(screen.getByLabelText(/^prompts.name/), "  Intro  ");
-    await user.click(
-      screen.getByRole("button", { name: "prompts.shared.start" }),
-    );
+    for (const name of place.clicks) {
+      await user.click(screen.getByRole("button", { name }));
+    }
     fireEvent.change(screen.getByLabelText("prompts.content"), {
       target: { value: "Read this first.\n" },
     });
@@ -137,7 +140,7 @@ describe("SharedPromptPanel", () => {
         id: expect.stringMatching(/^shared-\d+$/),
         name: "Intro",
         content: "Read this first.",
-        position: "start",
+        position: place.position,
         apps: [],
       },
     ]);
