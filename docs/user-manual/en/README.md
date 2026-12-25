@@ -110,9 +110,9 @@
 
 ## Version Information
 
-- Documentation version: v4.0.61
+- Documentation version: v4.0.62
 - Last updated: 2026-12-21
-- Applicable to CC Switch v4.0.61+
+- Applicable to CC Switch v4.0.62+
 
 ### Recent Major Changes (v4.0)
 
