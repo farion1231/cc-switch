@@ -4710,7 +4710,10 @@ mod tests {
             [],
             |row| row.get(0),
         )?;
-        assert_eq!(exists, 1, "usage_hourly_rollups should exist after migration");
+        assert_eq!(
+            exists, 1,
+            "usage_hourly_rollups should exist after migration"
+        );
         assert!(
             Database::has_column(&conn, "proxy_request_logs", "hourly_aggregated")?,
             "proxy_request_logs.hourly_aggregated should exist after migration"

@@ -457,17 +457,15 @@ mod tests {
         db.rollup_and_prune(30)?;
 
         let conn = crate::database::lock_conn!(db.conn);
-        let mut stmt = conn
-            .prepare("SELECT data_source, request_count FROM usage_hourly_rollups ORDER BY data_source")?;
+        let mut stmt = conn.prepare(
+            "SELECT data_source, request_count FROM usage_hourly_rollups ORDER BY data_source",
+        )?;
         let rows: Vec<(String, i64)> = stmt
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<_, _>>()?;
         assert_eq!(
             rows,
-            vec![
-                ("codex_session".to_string(), 1),
-                ("proxy".to_string(), 1),
-            ]
+            vec![("codex_session".to_string(), 1), ("proxy".to_string(), 1),]
         );
         Ok(())
     }

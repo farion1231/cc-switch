@@ -5057,10 +5057,8 @@ fn reset_codex_usage_only_removes_codex_rows_and_structural_cursors() -> Result<
         let hourly: Vec<(String, String, i64)> = {
             let mut stmt = conn
                 .prepare("SELECT hour, data_source, request_count FROM usage_hourly_rollups ORDER BY data_source")?;
-            stmt.query_map([], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })?
-            .collect::<Result<_, _>>()?
+            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .collect::<Result<_, _>>()?
         };
         assert_eq!(
             hourly,

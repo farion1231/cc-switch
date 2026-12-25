@@ -370,19 +370,16 @@ impl Database {
         let hour_end = format!("{}-01-01T00", year + 1);
         let mut hourly_stmt = conn.prepare(&hourly_sql)?;
         let hourly: Vec<HourRow> = hourly_stmt
-            .query_map(
-                params![start_date, hour_end, start_ts, end_ts],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                    ))
-                },
-            )?
+            .query_map(params![start_date, hour_end, start_ts, end_ts], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            })?
             .collect::<Result<_, _>>()?;
         drop(hourly_stmt);
 
@@ -457,12 +454,14 @@ fn build_report(
 
     let days: Vec<YearDay> = daily
         .iter()
-        .map(|(date, requests, _, input, output, cache_read, cache_creation, cost)| YearDay {
-            date: date.clone(),
-            requests: *requests,
-            total_tokens: input + output + cache_read + cache_creation,
-            cost_usd: *cost,
-        })
+        .map(
+            |(date, requests, _, input, output, cache_read, cache_creation, cost)| YearDay {
+                date: date.clone(),
+                requests: *requests,
+                total_tokens: input + output + cache_read + cache_creation,
+                cost_usd: *cost,
+            },
+        )
         .collect();
 
     let mut monthly: Vec<YearMonth> = (1..=12)
@@ -624,7 +623,11 @@ fn build_report(
         let mut run = 0u32;
         let mut previous = None;
         for hour in sorted {
-            run = if previous == hour.checked_sub(1) { run + 1 } else { 1 };
+            run = if previous == hour.checked_sub(1) {
+                run + 1
+            } else {
+                1
+            };
             previous = Some(hour);
             if run > longest_hour_run {
                 longest_hour_run = run;
@@ -725,11 +728,47 @@ mod tests {
         let db = Database::memory()?;
         {
             let conn = lock_conn!(db.conn);
-            insert_log(&conn, "a", "mcode", "MiniMax-M3", 100, 10, 5, ts(2026, 3, 1, 9))?;
-            insert_log(&conn, "b", "mcode", "MiniMax-M3", 200, 20, 0, ts(2026, 3, 2, 9))?;
-            insert_log(&conn, "c", "claude", "claude-sonnet", 50, 5, 0, ts(2026, 3, 3, 9))?;
+            insert_log(
+                &conn,
+                "a",
+                "mcode",
+                "MiniMax-M3",
+                100,
+                10,
+                5,
+                ts(2026, 3, 1, 9),
+            )?;
+            insert_log(
+                &conn,
+                "b",
+                "mcode",
+                "MiniMax-M3",
+                200,
+                20,
+                0,
+                ts(2026, 3, 2, 9),
+            )?;
+            insert_log(
+                &conn,
+                "c",
+                "claude",
+                "claude-sonnet",
+                50,
+                5,
+                0,
+                ts(2026, 3, 3, 9),
+            )?;
             // 上一年，不该算进来
-            insert_log(&conn, "old", "mcode", "MiniMax-M3", 999, 99, 0, ts(2025, 12, 31, 9))?;
+            insert_log(
+                &conn,
+                "old",
+                "mcode",
+                "MiniMax-M3",
+                999,
+                99,
+                0,
+                ts(2025, 12, 31, 9),
+            )?;
         }
         let report = db.get_year_in_review(2026)?;
         assert_eq!(report.year, 2026);
@@ -746,7 +785,10 @@ mod tests {
         assert_eq!(report.harness_count, 2);
         assert_eq!(report.harnesses[0].app_type, "mcode");
         assert_eq!(report.top_models[0].model, "MiniMax-M3");
-        assert_eq!(report.peak_day.as_ref().map(|day| day.date.as_str()), Some("2026-03-02"));
+        assert_eq!(
+            report.peak_day.as_ref().map(|day| day.date.as_str()),
+            Some("2026-03-02")
+        );
         let previous = report.previous_year.expect("2025 有一条记录");
         assert_eq!(previous.requests, 1);
         assert_eq!(previous.total_tokens, 1098);
@@ -758,8 +800,26 @@ mod tests {
         let db = Database::memory()?;
         {
             let conn = lock_conn!(db.conn);
-            insert_log(&conn, "a", "mcode", "unknown", 1000, 0, 0, ts(2026, 5, 1, 9))?;
-            insert_log(&conn, "b", "mcode", "MiniMax-M3", 100, 0, 0, ts(2026, 5, 2, 9))?;
+            insert_log(
+                &conn,
+                "a",
+                "mcode",
+                "unknown",
+                1000,
+                0,
+                0,
+                ts(2026, 5, 1, 9),
+            )?;
+            insert_log(
+                &conn,
+                "b",
+                "mcode",
+                "MiniMax-M3",
+                100,
+                0,
+                0,
+                ts(2026, 5, 2, 9),
+            )?;
         }
         let report = db.get_year_in_review(2026)?;
         assert_eq!(report.unknown_model.total_tokens, 1000);
@@ -862,7 +922,16 @@ mod tests {
                           2, 2, 100, 10, 0, 0, 2, '0', 0)",
                 [],
             )?;
-            insert_log(&conn, "late", "mcode", "MiniMax-M3", 50, 5, 0, ts(2026, 7, 1, 10))?;
+            insert_log(
+                &conn,
+                "late",
+                "mcode",
+                "MiniMax-M3",
+                50,
+                5,
+                0,
+                ts(2026, 7, 1, 10),
+            )?;
         }
         let report = db.get_year_in_review(2026)?;
         assert_eq!(report.totals.requests, 3);
@@ -913,16 +982,37 @@ mod tests {
                 [],
             )?;
             // 剪枝之后补录的旧请求：更早的小时，聚合表里没有 → 要从明细补进来
-            insert_log(&conn, "late", "mcode", "claude-sonnet", 7, 0, 0, ts(2026, 7, 1, 7))?;
+            insert_log(
+                &conn,
+                "late",
+                "mcode",
+                "claude-sonnet",
+                7,
+                0,
+                0,
+                ts(2026, 7, 1, 7),
+            )?;
             // 补录到聚合表已有的小时：和聚合表里的历史用量相加
-            insert_log(&conn, "late-same-hour", "mcode", "claude-sonnet", 50, 0, 0, ts(2026, 7, 1, 10))?;
+            insert_log(
+                &conn,
+                "late-same-hour",
+                "mcode",
+                "claude-sonnet",
+                50,
+                0,
+                0,
+                ts(2026, 7, 1, 10),
+            )?;
         }
         let report = db.get_year_in_review(2026)?;
         assert_eq!(report.hourly_from.as_deref(), Some("2026-07-01T07"));
         assert_eq!(report.hourly_to.as_deref(), Some("2026-08-01T09"));
         // 10 点那小时 = 聚合表里的历史 1000 + 补录的 50
         assert_eq!(
-            report.busiest_hour.as_ref().map(|hour| (hour.hour, hour.total_tokens)),
+            report
+                .busiest_hour
+                .as_ref()
+                .map(|hour| (hour.hour, hour.total_tokens)),
             Some((10, 1050))
         );
         Ok(())

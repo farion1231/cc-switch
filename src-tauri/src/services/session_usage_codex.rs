@@ -692,9 +692,7 @@ pub(crate) fn reset_codex_usage_on_conn(
                 "DELETE FROM usage_hourly_rollups WHERE data_source = 'codex_session'",
                 [],
             )
-            .map_err(|error| {
-                AppError::Database(format!("清理 Codex 小时聚合失败: {error}"))
-            })?;
+            .map_err(|error| AppError::Database(format!("清理 Codex 小时聚合失败: {error}")))?;
         }
         conn.execute(
             "DELETE FROM proxy_request_logs WHERE data_source = 'codex_session'",
