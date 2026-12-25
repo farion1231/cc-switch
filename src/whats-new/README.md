@@ -4,6 +4,8 @@
 
 详细内容仍在 `docs/release-notes/`。弹窗里每个版本的「详情」链到官网 `https://ccswitch.io/<zh|en|ja>/changelog/<version>`，所以发版后要照常同步官网更新日志。
 
+本仓库的 fork 摘要使用四段对外版本，例如 `4.0.61.1.json`，详情链接指向本仓库对应的 GitHub Release。内部构建版本写为 `4.0.61+fork.1`。版本递增和各文件的对应关系遵循 [Fork 发布版本规范](../../docs/release-policy-zh.md)。
+
 ## 每个版本一个文件
 
 文件名是版本号，例如 `4.0.2.json`：

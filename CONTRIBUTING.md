@@ -2,6 +2,8 @@
 
 > [中文版本](#贡献指南)
 
+本仓库的 fork 发布遵循 [Fork 发布版本规范](docs/release-policy-zh.md)，采用已合并的上游基准版本和递增的本地修订号，例如 `4.0.61.1`。后续发布按该文档同步更新版本、摘要和标签。
+
 Thank you for your interest in contributing to CC Switch! Please read our [Code of Conduct](./CODE_OF_CONDUCT.md) before participating.
 
 ## How to Contribute

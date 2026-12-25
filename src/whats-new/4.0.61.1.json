@@ -1,0 +1,33 @@
+{
+  "version": "4.0.61.1",
+  "items": [
+    {
+      "type": "new",
+      "zh": "WebDAV 支持双向合并同步，跨设备保留删除记录",
+      "zh-TW": "WebDAV 支援雙向合併同步，跨裝置保留刪除記錄",
+      "en": "WebDAV merges changes across devices and preserves deletions",
+      "ja": "WebDAV で端末間の変更をマージし、削除履歴を保持"
+    },
+    {
+      "type": "new",
+      "zh": "同步冲突支持技能目录分组、批量选择和双栏对比",
+      "zh-TW": "同步衝突支援技能目錄分組、批次選取和雙欄比較",
+      "en": "Resolve sync conflicts in batches with Skill groups and side-by-side previews",
+      "ja": "同期の競合をスキル別に表示し、一括選択と左右比較に対応"
+    },
+    {
+      "type": "improve",
+      "zh": "自动同步默认每 5 分钟检查，可调整间隔并错峰触发",
+      "zh-TW": "自動同步預設每 5 分鐘檢查，可調整間隔並分散觸發時間",
+      "en": "Automatic checks default to 5 minutes, with adjustable intervals and staggered timing",
+      "ja": "自動同期は既定で 5 分間隔に変更し、間隔設定と端末ごとの時刻分散に対応"
+    },
+    {
+      "type": "improve",
+      "zh": "Skills 仅传输变化块，共享同一目录的客户端须一起升级",
+      "zh-TW": "Skills 僅傳輸變更區塊，共用同一目錄的用戶端須一起升級",
+      "en": "Skills reuse unchanged blocks. Upgrade all clients sharing a WebDAV profile together",
+      "ja": "Skills の変更ブロックのみ転送。同じ WebDAV を使う全端末の更新が必要"
+    }
+  ]
+}
