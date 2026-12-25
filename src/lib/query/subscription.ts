@@ -681,17 +681,27 @@ export function useAgyAccountQuota(
 
 /**
  * 只读 Antigravity 账号本地保存的上次额度快照（不读钥匙串、不启动 `agy`），
- * 供授权中心回显历史额度（当前号占位/兜底、非当前号只读展示），不受手动查询开关限制。
+ * 供授权中心在开启「自动查询额度」时回显历史额度（当前号占位/兜底、非当前号只读展示）。
+ * 受 `useQuotaPolicy()` 控制：关闭自动查询或设置尚未读到时不读取、也不回显缓存中的旧快照。
  */
 export function useAgyAccountLastQuota(accountId: string, enabled = true) {
-  return useQuery({
+  const { autoAllowed, manualOnly } = useQuotaPolicy();
+  const queryEnabled = Boolean(accountId) && enabled && autoAllowed;
+  const query = useQuery({
     queryKey: ["agy_oauth", "last_quota", accountId],
     queryFn: () => subscriptionApi.getAgyAccountLastQuota(accountId),
-    enabled: Boolean(accountId) && enabled,
+    enabled: queryEnabled,
     staleTime: 0,
     refetchOnWindowFocus: false,
     retry: false,
   });
+  return {
+    ...query,
+    // 禁用期间隔离预热缓存，避免从自动模式切回手动模式后继续回显旧快照
+    data: queryEnabled ? query.data : undefined,
+    autoAllowed,
+    manualOnly,
+  };
 }
 
 /**

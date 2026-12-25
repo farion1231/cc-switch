@@ -41,6 +41,7 @@ import {
   quotaFailureReason,
   quotaRows,
 } from "@/components/SubscriptionQuotaFooter";
+import type { Settings } from "@/types";
 import type {
   AgyAccountQuota as AgyAccountQuotaResult,
   SubscriptionQuota,
@@ -521,10 +522,12 @@ export function KimiAccountQuota({
 
 /**
  * Antigravity 账号的剩余额度：只有 agy 当前登着的号能经 `/usage` 实时刷新；
- * 当前号与非当前号都纯本地只读磁盘保存的 `last_quota` 快照（不读钥匙串、不起 agy）：
- * 当前号在无本次实时结果、加载中或实时刷新失败时保留历史快照并保持右侧 ↻ 可点
- * （手动点刷新失败时弹 toast 说明原因，仅无历史快照时才在额度列直接报错或显示待刷新）；
- * 非当前号右侧 ↻ 置灰禁用，从没查到过时提示切过去才能查。
+ * 仅在开启「自动查询额度」时纯本地只读磁盘保存的 `last_quota` 快照（不读钥匙串、不起 agy）：
+ * - 开启自动查询：当前号在无本次实时结果、加载中或实时刷新失败时保留历史快照并保持右侧 ↻ 可点
+ *   （手动点刷新失败时弹 toast 说明原因，仅无历史快照时才在额度列直接报错）；
+ *   非当前号右侧 ↻ 置灰禁用，从没查到过时提示切过去才能查。
+ * - 关闭自动查询（`officialQuotaManualOnly: true`）：不读也不回显 `last_quota` 旧快照，
+ *   当前号在无本次手动查询结果时显示「点刷新查询额度」，非当前号直接显示「切到这个号后才能查额度」。
  */
 export function AgyAccountQuota({
   accountId,
@@ -629,9 +632,9 @@ function CurrentAgyAccountQuota({
     liveSuccess?.queriedAt != null &&
     snapshot.queriedAt > liveSuccess.queriedAt;
 
-  // 优先级：1. 本次实时成功结果与磁盘 last_quota 快照中较新的一份（托盘或未绑号卡片
-  // 更新磁盘后不退回较旧的前端 live 缓存；手动模式回显、自动模式占位、刷新失败/not_found
-  // 时保留旧进度条与真实时间不被覆盖）；2. 无快照时退回原有加载/报错/待刷新状态。
+  // 优先级：1. 本次实时成功结果与（自动查询模式下）磁盘 last_quota 快照中较新的一份
+  // （托盘或未绑号卡片更新磁盘后不退回较旧的前端 live 缓存；自动模式占位、刷新失败/not_found
+  // 时保留旧进度条与真实时间不被覆盖）；2. 关闭自动查询或无快照时退回原有加载/报错/待刷新状态。
   let state: AccountQuotaState;
   let queriedAt: number | null;
   if (liveRowsState && !preferSnapshotOverLive) {
@@ -708,11 +711,18 @@ function CurrentAgyAccountQuota({
       : agyRefreshFailureReason(t, result.data);
     if (!reason) return;
 
-    const stored = queryClient.getQueryData<SubscriptionQuota | null>([
-      "agy_oauth",
-      "last_quota",
-      targetAccountId,
-    ]);
+    const settingsState = queryClient.getQueryState<Settings>(["settings"]);
+    const snapshotAllowed =
+      settingsState != null &&
+      settingsState.status !== "pending" &&
+      settingsState.data?.officialQuotaManualOnly !== true;
+    const stored = snapshotAllowed
+      ? queryClient.getQueryData<SubscriptionQuota | null>([
+          "agy_oauth",
+          "last_quota",
+          targetAccountId,
+        ])
+      : null;
     const hasStoredSnapshot =
       Boolean(stored?.success) &&
       subscriptionQuotaState(
@@ -756,7 +766,13 @@ function NonCurrentAgyAccountQuota({
 }) {
   const { t, i18n } = useTranslation();
   const display = useQuotaDisplay();
-  const { data: quota, isPending } = useAgyAccountLastQuota(accountId);
+  const {
+    data: quota,
+    isPending,
+    autoAllowed,
+    manualOnly,
+  } = useAgyAccountLastQuota(accountId);
+  const waiting = !manualOnly && (!autoAllowed || isPending);
   const snapshot = quota?.success ? quota : undefined;
   const state = subscriptionQuotaState(
     t,
@@ -769,7 +785,7 @@ function NonCurrentAgyAccountQuota({
     <AccountQuotaColumn
       login={login}
       state={
-        !state && !isPending
+        !state && !waiting
           ? {
               kind: "note",
               text: t("authCenter.agy.quotaNotCurrent", {
