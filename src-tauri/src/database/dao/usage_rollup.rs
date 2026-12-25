@@ -172,24 +172,16 @@ impl Database {
 
         // Ensure legacy session rows created before durable dedup tombstones
         // cannot be re-imported if an archived session file is touched later.
-        conn.execute(
-            "INSERT OR IGNORE INTO session_usage_dedup (data_source, request_id, semantic_id, has_entry_id)
-             SELECT 'gemini_session', request_id, request_id, 1
-             FROM proxy_request_logs
-             WHERE created_at < ?1 AND data_source = 'gemini_session'",
-            [cutoff],
-        )
-        .map_err(|e| AppError::Database(format!("Recording session dedup tombstones failed: {e}")))?;
         // Grok Build 会话明细（尤其 1.x 导入器写入的存量行）同样要在剪枝前留下收据，
         // 否则 2.0 usage.json 整份重读时会把已汇总的轮次当新轮次再插一次。
         conn.execute(
             "INSERT OR IGNORE INTO session_usage_dedup (data_source, request_id, semantic_id, has_entry_id)
-             SELECT 'grok_session', request_id, request_id, 1
+             SELECT data_source, request_id, request_id, 1
              FROM proxy_request_logs
-             WHERE created_at < ?1 AND data_source = 'grok_session'",
+             WHERE created_at < ?1 AND data_source IN ('gemini_session', 'grok_session')",
             [cutoff],
         )
-        .map_err(|e| AppError::Database(format!("Recording Grok session tombstones failed: {e}")))?;
+        .map_err(|e| AppError::Database(format!("Recording session dedup tombstones failed: {e}")))?;
 
         // INSERT uses the effective-log filter to exclude duplicate session rows.
         // DELETE intentionally prunes all old details so those duplicates are discarded.
@@ -539,44 +531,54 @@ mod tests {
 
     #[test]
     fn test_rollup_records_grok_session_dedup_tombstones() -> Result<(), AppError> {
+        // 合并后的 tombstone SQL 必须同时覆盖旧来源 gemini_session 与新来源 grok_session，
+        // 只给被剪掉的旧行补收据，近 30 天的行不补。
         let db = Database::memory()?;
         let old_ts = chrono::Utc::now().timestamp() - 40 * 86400;
+        let recent_ts = chrono::Utc::now().timestamp() - 86400;
         {
             let conn = crate::database::lock_conn!(db.conn);
-            conn.execute(
-                "INSERT INTO proxy_request_logs (
-                    request_id, provider_id, app_type, model, request_model,
-                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                    total_cost_usd, latency_ms, status_code, created_at, data_source
-                ) VALUES ('grok_session:sess:turn:grok-4.5-build', '_grok_session', 'grokbuild',
-                          'grok-4.5-build', 'grok-4.5-build', 100, 20, 0, 0, '0.01', 0, 200, ?1,
-                          'grok_session')",
-                [old_ts],
-            )?;
-            conn.execute(
-                "INSERT INTO proxy_request_logs (
-                    request_id, provider_id, app_type, model, request_model,
-                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                    total_cost_usd, latency_ms, status_code, created_at, data_source
-                ) VALUES ('grok-recent', '_grok_session', 'grokbuild',
-                          'grok-4.5-build', 'grok-4.5-build', 100, 20, 0, 0, '0.01', 0, 200, ?1,
-                          'grok_session')",
-                [chrono::Utc::now().timestamp() - 86400],
-            )?;
+            for (id, source, app, ts) in [
+                (
+                    "grok_session:sess:turn:grok-4.5-build",
+                    "grok_session",
+                    "grokbuild",
+                    old_ts,
+                ),
+                ("grok-recent", "grok_session", "grokbuild", recent_ts),
+                (
+                    "gemini_session:sess:msg-old",
+                    "gemini_session",
+                    "gemini",
+                    old_ts,
+                ),
+            ] {
+                conn.execute(
+                    "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model, request_model,
+                        input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                        total_cost_usd, latency_ms, status_code, created_at, data_source
+                    ) VALUES (?1, '_s', ?2, 'm', 'm', 100, 20, 0, 0, '0.01', 0, 200, ?3, ?4)",
+                    rusqlite::params![id, app, ts, source],
+                )?;
+            }
         }
-        assert_eq!(db.rollup_and_prune(30)?, 1);
+        assert_eq!(db.rollup_and_prune(30)?, 2);
         let conn = crate::database::lock_conn!(db.conn);
-        let (pruned_receipt, recent_receipt): (i64, i64) = conn.query_row(
+        let (grok_old, grok_recent, gemini_old): (i64, i64, i64) = conn.query_row(
             "SELECT
                 (SELECT COUNT(*) FROM session_usage_dedup
                  WHERE data_source = 'grok_session' AND request_id = 'grok_session:sess:turn:grok-4.5-build'),
                 (SELECT COUNT(*) FROM session_usage_dedup
-                 WHERE data_source = 'grok_session' AND request_id = 'grok-recent')",
+                 WHERE data_source = 'grok_session' AND request_id = 'grok-recent'),
+                (SELECT COUNT(*) FROM session_usage_dedup
+                 WHERE data_source = 'gemini_session' AND request_id = 'gemini_session:sess:msg-old')",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
-        assert_eq!(pruned_receipt, 1);
-        assert_eq!(recent_receipt, 0);
+        assert_eq!(grok_old, 1);
+        assert_eq!(grok_recent, 0);
+        assert_eq!(gemini_old, 1);
         Ok(())
     }
 

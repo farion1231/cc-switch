@@ -58,7 +58,7 @@ use crate::error::AppError;
 use crate::proxy::usage::calculator::CostCalculator;
 use crate::proxy::usage::parser::TokenUsage;
 use crate::services::session_usage::{
-    metadata_modified_nanos, update_byte_sync_state, update_sync_state, SessionSyncResult,
+    metadata_modified_nanos, update_byte_sync_state, SessionSyncResult,
 };
 use crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_TOTAL;
 use crate::services::usage_stats::{
@@ -66,8 +66,6 @@ use crate::services::usage_stats::{
 };
 use rusqlite::OptionalExtension;
 use rust_decimal::Decimal;
-use serde::Deserialize;
-use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -215,8 +213,16 @@ fn host_usage_roots() -> Vec<PathBuf> {
 
 /// 固定深度收集：`<sessions>/<session-id>/usage.json`。跳过 symlink（不跟随）。
 fn collect_host_usage_files_in(sessions_dir: &Path, files: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(sessions_dir) else {
-        return;
+    let entries = match fs::read_dir(sessions_dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return,
+        Err(e) => {
+            log::warn!(
+                "[GROK-SYNC] 读取 2.0 会话目录失败 {}: {e}",
+                sessions_dir.display()
+            );
+            return;
+        }
     };
     for entry in entries.flatten() {
         let session_dir = entry.path();
@@ -250,62 +256,80 @@ fn collect_host_usage_files_in(sessions_dir: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// 2.0 `usage.json` 顶层结构（只解析用量需要的字段）。
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct HostUsageFile {
-    #[serde(default)]
-    session_id: Option<String>,
-    #[serde(default)]
-    turns: Vec<HostUsageTurn>,
+/// 2.0 `usage.json` 的数值字段宽松解析：缺失、`null`、浮点、字符串化数字都按可转换值处理，
+/// 单个字段类型异常不得让整个会话的所有轮次丢失。
+fn host_json_u64(value: Option<&serde_json::Value>) -> u64 {
+    let number = |n: &serde_json::Number| {
+        n.as_u64().or_else(|| {
+            n.as_f64()
+                .filter(|f| f.is_finite() && *f >= 0.0)
+                .map(|f| f as u64)
+        })
+    };
+    match value {
+        Some(serde_json::Value::Number(n)) => number(n).unwrap_or(0),
+        Some(serde_json::Value::String(s)) => {
+            let s = s.trim();
+            s.parse::<u64>()
+                .ok()
+                .or_else(|| {
+                    s.parse::<f64>()
+                        .ok()
+                        .filter(|f| f.is_finite() && *f >= 0.0)
+                        .map(|f| f as u64)
+                })
+                .unwrap_or(0)
+        }
+        _ => 0,
+    }
 }
 
-/// 单轮用量。字段与 1.x `turn_completed.usage.modelUsage` 口径相同：
-/// `inputTokens` 含 `cachedReadTokens`；`costUsdTicks`/`costIsPartial`/`apiDurationMs` 可选。
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct HostUsageTurn {
-    #[serde(default)]
-    turn_number: Option<u64>,
-    #[serde(default)]
-    turn_id: Option<String>,
-    #[serde(default)]
-    ended_at: Option<String>,
-    #[serde(default)]
-    input_tokens: u64,
-    #[serde(default)]
-    output_tokens: u64,
-    #[serde(default)]
-    cached_read_tokens: u64,
-    #[serde(default)]
-    model_calls: u64,
-    #[serde(default)]
-    api_duration_ms: u64,
-    #[serde(default)]
-    cost_usd_ticks: u64,
-    #[serde(default)]
-    cost_is_partial: Option<bool>,
-    #[serde(default)]
-    model_usage: BTreeMap<String, HostUsageModelCounters>,
+fn host_json_bool(value: Option<&serde_json::Value>) -> bool {
+    match value {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::String(s)) => matches!(s.trim(), "true" | "1"),
+        Some(serde_json::Value::Number(n)) => n.as_i64() == Some(1),
+        _ => false,
+    }
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct HostUsageModelCounters {
-    #[serde(default)]
-    input_tokens: u64,
-    #[serde(default)]
-    output_tokens: u64,
-    #[serde(default)]
-    cached_read_tokens: u64,
-    #[serde(default)]
-    model_calls: u64,
-    #[serde(default)]
-    api_duration_ms: u64,
-    #[serde(default)]
-    cost_usd_ticks: u64,
-    #[serde(default)]
-    cost_is_partial: Option<bool>,
+fn host_json_string(value: Option<&serde_json::Value>) -> Option<String> {
+    match value? {
+        serde_json::Value::String(s) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// `endedAt`：标准为 RFC3339 字符串；容忍数字形式的时间戳（秒或毫秒）。
+fn host_turn_ended_at_ms(value: Option<&serde_json::Value>) -> Option<i64> {
+    match value? {
+        serde_json::Value::String(s) => chrono::DateTime::parse_from_rfc3339(s.trim())
+            .ok()
+            .map(|dt| dt.timestamp_millis()),
+        serde_json::Value::Number(n) => n.as_i64().filter(|raw| *raw > 0).map(|raw| {
+            if raw >= 100_000_000_000 {
+                raw
+            } else {
+                raw.saturating_mul(1000)
+            }
+        }),
+        _ => None,
+    }
+}
+
+fn host_counters_from_value(value: &serde_json::Value) -> GrokCounters {
+    GrokCounters {
+        input: host_json_u64(value.get("inputTokens")),
+        output: host_json_u64(value.get("outputTokens")),
+        cached: host_json_u64(value.get("cachedReadTokens")),
+        api_ms: host_json_u64(value.get("apiDurationMs")),
+        model_calls: host_json_u64(value.get("modelCalls")),
+        cost_ticks: host_json_u64(value.get("costUsdTicks")),
+        cost_partial: host_json_bool(value.get("costIsPartial")),
+    }
 }
 
 /// `meta.json` 里 `origin` 为这些值时表示会话是从旧版 Grok Build / Cursor CLI 导入的副本，
@@ -346,8 +370,10 @@ enum HostTurnGate {
 /// - 截止时刻：分叉取 `grok-fork-created-at`，缺失取 `meta.json.createdAtMs`；导入取
 ///   `meta.json.createdAtMs`（实测 2.0.21 为导入时刻，续聊只更新 `updatedAtMs`）；
 ///   `createdAtMs` 缺失的旧 `meta.json` 若有 ISO 字符串 `createdAt` 则兜底解析；
+/// - `meta.json` 存在但读不出来/解析失败时无法确认 origin 与时间依据，按保守整会话
+///   跳过，且调用方不推进游标（见 [`HostGateDecision::meta_read_failed`]）；
 /// - 两者都不是按原生会话处理（无 `meta.json` 也可）。
-fn host_session_turn_gate(session_dir: &Path) -> HostTurnGate {
+fn host_session_turn_gate(session_dir: &Path) -> HostGateDecision {
     let is_imported = HOST_IMPORT_MARKERS
         .iter()
         .any(|marker| session_dir.join(marker).exists());
@@ -355,9 +381,28 @@ fn host_session_turn_gate(session_dir: &Path) -> HostTurnGate {
         .iter()
         .any(|marker| session_dir.join(marker).exists());
 
-    let meta: Option<serde_json::Value> = fs::read(session_dir.join("meta.json"))
-        .ok()
-        .and_then(|raw| serde_json::from_slice(&raw).ok());
+    let meta_path = session_dir.join("meta.json");
+    let (meta, meta_read_failed) = match fs::read(&meta_path) {
+        Ok(raw) => match serde_json::from_slice::<serde_json::Value>(&raw) {
+            Ok(value) => (Some(value), false),
+            Err(e) => {
+                log::warn!(
+                    "[GROK-SYNC] meta.json 解析失败 {}: {e}",
+                    meta_path.display()
+                );
+                (None, true)
+            }
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (None, false),
+        Err(e) => {
+            log::warn!(
+                "[GROK-SYNC] 读取 meta.json 失败 {}: {e}",
+                meta_path.display()
+            );
+            (None, true)
+        }
+    };
+    let meta_read_failed = meta_read_failed && meta_path.exists();
     let is_imported = is_imported
         || meta
             .as_ref()
@@ -365,7 +410,16 @@ fn host_session_turn_gate(session_dir: &Path) -> HostTurnGate {
             .is_some_and(|origin| IMPORTED_HOST_ORIGINS.contains(&origin));
 
     if !is_imported && !is_fork {
-        return HostTurnGate::All;
+        // meta.json 存在却读不出来/解析失败时无法确认它是否写了非原生 origin：
+        // 保守按整会话跳过，且不推进游标，等文件恢复可读后再判定。
+        return HostGateDecision {
+            gate: if meta_read_failed {
+                HostTurnGate::SkipAll
+            } else {
+                HostTurnGate::All
+            },
+            meta_read_failed,
+        };
     }
 
     let cutoff_ms = if is_fork {
@@ -378,17 +432,29 @@ fn host_session_turn_gate(session_dir: &Path) -> HostTurnGate {
     }
     .or_else(|| meta.as_ref().and_then(host_meta_created_at_ms));
 
-    if is_fork {
-        return cutoff_ms.map_or(HostTurnGate::SkipAll, HostTurnGate::AfterMs);
+    HostGateDecision {
+        gate: cutoff_ms.map_or(HostTurnGate::SkipAll, HostTurnGate::AfterMs),
+        meta_read_failed,
     }
-    // 导入会话在没有时间依据时沿用旧行为整体跳过；有 createdAtMs 时只跳过导入前的轮次。
-    cutoff_ms.map_or(HostTurnGate::SkipAll, HostTurnGate::AfterMs)
 }
 
+/// [`host_session_turn_gate`] 的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HostGateDecision {
+    gate: HostTurnGate,
+    /// `meta.json` 存在但读取/解析失败：此时跳过是临时性的，不能推进游标。
+    meta_read_failed: bool,
+}
+
+/// 合法截止时刻的最早值（2020-01-01）：低于此值说明写入的是秒级时间戳或占位值，
+/// 不能当作可信截止（否则会得到 1970 年的截止并静默关闭门控）。
+const MIN_HOST_CUTOFF_MS: i64 = 1_577_836_800_000;
+
 /// `meta.json` 的创建时间（毫秒）：优先数字 `createdAtMs`，回退 RFC3339 字符串 `createdAt`。
-/// 非正值视为缺失（占位 0 不是可信的截止时刻，会把全部轮次放行）。
+/// 秒级时间戳（< 1e11）按 ×1000 解释；仍低于 [`MIN_HOST_CUTOFF_MS`] 的值视为缺失
+/// （占位 0/小正数不是可信的截止时刻，会把全部轮次放行 → 走 `SkipAll`）。
 fn host_meta_created_at_ms(meta: &serde_json::Value) -> Option<i64> {
-    let ms = meta
+    let raw = meta
         .get("createdAtMs")
         .and_then(|v| {
             v.as_i64()
@@ -401,7 +467,44 @@ fn host_meta_created_at_ms(meta: &serde_json::Value) -> Option<i64> {
                 .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
                 .map(|dt| dt.timestamp_millis())
         })?;
-    (ms > 0).then_some(ms)
+    let ms = if raw > 0 && raw < 100_000_000_000 {
+        raw.saturating_mul(1000)
+    } else {
+        raw
+    };
+    (ms >= MIN_HOST_CUTOFF_MS).then_some(ms)
+}
+
+/// 参与 2.0 轮次门槛判定的同目录 sibling 文件（marker 与时间依据）。
+/// 它们不在 `usage.json` 的 mtime 游标里，但实测分叉/导入时 `meta.json` 可晚于
+/// `usage.json` 落盘且后续 marker 可能补写；把这些文件的存在性+大小+mtime 指纹随游标
+/// 保存，任一变化都触发重扫（否则 `SkipAll` 推进游标会永久漏记，或降级 native 双算）。
+const HOST_GATE_SIBLINGS: [&str; 7] = [
+    "grok-imported-created-at",
+    "grok-imported-updated-at",
+    "grok-imported-model",
+    "grok-fork",
+    "grok-fork-created-at",
+    "grok-side-question",
+    "meta.json",
+];
+
+/// 计算 gate sibling 指纹（`<name>:<len>:<mtime_nanos>` 用 `|` 连接；缺失记 `-`）。
+/// 文件不存在与不可读都视为缺失（与 gate 的 `exists()`/读取语义一致）。
+fn host_gate_siblings_fingerprint(session_dir: &Path) -> String {
+    let mut parts = Vec::with_capacity(HOST_GATE_SIBLINGS.len());
+    for name in HOST_GATE_SIBLINGS {
+        let path = session_dir.join(name);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) => parts.push(format!(
+                "{name}:{}:{}",
+                meta.len(),
+                metadata_modified_nanos(&meta)
+            )),
+            Err(_) => parts.push(format!("{name}:-")),
+        }
+    }
+    parts.join("|")
 }
 
 /// 2.0 的思考强度存同目录 `grok-session-effort`（两行：`<model>\n<effort>`），只在新轮次导入时读取。
@@ -411,81 +514,77 @@ fn host_session_reasoning_effort(session_dir: &Path) -> Option<String> {
     (!effort.is_empty()).then_some(effort)
 }
 
-/// 解析 2.0 `usage.json` 为逐轮用量事件（字段口径与 1.x `turn_completed` 相同）
+/// 解析 2.0 `usage.json` 为逐轮用量事件（字段口径与 1.x `turn_completed` 相同）。
+///
+/// 逐 turn 容错：顶层 JSON 必须合法，`turns` 必须是数组；单个 turn/字段类型异常
+/// （null、浮点、字符串化数字、数字时间戳）只跳过该 turn 或按宽松规则取值，
+/// 不让整份文件的所有轮次一起丢失。
 fn parse_host_usage_events(
     session_id: &str,
     content: &str,
 ) -> Result<Vec<(String, GrokUsageEvent)>, AppError> {
-    let file: HostUsageFile = serde_json::from_str(content)
+    let file: serde_json::Value = serde_json::from_str(content)
         .map_err(|e| AppError::Config(format!("usage.json 解析失败: {e}")))?;
-    let session_id = file
-        .session_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .unwrap_or(session_id);
+    let session_id =
+        host_json_string(file.get("sessionId")).unwrap_or_else(|| session_id.to_string());
+    let Some(turns) = file.get("turns").and_then(|v| v.as_array()) else {
+        log::warn!(
+            "[GROK-SYNC] usage.json 缺少 turns 数组（或类型异常），按空会话处理: session={session_id}"
+        );
+        return Ok(Vec::new());
+    };
     let mut events = Vec::new();
-    for turn in file.turns {
-        let Some(ended_ms) = turn
-            .ended_at
-            .as_deref()
-            .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
-            .map(|dt| dt.timestamp_millis())
-        else {
+    let mut used_fallback_keys = std::collections::HashSet::new();
+    for (idx, turn) in turns.iter().enumerate() {
+        if !turn.is_object() {
+            log::warn!(
+                "[GROK-SYNC] usage.json turns[{idx}] 不是对象，已跳过: session={session_id}"
+            );
+            continue;
+        }
+        let Some(ended_ms) = host_turn_ended_at_ms(turn.get("endedAt")) else {
             continue;
         };
         let created_at = ended_ms.div_euclid(1000);
-        let mut per_model: Vec<(String, GrokCounters)> = turn
-            .model_usage
-            .iter()
-            .map(|(model, counters)| {
-                (
-                    model.clone(),
-                    GrokCounters {
-                        input: counters.input_tokens,
-                        output: counters.output_tokens,
-                        cached: counters.cached_read_tokens,
-                        api_ms: counters.api_duration_ms,
-                        model_calls: counters.model_calls,
-                        cost_ticks: counters.cost_usd_ticks,
-                        cost_partial: counters.cost_is_partial.unwrap_or(false),
-                    },
-                )
-            })
-            .collect();
+        let mut per_model: Vec<(String, GrokCounters)> = Vec::new();
+        if let Some(model_usage) = turn.get("modelUsage").and_then(|v| v.as_object()) {
+            for (model, counters) in model_usage {
+                if !counters.is_object() {
+                    continue;
+                }
+                per_model.push((model.clone(), host_counters_from_value(counters)));
+            }
+        }
         if per_model.is_empty() {
-            per_model.push((
-                "unknown".to_string(),
-                GrokCounters {
-                    input: turn.input_tokens,
-                    output: turn.output_tokens,
-                    cached: turn.cached_read_tokens,
-                    api_ms: turn.api_duration_ms,
-                    model_calls: turn.model_calls,
-                    cost_ticks: turn.cost_usd_ticks,
-                    cost_partial: turn.cost_is_partial.unwrap_or(false),
-                },
-            ));
+            per_model.push(("unknown".to_string(), host_counters_from_value(turn)));
         }
         per_model.retain(|(_, counters)| !counters.is_zero());
         if per_model.is_empty() {
             continue;
         }
         per_model.sort_by(|a, b| a.0.cmp(&b.0));
-        let turn_key = turn
-            .turn_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| format!("turn{}", turn.turn_number.unwrap_or(0)));
+        // 缺 turnId 时回退键 = `turn{N}`（与历史行兼容），同号首次之后的重复轮次补
+        // 文件内位置索引 `turn{N}#{idx}`：既不让同号轮次 UPSERT 互相覆盖，也不让
+        // 之前已入账的 `turn{N}` 行因换键在重扫时再插一份。
+        let turn_key = match host_json_string(turn.get("turnId")) {
+            Some(id) => id,
+            None => {
+                let turn_number = host_json_u64(turn.get("turnNumber"));
+                let base = format!("turn{turn_number}");
+                if used_fallback_keys.insert(base.clone()) {
+                    base
+                } else {
+                    format!("turn{turn_number}#{idx}")
+                }
+            }
+        };
         events.push((
-            session_id.to_string(),
+            session_id.clone(),
             GrokUsageEvent {
                 created_at,
                 created_at_ms: ended_ms,
                 prompt_id: turn_key,
-                cost_is_partial: turn.cost_is_partial.unwrap_or(false),
+                cost_is_partial: host_json_bool(turn.get("costIsPartial")),
                 per_model,
             },
         ));
@@ -494,7 +593,9 @@ fn parse_host_usage_events(
 }
 
 /// 同步单个 2.0 `usage.json`。使用 mtime 游标：文件被整体重写，mtime 变化即重读，
-/// 逐轮 UPSERT 保证幂等。
+/// 逐轮 UPSERT 保证幂等。同目录的 gate sibling 文件（meta/marker）指纹保存在
+/// `parser_state`，任一变化都触发重评；单个文件的所有轮次在一个事务内批量写入，
+/// 单轮失败只回滚该轮的 savepoint，不影响其它轮次与游标。
 fn sync_single_host_usage_file(
     db: &Database,
     file_path: &Path,
@@ -504,16 +605,28 @@ fn sync_single_host_usage_file(
     let metadata = fs::metadata(file_path)
         .map_err(|e| AppError::Config(format!("无法读取文件元数据: {e}")))?;
     let file_modified = metadata_modified_nanos(&metadata);
+    let session_dir = file_path.parent().unwrap_or(file_path);
+    let sibling_fp = host_gate_siblings_fingerprint(session_dir);
     let cursor = cursors.get(&file_path_str);
-    if cursor.is_some_and(|c| file_modified <= c.last_modified) {
+    if cursor.is_some_and(|c| {
+        file_modified <= c.last_modified && c.parser_state.as_deref() == Some(sibling_fp.as_str())
+    }) {
         return Ok(SessionSyncResult::default());
     }
 
-    let session_dir = file_path.parent().unwrap_or(file_path);
-    let turn_gate = host_session_turn_gate(session_dir);
-    if turn_gate == HostTurnGate::SkipAll {
+    let decision = host_session_turn_gate(session_dir);
+    if decision.gate == HostTurnGate::SkipAll {
+        if decision.meta_read_failed {
+            // meta.json 存在但暂不可读：可能是写入中的瞬时状态，不推进游标，
+            // 下一轮再判定（sibling 指纹变化也会触发重扫）。
+            let result = SessionSyncResult {
+                deferred_files: 1,
+                ..Default::default()
+            };
+            return Ok(result);
+        }
         // 无时间依据的导入/分叉副本：无法区分旧轮次与新轮次，整体跳过并推进游标
-        update_sync_state(db, &file_path_str, file_modified, 0)?;
+        update_host_sync_state(db, &file_path_str, file_modified, Some(&sibling_fp))?;
         return Ok(SessionSyncResult::default());
     }
 
@@ -525,6 +638,7 @@ fn sync_single_host_usage_file(
         .unwrap_or("unknown");
     let events = parse_host_usage_events(session_dir_name, &content)?;
     let reasoning_effort = host_session_reasoning_effort(session_dir);
+    let turn_gate = decision.gate;
 
     let mut result = SessionSyncResult {
         files_scanned: 1,
@@ -535,6 +649,12 @@ fn sync_single_host_usage_file(
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     let mut deferred = false;
+
+    let conn = lock_conn!(db.conn);
+    let mut tx = conn
+        .unchecked_transaction()
+        .map_err(|e| AppError::Database(format!("开启 Grok Build 2.0 批量事务失败: {e}")))?;
+
     for (session_id, event) in &events {
         // 导入/分叉截止：不晚于截止的轮次属于旧存储或源会话，不计入也不记收据。
         // 与沉降窗一致，进跳过计数的是仍可能存在的新轮/模型行。
@@ -553,21 +673,25 @@ fn sync_single_host_usage_file(
             deferred = true;
             continue;
         }
-        let takeover_active = {
-            let conn = lock_conn!(db.conn);
-            has_recent_grokbuild_proxy_activity(&conn, event.created_at)?
-        };
+        let takeover_active = has_recent_grokbuild_proxy_activity(&tx, event.created_at)?;
         for (model, turn) in &event.per_model {
             let request_id = format!("grok_session:{session_id}:{}:{model}", event.prompt_id);
             if takeover_active {
                 // 已由代理行记账：写永久收据，明细被 rollup 剪掉后重读不再补插
-                let conn = lock_conn!(db.conn);
-                record_grok_dedup_tombstone(&conn, &request_id)?;
+                record_grok_dedup_tombstone(&tx, &request_id)?;
                 result.skipped += 1;
                 continue;
             }
-            match insert_grok_session_entry(
-                db,
+            if grok_turn_pruned_and_recorded(&tx, &request_id)? {
+                // 明细已被 rollup 剪掉且收据已在：直接跳过，不建 savepoint、不查定价
+                result.skipped += 1;
+                continue;
+            }
+            let sp = tx
+                .savepoint()
+                .map_err(|e| AppError::Database(format!("创建 Grok Build 2.0 保存点失败: {e}")))?;
+            match insert_grok_session_entry_on_conn(
+                &sp,
                 &request_id,
                 turn,
                 event.cost_is_partial || turn.cost_partial,
@@ -576,9 +700,18 @@ fn sync_single_host_usage_file(
                 session_id,
                 event.created_at,
             ) {
-                Ok(true) => result.imported += 1,
-                Ok(false) => result.skipped += 1,
+                Ok(inserted) => {
+                    sp.commit().map_err(|e| {
+                        AppError::Database(format!("提交 Grok Build 2.0 保存点失败: {e}"))
+                    })?;
+                    if inserted {
+                        result.imported += 1;
+                    } else {
+                        result.skipped += 1;
+                    }
+                }
                 Err(e) => {
+                    drop(sp);
                     log::warn!("[GROK-SYNC] 插入失败 ({request_id}): {e}");
                     result.skipped += 1;
                 }
@@ -589,9 +722,72 @@ fn sync_single_host_usage_file(
     if deferred {
         result.deferred_files += 1;
     } else {
-        update_sync_state(db, &file_path_str, file_modified, 0)?;
+        update_host_sync_state_on_conn(&tx, &file_path_str, file_modified, Some(&sibling_fp))?;
     }
+    tx.commit()
+        .map_err(|e| AppError::Database(format!("提交 Grok Build 2.0 批量事务失败: {e}")))?;
+
     Ok(result)
+}
+
+/// 2.0 的同步状态写入：连同 gate sibling 指纹一起保存。
+fn update_host_sync_state(
+    db: &Database,
+    file_path: &str,
+    last_modified: i64,
+    parser_state: Option<&str>,
+) -> Result<(), AppError> {
+    let conn = lock_conn!(db.conn);
+    update_host_sync_state_on_conn(&conn, file_path, last_modified, parser_state)
+}
+
+fn update_host_sync_state_on_conn(
+    conn: &rusqlite::Connection,
+    file_path: &str,
+    last_modified: i64,
+    parser_state: Option<&str>,
+) -> Result<(), AppError> {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    conn.prepare_cached(
+        "INSERT INTO session_log_sync
+         (file_path, last_modified, last_line_offset, last_synced_at, parser_state)
+         VALUES (?1, ?2, 0, ?3, ?4)
+         ON CONFLICT(file_path) DO UPDATE SET
+             last_modified = excluded.last_modified,
+             last_line_offset = 0,
+             last_synced_at = excluded.last_synced_at,
+             last_byte_offset = NULL,
+             last_tail_fingerprint = NULL,
+             parser_state = excluded.parser_state",
+    )
+    .and_then(|mut stmt| {
+        stmt.execute(rusqlite::params![
+            file_path,
+            last_modified,
+            now,
+            parser_state
+        ])
+    })
+    .map_err(|e| AppError::Database(format!("更新 Grok Build 2.0 同步状态失败: {e}")))?;
+    Ok(())
+}
+
+/// 明细已被 rollup 剪掉、但永久收据已在：该轮早已入账（或由代理行记账），可跳过。
+fn grok_turn_pruned_and_recorded(
+    conn: &rusqlite::Connection,
+    request_id: &str,
+) -> Result<bool, AppError> {
+    let detail_exists: bool = conn
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM proxy_request_logs WHERE request_id = ?1)")
+        .and_then(|mut stmt| stmt.query_row(rusqlite::params![request_id], |row| row.get(0)))
+        .map_err(|e| AppError::Database(format!("查询 Grok Build 会话明细失败: {e}")))?;
+    if detail_exists {
+        return Ok(false);
+    }
+    grok_dedup_receipt_exists(conn, request_id)
 }
 
 /// 单行上限。turn_completed 用量事件只有几 KiB；超限的是工具结果/正文
@@ -1006,7 +1202,7 @@ fn parse_event_timestamp(value: Option<&serde_json::Value>) -> Option<i64> {
         .map(|dt| dt.timestamp())
 }
 
-/// 插入单条 Grok 会话记录到 proxy_request_logs
+/// 插入单条 Grok 会话记录到 proxy_request_logs（1.x 路径用：自带事务）。
 #[allow(clippy::too_many_arguments)]
 fn insert_grok_session_entry(
     db: &Database,
@@ -1022,7 +1218,34 @@ fn insert_grok_session_entry(
     let tx = conn
         .transaction()
         .map_err(|e| AppError::Database(format!("开启 Grok Build 会话日志事务失败: {e}")))?;
+    let changed = insert_grok_session_entry_on_conn(
+        &tx,
+        request_id,
+        turn,
+        cost_is_partial,
+        model,
+        reasoning_effort,
+        session_id,
+        created_at,
+    )?;
+    tx.commit()
+        .map_err(|e| AppError::Database(format!("提交 Grok Build 会话日志事务失败: {e}")))?;
+    Ok(changed)
+}
 
+/// 在调用方已开启的事务/savepoint 连接上插入单条 Grok 会话记录。
+/// 不 commit：调用方负责提交（2.0 路径用 savepoint 隔离单轮失败）。
+#[allow(clippy::too_many_arguments)]
+fn insert_grok_session_entry_on_conn(
+    conn: &rusqlite::Connection,
+    request_id: &str,
+    turn: &GrokCounters,
+    cost_is_partial: bool,
+    model: &str,
+    reasoning_effort: Option<&str>,
+    session_id: &str,
+    created_at: i64,
+) -> Result<bool, AppError> {
     let clamp = |v: u64| v.min(u32::MAX as u64) as u32;
     let usage = TokenUsage {
         input_tokens: clamp(turn.input),
@@ -1037,7 +1260,7 @@ fn insert_grok_session_entry(
 
     // 明细仍在（未到 rollup 剪枝）：只允许更新本导入器自己的行。同值重扫直接
     // 早退；不同来源撞键绝不改写。顺带补写永久收据，供明细被剪掉后判重。
-    let existing: Option<(String, String, i64, i64, i64, i64)> = tx
+    let existing: Option<(String, String, i64, i64, i64, i64)> = conn
         .prepare_cached(
             "SELECT COALESCE(data_source, 'proxy'), model, input_tokens, output_tokens,
                     cache_read_tokens, latency_ms
@@ -1063,28 +1286,25 @@ fn insert_grok_session_entry(
         if existing_source != GROK_DATA_SOURCE {
             return Ok(false);
         }
-        record_grok_dedup_tombstone(&tx, request_id)?;
+        record_grok_dedup_tombstone(conn, request_id)?;
         if old_model == model
             && old_input == i64::from(usage.input_tokens)
             && old_output == i64::from(usage.output_tokens)
             && old_cached == i64::from(usage.cache_read_tokens)
             && old_latency == latency_ms
         {
-            tx.commit().map_err(|e| {
-                AppError::Database(format!("提交 Grok Build 会话日志事务失败: {e}"))
-            })?;
             return Ok(false);
         }
     } else {
         // 明细已被 rollup_and_prune 汇总删除：收据在就说明这轮早已入账（或按接管
         // 守卫跳过/由代理行记账），不得补插，否则下次汇总再次累加。
-        if grok_dedup_receipt_exists(&tx, request_id)? {
+        if grok_dedup_receipt_exists(conn, request_id)? {
             return Ok(false);
         }
     }
-    record_grok_dedup_tombstone(&tx, request_id)?;
+    record_grok_dedup_tombstone(conn, request_id)?;
 
-    let pricing = find_model_pricing(&tx, model);
+    let pricing = find_model_pricing(conn, model);
     let multiplier = Decimal::from(1);
     let reported = turn.reported_cost_usd();
     // 插入成功（changed）后才发，避免重扫时重复刷日志
@@ -1168,7 +1388,7 @@ fn insert_grok_session_entry(
     // 万一撞上非本导入器的行也绝不改写它。
     // input_token_semantics 显式写 TOTAL——xAI 口径 inputTokens 含 cache read，
     // 与代理路径的 grokbuild 行（logger）保持同一语义，勿依赖列默认值。
-    tx.execute(
+    conn.execute(
         "INSERT INTO proxy_request_logs (
             request_id, provider_id, app_type, model, request_model,
             input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
@@ -1226,17 +1446,15 @@ fn insert_grok_session_entry(
     .map_err(|e| AppError::Database(format!("插入 Grok Build 会话日志失败: {e}")))?;
 
     // changes() > 0 表示新插入或已更新，== 0 表示值完全相同（无实际变更）
-    let changed = tx.changes() > 0;
+    let changed = conn.changes() > 0;
     if changed {
         if reported.is_none() {
-            Database::apply_session_peak_pricing(&tx, request_id, model, None, None)?;
+            Database::apply_session_peak_pricing(conn, request_id, model, None, None)?;
         }
         if let Some(msg) = deferred_warn {
             log::warn!("[GROK-SYNC] {msg}");
         }
     }
-    tx.commit()
-        .map_err(|e| AppError::Database(format!("提交 Grok Build 会话日志事务失败: {e}")))?;
     Ok(changed)
 }
 
@@ -3250,6 +3468,250 @@ mod tests {
         )?;
         assert_eq!(inp, 50);
         assert_eq!(source, "proxy");
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_marker_added_after_skip_all_triggers_rescan() -> Result<(), AppError> {
+        // 分叉/导入标记可能晚于 usage.json 落盘。首次扫描因缺时间依据 SkipAll 并推进
+        // 游标；随后 meta.json 出现（usage.json 未变）必须靠 sibling 指纹触发重评，
+        // 否则该会话永久漏记。
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-late-meta";
+        let fork_ms = OLD_EPOCH * 1000 + 500;
+        let content = host_usage_json(
+            session_id,
+            &[
+                ("t-shared", OLD_EPOCH, "grok-4.5-build", 100, 10, 0),
+                ("t-own", OLD_EPOCH + 120, "grok-4.5-build", 300, 30, 0),
+            ],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        let dir = path.parent().unwrap();
+        std::fs::write(dir.join("grok-fork"), "parent").expect("fork mark");
+
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let first = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(first.imported, 0, "无时间依据先整会话跳过");
+        assert!(query_rows(&db)?.is_empty());
+
+        // meta.json 晚到（usage.json 未改）：分叉时刻应让 t-own 被计入
+        std::fs::write(
+            dir.join("meta.json"),
+            format!(r#"{{"origin":"migrated-from-renderer-cas","createdAtMs":{fork_ms}}}"#),
+        )
+        .expect("meta");
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let second = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(second.imported, 1, "sibling 变化必须触发重评");
+        let rows = query_rows(&db)?;
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].0.contains(":t-own:"));
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_unreadable_meta_defers_without_advancing_cursor() -> Result<(), AppError> {
+        // meta.json 存在但内容坏掉：无法确认 origin/时间依据，必须保守跳过且不推进游标；
+        // 修复后下一轮能正常导入。
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-bad-meta";
+        let content = host_usage_json(
+            session_id,
+            &[("t1", OLD_EPOCH, "grok-4.5-build", 100, 10, 0)],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        let dir = path.parent().unwrap();
+        std::fs::write(dir.join("meta.json"), b"{not json").expect("bad meta");
+
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let first = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(first.imported, 0);
+        assert_eq!(first.deferred_files, 1);
+        assert!(query_rows(&db)?.is_empty());
+        let (last_modified, _) = get_sync_state(&db, &path.to_string_lossy())?;
+        assert_eq!(last_modified, 0, "meta 暂不可读时不得推进游标");
+
+        std::fs::write(
+            dir.join("meta.json"),
+            r#"{"origin":"host-native","createdAtMs":1700000000000}"#,
+        )
+        .expect("fixed meta");
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let second = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(second.imported, 1, "meta 恢复后照常导入");
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_tolerates_malformed_fields_per_turn() -> Result<(), AppError> {
+        // 单字段类型异常（null/浮点/字符串数字/数字时间戳/坏 turn 条目）不得丢整个会话。
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-tolerant";
+        let old_ms = OLD_EPOCH * 1000;
+        let content = format!(
+            r#"{{"sessionId":"{session_id}","turns":[
+                {{"turnNumber":1,"turnId":"good","endedAt":"{ended}","inputTokens":100,"outputTokens":10,"cachedReadTokens":0,"modelUsage":{{"grok-4.5-build":{{"inputTokens":100,"outputTokens":10,"cachedReadTokens":0,"modelCalls":1}}}}}},
+                "not-an-object",
+                {{"turnNumber":7,"endedAt":{old_ms},"inputTokens":"200","outputTokens":2.9,"cachedReadTokens":null,"modelCalls":1.0,"costIsPartial":"true"}},
+                {{"turnNumber":7,"endedAt":{old_secs},"inputTokens":300,"outputTokens":30,"cachedReadTokens":0,"modelUsage":{{"grok-4.5-build":{{"inputTokens":300,"outputTokens":30,"cachedReadTokens":0,"modelCalls":1}},"bad":"x"}}}},
+                {{"turnNumber":9,"turnId":"","endedAt":"not-a-date","inputTokens":999,"outputTokens":99,"cachedReadTokens":0}}
+            ]}}"#,
+            ended = epoch_to_rfc3339(OLD_EPOCH),
+            old_ms = old_ms,
+            old_secs = OLD_EPOCH + 60
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let result = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(result.imported, 3, "三个可用 turn 均应入账");
+
+        let rows = query_rows(&db)?;
+        assert_eq!(rows.len(), 3);
+        // 缺 turnId 的两轮都叫 7：首轮沿用 `turn7`（兼容旧行），第二轮补位置索引不撞键
+        assert!(rows.iter().any(|r| r.0.contains(":good:")));
+        assert!(rows.iter().any(|r| r.0.contains(":turn7:")));
+        assert!(rows.iter().any(|r| r.0.contains(":turn7#3:")));
+        let first_seven = rows.iter().find(|r| r.0.contains(":turn7:")).unwrap();
+        assert_eq!((first_seven.1, first_seven.2), (200, 2));
+        let second_seven = rows.iter().find(|r| r.0.contains(":turn7#3:")).unwrap();
+        assert_eq!((second_seven.1, second_seven.2), (300, 30));
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_turn_id_fallback_does_not_collide() -> Result<(), AppError> {
+        // 两轮都缺 turnId 且 turnNumber 相同：位置索引保证不撞键、不互相覆盖。
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-no-turn-id";
+        let content = format!(
+            r#"{{"sessionId":"{session_id}","turns":[
+                {{"turnNumber":1,"endedAt":"{ended}","inputTokens":100,"outputTokens":10,"cachedReadTokens":0}},
+                {{"turnNumber":1,"endedAt":"{ended2}","inputTokens":200,"outputTokens":20,"cachedReadTokens":0}}
+            ]}}"#,
+            ended = epoch_to_rfc3339(OLD_EPOCH),
+            ended2 = epoch_to_rfc3339(OLD_EPOCH + 60)
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let result = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(result.imported, 2, "缺失 turnId 的两轮都必须入账");
+        let rows = query_rows(&db)?;
+        assert_eq!(rows.len(), 2);
+        let first = rows
+            .iter()
+            .find(|r| r.0.contains(":turn1:"))
+            .expect("首轮键");
+        let second = rows
+            .iter()
+            .find(|r| r.0.contains(":turn1#1:"))
+            .expect("次轮键");
+        assert_eq!((first.1, first.2), (100, 10));
+        assert_eq!((second.1, second.2), (200, 20));
+        Ok(())
+    }
+
+    #[test]
+    fn host_meta_created_at_ms_handles_seconds_and_rejects_placeholders() {
+        let seconds = serde_json::json!({"createdAtMs": 1_700_000_060u64});
+        assert_eq!(
+            host_meta_created_at_ms(&seconds),
+            Some(1_700_000_060_000),
+            "秒级时间戳应按 ×1000 解释"
+        );
+        let millis = serde_json::json!({"createdAtMs": 1_700_000_060_000u64});
+        assert_eq!(host_meta_created_at_ms(&millis), Some(1_700_000_060_000));
+        assert_eq!(
+            host_meta_created_at_ms(&serde_json::json!({"createdAtMs": 5})),
+            None,
+            "占位小正数不能当截止"
+        );
+        assert_eq!(
+            host_meta_created_at_ms(&serde_json::json!({"createdAtMs": 0})),
+            None
+        );
+        assert_eq!(
+            host_meta_created_at_ms(&serde_json::json!({"createdAtMs": 12345})),
+            None,
+            "明显无效的值视为缺失"
+        );
+        assert_eq!(
+            host_meta_created_at_ms(&serde_json::json!({"createdAt": "2023-11-14T22:13:20Z"})),
+            Some(OLD_EPOCH * 1000)
+        );
+    }
+
+    #[test]
+    fn host_usage_json_single_turn_failure_is_isolated_by_savepoint() -> Result<(), AppError> {
+        // 单文件多轮在一个事务里写入；其中一轮中途失败只回滚该轮的 savepoint，
+        // 其余轮次照常入账、游标照常推进，失败轮下一轮重试仍可导入。
+        let db = Database::memory()?;
+        let session_id = "sess-host-savepoint";
+        let fail_id = format!("grok_session:{session_id}:t-fail:grok-4.5-build");
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute_batch(&format!(
+                "CREATE TEMP TRIGGER grok_fail_one_turn
+                 BEFORE INSERT ON proxy_request_logs
+                 WHEN NEW.request_id = '{fail_id}'
+                 BEGIN SELECT RAISE(ABORT, 'boom'); END;"
+            ))?;
+        }
+        let temp = tempdir().expect("tempdir");
+        let content = host_usage_json(
+            session_id,
+            &[
+                ("t-ok-1", OLD_EPOCH, "grok-4.5-build", 100, 10, 0),
+                ("t-fail", OLD_EPOCH + 60, "grok-4.5-build", 200, 20, 0),
+                ("t-ok-2", OLD_EPOCH + 120, "grok-4.5-build", 300, 30, 0),
+            ],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let first = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(first.imported, 2, "失败轮之外的轮次照常入账");
+        assert_eq!(first.skipped, 1);
+        let rows = query_rows(&db)?;
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| !r.0.contains(":t-fail:")));
+
+        // 撤掉故障触发器并重写触发重扫：失败轮补上，已入账两轮不重复
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute_batch("DROP TRIGGER grok_fail_one_turn;")?;
+        }
+        force_rescan_host(&db, &path)?;
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let second = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(second.imported, 1);
+        let rows = query_rows(&db)?;
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().any(|r| r.0.contains(":t-fail:")));
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_placeholder_cutoff_falls_back_to_skip_all() -> Result<(), AppError> {
+        // createdAtMs 为占位小正数：视为缺失 → 导入会话走 SkipAll，不能把 1970 当截止放行。
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-placeholder-cutoff";
+        let content = host_usage_json(
+            session_id,
+            &[("t1", OLD_EPOCH, "grok-4.5-build", 100, 10, 0)],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        let dir = path.parent().unwrap();
+        std::fs::write(dir.join("grok-imported-model"), b"{}").expect("marker");
+        std::fs::write(dir.join("meta.json"), r#"{"createdAtMs":5}"#).expect("meta");
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let result = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(result.imported, 0);
+        assert!(query_rows(&db)?.is_empty());
         Ok(())
     }
 }
