@@ -5627,11 +5627,13 @@ fn dir_entry_exists_under_redirection_guard() {
             eprintln!("当前系统不支持 RedirectionTrustPolicy，跳过");
             return;
         }
-        assert!(
-            !native.is_dir(),
-            "开启策略后 is_dir() 应被 junction 拦住，否则这个测试没有覆盖到问题"
-        );
         assert!(SkillService::dir_entry_exists(&native));
+        // RedirectionGuard 只拦非管理员创建的联接；CI 的 Windows runner 以管理员运行，
+        // 联接算可信、is_dir() 仍能穿过，这时没法验证拦截行为，直接跳过。
+        if native.is_dir() {
+            eprintln!("联接由管理员创建，RedirectionGuard 不拦截，跳过");
+            return;
+        }
         assert!(
             !native.join("SKILL.md").is_file(),
             "traversal should be blocked"
