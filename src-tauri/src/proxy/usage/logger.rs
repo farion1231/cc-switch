@@ -36,11 +36,16 @@ struct UsageSemantic {
     output_tokens: u32,
     cache_read_tokens: u32,
     cache_creation_tokens: u32,
+    cache_creation_1h_tokens: u32,
     status_code: u16,
 }
 
 impl UsageSemantic {
     fn from_log(log: &RequestLog, input_token_semantics: i64) -> Self {
+        let cache_creation_1h_tokens = log
+            .usage
+            .cache_creation_1h_tokens
+            .min(log.usage.cache_creation_tokens);
         Self {
             app_type: log.app_type.clone(),
             provider_id: log.provider_id.clone(),
@@ -50,23 +55,28 @@ impl UsageSemantic {
             output_tokens: log.usage.output_tokens,
             cache_read_tokens: log.usage.cache_read_tokens,
             cache_creation_tokens: log.usage.cache_creation_tokens,
+            cache_creation_1h_tokens,
             status_code: log.status_code,
         }
     }
 
     fn sha256(&self) -> String {
-        let encoded = serde_json::to_vec(&(
-            &self.app_type,
-            &self.provider_id,
-            &self.model,
-            self.input_token_semantics,
-            self.input_tokens,
-            self.output_tokens,
-            self.cache_read_tokens,
-            self.cache_creation_tokens,
-            self.status_code,
-        ))
-        .expect("usage semantic tuple is serializable");
+        let mut fields: Vec<serde_json::Value> = vec![
+            self.app_type.as_str().into(),
+            self.provider_id.as_str().into(),
+            self.model.as_str().into(),
+            self.input_token_semantics.into(),
+            self.input_tokens.into(),
+            self.output_tokens.into(),
+            self.cache_read_tokens.into(),
+            self.cache_creation_tokens.into(),
+        ];
+        // 旧行补列后 1h 数量为 0，重放时必须保留原来的九字段后备 ID。
+        if self.cache_creation_1h_tokens != 0 {
+            fields.push(self.cache_creation_1h_tokens.into());
+        }
+        fields.push(self.status_code.into());
+        let encoded = serde_json::to_vec(&fields).expect("usage semantic fields are serializable");
         Sha256::digest(encoded)
             .iter()
             .map(|byte| format!("{byte:02x}"))
@@ -223,6 +233,10 @@ impl<'a> UsageLogger<'a> {
             }
         };
 
+        let cache_creation_1h_tokens = log
+            .usage
+            .cache_creation_1h_tokens
+            .min(log.usage.cache_creation_tokens);
         let insert_verb = if replace_session_log {
             "INSERT OR REPLACE"
         } else {
@@ -233,12 +247,12 @@ impl<'a> UsageLogger<'a> {
             "{insert_verb} INTO proxy_request_logs (
                 request_id, provider_id, app_type, model, request_model, pricing_model,
                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                input_token_semantics,
+                cache_creation_1h_tokens, input_token_semantics,
                 input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
                 latency_ms, first_token_ms, status_code, error_message, session_id,
                 provider_type, is_streaming, cost_multiplier, created_at, reasoning_effort,
                 pricing_tier
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)"
         );
         let affected_rows = conn
             .execute(
@@ -254,6 +268,7 @@ impl<'a> UsageLogger<'a> {
                     log.usage.output_tokens,
                     log.usage.cache_read_tokens,
                     log.usage.cache_creation_tokens,
+                    cache_creation_1h_tokens,
                     input_token_semantics,
                     input_cost,
                     output_cost,
@@ -295,10 +310,13 @@ impl<'a> UsageLogger<'a> {
         conn.query_row(
             "SELECT data_source, app_type, provider_id, model, input_token_semantics,
                     input_tokens, output_tokens, cache_read_tokens,
-                    cache_creation_tokens, status_code
+                    cache_creation_tokens, cache_creation_1h_tokens, status_code
              FROM proxy_request_logs WHERE request_id = ?1",
             [request_id],
             |row| {
+                let cache_creation_tokens = row.get::<_, i64>(8)?.max(0) as u32;
+                let cache_creation_1h_tokens =
+                    (row.get::<_, i64>(9)?.max(0) as u32).min(cache_creation_tokens);
                 Ok((
                     row.get(0)?,
                     UsageSemantic {
@@ -306,11 +324,12 @@ impl<'a> UsageLogger<'a> {
                         provider_id: row.get(2)?,
                         model: row.get(3)?,
                         input_token_semantics: row.get(4)?,
-                        input_tokens: row.get::<_, i64>(5)? as u32,
-                        output_tokens: row.get::<_, i64>(6)? as u32,
-                        cache_read_tokens: row.get::<_, i64>(7)? as u32,
-                        cache_creation_tokens: row.get::<_, i64>(8)? as u32,
-                        status_code: row.get::<_, i64>(9)? as u16,
+                        input_tokens: row.get::<_, i64>(5)?.max(0) as u32,
+                        output_tokens: row.get::<_, i64>(6)?.max(0) as u32,
+                        cache_read_tokens: row.get::<_, i64>(7)?.max(0) as u32,
+                        cache_creation_tokens,
+                        cache_creation_1h_tokens,
+                        status_code: row.get::<_, i64>(10)? as u16,
                     },
                 ))
             },
@@ -905,6 +924,59 @@ mod tests {
     }
 
     #[test]
+    fn replay_reuses_pre_upgrade_collision_id_without_notifying() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let logger = UsageLogger::new(&db);
+        // The old writer hashed these nine fields, before the 1h column existed.
+        let legacy = br#"["codex","provider-1","gpt-5.6",1,20,5,2,0,200]"#;
+        let fallback = format!("shared-id:collision:{:x}", Sha256::digest(legacy));
+        {
+            let conn = crate::database::lock_conn!(db.conn);
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, app_type, provider_id, model, input_token_semantics,
+                    input_tokens, output_tokens, cache_read_tokens, latency_ms, status_code, created_at
+                 ) VALUES
+                    ('shared-id', 'codex', 'provider-1', 'gpt-5.6', 1, 10, 5, 2, 10, 200, 1),
+                    (?1, 'codex', 'provider-1', 'gpt-5.6', 1, 20, 5, 2, 10, 200, 1)",
+                [&fallback],
+            )?;
+        }
+        crate::usage_events::take_test_notify_count();
+        logger.log_request(&request_log("shared-id", 20))?;
+
+        let conn = crate::database::lock_conn!(db.conn);
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM proxy_request_logs", [], |row| {
+            row.get(0)
+        })?;
+        assert_eq!(count, 2);
+        assert_eq!(crate::usage_events::take_test_notify_count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn collision_ids_distinguish_one_hour_cache_writes() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let logger = UsageLogger::new(&db);
+        let mut log = request_log("mixed-cache", 20);
+        log.app_type = "claude".to_string();
+        log.usage.cache_creation_tokens = 10;
+        for one_hour in [0, 3, 7, 3, 7] {
+            log.usage.cache_creation_1h_tokens = one_hour;
+            logger.log_request(&log)?;
+        }
+        let conn = crate::database::lock_conn!(db.conn);
+        let mut stmt = conn.prepare(
+            "SELECT cache_creation_1h_tokens FROM proxy_request_logs ORDER BY cache_creation_1h_tokens",
+        )?;
+        let counts = stmt
+            .query_map([], |row| row.get::<_, i64>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(counts, [0, 3, 7]);
+        Ok(())
+    }
+
+    #[test]
     fn only_session_log_primary_rows_may_be_replaced() -> Result<(), AppError> {
         let db = Database::memory()?;
         {
@@ -1121,6 +1193,44 @@ mod tests {
             |row| row.get(0),
         )?;
         assert_eq!(semantics, INPUT_TOKEN_SEMANTICS_TOTAL);
+        Ok(())
+    }
+
+    #[test]
+    fn log_request_persists_and_clamps_cache_creation_1h_tokens() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let logger = UsageLogger::new(&db);
+
+        let mut mixed = request_log("req-1h-mixed", 100);
+        mixed.app_type = "claude".to_string();
+        mixed.usage.cache_creation_tokens = 600;
+        mixed.usage.cache_creation_1h_tokens = 400;
+        logger.log_request(&mixed)?;
+
+        let mut clamped = request_log("req-1h-clamped", 100);
+        clamped.app_type = "claude".to_string();
+        clamped.usage.cache_creation_tokens = 300;
+        clamped.usage.cache_creation_1h_tokens = 500;
+        logger.log_request(&clamped)?;
+        // 幂等重放也应按钳位后的 1h 数量匹配，不触发 collision 分支
+        logger.log_request(&clamped)?;
+
+        let conn = crate::database::lock_conn!(db.conn);
+        let mixed_row: (i64, i64) = conn.query_row(
+            "SELECT cache_creation_tokens, cache_creation_1h_tokens
+             FROM proxy_request_logs WHERE request_id = 'req-1h-mixed'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let clamped_row: (i64, i64, i64) = conn.query_row(
+            "SELECT cache_creation_tokens, cache_creation_1h_tokens,
+                    (SELECT COUNT(*) FROM proxy_request_logs WHERE request_id LIKE 'req-1h-clamped%')
+             FROM proxy_request_logs WHERE request_id = 'req-1h-clamped'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        assert_eq!(mixed_row, (600, 400));
+        assert_eq!(clamped_row, (300, 300, 1));
         Ok(())
     }
 }
