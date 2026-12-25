@@ -692,6 +692,8 @@ mod tests {
     use super::*;
     use rusqlite::params;
 
+    // 测试里逐条插日志，参数多但每个调用点都读得懂，不值得为它包一层结构体。
+    #[allow(clippy::too_many_arguments)]
     fn insert_log(
         conn: &rusqlite::Connection,
         request_id: &str,
