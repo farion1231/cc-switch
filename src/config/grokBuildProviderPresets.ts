@@ -207,6 +207,23 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     icon: "runapi",
   },
   {
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    auth: grokAuth(),
+    // grok-4.7 的模型页声明支持 Responses（modelgo.ai/models/grok-4.7，2026-12-16）
+    config: grokPresetConfig(
+      "ModelGo",
+      "https://api.modelgo.ai/v1",
+      "grok-4.7",
+    ),
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
+  },
+  {
     name: "OpenModel",
     websiteUrl: "https://www.openmodel.ai",
     apiKeyUrl: "https://www.openmodel.ai?ref=cc-switch",
@@ -359,12 +376,8 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     websiteUrl: "https://apikey.fan",
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     auth: grokAuth(),
-    config: grokPresetConfig("APIKEY.FUN", "https://api.apikey.fan/v1"),
-    endpointCandidates: [
-      "https://api.apikey.fan/v1",
-      "https://api.apikey.fun/v1",
-      "https://slb.apikey.fun/v1",
-    ],
+    config: grokPresetConfig("APIKEY.FUN", "https://ai.api.tm/v1"),
+    endpointCandidates: ["https://ai.api.tm/v1", "https://slb.api.tm/v1"],
     apiFormat: "openai_responses",
     category: "third_party",
     isPartner: true,
@@ -575,8 +588,6 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     config: grokPresetConfig("DMXAPI", "https://www.dmxapi.cn/v1"),
     endpointCandidates: ["https://www.dmxapi.cn/v1"],
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "dmxapi",
     icon: "dmxapi",
   },
   {

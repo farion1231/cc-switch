@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
-use toml_edit::{DocumentMut, Item};
+use toml_edit::{DocumentMut, Item, Table};
 
 use crate::app_config::AppType;
 use crate::codex_config::get_codex_config_path;
@@ -26,7 +26,8 @@ use crate::live::engine::{read_current, LiveFile};
 use crate::live::floor;
 use crate::live::patch::toml::parse;
 use crate::live::project::codex::{
-    is_keyless_fallback, CodexProjection, Route, RowInput, OFFICIAL_PROXY_ROUTE_ID, ROUTE_ID,
+    is_keyless_fallback, model_field_paths, official_websocket_preference, CodexProjection, Route,
+    RowInput, OFFICIAL_PROXY_ROUTE_ID, ROUTE_ID,
 };
 use crate::mode::operation::{AppWrite, FileChange};
 use crate::mode::state::{op, PendingTarget};
@@ -36,7 +37,7 @@ use crate::store::AppState;
 
 use super::claude_editor::{ConflictPolicy, EditorView, InactiveField};
 use super::codex_direct::{self, Owner, Prepared, Target};
-use super::editor_toml::{self, config_text, insert_at, render, Entry, TomlEdits};
+use super::editor_toml::{self, config_text, insert_at, item_at, render, Entry, TomlEdits};
 
 fn app() -> &'static str {
     AppType::Codex.as_str()
@@ -100,9 +101,12 @@ fn selected_route(doc: &DocumentMut) -> Option<&str> {
     doc.get("model_provider").and_then(Item::as_str)
 }
 
-/// 编辑器显示的内容。`settings_config` 是这个供应商的行（新增时是空对象）。
+/// 编辑器显示的内容。`settings_config` 是这个供应商的行（新增时是空对象）。`provider_id` 用来
+/// 认出正在用的卡：它的行里没写的模型字段（第三方卡只有推理档位）显示 live 的值，和保存时留着的一致（见
+/// `codex_direct` 的 `kept_model_fields`）；新增时为 `None`。
 pub fn view(
     state: &AppState,
+    provider_id: Option<&str>,
     settings_config: &Value,
     category: Option<&str>,
     meta: Option<&ProviderMeta>,
@@ -111,8 +115,12 @@ pub fn view(
     let pre = read_current(&path)?;
     let mut doc = parse(&path, pre.as_deref())?;
 
-    let mut provider =
-        Provider::with_id(String::new(), String::new(), settings_config.clone(), None);
+    let mut provider = Provider::with_id(
+        provider_id.unwrap_or_default().to_string(),
+        String::new(),
+        settings_config.clone(),
+        None,
+    );
     provider.category = category.map(str::to_string);
     provider.meta = meta.cloned();
     let live_owner = LiveOwner::read(state)?;
@@ -284,7 +292,8 @@ impl LiveOwner {
                 contract,
                 route: None,
             },
-            _ => self.direct.as_ref().map_or(Owner::None, Owner::Provider),
+            (None, true) => self.direct.as_ref().map_or(Owner::None, Owner::Provider),
+            (_, false) => self.direct.as_ref().map_or(Owner::None, Owner::Current),
         }
     }
 }
@@ -344,7 +353,8 @@ impl Origin {
 ///
 /// 从 live 带进来的独有字段不归这个供应商：用户没动就不收进行、也不写（否则切走时会把
 /// 用户自己的设置删掉，打开编辑器之后客户端改的值也会被盖回去），用户删了就从 live 删。
-/// 哪些是从 live 带进来的见 [`Origin`]。
+/// 哪些是从 live 带进来的见 [`Origin`]。正在用的卡显示的模型字段（用户在 Codex 里选的，行里没有）
+/// 同样处理。
 pub(crate) fn plan_save(
     stored_row: Option<&Value>,
     edited: &Value,
@@ -362,8 +372,19 @@ pub(crate) fn plan_save(
         proxy_injected_oauth,
     })?;
 
-    let rendered = |doc: &DocumentMut, key: &str| doc.get(key).map(render);
-    let from_live: Vec<Entry> = exclusive_entries(&base_doc)
+    // 投影里默认显示 true 不等于用户显式选择了 true。未编辑这项时保留行里的偏好，
+    // 包括关闭统一历史后编辑名字的场景；在镜像里删除这一项则恢复默认值。
+    if official
+        && projection.official_supports_websockets == official_websocket_preference(&base_doc)
+    {
+        projection.official_supports_websockets = match origin {
+            Origin::Row(row) => official_websocket_preference(row),
+            Origin::Live(_) => None,
+        };
+    }
+
+    let rendered = |doc: &DocumentMut, path: &[String]| item_at(doc, path).map(render);
+    let mut from_live: Vec<Entry> = exclusive_entries(&base_doc)
         .into_iter()
         .filter(|entry| match origin {
             Origin::Row(row) => row.get(&entry.path[0]).is_none(),
@@ -372,13 +393,26 @@ pub(crate) fn plan_save(
                 .any(|live| live.path == entry.path && render(&live.item) == render(&entry.item)),
         })
         .collect();
-    projection.exclusive.retain(|(key, _)| {
-        !from_live.iter().any(|entry| entry.path[0] == *key)
-            || rendered(&edited_doc, key) != rendered(&base_doc, key)
-    });
+    if let Origin::Row(row) = origin {
+        from_live.extend(model_field_paths().filter_map(|path| {
+            let item = item_at(&base_doc, &path)?.clone();
+            item_at(row, &path)
+                .is_none()
+                .then_some(Entry { path, item })
+        }));
+    }
+    let belongs_to_row = |path: &[String]| {
+        !from_live.iter().any(|entry| entry.path == path)
+            || rendered(&edited_doc, path) != rendered(&base_doc, path)
+    };
+    let top_belongs_to_row =
+        |(key, _): &(String, toml_edit::Value)| belongs_to_row(std::slice::from_ref(key));
+    projection.exclusive.retain(top_belongs_to_row);
+    projection.top.retain(top_belongs_to_row);
+    projection.nested.retain(|(path, _)| belongs_to_row(path));
     let removed_from_live = from_live
         .into_iter()
-        .filter(|entry| edited_doc.get(&entry.path[0]).is_none());
+        .filter(|entry| item_at(&edited_doc, &entry.path).is_none());
 
     // 打开时和保存时选中的路由表都归供应商：用户在编辑器里把 custom 改名成别的表，那张表
     // 连同里面的 Key 不能当成全局设置留在 live 里。
@@ -487,7 +521,18 @@ fn store_into_row(
                 );
             }
         }
-        Route::Official | Route::Default => {}
+        Route::Official => {
+            if let Some(enabled) = projection.official_supports_websockets {
+                let mut table = Table::new();
+                table.insert("supports_websockets", toml_edit::value(enabled));
+                insert_at(
+                    &mut doc,
+                    &["model_providers".to_string(), ROUTE_ID.to_string()],
+                    Item::Table(table),
+                );
+            }
+        }
+        Route::Default => {}
     }
     row["config"] = Value::String(doc.to_string());
     Ok(row)
@@ -518,7 +563,7 @@ pub(crate) fn write_live(
             target,
             set_pointer,
         } => {
-            let owner = prev.map_or(Owner::None, Owner::Provider);
+            let owner = prev.map_or(Owner::None, Owner::Current);
             let spec = Target::Direct(Some(target));
             let prepared = codex_direct::prepare(manager, &owner, &spec)?;
             let planned = codex_direct::plan(db, &owner, &spec, &prepared)?;
@@ -569,6 +614,55 @@ mod tests {
     }
 
     const LIVE: &str = "approval_policy = \"on-request\"\nmodel = \"gpt-a\"\n\n[agents]\ndefault_subagent_model = \"mini\"\nmax_threads = 4\n\n[mcp_servers.fs]\ncommand = \"fs\"\n";
+
+    #[test]
+    fn official_transport_edits_only_store_an_explicit_boolean() {
+        let mirror = |preference: Option<bool>| {
+            let mut text = "approval_policy = \"never\"\nsandbox_mode = \"danger-full-access\"\nmodel_provider = \"custom\"\n\n[model_providers.custom]\nname = \"OpenAI\"\nwire_api = \"responses\"\nrequires_openai_auth = true\nbase_url = \"https://not-owned.example/v1\"\n".to_string();
+            if let Some(enabled) = preference {
+                text.push_str(&format!("supports_websockets = {enabled}\n"));
+            }
+            json!({ "auth": {}, "config": text })
+        };
+        for (stored, base, edited, expected) in [
+            (None, Some(true), Some(true), None),
+            (None, Some(true), Some(false), Some(false)),
+            (Some(false), Some(false), Some(false), Some(false)),
+            (Some(false), Some(false), Some(true), Some(true)),
+            (Some(false), Some(false), None, None),
+            (Some(false), None, None, Some(false)),
+        ] {
+            let stored = json!({
+                "auth": {},
+                "config": stored.map(|enabled| format!("[model_providers.custom]\nsupports_websockets = {enabled}\n")).unwrap_or_default(),
+            });
+            let plan = plan_save(
+                Some(&stored),
+                &mirror(edited),
+                &mirror(base),
+                &Origin::row(&stored).unwrap(),
+                true,
+                false,
+                ConflictPolicy::Refuse,
+            )
+            .unwrap();
+            assert!(
+                plan.edits.is_empty(),
+                "transport belongs to the official card"
+            );
+            let row = doc(config_text(&plan.row_settings));
+            assert_eq!(official_websocket_preference(&row), expected);
+            assert!(row.get("model_provider").is_none());
+            assert!(row.get("approval_policy").is_none());
+            assert!(row.get("sandbox_mode").is_none());
+            if let Some(table) = row
+                .get("model_providers")
+                .and_then(|providers| providers.get(ROUTE_ID))
+            {
+                assert_eq!(table.as_table_like().unwrap().len(), 1);
+            }
+        }
+    }
 
     #[test]
     fn global_changes_skip_key_fields_and_nested_model_names() {

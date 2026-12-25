@@ -601,11 +601,23 @@ pub(super) async fn upstream_error(
     // 在 from_utf8 处变成非 UTF-8 而被丢弃，隐藏掉上游的限流/鉴权等详情。
     let encoding = get_content_encoding(response.headers());
     let read = response.bytes_with_limit(MAX_RESPONSE_BODY_BYTES);
-    let raw = match deadline {
-        Some(at) => tokio::time::timeout_at(at, read)
-            .await
-            .map_err(|_| ProxyError::Timeout("Copilot Auto request deadline elapsed".into()))??,
-        None => read.await?,
+    // Headers already tell us whether to fail over. A stalled diagnostic
+    // body must not keep the next provider waiting indefinitely.
+    let limit = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let until = deadline.map_or(limit, |at| at.min(limit));
+    let raw = match tokio::time::timeout_at(until, read).await {
+        Ok(result) => result?,
+        Err(_) if deadline.is_some_and(|at| at <= limit) => {
+            return Err(ProxyError::Timeout(
+                "Copilot Auto request deadline elapsed".into(),
+            ));
+        }
+        Err(_) => {
+            return Ok(ProxyError::UpstreamError {
+                status: status_code,
+                body: None,
+            })
+        }
     };
     let decoded = match encoding {
         Some(encoding) => {

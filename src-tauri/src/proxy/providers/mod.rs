@@ -3,12 +3,14 @@
 //! 供应商适配器模块，提供统一的接口抽象不同上游供应商的处理逻辑。
 //!
 //! ## 模块结构
-//! - `adapter`: 定义 `ProviderAdapter` trait
-//! - `auth`: 认证类型和策略
-//! - `claude`: Claude (Anthropic) 适配器
-//! - `codex`: Codex (OpenAI) 适配器
-//! - `gemini`: Gemini (Google) 适配器
-//! - `transform`: 格式转换
+//! - 适配器接口与实现：`adapter`（`ProviderAdapter` trait）、`claude`、`codex`、`gemini`、`agy`
+//! - 认证与 OAuth：`auth`、`copilot_auth`、`copilot_auto`、`copilot_model_map`、`copilot_responses`、
+//!   `codex_oauth_auth`、`xai_oauth_auth`、`gemini_shadow`
+//! - 流式响应转换：`streaming`、`streaming_responses`、`streaming_gemini`、`streaming_codex_chat`、
+//!   `streaming_codex_anthropic`、`streaming_codex_gemini`、`codex_responses_sse`
+//! - 协议与请求转换：`transform`、`transform_responses`、`transform_native_responses`、`transform_gemini`、
+//!   `transform_codex_*`、`codex_chat_*`、`claude_reasoning`、`reasoning_bridge`、`inline_think`、
+//!   `gemini_schema`、`codex_compaction`、`codex_responses_arguments`、`responses_late_arguments`
 
 mod adapter;
 pub mod agy;
@@ -36,6 +38,7 @@ pub(crate) mod responses_late_arguments;
 pub mod streaming;
 pub mod streaming_codex_anthropic;
 pub mod streaming_codex_chat;
+pub mod streaming_codex_gemini;
 pub mod streaming_gemini;
 pub mod streaming_responses;
 pub mod transform;
@@ -43,6 +46,7 @@ pub mod transform_codex_anthropic;
 pub mod transform_codex_chat;
 pub mod transform_codex_chat_gemini_schema;
 pub mod transform_codex_chat_moonshot_schema;
+pub mod transform_codex_gemini;
 pub mod transform_codex_responses_kimi_history;
 pub mod transform_codex_responses_namespace;
 pub mod transform_codex_responses_reorder;
@@ -98,8 +102,8 @@ pub use codex::{
     provider_needs_responses_late_arguments_repair, provider_needs_responses_namespace_flatten,
     provider_needs_xai_responses_sanitize, resolve_codex_catalog_tool_profile,
     resolve_codex_chat_reasoning_config, should_convert_codex_responses_to_anthropic,
-    should_convert_codex_responses_to_chat, strip_codex_hosted_web_search,
-    strip_codex_openai_only_request_fields,
+    should_convert_codex_responses_to_chat, should_convert_codex_responses_to_gemini_native,
+    strip_codex_hosted_web_search, strip_codex_openai_only_request_fields,
 };
 pub use gemini::GeminiAdapter;
 
@@ -119,7 +123,7 @@ pub enum ProviderType {
     GeminiCli,
     /// OpenRouter（已支持 Claude Code 兼容接口，默认透传；保留旧转换逻辑备用）
     OpenRouter,
-    /// GitHub Copilot (OAuth + Copilot Token，需要 Anthropic ↔ OpenAI 转换)
+    /// GitHub Copilot (OAuth + Copilot Token；Anthropic 模型支持原生 `/v1/messages` 透传，其余走 OpenAI/Responses 转换)
     GitHubCopilot,
     /// OpenAI Codex (ChatGPT Plus/Pro OAuth，需要 Anthropic ↔ Responses API 转换)
     CodexOAuth,

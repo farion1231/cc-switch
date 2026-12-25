@@ -1,6 +1,6 @@
 //! Live 配置的读取、首次导入和按模式分发的写入。
 //!
-//! 切换式应用（Claude Code、Codex、Gemini CLI、Grok Build）的客户端文件只经写入引擎写
+//! 切换式应用（Claude Code、Codex、Gemini CLI、Grok Build、Antigravity）的客户端文件只经写入引擎写
 //! （`*_direct.rs`），这里只负责分发；Claude Desktop 和累加式应用仍在这里写。
 
 use std::sync::Arc;
@@ -59,7 +59,7 @@ pub(crate) fn provider_exists_in_live_config(
 
 /// 只从累加式应用的 live 配置里删掉这家供应商的条目，不动 DB。
 ///
-/// Pi、Omp、Kimi、DSH、Copilot 的条目和 DB 由各自的服务在同一个操作里提交，调用方在走到
+/// Pi、Omp、Kimi、DSH、Copilot、Qoder 的条目和 DB 由各自的服务在同一个操作里提交，调用方在走到
 /// 这里之前就分流了；切换式应用没有按标识存的条目。这些应用都报错，不静默跳过。
 pub(crate) fn remove_provider_from_live(
     app_type: &AppType,
@@ -932,7 +932,19 @@ pub(crate) enum LiveSyncOutcome {
     /// 按直连投影写了 live。
     WroteLive,
     /// 应用在代理模式：live 是代理契约，没有按直连写。
-    ProxyMode,
+    ProxyMode { client_config_changed: bool },
+}
+
+impl LiveSyncOutcome {
+    pub(crate) fn client_config_changed(self) -> bool {
+        matches!(
+            self,
+            Self::WroteLive
+                | Self::ProxyMode {
+                    client_config_changed: true
+                }
+        )
+    }
 }
 
 /// 把 `provider` 同步到 live，按应用的模式处理：
@@ -952,11 +964,13 @@ pub(crate) fn sync_live_for_provider_respecting_mode(
     prev: Option<&Provider>,
 ) -> Result<LiveSyncOutcome, AppError> {
     if crate::mode::current::is_proxy(app_type) {
-        futures::executor::block_on(crate::mode::controller::resync_saved_row_locked(
-            state, app_type, provider,
-        ))
+        let client_config_changed = futures::executor::block_on(
+            crate::mode::controller::resync_saved_row_locked(state, app_type, provider),
+        )
         .map_err(AppError::Message)?;
-        return Ok(LiveSyncOutcome::ProxyMode);
+        return Ok(LiveSyncOutcome::ProxyMode {
+            client_config_changed,
+        });
     }
     if matches!(app_type, AppType::Claude) {
         super::claude_direct::reapply(state.db.as_ref(), prev.or(Some(provider)), provider)?;

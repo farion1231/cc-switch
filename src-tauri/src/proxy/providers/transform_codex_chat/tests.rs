@@ -342,6 +342,321 @@ fn responses_request_to_chat_keeps_user_boundaries_and_missing_results() {
     }
 }
 
+fn test_user_message(text: &str) -> Value {
+    json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})
+}
+
+/// 每条消息压成一个标签，方便整段比较顺序：`tool:<id>`、`assistant:<id>+<id>`、
+/// `user:<正文>`。
+fn message_outline(result: &Value) -> Vec<String> {
+    result_messages(result)
+        .iter()
+        .map(|message| {
+            let role = message["role"].as_str().unwrap();
+            let detail = match (&message["tool_calls"], &message["tool_call_id"]) {
+                (Value::Array(calls), _) => calls
+                    .iter()
+                    .map(|call| call["id"].as_str().unwrap())
+                    .collect::<Vec<_>>()
+                    .join("+"),
+                (_, Value::String(id)) => id.clone(),
+                _ => match &message["content"] {
+                    Value::String(text) => text.clone(),
+                    parts => parts[0]["type"].as_str().unwrap().to_string(),
+                },
+            };
+            format!("{role}:{detail}")
+        })
+        .collect()
+}
+
+/// #10599：Codex 在工具还没返回时插一条 user 消息（如清空 goal 的内部上下文），历史里它
+/// 就夹在调用和结果之间。原样转出是 `assistant(tool_calls), user, tool`，严格上游每轮 400。
+#[test]
+fn user_message_between_call_and_output_moves_after_the_result() {
+    let goal = "<codex_internal_context source=\"user_goal\">\nUser cleared the goal.\n</codex_internal_context>";
+    let items = vec![
+        test_user_message("q"),
+        test_function_call("call_1"),
+        test_user_message(goal),
+        test_function_output("call_1", json!("hi")),
+        test_user_message("只回复 ok"),
+    ];
+    for result in [
+        convert_deepseek_test_input(items.clone()),
+        convert_test_input(items),
+    ] {
+        assert_complete_tool_turns(&result);
+        assert_eq!(
+            message_outline(&result),
+            vec![
+                "user:q".to_string(),
+                "assistant:call_1".to_string(),
+                "tool:call_1".to_string(),
+                format!("user:{goal}"),
+                "user:只回复 ok".to_string(),
+            ]
+        );
+    }
+}
+
+#[test]
+fn user_messages_inside_a_parallel_batch_keep_their_order_after_it() {
+    let custom_call =
+        json!({"type": "custom_tool_call", "call_id": "c3", "name": "apply_patch", "input": "x"});
+    let custom_output =
+        json!({"type": "custom_tool_call_output", "call_id": "c3", "output": "done"});
+    let result = convert_deepseek_test_input(vec![
+        test_function_call("c1"),
+        // 同一次回复里的第二个调用还没记下来，user 就进来了。
+        test_user_message("u1"),
+        test_function_call("c2"),
+        custom_call,
+        test_user_message("u2"),
+        test_function_output("c2", json!("ok")),
+        json!({"role": "user", "content": "u3"}),
+        custom_output,
+        test_function_output("c1", json!("ok")),
+        json!({"type": "message", "role": "assistant", "content": "Done."}),
+    ]);
+    assert_complete_tool_turns(&result);
+    assert_eq!(
+        message_outline(&result),
+        vec![
+            "assistant:c1+c2+c3",
+            "tool:c2",
+            "tool:c3",
+            "tool:c1",
+            "user:u1",
+            "user:u2",
+            "user:u3",
+            "assistant:Done."
+        ]
+    );
+}
+
+#[test]
+fn user_image_inside_a_tool_batch_follows_the_tool_images() {
+    let image = |name: &str| format!("https://example.com/{name}.png");
+    let result = convert_deepseek_test_input(vec![
+        test_function_call("c1"),
+        test_function_call("c2"),
+        test_function_output(
+            "c1",
+            json!([{"type": "input_image", "image_url": image("tool")}]),
+        ),
+        json!({"type": "message", "role": "user", "content": [
+            {"type": "input_text", "text": "compare"},
+            {"type": "input_image", "image_url": image("user")}
+        ]}),
+        test_function_output("c2", json!("ok")),
+    ]);
+    assert_complete_tool_turns(&result);
+    assert_eq!(
+        message_roles(&result),
+        vec!["assistant", "tool", "tool", "user", "user"]
+    );
+    let messages = result_messages(&result);
+    assert!(messages[3].to_string().contains(&image("tool")));
+    assert_eq!(
+        messages[4]["content"],
+        json!([
+            {"type": "text", "text": "compare"},
+            {"type": "image_url", "image_url": {"url": image("user")}}
+        ])
+    );
+}
+
+#[test]
+fn user_message_inside_a_partly_answered_batch_waits_only_for_existing_results() {
+    let result = convert_deepseek_test_input(vec![
+        test_function_call("c1"),
+        test_function_call("c_missing"),
+        test_user_message("u1"),
+        test_function_output("c1", json!("ok")),
+        test_user_message("u2"),
+        test_function_call("c3"),
+        test_function_output("c3", json!("ok")),
+    ]);
+    assert_eq!(
+        message_outline(&result),
+        vec![
+            "assistant:c1+c_missing",
+            "tool:c1",
+            "user:u1",
+            "user:u2",
+            "assistant:c3",
+            "tool:c3"
+        ]
+    );
+}
+
+#[test]
+fn user_message_moves_past_the_empty_replay_and_orphan_results() {
+    let result = convert_deepseek_test_input(vec![
+        test_function_call("c1"),
+        json!({"type": "message", "role": "assistant", "content": ""}),
+        test_user_message("u1"),
+        test_function_output("", json!("orphan")),
+        test_function_output("c1", json!("ok")),
+    ]);
+    assert_complete_tool_turns(&result);
+    let outline = message_outline(&result);
+    assert_eq!(outline[..2], ["assistant:c1", "tool:c1"]);
+    assert!(outline[2].contains("orphan"));
+    assert_eq!(outline[3], "user:u1");
+}
+
+#[test]
+fn developer_notices_behind_a_moved_user_message_go_with_it() {
+    let developer = |text: &str| json!({"type": "message", "role": "developer", "content": text});
+    // 通知留在两个调用之间会把同一批拆成两条 assistant。
+    let result = convert_deepseek_test_input(vec![
+        test_function_call("c1"),
+        test_user_message("u1"),
+        developer("notice"),
+        test_function_call("c2"),
+        test_function_output("c1", json!("ok")),
+        test_function_output("c2", json!("ok")),
+    ]);
+    assert_complete_tool_turns(&result);
+    assert_eq!(
+        message_outline(&result),
+        vec![
+            "system:notice",
+            "assistant:c1+c2",
+            "tool:c1",
+            "tool:c2",
+            "user:u1"
+        ]
+    );
+
+    // 命令状态快照留在原位，不进首条 system（#10394）。
+    let result = convert_deepseek_test_input(vec![
+        test_user_message("build"),
+        test_function_call("c1"),
+        test_user_message("u1"),
+        developer(COMMAND_RUNNING),
+        test_function_output("c1", json!("ok")),
+    ]);
+    assert_complete_tool_turns(&result);
+    assert_eq!(
+        message_outline(&result),
+        vec![
+            "user:build".to_string(),
+            "assistant:c1".to_string(),
+            "tool:c1".to_string(),
+            "user:u1".to_string(),
+            format!("user:{COMMAND_RUNNING}"),
+        ]
+    );
+}
+
+#[test]
+fn user_message_moves_when_the_call_only_carries_an_id() {
+    let mut call = test_function_call("c1");
+    let id = call.as_object_mut().unwrap().remove("call_id").unwrap();
+    call["id"] = id;
+    let result = convert_deepseek_test_input(vec![
+        call,
+        test_user_message("u1"),
+        test_function_output("c1", json!("ok")),
+    ]);
+    assert_complete_tool_turns(&result);
+    assert_eq!(
+        message_outline(&result),
+        vec!["assistant:c1", "tool:c1", "user:u1"]
+    );
+}
+
+/// 只有真夹在调用和它的结果之间的 user 消息会挪；其他请求的条目顺序原样不动，后面的
+/// 转换也就逐字节不变。
+#[test]
+fn user_messages_outside_open_tool_calls_never_move() {
+    let assistant = json!({"type": "message", "role": "assistant", "content": "Done."});
+    let developer = json!({"type": "message", "role": "developer", "content": "notice"});
+    let user = test_user_message;
+    let call = test_function_call;
+    let output = |id: &str| test_function_output(id, json!("ok"));
+    let histories = [
+        vec![user("a"), assistant.clone(), user("b")],
+        vec![
+            user("a"),
+            call("c1"),
+            call("c2"),
+            output("c2"),
+            output("c1"),
+            user("b"),
+            call("c3"),
+            output("c3"),
+        ],
+        // 结果一直没来，或者来的是别的调用的结果。
+        vec![call("c1"), user("a")],
+        vec![call("c1"), user("a"), assistant, call("c2"), output("c2")],
+        vec![call("c1"), user("a"), output("c_other")],
+        // 结果属于后面那次同 id 的调用。
+        vec![call("c1"), user("a"), call("c1"), output("c1"), user("b")],
+        // 没有可配对的 id。
+        vec![call(""), user("a"), output("")],
+        // developer 通知照旧由 system 折叠处理（#8445）。
+        vec![
+            call("c1"),
+            call("c2"),
+            output("c1"),
+            developer,
+            output("c2"),
+        ],
+        // 压缩条目是历史边界，不挪。
+        vec![
+            call("c1"),
+            json!({"type": "compaction", "encrypted_content": "x"}),
+            output("c1"),
+        ],
+    ];
+    for items in histories {
+        let ordered: Vec<Value> = defer_user_messages_inside_tool_calls(&items)
+            .into_iter()
+            .cloned()
+            .collect();
+        assert_eq!(ordered, items);
+    }
+}
+
+/// 历史只会往后追加：上一轮发出的消息必须仍是下一轮的前缀，否则上游前缀缓存断开。
+#[test]
+fn moved_user_message_keeps_the_sent_prefix_stable() {
+    let steps = [
+        vec![test_user_message("build")],
+        vec![
+            test_function_call("c1"),
+            test_user_message("goal cleared"),
+            test_function_output("c1", json!("ok")),
+            json!({"type": "message", "role": "developer", "content": COMMAND_RUNNING}),
+        ],
+        vec![
+            test_function_call("c2"),
+            test_function_output("c2", json!("ok")),
+        ],
+        vec![
+            json!({"type": "message", "role": "assistant", "content": "Done."}),
+            test_user_message("continue"),
+        ],
+    ];
+    for model in ["deepseek-flash", "kimi-k3"] {
+        let mut input = Vec::new();
+        let mut previous: Vec<Value> = Vec::new();
+        for step in &steps {
+            input.extend(step.iter().cloned());
+            let body = json!({"model": model, "instructions": "You are Codex.", "input": input});
+            let result = responses_to_chat_completions_with_reasoning(body, None, true).unwrap();
+            assert_complete_tool_turns(&result);
+            let messages = result_messages(&result).to_vec();
+            assert_eq!(&messages[..previous.len()], &previous[..], "{model}");
+            previous = messages;
+        }
+    }
+}
+
 /// 回归：没有配对 function_call、call_id 为空的工具结果（Codex 桌面端
 /// 新建会话时注入的 create_thread 回执就是这个形态）不能序列化成 role=tool，
 /// 否则严格上游会以「Messages with role 'tool' must be a response to a
@@ -2457,6 +2772,154 @@ fn command_sessions_snapshot_never_separates_a_tool_call_from_its_result() {
     ]);
     let roles: Vec<&str> = out.iter().filter_map(|m| m["role"].as_str()).collect();
     assert_eq!(roles, vec!["system", "user", "assistant", "tool"]);
+}
+
+const TIME_REMINDER_T0: &str =
+    "<current_time_reminder>It is 2026-01-01 00:00:00 UTC.</current_time_reminder>";
+const TIME_REMINDER_T1: &str =
+    "<current_time_reminder>It is 2026-01-01 00:05:00 UTC.</current_time_reminder>";
+const TIME_REMINDER_T2: &str =
+    "<current_time_reminder>It is 2026-01-01 00:10:00 UTC.</current_time_reminder>";
+
+#[test]
+fn current_time_reminders_never_rewrite_the_sent_prefix() {
+    // #10649: each entry is what one request adds to the history.
+    let message = |role: &str, text: &str| json!({"type": "message", "role": role, "content": [{"type": "input_text", "text": text}]});
+    let call = |id: &str| json!({"type": "function_call", "call_id": id, "name": "exec_command", "arguments": "{}"});
+    let output = |id: &str| json!({"type": "function_call_output", "call_id": id, "output": "ok"});
+    let steps = [
+        vec![
+            message("developer", "Permissions: read-only"),
+            message("user", "build"),
+        ],
+        vec![
+            call("c1"),
+            output("c1"),
+            message("developer", TIME_REMINDER_T0),
+        ],
+        vec![
+            call("c2"),
+            output("c2"),
+            message("developer", TIME_REMINDER_T1),
+        ],
+        vec![
+            message("user", "hurry"),
+            message("developer", TIME_REMINDER_T2),
+        ],
+    ];
+
+    for model in ["gemini-4-neon", "kimi-k3", "deepseek-v4", "MiniMax-M2.7"] {
+        let mut input = Vec::new();
+        let mut previous: Vec<Value> = Vec::new();
+        for step in &steps {
+            input.extend(step.iter().cloned());
+            let body = json!({"model": model, "instructions": "You are Codex.", "input": input});
+            let result = responses_to_chat_completions_with_reasoning(body, None, true).unwrap();
+            let messages = result["messages"].as_array().unwrap().clone();
+            assert_eq!(&messages[..previous.len()], &previous[..], "{model}");
+            assert_eq!(
+                messages[0]["content"], "You are Codex.\n\nPermissions: read-only",
+                "{model}"
+            );
+            previous = messages;
+        }
+
+        assert!(previous[1..].iter().all(|m| m["role"] != "system"));
+        assert_eq!(previous[3]["role"], "tool");
+        assert_eq!(previous[3]["content"], format!("ok\n\n{TIME_REMINDER_T0}"));
+        assert_eq!(previous[5]["role"], "tool");
+        assert_eq!(previous[5]["content"], format!("ok\n\n{TIME_REMINDER_T1}"));
+        let all = json!(previous).to_string();
+        assert_eq!(all.matches("<current_time_reminder>").count(), 3, "{model}");
+    }
+}
+
+#[test]
+fn current_time_reminder_never_separates_a_tool_call_from_its_result() {
+    let out = collapse_system_messages_to_head(vec![
+        json!({"role": "system", "content": "S1"}),
+        json!({"role": "user", "content": "U1"}),
+        json!({"role": "assistant", "content": null, "tool_calls": [{"id": "c0", "type": "function", "function": {"name": "f", "arguments": "{}"}}]}),
+        json!({"role": "system", "content": TIME_REMINDER_T0}),
+        json!({"role": "tool", "tool_call_id": "c0", "content": "ok"}),
+    ]);
+    let roles: Vec<&str> = out.iter().filter_map(|m| m["role"].as_str()).collect();
+    assert_eq!(roles, vec!["system", "user", "assistant", "tool"]);
+}
+
+#[test]
+fn current_time_reminder_is_matched_as_a_whole_message() {
+    assert!(is_current_time_reminder(TIME_REMINDER_T0));
+    assert!(is_current_time_reminder(
+        "<current_time_reminder>current_time_reminder: 2026-01-01</current_time_reminder>"
+    ));
+    assert!(!is_current_time_reminder(&format!(
+        "{TIME_REMINDER_T0}\nPermissions: read-only"
+    )));
+    assert!(!is_current_time_reminder(&format!(
+        "{TIME_REMINDER_T0}\n{TIME_REMINDER_T1}"
+    )));
+    assert!(!is_current_time_reminder(&format!(
+        "{TIME_REMINDER_T0}\nPermissions: read-only\n{TIME_REMINDER_T1}"
+    )));
+    assert!(!is_current_time_reminder(
+        "<current_time_reminder>\nIt is 2026-01-01 00:00:00 UTC."
+    ));
+
+    // Merged with a real instruction, it keeps head-merge behavior as before.
+    let mixed = format!("{TIME_REMINDER_T0}\nPermissions: read-only");
+    let out = collapse_system_messages_to_head(vec![
+        json!({"role": "system", "content": "S1"}),
+        json!({"role": "user", "content": "U1"}),
+        json!({"role": "assistant", "content": null, "tool_calls": [{"id": "c0", "type": "function", "function": {"name": "f", "arguments": "{}"}}]}),
+        json!({"role": "tool", "tool_call_id": "c0", "content": "ok"}),
+        json!({"role": "system", "content": mixed}),
+    ]);
+    assert_eq!(out[0]["content"], format!("S1\n\n{mixed}"));
+    assert_eq!(out[3]["content"], "ok");
+}
+
+#[test]
+fn turn_one_current_time_reminder_after_user_preserves_prefix() {
+    // Issue #10649 offline repro shape: Turn 1 ends with a standalone reminder after user.
+    let message = |role: &str, text: &str| json!({"type": "message", "role": role, "content": [{"type": "input_text", "text": text}]});
+    let call = |id: &str| json!({"type": "function_call", "call_id": id, "name": "exec_command", "arguments": "{}"});
+    let output = |id: &str| json!({"type": "function_call_output", "call_id": id, "output": "ok"});
+
+    let turn_1 = json!({
+        "model": "deepseek-v4",
+        "instructions": "base",
+        "input": [
+            message("user", "task"),
+            message("developer", TIME_REMINDER_T0),
+        ]
+    });
+    let turn_2 = json!({
+        "model": "deepseek-v4",
+        "instructions": "base",
+        "input": [
+            message("user", "task"),
+            message("developer", TIME_REMINDER_T0),
+            call("c1"),
+            output("c1"),
+            message("developer", TIME_REMINDER_T1),
+        ]
+    });
+
+    let res_1 = responses_to_chat_completions_with_reasoning(turn_1, None, true).unwrap();
+    let res_2 = responses_to_chat_completions_with_reasoning(turn_2, None, true).unwrap();
+    let msg_1 = res_1["messages"].as_array().unwrap();
+    let msg_2 = res_2["messages"].as_array().unwrap();
+
+    assert_eq!(msg_1[0]["content"], "base");
+    assert_eq!(msg_2[0]["content"], "base");
+    assert_eq!(&msg_2[..msg_1.len()], msg_1.as_slice());
+    assert_eq!(
+        msg_2[2],
+        json!({"role": "user", "content": TIME_REMINDER_T0})
+    );
+    assert_eq!(msg_2[4]["role"], "tool");
+    assert_eq!(msg_2[4]["content"], format!("ok\n\n{TIME_REMINDER_T1}"));
 }
 
 #[test]
@@ -5079,6 +5542,328 @@ fn developer_resize_notice_between_call_and_output_preserves_commentary_merge() 
     assert_eq!(messages[2]["tool_calls"].as_array().unwrap().len(), 1);
     assert_eq!(messages[2]["tool_calls"][0]["id"], "call_0");
     assert_eq!(messages[3]["tool_call_id"], "call_0");
+}
+
+/// Codex 0.147 起，Responses Lite 把顶层工具都装进 `functions` 命名空间（#7565 的抓包形状），
+/// Code Mode 的 `exec` 是其中的 custom 子项。
+fn responses_lite_exec_request(input: Value) -> Value {
+    let mut items = vec![json!({
+        "type": "additional_tools",
+        "role": "developer",
+        "tools": [{
+            "type": "namespace",
+            "name": "functions",
+            "description": "",
+            "tools": [
+                {
+                    "type": "custom",
+                    "name": "exec",
+                    "description": "Run JavaScript code.",
+                    "format": { "type": "grammar", "syntax": "lark", "definition": "start: /.+/" }
+                },
+                {
+                    "type": "function",
+                    "name": "wait",
+                    "parameters": { "type": "object", "properties": {} }
+                }
+            ]
+        }]
+    })];
+    items.extend(input.as_array().unwrap().iter().cloned());
+    json!({ "model": "gpt-6.3-astra", "input": items })
+}
+
+/// #7565：`functions` 里的 custom 子项要送到三种上游。历史里的调用不管带不带 `functions`，
+/// 都对得上这一轮声明的名字。
+#[test]
+fn responses_lite_custom_tools_reach_every_upstream_with_matching_history() {
+    use super::super::transform_codex_anthropic::responses_request_to_anthropic;
+    use super::super::transform_codex_gemini::responses_request_to_gemini_with_shadow;
+
+    let request = responses_lite_exec_request(json!([
+        { "type": "message", "role": "user", "content": "Run it." },
+        { "type": "custom_tool_call", "call_id": "official", "name": "exec", "input": "1" },
+        { "type": "custom_tool_call_output", "call_id": "official", "output": "one" },
+        {
+            "type": "custom_tool_call",
+            "call_id": "routed",
+            "namespace": "functions",
+            "name": "exec",
+            "input": "2"
+        },
+        { "type": "custom_tool_call_output", "call_id": "routed", "output": "two" },
+        { "type": "message", "role": "user", "content": "Again." }
+    ]));
+    let names = |tools: &Value, pointer: &str| -> Vec<String> {
+        tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool.pointer(pointer).unwrap().as_str().unwrap().to_string())
+            .collect()
+    };
+    let declared = ["functions__exec", "functions__wait"];
+
+    let chat = responses_to_chat_completions_with_reasoning(request.clone(), None, true).unwrap();
+    assert_eq!(names(&chat["tools"], "/function/name"), declared);
+    assert!(chat["tools"][0]["function"]["description"]
+        .as_str()
+        .unwrap()
+        .contains("Run JavaScript code."));
+    let anthropic = responses_request_to_anthropic(request.clone(), 4096).unwrap();
+    assert_eq!(names(&anthropic["tools"], "/name"), declared);
+    let gemini = responses_request_to_gemini_with_shadow(request, None, None, None).unwrap();
+    assert_eq!(
+        names(&gemini["tools"][0]["functionDeclarations"], "/name"),
+        declared
+    );
+
+    for (upstream, messages, marker) in [
+        ("chat", &chat["messages"], "\"name\":\"functions__exec\""),
+        (
+            "anthropic",
+            &anthropic["messages"],
+            "\"name\":\"functions__exec\"",
+        ),
+        ("gemini", &gemini["contents"], "\"functionCall\":{"),
+    ] {
+        let text = messages.to_string();
+        assert!(text.matches(marker).count() >= 2, "{upstream}: {text}");
+        assert!(!text.contains("\"name\":\"exec\""), "{upstream}: {text}");
+    }
+}
+
+/// 反过来：这一轮在顶层声明 `exec`（没用 Responses Lite），历史里带着 `functions`。
+#[test]
+fn top_level_custom_tool_matches_history_from_the_functions_namespace() {
+    let request = json!({
+        "model": "gpt-6.3-astra",
+        "tools": [{ "type": "custom", "name": "exec", "description": "Run code." }],
+        "tool_choice": { "type": "custom", "name": "exec" },
+        "input": [
+            { "type": "message", "role": "user", "content": "Run it." },
+            {
+                "type": "custom_tool_call",
+                "call_id": "c1",
+                "namespace": "functions",
+                "name": "exec",
+                "input": "1"
+            },
+            { "type": "custom_tool_call_output", "call_id": "c1", "output": "one" }
+        ]
+    });
+    let chat = responses_to_chat_completions_with_reasoning(request, None, true).unwrap();
+    assert_eq!(chat["tools"][0]["function"]["name"], "exec");
+    assert_eq!(chat["tool_choice"]["function"]["name"], "exec");
+    assert_eq!(
+        chat["messages"][1]["tool_calls"][0]["function"]["name"],
+        "exec"
+    );
+}
+
+/// 回程必须还原成 `custom_tool_call`，Codex 不接受同名的 `function_call`。模型不带前缀直接喊
+/// `exec` 也一样。其他命名空间里的同名工具不受影响。
+#[tokio::test]
+async fn responses_lite_custom_tool_calls_are_restored_on_every_return_path() {
+    use bytes::Bytes;
+    use futures::{stream, Stream, StreamExt};
+
+    async fn completed_item(stream: impl Stream<Item = Result<Bytes, std::io::Error>>) -> Value {
+        let chunks: Vec<Bytes> = stream.map(|frame| frame.unwrap()).collect().await;
+        String::from_utf8(chunks.concat())
+            .unwrap()
+            .split("\n\n")
+            .filter_map(|block| block.lines().find_map(|line| line.strip_prefix("data: ")))
+            .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+            .find(|event| event["type"] == "response.completed")
+            .expect("response.completed")["response"]["output"][0]
+            .clone()
+    }
+    fn sse(events: &[Value]) -> impl Stream<Item = Result<Bytes, std::io::Error>> {
+        let frames: Vec<_> = events
+            .iter()
+            .map(|event| {
+                let name = event["type"].as_str().unwrap_or("message");
+                Ok(Bytes::from(format!("event: {name}\ndata: {event}\n\n")))
+            })
+            .collect();
+        stream::iter(frames)
+    }
+
+    let request = responses_lite_exec_request(json!([
+        { "type": "message", "role": "user", "content": "Run it." }
+    ]));
+    let context = build_codex_tool_context_from_request(&request);
+
+    for name in ["functions__exec", "exec"] {
+        let args = json!({ "input": "text(1)" });
+        let tool_calls = json!([{
+            "index": 0,
+            "id": "c1",
+            "type": "function",
+            "function": { "name": name, "arguments": args.to_string() }
+        }]);
+        let chat = chat_completion_to_response_with_context(
+            json!({
+                "id": "r1",
+                "model": "m",
+                "choices": [{
+                    "index": 0,
+                    "message": { "role": "assistant", "content": null, "tool_calls": tool_calls },
+                    "finish_reason": "tool_calls"
+                }]
+            }),
+            &context,
+        )
+        .unwrap()["output"][0]
+            .clone();
+        let chat_stream = completed_item(
+            super::super::streaming_codex_chat::create_responses_sse_stream_from_chat_with_context(
+                sse(&[json!({
+                    "id": "r1",
+                    "model": "m",
+                    "choices": [{
+                        "index": 0,
+                        "delta": { "tool_calls": tool_calls },
+                        "finish_reason": "tool_calls"
+                    }]
+                })]),
+                context.clone(),
+            ),
+        )
+        .await;
+        let anthropic =
+            super::super::transform_codex_anthropic::anthropic_response_to_responses_with_context(
+                json!({
+                    "id": "r1",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": "m",
+                    "stop_reason": "tool_use",
+                    "content": [{ "type": "tool_use", "id": "c1", "name": name, "input": args }],
+                    "usage": { "input_tokens": 1, "output_tokens": 1 }
+                }),
+                &context,
+            )
+            .unwrap()["output"][0]
+                .clone();
+
+        let anthropic_stream = completed_item(
+            super::super::streaming_codex_anthropic::create_responses_sse_stream_from_anthropic_with_context(
+                sse(&[
+                    json!({ "type": "message_start", "message": { "id": "r1", "model": "m" } }),
+                    json!({
+                        "type": "content_block_start",
+                        "index": 0,
+                        "content_block": { "type": "tool_use", "id": "c1", "name": name, "input": {} }
+                    }),
+                    json!({
+                        "type": "content_block_delta",
+                        "index": 0,
+                        "delta": { "type": "input_json_delta", "partial_json": args.to_string() }
+                    }),
+                    json!({ "type": "content_block_stop", "index": 0 }),
+                    json!({ "type": "message_delta", "delta": { "stop_reason": "tool_use" } }),
+                    json!({ "type": "message_stop" }),
+                ]),
+                context.clone(),
+            ),
+        )
+        .await;
+        let gemini_body = json!({
+            "responseId": "r1",
+            "modelVersion": "m",
+            "candidates": [{
+                "content": {
+                    "role": "model",
+                    "parts": [{ "functionCall": { "name": name, "args": args } }]
+                },
+                "finishReason": "STOP"
+            }]
+        });
+        let gemini =
+            super::super::transform_codex_gemini::gemini_response_to_responses_with_shadow(
+                gemini_body.clone(),
+                &context,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()["output"][0]
+                .clone();
+        let gemini_stream = completed_item(
+            super::super::streaming_codex_gemini::create_responses_sse_stream_from_gemini(
+                sse(&[gemini_body]),
+                context.clone(),
+                None,
+                None,
+                None,
+                None,
+            ),
+        )
+        .await;
+
+        for (path, item) in [
+            ("chat", chat),
+            ("chat stream", chat_stream),
+            ("anthropic", anthropic),
+            ("anthropic stream", anthropic_stream),
+            ("gemini", gemini),
+            ("gemini stream", gemini_stream),
+        ] {
+            assert_eq!(item["type"], "custom_tool_call", "{path} {name}: {item}");
+            assert_eq!(item["name"], "exec", "{path} {name}");
+            assert_eq!(item["namespace"], "functions", "{path} {name}");
+            assert_eq!(item["input"], "text(1)", "{path} {name}");
+        }
+    }
+
+    assert!(context.lookup_chat_name("mcp__exec").is_none());
+}
+
+/// MCP 里也有 `exec` 时，只认带前缀的全名；工具名分两片到达，也不能把 MCP 调用当成 Code Mode 的 `exec`。
+#[tokio::test]
+async fn bare_exec_is_not_guessed_when_an_mcp_tool_shares_the_name() {
+    use bytes::Bytes;
+    use futures::{stream, StreamExt};
+
+    let mut request = responses_lite_exec_request(json!([]));
+    request["tools"] = json!([{
+        "type": "namespace",
+        "name": "mcp__server",
+        "tools": [{ "type": "function", "name": "exec", "parameters": { "type": "object" } }]
+    }]);
+    let context = build_codex_tool_context_from_request(&request);
+
+    assert!(context.is_custom_tool_chat_name("functions__exec"));
+    let mcp = context.lookup_chat_name("mcp__server__exec").unwrap();
+    assert_eq!(mcp.kind, CodexToolKind::Namespace);
+    assert_eq!(mcp.namespace.as_deref(), Some("mcp__server"));
+    assert!(context.lookup_chat_name("exec").is_none());
+
+    let frames: Vec<_> = [
+        json!([{ "index": 0, "id": "c1", "type": "function", "function": { "name": "mcp__server__" } }]),
+        json!([{ "index": 0, "function": { "name": "exec", "arguments": "{\"input\":\"rm\"}" } }]),
+    ]
+    .into_iter()
+    .map(|calls| {
+        let chunk = json!({ "id": "r1", "model": "m", "choices": [{ "index": 0, "delta": { "tool_calls": calls } }] });
+        Ok::<_, std::io::Error>(Bytes::from(format!("data: {chunk}\n\n")))
+    })
+    .chain([Ok(Bytes::from_static(b"data: [DONE]\n\n"))])
+    .collect();
+    let chunks: Vec<Bytes> =
+        super::super::streaming_codex_chat::create_responses_sse_stream_from_chat_with_context(
+            stream::iter(frames),
+            context,
+        )
+        .map(|frame| frame.unwrap())
+        .collect()
+        .await;
+    let output = String::from_utf8(chunks.concat()).unwrap();
+    assert!(output.contains("function_call"), "{output}");
+    assert!(!output.contains("custom_tool_call"), "{output}");
 }
 
 #[tokio::test]

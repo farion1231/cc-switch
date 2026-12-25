@@ -58,6 +58,7 @@ const qwenCodingPlanModels = (): PiPresetModel[] => [
 ];
 
 const stepFunApiModels = (): PiPresetModel[] => [
+  piModel("stepfun/step-5", { id: "step-5" }),
   piModel("stepfun/step-3.7-flash", { id: "step-3.7-flash" }),
   piModel("stepfun/step-3.5-flash", { id: "step-3.5-flash" }),
 ];
@@ -95,7 +96,7 @@ const GPT_RELAYS: [name: string, baseUrl: string, modelId?: string][] = [
   ["AIGoCode", "https://api.aigocode.dev/v1"],
   ["AiHubMix", "https://aihubmix.com/v1"],
   ["AllTokens", "https://alltokens.cc/v1"],
-  ["APIKEY.FUN", "https://api.apikey.fan/v1"],
+  ["APIKEY.FUN", "https://ai.api.tm/v1"],
   ["APIONE", "https://api.apione.ai/v1"],
   ["BotCF", "https://botcf.com/v1"],
   ["BuyToken", "https://api.buytoken.work/v1"],
@@ -216,11 +217,11 @@ const CHAT_PRESETS: ChatPreset[] = [
     ],
   },
   {
-    // Zen 的 GPT 只走 Responses、Claude 只走 Messages（opencode.ai/zen/v1/models），
+    // Zen 的 GPT 只走 Responses、Claude 只走 Messages（opencode.ai/inference/openai/v1/models），
     // Chat 只有开源和国产模型
     name: "OpenCode Zen",
     providerKey: "cc-switch-opencode-zen",
-    baseUrl: "https://opencode.ai/zen/v1",
+    baseUrl: "https://opencode.ai/inference/openai/v1",
     models: [
       piModel("zai/glm-5.3", { id: "glm-5.3" }),
       piModel("moonshotai/kimi-k3", { id: "kimi-k3" }),
@@ -325,7 +326,12 @@ const CHAT_PRESETS: ChatPreset[] = [
     providerKey: "cc-switch-openai-api",
     baseUrl: "https://api.openai.com/v1",
     models: [
-      piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol", reasoning: false }),
+      // 2026-12-11。WorkBuddy 会对 api.openai.com 去掉思考参数，所以仍关闭思考。
+      piModel("openai/gpt-6.2-sol", { id: "gpt-6.2-sol", reasoning: false }),
+      piModel("openai/gpt-6.3-astra", {
+        id: "gpt-6.3-astra",
+        reasoning: false,
+      }),
       piModel("openai/gpt-6-luna", { id: "gpt-6-luna", reasoning: false }),
     ],
   },

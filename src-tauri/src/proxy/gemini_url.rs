@@ -192,6 +192,10 @@ fn normalize_gemini_base_path(path: &str) -> String {
         "/v1beta/openai/responses",
         "/v1/openai/responses",
         "/openai/responses",
+        // AI Studio's OpenAI-compatible base, as the Codex "Gemini" preset ships
+        // it. Must come before the bare `/v1`, which would leave `/v1beta/openai`
+        // behind as if it were a relay prefix.
+        "/v1beta/openai/v1",
         "/v1beta/openai",
         "/v1/openai",
         "/openai",
@@ -300,6 +304,18 @@ mod tests {
                 "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent",
             ),
             (
+                "strips_ai_studio_openai_v1_base",
+                "https://generativelanguage.googleapis.com/v1beta/openai/v1/",
+                STREAM_ENDPOINT,
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+            ),
+            (
+                "preserves_custom_proxy_prefix_while_stripping_openai_v1_suffix",
+                "https://proxy.example.com/google/v1beta/openai/v1",
+                STREAM_ENDPOINT,
+                "https://proxy.example.com/google/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+            ),
+            (
                 "preserves_custom_proxy_prefix_while_stripping_openai_suffix",
                 "https://proxy.example.com/google/v1beta/openai/chat/completions",
                 STREAM_ENDPOINT,
@@ -334,6 +350,12 @@ mod tests {
             (
                 "google_host_v1_suffix",
                 "https://generativelanguage.googleapis.com/v1",
+                true,
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+            ),
+            (
+                "google_host_openai_v1_suffix",
+                "https://generativelanguage.googleapis.com/v1beta/openai/v1",
                 true,
                 "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
             ),

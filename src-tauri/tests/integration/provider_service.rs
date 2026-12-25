@@ -3805,6 +3805,282 @@ fn codex_editor_official_auth_shows_disk_login_and_keeps_row_auth() {
     }
 }
 
+/// 打开 Codex 官方卡的编辑器：前端把卡的 id 和 meta 一起传进来。
+fn open_codex_official_editor(
+    state: &cc_switch_lib::AppState,
+    id: &str,
+) -> (Provider, serde_json::Value) {
+    let row = state
+        .db
+        .get_provider_by_id(id, &AppType::Codex)
+        .expect("read provider")
+        .expect("provider exists");
+    let view = ProviderService::editor_view_with_meta(
+        state,
+        AppType::Codex,
+        &row.settings_config,
+        Some("official"),
+        Some(id),
+        row.meta.as_ref(),
+    )
+    .expect("editor view");
+    (row, view.settings)
+}
+
+/// #10969：正在用的官方卡，`/model` 选的模型和推理档位只在 config.toml 里、行里没有。
+/// 重写同一张卡不是切换：没动过的不能删，动过的才存进行；切到别的卡照样清掉。
+#[test]
+fn saving_the_current_codex_official_card_keeps_the_model_picked_in_codex() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    let login = json!({
+        "auth_mode": "chatgpt",
+        "OPENAI_API_KEY": null,
+        "tokens": { "access_token": "a", "refresh_token": "r", "account_id": "acct" }
+    });
+    let live = "# mine\nmodel = \"gpt-6.3-sol\" # picked\nmodel_reasoning_effort = \"high\"\napproval_policy = \"on-request\"\n\n[agents]\ndefault_subagent_model = \"gpt-6.3-luna\"\nmax_threads = 4\n\n[model_providers.openai-http]\nname = \"OpenAI HTTP\"\nsupports_websockets = false\n";
+    write_codex_live_atomic(&login, Some(live)).expect("seed live");
+
+    let mut initial_config = MultiAppConfig::default();
+    {
+        let manager = initial_config
+            .get_manager_mut(&AppType::Codex)
+            .expect("codex manager");
+        manager.current = "official-a".to_string();
+        for id in ["official-a", "official-b"] {
+            let mut provider = Provider::with_id(
+                id.to_string(),
+                id.to_string(),
+                json!({ "auth": {}, "config": "" }),
+                None,
+            );
+            provider.category = Some("official".to_string());
+            manager.providers.insert(id.to_string(), provider);
+        }
+    }
+    let state = create_test_state_with_config(&initial_config).expect("create test state");
+    let read_live = || {
+        std::fs::read_to_string(cc_switch_lib::get_codex_config_path()).expect("read config.toml")
+    };
+    let row_config = |id: &str| {
+        let row = state
+            .db
+            .get_provider_by_id(id, &AppType::Codex)
+            .expect("read provider")
+            .expect("provider exists");
+        row.settings_config["config"].as_str().unwrap().to_string()
+    };
+    let save = |row: &Provider, base: &serde_json::Value, config: &str| {
+        let mut provider = row.clone();
+        provider.name = "renamed".to_string();
+        provider.settings_config = base.clone();
+        provider.settings_config["config"] = json!(config);
+        ProviderService::update_from_editor(
+            &state,
+            AppType::Codex,
+            None,
+            provider,
+            Some(editor_save(base, "refuse")),
+        )
+        .expect("save");
+    };
+
+    // 正在用的这张卡显示盘上的值；没在用的那张显示切过去之后的样子。
+    let (row, base) = open_codex_official_editor(&state, "official-a");
+    let shown = base["config"].as_str().unwrap().to_string();
+    assert_eq!(shown, live);
+    let (_, other) = open_codex_official_editor(&state, "official-b");
+    assert!(!other["config"].as_str().unwrap().contains("gpt-6.3"));
+
+    // 只改名字：文件一个字节都不变，盘上的模型也不收进行。
+    save(&row, &base, &shown);
+    assert_eq!(read_live(), live);
+    assert_eq!(row_config("official-a"), "");
+
+    // 打开编辑器之后又在 Codex 里换了模型：没动过这一行就留着新的。
+    let (row, base) = open_codex_official_editor(&state, "official-a");
+    let picked = live.replace("gpt-6.3-sol", "gpt-6.3-astra");
+    std::fs::write(cc_switch_lib::get_codex_config_path(), &picked).expect("pick in codex");
+    save(&row, &base, &shown.replace("on-request", "never"));
+    assert_eq!(read_live(), picked.replace("on-request", "never"));
+
+    // 不经编辑器的保存、改会话历史开关时的重写也一样。
+    let (row, _) = open_codex_official_editor(&state, "official-a");
+    ProviderService::update(&state, AppType::Codex, None, row).expect("plain update");
+    assert!(cc_switch_lib::reapply_current_codex_official_live(&state).expect("reapply"));
+    assert_eq!(read_live(), picked.replace("on-request", "never"));
+
+    // 改了模型：存进行、写进 live；删掉推理档位和子代理模型：从 live 删。
+    let (row, base) = open_codex_official_editor(&state, "official-a");
+    let edited = base["config"]
+        .as_str()
+        .unwrap()
+        .replace("gpt-6.3-astra", "gpt-6.3-terra")
+        .replace("model_reasoning_effort = \"high\"\n", "")
+        .replace("default_subagent_model = \"gpt-6.3-luna\"\n", "");
+    save(&row, &base, &edited);
+    assert_eq!(read_live(), edited);
+    assert_eq!(row_config("official-a").trim(), "model = \"gpt-6.3-terra\"");
+
+    // 行里存着的模型删掉也从 live 删。
+    let (row, base) = open_codex_official_editor(&state, "official-a");
+    let edited = edited.replace("model = \"gpt-6.3-terra\" # picked\n", "");
+    save(&row, &base, &edited);
+    assert!(!read_live().contains("gpt-6.3"), "{}", read_live());
+    assert_eq!(row_config("official-a").trim(), "");
+
+    // 切到另一张官方卡是切换：上一张卡用着的模型照旧清掉。
+    std::fs::write(cc_switch_lib::get_codex_config_path(), live).expect("pick in codex");
+    let (row, base) = open_codex_official_editor(&state, "official-a");
+    ProviderService::switch(&state, AppType::Codex, "official-b").expect("switch");
+    let switched = read_live();
+    assert!(!switched.contains("gpt-6.3"), "{switched}");
+    assert!(!switched.contains("model_reasoning_effort"), "{switched}");
+    assert!(switched.contains("max_threads = 4"), "{switched}");
+
+    // 编辑器开着时切走了：在旧卡上删掉推理档位，不能删到现在这张卡头上。
+    std::fs::write(cc_switch_lib::get_codex_config_path(), live).expect("pick in codex");
+    let edited = live.replace("model_reasoning_effort = \"high\"\n", "");
+    save(&row, &base, &edited);
+    assert_eq!(read_live(), live);
+
+    // 同步（如云端下载之后）不知道 live 是谁写的：照旧清空，不留下别家的模型名。
+    ProviderService::sync_current_provider_for_app(&state, AppType::Codex).expect("sync");
+    assert!(!read_live().contains("gpt-6.3"), "{}", read_live());
+}
+
+/// 第三方卡的行里没写推理档位时，`/model` 选的档位同样不因保存而丢；模型名照旧只看行。
+#[test]
+fn saving_the_current_codex_third_party_card_keeps_the_effort_picked_in_codex() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    let config = |url: &str| {
+        format!("model_provider = \"custom\"\nmodel = \"glm-5.4\"\n\n[model_providers.custom]\nname = \"relay\"\nbase_url = \"{url}\"\nwire_api = \"responses\"\n")
+    };
+    let mut initial_config = MultiAppConfig::default();
+    {
+        let manager = initial_config
+            .get_manager_mut(&AppType::Codex)
+            .expect("codex manager");
+        manager.current = "relay-b".to_string();
+        for id in ["relay-a", "relay-b"] {
+            let mut provider = Provider::with_id(
+                id.to_string(),
+                id.to_string(),
+                json!({
+                    "auth": { "OPENAI_API_KEY": format!("sk-{id}") },
+                    "config": config(&format!("https://{id}.example.com/v1")),
+                }),
+                None,
+            );
+            provider.category = Some("custom".to_string());
+            manager.providers.insert(id.to_string(), provider);
+        }
+    }
+    let state = create_test_state_with_config(&initial_config).expect("create test state");
+    let path = cc_switch_lib::get_codex_config_path();
+    let read_live = || std::fs::read_to_string(&path).expect("read config.toml");
+    let row = |id: &str| {
+        state
+            .db
+            .get_provider_by_id(id, &AppType::Codex)
+            .expect("read provider")
+            .expect("provider exists")
+    };
+    let open = |id: &str| {
+        let row = row(id);
+        ProviderService::editor_view_with_meta(
+            &state,
+            AppType::Codex,
+            &row.settings_config,
+            Some("custom"),
+            Some(id),
+            row.meta.as_ref(),
+        )
+        .expect("editor view")
+        .settings
+    };
+    let save = |id: &str, base: &serde_json::Value, config: &str| {
+        let mut provider = row(id);
+        provider.settings_config = base.clone();
+        provider.settings_config["config"] = json!(config);
+        ProviderService::update_from_editor(
+            &state,
+            AppType::Codex,
+            None,
+            provider,
+            Some(editor_save(base, "refuse")),
+        )
+        .expect("save");
+    };
+    let pick = || {
+        let picked = format!(
+            "model_reasoning_effort = \"xhigh\"\nplan_mode_reasoning_effort = \"high\"\nreview_model = \"glm-old\"\n{}",
+            read_live()
+        );
+        std::fs::write(&path, picked).expect("pick in codex");
+    };
+
+    ProviderService::switch(&state, AppType::Codex, "relay-a").expect("switch");
+    assert!(!read_live().contains("reasoning_effort"));
+    pick();
+
+    // 编辑器显示档位、不显示行里没有的模型名；没在用的卡都不显示。
+    let base = open("relay-a");
+    let shown = base["config"].as_str().unwrap().to_string();
+    assert!(
+        shown.contains("model_reasoning_effort = \"xhigh\""),
+        "{shown}"
+    );
+    assert!(!shown.contains("glm-old"), "{shown}");
+    assert!(!open("relay-b")["config"]
+        .as_str()
+        .unwrap()
+        .contains("xhigh"));
+
+    // 改地址：档位留着、不收进行，行里没写的模型名照旧清掉。
+    save(
+        "relay-a",
+        &base,
+        &shown.replace("relay-a.example.com", "new.example.com"),
+    );
+    let live = read_live();
+    assert!(live.contains("https://new.example.com/v1"), "{live}");
+    assert!(
+        live.contains("model_reasoning_effort = \"xhigh\""),
+        "{live}"
+    );
+    assert!(
+        live.contains("plan_mode_reasoning_effort = \"high\""),
+        "{live}"
+    );
+    assert!(!live.contains("glm-old"), "{live}");
+    let stored = row("relay-a").settings_config["config"].to_string();
+    assert!(!stored.contains("reasoning_effort"), "{stored}");
+
+    // 改了就存进行，删了就从 live 删。
+    let base = open("relay-a");
+    let edited = base["config"]
+        .as_str()
+        .unwrap()
+        .replace("\"xhigh\"", "\"low\"")
+        .replace("plan_mode_reasoning_effort = \"high\"\n", "");
+    save("relay-a", &base, &edited);
+    let live = read_live();
+    assert!(live.contains("model_reasoning_effort = \"low\""), "{live}");
+    assert!(!live.contains("plan_mode_reasoning_effort"), "{live}");
+    let stored = row("relay-a").settings_config["config"].to_string();
+    assert!(stored.contains("model_reasoning_effort"), "{stored}");
+
+    // 切到另一家照旧清空。
+    ProviderService::switch(&state, AppType::Codex, "relay-b").expect("switch");
+    assert!(!read_live().contains("reasoning_effort"), "{}", read_live());
+}
+
 #[test]
 fn omp_edit_save_keeps_every_byte_outside_the_edited_entry() {
     use cc_switch_lib::update_settings;

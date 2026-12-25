@@ -111,6 +111,12 @@ impl TomlEdits {
         }
     }
 
+    /// 去掉这些位置的改动。
+    pub(crate) fn drop_paths(&mut self, paths: impl Iterator<Item = Vec<String>>) {
+        let paths: Vec<Vec<String>> = paths.collect();
+        self.changes.retain(|change| !paths.contains(&change.path));
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.changes.is_empty()
     }

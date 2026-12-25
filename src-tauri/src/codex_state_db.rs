@@ -82,6 +82,42 @@ pub(crate) fn count_threads_with_model_provider(
     total
 }
 
+/// The model Codex has on record for `thread_id`: the one the user last picked
+/// for that thread. Codex writes it before a turn sends its first request, so
+/// it is already the new model while a pre-turn compaction still names the old
+/// one.
+///
+/// `None` when no state DB has the thread, or the row has no model. The
+/// explicitly configured DB is listed last and wins.
+pub(crate) fn thread_model(
+    config_dir: &Path,
+    config_text: &str,
+    thread_id: &str,
+) -> Option<String> {
+    let mut found = None;
+    for path in codex_state_db_paths(config_dir, config_text) {
+        if !path.exists() || !codex_state_db_is_lockable(&path) {
+            continue;
+        }
+        // Opened the same way as `count_threads_with_model_provider`, for the same reason.
+        let Ok(conn) = rusqlite::Connection::open(&path) else {
+            continue;
+        };
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(1));
+        let model: rusqlite::Result<Option<String>> = conn.query_row(
+            "SELECT model FROM threads WHERE id = ?1",
+            [thread_id],
+            |row| row.get(0),
+        );
+        if let Ok(Some(model)) = model {
+            if !model.trim().is_empty() {
+                found = Some(model);
+            }
+        }
+    }
+    found
+}
+
 /// Whether CC Switch can open this state DB with SQLite locking intact.
 ///
 /// Windows reaches a WSL distro's files through the `\\wsl$` /
@@ -199,6 +235,72 @@ mod tests {
                 temp.path().join(CODEX_STATE_DB_FILENAME),
                 sqlite_home.join(CODEX_STATE_DB_FILENAME),
             ]
+        );
+    }
+
+    fn write_threads(path: &Path, rows: &[(&str, Option<&str>)]) {
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+        let conn = rusqlite::Connection::open(path).expect("open");
+        conn.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, model TEXT)", [])
+            .expect("create table");
+        for (id, model) in rows {
+            conn.execute(
+                "INSERT INTO threads (id, model) VALUES (?1, ?2)",
+                rusqlite::params![id, model],
+            )
+            .expect("insert");
+        }
+    }
+
+    #[test]
+    fn thread_model_reads_the_model_codex_recorded() {
+        let temp = tempdir().expect("tempdir");
+        write_threads(
+            &temp.path().join(CODEX_STATE_DB_FILENAME),
+            &[("t1", Some("ccs-kimi/k3")), ("t2", None), ("t3", Some(" "))],
+        );
+
+        assert_eq!(
+            thread_model(temp.path(), "", "t1").as_deref(),
+            Some("ccs-kimi/k3")
+        );
+        assert_eq!(thread_model(temp.path(), "", "t2"), None);
+        assert_eq!(thread_model(temp.path(), "", "t3"), None);
+        assert_eq!(thread_model(temp.path(), "", "missing"), None);
+    }
+
+    #[test]
+    fn thread_model_is_none_without_a_readable_db() {
+        let temp = tempdir().expect("tempdir");
+        assert_eq!(thread_model(temp.path(), "", "t1"), None);
+        // A DB from a Codex version with a different schema: no `model` column.
+        let path = temp.path().join(CODEX_STATE_DB_FILENAME);
+        let conn = rusqlite::Connection::open(&path).expect("open");
+        conn.execute("CREATE TABLE threads (id TEXT PRIMARY KEY)", [])
+            .expect("create table");
+        conn.execute("INSERT INTO threads (id) VALUES ('t1')", [])
+            .expect("insert");
+        assert_eq!(thread_model(temp.path(), "", "t1"), None);
+        assert!(!temp.path().join("sqlite").exists());
+    }
+
+    #[test]
+    fn thread_model_prefers_the_configured_sqlite_home() {
+        let temp = tempdir().expect("tempdir");
+        let sqlite_home = temp.path().join("elsewhere");
+        write_threads(
+            &temp.path().join(CODEX_STATE_DB_FILENAME),
+            &[("t1", Some("stale"))],
+        );
+        write_threads(
+            &sqlite_home.join(CODEX_STATE_DB_FILENAME),
+            &[("t1", Some("fresh"))],
+        );
+        let config_text = format!("sqlite_home = '{}'\n", sqlite_home.display());
+
+        assert_eq!(
+            thread_model(temp.path(), &config_text, "t1").as_deref(),
+            Some("fresh")
         );
     }
 

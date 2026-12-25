@@ -58,23 +58,22 @@ describe("Codex Provider Preset", () => {
 describe("OpenCode Go Provider Preset", () => {
   const openCodeGo = providerPresets.find((p) => p.name === "OpenCode Go");
 
-  it("should use the Go Anthropic compatibility endpoint with x-api-key auth", () => {
+  it("should use the documented Go Anthropic endpoint with AUTH_TOKEN", () => {
     expect(openCodeGo).toBeDefined();
 
     const env = (openCodeGo!.settingsConfig as any).env;
     expect(env).toMatchObject({
-      ANTHROPIC_BASE_URL: "https://opencode.ai/zen/go",
-      ANTHROPIC_API_KEY: "",
+      ANTHROPIC_BASE_URL: "https://opencode.ai/inference/go/anthropic",
+      ANTHROPIC_AUTH_TOKEN: "",
       ANTHROPIC_MODEL: "deepseek-v4.1-flash[1m]",
       ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-v4.1-flash[1m]",
       ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4.1-flash[1m]",
       ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-v4.1-flash[1m]",
     });
-    // /messages 只认 x-api-key，Bearer 被网关静默忽略——勿换回 AUTH_TOKEN
-    expect(env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
+    expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
     // 原生 anthropic 直连的预设不写 apiFormat（缺省即免路由）
     expect(openCodeGo!.apiFormat).toBeUndefined();
-    expect(openCodeGo!.apiKeyField).toBe("ANTHROPIC_API_KEY");
+    expect(openCodeGo!.apiKeyField).toBeUndefined();
   });
 
   it("should not require local routing in Claude Code", () => {
@@ -96,15 +95,17 @@ describe("OpenCode Go Provider Preset", () => {
 describe("OpenCode Zen Provider Preset", () => {
   const openCodeZen = providerPresets.find((p) => p.name === "OpenCode Zen");
 
-  it("should connect Claude models to Zen /messages directly with x-api-key auth", () => {
+  it("should connect Claude models to Zen directly with AUTH_TOKEN", () => {
     expect(openCodeZen).toBeDefined();
     expect(openCodeZen!.family).toBe("opencode");
 
     const env = (openCodeZen!.settingsConfig as any).env;
-    expect(env.ANTHROPIC_BASE_URL).toBe("https://opencode.ai/zen");
-    // 和 Go 同一套网关：/messages 只认 x-api-key
-    expect(env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
-    expect(openCodeZen!.apiKeyField).toBe("ANTHROPIC_API_KEY");
+    expect(env.ANTHROPIC_BASE_URL).toBe(
+      "https://opencode.ai/inference/anthropic",
+    );
+    expect(env).toHaveProperty("ANTHROPIC_AUTH_TOKEN");
+    expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
+    expect(openCodeZen!.apiKeyField).toBeUndefined();
     expect(openCodeZen!.apiFormat).toBeUndefined();
     // 免费模型外部调用会被 403，默认模型不能是 *-free / big-pickle
     for (const key of [
@@ -259,4 +260,70 @@ describe("Genesis Claude Code preset", () => {
       expect(env).toHaveProperty(key, "kimi-k3");
     }
   });
+});
+
+describe("Kimi API 预设的 1M 窗口声明", () => {
+  // Claude Code 对非 claude- 前缀 id 默认按 200K 自动压缩，K3.1 Pro 是 1M
+  // 模型，四档 id 必须带 [1m] 标记（上游 31038e68 的约定）
+  for (const name of ["Kimi", "Kimi Global"]) {
+    it(`${name} 的四档模型都带 [1m]`, () => {
+      const preset = providerPresets.find((p) => p.name === name);
+      expect(preset).toBeDefined();
+      const env = (preset!.settingsConfig as any).env;
+      expect(env).toMatchObject({
+        ANTHROPIC_MODEL: "kimi-k3.1-pro[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-k3.1-pro[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-k3.1-pro[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-k3.1-pro[1m]",
+      });
+    });
+  }
+});
+
+describe("1M 模型预设的窗口声明", () => {
+  const cases: Array<[string, string]> = [
+    ["Volcengine Doubao", "doubao-seed-2-1-pro-260915[1m]"],
+    ["Gemini Native", "gemini-4-hydrogen[1m]"],
+    ["StepFun", "step-5[1m]"],
+    ["StepFun en", "step-5[1m]"],
+    ["Novita AI", "zai-org/glm-5.3[1m]"],
+  ];
+
+  for (const [name, model] of cases) {
+    it(`${name} 的四档模型都带 [1m]`, () => {
+      const preset = providerPresets.find((p) => p.name === name);
+      const env = (preset!.settingsConfig as any).env;
+      expect(env).toMatchObject({
+        ANTHROPIC_MODEL: model,
+        ANTHROPIC_DEFAULT_SONNET_MODEL: model,
+        ANTHROPIC_DEFAULT_OPUS_MODEL: model,
+      });
+      // Haiku 档也指向同一 1M 模型（Novita 的 Haiku 是 1M 的 glm-5.3-flash）
+      expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toMatch(/\[1m\]$/);
+    });
+  }
+
+  it("AtlasCloud 用环境变量钉 1M（平台要求禁用 beta）", () => {
+    const preset = providerPresets.find((p) => p.name === "AtlasCloud");
+    const env = (preset!.settingsConfig as any).env;
+    expect(env.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS).toBe("1");
+    expect(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe("1000000");
+    expect(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("1000000");
+    expect(env.ANTHROPIC_MODEL).toBe("zai-org/glm-5.3");
+  });
+});
+
+describe("Zhipu GLM 预设的档位分工", () => {
+  for (const name of ["Zhipu GLM", "Zhipu GLM en"]) {
+    it(`${name} 主档用 5.4、Haiku 档用 5.3-Flash`, () => {
+      const preset = providerPresets.find((p) => p.name === name);
+      const env = (preset!.settingsConfig as any).env;
+      expect(env).toMatchObject({
+        ANTHROPIC_MODEL: "glm-5.4[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "glm-5.4[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "glm-5.4[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "glm-5.3-flash[1m]",
+      });
+    });
+  }
 });

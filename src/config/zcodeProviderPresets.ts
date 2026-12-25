@@ -3,7 +3,7 @@ import type { PresetTheme, TemplateValueConfig } from "./claudeProviderPresets";
 import type { PresetFamilyFields } from "./presetFamilies";
 
 /**
- * ZCode provider "kind" options (config.json provider.<id>.kind).
+ * ZCode provider "kind" options (~/.zcode/v2/provider_config.json).
  * Mirrors the values ZCode.app uses in its built-in model catalog.
  */
 export const zcodeProviderKinds = [
@@ -19,7 +19,7 @@ export interface ZCodeProviderPreset extends PresetFamilyFields {
   settingsConfig: ZCodeProviderConfig;
   isOfficial?: boolean;
   isPartner?: boolean;
-  primePartner?: boolean; // 置顶合作伙伴（顶级）：徽章显示为心形
+  primePartner?: boolean; // 旧版的置顶合作伙伴标记；v7 起界面不再读取，新预设不写
   partnerPromotionKey?: string;
   category?: ProviderCategory;
   templateValues?: Record<string, TemplateValueConfig>;
@@ -57,6 +57,7 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
         apiKey: "",
       },
       models: {
+        "GLM-5.4": { name: "GLM-5.4" },
         "GLM-5.3": { name: "GLM-5.3" },
         "GLM-5.3-Flash": { name: "GLM-5.3 Flash" },
       },
@@ -86,6 +87,7 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
         apiKey: "",
       },
       models: {
+        "GLM-5.4": { name: "GLM-5.4" },
         "GLM-5.3": { name: "GLM-5.3" },
         "GLM-5.3-Flash": { name: "GLM-5.3 Flash" },
       },
@@ -279,6 +281,131 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
     category: "cn_official",
     icon: "xiaomimimo",
     iconColor: "#000000",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+
+  // ===== Sponsors: not in ZCode's catalog, written as a custom API endpoint =====
+  {
+    // https://modelgo.ai/docs/agents/zcode (Chat Completions, base URL ends in /v1).
+    // Limits are explicit: without them ZCode asks for 128000 output tokens.
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    settingsConfig: {
+      name: "ModelGo",
+      kind: "openai-compatible",
+      enabled: true,
+      source: "custom",
+      options: {
+        baseURL: "https://api.modelgo.ai/v1",
+        apiKey: "",
+      },
+      models: {
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
+          limit: { context: 272000, output: 128000 },
+        },
+        "gpt-6-astra": {
+          name: "GPT-6 Astra",
+          limit: { context: 272000, output: 128000 },
+        },
+        "deepseek-flash": {
+          name: "DeepSeek V4.1 Flash",
+          limit: { context: 1000000, output: 384000 },
+        },
+      },
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    // https://openkodo.ai/docs/api (Chat Completions, base URL ends in /v1).
+    // Only models every plan includes; limits from api.openkodo.ai/api/public/models.
+    name: "OpenKodo",
+    websiteUrl: "https://openkodo.ai",
+    apiKeyUrl: "https://openkodo.ai/dashboard/keys",
+    settingsConfig: {
+      name: "OpenKodo",
+      kind: "openai-compatible",
+      enabled: true,
+      source: "custom",
+      options: {
+        baseURL: "https://api.openkodo.ai/v1",
+        apiKey: "",
+      },
+      models: {
+        "deepseek-v4.1-flash-1214": {
+          name: "DeepSeek V4.1 Flash",
+          limit: { context: 1000000, output: 65536 },
+        },
+        "glm-5.3": {
+          name: "GLM-5.3",
+          limit: { context: 1000000, output: 131072 },
+        },
+        "glm-5.3-flash": {
+          name: "GLM-5.3 Flash",
+          limit: { context: 1000000, output: 131072 },
+        },
+      },
+    },
+    category: "third_party",
+    icon: "openkodo",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "ok_live_...",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    // https://router.open-design.ai/models/ (Chat Completions, base URL ends in /v1).
+    // Only models the entry Go plan includes; limits from each model page.
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    settingsConfig: {
+      name: "OpenDesign",
+      kind: "openai-compatible",
+      enabled: true,
+      source: "custom",
+      options: {
+        baseURL: "https://amr-link.open-design.ai/v1",
+        apiKey: "",
+      },
+      models: {
+        "deepseek-v4.1-flash": {
+          name: "DeepSeek V4.1 Flash",
+          limit: { context: 1000000, output: 393216 },
+        },
+        "glm-5.3-flash": {
+          name: "GLM-5.3 Flash",
+          limit: { context: 1000000, output: 131072 },
+        },
+        "minimax-m4": {
+          name: "MiniMax M4",
+          limit: { context: 1000000, output: 32000 },
+        },
+      },
+    },
+    category: "third_party",
+    icon: "opendesign",
     templateValues: {
       apiKey: {
         label: "API Key",

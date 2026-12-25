@@ -546,12 +546,23 @@ fn json_value_to_toml_item(value: &Value, field_name: &str) -> Option<toml_edit:
 /// 一千倍；需要时直接在规范里写 Codex 原生的 `tool_timeout_sec`，会原样写出。
 const NON_CODEX_SERVER_FIELDS: &[&str] = &["timeout", "autoApprove"];
 
-/// Codex 专用的 JSON → TOML 转换：在通用转换的基础上去掉 Codex 不认的字段。
+/// Codex 专用的 JSON → TOML 转换：过滤或转换其他客户端的字段。
 /// Grok Build 复用通用转换，不受影响。
 fn json_server_to_codex_toml_table(spec: &Value) -> Result<toml_edit::Table, AppError> {
     let mut table = json_server_to_toml_table(spec)?;
     for key in NON_CODEX_SERVER_FIELDS {
         table.remove(key);
+    }
+    // toolCallTimeoutMs 的单位明确，保留不足一秒的部分，原生配置优先。
+    table.remove("toolCallTimeoutMs");
+    if !table.contains_key("tool_timeout_sec") {
+        if let Some(ms) = spec
+            .get("toolCallTimeoutMs")
+            .and_then(Value::as_f64)
+            .filter(|ms| *ms > 0.0)
+        {
+            table["tool_timeout_sec"] = toml_edit::value(ms / 1000.0);
+        }
     }
     Ok(table)
 }
@@ -976,6 +987,27 @@ mod tests {
         assert!(remote.get("scopes").is_some());
     }
 
+    /// 验证 Codex 将正数毫秒换算为秒并丢弃无效值，通用转换仍保留原始毫秒字段。
+    #[test]
+    fn codex_converts_tool_call_timeout_ms_only_for_codex() {
+        for (ms, seconds) in [(60000, 60.0), (300000, 300.0), (600000, 600.0), (250, 0.25)] {
+            let spec =
+                json!({"type": "http", "url": "https://example.com/mcp", "toolCallTimeoutMs": ms});
+            let table = json_server_to_codex_toml_table(&spec).unwrap();
+            assert!(!table.contains_key("toolCallTimeoutMs"));
+            assert_eq!(table["tool_timeout_sec"].as_float(), Some(seconds));
+            let shared = json_server_to_toml_table(&spec).unwrap();
+            assert_eq!(shared["toolCallTimeoutMs"].as_integer(), Some(ms));
+            assert!(!shared.contains_key("tool_timeout_sec"));
+        }
+        for invalid in [json!(0), json!(-1), json!("invalid")] {
+            let spec = json!({"command": "echo", "toolCallTimeoutMs": invalid});
+            let table = json_server_to_codex_toml_table(&spec).unwrap();
+            assert!(!table.contains_key("toolCallTimeoutMs"));
+            assert!(!table.contains_key("tool_timeout_sec"));
+        }
+    }
+
     #[test]
     fn codex_table_drops_other_clients_timeout_and_auto_approve() {
         // #8843：`timeout` / `autoApprove` 是其他客户端的字段，Codex 严格加载会拒绝。
@@ -983,12 +1015,14 @@ mod tests {
             "type": "stdio",
             "command": "echo",
             "timeout": 900000,
+            "toolCallTimeoutMs": 60000,
             "autoApprove": ["read_document"],
             "tool_timeout_sec": 120,
             "startup_timeout_sec": 20
         });
         let table = json_server_to_codex_toml_table(&spec).unwrap();
         assert!(table.get("timeout").is_none());
+        assert!(!table.contains_key("toolCallTimeoutMs"));
         assert!(table.get("autoApprove").is_none());
         // Codex 原生字段照常写出
         assert_eq!(
