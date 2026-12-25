@@ -920,11 +920,13 @@ function ProviderFormFull({
     codexMultiAgentV2Total,
     codexCatalogModels,
     codexAutoReviewModel,
+    codexUseRemoteCatalogUrl,
     codexAuthError,
     setCodexAuth,
     setCodexConfig,
     setCodexCatalogModels,
     setCodexAutoReviewModel,
+    setCodexUseRemoteCatalogUrl,
     handleCodexApiKeyChange,
     handleCodexBaseUrlChange,
     handleCodexModelChange,
@@ -2067,6 +2069,8 @@ function ProviderFormFull({
           category !== "official" && codexConfigForSave.trim()
             ? setCodexWireApi(codexConfigForSave, "responses")
             : codexConfigForSave;
+        const useRemoteCatalog =
+          category !== "official" && codexUseRemoteCatalogUrl;
         // 模型映射与「路由接管」解耦：对所有非官方供应商，填了就持久化
         //（Chat 生成兼容路由、原生 Responses 生成 model-catalogs.json），
         // 留空归一化为 [] 即不写。后端只看 modelCatalog.models 是否非空。
@@ -2094,8 +2098,9 @@ function ProviderFormFull({
           auth: unknown;
           config: string;
           modelCatalog?: {
-            models: CodexCatalogModel[];
+            models?: CodexCatalogModel[];
             autoReviewModel?: string;
+            useRemoteCatalogUrl?: boolean;
           };
         };
         if (normalizedCatalogModels.length > 0) {
@@ -2110,6 +2115,18 @@ function ProviderFormFull({
           ) {
             configObj.modelCatalog.autoReviewModel = autoReviewModel;
           }
+        }
+        if (useRemoteCatalog) {
+          const savedCatalog = initialData?.settingsConfig?.modelCatalog;
+          const { models, autoReviewModel, ...savedCatalogFields } =
+            savedCatalog && typeof savedCatalog === "object"
+              ? (savedCatalog as NonNullable<typeof configObj.modelCatalog>)
+              : {};
+          configObj.modelCatalog = {
+            ...savedCatalogFields,
+            ...configObj.modelCatalog,
+            useRemoteCatalogUrl: true,
+          };
         }
         settingsConfig = JSON.stringify(configObj);
       } catch (err) {
@@ -3071,6 +3088,8 @@ function ProviderFormFull({
                 onCodexChatReasoningChange={setCodexChatReasoning}
                 promptCacheRouting={promptCacheRouting}
                 onPromptCacheRoutingChange={setPromptCacheRouting}
+                useRemoteCatalogUrl={codexUseRemoteCatalogUrl}
+                onUseRemoteCatalogUrlChange={setCodexUseRemoteCatalogUrl}
                 catalogModels={codexCatalogModels}
                 onCatalogModelsChange={setCodexCatalogModels}
                 autoReviewModel={codexAutoReviewModel}

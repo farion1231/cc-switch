@@ -2,7 +2,7 @@
 //!
 //! 提供 Tauri 命令，供前端在供应商表单中获取可用模型列表。
 
-use crate::services::model_fetch::{self, FetchedModel};
+use crate::services::model_fetch::{self, CodexRemoteCatalogProbe, FetchedModel};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -214,6 +214,33 @@ pub async fn fetch_models_for_config(
         include_non_chat_models.unwrap_or(false),
     )
     .await
+}
+
+/// 打开 Codex 供应商表单时，按本机 Codex 拉 `{base}/models` 的方式探测。
+#[tauri::command(rename_all = "camelCase")]
+pub async fn probe_codex_remote_model_catalog(
+    base_url: String,
+    api_key: String,
+) -> Result<CodexRemoteCatalogProbe, String> {
+    let client_version = codex_probe_client_version().await;
+    let url = crate::codex_config::codex_models_probe_url_for_base(&base_url, &client_version)
+        .map_err(|error| error.to_string())?;
+    Ok(model_fetch::probe_codex_remote_model_catalog(&url, &api_key, &client_version).await)
+}
+
+/// 本机 Codex CLI 的版本。探测请求的 `client_version` 用它，和 Codex 自己发的一致。
+async fn codex_probe_client_version() -> String {
+    tokio::task::spawn_blocking(|| {
+        crate::commands::local_tool_version("codex").filter(|version| {
+            crate::services::provider::codex_official_models::usable_version(version)
+        })
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| {
+        crate::proxy::providers::codex_oauth_auth::CODEX_OAUTH_CLIENT_VERSION.to_string()
+    })
 }
 
 #[cfg(test)]

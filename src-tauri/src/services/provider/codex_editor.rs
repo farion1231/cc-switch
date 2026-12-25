@@ -19,7 +19,7 @@ use serde_json::{Map, Value};
 use toml_edit::{DocumentMut, Item, Table};
 
 use crate::app_config::AppType;
-use crate::codex_config::get_codex_config_path;
+use crate::codex_config::{codex_remote_model_catalog_url_for_base, get_codex_config_path};
 use crate::database::Database;
 use crate::error::AppError;
 use crate::live::engine::{read_current, LiveFile};
@@ -435,6 +435,7 @@ fn store_into_row(
         .get("model_provider")
         .and_then(Item::as_str)
         .map(str::to_string);
+    let stored_catalog = StoredCatalog::read(&doc, stored_route.as_deref());
     let root = doc.as_table_mut();
     for key in floor::CODEX_FLOOR_TOP
         .iter()
@@ -482,6 +483,9 @@ fn store_into_row(
             if token.is_some() && token == key {
                 table.remove("experimental_bearer_token");
             }
+            if stored_catalog.is_generated(&table) {
+                table.remove("model_catalog_url");
+            }
             doc["model_provider"] = toml_edit::value(id.as_str());
             insert_at(
                 &mut doc,
@@ -514,6 +518,53 @@ fn store_into_row(
     }
     row["config"] = Value::String(doc.to_string());
     Ok(row)
+}
+
+/// 行里原来那张路由表的 `model_catalog_url` 和 `base_url`。
+///
+/// 「从上游地址拉取模型列表」开着时，投影按 `base_url` 生成 `model_catalog_url`，编辑器显示的
+/// 就带着它。这个值不归行：存进行的话，关掉开关后投影不再生成、也不该删（深链接导入和用户
+/// 手写的地址同样形状），Codex 就一直拉远程目录。所以保存时，行里原来没有、又正好等于
+/// 按新旧 `base_url` 生成的那个地址，当成投影生成的，不存。
+struct StoredCatalog {
+    url: Option<String>,
+    base_url: Option<String>,
+}
+
+impl StoredCatalog {
+    fn read(doc: &DocumentMut, route: Option<&str>) -> Self {
+        let table = route
+            .and_then(|id| doc.get("model_providers")?.get(id))
+            .and_then(Item::as_table_like);
+        let text = |key: &str| {
+            table
+                .and_then(|table| table.get(key))
+                .and_then(Item::as_str)
+                .map(str::to_string)
+        };
+        Self {
+            url: text("model_catalog_url"),
+            base_url: text("base_url"),
+        }
+    }
+
+    fn is_generated(&self, table: &toml_edit::Table) -> bool {
+        let Some(url) = table.get("model_catalog_url").and_then(Item::as_str) else {
+            return false;
+        };
+        if self.url.as_deref() == Some(url) {
+            return false;
+        }
+        [
+            table.get("base_url").and_then(Item::as_str),
+            self.base_url.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|base| {
+            codex_remote_model_catalog_url_for_base(base).is_ok_and(|generated| generated == url)
+        })
+    }
 }
 
 /// 编辑器改动之外，同一次写入里要不要把关键字段也换进 live。

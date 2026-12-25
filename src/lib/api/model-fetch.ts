@@ -134,6 +134,21 @@ export async function fetchModelsForConfig(
   });
 }
 
+/** Codex 打开「从上游地址拉取模型列表」时，上游目录是否可用。 */
+export type CodexRemoteCatalogProbe =
+  | "supported"
+  | "unsupported"
+  | "authFailed"
+  | "unreachable";
+
+/** 打开 Codex 供应商表单时，探测 `{base}/models` 是不是 Codex 模型目录。 */
+export async function probeCodexRemoteModelCatalog(
+  baseUrl: string,
+  apiKey: string,
+): Promise<CodexRemoteCatalogProbe> {
+  return invoke("probe_codex_remote_model_catalog", { baseUrl, apiKey });
+}
+
 /**
  * Models reported by the locally installed Antigravity runtime. With an API key it asks agy's
  * API-key mode, which only accepts its built-in Gemini models (by display name).

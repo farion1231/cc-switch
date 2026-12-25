@@ -2962,7 +2962,7 @@ fn codex_auto_virtual_spec() -> CodexCatalogModelSpec {
 /// User-configured model catalogue plus the top-level Copilot model. Auto is included only
 /// when explicitly present in the model catalogue or selected as the top-level model; the
 /// account-specific capability gate is applied by the form when it builds that catalogue.
-fn codex_model_catalog_from_settings(
+pub(crate) fn codex_model_catalog_from_settings(
     settings: &Value,
     config_text: &str,
     profile: CodexCatalogToolProfile,
@@ -3495,6 +3495,53 @@ pub(crate) fn codex_disables_web_search(
     }
 }
 
+/// 供应商是否改用上游 `model_catalog_url` 拉模型列表，而不是生成 `cc-switch-model-catalog.json`。
+pub(crate) fn codex_uses_remote_model_catalog(settings: &Value) -> bool {
+    settings
+        .get("modelCatalog")
+        .and_then(|catalog| catalog.get("useRemoteCatalogUrl"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// `{base}/models?format=codex`，保留 base 上原有的查询参数。
+fn codex_models_list_url(base_url: &str) -> Result<url::Url, AppError> {
+    let trimmed = base_url.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::Config(
+            "Codex 远程模型目录需要有效的 base_url".to_string(),
+        ));
+    }
+    let mut url = url::Url::parse(trimmed).map_err(|error| {
+        AppError::Config(format!("无法从 base_url 推导 model_catalog_url：{error}"))
+    })?;
+    let path = url.path().trim_end_matches('/');
+    let models_path = if path.is_empty() {
+        "/models".to_string()
+    } else {
+        format!("{path}/models")
+    };
+    url.set_path(&models_path);
+    url.query_pairs_mut().append_pair("format", "codex");
+    Ok(url)
+}
+
+/// 从供应商 `base_url` 推导 Codex 兼容的模型目录 URL（与 Deep Link / 上游示例一致）。
+pub(crate) fn codex_remote_model_catalog_url_for_base(base_url: &str) -> Result<String, AppError> {
+    Ok(codex_models_list_url(base_url)?.to_string())
+}
+
+/// 探测目录时带上本机 CLI 的 `client_version`。
+pub(crate) fn codex_models_probe_url_for_base(
+    base_url: &str,
+    client_version: &str,
+) -> Result<String, AppError> {
+    let mut url = codex_models_list_url(base_url)?;
+    url.query_pairs_mut()
+        .append_pair("client_version", client_version);
+    Ok(url.to_string())
+}
+
 /// 在内存里算出模型目录，不写盘。`config_text` 是归一化后的配置（选路、路由表地址、
 /// 模型名、窗口），见 `CodexProjection::catalog_input_text`。
 pub(crate) fn plan_codex_model_catalog(
@@ -3502,6 +3549,9 @@ pub(crate) fn plan_codex_model_catalog(
     config_text: &str,
     profile: CodexCatalogToolProfile,
 ) -> Result<CodexCatalogPlan, AppError> {
+    if codex_uses_remote_model_catalog(settings) {
+        return Ok(CodexCatalogPlan { catalog: None });
+    }
     Ok(CodexCatalogPlan {
         catalog: codex_model_catalog_from_settings(settings, config_text, profile)?,
     })
