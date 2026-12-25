@@ -122,6 +122,10 @@ pub struct YearInReview {
     pub harness_count: i64,
     pub busiest_weekday: Option<YearWeekday>,
     pub busiest_hour: Option<YearHour>,
+    /// 一周七天各自的用量（weekday 1–7），给面板画小柱状图。
+    pub weekdays: Vec<YearWeekday>,
+    /// 一天 24 个小时各自的用量，同上。
+    pub hours: Vec<YearHour>,
     /// 24 个小时都有 token 消耗的天数（0 token 的小时不算）。
     pub full_day_count: i64,
     pub full_days: Vec<String>,
@@ -649,6 +653,22 @@ fn build_report(
         harness_count,
         busiest_weekday,
         busiest_hour,
+        weekdays: weekday_tokens
+            .iter()
+            .enumerate()
+            .map(|(index, tokens)| YearWeekday {
+                weekday: index as u32 + 1,
+                total_tokens: *tokens,
+            })
+            .collect(),
+        hours: hour_tokens
+            .iter()
+            .enumerate()
+            .map(|(hour, tokens)| YearHour {
+                hour: hour as u32,
+                total_tokens: *tokens,
+            })
+            .collect(),
         full_day_count,
         full_days,
         max_hours_in_day,

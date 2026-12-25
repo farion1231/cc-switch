@@ -93,9 +93,13 @@ function formatMonth(locale: string, month: number): string {
 }
 
 /** 一周里第几天（1 = 周一 … 7 = 周日）的名字，交给 Intl 按界面语言翻译 */
-function weekdayName(locale: string, weekday: number): string {
+function weekdayName(
+  locale: string,
+  weekday: number,
+  style: "long" | "narrow" = "long",
+): string {
   // 2024-01-01 是周一，往后加天数就落到目标星期
-  return new Intl.DateTimeFormat(locale, { weekday: "long" }).format(
+  return new Intl.DateTimeFormat(locale, { weekday: style }).format(
     new Date(2024, 0, 1 + (weekday - 1)),
   );
 }
@@ -115,8 +119,15 @@ function Section({
     <section
       className={cn("rounded-panel border border-border px-5 py-4", className)}
     >
-      <div className="mb-3 flex items-baseline justify-between gap-3">
-        <h2 className="m-0 text-body font-semibold text-fg-1">{title}</h2>
+      <div className="mb-3.5 flex items-baseline justify-between gap-3">
+        <h2 className="m-0 flex items-center gap-2 text-body font-semibold text-fg-1">
+          <span
+            aria-hidden="true"
+            className="h-3 w-[3px] shrink-0 rounded-full"
+            style={{ backgroundColor: "var(--chart-usage)" }}
+          />
+          {title}
+        </h2>
         {aside ? (
           <span className="text-caption text-fg-3 tabular-nums">{aside}</span>
         ) : null}
@@ -130,20 +141,35 @@ function Stat({
   label,
   value,
   hint,
+  /** 0–1 的进度条，纯装饰：把「21 小时 / 24 小时」这类比例画出来 */
+  meter,
 }: {
   label: string;
   value: ReactNode;
   hint?: ReactNode;
+  meter?: number;
 }) {
+  const fill = meter === undefined ? null : Math.min(Math.max(meter, 0), 1);
   return (
-    <div className="rounded-control border border-border bg-surface px-4 py-3">
-      <div className="text-caption text-fg-2">{label}</div>
-      <div className="mt-1 text-xl font-semibold tabular-nums text-fg-1">
+    <div className="group relative overflow-hidden rounded-panel border border-border bg-surface px-4 py-3.5 transition-colors hover:border-border-strong">
+      <div className="text-caption font-medium tracking-wide text-fg-3">
+        {label}
+      </div>
+      <div className="mt-1.5 text-2xl leading-tight font-semibold tabular-nums text-fg-1">
         {value}
       </div>
-      {hint ? (
-        <div className="mt-0.5 text-caption text-fg-3">{hint}</div>
-      ) : null}
+      {hint ? <div className="mt-1 text-caption text-fg-3">{hint}</div> : null}
+      {fill === null ? null : (
+        <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-subtle">
+          <div
+            className="h-full rounded-full"
+            style={{
+              width: `${fill * 100}%`,
+              backgroundColor: "var(--chart-usage)",
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -156,6 +182,7 @@ function ShareRow({
   requests,
   leading,
   nameTitle,
+  rank,
 }: {
   name: string;
   share: number;
@@ -163,30 +190,39 @@ function ShareRow({
   requests: number;
   leading?: ReactNode;
   nameTitle?: string;
+  rank?: number;
 }) {
-  const percent = Math.max(share * 100, 0.6);
+  const percent = Math.max(Math.min(share * 100, 100), 0.8);
   return (
-    <div className="flex items-center gap-3">
-      {leading ? <span className="shrink-0">{leading}</span> : null}
+    <div className="-mx-2 flex items-center gap-3 rounded-control px-2 py-1.5 transition-colors hover:bg-subtle">
+      {rank === undefined ? null : (
+        <span className="w-4 shrink-0 text-right text-caption font-medium tabular-nums text-fg-3">
+          {rank}
+        </span>
+      )}
+      {leading ? (
+        <span className="flex shrink-0 items-center">{leading}</span>
+      ) : null}
       <div
-        className="w-40 shrink-0 truncate text-body text-fg-1"
+        className="w-36 shrink-0 truncate text-body text-fg-1"
         title={nameTitle ?? name}
       >
         {name}
       </div>
-      <div className="h-2 flex-1 overflow-hidden rounded-full bg-subtle">
+      <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-subtle">
         <div
           className="h-full rounded-full"
           style={{
             width: `${percent}%`,
-            backgroundColor: "var(--chart-usage)",
+            backgroundImage:
+              "linear-gradient(90deg, color-mix(in srgb, var(--chart-usage) 55%, transparent), var(--chart-usage))",
           }}
         />
       </div>
       <div className="w-20 shrink-0 text-right text-caption tabular-nums text-fg-2">
         {formatTokensCompact(tokens)}
       </div>
-      <div className="w-12 shrink-0 text-right text-caption tabular-nums text-fg-3">
+      <div className="w-12 shrink-0 text-right text-caption font-medium tabular-nums text-fg-3">
         {formatShare(share)}
       </div>
       <div className="hidden w-20 shrink-0 text-right text-caption tabular-nums text-fg-3 sm:block">
@@ -655,7 +691,7 @@ export function YearInReviewPanel({ isOpen, onClose }: YearInReviewPanelProps) {
       title={t("usage.yearInReview.title")}
       subtitle={t("usage.yearInReview.subtitle", { year })}
       actions={actions}
-      contentClassName="mx-auto w-full max-w-4xl"
+      contentClassName="mx-auto w-full max-w-5xl"
     >
       {isLoading ? (
         <div className="flex h-64 items-center justify-center gap-2 text-fg-2">
@@ -684,32 +720,47 @@ export function YearInReviewPanel({ isOpen, onClose }: YearInReviewPanelProps) {
           </p>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-5">
           {/* 年度主数字 */}
-          <section className="rounded-panel border border-border px-6 py-6">
-            <div className="text-caption text-fg-2">
-              {t("usage.yearInReview.tokens")}
-            </div>
-            <div className="mt-1 text-4xl font-semibold tabular-nums text-fg-1">
-              {formatTokensCompact(report.totals.totalTokens, locale)}
-            </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-fg-3">
-              <span
-                className="tabular-nums"
-                title={fmtInt(report.totals.totalTokens, locale)}
-              >
-                {fmtInt(report.totals.totalTokens, locale)}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">
-                {t("usage.yearInReview.requests")}{" "}
-                {fmtInt(report.totals.requests, locale)}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">
-                {t("usage.yearInReview.cost")}{" "}
-                {money.moneyCompact(report.totals.costUsd)}
-              </span>
+          <section className="relative overflow-hidden rounded-panel border border-border bg-surface px-6 py-6">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-28 -right-20 h-72 w-72 rounded-full"
+              style={{
+                background:
+                  "radial-gradient(circle, color-mix(in srgb, var(--chart-usage) 20%, transparent) 0%, transparent 68%)",
+              }}
+            />
+            <div className="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+              <div className="min-w-0">
+                <div className="text-caption font-medium tracking-[0.12em] text-fg-3">
+                  {t("usage.yearInReview.tokens")}
+                </div>
+                <div className="mt-1.5 text-5xl leading-none font-semibold tabular-nums tracking-tight text-fg-1">
+                  {formatTokensCompact(report.totals.totalTokens, locale)}
+                </div>
+                <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-fg-2">
+                  <span
+                    className="tabular-nums"
+                    title={fmtInt(report.totals.totalTokens, locale)}
+                  >
+                    {fmtInt(report.totals.totalTokens, locale)}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">
+                    {t("usage.yearInReview.requests")}{" "}
+                    {fmtInt(report.totals.requests, locale)}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">
+                    {t("usage.yearInReview.cost")}{" "}
+                    {money.moneyCompact(report.totals.costUsd)}
+                  </span>
+                </div>
+              </div>
+              <div className="w-full shrink-0 lg:w-64">
+                <DailySparkline report={report} />
+              </div>
             </div>
             {report.previousYear ? (
               <p className="m-0 mt-3 text-caption text-fg-2">
@@ -832,10 +883,12 @@ export function YearInReviewPanel({ isOpen, onClose }: YearInReviewPanelProps) {
                     ? formatDay(locale, report.fullDays[0])
                     : undefined
                 }
+                meter={report.fullDayCount / Math.max(report.activeDays, 1)}
               />
               <Stat
                 label={t("usage.yearInReview.wideDays")}
                 value={fmtInt(report.wideDayCount, locale)}
+                meter={report.wideDayCount / Math.max(report.activeDays, 1)}
               />
               <Stat
                 label={t("usage.yearInReview.maxHoursInDay")}
@@ -843,6 +896,7 @@ export function YearInReviewPanel({ isOpen, onClose }: YearInReviewPanelProps) {
                   value: fmtInt(report.maxHoursInDay, locale),
                 })}
                 hint={formatDay(locale, report.maxHoursDay)}
+                meter={report.maxHoursInDay / 24}
               />
               <Stat
                 label={t("usage.yearInReview.longestHourRun")}
@@ -850,6 +904,7 @@ export function YearInReviewPanel({ isOpen, onClose }: YearInReviewPanelProps) {
                   value: fmtInt(report.longestHourRun, locale),
                 })}
                 hint={formatDay(locale, report.longestHourRunDay)}
+                meter={report.longestHourRun / 24}
               />
             </div>
             {report.hourlyFrom ? null : (
@@ -867,8 +922,9 @@ export function YearInReviewPanel({ isOpen, onClose }: YearInReviewPanelProps) {
             })}
           >
             <div className="space-y-2.5">
-              {modelRows.map((model) => (
+              {modelRows.map((model, index) => (
                 <ShareRow
+                  rank={index + 1}
                   key={model.model}
                   name={modelLabel(model)}
                   nameTitle={
@@ -897,13 +953,14 @@ export function YearInReviewPanel({ isOpen, onClose }: YearInReviewPanelProps) {
             })}
           >
             <div className="space-y-2.5">
-              {report.harnesses.map((harness) => {
+              {report.harnesses.map((harness, index) => {
                 const known = KNOWN_APP_TYPES.includes(
                   harness.appType as AppType,
                 );
                 const app = harness.appType as AppType;
                 return (
                   <ShareRow
+                    rank={index + 1}
                     key={harness.appType}
                     name={
                       known ? APP_DISPLAY_NAME[app] : harness.appType || "—"
@@ -925,40 +982,64 @@ export function YearInReviewPanel({ isOpen, onClose }: YearInReviewPanelProps) {
             <MonthlyBars report={report} locale={locale} />
           </Section>
 
-          {/* 最忙的周几 / 小时 */}
-          <div className="grid gap-4 lg:grid-cols-2">
+          {/* 一周七天 / 一天 24 小时 */}
+          <div className="grid gap-5 lg:grid-cols-2">
             <Section title={t("usage.yearInReview.busiestWeekday")}>
               {report.busiestWeekday ? (
-                <div className="flex items-baseline gap-3">
-                  <span className="text-2xl font-semibold text-fg-1">
-                    {weekdayName(locale, report.busiestWeekday.weekday)}
-                  </span>
-                  <span className="text-caption tabular-nums text-fg-3">
-                    {formatTokensCompact(
-                      report.busiestWeekday.totalTokens,
-                      locale,
-                    )}
-                  </span>
-                </div>
+                <>
+                  <div className="flex items-baseline gap-2.5">
+                    <span className="text-xl font-semibold text-fg-1">
+                      {weekdayName(locale, report.busiestWeekday.weekday)}
+                    </span>
+                    <span className="text-caption tabular-nums text-fg-3">
+                      {formatTokensCompact(
+                        report.busiestWeekday.totalTokens,
+                        locale,
+                      )}
+                    </span>
+                  </div>
+                  {report.weekdays.length > 0 ? (
+                    <MiniBars
+                      values={report.weekdays.map((day) => day.totalTokens)}
+                      labels={report.weekdays.map((day) =>
+                        weekdayName(locale, day.weekday, "narrow"),
+                      )}
+                      highlight={report.busiestWeekday.weekday - 1}
+                      locale={locale}
+                    />
+                  ) : null}
+                </>
               ) : (
                 <span className="text-caption text-fg-3">—</span>
               )}
             </Section>
             <Section title={t("usage.yearInReview.busiestHour")}>
               {report.busiestHour ? (
-                <div className="flex items-baseline gap-3">
-                  <span className="text-2xl font-semibold tabular-nums text-fg-1">
-                    {t("usage.yearInReview.hourLabel", {
-                      hour: report.busiestHour.hour,
-                    })}
-                  </span>
-                  <span className="text-caption tabular-nums text-fg-3">
-                    {formatTokensCompact(
-                      report.busiestHour.totalTokens,
-                      locale,
-                    )}
-                  </span>
-                </div>
+                <>
+                  <div className="flex items-baseline gap-2.5">
+                    <span className="text-xl font-semibold tabular-nums text-fg-1">
+                      {t("usage.yearInReview.hourLabel", {
+                        hour: report.busiestHour.hour,
+                      })}
+                    </span>
+                    <span className="text-caption tabular-nums text-fg-3">
+                      {formatTokensCompact(
+                        report.busiestHour.totalTokens,
+                        locale,
+                      )}
+                    </span>
+                  </div>
+                  {report.hours.length > 0 ? (
+                    <MiniBars
+                      values={report.hours.map((hour) => hour.totalTokens)}
+                      labels={report.hours.map((hour) =>
+                        hour.hour % 6 === 0 ? String(hour.hour) : "",
+                      )}
+                      highlight={report.busiestHour.hour}
+                      locale={locale}
+                    />
+                  ) : null}
+                </>
               ) : (
                 <span className="text-caption text-fg-3">—</span>
               )}
@@ -974,7 +1055,11 @@ export function YearInReviewPanel({ isOpen, onClose }: YearInReviewPanelProps) {
   );
 }
 
-/** 12 个月的 token 柱状图：手画 div，不引图表库，导出/缩放都不失真 */
+/** 柱子的渐变：亮色在下、淡色在上，深色和亮色主题都读得出来 */
+const BAR_FILL =
+  "linear-gradient(180deg, color-mix(in srgb, var(--chart-usage) 45%, transparent), var(--chart-usage))";
+
+/** 12 个月的 token 柱状图：手画 div，不引图表库，缩放和导出都不失真 */
 function MonthlyBars({
   report,
   locale,
@@ -982,35 +1067,176 @@ function MonthlyBars({
   report: YearInReview;
   locale: string;
 }) {
+  const peak = report.peakMonth?.month;
   const max = Math.max(...report.monthly.map((month) => month.totalTokens), 1);
   return (
-    <div className="flex h-32 items-end gap-1.5">
-      {report.monthly.map((month) => {
-        const height =
-          month.totalTokens > 0 ? (month.totalTokens / max) * 100 : 1;
-        return (
-          <div
-            key={month.month}
-            className="flex h-full flex-1 flex-col justify-end gap-1.5"
-          >
+    <div>
+      <div className="relative h-44">
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 flex flex-col justify-between"
+        >
+          {[0, 1, 2, 3, 4].map((line) => (
             <div
-              className="w-full rounded-t-sm"
-              style={{
-                height: `${height}%`,
-                minHeight: 2,
-                backgroundColor:
-                  month.totalTokens > 0
-                    ? "var(--chart-usage)"
-                    : "var(--bg-subtle)",
-              }}
-              title={`${formatMonth(locale, month.month)}: ${formatTokensCompact(month.totalTokens, locale)}`}
+              key={line}
+              className="border-t border-dashed"
+              style={{ borderColor: "var(--chart-grid)" }}
             />
-            <span className="text-center text-[10px] leading-none text-fg-3">
-              {formatMonth(locale, month.month)}
-            </span>
-          </div>
-        );
-      })}
+          ))}
+        </div>
+        <div className="relative flex h-full items-end gap-2">
+          {report.monthly.map((month) => {
+            const isPeak = month.month === peak && month.totalTokens > 0;
+            // 没用量的月份不画柱子：留一条灰线看着像渲染残影
+            const height =
+              month.totalTokens > 0
+                ? Math.max((month.totalTokens / max) * 100, 3)
+                : 0;
+            return (
+              <div
+                key={month.month}
+                className="group flex h-full flex-1 items-end"
+                title={`${formatMonth(locale, month.month)}: ${formatTokensCompact(month.totalTokens, locale)}`}
+              >
+                <div
+                  className="w-full rounded-t-[3px] transition-opacity group-hover:opacity-75"
+                  style={{
+                    height: `${height}%`,
+                    backgroundImage: isPeak ? BAR_FILL : undefined,
+                    backgroundColor: isPeak
+                      ? undefined
+                      : month.totalTokens > 0
+                        ? "color-mix(in srgb, var(--chart-usage) 55%, transparent)"
+                        : "var(--bg-subtle)",
+                  }}
+                />
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <div className="mt-2 flex gap-2">
+        {report.monthly.map((month) => (
+          <span
+            key={month.month}
+            className="flex-1 text-center text-[10px] leading-none text-fg-3"
+          >
+            {formatMonth(locale, month.month)}
+          </span>
+        ))}
+      </div>
     </div>
+  );
+}
+
+/** 一周七天 / 一天 24 小时的小柱状图：最高的那根用实心亮色 */
+function MiniBars({
+  values,
+  labels,
+  highlight,
+  locale,
+}: {
+  values: number[];
+  labels: string[];
+  highlight: number;
+  locale: string;
+}) {
+  const max = Math.max(...values, 1);
+  return (
+    <div className="mt-3 flex h-24 items-end gap-1.5">
+      {values.map((value, index) => (
+        <div
+          key={index}
+          className="flex h-full flex-1 flex-col"
+          title={`${labels[index]}: ${formatTokensCompact(value, locale)}`}
+        >
+          {/* 柱子画在自己的区域里：百分比不能把下面的标签也算进去 */}
+          <div className="flex min-h-0 flex-1 items-end">
+            <div
+              className="w-full rounded-t-[2px]"
+              style={{
+                height: `${value > 0 ? Math.max((value / max) * 100, 4) : 0}%`,
+                backgroundColor:
+                  index === highlight
+                    ? "var(--chart-usage)"
+                    : "color-mix(in srgb, var(--chart-usage) 30%, transparent)",
+              }}
+            />
+          </div>
+          <span className="mt-1.5 truncate text-center text-[10px] leading-none text-fg-3">
+            {labels[index]}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * 全年每日 token 的迷你面积图。只画形状，不标数值——具体数字上面已经有了。
+ * 按「一年中的第几天」定位，没用量的一天就是 0，断档看得出来。
+ */
+function DailySparkline({ report }: { report: YearInReview }) {
+  const total = daysInYear(report.year);
+  const values = new Array<number>(total).fill(0);
+  let peakIndex = -1;
+  let peakValue = 0;
+  const yearStart = new Date(report.year, 0, 1).getTime();
+  for (const day of report.daily) {
+    const date = parseDay(day.date);
+    if (!date) continue;
+    const index = Math.round((date.getTime() - yearStart) / 86_400_000);
+    if (index < 0 || index >= total) continue;
+    values[index] = day.totalTokens;
+    if (day.totalTokens > peakValue) {
+      peakValue = day.totalTokens;
+      peakIndex = index;
+    }
+  }
+  const max = Math.max(peakValue, 1);
+  const width = 100;
+  const height = 32;
+  const step = total > 1 ? width / (total - 1) : width;
+  const y = (value: number) => height - (value / max) * (height - 3) - 1.5;
+  const line = values
+    .map(
+      (value, index) => `${(index * step).toFixed(2)},${y(value).toFixed(2)}`,
+    )
+    .join(" L");
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="none"
+      className="h-16 w-full"
+    >
+      <defs>
+        <linearGradient id="yir-spark-fill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="var(--chart-usage)" stopOpacity="0.34" />
+          <stop offset="100%" stopColor="var(--chart-usage)" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path
+        d={`M${line} L${width},${height} L0,${height} Z`}
+        fill="url(#yir-spark-fill)"
+      />
+      <path
+        d={`M${line}`}
+        fill="none"
+        stroke="var(--chart-usage)"
+        strokeWidth="1"
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+      />
+      {peakIndex >= 0 ? (
+        <circle
+          cx={peakIndex * step}
+          cy={y(peakValue)}
+          r="2"
+          fill="var(--chart-usage)"
+          vectorEffect="non-scaling-stroke"
+        />
+      ) : null}
+    </svg>
   );
 }
