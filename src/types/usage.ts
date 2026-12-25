@@ -467,6 +467,10 @@ export interface YearInReview {
   harnessCount: number;
   busiestWeekday: YearWeekday | null;
   busiestHour: YearHour | null;
+  /** 一周七天各自的用量（weekday 1=周一 … 7=周日），给面板画小柱状图 */
+  weekdays: YearWeekday[];
+  /** 一天 24 个小时各自的用量，同上 */
+  hours: YearHour[];
   /** 24 个小时都有 token 消耗的天数 */
   fullDayCount: number;
   fullDays: string[];
