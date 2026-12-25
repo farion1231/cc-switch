@@ -2896,6 +2896,27 @@ impl Database {
                 "0.20",
                 "4.00",
             ),
+            // Kimi K3.2 Flash（2026-12-22 发布）。输入 / 输出 / 缓存读来自官方快速上手页
+            // https://platform.kimi.ai/docs/guide/kimi-k3-2-flash-quickstart.md（2026-12-24）。
+            // ⚠️ 缓存写入 0.30 暂取 OpenCode Go 的标价（等于输入价，与 K3 / K3.1 Pro 的 5 分钟档规律一致），
+            // 官方价页的数值当时没读到；读到后若不同，走 seed + repair 改。
+            (
+                "kimi-k3.2-flash",
+                "Kimi K3.2 Flash",
+                "0.30",
+                "1.20",
+                "0.006",
+                "0.30",
+            ),
+            // Kimi Code 套餐里的裸名（无 kimi- 前缀），同标准 list 价
+            (
+                "k3.2-flash",
+                "Kimi K3.2 Flash",
+                "0.30",
+                "1.20",
+                "0.006",
+                "0.30",
+            ),
             // 腾讯混元 (Tencent Hunyuan)（官方 CNY 1/4/0.25 按 1 USD ≈ 7.14 折算；Hy3 阶梯计价取最低档）
             ("hunyuan-hy3", "Hunyuan Hy3", "0.14", "0.56", "0.035", "0"),
             ("hy3", "Hunyuan Hy3", "0.14", "0.56", "0.035", "0"),
