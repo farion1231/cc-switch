@@ -10,6 +10,7 @@ import {
   candidate,
   missing,
   card,
+  toggleManagement,
   mountApps,
   renderApps,
 } from "./appsPageTestHelpers";
@@ -198,7 +199,7 @@ describe("AppsPage install commands", () => {
       await openInstallCommands(user);
       const dialog = within(screen.getByRole("dialog"));
 
-      await user.click(dialog.getByRole("button", { name: "Antigravity CLI" }));
+      await user.click(dialog.getByRole("button", { name: "Antigravity" }));
       await user.click(
         dialog.getByRole("button", {
           name: "appsPage.installDownloadPage Antigravity Desktop",
@@ -270,7 +271,7 @@ describe("AppsPage install commands", () => {
         expect(
           dialog.queryByRole("button", { name: "Qoder CLI CN" }),
         ).toBeNull();
-        await user.click(dialog.getByRole("button", { name: "Qoder CLI" }));
+        await user.click(dialog.getByRole("button", { name: "Qoder" }));
         expect(
           dialog.getByText("appsPage.installAlreadyInstalled"),
         ).toBeVisible();
@@ -429,7 +430,7 @@ describe("AppsPage install commands", () => {
       "https://claude.com/product/claude-code",
     );
     await user.click(
-      installDialog.getByRole("button", { name: "Antigravity CLI" }),
+      installDialog.getByRole("button", { name: "Antigravity" }),
     );
     await user.click(
       installDialog.getByRole("button", {
@@ -741,6 +742,58 @@ describe("AppsPage install commands", () => {
     }
   });
 
+  it("offers standalone DSH installation when PATH points to the bundled CLI", async () => {
+    const platform = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Macintosh");
+    try {
+      const installPath = "/Applications/DeepSeek Harness.app";
+      const path = installPath + "/Contents/Resources/runtime/cli/bin/dsh";
+      mocks.getDshDesktopStatus.mockResolvedValue({
+        supported: true,
+        installed: true,
+        installPath,
+        bundledCliPath: path,
+        version: "0.3.0",
+      });
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        (await getVersions(tools)).map((info: ToolVersions[number]) => ({
+          ...info,
+          env_type: "macos",
+          desktop_managed: info.name === "dsh",
+          manual_update_only: info.name === "codex",
+        })),
+      );
+      mocks.getToolInstallationReports.mockResolvedValue([
+        report("dsh", {
+          unmanaged: true,
+          installs: [candidate(null, { source: "desktop", path })],
+        }),
+      ]);
+      await renderApps();
+      await toggleManagement("DeepSeek Harness");
+      await userEvent.click(
+        card("DeepSeek Harness").getByRole("button", {
+          name: "settings.toolInstall",
+        }),
+      );
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(
+        dialog.getByRole("button", { name: "settings.toolInstall npm" }),
+      ).toBeEnabled();
+      await userEvent.click(dialog.getByRole("button", { name: "Codex" }));
+      expect(
+        dialog.getByRole("button", { name: "common.copy npm" }),
+      ).toBeVisible();
+      expect(
+        dialog.queryByRole("button", { name: "settings.toolInstall npm" }),
+      ).toBeNull();
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it("keeps DSH commands in the catalog and shows the detected npm channel", async () => {
     const platform = vi
       .spyOn(navigator, "userAgent", "get")
@@ -760,6 +813,13 @@ describe("AppsPage install commands", () => {
             : result,
         ),
       );
+      mocks.getDshDesktopStatus.mockResolvedValue({
+        supported: true,
+        installed: true,
+        version: "0.3.0-rc.3",
+        installPath: "/Applications/DeepSeek Harness.app",
+        bundledCliVersion: "0.3.0-rc.1",
+      });
       mockToolInstallations("dsh", [
         candidate(null, {
           source: "npm",
@@ -776,15 +836,15 @@ describe("AppsPage install commands", () => {
       const user = userEvent.setup();
       const row = card("DeepSeek Harness");
       expect(await row.findByText("0.2.2-rc.5")).toBeVisible();
-      await user.click(
-        row.getByRole("button", { name: "appsPage.otherInstalls" }),
-      );
+      await toggleManagement("DeepSeek Harness");
       const details = within(
         await row.findByRole("region", {
           name: "appsPage.inspectInstallations",
         }),
       );
       expect(details.getByText("0.2.2-rc.5")).toBeVisible();
+      expect(row.getByText("0.3.0-rc.3")).toBeVisible();
+      expect(row.getAllByText("0.2.2-rc.5")).toHaveLength(2);
       expect(details.getByText("0.2.1")).toBeVisible();
       expect(
         row.queryByRole("button", { name: "appsPage.manualCommands" }),
@@ -803,6 +863,11 @@ describe("AppsPage install commands", () => {
       const installed = (
         await dialog.findAllByText("appsPage.installAlreadyInstalled")
       )[0];
+      expect(
+        within(installed.parentElement!).getByText("Desktop"),
+      ).toBeVisible();
+      expect(dialog.queryByText("0.3.0-rc.3")).toBeNull();
+      expect(dialog.queryByText("appsPage.bundledCliVersion")).toBeNull();
       expect(within(installed.parentElement!).getByText("npm")).toBeVisible();
       expect(
         dialog.getByRole("button", { name: "common.copy npm" }),
@@ -867,7 +932,7 @@ describe("AppsPage install commands", () => {
         const user = userEvent.setup();
         await openInstallCommands(user);
         const dialog = within(screen.getByRole("dialog"));
-        await user.click(dialog.getByRole("button", { name: "CodeBuddy CLI" }));
+        await user.click(dialog.getByRole("button", { name: "CodeBuddy" }));
         expect(
           dialog.getByRole("button", { name: "settings.toolInstall npm" }),
         ).toBeEnabled();
@@ -895,7 +960,7 @@ describe("AppsPage install commands", () => {
     const user = userEvent.setup();
     await openInstallCommands(user);
     const dialog = within(screen.getByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "CodeBuddy CLI" }));
+    await user.click(dialog.getByRole("button", { name: "CodeBuddy" }));
     await waitFor(() =>
       expect(
         dialog.getByRole("button", { name: "settings.toolInstall npm" }),
@@ -1101,7 +1166,7 @@ describe("AppsPage install commands", () => {
         await user.clear(search);
         await user.type(search, "GitHub Copilot CLI");
         await user.click(
-          appList.getByRole("button", { name: "GitHub Copilot CLI" }),
+          appList.getByRole("button", { name: "GitHub Copilot" }),
         );
         expect(
           dialog.queryByText("brew install --cask copilot-cli") !== null,
@@ -1483,7 +1548,7 @@ describe("AppsPage install commands", () => {
         undefined,
         "powershell",
       );
-      await user.click(dialog.getByRole("button", { name: "Antigravity CLI" }));
+      await user.click(dialog.getByRole("button", { name: "Antigravity" }));
       expect(
         dialog.getByRole("button", { name: "settings.toolInstall PowerShell" }),
       ).toBeEnabled();
@@ -1801,7 +1866,7 @@ describe("AppsPage install commands", () => {
         claudeRow.getByRole("button", { name: "appsPage.manualUpdateGuide" }),
       ).toBeEnabled();
 
-      const copilotRow = card("GitHub Copilot CLI");
+      const copilotRow = card("GitHub Copilot");
       expect(copilotRow.getByText("appsPage.newVersion")).toBeVisible();
       expect(
         copilotRow.queryByRole("button", { name: "settings.toolUpdate" }),
@@ -1812,7 +1877,7 @@ describe("AppsPage install commands", () => {
 
       const dialog = within(screen.getByRole("dialog"));
       expect(
-        dialog.getByRole("heading", { name: "GitHub Copilot CLI" }),
+        dialog.getByRole("heading", { name: "GitHub Copilot" }),
       ).toBeVisible();
       expect(dialog.getByText("appsPage.installManualUpdate")).toBeVisible();
       expect(
@@ -1966,9 +2031,9 @@ describe("AppsPage install commands", () => {
         codexRow.queryByRole("button", { name: "appsPage.manualUpdateGuide" }),
       ).toBeNull();
 
-      const copilotRow = card("GitHub Copilot CLI");
+      const copilotRow = card("GitHub Copilot");
       await userEvent.click(
-        copilotRow.getByRole("button", { name: "appsPage.otherInstalls" }),
+        copilotRow.getByRole("button", { name: "GitHub Copilot" }),
       );
       const drawer = within(
         copilotRow.getByRole("region", {

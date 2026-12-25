@@ -26,6 +26,9 @@ export const APP_DISPLAY_NAME: Record<AppId, string> = {
   zcode: "ZCode",
 };
 
+export const appListName = (app: AppId) =>
+  APP_DISPLAY_NAME[app].replace(/ CLI$/, "");
+
 const APP_ICON_NAME: Record<AppId, string> = {
   claude: "claude",
   "claude-desktop": "claude",

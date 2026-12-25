@@ -82,6 +82,11 @@ const isPnpmInstallChannel = (channel: InstallChannel) =>
 
 export const OPENCODE_V2_MIGRATION_URL = "https://opencode.ai/docs/migrate-v1/";
 
+export const DESKTOP_DOWNLOADS = {
+  codex: "https://chatgpt.com/download/",
+  dsh: "https://www.deepseek.com/en/harness/",
+};
+
 export const OFFICIAL_INSTALL_PAGES: Record<
   InstallApp,
   string | { china: string; global: string }
@@ -99,7 +104,7 @@ export const OFFICIAL_INSTALL_PAGES: Record<
     global: "https://code.minimax.io/about",
   },
   kimi: "https://www.kimi.com/products/download",
-  dsh: "https://www.deepseek.com/en/harness/",
+  dsh: DESKTOP_DOWNLOADS.dsh,
   agy: "https://antigravity.google/download#antigravity-cli",
   omp: "https://github.com/can1357/oh-my-pi/releases/latest",
   codebuddy: {
@@ -201,7 +206,7 @@ const channels: Record<InstallApp, PlatformChannels> = {
       packageChannel("codex", "pnpm", "pnpm"),
       packageChannel("codex", "yarn", "Yarn"),
       packageChannel("codex", "bun", "Bun"),
-      guide("ChatGPT Desktop", "https://chatgpt.com/download/", {
+      guide("ChatGPT Desktop", DESKTOP_DOWNLOADS.codex, {
         destination: "download",
       }),
     ],
@@ -331,13 +336,9 @@ const channels: Record<InstallApp, PlatformChannels> = {
       packageChannel("dsh", "pnpm", "pnpm"),
       packageChannel("dsh", "bun", "Bun"),
       command("npx (Web UI)", "npx @deepseek-ai/dsh web", "npxWebUi"),
-      guide(
-        "DeepSeek Harness Desktop",
-        "https://www.deepseek.com/en/harness/",
-        {
-          destination: "download",
-        },
-      ),
+      guide("DeepSeek Harness Desktop", DESKTOP_DOWNLOADS.dsh, {
+        destination: "download",
+      }),
       guide(
         "From source",
         "https://github.com/deepseek-ai/deepseek-harness#run-from-source",

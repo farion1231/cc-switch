@@ -206,6 +206,7 @@ export function AppConfigSideNav({
 
   const showDivider =
     hasInstalledGrouping &&
+    installedApps.length + notInstalledApps.length === orderedApps.length &&
     installedApps.length > 0 &&
     notInstalledApps.length > 0;
 

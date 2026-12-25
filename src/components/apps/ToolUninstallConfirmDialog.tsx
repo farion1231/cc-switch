@@ -87,12 +87,10 @@ export function ToolUninstallConfirmDialog({
 
   const candidateDetails = (candidate: ToolUninstallCandidate) => (
     <div className="min-w-0 flex-1 space-y-1">
-      <ToolInstallRow inst={candidate} hidePath={Boolean(targetPath)} />
-      {targetPath && (
-        <p className="break-all font-mono text-caption text-fg-2">
-          {candidate.path}
-        </p>
-      )}
+      <ToolInstallRow inst={candidate} hidePath />
+      <p className="break-all font-mono text-caption text-fg-2">
+        {candidate.path}
+      </p>
       {candidate.unavailable_reason && (
         <p className="break-words text-caption text-fg-2">
           {translateToolUninstallError(candidate.unavailable_reason, t) ||

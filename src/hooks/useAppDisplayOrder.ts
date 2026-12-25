@@ -172,6 +172,11 @@ export function resolveCliInstalledStatus(
   const report = ctx.installReports?.[tool];
   const reportIsWsl = Boolean(report && "is_wsl" in report && report.is_wsl);
   if (overview && !overview.is_wsl) {
+    if (overview.path_lookup_failed) {
+      return overview.desktop_installed || info?.desktop_installation
+        ? true
+        : null;
+    }
     return (
       Boolean(overview.desktop_installed) ||
       overview.installs.length > 0 ||
@@ -224,22 +229,15 @@ function resolveAppInstalledStatus(
 
   const cliInstalled = resolveCliInstalledStatus(tool, ctx);
 
-  if (tool === "agy") {
-    if (cliInstalled === true) return true;
-    if (ctx.agyDesktopInstalled === null || cliInstalled === null) return null;
-    return ctx.agyDesktopInstalled;
-  }
-  if (tool === "dsh") {
-    if (cliInstalled === true) return true;
-    if (ctx.dshDesktopInstalled === null || cliInstalled === null) return null;
-    return ctx.dshDesktopInstalled;
-  }
-  if (tool === "opencode") {
-    if (cliInstalled === true) return true;
-    if (ctx.opencodeDesktopInstalled === null || cliInstalled === null) {
-      return null;
-    }
-    return ctx.opencodeDesktopInstalled;
+  if (tool === "agy" || tool === "dsh" || tool === "opencode") {
+    const desktop =
+      tool === "agy"
+        ? ctx.agyDesktopInstalled
+        : tool === "dsh"
+          ? ctx.dshDesktopInstalled
+          : ctx.opencodeDesktopInstalled;
+    if (cliInstalled || desktop) return true;
+    return desktop === null ? null : cliInstalled;
   }
   return cliInstalled;
 }
@@ -452,12 +450,19 @@ export function useAppDisplayOrder(
   const mergedCacheKey = baseOrder
     .map((app) => {
       const value = liveMap[app] ?? cachedInstalled?.[app] ?? null;
+      if (value === null) {
+        const tool = app === "qoder" ? qoderTool : CLI_TOOL_BY_APP[app];
+        const overview = tool && overviews?.[tool];
+        if (overview?.path_lookup_failed && !overview.is_wsl)
+          return `${app}:unknown`;
+      }
       return `${app}:${value === null ? "?" : value ? 1 : 0}`;
     })
     .join(",");
 
   return useMemo(() => {
     const merged: Partial<Record<AppId, boolean>> = {};
+    const unknown: AppId[] = [];
     let allResolved = true;
     for (const part of mergedCacheKey.split(",")) {
       const [app, flag] = part.split(":") as [AppId, string];
@@ -465,7 +470,8 @@ export function useAppDisplayOrder(
         allResolved = false;
         break;
       }
-      merged[app] = flag === "1";
+      if (flag === "unknown") unknown.push(app);
+      else merged[app] = flag === "1";
     }
 
     if (!allResolved) {
@@ -480,7 +486,7 @@ export function useAppDisplayOrder(
     const installedApps = baseOrder.filter((app) => merged[app] === true);
     const notInstalledApps = baseOrder.filter((app) => merged[app] === false);
     return {
-      orderedApps: [...installedApps, ...notInstalledApps],
+      orderedApps: [...installedApps, ...unknown, ...notInstalledApps],
       installedApps,
       notInstalledApps,
       hasInstalledGrouping: true,
