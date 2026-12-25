@@ -7141,6 +7141,8 @@ mod gemini_stream_logging_tests {
     use std::sync::{Arc, Mutex};
 
     const THOUGHT: &str = r#"data: {"candidates":[{"content":{"role":"model","parts":[{"text":"checking","thought":true}]}}]}"#;
+    const ANSWER: &str =
+        r#"data: {"candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]}}]}"#;
     const USAGE: &str = r#"data: {"candidates":[],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2,"totalTokenCount":12}}"#;
     const ERROR: &str =
         r#"data: {"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Mock exhausted"}}"#;
@@ -7254,11 +7256,53 @@ mod gemini_stream_logging_tests {
     #[tokio::test]
     async fn an_unterminated_last_event_is_logged() {
         for end in ["\n", ""] {
-            let rows = logged(AppType::Agy, &[format!("{THOUGHT}\n\n{USAGE}{end}")]).await;
+            let rows = logged(AppType::Agy, &[format!("{ANSWER}\n\n{USAGE}{end}")]).await;
             assert_eq!(rows, [("agy:s:1".to_string(), 200, 10, 2, None)]);
             let rows = logged(AppType::Agy, &[format!("{THOUGHT}\n\n{ERROR}{end}")]).await;
             let error = Some("HTTP 200 / SSE 429".to_string());
             assert_eq!(rows, [("agy:s:1".to_string(), 429, 0, 0, error)]);
+            // 末尾事件里的 STOP 没读到，就会误判成只有思考便断流
+            let stop = r#"data: {"candidates":[{"finishReason":"STOP"}]}"#;
+            let rows = logged(AppType::Agy, &[format!("{THOUGHT}\n\n{stop}{end}")]).await;
+            assert_eq!(rows, [("agy:s:1".to_string(), 200, 0, 0, None)]);
+        }
+    }
+
+    /// #10984：上游只发了思考就关闭流，agy 会重试，这一次记成失败。
+    #[tokio::test]
+    async fn a_stream_that_ends_after_thoughts_alone_is_logged_as_failed() {
+        let early = Some("HTTP 200 / SSE ended without finishReason".to_string());
+        let thought = format!("{THOUGHT}\n\n");
+        for app in [AppType::Agy, AppType::Gemini] {
+            let rows = logged(app, std::slice::from_ref(&thought)).await;
+            let (_, status, input, output, error) = &rows[0];
+            assert_eq!((*status, *input, *output), (502, 0, 0));
+            assert_eq!(*error, early);
+        }
+        // 有的网关会带上空的占位字段
+        let empty = r#"data: {"error":null,"promptFeedback":{"blockReason":null},"candidates":[{"finishReason":""}]}"#;
+        let rows = logged(AppType::Agy, &[format!("{THOUGHT}\n\n{empty}\n\n")]).await;
+        assert_eq!(rows, [("agy:s:1".to_string(), 502, 0, 0, early)]);
+        // 已经给了用量的 Gemini CLI 请求仍记成功，否则会话导入会再计一遍
+        let billed = format!("{THOUGHT}\n\n{USAGE}\n\n");
+        let rows = logged(AppType::Gemini, &[billed]).await;
+        let (_, status, input, output, error) = &rows[0];
+        assert_eq!((*status, *input, *output), (200, 10, 2));
+        assert_eq!(*error, None);
+    }
+
+    /// 缺 finishReason 不等于失败：已经有正文、工具调用或拦截原因的不标。
+    #[tokio::test]
+    async fn other_streams_without_finish_reason_stay_successful() {
+        for last in [
+            ANSWER,
+            r#"data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"f","args":{}}}]}}]}"#,
+            r#"data: {"candidates":[{"content":{"parts":[{"thought":true,"functionCall":{"name":"f","args":{}}}]}}]}"#,
+            r#"data: {"candidates":[{},{"index":1,"finishReason":"STOP"}]}"#,
+            r#"data: {"promptFeedback":{"blockReason":"SAFETY"}}"#,
+        ] {
+            let rows = logged(AppType::Agy, &[format!("{THOUGHT}\n\n{last}\n\n")]).await;
+            assert_eq!(rows, [("agy:s:1".to_string(), 200, 0, 0, None)], "{last}");
         }
     }
 }

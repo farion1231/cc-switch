@@ -110,7 +110,7 @@ pub struct UsageLogger<'a> {
     db: &'a Database,
     reasoning_effort: Option<&'a str>,
     fast: bool,
-    stream_error: Option<u16>,
+    stream_error: Option<(u16, String)>,
 }
 
 impl<'a> UsageLogger<'a> {
@@ -134,8 +134,8 @@ impl<'a> UsageLogger<'a> {
         self
     }
 
-    pub(crate) fn with_stream_error(mut self, code: Option<u16>) -> Self {
-        self.stream_error = code;
+    pub(crate) fn with_stream_error(mut self, error: Option<(u16, String)>) -> Self {
+        self.stream_error = error;
         self
     }
 
@@ -464,10 +464,11 @@ impl<'a> UsageLogger<'a> {
             latency_ms,
             first_token_ms,
             // Preserve both numeric codes, never the arbitrary contents of an SSE frame.
-            status_code: self.stream_error.unwrap_or(status_code),
+            status_code: self.stream_error.as_ref().map_or(status_code, |e| e.0),
             error_message: self
                 .stream_error
-                .map(|code| format!("HTTP {status_code} / SSE {code}")),
+                .as_ref()
+                .map(|(_, reason)| format!("HTTP {status_code} / {reason}")),
             session_id,
             provider_type,
             is_streaming,
