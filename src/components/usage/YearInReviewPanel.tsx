@@ -70,6 +70,22 @@ function formatDay(locale: string, value: string | null | undefined): string {
   }).format(date);
 }
 
+/**
+ * 区间提示用的短日期（不带年份）。年度报告的数据本来就都在这一年里，
+ * 两个端点各带一次年份会把「68 天」那张小卡挤成两行。
+ */
+function formatDayShort(
+  locale: string,
+  value: string | null | undefined,
+): string {
+  const date = parseDay(value);
+  if (!date) return "—";
+  return new Intl.DateTimeFormat(locale, {
+    month: "short",
+    day: "numeric",
+  }).format(date);
+}
+
 function formatMonth(locale: string, month: number): string {
   return new Intl.DateTimeFormat(locale, { month: "short" }).format(
     new Date(2000, month - 1, 1),
@@ -751,8 +767,8 @@ export function YearInReviewPanel({ isOpen, onClose }: YearInReviewPanelProps) {
               hint={
                 report.longestStreakStart && report.longestStreakEnd
                   ? t("usage.yearInReview.range", {
-                      from: formatDay(locale, report.longestStreakStart),
-                      to: formatDay(locale, report.longestStreakEnd),
+                      from: formatDayShort(locale, report.longestStreakStart),
+                      to: formatDayShort(locale, report.longestStreakEnd),
                     })
                   : undefined
               }
