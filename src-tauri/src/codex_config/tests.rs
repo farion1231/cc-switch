@@ -4661,3 +4661,67 @@ fn read_limited_string_rejects_oversized_file() {
         "file larger than MAX_CODEX_CATALOG_BYTES must be rejected"
     );
 }
+
+#[test]
+fn gemini_native_catalog_enables_tool_search_while_anthropic_and_native_stay_off() {
+    let settings = json!({ "modelCatalog": { "models": [{ "model": "gemini-4-hydrogen" }] } });
+    for (profile, expected) in [
+        (CodexCatalogToolProfile::GeminiNative, true),
+        (CodexCatalogToolProfile::Anthropic, false),
+        (CodexCatalogToolProfile::NativeResponses, false),
+    ] {
+        let entry = &codex_model_catalog_from_settings(&settings, "", profile)
+            .unwrap()
+            .unwrap()["models"][0];
+        assert_eq!(
+            entry["supports_search_tool"],
+            json!(expected),
+            "{profile:?}"
+        );
+        assert_eq!(entry["shell_type"], json!("shell_command"));
+        assert!(entry.get("apply_patch_tool_type").is_none());
+
+        let single = codex_single_model_catalog("gemini-4-hydrogen", "", profile).unwrap();
+        assert_eq!(single["models"][0]["supports_search_tool"], json!(expected));
+    }
+
+    let route = json!({ "modelCatalog": { "models": [{ "model": "route-model" }] } });
+    let empty = json!({});
+    let member = |key, config_text, profile| CodexStackCatalogMember {
+        key,
+        provider_name: key,
+        row: CodexCatalogRow {
+            settings: &empty,
+            config_text,
+            profile,
+        },
+    };
+    let stacked = plan_codex_stack_catalog(
+        CodexStackRoute::ThirdParty(CodexCatalogRow {
+            settings: &route,
+            config_text: "model = \"route-model\"\n",
+            profile: CodexCatalogToolProfile::NativeResponses,
+        }),
+        &[
+            member(
+                "gem",
+                "model = \"gemini-4-hydrogen\"\n",
+                CodexCatalogToolProfile::GeminiNative,
+            ),
+            member(
+                "anth",
+                "model = \"claude-opus-5-6\"\n",
+                CodexCatalogToolProfile::Anthropic,
+            ),
+        ],
+        false,
+    )
+    .unwrap();
+    let flags: Vec<bool> = stacked["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["supports_search_tool"].as_bool().unwrap())
+        .collect();
+    assert_eq!(flags, vec![false, true, false]);
+}
