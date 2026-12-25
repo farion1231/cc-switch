@@ -385,8 +385,77 @@ impl SkillService {
             .ok_or_else(|| anyhow!("Skill no longer installed: {}", updated_skill.id))
     }
 
+    /// 定位更新包中的源目录，并在备份或替换 SSOT 前执行静态安全体检（防上游拉地毯投毒）
+    pub(super) fn prepare_updated_skill_source(
+        &self,
+        temp_dir: &Path,
+        repo: &SkillRepo,
+        skill: &InstalledSkill,
+        allow_risky: bool,
+    ) -> Result<(PathBuf, Option<String>)> {
+        let mut remote_skills: Vec<DiscoverableSkill> = Vec::new();
+        let _ = self.scan_dir_recursive(temp_dir, temp_dir, repo, &mut remote_skills);
+
+        let remote_match = Self::find_remote_skill_for_install(
+            &remote_skills,
+            &skill.directory,
+            skill.readme_url.as_deref(),
+        )
+        .ok_or_else(|| {
+            anyhow!(format_skill_error(
+                "SKILL_DIR_NOT_FOUND",
+                &[("path", &skill.directory)],
+                Some("checkRepoUrl"),
+            ))
+        })?;
+
+        let source =
+            Self::resolve_skill_source_dir(temp_dir, &remote_match.directory).ok_or_else(|| {
+                let missing = temp_dir.join(&remote_match.directory).display().to_string();
+                anyhow!(format_skill_error(
+                    "SKILL_DIR_NOT_FOUND",
+                    &[("path", &missing)],
+                    Some("checkRepoUrl"),
+                ))
+            })?;
+
+        let canonical_temp = temp_dir
+            .canonicalize()
+            .unwrap_or_else(|_| temp_dir.to_path_buf());
+        let canonical_source = source.canonicalize().map_err(|_| {
+            anyhow!(format_skill_error(
+                "SKILL_DIR_NOT_FOUND",
+                &[("path", &source.display().to_string())],
+                Some("checkRepoUrl"),
+            ))
+        })?;
+        if !canonical_source.starts_with(&canonical_temp) || !canonical_source.is_dir() {
+            return Err(anyhow!(format_skill_error(
+                "INVALID_SKILL_DIRECTORY",
+                &[("directory", &skill.directory)],
+                Some("checkZipContent"),
+            )));
+        }
+
+        // 在替换 SSOT 之前执行静态安全体检；高危且未确认时中止更新
+        Self::enforce_install_security(&canonical_source, &skill.name, allow_risky)?;
+
+        let resolved_doc_path = Self::doc_path_for_source(&canonical_temp, &canonical_source);
+        Ok((canonical_source, resolved_doc_path))
+    }
+
     /// 更新单个 Skill（重新下载并替换本地文件）
     pub async fn update_skill(&self, db: &Arc<Database>, skill_id: &str) -> Result<InstalledSkill> {
+        self.update_skill_with_options(db, skill_id, false).await
+    }
+
+    /// 更新单个 Skill（支持用户确认高危告警后传 `allow_risky = true` 放行）
+    pub async fn update_skill_with_options(
+        &self,
+        db: &Arc<Database>,
+        skill_id: &str,
+        allow_risky: bool,
+    ) -> Result<InstalledSkill> {
         let mut skill = db
             .get_installed_skill(skill_id)?
             .ok_or_else(|| anyhow!("Skill not found: {skill_id}"))?;
@@ -431,40 +500,8 @@ impl SkillService {
         let (temp_guard, used_branch) = self.download_repo_bounded(&repo).await?;
         let temp_dir = temp_guard.path();
 
-        // 在解压的仓库中查找 Skill 源目录
-        let mut remote_skills: Vec<DiscoverableSkill> = Vec::new();
-        let _ = self.scan_dir_recursive(temp_dir, temp_dir, &repo, &mut remote_skills);
-
-        let remote_match = Self::find_remote_skill_for_install(
-            &remote_skills,
-            &skill.directory,
-            skill.readme_url.as_deref(),
-        )
-        .ok_or_else(|| {
-            anyhow!(format_skill_error(
-                "SKILL_DIR_NOT_FOUND",
-                &[("path", &skill.directory)],
-                Some("checkRepoUrl"),
-            ))
-        })?;
-
-        let source =
-            Self::resolve_skill_source_dir(temp_dir, &remote_match.directory).ok_or_else(|| {
-                let missing = temp_dir.join(&remote_match.directory).display().to_string();
-                anyhow!(format_skill_error(
-                    "SKILL_DIR_NOT_FOUND",
-                    &[("path", &missing)],
-                    Some("checkRepoUrl"),
-                ))
-            })?;
-
-        let canonical_temp = temp_dir
-            .canonicalize()
-            .unwrap_or_else(|_| temp_dir.to_path_buf());
-        let resolved_doc_path = source
-            .canonicalize()
-            .ok()
-            .and_then(|source| Self::doc_path_for_source(&canonical_temp, &source));
+        let (source, resolved_doc_path) =
+            self.prepare_updated_skill_source(temp_dir, &repo, &skill, allow_risky)?;
 
         // Downloads do not mutate local state, so acquire only now and hold the
         // guard through the SSOT replacement, DB metadata update, and app sync.

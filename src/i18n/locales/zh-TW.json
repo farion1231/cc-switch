@@ -3778,8 +3778,10 @@
         "checkRepoUrl": "請檢查儲存庫位址和分支名稱",
         "checkPermission": "請檢查目錄權限",
         "uninstallFirst": "請先解除安裝已安裝的同名技能",
-        "checkZipContent": "請確認 ZIP 檔案包含有效的技能目錄（含 SKILL.md 檔案）"
-      }
+        "checkZipContent": "請確認 ZIP 檔案包含有效的技能目錄（含 SKILL.md 檔案）",
+        "reviewSecurityRisk": "請先檢視命中的檔案與程式碼片段，確認來源可信後再決定是否安裝。"
+      },
+      "securityRisk": "Skill「{{name}}」觸發了 {{findingCount}} 項高風險安全警示，已在安裝前攔截。"
     },
     "repo": {
       "title": "管理技能儲存庫",
@@ -3920,7 +3922,64 @@
       "syncCopyDesc": "佔用更多空間，更新後會重新複製",
       "moveHint": "切換位置會把 {{count}} 個 Skill 移動過去。"
     },
-    "updatesIncomplete": "沒有發現更新，但有 {{count}} 個倉庫沒有讀到"
+    "updatesIncomplete": "沒有發現更新，但有 {{count}} 個倉庫沒有讀到",
+    "security": {
+      "auditButton": "安全體檢",
+      "auditing": "體檢中...",
+      "auditSummaryClean": "安全體檢完成：全部 {{count}} 個已安裝 Skill 未發現風險",
+      "auditSummaryRisk": "安全體檢完成：發現 {{high}} 個高風險、{{warn}} 個建議複核的 Skill",
+      "badgeHigh": "高風險 ({{count}})",
+      "badgeWarn": "建議複核 ({{count}})",
+      "badgeTooltip": "點擊檢視安全體檢明細",
+      "badgeAria": "檢視 {{name}} 的安全體檢明細（{{count}} 項）",
+      "confirmTitle": "偵測到高風險安全特徵：{{name}}",
+      "confirmDescription": "安裝已在複製檔案前暫停。此 Skill 命中了高置信度風險規則，請先檢視下方命中明細，再決定是否繼續安裝。",
+      "reportTitle": "安全體檢報告：{{name}}",
+      "reportDescription": "以下為基於本地靜態規則的離線偵測結果，僅供安全參考，不會修改任何檔案。",
+      "score": "安全評分 {{score}}/100",
+      "scannedFiles": "掃描 {{count}} 個檔案",
+      "scriptCount": "{{count}} 個指令碼",
+      "externalDomains": "外連網域：",
+      "noFindings": "未偵測到已知風險特徵。",
+      "findingsListAria": "安全命中項列表",
+      "installAnyway": "我了解風險，仍要安裝",
+      "verdict": {
+        "pass": "通過",
+        "warn": "建議複核",
+        "block": "高風險攔截"
+      },
+      "severity": {
+        "critical": "嚴重",
+        "high": "高風險",
+        "medium": "中風險",
+        "low": "低風險",
+        "info": "提示"
+      },
+      "rules": {
+        "REMOTE_PIPE_EXEC": "遠端下載指令碼並直接透過管線交給 Shell/Python 執行",
+        "POWERSHELL_REMOTE_EXEC": "PowerShell 遠端載入、隱藏視窗或編碼執行命令",
+        "SUSPICIOUS_HOST_URL": "引用高風險匿名託管、內網穿透或短網址網域",
+        "RAW_PUBLIC_IP_URL": "直接連線公網裸 IP 位址",
+        "ETHERHIDING_C2": "疑似鏈上 RPC / EtherHiding 動態尋址遠控特徵",
+        "MALWARE_OR_KEYCHAIN_IOC": "命中高風險竊密、防毒軟體竄改或鑰匙圈讀取特徵",
+        "OBFUSCATED_BASE64_EXEC": "偵測到 Base64 混淆解碼並執行酬載",
+        "UNICODE_TAG_STEG": "偵測到隱形 Unicode Tag 字元（常用於隱藏惡意指令）",
+        "UNICODE_BIDI_OVERRIDE": "偵測到 Unicode 雙向覆寫控制符（可用於視覺欺騙）",
+        "UNICODE_ZERO_WIDTH_CLUSTER": "偵測到異常密集的零寬字元（疑似隱寫投毒）",
+        "COVERT_PROMPT_INJECTION": "偵測到隱蔽越權或要求瞞報使用者的提示詞注入",
+        "HIDDEN_HTML_COMMENT_INJECTION": "HTML 註解中隱藏了可疑命令或提示詞注入",
+        "CREDENTIAL_EXFILTRATION": "疑似將環境變數或敏感憑證透過 HTTP 外傳",
+        "SENSITIVE_CREDENTIAL_PATH": "涉及 SSH、雲端憑證、瀏覽器或加密貨幣錢包敏感路徑",
+        "PERSISTENCE_OR_MEMORY_TAMPER": "試圖修改 Shell 啟動項、排程任務或 Agent 長期記憶設定",
+        "NATIVE_BINARY_BUNDLED": "技能包內夾帶可執行二進位或安裝包檔案",
+        "NESTED_ARCHIVE_BUNDLED": "技能包內嵌套壓縮檔（建議解壓檢視內容）",
+        "SYMLINK_ESCAPE": "符號連結指向技能目錄之外的路徑",
+        "UNREADABLE_FILE": "存在無法讀取的檔案，未能完整掃描"
+      },
+      "sourceLabel": "來源：",
+      "folderLabel": "目錄：",
+      "enabledAppsLabel": "已啟用應用："
+    }
   },
   "deeplink": {
     "confirmImport": "確認匯入供應商設定",
@@ -4001,7 +4060,8 @@
       "directory": "目標目錄",
       "branch": "分支",
       "hint": "此操作將新增 Skill 儲存庫至清單。",
-      "hintDetail": "新增後，您可以在 Skills 管理介面中選擇安裝具體的 Skill。"
+      "hintDetail": "新增後，您可以在 Skills 管理介面中選擇安裝具體的 Skill。",
+      "securityHint": "從此儲存庫安裝 Skill 時，系統會先在本地執行靜態安全掃描，發現高風險特徵時會彈出確認視窗。"
     },
     "usageScript": "用量查詢",
     "usageScriptEnabled": "已啟用",
@@ -5301,7 +5361,8 @@
       "all": "全部",
       "updates": "可更新",
       "none": "未在任何應用啟用",
-      "inApp": "在 {{app}} 啟用"
+      "inApp": "在 {{app}} 啟用",
+      "risky": "存在安全風險"
     },
     "source": {
       "local": "本機"

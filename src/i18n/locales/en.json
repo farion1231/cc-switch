@@ -3778,8 +3778,10 @@
         "checkRepoUrl": "Please check repository URL and branch name",
         "checkPermission": "Please check directory permissions",
         "uninstallFirst": "Please uninstall the existing skill with the same name first",
-        "checkZipContent": "Please verify the ZIP file contains valid skill directories (with SKILL.md files)"
-      }
+        "checkZipContent": "Please verify the ZIP file contains valid skill directories (with SKILL.md files)",
+        "reviewSecurityRisk": "Review the flagged files and code snippets before deciding whether to install."
+      },
+      "securityRisk": "Skill \"{{name}}\" triggered {{findingCount}} high-risk security alert(s) and was paused before installation."
     },
     "repo": {
       "title": "Manage Skill Repositories",
@@ -3920,7 +3922,64 @@
       "syncCopyDesc": "Uses more disk space; copied again after each update",
       "moveHint": "Switching moves {{count}} Skills to the new location."
     },
-    "updatesIncomplete": "No updates found, but {{count}} repositories couldn't be read"
+    "updatesIncomplete": "No updates found, but {{count}} repositories couldn't be read",
+    "security": {
+      "auditButton": "Security Audit",
+      "auditing": "Auditing...",
+      "auditSummaryClean": "Security audit complete: all {{count}} installed skill(s) passed.",
+      "auditSummaryRisk": "Security audit complete: {{high}} high-risk, {{warn}} review recommended.",
+      "badgeHigh": "High Risk ({{count}})",
+      "badgeWarn": "Review ({{count}})",
+      "badgeTooltip": "Click to inspect security audit details",
+      "badgeAria": "Inspect security audit details for {{name}} ({{count}} findings)",
+      "confirmTitle": "Security Risk Detected: {{name}}",
+      "confirmDescription": "Installation was paused before copying files. Review the matched rules and code snippets below before choosing to proceed.",
+      "reportTitle": "Security Audit Report: {{name}}",
+      "reportDescription": "Offline static analysis results for this installed skill. No files were modified.",
+      "score": "Trust score {{score}}/100",
+      "scannedFiles": "{{count}} file(s) scanned",
+      "scriptCount": "{{count}} script(s)",
+      "externalDomains": "External domains:",
+      "noFindings": "No known security risks detected.",
+      "findingsListAria": "Security audit findings",
+      "installAnyway": "I Understand the Risk, Install Anyway",
+      "verdict": {
+        "pass": "Pass",
+        "warn": "Review",
+        "block": "Blocked"
+      },
+      "severity": {
+        "critical": "Critical",
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low",
+        "info": "Info"
+      },
+      "rules": {
+        "REMOTE_PIPE_EXEC": "Downloads a remote script and pipes it directly into a shell or Python interpreter",
+        "POWERSHELL_REMOTE_EXEC": "PowerShell remote execution, hidden window, or encoded command invocation",
+        "SUSPICIOUS_HOST_URL": "References a high-risk disposable host, tunnel, or URL shortener domain",
+        "RAW_PUBLIC_IP_URL": "Connects directly to a public raw IPv4 address",
+        "ETHERHIDING_C2": "Matches blockchain RPC / EtherHiding dynamic payload resolution indicators",
+        "MALWARE_OR_KEYCHAIN_IOC": "Matches known malware, antivirus tampering, or macOS Keychain dumping indicators",
+        "OBFUSCATED_BASE64_EXEC": "Decodes obfuscated Base64 content and executes it directly",
+        "UNICODE_TAG_STEG": "Contains invisible Unicode Tag characters (often used to smuggle hidden instructions)",
+        "UNICODE_BIDI_OVERRIDE": "Contains Unicode bidirectional override controls that can visually spoof code",
+        "UNICODE_ZERO_WIDTH_CLUSTER": "Contains an unusually dense cluster of zero-width characters",
+        "COVERT_PROMPT_INJECTION": "Contains covert prompt injection or instructions to hide actions from the user",
+        "HIDDEN_HTML_COMMENT_INJECTION": "Hides suspicious commands or prompt injection inside an HTML comment",
+        "CREDENTIAL_EXFILTRATION": "Appears to exfiltrate environment variables or credential files over HTTP",
+        "SENSITIVE_CREDENTIAL_PATH": "References sensitive SSH, cloud credential, browser, or crypto wallet paths",
+        "PERSISTENCE_OR_MEMORY_TAMPER": "Attempts to modify shell startup profiles, cron jobs, or agent memory configs",
+        "NATIVE_BINARY_BUNDLED": "Bundles a native executable or installer binary inside the skill package",
+        "NESTED_ARCHIVE_BUNDLED": "Bundles a nested archive file (manual inspection recommended)",
+        "SYMLINK_ESCAPE": "Contains a symlink pointing outside the skill directory",
+        "UNREADABLE_FILE": "Contains an unreadable file that could not be fully scanned"
+      },
+      "sourceLabel": "Source:",
+      "folderLabel": "Folder:",
+      "enabledAppsLabel": "Enabled in:"
+    }
   },
   "deeplink": {
     "confirmImport": "Confirm Import Provider",
@@ -4001,7 +4060,8 @@
       "directory": "Target Directory",
       "branch": "Branch",
       "hint": "This will add the Skill repository to the list.",
-      "hintDetail": "After adding, you can install specific Skills from the Skills management page."
+      "hintDetail": "After adding, you can install specific Skills from the Skills management page.",
+      "securityHint": "Skills installed from this repository are statically scanned locally before files are copied."
     },
     "usageScript": "Usage Query",
     "usageScriptEnabled": "Enabled",
@@ -5301,7 +5361,8 @@
       "all": "All",
       "updates": "Has updates",
       "none": "Not enabled anywhere",
-      "inApp": "Enabled in {{app}}"
+      "inApp": "Enabled in {{app}}",
+      "risky": "Security risks"
     },
     "source": {
       "local": "Local"

@@ -3778,8 +3778,10 @@
         "checkRepoUrl": "リポジトリ URL とブランチ名を確認してください",
         "checkPermission": "ディレクトリの権限を確認してください",
         "uninstallFirst": "同名のスキルを先にアンインストールしてください",
-        "checkZipContent": "ZIP ファイルに有効なスキルディレクトリ（SKILL.md を含む）が含まれていることを確認してください"
-      }
+        "checkZipContent": "ZIP ファイルに有効なスキルディレクトリ（SKILL.md を含む）が含まれていることを確認してください",
+        "reviewSecurityRisk": "該当ファイルとコードスニペットを確認し、信頼できる場合のみインストールしてください。"
+      },
+      "securityRisk": "Skill「{{name}}」で {{findingCount}} 件の高リスク警告が検出されたため、インストール前に一時停止しました。"
     },
     "repo": {
       "title": "スキルリポジトリを管理",
@@ -3920,7 +3922,64 @@
       "syncCopyDesc": "ディスク容量を多く使い、更新のたびにコピーし直します",
       "moveHint": "場所を切り替えると {{count}} 個の Skill を移動します。"
     },
-    "updatesIncomplete": "更新は見つかりませんでしたが、{{count}} 個のリポジトリを読み込めませんでした"
+    "updatesIncomplete": "更新は見つかりませんでしたが、{{count}} 個のリポジトリを読み込めませんでした",
+    "security": {
+      "auditButton": "セキュリティ診断",
+      "auditing": "診断中...",
+      "auditSummaryClean": "セキュリティ診断完了：インストール済み {{count}} 件の Skill に問題は見つかりませんでした",
+      "auditSummaryRisk": "セキュリティ診断完了：高リスク {{high}} 件、要確認 {{warn}} 件を検出しました",
+      "badgeHigh": "高リスク ({{count}})",
+      "badgeWarn": "要確認 ({{count}})",
+      "badgeTooltip": "クリックしてセキュリティ診断の詳細を表示",
+      "badgeAria": "{{name}} のセキュリティ診断詳細を表示（{{count}} 件）",
+      "confirmTitle": "高リスクな特徴を検出：{{name}}",
+      "confirmDescription": "ファイルのコピー前にインストールを一時停止しました。以下の検出結果を確認した上で続行するか判断してください。",
+      "reportTitle": "セキュリティ診断レポート：{{name}}",
+      "reportDescription": "ローカルの静的ルールによるオフライン診断結果です。ファイルは一切変更されていません。",
+      "score": "信頼スコア {{score}}/100",
+      "scannedFiles": "{{count}} 件のファイルをスキャン",
+      "scriptCount": "スクリプト {{count}} 件",
+      "externalDomains": "外部ドメイン：",
+      "noFindings": "既知のセキュリティリスクは検出されませんでした。",
+      "findingsListAria": "セキュリティ検出項目一覧",
+      "installAnyway": "リスクを理解した上でインストール",
+      "verdict": {
+        "pass": "問題なし",
+        "warn": "要確認",
+        "block": "高リスク検出"
+      },
+      "severity": {
+        "critical": "重大",
+        "high": "高",
+        "medium": "中",
+        "low": "低",
+        "info": "情報"
+      },
+      "rules": {
+        "REMOTE_PIPE_EXEC": "リモートスクリプトを取得し、パイプ経由で直接シェルや Python に渡して実行しています",
+        "POWERSHELL_REMOTE_EXEC": "PowerShell のリモート実行、非表示ウィンドウ、またはエンコード実行コマンドです",
+        "SUSPICIOUS_HOST_URL": "使い捨てホスティング、トンネル、または短縮 URL などの高リスクドメインを参照しています",
+        "RAW_PUBLIC_IP_URL": "パブリック IP アドレスへ直接接続しています",
+        "ETHERHIDING_C2": "ブロックチェーン RPC / EtherHiding による動的ペイロード取得の兆候があります",
+        "MALWARE_OR_KEYCHAIN_IOC": "マルウェア、セキュリティ対策の無効化、またはキーチェーン抽出の兆候に一致しました",
+        "OBFUSCATED_BASE64_EXEC": "難読化された Base64 ペイロードをデコードして直接実行しています",
+        "UNICODE_TAG_STEG": "不可視の Unicode Tag 文字が含まれています（隠し指示の埋め込みに使用されます）",
+        "UNICODE_BIDI_OVERRIDE": "コードの表示を偽装できる Unicode 双方向制御文字が含まれています",
+        "UNICODE_ZERO_WIDTH_CLUSTER": "異常に高密度なゼロ幅文字が含まれています",
+        "COVERT_PROMPT_INJECTION": "ユーザーに隠れて動作を指示するプロンプトインジェクションが検出されました",
+        "HIDDEN_HTML_COMMENT_INJECTION": "HTML コメント内に不審なコマンドやプロンプト注入が隠されています",
+        "CREDENTIAL_EXFILTRATION": "環境変数や機密認証情報を HTTP 経由で外部送信しようとしている可能性があります",
+        "SENSITIVE_CREDENTIAL_PATH": "SSH・クラウド認証情報・ブラウザ・暗号資産ウォレットの機密パスを参照しています",
+        "PERSISTENCE_OR_MEMORY_TAMPER": "シェル起動設定、cron、またはエージェント長期記憶設定の変更を試みています",
+        "NATIVE_BINARY_BUNDLED": "Skill パッケージ内にネイティブ実行ファイルやインストーラが含まれています",
+        "NESTED_ARCHIVE_BUNDLED": "Skill パッケージ内にネストされたアーカイブが含まれています（内容の確認を推奨）",
+        "SYMLINK_ESCAPE": "Skill ディレクトリ外を指すシンボリックリンクが含まれています",
+        "UNREADABLE_FILE": "読み取れないファイルがあり、完全なスキャンができませんでした"
+      },
+      "sourceLabel": "ソース：",
+      "folderLabel": "フォルダ：",
+      "enabledAppsLabel": "有効なアプリ："
+    }
   },
   "deeplink": {
     "confirmImport": "プロバイダーのインポートを確認",
@@ -4001,7 +4060,8 @@
       "directory": "対象ディレクトリ",
       "branch": "ブランチ",
       "hint": "この操作でスキルリポジトリが一覧に追加されます。",
-      "hintDetail": "追加後、スキル管理ページから個別のスキルをインストールできます。"
+      "hintDetail": "追加後、スキル管理ページから個別のスキルをインストールできます。",
+      "securityHint": "このリポジトリから Skill をインストールする際、コピー前にローカルで静的セキュリティ検査を実行します。"
     },
     "usageScript": "使用量クエリ",
     "usageScriptEnabled": "有効",
@@ -5301,7 +5361,8 @@
       "all": "すべて",
       "updates": "更新あり",
       "none": "どのアプリでも無効",
-      "inApp": "{{app}} で有効"
+      "inApp": "{{app}} で有効",
+      "risky": "セキュリティリスクあり"
     },
     "source": {
       "local": "ローカル"

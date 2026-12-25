@@ -8,6 +8,7 @@ import React, {
 import { useDelayedFlag } from "@/hooks/useDelayedFlag";
 import { useTranslation } from "react-i18next";
 import {
+  AlertTriangle,
   ArrowUpCircle,
   Check,
   ChevronDown,
@@ -16,6 +17,8 @@ import {
   MoreHorizontal,
   Plus,
   RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
   X,
 } from "lucide-react";
 import { toast } from "@/lib/toast";
@@ -40,7 +43,9 @@ import {
   type ImportSkillSelection,
   type InstalledSkill,
   type SkillBackupEntry,
+  type SkillSecurityAuditResult,
   type SkillUpdateInfo,
+  useAuditInstalledSkills,
   useBulkToggleSkillApp,
   useCheckSkillUpdates,
   useDeleteSkillBackup,
@@ -90,11 +95,16 @@ import {
 import { RepoManagerPanel } from "./RepoManagerPanel";
 import { SkillImportDialog } from "./SkillImportDialog";
 import { SkillRestoreDialog } from "./SkillRestoreDialog";
+import { SkillSecurityDialog } from "./SkillSecurityDialog";
 import { SkillsStorageSheet } from "./SkillsStorageSheet";
 import { useSkillsResync } from "./useSkillsResync";
 import { useSkillInstallTargets } from "./useSkillInstallTargets";
 import { describeRepoFailures } from "./repoFailures";
 import { repoWebUrl } from "./repoUrl";
+import {
+  formatSkillError,
+  parseSkillSecurityRiskError,
+} from "@/lib/errors/skillErrorParser";
 import type { ZipSkippedSkill } from "@/lib/api/skills";
 import { APP_IDS_WITH } from "@/config/appSpecs";
 
@@ -107,7 +117,7 @@ const matrixMinWidth = (appCount: number) =>
   8 + 24 + 8 + NAME_MIN_WIDTH + appCount * APP_COLUMN_WIDTH + 40 + 8;
 
 type SkillsView = "installed" | "repos" | "skillssh";
-type StatusFilter = "all" | "updates" | "none" | `app:${AppId}`;
+type StatusFilter = "all" | "updates" | "risky" | "none" | `app:${AppId}`;
 
 interface WriteFailure {
   desired: boolean;
@@ -197,6 +207,21 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [storageOpen, setStorageOpen] = useState(false);
   const [repoManagerOpen, setRepoManagerOpen] = useState(false);
+  const [securityReport, setSecurityReport] = useState<{
+    skill: InstalledSkill;
+    audit: SkillSecurityAuditResult;
+  } | null>(null);
+  const [isManualAuditing, setIsManualAuditing] = useState(false);
+  const [zipRiskPrompt, setZipRiskPrompt] = useState<{
+    filePath: string;
+    skillName: string;
+    audit: SkillSecurityAuditResult;
+  } | null>(null);
+  const [updateRiskPrompt, setUpdateRiskPrompt] = useState<{
+    id: string;
+    skillName: string;
+    audit: SkillSecurityAuditResult;
+  } | null>(null);
   const [dismissedUnmanaged, setDismissedUnmanaged] = useState<number | null>(
     null,
   );
@@ -252,6 +277,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   } = useCheckSkillUpdates();
   const skillUpdates = updateCheck?.updates;
   const updateRepoFailures = updateCheck?.failures ?? [];
+  const { data: securityAudits, refetch: auditInstalledSkills } =
+    useAuditInstalledSkills({ enabled: true });
   const updateSkillMutation = useUpdateSkill();
   const { resync: resyncToApps, isPending: resyncPending } = useSkillsResync();
 
@@ -267,9 +294,16 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     updateSkillMutation.isPending ||
     isUpdatingMany;
   const dialogOpen =
-    importOpen || restoreOpen || confirm !== null || repoManagerOpen;
+    importOpen ||
+    restoreOpen ||
+    confirm !== null ||
+    repoManagerOpen ||
+    securityReport !== null ||
+    zipRiskPrompt !== null ||
+    updateRiskPrompt !== null;
   const navigationBlocked = writePending || mutationPending || dialogOpen;
-  const interactionBlocked = navigationBlocked || isCheckingUpdates;
+  const interactionBlocked =
+    navigationBlocked || isCheckingUpdates || isManualAuditing;
   // 外观上的禁用晚 300ms 才出现：点一个格子写得很快时不让整页按钮闪一下变灰。
   // 写入本身仍由写锁（writeLockRef / interactionBlocked）拦着。
   const controlsDisabled = useDelayedFlag(interactionBlocked);
@@ -376,10 +410,24 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const enabledCount = (skill: InstalledSkill) =>
     APP_IDS_WITH.skills.filter((app) => skill.apps[app]).length;
 
+  const isRiskySkill = useCallback(
+    (skillId: string) => {
+      const audit = securityAudits?.[skillId];
+      return Boolean(audit && audit.verdict !== "pass");
+    },
+    [securityAudits],
+  );
+
+  const nRisky = useMemo(
+    () => installedSkills.filter((skill) => isRiskySkill(skill.id)).length,
+    [installedSkills, isRiskySkill],
+  );
+
   const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
   const filteredSkills = useMemo(() => {
     return installedSkills.filter((skill) => {
       if (statusFilter === "updates" && !updatesMap[skill.id]) return false;
+      if (statusFilter === "risky" && !isRiskySkill(skill.id)) return false;
       if (statusFilter === "none" && enabledCount(skill) > 0) return false;
       if (statusFilter.startsWith("app:")) {
         const app = statusFilter.slice(4) as AppId;
@@ -407,6 +455,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     sourceFilter,
     normalizedQuery,
     updatesMap,
+    isRiskySkill,
   ]);
 
   // 「可更新」筛选下把最后一个也更新完：回到全部，免得停在空表上
@@ -422,6 +471,15 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     }
     prevUpdatesRef.current = nApplicableUpdates;
   }, [nApplicableUpdates, statusFilter]);
+
+  // 「安全风险」筛选下把最后一个风险项也清理完：回到全部，免得停在空表上
+  const prevRiskyRef = useRef(nRisky);
+  useEffect(() => {
+    if (prevRiskyRef.current > 0 && nRisky === 0 && statusFilter === "risky") {
+      setStatusFilter("all");
+    }
+    prevRiskyRef.current = nRisky;
+  }, [nRisky, statusFilter]);
 
   const filtersActive = statusFilter !== "all" || sourceFilter !== "all";
   const scope = resolveBulkScope(
@@ -696,9 +754,18 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
           updated.push(result.name);
         } catch (error) {
           const name = installedSkills.find((skill) => skill.id === id)?.name;
-          toast.error(t("skills.updateFailed"), {
-            description: `${name ?? id}: ${String(error)}`,
-          });
+          const securityRisk = parseSkillSecurityRiskError(error);
+          if (securityRisk) {
+            setUpdateRiskPrompt({
+              id,
+              skillName: securityRisk.name || name || id,
+              audit: securityRisk.audit,
+            });
+          } else {
+            toast.error(t("skills.updateFailed"), {
+              description: `${name ?? id}: ${String(error)}`,
+            });
+          }
         }
         setUpdateProgress({ done: index + 1, total: ids.length });
       }
@@ -715,6 +782,28 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       toast.success(t("skills.updateAllSuccess", { count: updated.length }), {
         closeButton: true,
       });
+    }
+  };
+
+  const handleConfirmRiskyUpdate = async () => {
+    if (!updateRiskPrompt || !beginWrite(true)) return;
+    const { id, skillName } = updateRiskPrompt;
+    try {
+      const result = await updateSkillMutation.mutateAsync({
+        id,
+        allowRisky: true,
+      });
+      setUpdateRiskPrompt(null);
+      toast.success(t("skills.updateSuccess", { name: result.name }), {
+        closeButton: true,
+      });
+    } catch (error) {
+      setUpdateRiskPrompt(null);
+      toast.error(t("skills.updateFailed"), {
+        description: `${skillName}: ${String(error)}`,
+      });
+    } finally {
+      endWrite();
     }
   };
 
@@ -751,6 +840,45 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       toast.error(t("common.error"), { description: String(error) });
     } finally {
       checkUpdatesLockRef.current = false;
+    }
+  };
+
+  const handleAuditSecurity = async () => {
+    if (
+      isManualAuditing ||
+      checkUpdatesLockRef.current ||
+      writeLockRef.current ||
+      interactionBlocked
+    ) {
+      return;
+    }
+    setIsManualAuditing(true);
+    try {
+      const result = await auditInstalledSkills({ throwOnError: true });
+      const audits = result.data ?? {};
+      const values = Object.values(audits);
+      const blockedCount = values.filter(
+        (item) => item.verdict === "block",
+      ).length;
+      const warnCount = values.filter((item) => item.verdict === "warn").length;
+      if (blockedCount > 0 || warnCount > 0) {
+        toast.warning(
+          t("skills.security.auditSummaryRisk", {
+            high: blockedCount,
+            warn: warnCount,
+          }),
+          { closeButton: true },
+        );
+      } else {
+        toast.success(
+          t("skills.security.auditSummaryClean", { count: values.length }),
+          { closeButton: true },
+        );
+      }
+    } catch (error) {
+      toast.error(t("common.error"), { description: String(error) });
+    } finally {
+      setIsManualAuditing(false);
     }
   };
 
@@ -809,68 +937,121 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
     );
   };
 
+  const runZipInstall = async (
+    filePath: string,
+    allowRisky = false,
+  ): Promise<void> => {
+    let skipped: ZipSkippedSkill[] = [];
+    const { installed, failures } = await installTo(async (firstApp) => {
+      const result = await installFromZipMutation.mutateAsync(
+        allowRisky
+          ? {
+              filePath,
+              currentApp: firstApp,
+              allowRisky: true,
+            }
+          : {
+              filePath,
+              currentApp: firstApp,
+            },
+      );
+      skipped = result.skipped;
+      return result.installed;
+    });
+    if (skipped.length > 0) {
+      // #3749：同名被跳过要说清楚跳过了哪些、被谁占用，不能说成「ZIP 里没有技能」
+      const list = skipped
+        .map((item) =>
+          t("skills.installFromZip.skippedItem", {
+            directory: item.directory,
+            name: item.existingName,
+          }),
+        )
+        .join(listSeparator);
+      toast.warning(
+        installed.length === 0
+          ? t("skills.installFromZip.allSkipped", { count: skipped.length })
+          : t("skills.installFromZip.skippedTitle", {
+              count: skipped.length,
+            }),
+        {
+          description: t("skills.installFromZip.skippedBody", { list }),
+          closeButton: true,
+        },
+      );
+    }
+    if (installed.length === 0) {
+      if (skipped.length === 0) {
+        toast.info(t("skills.installFromZip.noSkillsFound"), {
+          closeButton: true,
+        });
+      }
+    } else if (installed.length === 1) {
+      toast.success(
+        t("skillsPage.toast.installed", {
+          name: installed[0].name,
+          apps: names(targets),
+        }),
+        { closeButton: true },
+      );
+    } else {
+      toast.success(
+        t("skillsPage.toast.installedMany", {
+          count: installed.length,
+          apps: names(targets),
+        }),
+        { closeButton: true },
+      );
+    }
+    reportEnableFailures(failures);
+  };
+
   const handleInstallFromZip = async () => {
     if (!beginWrite()) return;
+    let selectedPath: string | null = null;
     try {
-      const filePath = await skillsApi.openZipFileDialog();
-      if (!filePath) return;
-      let skipped: ZipSkippedSkill[] = [];
-      const { installed, failures } = await installTo(async (firstApp) => {
-        const result = await installFromZipMutation.mutateAsync({
-          filePath,
-          currentApp: firstApp,
-        });
-        skipped = result.skipped;
-        return result.installed;
-      });
-      if (skipped.length > 0) {
-        // #3749：同名被跳过要说清楚跳过了哪些、被谁占用，不能说成「ZIP 里没有技能」
-        const list = skipped
-          .map((item) =>
-            t("skills.installFromZip.skippedItem", {
-              directory: item.directory,
-              name: item.existingName,
-            }),
-          )
-          .join(listSeparator);
-        toast.warning(
-          installed.length === 0
-            ? t("skills.installFromZip.allSkipped", { count: skipped.length })
-            : t("skills.installFromZip.skippedTitle", {
-                count: skipped.length,
-              }),
-          {
-            description: t("skills.installFromZip.skippedBody", { list }),
-            closeButton: true,
-          },
-        );
-      }
-      if (installed.length === 0) {
-        if (skipped.length === 0) {
-          toast.info(t("skills.installFromZip.noSkillsFound"), {
-            closeButton: true,
-          });
-        }
-      } else if (installed.length === 1) {
-        toast.success(
-          t("skillsPage.toast.installed", {
-            name: installed[0].name,
-            apps: names(targets),
-          }),
-          { closeButton: true },
-        );
-      } else {
-        toast.success(
-          t("skillsPage.toast.installedMany", {
-            count: installed.length,
-            apps: names(targets),
-          }),
-          { closeButton: true },
-        );
-      }
-      reportEnableFailures(failures);
+      selectedPath = await skillsApi.openZipFileDialog();
+      if (!selectedPath) return;
+      await runZipInstall(selectedPath, false);
     } catch (error) {
-      toast.error(t("skills.installFailed"), { description: String(error) });
+      const securityRisk = selectedPath
+        ? parseSkillSecurityRiskError(error)
+        : null;
+      if (securityRisk && selectedPath) {
+        setZipRiskPrompt({
+          filePath: selectedPath,
+          skillName: securityRisk.name || selectedPath,
+          audit: securityRisk.audit,
+        });
+        return;
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      const { title, description } = formatSkillError(
+        message,
+        t,
+        "skills.installFailed",
+      );
+      toast.error(title, { description });
+    } finally {
+      endWrite();
+    }
+  };
+
+  const handleConfirmRiskyZipInstall = async () => {
+    if (!zipRiskPrompt || !beginWrite(true)) return;
+    const { filePath } = zipRiskPrompt;
+    try {
+      await runZipInstall(filePath, true);
+      setZipRiskPrompt(null);
+    } catch (error) {
+      setZipRiskPrompt(null);
+      const message = error instanceof Error ? error.message : String(error);
+      const { title, description } = formatSkillError(
+        message,
+        t,
+        "skills.installFailed",
+      );
+      toast.error(title, { description });
     } finally {
       endWrite();
     }
@@ -1016,34 +1197,53 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const loadOk = !isLoading && !isError;
   const selectionActive = selected.size > 0;
 
-  // 统一页头刷新 / 检查更新按钮（对齐 PluginsPage）
+  // 统一页头刷新 / 检查更新 + 安全体检按钮（对齐 PluginsPage）
   const headerRefresh =
     view === "installed" ? (
-      <HoverTip
-        content={
-          lastCheckedText
-            ? t("skillsPage.lastChecked", { when: lastCheckedText })
-            : undefined
-        }
-      >
+      <>
         <Button
           type="button"
           variant="quiet"
           size="regular"
           className="shrink-0"
-          disabled={controlsDisabled || nInstalled === 0}
-          onClick={() => void handleCheckUpdates()}
+          disabled={controlsDisabled || nInstalled === 0 || isManualAuditing}
+          onClick={() => void handleAuditSecurity()}
         >
-          {isCheckingUpdates ? (
+          {isManualAuditing ? (
             <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
-            <RefreshCw className="h-4 w-4" strokeWidth={2} />
+            <ShieldCheck className="h-4 w-4" strokeWidth={2} />
           )}
-          {isCheckingUpdates
-            ? t("skills.checkingUpdates")
-            : t("skills.checkUpdates")}
+          {isManualAuditing
+            ? t("skills.security.auditing")
+            : t("skills.security.auditButton")}
         </Button>
-      </HoverTip>
+        <HoverTip
+          content={
+            lastCheckedText
+              ? t("skillsPage.lastChecked", { when: lastCheckedText })
+              : undefined
+          }
+        >
+          <Button
+            type="button"
+            variant="quiet"
+            size="regular"
+            className="shrink-0"
+            disabled={controlsDisabled || nInstalled === 0}
+            onClick={() => void handleCheckUpdates()}
+          >
+            {isCheckingUpdates ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <RefreshCw className="h-4 w-4" strokeWidth={2} />
+            )}
+            {isCheckingUpdates
+              ? t("skills.checkingUpdates")
+              : t("skills.checkUpdates")}
+          </Button>
+        </HoverTip>
+      </>
     ) : view === "repos" ? (
       <Button
         type="button"
@@ -1198,6 +1398,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   // ─── 渲染：已安装段 ─────────────────────────────────────────────────
   const statusLabel = (value: StatusFilter) => {
     if (value === "updates") return t("skillsPage.filter.updates");
+    if (value === "risky") return t("skillsPage.filter.risky");
     if (value === "none") return t("skillsPage.filter.none");
     if (value.startsWith("app:"))
       return t("skillsPage.filter.inApp", {
@@ -1427,10 +1628,19 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     appIds={appIds}
                     checked={selected.has(skill.id)}
                     hasUpdate={Boolean(updatesMap[skill.id])}
+                    securityAudit={securityAudits?.[skill.id]}
+                    onInspectSecurity={() => {
+                      const audit = securityAudits?.[skill.id];
+                      if (audit) {
+                        setSecurityReport({ skill, audit });
+                      }
+                    }}
                     missing={missingIdSet.has(skill.id)}
                     isUpdating={
                       updateSkillMutation.isPending &&
-                      updateSkillMutation.variables === skill.id
+                      (typeof updateSkillMutation.variables === "string"
+                        ? updateSkillMutation.variables
+                        : updateSkillMutation.variables?.id) === skill.id
                     }
                     highlighted={highlightId === skill.id}
                     onHighlightDone={() => setHighlightId(null)}
@@ -1573,14 +1783,15 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               />
               <InstalledFilterMenu
                 active={filtersActive}
-                statusItems={(["all", "updates", "none"] as StatusFilter[]).map(
-                  (value) => ({
-                    key: value,
-                    label: statusLabel(value),
-                    checked: statusFilter === value,
-                    onSelect: () => setStatusFilter(value),
-                  }),
-                )}
+                statusItems={(
+                  ["all", "updates", "risky", "none"] as StatusFilter[]
+                ).map((value) => ({
+                  key: value,
+                  label: statusLabel(value),
+                  count: value === "risky" && nRisky > 0 ? nRisky : undefined,
+                  checked: statusFilter === value,
+                  onSelect: () => setStatusFilter(value),
+                }))}
                 sourceItems={[
                   {
                     key: "all",
@@ -2011,6 +2222,70 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
 
       <SkillsStorageSheet open={storageOpen} onOpenChange={setStorageOpen} />
 
+      <SkillSecurityDialog
+        open={securityReport !== null}
+        mode="report"
+        skillName={securityReport?.skill.name ?? ""}
+        audit={securityReport?.audit ?? null}
+        sourceLabel={
+          securityReport
+            ? securityReport.skill.repoOwner && securityReport.skill.repoName
+              ? `${securityReport.skill.repoOwner}/${securityReport.skill.repoName}`
+              : t("skillsPage.source.local")
+            : undefined
+        }
+        directory={securityReport?.skill.directory}
+        enabledApps={
+          securityReport
+            ? APP_IDS_WITH.skills
+                .filter((app) => securityReport.skill.apps[app])
+                .map((app) => APP_DISPLAY_NAME[app])
+            : undefined
+        }
+        onOpenSource={
+          securityReport &&
+          (securityReport.skill.readmeUrl ||
+            (securityReport.skill.repoOwner && securityReport.skill.repoName))
+            ? () => void openDocs(securityReport.skill)
+            : undefined
+        }
+        onOpenDir={
+          securityReport
+            ? () => void openDirectory(securityReport.skill)
+            : undefined
+        }
+        onUninstall={
+          securityReport
+            ? () => {
+                const targetId = securityReport.skill.id;
+                setSecurityReport(null);
+                askUninstall([targetId]);
+              }
+            : undefined
+        }
+        onClose={() => setSecurityReport(null)}
+      />
+
+      <SkillSecurityDialog
+        open={zipRiskPrompt !== null}
+        mode="confirm"
+        skillName={zipRiskPrompt?.skillName ?? ""}
+        audit={zipRiskPrompt?.audit ?? null}
+        pending={writePending || installFromZipMutation.isPending}
+        onConfirm={() => void handleConfirmRiskyZipInstall()}
+        onClose={() => setZipRiskPrompt(null)}
+      />
+
+      <SkillSecurityDialog
+        open={updateRiskPrompt !== null}
+        mode="confirm"
+        skillName={updateRiskPrompt?.skillName ?? ""}
+        audit={updateRiskPrompt?.audit ?? null}
+        pending={writePending || updateSkillMutation.isPending}
+        onConfirm={() => void handleConfirmRiskyUpdate()}
+        onClose={() => setUpdateRiskPrompt(null)}
+      />
+
       {repoManagerOpen && (
         <RepoManagerContainer onClose={() => setRepoManagerOpen(false)} />
       )}
@@ -2027,6 +2302,8 @@ interface InstalledRowProps {
   appIds: AppId[];
   checked: boolean;
   hasUpdate: boolean;
+  securityAudit?: SkillSecurityAuditResult;
+  onInspectSecurity: () => void;
   isUpdating: boolean;
   highlighted: boolean;
   /** 闪烁结束后清掉，下次跳到同一行还能再闪 */
@@ -2053,6 +2330,8 @@ function InstalledRow({
   appIds,
   checked,
   hasUpdate,
+  securityAudit,
+  onInspectSecurity,
   missing,
   isUpdating,
   highlighted,
@@ -2154,6 +2433,37 @@ function InstalledRow({
                     <ArrowUpCircle className="h-3 w-3" strokeWidth={2} />
                   )}
                   {t("skills.updateAvailable")}
+                </button>
+              </HoverTip>
+            )}
+            {securityAudit && securityAudit.verdict !== "pass" && (
+              <HoverTip content={t("skills.security.badgeTooltip")}>
+                <button
+                  type="button"
+                  aria-label={t("skills.security.badgeAria", {
+                    name: skill.name,
+                    count: securityAudit.findings.length,
+                  })}
+                  onClick={onInspectSecurity}
+                  className={cn(
+                    "inline-flex h-[18px] shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full border border-transparent px-1.5 text-badge font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    securityAudit.verdict === "block"
+                      ? "bg-danger-soft text-danger-text hover:border-danger"
+                      : "bg-warning-soft text-warning-text hover:border-warning",
+                  )}
+                >
+                  {securityAudit.verdict === "block" ? (
+                    <ShieldAlert className="h-3 w-3" strokeWidth={2} />
+                  ) : (
+                    <AlertTriangle className="h-3 w-3" strokeWidth={2} />
+                  )}
+                  {securityAudit.verdict === "block"
+                    ? t("skills.security.badgeHigh", {
+                        count: securityAudit.findings.length,
+                      })
+                    : t("skills.security.badgeWarn", {
+                        count: securityAudit.findings.length,
+                      })}
                 </button>
               </HoverTip>
             )}

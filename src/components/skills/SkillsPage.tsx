@@ -39,11 +39,14 @@ import type {
   InstalledSkill,
   SkillRepo,
   SkillRepoFailure,
+  SkillSecurityAuditResult,
 } from "@/lib/api/skills";
 import {
   formatSkillError,
+  parseSkillSecurityRiskError,
   skillErrorReason,
 } from "@/lib/errors/skillErrorParser";
+import { SkillSecurityDialog } from "./SkillSecurityDialog";
 import { cn } from "@/lib/utils";
 import { MatrixSearch } from "@/components/mcp/AppMatrix";
 import { CHECKBOX_CLASS } from "@/components/mcp/formBits";
@@ -223,6 +226,11 @@ export function SkillsPage({
   const [skillsShQuery, setSkillsShQuery] = useState("");
   const [installing, setInstalling] = useState<Set<string>>(new Set());
   const [failed, setFailed] = useState<Record<string, string>>({});
+  const [riskPrompt, setRiskPrompt] = useState<{
+    row: DiscoverRow;
+    skillName: string;
+    audit: SkillSecurityAuditResult;
+  } | null>(null);
 
   const {
     data: discoverable,
@@ -468,7 +476,7 @@ export function SkillsPage({
   const names = (apps: AppId[]) =>
     apps.map((app) => APP_DISPLAY_NAME[app]).join(t("mcpPage.listSeparator"));
 
-  const handleInstall = async (row: DiscoverRow) => {
+  const handleInstall = async (row: DiscoverRow, allowRisky = false) => {
     if (installing.has(row.key)) return;
     setInstalling((prev) => new Set(prev).add(row.key));
     setFailed((prev) => {
@@ -478,11 +486,20 @@ export function SkillsPage({
     });
     try {
       const { failures } = await installTo(async (firstApp) => [
-        await installMutation.mutateAsync({
-          skill: row.skill,
-          currentApp: firstApp,
-        }),
+        await installMutation.mutateAsync(
+          allowRisky
+            ? {
+                skill: row.skill,
+                currentApp: firstApp,
+                allowRisky: true,
+              }
+            : {
+                skill: row.skill,
+                currentApp: firstApp,
+              },
+        ),
       ]);
+      setRiskPrompt(null);
       toast.success(
         t("skillsPage.toast.installed", {
           name: row.name,
@@ -500,6 +517,18 @@ export function SkillsPage({
         );
       }
     } catch (error) {
+      const securityRisk = !allowRisky
+        ? parseSkillSecurityRiskError(error)
+        : null;
+      if (securityRisk) {
+        setRiskPrompt({
+          row,
+          skillName: securityRisk.name || row.name,
+          audit: securityRisk.audit,
+        });
+        return;
+      }
+      setRiskPrompt(null);
       const message = error instanceof Error ? error.message : String(error);
       const { title, description } = formatSkillError(
         message,
@@ -969,6 +998,18 @@ export function SkillsPage({
           </div>
         )}
       </div>
+
+      <SkillSecurityDialog
+        open={riskPrompt !== null}
+        mode="confirm"
+        skillName={riskPrompt?.skillName ?? ""}
+        audit={riskPrompt?.audit ?? null}
+        pending={riskPrompt ? installing.has(riskPrompt.row.key) : false}
+        onConfirm={() => {
+          if (riskPrompt) void handleInstall(riskPrompt.row, true);
+        }}
+        onClose={() => setRiskPrompt(null)}
+      />
     </div>
   );
 }

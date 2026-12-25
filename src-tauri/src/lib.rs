@@ -1838,6 +1838,7 @@ pub fn run() {
             commands::get_skill_backups,
             commands::delete_skill_backup,
             commands::install_skill_unified,
+            commands::audit_installed_skills,
             commands::uninstall_skill_unified,
             commands::get_missing_skills,
             commands::remove_missing_skills,

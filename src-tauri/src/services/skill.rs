@@ -27,10 +27,15 @@ mod backup;
 mod discovery;
 mod download;
 mod repo;
+pub mod security;
 mod skills_sh;
 mod sync;
 mod update;
 mod zip_install;
+
+#[cfg(test)]
+use security::SKILL_SECURITY_RISK_CODE;
+pub use security::{SecurityVerdict, SkillSecurityAuditResult};
 
 // ========== Skills state coordination ==========
 
@@ -979,17 +984,82 @@ impl SkillService {
         Ok(None)
     }
 
+    /// 安装前静态安全闸门：高危（Block）且未显式允许时拦截安装并返回结构化错误 JSON
+    pub(super) fn enforce_install_security(
+        source_dir: &Path,
+        skill_name: &str,
+        allow_risky: bool,
+    ) -> Result<()> {
+        if allow_risky {
+            return Ok(());
+        }
+        let audit = security::audit_skill_directory(source_dir)?;
+        if audit.verdict == SecurityVerdict::Block {
+            return Err(anyhow!(security::format_skill_security_error(
+                skill_name, &audit
+            )));
+        }
+        Ok(())
+    }
+
+    /// 扫描当前 SSOT 目录下所有已安装 Skill 的静态安全状态（按 skill.id 映射）
+    pub fn audit_installed(
+        db: &Arc<Database>,
+    ) -> Result<HashMap<String, SkillSecurityAuditResult>> {
+        let _state_guard = skill_state_read_guard();
+        let ssot_dir = Self::get_ssot_dir()?;
+        Self::audit_installed_in(&ssot_dir, db)
+    }
+
+    pub(super) fn audit_installed_in(
+        ssot_dir: &Path,
+        db: &Arc<Database>,
+    ) -> Result<HashMap<String, SkillSecurityAuditResult>> {
+        let skills = db.get_all_installed_skills()?;
+        let mut results = HashMap::new();
+        for skill in skills.into_values() {
+            let Ok(valid_dir) = Self::require_valid_directory(&skill.directory) else {
+                continue;
+            };
+            let skill_dir = ssot_dir.join(valid_dir);
+            if !skill_dir.is_dir() {
+                continue;
+            }
+            match security::audit_skill_directory(&skill_dir) {
+                Ok(audit) => {
+                    results.insert(skill.id, audit);
+                }
+                Err(err) => {
+                    log::warn!("Failed to security-audit skill {}: {err}", skill.id);
+                }
+            }
+        }
+        Ok(results)
+    }
+
     /// 安装 Skill
     ///
     /// 流程：
-    /// 1. 下载到 SSOT 目录
-    /// 2. 保存到数据库
+    /// 1. 下载到临时目录并做静态安全体检
+    /// 2. 复制到 SSOT 目录并保存到数据库
     /// 3. 同步到启用的应用目录
     pub async fn install(
         &self,
         db: &Arc<Database>,
         skill: &DiscoverableSkill,
         current_app: &AppType,
+    ) -> Result<InstalledSkill> {
+        self.install_with_options(db, skill, current_app, false)
+            .await
+    }
+
+    /// 安装 Skill（支持用户确认后显式 `allow_risky = true` 放行）
+    pub async fn install_with_options(
+        &self,
+        db: &Arc<Database>,
+        skill: &DiscoverableSkill,
+        current_app: &AppType,
+        allow_risky: bool,
     ) -> Result<InstalledSkill> {
         let ssot_dir = Self::get_ssot_dir()?;
 
@@ -1046,39 +1116,9 @@ impl SkillService {
             let temp_dir = temp_guard.path();
             repo_branch = used_branch;
 
-            // 复制到 SSOT
-            let source =
-                Self::resolve_skill_source_dir(temp_dir, &skill.directory).ok_or_else(|| {
-                    let missing = temp_dir.join(&source_rel).display().to_string();
-                    anyhow!(format_skill_error(
-                        "SKILL_DIR_NOT_FOUND",
-                        &[("path", &missing)],
-                        Some("checkRepoUrl"),
-                    ))
-                })?;
-
-            let canonical_temp = temp_dir
-                .canonicalize()
-                .unwrap_or_else(|_| temp_dir.to_path_buf());
-            let canonical_source = source.canonicalize().map_err(|_| {
-                anyhow!(format_skill_error(
-                    "SKILL_DIR_NOT_FOUND",
-                    &[("path", &source.display().to_string())],
-                    Some("checkRepoUrl"),
-                ))
-            })?;
-            if !canonical_source.starts_with(&canonical_temp) || !canonical_source.is_dir() {
-                return Err(anyhow!(format_skill_error(
-                    "INVALID_SKILL_DIRECTORY",
-                    &[("directory", &skill.directory)],
-                    Some("checkZipContent"),
-                )));
-            }
-
-            // 用真实解析出的源目录推导文档路径——skills.sh 的 directory 只是
-            // skillId（末级目录名），嵌套目录场景直接拼接会丢路径、链接 404（#6111）
-            resolved_doc_path = Self::doc_path_for_source(&canonical_temp, &canonical_source);
-
+            let (canonical_source, doc_path) =
+                Self::prepare_downloaded_skill_source(temp_dir, &source_rel, skill, allow_risky)?;
+            resolved_doc_path = doc_path;
             downloaded_source = Some((temp_guard, canonical_source));
 
             // 使用实际下载成功的分支，避免 readme_url / repo_branch 与真实分支不一致。
@@ -1093,6 +1133,76 @@ impl SkillService {
             }
         }
 
+        self.finalize_install(
+            db,
+            skill,
+            current_app,
+            &install_name,
+            &dest,
+            repo_branch,
+            resolved_doc_path,
+            downloaded_source
+                .as_ref()
+                .map(|(_, source)| source.as_path()),
+        )
+    }
+
+    /// 校验解压后的仓库技能目录并执行安装前静态安全闸门
+    pub(super) fn prepare_downloaded_skill_source(
+        temp_dir: &Path,
+        source_rel: &Path,
+        skill: &DiscoverableSkill,
+        allow_risky: bool,
+    ) -> Result<(PathBuf, Option<String>)> {
+        let source =
+            Self::resolve_skill_source_dir(temp_dir, &skill.directory).ok_or_else(|| {
+                let missing = temp_dir.join(source_rel).display().to_string();
+                anyhow!(format_skill_error(
+                    "SKILL_DIR_NOT_FOUND",
+                    &[("path", &missing)],
+                    Some("checkRepoUrl"),
+                ))
+            })?;
+
+        let canonical_temp = temp_dir
+            .canonicalize()
+            .unwrap_or_else(|_| temp_dir.to_path_buf());
+        let canonical_source = source.canonicalize().map_err(|_| {
+            anyhow!(format_skill_error(
+                "SKILL_DIR_NOT_FOUND",
+                &[("path", &source.display().to_string())],
+                Some("checkRepoUrl"),
+            ))
+        })?;
+        if !canonical_source.starts_with(&canonical_temp) || !canonical_source.is_dir() {
+            return Err(anyhow!(format_skill_error(
+                "INVALID_SKILL_DIRECTORY",
+                &[("directory", &skill.directory)],
+                Some("checkZipContent"),
+            )));
+        }
+
+        // 在复制到 SSOT 之前执行静态安全体检；高危且未确认时中止安装
+        Self::enforce_install_security(&canonical_source, &skill.name, allow_risky)?;
+
+        // 用真实解析出的源目录推导文档路径——skills.sh 的 directory 只是
+        // skillId（末级目录名），嵌套目录场景直接拼接会丢路径、链接 404（#6111）
+        let resolved_doc_path = Self::doc_path_for_source(&canonical_temp, &canonical_source);
+        Ok((canonical_source, resolved_doc_path))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn finalize_install(
+        &self,
+        db: &Arc<Database>,
+        skill: &DiscoverableSkill,
+        current_app: &AppType,
+        install_name: &str,
+        dest: &Path,
+        repo_branch: String,
+        resolved_doc_path: Option<String>,
+        downloaded_source: Option<&Path>,
+    ) -> Result<InstalledSkill> {
         let doc_path = Self::choose_doc_path(
             resolved_doc_path,
             skill.readme_url.as_deref(),
@@ -1113,23 +1223,21 @@ impl SkillService {
         // Re-check after the network download: another install/uninstall may have
         // completed while the lock was intentionally released around `.await`.
         let _state_guard = skill_state_write_guard();
-        if let Some(existing) = Self::reuse_existing_install(db, skill, &install_name, current_app)?
+        if let Some(existing) = Self::reuse_existing_install(db, skill, install_name, current_app)?
         {
             return Ok(existing);
         }
 
         if !dest.exists() {
             let source = downloaded_source
-                .as_ref()
-                .map(|(_, source)| source)
                 .ok_or_else(|| anyhow!("Skill directory changed during install; please retry"))?;
-            Self::preflight_install_destination(source, &install_name, current_app)?;
-            Self::copy_dir_recursive(source, &dest)?;
+            Self::preflight_install_destination(source, install_name, current_app)?;
+            Self::copy_dir_recursive(source, dest)?;
         }
 
         // 创建 InstalledSkill 记录
         // 计算内容哈希
-        let content_hash = Self::compute_dir_hash(&dest).map(Some).unwrap_or_else(|e| {
+        let content_hash = Self::compute_dir_hash(dest).map(Some).unwrap_or_else(|e| {
             log::warn!("Failed to compute content hash for {}: {e}", install_name);
             None
         });
@@ -1142,7 +1250,7 @@ impl SkillService {
             } else {
                 Some(skill.description.clone())
             },
-            directory: install_name.clone(),
+            directory: install_name.to_string(),
             repo_host: Some(skill.repo_host.clone()),
             repo_owner: Some(skill.repo_owner.clone()),
             repo_name: Some(skill.repo_name.clone()),

@@ -16,6 +16,7 @@ import {
   type ImportSkillSelection,
   type InstalledSkill,
   type SkillDiscoveryResult,
+  type SkillSecurityAuditResult,
   type SkillUpdateCheckResult,
   type SkillUpdateInfo,
 } from "@/lib/api/skills";
@@ -264,10 +265,12 @@ export function useInstallSkill() {
     mutationFn: ({
       skill,
       currentApp,
+      allowRisky,
     }: {
       skill: DiscoverableSkill;
       currentApp: AppId;
-    }) => skillsApi.installUnified(skill, currentApp),
+      allowRisky?: boolean;
+    }) => skillsApi.installUnified(skill, currentApp, allowRisky),
     onSuccess: (installedSkill) => {
       queryClient.setQueryData<InstalledSkill[]>(
         ["skills", "installed"],
@@ -276,11 +279,15 @@ export function useInstallSkill() {
     },
     // The backend can persist the installation before live-config sync fails.
     // Always refresh the authoritative list, including rejected mutations.
-    onSettled: () =>
-      Promise.all([
+    onSettled: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ["skills", "securityAudit"],
+      });
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
         queryClient.invalidateQueries({ queryKey: ["skills", "unmanaged"] }),
-      ]),
+      ]);
+    },
   });
 }
 
@@ -316,11 +323,15 @@ export function useUninstallSkill() {
     // Uninstall creates a backup before removing SSOT/DB state. It may reject
     // after that backup exists, and best-effort app cleanup can also leave an
     // unmanaged copy after a successful uninstall.
-    onSettled: () =>
-      Promise.all([
+    onSettled: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ["skills", "securityAudit"],
+      });
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: ["skills", "backups"] }),
         queryClient.invalidateQueries({ queryKey: ["skills", "unmanaged"] }),
-      ]),
+      ]);
+    },
   });
 }
 
@@ -383,11 +394,15 @@ export function useRestoreSkillBackup() {
       backupId: string;
       currentApp: AppId;
     }) => skillsApi.restoreBackup(backupId, currentApp),
-    onSettled: () =>
-      Promise.all([
+    onSettled: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ["skills", "securityAudit"],
+      });
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
         queryClient.invalidateQueries({ queryKey: ["skills", "backups"] }),
-      ]),
+      ]);
+    },
   });
 }
 
@@ -513,6 +528,9 @@ export function useImportSkillsFromApps() {
       discoverGeneration += 1;
       void queryClient.invalidateQueries({
         queryKey: ["skills", "discoverable"],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["skills", "securityAudit"],
       });
       return Promise.all([
         queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
@@ -664,10 +682,12 @@ export function useInstallSkillsFromZip() {
     mutationFn: ({
       filePath,
       currentApp,
+      allowRisky,
     }: {
       filePath: string;
       currentApp: AppId;
-    }) => skillsApi.installFromZip(filePath, currentApp),
+      allowRisky?: boolean;
+    }) => skillsApi.installFromZip(filePath, currentApp, allowRisky),
     onSuccess: (result) => {
       queryClient.setQueryData<InstalledSkill[]>(
         ["skills", "installed"],
@@ -676,11 +696,15 @@ export function useInstallSkillsFromZip() {
     },
     // A ZIP can install multiple Skills before a later item or config sync
     // fails, so refresh even when the mutation rejects.
-    onSettled: () =>
-      Promise.all([
+    onSettled: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ["skills", "securityAudit"],
+      });
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
         queryClient.invalidateQueries({ queryKey: ["skills", "unmanaged"] }),
-      ]),
+      ]);
+    },
   });
 }
 
@@ -704,7 +728,10 @@ export function useCheckSkillUpdates() {
 export function useUpdateSkill() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => skillsApi.updateSkill(id),
+    mutationFn: (input: string | { id: string; allowRisky?: boolean }) =>
+      typeof input === "string"
+        ? skillsApi.updateSkill(input)
+        : skillsApi.updateSkill(input.id, input.allowRisky),
     onSuccess: (updatedSkill) => {
       queryClient.setQueryData<InstalledSkill[]>(
         ["skills", "installed"],
@@ -729,13 +756,17 @@ export function useUpdateSkill() {
     // Updating creates an uninstall-style backup before replacing SSOT files;
     // refresh even when replacement or persistence fails later.
     // 更新会重新下载文件，原来缺文件的不再缺。
-    onSettled: () =>
-      Promise.all([
+    onSettled: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ["skills", "securityAudit"],
+      });
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: ["skills", "backups"] }),
         queryClient.invalidateQueries({
           queryKey: ["skills", "installed", "missing"],
         }),
-      ]),
+      ]);
+    },
   });
 }
 
@@ -755,6 +786,23 @@ export function useSearchSkillsSh(query: string, limit: number) {
   });
 }
 
+/**
+ * 已安装 Skills 的本地静态安全体检。
+ *
+ * - 传 `{ enabled: true }`（Skills 面板挂载时）会在后台静默扫描一次，不弹 toast、不阻塞交互；
+ *   安装 / ZIP 导入 / 更新 / 导入 / 恢复完成后自动失效重扫，及时点亮风险徽章。
+ * - 手动点击「安全体检」按钮时主动 refetch 并弹出汇总提示。
+ */
+export function useAuditInstalledSkills(options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: ["skills", "securityAudit"],
+    queryFn: () => skillsApi.auditInstalled(),
+    enabled: options?.enabled ?? false,
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
 // ========== 辅助类型 ==========
 
 export type {
@@ -762,6 +810,7 @@ export type {
   DiscoverableSkill,
   ImportSkillSelection,
   SkillBackupEntry,
+  SkillSecurityAuditResult,
   SkillUpdateInfo,
   AppId,
 };

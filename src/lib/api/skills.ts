@@ -201,6 +201,32 @@ export interface SkillRepo {
   enabled: boolean;
 }
 
+/** Skill 静态安全体检结论 */
+export type SecurityVerdict = "pass" | "warn" | "block";
+
+/** Skill 静态安全风险级别 */
+export type SecuritySeverity = "info" | "low" | "medium" | "high" | "critical";
+
+/** 单条安全命中项 */
+export interface SkillSecurityFinding {
+  severity: SecuritySeverity;
+  ruleId: string;
+  file: string;
+  line: number;
+  message: string;
+  snippet?: string;
+}
+
+/** 单个 Skill 的静态安全体检结果 */
+export interface SkillSecurityAuditResult {
+  verdict: SecurityVerdict;
+  score: number;
+  findings: SkillSecurityFinding[];
+  scannedFiles: number;
+  scriptCount: number;
+  externalDomains: string[];
+}
+
 // ========== API ==========
 
 export const skillsApi = {
@@ -230,8 +256,18 @@ export const skillsApi = {
   async installUnified(
     skill: DiscoverableSkill,
     currentApp: AppId,
+    allowRisky?: boolean,
   ): Promise<InstalledSkill> {
-    return await invoke("install_skill_unified", { skill, currentApp });
+    return await invoke("install_skill_unified", {
+      skill,
+      currentApp,
+      ...(allowRisky ? { allowRisky: true } : {}),
+    });
+  },
+
+  /** 扫描所有已安装 Skills 的静态安全状态（只读） */
+  async auditInstalled(): Promise<Record<string, SkillSecurityAuditResult>> {
+    return await invoke("audit_installed_skills");
   },
 
   /** 卸载 Skill（统一卸载） */
@@ -301,8 +337,11 @@ export const skillsApi = {
   },
 
   /** 更新单个 Skill */
-  async updateSkill(id: string): Promise<InstalledSkill> {
-    return await invoke("update_skill", { id });
+  async updateSkill(id: string, allowRisky?: boolean): Promise<InstalledSkill> {
+    return await invoke("update_skill", {
+      id,
+      ...(allowRisky ? { allowRisky: true } : {}),
+    });
   },
 
   /** 迁移 Skill 存储位置 */
@@ -380,7 +419,12 @@ export const skillsApi = {
   async installFromZip(
     filePath: string,
     currentApp: AppId,
+    allowRisky?: boolean,
   ): Promise<ZipInstallResult> {
-    return await invoke("install_skills_from_zip", { filePath, currentApp });
+    return await invoke("install_skills_from_zip", {
+      filePath,
+      currentApp,
+      ...(allowRisky ? { allowRisky: true } : {}),
+    });
   },
 };

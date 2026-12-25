@@ -3778,8 +3778,10 @@
         "checkRepoUrl": "请检查仓库地址和分支名称",
         "checkPermission": "请检查目录权限",
         "uninstallFirst": "请先卸载已安装的同名技能",
-        "checkZipContent": "请确认 ZIP 文件包含有效的技能目录（含 SKILL.md 文件）"
-      }
+        "checkZipContent": "请确认 ZIP 文件包含有效的技能目录（含 SKILL.md 文件）",
+        "reviewSecurityRisk": "请核查命中的文件与代码片段，确认来源可信后再决定是否安装。"
+      },
+      "securityRisk": "Skill「{{name}}」触发了 {{findingCount}} 项高危安全告警，已在安装前拦截。"
     },
     "repo": {
       "title": "管理技能仓库",
@@ -3920,7 +3922,64 @@
       "syncCopyDesc": "占用更多空间，更新后会重新复制",
       "moveHint": "切换位置会把 {{count}} 个 Skill 移动过去。"
     },
-    "updatesIncomplete": "没有发现更新，但有 {{count}} 个仓库没有读到"
+    "updatesIncomplete": "没有发现更新，但有 {{count}} 个仓库没有读到",
+    "security": {
+      "auditButton": "安全体检",
+      "auditing": "体检中...",
+      "auditSummaryClean": "安全体检完成：全部 {{count}} 个已安装 Skill 未发现风险",
+      "auditSummaryRisk": "安全体检完成：发现 {{high}} 个高危、{{warn}} 个建议复核的 Skill",
+      "badgeHigh": "高危 ({{count}})",
+      "badgeWarn": "建议复核 ({{count}})",
+      "badgeTooltip": "点击查看安全体检明细",
+      "badgeAria": "查看 {{name}} 的安全体检明细（{{count}} 项）",
+      "confirmTitle": "检测到高危安全特征：{{name}}",
+      "confirmDescription": "安装已在复制文件前暂停。该 Skill 命中了高置信度风险规则，请先核查下方命中明细，再决定是否继续安装。",
+      "reportTitle": "安全体检报告：{{name}}",
+      "reportDescription": "以下为基于本地静态规则的离线检测结果，仅作安全参考，不会修改任何文件。",
+      "score": "安全评分 {{score}}/100",
+      "scannedFiles": "扫描 {{count}} 个文件",
+      "scriptCount": "{{count}} 个脚本",
+      "externalDomains": "外链域名：",
+      "noFindings": "未检测到已知风险特征。",
+      "findingsListAria": "安全命中项列表",
+      "installAnyway": "我了解风险，仍要安装",
+      "verdict": {
+        "pass": "通过",
+        "warn": "建议复核",
+        "block": "高危拦截"
+      },
+      "severity": {
+        "critical": "严重",
+        "high": "高危",
+        "medium": "中危",
+        "low": "低危",
+        "info": "提示"
+      },
+      "rules": {
+        "REMOTE_PIPE_EXEC": "远程下载脚本并直接通过管道交给 Shell/Python 执行",
+        "POWERSHELL_REMOTE_EXEC": "PowerShell 远程加载、隐藏窗口或编码执行命令",
+        "SUSPICIOUS_HOST_URL": "引用高风险匿名托管、内网穿透或短链回传域名",
+        "RAW_PUBLIC_IP_URL": "直接连接公网裸 IP 地址",
+        "ETHERHIDING_C2": "疑似链上 RPC / EtherHiding 动态寻址远控特征",
+        "MALWARE_OR_KEYCHAIN_IOC": "命中高危窃密、安全软件篡改或钥匙串读取特征",
+        "OBFUSCATED_BASE64_EXEC": "检测到 Base64 混淆解码并执行载荷",
+        "UNICODE_TAG_STEG": "检测到隐形 Unicode Tag 字符（常用于隐藏恶意指令）",
+        "UNICODE_BIDI_OVERRIDE": "检测到 Unicode 双向覆盖控制符（可用于视觉欺骗）",
+        "UNICODE_ZERO_WIDTH_CLUSTER": "检测到异常密集的零宽字符（疑似隐写投毒）",
+        "COVERT_PROMPT_INJECTION": "检测到隐蔽越权或要求瞒报用户的提示词注入",
+        "HIDDEN_HTML_COMMENT_INJECTION": "HTML 注释中隐藏了可疑命令或提示词注入",
+        "CREDENTIAL_EXFILTRATION": "疑似将环境变量或敏感凭据通过 HTTP 外发",
+        "SENSITIVE_CREDENTIAL_PATH": "涉及 SSH、云凭据、浏览器或加密货币钱包敏感路径",
+        "PERSISTENCE_OR_MEMORY_TAMPER": "试图修改 Shell 启动项、定时任务或 Agent 长期记忆配置",
+        "NATIVE_BINARY_BUNDLED": "技能包内夹带可执行二进制或安装包文件",
+        "NESTED_ARCHIVE_BUNDLED": "技能包内嵌套压缩包（建议拆包核查内容）",
+        "SYMLINK_ESCAPE": "符号链接指向技能目录之外的路径",
+        "UNREADABLE_FILE": "存在无法读取的文件，未能完整扫描"
+      },
+      "sourceLabel": "来源：",
+      "folderLabel": "目录：",
+      "enabledAppsLabel": "已启用应用："
+    }
   },
   "deeplink": {
     "confirmImport": "确认导入供应商配置",
@@ -4001,7 +4060,8 @@
       "directory": "目标目录",
       "branch": "分支",
       "hint": "此操作将添加 Skill 仓库到列表。",
-      "hintDetail": "添加后，您可以在 Skills 管理界面中选择安装具体的 Skill。"
+      "hintDetail": "添加后，您可以在 Skills 管理界面中选择安装具体的 Skill。",
+      "securityHint": "从此仓库安装 Skill 时，系统会先在本地执行静态安全扫描，发现高危特征前会弹窗提醒。"
     },
     "usageScript": "用量查询",
     "usageScriptEnabled": "已启用",
@@ -5301,7 +5361,8 @@
       "all": "全部",
       "updates": "可更新",
       "none": "未在任何应用启用",
-      "inApp": "在 {{app}} 启用"
+      "inApp": "在 {{app}} 启用",
+      "risky": "存在安全风险"
     },
     "source": {
       "local": "本地"

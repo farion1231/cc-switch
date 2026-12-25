@@ -3691,8 +3691,10 @@
         "checkRepoUrl": "Lütfen depo URL'sini ve şube adını kontrol edin",
         "checkPermission": "Lütfen dizin izinlerini kontrol edin",
         "uninstallFirst": "Lütfen önce aynı ada sahip mevcut beceriyi kaldırın",
-        "checkZipContent": "Lütfen ZIP dosyasının geçerli beceri dizinleri içerdiğini doğrulayın (SKILL.md dosyalarıyla birlikte)"
-      }
+        "checkZipContent": "Lütfen ZIP dosyasının geçerli beceri dizinleri içerdiğini doğrulayın (SKILL.md dosyalarıyla birlikte)",
+        "reviewSecurityRisk": "Kuruluma karar vermeden önce işaretlenen dosyaları ve kod parçalarını inceleyin."
+      },
+      "securityRisk": "\"{{name}}\" becerisi {{findingCount}} yüksek riskli güvenlik uyarısı tetikledi ve kurulum öncesi durduruldu."
     },
     "repo": {
       "title": "Beceri Depolarını Yönet",
@@ -3833,7 +3835,64 @@
       "syncCopyDesc": "Daha fazla disk alanı kullanır; her güncellemeden sonra tekrar kopyalandı",
       "moveHint": "Geçiş, {{count}} Becerilerini yeni konuma taşır."
     },
-    "updatesIncomplete": "Güncelleme bulunamadı ancak {{count}} depoları okunamadı"
+    "updatesIncomplete": "Güncelleme bulunamadı ancak {{count}} depoları okunamadı",
+    "security": {
+      "auditButton": "Güvenlik Denetimi",
+      "auditing": "Denetleniyor...",
+      "auditSummaryClean": "Güvenlik denetimi tamamlandı: Kurulu {{count}} Skill sorunsuz geçti.",
+      "auditSummaryRisk": "Güvenlik denetimi tamamlandı: {{high}} yüksek riskli, {{warn}} inceleme önerilen Skill bulundu.",
+      "badgeHigh": "Yüksek Risk ({{count}})",
+      "badgeWarn": "İncele ({{count}})",
+      "badgeTooltip": "Güvenlik denetimi ayrıntılarını görmek için tıklayın",
+      "badgeAria": "{{name}} güvenlik denetimi ayrıntılarını görüntüle ({{count}} bulgu)",
+      "confirmTitle": "Güvenlik Riski Algılandı: {{name}}",
+      "confirmDescription": "Dosyalar kopyalanmadan önce kurulum duraklatıldı. Devam etmeden önce aşağıdaki kuralları ve kod parçalarını inceleyin.",
+      "reportTitle": "Güvenlik Denetimi Raporu: {{name}}",
+      "reportDescription": "Bu kurulu Skill için çevrimdışı yerel statik analiz sonuçları. Hiçbir dosya değiştirilmedi.",
+      "score": "Güven puanı {{score}}/100",
+      "scannedFiles": "{{count}} dosya tarandı",
+      "scriptCount": "{{count}} betik",
+      "externalDomains": "Harici alan adları:",
+      "noFindings": "Bilinen bir güvenlik riski algılanmadı.",
+      "findingsListAria": "Güvenlik bulguları listesi",
+      "installAnyway": "Riski Anlıyorum, Yine de Kur",
+      "verdict": {
+        "pass": "Temiz",
+        "warn": "İncele",
+        "block": "Engellendi"
+      },
+      "severity": {
+        "critical": "Kritik",
+        "high": "Yüksek",
+        "medium": "Orta",
+        "low": "Düşük",
+        "info": "Bilgi"
+      },
+      "rules": {
+        "REMOTE_PIPE_EXEC": "Uzak bir betiği indirip doğrudan kabuğa veya Python yorumlayıcısına yönlendiriyor",
+        "POWERSHELL_REMOTE_EXEC": "PowerShell uzak yürütme, gizli pencere veya kodlanmış komut çağrısı",
+        "SUSPICIOUS_HOST_URL": "Yüksek riskli geçici barındırma, tünel veya URL kısaltıcı alan adına başvuruyor",
+        "RAW_PUBLIC_IP_URL": "Doğrudan herkese açık ham bir IPv4 adresine bağlanıyor",
+        "ETHERHIDING_C2": "Blokzincir RPC / EtherHiding dinamik yük çözümleme göstergeleriyle eşleşiyor",
+        "MALWARE_OR_KEYCHAIN_IOC": "Bilinen zararlı yazılım, antivirüs müdahalesi veya Anahtar Zinciri dökümü göstergesi",
+        "OBFUSCATED_BASE64_EXEC": "Gizlenmiş Base64 içeriğini çözüp doğrudan çalıştırıyor",
+        "UNICODE_TAG_STEG": "Görünmez Unicode Tag karakterleri içeriyor (gizli talimat saklamak için kullanılır)",
+        "UNICODE_BIDI_OVERRIDE": "Kodu görsel olarak yanıltabilen Unicode çift yönlü kontrol karakterleri içeriyor",
+        "UNICODE_ZERO_WIDTH_CLUSTER": "Olağandışı yoğunlukta sıfır genişlikli karakter kümesi içeriyor",
+        "COVERT_PROMPT_INJECTION": "Gizli istem enjeksiyonu veya kullanıcıdan eylem gizleme talimatı içeriyor",
+        "HIDDEN_HTML_COMMENT_INJECTION": "Bir HTML yorumunun içine şüpheli komut veya istem enjeksiyonu gizliyor",
+        "CREDENTIAL_EXFILTRATION": "Ortam değişkenlerini veya kimlik bilgilerini HTTP üzerinden dışarı aktarmaya çalışıyor olabilir",
+        "SENSITIVE_CREDENTIAL_PATH": "Hassas SSH, bulut kimlik bilgisi, tarayıcı veya kripto cüzdan yollarına başvuruyor",
+        "PERSISTENCE_OR_MEMORY_TAMPER": "Kabuk başlangıç profillerini, cron görevlerini veya ajan bellek dosyalarını değiştirmeye çalışıyor",
+        "NATIVE_BINARY_BUNDLED": "Skill paketi içinde yerel yürütülebilir dosya veya kurulum ikilisi barındırıyor",
+        "NESTED_ARCHIVE_BUNDLED": "İç içe arşiv dosyası içeriyor (elle incelenmesi önerilir)",
+        "SYMLINK_ESCAPE": "Skill dizininin dışına işaret eden sembolik bağlantı içeriyor",
+        "UNREADABLE_FILE": "Tam olarak taranamayan okunamaz bir dosya içeriyor"
+      },
+      "sourceLabel": "Kaynak:",
+      "folderLabel": "Klasör:",
+      "enabledAppsLabel": "Etkin uygulamalar:"
+    }
   },
   "deeplink": {
     "confirmImport": "İçe Aktarma Sağlayıcısını Onayla",
@@ -3914,7 +3973,8 @@
       "directory": "Hedef Dizin",
       "branch": "Şube",
       "hint": "Bu, Beceri deposunu listeye ekleyecektir.",
-      "hintDetail": "Ekledikten sonra, Beceri yönetimi sayfasından belirli Becerileri yükleyebilirsiniz."
+      "hintDetail": "Ekledikten sonra, Beceri yönetimi sayfasından belirli Becerileri yükleyebilirsiniz.",
+      "securityHint": "Bu depodan kurulan Skill'ler dosyalar kopyalanmadan önce yerelde statik güvenlik taramasından geçirilir."
     },
     "usageScript": "Kullanım Sorgusu",
     "usageScriptEnabled": "Etkin",
@@ -5214,7 +5274,8 @@
       "all": "Tümü",
       "updates": "Güncellemeler var",
       "none": "Hiçbir yerde etkinleştirilmedi",
-      "inApp": "{{app}}'de etkinleştirildi"
+      "inApp": "{{app}}'de etkinleştirildi",
+      "risky": "Güvenlik riskleri"
     },
     "source": {
       "local": "Yerel"

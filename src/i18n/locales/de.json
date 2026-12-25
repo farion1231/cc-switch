@@ -3778,8 +3778,10 @@
         "checkRepoUrl": "Bitte Repository-URL und Branch-Namen prüfen",
         "checkPermission": "Bitte Verzeichnisberechtigungen prüfen",
         "uninstallFirst": "Bitte zuerst den vorhandenen Skill mit demselben Namen deinstallieren",
-        "checkZipContent": "Bitte prüfen, ob die ZIP-Datei gültige Skill-Verzeichnisse (mit SKILL.md-Dateien) enthält"
-      }
+        "checkZipContent": "Bitte prüfen, ob die ZIP-Datei gültige Skill-Verzeichnisse (mit SKILL.md-Dateien) enthält",
+        "reviewSecurityRisk": "Prüfen Sie die markierten Dateien und Code-Ausschnitte, bevor Sie sich für eine Installation entscheiden."
+      },
+      "securityRisk": "Skill „{{name}}“ hat {{findingCount}} kritische Sicherheitswarnung(en) ausgelöst und wurde vor der Installation angehalten."
     },
     "repo": {
       "title": "Skill-Repositories verwalten",
@@ -3920,7 +3922,64 @@
       "syncCopyDesc": "Belegt mehr Speicherplatz; wird nach jedem Update erneut kopiert",
       "moveHint": "Beim Umstellen werden {{count}} Skills an den neuen Ort verschoben."
     },
-    "updatesIncomplete": "Keine Updates gefunden, aber {{count}} Repositories konnten nicht gelesen werden"
+    "updatesIncomplete": "Keine Updates gefunden, aber {{count}} Repositories konnten nicht gelesen werden",
+    "security": {
+      "auditButton": "Sicherheitsprüfung",
+      "auditing": "Prüfung läuft...",
+      "auditSummaryClean": "Sicherheitsprüfung abgeschlossen: Alle {{count}} installierten Skills sind unauffällig.",
+      "auditSummaryRisk": "Sicherheitsprüfung abgeschlossen: {{high}} mit hohem Risiko, {{warn}} zur Überprüfung empfohlen.",
+      "badgeHigh": "Hohes Risiko ({{count}})",
+      "badgeWarn": "Prüfen ({{count}})",
+      "badgeTooltip": "Klicken, um Details der Sicherheitsprüfung anzuzeigen",
+      "badgeAria": "Sicherheitsbericht für {{name}} öffnen ({{count}} Funde)",
+      "confirmTitle": "Sicherheitsrisiko erkannt: {{name}}",
+      "confirmDescription": "Die Installation wurde vor dem Kopieren von Dateien pausiert. Prüfen Sie die folgenden Treffer, bevor Sie fortfahren.",
+      "reportTitle": "Sicherheitsbericht: {{name}}",
+      "reportDescription": "Lokale statische Offline-Analyse dieses Skills. Es wurden keine Dateien verändert.",
+      "score": "Vertrauenswert {{score}}/100",
+      "scannedFiles": "{{count}} Datei(en) geprüft",
+      "scriptCount": "{{count}} Skript(e)",
+      "externalDomains": "Externe Domains:",
+      "noFindings": "Keine bekannten Sicherheitsrisiken erkannt.",
+      "findingsListAria": "Liste der Sicherheitsfunde",
+      "installAnyway": "Ich verstehe das Risiko, trotzdem installieren",
+      "verdict": {
+        "pass": "Unauffällig",
+        "warn": "Prüfen",
+        "block": "Blockiert"
+      },
+      "severity": {
+        "critical": "Kritisch",
+        "high": "Hoch",
+        "medium": "Mittel",
+        "low": "Niedrig",
+        "info": "Info"
+      },
+      "rules": {
+        "REMOTE_PIPE_EXEC": "Lädt ein entferntes Skript herunter und leitet es direkt in eine Shell oder Python",
+        "POWERSHELL_REMOTE_EXEC": "PowerShell-Fernausführung, verstecktes Fenster oder codierter Befehl",
+        "SUSPICIOUS_HOST_URL": "Verweist auf einen riskanten Einweg-Host, Tunnel-Dienst oder URL-Kurzlink",
+        "RAW_PUBLIC_IP_URL": "Verbindet direkt mit einer öffentlichen IPv4-Adresse",
+        "ETHERHIDING_C2": "Entspricht Blockchain-RPC-/EtherHiding-Mustern zum dynamischen Nachladen",
+        "MALWARE_OR_KEYCHAIN_IOC": "Entspricht bekannten Malware-, Antivirus-Manipulations- oder Schlüsselbund-Mustern",
+        "OBFUSCATED_BASE64_EXEC": "Dekodiert verschleierten Base64-Code und führt ihn direkt aus",
+        "UNICODE_TAG_STEG": "Enthält unsichtbare Unicode-Tag-Zeichen (häufig für versteckte Anweisungen)",
+        "UNICODE_BIDI_OVERRIDE": "Enthält Unicode-Bidi-Steuerzeichen zur visuellen Verschleierung von Code",
+        "UNICODE_ZERO_WIDTH_CLUSTER": "Enthält eine ungewöhnlich dichte Häufung von Zeichen ohne Breite",
+        "COVERT_PROMPT_INJECTION": "Enthält verdeckte Prompt-Injection oder Anweisungen zum Verheimlichen vor dem Nutzer",
+        "HIDDEN_HTML_COMMENT_INJECTION": "Verbirgt verdächtige Befehle oder Prompt-Injection in einem HTML-Kommentar",
+        "CREDENTIAL_EXFILTRATION": "Versucht möglicherweise, Umgebungsvariablen oder Zugangsdaten per HTTP zu exfiltrieren",
+        "SENSITIVE_CREDENTIAL_PATH": "Greift auf sensible SSH-, Cloud-, Browser- oder Krypto-Wallet-Pfade zu",
+        "PERSISTENCE_OR_MEMORY_TAMPER": "Versucht, Shell-Startdateien, Cronjobs oder Agent-Konfigurationen zu verändern",
+        "NATIVE_BINARY_BUNDLED": "Enthält eine native ausführbare Datei oder ein Installationspaket",
+        "NESTED_ARCHIVE_BUNDLED": "Enthält ein verschachteltes Archiv (manuelle Prüfung empfohlen)",
+        "SYMLINK_ESCAPE": "Enthält einen Symlink, der aus dem Skill-Verzeichnis herauszeigt",
+        "UNREADABLE_FILE": "Enthält eine nicht lesbare Datei, die nicht vollständig geprüft werden konnte"
+      },
+      "sourceLabel": "Quelle:",
+      "folderLabel": "Ordner:",
+      "enabledAppsLabel": "Aktiviert in:"
+    }
   },
   "deeplink": {
     "confirmImport": "Anbieter-Import bestätigen",
@@ -4001,7 +4060,8 @@
       "directory": "Zielverzeichnis",
       "branch": "Branch",
       "hint": "Dadurch wird das Skill-Repository zur Liste hinzugefügt.",
-      "hintDetail": "Nach dem Hinzufügen können Sie bestimmte Skills auf der Skills-Verwaltungsseite installieren."
+      "hintDetail": "Nach dem Hinzufügen können Sie bestimmte Skills auf der Skills-Verwaltungsseite installieren.",
+      "securityHint": "Skills aus diesem Repository werden vor dem Kopieren lokal statisch auf Sicherheitsrisiken geprüft."
     },
     "usageScript": "Nutzungsabfrage",
     "usageScriptEnabled": "Aktiviert",
@@ -5301,7 +5361,8 @@
       "all": "Alle",
       "updates": "Mit Updates",
       "none": "Nirgends aktiviert",
-      "inApp": "In {{app}} aktiviert"
+      "inApp": "In {{app}} aktiviert",
+      "risky": "Sicherheitsrisiken"
     },
     "source": {
       "local": "Lokal"

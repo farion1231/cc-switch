@@ -3778,8 +3778,10 @@
         "checkRepoUrl": "저장소 URL과 브랜치 이름을 확인하세요",
         "checkPermission": "디렉터리 권한을 확인하세요.",
         "uninstallFirst": "먼저 동일한 이름을 가진 기존 스킬을 제거하세요.",
-        "checkZipContent": "ZIP 파일에 SKILL.md를 포함하는 유효한 스킬 디렉터리가 있는지 확인하세요"
-      }
+        "checkZipContent": "ZIP 파일에 SKILL.md를 포함하는 유효한 스킬 디렉터리가 있는지 확인하세요",
+        "reviewSecurityRisk": "감지된 파일과 코드 조각을 확인한 뒤 신뢰할 수 있는 경우에만 설치하세요."
+      },
+      "securityRisk": "Skill \"{{name}}\"에서 {{findingCount}}건의 고위험 보안 경고가 감지되어 설치 전에 중단되었습니다."
     },
     "repo": {
       "title": "스킬 저장소 관리",
@@ -3920,7 +3922,64 @@
       "syncCopyDesc": "더 많은 디스크 공간을 사용합니다. 업데이트할 때마다 다시 복사됨",
       "moveHint": "전환하면 스킬 {{count}}개가 새 위치로 이동됩니다."
     },
-    "updatesIncomplete": "업데이트를 찾지 못했지만, 저장소 {{count}}개를 읽지 못해 일부 스킬은 확인하지 못했습니다."
+    "updatesIncomplete": "업데이트를 찾지 못했지만, 저장소 {{count}}개를 읽지 못해 일부 스킬은 확인하지 못했습니다.",
+    "security": {
+      "auditButton": "보안 점검",
+      "auditing": "점검 중...",
+      "auditSummaryClean": "보안 점검 완료: 설치된 Skill {{count}}개 모두 안전합니다.",
+      "auditSummaryRisk": "보안 점검 완료: 고위험 {{high}}개, 검토 권장 {{warn}}개 발견",
+      "badgeHigh": "고위험 ({{count}})",
+      "badgeWarn": "검토 필요 ({{count}})",
+      "badgeTooltip": "클릭하여 보안 점검 상세 보기",
+      "badgeAria": "{{name}} 보안 점검 상세 보기 ({{count}}건)",
+      "confirmTitle": "보안 위험 감지됨: {{name}}",
+      "confirmDescription": "파일을 복사하기 전에 설치를 일시 중지했습니다. 아래 감지 항목과 코드 조각을 확인한 후 계속 진행할지 결정하세요.",
+      "reportTitle": "보안 점검 보고서: {{name}}",
+      "reportDescription": "로컬 정적 규칙 기반의 오프라인 분석 결과입니다. 어떤 파일도 수정되지 않았습니다.",
+      "score": "신뢰 점수 {{score}}/100",
+      "scannedFiles": "파일 {{count}}개 스캔",
+      "scriptCount": "스크립트 {{count}}개",
+      "externalDomains": "외부 도메인:",
+      "noFindings": "알려진 보안 위험이 감지되지 않았습니다.",
+      "findingsListAria": "보안 감지 항목 목록",
+      "installAnyway": "위험을 이해했으며 계속 설치",
+      "verdict": {
+        "pass": "안전",
+        "warn": "검토 필요",
+        "block": "고위험 차단"
+      },
+      "severity": {
+        "critical": "치명적",
+        "high": "높음",
+        "medium": "보통",
+        "low": "낮음",
+        "info": "정보"
+      },
+      "rules": {
+        "REMOTE_PIPE_EXEC": "원격 스크립트를 다운로드해 셸이나 Python으로 직접 파이프 실행합니다",
+        "POWERSHELL_REMOTE_EXEC": "PowerShell 원격 실행, 숨김 창 또는 인코딩된 명령 실행 패턴입니다",
+        "SUSPICIOUS_HOST_URL": "고위험 임시 호스팅, 터널 또는 단축 URL 도메인을 참조합니다",
+        "RAW_PUBLIC_IP_URL": "공인 IPv4 주소에 직접 연결합니다",
+        "ETHERHIDING_C2": "블록체인 RPC / EtherHiding 동적 페이로드 조회 패턴과 일치합니다",
+        "MALWARE_OR_KEYCHAIN_IOC": "알려진 악성코드, 백신 무력화 또는 키체인 탈취 패턴과 일치합니다",
+        "OBFUSCATED_BASE64_EXEC": "난독화된 Base64 데이터를 디코딩하여 즉시 실행합니다",
+        "UNICODE_TAG_STEG": "숨겨진 지시를 은닉하는 데 쓰이는 보이지 않는 Unicode Tag 문자가 포함되어 있습니다",
+        "UNICODE_BIDI_OVERRIDE": "코드를 시각적으로 위장할 수 있는 Unicode 양방향 제어 문자가 포함되어 있습니다",
+        "UNICODE_ZERO_WIDTH_CLUSTER": "비정상적으로 밀집된 제로 너비(zero-width) 문자가 감지되었습니다",
+        "COVERT_PROMPT_INJECTION": "사용자에게 숨기거나 기존 지시를 무시하도록 유도하는 프롬프트 인젝션이 감지되었습니다",
+        "HIDDEN_HTML_COMMENT_INJECTION": "HTML 주석 내부에 의심스러운 명령이나 프롬프트 인젝션이 숨겨져 있습니다",
+        "CREDENTIAL_EXFILTRATION": "환경 변수나 민감한 자격 증명을 HTTP로 외부 전송하려는 패턴이 감지되었습니다",
+        "SENSITIVE_CREDENTIAL_PATH": "SSH, 클라우드 자격 증명, 브라우저 또는 암호화폐 지갑의 민감한 경로를 참조합니다",
+        "PERSISTENCE_OR_MEMORY_TAMPER": "셸 시작 파일, cron 작업 또는 에이전트 장기 메모리 설정 변경을 시도합니다",
+        "NATIVE_BINARY_BUNDLED": "Skill 패키지에 네이티브 실행 파일 또는 설치 바이너리가 포함되어 있습니다",
+        "NESTED_ARCHIVE_BUNDLED": "Skill 패키지에 중첩된 압축 파일이 포함되어 있습니다(직접 확인 권장)",
+        "SYMLINK_ESCAPE": "Skill 디렉터리 외부를 가리키는 심볼릭 링크가 포함되어 있습니다",
+        "UNREADABLE_FILE": "읽을 수 없는 파일이 있어 전체 스캔을 완료하지 못했습니다"
+      },
+      "sourceLabel": "출처:",
+      "folderLabel": "폴더:",
+      "enabledAppsLabel": "활성화된 앱:"
+    }
   },
   "deeplink": {
     "confirmImport": "공급자 가져오기 확인",
@@ -4001,7 +4060,8 @@
       "directory": "대상 디렉터리",
       "branch": "브랜치",
       "hint": "이 작업을 수행하면 스킬 저장소가 목록에 추가됩니다.",
-      "hintDetail": "추가 후 스킬 관리 페이지에서 특정 스킬을 설치할 수 있습니다."
+      "hintDetail": "추가 후 스킬 관리 페이지에서 특정 스킬을 설치할 수 있습니다.",
+      "securityHint": "이 저장소에서 Skill을 설치할 때 파일을 복사하기 전에 로컬 정적 보안 검사를 자동으로 수행합니다."
     },
     "usageScript": "사용량 조회",
     "usageScriptEnabled": "활성화됨",
@@ -5301,7 +5361,8 @@
       "all": "모두",
       "updates": "업데이트 있음",
       "none": "활성화된 앱 없음",
-      "inApp": "{{app}}에서 활성화됨"
+      "inApp": "{{app}}에서 활성화됨",
+      "risky": "보안 위험 있음"
     },
     "source": {
       "local": "로컬"

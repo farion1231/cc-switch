@@ -40,6 +40,9 @@ export function SkillConfirmation({
       <div className="text-fg-1 text-sm bg-subtle p-3 rounded border border-border-strong">
         <p>ℹ️ {t("deeplink.skill.hint")}</p>
         <p className="mt-1">{t("deeplink.skill.hintDetail")}</p>
+        <p className="mt-1 text-xs text-fg-2">
+          {t("deeplink.skill.securityHint")}
+        </p>
       </div>
     </div>
   );

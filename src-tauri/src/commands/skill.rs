@@ -9,11 +9,13 @@ use crate::app_config::{AppType, InstalledSkill, UnmanagedSkill};
 use crate::error::AppError;
 use crate::services::skill::{
     DiscoverableSkill, ImportSkillSelection, MigrationResult, SkillAppSyncOutcome,
-    SkillBackupEntry, SkillDiscoveryResult, SkillRepo, SkillService, SkillStorageLocation,
-    SkillUninstallResult, SkillUpdateCheckResult, SkillsShSearchResult, ZipInstallResult,
+    SkillBackupEntry, SkillDiscoveryResult, SkillRepo, SkillSecurityAuditResult, SkillService,
+    SkillStorageLocation, SkillUninstallResult, SkillUpdateCheckResult, SkillsShSearchResult,
+    ZipInstallResult,
 };
 use crate::services::skill_repo_tokens::RepoTokenList;
 use crate::store::AppState;
+use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
@@ -70,10 +72,12 @@ pub fn delete_skill_backup(backup_id: String) -> Result<bool, String> {
 /// 参数：
 /// - skill: 从发现列表获取的技能信息
 /// - current_app: 当前选中的应用，安装后默认启用该应用
+/// - allow_risky: 可选，用户确认安全风险后传 `true` 强制放行
 #[tauri::command]
 pub async fn install_skill_unified(
     skill: DiscoverableSkill,
     current_app: String,
+    allow_risky: Option<bool>,
     service: State<'_, SkillServiceState>,
     app_state: State<'_, AppState>,
 ) -> Result<InstalledSkill, String> {
@@ -81,9 +85,25 @@ pub async fn install_skill_unified(
 
     service
         .0
-        .install(&app_state.db, &skill, &app_type)
+        .install_with_options(
+            &app_state.db,
+            &skill,
+            &app_type,
+            allow_risky.unwrap_or(false),
+        )
         .await
         .map_err(|e| e.to_string())
+}
+
+/// 扫描所有已安装 Skills 的本地静态安全状态（只读，不修改任何文件）
+#[tauri::command]
+pub async fn audit_installed_skills(
+    app_state: State<'_, AppState>,
+) -> Result<HashMap<String, SkillSecurityAuditResult>, String> {
+    run_db_task(&app_state, |state| {
+        SkillService::audit_installed(&state.db).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 卸载 Skill（新版统一卸载）
@@ -235,12 +255,13 @@ pub async fn resync_skills_to_apps(
 #[tauri::command]
 pub async fn update_skill(
     id: String,
+    allow_risky: Option<bool>,
     service: State<'_, SkillServiceState>,
     app_state: State<'_, AppState>,
 ) -> Result<InstalledSkill, String> {
     service
         .0
-        .update_skill(&app_state.db, &id)
+        .update_skill_with_options(&app_state.db, &id, allow_risky.unwrap_or(false))
         .await
         .map_err(|e| e.to_string())
 }
@@ -381,12 +402,15 @@ pub async fn delete_skill_repo_token(
 pub async fn install_skills_from_zip(
     file_path: String,
     current_app: String,
+    allow_risky: Option<bool>,
     app_state: State<'_, AppState>,
 ) -> Result<ZipInstallResult, String> {
     let app_type = parse_app_type(&current_app)?;
+    let allow_risky = allow_risky.unwrap_or(false);
     run_db_task(&app_state, move |state| {
         let path = std::path::Path::new(&file_path);
-        SkillService::install_from_zip(&state.db, path, &app_type).map_err(|e| e.to_string())
+        SkillService::install_from_zip_with_options(&state.db, path, &app_type, allow_risky)
+            .map_err(|e| e.to_string())
     })
     .await
 }

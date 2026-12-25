@@ -9,13 +9,23 @@ impl SkillService {
     ///
     /// 流程：
     /// 1. 解压 ZIP 到临时目录
-    /// 2. 扫描目录查找包含 SKILL.md 的技能
+    /// 2. 扫描目录查找包含 SKILL.md 的技能并执行静态安全体检
     /// 3. 复制到 SSOT 并保存到数据库
     /// 4. 同步到当前应用目录
     pub fn install_from_zip(
         db: &Arc<Database>,
         zip_path: &Path,
         current_app: &AppType,
+    ) -> Result<ZipInstallResult> {
+        Self::install_from_zip_with_options(db, zip_path, current_app, false)
+    }
+
+    /// 从本地 ZIP 文件安装 Skills（支持 `allow_risky = true` 放行高危告警）
+    pub fn install_from_zip_with_options(
+        db: &Arc<Database>,
+        zip_path: &Path,
+        current_app: &AppType,
+        allow_risky: bool,
     ) -> Result<ZipInstallResult> {
         // 解压到临时目录
         let temp_guard = Self::extract_local_zip(zip_path)?;
@@ -42,6 +52,14 @@ impl SkillService {
             .and_then(|s| s.to_str())
             .map(|s| s.to_string());
 
+        struct ZipInstallCandidate {
+            skill_dir: PathBuf,
+            install_name: String,
+            name: String,
+            description: Option<String>,
+        }
+
+        let mut candidates = Vec::new();
         for skill_dir in skill_dirs {
             // 解析元数据（提前解析，用于确定安装名）
             let skill_md = skill_dir.join("SKILL.md");
@@ -116,6 +134,27 @@ impl SkillService {
                 ),
                 None => (install_name.clone(), None),
             };
+
+            candidates.push(ZipInstallCandidate {
+                skill_dir,
+                install_name,
+                name,
+                description,
+            });
+        }
+
+        // 复制任何技能进入 SSOT 之前统一完成静态安全体检，避免多技能 ZIP 半成品落地
+        for candidate in &candidates {
+            Self::enforce_install_security(&candidate.skill_dir, &candidate.name, allow_risky)?;
+        }
+
+        for candidate in candidates {
+            let ZipInstallCandidate {
+                skill_dir,
+                install_name,
+                name,
+                description,
+            } = candidate;
 
             Self::preflight_install_destination(&skill_dir, &install_name, current_app)?;
 

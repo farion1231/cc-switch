@@ -119,6 +119,11 @@ vi.mock("@/hooks/useSkills", () => ({
     isFetching: m.checking,
     dataUpdatedAt: 0,
   }),
+  useAuditInstalledSkills: () => ({
+    data: undefined,
+    refetch: vi.fn().mockResolvedValue({ data: {} }),
+    isFetching: false,
+  }),
   useUpdateSkill: () => ({
     mutateAsync: m.updateSkill,
     isPending: false,

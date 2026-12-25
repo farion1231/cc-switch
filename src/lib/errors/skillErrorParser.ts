@@ -1,4 +1,7 @@
 import { TFunction } from "i18next";
+import type { SkillSecurityAuditResult } from "@/lib/api/skills";
+
+export const SKILL_SECURITY_RISK_CODE = "SKILL_SECURITY_RISK";
 
 /**
  * 结构化错误对象
@@ -7,6 +10,12 @@ export interface SkillError {
   code: string;
   context: Record<string, string>;
   suggestion?: string;
+  audit?: SkillSecurityAuditResult;
+}
+
+export interface SkillSecurityRiskError {
+  name: string;
+  audit: SkillSecurityAuditResult;
 }
 
 /**
@@ -23,6 +32,33 @@ export function parseSkillError(errorString: string): SkillError | null {
     // 不是 JSON 格式，返回 null
   }
   return null;
+}
+
+/**
+ * 解析安装前安全拦截错误（code === "SKILL_SECURITY_RISK"）
+ */
+export function parseSkillSecurityRiskError(
+  error: unknown,
+): SkillSecurityRiskError | null {
+  const raw =
+    typeof error === "string"
+      ? error
+      : error instanceof Error
+        ? error.message
+        : String(error ?? "");
+  const parsed = parseSkillError(raw);
+  if (
+    !parsed ||
+    parsed.code !== SKILL_SECURITY_RISK_CODE ||
+    !parsed.audit ||
+    !Array.isArray(parsed.audit.findings)
+  ) {
+    return null;
+  }
+  return {
+    name: parsed.context?.name ?? "",
+    audit: parsed.audit,
+  };
 }
 
 /**
@@ -48,6 +84,7 @@ function getErrorI18nKey(code: string): string {
     INVALID_TOKEN_HOST: "skills.error.invalidTokenHost",
     INVALID_REPO_TOKEN: "skills.error.invalidRepoToken",
     REPO_TOKEN_STORAGE_FAILED: "skills.error.repoTokenStorageFailed",
+    SKILL_SECURITY_RISK: "skills.error.securityRisk",
   };
 
   return mapping[code] || "skills.error.unknownError";
@@ -72,6 +109,7 @@ function getSuggestionI18nKey(suggestion: string): string {
     http403Token: "skills.error.http403Token",
     http404Token: "skills.error.http404Token",
     httpAuthRequired: "skills.error.httpAuthRequired",
+    reviewSecurityRisk: "skills.error.suggestion.reviewSecurityRisk",
   };
 
   return mapping[suggestion] || suggestion;
