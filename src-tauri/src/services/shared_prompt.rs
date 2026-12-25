@@ -56,11 +56,17 @@ pub struct SharedPrompt {
     pub position: SharedPromptPosition,
     #[serde(default)]
     pub apps: Vec<String>,
+    #[serde(skip)]
+    apps_added: Vec<String>,
 }
 
 impl SharedPrompt {
     fn applies_to(&self, app: &AppType) -> bool {
         self.apps.iter().any(|id| id == app.as_str())
+    }
+
+    fn is_added_to(&self, app: &AppType) -> bool {
+        self.apps_added.iter().any(|id| id == app.as_str())
     }
 }
 
@@ -173,7 +179,9 @@ impl SharedPromptSet {
             .0
             .iter()
             .filter(|shared| {
-                shared.applies_to(app) && blocks.iter().all(|block| block.id != shared.id)
+                shared.applies_to(app)
+                    && !shared.is_added_to(app)
+                    && blocks.iter().all(|block| block.id != shared.id)
             })
             .collect();
         for shared in &unmarked {
@@ -372,6 +380,18 @@ impl SharedPromptService {
             ));
         }
 
+        let apps_before = set
+            .find(&shared.id)
+            .map_or(&[][..], |previous| &previous.apps);
+        let shared = SharedPrompt {
+            apps_added: shared
+                .apps
+                .iter()
+                .filter(|id| !apps_before.contains(id))
+                .cloned()
+                .collect(),
+            ..shared
+        };
         let app_ids = match set.0.iter_mut().find(|other| other.id == shared.id) {
             Some(previous) => {
                 let app_ids = find_changed_app_ids(previous, &shared);
@@ -617,6 +637,7 @@ mod tests {
             content: content.to_string(),
             position: SharedPromptPosition::End,
             apps: apps.iter().map(|app| app.as_str().to_string()).collect(),
+            apps_added: Vec::new(),
         }
     }
 
@@ -890,6 +911,37 @@ mod tests {
         assert_eq!(own_content(&state, &app, "own"), "restored text");
         assert_eq!(visible(&app), "restored text\n\nbase edited");
         assert_eq!(SharedPromptService::find_issues(&state).unwrap().len(), 1);
+    }
+
+    #[test]
+    #[serial]
+    fn unticking_leaves_the_same_text_an_app_already_had() {
+        let app = AppType::Claude;
+        let end = create_shared("base", "base rules", &[AppType::Claude]);
+        let start = create_intro("base", "base rules", &[AppType::Claude]);
+        for (ticked, own) in [
+            (&end, "base rules"),
+            (&end, "claude only\n\nbase rules"),
+            (&start, "base rules"),
+            (&start, "base rules\n\nclaude only"),
+        ] {
+            let _home = TestHome::new();
+            let state = create_state();
+            save_own(&state, &app, "own", own, true);
+            for _ in 0..2 {
+                SharedPromptService::upsert(&state, ticked.clone()).unwrap();
+                assert_eq!(visible(&app).matches("base rules").count(), 2);
+                assert_eq!(own_content(&state, &app, "own"), own);
+
+                let unticked = SharedPrompt {
+                    apps: Vec::new(),
+                    ..ticked.clone()
+                };
+                SharedPromptService::upsert(&state, unticked).unwrap();
+                assert_eq!(live(&app), own);
+                assert_eq!(own_content(&state, &app, "own"), own);
+            }
+        }
     }
 
     #[test]
