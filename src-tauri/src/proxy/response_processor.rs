@@ -755,8 +755,9 @@ pub(crate) fn create_usage_collector(
 
     let state = state.clone();
     let provider_id = ctx.provider.id.clone();
-    let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+    let rates = crate::provider::billing_rates(&ctx.provider);
     let request_model = ctx.request_model.clone();
+    let reasoning_effort = ctx.reasoning_effort.clone();
     // 流式事件缺失模型名时的归因兜底：映射后的出站模型（路由接管真值）优先，
     // 其次才是客户端请求别名
     let fallback_model = ctx
@@ -767,7 +768,6 @@ pub(crate) fn create_usage_collector(
     // CLAUDE_PARSER_CONFIG（app_type_str="claude"），按 parser_config 记账会把
     // claude-desktop 的行错记到 claude 名下，导致供应商计价覆盖解析不到。
     let app_type_str = ctx.app_type_str;
-    let tag = ctx.tag;
     let start_time = ctx.start_time;
     let requested_fast = ctx.requested_fast;
     let stream_parser = parser_config.stream_parser;
@@ -775,74 +775,62 @@ pub(crate) fn create_usage_collector(
     let session_id = ctx.session_id.clone();
     let usage_request_id = ctx.usage_request_id.clone();
 
+    let agy_genai = app_type_str == "agy" && parser_config.app_type_str == "gemini";
+    let mut filter = parser_config.stream_event_filter;
+    if agy_genai {
+        // Gemini may send only {"error": ...} after the HTTP 200 headers.
+        filter = Some(|data| {
+            super::handler_config::gemini_stream_usage_event_filter(data)
+                || data.contains("\"error\"")
+        });
+    }
+
     Some(SseUsageCollector::new(
         start_time,
-        parser_config.stream_event_filter,
+        filter,
         move |events, first_token_ms| {
             let fast = super::usage::codex_pricing::stream_fast(&events, requested_fast);
-            if let Some(usage) = stream_parser(&events) {
-                let model = model_extractor(&events, &fallback_model);
-                let latency_ms = start_time.elapsed().as_millis() as u64;
-
-                let state = state.clone();
-                let provider_id = provider_id.clone();
-                let session_id = session_id.clone();
-                let request_model = request_model.clone();
-                let outbound_model = fallback_model.clone();
-                let usage_request_id = usage_request_id.clone();
-
-                tokio::spawn(async move {
-                    log_usage_internal(
-                        &state,
-                        &provider_id,
-                        multiplier,
-                        fast,
-                        app_type_str,
-                        &model,
-                        &request_model,
-                        &outbound_model,
-                        usage,
-                        latency_ms,
-                        first_token_ms,
-                        true, // is_streaming
-                        status_code,
-                        Some(session_id),
-                        usage_request_id,
-                    )
-                    .await;
-                });
+            let stream_error = if agy_genai {
+                events.iter().rev().find_map(|event| {
+                    let code = event.pointer("/error/code")?.as_u64()?;
+                    (400..=599).contains(&code).then_some(code as u16)
+                })
             } else {
-                let model = model_extractor(&events, &fallback_model);
-                let latency_ms = start_time.elapsed().as_millis() as u64;
-                let state = state.clone();
-                let provider_id = provider_id.clone();
-                let session_id = session_id.clone();
-                let request_model = request_model.clone();
-                let outbound_model = fallback_model.clone();
-                let usage_request_id = usage_request_id.clone();
+                None
+            };
+            let usage = stream_parser(&events).unwrap_or_default();
+            let model = model_extractor(&events, &fallback_model);
+            let latency_ms = start_time.elapsed().as_millis() as u64;
+            let state = state.clone();
+            let provider_id = provider_id.clone();
+            let session_id = session_id.clone();
+            let request_model = request_model.clone();
+            let reasoning_effort = reasoning_effort.clone();
+            let outbound_model = fallback_model.clone();
+            let usage_request_id = usage_request_id.clone();
 
-                tokio::spawn(async move {
-                    log_usage_internal(
-                        &state,
-                        &provider_id,
-                        multiplier,
-                        fast,
-                        app_type_str,
-                        &model,
-                        &request_model,
-                        &outbound_model,
-                        TokenUsage::default(),
-                        latency_ms,
-                        first_token_ms,
-                        true, // is_streaming
-                        status_code,
-                        Some(session_id),
-                        usage_request_id,
-                    )
-                    .await;
-                });
-                log::debug!("[{tag}] 流式响应缺少 usage 统计，跳过消费记录");
-            }
+            tokio::spawn(async move {
+                log_usage_internal(
+                    &state,
+                    &provider_id,
+                    rates,
+                    fast,
+                    app_type_str,
+                    &model,
+                    &request_model,
+                    &outbound_model,
+                    reasoning_effort.as_deref(),
+                    usage,
+                    latency_ms,
+                    first_token_ms,
+                    true,
+                    status_code,
+                    Some(session_id),
+                    usage_request_id,
+                    stream_error,
+                )
+                .await;
+            });
         },
     ))
 }
@@ -868,10 +856,11 @@ fn spawn_log_usage(
 
     let state = state.clone();
     let provider_id = ctx.provider.id.clone();
-    let multiplier = crate::provider::billing_multiplier(&ctx.provider);
+    let rates = crate::provider::billing_rates(&ctx.provider);
     let app_type_str = ctx.app_type_str.to_string();
     let model = model.to_string();
     let request_model = request_model.to_string();
+    let reasoning_effort = ctx.reasoning_effort.clone();
     // 「按请求计价」模式的锚点：映射后的出站模型，无映射时等于 request_model
     let outbound_model = ctx
         .outbound_model
@@ -885,12 +874,13 @@ fn spawn_log_usage(
         log_usage_internal(
             &state,
             &provider_id,
-            multiplier,
+            rates,
             fast,
             &app_type_str,
             &model,
             &request_model,
             &outbound_model,
+            reasoning_effort.as_deref(),
             usage,
             latency_ms,
             None,
@@ -898,6 +888,7 @@ fn spawn_log_usage(
             status_code,
             Some(session_id),
             usage_request_id,
+            None,
         )
         .await;
     });
@@ -921,12 +912,13 @@ pub(crate) fn usage_logging_enabled(state: &ProxyState) -> bool {
 async fn log_usage_internal(
     state: &ProxyState,
     provider_id: &str,
-    multiplier: rust_decimal::Decimal,
+    rates: crate::provider::BillingRates,
     fast: bool,
     app_type: &str,
     model: &str,
     request_model: &str,
     outbound_model: &str,
+    reasoning_effort: Option<&str>,
     usage: TokenUsage,
     latency_ms: u64,
     first_token_ms: Option<u64>,
@@ -934,16 +926,19 @@ async fn log_usage_internal(
     status_code: u16,
     session_id: Option<String>,
     request_id: Option<String>,
+    stream_error: Option<u16>,
 ) {
     use super::usage::logger::UsageLogger;
 
-    // Antigravity 的会话日志导入也记这些请求（`agy:<会话>:<步骤>`）。代理这一份只在能用同一个
-    // ID 时记（genai 请求的 `labels`，见 `handle_agy`）：同 ID 的两份以代理为准，后到的一方
-    // 跳过或替换。openai 请求没有会话标识，对不上，记了就是两遍，成功请求留给会话导入。没有
-    // Token 的也不记：记下这个 ID，会话导入就会跳过这一步，把会话里的用量丢掉。
+    // Keep labelled agy streams visible even when the usage trailer never arrives.
+    // The session importer can fill the same step later. Unlabelled successes
+    // still belong to session import alone to avoid double billing.
     let request_id = if app_type == crate::app_config::AppType::Agy.as_str() {
         match request_id {
-            Some(id) if usage.has_billable_tokens() => id,
+            Some(id) if is_streaming || usage.has_billable_tokens() => id,
+            None if stream_error.is_some() && !usage.has_billable_tokens() => {
+                format!("agy:sse:{}", uuid::Uuid::new_v4())
+            }
             _ => return,
         }
     } else {
@@ -969,24 +964,22 @@ async fn log_usage_internal(
     let model = model.to_string();
     let request_model = request_model.to_string();
     let outbound_model = outbound_model.to_string();
+    let reasoning_effort = reasoning_effort.map(str::to_owned);
     let write = tokio::task::spawn_blocking(move || {
-        let logger = UsageLogger::new(&db);
+        let logger = UsageLogger::new(&db)
+            .with_reasoning_effort(reasoning_effort.as_deref())
+            .with_fast(fast)
+            .with_stream_error(stream_error);
         let pricing_model_source = logger.resolve_pricing_model_source(&app_type);
         let pricing_model = if pricing_model_source == PRICING_SOURCE_REQUEST {
             outbound_model
         } else {
             model.clone()
         };
-        let multiplier = super::usage::codex_pricing::proxy_multiplier(
-            &app_type,
-            &pricing_model,
-            fast,
-            multiplier,
-        );
         logger.log_with_calculation(
             request_id,
             provider_id,
-            multiplier,
+            rates,
             app_type,
             model,
             request_model,
@@ -1638,7 +1631,7 @@ mod tests {
         let selected = db
             .get_provider_by_id("snapshot", &crate::app_config::AppType::Claude)?
             .unwrap();
-        let multiplier = crate::provider::billing_multiplier(&selected);
+        let rates = crate::provider::billing_rates(&selected);
         let state = build_state(db.clone());
         for (index, mutation) in [
             "UPDATE providers SET meta='{}' WHERE id='snapshot'",
@@ -1654,12 +1647,13 @@ mod tests {
             log_usage_internal(
                 &state,
                 "snapshot",
-                multiplier,
+                rates,
                 false,
                 "claude",
                 "resp-model",
                 "resp-model",
                 "resp-model",
+                None,
                 TokenUsage {
                     input_tokens: 1000000,
                     message_id: Some(format!("snapshot-{index}")),
@@ -1669,6 +1663,7 @@ mod tests {
                 None,
                 index == 1,
                 200,
+                None,
                 None,
                 None,
             )
@@ -2356,17 +2351,19 @@ mod tests {
         log_usage_internal(
             &state,
             "provider-1",
-            rust_decimal::Decimal::ONE,
+            rust_decimal::Decimal::ONE.into(),
             false,
             app_type,
             "resp-model",
             "req-model",
             "req-model",
+            None,
             usage,
             10,
             None,
             false,
             200,
+            None,
             None,
             None,
         )
@@ -2391,10 +2388,10 @@ mod tests {
         Ok(())
     }
 
-    /// Antigravity 只记能和会话日志对上 ID 的成功请求（genai 的 `labels`），而且要有 Token；
-    /// 别的留给会话导入，免得记两遍或把会话里的那一步挡掉。
+    /// 非流式仍只记带会话 ID 和用量的请求。
     #[tokio::test]
-    async fn agy_usage_is_logged_only_under_the_session_log_id() -> Result<(), AppError> {
+    async fn agy_non_stream_usage_is_logged_only_under_the_session_log_id() -> Result<(), AppError>
+    {
         let db = Arc::new(Database::memory()?);
         let state = build_state(db.clone());
         let usage = TokenUsage {
@@ -2410,19 +2407,21 @@ mod tests {
             log_usage_internal(
                 &state,
                 "packy",
-                rust_decimal::Decimal::ONE,
+                rust_decimal::Decimal::ONE.into(),
                 false,
                 "agy",
                 "gemini-4-argon",
                 "gemini-4-argon",
                 "gemini-4-argon",
+                None,
                 usage,
                 10,
                 None,
-                true,
+                false,
                 200,
                 Some("session".into()),
                 id.map(str::to_string),
+                None,
             )
             .await;
         }
@@ -2474,17 +2473,19 @@ mod tests {
         log_usage_internal(
             &state,
             "provider-3",
-            rust_decimal::Decimal::ONE,
+            rust_decimal::Decimal::ONE.into(),
             false,
             app_type,
             "resp-model",
             "req-model",
             "outbound-model",
+            None,
             usage,
             10,
             None,
             false,
             200,
+            None,
             None,
             None,
         )
@@ -2573,17 +2574,19 @@ mod tests {
             log_usage_internal(
                 &state,
                 "provider-busy",
-                rust_decimal::Decimal::ONE,
+                rust_decimal::Decimal::ONE.into(),
                 false,
                 app_type,
                 "resp-model",
                 "req-model",
                 "req-model",
+                None,
                 usage,
                 10,
                 None,
                 false,
                 200,
+                None,
                 None,
                 None,
             )
@@ -2612,6 +2615,77 @@ mod tests {
             .map_err(|e| AppError::Database(e.to_string()))?;
         assert_eq!(count, 1);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn agy_gemini_stream_logs_inner_error_without_changing_the_wire() {
+        use crate::mode::stack::StackTarget;
+        use crate::provider::Provider;
+        use crate::proxy::handler_config::GEMINI_PARSER_CONFIG;
+        let db = Arc::new(Database::memory().unwrap());
+        let state = build_state(db.clone());
+        let target = StackTarget {
+            provider: Provider::with_id("p".into(), "P".into(), serde_json::json!({}), None),
+            upstream_model: "gemini".into(),
+            original_model: "gemini".into(),
+        };
+        let mut ctx = RequestContext::new(
+            &state,
+            &Value::Null,
+            &HeaderMap::new(),
+            AppType::Agy,
+            "Antigravity",
+            "agy",
+            Some(target),
+        )
+        .await
+        .unwrap();
+        let thought = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"text\":\"private\"}]}}]}\n\n";
+        let error = "data: {\"error\":{\"code\":429,\"status\":\"RESOURCE_EXHAUSTED\",\"message\":\"private\"}}\n\n";
+        let usage =
+            "data: {\"usageMetadata\":{\"promptTokenCount\":10,\"totalTokenCount\":13}}\n\n";
+        for (step, tail, status, input) in [
+            (1, error.to_owned(), 429, 0),
+            (3, format!("{usage}{error}"), 429, 10),
+            (5, usage.to_owned(), 200, 10),
+            (7, String::new(), 200, 0),
+        ] {
+            let id = format!("agy:s:{step}");
+            ctx.usage_request_id = Some(id.clone());
+            let wire = format!("{thought}{tail}");
+            let chunks = wire
+                .as_bytes()
+                .chunks(17)
+                .map(|c| Ok(Bytes::copy_from_slice(c)))
+                .collect::<Vec<_>>();
+            let response = ProxyResponse::streamed(
+                http::StatusCode::OK,
+                HeaderMap::new(),
+                futures::stream::iter(chunks),
+            );
+            let response =
+                handle_streaming(response, &ctx, &state, &GEMINI_PARSER_CONFIG, None).await;
+            assert_eq!(response.status(), 200);
+            let bytes = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            assert_eq!(bytes.as_ref(), wire.as_bytes());
+            let row = tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    if let Some(row) = db.get_request_detail(&id).unwrap() {
+                        break row;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("missing agy stream log");
+            assert_eq!((row.status_code, row.input_tokens), (status, input));
+            assert_eq!(
+                row.error_message.as_deref(),
+                (status == 429).then_some("HTTP 200 / SSE 429")
+            );
+        }
     }
 
     /// Gemini `alt=sse` 流式响应（Antigravity 等 Gemini 客户端）经透传流后，

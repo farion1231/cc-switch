@@ -4,7 +4,7 @@
 
 The official Codex presets for the Kimi Open Platform and Kimi For Coding now use **Responses**, without local routing for protocol conversion. Existing cards retain their original preset snapshot and do not update automatically.
 
-1. Upgrade to CC Switch v3.20.3 or later. In the Codex tab, choose the latest **Kimi** or **Kimi For Coding** preset according to where your API key comes from. For a key from the international site (kimi.ai), choose **Kimi Global** or **Kimi For Coding Global** (available since v3.20.4).
+1. Upgrade to CC Switch v3.20.3 or later. On the `Codex` page in the left sidebar, choose the latest **Kimi** or **Kimi For Coding** preset according to where your API key comes from. For a key from the international site (kimi.ai), choose **Kimi Global** or **Kimi For Coding Global** (available since v3.20.4).
 2. Enter the matching API key, save and enable the provider. For an older card, adding the preset again is recommended; for manual migration, verify the endpoint and change **Upstream Format** to **Responses**.
 3. Restart Codex to load the configuration and model catalog. Native Responses can also use standard proxy routing, but Responses-to-Chat conversion is no longer required.
 
@@ -46,7 +46,7 @@ Both presets already contain the correct endpoint and model details, so prefer t
 
 ## Step 1: Add a Codex provider
 
-Open CC Switch, switch to the top-level `Codex` tab, and click the plus button in the upper-right corner to add a provider.
+Open CC Switch, select `Codex` in the left sidebar, and click the plus button in the upper-right corner to add a provider.
 
 Depending on which kind of key you have, choose the built-in `Kimi` preset (Open Platform, pay-as-you-go) or `Kimi For Coding` preset (membership subscription). You only need to do two things:
 
@@ -57,20 +57,17 @@ Depending on which kind of key you have, choose the built-in `Kimi` preset (Open
 
 The preset already includes Kimi's request base URL, default model, model menu, thinking/reasoning parameters, and presets `Upstream Format` under `Advanced Options` to `Chat Completions (routing required)`. You can adjust the default model or model display names if needed — for example, the Open Platform preset defaults to `kimi-k2.7-code`, and you can switch to `kimi-k2.7-code-highspeed` following the official documentation. The protocol conversion is handled by the routing layer.
 
-## Step 2: Enable local routing and route Codex
+## Step 2: Put Codex into local routing mode
 
-Go to the `Routing` page in Settings, expand `Local Routing`, and complete two toggles:
-
-1. Turn on the `Routing Master Switch` to start the local service. The default address is `127.0.0.1:15721`.
-2. Turn on `Codex` under `Routing Enabled`. If you only want Codex to use local routing, you can leave Claude and Gemini off.
+On the `Codex` app page in the left sidebar, switch to the `Routing` tab at the top (viewing only — it changes nothing) and click **`Start routing`**. Confirm the dialog to forward Codex through local routing. If the local routing service is not running yet, it starts automatically on the default address `127.0.0.1:15721`; listen address, port, and service controls can be viewed or adjusted under `Settings → Local routing`. You can also switch directly to a provider carrying the `Needs Routing` marker while in direct mode and choose to start routing and use it in the confirmation dialog.
 
 ![Enabling Codex routing on the local routing page](../images/codex-kimi-routing/03-local-route-codex-takeover.png)
 
-After routing is enabled, CC Switch points Codex's live configuration to the local route and manages authentication with a placeholder. The real Kimi key stays in the CC Switch provider configuration and is injected by the local route while forwarding requests, so you do not need to expose the key in Codex's live configuration.
+After entering routing mode, CC Switch writes only to `~/.codex/config.toml` to point requests at the local route (without overwriting any official login in `~/.codex/auth.json`). The real Kimi key stays in the CC Switch provider configuration and is injected by the local route while forwarding requests, so you do not need to expose the key in Codex's live configuration.
 
 ## Step 3: Switch providers and restart Codex
 
-Return to the Codex provider list and click `Enable` on the Kimi provider. If you see the `Needs Routing` marker, that provider must be used while routing is running; when the route is not started, CC Switch shows a prompt saying the routing service is required.
+Once `Codex` is in `Routing` mode, click **`Route here`** on the Kimi provider card (if the routing service is stopped, the page prompts you to start it or switch back to direct).
 
 After switching, restart the current Codex terminal session. This is recommended because:
 
@@ -107,16 +104,16 @@ If the command-line `/model` menu works but the Codex desktop app model picker s
 
 **Routing is enabled, but requests still go to the wrong provider**
 
-Confirm that all three states match: the current provider under the Codex tab is Kimi; the local routing service is running; and the Codex toggle is enabled under `Routing Enabled`.
+Confirm that all three states match: the `Codex` page in the left sidebar is in `Routing` mode at the top; the Kimi card is selected as the routing target; and the local routing service under `Settings → Local routing` is running.
 
 **Can I use an official OpenAI Codex account through local routing?**
 
-Not recommended. CC Switch blocks switching to official providers while local routing takeover is enabled, because accessing official APIs through a proxy may create account risk. Routing is mainly intended for third-party, aggregator, or protocol-conversion scenarios.
+Yes. Codex's `OpenAI Official` supports local routing (and can also serve as the default provider in Aggregation mode): click `Route here` on its card in the `Routing` tab. When forwarding official requests, the route uses Codex's own ChatGPT login, and "Official quota protection" under `Settings → App config → Codex` also applies to official requests routed locally. If you don't need routing or aggregation, you can click `Back to direct` at any time.
 
 ## References
 
 - [CC Switch User Manual: Add Provider](../user-manual/en/2-providers/2.1-add.md)
-- [CC Switch User Manual: Proxy Service](../user-manual/en/4-proxy/4.1-service.md)
+- [CC Switch User Manual: Local Routing Service](../user-manual/en/4-proxy/4.1-service.md)
 - [CC Switch User Manual: App Routing](../user-manual/en/4-proxy/4.2-routing.md)
 - [Kimi Open Platform: Using Kimi K2.7 Code in coding tools](https://platform.kimi.com/docs/guide/agent-support)
 - [Kimi Code Docs: Overview](https://www.kimi.com/code/docs/)

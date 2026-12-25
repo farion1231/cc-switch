@@ -105,9 +105,16 @@ describe("Claude Fable subscription quota", () => {
       },
     ]);
     // 第一行固定是 5 小时，哪怕它剩得最多；其余两档并成一行，快用完的那段单独标橙
-    const lines = screen.getByRole("button").children;
+    const lines = screen
+      .getByRole("button")
+      .querySelectorAll("[data-quota-row]");
     expect(lines[0]).toHaveTextContent("5 小时剩余 88%");
     expect(lines[1]).toHaveTextContent("每周 75% · Fable 5%");
+    // 单档行拆成「档名 | 数值 | 后缀」，数值一列右对齐；合并行不拆，占满三列
+    expect(lines[0].children[0]).toHaveTextContent("5 小时剩余");
+    expect(lines[0].children[1]).toHaveTextContent("88%");
+    expect(lines[0].children[1]).toHaveClass("justify-self-end");
+    expect(lines[1].children[0]).toHaveClass("col-span-3");
     // 只有数值上色，档名跟着外层灰字
     expect(screen.getByText("75%")).toHaveClass("text-green-600");
     expect(screen.getByText("5%")).toHaveClass("text-orange-500");
@@ -135,7 +142,9 @@ describe("Claude Fable subscription quota", () => {
         ...baseTiers,
         { name: "seven_day_fable", utilization: 95, resetsAt: null },
       ]);
-      const lines = screen.getByRole("button").children;
+      const lines = screen
+        .getByRole("button")
+        .querySelectorAll("[data-quota-row]");
       expect(lines[0]).toHaveTextContent(first);
       expect(lines[1]).toHaveTextContent(merged);
     },
@@ -167,7 +176,9 @@ describe("Claude Fable subscription quota", () => {
       { name: "seven_day_fable", utilization: 95, resetsAt: null },
     ];
     renderQuota(tiers, true, {}, vi.fn(), "used");
-    const lines = screen.getByRole("button").children;
+    const lines = screen
+      .getByRole("button")
+      .querySelectorAll("[data-quota-row]");
     expect(lines[0]).toHaveTextContent("5 小时已用 12%");
     expect(lines[1]).toHaveTextContent("每周 25% · Fable 95%");
     // 颜色仍按剩余：Fable 已用 95% = 剩余 5%
@@ -361,11 +372,11 @@ describe("Antigravity quota groups", () => {
         .map((item) => item.textContent),
     ).toEqual([
       "Gemini 5 小时剩余 90%",
-      "Gemini 每周2d12h后重置剩余 60%宽裕 · 36%",
+      "Gemini 每周2d12h后重置剩余 60%宽裕",
       "Claude 5 小时剩余 5%",
       "Claude 每周剩余 80%",
     ]);
-    expect(within(dialog).getByText("宽裕 · 36%")).toHaveAttribute(
+    expect(within(dialog).getByText("宽裕")).toHaveAttribute(
       "data-pace-badge",
       "behind",
     );
@@ -715,6 +726,90 @@ describe("quota pace edge cases", () => {
       "data-pace-badge",
       "ahead",
     );
+  });
+
+  it("hides pace badges and markers for exhausted tiers across card, bars, and breakdown", async () => {
+    const resetsAt = new Date(now + 2.5 * 3600_000).toISOString();
+    const tiers: QuotaTier[] = [
+      { name: "agy_gemini_five_hour", utilization: 100, resetsAt },
+      { name: "agy_gemini_weekly", utilization: 100, resetsAt },
+      { name: "agy_third_party_five_hour", utilization: 100, resetsAt },
+      { name: "agy_third_party_weekly", utilization: 100, resetsAt },
+    ];
+
+    const inlineView = renderQuota(tiers, true, { tool: "agy" });
+    expect(inlineView.container.querySelector("[data-pace-badge]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "查看各档额度" }));
+    const dialog = await screen.findByRole("dialog", { name: "各档额度" });
+    expect(dialog.querySelector("[data-pace-badge]")).toBeNull();
+    inlineView.unmount();
+
+    const expandedView = renderQuota(tiers, false, { tool: "agy" });
+    expect(
+      expandedView.container.querySelector("[data-pace-marker]"),
+    ).toBeNull();
+    expandedView.unmount();
+  });
+
+  it("falls back to the pace status label instead of showing ~0m when projected run-out is under one minute", async () => {
+    // 5h 窗口已过 45m（15%）、已用 99%（剩余 1%）：平均耗尽剩余约 27s（< 60s）→ 应显示「极快」而非「约 0m 用完」
+    // 5h 窗口已过 2.5h（50%）、已用 99%（剩余 1%）：平均耗尽剩余约 91s（>= 60s）→ 应显示「约 1m 用完」
+    const subMinuteReset = new Date(now + (5 * 60 - 45) * 60_000).toISOString();
+    const oneMinuteReset = new Date(now + 2.5 * 3600_000).toISOString();
+    const tiers: QuotaTier[] = [
+      {
+        name: "agy_gemini_five_hour",
+        utilization: 99,
+        resetsAt: subMinuteReset,
+      },
+      { name: "agy_gemini_weekly", utilization: 20, resetsAt: null },
+      {
+        name: "agy_third_party_five_hour",
+        utilization: 99,
+        resetsAt: oneMinuteReset,
+      },
+      { name: "agy_third_party_weekly", utilization: 20, resetsAt: null },
+    ];
+
+    renderQuota(tiers, true, { tool: "agy" });
+    fireEvent.click(screen.getByRole("button", { name: "查看各档额度" }));
+    const dialog = await screen.findByRole("dialog", { name: "各档额度" });
+    const badges = dialog.querySelectorAll<HTMLElement>("[data-pace-badge]");
+    expect([...badges].map((badge) => badge.textContent)).toEqual([
+      "极快",
+      "约 1m 用完",
+    ]);
+    expect(dialog.textContent).not.toContain("约 0m");
+  });
+
+  it("uses English status label instead of Out in ~0m for sub-minute run-out", async () => {
+    await i18n.changeLanguage("en");
+    const subMinuteReset = new Date(now + (5 * 60 - 45) * 60_000).toISOString();
+    const oneMinuteReset = new Date(now + 2.5 * 3600_000).toISOString();
+    const tiers: QuotaTier[] = [
+      {
+        name: "agy_gemini_five_hour",
+        utilization: 99,
+        resetsAt: subMinuteReset,
+      },
+      { name: "agy_gemini_weekly", utilization: 20, resetsAt: null },
+      {
+        name: "agy_third_party_five_hour",
+        utilization: 99,
+        resetsAt: oneMinuteReset,
+      },
+      { name: "agy_third_party_weekly", utilization: 20, resetsAt: null },
+    ];
+
+    renderQuota(tiers, true, { tool: "agy" });
+    fireEvent.click(screen.getByRole("button", { name: "Show all limits" }));
+    const dialog = await screen.findByRole("dialog", { name: "All limits" });
+    const badges = dialog.querySelectorAll<HTMLElement>("[data-pace-badge]");
+    expect([...badges].map((badge) => badge.textContent)).toEqual([
+      "Rapid",
+      "Out in ~1m",
+    ]);
+    expect(dialog.textContent).not.toContain("~0m");
   });
 });
 

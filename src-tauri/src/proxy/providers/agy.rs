@@ -122,6 +122,33 @@ pub fn replace_request_model(path: &str, body: &mut Value, model: &str) -> Strin
     path.to_string()
 }
 
+/// 路径最后一段是不是版本段（`v1`、`v4`、`v1beta` 这种 `v` 开头、数字打头的段）。
+fn is_version_segment(seg: &str) -> bool {
+    match seg.strip_prefix('v') {
+        // `v` 后必须数字打头，其余数字或小写字母（v1、v4、v1beta）。
+        Some(d) => {
+            !d.is_empty()
+                && d.as_bytes()[0].is_ascii_digit()
+                && d.bytes()
+                    .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
+        }
+        None => false,
+    }
+}
+
+/// base 地址末尾的版本段，如 `https://x.test/api/coding/paas/v4` 的 `v4`。
+fn trailing_version_segment(path: &str) -> Option<&str> {
+    let last = path.rsplit('/').next()?;
+    is_version_segment(last).then_some(last)
+}
+
+/// endpoint 首段是版本段时，返回 `(版本段, 其余路径)`，如 `/v1/chat/completions` →
+/// `("v1", "chat/completions")`。
+fn split_version_prefix(endpoint: &str) -> Option<(&str, &str)> {
+    let (seg, rest) = endpoint.trim_start_matches('/').split_once('/')?;
+    is_version_segment(seg).then_some((seg, rest))
+}
+
 /// genai 生成请求对应的会话日志 ID：`agy:<会话>:<步骤>`，和
 /// `services::session_usage_agy` 导入时用的一样，代理和导入才不会各记一份。
 ///
@@ -203,11 +230,18 @@ impl ProviderAdapter for AgyAdapter {
     }
 
     fn build_url(&self, base_url: &str, endpoint: &str) -> String {
-        format!(
-            "{}/{}",
-            base_url.trim_end_matches('/'),
-            endpoint.trim_start_matches('/')
-        )
+        let base = base_url.trim_end_matches('/');
+        let endpoint = endpoint.trim_start_matches('/');
+        // base 已带版本段（如智谱 coding 的 /v4）时复用它的版本，丢掉 endpoint 首段的
+        // 版本段：固定拼 `/v1/chat/completions` 会产出 `/v4/v1/chat/completions`
+        // 这类双版本路径，上游 404。`gateway_url` 只去重 `/v1beta`/`/v1`，其他版本段
+        // 全靠这里兜底。
+        if trailing_version_segment(base).is_some() {
+            if let Some((_, rest)) = split_version_prefix(endpoint) {
+                return format!("{base}/{rest}");
+            }
+        }
+        format!("{base}/{endpoint}")
     }
 
     fn get_auth_headers(
@@ -305,6 +339,41 @@ mod tests {
         assert_eq!(
             adapter.extract_base_url(&google).unwrap(),
             GOOGLE_GEMINI_API_URL
+        );
+    }
+
+    #[test]
+    fn build_url_reuses_the_base_version_segment() {
+        let adapter = AgyAdapter::new();
+        // bigmodel coding 端点只有 /v4：请求地址带 /v4 时复用它，拼成 /v4/chat/completions
+        // 而不是 /v4/v1/chat/completions（后者 404）。
+        assert_eq!(
+            adapter.build_url(
+                "https://open.bigmodel.cn/api/coding/paas/v4",
+                "/v1/chat/completions"
+            ),
+            "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions"
+        );
+        // genai 版本段同理去重。
+        assert_eq!(
+            adapter.build_url(
+                "https://relay.test/v1beta",
+                "/v1beta/models/m:streamGenerateContent?alt=sse"
+            ),
+            "https://relay.test/v1beta/models/m:streamGenerateContent?alt=sse"
+        );
+        // base 没带版本段时维持原有行为。
+        assert_eq!(
+            adapter.build_url("https://api.deepseek.com", "/v1/chat/completions"),
+            "https://api.deepseek.com/v1/chat/completions"
+        );
+        // endpoint 首段不是版本段时整段保留。
+        assert_eq!(
+            adapter.build_url(
+                "https://open.bigmodel.cn/api/coding/paas/v4",
+                "/chat/completions"
+            ),
+            "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions"
         );
     }
 

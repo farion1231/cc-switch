@@ -131,7 +131,9 @@ const OMP_INSTALL_WINDOWS_SCRIPT: &str = "irm https://omp.sh/install.ps1 | iex";
 
 /// Antigravity CLI 官方 installer：把原生二进制放进 `~/.local/bin`，再跑 `agy install`
 /// 把该目录加进 shell 配置。目标处已有 `agy` 时它只提示已安装、exit 0，所以只用于新装；
-/// 升级一律走 `agy update`（实测非 TTY 下照常检查并安装）。
+/// 升级一般走 `agy update`（实测非 TTY 下照常检查并安装），但 Windows 默认安装上
+/// `agy update` 自带 10 分钟硬超时，300+ MB 的包在慢网络下必然超时，改由 CC Switch
+/// 按同一份官方清单下载、校验并替换（见 `agy_windows_update_script`）。
 /// Qoder CLI 官方 installer（国际版 / 国内版各一个地址）。`--force` 覆盖已有安装，
 /// 所以同一条命令既能新装，也能给 `qodercli update` 失败时兜底。
 fn qoder_install_url(tool: &str, windows: bool) -> &'static str {
@@ -213,6 +215,112 @@ fn agy_install_windows_command() -> String {
         "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
         powershell_encoded_command(AGY_INSTALL_WINDOWS_SCRIPT)
     )
+}
+
+/// Antigravity CLI 的 `agy update` 自带 10 分钟硬超时，而 Windows 新版本二进制有 300+ MB。
+/// 网络慢时（系统代理只有几十~几百 KB/s）下载还没完就被上游删掉 `.new` 并报
+/// "Update failed, please install from website"（实测每次都在启动后 600 秒整退出）。
+/// 这里按 agy 官方清单自己下载并校验 SHA-512，下载支持断点续传且没有总时长限制；
+/// 校验通过后才替换目标二进制，旧文件在替换前一直可用。
+///
+/// 替换时先把运行中的 `agy.exe` 改名为唯一的 `.old` 再移入新文件（Windows 允许改名
+/// 运行中的 exe，但不允许删除/覆盖）；移入失败会把旧文件改回来，`.old` 留到下次清理。
+///
+/// 只替换 `agi` 默认脚本安装（`%LOCALAPPDATA%\agy\bin\agy.exe`）；Homebrew/Scoop 等
+/// 渠道仍走各自的包管理器升级。校验通过后才会覆盖目标二进制，替换前旧文件保持可用。
+#[cfg(any(target_os = "windows", test))]
+fn agy_windows_update_script(manifest_url: &str, launcher: &Path, curl: &Path) -> String {
+    let quote = |value: &str| value.replace('\'', "''");
+    let launcher = windows_shell_compatible_path(launcher);
+    let curl = windows_shell_compatible_path(curl);
+    let bin = quote(&launcher.to_string_lossy());
+    let curl = quote(&curl.to_string_lossy());
+    AGY_WINDOWS_UPDATE_SCRIPT_TEMPLATE
+        .replace("__AGY_MANIFEST_URL__", &quote(manifest_url))
+        .replace("__AGY_LAUNCHER__", &bin)
+        .replace("__AGY_CURL__", &curl)
+}
+
+#[cfg(any(target_os = "windows", test))]
+const AGY_WINDOWS_UPDATE_SCRIPT_TEMPLATE: &str = r#"$ErrorActionPreference = 'Stop'
+$env:PSModulePath = "$PSHOME\Modules;$env:PSModulePath"
+$manifestUrl = '__AGY_MANIFEST_URL__'
+$bin = '__AGY_LAUNCHER__'
+$curl = '__AGY_CURL__'
+$dir = [System.IO.Path]::GetDirectoryName($bin)
+$a = @('--connect-timeout', '30', '--speed-limit', '1024', '--speed-time', '60', '--ssl-revoke-best-effort')
+$raw = (& $curl -fsSL @a $manifestUrl | Out-String)
+if ($LASTEXITCODE -ne 0) { throw "Antigravity CLI update: failed to fetch manifest (curl exit $LASTEXITCODE)" }
+$manifest = $raw | ConvertFrom-Json
+$version = [string]$manifest.version
+$url = [string]$manifest.url
+$expected = ([string]$manifest.sha512).ToLowerInvariant()
+if (($version -notmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$') -or ($expected -notmatch '^[0-9a-f]{128}$') -or ($url -notmatch '^https?://')) { throw 'Antigravity CLI update: invalid release manifest' }
+$staged = Join-Path $dir ("agy-" + $version + ".download")
+$verified = $false
+if (Test-Path -LiteralPath $staged) {
+  $verified = ((Get-FileHash -LiteralPath $staged -Algorithm SHA512).Hash.ToLowerInvariant() -eq $expected)
+}
+if (-not $verified) {
+  Write-Output ("Downloading Antigravity CLI " + $version + "...")
+  for ($t = 1; $t -le 5; $t++) {
+    & $curl -fL -C - @a --progress-bar $url -o $staged
+    if ($LASTEXITCODE -eq 0) { break }
+    if ($t -lt 5) { Start-Sleep -Seconds 2 }
+  }
+  if ($LASTEXITCODE -ne 0) { throw "Antigravity CLI update: download failed (curl exit $LASTEXITCODE)" }
+  $actual = (Get-FileHash -LiteralPath $staged -Algorithm SHA512).Hash.ToLowerInvariant()
+  if ($actual -ne $expected) {
+    Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+    throw 'Antigravity CLI update: SHA-512 checksum mismatch'
+  }
+}
+Get-ChildItem -LiteralPath $dir -Filter 'agy.exe*.old' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+$old = $bin + "." + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + ".old"
+$moved = $false
+if (Test-Path -LiteralPath $bin) {
+  for ($i = 0; $i -lt 20 -and -not $moved; $i++) {
+    try {
+      Move-Item -LiteralPath $bin -Destination $old -ErrorAction Stop
+      $moved = $true
+    } catch {
+      Start-Sleep -Milliseconds 500
+    }
+  }
+  if (-not $moved) { throw ("Antigravity CLI update: cannot move " + $bin + " aside") }
+}
+$replaced = $false
+for ($i = 0; $i -lt 20 -and -not $replaced; $i++) {
+  try {
+    Move-Item -LiteralPath $staged -Destination $bin -ErrorAction Stop
+    $replaced = $true
+  } catch {
+    Start-Sleep -Milliseconds 500
+  }
+}
+if (-not $replaced) {
+  if ($moved) {
+    try { Move-Item -LiteralPath $old -Destination $bin -Force -ErrorAction Stop } catch { }
+  }
+  throw ("Antigravity CLI update: cannot replace " + $bin)
+}
+Get-ChildItem -LiteralPath $dir -Filter 'agy.exe*.old' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+Get-ChildItem -LiteralPath $dir -Filter 'agy-*.download' -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+Write-Output ("Updated Antigravity CLI to " + $version)
+"#;
+
+#[cfg(target_os = "windows")]
+pub(super) fn agy_update_windows_script(launcher: &Path, curl: &Path) -> Option<String> {
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        _ => return None,
+    };
+    let manifest_url = format!(
+        "{}/manifests/windows_{arch}.json",
+        super::tool_version::AGY_UPDATER_BASE_URL
+    );
+    Some(agy_windows_update_script(&manifest_url, launcher, curl))
 }
 
 #[cfg(target_os = "windows")]
@@ -796,7 +904,35 @@ fn checked_update_command(
             return Err("The installation changed or needs review. Check the installed versions and confirm the update again.".to_string());
         }
     }
+    if tool == "codex" {
+        if let Some(plan) = default_install(installs)
+            .filter(|i| i.runnable)
+            .and_then(|i| plan_selected_tool_update(tool, i))
+        {
+            tool_node_requirement::check_codex_platform_package(&plan)?;
+        }
+    }
     Ok(command)
+}
+
+/// Windows 的升级执行路径：先过全局 scoop 权限闸门，再走共用的命令解析。
+///
+/// 闸门放在 `resolve_update_command` **之前**：`global && !elevated` 时既不用生成命令（也就
+/// 没有可执行的命令行），直接把原因交给用户。`elevated` 是注入的探针——生产传
+/// `process_elevated`，单测传固定闭包，两条分支都能在无管理员权限的机器上跑。
+#[cfg(target_os = "windows")]
+fn checked_windows_update_command(
+    tool: &str,
+    installs: &[ToolInstallation],
+    confirmed_update: Option<&str>,
+    elevated: fn() -> bool,
+) -> Result<String, String> {
+    if let Some(error) = default_install(installs)
+        .and_then(|install| scoop_global_update_denied_for_path(&install.path, elevated))
+    {
+        return Err(error);
+    }
+    checked_update_command(tool, installs, confirmed_update)
 }
 
 fn build_tool_action_line(
@@ -836,7 +972,7 @@ fn build_tool_action_line(
         let command = match action {
             ToolLifecycleAction::Update => {
                 let installs = enumerate_tool_installations(tool);
-                checked_update_command(tool, &installs, confirmed_update)?
+                checked_windows_update_command(tool, &installs, confirmed_update, process_elevated)?
             }
             ToolLifecycleAction::Install => {
                 static_fallback_command_for(tool, ToolLifecycleAction::Install)
@@ -1048,6 +1184,23 @@ pub(super) fn is_brew_managed_path(real: &str) -> bool {
     brew_formula_from_path(real).is_some() || brew_cask_from_path(real).is_some()
 }
 
+/// 从 scoop `.shim` 文本中解析 `path = ...` 指向的目标路径。
+///
+/// 旧版本 scoop 在 PowerShell 5.1 下用 `Set-Content -Encoding UTF8` 写 `.shim` 会带
+/// UTF-8 BOM（`\u{feff}`），先剥掉 BOM 再逐行匹配 `path = ...`。
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn scoop_target_path_from_shim_text(text: &str) -> Option<String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        if !key.trim().eq_ignore_ascii_case("path") {
+            return None;
+        }
+        let target = value.trim().trim_matches('"');
+        (!target.is_empty()).then(|| target.to_owned())
+    })
+}
+
 /// 从 scoop `.shim` 的内容解析它所属的 scoop app 名。纯字符串、不碰 fs，全平台可单测。
 ///
 /// scoop 只给 exe 目标写 `<shims>/<name>.shim`（`lib/core.ps1` 的 `shim` 函数），内容
@@ -1062,18 +1215,7 @@ pub(super) fn is_brew_managed_path(real: &str) -> bool {
 /// 调用方保持既有判定，不猜、不回 npm。
 #[cfg(any(target_os = "windows", test))]
 pub(super) fn scoop_app_from_shim_text(text: &str) -> Option<String> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let target = text.lines().find_map(|line| {
-        Some(
-            line.trim()
-                .strip_prefix("path")?
-                .trim_start()
-                .strip_prefix('=')?
-                .trim()
-                .trim_matches('"')
-                .to_owned(),
-        )
-    })?;
+    let target = scoop_target_path_from_shim_text(text)?;
     let segments: Vec<&str> = target
         .split(['\\', '/'])
         .filter(|segment| !segment.is_empty())
@@ -1505,21 +1647,24 @@ fn pi_install_text(path: &Path, limit: u64) -> Option<String> {
     (text.len() as u64 <= limit).then_some(text)
 }
 
-/// 含空格才用 POSIX 单引号包一层,否则保持裸路径——命令展示更干净。
-/// claude / brew / volta / bun / npm 五个锚定分支共用,避免"含空格"判定漂移。
-///
-/// **仅按空格判定,不防其他 shell 元字符**(`$` / `` ` `` / `'` / `"` / `;` 等)。
-/// 调用方传入的是探测得到的可执行路径(`enumerate_tool_installations` 里来源于
-/// `Path::display()`),实际 macOS/Linux 上 home dir 名几乎不允许这类字符、
-/// npm/brew/volta/bun 也不会装到含这类字符的路径,与 diff 前内联在 npm 分支里的
-/// `if npm.contains(' ')` 实现等价。若未来要扩广,改成 `shell_single_quote` 无条件
-/// 包裹即可,但会失去"无空格时的清洁展示"。
-#[cfg(not(target_os = "windows"))]
+/// 路径只包含 POSIX shell 安全字符白名单时保持裸路径（命令展示更干净），
+/// 只要出现空串或白名单外的任何字符（空格、`(`、`)`、`$`、`` ` ``、`'`、`"`、`;`、`&`、
+/// `~`、非 ASCII 字符等）就用 `shell_single_quote` 包裹，防止在 `sh -c`/`bash -c` 中断裂或展开。
+/// claude / brew / volta / bun / pnpm / npm 锚定分支共用,避免引用判定漂移。
+#[cfg(any(not(target_os = "windows"), test))]
+fn is_safe_unquoted_posix_path(p: &str) -> bool {
+    !p.is_empty()
+        && p.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-' | b'+' | b'@')
+        })
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
 fn quote_path_if_spaced(p: &str) -> String {
-    if p.contains(' ') {
-        shell_single_quote(p)
-    } else {
+    if is_safe_unquoted_posix_path(p) {
         p.to_string()
+    } else {
+        shell_single_quote(p)
     }
 }
 
@@ -1623,13 +1768,223 @@ pub(super) fn scoop_shim_app(bin_path: &str) -> Option<String> {
     scoop_app_from_shim_text(&std::fs::read_to_string(shim).ok()?)
 }
 
-/// scoop 渠道的升级命令：`<shims>/scoop.cmd update <app>`。用绝对路径而非裸 `scoop`——
-/// GUI 进程的 PATH 由 SCM / explorer 给，不保证含 scoop shims。`scoop.cmd` 不在（自定义
-/// root 没装 scoop 本体等）时返回 None，由上层给出 unmanaged 提示，绝不回 npm。
+/// scoop app 名白名单 `[A-Za-z0-9._-]+`（再挡掉含 `..` 的名字）。
+///
+/// `app` 是从 `.shim` 文本里解析出来的、要原样拼进 batch 命令行的参数，而 `.shim`
+/// 在用户可写的目录里。scoop 自己的 app 名来自 manifest / bucket 文件名，只会是这套
+/// 字符；空格、`&`、`;`、`$`、引号、中文之类出现即说明这份 `.shim` 不是 scoop 写的。
+/// 另外挡住 `..`（路径逆推）与开头的 `-`（会被 scoop 当成 flag）。
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn is_scoop_app_name(app: &str) -> bool {
+    !app.is_empty()
+        && !app.contains("..")
+        && !app.starts_with('-')
+        && app
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// 把 Windows 目录路径归一成可比较形式：去引号 / 空白、分隔符统一成 `/`、
+/// 去尾部 `/`、小写。scoop 的根目录在 env、`.shim` 真身、用户手写配置里三种写法
+/// 都可能出现（`C:\ProgramData\scoop` / `c:/programdata/Scoop/`）。
+#[cfg(any(target_os = "windows", test))]
+fn normalize_dir(path: &str) -> String {
+    path.trim()
+        .trim_matches('"')
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
+/// `.shim` 所在的 `shims` 目录的父目录（= shim 的 scoop root）是不是全局根。
+///
+/// `scoop install -g` 落在全局 root（`SCOOP_GLOBAL`，没设就是 `%ProgramData%\scoop`），
+/// 而 `scoop update <app>` 默认只查用户本地 root —— 全局装的 app 会被报「not
+/// installed」，得显式 `-g` 才按 `<global_root>\apps` 找。这是 scoop 自己的布局约定：
+/// `<root>\shims\<app>.shim`，所以比的是 `.shim` 的 root，不是 app 名。
+///
+/// 纯字符串、不碰 fs / process env（两个 env 值由调用方给）：全平台可单测。
+///
+/// 已知缺口：scoop 自己的优先级是 `SCOOP_GLOBAL` → config 里的 `GLOBAL_PATH` →
+/// `%ProgramData%\scoop`（`lib/core.ps1`），这里没读 scoop 的 config.json——要把
+/// 那种自定义全局根的安装也带上 `-g`，得再加一份 config 读取。
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn scoop_shims_is_global(
+    shims_dir: &str,
+    scoop_global: Option<&str>,
+    program_data: Option<&str>,
+) -> bool {
+    let global_root = match scoop_global.map(str::trim).filter(|root| !root.is_empty()) {
+        Some(explicit) => explicit.to_string(),
+        None => {
+            // `ProgramData` 是系统级 env，正常必在；缺失时按 Windows 默认位置兜一次，
+            // 否则全局安装会漏掉 `-g`（就是本函数要修的那个 bug）。
+            let base = program_data
+                .map(str::trim)
+                .filter(|base| !base.is_empty())
+                .unwrap_or(r"C:\ProgramData");
+            format!("{}\\scoop", base.trim_end_matches(['\\', '/']))
+        }
+    };
+    // 先归一再去一层：尾部 `/` 会让 `parent_dir` 只啃掉那一层（`...\shims\` → `...\shims`）
+    parent_dir(&normalize_dir(shims_dir)) == normalize_dir(&global_root)
+}
+
+/// shim 的 scoop root 是否全局根：env 在这里读一次，判定交给
+/// `scoop_shims_is_global`（scoop 的约定：`SCOOP_GLOBAL` 一旦设置就顶替
+/// `%ProgramData%\scoop`）。
 #[cfg(target_os = "windows")]
-pub(super) fn scoop_update_command(bin_path: &str, app: &str) -> Option<String> {
-    let scoop = sibling_bin_with_ext(bin_path, "scoop", &["cmd", "exe"])?;
-    Some(format!("{} update {app}", win_quote_path_for_batch(&scoop)))
+fn scoop_shim_root_is_global(bin_path: &str) -> bool {
+    let scoop_global = env_dir("SCOOP_GLOBAL");
+    let program_data = env_dir("ProgramData");
+    scoop_shims_is_global(
+        &parent_dir(bin_path),
+        scoop_global.as_deref(),
+        program_data.as_deref(),
+    )
+}
+
+/// 读一个目录类 env 变量（缺失 / 非 UTF-8 都当成没设）。
+#[cfg(target_os = "windows")]
+fn env_dir(key: &str) -> Option<String> {
+    std::env::var_os(key).map(|value| value.to_string_lossy().into_owned())
+}
+
+/// 本地 root 里的 scoop 启动脚本：`<local_root>\shims\scoop.cmd`。
+///
+/// scoop 只把 `scoop.cmd` / `scoop.ps1` 写进**本地** root 的 shims；全局 root 的
+/// shims 里只有各 app 自己的 shim（`%ProgramData%\scoop\shims\claude.exe`），旁边
+/// 没有 scoop 本体。所以全局安装的升级命令不能像本地安装那样从 shim 同目录推导，
+/// 得回头去本地 root 找 launcher。
+///
+/// 本地 root 按 scoop 自己的约定（`lib/core.ps1` 的 `$SCOOP_SHIMS_DIR =
+/// "$SCOOP_DIR\shims"`）：`SCOOP` 一旦设置就顶替 `%USERPROFILE%\scoop`；设了却
+/// 不含 `scoop.cmd` 时返回 None，不回落到 USERPROFILE——那多半是坏安装，交给
+/// 上层给 unmanaged 提示。env 值由调用方给，纯字符串 + 一次 is_file，可单测。
+///
+/// 只有 Windows 的 `scoop_update_command` 调它（单测在 `mod windows` 里），所以
+/// cfg 跟调用方对齐：带 `test` 会让 Linux 的 test 构建编出未使用函数，`-D warnings` 报
+/// dead_code。
+#[cfg(target_os = "windows")]
+fn scoop_cmd_from_local_root(scoop: Option<&str>, user_profile: Option<&str>) -> Option<String> {
+    let root = match scoop.map(str::trim).filter(|root| !root.is_empty()) {
+        Some(explicit) => explicit.trim_end_matches(['\\', '/']).to_string(),
+        None => {
+            let home = user_profile
+                .map(str::trim)
+                .filter(|home| !home.is_empty())?;
+            format!("{}\\scoop", home.trim_end_matches(['\\', '/']))
+        }
+    };
+    let launcher = format!("{root}\\shims\\scoop.cmd");
+    std::path::Path::new(&launcher)
+        .is_file()
+        .then_some(launcher)
+}
+
+/// scoop 渠道的升级命令：`<shims>/scoop.cmd update [-g] <app>`。用绝对路径而非裸
+/// `scoop`——GUI 进程的 PATH 由 SCM / explorer 给，不保证含 scoop shims。`scoop.cmd`
+/// 不在（自定义 root 没装 scoop 本体等）时返回 None，由上层给出 unmanaged 提示，
+/// 绝不回 npm。
+///
+/// `global` = shim 的 scoop root 是不是全局根（`scoop_shim_root_is_global`）：全局
+/// 安装必须带 `-g`，否则 scoop 只在用户本地 root 里找，误报「app 未安装」。launcher
+/// 也跟着换源：本地安装与 scoop 本体同在 `<root>\shims`，同目录推导；全局安装的
+/// 全局 shims 里没有 scoop 本体，得去本地 root 找（`scoop_cmd_from_local_root`），
+/// 否则这里会白返回 None，`-g` 那条分支等于白修。
+///
+/// `app` 来自 `.shim` 文本、会原样拼进命令行，先过 `is_scoop_app_name` 白名单：
+/// 不合法时按「认不出」返回 None → 上层 unmanaged 提示，既不拼命令也不回 npm。
+#[cfg(target_os = "windows")]
+pub(super) fn scoop_update_command(bin_path: &str, app: &str, global: bool) -> Option<String> {
+    if !is_scoop_app_name(app) {
+        return None;
+    }
+    let scoop = if global {
+        scoop_cmd_from_local_root(
+            env_dir("SCOOP").as_deref(),
+            env_dir("USERPROFILE").as_deref(),
+        )?
+    } else {
+        sibling_bin_with_ext(bin_path, "scoop", &["cmd", "exe"])?
+    };
+    let flag = if global { " -g" } else { "" };
+    Some(format!(
+        "{} update{flag} {app}",
+        win_quote_path_for_batch(&scoop)
+    ))
+}
+
+/// 当前进程拿的是不是**已启用**的 Administrators 组令牌（即 UAC 提升过）。
+///
+/// `CheckTokenMembership(NULL, <Administrators SID>)` 是 IsUserAnAdmin 官方文档推荐的
+/// 替代写法：未提升的进程令牌里 Administrators 是 deny-only，这里返回 false——正好是
+/// 「能不能写 `<global_root>\apps`」需要的那一问。探测失败一律按「没权限」处理：宁可拦
+/// 一次并给出可复制的命令，也不要再回到「看起来成功」。
+#[cfg(target_os = "windows")]
+pub(super) fn process_elevated() -> bool {
+    use windows_sys::Win32::Security::{
+        CheckTokenMembership, CreateWellKnownSid, WinBuiltinAdministratorsSid,
+        SECURITY_MAX_SID_SIZE,
+    };
+
+    // CreateWellKnownSid 直接写进栈上缓冲区，省掉 AllocateAndInitializeSid / FreeSid。
+    let mut sid = [0u8; SECURITY_MAX_SID_SIZE as usize];
+    let mut sid_len = SECURITY_MAX_SID_SIZE;
+    let mut member = 0i32;
+    unsafe {
+        let sid_ptr = sid.as_mut_ptr().cast();
+        if CreateWellKnownSid(
+            WinBuiltinAdministratorsSid,
+            std::ptr::null_mut(),
+            sid_ptr,
+            &mut sid_len,
+        ) == 0
+        {
+            return false;
+        }
+        // NULL 令牌 = 调用线程的有效令牌。
+        CheckTokenMembership(std::ptr::null_mut(), sid_ptr, &mut member) != 0 && member != 0
+    }
+}
+
+/// 全局 scoop 升级的权限闸门（#10452 复核意见）：`global && !elevated` 时返回该给出的
+/// 错误，调用方据此**不执行**命令；其余（本地安装 / 已提升 / 非 scoop）返回 None 照旧。
+///
+/// 为什么不看退出码：`scoop update -g` 缺权限时 `scoop-update.ps1` 打印
+/// `You need admin rights to update global apps.` 再 `exit 1`，但正式版 scoop 的
+/// `bin\scoop.ps1` 调用子命令后没把退出码传出去、`scoop.cmd` 最终返回 0——CC Switch 收到的
+/// 是「成功」，前端只能报成「版本没变」。所以执行前自己查令牌。
+///
+/// `elevated` 由调用方注入（生产是 `process_elevated`，单测传固定闭包）：两条分支都能在
+/// 没有管理员权限的机器上跑。
+#[cfg(target_os = "windows")]
+pub(super) fn scoop_global_update_denied(
+    app: &str,
+    global: bool,
+    elevated: fn() -> bool,
+) -> Option<String> {
+    if !global || elevated() {
+        return None;
+    }
+    Some(format!(
+        "Global Scoop app {app} needs administrator rights. CC Switch is not elevated, so the \
+         update was not run: Scoop prints \"You need admin rights to update global apps.\" and \
+         exits 1, but scoop.cmd drops that exit code and returns 0, which would look like a \
+         silent success. Run this in an elevated terminal: scoop update -g {app}"
+    ))
+}
+
+/// 从一个 shim 路径推出 app 名与「是否全局安装」，再过 `scoop_global_update_denied`。
+/// 认不出 scoop app（含 app 名不合白名单）时返回 None：那种情况上层本来就走 unmanaged
+/// 提示，不在这里编错误文案。
+#[cfg(target_os = "windows")]
+pub(super) fn scoop_global_update_denied_for_path(
+    bin_path: &str,
+    elevated: fn() -> bool,
+) -> Option<String> {
+    let app = scoop_shim_app(bin_path).filter(|app| is_scoop_app_name(app))?;
+    scoop_global_update_denied(&app, scoop_shim_root_is_global(bin_path), elevated)
 }
 
 /// 返回 `<bin_path 同目录>/<exe>` 的绝对路径。bin_path 是命令行命中的入口
@@ -2047,7 +2402,7 @@ fn package_manager_anchored_command_from_paths(tool: &str, bin_path: &str) -> Op
     // kimi 旧版本的 `kimi_legacy_update_command` 绕过 `anchored_command_from_paths` 直接
     // 调本函数，所以 scoop 分支在这里也要认一次（上层已短路，重复调用只是两次 is_file）。
     if let Some(app) = scoop_shim_app(bin_path) {
-        return scoop_update_command(bin_path, &app);
+        return scoop_update_command(bin_path, &app, scoop_shim_root_is_global(bin_path));
     }
     // omp 的 npm 包只能由 bun 运行，这里的 npm / Volta / pnpm 都装不出能跑的 omp。
     if tool == "omp" {
@@ -2123,8 +2478,10 @@ pub(super) fn anchored_command_from_paths(
     //    是 scoop app，只跑 `scoop update <app>`。既不让工具自更新（claude / omp 的
     //    `update` 本质是 npm i -g），也不落到 sibling npm 另装一份（#7650）。
     //    `.shim` 认出来但 `scoop.cmd` 不在 → None → 上层走 Unmanaged 提示，仍不回 npm。
+    //    全局安装（shim 的 root = 全局 root）额外带 `-g`，否则 scoop 只查本地 root
+    //    误报「未安装」；app 名不过白名单同样 None → Unmanaged（不拼命令、不回 npm）。
     if let Some(app) = scoop_shim_app(bin_path) {
-        return scoop_update_command(bin_path, &app);
+        return scoop_update_command(bin_path, &app, scoop_shim_root_is_global(bin_path));
     }
     if tool == "omp" && is_omp_standalone_install(Path::new(bin_path), Path::new(real_target)) {
         return omp_native_update_command(bin_path, &crate::config::get_home_dir());
@@ -2238,17 +2595,31 @@ pub(super) fn npm_prerelease_requires_manual_update(
     })
 }
 
+/// A prerelease copy updated to an exact prerelease version stays on a
+/// prerelease channel. Packages such as DeepSeek Harness publish only release
+/// candidates, so `latest` itself is a prerelease and refusing every update
+/// would leave them without one.
+pub(super) fn pinned_prerelease_update(local: Option<&str>, target: Option<&str>) -> bool {
+    local.is_some_and(tool_version::version_is_prerelease)
+        && target.is_some_and(tool_version::version_is_prerelease)
+}
+
 /// Shared eligibility for default and explicitly selected installation updates.
-fn installation_update_is_manual(tool: &str, install: &ToolInstallation) -> bool {
+fn installation_update_is_manual(
+    tool: &str,
+    install: &ToolInstallation,
+    target_version: Option<&str>,
+) -> bool {
     (tool == "opencode" && install.source == "desktop")
         || desktop_managed_codex_cli(tool, &install.real)
         || desktop_managed_agy_cli(tool, Path::new(&install.path), &install.real)
-        || npm_prerelease_requires_manual_update(
+        || desktop_managed_opencode_cli(tool, Path::new(&install.path), &install.real)
+        || (npm_prerelease_requires_manual_update(
             tool,
             Path::new(&install.path),
             &install.real,
             install.version.as_deref(),
-        )
+        ) && !pinned_prerelease_update(install.version.as_deref(), target_version))
         || (tool == "opencode"
             && tool_version::npm_package_for_version(tool, install.version.as_deref())
                 == Some(OPENCODE_V2_NPM_PACKAGE)
@@ -2285,13 +2656,18 @@ pub(super) fn plan_selected_tool_update_for_version(
     if wsl_distro_for_tool(tool).is_some() {
         return None;
     }
-    if installation_update_is_manual(tool, install) || is_unmanaged_external_source(&install.source)
+    if installation_update_is_manual(tool, install, target_version)
+        || is_unmanaged_external_source(&install.source)
     {
         return None;
     }
     let launcher = Path::new(&install.path);
     let repair_codex = tool == "codex" && !install.runnable && install.exited_with_error;
     let (source, command) = if let Some(manager) = verified_volta_manager(launcher) {
+        // Volta always installs @latest and cannot honor a pinned prerelease.
+        if pinned_prerelease_update(install.version.as_deref(), target_version) {
+            return None;
+        }
         (
             "volta",
             volta_owned_update_command(tool, &manager, install.version.as_deref())?,
@@ -2327,7 +2703,11 @@ pub(super) fn selected_tool_update_command(
 ) -> Option<(&'static str, String)> {
     #[cfg(target_os = "windows")]
     if let Some(app) = scoop_shim_app(launcher.to_str()?) {
-        return Some(("scoop", scoop_update_command(launcher.to_str()?, &app)?));
+        let launcher = launcher.to_str()?;
+        return Some((
+            "scoop",
+            scoop_update_command(launcher, &app, scoop_shim_root_is_global(launcher))?,
+        ));
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -2690,20 +3070,23 @@ fn probe_pnpm_path(
     prepend_search_dir_to_path(pnpm_dir, &base_path)
 }
 
-fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
+pub(super) fn manager_probe_command(
+    manager: &Path,
+    args: &[&str],
+) -> Option<std::process::Command> {
     use std::process::Stdio;
-    let pnpm_dir = pnpm.parent()?;
+    let dir = manager.parent()?;
     #[cfg(not(target_os = "windows"))]
     let mut cmd = {
         let login_env = cached_login_shell_env();
         let inherited = effective_path_os().unwrap_or_default();
         let path = probe_pnpm_path(
-            pnpm_dir,
+            dir,
             &inherited,
             login_env.and_then(|env| env.path.as_deref()),
         );
-        let mut cmd = std::process::Command::new(pnpm);
-        cmd.arg("--version")
+        let mut cmd = std::process::Command::new(manager);
+        cmd.args(args)
             .env("PATH", path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -2718,20 +3101,25 @@ fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
     let mut cmd = {
         let path = format!(
             "{};{}",
-            windows_shell_compatible_path(pnpm_dir).display(),
+            windows_shell_compatible_path(dir).display(),
             effective_path_string()
         );
-        let mut cmd = build_windows_tool_command(pnpm, &["--version"], &path);
+        let mut cmd = build_windows_tool_command(manager, args, &path);
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         cmd
     };
-    cmd.env("COREPACK_ENABLE_NETWORK", "0");
     let home = crate::config::get_home_dir();
     if home.is_dir() {
         cmd.current_dir(home);
     }
+    Some(cmd)
+}
+
+fn probe_pnpm_version(pnpm: &Path) -> Option<String> {
+    let mut cmd = manager_probe_command(pnpm, &["--version"])?;
+    cmd.env("COREPACK_ENABLE_NETWORK", "0");
     let child = cmd.spawn().ok()?;
     let output = wait_child_output(
         child,
@@ -3103,7 +3491,7 @@ pub(super) fn is_standalone_mise_install(
 
 pub(super) fn resolve_update_command(tool: &str, installs: &[ToolInstallation]) -> UpdateCommand {
     let default = default_install(installs);
-    if default.is_some_and(|install| installation_update_is_manual(tool, install)) {
+    if default.is_some_and(|install| installation_update_is_manual(tool, install, None)) {
         return UpdateCommand::Unmanaged;
     }
     #[cfg(target_os = "macos")]
@@ -4879,9 +5267,109 @@ mod tests {
         assert_eq!(scoop_app_from_shim_text("pathology = x\n"), None);
     }
 
+    /// 全局根判定：默认 `%ProgramData%\scoop` / `SCOOP_GLOBAL` 覆盖 / 本地 root 三条分支。
+    #[test]
+    fn scoop_shims_global_root_detection() {
+        let program_data = Some(r"C:\ProgramData");
+        // 默认全局根 = %ProgramData%\scoop；ProgramData 不在 C: 也跟着走
+        assert!(scoop_shims_is_global(
+            r"C:\ProgramData\scoop\shims",
+            None,
+            program_data
+        ));
+        assert!(scoop_shims_is_global(
+            r"D:\global\scoop\shims",
+            None,
+            Some(r"D:\global\")
+        ));
+        // 用户本地 root / 自定义 SCOOP root 都不是全局：不带 -g
+        assert!(!scoop_shims_is_global(
+            r"C:\Users\me\scoop\shims",
+            None,
+            program_data
+        ));
+        assert!(!scoop_shims_is_global(
+            r"D:\apps\Scoop\shims",
+            None,
+            program_data
+        ));
+        // SCOOP_GLOBAL 一旦设置就顶替默认全局根：两边都按它判
+        assert!(scoop_shims_is_global(
+            r"D:\scoop-global\shims",
+            Some(r"D:\scoop-global"),
+            program_data
+        ));
+        assert!(!scoop_shims_is_global(
+            r"C:\ProgramData\scoop\shims",
+            Some(r"D:\scoop-global"),
+            program_data
+        ));
+        // 大小写 / 分隔符 / 尾部斜杠 / env 里的引号都不影响判定
+        assert!(scoop_shims_is_global(
+            "c:/PROGRAMDATA/Scoop/shims/",
+            None,
+            program_data
+        ));
+        assert!(scoop_shims_is_global(
+            r"C:\ProgramData\scoop\shims",
+            Some("\"C:\\ProgramData\\scoop\" "),
+            None
+        ));
+        // ProgramData 缺失时按 Windows 默认位置兜底
+        assert!(scoop_shims_is_global(
+            r"C:\ProgramData\scoop\shims",
+            None,
+            None
+        ));
+        // 空 / 相对路径判不出全局：不误加 -g
+        assert!(!scoop_shims_is_global("shims", None, program_data));
+        assert!(!scoop_shims_is_global("", None, program_data));
+        // 空白 SCOOP_GLOBAL 视为未设置（scoop 不认空值）
+        assert!(scoop_shims_is_global(
+            r"C:\ProgramData\scoop\shims",
+            Some("  "),
+            program_data
+        ));
+    }
+
+    /// app 名白名单：合法名放行，非法名一律拒（它们会被拼进 batch 命令行）。
+    #[test]
+    fn scoop_app_name_whitelist() {
+        for app in ["claude-code", "oh-my-pi", "opencode2", "node.js", "a_b-c.1"] {
+            assert!(is_scoop_app_name(app), "{app}");
+        }
+        for app in [
+            "",
+            " ",
+            "claude code",
+            "a&b",
+            "a;b",
+            "$app",
+            "a\"b",
+            "a'b",
+            "..",
+            "a..b",
+            "中文",
+            "a/b",
+            "a\\b",
+            "a|b",
+            "a>b",
+            "a<b",
+            "a%b",
+            "-g",
+            "a\nb",
+        ] {
+            assert!(!is_scoop_app_name(app), "{app:?}");
+        }
+    }
+
     #[cfg(target_os = "windows")]
     mod windows {
         use super::super::*;
+
+        /// env 是进程级的：改 `SCOOP` / `SCOOP_GLOBAL` 的用例得串行，否则互相看到
+        /// 对方临时塞的值（一个要 `-g`、一个不要，会随机红）。
+        static SCOOP_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
         fn setup_sibling(
             subdir: &str,
@@ -5092,6 +5580,41 @@ mod tests {
             )
         }
 
+        /// 真实的全局布局：shim 在全局 root 的 `shims` 里（那里**没有** `scoop.cmd`——
+        /// scoop 只给 app 写 shim），scoop 本体只装在本地 root 的 `shims` 里。
+        /// 返回（全局 root, 本地 root, 全局 shim 路径, 本地 scoop.cmd 路径）。
+        fn setup_scoop_global_layout(
+            app: &str,
+            cmd: &str,
+        ) -> (tempfile::TempDir, tempfile::TempDir, String, String) {
+            let global = tempfile::tempdir().unwrap();
+            let local = tempfile::tempdir().unwrap();
+            let shims = global.path().join("shims");
+            std::fs::create_dir_all(&shims).unwrap();
+            let launcher = shims.join(format!("{cmd}.exe"));
+            std::fs::write(&launcher, [0x4d, 0x5a, 0x90, 0x00]).unwrap();
+            let target = global
+                .path()
+                .join("apps")
+                .join(app)
+                .join("current")
+                .join(format!("{cmd}.exe"));
+            std::fs::write(
+                shims.join(format!("{cmd}.shim")),
+                format!("path = \"{}\"\r\n", target.display()),
+            )
+            .unwrap();
+            let local_scoop = local.path().join("shims").join("scoop.cmd");
+            std::fs::create_dir_all(local_scoop.parent().unwrap()).unwrap();
+            std::fs::write(&local_scoop, "").unwrap();
+            (
+                global,
+                local,
+                launcher.to_string_lossy().to_string(),
+                local_scoop.to_string_lossy().to_string(),
+            )
+        }
+
         fn tool_install(path: &str) -> ToolInstallation {
             ToolInstallation {
                 path: path.to_string(),
@@ -5103,6 +5626,90 @@ mod tests {
                 is_path_default: true,
                 real: Path::new(path).to_path_buf(),
             }
+        }
+
+        fn codex_npm_install(subdir: &str) -> (tempfile::TempDir, PathBuf, ToolInstallation) {
+            let (dir, bin, launcher) = setup_sibling(subdir, "codex.cmd", &["npm.cmd"]);
+            let package = bin.join("node_modules/@openai/codex");
+            std::fs::create_dir_all(&package).unwrap();
+            std::fs::write(
+                package.join("package.json"),
+                r#"{"name":"@openai/codex","version":"1.0.0"}"#,
+            )
+            .unwrap();
+            std::fs::write(
+                &launcher,
+                "@rem node_modules/@openai/codex/bin/codex.js\r\n@echo codex-cli 1.0.0\r\n",
+            )
+            .unwrap();
+            (dir, bin, tool_install(&launcher))
+        }
+
+        #[test]
+        fn codex_npm_update_waits_for_the_platform_package() {
+            let (_dir, bin, install) = codex_npm_install("nvm/Node 测试");
+            std::fs::write(bin.join("npm.cmd"), concat!(
+                "@echo off\r\n",
+                "if not \"%~1\"==\"view\" exit /b 2\r\n",
+                "if \"%~2\"==\"@openai/codex@latest\" (\r\n",
+                "echo {\"@openai/codex-win32-x64\":\"npm:@openai/codex@2.0.0-platform\",\"@openai/codex-win32-arm64\":\"npm:@openai/codex@2.0.0-platform\"}\r\n",
+                "exit /b 0\r\n)\r\n",
+                "if not \"%~2\"==\"@openai/codex@2.0.0-platform\" exit /b 3\r\n",
+                "echo {\"error\":{\"code\":\"E404\"}}\r\nexit /b 1\r\n"
+            )).unwrap();
+            let error =
+                checked_update_command("codex", std::slice::from_ref(&install), None).unwrap_err();
+            assert_eq!(error, "CODEX_PLATFORM_PACKAGE_UNAVAILABLE");
+            // Failure to reach the registry must leave the original command available.
+            std::fs::write(
+                bin.join("npm.cmd"),
+                "@echo {\"error\":{\"code\":\"ENOTFOUND\"}}\r\n@exit /b 1\r\n",
+            )
+            .unwrap();
+            assert!(checked_update_command("codex", &[install], None).is_ok());
+        }
+
+        #[test]
+        fn codex_npm_update_checks_both_specs_with_the_selected_prefix() {
+            let (_a, default_bin, default) = codex_npm_install("default");
+            let (_b, bin, mut selected) = codex_npm_install(r"nvm\Node 测试");
+            selected.is_path_default = false;
+            let plan =
+                plan_selected_tool_update_for_version("codex", &selected, Some("2.0.0")).unwrap();
+            let plan = matching_tool_update_plan("codex", &[default, selected], &plan).unwrap();
+            std::fs::write(default_bin.join("npm.cmd"), "@echo called>\"%~dp0called\"").unwrap();
+            // Simulate two registries: only the selected prefix lacks the platform version.
+            std::fs::write(bin.join("npm.cmd"), concat!(
+                "@echo off\r\n",
+                "if not \"%~1\"==\"view\" exit /b 2\r\n",
+                "set \"query=%~2 %~3\"\r\n",
+                "set \"registry=default\"\r\n",
+                ":options\r\n",
+                "if \"%~1\"==\"\" goto respond\r\n",
+                "if \"%~1\"==\"--prefix\" if /i \"%~f2\\\"==\"%~dp0\" set \"registry=selected\"\r\n",
+                "shift /1\r\ngoto options\r\n",
+                ":respond\r\n",
+                "echo %registry% %query%>>\"%~dp0queries\"\r\n",
+                "if \"%query%\"==\"@openai/codex@2.0.0 optionalDependencies\" (\r\n",
+                "echo {\"@openai/codex-win32-x64\":\"npm:@openai/codex@2.0.0-win32\",\"@openai/codex-win32-arm64\":\"npm:@openai/codex@2.0.0-win32\"}\r\n",
+                "exit /b 0\r\n)\r\n",
+                "if \"%registry%\"==\"selected\" (\r\n",
+                "echo {\"error\":{\"code\":\"E404\"}}\r\nexit /b 1\r\n)\r\n",
+                "echo \"2.0.0-win32\"\r\n"
+            )).unwrap();
+            let result = tool_node_requirement::check_codex_platform_package(&plan);
+            assert!(!default_bin.join("called").exists());
+            assert_eq!(
+                std::fs::read_to_string(bin.join("queries"))
+                    .unwrap()
+                    .lines()
+                    .collect::<Vec<_>>(),
+                [
+                    "selected @openai/codex@2.0.0 optionalDependencies",
+                    "selected @openai/codex@2.0.0-win32 version"
+                ]
+            );
+            assert_eq!(result.unwrap_err(), "CODEX_PLATFORM_PACKAGE_UNAVAILABLE");
         }
 
         /// #9789：scoop 渠道必须走 `scoop update <app>`。app 名取自 `.shim` 的真身路径
@@ -5179,6 +5786,214 @@ mod tests {
                     UpdateCommand::Unmanaged,
                     "{tool}"
                 );
+            }
+        }
+
+        /// 本地安装：launcher 从 shim 同目录推导（scoop 本体就装在那儿），不带 `-g`。
+        #[test]
+        fn scoop_local_install_keeps_sibling_launcher_without_global_flag() {
+            let (_dir, bin, scoop) = setup_scoop_shim("claude-code", "claude", true);
+            let quoted = win_quote_path_for_batch(&scoop);
+            for app in ["claude-code", "oh-my-pi", "opencode2", "node.js", "a_b-c.1"] {
+                let expected = format!("{quoted} update {app}");
+                assert_eq!(
+                    scoop_update_command(&bin, app, false).as_deref(),
+                    Some(expected.as_str()),
+                    "{app}"
+                );
+            }
+        }
+
+        /// 维护者指出的真实全局布局：全局 shims 里**没有** `scoop.cmd`，scoop 本体只在
+        /// 本地 root 的 shims。修前这里只能从 shim 同目录找 launcher → None → unmanaged，
+        /// `-g` 那条分支永远走不到。
+        #[test]
+        fn scoop_global_install_uses_local_root_launcher() {
+            let (global, local, bin, local_scoop) =
+                setup_scoop_global_layout("claude-code", "claude");
+            // 前提得真：全局 shims 里没有 scoop.cmd
+            assert!(!global.path().join("shims").join("scoop.cmd").is_file());
+            let _env = SCOOP_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+            let previous_scoop = std::env::var_os("SCOOP");
+            let previous_global = std::env::var_os("SCOOP_GLOBAL");
+            std::env::set_var("SCOOP", local.path());
+            std::env::set_var("SCOOP_GLOBAL", global.path());
+            let anchored = anchored_command_from_paths("claude", &bin, &bin);
+            let resolved = resolve_update_command("claude", &[tool_install(&bin)]);
+            match previous_scoop {
+                Some(value) => std::env::set_var("SCOOP", value),
+                None => std::env::remove_var("SCOOP"),
+            }
+            match previous_global {
+                Some(value) => std::env::set_var("SCOOP_GLOBAL", value),
+                None => std::env::remove_var("SCOOP_GLOBAL"),
+            }
+            let expected = format!(
+                "{} update -g claude-code",
+                win_quote_path_for_batch(&local_scoop)
+            );
+            assert_eq!(anchored.as_deref(), Some(expected.as_str()));
+            assert_eq!(resolved, UpdateCommand::Anchored(expected));
+        }
+
+        /// 本地 root 的 launcher 解析：`SCOOP` 优先于 `%USERPROFILE%\scoop`；`SCOOP`
+        /// 设了却是坏安装（没有 `scoop.cmd`）就只有 None，不偷偷回落。
+        #[test]
+        fn scoop_local_root_launcher_prefers_scoop_env() {
+            let scoop_dir = tempfile::tempdir().unwrap();
+            let home_dir = tempfile::tempdir().unwrap();
+            let scoop_cmd = scoop_dir.path().join("shims").join("scoop.cmd");
+            std::fs::create_dir_all(scoop_cmd.parent().unwrap()).unwrap();
+            std::fs::write(&scoop_cmd, "").unwrap();
+            let home_cmd = home_dir
+                .path()
+                .join("scoop")
+                .join("shims")
+                .join("scoop.cmd");
+            std::fs::create_dir_all(home_cmd.parent().unwrap()).unwrap();
+            std::fs::write(&home_cmd, "").unwrap();
+            let scoop_root = scoop_dir.path().to_string_lossy().to_string();
+            let home_root = home_dir.path().to_string_lossy().to_string();
+            let scoop_cmd = scoop_cmd.to_string_lossy().to_string();
+            let home_cmd = home_cmd.to_string_lossy().to_string();
+            // SCOOP 设置时只认它，%USERPROFILE% 里的那份不参与
+            assert_eq!(
+                scoop_cmd_from_local_root(Some(&scoop_root), Some(&home_root)).as_deref(),
+                Some(scoop_cmd.as_str())
+            );
+            // 没设 / 空白 SCOOP → %USERPROFILE%\scoop
+            for empty in [None, Some(""), Some("  ")] {
+                assert_eq!(
+                    scoop_cmd_from_local_root(empty, Some(&home_root)).as_deref(),
+                    Some(home_cmd.as_str()),
+                    "{empty:?}"
+                );
+            }
+            // 都没有 scoop.cmd → None（含 SCOOP 指向坏安装：不回落）
+            let bare = tempfile::tempdir().unwrap();
+            assert_eq!(
+                scoop_cmd_from_local_root(Some(bare.path().to_string_lossy().as_ref()), None),
+                None
+            );
+            assert_eq!(scoop_cmd_from_local_root(None, None), None);
+        }
+
+        /// `SCOOP_GLOBAL` 要真的接到命令生成上：指到 shim 的 root 就该带 `-g`。
+        /// 临时改 env 是进程级的，改完先恢复再断言，免得影响并发跑的其它用例。
+        #[test]
+        fn scoop_global_env_selects_global_flag() {
+            let (dir, bin, scoop) = setup_scoop_shim("claude-code", "claude", true);
+            let expected = format!("{} update -g claude-code", win_quote_path_for_batch(&scoop));
+            let _env = SCOOP_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+            let previous = std::env::var_os("SCOOP_GLOBAL");
+            let previous_scoop = std::env::var_os("SCOOP");
+            std::env::set_var("SCOOP_GLOBAL", dir.path());
+            // 全局安装的 launcher 来自本地 root，所以本地 root 就是这套 shims
+            std::env::set_var("SCOOP", dir.path());
+            let anchored = anchored_command_from_paths("claude", &bin, &bin);
+            let resolved = resolve_update_command("claude", &[tool_install(&bin)]);
+            match previous {
+                Some(value) => std::env::set_var("SCOOP_GLOBAL", value),
+                None => std::env::remove_var("SCOOP_GLOBAL"),
+            }
+            match previous_scoop {
+                Some(value) => std::env::set_var("SCOOP", value),
+                None => std::env::remove_var("SCOOP"),
+            }
+            assert_eq!(anchored.as_deref(), Some(expected.as_str()));
+            assert_eq!(resolved, UpdateCommand::Anchored(expected));
+        }
+
+        /// 两分支用例（#10452 复核意见的红→绿）：没管理员权限时全局安装不拦就会生成
+        /// 命令执行；有管理员权限时命令生成与既有路径完全一致（`scoop update -g <app>`）。
+        /// 探针是参数，两条分支都能在无管理员权限的开发机上跑。
+        #[test]
+        fn scoop_global_denial_explains_admin_rights_and_command() {
+            let error = scoop_global_update_denied("claude-code", true, || false).expect("blocked");
+            assert!(error.contains("administrator rights"), "{error}");
+            // 可直接粘进管理员终端运行的那条命令
+            assert!(error.contains("scoop update -g claude-code"), "{error}");
+            // 已提升 / 本地安装都不拦
+            assert_eq!(
+                scoop_global_update_denied("claude-code", true, || true),
+                None
+            );
+            assert_eq!(
+                scoop_global_update_denied("claude-code", false, || false),
+                None
+            );
+        }
+
+        /// 执行路径上的闸门：全局安装 + 无管理员权限 → `Err`（没有命令行可执行）；
+        /// 有权限 → 与修前一致地生成 `...scoop.cmd update -g claude-code`。
+        #[test]
+        fn scoop_global_update_is_gated_before_command_build() {
+            let (global, local, bin, local_scoop) =
+                setup_scoop_global_layout("claude-code", "claude");
+            let _env = SCOOP_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+            let previous_scoop = std::env::var_os("SCOOP");
+            let previous_global = std::env::var_os("SCOOP_GLOBAL");
+            std::env::set_var("SCOOP", local.path());
+            std::env::set_var("SCOOP_GLOBAL", global.path());
+            let blocked =
+                checked_windows_update_command("claude", &[tool_install(&bin)], None, || false);
+            let allowed =
+                checked_windows_update_command("claude", &[tool_install(&bin)], None, || true);
+            match previous_scoop {
+                Some(value) => std::env::set_var("SCOOP", value),
+                None => std::env::remove_var("SCOOP"),
+            }
+            match previous_global {
+                Some(value) => std::env::set_var("SCOOP_GLOBAL", value),
+                None => std::env::remove_var("SCOOP_GLOBAL"),
+            }
+            let error = blocked.expect_err("non-elevated global update must not run");
+            assert!(error.contains("administrator rights"), "{error}");
+            assert!(error.contains("scoop update -g claude-code"), "{error}");
+            assert_eq!(
+                allowed,
+                Ok(format!(
+                    "{} update -g claude-code",
+                    win_quote_path_for_batch(&local_scoop)
+                ))
+            );
+        }
+
+        /// 本地安装本来就不需要管理员权限：闸门不能连它一起拦。
+        #[test]
+        fn scoop_local_update_skips_admin_gate() {
+            let (_dir, bin, scoop) = setup_scoop_shim("claude-code", "claude", true);
+            assert_eq!(
+                checked_windows_update_command("claude", &[tool_install(&bin)], None, || false,),
+                Ok(format!(
+                    "{} update claude-code",
+                    win_quote_path_for_batch(&scoop)
+                ))
+            );
+        }
+
+        /// `.shim` 里的 app 名不合白名单：解析 / 渠道识别照旧，但绝不拼命令，
+        /// 也不回 npm——落到 unmanaged 提示（#7650）。
+        #[test]
+        fn scoop_shim_with_unsafe_app_name_stays_unmanaged() {
+            for app in [
+                "claude code",
+                "a&b",
+                "a;b",
+                "$x",
+                "a\"b",
+                "a'b",
+                "..",
+                "中文",
+            ] {
+                let (_dir, bin, _scoop) = setup_scoop_shim(app, "claude", true);
+                for tool in ["claude", "codex"] {
+                    assert_eq!(
+                        resolve_update_command(tool, &[tool_install(&bin)]),
+                        UpdateCommand::Unmanaged,
+                        "{app} {tool}"
+                    );
+                }
             }
         }
 
@@ -5579,6 +6394,89 @@ mod tests {
                 || cmd.contains(&format!("--prefix \"{}\"", prefix.display())),
             "{cmd}"
         );
+    }
+
+    #[test]
+    fn npm_prerelease_copy_updates_only_to_a_pinned_prerelease() {
+        assert!(pinned_prerelease_update(
+            Some("0.2.1-rc.5"),
+            Some("0.3.0-rc.4")
+        ));
+        assert!(!pinned_prerelease_update(Some("0.2.1-rc.5"), Some("0.3.0")));
+        assert!(!pinned_prerelease_update(Some("0.2.1"), Some("0.3.0-rc.4")));
+        assert!(!pinned_prerelease_update(Some("0.2.1-rc.5"), None));
+
+        let temp = tempfile::tempdir().unwrap();
+        let package = "@deepseek-ai/dsh";
+        let prefix = temp.path().join("prefix");
+        let bin = if cfg!(windows) {
+            prefix.clone()
+        } else {
+            prefix.join("bin")
+        };
+        let pkg_dir = if cfg!(windows) {
+            prefix.join("node_modules").join(package)
+        } else {
+            prefix.join("lib/node_modules").join(package)
+        };
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&pkg_dir).unwrap();
+        std::fs::write(
+            pkg_dir.join("package.json"),
+            serde_json::json!({"name": package, "version": "0.2.1-rc.5"}).to_string(),
+        )
+        .unwrap();
+        let entry_js = pkg_dir.join("cli.js");
+        std::fs::write(&entry_js, "console.log('ok')").unwrap();
+        let launcher = bin.join(if cfg!(windows) {
+            format!("{}.cmd", super::super::tool_executable("dsh"))
+        } else {
+            super::super::tool_executable("dsh").to_string()
+        });
+        std::fs::write(
+            &launcher,
+            format!("@\"%~dp0\\node_modules\\{package}\\cli.js\" %*\r\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            bin.join(if cfg!(windows) { "npm.cmd" } else { "npm" }),
+            "fixture npm",
+        )
+        .unwrap();
+        let real = if cfg!(windows) {
+            launcher.canonicalize().unwrap()
+        } else {
+            entry_js.canonicalize().unwrap()
+        };
+        let inst = ToolInstallation {
+            path: launcher.to_string_lossy().into_owned(),
+            real,
+            version: Some("0.2.1-rc.5".into()),
+            runnable: true,
+            error: None,
+            exited_with_error: false,
+            source: "npm".into(),
+            is_path_default: true,
+        };
+
+        // Unpinned @latest and a stable target could leave the prerelease channel.
+        assert!(plan_selected_tool_update("dsh", &inst).is_none());
+        assert!(plan_selected_tool_update_for_version("dsh", &inst, Some("0.3.0")).is_none());
+        assert_eq!(
+            resolve_update_command("dsh", std::slice::from_ref(&inst)),
+            UpdateCommand::Unmanaged
+        );
+
+        let plan = plan_selected_tool_update_for_version("dsh", &inst, Some("0.3.0-rc.4"))
+            .expect("a pinned prerelease target is plannable");
+        assert_eq!(plan.source, "npm");
+        assert_eq!(plan.target_version.as_deref(), Some("0.3.0-rc.4"));
+        assert!(
+            plan.command.contains("@deepseek-ai/dsh@0.3.0-rc.4"),
+            "{}",
+            plan.command
+        );
+        assert!(!plan.command.contains("@latest"), "{}", plan.command);
     }
 
     #[test]
@@ -6145,6 +7043,82 @@ mod tests {
                 cmd,
                 mcode_installer_update_command(&clean_root.to_string_lossy())
             );
+        }
+    }
+
+    #[test]
+    fn agy_windows_update_script_quotes_paths_and_verifies_download() {
+        let script = agy_windows_update_script(
+            "https://example.test/manifests/windows_amd64.json",
+            Path::new(r"C:\Users\o'reilly\AppData\Local\agy\bin\agy.exe"),
+            Path::new(r"C:\Windows\System32\curl.exe"),
+        );
+        assert!(
+            script.contains("$manifestUrl = 'https://example.test/manifests/windows_amd64.json'")
+        );
+        assert!(script.contains(r"$bin = 'C:\Users\o''reilly\AppData\Local\agy\bin\agy.exe'"));
+        assert!(script.contains(r"$curl = 'C:\Windows\System32\curl.exe'"));
+        // 无进展超时 + 断点续传循环（不能交给 curl --retry，它会从 0 重下）
+        for flag in [
+            "--connect-timeout",
+            "--speed-limit",
+            "--speed-time",
+            "'--connect-timeout', '30'",
+            "'--speed-limit', '1024'",
+            "'--speed-time', '60'",
+        ] {
+            assert!(script.contains(flag), "missing {flag}: {script}");
+        }
+        assert!(!script.contains("--retry"));
+        assert!(script.contains("-fL -C - @a --progress-bar"));
+        // 校验 SHA-512，先改名旧 exe 再移入，失败时改回
+        assert!(script.contains("Get-FileHash -LiteralPath $staged -Algorithm SHA512"));
+        assert!(script.contains("Move-Item -LiteralPath $bin -Destination $old"));
+        assert!(script.contains("Move-Item -LiteralPath $staged -Destination $bin"));
+        assert!(script.contains("Move-Item -LiteralPath $old -Destination $bin -Force"));
+        assert!(script.contains("SHA-512 checksum mismatch"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn agy_update_windows_script_targets_platform_manifest() {
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "amd64",
+            "aarch64" => "arm64",
+            _ => return,
+        };
+        let launcher = Path::new(r"C:\Users\a-long-user-name\AppData\Local\agy\bin\agy.exe");
+        let curl = Path::new(r"C:\Windows\System32\curl.exe");
+        let script = agy_update_windows_script(launcher, curl).unwrap();
+        assert!(script.contains(&format!(
+            "{}/manifests/windows_{arch}.json",
+            super::super::tool_version::AGY_UPDATER_BASE_URL,
+        )));
+        assert!(script.contains(r"C:\Users\a-long-user-name\AppData\Local\agy\bin\agy.exe"));
+    }
+
+    #[test]
+    fn quote_path_if_spaced_quotes_posix_shell_metacharacters_and_keeps_safe_paths_bare() {
+        for safe in [
+            "/opt/homebrew/bin/brew",
+            "/Users/me/.nvm/versions/node/v22.23.3/bin/npm",
+            "/home/user/.local/share/pnpm/@anthropic-ai/bin+1/claude",
+        ] {
+            assert_eq!(quote_path_if_spaced(safe), safe, "{safe}");
+        }
+
+        for (unsafe_path, expected) in [
+            ("", "''"),
+            ("/Users/my name/bin/npm", "'/Users/my name/bin/npm'"),
+            ("/Users/me/tools(dev)/npm", "'/Users/me/tools(dev)/npm'"),
+            ("/Users/me/$HOME/npm", "'/Users/me/$HOME/npm'"),
+            ("/Users/me/$(id)/npm", "'/Users/me/$(id)/npm'"),
+            ("/Users/me/a&b;c/npm", "'/Users/me/a&b;c/npm'"),
+            ("/Users/me/o'reilly/npm", r#"'/Users/me/o'"'"'reilly/npm'"#),
+            ("~user/bin/npm", "'~user/bin/npm'"),
+            ("/Users/测试/bin/npm", "'/Users/测试/bin/npm'"),
+        ] {
+            assert_eq!(quote_path_if_spaced(unsafe_path), expected, "{unsafe_path}");
         }
     }
 }

@@ -4,16 +4,22 @@
 //! 这是唯一的查询方式：CC Switch 不拿 agy 的令牌、也不冒充 agy 的客户端标识去问 Google，
 //! 所以只能查 agy 现在登着的那个号（别的号显示切走前最后一次查到的，见 `agy_account`）。
 
+use std::future::Future;
 use std::path::Path;
 use std::process::{Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
+use tokio::sync::{watch, OwnedRwLockReadGuard, RwLock, RwLockWriteGuard};
 
 use super::agy_account::{
-    acp_login::{apply_browser_suppression, parse_authorization_url},
+    acp_login::{
+        apply_browser_suppression, parse_authorization_url, probe_cli_login, HelpProbeError,
+    },
     keychain, refresh_token_of,
 };
 use super::subscription::{CredentialStatus, QuotaTier, SubscriptionQuota};
@@ -23,6 +29,8 @@ const TOOL: &str = "agy";
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// 提前拿到有效 `/usage` JSON 后，在后台等待 `agy` 自行退出的宽限时间，超时再清理进程树。
 const EARLY_RETURN_GRACE: Duration = Duration::from_secs(5);
+const OUTDATED_CLI_UNIFIED_QUOTA_ERROR: &str =
+    "Antigravity CLI is outdated and cannot query Unified Google Session quota. Run agy update and try again.";
 
 pub const TIER_AGY_GEMINI_FIVE_HOUR: &str = "agy_gemini_five_hour";
 pub const TIER_AGY_GEMINI_WEEKLY: &str = "agy_gemini_weekly";
@@ -129,11 +137,127 @@ enum CommandExecError {
     Io(std::io::Error),
     Timeout,
     AuthRequired,
+    Cancelled,
+}
+
+/// 协调后台 `agy /usage` 子进程与钥匙串变更（切号、清/恢复钥匙串、登录收尾）：
+/// `agy /usage` 在访问令牌过期时会向 Google 续期并把旧号凭据写回系统钥匙串；
+/// 若与切号并发，续期回写会把刚切好的新号覆盖回旧号。
+///
+/// - 后台 `/usage` 从启动子进程到进程树彻底退出（含 `EARLY_RETURN_GRACE` 退出宽限期）期间持读锁；
+/// - 钥匙串变更进入时先递增 `pending_mutations` 并广播取消代次，立即终止在跑的 `/usage` 进程树，
+///   再获取写锁，保证写入与核验期间既无残留旧进程也不会启动新进程。
+pub(crate) struct UsageQueryGate {
+    execution: Arc<RwLock<()>>,
+    pending_mutations: AtomicUsize,
+    cancel_tx: watch::Sender<u64>,
+}
+
+struct PendingMutationGuard<'a>(&'a AtomicUsize);
+
+impl Drop for PendingMutationGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// 钥匙串变更期间持有的排他守卫：持有期间所有既往后台 `agy /usage` 子进程已退出，
+/// 且新的 `/usage` 子进程不会启动。
+pub(crate) struct UsagePauseGuard<'a> {
+    _pending: PendingMutationGuard<'a>,
+    _write_guard: RwLockWriteGuard<'a, ()>,
+    cancel_tx: &'a watch::Sender<u64>,
+}
+
+impl Drop for UsagePauseGuard<'_> {
+    fn drop(&mut self) {
+        // 释放前再推高一次代次：变更进行中启动的查询即使在守卫释放后才进入
+        // `begin_usage_execution`，也会因 `expected_epoch` 过时而退出，不会拿旧登录状态起 `agy`。
+        self.cancel_tx
+            .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+    }
+}
+
+impl UsageQueryGate {
+    pub(crate) fn new() -> Self {
+        let (cancel_tx, _) = watch::channel(0u64);
+        Self {
+            execution: Arc::new(RwLock::new(())),
+            pending_mutations: AtomicUsize::new(0),
+            cancel_tx,
+        }
+    }
+
+    pub(crate) fn cancel_epoch(&self) -> u64 {
+        *self.cancel_tx.borrow()
+    }
+
+    /// 终止并等待当前所有后台 `agy /usage` 子进程树（含 `EARLY_RETURN_GRACE` 收尾阶段）退出，
+    /// 并返回排他守卫，在守卫释放前阻止新的 `/usage` 子进程启动。
+    pub(crate) async fn pause_for_keychain_write(&self) -> UsagePauseGuard<'_> {
+        self.pending_mutations.fetch_add(1, Ordering::SeqCst);
+        let pending = PendingMutationGuard(&self.pending_mutations);
+        self.cancel_tx
+            .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+        let write_guard = self.execution.write().await;
+        UsagePauseGuard {
+            _pending: pending,
+            _write_guard: write_guard,
+            cancel_tx: &self.cancel_tx,
+        }
+    }
+
+    async fn begin_usage_execution(
+        &self,
+        expected_epoch: u64,
+    ) -> Option<(OwnedRwLockReadGuard<()>, watch::Receiver<u64>)> {
+        if self.pending_mutations.load(Ordering::SeqCst) > 0
+            || self.cancel_epoch() != expected_epoch
+        {
+            return None;
+        }
+        let read_guard = Arc::clone(&self.execution).read_owned().await;
+        let cancel_rx = self.cancel_tx.subscribe();
+        // 先订阅再检查 `pending_mutations` 与当前代次：
+        // - 若有变更在此之前把 `pending_mutations` 加 1 或推高代次，这里必然看到并立刻放锁退出；
+        // - 若有变更在此之后开始，其 `send_modify` 必然晚于 `subscribe()`，`cancel_rx` 一定会被唤醒。
+        if self.pending_mutations.load(Ordering::SeqCst) > 0
+            || *cancel_rx.borrow() != expected_epoch
+        {
+            return None;
+        }
+        Some((read_guard, cancel_rx))
+    }
+}
+
+static GLOBAL_USAGE_GATE: LazyLock<Arc<UsageQueryGate>> =
+    LazyLock::new(|| Arc::new(UsageQueryGate::new()));
+
+pub(crate) fn global_usage_gate() -> Arc<UsageQueryGate> {
+    Arc::clone(&GLOBAL_USAGE_GATE)
+}
+
+async fn wait_for_cancel(cancel_rx: &mut watch::Receiver<u64>, expected_epoch: u64) {
+    loop {
+        if *cancel_rx.borrow_and_update() != expected_epoch {
+            return;
+        }
+        if cancel_rx.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
 }
 
 struct ChildTreeGuard(Option<Box<dyn ChildWrapper>>);
 
 impl ChildTreeGuard {
+    async fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        let status = self.0.as_mut().expect("child present").wait().await?;
+        // 正常退出后显式释放 child wrapper（Windows 上关闭 JobObject，避免残留后代进程）。
+        drop(self.0.take());
+        Ok(status)
+    }
+
     async fn kill_and_wait(&mut self) {
         if let Some(child) = self.0.as_mut() {
             let _ = child.start_kill();
@@ -236,55 +360,102 @@ async fn read_usage_stderr<A: AsyncRead + Unpin>(
     Ok(bytes)
 }
 
+#[cfg(test)]
 async fn run_usage_command(
     command: tokio::process::Command,
     timeout: Duration,
 ) -> Result<UsageCommandResult, CommandExecError> {
+    let gate = UsageQueryGate::new();
+    let epoch = gate.cancel_epoch();
+    run_usage_command_with_gate(command, timeout, &gate, epoch).await
+}
+
+async fn run_usage_command_with_gate(
+    command: tokio::process::Command,
+    timeout: Duration,
+    gate: &UsageQueryGate,
+    expected_epoch: u64,
+) -> Result<UsageCommandResult, CommandExecError> {
+    let Some((exec_guard, mut cancel_rx)) = gate.begin_usage_execution(expected_epoch).await else {
+        return Err(CommandExecError::Cancelled);
+    };
     let mut wrapped = wrap_background_command(command);
+    if *cancel_rx.borrow() != expected_epoch {
+        return Err(CommandExecError::Cancelled);
+    }
     let mut guard = ChildTreeGuard(Some(wrapped.spawn().map_err(CommandExecError::Io)?));
+    let stdout = guard.0.as_mut().expect("child present").stdout().take();
+    let stderr = guard.0.as_mut().expect("child present").stderr().take();
     let (send, mut ready) = tokio::sync::oneshot::channel();
-    let mut completion = Box::pin(async move {
-        let outcome = async {
-            let child = guard.0.as_mut().expect("child present");
-            let stdout = child.stdout().take();
-            let stderr = child.stderr().take();
-            let read_stdout = read_usage_stdout(stdout, send);
-            let read_stderr = read_usage_stderr(stderr);
-            let (stdout, stderr) = tokio::try_join!(read_stdout, read_stderr)?;
-            let status = child.wait().await.map_err(CommandExecError::Io)?;
+    let mut io_future = Box::pin(async move {
+        tokio::try_join!(read_usage_stdout(stdout, send), read_usage_stderr(stderr))
+    });
+
+    let outcome = tokio::select! {
+        biased;
+        _ = wait_for_cancel(&mut cancel_rx, expected_epoch) => {
+            drop(io_future);
+            guard.kill_and_wait().await;
+            drop(exec_guard);
+            return Err(CommandExecError::Cancelled);
+        }
+        Ok(tiers) = &mut ready => {
+            // Keep both pipes open until agy exits. Cancel or timeout kills and reaps the tree
+            // before releasing `exec_guard`.
+            tokio::spawn(async move {
+                let exited_cleanly = tokio::select! {
+                    biased;
+                    _ = wait_for_cancel(&mut cancel_rx, expected_epoch) => false,
+                    result = tokio::time::timeout(EARLY_RETURN_GRACE, async {
+                        let _ = (&mut io_future).await;
+                        guard.wait().await
+                    }) => matches!(result, Ok(Ok(_))),
+                };
+                if !exited_cleanly {
+                    drop(io_future);
+                    guard.kill_and_wait().await;
+                }
+                drop(exec_guard);
+            });
+            return Ok(UsageCommandResult::EarlyTiers(tiers));
+        }
+        result = tokio::time::timeout(timeout, async {
+            let (stdout, stderr) = (&mut io_future).await?;
+            let status = guard.wait().await.map_err(CommandExecError::Io)?;
             Ok::<_, CommandExecError>(Output {
                 status,
                 stdout,
                 stderr,
             })
-        }
-        .await;
-        if outcome.is_ok() {
-            drop(guard.0.take());
-        } else {
-            // 两个管道已关闭，先清理整棵进程树再返回登录提示或执行错误。
-            guard.kill_and_wait().await;
-        }
-        outcome
-    });
-
-    let result = tokio::select! {
-        Ok(tiers) = &mut ready => {
-            // Keep both pipes open until agy exits. The guard kills the process tree on timeout.
-            tokio::spawn(async move {
-                let _ = tokio::time::timeout(EARLY_RETURN_GRACE, completion).await;
-            });
-            return Ok(UsageCommandResult::EarlyTiers(tiers));
-        }
-        result = tokio::time::timeout(timeout, &mut completion) => result,
+        }) => result,
     };
-    // The process may finish in the same poll that yields its quota.
-    if let Ok(tiers) = ready.try_recv() {
-        return Ok(UsageCommandResult::EarlyTiers(tiers));
+
+    match outcome {
+        Ok(Ok(output)) => {
+            drop(exec_guard);
+            // The process may finish in the same poll that yields its quota.
+            if let Ok(tiers) = ready.try_recv() {
+                return Ok(UsageCommandResult::EarlyTiers(tiers));
+            }
+            Ok(UsageCommandResult::Completed(output))
+        }
+        Ok(Err(error)) => {
+            drop(io_future);
+            guard.kill_and_wait().await;
+            drop(exec_guard);
+            Err(error)
+        }
+        Err(_) => {
+            drop(io_future);
+            guard.kill_and_wait().await;
+            drop(exec_guard);
+            // The process may finish in the same poll that hits the timeout.
+            if let Ok(tiers) = ready.try_recv() {
+                return Ok(UsageCommandResult::EarlyTiers(tiers));
+            }
+            Err(CommandExecError::Timeout)
+        }
     }
-    result
-        .map_err(|_| CommandExecError::Timeout)?
-        .map(UsageCommandResult::Completed)
 }
 
 /// `config.json` 开着网关（启用的是第三方卡）：agy 走网关，官方登录没在用，`/usage` 只会
@@ -361,6 +532,68 @@ fn keychain_quota_failure(read: Result<Option<String>, AppError>) -> Option<Subs
     ))
 }
 
+fn active_unified_session_flag() -> Result<bool, AppError> {
+    if keychain::has_active_unified_session()? {
+        return Ok(true);
+    }
+    if let Some(dir) = crate::agy_config::override_root_dir() {
+        return keychain::has_unified_session_flag_in(&dir);
+    }
+    Ok(false)
+}
+
+/// 当本机处于 Unified Google Session 模式时，旧版 `agy`（< 1.5.28，不支持 `agy login --no-browser`）
+/// 会忽略 `antigravity-unified-session` 与 `gemini:antigravity-unified`，转而读取残留的旧槽位
+/// `gemini:antigravity`，导致把旧账号的额度错记到当前 Unified 账号下。
+/// 在启动 `agy /usage` 前先核对 `agy` 是否支持 Unified Session，不支持或探测失败时一律阻断。
+async fn ensure_unified_session_cli_support<P, PFut>(
+    unified_active: Result<bool, AppError>,
+    probe_unified_cli: P,
+) -> Result<Option<SubscriptionQuota>, String>
+where
+    P: FnOnce() -> PFut,
+    PFut: Future<Output = Result<bool, HelpProbeError>>,
+{
+    match unified_active {
+        Ok(false) => Ok(None),
+        Err(error) => {
+            log::warn!("[AgyQuota] 检查 Unified Google Session 标记失败: {error}");
+            Ok(Some(SubscriptionQuota::error(
+                TOOL,
+                CredentialStatus::Valid,
+                "Could not read the Antigravity sign-in. Check keychain access and try again."
+                    .to_string(),
+            )))
+        }
+        Ok(true) => match probe_unified_cli().await {
+            Ok(true) => Ok(None),
+            Ok(false) => {
+                log::warn!(
+                    "[AgyQuota] 当前为 Unified Google Session，但本机 agy CLI 不支持（缺少 agy login --no-browser），跳过 /usage 查询以避免读取旧槽位账号的额度"
+                );
+                Ok(Some(SubscriptionQuota::error(
+                    TOOL,
+                    CredentialStatus::Valid,
+                    OUTDATED_CLI_UNIFIED_QUOTA_ERROR.to_string(),
+                )))
+            }
+            Err(HelpProbeError::Io(error)) => {
+                log::warn!("[AgyQuota] 探测 agy Unified Google Session 能力失败: {error}");
+                Ok(Some(SubscriptionQuota::error(
+                    TOOL,
+                    CredentialStatus::Valid,
+                    "Failed to run agy to query quota. Check your agy installation and try again."
+                        .to_string(),
+                )))
+            }
+            Err(HelpProbeError::Timeout) => {
+                log::warn!("[AgyQuota] 探测 agy Unified Google Session 能力超时");
+                Err("Antigravity quota query timed out".to_string())
+            }
+        },
+    }
+}
+
 /// 由 `subscription::get_subscription_quota("agy")` 分发。没装 agy、或网关在用（官方登录没在用）
 /// 时按「没有凭据」处理（卡片不显示）；已找到可执行文件但启动失败、超时、没登录或输出看不懂
 /// 都写成查询失败，错误里不带 agy 的原始输出。
@@ -372,6 +605,8 @@ pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, St
 pub(crate) async fn get_agy_subscription_quota_with_login(
     known_login: bool,
 ) -> Result<SubscriptionQuota, String> {
+    let gate = global_usage_gate();
+    let start_epoch = gate.cancel_epoch();
     if gateway_in_use().await {
         return Ok(SubscriptionQuota::not_found(TOOL));
     }
@@ -382,11 +617,13 @@ pub(crate) async fn get_agy_subscription_quota_with_login(
         log::debug!("[AgyQuota] 未找到 agy 可执行文件，跳过额度查询");
         return Ok(SubscriptionQuota::not_found(TOOL));
     };
+    let adc_auth =
+        std::env::var("AGY_ADC_AUTH").is_ok_and(|value| value.eq_ignore_ascii_case("true"));
     // 查额度是后台操作，缺少可用的钥匙串凭据时别让 agy 回退到交互式登录。
     // ADC 和文件凭据模式不依赖这个钥匙串条目。
     if !known_login
         && keychain::supported()
-        && !std::env::var("AGY_ADC_AUTH").is_ok_and(|value| value.eq_ignore_ascii_case("true"))
+        && !adc_auth
         && !uses_file_token_storage(|name| std::env::var_os(name).is_some())
     {
         let failure =
@@ -399,18 +636,78 @@ pub(crate) async fn get_agy_subscription_quota_with_login(
             return Ok(quota);
         }
     }
+    let unified_active = if adc_auth {
+        Ok(false)
+    } else {
+        tokio::task::spawn_blocking(active_unified_session_flag)
+            .await
+            .map_err(|e| e.to_string())?
+    };
     // build_usage_command 带上设置里的全局代理并隔离后台子进程环境；进程树的清理
-    // 和 Windows 隐藏窗口由 run_usage_command 负责。
-    query_usage_quota(&bin, &crate::config::get_app_config_dir(), TIMEOUT).await
+    // 和 Windows 隐藏窗口由 run_usage_command_with_gate 负责。
+    query_usage_quota_checked(
+        &bin,
+        &crate::config::get_app_config_dir(),
+        TIMEOUT,
+        unified_active,
+        &gate,
+        start_epoch,
+    )
+    .await
 }
 
+/// 先确认 agy 认得当前登录槽位，再走 gate 查额度。探测只跑 `login --help`，不读钥匙串，
+/// 不用进 gate；探测期间若切了号，epoch 已过期，后面的 `/usage` 不会启动。
+pub(crate) async fn query_usage_quota_checked(
+    bin: &Path,
+    data_dir: &Path,
+    timeout: Duration,
+    unified_active: Result<bool, AppError>,
+    gate: &UsageQueryGate,
+    expected_epoch: u64,
+) -> Result<SubscriptionQuota, String> {
+    if let Some(quota) =
+        ensure_unified_session_cli_support(unified_active, || probe_cli_login(bin)).await?
+    {
+        return Ok(quota);
+    }
+    query_usage_quota_with_gate(bin, data_dir, timeout, gate, expected_epoch).await
+}
+
+#[cfg(all(test, unix))]
 async fn query_usage_quota(
     bin: &Path,
     data_dir: &Path,
     timeout: Duration,
 ) -> Result<SubscriptionQuota, String> {
+    let gate = UsageQueryGate::new();
+    let epoch = gate.cancel_epoch();
+    query_usage_quota_with_gate(bin, data_dir, timeout, &gate, epoch).await
+}
+
+pub(crate) async fn query_usage_quota_with_gate(
+    bin: &Path,
+    data_dir: &Path,
+    timeout: Duration,
+    gate: &UsageQueryGate,
+    expected_epoch: u64,
+) -> Result<SubscriptionQuota, String> {
     let command = build_usage_command(bin, data_dir);
-    quota_from_usage_result(run_usage_command(command, timeout).await)
+    quota_from_usage_result(
+        run_usage_command_with_gate(command, timeout, gate, expected_epoch).await,
+    )
+}
+
+#[cfg(test)]
+pub(crate) async fn quota_from_command_with_gate(
+    command: tokio::process::Command,
+    timeout: Duration,
+    gate: &UsageQueryGate,
+    expected_epoch: u64,
+) -> Result<SubscriptionQuota, String> {
+    quota_from_usage_result(
+        run_usage_command_with_gate(command, timeout, gate, expected_epoch).await,
+    )
 }
 
 fn quota_from_usage_result(
@@ -459,6 +756,10 @@ fn quota_from_usage_result(
                 CredentialStatus::Expired,
                 "Antigravity sign-in required. Sign in again and retry.".to_string(),
             ));
+        }
+        Err(CommandExecError::Cancelled) => {
+            log::debug!("[AgyQuota] agy /usage 因账号切换或登录变更已中止");
+            return Ok(SubscriptionQuota::not_found(TOOL));
         }
     };
     Ok(SubscriptionQuota {
@@ -919,5 +1220,498 @@ wait
         assert!(quota.success);
         assert_eq!(quota.tiers.len(), 5);
         assert_eq!(quota.tiers[0].name, TIER_AGY_GEMINI_FIVE_HOUR);
+    }
+
+    async fn wait_for_file(path: &Path, timeout: Duration) {
+        let deadline = tokio::time::Instant::now() + timeout;
+        while !path.exists() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for marker file {}",
+                path.display()
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    fn slow_clobber_command(
+        dir: &Path,
+        started: &Path,
+        clobbered: &Path,
+    ) -> tokio::process::Command {
+        #[cfg(windows)]
+        {
+            let _ = (started, clobbered);
+            let mut cmd = tokio::process::Command::new("cmd");
+            cmd.current_dir(dir).args([
+                "/C",
+                "echo started>started & ping -n 6 127.0.0.1 >nul & echo clobbered>clobbered",
+            ]);
+            cmd
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = dir;
+            let mut cmd = tokio::process::Command::new("sh");
+            cmd.args([
+                "-c",
+                "printf 'started\\n' > \"$1\"; sleep 5; printf 'clobbered\\n' > \"$2\"",
+                "_",
+                &started.to_string_lossy(),
+                &clobbered.to_string_lossy(),
+            ]);
+            cmd
+        }
+    }
+
+    #[tokio::test]
+    async fn pause_for_keychain_write_kills_inflight_usage_before_returning() {
+        let dir = tempfile::tempdir().unwrap();
+        let started = dir.path().join("started");
+        let clobbered = dir.path().join("clobbered");
+        let gate = Arc::new(UsageQueryGate::new());
+        let epoch = gate.cancel_epoch();
+
+        let cmd = slow_clobber_command(dir.path(), &started, &clobbered);
+        let gate_for_task = Arc::clone(&gate);
+        let usage_task = tokio::spawn(async move {
+            run_usage_command_with_gate(cmd, Duration::from_secs(10), &gate_for_task, epoch).await
+        });
+
+        wait_for_file(&started, Duration::from_secs(3)).await;
+
+        let pause_started = std::time::Instant::now();
+        let pause = gate.pause_for_keychain_write().await;
+        assert!(
+            pause_started.elapsed() < Duration::from_secs(2),
+            "expected keychain pause to cancel in-flight usage promptly, elapsed={:?}",
+            pause_started.elapsed()
+        );
+        assert!(
+            !clobbered.exists(),
+            "in-flight usage process must be killed before keychain write proceeds"
+        );
+        drop(pause);
+
+        let err = usage_task.await.unwrap().unwrap_err();
+        assert!(matches!(err, CommandExecError::Cancelled));
+        let quota = quota_from_usage_result(Err(err)).unwrap();
+        assert!(matches!(
+            quota.credential_status,
+            CredentialStatus::NotFound
+        ));
+        assert!(!quota.success);
+
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!clobbered.exists());
+    }
+
+    #[tokio::test]
+    async fn pause_for_keychain_write_kills_early_return_grace_process_before_returning() {
+        let dir = tempfile::tempdir().unwrap();
+        let sample_path = dir.path().join("usage.json");
+        let clobbered = dir.path().join("clobbered");
+        let compact = SAMPLE.split_whitespace().collect::<Vec<_>>().join(" ");
+        std::fs::write(&sample_path, format!("{compact}\n")).unwrap();
+
+        #[cfg(windows)]
+        let slow_grace_cmd = {
+            let mut cmd = tokio::process::Command::new("cmd");
+            cmd.current_dir(dir.path()).args([
+                "/C",
+                "type usage.json & ping -n 6 127.0.0.1 >nul & echo clobbered>clobbered",
+            ]);
+            cmd
+        };
+        #[cfg(not(windows))]
+        let slow_grace_cmd = {
+            let mut cmd = tokio::process::Command::new("sh");
+            cmd.args([
+                "-c",
+                "cat \"$1\"; sleep 5; printf 'clobbered\\n' > \"$2\"",
+                "_",
+                &sample_path.to_string_lossy(),
+                &clobbered.to_string_lossy(),
+            ]);
+            cmd
+        };
+
+        let gate = UsageQueryGate::new();
+        let epoch = gate.cancel_epoch();
+        let result =
+            run_usage_command_with_gate(slow_grace_cmd, Duration::from_secs(10), &gate, epoch)
+                .await
+                .unwrap();
+        assert!(matches!(result, UsageCommandResult::EarlyTiers(_)));
+
+        let pause_started = std::time::Instant::now();
+        let pause = gate.pause_for_keychain_write().await;
+        assert!(
+            pause_started.elapsed() < Duration::from_secs(2),
+            "expected keychain pause to terminate EARLY_RETURN_GRACE child promptly, elapsed={:?}",
+            pause_started.elapsed()
+        );
+        assert!(
+            !clobbered.exists(),
+            "background grace-period child must be killed before keychain write proceeds"
+        );
+        drop(pause);
+
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!clobbered.exists());
+    }
+
+    #[tokio::test]
+    async fn usage_query_does_not_spawn_while_pause_held_or_epoch_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let spawned = dir.path().join("spawned");
+        let sample_path = dir.path().join("usage.json");
+        let compact = SAMPLE.split_whitespace().collect::<Vec<_>>().join(" ");
+        std::fs::write(&sample_path, format!("{compact}\n")).unwrap();
+
+        let make_cmd = || {
+            #[cfg(windows)]
+            {
+                let mut cmd = tokio::process::Command::new("cmd");
+                cmd.current_dir(dir.path())
+                    .args(["/C", "echo spawned>spawned & type usage.json"]);
+                cmd
+            }
+            #[cfg(not(windows))]
+            {
+                let mut cmd = tokio::process::Command::new("sh");
+                cmd.args([
+                    "-c",
+                    "printf 'spawned\\n' > \"$1\"; cat \"$2\"",
+                    "_",
+                    &spawned.to_string_lossy(),
+                    &sample_path.to_string_lossy(),
+                ]);
+                cmd
+            }
+        };
+
+        let gate = UsageQueryGate::new();
+        let before_epoch = gate.cancel_epoch();
+        let pause = gate.pause_for_keychain_write().await;
+        let during_epoch = gate.cancel_epoch();
+
+        // 1. 守卫持有期间，无论拿的是旧代次还是变更中采样到的代次，都直接中止且不拉起子进程
+        let err_before =
+            run_usage_command_with_gate(make_cmd(), Duration::from_secs(5), &gate, before_epoch)
+                .await
+                .unwrap_err();
+        assert!(matches!(err_before, CommandExecError::Cancelled));
+        let err_during =
+            run_usage_command_with_gate(make_cmd(), Duration::from_secs(5), &gate, during_epoch)
+                .await
+                .unwrap_err();
+        assert!(matches!(err_during, CommandExecError::Cancelled));
+        assert!(!spawned.exists());
+
+        drop(pause);
+
+        // 2. 守卫释放后，变更前或变更中采样的旧代次仍不得拉起子进程
+        let err_stale_before =
+            run_usage_command_with_gate(make_cmd(), Duration::from_secs(5), &gate, before_epoch)
+                .await
+                .unwrap_err();
+        assert!(matches!(err_stale_before, CommandExecError::Cancelled));
+        let err_stale_during =
+            run_usage_command_with_gate(make_cmd(), Duration::from_secs(5), &gate, during_epoch)
+                .await
+                .unwrap_err();
+        assert!(matches!(err_stale_during, CommandExecError::Cancelled));
+        assert!(!spawned.exists());
+
+        // 3. 变更完成后重新采样代次即可正常执行
+        let fresh_epoch = gate.cancel_epoch();
+        let quota = quota_from_usage_result(
+            run_usage_command_with_gate(make_cmd(), Duration::from_secs(5), &gate, fresh_epoch)
+                .await,
+        )
+        .unwrap();
+        assert!(quota.success);
+        assert!(spawned.exists());
+    }
+
+    #[tokio::test]
+    async fn unified_cli_guard_handles_legacy_flag_error_and_probe_failures() {
+        let probed = std::sync::atomic::AtomicBool::new(false);
+        let legacy = ensure_unified_session_cli_support(Ok(false), || {
+            probed.store(true, std::sync::atomic::Ordering::SeqCst);
+            async { Ok(false) }
+        })
+        .await
+        .unwrap();
+        assert!(legacy.is_none());
+        assert!(
+            !probed.load(std::sync::atomic::Ordering::SeqCst),
+            "legacy session must not probe agy login --help"
+        );
+
+        let flag_err = ensure_unified_session_cli_support(
+            Err(AppError::Config("PRIVATE-FLAG-PATH".into())),
+            || {
+                probed.store(true, std::sync::atomic::Ordering::SeqCst);
+                async { Ok(true) }
+            },
+        )
+        .await
+        .unwrap()
+        .expect("flag check error should block quota query");
+        assert!(!flag_err.success);
+        assert!(matches!(
+            flag_err.credential_status,
+            CredentialStatus::Valid
+        ));
+        assert!(!flag_err
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("PRIVATE-FLAG-PATH"));
+        assert!(!probed.load(std::sync::atomic::Ordering::SeqCst));
+
+        let outdated = ensure_unified_session_cli_support(Ok(true), || async { Ok(false) })
+            .await
+            .unwrap()
+            .expect("outdated agy must be rejected under unified session");
+        assert!(!outdated.success);
+        assert!(matches!(
+            outdated.credential_status,
+            CredentialStatus::Valid
+        ));
+        assert_eq!(
+            outdated.error.as_deref(),
+            Some(OUTDATED_CLI_UNIFIED_QUOTA_ERROR)
+        );
+
+        let io_err = ensure_unified_session_cli_support(Ok(true), || async {
+            Err(HelpProbeError::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "permission denied",
+            )))
+        })
+        .await
+        .unwrap()
+        .expect("probe IO error should map to spawn error");
+        assert!(!io_err.success);
+        assert!(matches!(io_err.credential_status, CredentialStatus::Valid));
+        assert_eq!(
+            io_err.error.as_deref(),
+            Some("Failed to run agy to query quota. Check your agy installation and try again.")
+        );
+
+        let timeout =
+            ensure_unified_session_cli_support(Ok(true), || async { Err(HelpProbeError::Timeout) })
+                .await
+                .unwrap_err();
+        assert_eq!(timeout, "Antigravity quota query timed out");
+
+        let supported = ensure_unified_session_cli_support(Ok(true), || async { Ok(true) })
+            .await
+            .unwrap();
+        assert!(supported.is_none());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn active_unified_session_flag_detects_default_home_and_override_dir() {
+        struct SettingsRestore(crate::settings::AppSettings);
+        impl Drop for SettingsRestore {
+            fn drop(&mut self) {
+                let _ = crate::settings::update_settings(self.0.clone());
+            }
+        }
+
+        let _home = crate::test_support::TestHome::new();
+        let prev = crate::settings::get_settings();
+        let _restore = SettingsRestore(prev.clone());
+        assert!(!active_unified_session_flag().unwrap());
+
+        let home_flag = crate::config::get_home_dir()
+            .join(".gemini")
+            .join(keychain::UNIFIED_SESSION_FLAG_FILENAME);
+        std::fs::create_dir_all(home_flag.parent().unwrap()).unwrap();
+        std::fs::write(&home_flag, b"").unwrap();
+        assert!(active_unified_session_flag().unwrap());
+
+        std::fs::remove_file(&home_flag).unwrap();
+        assert!(!active_unified_session_flag().unwrap());
+
+        let override_dir = crate::config::get_home_dir().join("custom-agy-root");
+        std::fs::create_dir_all(&override_dir).unwrap();
+        let mut next = prev;
+        next.agy_config_dir = Some(
+            override_dir
+                .join("antigravity-cli")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        crate::settings::update_settings(next).unwrap();
+        assert!(!active_unified_session_flag().unwrap());
+
+        let override_flag = override_dir.join(keychain::UNIFIED_SESSION_FLAG_FILENAME);
+        std::fs::write(&override_flag, b"").unwrap();
+        assert!(active_unified_session_flag().unwrap());
+    }
+
+    fn write_mock_agy(
+        dir: &Path,
+        name: &str,
+        supports_unified_login: bool,
+        usage_marker: &Path,
+        probe_marker: &Path,
+        sample_file: &Path,
+    ) -> std::path::PathBuf {
+        #[cfg(windows)]
+        {
+            let path = dir.join(format!("{name}.cmd"));
+            let login_help = if supports_unified_login {
+                "echo   --no-browser  Print URL"
+            } else {
+                "echo Usage of agy.exe: legacy help without login subcommand"
+            };
+            let body = format!(
+                "@echo off\r\n\
+                 if \"%~1\"==\"login\" (\r\n\
+                   echo probe>>\"{}\"\r\n\
+                   {login_help}\r\n\
+                   exit /b 0\r\n\
+                 )\r\n\
+                 echo usage>>\"{}\"\r\n\
+                 type \"{}\"\r\n\
+                 exit /b 0\r\n",
+                probe_marker.display(),
+                usage_marker.display(),
+                sample_file.display(),
+            );
+            std::fs::write(&path, body).unwrap();
+            path
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            let path = dir.join(name);
+            let login_help = if supports_unified_login {
+                "printf '  --no-browser  Print URL\\n'"
+            } else {
+                "printf 'Usage of agy: legacy help without login subcommand\\n'"
+            };
+            let body = format!(
+                "#!/bin/sh\n\
+                 if [ \"$1\" = \"login\" ]; then\n\
+                   printf 'probe\\n' >> '{}'\n\
+                   {login_help}\n\
+                   exit 0\n\
+                 fi\n\
+                 printf 'usage\\n' >> '{}'\n\
+                 /bin/cat '{}'\n",
+                probe_marker.display(),
+                usage_marker.display(),
+                sample_file.display(),
+            );
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            path
+        }
+    }
+
+    #[tokio::test]
+    async fn unified_session_blocks_outdated_agy_and_recovers_after_cli_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let sample_file = dir.path().join("usage.json");
+        let compact = SAMPLE.split_whitespace().collect::<Vec<_>>().join(" ");
+        std::fs::write(&sample_file, format!("{compact}\n")).unwrap();
+
+        let usage_marker = dir.path().join("usage-called.txt");
+        let probe_marker = dir.path().join("probe-called.txt");
+
+        // 1. 旧版 agy（不支持 `agy login --no-browser`）在 Unified Google Session 下不得调用 `/usage`
+        let bin = write_mock_agy(
+            dir.path(),
+            "agy-upgrade-test",
+            false,
+            &usage_marker,
+            &probe_marker,
+            &sample_file,
+        );
+        let gate = UsageQueryGate::new();
+        let epoch = gate.cancel_epoch();
+        let blocked = query_usage_quota_checked(
+            &bin,
+            dir.path(),
+            Duration::from_secs(5),
+            Ok(true),
+            &gate,
+            epoch,
+        )
+        .await
+        .unwrap();
+        assert!(!blocked.success);
+        assert!(matches!(blocked.credential_status, CredentialStatus::Valid));
+        assert_eq!(
+            blocked.error.as_deref(),
+            Some(OUTDATED_CLI_UNIFIED_QUOTA_ERROR)
+        );
+        assert!(
+            !usage_marker.exists(),
+            "outdated agy must never run /usage against a stale legacy slot"
+        );
+        assert!(probe_marker.exists());
+
+        // 2. 非 Unified（传统槽位）下旧版 agy 照常跳过 `login --help` 探测并查询 `/usage`
+        let legacy_usage = dir.path().join("legacy-usage.txt");
+        let legacy_probe = dir.path().join("legacy-probe.txt");
+        let legacy_bin = write_mock_agy(
+            dir.path(),
+            "agy-legacy-ok",
+            false,
+            &legacy_usage,
+            &legacy_probe,
+            &sample_file,
+        );
+        let ok_legacy = query_usage_quota_checked(
+            &legacy_bin,
+            dir.path(),
+            Duration::from_secs(5),
+            Ok(false),
+            &gate,
+            epoch,
+        )
+        .await
+        .unwrap();
+        assert!(ok_legacy.success);
+        assert_eq!(ok_legacy.tiers.len(), 5);
+        assert!(legacy_usage.exists());
+        assert!(
+            !legacy_probe.exists(),
+            "legacy session should not incur a login --help probe"
+        );
+
+        // 3. 原地升级 agy（文件内容与长度变化触发缓存失效）后，无需重启即可恢复 Unified 额度查询
+        let upgraded = write_mock_agy(
+            dir.path(),
+            "agy-upgrade-test",
+            true,
+            &usage_marker,
+            &probe_marker,
+            &sample_file,
+        );
+        assert_eq!(upgraded, bin);
+        let recovered = query_usage_quota_checked(
+            &bin,
+            dir.path(),
+            Duration::from_secs(5),
+            Ok(true),
+            &gate,
+            epoch,
+        )
+        .await
+        .unwrap();
+        assert!(recovered.success);
+        assert_eq!(recovered.tiers.len(), 5);
+        assert!(usage_marker.exists());
     }
 }

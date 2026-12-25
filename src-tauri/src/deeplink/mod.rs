@@ -2,7 +2,7 @@
 //!
 //! This module implements the ccswitch:// protocol for importing configurations
 //! via deep links. Supports importing:
-//! - Provider configurations (Claude/Codex/Gemini)
+//! - Provider configurations (switch-mode and additive-mode apps)
 //! - MCP server configurations
 //! - Prompts
 //! - Skills
@@ -129,13 +129,13 @@ pub struct DeepLinkImportRequest {
     /// Optional notes/description
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
-    /// Optional Haiku model (Claude only, v3.7.1+)
+    /// Optional Haiku model (Claude & ClaudeDesktop, v3.7.1+)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub haiku_model: Option<String>,
-    /// Optional Sonnet model (Claude only, v3.7.1+)
+    /// Optional Sonnet model (Claude & ClaudeDesktop, v3.7.1+)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sonnet_model: Option<String>,
-    /// Optional Opus model (Claude only, v3.7.1+)
+    /// Optional Opus model (Claude & ClaudeDesktop, v3.7.1+)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opus_model: Option<String>,
     /// Optional Fable model（Claude Code 的 `ANTHROPIC_DEFAULT_FABLE_MODEL`，Claude Desktop 的第四档）

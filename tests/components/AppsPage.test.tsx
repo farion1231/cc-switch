@@ -1284,6 +1284,80 @@ describe("AppsPage visibility column", () => {
     );
   });
 
+  it.each([false, true])(
+    "shows Desktop under an installed OpenCode CLI only when Desktop is installed (%s)",
+    async (desktopInstalled) => {
+      missing.clear();
+      mocks.opencodeDesktopStatus.installed = desktopInstalled;
+
+      await renderApps();
+
+      expect(rowApps("appsPage.sectionInstalled")).toContain("opencode");
+      const row = card("OpenCode");
+      expect(row.getAllByRole("switch")).toHaveLength(1);
+      expect(row.queryByText("OpenCode Desktop") !== null).toBe(
+        desktopInstalled,
+      );
+    },
+  );
+
+  it("groups OpenCode as installed when only Desktop is installed and keeps the CLI installable", async () => {
+    vi.resetModules();
+    missing.clear();
+    missing.add("opencode");
+    mocks.opencodeDesktopStatus = {
+      supported: true,
+      installed: true,
+      version: "2.6.4",
+      installPath: "/Applications/OpenCode.app",
+    };
+
+    await renderApps();
+
+    expect(rowApps("appsPage.sectionInstalled")).toContain("opencode");
+    const row = card("OpenCode");
+    expect(row.getAllByRole("switch")).toHaveLength(1);
+    expect(
+      row.getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeInTheDocument();
+    const subRow = document.querySelector(
+      '[data-tool-row="opencode"] [data-desktop-subrow="opencode"]',
+    ) as HTMLElement;
+    expect(subRow).not.toBeNull();
+    expect(within(subRow).getByText("OpenCode Desktop")).toBeInTheDocument();
+    expect(within(subRow).getByText("2.6.4")).toBeInTheDocument();
+    expect(
+      within(subRow).getByText("/Applications/OpenCode.app"),
+    ).toBeInTheDocument();
+  });
+
+  it("groups OpenCode under not-installed when neither CLI nor Desktop is present and refreshes Desktop status on check", async () => {
+    vi.resetModules();
+    missing.clear();
+    missing.add("opencode");
+
+    await renderApps();
+
+    expect(rowApps("appsPage.sectionNotInstalled")).toEqual(["opencode"]);
+    const subRow = document.querySelector(
+      '[data-tool-row="opencode"] [data-desktop-subrow="opencode"]',
+    ) as HTMLElement;
+    expect(subRow).not.toBeNull();
+    expect(
+      within(subRow).getByText("appsPage.notDetected"),
+    ).toBeInTheDocument();
+
+    const callsBefore = mocks.getOpencodeDesktopStatus.mock.calls.length;
+    await userEvent.click(
+      screen.getByRole("button", { name: /appsPage\.checkUpdates/ }),
+    );
+    await waitFor(() =>
+      expect(mocks.getOpencodeDesktopStatus.mock.calls.length).toBeGreaterThan(
+        callsBefore,
+      ),
+    );
+  });
+
   it("reports a broken CLI bundled with DeepSeek Harness Desktop without offering to change it", async () => {
     missing.clear();
     const getVersions = mocks.getToolVersions.getMockImplementation()!;

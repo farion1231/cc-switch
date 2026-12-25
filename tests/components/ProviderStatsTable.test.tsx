@@ -249,6 +249,16 @@ describe("ProviderStatsTable", () => {
     expect(
       screen.getByRole("columnheader", { name: /usage.firstToken/ }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "usage.speedSumHelpTitle" }),
+    ).toHaveAccessibleDescription(
+      "usage.speedSumHelp usage.metricHelpRoutedLabel usage.speedSumHelpRouted usage.metricHelpEstimatedLabel usage.speedSumHelpEstimated",
+    );
+    expect(
+      screen.getByRole("button", { name: "usage.firstTokenSumHelpTitle" }),
+    ).toHaveAccessibleDescription(
+      "usage.firstTokenSumHelp usage.metricHelpRoutedLabel usage.firstTokenSumHelpRouted usage.metricHelpEstimatedLabel usage.firstTokenSumHelpEstimated",
+    );
     const rows = screen.getAllByRole("row").slice(1);
     expect(firstTokenCell(rows[0])).toHaveTextContent("2.6s");
     expect(firstTokenCell(rows[1])).toHaveTextContent("—");

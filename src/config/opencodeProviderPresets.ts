@@ -565,6 +565,12 @@ const modelflareModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const zhipuGlmModels = (): OpenCodeProviderConfig["models"] => ({
+  "glm-5.4": {
+    name: "GLM-5.4",
+    reasoning: true,
+    limit: { context: 1048576, output: 131072 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
   "glm-5.3": { name: "GLM-5.3", reasoning: true },
   "glm-5.3-flash": {
     name: "GLM-5.3-Flash",
@@ -578,6 +584,15 @@ const tencentTokenPlanEnterpriseLiteModels =
   (): OpenCodeProviderConfig["models"] => ({
     auto: { name: "Auto" },
   });
+
+const qwen4MaxModels = (): OpenCodeProviderConfig["models"] => ({
+  "qwen4-max": {
+    name: "Qwen4 Max",
+    reasoning: true,
+    limit: { context: 983616, output: 131072 },
+    modalities: { input: ["text", "image", "video"], output: ["text"] },
+  },
+});
 
 const qwenAiPlatformModels = (): OpenCodeProviderConfig["models"] => ({
   "qwen3.8-max": {
@@ -611,18 +626,18 @@ const qwenCloudModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const stepFunModels = (): OpenCodeProviderConfig["models"] => ({
+  "step-5": {
+    name: "Step 5",
+    reasoning: true,
+    limit: { context: 1000000, output: 64000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
   "step-3.5-flash-2603": { name: "Step 3.5 Flash 2603", reasoning: true },
   "step-3.5-flash": { name: "Step 3.5 Flash", reasoning: true },
   "step-3.7-flash": {
     name: "Step 3.7 Flash",
     reasoning: true,
     limit: { context: 256000, output: 256000 },
-    modalities: { input: ["text", "image"], output: ["text"] },
-  },
-  "step-5-preview": {
-    name: "Step 5 Preview",
-    reasoning: true,
-    limit: { context: 1000000, output: 64000 },
     modalities: { input: ["text", "image"], output: ["text"] },
   },
 });
@@ -1598,7 +1613,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       npm: "@ai-sdk/anthropic",
       name: "APIKEY.FUN",
       options: {
-        baseURL: "https://api.apikey.fan/v1",
+        baseURL: "https://ai.api.tm/v1",
         apiKey: "",
         setCacheKey: true,
       },
@@ -2115,7 +2130,10 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
+        // 2026-12-11：第一个 key 是默认。日常用 Sol，Astra 留给最难的任务。
+        // API 窗口 1,050,000；这里不写 limit，交给 models.dev 元数据。
+        "gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
+        "gpt-6.3-astra": { name: "GPT-6.3 Astra", reasoning: true },
         "gpt-6-luna": { name: "GPT-6 Luna", reasoning: true },
       },
     },
@@ -3002,7 +3020,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: qwenAiPlatformModels(),
+      models: { ...qwen4MaxModels(), ...qwenAiPlatformModels() },
     },
     category: "cn_official",
     icon: "qianwenai",
@@ -3117,7 +3135,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: qwenCloudModels(),
+      models: { ...qwen4MaxModels(), ...qwenCloudModels() },
     },
     category: "cn_official",
     icon: "qwencloud",
@@ -3216,17 +3234,17 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
+        "step-5": {
+          name: "Step 5",
+          reasoning: true,
+          limit: { context: 1000000, output: 64000 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
         "step-3.5-flash": { name: "Step 3.5 Flash", reasoning: true },
         "step-3.7-flash": {
           name: "Step 3.7 Flash",
           reasoning: true,
           limit: { context: 256000, output: 256000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "step-5-preview": {
-          name: "Step 5 Preview",
-          reasoning: true,
-          limit: { context: 1000000, output: 64000 },
           modalities: { input: ["text", "image"], output: ["text"] },
         },
       },
@@ -3341,8 +3359,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "LongCat-2.0": {
-          name: "LongCat 2.0",
+        "LongCat-2.5": {
+          name: "LongCat 2.5",
           options: { thinking: { type: "disabled" } },
         },
       },
@@ -3652,7 +3670,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       npm: "@ai-sdk/openai-compatible",
       name: "OpenCode Go",
       options: {
-        baseURL: "https://opencode.ai/zen/go/v1",
+        baseURL: "https://opencode.ai/inference/go/openai/v1",
         apiKey: "",
         setCacheKey: true,
       },
@@ -3735,6 +3753,57 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       apiKey: {
         label: "API Key",
         placeholder: "ok_live_...",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    // 型号页 router.open-design.ai/models/<型号>：Chat Completions 走 /v1。只列最低档 Go 就含的
+    // 型号，窗口与最大输出取自型号页（2026-12-18），未经 Key 实测
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "OpenDesign",
+      options: {
+        baseURL: "https://amr-link.open-design.ai/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: {
+        "deepseek-v4.1-flash": {
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          limit: { context: 1000000, output: 393216 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+          variants: {
+            low: { reasoningEffort: "low" },
+            medium: { reasoningEffort: "medium" },
+            high: { reasoningEffort: "high" },
+            max: { reasoningEffort: "max" },
+          },
+        },
+        "glm-5.3-flash": {
+          name: "GLM-5.3 Flash",
+          reasoning: true,
+          limit: { context: 1000000, output: 131072 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
+        "minimax-m4": {
+          name: "MiniMax M4",
+          reasoning: true,
+          limit: { context: 1000000, output: 32000 },
+          modalities: { input: ["text"], output: ["text"] },
+        },
+      },
+    },
+    category: "third_party",
+    icon: "opendesign",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
         editorValue: "",
       },
     },

@@ -159,7 +159,7 @@ export function PricingEditModal({
                 setFormData({ ...formData, modelId: e.target.value })
               }
               placeholder={t("usage.modelIdPlaceholder", {
-                defaultValue: "例如: claude-3-5-sonnet-20241022",
+                defaultValue: "例如: claude-sonnet-5-5",
               })}
               autoFocus
               required

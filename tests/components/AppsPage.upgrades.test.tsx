@@ -31,6 +31,41 @@ import type { ToolVersions } from "./appsPageTestHelpers";
 import userEvent from "@testing-library/user-event";
 
 describe("AppsPage concurrent CLI upgrades", () => {
+  it("reports an unpublished Codex platform package without retrying the update", async () => {
+    outdated.clear();
+    outdated.add("codex");
+    const primary = candidate(null, {
+      path: "C:\\Node 安装\\codex.cmd",
+      source: "nvm",
+      version: "1.0.0",
+      is_path_default: true,
+    });
+    const plan = {
+      tool: "codex",
+      path: primary.path,
+      real_path: primary.path,
+      version: primary.version,
+      target_version: "2.0.0",
+      source: "npm",
+      command: "npm install -g --prefix TEMP @openai/codex@2.0.0",
+    };
+    mocks.probeToolInstallations.mockResolvedValue([
+      report("codex", { installs: [primary], update_plan: plan }),
+    ]);
+    mocks.runToolLifecycleAction.mockRejectedValueOnce(
+      "CODEX_PLATFORM_PACKAGE_UNAVAILABLE",
+    );
+    await renderApps();
+    fireEvent.click(updateButton("Codex"));
+    await waitFor(() => expect(mocks.error).toHaveBeenCalledTimes(1));
+    expect(mocks.runToolLifecycleAction).toHaveBeenCalledTimes(1);
+    expect(mocks.runToolLifecycleAction.mock.calls[0]).toContainEqual(plan);
+    expect(mocks.error.mock.calls[0][1].description).toContain(
+      "appsPage.codexPlatformPackageUnavailable",
+    );
+    expect(mocks.success).not.toHaveBeenCalled();
+  });
+
   it.each([
     { blocked: false, fail: false, mode: "ok" },
     { blocked: false, fail: false, mode: "coupled" },
@@ -343,6 +378,75 @@ describe("AppsPage concurrent CLI upgrades", () => {
     );
     expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("updates a single npm prerelease copy to the pinned prerelease instead of showing the guide", async () => {
+    const original = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      (await original(tools)).map((tool: ToolVersions[number]) =>
+        tool.name === "dsh"
+          ? {
+              ...tool,
+              version: "0.2.1-rc.5",
+              latest_version: "0.3.0-rc.4",
+              manual_update_only: false,
+            }
+          : tool,
+      ),
+    );
+    const primary = candidate(null, {
+      source: "npm",
+      path: "/qa/bin/dsh",
+      version: "0.2.1-rc.5",
+      is_path_default: true,
+    });
+    // The offline report cannot pin a version, so it keeps the copy unmanaged.
+    mocks.getToolInstallationReports.mockImplementation(
+      async (tools: string[]) =>
+        tools.map((tool) =>
+          report(
+            tool,
+            tool === "dsh"
+              ? { installs: [primary], unmanaged: true, command: "" }
+              : {},
+          ),
+        ),
+    );
+    const plan = {
+      tool: "dsh",
+      path: primary.path,
+      real_path: primary.path,
+      version: "0.2.1-rc.5",
+      target_version: "0.3.0-rc.4",
+      source: "npm",
+      command: "npm install -g @deepseek-ai/dsh@0.3.0-rc.4",
+    };
+    mocks.getToolInstallationUpdates.mockImplementation(async (tool: string) =>
+      tool === "dsh"
+        ? [{ installation: primary, latest_version: "0.3.0-rc.4", plan }]
+        : [],
+    );
+    await renderApps();
+    await waitFor(() => expect(updateButton("DeepSeek Harness")).toBeEnabled());
+    expect(
+      card("DeepSeek Harness").queryByRole("button", {
+        name: "appsPage.manualUpdateGuide",
+      }),
+    ).toBeNull();
+    expect(mocks.getToolInstallationUpdates).toHaveBeenCalledWith(
+      "dsh",
+      undefined,
+      true,
+    );
+    fireEvent.click(updateButton("DeepSeek Harness"));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(
+      dialog.getByRole("button", { name: "settings.toolUpgradeConfirmBtn" }),
+    );
+    await waitFor(() =>
+      expect(mocks.runToolLifecycleAction).toHaveBeenCalledTimes(1),
+    );
+    expect(mocks.runToolLifecycleAction.mock.calls[0][6]).toEqual(plan);
   });
 
   it("lets different tools preflight and submit together while blocking duplicate clicks", async () => {
@@ -1228,7 +1332,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     } finally {
       now.mockRestore();
     }
-    expect(updateButton("Claude Code")).toBeDisabled();
+    await waitFor(() => expect(updateButton("Claude Code")).toBeDisabled());
     expect(updateButton("Claude Code")).toHaveAttribute("aria-busy", "true");
     // 缓存过期，重新挂载时别的工具会重新探测版本；等探测完、按钮出来再点「全部更新」，
     // 不然机器慢时这几行还在加载

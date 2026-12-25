@@ -11,7 +11,8 @@
 //! | 接上（启动） | 按保存的路由写代理契约 | 接上 |
 //! | 换路由 | 契约没变就不碰；变了先改写客户端 | 路由、契约 |
 //!
-//! 四个应用的客户端文件都经写入引擎写，只改关键字段（和独有字段），文件和模式状态在
+//! 6 个路由模式应用（`Claude`、`Codex`、`Gemini`、`GrokBuild`、`Agy`、`ClaudeDesktop`，由
+//! `route_mode_apps()` 决定）的客户端文件都经写入引擎写，只改关键字段（和独有字段），文件和模式状态在
 //! 同一个操作里提交，崩溃后按 pending 前滚。进入代理前不回填：直连供应商的行不会因为
 //! 进出代理而改变。
 //!
@@ -20,6 +21,7 @@
 
 use crate::sync_utils::MutexExt;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use tokio::sync::OwnedMutexGuard;
 
 use crate::app_config::AppType;
@@ -45,7 +47,9 @@ use super::contract;
 use super::current::{self, Purpose};
 use super::operation;
 use super::stack::{self, StackModel, StackView};
-use super::state::{self, op, Contract, Mode, ModeState, PendingTarget, StackState};
+use super::state::{
+    self, op, Contract, Mode, ModeState, PendingTarget, StackRoleBindings, StackState,
+};
 
 /// 有路由模式的应用（[`AppSpec::route_mode`](crate::app_config::AppSpec::route_mode)）：本地路由的
 /// 在前（含 Antigravity），Claude Desktop 在后（它经同一个路由服务转发，只是没有故障转移）。
@@ -194,27 +198,36 @@ fn claude_proxy_auth(provider: &Provider) -> ProxyAuth {
     }
 }
 
-/// `stack` 是发布的 Stack 模型，`stack_default` 是四档别名指向的模型（Stack 模式下默认那家
-/// 列表里的第一个，见 [`stack::claude_route_default`]；路由模式为 `None`）。`others` 是其余
+/// `stack` 是发布的 Stack 模型；`stack_roles` 是四档解析后的有效目标，未绑定的档位
+/// 用默认那家的模型（见 [`stack::claude_tier_defaults`]）。`others` 是其余
 /// 发布模型的成员，它们的兼容开关按 [`with_member_switches`] 并进契约。
 fn claude_contract(
     route: &Provider,
     proxy_url: &str,
     stack: &[StackModel],
-    stack_default: Option<&StackModel>,
+    stack_roles: &BTreeMap<&str, StackModel>,
     others: &[&Provider],
 ) -> (ClaudeProjection, Contract) {
+    let role_models: BTreeMap<_, _> = stack_roles
+        .iter()
+        .map(|(role, model)| {
+            (
+                *role,
+                StackRoleModel {
+                    id: &model.id,
+                    name: &model.name,
+                },
+            )
+        })
+        .collect();
     let mut projection = proxy_projection(
         &ClaudeProjection::of(&route.settings_config),
         &route.name,
         proxy_url,
         claude_proxy_auth(route),
-        stack_default.map(|model| StackRoleModel {
-            id: &model.id,
-            name: &model.name,
-        }),
+        (!stack_roles.is_empty()).then_some(&role_models),
     );
-    with_stack_models(&mut projection, stack);
+    with_stack_models(&mut projection, stack, stack_roles);
     if !stack.is_empty() {
         let others: Vec<_> = others
             .iter()
@@ -229,14 +242,19 @@ fn claude_contract(
 const CLAUDE_MAX_CONTEXT_ENV: &str = "CLAUDE_CODE_MAX_CONTEXT_TOKENS";
 
 /// `/model` 选择器的配置（顶层关键字段）。`replaceBuiltInOptions` 让选择器只剩 Default 和
-/// 这里列的行：内置的 Opus / Sonnet / Haiku 行都指向默认那家的模型，留着就是几行重复，
-/// 还会把那个模型自己的行去重吃掉。四档别名仍然要写，Default、`--model opus` 和子代理靠它们。
+/// 这里列的行：内置的 Opus / Sonnet / Haiku 行可能与聚合模型重复，也会吞掉模型自身的行。
+/// 四档别名仍然要写，Default 和 `--model opus` 等调用靠它们。
 const CLAUDE_MODEL_PICKER: &str = "modelPicker";
 
 /// 发布了 Stack 模型时：`/model` 换成 Stack 模型列表；`CLAUDE_CODE_MAX_CONTEXT_TOKENS` 改由
 /// Stack 模型决定，取非 1M 模型里最小的窗口（等于默认 200K 时不写）。四档别名也写成 Stack id，
-/// 同样受 MAX 约束；1M 的 Stack 模型不受 MAX 影响。没有发布 Stack 模型时契约和原来逐字节一致。
-fn with_stack_models(projection: &mut ClaudeProjection, stack: &[StackModel]) {
+/// 同样受 MAX 约束（档位的模型可以不在发布的列表里，一起算）；1M 的 Stack 模型不受 MAX 影响。
+/// 没有发布 Stack 模型时契约和原来逐字节一致。
+fn with_stack_models(
+    projection: &mut ClaudeProjection,
+    stack: &[StackModel],
+    stack_roles: &BTreeMap<&str, StackModel>,
+) {
     if stack.is_empty() {
         return;
     }
@@ -257,6 +275,7 @@ fn with_stack_models(projection: &mut ClaudeProjection, stack: &[StackModel]) {
     projection.exclusive.shift_remove(CLAUDE_MAX_CONTEXT_ENV);
     let smallest = stack
         .iter()
+        .chain(stack_roles.values())
         .filter(|model| !model.one_m)
         .map(|model| model.window)
         .min();
@@ -456,19 +475,14 @@ async fn write_proxy(
         AppType::Claude => {
             let members = published_members(state, app, &stack, route)?;
             let published = stack::claude_published(&members);
-            let stack_default = stack::claude_route_default(&members);
+            let (stack_roles, _) = stack::claude_role_models(&members, &stack.role_bindings);
             let others: Vec<&Provider> = members
                 .iter()
                 .filter(|member| !member.route)
                 .map(|member| &member.provider)
                 .collect();
-            let (projection, contract) = claude_contract(
-                route,
-                &proxy_url,
-                &published,
-                stack_default.as_ref(),
-                &others,
-            );
+            let (projection, contract) =
+                claude_contract(route, &proxy_url, &published, &stack_roles, &others);
             let unchanged = !force && live_now.has_contract(&contract.key);
             let mut patch = direct_patch(live_now.claude_exclusive_owner().as_ref(), &projection);
             crate::services::provider::claude_official::strip_from_patch(&mut patch);
@@ -1031,8 +1045,8 @@ pub async fn exit(state: &AppState, app: &AppType) -> Result<(), String> {
     Ok(())
 }
 
-/// 设置里在路由和 Stack 之间换：处于另一种模式（`stack` 为真是 Stack 模式）的 Claude Code、
-/// Codex 退回直连，名单留着。返回退回直连的应用。
+/// 设置里在路由和 Stack 之间换：处于另一种模式（`stack` 为真是 Stack 模式）的 Stack 支持应用
+/// （`Claude`、`Codex`、`Agy`、`ClaudeDesktop`，由 `app.spec().stack` 决定）退回直连，名单留着。返回退回直连的应用。
 pub async fn exit_apps_in_mode(state: &AppState, stack: bool) -> Result<Vec<String>, String> {
     let mut exited = Vec::new();
     for app in route_mode_apps().filter(|app| app.spec().stack) {
@@ -1559,6 +1573,73 @@ async fn publish_stack(state: &AppState, app: &AppType, next: StackState) -> Res
     }
 }
 
+/// 保存 Claude 聚合模式的四档绑定；锁内校验候选并与客户端契约一起落定。
+pub async fn set_stack_role_bindings(
+    state: &AppState,
+    app: &AppType,
+    bindings: StackRoleBindings,
+) -> Result<(), StackWriteError> {
+    if !matches!(app, AppType::Claude) {
+        return Err(StackWriteError::unchanged(
+            "只有 Claude Code 聚合模式支持档位绑定",
+        ));
+    }
+    let _guard = lock_settled(state, app)
+        .await
+        .map_err(|error| StackWriteError::unchanged(error.to_string()))?;
+    if let Err(message) = set_stack_role_bindings_locked(state, app, bindings).await {
+        let partial = operation::pending_published(&DeviceStore::for_device(), app.as_str())
+            .unwrap_or_else(|error| {
+                log::warn!("读取 {} 的写前意图失败: {error}", app.as_str());
+                None
+            })
+            == Some(true);
+        return Err(StackWriteError { partial, message });
+    }
+    Ok(())
+}
+
+async fn set_stack_role_bindings_locked(
+    state: &AppState,
+    app: &AppType,
+    bindings: StackRoleBindings,
+) -> Result<(), String> {
+    let current = settled_stack(app)?;
+    let mode = current::mode_state(app);
+    let route = mode.proxy_route.as_deref().filter(|_| mode.is_proxy());
+    let members = stack::members(&state.db, app, &current, route).map_err(err)?;
+    if bindings == current.role_bindings {
+        return Ok(());
+    }
+    for role in stack::CLAUDE_ROLES {
+        if let Some(target) = stack::role_target(&bindings, role) {
+            if stack::role_target(&current.role_bindings, role) != Some(target)
+                && stack::claude_role_candidate(&members, target).is_none()
+            {
+                return Err(format!("{role} 档绑定的模型未在当前聚合名单中发布"));
+            }
+        }
+    }
+    let mut next = current;
+    next.role_bindings = bindings;
+    if next.enabled {
+        if let Some((mode, route)) = attached_route(state, app)? {
+            let live_now = LiveNow::of(state, app, &mode)?;
+            return write_proxy(state, app, op::STACK, &route, &live_now, mode, Some(next))
+                .await
+                .map(|_| ());
+        }
+    }
+    commit_state(
+        state,
+        app,
+        &PendingTarget {
+            stack: Some(next),
+            ..PendingTarget::default()
+        },
+    )
+}
+
 /// 拖动排序后让 Stack 名单跟界面顺序一致：名单顺序就是客户端看到的聚合模型顺序（Codex 的
 /// 模型目录等），界面「已添加」却按 `sort_index` 排。只重排已有成员，不增删；顺序没变就什么
 /// 都不写。不在库里的成员（理论上不会有）排到最后，保持原相对顺序。
@@ -1624,15 +1705,40 @@ pub fn stack_views(state: &AppState, app: &AppType) -> Result<StackView, String>
         }
         _ => Vec::new(),
     };
-    Ok(StackView {
+    let mut view = StackView {
         active: mode.is_proxy() && stack.enabled,
         members: stack::member_views(app, &members),
         notice,
         notice_reasons,
-        stale_clients: None,
-        stale_revision: None,
         subagent_models,
-    })
+        ..Default::default()
+    };
+    if matches!(app, AppType::Claude) {
+        view.role_bindings = Some(stack::claude_current_bindings(
+            &members,
+            &stack.role_bindings,
+        ));
+        view.role_defaults = stack::claude_tier_defaults(&members)
+            .into_iter()
+            .map(|(role, model)| (role, model.name))
+            .collect();
+        view.role_candidates = members
+            .iter()
+            .flat_map(|member| {
+                stack::claude_models(&member.key, &member.provider)
+                    .into_iter()
+                    .map(|model| stack::StackRoleCandidate {
+                        provider_id: member.provider.id.clone(),
+                        provider_name: member.provider.name.clone(),
+                        model_id: model.id,
+                        name: model.name,
+                        display_name: model.display_name,
+                    })
+            })
+            .collect();
+        view.role_invalid = stack::claude_role_models(&members, &stack.role_bindings).1;
+    }
+    Ok(view)
 }
 
 /// [`stack_views`] 再加上 Codex 客户端是否可能缓存旧登录或模型列表（要读进程表，放到阻塞线程
@@ -1751,28 +1857,36 @@ pub async fn resync_codex_proxy(state: &AppState) -> Result<(), String> {
 }
 
 /// 路由供应商的行或代理地址变了：按新契约重写客户端（契约没变就什么都不做）。调用方
-/// 持有切换锁。
-pub async fn resync_route_locked(state: &AppState, app: &AppType) -> Result<(), String> {
+/// 持有切换锁。返回客户端配置文件是否发生变化。
+pub async fn resync_route_locked(state: &AppState, app: &AppType) -> Result<bool, String> {
     let Some((_, route)) = attached_route(state, app)? else {
-        return Ok(());
+        return Ok(false);
     };
-    switch_route_locked(state, app, &route).await.map(|_| ())
+    switch_route_locked(state, app, &route)
+        .await
+        .map(|result| result.client_config_changed)
 }
 
 /// 代理模式下存好了 `provider` 的行：它是代理路由时按新行重写代理契约；在 Stack 名单里时，
 /// 它发布的模型、窗口在契约里，按当前路由重算。契约没变就不碰客户端文件，其余情况什么
-/// 都不做。调用方持有切换锁。
+/// 都不做。调用方持有切换锁。返回客户端配置是否发生变化（Antigravity 路由模式切换模型
+/// 表也视为需要重启桌面端）。
 pub async fn resync_saved_row_locked(
     state: &AppState,
     app: &AppType,
     provider: &Provider,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let mode = current::mode_state(app);
     if !mode.is_proxy() {
-        return Ok(());
+        return Ok(false);
     }
     if mode.routes_to(&provider.id) {
-        return switch_route_locked(state, app, provider).await.map(|_| ());
+        return switch_route_locked(state, app, provider)
+            .await
+            .map(|result| {
+                result.client_config_changed
+                    || (*app == AppType::Agy && result.kind == RouteSwitchKind::Route)
+            });
     }
     let in_stack = stack::is_member(app, &provider.id).unwrap_or_else(|error| {
         log::warn!("读取 {} 的 Stack 模型失败: {error}", app.as_str());
@@ -1781,12 +1895,12 @@ pub async fn resync_saved_row_locked(
     if in_stack {
         return resync_route_locked(state, app).await;
     }
-    Ok(())
+    Ok(false)
 }
 
 pub async fn resync_route(state: &AppState, app: &AppType) -> Result<(), String> {
     let _guard = lock_settled(state, app).await.map_err(|e| e.to_string())?;
-    resync_route_locked(state, app).await
+    resync_route_locked(state, app).await.map(|_| ())
 }
 
 /// 后台检查（CC Switch 启动时和之后每 15 分钟）：Codex 官方做路由、发布了 Stack 模型时，
@@ -1836,7 +1950,7 @@ async fn resync_codex_models(state: &AppState) -> Result<(), String> {
     let app = AppType::Codex;
     let _guard = lock_settled(state, &app).await.map_err(err)?;
     if current::is_proxy(&app) {
-        return resync_route_locked(state, &app).await;
+        return resync_route_locked(state, &app).await.map(|_| ());
     }
     let Some(provider) = direct_provider(state, &app)? else {
         return Ok(());
