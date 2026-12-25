@@ -25,7 +25,8 @@ use crate::codex_config::{
 use crate::codex_config::{
     codex_auth_has_credential_login_material, codex_config_auth_store_mode,
     codex_disables_web_search, codex_live_auth_is_managed_chatgpt_login,
-    codex_managed_oauth_marker_bytes, extract_codex_auth_api_key, get_codex_auth_path,
+    codex_live_auth_is_stale_third_party_residue, codex_managed_oauth_marker_bytes,
+    extract_codex_auth_api_key, get_codex_auth_path, get_codex_auth_takeover_record_path,
     get_codex_config_path, get_codex_managed_oauth_live_auth_marker_path,
     get_codex_model_catalog_path, plan_codex_model_catalog, CodexAuthStoreMode,
 };
@@ -51,7 +52,10 @@ use crate::proxy::providers::codex_oauth_auth::CodexOAuthManager;
 use crate::services::subscription::CodexKeychainLogin;
 use std::sync::Arc;
 
-use super::codex_login::{self, AuthInput, AuthPlan, AuthTarget, LoginStash, STASH_FILENAME};
+use super::codex_login::{
+    self, AuthInput, AuthPlan, AuthTarget, LoginStash, TakeoverIntent, TakeoverRecord,
+    STASH_FILENAME,
+};
 use super::codex_official_models::{self, NativeRows, OfficialLogin, OfficialSkip};
 use super::ProviderService;
 
@@ -297,10 +301,12 @@ fn predicted_auth(
         live.as_ref(),
     )
     .stash;
+    let takeover = read_takeover();
     let auth_plan = codex_login::plan(AuthInput {
         live: live.as_ref(),
         live_is_managed: live_is_managed(prepared, live.as_ref()),
         third_party_keys: &planned.retired_keys,
+        takeover: takeover.as_ref(),
         leaving_official: planned.leaving_official.as_ref(),
         target: auth_target(&planned.auth, op::SWITCH),
         stash,
@@ -584,6 +590,8 @@ pub(crate) struct Planned {
     auth: AuthGoal,
     /// 切走的是没绑托管账号的官方卡：它行里的 `auth`。
     leaving_official: Option<Value>,
+    /// 目标的供应商 id（写接管期占位的归属证明时记下来，诊断用）。
+    provider_id: Option<String>,
     retired_keys: Vec<String>,
     official_logins: Vec<Value>,
     /// 目录里的官方行取自哪个登录的官方列表：拿写锁后和实际的目标登录核对。
@@ -849,6 +857,7 @@ pub(crate) fn plan(
         catalog,
         auth,
         leaving_official,
+        provider_id: provider.map(|provider| provider.id.clone()),
         retired_keys: facts.third_party_keys,
         official_logins: facts.official_logins,
         native_identity: prepared
@@ -1253,6 +1262,88 @@ fn guarded(pre: Option<&[u8]>, then: WholeFile) -> Guarded {
     }
 }
 
+/// 读 CC Switch 写接管期占位时留下的归属证明（#8390）。没有、读不出来、或者解析不了时
+/// 为 `None`：认不出就不认这份 `auth.json` 是 CC Switch 写的，宁可保守。
+fn read_takeover() -> Option<TakeoverRecord> {
+    let path = get_codex_auth_takeover_record_path();
+    let bytes = read_current(&path).ok().flatten()?;
+    match serde_json::from_slice::<TakeoverRecord>(&bytes) {
+        Ok(record) => Some(record),
+        Err(err) => {
+            log::warn!(
+                "Codex 接管凭据证明 {} 无法解析，这次不按占位处理: {err}",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+/// 证明跟随写入的 Key。重复接管沿用原身份，除非这次实际换下了新的 OAuth 登录。
+/// 退出时若原登录未能还原，不把仍在使用的占位 Key 误认成用户主动选择的凭据。
+fn takeover_after(
+    auth: &Option<Option<Value>>,
+    op_name: &str,
+    provider_id: Option<String>,
+    live: Option<&Value>,
+    previous: Option<&TakeoverRecord>,
+    pre: Option<&[u8]>,
+) -> Result<Option<Guarded>, AppError> {
+    match auth {
+        Some(Some(written)) if codex_live_auth_is_stale_third_party_residue(written) => {
+            let key = extract_codex_auth_api_key(written)
+                .ok_or_else(|| AppError::Message("纯 Key 的 auth.json 没有 Key".into()))?;
+            let key_sha256 = digest(Some(key.as_bytes()))
+                .ok_or_else(|| AppError::Message("纯 Key 的 auth.json 没有摘要".into()))?;
+            let fresh = live
+                .filter(|auth| codex_auth_has_credential_login_material(auth))
+                .map(codex_login::identity);
+            let same_key = previous.filter(|record| {
+                record.version == TakeoverRecord::VERSION && record.key_sha256 == key_sha256
+            });
+            // 只保留仍与磁盘占位相符、确实换下过登录的证明。普通切卡仍以卡的 Key 为准。
+            let pending = matches!(op_name, op::EXIT | op::DETACH)
+                && same_key.is_some_and(|record| record.displaced.is_some())
+                && live.is_some_and(|auth| codex_login::is_taken_over(auth, same_key));
+            let entering = matches!(op_name, op::ENTER | op::ATTACH)
+                && (fresh.is_some()
+                    || same_key.is_none_or(|record| record.intent == TakeoverIntent::Takeover));
+            let intent = if entering || pending {
+                TakeoverIntent::Takeover
+            } else {
+                TakeoverIntent::OfficialApiKey
+            };
+            // 仅当磁盘上的 Key 仍属于旧证明时才继承身份，避免把旧账号带入新的接管。
+            let displaced = fresh.or_else(|| {
+                let old = previous?;
+                let current = extract_codex_auth_api_key(live?)?;
+                if old.owns(&current) {
+                    old.displaced.clone()
+                } else {
+                    None
+                }
+            });
+            let record = TakeoverRecord {
+                version: TakeoverRecord::VERSION,
+                key_sha256,
+                intent,
+                provider_id,
+                displaced,
+            };
+            if previous == Some(&record) {
+                return Ok(None);
+            }
+            let bytes = serde_json::to_vec_pretty(&record)
+                .map_err(|e| AppError::Message(format!("序列化 Codex 接管凭据证明失败: {e}")))?;
+            Ok(Some(guarded(pre, WholeFile::Write(bytes))))
+        }
+        // 写了真登录（还回去了）或删掉了文件：证明作废。
+        Some(_) => Ok(pre.map(|bytes| guarded(Some(bytes), WholeFile::Delete))),
+        // 这次不动 auth.json：证明照旧。
+        None => Ok(None),
+    }
+}
+
 /// 执行一次 Codex 写入：拿写锁，决定 `auth.json` 的去向，和 `config.toml`、模型目录、
 /// 托管账号标记、登录暂存一起提交，最后落定 `pending`（指针、模式状态）。
 pub(crate) fn run(
@@ -1307,11 +1398,18 @@ pub(crate) fn run_with_edits(
         pre: stash_pre,
         unreadable: stash_unreadable,
     } = load_stash(store, &planned.official_logins, live_auth.as_ref());
+    // 接管期占位的归属证明：只有摘要对得上，这份纯 Key 才算 CC Switch 写的（#8390）。
+    let takeover_path = get_codex_auth_takeover_record_path();
+    let takeover_pre = read_current(&takeover_path)?;
+    let takeover_record = takeover_pre
+        .as_deref()
+        .and_then(|bytes| serde_json::from_slice::<TakeoverRecord>(bytes).ok());
     let preserve = preserve_login(op);
     let auth_plan = codex_login::plan(AuthInput {
         live: live_auth.as_ref(),
         live_is_managed,
         third_party_keys: &planned.retired_keys,
+        takeover: takeover_record.as_ref(),
         leaving_official: planned.leaving_official.as_ref(),
         target: auth_target(&planned.auth, op),
         stash,
@@ -1421,6 +1519,14 @@ pub(crate) fn run_with_edits(
                 .map_err(|e| AppError::Message(format!("序列化 Codex 登录暂存失败: {e}")))
         })
         .transpose()?;
+    let takeover_patch = takeover_after(
+        &auth_plan.auth,
+        op,
+        planned.provider_id.clone(),
+        live_auth.as_ref().filter(|_| !live_is_managed),
+        takeover_record.as_ref(),
+        takeover_pre.as_deref(),
+    )?;
     let catalog_patch = planned.catalog.map(WholeFile::Write);
     // 先应用编辑器里的全局改动（有的话），再换关键字段。
     let mut config_steps: Vec<&dyn TomlDocPatch> = Vec::new();
@@ -1457,6 +1563,12 @@ pub(crate) fn run_with_edits(
     if let Some(patch) = &stash_patch {
         changes.push(FileChange {
             file: LiveFile::private(store.file(STASH_FILENAME)),
+            patch,
+        });
+    }
+    if let Some(patch) = &takeover_patch {
+        changes.push(FileChange {
+            file: LiveFile::private(&takeover_path),
             patch,
         });
     }
@@ -1519,8 +1631,341 @@ pub(crate) fn preflight(db: &Database, provider: &Provider) -> Result<(), AppErr
 
 #[cfg(test)]
 mod tests {
-    use super::{is_proxy_base_url, official_subagent_choices, stack_subagent_nested, Provider};
-    use serde_json::json;
+    use super::{
+        is_proxy_base_url, official_subagent_choices, stack_subagent_nested, takeover_after,
+        Provider, TakeoverRecord,
+    };
+    use crate::live::engine::digest;
+    use crate::live::patch::WholeFile;
+    use crate::mode::state::op;
+    use serde_json::{json, Value};
+
+    /// #8390：写了纯 Key 才留下归属证明，记下被换下去的那个原生登录；写了真登录或删掉
+    /// 文件就把证明作废；这次不动 auth.json 就什么都不碰。
+    #[test]
+    fn takeover_record_follows_what_the_operation_writes() {
+        let key_only = json!({ "OPENAI_API_KEY": "wbk-placeholder" });
+        let other_key = json!({ "OPENAI_API_KEY": "wbk-other" });
+        let login = json!({
+            "auth_mode": "chatgpt",
+            "tokens": { "access_token": "access-1", "account_id": "account-1" },
+        });
+
+        // 进入路由时写纯 Key：记下摘要、意图和换下去的登录。
+        let written = takeover_after(
+            &Some(Some(key_only.clone())),
+            op::ENTER,
+            Some("codex-official".into()),
+            Some(&login),
+            None,
+            None,
+        )
+        .expect("the record serializes")
+        .expect("writing a key-only file leaves a record");
+        assert_eq!(written.expected_pre, None, "no record existed");
+        let WholeFile::Write(bytes) = written.then else {
+            panic!("the record is written");
+        };
+        let record: Value = serde_json::from_slice(&bytes).expect("the record parses");
+        assert_eq!(record["version"], 2);
+        assert_eq!(record["intent"], "takeover");
+        assert_eq!(record["provider_id"], "codex-official");
+        assert_eq!(
+            record["displaced"], "account:account-1",
+            "the record names the login the key displaced"
+        );
+        assert_eq!(
+            record["key_sha256"].as_str().map(str::len),
+            Some(64),
+            "the record binds the key by its digest"
+        );
+
+        // 普通切到一张声明了 API Key 的官方卡：同样的纯 Key，意图不同。
+        let switched = takeover_after(
+            &Some(Some(key_only.clone())),
+            op::SWITCH,
+            Some("codex-official".into()),
+            Some(&login),
+            None,
+            None,
+        )
+        .expect("the record serializes")
+        .expect("a switch writes a record too");
+        let WholeFile::Write(bytes) = switched.then else {
+            panic!("the record is written");
+        };
+        let switched: Value = serde_json::from_slice(&bytes).expect("the record parses");
+        assert_eq!(
+            switched["intent"], "official_api_key",
+            "a plain switch must not claim a takeover"
+        );
+
+        // 写了真登录（还回去了）：证明作废。
+        let deleted = takeover_after(
+            &Some(Some(login.clone())),
+            op::EXIT,
+            Some("codex-official".into()),
+            Some(&key_only),
+            None,
+            Some(b"old"),
+        )
+        .expect("the delete is planned")
+        .expect("an existing record is deleted");
+        assert_eq!(deleted.then, WholeFile::Delete);
+
+        // 删掉 auth.json 也一样。
+        let deleted = takeover_after(
+            &Some(None),
+            op::EXIT,
+            None,
+            Some(&key_only),
+            None,
+            Some(b"old"),
+        )
+        .expect("the delete is planned")
+        .expect("an existing record is deleted");
+        assert_eq!(deleted.then, WholeFile::Delete);
+
+        // 没有证明、这次也不删：不留空操作。
+        assert!(
+            takeover_after(&Some(None), op::EXIT, None, Some(&key_only), None, None)
+                .expect("nothing to do")
+                .is_none()
+        );
+        // 这次不动 auth.json：证明照旧。
+        assert!(
+            takeover_after(&None, op::EXIT, None, Some(&login), None, Some(b"old"))
+                .expect("nothing to do")
+                .is_none()
+        );
+
+        // 规则 1：同一份 Key 再写一次（重复进入路由），旧证明原样保留。
+        let previous: TakeoverRecord = serde_json::from_value(record.clone()).expect("parse");
+        assert!(
+            takeover_after(
+                &Some(Some(key_only.clone())),
+                op::ENTER,
+                Some("codex-official".into()),
+                Some(&key_only),
+                Some(&previous),
+                Some(b"old"),
+            )
+            .expect("no error")
+            .is_none(),
+            "re-entering with the same key keeps the proof"
+        );
+
+        // 规则 2a：换成另一份 Key，但 live 里没有原生登录：沿用旧的 displaced。
+        let WholeFile::Write(bytes) = takeover_after(
+            &Some(Some(other_key.clone())),
+            op::ENTER,
+            Some("codex-official".into()),
+            Some(&key_only),
+            Some(&previous),
+            Some(b"old"),
+        )
+        .expect("the record serializes")
+        .expect("a new key rewrites the record")
+        .then
+        else {
+            panic!("the record is written");
+        };
+        let rewritten: Value = serde_json::from_slice(&bytes).expect("the record parses");
+        assert_eq!(
+            rewritten["displaced"], "account:account-1",
+            "the original login must survive key rotation"
+        );
+        assert_ne!(
+            rewritten["key_sha256"], record["key_sha256"],
+            "the digest follows the key that is on disk"
+        );
+
+        // 规则 2b：换成另一份 Key，而且 live 里确实有一份原生登录：替换 displaced。
+        let bob = json!({
+            "auth_mode": "chatgpt",
+            "tokens": { "access_token": "access-2", "account_id": "account-2" },
+        });
+        let WholeFile::Write(bytes) = takeover_after(
+            &Some(Some(other_key.clone())),
+            op::ENTER,
+            Some("codex-official".into()),
+            Some(&bob),
+            Some(&previous),
+            Some(b"old"),
+        )
+        .expect("the record serializes")
+        .expect("a new key rewrites the record")
+        .then
+        else {
+            panic!("the record is written");
+        };
+        let rewritten: Value = serde_json::from_slice(&bytes).expect("the record parses");
+        assert_eq!(
+            rewritten["displaced"], "account:account-2",
+            "a native login on disk replaces the displaced identity"
+        );
+    }
+
+    /// review #10342 第 1 条：分离（`DETACH`）写的是终态，目标卡自己声明的 Key 不能被记成
+    /// 接管证明——否则下一次切回这张卡时 `official()` 会先用暂存里的登录顶掉它，并消费掉
+    /// 那条暂存。
+    #[test]
+    fn detaching_onto_the_cards_own_key_is_not_a_takeover() {
+        let key_only = json!({ "OPENAI_API_KEY": "wbk-card-key" });
+        let alice = json!({
+            "auth_mode": "chatgpt",
+            "tokens": { "access_token": "access-1", "account_id": "account-1" },
+        });
+
+        let written = takeover_after(
+            &Some(Some(key_only.clone())),
+            op::DETACH,
+            Some("codex-official".into()),
+            Some(&alice),
+            None,
+            None,
+        )
+        .expect("the record serializes")
+        .expect("detach writes a record");
+
+        let WholeFile::Write(bytes) = written.then else {
+            panic!("the record is written");
+        };
+        let record: Value = serde_json::from_slice(&bytes).expect("the record parses");
+        assert_eq!(
+            record["intent"], "official_api_key",
+            "detaching onto a card's own key is the end state, not a takeover"
+        );
+        assert_eq!(
+            record["displaced"], "account:account-1",
+            "the displaced login is still recorded for diagnostics"
+        );
+    }
+
+    /// review #10342 复查的**另一半**：进入路由 / 接上代理写纯 Key 时，即使这份 Key 就是卡
+    /// 自己声明的凭据，也仍然记 `takeover`——进路由那一刻被换下去的很可能是一份原生 ChatGPT
+    /// 登录，它躺在登录暂存里等退出时还原，而 `codex_login::official` 只在
+    /// `intent == Takeover` 时才 `take_displaced`。误报留给读侧 `declared_by_card` 兜住，
+    /// 写侧不收窄。
+    #[test]
+    fn enter_writing_a_card_key_still_records_a_takeover() {
+        let card_key = json!({ "OPENAI_API_KEY": "wbk-card-key" });
+        let alice = json!({
+            "auth_mode": "chatgpt",
+            "tokens": { "access_token": "access-1", "account_id": "account-1" },
+        });
+
+        // 进路由和接上代理是同一件事，两条都钉住。
+        for op_name in [op::ENTER, op::ATTACH] {
+            let written = takeover_after(
+                &Some(Some(card_key.clone())),
+                op_name,
+                Some("codex-official".into()),
+                Some(&alice),
+                None,
+                None,
+            )
+            .expect("the record serializes")
+            .expect("writing a key-only file leaves a record");
+            let WholeFile::Write(bytes) = written.then else {
+                panic!("{op_name} leaves a record");
+            };
+            let record: Value = serde_json::from_slice(&bytes).expect("the record parses");
+            assert_eq!(
+                record["intent"], "takeover",
+                "{op_name} is a temporary takeover: the displaced login must stay restorable"
+            );
+            assert_eq!(
+                record["displaced"], "account:account-1",
+                "{op_name} names the login the written key displaced"
+            );
+        }
+    }
+
+    #[test]
+    fn issue_8390_same_key_records_a_fresh_login() {
+        let key = json!({"OPENAI_API_KEY": "wbk-card-key"});
+        let previous = TakeoverRecord {
+            version: TakeoverRecord::VERSION,
+            key_sha256: digest(Some(b"wbk-card-key")).expect("digest"),
+            intent: super::TakeoverIntent::Takeover,
+            provider_id: Some("official".into()),
+            displaced: Some("account:old".into()),
+        };
+        let fresh =
+            json!({"auth_mode":"chatgpt","tokens":{"access_token":"new","account_id":"new"}});
+        let patch = takeover_after(
+            &Some(Some(key)),
+            op::ATTACH,
+            previous.provider_id.clone(),
+            Some(&fresh),
+            Some(&previous),
+            Some(b"old"),
+        )
+        .expect("plan")
+        .expect("replace the old identity");
+        let WholeFile::Write(bytes) = patch.then else {
+            panic!("expected updated proof")
+        };
+        let record: TakeoverRecord = serde_json::from_slice(&bytes).expect("record");
+        assert_eq!(record.displaced.as_deref(), Some("account:new"));
+        assert_eq!(record.intent, super::TakeoverIntent::Takeover);
+    }
+
+    /// review #8390 第 4 条：同一份 Key 在不同操作之间复用时，归属证明的**意图**必须跟着
+    /// 这次操作走，否则退出时会按过期的意图做决定。
+    #[test]
+    fn a_plain_switch_demotes_a_takeover_proof_so_the_card_key_survives() {
+        let key_only = json!({ "OPENAI_API_KEY": "wbk-placeholder" });
+        let takeover = TakeoverRecord {
+            version: TakeoverRecord::VERSION,
+            key_sha256: digest(Some(b"wbk-placeholder")).expect("the key has a digest"),
+            intent: super::TakeoverIntent::Takeover,
+            provider_id: Some("codex-official".into()),
+            displaced: Some("account:account-1".into()),
+        };
+
+        // 之后普通切到这张卡（同一份 Key）：意图要降级，退出时保留卡里的 Key，不能把
+        // OAuth 还回去顶掉用户配置的凭据。
+        let demoted = takeover_after(
+            &Some(Some(key_only.clone())),
+            op::SWITCH,
+            Some("codex-official".into()),
+            Some(&key_only),
+            Some(&takeover),
+            Some(b"old"),
+        )
+        .expect("the record serializes")
+        .expect("the intent changes, so the record is rewritten");
+        let WholeFile::Write(bytes) = demoted.then else {
+            panic!("the record is written");
+        };
+        let demoted: Value = serde_json::from_slice(&bytes).expect("the record parses");
+        assert_eq!(
+            demoted["intent"], "official_api_key",
+            "a plain switch demotes the takeover intent"
+        );
+        assert_eq!(
+            demoted["displaced"], "account:account-1",
+            "demoting keeps the login that was displaced"
+        );
+
+        // 反过来：卡里本来就声明这个 Key，进出路由不改变意图，也不重写证明。
+        let official: TakeoverRecord = serde_json::from_value(demoted).expect("parse");
+        assert!(
+            takeover_after(
+                &Some(Some(key_only.clone())),
+                op::ENTER,
+                Some("codex-official".into()),
+                Some(&key_only),
+                Some(&official),
+                Some(b"old"),
+            )
+            .expect("no error")
+            .is_none(),
+            "routing does not turn a card's own key into a takeover"
+        );
+    }
 
     #[test]
     fn official_subagent_choices_only_offer_published_usable_native_models() {

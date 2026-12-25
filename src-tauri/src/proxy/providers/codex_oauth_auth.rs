@@ -370,6 +370,19 @@ pub(crate) struct ManagedTokenBundle {
     pub last_refresh: String,
 }
 
+/// 一次读取里取到的账号身份：账号字段（[`GitHubAccount`]）与令牌代次
+/// （`token_updated_at_ms`）来自**同一个** `accounts.read()` 区间。
+///
+/// 两者分开读时（先读一份账号列表，再逐个单独取代次），两次读之间的一次正常刷新就会让
+/// 同一个指纹混用两代，提交核对于是把「读取窗口里的轮换」误报成「账号在预览之后换过」
+/// （#8390）。
+pub(crate) struct CodexAccountIdentity {
+    /// 账号的公开字段（显示名、认证时间、是否需要重新登录……）。
+    pub account: GitHubAccount,
+    /// 令牌代次：刷到新令牌时一定前进。
+    pub token_generation: i64,
+}
+
 /// Codex OAuth 认证管理器（多账号）
 pub struct CodexOAuthManager {
     accounts: Arc<RwLock<HashMap<String, CodexAccountData>>>,
@@ -396,6 +409,25 @@ pub struct CodexOAuthManager {
     /// 完成。此前由外层 `RwLock<CodexOAuthManager>` 的写锁隐式串行化；去掉外层锁后
     /// 需要它防止并发保存/清除交错，导致已删账号被旧快照复活。
     storage_lock: Arc<Mutex<()>>,
+}
+
+/// [`CodexOAuthManager::lock_account`] 的返回值：一直持有的账号锁。
+///
+/// 只要它还活着，这个账号的令牌就不会被轮换——调用方可以安心地取 bundle 写进
+/// `auth.json`，不必担心「写入时用的是更旧的一代」。
+///
+/// **顺序要求**：任何「还是不是预览时那一代」的校验都必须放在取 bundle **之前**
+/// （[`CodexOAuthManager::bundle_for_locked_account`]）。取 bundle 会解析缓存，必要时联网
+/// 刷新并推进 `token_updated_at_ms`（见 `resolve_valid_cached_token_under_lock`）；刷新之后
+/// 再比对指纹就永远对不上，恢复会被自己触发的刷新拒掉（#10342 review 第 1 条）。
+pub(crate) struct AccountLockGuard {
+    _lifecycle: tokio::sync::OwnedRwLockReadGuard<()>,
+    _refresh: tokio::sync::OwnedMutexGuard<()>,
+}
+
+/// 托管账号错误 → 应用错误（恢复入口只需要一条给用户看的消息）。
+fn managed_error(error: CodexOAuthError) -> crate::error::AppError {
+    crate::error::AppError::Message(format!("取不到这个托管账号的凭据: {error}"))
 }
 
 impl CodexOAuthManager {
@@ -1071,7 +1103,82 @@ impl CodexOAuthManager {
         self.ensure_account_ready_for_use(account_id).await?;
         let refresh_lock = self.get_refresh_lock(account_id).await;
         let _refresh_guard = refresh_lock.lock().await;
+        self.bundle_under_lock(account_id).await
+    }
 
+    /// 只拿账号锁，**先不取凭据**（#10342 review 第 1 条）。
+    ///
+    /// 取 bundle 会解析缓存，必要时联网刷新并推进 `token_updated_at_ms`。调用方如果要拿
+    /// 「还是不是预览时那一代」做判断，必须在这把锁拿到之后、[`Self::bundle_for_locked_account`]
+    /// 之前核对：刷新是本次调用自己引起的，之后才对指纹就永远对不上，恢复会被自己拒掉。
+    /// 托管账号错误 → 应用错误（恢复入口只需要一条给用户看的消息）。
+    ///
+    /// 锁顺序固定为「账号刷新锁 → 应用写锁」（调用方在 guard 存活期间才拿应用写锁）。
+    pub(crate) async fn lock_account(
+        &self,
+        account_id: &str,
+    ) -> Result<AccountLockGuard, crate::error::AppError> {
+        let lifecycle = Arc::clone(&self.lifecycle_lock).read_owned().await;
+        self.ensure_account_ready_for_use(account_id)
+            .await
+            .map_err(managed_error)?;
+        let refresh_lock = self.get_refresh_lock(account_id).await;
+        let refresh = refresh_lock.lock_owned().await;
+        Ok(AccountLockGuard {
+            _lifecycle: lifecycle,
+            _refresh: refresh,
+        })
+    }
+
+    /// 在 [`Self::lock_account`] 交出的锁内取 bundle（必要时刷新）。返回时刷新锁仍由
+    /// `lock` 持有，所以这份 bundle 与随后的写盘不会被另一次刷新插进来（#8390）。
+    pub(crate) async fn bundle_for_locked_account(
+        &self,
+        _lock: &AccountLockGuard,
+        account_id: &str,
+    ) -> Result<ManagedTokenBundle, crate::error::AppError> {
+        self.bundle_under_lock(account_id)
+            .await
+            .map_err(managed_error)
+    }
+
+    /// 单个账号的身份：账号字段 + 令牌代次（`token_updated_at_ms`），两者来自**同一次**
+    /// `accounts.read()`，账号不存在就是 `None`。
+    ///
+    /// 代次在刷到新令牌时一定前进，恢复提交前用它判断「这次拿到的还是不是预览时那一代」。
+    /// 特意不提供「只取代次」的入口：调用方一旦分两次读，两次读之间发生的一次刷新就会让
+    /// 同一份指纹混用两代，把读取窗口里的正常轮换误报成「账号在预览之后换过」。
+    pub(crate) async fn account_identity(&self, account_id: &str) -> Option<CodexAccountIdentity> {
+        let accounts = self.accounts.read().await;
+        accounts.get(account_id).map(Self::identity_of)
+    }
+
+    /// 全部账号的身份，顺序与 [`Self::list_accounts`] 一致（默认账号在前）。
+    ///
+    /// 账号字段和代次都来自同一次 `accounts.read()`，所以每一份指纹都是同一代拼出来的
+    /// （预览用它；恢复的提交核对见 [`Self::account_identity`]）。
+    pub(crate) async fn account_identities(&self) -> Vec<CodexAccountIdentity> {
+        let identities: Vec<CodexAccountIdentity> = {
+            let accounts = self.accounts.read().await;
+            accounts.values().map(Self::identity_of).collect()
+        };
+        let default_id = self.resolve_default_account_id().await;
+        Self::sorted_identities(identities, default_id.as_deref())
+    }
+
+    /// 单条账号数据 → 身份快照（一次读取内同时取字段和代次）。
+    fn identity_of(data: &CodexAccountData) -> CodexAccountIdentity {
+        CodexAccountIdentity {
+            account: GitHubAccount::from(data),
+            token_generation: data.token_updated_at_ms,
+        }
+    }
+
+    /// 调用方已持有 lifecycle 读锁与账号刷新锁时的取 bundle 逻辑。
+    async fn bundle_under_lock(
+        &self,
+        account_id: &str,
+    ) -> Result<ManagedTokenBundle, CodexOAuthError> {
         // Resolve and read every persistent token field while holding the same
         // account generation lock. Otherwise an adoption between these reads
         // can create an invalid A0 + R1/ID1 mixed bundle.
@@ -1887,6 +1994,26 @@ impl CodexOAuthManager {
                 .cmp(&a_default)
                 .then_with(|| b.authenticated_at.cmp(&a.authenticated_at))
                 .then_with(|| a.login.cmp(&b.login))
+        });
+        list
+    }
+
+    /// [`Self::account_identities`] 的排序：和 [`Self::sorted_accounts`] 用同一套顺序
+    /// （默认账号在前，其余按认证时间倒序、显示名正序）。
+    ///
+    /// 单独写一份是因为 `sorted_accounts` 返回 `GitHubAccount` 时代次已经丢掉了；排序键
+    /// 全在 `account` 上，改动其中一处时必须同步另一处。
+    fn sorted_identities(
+        mut list: Vec<CodexAccountIdentity>,
+        default_account_id: Option<&str>,
+    ) -> Vec<CodexAccountIdentity> {
+        list.sort_by(|a, b| {
+            let a_default = default_account_id == Some(a.account.id.as_str());
+            let b_default = default_account_id == Some(b.account.id.as_str());
+            b_default
+                .cmp(&a_default)
+                .then_with(|| b.account.authenticated_at.cmp(&a.account.authenticated_at))
+                .then_with(|| a.account.login.cmp(&b.account.login))
         });
         list
     }
