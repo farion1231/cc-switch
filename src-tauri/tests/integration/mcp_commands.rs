@@ -55,6 +55,35 @@ fn deleting_enabled_agy_mcp_removes_its_native_entry() {
 }
 
 #[test]
+fn toggling_agy_on_codex_dynamic_auth_mcp_fails_without_committing_or_writing() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let state = create_test_state().unwrap();
+    let server: McpServer = serde_json::from_value(json!({
+        "id": "codex-helper",
+        "name": "Codex Helper",
+        "server": {
+            "url": "https://example.test/mcp",
+            "http_headers_helper": "/usr/local/bin/python3 /path/to/helper.py"
+        },
+        "apps": { "codex": true, "agy": false }
+    }))
+    .unwrap();
+    state.db.save_mcp_server(&server).unwrap();
+
+    let err = McpService::toggle_app(&state, "codex-helper", AppType::Agy, true).unwrap_err();
+    assert!(
+        err.to_string().contains("http_headers_helper"),
+        "expected http_headers_helper in error, got: {err}"
+    );
+    let stored = state.db.get_all_mcp_servers().unwrap();
+    assert!(!stored["codex-helper"].apps.agy);
+    assert!(!ensure_test_home()
+        .join(".gemini/config/mcp_config.json")
+        .exists());
+}
+
+#[test]
 fn mcode_import_ignores_native_metadata_and_continues_after_conflicts() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();

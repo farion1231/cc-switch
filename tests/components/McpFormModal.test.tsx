@@ -447,6 +447,80 @@ describe("McpFormModal (drawer)", () => {
     ).toBeInTheDocument();
   });
 
+  it("warns when an HTTP server with dynamic auth fields is written to Antigravity", async () => {
+    renderForm({
+      editingId: "codex-remote",
+      visibleAppIds: ["codex", "agy"],
+      initialData: {
+        id: "codex-remote",
+        name: "codex-remote",
+        server: {
+          type: "http",
+          url: "https://example.test/mcp",
+          http_headers_helper: "/usr/local/bin/python3 /path/to/helper.py",
+        },
+        apps: { codex: true, agy: true } as McpServer["apps"],
+      },
+    });
+    expect(
+      screen.getByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
+    ).toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: /Antigravity/ }),
+    );
+    expect(
+      screen.queryByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("follows the JSON tab when checking for unsupported dynamic HTTP auth fields", async () => {
+    renderForm({ visibleAppIds: ["codex", "agy"] });
+    expect(
+      screen.queryByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "JSON" }));
+    fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
+      target: {
+        value:
+          '{"url":"https://example.test/mcp","bearer_token_env_var":"API_TOKEN"}',
+      },
+    });
+    expect(
+      screen.getByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
+      target: {
+        value:
+          '{"serverUrl":"https://example.test/mcp","headersHelper":"/usr/local/bin/helper"}',
+      },
+    });
+    expect(
+      screen.getByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
+      target: {
+        value:
+          '{"serverUrl":"https://developerknowledge.googleapis.com/mcp","authProviderType":"google_credentials"}',
+      },
+    });
+    expect(
+      screen.queryByText("mcpPage.drawer.dynamicAuthRejectedTitle"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
+      target: {
+        value:
+          '{"serverUrl":"https://developerknowledge.googleapis.com/mcp","auth_provider_type":"google_credentials"}',
+      },
+    });
+    expect(
+      screen.getByText("mcpPage.drawer.authProviderTypeCaseTitle"),
+    ).toBeInTheDocument();
+  });
+
   it("reports a save failure and keeps the drawer open", async () => {
     mocks.upsert.mockRejectedValueOnce(new Error("disk full"));
     const { onSave } = renderForm();
