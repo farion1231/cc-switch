@@ -46,13 +46,13 @@ use crate::services::{
         SessionSyncResult, SyncCursor,
     },
     sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH,
-    usage_stats::find_model_pricing,
+    usage_stats::{find_model_pricing, matching_proxy_usage_log_rowids_for_dsh, DedupKey},
 };
 use rust_decimal::Decimal;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsStr,
     fs,
     io::{Read, Seek, SeekFrom},
@@ -259,7 +259,63 @@ fn sync_file(
     };
     let mut conn = lock_conn!(db.conn);
     let tx = conn.transaction()?;
+
+    // 先过滤掉本批次内重复或已入台账的请求，再统一计算每条代理行被本批次多少条
+    // 非 OAuth 请求命中：一对一唯一命中时跳过并写收据；多对一有歧义时保留明细，
+    // 避免同一条代理记录误抵消多条独立请求并写入无法恢复的长期去重收据。
+    let mut unseen = Vec::with_capacity(pending.len());
+    let mut seen_in_batch = HashSet::with_capacity(pending.len());
     for request in pending {
+        if !seen_in_batch.insert(request.request_id.clone()) {
+            result.skipped += 1;
+            continue;
+        }
+        let already_recorded: bool = tx
+            .prepare_cached(
+                "SELECT EXISTS(
+                    SELECT 1 FROM session_usage_dedup
+                    WHERE data_source = ?1 AND request_id = ?2
+                )",
+            )
+            .and_then(|mut stmt| {
+                stmt.query_row(
+                    rusqlite::params![DSH_DATA_SOURCE, request.request_id],
+                    |row| row.get(0),
+                )
+            })
+            .map_err(|error| AppError::Database(format!("查询 DSH 会话去重收据失败: {error}")))?;
+        if already_recorded {
+            result.skipped += 1;
+            continue;
+        }
+        unseen.push(request);
+    }
+
+    let mut matched_proxies: Vec<Vec<i64>> = Vec::with_capacity(unseen.len());
+    let mut proxy_match_counts: HashMap<i64, usize> = HashMap::new();
+    for request in &unseen {
+        if request.via_account {
+            matched_proxies.push(Vec::new());
+            continue;
+        }
+        let dedup_key = DedupKey {
+            app_type: DSH_APP_TYPE,
+            data_source: DSH_DATA_SOURCE,
+            model: &request.model,
+            input_tokens: request.usage.input_tokens,
+            output_tokens: request.usage.output_tokens,
+            cache_read_tokens: request.usage.cache_read_tokens,
+            cache_creation_tokens: request.usage.cache_creation_tokens,
+            created_at: request.created_at_ms / 1000,
+        };
+        let rowids = matching_proxy_usage_log_rowids_for_dsh(&tx, &dedup_key)?;
+        for &rowid in &rowids {
+            *proxy_match_counts.entry(rowid).or_insert(0) += 1;
+        }
+        matched_proxies.push(rowids);
+    }
+
+    for (request, rowids) in unseen.into_iter().zip(matched_proxies) {
         // 先记长期收据：日志被重写、分叉或明细行被汇总剪掉之后，都不会重导。
         if tx.execute(
             "INSERT OR IGNORE INTO session_usage_dedup (data_source, request_id, semantic_id, has_entry_id)
@@ -267,6 +323,15 @@ fn sync_file(
             rusqlite::params![DSH_DATA_SOURCE, request.request_id],
         )? == 0
         {
+            result.skipped += 1;
+            continue;
+        }
+        let created_at = request.created_at_ms / 1000;
+        let has_unambiguous_proxy_match = !request.via_account
+            && rowids
+                .iter()
+                .any(|rowid| proxy_match_counts.get(rowid) == Some(&1));
+        if has_unambiguous_proxy_match {
             result.skipped += 1;
             continue;
         }
@@ -316,7 +381,7 @@ fn sync_file(
                 } else {
                     DSH_PROVIDER_TYPE
                 },
-                request.created_at_ms / 1000,
+                created_at,
                 DSH_DATA_SOURCE,
                 INPUT_TOKEN_SEMANTICS_FRESH,
             ],
@@ -1719,6 +1784,232 @@ mod tests {
         match value {
             Some(value) => std::env::set_var("DSH_HOME", value),
             None => std::env::remove_var("DSH_HOME"),
+        }
+    }
+
+    #[test]
+    fn dsh_usage_skips_requests_already_logged_by_local_proxy_and_keeps_direct() {
+        let db = Database::memory().unwrap();
+        // Seed a Codex proxy row with cache-inclusive input (232_992 = 544 fresh + 232_448 cache_read)
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    total_cost_usd, latency_ms, status_code, created_at, data_source, input_token_semantics
+                ) VALUES ('codex-proxy-1', 'openai-official', 'codex', 'gpt-6.2-sol', 'gpt-6.2-sol',
+                          232992, 63, 232448, 0, '0.0249628', 1200, 200, 1700000003, 'proxy', 0)",
+                [],
+            )
+            .unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("--proj--")
+            .join("session-test")
+            .join("session.v4.jsonl");
+
+        let mut proxied = assistant_message(
+            1,
+            1,
+            "m-proxied",
+            1_700_000_003_000,
+            "gpt-6.2-sol",
+            544,
+            63,
+            232_448,
+            1_700_000_000_200,
+        );
+        proxied["data"]["message"]["source"]["provider"] = json!("openai-codex-local");
+
+        let mut direct = assistant_message(
+            1,
+            2,
+            "m-direct",
+            1_700_000_010_000,
+            "gpt-6.2-sol",
+            999,
+            63,
+            232_448,
+            1_700_000_008_200,
+        );
+        direct["data"]["message"]["source"]["provider"] = json!("gateway");
+
+        // OAuth DeepSeek account request (via_account = true) is never routed through local proxy
+        let oauth = assistant_message(
+            1,
+            3,
+            "m-oauth",
+            1_700_000_003_000,
+            "gpt-6.2-sol",
+            544,
+            63,
+            232_448,
+            1_700_000_000_200,
+        );
+
+        write_lines(&path, &[header(), proxied, direct, oauth]);
+
+        let result = sync_dsh_usage_from(&db, dir.path()).unwrap();
+        assert_eq!(result.imported, 2);
+        assert_eq!(result.skipped, 1);
+
+        let ids: Vec<String> = {
+            let conn = db.conn.lock().unwrap();
+            let mut stmt = conn
+                .prepare("SELECT request_id FROM proxy_request_logs ORDER BY request_id")
+                .unwrap();
+            stmt.query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        assert_eq!(ids, vec!["codex-proxy-1", "dsh:m-direct", "dsh:m-oauth"]);
+
+        // Both read-side dedup filters must keep the OAuth row (`_dsh_account_session`) visible
+        // even though its model/tokens/timestamp match `codex-proxy-1`.
+        {
+            let conn = db.conn.lock().unwrap();
+            let base_filter = crate::services::usage_stats::effective_usage_log_filter("l");
+            let range_filter = crate::services::usage_stats::effective_usage_log_filter_for_range(
+                &conn,
+                "l",
+                Some(1_699_999_000),
+                Some(1_700_001_000),
+            )
+            .unwrap();
+            for filter in [base_filter, range_filter] {
+                let sql = format!(
+                    "SELECT request_id FROM proxy_request_logs l WHERE {filter} ORDER BY request_id"
+                );
+                let mut stmt = conn.prepare(&sql).unwrap();
+                let visible: Vec<String> = stmt
+                    .query_map([], |row| row.get(0))
+                    .unwrap()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                assert_eq!(
+                    visible,
+                    vec!["codex-proxy-1", "dsh:m-direct", "dsh:m-oauth"]
+                );
+            }
+        }
+
+        // Durable ledger prevents re-importing the skipped proxied message even after proxy log pruning.
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute(
+                "DELETE FROM proxy_request_logs WHERE request_id = 'codex-proxy-1'",
+                [],
+            )
+            .unwrap();
+            conn.execute("DELETE FROM session_log_sync", []).unwrap();
+        }
+        let replayed = sync_dsh_usage_from(&db, dir.path()).unwrap();
+        assert_eq!(replayed.imported, 0);
+        assert_eq!(replayed.skipped, 3);
+    }
+
+    #[test]
+    fn dsh_usage_preserves_ambiguous_many_to_one_proxy_matches() {
+        let db = Database::memory().unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    total_cost_usd, latency_ms, status_code, created_at, data_source, input_token_semantics
+                ) VALUES ('codex-proxy-1', 'openai-official', 'codex', 'gpt-6.2-sol', 'gpt-6.2-sol',
+                          232992, 63, 232448, 0, '0.0249628', 1200, 200, 1700000003, 'proxy', 0)",
+                [],
+            )
+            .unwrap();
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("--proj--")
+            .join("session-ambiguous")
+            .join("session.v4.jsonl");
+
+        // Both non-OAuth requests share the exact same fingerprint (544 fresh input) as `codex-proxy-1`.
+        let mut proxied = assistant_message(
+            1,
+            1,
+            "m-proxied",
+            1_700_000_003_000,
+            "gpt-6.2-sol",
+            544,
+            63,
+            232_448,
+            1_700_000_000_200,
+        );
+        proxied["data"]["message"]["source"]["provider"] = json!("openai-codex-local");
+
+        let mut direct = assistant_message(
+            1,
+            2,
+            "m-direct",
+            1_700_000_010_000,
+            "gpt-6.2-sol",
+            544,
+            63,
+            232_448,
+            1_700_000_008_200,
+        );
+        direct["data"]["message"]["source"]["provider"] = json!("gateway");
+
+        let oauth = assistant_message(
+            1,
+            3,
+            "m-oauth",
+            1_700_000_003_000,
+            "gpt-6.2-sol",
+            544,
+            63,
+            232_448,
+            1_700_000_000_200,
+        );
+
+        write_lines(&path, &[header(), proxied, direct, oauth]);
+
+        let result = sync_dsh_usage_from(&db, dir.path()).unwrap();
+        assert_eq!(result.imported, 3);
+        assert_eq!(result.skipped, 0);
+
+        let conn = db.conn.lock().unwrap();
+        let base_filter = crate::services::usage_stats::effective_usage_log_filter("l");
+        let range_filter = crate::services::usage_stats::effective_usage_log_filter_for_range(
+            &conn,
+            "l",
+            Some(1_699_999_000),
+            Some(1_700_001_000),
+        )
+        .unwrap();
+        for filter in [base_filter, range_filter] {
+            let sql = format!(
+                "SELECT request_id FROM proxy_request_logs l WHERE {filter} ORDER BY request_id"
+            );
+            let mut stmt = conn.prepare(&sql).unwrap();
+            let visible: Vec<String> = stmt
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(
+                visible,
+                vec![
+                    "codex-proxy-1",
+                    "dsh:m-direct",
+                    "dsh:m-oauth",
+                    "dsh:m-proxied",
+                ]
+            );
         }
     }
 }
