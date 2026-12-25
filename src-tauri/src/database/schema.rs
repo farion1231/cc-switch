@@ -271,9 +271,7 @@ impl Database {
             duration_ms INTEGER, status_code INTEGER NOT NULL, error_message TEXT, session_id TEXT,
             provider_type TEXT, is_streaming INTEGER NOT NULL DEFAULT 0,
             cost_multiplier TEXT NOT NULL DEFAULT '1.0', created_at INTEGER NOT NULL,
-            data_source TEXT NOT NULL DEFAULT 'proxy',
-            -- 1 = 这一行已经进了 usage_hourly_rollups，年度报告不再从明细重复累加
-            hourly_aggregated INTEGER NOT NULL DEFAULT 0
+            data_source TEXT NOT NULL DEFAULT 'proxy'
         )", []).map_err(|e| AppError::Database(e.to_string()))?;
 
         conn.execute("CREATE INDEX IF NOT EXISTS idx_request_logs_provider ON proxy_request_logs(provider_id, app_type)", [])
@@ -357,30 +355,6 @@ impl Database {
                 total_cost_usd TEXT NOT NULL DEFAULT '0',
                 avg_latency_ms INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (date, app_type, provider_id, model, request_model, pricing_model)
-            )",
-            [],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
-
-        // 17b. Usage Hourly Rollups 表 (小时聚合统计)
-        // 明细只保留 30 天，日表没有小时维度，年度报告里的「24 小时全天活跃」
-        // 需要小时级历史；rollup_and_prune 剪枝时顺手按小时聚合进来。
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS usage_hourly_rollups (
-                hour TEXT NOT NULL,
-                app_type TEXT NOT NULL,
-                model TEXT NOT NULL,
-                -- 数据来源：proxy 是路由服务记的，codex_session 等是会话日志导入的。
-                -- 重建 Codex 用量时要能只清掉 session 那部分，所以它必须进主键。
-                data_source TEXT NOT NULL DEFAULT 'proxy',
-                request_count INTEGER NOT NULL DEFAULT 0,
-                success_count INTEGER NOT NULL DEFAULT 0,
-                input_tokens INTEGER NOT NULL DEFAULT 0,
-                output_tokens INTEGER NOT NULL DEFAULT 0,
-                cache_read_tokens INTEGER NOT NULL DEFAULT 0,
-                cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
-                total_cost_usd TEXT NOT NULL DEFAULT '0',
-                PRIMARY KEY (hour, app_type, model, data_source)
             )",
             [],
         )
@@ -829,11 +803,6 @@ impl Database {
                         }
                         Self::set_user_version(conn, 31)?;
                     }
-                    31 => {
-                        log::info!("迁移数据库从 v31 到 v32（用量小时聚合表）");
-                        Self::migrate_v31_to_v32(conn)?;
-                        Self::set_user_version(conn, 32)?;
-                    }
                     _ => {
                         return Err(AppError::Database(format!(
                             "未知的数据库版本 {version}，无法迁移到 {SCHEMA_VERSION}"
@@ -1060,8 +1029,7 @@ impl Database {
             total_cost_usd TEXT NOT NULL DEFAULT '0', latency_ms INTEGER NOT NULL, first_token_ms INTEGER,
             duration_ms INTEGER, status_code INTEGER NOT NULL, error_message TEXT, session_id TEXT,
             provider_type TEXT, is_streaming INTEGER NOT NULL DEFAULT 0,
-            cost_multiplier TEXT NOT NULL DEFAULT '1.0', created_at INTEGER NOT NULL,
-            hourly_aggregated INTEGER NOT NULL DEFAULT 0
+            cost_multiplier TEXT NOT NULL DEFAULT '1.0', created_at INTEGER NOT NULL
         )", [])?;
 
         // 为已存在的表添加新字段
@@ -1774,43 +1742,6 @@ impl Database {
     /// v29 -> v30: Antigravity 的路由模式有了故障转移，要一行自己的代理配置。
     fn migrate_v29_to_v30(conn: &Connection) -> Result<(), AppError> {
         Self::rebuild_proxy_config_with_app(conn, "agy")
-    }
-
-    /// v31 -> v32: 用量小时聚合表 + 明细上的聚合标记。
-    ///
-    /// 明细只留 30 天，年度报告要按小时看「全天 24 小时都在消耗」，所以从这次迁移
-    /// 起把明细按小时留一份。历史小时补不回来：剪枝时没有留小时维度，30 天前的
-    /// 明细已经删了；升级时还在的明细（近 30 天）会在第一次用量聚合时回填。
-    ///
-    /// `hourly_aggregated` 标记这一行是否已经进了聚合表：聚合表是累加的，靠它
-    /// 保证同一行只算一次。删掉的行不用回退标记（行都没了），晚导入的旧时间戳
-    /// 日志是新行、标记为 0，会正常进聚合表。
-    fn migrate_v31_to_v32(conn: &Connection) -> Result<(), AppError> {
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS usage_hourly_rollups (
-                hour TEXT NOT NULL,
-                app_type TEXT NOT NULL,
-                model TEXT NOT NULL,
-                data_source TEXT NOT NULL DEFAULT 'proxy',
-                request_count INTEGER NOT NULL DEFAULT 0,
-                success_count INTEGER NOT NULL DEFAULT 0,
-                input_tokens INTEGER NOT NULL DEFAULT 0,
-                output_tokens INTEGER NOT NULL DEFAULT 0,
-                cache_read_tokens INTEGER NOT NULL DEFAULT 0,
-                cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
-                total_cost_usd TEXT NOT NULL DEFAULT '0',
-                PRIMARY KEY (hour, app_type, model, data_source)
-            )",
-            [],
-        )
-        .map_err(|e| AppError::Database(e.to_string()))?;
-        Self::add_column_if_missing(
-            conn,
-            "proxy_request_logs",
-            "hourly_aggregated",
-            "INTEGER NOT NULL DEFAULT 0",
-        )?;
-        Ok(())
     }
 
     /// 按最新的 CHECK（允许的应用清单）重建 `proxy_config`，保留已有的行，再补上 `app` 这一行
@@ -4685,39 +4616,6 @@ mod tests {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
         assert_eq!(row, (11, 123, None));
-        Ok(())
-    }
-
-    #[test]
-    fn migrate_v31_to_v32_adds_hourly_rollups_and_aggregation_flag() -> Result<(), AppError> {
-        let conn = Connection::open_in_memory()?;
-        // v31 的库里这张表已经存在；迁移只补列，不建表
-        conn.execute_batch(
-            "CREATE TABLE proxy_request_logs (
-                request_id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, app_type TEXT NOT NULL,
-                model TEXT NOT NULL, input_tokens INTEGER NOT NULL DEFAULT 0,
-                output_tokens INTEGER NOT NULL DEFAULT 0, cache_read_tokens INTEGER NOT NULL DEFAULT 0,
-                cache_creation_tokens INTEGER NOT NULL DEFAULT 0, total_cost_usd TEXT NOT NULL DEFAULT '0',
-                latency_ms INTEGER NOT NULL, status_code INTEGER NOT NULL, created_at INTEGER NOT NULL,
-                data_source TEXT NOT NULL DEFAULT 'proxy'
-             );",
-        )?;
-        Database::set_user_version(&conn, 31)?;
-        Database::apply_schema_migrations_on_conn(&conn)?;
-        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
-        let exists: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='usage_hourly_rollups'",
-            [],
-            |row| row.get(0),
-        )?;
-        assert_eq!(
-            exists, 1,
-            "usage_hourly_rollups should exist after migration"
-        );
-        assert!(
-            Database::has_column(&conn, "proxy_request_logs", "hourly_aggregated")?,
-            "proxy_request_logs.hourly_aggregated should exist after migration"
-        );
         Ok(())
     }
 

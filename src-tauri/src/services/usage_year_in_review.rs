@@ -1,15 +1,17 @@
 //! 年度报告（Year in Review）：把一整年的用量压成一份可分享的回顾。
 //!
-//! 数据来自三处，查询时按「日 / 小时」合并：
+//! 数据来自两处，查询时合并：
 //!
-//! - `usage_daily_rollups`：30 天前的明细汇总，按天 / 应用 / 模型。
-//! - `proxy_request_logs`：最近 30 天的明细。
-//! - `usage_hourly_rollups`：剪枝时按小时留的聚合，日表没有小时维度。
+//! - `usage_daily_rollups`：被剪枝的明细按天 / 应用 / 模型汇总。
+//! - `proxy_request_logs`：保留窗口内（最近 30 天）的明细。
 //!
-//! 明细和汇总不会重复计数：`rollup_and_prune` 在同一个事务里先汇总再删除明细，
-//! 所以同一行要么在明细里、要么在汇总里。新补进来的旧消息两处都有，但那是不同的
-//! 请求，相加才是真实用量。小时维度同理：聚合表只收剪枝掉的行，明细里都是保留
-//! 窗口内的行，直接相加即可。
+//! 两者不会重复计数：`rollup_and_prune` 在同一事务里先汇总再删除明细，所以同一行
+//! 要么在明细里、要么在汇总里；之后补录进来的旧消息两处都可能有，但那是不同的请求，
+//! 相加才是真实用量。
+//!
+//! 小时维度只有明细才有（日汇总表没有小时粒度），所以 `hours`、`full_day_count`
+//! 这些指标只覆盖保留窗口，不是全年口径。报告用 `hourly_from` / `hourly_to`
+//! 说明覆盖范围，面板照实显示。
 
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
@@ -344,33 +346,29 @@ impl Database {
             .collect::<Result<_, _>>()?;
         drop(harness_stmt);
 
-        // 小时：聚合表 + 还没进过聚合表的明细（hourly_aggregated = 0）。
-        // 同一行只会在一边，相加就是全年真实用量。
+        // 小时：只有明细才有小时粒度，日汇总表没有。所以这里只查 `proxy_request_logs`，
+        // 拿到的是「还留在明细表里的那些行」——保留窗口通常 30 天，但不是全年。
+        // 查询本身不按 30 天截断，所以报告用 `hourly_from` / `hourly_to` 把实际覆盖
+        // 范围说清楚，面板也照实显示，不把它当成全年口径。
         let hourly_sql = format!(
-            "WITH hourly AS (
-                SELECT hour AS h, request_count AS req, input_tokens AS inp,
-                       output_tokens AS out, cache_read_tokens AS cr, cache_creation_tokens AS cc
-                FROM usage_hourly_rollups
-                WHERE hour >= ?1 AND hour < ?2
-                UNION ALL
-                SELECT strftime('%Y-%m-%dT%H', l.created_at, 'unixepoch', 'localtime') AS h,
-                       1 AS req, {fresh} AS inp, l.output_tokens AS out,
-                       l.cache_read_tokens AS cr, l.cache_creation_tokens AS cc
-                FROM proxy_request_logs l
-                WHERE l.created_at BETWEEN ?3 AND ?4
-                  AND l.hourly_aggregated = 0
-                  AND strftime('%Y-%m-%dT%H', l.created_at, 'unixepoch', 'localtime') IS NOT NULL
-                  AND {dedup}
-            )
-            SELECT h, SUM(req), SUM(inp), SUM(out), SUM(cr), SUM(cc)
-            FROM hourly GROUP BY h ORDER BY h",
+            "SELECT strftime('%Y-%m-%dT%H', l.created_at, 'unixepoch', 'localtime') AS hour,
+                    COUNT(*) AS req,
+                    SUM({fresh}) AS inp,
+                    SUM(l.output_tokens) AS out,
+                    SUM(l.cache_read_tokens) AS cr,
+                    SUM(l.cache_creation_tokens) AS cc
+             FROM proxy_request_logs l
+             WHERE l.created_at BETWEEN ?1 AND ?2
+               AND strftime('%Y-%m-%dT%H', l.created_at, 'unixepoch', 'localtime') IS NOT NULL
+               AND {dedup}
+             GROUP BY hour
+             ORDER BY hour",
             fresh = fresh_input_sql("l"),
             dedup = effective_usage_log_filter("l")
         );
-        let hour_end = format!("{}-01-01T00", year + 1);
         let mut hourly_stmt = conn.prepare(&hourly_sql)?;
         let hourly: Vec<HourRow> = hourly_stmt
-            .query_map(params![start_date, hour_end, start_ts, end_ts], |row| {
+            .query_map(params![start_ts, end_ts], |row| {
                 Ok((
                     row.get(0)?,
                     row.get(1)?,
@@ -846,8 +844,8 @@ mod tests {
                     ts(2026, 6, 1, hour),
                 )?;
             }
-            // 只有 23 个小时，不算全天
-            for hour in 0..23 {
+            // 只有 23 个小时（缺 23 点），不算全天
+            for hour in 1..23 {
                 insert_log(
                     &conn,
                     &format!("p{hour}"),
@@ -859,6 +857,17 @@ mod tests {
                     ts(2026, 6, 2, hour),
                 )?;
             }
+            // 0 点再多一点用量，让「最忙的小时」只有一个候选，断言不依赖并列时的取舍
+            insert_log(
+                &conn,
+                "p0",
+                "mcode",
+                "MiniMax-M3",
+                10,
+                0,
+                0,
+                ts(2026, 6, 2, 0),
+            )?;
         }
         let report = db.get_year_in_review(2026)?;
         assert_eq!(report.full_day_count, 1);
@@ -941,80 +950,92 @@ mod tests {
     }
 
     #[test]
-    fn year_in_review_uses_hourly_rollups_for_pruned_hours() -> Result<(), AppError> {
+    fn year_in_review_reads_hours_from_detail_rows() -> Result<(), AppError> {
         let db = Database::memory()?;
         {
             let conn = lock_conn!(db.conn);
-            conn.execute(
-                "INSERT INTO usage_hourly_rollups (
-                    hour, app_type, model, request_count, success_count,
-                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_cost_usd
-                ) VALUES ('2026-08-01T09', 'mcode', 'MiniMax-M3', 1, 1, 10, 1, 0, 0, '0')",
-                [],
-            )?;
-        }
-        let report = db.get_year_in_review(2026)?;
-        assert_eq!(report.hourly_from.as_deref(), Some("2026-08-01T09"));
-        assert_eq!(report.busiest_hour.as_ref().map(|hour| hour.hour), Some(9));
-        Ok(())
-    }
-
-    /// 剪枝后补录的旧请求（会话日志补录）要能从明细补进来，
-    /// 和聚合表里同一小时的历史用量相加——它们是两批不同的请求。
-    #[test]
-    fn year_in_review_merges_hourly_rollups_with_late_detail_rows() -> Result<(), AppError> {
-        let db = Database::memory()?;
-        {
-            let conn = lock_conn!(db.conn);
-            // 已经剪枝的两个小时：只剩聚合表里的行
-            conn.execute(
-                "INSERT INTO usage_hourly_rollups (
-                    hour, app_type, model, request_count, success_count,
-                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_cost_usd
-                ) VALUES ('2026-08-01T09', 'mcode', 'MiniMax-M3', 1, 1, 100, 10, 0, 0, '0')",
-                [],
-            )?;
-            conn.execute(
-                "INSERT INTO usage_hourly_rollups (
-                    hour, app_type, model, request_count, success_count,
-                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_cost_usd
-                ) VALUES ('2026-07-01T10', 'mcode', 'MiniMax-M3', 1, 1, 1000, 0, 0, 0, '0')",
-                [],
-            )?;
-            // 剪枝之后补录的旧请求：更早的小时，聚合表里没有 → 要从明细补进来
             insert_log(
                 &conn,
-                "late",
+                "a",
                 "mcode",
-                "claude-sonnet",
-                7,
+                "MiniMax-M3",
+                10,
+                1,
                 0,
-                0,
-                ts(2026, 7, 1, 7),
+                ts(2026, 8, 1, 9),
             )?;
-            // 补录到聚合表已有的小时：和聚合表里的历史用量相加
             insert_log(
                 &conn,
-                "late-same-hour",
+                "b",
                 "mcode",
                 "claude-sonnet",
-                50,
+                1000,
                 0,
                 0,
                 ts(2026, 7, 1, 10),
             )?;
+            // 上一年：不该算进来
+            insert_log(
+                &conn,
+                "old",
+                "mcode",
+                "MiniMax-M3",
+                5000,
+                0,
+                0,
+                ts(2025, 12, 31, 23),
+            )?;
         }
         let report = db.get_year_in_review(2026)?;
-        assert_eq!(report.hourly_from.as_deref(), Some("2026-07-01T07"));
+        assert_eq!(report.hourly_from.as_deref(), Some("2026-07-01T10"));
         assert_eq!(report.hourly_to.as_deref(), Some("2026-08-01T09"));
-        // 10 点那小时 = 聚合表里的历史 1000 + 补录的 50
         assert_eq!(
             report
                 .busiest_hour
                 .as_ref()
                 .map(|hour| (hour.hour, hour.total_tokens)),
-            Some((10, 1050))
+            Some((10, 1000))
         );
+        Ok(())
+    }
+
+    /// 日汇总表没有小时粒度：被剪枝的日子只会进日汇总，不会进小时指标。
+    /// 报告照实把覆盖范围标成明细窗口，不把汇总里的用量摊到 24 个小时上。
+    #[test]
+    fn year_in_review_hourly_metrics_only_cover_detail_window() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute(
+                "INSERT INTO usage_daily_rollups (
+                    date, app_type, provider_id, model, request_model, pricing_model,
+                    request_count, success_count, input_tokens, output_tokens,
+                    cache_read_tokens, cache_creation_tokens, input_token_semantics,
+                    total_cost_usd, avg_latency_ms
+                ) VALUES ('2026-07-01', 'mcode', 'p', 'MiniMax-M3', '', '',
+                          1, 1, 1000, 0, 0, 0, 2, '0', 0)",
+                [],
+            )?;
+            insert_log(
+                &conn,
+                "detail",
+                "mcode",
+                "MiniMax-M3",
+                10,
+                1,
+                0,
+                ts(2026, 8, 1, 9),
+            )?;
+        }
+        let report = db.get_year_in_review(2026)?;
+        // 只有明细那一行产生了小时数据
+        assert_eq!(report.hourly_from.as_deref(), Some("2026-08-01T09"));
+        assert_eq!(report.hourly_to.as_deref(), Some("2026-08-01T09"));
+        assert_eq!(report.busiest_hour.as_ref().map(|hour| hour.hour), Some(9));
+        let hour_total: i64 = report.hours.iter().map(|hour| hour.total_tokens).sum();
+        assert_eq!(hour_total, 11);
+        // 汇总里那 1000 token 仍然计入全年合计，只是没有小时分布
+        assert_eq!(report.totals.total_tokens, 1011);
         Ok(())
     }
 }
