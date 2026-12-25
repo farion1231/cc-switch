@@ -739,7 +739,7 @@ mod tests {
         std::fs::write(&cli, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
         std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
         let installs = serde_json::to_value(
-            crate::commands::tool_discovery::list_tool_install_locations("agy"),
+            crate::commands::tool_discovery::list_tool_install_locations("agy").0,
         )
         .unwrap();
         assert!(installs

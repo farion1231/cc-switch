@@ -14,6 +14,10 @@ pub struct DesktopAppStatus {
     pub installed: bool,
     pub version: Option<String>,
     pub install_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundled_cli_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundled_cli_version: Option<String>,
 }
 
 /// 检测到的安装路径（macOS 是 `.app`，Windows 是主程序）和版本。
@@ -26,6 +30,8 @@ impl DesktopAppStatus {
             supported: cfg!(any(target_os = "macos", windows, target_os = "linux")),
             installed: install_path.is_some(),
             version: version.flatten(),
+            bundled_cli_path: None,
+            bundled_cli_version: None,
             install_path: install_path.map(|path| path.to_string_lossy().into_owned()),
         }
     }

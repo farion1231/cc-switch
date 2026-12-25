@@ -2140,6 +2140,24 @@ fn run_windows_tool_version_command_accepts_canonicalized_cmd_path() {
     );
 }
 
+#[test]
+fn failed_path_lookup_requires_evidence_of_a_standalone_cli() {
+    let install = |source| LocatedInstall {
+        source,
+        path: PathBuf::new(),
+        real: PathBuf::new(),
+        is_path_default: false,
+    };
+    let bundled = [install("desktop")];
+    assert!(standalone_cli_unknown(true, &[]));
+    assert!(standalone_cli_unknown(true, &bundled));
+    assert!(!standalone_cli_unknown(false, &bundled));
+    assert!(!standalone_cli_unknown(
+        true,
+        &[install("desktop"), install("npm")]
+    ));
+}
+
 /// #10567：桌面版自带的 `dsh` 不能走 npm 升级，否则会另装一份。
 #[test]
 fn dsh_desktop_cli_is_recognized_and_never_upgraded_here() {
@@ -2153,12 +2171,14 @@ fn dsh_desktop_cli_is_recognized_and_never_upgraded_here() {
         std::fs::create_dir_all(real.parent().unwrap()).unwrap();
         std::fs::write(&real, "#!/bin/sh\n").unwrap();
         let launcher = dir.path().join("usr/local/bin/dsh");
+        assert!(!desktop_managed_cli("dsh", &launcher, &real));
         assert_ne!(
             infer_install_source_for_install("dsh", &launcher, &real),
             "desktop"
         );
 
         std::fs::write(cli.join("command-manager.js"), "").unwrap();
+        assert!(desktop_managed_cli("dsh", &launcher, &real));
         assert_eq!(
             infer_install_source_for_install("dsh", &launcher, &real),
             "desktop"
@@ -2348,6 +2368,42 @@ fn linux_opencode_desktop_gui_guard_distinguishes_gui_from_standalone() {
         &standalone_bin,
         &standalone_bin
     ));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_opencode_overview_does_not_reinsert_desktop_gui() {
+    use std::os::unix::fs::PermissionsExt;
+    // 在子进程内设置 PATH，避免影响并行运行的其他探测。
+    const FIXTURE: &str = "CC_TEST_OPENCODE_GUI";
+    if let Some(gui) = std::env::var_os(FIXTURE) {
+        let gui = PathBuf::from(gui);
+        let raw = resolve_path_default_raw_entry("opencode", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(raw.launcher, gui);
+        let (locations, failed) = list_tool_install_locations("opencode");
+        assert!(!failed);
+        assert!(locations.iter().all(|item| item.real_path != raw.real));
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let bin = temp.path().join("bin");
+    let share = temp.path().join("share/opencode");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&share).unwrap();
+    let gui = bin.join("opencode");
+    std::fs::write(&gui, b"").unwrap();
+    std::fs::set_permissions(&gui, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(share.join("opencode-cli"), b"").unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", std::thread::current().name().unwrap()])
+        .env(FIXTURE, gui)
+        .env("SHELL", "/bin/sh")
+        .env("PATH", bin)
+        .status()
+        .unwrap();
+    assert!(status.success());
 }
 
 #[test]

@@ -216,11 +216,9 @@ pub(super) async fn get_single_tool_version_impl(
     } else {
         None
     };
-    let desktop_managed = location.as_ref().is_some_and(|(launcher, real)| {
-        desktop_managed_codex_cli(tool, real)
-            || desktop_managed_agy_cli(tool, launcher, real)
-            || desktop_managed_opencode_cli(tool, launcher, real)
-    });
+    let desktop_managed = location
+        .as_ref()
+        .is_some_and(|(launcher, real)| desktop_managed_cli(tool, launcher, real));
     #[cfg(target_os = "macos")]
     let desktop_installation = if tool == "codex" {
         tokio::task::spawn_blocking(crate::codex_config::codex_macos_official_installation)
@@ -391,10 +389,7 @@ pub(super) fn installation_supports_update_check(
     real: &Path,
     local: Option<&str>,
 ) -> bool {
-    if desktop_managed_codex_cli(tool, real)
-        || desktop_managed_agy_cli(tool, launcher, real)
-        || desktop_managed_opencode_cli(tool, launcher, real)
-        || is_local_node_modules_bin(tool, launcher, real)
+    if desktop_managed_cli(tool, launcher, real) || is_local_node_modules_bin(tool, launcher, real)
     {
         return false;
     }
@@ -441,10 +436,7 @@ pub(super) async fn latest_version_for_installation(
     real: &Path,
     local: Option<&str>,
 ) -> Option<String> {
-    if desktop_managed_codex_cli(tool, real)
-        || desktop_managed_agy_cli(tool, launcher, real)
-        || desktop_managed_opencode_cli(tool, launcher, real)
-    {
+    if desktop_managed_cli(tool, launcher, real) {
         return None;
     }
     if verified_volta_manager(launcher).is_some() {
