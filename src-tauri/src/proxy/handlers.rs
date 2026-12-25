@@ -3149,7 +3149,7 @@ pub async fn handle_gemini(
 }
 
 /// Antigravity 路由模式的入口（`/agy/v1beta/*`、`/agy/v1/*`）：去掉 `/agy` 前缀后原样转给
-/// 路由那家，genai 和 openai 两种协议都不转格式。
+/// 路由那家。Chat 请求启用转换时，按最终响应的供应商还原为 Chat。
 ///
 /// 路由那家限定了模型时，genai 的 `GET /v1beta/models` 由代理按那家的模型表现场回答：
 /// 契约里不写 `models`（写了 agy 不再问上游，换一家就得改客户端文件），换路由时 agy
@@ -3273,6 +3273,7 @@ pub async fn handle_agy(
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
 
+    let chat_post = method == http::Method::POST && path == "/v1/chat/completions";
     let forwarder = ctx.create_forwarder(&state);
     let mut result = match forwarder
         .forward_with_retry(
@@ -3310,6 +3311,22 @@ pub async fn handle_agy(
     ctx.provider = result.provider;
     let response = result.response;
 
+    use super::providers::agy_chat::Bridge;
+    if chat_post && response.status().is_success() {
+        if let Some(bridge) = Bridge::for_provider(&ctx.provider, &endpoint) {
+            let parser = match bridge {
+                Bridge::Messages => &CLAUDE_PARSER_CONFIG,
+                Bridge::Responses => &CODEX_PARSER_CONFIG,
+            };
+            let sse = super::response_processor::is_sse_response(&response, is_stream);
+            let upstream =
+                process_response(response, &ctx, &state, parser, is_stream, connection_guard)
+                    .await?;
+            return bridge
+                .reply(upstream, sse, is_stream, &ctx.request_model)
+                .await;
+        }
+    }
     let parser = if genai {
         &GEMINI_PARSER_CONFIG
     } else {

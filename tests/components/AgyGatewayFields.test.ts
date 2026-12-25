@@ -18,6 +18,22 @@ const row = (fields: Partial<AgyModelRow>): AgyModelRow => ({
 });
 
 describe("Antigravity gateway draft", () => {
+  it.each(["responses", "anthropic"])(
+    "round-trips %s only for the OpenAI wire",
+    (upstreamFormat) => {
+      const gateway = { wireProtocol: "openai", upstreamFormat };
+      const draft = agyGatewayFromSettings({ gateway });
+      expect(draft.upstreamFormat).toBe(upstreamFormat);
+      expect(agyGatewayToSettings(draft)).toEqual(gateway);
+      expect(
+        agyGatewayToSettings({ ...draft, wireProtocol: "genai" }),
+      ).toBeUndefined();
+      expect(
+        agyGatewayToSettings({ ...draft, upstreamFormat: undefined }),
+      ).toEqual({ wireProtocol: "openai" });
+    },
+  );
+
   it("reads the row's gateway with the default model first", () => {
     const draft = agyGatewayFromSettings({
       env: { GEMINI_API_KEY: "fixture" },

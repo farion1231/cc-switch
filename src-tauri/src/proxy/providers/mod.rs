@@ -14,6 +14,7 @@
 
 mod adapter;
 pub mod agy;
+pub(crate) mod agy_chat;
 mod auth;
 mod claude;
 mod claude_reasoning;

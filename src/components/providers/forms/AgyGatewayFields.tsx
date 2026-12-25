@@ -120,6 +120,8 @@ function modelRow(
  */
 export interface AgyGatewayDraft {
   wireProtocol: AgyWireProtocol;
+  /** Only the CCS proxy performs this conversion. agy still speaks Chat. */
+  upstreamFormat?: "responses" | "anthropic";
   /** 模型 ID，第一行是默认模型 */
   models: AgyModelRow[];
   /** `customHeaders`；genai 协议下后端自动补 `x-goog-api-key`，不在这里显示 */
@@ -162,6 +164,7 @@ export function agyGatewayFromSettings(settings: unknown): AgyGatewayDraft {
   const gateway = isRecord(raw) ? raw : {};
   const {
     wireProtocol,
+    upstreamFormat,
     models,
     defaultModel,
     modelOptions,
@@ -186,6 +189,9 @@ export function agyGatewayFromSettings(settings: unknown): AgyGatewayDraft {
   }
   return {
     wireProtocol: wireProtocol === "openai" ? "openai" : "genai",
+    ...(upstreamFormat === "responses" || upstreamFormat === "anthropic"
+      ? { upstreamFormat }
+      : {}),
     models: ids.map((id) => modelRow(id, rowFields(options[id.trim()]))),
     headers,
     caCertPath: typeof caCertPath === "string" ? caCertPath : "",
@@ -286,7 +292,10 @@ export function agyGatewayToSettings(
   draft: AgyGatewayDraft,
 ): Record<string, unknown> | undefined {
   const gateway: Record<string, unknown> = { ...draft.rest };
-  if (draft.wireProtocol === "openai") gateway.wireProtocol = "openai";
+  if (draft.wireProtocol === "openai") {
+    gateway.wireProtocol = "openai";
+    if (draft.upstreamFormat) gateway.upstreamFormat = draft.upstreamFormat;
+  }
   const ids = agyModelIds(draft);
   if (ids.length > 0) {
     gateway.models = ids;
@@ -526,6 +535,45 @@ export function AgyGatewayFields({
           </SelectContent>
         </Select>
       </div>
+
+      {value.wireProtocol === "openai" && (
+        <div className="space-y-2">
+          <Label htmlFor="agy-upstream-format">
+            {t("providerForm.apiFormat")}
+          </Label>
+          <Select
+            value={value.upstreamFormat ?? "chat"}
+            onValueChange={(format) => {
+              if (
+                format === "chat" ||
+                format === "responses" ||
+                format === "anthropic"
+              ) {
+                commit({
+                  ...value,
+                  upstreamFormat: format === "chat" ? undefined : format,
+                });
+              }
+            }}
+          >
+            <SelectTrigger id="agy-upstream-format">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="chat">
+                {t("hermes.form.apiModeChatCompletions")}
+              </SelectItem>
+              <SelectItem value="responses">
+                {t("providerForm.apiFormatOpenAIResponses")}
+              </SelectItem>
+              <SelectItem value="anthropic">
+                {t("hermes.form.apiModeAnthropicMessages")} ·{" "}
+                {t("provider.needsRouting")}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      )}
 
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">

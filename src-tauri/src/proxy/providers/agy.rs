@@ -1,6 +1,6 @@
-//! Antigravity 适配器：路由模式下把 agy 的请求原样转给路由那家。
+//! Antigravity 适配器。路由模式中 OpenAI Chat 可按供应商选择转换，见 agy_chat。
 //!
-//! agy 只讲两种上游协议，代理不转格式：
+//! agy 客户端使用两种协议，默认透传：
 //! - genai（Gemini 原生）：和直连时 agy 发出去的一样，带 `Authorization: Bearer` 和
 //!   `x-goog-api-key` 两个头（直连时后一个由 `live::project::agy` 写进网关的请求头）；上游是
 //!   Google 自己的 API 时只带 `x-goog-api-key`（[`key_only_in_goog_header`]）；
@@ -10,7 +10,7 @@
 //! `/v1/...`；没填地址用 Google 自己的 Gemini API。行里用户配的请求头由转发层另外加上
 //! （[`upstream_headers`]）。
 //!
-//! 唯一会改请求的是推理强度变体（[`rewrite_effort_variant`]）：只对用户主动选的
+//! 透传时只改推理强度变体（[`rewrite_effort_variant`]）：只对用户主动选的
 //! `<模型>@effort-<档位>` 生效，去掉标记、覆盖一个生成参数，不碰对话内容，没选变体的请求一个
 //! 字节都不改。用量记录用的 ID 从请求的 `labels` 里读（[`session_usage_id`]），只读不改。
 
@@ -250,6 +250,18 @@ impl ProviderAdapter for AgyAdapter {
     ) -> Result<Vec<(http::HeaderName, http::HeaderValue)>, ProxyError> {
         use super::adapter::auth_header_value as hv;
         let mut headers = Vec::new();
+        if auth.strategy == AuthStrategy::Anthropic {
+            return Ok(vec![
+                (
+                    http::HeaderName::from_static("x-api-key"),
+                    hv(&auth.api_key)?,
+                ),
+                (
+                    http::HeaderName::from_static("anthropic-version"),
+                    hv("2023-06-01")?,
+                ),
+            ]);
+        }
         if auth.strategy != AuthStrategy::Google {
             headers.push((
                 http::header::AUTHORIZATION,

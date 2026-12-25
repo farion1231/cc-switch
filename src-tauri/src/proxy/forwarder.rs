@@ -1979,28 +1979,37 @@ impl RequestForwarder {
             }
         }
 
-        let (effective_endpoint, passthrough_query) =
-            if let Some(copilot_endpoint) = copilot_endpoint_override.as_deref() {
-                rewrite_codex_endpoint_for_copilot(endpoint, copilot_endpoint)
-            } else if codex_responses_to_chat {
-                rewrite_codex_responses_endpoint_to_chat(endpoint)
-            } else if codex_responses_to_anthropic {
-                rewrite_codex_responses_endpoint_to_anthropic(endpoint)
-            } else if codex_responses_to_gemini_native {
-                rewrite_codex_responses_endpoint_to_gemini_native(endpoint, &mapped_body)
-            } else if needs_transform && adapter.name() == "Claude" {
-                let api_format = resolved_claude_api_format
-                    .as_deref()
-                    .unwrap_or_else(|| super::providers::get_claude_api_format(provider));
-                rewrite_claude_transform_endpoint(endpoint, api_format, is_copilot, &mapped_body)
-            } else {
-                (
-                    endpoint.to_string(),
-                    split_endpoint_and_query(endpoint)
-                        .1
-                        .map(ToString::to_string),
-                )
-            };
+        // Pick the bridge per attempt. A failover provider may use a different wire.
+        use super::providers::agy_chat::Bridge;
+        let agy_bridge = if matches!(app_type, AppType::Agy) && method == http::Method::POST {
+            Bridge::for_provider(provider, endpoint)
+        } else {
+            None
+        };
+        let (effective_endpoint, passthrough_query) = if let Some(bridge) = agy_bridge {
+            let query = split_endpoint_and_query(endpoint).1.map(str::to_owned);
+            (bridge.endpoint(endpoint), query)
+        } else if let Some(copilot_endpoint) = copilot_endpoint_override.as_deref() {
+            rewrite_codex_endpoint_for_copilot(endpoint, copilot_endpoint)
+        } else if codex_responses_to_chat {
+            rewrite_codex_responses_endpoint_to_chat(endpoint)
+        } else if codex_responses_to_anthropic {
+            rewrite_codex_responses_endpoint_to_anthropic(endpoint)
+        } else if codex_responses_to_gemini_native {
+            rewrite_codex_responses_endpoint_to_gemini_native(endpoint, &mapped_body)
+        } else if needs_transform && adapter.name() == "Claude" {
+            let api_format = resolved_claude_api_format
+                .as_deref()
+                .unwrap_or_else(|| super::providers::get_claude_api_format(provider));
+            rewrite_claude_transform_endpoint(endpoint, api_format, is_copilot, &mapped_body)
+        } else {
+            (
+                endpoint.to_string(),
+                split_endpoint_and_query(endpoint)
+                    .1
+                    .map(ToString::to_string),
+            )
+        };
 
         let codex_chat_base_is_full_endpoint =
             codex_responses_to_chat && base_url_is_full_endpoint(&base_url, "/chat/completions");
@@ -2080,7 +2089,10 @@ impl RequestForwarder {
             || codex_responses_to_anthropic
             || codex_responses_to_gemini_native
             || needs_transform;
-        let mut request_body = if codex_responses_to_chat {
+        let mut request_body = if let Some(bridge) = agy_bridge {
+            privacy_dirty = true;
+            bridge.request(mapped_body)?
+        } else if codex_responses_to_chat {
             let mut mapped_body = mapped_body;
             let explicit_prompt_cache_key = mapped_body
                 .get("prompt_cache_key")
@@ -2461,7 +2473,8 @@ impl RequestForwarder {
             None => is_streaming_request(&effective_endpoint, &filtered_body, headers),
         };
         // 还原响应要读正文，压缩过的上游响应省得再解一遍。
-        let force_identity_encoding = needs_transform
+        let force_identity_encoding = agy_bridge.is_some()
+            || needs_transform
             || codex_responses_to_chat
             || codex_responses_to_anthropic
             || codex_responses_to_gemini_native
@@ -2484,6 +2497,9 @@ impl RequestForwarder {
         // 精确认证材料。实际日志永远不输出这些值。
         let mut log_secrets: Vec<String> = Vec::new();
         let mut auth_headers = if let Some(mut auth) = adapter.extract_auth(provider) {
+            if matches!(agy_bridge, Some(Bridge::Messages)) {
+                auth.strategy = AuthStrategy::Anthropic;
+            }
             // GitHub Copilot 特殊处理：从 CopilotAuthManager 获取真实 token
             if auth.strategy == AuthStrategy::GitHubCopilot {
                 let token = match &auto_route {
