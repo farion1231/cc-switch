@@ -861,6 +861,9 @@ pub fn create_responses_sse_stream_from_chat_with_context<E: std::error::Error +
         let mut state = ChatToResponsesState::with_tool_context(tool_context);
         let mut stream_failed = false;
 
+        // Some relays omit the blank line after the last complete JSON event.
+        // Flush it through the normal parser only on EOF, never after an I/O error.
+        let stream = stream.chain(futures::stream::once(async { Ok(Bytes::from_static(b"\n\n")) }));
         tokio::pin!(stream);
 
         while let Some(chunk) = stream.next().await {
@@ -985,6 +988,45 @@ mod tests {
                 serde_json::from_str(data).ok()
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn relay_usage_keeps_chat_final_delta_and_cache_at_clean_eof() {
+        let last = r#"data: {"choices":[{"delta":{"content":"!"},"finish_reason":"stop"}],"usage":{"prompt_tokens":8652,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":8558}}}"#;
+        for suffix in ["", "\n", "\r\n", "\n\n"] {
+            let output = collect(vec![
+                "data: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\n",
+                &last[..13],
+                &format!("{}{suffix}", &last[13..]),
+            ])
+            .await;
+            let events = parse_sse_events(&output);
+            let terminal = events.last().unwrap();
+            assert_eq!(terminal["type"], "response.completed");
+            assert_eq!(
+                terminal["response"]["output"][0]["content"][0]["text"],
+                "OK!"
+            );
+            assert_eq!(
+                terminal["response"]["usage"]["input_tokens_details"]["cached_tokens"],
+                8558
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn relay_usage_does_not_swallow_a_final_chat_error_or_complete_bad_json() {
+        let first = "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n";
+        let output = collect(vec![first, r#"data: {"error":{"message":"overloaded"}}"#]).await;
+        assert!(output.contains("response.failed"));
+        assert!(output.contains("overloaded"));
+        let broken = collect(vec![first, r#"data: {"choices":[{"finish_reason":"stop"#]).await;
+        // The existing Chat bridge delivers usable partial text via a
+        // completed event with an incomplete response status.
+        let events = parse_sse_events(&broken);
+        let response = &events.last().unwrap()["response"];
+        assert_eq!(response["status"], "incomplete");
+        assert_eq!(response["output"][0]["content"][0]["text"], "partial");
     }
 
     #[tokio::test]
