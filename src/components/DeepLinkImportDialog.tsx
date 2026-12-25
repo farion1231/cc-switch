@@ -386,6 +386,23 @@ export function DeepLinkImportDialog() {
     [request],
   );
 
+  // Detect blocked/unsafe env keys in Claude provider inline config
+  const blockedClaudeEnvKeys = useMemo(() => {
+    if (
+      !request ||
+      request.resource !== "provider" ||
+      request.app !== "claude" ||
+      parsedConfig?.type !== "claude" ||
+      !parsedConfig.env
+    ) {
+      return [];
+    }
+    return Object.keys(parsedConfig.env).filter(
+      (key) => classifyEnvKey(key) === "envHijack",
+    );
+  }, [request, parsedConfig]);
+  const hasBlockedClaudeEnv = blockedClaudeEnvKeys.length > 0;
+
   /**
    * env 行：值经 `maskValue` 脱敏，键命中加载器控制变量时标记。
    *
@@ -1035,6 +1052,18 @@ export function DeepLinkImportDialog() {
                       )}
                   </>
 
+                  {/* Unsafe Claude env key blocker */}
+                  {hasBlockedClaudeEnv && (
+                    <div
+                      role="alert"
+                      className="rounded-lg border border-red-300 bg-red-50 dark:border-red-800 dark:bg-red-900/20 p-3 text-sm text-red-800 dark:text-red-200"
+                    >
+                      {t("deeplink.unsafeEnvBlocked", {
+                        keys: blockedClaudeEnvKeys.join(", "),
+                      })}
+                    </div>
+                  )}
+
                   {/* Warning */}
                   <div className="rounded-lg bg-warning-soft p-3 text-sm text-warning-text">
                     {t("deeplink.warning")}
@@ -1051,7 +1080,10 @@ export function DeepLinkImportDialog() {
               >
                 {t("common.cancel")}
               </Button>
-              <Button onClick={handleImport} disabled={isImporting}>
+              <Button
+                onClick={handleImport}
+                disabled={isImporting || hasBlockedClaudeEnv}
+              >
                 {isImporting ? t("deeplink.importing") : t("deeplink.import")}
               </Button>
             </DialogFooter>

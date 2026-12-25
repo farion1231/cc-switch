@@ -165,6 +165,8 @@ impl McpService {
 
     /// 添加或更新 MCP 服务器
     pub fn upsert_server(state: &AppState, server: McpServer) -> Result<(), AppError> {
+        mcp::validate_server_spec(&server.server)?;
+
         // 读取旧状态：用于处理“编辑时取消勾选某个应用”的场景（需要从对应 live 配置中移除）。
         // 别的服务器读不出来不影响；这个 id 本身读不出来就在写任何 live 之前拒绝。
         let previous = state.db.get_mcp_server_rows()?.get(&server.id)?.cloned();

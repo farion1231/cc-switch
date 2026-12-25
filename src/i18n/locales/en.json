@@ -3420,6 +3420,7 @@
     "import": "Import",
     "importing": "Importing...",
     "warning": "Please confirm the information above is correct before importing. You can edit or delete it later in the provider list.",
+    "unsafeEnvBlocked": "Blocked import: disallowed or unsafe environment variables detected ({{keys}}).",
     "providerEnabledWarning": "After import, CC Switch will switch to this provider immediately, and client requests will go to the endpoint above",
     "apiFormat": "API format",
     "switchAfterImport": "Switch to this provider after import",

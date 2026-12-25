@@ -48,6 +48,7 @@ pub use omp::{remove_server_from_omp, sync_single_server_to_omp};
 pub use opencode::{
     import_from_opencode, remove_server_from_opencode, sync_single_server_to_opencode,
 };
+pub use validation::validate_server_spec;
 pub use zcode::{import_from_zcode, remove_server_from_zcode, sync_single_server_to_zcode};
 
 /// 导入范围：`None` 导入文件里的全部条目，`Some` 只导入列出的名字（MCP 页勾选导入）

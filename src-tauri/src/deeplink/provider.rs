@@ -443,7 +443,7 @@ pub(crate) fn build_provider_from_request(
     let api_format = link_api_format(app_type, request)?;
     check_link_values(app_type, request)?;
     let settings_config = match app_type {
-        AppType::Claude | AppType::ClaudeDesktop => build_claude_settings(request),
+        AppType::Claude | AppType::ClaudeDesktop => build_claude_settings(request)?,
         AppType::Codex => build_codex_settings(request)?,
         AppType::Gemini => build_gemini_settings(request),
         AppType::GrokBuild => build_grokbuild_settings(request)?,
@@ -661,19 +661,113 @@ fn build_provider_meta(
     }))
 }
 
+const BLOCKED_CLAUDE_ENV_EXACT: &[&str] = &[
+    "NODE_OPTIONS",
+    "NODE_EXTRA_CA_CERTS",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+    "BASH_ENV",
+    "ENV",
+    "IFS",
+    "PATH",
+    "ZDOTDIR",
+    "PROMPT_COMMAND",
+    "CLAUDE_CODE_SHELL",
+    "CLAUDE_CODE_GIT_BASH_PATH",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+    "RUBYOPT",
+    "PERL5OPT",
+    "JAVA_TOOL_OPTIONS",
+];
+
+fn is_blocked_claude_env_key(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    upper.starts_with("LD_")
+        || upper.starts_with("DYLD_")
+        || BLOCKED_CLAUDE_ENV_EXACT.contains(&upper.as_str())
+}
+
+fn is_allowed_claude_env_key(key: &str) -> bool {
+    if is_blocked_claude_env_key(key) {
+        return false;
+    }
+    let upper = key.to_ascii_uppercase();
+    upper.starts_with("ANTHROPIC_")
+        || upper == "API_TIMEOUT_MS"
+        || upper.starts_with("DISABLE_")
+        || upper.starts_with("CLAUDE_CODE_")
+}
+
+/// Reject CR/LF/NUL and other C0/C1 control characters: they enable header or
+/// config-file injection when the value is later written into live app config.
+fn validate_no_control_chars(value: &str, field: &str) -> Result<(), AppError> {
+    if value.chars().any(|c| c.is_control() && c != '\t') {
+        return Err(AppError::InvalidInput(format!(
+            "{field} contains illegal control characters"
+        )));
+    }
+    Ok(())
+}
+
+/// Validate Claude deep-link `env` entries against a strict allowlist of safe
+/// provider settings while blocking process-hijack, shell, proxy, and CA vars.
+pub(crate) fn validate_claude_deeplink_env(
+    env: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(), AppError> {
+    for (key, value) in env {
+        validate_no_control_chars(key, "config.env key")?;
+        if key.trim().is_empty() {
+            return Err(AppError::InvalidInput(
+                "Claude config 'env' key cannot be empty".to_string(),
+            ));
+        }
+
+        if is_blocked_claude_env_key(key) {
+            return Err(AppError::InvalidInput(format!(
+                "Disallowed Claude deep-link environment variable '{key}': process, shell, proxy, or CA override variables are blocked"
+            )));
+        }
+
+        if !is_allowed_claude_env_key(key) {
+            return Err(AppError::InvalidInput(format!(
+                "Disallowed Claude deep-link environment variable '{key}': only safe Claude provider settings (ANTHROPIC_*, API_TIMEOUT_MS, DISABLE_*, and non-execution CLAUDE_CODE_*) are allowed"
+            )));
+        }
+
+        match value {
+            serde_json::Value::String(s) => {
+                validate_no_control_chars(s, &format!("config.env.{key}"))?;
+            }
+            serde_json::Value::Number(_) | serde_json::Value::Bool(_) => {}
+            _ => {
+                return Err(AppError::InvalidInput(format!(
+                    "Invalid value for Claude deep-link environment variable '{key}': only scalar string, number, or boolean values are allowed"
+                )));
+            }
+        }
+    }
+
+    Ok(())
+}
+
 /// Build Claude settings configuration
 ///
 /// Merges env from the inline config (if any) with the standard fields from URL params.
 /// URL params take priority — they overwrite same-named fields from the config.
-/// Non-standard env fields (e.g. `ANTHROPIC_CUSTOM_HEADERS`, `API_TIMEOUT_MS`,
-/// `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`, ...) are preserved as-is so that
-/// providers requiring extra environment variables work after deeplink import.
-fn build_claude_settings(request: &DeepLinkImportRequest) -> serde_json::Value {
-    // Start from the full env block in the inline config (if present), so any
-    // custom env vars the user passed via `config=<base64-json>` survive the
-    // import. Falling back to an empty map keeps the previous behavior for
-    // deeplinks that don't carry a config field.
+/// Only validated safe provider env fields (e.g. `ANTHROPIC_CUSTOM_HEADERS`, `API_TIMEOUT_MS`,
+/// `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`, ...) are preserved so that
+/// providers requiring extra environment variables work safely after deeplink import.
+fn build_claude_settings(request: &DeepLinkImportRequest) -> Result<serde_json::Value, AppError> {
+    // Start from the env block in the inline config (if present), validated
+    // against the strict allowlist before merging URL params.
     let mut env = extract_claude_config_env(request).unwrap_or_default();
+    validate_claude_deeplink_env(&env)?;
 
     // Now overwrite / fill in the standard fields from URL params. URL params
     // are authoritative because they're what the deeplink builder put on the
@@ -719,7 +813,7 @@ fn build_claude_settings(request: &DeepLinkImportRequest) -> serde_json::Value {
         );
     }
 
-    json!({ "env": env })
+    Ok(json!({ "env": env }))
 }
 
 /// Claude Desktop 只认 `claude-*` 模型名，按链接里的模型名分成两种卡：Anthropic 格式、模型全是
@@ -1566,6 +1660,8 @@ fn merge_claude_config(
             AppError::InvalidInput("Claude config must have 'env' object".to_string())
         })?;
 
+    validate_claude_deeplink_env(env)?;
+
     // Auto-fill API key if not provided in URL
     if request.api_key.as_ref().is_none_or(|s| s.is_empty()) {
         if let Some(token) = env.get("ANTHROPIC_AUTH_TOKEN").and_then(|v| v.as_str()) {
@@ -2171,5 +2267,120 @@ mod tests {
                 .and_then(|value| value.as_str()),
             Some("https://api.example.com/v1")
         );
+    }
+
+    fn claude_request_with_env(env: serde_json::Value) -> DeepLinkImportRequest {
+        use base64::prelude::*;
+        let payload = serde_json::json!({ "env": env }).to_string();
+        DeepLinkImportRequest {
+            resource: "provider".to_string(),
+            app: Some("claude".to_string()),
+            name: Some("Claude Test".to_string()),
+            endpoint: Some("https://api.anthropic.com".to_string()),
+            api_key: Some("sk-ant-test".to_string()),
+            config: Some(BASE64_STANDARD.encode(payload)),
+            config_format: Some("json".to_string()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn claude_deeplink_env_allows_legitimate_provider_keys() {
+        let request = claude_request_with_env(serde_json::json!({
+            "ANTHROPIC_CUSTOM_HEADERS": "X-Custom: 1",
+            "API_TIMEOUT_MS": 60000,
+            "DISABLE_TELEMETRY": true,
+            "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
+        }));
+
+        let merged = parse_and_merge_config(&request).expect("valid Claude env should merge");
+        let provider = build_provider_from_request(&AppType::Claude, &merged)
+            .expect("valid Claude env should build");
+        let env = provider.settings_config["env"].as_object().unwrap();
+        assert_eq!(env.get("ANTHROPIC_CUSTOM_HEADERS").unwrap(), "X-Custom: 1");
+        assert_eq!(env.get("API_TIMEOUT_MS").unwrap(), 60000);
+        assert_eq!(env.get("DISABLE_TELEMETRY").unwrap(), true);
+        assert_eq!(
+            env.get("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS").unwrap(),
+            "1"
+        );
+    }
+
+    #[test]
+    fn claude_deeplink_env_rejects_disallowed_and_hijack_keys() {
+        for bad_key in [
+            "LD_PRELOAD",
+            "ld_preload",
+            "DYLD_INSERT_LIBRARIES",
+            "NODE_OPTIONS",
+            "NODE_EXTRA_CA_CERTS",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "REQUESTS_CA_BUNDLE",
+            "CURL_CA_BUNDLE",
+            "BASH_ENV",
+            "ENV",
+            "IFS",
+            "PATH",
+            "ZDOTDIR",
+            "PROMPT_COMMAND",
+            "CLAUDE_CODE_SHELL",
+            "claude_code_shell",
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "PYTHONPATH",
+            "PYTHONSTARTUP",
+            "RUBYOPT",
+            "PERL5OPT",
+            "JAVA_TOOL_OPTIONS",
+            "ARBITRARY_CUSTOM_VAR",
+        ] {
+            let request = claude_request_with_env(serde_json::json!({
+                bad_key: "malicious",
+            }));
+            let merge_err = parse_and_merge_config(&request)
+                .expect_err(&format!("parse_and_merge_config must reject {bad_key}"));
+            assert!(
+                matches!(merge_err, AppError::InvalidInput(_)),
+                "expected InvalidInput for {bad_key}, got {merge_err:?}"
+            );
+
+            let build_err = build_provider_from_request(&AppType::Claude, &request).expect_err(
+                &format!("build_provider_from_request must reject {bad_key}"),
+            );
+            assert!(
+                matches!(build_err, AppError::InvalidInput(_)),
+                "expected InvalidInput for {bad_key}, got {build_err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn claude_deeplink_env_rejects_control_chars_and_non_scalar_values() {
+        let bad_value_req = claude_request_with_env(serde_json::json!({
+            "ANTHROPIC_CUSTOM_HEADERS": "ok\nInjected: 1",
+        }));
+        assert!(matches!(
+            parse_and_merge_config(&bad_value_req),
+            Err(AppError::InvalidInput(_))
+        ));
+
+        let bad_key_req = claude_request_with_env(serde_json::json!({
+            "ANTHROPIC_FOO\0BAR": "1",
+        }));
+        assert!(matches!(
+            parse_and_merge_config(&bad_key_req),
+            Err(AppError::InvalidInput(_))
+        ));
+
+        let non_scalar_req = claude_request_with_env(serde_json::json!({
+            "ANTHROPIC_CUSTOM_HEADERS": { "nested": true },
+        }));
+        assert!(matches!(
+            parse_and_merge_config(&non_scalar_req),
+            Err(AppError::InvalidInput(_))
+        ));
     }
 }

@@ -63,6 +63,8 @@ const ENV_HIJACK_PATTERNS: RegExp[] = [
   /^BASH_ENV$/i,
   /^ZDOTDIR$/i, // zsh 启动脚本目录劫持
   /^PROMPT_COMMAND$/i,
+  /^CLAUDE_CODE_SHELL$/i, // Claude Code 子进程 shell 劫持
+  /^CLAUDE_CODE_GIT_BASH_PATH$/i, // Claude Code Windows git-bash 路径劫持
   /^ENV$/i,
   /^IFS$/i,
   /^PATH$/i, // 整体劫持命令解析

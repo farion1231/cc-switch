@@ -123,6 +123,9 @@ describe("classifyEnvKey", () => {
       "GIT_EXEC_PATH",
       "ZDOTDIR",
       "PROMPT_COMMAND",
+      "CLAUDE_CODE_SHELL",
+      "claude_code_shell", // 大小写不敏感
+      "CLAUDE_CODE_GIT_BASH_PATH",
       "COMSPEC",
       "PATHEXT",
     ]) {

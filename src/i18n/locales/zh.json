@@ -3420,6 +3420,7 @@
     "import": "导入",
     "importing": "导入中...",
     "warning": "请确认以上信息准确无误后再导入。导入后可在供应商列表中编辑或删除。",
+    "unsafeEnvBlocked": "检测到不允许或不安全的环境变量（{{keys}}），已阻止导入。",
     "providerEnabledWarning": "导入后将立即切换到此供应商，客户端请求会改发到上面的地址",
     "apiFormat": "接口格式",
     "switchAfterImport": "导入后立即切换到这个供应商",
