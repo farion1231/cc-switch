@@ -254,7 +254,7 @@ describe("RequestLogTable", () => {
             latencyMs: 10_000,
             dataSource: "codex_session",
           },
-          // 会话日志推出了首字：首字带 ≈，速度仍按整段耗时估
+          // 会话日志推出了首字：首字带 ≈，速度减去首字，900 token / 6.7 s ≈ 134
           {
             ...base,
             requestId: "session-first-token",
@@ -346,7 +346,7 @@ describe("RequestLogTable", () => {
       "usage.estimatedTimingTip",
     );
     expect(firstTokenCell(rows[3])).toHaveTextContent("—");
-    expect(speedCell(rows[4])).toHaveTextContent("≈90tok/s");
+    expect(speedCell(rows[4])).toHaveTextContent("≈134tok/s");
     expect(firstTokenCell(rows[4])).toHaveTextContent("≈3.3s");
     expect(firstTokenCell(rows[4])).toHaveAttribute(
       "title",

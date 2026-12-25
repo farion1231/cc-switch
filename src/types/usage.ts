@@ -140,7 +140,7 @@ export interface ProviderStats {
   speedGenerationMs?: number;
   /** 估算速度分子：会话日志导入、有估算耗时、输出 ≥ 200 token 的请求的输出之和 */
   estSpeedOutputTokens?: number;
-  /** 估算速度分母：同一批请求的估算耗时（含首字等待）之和，毫秒 */
+  /** 估算速度分母，毫秒：同一批请求的估算耗时之和；Claude Code / Codex 有推得出首字的请求时，分子分母都只算这些请求、耗时减首字 */
   estSpeedDurationMs?: number;
   /** 首字时间中位数（毫秒）：经路由服务、成功的流式明细请求；没有时为 null */
   firstTokenMedianMs?: number | null;

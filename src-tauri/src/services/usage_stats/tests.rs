@@ -3294,6 +3294,135 @@ fn test_get_provider_stats_estimated_speed_sums_session_rows() -> Result<(), App
 }
 
 #[test]
+fn test_estimated_speed_deducts_first_token_without_mixing_methods() -> Result<(), AppError> {
+    let db = Database::memory()?;
+
+    {
+        let conn = lock_conn!(db.conn);
+        let insert = |id: &str,
+                      provider: &str,
+                      model: &str,
+                      output: i64,
+                      latency: i64,
+                      first: Option<i64>,
+                      source: &str| {
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model,
+                        input_tokens, output_tokens, total_cost_usd,
+                        latency_ms, first_token_ms, status_code, created_at, data_source
+                    ) VALUES (?, ?, 'claude', ?, 10, ?, '0', ?, ?, 200, 1000, ?)",
+                params![id, provider, model, output, latency, first, source],
+            )
+        };
+        // 推得出首字：2000 / (20 − 4) s、300 / (5 − 1) s
+        insert(
+            "a",
+            "p-claude",
+            "m-claude",
+            2_000,
+            20_000,
+            Some(4_000),
+            "session_log",
+        )?;
+        insert(
+            "b",
+            "p-claude",
+            "m-claude",
+            300,
+            5_000,
+            Some(1_000),
+            "session_log",
+        )?;
+        // 推不出首字：同组里已有能减的，这条不计
+        insert(
+            "c",
+            "p-claude",
+            "m-claude",
+            900,
+            10_000,
+            None,
+            "session_log",
+        )?;
+        // 减完只剩不到 100ms：不计
+        insert(
+            "d",
+            "p-claude",
+            "m-claude",
+            900,
+            10_000,
+            Some(9_950),
+            "session_log",
+        )?;
+        // Codex 同样减
+        insert(
+            "e",
+            "p-codex",
+            "m-codex",
+            500,
+            10_000,
+            Some(2_000),
+            "codex_session",
+        )?;
+        // 整组都推不出首字：退回整段耗时
+        insert("f", "p-old", "m-old", 1_000, 10_000, None, "session_log")?;
+        // 首字口径没核实过的来源：不减
+        insert(
+            "g",
+            "p-kimi",
+            "m-kimi",
+            1_000,
+            10_000,
+            Some(3_000),
+            "kimi_session",
+        )?;
+    }
+
+    let expected = [
+        ("claude", 2_300, 20_000),
+        ("codex", 500, 8_000),
+        ("old", 1_000, 10_000),
+        ("kimi", 1_000, 10_000),
+    ];
+    let providers = db.get_provider_stats(None, None, None, None, None)?;
+    let models = db.get_model_stats(None, None, None, None, None)?;
+    for (name, output, ms) in expected {
+        let provider = providers
+            .iter()
+            .find(|s| s.provider_id == format!("p-{name}"))
+            .unwrap();
+        assert_eq!(
+            (
+                provider.est_speed_output_tokens,
+                provider.est_speed_duration_ms
+            ),
+            (output, ms),
+            "{name}"
+        );
+        // 紧跟在速度后面的两列没有错位，估算的也没混进精确口径
+        assert_eq!(provider.cacheable_input_tokens % 10, 0, "{name}");
+        assert!(provider.cacheable_input_tokens > 0, "{name}");
+        assert_eq!(provider.speed_generation_ms, 0, "{name}");
+
+        let model = models
+            .iter()
+            .find(|s| s.model == format!("m-{name}"))
+            .unwrap();
+        assert_eq!(
+            (model.est_speed_output_tokens, model.est_speed_duration_ms),
+            (output, ms),
+            "{name}"
+        );
+        assert_eq!(
+            model.cacheable_input_tokens, provider.cacheable_input_tokens,
+            "{name}"
+        );
+    }
+
+    Ok(())
+}
+
+#[test]
 fn test_agy_session_includes_first_token_in_speed_duration() -> Result<(), AppError> {
     let db = Database::memory()?;
 

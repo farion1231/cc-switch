@@ -189,29 +189,30 @@ describe("RequestDetailPanel", () => {
     expect(screen.queryByText("usage.detail.firstToken")).toBeNull();
   });
 
-  it.each(["codex_session", "kimi_session"])(
-    "shows the estimated first token for %s",
-    (dataSource) => {
-      renderWith(
-        log({
-          dataSource,
-          firstTokenMs: 3_300,
-          outputTokens: 1_800,
-          latencyMs: 20_000,
-        }),
-      );
+  it.each([
+    // 1800 / (20 − 3.3) s
+    ["codex_session", 108],
+    // 首字口径没核实过的来源仍按整段耗时：1800 / 20 s
+    ["kimi_session", 90],
+  ])("shows the estimated first token for %s", (dataSource, speed) => {
+    renderWith(
+      log({
+        dataSource,
+        firstTokenMs: 3_300,
+        outputTokens: 1_800,
+        latencyMs: 20_000,
+      }),
+    );
 
-      expect(
-        screen.getByText("usage.detail.firstTokenEstimated"),
-      ).toBeInTheDocument();
-      expect(screen.getByText("3.3s")).toBeInTheDocument();
-      // 速度仍按整段耗时估
-      expect(
-        screen.getByText("usage.speedEstimatedValue:90"),
-      ).toBeInTheDocument();
-      expect(screen.queryByText("usage.detail.firstToken")).toBeNull();
-    },
-  );
+    expect(
+      screen.getByText("usage.detail.firstTokenEstimated"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("3.3s")).toBeInTheDocument();
+    expect(
+      screen.getByText(`usage.speedEstimatedValue:${speed}`),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("usage.detail.firstToken")).toBeNull();
+  });
 
   it("shows Kimi's actual model and first token while keeping the short-output speed threshold", () => {
     renderWith(
