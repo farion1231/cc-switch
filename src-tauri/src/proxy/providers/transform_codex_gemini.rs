@@ -30,6 +30,48 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 
 const ORPHAN_TOOL_OUTPUT_MARKER: &str = "[tool_result without a matching tool_call]";
+/// Gemini `GenerateContentRequest.tools[].function_declarations` hard limit.
+const GEMINI_MAX_FUNCTION_DECLARATIONS: usize = 512;
+
+fn count_raw_tool_entries(tools: &[Value]) -> usize {
+    tools
+        .iter()
+        .map(|tool| {
+            if tool.get("type").and_then(Value::as_str) == Some("namespace") {
+                tool.get("tools")
+                    .or_else(|| tool.get("children"))
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len)
+            } else {
+                1
+            }
+        })
+        .sum()
+}
+
+fn count_raw_tool_declarations(body: &Value) -> usize {
+    let top_level = body
+        .get("tools")
+        .and_then(Value::as_array)
+        .map_or(0, |tools| count_raw_tool_entries(tools));
+    let from_input: usize = body
+        .get("input")
+        .and_then(Value::as_array)
+        .map_or(0, |items| {
+            items
+                .iter()
+                .filter(|item| {
+                    matches!(
+                        item.get("type").and_then(Value::as_str),
+                        Some("tool_search_output" | "additional_tools")
+                    )
+                })
+                .filter_map(|item| item.get("tools").and_then(Value::as_array))
+                .map(|tools| count_raw_tool_entries(tools))
+                .sum()
+        });
+    top_level + from_input
+}
 
 /// Convert a Gemini `usageMetadata` object into an OpenAI Responses `usage`
 /// object.
@@ -255,6 +297,17 @@ pub fn responses_request_to_gemini_with_shadow(
             ))
         })
         .collect();
+
+    if function_declarations.len() > GEMINI_MAX_FUNCTION_DECLARATIONS {
+        let raw_count = count_raw_tool_declarations(&body);
+        let count = function_declarations.len();
+        log::warn!(
+            "[Codex/Gemini] Rejecting request before upstream send: raw_tools={raw_count}, deduplicated_declarations={count}, limit={GEMINI_MAX_FUNCTION_DECLARATIONS}"
+        );
+        return Err(ProxyError::InvalidRequest(format!(
+            "Gemini Native supports at most {GEMINI_MAX_FUNCTION_DECLARATIONS} function declarations per request, got {count} (from {raw_count} raw tool entries before deduplication). Disable unused MCP servers or plugins to stay within {GEMINI_MAX_FUNCTION_DECLARATIONS}."
+        )));
+    }
 
     if !function_declarations.is_empty() {
         result["tools"] = json!([{ "functionDeclarations": function_declarations }]);
@@ -1737,5 +1790,108 @@ mod tests {
         assert_eq!(resp["output"][0]["type"], "custom_tool_call");
         assert_eq!(resp["output"][0]["name"], "apply_patch");
         assert_eq!(resp["output"][0]["input"], "*** Begin Patch\n*** End Patch");
+    }
+
+    #[test]
+    fn function_declarations_limit_allows_512_and_rejects_513_without_truncation() {
+        let make_tools = |count: usize| -> Vec<Value> {
+            (0..count)
+                .map(|i| {
+                    json!({
+                        "type": "function",
+                        "name": format!("mcp_tool_{i}"),
+                        "description": "Synthetic tool",
+                        "parameters": { "type": "object", "properties": {} }
+                    })
+                })
+                .collect()
+        };
+
+        let req_512 = json!({
+            "model": "gemini-4-hydrogen",
+            "tools": make_tools(GEMINI_MAX_FUNCTION_DECLARATIONS),
+            "input": [{ "type": "message", "role": "user", "content": "hi" }]
+        });
+        let gemini_512 =
+            responses_request_to_gemini_with_shadow(req_512, None, None, None).unwrap();
+        assert_eq!(
+            gemini_512["tools"][0]["functionDeclarations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            GEMINI_MAX_FUNCTION_DECLARATIONS
+        );
+
+        let mut dedup_tools = make_tools(GEMINI_MAX_FUNCTION_DECLARATIONS);
+        dedup_tools.push(dedup_tools[0].clone());
+        let req_512_dup = json!({
+            "model": "gemini-4-hydrogen",
+            "tools": dedup_tools,
+            "input": [{ "type": "message", "role": "user", "content": "hi" }]
+        });
+        let gemini_dup =
+            responses_request_to_gemini_with_shadow(req_512_dup, None, None, None).unwrap();
+        assert_eq!(
+            gemini_dup["tools"][0]["functionDeclarations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            GEMINI_MAX_FUNCTION_DECLARATIONS
+        );
+
+        for count in [GEMINI_MAX_FUNCTION_DECLARATIONS + 1, 600] {
+            let req_over = json!({
+                "model": "gemini-4-hydrogen",
+                "tools": make_tools(count),
+                "input": [{ "type": "message", "role": "user", "content": "hi" }]
+            });
+            let err =
+                responses_request_to_gemini_with_shadow(req_over, None, None, None).unwrap_err();
+            match err {
+                ProxyError::InvalidRequest(msg) => {
+                    assert!(msg.contains(&count.to_string()), "{msg}");
+                    assert!(
+                        msg.contains(&GEMINI_MAX_FUNCTION_DECLARATIONS.to_string()),
+                        "{msg}"
+                    );
+                }
+                other => panic!("expected ProxyError::InvalidRequest, got {other:?}"),
+            }
+        }
+
+        // Top-level tools <= 512, but combined with dynamically loaded tools in
+        // `tool_search_output` the deduplicated total exceeds 512.
+        let mut combined_top = make_tools(510);
+        combined_top.push(combined_top[0].clone()); // duplicate to check raw vs deduped count
+        let req_combined = json!({
+            "model": "gemini-4-hydrogen",
+            "tools": combined_top,
+            "input": [
+                { "type": "message", "role": "user", "content": "hi" },
+                {
+                    "type": "tool_search_output",
+                    "call_id": "call_ts_1",
+                    "tools": [{
+                        "type": "namespace",
+                        "name": "mcp__extra",
+                        "tools": (0..3).map(|i| json!({
+                            "type": "function",
+                            "name": format!("loaded_{i}"),
+                            "parameters": { "type": "object", "properties": {} }
+                        })).collect::<Vec<_>>()
+                    }]
+                }
+            ]
+        });
+        let err =
+            responses_request_to_gemini_with_shadow(req_combined, None, None, None).unwrap_err();
+        match err {
+            ProxyError::InvalidRequest(msg) => {
+                assert!(msg.contains("513"), "deduped count missing: {msg}");
+                assert!(msg.contains("514"), "raw count missing: {msg}");
+                assert!(msg.contains("512"), "limit missing: {msg}");
+            }
+            other => panic!("expected ProxyError::InvalidRequest, got {other:?}"),
+        }
     }
 }
