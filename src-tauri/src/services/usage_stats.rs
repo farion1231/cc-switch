@@ -442,7 +442,7 @@ pub struct RequestLogDetail {
     pub request_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
-    /// Codex 加价档位：`fast` / `long_context`，逗号分隔；DeepSeek 峰谷：`peak` / `off_peak`
+    /// Codex 加价档位：`fast` / `ultrafast_x3` / `ultrafast_x6` / `long_context`，逗号分隔；DeepSeek 峰谷：`peak` / `off_peak`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pricing_tier: Option<String>,
     pub cost_multiplier: String,
@@ -539,12 +539,19 @@ fn backfill_columns(fresh_input: &str) -> String {
 /// 只来自 Fast（×2），长上下文只看模型和含缓存的输入量。路由的旧行分不清 Fast
 /// 和供应商倍率，也不能确定写入时已按长上下文计价，不推断。
 fn with_legacy_pricing_tier(mut detail: RequestLogDetail) -> RequestLogDetail {
+    use crate::proxy::usage::codex_pricing::SpeedTier;
+
     if detail.pricing_tier.is_none() && detail.data_source.as_deref() == Some("codex_session") {
-        let fast = detail.cost_multiplier.parse::<f64>().ok() == Some(2.0);
+        let speed = if detail.cost_multiplier.parse::<f64>().ok() == Some(2.0) {
+            SpeedTier::Fast
+        } else {
+            SpeedTier::Standard
+        };
         detail.pricing_tier = crate::proxy::usage::codex_pricing::pricing_tier(
             &detail.app_type,
             &detail.model,
-            fast,
+            speed,
+            detail.created_at,
             detail.input_tokens,
         )
         .map(str::to_string);

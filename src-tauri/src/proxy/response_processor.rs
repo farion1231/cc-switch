@@ -297,8 +297,8 @@ pub async fn handle_non_streaming(
                 spawn_log_usage(
                     state,
                     ctx,
-                    super::usage::codex_pricing::response_tier(&json_value)
-                        .unwrap_or(ctx.requested_fast),
+                    super::usage::codex_pricing::response_speed(&json_value)
+                        .unwrap_or(ctx.requested_speed),
                     usage,
                     &model,
                     &ctx.request_model,
@@ -316,7 +316,7 @@ pub async fn handle_non_streaming(
                 spawn_log_usage(
                     state,
                     ctx,
-                    false,
+                    super::usage::codex_pricing::SpeedTier::Standard,
                     TokenUsage::default(),
                     &model,
                     &ctx.request_model,
@@ -337,7 +337,7 @@ pub async fn handle_non_streaming(
             spawn_log_usage(
                 state,
                 ctx,
-                false,
+                super::usage::codex_pricing::SpeedTier::Standard,
                 TokenUsage::default(),
                 ctx.outbound_model.as_deref().unwrap_or(&ctx.request_model),
                 &ctx.request_model,
@@ -838,7 +838,7 @@ pub(crate) fn create_usage_collector(
     // claude-desktop 的行错记到 claude 名下，导致供应商计价覆盖解析不到。
     let app_type_str = ctx.app_type_str;
     let start_time = ctx.start_time;
-    let requested_fast = ctx.requested_fast;
+    let requested_speed = ctx.requested_speed;
     let stream_parser = parser_config.stream_parser;
     let model_extractor = parser_config.model_extractor;
     let session_id = ctx.session_id.clone();
@@ -853,7 +853,7 @@ pub(crate) fn create_usage_collector(
         start_time,
         parser_config.stream_event_filter,
         move |events, first_token_ms| {
-            let fast = super::usage::codex_pricing::stream_fast(&events, requested_fast);
+            let speed = super::usage::codex_pricing::stream_speed(&events, requested_speed);
             let stream_error = if gemini_protocol {
                 events.iter().rev().find_map(|event| {
                     let code = event.pointer("/error/code")?.as_u64()?;
@@ -888,7 +888,7 @@ pub(crate) fn create_usage_collector(
                     &state,
                     &provider_id,
                     rates,
-                    fast,
+                    speed,
                     app_type_str,
                     &model,
                     &request_model,
@@ -915,7 +915,7 @@ pub(crate) fn create_usage_collector(
 fn spawn_log_usage(
     state: &ProxyState,
     ctx: &RequestContext,
-    fast: bool,
+    speed: super::usage::codex_pricing::SpeedTier,
     usage: TokenUsage,
     model: &str,
     request_model: &str,
@@ -950,7 +950,7 @@ fn spawn_log_usage(
             &state,
             &provider_id,
             rates,
-            fast,
+            speed,
             &app_type_str,
             &model,
             &request_model,
@@ -988,7 +988,7 @@ async fn log_usage_internal(
     state: &ProxyState,
     provider_id: &str,
     rates: crate::provider::BillingRates,
-    fast: bool,
+    speed: super::usage::codex_pricing::SpeedTier,
     app_type: &str,
     model: &str,
     request_model: &str,
@@ -1043,7 +1043,7 @@ async fn log_usage_internal(
     let write = tokio::task::spawn_blocking(move || {
         let logger = UsageLogger::new(&db)
             .with_reasoning_effort(reasoning_effort.as_deref())
-            .with_fast(fast)
+            .with_speed(speed)
             .with_stream_error(stream_error);
         let pricing_model_source = logger.resolve_pricing_model_source(&app_type);
         let pricing_model = if pricing_model_source == PRICING_SOURCE_REQUEST {
@@ -1735,7 +1735,7 @@ mod tests {
                 &state,
                 "snapshot",
                 rates,
-                false,
+                Default::default(),
                 "claude",
                 "resp-model",
                 "resp-model",
@@ -2439,7 +2439,7 @@ mod tests {
             &state,
             "provider-1",
             rust_decimal::Decimal::ONE.into(),
-            false,
+            Default::default(),
             app_type,
             "resp-model",
             "req-model",
@@ -2495,7 +2495,7 @@ mod tests {
                 &state,
                 "packy",
                 rust_decimal::Decimal::ONE.into(),
-                false,
+                Default::default(),
                 "agy",
                 "gemini-4-argon",
                 "gemini-4-argon",
@@ -2561,7 +2561,7 @@ mod tests {
             &state,
             "provider-3",
             rust_decimal::Decimal::ONE.into(),
-            false,
+            Default::default(),
             app_type,
             "resp-model",
             "req-model",
@@ -2662,7 +2662,7 @@ mod tests {
                 &state,
                 "provider-busy",
                 rust_decimal::Decimal::ONE.into(),
-                false,
+                Default::default(),
                 app_type,
                 "resp-model",
                 "req-model",

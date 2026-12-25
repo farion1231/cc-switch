@@ -2429,6 +2429,7 @@
     "costMultiplier": "Cost Multiplier",
     "withMultiplier": "with multiplier",
     "fastMode": "Fast mode",
+    "ultrafastMode": "Ultrafast mode",
     "longContext": "Long context",
     "longContextRate": "Input and cache ×2, output ×1.5",
     "longContextHint": "This request's input, including cache, exceeded 272K tokens and was billed at long-context rates",

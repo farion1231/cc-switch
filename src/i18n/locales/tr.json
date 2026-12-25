@@ -2361,6 +2361,7 @@
     "costMultiplier": "Maliyet Çarpanı",
     "withMultiplier": "çarpanlı",
     "fastMode": "Fast modu",
+    "ultrafastMode": "Ultrafast modu",
     "longContext": "Uzun bağlam",
     "longContextRate": "Girdi ve önbellek ×2, çıktı ×1,5",
     "longContextHint": "Bu isteğin girdisi (önbellek dahil) 272K token'ı aştığı için uzun bağlam fiyatıyla hesaplandı",

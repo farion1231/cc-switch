@@ -621,7 +621,7 @@ async fn write_claude_usage_log(state: &ProxyState, log: ClaudeUsageLog) {
         state,
         &log.provider_id,
         log.rates,
-        false,
+        super::usage::codex_pricing::SpeedTier::Standard,
         log.app_type,
         &log.model,
         &log.request_model,
@@ -805,7 +805,7 @@ async fn handle_claude_transform(
                                 &state,
                                 &provider_id,
                                 rates,
-                                false,
+                                super::usage::codex_pricing::SpeedTier::Standard,
                                 app_type_str,
                                 &model,
                                 &request_model,
@@ -2078,8 +2078,8 @@ async fn handle_codex_xai_native_responses_rewrite(
                     .clone()
                     .unwrap_or_else(|| ctx.request_model.clone());
                 let app_type_str = ctx.app_type_str;
-                let fast = super::usage::codex_pricing::response_tier(&value)
-                    .unwrap_or(ctx.requested_fast);
+                let speed = super::usage::codex_pricing::response_speed(&value)
+                    .unwrap_or(ctx.requested_speed);
                 tokio::spawn({
                     let state = state.clone();
                     let provider_id = ctx.provider.id.clone();
@@ -2091,7 +2091,7 @@ async fn handle_codex_xai_native_responses_rewrite(
                             &state,
                             &provider_id,
                             rates,
-                            fast,
+                            speed,
                             app_type_str,
                             &model,
                             &request_model,
@@ -2173,7 +2173,7 @@ async fn handle_codex_chat_to_responses_transform(
 
         let usage_collector = if usage_logging_enabled(state) {
             let state = state.clone();
-            let requested_fast = ctx.requested_fast;
+            let requested_speed = ctx.requested_speed;
             let provider_id = ctx.provider.id.clone();
             let rates = crate::provider::billing_rates(&ctx.provider);
             let request_model = ctx.request_model.clone();
@@ -2191,7 +2191,7 @@ async fn handle_codex_chat_to_responses_transform(
                 start_time,
                 Some(codex_stream_usage_event_filter),
                 move |events, first_token_ms| {
-                    let fast = super::usage::codex_pricing::stream_fast(&events, requested_fast);
+                    let speed = super::usage::codex_pricing::stream_speed(&events, requested_speed);
                     let usage =
                         TokenUsage::from_codex_stream_events_auto(&events).unwrap_or_default();
                     // 上游遵守 OpenAI 语义省略 usage 时，Chat→Responses 转换器会合成一个
@@ -2222,7 +2222,7 @@ async fn handle_codex_chat_to_responses_transform(
                             &state,
                             &provider_id,
                             rates,
-                            fast,
+                            speed,
                             app_type_str,
                             &model,
                             &request_model,
@@ -2316,8 +2316,8 @@ async fn handle_codex_chat_to_responses_transform(
             "usage": transform_codex_chat::chat_usage_to_responses_usage(Some(usage)),
         }))
     });
-    let fast =
-        super::usage::codex_pricing::response_tier(&chat_response).unwrap_or(ctx.requested_fast);
+    let speed =
+        super::usage::codex_pricing::response_speed(&chat_response).unwrap_or(ctx.requested_speed);
     let converted = transform_codex_chat::chat_completion_to_response_with_context(
         chat_response,
         &tool_context,
@@ -2348,7 +2348,7 @@ async fn handle_codex_chat_to_responses_transform(
                     &state,
                     &provider_id,
                     rates,
-                    fast,
+                    speed,
                     app_type_str,
                     &model,
                     &request_model,
@@ -2552,7 +2552,7 @@ async fn handle_codex_anthropic_to_responses_transform(
                     &state,
                     &provider_id,
                     rates,
-                    false,
+                    super::usage::codex_pricing::SpeedTier::Standard,
                     app_type_str,
                     &model,
                     &request_model,
@@ -2747,7 +2747,7 @@ async fn handle_codex_gemini_to_responses_transform(
                     &state,
                     &provider_id,
                     rates,
-                    false,
+                    super::usage::codex_pricing::SpeedTier::Standard,
                     app_type_str,
                     &model,
                     &request_model,
@@ -2903,7 +2903,7 @@ fn build_codex_converted_sse_response(
                         &state,
                         &provider_id,
                         rates,
-                        false,
+                        super::usage::codex_pricing::SpeedTier::Standard,
                         app_type_str,
                         &model,
                         &request_model,
@@ -4397,7 +4397,7 @@ async fn log_usage(
     state: &ProxyState,
     provider_id: &str,
     rates: crate::provider::BillingRates,
-    fast: bool,
+    speed: super::usage::codex_pricing::SpeedTier,
     app_type: &str,
     model: &str,
     request_model: &str,
@@ -4432,7 +4432,7 @@ async fn log_usage(
     let write = tokio::task::spawn_blocking(move || {
         let logger = UsageLogger::new(&db)
             .with_reasoning_effort(reasoning_effort.as_deref())
-            .with_fast(fast);
+            .with_speed(speed);
         let pricing_model_source = logger.resolve_pricing_model_source(&app_type);
         let pricing_model = if pricing_model_source == PRICING_SOURCE_REQUEST {
             outbound_model

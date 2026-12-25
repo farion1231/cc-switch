@@ -121,6 +121,25 @@ describe("RequestDetailPanel", () => {
     expect(value("usage.costMultiplier")).toHaveTextContent("×1.5");
   });
 
+  it("shows Ultrafast with the rate it was priced at", () => {
+    renderWith(
+      log({
+        appType: "codex",
+        costMultiplier: "2.4",
+        pricingTier: "ultrafast_x3,long_context",
+      }),
+    );
+
+    const value = (label: string) => screen.getByText(label).nextElementSibling;
+    expect(value("usage.ultrafastMode")).toHaveTextContent("×3");
+    expect(value("usage.costMultiplier")).toHaveTextContent(/^×0\.8$/);
+    expect(value("usage.longContext")).toBeInTheDocument();
+    expect(screen.queryByText("usage.fastMode")).toBeNull();
+    expect(
+      screen.getByRole("img", { name: "usage.ultrafastMode" }),
+    ).toBeInTheDocument();
+  });
+
   it("shows Fast alone without a multiplier row when the provider adds none", () => {
     renderWith(
       log({ appType: "codex", costMultiplier: "2", pricingTier: "fast" }),

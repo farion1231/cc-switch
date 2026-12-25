@@ -2429,6 +2429,7 @@
     "costMultiplier": "Коэффициент стоимости",
     "withMultiplier": "с коэффициентом",
     "fastMode": "Режим Fast",
+    "ultrafastMode": "Режим Ultrafast",
     "longContext": "Длинный контекст",
     "longContextRate": "Ввод и кэш ×2, вывод ×1,5",
     "longContextHint": "Ввод этого запроса (вместе с кэшем) превысил 272K токенов и оплачен по тарифу длинного контекста",

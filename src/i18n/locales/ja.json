@@ -2429,6 +2429,7 @@
     "costMultiplier": "コスト倍率",
     "withMultiplier": "倍率込み",
     "fastMode": "Fast モード",
+    "ultrafastMode": "Ultrafast モード",
     "longContext": "ロングコンテキスト",
     "longContextRate": "入力・キャッシュ ×2、出力 ×1.5",
     "longContextHint": "このリクエストの入力（キャッシュを含む）が 272K トークンを超えたため、ロングコンテキスト料金で計算されています",
