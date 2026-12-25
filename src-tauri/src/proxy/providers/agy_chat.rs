@@ -572,25 +572,33 @@ mod tests {
         };
         use std::sync::Arc;
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let mock = axum::Router::new().fallback(|uri: Uri, headers: HeaderMap, Json(body): Json<Value>| async move {
-            assert_eq!(body["model"],"claude-opus-5-6");
-            if uri.path()=="/v1/messages" {
-                assert_eq!(headers["x-api-key"],"fixture");
-                assert_eq!(headers["anthropic-version"],"2023-06-01");
-                assert!(!headers.contains_key("authorization"));
-                assert_eq!(body["thinking"]["type"],"adaptive");
-                Json(json!({"type":"message","stop_reason":"end_turn","content":[{"type":"text","text":"anthropic"}]}))
-            } else {
-                assert_eq!(uri.path(),"/v1/responses");
-                assert_eq!(headers["authorization"], "Bearer fixture");
-                assert_eq!(body["reasoning"]["effort"],"medium");
-                Json(json!({"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"responses"}]}]}))
+        let (tx, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let mock = axum::Router::new().fallback(move |uri: Uri, headers: HeaderMap, Json(body): Json<Value>| {
+            tx.send(body.clone()).unwrap();
+            async move {
+                assert_eq!(body["model"],"claude-opus-5-6");
+                if uri.path()=="/v1/messages" {
+                    assert_eq!(headers["x-api-key"],"fixture");
+                    assert_eq!(headers["anthropic-version"],"2023-06-01");
+                    assert!(!headers.contains_key("authorization"));
+                    assert_eq!(body["thinking"]["type"],"adaptive");
+                    Json(json!({"type":"message","stop_reason":"end_turn","content":[{"type":"text","text":"anthropic"}]}))
+                } else {
+                    assert_eq!(uri.path(),"/v1/responses");
+                    assert_eq!(headers["authorization"], "Bearer fixture");
+                    assert_eq!(body["reasoning"]["effort"],"medium");
+                    Json(json!({"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"responses"}]}]}))
+                }
             }
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
-        for format in ["responses", "anthropic"] {
+        for (format, cache_injection) in [
+            ("responses", true),
+            ("anthropic", true),
+            ("anthropic", false),
+        ] {
             let db = Arc::new(Database::memory().unwrap());
             let p = Provider::with_id(
                 "a".into(),
@@ -603,6 +611,11 @@ mod tests {
             );
             db.save_provider(&AppType::Agy, &p).unwrap();
             db.set_current_provider(&AppType::Agy, "a").unwrap();
+            db.set_optimizer_config(&crate::proxy::types::OptimizerConfig {
+                cache_injection,
+                ..Default::default()
+            })
+            .unwrap();
             let mut input = chat();
             input["stream"] = json!(false);
             let req = Request::post("/agy/v1/chat/completions")
@@ -615,6 +628,18 @@ mod tests {
             let data: Value =
                 serde_json::from_slice(&to_bytes(r.into_body(), 8192).await.unwrap()).unwrap();
             assert_eq!(data["choices"][0]["message"]["content"], format);
+            let sent = requests.try_recv().unwrap();
+            if format == "anthropic" && cache_injection {
+                for block in [
+                    &sent["tools"][0],
+                    &sent["system"][0],
+                    &sent["messages"][2]["content"][0],
+                ] {
+                    assert_eq!(block["cache_control"], json!({"type":"ephemeral"}));
+                }
+            } else {
+                assert!(!sent.to_string().contains("cache_control"));
+            }
         }
         server.abort();
     }

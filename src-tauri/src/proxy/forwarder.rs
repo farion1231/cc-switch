@@ -2091,7 +2091,16 @@ impl RequestForwarder {
             || needs_transform;
         let mut request_body = if let Some(bridge) = agy_bridge {
             privacy_dirty = true;
-            bridge.request(mapped_body)?
+            let mut converted = bridge.request(mapped_body)?;
+            if bridge == Bridge::Messages {
+                // Chat cannot express Anthropic breakpoints. Honor the same
+                // cache-injection switch and budget as Codex → Messages.
+                super::cache_injector::inject(
+                    &mut converted,
+                    &codex_anthropic_cache_config(&self.optimizer_config),
+                );
+            }
+            converted
         } else if codex_responses_to_chat {
             let mut mapped_body = mapped_body;
             let explicit_prompt_cache_key = mapped_body
