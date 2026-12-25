@@ -4710,7 +4710,7 @@ fn gemini_native_catalog_enables_tool_search_while_anthropic_and_native_stay_off
             ),
             member(
                 "anth",
-                "model = \"claude-opus-5-6\"\n",
+                "model = \"claude-opus-4-6\"\n",
                 CodexCatalogToolProfile::Anthropic,
             ),
         ],
