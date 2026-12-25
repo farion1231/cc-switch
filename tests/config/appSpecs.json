@@ -99,6 +99,15 @@
     "restartToApply": false
   },
   {
+    "id": "cline",
+    "additive": true,
+    "localProxy": false,
+    "routeMode": false,
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
+  },
+  {
     "id": "dsh",
     "additive": true,
     "localProxy": false,

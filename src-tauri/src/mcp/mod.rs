@@ -58,6 +58,7 @@ pub(crate) fn outside_selection(selection: ImportSelection<'_>, id: &str) -> boo
     selection.is_some_and(|ids| !ids.contains(id))
 }
 
+pub(crate) mod cline;
 pub(crate) mod codebuddy;
 pub(crate) mod copilot;
 pub(crate) mod kimi;

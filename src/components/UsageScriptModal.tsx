@@ -354,6 +354,15 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               ?.replace(/\/+$/, "")
               .replace(/\/chat\/completions$/, ""),
           };
+        } else if (appId === "cline") {
+          // Cline: key in settings.apiKey; a custom provider's endpoint in
+          // provider.baseUrl, a built-in one's override in settings.baseUrl
+          // (same order as the backend cline_config::endpoint_and_key).
+          const root = config as any;
+          return {
+            apiKey: root.settings?.apiKey,
+            baseUrl: root.provider?.baseUrl || root.settings?.baseUrl,
+          };
         } else if (appId === "openclaw" || appId === "qoder") {
           // OpenClaw / Qoder: settingsConfig 顶层扁平（camelCase，对应 openclaw.json / Qoder settings.json）
           return {

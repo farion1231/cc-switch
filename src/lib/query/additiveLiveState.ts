@@ -3,6 +3,7 @@ import { openclawKeys } from "@/hooks/useOpenClaw";
 import { hermesKeys } from "@/hooks/useHermes";
 import { invalidateZcodeProviderCaches } from "@/hooks/useZcode";
 import { appHas } from "@/config/appSpecs";
+import { clineHubStatusKey } from "@/components/providers/ClineHubNotice";
 import type { AppId } from "@/lib/api/types";
 import { invalidatePiProviderCaches } from "./pi";
 
@@ -46,5 +47,8 @@ export async function refreshAdditiveLiveState(
     await invalidateZcodeProviderCaches(queryClient);
   } else if (appHas(app, "additive")) {
     await queryClient.invalidateQueries({ queryKey: ["providers", app] });
+    if (app === "cline") {
+      await queryClient.invalidateQueries({ queryKey: clineHubStatusKey });
+    }
   }
 }

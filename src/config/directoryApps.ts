@@ -87,6 +87,13 @@ export const DIRECTORY_APPS = [
     syncsLive: false,
   },
   {
+    app: "cline",
+    field: "clineConfigDir",
+    defaultFolder: ".cline",
+    placeholderKey: "settings.browsePlaceholderCline",
+    syncsLive: false,
+  },
+  {
     app: "dsh",
     field: "dshConfigDir",
     defaultFolder: ".dsh",

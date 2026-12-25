@@ -610,6 +610,10 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(promptKeys.all);
           invalidateSkillsAndSessions = true;
         }
+        if (dirChanged("clineConfigDir")) {
+          invalidate(["providers", "cline"]);
+          invalidateSkillsAndSessions = true;
+        }
         if (dirChanged("codebuddyConfigDir")) {
           invalidate(["providers", "codebuddy"]);
           invalidateSkillsAndSessions = true;

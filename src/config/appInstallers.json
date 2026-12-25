@@ -283,6 +283,12 @@
       "command": "irm https://code.kimi.com/kimi-code/install.ps1 | iex"
     }
   },
+  "cline": {
+    "npm": {
+      "platforms": ["macos", "linux", "windows"],
+      "command": "npm install -g cline@latest --ignore-scripts=false --allow-scripts=cline"
+    }
+  },
   "agy": {
     "curl": {
       "platforms": ["macos", "linux"],

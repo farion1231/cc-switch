@@ -272,7 +272,7 @@ const OPENCODE_V2_NPM_PACKAGE: &str = "@opencode/cli";
 const KIMI_V2_NPM_PACKAGE: &str = "@moonshot-ai/kimi";
 
 /// 顺序即「应用」页与批量安装 / 升级的顺序。
-static TOOLS: [ToolSpec; 17] = [
+static TOOLS: [ToolSpec; 18] = [
     ToolSpec::npm("claude", "Claude Code", "@anthropic-ai/claude-code")
         .npm_install_args(
             " --ignore-scripts=false --include=optional --allow-scripts=@anthropic-ai/claude-code",
@@ -303,6 +303,10 @@ static TOOLS: [ToolSpec; 17] = [
         " --engine-strict --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs",
     ),
     ToolSpec::not_on_npm("agy", "Antigravity CLI").official_update("update"),
+    // postinstall 会在升级时把正在运行的 cline-hub 的发现记录挪开，npm 12 默认拦它。
+    // `cline update` 是交互式的，升级照样走 npm 重装。
+    ToolSpec::npm("cline", "Cline CLI", "cline")
+        .npm_install_args(" --ignore-scripts=false --allow-scripts=cline"),
     ToolSpec::npm("omp", "Oh My Pi", "@oh-my-pi/pi-coding-agent")
         .not_npm_installable()
         .official_update("update"),

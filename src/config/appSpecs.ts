@@ -228,6 +228,23 @@ export const APP_SPECS = {
     desktopApp: false,
     restartToApply: false,
   },
+  cline: {
+    localProxy: false,
+    routeMode: false,
+    stack: false,
+    additive: true,
+    skills: true,
+    mcp: true,
+    prompts: true,
+    plugins: false,
+    managedAccount: false,
+    piFamily: false,
+    editorView: false,
+    officialSubscription: false,
+
+    desktopApp: false,
+    restartToApply: false,
+  },
   dsh: {
     localProxy: false,
     routeMode: false,

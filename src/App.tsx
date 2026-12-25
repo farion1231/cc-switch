@@ -99,6 +99,8 @@ import { WindowControls } from "@/components/shell/WindowControls";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import { ProfileSwitcher } from "@/components/profiles/ProfileSwitcher";
 import { ProviderList } from "@/components/providers/ProviderList";
+import { ClineHubNotice } from "@/components/providers/ClineHubNotice";
+import { ClineCliModelNotice } from "@/components/providers/ClineCliModelNotice";
 import {
   hasOpencodeDefinition,
   isNativeOpencodeConfig,
@@ -138,6 +140,7 @@ import {
 import { invalidatePiProviderCaches, usePiCurrentState } from "@/lib/query/pi";
 import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 import OpenClawHealthBanner from "@/components/openclaw/OpenClawHealthBanner";
+import { isClineCustomConfig } from "@/config/clineProviderPresets";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
 import { DesktopAppRestartHost } from "@/components/shell/DesktopAppRestartHost";
@@ -486,11 +489,11 @@ function App() {
     }
   };
 
-  // Kimi「添加」只写进 config.toml、不改默认模型；「切换」走 switchProvider。
+  // Kimi / Cline「添加」只写进客户端配置、不改默认；「设为默认」走 switchProvider。
   // Copilot CLI（providers.json）与 Qoder 的自带模型卡同理：「添加」仅写入 live 配置、不改默认模型
   const handleAddNativeProvider = async (
     provider: Provider,
-    app: "kimi" | "copilot" | "qoder",
+    app: "kimi" | "cline" | "copilot" | "qoder",
   ) => {
     try {
       await providersApi.addToLiveConfig(provider.id, app);
@@ -1353,7 +1356,8 @@ function App() {
     } else if (
       activeApp === "mcode" ||
       activeApp === "dsh" ||
-      activeApp === "kimi"
+      activeApp === "kimi" ||
+      activeApp === "cline"
     ) {
       // The MCode list already includes its live custom nodes; the backend
       // rejects a key that MCode itself owns.
@@ -1372,6 +1376,16 @@ function App() {
             },
           ]),
         );
+        duplicatedProvider.addToLive = false;
+      }
+      if (activeApp === "cline") {
+        const config = duplicatedProvider.settingsConfig;
+        // A built-in Cline provider owns its id; only custom ones can be copied.
+        if (!isClineCustomConfig(config)) {
+          toast.error(t("cline.duplicateBuiltinUnsupported"));
+          return;
+        }
+        config.provider = { ...config.provider, name: duplicatedProvider.name };
         duplicatedProvider.addToLive = false;
       }
     } else if (activeApp === "workbuddy") {
@@ -1578,6 +1592,7 @@ function App() {
             activeApp !== "mcode" &&
             activeApp !== "dsh" &&
             activeApp !== "kimi" &&
+            activeApp !== "cline" &&
             activeApp !== "workbuddy" &&
             !isQoder &&
             (settingsData?.showProfileSwitcher ?? false) && (
@@ -1733,6 +1748,10 @@ function App() {
         className="min-h-0 flex-1 overflow-y-auto scroll-stable overflow-x-hidden px-6 pb-12 pt-4"
       >
         <div className="space-y-4">
+          {activeApp === "cline" && <ClineHubNotice />}
+          {activeApp === "cline" && (
+            <ClineCliModelNotice providers={providers} />
+          )}
           <ProviderList
             {...listCallbacks}
             providers={providers}
@@ -1743,6 +1762,7 @@ function App() {
               void (appHas(activeApp, "piFamily")
                 ? handleEnablePiProvider(provider, activeApp)
                 : activeApp === "kimi" ||
+                    activeApp === "cline" ||
                     activeApp === "copilot" ||
                     activeApp === "qoder"
                   ? handleAddNativeProvider(provider, activeApp)
@@ -1765,7 +1785,9 @@ function App() {
               activeApp === "qoder"
                 ? (provider, modelId) =>
                     void setAsDefaultModel(provider, modelId)
-                : activeApp === "hermes" || activeApp === "kimi"
+                : activeApp === "hermes" ||
+                    activeApp === "kimi" ||
+                    activeApp === "cline"
                   ? (provider) => void switchProvider(provider)
                   : undefined
             }

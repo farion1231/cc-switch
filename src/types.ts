@@ -583,6 +583,8 @@ export interface Settings {
   workbuddyAiConfigDir?: string;
   // 覆盖 CodeBuddy 配置目录（可选）
   codebuddyConfigDir?: string;
+  // 覆盖 Cline CLI 配置目录（可选）
+  clineConfigDir?: string;
   // 覆盖 ZCode 配置目录（可选）
   zcodeConfigDir?: string;
   // 覆盖 Qoder CLI（国际版）配置目录（可选）
@@ -917,6 +919,7 @@ export interface McpApps {
   mcode?: boolean;
   kimi?: boolean;
   codebuddy?: boolean;
+  cline?: boolean;
   dsh?: boolean;
   workbuddy?: boolean;
   agy?: boolean;

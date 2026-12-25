@@ -100,6 +100,7 @@ export const OFFICIAL_INSTALL_PAGES: Record<
   },
   kimi: "https://www.kimi.com/products/download",
   dsh: "https://www.deepseek.com/en/harness/",
+  cline: "https://www.npmjs.com/package/cline",
   agy: "https://antigravity.google/download#antigravity-cli",
   omp: "https://github.com/can1357/oh-my-pi/releases/latest",
   codebuddy: {
@@ -344,6 +345,9 @@ const channels: Record<InstallApp, PlatformChannels> = {
         { labelKey: "runFromSource" },
       ),
     ],
+  },
+  cline: {
+    all: [packageChannel("cline", "npm", "npm")],
   },
   agy: {
     all: [

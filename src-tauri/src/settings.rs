@@ -88,6 +88,8 @@ pub struct VisibleApps {
     #[serde(default = "default_true")]
     pub agy: bool,
     #[serde(default = "default_true")]
+    pub cline: bool,
+    #[serde(default = "default_true")]
     pub copilot: bool,
     #[serde(default = "default_true")]
     pub workbuddy: bool,
@@ -115,6 +117,7 @@ impl Default for VisibleApps {
             kimi: true,
             dsh: true,
             agy: true,
+            cline: true,
             omp: true,
             copilot: true,
             workbuddy: true,
@@ -142,6 +145,7 @@ impl VisibleApps {
             AppType::Kimi => self.kimi,
             AppType::Dsh => self.dsh,
             AppType::Agy => self.agy,
+            AppType::Cline => self.cline,
             AppType::Omp => self.omp,
             AppType::Copilot => self.copilot,
             AppType::WorkBuddy => self.workbuddy,
@@ -744,6 +748,9 @@ pub struct AppSettings {
     pub workbuddy_ai_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codebuddy_config_dir: Option<String>,
+    /// 覆盖 Cline CLI 配置目录（相当于 `$CLINE_DIR`，默认 `~/.cline`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cline_config_dir: Option<String>,
     /// ZCode 配置根目录（相当于 `~/.zcode`）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zcode_config_dir: Option<String>,
@@ -927,6 +934,7 @@ impl Default for AppSettings {
             workbuddy_config_dir: None,
             workbuddy_ai_config_dir: None,
             codebuddy_config_dir: None,
+            cline_config_dir: None,
             zcode_config_dir: None,
             qoder_config_dir: None,
             qoder_cn_config_dir: None,
@@ -992,6 +1000,7 @@ impl AppSettings {
             &mut self.workbuddy_config_dir,
             &mut self.workbuddy_ai_config_dir,
             &mut self.codebuddy_config_dir,
+            &mut self.cline_config_dir,
             &mut self.zcode_config_dir,
             &mut self.qoder_config_dir,
             &mut self.qoder_cn_config_dir,
@@ -1569,6 +1578,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
             QoderEdition::Global => &settings.qoder_config_dir,
             QoderEdition::Cn => &settings.qoder_cn_config_dir,
         },
+        AppType::Cline => &settings.cline_config_dir,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1666,6 +1676,7 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         AppType::Pi
         | AppType::Mcode
         | AppType::Kimi
+        | AppType::Cline
         | AppType::Dsh
         | AppType::Omp
         | AppType::WorkBuddy
@@ -1695,6 +1706,7 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         AppType::Pi
         | AppType::Mcode
         | AppType::Kimi
+        | AppType::Cline
         | AppType::Dsh
         | AppType::Omp
         | AppType::WorkBuddy
@@ -1891,6 +1903,7 @@ mod tests {
             workbuddy_config_dir: Some("/custom/workbuddy".into()),
             workbuddy_ai_config_dir: Some("/custom/workbuddy-ai".into()),
             codebuddy_config_dir: Some("/custom/codebuddy".into()),
+            cline_config_dir: Some("/custom/cline".into()),
             qoder_edition: Some(QoderEdition::Global),
             zcode_config_dir: Some("/custom/zcode".into()),
             qoder_config_dir: Some("/custom/qoder".into()),
@@ -1929,6 +1942,7 @@ mod tests {
             (AppType::Copilot, "copilot"),
             (AppType::WorkBuddy, "workbuddy"),
             (AppType::Codebuddy, "codebuddy"),
+            (AppType::Cline, "cline"),
             (AppType::ZCode, "zcode"),
             (AppType::Qoder, "qoder"),
         ] {

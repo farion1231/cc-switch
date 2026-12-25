@@ -20,6 +20,7 @@ export const SESSION_APP_IDS = [
   "mcode",
   "kimi",
   "codebuddy",
+  "cline",
   "dsh",
   "agy",
   "copilot",
@@ -50,6 +51,7 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   mcode: ["~/.minimax"],
   kimi: ["~/.kimi-code/sessions"],
   codebuddy: ["~/.codebuddy/projects"],
+  cline: ["~/.cline/data/db/sessions.db", "~/.cline/data/sessions"],
   dsh: ["~/.dsh/sessions/<project>/<session>/session.v*.jsonl[.zstd]"],
   workbuddy: ["~/.workbuddy/projects"],
   zcode: ["~/.zcode/cli/db/db.sqlite"],
@@ -69,6 +71,7 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
 /** 这些应用的会话只能在原软件里删（后端也会拒绝）：只删文件会让它们自己的索引失效。 */
 const NATIVE_DELETE_HINT_KEYS: Record<string, string> = {
   mcode: "sessionManager.mcodeDeleteHint",
+  cline: "cline.deleteSessionHint",
   dsh: "dsh.deleteSessionHint",
   copilot: "sessionManager.copilotDeleteHint",
   workbuddy: "workbuddy.deleteSessionHint",

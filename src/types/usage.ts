@@ -237,6 +237,7 @@ export type AppType =
   | "pi"
   | "mcode"
   | "kimi"
+  | "cline"
   | "dsh"
   | "agy"
   | "omp"
@@ -257,6 +258,7 @@ export const KNOWN_APP_TYPES: ReadonlyArray<AppType> = [
   "pi",
   "mcode",
   "kimi",
+  "cline",
   "dsh",
   "agy",
   "omp",
@@ -287,6 +289,7 @@ const PARTIAL_CACHE_WRITE_APP_TYPES: ReadonlySet<string> = new Set([
   "kimi",
   "workbuddy",
   "codebuddy",
+  "cline",
 ]);
 
 export type CacheWriteAvailability = "ok" | "partial" | "na";

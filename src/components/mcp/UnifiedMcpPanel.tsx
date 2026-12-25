@@ -108,6 +108,7 @@ const IMPORT_SOURCE_FILES: Record<
     noteKey: "mcpPage.import.dshNote",
   },
   kimi: { file: "~/.kimi-code/mcp.json" },
+  cline: { file: "~/.cline/data/settings/cline_mcp_settings.json" },
   copilot: { file: "~/.copilot/mcp-config.json" },
   // 读设置里选的那个版本：国际版在 ~/.workbuddy-ai
   workbuddy: {
@@ -133,6 +134,7 @@ const WRITE_THEN_SAVE_APPS: ReadonlySet<AppIdWith<"mcp">> = new Set([
   "mcode",
   "kimi",
   "codebuddy",
+  "cline",
   "dsh",
   "workbuddy",
   "pi",
