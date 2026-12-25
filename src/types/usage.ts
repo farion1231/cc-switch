@@ -395,3 +395,104 @@ export function isUnpricedUsage(log: UsageCostLog): boolean {
     totalCost === 0
   );
 }
+
+/** 年度报告：一年里四类 token 的合计。输入已按缓存语义归一（不含缓存读 / 写）。 */
+export interface YearTotals {
+  requests: number;
+  success: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  /** input + output + cacheRead + cacheCreation */
+  totalTokens: number;
+  costUsd: number;
+}
+
+export interface YearDay {
+  /** YYYY-MM-DD */
+  date: string;
+  requests: number;
+  totalTokens: number;
+  costUsd: number;
+}
+
+export interface YearMonth {
+  /** 1–12 */
+  month: number;
+  requests: number;
+  totalTokens: number;
+  costUsd: number;
+}
+
+export interface YearModel {
+  model: string;
+  requests: number;
+  totalTokens: number;
+  costUsd: number;
+  /** 占全年 token 的比例，0–1 */
+  share: number;
+}
+
+export interface YearHarness {
+  appType: string;
+  requests: number;
+  totalTokens: number;
+  costUsd: number;
+  share: number;
+}
+
+/** 一周里最忙的一天，weekday 1=周一 … 7=周日 */
+export interface YearWeekday {
+  weekday: number;
+  totalTokens: number;
+}
+
+/** 一天里最忙的小时，hour 0–23 */
+export interface YearHour {
+  hour: number;
+  totalTokens: number;
+}
+
+/** 年度报告的全部内容 */
+export interface YearInReview {
+  year: number;
+  totals: YearTotals;
+  daily: YearDay[];
+  monthly: YearMonth[];
+  peakDay: YearDay | null;
+  peakMonth: YearMonth | null;
+  activeDays: number;
+  longestStreak: number;
+  longestStreakStart: string | null;
+  longestStreakEnd: string | null;
+  /** 最近一次连续使用的天数（以最后一个活跃日为终点） */
+  currentStreak: number;
+  /** 可识别的模型 Top 5（不含 unknown） */
+  topModels: YearModel[];
+  /** 模型名为 unknown 的用量，单独列 */
+  unknownModel: YearModel;
+  /** 可识别的模型数量（不含 unknown） */
+  modelCount: number;
+  harnesses: YearHarness[];
+  harnessCount: number;
+  busiestWeekday: YearWeekday | null;
+  busiestHour: YearHour | null;
+  /** 24 个小时都有 token 消耗的天数 */
+  fullDayCount: number;
+  fullDays: string[];
+  /** 覆盖小时最多的一天 */
+  maxHoursInDay: number;
+  maxHoursDay: string | null;
+  /** 同一天内最长的一段连续在线小时数 */
+  longestHourRun: number;
+  longestHourRunDay: string | null;
+  /** 覆盖 ≥ 20 个小时的天数 */
+  wideDayCount: number;
+  /** 小时数据覆盖的起止（YYYY-MM-DDTHH） */
+  hourlyFrom: string | null;
+  hourlyTo: string | null;
+  firstDay: string | null;
+  lastDay: string | null;
+  previousYear: YearTotals | null;
+}

@@ -13,6 +13,7 @@ import type {
   ModelsDevSyncState,
   PaginatedLogs,
   SessionSyncResult,
+  YearInReview,
 } from "@/types/usage";
 import type { FetchedExchangeRates, UsageResult } from "@/types";
 import type { AppId } from "./types";
@@ -231,5 +232,18 @@ export const usageApi = {
   /** 取 USD 对各显示币种的汇率：主源 open.er-api.com，失败退 floatrates.com */
   fetchExchangeRates: async (): Promise<FetchedExchangeRates> => {
     return invoke("fetch_exchange_rates");
+  },
+
+  /** 年度报告：某一年的用量回顾 */
+  getYearInReview: async (year: number): Promise<YearInReview> => {
+    return invoke("get_usage_year_in_review", { year });
+  },
+
+  /** 年度报告：把分享图（Base64）存到用户选的路径；取消选择返回 null */
+  saveYearInReviewImage: async (
+    defaultName: string,
+    data: string,
+  ): Promise<string | null> => {
+    return invoke("save_usage_image", { defaultName, data });
   },
 };

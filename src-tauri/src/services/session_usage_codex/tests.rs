@@ -5015,7 +5015,13 @@ fn reset_codex_usage_only_removes_codex_rows_and_structural_cursors() -> Result<
                  INSERT INTO usage_daily_rollups (date, app_type, provider_id, model)
                  VALUES
                     ('2026-07-10', 'codex', '_codex_session', 'gpt'),
-                    ('2026-07-10', 'gemini', '_gemini_session', 'gemini');",
+                    ('2026-07-10', 'gemini', '_gemini_session', 'gemini');
+                 INSERT INTO usage_hourly_rollups
+                    (hour, app_type, model, data_source, request_count, input_tokens, output_tokens)
+                 VALUES
+                    ('2026-07-10T03', 'codex', 'gpt', 'codex_session', 1, 1, 1),
+                    ('2026-07-10T03', 'codex', 'gpt', 'proxy', 1, 1, 1),
+                    ('2026-07-10T04', 'gemini', 'gemini', 'gemini_session', 1, 1, 1);",
         )?;
         for path in [
             current_codex.to_string_lossy().to_string(),
@@ -5047,6 +5053,22 @@ fn reset_codex_usage_only_removes_codex_rows_and_structural_cursors() -> Result<
             [],
             |row| row.get(0),
         )?;
+        // 小时聚合只清 session 那部分：同一小时的 proxy 用量留着，gemini 的也留着
+        let hourly: Vec<(String, String, i64)> = {
+            let mut stmt = conn
+                .prepare("SELECT hour, data_source, request_count FROM usage_hourly_rollups ORDER BY data_source")?;
+            stmt.query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?
+            .collect::<Result<_, _>>()?
+        };
+        assert_eq!(
+            hourly,
+            vec![
+                ("2026-07-10T04".to_string(), "gemini_session".to_string(), 1),
+                ("2026-07-10T03".to_string(), "proxy".to_string(), 1),
+            ]
+        );
         let remaining_cursors: i64 =
             conn.query_row("SELECT COUNT(*) FROM session_log_sync", [], |row| {
                 row.get(0)

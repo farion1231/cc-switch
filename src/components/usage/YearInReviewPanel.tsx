@@ -1,0 +1,1000 @@
+import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Download,
+  Loader2,
+} from "lucide-react";
+import { FullScreenPanel } from "@/components/common/FullScreenPanel";
+import { Button } from "@/components/ui/button";
+import { HoverTip } from "@/components/ui/hover-tip";
+import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
+import { useYearInReview } from "@/lib/query/usage";
+import { usageApi } from "@/lib/api/usage";
+import { useMoneyFormat } from "@/hooks/useMoneyFormat";
+import { copyText } from "@/lib/clipboard";
+import { toast } from "@/lib/toast";
+import { cn } from "@/lib/utils";
+import {
+  KNOWN_APP_TYPES,
+  type AppType,
+  type YearInReview,
+  type YearModel,
+} from "@/types/usage";
+import {
+  fmtInt,
+  formatTokensCompact,
+  getLocaleFromLanguage,
+  getResolvedLang,
+} from "./format";
+
+interface YearInReviewPanelProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+const POSTER_WIDTH = 1080;
+const POSTER_HEIGHT = 1920;
+const POSTER_FONT =
+  "system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif";
+
+/** 这一年的天数（闰年 366） */
+function daysInYear(year: number): number {
+  return new Date(year, 1, 29).getMonth() === 1 ? 366 : 365;
+}
+
+/** 百分比：占比 ≥ 10% 取整，占比很小才留一位（0.4%） */
+function formatShare(share: number): string {
+  const percent = share * 100;
+  return `${percent >= 10 ? Math.round(percent) : percent.toFixed(1)}%`;
+}
+
+/** YYYY-MM-DD → Date（本地时区，避免 UTC 解析把日期挪一天） */
+function parseDay(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+  if (!year || !month || !day) return null;
+  return new Date(year, month - 1, day);
+}
+
+/** 2026-10-25 → 「2026年10月25日」 */
+function formatDay(locale: string, value: string | null | undefined): string {
+  const date = parseDay(value);
+  if (!date) return "—";
+  return new Intl.DateTimeFormat(locale, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  }).format(date);
+}
+
+function formatMonth(locale: string, month: number): string {
+  return new Intl.DateTimeFormat(locale, { month: "short" }).format(
+    new Date(2000, month - 1, 1),
+  );
+}
+
+/** 一周里第几天（1 = 周一 … 7 = 周日）的名字，交给 Intl 按界面语言翻译 */
+function weekdayName(locale: string, weekday: number): string {
+  // 2024-01-01 是周一，往后加天数就落到目标星期
+  return new Intl.DateTimeFormat(locale, { weekday: "long" }).format(
+    new Date(2024, 0, 1 + (weekday - 1)),
+  );
+}
+
+function Section({
+  title,
+  aside,
+  children,
+  className,
+}: {
+  title: string;
+  aside?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section
+      className={cn("rounded-panel border border-border px-5 py-4", className)}
+    >
+      <div className="mb-3 flex items-baseline justify-between gap-3">
+        <h2 className="m-0 text-body font-semibold text-fg-1">{title}</h2>
+        {aside ? (
+          <span className="text-caption text-fg-3 tabular-nums">{aside}</span>
+        ) : null}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  hint,
+}: {
+  label: string;
+  value: ReactNode;
+  hint?: ReactNode;
+}) {
+  return (
+    <div className="rounded-control border border-border bg-surface px-4 py-3">
+      <div className="text-caption text-fg-2">{label}</div>
+      <div className="mt-1 text-xl font-semibold tabular-nums text-fg-1">
+        {value}
+      </div>
+      {hint ? (
+        <div className="mt-0.5 text-caption text-fg-3">{hint}</div>
+      ) : null}
+    </div>
+  );
+}
+
+/** 模型 / harness 的占比条：名字在左、条在中、token 与占比在右 */
+function ShareRow({
+  name,
+  share,
+  tokens,
+  requests,
+  leading,
+  nameTitle,
+}: {
+  name: string;
+  share: number;
+  tokens: number;
+  requests: number;
+  leading?: ReactNode;
+  nameTitle?: string;
+}) {
+  const percent = Math.max(share * 100, 0.6);
+  return (
+    <div className="flex items-center gap-3">
+      {leading ? <span className="shrink-0">{leading}</span> : null}
+      <div
+        className="w-40 shrink-0 truncate text-body text-fg-1"
+        title={nameTitle ?? name}
+      >
+        {name}
+      </div>
+      <div className="h-2 flex-1 overflow-hidden rounded-full bg-subtle">
+        <div
+          className="h-full rounded-full"
+          style={{
+            width: `${percent}%`,
+            backgroundColor: "var(--chart-usage)",
+          }}
+        />
+      </div>
+      <div className="w-20 shrink-0 text-right text-caption tabular-nums text-fg-2">
+        {formatTokensCompact(tokens)}
+      </div>
+      <div className="w-12 shrink-0 text-right text-caption tabular-nums text-fg-3">
+        {formatShare(share)}
+      </div>
+      <div className="hidden w-20 shrink-0 text-right text-caption tabular-nums text-fg-3 sm:block">
+        {fmtInt(requests)}
+      </div>
+    </div>
+  );
+}
+
+// ─── 分享图 ─────────────────────────────────────────────────────────────
+// 不引第三方库：用量页本来只有 recharts，海报用 Canvas 2D 手绘，
+// 1080×1920 直接发到聊天里不会被裁。
+
+interface PosterText {
+  size: number;
+  weight?: number | string;
+  color: string;
+  align?: CanvasTextAlign;
+  /** 字间距（px）；不支持 letterSpacing 的 WebView 会忽略 */
+  spacing?: number;
+}
+
+function drawText(
+  ctx: CanvasRenderingContext2D,
+  value: string,
+  x: number,
+  y: number,
+  { size, weight = 400, color, align = "left", spacing }: PosterText,
+) {
+  ctx.save();
+  ctx.font = `${weight} ${size}px ${POSTER_FONT}`;
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.textBaseline = "alphabetic";
+  if (spacing) {
+    (ctx as unknown as { letterSpacing: string }).letterSpacing =
+      `${spacing}px`;
+  }
+  ctx.fillText(value, x, y);
+  ctx.restore();
+}
+
+/** 超出宽度就截断加省略号（模型名、应用名长度不可控）；按实际绘制字号测宽 */
+function fitText(
+  ctx: CanvasRenderingContext2D,
+  value: string,
+  maxWidth: number,
+  size: number,
+  weight: number | string = 400,
+): string {
+  ctx.save();
+  ctx.font = `${weight} ${size}px ${POSTER_FONT}`;
+  if (ctx.measureText(value).width <= maxWidth) {
+    ctx.restore();
+    return value;
+  }
+  let text = value;
+  while (text.length > 1 && ctx.measureText(`${text}…`).width > maxWidth) {
+    text = text.slice(0, -1);
+  }
+  ctx.restore();
+  return `${text}…`;
+}
+
+function renderPoster(
+  report: YearInReview,
+  topModels: ReadonlyArray<{ name: string; share: number }>,
+  locale: string,
+  t: (key: string, options?: Record<string, unknown>) => string,
+  /** 按界面选的显示币种格式化，海报和面板口径一致 */
+  formatCost: (usd: number) => string,
+): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = POSTER_WIDTH;
+  canvas.height = POSTER_HEIGHT;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return canvas;
+
+  const pad = 88;
+  const contentWidth = POSTER_WIDTH - pad * 2;
+  const ink = "#f2f5f8";
+  const muted = "#8b95a3";
+  const faint = "#5d6672";
+  const accent = "#38bdf8";
+
+  ctx.fillStyle = "#0b0e13";
+  ctx.fillRect(0, 0, POSTER_WIDTH, POSTER_HEIGHT);
+
+  const glow = ctx.createRadialGradient(
+    POSTER_WIDTH - 120,
+    120,
+    0,
+    POSTER_WIDTH - 120,
+    120,
+    900,
+  );
+  glow.addColorStop(0, "rgba(56, 189, 248, 0.16)");
+  glow.addColorStop(1, "rgba(56, 189, 248, 0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, POSTER_WIDTH, POSTER_HEIGHT);
+
+  drawText(ctx, "CC SWITCH", pad, 150, {
+    size: 32,
+    weight: 600,
+    color: muted,
+    spacing: 8,
+  });
+
+  drawText(ctx, String(report.year), pad, 380, {
+    size: 200,
+    weight: 700,
+    color: ink,
+  });
+  drawText(
+    ctx,
+    t("usage.yearInReview.posterSubtitle").toUpperCase(),
+    pad,
+    448,
+    {
+      size: 34,
+      weight: 500,
+      color: muted,
+      spacing: 6,
+    },
+  );
+
+  ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
+  ctx.fillRect(pad, 520, contentWidth, 2);
+
+  drawText(
+    ctx,
+    formatTokensCompact(report.totals.totalTokens, locale),
+    pad,
+    690,
+    { size: 116, weight: 700, color: ink },
+  );
+  drawText(
+    ctx,
+    t("usage.yearInReview.posterTokensLabel").toUpperCase(),
+    pad,
+    748,
+    { size: 28, weight: 500, color: muted, spacing: 5 },
+  );
+
+  ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
+  ctx.fillRect(pad, 800, contentWidth, 2);
+
+  const stats: Array<[string, string]> = [
+    [
+      t("usage.yearInReview.posterRequestsLabel").toUpperCase(),
+      fmtInt(report.totals.requests, locale),
+    ],
+    [
+      t("usage.yearInReview.posterCostLabel").toUpperCase(),
+      formatCost(report.totals.costUsd),
+    ],
+    [
+      t("usage.yearInReview.posterActiveDaysLabel").toUpperCase(),
+      t("usage.yearInReview.daysUnit", { value: report.activeDays }),
+    ],
+    [
+      t("usage.yearInReview.posterStreakLabel").toUpperCase(),
+      t("usage.yearInReview.daysUnit", { value: report.longestStreak }),
+    ],
+    [
+      t("usage.yearInReview.posterModelsLabel").toUpperCase(),
+      fmtInt(report.modelCount, locale),
+    ],
+    [
+      t("usage.yearInReview.posterHarnessesLabel").toUpperCase(),
+      fmtInt(report.harnessCount, locale),
+    ],
+  ];
+  const cellWidth = contentWidth / 2;
+  stats.forEach(([label, value], index) => {
+    const column = index % 2;
+    const row = Math.floor(index / 2);
+    const x = pad + column * cellWidth;
+    const y = 890 + row * 138;
+    drawText(ctx, label, x, y, {
+      size: 26,
+      weight: 500,
+      color: faint,
+      spacing: 3,
+    });
+    drawText(ctx, value, x, y + 62, { size: 58, weight: 700, color: ink });
+  });
+
+  ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
+  ctx.fillRect(pad, 1330, contentWidth, 2);
+
+  drawText(
+    ctx,
+    t("usage.yearInReview.posterTopModelsLabel").toUpperCase(),
+    pad,
+    1392,
+    {
+      size: 26,
+      weight: 500,
+      color: faint,
+      spacing: 3,
+    },
+  );
+
+  topModels.slice(0, 3).forEach((model, index) => {
+    const y = 1450 + index * 86;
+    const barX = pad + 380;
+    const barWidth = contentWidth - 380 - 150;
+    drawText(ctx, fitText(ctx, model.name, 360, 34, 600), pad, y, {
+      size: 34,
+      weight: 600,
+      color: ink,
+    });
+    ctx.fillStyle = "rgba(255, 255, 255, 0.1)";
+    ctx.fillRect(barX, y - 16, barWidth, 12);
+    ctx.fillStyle = accent;
+    ctx.fillRect(barX, y - 16, Math.max(barWidth * model.share, 6), 12);
+    drawText(ctx, formatShare(model.share), POSTER_WIDTH - pad, y, {
+      size: 34,
+      weight: 600,
+      color: muted,
+      align: "right",
+    });
+  });
+
+  ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
+  ctx.fillRect(pad, 1760, contentWidth, 2);
+  drawText(ctx, t("usage.yearInReview.posterFooter"), pad, 1820, {
+    size: 28,
+    color: faint,
+  });
+  drawText(
+    ctx,
+    t("usage.yearInReview.posterFooterRight", { year: report.year }),
+    POSTER_WIDTH - pad,
+    1820,
+    { size: 28, color: faint, align: "right" },
+  );
+
+  return canvas;
+}
+
+/** Blob → Base64（不带 data: 前缀），走 IPC 传给后端写盘 */
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? "");
+      const comma = result.indexOf(",");
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(new Error("readAsDataURL failed"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * 画海报并让用户选保存位置，返回保存后的路径；取消选择返回 null。
+ *
+ * 不用 `<a download>`：Tauri 的 WebView 对 download 属性支持不一致，
+ * 静默不落盘时用户会以为已经导出。走后端对话框，成功才有提示。
+ */
+async function exportPoster(
+  canvas: HTMLCanvasElement,
+  defaultName: string,
+): Promise<string | null> {
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, "image/png"),
+  );
+  if (!blob) throw new Error("canvas.toBlob returned null");
+  return usageApi.saveYearInReviewImage(defaultName, await blobToBase64(blob));
+}
+
+export function YearInReviewPanel({ isOpen, onClose }: YearInReviewPanelProps) {
+  const { t, i18n } = useTranslation();
+  const locale = getLocaleFromLanguage(getResolvedLang(i18n));
+  const money = useMoneyFormat();
+  const [year, setYear] = useState(() => new Date().getFullYear());
+  const [exporting, setExporting] = useState(false);
+  const {
+    data: report,
+    isLoading,
+    isError,
+    refetch,
+  } = useYearInReview(year, isOpen);
+
+  const currentYear = new Date().getFullYear();
+  const canGoPrevious = report?.previousYear != null;
+  const canGoNext = year < currentYear;
+
+  /** `unknown` 是没记下模型名的请求：显示成「未记录」，别让用户以为真有个模型叫 unknown */
+  const modelLabel = useCallback(
+    (model: YearModel) =>
+      model.model === "unknown"
+        ? t("usage.yearInReview.unknownModel")
+        : model.model,
+    [t],
+  );
+
+  // 排名按真实占比排：未记录模型名的用量常常是最大的一档，
+  // 固定在末尾会把「用得最多的模型」说错。
+  const modelRows = useMemo(() => {
+    if (!report) return [] as YearModel[];
+    const rows = [...report.topModels];
+    if (report.unknownModel.totalTokens > 0) rows.push(report.unknownModel);
+    return rows.sort((a, b) => b.totalTokens - a.totalTokens);
+  }, [report]);
+
+  const posterModels = useMemo(
+    () =>
+      modelRows.slice(0, 3).map((model) => ({
+        name: modelLabel(model),
+        share: model.share,
+      })),
+    [modelRows, modelLabel],
+  );
+
+  const summaryText = useMemo(() => {
+    if (!report) return "";
+    const lines = [
+      t("usage.yearInReview.title") + " " + report.year,
+      t("usage.yearInReview.summaryTokens", {
+        tokens: formatTokensCompact(report.totals.totalTokens, locale),
+      }),
+      t("usage.yearInReview.summaryRequests", {
+        value: fmtInt(report.totals.requests, locale),
+      }),
+      t("usage.yearInReview.summaryCost", {
+        cost: money.moneyCompact(report.totals.costUsd),
+      }),
+      t("usage.yearInReview.summaryActiveDays", {
+        value: fmtInt(report.activeDays, locale),
+      }),
+      t("usage.yearInReview.summaryStreak", {
+        value: fmtInt(report.longestStreak, locale),
+      }),
+      t("usage.yearInReview.summaryModels", {
+        value: fmtInt(report.modelCount, locale),
+      }),
+      t("usage.yearInReview.summaryHarnesses", {
+        value: fmtInt(report.harnessCount, locale),
+      }),
+    ];
+    if (report.peakDay) {
+      lines.push(
+        t("usage.yearInReview.summaryPeakDay", {
+          date: formatDay(locale, report.peakDay.date),
+          tokens: formatTokensCompact(report.peakDay.totalTokens, locale),
+        }),
+      );
+    }
+    return lines.join("\n");
+  }, [report, locale, money, t]);
+
+  const handleCopy = useCallback(async () => {
+    if (!summaryText) return;
+    try {
+      await copyText(summaryText);
+      toast.success(t("usage.yearInReview.copied"));
+    } catch {
+      toast.error(t("usage.yearInReview.copyFailed"));
+    }
+  }, [summaryText, t]);
+
+  const handleExport = useCallback(async () => {
+    if (!report || exporting) return;
+    setExporting(true);
+    try {
+      const canvas = renderPoster(report, posterModels, locale, t, (usd) =>
+        money.moneyCompact(usd),
+      );
+      const saved = await exportPoster(
+        canvas,
+        `cc-switch-${report.year}-year-in-review.png`,
+      );
+      // 取消选择（null）不算失败，也不提示
+      if (saved) toast.success(t("usage.yearInReview.exported"));
+    } catch (error) {
+      toast.error(
+        t("usage.yearInReview.exportFailed", {
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    } finally {
+      setExporting(false);
+    }
+  }, [report, exporting, posterModels, locale, money, t]);
+
+  const hasData = (report?.totals.requests ?? 0) > 0;
+
+  const actions = (
+    <div className="flex items-center gap-2">
+      {canGoPrevious ? (
+        <HoverTip
+          content={t("usage.yearInReview.prevYear", { year: year - 1 })}
+        >
+          <Button
+            type="button"
+            variant="quiet"
+            size="icon-compact"
+            aria-label={t("usage.yearInReview.prevYear", { year: year - 1 })}
+            onClick={() => setYear(year - 1)}
+          >
+            <ChevronLeft className="h-4 w-4" strokeWidth={1.5} />
+          </Button>
+        </HoverTip>
+      ) : null}
+      {canGoNext ? (
+        <HoverTip
+          content={t("usage.yearInReview.nextYear", { year: year + 1 })}
+        >
+          <Button
+            type="button"
+            variant="quiet"
+            size="icon-compact"
+            aria-label={t("usage.yearInReview.nextYear", { year: year + 1 })}
+            onClick={() => setYear(year + 1)}
+          >
+            <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
+          </Button>
+        </HoverTip>
+      ) : null}
+      {hasData ? (
+        <>
+          <HoverTip content={t("usage.yearInReview.copySummary")}>
+            <Button
+              type="button"
+              variant="quiet"
+              size="icon-compact"
+              aria-label={t("usage.yearInReview.copySummary")}
+              onClick={() => void handleCopy()}
+            >
+              <Copy className="h-4 w-4" strokeWidth={1.5} />
+            </Button>
+          </HoverTip>
+          <Button
+            type="button"
+            variant="neutral"
+            size="compact"
+            disabled={exporting}
+            onClick={() => void handleExport()}
+          >
+            {exporting ? (
+              <Loader2 className="h-3.5 w-3.5 motion-safe:animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" strokeWidth={1.5} />
+            )}
+            {t("usage.yearInReview.exportImage")}
+          </Button>
+        </>
+      ) : null}
+    </div>
+  );
+
+  const peakDayHint = report?.peakDay
+    ? t("usage.yearInReview.peakValue", {
+        tokens: formatTokensCompact(report.peakDay.totalTokens, locale),
+        requests: fmtInt(report.peakDay.requests, locale),
+      })
+    : undefined;
+
+  return (
+    <FullScreenPanel
+      isOpen={isOpen}
+      onClose={onClose}
+      title={t("usage.yearInReview.title")}
+      subtitle={t("usage.yearInReview.subtitle", { year })}
+      actions={actions}
+      contentClassName="mx-auto w-full max-w-4xl"
+    >
+      {isLoading ? (
+        <div className="flex h-64 items-center justify-center gap-2 text-fg-2">
+          <Loader2 className="h-4 w-4 motion-safe:animate-spin" />
+          {t("usage.yearInReview.loading", { year })}
+        </div>
+      ) : isError ? (
+        <div className="flex h-64 flex-col items-center justify-center gap-3 text-fg-2">
+          <p className="m-0">{t("usage.yearInReview.loadFailed", { year })}</p>
+          <Button
+            type="button"
+            variant="neutral"
+            size="compact"
+            onClick={() => refetch()}
+          >
+            {t("usage.yearInReview.retry")}
+          </Button>
+        </div>
+      ) : !report || !hasData ? (
+        <div className="flex h-64 flex-col items-center justify-center gap-2 text-center">
+          <p className="m-0 text-body font-medium text-fg-1">
+            {t("usage.yearInReview.emptyTitle", { year })}
+          </p>
+          <p className="m-0 text-caption text-fg-2">
+            {t("usage.yearInReview.emptyBody", { year })}
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {/* 年度主数字 */}
+          <section className="rounded-panel border border-border px-6 py-6">
+            <div className="text-caption text-fg-2">
+              {t("usage.yearInReview.tokens")}
+            </div>
+            <div className="mt-1 text-4xl font-semibold tabular-nums text-fg-1">
+              {formatTokensCompact(report.totals.totalTokens, locale)}
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-fg-3">
+              <span
+                className="tabular-nums"
+                title={fmtInt(report.totals.totalTokens, locale)}
+              >
+                {fmtInt(report.totals.totalTokens, locale)}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
+                {t("usage.yearInReview.requests")}{" "}
+                {fmtInt(report.totals.requests, locale)}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
+                {t("usage.yearInReview.cost")}{" "}
+                {money.moneyCompact(report.totals.costUsd)}
+              </span>
+            </div>
+            {report.previousYear ? (
+              <p className="m-0 mt-3 text-caption text-fg-2">
+                {t("usage.yearInReview.vsLastYear", {
+                  year: year - 1,
+                  percent: formatShare(
+                    Math.abs(
+                      report.totals.totalTokens -
+                        report.previousYear.totalTokens,
+                    ) / Math.max(report.previousYear.totalTokens, 1),
+                  ),
+                  direction:
+                    report.totals.totalTokens >= report.previousYear.totalTokens
+                      ? t("usage.yearInReview.more")
+                      : t("usage.yearInReview.fewer"),
+                })}
+              </p>
+            ) : null}
+          </section>
+
+          {/* 一年概览 */}
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Stat
+              label={t("usage.yearInReview.activeDays")}
+              value={fmtInt(report.activeDays, locale)}
+              hint={t("usage.yearInReview.activeDaysHint", {
+                total: daysInYear(year),
+                percent: formatShare(report.activeDays / daysInYear(year)),
+              })}
+            />
+            <Stat
+              label={t("usage.yearInReview.requests")}
+              value={fmtInt(report.totals.requests, locale)}
+              hint={
+                report.activeDays > 0
+                  ? t("usage.yearInReview.perActiveDay", {
+                      value: fmtInt(
+                        report.totals.requests / report.activeDays,
+                        locale,
+                      ),
+                    })
+                  : undefined
+              }
+            />
+            <Stat
+              label={t("usage.yearInReview.cost")}
+              value={money.moneyCompact(report.totals.costUsd)}
+              hint={money.usdHint(report.totals.costUsd)}
+            />
+            <Stat
+              label={t("usage.yearInReview.longestStreak")}
+              value={t("usage.yearInReview.daysUnit", {
+                value: fmtInt(report.longestStreak, locale),
+              })}
+              hint={
+                report.longestStreakStart && report.longestStreakEnd
+                  ? t("usage.yearInReview.range", {
+                      from: formatDay(locale, report.longestStreakStart),
+                      to: formatDay(locale, report.longestStreakEnd),
+                    })
+                  : undefined
+              }
+            />
+            <Stat
+              label={t("usage.yearInReview.currentStreak")}
+              value={t("usage.yearInReview.daysUnit", {
+                value: fmtInt(report.currentStreak, locale),
+              })}
+              hint={t("usage.yearInReview.currentStreakHint", {
+                date: formatDay(locale, report.lastDay),
+              })}
+            />
+            <Stat
+              label={t("usage.yearInReview.modelsUsed")}
+              value={fmtInt(report.modelCount, locale)}
+              hint={t("usage.yearInReview.harnessCount", {
+                value: fmtInt(report.harnessCount, locale),
+              })}
+            />
+            <Stat
+              label={t("usage.yearInReview.busiestDay")}
+              value={
+                report.peakDay ? formatDay(locale, report.peakDay.date) : "—"
+              }
+              hint={peakDayHint}
+            />
+            <Stat
+              label={t("usage.yearInReview.busiestMonth")}
+              value={
+                report.peakMonth
+                  ? formatMonth(locale, report.peakMonth.month)
+                  : "—"
+              }
+              hint={
+                report.peakMonth
+                  ? formatTokensCompact(report.peakMonth.totalTokens, locale)
+                  : undefined
+              }
+            />
+          </div>
+
+          {/* 全天在线 */}
+          <Section
+            title={t("usage.yearInReview.alwaysOn")}
+            aside={
+              report.hourlyFrom && report.hourlyTo
+                ? t("usage.yearInReview.hourlyCoverage", {
+                    from: report.hourlyFrom.replace("T", " "),
+                    to: report.hourlyTo.replace("T", " "),
+                  })
+                : undefined
+            }
+          >
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Stat
+                label={t("usage.yearInReview.fullDays")}
+                value={fmtInt(report.fullDayCount, locale)}
+                hint={
+                  report.fullDays.length > 0
+                    ? formatDay(locale, report.fullDays[0])
+                    : undefined
+                }
+              />
+              <Stat
+                label={t("usage.yearInReview.wideDays")}
+                value={fmtInt(report.wideDayCount, locale)}
+              />
+              <Stat
+                label={t("usage.yearInReview.maxHoursInDay")}
+                value={t("usage.yearInReview.hoursShort", {
+                  value: fmtInt(report.maxHoursInDay, locale),
+                })}
+                hint={formatDay(locale, report.maxHoursDay)}
+              />
+              <Stat
+                label={t("usage.yearInReview.longestHourRun")}
+                value={t("usage.yearInReview.hoursShort", {
+                  value: fmtInt(report.longestHourRun, locale),
+                })}
+                hint={formatDay(locale, report.longestHourRunDay)}
+              />
+            </div>
+            {report.hourlyFrom ? null : (
+              <p className="m-0 mt-3 text-caption text-fg-3">
+                {t("usage.yearInReview.hourlyNone", { year })}
+              </p>
+            )}
+          </Section>
+
+          {/* 模型 */}
+          <Section
+            title={t("usage.yearInReview.topModels")}
+            aside={t("usage.yearInReview.modelCount", {
+              value: fmtInt(report.modelCount, locale),
+            })}
+          >
+            <div className="space-y-2.5">
+              {modelRows.map((model) => (
+                <ShareRow
+                  key={model.model}
+                  name={modelLabel(model)}
+                  nameTitle={
+                    model.model === "unknown"
+                      ? t("usage.yearInReview.unknownModelHint")
+                      : model.model
+                  }
+                  share={model.share}
+                  tokens={model.totalTokens}
+                  requests={model.requests}
+                />
+              ))}
+            </div>
+            {report.unknownModel.totalTokens > 0 ? (
+              <p className="m-0 mt-3 text-caption text-fg-3">
+                {t("usage.yearInReview.unknownModelHint")}
+              </p>
+            ) : null}
+          </Section>
+
+          {/* harness */}
+          <Section
+            title={t("usage.yearInReview.harnesses")}
+            aside={t("usage.yearInReview.harnessCount", {
+              value: fmtInt(report.harnessCount, locale),
+            })}
+          >
+            <div className="space-y-2.5">
+              {report.harnesses.map((harness) => {
+                const known = KNOWN_APP_TYPES.includes(
+                  harness.appType as AppType,
+                );
+                const app = harness.appType as AppType;
+                return (
+                  <ShareRow
+                    key={harness.appType}
+                    name={
+                      known ? APP_DISPLAY_NAME[app] : harness.appType || "—"
+                    }
+                    share={harness.share}
+                    tokens={harness.totalTokens}
+                    requests={harness.requests}
+                    leading={
+                      known ? <AppGlyph app={app} size={16} /> : undefined
+                    }
+                  />
+                );
+              })}
+            </div>
+          </Section>
+
+          {/* 月度趋势 */}
+          <Section title={t("usage.yearInReview.monthlyTrend")}>
+            <MonthlyBars report={report} locale={locale} />
+          </Section>
+
+          {/* 最忙的周几 / 小时 */}
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Section title={t("usage.yearInReview.busiestWeekday")}>
+              {report.busiestWeekday ? (
+                <div className="flex items-baseline gap-3">
+                  <span className="text-2xl font-semibold text-fg-1">
+                    {weekdayName(locale, report.busiestWeekday.weekday)}
+                  </span>
+                  <span className="text-caption tabular-nums text-fg-3">
+                    {formatTokensCompact(
+                      report.busiestWeekday.totalTokens,
+                      locale,
+                    )}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-caption text-fg-3">—</span>
+              )}
+            </Section>
+            <Section title={t("usage.yearInReview.busiestHour")}>
+              {report.busiestHour ? (
+                <div className="flex items-baseline gap-3">
+                  <span className="text-2xl font-semibold tabular-nums text-fg-1">
+                    {t("usage.yearInReview.hourLabel", {
+                      hour: report.busiestHour.hour,
+                    })}
+                  </span>
+                  <span className="text-caption tabular-nums text-fg-3">
+                    {formatTokensCompact(
+                      report.busiestHour.totalTokens,
+                      locale,
+                    )}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-caption text-fg-3">—</span>
+              )}
+            </Section>
+          </div>
+
+          <p className="m-0 text-caption text-fg-3">
+            {t("usage.yearInReview.footnote")}
+          </p>
+        </div>
+      )}
+    </FullScreenPanel>
+  );
+}
+
+/** 12 个月的 token 柱状图：手画 div，不引图表库，导出/缩放都不失真 */
+function MonthlyBars({
+  report,
+  locale,
+}: {
+  report: YearInReview;
+  locale: string;
+}) {
+  const max = Math.max(...report.monthly.map((month) => month.totalTokens), 1);
+  return (
+    <div className="flex h-32 items-end gap-1.5">
+      {report.monthly.map((month) => {
+        const height =
+          month.totalTokens > 0 ? (month.totalTokens / max) * 100 : 1;
+        return (
+          <div
+            key={month.month}
+            className="flex h-full flex-1 flex-col justify-end gap-1.5"
+          >
+            <div
+              className="w-full rounded-t-sm"
+              style={{
+                height: `${height}%`,
+                minHeight: 2,
+                backgroundColor:
+                  month.totalTokens > 0
+                    ? "var(--chart-usage)"
+                    : "var(--bg-subtle)",
+              }}
+              title={`${formatMonth(locale, month.month)}: ${formatTokensCompact(month.totalTokens, locale)}`}
+            />
+            <span className="text-center text-[10px] leading-none text-fg-3">
+              {formatMonth(locale, month.month)}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

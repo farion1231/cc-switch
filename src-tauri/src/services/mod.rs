@@ -50,6 +50,7 @@ pub mod sync_protocol;
 pub mod usage_cache;
 pub(crate) mod usage_http;
 pub mod usage_stats;
+pub mod usage_year_in_review;
 pub mod webdav;
 pub mod webdav_auto_sync;
 pub mod webdav_sync;
