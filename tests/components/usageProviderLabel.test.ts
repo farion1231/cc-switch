@@ -48,6 +48,12 @@ describe("getUsageProviderLabel", () => {
       shortLabel: "usage.sessionAccountProvider.short",
       hint: "usage.sessionAccountProvider.hint",
     });
+    expect(rust).toContain("THEN 'DeepSeek Harness (Official)'");
+    expect(getUsageProviderLabel("DeepSeek Harness (Official)", t)).toEqual({
+      label: "usage.sessionOfficialProvider.label:DeepSeek Harness",
+      shortLabel: "usage.sessionOfficialProvider.short",
+      hint: "usage.sessionOfficialProvider.hint",
+    });
   });
 
   it("keeps real provider names as-is", () => {

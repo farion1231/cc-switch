@@ -2667,6 +2667,11 @@
       "label": "{{app}} · DeepSeek アカウント（OAuth）",
       "hint": "セッションログから読み取った、DeepSeek アカウントのログインを使ったリクエストです。Web と Desktop はこのログインを共有するため、使用量はまとめて集計されます"
     },
+    "sessionOfficialProvider": {
+      "short": "DeepSeek 公式 API",
+      "label": "{{app}} · DeepSeek 公式 API",
+      "hint": "セッションログから読み取った、DeepSeek 公式 API キー経路（deepseek-official）のリクエストです。公式のピーク・オフピーク時間帯で課金計算されます"
+    },
     "stream": "ストリーム",
     "nonStream": "非ストリーム",
     "source": "ソース",

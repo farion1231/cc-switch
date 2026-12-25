@@ -35,6 +35,13 @@ const SESSION_ACCOUNT_PROVIDER_APPS: Record<string, AppId> = {
   "DeepSeek Harness (OAuth)": "dsh",
 };
 
+/**
+ * 同样来自会话日志、但能认出走的是官方 API Key 路由（`deepseek-official`）的占位名。
+ */
+const SESSION_OFFICIAL_PROVIDER_APPS: Record<string, AppId> = {
+  "DeepSeek Harness (Official)": "dsh",
+};
+
 export interface UsageProviderLabel {
   label: string;
   /** 旁边已经有「应用」列时用的短名：会话日志占位名省掉应用名，其余同 label */
@@ -60,6 +67,16 @@ export function getUsageProviderLabel(
       }),
       shortLabel: t("usage.sessionAccountProvider.short"),
       hint: t("usage.sessionAccountProvider.hint"),
+    };
+  }
+  const officialApp = SESSION_OFFICIAL_PROVIDER_APPS[name];
+  if (officialApp) {
+    return {
+      label: t("usage.sessionOfficialProvider.label", {
+        app: APP_DISPLAY_NAME[officialApp],
+      }),
+      shortLabel: t("usage.sessionOfficialProvider.short"),
+      hint: t("usage.sessionOfficialProvider.hint"),
     };
   }
   const app = SESSION_PROVIDER_APPS[name];

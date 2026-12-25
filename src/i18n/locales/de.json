@@ -2667,6 +2667,11 @@
       "label": "{{app}} · DeepSeek-Konto (OAuth)",
       "hint": "Aus Sitzungsprotokollen für Anfragen gelesen, die mit der DeepSeek-Kontoanmeldung gestellt wurden; Web und Desktop teilen sich diese Anmeldung, daher wird ihre Nutzung zusammengefasst"
     },
+    "sessionOfficialProvider": {
+      "short": "DeepSeek Offiziell",
+      "label": "{{app}} · DeepSeek Offiziell (API)",
+      "hint": "Aus Sitzungsprotokollen für Anfragen über die offizielle DeepSeek-API-Schlüsselroute (deepseek-official) gelesen; nach den offiziellen Spitzen- und Nebenzeiten berechnet"
+    },
     "stream": "Stream",
     "nonStream": "Kein Stream",
     "source": "Quelle",
