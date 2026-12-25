@@ -161,6 +161,75 @@ describe("SharedPromptPanel", () => {
     expect(promptsApi.upsertSharedPrompt).not.toHaveBeenCalled();
   });
 
+  it("refuses braces in the name and a shared prompt inside the text", async () => {
+    const { user } = renderPanel();
+    await cell("on", "Base rules", "Claude Code");
+    await user.click(
+      screen.getByRole("button", { name: "prompts.shared.add" }),
+    );
+    fireEvent.change(screen.getByLabelText(/^prompts.name/), {
+      target: { value: "a}b" },
+    });
+    fireEvent.change(screen.getByLabelText("prompts.content"), {
+      target: { value: "See {{shared:Base rules}}" },
+    });
+    await user.click(screen.getByRole("button", { name: "prompts.addSubmit" }));
+
+    expect(screen.getByText("prompts.shared.nameInvalid")).toBeInTheDocument();
+    expect(
+      screen.getByText("prompts.shared.contentNested"),
+    ).toBeInTheDocument();
+    expect(promptsApi.upsertSharedPrompt).not.toHaveBeenCalled();
+  });
+
+  it("shows the marker to write for the typed name", async () => {
+    const { user } = renderPanel();
+    await user.click(
+      await screen.findByRole("button", {
+        name: "prompts.editAria:Base rules",
+      }),
+    );
+    expect(
+      screen.getByText("prompts.shared.tokenHint:{{shared:Base rules}}"),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/^prompts.name/), {
+      target: { value: "House rules " },
+    });
+    expect(
+      screen.getByText("prompts.shared.tokenHint:{{shared:House rules}}"),
+    ).toBeInTheDocument();
+  });
+
+  it("names the start or end next to the apps that set another place", async () => {
+    stored = [createShared({ apps: ["codex"], inlineApps: ["codex"] })];
+    renderPanel();
+    const detail = await screen.findByText(/prompts.shared.inlineUse:Codex/);
+    expect(detail).toHaveTextContent("prompts.shared.end");
+  });
+
+  it("ticks and clears an app whose own text sets the place", async () => {
+    stored = [createShared({ apps: [], inlineApps: ["codex"] })];
+    const { user } = renderPanel();
+    await user.click(await cell("off", "Base rules", "Codex"));
+    await user.click(await cell("on", "Base rules", "Codex"));
+    await cell("off", "Base rules", "Codex");
+    expect(stored[0].apps).toEqual([]);
+  });
+
+  it("does not delete a prompt that an app's own text still names", async () => {
+    stored = [createShared({ apps: [], inlineApps: ["codex"] })];
+    const { user } = renderPanel();
+    await screen.findByText(/prompts.shared.inlineUse:Codex/);
+    expect(screen.getByText("mcpPage.notEnabled")).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "prompts.shared.deleteAria:Base rules",
+      }),
+    );
+    expect(promptsApi.deleteSharedPrompt).not.toHaveBeenCalled();
+  });
+
   it("keeps the form open with the typed text when saving fails", async () => {
     vi.mocked(promptsApi.upsertSharedPrompt).mockRejectedValue("disk full");
     const { user } = renderPanel();
@@ -332,5 +401,38 @@ describe("shared prompts on an app's page", () => {
     expect(start.compareDocumentPosition(content)).toBe(following);
     expect(content.compareDocumentPosition(end)).toBe(following);
     expect(screen.queryByText(/Codex only/)).not.toBeInTheDocument();
+  });
+
+  it("follows the markers typed into the text", () => {
+    render(
+      <PromptFormPanel
+        appId="claude"
+        sharedPrompts={[
+          createShared({ id: "1", name: "Base" }),
+          createShared({ id: "2", name: "Tone" }),
+          createShared({ id: "3", name: "Codex only", apps: ["codex"] }),
+        ]}
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/inlineHint/)).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("prompts.content"), {
+      target: {
+        value:
+          "{{shared:Base}} then {{shared:Codex only}} and {{shared:Missing}}",
+      },
+    });
+    expect(
+      screen.getByText("prompts.shared.inlineHint:Base"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("prompts.shared.offHint:Codex only"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("prompts.shared.endHint:Tone")).toBeInTheDocument();
+    expect(
+      screen.getByText("prompts.shared.unknownHint:Missing"),
+    ).toBeInTheDocument();
   });
 });

@@ -19,6 +19,7 @@ export interface SharedPrompt {
   content: string;
   position: SharedPromptPosition;
   apps: AppId[];
+  inlineApps?: AppId[];
 }
 
 export type SharedPromptIssue =

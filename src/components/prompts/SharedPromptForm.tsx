@@ -10,7 +10,13 @@ import {
 import type { SharedPrompt, SharedPromptPosition } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { FieldError, promptFieldClass } from "./PromptFormPanel";
-import { charCount, formatSize, utf8Bytes } from "./promptUtils";
+import {
+  charCount,
+  findSharedPromptNames,
+  formatSharedPromptToken,
+  formatSize,
+  utf8Bytes,
+} from "./promptUtils";
 
 interface SharedPromptFormProps {
   initialPrompt?: SharedPrompt;
@@ -40,10 +46,14 @@ export function SharedPromptForm({
     ? t("prompts.nameRequired")
     : takenNames.includes(name.trim())
       ? t("prompts.shared.nameTaken")
+      : /[{}]/.test(name)
+        ? t("prompts.shared.nameInvalid")
+        : "";
+  const contentError = !content.trim()
+    ? t("prompts.shared.contentRequired")
+    : findSharedPromptNames(content).length
+      ? t("prompts.shared.contentNested")
       : "";
-  const contentError = content.trim()
-    ? ""
-    : t("prompts.shared.contentRequired");
   const showNameError = attempted && Boolean(nameError);
   const showContentError = attempted && Boolean(contentError);
   const appCount = initialPrompt?.apps.length ?? 0;
@@ -146,6 +156,13 @@ export function SharedPromptForm({
                 },
               ]}
             />
+            <span className="text-caption text-fg-2">
+              {t("prompts.shared.tokenHint", {
+                token: formatSharedPromptToken(
+                  name.trim() || t("prompts.name"),
+                ),
+              })}
+            </span>
           </div>
 
           <div className="flex min-h-[220px] flex-1 flex-col gap-1.5">

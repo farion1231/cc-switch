@@ -218,9 +218,19 @@ export function SharedPromptPanel({
                 className="m-0 list-none p-0"
               >
                 {sharedPrompts.map((prompt, index) => {
-                  const isUsed = prompt.apps.length > 0;
+                  const isTickedAnywhere = prompt.apps.length > 0;
+                  const inlineApps = prompt.inlineApps ?? [];
+                  const inlineUse = inlineApps.length
+                    ? t("prompts.shared.inlineUse", {
+                        apps: inlineApps
+                          .map((app) => APP_DISPLAY_NAME[app])
+                          .join(t("mcpPage.listSeparator")),
+                      })
+                    : "";
+                  const isUsed = isTickedAnywhere || Boolean(inlineUse);
                   const detail = [
                     t(`prompts.shared.${prompt.position}`),
+                    inlineUse,
                     formatSize(utf8Bytes(prompt.content)),
                     firstLine(prompt.content),
                   ]
@@ -243,7 +253,7 @@ export function SharedPromptPanel({
                           >
                             {prompt.name}
                           </span>
-                          {isUsed ? null : (
+                          {isTickedAnywhere ? null : (
                             <NeutralBadge>
                               {t("mcpPage.notEnabled")}
                             </NeutralBadge>
@@ -299,9 +309,11 @@ export function SharedPromptPanel({
                           </Button>
                         </HoverTip>
                         <HoverTip
-                          content={t(
-                            isUsed ? "prompts.deleteBlocked" : "common.delete",
-                          )}
+                          content={
+                            isTickedAnywhere
+                              ? t("prompts.deleteBlocked")
+                              : inlineUse || t("common.delete")
+                          }
                         >
                           <Button
                             type="button"

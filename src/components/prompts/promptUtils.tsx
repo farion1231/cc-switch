@@ -54,6 +54,15 @@ export function firstLine(text: string): string | null {
   return null;
 }
 
+export function formatSharedPromptToken(name: string): string {
+  return `{{shared:${name}}}`;
+}
+
+export function findSharedPromptNames(text: string): string[] {
+  const tokens = text.matchAll(/\{\{shared:([^{}\r\n]+)\}\}/g);
+  return [...new Set(Array.from(tokens, ([, name]) => name))];
+}
+
 /** 「9 月 28 日更新」/「今天 18:40 更新」；没有时间戳时返回 null。 */
 export function formatUpdated(
   t: TFunction,

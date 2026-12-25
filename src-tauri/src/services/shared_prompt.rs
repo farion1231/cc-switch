@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use regex::Regex;
+use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
 use crate::app_config::AppType;
@@ -18,16 +19,29 @@ use crate::sync_utils::lock_file_operation;
 
 const SHARED_PROMPTS_KEY: &str = "shared_prompts";
 const SHARED_MARKER: &str = "<!-- cc-switch:shared:";
+const INLINE_POSITION: &str = "inline";
 const PART_GAP: &str = "\n\n";
 const PART_GAP_CRLF: &str = "\r\n\r\n";
 
 static SHARED_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"(?s)<!-- cc-switch:shared:begin (?P<id>\S+) (?P<position>start|end) (?P<hash>[0-9a-f]+) -->\r?\n",
+        r"(?s)<!-- cc-switch:shared:begin (?P<id>\S+) (?P<position>start|end|inline) (?P<hash>[0-9a-f]+) -->\r?\n",
         r"(?P<content>.*?)\r?\n",
         r"<!-- cc-switch:shared:end (?P<end_id>\S+) -->",
     ))
     .expect("shared prompt block pattern is valid")
+});
+
+static SHARED_OFF: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"<!-- cc-switch:shared:off (?P<id>\S+) -->").expect("shared prompt off is valid")
+});
+
+static SHARED_COMMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"<!-- cc-switch:shared:[^\r\n]*? -->").expect("shared prompt comment is valid")
+});
+
+static SHARED_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\{\{shared:(?P<name>[^{}\r\n]+)\}\}").expect("shared prompt token is valid")
 });
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +82,18 @@ impl SharedPrompt {
     fn is_added_to(&self, app: &AppType) -> bool {
         self.apps_added.iter().any(|id| id == app.as_str())
     }
+
+    fn token(&self) -> String {
+        format!("{{{{shared:{}}}}}", self.name)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedPromptEntry {
+    #[serde(flatten)]
+    pub shared: SharedPrompt,
+    pub inline_apps: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -92,6 +118,16 @@ struct SharedBlock<'a> {
     range: Range<usize>,
 }
 
+impl SharedBlock<'_> {
+    fn normalized_content(&self) -> String {
+        self.content.replace("\r\n", "\n")
+    }
+
+    fn is_edited(&self) -> bool {
+        short_sha256_hex(self.normalized_content().as_bytes()) != self.hash
+    }
+}
+
 struct SharedEdit {
     id: String,
     hash: String,
@@ -103,17 +139,47 @@ pub(crate) struct LivePrompt {
     edits: Vec<SharedEdit>,
 }
 
+struct WrittenPrompt {
+    own: String,
+    visible: String,
+    block_count: usize,
+}
+
 #[derive(Default)]
-pub(crate) struct SharedPromptSet(Vec<SharedPrompt>);
+pub(crate) struct SharedPromptSet(Vec<SharedPrompt>, HashMap<String, Vec<WrittenPrompt>>);
 
 impl SharedPromptSet {
     pub(crate) fn load(db: &Database) -> Result<Self, AppError> {
-        match db.get_setting(SHARED_PROMPTS_KEY)? {
-            Some(stored) => serde_json::from_str(&stored)
-                .map(Self)
-                .map_err(|error| AppError::Message(format!("Invalid shared prompts: {error}"))),
-            None => Ok(Self::default()),
+        let Some(stored) = db.get_setting(SHARED_PROMPTS_KEY)? else {
+            return Ok(Self::default());
+        };
+        let mut set = serde_json::from_str(&stored)
+            .map(|prompts| Self(prompts, HashMap::new()))
+            .map_err(|error| AppError::Message(format!("Invalid shared prompts: {error}")))?;
+        for app in prompt_apps() {
+            if set.0.iter().any(|shared| shared.applies_to(&app)) {
+                let written = set.find_written(db, &app)?;
+                set.1.insert(app.as_str().to_string(), written);
+            }
         }
+        Ok(set)
+    }
+
+    fn find_written(&self, db: &Database, app: &AppType) -> Result<Vec<WrittenPrompt>, AppError> {
+        let written = db
+            .get_prompts(app)?
+            .into_values()
+            .filter(|prompt| prompt.enabled || *app == AppType::Pi)
+            .filter_map(|prompt| {
+                let composed = self.compose(app, &prompt.content, &[]).ok()?;
+                Some(WrittenPrompt {
+                    own: prompt.content,
+                    visible: strip_comments(&composed),
+                    block_count: SHARED_BLOCK.find_iter(&composed).count(),
+                })
+            })
+            .collect();
+        Ok(written)
     }
 
     fn save(&self, db: &Database) -> Result<(), AppError> {
@@ -136,6 +202,20 @@ impl SharedPromptSet {
             }
             return Err(damaged_error(app));
         };
+        let mut matches = self
+            .1
+            .get(app.as_str())
+            .into_iter()
+            .flatten()
+            .filter(|written| {
+                blocks.len() < written.block_count && written.visible == strip_comments(live)
+            });
+        if let (Some(written), None) = (matches.next(), matches.next()) {
+            return Ok(LivePrompt {
+                own: written.own.clone(),
+                edits: Vec::new(),
+            });
+        }
 
         let mut own = String::with_capacity(live.len());
         let mut edits: Vec<SharedEdit> = Vec::new();
@@ -148,18 +228,21 @@ impl SharedPromptSet {
                 own.push_str(block.content);
                 continue;
             };
-            if block.position == SharedPromptPosition::Start.as_str() {
+            if block.position == INLINE_POSITION {
+                own.push_str(before);
+                own.push_str(&shared.token());
+            } else if block.position == SharedPromptPosition::Start.as_str() {
                 own.push_str(before);
                 cursor += leading_gap(&live[cursor..]);
             } else {
                 own.push_str(&before[..before.len() - trailing_gap(before)]);
             }
 
-            let content = block.content.replace("\r\n", "\n");
-            let is_edited = content != shared.content
-                && short_sha256_hex(content.as_bytes()) != block.hash
+            let content = block.normalized_content();
+            let is_new_edit = content != shared.content
+                && block.is_edited()
                 && !edits.iter().any(|edit| edit.id == block.id);
-            if is_edited {
+            if is_new_edit {
                 edits.push(SharedEdit {
                     id: block.id.to_string(),
                     hash: block.hash.to_string(),
@@ -174,6 +257,12 @@ impl SharedPromptSet {
         if !(ends_with_block && after.trim().is_empty()) {
             own.push_str(after);
         }
+        let mut own = SHARED_OFF
+            .replace_all(&own, |off: &Captures| {
+                self.find(&off["id"])
+                    .map_or_else(String::new, SharedPrompt::token)
+            })
+            .into_owned();
 
         let unmarked: Vec<&SharedPrompt> = self
             .0
@@ -182,6 +271,7 @@ impl SharedPromptSet {
                 shared.applies_to(app)
                     && !shared.is_added_to(app)
                     && blocks.iter().all(|block| block.id != shared.id)
+                    && !own.contains(&shared.token())
             })
             .collect();
         for shared in &unmarked {
@@ -201,31 +291,36 @@ impl SharedPromptSet {
         if own.contains(SHARED_MARKER) {
             return Err(marker_error());
         }
+        let edit_of = |shared: &SharedPrompt| edits.iter().find(|edit| edit.id == shared.id);
+        let is_on = |shared: &SharedPrompt| shared.applies_to(app) || edit_of(shared).is_some();
+        let to_block = |shared: &SharedPrompt, position: &str| match edit_of(shared) {
+            Some(edit) => format_block(&shared.id, position, &edit.hash, &edit.content),
+            None => format_block(
+                &shared.id,
+                position,
+                &short_sha256_hex(shared.content.as_bytes()),
+                &shared.content,
+            ),
+        };
         let blocks_at = |position: SharedPromptPosition| {
             self.0
                 .iter()
-                .filter(move |shared| shared.position == position)
-                .filter_map(
-                    move |shared| match edits.iter().find(|edit| edit.id == shared.id) {
-                        Some(edit) => Some(format_block(
-                            &shared.id,
-                            position,
-                            &edit.hash,
-                            &edit.content,
-                        )),
-                        None => shared.applies_to(app).then(|| {
-                            format_block(
-                                &shared.id,
-                                position,
-                                &short_sha256_hex(shared.content.as_bytes()),
-                                &shared.content,
-                            )
-                        }),
-                    },
-                )
+                .filter(|shared| {
+                    shared.position == position && is_on(shared) && !own.contains(&shared.token())
+                })
+                .map(|shared| to_block(shared, position.as_str()))
+                .collect::<Vec<_>>()
         };
+        let own_with_blocks = SHARED_TOKEN.replace_all(own, |token: &Captures| {
+            match self.0.iter().find(|shared| shared.name == token["name"]) {
+                Some(shared) if is_on(shared) => to_block(shared, INLINE_POSITION),
+                Some(shared) => format_off(&shared.id),
+                None => token[0].to_string(),
+            }
+        });
         let composed = blocks_at(SharedPromptPosition::Start)
-            .chain((!own.is_empty()).then(|| own.to_string()))
+            .into_iter()
+            .chain((!own.is_empty()).then(|| own_with_blocks.into_owned()))
             .chain(blocks_at(SharedPromptPosition::End))
             .collect::<Vec<_>>()
             .join(PART_GAP);
@@ -316,33 +411,48 @@ impl SharedPromptSet {
         }
     }
 
-    fn save_and_project(
+    fn check_apps(
         &self,
+        app_ids: &[String],
+        discarded_edit: Option<(&AppType, &str)>,
+    ) -> Result<(), AppError> {
+        for app in find_apps(app_ids) {
+            let live = read_live(&prompt_file_path(&app)?)?;
+            self.refresh(&app, &live, edit_of_app(discarded_edit, &app))?;
+        }
+        Ok(())
+    }
+
+    fn save_and_project(
+        &mut self,
         state: &AppState,
         app_ids: &[String],
         discarded_edit: Option<(&AppType, &str)>,
     ) -> Result<(), AppError> {
-        let discarded_for = |app: &AppType| {
-            discarded_edit
-                .filter(|(edited_app, _)| *edited_app == app)
-                .map(|(_, id)| id)
-        };
-        for app in find_apps(app_ids) {
-            let live = read_live(&prompt_file_path(&app)?)?;
-            self.refresh(&app, &live, discarded_for(&app))?;
-        }
         self.save(&state.db)?;
-
-        let failures: Vec<String> = find_apps(app_ids)
+        let failures: Vec<(AppType, AppError)> = find_apps(app_ids)
             .filter_map(|app| {
-                let error = self.project(&app, discarded_for(&app)).err()?;
-                Some(format!("{}: {error}", app.display_name()))
+                let error = self
+                    .project(&app, edit_of_app(discarded_edit, &app))
+                    .err()?;
+                Some((app, error))
             })
             .collect();
         if failures.is_empty() {
             return Ok(());
         }
-        let failures = failures.join("; ");
+        for shared in &mut self.0 {
+            let apps_added = std::mem::take(&mut shared.apps_added);
+            shared.apps.retain(|id| {
+                !apps_added.contains(id) || failures.iter().all(|(app, _)| app.as_str() != id)
+            });
+        }
+        self.save(&state.db)?;
+        let failures = failures
+            .iter()
+            .map(|(app, error)| format!("{}: {error}", app.display_name()))
+            .collect::<Vec<_>>()
+            .join("; ");
         Err(AppError::localized(
             "prompt.shared.write_failed",
             format!("共用提示词已保存，但部分应用写入失败：{failures}"),
@@ -354,8 +464,17 @@ impl SharedPromptSet {
 pub struct SharedPromptService;
 
 impl SharedPromptService {
-    pub fn list(state: &AppState) -> Result<Vec<SharedPrompt>, AppError> {
-        Ok(SharedPromptSet::load(&state.db)?.0)
+    pub fn list(state: &AppState) -> Result<Vec<SharedPromptEntry>, AppError> {
+        SharedPromptSet::load(&state.db)?
+            .0
+            .into_iter()
+            .map(|shared| {
+                Ok(SharedPromptEntry {
+                    inline_apps: find_inline_app_ids(state, &shared)?,
+                    shared,
+                })
+            })
+            .collect()
     }
 
     pub fn upsert(state: &AppState, shared: SharedPrompt) -> Result<(), AppError> {
@@ -392,7 +511,17 @@ impl SharedPromptService {
                 .collect(),
             ..shared
         };
-        let app_ids = match set.0.iter_mut().find(|other| other.id == shared.id) {
+        let token = shared.token();
+        let renamed_token = set
+            .find(&shared.id)
+            .filter(|previous| previous.name != shared.name)
+            .map(SharedPrompt::token);
+        if let Some(renamed_token) = &renamed_token {
+            for app in prompt_apps().filter(|app| is_in_live(app, renamed_token)) {
+                set.project(&app, None)?;
+            }
+        }
+        let mut app_ids = match set.0.iter_mut().find(|other| other.id == shared.id) {
             Some(previous) => {
                 let app_ids = find_changed_app_ids(previous, &shared);
                 *previous = shared;
@@ -405,6 +534,18 @@ impl SharedPromptService {
                 app_ids
             }
         };
+        app_ids.extend(
+            prompt_apps()
+                .filter(|app| is_in_live(app, &token))
+                .map(|app| app.as_str().to_string()),
+        );
+        set.check_apps(&app_ids, None)?;
+        if let Some(renamed_token) = renamed_token {
+            rename_token(state, &renamed_token, &token)?;
+            for written in set.1.values_mut().flatten() {
+                written.own = written.own.replace(&renamed_token, &token);
+            }
+        }
         set.save_and_project(state, &app_ids, None)
     }
 
@@ -414,11 +555,11 @@ impl SharedPromptService {
         let Some(shared) = set.find(id) else {
             return Ok(());
         };
-        if !shared.apps.is_empty() {
+        if !shared.apps.is_empty() || !find_inline_app_ids(state, shared)?.is_empty() {
             return Err(AppError::localized(
                 "prompt.shared.in_use",
-                "共用提示词仍在使用，请先取消勾选所有应用",
-                "This shared prompt is still in use; clear it from every app first",
+                "共用提示词仍在使用，请先取消勾选所有应用，并从各应用的提示词正文里移除",
+                "This shared prompt is still in use; clear it from every app and remove it from their prompt texts first",
             ));
         }
         let block_begin = format!("{SHARED_MARKER}begin {id} ");
@@ -473,6 +614,7 @@ impl SharedPromptService {
         validate_shared_prompt(shared)?;
         let mut app_ids = shared.apps.clone();
         app_ids.push(app.as_str().to_string());
+        set.check_apps(&app_ids, Some((app, id)))?;
         set.save_and_project(state, &app_ids, Some((app, id)))
     }
 
@@ -497,21 +639,37 @@ fn parse_blocks(live: &str) -> Option<Vec<SharedBlock<'_>>> {
             }
         })
         .collect();
-    let is_sound = live.matches(SHARED_MARKER).count() == blocks.len() * 2
+    let marker_count = blocks.len() * 2 + SHARED_OFF.find_iter(live).count();
+    let is_sound = live.matches(SHARED_MARKER).count() == marker_count
         && blocks.iter().all(|block| {
             block.id == block.end_id
-                && blocks
-                    .iter()
-                    .all(|other| other.id != block.id || other.content == block.content)
+                && blocks.iter().all(|other| {
+                    other.id != block.id
+                        || other.content == block.content
+                        || !(other.is_edited() && block.is_edited())
+                })
         });
     is_sound.then_some(blocks)
 }
 
-fn format_block(id: &str, position: SharedPromptPosition, hash: &str, content: &str) -> String {
-    let position = position.as_str();
+fn format_block(id: &str, position: &str, hash: &str, content: &str) -> String {
     format!(
         "{SHARED_MARKER}begin {id} {position} {hash} -->\n{content}\n{SHARED_MARKER}end {id} -->"
     )
+}
+
+fn format_off(id: &str) -> String {
+    format!("{SHARED_MARKER}off {id} -->")
+}
+
+fn strip_comments(text: &str) -> String {
+    SHARED_COMMENT
+        .replace_all(text, "")
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn leading_gap(text: &str) -> usize {
@@ -565,6 +723,49 @@ fn is_in_live(app: &AppType, text: &str) -> bool {
         .is_ok_and(|live| live.contains(text))
 }
 
+fn is_inline_in_live(app: &AppType, shared: &SharedPrompt) -> bool {
+    [
+        format!("{SHARED_MARKER}begin {} {INLINE_POSITION} ", shared.id),
+        format_off(&shared.id),
+        shared.token(),
+    ]
+    .iter()
+    .any(|text| is_in_live(app, text))
+}
+
+fn find_inline_app_ids(state: &AppState, shared: &SharedPrompt) -> Result<Vec<String>, AppError> {
+    let token = shared.token();
+    let mut app_ids = Vec::new();
+    for app in prompt_apps() {
+        let prompts = state.db.get_prompts(&app)?;
+        if prompts
+            .values()
+            .any(|prompt| prompt.content.contains(&token))
+            || is_inline_in_live(&app, shared)
+        {
+            app_ids.push(app.as_str().to_string());
+        }
+    }
+    Ok(app_ids)
+}
+
+fn rename_token(state: &AppState, previous: &str, next: &str) -> Result<(), AppError> {
+    for app in prompt_apps() {
+        for mut prompt in state.db.get_prompts(&app)?.into_values() {
+            if prompt.content.contains(previous) {
+                prompt.content = prompt.content.replace(previous, next);
+                state.db.save_prompt(&app, &prompt)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn edit_of_app<'a>(edit: Option<(&AppType, &'a str)>, app: &AppType) -> Option<&'a str> {
+    edit.filter(|(edited_app, _)| *edited_app == app)
+        .map(|(_, id)| id)
+}
+
 pub(crate) fn read_live(path: &Path) -> Result<String, AppError> {
     match std::fs::read_to_string(path) {
         Ok(live) => Ok(live),
@@ -579,6 +780,20 @@ fn validate_shared_prompt(shared: &SharedPrompt) -> Result<(), AppError> {
             "prompt.shared.blank",
             "共用提示词的名称和正文不能为空",
             "A shared prompt needs a name and text",
+        ));
+    }
+    if shared.name.contains(['{', '}', '\n', '\r']) {
+        return Err(AppError::localized(
+            "prompt.shared.name_invalid",
+            "共用提示词的名称不能包含 { 或 }",
+            "A shared prompt name cannot contain { or }",
+        ));
+    }
+    if SHARED_TOKEN.is_match(&shared.content) {
+        return Err(AppError::localized(
+            "prompt.shared.nested",
+            "共用提示词的正文不能再引用其他共用提示词",
+            "A shared prompt cannot contain another shared prompt",
         ));
     }
     if shared.content.contains(SHARED_MARKER) {
@@ -628,6 +843,10 @@ mod tests {
 
     fn create_state() -> AppState {
         AppState::new(Arc::new(Database::memory().unwrap()))
+    }
+
+    fn create_set(prompts: Vec<SharedPrompt>) -> SharedPromptSet {
+        SharedPromptSet(prompts, HashMap::new())
     }
 
     fn create_shared(id: &str, content: &str, apps: &[AppType]) -> SharedPrompt {
@@ -701,7 +920,7 @@ mod tests {
     #[test]
     fn split_restores_the_exact_prompt_that_was_composed() {
         let app = AppType::Claude;
-        let set = SharedPromptSet(vec![
+        let set = create_set(vec![
             create_shared("end-1", "third", &[AppType::Claude]),
             create_intro("start-1", "first\n\npart", &[AppType::Claude]),
             create_shared("end-2", "fourth", &[AppType::Claude]),
@@ -721,9 +940,229 @@ mod tests {
     }
 
     #[test]
+    fn a_token_moves_the_shared_text_into_the_prompt() {
+        let app = AppType::Claude;
+        let set = create_set(vec![
+            create_shared("a", "alpha", &[AppType::Claude]),
+            create_intro("b", "beta", &[]),
+            create_shared("c", "gamma", &[AppType::Claude]),
+        ]);
+        for own in [
+            "{{shared:a name}}",
+            "{{shared:a name}}\n\nown\n\n{{shared:b name}}\n",
+            "own {{shared:b name}} inside a line {{shared:b name}}",
+        ] {
+            let composed = set.compose_over(&app, own, "").unwrap();
+            assert!(!composed.contains("{{shared:"));
+            assert!(!composed.contains("beta"));
+            assert_eq!(composed.matches("gamma").count(), 1);
+            assert_eq!(set.split(&app, &composed).unwrap().own, own);
+            assert_eq!(
+                composed.matches("alpha").count(),
+                own.matches("a name").count().max(1)
+            );
+            assert_eq!(
+                composed.matches("<!-- cc-switch:shared:off b -->").count(),
+                own.matches("b name").count()
+            );
+        }
+        for own in ["{{shared:unknown}}", "{{shared: a name}}", "{{other}}"] {
+            let composed = set.compose_over(&AppType::Codex, own, "").unwrap();
+            assert_eq!(composed, own);
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn the_tick_decides_and_the_token_only_sets_the_place() {
+        let _home = TestHome::new();
+        let state = create_state();
+        let app = AppType::Codex;
+        let own = "top\n\n{{shared:base name}}\n\nbottom";
+        let ticked = create_shared("base", "base", &[AppType::Codex]);
+        let unticked = create_shared("base", "base", &[]);
+        SharedPromptService::upsert(&state, unticked.clone()).unwrap();
+        save_own(&state, &app, "own", own, true);
+        let off = "top\n\n<!-- cc-switch:shared:off base -->\n\nbottom";
+        assert_eq!(live(&app), off);
+
+        for _ in 0..2 {
+            SharedPromptService::upsert(&state, ticked.clone()).unwrap();
+            assert_eq!(visible(&app), "top\n\nbase\n\nbottom");
+            assert_eq!(own_content(&state, &app, "own"), own);
+            SharedPromptService::upsert(&state, unticked.clone()).unwrap();
+            assert_eq!(live(&app), off);
+            assert_eq!(own_content(&state, &app, "own"), own);
+        }
+
+        let renamed = SharedPrompt {
+            name: "Renamed".to_string(),
+            ..unticked
+        };
+        SharedPromptService::upsert(&state, renamed).unwrap();
+        assert_eq!(live(&app), off);
+        assert_eq!(
+            own_content(&state, &app, "own"),
+            "top\n\n{{shared:Renamed}}\n\nbottom"
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn editing_one_of_two_inline_copies_waits_for_a_decision() {
+        let _home = TestHome::new();
+        let state = create_state();
+        let app = AppType::Claude;
+        SharedPromptService::upsert(&state, create_shared("base", "base", &[AppType::Claude]))
+            .unwrap();
+        let own = "{{shared:base name}}\nmiddle\n{{shared:base name}}";
+        save_own(&state, &app, "own", own, true);
+        edit_live(&app, "\nbase\n", "\nbase edited\n");
+        assert_eq!(visible(&app), "base edited\nmiddle\nbase");
+
+        assert_eq!(own_content(&state, &app, "own"), own);
+        assert_eq!(
+            SharedPromptService::find_issues(&state).unwrap(),
+            [SharedPromptIssue::Edited {
+                app: "claude".to_string(),
+                id: "base".to_string(),
+                name: "base name".to_string(),
+            }]
+        );
+        SharedPromptService::keep_edit(&state, &app, "base").unwrap();
+        assert_eq!(shared_content(&state, "base"), "base edited");
+        assert_eq!(visible(&app), "base edited\nmiddle\nbase edited");
+    }
+
+    #[test]
+    #[serial]
+    fn a_marker_typed_into_the_file_is_renamed_too() {
+        let _home = TestHome::new();
+        let state = create_state();
+        let app = AppType::Claude;
+        save_own(&state, &app, "own", "own", true);
+        for (id, apps, expected) in [
+            ("ticked", vec![AppType::Claude], "own\nbase"),
+            ("unticked", Vec::new(), "own"),
+        ] {
+            let mut base = create_shared(id, "base", &apps);
+            SharedPromptService::upsert(&state, base.clone()).unwrap();
+            std::fs::write(live_path(&app), format!("own\n{{{{shared:{id} name}}}}")).unwrap();
+
+            base.name = format!("Renamed {id}");
+            SharedPromptService::upsert(&state, base.clone()).unwrap();
+            assert_eq!(visible(&app), expected);
+            assert_eq!(
+                own_content(&state, &app, "own"),
+                format!("own\n{{{{shared:Renamed {id}}}}}")
+            );
+            base.apps.clear();
+            SharedPromptService::upsert(&state, base).unwrap();
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn a_marker_in_a_hand_written_file_counts_as_use() {
+        let _home = TestHome::new();
+        let state = create_state();
+        let (claude, codex) = (AppType::Claude, AppType::Codex);
+        write_text_file(&live_path(&claude), "by hand\n{{shared:base name}}").unwrap();
+        SharedPromptService::upsert(&state, create_shared("base", "v1", &[AppType::Codex]))
+            .unwrap();
+        let listed = SharedPromptService::list(&state).unwrap().remove(0);
+        assert_eq!(listed.inline_apps, ["claude"]);
+
+        assert_eq!(visible(&claude), "by hand");
+
+        let unticked = create_shared("base", "v1", &[]);
+        SharedPromptService::upsert(&state, unticked).unwrap();
+        assert_eq!(live(&codex), "");
+        assert!(SharedPromptService::delete(&state, "base").is_err());
+        std::fs::write(live_path(&claude), "by hand").unwrap();
+        SharedPromptService::delete(&state, "base").unwrap();
+    }
+
+    #[test]
+    #[serial]
+    fn an_inline_shared_prompt_follows_edits_and_renames() {
+        let _home = TestHome::new();
+        let state = create_state();
+        let app = AppType::Codex;
+        let own = "top\n\n{{shared:base name}}\n\nbottom";
+        save_own(&state, &app, "own", own, true);
+        save_own(&state, &app, "other", "see {{shared:base name}}", false);
+        assert_eq!(live(&app), own);
+
+        let mut base = create_shared("base", "base v1", &[AppType::Codex]);
+        SharedPromptService::upsert(&state, base.clone()).unwrap();
+        assert_eq!(visible(&app), "top\n\nbase v1\n\nbottom");
+        assert_eq!(own_content(&state, &app, "own"), own);
+        assert_eq!(
+            SharedPromptService::list(&state).unwrap()[0].inline_apps,
+            ["codex"]
+        );
+
+        base.name = "Renamed".to_string();
+        base.content = "base v2".to_string();
+        SharedPromptService::upsert(&state, base.clone()).unwrap();
+        assert_eq!(visible(&app), "top\n\nbase v2\n\nbottom");
+        let prompts = PromptService::get_prompts(&state, app.clone()).unwrap();
+        assert_eq!(
+            prompts["own"].content,
+            "top\n\n{{shared:Renamed}}\n\nbottom"
+        );
+        assert_eq!(prompts["other"].content, "see {{shared:Renamed}}");
+
+        edit_live(&app, "base v2", "base edited");
+        save_own(&state, &app, "own", "no token", true);
+        assert_eq!(visible(&app), "no token\n\nbase edited");
+        assert_eq!(SharedPromptService::find_issues(&state).unwrap().len(), 1);
+        save_own(&state, &app, "own", "top\n{{shared:Renamed}}", true);
+        SharedPromptService::keep_edit(&state, &app, "base").unwrap();
+        assert_eq!(visible(&app), "top\nbase edited");
+        assert_eq!(shared_content(&state, "base"), "base edited");
+
+        base.content = "base edited".to_string();
+        base.apps.clear();
+        SharedPromptService::upsert(&state, base).unwrap();
+        assert_eq!(visible(&app), "top");
+        save_own(&state, &app, "own", "no token", true);
+        assert_eq!(live(&app), "no token");
+        let listed = SharedPromptService::list(&state).unwrap().remove(0);
+        assert_eq!(listed.inline_apps, ["codex"]);
+        assert!(SharedPromptService::delete(&state, "base").is_err());
+        PromptService::delete_prompt(&state, app, "other").unwrap();
+        SharedPromptService::delete(&state, "base").unwrap();
+    }
+
+    #[test]
+    #[serial]
+    fn pi_keeps_a_prompt_with_a_token_active() {
+        let _agent = TestAgentDir::new();
+        let state = create_state();
+        let app = AppType::Pi;
+        let mut base = create_shared("base", "base", &[AppType::Pi]);
+        SharedPromptService::upsert(&state, base.clone()).unwrap();
+        save_own(&state, &app, "own", "{{shared:base name}}\nown", false);
+        PromptService::enable_prompt(&state, app.clone(), "own").unwrap();
+        assert_eq!(visible(&app), "base\nown");
+
+        base.name = "Renamed".to_string();
+        for (apps, expected) in [(vec!["pi".to_string()], "base\nown"), (Vec::new(), "own")] {
+            base.apps = apps;
+            SharedPromptService::upsert(&state, base.clone()).unwrap();
+            assert_eq!(visible(&app), expected);
+            let prompts = PromptService::get_prompts(&state, app.clone()).unwrap();
+            assert!(prompts["own"].enabled);
+            assert_eq!(prompts["own"].content, "{{shared:Renamed}}\nown");
+        }
+    }
+
+    #[test]
     fn split_keeps_text_written_outside_the_blocks() {
         let app = AppType::Claude;
-        let set = SharedPromptSet(vec![
+        let set = create_set(vec![
             create_intro("a", "intro", &[AppType::Claude]),
             create_shared("b", "base", &[AppType::Claude]),
         ]);
@@ -738,9 +1177,9 @@ mod tests {
     #[test]
     fn split_keeps_the_text_of_a_block_this_database_does_not_know() {
         let app = AppType::Claude;
-        let other = SharedPromptSet(vec![create_shared("gone", "keep me", &[AppType::Claude])]);
+        let other = create_set(vec![create_shared("gone", "keep me", &[AppType::Claude])]);
         let composed = other.compose_over(&app, "own", "").unwrap();
-        let known = SharedPromptSet(vec![create_shared("known", "text", &[])]);
+        let known = create_set(vec![create_shared("known", "text", &[])]);
         for set in [SharedPromptSet::default(), known] {
             assert_eq!(set.split(&app, &composed).unwrap().own, "own\n\nkeep me");
         }
@@ -749,7 +1188,7 @@ mod tests {
     #[test]
     fn line_ending_changes_are_not_edits() {
         let app = AppType::Claude;
-        let set = SharedPromptSet(vec![
+        let set = create_set(vec![
             create_intro("a", "one\ntwo", &[AppType::Claude]),
             create_shared("b", "three", &[AppType::Claude]),
         ]);
@@ -762,7 +1201,7 @@ mod tests {
     #[test]
     fn damaged_markers_are_refused() {
         let app = AppType::Claude;
-        let set = SharedPromptSet(vec![
+        let set = create_set(vec![
             create_shared("a", "one", &[AppType::Claude]),
             create_shared("b", "two", &[AppType::Claude]),
         ]);
@@ -776,7 +1215,10 @@ mod tests {
             composed.replace(end_a, "a note"),
             composed.replace(begin_a, ""),
             composed.replace(end_a, "<!-- cc-switch:shared:end b -->"),
-            format!("{composed}\n\n{begin_a}\nother text\n{end_a}"),
+            format!(
+                "{}\n\n{begin_a}\nother edit\n{end_a}",
+                composed.replace("\none\n", "\none edit\n")
+            ),
         ] {
             assert!(set.split(&app, &damaged).is_err());
             assert!(set.compose_over(&app, "own", &damaged).is_err());
@@ -903,7 +1345,7 @@ mod tests {
 
         let restored = create_prompt("own", "restored text", true);
         state.db.save_prompt(&app, &restored).unwrap();
-        SharedPromptSet(vec![create_shared("base", "base", &[])])
+        create_set(vec![create_shared("base", "base", &[])])
             .save(&state.db)
             .unwrap();
         PromptService::sync_to_live(&state, app.clone()).unwrap();
@@ -972,6 +1414,133 @@ mod tests {
 
     #[test]
     #[serial]
+    fn a_file_that_only_lost_its_markers_gets_them_back() {
+        let app = AppType::Claude;
+        let base = create_shared("base", "base v1", &[AppType::Claude]);
+        let changed = create_shared("base", "base v2", &[AppType::Claude]);
+        let unticked = create_shared("base", "base v2", &[]);
+        for (own, own_after_change) in [
+            ("own", "own\n\nbase v2"),
+            ("top\n{{shared:base name}}\nend", "top\nbase v2\nend"),
+            ("{{shared:base name}}\nend", "base v2\nend"),
+            ("top\n{{shared:base name}}", "top\nbase v2"),
+            (
+                "{{shared:base name}}\n{{shared:base name}}",
+                "base v2\nbase v2",
+            ),
+            (
+                "base v1\nmid\n{{shared:base name}}",
+                "base v1\nmid\nbase v2",
+            ),
+        ] {
+            let _home = TestHome::new();
+            let state = create_state();
+            SharedPromptService::upsert(&state, base.clone()).unwrap();
+            save_own(&state, &app, "own", own, true);
+
+            for stripped in [visible(&app), format!("\r\n{}\r\n\r\n", visible(&app))] {
+                std::fs::write(live_path(&app), stripped).unwrap();
+                assert_eq!(own_content(&state, &app, "own"), own);
+            }
+            SharedPromptService::upsert(&state, changed.clone()).unwrap();
+            assert_eq!(visible(&app), own_after_change);
+            assert_eq!(own_content(&state, &app, "own"), own);
+
+            std::fs::write(live_path(&app), visible(&app)).unwrap();
+            SharedPromptService::upsert(&state, unticked.clone()).unwrap();
+            assert!(!live(&app).contains("base v2"));
+            assert_eq!(own_content(&state, &app, "own"), own);
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn deleting_a_block_by_hand_leaves_the_same_text_elsewhere() {
+        let _home = TestHome::new();
+        let state = create_state();
+        let app = AppType::Claude;
+        let base = create_shared("base", "base", &[AppType::Claude]);
+        SharedPromptService::upsert(&state, base).unwrap();
+        save_own(
+            &state,
+            &app,
+            "own",
+            "base\n\nmid\n\n{{shared:base name}}",
+            true,
+        );
+        std::fs::write(live_path(&app), "base\n\nmid").unwrap();
+        assert_eq!(own_content(&state, &app, "own"), "base\n\nmid");
+        SharedPromptService::upsert(&state, create_shared("base", "base", &[])).unwrap();
+        assert_eq!(live(&app), "base\n\nmid");
+    }
+
+    #[test]
+    #[serial]
+    fn keeping_an_edit_reaches_an_app_that_lost_its_markers() {
+        let _home = TestHome::new();
+        let state = create_state();
+        let (claude, codex) = (AppType::Claude, AppType::Codex);
+        let base = create_shared("base", "base v1", &[claude.clone(), codex.clone()]);
+        SharedPromptService::upsert(&state, base).unwrap();
+        save_own(&state, &codex, "own", "own", true);
+        std::fs::write(live_path(&codex), visible(&codex)).unwrap();
+        edit_live(&claude, "base v1", "base v2");
+        SharedPromptService::keep_edit(&state, &claude, "base").unwrap();
+        assert_eq!(visible(&claude), "base v2");
+        assert_eq!(visible(&codex), "own\n\nbase v2");
+    }
+
+    #[test]
+    #[serial]
+    fn pi_keeps_its_prompt_active_when_the_markers_are_gone() {
+        let _agent = TestAgentDir::new();
+        let state = create_state();
+        let app = AppType::Pi;
+        SharedPromptService::upsert(&state, create_shared("base", "base", &[AppType::Pi])).unwrap();
+        save_own(&state, &app, "own", "own", false);
+        save_own(&state, &app, "other", "see {{shared:base name}}", false);
+        PromptService::enable_prompt(&state, app.clone(), "own").unwrap();
+        std::fs::write(live_path(&app), visible(&app)).unwrap();
+        assert!(PromptService::get_prompts(&state, app.clone()).unwrap()["own"].enabled);
+
+        PromptService::enable_prompt(&state, app.clone(), "own").unwrap();
+        save_own(&state, &app, "alike", "own\n\n{{shared:base name}}", false);
+        std::fs::write(live_path(&app), visible(&app)).unwrap();
+        assert!(PromptService::get_prompts(&state, app).unwrap()["own"].enabled);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[serial]
+    fn a_tick_that_could_not_be_written_is_taken_back() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _home = TestHome::new();
+        let state = create_state();
+        let app = AppType::Claude;
+        let own = "own\n\nbase";
+        save_own(&state, &app, "own", own, true);
+        let folder = live_path(&app).parent().unwrap().to_path_buf();
+        let set_mode = |mode| {
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+
+        set_mode(0o555);
+        let ticked = create_shared("base", "base", &[AppType::Claude]);
+        let failed = SharedPromptService::upsert(&state, ticked.clone());
+        set_mode(0o755);
+        assert!(failed.is_err());
+        let listed = SharedPromptService::list(&state).unwrap().remove(0);
+        assert!(listed.shared.apps.is_empty());
+        assert_eq!(own_content(&state, &app, "own"), own);
+
+        SharedPromptService::upsert(&state, ticked).unwrap();
+        SharedPromptService::upsert(&state, create_shared("base", "base", &[])).unwrap();
+        assert_eq!(live(&app), own);
+    }
+
+    #[test]
+    #[serial]
     fn a_final_newline_from_an_editor_does_not_grow_the_prompt() {
         let _home = TestHome::new();
         let state = create_state();
@@ -1025,7 +1594,7 @@ mod tests {
         let ids: Vec<String> = SharedPromptService::list(&state)
             .unwrap()
             .into_iter()
-            .map(|shared| shared.id)
+            .map(|entry| entry.shared.id)
             .collect();
         assert_eq!(ids, ["shared-1", "shared-2"]);
     }
@@ -1063,7 +1632,7 @@ mod tests {
 
     #[test]
     fn a_prompt_that_contains_markers_is_refused() {
-        let set = SharedPromptSet(vec![create_shared("a", "alpha", &[AppType::Claude])]);
+        let set = create_set(vec![create_shared("a", "alpha", &[AppType::Claude])]);
         let own = set.compose_over(&AppType::Claude, "own", "").unwrap();
         assert!(set.compose_over(&AppType::Claude, &own, "").is_err());
     }
@@ -1283,7 +1852,7 @@ mod tests {
         state.db.save_prompt(&AppType::Claude, &own).unwrap();
         write_text_file(&live_path(&AppType::Codex), "local codex").unwrap();
         let apps = [AppType::Claude, AppType::Codex, AppType::Pi];
-        SharedPromptSet(vec![create_shared("base", "restored", &apps)])
+        create_set(vec![create_shared("base", "restored", &apps)])
             .save(&state.db)
             .unwrap();
 
@@ -1362,8 +1931,19 @@ mod tests {
             ..create_shared("other", "text", &[])
         };
         assert!(SharedPromptService::upsert(&state, same_name).is_err());
-        for content in ["  ", "<!-- cc-switch:shared:end base -->"] {
+        for content in [
+            "  ",
+            "<!-- cc-switch:shared:end base -->",
+            "{{shared:base name}}",
+        ] {
             let invalid = create_shared("other", content, &[]);
+            assert!(SharedPromptService::upsert(&state, invalid).is_err());
+        }
+        for name in ["", "a}b", "a\nb"] {
+            let invalid = SharedPrompt {
+                name: name.to_string(),
+                ..create_shared("other", "text", &[])
+            };
             assert!(SharedPromptService::upsert(&state, invalid).is_err());
         }
 

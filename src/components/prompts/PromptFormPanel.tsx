@@ -243,7 +243,8 @@ const PromptFormPanel: React.FC<PromptFormPanelProps> = ({
             </label>
             <SharedPromptHint
               appId={appId}
-              position="start"
+              kind="start"
+              content={content}
               sharedPrompts={sharedPrompts}
             />
             <textarea
@@ -272,11 +273,15 @@ const PromptFormPanel: React.FC<PromptFormPanelProps> = ({
                 "min-h-[180px] flex-1 resize-none px-3 py-2.5 font-mono text-caption leading-[18px]",
               )}
             />
-            <SharedPromptHint
-              appId={appId}
-              position="end"
-              sharedPrompts={sharedPrompts}
-            />
+            {(["inline", "end", "off", "unknown"] as const).map((kind) => (
+              <SharedPromptHint
+                key={kind}
+                appId={appId}
+                kind={kind}
+                content={content}
+                sharedPrompts={sharedPrompts}
+              />
+            ))}
             <div className="flex items-start gap-3">
               {showBodyError ? (
                 <FieldError id={bodyHintId}>{bodyError}</FieldError>

@@ -12,7 +12,9 @@ use crate::services::pi_prompt_files::{
     PiPromptTemplateService,
 };
 use crate::services::prompt::PromptService;
-use crate::services::shared_prompt::{SharedPrompt, SharedPromptIssue, SharedPromptService};
+use crate::services::shared_prompt::{
+    SharedPrompt, SharedPromptEntry, SharedPromptIssue, SharedPromptService,
+};
 use crate::store::AppState;
 
 #[tauri::command]
@@ -74,7 +76,9 @@ pub async fn get_current_prompt_file_content(
 }
 
 #[tauri::command]
-pub async fn get_shared_prompts(state: State<'_, AppState>) -> Result<Vec<SharedPrompt>, AppError> {
+pub async fn get_shared_prompts(
+    state: State<'_, AppState>,
+) -> Result<Vec<SharedPromptEntry>, AppError> {
     SharedPromptService::list(&state)
 }
 
