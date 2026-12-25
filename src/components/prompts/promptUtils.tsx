@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { toast } from "@/lib/toast";
+import { copyText as copyToClipboard } from "@/lib/clipboard";
 import type { AppId } from "@/lib/api";
 import { extractErrorMessage } from "@/utils/errorUtils";
 
@@ -21,6 +22,11 @@ const PROMPT_FILE_NAME: Partial<Record<AppId, string>> = {
   hermes: "SOUL.md",
   pi: "AGENTS.md",
   mcode: "AGENTS.md",
+  kimi: "AGENTS.md",
+  omp: "AGENTS.md",
+  copilot: "copilot-instructions.md",
+  workbuddy: "MEMORY.md",
+  codebuddy: "CODEBUDDY.md",
 };
 
 export function promptFileName(app: AppId): string {
@@ -110,7 +116,7 @@ export function renderSegs(text: string): ReactNode {
 
 export async function copyText(text: string): Promise<boolean> {
   try {
-    await navigator.clipboard.writeText(text);
+    await copyToClipboard(text);
     return true;
   } catch {
     return false;

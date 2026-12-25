@@ -3,6 +3,7 @@ import {
   type ModelsDevModel,
   type ModelsDevResponse,
 } from "./modelsDev";
+import type { ModelInfoDevCatalog, ModelInfoDevModel } from "./modelInfoDev";
 
 /**
  * 一个模型的已知参数，供表单在用户从拉取列表里选中模型时补全空着的字段。
@@ -36,8 +37,8 @@ export interface KnownModelMetadata {
   };
 }
 
-/** 参数来自哪里：同地址预设，还是 models.dev。补全提示里告诉用户。 */
-export type ModelMetadataSource = "preset" | "models-dev";
+/** 参数来自哪里：同地址预设，或当前选定的目录数据源（models.dev / modelinfo.dev）。 */
+export type ModelMetadataSource = "preset" | "models-dev" | "modelinfo-dev";
 
 export interface ResolvedModelMetadata extends KnownModelMetadata {
   /** 实际贡献了字段的来源，按优先级排序。 */
@@ -52,9 +53,10 @@ export interface PresetModelSource {
 
 /**
  * GPT 模型的窗口上限：Codex 官方目录给 GPT-5.5 以后各款的默认窗口。OpenAI API
- * 写的是 1.05M，但很多中转站的 GPT 是从 ChatGPT 订阅分发的，按订阅的窗口卡；
- * 只看地址分不出是哪种。窗口写大了客户端不压缩，直到上游拒收、这一轮失败；
- * 写小只是提前压缩，所以一律按订阅的窗口封顶。预设里的 GPT 窗口同样遵守。
+ * 写的是 1.05M，但很多中转站的 GPT 是从 ChatGPT 订阅分发的，按订阅的窗口卡。
+ * 窗口写大了客户端不压缩，直到上游拒收、这一轮失败；写小只是提前压缩。所以
+ * 认不出地址、只能借原厂条目的窗口时按订阅的窗口封顶；同地址预设和 models.dev
+ * 按地址认出的那家照用它们自己的值，用户手填的不经过这里。
  */
 export const GPT_CONTEXT_WINDOW_CAP = 272_000;
 
@@ -75,6 +77,16 @@ export function capGptContextWindow(
 
 const VERSION_SEGMENT = /^v\d+(?:(?:alpha|beta)\d*)?$/;
 const REQUEST_SEGMENTS = new Set(["responses", "messages"]);
+
+/**
+ * 同一个接口的新旧地址（归一后的写法）。OpenCode 的 Zen / Go 在 models.dev
+ * 里改成了 `/inference/...`（2026-10），以前保存的卡片仍是 `/zen/...`，两者
+ * 都能用、计费相同。
+ */
+const ENDPOINT_ALIASES: Record<string, string> = {
+  "opencode.ai/zen": "opencode.ai/inference/openai",
+  "opencode.ai/zen/go": "opencode.ai/inference/go/openai",
+};
 
 /**
  * 把地址归一成「域名 + 路径」，去掉末尾的版本号（`v1`、`v4`、`v1beta`）和请求
@@ -108,7 +120,8 @@ function endpointKey(url: string): string | null {
       break;
     }
   }
-  return [parsed.hostname.toLowerCase(), ...segments].join("/");
+  const key = [parsed.hostname.toLowerCase(), ...segments].join("/");
+  return ENDPOINT_ALIASES[key] ?? key;
 }
 
 /** 挑出与地址是同一个接口的候选，保持原有顺序。 */
@@ -202,6 +215,121 @@ function indexModelsDev(data: ModelsDevResponse): ModelsDevIndex {
   return index;
 }
 
+interface ModelInfoDevIndex {
+  byId: Map<string, ModelInfoDevModel>;
+  byLowerId: Map<string, ModelInfoDevModel>;
+  byNormalizedId: Map<string, ModelInfoDevModel[]>;
+}
+
+const modelInfoIndexCache = new WeakMap<
+  ModelInfoDevCatalog,
+  ModelInfoDevIndex
+>();
+
+function isActiveModelInfo(model: ModelInfoDevModel): boolean {
+  const status = model.info?.status?.toLowerCase();
+  return status !== "deprecated" && status !== "retired";
+}
+
+function indexModelInfoDev(catalog: ModelInfoDevCatalog): ModelInfoDevIndex {
+  const cached = modelInfoIndexCache.get(catalog);
+  if (cached) return cached;
+
+  const byId = new Map<string, ModelInfoDevModel>();
+  const byLowerId = new Map<string, ModelInfoDevModel>();
+  const byNormalizedId = new Map<string, ModelInfoDevModel[]>();
+
+  for (const model of catalog.models) {
+    if (!model || typeof model.id !== "string" || !model.id) continue;
+    const existing = byId.get(model.id);
+    if (
+      !existing ||
+      (!isActiveModelInfo(existing) && isActiveModelInfo(model))
+    ) {
+      byId.set(model.id, model);
+    }
+    const lower = model.id.toLowerCase();
+    const existingLower = byLowerId.get(lower);
+    if (
+      !existingLower ||
+      (!isActiveModelInfo(existingLower) && isActiveModelInfo(model))
+    ) {
+      byLowerId.set(lower, model);
+    }
+    const normalized = normalizeModelsDevModelId(model.id);
+    if (normalized) {
+      const list = byNormalizedId.get(normalized) ?? [];
+      list.push(model);
+      byNormalizedId.set(normalized, list);
+    }
+  }
+
+  const index = { byId, byLowerId, byNormalizedId };
+  modelInfoIndexCache.set(catalog, index);
+  return index;
+}
+
+function findInModelInfoDev(
+  index: ModelInfoDevIndex,
+  modelId: string,
+): ModelInfoDevModel | undefined {
+  const exact = index.byId.get(modelId);
+  if (exact) return exact;
+  const lower = index.byLowerId.get(modelId.toLowerCase());
+  if (lower) return lower;
+  const normalized = normalizeModelsDevModelId(modelId);
+  const candidates = index.byNormalizedId.get(normalized);
+  if (!candidates?.length) return undefined;
+  return candidates.find(isActiveModelInfo) ?? candidates[0];
+}
+
+const MODELINFO_STANDARD_MODALITIES = new Set([
+  "text",
+  "image",
+  "audio",
+  "video",
+  "pdf",
+]);
+
+function normalizeModelInfoModalities(value: unknown): string[] | undefined {
+  const list = stringList(value);
+  if (!list) return undefined;
+  const normalized = [
+    ...new Set(
+      list
+        .map((item) => (item === "document" ? "pdf" : item))
+        .filter((item) => MODELINFO_STANDARD_MODALITIES.has(item)),
+    ),
+  ];
+  return normalized.length > 0 ? normalized : undefined;
+}
+
+function metadataFromModelInfoDev(
+  model: ModelInfoDevModel,
+  baseUrl: string,
+): KnownModelMetadata {
+  let contextWindow =
+    positiveInteger(model.limits?.context) ??
+    positiveInteger(model.limits?.input);
+  if (
+    contextWindow !== undefined &&
+    endpointKey(baseUrl) !== "api.openai.com"
+  ) {
+    contextWindow = capGptContextWindow(model.id, contextWindow);
+  }
+  return {
+    contextWindow,
+    maxOutputTokens: positiveInteger(model.limits?.output),
+    reasoning:
+      typeof model.reasoning?.supported === "boolean"
+        ? model.reasoning.supported
+        : undefined,
+    reasoningEfforts: stringList(model.reasoning?.efforts),
+    inputModalities: normalizeModelInfoModalities(model.modalities?.input),
+    outputModalities: normalizeModelInfoModalities(model.modalities?.output),
+  };
+}
+
 /** 正整数（接受数字字符串，表单里的窗口常存成字符串）；其余返回 undefined。 */
 export function positiveInteger(value: unknown): number | undefined {
   const parsed =
@@ -276,11 +404,14 @@ function findByProvider(
 }
 
 /**
- * 原厂兜底：同名条目指向的原厂条目；没有条目指向时，才用原厂自己名下的同名
- * 条目。指向不止一家原厂时说不清是哪个模型，放弃。
+ * 原厂兜底：同名条目指向的原厂条目；指向都落空（没写，或原厂名下没有这一条）
+ * 时，才用原厂自己名下的同名条目。指向不止一家原厂时说不清是哪个模型，放弃。
  *
  * 「原厂名下」只是退路：原厂也会托管别家的模型（NVIDIA 名下有
  * `minimaxai/minimax-m2.7`），和指向结果并列就会被当成第二家原厂。
+ * 自己指向别家的条目也不算自有：指向的条目缺失时（models.dev 的 deepseek 名下
+ * 没有 `deepseek-v4.1-flash-1017`），thinkingmachines 名下指回 deepseek 的 LoRA
+ * 微调条目只收文字、窗口 262144，不能冒充原厂资料（#8765）。
  */
 function findByVendor(
   index: ModelsDevIndex,
@@ -301,6 +432,7 @@ function findByVendor(
         pointed.set(canonical, vendorModel);
         continue;
       }
+      if (vendorId !== providerId) continue;
     }
     if (index.vendors.has(providerId)) {
       owned.set(`${providerId}/${model.id ?? normalized}`, model);
@@ -334,11 +466,10 @@ function fieldCount(metadata: KnownModelMetadata): number {
  * 查一个模型的已知参数。逐字段按优先级取值：
  * 1. 同地址预设里手工核实过的那一行（同一个模型各家部署的窗口差很多，
  *    比如 glm-5.2 从 200K 到 1M 都有，预设写的就是这一家的真实值）；
- * 2. models.dev 里按地址认出的同一家供应商；
- * 3. models.dev 里的原厂条目（不带价格：转售价不等于原厂价；思考档位照用，
- *    中转站绝大多数与原厂一致），
- *    认出了供应商也照样用它补供应商条目里没写的字段。
- * GPT 模型的窗口不论来源都按 {@link GPT_CONTEXT_WINDOW_CAP} 封顶。
+ * 2. 选定的外部目录（models.dev 或 modelinfo.dev，严格二选一）：
+ *    - models.dev：先按地址认出的同一家供应商，再回落原厂条目（不带价格）；
+ *    - modelinfo.dev：按模型 ID 查厂商条目（不带价格）。
+ * GPT 模型的窗口在非官方直连或原厂兜底时按 {@link GPT_CONTEXT_WINDOW_CAP} 封顶。
  * 都查不到返回 null。
  */
 export function resolveModelMetadata(
@@ -347,6 +478,7 @@ export function resolveModelMetadata(
     baseUrl: string;
     presets?: readonly PresetModelSource[];
     modelsDev?: ModelsDevResponse;
+    modelInfoDev?: ModelInfoDevCatalog;
   },
 ): ResolvedModelMetadata | null {
   const id = modelId.trim();
@@ -382,13 +514,20 @@ export function resolveModelMetadata(
     }
     const vendorModel = findByVendor(index, id);
     if (vendorModel) {
-      add("models-dev", metadataFromModelsDev(vendorModel, false));
+      const vendor = metadataFromModelsDev(vendorModel, false);
+      if (vendor.contextWindow !== undefined) {
+        vendor.contextWindow = capGptContextWindow(id, vendor.contextWindow);
+      }
+      add("models-dev", vendor);
+    }
+  } else if (options.modelInfoDev) {
+    const index = indexModelInfoDev(options.modelInfoDev);
+    const model = findInModelInfoDev(index, id);
+    if (model) {
+      add("modelinfo-dev", metadataFromModelInfoDev(model, options.baseUrl));
     }
   }
 
   if (sources.length === 0) return null;
-  if (metadata.contextWindow !== undefined) {
-    metadata.contextWindow = capGptContextWindow(id, metadata.contextWindow);
-  }
   return { ...metadata, sources };
 }

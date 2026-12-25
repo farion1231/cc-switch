@@ -9,25 +9,32 @@
 //! 2. 本机 Codex 自带的列表（`codex debug models --bundled`）：和账号无关，可能缺账号专属
 //!    的模型。
 //!
-//! 不用 `~/.codex/models_cache.json`：它是哪个账号、哪个版本写的，CC Switch 证明不了。
+//! 不用 `~/.codex/models_cache.json` 里的模型：它是哪个账号写的，CC Switch 证明不了。只取
+//! 它记下的 `client_version`，当作「最近跑过的 Codex 是哪个版本」。
 //!
-//! 服务端按 `client_version` 裁剪列表，版本取本机在用的 Codex 里最新的那个（见
-//! [`newest_codex_version`]）。一个来源里没有一条能在模型选择器里选的模型（`visibility`
+//! 服务端按 `client_version` 裁剪列表（报旧了拉不到新模型，GPT-6.2 就是），版本取本机在用的
+//! Codex 里最新的那个（见 [`newest_codex_version`]）。一个来源里没有一条能在模型选择器里选的模型（`visibility`
 //! 都不是 `list`）就不算合格：照写的话官方模型全被藏起来，选择器里只剩第三方的（#8014）。
 //!
 //! 凭据取自操作之后 Codex 实际会用的登录（目标登录，见 `codex_direct`）。托管账号的
 //! token 归 CC Switch 管，照常取；其余登录只读、绝不刷新：refresh token 会轮换，CC Switch
-//! 刷新了，Codex 手里那份就作废，用户会被登出。token 过期或被拒时退回自带列表，等 Codex
-//! 自己刷新。
+//! 刷新了，Codex 手里那份就作废，用户会被登出。token 过期时不联网：同一身份、同一版本
+//! 缓存过的列表照用（能不能用只看身份和版本，见下），没有才退回自带列表，等 Codex 自己
+//! 刷新；token 被拒时同样退回自带列表。
 //!
 //! 缓存分两个问题：**能不能用**看身份和本机 Codex 版本；**新不新**看 `fetched_at` 是否在
-//! 6 小时内。切换时能用而过期的条目先照用，同时在后台刷新，不在切换锁里等网络；后台另有
+//! 1 小时内。切换时能用而过期的条目先照用，同时在后台刷新，不在切换锁里等网络；后台另有
 //! 启动时和每 15 分钟一次的检查（`controller::check_codex_official_models`）。
 //!
 //! 刷新存进了变化的列表之后，客户端文件要按它重写。重写可能失败（登录恰好变了、
 //! `config.toml` 暂时解析不了），而缓存这时已经是新的，之后的刷新只会得到 304 或同样的
 //! 列表。所以「客户端落后于缓存」单独记一个标记，重写成功才清掉，每个检查点都看它。
+//!
+//! 第三方卡片里的 GPT 行也按本机 Codex 自带的列表写，Codex 升级后同样会过期：启动后、
+//! 在应用页升级 Codex 后重读自带列表（[`reload_bundled`]），变了就立同一个标记，直连时只重写
+//! 目录文件（#10608）。不定时重读：每次都要起一个 Codex 子进程，而列表只随 Codex 升级变。
 
+use crate::sync_utils::MutexExt;
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -39,8 +46,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::codex_config::{
-    extract_codex_auth_user_identity, get_codex_config_dir, load_codex_bundled_models,
-    normalize_codex_native_rows, read_codex_config_text, CodexBundledModelsError,
+    codex_bundled_models_loaded, codex_desktop_cli_versions, extract_codex_auth_user_identity,
+    get_codex_config_dir, load_codex_bundled_models, normalize_codex_native_rows,
+    read_codex_config_text, replace_codex_bundled_models, CodexBundledModelsError,
 };
 use crate::codex_state_db::{codex_state_db_is_lockable, codex_state_db_paths};
 use crate::database::Database;
@@ -50,8 +58,10 @@ use crate::services::subscription::{
 };
 
 pub(crate) const CACHE_FILENAME: &str = "codex-official-models.json";
-/// 离 `fetched_at` 不到这么久算新的。目录只在 Codex 启动时读，刷新得再勤也要重启才看得到。
-const FRESH_FOR: Duration = Duration::from_secs(6 * 60 * 60);
+/// 离 `fetched_at` 不到这么久算新的。目录只在 Codex 启动时读，刷新得再勤也要重启才看得到；
+/// 但新模型分批开放时，过期之前拉到的列表一直缺它，用户只能关掉聚合才看得到（GPT-6.2）。
+/// 刷新带 `If-None-Match`，没变时服务端只回 304，短一点代价很小。
+const FRESH_FOR: Duration = Duration::from_secs(60 * 60);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 /// 后台检查的间隔（只读缓存文件；过期了才联网）。
@@ -68,32 +78,53 @@ pub(crate) struct OfficialLogin {
     pub identity: String,
     access_token: String,
     account_id: String,
+    /// access token 已过期：只能用这个身份缓存过的列表，不拿它联网（#10522）。
+    stale: bool,
 }
 
 impl OfficialLogin {
     /// 从登录 JSON 取：要有有效的 access token、工作区 ID 和稳定的用户身份。取不到稳定
     /// 用户身份（没有 id_token，或里面没有 `sub`）时不拉取，和 Codex「身份不可用就不复用
     /// 缓存」同一取向。
+    ///
+    /// access token 已过期但身份齐全时也返回，标记为过期（[`Self::is_stale`]）：缓存按身份
+    /// 分条，过期的登录照样认得出是谁，只是不能拿它联网。身份不齐时仍是 `LoginStale`。
     pub fn of(auth: &Value) -> Result<Self, OfficialSkip> {
         let (access_token, account_id, status, _) = parse_codex_credentials_json(&auth.to_string());
-        match status {
-            CredentialStatus::Valid => {}
-            CredentialStatus::Expired => return Err(OfficialSkip::LoginStale),
+        let stale = match status {
+            CredentialStatus::Valid => false,
+            CredentialStatus::Expired => true,
             _ => return Err(OfficialSkip::NoLogin),
-        }
+        };
+        let incomplete = if stale {
+            OfficialSkip::LoginStale
+        } else {
+            OfficialSkip::LoginIncomplete
+        };
         let access_token = access_token
             .filter(|token| !token.trim().is_empty())
-            .ok_or(OfficialSkip::NoLogin)?;
+            .ok_or(if stale {
+                OfficialSkip::LoginStale
+            } else {
+                OfficialSkip::NoLogin
+            })?;
         let account_id = account_id
             .map(|id| id.trim().to_string())
             .filter(|id| !id.is_empty())
-            .ok_or(OfficialSkip::LoginIncomplete)?;
-        let user = extract_codex_auth_user_identity(auth).ok_or(OfficialSkip::LoginIncomplete)?;
+            .ok_or(incomplete)?;
+        let user = extract_codex_auth_user_identity(auth).ok_or(incomplete)?;
         Ok(Self {
             identity: format!("{account_id}|{user}"),
             access_token,
             account_id,
+            stale,
         })
+    }
+
+    /// access token 已过期：不联网，只用缓存。
+    #[cfg(test)]
+    pub fn is_stale(&self) -> bool {
+        self.stale
     }
 }
 
@@ -127,7 +158,11 @@ impl Env {
             codex_version: Box::new(|| {
                 newest_codex_version(
                     crate::commands::local_tool_version("codex"),
-                    recent_thread_versions(),
+                    recent_thread_versions()
+                        .into_iter()
+                        .chain(codex_desktop_cli_versions())
+                        .chain(models_cache_client_version())
+                        .collect(),
                 )
             }),
             fetch: Box::new(fetch_models),
@@ -157,33 +192,25 @@ fn env_slot() -> &'static Mutex<Option<Arc<Env>>> {
 }
 
 fn env() -> Arc<Env> {
-    let mut slot = env_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut slot = env_slot().lock_recover();
     slot.get_or_insert_with(|| Arc::new(Env::real())).clone()
 }
 
 #[cfg(test)]
 pub(crate) fn set_test_env(env: Env) {
-    *env_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(env));
+    *env_slot().lock_recover() = Some(Arc::new(env));
 }
 
 #[cfg(test)]
 pub(crate) fn reset_test_env() {
-    *env_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *env_slot().lock_recover() = None;
     CLIENT_BEHIND.store(false, Ordering::SeqCst);
-    *last_source_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *last_source_slot().lock_recover() = None;
 }
 
 /// 服务端按版本过滤列表：报低了少模型（`0.60.0` 返回 0 条），报高了会列出本机驱动不了的
 /// 模型。拿不到版本就不请求，不编一个默认值。
-fn usable_version(version: &str) -> bool {
+pub(crate) fn usable_version(version: &str) -> bool {
     let version = version.trim();
     let core = version.split(['-', '+']).next().unwrap_or_default();
     !core.is_empty()
@@ -194,14 +221,15 @@ fn usable_version(version: &str) -> bool {
         && core.split('.').any(|part| part.bytes().any(|b| b != b'0'))
 }
 
-/// 本机在用的 Codex 里最新的版本：PATH 上的 `codex`，和 Codex 最近创建的线程记下的版本
-/// （每个线程带创建它的客户端的 `cli_version`）。桌面版、编辑器插件自带的 Codex 不在 PATH
-/// 上，只装桌面版的人 PATH 上又常留着早年装的旧 CLI：只看它，`0.140` 及更早拉到的官方
-/// 模型全是隐藏的。目录是各个客户端共用的，按最新的拉；更旧的客户端读到驱动不了的模型时
-/// 该升级。
-fn newest_codex_version(path: Option<String>, threads: Vec<String>) -> Option<String> {
+/// 本机在用的 Codex 里最新的版本：PATH 上的 `codex`，加上别处记下的版本——Codex 最近创建的
+/// 线程（每个线程带创建它的客户端的 `cli_version`）、桌面版自带的 CLI、Codex 自己的模型缓存。
+/// 桌面版、编辑器插件自带的 Codex 不在 PATH 上，只装桌面版的人 PATH 上又常留着早年装的旧
+/// CLI：只看它，`0.140` 及更早拉到的官方模型全是隐藏的。线程要等用新版本建了对话才有，
+/// 桌面版刚自动更新时只有它自带的 CLI 是新的。目录是各个客户端共用的，按最新的拉；更旧的
+/// 客户端读到驱动不了的模型时该升级。
+fn newest_codex_version(path: Option<String>, others: Vec<String>) -> Option<String> {
     path.into_iter()
-        .chain(threads)
+        .chain(others)
         .map(|version| version.trim().to_string())
         .filter(|version| usable_version(version))
         .max_by(|a, b| compare_versions(a, b))
@@ -209,7 +237,7 @@ fn newest_codex_version(path: Option<String>, threads: Vec<String>) -> Option<St
 
 /// 按 semver 比较 Codex 版本：先比数字段，同一版本的预发布（`-alpha.2`）比正式版旧，
 /// 预发布之间逐段比（数字段按数值）。`+` 之后的构建信息不参与比较。
-fn compare_versions(a: &str, b: &str) -> CmpOrdering {
+pub(crate) fn compare_versions(a: &str, b: &str) -> CmpOrdering {
     fn split(version: &str) -> (Vec<u64>, Option<&str>) {
         let version = version.split('+').next().unwrap_or_default();
         let (core, pre) = match version.split_once('-') {
@@ -252,6 +280,17 @@ fn compare_versions(a: &str, b: &str) -> CmpOrdering {
         (Some(_), None) => CmpOrdering::Less,
         (Some(a), Some(b)) => compare_pre(a, b),
     })
+}
+
+/// Codex 自己的模型缓存记下的客户端版本：最近一次不带目录启动的 Codex 写的。聚合模式下
+/// Codex 读目录、不碰这个缓存，它停在进入聚合之前；关掉聚合跑过一次新版本之后再打开，就靠它。
+fn models_cache_client_version() -> Option<String> {
+    #[derive(Deserialize)]
+    struct Head {
+        client_version: Option<String>,
+    }
+    let bytes = std::fs::read(get_codex_config_dir().join("models_cache.json")).ok()?;
+    serde_json::from_slice::<Head>(&bytes).ok()?.client_version
 }
 
 /// Codex 最近创建的线程记下的客户端版本（各个 state DB 合起来）。读不了就是空的。
@@ -319,7 +358,12 @@ fn fetch_models(login: &OfficialLogin, version: &str, etag: Option<&str>) -> Fet
             }
             let response = match request.send().await {
                 Ok(response) => response,
-                Err(error) => return Fetch::Failed(format!("网络错误: {error}")),
+                Err(error) => {
+                    return Fetch::Failed(format!(
+                        "网络错误: {}",
+                        crate::proxy::error::describe_reqwest_error(error)
+                    ))
+                }
             };
             // 被重定向到别处（登录页之类）不算数。
             if response.url().host_str() != Some("chatgpt.com") {
@@ -340,7 +384,14 @@ fn fetch_models(login: &OfficialLogin, version: &str, etag: Option<&str>) -> Fet
             let bytes = match response.bytes().await {
                 Ok(bytes) if bytes.len() <= MAX_BODY_BYTES => bytes,
                 Ok(_) => return Fetch::Failed("响应过大".to_string()),
-                Err(error) => return Fetch::Failed(format!("读取响应失败: {error}")),
+                // reqwest 把读响应体时的任何错误（超时、连接被断开）都报成「error decoding
+                // response body」，真正的原因在原因链里。
+                Err(error) => {
+                    return Fetch::Failed(format!(
+                        "读取响应失败: {}",
+                        crate::proxy::error::describe_reqwest_error(error)
+                    ))
+                }
             };
             match serde_json::from_slice::<Value>(&bytes)
                 .ok()
@@ -391,9 +442,7 @@ fn read_cache() -> Cache {
 }
 
 fn store_entry(identity: &str, entry: Entry) {
-    let _guard = cache_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = cache_lock().lock_recover();
     let mut cache = read_cache();
     cache.insert(identity.to_string(), entry);
     let path = DeviceStore::for_device().file(CACHE_FILENAME);
@@ -446,7 +495,7 @@ pub enum OfficialSkip {
     /// 操作之后 Codex 没有能用的 ChatGPT 登录（没登录、用 API Key 登录、钥匙串读不出、
     /// 登录只存在内存里）。
     NoLogin,
-    /// 登录超过 8 天没刷新，access token 多半已过期，等 Codex 自己刷新。
+    /// access token 已过期（按 JWT 的 `exp`，读不出时按超过 8 天没刷新），等 Codex 自己刷新。
     LoginStale,
     /// 登录里缺工作区 ID 或用户身份（`sub`）。
     LoginIncomplete,
@@ -476,7 +525,7 @@ impl std::fmt::Display for OfficialSkip {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::NoLogin => "没有能用的 ChatGPT 登录",
-            Self::LoginStale => "登录超过 8 天没有刷新",
+            Self::LoginStale => "登录已过期",
             Self::LoginIncomplete => "登录里缺工作区 ID 或用户身份",
             Self::NoVersion => "拿不到本机 Codex 的版本",
             Self::FetchFailed => "拉取失败",
@@ -537,9 +586,7 @@ fn last_source_slot() -> &'static Mutex<Option<NativeSource>> {
 }
 
 pub(crate) fn last_source() -> Option<NativeSource> {
-    *last_source_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    *last_source_slot().lock_recover()
 }
 
 /// 最近一次写目录时官方列表没用上（登录过期、拿不到版本、拉取失败……）。
@@ -581,9 +628,7 @@ pub(crate) fn rows_for_switch(login: &Result<OfficialLogin, OfficialSkip>) -> Na
             }
         },
     };
-    *last_source_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(source);
+    *last_source_slot().lock_recover() = Some(source);
     rows
 }
 
@@ -603,6 +648,23 @@ fn has_listed_model(rows: &[Value]) -> bool {
 
 fn official_rows(env: &Env, login: &OfficialLogin) -> Result<Official, OfficialSkip> {
     let version = (env.codex_version)().ok_or(OfficialSkip::NoVersion)?;
+    if login.stale {
+        // 过期的 token 不拿去联网，也不后台刷新（等 Codex 自己刷新登录，后台检查再刷新）。
+        // 同一身份、同一版本缓存过的列表照用：比自带列表准，自带列表也取不到时，聚合的
+        // 模型不至于全部消失（#10522）。
+        let rows = usable_entry(&login.identity, &version)
+            .and_then(|entry| normalize_codex_native_rows(entry.models))
+            .ok_or(OfficialSkip::LoginStale)?;
+        log::info!("Codex 的登录已过期，官方模型列表先用这个账号上次取到的");
+        return Ok(if has_listed_model(&rows) {
+            Official::Listed(NativeRows::Fetched {
+                identity: login.identity.clone(),
+                rows,
+            })
+        } else {
+            Official::NothingListed
+        });
+    }
     let now = (env.now)();
     let listed = |rows: Vec<Value>| {
         if has_listed_model(&rows) {
@@ -669,6 +731,9 @@ fn bundled_rows(env: &Env) -> Result<NativeRows, BundledSkip> {
 /// 上次写目录时官方列表没用上，这次又取到了，列表没变也记下落后：比如当时 Codex 的登录
 /// 过期，之后它自己刷新了登录，缓存里的旧列表照样是 304，不这样客户端会一直停在自带列表上。
 pub(crate) fn refresh(login: &OfficialLogin, version: &str) -> Result<bool, String> {
+    if login.stale {
+        return Err("Codex 的登录已过期，等 Codex 刷新登录后再取".to_string());
+    }
     let env = env();
     let now = (env.now)();
     let current = usable_entry(&login.identity, version);
@@ -714,6 +779,9 @@ pub(crate) fn refresh(login: &OfficialLogin, version: &str) -> Result<bool, Stri
 
 /// 后台检查要不要刷新：没有能用的条目，或者条目过期了。只读文件，不联网。
 pub(crate) fn needs_refresh(login: &OfficialLogin) -> Option<String> {
+    if login.stale {
+        return None;
+    }
     let env = env();
     let version = (env.codex_version)()?;
     match usable_entry(&login.identity, &version) {
@@ -724,7 +792,7 @@ pub(crate) fn needs_refresh(login: &OfficialLogin) -> Option<String> {
 
 /// 后台检查不用刷新时（条目还新，或拿不到版本）调：上次写目录时官方列表没用上，而这个
 /// 登录现在有能用的条目，就记下客户端落后，让检查按它重写。不联网。不补的话要等条目过了
-/// 新鲜期、刷新拿到 304 才重写（见 [`refresh`]），最多晚 6 小时：比如写目录那一刻钥匙串没读
+/// 新鲜期、刷新拿到 304 才重写（见 [`refresh`]），最多晚 1 小时：比如写目录那一刻钥匙串没读
 /// 出来，过一会儿又读得出了。
 pub(crate) fn catch_up_after_fallback(login: &OfficialLogin) {
     if !fell_back_from_official() {
@@ -739,6 +807,42 @@ pub(crate) fn catch_up_after_fallback(login: &OfficialLogin) {
     if usable {
         mark_client_behind();
     }
+}
+
+/// 重读本机 Codex 自带的列表，和 CC Switch 正在用的不同就记下客户端落后。没有文件用得到它
+/// （还没读过，客户端也不读 CC Switch 的目录）时不跑 Codex；没读到时保留原来的。
+pub(crate) async fn reload_bundled() {
+    let loaded = codex_bundled_models_loaded();
+    let rows = super::codex_direct::off_runtime(move || {
+        let used = loaded
+            || crate::live::project::codex::live_catalog_is_ours(
+                &super::codex_direct::read_config_text(),
+            );
+        used.then(|| (env().bundled)().ok())
+            .flatten()
+            .and_then(normalize_codex_native_rows)
+    })
+    .await;
+    let Ok(Some(rows)) = rows else {
+        return;
+    };
+    let count = rows.len();
+    if replace_codex_bundled_models(rows) {
+        log::info!("本机 Codex 自带的模型列表有更新（{count} 条），按它检查模型目录");
+        mark_client_behind();
+    }
+}
+
+/// 刚在应用页升级了 Codex：后台重读自带列表，变了就补写目录。后台检查还没开始时（CC Switch
+/// 正在启动）不做，启动后本来就要读一次。
+pub(crate) fn recheck_bundled_after_upgrade() {
+    let Some(state) = state_slot().get().cloned() else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        reload_bundled().await;
+        crate::mode::controller::resync_codex_if_behind(&state).await;
+    });
 }
 
 /// 切换时发现条目过期：后台刷新，列表变了就重写 Codex 的客户端文件。
@@ -780,11 +884,17 @@ pub(crate) fn after_refresh() {
     });
 }
 
-/// CC Switch 启动时开始后台检查：先查一次，之后每 15 分钟一次。不是「每 6 小时」的
+/// CC Switch 启动时开始后台检查：先查一次，之后每 15 分钟一次。不是「每 1 小时」的
 /// 定时器：从进程启动开始计时的话，每次只运行几小时的用户永远等不到刷新。
 pub(crate) fn start_background_checks(state: crate::store::AppState) {
     let _ = state_slot().set(state.clone());
+    // 直连启动时不写客户端文件，CC Switch 没开的时候 Codex 可能升级过：第一次检查对一遍目录。
+    // 代理模式不用，启动接上时刚重写过。
+    if !crate::mode::current::is_proxy(&crate::app_config::AppType::Codex) {
+        mark_client_behind();
+    }
     tauri::async_runtime::spawn(async move {
+        reload_bundled().await;
         loop {
             crate::mode::controller::check_codex_official_models(&state).await;
             tokio::time::sleep(CHECK_EVERY).await;
@@ -910,32 +1020,31 @@ pub(crate) mod testing {
 mod tests {
     use super::testing::*;
     use super::*;
+    use crate::test_support::EnvVars;
     use serde_json::json;
     use serial_test::serial;
     use std::sync::mpsc;
 
     /// 临时 home（缓存文件落在这里），结束时换回假依赖之前的状态。
     struct Scope {
+        _env: EnvVars,
         _dir: tempfile::TempDir,
-        saved: Option<std::ffi::OsString>,
     }
 
     impl Scope {
         fn new() -> Self {
             let dir = tempfile::TempDir::new().unwrap();
-            let saved = std::env::var_os("CC_SWITCH_TEST_HOME");
-            std::env::set_var("CC_SWITCH_TEST_HOME", dir.path());
-            Self { _dir: dir, saved }
+            let env = EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+            Self {
+                _env: env,
+                _dir: dir,
+            }
         }
     }
 
     impl Drop for Scope {
         fn drop(&mut self) {
             reset_test_env();
-            match self.saved.take() {
-                Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
-                None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
-            }
         }
     }
 
@@ -1040,11 +1149,19 @@ mod tests {
             OfficialLogin::of(&no_workspace).err(),
             Some(OfficialSkip::LoginIncomplete)
         );
-        // 很久没刷新的 token 不用，等 Codex 自己刷新。
-        let mut stale = login("ws-1", "alice");
-        stale["last_refresh"] = json!("2026-01-01T00:00:00Z");
+        // 很久没刷新的 token 不联网，等 Codex 自己刷新；身份照样认得出（只用缓存）。
+        let stale = OfficialLogin::of(&stale_login("ws-1", "alice")).unwrap();
+        assert!(stale.is_stale());
+        assert_eq!(stale.identity, alice.identity);
+        assert!(!alice.is_stale());
+        // 过期又缺身份：仍按过期报。
+        let mut stale_no_id = stale_login("ws-1", "alice");
+        stale_no_id["tokens"]
+            .as_object_mut()
+            .unwrap()
+            .remove("id_token");
         assert_eq!(
-            OfficialLogin::of(&stale).err(),
+            OfficialLogin::of(&stale_no_id).err(),
             Some(OfficialSkip::LoginStale)
         );
         // API Key 登录没有官方列表。
@@ -1070,8 +1187,8 @@ mod tests {
         );
         assert_eq!(last_source(), Some(NativeSource::Fetched));
 
-        // 一小时后：新的，不联网。
-        *setup.now.lock().unwrap() = T0 + HOUR;
+        // 半小时后：新的，不联网。
+        *setup.now.lock().unwrap() = T0 + HOUR / 2;
         assert_eq!(
             slugs(&rows_for_switch(&Ok(login.clone()))),
             vec!["gpt-6-sol"]
@@ -1199,7 +1316,12 @@ mod tests {
     #[serial]
     fn a_fresh_entry_after_falling_back_rewrites_the_client_without_fetching() {
         let _scope = Scope::new();
-        seed_cache("ws|sub:alice", T0 - HOUR, "0.158.0", models(&["cached"]));
+        seed_cache(
+            "ws|sub:alice",
+            T0 - HOUR / 2,
+            "0.158.0",
+            models(&["cached"]),
+        );
         let setup = install(Some("0.158.0"), Vec::new(), Some(models(&["bundled"])));
         let bob = OfficialLogin::of(&login("ws", "bob")).unwrap();
         let alice = OfficialLogin::of(&login("ws", "alice")).unwrap();
@@ -1251,6 +1373,64 @@ mod tests {
         assert_eq!(slugs(&rows_for_switch(&Ok(login.clone()))), vec!["cached"]);
         assert_eq!(refresh(&login, "0.158.0"), Ok(false));
         assert!(!take_client_behind());
+    }
+
+    fn stale_login(account: &str, sub: &str) -> Value {
+        let mut auth = login(account, sub);
+        auth["last_refresh"] = json!("2026-01-01T00:00:00Z");
+        auth
+    }
+
+    /// #10522：登录过期、自带列表也取不到时，同一账号缓存过的官方列表照用（不联网、不后台
+    /// 刷新），聚合的模型不会全部消失；换了账号的缓存不用。
+    #[test]
+    #[serial]
+    fn a_stale_login_reuses_its_own_cached_list_without_fetching() {
+        let _scope = Scope::new();
+        seed_cache(
+            "ws|sub:alice",
+            T0 - 9 * 24 * HOUR,
+            "0.158.0",
+            models(&["cached"]),
+        );
+        let setup = install(Some("0.158.0"), vec![fetched(&["new"])], None);
+        let alice = OfficialLogin::of(&stale_login("ws", "alice")).unwrap();
+
+        let rows = rows_for_switch(&Ok(alice.clone()));
+        assert_eq!(slugs(&rows), vec!["cached"]);
+        assert_eq!(rows.identity(), Some("ws|sub:alice"));
+        assert_eq!(last_source(), Some(NativeSource::Fetched));
+        assert_eq!(
+            needs_refresh(&alice),
+            None,
+            "no refresh with an expired token"
+        );
+        assert!(refresh(&alice, "0.158.0").is_err());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            setup.calls.lock().unwrap().is_empty(),
+            "nothing was fetched"
+        );
+        assert_eq!(cache_fetched_at("ws|sub:alice"), Some(T0 - 9 * 24 * HOUR));
+
+        // 另一个账号：不用 alice 的缓存，自带列表也没有就不可用。
+        let bob = OfficialLogin::of(&stale_login("ws", "bob")).unwrap();
+        assert_eq!(rows_for_switch(&Ok(bob)), NativeRows::Unavailable);
+        assert_eq!(
+            last_source(),
+            Some(NativeSource::Unavailable {
+                official: OfficialSkip::LoginStale,
+                bundled: BundledSkip::NoCli,
+            })
+        );
+        // 自带列表恢复了：用它。
+        install(Some("0.158.0"), Vec::new(), Some(models(&["bundled"])));
+        let bob = OfficialLogin::of(&stale_login("ws", "bob")).unwrap();
+        assert_eq!(slugs(&rows_for_switch(&Ok(bob))), vec!["bundled"]);
+        assert_eq!(
+            last_source(),
+            Some(NativeSource::Bundled(OfficialSkip::LoginStale))
+        );
     }
 
     #[test]
@@ -1478,6 +1658,25 @@ mod tests {
             .unwrap();
         assert!(thread_versions(&old).is_empty());
         assert!(thread_versions(&dir.path().join("missing.sqlite")).is_empty());
+    }
+
+    /// 只取模型缓存记下的版本；文件没有或认不出就当没有。
+    #[test]
+    #[serial]
+    fn the_models_cache_only_contributes_its_client_version() {
+        let scope = Scope::new();
+        assert_eq!(models_cache_client_version(), None);
+        let codex_dir = scope._dir.path().join(".codex");
+        std::fs::create_dir_all(&codex_dir).unwrap();
+        let cache = codex_dir.join("models_cache.json");
+        std::fs::write(&cache, "not json").unwrap();
+        assert_eq!(models_cache_client_version(), None);
+        std::fs::write(
+            &cache,
+            json!({ "client_version": "0.169.0", "models": models(&["gpt-6.2-sol"]) }).to_string(),
+        )
+        .unwrap();
+        assert_eq!(models_cache_client_version(), Some("0.169.0".to_string()));
     }
 
     #[test]

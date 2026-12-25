@@ -8,38 +8,15 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use crate::app_config::{McpApps, McpConfig, McpServer, MultiAppConfig};
+use crate::app_config::{McpApps, McpServer, MultiAppConfig};
 use crate::error::AppError;
 
-use super::validation::{extract_server_spec, validate_server_spec};
+use super::validation::{spec_transport_type, validate_server_spec};
 
 fn should_sync_codex_mcp() -> bool {
     // Codex 未安装/未初始化时：~/.codex 目录不存在。
     // 按用户偏好：目录缺失时跳过写入/删除，不创建任何文件或目录。
     crate::codex_config::get_codex_config_dir().exists()
-}
-
-/// 返回已启用的 MCP 服务器（过滤 enabled==true）
-fn collect_enabled_servers(cfg: &McpConfig) -> HashMap<String, Value> {
-    let mut out = HashMap::new();
-    for (id, entry) in cfg.servers.iter() {
-        let enabled = entry
-            .get("enabled")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        if !enabled {
-            continue;
-        }
-        match extract_server_spec(entry) {
-            Ok(spec) => {
-                out.insert(id.clone(), spec);
-            }
-            Err(err) => {
-                log::warn!("跳过无效的 MCP 条目 '{id}': {err}");
-            }
-        }
-    }
-    out
 }
 
 /// 推断 Codex `[mcp_servers.*]` 条目的传输类型。
@@ -84,6 +61,10 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
     let mut import_servers_tbl = |servers_tbl: &toml::value::Table| {
         let mut changed = 0usize;
         for (id, entry_val) in servers_tbl.iter() {
+            if crate::codex_config::is_codex_unmanaged_mcp_server(id) {
+                log::debug!("跳过 Codex 自管 MCP 项 '{id}'");
+                continue;
+            }
             let Some(entry_tbl) = entry_val.as_table() else {
                 continue;
             };
@@ -248,6 +229,7 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
                         name: id.clone(),
                         server: spec_v,
                         apps: McpApps {
+                            agy: false,
                             claude: false,
                             codex: true,
                             gemini: false,
@@ -255,7 +237,15 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
                             opencode: false,
                             hermes: false,
                             mcode: false,
+                            kimi: false,
+                            copilot: false,
+                            codebuddy: false,
+                            dsh: false,
+                            workbuddy: false,
                             pi: false,
+                            omp: false,
+                            zcode: false,
+                            qoder: false,
                         },
                         description: None,
                         homepage: None,
@@ -289,77 +279,6 @@ pub fn import_from_codex(config: &mut MultiAppConfig) -> Result<usize, AppError>
     }
 
     Ok(changed_total)
-}
-
-/// 将 config.json 中 Codex 的 enabled==true 项以 TOML 形式写入 ~/.codex/config.toml
-///
-/// 格式策略：
-/// - 唯一正确格式：[mcp_servers] 顶层表（Codex 官方标准）
-/// - 自动清理错误格式：[mcp.servers]（如果存在）
-/// - 读取现有 config.toml；若语法无效则报错，不尝试覆盖
-/// - 仅更新 `mcp_servers` 表，保留其它键
-/// - 仅写入启用项；无启用项时清理 mcp_servers 表
-pub fn sync_enabled_to_codex(config: &MultiAppConfig) -> Result<(), AppError> {
-    if !should_sync_codex_mcp() {
-        return Ok(());
-    }
-    use toml_edit::{Item, Table};
-
-    // 1) 收集启用项（Codex 维度）
-    let enabled = collect_enabled_servers(&config.mcp.codex);
-
-    // 2) 读取现有 config.toml 文本；保持无效 TOML 的错误返回（不覆盖文件）
-    let base_text = crate::codex_config::read_and_validate_codex_config_text()?;
-
-    // 3) 使用 toml_edit 解析（允许空文件）
-    let mut doc = if base_text.trim().is_empty() {
-        toml_edit::DocumentMut::default()
-    } else {
-        base_text
-            .parse::<toml_edit::DocumentMut>()
-            .map_err(|e| AppError::McpValidation(format!("解析 config.toml 失败: {e}")))?
-    };
-
-    // 4) 清理可能存在的错误格式 [mcp.servers]
-    if let Some(mcp_item) = doc.get_mut("mcp") {
-        if let Some(tbl) = mcp_item.as_table_like_mut() {
-            if tbl.contains_key("servers") {
-                log::warn!("检测到错误的 MCP 格式 [mcp.servers]，正在清理并迁移到 [mcp_servers]");
-                tbl.remove("servers");
-            }
-        }
-    }
-
-    // 5) 构造目标 servers 表（稳定的键顺序）
-    if enabled.is_empty() {
-        // 无启用项：移除 mcp_servers 表
-        doc.as_table_mut().remove("mcp_servers");
-    } else {
-        // 构建 servers 表
-        let mut servers_tbl = Table::new();
-        let mut ids: Vec<_> = enabled.keys().cloned().collect();
-        ids.sort();
-        for id in ids {
-            let spec = enabled.get(&id).expect("spec must exist");
-            // 复用通用转换函数（已包含扩展字段支持）
-            match json_server_to_toml_table(spec) {
-                Ok(table) => {
-                    servers_tbl[&id[..]] = Item::Table(table);
-                }
-                Err(err) => {
-                    log::error!("跳过无效的 MCP 服务器 '{id}': {err}");
-                }
-            }
-        }
-        // 使用唯一正确的格式：[mcp_servers]
-        doc["mcp_servers"] = Item::Table(servers_tbl);
-    }
-
-    // 6) 写回（仅改 TOML，不触碰 auth.json）；toml_edit 会尽量保留未改区域的注释/空白/顺序
-    let new_text = doc.to_string();
-    let path = crate::codex_config::get_codex_config_path();
-    crate::config::write_text_file(&path, &new_text)?;
-    Ok(())
 }
 
 /// 将单个 MCP 服务器同步到 Codex live 配置
@@ -432,28 +351,27 @@ fn remove_mcp_server_from_doc(doc: &mut toml_edit::DocumentMut, id: &str) {
     }
 }
 
-pub fn sync_single_server_to_codex(
-    _config: &MultiAppConfig,
-    id: &str,
-    server_spec: &Value,
-) -> Result<(), AppError> {
-    if !should_sync_codex_mcp() {
+pub fn sync_single_server_to_codex(id: &str, server_spec: &Value) -> Result<(), AppError> {
+    if crate::codex_config::is_codex_unmanaged_mcp_server(id) || !should_sync_codex_mcp() {
         return Ok(());
     }
 
     // 读取现有的 config.toml
     let config_path = crate::codex_config::get_codex_config_path();
+    let live_text = if config_path.exists() {
+        std::fs::read_to_string(&config_path).map_err(|e| AppError::io(&config_path, e))?
+    } else {
+        String::new()
+    };
 
-    let mut doc = if config_path.exists() {
-        let content =
-            std::fs::read_to_string(&config_path).map_err(|e| AppError::io(&config_path, e))?;
+    let mut doc = if live_text.trim().is_empty() {
+        toml_edit::DocumentMut::new()
+    } else {
         // 解析失败必须报错而不是用空文档顶替：写回空文档会把用户
         // config.toml 里的其它段落（model/model_providers/注释等）整体清空
-        content
+        live_text
             .parse::<toml_edit::DocumentMut>()
             .map_err(|e| AppError::McpValidation(format!("解析 config.toml 失败: {e}")))?
-    } else {
-        toml_edit::DocumentMut::new()
     };
 
     // 清理可能存在的错误格式 [mcp.servers]
@@ -467,11 +385,13 @@ pub fn sync_single_server_to_codex(
     }
 
     // 将 JSON 服务器规范转换为 TOML 表
-    let toml_table = json_server_to_toml_table(server_spec)?;
+    let toml_table = json_server_to_codex_toml_table(server_spec)?;
     upsert_mcp_server_table(&mut doc, id, toml_table)?;
 
-    // 写回文件
-    let new_text = doc.to_string();
+    // 写回文件。普通 MCP 同步会清理旧格式 [mcp.servers]，因此这里再次按
+    // live 状态恢复 Codex 自管条目，避免兼容格式中的自管条目被连带删除。
+    let new_text =
+        crate::codex_config::preserve_codex_unmanaged_mcp_servers(&live_text, &doc.to_string())?;
     crate::config::write_text_file(&config_path, &new_text)?;
 
     Ok(())
@@ -480,7 +400,7 @@ pub fn sync_single_server_to_codex(
 /// 从 Codex live 配置中移除单个 MCP 服务器
 /// 从正确的 [mcp_servers] 表中删除，同时清理可能存在于错误位置 [mcp.servers] 的数据
 pub fn remove_server_from_codex(id: &str) -> Result<(), AppError> {
-    if !should_sync_codex_mcp() {
+    if crate::codex_config::is_codex_unmanaged_mcp_server(id) || !should_sync_codex_mcp() {
         return Ok(());
     }
     let config_path = crate::codex_config::get_codex_config_path();
@@ -503,8 +423,9 @@ pub fn remove_server_from_codex(id: &str) -> Result<(), AppError> {
 
     remove_mcp_server_from_doc(&mut doc, id);
 
-    // 写回文件
-    let new_text = doc.to_string();
+    // 与同步路径一致：清理旧格式时也不能误删 Codex 自管条目。
+    let new_text =
+        crate::codex_config::preserve_codex_unmanaged_mcp_servers(&content, &doc.to_string())?;
     crate::config::write_text_file(&config_path, &new_text)?;
 
     Ok(())
@@ -617,23 +538,33 @@ fn json_value_to_toml_item(value: &Value, field_name: &str) -> Option<toml_edit:
     }
 }
 
-/// 写出侧的传输类型，与导入侧 [`codex_entry_transport_type`] 对称。
-///
-/// 规范里可能没有 `type`（面板 JSON 模式粘贴 `{"url": …}`、deeplink 都不补），
-/// 此时不能一律当 stdio：那样会写出 `command = ""` 再带上 `url`，Codex 对这种
-/// 条目报 `url is not supported for stdio`，整份 config.toml 加载失败，其它
-/// 正常的 MCP 也跟着失效。显式写了 stdio 却只有 `url` 的规范同理。
-fn spec_transport_type(spec: &Value) -> &str {
-    let has = |key: &str| {
-        spec.get(key)
-            .and_then(|v| v.as_str())
-            .is_some_and(|s| !s.trim().is_empty())
-    };
-    let explicit = spec.get("type").and_then(|v| v.as_str());
-    if matches!(explicit, None | Some("stdio")) && !has("command") && has("url") {
-        return "http";
+/// 共享规范里其他客户端的字段，Codex 的 `[mcp_servers.*]` 不认识：
+/// `timeout`（Gemini CLI / Cline 等，单位各家不同）、`autoApprove`（Cline 等）。
+/// 写进去 Codex 会报 ignored-settings 警告，`--strict-config` 直接拒绝加载。
+/// 只在 Codex 输出里去掉，库里的共享规范不动，其他客户端照常使用。
+/// `timeout` 不换算成 `tool_timeout_sec`：各客户端单位不一，猜错会把超时放大或缩小
+/// 一千倍；需要时直接在规范里写 Codex 原生的 `tool_timeout_sec`，会原样写出。
+const NON_CODEX_SERVER_FIELDS: &[&str] = &["timeout", "autoApprove"];
+
+/// Codex 专用的 JSON → TOML 转换：过滤或转换其他客户端的字段。
+/// Grok Build 复用通用转换，不受影响。
+fn json_server_to_codex_toml_table(spec: &Value) -> Result<toml_edit::Table, AppError> {
+    let mut table = json_server_to_toml_table(spec)?;
+    for key in NON_CODEX_SERVER_FIELDS {
+        table.remove(key);
     }
-    explicit.unwrap_or("stdio")
+    // toolCallTimeoutMs 的单位明确，保留不足一秒的部分，原生配置优先。
+    table.remove("toolCallTimeoutMs");
+    if !table.contains_key("tool_timeout_sec") {
+        if let Some(ms) = spec
+            .get("toolCallTimeoutMs")
+            .and_then(Value::as_f64)
+            .filter(|ms| *ms > 0.0)
+        {
+            table["tool_timeout_sec"] = toml_edit::value(ms / 1000.0);
+        }
+    }
+    Ok(table)
 }
 
 /// Helper: 将 JSON MCP 服务器规范转换为 toml_edit::Table
@@ -799,6 +730,8 @@ pub(super) fn json_server_to_toml_table(spec: &Value) -> Result<toml_edit::Table
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestHome;
+    use serial_test::serial;
 
     #[test]
     fn upsert_normalizes_non_table_mcp_servers_without_panicking() {
@@ -1054,6 +987,67 @@ mod tests {
         assert!(remote.get("scopes").is_some());
     }
 
+    /// 验证 Codex 将正数毫秒换算为秒并丢弃无效值，通用转换仍保留原始毫秒字段。
+    #[test]
+    fn codex_converts_tool_call_timeout_ms_only_for_codex() {
+        for (ms, seconds) in [(60000, 60.0), (300000, 300.0), (600000, 600.0), (250, 0.25)] {
+            let spec =
+                json!({"type": "http", "url": "https://example.com/mcp", "toolCallTimeoutMs": ms});
+            let table = json_server_to_codex_toml_table(&spec).unwrap();
+            assert!(!table.contains_key("toolCallTimeoutMs"));
+            assert_eq!(table["tool_timeout_sec"].as_float(), Some(seconds));
+            let shared = json_server_to_toml_table(&spec).unwrap();
+            assert_eq!(shared["toolCallTimeoutMs"].as_integer(), Some(ms));
+            assert!(!shared.contains_key("tool_timeout_sec"));
+        }
+        for invalid in [json!(0), json!(-1), json!("invalid")] {
+            let spec = json!({"command": "echo", "toolCallTimeoutMs": invalid});
+            let table = json_server_to_codex_toml_table(&spec).unwrap();
+            assert!(!table.contains_key("toolCallTimeoutMs"));
+            assert!(!table.contains_key("tool_timeout_sec"));
+        }
+    }
+
+    #[test]
+    fn codex_table_drops_other_clients_timeout_and_auto_approve() {
+        // #8843：`timeout` / `autoApprove` 是其他客户端的字段，Codex 严格加载会拒绝。
+        let spec = json!({
+            "type": "stdio",
+            "command": "echo",
+            "timeout": 900000,
+            "toolCallTimeoutMs": 60000,
+            "autoApprove": ["read_document"],
+            "tool_timeout_sec": 120,
+            "startup_timeout_sec": 20
+        });
+        let table = json_server_to_codex_toml_table(&spec).unwrap();
+        assert!(table.get("timeout").is_none());
+        assert!(!table.contains_key("toolCallTimeoutMs"));
+        assert!(table.get("autoApprove").is_none());
+        // Codex 原生字段照常写出
+        assert_eq!(
+            table
+                .get("tool_timeout_sec")
+                .and_then(|item| item.as_integer()),
+            Some(120)
+        );
+        assert_eq!(
+            table
+                .get("startup_timeout_sec")
+                .and_then(|item| item.as_integer()),
+            Some(20)
+        );
+        assert_eq!(
+            table.get("command").and_then(|item| item.as_str()),
+            Some("echo")
+        );
+
+        // 通用转换（Grok Build 复用）不变
+        let shared = json_server_to_toml_table(&spec).unwrap();
+        assert!(shared.get("timeout").is_some());
+        assert!(shared.get("autoApprove").is_some());
+    }
+
     #[test]
     fn codex_entry_transport_type_infers_from_url() {
         // 显式 type 优先
@@ -1071,5 +1065,164 @@ mod tests {
             toml::from_str("command = \"npx\"\nargs = [\"-y\", \"server\"]\n")
                 .expect("fixture parses");
         assert_eq!(codex_entry_transport_type(&stdio), "stdio");
+    }
+
+    #[test]
+    #[serial]
+    fn import_skips_codex_managed_mcp_servers_but_keeps_user_servers() {
+        let home = TestHome::new();
+        let codex_dir = home.path().join(".codex");
+        std::fs::create_dir_all(&codex_dir).expect("create codex dir");
+        std::fs::write(
+            codex_dir.join("config.toml"),
+            r#"
+[mcp_servers.node_repl]
+command = "C:/old-runtime/node_repl.exe"
+
+[mcp_servers.computer-use]
+type = "stdio"
+command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+args = ["mcp"]
+cwd = "."
+enabled = false
+
+[mcp_servers.exa]
+url = "https://mcp.example.com/mcp"
+"#,
+        )
+        .expect("write codex config");
+
+        let mut config = MultiAppConfig::default();
+        let changed = import_from_codex(&mut config).expect("import");
+
+        assert_eq!(changed, 1);
+        let servers = config.mcp.servers.expect("servers");
+        assert!(servers.contains_key("exa"));
+        assert!(!servers.contains_key("node_repl"));
+        assert!(!servers.contains_key("computer-use"));
+    }
+
+    #[test]
+    #[serial]
+    fn sync_and_remove_leave_codex_managed_mcp_servers_untouched() {
+        let home = TestHome::new();
+        let codex_dir = home.path().join(".codex");
+        std::fs::create_dir_all(&codex_dir).expect("create codex dir");
+        let config_path = codex_dir.join("config.toml");
+        let live = r#"
+[mcp_servers.node_repl]
+command = "C:/current-runtime/node_repl.exe"
+
+[mcp_servers.computer-use]
+type = "stdio"
+command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+args = ["mcp"]
+cwd = "."
+enabled = false
+
+[mcp_servers.keep]
+command = "keep"
+"#;
+        std::fs::write(&config_path, live).expect("write codex config");
+
+        sync_single_server_to_codex(
+            "node_repl",
+            &json!({ "type": "stdio", "command": "C:/stale-runtime/node_repl.exe" }),
+        )
+        .expect("sync node_repl no-op");
+        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), live);
+
+        remove_server_from_codex("node_repl").expect("remove node_repl no-op");
+        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), live);
+
+        sync_single_server_to_codex(
+            "computer-use",
+            &json!({ "type": "stdio", "command": "./stale/SkyComputerUseClient" }),
+        )
+        .expect("sync computer-use no-op");
+        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), live);
+
+        remove_server_from_codex("computer-use").expect("remove computer-use no-op");
+        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), live);
+
+        sync_single_server_to_codex(
+            "exa",
+            &json!({ "type": "http", "url": "https://mcp.example.com/mcp" }),
+        )
+        .expect("sync ordinary server");
+        let updated = std::fs::read_to_string(&config_path).unwrap();
+        assert!(updated.contains("current-runtime/node_repl.exe"));
+        assert!(updated.contains("SkyComputerUseClient"));
+        assert!(updated.contains("enabled = false"));
+        assert!(updated.contains("mcp.example.com/mcp"));
+
+        remove_server_from_codex("exa").expect("remove ordinary server");
+        let updated = std::fs::read_to_string(&config_path).unwrap();
+        assert!(updated.contains("current-runtime/node_repl.exe"));
+        assert!(updated.contains("SkyComputerUseClient"));
+        assert!(updated.contains("enabled = false"));
+        assert!(!updated.contains("mcp.example.com/mcp"));
+    }
+
+    #[test]
+    #[serial]
+    fn ordinary_sync_and_remove_preserve_legacy_codex_managed_mcp_servers() {
+        let home = TestHome::new();
+        let codex_dir = home.path().join(".codex");
+        std::fs::create_dir_all(&codex_dir).expect("create codex dir");
+        let config_path = codex_dir.join("config.toml");
+        std::fs::write(
+            &config_path,
+            r#"
+[mcp.servers.node_repl]
+command = "C:/current-runtime/node_repl.exe"
+
+[mcp.servers.computer-use]
+command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+args = ["mcp"]
+cwd = "."
+enabled = false
+
+[mcp.servers.keep]
+command = "keep"
+"#,
+        )
+        .expect("write codex config");
+
+        sync_single_server_to_codex(
+            "exa",
+            &json!({ "type": "http", "url": "https://mcp.example.com/mcp" }),
+        )
+        .expect("sync ordinary server");
+        let updated = std::fs::read_to_string(&config_path).unwrap();
+        let doc: toml::Table = toml::from_str(&updated).expect("parse updated config");
+        assert_eq!(
+            doc["mcp"]["servers"]["node_repl"]["command"].as_str(),
+            Some("C:/current-runtime/node_repl.exe")
+        );
+        assert_eq!(
+            doc["mcp"]["servers"]["computer-use"]["command"].as_str(),
+            Some("./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient")
+        );
+        assert_eq!(
+            doc["mcp"]["servers"]["computer-use"]["enabled"].as_bool(),
+            Some(false)
+        );
+
+        remove_server_from_codex("exa").expect("remove ordinary server");
+        let updated = std::fs::read_to_string(&config_path).unwrap();
+        let doc: toml::Table = toml::from_str(&updated).expect("parse updated config");
+        assert_eq!(
+            doc["mcp"]["servers"]["node_repl"]["command"].as_str(),
+            Some("C:/current-runtime/node_repl.exe")
+        );
+        assert_eq!(
+            doc["mcp"]["servers"]["computer-use"]["command"].as_str(),
+            Some("./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient")
+        );
+        assert_eq!(
+            doc["mcp"]["servers"]["computer-use"]["enabled"].as_bool(),
+            Some(false)
+        );
     }
 }

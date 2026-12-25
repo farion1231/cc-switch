@@ -1,11 +1,13 @@
+import { createPortal } from "react-dom";
+import { badgeVariants } from "@/components/ui/badge";
+import { HoverTip } from "@/components/ui/hover-tip";
+import { cn } from "@/lib/utils";
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
 import type { Provider } from "@/types";
 import type { AppMode, StartupAttachFailure } from "@/types/proxy";
-import type { ModeAppId } from "@/config/appConfig";
-import { isProxyAppId, isStackAppId } from "@/config/appConfig";
 import { settingsApi } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
 import { proxyApi } from "@/lib/api/proxy";
@@ -28,6 +30,12 @@ import {
 import { useModeActions } from "@/hooks/useModeActions";
 import { getRoutingReason } from "@/utils/routingReason";
 import { CODEX_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
+import {
+  routeSwitchNeedsRestart,
+  routeSwitchNotification,
+} from "@/utils/routeSwitchNotification";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
+import { DESKTOP_CAPABLE_APPS } from "@/lib/api/desktopApp";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
@@ -35,11 +43,15 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ProviderList } from "@/components/providers/ProviderList";
 import { CodexStaleClientsNotice } from "@/components/providers/CodexStaleClientsNotice";
 import {
+  dismissCodexStaleRevision,
+  readDismissedCodexStaleRevision,
+} from "@/components/providers/mode/codexStaleDismiss";
+import {
   blockedFromRouting,
   queueMoveSortUpdates,
 } from "@/components/providers/presentation";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
-import { ModeTabs } from "./ModeTabs";
+import { ModeTabs, MODE_TONE } from "./ModeTabs";
 import { ModeDialog, type ModeDialogState } from "./ModeDialog";
 import {
   sameStackSubagent,
@@ -49,7 +61,10 @@ import {
 } from "./StackSubagentFields";
 import { RouteSettingsSheet } from "./RouteSettingsSheet";
 import { StackSettingsSheet } from "./StackSettingsSheet";
+import { ClaudeStackSettingsSheet } from "./ClaudeStackSettingsSheet";
+import { useCodexPauseOfficialLogin } from "./CodexPauseOfficialLogin";
 import { useDesktopConfigMessages } from "./useDesktopConfigMessages";
+import { type AppIdWith, appHas } from "@/config/appSpecs";
 
 type ListCallbacks = Pick<
   React.ComponentProps<typeof ProviderList>,
@@ -65,7 +80,8 @@ type ListCallbacks = Pick<
 >;
 
 interface SwitchModePanelProps extends ListCallbacks {
-  app: ModeAppId;
+  app: AppIdWith<"routeMode">;
+  statusSlot?: HTMLDivElement | null;
   providers: Record<string, Provider>;
   currentProviderId: string;
   isLoading: boolean;
@@ -81,18 +97,19 @@ interface SwitchModePanelProps extends ListCallbacks {
   needsRouteRequest?: { providerId: string; nonce: number };
   onNeedsRouteHandled?: () => void;
   /** 正在看的那格变了：新增 / 编辑供应商按它选表单布局。需要是稳定的回调 */
-  onViewChange?: (app: ModeAppId, view: AppMode) => void;
+  onViewChange?: (app: AppIdWith<"routeMode">, view: AppMode) => void;
 }
 
-/** Gemini CLI、Grok Build、Claude Desktop 没有聚合模式（Q6）：那一格隐藏，前两格位置不变。 */
-const modesFor = (app: ModeAppId): AppMode[] =>
-  isStackAppId(app) ? ["direct", "route", "stack"] : ["direct", "route"];
+/** Gemini CLI、Grok Build 没有聚合模式（Q6）：那一格隐藏，前两格位置不变。 */
+const modesFor = (app: AppIdWith<"routeMode">): AppMode[] =>
+  appHas(app, "stack") ? ["direct", "route", "stack"] : ["direct", "route"];
 
 /**
  * 切换式应用的供应商页（v7 S1–S3）：模式行 → 通知槽 → 按查看的模式分区的列表。
  * tab 只负责查看；要生效必须点写明后果的按钮（确认框），回到直连也一样。
  */
 export function SwitchModePanel({
+  statusSlot,
   app,
   providers,
   currentProviderId,
@@ -131,28 +148,35 @@ export function SwitchModePanel({
   const { data: proxyStatus } = useProxyStatusQuery();
   const serviceRunning = proxyStatus?.running ?? false;
   const { data: settings } = useSettingsQuery();
+  const pauseOfficialLogin = useCodexPauseOfficialLogin();
   // Claude Desktop 没有故障转移和路由设置（没有 proxy_config 行）
-  const hasFailover = isProxyAppId(app);
+  const hasFailover = appHas(app, "localProxy");
   const { data: failoverOn = false } = useAutoFailoverEnabled(app, hasFailover);
   const { data: queue } = useFailoverQueue(app, hasFailover);
   const setFailover = useSetAutoFailoverEnabled();
   const addToQueue = useAddToFailoverQueue();
   const removeFromQueue = useRemoveFromFailoverQueue();
-  const { data: stack } = useProxyStack(app, isStackAppId(app));
+  const { data: stack } = useProxyStack(app, appHas(app, "stack"));
   const setStackMember = useSetProxyStackMember();
   const adoptCatalog = useAdoptCodexStackCatalog();
   const modeActions = useModeActions(app);
   const desktopMessages = useDesktopConfigMessages(app === "claude-desktop");
+  const { data: agyAdminGatewayPath } = useQuery({
+    queryKey: ["agyAdminGatewayPath"],
+    queryFn: () => settingsApi.getAgyAdminGatewayPath(),
+    refetchInterval: 5000,
+    enabled: app === "agy",
+  });
 
   const [dialog, setDialog] = useState<ModeDialogState | null>(null);
   const [routeSettingsOpen, setRouteSettingsOpen] = useState(false);
   const [stackSettingsOpen, setStackSettingsOpen] = useState(false);
   const [confirmFailover, setConfirmFailover] = useState(false);
-  // 关掉的是哪一份提示（后端的 staleRevision）：目录或登录又变了就是新的一份，重新显示。
-  const [staleDismissed, setStaleDismissed] = useState<string | null>(null);
-  useEffect(() => {
-    setStaleDismissed(null);
-  }, [app, active, directId, routeId, stack?.staleClients?.auth]);
+  // 关掉的是哪一代（staleRevision）。面板按应用卸载，所以记在组件外面。
+  // 只切换应用、目录和登录都没换代，保持关闭。切走再切回会换代，重新显示。
+  const [staleDismissed, setStaleDismissed] = useState<string | null>(
+    readDismissedCodexStaleRevision,
+  );
   const staleRevision = stack?.staleRevision ?? "";
 
   // 供应商还没加载完时先等着，到了再弹
@@ -214,12 +238,26 @@ export function SwitchModePanel({
 
   const rememberDefault = async (provider: Provider) => {
     try {
-      await proxyApi.setProxyRoute(app, provider.id);
+      const result = await proxyApi.setProxyRoute(app, provider.id);
       await queryClient.invalidateQueries({ queryKey: ["providers", app] });
-      toast.success(
-        t("mode.toast.defaultRemembered", { provider: provider.name }),
-        { closeButton: true },
-      );
+      const message = routeSwitchNotification(result, app, provider.name, t);
+      if (
+        DESKTOP_CAPABLE_APPS.has(app) &&
+        routeSwitchNeedsRestart(result, app)
+      ) {
+        showDesktopRestartableToast({
+          app,
+          message,
+          t,
+          options: { closeButton: true },
+          queryClient,
+          requireRunning: false,
+        });
+      } else {
+        toast.success(message, {
+          closeButton: true,
+        });
+      }
     } catch (error) {
       toast.error(
         t("mode.toast.failed", {
@@ -278,7 +316,7 @@ export function SwitchModePanel({
     },
   };
 
-  // 状态行：只在看生效的那格时显示；路由只写目标，不写本机地址和端口
+  // 页头始终显示实际生效的连接，不跟随正在浏览的模式页签。
   const routeTarget = failoverOn ? t("mode.status.byQueue") : nameOf(routeId);
   const otherMembers = (stack?.members ?? []).filter(
     (member) => member.providerId !== routeId,
@@ -288,23 +326,21 @@ export function SwitchModePanel({
     0,
   );
   const status =
-    view !== active
-      ? undefined
-      : active === "direct"
-        ? { lead: t("mode.status.directLead"), value: nameOf(directId) }
-        : active === "route"
-          ? {
-              lead: t("mode.status.routeLead"),
-              value: `→ ${routeTarget}`,
-            }
-          : {
-              lead: t("mode.status.stackLead"),
-              value: t("mode.status.stackValue", {
-                name: nameOf(routeId),
-                count: otherMembers.length,
-                models: otherModels,
-              }),
-            };
+    active === "direct"
+      ? { lead: t("mode.status.directLead"), value: nameOf(directId) }
+      : active === "route"
+        ? {
+            lead: t("mode.status.routeLead"),
+            value: routeTarget,
+          }
+        : {
+            lead: t("mode.status.stackLead"),
+            value: t("mode.status.stackValue", {
+              name: nameOf(routeId),
+              count: otherMembers.length,
+              models: otherModels,
+            }),
+          };
 
   const handleFailoverChange = (enabled: boolean) => {
     if (enabled && !settings?.failoverConfirmed) {
@@ -415,6 +451,20 @@ export function SwitchModePanel({
       </Notice>,
     );
   }
+  // 管理员下发的系统级配置优先于 CC Switch 写的文件，直连、路由、聚合和 Google 登录都受影响
+  if (app === "agy" && agyAdminGatewayPath) {
+    notices.push(
+      <Notice
+        key="agyAdminGateway"
+        tone="warning"
+        title={t("mode.notice.agyAdminGateway")}
+      >
+        <span className="block break-words">
+          {t("mode.notice.agyAdminGatewayBody", { path: agyAdminGatewayPath })}
+        </span>
+      </Notice>,
+    );
+  }
   if (startupFailure) {
     notices.push(
       <Notice
@@ -494,8 +544,33 @@ export function SwitchModePanel({
       <CodexStaleClientsNotice
         key="stale"
         staleClients={stack.staleClients}
-        onDismiss={() => setStaleDismissed(staleRevision)}
+        onDismiss={() => {
+          dismissCodexStaleRevision(staleRevision);
+          setStaleDismissed(staleRevision);
+        }}
       />,
+    );
+  }
+  // 暂停使用官方登录只在路由 / 聚合下生效；开着就一直提示，免得额度恢复后忘了关
+  if (app === "codex" && active !== "direct" && pauseOfficialLogin.paused) {
+    notices.push(
+      <Notice
+        key="officialLoginPaused"
+        tone="warning"
+        title={t("mode.notice.officialLoginPaused")}
+        actions={
+          <Button
+            variant="neutral"
+            size="compact"
+            disabled={pauseOfficialLogin.saving}
+            onClick={() => void pauseOfficialLogin.setPaused(false)}
+          >
+            {t("mode.notice.resumeOfficialLogin")}
+          </Button>
+        }
+      >
+        {t("mode.notice.officialLoginPausedBody")}
+      </Notice>,
     );
   }
   if (view !== active) {
@@ -536,12 +611,50 @@ export function SwitchModePanel({
 
   return (
     <>
+      {statusSlot &&
+        createPortal(
+          <HoverTip content={`${status.lead} ${status.value}`}>
+            <span
+              tabIndex={0}
+              aria-label={`${status.lead} ${status.value}`}
+              className={cn(
+                badgeVariants({ variant: "outline" }),
+                "max-w-full gap-1 border-border bg-surface px-2.5 py-1 text-body font-normal",
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "me-1 h-1.5 w-1.5 shrink-0 rounded-full",
+                  (
+                    active === "direct"
+                      ? Boolean(directId && providers[directId])
+                      : serviceRunning &&
+                        modeView?.attached &&
+                        Boolean(routeId && providers[routeId])
+                  )
+                    ? MODE_TONE[active].dot
+                    : "bg-fg-3",
+                )}
+              />
+              <span className="shrink-0 text-fg-2">
+                {t(`mode.names.${active}`)}
+              </span>
+              <span aria-hidden="true" className="text-fg-3">
+                ·
+              </span>
+              <span className="min-w-0 truncate font-medium text-fg-1">
+                {active === "stack" ? nameOf(routeId) : status.value}
+              </span>
+            </span>
+          </HoverTip>,
+          statusSlot,
+        )}
       <ModeTabs
         modes={modes}
         active={active}
         view={view}
         onView={setView}
-        status={status}
         failover={
           hasFailover && view === "route" && active === "route"
             ? {
@@ -557,7 +670,9 @@ export function SwitchModePanel({
             : undefined
         }
         onOpenStackSettings={
-          app === "codex" && view === "stack" && active === "stack"
+          // Claude Code 的档位绑定可以在进入聚合之前先设好
+          view === "stack" &&
+          (app === "claude" || (app === "codex" && active === "stack"))
             ? () => setStackSettingsOpen(true)
             : undefined
         }
@@ -621,7 +736,7 @@ export function SwitchModePanel({
         }}
       />
 
-      {isProxyAppId(app) && (
+      {appHas(app, "localProxy") && (
         <RouteSettingsSheet
           app={app}
           open={routeSettingsOpen}
@@ -634,9 +749,10 @@ export function SwitchModePanel({
         <StackSettingsSheet
           open={stackSettingsOpen}
           onOpenChange={setStackSettingsOpen}
-          // 默认那家不发布 `ccs-*` 模型
+          // 官方默认供应商使用已发布的不带前缀的模型。
           models={(stack?.subagentModels ?? []).filter(
-            (model) => model.providerId !== routeId,
+            (model) =>
+              model.providerId !== routeId || !model.id.startsWith("ccs-"),
           )}
           // 官方做默认那家时，合并目录里有官方的 codex-auto-review，自动审批默认用它
           routeOfficial={
@@ -644,6 +760,13 @@ export function SwitchModePanel({
             (routeId === CODEX_OFFICIAL_PROVIDER_ID ||
               providers[routeId]?.category === "official")
           }
+        />
+      )}
+
+      {app === "claude" && (
+        <ClaudeStackSettingsSheet
+          open={stackSettingsOpen}
+          onOpenChange={setStackSettingsOpen}
         />
       )}
 

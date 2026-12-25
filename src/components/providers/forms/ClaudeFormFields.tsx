@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { HelpTip } from "@/components/ui/help-tip";
@@ -11,6 +18,7 @@ import { toast } from "@/lib/toast";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FormLabel } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import {
   Select,
   SelectContent,
@@ -25,6 +33,7 @@ import {
   Loader2,
   Wand2,
 } from "lucide-react";
+import { REQUIRED_LABEL } from "./BasicFormFields";
 import EndpointSpeedTest from "./EndpointSpeedTest";
 import {
   ApiKeySection,
@@ -44,8 +53,13 @@ import {
 } from "@/lib/api/copilot";
 import type { CopilotModel } from "@/lib/api/copilot";
 import {
+  COPILOT_AUTO_MODEL_ID,
+  copilotFetchedModels as buildCopilotFetchedModels,
+} from "@/lib/copilot-model-options";
+import {
   fetchCodexOauthModels,
   fetchXaiOauthModels,
+  claudeModelFetchApiFormat,
   fetchModelsForConfig,
   modelFetchRequestHeaders,
   showFetchModelsError,
@@ -57,6 +71,16 @@ import {
   type ClaudeStackModelRow,
 } from "./ClaudeStackModelsField";
 import { LocalProxyRequestOverridesField } from "./LocalProxyRequestOverridesField";
+import {
+  UpstreamStreamModeField,
+  type UpstreamStreamModeChoice,
+} from "./UpstreamStreamModeField";
+import { BillingMultiplierField } from "./BillingMultiplierField";
+import { PeakPricingField } from "./PeakPricingField";
+import {
+  ClaudeReasoningEffortField,
+  type ClaudeReasoningEffortChoice,
+} from "./ClaudeReasoningEffortField";
 import type {
   ProviderCategory,
   ClaudeApiFormat,
@@ -64,6 +88,7 @@ import type {
 } from "@/types";
 import type { ManagedAuthProvider } from "@/lib/api";
 import {
+  copilotOneMAvailable,
   hasClaudeOneMMarker,
   setClaudeOneMMarker,
   stripClaudeOneMMarker,
@@ -152,6 +177,9 @@ interface ClaudeFormFieldsProps {
   // API Format (for Claude-compatible providers that need request/response conversion)
   apiFormat: ClaudeApiFormat;
   onApiFormatChange: (format: ClaudeApiFormat) => void;
+  // 转成 OpenAI Chat / Responses 时思考档位的发法
+  reasoningEffort: ClaudeReasoningEffortChoice;
+  onReasoningEffortChange: (value: ClaudeReasoningEffortChoice) => void;
 
   // Auth Field (ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY)
   apiKeyField: ClaudeApiKeyField;
@@ -164,10 +192,19 @@ interface ClaudeFormFieldsProps {
   // Local proxy User-Agent override
   customUserAgent: string;
   onCustomUserAgentChange: (value: string) => void;
+  /** 供应商费用倍率；不传 onBillingMultiplierChange 时不显示（官方卡等）。 */
+  billingMultiplier?: string;
+  onBillingMultiplierChange?: (value: string) => void;
+  /** DeepSeek 峰谷计价；不传 onPeakPricingChange 就不显示 */
+  peakPricing?: boolean;
+  onPeakPricingChange?: (value: boolean | undefined) => void;
   localProxyHeadersOverride: string;
   onLocalProxyHeadersOverrideChange: (value: string) => void;
   localProxyBodyOverride: string;
   onLocalProxyBodyOverrideChange: (value: string) => void;
+  /** 不传则不显示「上游流式」（官方卡等不走这层的场景）。 */
+  upstreamStreamMode?: UpstreamStreamModeChoice;
+  onUpstreamStreamModeChange?: (value: UpstreamStreamModeChoice) => void;
 
   /**
    * 布局：`classic` 是直连 / 路由用的完整表单；`stack` 是 Stack 模式的简化面板（连接 +
@@ -179,6 +216,17 @@ interface ClaudeFormFieldsProps {
   /** Stack 布局的模型列表（第一行是这家的默认模型）。 */
   stackModelRows?: ClaudeStackModelRow[];
   onStackModelRowsChange?: (rows: ClaudeStackModelRow[]) => void;
+  actionsRef?: Ref<ClaudeFormFieldsActions>;
+}
+
+export interface ClaudeFormFieldsActions {
+  /** 展开「高级选项」：保存时里面有格式错误，先让用户看到 */
+  expandAdvanced: () => void;
+}
+
+/** 清空列表的 state 更新：已经是空的就原样返回，React 不会因此重渲染 */
+function keepEmpty<T>(prev: T[]): T[] {
+  return prev.length === 0 ? prev : [];
 }
 
 export function ClaudeFormFields({
@@ -235,24 +283,35 @@ export function ClaudeFormFields({
   speedTestEndpoints,
   apiFormat,
   onApiFormatChange,
+  reasoningEffort,
+  onReasoningEffortChange,
   apiKeyField,
   onApiKeyFieldChange,
   isFullUrl,
   onFullUrlChange,
   customUserAgent,
   onCustomUserAgentChange,
+  billingMultiplier = "",
+  onBillingMultiplierChange,
+  peakPricing,
+  onPeakPricingChange,
   localProxyHeadersOverride,
   onLocalProxyHeadersOverrideChange,
   localProxyBodyOverride,
   onLocalProxyBodyOverrideChange,
+  upstreamStreamMode = "auto",
+  onUpstreamStreamModeChange,
   variant = "classic",
   directModeFormatNotice,
   stackModelRows = [],
   onStackModelRowsChange,
+  actionsRef,
 }: ClaudeFormFieldsProps) {
   const { t } = useTranslation();
   const hasRequestOverrides = Boolean(
-    localProxyHeadersOverride.trim() || localProxyBodyOverride.trim(),
+    localProxyHeadersOverride.trim() ||
+      localProxyBodyOverride.trim() ||
+      upstreamStreamMode !== "auto",
   );
   const hasAnyAdvancedValue = !!(
     claudeModel ||
@@ -262,9 +321,12 @@ export function ClaudeFormFields({
     defaultFableModel ||
     subagentModel ||
     (!isXaiOauthPreset && !isCodexOauthPreset && apiFormat !== "anthropic") ||
+    reasoningEffort !== "auto" ||
     apiKeyField !== "ANTHROPIC_AUTH_TOKEN" ||
     isFullUrl ||
     customUserAgent ||
+    billingMultiplier ||
+    peakPricing !== undefined ||
     hasRequestOverrides
   );
   const [advancedExpanded, setAdvancedExpanded] = useState(
@@ -282,11 +344,28 @@ export function ClaudeFormFields({
 
   // Stack 布局的高级区只有完整 URL、User-Agent 和请求覆盖，开了或填了才展开。
   const [stackAdvancedExpanded, setStackAdvancedExpanded] = useState(
-    isFullUrl || !!customUserAgent || hasRequestOverrides,
+    isFullUrl ||
+      !!customUserAgent ||
+      !!billingMultiplier ||
+      peakPricing !== undefined ||
+      hasRequestOverrides,
+  );
+
+  useImperativeHandle(
+    actionsRef,
+    () => ({
+      expandAdvanced: () => {
+        setAdvancedExpanded(true);
+        setStackAdvancedExpanded(true);
+      },
+    }),
+    [],
   );
 
   // Copilot 可用模型列表
   const [copilotModels, setCopilotModels] = useState<CopilotModel[]>([]);
+  const [copilotAutoRoutingSupported, setCopilotAutoRoutingSupported] =
+    useState(false);
   const [modelsLoading, setModelsLoading] = useState(false);
   const copilotModelsRequestRef = useRef(0);
 
@@ -341,6 +420,7 @@ export function ClaudeFormFields({
       modelsUrl,
       customUserAgent,
       {
+        apiFormat: claudeModelFetchApiFormat(apiFormat, apiKeyField),
         requestHeaders: modelFetchRequestHeaders(localProxyHeadersOverride),
       },
     )
@@ -358,6 +438,8 @@ export function ClaudeFormFields({
     apiKey,
     isFullUrl,
     customUserAgent,
+    apiFormat,
+    apiKeyField,
     localProxyHeadersOverride,
     showModelFetchResult,
     t,
@@ -381,10 +463,19 @@ export function ClaudeFormFields({
       : copilotGetModels();
 
     fetchModels
-      .then((models) => {
+      .then((options) => {
         if (copilotModelsRequestRef.current !== requestId) return;
+        const models = options.models;
         setCopilotModels(models);
-        showModelFetchResult(models.length);
+        setCopilotAutoRoutingSupported(options.autoRoutingSupported);
+        if (models.length === 0 && !options.autoRoutingSupported) {
+          // Copilot Free 账号的模型都不允许在模型选择器中使用，会被后端过滤成空
+          toast.info(t("copilot.noPickerModelsClaude"));
+        } else {
+          showModelFetchResult(
+            models.length + Number(options.autoRoutingSupported),
+          );
+        }
       })
       .catch((err) => {
         if (copilotModelsRequestRef.current !== requestId) return;
@@ -474,21 +565,23 @@ export function ClaudeFormFields({
       });
   }, [isXaiOauthAuthenticated, selectedXaiAccountId, showModelFetchResult, t]);
 
+  // 已经是空列表时保留原数组：挂载时新建的 [] 会让表单白白多渲染一轮
   useEffect(() => {
     copilotModelsRequestRef.current += 1;
-    setCopilotModels([]);
+    setCopilotModels(keepEmpty);
+    setCopilotAutoRoutingSupported(false);
     setModelsLoading(false);
   }, [isCopilotPreset, isCopilotAuthenticated, selectedGitHubAccountId]);
 
   useEffect(() => {
     codexOauthModelsRequestRef.current += 1;
-    setCodexOauthModels([]);
+    setCodexOauthModels(keepEmpty);
     setCodexOauthModelsLoading(false);
   }, [isCodexOauthPreset, isCodexOauthAuthenticated, selectedCodexAccountId]);
 
   useEffect(() => {
     xaiOauthModelsRequestRef.current += 1;
-    setXaiOauthModels([]);
+    setXaiOauthModels(keepEmpty);
     setXaiOauthModelsLoading(false);
   }, [isXaiOauthPreset, isXaiOauthAuthenticated, selectedXaiAccountId]);
 
@@ -506,6 +599,17 @@ export function ClaudeFormFields({
       : isXaiOauthPreset
         ? handleFetchXaiOauthModels
         : handleFetchModels;
+
+  // The response carries account-wide Auto separately from picker-visible model metadata.
+  const copilotFetchedModels: FetchedModel[] = isCopilotPreset
+    ? buildCopilotFetchedModels(
+        {
+          models: copilotModels,
+          autoRoutingSupported: copilotAutoRoutingSupported,
+        },
+        t("copilot.autoModelName", { defaultValue: "GitHub Copilot Auto" }),
+      )
+    : [];
 
   // 模型输入框：支持手动输入 + 下拉选择
   const renderModelInput = (
@@ -544,13 +648,7 @@ export function ClaudeFormFields({
       );
     }
 
-    if (isCopilotPreset && copilotModels.length > 0) {
-      // Reuse the searchable dropdown by mapping Copilot models to FetchedModel.
-      const copilotFetchedModels: FetchedModel[] = copilotModels.map((m) => ({
-        id: m.id,
-        ownedBy: m.vendor || null,
-      }));
-
+    if (isCopilotPreset && copilotFetchedModels.length > 0) {
       return (
         <div className="flex gap-1">
           <Input
@@ -685,6 +783,30 @@ export function ClaudeFormFields({
     handleRoleModelChange(row, setClaudeOneMMarker(row.model, enabled));
   };
 
+  const isCopilotAuto = (model: string) =>
+    isCopilotPreset &&
+    stripClaudeOneMMarker(model).trim() === COPILOT_AUTO_MODEL_ID;
+  // Copilot 取到模型列表后才知道哪些模型有 1M 版本；没有的不让勾，已勾的提示取消。
+  const copilotLacksOneM = (model: string) =>
+    isCopilotPreset &&
+    (isCopilotAuto(model) ||
+      copilotOneMAvailable(model, copilotModels) === false);
+  // 兜底模型常和某一档相同，去重后再列。
+  const copilotOneMMismatches = [
+    ...new Set(
+      [...modelRoleRows.map((row) => row.model), claudeModel]
+        .filter(
+          (model) => hasClaudeOneMMarker(model) && copilotLacksOneM(model),
+        )
+        .map((model) => stripClaudeOneMMarker(model).trim()),
+    ),
+  ];
+  const fallbackOneMBlocked =
+    !fallbackUsesOneM && copilotLacksOneM(claudeModel);
+  const copilotOneMUnavailableTip = t("providerForm.copilotOneMUnavailable", {
+    defaultValue: "Copilot 没有这个模型的 1M 版本",
+  });
+
   const oauthSections = (
     <>
       {/* GitHub Copilot OAuth 认证 */}
@@ -758,20 +880,23 @@ export function ClaudeFormFields({
           <div className="space-y-4">
             {templateValueEntries.map(([key, config]) => (
               <div key={key} className="space-y-2">
-                <FormLabel htmlFor={`template-${key}`}>
+                <FormLabel
+                  htmlFor={`template-${key}`}
+                  className={REQUIRED_LABEL}
+                >
                   {config.label}
                 </FormLabel>
-                <Input
+                <ImeSafeInput
                   id={`template-${key}`}
                   type="text"
-                  required
+                  aria-required
                   value={
                     templateValues[key]?.editorValue ??
                     config.editorValue ??
                     config.defaultValue ??
                     ""
                   }
-                  onChange={(e) => onTemplateValueChange(key, e.target.value)}
+                  onValueChange={(next) => onTemplateValueChange(key, next)}
                   placeholder={config.placeholder || config.label}
                   autoComplete="off"
                 />
@@ -833,6 +958,12 @@ export function ClaudeFormFields({
     </>
   );
 
+  const copilotRoutingNotice = isCopilotPreset && (
+    <p className="text-xs leading-relaxed text-fg-2">
+      {t("copilot.automaticFormatHint")}
+    </p>
+  );
+
   // 上游格式、认证字段：经典布局放在高级选项里，Stack 布局放在连接区。
   const apiFormatLabel = t("providerForm.apiFormat", {
     defaultValue: "上游格式",
@@ -854,9 +985,15 @@ export function ClaudeFormFields({
                 })}
               </HelpTip>
             </div>
-            <Select value={apiFormat} onValueChange={onApiFormatChange}>
+            <Select
+              value={apiFormat}
+              onValueChange={onApiFormatChange}
+              disabled={isCopilotPreset}
+            >
               <SelectTrigger id="apiFormat" className="w-full">
-                <SelectValue />
+                <SelectValue>
+                  {isCopilotPreset ? t("copilot.automaticFormat") : undefined}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="anthropic">
@@ -886,6 +1023,17 @@ export function ClaudeFormFields({
             )}
           </div>
         )}
+      {category !== "cloud_provider" &&
+        !isXaiOauthPreset &&
+        !isCodexOauthPreset &&
+        !isCopilotPreset &&
+        (apiFormat === "openai_chat" || apiFormat === "openai_responses") && (
+          <ClaudeReasoningEffortField
+            id="claudeReasoningEffort"
+            value={reasoningEffort}
+            onChange={onReasoningEffortChange}
+          />
+        )}
     </>
   );
 
@@ -908,7 +1056,7 @@ export function ClaudeFormFields({
         value={apiKeyField}
         onValueChange={(v) => onApiKeyFieldChange(v as ClaudeApiKeyField)}
       >
-        <SelectTrigger>
+        <SelectTrigger aria-label={authFieldLabel}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -949,14 +1097,29 @@ export function ClaudeFormFields({
       />
     );
 
-  // 两项都只在路由、聚合模式下生效：在分组开头说一次，各自的作用收进字段名后的「?」。
+  // 峰谷计价之后的几项只在路由、聚合模式下生效：在它们前面说一次，各自的作用收进字段名后的「?」。
   const userAgentAndOverrides = (
     <>
+      {onPeakPricingChange && (
+        <PeakPricingField
+          id="claude-peak-pricing"
+          value={peakPricing}
+          baseUrl={baseUrl}
+          onChange={onPeakPricingChange}
+        />
+      )}
       <p className="text-xs leading-relaxed text-fg-2">
         {t("codexConfig.routeOnlySettingsHint", {
-          defaultValue: "以下两项只在路由、聚合模式下生效。",
+          defaultValue: "以下设置只在路由、聚合模式下生效。",
         })}
       </p>
+      {onBillingMultiplierChange && (
+        <BillingMultiplierField
+          id="claude-billing-multiplier"
+          value={billingMultiplier}
+          onChange={onBillingMultiplierChange}
+        />
+      )}
       <CustomUserAgentField
         id="claude-custom-user-agent"
         value={customUserAgent}
@@ -965,7 +1128,14 @@ export function ClaudeFormFields({
           defaultValue: "替换转发到供应商的请求里的 User-Agent。",
         })}
       />
-      <div className="border-t border-border pt-3">
+      <div className="space-y-3 border-t border-border pt-3">
+        {onUpstreamStreamModeChange && (
+          <UpstreamStreamModeField
+            id="claude-upstream-stream-mode"
+            value={upstreamStreamMode}
+            onChange={onUpstreamStreamModeChange}
+          />
+        )}
         <LocalProxyRequestOverridesField
           headersJson={localProxyHeadersOverride}
           bodyJson={localProxyBodyOverride}
@@ -982,7 +1152,7 @@ export function ClaudeFormFields({
   if (variant === "stack") {
     // 批量勾选模型用当前预设对应的那份上游列表。
     const stackFetchedModels: FetchedModel[] = isCopilotPreset
-      ? copilotModels.map((m) => ({ id: m.id, ownedBy: m.vendor || null }))
+      ? copilotFetchedModels
       : isCodexOauthPreset
         ? codexOauthModels
         : isXaiOauthPreset
@@ -999,6 +1169,7 @@ export function ClaudeFormFields({
     return (
       <>
         {oauthSections}
+        {copilotRoutingNotice}
         {apiFormatField}
         {apiKeySection}
         {showAuthField && authFieldSelect}
@@ -1029,7 +1200,7 @@ export function ClaudeFormFields({
                 type="button"
                 variant={null}
                 size="sm"
-                className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70"
+                className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
               >
                 {stackAdvancedExpanded ? (
                   <ChevronDown className="h-4 w-4" />
@@ -1056,6 +1227,7 @@ export function ClaudeFormFields({
   return (
     <>
       {oauthSections}
+      {copilotRoutingNotice}
       {apiKeySection}
       {templateSection}
       {endpointSection}
@@ -1072,7 +1244,7 @@ export function ClaudeFormFields({
               type="button"
               variant={null}
               size="sm"
-              className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70"
+              className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
             >
               {advancedExpanded ? (
                 <ChevronDown className="h-4 w-4" />
@@ -1196,6 +1368,7 @@ export function ClaudeFormFields({
               {modelRoleRows.map((row) => {
                 const modelBase = stripClaudeOneMMarker(row.model);
                 const usesOneM = hasClaudeOneMMarker(row.model);
+                const oneMBlocked = !usesOneM && copilotLacksOneM(row.model);
 
                 return (
                   <div
@@ -1206,18 +1379,15 @@ export function ClaudeFormFields({
                       {row.label}
                     </div>
                     {row.displayNameField ? (
-                      <Input
+                      <ImeSafeInput
                         value={row.displayName ?? ""}
-                        onChange={(event) =>
-                          onModelChange(
-                            row.displayNameField!,
-                            event.target.value,
-                          )
+                        onValueChange={(next) =>
+                          onModelChange(row.displayNameField!, next)
                         }
                         placeholder={
                           modelBase ||
                           t("providerForm.modelDisplayNamePlaceholder", {
-                            defaultValue: "例如 DeepSeek V4 Pro",
+                            defaultValue: "例如 DeepSeek V4.1 Flash",
                           })
                         }
                         autoComplete="off"
@@ -1233,16 +1403,27 @@ export function ClaudeFormFields({
                       row.inputId,
                       modelBase,
                       row.modelField,
-                      t("providerForm.modelPlaceholder", { defaultValue: "" }),
+                      t("providerForm.modelPlaceholder", {
+                        defaultValue: "",
+                      }),
                       (value) =>
                         handleRoleModelChange(
                           row,
-                          setClaudeOneMMarker(value, usesOneM),
+                          setClaudeOneMMarker(
+                            value,
+                            usesOneM && !isCopilotAuto(value),
+                          ),
                         ),
                     )}
-                    <label className="flex h-9 items-center gap-2 text-sm text-fg-2">
+                    <label
+                      className={`flex h-9 items-center gap-2 text-sm text-fg-2${oneMBlocked ? " opacity-50" : ""}`}
+                      title={
+                        oneMBlocked ? copilotOneMUnavailableTip : undefined
+                      }
+                    >
                       <Checkbox
                         checked={usesOneM}
+                        disabled={oneMBlocked}
                         onCheckedChange={(checked) =>
                           handleRoleOneMChange(row, checked === true)
                         }
@@ -1254,6 +1435,15 @@ export function ClaudeFormFields({
                   </div>
                 );
               })}
+              {copilotOneMMismatches.length > 0 && (
+                <p className="text-xs leading-relaxed text-warning-text">
+                  {t("providerForm.copilotOneMMismatch", {
+                    models: copilotOneMMismatches.join(", "),
+                    defaultValue:
+                      "Copilot 没有 {{models}} 的 1M 版本：请求会退回普通版本，但 Claude Code 仍按 1M 规划上下文，长会话可能超出上限。建议取消勾选 1M。",
+                  })}
+                </p>
+              )}
             </div>
 
             <div className="space-y-2 border-t border-border pt-4">
@@ -1283,12 +1473,21 @@ export function ClaudeFormFields({
                   (value) =>
                     onModelChange(
                       "ANTHROPIC_MODEL",
-                      setClaudeOneMMarker(value, fallbackUsesOneM),
+                      setClaudeOneMMarker(
+                        value,
+                        fallbackUsesOneM && !isCopilotAuto(value),
+                      ),
                     ),
                 )}
-                <label className="flex h-9 items-center gap-2 text-sm text-fg-2">
+                <label
+                  className={`flex h-9 items-center gap-2 text-sm text-fg-2${fallbackOneMBlocked ? " opacity-50" : ""}`}
+                  title={
+                    fallbackOneMBlocked ? copilotOneMUnavailableTip : undefined
+                  }
+                >
                   <Checkbox
                     checked={fallbackUsesOneM}
+                    disabled={fallbackOneMBlocked}
                     onCheckedChange={(checked) => {
                       const base = stripClaudeOneMMarker(claudeModel).trim();
                       if (!base) return;

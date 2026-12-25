@@ -15,7 +15,7 @@ import {
   removeCodexTopLevelField,
   setCodexRemoteCompaction,
   setCodexTopLevelInt,
-} from "@/utils/providerConfigUtils";
+} from "@/utils/codexConfigUtils";
 import { fieldClass } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
@@ -72,6 +72,7 @@ export const CodexAuthSection: React.FC<CodexAuthSectionProps> = ({
       </label>
 
       <JsonEditor
+        id="codexAuth"
         value={value}
         onChange={handleChange}
         placeholder={t("codexConfig.authJsonPlaceholder")}
@@ -302,6 +303,7 @@ export const CodexConfigSection: React.FC<CodexConfigSectionProps> = ({
       </div>
 
       <JsonEditor
+        id="codexConfig"
         value={localValue}
         onChange={handleLocalChange}
         placeholder=""

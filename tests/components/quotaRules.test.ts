@@ -7,9 +7,14 @@ import {
   creditsLine,
   expiredLine,
   failedLines,
+  hasLiveQuotaLine,
+  hasPendingTimestamp,
   lineHint,
   pickLines,
+  remainingLimitLine,
   resetCreditsLine,
+  resolveQuotaLine,
+  shortDate,
   tierLine,
   toneForLeft,
 } from "@/components/quota/quotaRules";
@@ -22,6 +27,9 @@ const t = ((key: string, options?: Record<string, unknown>) => {
     "quota.tierUsed": "{{labelSp}}已用 {{value}}%",
     "quota.used": "已用 {{value}}%",
     "quota.balance": "余额 {{value}}",
+    "quota.remainingLimit": "Key left {{value}}",
+    "quota.remainingLimitFull": "Remaining limit {{value}}",
+    "quota.usedAmount": "Used {{value}}",
     "quota.tierShort": "{{label}} {{value}}%",
     "quota.resetCredits.left": "重置剩余 {{count}} 次",
     "quota.resetCredits.short": "重置 {{count}} 次",
@@ -134,10 +142,127 @@ describe("quota lines", () => {
       tone: "normal",
       left: 5,
     });
+    // 用完也写金额：欠费是负数，-0 和舍入后的 -0.00 归成 0.00（#8812）
     expect(balanceLine(t, { remaining: 0 })).toMatchObject({
-      text: "quota.balanceUsedUp",
+      text: "余额 0.00",
+      tone: "danger",
+      emphasis: undefined,
+    });
+    expect(balanceLine(t, { remaining: -24.96, unit: "CNY" })).toMatchObject({
+      text: "余额 -24.96 CNY",
       tone: "danger",
     });
+    expect(balanceLine(t, { remaining: -0 }).text).toBe("余额 0.00");
+    expect(balanceLine(t, { remaining: -0.004 }).text).toBe("余额 0.00");
+  });
+
+  it("labels OpenRouter key limits as remaining or used, never as balance", () => {
+    const line = (
+      display: "left" | "used",
+      {
+        remaining = 42.5,
+        total = 50,
+        used = 7.5,
+      }: {
+        remaining?: number;
+        total?: number | null;
+        used?: number | null;
+      } = {},
+    ) =>
+      remainingLimitLine(t, {
+        key: "openrouter",
+        remaining,
+        total,
+        used,
+        unit: "USD",
+        display,
+      });
+
+    expect(line("left")).toMatchObject({
+      text: "Key left 42.50 USD",
+      tone: "normal",
+      left: 85,
+      display: "left",
+      emphasis: "42.50 USD",
+    });
+    expect(barPercent(line("left"))).toBe(85);
+
+    expect(line("used")).toMatchObject({
+      text: "Used 7.50 USD",
+      tone: "normal",
+      left: 85,
+      display: "used",
+      emphasis: "7.50 USD",
+      bar: 15,
+    });
+    expect(barPercent(line("used"))).toBe(15);
+
+    expect(line("used", { remaining: 5, total: 100, used: 95 })).toMatchObject({
+      text: "Used 95.00 USD",
+      tone: "warning",
+      left: 5,
+    });
+    expect(line("used", { remaining: 0, total: 50, used: 50 })).toMatchObject({
+      text: "Used 50.00 USD",
+      tone: "danger",
+      emphasis: undefined,
+    });
+
+    expect(
+      remainingLimitLine(t, {
+        remaining: 42.5,
+        total: 50,
+        used: null,
+        unit: "USD",
+        display: "used",
+      }).text,
+    ).toBe("Used 7.50 USD");
+    expect(barPercent(line("left", { total: null }))).toBe(100);
+  });
+
+  it("compacts key-limit amounts from 1,000 upward without changing small values", () => {
+    const line = (
+      display: "left" | "used",
+      remaining: number,
+      total: number,
+      used: number,
+    ) =>
+      remainingLimitLine(t, {
+        key: "openrouter",
+        remaining,
+        total,
+        used,
+        unit: "USD",
+        display,
+      });
+
+    expect(line("left", 2000, 5000, 3000)).toMatchObject({
+      text: "Key left 2K USD",
+      emphasis: "2K USD",
+      left: 40,
+    });
+    expect(line("used", 2000, 5000, 3000)).toMatchObject({
+      text: "Used 3K USD",
+      emphasis: "3K USD",
+      bar: 60,
+    });
+    expect(line("left", 12_345.67, 20_000, 7_654.33).text).toBe(
+      "Key left 12.3K USD",
+    );
+    expect(line("left", 2_500_000, 5_000_000, 2_500_000).text).toBe(
+      "Key left 2.5M USD",
+    );
+    expect(line("used", 1_200_000_000, 2_500_000_000, 1_300_000_000).text).toBe(
+      "Used 1.3B USD",
+    );
+    expect(
+      line("left", 999_999_999_999.99, 1_999_999_999_999.98, 1e12).text,
+    ).toBe("Key left 1T USD");
+    expect(line("left", 999.99, 2000, 1000.01).text).toBe(
+      "Key left 999.99 USD",
+    );
+    expect(line("left", 999.999, 2000, 1000.001).text).toBe("Key left 1K USD");
+    expect(line("left", -2000, 5000, 3000).text).toBe("Key left -2K USD");
   });
 
   it("shows a failed query as a red line plus a gray reason", () => {
@@ -258,8 +383,8 @@ describe("saved limit resets", () => {
     expect(
       breakdown?.items.map(({ hint, value, tone }) => [hint, value, tone]),
     ).toEqual([
-      ["2d0h后", "2 次", "warning"],
-      ["20d0h后", "1 次", "normal"],
+      ["2d00h后", "2 次", "warning"],
+      ["20d00h后", "1 次", "normal"],
       [undefined, "1 次", "normal"],
     ]);
     expect(breakdown?.items[2].label).toBe("不会过期");
@@ -358,5 +483,181 @@ describe("Codex Credits balance", () => {
 
   it("says under a dollar instead of rounding a small balance to zero", () => {
     expect(creditsLine(t, 10, { locale: "en" })!.short).toBe("<$1");
+  });
+});
+
+describe("shortDate", () => {
+  it("compares the year against explicit now instead of wall-clock time", () => {
+    const target = new Date(2026, 10, 30, 12).toISOString();
+    const sameYearNow = new Date(2026, 10, 12, 12).getTime();
+    const nextYearNow = new Date(2027, 0, 2, 12).getTime();
+
+    expect(shortDate(target, "en", sameYearNow)).toBe("Nov 30");
+    expect(shortDate(target, "en", nextYearNow)).toBe("Nov 30, 2026");
+
+    const crossYearTarget = new Date(2027, 0, 15, 12).toISOString();
+    const resets = resetCreditsLine(
+      t,
+      { expiresAt: [crossYearTarget] },
+      { now: new Date(2026, 11, 20, 12).getTime(), locale: "en" },
+    );
+    expect(resets?.caption).toBe("Jan 15, 2027到期");
+  });
+});
+
+describe("live quota line helpers", () => {
+  const now = Date.parse("2026-10-04T10:00:00Z");
+  const at = (ms: number) => new Date(ms).toISOString();
+
+  it("detects pending ISO timestamps and rejects blank, invalid, or past values", () => {
+    expect(hasPendingTimestamp(undefined, now)).toBe(false);
+    expect(hasPendingTimestamp(null, now)).toBe(false);
+    expect(hasPendingTimestamp("", now)).toBe(false);
+    expect(hasPendingTimestamp("   ", now)).toBe(false);
+    expect(hasPendingTimestamp("not-a-date", now)).toBe(false);
+    expect(hasPendingTimestamp(at(now - 1), now)).toBe(false);
+    expect(hasPendingTimestamp(at(now), now)).toBe(false);
+    expect(hasPendingTimestamp(at(now + 1), now)).toBe(true);
+    expect(hasPendingTimestamp(`  ${at(now + 1000)}  `, now)).toBe(true);
+  });
+
+  it("tracks live status for resetsAt, timed reset credits, non-expiring credits, and infinite relative lines", () => {
+    const staticLine = tierLine(
+      t,
+      { name: "five_hour", utilization: 20, resetsAt: null },
+      "5 小时",
+    );
+    expect(hasLiveQuotaLine(staticLine, now)).toBe(false);
+
+    const timedTier = tierLine(
+      t,
+      { name: "five_hour", utilization: 20, resetsAt: at(now + 60_000) },
+      "5 小时",
+    );
+    expect(hasLiveQuotaLine(timedTier, now)).toBe(true);
+    expect(hasLiveQuotaLine(timedTier, now + 60_000)).toBe(false);
+
+    const noExpiryOnly = resetCreditsLine(
+      t,
+      { expiresAt: [null] },
+      { now, locale: "en" },
+    )!;
+    expect(noExpiryOnly.live).toBeUndefined();
+    expect(hasLiveQuotaLine(noExpiryOnly, now)).toBe(false);
+
+    const mixedResets = resetCreditsLine(
+      t,
+      { expiresAt: [at(now + 60_000), at(now + 120_000), null] },
+      { now, locale: "en" },
+    )!;
+    expect(mixedResets.live).toMatchObject({
+      kind: "reset_credits",
+      since: now,
+      locale: "en",
+    });
+    expect(hasLiveQuotaLine(mixedResets, now)).toBe(true);
+    expect(hasLiveQuotaLine(mixedResets, now + 60_000)).toBe(true);
+    expect(hasLiveQuotaLine(mixedResets, now + 120_000)).toBe(false);
+
+    // A staleFallback credit expiry line stays live indefinitely, while timed-only stops after expiry.
+    expect(
+      hasLiveQuotaLine(
+        {
+          live: {
+            kind: "credit_expiry",
+            expiryKey: "workbuddy_expiry",
+            expiries: [],
+            staleFallback: { key: "workbuddy_stale", queriedAt: now },
+          },
+        },
+        now,
+      ),
+    ).toBe(true);
+    expect(
+      hasLiveQuotaLine(
+        {
+          live: {
+            kind: "credit_expiry",
+            expiryKey: "workbuddy_expiry",
+            expiries: [{ credits: 100, expiresAt: 1e16 }],
+          },
+        },
+        now,
+      ),
+    ).toBe(false);
+
+    // Pending resetsAt is still honored even if live is already expired.
+    expect(
+      hasLiveQuotaLine(
+        {
+          resetsAt: at(now + 60_000),
+          live: {
+            kind: "reset_credits",
+            expiresAt: [at(now - 1000)],
+          },
+        },
+        now,
+      ),
+    ).toBe(true);
+  });
+
+  it("resolves pure-data live resetCreditsLine forward in time without rewinding past since and survives JSON round-trip", () => {
+    const firstExpiry = now + 60_000;
+    const secondExpiry = now + 5 * 24 * 60 * 60 * 1000;
+    const line = resetCreditsLine(
+      t,
+      {
+        expiresAt: [at(now - 1000), at(firstExpiry), at(secondExpiry)],
+      },
+      { now, locale: "en" },
+    )!;
+    expect(line.text).toBe("重置剩余 2 次");
+    expect(line.tone).toBe("warning");
+    expect(line.breakdown?.items).toHaveLength(2);
+
+    // Pure-data guarantee: QuotaLine survives JSON serialization with no closures lost.
+    const serialized = JSON.parse(JSON.stringify(line));
+    expect(serialized.live).toEqual(line.live);
+
+    // Monotonic guard: passing an earlier tick in the same locale does not resurrect now - 1000.
+    const rewound = resolveQuotaLine(t, line, now - 5_000, "en")!;
+    expect(rewound).toBe(line);
+    expect(rewound.text).toBe("重置剩余 2 次");
+
+    // Switching locale triggers immediate recomputation at max(now, since) without rewinding.
+    const switchedLocale = resolveQuotaLine(t, serialized, now - 5_000, "zh")!;
+    expect(switchedLocale.text).toBe("重置剩余 2 次");
+    expect(switchedLocale.caption).toContain("10月4日");
+
+    // Advancing past firstExpiry drops it, resets tone to normal, and collapses breakdown.
+    const afterFirst = resolveQuotaLine(t, serialized, firstExpiry, "en")!;
+    expect(afterFirst.text).toBe("重置剩余 1 次");
+    expect(afterFirst.tone).toBe("normal");
+    expect(afterFirst.breakdown).toBeUndefined();
+
+    // Advancing past all expiries removes the line completely.
+    expect(resolveQuotaLine(t, serialized, secondExpiry, "en")).toBeNull();
+  });
+
+  it("sorts unsorted and malformed resetCredits expiresAt so earliest finite expiry drives tone and caption", () => {
+    const soon = now + 2 * 24 * 60 * 60 * 1000;
+    const later = now + 10 * 24 * 60 * 60 * 1000;
+    const line = resetCreditsLine(
+      t,
+      {
+        expiresAt: [null, at(later), "invalid", at(soon)],
+      },
+      { now, locale: "en" },
+    )!;
+
+    expect(line.tone).toBe("warning");
+    expect(line.caption).toBe("Oct 6到期");
+    expect(
+      line.breakdown?.items.map((item) => [item.label, item.value]),
+    ).toEqual([
+      ["Oct 6", "1 次"],
+      ["Oct 14", "1 次"],
+      ["不会过期", "2 次"],
+    ]);
   });
 });

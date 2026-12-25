@@ -1,0 +1,33 @@
+{
+  "version": "4.0.60",
+  "items": [
+    {
+      "type": "new",
+      "zh": "切换后可一键重启 Codex、Claude 和 Antigravity 桌面版",
+      "zh-TW": "切換後可一鍵重啟 Codex、Claude 和 Antigravity 桌面版",
+      "en": "Restart the Codex, Claude and Antigravity desktop apps in one click after switching",
+      "ja": "切り替え後に Codex、Claude、Antigravity のデスクトップ版をすぐ再起動"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Codex 接部分第三方供应商时压缩上下文失败",
+      "zh-TW": "修復 Codex 接部分第三方供應商時壓縮上下文失敗",
+      "en": "Fixed Codex context compaction failing with some third-party providers",
+      "ja": "一部のプロバイダーで Codex のコンテキスト圧縮が失敗する問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "会话页能看到新版 OpenClaw 的会话，图片也能正常显示",
+      "zh-TW": "會話頁能看到新版 OpenClaw 的會話，圖片也能正常顯示",
+      "en": "Sessions from current OpenClaw versions and images in sessions now show up",
+      "ja": "新しい OpenClaw のセッションと、セッション内の画像を表示"
+    },
+    {
+      "type": "new",
+      "zh": "Codex 长会话经路由发给 ChatGPT 时上传更少",
+      "zh-TW": "Codex 長會話經路由發給 ChatGPT 時上傳更少",
+      "en": "Long Codex sessions routed to ChatGPT upload much less data",
+      "ja": "ルーティング経由で ChatGPT に送る Codex の長い会話の通信量を削減"
+    }
+  ]
+}

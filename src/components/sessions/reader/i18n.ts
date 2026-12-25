@@ -5,7 +5,7 @@ import type { Translate } from "./toolSummary";
 /**
  * 阅读页文案（`sessionManager.reader.*`）。
  * 这里的简体中文是各 key 的 defaultValue：语言包缺 key（含单测）时仍有可读文案。
- * 四套语言包里的取值以 src/i18n/locales/*.json 为准。
+ * 八套语言包里的取值以 src/i18n/locales/*.json 为准。
  */
 export const READER_I18N_PREFIX = "sessionManager.reader.";
 
@@ -59,6 +59,15 @@ export const READER_DEFAULTS: Record<string, string> = {
   "event.prLinkPlain": "已关联 PR",
   "event.slashCommand": "运行了 {{command}}",
   "event.subAgent": "子代理 {{name}}",
+  "event.goal": "目标 · {{status}}",
+  "event.coldStorage": "对话内容已被 OpenClaw 归档，请在 OpenClaw 中查看",
+  "event.goalPlain": "目标",
+  "event.goalStatus.active": "进行中",
+  "event.goalStatus.paused": "已暂停",
+  "event.goalStatus.blocked": "受阻",
+  "event.goalStatus.usageLimited": "额度已用尽",
+  "event.goalStatus.budgetLimited": "已达预算",
+  "event.goalStatus.complete": "已完成",
   injectedToggle: "显示注入的上下文",
   injectedRow: "上下文 · {{label}} · {{chars}} 字",
   "image.alt": "图 {{index}}",
@@ -102,7 +111,6 @@ export const READER_DEFAULTS: Record<string, string> = {
   filterChanges: "改动",
   filterLabel: "视图",
   exportMarkdown: "导出为 Markdown 文件",
-  exportShort: "导出",
   exported: "已导出到 {{path}}",
   exportFailed: "导出失败：{{error}}",
   conversationRegion: "对话内容",
@@ -113,6 +121,8 @@ export const READER_DEFAULTS: Record<string, string> = {
   outlineFailed: "有失败步骤",
   outlineAborted: "已中断",
   outlineNoReply: "没有回复",
+  chapter: "章节",
+  outlineChaptersOnly: "只看章节",
   viewOptions: "显示选项",
   noChanges: "这个会话没有文件改动",
   rawMatch: "原文中的匹配",

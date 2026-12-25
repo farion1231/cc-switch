@@ -17,6 +17,7 @@
 //! app-server 看不到，改成「变了就提醒」——目录或文件登录和用户上次确认时（[`ACK_FILENAME`]）
 //! 不同就提示可能还在用旧的，用户关掉提示时记下现在这份。`ps` 读不出来时也这样退回。
 
+use crate::sync_utils::MutexExt;
 use std::process::Output;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -138,24 +139,18 @@ fn env_slot() -> &'static Mutex<Option<Arc<Env>>> {
 }
 
 fn env() -> Arc<Env> {
-    let mut slot = env_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut slot = env_slot().lock_recover();
     slot.get_or_insert_with(|| Arc::new(Env::real())).clone()
 }
 
 #[cfg(test)]
 pub(crate) fn set_test_env(env: Env) {
-    *env_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(env));
+    *env_slot().lock_recover() = Some(Arc::new(env));
 }
 
 #[cfg(test)]
 pub(crate) fn reset_test_env() {
-    *env_slot()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *env_slot().lock_recover() = None;
 }
 
 #[cfg(unix)]
@@ -287,9 +282,7 @@ fn record_history(
     fingerprint: &str,
     now_ms: u64,
 ) -> Vec<Generation> {
-    let _guard = history_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = history_lock().lock_recover();
     let mut history = read_history(store, filename);
     if history
         .last()
@@ -401,9 +394,7 @@ pub(crate) fn stale_clients(store: &DeviceStore, check_catalog: bool) -> Option<
 /// 看不到进程时，用户上次确认的目录和登录。从没确认过就把现在这份当作确认过的：装好或升级
 /// 之后第一次不提示，不能因为以前切过就声称开着的客户端还在用旧的。
 fn acknowledged(store: &DeviceStore, catalog: &str, login: Option<&str>) -> Acknowledged {
-    let _guard = history_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = history_lock().lock_recover();
     let path = store.file(ACK_FILENAME);
     if let Some(mut ack) = std::fs::read(&path)
         .ok()
@@ -424,17 +415,26 @@ fn acknowledged(store: &DeviceStore, catalog: &str, login: Option<&str>) -> Ackn
     ack
 }
 
-/// 提示对应的是哪一份目录和登录（给前端）：用户关掉提示之后，这个值变了（目录或登录又改了）
-/// 才是新的提示，要重新显示。
-pub(crate) fn revision() -> String {
+/// 提示对应的是哪一代目录和登录（给前端）。用户关掉提示之后，这个值变了才重新显示。
+/// 除了现在的目录和登录，还带上两份历史最后一代的 `since_ms`：同一份反复写入不会新增一代，
+/// 只切换应用时值不变，关掉的提示保持关闭；切走再切回会新增一代，开始时间不同，提示再出现。
+pub(crate) fn revision(store: &DeviceStore) -> String {
     sha256_hex(
         format!(
-            "{}\n{:?}",
+            "{}\n{:?}\n{:?}\n{:?}",
             current_fingerprint(),
-            current_login_fingerprint()
+            current_login_fingerprint(),
+            last_since_ms(store, HISTORY_FILENAME),
+            last_since_ms(store, LOGIN_HISTORY_FILENAME),
         )
         .as_bytes(),
     )
+}
+
+fn last_since_ms(store: &DeviceStore, filename: &str) -> Option<u64> {
+    read_history(store, filename)
+        .last()
+        .map(|generation| generation.since_ms)
 }
 
 /// 用户关掉「可能还在用旧的」提示：记下现在的目录和登录，同一份不再提示，再变才提示。
@@ -443,9 +443,7 @@ pub(crate) fn acknowledge(store: &DeviceStore) {
         catalog: current_fingerprint(),
         login: current_login_fingerprint(),
     };
-    let _guard = history_lock()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = history_lock().lock_recover();
     write_ack(store, &ack);
 }
 
@@ -665,6 +663,7 @@ fn restart_timeout() -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::EnvVars;
     use serial_test::serial;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -673,17 +672,16 @@ mod tests {
 
     /// 临时 home（历史文件和 Codex 目录都落在这里），结束时换回真的依赖。
     struct Scope {
+        _env: EnvVars,
         dir: tempfile::TempDir,
-        saved: Option<std::ffi::OsString>,
     }
 
     impl Scope {
         fn new() -> Self {
             let dir = tempfile::TempDir::new().unwrap();
-            let saved = std::env::var_os("CC_SWITCH_TEST_HOME");
-            std::env::set_var("CC_SWITCH_TEST_HOME", dir.path());
+            let env = EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
             std::fs::create_dir_all(get_codex_config_dir()).unwrap();
-            Self { dir, saved }
+            Self { _env: env, dir }
         }
 
         fn store(&self) -> DeviceStore {
@@ -694,10 +692,6 @@ mod tests {
     impl Drop for Scope {
         fn drop(&mut self) {
             reset_test_env();
-            match self.saved.take() {
-                Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
-                None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
-            }
         }
     }
 
@@ -1274,17 +1268,111 @@ mod tests {
     #[test]
     #[serial]
     fn the_revision_changes_with_the_catalog_and_the_login() {
-        let _scope = Scope::new();
+        let scope = Scope::new();
+        let store = scope.store();
         point_at_catalog(Some("{\"models\":[1]}"));
-        let first = revision();
-        assert_eq!(revision(), first, "same catalog, same notice");
+        let first = revision(&store);
+        assert_eq!(revision(&store), first, "same catalog, same notice");
 
         point_at_catalog(Some("{\"models\":[2]}"));
-        let second = revision();
+        let second = revision(&store);
         assert_ne!(second, first, "the catalog changed again");
 
         write_file_login("a");
-        assert_ne!(revision(), second, "the login changed");
+        assert_ne!(revision(&store), second, "the login changed");
+    }
+
+    /// 关掉直连上的提示后，进路由、重启 Codex、再回直连：守护进程拿着路由的目录，仍是旧的，
+    /// 但已经是新的一代。连走两轮，两次都要提示，而且 revision 各不相同。同一份再读一次不变。
+    /// 登录 A → B → A 同样换代。
+    #[test]
+    #[serial]
+    fn returning_after_a_round_trip_is_a_new_revision() {
+        let scope = Scope::new();
+        let store = scope.store();
+        let clock = Arc::new(AtomicU64::new(1_000_000));
+        let table = Arc::new(Mutex::new(String::new()));
+        let daemon_started = Arc::new(AtomicU64::new(880_000));
+        fake_env(
+            clock.clone(),
+            table.clone(),
+            Arc::new(AtomicBool::new(false)),
+        );
+        write_daemon_pid(59013);
+        let show_daemon = || {
+            let elapsed = clock
+                .load(Ordering::SeqCst)
+                .saturating_sub(daemon_started.load(Ordering::SeqCst))
+                / 1000;
+            *table.lock().unwrap() = format!(
+                "59013 {:02}:{:02} {DAEMON} app-server --listen unix:// --managed-daemon",
+                elapsed / 60,
+                elapsed % 60
+            );
+        };
+        let stale_daemon = Some(StaleClients {
+            daemon: true,
+            others: false,
+            auth: false,
+            unverified: false,
+        });
+
+        point_at_catalog(Some("direct"));
+        show_daemon();
+        assert_eq!(stale_clients(&store, true), stale_daemon);
+        let mut previous = revision(&store);
+        assert_eq!(revision(&store), previous, "the same generation stays put");
+
+        for step in 0..2 {
+            clock.store(1_100_000 + step * 200_000, Ordering::SeqCst);
+            point_at_catalog(Some("route"));
+            show_daemon();
+            stale_clients(&store, true);
+
+            clock.store(1_120_000 + step * 200_000, Ordering::SeqCst);
+            daemon_started.store(1_110_000 + step * 200_000, Ordering::SeqCst);
+            show_daemon();
+            assert_eq!(
+                stale_clients(&store, true),
+                None,
+                "restarting on the route catalog clears the notice"
+            );
+
+            clock.store(1_200_000 + step * 200_000, Ordering::SeqCst);
+            point_at_catalog(Some("direct"));
+            show_daemon();
+            assert_eq!(
+                stale_clients(&store, true),
+                stale_daemon,
+                "the daemon still has the route catalog"
+            );
+            let again = revision(&store);
+            assert_ne!(again, previous, "coming back is a new generation");
+            assert_eq!(revision(&store), again, "reading the same generation again");
+            previous = again;
+        }
+
+        write_file_login("a");
+        observe(&store);
+        let account_a = revision(&store);
+        clock.store(1_500_000, Ordering::SeqCst);
+        write_file_login("b");
+        observe(&store);
+        clock.store(1_600_000, Ordering::SeqCst);
+        write_file_login("a");
+        observe(&store);
+        let account_a_again = revision(&store);
+        assert_ne!(
+            account_a_again, account_a,
+            "account A → B → A is a new generation"
+        );
+        clock.store(1_700_000, Ordering::SeqCst);
+        observe(&store);
+        assert_eq!(
+            revision(&store),
+            account_a_again,
+            "writing the same login again is not a new generation"
+        );
     }
 
     #[test]

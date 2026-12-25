@@ -81,12 +81,16 @@ describe("CodexStaleClientsNotice", () => {
       screen.getByText("proxy.stackMode.codexStale.unverifiedHint"),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "proxy.stackMode.codexStale.restart" }),
+      screen.queryByRole("button", {
+        name: "proxy.stackMode.codexStale.restart",
+      }),
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "common.close" }));
     await waitFor(() => expect(acknowledged).toBe(1));
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["providers", "codex"] });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["providers", "codex"],
+    });
   });
 
   it("does not record a dismissal for a notice backed by the process table", () => {
@@ -123,7 +127,9 @@ describe("CodexStaleClientsNotice", () => {
     ).not.toBeInTheDocument();
 
     fireEvent.click(
-      screen.getByRole("button", { name: "proxy.stackMode.codexStale.restart" }),
+      screen.getByRole("button", {
+        name: "proxy.stackMode.codexStale.restart",
+      }),
     );
     // 只是打开确认框：会中断正在运行的任务，没确认之前不重启。
     expect(
@@ -132,7 +138,9 @@ describe("CodexStaleClientsNotice", () => {
     expect(restarts).toBe(0);
 
     fireEvent.click(
-      screen.getByRole("button", { name: "proxy.stackMode.codexStale.confirm" }),
+      screen.getByRole("button", {
+        name: "proxy.stackMode.codexStale.confirm",
+      }),
     );
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(
@@ -142,7 +150,9 @@ describe("CodexStaleClientsNotice", () => {
     );
     expect(restarts).toBe(1);
     // 重新查 Stack 名单，提示随之消失。
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["providers", "codex"] });
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["providers", "codex"],
+    });
     await waitFor(() =>
       expect(
         screen.queryByText("proxy.stackMode.codexStale.confirmMessage"),
@@ -188,5 +198,38 @@ describe("CodexStaleClientsNotice", () => {
         name: "proxy.stackMode.codexStale.restart",
       }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows an optional desktop restart button when Codex Desktop is installed", async () => {
+    let desktopRestarts = 0;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_desktop_app_status`, () =>
+        HttpResponse.json({
+          supported: true,
+          installed: true,
+          running: true,
+          displayName: "Codex",
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/restart_desktop_app`, () => {
+        desktopRestarts += 1;
+        return HttpResponse.json(null);
+      }),
+    );
+
+    renderNotice({ daemon: false, others: true });
+    const desktopRestartBtn = await screen.findByRole("button", {
+      name: "proxy.stackMode.codexStale.restartDesktop",
+    });
+    fireEvent.click(desktopRestartBtn);
+    expect(
+      await screen.findByText("appPage.desktopApp.confirmRestartTitle"),
+    ).toBeInTheDocument();
+    expect(desktopRestarts).toBe(0);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "appPage.desktopApp.confirmRestart" }),
+    );
+    await waitFor(() => expect(desktopRestarts).toBe(1));
   });
 });

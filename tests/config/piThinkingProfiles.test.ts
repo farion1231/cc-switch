@@ -72,18 +72,18 @@ describe("Pi thinking profiles", () => {
     expect(materialized).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          preset: "Kimi",
+          preset: "Tencent Token Plan Enterprise Pro",
           modelId: "kimi-k2.7-code",
           profileId: "offUnsupported",
         }),
         expect.objectContaining({
           preset: "DeepSeek",
-          modelId: "deepseek-v4-pro",
+          modelId: "deepseek-flash",
           profileId: "deepseekV4",
         }),
         expect.objectContaining({
           preset: "OpenCode Go",
-          modelId: "glm-5.2",
+          modelId: "glm-5.3",
           profileId: "openCodeGoGlm52",
         }),
         expect.objectContaining({

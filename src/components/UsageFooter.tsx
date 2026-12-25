@@ -5,18 +5,21 @@ import { type AppId } from "@/lib/api";
 import { useUsageQuery } from "@/lib/query/queries";
 import { UsageData, Provider } from "@/types";
 import {
+  collapseInlineGroups,
+  tierBreakdown,
   tierLabel,
   tierShortLabel,
 } from "@/components/SubscriptionQuotaFooter";
 import type { QuotaTier } from "@/types/subscription";
-import { isAdditiveAppId } from "@/config/appConfig";
 import { QuotaBars, QuotaLines } from "@/components/quota/QuotaLines";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
 import {
   balanceLine,
   expiredLine,
   failedLines,
+  remainingLimitLine,
   tierLine,
+  type QuotaDisplay,
   type QuotaLine,
 } from "@/components/quota/quotaRules";
 
@@ -25,8 +28,6 @@ interface UsageFooterProps {
   providerId: string;
   appId: AppId;
   usageEnabled: boolean; // 是否启用了用量查询
-  isCurrent: boolean; // 是否为当前激活的供应商
-  isInConfig?: boolean; // OpenCode: 是否已添加到配置
   inline?: boolean; // 是否内联显示（在按钮左侧）
 }
 
@@ -40,6 +41,7 @@ function toQuotaTier(data: UsageData): QuotaTier {
         name: data.planName || "",
         utilization: data.used || 0,
         resetsAt: parsed.resetsAt || null,
+        paceWindow: data.paceWindow,
         usedValueUsd: parsed.usedValueUsd ?? null,
         maxValueUsd: parsed.maxValueUsd ?? null,
         planLabel: parsed.planLabel ?? null,
@@ -52,6 +54,7 @@ function toQuotaTier(data: UsageData): QuotaTier {
     name: data.planName || "",
     utilization: data.used || 0,
     resetsAt: extra || null,
+    paceWindow: data.paceWindow,
   };
 }
 
@@ -60,14 +63,24 @@ function planLine(
   t: TFunction,
   data: UsageData,
   index: number,
+  display: QuotaDisplay,
 ): QuotaLine | null {
   const key = `${index}-${data.planName ?? ""}`;
   const amount = (value: number) =>
     `${value === -1 ? "∞" : value.toFixed(2)}${data.unit ? ` ${data.unit}` : ""}`;
+  const isKeyLimit =
+    data.remainingKind === "keyLimit" && data.remaining !== undefined;
+  const usedDetail =
+    data.used !== undefined ? `${t("usage.used")} ${amount(data.used)}` : "";
+  const remainingLimitDetail =
+    isKeyLimit && data.remaining !== undefined
+      ? t("quota.remainingLimitFull", { value: amount(data.remaining) })
+      : "";
   const detail = [
     data.planName,
     data.total !== undefined ? `${t("usage.total")} ${amount(data.total)}` : "",
-    data.used !== undefined ? `${t("usage.used")} ${amount(data.used)}` : "",
+    usedDetail,
+    ...(isKeyLimit ? [remainingLimitDetail] : []),
     data.extra,
   ]
     .filter(Boolean)
@@ -77,6 +90,17 @@ function planLine(
     return expiredLine(t, data.invalidMessage || detail || undefined, key);
   }
   if (data.remaining !== undefined) {
+    if (data.remainingKind === "keyLimit") {
+      return remainingLimitLine(t, {
+        key,
+        remaining: data.remaining,
+        total: data.total === -1 ? null : data.total,
+        used: data.used,
+        unit: data.unit,
+        detail: detail || undefined,
+        display,
+      });
+    }
     return balanceLine(t, {
       key,
       remaining: data.remaining,
@@ -102,8 +126,6 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
   providerId,
   appId,
   usageEnabled,
-  isCurrent,
-  isInConfig = false,
   inline = false,
 }) => {
   const { t } = useTranslation();
@@ -111,12 +133,8 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
   const isTokenPlan =
     provider.meta?.usage_script?.templateType === "token_plan";
 
-  // 统一的用量查询（自动查询仅对当前激活的供应商启用）
-  // 累加模式：使用 isInConfig 代替 isCurrent
-  const shouldAutoQuery = isAdditiveAppId(appId) ? isInConfig : isCurrent;
-  const autoQueryInterval = shouldAutoQuery
-    ? provider.meta?.usage_script?.autoQueryInterval || 0
-    : 0;
+  // 按用户配置自动查询，未启用的供应商也可能在其他客户端产生用量。
+  const autoQueryInterval = provider.meta?.usage_script?.autoQueryInterval ?? 0;
 
   const {
     data: usage,
@@ -170,14 +188,16 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
   const usageDataList = usage.data || [];
   if (usageDataList.length === 0) return null;
 
-  // Token Plan：按档写剩余（或已用）百分比
-  if (isTokenPlan) {
+  // Token Plan：按档写剩余（或已用）百分比。智谱按量账户没有套餐时后端回落成
+  // 账户余额（单位是币种不是 %），走下面的余额样式。
+  if (isTokenPlan && usageDataList.every((d) => d.unit === "%")) {
     const tiers = usageDataList.map((d) => toQuotaTier(d));
     const planLabel = tiers[0]?.planLabel;
-    const rows = tiers.map((tier, index) => {
-      const label = tierLabel(t, tier.name);
+    const visibleTiers = inline ? collapseInlineGroups(tiers) : tiers;
+    const rows = visibleTiers.map((tier, index) => {
+      const label = tierLabel(t, tier.name, inline);
       const line = tierLine(t, tier, label, {
-        short: tierShortLabel(t, tier.name),
+        short: tierShortLabel(t, tier.name, inline),
         display,
       });
       return {
@@ -195,6 +215,11 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
         queriedAt={lastQueriedAt}
         loading={loading}
         onRefresh={refresh}
+        breakdown={
+          tierBreakdown(t, tiers, display, {
+            queriedAt: lastQueriedAt,
+          }) ?? undefined
+        }
       />
     ) : (
       <QuotaBars
@@ -209,7 +234,7 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
   }
 
   const lines = usageDataList
-    .map((data, index) => planLine(t, data, index))
+    .map((data, index) => planLine(t, data, index, display))
     .filter((line): line is QuotaLine => line !== null);
   if (lines.length === 0) return null;
 
@@ -229,7 +254,7 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
       className="mt-3"
       title={t("usage.planUsage")}
       rows={usageDataList.flatMap((data, index) => {
-        const line = planLine(t, data, index);
+        const line = planLine(t, data, index, display);
         return line
           ? [
               {

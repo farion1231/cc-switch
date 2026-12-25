@@ -1,4 +1,5 @@
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { Bookmark } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "@/lib/utils";
@@ -6,7 +7,7 @@ import { formatMessageTime } from "../utils";
 import { useReaderT } from "./i18n";
 import { SessionAgentAvatar } from "./SessionAgentAvatar";
 import { isFailureStep } from "./toolSummary";
-import type { SessionTurn } from "./turns";
+import type { SessionTurn, TurnChapter } from "./turns";
 
 /** 目录里每条最多显示的字数：再多也只是两行截断，没必要整段传给 DOM */
 const SNIPPET_CHARS = 160;
@@ -37,21 +38,26 @@ export interface SessionOutlineProps {
   activeTurn: number;
   onJumpQuestion: (turn: SessionTurn) => void;
   onJumpReply: (turn: SessionTurn) => void;
+  onJumpChapter: (turn: SessionTurn, chapter: TurnChapter) => void;
 }
 
 /**
  * 右侧对话目录：每轮拆成「你」和 Agent 两条，和正文一样人靠右、Agent 靠左，
  * 一眼分清谁说了什么；点哪条跳到正文对应位置，滚动正文时跟着高亮当前轮。
+ * 有章节标记的轮，章节标题列在这一轮最前面，点了跳到正文里的章节行。
  */
 export const SessionOutline = memo(function SessionOutline({
   turns,
   activeTurn,
   onJumpQuestion,
   onJumpReply,
+  onJumpChapter,
 }: SessionOutlineProps) {
   const { t } = useTranslation();
   const rt = useReaderT();
   const listRef = useRef<HTMLOListElement>(null);
+  // 长会话里章节散在几百轮中间：可以只留章节，当成一份章节列表用
+  const [chaptersOnly, setChaptersOnly] = useState(false);
 
   const entries = useMemo<OutlineEntry[]>(
     () =>
@@ -62,6 +68,7 @@ export const SessionOutline = memo(function SessionOutline({
             turn.question ||
             turn.final ||
             turn.steps.length > 0 ||
+            turn.chapters.length > 0 ||
             turn.aborted,
         )
         .map((turn) => ({
@@ -72,6 +79,18 @@ export const SessionOutline = memo(function SessionOutline({
           failed: turn.aborted || turn.steps.some(isFailureStep),
         })),
     [turns],
+  );
+  const chapterCount = useMemo(
+    () => turns.reduce((count, turn) => count + turn.chapters.length, 0),
+    [turns],
+  );
+  const onlyChapters = chaptersOnly && chapterCount > 0;
+  const shown = useMemo(
+    () =>
+      onlyChapters
+        ? entries.filter((entry) => entry.turn.chapters.length > 0)
+        : entries,
+    [entries, onlyChapters],
   );
 
   // 正文滚到别的轮时，把目录里对应的条目滚进视野；只滚目录自己，不带动外层容器
@@ -88,7 +107,7 @@ export const SessionOutline = memo(function SessionOutline({
     } else if (bottom > list.scrollTop + list.clientHeight) {
       list.scrollTop = bottom - list.clientHeight;
     }
-  }, [activeTurn]);
+  }, [activeTurn, onlyChapters]);
 
   return (
     <nav
@@ -100,12 +119,30 @@ export const SessionOutline = memo(function SessionOutline({
         <span className="ms-1.5 font-normal tabular-nums text-fg-3">
           {entries.length}
         </span>
+        {chapterCount > 0 && (
+          <button
+            type="button"
+            aria-pressed={onlyChapters}
+            onClick={() => setChaptersOnly((only) => !only)}
+            title={rt("outlineChaptersOnly")}
+            className={cn(
+              "ms-auto flex items-center gap-1 rounded-control px-1.5 py-0.5 text-[11px] font-normal tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              onlyChapters
+                ? "bg-subtle text-fg-1"
+                : "text-fg-3 hover:bg-subtle hover:text-fg-1",
+            )}
+          >
+            <Bookmark aria-hidden className="h-3 w-3" strokeWidth={2} />
+            <span className="sr-only">{rt("outlineChaptersOnly")}</span>
+            {chapterCount}
+          </button>
+        )}
       </div>
       <ol
         ref={listRef}
         className="m-0 min-h-0 flex-1 list-none overflow-y-auto scroll-stable overscroll-contain px-2 pb-4"
       >
-        {entries.map((entry) => {
+        {shown.map((entry) => {
           const active = entry.turn.index === activeTurn;
           return (
             <li
@@ -123,7 +160,27 @@ export const SessionOutline = memo(function SessionOutline({
                 />
               )}
 
-              {entry.question !== undefined && (
+              {entry.turn.chapters.map((chapter) => (
+                <button
+                  key={chapter.id}
+                  type="button"
+                  onClick={() => onJumpChapter(entry.turn, chapter)}
+                  title={chapter.summary}
+                  className="group/outline flex min-w-0 items-center gap-1.5 rounded-control py-0.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Bookmark
+                    aria-hidden
+                    className="h-3 w-3 shrink-0 text-[var(--reader-accent)]"
+                    strokeWidth={2}
+                  />
+                  <span className="sr-only">{rt("chapter")}：</span>
+                  <span className="min-w-0 truncate text-caption font-semibold text-fg-1 group-hover/outline:underline">
+                    {chapter.title}
+                  </span>
+                </button>
+              ))}
+
+              {!onlyChapters && entry.question !== undefined && (
                 <button
                   type="button"
                   onClick={() => onJumpQuestion(entry.turn)}
@@ -149,39 +206,41 @@ export const SessionOutline = memo(function SessionOutline({
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => onJumpReply(entry.turn)}
-                className="group/outline flex min-w-0 items-start gap-1.5 rounded-control text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {/* AI 的输出：靠左，带 Agent 头像，正文不加底色 */}
-                <span className="mt-0.5 origin-top-left scale-[0.72]">
-                  <SessionAgentAvatar />
-                </span>
-                <span className="-ms-1.5 flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="flex items-center gap-1 text-[11px] tabular-nums text-fg-3">
-                    {entry.steps > 0 &&
-                      rt("outlineSteps", { count: entry.steps })}
-                    {entry.failed && (
-                      <span
-                        aria-label={rt("outlineFailed")}
-                        className="h-1.5 w-1.5 rounded-full bg-danger"
-                      />
-                    )}
+              {!onlyChapters && (
+                <button
+                  type="button"
+                  onClick={() => onJumpReply(entry.turn)}
+                  className="group/outline flex min-w-0 items-start gap-1.5 rounded-control text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {/* AI 的输出：靠左，带 Agent 头像，正文不加底色 */}
+                  <span className="mt-0.5 origin-top-left scale-[0.72]">
+                    <SessionAgentAvatar />
                   </span>
-                  <span
-                    className={cn(
-                      "line-clamp-2 break-words text-caption transition-colors group-hover/outline:text-fg-1",
-                      entry.reply ? "text-fg-2" : "italic text-fg-3",
-                    )}
-                  >
-                    {entry.reply ||
-                      (entry.turn.aborted
-                        ? rt("outlineAborted")
-                        : rt("outlineNoReply"))}
+                  <span className="-ms-1.5 flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="flex items-center gap-1 text-[11px] tabular-nums text-fg-3">
+                      {entry.steps > 0 &&
+                        rt("outlineSteps", { count: entry.steps })}
+                      {entry.failed && (
+                        <span
+                          aria-label={rt("outlineFailed")}
+                          className="h-1.5 w-1.5 rounded-full bg-danger"
+                        />
+                      )}
+                    </span>
+                    <span
+                      className={cn(
+                        "line-clamp-2 break-words text-caption transition-colors group-hover/outline:text-fg-1",
+                        entry.reply ? "text-fg-2" : "italic text-fg-3",
+                      )}
+                    >
+                      {entry.reply ||
+                        (entry.turn.aborted
+                          ? rt("outlineAborted")
+                          : rt("outlineNoReply"))}
+                    </span>
                   </span>
-                </span>
-              </button>
+                </button>
+              )}
             </li>
           );
         })}

@@ -1,3 +1,5 @@
+import type { PaceWindow } from "./types/subscription";
+
 export type ProviderCategory =
   | "official" // 官方
   | "cn_official" // 开源官方（原"国产官方"）
@@ -9,10 +11,18 @@ export type ProviderCategory =
   | "omo" // Oh My OpenCode
   | "omo-slim"; // Oh My OpenCode Slim
 
+/** 库里有、但存的数据读不出来的一条记录：只能删除，原始数据保持不动。 */
+export interface UnreadableEntry {
+  id: string;
+  name: string;
+  /** 后端的解析错误，点名是哪一列 */
+  error: string;
+}
+
 export interface Provider {
   id: string;
   name: string;
-  settingsConfig: Record<string, any>; // 应用配置对象：Claude 为 settings.json；Codex 为 { auth, config }
+  settingsConfig: Record<string, any>; // 应用配置对象：按应用格式存储，如 Claude 为 settings.json、Codex 为 { auth, config } 等
   websiteUrl?: string;
   // 新增：供应商分类（用于差异化提示/能力开关）
   category?: ProviderCategory;
@@ -22,18 +32,13 @@ export interface Provider {
   notes?: string;
   // 新增：是否为商业合作伙伴
   isPartner?: boolean;
-  // 可选：供应商元数据（仅存于 ~/.cc-switch/config.json，不写入 live 配置）
+  // 可选：供应商元数据（仅存于 ~/.cc-switch/cc-switch.db，不写入 live 配置）
   meta?: ProviderMeta;
   // 图标配置
   icon?: string; // 图标名称（如 "openai", "anthropic"）
   iconColor?: string; // 图标颜色（Hex 格式，如 "#00A67E"）
   // 是否加入故障转移队列
   inFailoverQueue?: boolean;
-}
-
-export interface AppConfig {
-  providers: Record<string, Provider>;
-  current: string;
 }
 
 // 自定义端点配置
@@ -50,7 +55,9 @@ export interface EndpointCandidate {
   isCustom?: boolean;
 }
 
+import type { AppId } from "./lib/api/types";
 import type { TemplateType } from "./config/constants";
+import type { Language } from "./i18n/languages";
 
 // 用量查询脚本配置
 export interface UsageScript {
@@ -94,7 +101,10 @@ export function createUsageScript(
 }
 
 // 单个套餐用量数据
+export type RemainingKind = "keyLimit";
+
 export interface UsageData {
+  paceWindow?: PaceWindow;
   planName?: string; // 套餐名称（可选）
   extra?: string; // 扩展字段，可自由补充需要展示的文本（可选）
   isValid?: boolean; // 套餐是否有效（可选）
@@ -102,6 +112,7 @@ export interface UsageData {
   total?: number; // 总额度（可选）
   used?: number; // 已用额度（可选）
   remaining?: number; // 剩余额度（可选）
+  remainingKind?: RemainingKind; // remaining 的语义来源；缺省表示账户余额
   unit?: string; // 单位（可选）
 }
 
@@ -167,13 +178,20 @@ export interface CodexChatReasoning {
 
 export type PromptCacheRoutingMode = "auto" | "enabled" | "disabled";
 
+/** 本地路由发给上游时用不用流式（#10139、#8884）；缺省 = 跟随客户端。 */
+export type UpstreamStreamMode = "stream" | "nonStream";
+
 export interface LocalProxyRequestOverrides {
   headers?: Record<string, string>;
   body?: Record<string, unknown>;
 }
 
-// 供应商元数据（字段名与后端一致，保持 snake_case）
+// 供应商元数据（多数采用 camelCase，与后端 #[serde(rename = "...")] 对齐；仅历史字段 custom_endpoints、usage_script 保持 snake_case）
 export interface ProviderMeta {
+  /** Explicit multiplier for future local-proxy reference costs; absent means 1. */
+  billingMultiplier?: string;
+  /** DeepSeek 峰谷计价；不存 = 按地址决定（`PeakPricingField`） */
+  peakPricing?: boolean;
   // 自定义端点：以 URL 为键，值为端点信息
   custom_endpoints?: Record<string, CustomEndpoint>;
   // 是否在切换/同步到 live 时应用通用配置片段
@@ -218,18 +236,22 @@ export interface ProviderMeta {
   codexFastMode?: boolean;
   // Codex Responses -> Chat Completions reasoning capability metadata
   codexChatReasoning?: CodexChatReasoning;
+  // Claude route → OpenAI Chat / Responses: how the client's thinking effort is sent upstream (absent = auto)
+  claudeReasoningEffort?: ClaudeReasoningEffortMode;
   // Codex → Anthropic path: emulate the Claude Code client (disabled by default; only an explicit true enables it)
   impersonateClaudeCode?: boolean;
   // Codex → Anthropic path: override the Anthropic max_tokens (output ceiling).
   // Codex does not forward model_max_output_tokens in the request body; without
-  // this the path falls back to a conservative 8192 default, which can truncate
-  // long/thinking-heavy responses. When set (>0) it takes precedence over the
+  // this the path falls back to a 32000 default (DEFAULT_CODEX_ANTHROPIC_MAX_TOKENS),
+  // which a low-ceiling gateway may reject. When set (>0) it takes precedence over the
   // request value and the default.
   maxOutputTokens?: number;
   // Custom User-Agent for local proxy routing. Only applied by the local proxy.
   customUserAgent?: string;
   // Local proxy request overrides. Only applied by the local proxy after route transforms.
   localProxyRequestOverrides?: LocalProxyRequestOverrides;
+  // Upstream streaming for the local proxy; the proxy restores the client's own shape.
+  upstreamStreamMode?: UpstreamStreamMode;
   // Whether this provider is currently projected into an additive app's live config.
   liveConfigManaged?: boolean;
   // Source format is needed for package-less OpenCode built-in overrides.
@@ -269,18 +291,33 @@ export type ClaudeApiFormat =
   | "openai_responses"
   | "gemini_native";
 
+// Claude 路由经 OpenAI Chat / Responses 转发时思考档位的发法；缺省 = 自动
+export type ClaudeReasoningEffortMode = "off" | "passthrough";
+
 // Codex API 格式类型
 // - "openai_responses": OpenAI Responses API 格式，直接透传
 // - "openai_chat": OpenAI Chat Completions 格式，需要本地路由转换
 // - "anthropic": native Anthropic Messages format, needs local routing to convert to Responses
-export type CodexApiFormat = "openai_responses" | "openai_chat" | "anthropic";
+// - "gemini_native": Gemini Native generateContent format, needs local routing to convert to Responses
+export type CodexApiFormat =
+  | "openai_responses"
+  | "openai_chat"
+  | "anthropic"
+  | "gemini_native";
 
 export type CodexCopilotApiFormat = "auto" | "openai_responses" | "openai_chat";
+
+// Codex 用工具的方式（目录行的 `tool_mode`）：直接调用每个工具，或只给一个 exec 工具、
+// 由模型写代码调用其余工具。不选就跟随生成目录的默认值。
+export type CodexToolMode = "direct" | "code_mode_only";
 
 export interface CodexCatalogModel {
   model: string;
   displayName?: string;
   contextWindow?: string | number;
+  fast?: boolean;
+  lite?: boolean;
+  toolMode?: CodexToolMode;
   // Hidden provider capability metadata for the generated model catalog.
   // supportsParallelToolCalls is native-profile-only; inputModalities wins over
   // automatic text-only model detection for every profile.
@@ -304,18 +341,7 @@ export interface CodexCatalogModel {
 export type ClaudeApiKeyField = "ANTHROPIC_AUTH_TOKEN" | "ANTHROPIC_API_KEY";
 
 // 主页面显示的应用配置
-export interface VisibleApps {
-  claude: boolean;
-  "claude-desktop": boolean;
-  codex: boolean;
-  gemini: boolean;
-  grokbuild: boolean;
-  opencode: boolean;
-  openclaw: boolean;
-  hermes: boolean;
-  pi: boolean;
-  mcode: boolean;
-}
+export type VisibleApps = Record<AppId, boolean>;
 
 // WebDAV 同步状态
 export interface WebDavSyncStatus {
@@ -336,6 +362,7 @@ export interface WebDavSyncSettings {
   password?: string;
   remoteRoot?: string;
   profile?: string;
+  encryptionKey?: string;
   status?: WebDavSyncStatus;
 }
 
@@ -350,10 +377,21 @@ export interface S3SyncSettings {
   endpoint?: string;
   remoteRoot?: string;
   profile?: string;
+  /** Selected S3 provider preset id; presentational, persisted so it survives reopening. */
+  preset?: string;
+  encryptionKey?: string;
   status?: WebDavSyncStatus;
 }
 
 export type RemoteSnapshotLayout = "current" | "legacy";
+
+export type RemoteEncryptionStatus =
+  | "none"
+  | "matched"
+  | "missing_key"
+  | "key_mismatch"
+  | "unsupported_version"
+  | "malformed";
 
 // 远端快照信息（下载前预览）
 export interface RemoteSnapshotInfo {
@@ -367,6 +405,8 @@ export interface RemoteSnapshotInfo {
   artifacts: string[];
   layout: RemoteSnapshotLayout;
   remotePath: string;
+  encrypted?: boolean;
+  encryptionStatus?: RemoteEncryptionStatus;
 }
 
 /** 用量金额的显示方式；对应 Rust `UsageDisplaySettings`。值由前端校验兜底。 */
@@ -379,6 +419,24 @@ export interface UsageDisplaySettings {
   sidebarTodayItems?: string[];
   /** 请求日志列显隐：只存用户改过的列（列 id → 是否显示） */
   requestLogColumns?: Record<string, boolean>;
+  /** 用量趋势图的样式（见 `TREND_CHART_TYPES`），缺省为柱形图 */
+  trendChartType?: string;
+  /** 汇率来源（"auto" 自动获取 / "manual" 手动填写），缺省为 manual，只有用户主动选自动才联网 */
+  rateSource?: string;
+  /** 自动获取到的汇率，按币种存；与手填的 `exchangeRates` 分开，切回手动不丢手填值 */
+  autoExchangeRates?: Record<string, number>;
+  /** 上次成功取到汇率的时间（毫秒时间戳） */
+  rateFetchedAt?: number;
+  /** 上次取到汇率的实际数据源（后端返回的 source），用于界面署名 */
+  rateProvider?: string;
+}
+
+/** 后端 `fetch_exchange_rates` 的返回：1 美元折多少目标币种 */
+export interface FetchedExchangeRates {
+  rates: Record<string, number>;
+  fetchedAt: number;
+  /** 实际取到数据的源，界面标注用 */
+  source: string;
 }
 
 // 应用设置类型（用于设置对话框与 Tauri API）
@@ -393,6 +451,7 @@ export interface Settings {
   useAppWindowControls?: boolean;
   // 启用 Claude 插件联动（写入 ~/.claude/config.json 的 primaryApiKey）
   enableClaudePluginIntegration?: boolean;
+  copilotVscode?: { enabled: boolean; targets: string[] };
   // 跳过 Claude Code 初次安装确认（写入 ~/.claude.json 的 hasCompletedOnboarding）
   skipClaudeOnboarding?: boolean;
   // 是否开机自启
@@ -401,7 +460,7 @@ export interface Settings {
   silentStartup?: boolean;
   // 是否启用主页面本地代理功能（默认关闭）
   enableLocalProxy?: boolean;
-  // 是否在主页面显示 Stack 模式开关（默认关闭）。和 enableLocalProxy 二选一，只影响 Claude Code、Codex
+  // 旧版字段：是否在主页面显示 Stack 模式开关（默认关闭）。和 enableLocalProxy 二选一，适用于支持 Stack 的应用（claude、claude-desktop、codex、agy）；现已由 SwitchModePanel 内的应用级模式页签取代
   enableStackMode?: boolean;
   // User has confirmed the local proxy first-run notice
   proxyConfirmed?: boolean;
@@ -412,6 +471,8 @@ export interface Settings {
   usageDisplay?: UsageDisplaySettings;
   // 会话用量自动扫描开关（默认开启=自动模式；关闭后仅手动同步时扫描会话日志，代理记账不受影响）
   sessionAutoSyncEnabled?: boolean;
+  // 会话页搜索消息正文（默认关闭；开启后在本地建 session-index.db 索引，关闭时删除索引）
+  sessionContentSearchEnabled?: boolean;
   // Whether to show the failover toggle independently on the main page
   enableFailoverToggle?: boolean;
   // Whether to show the project profile switcher on the main page header
@@ -420,8 +481,19 @@ export interface Settings {
   showProviderSearch?: boolean;
   // 启动时检查已安装的命令行应用有没有新版本（默认关）
   checkToolUpdatesOnStartup?: boolean;
+  // 自动下载 CC Switch 新版本，下好后问要不要安装（默认关；设备级，不随云同步）
+  autoUpdateEnabled?: boolean;
+  // 点托盘图标出原生菜单，不出托盘面板（macOS / Windows；Linux 一律原生菜单；默认关，没写过视为关，即用托盘面板）
+  nativeTrayMenu?: boolean;
   // Preserve Codex ChatGPT login in auth.json when switching third-party providers
   preserveCodexOfficialAuthOnSwitch?: boolean;
+  codexQuotaProtection?: {
+    enabled: boolean;
+    fiveHourThreshold: number;
+    weeklyThreshold: number;
+  };
+  // 路由 / 聚合模式下暂停使用 Codex 官方登录（官方额度用完、发送键被锁时的应急开关；默认关）
+  codexProxyWithoutOfficialLogin?: boolean;
   // Run official Codex under the shared "custom" provider id so future
   // sessions share one resume-history bucket with third-party providers
   unifyCodexSessionHistory?: boolean;
@@ -441,6 +513,9 @@ export interface Settings {
   failoverConfirmed?: boolean;
   // User has confirmed the first-run welcome notice
   firstRunNoticeConfirmed?: boolean;
+  // User has finished or skipped the onboarding tour (shown once to every user,
+  // including those who dismissed the old welcome dialog)
+  onboardingTourSeen?: boolean;
   // User has confirmed the one-time "new layout" dialog shown to upgrading users
   newLayoutNoticeConfirmed?: boolean;
   // Highest app version whose "what's new" summary the user has seen on this device
@@ -450,16 +525,32 @@ export interface Settings {
   // User has confirmed the common config first-run notice
   commonConfigConfirmed?: boolean;
   // 首选语言（可选，默认中文）
-  language?: "en" | "zh" | "zh-TW" | "ja" | "tr";
+  language?: Language;
+  // Qoder CLI 用哪个版本（设备级）：没设时中文界面默认国内版，其余默认国际版
+  qoderEdition?: "global" | "cn";
+  // WorkBuddy 用哪个版本（设备级）：没设时中文界面默认国内版，其余默认国际版
+  workbuddyEdition?: "global" | "cn";
   // 按档的额度百分比写剩余还是已用（默认剩余；余额、Credits 不受影响）
   quotaDisplay?: "left" | "used";
+  // 额度消耗节奏显示范围（默认全部显示；可仅在托盘或主界面显示，或关闭，#10674）
+  quotaPaceDisplay?: "all" | "tray" | "main" | "off";
+  // 官方账号额度只在手动刷新时查询（授权中心开关，#8990；默认自动查询）
+  officialQuotaManualOnly?: boolean;
 
   // 主页面显示的应用（默认全部显示）
   visibleApps?: VisibleApps;
+  // 应用页和侧栏的应用顺序（应用 ID，拖动排序后写入；缺的应用按默认顺序插回）
+  appOrder?: string[];
+  // Auth Center section IDs explicitly hidden by the user
+  hiddenAuthSections?: string[];
+  // Custom display order for Auth Center sections
+  authSectionOrder?: string[];
 
   // ===== 设备级目录覆盖 =====
   // 覆盖 Claude Code 配置目录（可选）
   claudeConfigDir?: string;
+  // 覆盖 Claude Desktop 配置目录（可选）
+  claudeDesktopConfigDir?: string;
   // 覆盖 Codex 配置目录（可选）
   codexConfigDir?: string;
   // 覆盖 Gemini 配置目录（可选）
@@ -474,6 +565,30 @@ export interface Settings {
   hermesConfigDir?: string;
   // 覆盖 Pi agent 配置目录（可选）
   piConfigDir?: string;
+  // 覆盖 MiniMax Code 数据目录（可选）
+  mcodeConfigDir?: string;
+  // 覆盖 Kimi Code 主目录（可选）
+  kimiConfigDir?: string;
+  // 覆盖 Oh My Pi agent 配置目录（可选）
+  ompConfigDir?: string;
+  // 覆盖 DeepSeek Harness 主目录（相当于 DSH_HOME，可选）
+  dshConfigDir?: string;
+  // 覆盖 Antigravity 配置根目录（可选）
+  agyConfigDir?: string;
+  // 覆盖 GitHub Copilot CLI 配置目录（可选）
+  copilotConfigDir?: string;
+  // 覆盖 WorkBuddy（国内版）数据目录（可选）
+  workbuddyConfigDir?: string;
+  // 覆盖 WorkBuddy AI（国际版）数据目录（可选）
+  workbuddyAiConfigDir?: string;
+  // 覆盖 CodeBuddy 配置目录（可选）
+  codebuddyConfigDir?: string;
+  // 覆盖 ZCode 配置目录（可选）
+  zcodeConfigDir?: string;
+  // 覆盖 Qoder CLI（国际版）配置目录（可选）
+  qoderConfigDir?: string;
+  // 覆盖 Qoder CLI（国内版）配置目录（可选）
+  qoderCnConfigDir?: string;
 
   // ===== 当前供应商 ID（设备级）=====
   // 当前 Claude 供应商 ID（优先于数据库 is_current）
@@ -502,12 +617,14 @@ export interface Settings {
   backupIntervalHours?: number;
   // Maximum backup files to retain (default 10)
   backupRetainCount?: number;
+  // Total size limit for the backups folder in MB (unset or 0 = unlimited, default)
+  backupMaxTotalMb?: number;
 
   // ===== 终端设置 =====
   // 首选终端应用（可选，默认使用系统默认终端）
-  // macOS: "terminal" | "iterm2" | "warp" | "alacritty" | "kitty" | "ghostty" | "otty" | "wezterm" | "kaku"
+  // macOS: "terminal" | "iterm2" | "warp" | "alacritty" | "kitty" | "ghostty" | "otty" | "oxideterm" | "wezterm" | "kaku"
   // Windows: "cmd" | "powershell" | "wt"
-  // Linux: "gnome-terminal" | "konsole" | "xfce4-terminal" | "alacritty" | "kitty" | "ghostty"
+  // Linux: "gnome-terminal" | "konsole" | "xfce4-terminal" | "alacritty" | "kitty" | "ghostty" | "ptyxis" | "kgx" | "terminator" | "wezterm" | "foot"
   preferredTerminal?: string;
 
   // ===== 本机自动迁移状态 =====
@@ -520,6 +637,43 @@ export interface Settings {
       migratedStateRows?: number;
     };
   };
+}
+
+/** 原文 UTF-16 坐标，左闭右开；不得切开代理对。 */
+export interface SessionTextRange {
+  start: number;
+  end: number;
+}
+
+/** 一条命中消息的摘录 */
+export interface SessionContentSnippet {
+  /** 摘录所在消息在会话里的序号 */
+  messageIndex: number;
+  /** 命中词附近的纯文本，空白已压缩 */
+  text: string;
+  /** 按完整消息匹配后映射到最终 text 的位置，避免截断改变上下文小写规则。 */
+  highlights: SessionTextRange[];
+}
+
+/** 会话正文搜索的命中（search_session_content）：最多 3 条摘录，第一条最相关 */
+export interface SessionContentHit {
+  providerId: string;
+  sourcePath: string;
+  snippets: SessionContentSnippet[];
+  /** 命中的消息条数 */
+  matchCount: number;
+}
+
+/** 正文索引的进度；running 为 false 且 processed === total 时索引已是最新 */
+export interface SessionIndexStatus {
+  running: boolean;
+  processed: number;
+  total: number;
+}
+
+export interface SessionContentSearchResult {
+  hits: SessionContentHit[];
+  status: SessionIndexStatus;
 }
 
 export interface SessionMeta {
@@ -567,6 +721,8 @@ export type EventKind =
   | "info"
   | "error"
   | "sub_agent"
+  | "goal"
+  | "cold_storage"
   | "other";
 
 /** 大内容的「按需取」引用：前端不解析，原样回传给后端 */
@@ -759,6 +915,12 @@ export interface McpServerSpec {
 // v3.7.0: MCP 服务器应用启用状态
 export interface McpApps {
   mcode?: boolean;
+  kimi?: boolean;
+  codebuddy?: boolean;
+  dsh?: boolean;
+  workbuddy?: boolean;
+  agy?: boolean;
+  copilot?: boolean;
   claude: boolean;
   "claude-desktop"?: boolean;
   codex: boolean;
@@ -768,6 +930,9 @@ export interface McpApps {
   openclaw: boolean;
   hermes: boolean;
   pi?: boolean;
+  omp?: boolean;
+  zcode?: boolean;
+  qoder?: boolean;
 }
 
 // MCP 服务器条目（v3.7.0 统一结构）
@@ -788,19 +953,6 @@ export interface McpServer {
 
 // MCP 服务器映射（id -> McpServer）
 export type McpServersMap = Record<string, McpServer>;
-
-// MCP 配置状态
-export interface McpStatus {
-  userConfigPath: string;
-  userConfigExists: boolean;
-  serverCount: number;
-}
-
-// 新：来自 config.json 的 MCP 列表响应
-export interface McpConfigResponse {
-  configPath: string;
-  servers: Record<string, McpServer>;
-}
 
 // ============================================================================
 // 统一供应商（Universal Provider）- 跨应用共享配置
@@ -893,19 +1045,6 @@ export interface OpenCodeProviderConfig {
   models: Record<string, OpenCodeModel>;
 }
 
-// OpenCode MCP 服务器配置（与统一格式不同）
-export interface OpenCodeMcpServerSpec {
-  type: "local" | "remote";
-  // local 类型字段
-  command?: string[]; // 与统一格式不同：命令和参数合并为数组
-  environment?: Record<string, string>; // 与统一格式不同：使用 environment 而非 env
-  // remote 类型字段
-  url?: string;
-  headers?: Record<string, string>;
-  // 通用字段
-  enabled?: boolean;
-}
-
 // ============================================================================
 // OpenClaw 专属配置（v3.11.0+）
 // ============================================================================
@@ -929,6 +1068,8 @@ export interface OpenClawModel {
     maxTokensField?: string; // 最大输出 token 请求字段名（如 "max_tokens"）
     supportsTools?: boolean; // 自定义供应商声明模型支持工具调用
     toolSchemaProfile?: string; // 工具 schema 清理档案（如 llama-server 用 "llamacpp"）
+    supportsReasoningEffort?: boolean; // 接受 reasoning effort 参数
+    supportedReasoningEfforts?: string[]; // 接口接受的 effort 档位
   };
 }
 
@@ -941,6 +1082,7 @@ export interface OpenClawDefaultModel {
 // OpenClaw 模型目录条目（agents.defaults.models 中的值）
 export interface OpenClawModelCatalogEntry {
   alias?: string;
+  params?: { thinking?: string };
 }
 
 export interface OpenClawHealthWarning {
@@ -1009,4 +1151,49 @@ export interface HermesMemoryLimits {
   user: number;
   memoryEnabled: boolean;
   userEnabled: boolean;
+}
+
+// ============================================================================
+// ZCode Agent 专属配置
+// 对应 ~/.zcode/v2/provider_config.json 的个人规则（providerConfigRules.providerRules[]）
+// ============================================================================
+
+// ZCode 模型配置
+export interface ZCodeModel {
+  name?: string;
+  limit?: {
+    context?: number;
+    output?: number;
+  };
+  modalities?: {
+    input: string[];
+    output: string[];
+  };
+  reasoning?: {
+    enabled?: boolean;
+    variants?: string[];
+    defaultVariant?: string;
+  };
+  // 支持任意额外字段（cost 等）
+  [key: string]: unknown;
+}
+
+// ZCode 供应商选项
+export interface ZCodeProviderOptions {
+  baseURL?: string;
+  apiKey?: string;
+  // 支持额外选项（headers 等）
+  [key: string]: unknown;
+}
+
+// ZCode 供应商配置（settings_config 结构）
+export interface ZCodeProviderConfig {
+  name?: string;
+  kind?: string; // "anthropic" | "openai-compatible" | "openai"
+  options?: ZCodeProviderOptions;
+  enabled?: boolean | null;
+  source?: string;
+  models?: Record<string, ZCodeModel>;
+  // 支持任意额外字段
+  [key: string]: unknown;
 }

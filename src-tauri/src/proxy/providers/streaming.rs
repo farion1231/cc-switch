@@ -2,8 +2,9 @@
 //!
 //! 实现 OpenAI SSE → Anthropic SSE 格式转换
 
+use super::codex_chat_common::{chat_content_segments, ChatContentSegment};
 use super::inline_think::InlineThinkSplitter;
-use crate::proxy::sse::{strip_sse_field, take_sse_block};
+use crate::proxy::sse::{strip_sse_field, SseBuffer};
 use bytes::Bytes;
 use futures::stream::{Stream, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -32,8 +33,9 @@ struct StreamChoice {
 
 #[derive(Debug, Deserialize)]
 struct Delta {
+    /// 字符串或分段数组（Mistral 开思考后两者在同一条流里交替，#9902）。
     #[serde(default)]
-    content: Option<String>,
+    content: Option<Value>,
     // OpenRouter/Kimi/其它 使用 reasoning，DeepSeek 使用 reasoning_content
     #[serde(default, alias = "reasoning_content")]
     reasoning: Option<String>,
@@ -63,30 +65,93 @@ struct DeltaFunction {
 /// OpenAI 流式响应的 usage 信息（完整版）
 #[derive(Debug, Deserialize)]
 struct Usage {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loose_u32")]
     prompt_tokens: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loose_u32")]
     completion_tokens: u32,
     #[serde(default)]
     prompt_tokens_details: Option<PromptTokensDetails>,
     /// Some compatible servers return Anthropic-style cache fields directly
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loose_optional_u32")]
     cache_read_input_tokens: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loose_optional_u32")]
     cache_creation_input_tokens: Option<u32>,
     /// DeepSeek 风格文档化缓存命中字段（部分中转把标准字段硬编码为桩 0、
     /// 真值只放这里，#8041）
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loose_optional_u32")]
     prompt_cache_hit_tokens: Option<u32>,
 }
 
 /// Nested token details from OpenAI format
 #[derive(Debug, Deserialize)]
 struct PromptTokensDetails {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loose_u32")]
     cached_tokens: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_loose_u32")]
     cache_write_tokens: u32,
+}
+
+impl Usage {
+    fn has_any_tokens(&self) -> bool {
+        self.prompt_tokens != 0
+            || self.completion_tokens != 0
+            || self
+                .cache_read_input_tokens
+                .is_some_and(|tokens| tokens != 0)
+            || self
+                .cache_creation_input_tokens
+                .is_some_and(|tokens| tokens != 0)
+            || self
+                .prompt_cache_hit_tokens
+                .is_some_and(|tokens| tokens != 0)
+            || self.prompt_tokens_details.as_ref().is_some_and(|details| {
+                details.cached_tokens != 0 || details.cache_write_tokens != 0
+            })
+    }
+}
+
+fn loose_u32_value(value: &Value) -> Option<u32> {
+    let number = match value {
+        Value::Number(number) => {
+            if let Some(tokens) = number.as_u64() {
+                return u32::try_from(tokens).ok();
+            }
+            number.as_f64()?
+        }
+        Value::String(text) => {
+            let text = text.trim();
+            if text.is_empty() {
+                return None;
+            }
+            if let Ok(tokens) = text.parse::<u64>() {
+                return u32::try_from(tokens).ok();
+            }
+            text.parse::<f64>().ok()?
+        }
+        _ => return None,
+    };
+    if !number.is_finite() || number < 0.0 {
+        return None;
+    }
+    let truncated = number.trunc();
+    if truncated > u32::MAX as f64 {
+        return None;
+    }
+    Some(truncated as u32)
+}
+
+fn deserialize_loose_u32<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(loose_u32_value(&Value::deserialize(deserializer)?).unwrap_or(0))
+}
+
+fn deserialize_loose_optional_u32<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(loose_u32_value(&Value::deserialize(deserializer)?))
 }
 
 #[derive(Debug, Clone)]
@@ -238,13 +303,56 @@ fn open_block_stop_events(
     events
 }
 
+/// Sends each `content_block_stop` frame together with the next frame of a
+/// converted Anthropic SSE stream instead of on its own.
+///
+/// OpenAI-style upstreams report usage only when the response completes, so a
+/// converted stream opens with a zero-usage `message_start` and carries the
+/// real usage on its terminal `message_delta`. Claude Code records a content
+/// block in its transcript when the block's stop arrives and copies the
+/// `message_delta` usage only onto records it has not written yet. Because
+/// upstreams can take a while to send their terminal event after the last
+/// item, the last block was usually recorded with zero usage. Native Anthropic
+/// streams send `message_delta` right after the last stop; holding stops until
+/// the next frame restores that. Earlier stops go out as soon as the next
+/// block starts. No frame is dropped or reordered.
+pub(crate) fn hold_block_stops_until_next_event(
+    stream: impl Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
+) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
+    async_stream::stream! {
+        tokio::pin!(stream);
+        let mut held_stops: Vec<Bytes> = Vec::new();
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(frame) if frame.starts_with(b"event: content_block_stop\n") => {
+                    held_stops.push(frame);
+                }
+                item => {
+                    for stop in held_stops.drain(..) {
+                        yield Ok(stop);
+                    }
+                    yield item;
+                }
+            }
+        }
+        for stop in held_stops {
+            yield Ok(stop);
+        }
+    }
+}
+
 /// 创建 Anthropic SSE 流
 pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
     stream: impl Stream<Item = Result<Bytes, E>> + Send + 'static,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
+    hold_block_stops_until_next_event(convert_openai_sse_stream(stream))
+}
+
+fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
+    stream: impl Stream<Item = Result<Bytes, E>> + Send + 'static,
+) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
     async_stream::stream! {
-        let mut buffer = String::new();
-        let mut utf8_remainder: Vec<u8> = Vec::new();
+        let mut sse = SseBuffer::new();
         let mut message_id = None;
         let mut current_model = None;
         let mut next_content_index: u32 = 0;
@@ -269,9 +377,16 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
         while let Some(chunk) = stream.next().await {
             match chunk {
                 Ok(bytes) => {
-                    crate::proxy::sse::append_utf8_safe(&mut buffer, &mut utf8_remainder, &bytes);
+                    if let Err(error) = sse.try_push_bytes(&bytes) {
+                        let event = json!({
+                            "type": "error",
+                            "error": { "type": "stream_error", "message": error.to_string() },
+                        });
+                        yield Ok(Bytes::from(format!("event: error\ndata: {event}\n\n")));
+                        return;
+                    }
 
-                    while let Some(line) = take_sse_block(&mut buffer) {
+                    while let Some(line) = sse.next_block() {
                         if line.trim().is_empty() {
                             continue;
                         }
@@ -340,7 +455,13 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                     }
 
                                     let chunk_usage_json =
-                                        chunk.usage.as_ref().map(build_anthropic_usage_json);
+                                        chunk.usage.as_ref().and_then(|usage| {
+                                            if !usage.has_any_tokens() && latest_usage.is_some() {
+                                                None
+                                            } else {
+                                                Some(build_anthropic_usage_json(usage))
+                                            }
+                                        });
                                     if let Some(usage_json) = &chunk_usage_json {
                                         latest_usage = Some(usage_json.clone());
                                         if let Some((_, pending_usage)) = pending_message_delta.as_mut() {
@@ -380,6 +501,7 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                                     "type": "message",
                                                     "role": "assistant",
                                                     "model": current_model.clone().unwrap_or_default(),
+                                                    "content": [],
                                                     "usage": start_usage
                                                 }
                                             });
@@ -412,25 +534,38 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                             }
                                         }
 
-                                        // 处理文本内容。content 里流首内联的 <think>/<thinking>
-                                        // 块（DeepSeek 系、MiniMax M3 等 Chat 兼容上游）先剥离为
+                                        // 处理文本内容。content 可能是分段数组（Mistral 的
+                                        // thinking / text 段），按顺序拆开：thinking 段直接下发为
+                                        // thinking；正文里流首内联的 <think>/<thinking> 块
+                                        // （DeepSeek 系、MiniMax M3 等 Chat 兼容上游）先剥离为
                                         // thinking，剩余正文按原逻辑下发。
-                                        if let Some(content) = &choice.delta.content {
-                                            if !content.is_empty() {
-                                                let (thinking, text) = inline_think.push(content);
-                                                for (block_type, delta) in
-                                                    [("thinking", thinking), ("text", text)]
-                                                {
-                                                    if let Some(delta) = &delta {
-                                                        for sse_data in non_tool_block_events(
-                                                            block_type,
-                                                            delta,
-                                                            &mut next_content_index,
-                                                            &mut current_non_tool_block_type,
-                                                            &mut current_non_tool_block_index,
-                                                        ) {
-                                                            yield Ok(Bytes::from(sse_data));
-                                                        }
+                                        let segments = choice
+                                            .delta
+                                            .content
+                                            .as_ref()
+                                            .map(chat_content_segments)
+                                            .unwrap_or_default();
+                                        for segment in segments {
+                                            let (thinking, text) = match segment {
+                                                ChatContentSegment::Thinking(thinking) => {
+                                                    (Some(thinking), None)
+                                                }
+                                                ChatContentSegment::Text(content) => {
+                                                    inline_think.push(&content)
+                                                }
+                                            };
+                                            for (block_type, delta) in
+                                                [("thinking", thinking), ("text", text)]
+                                            {
+                                                if let Some(delta) = &delta {
+                                                    for sse_data in non_tool_block_events(
+                                                        block_type,
+                                                        delta,
+                                                        &mut next_content_index,
+                                                        &mut current_non_tool_block_type,
+                                                        &mut current_non_tool_block_index,
+                                                    ) {
+                                                        yield Ok(Bytes::from(sse_data));
                                                     }
                                                 }
                                             }
@@ -613,7 +748,13 @@ pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
                                         // 注意：OpenRouter 某些 provider 会发送多个带 finish_reason 的 chunk
                                         // （第一个 usage 为 null，后续才补全）。此处只做缓存，不立即发送，
                                         // 等到 [DONE] 或流末尾再统一发出，确保 usage 完整且只发一次。
-                                        if let Some(finish_reason) = &choice.finish_reason {
+                                        // 有的上游每个 chunk 都带 `"finish_reason": ""`（#5087），
+                                        // 空串不是结束信号，当成没有。
+                                        if let Some(finish_reason) = choice
+                                            .finish_reason
+                                            .as_deref()
+                                            .filter(|reason| !reason.is_empty())
+                                        {
                                             let stop_reason = map_stop_reason(Some(finish_reason));
                                             let usage_json =
                                                 chunk_usage_json.clone().or_else(|| latest_usage.clone());
@@ -883,6 +1024,7 @@ fn map_stop_reason(finish_reason: Option<&str>) -> Option<String> {
 mod tests {
     use super::*;
     use futures::stream;
+    use futures::FutureExt;
     use futures::StreamExt;
     use serde_json::Value;
     use std::collections::HashMap;
@@ -975,6 +1117,29 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn empty_finish_reason_does_not_end_the_message() {
+        // 上游在每个 chunk 都带空串 finish_reason，第一个 chunk 不能被当成结束（#5087）
+        let input = concat!(
+            "data: {\"id\":\"chatcmpl_empty\",\"model\":\"test-model\",\"choices\":[{\"delta\":{\"content\":\"checking\"},\"finish_reason\":\"\"}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_0\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"\"}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let events = collect_events(vec![input.to_string()]).await;
+        assert!(events.iter().any(|event| {
+            event_type(event) == Some("content_block_start")
+                && event["content_block"]["type"] == "tool_use"
+                && event["content_block"]["name"] == "read_file"
+        }));
+        let stop_reasons: Vec<_> = events
+            .iter()
+            .filter(|event| event_type(event) == Some("message_delta"))
+            .map(|event| event["delta"]["stop_reason"].clone())
+            .collect();
+        assert_eq!(stop_reasons, vec![json!("tool_use")]);
+    }
+
     #[test]
     fn test_map_stop_reason_legacy_and_filtered_values() {
         assert_eq!(
@@ -1018,6 +1183,16 @@ mod tests {
                 serde_json::from_str::<Value>(data).ok()
             })
             .collect();
+
+        let message_start = events
+            .iter()
+            .find(|event| event_type(event) == Some("message_start"))
+            .expect("message_start event");
+        let content = message_start
+            .pointer("/message/content")
+            .and_then(Value::as_array)
+            .expect("message_start content");
+        assert!(content.is_empty());
 
         let mut tool_index_by_call: HashMap<String, u64> = HashMap::new();
         for event in &events {
@@ -1296,6 +1471,173 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_usage_chunk_accepts_strings_floats_nulls_and_extensions() {
+        // #8791: OpenAI-compatible relays may stringify numeric usage, send floats,
+        // include explicit nulls, or add vendor-specific extension objects.
+        let input = concat!(
+            "data: {\"id\":\"chatcmpl_flex\",\"model\":\"glm-5.3-flash\",\"choices\":[{\"delta\":{\"content\":\"hello\"},\"finish_reason\":null}],\"usage\":{\"prompt_tokens\":\" 1 \",\"completion_tokens\":0.9}}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":null}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":\" 13 \",\"completion_tokens\":10.0,\"total_tokens\":23,\"prompt_tokens_details\":{\"cached_tokens\":\"3\",\"cache_write_tokens\":null},\"completion_tokens_details\":{\"reasoning_tokens\":10},\"cost\":0,\"opencode\":{\"billing_source\":\"go\"}}}\n\n",
+            "data: [DONE]\n\n"
+        );
+
+        let events = collect_anthropic_events(input).await;
+        assert!(
+            events.iter().any(|event| {
+                event_type(event) == Some("content_block_delta")
+                    && event["delta"]["text"].as_str() == Some("hello")
+            }),
+            "a content chunk with non-standard usage must not be dropped"
+        );
+        let message_delta = events
+            .iter()
+            .find(|event| event_type(event) == Some("message_delta"))
+            .expect("non-standard usage chunk must not be dropped");
+
+        assert_eq!(
+            message_delta
+                .pointer("/delta/stop_reason")
+                .and_then(Value::as_str),
+            Some("end_turn")
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/input_tokens")
+                .and_then(Value::as_u64),
+            Some(10)
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/output_tokens")
+                .and_then(Value::as_u64),
+            Some(10)
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/cache_read_input_tokens")
+                .and_then(Value::as_u64),
+            Some(3)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_usage_chunk_truncates_loose_float_tokens() {
+        let input = concat!(
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":16.9,\"completion_tokens\":\"10.8\",\"prompt_tokens_details\":{\"cached_tokens\":2.9,\"cache_write_tokens\":\"2.2\"}}}\n\n",
+            "data: [DONE]\n\n"
+        );
+
+        let events = collect_anthropic_events(input).await;
+        let message_delta = events
+            .iter()
+            .find(|event| event_type(event) == Some("message_delta"))
+            .expect("should emit message_delta with usage");
+
+        assert_eq!(
+            message_delta
+                .pointer("/usage/input_tokens")
+                .and_then(Value::as_u64),
+            Some(12)
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/output_tokens")
+                .and_then(Value::as_u64),
+            Some(10)
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/cache_read_input_tokens")
+                .and_then(Value::as_u64),
+            Some(2)
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/cache_creation_input_tokens")
+                .and_then(Value::as_u64),
+            Some(2)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_usage_chunk_ignores_negative_and_non_finite_tokens() {
+        let input = concat!(
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":-5,\"completion_tokens\":\"NaN\",\"prompt_tokens_details\":{\"cached_tokens\":\"Infinity\",\"cache_write_tokens\":-2}}}\n\n",
+            "data: [DONE]\n\n"
+        );
+
+        let events = collect_anthropic_events(input).await;
+        let message_delta = events
+            .iter()
+            .find(|event| event_type(event) == Some("message_delta"))
+            .expect("invalid token values must not drop the whole chunk");
+
+        assert_eq!(
+            message_delta
+                .pointer("/usage/input_tokens")
+                .and_then(Value::as_u64),
+            Some(0)
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/output_tokens")
+                .and_then(Value::as_u64),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn loose_u32_value_accepts_u32_boundary_and_rejects_invalid_values() {
+        assert_eq!(loose_u32_value(&json!(u32::MAX)), Some(u32::MAX));
+        assert_eq!(loose_u32_value(&json!(u64::from(u32::MAX) + 1)), None);
+        assert_eq!(loose_u32_value(&json!((u32::MAX as f64) + 1.0)), None);
+        assert_eq!(loose_u32_value(&json!("4294967296")), None);
+        assert_eq!(loose_u32_value(&json!(1.9)), Some(1));
+        assert_eq!(loose_u32_value(&json!(" 2.9 ")), Some(2));
+        assert_eq!(loose_u32_value(&json!(-1)), None);
+        assert_eq!(loose_u32_value(&json!("-1.5")), None);
+        assert_eq!(loose_u32_value(&json!("NaN")), None);
+        assert_eq!(loose_u32_value(&json!("Infinity")), None);
+        assert_eq!(loose_u32_value(&json!(null)), None);
+        assert_eq!(loose_u32_value(&json!(true)), None);
+    }
+
+    #[tokio::test]
+    async fn test_invalid_trailing_usage_does_not_clear_valid_usage() {
+        let input = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"prompt_tokens_details\":{\"cached_tokens\":40,\"cache_write_tokens\":0}}}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":null,\"completion_tokens\":\"invalid\",\"prompt_tokens_details\":{\"cached_tokens\":null,\"cache_write_tokens\":-1}}}\n\n",
+            "data: [DONE]\n\n"
+        );
+
+        let events = collect_anthropic_events(input).await;
+        let message_delta = events
+            .iter()
+            .find(|event| event_type(event) == Some("message_delta"))
+            .expect("should emit message_delta with the last valid usage");
+
+        assert_eq!(
+            message_delta
+                .pointer("/usage/input_tokens")
+                .and_then(Value::as_u64),
+            Some(60)
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/output_tokens")
+                .and_then(Value::as_u64),
+            Some(20)
+        );
+        assert_eq!(
+            message_delta
+                .pointer("/usage/cache_read_input_tokens")
+                .and_then(Value::as_u64),
+            Some(40)
+        );
+    }
+
+    #[tokio::test]
     async fn test_usage_chunk_subtracts_cache_read_and_creation_from_input() {
         // prompt_tokens(1000) 含 cache_read(600) 与 cache_creation(300)；转 Anthropic 后
         // input 应为 fresh，守恒：input(100) + cache_read(600) + cache_creation(300) == prompt(1000)。
@@ -1507,6 +1849,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_mistral_chunked_content_streams_thinking_and_text() {
+        // #9902：Mistral 开思考后 delta.content 在字符串和分段数组之间切换，
+        // 修复前数组 chunk 反序列化失败被整条丢弃，回复为空。
+        let input = concat!(
+            "data: {\"id\":\"c1\",\"model\":\"mistral-large-4\",\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n",
+            "data: {\"id\":\"c1\",\"model\":\"mistral-large-4\",\"choices\":[{\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"We \"}]}]}}]}\n\n",
+            "data: {\"id\":\"c1\",\"model\":\"mistral-large-4\",\"choices\":[{\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"add\"}],\"closed\":true},{\"type\":\"text\",\"text\":\"39\"}]}}]}\n\n",
+            "data: {\"id\":\"c1\",\"model\":\"mistral-large-4\",\"choices\":[{\"delta\":{\"content\":\"1\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":3}}\n\n",
+            "data: [DONE]\n\n"
+        );
+
+        let events = collect_anthropic_events(input).await;
+
+        let block_starts: Vec<&str> = events
+            .iter()
+            .filter(|event| event_type(event) == Some("content_block_start"))
+            .filter_map(|event| {
+                event
+                    .pointer("/content_block/type")
+                    .and_then(|v| v.as_str())
+            })
+            .collect();
+        assert_eq!(block_starts, vec!["thinking", "text"]);
+        assert_eq!(
+            collect_delta_text(&events, "thinking_delta", "/delta/thinking"),
+            "We add"
+        );
+        assert_eq!(
+            collect_delta_text(&events, "text_delta", "/delta/text"),
+            "391"
+        );
+    }
+
+    #[tokio::test]
     async fn test_empty_reasoning_alongside_content_does_not_fragment_blocks() {
         // 回归：某些上游输出正文时仍会填充 reasoning_content 字段（值为空字符串）。
         // 修复前 reasoning 分支无空值保护，空字符串会进入分支并与 content 分支轮流
@@ -1638,87 +2014,69 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_streaming_inline_think_block_single_chunk() {
-        // <think> 变体（MiniMax M3 等）在单个 content 增量内完整出现时同样剥离。
-        let input = concat!(
-            "data: {\"id\":\"chatcmpl_ith1\",\"model\":\"minimax-m3\",\"choices\":[{\"delta\":{\"content\":\"<think>the ball costs 0.05</think>The ball is $0.05\"}}]}\n\n",
-            "data: {\"id\":\"chatcmpl_ith1\",\"model\":\"minimax-m3\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
-            "data: [DONE]\n\n"
-        );
+    async fn test_streaming_inline_think_splitting() {
+        for (case, input, thinking, text) in [
+            // <think> 变体（MiniMax M3 等）在单个 content 增量内完整出现时同样剥离。
+            (
+                "test_streaming_inline_think_block_single_chunk",
+                concat!(
+                    "data: {\"id\":\"chatcmpl_ith1\",\"model\":\"minimax-m3\",\"choices\":[{\"delta\":{\"content\":\"<think>the ball costs 0.05</think>The ball is $0.05\"}}]}\n\n",
+                    "data: {\"id\":\"chatcmpl_ith1\",\"model\":\"minimax-m3\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                    "data: [DONE]\n\n",
+                ),
+                "the ball costs 0.05",
+                "The ball is $0.05",
+            ),
+            // 流结束时 <thinking> 未闭合：缓冲内容按思考内容下发，不再泄漏标签本体。
+            (
+                "test_streaming_unclosed_thinking_flushed_as_thinking",
+                concat!(
+                    "data: {\"id\":\"chatcmpl_ithu\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{\"content\":\"<thinking>partial reasoning\"}}]}\n\n",
+                    "data: {\"id\":\"chatcmpl_ithu\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                    "data: [DONE]\n\n",
+                ),
+                "partial reasoning",
+                "",
+            ),
+            // 流首不是 <thinking> 的正文里出现 "<thinking>" 字样，保持原样不剥离
+            // （只识别流首块，与 Codex Chat 路径语义一致）。
+            (
+                "test_streaming_prose_containing_thinking_tag_not_stripped",
+                concat!(
+                    "data: {\"id\":\"chatcmpl_ithp\",\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"a <thinking> looks like \"}}]}\n\n",
+                    "data: {\"id\":\"chatcmpl_ithp\",\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"a tag in prose\"}}]}\n\n",
+                    "data: {\"id\":\"chatcmpl_ithp\",\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                    "data: [DONE]\n\n",
+                ),
+                "",
+                "a <thinking> looks like a tag in prose",
+            ),
+            // 上游偶尔用不配对的标签收尾（<think> 开、</thinking> 闭）。
+            // 只认配对闭合会让整段连正文一起被当推理吞掉；取最早出现的任一闭合标签。
+            (
+                "test_streaming_mismatched_think_tag_pairs_still_split",
+                concat!(
+                    "data: {\"id\":\"chatcmpl_ithm\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{\"content\":\"<think>checking</thinking>Done\"}}]}\n\n",
+                    "data: {\"id\":\"chatcmpl_ithm\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                    "data: [DONE]\n\n",
+                ),
+                "checking",
+                "Done",
+            ),
+        ] {
+            let events = collect_anthropic_events(input).await;
 
-        let events = collect_anthropic_events(input).await;
-
-        assert_eq!(
-            collect_delta_text(&events, "thinking_delta", "/delta/thinking"),
-            "the ball costs 0.05"
-        );
-        assert_eq!(
-            collect_delta_text(&events, "text_delta", "/delta/text"),
-            "The ball is $0.05"
-        );
-    }
-
-    #[tokio::test]
-    async fn test_streaming_unclosed_thinking_flushed_as_thinking() {
-        // 流结束时 <thinking> 未闭合：缓冲内容按思考内容下发，不再泄漏标签本体。
-        let input = concat!(
-            "data: {\"id\":\"chatcmpl_ithu\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{\"content\":\"<thinking>partial reasoning\"}}]}\n\n",
-            "data: {\"id\":\"chatcmpl_ithu\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
-            "data: [DONE]\n\n"
-        );
-
-        let events = collect_anthropic_events(input).await;
-
-        assert_eq!(
-            collect_delta_text(&events, "thinking_delta", "/delta/thinking"),
-            "partial reasoning"
-        );
-        assert_eq!(collect_delta_text(&events, "text_delta", "/delta/text"), "");
-    }
-
-    #[tokio::test]
-    async fn test_streaming_prose_containing_thinking_tag_not_stripped() {
-        // 流首不是 <thinking> 的正文里出现 "<thinking>" 字样，保持原样不剥离
-        //（只识别流首块，与 Codex Chat 路径语义一致）。
-        let input = concat!(
-            "data: {\"id\":\"chatcmpl_ithp\",\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"a <thinking> looks like \"}}]}\n\n",
-            "data: {\"id\":\"chatcmpl_ithp\",\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"a tag in prose\"}}]}\n\n",
-            "data: {\"id\":\"chatcmpl_ithp\",\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
-            "data: [DONE]\n\n"
-        );
-
-        let events = collect_anthropic_events(input).await;
-
-        assert_eq!(
-            collect_delta_text(&events, "text_delta", "/delta/text"),
-            "a <thinking> looks like a tag in prose"
-        );
-        assert_eq!(
-            collect_delta_text(&events, "thinking_delta", "/delta/thinking"),
-            ""
-        );
-    }
-
-    #[tokio::test]
-    async fn test_streaming_mismatched_think_tag_pairs_still_split() {
-        // 上游偶尔用不配对的标签收尾（<think> 开、</thinking> 闭）。
-        // 只认配对闭合会让整段连正文一起被当推理吞掉；取最早出现的任一闭合标签。
-        let input = concat!(
-            "data: {\"id\":\"chatcmpl_ithm\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{\"content\":\"<think>checking</thinking>Done\"}}]}\n\n",
-            "data: {\"id\":\"chatcmpl_ithm\",\"model\":\"deepseek-v4.1-flash\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
-            "data: [DONE]\n\n"
-        );
-
-        let events = collect_anthropic_events(input).await;
-
-        assert_eq!(
-            collect_delta_text(&events, "thinking_delta", "/delta/thinking"),
-            "checking"
-        );
-        assert_eq!(
-            collect_delta_text(&events, "text_delta", "/delta/text"),
-            "Done"
-        );
+            assert_eq!(
+                collect_delta_text(&events, "thinking_delta", "/delta/thinking"),
+                thinking,
+                "{case}"
+            );
+            assert_eq!(
+                collect_delta_text(&events, "text_delta", "/delta/text"),
+                text,
+                "{case}"
+            );
+        }
     }
 
     fn content_chunk(id: &str, content: &str) -> String {
@@ -2166,5 +2524,119 @@ mod tests {
         )
         .await
         .expect("a terminal response must not await another upstream chunk");
+    }
+
+    /// Converts `before`, reads every event the client can already get while
+    /// the upstream holds back `after`, then releases `after` and reads the rest.
+    async fn events_around_upstream_pause(
+        before: Vec<String>,
+        after: Vec<String>,
+    ) -> (Vec<Value>, Vec<Value>) {
+        let (release, released) = futures::channel::oneshot::channel::<()>();
+        let upstream = async_stream::stream! {
+            for chunk in before {
+                yield Ok::<_, std::io::Error>(Bytes::from(chunk));
+            }
+            let _ = released.await;
+            for chunk in after {
+                yield Ok(Bytes::from(chunk));
+            }
+        };
+        let converted = create_anthropic_sse_stream(upstream);
+        tokio::pin!(converted);
+        let mut sent_before_release = Vec::new();
+        while let Some(Some(chunk)) = converted.next().now_or_never() {
+            sent_before_release.push(parse_event(&chunk.unwrap()));
+        }
+        release.send(()).unwrap();
+        let sent_after_release = converted
+            .map(|chunk| parse_event(&chunk.unwrap()))
+            .collect()
+            .await;
+        (sent_before_release, sent_after_release)
+    }
+
+    #[tokio::test]
+    async fn test_last_block_stop_is_sent_with_the_usage_message_delta() {
+        // OpenAI upstreams send usage in a chunk after finish_reason. Claude Code
+        // records a block when its stop arrives, so a stop sent ahead of the
+        // usage left that record with the zero usage of message_start.
+        let usage = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":20,\"prompt_tokens_details\":{\"cached_tokens\":900}}}\n\n";
+        for (delta, finish_reason, stop_reason) in [
+            (
+                r#"{"tool_calls":[{"index":0,"id":"call_0","type":"function","function":{"name":"get_time","arguments":"{}"}}]}"#,
+                "tool_calls",
+                "tool_use",
+            ),
+            (r#"{"content":"It is noon."}"#, "stop", "end_turn"),
+        ] {
+            let (before, after) = events_around_upstream_pause(
+                vec![
+                    format!("data: {{\"id\":\"chatcmpl_u\",\"model\":\"gpt-4o\",\"choices\":[{{\"delta\":{delta}}}]}}\n\n"),
+                    format!("data: {{\"id\":\"chatcmpl_u\",\"model\":\"gpt-4o\",\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"{finish_reason}\"}}]}}\n\n"),
+                ],
+                vec![usage.to_string(), "data: [DONE]\n\n".to_string()],
+            )
+            .await;
+
+            assert!(
+                before
+                    .iter()
+                    .any(|event| event_type(event) == Some("content_block_delta")),
+                "{finish_reason}: content must stream before the usage arrives"
+            );
+            assert!(
+                !before
+                    .iter()
+                    .any(|event| event_type(event) == Some("content_block_stop")),
+                "{finish_reason}: the last block must stay open until the usage arrives"
+            );
+            let after_types: Vec<_> = after.iter().filter_map(event_type).collect();
+            assert_eq!(
+                after_types,
+                ["content_block_stop", "message_delta", "message_stop"],
+                "{finish_reason}"
+            );
+            assert_eq!(after[1]["delta"]["stop_reason"], stop_reason);
+            assert_eq!(
+                after[1]["usage"],
+                json!({"input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 900})
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_held_block_stops_are_never_dropped_or_reordered() {
+        let frame = |name: &str| {
+            Ok::<_, std::io::Error>(Bytes::from(format!(
+                "event: {name}\ndata: {{\"type\":\"{name}\"}}\n\n"
+            )))
+        };
+        let input = vec![
+            frame("content_block_start"),
+            frame("content_block_stop"),
+            frame("content_block_stop"),
+            Err(std::io::Error::other("reset")),
+            frame("error"),
+            frame("content_block_stop"),
+        ];
+        let output: Vec<String> = hold_block_stops_until_next_event(futures::stream::iter(input))
+            .map(|item| match item {
+                Ok(frame) => event_type(&parse_event(&frame)).unwrap().to_string(),
+                Err(error) => format!("Err({error})"),
+            })
+            .collect()
+            .await;
+        assert_eq!(
+            output,
+            [
+                "content_block_start",
+                "content_block_stop",
+                "content_block_stop",
+                "Err(reset)",
+                "error",
+                "content_block_stop",
+            ]
+        );
     }
 }

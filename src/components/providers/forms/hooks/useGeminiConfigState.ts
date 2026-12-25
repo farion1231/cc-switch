@@ -1,6 +1,8 @@
 import { useState, useCallback, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 
 interface UseGeminiConfigStateProps {
+  preferConfigModel?: boolean;
   initialData?: {
     settingsConfig?: Record<string, unknown>;
   };
@@ -12,7 +14,9 @@ interface UseGeminiConfigStateProps {
  */
 export function useGeminiConfigState({
   initialData,
+  preferConfigModel = false,
 }: UseGeminiConfigStateProps) {
+  const { t } = useTranslation();
   const [geminiEnv, setGeminiEnvState] = useState("");
   const [geminiConfig, setGeminiConfigState] = useState("");
   const [geminiApiKey, setGeminiApiKey] = useState("");
@@ -105,7 +109,18 @@ export function useGeminiConfigState({
     const envObj = envStringToObj(geminiEnv);
     const extractedKey = envObj.GEMINI_API_KEY || "";
     const extractedBaseUrl = envObj.GOOGLE_GEMINI_BASE_URL || "";
-    const extractedModel = envObj.GEMINI_MODEL || "";
+    let extractedModel = envObj.GEMINI_MODEL || "";
+    if (preferConfigModel) {
+      try {
+        const config = JSON.parse(geminiConfig || "{}");
+        if (typeof config.model?.name === "string") {
+          extractedModel = config.model.name;
+        }
+      } catch {
+        // Keep the last valid model while the JSON editor contains an incomplete draft.
+        extractedModel = geminiModel;
+      }
+    }
 
     if (extractedKey !== geminiApiKey) {
       setGeminiApiKey(extractedKey);
@@ -116,21 +131,32 @@ export function useGeminiConfigState({
     if (extractedModel !== geminiModel) {
       setGeminiModel(extractedModel);
     }
-  }, [geminiEnv, envStringToObj, geminiApiKey, geminiBaseUrl, geminiModel]);
+  }, [
+    geminiEnv,
+    geminiConfig,
+    preferConfigModel,
+    envStringToObj,
+    geminiApiKey,
+    geminiBaseUrl,
+    geminiModel,
+  ]);
 
   // 验证 Gemini Config JSON
-  const validateGeminiConfig = useCallback((value: string): string => {
-    if (!value.trim()) return ""; // 空值允许
-    try {
-      const parsed = JSON.parse(value);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return "";
+  const validateGeminiConfig = useCallback(
+    (value: string): string => {
+      if (!value.trim()) return ""; // 空值允许
+      try {
+        const parsed = JSON.parse(value);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return "";
+        }
+        return t("jsonEditor.mustBeObject");
+      } catch {
+        return t("jsonEditor.invalidJson");
       }
-      return "Config must be a JSON object";
-    } catch {
-      return "Invalid JSON format";
-    }
-  }, []);
+    },
+    [t],
+  );
 
   // 设置 env
   const setGeminiEnv = useCallback((value: string) => {
@@ -167,7 +193,7 @@ export function useGeminiConfigState({
   // 处理 Gemini Base URL 变化
   const handleGeminiBaseUrlChange = useCallback(
     (url: string) => {
-      const sanitized = url.trim().replace(/\/+$/, "");
+      const sanitized = url.trim();
       setGeminiBaseUrl(sanitized);
 
       const envObj = envStringToObj(geminiEnv);
@@ -188,8 +214,25 @@ export function useGeminiConfigState({
       envObj.GEMINI_MODEL = trimmed;
       const newEnv = envObjToString(envObj);
       setGeminiEnv(newEnv);
+      if (preferConfigModel) {
+        try {
+          const config = JSON.parse(geminiConfig || "{}");
+          config.model = { ...config.model, name: trimmed };
+          setGeminiConfig(JSON.stringify(config, null, 2));
+        } catch {
+          // Do not discard an invalid user JSON draft; submission remains blocked.
+        }
+      }
     },
-    [geminiEnv, envStringToObj, envObjToString, setGeminiEnv],
+    [
+      geminiEnv,
+      geminiConfig,
+      preferConfigModel,
+      envStringToObj,
+      envObjToString,
+      setGeminiEnv,
+      setGeminiConfig,
+    ],
   );
 
   // 处理 env 变化
@@ -216,6 +259,7 @@ export function useGeminiConfigState({
 
       setGeminiEnv(envString);
       setGeminiConfig(configString);
+      setConfigError("");
 
       // 提取 API Key、Base URL 和 Model
       if (typeof env.GEMINI_API_KEY === "string") {

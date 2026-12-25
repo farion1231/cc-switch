@@ -19,7 +19,7 @@ export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
 const MAX_SOURCE_DIMENSION = 4096;
 
 /** 输出尺寸：32px 图标框在 3 倍屏上的像素数 */
-const OUTPUT_SIZE = 96;
+export const OUTPUT_SIZE = 96;
 
 /**
  * 透明 logo 占输出画布的比例，和 ProviderIconBox 里透明 logo（22px）在 32px 框里的比例一致。
@@ -142,7 +142,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     img.decoding = "async";
     img.onload = () => resolve(img);
     img.onerror = () => reject(new CustomIconError("decodeFailed"));
-    // CSP 的 img-src 允许 data:，不允许 blob:，所以走 data URI
+    // src 是 readAsDataUrl 转好的 data URI，CSP 的 img-src 允许 data:
     img.src = src;
   });
 }

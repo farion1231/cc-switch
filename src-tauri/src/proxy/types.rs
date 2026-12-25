@@ -1,42 +1,14 @@
 use serde::{Deserialize, Serialize};
 
 /// 代理服务器配置
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct ProxyConfig {
     /// 监听地址
     pub listen_address: String,
     /// 监听端口
     pub listen_port: u16,
-    /// 最大重试次数
-    pub max_retries: u8,
-    /// 请求超时时间（秒）- 已废弃，保留兼容
-    pub request_timeout: u64,
     /// 是否启用日志
     pub enable_logging: bool,
-    /// 是否正在接管 Live 配置
-    #[serde(default)]
-    pub live_takeover_active: bool,
-    /// 流式首字超时（秒）- 等待首个数据块的最大时间，范围 1-120 秒，默认 60 秒
-    #[serde(default = "default_streaming_first_byte_timeout")]
-    pub streaming_first_byte_timeout: u64,
-    /// 流式静默超时（秒）- 两个数据块之间的最大间隔，范围 60-600 秒，填 0 禁用（防止中途卡住）
-    #[serde(default = "default_streaming_idle_timeout")]
-    pub streaming_idle_timeout: u64,
-    /// 非流式总超时（秒）- 非流式请求的总超时时间，范围 60-1200 秒，默认 600 秒（10 分钟）
-    #[serde(default = "default_non_streaming_timeout")]
-    pub non_streaming_timeout: u64,
-}
-
-fn default_streaming_first_byte_timeout() -> u64 {
-    60
-}
-
-fn default_streaming_idle_timeout() -> u64 {
-    120
-}
-
-fn default_non_streaming_timeout() -> u64 {
-    600
 }
 
 impl Default for ProxyConfig {
@@ -44,13 +16,7 @@ impl Default for ProxyConfig {
         Self {
             listen_address: "127.0.0.1".to_string(),
             listen_port: 15721, // 使用较少占用的高位端口
-            max_retries: 3,
-            request_timeout: 600,
             enable_logging: true,
-            live_takeover_active: false,
-            streaming_first_byte_timeout: 60,
-            streaming_idle_timeout: 120,
-            non_streaming_timeout: 600,
         }
     }
 }
@@ -94,7 +60,7 @@ pub struct ProxyStatus {
 /// 活跃的代理目标信息
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActiveTarget {
-    pub app_type: String, // "Claude" | "Codex" | "Gemini"
+    pub app_type: String, // "claude" | "codex" | "gemini" | "grokbuild" | "agy"
     pub provider_name: String,
     pub provider_id: String,
 }
@@ -116,8 +82,8 @@ pub struct ProxyTakeoverStatus {
     pub grokbuild: bool,
     #[serde(rename = "claude-desktop", default)]
     pub claude_desktop: bool,
-    pub opencode: bool,
-    pub openclaw: bool,
+    #[serde(default)]
+    pub agy: bool,
 }
 
 /// Provider健康状态
@@ -136,7 +102,7 @@ pub struct ProviderHealth {
 /// Live 配置备份记录
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveBackup {
-    /// 应用类型 (claude/codex/gemini)
+    /// 应用类型 (claude/codex/gemini/grokbuild/agy)
     pub app_type: String,
     /// 原始配置 JSON
     pub original_config: String,
@@ -144,7 +110,7 @@ pub struct LiveBackup {
     pub backed_up_at: String,
 }
 
-/// 全局代理配置（统一字段，三行镜像）
+/// 全局代理配置（统一字段，五行镜像）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GlobalProxyConfig {
@@ -162,7 +128,7 @@ pub struct GlobalProxyConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppProxyConfig {
-    /// 应用类型 (claude/codex/gemini)
+    /// 应用类型 (claude/codex/gemini/grokbuild/agy)
     pub app_type: String,
     /// 该 app 代理启用开关
     pub enabled: bool,
@@ -270,6 +236,21 @@ impl Default for OptimizerConfig {
     }
 }
 
+/// 隐私过滤器配置
+///
+/// 存储在 settings 表中，key = "privacy_filter_config"
+/// 开启后代理在转发前脱敏请求文本里的 PII 与密钥（见 `proxy::privacy_filter`）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrivacyFilterConfig {
+    /// 总开关（默认关闭，用户需手动启用）。只管用户输入和系统提示
+    #[serde(default)]
+    pub enabled: bool,
+    /// 同时过滤工具结果（默认关闭）。模型拿不到原文，改文件可能失败或写回占位符
+    #[serde(default)]
+    pub filter_tool_results: bool,
+}
+
 /// Copilot 优化器配置
 ///
 /// 存储在 settings 表中，key = "copilot_optimizer_config"
@@ -304,8 +285,9 @@ pub struct CopilotOptimizerConfig {
     pub warmup_model: String,
     /// 请求前主动剥离 assistant 消息里的 thinking / redacted_thinking block
     ///
-    /// Copilot 走 OpenAI 兼容端点，thinking block 会被上游拒绝并触发 rectifier 反应式
-    /// 重试，那时第一次请求已经消耗了一次 premium quota。主动剥离避免这次浪费。
+    /// Copilot 在 OpenAI 兼容路径下，thinking block 会被上游拒绝并触发 rectifier 反应式
+    /// 重试，那时第一次请求已经消耗了一次 premium quota；主动剥离避免这次浪费（原生
+    /// Anthropic `/v1/messages` 透传路径不受此影响）。
     #[serde(default = "default_true")]
     pub strip_thinking: bool,
 }
