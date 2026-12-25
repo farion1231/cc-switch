@@ -20,6 +20,7 @@ import {
 } from "./ManagedAccountRemoveDialog";
 import { useManagedAccountUsers } from "./hooks/useManagedAccountUsers";
 import CodexOauthAccountQuota from "@/components/CodexOauthAccountQuota";
+import { CodexCapacityCheck } from "./CodexCapacityCheck";
 import { cn } from "@/lib/utils";
 import { useAccountQuotaPlans } from "@/lib/query/accountPlans";
 import {
@@ -445,6 +446,9 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
       isDefault: defaultAccountId === account.id,
       needsReauth,
       users: accountUsers([account.id]),
+      action: !needsReauth ? (
+        <CodexCapacityCheck accountId={account.id} login={account.login} />
+      ) : undefined,
       quota:
         showAccountQuota && !needsReauth ? (
           <CodexOauthAccountQuota

@@ -1,4 +1,19 @@
 {
+  "codexProbe": {
+    "rejected": "リクエストが拒否されました。モデル ID とアカウントの権限を確認してください。",
+    "policyCapacity": "ポリシー制限により容量を利用できません",
+    "title": "容量を確認",
+    "hint": "モデル ID を入力してください。実際のリクエストを1回送信し、利用枠を消費する場合があります。容量不足だけではアカウント制限と判断できません。",
+    "run": "確認する",
+    "pending": "確認中…",
+    "available": "リクエスト成功",
+    "capacity": "容量不足",
+    "quota": "利用枠なし",
+    "rate": "レート制限 (429)",
+    "auth": "認証または権限エラー",
+    "network": "通信エラーまたはタイムアウト",
+    "unknown": "判定不能"
+  },
   "app": {
     "title": "CC Switch",
     "description": "Claude Code・Codex・Gemini CLI のためのオールインワンアシスタント"
