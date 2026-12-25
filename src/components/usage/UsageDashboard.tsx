@@ -12,6 +12,7 @@ import {
   RefreshCw,
   ListTree,
   Settings2,
+  Sparkles,
 } from "lucide-react";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
@@ -35,6 +36,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { FullScreenPanel } from "@/components/common/FullScreenPanel";
+import { YearInReviewPanel } from "./YearInReviewPanel";
 import {
   KNOWN_APP_TYPES,
   type AppTypeFilter,
@@ -313,6 +315,7 @@ export function UsageDashboard({
   );
   const [detailRequestId, setDetailRequestId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [yearInReviewOpen, setYearInReviewOpen] = useState(false);
   const [showRebuildConfirm, setShowRebuildConfirm] = useState(false);
   const [rebuildingCodex, setRebuildingCodex] = useState(false);
   const [syncingSession, setSyncingSession] = useState(false);
@@ -546,6 +549,16 @@ export function UsageDashboard({
             )}
           />
           {syncButtonLabel}
+        </button>
+      </HoverTip>
+      <HoverTip content={t("usage.yearInReview.entryTip")}>
+        <button
+          type="button"
+          className="inline-flex items-center gap-1.5 whitespace-nowrap border-s border-border px-2.5 text-body font-medium text-fg-1 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          onClick={() => setYearInReviewOpen(true)}
+        >
+          <Sparkles aria-hidden="true" className="h-3.5 w-3.5 text-fg-2" />
+          {t("usage.yearInReview.entry")}
         </button>
       </HoverTip>
       <HoverTip content={t("usage.settings.title")}>
@@ -998,6 +1011,10 @@ export function UsageDashboard({
       {filterRow}
       {body}
 
+      <YearInReviewPanel
+        isOpen={yearInReviewOpen}
+        onClose={() => setYearInReviewOpen(false)}
+      />
       <RequestDetailPanel
         requestId={detailRequestId}
         onClose={() => setDetailRequestId(null)}

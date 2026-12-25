@@ -685,6 +685,17 @@ pub(crate) fn reset_codex_usage_on_conn(
     if sqlite_table_exists(conn, "proxy_request_logs")?
         && sqlite_column_exists(conn, "proxy_request_logs", "data_source")?
     {
+        // 小时聚合先清掉 codex 那部分：明细删了、聚合里还留着的话，重导会重复累计。
+        // 只删 session 来源的行——同一小时里路由服务记的 codex 用量不属于重建范围。
+        if sqlite_table_exists(conn, "usage_hourly_rollups")? {
+            conn.execute(
+                "DELETE FROM usage_hourly_rollups WHERE data_source = 'codex_session'",
+                [],
+            )
+            .map_err(|error| {
+                AppError::Database(format!("清理 Codex 小时聚合失败: {error}"))
+            })?;
+        }
         conn.execute(
             "DELETE FROM proxy_request_logs WHERE data_source = 'codex_session'",
             [],
@@ -746,6 +757,9 @@ impl Database {
                         AppError::Database(format!("提交 Codex 重建事务失败: {error}"))
                     })?;
                 drop(conn);
+                // 明细删了，小时聚合里 codex 那部分也得跟着重算，
+                // 否则年度报告会把已删掉的历史再算一遍
+                self.refresh_hourly_usage_rollups()?;
                 clear_codex_replay_caches();
                 Ok(())
             }

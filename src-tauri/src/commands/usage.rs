@@ -1,5 +1,8 @@
 //! 使用统计相关命令
 
+use base64::prelude::*;
+use tauri_plugin_dialog::DialogExt;
+
 use crate::error::AppError;
 use crate::services::model_pricing::{
     ModelCatalogSource, ModelPricingInfo, ModelsDevSyncConfig, ModelsDevSyncResult,
@@ -54,6 +57,49 @@ pub async fn get_session_usage_summary(
         db.get_session_usage_summary(&app_type, &session_id)
     })
     .await
+}
+
+/// 年度报告：某一年的用量回顾（总量、趋势、峰值、模型、harness、连续天数）
+#[tauri::command]
+pub async fn get_usage_year_in_review(
+    state: State<'_, AppState>,
+    year: i32,
+) -> Result<crate::services::usage_year_in_review::YearInReview, AppError> {
+    run_db_query(&state, move |db| db.get_year_in_review(year)).await
+}
+
+/// 把年度报告的分享图存到用户选的路径（Base64 传字节，避免 IPC 上几 MB 的数字数组）。
+/// 返回保存后的路径；用户取消选择时返回 `null`。
+#[tauri::command]
+pub async fn save_usage_image<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    #[allow(non_snake_case)] defaultName: String,
+    data: String,
+) -> Result<Option<String>, AppError> {
+    let bytes = BASE64_STANDARD
+        .decode(data.trim())
+        .map_err(|e| AppError::InvalidInput(format!("分享图数据损坏: {e}")))?;
+    if bytes.is_empty() {
+        return Err(AppError::InvalidInput("分享图内容为空".to_string()));
+    }
+    let dialog = app.dialog();
+    let Some(path) = dialog
+        .file()
+        .add_filter("PNG", &["png"])
+        .set_file_name(&defaultName)
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    // 用户选的是普通路径；对话框也可能返回 file:// URL，统一转成 PathBuf
+    let path = path
+        .into_path()
+        .map_err(|e| AppError::InvalidInput(format!("保存路径无效: {e}")))?;
+    std::fs::write(&path, &bytes).map_err(|source| AppError::Io {
+        path: path.display().to_string(),
+        source,
+    })?;
+    Ok(Some(path.display().to_string()))
 }
 
 /// 获取按 app_type 拆分的使用量汇总

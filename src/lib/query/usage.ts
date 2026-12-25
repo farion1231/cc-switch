@@ -164,6 +164,9 @@ export const usageKeys = {
     [...usageKeys.all, "limits", providerId, appType] as const,
   script: (providerId: string, appType: string) =>
     [...usageKeys.all, providerId, appType] as const,
+  /** 年度报告：按年份缓存，面板关掉再开不必重查 */
+  yearInReview: (year: number) =>
+    [...usageKeys.all, "year-in-review", year] as const,
 };
 
 /** 把 UI 侧的 "all" 哨兵归一成 undefined（后端语义：不过滤）。 */
@@ -264,6 +267,21 @@ export function useUsageTrends(
     placeholderData: keepPreviousData,
     refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS,
     refetchIntervalInBackground: options?.refetchIntervalInBackground ?? false,
+  });
+}
+
+/**
+ * 年度报告：某一年的用量回顾。
+ *
+ * 不跟着用量页的筛选器走——年度报告就是整年全量，面板打开时才查，
+ * 关掉再开直接用缓存（一年数据不会在一分钟里变）。
+ */
+export function useYearInReview(year: number, enabled: boolean = true) {
+  return useQuery({
+    queryKey: usageKeys.yearInReview(year),
+    queryFn: () => usageApi.getYearInReview(year),
+    enabled,
+    staleTime: 5 * 60 * 1000,
   });
 }
 
