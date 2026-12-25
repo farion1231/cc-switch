@@ -2987,22 +2987,9 @@ pub(crate) fn chat_usage_to_responses_usage(usage: Option<&Value>) -> Value {
         "total_tokens": total_tokens
     });
 
-    // 每环要求「存在且非 0」：显式 0 按未上报处理继续向后找（#8041：部分中转把
-    // 靠前字段硬编码为桩 0，真值只在低顺位字段）。官方端点同值非 0 不受影响；
-    // 真 0 命中时各候选同为 0/缺失，结果不变。
-    fn provided_nonzero(value: Option<&Value>) -> Option<u64> {
-        value.and_then(Value::as_u64).filter(|tokens| *tokens > 0)
-    }
-    let direct_cache_read = provided_nonzero(usage.get("cache_read_input_tokens"));
-    let cached = direct_cache_read
-        .or_else(|| provided_nonzero(usage.pointer("/prompt_tokens_details/cached_tokens")))
-        .or_else(|| provided_nonzero(usage.pointer("/input_tokens_details/cached_tokens")))
-        // DeepSeek Chat 的文档化缓存命中字段（与 usage/parser.rs 的处理对应），末位兜底。
-        // 官方端点目前把同值镜像进未文档化的 prompt_tokens_details.cached_tokens（上面的
-        // 标准字段已命中），故仅当上游只发文档字段、不发镜像时此兜底生效（如部分中转），
-        // 并防御未文档化镜像将来消失；上游发任一标准字段时行为零变化。
-        .or_else(|| provided_nonzero(usage.get("prompt_cache_hit_tokens")))
-        .unwrap_or(0);
+    use crate::proxy::usage::parser::{openai_cache_read, CacheRead};
+    let read = openai_cache_read(usage, true);
+    let cached = read.tokens();
     let cache_write = usage
         .pointer("/prompt_tokens_details/cache_write_tokens")
         .or_else(|| usage.pointer("/input_tokens_details/cache_write_tokens"))
@@ -3035,7 +3022,7 @@ pub(crate) fn chat_usage_to_responses_usage(usage: Option<&Value>) -> Value {
         result["output_tokens_details"] = json!({ "reasoning_tokens": 0 });
     }
 
-    if let Some(cache_read) = direct_cache_read {
+    if let CacheRead::Reported("/cache_read_input_tokens", cache_read @ 1..) = read {
         result["cache_read_input_tokens"] = json!(cache_read);
     }
     if cache_write > 0 {

@@ -10,25 +10,62 @@ use crate::proxy::providers::transform::chat_completion_body;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-fn openai_cache_read_tokens(usage: &Value) -> u32 {
-    // 每环要求「存在且非 0」：显式 0 按未上报处理，链继续向后找（#8041：
-    // 部分中转把靠前字段硬编码为桩 0，真值只在低顺位字段）。官方端点同值
-    // 非 0 不受影响；真 0 命中时各候选同为 0/缺失，结果不变。
-    fn provided_nonzero(value: Option<&Value>) -> Option<&Value> {
-        value.filter(|value| value.as_u64().is_some_and(|tokens| tokens > 0))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CacheRead {
+    Missing,
+    Invalid,
+    Reported(&'static str, u32),
+}
+
+impl CacheRead {
+    pub(crate) fn tokens(self) -> u32 {
+        match self {
+            Self::Reported(_, n) => n,
+            Self::Missing | Self::Invalid => 0,
+        }
     }
-    provided_nonzero(usage.get("cache_read_input_tokens"))
-        .or_else(|| provided_nonzero(usage.pointer("/input_tokens_details/cached_tokens")))
-        .or_else(|| provided_nonzero(usage.pointer("/prompt_tokens_details/cached_tokens")))
-        // DeepSeek Chat 的文档化缓存命中字段，末位兜底：官方端点目前把同值
-        // 镜像进未文档化的 prompt_tokens_details.cached_tokens（上面标准字段
-        // 非 0 时已命中），仅当上游只发文档字段、不发镜像时本兜底生效（如部分
-        // 中转），并防御未文档化镜像将来消失。prompt_tokens 本身已含命中+未命中
-        // （miss 见 prompt_cache_miss_tokens，仅作参考、无需在此扣减），
-        // 故命中数直接作 cache_read 即可。
-        .or_else(|| provided_nonzero(usage.get("prompt_cache_hit_tokens")))
-        .and_then(Value::as_u64)
-        .unwrap_or(0) as u32
+}
+
+// Keep the original field precedence on each wire. Some gateways send a
+// placeholder zero before the actual counter (#8041), or encode int64 as text.
+pub(crate) fn openai_cache_read(usage: &Value, chat: bool) -> CacheRead {
+    let prompt = "/prompt_tokens_details/cached_tokens";
+    let input = "/input_tokens_details/cached_tokens";
+    let (first, second) = if chat {
+        (prompt, input)
+    } else {
+        (input, prompt)
+    };
+    let mut result = CacheRead::Missing;
+    for path in [
+        "/cache_read_input_tokens",
+        first,
+        second,
+        "/prompt_cache_hit_tokens",
+    ] {
+        let Some(value) = usage.pointer(path) else {
+            continue;
+        };
+        let count = value
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .or_else(|| value.as_str()?.trim().parse::<u32>().ok());
+        match count {
+            Some(n) if n > 0 => {
+                result = CacheRead::Reported(path, n);
+                break;
+            }
+            Some(_) if !matches!(result, CacheRead::Reported(..)) => {
+                result = CacheRead::Reported(path, 0)
+            }
+            None if result == CacheRead::Missing => result = CacheRead::Invalid,
+            _ => {}
+        }
+    }
+    // Trace the original Chat usage before conversion synthesizes cached_tokens: 0.
+    // Only static paths and counts are logged, never arbitrary upstream values.
+    log::debug!("[CacheTrace] chat={chat}, cache_read={result:?}");
+    result
 }
 
 fn openai_cache_write_tokens(usage: &Value) -> u32 {
@@ -325,7 +362,7 @@ impl TokenUsage {
         let output_tokens = usage.get("output_tokens").and_then(|v| v.as_u64());
 
         if input_tokens.is_none() || output_tokens.is_none() {
-            log::debug!("[Codex] usage 字段缺少 input_tokens 或 output_tokens，usage: {usage:?}");
+            log::debug!("[Codex] usage 字段缺少 input_tokens 或 output_tokens");
             return None;
         }
 
@@ -335,7 +372,7 @@ impl TokenUsage {
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
 
-        let cached_tokens = openai_cache_read_tokens(usage);
+        let cached_tokens = openai_cache_read(usage, false).tokens();
         let cache_write_tokens = openai_cache_write_tokens(usage);
 
         Some(Self {
@@ -370,7 +407,7 @@ impl TokenUsage {
             // 使用非调整版本，记录原始 input_tokens
             Self::from_codex_response(body)
         } else {
-            log::debug!("[Codex] 无法识别响应格式，usage: {usage:?}");
+            log::debug!("[Codex] 无法识别响应格式");
             None
         }
     }
@@ -425,7 +462,7 @@ impl TokenUsage {
         let completion_tokens = usage.get("completion_tokens").and_then(|v| v.as_u64())?;
 
         // 获取 cached_tokens (可能在 prompt_tokens_details 中)
-        let cached_tokens = openai_cache_read_tokens(usage);
+        let cached_tokens = openai_cache_read(usage, true).tokens();
         let cache_write_tokens = openai_cache_write_tokens(usage);
 
         // 提取响应中的模型名称
@@ -452,7 +489,7 @@ impl TokenUsage {
         for event in events.iter().rev() {
             if let Some(usage) = event.get("usage") {
                 if !usage.is_null() {
-                    log::debug!("[Codex] 找到 usage: {usage:?}");
+                    log::debug!("[Codex] 找到 Chat usage");
                     let mut parsed = Self::from_openai_response(event)?;
                     if parsed.message_id.is_none() {
                         parsed.message_id =
@@ -914,6 +951,59 @@ mod tests {
         assert_eq!(usage.cache_read_tokens, 0);
         assert_eq!(usage.cache_creation_tokens, 0);
         assert_eq!(usage.model, Some("gemini-3-pro-high".to_string()));
+    }
+
+    #[test]
+    fn cache_read_distinguishes_missing_invalid_and_explicit_zero() {
+        assert_eq!(openai_cache_read(&json!({}), false), CacheRead::Missing);
+        for count in [
+            json!("bad"),
+            json!(-1),
+            json!(4294967296u64),
+            json!("1.25"),
+            Value::Null,
+        ] {
+            assert_eq!(
+                openai_cache_read(&json!({"prompt_cache_hit_tokens":count}), true),
+                CacheRead::Invalid
+            );
+        }
+        let usage = json!({"prompt_tokens_details":{"cached_tokens":"0"}});
+        assert_eq!(
+            openai_cache_read(&usage, true),
+            CacheRead::Reported("/prompt_tokens_details/cached_tokens", 0)
+        );
+    }
+
+    #[test]
+    fn codex_cache_strings_survive_chat_conversion_and_responses_sse() {
+        use crate::proxy::providers::transform_codex_chat::chat_usage_to_responses_usage;
+        let mut chat = json!({"usage":{
+            "prompt_tokens":23084, "completion_tokens":22,
+            "cache_read_input_tokens":0, "prompt_tokens_details":{"cached_tokens":"21856"}
+        }});
+        let parsed = TokenUsage::from_openai_stream_events(&[chat.clone()]).unwrap();
+        assert_eq!(
+            (parsed.input_tokens, parsed.cache_read_tokens),
+            (23084, 21856)
+        );
+        let converted = chat_usage_to_responses_usage(chat.get("usage"));
+        assert_eq!(converted["input_tokens_details"]["cached_tokens"], 21856);
+        assert!(converted.get("cache_read_input_tokens").is_none());
+        chat["usage"]["cache_read_input_tokens"] = json!("50");
+        assert_eq!(
+            chat_usage_to_responses_usage(chat.get("usage"))["cache_read_input_tokens"],
+            50
+        );
+        let event = json!({"type":"response.completed","response":{"usage":{
+            "input_tokens":23084,"output_tokens":22,
+            "input_tokens_details":{"cached_tokens":"21856"}
+        }}});
+        let parsed = TokenUsage::from_codex_stream_events_auto(&[event]).unwrap();
+        assert_eq!(
+            (parsed.input_tokens, parsed.cache_read_tokens),
+            (23084, 21856)
+        );
     }
 
     #[test]
