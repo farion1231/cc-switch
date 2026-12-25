@@ -18,6 +18,15 @@ import type { FetchedExchangeRates, UsageResult } from "@/types";
 import type { AppId } from "./types";
 import type { TemplateType } from "@/config/constants";
 
+function getClientTimeZone(): string | undefined {
+  try {
+    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+    return typeof timeZone === "string" && timeZone ? timeZone : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export const usageApi = {
   // Provider usage script methods
   query: async (providerId: string, appId: AppId): Promise<UsageResult> => {
@@ -62,6 +71,7 @@ export const usageApi = {
       appType,
       providerName,
       model,
+      timeZone: getClientTimeZone(),
     });
   },
 
@@ -83,6 +93,7 @@ export const usageApi = {
       endDate,
       providerName,
       model,
+      timeZone: getClientTimeZone(),
     });
   },
 
@@ -99,6 +110,7 @@ export const usageApi = {
       appType,
       providerName,
       model,
+      timeZone: getClientTimeZone(),
     });
   },
 
@@ -112,6 +124,7 @@ export const usageApi = {
       appType,
       providerName,
       model,
+      timeZone: getClientTimeZone(),
     });
   },
 
@@ -128,6 +141,7 @@ export const usageApi = {
       appType,
       providerName,
       model,
+      timeZone: getClientTimeZone(),
     });
   },
 
@@ -144,6 +158,7 @@ export const usageApi = {
       appType,
       providerName,
       model,
+      timeZone: getClientTimeZone(),
     });
   },
 
