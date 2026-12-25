@@ -5054,11 +5054,15 @@ fn reset_codex_usage_only_removes_codex_rows_and_structural_cursors() -> Result<
             |row| row.get(0),
         )?;
         // 小时聚合只清 session 那部分：同一小时的 proxy 用量留着，gemini 的也留着
+        // 先落到局部变量再当块尾返回：直接写在块尾会让 query_map 的临时值
+        // 活过 stmt 的析构（E0597）
         let hourly: Vec<(String, String, i64)> = {
             let mut stmt = conn
                 .prepare("SELECT hour, data_source, request_count FROM usage_hourly_rollups ORDER BY data_source")?;
-            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-                .collect::<Result<_, _>>()?
+            let rows = stmt
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows
         };
         assert_eq!(
             hourly,
