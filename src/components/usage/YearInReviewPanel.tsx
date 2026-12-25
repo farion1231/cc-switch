@@ -721,49 +721,65 @@ export function YearInReviewPanel({ isOpen, onClose }: YearInReviewPanelProps) {
         </div>
       ) : (
         <div className="space-y-5">
-          {/* 年度主数字 */}
-          <section className="relative overflow-hidden rounded-panel border border-border bg-surface px-6 py-6">
+          {/* Hero：年份水印 + 渐变主数字 + 全宽全年趋势，做成一张「年终总结」的头版 */}
+          <section className="relative isolate overflow-hidden rounded-xl border border-border bg-surface">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -top-28 -right-20 h-72 w-72 rounded-full"
+              className="pointer-events-none absolute inset-0 -z-10"
               style={{
-                background:
-                  "radial-gradient(circle, color-mix(in srgb, var(--chart-usage) 20%, transparent) 0%, transparent 68%)",
+                backgroundImage:
+                  "radial-gradient(120% 90% at 6% -10%, color-mix(in srgb, var(--chart-usage) 24%, transparent) 0%, transparent 62%), radial-gradient(80% 70% at 100% 115%, color-mix(in srgb, var(--stack-fill) 16%, transparent) 0%, transparent 58%)",
               }}
             />
-            <div className="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-              <div className="min-w-0">
-                <div className="text-caption font-medium tracking-[0.12em] text-fg-3">
-                  {t("usage.yearInReview.tokens")}
-                </div>
-                <div className="mt-1.5 text-5xl leading-none font-semibold tabular-nums tracking-tight text-fg-1">
-                  {formatTokensCompact(report.totals.totalTokens, locale)}
-                </div>
-                <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-fg-2">
-                  <span
-                    className="tabular-nums"
-                    title={fmtInt(report.totals.totalTokens, locale)}
-                  >
-                    {fmtInt(report.totals.totalTokens, locale)}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">
-                    {t("usage.yearInReview.requests")}{" "}
-                    {fmtInt(report.totals.requests, locale)}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">
-                    {t("usage.yearInReview.cost")}{" "}
-                    {money.moneyCompact(report.totals.costUsd)}
-                  </span>
-                </div>
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1 right-4 text-[6.5rem] leading-none font-bold tracking-tighter tabular-nums select-none"
+              style={{
+                color: "color-mix(in srgb, var(--text-1) 7%, transparent)",
+              }}
+            >
+              {report.year}
+            </span>
+            <div className="relative px-6 pt-6">
+              <div className="text-caption font-medium tracking-[0.16em] text-fg-3">
+                {t("usage.yearInReview.tokens")}
               </div>
-              <div className="w-full shrink-0 lg:w-64">
-                <DailySparkline report={report} />
+              <div
+                className="mt-1 w-fit text-6xl leading-none font-semibold tracking-tight"
+                style={{
+                  backgroundImage:
+                    "linear-gradient(115deg, var(--text-1) 6%, var(--chart-usage) 94%)",
+                  WebkitBackgroundClip: "text",
+                  backgroundClip: "text",
+                  color: "transparent",
+                }}
+              >
+                {formatTokensCompact(report.totals.totalTokens, locale)}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-fg-2">
+                <span
+                  className="tabular-nums"
+                  title={fmtInt(report.totals.totalTokens, locale)}
+                >
+                  {fmtInt(report.totals.totalTokens, locale)}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">
+                  {t("usage.yearInReview.requests")}{" "}
+                  {fmtInt(report.totals.requests, locale)}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">
+                  {t("usage.yearInReview.cost")}{" "}
+                  {money.moneyCompact(report.totals.costUsd)}
+                </span>
               </div>
             </div>
+            <div className="relative mt-4 px-6 pb-5">
+              <DailySparkline report={report} />
+            </div>
             {report.previousYear ? (
-              <p className="m-0 mt-3 text-caption text-fg-2">
+              <p className="relative m-0 px-6 pb-5 text-caption text-fg-2">
                 {t("usage.yearInReview.vsLastYear", {
                   year: year - 1,
                   percent: formatShare(
@@ -1179,7 +1195,6 @@ function MiniBars({
 function DailySparkline({ report }: { report: YearInReview }) {
   const total = daysInYear(report.year);
   const values = new Array<number>(total).fill(0);
-  let peakIndex = -1;
   let peakValue = 0;
   const yearStart = new Date(report.year, 0, 1).getTime();
   for (const day of report.daily) {
@@ -1190,7 +1205,6 @@ function DailySparkline({ report }: { report: YearInReview }) {
     values[index] = day.totalTokens;
     if (day.totalTokens > peakValue) {
       peakValue = day.totalTokens;
-      peakIndex = index;
     }
   }
   const max = Math.max(peakValue, 1);
@@ -1208,11 +1222,11 @@ function DailySparkline({ report }: { report: YearInReview }) {
       aria-hidden="true"
       viewBox={`0 0 ${width} ${height}`}
       preserveAspectRatio="none"
-      className="h-16 w-full"
+      className="h-20 w-full"
     >
       <defs>
         <linearGradient id="yir-spark-fill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--chart-usage)" stopOpacity="0.34" />
+          <stop offset="0%" stopColor="var(--chart-usage)" stopOpacity="0.46" />
           <stop offset="100%" stopColor="var(--chart-usage)" stopOpacity="0" />
         </linearGradient>
       </defs>
@@ -1228,15 +1242,7 @@ function DailySparkline({ report }: { report: YearInReview }) {
         strokeLinejoin="round"
         vectorEffect="non-scaling-stroke"
       />
-      {peakIndex >= 0 ? (
-        <circle
-          cx={peakIndex * step}
-          cy={y(peakValue)}
-          r="2"
-          fill="var(--chart-usage)"
-          vectorEffect="non-scaling-stroke"
-        />
-      ) : null}
+      {/* 不画峰值圆点：preserveAspectRatio="none" 会把 circle 拉成椭圆 */}
     </svg>
   );
 }
