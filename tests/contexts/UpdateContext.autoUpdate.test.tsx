@@ -141,4 +141,23 @@ describe("UpdateProvider auto update", () => {
     }
     expect(mocks.checkForUpdate.mock.calls.length).toBe(callsAfterFirstRecheck);
   });
+
+  it("normalizes downloaded fork versions before displaying and matching them", async () => {
+    mocks.status.ready = { version: "4.0.61+fork.1" };
+    mocks.checkForUpdate.mockResolvedValue(available("4.0.61.1"));
+    render(
+      <UpdateProvider>
+        <Probe />
+      </UpdateProvider>,
+    );
+    await waitFor(() => expect(ctx.readyUpdate?.version).toBe("4.0.61.1"));
+    await waitFor(() =>
+      expect(ctx.updateInfo?.availableVersion).toBe("4.0.61.1"),
+    );
+    const calls = mocks.checkForUpdate.mock.calls.length;
+    await act(async () => {
+      await ctx.refreshAutoUpdate();
+    });
+    expect(mocks.checkForUpdate).toHaveBeenCalledTimes(calls);
+  });
 });

@@ -1,0 +1,2 @@
+export const WEBDAV_AUTO_SYNC_INTERVAL_MINUTES = [1, 3, 5, 10, 20, 50] as const;
+export const DEFAULT_WEBDAV_AUTO_SYNC_INTERVAL_MINUTES = 5;

@@ -1,4 +1,5 @@
 import { getVersion } from "@tauri-apps/api/app";
+import { formatAppVersion } from "@/lib/version";
 
 export type UpdateChannel = "stable" | "beta";
 
@@ -37,7 +38,7 @@ export interface CheckOptions {
 
 export async function getCurrentVersion(): Promise<string> {
   try {
-    return await getVersion();
+    return formatAppVersion(await getVersion());
   } catch {
     return "";
   }
@@ -60,7 +61,7 @@ export async function checkForUpdate(
 
   const info: UpdateInfo = {
     currentVersion,
-    availableVersion: (update as any).version ?? "",
+    availableVersion: formatAppVersion((update as any).version ?? ""),
     notes: (update as any).notes,
     pubDate: (update as any).date,
   };

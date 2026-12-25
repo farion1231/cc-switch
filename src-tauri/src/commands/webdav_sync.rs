@@ -10,6 +10,19 @@ use crate::store::AppState;
 
 pub(crate) struct WebDavBackend;
 
+#[tauri::command]
+pub async fn webdav_sync_preview_conflict(
+    token: String,
+    conflict_id: String,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::services::webdav_merge::preview::read(&token, &conflict_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 impl SyncBackend for WebDavBackend {
     type Settings = WebDavSyncSettings;
     const NAME: &'static str = "WebDAV";
@@ -135,6 +148,7 @@ pub async fn webdav_sync_save_settings(
 #[tauri::command]
 pub async fn webdav_sync_clear_settings(state: State<'_, AppState>) -> Result<Value, String> {
     crate::services::sync_protocol::run_with_sync_lock(async {
+        crate::services::webdav_merge::preview::clear();
         if let Some(settings) = settings::get_webdav_sync_settings() {
             let scope = webdav_sync_service::scope_key(&settings)?;
             crate::services::webdav_merge::clear_state(&state.db, &scope)?;

@@ -3,9 +3,21 @@ import {
   compareVersions,
   isUpdateAvailable,
   isPrereleaseVersion,
+  formatAppVersion,
+  releaseNotesUrl,
 } from "./version";
 
 describe("compareVersions", () => {
+  it("compares fork revisions numerically within the upstream base", () => {
+    expect(compareVersions("4.0.61.1", "4.0.61")).toBeGreaterThan(0);
+    expect(compareVersions("4.0.61.10", "4.0.61.2")).toBeGreaterThan(0);
+    expect(compareVersions("4.0.62", "4.0.61.99")).toBeGreaterThan(0);
+    expect(compareVersions("4.0.62.1", "4.0.61.99")).toBeGreaterThan(0);
+    expect(compareVersions("4.0.61+fork.1", "4.0.61.1")).toBe(0);
+    expect(compareVersions("4.0.61+fork.2", "4.0.61.1")).toBeGreaterThan(0);
+    expect(isPrereleaseVersion("4.0.61+fork.1")).toBe(false);
+  });
+
   it("按主版本三段比较大小", () => {
     expect(compareVersions("2.1.156", "2.1.154")).toBeGreaterThan(0);
     expect(compareVersions("2.1.154", "2.1.156")).toBeLessThan(0);
@@ -45,6 +57,30 @@ describe("compareVersions", () => {
     expect(compareVersions("1.0.1", "1.0.0+linux.1")).toBeGreaterThan(0);
     expect(compareVersions("1.0.0+linux.1", "1.0.0")).toBe(0);
     expect(compareVersions("1.0.0+linux.1", "1.0.0+build.9")).toBe(0);
+  });
+});
+
+describe("formatAppVersion", () => {
+  it.each([
+    ["4.0.61+fork.1", "4.0.61.1"],
+    ["4.0.62+fork.12", "4.0.62.12"],
+    ["4.0.61", "4.0.61"],
+    ["4.0.61-beta.1", "4.0.61-beta.1"],
+    ["4.0.61+linux.1", "4.0.61+linux.1"],
+  ])("formats %s as %s", (version, expected) => {
+    expect(formatAppVersion(version)).toBe(expected);
+  });
+});
+
+describe("releaseNotesUrl", () => {
+  it.each([
+    ["4.0.61+fork.1", "DXShelley/cc-switch/releases/tag/v4.0.61.1"],
+    ["4.0.61.2", "DXShelley/cc-switch/releases/tag/v4.0.61.2"],
+    ["v4.0.61.1", "DXShelley/cc-switch/releases/tag/v4.0.61.1"],
+    ["4.0.61", "farion1231/cc-switch/releases/tag/v4.0.61"],
+    ["", "farion1231/cc-switch/releases"],
+  ])("links %s to the matching release", (version, path) => {
+    expect(releaseNotesUrl(version)).toBe(`https://github.com/${path}`);
   });
 });
 

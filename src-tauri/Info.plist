@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>CFBundleShortVersionString</key>
+  <string>4.0.61.1</string>
+  <key>CFBundleVersion</key>
+  <string>4.0.61.1</string>
   <!-- 声明 bundle 支持的本地化语言。macOS 据此决定 WKWebView 等系统组件提供的
        右键菜单（拷贝/粘贴/查询等）使用哪种语言；不声明时一律回退到英文。
        语言码用 Apple 规范的语言/脚本设计符：简体中文 zh-Hans、繁体中文 zh-Hant

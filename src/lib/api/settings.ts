@@ -5,6 +5,7 @@ import type {
   S3SyncSettings,
   RemoteSnapshotInfo,
   WebDavConflictResolution,
+  WebDavConflictComparison,
   WebDavMergeResult,
 } from "@/types";
 import type { AppId } from "./types";
@@ -233,6 +234,13 @@ export const settingsApi = {
     resolution?: WebDavConflictResolution,
   ): Promise<WebDavMergeResult> {
     return await invoke("webdav_synchronize", { resolution });
+  },
+
+  async webdavSyncPreviewConflict(
+    token: string,
+    conflictId: string,
+  ): Promise<WebDavConflictComparison> {
+    return await invoke("webdav_sync_preview_conflict", { token, conflictId });
   },
 
   async webdavTestConnection(

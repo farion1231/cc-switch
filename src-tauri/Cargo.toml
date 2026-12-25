@@ -1,6 +1,6 @@
 [package]
 name = "cc-switch"
-version = "4.0.61"
+version = "4.0.61+fork.1"
 description = "All-in-One Assistant for Claude Code, Codex, Gemini CLI & more AI coding tools"
 authors = ["Jason Young"]
 license = "MIT"
@@ -55,6 +55,7 @@ brotli = "7"
 zstd = "0.13"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net", "process"] }
 futures = "0.3"
+fastcdc = { version = "=3.2.1", default-features = false }
 # Keep legacy SSE support alongside Streamable HTTP; newer SDKs removed SSE.
 rmcp = { version = "0.8.5", features = ["client", "transport-async-rw", "transport-sse-client-reqwest", "transport-streamable-http-client-reqwest"] }
 process-wrap = { version = "10.0.2", features = ["tokio1"] }

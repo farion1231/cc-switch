@@ -262,6 +262,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn updater_orders_fork_revisions_within_the_upstream_base() {
+        let version = |value: &str| {
+            let release: tauri_plugin_updater::RemoteRelease =
+                serde_json::from_value(serde_json::json!({
+                    "version": value,
+                    "platforms": {},
+                }))
+                .unwrap();
+            release.version
+        };
+        assert!(version("4.0.61+fork.1") > version("4.0.61"));
+        assert!(version("4.0.61+fork.10") > version("4.0.61+fork.2"));
+        assert!(version("4.0.62+fork.1") > version("4.0.61+fork.99"));
+    }
+
+    #[test]
     fn only_one_install_runs_at_a_time_and_failure_releases_it() {
         let first = begin_install().expect("first install gets the slot");
         assert!(is_installing());

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
+import { formatAppVersion } from "@/lib/version";
 import { OnboardingTour, type TourPage } from "@/components/OnboardingTour";
 import { useSettingsQuery } from "@/lib/query";
 import { settingsApi } from "@/lib/api";
@@ -55,7 +56,9 @@ export function FirstRunNoticeDialog({
         ? {
             whatsNewSeenVersion: markSeen(
               settings.whatsNewSeenVersion,
-              await getVersion().catch(() => undefined),
+              await getVersion()
+                .then(formatAppVersion)
+                .catch(() => undefined),
             ),
           }
         : {};

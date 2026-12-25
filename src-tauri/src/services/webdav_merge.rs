@@ -1,5 +1,7 @@
 //! Shared configuration merge and durable local half of WebDAV transactions.
 
+pub(crate) mod preview;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -2094,6 +2096,7 @@ pub(crate) fn apply_transaction(
         resolution,
     )?;
     if !result.conflicts.is_empty() {
+        preview::cache(&result, current, desired);
         return Ok(result);
     }
     let applied = assemble_snapshot(result.document.clone(), &current, &desired)?;
@@ -2164,7 +2167,7 @@ pub(crate) fn prepare_database_restore(
 mod tests {
     use super::*;
 
-    fn document(names: &[&str]) -> SyncDocument {
+    pub(super) fn document(names: &[&str]) -> SyncDocument {
         let mut document = SyncDocument::default();
         for spec in TABLES {
             document
@@ -2203,7 +2206,7 @@ mod tests {
         }
     }
 
-    fn prompt<'a>(document: &'a mut SyncDocument, name: &str) -> &'a mut Value {
+    pub(super) fn prompt<'a>(document: &'a mut SyncDocument, name: &str) -> &'a mut Value {
         document
             .entities
             .get_mut("prompts")
@@ -2291,7 +2294,7 @@ mod tests {
         assert_eq!(collision.conflicts[0].kind, "identity_collision");
     }
 
-    fn snapshot(mut document: SyncDocument, entries: &[(&str, &[u8])]) -> SyncSnapshot {
+    pub(super) fn snapshot(mut document: SyncDocument, entries: &[(&str, &[u8])]) -> SyncSnapshot {
         let files = entries
             .iter()
             .map(|(path, bytes)| {

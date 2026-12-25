@@ -25,6 +25,8 @@ struct ServerState {
     head_gate: Option<Arc<(Mutex<usize>, Condvar)>>,
     head_gate_remaining: usize,
     successor_after_lost_response: Option<SyncSnapshot>,
+    block_requests: Vec<(String, usize)>,
+    block_head_unsupported: bool,
 }
 
 struct RemoteServer {
@@ -160,6 +162,16 @@ fn respond(mut stream: TcpStream, state: &Mutex<ServerState>) {
     }
     let mut state = state.lock().unwrap();
     let head = path.ends_with("/head.json");
+    if path.contains("/blocks/") {
+        let transferred = if method == "PUT" {
+            body.len()
+        } else if method == "GET" {
+            state.files.get(&path).map_or(0, Vec::len)
+        } else {
+            0
+        };
+        state.block_requests.push((method.clone(), transferred));
+    }
     let mut response_body = Vec::new();
     let mut etag = None;
     let status = if state
@@ -175,6 +187,9 @@ fn respond(mut stream: TcpStream, state: &Mutex<ServerState>) {
         "500 Internal Server Error"
     } else {
         match method.as_str() {
+            "HEAD" if path.contains("/blocks/") && state.block_head_unsupported => {
+                "405 Method Not Allowed"
+            }
             "MKCOL" => "201 Created",
             "PROPFIND" => "207 Multi-Status",
             "DELETE" => {
@@ -217,7 +232,7 @@ fn respond(mut stream: TcpStream, state: &Mutex<ServerState>) {
                 if condition_failed {
                     "412 Precondition Failed"
                 } else {
-                    state.files.insert(path, body);
+                    state.files.insert(path.clone(), body);
                     if head {
                         state.head_writes += 1;
                         if state.lose_head_response {
@@ -237,7 +252,11 @@ fn respond(mut stream: TcpStream, state: &Mutex<ServerState>) {
     };
     let mut response = format!(
         "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n",
-        response_body.len()
+        if method == "HEAD" {
+            state.files.get(&path).map_or(0, Vec::len)
+        } else {
+            response_body.len()
+        }
     );
     if let Some(etag) = etag {
         response.push_str(&format!("ETag: {etag}\r\n"));
@@ -273,7 +292,7 @@ fn publish_successor(state: &mut ServerState, snapshot: &SyncSnapshot) {
     let manifest = Manifest {
         common: SyncManifest {
             format: PROTOCOL_FORMAT.into(),
-            version: VERSION,
+            version: LEGACY_VERSION,
             db_compat_version: None,
             device_name: "Second client".into(),
             created_at: Utc::now().to_rfc3339(),
@@ -287,7 +306,7 @@ fn publish_successor(state: &mut ServerState, snapshot: &SyncSnapshot) {
     let bytes = serde_json::to_vec(&manifest).unwrap();
     let head = Head {
         format: PROTOCOL_FORMAT.into(),
-        version: VERSION,
+        version: LEGACY_VERSION,
         snapshot_id: id.clone(),
         revision: manifest.revision,
         manifest_sha256: sha256_hex(&bytes),
@@ -343,6 +362,402 @@ fn names(db: &Database) -> Vec<String> {
         .collect::<Vec<_>>();
     result.sort();
     result
+}
+
+fn block_bytes(server: &RemoteServer, method: &str) -> usize {
+    server
+        .state
+        .lock()
+        .unwrap()
+        .block_requests
+        .iter()
+        .filter(|(actual, _)| actual == method)
+        .map(|(_, bytes)| bytes)
+        .sum()
+}
+
+fn clear_block_cache(settings: &WebDavSyncSettings) {
+    let path = crate::config::get_app_config_dir()
+        .join("cache/webdav-blocks")
+        .join(scope_key(settings).unwrap());
+    if let Ok(entries) = std::fs::read_dir(path) {
+        for entry in entries {
+            std::fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+    }
+}
+
+fn sample_bytes(len: usize) -> Vec<u8> {
+    let mut state = 0x12345678u32;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as u8
+        })
+        .collect()
+}
+
+#[tokio::test]
+#[serial]
+async fn blocks_reuse_shifted_content_and_download_only_missing_or_corrupt_cache_entries() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let settings = server.settings();
+    let auth = auth(&settings);
+    let mut reader = settings.clone();
+    reader.username = "second-client".into();
+    let archive = sample_bytes(16 * 1024 * 1024);
+    let index = blocks::Index::parse(
+        &blocks::upload(&settings, &auth, &archive, None)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(block_bytes(&server, "PUT"), archive.len());
+    assert_eq!(
+        blocks::download(&reader, &auth, &index, false)
+            .await
+            .unwrap(),
+        archive
+    );
+    assert_eq!(block_bytes(&server, "GET"), archive.len());
+    server.state.lock().unwrap().block_requests.clear();
+    assert_eq!(
+        blocks::download(&reader, &auth, &index, false)
+            .await
+            .unwrap(),
+        archive
+    );
+    assert_eq!(block_bytes(&server, "GET"), 0);
+
+    let mut edited = archive.clone();
+    edited.splice(
+        8 * 1024 * 1024..8 * 1024 * 1024,
+        b"inserted content".iter().copied(),
+    );
+    let updated = blocks::Index::parse(
+        &blocks::upload(&settings, &auth, &edited, Some(&index))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let uploaded = block_bytes(&server, "PUT");
+    assert!(
+        uploaded < edited.len() / 2,
+        "uploaded {uploaded} of {}",
+        edited.len()
+    );
+    assert_eq!(
+        blocks::download(&reader, &auth, &updated, false)
+            .await
+            .unwrap(),
+        edited
+    );
+    assert_eq!(block_bytes(&server, "GET"), uploaded);
+    eprintln!(
+        "CDC insertion: archive_bytes={}, uploaded_bytes={uploaded}, downloaded_bytes={}",
+        edited.len(),
+        block_bytes(&server, "GET")
+    );
+
+    let value = serde_json::to_value(&updated).unwrap();
+    let first = &value["blocks"][0];
+    let cache = crate::config::get_app_config_dir()
+        .join("cache/webdav-blocks")
+        .join(scope_key(&reader).unwrap());
+    std::fs::write(
+        cache.join(first["sha256"].as_str().unwrap()),
+        vec![0; first["size"].as_u64().unwrap() as usize],
+    )
+    .unwrap();
+    let obsolete = sha256_hex(b"obsolete");
+    std::fs::write(cache.join(&obsolete), b"obsolete").unwrap();
+    server.state.lock().unwrap().block_requests.clear();
+    assert_eq!(
+        blocks::download(&reader, &auth, &updated, false)
+            .await
+            .unwrap(),
+        edited
+    );
+    assert_eq!(
+        block_bytes(&server, "GET") as u64,
+        first["size"].as_u64().unwrap()
+    );
+    assert!(!cache.join(obsolete).exists());
+    let mut invalid = value;
+    invalid["archive"]["sha256"] = json!(sha256_hex(b"wrong archive"));
+    let invalid = blocks::Index::parse(&serde_json::to_vec(&invalid).unwrap()).unwrap();
+    assert!(blocks::download(&reader, &auth, &invalid, false)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+#[serial]
+async fn block_reuse_falls_back_to_upload_when_head_is_unsupported() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let settings = server.settings();
+    let archive = b"small archive";
+    let first = blocks::Index::parse(
+        &blocks::upload(&settings, &auth(&settings), archive, None)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    {
+        let mut state = server.state.lock().unwrap();
+        state.block_requests.clear();
+        state.block_head_unsupported = true;
+    }
+    let next = blocks::Index::parse(
+        &blocks::upload(&settings, &auth(&settings), archive, Some(&first))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(block_bytes(&server, "PUT"), archive.len());
+    clear_block_cache(&settings);
+    assert_eq!(
+        blocks::download(&settings, &auth(&settings), &next, false)
+            .await
+            .unwrap(),
+        archive
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn block_sync_reuses_skills_for_config_changes_and_repairs_missing_objects() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    let db = Database::memory().unwrap();
+    let skills = crate::services::skill::SkillService::get_ssot_dir().unwrap();
+    std::fs::create_dir_all(skills.join("one")).unwrap();
+    let data = sample_bytes(12 * 1024 * 1024);
+    for (i, bytes) in data.chunks(1024 * 1024).enumerate() {
+        std::fs::write(skills.join(format!("one/{i:02}.bin")), bytes).unwrap();
+    }
+    synchronize(&db, &mut settings, None).await.unwrap();
+    let initial = block_bytes(&server, "PUT");
+    assert!(initial >= data.len());
+    let old_head = server.head();
+    server.state.lock().unwrap().block_requests.clear();
+    save(&db, "config-only", "config-only");
+    synchronize(&db, &mut settings, None).await.unwrap();
+    assert_ne!(server.head(), old_head);
+    assert_eq!(block_bytes(&server, "PUT"), 0);
+    assert_eq!(block_bytes(&server, "GET"), 0);
+
+    let mut edited = std::fs::read(skills.join("one/05.bin")).unwrap();
+    edited.splice(100..100, b"a small skill edit".iter().copied());
+    std::fs::write(skills.join("one/05.bin"), &edited).unwrap();
+    server.state.lock().unwrap().block_requests.clear();
+    synchronize(&db, &mut settings, None).await.unwrap();
+    let uploaded = block_bytes(&server, "PUT");
+    assert!(
+        uploaded > 0 && uploaded < initial * 3 / 4,
+        "uploaded {uploaded} of {initial}"
+    );
+    eprintln!("ZIP skill edit: archive_bytes={initial}, uploaded_bytes={uploaded}");
+    let remote = read_remote(&settings, &auth(&settings))
+        .await
+        .unwrap()
+        .unwrap();
+    let index = serde_json::to_value(remote.index.as_ref().unwrap()).unwrap();
+    let missing = &index["blocks"][0];
+    {
+        let mut state = server.state.lock().unwrap();
+        state.files.remove(&format!(
+            "/cc-switch-sync/v3/default/blocks/{}.bin",
+            missing["object"].as_str().unwrap()
+        ));
+        state.block_requests.clear();
+    }
+    save(&db, "repair", "repair");
+    synchronize(&db, &mut settings, None).await.unwrap();
+    assert_eq!(
+        block_bytes(&server, "PUT") as u64,
+        missing["size"].as_u64().unwrap()
+    );
+    clear_block_cache(&settings);
+    let repaired = read_remote(&settings, &auth(&settings))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        repaired.snapshot.unwrap().skills_zip,
+        remote.snapshot.unwrap().skills_zip
+    );
+    assert_eq!(std::fs::read(skills.join("one/05.bin")).unwrap(), edited);
+}
+
+#[tokio::test]
+#[serial]
+async fn failed_block_upload_keeps_the_old_head_and_retry_preserves_local_edits() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    let db = Database::memory().unwrap();
+    synchronize(&db, &mut settings, None).await.unwrap();
+    let published = server.head();
+    let skills = crate::services::skill::SkillService::get_ssot_dir().unwrap();
+    std::fs::create_dir_all(skills.join("one")).unwrap();
+    std::fs::write(skills.join("one/SKILL.md"), b"local skill edit").unwrap();
+    {
+        let mut state = server.state.lock().unwrap();
+        state.fail_suffix = Some(".bin".into());
+        state.fail_method = Some("PUT".into());
+    }
+    assert!(synchronize(&db, &mut settings, None).await.is_err());
+    assert_eq!(server.head(), published);
+    assert_eq!(
+        std::fs::read(skills.join("one/SKILL.md")).unwrap(),
+        b"local skill edit"
+    );
+    {
+        let mut state = server.state.lock().unwrap();
+        state.fail_suffix = None;
+        state.fail_method = None;
+    }
+    synchronize(&db, &mut settings, None).await.unwrap();
+    clear_block_cache(&settings);
+    let remote = read_remote(&settings, &auth(&settings))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(remote
+        .snapshot
+        .unwrap()
+        .document
+        .files
+        .contains_key("one/SKILL.md"));
+}
+
+#[tokio::test]
+#[serial]
+async fn encrypted_blocks_round_trip_and_reject_remote_corruption() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    settings.encryption_key = "shared-key".into();
+    let archive = sample_bytes(1024 * 1024);
+    let index = blocks::Index::parse(
+        &blocks::upload(&settings, &auth(&settings), &archive, None)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let value = serde_json::to_value(&index).unwrap();
+    let path = format!(
+        "/cc-switch-sync/v3/default/blocks/{}.bin",
+        value["blocks"][0]["object"].as_str().unwrap()
+    );
+    assert!(sync_crypto::is_encrypted(
+        &server.state.lock().unwrap().files[&path]
+    ));
+    clear_block_cache(&settings);
+    assert_eq!(
+        blocks::download(&settings, &auth(&settings), &index, true)
+            .await
+            .unwrap(),
+        archive
+    );
+    clear_block_cache(&settings);
+    settings.encryption_key = "wrong-key".into();
+    assert!(blocks::download(&settings, &auth(&settings), &index, true)
+        .await
+        .is_err());
+    settings.encryption_key = "shared-key".into();
+    server.state.lock().unwrap().files.get_mut(&path).unwrap()[100] ^= 1;
+    assert!(blocks::download(&settings, &auth(&settings), &index, true)
+        .await
+        .is_err());
+    settings.encryption_key.clear();
+    let plain = blocks::Index::parse(
+        &blocks::upload(&settings, &auth(&settings), &archive, None)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    clear_block_cache(&settings);
+    assert_eq!(
+        blocks::download(&settings, &auth(&settings), &plain, false)
+            .await
+            .unwrap(),
+        archive
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn changing_encryption_mode_publishes_new_blocks_without_reusing_the_previous_mode() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    let db = Database::memory().unwrap();
+    synchronize(&db, &mut settings, None).await.unwrap();
+    for encrypted in [true, false] {
+        server.state.lock().unwrap().block_requests.clear();
+        settings.encryption_key = if encrypted {
+            "shared-key".into()
+        } else {
+            String::new()
+        };
+        overwrite_upload(&db, &mut settings, !encrypted)
+            .await
+            .unwrap();
+        assert!(block_bytes(&server, "PUT") > 0);
+        clear_block_cache(&settings);
+        let remote = read_remote(&settings, &auth(&settings))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(remote.manifest.common.encryption.is_some(), encrypted);
+        let index = serde_json::to_value(remote.index.unwrap()).unwrap();
+        let path = format!(
+            "/cc-switch-sync/v3/default/blocks/{}.bin",
+            index["blocks"][0]["object"].as_str().unwrap()
+        );
+        assert_eq!(
+            sync_crypto::is_encrypted(&server.state.lock().unwrap().files[&path]),
+            encrypted
+        );
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn legacy_v3_snapshots_remain_readable_and_upgrade_on_the_next_publication() {
+    let _home = TestHome::new();
+    let server = RemoteServer::new();
+    let mut settings = server.settings();
+    let source = Database::memory().unwrap();
+    save(&source, "legacy", "legacy");
+    synchronize(&source, &mut settings, None).await.unwrap();
+    let snapshot = webdav_merge::capture_local(&source).unwrap();
+    publish_successor(&mut server.state.lock().unwrap(), &snapshot);
+    let head: Head = serde_json::from_slice(&server.head().unwrap()).unwrap();
+    assert_eq!(head.version, LEGACY_VERSION);
+    let destination = Database::memory().unwrap();
+    synchronize(&destination, &mut settings, None)
+        .await
+        .unwrap();
+    assert_eq!(names(&destination), ["legacy"]);
+    save(&destination, "new", "new");
+    synchronize(&destination, &mut settings, None)
+        .await
+        .unwrap();
+    let upgraded = read_remote(&settings, &auth(&settings))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(upgraded.head.version, VERSION);
+    assert_eq!(upgraded.manifest.parent.unwrap().version, LEGACY_VERSION);
+    assert!(upgraded.index.is_some());
 }
 
 #[tokio::test]
@@ -509,7 +924,7 @@ async fn interrupted_artifact_upload_keeps_the_published_snapshot_unchanged() {
     save(&db, "new", "new");
     {
         let mut state = server.state.lock().unwrap();
-        state.fail_suffix = Some("/skills.zip".into());
+        state.fail_suffix = Some(format!("/{SKILLS_INDEX_FILE}"));
         state.fail_method = Some("PUT".into());
     }
     assert!(synchronize(&db, &mut settings, None).await.is_err());
@@ -528,7 +943,7 @@ async fn interrupted_artifact_upload_keeps_the_published_snapshot_unchanged() {
             assert_eq!(
                 path,
                 &format!(
-                    "/cc-switch-sync/v3/default/snapshots/{}/skills.zip",
+                    "/cc-switch-sync/v3/default/snapshots/{}/{SKILLS_INDEX_FILE}",
                     pending.id
                 )
             );
@@ -606,7 +1021,7 @@ async fn a_confirmed_remote_commit_finishes_local_recovery_before_network_access
     let scope = scope_key(&settings).unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     webdav_merge::prepare_transaction(&db, &scope, &id, &captured.document, &target).unwrap();
-    let head = upload_snapshot(&settings, &auth(&settings), &id, None, &target)
+    let head = upload_snapshot(&settings, &auth(&settings), &id, None, &target, None)
         .await
         .unwrap();
     put_bytes_conditional(
@@ -641,7 +1056,7 @@ async fn a_prepared_remote_commit_is_recovered_before_repairing_missing_artifact
     let scope = scope_key(&settings).unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     webdav_merge::prepare_transaction(&db, &scope, &id, &captured.document, &target).unwrap();
-    let head = upload_snapshot(&settings, &auth(&settings), &id, None, &target)
+    let head = upload_snapshot(&settings, &auth(&settings), &id, None, &target, None)
         .await
         .unwrap();
     put_bytes_conditional(
@@ -710,6 +1125,7 @@ async fn a_competing_commit_rebases_independent_changes() {
         &uuid::Uuid::new_v4().to_string(),
         Some(current.head),
         &b_snapshot,
+        current.index.as_ref(),
     )
     .await
     .unwrap();
@@ -905,7 +1321,7 @@ async fn explicit_upload_repairs_unreadable_artifacts_and_retains_known_deletion
         let published = server.head();
         let old_head: Head = serde_json::from_slice(published.as_ref().unwrap()).unwrap();
         let artifact = if damage.ends_with("skills") {
-            SKILLS_FILE
+            SKILLS_INDEX_FILE
         } else {
             CONFIG_FILE
         };

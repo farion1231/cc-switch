@@ -1,4 +1,8 @@
-import { compareVersions } from "@/lib/version";
+import {
+  compareVersions,
+  formatAppVersion,
+  releaseNotesUrl,
+} from "@/lib/version";
 
 /**
  * 更新摘要：每个版本一份 `src/whats-new/<version>.json`，构建时打进安装包。
@@ -93,6 +97,9 @@ export function changelogUrl(
   language: WhatsNewLanguage,
   version?: string,
 ): string {
+  if (version && /^\d+\.\d+\.\d+\.\d+$/.test(formatAppVersion(version))) {
+    return releaseNotesUrl(version);
+  }
   const siteLanguage = language === "zh-TW" ? "zh" : language;
   const base = `https://ccswitch.io/${siteLanguage}/changelog`;
   return version ? `${base}/${version}` : base;

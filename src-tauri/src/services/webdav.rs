@@ -232,6 +232,43 @@ pub async fn ensure_remote_directories(
     Ok(())
 }
 
+/// Check an immutable object's length before reusing it in a new snapshot.
+pub(crate) async fn resource_has_size(
+    url: &str,
+    auth: &WebDavAuth,
+    expected: u64,
+) -> Result<bool, AppError> {
+    let response = apply_auth(
+        http_client::get()
+            .head(url)
+            .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS)),
+        auth,
+    )
+    .send()
+    .await
+    .map_err(|e| {
+        webdav_transport_error(
+            "webdav.connection_failed",
+            "HEAD 请求",
+            "HEAD request",
+            url,
+            e,
+        )
+    })?;
+    match response.status() {
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED => {
+            Ok(false)
+        }
+        status if status.is_success() => Ok(response
+            .headers()
+            .get("content-length")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<u64>().ok())
+            == Some(expected)),
+        status => Err(webdav_status_error("HEAD", status, url)),
+    }
+}
+
 /// PUT bytes to a remote WebDAV URL.
 pub async fn put_bytes(
     url: &str,

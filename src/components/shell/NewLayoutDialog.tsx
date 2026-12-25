@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getVersion } from "@tauri-apps/api/app";
+import { formatAppVersion, releaseNotesUrl } from "@/lib/version";
 import { Sparkles } from "lucide-react";
 import {
   Dialog,
@@ -17,8 +18,6 @@ import { useSettingsQuery } from "@/lib/query";
 import { markSeen } from "@/lib/whatsNew";
 import type { Settings } from "@/types";
 import { APP_IDS } from "@/config/appSpecs";
-
-const RELEASES_URL = "https://github.com/farion1231/cc-switch/releases";
 
 /** 任一应用的数据库里已经有供应商（找到一家就停） */
 async function hasAnyProvider(): Promise<boolean> {
@@ -81,7 +80,9 @@ export function NewLayoutDialog() {
       // 更新摘要一并记成已看，不再接着弹第二个。看到这里的是从 3.x 升上来的用户，
       // 之前没有记录，摘要本来也只会显示当前这一版；那几条是相对上一个 4.x 预览版
       // 的改动，对他们不如这个弹窗和「查看更新说明」（正式版页面是 4.0 完整说明）有用。
-      const version = await getVersion().catch(() => undefined);
+      const version = await getVersion()
+        .then(formatAppVersion)
+        .catch(() => undefined);
       await settingsApi.save({
         ...rest,
         newLayoutNoticeConfirmed: true,
@@ -96,9 +97,7 @@ export function NewLayoutDialog() {
   const handleViewReleaseNotes = async () => {
     try {
       const version = await getVersion();
-      await settingsApi.openExternal(
-        version ? `${RELEASES_URL}/tag/v${version}` : RELEASES_URL,
-      );
+      await settingsApi.openExternal(releaseNotesUrl(version));
     } catch (error) {
       console.error("Failed to open release notes:", error);
     }

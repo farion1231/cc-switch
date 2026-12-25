@@ -94,7 +94,10 @@ pub async fn check_for_updates(handle: AppHandle) -> Result<bool, String> {
 /// 便携版新版本压缩包的下载地址，命名与 release.yml 的「Prepare Windows Assets」一致：
 /// `CC-Switch-v<版本>-Windows[-arm64]-Portable.zip`。版本号不像版本号时返回 None。
 fn portable_zip_url(version: &str, arm64: bool) -> Option<String> {
-    let version = version.trim().trim_start_matches('v');
+    let version = version
+        .trim()
+        .trim_start_matches('v')
+        .replace("+fork.", ".");
     let looks_like_version = version.starts_with(|c: char| c.is_ascii_digit())
         && version
             .chars()
@@ -102,9 +105,16 @@ fn portable_zip_url(version: &str, arm64: bool) -> Option<String> {
     if !looks_like_version {
         return None;
     }
+    let owner = if version.split('.').count() == 4
+        && version.split('.').all(|part| part.parse::<u64>().is_ok())
+    {
+        "DXShelley"
+    } else {
+        "farion1231"
+    };
     let suffix = if arm64 { "-arm64" } else { "" };
     Some(format!(
-        "https://github.com/farion1231/cc-switch/releases/download/v{version}/CC-Switch-v{version}-Windows{suffix}-Portable.zip"
+        "https://github.com/{owner}/cc-switch/releases/download/v{version}/CC-Switch-v{version}-Windows{suffix}-Portable.zip"
     ))
 }
 
@@ -3734,6 +3744,12 @@ mod tests {
 
     #[test]
     fn portable_zip_url_matches_release_asset_names() {
+        for version in ["4.0.61.1", "v4.0.61+fork.1"] {
+            assert_eq!(
+                portable_zip_url(version, true).as_deref(),
+                Some("https://github.com/DXShelley/cc-switch/releases/download/v4.0.61.1/CC-Switch-v4.0.61.1-Windows-arm64-Portable.zip")
+            );
+        }
         assert_eq!(
             portable_zip_url("4.0.12", false).as_deref(),
             Some("https://github.com/farion1231/cc-switch/releases/download/v4.0.12/CC-Switch-v4.0.12-Windows-Portable.zip")

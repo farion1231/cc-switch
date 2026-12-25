@@ -19,7 +19,7 @@ export type DiffLine =
       newNo?: number;
     };
 
-const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
+const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/;
 
 /** 解析 unified diff（git diff、Codex FileChange）与 Codex apply_patch 文本 */
@@ -27,6 +27,8 @@ export const parseDiff = (text: string): DiffLine[] => {
   const lines: DiffLine[] = [];
   let oldNo: number | undefined;
   let newNo: number | undefined;
+  let oldEnd: number | undefined;
+  let newEnd: number | undefined;
   let hunks = 0;
   const pushFile = (path: string) => {
     const last = lines[lines.length - 1];
@@ -39,11 +41,18 @@ export const parseDiff = (text: string): DiffLine[] => {
     .replace(/\r\n/g, "\n")
     .split("\n")
     .forEach((raw, index, all) => {
-      // `--- a` / `+++ b` 只在成对出现时算文件头，否则是内容以 `--`、`++` 开头的改动行
+      // Hunk content can itself contain paired `---` / `+++` lines.
+      const outsideHunk =
+        hunks === 0 ||
+        (oldEnd !== undefined && oldNo === oldEnd && newNo === newEnd);
       const fileHeaderOld =
-        raw.startsWith("--- ") && all[index + 1]?.startsWith("+++ ");
+        outsideHunk &&
+        raw.startsWith("--- ") &&
+        all[index + 1]?.startsWith("+++ ");
       const fileHeaderNew =
-        raw.startsWith("+++ ") && all[index - 1]?.startsWith("--- ");
+        outsideHunk &&
+        raw.startsWith("+++ ") &&
+        all[index - 1]?.startsWith("--- ");
       if (raw.startsWith("diff --git ")) {
         hunks = 0;
         return;
@@ -78,7 +87,9 @@ export const parseDiff = (text: string): DiffLine[] => {
         hunks += 1;
         const match = HUNK_HEADER.exec(raw);
         oldNo = match ? Number(match[1]) : undefined;
-        newNo = match ? Number(match[2]) : undefined;
+        newNo = match ? Number(match[3]) : undefined;
+        oldEnd = match ? Number(match[1]) + Number(match[2] ?? 1) : undefined;
+        newEnd = match ? Number(match[3]) + Number(match[4] ?? 1) : undefined;
         return;
       }
       if (raw.startsWith("+")) {
@@ -219,6 +230,40 @@ export interface SessionDiffProps {
   /** 文件小标题显示用（相对路径） */
   formatPath?: (path: string) => string;
   className?: string;
+  sideBySide?: boolean;
+}
+
+type ContentLine = Extract<DiffLine, { text: string }>;
+
+function splitDiffRows(lines: DiffLine[]) {
+  const rows: { left?: ContentLine; right?: ContentLine; marker?: DiffLine }[] =
+    [];
+  let removed: ContentLine[] = [];
+  let added: ContentLine[] = [];
+  const flush = () => {
+    for (let i = 0; i < Math.max(removed.length, added.length); i++) {
+      rows.push({ left: removed[i], right: added[i] });
+    }
+    removed = [];
+    added = [];
+  };
+  for (const line of lines) {
+    if (line.type === "del") {
+      if (added.length) flush();
+      removed.push(line);
+    } else if (line.type === "add") {
+      added.push(line);
+    } else {
+      flush();
+      rows.push(
+        line.type === "context"
+          ? { left: line, right: line }
+          : { marker: line },
+      );
+    }
+  }
+  flush();
+  return rows;
 }
 
 /** unified diff 渲染：只读、横向滚动、最高 480px */
@@ -227,6 +272,7 @@ export const SessionDiff = memo(function SessionDiff({
   searchQuery,
   formatPath,
   className,
+  sideBySide = false,
 }: SessionDiffProps) {
   const lines = useMemo(() => parseDiff(text), [text]);
   const hasNumbers = lines.some(
@@ -243,65 +289,124 @@ export const SessionDiff = memo(function SessionDiff({
         className,
       )}
     >
-      <div className="min-w-max py-1">
-        {lines.map((line, index) => {
-          if (line.type === "file") {
+      <div className={sideBySide ? "min-w-full py-1" : "min-w-max py-1"}>
+        {sideBySide ? (
+          <table className="w-full table-fixed border-collapse">
+            <tbody>
+              {splitDiffRows(lines).map((row, index) => (
+                <tr key={index}>
+                  {row.marker ? (
+                    <td
+                      colSpan={2}
+                      className="border-y border-border bg-subtle px-3 text-fg-3"
+                    >
+                      {row.marker.type === "file"
+                        ? formatPath
+                          ? formatPath(row.marker.path)
+                          : row.marker.path
+                        : "⋮"}
+                    </td>
+                  ) : (
+                    ([row.left, row.right] as const).map((line, side) => (
+                      <td
+                        key={side}
+                        className={cn(
+                          "w-1/2 border-r border-border align-top last:border-r-0",
+                          line ? ROW_TONE[line.type] : "bg-subtle",
+                        )}
+                      >
+                        {line && (
+                          <div className="flex leading-5">
+                            <span className="w-10 shrink-0 select-none pe-2 text-right tabular-nums text-fg-3">
+                              {side === 0 ? line.oldNo : line.newNo}
+                            </span>
+                            <span
+                              aria-hidden
+                              className="w-5 shrink-0 select-none text-fg-3"
+                            >
+                              {SIGN[line.type]}
+                            </span>
+                            <span className="sr-only">
+                              {line.type === "add"
+                                ? "+"
+                                : line.type === "del"
+                                  ? "-"
+                                  : ""}
+                            </span>
+                            <span className="min-w-0 whitespace-pre-wrap break-all pe-3 text-fg-1">
+                              {searchQuery
+                                ? highlightText(line.text, searchQuery)
+                                : line.text}
+                            </span>
+                          </div>
+                        )}
+                      </td>
+                    ))
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          lines.map((line, index) => {
+            if (line.type === "file") {
+              return (
+                <div
+                  key={index}
+                  className="sticky left-0 border-b border-border bg-subtle px-3 py-1 text-fg-2 [&:not(:first-child)]:mt-1 [&:not(:first-child)]:border-t"
+                >
+                  {formatPath ? formatPath(line.path) : line.path}
+                </div>
+              );
+            }
+            if (line.type === "gap") {
+              return (
+                <div
+                  key={index}
+                  aria-hidden
+                  className="select-none px-3 leading-5 text-fg-3"
+                >
+                  ⋮
+                </div>
+              );
+            }
             return (
               <div
                 key={index}
-                className="sticky left-0 border-b border-border bg-subtle px-3 py-1 text-fg-2 [&:not(:first-child)]:mt-1 [&:not(:first-child)]:border-t"
+                className={cn("flex leading-5", ROW_TONE[line.type])}
               >
-                {formatPath ? formatPath(line.path) : line.path}
-              </div>
-            );
-          }
-          if (line.type === "gap") {
-            return (
-              <div
-                key={index}
-                aria-hidden
-                className="select-none px-3 leading-5 text-fg-3"
-              >
-                ⋮
-              </div>
-            );
-          }
-          return (
-            <div
-              key={index}
-              className={cn("flex leading-5", ROW_TONE[line.type])}
-            >
-              {hasNumbers && (
-                <>
-                  <span className="w-10 shrink-0 select-none pe-2 text-right tabular-nums text-fg-3">
-                    {line.type === "add" ? "" : (line.oldNo ?? "")}
-                  </span>
-                  <span className="w-10 shrink-0 select-none pe-2 text-right tabular-nums text-fg-3">
-                    {line.type === "del" ? "" : (line.newNo ?? "")}
-                  </span>
-                </>
-              )}
-              <span
-                aria-hidden
-                className={cn(
-                  "w-5 shrink-0 select-none text-center",
-                  line.type === "add" && "text-success-text",
-                  line.type === "del" && "text-danger-text",
+                {hasNumbers && (
+                  <>
+                    <span className="w-10 shrink-0 select-none pe-2 text-right tabular-nums text-fg-3">
+                      {line.type === "add" ? "" : (line.oldNo ?? "")}
+                    </span>
+                    <span className="w-10 shrink-0 select-none pe-2 text-right tabular-nums text-fg-3">
+                      {line.type === "del" ? "" : (line.newNo ?? "")}
+                    </span>
+                  </>
                 )}
-              >
-                {SIGN[line.type]}
-              </span>
-              <span className="sr-only">
-                {line.type === "add" ? "+" : line.type === "del" ? "-" : ""}
-              </span>
-              <span className="whitespace-pre pe-3 text-fg-1">
-                {searchQuery
-                  ? highlightText(line.text, searchQuery)
-                  : line.text}
-              </span>
-            </div>
-          );
-        })}
+                <span
+                  aria-hidden
+                  className={cn(
+                    "w-5 shrink-0 select-none text-center",
+                    line.type === "add" && "text-success-text",
+                    line.type === "del" && "text-danger-text",
+                  )}
+                >
+                  {SIGN[line.type]}
+                </span>
+                <span className="sr-only">
+                  {line.type === "add" ? "+" : line.type === "del" ? "-" : ""}
+                </span>
+                <span className="whitespace-pre pe-3 text-fg-1">
+                  {searchQuery
+                    ? highlightText(line.text, searchQuery)
+                    : line.text}
+                </span>
+              </div>
+            );
+          })
+        )}
       </div>
     </div>
   );

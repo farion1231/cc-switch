@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::mpsc::{channel, Receiver, Sender};
+use tokio::sync::Notify;
 
 use crate::database::Database;
 use crate::error::AppError;
@@ -22,13 +23,32 @@ use crate::settings::WebDavSyncStatus;
 const AUTO_SYNC_DEBOUNCE_MS: u64 = 1000;
 const MAX_AUTO_SYNC_WAIT_MS: u64 = 10_000;
 
+pub(crate) struct AutoSyncSchedule {
+    pub anchor_ms: u64,
+    pub interval_ms: u64,
+}
+
+impl AutoSyncSchedule {
+    fn next_at(&self, now_ms: u64) -> u64 {
+        if now_ms < self.anchor_ms {
+            return self.anchor_ms;
+        }
+        now_ms.saturating_add(self.interval_ms - (now_ms - self.anchor_ms) % self.interval_ms)
+    }
+}
+
 pub(crate) trait AutoSyncBackend: Send + Sync + 'static {
     type Settings: Send + 'static;
     /// Log prefix, e.g. `WebDAV`.
     const NAME: &'static str;
     /// Event the frontend listens to for auto sync results.
     const STATUS_EVENT: &'static str;
-    const POLL_INTERVAL: Option<Duration> = None;
+    fn poll_schedule() -> Option<AutoSyncSchedule> {
+        None
+    }
+    fn now_ms() -> u64 {
+        chrono::Utc::now().timestamp_millis().max(0) as u64
+    }
     fn application_generation() -> u64 {
         0
     }
@@ -48,6 +68,7 @@ pub(crate) trait AutoSyncBackend: Send + Sync + 'static {
 pub(crate) struct AutoSyncState {
     tx: OnceLock<Sender<String>>,
     suppress_depth: AtomicUsize,
+    schedule_changed: Notify,
 }
 
 impl AutoSyncState {
@@ -55,6 +76,7 @@ impl AutoSyncState {
         Self {
             tx: OnceLock::new(),
             suppress_depth: AtomicUsize::new(0),
+            schedule_changed: Notify::const_new(),
         }
     }
 }
@@ -212,6 +234,10 @@ pub(crate) fn request_sync<B: AutoSyncBackend>(reason: &str) {
     let _ = enqueue_change_signal(tx, reason);
 }
 
+pub(crate) fn refresh_schedule<B: AutoSyncBackend>() {
+    B::state().schedule_changed.notify_one();
+}
+
 pub fn start_worker<B: AutoSyncBackend>(db: Arc<Database>, app: AppHandle) {
     if B::state().tx.get().is_some() {
         return;
@@ -221,9 +247,6 @@ pub fn start_worker<B: AutoSyncBackend>(db: Arc<Database>, app: AppHandle) {
     let (tx, rx) = channel::<String>(1);
     if B::state().tx.set(tx).is_err() {
         return;
-    }
-    if B::POLL_INTERVAL.is_some() {
-        request_sync::<B>("startup");
     }
 
     tauri::async_runtime::spawn(async move {
@@ -236,27 +259,37 @@ async fn run_worker_loop<B: AutoSyncBackend, R: Runtime>(
     mut rx: Receiver<String>,
     app: AppHandle<R>,
 ) {
-    let mut poll = tokio::time::interval(B::POLL_INTERVAL.unwrap_or(Duration::from_secs(60)));
-    poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    poll.tick().await;
     loop {
+        let deadline = B::poll_schedule().map(|schedule| schedule.next_at(B::now_ms()));
+        // Recheck wall time at least once a minute after sleep or a clock adjustment.
+        let wait = Duration::from_millis(
+            deadline.map_or(60_000, |at| at.saturating_sub(B::now_ms()).min(60_000)),
+        );
         let first_table = tokio::select! {
             message = rx.recv() => match message {
                 Some(message) => message,
                 None => return,
             },
-            _ = poll.tick(), if B::POLL_INTERVAL.is_some() => "poll".to_string(),
+            _ = B::state().schedule_changed.notified() => continue,
+            _ = tokio::time::sleep(wait), if deadline.is_some() => {
+                if B::now_ms() < deadline.unwrap() {
+                    continue;
+                }
+                "poll".to_string()
+            },
         };
         let started_at = Instant::now();
         let mut merged_count = 1usize;
 
-        while let Some(wait_for) = auto_sync_wait_duration(started_at, Instant::now()) {
-            let timeout = tokio::time::timeout(wait_for, rx.recv()).await;
+        if first_table != "poll" {
+            while let Some(wait_for) = auto_sync_wait_duration(started_at, Instant::now()) {
+                let timeout = tokio::time::timeout(wait_for, rx.recv()).await;
 
-            match timeout {
-                Ok(Some(_)) => merged_count += 1,
-                Ok(None) => return,
-                Err(_) => break,
+                match timeout {
+                    Ok(Some(_)) => merged_count += 1,
+                    Ok(None) => return,
+                    Err(_) => break,
+                }
             }
         }
 
@@ -294,12 +327,42 @@ mod tests {
     struct PollingBackend;
     static POLLING_STATE: super::AutoSyncState = super::AutoSyncState::new();
     static POLLING_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static POLLING_START: std::sync::Mutex<Option<tokio::time::Instant>> =
+        std::sync::Mutex::new(None);
+    static POLLING_INTERVAL_MS: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(60_000);
+    static POLLING_UPLOAD_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static POLLING_ENABLED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(true);
+
+    fn reset_polling() {
+        POLLING_CALLS.store(0, Ordering::SeqCst);
+        POLLING_INTERVAL_MS.store(60_000, Ordering::SeqCst);
+        POLLING_UPLOAD_MS.store(0, Ordering::SeqCst);
+        POLLING_ENABLED.store(true, Ordering::SeqCst);
+        *POLLING_START.lock().unwrap() = Some(tokio::time::Instant::now());
+    }
+
+    async fn advance_polling(milliseconds: u64) {
+        tokio::time::advance(Duration::from_millis(milliseconds)).await;
+        tokio::task::yield_now().await;
+    }
 
     impl AutoSyncBackend for PollingBackend {
         type Settings = WebDavSyncSettings;
         const NAME: &'static str = "Polling test";
         const STATUS_EVENT: &'static str = "polling-test-updated";
-        const POLL_INTERVAL: Option<Duration> = Some(Duration::from_secs(60));
+        fn poll_schedule() -> Option<super::AutoSyncSchedule> {
+            POLLING_ENABLED
+                .load(Ordering::SeqCst)
+                .then(|| super::AutoSyncSchedule {
+                    anchor_ms: 17_000,
+                    interval_ms: POLLING_INTERVAL_MS.load(Ordering::SeqCst),
+                })
+        }
+        fn now_ms() -> u64 {
+            POLLING_START.lock().unwrap().unwrap().elapsed().as_millis() as u64
+        }
 
         fn state() -> &'static super::AutoSyncState {
             &POLLING_STATE
@@ -321,6 +384,10 @@ mod tests {
             _: &mut Self::Settings,
         ) -> Result<serde_json::Value, AppError> {
             POLLING_CALLS.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(
+                POLLING_UPLOAD_MS.load(Ordering::SeqCst),
+            ))
+            .await;
             Ok(serde_json::json!({ "status": "unchanged", "applied": false }))
         }
     }
@@ -328,7 +395,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     #[serial]
     async fn polls_without_local_database_notifications() {
-        POLLING_CALLS.store(0, Ordering::SeqCst);
+        reset_polling();
         let db = Arc::new(Database::memory().expect("memory database"));
         let app = tauri::test::mock_app();
         let (tx, rx) = channel::<String>(1);
@@ -345,6 +412,105 @@ mod tests {
         assert_eq!(POLLING_CALLS.load(Ordering::SeqCst), 1);
         drop(tx);
         worker.await.expect("worker completed");
+    }
+
+    #[test]
+    fn schedule_keeps_phase_across_restarts_interval_changes_and_clock_changes() {
+        let mut schedule = super::AutoSyncSchedule {
+            anchor_ms: 17_000,
+            interval_ms: 60_000,
+        };
+        assert_eq!(schedule.next_at(0), 17_000);
+        assert_eq!(schedule.next_at(17_000), 77_000);
+        assert_eq!(schedule.next_at(76_999), 77_000);
+        assert_eq!(schedule.next_at(142_000), 197_000);
+        assert_eq!(schedule.next_at(1_000), 17_000);
+        schedule.interval_ms = 300_000;
+        assert_eq!(schedule.next_at(142_000), 317_000);
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[serial]
+    async fn schedule_refreshes_without_upload_and_local_changes_keep_poll_phase() {
+        reset_polling();
+        let db = Arc::new(Database::memory().unwrap());
+        let app = tauri::test::mock_app();
+        let (tx, rx) = channel(1);
+        let worker = tokio::spawn(run_worker_loop::<PollingBackend, _>(
+            db,
+            rx,
+            app.handle().clone(),
+        ));
+        tokio::task::yield_now().await;
+        advance_polling(16_999).await;
+        assert_eq!(POLLING_CALLS.load(Ordering::SeqCst), 0);
+        advance_polling(1).await;
+        assert_eq!(POLLING_CALLS.load(Ordering::SeqCst), 1);
+        tx.send("providers".into()).await.unwrap();
+        tokio::task::yield_now().await;
+        advance_polling(AUTO_SYNC_DEBOUNCE_MS).await;
+        assert_eq!(POLLING_CALLS.load(Ordering::SeqCst), 2);
+        advance_polling(59_000).await;
+        assert_eq!(POLLING_CALLS.load(Ordering::SeqCst), 3);
+
+        POLLING_INTERVAL_MS.store(180_000, Ordering::SeqCst);
+        super::refresh_schedule::<PollingBackend>();
+        tokio::task::yield_now().await;
+        advance_polling(60_000).await;
+        assert_eq!(POLLING_CALLS.load(Ordering::SeqCst), 3);
+        advance_polling(60_000).await;
+        assert_eq!(POLLING_CALLS.load(Ordering::SeqCst), 4);
+        POLLING_ENABLED.store(false, Ordering::SeqCst);
+        super::refresh_schedule::<PollingBackend>();
+        tokio::task::yield_now().await;
+        advance_polling(360_000).await;
+        assert_eq!(POLLING_CALLS.load(Ordering::SeqCst), 4);
+        POLLING_ENABLED.store(true, Ordering::SeqCst);
+        super::refresh_schedule::<PollingBackend>();
+        tokio::task::yield_now().await;
+        assert_eq!(POLLING_CALLS.load(Ordering::SeqCst), 4);
+        advance_polling(60_000).await;
+        advance_polling(60_000).await;
+        advance_polling(60_000).await;
+        assert_eq!(POLLING_CALLS.load(Ordering::SeqCst), 5);
+        drop(tx);
+        worker.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[serial]
+    async fn slow_sync_skips_missed_ticks_and_restart_preserves_next_tick() {
+        reset_polling();
+        POLLING_UPLOAD_MS.store(125_000, Ordering::SeqCst);
+        let db = Arc::new(Database::memory().unwrap());
+        let app = tauri::test::mock_app();
+        let (_tx, rx) = channel(1);
+        let worker = tokio::spawn(run_worker_loop::<PollingBackend, _>(
+            Arc::clone(&db),
+            rx,
+            app.handle().clone(),
+        ));
+        tokio::task::yield_now().await;
+        advance_polling(17_000).await;
+        assert_eq!(POLLING_CALLS.load(Ordering::SeqCst), 1);
+        advance_polling(125_000).await;
+        assert_eq!(POLLING_CALLS.load(Ordering::SeqCst), 1);
+        worker.abort();
+        let _ = worker.await;
+        POLLING_UPLOAD_MS.store(0, Ordering::SeqCst);
+        let (tx, rx) = channel(1);
+        let worker = tokio::spawn(run_worker_loop::<PollingBackend, _>(
+            db,
+            rx,
+            app.handle().clone(),
+        ));
+        tokio::task::yield_now().await;
+        advance_polling(54_999).await;
+        assert_eq!(POLLING_CALLS.load(Ordering::SeqCst), 1);
+        advance_polling(1).await;
+        assert_eq!(POLLING_CALLS.load(Ordering::SeqCst), 2);
+        drop(tx);
+        worker.await.unwrap();
     }
 
     #[test]

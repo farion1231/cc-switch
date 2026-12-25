@@ -9,6 +9,7 @@ use std::time::Duration;
 use crate::app_config::AppType;
 use crate::error::AppError;
 use crate::services::skill::{SkillStorageLocation, SyncMethod};
+use crate::services::{auto_sync, webdav_auto_sync::WebDavAutoSync};
 
 /// 自定义端点配置（历史兼容，实际存储在 provider.meta.custom_endpoints）
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -177,6 +178,12 @@ fn default_profile() -> String {
     "default".to_string()
 }
 
+pub(crate) const WEBDAV_AUTO_SYNC_INTERVAL_MINUTES: &[u32] = &[1, 3, 5, 10, 20, 50];
+
+fn default_auto_sync_interval_minutes() -> u32 {
+    5
+}
+
 /// WebDAV 同步设置
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -185,6 +192,8 @@ pub struct WebDavSyncSettings {
     pub enabled: bool,
     #[serde(default)]
     pub auto_sync: bool,
+    #[serde(default = "default_auto_sync_interval_minutes")]
+    pub auto_sync_interval_minutes: u32,
     #[serde(default)]
     pub base_url: String,
     #[serde(default)]
@@ -207,6 +216,7 @@ impl Default for WebDavSyncSettings {
         Self {
             enabled: false,
             auto_sync: false,
+            auto_sync_interval_minutes: default_auto_sync_interval_minutes(),
             base_url: String::new(),
             username: String::new(),
             password: String::new(),
@@ -238,6 +248,9 @@ impl WebDavSyncSettings {
     }
 
     pub fn normalize(&mut self) {
+        if !WEBDAV_AUTO_SYNC_INTERVAL_MINUTES.contains(&self.auto_sync_interval_minutes) {
+            self.auto_sync_interval_minutes = default_auto_sync_interval_minutes();
+        }
         self.base_url = self.base_url.trim().to_string();
         self.username = self.username.trim().to_string();
         self.remote_root = self.remote_root.trim().to_string();
@@ -807,6 +820,9 @@ pub struct AppSettings {
     // ===== WebDAV 同步设置 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webdav_sync: Option<WebDavSyncSettings>,
+    /// 本机安装的固定调度起点，不随云同步或前端全量保存覆盖。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webdav_sync_anchor_ms: Option<u64>,
 
     // ===== S3 同步设置 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -945,6 +961,7 @@ impl Default for AppSettings {
             skill_sync_method: SyncMethod::default(),
             skill_storage_location: SkillStorageLocation::default(),
             webdav_sync: None,
+            webdav_sync_anchor_ms: None,
             s3_sync: None,
             webdav_backup: None,
             backup_interval_hours: None,
@@ -1297,8 +1314,11 @@ pub fn update_settings(mut new_settings: AppSettings) -> Result<(), AppError> {
     let mut guard = write_settings();
     new_settings.preferred_cli_paths = guard.preferred_cli_paths.clone();
     new_settings.disabled_cli_paths = guard.disabled_cli_paths.clone();
+    new_settings.webdav_sync_anchor_ms = guard.webdav_sync_anchor_ms;
     save_settings_file(&new_settings)?;
     *guard = new_settings;
+    drop(guard);
+    auto_sync::refresh_schedule::<WebDavAutoSync>();
     Ok(())
 }
 
@@ -1312,6 +1332,8 @@ where
     next.normalize_paths();
     save_settings_file(&next)?;
     *guard = next;
+    drop(guard);
+    auto_sync::refresh_schedule::<WebDavAutoSync>();
     Ok(())
 }
 
@@ -1537,6 +1559,8 @@ pub fn reload_settings() -> Result<(), AppError> {
     // 在写锁内读文件，避免读到旧文件后覆盖并发写入的新值。
     let mut guard = write_settings();
     *guard = AppSettings::load_from_file();
+    drop(guard);
+    auto_sync::refresh_schedule::<WebDavAutoSync>();
     Ok(())
 }
 
@@ -1793,6 +1817,21 @@ pub fn get_preferred_terminal() -> Option<String> {
 
 // ===== WebDAV 同步设置管理函数 =====
 
+pub(crate) fn get_or_create_webdav_sync_anchor_ms() -> Result<u64, AppError> {
+    if let Some(anchor) = read_settings().webdav_sync_anchor_ms {
+        return Ok(anchor);
+    }
+    let mut anchor = 0;
+    mutate_settings(|current| {
+        anchor = *current.webdav_sync_anchor_ms.get_or_insert_with(|| {
+            let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+            let offset = (uuid::Uuid::new_v4().as_u128() % (50 * 60 * 1000)) as u64;
+            now.saturating_sub(offset)
+        });
+    })?;
+    Ok(anchor)
+}
+
 /// 获取 WebDAV 同步设置
 pub fn get_webdav_sync_settings() -> Option<WebDavSyncSettings> {
     read_settings().webdav_sync.clone()
@@ -1837,6 +1876,54 @@ pub fn update_s3_sync_status(status: WebDavSyncStatus) -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webdav_sync_interval_defaults_and_normalizes_to_supported_minutes() {
+        let old: WebDavSyncSettings = serde_json::from_str(r#"{"autoSync":true}"#).unwrap();
+        assert_eq!(old.auto_sync_interval_minutes, 5);
+        for minutes in [1, 3, 5, 10, 20, 50, 0, 2, 60, u32::MAX] {
+            let mut settings = WebDavSyncSettings {
+                auto_sync_interval_minutes: minutes,
+                ..Default::default()
+            };
+            settings.normalize();
+            let expected = if matches!(minutes, 1 | 3 | 5 | 10 | 20 | 50) {
+                minutes
+            } else {
+                5
+            };
+            assert_eq!(settings.auto_sync_interval_minutes, expected);
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn webdav_sync_anchor_survives_saves_clear_and_reload() {
+        let directory = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", directory.path());
+        let saved = get_settings();
+        *write_settings() = AppSettings::default();
+        let anchor = get_or_create_webdav_sync_anchor_ms().unwrap();
+        let now = chrono::Utc::now().timestamp_millis() as u64;
+        assert!(anchor <= now && now - anchor < 50 * 60 * 1000 + 1_000);
+        let incoming = AppSettings {
+            webdav_sync_anchor_ms: Some(1),
+            ..Default::default()
+        };
+        update_settings(incoming).unwrap();
+        assert_eq!(get_or_create_webdav_sync_anchor_ms().unwrap(), anchor);
+        set_webdav_sync_settings(None).unwrap();
+        reload_settings().unwrap();
+        assert_eq!(get_or_create_webdav_sync_anchor_ms().unwrap(), anchor);
+        assert_eq!(
+            AppSettings::load_from_file().webdav_sync_anchor_ms,
+            Some(anchor)
+        );
+        *write_settings() = AppSettings::default();
+        reload_settings().unwrap();
+        assert_eq!(get_or_create_webdav_sync_anchor_ms().unwrap(), anchor);
+        *write_settings() = saved;
+    }
 
     #[cfg(unix)]
     #[test]

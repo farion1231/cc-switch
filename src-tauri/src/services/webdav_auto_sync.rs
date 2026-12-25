@@ -4,7 +4,7 @@ use std::future::Future;
 
 use serde_json::Value;
 
-use super::auto_sync::{self, AutoSyncBackend, AutoSyncState};
+use super::auto_sync::{self, AutoSyncBackend, AutoSyncSchedule, AutoSyncState};
 use crate::database::Database;
 use crate::error::AppError;
 use crate::services::webdav_sync_v3;
@@ -17,8 +17,21 @@ static STATE: AutoSyncState = AutoSyncState::new();
 impl AutoSyncBackend for WebDavAutoSync {
     type Settings = WebDavSyncSettings;
     const NAME: &'static str = "WebDAV";
-    const POLL_INTERVAL: Option<std::time::Duration> = Some(std::time::Duration::from_secs(60));
     const STATUS_EVENT: &'static str = "webdav-sync-status-updated";
+    fn poll_schedule() -> Option<AutoSyncSchedule> {
+        let anchor_ms = match settings::get_or_create_webdav_sync_anchor_ms() {
+            Ok(anchor) => anchor,
+            Err(error) => {
+                log::warn!("[WebDAV] Could not persist auto sync schedule: {error}");
+                return None;
+            }
+        };
+        let settings = Self::load().filter(Self::wants_auto_sync)?;
+        Some(AutoSyncSchedule {
+            anchor_ms,
+            interval_ms: u64::from(settings.auto_sync_interval_minutes) * 60_000,
+        })
+    }
     fn application_generation() -> u64 {
         crate::services::webdav_merge::application_generation()
     }

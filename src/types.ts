@@ -357,6 +357,7 @@ export interface WebDavSyncStatus {
 export interface WebDavSyncSettings {
   enabled?: boolean;
   autoSync?: boolean;
+  autoSyncIntervalMinutes?: number;
   baseUrl?: string;
   username?: string;
   password?: string;
@@ -395,6 +396,19 @@ export interface WebDavSyncConflict {
   entity: string;
   field?: string;
   kind: string;
+}
+
+export interface WebDavConflictPreview {
+  kind: "text" | "json" | "binary" | "deleted" | "unavailable";
+  content: string;
+  truncated: boolean;
+  size?: number;
+  mode?: string;
+}
+
+export interface WebDavConflictComparison {
+  local: WebDavConflictPreview;
+  remote: WebDavConflictPreview;
 }
 
 export type WebDavMergeResult =

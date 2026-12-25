@@ -16,6 +16,8 @@
 interface ParsedVersion {
   /** 主版本三段 [major, minor, patch] */
   core: [number, number, number];
+  /** 本分支的第四段修订号，内部构建写为 +fork.N。 */
+  revision: number;
   /** 预发布标识符段,如 "2.1.156-beta.1" → ["beta", "1"];正式版为空数组 */
   pre: string[];
   /** local version 段("0.22.1+238.g<sha>" → "238.g<sha>");正式版为 null。是否为开发构建由 isDevLocal 判定 */
@@ -30,14 +32,29 @@ function parseVersion(v: string): ParsedVersion | null {
   const m = v
     .trim()
     .match(
-      /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?/,
+      /^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?/,
     );
   if (!m) return null;
   return {
     core: [Number(m[1]), Number(m[2]), Number(m[3])],
-    pre: m[4] ? m[4].split(".") : [],
-    local: m[5] ?? null,
+    revision: Number(m[4] ?? m[6]?.match(/^fork\.(\d+)$/)?.[1] ?? 0),
+    pre: m[5] ? m[5].split(".") : [],
+    local: m[6] ?? null,
   };
+}
+
+/** 将构建版本映射为项目约定的对外版本，保留其他 SemVer 格式。 */
+export function formatAppVersion(version: string): string {
+  return version.replace(/^(\d+\.\d+\.\d+)\+fork\.(\d+)$/, "$1.$2");
+}
+
+export function releaseNotesUrl(version = ""): string {
+  const displayVersion = formatAppVersion(version.replace(/^v/, ""));
+  const owner = /^\d+\.\d+\.\d+\.\d+$/.test(displayVersion)
+    ? "DXShelley"
+    : "farion1231";
+  const base = `https://github.com/${owner}/cc-switch/releases`;
+  return displayVersion ? `${base}/tag/v${displayVersion}` : base;
 }
 
 /** Classify the release channel independently of build metadata or ordering. */
@@ -107,7 +124,7 @@ export function compareVersions(a: string, b: string): number {
     const d = pa.core[i] - pb.core[i];
     if (d !== 0) return d < 0 ? -1 : 1;
   }
-  return comparePre(pa.pre, pb.pre);
+  return comparePre(pa.pre, pb.pre) || Math.sign(pa.revision - pb.revision);
 }
 
 /**

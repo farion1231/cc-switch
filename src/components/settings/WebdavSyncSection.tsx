@@ -35,7 +35,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { settingsApi } from "@/lib/api";
+import {
+  DEFAULT_WEBDAV_AUTO_SYNC_INTERVAL_MINUTES,
+  WEBDAV_AUTO_SYNC_INTERVAL_MINUTES,
+} from "@/config/webdavSync";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { WebdavConflictDialog } from "./WebdavConflictDialog";
 import type { SettingsFormState } from "@/hooks/useSettings";
 import type {
   RemoteSnapshotInfo,
@@ -274,9 +279,6 @@ export function WebdavSyncSection({
     WebDavMergeResult,
     { status: "conflicts" }
   > | null>(null);
-  const [conflictChoices, setConflictChoices] = useState<
-    WebDavConflictResolution["choices"]
-  >({});
   const [dirty, setDirty] = useState(false);
   const [passwordTouched, setPasswordTouched] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
@@ -307,6 +309,10 @@ export function WebdavSyncSection({
     remoteRoot: config?.remoteRoot ?? "cc-switch-sync",
     profile: config?.profile ?? "default",
     autoSync: config?.autoSync ?? false,
+    autoSyncIntervalMinutes: String(
+      config?.autoSyncIntervalMinutes ??
+        DEFAULT_WEBDAV_AUTO_SYNC_INTERVAL_MINUTES,
+    ),
     encryptionKey: config?.encryptionKey ?? "",
   }));
 
@@ -426,6 +432,10 @@ export function WebdavSyncSection({
         remoteRoot: nextRemoteRoot,
         profile: nextProfile,
         autoSync: config.autoSync ?? false,
+        autoSyncIntervalMinutes: String(
+          config.autoSyncIntervalMinutes ??
+            DEFAULT_WEBDAV_AUTO_SYNC_INTERVAL_MINUTES,
+        ),
         encryptionKey: config.encryptionKey ?? "",
       };
     });
@@ -531,6 +541,7 @@ export function WebdavSyncSection({
       remoteRoot: form.remoteRoot.trim() || "cc-switch-sync",
       profile: form.profile.trim() || "default",
       autoSync: form.autoSync,
+      autoSyncIntervalMinutes: Number(form.autoSyncIntervalMinutes),
       encryptionKey: form.encryptionKey,
     };
   }, [form, passwordTouched]);
@@ -626,6 +637,9 @@ export function WebdavSyncSection({
         remoteRoot: "cc-switch-sync",
         profile: "default",
         autoSync: false,
+        autoSyncIntervalMinutes: String(
+          DEFAULT_WEBDAV_AUTO_SYNC_INTERVAL_MINUTES,
+        ),
         encryptionKey: "",
       });
       setPresetId(detectPreset(""));
@@ -703,7 +717,6 @@ export function WebdavSyncSection({
         : await settingsApi.webdavSyncUpload();
       if (result.status === "conflicts") {
         setConflicts(result);
-        setConflictChoices({});
         if (result.warning) toast.warning(result.warning);
         return;
       }
@@ -792,7 +805,6 @@ export function WebdavSyncSection({
       const result = await settingsApi.webdavSyncDownload();
       if (result.status === "conflicts") {
         setConflicts(result);
-        setConflictChoices({});
         if (result.warning) toast.warning(result.warning);
         return;
       }
@@ -821,12 +833,10 @@ export function WebdavSyncSection({
         const result = await settingsApi.webdavSynchronize(resolution);
         if (result.status === "conflicts") {
           setConflicts(result);
-          setConflictChoices({});
           if (result.warning) toast.warning(result.warning);
           return;
         }
         setConflicts(null);
-        setConflictChoices({});
         if (result.warning) toast.warning(result.warning);
         else toast.success(t("settings.webdavSync.synchronizeSuccess"));
       } catch (error) {
@@ -1429,6 +1439,37 @@ export function WebdavSyncSection({
                 />
               </div>
             </div>
+            <div className="flex items-start gap-4">
+              <label className="w-40 text-xs font-medium text-fg-1 shrink-0">
+                {t("settings.webdavSync.autoSyncInterval")}
+                <span className="block text-badge font-normal text-fg-2">
+                  {t("settings.webdavSync.autoSyncScheduleHint")}
+                </span>
+              </label>
+              <Select
+                value={form.autoSyncIntervalMinutes}
+                onValueChange={(value) =>
+                  updateField("autoSyncIntervalMinutes", value)
+                }
+                disabled={isLoading}
+              >
+                <SelectTrigger
+                  className="text-xs flex-1"
+                  aria-label={t("settings.webdavSync.autoSyncInterval")}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {WEBDAV_AUTO_SYNC_INTERVAL_MINUTES.map((minutes) => (
+                    <SelectItem key={minutes} value={String(minutes)}>
+                      {t("settings.webdavSync.autoSyncIntervalMinutes", {
+                        minutes,
+                      })}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
 
           {/* Last sync time */}
@@ -1561,91 +1602,15 @@ export function WebdavSyncSection({
         </div>
       )}
 
-      <Dialog
-        open={!!conflicts}
-        onOpenChange={(open) => {
-          if (!open && actionState === "idle") setConflicts(null);
-        }}
-      >
-        <DialogContent className="max-w-xl">
-          <DialogHeader>
-            <DialogTitle>
-              {t("settings.webdavSync.conflicts.title")}
-            </DialogTitle>
-            <DialogDescription>
-              {t("settings.webdavSync.conflicts.description")}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="max-h-80 space-y-3 overflow-y-auto">
-            {conflicts?.conflicts.map((conflict) => (
-              <fieldset
-                key={conflict.id}
-                className="space-y-2 rounded border border-border p-3"
-                disabled={actionState !== "idle"}
-              >
-                <legend className="break-all text-sm">
-                  {conflict.entity}
-                  {conflict.field ? ` / ${conflict.field}` : ""}
-                </legend>
-                <div className="flex flex-wrap gap-2">
-                  {(["local", "remote"] as const).map((choice) => (
-                    <Button
-                      key={choice}
-                      type="button"
-                      size="sm"
-                      variant={
-                        conflictChoices[conflict.id] === choice
-                          ? "default"
-                          : "secondary"
-                      }
-                      aria-pressed={conflictChoices[conflict.id] === choice}
-                      onClick={() =>
-                        setConflictChoices((current) => ({
-                          ...current,
-                          [conflict.id]: choice,
-                        }))
-                      }
-                    >
-                      {t(`settings.webdavSync.conflicts.${choice}`)}
-                      {conflict.kind === `${choice}_deleted` && (
-                        <span> · {t("common.delete")}</span>
-                      )}
-                    </Button>
-                  ))}
-                </div>
-              </fieldset>
-            ))}
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={actionState !== "idle"}
-              onClick={() => setConflicts(null)}
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button
-              type="button"
-              disabled={
-                actionState !== "idle" ||
-                !conflicts?.conflicts.every(
-                  (conflict) => conflictChoices[conflict.id],
-                )
-              }
-              onClick={() => {
-                if (conflicts)
-                  void handleSynchronize({
-                    token: conflicts.token,
-                    choices: conflictChoices,
-                  });
-              }}
-            >
-              {t("settings.webdavSync.conflicts.apply")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {conflicts && (
+        <WebdavConflictDialog
+          key={conflicts.token}
+          conflicts={conflicts}
+          busy={actionState !== "idle"}
+          onCancel={() => setConflicts(null)}
+          onResolve={(resolution) => void handleSynchronize(resolution)}
+        />
+      )}
 
       {/* ─── S3 form ──────────────────────────────────────── */}
       {syncType === "s3" && (

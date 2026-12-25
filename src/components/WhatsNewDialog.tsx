@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getVersion } from "@tauri-apps/api/app";
+import { formatAppVersion } from "@/lib/version";
 import { ChevronRight, ExternalLink, Sparkles } from "lucide-react";
 import {
   Dialog,
@@ -165,7 +166,7 @@ export function WhatsNewNotice() {
   const newLayoutPending = useNewLayoutNoticePending(settings);
   const { data: currentVersion } = useQuery({
     queryKey: ["app-version"],
-    queryFn: () => getVersion(),
+    queryFn: () => getVersion().then(formatAppVersion),
     staleTime: Infinity,
   });
   const [closed, setClosed] = useState(false);

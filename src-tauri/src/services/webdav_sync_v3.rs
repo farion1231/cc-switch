@@ -28,11 +28,15 @@ use super::webdav::{
 };
 use super::webdav_merge::{self, MergeResult, SyncDocument, SyncSnapshot};
 
+mod blocks;
+
 pub(crate) use super::webdav_merge::ResolutionRequest;
 
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
+const LEGACY_VERSION: u32 = 3;
 const CONFIG_FILE: &str = "config.json";
 const SKILLS_FILE: &str = "skills.zip";
+const SKILLS_INDEX_FILE: &str = "skills.index.json";
 const MANIFEST_FILE: &str = "manifest.json";
 const HEAD_FILE: &str = "head.json";
 const MAX_ATTEMPTS: usize = 4;
@@ -62,6 +66,7 @@ struct Remote {
     etag: String,
     manifest: Manifest,
     snapshot: Option<SyncSnapshot>,
+    index: Option<blocks::Index>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -260,6 +265,7 @@ async fn synchronize_mode(
             }
         }
         if !merged.conflicts.is_empty() {
+            webdav_merge::preview::cache(&merged, local, remote_snapshot.clone());
             return Ok(conflicts(merged, applied));
         }
         let target_document = if mode == Mode::Download {
@@ -296,7 +302,15 @@ async fn synchronize_mode(
             let id = uuid::Uuid::new_v4().to_string();
             webdav_merge::prepare_transaction(db, &scope, &id, &local.document, &target)?;
             let parent = remote.as_ref().map(|r| r.head.clone());
-            let head = upload_snapshot(settings, &auth, &id, parent, &target).await?;
+            let previous_index = remote
+                .as_ref()
+                .filter(|remote| {
+                    remote.manifest.common.encryption.is_some()
+                        != settings.encryption_key.trim().is_empty()
+                })
+                .and_then(|remote| remote.index.as_ref());
+            let head =
+                upload_snapshot(settings, &auth, &id, parent, &target, previous_index).await?;
             let bytes =
                 serde_json::to_vec(&head).map_err(|source| AppError::JsonSerialize { source })?;
             let result = put_bytes_conditional(
@@ -416,12 +430,15 @@ async fn upload_snapshot(
     id: &str,
     parent: Option<Head>,
     snapshot: &SyncSnapshot,
+    previous_index: Option<&blocks::Index>,
 ) -> Result<Head, AppError> {
     webdav_merge::validate_snapshot(snapshot)?;
     let config = serde_json::to_vec(&snapshot.document)
         .map_err(|source| AppError::JsonSerialize { source })?;
+    validate_artifact_size_limit(CONFIG_FILE, config.len() as u64)?;
+    let index = blocks::upload(settings, auth, &snapshot.skills_zip, previous_index).await?;
     let mut artifacts = BTreeMap::new();
-    for (name, bytes) in [(CONFIG_FILE, &config), (SKILLS_FILE, &snapshot.skills_zip)] {
+    for (name, bytes) in [(CONFIG_FILE, &config), (SKILLS_INDEX_FILE, &index)] {
         validate_artifact_size_limit(name, bytes.len() as u64)?;
         artifacts.insert(
             name.to_string(),
@@ -467,7 +484,7 @@ async fn upload_snapshot(
     ensure_remote_directories(&settings.base_url, &directories, auth).await?;
     for (name, bytes, mime) in [
         (CONFIG_FILE, config, "application/json"),
-        (SKILLS_FILE, snapshot.skills_zip.clone(), "application/zip"),
+        (SKILLS_INDEX_FILE, index, "application/json"),
     ] {
         let (bytes, mime) = encrypt_artifact_for_upload(bytes, mime, key)?;
         put_bytes(&snapshot_url(settings, id, name)?, auth, bytes, mime).await?;
@@ -529,12 +546,19 @@ async fn read_manifest(
         source,
     })?;
     if manifest.common.format != PROTOCOL_FORMAT
-        || manifest.common.version != VERSION
+        || manifest.common.version != head.version
         || manifest.common.snapshot_id != head.snapshot_id
         || manifest.revision != head.revision
         || manifest.common.artifacts.len() != 2
         || !manifest.common.artifacts.contains_key(CONFIG_FILE)
-        || !manifest.common.artifacts.contains_key(SKILLS_FILE)
+        || !manifest
+            .common
+            .artifacts
+            .contains_key(if head.version == LEGACY_VERSION {
+                SKILLS_FILE
+            } else {
+                SKILLS_INDEX_FILE
+            })
     {
         return Err(invalid_remote());
     }
@@ -547,6 +571,9 @@ async fn read_manifest(
         return Err(invalid_remote());
     }
     for (name, meta) in &manifest.common.artifacts {
+        if name == SKILLS_INDEX_FILE && meta.size > MAX_MANIFEST_BYTES as u64 {
+            return Err(invalid_remote());
+        }
         if meta.sha256.len() != 64 || !meta.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Err(invalid_remote());
         }
@@ -603,32 +630,34 @@ async fn read_remote_at_head_for_mode(
     let manifest = read_manifest(settings, auth, &head).await?;
     let key = settings.encryption_key.trim();
     validate_encryption_metadata(&manifest.common, key)?;
-    let snapshot = if mode == Mode::Upload {
+    let (snapshot, index) = if mode == Mode::Upload {
         validate_upload_against_remote_encryption(
             Some(&manifest.common),
             key,
             allow_plaintext_overwrite,
         )?;
         if manifest.common.encryption.is_some() && key.is_empty() {
-            None
+            (None, None)
         } else {
             match read_snapshot_at_head(settings, auth, &head, &manifest).await {
-                Ok(snapshot) => Some(snapshot),
+                Ok((snapshot, index)) => (Some(snapshot), index),
                 Err(_) => {
                     log::warn!("[WebDAV] Explicit overwrite could not read remote artifacts. Only locally known deletion history will be retained.");
-                    None
+                    (None, None)
                 }
             }
         }
     } else {
         validate_download_against_remote_encryption(&manifest.common, key)?;
-        Some(read_snapshot_at_head(settings, auth, &head, &manifest).await?)
+        let (snapshot, index) = read_snapshot_at_head(settings, auth, &head, &manifest).await?;
+        (Some(snapshot), index)
     };
     Ok(Some(Remote {
         head,
         etag,
         manifest,
         snapshot,
+        index,
     }))
 }
 
@@ -637,9 +666,20 @@ async fn read_snapshot_at_head(
     auth: &WebDavAuth,
     head: &Head,
     manifest: &Manifest,
-) -> Result<SyncSnapshot, AppError> {
+) -> Result<(SyncSnapshot, Option<blocks::Index>), AppError> {
     let config = read_artifact(settings, auth, head, manifest, CONFIG_FILE).await?;
-    let skills_zip = read_artifact(settings, auth, head, manifest, SKILLS_FILE).await?;
+    let (skills_zip, index) = if head.version == LEGACY_VERSION {
+        (
+            read_artifact(settings, auth, head, manifest, SKILLS_FILE).await?,
+            None,
+        )
+    } else {
+        let bytes = read_artifact(settings, auth, head, manifest, SKILLS_INDEX_FILE).await?;
+        let index = blocks::Index::parse(&bytes)?;
+        let archive =
+            blocks::download(settings, auth, &index, manifest.common.encryption.is_some()).await?;
+        (archive, Some(index))
+    };
     let document: SyncDocument =
         serde_json::from_slice(&config).map_err(|source| AppError::Json {
             path: CONFIG_FILE.into(),
@@ -650,7 +690,7 @@ async fn read_snapshot_at_head(
         skills_zip,
     };
     webdav_merge::validate_snapshot(&snapshot)?;
-    Ok(snapshot)
+    Ok((snapshot, index))
 }
 
 async fn read_artifact(
@@ -669,7 +709,11 @@ async fn read_artifact(
     let (bytes, _) = get_bytes(
         &snapshot_url(settings, &head.snapshot_id, name)?,
         auth,
-        MAX_SYNC_DOWNLOAD_BYTES,
+        if name == SKILLS_INDEX_FILE {
+            MAX_MANIFEST_BYTES + sync_crypto::ENCRYPTION_OVERHEAD
+        } else {
+            MAX_SYNC_DOWNLOAD_BYTES
+        },
     )
     .await?
     .ok_or_else(invalid_remote)?;
@@ -710,7 +754,7 @@ async fn is_committed(
 
 fn validate_head(head: &Head) -> Result<(), AppError> {
     if head.format != PROTOCOL_FORMAT
-        || head.version != VERSION
+        || !matches!(head.version, LEGACY_VERSION | VERSION)
         || head.revision == 0
         || uuid::Uuid::parse_str(&head.snapshot_id).is_err()
         || head.manifest_sha256.len() != 64
@@ -751,6 +795,7 @@ async fn verify_server(settings: &WebDavSyncSettings, auth: &WebDavAuth) -> Resu
 }
 
 fn persist_success(settings: &mut WebDavSyncSettings, head: &Head, etag: Option<String>) {
+    webdav_merge::preview::clear();
     let status = WebDavSyncStatus {
         last_sync_at: Some(Utc::now().timestamp()),
         last_error: None,
@@ -778,8 +823,8 @@ pub(crate) async fn fetch_remote_info(
         inspect_remote_encryption(Some(&manifest.common), settings.encryption_key.trim());
     Ok(Some(json!({
         "deviceName": manifest.common.device_name, "createdAt": manifest.common.created_at,
-        "snapshotId": head.snapshot_id, "version": VERSION, "protocolVersion": VERSION,
-        "compatible": true, "artifacts": [CONFIG_FILE, SKILLS_FILE], "layout": "v3",
+        "snapshotId": head.snapshot_id, "version": head.version, "protocolVersion": head.version,
+        "compatible": true, "artifacts": manifest.common.artifacts.keys().collect::<Vec<_>>(), "layout": "v3",
         "remotePath": format!("/{}", directory_segments(settings).join("/")),
         "encrypted": manifest.common.encryption.is_some(), "encryptionStatus": encryption_status.as_str(),
         "revision": head.revision,
