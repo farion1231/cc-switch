@@ -43,6 +43,10 @@ pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result
     FILE.import(state, selection)
 }
 
+pub(super) fn unified_spec(native: &Value) -> Value {
+    FILE.unified_spec(native)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

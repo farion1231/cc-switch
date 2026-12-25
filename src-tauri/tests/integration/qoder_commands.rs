@@ -391,3 +391,36 @@ fn qoder_provider_cards_add_per_edition_and_leave_privacy_alone() {
         config
     );
 }
+
+#[test]
+fn qoder_mcp_import_preserves_default_and_projects_override_to_selected_edition() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let homes = QoderHomes::new();
+    let state = create_test_state().unwrap();
+    select_edition(QoderEdition::Global);
+    let original = server();
+    state.db.save_mcp_server(&original).unwrap();
+    let native =
+        json!({"mcpServers":{"managed":{"command":"qoder-local","args":["","custom.js"]}}});
+    fs::write(homes.settings("global"), native.to_string()).unwrap();
+
+    McpService::import_from_app(&state, &AppType::Qoder).unwrap();
+    let saved = state.db.get_all_mcp_servers().unwrap();
+    assert_eq!(saved["managed"].server, original.server);
+    assert_eq!(
+        saved["managed"].server_for_app(&AppType::Qoder)["command"],
+        "qoder-local"
+    );
+    assert_eq!(read(&homes.settings("global")), native);
+
+    McpService::toggle_app(&state, "managed", AppType::Qoder, false).unwrap();
+    select_edition(QoderEdition::Cn);
+    McpService::toggle_app(&state, "managed", AppType::Qoder, true).unwrap();
+    let written = read(&homes.settings("cn"));
+    assert_eq!(written["mcpServers"]["managed"]["command"], "qoder-local");
+    assert_eq!(
+        written["mcpServers"]["managed"]["args"],
+        json!(["", "custom.js"])
+    );
+}

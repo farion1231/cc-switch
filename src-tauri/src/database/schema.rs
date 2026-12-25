@@ -109,7 +109,8 @@ impl Database {
             enabled_pi BOOLEAN NOT NULL DEFAULT 0,
             enabled_omp BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
-            enabled_qoder BOOLEAN NOT NULL DEFAULT 0
+            enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
+            app_overrides TEXT NOT NULL DEFAULT '{}'
         )",
             [],
         )
@@ -525,7 +526,8 @@ impl Database {
         conn.execute("SAVEPOINT schema_migration;", [])
             .map_err(|e| AppError::Database(format!("开启迁移 savepoint 失败: {e}")))?;
 
-        let mut version = Self::get_user_version(conn)?;
+        let initial_version = Self::get_user_version(conn)?;
+        let mut version = initial_version;
 
         if version > SCHEMA_VERSION {
             conn.execute("ROLLBACK TO schema_migration;", []).ok();
@@ -802,6 +804,58 @@ impl Database {
                             }
                         }
                         Self::set_user_version(conn, 31)?;
+                    }
+                    31 => {
+                        // Only an existing override v30 could have skipped upstream's agy migration.
+                        if initial_version == 30
+                            && Self::table_exists(conn, "mcp_servers")?
+                            && Self::has_column(conn, "mcp_servers", "app_overrides")?
+                        {
+                            Self::migrate_v29_to_v30(conn)?;
+                        }
+                        // Earlier override builds used versions now assigned to upstream clients.
+                        for table in ["mcp_servers", "skills"] {
+                            if Self::table_exists(conn, table)? {
+                                for column in [
+                                    "enabled_dsh",
+                                    "enabled_copilot",
+                                    "enabled_workbuddy",
+                                    "enabled_codebuddy",
+                                    "enabled_zcode",
+                                ] {
+                                    Self::add_column_if_missing(
+                                        conn,
+                                        table,
+                                        column,
+                                        "BOOLEAN NOT NULL DEFAULT 0",
+                                    )?;
+                                }
+                            }
+                        }
+                        if Self::table_exists(conn, "session_log_sync")? {
+                            Self::add_column_if_missing(
+                                conn,
+                                "session_log_sync",
+                                "parser_state",
+                                "TEXT",
+                            )?;
+                        }
+                        if Self::table_exists(conn, "mcp_servers")? {
+                            Self::add_column_if_missing(
+                                conn,
+                                "mcp_servers",
+                                "enabled_omp",
+                                "BOOLEAN NOT NULL DEFAULT 0",
+                            )?;
+                            Self::add_column_if_missing(
+                                conn,
+                                "mcp_servers",
+                                "app_overrides",
+                                "TEXT NOT NULL DEFAULT '{}'",
+                            )?;
+                        }
+                        Self::add_skill_repo_host_columns(conn)?;
+                        Self::set_user_version(conn, 32)?;
                     }
                     _ => {
                         return Err(AppError::Database(format!(
@@ -4609,6 +4663,13 @@ mod tests {
 
     #[test]
     fn migrate_v29_to_v30_adds_agy_proxy_row_and_preserves_values() -> Result<(), AppError> {
+        for version in [29, 30] {
+            check_agy_upgrade(version)?;
+        }
+        Ok(())
+    }
+
+    fn check_agy_upgrade(version: i32) -> Result<(), AppError> {
         // 造一个 v29 的表：CHECK 里没有 agy，没有 agy 这一行。
         let conn = Connection::open_in_memory()?;
         Database::create_tables_on_conn(&conn)?;
@@ -4632,7 +4693,7 @@ mod tests {
             "UPDATE proxy_config SET auto_failover_enabled = 1, max_retries = 7 WHERE app_type = 'gemini'",
             [],
         )?;
-        Database::set_user_version(&conn, 29)?;
+        Database::set_user_version(&conn, version)?;
 
         Database::apply_schema_migrations_on_conn(&conn)?;
 
@@ -5555,6 +5616,254 @@ mod tests {
         let saved = db.get_installed_skill("s")?.unwrap();
         assert!(saved.apps.kimi && saved.apps.claude);
         assert!(db.get_all_installed_skills()?["s"].apps.kimi);
+        Ok(())
+    }
+
+    #[test]
+    fn mcp_migration_handles_both_version_24_layouts_without_data_loss() -> Result<(), AppError> {
+        for prior_pr in [false, true] {
+            let conn = Connection::open_in_memory()?;
+            conn.execute_batch("CREATE TABLE session_log_sync(id TEXT PRIMARY KEY); INSERT INTO session_log_sync VALUES ('cursor');")?;
+            conn.execute_batch("CREATE TABLE mcp_servers(id TEXT PRIMARY KEY, server_config TEXT NOT NULL); CREATE TABLE skills(id TEXT PRIMARY KEY); INSERT INTO mcp_servers VALUES ('shared', '{\"command\":\"original\"}'); INSERT INTO skills VALUES ('skill');")?;
+            if prior_pr {
+                conn.execute_batch("ALTER TABLE mcp_servers ADD COLUMN app_overrides TEXT NOT NULL DEFAULT '{}'; UPDATE mcp_servers SET app_overrides = '{\"codex\":{\"command\":\"custom\"}}';")?;
+            } else {
+                conn.execute_batch("ALTER TABLE mcp_servers ADD COLUMN enabled_dsh BOOLEAN NOT NULL DEFAULT 0; ALTER TABLE skills ADD COLUMN enabled_dsh BOOLEAN NOT NULL DEFAULT 0; UPDATE mcp_servers SET enabled_dsh = 1; UPDATE skills SET enabled_dsh = 1;")?;
+            }
+            Database::set_user_version(&conn, 24)?;
+            Database::apply_schema_migrations_on_conn(&conn)?;
+            Database::apply_schema_migrations_on_conn(&conn)?;
+            assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+            assert_eq!(
+                conn.query_row("SELECT parser_state FROM session_log_sync", [], |r| r
+                    .get::<_, Option<String>>(0))?,
+                None
+            );
+            let (config, overrides, enabled): (String, String, bool) = conn.query_row(
+                "SELECT server_config, app_overrides, enabled_dsh FROM mcp_servers",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            assert_eq!(config, "{\"command\":\"original\"}");
+            assert_eq!(
+                overrides,
+                if prior_pr {
+                    "{\"codex\":{\"command\":\"custom\"}}"
+                } else {
+                    "{}"
+                }
+            );
+            assert_eq!(enabled, !prior_pr);
+            assert_eq!(
+                conn.query_row("SELECT enabled_dsh FROM skills", [], |r| r
+                    .get::<_, bool>(0))?,
+                !prior_pr
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn mcp_migration_handles_both_version_25_layouts_without_data_loss() -> Result<(), AppError> {
+        for prior_pr in [false, true] {
+            let conn = Connection::open_in_memory()?;
+            conn.execute_batch("CREATE TABLE mcp_servers(id TEXT PRIMARY KEY, server_config TEXT NOT NULL, enabled_dsh BOOLEAN NOT NULL DEFAULT 0); CREATE TABLE skills(id TEXT PRIMARY KEY, enabled_dsh BOOLEAN NOT NULL DEFAULT 0); INSERT INTO mcp_servers VALUES ('shared', '{\"command\":\"original\"}', 1); INSERT INTO skills VALUES ('skill', 1);")?;
+            if prior_pr {
+                conn.execute_batch("ALTER TABLE mcp_servers ADD COLUMN app_overrides TEXT NOT NULL DEFAULT '{}'; UPDATE mcp_servers SET app_overrides = '{\"codex\":{\"command\":\"custom\"}}';")?;
+            } else {
+                conn.execute_batch("ALTER TABLE mcp_servers ADD COLUMN enabled_copilot BOOLEAN NOT NULL DEFAULT 0; ALTER TABLE skills ADD COLUMN enabled_copilot BOOLEAN NOT NULL DEFAULT 0; UPDATE mcp_servers SET enabled_copilot = 1; UPDATE skills SET enabled_copilot = 1;")?;
+            }
+            Database::set_user_version(&conn, 25)?;
+            Database::apply_schema_migrations_on_conn(&conn)?;
+            Database::apply_schema_migrations_on_conn(&conn)?;
+            assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+            let (config, overrides, dsh, copilot): (String, String, bool, bool) = conn.query_row(
+                "SELECT server_config, app_overrides, enabled_dsh, enabled_copilot FROM mcp_servers",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+            assert_eq!(config, "{\"command\":\"original\"}");
+            assert_eq!(
+                overrides,
+                if prior_pr {
+                    "{\"codex\":{\"command\":\"custom\"}}"
+                } else {
+                    "{}"
+                }
+            );
+            assert!(dsh);
+            assert_eq!(copilot, !prior_pr);
+            assert_eq!(
+                conn.query_row("SELECT enabled_dsh, enabled_copilot FROM skills", [], |r| {
+                    Ok((r.get::<_, bool>(0)?, r.get::<_, bool>(1)?))
+                })?,
+                (true, !prior_pr)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn mcp_migration_handles_both_version_26_layouts_without_data_loss() -> Result<(), AppError> {
+        for prior_pr in [false, true] {
+            let conn = Connection::open_in_memory()?;
+            conn.execute_batch("CREATE TABLE mcp_servers(id TEXT PRIMARY KEY, server_config TEXT NOT NULL, enabled_copilot BOOLEAN NOT NULL DEFAULT 0); CREATE TABLE skills(id TEXT PRIMARY KEY, enabled_copilot BOOLEAN NOT NULL DEFAULT 0); INSERT INTO mcp_servers VALUES ('shared', '{\"command\":\"original\"}', 1); INSERT INTO skills VALUES ('skill', 1);")?;
+            if prior_pr {
+                conn.execute_batch("ALTER TABLE mcp_servers ADD COLUMN app_overrides TEXT NOT NULL DEFAULT '{}'; UPDATE mcp_servers SET app_overrides = '{\"codex\":{\"command\":\"custom\"}}';")?;
+            } else {
+                conn.execute_batch("ALTER TABLE mcp_servers ADD COLUMN enabled_workbuddy BOOLEAN NOT NULL DEFAULT 0; ALTER TABLE skills ADD COLUMN enabled_workbuddy BOOLEAN NOT NULL DEFAULT 0; UPDATE mcp_servers SET enabled_workbuddy = 1; UPDATE skills SET enabled_workbuddy = 1;")?;
+            }
+            Database::set_user_version(&conn, 26)?;
+            Database::apply_schema_migrations_on_conn(&conn)?;
+            Database::apply_schema_migrations_on_conn(&conn)?;
+            assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+            let (config, overrides, copilot, workbuddy): (String, String, bool, bool) = conn.query_row(
+                "SELECT server_config, app_overrides, enabled_copilot, enabled_workbuddy FROM mcp_servers",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+            assert_eq!(config, "{\"command\":\"original\"}");
+            assert_eq!(
+                overrides,
+                if prior_pr {
+                    "{\"codex\":{\"command\":\"custom\"}}"
+                } else {
+                    "{}"
+                }
+            );
+            assert!(copilot);
+            assert_eq!(workbuddy, !prior_pr);
+            assert_eq!(
+                conn.query_row(
+                    "SELECT enabled_copilot, enabled_workbuddy FROM skills",
+                    [],
+                    |r| Ok((r.get::<_, bool>(0)?, r.get::<_, bool>(1)?))
+                )?,
+                (true, !prior_pr)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn mcp_migration_handles_upstream_and_override_version_27_layouts() -> Result<(), AppError> {
+        for prior_pr in [false, true] {
+            let conn = Connection::open_in_memory()?;
+            conn.execute_batch(
+                "CREATE TABLE mcp_servers(id TEXT PRIMARY KEY, server_config TEXT NOT NULL,
+                    enabled_copilot BOOLEAN NOT NULL DEFAULT 0, enabled_workbuddy BOOLEAN NOT NULL DEFAULT 0);
+                 CREATE TABLE skills(id TEXT PRIMARY KEY, enabled_workbuddy BOOLEAN NOT NULL DEFAULT 0);
+                 CREATE TABLE skill_repos(id TEXT PRIMARY KEY);
+                 INSERT INTO mcp_servers VALUES ('shared', '{\"command\":\"original\"}', 1, 1);
+                 INSERT INTO skills VALUES ('skill', 1);
+                 INSERT INTO skill_repos VALUES ('repo');",
+            )?;
+            if prior_pr {
+                conn.execute_batch(
+                    "ALTER TABLE mcp_servers ADD COLUMN app_overrides TEXT NOT NULL DEFAULT '{}';
+                     UPDATE mcp_servers SET app_overrides = '{\"codex\":{\"command\":\"custom\"}}';",
+                )?;
+            } else {
+                conn.execute_batch(
+                    "ALTER TABLE skill_repos ADD COLUMN host TEXT NOT NULL DEFAULT 'github.com';
+                     ALTER TABLE skills ADD COLUMN repo_host TEXT;
+                     UPDATE skill_repos SET host = 'gitlab.example';
+                     UPDATE skills SET repo_host = 'gitlab.example';",
+                )?;
+            }
+            Database::set_user_version(&conn, 27)?;
+            for _ in 0..2 {
+                Database::apply_schema_migrations_on_conn(&conn)?;
+                assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+                let (config, overrides, copilot, workbuddy): (String, String, bool, bool) = conn.query_row(
+                    "SELECT server_config, app_overrides, enabled_copilot, enabled_workbuddy FROM mcp_servers",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )?;
+                assert_eq!(config, "{\"command\":\"original\"}");
+                assert_eq!(
+                    overrides,
+                    if prior_pr {
+                        "{\"codex\":{\"command\":\"custom\"}}"
+                    } else {
+                        "{}"
+                    }
+                );
+                assert!(copilot && workbuddy);
+                let host: String =
+                    conn.query_row("SELECT host FROM skill_repos", [], |row| row.get(0))?;
+                assert_eq!(
+                    host,
+                    if prior_pr {
+                        "github.com"
+                    } else {
+                        "gitlab.example"
+                    }
+                );
+                let (enabled, repo_host): (bool, Option<String>) = conn.query_row(
+                    "SELECT enabled_workbuddy, repo_host FROM skills",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                assert!(enabled);
+                assert_eq!(
+                    repo_host.as_deref(),
+                    if prior_pr {
+                        None
+                    } else {
+                        Some("gitlab.example")
+                    }
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn v31_adds_overrides_without_resetting_qoder_flags() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        conn.execute_batch("ALTER TABLE mcp_servers DROP COLUMN app_overrides;
+            INSERT INTO mcp_servers (id, name, server_config, enabled_qoder) VALUES ('m','m','{}',1);")?;
+        Database::set_user_version(&conn, 31)?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        let saved: (bool, String) = conn.query_row(
+            "SELECT enabled_qoder, app_overrides FROM mcp_servers WHERE id='m'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(saved, (true, "{}".into()));
+        Ok(())
+    }
+
+    #[test]
+    fn mcp_app_overrides_migrate_existing_rows_without_changing_configs() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch("CREATE TABLE mcp_servers(id TEXT PRIMARY KEY, server_config TEXT NOT NULL, enabled_claude BOOLEAN, enabled_codex BOOLEAN); INSERT INTO mcp_servers VALUES ('serena', '{\"command\":\"original\"}', 1, 0);")?;
+        Database::set_user_version(&conn, 23)?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        let row: (String, String, i64, i64) = conn.query_row(
+            "SELECT server_config, app_overrides, enabled_claude, enabled_codex FROM mcp_servers",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        assert_eq!(
+            row,
+            ("{\"command\":\"original\"}".into(), "{}".into(), 1, 0)
+        );
+        conn.execute(
+            "UPDATE mcp_servers SET app_overrides = ?1",
+            ["{\"codex\":{\"command\":\"custom\"}}"],
+        )?;
+        Database::apply_schema_migrations_on_conn(&conn)?;
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+        assert_eq!(
+            conn.query_row("SELECT app_overrides FROM mcp_servers", [], |row| row
+                .get::<_, String>(0))?,
+            "{\"codex\":{\"command\":\"custom\"}}"
+        );
         Ok(())
     }
 
