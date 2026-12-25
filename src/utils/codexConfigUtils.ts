@@ -730,7 +730,8 @@ export const setCodexRemoteCompaction = (
     if (nameLine !== -1) {
       lines[nameLine] = lines[nameLine].replace(
         TOML_PROVIDER_NAME_REPLACE_PATTERN,
-        `$1${tomlBasicString(replacementName)}$2`,
+        (_match, prefix: string, suffix: string) =>
+          `${prefix}${tomlBasicString(replacementName)}${suffix}`,
       );
       return finalizeTomlText(lines);
     }
@@ -925,7 +926,8 @@ export const updateCodexExperimentalBearerToken = (
     )
       ? existingLine.replace(
           TOML_EXPERIMENTAL_BEARER_TOKEN_REPLACE_PATTERN,
-          `$1"${escaped}"$2`,
+          (_match, prefix: string, suffix: string) =>
+            `${prefix}"${escaped}"${suffix}`,
         )
       : `experimental_bearer_token = "${escaped}"`;
   }

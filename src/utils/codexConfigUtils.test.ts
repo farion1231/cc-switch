@@ -1,3 +1,4 @@
+import { parse as parseToml } from "smol-toml";
 import { describe, expect, it } from "vitest";
 import {
   codexApiFormatFromWireApi,
@@ -10,6 +11,7 @@ import {
   setCodexBaseUrl,
   setCodexModelName,
   setCodexRemoteCompaction,
+  updateCodexExperimentalBearerToken,
 } from "./codexConfigUtils";
 
 describe("Codex wire API helpers", () => {
@@ -82,6 +84,45 @@ wire_api = "responses"
 
     expect(isCodexRemoteCompactionEnabled(result)).toBe(false);
     expect(result).toContain(`name = "AIHubMix"`);
+  });
+
+  it("preserves literal $ replacement sequences in provider names and bearer tokens", () => {
+    const providerInput = `model_provider = "custom"
+
+[model_providers.custom]
+name = "OpenAI" # keep comment
+experimental_bearer_token = "old-key" # keep token comment
+`;
+
+    for (const providerName of [
+      "Pay$$",
+      "My $& Relay",
+      "Tier $1",
+      "Plan $'next",
+    ]) {
+      const updated = setCodexRemoteCompaction(
+        providerInput,
+        false,
+        providerName,
+      );
+      const parsed = parseToml(updated) as {
+        model_providers: { custom: { name: string } };
+      };
+      expect(parsed.model_providers.custom.name).toBe(providerName);
+      expect(updated).toContain("# keep comment");
+    }
+
+    for (const token of ["sk-tok$$123", "sk-$&end", "sk-$1end", "sk-$`pre"]) {
+      const updated = updateCodexExperimentalBearerToken(providerInput, token);
+      const parsed = parseToml(updated) as {
+        model_providers: { custom: { experimental_bearer_token: string } };
+      };
+      expect(parsed.model_providers.custom.experimental_bearer_token).toBe(
+        token,
+      );
+      expect(extractCodexExperimentalBearerToken(updated)).toBe(token);
+      expect(updated).toContain("# keep token comment");
+    }
   });
 
   it("does not rewrite reserved built-in providers", () => {
