@@ -1684,6 +1684,7 @@ pub(crate) fn provider_needs_routing(app: &AppType, provider: &Provider) -> bool
         .and_then(|meta| meta.api_format.as_deref())
         .filter(|fmt| !fmt.is_empty());
     match app {
+        AppType::Agy => crate::services::provider::agy_direct::needs_routing(provider),
         AppType::ClaudeDesktop => {
             managed_oauth
                 || meta

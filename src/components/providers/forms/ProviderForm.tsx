@@ -810,7 +810,10 @@ function ProviderFormFull({
   >(() => resolveManagedAccountId(initialData?.meta, "xai_oauth"));
   // Antigravity 第三方卡的网关选项（行的 `gateway` 对象：协议、模型 ID、CA 证书）
   const [agyGateway, setAgyGateway] = useState<AgyGatewayDraft>(() =>
-    agyGatewayFromSettings(initialData?.settingsConfig),
+    agyGatewayFromSettings(
+      initialData?.settingsConfig,
+      initialData?.meta?.apiFormat,
+    ),
   );
   // Antigravity 官方卡绑定的授权中心账号；null = 跟着 agy 当前的登录
   const [selectedAgyAccountId, setSelectedAgyAccountId] = useState<
@@ -1733,7 +1736,7 @@ function ProviderFormFull({
   const agyRequiresEndpoint =
     appId === "agy" &&
     category !== "official" &&
-    agyGateway.wireProtocol === "openai";
+    (agyGateway.wireProtocol === "openai" || !!agyGateway.apiFormat);
 
   const appIssues = (): FormIssue[] => {
     const billingMultiplierIssues = (
@@ -1780,7 +1783,20 @@ function ProviderFormFull({
           category === "official"
             ? []
             : agyGateway.models.filter((row) => row.id.trim());
+        const routeError =
+          !agyGateway.apiFormat || category === "official"
+            ? undefined
+            : !geminiApiKey.trim()
+              ? t("providerForm.validation.apiKeyRequired")
+              : agyGateway.caCertPath.trim()
+                ? t("providerCard.reason.noRouteCaCert")
+                : !rows.length
+                  ? t("providerForm.validation.modelIdRequired")
+                  : undefined;
         return [
+          ...(routeError
+            ? [{ field: "agy-wire-protocol", message: routeError }]
+            : []),
           ...listedModelIssues(rows, (index) => rows[index].rowId),
           // agy 收到不合要求的上下文 / 输出上限时每次对话都报错
           ...(category === "official" ? [] : agyRowsWithIssue(agyGateway)).map(
@@ -2406,7 +2422,9 @@ function ProviderFormFull({
             ? isXaiOauthProvider
               ? "openai_responses"
               : localCodexApiFormat
-            : undefined,
+            : appId === "agy" && category !== "official"
+              ? agyGateway.apiFormat
+              : undefined,
       codexCopilotApiFormat:
         appId === "codex" &&
         isCopilotProvider &&

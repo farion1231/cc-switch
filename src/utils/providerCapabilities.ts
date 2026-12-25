@@ -205,6 +205,13 @@ export function providerNeedsRouting(
     return isManagedOAuth || provider.meta?.claudeDesktopMode === "proxy";
   }
 
+  if (appId === "agy") {
+    const fmt = provider.meta?.apiFormat;
+    return (
+      fmt === "openai_responses" || fmt === "anthropic" || fmt === "openai_chat"
+    );
+  }
+
   if (appId !== "claude" && appId !== "codex" && appId !== "grokbuild") {
     return false;
   }

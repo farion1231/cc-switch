@@ -168,8 +168,8 @@ impl AgyProjection {
     /// 协议跟 `route`（路由那家的直连投影）。
     ///
     /// - 请求头、CA 证书是到上游的设置，由代理转发时加，不写进客户端，换路由时契约也就不跟着变。
-    /// - genai 不写 `models`：agy 向网关取列表，代理现场返回路由那家的（实测 agy 1.5.20 的 genai
-    ///   网关发现认显示名、上下文、输出上限和 `thinking`），同协议换路由永远不碰文件。
+    /// - genai 默认不写 `models`：agy 向网关取列表，代理现场返回路由那家的（实测 agy 1.5.20 的 genai
+    ///   网关发现认显示名、上下文、输出上限和 `thinking`），需要图片能力时写模型表。
     /// - openai 照写模型表（含推理强度变体）：实测它的网关发现只认 id，模型选项会丢。
     pub fn proxy_contract(route: &Self, proxy_url: &str, token: &str) -> Self {
         let protocol = route.wire_protocol().unwrap_or(WIRE_GENAI);
@@ -183,7 +183,15 @@ impl AgyProjection {
         gateway.insert("wireProtocol".into(), json!(protocol));
         let mut top = Map::new();
         top.insert("gateway".into(), Value::Object(gateway));
-        if protocol == WIRE_OPENAI {
+        // AGY 1.6.4 does not discover supportsImages from models.list.
+        // Keep dynamic discovery unless a configured model needs that capability.
+        if protocol == WIRE_OPENAI
+            || route.route_models.as_ref().is_some_and(|m| {
+                m["list"]
+                    .as_array()
+                    .is_some_and(|list| list.iter().any(|m| m["supportsImages"] == true))
+            })
+        {
             if let Some(models) = &route.route_models {
                 top.insert("models".into(), models.clone());
             }
@@ -191,15 +199,17 @@ impl AgyProjection {
         Self {
             top,
             exclusive: Map::new(),
-            route_models: None,
+            route_models: route.route_models.clone(),
         }
     }
 
-    /// 只有 openai 默认供应商已列模型时，才把成员接在契约模型表后面。否则必须留空，让 agy
+    /// 只有默认供应商已列模型时，才把成员接在契约模型表后面。否则必须留空，让 agy
     /// 向代理发现默认供应商和成员的模型。只写成员会让默认供应商的上游模型消失。
     pub fn append_stack_models(&mut self, entries: &[Value]) {
-        if entries.is_empty() || self.wire_protocol() != Some(WIRE_OPENAI) {
-            return;
+        if entries.iter().any(|m| m["supportsImages"] == true) && !self.top.contains_key("models") {
+            if let Some(models) = self.route_models.take() {
+                self.top.insert("models".into(), models);
+            }
         }
         if let Some(list) = self
             .top

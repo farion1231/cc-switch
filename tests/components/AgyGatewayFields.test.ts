@@ -18,19 +18,14 @@ const row = (fields: Partial<AgyModelRow>): AgyModelRow => ({
 });
 
 describe("Antigravity gateway draft", () => {
-  it.each(["responses", "anthropic"])(
-    "round-trips %s only for the OpenAI wire",
-    (upstreamFormat) => {
-      const gateway = { wireProtocol: "openai", upstreamFormat };
-      const draft = agyGatewayFromSettings({ gateway });
-      expect(draft.upstreamFormat).toBe(upstreamFormat);
+  it.each(["openai_responses", "openai_chat", "anthropic"] as const)(
+    "uses the genai gateway and keeps %s out of client settings",
+    (apiFormat) => {
+      const gateway = { models: ["model"], defaultModel: "model" };
+      const draft = agyGatewayFromSettings({ gateway }, apiFormat);
+      expect(draft.wireProtocol).toBe("genai");
+      expect(draft.apiFormat).toBe(apiFormat);
       expect(agyGatewayToSettings(draft)).toEqual(gateway);
-      expect(
-        agyGatewayToSettings({ ...draft, wireProtocol: "genai" }),
-      ).toBeUndefined();
-      expect(
-        agyGatewayToSettings({ ...draft, upstreamFormat: undefined }),
-      ).toEqual({ wireProtocol: "openai" });
     },
   );
 

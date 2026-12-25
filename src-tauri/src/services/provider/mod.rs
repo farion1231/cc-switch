@@ -6615,7 +6615,8 @@ impl ProviderService {
                 }
                 AppType::Agy => {
                     // 路由模式下 config.json 归路由那家：只存行（行已在上面存过）。
-                    let proxy_mode = crate::mode::current::is_proxy(&app_type);
+                    let proxy_mode = crate::mode::current::is_proxy(&app_type)
+                        || agy_direct::needs_routing(&provider);
                     if !proxy_mode {
                         agy_direct::switch_to(state.db.as_ref(), None, &provider)?;
                     }

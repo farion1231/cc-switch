@@ -718,7 +718,7 @@ fn write_direct(
                 let target = direct_or_empty(
                     app,
                     direct.as_ref(),
-                    agy_direct::projection,
+                    agy_direct::direct_projection,
                     AgyProjection::default,
                 );
                 agy_project::direct_patch(None, &target)

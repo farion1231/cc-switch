@@ -1,4 +1,4 @@
-//! Antigravity 适配器。路由模式中 OpenAI Chat 可按供应商选择转换，见 agy_chat。
+//! Antigravity 适配器。路由模式中 genai 可按供应商选择上游格式，见 agy_bridge。
 //!
 //! agy 客户端使用两种协议，默认透传：
 //! - genai（Gemini 原生）：和直连时 agy 发出去的一样，带 `Authorization: Bearer` 和
