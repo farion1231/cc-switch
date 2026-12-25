@@ -14,8 +14,21 @@
 //! 2.0 把会话改存 `~/.grok/agent-host{,-daemon}/sessions/<uuid>/usage.json`（官方结构化逐轮用量，
 //! 字段口径与 1.x 的 `turn_completed` 相同：`inputTokens` 含 `cachedReadTokens`，可选
 //! `costUsdTicks`/`costIsPartial`）。两路数据源共用同一幂等键前缀（`grok_session:`）、
-//! 沉降窗、接管守卫与费用计算；会话目录带 `grok-imported-*` 标记或 `meta.json` 的 `origin`
-//! 非原生来源（旧版 Grok Build / Cursor CLI 导入副本）时跳过，避免与旧导入器双算。
+//! 沉降窗、接管守卫与费用计算；已入账（或按接管守卫跳过）的轮次都写 `session_usage_dedup`
+//! 永久收据，明细被 rollup 剪掉后重读文件不会重复入账。
+//!
+//! 2.0 的 `usage.json` 是整份重写而非追加，且两类会话的 `turns[]` 会包含不属于 2.0 新流量的
+//! 轮次（实测 2.0.21）：
+//! - 导入会话（`grok-imported-*` 标记或 `meta.json` 的 `origin` 非原生来源，如旧版 Grok Build /
+//!   Cursor CLI 导入副本）：`meta.json.createdAtMs` 是导入时刻，此前轮次属于旧存储、由旧
+//!   `updates.jsonl` 导入器记账；之后的续聊轮次只写这份 `usage.json`，必须计入。
+//!   `grok-imported-created-at` 文件内容是被导入旧会话的创建时间，不是导入时间，不能当截止。
+//! - 分叉会话（`grok-fork`/`grok-fork-created-at`，以及 `/btw` 的 `grok-side-question`）：Grok 会把
+//!   源会话 `usage.json` 的全部轮次原样抄进分叉，`turnId`/`endedAt` 与源相同；只计分叉时刻
+//!   （`grok-fork-created-at`，缺失时 `meta.json.createdAtMs`）之后的轮次，否则与源会话双算。
+//!   分叉一个导入会话时子目录会继承 `grok-imported-model`，此时截止取分叉时刻而非整会话跳过。
+//!
+//! 没有任何时间依据的导入/分叉副本仍整会话跳过。
 //!
 //! ## 事件口径（2026-07-23 单进程双 prompt 实测 + CLI 二进制逆向双重确证）
 //! - `sessionUpdate == "turn_completed"` 事件的 usage 是【该 user prompt 一轮
@@ -51,6 +64,7 @@ use crate::services::sql_helpers::INPUT_TOKEN_SEMANTICS_TOTAL;
 use crate::services::usage_stats::{
     find_model_pricing, has_recent_grokbuild_proxy_activity, SESSION_PROXY_DEDUP_WINDOW_SECONDS,
 };
+use rusqlite::OptionalExtension;
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -75,6 +89,9 @@ const SETTLE_WINDOW_SECONDS: i64 = 60;
 
 // 沉降期间落库的代理行，时刻最多比事件晚一个沉降窗，必须仍落在守卫窗口内。
 const _: () = assert!(SETTLE_WINDOW_SECONDS < SESSION_PROXY_DEDUP_WINDOW_SECONDS);
+
+/// `proxy_request_logs.data_source` 与 `session_usage_dedup.data_source` 的来源标识。
+const GROK_DATA_SOURCE: &str = "grok_session";
 
 /// 单个模型的本轮用量（从 `modelUsage` 或顶层 usage 提取，均为逐轮口径）
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -105,6 +122,9 @@ impl GrokCounters {
 #[derive(Debug)]
 struct GrokUsageEvent {
     created_at: i64,
+    /// 毫秒精度的事件时刻；1.x 只有秒级时间戳，补 ×1000。
+    /// 导入/分叉截止（毫秒）与轮次比较时必须用它，秒级截断会把紧挨截止的轮次判错。
+    created_at_ms: i64,
     prompt_id: String,
     /// 事件级 `costIsPartial`（顶层 usage 上观测到的位置；对本事件全部模型生效）
     cost_is_partial: bool,
@@ -289,39 +309,99 @@ struct HostUsageModelCounters {
 }
 
 /// `meta.json` 里 `origin` 为这些值时表示会话是从旧版 Grok Build / Cursor CLI 导入的副本，
-/// 用量已由旧 `updates.jsonl` 导入器记账。`migrated-from-renderer-cas` 是 2.0 自身旧格式的
-/// 迁移来源，旧导入器从未读过它，照常计入。
+/// 导入前的用量已由旧 `updates.jsonl` 导入器记账。`migrated-from-renderer-cas` 是 2.0 自身旧格式
+/// 的迁移来源，也是分叉会话的 `origin`（实测 2.0.21），旧导入器从未读过它，不作导入信号。
 const IMPORTED_HOST_ORIGINS: [&str; 3] = ["legacy-grok", "cursor-cli", "agent-host-registry"];
 
-/// 2.0 导入旧会话时在会话目录留下的时间标记文件（`grok-imported-created-at` 等）。
-/// 有标记即表示该会话由旧版 Grok Build / Cursor CLI 导入，用量已在旧 `updates.jsonl` 导入器记账。
+/// 2.0 导入旧会话时在会话目录留下的标记文件（`grok-imported-*`）。
+/// 有标记即表示该会话由旧版 Grok Build / Cursor CLI 导入（分叉导入会话时子目录会继承
+/// `grok-imported-model`）。注意 `grok-imported-created-at` 的内容是旧会话的创建时间，
+/// 不是导入时间——导入时刻取 `meta.json.createdAtMs`。
 const HOST_IMPORT_MARKERS: [&str; 3] = [
     "grok-imported-created-at",
     "grok-imported-updated-at",
     "grok-imported-model",
 ];
 
-/// 会话是否由 2.0 从其他存储导入（旧版 Grok Build / Cursor CLI）。导入副本的用量已由
-/// 旧 `updates.jsonl` 导入器记账，跳过以免双算；两个信号任一命中即跳过：
-/// 同目录存在 `grok-imported-*` 标记文件，或 `meta.json` 的 `origin` 非原生来源。
-/// 两者都缺失按原生会话处理。
-fn host_session_is_imported(session_dir: &Path) -> bool {
-    if HOST_IMPORT_MARKERS
+/// 分叉会话的标记：`grok-fork`（内容为源会话 ID）、`grok-fork-created-at`（RFC3339 分叉时刻），
+/// 以及 `/btw` 侧问分叉的 `grok-side-question`（未实测其配套时间标记，缺失时回退 createdAtMs）。
+const HOST_FORK_MARKERS: [&str; 3] = ["grok-fork", "grok-fork-created-at", "grok-side-question"];
+
+/// 2.0 `usage.json` 中哪些轮次计入本机 2.0 流量。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HostTurnGate {
+    /// 原生会话：全部轮次都可计入。
+    All,
+    /// 导入或分叉副本：只计 `ended_at_ms` 严格晚于截止时刻的轮次；不晚于截止的属于
+    /// 源存储/源会话，已由对应导入器或源会话记账。
+    AfterMs(i64),
+    /// 没有任何时间依据的导入/分叉副本：整会话跳过。
+    SkipAll,
+}
+
+/// 判定 2.0 会话的轮次门槛。
+///
+/// - 导入信号：`grok-imported-*` 标记，或 `meta.json.origin` 在 [`IMPORTED_HOST_ORIGINS`]；
+/// - 分叉信号：`grok-fork*` / `grok-side-question` 标记；
+/// - 截止时刻：分叉取 `grok-fork-created-at`，缺失取 `meta.json.createdAtMs`；导入取
+///   `meta.json.createdAtMs`（实测 2.0.21 为导入时刻，续聊只更新 `updatedAtMs`）；
+///   `createdAtMs` 缺失的旧 `meta.json` 若有 ISO 字符串 `createdAt` 则兜底解析；
+/// - 两者都不是按原生会话处理（无 `meta.json` 也可）。
+fn host_session_turn_gate(session_dir: &Path) -> HostTurnGate {
+    let is_imported = HOST_IMPORT_MARKERS
         .iter()
-        .any(|marker| session_dir.join(marker).exists())
-    {
-        return true;
+        .any(|marker| session_dir.join(marker).exists());
+    let is_fork = HOST_FORK_MARKERS
+        .iter()
+        .any(|marker| session_dir.join(marker).exists());
+
+    let meta: Option<serde_json::Value> = fs::read(session_dir.join("meta.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_slice(&raw).ok());
+    let is_imported = is_imported
+        || meta
+            .as_ref()
+            .and_then(|m| m.get("origin").and_then(|v| v.as_str()))
+            .is_some_and(|origin| IMPORTED_HOST_ORIGINS.contains(&origin));
+
+    if !is_imported && !is_fork {
+        return HostTurnGate::All;
     }
-    let Ok(raw) = fs::read(session_dir.join("meta.json")) else {
-        return false;
-    };
-    let Ok(meta) = serde_json::from_slice::<serde_json::Value>(&raw) else {
-        return false;
-    };
-    meta.get("origin")
-        .and_then(|v| v.as_str())
-        .map(|origin| IMPORTED_HOST_ORIGINS.contains(&origin))
-        .unwrap_or(false)
+
+    let cutoff_ms = if is_fork {
+        fs::read_to_string(session_dir.join("grok-fork-created-at"))
+            .ok()
+            .and_then(|text| chrono::DateTime::parse_from_rfc3339(text.trim()).ok())
+            .map(|dt| dt.timestamp_millis())
+    } else {
+        None
+    }
+    .or_else(|| meta.as_ref().and_then(host_meta_created_at_ms));
+
+    if is_fork {
+        return cutoff_ms.map_or(HostTurnGate::SkipAll, HostTurnGate::AfterMs);
+    }
+    // 导入会话在没有时间依据时沿用旧行为整体跳过；有 createdAtMs 时只跳过导入前的轮次。
+    cutoff_ms.map_or(HostTurnGate::SkipAll, HostTurnGate::AfterMs)
+}
+
+/// `meta.json` 的创建时间（毫秒）：优先数字 `createdAtMs`，回退 RFC3339 字符串 `createdAt`。
+/// 非正值视为缺失（占位 0 不是可信的截止时刻，会把全部轮次放行）。
+fn host_meta_created_at_ms(meta: &serde_json::Value) -> Option<i64> {
+    let ms = meta
+        .get("createdAtMs")
+        .and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_f64().map(|f| f as i64))
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        })
+        .or_else(|| {
+            meta.get("createdAt")
+                .and_then(|v| v.as_str())
+                .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
+                .map(|dt| dt.timestamp_millis())
+        })?;
+    (ms > 0).then_some(ms)
 }
 
 /// 2.0 的思考强度存同目录 `grok-session-effort`（两行：`<model>\n<effort>`），只在新轮次导入时读取。
@@ -346,14 +426,15 @@ fn parse_host_usage_events(
         .unwrap_or(session_id);
     let mut events = Vec::new();
     for turn in file.turns {
-        let Some(created_at) = turn
+        let Some(ended_ms) = turn
             .ended_at
             .as_deref()
             .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
-            .map(|dt| dt.timestamp())
+            .map(|dt| dt.timestamp_millis())
         else {
             continue;
         };
+        let created_at = ended_ms.div_euclid(1000);
         let mut per_model: Vec<(String, GrokCounters)> = turn
             .model_usage
             .iter()
@@ -402,6 +483,7 @@ fn parse_host_usage_events(
             session_id.to_string(),
             GrokUsageEvent {
                 created_at,
+                created_at_ms: ended_ms,
                 prompt_id: turn_key,
                 cost_is_partial: turn.cost_is_partial.unwrap_or(false),
                 per_model,
@@ -428,8 +510,9 @@ fn sync_single_host_usage_file(
     }
 
     let session_dir = file_path.parent().unwrap_or(file_path);
-    if host_session_is_imported(session_dir) {
-        // 导入副本：用量挂在原存储的 session id 下由旧导入器记账，这里只推进游标
+    let turn_gate = host_session_turn_gate(session_dir);
+    if turn_gate == HostTurnGate::SkipAll {
+        // 无时间依据的导入/分叉副本：无法区分旧轮次与新轮次，整体跳过并推进游标
         update_sync_state(db, &file_path_str, file_modified, 0)?;
         return Ok(SessionSyncResult::default());
     }
@@ -453,6 +536,17 @@ fn sync_single_host_usage_file(
         .unwrap_or(0);
     let mut deferred = false;
     for (session_id, event) in &events {
+        // 导入/分叉截止：不晚于截止的轮次属于旧存储或源会话，不计入也不记收据。
+        // 与沉降窗一致，进跳过计数的是仍可能存在的新轮/模型行。
+        if let HostTurnGate::AfterMs(cutoff_ms) = turn_gate {
+            if event.created_at_ms <= cutoff_ms {
+                let cutoff_secs = cutoff_ms.div_euclid(1000);
+                if now.saturating_sub(cutoff_secs) >= SETTLE_WINDOW_SECONDS {
+                    result.skipped += event.per_model.len() as u32;
+                }
+                continue;
+            }
+        }
         // 沉降窗：有未沉降的轮次时本轮不推进游标、整文件下轮重读（未沉降轮不导入，
         // 已沉降轮 UPSERT 无变化计入 skipped）
         if now.saturating_sub(event.created_at) < SETTLE_WINDOW_SECONDS {
@@ -464,11 +558,14 @@ fn sync_single_host_usage_file(
             has_recent_grokbuild_proxy_activity(&conn, event.created_at)?
         };
         for (model, turn) in &event.per_model {
+            let request_id = format!("grok_session:{session_id}:{}:{model}", event.prompt_id);
             if takeover_active {
+                // 已由代理行记账：写永久收据，明细被 rollup 剪掉后重读不再补插
+                let conn = lock_conn!(db.conn);
+                record_grok_dedup_tombstone(&conn, &request_id)?;
                 result.skipped += 1;
                 continue;
             }
-            let request_id = format!("grok_session:{session_id}:{}:{model}", event.prompt_id);
             match insert_grok_session_entry(
                 db,
                 &request_id,
@@ -676,13 +773,6 @@ fn sync_single_grok_file(
             if turn.is_zero() {
                 continue;
             }
-            if takeover_active {
-                // 计入 skipped（对齐 gemini 指纹去重跳过的语义：未入账，代理
-                // 行权威）。勿改用 suspected_duplicates——codex 对它的语义相反
-                // （已入账待查），而 merge() 会把两义直接求和。
-                result.skipped += 1;
-                continue;
-            }
 
             // 幂等键锚定上游稳定 ID（prompt_id 是每轮唯一的 UUID），不含文件
             // 内序号：updates.jsonl 前缀被改写（如 rewind 截断）导致事件序号
@@ -702,6 +792,17 @@ fn sync_single_grok_file(
                 event.prompt_id.clone()
             };
             let request_id = format!("grok_session:{session_id}:{turn_key}:{model}");
+            if takeover_active {
+                // 计入 skipped（对齐 gemini 指纹去重跳过的语义：未入账，代理
+                // 行权威）。勿改用 suspected_duplicates——codex 对它的语义相反
+                // （已入账待查），而 merge() 会把两义直接求和。
+                // 写永久收据：明细被 rollup 剪掉后若文件重读（如游标丢失），
+                // 不得把这轮当新轮次补插。
+                let conn = lock_conn!(db.conn);
+                record_grok_dedup_tombstone(&conn, &request_id)?;
+                result.skipped += 1;
+                continue;
+            }
             match insert_grok_session_entry(
                 db,
                 &request_id,
@@ -865,6 +966,7 @@ fn parse_grok_usage_event_line(line: &str) -> Option<GrokUsageEvent> {
 
     Some(GrokUsageEvent {
         created_at,
+        created_at_ms: created_at.saturating_mul(1000),
         prompt_id,
         cost_is_partial: usage
             .get("costIsPartial")
@@ -916,7 +1018,10 @@ fn insert_grok_session_entry(
     session_id: &str,
     created_at: i64,
 ) -> Result<bool, AppError> {
-    let conn = lock_conn!(db.conn);
+    let mut conn = lock_conn!(db.conn);
+    let tx = conn
+        .transaction()
+        .map_err(|e| AppError::Database(format!("开启 Grok Build 会话日志事务失败: {e}")))?;
 
     let clamp = |v: u64| v.min(u32::MAX as u64) as u32;
     let usage = TokenUsage {
@@ -928,8 +1033,58 @@ fn insert_grok_session_entry(
         model: Some(model.to_string()),
         message_id: None,
     };
+    let latency_ms = turn.api_ms.min(i64::MAX as u64) as i64;
 
-    let pricing = find_model_pricing(&conn, model);
+    // 明细仍在（未到 rollup 剪枝）：只允许更新本导入器自己的行。同值重扫直接
+    // 早退；不同来源撞键绝不改写。顺带补写永久收据，供明细被剪掉后判重。
+    let existing: Option<(String, String, i64, i64, i64, i64)> = tx
+        .prepare_cached(
+            "SELECT COALESCE(data_source, 'proxy'), model, input_tokens, output_tokens,
+                    cache_read_tokens, latency_ms
+             FROM proxy_request_logs WHERE request_id = ?1",
+        )
+        .and_then(|mut stmt| {
+            stmt.query_row(rusqlite::params![request_id], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            })
+        })
+        .optional()
+        .map_err(|e| AppError::Database(format!("查询 Grok Build 会话日志失败: {e}")))?;
+    if let Some((existing_source, old_model, old_input, old_output, old_cached, old_latency)) =
+        existing
+    {
+        if existing_source != GROK_DATA_SOURCE {
+            return Ok(false);
+        }
+        record_grok_dedup_tombstone(&tx, request_id)?;
+        if old_model == model
+            && old_input == i64::from(usage.input_tokens)
+            && old_output == i64::from(usage.output_tokens)
+            && old_cached == i64::from(usage.cache_read_tokens)
+            && old_latency == latency_ms
+        {
+            tx.commit().map_err(|e| {
+                AppError::Database(format!("提交 Grok Build 会话日志事务失败: {e}"))
+            })?;
+            return Ok(false);
+        }
+    } else {
+        // 明细已被 rollup_and_prune 汇总删除：收据在就说明这轮早已入账（或按接管
+        // 守卫跳过/由代理行记账），不得补插，否则下次汇总再次累加。
+        if grok_dedup_receipt_exists(&tx, request_id)? {
+            return Ok(false);
+        }
+    }
+    record_grok_dedup_tombstone(&tx, request_id)?;
+
+    let pricing = find_model_pricing(&tx, model);
     let multiplier = Decimal::from(1);
     let reported = turn.reported_cost_usd();
     // 插入成功（changed）后才发，避免重扫时重复刷日志
@@ -1013,7 +1168,7 @@ fn insert_grok_session_entry(
     // 万一撞上非本导入器的行也绝不改写它。
     // input_token_semantics 显式写 TOTAL——xAI 口径 inputTokens 含 cache read，
     // 与代理路径的 grokbuild 行（logger）保持同一语义，勿依赖列默认值。
-    conn.execute(
+    tx.execute(
         "INSERT INTO proxy_request_logs (
             request_id, provider_id, app_type, model, request_model,
             input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
@@ -1054,16 +1209,16 @@ fn insert_grok_session_entry(
             cache_read_cost,
             cache_creation_cost,
             total_cost,
-            turn.api_ms.min(i64::MAX as u64) as i64, // latency_ms（本轮 API 时长）
+            latency_ms,
             Option::<i64>::None, // first_token_ms
             200i64,              // status_code
             Option::<String>::None, // error_message
             session_id,
-            Some("grok_session"), // provider_type
+            Some(GROK_DATA_SOURCE), // provider_type
             1i64,                // is_streaming
             "1.0",               // cost_multiplier
             created_at,
-            "grok_session",      // data_source
+            GROK_DATA_SOURCE,    // data_source
             INPUT_TOKEN_SEMANTICS_TOTAL,
             reasoning_effort,
         ],
@@ -1071,16 +1226,52 @@ fn insert_grok_session_entry(
     .map_err(|e| AppError::Database(format!("插入 Grok Build 会话日志失败: {e}")))?;
 
     // changes() > 0 表示新插入或已更新，== 0 表示值完全相同（无实际变更）
-    let changed = conn.changes() > 0;
+    let changed = tx.changes() > 0;
     if changed {
         if reported.is_none() {
-            Database::apply_session_peak_pricing(&conn, request_id, model, None, None)?;
+            Database::apply_session_peak_pricing(&tx, request_id, model, None, None)?;
         }
         if let Some(msg) = deferred_warn {
             log::warn!("[GROK-SYNC] {msg}");
         }
     }
+    tx.commit()
+        .map_err(|e| AppError::Database(format!("提交 Grok Build 会话日志事务失败: {e}")))?;
     Ok(changed)
+}
+
+/// 查询本轮次是否已有永久去重收据（`session_usage_dedup`）。
+fn grok_dedup_receipt_exists(
+    conn: &rusqlite::Connection,
+    request_id: &str,
+) -> Result<bool, AppError> {
+    conn.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM session_usage_dedup
+                       WHERE data_source = ?1 AND request_id = ?2)",
+    )
+    .and_then(|mut stmt| {
+        stmt.query_row(rusqlite::params![GROK_DATA_SOURCE, request_id], |row| {
+            row.get(0)
+        })
+    })
+    .map_err(|e| AppError::Database(format!("查询 Grok Build 会话去重收据失败: {e}")))
+}
+
+/// 写一条永久去重收据（幂等）。明细被 `rollup_and_prune` 删除后，收据是唯一能
+/// 证明该轮已入账（或已按接管守卫跳过）的依据。
+fn record_grok_dedup_tombstone(
+    conn: &rusqlite::Connection,
+    request_id: &str,
+) -> Result<(), AppError> {
+    conn.prepare_cached(
+        "INSERT OR IGNORE INTO session_usage_dedup (data_source, request_id, semantic_id, has_entry_id)
+         VALUES (?1, ?2, ?2, 1)",
+    )
+    .and_then(|mut stmt| {
+        stmt.execute(rusqlite::params![GROK_DATA_SOURCE, request_id])
+    })
+    .map_err(|e| AppError::Database(format!("记录 Grok Build 会话去重收据失败: {e}")))?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2633,6 +2824,432 @@ mod tests {
             1
         );
         assert_eq!(query_rows(&db)?.len(), 2);
+        Ok(())
+    }
+
+    fn rollup_grok_output(db: &Database) -> Result<(i64, i64), AppError> {
+        let conn = lock_conn!(db.conn);
+        conn.query_row(
+            "SELECT COALESCE(SUM(request_count), 0), COALESCE(SUM(output_tokens), 0)
+             FROM usage_daily_rollups WHERE app_type = 'grokbuild'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(Into::into)
+    }
+
+    fn grok_receipt_count(db: &Database) -> Result<i64, AppError> {
+        let conn = lock_conn!(db.conn);
+        conn.query_row(
+            "SELECT COUNT(*) FROM session_usage_dedup WHERE data_source = 'grok_session'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(Into::into)
+    }
+
+    fn force_rescan_host(db: &Database, path: &Path) -> Result<(), AppError> {
+        let conn = lock_conn!(db.conn);
+        conn.execute(
+            "UPDATE session_log_sync SET last_modified = 0 WHERE file_path = ?1",
+            rusqlite::params![path.to_string_lossy().as_ref()],
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_resume_after_rollup_does_not_recount_pruned_turns() -> Result<(), AppError> {
+        // 评审复现：40 天前一导入即入账并汇总剪掉明细；一个多月后同一会话续聊两轮，
+        // usage.json 整份重写带回旧轮。旧轮必须靠收据跳过，只计新轮。
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-rollup-resume";
+        let old_turn = unix_now() - 40 * 86400;
+        let first = host_usage_json(
+            session_id,
+            &[("t-old", old_turn, "grok-4.5-build", 100, 20, 0)],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &first);
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        assert_eq!(
+            sync_single_host_usage_file(&db, &path, &cursors)?.imported,
+            1
+        );
+        assert_eq!(db.rollup_and_prune(30)?, 1);
+        assert!(query_rows(&db)?.is_empty());
+
+        for (turn_id, output) in [("t-new-1", 15u64), ("t-new-2", 25u64)] {
+            let content = host_usage_json(
+                session_id,
+                &[
+                    ("t-old", old_turn, "grok-4.5-build", 100, 20, 0),
+                    (turn_id, old_turn + 3600, "grok-4.5-build", 200, output, 0),
+                ],
+            );
+            std::fs::write(&path, content).expect("rewrite");
+            let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+            let result = sync_single_host_usage_file(&db, &path, &cursors)?;
+            assert_eq!(result.imported, 1, "{turn_id}: 只计新轮");
+        }
+
+        assert_eq!(db.rollup_and_prune(30)?, 2);
+        let (reqs, out) = rollup_grok_output(&db)?;
+        assert_eq!((reqs, out), (3, 60), "旧轮不得重复汇总");
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_takeover_skipped_turn_is_not_reimported_after_prune() -> Result<(), AppError>
+    {
+        // 评审提到的第二面：接管守卫跳过的轮次（代理行已记账）不落明细，
+        // 若收据缺失，明细清理后重读文件会把这一轮补插一遍。
+        let db = Database::memory()?;
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    total_cost_usd, latency_ms, status_code, created_at, data_source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                rusqlite::params![
+                    "grok-proxy-old",
+                    "some-provider",
+                    "grokbuild",
+                    "grok-4.5",
+                    "grok-4.5",
+                    999,
+                    88,
+                    0,
+                    0,
+                    "0.01",
+                    100,
+                    200,
+                    OLD_EPOCH + 30,
+                    "proxy"
+                ],
+            )?;
+        }
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-guard-prune";
+        let content = host_usage_json(
+            session_id,
+            &[("t-guarded", OLD_EPOCH, "grok-4.5-build", 100, 10, 0)],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let result = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(result.skipped, 1);
+        assert!(query_rows(&db)?.is_empty());
+        assert_eq!(grok_receipt_count(&db)?, 1, "守卫跳过也写永久收据");
+
+        // 代理行与旧记录都超过 30 天被清掉；文件重写带回同一轮
+        assert!(db.rollup_and_prune(30)? >= 1);
+        let rewritten = host_usage_json(
+            session_id,
+            &[
+                ("t-guarded", OLD_EPOCH, "grok-4.5-build", 100, 10, 0),
+                ("t-new", OLD_EPOCH + 7200, "grok-4.5-build", 50, 5, 0),
+            ],
+        );
+        std::fs::write(&path, rewritten).expect("rewrite");
+        force_rescan_host(&db, &path)?;
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let result = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(result.imported, 1, "守卫跳过的旧轮不得补插，只计新轮");
+        let rows = query_rows(&db)?;
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].0.contains(":t-new:"));
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_imported_session_counts_only_turns_after_import() -> Result<(), AppError> {
+        // 2.0.21 实测：导入会话 meta.json.createdAtMs 是导入时刻，usage.json 只含导入后
+        // 的续聊轮次；grok-imported-created-at 文件内容是旧会话创建时间，不是截止。
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-imported-resumed";
+        let import_ms = OLD_EPOCH * 1000 + 500;
+        let content = host_usage_json(
+            session_id,
+            &[
+                ("t-before", OLD_EPOCH, "grok-4.5-build", 100, 10, 0),
+                ("t-after", OLD_EPOCH + 60, "grok-4.5-build", 200, 20, 0),
+            ],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        let session_dir = path.parent().unwrap();
+        std::fs::write(
+            session_dir.join("meta.json"),
+            format!(r#"{{"origin":"host-native","createdAtMs":{import_ms}}}"#),
+        )
+        .expect("meta");
+        // 标记文件内容故意写得比任何轮次都晚：不得拿它当截止
+        std::fs::write(
+            session_dir.join("grok-imported-created-at"),
+            "2026-12-25T00:00:00+00:00",
+        )
+        .expect("marker");
+
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let result = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(result.imported, 1, "导入后续聊的轮次必须计入");
+        assert_eq!(result.skipped, 1, "导入前的旧轮跳过");
+        let rows = query_rows(&db)?;
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].0.contains(":t-after:"));
+        assert_eq!(
+            grok_receipt_count(&db)?,
+            1,
+            "导入前的轮次不写收据（不算本轮次）"
+        );
+
+        // 再次续聊：旧轮依旧跳过，新轮入账
+        let resumed = host_usage_json(
+            session_id,
+            &[
+                ("t-before", OLD_EPOCH, "grok-4.5-build", 100, 10, 0),
+                ("t-after", OLD_EPOCH + 60, "grok-4.5-build", 200, 20, 0),
+                ("t-resumed", OLD_EPOCH + 120, "grok-4.5-build", 300, 30, 0),
+            ],
+        );
+        std::fs::write(&path, resumed).expect("rewrite");
+        force_rescan_host(&db, &path)?;
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let result = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(result.imported, 1, "重写文件只补新轮");
+        assert_eq!(query_rows(&db)?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_imported_session_without_created_at_is_skipped_whole() -> Result<(), AppError>
+    {
+        // 没有任何时间依据的导入副本：无法区分导入前/后轮次，保留旧行为整会话跳过。
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-imported-no-time";
+        let content = host_usage_json(
+            session_id,
+            &[("t1", OLD_EPOCH, "grok-4.5-build", 100, 10, 0)],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        std::fs::write(path.parent().unwrap().join("grok-imported-model"), b"{}").expect("marker");
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let result = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(result.imported, 0);
+        assert!(query_rows(&db)?.is_empty());
+        assert_eq!(grok_receipt_count(&db)?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_forked_session_counts_only_turns_after_fork() -> Result<(), AppError> {
+        // 2.0.21 实测：分叉会把源会话 usage.json 的所有轮次原样抄进分叉（turnId/endedAt
+        // 相同），分叉时刻之后的轮次才属于分叉自己。源会话与分叉都同步时父轮只算一次。
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let parent_id = "sess-host-parent";
+        let parent_content = host_usage_json(
+            parent_id,
+            &[("t-shared", OLD_EPOCH, "grok-4.5-build", 100, 10, 0)],
+        );
+        let parent_path = write_host_usage_file(temp.path(), parent_id, &parent_content);
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        assert_eq!(
+            sync_single_host_usage_file(&db, &parent_path, &cursors)?.imported,
+            1
+        );
+
+        let fork_id = "sess-host-fork";
+        let fork_ms = OLD_EPOCH * 1000 + 500;
+        let fork_content = host_usage_json(
+            fork_id,
+            &[
+                ("t-shared", OLD_EPOCH, "grok-4.5-build", 100, 10, 0),
+                ("t-fork-own", OLD_EPOCH + 120, "grok-4.5-build", 300, 30, 0),
+            ],
+        );
+        let fork_path = write_host_usage_file(temp.path(), fork_id, &fork_content);
+        let fork_dir = fork_path.parent().unwrap();
+        std::fs::write(
+            fork_dir.join("grok-fork-created-at"),
+            chrono::DateTime::from_timestamp_millis(fork_ms)
+                .expect("valid fork time")
+                .to_rfc3339(),
+        )
+        .expect("fork time");
+        std::fs::write(fork_dir.join("grok-fork"), parent_id).expect("fork mark");
+        std::fs::write(
+            fork_dir.join("meta.json"),
+            r#"{"origin":"migrated-from-renderer-cas","createdAtMs":0}"#,
+        )
+        .expect("meta");
+
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let result = sync_single_host_usage_file(&db, &fork_path, &cursors)?;
+        assert_eq!(result.imported, 1, "只计分叉后新轮");
+        assert_eq!(result.skipped, 1, "抄自源会话的旧轮跳过（不记收据）");
+        let rows = query_rows(&db)?;
+        assert_eq!(rows.len(), 2);
+        assert!(rows
+            .iter()
+            .any(|r| r.0.contains(":t-shared:") && r.0.contains(parent_id)));
+        assert!(rows
+            .iter()
+            .any(|r| r.0.contains(":t-fork-own:") && r.0.contains(fork_id)));
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_fork_without_timestamp_is_skipped_whole() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-fork-no-time";
+        let content = host_usage_json(
+            session_id,
+            &[("t1", OLD_EPOCH, "grok-4.5-build", 100, 10, 0)],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        std::fs::write(path.parent().unwrap().join("grok-fork"), "parent").expect("fork mark");
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let result = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(result.imported, 0);
+        assert!(query_rows(&db)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_fork_of_imported_session_uses_fork_time() -> Result<(), AppError> {
+        // 实测：分叉导入会话时子目录继承 grok-imported-model。截止应取分叉时刻
+        // （这里用回退的 meta.createdAtMs 验证），不能因导入标记整会话跳过。
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-fork-of-imported";
+        let fork_ms = OLD_EPOCH * 1000 + 500;
+        let content = host_usage_json(
+            session_id,
+            &[
+                ("t-before", OLD_EPOCH, "grok-4.5-build", 100, 10, 0),
+                ("t-own", OLD_EPOCH + 180, "grok-4.5-build", 400, 40, 0),
+            ],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        let dir = path.parent().unwrap();
+        std::fs::write(dir.join("grok-imported-model"), b"{}").expect("inherited marker");
+        std::fs::write(dir.join("grok-fork"), "parent").expect("fork mark");
+        std::fs::write(
+            dir.join("meta.json"),
+            format!(r#"{{"origin":"migrated-from-renderer-cas","createdAtMs":{fork_ms}}}"#),
+        )
+        .expect("meta");
+
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let result = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(result.imported, 1);
+        let rows = query_rows(&db)?;
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].0.contains(":t-own:"));
+        Ok(())
+    }
+
+    #[test]
+    fn host_usage_json_side_question_fork_is_gated() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let session_id = "sess-host-side-question";
+        let fork_ms = OLD_EPOCH * 1000 + 500;
+        let content = host_usage_json(
+            session_id,
+            &[
+                ("t-before", OLD_EPOCH, "grok-4.5-build", 100, 10, 0),
+                ("t-own", OLD_EPOCH + 30, "grok-4.5-build", 50, 5, 0),
+            ],
+        );
+        let path = write_host_usage_file(temp.path(), session_id, &content);
+        let dir = path.parent().unwrap();
+        std::fs::write(dir.join("grok-side-question"), b"").expect("side-question mark");
+        std::fs::write(
+            dir.join("meta.json"),
+            format!(r#"{{"createdAtMs":{fork_ms}}}"#),
+        )
+        .expect("meta");
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let result = sync_single_host_usage_file(&db, &path, &cursors)?;
+        assert_eq!(result.imported, 1);
+        assert!(query_rows(&db)?[0].0.contains(":t-own:"));
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_updates_import_is_protected_after_rollup() -> Result<(), AppError> {
+        // 1.x 导入器复用同一去重收据：明细汇总剪掉后，同一 updates.jsonl 换新路径/清游标
+        // 重读（如归档副本）也不得把已入账轮次再插一次。
+        let db = Database::memory()?;
+        let temp = tempdir().expect("tempdir");
+        let old_epoch = unix_now() - 40 * 86400;
+        let lines = vec![usage_event_line(
+            old_epoch,
+            "p-old",
+            &model_counters("grok-4.5-build", 100, 20, 0, 1),
+        )];
+        let path = write_session_file(temp.path(), "sess-legacy-rollup", &lines);
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        assert_eq!(sync_single_grok_file(&db, &path, &cursors)?.imported, 1);
+        assert_eq!(db.rollup_and_prune(30)?, 1);
+
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute("DELETE FROM session_log_sync", [])?;
+        }
+        let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
+        let again = sync_single_grok_file(&db, &path, &cursors)?;
+        assert_eq!(again.imported, 0, "已汇总轮次不得重新入账");
+        assert!(query_rows(&db)?.is_empty());
+        assert_eq!(grok_receipt_count(&db)?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn insert_grok_entry_never_overwrites_foreign_source() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let request_id = "grok_session:sess-x:collision:grok-4.5-build";
+        {
+            let conn = lock_conn!(db.conn);
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens, total_cost_usd, latency_ms, status_code,
+                    created_at, data_source
+                ) VALUES (?1, 'p', 'grokbuild', 'grok-4.5-build', 'grok-4.5-build',
+                          50, 5, '0.01', 10, 200, ?2, 'proxy')",
+                rusqlite::params![request_id, OLD_EPOCH],
+            )?;
+        }
+        let turn = GrokCounters {
+            input: 999,
+            output: 99,
+            ..Default::default()
+        };
+        assert!(!insert_grok_session_entry(
+            &db,
+            request_id,
+            &turn,
+            false,
+            "grok-4.5-build",
+            None,
+            "sess-x",
+            OLD_EPOCH,
+        )?);
+        let conn = lock_conn!(db.conn);
+        let (inp, source): (i64, String) = conn.query_row(
+            "SELECT input_tokens, data_source FROM proxy_request_logs WHERE request_id = ?1",
+            [request_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        assert_eq!(inp, 50);
+        assert_eq!(source, "proxy");
         Ok(())
     }
 }

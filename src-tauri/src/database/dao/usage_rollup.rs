@@ -180,6 +180,16 @@ impl Database {
             [cutoff],
         )
         .map_err(|e| AppError::Database(format!("Recording session dedup tombstones failed: {e}")))?;
+        // Grok Build 会话明细（尤其 1.x 导入器写入的存量行）同样要在剪枝前留下收据，
+        // 否则 2.0 usage.json 整份重读时会把已汇总的轮次当新轮次再插一次。
+        conn.execute(
+            "INSERT OR IGNORE INTO session_usage_dedup (data_source, request_id, semantic_id, has_entry_id)
+             SELECT 'grok_session', request_id, request_id, 1
+             FROM proxy_request_logs
+             WHERE created_at < ?1 AND data_source = 'grok_session'",
+            [cutoff],
+        )
+        .map_err(|e| AppError::Database(format!("Recording Grok session tombstones failed: {e}")))?;
 
         // INSERT uses the effective-log filter to exclude duplicate session rows.
         // DELETE intentionally prunes all old details so those duplicates are discarded.
@@ -524,6 +534,49 @@ mod tests {
             (total_cost - 5.0).abs() < 1e-6,
             "expected backfilled cost 5.0, got {total_cost}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_rollup_records_grok_session_dedup_tombstones() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let old_ts = chrono::Utc::now().timestamp() - 40 * 86400;
+        {
+            let conn = crate::database::lock_conn!(db.conn);
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    total_cost_usd, latency_ms, status_code, created_at, data_source
+                ) VALUES ('grok_session:sess:turn:grok-4.5-build', '_grok_session', 'grokbuild',
+                          'grok-4.5-build', 'grok-4.5-build', 100, 20, 0, 0, '0.01', 0, 200, ?1,
+                          'grok_session')",
+                [old_ts],
+            )?;
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, request_model,
+                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                    total_cost_usd, latency_ms, status_code, created_at, data_source
+                ) VALUES ('grok-recent', '_grok_session', 'grokbuild',
+                          'grok-4.5-build', 'grok-4.5-build', 100, 20, 0, 0, '0.01', 0, 200, ?1,
+                          'grok_session')",
+                [chrono::Utc::now().timestamp() - 86400],
+            )?;
+        }
+        assert_eq!(db.rollup_and_prune(30)?, 1);
+        let conn = crate::database::lock_conn!(db.conn);
+        let (pruned_receipt, recent_receipt): (i64, i64) = conn.query_row(
+            "SELECT
+                (SELECT COUNT(*) FROM session_usage_dedup
+                 WHERE data_source = 'grok_session' AND request_id = 'grok_session:sess:turn:grok-4.5-build'),
+                (SELECT COUNT(*) FROM session_usage_dedup
+                 WHERE data_source = 'grok_session' AND request_id = 'grok-recent')",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(pruned_receipt, 1);
+        assert_eq!(recent_receipt, 0);
         Ok(())
     }
 
