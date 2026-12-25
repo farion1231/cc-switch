@@ -911,19 +911,15 @@ export const PiPromptTemplates = forwardRef<
           return (
             <li
               key={template.slug}
-              onClick={(event) => {
-                const el = event.target as HTMLElement;
-                if (el.closest("button, a, input, label, [role='menu']")) {
-                  return;
-                }
-                setEditor({ mode: "edit", template });
-              }}
               className={cn(
-                "flex h-[60px] cursor-pointer items-center gap-3 pe-2 ps-4 transition-colors duration-150 hover:bg-subtle",
+                "flex h-[60px] items-center pe-2 transition-colors duration-150 hover:bg-subtle",
                 index > 0 && "border-t border-border",
               )}
             >
-              <div className="flex min-w-0 flex-1 flex-col">
+              <div
+                onClick={() => setEditor({ mode: "edit", template })}
+                className="flex h-[60px] min-w-0 flex-1 cursor-pointer flex-col justify-center pe-3 ps-4"
+              >
                 <div className="flex min-w-0 items-baseline gap-2">
                   <code className="whitespace-nowrap font-mono text-body font-medium text-fg-1">
                     /{template.slug}

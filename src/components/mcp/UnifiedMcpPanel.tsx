@@ -1010,13 +1010,15 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                         return (
                           <li
                             key={id}
-                            onClick={() => openEdit(id)}
                             className={cn(
-                              "flex h-14 cursor-pointer items-center pe-2 ps-4 transition-colors duration-150 hover:bg-subtle",
+                              "flex h-14 items-center pe-2 transition-colors duration-150 hover:bg-subtle",
                               index > 0 && "border-t border-border",
                             )}
                           >
-                            <div className="flex min-w-0 flex-1 flex-col pe-3">
+                            <div
+                              onClick={() => openEdit(id)}
+                              className="flex h-14 min-w-0 flex-1 cursor-pointer flex-col justify-center pe-3 ps-4"
+                            >
                               <div className="flex min-w-0 items-center gap-1.5">
                                 <span
                                   role="img"

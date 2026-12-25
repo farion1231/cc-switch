@@ -32,7 +32,7 @@ interface PromptListItemProps {
   deleteBlockedReason?: string;
 }
 
-/** 提示库的一行（高 60）：点行打开编辑抽屉，右边是启用 / 停用、编辑、⋯。 */
+/** 提示库的一行（高 60）：点左侧名称区打开编辑抽屉，右边是启用 / 停用、编辑、⋯。 */
 const PromptListItem: React.FC<PromptListItemProps> = ({
   id,
   prompt,
@@ -52,19 +52,18 @@ const PromptListItem: React.FC<PromptListItemProps> = ({
   return (
     <li
       data-testid={`prompt-row-${id}`}
-      onClick={(event) => {
-        if (disabled) return;
-        const target = event.target as HTMLElement;
-        if (target.closest("button, a, input, label, [role='menu']")) return;
-        onEdit(id);
-      }}
       className={cn(
-        "flex h-[60px] cursor-pointer items-center gap-3 pe-2 ps-4 transition-colors duration-150 hover:bg-subtle",
+        "flex h-[60px] items-center pe-2 transition-colors duration-150 hover:bg-subtle",
         !first && "border-t border-border",
         active && "bg-subtle",
       )}
     >
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div
+        onClick={() => {
+          if (!disabled) onEdit(id);
+        }}
+        className="flex h-[60px] min-w-0 flex-1 cursor-pointer flex-col justify-center pe-3 ps-4"
+      >
         <div className="flex min-w-0 items-center gap-1.5">
           <span
             title={prompt.name}
@@ -100,7 +99,7 @@ const PromptListItem: React.FC<PromptListItemProps> = ({
         {t(active ? "prompts.disable" : "prompts.enable")}
       </Button>
 
-      <div className="flex shrink-0 gap-1">
+      <div className="ms-3 flex shrink-0 gap-1">
         <HoverTip content={t("common.edit")}>
           <Button
             type="button"
