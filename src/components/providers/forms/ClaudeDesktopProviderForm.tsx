@@ -315,7 +315,6 @@ export function ClaudeDesktopProviderForm({
   const [disableAutoModeServer, setDisableAutoModeServer] = useState(
     initialData?.meta?.claudeDesktopDisableAutoModeServer === true,
   );
-  const [autoModeServerTouched, setAutoModeServerTouched] = useState(false);
   const [apiFormat, setApiFormat] = useState<ClaudeApiFormat>(
     initialData?.meta?.apiFormat ?? "anthropic",
   );
@@ -659,7 +658,6 @@ export function ClaudeDesktopProviderForm({
     setHeadersOverride("");
     setBodyOverride("");
     setDisableAutoModeServer(false);
-    setAutoModeServerTouched(false);
 
     if (value === "custom") {
       setActivePreset(null);
@@ -1101,7 +1099,11 @@ export function ClaudeDesktopProviderForm({
     };
 
     meta.claudeDesktopModelRoutes = routeMap;
-    if (autoModeServerTouched) {
+    // 未托管的选项恢复到初始状态时，不覆盖用户在 Desktop 中的手动设置。
+    if (
+      disableAutoModeServer !==
+      (meta.claudeDesktopDisableAutoModeServer === true)
+    ) {
       meta.claudeDesktopDisableAutoModeServer = disableAutoModeServer;
     }
     if (supportsRequestOverrides) {
@@ -1304,7 +1306,6 @@ export function ClaudeDesktopProviderForm({
                 checked={disableAutoModeServer}
                 onCheckedChange={(checked) => {
                   setDisableAutoModeServer(checked === true);
-                  setAutoModeServerTouched(true);
                 }}
               />
               <div className="space-y-1">

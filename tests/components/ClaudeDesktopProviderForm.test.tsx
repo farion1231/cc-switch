@@ -400,7 +400,10 @@ describe("ClaudeDesktopProviderForm", () => {
     expect(screen.queryByText("模型角色")).not.toBeInTheDocument();
   });
 
-  it("可以关闭 Claude Desktop 的 Auto Mode 服务端检查", async () => {
+  it.each([
+    ["可以关闭 Claude Desktop 的 Auto Mode 服务端检查", true],
+    ["勾选后再取消不应接管用户手动设置的服务端检查", undefined],
+  ] as const)("%s", async (_, expected) => {
     const onSubmit = vi.fn();
     renderForm(
       {
@@ -427,12 +430,16 @@ describe("ClaudeDesktopProviderForm", () => {
     expect(checkbox).not.toBeChecked();
     fireEvent.click(checkbox);
     expect(checkbox).toBeChecked();
+    if (expected === undefined) {
+      fireEvent.click(checkbox);
+      expect(checkbox).not.toBeChecked();
+    }
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     expect(
       onSubmit.mock.calls[0][0].meta.claudeDesktopDisableAutoModeServer,
-    ).toBe(true);
+    ).toBe(expected);
   });
 
   it("取消勾选后保存显式的重新启用标记", async () => {
