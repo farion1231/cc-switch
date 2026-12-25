@@ -43,8 +43,9 @@ const ENV_KEY_FIELDS: &[&str] = &["env_key", "env_key_instructions"];
 
 /// 链接 config 参数里的 Codex 配置文本。
 ///
-/// 两种写法：`{"auth": {...}, "config": "<toml 文本>"}`（和供应商行同形），或者整份就是
-/// `config.toml`（`configFormat=toml`，或 JSON 写的同一份内容）。只带 `auth` 的返回 `None`。
+/// 两种写法：`{"auth": {...}, "config": "<toml 文本>", "modelCatalog": {...}}`（和供应商行同形），
+/// 或者整份就是 `config.toml`（`configFormat=toml`，或 JSON 写的同一份内容）。只带 `auth` 或
+/// `modelCatalog` 的返回 `None`。
 pub(super) fn config_text(config: &serde_json::Value) -> Result<Option<String>, AppError> {
     if let Some(text) = config.get("config").and_then(serde_json::Value::as_str) {
         return Ok(Some(text.to_string()));
@@ -52,7 +53,11 @@ pub(super) fn config_text(config: &serde_json::Value) -> Result<Option<String>, 
     let Some(object) = config.as_object() else {
         return Ok(None);
     };
-    if object.is_empty() || object.contains_key("auth") || object.contains_key("config") {
+    if object.is_empty()
+        || object.contains_key("auth")
+        || object.contains_key("config")
+        || object.contains_key("modelCatalog")
+    {
         return Ok(None);
     }
     let value: toml::Value = serde_json::from_value(config.clone())
@@ -60,6 +65,263 @@ pub(super) fn config_text(config: &serde_json::Value) -> Result<Option<String>, 
     toml::to_string(&value)
         .map(Some)
         .map_err(|e| AppError::InvalidInput(format!("Invalid Codex config: {e}")))
+}
+
+const CODEX_REASONING_EFFORTS: &[&str] = &[
+    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+];
+const CODEX_INPUT_MODALITIES: &[&str] = &["text", "image", "audio"];
+
+fn single_line_str<'a>(value: &'a serde_json::Value, what: &str) -> Result<&'a str, AppError> {
+    let Some(text) = value.as_str() else {
+        return Err(AppError::InvalidInput(format!(
+            "Codex modelCatalog {what} must be a string"
+        )));
+    };
+    if text.chars().any(char::is_control) {
+        return Err(AppError::InvalidInput(format!(
+            "Codex modelCatalog {what} must not contain control characters"
+        )));
+    }
+    Ok(text)
+}
+
+/// 链接 JSON `config.modelCatalog` 里的模型目录，归一化成供应商行 `settings_config.modelCatalog`
+/// 的形状，并返回排在最前的默认模型。
+///
+/// 只导入展示名与模型能力声明（上下文窗口、模态、并行工具调用、思考等级），不收
+/// `baseInstructions` 这类未在确认框展示的系统提示词覆盖。`explicit_default`（URL 的 `model`
+/// 或内嵌 `config.toml` 的顶层 `model`）存在时排到第一行，和表单保存规则一致。
+pub(super) fn model_catalog(
+    raw: Option<&serde_json::Value>,
+    explicit_default: Option<&str>,
+) -> Result<Option<(String, serde_json::Value)>, AppError> {
+    let Some(raw) = raw.filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    let Some(catalog) = raw.as_object() else {
+        return Err(AppError::InvalidInput(
+            "Codex config/modelCatalog must be an object".to_string(),
+        ));
+    };
+    let Some(models) = catalog.get("models").and_then(serde_json::Value::as_array) else {
+        return Err(AppError::InvalidInput(
+            "Codex modelCatalog.models must be an array".to_string(),
+        ));
+    };
+
+    let explicit_default = match explicit_default.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(model) if model.chars().any(char::is_control) => {
+            return Err(AppError::InvalidInput(
+                "Codex model must not contain control characters".to_string(),
+            ));
+        }
+        other => other,
+    };
+
+    let mut seen = std::collections::HashSet::new();
+    let mut entries: Vec<serde_json::Value> = Vec::new();
+
+    for item in models {
+        let Some(obj) = item.as_object() else {
+            return Err(AppError::InvalidInput(
+                "Codex modelCatalog.models entries must be objects".to_string(),
+            ));
+        };
+        let Some(model_val) = obj.get("model") else {
+            return Err(AppError::InvalidInput(
+                "Codex modelCatalog entry is missing 'model'".to_string(),
+            ));
+        };
+        let model = single_line_str(model_val, "model")?.trim();
+        if model.is_empty() {
+            return Err(AppError::InvalidInput(
+                "Codex modelCatalog 'model' must not be empty".to_string(),
+            ));
+        }
+        if model.starts_with("ccs-") {
+            return Err(AppError::InvalidInput(format!(
+                "Codex modelCatalog model '{model}' uses reserved 'ccs-' prefix"
+            )));
+        }
+        if !seen.insert(model.to_string()) {
+            continue;
+        }
+
+        let mut row = serde_json::Map::new();
+        row.insert(
+            "model".to_string(),
+            serde_json::Value::String(model.to_string()),
+        );
+
+        if let Some(val) = obj
+            .get("displayName")
+            .or_else(|| obj.get("display_name"))
+            .filter(|v| !v.is_null())
+        {
+            let name = single_line_str(val, "displayName")?.trim();
+            if !name.is_empty() {
+                row.insert(
+                    "displayName".to_string(),
+                    serde_json::Value::String(name.to_string()),
+                );
+            }
+        }
+
+        if let Some(val) = obj
+            .get("contextWindow")
+            .or_else(|| obj.get("context_window"))
+            .filter(|v| !v.is_null())
+        {
+            let Some(window) = val.as_u64().filter(|w| *w > 0) else {
+                return Err(AppError::InvalidInput(format!(
+                    "Codex modelCatalog model '{model}': contextWindow must be a positive integer"
+                )));
+            };
+            row.insert("contextWindow".to_string(), serde_json::json!(window));
+        }
+
+        if let Some(val) = obj
+            .get("supportsParallelToolCalls")
+            .or_else(|| obj.get("supports_parallel_tool_calls"))
+            .filter(|v| !v.is_null())
+        {
+            let Some(flag) = val.as_bool() else {
+                return Err(AppError::InvalidInput(format!(
+                    "Codex modelCatalog model '{model}': supportsParallelToolCalls must be a boolean"
+                )));
+            };
+            row.insert(
+                "supportsParallelToolCalls".to_string(),
+                serde_json::Value::Bool(flag),
+            );
+        }
+
+        if let Some(val) = obj
+            .get("inputModalities")
+            .or_else(|| obj.get("input_modalities"))
+            .filter(|v| !v.is_null())
+        {
+            let Some(items) = val.as_array() else {
+                return Err(AppError::InvalidInput(format!(
+                    "Codex modelCatalog model '{model}': inputModalities must be an array"
+                )));
+            };
+            let mut parsed = Vec::new();
+            for modality in items {
+                let text = single_line_str(modality, "inputModalities")?.trim();
+                if !CODEX_INPUT_MODALITIES.contains(&text) {
+                    return Err(AppError::InvalidInput(format!(
+                        "Codex modelCatalog model '{model}': unsupported input modality '{text}'"
+                    )));
+                }
+                if !parsed.iter().any(|existing| existing == text) {
+                    parsed.push(text.to_string());
+                }
+            }
+            if parsed.is_empty() {
+                return Err(AppError::InvalidInput(format!(
+                    "Codex modelCatalog model '{model}': inputModalities must not be empty"
+                )));
+            }
+            row.insert("inputModalities".to_string(), serde_json::json!(parsed));
+        }
+
+        let mut canonical_levels: Option<Vec<String>> = None;
+        if let Some(val) = obj
+            .get("reasoningLevels")
+            .or_else(|| obj.get("reasoning_levels"))
+            .filter(|v| !v.is_null())
+        {
+            let Some(items) = val.as_array() else {
+                return Err(AppError::InvalidInput(format!(
+                    "Codex modelCatalog model '{model}': reasoningLevels must be an array"
+                )));
+            };
+            let mut declared = Vec::new();
+            for item in items {
+                let level = single_line_str(item, "reasoningLevels")?.trim();
+                if !CODEX_REASONING_EFFORTS.contains(&level) {
+                    return Err(AppError::InvalidInput(format!(
+                        "Codex modelCatalog model '{model}': unsupported reasoning level '{level}'"
+                    )));
+                }
+                declared.push(level);
+            }
+            let ordered: Vec<String> = CODEX_REASONING_EFFORTS
+                .iter()
+                .filter(|effort| declared.contains(effort))
+                .map(|effort| (*effort).to_string())
+                .collect();
+            if ordered.is_empty() {
+                return Err(AppError::InvalidInput(format!(
+                    "Codex modelCatalog model '{model}': reasoningLevels must not be empty"
+                )));
+            }
+            row.insert("reasoningLevels".to_string(), serde_json::json!(ordered));
+            canonical_levels = Some(ordered);
+        }
+
+        if let Some(val) = obj
+            .get("defaultReasoningLevel")
+            .or_else(|| obj.get("default_reasoning_level"))
+            .filter(|v| !v.is_null())
+        {
+            let level = single_line_str(val, "defaultReasoningLevel")?.trim();
+            if !level.is_empty() {
+                if !CODEX_REASONING_EFFORTS.contains(&level) {
+                    return Err(AppError::InvalidInput(format!(
+                        "Codex modelCatalog model '{model}': unsupported defaultReasoningLevel '{level}'"
+                    )));
+                }
+                if let Some(levels) = &canonical_levels {
+                    if !levels.iter().any(|item| item == level) {
+                        return Err(AppError::InvalidInput(format!(
+                            "Codex modelCatalog model '{model}': defaultReasoningLevel '{level}' is not in reasoningLevels"
+                        )));
+                    }
+                }
+                row.insert(
+                    "defaultReasoningLevel".to_string(),
+                    serde_json::Value::String(level.to_string()),
+                );
+            }
+        }
+
+        entries.push(serde_json::Value::Object(row));
+    }
+
+    if let Some(default_id) = explicit_default {
+        if default_id.starts_with("ccs-") {
+            return Err(AppError::InvalidInput(format!(
+                "Codex model '{default_id}' uses reserved 'ccs-' prefix"
+            )));
+        }
+        match entries.iter().position(|entry| {
+            entry.get("model").and_then(serde_json::Value::as_str) == Some(default_id)
+        }) {
+            Some(0) => {}
+            Some(index) => {
+                let first = entries.remove(index);
+                entries.insert(0, first);
+            }
+            None if !entries.is_empty() => {
+                entries.insert(0, serde_json::json!({ "model": default_id }));
+            }
+            None => {}
+        }
+    }
+
+    let Some(first) = entries
+        .first()
+        .and_then(|entry| entry.get("model"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+    else {
+        return Ok(None);
+    };
+
+    Ok(Some((first, serde_json::json!({ "models": entries }))))
 }
 
 /// 链接里的 Codex 配置，已按白名单过滤。
