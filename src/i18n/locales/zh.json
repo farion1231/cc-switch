@@ -2637,6 +2637,18 @@
     "totalTokens": "新生成 Token (Input+Output)",
     "cacheTokens": "缓存 Token",
     "realTotal": "真实消耗 Tokens",
+    "codexCycle": {
+      "title": "{{label}} · 本周期用量",
+      "open": "查看 {{login}} 的{{label}}周期用量",
+      "account": "该账号 · 路由",
+      "app": "本机 Codex",
+      "accountHint": "仅含本机明确绑定此账号的路由明细，跨应用合计。直连和升级前的请求无法归属。",
+      "appHint": "包含本机 Codex 的所有账号、直连和第三方供应商，仅用于对照。",
+      "reset": "下次重置 {{time}}",
+      "unavailable": "当前周期尚未开始或重置时间已失效。",
+      "empty": "本周期暂无符合条件的请求。",
+      "estimate": "API 估算费用"
+    },
     "realTotalHint": "Input + Output + 缓存写入 + 缓存命中",
     "freshInput": "新增输入",
     "cacheHitRate": "缓存命中率",

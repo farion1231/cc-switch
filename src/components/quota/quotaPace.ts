@@ -212,6 +212,20 @@ export function computeQuotaPace({
   };
 }
 
+/** 额度进度和周期用量共用同一个窗口，接口给出的精确时长优先。 */
+export function quotaWindowMs(
+  line: Pick<
+    QuotaLine,
+    "key" | "tierName" | "paceWindow" | "paceDisabled" | "resetsAt"
+  >,
+  resetMs: number,
+): number | null {
+  if (line.paceDisabled || line.paceWindow === "unknown") return null;
+  return typeof line.paceWindow === "object" && line.paceWindow !== null
+    ? line.paceWindow.seconds * 1000
+    : tierWindowMs(line.tierName ?? line.key, resetMs, line.resetsAt?.trim());
+}
+
 /** 从 QuotaLine 直接推算时间进度基准线 */
 export function quotaLinePace(
   line: Pick<
@@ -234,10 +248,7 @@ export function quotaLinePace(
   const now =
     typeof options === "number" ? options : (options.now ?? Date.now());
   const queriedAt = typeof options === "number" ? undefined : options.queriedAt;
-  const windowMs =
-    typeof line.paceWindow === "object" && line.paceWindow !== null
-      ? line.paceWindow.seconds * 1000
-      : tierWindowMs(line.tierName ?? line.key, resetMs, resetsAt);
+  const windowMs = quotaWindowMs(line, resetMs);
   return computeQuotaPace({
     left: line.left,
     resetsAt,

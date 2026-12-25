@@ -43,6 +43,20 @@ pub async fn get_usage_summary(
     .await
 }
 
+/// 按请求当时绑定的 ChatGPT 账号汇总本机路由明细。
+#[tauri::command]
+pub async fn get_codex_account_usage(
+    state: State<'_, AppState>,
+    account_id: String,
+    start_date: i64,
+    end_date: i64,
+) -> Result<UsageSummary, AppError> {
+    run_db_query(&state, move |db| {
+        db.get_codex_account_usage(&account_id, start_date, end_date)
+    })
+    .await
+}
+
 /// 获取单个会话的使用量汇总（会话阅读页头部）
 #[tauri::command]
 pub async fn get_session_usage_summary(

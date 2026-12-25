@@ -6,7 +6,7 @@ use super::peak_pricing::{self, PeakTier};
 use crate::app_config::AppType;
 use crate::database::{Database, PRICING_SOURCE_REQUEST, PRICING_SOURCE_RESPONSE};
 use crate::error::AppError;
-use crate::provider::BillingRates;
+use crate::provider::RequestBilling;
 use crate::services::sql_helpers::{INPUT_TOKEN_SEMANTICS_FRESH, INPUT_TOKEN_SEMANTICS_TOTAL};
 use crate::services::usage_stats::is_placeholder_pricing_model;
 use rusqlite::OptionalExtension;
@@ -77,6 +77,7 @@ impl UsageSemantic {
 /// 请求日志
 #[derive(Debug, Clone)]
 pub struct RequestLog {
+    pub codex_account_key: Option<[u8; 32]>,
     pub request_id: String,
     pub provider_id: String,
     pub app_type: String,
@@ -237,8 +238,8 @@ impl<'a> UsageLogger<'a> {
                 input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
                 latency_ms, first_token_ms, status_code, error_message, session_id,
                 provider_type, is_streaming, cost_multiplier, created_at, reasoning_effort,
-                pricing_tier
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
+                pricing_tier, codex_account_key
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)"
         );
         let affected_rows = conn
             .execute(
@@ -271,6 +272,7 @@ impl<'a> UsageLogger<'a> {
                     created_at,
                     self.reasoning_effort,
                     log.pricing_tier,
+                    log.codex_account_key.as_ref().map(|key| key.as_slice()),
                 ],
             )
             .map_err(|e| AppError::Database(format!("记录请求日志失败: {e}")))?;
@@ -356,6 +358,7 @@ impl<'a> UsageLogger<'a> {
             is_streaming,
             cost_multiplier: "1.0".to_string(),
             pricing_tier: None,
+            codex_account_key: None,
         };
 
         self.log_request(&log)
@@ -391,13 +394,13 @@ impl<'a> UsageLogger<'a> {
         }
     }
 
-    /// 计算并记录请求。`rates` 是供应商的计费倍率和峰谷时段，Codex Fast 加价在这里叠上。
+    /// 计算并记录请求。`billing` 包含请求时的账号归属、计费倍率和峰谷时段，Codex Fast 加价在这里叠上。
     #[allow(clippy::too_many_arguments)]
     pub fn log_with_calculation(
         &self,
         request_id: String,
         provider_id: String,
-        rates: impl Into<BillingRates>,
+        billing: impl Into<RequestBilling>,
         app_type: String,
         model: String,
         request_model: String,
@@ -410,16 +413,16 @@ impl<'a> UsageLogger<'a> {
         provider_type: Option<String>,
         is_streaming: bool,
     ) -> Result<(), AppError> {
-        let rates = rates.into();
+        let billing = billing.into();
         let multiplier = super::codex_pricing::proxy_multiplier(
             &app_type,
             &pricing_model,
             self.fast,
-            rates.multiplier,
+            billing.multiplier,
         );
         // 按开始时间分时段：日志在请求结束时才记
         let started_at = chrono::Utc::now().timestamp() - (latency_ms / 1000) as i64;
-        let peak_tier = peak_pricing::tier(rates.peak, &pricing_model, started_at);
+        let peak_tier = peak_pricing::tier(billing.peak, &pricing_model, started_at);
         let pricing_tier = super::codex_pricing::pricing_tier(
             &app_type,
             &pricing_model,
@@ -473,6 +476,7 @@ impl<'a> UsageLogger<'a> {
             is_streaming,
             cost_multiplier: multiplier.normalize().to_string(),
             pricing_tier,
+            codex_account_key: billing.codex_account_key,
         };
 
         self.log_request(&log)
@@ -483,6 +487,97 @@ impl<'a> UsageLogger<'a> {
 mod tests {
     use super::*;
     use rust_decimal::Decimal;
+
+    #[test]
+    fn codex_account_usage_follows_the_request_not_the_current_card() -> Result<(), AppError> {
+        use crate::provider::{
+            request_billing, AuthBinding, AuthBindingSource, Provider, ProviderMeta,
+        };
+        let db = Database::memory()?;
+        let logger = UsageLogger::new(&db);
+        let mut card = Provider::with_id(
+            "p".into(),
+            "Official".into(),
+            serde_json::json!({"auth": {}}),
+            None,
+        );
+        let bind = |card: &mut Provider, id: Option<&str>| {
+            card.meta = Some(ProviderMeta {
+                auth_binding: Some(AuthBinding {
+                    source: AuthBindingSource::ManagedAccount,
+                    auth_provider: Some("codex_oauth".into()),
+                    account_id: id.map(str::to_owned),
+                }),
+                ..Default::default()
+            });
+            request_billing(card)
+        };
+        let alice = bind(&mut card, Some("alice"));
+        let bob = bind(&mut card, Some("bob"));
+        let unbound = bind(&mut card, None);
+        assert!(unbound.codex_account_key.is_none());
+        let write = |id: &str, card_id: &str, billing| {
+            logger.log_with_calculation(
+                id.into(),
+                card_id.into(),
+                billing,
+                "codex".into(),
+                "gpt-5".into(),
+                "gpt-5".into(),
+                "gpt-5".into(),
+                TokenUsage {
+                    input_tokens: 100,
+                    output_tokens: 12,
+                    cache_read_tokens: 80,
+                    ..Default::default()
+                },
+                10,
+                None,
+                200,
+                None,
+                None,
+                true,
+            )
+        };
+        // Alice 的流在卡片改绑之后才结束。同一个请求重放时沿用原有去重规则。
+        write("a", "p", alice)?;
+        write("a", "p", alice)?;
+        write("b", "p", bob)?;
+        write("other-card", "p2", alice)?;
+        write("unknown", "p", unbound)?;
+        {
+            let conn = crate::database::lock_conn!(db.conn);
+            conn.execute_batch(
+                "UPDATE proxy_request_logs SET created_at = CASE request_id
+                   WHEN 'other-card' THEN 199 ELSE 100 END;
+                 INSERT INTO proxy_request_logs
+                   (request_id, provider_id, app_type, model, input_tokens, latency_ms, status_code, created_at, data_source)
+                   VALUES ('direct', '_codex_session', 'codex', 'gpt-5', 999, 0, 200, 110, 'codex_session');"
+            )?;
+        }
+        let summary = db.get_codex_account_usage("alice", 100, 199)?;
+        assert_eq!(summary.total_requests, 2);
+        assert_eq!(summary.total_input_tokens, 40);
+        assert_eq!(summary.total_cache_read_tokens, 160);
+        assert_eq!(summary.total_output_tokens, 24);
+        assert_eq!(summary.real_total_tokens, 224);
+        assert_eq!(
+            db.get_codex_account_usage("bob", 100, 199)?
+                .real_total_tokens,
+            112
+        );
+        assert_eq!(
+            db.get_codex_account_usage("alice", 101, 198)?
+                .total_requests,
+            0
+        );
+        assert_eq!(
+            db.get_codex_account_usage("other", 100, 199)?
+                .total_requests,
+            0
+        );
+        Ok(())
+    }
 
     #[test]
     fn peak_tier_follows_the_request_start_and_stacks_with_the_multiplier() -> Result<(), AppError>
@@ -516,7 +611,7 @@ mod tests {
             UsageLogger::new(&db).log_with_calculation(
                 id.into(),
                 "ds".into(),
-                crate::provider::billing_rates(provider),
+                crate::provider::request_billing(provider),
                 "claude".into(),
                 model.into(),
                 model.into(),
@@ -701,6 +796,7 @@ mod tests {
             is_streaming: true,
             cost_multiplier: "1".to_string(),
             pricing_tier: None,
+            codex_account_key: None,
         }
     }
 
@@ -1110,6 +1206,7 @@ mod tests {
             is_streaming: false,
             cost_multiplier: "1".to_string(),
             pricing_tier: None,
+            codex_account_key: None,
         };
 
         logger.log_request(&log)?;

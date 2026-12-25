@@ -29,6 +29,7 @@ import {
   subscriptionQuotaState,
 } from "@/components/settings/auth/AccountQuota";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { usageApi } from "@/lib/api/usage";
 import { usageKeys } from "@/lib/query/usage";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -867,5 +868,160 @@ describe("Live resetCreditsLine and tierBreakdown updates", () => {
 
     expect(screen.queryByText("重置")).not.toBeInTheDocument();
     expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads a bound account on demand and keeps all local Codex traffic separate", async () => {
+    const client = createTestQueryClient();
+    const quotaKey = ["codex_oauth", "quota", "acct-1"];
+    const reset = START_MS + HOUR_MS + 17_000;
+    client.setQueryData(
+      quotaKey,
+      makeQuota([
+        {
+          name: "five_hour",
+          utilization: 100,
+          resetsAt: iso(reset),
+          paceWindow: { seconds: 18_001 },
+        },
+      ]),
+    );
+    const totals = {
+      totalRequests: 3,
+      totalCost: "1.5",
+      totalInputTokens: 50,
+      totalOutputTokens: 13,
+      totalCacheReadTokens: 60,
+      totalCacheCreationTokens: 0,
+      realTotalTokens: 123,
+      cacheHitRate: 60 / 110,
+      successRate: 100,
+    };
+    const account = vi
+      .spyOn(usageApi, "getCodexAccountUsage")
+      .mockResolvedValue(totals);
+    const app = vi
+      .spyOn(usageApi, "getUsageSummary")
+      .mockResolvedValue({ ...totals, realTotalTokens: 987 });
+    renderWithI18n(
+      <QueryClientProvider client={client}>
+        <CodexOauthAccountQuota accountId="acct-1" login="alice" />
+      </QueryClientProvider>,
+    );
+    expect(account).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /alice.*5 小时/ }));
+    const dialog = within(screen.getByRole("dialog"));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(account).toHaveBeenCalledWith(
+      "acct-1",
+      reset / 1000 - 18_001,
+      START_MS / 1000,
+    );
+    expect(dialog.getByText("123")).toBeInTheDocument();
+    expect(dialog.getByText("60")).toBeInTheDocument();
+    expect(app).not.toHaveBeenCalled();
+
+    fireEvent.click(dialog.getByRole("button", { name: "本机 Codex" }));
+    expect(dialog.queryByText("123")).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(app).toHaveBeenCalledWith(
+      reset / 1000 - 18_001,
+      START_MS / 1000,
+      "codex",
+    );
+    expect(dialog.getByText("987")).toBeInTheDocument();
+
+    fireEvent.click(dialog.getByRole("button", { name: "该账号 · 路由" }));
+    const nextReset = START_MS + 4 * HOUR_MS;
+    client.setQueryData(
+      quotaKey,
+      makeQuota([
+        { name: "five_hour", utilization: 1, resetsAt: iso(nextReset) },
+      ]),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(20));
+    expect(account).toHaveBeenLastCalledWith(
+      "acct-1",
+      nextReset / 1000 - 18_000,
+      START_MS / 1000,
+    );
+    expect(dialog.queryByText("987")).not.toBeInTheDocument();
+  });
+
+  it("stops at the weekly reset and respects manual-only quota refresh", async () => {
+    const client = createTestQueryClient();
+    client.setQueryDefaults(["settings"], { staleTime: Infinity });
+    client.setQueryData(["settings"], { officialQuotaManualOnly: true });
+    const account = vi
+      .spyOn(usageApi, "getCodexAccountUsage")
+      .mockRejectedValue(new Error("db"));
+    const onRefresh = vi.fn();
+    const line = tierLine(
+      testI18n.t,
+      { name: "seven_day", utilization: 75, resetsAt: iso(START_MS + 20_000) },
+      "每周",
+    );
+    renderWithI18n(
+      <QueryClientProvider client={client}>
+        <AccountQuotaColumn
+          login="bob"
+          codexAccountId="acct-b"
+          state={{ kind: "rows", rows: [{ label: "每周", line }] }}
+          onRefresh={onRefresh}
+          loading={false}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /bob.*每周/ }));
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(account).toHaveBeenCalledWith(
+      "acct-b",
+      START_MS / 1000 + 20 - 7 * 86400,
+      START_MS / 1000,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("查询失败");
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(onRefresh).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "刷新" }),
+    );
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { resetsAt: null },
+    { resetsAt: "invalid" },
+    { resetsAt: iso(START_MS - 1) },
+    { resetsAt: iso(START_MS + 6 * HOUR_MS) },
+    { resetsAt: iso(START_MS + HOUR_MS), paceWindow: "unknown" as const },
+  ])("does not invent a cycle for %j", async (tier) => {
+    const client = createTestQueryClient();
+    const account = vi.spyOn(usageApi, "getCodexAccountUsage");
+    const onRefresh = vi.fn();
+    const line = tierLine(
+      testI18n.t,
+      { name: "five_hour", utilization: 10, ...tier },
+      "5 小时",
+    );
+    renderWithI18n(
+      <QueryClientProvider client={client}>
+        <AccountQuotaColumn
+          login="bob"
+          codexAccountId="acct-b"
+          state={{ kind: "rows", rows: [{ label: "5 小时", line }] }}
+          onRefresh={onRefresh}
+          loading={false}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /bob.*5 小时/ }));
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(
+      screen.getByText(zh.usage.codexCycle.unavailable),
+    ).toBeInTheDocument();
+    expect(account).not.toHaveBeenCalled();
+    expect(onRefresh).toHaveBeenCalledTimes(
+      tier.resetsAt === iso(START_MS - 1) ? 1 : 0,
+    );
   });
 });

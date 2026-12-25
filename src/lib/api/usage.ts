@@ -65,6 +65,13 @@ export const usageApi = {
     });
   },
 
+  getCodexAccountUsage: (
+    accountId: string,
+    startDate: number,
+    endDate: number,
+  ): Promise<UsageSummary> =>
+    invoke("get_codex_account_usage", { accountId, startDate, endDate }),
+
   getSessionUsageSummary: async (
     appType: string,
     sessionId: string,

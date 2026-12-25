@@ -2637,6 +2637,18 @@
     "totalTokens": "Neue Token (Eingabe+Ausgabe)",
     "cacheTokens": "Cache-Token",
     "realTotal": "Verarbeitete Token",
+    "codexCycle": {
+      "title": "{{label}} · Aktueller Verbrauch",
+      "open": "Verbrauch für {{login}} im Zeitraum {{label}} anzeigen",
+      "account": "Kontorouten",
+      "app": "Lokales Codex",
+      "accountHint": "Gezählt werden lokal weitergeleitete Anfragen aller Apps mit fester Kontozuordnung. Direkte und vor dem Update gestellte Anfragen sind nicht zuordenbar.",
+      "appHint": "Zum Vergleich werden alle lokalen Codex-Konten, direkten Sitzungen und Drittanbieter einbezogen.",
+      "reset": "Nächste Rücksetzung {{time}}",
+      "unavailable": "Der Zeitraum hat noch nicht begonnen oder die Rücksetzzeit ist ungültig.",
+      "empty": "Keine passenden Anfragen in diesem Zeitraum.",
+      "estimate": "Geschätzte API-Kosten"
+    },
     "realTotalHint": "Eingabe + Ausgabe + Cache-Schreiben + Cache-Lesen",
     "freshInput": "Neue Eingabe",
     "cacheHitRate": "Cache-Trefferquote",

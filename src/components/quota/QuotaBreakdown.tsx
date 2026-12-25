@@ -48,11 +48,62 @@ export function QuotaBreakdownRow({
 }) {
   const effectiveQueriedAt = breakdown.queriedAt ?? queriedAt;
   return (
+    <QuotaPopoverRow
+      line={line}
+      title={breakdown.title}
+      openLabel={breakdown.openLabel}
+      align={align}
+      className={className}
+      content={
+        <>
+          <BreakdownItems
+            items={breakdown.items}
+            queriedAt={effectiveQueriedAt}
+            liveNow={liveNow}
+          />
+          {breakdown.footer && (
+            <BreakdownItems
+              items={breakdown.footer}
+              queriedAt={effectiveQueriedAt}
+              liveNow={liveNow}
+              className="mt-2 border-t border-border pt-2"
+            />
+          )}
+        </>
+      }
+    >
+      {children}
+    </QuotaPopoverRow>
+  );
+}
+
+/** 弹层关闭时不挂载内容，避免为授权中心每一行都查一次数据库。 */
+export function QuotaPopoverRow({
+  line,
+  title,
+  openLabel,
+  hint,
+  className,
+  align = "start",
+  content,
+  children,
+}: {
+  line?: QuotaLine;
+  title: string;
+  openLabel: string;
+  hint?: string;
+  className?: string;
+  align?: "start" | "end";
+  content: ReactNode;
+  children: ReactNode;
+}) {
+  return (
     <Popover>
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={breakdown.openLabel}
+          aria-label={openLabel}
+          title={hint}
           // 卡片上别让点击冒到卡片
           onClick={(event) => event.stopPropagation()}
           className={cn(
@@ -66,30 +117,19 @@ export function QuotaBreakdownRow({
       <PopoverContent
         align={align}
         sideOffset={6}
-        aria-label={breakdown.title}
-        className="w-max min-w-[236px] max-w-[400px] rounded-panel border-border bg-surface p-3 shadow-v7-md"
+        collisionPadding={8}
+        aria-label={title}
+        className="max-h-[var(--radix-popover-content-available-height)] w-max min-w-[236px] max-w-[400px] overflow-y-auto rounded-panel border-border bg-surface p-3 shadow-v7-md"
       >
         <div className="mb-2 flex items-baseline justify-between gap-3 text-caption">
-          <span className="font-medium text-fg-1">{breakdown.title}</span>
+          <span className="font-medium text-fg-1">{title}</span>
           {line && (
             <span className="whitespace-nowrap tabular-nums text-fg-2">
               {line.value ?? line.text}
             </span>
           )}
         </div>
-        <BreakdownItems
-          items={breakdown.items}
-          queriedAt={effectiveQueriedAt}
-          liveNow={liveNow}
-        />
-        {breakdown.footer && (
-          <BreakdownItems
-            items={breakdown.footer}
-            queriedAt={effectiveQueriedAt}
-            liveNow={liveNow}
-            className="mt-2 border-t border-border pt-2"
-          />
-        )}
+        {content}
       </PopoverContent>
     </Popover>
   );

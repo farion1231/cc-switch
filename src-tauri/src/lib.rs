@@ -1909,6 +1909,7 @@ pub fn run() {
             // Usage statistics
             commands::get_usage_summary,
             commands::get_session_usage_summary,
+            commands::get_codex_account_usage,
             commands::get_usage_summary_by_app,
             commands::get_usage_trends,
             commands::get_usage_first_date,

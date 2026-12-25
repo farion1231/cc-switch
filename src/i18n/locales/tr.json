@@ -2550,6 +2550,18 @@
     "totalTokens": "Yeni Tokenlar (Giriş+Çıkış)",
     "cacheTokens": "Önbellek Belirteçleri",
     "realTotal": "İşlenen Tokenlar",
+    "codexCycle": {
+      "title": "{{label}} · Bu dönem",
+      "open": "{{login}} için {{label}} kullanımını göster",
+      "account": "Hesap rotaları",
+      "app": "Yerel Codex",
+      "accountHint": "Yalnızca bu hesaba açıkça bağlı, yerel olarak yönlendirilen istekler tüm uygulamalarda toplanır. Doğrudan ve güncelleme öncesi istekler hesaba atanamaz.",
+      "appHint": "Karşılaştırma için tüm yerel Codex hesaplarını, doğrudan oturumları ve üçüncü taraf sağlayıcıları içerir.",
+      "reset": "Sonraki sıfırlama {{time}}",
+      "unavailable": "Dönem henüz başlamadı veya sıfırlama zamanı geçersiz.",
+      "empty": "Bu dönemde eşleşen istek yok.",
+      "estimate": "Tahmini API maliyeti"
+    },
     "realTotalHint": "Giriş + Çıkış + Önbelleğe Yazma + Önbelle Okuma",
     "freshInput": "Önbelleksiz girdi",
     "cacheHitRate": "Önbellek İsabet Oranı",

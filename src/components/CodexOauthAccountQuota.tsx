@@ -39,6 +39,7 @@ const CodexOauthAccountQuota: React.FC<CodexOauthAccountQuotaProps> = ({
   return (
     <AccountQuotaColumn
       login={login}
+      codexAccountId={accountId}
       state={subscriptionQuotaState(t, quota, loading, i18n.language, display)}
       queriedAt={quota?.queriedAt ?? null}
       loading={loading}

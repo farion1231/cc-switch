@@ -2637,6 +2637,18 @@
     "totalTokens": "새 토큰(입력+출력)",
     "cacheTokens": "캐시 토큰",
     "realTotal": "처리된 토큰",
+    "codexCycle": {
+      "title": "{{label}} · 현재 주기 사용량",
+      "open": "{{login}}의 {{label}} 주기 사용량 보기",
+      "account": "계정 라우팅",
+      "app": "로컬 Codex",
+      "accountHint": "모든 앱에서 이 계정에 명시적으로 연결된 로컬 라우팅 요청만 집계합니다. 직접 연결 및 업데이트 이전 요청은 계정을 확인할 수 없습니다.",
+      "appHint": "비교용으로 로컬 Codex의 모든 계정, 직접 연결 및 외부 공급자를 포함합니다.",
+      "reset": "다음 초기화 {{time}}",
+      "unavailable": "주기가 아직 시작되지 않았거나 초기화 시간이 유효하지 않습니다.",
+      "empty": "이 주기에 해당하는 요청이 없습니다.",
+      "estimate": "예상 API 비용"
+    },
     "realTotalHint": "입력 + 출력 + 캐시 쓰기 + 캐시 적중",
     "freshInput": "새로운 입력",
     "cacheHitRate": "캐시 적중률",

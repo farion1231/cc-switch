@@ -28,24 +28,48 @@ pub(crate) fn billing_multiplier(provider: &Provider) -> rust_decimal::Decimal {
         .unwrap_or(rust_decimal::Decimal::ONE)
 }
 
-/// 这个供应商的请求怎么计价。请求发出时取一份：之后改了、删了供应商，不影响已经发出的。
+/// 计价和账号归属都取自实际接到请求的供应商快照。之后改绑、删卡不影响已发出的请求。
 #[derive(Debug, Clone, Copy)]
-pub struct BillingRates {
+pub struct RequestBilling {
+    pub(crate) codex_account_key: Option<[u8; 32]>,
     pub(crate) multiplier: rust_decimal::Decimal,
     pub(crate) peak: Option<crate::proxy::usage::peak_pricing::Schedule>,
 }
 
-impl From<rust_decimal::Decimal> for BillingRates {
+impl From<rust_decimal::Decimal> for RequestBilling {
     fn from(multiplier: rust_decimal::Decimal) -> Self {
         Self {
+            codex_account_key: None,
             multiplier,
             peak: None,
         }
     }
 }
 
-pub(crate) fn billing_rates(provider: &Provider) -> BillingRates {
-    BillingRates {
+/// 只用本地账号标识做关联，日志里不复制登录名、工作区或凭据。
+pub(crate) fn codex_usage_key(account_id: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::new()
+        .chain_update(b"codex_oauth\0")
+        .chain_update(account_id)
+        .finalize()
+        .into()
+}
+
+pub(crate) fn request_billing(provider: &Provider) -> RequestBilling {
+    // 未绑定的卡可能跟随默认账号。不能用写日志或查统计时的默认账号补猜。
+    let codex_account_key = provider
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.managed_account_id_for("codex_oauth"))
+        .filter(|id| !id.trim().is_empty())
+        .filter(|_| {
+            provider.is_codex_oauth()
+                || crate::proxy::providers::is_codex_official_provider(provider)
+        })
+        .map(|id| codex_usage_key(&id));
+    RequestBilling {
+        codex_account_key,
         multiplier: billing_multiplier(provider),
         peak: crate::proxy::usage::peak_pricing::schedule_of(
             &provider.settings_config,

@@ -2637,6 +2637,18 @@
     "totalTokens": "New Tokens (Input+Output)",
     "cacheTokens": "Cache Tokens",
     "realTotal": "Tokens Processed",
+    "codexCycle": {
+      "title": "{{label}} · Current usage",
+      "open": "View {{label}} usage for {{login}}",
+      "account": "Account routes",
+      "app": "Local Codex",
+      "accountHint": "Counts local requests routed across apps with an explicit account binding. Direct and pre-upgrade requests cannot be attributed.",
+      "appHint": "For comparison only. Includes all local Codex accounts, direct sessions and third-party providers.",
+      "reset": "Next reset {{time}}",
+      "unavailable": "This window has not started or its reset time is no longer valid.",
+      "empty": "No matching requests in this window.",
+      "estimate": "Estimated API cost"
+    },
     "realTotalHint": "Input + Output + Cache Write + Cache Read",
     "freshInput": "Fresh Input",
     "cacheHitRate": "Cache Hit Rate",

@@ -262,6 +262,7 @@ impl Database {
             pricing_model TEXT,
             reasoning_effort TEXT,
             pricing_tier TEXT,
+            codex_account_key BLOB,
             input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
             cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
             input_token_semantics INTEGER NOT NULL DEFAULT 0,
@@ -390,6 +391,13 @@ impl Database {
         Self::add_column_if_missing(conn, "proxy_request_logs", "reasoning_effort", "TEXT")?;
         // Codex 的 Fast / 长上下文加价标签，同样只补可空列
         Self::add_column_if_missing(conn, "proxy_request_logs", "pricing_tier", "TEXT")?;
+        // 旧日志不含请求时的账号，保留 NULL。只索引有明确归属的路由请求。
+        Self::add_column_if_missing(conn, "proxy_request_logs", "codex_account_key", "BLOB")?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_request_logs_codex_account_time
+             ON proxy_request_logs(codex_account_key, created_at) WHERE codex_account_key IS NOT NULL",
+            [],
+        )?;
         Self::add_column_if_missing(
             conn,
             "session_log_sync",
@@ -5597,6 +5605,29 @@ mod tests {
         let read = db.get_all_installed_skills()?;
         assert!(!read["s"].apps.agy);
         assert!(read["s"].apps.gemini);
+        Ok(())
+    }
+
+    #[test]
+    fn existing_requests_stay_unattributed_on_upgrade() -> Result<(), AppError> {
+        let conn = Connection::open_in_memory()?;
+        Database::create_tables_on_conn(&conn)?;
+        conn.execute_batch(
+            "DROP INDEX idx_request_logs_codex_account_time;
+             ALTER TABLE proxy_request_logs DROP COLUMN codex_account_key;
+             INSERT INTO proxy_request_logs
+             (request_id, provider_id, app_type, model, latency_ms, status_code, created_at)
+             VALUES ('existing', 'p', 'codex', 'gpt-5', 1, 200, 1);",
+        )?;
+        for _ in 0..2 {
+            Database::create_tables_on_conn(&conn)?;
+        }
+        let key: Option<Vec<u8>> = conn.query_row(
+            "SELECT codex_account_key FROM proxy_request_logs WHERE request_id = 'existing'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert!(key.is_none());
         Ok(())
     }
 

@@ -18,7 +18,9 @@ import { useShowQuotaPace } from "@/components/quota/useQuotaPaceDisplay";
 import {
   QuotaBreakdownChevron,
   QuotaBreakdownRow,
+  QuotaPopoverRow,
 } from "@/components/quota/QuotaBreakdown";
+import { CodexWindowUsage } from "@/components/usage/CodexWindowUsage";
 import { QuotaMeter } from "@/components/quota/QuotaMeter";
 import {
   formatQuotaPaceHint,
@@ -83,6 +85,7 @@ interface AccountQuotaColumnProps {
   /** 账号名，拼进刷新按钮的无障碍名字 */
   login: string;
   state: AccountQuotaState;
+  codexAccountId?: string;
   queriedAt?: number | null;
   loading: boolean;
   onRefresh: () => void;
@@ -105,6 +108,7 @@ interface AccountQuotaColumnProps {
 export function AccountQuotaColumn({
   login,
   state,
+  codexAccountId,
   queriedAt,
   loading,
   onRefresh,
@@ -159,6 +163,47 @@ export function AccountQuotaColumn({
             const rowTitle = [lineHint(t, line, now), paceHint]
               .filter(Boolean)
               .join(" · ");
+            const cycleAccount =
+              line.tierName && !line.breakdown ? codexAccountId : undefined;
+            const cells = (
+              <>
+                <QuotaRowCells
+                  label={label}
+                  line={line}
+                  pace={pace}
+                  trailing={
+                    line.breakdown || cycleAccount ? (
+                      <QuotaBreakdownChevron />
+                    ) : undefined
+                  }
+                />
+                {resetCell(line)}
+              </>
+            );
+            if (cycleAccount) {
+              return (
+                <QuotaPopoverRow
+                  key={line.key}
+                  line={line}
+                  title={t("usage.codexCycle.title", { label })}
+                  openLabel={t("usage.codexCycle.open", { label, login })}
+                  hint={rowTitle}
+                  className={ROW_CLASS}
+                  align="end"
+                  content={
+                    <CodexWindowUsage
+                      key={cycleAccount}
+                      accountId={cycleAccount}
+                      line={line}
+                      onRefresh={onRefresh}
+                      loading={loading}
+                    />
+                  }
+                >
+                  {cells}
+                </QuotaPopoverRow>
+              );
+            }
             return line.breakdown ? (
               <QuotaBreakdownRow
                 key={line.key}
@@ -168,18 +213,11 @@ export function AccountQuotaColumn({
                 liveNow={liveNow}
                 className={ROW_CLASS}
               >
-                <QuotaRowCells
-                  label={label}
-                  line={line}
-                  pace={pace}
-                  trailing={<QuotaBreakdownChevron />}
-                />
-                {resetCell(line)}
+                {cells}
               </QuotaBreakdownRow>
             ) : (
               <div key={line.key} title={rowTitle} className={ROW_CLASS}>
-                <QuotaRowCells label={label} line={line} pace={pace} />
-                {resetCell(line)}
+                {cells}
               </div>
             );
           })}
@@ -314,9 +352,10 @@ function QuotaRowCells({
       {/* 按内容放宽，列内各行一起撑到最长的档名（最宽 112，更长的截断，悬停看全名）；下限保住短档名不被长说明挤成省略号 */}
       <span
         title={label}
-        className="min-w-[3.5em] flex-auto truncate whitespace-nowrap text-fg-2"
+        className="flex min-w-[3.5em] flex-auto items-center gap-0.5 whitespace-nowrap text-fg-2"
       >
-        {label}
+        <span className="truncate">{label}</span>
+        {!line.caption && trailing}
       </span>
       {/* 说明文字至少和条一样宽，舒适模式字大了放不下「12月2日到期」时往左借空间；超过上限后由内层截断 */}
       {line.caption ? (

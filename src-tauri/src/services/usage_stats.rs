@@ -1382,10 +1382,36 @@ impl Database {
         app_type: &str,
         session_id: &str,
     ) -> Result<UsageSummary, AppError> {
-        let conn = lock_conn!(self.conn);
-        let fresh_input = fresh_input_sql("l");
         let app_type_expr = folded_app_type_sql("l.app_type");
         let data_source = data_source_expr("l");
+        self.detail_usage_summary(
+            &format!("l.session_id = ?1 AND {app_type_expr} = ?2 AND {data_source} <> 'proxy'"),
+            params![session_id, app_type],
+        )
+    }
+
+    /// 同一 ChatGPT 账号可绑定多张卡。只统计带请求时归属的本机明细，不能从日汇总、
+    /// 直连会话或现在的供应商绑定反推。和用量页一样，起止时间均包含在内（秒）。
+    pub fn get_codex_account_usage(
+        &self,
+        account_id: &str,
+        start_date: i64,
+        end_date: i64,
+    ) -> Result<UsageSummary, AppError> {
+        let key = crate::provider::codex_usage_key(account_id);
+        self.detail_usage_summary(
+            "l.codex_account_key = ?1 AND l.created_at BETWEEN ?2 AND ?3 AND l.data_source = 'proxy'",
+            params![key.as_slice(), start_date, end_date],
+        )
+    }
+
+    fn detail_usage_summary(
+        &self,
+        predicate: &str,
+        values: impl rusqlite::Params,
+    ) -> Result<UsageSummary, AppError> {
+        let conn = lock_conn!(self.conn);
+        let fresh_input = fresh_input_sql("l");
         let sql = format!(
             "SELECT
                 COUNT(*),
@@ -1396,16 +1422,9 @@ impl Database {
                 COALESCE(SUM(l.cache_read_tokens), 0),
                 COALESCE(SUM(CASE WHEN l.status_code >= 200 AND l.status_code < 300 THEN 1 ELSE 0 END), 0)
              FROM proxy_request_logs l
-             WHERE l.session_id = ?1 AND {app_type_expr} = ?2 AND {data_source} <> 'proxy'"
+             WHERE {predicate}"
         );
-
-        let result = conn.query_row(
-            &sql,
-            rusqlite::params![session_id, app_type],
-            usage_summary_from_row,
-        )?;
-
-        Ok(result)
+        Ok(conn.query_row(&sql, values, usage_summary_from_row)?)
     }
 
     /// 按 app_type 维度拆分的使用量汇总，用于 Dashboard 的分应用展示条。

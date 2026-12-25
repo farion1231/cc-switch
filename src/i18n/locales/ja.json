@@ -2637,6 +2637,18 @@
     "totalTokens": "新規トークン (Input+Output)",
     "cacheTokens": "キャッシュトークン",
     "realTotal": "実消費トークン",
+    "codexCycle": {
+      "title": "{{label}} · 今期の使用量",
+      "open": "{{login}} の{{label}}の使用量を表示",
+      "account": "このアカウントの経路",
+      "app": "ローカルの Codex",
+      "accountHint": "このアカウントを明示的に指定したローカルルーティングのリクエストをアプリ横断で集計します。直接接続や更新前の記録は除外します。",
+      "appHint": "比較用に、ローカルの Codex の全アカウント、直接接続、外部プロバイダーを含めます。",
+      "reset": "次回リセット {{time}}",
+      "unavailable": "期間がまだ始まっていないか、リセット時刻が無効です。",
+      "empty": "この期間に該当するリクエストはありません。",
+      "estimate": "API の推定費用"
+    },
     "realTotalHint": "Input + Output + キャッシュ書込 + キャッシュ命中",
     "freshInput": "新規入力",
     "cacheHitRate": "キャッシュヒット率",

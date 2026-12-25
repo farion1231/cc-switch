@@ -1210,7 +1210,11 @@ pub(crate) async fn query_codex_usage(
                         window.reset_at.and_then(unix_ts_to_iso)
                     },
                     used_value_usd: None,
-                    pace_window: Default::default(),
+                    // 档名会按整小时/天取整，周期统计保留接口返回的原始秒数。
+                    pace_window: match window.limit_window_seconds {
+                        Some(seconds) if seconds > 0 => PaceWindow::Seconds(seconds as u64),
+                        _ => PaceWindow::Unknown,
+                    },
                     max_value_usd: None,
                 });
             }

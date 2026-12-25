@@ -2637,6 +2637,18 @@
     "totalTokens": "新產生 Token (Input+Output)",
     "cacheTokens": "快取 Token",
     "realTotal": "真實消耗 Tokens",
+    "codexCycle": {
+      "title": "{{label}} · 本週期用量",
+      "open": "查看 {{login}} 的{{label}}週期用量",
+      "account": "此帳號 · 路由",
+      "app": "本機 Codex",
+      "accountHint": "只計入本機明確綁定此帳號的路由明細，跨應用程式合計。直連和升級前的請求無法歸屬。",
+      "appHint": "包含本機 Codex 的所有帳號、直連和第三方供應商，僅供對照。",
+      "reset": "下次重設 {{time}}",
+      "unavailable": "目前週期尚未開始或重設時間已失效。",
+      "empty": "本週期尚無符合條件的請求。",
+      "estimate": "API 預估費用"
+    },
     "realTotalHint": "Input + Output + 快取建立 + 快取命中",
     "freshInput": "新增輸入",
     "cacheHitRate": "快取命中率",
