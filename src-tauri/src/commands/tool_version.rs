@@ -201,6 +201,7 @@ pub(super) async fn get_single_tool_version_impl(
                     &tool,
                     &launcher,
                     &real,
+                    nvm_windows_active_version_dir().as_deref(),
                     &build_tool_search_paths(&tool),
                 ) {
                     let real = std::fs::canonicalize(&target).ok()?;

@@ -3271,7 +3271,13 @@ fn nvm_windows_proxy_resolves_to_its_single_install() {
 
     // The only install belongs to a Node version that is not in use.
     assert_eq!(
-        nvm_windows_proxy_target("opencode", &proxy, &proxy, std::slice::from_ref(&shim)),
+        nvm_windows_proxy_target(
+            "opencode",
+            &proxy,
+            &proxy,
+            None,
+            std::slice::from_ref(&shim)
+        ),
         None
     );
 
@@ -3280,6 +3286,7 @@ fn nvm_windows_proxy_resolves_to_its_single_install() {
         "opencode",
         proxy.clone(),
         proxy.clone(),
+        None,
         &search_paths,
         &mut path_default,
     );
@@ -3289,7 +3296,7 @@ fn nvm_windows_proxy_resolves_to_its_single_install() {
 
     // Another tool installed only in some other place keeps its proxy.
     assert_eq!(
-        nvm_windows_proxy_target("codex", &proxy, &proxy, &search_paths),
+        nvm_windows_proxy_target("codex", &proxy, &proxy, None, &search_paths),
         None
     );
 
@@ -3303,6 +3310,7 @@ fn nvm_windows_proxy_resolves_to_its_single_install() {
         "opencode",
         proxy.clone(),
         proxy.clone(),
+        None,
         &search_paths,
         &mut path_default,
     );
@@ -3313,18 +3321,92 @@ fn nvm_windows_proxy_resolves_to_its_single_install() {
     // A real binary that merely sits next to an nvm root is not a proxy.
     std::fs::write(&proxy, b"real opencode").expect("real binary");
     assert_eq!(
-        nvm_windows_proxy_target("opencode", &proxy, &proxy, &search_paths),
+        nvm_windows_proxy_target("opencode", &proxy, &proxy, None, &search_paths),
         None
     );
     std::fs::write(&proxy, b"nvm proxy").expect("proxy copy");
     let launcher = shim.join("opencode.cmd");
     std::fs::write(&launcher, b"nvm proxy").expect("non-exe copy");
     assert_eq!(
-        nvm_windows_proxy_target("opencode", &launcher, &launcher, &search_paths),
+        nvm_windows_proxy_target("opencode", &launcher, &launcher, None, &search_paths),
         None
     );
     assert_eq!(
-        nvm_windows_proxy_target("opencode", &proxy, &proxy, &search_paths),
+        nvm_windows_proxy_target("opencode", &proxy, &proxy, None, &search_paths),
         Some(npm)
     );
+}
+
+#[test]
+fn nvm_windows_proxy_resolves_to_the_active_version() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().canonicalize().expect("canonical tempdir");
+    let shim = root.join(".shim");
+    std::fs::create_dir_all(&shim).expect("shim dir");
+    std::fs::write(root.join("proxy.exe"), b"nvm proxy").expect("proxy");
+    let proxy = shim.join("codex.exe");
+    std::fs::write(&proxy, b"nvm proxy").expect("proxy copy");
+    // InstallRoot can be moved away from the nvm root.
+    let installs = root.join("elsewhere");
+    for version in ["v24.0.0", "v26.13.1"] {
+        let dir = installs.join(version);
+        std::fs::create_dir_all(&dir).expect("version dir");
+        let npm = tool_executable_candidates("codex", &dir).remove(0);
+        std::fs::write(npm, b"@echo off").expect("npm shim");
+    }
+    let search_paths = vec![shim.clone()];
+
+    // `npm prefix -g` found nothing and two versions have the tool: only the
+    // version nvm has enabled tells which one the proxy runs.
+    assert_eq!(
+        nvm_windows_proxy_target("codex", &proxy, &proxy, None, &search_paths),
+        None
+    );
+    let active = nvm_windows_version_dir(&installs, "24.0.0").expect("active version");
+    let expected = tool_executable_candidates("codex", &installs.join("v24.0.0")).remove(0);
+    let mut path_default = Some(proxy.clone());
+    let (path, real) = resolve_nvm_windows_proxy_install(
+        "codex",
+        proxy.clone(),
+        proxy.clone(),
+        Some(&active),
+        &search_paths,
+        &mut path_default,
+    );
+    assert_eq!(path, expected);
+    assert_eq!(real, expected);
+    assert_eq!(path_default, Some(expected));
+
+    // The enabled version does not have this tool: the proxy cannot run the copy
+    // another version has, even when that one is on the search paths.
+    let other = root.join("installs").join("v22.0.0");
+    std::fs::create_dir_all(&other).expect("other version");
+    let npm = tool_executable_candidates("claude", &other).remove(0);
+    std::fs::write(npm, b"@echo off").expect("npm shim");
+    let with_other = vec![shim.clone(), other];
+    assert!(nvm_windows_proxy_target("claude", &proxy, &proxy, None, &with_other).is_some());
+    assert_eq!(
+        nvm_windows_proxy_target("claude", &proxy, &proxy, Some(&active), &with_other),
+        None
+    );
+    // A real binary is never replaced, whatever version is enabled.
+    let native = shim.join("codex-native.exe");
+    std::fs::write(&native, b"real codex").expect("real binary");
+    assert_eq!(
+        nvm_windows_proxy_target("codex", &native, &native, Some(&active), &search_paths),
+        None
+    );
+
+    assert_eq!(
+        nvm_windows_version_dir(&installs, " v26.13.1 "),
+        Some(installs.join("v26.13.1"))
+    );
+    for version in ["", "lts", "22.0.0", r"24.0.0\..\v26.13.1", "../elsewhere"] {
+        assert_eq!(nvm_windows_version_dir(&installs, version), None);
+    }
+    // Relative roots (an unexpanded variable) must not follow the working directory.
+    std::fs::create_dir_all("target/nvm-10995/v1.0.0").expect("relative dir");
+    let relative = nvm_windows_version_dir(Path::new("target/nvm-10995"), "1.0.0");
+    std::fs::remove_dir_all("target/nvm-10995").expect("remove relative dir");
+    assert_eq!(relative, None);
 }
