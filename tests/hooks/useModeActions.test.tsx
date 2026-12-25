@@ -137,6 +137,61 @@ describe("useModeActions", () => {
     client.clear();
   });
 
+  it("keeps the Codex history split hint when returning to direct with a different provider", async () => {
+    server.use(
+      http.post("http://tauri.local/set_proxy_takeover_for_app", () =>
+        HttpResponse.json(null),
+      ),
+      http.post("http://tauri.local/switch_provider", () =>
+        HttpResponse.json({
+          warnings: [],
+          codexHistorySplit: {
+            previousBucket: "openai",
+            currentBucket: "custom",
+            lockedThreads: 3,
+          },
+        }),
+      ),
+      http.post("http://tauri.local/get_desktop_app_status", () =>
+        HttpResponse.json({ supported: true, installed: true, running: true }),
+      ),
+    );
+
+    const client = createTestQueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useModeActions("codex"), { wrapper });
+
+    await act(async () => {
+      await result.current.exitToDirect({
+        directProviderId: "official",
+        useProviderId: "third-party",
+        providerName: "Third party",
+      });
+    });
+
+    const hint = { description: expect.stringContaining("3"), duration: 8000 };
+    expect(toast.success).toHaveBeenNthCalledWith(
+      1,
+      expect.any(String),
+      expect.objectContaining(hint),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenNthCalledWith(
+        2,
+        expect.any(String),
+        expect.objectContaining({
+          ...hint,
+          action: expect.objectContaining({
+            label: "appPage.desktopApp.restartApp",
+          }),
+        }),
+      ),
+    );
+    client.clear();
+  });
+
   it("attaches desktop restart action and hint when Codex enters route mode", async () => {
     server.use(
       http.post("http://tauri.local/set_proxy_takeover_for_app", () =>

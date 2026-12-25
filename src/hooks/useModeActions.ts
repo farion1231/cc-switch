@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
 import type { AppId } from "@/lib/api";
 import { appHas } from "@/config/appSpecs";
+import { codexHistorySplitToastExtras } from "@/utils/codexHistorySplitHint";
 import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import { providersApi } from "@/lib/api/providers";
 import { proxyApi } from "@/lib/api/proxy";
@@ -105,9 +106,10 @@ export function useModeActions(app: AppId) {
       setPending(true);
       try {
         await proxyApi.setProxyTakeoverForApp(app, false);
-        if (useProviderId && useProviderId !== directProviderId) {
-          await providersApi.switch(useProviderId, app);
-        }
+        const switchResult =
+          useProviderId && useProviderId !== directProviderId
+            ? await providersApi.switch(useProviderId, app)
+            : undefined;
         await refresh();
         if (app === "claude") {
           await invalidateClaudeOfficialLoginCaches(queryClient);
@@ -118,17 +120,23 @@ export function useModeActions(app: AppId) {
         ]
           .filter(Boolean)
           .join("");
+        const options = {
+          closeButton: true,
+          ...(switchResult?.codexHistorySplit
+            ? codexHistorySplitToastExtras(switchResult.codexHistorySplit, t)
+            : {}),
+        };
         if (appHas(app, "desktopApp") && appHas(app, "restartToApply")) {
           showDesktopRestartableToast({
             app,
             message: exitMessage,
             t,
-            options: { closeButton: true },
+            options,
             queryClient,
             requireRunning: false,
           });
         } else {
-          toast.success(exitMessage, { closeButton: true });
+          toast.success(exitMessage, options);
         }
       } catch (error) {
         await refresh();
