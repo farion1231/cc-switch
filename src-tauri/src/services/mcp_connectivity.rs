@@ -13,20 +13,20 @@ use crate::sync_utils::MutexExt;
 use futures::{future::AbortHandle, future::Abortable, stream, StreamExt};
 use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use rmcp::{
-    model::{ClientInfo, Implementation},
+    model::{ClientConfig, Implementation},
     transport::{
         async_rw::AsyncRwTransport,
         common::client_side_sse::{BoxedSseResponse, NeverRetry},
-        sse_client::{SseClient, SseClientConfig, SseTransportError},
         streamable_http_client::{
             StreamableHttpClient, StreamableHttpClientTransportConfig, StreamableHttpError,
             StreamableHttpPostResponse,
         },
-        SseClientTransport, StreamableHttpClientTransport, Transport,
+        StreamableHttpClientTransport, Transport,
     },
     RoleClient, ServiceExt,
 };
 use serde::{Deserialize, Serialize};
+use std::pin::Pin;
 use std::sync::LazyLock;
 use tokio::process::Command;
 
@@ -222,30 +222,16 @@ async fn connect(
                 url,
             )?;
             if transport == "sse" {
-                let transport = SseClientTransport::start_with_client(
-                    SameOriginSseClient {
-                        client,
-                        origin: url.parse()?,
-                        unauthorized,
-                    },
-                    SseClientConfig {
-                        sse_endpoint: url.into(),
-                        retry_policy: Arc::new(NeverRetry),
-                        ..Default::default()
-                    },
-                )
-                .await?;
-                handshake(transport).await
+                legacy_sse_handshake(client, url, unauthorized).await
             } else {
+                let mut config = StreamableHttpClientTransportConfig::with_uri(url);
+                config.retry_config = Arc::new(NeverRetry::default());
                 let transport = StreamableHttpClientTransport::with_client(
                     UnauthorizedAwareClient {
                         client,
                         unauthorized,
                     },
-                    StreamableHttpClientTransportConfig {
-                        retry_config: Arc::new(NeverRetry),
-                        ..StreamableHttpClientTransportConfig::with_uri(url)
-                    },
+                    config,
                 );
                 handshake(transport).await
             }
@@ -283,14 +269,10 @@ impl Drop for ProbeProcess {
 async fn handshake<T: Transport<RoleClient> + 'static>(
     transport: T,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let client = ClientInfo {
-        client_info: Implementation {
-            name: "cc-switch-connectivity".into(),
-            version: env!("CARGO_PKG_VERSION").into(),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let client = ClientConfig::new(
+        Default::default(),
+        Implementation::new("cc-switch-connectivity", env!("CARGO_PKG_VERSION")),
+    );
     // serve performs initialize + notifications/initialized. No tools are called.
     let service = client.serve(transport).await?;
     // A drop guard also closes the transport if the page leaves or we time out.
@@ -335,10 +317,18 @@ impl StreamableHttpClient for UnauthorizedAwareClient {
         message: rmcp::model::ClientJsonRpcMessage,
         session_id: Option<Arc<str>>,
         auth_header: Option<String>,
+        custom_headers: HashMap<http::HeaderName, http::HeaderValue>,
     ) -> Result<StreamableHttpPostResponse, StreamableHttpError<Self::Error>> {
         self.note(
-            StreamableHttpClient::post_message(&self.client, uri, message, session_id, auth_header)
-                .await,
+            StreamableHttpClient::post_message(
+                &self.client,
+                uri,
+                message,
+                session_id,
+                auth_header,
+                custom_headers,
+            )
+            .await,
         )
     }
 
@@ -347,16 +337,25 @@ impl StreamableHttpClient for UnauthorizedAwareClient {
         uri: Arc<str>,
         session_id: Arc<str>,
         auth_header: Option<String>,
+        custom_headers: HashMap<http::HeaderName, http::HeaderValue>,
     ) -> Result<(), StreamableHttpError<Self::Error>> {
-        StreamableHttpClient::delete_session(&self.client, uri, session_id, auth_header).await
+        StreamableHttpClient::delete_session(
+            &self.client,
+            uri,
+            session_id,
+            auth_header,
+            custom_headers,
+        )
+        .await
     }
 
     async fn get_stream(
         &self,
         uri: Arc<str>,
-        session_id: Arc<str>,
+        session_id: Option<Arc<str>>,
         last_event_id: Option<String>,
         auth_header: Option<String>,
+        custom_headers: HashMap<http::HeaderName, http::HeaderValue>,
     ) -> Result<BoxedSseResponse, StreamableHttpError<Self::Error>> {
         self.note(
             StreamableHttpClient::get_stream(
@@ -365,60 +364,192 @@ impl StreamableHttpClient for UnauthorizedAwareClient {
                 session_id,
                 last_event_id,
                 auth_header,
+                custom_headers,
             )
             .await,
         )
     }
 }
 
-/// A legacy SSE endpoint must not forward configured credentials to another host.
-#[derive(Clone)]
-struct SameOriginSseClient {
-    client: reqwest::Client,
-    origin: http::Uri,
-    unauthorized: Arc<AtomicBool>,
+type ConnectivityError = Box<dyn std::error::Error + Send + Sync>;
+
+#[derive(Debug)]
+struct SseEvent {
+    event: Option<String>,
+    data: String,
 }
 
-impl SameOriginSseClient {
-    fn note<T>(
-        &self,
-        result: Result<T, SseTransportError<reqwest::Error>>,
-    ) -> Result<T, SseTransportError<reqwest::Error>> {
-        if let Err(SseTransportError::Client(error)) = &result {
-            if is_unauthorized(error) {
-                self.unauthorized.store(true, Ordering::Relaxed);
+#[derive(Default)]
+struct SseEventParser {
+    buffer: Vec<u8>,
+    event: Option<String>,
+    data: Vec<String>,
+}
+
+impl SseEventParser {
+    fn feed(&mut self, bytes: &[u8]) {
+        self.buffer.extend_from_slice(bytes);
+    }
+
+    fn next_event(&mut self) -> Result<Option<SseEvent>, std::str::Utf8Error> {
+        loop {
+            let Some(line_end) = self.buffer.iter().position(|byte| *byte == b'\n') else {
+                return Ok(None);
+            };
+            let mut line: Vec<u8> = self.buffer.drain(..=line_end).collect();
+            line.pop();
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            if line.is_empty() {
+                if self.event.is_none() && self.data.is_empty() {
+                    continue;
+                }
+                return Ok(Some(SseEvent {
+                    event: self.event.take(),
+                    data: std::mem::take(&mut self.data).join("\n"),
+                }));
+            }
+            if line[0] == b':' {
+                continue;
+            }
+            let line = std::str::from_utf8(&line)?;
+            let (field, value) = line.split_once(':').unwrap_or((line, ""));
+            let value = value.strip_prefix(' ').unwrap_or(value);
+            match field {
+                "event" => self.event = Some(value.to_string()),
+                "data" => self.data.push(value.to_string()),
+                _ => {}
             }
         }
-        result
     }
 }
 
-impl SseClient for SameOriginSseClient {
-    type Error = reqwest::Error;
-
-    async fn post_message(
-        &self,
-        uri: http::Uri,
-        message: rmcp::model::ClientJsonRpcMessage,
-        auth_token: Option<String>,
-    ) -> Result<(), SseTransportError<Self::Error>> {
-        if uri.scheme() != self.origin.scheme() || uri.authority() != self.origin.authority() {
-            return Err(SseTransportError::Io(std::io::Error::new(
-                std::io::ErrorKind::PermissionDenied,
-                "Cross-origin MCP message endpoint",
-            )));
+async fn next_sse_event<S>(
+    mut stream: Pin<&mut S>,
+    parser: &mut SseEventParser,
+) -> Result<SseEvent, ConnectivityError>
+where
+    S: futures::Stream<Item = Result<bytes::Bytes, reqwest::Error>>,
+{
+    loop {
+        if let Some(event) = parser.next_event()? {
+            return Ok(event);
         }
-        self.note(SseClient::post_message(&self.client, uri, message, auth_token).await)
+        let chunk = stream
+            .next()
+            .await
+            .ok_or("MCP SSE stream closed before handshake completed")??;
+        parser.feed(&chunk);
+    }
+}
+
+fn note_response_status(response: &reqwest::Response, unauthorized: &AtomicBool) {
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        unauthorized.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Minimal legacy HTTP+SSE handshake retained after rmcp 3 removed its SSE transport.
+///
+/// The endpoint event may point at a different origin. Validate it against the original
+/// URL before issuing any POST so configured credentials never leave their origin.
+async fn legacy_sse_handshake(
+    client: reqwest::Client,
+    url: &str,
+    unauthorized: Arc<AtomicBool>,
+) -> Result<(), ConnectivityError> {
+    use reqwest::header::ACCEPT;
+
+    let base_url = reqwest::Url::parse(url)?;
+    let response = client
+        .get(base_url.clone())
+        .header(ACCEPT, "text/event-stream")
+        .send()
+        .await?;
+    note_response_status(&response, &unauthorized);
+    if !response.status().is_success() {
+        return Err(format!("MCP SSE endpoint returned HTTP {}", response.status()).into());
     }
 
-    async fn get_stream(
-        &self,
-        uri: http::Uri,
-        last_event_id: Option<String>,
-        auth_token: Option<String>,
-    ) -> Result<BoxedSseResponse, SseTransportError<Self::Error>> {
-        self.note(SseClient::get_stream(&self.client, uri, last_event_id, auth_token).await)
+    let mut stream = Box::pin(response.bytes_stream());
+    let mut parser = SseEventParser::default();
+    let endpoint = loop {
+        let event = next_sse_event(stream.as_mut(), &mut parser).await?;
+        if event.event.as_deref() == Some("endpoint") {
+            break base_url.join(event.data.trim())?;
+        }
+    };
+    if endpoint.origin() != base_url.origin() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Cross-origin MCP message endpoint",
+        )
+        .into());
     }
+
+    let initialize = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {
+                "name": "cc-switch-connectivity",
+                "version": env!("CARGO_PKG_VERSION"),
+            }
+        }
+    });
+    let response = client
+        .post(endpoint.clone())
+        .header(ACCEPT, "application/json, text/event-stream")
+        .json(&initialize)
+        .send()
+        .await?;
+    note_response_status(&response, &unauthorized);
+    if !response.status().is_success() {
+        return Err(format!("MCP SSE initialize returned HTTP {}", response.status()).into());
+    }
+    let _ = response.bytes().await?;
+
+    let initialize_response = loop {
+        let event = next_sse_event(stream.as_mut(), &mut parser).await?;
+        if event.event.as_deref().unwrap_or("message") != "message" {
+            continue;
+        }
+        let value: serde_json::Value = serde_json::from_str(&event.data)?;
+        if value.get("id") == Some(&serde_json::json!(1)) {
+            break value;
+        }
+    };
+    if initialize_response.get("error").is_some() || initialize_response.get("result").is_none() {
+        return Err("MCP SSE initialize did not return a result".into());
+    }
+
+    let notification = serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized",
+        "params": {}
+    });
+    let response = client
+        .post(endpoint)
+        .header(ACCEPT, "application/json, text/event-stream")
+        .json(&notification)
+        .send()
+        .await?;
+    note_response_status(&response, &unauthorized);
+    if !response.status().is_success() {
+        return Err(format!(
+            "MCP SSE initialized notification returned HTTP {}",
+            response.status()
+        )
+        .into());
+    }
+    // Consume the tiny accepted response so the request is complete before dropping the stream.
+    let response = response.error_for_status()?;
+    let _ = response.bytes().await?;
+    Ok(())
 }
 
 #[cfg(windows)]

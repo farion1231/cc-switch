@@ -39,7 +39,7 @@ tauri = { version = "2.8.2", features = ["tray-icon", "protocol-asset", "image-p
 tauri-plugin-log = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-process = "2"
-tauri-plugin-updater = "2"
+tauri-plugin-updater = "2.14.1"
 tauri-plugin-dialog = "2"
 tauri-plugin-store = "2"
 tauri-plugin-deep-link = "2"
@@ -48,7 +48,7 @@ dirs = "5.0"
 dunce = "1"
 toml = "0.8"
 toml_edit = "0.22"
-reqwest = { version = "0.12", features = ["rustls-tls", "json", "stream", "socks"] }
+reqwest = { version = "0.13", features = ["form", "json", "query", "stream", "socks"] }
 arboard = "3.6"
 flate2 = "1"
 brotli = "7"
@@ -56,7 +56,7 @@ zstd = "0.13"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "net", "process"] }
 futures = "0.3"
 # Keep legacy SSE support alongside Streamable HTTP; newer SDKs removed SSE.
-rmcp = { version = "0.8.5", features = ["client", "transport-async-rw", "transport-sse-client-reqwest", "transport-streamable-http-client-reqwest"] }
+rmcp = { version = "3.16", features = ["client", "transport-async-rw", "transport-streamable-http-client-reqwest"] }
 process-wrap = { version = "10.0.2", features = ["tokio1"] }
 async-stream = "0.3"
 bytes = "1.5"
@@ -111,8 +111,8 @@ libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 winreg = "0.52"
-webview2-com = "0.38"
-windows = "0.61"
+webview2-com = "0.39"
+windows = "0.62"
 windows-sys = { version = "0.61", features = [
     "Wdk_System_Threading",
     "Win32_Foundation",
