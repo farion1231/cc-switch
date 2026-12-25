@@ -90,6 +90,7 @@ import {
 import { Sidebar } from "@/components/shell/Sidebar";
 import { useUpdate } from "@/contexts/UpdateContext";
 import { AutoUpdatePrompt } from "@/components/AutoUpdatePrompt";
+import type { PromptScope } from "@/components/prompts/PromptPageFrame";
 import { NewLayoutDialog } from "@/components/shell/NewLayoutDialog";
 import {
   AppPageHeader,
@@ -254,7 +255,7 @@ function App() {
   const settingsReturnViewRef = useRef<View>("providers");
   const [openclawConfigTab, setOpenclawConfigTab] =
     useState<OpenClawConfigTab>("env");
-  const [promptsApp, setPromptsApp] = useState<AppId>(() =>
+  const [promptsApp, setPromptsApp] = useState<PromptScope>(() =>
     appHas(sharedFeatureApp, "prompts") ? sharedFeatureApp : "claude",
   );
   const [isAddOpen, setIsAddOpen] = useState(false);

@@ -11,10 +11,25 @@ export interface Prompt {
   updatedAt?: number;
 }
 
+export type SharedPromptPosition = "start" | "end";
+
+export interface SharedPrompt {
+  id: string;
+  name: string;
+  content: string;
+  position: SharedPromptPosition;
+  apps: AppId[];
+}
+
+export type SharedPromptIssue =
+  | { kind: "edited"; app: AppId; id: string; name: string }
+  | { kind: "damaged"; app: AppId };
+
 /** 提示词目标文件：path 是完整路径（复制用），displayPath 把主目录写成 ~（显示用）。 */
 export interface PromptFileLocation {
   path: string;
   displayPath: string;
+  size?: number | null;
 }
 
 export type PiPromptFileKind = "system_override" | "system_append";
@@ -54,6 +69,30 @@ export const promptsApi = {
 
   async getCurrentFileContent(app: AppId): Promise<string | null> {
     return await invoke("get_current_prompt_file_content", { app });
+  },
+
+  async getSharedPrompts(): Promise<SharedPrompt[]> {
+    return await invoke("get_shared_prompts");
+  },
+
+  async upsertSharedPrompt(prompt: SharedPrompt): Promise<void> {
+    await invoke("upsert_shared_prompt", { prompt });
+  },
+
+  async deleteSharedPrompt(id: string): Promise<void> {
+    await invoke("delete_shared_prompt", { id });
+  },
+
+  async getSharedPromptIssues(): Promise<SharedPromptIssue[]> {
+    return await invoke("get_shared_prompt_issues");
+  },
+
+  async keepSharedPromptEdit(app: AppId, id: string): Promise<void> {
+    await invoke("keep_shared_prompt_edit", { app, id });
+  },
+
+  async discardSharedPromptEdit(app: AppId, id: string): Promise<void> {
+    await invoke("discard_shared_prompt_edit", { app, id });
   },
 
   async getFileLocation(app: AppId): Promise<PromptFileLocation> {

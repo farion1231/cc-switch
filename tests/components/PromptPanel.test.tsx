@@ -218,6 +218,7 @@ describe("PromptPanel", () => {
     vi.spyOn(promptsApi, "getFileLocation").mockImplementation(async (app) => ({
       path: `/Users/me/.${app}/CLAUDE.md`,
       displayPath: `~/.${app}/CLAUDE.md`,
+      size: 38,
     }));
     vi.spyOn(promptsApi, "getPrompts").mockResolvedValue({});
     vi.spyOn(promptsApi, "upsertPrompt").mockResolvedValue(undefined);

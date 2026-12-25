@@ -14,27 +14,22 @@ import {
   filterPromptEntries,
 } from "./PromptLibrary";
 import { PromptCopyDialog } from "./PromptCopyDialog";
-import { PromptPageFrame } from "./PromptPageFrame";
+import { PromptPageFrame, type PromptScope } from "./PromptPageFrame";
+import { SharedPromptPanel } from "./SharedPromptPanel";
 import { toggleEffectText, usePromptPageCommon } from "./usePromptPageCommon";
-import {
-  copyText,
-  formatSize,
-  renderSegs,
-  showPromptToast,
-  utf8Bytes,
-} from "./promptUtils";
+import { copyText, renderSegs, showPromptToast } from "./promptUtils";
 
 export interface PromptPanelProps {
-  appId: AppId;
+  appId: PromptScope;
   /** 应用下拉里的应用（只列「应用」页里设为显示、且支持提示词的） */
   apps: AppId[];
-  onAppChange: (app: AppId) => void;
+  onAppChange: (app: PromptScope) => void;
   open?: boolean;
   onInteractionBlockedChange?: (blocked: boolean) => void;
   onNavigationBlockedChange?: (blocked: boolean) => void;
 }
 
-const StandardPromptPanel: React.FC<PromptPanelProps> = ({
+const StandardPromptPanel: React.FC<PromptPanelProps & { appId: AppId }> = ({
   open = true,
   appId,
   apps,
@@ -70,8 +65,16 @@ const StandardPromptPanel: React.FC<PromptPanelProps> = ({
   } = usePromptActions(appId, { notify: false });
   const reloadRef = React.useRef(reload);
   reloadRef.current = reload;
-  const { displayPath, location, fileName, invalidate, moreItems } =
-    usePromptPageCommon(appId);
+  const {
+    displayPath,
+    location,
+    fileName,
+    fileMeta,
+    sharedPrompts,
+    hasSharedText,
+    invalidate,
+    moreItems,
+  } = usePromptPageCommon(appId);
 
   const dialogOpen = copyingId !== null;
   const interactionBlocked =
@@ -258,10 +261,12 @@ const StandardPromptPanel: React.FC<PromptPanelProps> = ({
       const effect = toggleEffectText(t, app, enabled);
       if (!enabled) {
         showPromptToast(t, {
-          title: t("prompts.toast.disabled", {
-            name: target.name,
-            path: displayPath,
-          }),
+          title: t(
+            hasSharedText
+              ? "prompts.shared.disabledToast"
+              : "prompts.toast.disabled",
+            { name: target.name, path: displayPath },
+          ),
           description: effect || undefined,
           onUndo: async () => {
             await promptsApi.enablePrompt(app, id);
@@ -468,12 +473,6 @@ const StandardPromptPanel: React.FC<PromptPanelProps> = ({
         : duplicate
           ? t("prompts.importReason.duplicate", { name: duplicate[1].name })
           : undefined;
-  const fileMeta =
-    fileText === null
-      ? t("prompts.fileMissing")
-      : !fileText.trim()
-        ? t("prompts.fileEmpty")
-        : formatSize(utf8Bytes(fileText));
   const resultCount = filterPromptEntries(promptEntries, searchQuery).length;
   const isHermes = appId === "hermes";
 
@@ -558,6 +557,7 @@ const StandardPromptPanel: React.FC<PromptPanelProps> = ({
           appId={appId}
           editingId={editingId || undefined}
           initialData={editingId ? prompts[editingId] : undefined}
+          sharedPrompts={sharedPrompts}
           onSave={handleSave}
           onClose={handleCloseForm}
         />
@@ -580,8 +580,17 @@ const StandardPromptPanel: React.FC<PromptPanelProps> = ({
   );
 };
 
-const PromptPanel: React.FC<PromptPanelProps> = (props) => {
-  if (props.appId === "pi") {
+const PromptPanel: React.FC<PromptPanelProps> = ({ appId, ...props }) => {
+  if (appId === "shared") {
+    return (
+      <SharedPromptPanel
+        apps={props.apps}
+        onAppChange={props.onAppChange}
+        onNavigationBlockedChange={props.onNavigationBlockedChange}
+      />
+    );
+  }
+  if (appId === "pi") {
     return (
       <PiPromptPanel
         open={props.open ?? true}
@@ -593,7 +602,7 @@ const PromptPanel: React.FC<PromptPanelProps> = (props) => {
     );
   }
 
-  return <StandardPromptPanel {...props} />;
+  return <StandardPromptPanel {...props} appId={appId} />;
 };
 
 export default PromptPanel;

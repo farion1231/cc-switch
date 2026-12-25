@@ -3,10 +3,19 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { promptsApi, type AppId } from "@/lib/api";
-import { promptKeys, usePromptFileLocationQuery } from "@/lib/query/prompts";
+import {
+  promptKeys,
+  usePromptFileLocationQuery,
+  useSharedPromptsQuery,
+} from "@/lib/query/prompts";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import type { PromptMoreItem } from "./PromptPageFrame";
-import { copyText, promptFileName, showPromptToast } from "./promptUtils";
+import {
+  copyText,
+  formatSize,
+  promptFileName,
+  showPromptToast,
+} from "./promptUtils";
 
 /** 提示词页公用：目标文件位置、写完刷新别处的缓存、复制到其他应用。 */
 export function usePromptPageCommon(appId: AppId) {
@@ -15,6 +24,15 @@ export function usePromptPageCommon(appId: AppId) {
   const location = usePromptFileLocationQuery(appId);
   const fileName = promptFileName(appId);
   const displayPath = location.data?.displayPath ?? fileName;
+  const fileSize = location.data?.size ?? null;
+  const fileMeta =
+    fileSize === null
+      ? t("prompts.fileMissing")
+      : fileSize === 0
+        ? t("prompts.fileEmpty")
+        : formatSize(fileSize);
+  const sharedPrompts = useSharedPromptsQuery().data ?? [];
+  const hasSharedText = sharedPrompts.some(({ apps }) => apps.includes(appId));
 
   const invalidate = React.useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: promptKeys.all });
@@ -51,7 +69,16 @@ export function usePromptPageCommon(appId: AppId) {
     },
   ];
 
-  return { location, fileName, displayPath, invalidate, moreItems };
+  return {
+    location,
+    fileName,
+    displayPath,
+    fileMeta,
+    sharedPrompts,
+    hasSharedText,
+    invalidate,
+    moreItems,
+  };
 }
 
 /** 启用 / 停用后 toast 的第二行：Hermes 写会话何时生效，Pi 写 /reload。 */
