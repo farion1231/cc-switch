@@ -16,6 +16,7 @@ import {
 } from "@/config/directoryApps";
 import { qoderEdition } from "@/config/qoder";
 import { workbuddyEdition } from "@/config/workbuddy";
+import { ClaudeSettingsIsolationSwitch } from "@/components/settings/ClaudeSettingsIsolationSwitch";
 import { CodexAuthSettings } from "@/components/settings/CodexAuthSettings";
 import { CopilotVscodeSettings } from "@/components/settings/CopilotVscodeSettings";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
@@ -176,6 +177,7 @@ export function AppConfigSection({
                     void onAutoSave({ skipClaudeOnboarding: value })
                   }
                 />
+                <ClaudeSettingsIsolationSwitch />
               </>
             )}
             {app === "codex" && (

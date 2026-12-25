@@ -140,6 +140,36 @@ describe("CommonConfigEditor auto mode server toggle", () => {
   });
 });
 
+describe("CommonConfigEditor with separate settings", () => {
+  it.each([
+    [false, ""],
+    [true, "Isolated"],
+  ])("says who a change applies to (isolated: %s)", (isolated, suffix) => {
+    render(
+      <CommonConfigEditor
+        value="{}"
+        onChange={vi.fn()}
+        inactiveFields={[{ path: ["env", "API_TIMEOUT_MS"], value: "1" }]}
+        settingsIsolated={isolated}
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "claudeConfig.hideAttribution" }),
+    ).toHaveAccessibleDescription(`claudeConfig.hideAttributionHelp${suffix}`);
+    if (isolated) {
+      expect(
+        screen.getByText("claudeConfig.keyFieldsHintIsolated"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("claudeConfig.inactiveFieldsHintIsolated"),
+      ).toBeInTheDocument();
+    } else {
+      expect(screen.queryByText(/Isolated$/)).not.toBeInTheDocument();
+    }
+  });
+});
+
 describe("CommonConfigEditor quick toggle help", () => {
   it("gives every toggle a help button that does not toggle it", () => {
     const onChange = renderEditor("{}");

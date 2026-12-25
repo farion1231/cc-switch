@@ -1722,6 +1722,8 @@ pub fn run() {
             commands::apply_claude_plugin_config,
             commands::apply_claude_onboarding_skip,
             commands::clear_claude_onboarding_skip,
+            commands::get_claude_settings_isolation,
+            commands::set_claude_settings_isolation,
             // usage query
             commands::queryProviderUsage,
             commands::testUsageScript,

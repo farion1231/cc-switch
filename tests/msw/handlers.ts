@@ -320,6 +320,9 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/get_copilot_vscode_sync_status`, () =>
     success({ pending: false, error: null }),
   ),
+  http.post(`${TAURI_ENDPOINT}/get_claude_settings_isolation`, () =>
+    success(false),
+  ),
 
   http.post(`${TAURI_ENDPOINT}/check_env_conflicts`, () => success([])),
 

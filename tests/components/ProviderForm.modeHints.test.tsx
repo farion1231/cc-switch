@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProviderForm } from "@/components/providers/forms/ProviderForm";
+import { claudeSettingsIsolationKey } from "@/hooks/useClaudeSettingsIsolation";
 import type { ProviderMeta } from "@/types";
 import type { AppMode } from "@/types/proxy";
 import { createTestQueryClient } from "../utils/testQueryClient";
@@ -61,9 +62,10 @@ function renderClaude(
   meta?: ProviderMeta,
   baseUrl = "https://relay.example",
   extraEnv: Record<string, string> = {},
+  queryClient = createTestQueryClient(),
 ) {
   return render(
-    <QueryClientProvider client={createTestQueryClient()}>
+    <QueryClientProvider client={queryClient}>
       <ProviderForm
         appId="claude"
         providerId="relay"
@@ -239,6 +241,20 @@ describe("完整表单按实际模式提示（Claude Code）", () => {
     expandClaudeAdvanced();
 
     expect(document.getElementById("claude-custom-user-agent")).toBeNull();
+  });
+});
+
+describe("ProviderForm with separate settings for each provider", () => {
+  it.each([
+    ["direct", "claudeConfig.keyFieldsHintIsolated"],
+    ["route", /其余字段是 Claude Code 全局设置，保存后对所有供应商生效。$/],
+  ] as const)("says in %s mode who a change applies to", (mode, hint) => {
+    modeState.mode = mode;
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(claudeSettingsIsolationKey, true);
+    renderClaude(undefined, undefined, undefined, queryClient);
+
+    expect(screen.getByText(hint)).toBeInTheDocument();
   });
 });
 

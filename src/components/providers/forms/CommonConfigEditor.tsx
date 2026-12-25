@@ -19,6 +19,7 @@ interface CommonConfigEditorProps {
   onChange: (value: string) => void;
   /** 行里保存着、但不随切换生效的字段；可以一键加进上方 JSON（保存后成为全局设置）。 */
   inactiveFields?: ProviderEditorInactiveField[];
+  settingsIsolated?: boolean;
 }
 
 /** 把一个字段写进 JSON 文本；解析不了就原样返回。 */
@@ -47,6 +48,7 @@ export function CommonConfigEditor({
   value,
   onChange,
   inactiveFields = [],
+  settingsIsolated = false,
 }: CommonConfigEditorProps) {
   const { t } = useTranslation();
   const [isDarkMode, setIsDarkMode] = useState(false);
@@ -177,10 +179,12 @@ export function CommonConfigEditor({
     <div className="space-y-2">
       <Label htmlFor="settingsConfig">{t("provider.configJson")}</Label>
       <p className="text-xs text-fg-2">
-        {t("claudeConfig.keyFieldsHint", {
-          defaultValue:
-            "地址、Key、模型、上下文窗口和兼容开关随供应商切换；其余字段是 Claude Code 全局设置，保存后对所有供应商生效。",
-        })}
+        {settingsIsolated
+          ? t("claudeConfig.keyFieldsHintIsolated")
+          : t("claudeConfig.keyFieldsHint", {
+              defaultValue:
+                "地址、Key、模型、上下文窗口和兼容开关随供应商切换；其余字段是 Claude Code 全局设置，保存后对所有供应商生效。",
+            })}
       </p>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         {QUICK_TOGGLES.map((key) => (
@@ -195,7 +199,11 @@ export function CommonConfigEditor({
               <span>{t(`claudeConfig.${key}`)}</span>
             </label>
             <HelpTip title={t(`claudeConfig.${key}`)}>
-              {t(`claudeConfig.${key}Help`)}
+              {t(
+                settingsIsolated && key === "hideAttribution"
+                  ? "claudeConfig.hideAttributionHelpIsolated"
+                  : `claudeConfig.${key}Help`,
+              )}
             </HelpTip>
           </span>
         ))}
@@ -218,10 +226,14 @@ export function CommonConfigEditor({
       />
       <InactiveFieldsPanel
         fields={pendingInactiveFields}
-        hint={t("claudeConfig.inactiveFieldsHint", {
-          defaultValue:
-            "这些是旧版存进卡里的设置，现在切换不会写出去。点一下加入上方，保存后对所有供应商生效。",
-        })}
+        hint={
+          settingsIsolated
+            ? t("claudeConfig.inactiveFieldsHintIsolated")
+            : t("claudeConfig.inactiveFieldsHint", {
+                defaultValue:
+                  "这些是旧版存进卡里的设置，现在切换不会写出去。点一下加入上方，保存后对所有供应商生效。",
+              })
+        }
         action={{
           kind: "add",
           title: t("claudeConfig.addToGlobalSettings", {

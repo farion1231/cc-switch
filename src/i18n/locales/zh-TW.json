@@ -113,6 +113,9 @@
   },
   "claudeConfig": {
     "hideAttribution": "隱藏 AI 署名",
+    "hideAttributionHelpIsolated": "Claude Code 產生的提交和 PR 不再帶 Co-Authored-By 署名和工作階段連結。已開啟獨立設定，只對這個供應商生效。",
+    "keyFieldsHintIsolated": "位址、Key、模型、上下文視窗和相容開關隨供應商切換。已開啟獨立設定，在這裡改的其餘欄位只儲存給這個供應商。",
+    "inactiveFieldsHintIsolated": "這些是舊版存進卡裡的設定，現在切換不會寫出去。點一下加入上方，儲存後只對這個供應商生效。",
     "hideAttributionHelp": "Claude Code 產生的提交和 PR 不再帶 Co-Authored-By 署名和工作階段連結。全域設定，對所有供應商生效。",
     "disableAutoUpgrade": "停用自動升級",
     "disableAutoUpgradeHelp": "Claude Code 維持目前版本，不再自動更新，需要時手動執行 claude update。全域設定。",
@@ -367,6 +370,7 @@
     "saveFailedGeneric": "儲存失敗，請重試",
     "syncClaudePluginFailed": "同步 Claude 外掛程式失敗",
     "skipClaudeOnboardingFailed": "跳過 Claude Code 初次安裝確認失敗",
+    "claudeSettingsIsolationFailed": "變更獨立設定失敗",
     "clearClaudeOnboardingSkipFailed": "還原 Claude Code 初次安裝確認失敗",
     "updateSuccess": "供應商更新成功",
     "updateFailed": "更新供應商失敗：{{error}}",
@@ -907,6 +911,8 @@
     "enableClaudePluginIntegrationDescription": "開啟後 VS Code Claude Code 外掛程式的供應商將隨本軟體切換",
     "skipClaudeOnboarding": "跳過 Claude Code 初次安裝確認",
     "skipClaudeOnboardingDescription": "Claude Code 第一次啟動時會先走一遍引導流程，要求選擇主題並登入 Anthropic 帳號。如果你用的是第三方供應商，不需要登入官方帳號，開啟後就能略過這一步直接使用。原理是在 ~/.claude.json 中寫入 hasCompletedOnboarding: true；關閉時刪除該欄位，下次啟動會重新出現引導。",
+    "claudeSettingsIsolation": "每個供應商使用獨立設定",
+    "claudeSettingsIsolationDescription": "每個供應商各自保存一份 ~/.claude/settings.json，您變更的外掛、環境變數或主題只對正在使用的供應商生效。開啟時，所有供應商都從您目前的設定開始。僅在直連模式下生效。已開啟的工作階段需要重新啟動才會使用新設定。從其他供應商卡片開啟的終端機，仍使用目前供應商的設定。",
     "codexQuotaProtection": {
       "title": "官方額度保護",
       "help": "達到任一使用率門檻時暫停新的官方請求，第三方模型仍可使用。僅保護經過 CC Switch 本機路由的 Codex 官方請求。使用率直接讀取官方回應中自帶的額度資訊，正常使用時不會多發請求；只有剛開始使用或閒置約 5 分鐘後，才會先單獨查詢一次。查詢失敗（如網路問題）時，如果上次讀到的使用率已達門檻，會繼續暫停到視窗重置或重新查到額度；沒有讀數或登入過期時照常放行。已放行的請求和其他應用程式仍可能把額度用過門檻；暫停期間不會因正常額度耗盡而進入 Luna Reserve。",

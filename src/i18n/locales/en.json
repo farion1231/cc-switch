@@ -113,6 +113,9 @@
   },
   "claudeConfig": {
     "hideAttribution": "Hide AI Attribution",
+    "hideAttributionHelpIsolated": "Commits and PRs created by Claude Code no longer carry the Co-Authored-By trailer or the session link. Separate settings are on, so this applies to this provider only.",
+    "keyFieldsHintIsolated": "Endpoint, key, models, context window and compatibility switches follow the provider. Separate settings are on, so everything else you change here is saved for this provider only.",
+    "inactiveFieldsHintIsolated": "Saved in this provider by an older version; switching no longer applies them. Click one to add it above; after saving it applies to this provider only.",
     "hideAttributionHelp": "Commits and PRs created by Claude Code no longer carry the Co-Authored-By trailer or the session link. Global: applies to every provider.",
     "disableAutoUpgrade": "Disable Auto-Upgrade",
     "disableAutoUpgradeHelp": "Keeps Claude Code on its current version instead of updating automatically; run claude update yourself when needed. Global.",
@@ -367,6 +370,7 @@
     "saveFailedGeneric": "Save failed, please try again",
     "syncClaudePluginFailed": "Sync Claude plugin failed",
     "skipClaudeOnboardingFailed": "Failed to skip Claude Code first-run confirmation",
+    "claudeSettingsIsolationFailed": "Failed to change separate settings",
     "clearClaudeOnboardingSkipFailed": "Failed to restore Claude Code first-run confirmation",
     "updateSuccess": "Provider updated successfully",
     "updateFailed": "Failed to update provider: {{error}}",
@@ -907,6 +911,8 @@
     "enableClaudePluginIntegrationDescription": "When enabled, the VS Code Claude Code extension provider will switch with this app",
     "skipClaudeOnboarding": "Skip Claude Code first-run confirmation",
     "skipClaudeOnboardingDescription": "On first launch, Claude Code runs an onboarding flow that asks you to pick a theme and sign in to an Anthropic account. If you use a third-party provider you don't need that sign-in, so turning this on skips straight past it. It works by writing hasCompletedOnboarding: true to ~/.claude.json; turning it off removes that field, and the onboarding appears again on the next launch.",
+    "claudeSettingsIsolation": "Separate settings for each provider",
+    "claudeSettingsIsolationDescription": "Each provider keeps its own copy of ~/.claude/settings.json, so a plugin, environment variable or theme you change stays with the provider you are using. When you turn this on, every provider starts with your current settings. It works in direct mode only. Restart open sessions to pick up the new settings. A terminal opened from another provider's card still uses the current provider's settings.",
     "codexQuotaProtection": {
       "title": "Official quota protection",
       "help": "Pause new official requests when either usage threshold is reached; third-party models remain available. Covers Codex official requests through CC Switch local routing only. Usage is read from the quota information official responses already carry, so normal use adds no extra requests; only the first request, or one after about 5 idle minutes, triggers a separate quota lookup. If a lookup fails (network problems, for example) and the last known usage had already reached a threshold, requests stay paused until the window resets or a lookup succeeds; with no known usage or an expired login, requests go through as usual. Requests already admitted and other apps can still push usage past a threshold; while paused, ordinary-quota exhaustion won't activate Luna Reserve.",

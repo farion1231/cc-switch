@@ -113,6 +113,9 @@
   },
   "claudeConfig": {
     "hideAttribution": "KI-Urheberhinweis ausblenden",
+    "hideAttributionHelpIsolated": "Von Claude Code erstellte Commits und PRs enthalten keinen Co-Authored-By-Trailer und keinen Sitzungslink mehr. Eigene Einstellungen sind eingeschaltet, daher gilt dies nur für diesen Anbieter.",
+    "keyFieldsHintIsolated": "Endpunkt, Schlüssel, Modelle, Kontextfenster und Kompatibilitätsschalter folgen dem Anbieter. Eigene Einstellungen sind eingeschaltet, daher wird alles andere, was Sie hier ändern, nur für diesen Anbieter gespeichert.",
+    "inactiveFieldsHintIsolated": "Von einer älteren Version in diesem Anbieter gespeichert; beim Wechsel werden sie nicht mehr angewendet. Klicken Sie auf einen Eintrag, um ihn oben hinzuzufügen; nach dem Speichern gilt er nur für diesen Anbieter.",
     "hideAttributionHelp": "Von Claude Code erstellte Commits und PRs enthalten keinen Co-Authored-By-Trailer und keinen Sitzungslink mehr. Global: gilt für jeden Anbieter.",
     "disableAutoUpgrade": "Automatisches Upgrade deaktivieren",
     "disableAutoUpgradeHelp": "Belässt Claude Code auf der aktuellen Version, statt es automatisch zu aktualisieren; führen Sie bei Bedarf selbst claude update aus. Global.",
@@ -367,6 +370,7 @@
     "saveFailedGeneric": "Speichern fehlgeschlagen, bitte versuchen Sie es erneut",
     "syncClaudePluginFailed": "Synchronisierung des Claude-Plugins fehlgeschlagen",
     "skipClaudeOnboardingFailed": "Die Bestätigung beim ersten Start von Claude Code konnte nicht übersprungen werden",
+    "claudeSettingsIsolationFailed": "Eigene Einstellungen konnten nicht geändert werden",
     "clearClaudeOnboardingSkipFailed": "Die Bestätigung beim ersten Start von Claude Code konnte nicht wiederhergestellt werden",
     "updateSuccess": "Anbieter erfolgreich aktualisiert",
     "updateFailed": "Anbieter konnte nicht aktualisiert werden: {{error}}",
@@ -907,6 +911,8 @@
     "enableClaudePluginIntegrationDescription": "Wenn aktiviert, wechselt der Anbieter der VS-Code-Erweiterung Claude Code zusammen mit dieser App",
     "skipClaudeOnboarding": "Erstbestätigung von Claude Code überspringen",
     "skipClaudeOnboardingDescription": "Beim ersten Start führt Claude Code einen Einrichtungsablauf aus, in dem Sie ein Design wählen und sich bei einem Anthropic-Konto anmelden sollen. Wenn Sie einen Drittanbieter nutzen, brauchen Sie diese Anmeldung nicht – mit dieser Option wird sie direkt übersprungen. Dazu wird hasCompletedOnboarding: true in ~/.claude.json geschrieben; beim Ausschalten wird dieses Feld entfernt, und die Einrichtung erscheint beim nächsten Start wieder.",
+    "claudeSettingsIsolation": "Eigene Einstellungen für jeden Anbieter",
+    "claudeSettingsIsolationDescription": "Jeder Anbieter behält seine eigene Kopie von ~/.claude/settings.json. Ein Plugin, eine Umgebungsvariable oder ein Design, das Sie ändern, gilt nur für den Anbieter, den Sie gerade verwenden. Beim Einschalten beginnt jeder Anbieter mit Ihren aktuellen Einstellungen. Funktioniert nur im Direktmodus. Starten Sie offene Sitzungen neu, damit sie die neuen Einstellungen übernehmen. Ein Terminal, das Sie über die Karte eines anderen Anbieters öffnen, verwendet weiterhin die Einstellungen des aktuellen Anbieters.",
     "codexQuotaProtection": {
       "title": "Schutz des offiziellen Kontingents",
       "help": "Pausiert neue offizielle Anfragen, sobald einer der beiden Nutzungsschwellenwerte erreicht ist; Modelle von Drittanbietern bleiben verfügbar. Erfasst nur offizielle Codex-Anfragen über das lokale Routing von CC Switch. Die Nutzung wird aus den Kontingentinformationen gelesen, die offizielle Antworten ohnehin enthalten, sodass die normale Nutzung keine zusätzlichen Anfragen erzeugt; nur die erste Anfrage oder eine Anfrage nach etwa 5 Minuten Leerlauf löst eine separate Kontingentabfrage aus. Schlägt eine Abfrage fehl (z. B. bei Netzwerkproblemen) und hatte die zuletzt bekannte Nutzung bereits einen Schwellenwert erreicht, bleiben Anfragen pausiert, bis das Zeitfenster zurückgesetzt wird oder eine Abfrage gelingt; ohne bekannte Nutzung oder bei abgelaufener Anmeldung werden Anfragen wie gewohnt durchgelassen. Bereits zugelassene Anfragen und andere Apps können die Nutzung dennoch über einen Schwellenwert hinaus treiben; solange pausiert ist, aktiviert eine Erschöpfung des normalen Kontingents die Luna Reserve nicht.",

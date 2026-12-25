@@ -113,6 +113,9 @@
   },
   "claudeConfig": {
     "hideAttribution": "AI署名を非表示",
+    "hideAttributionHelpIsolated": "Claude Code が作成するコミットと PR に Co-Authored-By 署名とセッションリンクを付けません。プロバイダーごとの設定がオンなので、このプロバイダーにだけ適用されます。",
+    "keyFieldsHintIsolated": "エンドポイント、キー、モデル、コンテキストウィンドウ、互換スイッチはプロバイダーの切り替えに従います。プロバイダーごとの設定がオンなので、ここで変更したそれ以外のフィールドはこのプロバイダーにだけ保存されます。",
+    "inactiveFieldsHintIsolated": "旧バージョンがこのプロバイダーに保存した設定で、切り替えでは反映されなくなりました。クリックすると上に追加され、保存後はこのプロバイダーにだけ適用されます。",
     "hideAttributionHelp": "Claude Code が作成するコミットと PR に Co-Authored-By 署名とセッションリンクを付けません。グローバル設定で、すべてのプロバイダーに適用されます。",
     "disableAutoUpgrade": "自動アップグレードを無効化",
     "disableAutoUpgradeHelp": "Claude Code を現在のバージョンのままにし、自動更新しません。必要なときは claude update を手動で実行します。グローバル設定。",
@@ -367,6 +370,7 @@
     "saveFailedGeneric": "保存に失敗しました。もう一度お試しください",
     "syncClaudePluginFailed": "Claude プラグインとの同期に失敗しました",
     "skipClaudeOnboardingFailed": "Claude Code の初回確認スキップに失敗しました",
+    "claudeSettingsIsolationFailed": "プロバイダーごとの設定を変更できませんでした",
     "clearClaudeOnboardingSkipFailed": "Claude Code の初回確認の復元に失敗しました",
     "updateSuccess": "プロバイダーを更新しました",
     "updateFailed": "プロバイダーの更新に失敗しました: {{error}}",
@@ -907,6 +911,8 @@
     "enableClaudePluginIntegrationDescription": "オンにすると VS Code の Claude Code 拡張のプロバイダーも同期します",
     "skipClaudeOnboarding": "Claude Code の初回確認をスキップ",
     "skipClaudeOnboardingDescription": "Claude Code は初回起動時にオンボーディングを行い、テーマの選択と Anthropic アカウントへのログインを求めます。サードパーティのプロバイダーを使う場合は公式アカウントへのログインが不要なため、オンにするとこの手順を飛ばしてすぐに使えます。仕組みとしては ~/.claude.json に hasCompletedOnboarding: true を書き込みます。オフにするとこのフィールドを削除し、次回起動時に再びオンボーディングが表示されます。",
+    "claudeSettingsIsolation": "プロバイダーごとに設定を分ける",
+    "claudeSettingsIsolationDescription": "プロバイダーごとに ~/.claude/settings.json のコピーを保持します。変更したプラグイン、環境変数、テーマは、使用中のプロバイダーにだけ残ります。オンにすると、すべてのプロバイダーが現在の設定から始まります。直接接続モードでのみ機能します。開いているセッションに新しい設定を反映するには、再起動してください。別のプロバイダーのカードから開いたターミナルは、引き続き現在のプロバイダーの設定を使います。",
     "codexQuotaProtection": {
       "title": "公式クォータ保護",
       "help": "いずれかの使用率しきい値に達すると新しい公式リクエストを停止します。他社モデルは引き続き利用できます。対象は CC Switch のローカルルーティングを経由する Codex 公式リクエストのみです。使用率は公式レスポンスに含まれるクォータ情報から読み取るため、通常の利用で追加のリクエストは発生しません。使い始めや約 5 分以上アイドルだった後にのみ、別途クォータを照会します。照会に失敗した場合（ネットワークの問題など）、最後に確認した使用率がしきい値に達していれば、ウィンドウがリセットされるか再び照会できるまで停止を続けます。使用率が未確認の場合やログイン期限切れの場合は通常どおり通します。許可済みのリクエストや他のアプリにより使用率がしきい値を超えることはありますが、停止中は通常クォータの枯渇で Luna Reserve が有効になることはありません。",

@@ -113,6 +113,9 @@
   },
   "claudeConfig": {
     "hideAttribution": "AI İlişkilendirmesini Gizle",
+    "hideAttributionHelpIsolated": "Claude Code'un oluşturduğu commit'ler ve PR'ler artık Co-Authored-By satırını ve oturum bağlantısını taşımaz. Ayrı ayarlar açık olduğu için yalnızca bu sağlayıcıda geçerlidir.",
+    "keyFieldsHintIsolated": "Uç nokta, anahtar, modeller, bağlam penceresi ve uyumluluk anahtarları sağlayıcıyı takip eder. Ayrı ayarlar açık olduğu için burada değiştirdiğiniz diğer her şey yalnızca bu sağlayıcıya kaydedilir.",
+    "inactiveFieldsHintIsolated": "Bu sağlayıcıya daha eski bir sürümle kaydedilmiş; geçiş artık bunları uygulamıyor. Yukarıya eklemek için birini tıklayın; kaydettikten sonra yalnızca bu sağlayıcıda geçerli olur.",
     "hideAttributionHelp": "Claude Code tarafından oluşturulan taahhütler ve PR'ler artık Ortak Yazarın fragmanını veya oturum bağlantısını taşımamaktadır. Global: Her sağlayıcı için geçerlidir.",
     "disableAutoUpgrade": "Otomatik Yükseltmeyi Devre Dışı Bırak",
     "disableAutoUpgradeHelp": "Keeps Claude Code on its current version instead of updating automatically; Gerektiğinde Claude Update'i kendiniz çalıştırın. Küresel.",
@@ -367,6 +370,7 @@
     "saveFailedGeneric": "Kaydetme başarısız oldu, lütfen tekrar deneyin",
     "syncClaudePluginFailed": "Claude eklentisinin eşitlemeu başarısız oldu",
     "skipClaudeOnboardingFailed": "Claude Code ilk çalıştırma onayı atlanamadı",
+    "claudeSettingsIsolationFailed": "Ayrı ayarlar seçeneği değiştirilemedi",
     "clearClaudeOnboardingSkipFailed": "Claude Code ilk çalıştırma onayı geri yüklenemedi",
     "updateSuccess": "Sağlayıcı başarıyla güncellendi",
     "updateFailed": "Sağlayıcı güncellenemedi: {{error}}",
@@ -907,6 +911,8 @@
     "enableClaudePluginIntegrationDescription": "Etkinleştirildiğinde VS Code Claude Code uzantı sağlayıcısı bu uygulamayla geçiş yapacak",
     "skipClaudeOnboarding": "Claude Code ilk çalıştırma onayını atla",
     "skipClaudeOnboardingDescription": "İlk başlatmada Claude Code, bir tema seçmenizi ve bir Anthropic hesabında oturum açmanızı isteyen bir katılım akışı çalıştırır. Üçüncü taraf bir sağlayıcı kullanıyorsanız bu oturum açma işlemine ihtiyacınız yoktur; bu nedenle, bunu açmak doğrudan atlar. ~/.claude.json'a hasCompletedOnboarding: true yazılarak çalışır; kapatıldığında bu alan kaldırılır ve bir sonraki başlatmada katılım yeniden görünür.",
+    "claudeSettingsIsolation": "Her sağlayıcıya ayrı ayarlar",
+    "claudeSettingsIsolationDescription": "Her sağlayıcının kendi ~/.claude/settings.json kopyası olur. Değiştirdiğiniz eklenti, ortam değişkeni veya tema yalnızca kullandığınız sağlayıcıda kalır. Bu seçeneği açtığınızda bütün sağlayıcılar bugünkü ayarlarınızla başlar. Yalnızca Doğrudan modda çalışır. Yeni ayarların geçerli olması için açık oturumları yeniden başlatın. Başka bir sağlayıcının kartından açtığınız terminal yine o an kullandığınız sağlayıcının ayarlarını kullanır.",
     "codexQuotaProtection": {
       "title": "Resmî kota koruması",
       "help": "Kullanım eşiklerinden birine ulaşıldığında yeni resmî istekleri durdurur; üçüncü taraf modeller kullanılabilir kalır. Yalnızca CC Switch yerel yönlendirmesinden geçen Codex resmî isteklerini kapsar. Kullanım, resmî yanıtların zaten taşıdığı kota bilgisinden okunur; normal kullanımda ek istek gönderilmez. Yalnızca ilk istekte veya yaklaşık 5 dakikalık boşta kalmanın ardından ayrı bir kota sorgusu yapılır. Sorgu başarısız olursa (örneğin ağ sorunu nedeniyle) ve bilinen son kullanım zaten bir eşiğe ulaşmışsa, istekler pencere sıfırlanana veya sorgu yeniden başarılı olana kadar duraklatılmış kalır; bilinen kullanım yoksa veya oturumun süresi dolmuşsa istekler normal şekilde geçer. Önceden kabul edilmiş istekler ve diğer uygulamalar kullanımı eşiğin üzerine çıkarabilir; duraklatma sırasında normal kotanın tükenmesi Luna Reserve'i etkinleştirmez.",

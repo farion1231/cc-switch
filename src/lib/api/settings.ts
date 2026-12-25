@@ -83,6 +83,14 @@ export const settingsApi = {
     return await invoke("set_codex_session_compression", { enabled });
   },
 
+  async getClaudeSettingsIsolation(): Promise<boolean> {
+    return await invoke("get_claude_settings_isolation");
+  },
+
+  async setClaudeSettingsIsolation(enabled: boolean): Promise<void> {
+    await invoke("set_claude_settings_isolation", { enabled });
+  },
+
   /** Codex 会话目录当前占用的字节数 */
   async getCodexSessionsDiskUsage(): Promise<number> {
     return await invoke("get_codex_sessions_disk_usage");

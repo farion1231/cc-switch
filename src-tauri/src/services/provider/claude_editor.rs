@@ -16,7 +16,6 @@ use serde_json::{Map, Value};
 use crate::app_config::AppType;
 use crate::database::Database;
 use crate::error::AppError;
-use crate::live::engine::read_current;
 use crate::live::floor;
 use crate::live::patch::json::{self as patch_json, JsonPatch};
 use crate::live::patch::{KeyPath, LivePatch, LiveWriteError};
@@ -27,6 +26,7 @@ use crate::provider::Provider;
 use crate::store::AppState;
 
 use super::claude_direct;
+use super::settings_isolation::read_current;
 
 /// 旧版存在 settings 里的内部字段：从不写进 live，也不算「不随切换生效的字段」。
 const INTERNAL_TOP: &[&str] = &[

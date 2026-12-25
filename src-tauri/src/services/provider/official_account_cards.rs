@@ -414,7 +414,7 @@ pub(crate) fn ensure_agy_native_login_card(
 /// Cards bound to an account that is not on this device are hidden. Before accounts and their
 /// cards were removed together, deleting an account left its card behind, and that card can still
 /// be the direct pointer: the page then shows nothing in use. The pointer is device-local, so the
-/// account was deleted here; point it at the native-login card instead. The client files are not
+/// account was deleted here; point it at the native-login card instead. The client's login is not
 /// rewritten — the hidden card was an official card too, so the client already uses the native
 /// login. `accounts` must be the complete local list. Returns whether the pointer moved.
 pub(crate) fn release_hidden_current(
@@ -426,6 +426,7 @@ pub(crate) fn release_hidden_current(
         return Ok(false);
     }
     use crate::mode::{current, operation, state as mode};
+    operation::settle(db, app.as_str())?;
     let Some(direct) = current::provider_for(db, app, current::Purpose::Direct)? else {
         return Ok(false);
     };
@@ -443,12 +444,10 @@ pub(crate) fn release_hidden_current(
         return Ok(false);
     }
     let native = native_login_card(db, app, &mut providers)?;
-    let store = crate::live::engine::DeviceStore::for_device();
-    operation::commit_target(
-        db,
-        &store,
-        app.as_str(),
-        &mode::PendingTarget::pointer(Some(native.id.clone())),
+    operation::AppWrite::begin(db, app.as_str())?.run(
+        mode::op::SWITCH,
+        &[],
+        mode::PendingTarget::pointer(Some(native.id.clone())),
     )?;
     log::info!(
         "[OfficialAccountCards] {app} 当前卡 {direct} 绑定的账号已不在本机，改指向 {}",

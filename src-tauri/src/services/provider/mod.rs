@@ -30,6 +30,7 @@ mod opencode_tests;
 mod pi;
 mod pi_family;
 pub(crate) mod qoder;
+pub(crate) mod settings_isolation;
 mod usage;
 
 use indexmap::IndexMap;
@@ -6744,7 +6745,12 @@ impl ProviderService {
         meta: Option<&ProviderMeta>,
     ) -> Result<EditorView, AppError> {
         match app_type {
-            AppType::Claude => claude_editor::view(state, settings_config),
+            AppType::Claude => {
+                let _own_file = provider_id
+                    .map(|id| settings_isolation::enter_edit(state, id))
+                    .transpose()?;
+                claude_editor::view(state, settings_config)
+            }
             AppType::Codex => {
                 let stored_meta = match (meta, provider_id) {
                     (None, Some(id)) => state
@@ -6823,7 +6829,9 @@ impl ProviderService {
     ) -> Result<ProviderMutationResult, AppError> {
         match (app_type, editor) {
             (AppType::Claude, Some(editor)) => {
+                let own_file = settings_isolation::enter_save(state, &provider.id)?;
                 Self::add_claude_from_editor(state, provider, editor)
+                    .map(|outcome| own_file.finish(outcome))
             }
             (AppType::Codex, Some(editor)) => {
                 Self::save_codex_from_editor(state, provider, editor, EditorSaveKind::Add)
@@ -6865,7 +6873,9 @@ impl ProviderService {
             (AppType::Claude, Some(editor))
                 if original_id.is_none_or(|original| original == provider.id) =>
             {
+                let own_file = settings_isolation::enter_save(state, &provider.id)?;
                 Self::update_claude_from_editor(state, provider, editor)
+                    .map(|outcome| own_file.finish(outcome))
             }
             (AppType::Codex, Some(editor))
                 if original_id.is_none_or(|original| original == provider.id) =>
@@ -7840,6 +7850,7 @@ impl ProviderService {
         }
 
         state.db.delete_provider(&app_type, id)?;
+        settings_isolation::forget(&app_type, id);
         Ok(ProviderMutationResult {
             client_config_changed: was_stack_member,
         })

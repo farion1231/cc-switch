@@ -29,6 +29,7 @@ import {
   overlayClaudeProviderFields,
   withClaudeGatewayDefaults,
 } from "@/utils/claudeEditorOverlay";
+import { useClaudeSettingsIsolation } from "@/hooks/useClaudeSettingsIsolation";
 import { useDarkMode } from "@/hooks/useDarkMode";
 import { AgyConfigEditor } from "./AgyConfigEditor";
 import {
@@ -907,6 +908,9 @@ function ProviderFormFull({
         ? "inUse"
         : "switch"
       : undefined;
+  const { data: claudeSettingsIsolated } = useClaudeSettingsIsolation(
+    appId === "claude",
+  );
 
   const {
     codexAuth,
@@ -3473,6 +3477,9 @@ function ProviderFormFull({
                 value={form.getValues("settingsConfig")}
                 onChange={handleSettingsConfigChange}
                 inactiveFields={inactiveFields}
+                settingsIsolated={
+                  claudeSettingsIsolated && appModeView?.mode === "direct"
+                }
               />
               {settingsConfigErrorField}
             </>

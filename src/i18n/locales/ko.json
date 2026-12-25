@@ -113,6 +113,9 @@
   },
   "claudeConfig": {
     "hideAttribution": "AI 기여 표시 숨기기",
+    "hideAttributionHelpIsolated": "Claude Code가 생성한 커밋과 PR에서 Co-Authored-By 표시와 세션 링크를 제외합니다. 공급자별 설정 분리가 켜져 있어 이 공급자에만 적용됩니다.",
+    "keyFieldsHintIsolated": "엔드포인트, API 키, 모델, 컨텍스트 창 및 호환성 옵션은 공급자를 전환하면 함께 바뀝니다. 공급자별 설정 분리가 켜져 있어 여기서 변경한 나머지 필드는 이 공급자에만 저장됩니다.",
+    "inactiveFieldsHintIsolated": "이전 버전에서 이 공급자에 저장한 설정으로, 이제 공급자를 전환해도 적용되지 않습니다. 항목을 선택하면 위에 추가됩니다. 저장한 후에는 이 공급자에만 적용됩니다.",
     "hideAttributionHelp": "Claude Code가 생성한 커밋과 PR에서 Co-Authored-By 표시와 세션 링크를 제외합니다. 모든 공급자에 적용되는 전역 설정입니다.",
     "disableAutoUpgrade": "자동 업그레이드 비활성화",
     "disableAutoUpgradeHelp": "자동 업데이트를 끄고 Claude Code를 현재 버전으로 유지합니다. 필요할 때 claude update를 직접 실행하세요. 전역 설정입니다.",
@@ -367,6 +370,7 @@
     "saveFailedGeneric": "저장하지 못했습니다. 다시 시도해 주세요.",
     "syncClaudePluginFailed": "Claude 플러그인 동기화 실패",
     "skipClaudeOnboardingFailed": "Claude Code 첫 실행 확인을 건너뛰지 못했습니다.",
+    "claudeSettingsIsolationFailed": "공급자별 설정 분리를 변경하지 못했습니다.",
     "clearClaudeOnboardingSkipFailed": "Claude Code 첫 실행 확인을 복원하지 못했습니다.",
     "updateSuccess": "공급자가 업데이트되었습니다.",
     "updateFailed": "공급자 업데이트 실패: {{error}}",
@@ -907,6 +911,8 @@
     "enableClaudePluginIntegrationDescription": "켜면 VS Code의 Claude Code 확장도 이 앱에서 선택한 공급자로 함께 전환됩니다",
     "skipClaudeOnboarding": "Claude Code 첫 실행 확인 건너뛰기",
     "skipClaudeOnboardingDescription": "처음 실행 시 Claude Code는 테마를 선택하고 Anthropic 계정에 로그인하라는 온보딩 흐름을 실행합니다. 타사 공급자를 사용하는 경우 해당 로그인이 필요하지 않으므로 이 기능을 켜면 바로 건너뜁니다. hasCompletedOnboarding: true를 ~/.claude.json에 작성하여 작동합니다. 끄면 해당 필드가 제거되고 다음 실행 시 온보딩이 다시 나타납니다.",
+    "claudeSettingsIsolation": "공급자별로 설정 분리",
+    "claudeSettingsIsolationDescription": "공급자마다 ~/.claude/settings.json 사본을 따로 보관합니다. 변경한 플러그인, 환경 변수, 테마는 사용 중인 공급자에만 적용됩니다. 켜면 모든 공급자가 현재 설정에서 시작합니다. 직접 연결 모드에서만 작동합니다. 열려 있는 세션에 새 설정을 적용하려면 다시 시작하세요. 다른 공급자 카드에서 연 터미널은 계속 현재 공급자의 설정을 사용합니다.",
     "codexQuotaProtection": {
       "title": "공식 할당량 보호",
       "help": "두 사용률 중 하나라도 임계값에 도달하면 새로운 공식 요청을 일시 중지하며, 타사 모델은 계속 사용할 수 있습니다. CC Switch의 로컬 라우팅을 거치는 Codex 공식 요청에만 적용됩니다. 사용률은 공식 응답에 포함된 할당량 정보에서 읽으므로 일반적인 사용 중에는 추가 요청이 발생하지 않습니다. 처음 사용하거나 약 5분 동안 사용하지 않은 뒤에는 할당량을 먼저 별도로 조회합니다. 네트워크 문제 등으로 조회에 실패했을 때 마지막으로 확인한 사용률이 이미 임계값에 도달했다면, 기간이 초기화되거나 조회에 다시 성공할 때까지 요청을 계속 일시 중지합니다. 확인된 사용률이 없거나 로그인이 만료된 경우에는 평소대로 허용합니다. 이미 허용된 요청이나 다른 앱의 사용으로 인해 임계값을 초과할 수 있습니다. 요청이 일시 중지된 동안에는 일반 할당량이 소진되어도 Luna Reserve가 활성화되지 않습니다.",
