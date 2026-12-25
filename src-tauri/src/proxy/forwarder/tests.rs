@@ -3994,6 +3994,8 @@ mod codex_stack {
         request["include"] = json!(["reasoning.encrypted_content", "output.encrypted_content"]);
         request["stream_options"] = json!({ "reasoning_summary_delivery": "sequential_cutoff" });
         request["access_programs"] = json!({ "cyber": "standard" });
+        // 顶层档位是会话起始值；Codex 中途切换的 High 只活在更新条目里（#11005）。
+        request["reasoning"] = json!({ "effort": "medium" });
 
         let seen = send(
             &forwarder(false),
@@ -4025,6 +4027,8 @@ mod codex_stack {
                 { "type": "function_call_output", "call_id": "c1", "output": "done" }
             ])
         );
+        // 更新条目滤掉的同时，最后一条有效 effort 同步进了顶层（#11005）。
+        assert_eq!(seen.body["reasoning"], json!({ "effort": "high" }));
     }
 
     /// 官方 ChatGPT 后端认这些字段；转 Chat / Anthropic 的路径本来就不带它们。都跳过。

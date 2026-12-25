@@ -739,7 +739,9 @@ const CODEX_OPENAI_ONLY_ENCRYPTED_CONTENT_ITEM_TYPES: &[&str] = &[
 ///
 /// - `include` 里的 `output.encrypted_content`（`output_token_replay` 只对 OpenAI 开）；
 /// - `stream_options.reasoning_summary_delivery`（同上，`stream_options` 只有这一个字段）；
-/// - `input` 里的 `configuration_update` 条目（推理档位更新只对 OpenAI 开，否则整条滤掉）；
+/// - `input` 里的 `configuration_update` 条目（推理档位更新只对 OpenAI 开，否则整条滤掉；
+///   删之前会先把最后一条有效 `reasoning.effort` 同步到顶层 `reasoning.effort`，避免中途切换
+///   档位丢失，#11005）；
 /// - 每个条目的 `internal_chat_message_metadata_passthrough`；
 /// - 推理、压缩以外条目的 `encrypted_content`，以及 `function_call` 的 `encrypted_function_args`。
 ///
@@ -775,7 +777,22 @@ pub fn strip_codex_openai_only_request_fields(body: &mut JsonValue) -> bool {
 
     changed |= obj.remove("access_programs").is_some();
 
+    let mut synced_effort: Option<String> = None;
     if let Some(input) = obj.get_mut("input").and_then(JsonValue::as_array_mut) {
+        // 删除前逆序找最后一条带非空 reasoning.effort 的 configuration_update，
+        // 同步到顶层 reasoning.effort（#11005）。
+        synced_effort = input.iter().rev().find_map(|item| {
+            (item.get("type").and_then(JsonValue::as_str) == Some("configuration_update"))
+                .then(|| {
+                    item.get("reasoning")
+                        .and_then(|r| r.get("effort"))
+                        .and_then(JsonValue::as_str)
+                        .filter(|effort| !effort.is_empty())
+                        .map(str::to_owned)
+                })
+                .flatten()
+        });
+
         let before = input.len();
         input.retain(|item| {
             item.get("type").and_then(JsonValue::as_str) != Some("configuration_update")
@@ -799,6 +816,20 @@ pub fn strip_codex_openai_only_request_fields(body: &mut JsonValue) -> bool {
             if is_function_call {
                 changed |= item.remove("encrypted_function_args").is_some();
             }
+        }
+    }
+
+    if let Some(effort) = synced_effort {
+        if let Some(reasoning) = obj.get_mut("reasoning").and_then(JsonValue::as_object_mut) {
+            if reasoning.get("effort").and_then(JsonValue::as_str) != Some(effort.as_str()) {
+                reasoning.insert("effort".to_string(), JsonValue::String(effort));
+                changed = true;
+            }
+        } else {
+            let mut reasoning = serde_json::Map::new();
+            reasoning.insert("effort".to_string(), JsonValue::String(effort));
+            obj.insert("reasoning".to_string(), JsonValue::Object(reasoning));
+            changed = true;
         }
     }
 
