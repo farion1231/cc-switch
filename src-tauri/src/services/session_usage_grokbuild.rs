@@ -3105,6 +3105,7 @@ mod tests {
                 ],
             );
             std::fs::write(&path, content).expect("rewrite");
+            force_rescan_host(&db, &path)?;
             let cursors = crate::services::session_usage::load_sync_cursors(&db).unwrap();
             let result = sync_single_host_usage_file(&db, &path, &cursors)?;
             assert_eq!(result.imported, 1, "{turn_id}: 只计新轮");
