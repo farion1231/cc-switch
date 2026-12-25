@@ -99,6 +99,37 @@ describe("classifyEndpoint", () => {
       "privateEndpoint",
     );
     expect(classifyEndpoint("http://[64:ff9b::8.8.8.8]/")).toBeNull();
+
+    // High-16-bit zero (0.0.x.x) embeddings compressed to a single or empty trailing group by `new URL()`
+    expect(classifyEndpoint("http://[::0.0.1.1]/")).toBe("privateEndpoint");
+    expect(classifyEndpoint("http://[64:ff9b::0.0.0.1]/")).toBe(
+      "privateEndpoint",
+    );
+    expect(classifyEndpoint("http://[64:ff9b::0.0.1.1]/")).toBe(
+      "privateEndpoint",
+    );
+    expect(classifyEndpoint("http://[64:ff9b::0.0.0.0]/")).toBe(
+      "privateEndpoint",
+    );
+    expect(classifyEndpoint("http://[64:ff9b:1::0.0.1.1]/")).toBe(
+      "privateEndpoint",
+    );
+    expect(classifyEndpoint("http://[64:ff9b:1::0.0.0.0]/")).toBe(
+      "privateEndpoint",
+    );
+    expect(classifyEndpoint("http://[2001:db8::1]/")).toBeNull();
+  });
+
+  it("flags trailing-dot FQDNs for loopback, local, and internal hosts", () => {
+    for (const url of [
+      "http://localhost.:11434/v1",
+      "http://sub.localhost./",
+      "http://metadata.google.internal./computeMetadata/v1/",
+      "http://box.local./",
+    ]) {
+      expect(classifyEndpoint(url), url).toBe("privateEndpoint");
+    }
+    expect(classifyEndpoint("https://api.anthropic.com./v1")).toBeNull();
   });
 });
 

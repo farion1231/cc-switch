@@ -147,6 +147,12 @@ function extractIpv4Octets(bare: string): [number, number] | null {
     return [(high >> 8) & 0xff, high & 0xff];
   }
 
+  // 当嵌入 IPv4 高 16 位为 0（0.0.x.x）时，`new URL()` 会把高位的零组并入 `::`：
+  // 例如 `[::0.0.1.1]` -> `::101`、`[64:ff9b::0.0.0.1]` -> `64:ff9b::1`、`[64:ff9b::0.0.0.0]` -> `64:ff9b::`
+  if (/^(?:64:ff9b(?::1)?|)::[0-9a-f]{0,4}$/i.test(bare)) {
+    return [0, 0];
+  }
+
   // 少数实现或原始形式保留点分尾巴：
   // ::ffff:127.0.0.1, ::ffff:0:127.0.0.1, 64:ff9b::127.0.0.1, ::127.0.0.1
   const dottedMapped = bare.match(
@@ -169,9 +175,10 @@ export function classifyEndpoint(rawUrl: unknown): RiskKind | null {
     return null;
   }
 
-  // URL 会把 IPv6 主机保留在方括号里
-  const bare =
+  // URL 会把 IPv6 主机保留在方括号里；FQDN 末尾的单个根点（如 `localhost.`）解析结果等价
+  const rawBare =
     host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+  const bare = rawBare.endsWith(".") ? rawBare.slice(0, -1) : rawBare;
 
   if (
     bare === "localhost" ||
