@@ -30,6 +30,7 @@ mod opencode_tests;
 mod pi;
 mod pi_family;
 pub(crate) mod qoder;
+mod stepcode;
 mod usage;
 
 use indexmap::IndexMap;
@@ -57,6 +58,10 @@ pub fn import_pi_providers_from_live(state: &AppState) -> Result<usize, AppError
 
 pub fn import_omp_providers_from_live(state: &AppState) -> Result<usize, AppError> {
     omp::import_from_live(state)
+}
+
+pub fn import_stepcode_providers_from_live(state: &AppState) -> Result<usize, AppError> {
+    stepcode::import_from_live(state)
 }
 
 pub(crate) use claude_editor::{switch_drops as claude_switch_drops, SwitchDrops};
@@ -6149,6 +6154,9 @@ impl ProviderService {
         if app_type == AppType::Omp {
             return omp::list(state);
         }
+        if app_type == AppType::StepCode {
+            return stepcode::list(state);
+        }
         if app_type == AppType::Copilot {
             return Self::list_copilot(state);
         }
@@ -6478,6 +6486,10 @@ impl ProviderService {
 
         if app_type == AppType::Omp {
             return omp::add(state, provider, add_to_live).map(ProviderMutationResult::additive);
+        }
+        if app_type == AppType::StepCode {
+            return stepcode::add(state, provider, add_to_live)
+                .map(ProviderMutationResult::additive);
         }
 
         let mut provider = provider;
@@ -6850,6 +6862,10 @@ impl ProviderService {
         editor: Option<EditorSave>,
     ) -> Result<ProviderMutationResult, AppError> {
         match (app_type, editor) {
+            (AppType::StepCode, Some(editor)) => {
+                stepcode::update(state, original_id, provider, Some(&editor.base))
+                    .map(ProviderMutationResult::additive)
+            }
             (AppType::Claude, Some(editor))
                 if original_id.is_none_or(|original| original == provider.id) =>
             {
@@ -7213,6 +7229,10 @@ impl ProviderService {
 
         if app_type == AppType::Omp {
             return omp::update(state, original_id, provider).map(ProviderMutationResult::additive);
+        }
+        if app_type == AppType::StepCode {
+            return stepcode::update(state, original_id, provider, None)
+                .map(ProviderMutationResult::additive);
         }
 
         if app_type == AppType::Qoder {
@@ -7634,6 +7654,14 @@ impl ProviderService {
         pi::update_usage_script(state, app_type, id, script)
     }
 
+    pub fn set_stepcode_default_model(
+        state: &AppState,
+        provider_id: &str,
+        model_id: Option<&str>,
+    ) -> Result<(), AppError> {
+        stepcode::set_default_model(state, provider_id, model_id)
+    }
+
     /// Delete a provider
     ///
     /// 直连指针或代理路由指着的供应商不能删（见 `mode::current::is_referenced`）。
@@ -7652,9 +7680,13 @@ impl ProviderService {
         let _official_guard = if official_account_cards::auth_provider_for_app(&app_type).is_some()
             && !uses_native_lock(&app_type)
         {
-            Some(crate::mode::controller::lock_settled_blocking(
-                state, &app_type,
-            )?)
+            if app_type.spec().route_mode {
+                crate::mode::controller::lock_settled_blocking(state, &app_type)?
+            } else {
+                Some(futures::executor::block_on(
+                    state.proxy_service.lock_switch_for_app(app_type.as_str()),
+                ))
+            }
         } else {
             None
         };
@@ -7722,6 +7754,9 @@ impl ProviderService {
         }
         if app_type == AppType::Qoder {
             return qoder::delete(state, id).map(ProviderMutationResult::additive);
+        }
+        if app_type == AppType::StepCode {
+            return stepcode::delete_holding_lock(state, id).map(ProviderMutationResult::additive);
         }
 
         // Additive mode apps - no current provider concept
@@ -7955,6 +7990,9 @@ impl ProviderService {
         if app_type == AppType::Qoder {
             return qoder::remove(state, id);
         }
+        if app_type == AppType::StepCode {
+            return stepcode::remove(state, id);
+        }
 
         if app_type == AppType::WorkBuddy {
             if let Some(mut provider) = state.db.get_provider_by_id(id, &app_type)? {
@@ -8106,6 +8144,9 @@ impl ProviderService {
         }
         if app_type == AppType::Qoder {
             return qoder::switch(state, id);
+        }
+        if app_type == AppType::StepCode {
+            return stepcode::enable(state, id);
         }
 
         // Check if provider exists. 别的行读不出来不拦这次切换（它们在下面只用来找上一家；
@@ -8609,7 +8650,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode | AppType::Qoder => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder | AppType::StepCode => Ok(String::new()),
         }
     }
 
@@ -8636,7 +8677,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode | AppType::Qoder => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder | AppType::StepCode => Ok(String::new()),
         }
     }
 
@@ -9439,6 +9480,11 @@ impl ProviderService {
             }
             AppType::Omp => {
                 crate::omp_config::validate_provider(&provider.id, &provider.settings_config)?;
+            }
+            // Step Code 官方登录卡只绑定托管账号，不写进 models.json
+            AppType::StepCode if crate::stepcode_config::is_official_provider(provider) => {}
+            AppType::StepCode => {
+                crate::stepcode_config::validate_provider(&provider.id, &provider.settings_config)?;
             }
             AppType::ZCode => {
                 if !provider.settings_config.is_object() {

@@ -200,6 +200,20 @@ pub(super) async fn collect_saved_official_accounts<R: tauri::Runtime>(
                 })
                 .collect()
         }
+        AppType::StepCode => {
+            let state = app_handle
+                .try_state::<crate::commands::stepcode_account::StepCodeAccountState>()?;
+            state
+                .0
+                .list_accounts()
+                .await
+                .into_iter()
+                .map(|account| OfficialAccountEntry {
+                    id: account.id,
+                    login: account.login,
+                })
+                .collect()
+        }
         _ => Vec::new(),
     };
     Some(accounts)

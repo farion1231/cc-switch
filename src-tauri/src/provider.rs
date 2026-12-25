@@ -377,6 +377,10 @@ impl Provider {
                 crate::omp_config::provider_base_url(settings).unwrap_or_default(),
                 crate::omp_config::resolve_usage_api_key(&str_at(settings.get("apiKey"))),
             ),
+            AppType::StepCode => (
+                crate::stepcode_config::provider_base_url(settings).unwrap_or_default(),
+                crate::pi_config::resolve_usage_api_key(&str_at(settings.get("apiKey"))),
+            ),
         };
 
         // Trim trailing slashes so `services/provider/usage.rs` (which delegates here)

@@ -1856,6 +1856,7 @@ struct TrayAccountLabels {
     agy: HashMap<String, String>,
     workbuddy: HashSet<String>,
     codebuddy: HashSet<String>,
+    stepcode: HashSet<String>,
 }
 
 impl TrayAccountLabels {
@@ -1868,6 +1869,7 @@ impl TrayAccountLabels {
             AppType::Copilot => self.copilot.labels.contains_key(id),
             AppType::WorkBuddy => self.workbuddy.contains(id),
             AppType::Codebuddy => self.codebuddy.contains(id),
+            AppType::StepCode => self.stepcode.contains(id),
             _ => false,
         }
     }
@@ -1886,6 +1888,7 @@ impl TrayAccountLabels {
             ),
             workbuddy: crate::services::workbuddy_account::account_ids_on_disk(data_dir),
             codebuddy: crate::services::codebuddy_account::account_ids_on_disk(data_dir),
+            stepcode: crate::services::stepcode_account::account_ids_on_disk(data_dir),
             agy: crate::services::agy_account::last_known_status()
                 .map(|status| {
                     status
@@ -2040,6 +2043,7 @@ fn provider_opens_app(app: &AppType, provider: &Provider) -> bool {
         AppType::Codebuddy => crate::codebuddy_config::is_official_provider(provider),
         // Qoder 官方账号卡：换号要经授权中心，点了跳到应用页
         AppType::Qoder => crate::services::provider::qoder::is_official(provider),
+        AppType::StepCode => crate::stepcode_config::is_official_provider(provider),
         _ => false,
     }
 }
@@ -2081,6 +2085,8 @@ fn added_provider_ids(
         AppType::Omp => {
             crate::omp_config::get_providers().map(|providers| providers.keys().cloned().collect())
         }
+        AppType::StepCode => crate::stepcode_config::get_providers()
+            .map(|providers| providers.keys().cloned().collect()),
         AppType::ZCode => crate::zcode_config::get_providers()
             .map(|providers| providers.keys().cloned().collect()),
         // 两个版本共用卡片，按当前版本的 settings.json 现算

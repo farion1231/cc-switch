@@ -169,5 +169,14 @@
     "stack": false,
     "desktopApp": false,
     "restartToApply": false
+  },
+  {
+    "id": "stepcode",
+    "additive": true,
+    "localProxy": false,
+    "routeMode": false,
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
   }
 ]

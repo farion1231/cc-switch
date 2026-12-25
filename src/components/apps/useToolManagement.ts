@@ -89,6 +89,7 @@ export const TOOL_NAMES = [
   // Qoder CLI 的国际版 / 国内版：应用页只显示设置里选的那一个
   "qoder",
   "qodercn",
+  "step",
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 export type ToolLifecycleAction = "install" | "update" | "uninstall";
@@ -210,6 +211,7 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
   codebuddy: "CodeBuddy CLI",
   qoder: "Qoder CLI",
   qodercn: "Qoder CLI CN",
+  step: "Step Code",
 };
 
 // 后端返回的 tool 是 string；这里收敛唯一的 ToolName 断言与兜底，供升级确认
@@ -236,6 +238,7 @@ export const TOOL_APP_IDS: Record<ToolName, AppId> = {
   codebuddy: "codebuddy",
   qoder: "qoder",
   qodercn: "qoder",
+  step: "stepcode",
 };
 
 // 工具版本探测代价高：每个工具一次 `--version` 子进程 + 一次 npm/github/pypi 网络请求。

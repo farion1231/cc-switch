@@ -39,7 +39,7 @@ pub struct McpDiscoveryResult {
 /// 从应用导入 MCP 的范围和顺序，导入和发现共用这一张表。
 /// 新应用支持 MCP 时加在这里，再在 `import_from_app` / `discover_from_app` 的 match 里各补一支
 /// （两处都不写兜底分支，漏写编译不过）。
-const MCP_IMPORT_APPS: [AppType; 17] = [
+const MCP_IMPORT_APPS: [AppType; 18] = [
     AppType::Claude,
     AppType::Codex,
     AppType::Gemini,
@@ -57,6 +57,7 @@ const MCP_IMPORT_APPS: [AppType; 17] = [
     AppType::Copilot,
     AppType::ZCode,
     AppType::Qoder,
+    AppType::StepCode,
 ];
 
 /// 这些应用的 live 写入和数据库提交在同一步完成（各自的 `sync_and_commit`），
@@ -75,6 +76,7 @@ fn commits_with_db(app: &AppType) -> bool {
             | AppType::WorkBuddy
             | AppType::ZCode
             | AppType::Qoder
+            | AppType::StepCode
     )
 }
 
@@ -140,6 +142,7 @@ impl McpService {
             AppType::Copilot => return mcp::copilot::discover_ids(),
             AppType::Codebuddy => return mcp::codebuddy::discover_ids(),
             AppType::Qoder => return mcp::qoder::discover_ids(),
+            AppType::StepCode => return mcp::stepcode::discover_ids(),
             AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(Vec::new()),
         };
         // 这几个读取器只填内存里的临时结构，不碰原生文件和数据库
@@ -299,14 +302,25 @@ impl McpService {
                 save_with_zcode()
             }
         };
+        let save_with_stepcode = || {
+            if server.apps.stepcode || prev_apps.stepcode {
+                mcp::stepcode::sync_and_commit(
+                    &server.id,
+                    server.apps.stepcode.then_some(&server.server),
+                    save_with_qoder,
+                )
+            } else {
+                save_with_qoder()
+            }
+        };
         if server.apps.mcode || prev_apps.mcode {
             mcp::mcode::sync_and_commit(
                 &server.id,
                 server.apps.mcode.then_some(&server.server),
-                save_with_qoder,
+                save_with_stepcode,
             )?;
         } else {
-            save_with_qoder()?;
+            save_with_stepcode()?;
         }
 
         // 处理禁用：若旧版本启用但新版本取消，则需要从该应用的 live 配置移除
@@ -411,10 +425,17 @@ impl McpService {
                     delete_with_zcode()
                 }
             };
+            let delete_with_stepcode = || {
+                if server.apps.stepcode {
+                    mcp::stepcode::sync_and_commit(id, None, delete_with_qoder)
+                } else {
+                    delete_with_qoder()
+                }
+            };
             if server.apps.mcode {
-                mcp::mcode::sync_and_commit(id, None, delete_with_qoder)?;
+                mcp::mcode::sync_and_commit(id, None, delete_with_stepcode)?;
             } else {
-                delete_with_qoder()?;
+                delete_with_stepcode()?;
             }
             // A false agy flag carries no ownership history. Even an identical disabled
             // native entry may belong to the user; leave it intact without proof of ownership.
@@ -490,6 +511,8 @@ impl McpService {
                     mcp::zcode::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::Qoder {
                     mcp::qoder::sync_and_commit(server_id, spec, commit)?;
+                } else if app == AppType::StepCode {
+                    mcp::stepcode::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::Omp {
                     mcp::omp::sync_and_commit(
                         server_id,
@@ -579,6 +602,9 @@ impl McpService {
             AppType::Codebuddy => mcp::codebuddy::sync(&server.id, Some(&server.server))?,
             AppType::ZCode => mcp::sync_single_server_to_zcode(&server.id, &server.server)?,
             AppType::Qoder => mcp::qoder::sync(&server.id, Some(&server.server))?,
+            AppType::StepCode => {
+                mcp::stepcode::sync_if_initialized(&server.id, Some(&server.server))?
+            }
         }
         Ok(())
     }
@@ -630,6 +656,7 @@ impl McpService {
             AppType::Codebuddy => mcp::codebuddy::sync(id, None)?,
             AppType::ZCode => mcp::remove_server_from_zcode(id)?,
             AppType::Qoder => mcp::qoder::sync(id, None)?,
+            AppType::StepCode => mcp::remove_server_from_stepcode(id)?,
         }
         Ok(())
     }
@@ -796,6 +823,7 @@ impl McpService {
             AppType::Copilot => return mcp::copilot::import(state, selection),
             AppType::Codebuddy => return mcp::codebuddy::import(state, selection),
             AppType::Qoder => return mcp::qoder::import(state, selection),
+            AppType::StepCode => return mcp::stepcode::import(state, selection),
             AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(0),
         };
 

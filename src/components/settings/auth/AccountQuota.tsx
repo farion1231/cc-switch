@@ -57,6 +57,7 @@ import {
   useXaiOauthQuotaByAccountId,
 } from "@/lib/query/subscription";
 import { isTransientUsageError, KEEP_LAST_GOOD_MS } from "@/lib/query/queries";
+import { useStepcodeAccountQuota } from "@/hooks/useStepcodeAccountQuota";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import type { WorkBuddyQuota } from "@/lib/api/auth";
 import {
@@ -949,6 +950,45 @@ export function CodebuddyAccountQuota({
 export const ClaudeAccountQuota = subscriptionAccountQuota(
   useClaudeAccountQuota,
 );
+
+/** Step Code 官方账号的 Step Plan 额度（stepcode_account_quota(accountId)，不用先切号） */
+export function StepcodeAccountQuota({
+  accountId,
+  login,
+}: {
+  accountId: string;
+  login: string;
+}) {
+  const { t, i18n } = useTranslation();
+  const display = useQuotaDisplay();
+  const {
+    data: quota,
+    isFetching: loading,
+    refetch,
+    manualIdle,
+  } = useStepcodeAccountQuota(accountId, { enabled: true, autoQuery: false });
+  const state = subscriptionQuotaState(
+    t,
+    quota,
+    loading,
+    i18n.language,
+    display,
+  );
+  return (
+    <AccountQuotaColumn
+      login={login}
+      state={
+        !state && quota?.success
+          ? { kind: "note", text: t("stepcode.official.noSubscription") }
+          : state
+      }
+      queriedAt={quota?.queriedAt ?? null}
+      loading={loading}
+      onRefresh={() => void refetch()}
+      idle={manualIdle}
+    />
+  );
+}
 
 /**
  * WorkBuddyQuota → 额度列状态：一行「套餐名  额度条  剩余积分」，悬停写全剩余 / 总量 / 已用；
