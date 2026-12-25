@@ -992,15 +992,18 @@ fn extract_cache_read_tokens(usage: &Usage) -> Option<u32> {
 }
 
 /// Extract cache-write tokens from direct compatibility fields or OpenAI details.
+/// Matches `extract_cache_read_tokens` (#8041): explicit `0` falls through to
+/// nested details instead of short-circuiting with `Some(0)`.
 fn extract_cache_write_tokens(usage: &Usage) -> Option<u32> {
-    if let Some(value) = usage.cache_creation_input_tokens {
-        return Some(value);
+    fn provided_nonzero(value: Option<u32>) -> Option<u32> {
+        value.filter(|&tokens| tokens > 0)
     }
-    usage
-        .prompt_tokens_details
-        .as_ref()
-        .map(|details| details.cache_write_tokens)
-        .filter(|value| *value > 0)
+    provided_nonzero(usage.cache_creation_input_tokens).or_else(|| {
+        usage
+            .prompt_tokens_details
+            .as_ref()
+            .and_then(|details| provided_nonzero(Some(details.cache_write_tokens)))
+    })
 }
 
 /// 映射停止原因
@@ -1705,6 +1708,36 @@ mod tests {
                 .pointer("/usage/input_tokens")
                 .and_then(|v| v.as_u64()),
             Some(250)
+        );
+    }
+
+    #[tokio::test]
+    async fn test_usage_chunk_stub_zero_cache_write_falls_through_to_nested_details() {
+        let input = concat!(
+            "data: {\"id\":\"chatcmpl_stub_w0\",\"model\":\"glm-5.1\",\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_stub_w0\",\"model\":\"glm-5.1\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":16,\"cache_creation_input_tokens\":0,\"prompt_tokens_details\":{\"cache_write_tokens\":300}}}\n\n",
+            "data: [DONE]\n\n"
+        );
+
+        let events = collect_anthropic_events(input).await;
+        let message_delta = events
+            .iter()
+            .find(|event| event_type(event) == Some("message_delta"))
+            .expect("should emit message_delta with usage");
+
+        assert_eq!(
+            message_delta
+                .pointer("/usage/cache_creation_input_tokens")
+                .and_then(|v| v.as_u64()),
+            Some(300)
+        );
+        // fresh input = 1000 - 0 - 300 = 700
+        assert_eq!(
+            message_delta
+                .pointer("/usage/input_tokens")
+                .and_then(|v| v.as_u64()),
+            Some(700)
         );
     }
 

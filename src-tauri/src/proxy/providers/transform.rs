@@ -912,15 +912,9 @@ pub fn openai_to_anthropic(body: Value) -> Result<Value, ProxyError> {
         .or_else(|| provided_nonzero(usage.pointer("/prompt_tokens_details/cached_tokens")))
         .or_else(|| provided_nonzero(usage.get("prompt_cache_hit_tokens")))
         .unwrap_or(0);
-    let cache_creation = usage
-        .get("cache_creation_input_tokens")
-        .and_then(|v| v.as_u64())
-        .or_else(|| {
-            usage
-                .pointer("/prompt_tokens_details/cache_write_tokens")
-                .or_else(|| usage.pointer("/input_tokens_details/cache_write_tokens"))
-                .and_then(|v| v.as_u64())
-        })
+    let cache_creation = provided_nonzero(usage.get("cache_creation_input_tokens"))
+        .or_else(|| provided_nonzero(usage.pointer("/prompt_tokens_details/cache_write_tokens")))
+        .or_else(|| provided_nonzero(usage.pointer("/input_tokens_details/cache_write_tokens")))
         .unwrap_or(0);
     let input_tokens = usage
         .get("prompt_tokens")
@@ -2196,6 +2190,34 @@ mod tests {
         let result = openai_to_anthropic(input).unwrap();
         assert_eq!(result["usage"]["cache_read_input_tokens"], 6400);
         assert_eq!(result["usage"]["input_tokens"], 250);
+    }
+
+    #[test]
+    fn test_openai_to_anthropic_stub_zero_cache_write_falls_through_to_nested_details() {
+        let input = json!({
+            "id": "chatcmpl-stub-write-0",
+            "model": "gpt-4",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "Hello!"},
+                "finish_reason": "stop"
+            }],
+            "usage": {
+                "prompt_tokens": 1000,
+                "completion_tokens": 16,
+                "cache_creation_input_tokens": 0,
+                "prompt_tokens_details": {
+                    "cache_write_tokens": 0
+                },
+                "input_tokens_details": {
+                    "cache_write_tokens": 300
+                }
+            }
+        });
+
+        let result = openai_to_anthropic(input).unwrap();
+        assert_eq!(result["usage"]["cache_creation_input_tokens"], 300);
+        assert_eq!(result["usage"]["input_tokens"], 700);
     }
 
     #[test]

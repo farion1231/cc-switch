@@ -3492,6 +3492,64 @@ fn test_build_usage_cache_tokens_without_input_output() {
 }
 
 #[test]
+fn test_build_usage_stub_zero_and_null_do_not_override_nested_cache_tokens() {
+    let result = build_anthropic_usage_from_responses(Some(&json!({
+        "input_tokens": 1000,
+        "output_tokens": 50,
+        "input_tokens_details": {
+            "cached_tokens": 600,
+            "cache_write_tokens": 150
+        },
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+    })));
+    // fresh input = 1000 - 600 - 150 = 250
+    assert_eq!(result["input_tokens"], json!(250));
+    assert_eq!(result["cache_read_input_tokens"], json!(600));
+    assert_eq!(result["cache_creation_input_tokens"], json!(150));
+
+    let null_direct = build_anthropic_usage_from_responses(Some(&json!({
+        "input_tokens": 100,
+        "output_tokens": 10,
+        "input_tokens_details": {
+            "cached_tokens": 80
+        },
+        "cache_read_input_tokens": null
+    })));
+    assert_eq!(null_direct["input_tokens"], json!(20));
+    assert_eq!(null_direct["cache_read_input_tokens"], json!(80));
+
+    let nested_zero_fallback = build_anthropic_usage_from_responses(Some(&json!({
+        "input_tokens": 100,
+        "output_tokens": 10,
+        "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+        },
+        "prompt_tokens_details": {
+            "cached_tokens": 40,
+            "cache_write_tokens": 25
+        }
+    })));
+    assert_eq!(nested_zero_fallback["input_tokens"], json!(35));
+    assert_eq!(nested_zero_fallback["cache_read_input_tokens"], json!(40));
+    assert_eq!(
+        nested_zero_fallback["cache_creation_input_tokens"],
+        json!(25)
+    );
+
+    let explicit_zero_only = build_anthropic_usage_from_responses(Some(&json!({
+        "input_tokens": 100,
+        "output_tokens": 10,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+    })));
+    assert_eq!(explicit_zero_only["input_tokens"], json!(100));
+    assert_eq!(explicit_zero_only["cache_read_input_tokens"], json!(0));
+    assert_eq!(explicit_zero_only["cache_creation_input_tokens"], json!(0));
+}
+
+#[test]
 fn demote_mid_conversation_system_messages_keeps_leading_and_tool_outputs_adjacent() {
     let mut result = json!({
         "model": "gemini-4-hydrogen",

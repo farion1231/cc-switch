@@ -2378,8 +2378,13 @@ fn validate_responses_terminal_status(body: &Value) -> Result<(), ProxyError> {
 ///    input_tokens_details.cache_write_tokens → prompt_tokens_details.cache_write_tokens
 ///
 /// **Cache Token Priority Order**:
-/// 1. OpenAI nested details (`cached_tokens`, `cache_write_tokens`) as initial values
-/// 2. Direct Anthropic-style fields (`cache_read_input_tokens`, `cache_creation_input_tokens`) override if present
+/// 1. Direct Anthropic-style fields (`cache_read_input_tokens`, `cache_creation_input_tokens`)
+/// 2. OpenAI Responses nested details (`input_tokens_details.cached_tokens`, `cache_write_tokens`)
+/// 3. OpenAI Chat nested details (`prompt_tokens_details.cached_tokens`, `cache_write_tokens`)
+///
+/// Explicit `0` (or null/non-numeric placeholders) fall through to lower non-zero
+/// candidates (#8041), falling back to `0` only if a candidate explicitly
+/// reported `0` and no non-zero count exists.
 ///
 /// **Logging**:
 /// - Warns on empty objects {} or partial objects (only one field present)
@@ -2444,45 +2449,43 @@ pub(crate) fn build_anthropic_usage_from_responses(usage: Option<&Value>) -> Val
         "output_tokens": output
     });
 
-    // Step 1: OpenAI nested details as fallback for cache tokens
-    // OpenAI Responses API: input_tokens_details.cached_tokens
-    if let Some(cached) = u
-        .pointer("/input_tokens_details/cached_tokens")
-        .and_then(|v| v.as_u64())
-    {
+    // Match #8041: some relays emit stub `0` (or null/non-numeric placeholders)
+    // in higher-priority cache fields while reporting the real count in a lower
+    // candidate. Only non-zero values short-circuit; fall back to `0` only if a
+    // candidate explicitly reported `0` and no non-zero count exists.
+    fn provided_u64(value: Option<&Value>) -> Option<u64> {
+        value.and_then(Value::as_u64)
+    }
+    fn provided_nonzero(value: Option<&Value>) -> Option<u64> {
+        provided_u64(value).filter(|tokens| *tokens > 0)
+    }
+
+    let cache_read_candidates = [
+        u.get("cache_read_input_tokens"),
+        u.pointer("/input_tokens_details/cached_tokens"),
+        u.pointer("/prompt_tokens_details/cached_tokens"),
+    ];
+    let cache_read = cache_read_candidates
+        .into_iter()
+        .find_map(provided_nonzero)
+        .or_else(|| cache_read_candidates.into_iter().find_map(provided_u64));
+    if let Some(cached) = cache_read {
         result["cache_read_input_tokens"] = json!(cached);
     }
-    // OpenAI standard: prompt_tokens_details.cached_tokens
-    if let Some(cached) = u
-        .pointer("/prompt_tokens_details/cached_tokens")
-        .and_then(|v| v.as_u64())
-    {
-        if result.get("cache_read_input_tokens").is_none() {
-            result["cache_read_input_tokens"] = json!(cached);
-        }
-    }
-    // GPT-5.6+ reports cache writes in the nested OpenAI token-details object.
-    // Treat writes as Anthropic cache creation so the downstream client and
-    // billing layer can distinguish them from fresh input.
-    let nested_cache_write = u
-        .pointer("/input_tokens_details/cache_write_tokens")
-        .and_then(|v| v.as_u64())
-        .or_else(|| {
-            u.pointer("/prompt_tokens_details/cache_write_tokens")
-                .and_then(|v| v.as_u64())
-        });
-    if let Some(cache_write) = nested_cache_write {
+
+    let cache_write_candidates = [
+        u.get("cache_creation_input_tokens"),
+        u.pointer("/input_tokens_details/cache_write_tokens"),
+        u.pointer("/prompt_tokens_details/cache_write_tokens"),
+    ];
+    let cache_write = cache_write_candidates
+        .into_iter()
+        .find_map(provided_nonzero)
+        .or_else(|| cache_write_candidates.into_iter().find_map(provided_u64));
+    if let Some(cache_write) = cache_write {
         result["cache_creation_input_tokens"] = json!(cache_write);
     }
 
-    // Step 2: Direct Anthropic-style fields override (authoritative if present)
-    // These preserve cache tokens even if input/output_tokens are missing
-    if let Some(v) = u.get("cache_read_input_tokens") {
-        result["cache_read_input_tokens"] = v.clone();
-    }
-    if let Some(v) = u.get("cache_creation_input_tokens") {
-        result["cache_creation_input_tokens"] = v.clone();
-    }
     if let Some(v) = u.get("cache_creation") {
         result["cache_creation"] = v.clone();
     }
