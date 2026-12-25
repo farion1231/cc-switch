@@ -14,7 +14,7 @@
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::services::sql_helpers::fresh_input_sql;
-use crate::services::usage_stats::effective_usage_log_filter;
+use crate::services::usage_stats::{effective_usage_log_filter, folded_app_type_sql};
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use rusqlite::params;
 use serde::Serialize;
@@ -157,9 +157,14 @@ type HourRow = (String, i64, i64, i64, i64, i64);
 fn daily_union_sql() -> String {
     let fresh_input = fresh_input_sql("l");
     let dedup = effective_usage_log_filter("l");
+    // 展示口径：`claude-desktop` 折叠进 `claude`，和用量页其它查询一致
+    // （见 `folded_app_type_sql`）。不折叠的话年度报告会多出一个原始 slug 的
+    // harness 行，和用量页的 harness 数对不上。
+    let daily_app = folded_app_type_sql("app_type");
+    let log_app = folded_app_type_sql("l.app_type");
     format!(
         "WITH daily AS (
-            SELECT date AS d, app_type AS a, model AS m,
+            SELECT date AS d, {daily_app} AS a, model AS m,
                    request_count AS req, success_count AS succ,
                    input_tokens AS inp, output_tokens AS out,
                    cache_read_tokens AS cr, cache_creation_tokens AS cc,
@@ -168,7 +173,7 @@ fn daily_union_sql() -> String {
             WHERE date BETWEEN ?1 AND ?2
             UNION ALL
             SELECT date(datetime(l.created_at, 'unixepoch', 'localtime')) AS d,
-                   l.app_type AS a,
+                   {log_app} AS a,
                    COALESCE(l.model, 'unknown') AS m,
                    1 AS req,
                    CASE WHEN l.status_code >= 200 AND l.status_code < 300 THEN 1 ELSE 0 END AS succ,
