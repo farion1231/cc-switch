@@ -22,6 +22,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { AutoFailoverConfigPanel } from "@/components/proxy/AutoFailoverConfigPanel";
 import { RectifierConfigPanel } from "@/components/settings/RectifierConfigPanel";
+import { RedactionConfigPanel } from "@/components/settings/RedactionConfigPanel";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import { MODE_TONE } from "@/components/providers/mode/ModeTabs";
 import {
@@ -455,6 +456,18 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
       >
         <div className="rounded-panel border border-border bg-surface p-5">
           <RectifierConfigPanel />
+        </div>
+      </SettingsBlock>
+
+      <SettingsBlock
+        title={t("settings.advanced.redaction.title")}
+        help={{
+          title: t("settings.advanced.redaction.title"),
+          body: t("settings.advanced.redaction.description"),
+        }}
+      >
+        <div className="rounded-panel border border-border bg-surface p-5">
+          <RedactionConfigPanel />
         </div>
       </SettingsBlock>
 

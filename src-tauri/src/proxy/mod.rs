@@ -32,6 +32,7 @@ pub mod opaque_state_rectifier;
 pub mod privacy_filter;
 pub mod provider_router;
 pub mod providers;
+pub mod redaction;
 pub mod response_processor;
 pub(crate) mod server;
 pub mod session;
