@@ -17,6 +17,7 @@ import {
 import { qoderEdition } from "@/config/qoder";
 import { workbuddyEdition } from "@/config/workbuddy";
 import { CodexAuthSettings } from "@/components/settings/CodexAuthSettings";
+import { CodexUsageDirectories } from "@/components/settings/CodexUsageDirectories";
 import { CopilotVscodeSettings } from "@/components/settings/CopilotVscodeSettings";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import {
@@ -193,6 +194,13 @@ export function AppConfigSection({
               />
             )}
             {directoryRow(app)}
+            {app === "codex" && (
+              <CodexUsageDirectories
+                dirs={settings.codexExtraUsageDirs}
+                disabled={isSaving}
+                onChange={(dirs) => onAutoSave({ codexExtraUsageDirs: dirs })}
+              />
+            )}
           </SettingsCard>
         </SettingsBlock>
       ))}
