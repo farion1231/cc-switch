@@ -3887,6 +3887,12 @@
     "plugins": "外掛"
   },
   "appsPage": {
+    "clearSelection": "全部取消選取",
+    "manageVisibility": "管理顯示的應用程式",
+    "visibilityHint": "取消勾選後，應用程式會從應用程式頁面和側邊欄隱藏，並略過自動偵測。原有設定和「顯示」開關保持不變，MCP、Skills 和提示詞仍依原設定顯示。",
+    "selectAll": "全選",
+    "selectionCount": "已選 {{selected}} / {{total}}",
+    "selectAtLeastOne": "請至少選擇一個應用程式",
     "showInSidebar": "在側欄顯示 {{name}}",
     "lastChecked": "上次檢查 {{time}}",
     "neverChecked": "還沒檢查過更新",

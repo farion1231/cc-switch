@@ -2,6 +2,7 @@ import { Suspense, type ComponentType } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
+  cleanup,
   render,
   screen,
   waitFor,
@@ -12,6 +13,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { providersApi } from "@/lib/api/providers";
 import {
+  getSettings,
   resetProviderState,
   setCurrentProviderId,
   setLiveProviderIds,
@@ -56,6 +58,7 @@ vi.mock("sonner", () => ({
 
 vi.mock("@/components/providers/ProviderList", () => ({
   ProviderList: ({
+    appId,
     providers,
     currentProviderId,
     onSwitch,
@@ -68,7 +71,9 @@ vi.mock("@/components/providers/ProviderList", () => ({
     onRemoveFromConfig,
   }: any) => (
     <div>
-      <div data-testid="provider-list">{JSON.stringify(providers)}</div>
+      <div data-testid="provider-list" data-app={appId}>
+        {JSON.stringify(providers)}
+      </div>
       <div data-testid="current-provider">{currentProviderId}</div>
       <button onClick={() => onSwitch(providers[currentProviderId])}>
         switch
@@ -253,6 +258,126 @@ describe("App integration with MSW", () => {
     windowMocks.onScaleChanged.mockImplementation(listen);
     localStorage.removeItem("cc-switch-last-view");
     localStorage.removeItem("cc-switch-last-app");
+  });
+
+  it.each([1, 2])(
+    "guards the provider hide action with %i actual sidebar entries",
+    async (count) => {
+      const tools = await import("@/components/apps/useToolManagement");
+      const { APP_IDS } = await import("@/config/appSpecs");
+      const scope = new Set(
+        APP_IDS.filter(
+          (id) => id !== "claude" && (count === 1 || id !== "codex"),
+        ),
+      );
+      const hidden = vi.spyOn(tools, "useHiddenApps").mockReturnValue(scope);
+      const original = tools.useToolInstallState;
+      const state = vi
+        .spyOn(tools, "useToolInstallState")
+        .mockImplementation(() => ({ ...original(), hiddenApps: scope }));
+      try {
+        const { default: App } = await import("@/App");
+        renderApp(App);
+        await screen.findByTestId("provider-list");
+        const group = screen.getByRole("group", {
+          name: "nav.appsGroup",
+          hidden: true,
+        });
+        expect(
+          within(group).getAllByRole("button", { hidden: true }),
+        ).toHaveLength(count);
+        fireEvent.keyDown(
+          screen.getByRole("button", {
+            name: /appPage.moreActions/,
+            hidden: true,
+          }),
+          { key: "Enter" },
+        );
+        const item = (
+          await screen.findByText("appPage.hideFromSidebar")
+        ).closest("[role=menuitem]");
+        expect(item?.hasAttribute("data-disabled")).toBe(count === 1);
+      } finally {
+        cleanup();
+        state.mockRestore();
+        hidden.mockRestore();
+      }
+    },
+  );
+
+  it("keeps explicit tray navigation to an app hidden from the sidebar", async () => {
+    const tools = await import("@/components/apps/useToolManagement");
+    const hidden = vi
+      .spyOn(tools, "useHiddenApps")
+      .mockReturnValue(new Set(["codex"]));
+    try {
+      server.use(
+        http.post("http://tauri.local/take_tray_navigation", () =>
+          HttpResponse.json({ app: "codex", intent: "add" }),
+        ),
+      );
+      const { default: App } = await import("@/App");
+      renderApp(App);
+      fireEvent.click(await screen.findByText("confirm-add"));
+      await waitFor(() =>
+        expect(screen.getByTestId("provider-list").textContent).toContain(
+          "New codex Provider",
+        ),
+      );
+      fireEvent.keyDown(window, { key: ",", metaKey: true });
+      await screen.findByTestId("settings-page");
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /^(Back|返回|nav.back)$/i,
+          hidden: true,
+        }),
+      );
+      await waitFor(() =>
+        expect(screen.getByTestId("provider-list").textContent).toContain(
+          "New codex Provider",
+        ),
+      );
+    } finally {
+      cleanup();
+      hidden.mockRestore();
+    }
+  });
+
+  it("can replay onboarding with all sidebar apps hidden", async () => {
+    const tools = await import("@/components/apps/useToolManagement");
+    const { APP_IDS } = await import("@/config/appSpecs");
+    localStorage.setItem("cc-switch-last-app", "claude");
+    const { visibleApps } = getSettings();
+    const { DEFAULT_VISIBLE_APPS } = await import("@/config/appConfig");
+    const onlyCodex = { ...DEFAULT_VISIBLE_APPS };
+    for (const app of APP_IDS) onlyCodex[app] = app === "codex";
+    setSettings({ visibleApps: onlyCodex });
+    const { startOnboardingTour } = await import("@/lib/onboardingTour");
+    const hidden = vi
+      .spyOn(tools, "useHiddenApps")
+      .mockReturnValue(new Set(APP_IDS));
+    try {
+      const { default: App } = await import("@/App");
+      const { client } = renderApp(App);
+      fireEvent.keyDown(window, { key: ",", metaKey: true });
+      await screen.findByTestId("settings-page");
+      await waitFor(() =>
+        expect(client.getQueryData(["settings"])).toMatchObject({
+          visibleApps: { claude: false },
+        }),
+      );
+      act(() => startOnboardingTour());
+      await waitFor(() =>
+        expect(screen.getByTestId("provider-list")).toHaveAttribute(
+          "data-app",
+          "codex",
+        ),
+      );
+    } finally {
+      cleanup();
+      setSettings({ visibleApps });
+      hidden.mockRestore();
+    }
   });
 
   it("covers basic provider flows via real hooks", async () => {

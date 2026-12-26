@@ -136,8 +136,8 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     });
     // Finish the first dynamic import before starting a DOM wait. Under the full
     // suite, transforming AppsPage can take longer than findByText's timeout.
-    await import("@/components/apps/AppsPage");
-    const loading = renderApps();
+    const { AppsPage } = await import("@/components/apps/AppsPage");
+    const view = mountApps(AppsPage);
     expect(await screen.findByText("appsPage.checkUpdates")).toHaveAttribute(
       "aria-hidden",
       "true",
@@ -149,7 +149,11 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       screen.getByRole("button", { name: "appsPage.checking" }),
     ).toBeDisabled();
     await act(async () => codexReady.resolve());
-    await loading;
+    await waitFor(() =>
+      expect(
+        within(view.container).getByText("appsPage.checkUpdates"),
+      ).toHaveAttribute("aria-hidden", "false"),
+    );
     expect(updateButton("Codex")).toBeEnabled();
   });
   it("offers uninstall for installed tools and keeps missing tools installable", async () => {

@@ -53,7 +53,11 @@ import type {
   ToolInstallationReport,
 } from "@/lib/api/settings";
 import type { VisibleApps } from "@/types";
-import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
+import {
+  countSidebarApps,
+  DEFAULT_VISIBLE_APPS,
+  orderAppIds,
+} from "@/config/appConfig";
 import {
   getDesktopAppStatus,
   isToolPresent,
@@ -90,6 +94,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import {
   APP_DISPLAY_NAME,
@@ -142,6 +155,104 @@ const alphabeticalAppOrder = (Object.keys(ROW_BY_APP) as AppId[]).sort(
   (left, right) =>
     APP_DISPLAY_NAME[left].localeCompare(APP_DISPLAY_NAME[right], "en"),
 );
+
+function AppsVisibilityDialog({
+  hidden,
+  restoreFocus,
+  onClose,
+  onSave,
+}: {
+  hidden: ReadonlySet<AppId>;
+  restoreFocus: () => void;
+  onClose: () => void;
+  onSave: (next: ReadonlySet<AppId>) => void;
+}) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState(hidden);
+  const selected = alphabeticalAppOrder.length - draft.size;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent
+        className="flex max-h-[90vh] max-w-xl flex-col"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          restoreFocus();
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>{t("appsPage.manageVisibility")}</DialogTitle>
+          <DialogDescription>{t("appsPage.visibilityHint")}</DialogDescription>
+        </DialogHeader>
+        <div className="mx-6 mb-2 flex shrink-0 flex-wrap items-center gap-2 border-b border-border pb-3">
+          <span
+            role="status"
+            className="me-auto text-sm text-fg-2 tabular-nums"
+          >
+            {selected === 0 ? (
+              <span className="text-danger-text">
+                {t("appsPage.selectAtLeastOne")}
+              </span>
+            ) : (
+              t("appsPage.selectionCount", {
+                selected,
+                total: alphabeticalAppOrder.length,
+              })
+            )}
+          </span>
+          <Button
+            variant="neutral"
+            size="compact"
+            disabled={draft.size === 0}
+            onClick={() => setDraft(new Set())}
+          >
+            {t("appsPage.selectAll")}
+          </Button>
+          <Button
+            variant="neutral"
+            size="compact"
+            disabled={selected === 0}
+            onClick={() => setDraft(new Set(alphabeticalAppOrder))}
+          >
+            {t("appsPage.clearSelection")}
+          </Button>
+        </div>
+        <div className="grid min-h-0 grid-cols-1 gap-1 overflow-y-auto px-4 sm:grid-cols-2">
+          {alphabeticalAppOrder.map((app) => (
+            <label
+              key={app}
+              className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-subtle"
+            >
+              <Checkbox
+                checked={!draft.has(app)}
+                onCheckedChange={(checked) => {
+                  const next = new Set(draft);
+                  if (checked) next.delete(app);
+                  else next.add(app);
+                  setDraft(next);
+                }}
+              />
+              <AppGlyph app={app} size={18} />
+              {APP_DISPLAY_NAME[app]}
+            </label>
+          ))}
+        </div>
+        <DialogFooter>
+          <Button variant="neutral" onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button disabled={selected === 0} onClick={() => onSave(draft)}>
+            {t("common.save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 type RowSection = {
   key: "all" | "installed" | "notInstalled";
@@ -204,6 +315,7 @@ function formatCheckedAt(timestamp: number, locale: string): string {
  */
 export function AppsPage() {
   const { t, i18n } = useTranslation();
+  const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState<Partial<Record<ToolName, boolean>>>(
     {},
   );
@@ -217,6 +329,9 @@ export function AppsPage() {
   const qoderTool = qoderToolId(edition);
   const otherQoderTool = qoderTool === "qoder" ? "qodercn" : "qoder";
   const tools = useToolManagement(expanded, qoderTool);
+  const moreActionsRef = useRef<HTMLButtonElement>(null);
+  const [managingApps, setManagingApps] = useState(false);
+  const isShown = (app: AppId) => !tools.hiddenApps.has(app);
   const [savingEdition, setSavingEdition] = useState(false);
   const changeQoderEdition = async (next: QoderEdition) => {
     if (!settings || savingEdition || next === edition) return;
@@ -297,13 +412,16 @@ export function AppsPage() {
     queryKey: CLAUDE_DESKTOP_STATUS_QUERY_KEY,
     queryFn: () => providersApi.getClaudeDesktopStatus(),
     staleTime: 30_000,
+    enabled: isShown("claude-desktop"),
   });
   const { data: officialClaude, refetch: refreshOfficialClaude } = useQuery({
     queryKey: ["official-claude-desktop-installation"],
     queryFn: () => settingsApi.getOfficialClaudeDesktopInstallation(),
     staleTime: 30_000,
+    enabled: isShown("claude-desktop"),
   });
-  const workbuddyStatusEnabled = Boolean(settings) && !savingWorkBuddyEdition;
+  const workbuddyStatusEnabled =
+    isShown("workbuddy") && Boolean(settings) && !savingWorkBuddyEdition;
   const { data: workbuddyStatus, refetch: refreshWorkBuddy } =
     useWorkbuddyStatus(wbEdition, workbuddyStatusEnabled);
   const activeWorkbuddyStatus = workbuddyStatusEnabled
@@ -353,10 +471,15 @@ export function AppsPage() {
       setDesktopInstalling(false);
     }
   };
-  const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
+  const {
+    data: zcodeStatus,
+    isPending: isZcodeStatusPending,
+    refetch: refreshZcode,
+  } = useQuery({
     queryKey: ["config-status", "zcode"],
     queryFn: () => getDesktopAppStatus("zcode"),
     staleTime: 30_000,
+    enabled: isShown("zcode"),
   });
   const {
     data: agyDesktopStatus,
@@ -366,6 +489,7 @@ export function AppsPage() {
     queryKey: ["agy-desktop-status"],
     queryFn: () => settingsApi.getAgyDesktopStatus(),
     staleTime: 30_000,
+    enabled: isShown("agy"),
   });
   const {
     data: dshDesktopStatus,
@@ -375,6 +499,7 @@ export function AppsPage() {
     queryKey: ["dsh-desktop-status"],
     queryFn: () => settingsApi.getDshDesktopStatus(),
     staleTime: 30_000,
+    enabled: isShown("dsh"),
   });
   const {
     data: opencodeDesktopStatus,
@@ -384,11 +509,57 @@ export function AppsPage() {
     queryKey: ["opencode-desktop-status"],
     queryFn: () => settingsApi.getOpencodeDesktopStatus(),
     staleTime: 30_000,
+    enabled: isShown("opencode"),
   });
+
+  function refreshDesktopApps(include: (app: AppId) => boolean, fresh = false) {
+    const checks = [
+      ["claude-desktop", CLAUDE_DESKTOP_STATUS_QUERY_KEY, refreshClaudeDesktop],
+      [
+        "claude-desktop",
+        ["official-claude-desktop-installation"],
+        refreshOfficialClaude,
+      ],
+      [
+        "workbuddy",
+        ["config-status", "workbuddy", wbEdition],
+        refreshWorkBuddy,
+      ],
+      ["zcode", ["config-status", "zcode"], refreshZcode],
+      ["agy", ["agy-desktop-status"], refetchAgyDesktopStatus],
+      ["dsh", ["dsh-desktop-status"], refetchDshDesktopStatus],
+      ["opencode", ["opencode-desktop-status"], refetchOpencodeDesktopStatus],
+    ] as const;
+    return Promise.allSettled(
+      checks
+        .filter(([app]) => include(app))
+        .map(async ([, queryKey, refetch]) => {
+          if (fresh) await queryClient.cancelQueries({ queryKey, exact: true });
+          return refetch();
+        }),
+    );
+  }
+
+  async function checkApps() {
+    if (!tools.beginDesktopCheck()) return;
+    void tools.checkForUpdates();
+    let succeeded = false;
+    try {
+      const results = await refreshDesktopApps(isShown);
+      succeeded = results.some(
+        (result) => result.status === "fulfilled" && result.value.isSuccess,
+      );
+    } finally {
+      tools.finishDesktopCheck(succeeded);
+    }
+  }
 
   // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
   const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
-    useAppDisplayOrder(settings, i18n.language, { workbuddyStatusEnabled });
+    useAppDisplayOrder(settings, i18n.language, {
+      workbuddyStatusEnabled,
+      excludeHidden: true,
+    });
   // 拖动仍更新完整的基准顺序，分组只影响展示。
   const appOrder = orderAppIds(settings?.appOrder);
   const toRow = (app: AppId): Row =>
@@ -472,7 +643,7 @@ export function AppsPage() {
     ...DEFAULT_VISIBLE_APPS,
     ...settings?.visibleApps,
   };
-  const visibleCount = Object.values(visibleApps).filter(Boolean).length;
+  const visibleCount = countSidebarApps(visibleApps, tools.hiddenApps);
 
   const setVisible = (app: AppId, visible: boolean) => {
     if (!settings) return;
@@ -499,16 +670,20 @@ export function AppsPage() {
   // 检查更新时各工具逐个进入加载，可升级列表会先清零再逐个回来；页头沿用检查前的数，
   // 检查完再一次性更新，免得「全部升级」闪没又出现、数字逐个跳。
   const settledUpdatableCount = useRef(0);
-  if (!tools.isLoadingTools) {
+  const previousScope = useRef(tools.hiddenApps);
+  if (!tools.isLoadingTools || previousScope.current !== tools.hiddenApps) {
+    previousScope.current = tools.hiddenApps;
     settledUpdatableCount.current = tools.updatableCount;
   }
   const updatableCount = tools.isLoadingTools
     ? settledUpdatableCount.current
     : tools.updatableCount;
 
-  const lastChecked = tools.lastCheckedAt
+  const checking = tools.desktopCheckPending || tools.isLoadingTools;
+  const checkedAt = Math.max(tools.desktopCheckedAt, tools.lastCheckedAt ?? 0);
+  const lastChecked = checkedAt
     ? t("appsPage.lastChecked", {
-        time: formatCheckedAt(tools.lastCheckedAt, i18n.language),
+        time: formatCheckedAt(checkedAt, i18n.language),
       })
     : t("appsPage.neverChecked");
 
@@ -834,36 +1009,24 @@ export function AppsPage() {
             <Button
               variant="neutral"
               size="regular"
-              disabled={tools.isLoadingTools || tools.isAnyBusy}
-              onClick={() =>
-                void Promise.all([
-                  tools.checkForUpdates(),
-                  refreshClaudeDesktop(),
-                  refreshOfficialClaude(),
-                  refreshWorkBuddy(),
-                  refetchAgyDesktopStatus(),
-                  refetchDshDesktopStatus(),
-                  refetchOpencodeDesktopStatus(),
-                ])
-              }
+              disabled={checking || tools.isAnyBusy}
+              aria-busy={checking}
+              onClick={() => void checkApps()}
             >
               <RefreshCw
-                className={cn(
-                  "h-3.5 w-3.5",
-                  tools.isLoadingTools && "animate-spin",
-                )}
+                className={cn("h-3.5 w-3.5", checking && "animate-spin")}
               />
               {/* 两种文案叠在同一格，按钮按较宽的那个定宽，切换时不改变宽度 */}
               <span className="grid justify-items-center [&>*]:col-start-1 [&>*]:row-start-1">
                 <span
-                  aria-hidden={tools.isLoadingTools}
-                  className={cn(tools.isLoadingTools && "invisible")}
+                  aria-hidden={checking}
+                  className={cn(checking && "invisible")}
                 >
                   {t("appsPage.checkUpdates")}
                 </span>
                 <span
-                  aria-hidden={!tools.isLoadingTools}
-                  className={cn(!tools.isLoadingTools && "invisible")}
+                  aria-hidden={!checking}
+                  className={cn(!checking && "invisible")}
                 >
                   {t("appsPage.checking")}
                 </span>
@@ -876,6 +1039,7 @@ export function AppsPage() {
                     variant="quiet"
                     size="icon-compact"
                     className="h-8 w-8"
+                    ref={moreActionsRef}
                     aria-label={t("appsPage.moreActions")}
                   >
                     <MoreHorizontal className="h-4 w-4" />
@@ -883,11 +1047,15 @@ export function AppsPage() {
                 </DropdownMenuTrigger>
               </HoverTip>
               <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => setManagingApps(true)}>
+                  {t("appsPage.manageVisibility")}
+                </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={
                     tools.isLoadingTools ||
                     tools.isAnyBusy ||
-                    tools.isDiagnosingAll
+                    tools.isDiagnosingAll ||
+                    !tools.hasVisibleTools
                   }
                   onSelect={() => void tools.handleDiagnoseAll()}
                 >
@@ -998,6 +1166,22 @@ export function AppsPage() {
           ))}
         </div>
       </div>
+      {managingApps && (
+        <AppsVisibilityDialog
+          hidden={tools.hiddenApps}
+          restoreFocus={() => moreActionsRef.current?.focus()}
+          onClose={() => setManagingApps(false)}
+          onSave={(next) => {
+            if (!tools.saveHiddenApps(next)) return;
+            // 恢复桌面应用时，即使仍在 30 秒缓存期内也要重新探测。
+            void refreshDesktopApps(
+              (app) => !isShown(app) && !next.has(app),
+              true,
+            );
+            setManagingApps(false);
+          }}
+        />
+      )}
 
       {installCommandsFor && (
         <InstallCommandsDialog

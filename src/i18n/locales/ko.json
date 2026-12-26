@@ -3887,6 +3887,12 @@
     "plugins": "플러그인"
   },
   "appsPage": {
+    "clearSelection": "모두 선택 해제",
+    "manageVisibility": "표시할 앱 관리",
+    "visibilityHint": "선택을 해제한 앱은 앱 페이지와 사이드바에서 숨겨지고 자동 검사에서 제외됩니다. 기존 설정과 ‘표시’ 스위치는 변경되지 않습니다. MCP, Skills, 프롬프트에는 기존 표시 설정이 적용됩니다.",
+    "selectAll": "모두 선택",
+    "selectionCount": "{{selected}} / {{total}}개 선택",
+    "selectAtLeastOne": "앱을 하나 이상 선택하세요",
     "showInSidebar": "사이드바에 {{name}} 표시",
     "lastChecked": "마지막 확인 {{time}}",
     "neverChecked": "아직 업데이트를 확인하지 않았습니다.",

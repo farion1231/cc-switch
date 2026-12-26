@@ -3887,6 +3887,12 @@
     "plugins": "Plugins"
   },
   "appsPage": {
+    "clearSelection": "Alle abwählen",
+    "manageVisibility": "Sichtbare Apps verwalten",
+    "visibilityHint": "Abgewählte Apps werden in der App-Liste und der Seitenleiste ausgeblendet und bei automatischen Prüfungen übersprungen. Die Konfiguration und die Schalter „Anzeigen“ bleiben unverändert. Für MCP, Skills und Prompts gelten die bisherigen Anzeigeeinstellungen.",
+    "selectAll": "Alle auswählen",
+    "selectionCount": "{{selected}} von {{total}} ausgewählt",
+    "selectAtLeastOne": "Mindestens eine App auswählen",
     "showInSidebar": "{{name}} in der Seitenleiste anzeigen",
     "lastChecked": "Zuletzt geprüft {{time}}",
     "neverChecked": "Noch nicht auf Updates geprüft",
