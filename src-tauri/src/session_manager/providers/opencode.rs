@@ -12,6 +12,42 @@ use super::utils::{parse_timestamp_to_ms, path_basename, truncate_summary, ScanS
 
 const PROVIDER_ID: &str = "opencode";
 
+/// Legacy IDs are used as individual directory names and session IDs also
+/// appear in the resume command. Accept the native opaque ID alphabet.
+fn is_safe_path_component(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+/// Never follow a link in a storage bucket or its child. Missing paths are
+/// normal for sessions without messages, parts or a diff.
+fn reject_storage_link(path: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(format!(
+            "Refusing symlinked OpenCode path: {}",
+            path.display()
+        )),
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(format!(
+            "Cannot inspect OpenCode path {}: {err}",
+            path.display()
+        )),
+    }
+}
+
+fn resolve_confined_child(base: &Path, id: &str) -> Result<PathBuf, String> {
+    if !is_safe_path_component(id) {
+        return Err("Invalid OpenCode storage ID".into());
+    }
+    let child = base.join(id);
+    reject_storage_link(base)?;
+    reject_storage_link(&child)?;
+    Ok(child)
+}
+
 /// Return the OpenCode base directory (`$XDG_DATA_HOME/opencode`).
 ///
 /// Respects `XDG_DATA_HOME` on all platforms; falls back to
@@ -359,6 +395,15 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
         .and_then(|p| p.parent())
         .ok_or_else(|| "Cannot determine storage root from message path".to_string())?;
 
+    let id = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("Invalid OpenCode message path")?;
+    let expected = resolve_confined_child(&storage.join("message"), id)?;
+    if path != expected {
+        return Err("OpenCode message directory outside message storage".into());
+    }
+
     let mut msg_files = Vec::new();
     collect_json_files(path, &mut msg_files);
 
@@ -370,6 +415,9 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
             continue;
         };
         let Some(msg_id) = value.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(part_dir) = resolve_confined_child(&storage.join("part"), msg_id) else {
             continue;
         };
         let role = value
@@ -384,7 +432,7 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
 
         // storage/part/{messageID}/ 下的 part 文件；part id 按时间递增，按文件名排序即生成顺序
         let mut part_files = Vec::new();
-        collect_json_files(&storage.join("part").join(msg_id), &mut part_files);
+        collect_json_files(&part_dir, &mut part_files);
         part_files.sort();
         let parts: Vec<(PartLocator, Value)> = part_files
             .iter()
@@ -725,17 +773,17 @@ fn load_session_parts(
 }
 
 pub fn delete_session(storage: &Path, path: &Path, session_id: &str) -> Result<bool, String> {
-    if path.file_name().and_then(|name| name.to_str()) != Some(session_id) {
-        return Err(format!(
-            "OpenCode session path does not match session ID: expected {session_id}, found {}",
-            path.display()
-        ));
+    let expected = resolve_confined_child(&storage.join("message"), session_id)?;
+    if path != expected {
+        return Err("OpenCode session path does not match the stored session ID".into());
     }
 
     let mut message_files = Vec::new();
     collect_json_files(path, &mut message_files);
 
-    let mut message_ids = Vec::new();
+    // Resolve all paths before the first removal. An invalid ID in a later
+    // message must not leave earlier messages half-deleted.
+    let mut part_dirs = Vec::new();
     for message_path in &message_files {
         let data = match std::fs::read_to_string(message_path) {
             Ok(data) => data,
@@ -746,13 +794,17 @@ pub fn delete_session(storage: &Path, path: &Path, session_id: &str) -> Result<b
             Err(_) => continue,
         };
         if let Some(message_id) = value.get("id").and_then(Value::as_str) {
-            message_ids.push(message_id.to_string());
+            part_dirs.push(resolve_confined_child(&storage.join("part"), message_id)?);
         }
     }
 
-    for message_id in &message_ids {
-        let part_dir = storage.join("part").join(message_id);
-        remove_dir_all_if_exists(&part_dir).map_err(|e| {
+    let diff_root = storage.join("session_diff");
+    reject_storage_link(&diff_root)?;
+    let session_diff_path = diff_root.join(format!("{session_id}.json"));
+    reject_storage_link(&session_diff_path)?;
+
+    for part_dir in &part_dirs {
+        remove_dir_all_if_exists(part_dir).map_err(|e| {
             format!(
                 "Failed to delete OpenCode part directory {}: {e}",
                 part_dir.display()
@@ -760,9 +812,6 @@ pub fn delete_session(storage: &Path, path: &Path, session_id: &str) -> Result<b
         })?;
     }
 
-    let session_diff_path = storage
-        .join("session_diff")
-        .join(format!("{session_id}.json"));
     remove_file_if_exists(&session_diff_path).map_err(|e| {
         format!(
             "Failed to delete OpenCode session diff {}: {e}",
@@ -898,6 +947,9 @@ fn parse_session_with_status(
     let value: Value = serde_json::from_str(&data).ok()?;
 
     let session_id = value.get("id").and_then(Value::as_str)?.to_string();
+    if !is_safe_path_component(&session_id) {
+        return None;
+    }
     let title = value
         .get("title")
         .and_then(Value::as_str)
@@ -952,7 +1004,7 @@ fn parse_session_with_status(
 
 /// Read the first user message's first text part to use as summary.
 fn get_first_user_summary(storage: &Path, session_id: &str) -> Option<String> {
-    let msg_dir = storage.join("message").join(session_id);
+    let msg_dir = resolve_confined_child(&storage.join("message"), session_id).ok()?;
     if !msg_dir.is_dir() {
         return None;
     }
@@ -977,8 +1029,8 @@ fn get_first_user_summary(storage: &Path, session_id: &str) -> Option<String> {
         }
 
         let msg_id = match value.get("id").and_then(Value::as_str) {
-            Some(id) => id.to_string(),
-            None => continue,
+            Some(id) if is_safe_path_component(id) => id.to_string(),
+            _ => continue,
         };
 
         let ts = value
@@ -994,7 +1046,7 @@ fn get_first_user_summary(storage: &Path, session_id: &str) -> Option<String> {
 
     // Take first user message and get its parts
     let (_, first_id) = user_msgs.first()?;
-    let part_dir = storage.join("part").join(first_id);
+    let part_dir = resolve_confined_child(&storage.join("part"), first_id).ok()?;
     let text = collect_parts_text(&part_dir);
     if text.trim().is_empty() {
         return None;
@@ -1054,11 +1106,17 @@ fn collect_json_files(root: &Path, files: &mut Vec<PathBuf>) {
 }
 
 fn collect_json_files_with_status(root: &Path, files: &mut Vec<PathBuf>, status: &mut ScanStatus) {
+    if status.record(reject_storage_link(root)).is_none() {
+        return;
+    }
     for entry in status.entries(root) {
+        let Some(kind) = status.record(entry.file_type()) else {
+            continue;
+        };
         let path = entry.path();
-        if status.is_dir(&path) {
+        if kind.is_dir() {
             collect_json_files_with_status(&path, files, status);
-        } else if path.extension().and_then(|ext| ext.to_str()) == Some("json") {
+        } else if kind.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("json") {
             files.push(path);
         }
     }
@@ -1134,6 +1192,102 @@ mod tests {
             ",
         )
         .expect("create sqlite schema");
+    }
+
+    #[test]
+    fn invalid_json_session_ids_produce_no_entry_or_resume_command() {
+        let temp = tempdir().unwrap();
+        let storage = temp.path();
+        let file = storage.join("session.json");
+        let mut status = ScanStatus::default();
+        for id in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "a\\b",
+            "a\0b",
+            "a\nb",
+            "C:other",
+            "/tmp/other",
+        ] {
+            let data = serde_json::json!({"id":id,"title":"Named session"});
+            std::fs::write(&file, data.to_string()).unwrap();
+            assert!(
+                parse_session_with_status(storage, &file, &mut status).is_none(),
+                "{id:?}"
+            );
+        }
+        std::fs::write(&file, r#"{"id":"ses_1-abc","title":"Named session"}"#).unwrap();
+        let meta = parse_session_with_status(storage, &file, &mut status).unwrap();
+        assert_eq!(
+            meta.resume_command.as_deref(),
+            Some("opencode -s ses_1-abc")
+        );
+        assert!(meta.source_path.is_some());
+    }
+
+    #[test]
+    fn invalid_part_id_prevents_partial_deletion_and_outside_reads() {
+        let temp = tempdir().unwrap();
+        let storage = temp.path().join("storage");
+        let messages = storage.join("message/ses_1");
+        let parts = storage.join("part/msg_1");
+        let outside = temp.path().join("outside");
+        for dir in [&messages, &parts, &outside] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(
+            outside.join("part.json"),
+            r#"{"type":"text","text":"outside"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            messages.join("1.json"),
+            r#"{"id":"msg_1","role":"assistant"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            messages.join("2.json"),
+            r#"{"id":"../../outside","role":"user"}"#,
+        )
+        .unwrap();
+        assert!(load_messages(&messages).unwrap().is_empty());
+        assert!(get_first_user_summary(&storage, "ses_1").is_none());
+        assert!(delete_session(&storage, &messages, "ses_1").is_err());
+        assert!(messages.join("1.json").exists());
+        assert!(parts.exists());
+        assert!(outside.join("part.json").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_in_legacy_storage_are_not_followed() {
+        use std::os::unix::fs::symlink;
+        let temp = tempdir().unwrap();
+        let storage = temp.path().join("storage");
+        let messages = storage.join("message/ses_1");
+        let parts = storage.join("part");
+        let outside = temp.path().join("outside");
+        for dir in [&messages, &parts, &outside] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(
+            outside.join("part.json"),
+            r#"{"type":"text","text":"outside"}"#,
+        )
+        .unwrap();
+        std::fs::write(messages.join("msg.json"), r#"{"id":"msg_1","role":"user"}"#).unwrap();
+        symlink(&outside, parts.join("msg_1")).unwrap();
+        symlink(&outside, messages.join("nested")).unwrap();
+        symlink(outside.join("part.json"), messages.join("alias.json")).unwrap();
+        assert!(load_messages(&messages).unwrap().is_empty());
+        assert!(get_first_user_summary(&storage, "ses_1").is_none());
+        assert!(delete_session(&storage, &messages, "ses_1").is_err());
+        let mut files = Vec::new();
+        collect_json_files(&messages, &mut files);
+        assert_eq!(files, [messages.join("msg.json")]);
+        assert!(outside.join("part.json").exists());
     }
 
     #[test]
