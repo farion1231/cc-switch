@@ -11,6 +11,25 @@ use objc2_app_kit::{
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSOperationQueue};
 use tauri::{tray::TrayIcon, Manager};
 
+// Keep the original NSStatusItem and its menu observers across visibility changes.
+pub fn sync_visibility(tray: &TrayIcon) {
+    let app = tray.app_handle().clone();
+    if let Err(error) = tray.with_inner_tray_icon(move |tray| {
+        if let Some(item) = tray.ns_status_item() {
+            let visible = crate::settings::get_settings().show_in_tray;
+            if item.isVisible() == visible {
+                return;
+            }
+            if !visible {
+                crate::tray::apply_tray_policy(&app, true);
+            }
+            item.setVisible(visible);
+        }
+    }) {
+        log::warn!("更新菜单栏图标可见性失败: {error}");
+    }
+}
+
 /// Install once for the lifetime of the status item. The menu itself is rebuilt
 /// on refresh, so match it at the start and remember its identity until the end.
 pub fn install(tray: &TrayIcon) {

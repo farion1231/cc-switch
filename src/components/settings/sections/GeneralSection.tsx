@@ -47,6 +47,7 @@ export function GeneralSection({
   const { t } = useTranslation();
   const { theme, setTheme } = useTheme();
   const { density, zoom } = useInterfacePrefs();
+  const menuBarHidden = isMac() && !settings.showInTray;
   const skipDesktopRestartConfirm = useSkipDesktopRestartConfirm();
 
   return (
@@ -288,7 +289,9 @@ export function GeneralSection({
               label={t("settings.silentStartup")}
               help={{
                 title: t("settings.silentStartup"),
-                body: t("settings.silentStartupDescription"),
+                body: menuBarHidden
+                  ? t("settings.general.silentDockHelp")
+                  : t("settings.silentStartupDescription"),
               }}
               checked={!!settings.silentStartup}
               onCheckedChange={(value) =>
@@ -296,12 +299,31 @@ export function GeneralSection({
               }
             />
           )}
+          {isMac() && (
+            <SettingsSwitchRow
+              label={t("settings.general.showMenuBarIcon")}
+              help={{
+                title: t("settings.general.showMenuBarIcon"),
+                body: t("settings.general.showMenuBarIconHelp"),
+              }}
+              checked={settings.showInTray}
+              onCheckedChange={(showInTray) => void onAutoSave({ showInTray })}
+            />
+          )}
           <SettingsSwitchRow
-            label={t("settings.minimizeToTray")}
-            help={{
-              title: t("settings.minimizeToTray"),
-              body: t("settings.general.minimizeToTrayHelp"),
-            }}
+            label={
+              menuBarHidden
+                ? t("settings.general.keepRunning")
+                : t("settings.minimizeToTray")
+            }
+            help={
+              menuBarHidden
+                ? undefined
+                : {
+                    title: t("settings.minimizeToTray"),
+                    body: t("settings.general.minimizeToTrayHelp"),
+                  }
+            }
             checked={settings.minimizeToTrayOnClose}
             onCheckedChange={(value) =>
               void onAutoSave({ minimizeToTrayOnClose: value })
@@ -319,7 +341,7 @@ export function GeneralSection({
             }
           />
           {/* Linux（AppIndicator）只能出原生菜单，没得选 */}
-          {!isLinux() && (
+          {!isLinux() && !menuBarHidden && (
             <SettingsRow
               label={t("settings.general.trayStyle")}
               help={{

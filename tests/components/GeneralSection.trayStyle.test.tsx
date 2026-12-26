@@ -16,9 +16,10 @@ vi.mock("@/components/settings/TerminalSettings", () => ({
   TerminalSelect: () => null,
 }));
 
-const platform = vi.hoisted(() => ({ linux: false }));
+const platform = vi.hoisted(() => ({ linux: false, mac: false }));
 vi.mock("@/lib/platform", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/platform")>()),
+  isMac: () => platform.mac,
   isLinux: () => platform.linux,
 }));
 
@@ -43,10 +44,29 @@ function renderSection(settings: Partial<SettingsFormState> = {}) {
 describe("GeneralSection tray style", () => {
   beforeEach(() => {
     platform.linux = false;
+    platform.mac = false;
+  });
+
+  it("lets macOS users restore the icon while keeping background behavior separate", () => {
+    platform.mac = true;
+    const save = renderSection({ showInTray: false });
+    expect(
+      screen.queryByText("settings.general.trayStyle"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("switch", { name: "settings.general.keepRunning" }),
+    ).toBeChecked();
+    fireEvent.click(
+      screen.getByRole("switch", { name: "settings.general.showMenuBarIcon" }),
+    );
+    expect(save).toHaveBeenCalledWith({ showInTray: true });
   });
 
   it("defaults to the panel and saves the native menu when Menu is picked", () => {
     const onAutoSave = renderSection();
+    expect(
+      screen.queryByText("settings.general.showMenuBarIcon"),
+    ).not.toBeInTheDocument();
     const group = screen.getByRole("group", {
       name: "settings.general.trayStyle",
     });
