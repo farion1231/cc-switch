@@ -357,6 +357,7 @@
     "codexRestartRequired": "Переключение выполнено. Перезапустите клиент, чтобы применить изменения.",
     "geminiRestartRequired": "Переключение выполнено. Перезапустите Gemini CLI, чтобы применить изменения.",
     "grokBuildRestartRequired": "Переключение выполнено. Перезапустите Grok Build, чтобы применить изменения.",
+    "museRestartRequired": "Переключено. Перезапустите Muse Code, чтобы применить",
     "claudeDesktopRestartRequired": "Переключение выполнено. Перезапустите Claude Desktop, чтобы применить изменения.",
     "addToConfigSuccess": "Добавлено в конфигурацию",
     "removeFromConfigSuccess": "Удалено из конфигурации",
@@ -1005,6 +1006,7 @@
     "browsePlaceholderCodebuddy": "например, /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "например, /home/<your-username>/.zcode",
     "browsePlaceholderQoder": "например, /home/<your-username>/.qoder",
+    "browsePlaceholderMuse": "например, /home/<your-username>/.config/muse",
     "browseDirectory": "Выбрать каталог",
     "resetDefault": "Сбросить к каталогу по умолчанию (вступает в силу после сохранения)",
     "checkForUpdates": "Проверить обновления",
@@ -2290,7 +2292,8 @@
       "github": "Войти через аккаунт GitHub",
       "xai": "Войти через аккаунт xAI",
       "google": "Войти через аккаунт Google",
-      "qoder": "Войти через аккаунт Qoder"
+      "qoder": "Войти через аккаунт Qoder",
+      "meta": "Войти через аккаунт Meta"
     },
     "versionCount": "{{domain}} · версий: {{n}}",
     "matchedVersion": "Совпадает с {{name}}",
@@ -3940,6 +3943,7 @@
     "dshDesktopHelp": "Настольное приложение DeepSeek Harness обновляется само (вместе со встроенным CLI dsh); его нельзя установить или удалить отсюда. Оно разделяет конфигурацию, MCP, Skills и промпты в ~/.dsh с DeepSeek Harness CLI и использует общий пункт DeepSeek Harness на боковой панели; показать или скрыть его можно переключателем в строке DeepSeek Harness выше. Копии, установленные без программы установки (например, запущенные из распакованной папки), могут отображаться как «Не обнаружено»; на настройку это не влияет.",
     "opencodeDesktopHelp": "Настольное приложение OpenCode обновляется само (вместе со встроенным opencode-cli); его нельзя установить или удалить отсюда. Оно разделяет конфигурацию, MCP, Skills и промпты в ~/.config/opencode с OpenCode CLI и использует общий пункт OpenCode на боковой панели; показать или скрыть его можно переключателем в строке OpenCode выше. Копии, установленные без программы установки (например, запущенные из распакованной папки), могут отображаться как «Не обнаружено»; на настройку это не влияет.",
     "zcodeHelp": "ZCode — настольное приложение, его нельзя установить или обновить здесь; оно обновляется само. CC Switch подключается к нему через файл конфигурации (~/.zcode/v2/provider_config.json).",
+    "museHelp": "Muse Code устанавливается лаунчером Meta и обновляется сам, поэтому установить или обновить его здесь нельзя. CC Switch подключается к нему через файл конфигурации (~/.config/muse/settings.json).",
     "desktopUnsupported": "Не поддерживается в этой системе",
     "desktopConnected": "Подключено",
     "desktopNotConnected": "Не подключено",
@@ -5258,5 +5262,13 @@
       "removeHint": "Qoder может быть авторизован только в одном аккаунте. Добавьте другую официальную карточку, чтобы переключиться",
       "statusLoading": "Загрузка аккаунтов…"
     }
+  },
+  "muse": {
+    "baseUrlHint": "Должна поддерживать Responses API. Muse Code отправляет запросы напрямую.",
+    "model": "Модель",
+    "modelHint": "Необязательно. Задаёт model в settings.json. Оставьте пустым, чтобы сохранить модель Muse по умолчанию.",
+    "configJson": "Файл конфигурации (settings.json)",
+    "configJsonHelp": "Так будет выглядеть settings.json после переключения на эту карточку. Muse Code читает этот файл.",
+    "keyFieldsHint": "provider, model, model_catalog и endpoint_transport относятся к этой карточке. Остальное — общие настройки Muse Code: после сохранения они действуют для всех провайдеров."
   }
 }

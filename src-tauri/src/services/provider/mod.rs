@@ -23,6 +23,8 @@ pub(crate) mod grok_direct;
 mod grok_editor;
 pub(crate) mod icon;
 mod live;
+pub(crate) mod muse_direct;
+mod muse_editor;
 pub(crate) mod official_account_cards;
 mod omp;
 #[cfg(test)]
@@ -6640,6 +6642,12 @@ impl ProviderService {
                         client_config_changed: true,
                     });
                 }
+                AppType::Muse => {
+                    muse_direct::switch_to(state.db.as_ref(), &provider)?;
+                    return Ok(ProviderMutationResult {
+                        client_config_changed: true,
+                    });
+                }
                 AppType::ClaudeDesktop => {
                     // 要经路由的卡直连写不进去，路由模式下配置文件归路由那家：只存行。
                     let wrote_live = !crate::mode::current::is_proxy(&app_type)
@@ -6764,6 +6772,7 @@ impl ProviderService {
             AppType::Gemini => gemini_editor::view(state, settings_config, category),
             AppType::GrokBuild => grok_editor::view(state, settings_config, category),
             AppType::Agy => agy_editor::view(state, settings_config, category),
+            AppType::Muse => muse_editor::view(settings_config),
             other => Err(AppError::InvalidInput(format!(
                 "{} 的编辑器还不支持按关键字段显示",
                 other.as_str()
@@ -6828,6 +6837,9 @@ impl ProviderService {
             (AppType::Codex, Some(editor)) => {
                 Self::save_codex_from_editor(state, provider, editor, EditorSaveKind::Add)
             }
+            (AppType::Muse, editor) => {
+                Self::save_muse_from_editor(state, provider, editor, EditorSaveKind::Add)
+            }
             (app_type @ (AppType::Gemini | AppType::GrokBuild), Some(editor)) => {
                 Self::save_gemini_or_grok_from_editor(
                     state,
@@ -6871,6 +6883,11 @@ impl ProviderService {
                 if original_id.is_none_or(|original| original == provider.id) =>
             {
                 Self::save_codex_from_editor(state, provider, editor, EditorSaveKind::Update)
+            }
+            (AppType::Muse, editor)
+                if original_id.is_none_or(|original| original == provider.id) =>
+            {
+                Self::save_muse_from_editor(state, provider, editor, EditorSaveKind::Update)
             }
             (app_type @ (AppType::Gemini | AppType::GrokBuild), Some(editor))
                 if original_id.is_none_or(|original| original == provider.id) =>
@@ -7050,6 +7067,49 @@ impl ProviderService {
         Self::keep_row_if_written(state, &app_type, &provider.id, existing.as_ref(), written)?;
         Ok(ProviderMutationResult {
             client_config_changed: key_fields || global_changed || resync_changed,
+        })
+    }
+
+    /// 从编辑器新增或保存 Muse Code 供应商：拆法同 Gemini CLI（见 `muse_editor`）。没有
+    /// 编辑器内容时（投影失败或别的入口）只留供应商拥有的成员。
+    fn save_muse_from_editor(
+        state: &AppState,
+        mut provider: Provider,
+        editor: Option<EditorSave>,
+        kind: EditorSaveKind,
+    ) -> Result<ProviderMutationResult, AppError> {
+        let app_type = AppType::Muse;
+        let existing = state.db.get_provider_by_id(&provider.id, &app_type)?;
+        let edits = match editor {
+            Some(editor) => {
+                let plan = muse_editor::plan_save(
+                    &provider.settings_config,
+                    &editor.base,
+                    editor.on_conflict,
+                )?;
+                provider.settings_config = plan.row_settings;
+                plan.edits
+            }
+            None => {
+                provider.settings_config = muse_editor::row_of(&provider.settings_config);
+                Default::default()
+            }
+        };
+        Self::validate_provider_settings(&app_type, &provider)?;
+        Self::normalize_usage_script_credential_overrides(&app_type, &mut provider);
+
+        let mode = crate::mode::current::mode_state(&app_type);
+        let key_fields = kind.writes_key_fields(state, &app_type, &mode, &provider.id)?;
+        state.db.save_provider(&app_type, &provider)?;
+        let written = muse_editor::write_live(
+            state.db.as_ref(),
+            &edits,
+            key_fields.then_some(&provider),
+            kind == EditorSaveKind::Add,
+        );
+        Self::keep_row_if_written(state, &app_type, &provider.id, existing.as_ref(), written)?;
+        Ok(ProviderMutationResult {
+            client_config_changed: key_fields || !edits.is_empty(),
         })
     }
 
@@ -8267,6 +8327,10 @@ impl ProviderService {
         if matches!(app_type, AppType::GrokBuild) {
             return Self::switch_grok_direct(state, provider, providers);
         }
+        if matches!(app_type, AppType::Muse) {
+            muse_direct::switch_to(state.db.as_ref(), provider)?;
+            return Ok(SwitchResult::default());
+        }
         if matches!(app_type, AppType::ClaudeDesktop) {
             return Self::switch_desktop_direct(state, provider);
         }
@@ -8626,7 +8690,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode | AppType::Qoder => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder | AppType::Muse => Ok(String::new()),
         }
     }
 
@@ -8653,7 +8717,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode | AppType::Qoder => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder | AppType::Muse => Ok(String::new()),
         }
     }
 
@@ -9469,6 +9533,7 @@ impl ProviderService {
             AppType::Qoder => {
                 crate::qoder_models::validate_provider(&provider.id, &provider.settings_config)?
             }
+            AppType::Muse => crate::muse_config::validate_settings(&provider.settings_config)?,
         }
 
         // Validate and clean UsageScript configuration (common for all app types)

@@ -77,6 +77,40 @@ import { appHas } from "@/config/appSpecs";
 /** 切换式应用（Claude Code / Codex / Gemini CLI / Grok Build）的模式状态和动作，由供应商页传入。 */
 export type SwitchModeProps = Omit<SwitchModeInput, "app" | "t" | "providers">;
 
+/**
+ * 没有路由模式的切换式应用（Muse Code）：供应商页没有模式面板，卡片按直连页算，
+ * 和其他切换式应用一样显示「使用中 / 切换」。
+ */
+const directOnlySwitchMode = (
+  currentId: string,
+  switchDirect: (provider: Provider) => void,
+): SwitchModeProps => {
+  const unused = () => undefined;
+  return {
+    active: "direct",
+    view: "direct",
+    directId: currentId || null,
+    routeId: null,
+    failoverOn: false,
+    queue: [],
+    stackMembers: new Map(),
+    serviceRunning: false,
+    routingReason: () => "",
+    actions: {
+      switchDirect,
+      needsRouteDialog: unused,
+      exitAndUse: unused,
+      routeTo: unused,
+      queueAdd: unused,
+      queueRemove: unused,
+      queueMove: unused,
+      stackAdd: unused,
+      stackRemove: unused,
+      stackSetDefault: unused,
+    },
+  };
+};
+
 const verticalDragModifiers: Modifier[] = [
   ({ transform }) => ({ ...transform, x: 0 }),
 ];
@@ -403,17 +437,22 @@ export function ProviderList({
   }, [searchKeyword, searchIndex, sortedProviders]);
 
   const sections = useMemo<ProviderSection[]>(() => {
-    if (switchMode) {
+    const mode =
+      switchMode ??
+      (appHas(appId, "additive") || appHas(appId, "routeMode")
+        ? undefined
+        : directOnlySwitchMode(currentProviderId, onSwitch));
+    if (mode) {
       // 队列按没过滤的全部供应商剔掉已不存在的 id：序号和上下移要按完整队列算，
       // 搜索只决定画哪些卡
       const known = new Set(sortedProviders.map((p) => p.id));
       return buildSwitchSections({
-        ...switchMode,
+        ...mode,
         app: appId,
         t,
         providers: filteredProviders,
-        routeProvider: sortedProviders.find((p) => p.id === switchMode.routeId),
-        queue: switchMode.queue.filter((id) => known.has(id)),
+        routeProvider: sortedProviders.find((p) => p.id === mode.routeId),
+        queue: mode.queue.filter((id) => known.has(id)),
       });
     }
     const defaultPrimary =

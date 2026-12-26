@@ -357,6 +357,7 @@
     "codexRestartRequired": "Wechsel erfolgreich. Starten Sie den Client neu, um die Änderungen zu übernehmen.",
     "geminiRestartRequired": "Wechsel erfolgreich. Starten Sie Gemini CLI neu, um die Änderungen zu übernehmen.",
     "grokBuildRestartRequired": "Wechsel erfolgreich. Starten Sie Grok Build neu, um die Änderungen zu übernehmen.",
+    "museRestartRequired": "Gewechselt. Starte Muse Code neu, damit es wirksam wird",
     "claudeDesktopRestartRequired": "Wechsel erfolgreich. Starten Sie Claude Desktop neu, um die Änderungen zu übernehmen.",
     "addToConfigSuccess": "Zur Konfiguration hinzugefügt",
     "removeFromConfigSuccess": "Aus der Konfiguration entfernt",
@@ -1005,6 +1006,7 @@
     "browsePlaceholderCodebuddy": "z. B. /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "z. B. /home/<your-username>/.zcode",
     "browsePlaceholderQoder": "z. B. /home/<your-username>/.qoder",
+    "browsePlaceholderMuse": "z. B. /home/<your-username>/.config/muse",
     "browseDirectory": "Verzeichnis auswählen",
     "resetDefault": "Auf Standardverzeichnis zurücksetzen (wirkt nach dem Speichern)",
     "checkForUpdates": "Nach Updates suchen",
@@ -2290,7 +2292,8 @@
       "github": "Mit einem GitHub-Konto anmelden",
       "xai": "Mit einem xAI-Konto anmelden",
       "google": "Mit einem Google-Konto anmelden",
-      "qoder": "Mit einem Qoder-Konto anmelden"
+      "qoder": "Mit einem Qoder-Konto anmelden",
+      "meta": "Mit Meta-Konto anmelden"
     },
     "versionCount": "{{domain}} · {{n}} Versionen",
     "matchedVersion": "Entspricht {{name}}",
@@ -3940,6 +3943,7 @@
     "dshDesktopHelp": "DeepSeek Harness Desktop aktualisiert sich selbst (zusammen mit der enthaltenen dsh-CLI) und kann hier weder installiert noch deinstalliert werden. Es teilt Konfiguration, MCP, Skills und Prompts unter ~/.dsh mit der DeepSeek Harness CLI und nutzt denselben DeepSeek-Harness-Eintrag in der Seitenleiste, den der Schalter in der Zeile „DeepSeek Harness“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
     "opencodeDesktopHelp": "OpenCode Desktop aktualisiert sich selbst (zusammen mit der enthaltenen opencode-cli) und kann hier weder installiert noch deinstalliert werden. Es teilt Konfiguration, MCP, Skills und Prompts unter ~/.config/opencode mit der OpenCode CLI und nutzt denselben OpenCode-Eintrag in der Seitenleiste, den der Schalter in der Zeile „OpenCode“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
     "zcodeHelp": "ZCode ist eine Desktop-App und kann hier nicht installiert oder aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über ihre Konfigurationsdatei (~/.zcode/v2/provider_config.json).",
+    "museHelp": "Muse Code wird über Metas Launcher installiert und aktualisiert sich selbst, daher kann es hier nicht installiert oder aktualisiert werden. CC Switch verbindet sich über seine Konfigurationsdatei (~/.config/muse/settings.json).",
     "desktopUnsupported": "Auf diesem System nicht unterstützt",
     "desktopConnected": "Verbunden",
     "desktopNotConnected": "Nicht verbunden",
@@ -5258,5 +5262,13 @@
       "removeHint": "Qoder kann jeweils nur bei einem Konto angemeldet sein. Füge eine andere offizielle Karte hinzu, um zu wechseln",
       "statusLoading": "Konten werden geladen…"
     }
+  },
+  "muse": {
+    "baseUrlHint": "Muss die Responses API unterstützen. Muse Code sendet Anfragen direkt dorthin.",
+    "model": "Modell",
+    "modelHint": "Optional. Setzt das Modell in settings.json. Leer lassen, um das Standardmodell von Muse zu behalten.",
+    "configJson": "Konfigurationsdatei (settings.json)",
+    "configJsonHelp": "So sieht settings.json nach dem Wechsel zu dieser Karte aus. Muse Code liest diese Datei.",
+    "keyFieldsHint": "provider, model, model_catalog und endpoint_transport gehören zu dieser Karte. Alles andere sind globale Muse-Code-Einstellungen und gilt nach dem Speichern für alle Anbieter."
   }
 }

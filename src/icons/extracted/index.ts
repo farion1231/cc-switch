@@ -36,6 +36,7 @@ import _ikuncode from "./ikuncode.jpg";
 import _layso from "./layso.svg?url";
 import _modelflare from "./modelflare.jpg";
 import _modelgo from "./modelgo.svg?url";
+import _muse from "./muse.svg?url";
 import _nekocode from "./nekocode-icon.png";
 import _openmodel from "./openmodel.jpg";
 import _ospreyai from "./ospreyai.png";
@@ -205,6 +206,7 @@ export const iconUrls: Record<string, string> = {
   layso: _layso,
   modelflare: _modelflare,
   modelgo: _modelgo,
+  muse: _muse,
   nekocode: _nekocode,
   openmodel: _openmodel,
   ospreyai: _ospreyai,

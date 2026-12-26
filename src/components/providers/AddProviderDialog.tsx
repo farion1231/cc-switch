@@ -473,6 +473,11 @@ export function AddProviderDialog({
           if (parsedConfig.base_url) {
             addUrl(parsedConfig.base_url as string);
           }
+        } else if (appId === "muse") {
+          const transport = parsedConfig.endpoint_transport as
+            | { base_url?: string }
+            | undefined;
+          addUrl(transport?.base_url);
         }
 
         const urls = Array.from(urlSet);

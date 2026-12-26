@@ -810,6 +810,7 @@ impl SkillService {
             | AppType::Codebuddy
             | AppType::Qoder => {}
             AppType::ZCode => {}
+            AppType::Muse => return Err(anyhow!("Muse Code Skills are not managed by CC Switch")),
             AppType::Pi => {
                 return Ok(crate::pi_config::get_pi_agent_dir()?.join("skills"));
             }
@@ -849,6 +850,7 @@ impl SkillService {
             AppType::Omp => crate::omp_config::get_omp_agent_dir()?.join("skills"),
             AppType::Agy => crate::agy_config::customizations_dir().join("skills"),
             AppType::ZCode => crate::zcode_config::get_zcode_dir().join("skills"),
+            AppType::Muse => return Err(anyhow!("Muse Code Skills are not managed by CC Switch")),
         })
     }
 
@@ -906,7 +908,7 @@ impl SkillService {
 
     fn validate_skill_storage_destination(ssot_dir: &Path) -> Result<()> {
         for app in AppType::all() {
-            if matches!(app, AppType::ClaudeDesktop) {
+            if matches!(app, AppType::ClaudeDesktop | AppType::Muse) {
                 continue;
             }
             let app_dir = Self::get_app_skills_dir(&app)?;

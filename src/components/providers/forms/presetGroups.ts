@@ -506,6 +506,8 @@ export function loginAccountKey(
       return "codebuddy";
     case "qoder":
       return "qoder";
+    case "muse":
+      return "meta";
     default:
       return "claude";
   }

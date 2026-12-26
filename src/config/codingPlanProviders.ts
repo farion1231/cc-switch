@@ -192,6 +192,9 @@ export function extractBaseUrlForUsageDetection(
     case "hermes":
       raw = settingsConfig.base_url;
       break;
+    case "muse":
+      raw = settingsConfig.endpoint_transport?.base_url;
+      break;
     default:
       return null;
   }

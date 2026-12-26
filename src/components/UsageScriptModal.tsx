@@ -44,6 +44,10 @@ import {
 import { detectBalanceProvider } from "@/config/balanceProviders";
 import { formatUsageDataSummary } from "@/utils/usageDisplay";
 import { appHas } from "@/config/appSpecs";
+import {
+  museApiKey,
+  type MuseSettingsConfig,
+} from "./providers/forms/helpers/museFormUtils";
 
 /**
  * 火山引擎账号级 AccessKey 的密钥管理页（IAM）。
@@ -305,6 +309,13 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           return {
             apiKey: grokConfig.apiKey,
             baseUrl: grokConfig.baseUrl,
+          };
+        } else if (appId === "muse") {
+          // Muse Code: endpoint_transport.base_url，Key 在 printf 形式的 bearer_command 里
+          const muse = config as MuseSettingsConfig;
+          return {
+            apiKey: museApiKey(muse),
+            baseUrl: muse.endpoint_transport?.base_url,
           };
         } else if (appId === "hermes") {
           // Hermes: settingsConfig 顶层扁平（snake_case，对应 config.yaml）

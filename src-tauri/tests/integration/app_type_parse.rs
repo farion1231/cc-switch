@@ -30,6 +30,15 @@ fn parse_unknown_app_returns_localized_error_message() {
 }
 
 #[test]
+fn muse_code_parses_under_its_aliases() {
+    for id in ["muse", "muse-code", "MuseCode", " muse_code "] {
+        assert_eq!(AppType::from_str(id).unwrap(), AppType::Muse, "{id}");
+    }
+    assert_eq!(AppType::Muse.as_str(), "muse");
+    assert_eq!(AppType::Muse.display_name(), "Muse Code");
+}
+
+#[test]
 fn qoder_is_one_app_for_both_editions() {
     assert_eq!(AppType::from_str("qoder").unwrap(), AppType::Qoder);
     assert_eq!(AppType::from_str("qodercli").unwrap(), AppType::Qoder);

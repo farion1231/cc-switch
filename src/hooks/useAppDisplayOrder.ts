@@ -48,6 +48,15 @@ export async function getDesktopAppStatus(
   };
 }
 
+/**
+ * Muse Code 是 Meta 启动器装的命令行应用，没有可探的包：看 `settings.json` 在不在
+ * （装了没运行过时还没有这个文件）。
+ */
+export async function getMuseStatus() {
+  const config = await settingsApi.getConfigStatus("muse");
+  return { connected: config.exists, installed: config.exists };
+}
+
 // 列表分组可以参考配置，下载入口和已安装标记只看当前版本的应用本体。
 export function useWorkbuddyStatus(
   edition: WorkBuddyEdition,
@@ -202,6 +211,7 @@ function resolveAppInstalledStatus(
     desktopInstalled: boolean | null;
     workbuddyInstalled: boolean | null;
     zcodeInstalled: boolean | null;
+    museInstalled: boolean | null;
     agyDesktopInstalled: boolean | null;
     dshDesktopInstalled: boolean | null;
     opencodeDesktopInstalled: boolean | null;
@@ -210,6 +220,7 @@ function resolveAppInstalledStatus(
   if (app === "claude-desktop") return ctx.desktopInstalled;
   if (app === "workbuddy") return ctx.workbuddyInstalled;
   if (app === "zcode") return ctx.zcodeInstalled;
+  if (app === "muse") return ctx.museInstalled;
 
   const tool: ToolName | undefined =
     app === "qoder" ? ctx.qoderTool : CLI_TOOL_BY_APP[app];
@@ -307,6 +318,13 @@ export function useAppDisplayOrder(
     enabled: inTauri,
   });
 
+  const { data: museStatus, isPending: isMuseStatusPending } = useQuery({
+    queryKey: ["config-status", "muse"],
+    queryFn: getMuseStatus,
+    staleTime: 30_000,
+    enabled: inTauri,
+  });
+
   const { data: officialClaude, isPending: isOfficialClaudePending } = useQuery(
     {
       queryKey: ["official-claude-desktop-installation"],
@@ -382,6 +400,12 @@ export function useAppDisplayOrder(
       : !inTauri || isZcodeStatusPending
         ? null
         : false;
+  const museInstalled =
+    museStatus !== undefined
+      ? Boolean(museStatus.installed)
+      : !inTauri || isMuseStatusPending
+        ? null
+        : false;
   const agyDesktopInstalled =
     agyDesktopStatus !== undefined
       ? Boolean(agyDesktopStatus.installed)
@@ -413,6 +437,7 @@ export function useAppDisplayOrder(
         desktopInstalled,
         workbuddyInstalled,
         zcodeInstalled,
+        museInstalled,
         agyDesktopInstalled,
         dshDesktopInstalled,
         opencodeDesktopInstalled,
@@ -432,6 +457,7 @@ export function useAppDisplayOrder(
     toolVersionByName,
     workbuddyInstalled,
     zcodeInstalled,
+    museInstalled,
   ]);
 
   const liveResolvedKey = useMemo(() => {
