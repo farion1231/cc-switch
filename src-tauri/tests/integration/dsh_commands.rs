@@ -222,3 +222,209 @@ fn dsh_and_omp_mcp_writes_roll_back_together() {
     let omp: serde_json::Value = serde_json::from_slice(&fs::read(&omp_path).unwrap()).unwrap();
     assert!(omp["mcpServers"].get("shared").is_none());
 }
+
+#[test]
+fn dsh_catalog_preserves_inheritance_and_native_model_fields_across_reactivation() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let home = DshHome::new();
+    let state = create_test_state().unwrap();
+    let id = "openai-codex";
+    fs::write(home.config(), "- id: llm-pi-ai\n  config:\n    providers:\n      openai-codex:\n        displayName: Original\n        models: [{id: sample, maxTokens: 2048, extra: true}]\n        custom: keep\n").unwrap();
+    let read = || ProviderService::list(&state, AppType::Dsh).unwrap()[id].clone();
+    let mut p = read();
+    assert_eq!(p.settings_config["kind"], "dsh-catalog");
+    p.name = "Renamed".into();
+    p.settings_config["name"] = json!(p.name);
+    ProviderService::update(&state, AppType::Dsh, None, p).unwrap();
+    let mut p = read();
+    assert_eq!(p.name, "Renamed");
+    assert_eq!(
+        p.settings_config["profile"]["models"][0],
+        json!({"id":"sample","maxTokens":2048,"extra":true})
+    );
+    p.settings_config["profile"]
+        .as_object_mut()
+        .unwrap()
+        .remove("models");
+    ProviderService::update(&state, AppType::Dsh, None, p).unwrap();
+    ProviderService::remove_from_live_config(&state, AppType::Dsh, id).unwrap();
+    assert!(!fs::read_to_string(home.config()).unwrap().contains(id));
+    ProviderService::switch(&state, AppType::Dsh, id).unwrap();
+    assert_eq!(
+        read().settings_config["profile"],
+        json!({"displayName":"Renamed","custom":"keep"})
+    );
+    ProviderService::delete(&state, AppType::Dsh, id).unwrap();
+    assert!(ProviderService::list(&state, AppType::Dsh)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn dsh_catalog_and_plan_keep_separate_credentials_and_reject_collisions() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let home = DshHome::new();
+    let state = create_test_state().unwrap();
+    let mut p = provider("minimax-cn");
+    p.settings_config = json!({"kind":"dsh-catalog","profile":{},"name":"MiniMax","options":{"apiKey":"native-value"}});
+    ProviderService::add(&state, AppType::Dsh, p.clone(), true).unwrap();
+    assert!(ProviderService::add(&state, AppType::Dsh, p, true).is_err());
+    ProviderService::add(&state, AppType::Dsh, provider("cc-switch-mini-max"), true).unwrap();
+    let mut p = ProviderService::list(&state, AppType::Dsh).unwrap()["minimax-cn"].clone();
+    assert_eq!(
+        p.settings_config["profile"]["apiKeyEnv"],
+        "CC_SWITCH_DSH_MINIMAX_CN"
+    );
+    assert!(!p.settings_config.to_string().contains("native-value"));
+    p.settings_config["profile"]["models"] = json!([{"id":"a"},{"id":"a"}]);
+    assert!(ProviderService::update(&state, AppType::Dsh, None, p).is_err());
+    let yaml = fs::read_to_string(home.config()).unwrap();
+    assert!(!yaml.contains("native-value"));
+    assert!(yaml.contains("CC_SWITCH_DSH_CC_SWITCH_MINI_MAX"));
+    let creds = fs::read_to_string(home.directory.path().join(".credentials.yaml")).unwrap();
+    assert!(creds.contains("native-value") && creds.contains("test-value"));
+}
+
+#[test]
+fn dsh_catalog_reactivation_does_not_replace_a_new_external_route() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let home = DshHome::new();
+    let state = create_test_state().unwrap();
+    let mut p = provider("opencode-go");
+    p.settings_config = json!({"kind":"dsh-catalog","name":"Go","profile":{}});
+    ProviderService::add(&state, AppType::Dsh, p, false).unwrap();
+    let other = "- id: llm-pi-ai\n  config: {providers: {opencode-go: {displayName: External}}}\n";
+    fs::write(home.config(), other).unwrap();
+    assert!(ProviderService::switch(&state, AppType::Dsh, "opencode-go").is_err());
+    assert_eq!(fs::read_to_string(home.config()).unwrap(), other);
+}
+
+#[test]
+fn dsh_catalog_usage_preview_and_refresh_keep_the_live_key_out_of_scripts_and_storage() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let home = DshHome::new();
+    let state = create_test_state().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let check = async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let app = axum::Router::new()
+            .route(
+                "/echo",
+                axum::routing::get(|| async {
+                    axum::Json(json!({"remaining":1,"extra":"fixture-first"}))
+                }),
+            )
+            .route(
+                "/",
+                axum::routing::get(|headers: axum::http::HeaderMap| async move {
+                    let remaining = match headers["authorization"].to_str().unwrap() {
+                        "Bearer fixture-first" if headers["x-trace"] == "literal-{{apiKey}}" => 1,
+                        "Bearer fixture-second" => 2,
+                        "Bearer explicit" => 3,
+                        _ => 0,
+                    };
+                    axum::Json(json!({"remaining":remaining}))
+                }),
+            );
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let write_key = |key: &str| {
+            fs::write(
+                home.directory.path().join(".credentials.yaml"),
+                format!("version: 1\nrefs: {{DSH_FIXTURE: {key}}}\n"),
+            )
+            .unwrap()
+        };
+        write_key("fixture-first");
+        fs::write(home.config(),format!("- id: llm-pi-ai\n  config:\n    providers:\n      deepseek: {{baseURL: '{url}', apiKeyEnv: DSH_FIXTURE}}\n")).unwrap();
+        let mut p = ProviderService::list(&state, AppType::Dsh).unwrap()["deepseek"].clone();
+        assert!(!serde_json::to_string(&p).unwrap().contains("fixture-first"));
+        let code = r#"({
+            request:{url:"{{baseUrl}}",method:"GET",headers:{
+                Authorization:"{{apiKey}}" ? "Bearer {{apiKey}}" : "Bearer explicit",
+                "X-Trace":"{{userId}}"
+            }},
+            extractor:r=>({remaining:r.remaining,isValid:true,extra:"{{apiKey}}"})
+        })"#;
+        let preview = |key, base| {
+            ProviderService::test_usage_script(
+                &state,
+                AppType::Dsh,
+                "deepseek",
+                code,
+                5,
+                key,
+                base,
+                None,
+                Some("literal-{{apiKey}}"),
+                Some("custom"),
+            )
+        };
+        let result = preview(None, None).await.unwrap().data.unwrap();
+        assert_eq!(result[0].remaining, Some(1.0));
+        assert_eq!(result[0].extra.as_deref(), Some("{{apiKey}}"));
+        assert_eq!(
+            preview(Some("explicit"), None).await.unwrap().data.unwrap()[0].remaining,
+            Some(3.0)
+        );
+        assert!(
+            !preview(None, Some("http://127.0.0.1:1"))
+                .await
+                .unwrap()
+                .success
+        );
+        for target in ["{{baseUrl}}/echo", "http://127.0.0.1:1"] {
+            let script = code.replace("{{baseUrl}}", target);
+            let response = ProviderService::test_usage_script(
+                &state,
+                AppType::Dsh,
+                "deepseek",
+                &script,
+                5,
+                None,
+                None,
+                None,
+                None,
+                Some("custom"),
+            )
+            .await
+            .unwrap();
+            assert!(!response.success);
+            assert!(!response.error.unwrap().contains("fixture-first"));
+        }
+        write_key("''");
+        let fallback = preview(None, None).await.unwrap().data.unwrap();
+        assert_eq!(fallback[0].remaining, Some(3.0));
+        assert_eq!(fallback[0].extra.as_deref(), Some(""));
+        write_key("fixture-first");
+        p.meta.as_mut().unwrap().usage_script = Some(
+            serde_json::from_value(
+                json!({"enabled":true,"language":"javascript","code":code,"templateType":"custom"}),
+            )
+            .unwrap(),
+        );
+        ProviderService::update(&state, AppType::Dsh, None, p).unwrap();
+        write_key("fixture-second");
+        let result = ProviderService::query_usage(&state, AppType::Dsh, "deepseek")
+            .await
+            .unwrap()
+            .data
+            .unwrap();
+        assert_eq!(result[0].remaining, Some(2.0));
+        assert_eq!(result[0].extra.as_deref(), Some("{{apiKey}}"));
+        let saved = state.db.get_provider_rows(&AppType::Dsh).unwrap();
+        assert!(
+            !serde_json::to_string(&saved.get("deepseek").unwrap().unwrap())
+                .unwrap()
+                .contains("fixture-")
+        );
+    };
+    runtime.block_on(check);
+}

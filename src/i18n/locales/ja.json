@@ -2252,6 +2252,7 @@
     "group": {
       "all": "すべて",
       "login": "アカウントでログイン",
+      "dshCatalog": "組み込みプリセット",
       "vendor": "モデルベンダー",
       "thirdparty": "サードパーティ",
       "cloud": "クラウド事業者",
@@ -2262,6 +2263,7 @@
     "crossApp": "アプリ横断",
     "groupHint": {
       "login": "API Key は不要で、既存のアカウントでログインします。Claude 以外はルーティングを経由します。",
+      "dshCatalog": "DeepSeek Harness 組み込みの接続先とモデル設定を使います。",
       "vendor": "ベンダー自身の API とコーディングプラン。同じベンダーの中国サイト・グローバルサイト・各プランは 1 行にまとめ、次のステップでバージョンを選びます。",
       "thirdparty": "複数のモデルをまとめたプラットフォーム、または公式モデルを再販する中継サービス。",
       "cloud": "クラウド事業者のアカウントでモデルを呼び出します。",
@@ -5131,6 +5133,27 @@
     }
   },
   "dsh": {
+    "catalog": {
+      "hint": "DSH が定義する ID です。お使いのバージョンがこのプロバイダーに対応しているか確認してください。",
+      "auth": "DeepSeek Harness でログインしてください。追加だけではログインされません。",
+      "key": "空欄の場合は DSH の認証情報を維持します。入力するとこのキーに切り替わります。",
+      "models": "モデル ID",
+      "urlPlaceholder": "DSH の既定の URL を使用",
+      "urlHint": "DSH がリクエストと認証情報を送信するため、信頼できる URL のみ入力してください。カスタム URL では内蔵カタログまたは手動でモデルを追加できます。",
+      "directory": "内蔵カタログ",
+      "api": "プロバイダー API",
+      "selectMatches": "一致項目を選択",
+      "clearMatches": "一致項目を解除",
+      "defaultHint": "モデルを設定しない場合は、DeepSeek Harness の内蔵モデルを使用します。",
+      "emptyModels": "DeepSeek Harness の内蔵モデルを使用中です。「モデルを選択」で変更できます。",
+      "more": "さらにモデルを読み込む",
+      "filterConfigured": "設定済みモデルを絞り込む…",
+      "searchAvailable": "利用可能なモデルを検索…",
+      "matches": "一致 {{total}} 件",
+      "modelHint": "有効にするモデルを選択してください。利用範囲はアカウントの権限によって異なります。",
+      "duplicate": "モデル ID が重複しています。",
+      "overrides": "既存の上書き設定は保持されます。モデルは DSH で編集してください。"
+    },
     "empty": {
       "title": "DeepSeek Harness プロバイダーを追加",
       "description": "接続先 URL、API キー、モデルを設定します。既存のカスタムプロバイダーは自動的にここに表示されます。"

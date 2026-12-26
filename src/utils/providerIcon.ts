@@ -24,3 +24,18 @@ export function resolveProviderIcon(
 
   return normalizedIcon;
 }
+
+const catalogIcons: Record<string, string> = {
+  amazon: "aws",
+  ant: "bailing",
+  github: "githubcopilot",
+  "google-vertex": "googlecloud",
+  moonshotai: "kimi",
+  xiaomi: "xiaomimimo",
+  zai: "zhipu",
+};
+export function dshCatalogIcon(id: string) {
+  if (id === "radius" || id === "cerebras") return undefined;
+  const [brand] = id.split("-");
+  return catalogIcons[id] ?? catalogIcons[brand] ?? brand;
+}

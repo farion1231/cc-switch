@@ -2252,6 +2252,7 @@
     "group": {
       "all": "모두",
       "login": "계정 로그인",
+      "dshCatalog": "기본 프리셋",
       "vendor": "모델 공급업체",
       "thirdparty": "타사 플랫폼",
       "cloud": "클라우드 공급자",
@@ -2262,6 +2263,7 @@
     "crossApp": "여러 앱에서 사용",
     "groupHint": {
       "login": "API 키 대신 기존 계정으로 로그인합니다. Claude를 제외한 나머지 로그인 방식은 라우팅이 필요합니다.",
+      "dshCatalog": "DeepSeek Harness에 내장된 엔드포인트와 모델 설정을 사용합니다.",
       "vendor": "모델 제조사의 공식 API와 코딩 요금제입니다. 같은 업체의 중국 사이트, 글로벌 사이트 및 요금제를 한 행으로 묶었으며 다음 단계에서 버전을 선택합니다.",
       "thirdparty": "다수의 모델을 모아 놓은 플랫폼이거나, 공식 모델을 재판매하는 중개 플랫폼입니다.",
       "cloud": "클라우드 공급자 계정으로 모델을 호출합니다.",
@@ -5131,6 +5133,27 @@
     }
   },
   "dsh": {
+    "catalog": {
+      "hint": "DSH에서 정의한 ID입니다. 설치한 버전이 이 공급자를 지원하는지 확인하세요.",
+      "auth": "DeepSeek Harness에서 로그인하세요. 공급자를 추가해도 자동으로 로그인되지 않습니다.",
+      "key": "비워 두면 DSH 인증 정보를 유지합니다. 키를 입력하면 해당 키를 사용합니다.",
+      "models": "모델 ID",
+      "urlPlaceholder": "DSH 기본 주소 사용",
+      "urlHint": "DSH가 요청과 인증 정보를 전송하므로 신뢰할 수 있는 주소만 입력하세요. 사용자 지정 주소에서는 내장 목록 또는 수동 추가만 가능합니다.",
+      "directory": "내장 목록",
+      "api": "공급자 API",
+      "selectMatches": "일치 항목 선택",
+      "clearMatches": "일치 항목 해제",
+      "defaultHint": "목록을 비우면 DeepSeek Harness 기본 모델을 사용합니다.",
+      "emptyModels": "DeepSeek Harness 기본 모델을 사용 중입니다. ‘모델 선택’에서 목록을 변경할 수 있습니다.",
+      "more": "모델 더 불러오기",
+      "filterConfigured": "설정된 모델 필터링…",
+      "searchAvailable": "사용 가능한 모델 검색…",
+      "matches": "일치 {{total}}개",
+      "modelHint": "활성화할 모델을 선택하세요. 실제 사용 범위는 계정 권한에 따라 다릅니다.",
+      "duplicate": "모델 ID는 중복될 수 없습니다.",
+      "overrides": "기존 모델 재정의를 유지합니다. 모델은 DSH에서 수정하세요."
+    },
     "empty": {
       "title": "DeepSeek Harness 공급자 추가",
       "description": "API 엔드포인트, API 키, 모델을 설정하세요. 기존 사용자 지정 공급자는 여기에 자동으로 표시됩니다."

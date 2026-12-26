@@ -6073,6 +6073,10 @@ impl ProviderService {
     }
 
     fn normalize_usage_script_credential_overrides(app_type: &AppType, provider: &mut Provider) {
+        // Catalog keys belong to DSH. Never resolve them while saving explicit overrides.
+        if matches!(app_type, AppType::Dsh) && provider.settings_config["kind"] == "dsh-catalog" {
+            return;
+        }
         let current_credentials = provider.resolve_usage_credentials(app_type);
 
         let Some(usage_script) = provider
@@ -8148,12 +8152,19 @@ impl ProviderService {
         }
 
         if app_type == AppType::Dsh {
+            // A native client may have re-added the route since our last refresh.
+            let restoring = _provider.settings_config["kind"] == "dsh-catalog"
+                && _provider
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.live_config_managed)
+                    == Some(false);
             let mut provider = _provider.clone();
             Self::set_provider_live_config_managed(&mut provider, true);
             crate::dsh_config::save_and_commit(
                 id,
                 Some(provider.settings_config.clone()),
-                false,
+                restoring,
                 || state.db.save_provider(&app_type, &provider),
             )?;
             return Ok(SwitchResult::default());

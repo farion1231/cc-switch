@@ -248,6 +248,13 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
   // 生成带国际化的预设模板
   const PRESET_TEMPLATES = generatePresetTemplates(t);
 
+  const dshProfile =
+    appId === "dsh" && provider.settingsConfig?.kind === "dsh-catalog"
+      ? (provider.settingsConfig.profile as
+          | { baseURL?: string; apiKeyEnv?: string }
+          | undefined)
+      : undefined;
+
   // 从 provider 的 settingsConfig 中提取 API Key 和 Base URL
   const getProviderCredentials = (): {
     apiKey: string | undefined;
@@ -263,6 +270,14 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         const config = provider.settingsConfig;
         if (!config) return { apiKey: undefined, baseUrl: undefined };
 
+        if (dshProfile)
+          return {
+            apiKey: undefined,
+            baseUrl:
+              typeof dshProfile.baseURL === "string"
+                ? dshProfile.baseURL
+                : undefined,
+          };
         // 处理不同应用的配置格式
         if (appId === "claude" || appId === "claude-desktop") {
           // Claude / Claude Desktop: { env: { ANTHROPIC_AUTH_TOKEN | ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL } }
@@ -718,7 +733,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         const baseUrl = providerCredentials.baseUrl ?? "";
         const apiKey = providerCredentials.apiKey ?? "";
         const { subscriptionApi } = await import("@/lib/api/subscription");
-        const result = await subscriptionApi.getBalance(baseUrl, apiKey);
+        const result = dshProfile
+          ? await subscriptionApi.getBalance(baseUrl, "", provider.id)
+          : await subscriptionApi.getBalance(baseUrl, apiKey);
         if (result.success && result.data && result.data.length > 0) {
           const summary = result.data
             .map((d) =>
@@ -762,9 +779,12 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           apiKey,
           isVolcengine ? script.accessKeyId : undefined,
           isVolcengine ? script.secretAccessKey : undefined,
-          isZhipuTeam ? script.codingPlanProvider : undefined,
+          isZhipuTeam || (dshProfile && isZenMux)
+            ? script.codingPlanProvider
+            : undefined,
           isZhipuTeam ? script.teamOrganizationId : undefined,
           isZhipuTeam ? script.teamProjectId : undefined,
+          ...(dshProfile && !isVolcengine ? [provider.id] : []),
         );
         if (quota.success && quota.tiers.length > 0) {
           const summary = quota.tiers
@@ -1181,6 +1201,15 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                           )}
                         </button>
                       </>
+                    ) : typeof dshProfile?.apiKeyEnv === "string" &&
+                      dshProfile.apiKeyEnv &&
+                      providerCredentials.baseUrl &&
+                      effectiveScriptCredentials.baseUrl ===
+                        providerCredentials.baseUrl &&
+                      provider.id !== "openai-codex" ? (
+                      <code className="text-fg-2 break-all font-mono">
+                        DSH · {dshProfile.apiKeyEnv}
+                      </code>
                     ) : (
                       <span className="text-fg-3 italic">
                         {t("common.notSet") || "未设置"}

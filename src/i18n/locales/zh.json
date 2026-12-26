@@ -2252,6 +2252,7 @@
     "group": {
       "all": "全部",
       "login": "账号登录",
+      "dshCatalog": "内置预设",
       "vendor": "模型厂商",
       "thirdparty": "第三方平台",
       "cloud": "云服务商",
@@ -2262,6 +2263,7 @@
     "crossApp": "跨应用",
     "groupHint": {
       "login": "不用 API Key，用已有账号登录。除 Claude 以外都要经过路由。",
+      "dshCatalog": "使用 DeepSeek Harness 内置的接口和模型配置。",
       "vendor": "厂商自己的 API 和编程套餐。同一家的国内站、海外站、套餐合成一行，下一步再选版本。",
       "thirdparty": "聚合多家模型的平台，或转售官方模型的中转服务。",
       "cloud": "用云厂商账号调用模型。",
@@ -5131,6 +5133,27 @@
     }
   },
   "dsh": {
+    "catalog": {
+      "hint": "此标识由 DSH 定义。请确认本机版本支持该供应商。",
+      "auth": "在 DeepSeek Harness 中完成登录。添加供应商不会自动登录。",
+      "key": "留空沿用 DSH 的凭据。填写后将改用此密钥。",
+      "models": "模型 ID",
+      "urlPlaceholder": "使用 DSH 默认地址",
+      "urlHint": "只填写可信地址。DSH 会向此地址发送请求和凭据。自定义地址时仅提供内置目录和手动添加。",
+      "directory": "内置目录",
+      "api": "供应商 API",
+      "selectMatches": "全选匹配项",
+      "clearMatches": "取消选择匹配项",
+      "defaultHint": "未配置模型时，将使用 DeepSeek Harness 的内置模型列表。",
+      "emptyModels": "当前使用 DeepSeek Harness 内置模型，可通过「选择模型」自定义。",
+      "more": "加载更多模型",
+      "filterConfigured": "筛选已配置模型…",
+      "searchAvailable": "搜索可用模型…",
+      "matches": "匹配 {{total}} 项",
+      "modelHint": "选择需要启用的模型，实际可用范围取决于账号权限。",
+      "duplicate": "模型 ID 不能重复。",
+      "overrides": "已保留原生模型覆盖设置，请在 DSH 中修改模型。"
+    },
     "empty": {
       "title": "添加 DeepSeek Harness 供应商",
       "description": "配置请求地址、API Key 和模型。已有的自定义供应商会自动显示在这里。"
