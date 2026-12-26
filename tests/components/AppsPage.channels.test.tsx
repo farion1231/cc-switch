@@ -1875,6 +1875,38 @@ describe("AppsPage installation channels", () => {
     );
   });
 
+  it("can reset a missing OpenCode CLI preference when only the bundled CLI remains", async () => {
+    mocks.opencodeDesktopStatus = {
+      supported: true,
+      installed: true,
+      version: "2.6.4",
+      installPath: "/Applications/OpenCode.app",
+    };
+    mockToolInstallations("opencode", [candidate(null, { source: "desktop" })]);
+    mocks.getPreferredToolInstallation.mockResolvedValue({
+      supported: true,
+      path: "/old/bin/opencode",
+      disabled_paths: [],
+      selection: "unavailable",
+    });
+
+    await renderApps();
+    const row = card("OpenCode");
+    const user = userEvent.setup();
+    await user.click(row.getByRole("button", { name: "OpenCode" }));
+    await user.click(
+      await row.findByRole("combobox", { name: "appsPage.cliVersionChoice" }),
+    );
+    await user.click(
+      await screen.findByRole("option", { name: "common.auto" }),
+    );
+    expect(mocks.setPreferredToolInstallation).toHaveBeenCalledWith(
+      "opencode",
+      null,
+      undefined,
+    );
+  });
+
   it("keeps ChatGPT.app Official selectable for Codex even when a standalone npm CLI is installed", async () => {
     outdated.clear();
     const desktop = "/Applications/ChatGPT.app";
