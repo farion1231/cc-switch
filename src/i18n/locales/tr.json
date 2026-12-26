@@ -4934,6 +4934,8 @@
     }
   },
   "kimi": {
+    "thinkingEfforts": "Düşünme yoğunluğu",
+    "thinkingEffortsHint": "Modelin desteklediği düzeyleri seçin. İsterseniz birini varsayılan olarak belirleyin. Kimi Code bu düzeyleri model menüsünde gösterir.",
     "oauth": {
       "title": "Kimi Code resmî oturumu",
       "region": "Oturum açma bölgesi",

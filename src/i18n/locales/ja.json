@@ -5002,6 +5002,8 @@
     }
   },
   "kimi": {
+    "thinkingEfforts": "思考の強度",
+    "thinkingEffortsHint": "モデルが対応する強度を選択し、必要に応じて既定の強度を指定します。選んだ強度は Kimi Code のモデルメニューに表示されます。",
     "oauth": {
       "title": "Kimi Code 公式ログイン",
       "region": "ログイン地域",

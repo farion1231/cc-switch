@@ -5002,6 +5002,8 @@
     }
   },
   "kimi": {
+    "thinkingEfforts": "思考强度",
+    "thinkingEffortsHint": "只勾选模型支持的档位，可从中指定默认档位。Kimi Code 会在模型菜单中列出这些档位。",
     "oauth": {
       "title": "Kimi Code 官方登录",
       "region": "登录区域",

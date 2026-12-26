@@ -5002,6 +5002,8 @@
     }
   },
   "kimi": {
+    "thinkingEfforts": "思考強度",
+    "thinkingEffortsHint": "只勾選模型支援的等級，可從中指定預設等級。Kimi Code 會在模型選單中列出這些等級。",
     "oauth": {
       "title": "Kimi Code 官方登入",
       "region": "登入區域",

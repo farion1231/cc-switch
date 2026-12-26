@@ -5002,6 +5002,8 @@
     }
   },
   "kimi": {
+    "thinkingEfforts": "추론 강도",
+    "thinkingEffortsHint": "모델에서 지원하는 강도를 선택하고 필요하면 기본 강도를 지정하세요. 선택한 강도는 Kimi Code의 모델 메뉴에 표시됩니다.",
     "oauth": {
       "title": "Kimi Code 공식 로그인",
       "region": "로그인 지역",

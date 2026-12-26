@@ -5002,6 +5002,8 @@
     }
   },
   "kimi": {
+    "thinkingEfforts": "Denkaufwand",
+    "thinkingEffortsHint": "Wähle die vom Modell unterstützten Stufen und bei Bedarf eine Standardstufe aus. Kimi Code zeigt diese Stufen im Modellmenü an.",
     "oauth": {
       "title": "Offizielle Kimi-Code-Anmeldung",
       "region": "Anmelderegion",

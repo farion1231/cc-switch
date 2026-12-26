@@ -5002,6 +5002,8 @@
     }
   },
   "kimi": {
+    "thinkingEfforts": "Thinking effort",
+    "thinkingEffortsHint": "Select the levels the model supports and optionally choose a default. Kimi Code lists these levels in its model menu.",
     "oauth": {
       "title": "Kimi Code official sign-in",
       "region": "Sign-in region",
