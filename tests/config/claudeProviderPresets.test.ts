@@ -5,35 +5,36 @@ import { GPT_CONTEXT_WINDOW_CAP } from "@/lib/modelMetadata";
 import type { Provider } from "@/types";
 import { providerNeedsRouting } from "@/utils/providerCapabilities";
 
-describe("Kimi For Coding Provider Preset", () => {
-  const kimiForCoding = providerPresets.find(
-    (p) => p.name === "Kimi For Coding",
-  );
+describe.each(["Kimi For Coding", "Kimi For Coding Global"])(
+  "%s Provider Preset",
+  (name) => {
+    const kimiForCoding = providerPresets.find((p) => p.name === name);
 
-  it("should include Kimi For Coding preset", () => {
-    expect(kimiForCoding).toBeDefined();
-  });
-
-  // CLAUDE_CODE_MAX_CONTEXT_TOKENS is ignored for claude-* model ids, so the
-  // preset must route the endpoint's own alias for the context envs to bite
-  it("should route the kimi-for-coding model id on every tier", () => {
-    const env = (kimiForCoding!.settingsConfig as any).env;
-    expect(env).toMatchObject({
-      ANTHROPIC_MODEL: "kimi-for-coding",
-      ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding",
-      ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding",
-      ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding",
+    it("should be included", () => {
+      expect(kimiForCoding).toBeDefined();
     });
-  });
 
-  // 预设直接钉值，不再暴露表单输入框；要调整的用户直接改 JSON 编辑框
-  it("should pin the 256K context envs without exposing form fields", () => {
-    const env = (kimiForCoding!.settingsConfig as any).env;
-    expect(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe("262144");
-    expect(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("262144");
-    expect(kimiForCoding!.templateValues).toBeUndefined();
-  });
-});
+    // CLAUDE_CODE_MAX_CONTEXT_TOKENS is ignored for claude-* model ids, so the
+    // preset must route the endpoint's own alias for the context envs to bite
+    it("should route kimi-for-coding with the 1M marker on every tier", () => {
+      const env = (kimiForCoding!.settingsConfig as any).env;
+      expect(env).toMatchObject({
+        ANTHROPIC_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding[1m]",
+      });
+    });
+
+    // 预设直接钉值，不再暴露表单输入框；要调整的用户直接改 JSON 编辑框
+    it("should pin the 1M context envs without exposing form fields", () => {
+      const env = (kimiForCoding!.settingsConfig as any).env;
+      expect(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe("1048576");
+      expect(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("1048576");
+      expect(kimiForCoding!.templateValues).toBeUndefined();
+    });
+  },
+);
 
 describe("Codex Provider Preset", () => {
   const codex = providerPresets.find((p) => p.name === "Codex");

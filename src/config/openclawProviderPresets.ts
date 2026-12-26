@@ -164,7 +164,8 @@ const kimiForCodingModels = (): NonNullable<
   {
     id: "kimi-for-coding",
     name: "Kimi For Coding",
-    contextWindow: 131072,
+    // K2.8 Preview，官方文档各档会员都是 1M（2026-12-25 核对）
+    contextWindow: 1048576,
     cost: { input: 0.95, output: 4, cacheRead: 0.19 },
   },
 ];

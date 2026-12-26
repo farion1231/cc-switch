@@ -182,14 +182,16 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_AUTH_TOKEN: "",
         // CLAUDE_CODE_MAX_CONTEXT_TOKENS 只对非 claude- 前缀模型 id 生效，
         // 必须显式路由端点别名 kimi-for-coding（与 codex/hermes/opencode 预设一致）
-        ANTHROPIC_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding",
-        // 双键钉 256K：压缩窗口=min(模型窗口,值)，与窗口同值时行为等价于不设，
-        // 但显式钉住可屏蔽远程实验下发的更小压缩点；调整直接改 JSON，不出表单字段
-        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "262144",
-        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "262144",
+        ANTHROPIC_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding[1m]",
+        // 官方文档（2026-12-25 核对）：kimi-for-coding（K2.8 Preview）各档会员都是
+        // 1M；高速版 kimi-for-coding-highspeed 仍是 256K，换成它要把两个窗口一起改小。
+        // [1m] 让表单预勾 1M；双键钉 1M：压缩窗口=min(模型窗口,值)，显式钉住可屏蔽
+        // 远程实验下发的更小压缩点；调整直接改 JSON，不出表单字段
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1048576",
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1048576",
       },
     },
     category: "cn_official",
@@ -206,12 +208,12 @@ export const providerPresets: ProviderPreset[] = [
       env: {
         ANTHROPIC_BASE_URL: "https://api.kimi.ai/coding/",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding",
-        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "262144",
-        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "262144",
+        ANTHROPIC_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding[1m]",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1048576",
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1048576",
       },
     },
     category: "cn_official",

@@ -126,6 +126,9 @@ const kimiForCodingModels = (): PiPresetModel[] => [
   piModel("moonshotai/kimi-k2.7-code", {
     id: "kimi-for-coding",
     name: "Kimi For Coding",
+    // K2.8 Preview，官方文档各档会员都是 1M（2026-12-25 核对）；思考档位的传法官方
+    // 没写 Anthropic 接口，其余参数仍沿用 K2.7 Code
+    contextWindow: 1048576,
     maxTokens: 32768,
   }),
 ];
