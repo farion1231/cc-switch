@@ -91,9 +91,7 @@ describe("AppsPage install commands", () => {
     await user.type(dialog.getByRole("searchbox"), "zCoDe");
     await user.click(dialog.getByRole("button", { name: "ZCode" }));
     expect(dialog.queryByText("appsPage.installAlreadyInstalled")).toBeNull();
-    expect(
-      dialog.queryByText("appsPage.installedFromOfficialClient"),
-    ).toBeNull();
+    expect(dialog.queryByText("Desktop")).toBeNull();
     expect(
       dialog.getByRole("button", {
         name: "appsPage.installDownload Desktop downloads",
@@ -485,9 +483,7 @@ describe("AppsPage install commands", () => {
     expect(
       await dialog.findByText("appsPage.installAlreadyInstalled"),
     ).toBeVisible();
-    expect(
-      dialog.queryByText("appsPage.installedFromOfficialClient"),
-    ).toBeNull();
+    expect(dialog.queryByText("Desktop")).toBeNull();
     expect(
       edition.getByRole("button", { name: "workbuddy.globalEdition" }),
     ).toHaveAttribute("aria-pressed", "true");
