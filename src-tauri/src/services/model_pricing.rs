@@ -692,7 +692,8 @@ mod tests {
             db.conn
                 .lock()
                 .unwrap()
-                .commit_hook(Some(move || fs::read(&checked_path).unwrap() != expected));
+                .commit_hook(Some(move || fs::read(&checked_path).unwrap() != expected))
+                .unwrap();
             let mut changed = sample_pricing();
             changed.input_cost_per_million = "9".into();
             let success: ModelsDevSyncResult = serde_json::from_value(serde_json::json!({

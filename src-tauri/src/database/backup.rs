@@ -290,7 +290,7 @@ impl Database {
             source: e,
         })?;
         let temp_path = temp_file.path().to_path_buf();
-        let temp_conn =
+        let mut temp_conn =
             Connection::open(&temp_path).map_err(|e| AppError::Database(e.to_string()))?;
         // SQLite Backup copies the source database header into the destination.
         // Configure the empty staging database before creating any tables so a
@@ -303,18 +303,18 @@ impl Database {
         // `create_tables_on_conn` / `apply_schema_migrations_on_conn` 是本程序自己的
         // schema 维护语句，不属于需要设防的输入，没必要让它们也过一遍守卫。
         let deadline = Instant::now().checked_add(execution_timeout);
-        temp_conn.authorizer(Some(import_authorizer));
+        temp_conn.authorizer(Some(import_authorizer))?;
         if let Some(deadline) = deadline {
             temp_conn.progress_handler(
                 SQL_IMPORT_PROGRESS_OPCODES,
                 Some(move || Instant::now() > deadline),
-            );
+            )?;
         }
         let batch_result = temp_conn.execute_batch(sql_content);
-        temp_conn.progress_handler(0, None::<fn() -> bool>);
+        temp_conn.progress_handler(0, None::<fn() -> bool>)?;
         temp_conn.authorizer(
             None::<fn(rusqlite::hooks::AuthContext<'_>) -> rusqlite::hooks::Authorization>,
-        );
+        )?;
         batch_result.map_err(|e| {
             if matches!(
                 e,
