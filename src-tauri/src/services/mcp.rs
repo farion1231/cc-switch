@@ -165,6 +165,8 @@ impl McpService {
 
     /// 添加或更新 MCP 服务器
     pub fn upsert_server(state: &AppState, server: McpServer) -> Result<(), AppError> {
+        mcp::validation::validate_server_spec(&server.server)?;
+
         // 读取旧状态：用于处理“编辑时取消勾选某个应用”的场景（需要从对应 live 配置中移除）。
         // 别的服务器读不出来不影响；这个 id 本身读不出来就在写任何 live 之前拒绝。
         let previous = state.db.get_mcp_server_rows()?.get(&server.id)?.cloned();
@@ -911,6 +913,28 @@ mod tests {
             )
             .optional()
             .unwrap()
+    }
+
+    #[test]
+    fn invalid_remote_url_does_not_create_or_replace_a_saved_server() {
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let mut item = server("remote");
+        item.server = serde_json::json!({"url":"ftp://example.com/mcp"});
+        assert!(matches!(
+            McpService::upsert_server(&state, item.clone()),
+            Err(AppError::McpValidation(_))
+        ));
+        assert!(stored(&state, "remote").is_none());
+
+        item.server = serde_json::json!({"url":"https://example.com/mcp"});
+        McpService::upsert_server(&state, item.clone()).unwrap();
+        let before = stored(&state, "remote").unwrap();
+        item.server = serde_json::json!({"type":"sse","url":"invalid"});
+        assert!(matches!(
+            McpService::upsert_server(&state, item),
+            Err(AppError::McpValidation(_))
+        ));
+        assert_eq!(stored(&state, "remote").unwrap(), before);
     }
 
     #[test]
