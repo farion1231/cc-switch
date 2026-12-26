@@ -51,6 +51,22 @@ Trae 具体属于哪一类取决于它的真实凭据机制，开发第一步需
 
 ## 变更条目
 
+### 2026-12-26 21:20  同步上游 v4.0.62 + 补齐 Trae 接入缺口
+
+- **上游同步**：因代理 502 无法 `git fetch`，改用 codeload tar 下载上游 `main`（v4.0.62，`e8049ce`），提交为 `866807f chore: sync upstream main (v4.0.62, e8049ce)` 后 `git rebase --onto sync/upstream-4.0.62 0afb1f2 main` 重放 8 个本地提交；保留分支 `backup/trae-before-sync`、`sync/upstream-4.0.62`。
+  - 上游新增 `qoder`（及 `qoderCn`、目录覆盖字段）、`authSectionOrder`/`resolveAuthSections`、MCP `ImportSelection` 签名、`desktopApp`/`restartToApply` 能力位、`useAppDisplayOrder`、`ManagedAccountsGroup` 统一账号卡片；全部与 `trae` 并存合并。
+  - `AppsPage` 在 `useAppDisplayOrder` 的结果上再 filter 掉 `trae`（Trae 是纯供应商应用，不在应用页出条目）；`AuthCenterPanel` 走新的 `AUTH_CARD_RENDERERS` + `authSectionOrder`（`trae_account` 排最后）；`mcp/trae.rs` 的 `import` 改为 `ImportSelection` 并支持 `outside_selection`。
+- **配置目录覆盖**：`settings.rs` 加 `trae_config_dir`（默认/规范化/`get_override_dir`/`get_trae_override_dir`）；`trae_config::data_dir()` 优先级 `TRAE_CONFIG_DIR` > 设置覆盖 > `~/.trae`；前端 `types.ts`、`directoryApps.ts`、`useSettings.ts` 缓存失效、8 locale `settings.browsePlaceholderTrae`。
+- **MCP / Skills 持久化 Trae**：`SCHEMA_VERSION` 31→32，`mcp_servers`/`skills` 表加 `enabled_trae` 并迁移；`dao/{mcp,skills}.rs` 读写与 flag 列映射。
+- **后端对齐**：`services/mcp.rs` 的 `MCP_IMPORT_APPS` 与 `discover_from_app(Trae)`（新增 `mcp::trae::discover_ids`）；`provider/mod.rs` 把 Trae 并入原生 provider 列表合并与保存分发；`provider/live.rs` 名单加 Trae；`tray.rs` 的 `added_provider_ids` 加 Trae；`services/trae_account.rs` 切换写入 `name`。
+- **前端对齐 CodeBuddy 的 appId 特判**：`EditProviderDialog`（additive 早退）、`ProviderList`（`isInConfig`/`onDuplicate`）、`ProviderCard`、`ProviderEmptyState`、`UsageScriptModal`（models.json 单条目解析）、`providerCapabilities.ts`（无连通性检测）、`useAppDisplayOrder`（trae 安装状态走 `getConfigStatus`）。
+- **账号卡片**：`TraeAccountSection.tsx` 改用上游统一 `ManagedAccountsGroup`（切换/删除、`trae.account.help` 8 locale）；新增 `tests/components/TraeAccountSection.test.tsx`。
+- **测试期望同步**：`AuthCenterPanel`/`UnifiedSkillsPanel`/`AppsPage`/`useAppDisplayOrder.desktop`/`useDirectorySettings`/`SettingsDialog`/`useSettings`；MSW 加 `trae_account_*` handler；`backendConstants.json` 用 `CC_SWITCH_UPDATE_GOLDEN=1` 重新生成（`McpApps`/`SkillApps` 加 `trae: false`）；`settings.rs` 的 `VisibleApps.trae` 补 `#[serde(default = "default_true")]`；tray 两个测试期望列表加 `Trae`；集成测试 `McpApps` 初始化器补 `trae: false`；`trae_account` 测试统一持 `TRAE_ENV_LOCK` + 临时 `TRAE_CONFIG_DIR` 隔离（修并发写/漏隔离）。
+- **验证**：
+  - 前端 `tsc --noEmit` 全绿；受影响 23 个测试文件 731 测通过；唯一失败 `AppsPage.installLabels.test.tsx` 的安装对话框用例在 Windows jsdom 下因 UA 含 `win32` 走 `waitingForEnvironment`，属上游既有环境问题（本分支未改相关文件）。
+  - 后端 `cargo check --lib --tests` 全绿；`cargo test --lib` 6022 通过 / 11 失败：失败均为本机环境或上游既有（2 个 Windows 非管理员符号链接权限 `os error 1314`；8 个 proxy 测试因并发用例改写进程代理环境变量，单独运行全部通过；1 个 WorkBuddy 提示词测试因本机有已登录 WorkBuddy，`user_data_dir()` 解析到真实账号目录）。本机工具链未装 `rustfmt` 组件，未跑 `cargo fmt --check`。
+  - 本机 `WORKBUDDY_CONFIG_DIR` 会让测试绕过临时 HOME 写到真实 `~/.workbuddy`，跑 Rust 测试前需 `unset WORKBUDDY_CONFIG_DIR WORKBUDDY_AI_CONFIG_DIR WORKBUDDY_USER_DATA_DIR`（已清理测试遗留的 `~/.workbuddy/skills/test-skill` 悬空链接）。
+
 ### 2026-12-01 02:19  批次 1：后端骨架（模型接入）
 
 - **改动概述**：新增 `AppType::Trae`，并把它接进供应商模型接入的核心链路，让 Trae 能像 CodeBuddy/WorkBuddy 那样写 `~/.trae/models.json`。
