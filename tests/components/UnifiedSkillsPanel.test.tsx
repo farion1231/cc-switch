@@ -5,6 +5,7 @@ import i18n from "i18next";
 import en from "@/i18n/locales/en.json";
 
 import UnifiedSkillsPanel from "@/components/skills/UnifiedSkillsPanel";
+import { SkillInstallSessionProvider } from "@/components/skills/SkillInstallSession";
 import { settingsApi, skillsApi } from "@/lib/api";
 import type {
   InstalledSkill,
@@ -181,7 +182,10 @@ const makeSkill = (overrides: Overrides = {}): InstalledSkill => {
 
 const renderPanel = (
   props: React.ComponentProps<typeof UnifiedSkillsPanel> = {},
-) => render(<UnifiedSkillsPanel {...props} />);
+) =>
+  render(<UnifiedSkillsPanel {...props} />, {
+    wrapper: SkillInstallSessionProvider,
+  });
 
 const columns = () =>
   screen.getAllByRole("button", { name: /appMatrix.columnAria/ });

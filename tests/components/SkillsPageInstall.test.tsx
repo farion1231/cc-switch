@@ -6,6 +6,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { SkillsPage } from "@/components/skills/SkillsPage";
 import { useSkillInstallQueue } from "@/components/skills/useSkillInstallQueue";
 import { SkillInstallTasks } from "@/components/skills/SkillInstallTasks";
+import { SkillInstallSessionProvider } from "@/components/skills/SkillInstallSession";
 import type {
   DiscoverableSkill,
   InstalledSkill,
@@ -170,8 +171,15 @@ function renderPage(
       </>
     );
   }
-  render(<Page />);
-  return { installTo, onShowInstalled };
+  const { rerender } = render(<Page />, {
+    wrapper: SkillInstallSessionProvider,
+  });
+  return {
+    installTo,
+    onShowInstalled,
+    leave: () => rerender(<div />),
+    returnToSkills: () => rerender(<Page />),
+  };
 }
 
 describe("SkillsPage (Discover)", () => {
@@ -318,10 +326,68 @@ describe("SkillsPage (Discover)", () => {
     expect(m.install).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the batch action in place and disabled until a skill is selected", async () => {
+    m.repos = [makeRepo()];
+    m.discoverable = [makeDiscoverable()];
+    renderPage();
+    const button = screen.getByRole("button", {
+      name: /skillsPage.tasks.install/,
+    });
+    expect(button).toBeDisabled();
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "skillsPage.tasks.selectAll" }),
+    );
+    expect(button).toBeEnabled();
+    await userEvent.click(button);
+    expect(button).toBeVisible();
+    expect(button).toBeDisabled();
+  });
+
+  it("keeps pending installs out of a new batch after leaving Skills", async () => {
+    m.repos = [makeRepo()];
+    m.discoverable = [makeDiscoverable()];
+    let finish!: (item: { id: string }) => void;
+    m.install.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const { leave, returnToSkills } = renderPage();
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.discover.installAria" }),
+    );
+    leave();
+    m.discoverable.push(
+      makeDiscoverable({ key: "b", name: "Second", directory: "b" }),
+    );
+    returnToSkills();
+    expect(
+      screen.getByRole("button", { name: /skillsPage.tasks.title/ }),
+    ).toHaveTextContent("0/1");
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "skillsPage.tasks.selectAll" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: /skillsPage.tasks.install/ }),
+    );
+    expect(m.install).toHaveBeenCalledTimes(1);
+    finish({ id: "first" });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /skillsPage.tasks.title/ }),
+      ).toHaveTextContent("2/2"),
+    );
+    expect(m.install.mock.calls.map(([{ skill }]) => skill.directory)).toEqual([
+      "repo-skill",
+      "b",
+    ]);
+  });
+
   it("retries only the failed application without reinstalling the skill", async () => {
     m.repos = [makeRepo()];
     m.discoverable = [makeDiscoverable()];
-    const { installTo } = renderPage();
+    const { installTo, leave, returnToSkills } = renderPage();
     installTo.mockImplementationOnce(async (install) => ({
       installed: await install("codex"),
       failures: [
@@ -335,6 +401,8 @@ describe("SkillsPage (Discover)", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "skillsPage.discover.installAria" }),
     );
+    leave();
+    returnToSkills();
     await userEvent.click(
       await screen.findByRole("button", { name: /skillsPage.tasks.title/ }),
     );

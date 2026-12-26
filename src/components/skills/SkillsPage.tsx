@@ -612,7 +612,7 @@ export function SkillsPage({
       {/* 统一平铺工具栏（min-h-14 可换行，对齐 MCP / Plugins / 已安装）：左搜索 + 筛选 + 计数，右安装到 */}
       <div className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-6 py-2">
         <MatrixSearch
-          className="w-[320px] min-w-[180px] shrink"
+          className="min-w-[180px] max-w-[320px] flex-1"
           inputId={`sk-${source}-search`}
           value={query}
           onValueChange={setQuery}
@@ -683,12 +683,13 @@ export function SkillsPage({
                     })}
             </span>
           )}
-        <div className="flex-1" />
-        {!!available.length && (
+        <div className="ms-auto" />
+        {!!visibleRows.length && (
           <label className="flex items-center gap-1.5 text-caption text-fg-2">
             <input
               type="checkbox"
               className={CHECKBOX_CLASS}
+              disabled={!available.length}
               checked={allSelected}
               ref={(el) => {
                 if (el) el.indeterminate = chosen.length > 0 && !allSelected;
@@ -708,11 +709,12 @@ export function SkillsPage({
             {t("skillsPage.tasks.selectAll")}
           </label>
         )}
-        {!!chosen.length && (
+        {!!visibleRows.length && (
           <Button
             type="button"
             variant="solid"
             size="compact"
+            disabled={!chosen.length}
             onClick={() => submit(chosen)}
           >
             {t("skillsPage.tasks.install", { count: chosen.length })}

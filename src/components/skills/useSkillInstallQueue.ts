@@ -1,4 +1,3 @@
-import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useInstallSkill, useToggleSkillApp } from "@/hooks/useSkills";
 import type { DiscoverableSkill } from "@/lib/api/skills";
@@ -8,21 +7,10 @@ import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { toast } from "@/lib/toast";
 import { GITHUB_HOST } from "./repoUrl";
 import type { useSkillInstallTargets } from "./useSkillInstallTargets";
-
-type Task = {
-  skill: DiscoverableSkill;
-  targets: AppId[];
-  phase:
-    | "waiting"
-    | "installing"
-    | "enabling"
-    | "success"
-    | "partial"
-    | "failed";
-  installedId?: string;
-  failedApps?: AppId[];
-  error?: string;
-};
+import {
+  useSkillInstallSession,
+  type SkillInstallTask as Task,
+} from "./SkillInstallSession";
 
 export function installKey(skill: DiscoverableSkill) {
   return JSON.stringify([
@@ -55,9 +43,7 @@ export function useSkillInstallQueue(
   const { t } = useTranslation();
   const install = useInstallSkill();
   const toggle = useToggleSkillApp();
-  const [tasks, setTasks] = useState(new Map<string, Task>());
-  const active = useRef(new Set<string>());
-  const tail = useRef(Promise.resolve());
+  const { tasks, setTasks, active, tail } = useSkillInstallSession();
 
   const schedule = (task: Task, notify: boolean) => {
     const { skill, targets } = task;

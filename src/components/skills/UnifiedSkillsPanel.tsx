@@ -94,6 +94,10 @@ import { SkillsStorageSheet } from "./SkillsStorageSheet";
 import { useSkillsResync } from "./useSkillsResync";
 import { useSkillInstallTargets } from "./useSkillInstallTargets";
 import { useSkillInstallQueue } from "./useSkillInstallQueue";
+import {
+  useSkillInstallSession,
+  type WriteFailure,
+} from "./SkillInstallSession";
 import { SkillInstallTasks } from "./SkillInstallTasks";
 import { describeRepoFailures } from "./repoFailures";
 import { repoWebUrl } from "./repoUrl";
@@ -111,10 +115,6 @@ const matrixMinWidth = (appCount: number) =>
 type SkillsView = "installed" | "repos" | "skillssh";
 type StatusFilter = "all" | "updates" | "none" | `app:${AppId}`;
 
-interface WriteFailure {
-  desired: boolean;
-  error: string;
-}
 const failKey = (id: string, app: AppId) => `${id}\u0000${app}`;
 
 type ConfirmState =
@@ -193,7 +193,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [sourceFilter, setSourceFilter] = useState("all");
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [fails, setFails] = useState<Record<string, WriteFailure>>({});
+  const { fails, setFails } = useSkillInstallSession();
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [restoreOpen, setRestoreOpen] = useState(false);
