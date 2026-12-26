@@ -190,34 +190,39 @@ pub(crate) fn compaction_incomplete_reason(finish_reason: Option<&str>) -> Optio
     }
 }
 
-/// Chat conversion bridges replay reasoning items without the encrypted state
-/// that their `rs_resp_*` ids refer to. A native third-party Responses upstream
-/// rejects those ids as stale references, so omit only that unusable id while
-/// preserving summaries, content, and every tool identifier.
-pub(crate) fn strip_unverifiable_reasoning_ids(body: &mut Value) -> usize {
-    if body.get("store").and_then(Value::as_bool) == Some(true) {
-        return 0;
-    }
+/// Chat / Anthropic / Gemini 转换给推理条目合成的 id 前缀（`rs_<回复 id>_<序号>`，回复 id
+/// 一律以 `resp_` 开头，见 `transform_codex_chat::chat_reasoning_item_id`）。
+const CONVERTED_REASONING_ID_PREFIX: &str = "rs_resp_";
+
+/// 原生 Responses 格式的第三方上游：去掉转换合成的推理 id，返回去掉的数量。
+///
+/// 这种 id 没有哪家上游存过。Codex 切到原生 Responses 供应商后会原样回放，上游按 id 查不到
+/// 就拒绝整条请求（#10613、#5825）。id 在输入里可省略，思考文字、工具调用都照旧。
+///
+/// 别的条目都不动：不带密文的推理条目也可能是这家自己签发的（MiniMax）；带密文的靠密文
+/// 还原，不按 id 查。不能改在生成时省掉 id，原因见 `chat_reasoning_item_id`。
+pub(crate) fn strip_converted_reasoning_ids(body: &mut Value) -> usize {
     let Some(items) = body.get_mut("input").and_then(Value::as_array_mut) else {
         return 0;
     };
 
     let mut stripped = 0;
     for item in items {
-        if item.get("type").and_then(Value::as_str) != Some("reasoning") {
-            continue;
+        let converted = item.get("type").and_then(Value::as_str) == Some("reasoning")
+            && item
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.starts_with(CONVERTED_REASONING_ID_PREFIX))
+            && item
+                .get("encrypted_content")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty);
+        if converted {
+            if let Some(object) = item.as_object_mut() {
+                object.remove("id");
+                stripped += 1;
+            }
         }
-        let has_encrypted_state = item
-            .get("encrypted_content")
-            .and_then(Value::as_str)
-            .is_some_and(|encrypted| !encrypted.is_empty());
-        if has_encrypted_state {
-            continue;
-        }
-        let removed = item
-            .as_object_mut()
-            .is_some_and(|object| object.remove("id").is_some());
-        stripped += usize::from(removed);
     }
     stripped
 }
@@ -1049,87 +1054,38 @@ mod tests {
     }
 
     #[test]
-    fn unverifiable_reasoning_ids_are_stripped_without_touching_other_ids() {
+    fn converted_reasoning_ids_are_stripped_without_touching_other_items() {
+        use crate::proxy::providers::transform_codex_chat::{
+            chat_reasoning_item_id, response_id_from_chat_id,
+        };
+        let chat_id = chat_reasoning_item_id(&response_id_from_chat_id(Some("chatcmpl-1")), 0);
+        let no_id = chat_reasoning_item_id(&response_id_from_chat_id(None), 0);
         let mut body = json!({
             "store": false,
             "input": [
-                {
-                    "type": "reasoning",
-                    "id": "rs_resp_bridge_0",
-                    "summary": [{ "type": "summary_text", "text": "kept summary" }],
-                    "content": [{ "type": "reasoning_text", "text": "kept reasoning" }],
-                    "encrypted_content": null
-                },
-                {
-                    "type": "reasoning",
-                    "id": "rs_resp_bridge_1",
-                    "summary": [],
-                    "encrypted_content": ""
-                },
-                {
-                    "type": "function_call",
-                    "id": "fc_1",
-                    "call_id": "call_1",
-                    "name": "exec_command",
-                    "arguments": "{}"
-                },
-                {
-                    "type": "function_call_output",
-                    "id": "fco_1",
-                    "call_id": "call_1",
-                    "output": "ok"
-                },
-                {
-                    "type": "reasoning",
-                    "id": "rs_encrypted_1",
-                    "summary": [],
-                    "encrypted_content": "gAAAA-upstream-state"
-                },
-                {
-                    "type": "message",
-                    "id": "msg_1",
-                    "role": "assistant",
-                    "content": [{ "type": "output_text", "text": "hi" }]
-                }
+                { "type": "reasoning", "id": chat_id, "encrypted_content": null,
+                  "summary": [{ "type": "summary_text", "text": "kept" }],
+                  "content": [{ "type": "reasoning_text", "text": "kept" }] },
+                { "type": "reasoning", "id": no_id, "summary": [], "encrypted_content": "" },
+                { "type": "reasoning", "id": "070fee_rs", "summary": [],
+                  "content": [{ "type": "reasoning_text", "text": "native" }] },
+                { "type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "" },
+                { "type": "reasoning", "id": "rs_resp_1_0", "summary": [], "encrypted_content": "gAAAA" },
+                { "type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "f", "arguments": "{}" },
+                { "type": "message", "id": "msg_1", "role": "assistant", "content": [] }
             ]
         });
-        let before = body.clone();
+        let mut expected = body.clone();
+        for index in [0, 1] {
+            expected["input"][index]
+                .as_object_mut()
+                .unwrap()
+                .remove("id");
+        }
 
-        assert_eq!(strip_unverifiable_reasoning_ids(&mut body), 2);
-        let input = body["input"].as_array().unwrap();
-        assert!(input[0].get("id").is_none());
-        assert_eq!(input[0]["summary"], before["input"][0]["summary"]);
-        assert_eq!(input[0]["content"], before["input"][0]["content"]);
-        assert!(input[1].get("id").is_none());
-        assert_eq!(input[1]["summary"], before["input"][1]["summary"]);
-        assert_eq!(
-            input[1]["encrypted_content"],
-            before["input"][1]["encrypted_content"]
-        );
-        assert_eq!(input[2], before["input"][2]);
-        assert_eq!(input[3], before["input"][3]);
-        assert_eq!(input[4], before["input"][4]);
-        assert_eq!(input[5], before["input"][5]);
-
-        let once = body.clone();
-        assert_eq!(strip_unverifiable_reasoning_ids(&mut body), 0);
-        assert_eq!(body, once);
-    }
-
-    #[test]
-    fn unverifiable_reasoning_ids_are_preserved_when_store_is_true() {
-        let mut body = json!({
-            "store": true,
-            "input": [{
-                "type": "reasoning",
-                "id": "rs_stored_1",
-                "summary": [{ "type": "summary_text", "text": "stored" }],
-                "encrypted_content": null
-            }]
-        });
-        let before = body.clone();
-
-        assert_eq!(strip_unverifiable_reasoning_ids(&mut body), 0);
-        assert_eq!(body, before);
+        assert_eq!(strip_converted_reasoning_ids(&mut body), 2);
+        assert_eq!(body, expected);
+        assert_eq!(strip_converted_reasoning_ids(&mut body), 0);
+        assert_eq!(body, expected);
     }
 }

@@ -3696,11 +3696,10 @@ mod codex_stack {
         assert_eq!(seen.body["input"], plain["input"]);
     }
 
-    /// DeepSeek Chat 等转换桥接产出的 reasoning 条目没有可验证密文，却带了
-    /// `rs_resp_*` id。第三方原生 Responses 上游会把该 id 当成自己的状态引用并
-    /// 返回 400；发往原生 Responses 前只去掉这类 id，保留摘要与工具配对。
+    /// Chat / Anthropic / Gemini 转换合成的推理 id（`rs_resp_…`）别家查不到，会报 400 / 404
+    /// （#10613）：发往原生 Responses 第三方前去掉。上游自己签发的 id 原样发。
     #[tokio::test]
-    async fn native_third_party_strips_unverifiable_reasoning_ids() {
+    async fn native_third_party_strips_converted_reasoning_ids() {
         let upstream = upstream().await;
         let mut request = body("listed", json!([]));
         request["store"] = json!(false);
@@ -3727,11 +3726,19 @@ mod codex_stack {
             },
             {
                 "type": "reasoning",
+                "id": "070fee_rs",
+                "summary": [],
+                "content": [{ "type": "reasoning_text", "text": "native reasoning" }]
+            },
+            {
+                "type": "reasoning",
                 "id": "rs_encrypted_1",
                 "summary": [],
                 "encrypted_content": "gAAAA-upstream-state"
             }
         ]);
+        let mut expected = request["input"].clone();
+        expected[0].as_object_mut().unwrap().remove("id");
 
         let seen = send(
             &forwarder(false),
@@ -3742,39 +3749,7 @@ mod codex_stack {
         )
         .await;
 
-        let input = seen.body["input"].as_array().unwrap();
-        assert!(input[0].get("id").is_none());
-        assert_eq!(input[0]["summary"][0]["text"], "kept summary");
-        assert_eq!(input[0]["content"][0]["text"], "kept reasoning");
-        assert_eq!(input[1]["id"], "fc_call_1");
-        assert_eq!(input[1]["call_id"], "call_1");
-        assert_eq!(input[2]["id"], "fco_output_1");
-        assert_eq!(input[2]["call_id"], "call_1");
-        assert_eq!(input[3]["id"], "rs_encrypted_1");
-    }
-
-    #[tokio::test]
-    async fn native_third_party_keeps_reasoning_ids_when_store_is_true() {
-        let upstream = upstream().await;
-        let mut request = body("listed", json!([]));
-        request["store"] = json!(true);
-        request["input"] = json!([{
-            "type": "reasoning",
-            "id": "rs_stored_1",
-            "summary": [{ "type": "summary_text", "text": "stored" }],
-            "encrypted_content": null
-        }]);
-
-        let seen = send(
-            &forwarder(false),
-            &upstream,
-            provider(&upstream, "openai_responses"),
-            "/responses",
-            request,
-        )
-        .await;
-
-        assert_eq!(seen.body["input"][0]["id"], "rs_stored_1");
+        assert_eq!(seen.body["input"], expected);
     }
 
     /// Codex 本地压缩固定带 `tools: []` + `tool_choice: "auto"`，严格的第三方会拒绝

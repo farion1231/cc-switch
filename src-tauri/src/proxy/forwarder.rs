@@ -2266,13 +2266,13 @@ impl RequestForwarder {
                     );
                 }
 
-                let stripped = super::providers::codex_compaction::strip_unverifiable_reasoning_ids(
+                // 只去掉编号，内容没变，不用再过一遍隐私过滤。
+                let stripped = super::providers::codex_compaction::strip_converted_reasoning_ids(
                     &mut request_body,
                 );
                 if stripped > 0 {
-                    privacy_dirty = true;
                     log::debug!(
-                        "[Codex] Stripped {stripped} unverifiable reasoning id(s) for a native Responses upstream (provider={})",
+                        "[Codex] Dropped {stripped} converted reasoning id(s) for a native Responses upstream (provider={})",
                         provider.id
                     );
                 }
