@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ProviderCard } from "@/components/providers/ProviderCard";
 import type { TemplateType } from "@/config/constants";
 import { usageKeys } from "@/lib/query/usage";
-import type { Provider } from "@/types";
+import type { Provider, UsageData } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 vi.mock("@/components/providers/ProviderActions", () => ({
@@ -13,8 +13,9 @@ vi.mock("@/components/providers/ProviderActions", () => ({
 }));
 vi.mock("@/components/ProviderIcon", () => ({ ProviderIcon: () => null }));
 vi.mock("@/components/UsageFooter", () => ({
-  default: ({ inline }: { inline: boolean }) =>
-    inline ? null : <div>expanded-plan-details</div>,
+  default: ({ inline }: { inline: boolean }) => (
+    <div>{inline ? "inline-usage" : "expanded-plan-details"}</div>
+  ),
 }));
 vi.mock("@/components/SubscriptionQuotaFooter", () => ({
   default: () => <div>official-subscription-quota</div>,
@@ -30,10 +31,12 @@ function renderCard({
   official = false,
   templateType = "custom",
   enabled = true,
+  extras = [],
 }: {
   official?: boolean;
   templateType?: TemplateType;
   enabled?: boolean;
+  extras?: UsageData["extra"][];
 } = {}) {
   const provider: Provider = {
     id: "cached-usage-provider",
@@ -53,7 +56,7 @@ function renderCard({
     data: [
       { planName: "five_hour", total: 100, used: 0, remaining: 100, unit: "%" },
       { planName: "seven_day", total: 100, used: 30, remaining: 70, unit: "%" },
-    ],
+    ].map((row, index) => ({ ...row, extra: extras[index] })),
   });
 
   render(
@@ -125,4 +128,21 @@ describe("ProviderCard cached usage expansion", () => {
     expect(screen.queryByText("expanded-plan-details")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "展开" })).toBeInTheDocument();
   });
+
+  it("shows opted-in script windows inline without a multi-plan toggle", () => {
+    const optIn = JSON.stringify({ displayMode: "token_plan" });
+    renderCard({ extras: [optIn, optIn] });
+
+    expect(screen.getByText("inline-usage")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /展开|收起/ })).toBeNull();
+  });
+
+  it.each([undefined, "{invalid", "null"])(
+    "preserves multi-plan expansion when one row has extras %s",
+    (extra) => {
+      renderCard({ extras: ['{"displayMode":"token_plan"}', extra] });
+
+      expect(screen.getByText("expanded-plan-details")).toBeInTheDocument();
+    },
+  );
 });

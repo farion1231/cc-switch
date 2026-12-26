@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { ProviderIconBox } from "@/components/ProviderIconBox";
 import { HoverTip } from "@/components/ui/hover-tip";
 import UsageFooter from "@/components/UsageFooter";
+import { scriptQuotaTiers } from "@/components/quota/scriptQuotaTiers";
 import SubscriptionQuotaFooter from "@/components/SubscriptionQuotaFooter";
 import CopilotCliQuotaFooter from "@/components/CopilotCliQuotaFooter";
 import CopilotQuotaFooter from "@/components/CopilotQuotaFooter";
@@ -434,7 +435,8 @@ export function ProviderCard({
     !isTokenPlan &&
     usage?.success &&
     usage.data &&
-    usage.data.length > 1;
+    usage.data.length > 1 &&
+    !scriptQuotaTiers(usage.data);
 
   const [isExpanded, setIsExpanded] = useState(false);
   const expandLabel = isExpanded
