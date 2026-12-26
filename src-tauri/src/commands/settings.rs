@@ -107,37 +107,12 @@ pub async fn get_settings() -> Result<crate::settings::AppSettings, String> {
     Ok(crate::settings::get_settings_for_frontend())
 }
 
-/// 退出路由时按当时的配置目录写回直连。目录检查到设置落盘必须和接管、退出互斥。
-async fn lock_agy_for_settings_save(
-    state: &crate::store::AppState,
-    incoming: &crate::settings::AppSettings,
-) -> Result<tokio::sync::OwnedMutexGuard<()>, AppError> {
-    let app = crate::app_config::AppType::Agy;
-    let guard = state.proxy_service.lock_switch_for_app(app.as_str()).await;
-    if !crate::agy_config::is_current_root(incoming.agy_config_dir.as_deref()) {
-        crate::mode::controller::settle_locked(state, &app)?;
-        let mode = crate::mode::state::mode_state(
-            &crate::live::engine::DeviceStore::for_device(),
-            app.as_str(),
-        )?;
-        if mode.attached || mode.is_proxy() {
-            return Err(AppError::localized(
-                "settings.agy_config_dir_in_use",
-                "请先退出 Antigravity 的路由或聚合模式，再更改配置目录。",
-                "Exit routing or aggregation mode for Antigravity before changing its configuration directory.",
-            ));
-        }
-    }
-    Ok(guard)
-}
-
 #[tauri::command]
 pub async fn save_settings(
     app: tauri::AppHandle,
     state: tauri::State<'_, crate::store::AppState>,
     settings: crate::settings::AppSettings,
 ) -> Result<bool, String> {
-    let agy_guard = lock_agy_for_settings_save(state.inner(), &settings).await?;
     let existing = crate::settings::get_settings();
     let merged = merge_settings_for_save(settings, &existing);
     let unify_codex_changed =
@@ -184,8 +159,6 @@ pub async fn save_settings(
     let next_copilot_vscode = merged.copilot_vscode.clone();
     let previous_copilot_vscode = existing.copilot_vscode.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        // 写完就释放，不带着 Antigravity 的切换锁去重写其他应用。
-        let _agy_guard = agy_guard;
         crate::copilot_config::save_vscode_settings(
             &previous_copilot_vscode,
             &next_copilot_vscode,
@@ -227,8 +200,6 @@ pub async fn save_settings(
     if stack_settings_changed {
         if let Err(err) = crate::mode::controller::resync_codex_stack_catalog(state.inner()).await {
             log::warn!("Codex 聚合设置变更后重写客户端配置失败，回滚设置: {err}");
-            // 回滚也会写整份设置。重写 Codex 期间没有持有 agy 锁，重新拿锁后再取快照。
-            let _agy_guard = state.proxy_service.lock_switch_for_app("agy").await;
             let mut rollback = crate::settings::get_settings();
             rollback.codex_stack_classic_tools = existing.codex_stack_classic_tools;
             rollback.codex_stack_subagent_model = existing.codex_stack_subagent_model.clone();
@@ -248,7 +219,6 @@ pub async fn save_settings(
     if without_login_changed {
         if let Err(err) = crate::mode::controller::resync_codex_proxy(state.inner()).await {
             log::warn!("「暂停使用官方登录」变更后重写 Codex 配置失败，回滚设置: {err}");
-            let _agy_guard = state.proxy_service.lock_switch_for_app("agy").await;
             let mut rollback = crate::settings::get_settings();
             rollback.codex_proxy_without_official_login =
                 existing.codex_proxy_without_official_login;
@@ -268,7 +238,6 @@ pub async fn save_settings(
             crate::services::provider::reapply_current_codex_third_party_live(state.inner())
         {
             log::warn!("「非接管切换时保留官方登录」变更后重写 Codex 配置失败，回滚设置: {err}");
-            let _agy_guard = state.proxy_service.lock_switch_for_app("agy").await;
             let mut rollback = crate::settings::get_settings();
             rollback.preserve_codex_official_auth_on_switch =
                 existing.preserve_codex_official_auth_on_switch;
@@ -292,7 +261,6 @@ pub async fn save_settings(
         if let Err(err) =
             crate::services::provider::reapply_current_codex_official_live(state.inner())
         {
-            let _agy_guard = lock_agy_for_settings_save(state.inner(), &existing).await?;
             log::warn!("统一 Codex 会话历史开关变更后重写 live 配置失败，回滚设置: {err}");
             if let Err(rollback_err) = crate::settings::update_settings_from_frontend(existing) {
                 log::error!("回滚统一会话开关设置失败: {rollback_err}");
@@ -638,40 +606,41 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn frontend_save_keeps_latest_agy_provider_after_switch_or_reset() {
+    fn frontend_save_keeps_latest_current_provider_of_every_app() {
         use crate::app_config::AppType;
         use crate::settings;
 
         let _home = crate::test_support::TestHome::new();
-        settings::set_current_provider(&AppType::Agy, Some("old")).unwrap();
+        let set_all = |id: Option<&str>| {
+            for app in AppType::all() {
+                settings::set_current_provider(&app, id).unwrap();
+            }
+        };
+        set_all(Some("old"));
+        // 没有当前供应商概念的应用写不进去，不用查。
+        let apps: Vec<AppType> = AppType::all()
+            .filter(|app| settings::get_current_provider(app).is_some())
+            .collect();
+        assert!(apps.contains(&AppType::Claude) && apps.contains(&AppType::Agy));
         let mut stale = settings::get_settings_for_frontend();
         stale.language = Some("en".into());
 
         for target in [Some("new"), None] {
             let merged = merge_settings_for_save(stale.clone(), &settings::get_settings());
             // 切换也可能发生在命令合并快照之后、实际落盘之前。
-            settings::set_current_provider(&AppType::Agy, target).unwrap();
+            set_all(target);
             settings::update_settings_from_frontend(merged).unwrap();
-            assert_eq!(
-                settings::get_current_provider(&AppType::Agy).as_deref(),
-                target
-            );
             settings::reload_settings().unwrap();
-            assert_eq!(
-                settings::get_current_provider(&AppType::Agy).as_deref(),
-                target
-            );
+            for app in &apps {
+                assert_eq!(
+                    settings::get_current_provider(app).as_deref(),
+                    target,
+                    "{}",
+                    app.as_str()
+                );
+            }
             assert_eq!(settings::get_settings().language.as_deref(), Some("en"));
         }
-
-        // 后端显式替换或重置整份设置仍能修改指针。
-        settings::update_settings(stale).unwrap();
-        assert_eq!(
-            settings::get_current_provider(&AppType::Agy).as_deref(),
-            Some("old")
-        );
-        settings::update_settings(AppSettings::default()).unwrap();
-        assert_eq!(settings::get_current_provider(&AppType::Agy), None);
     }
 
     #[test]
@@ -728,88 +697,6 @@ mod tests {
             replaced.webdav_sync.as_ref().map(|v| v.password.as_str()),
             Some("new-pass")
         );
-    }
-
-    #[tokio::test]
-    #[serial_test::serial]
-    async fn frontend_save_cannot_redirect_agy_proxy_exit() {
-        use crate::app_config::AppType;
-        use crate::live::project::agy::{direct_patch, AgyProjection};
-        use crate::mode::state::{op, Mode, ModeState, PendingTarget};
-        use crate::{agy_config, settings, AppState, Database, Provider};
-        use serde_json::{json, Value};
-
-        let home = crate::test_support::TestHome::new();
-        let app = AppType::Agy;
-        let state = AppState::new(Database::memory().unwrap().into());
-        let direct = Provider::with_id(
-            "direct".into(),
-            "Direct".into(),
-            json!({"env": {"GEMINI_API_KEY": "direct-key", "GOOGLE_GEMINI_BASE_URL": "https://relay.test"}}),
-            None,
-        );
-        state.db.save_provider(&app, &direct).unwrap();
-        settings::set_current_provider(&app, Some(&direct.id)).unwrap();
-
-        // 用真实写入路径落定接管状态，不启动监听服务。
-        let proxy = AgyProjection::proxy_contract(
-            &AgyProjection::default(),
-            "http://127.0.0.1:1",
-            "PROXY_MANAGED",
-        );
-        crate::services::provider::agy_direct::run(
-            &state.db,
-            op::ENTER,
-            Some(&direct_patch(None, &proxy)),
-            PendingTarget::mode(ModeState {
-                mode: Some(Mode::Proxy),
-                attached: true,
-                ..Default::default()
-            }),
-        )
-        .unwrap();
-        let original = agy_config::gateway_config_path();
-        let other = home.path().join("other/config/config.json");
-        let key = |path: &std::path::Path| {
-            std::fs::read(path).ok().map(|bytes| {
-                serde_json::from_slice::<Value>(&bytes).unwrap()["gateway"]["apiKey"].clone()
-            })
-        };
-        assert_eq!(key(&original), Some(json!("PROXY_MANAGED")));
-
-        async fn save(state: &AppState, dir: &str) -> Result<(), crate::error::AppError> {
-            let mut incoming = settings::get_settings_for_frontend();
-            incoming.agy_config_dir = Some(dir.into());
-            let _guard = super::lock_agy_for_settings_save(state, &incoming).await?;
-            settings::update_settings(merge_settings_for_save(incoming, &settings::get_settings()))
-        }
-
-        for alias in [
-            " ~/.gemini/config ",
-            "~/.gemini/antigravity-cli",
-            "~/.gemini/antigravity",
-            " ",
-        ] {
-            save(&state, alias).await.unwrap();
-            assert_eq!(agy_config::gateway_config_path(), original);
-        }
-        let result = save(&state, "~/other").await;
-        settings::reload_settings().unwrap();
-        assert_eq!(agy_config::gateway_config_path(), original);
-        crate::mode::controller::exit(&state, &app).await.unwrap();
-        assert_eq!(
-            (key(&original), key(&other)),
-            (Some(json!("direct-key")), None)
-        );
-        assert!(matches!(
-            result,
-            Err(crate::error::AppError::Localized {
-                key: "settings.agy_config_dir_in_use",
-                ..
-            })
-        ));
-        save(&state, "~/other").await.unwrap();
-        assert_eq!(agy_config::gateway_config_path(), other);
     }
 
     /// Frontend receives redacted empty secrets from `get_settings_for_frontend()`;

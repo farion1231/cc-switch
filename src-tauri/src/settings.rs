@@ -1294,8 +1294,23 @@ pub fn update_settings(new_settings: AppSettings) -> Result<(), AppError> {
     update_settings_inner(new_settings, false)
 }
 
+/// 设置页的保存和它的回滚用：整份快照可能是切换供应商之前取的，各应用的当前供应商一律保留现值。
 pub(crate) fn update_settings_from_frontend(new_settings: AppSettings) -> Result<(), AppError> {
     update_settings_inner(new_settings, true)
+}
+
+fn keep_current_providers(target: &mut AppSettings, latest: &AppSettings) {
+    target.current_provider_claude = latest.current_provider_claude.clone();
+    target.current_provider_claude_desktop = latest.current_provider_claude_desktop.clone();
+    target.current_provider_codex = latest.current_provider_codex.clone();
+    target.current_provider_gemini = latest.current_provider_gemini.clone();
+    target.current_provider_grokbuild = latest.current_provider_grokbuild.clone();
+    target.current_provider_opencode = latest.current_provider_opencode.clone();
+    target.current_provider_openclaw = latest.current_provider_openclaw.clone();
+    target.current_provider_hermes = latest.current_provider_hermes.clone();
+    target.current_provider_agy = latest.current_provider_agy.clone();
+    target.current_provider_copilot = latest.current_provider_copilot.clone();
+    target.current_provider_zcode = latest.current_provider_zcode.clone();
 }
 
 fn update_settings_inner(
@@ -1306,11 +1321,9 @@ fn update_settings_inner(
     new_settings.normalize_paths();
     // 写文件也在写锁内，并发保存时文件和内存的先后顺序一致。
     let mut guard = write_settings();
-    // 前端全量快照里的直连指针可能已过期，合并后到落盘前也可能切换或清空。
+    // 必须在写锁内取现值：合并快照之后、落盘之前也可能切换。
     if from_frontend {
-        new_settings
-            .current_provider_agy
-            .clone_from(&guard.current_provider_agy);
+        keep_current_providers(&mut new_settings, &guard);
     }
     new_settings.preferred_cli_paths = guard.preferred_cli_paths.clone();
     new_settings.disabled_cli_paths = guard.disabled_cli_paths.clone();
