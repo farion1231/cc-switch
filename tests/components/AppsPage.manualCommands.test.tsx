@@ -196,7 +196,7 @@ describe("AppsPage install commands", () => {
       await openInstallCommands(user);
       const dialog = within(screen.getByRole("dialog"));
 
-      await user.click(dialog.getByRole("button", { name: "Antigravity CLI" }));
+      await user.click(dialog.getByRole("button", { name: "Antigravity" }));
       await user.click(
         dialog.getByRole("button", {
           name: "appsPage.installDownloadPage Antigravity Desktop",
@@ -268,7 +268,7 @@ describe("AppsPage install commands", () => {
         expect(
           dialog.queryByRole("button", { name: "Qoder CLI CN" }),
         ).toBeNull();
-        await user.click(dialog.getByRole("button", { name: "Qoder CLI" }));
+        await user.click(dialog.getByRole("button", { name: "Qoder" }));
         expect(
           dialog.getByText("appsPage.installAlreadyInstalled"),
         ).toBeVisible();
@@ -427,7 +427,7 @@ describe("AppsPage install commands", () => {
       "https://claude.com/product/claude-code",
     );
     await user.click(
-      installDialog.getByRole("button", { name: "Antigravity CLI" }),
+      installDialog.getByRole("button", { name: "Antigravity" }),
     );
     await user.click(
       installDialog.getByRole("button", {
@@ -863,7 +863,7 @@ describe("AppsPage install commands", () => {
         const user = userEvent.setup();
         await openInstallCommands(user);
         const dialog = within(screen.getByRole("dialog"));
-        await user.click(dialog.getByRole("button", { name: "CodeBuddy CLI" }));
+        await user.click(dialog.getByRole("button", { name: "CodeBuddy" }));
         expect(
           dialog.getByRole("button", { name: "settings.toolInstall npm" }),
         ).toBeEnabled();
@@ -891,7 +891,7 @@ describe("AppsPage install commands", () => {
     const user = userEvent.setup();
     await openInstallCommands(user);
     const dialog = within(screen.getByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "CodeBuddy CLI" }));
+    await user.click(dialog.getByRole("button", { name: "CodeBuddy" }));
     await waitFor(() =>
       expect(
         dialog.getByRole("button", { name: "settings.toolInstall npm" }),
@@ -1097,7 +1097,7 @@ describe("AppsPage install commands", () => {
         await user.clear(search);
         await user.type(search, "GitHub Copilot CLI");
         await user.click(
-          appList.getByRole("button", { name: "GitHub Copilot CLI" }),
+          appList.getByRole("button", { name: "GitHub Copilot" }),
         );
         expect(
           dialog.queryByText("brew install --cask copilot-cli") !== null,
@@ -1479,7 +1479,7 @@ describe("AppsPage install commands", () => {
         undefined,
         "powershell",
       );
-      await user.click(dialog.getByRole("button", { name: "Antigravity CLI" }));
+      await user.click(dialog.getByRole("button", { name: "Antigravity" }));
       expect(
         dialog.getByRole("button", { name: "settings.toolInstall PowerShell" }),
       ).toBeEnabled();
@@ -1808,7 +1808,7 @@ describe("AppsPage install commands", () => {
 
       const dialog = within(screen.getByRole("dialog"));
       expect(
-        dialog.getByRole("heading", { name: "GitHub Copilot CLI" }),
+        dialog.getByRole("heading", { name: "GitHub Copilot" }),
       ).toBeVisible();
       expect(dialog.getByText("appsPage.installManualUpdate")).toBeVisible();
       expect(
