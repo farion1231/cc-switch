@@ -622,6 +622,9 @@ pub(crate) fn apply_snapshot(
     let _skill_state_guard = skill_state_write_guard();
     let skills_backup = backup_current_skills()?;
 
+    // 云同步覆盖 SSOT 前先为存量 Copy 副本补齐基线哈希，防止旧副本事后被误判为外部冲突。
+    crate::services::skill::SkillService::record_existing_copy_baselines_for_db(db);
+
     // Replace skills first, then import database; roll back skills on DB failure.
     restore_skills_zip(skills_zip)?;
 

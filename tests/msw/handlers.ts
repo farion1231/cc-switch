@@ -287,6 +287,9 @@ export const handlers = [
 
   // Skills / 用量：新加的只读或重投影命令，测试里默认都成功
   http.post(`${TAURI_ENDPOINT}/resync_skills_to_apps`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/recover_local_skill_copy`, () =>
+    success("/home/test/.cc-switch/skill-backups/recovered"),
+  ),
   http.post(`${TAURI_ENDPOINT}/get_missing_skills`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/remove_missing_skills`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/get_cc_switch_skills_dir`, () =>

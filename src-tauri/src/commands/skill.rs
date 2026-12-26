@@ -9,8 +9,9 @@ use crate::app_config::{AppType, InstalledSkill, UnmanagedSkill};
 use crate::error::AppError;
 use crate::services::skill::{
     DiscoverableSkill, ImportSkillSelection, MigrationResult, SkillAppSyncOutcome,
-    SkillBackupEntry, SkillDiscoveryResult, SkillRepo, SkillService, SkillStorageLocation,
-    SkillUninstallResult, SkillUpdateCheckResult, SkillsShSearchResult, ZipInstallResult,
+    SkillBackupEntry, SkillCopyRecovery, SkillDiscoveryResult, SkillRepo, SkillService,
+    SkillStorageLocation, SkillUninstallResult, SkillUpdateCheckResult, SkillsShSearchResult,
+    ZipInstallResult,
 };
 use crate::services::skill_repo_tokens::RepoTokenList;
 use crate::store::AppState;
@@ -230,6 +231,22 @@ pub async fn resync_skills_to_apps(
     tauri::async_runtime::spawn_blocking(move || SkillService::resync_all_apps(&db))
         .await
         .map_err(|e| format!("重新同步 Skill 失败: {e}"))
+}
+
+/// 仅在用户确认后备份并替换无部署记录的冲突副本。
+#[tauri::command]
+pub async fn recover_local_skill_copy(
+    app: String,
+    recovery: SkillCopyRecovery,
+    app_state: State<'_, AppState>,
+) -> Result<String, String> {
+    let app = parse_app_type(&app).map_err(|e| e.to_string())?;
+    run_db_task(&app_state, move |state| {
+        SkillService::recover_local_skill_copy(&state.db, &app, &recovery)
+            .map(|path| path.to_string_lossy().into_owned())
+            .map_err(|e| format!("{e:#}"))
+    })
+    .await
 }
 
 #[tauri::command]
