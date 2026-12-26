@@ -252,10 +252,14 @@ export function InstallCommandsDialog({
     ? (report?.installs ?? desktopCliInstalls ?? [])
     : [];
   // A standalone install does not update the Desktop-owned CLI.
+  // Codex Desktop may keep its CLI off PATH, which leaves the report empty.
   const bundledOnly =
     desktopInstalled &&
-    copies.length > 0 &&
-    copies.every((copy) => copy.source === "desktop");
+    (copies.length > 0
+      ? copies.every((copy) => copy.source === "desktop")
+      : Boolean(environment?.desktop_installation) &&
+        !environment?.version &&
+        !environment?.installed_but_broken);
   const requiresManualUpdate = Boolean(
     manualUpdate ||
       (matchesDetectedEnvironment &&
