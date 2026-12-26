@@ -23,6 +23,9 @@ describe("getUsageProviderLabel", () => {
     expect(getUsageProviderLabel("Oh My Pi (Session)", t).label).toBe(
       "usage.sessionProvider.label:Oh My Pi",
     );
+    expect(getUsageProviderLabel("Qoder IDE (Session)", t).label).toBe(
+      "usage.sessionProvider.label:Qoder IDE",
+    );
   });
 
   it("translates every placeholder name the backend can return", () => {
