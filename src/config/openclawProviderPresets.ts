@@ -4983,6 +4983,77 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     icon: "therouter",
   },
   {
+    name: "Jarbird",
+    websiteUrl: "https://jarbird.com",
+    apiKeyUrl: "https://jarbird.com/app/signup",
+    settingsConfig: {
+      baseUrl: "https://jarbird.com/api/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: [
+        {
+          id: "anthropic/claude-sonnet-5.6",
+          name: "Claude Sonnet 5.6",
+          reasoning: true,
+          input: ["text"],
+          contextWindow: 1000000,
+          maxTokens: 128000,
+          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+        },
+        {
+          id: "anthropic/claude-opus-5.6",
+          name: "Claude Opus 5.6",
+          reasoning: true,
+          input: ["text"],
+          contextWindow: 1000000,
+          maxTokens: 128000,
+          cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+        },
+        {
+          id: "openai/gpt-6.1-sol",
+          name: "GPT-6.1 Sol",
+          reasoning: true,
+          input: ["text"],
+          contextWindow: 1050000,
+          maxTokens: 128000,
+          cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+        },
+        {
+          id: "openai/gpt-6.3-astra",
+          name: "GPT-6.3 Astra",
+          reasoning: true,
+          input: ["text"],
+          contextWindow: 1050000,
+          maxTokens: 128000,
+          cost: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+        },
+      ],
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "jb_...",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "jarbird/anthropic/claude-sonnet-5.6",
+        fallbacks: [
+          "jarbird/anthropic/claude-opus-5.6",
+          "jarbird/openai/gpt-6.1-sol",
+        ],
+      },
+      modelCatalog: {
+        "jarbird/anthropic/claude-sonnet-5.6": { alias: "Sonnet 5.6" },
+        "jarbird/anthropic/claude-opus-5.6": { alias: "Opus 5.6" },
+        "jarbird/openai/gpt-6.1-sol": { alias: "GPT-6.1 Sol" },
+        "jarbird/openai/gpt-6.3-astra": { alias: "GPT-6.3 Astra" },
+      },
+    },
+  },
+  {
     name: "ModelScope",
     websiteUrl: "https://modelscope.cn",
     apiKeyUrl: "https://modelscope.cn/my/myaccesstoken",
