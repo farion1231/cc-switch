@@ -2391,6 +2391,7 @@
     "cacheWriteCost": "캐시 생성",
     "deleteConfirmTitle": "삭제 확인",
     "deleteConfirmDesc": "이 모델 요금을 삭제하시겠습니까? 이 작업은 취소할 수 없습니다.",
+    "deletePricingFailed": "모델 가격 삭제 실패: {{error}}",
     "queryFailed": "조회 실패",
     "planUsage": "요금제 사용량",
     "invalid": "유효하지 않음",

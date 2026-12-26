@@ -2396,6 +2396,7 @@
     "cacheWriteCost": "キャッシュ作成",
     "deleteConfirmTitle": "削除の確認",
     "deleteConfirmDesc": "このモデル料金を削除しますか？この操作は元に戻せません。",
+    "deletePricingFailed": "モデル料金の削除に失敗しました：{{error}}",
     "queryFailed": "照会に失敗しました",
     "planUsage": "プラン利用状況",
     "invalid": "期限切れ",
