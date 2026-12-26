@@ -1,8 +1,15 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  render,
+  renderHook,
+  screen,
+  fireEvent,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useState, type ReactElement } from "react";
 import { http, HttpResponse } from "msw";
+import { toast } from "sonner";
 import type { Provider } from "@/types";
 import {
   ProviderList,
@@ -10,6 +17,10 @@ import {
 } from "@/components/providers/ProviderList";
 import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import { hermesKeys } from "@/hooks/useHermes";
+import {
+  TOUR_DEMO_PROVIDER_ID,
+  createTourDemoProvider,
+} from "@/lib/onboardingTour";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -1625,5 +1636,422 @@ describe("ProviderList Component", () => {
       await screen.findByRole("button", { name: "provider.addProvider" }),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("dsh-account-card")).not.toBeInTheDocument();
+  });
+});
+
+describe("ProviderList official-only quick-start guide", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+  afterEach(() => {
+    window.localStorage.clear();
+  });
+
+  const makeSwitchMode = (
+    view: "direct" | "route" | "stack" = "direct",
+  ): SwitchModeProps => ({
+    active: view,
+    view,
+    directId: "claude-official",
+    routeId: null,
+    failoverOn: false,
+    queue: [],
+    stackMembers: new Map(),
+    serviceRunning: false,
+    routingReason: () => "",
+    actions: {
+      switchDirect: vi.fn(),
+      needsRouteDialog: vi.fn(),
+      exitAndUse: vi.fn(),
+      routeTo: vi.fn(),
+      queueAdd: vi.fn(),
+      queueRemove: vi.fn(),
+      queueMove: vi.fn(),
+      stackAdd: vi.fn(),
+      stackRemove: vi.fn(),
+      stackSetDefault: vi.fn(),
+    },
+  });
+
+  it("renders guide with live config path and actions when only official providers exist", async () => {
+    const official = createProvider({
+      id: "claude-official",
+      name: "Claude Official",
+      category: "official",
+    });
+    useDragSortMock.mockReturnValue({
+      sortedProviders: [official],
+      sensors: [],
+      handleDragEnd: vi.fn(),
+    });
+    const onCreate = vi.fn();
+    const onOpenAppConfigSettings = vi.fn();
+    let importCalled = false;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_config_status`, () =>
+        HttpResponse.json({
+          exists: true,
+          path: "/Users/alice/.claude/settings.json",
+        }),
+      ),
+      http.post(`${TAURI_ENDPOINT}/import_default_config`, () => {
+        importCalled = true;
+        return HttpResponse.json(true);
+      }),
+    );
+
+    renderWithQueryClient(
+      <ProviderList
+        providers={{ [official.id]: official }}
+        currentProviderId={official.id}
+        appId="claude"
+        switchMode={makeSwitchMode("direct")}
+        onSwitch={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onOpenWebsite={vi.fn()}
+        onCreate={onCreate}
+        onOpenAppConfigSettings={onOpenAppConfigSettings}
+      />,
+    );
+
+    expect(
+      await screen.findByTestId("official-only-guide"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("provider.officialOnlyGuide.liveConfigFound"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "provider.openDirectorySettings" }),
+    );
+    expect(onOpenAppConfigSettings).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "provider.addProvider" }),
+    );
+    expect(onCreate).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "provider.importCurrent" }),
+    );
+    await waitFor(() => expect(importCalled).toBe(true));
+  });
+
+  it("hides the guide when a non-official provider exists, when searching, or outside direct view", () => {
+    const official = createProvider({
+      id: "claude-official",
+      name: "Claude Official",
+      category: "official",
+    });
+    const thirdParty = createProvider({
+      id: "deepseek",
+      name: "DeepSeek",
+      category: "third_party",
+    });
+
+    useDragSortMock.mockReturnValue({
+      sortedProviders: [official, thirdParty],
+      sensors: [],
+      handleDragEnd: vi.fn(),
+    });
+    const mixed = renderWithQueryClient(
+      <ProviderList
+        providers={{ [official.id]: official, [thirdParty.id]: thirdParty }}
+        currentProviderId={official.id}
+        appId="claude"
+        switchMode={makeSwitchMode("direct")}
+        onSwitch={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onOpenWebsite={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("official-only-guide")).not.toBeInTheDocument();
+    mixed.unmount();
+
+    useDragSortMock.mockReturnValue({
+      sortedProviders: [official],
+      sensors: [],
+      handleDragEnd: vi.fn(),
+    });
+    const routeView = renderWithQueryClient(
+      <ProviderList
+        providers={{ [official.id]: official }}
+        currentProviderId={official.id}
+        appId="claude"
+        switchMode={makeSwitchMode("route")}
+        onSwitch={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onOpenWebsite={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("official-only-guide")).not.toBeInTheDocument();
+    routeView.unmount();
+
+    renderWithQueryClient(
+      <ProviderList
+        providers={{ [official.id]: official }}
+        currentProviderId={official.id}
+        appId="claude"
+        switchMode={makeSwitchMode("direct")}
+        searchOpen
+        onSwitch={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onOpenWebsite={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    );
+    fireEvent.change(
+      screen.getByPlaceholderText("Search name, notes, or URL..."),
+      { target: { value: "claude" } },
+    );
+    expect(screen.queryByTestId("official-only-guide")).not.toBeInTheDocument();
+  });
+
+  it("persists dismissal per app in localStorage", async () => {
+    const official = createProvider({
+      id: "claude-official",
+      name: "Claude Official",
+      category: "official",
+    });
+    useDragSortMock.mockReturnValue({
+      sortedProviders: [official],
+      sensors: [],
+      handleDragEnd: vi.fn(),
+    });
+
+    const first = renderWithQueryClient(
+      <ProviderList
+        providers={{ [official.id]: official }}
+        currentProviderId={official.id}
+        appId="claude"
+        switchMode={makeSwitchMode("direct")}
+        onSwitch={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onOpenWebsite={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    );
+
+    expect(
+      await screen.findByTestId("official-only-guide"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+    expect(screen.queryByTestId("official-only-guide")).not.toBeInTheDocument();
+    expect(
+      window.localStorage.getItem(
+        "cc-switch:dismissed-official-only-guide:claude",
+      ),
+    ).toBe("1");
+    first.unmount();
+
+    const reopened = renderWithQueryClient(
+      <ProviderList
+        providers={{ [official.id]: official }}
+        currentProviderId={official.id}
+        appId="claude"
+        switchMode={makeSwitchMode("direct")}
+        onSwitch={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onOpenWebsite={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("official-only-guide")).not.toBeInTheDocument();
+    reopened.unmount();
+
+    const codexOfficial = createProvider({
+      id: "codex-official",
+      name: "OpenAI Official",
+      category: "official",
+    });
+    useDragSortMock.mockReturnValue({
+      sortedProviders: [codexOfficial],
+      sensors: [],
+      handleDragEnd: vi.fn(),
+    });
+    renderWithQueryClient(
+      <ProviderList
+        providers={{ [codexOfficial.id]: codexOfficial }}
+        currentProviderId={codexOfficial.id}
+        appId="codex"
+        switchMode={makeSwitchMode("direct")}
+        onSwitch={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onOpenWebsite={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    );
+    expect(
+      await screen.findByTestId("official-only-guide"),
+    ).toBeInTheDocument();
+  });
+
+  it("omits drag handles for the tour demo card and ignores dragging it", async () => {
+    const official = createProvider({
+      id: "claude-official",
+      name: "Claude Official",
+      category: "official",
+    });
+    const demo = createTourDemoProvider("claude", "DeepSeek (Demo)");
+    useDragSortMock.mockReturnValue({
+      sortedProviders: [official, demo],
+      sensors: [],
+      handleDragEnd: vi.fn(),
+    });
+
+    renderWithQueryClient(
+      <ProviderList
+        providers={{ [official.id]: official, [demo.id]: demo }}
+        currentProviderId={official.id}
+        appId="claude"
+        onSwitch={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onOpenWebsite={vi.fn()}
+      />,
+    );
+
+    expect(lastProps(official.id)?.dragHandleProps).toBeDefined();
+    expect(lastProps(TOUR_DEMO_PROVIDER_ID)?.dragHandleProps).toBeUndefined();
+
+    // Real useDragSort must never call update_provider_sort_order for demo cards
+    let sortCalled = false;
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/update_providers_sort_order`, () => {
+        sortCalled = true;
+        return HttpResponse.json(true);
+      }),
+    );
+    const { useDragSort: realUseDragSort } = await vi.importActual<
+      typeof import("@/hooks/useDragSort")
+    >("@/hooks/useDragSort");
+    const client = createTestQueryClient();
+    const { result } = renderHook(
+      () =>
+        realUseDragSort({ [official.id]: official, [demo.id]: demo }, "claude"),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    await result.current.handleDragEnd({
+      active: { id: TOUR_DEMO_PROVIDER_ID },
+      over: { id: official.id },
+    } as any);
+    expect(sortCalled).toBe(false);
+  });
+
+  it("hides import button on official-only guide when Codex has an auto-imported official default card", async () => {
+    const codexOfficial = createProvider({
+      id: "codex-official",
+      name: "OpenAI Official",
+      category: "official",
+    });
+    const importedOfficial = createProvider({
+      id: "default",
+      name: "default",
+      category: "official",
+    });
+    useDragSortMock.mockReturnValue({
+      sortedProviders: [codexOfficial, importedOfficial],
+      sensors: [],
+      handleDragEnd: vi.fn(),
+    });
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_config_status`, () =>
+        HttpResponse.json({
+          exists: true,
+          path: "/Users/alice/.codex/auth.json",
+        }),
+      ),
+    );
+
+    renderWithQueryClient(
+      <ProviderList
+        providers={{
+          [codexOfficial.id]: codexOfficial,
+          [importedOfficial.id]: importedOfficial,
+        }}
+        currentProviderId={importedOfficial.id}
+        appId="codex"
+        switchMode={makeSwitchMode("direct")}
+        onSwitch={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onOpenWebsite={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    );
+
+    expect(
+      await screen.findByText("provider.officialOnlyGuide.title"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("provider.officialOnlyGuide.liveConfigFound"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "provider.importCurrent" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows importSkipped toast instead of noProviders when importDefault returns false", async () => {
+    vi.mocked(toast.info).mockClear();
+    const official = createProvider({
+      id: "claude-official",
+      name: "Claude Official",
+      category: "official",
+    });
+    useDragSortMock.mockReturnValue({
+      sortedProviders: [official],
+      sensors: [],
+      handleDragEnd: vi.fn(),
+    });
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/import_default_config`, () =>
+        HttpResponse.json(false),
+      ),
+    );
+
+    renderWithQueryClient(
+      <ProviderList
+        providers={{ [official.id]: official }}
+        currentProviderId={official.id}
+        appId="claude"
+        switchMode={makeSwitchMode("direct")}
+        onSwitch={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onDuplicate={vi.fn()}
+        onOpenWebsite={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "provider.importCurrent" }),
+    );
+    await waitFor(() =>
+      expect(toast.info).toHaveBeenCalledWith("provider.importSkipped"),
+    );
+    expect(toast.info).not.toHaveBeenCalledWith("provider.noProviders");
   });
 });

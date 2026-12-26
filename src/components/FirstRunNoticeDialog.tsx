@@ -8,6 +8,7 @@ import { markSeen } from "@/lib/whatsNew";
 import {
   tourReplacesWhatsNew,
   useOnboardingTourRequest,
+  type TourDemoStage,
 } from "@/lib/onboardingTour";
 
 interface FirstRunNoticeDialogProps {
@@ -15,6 +16,8 @@ interface FirstRunNoticeDialogProps {
   onBeforeOpen?: () => void;
   /** 教程走到应用 / 用量 / 授权中心步骤时自动切过去，离开或结束时切回供应商页 */
   onNavigatePage?: (page: TourPage) => void;
+  /** 演示创建供应商 / 临时示例卡片的纯内存演示态切换 */
+  onDemoStageChange?: (stage: TourDemoStage) => void;
 }
 
 /**
@@ -25,6 +28,7 @@ interface FirstRunNoticeDialogProps {
 export function FirstRunNoticeDialog({
   onBeforeOpen,
   onNavigatePage,
+  onDemoStageChange,
 }: FirstRunNoticeDialogProps = {}) {
   const queryClient = useQueryClient();
   const { data: settings } = useSettingsQuery();
@@ -82,6 +86,7 @@ export function FirstRunNoticeDialog({
       open={isOpen}
       onClose={handleClose}
       onNavigatePage={onNavigatePage}
+      onDemoStageChange={onDemoStageChange}
     />
   );
 }

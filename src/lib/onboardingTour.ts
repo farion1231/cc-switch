@@ -1,7 +1,63 @@
 import { useEffect, useRef } from "react";
-import type { Settings } from "@/types";
+import type { AppId } from "@/lib/api";
+import type { Provider, Settings } from "@/types";
 
 const START_EVENT = "cc-switch:onboarding-tour-start";
+
+export type TourDemoStage = "none" | "addPick" | "addForm" | "providerDemo";
+
+export const TOUR_DEMO_PROVIDER_ID = "__cc_switch_tour_demo__";
+export const TOUR_DEMO_API_KEY = "sk-demo-placeholder-key";
+
+export function isTourDemoProvider(id: string): boolean {
+  return id === TOUR_DEMO_PROVIDER_ID;
+}
+
+/**
+ * 教程演示用的纯内存供应商卡片：仅在引导步骤展示，绝不写入数据库、配置文件或本地存储。
+ */
+export function createTourDemoProvider(appId: AppId, name: string): Provider {
+  const settingsConfig: Record<string, unknown> =
+    appId === "copilot"
+      ? {
+          provider: {
+            type: "openai",
+            baseUrl: "https://api.deepseek.com/v1",
+          },
+          models: [{ id: "deepseek-chat" }],
+        }
+      : appId === "codex"
+        ? {
+            auth: { OPENAI_API_KEY: "sk-demo-placeholder" },
+            config:
+              'base_url = "https://api.deepseek.com/v1"\nmodel = "deepseek-chat"',
+          }
+        : appId === "gemini" || appId === "agy"
+          ? {
+              env: {
+                GEMINI_API_KEY: "sk-demo-placeholder",
+                GOOGLE_GEMINI_BASE_URL: "https://api.deepseek.com/v1",
+              },
+            }
+          : {
+              env: {
+                ANTHROPIC_BASE_URL: "https://api.deepseek.com/anthropic",
+                ANTHROPIC_AUTH_TOKEN: "sk-demo-placeholder",
+                ANTHROPIC_MODEL: "deepseek-chat",
+              },
+            };
+
+  return {
+    id: TOUR_DEMO_PROVIDER_ID,
+    name,
+    category: "third_party",
+    websiteUrl: "https://platform.deepseek.com",
+    icon: "deepseek",
+    iconColor: "#4D6BFE",
+    sortIndex: 999_999,
+    settingsConfig,
+  };
+}
 
 /** 从任何地方（如关于页）重新打开使用教程；由 App 里常驻的 FirstRunNoticeDialog 接住 */
 export function startOnboardingTour() {

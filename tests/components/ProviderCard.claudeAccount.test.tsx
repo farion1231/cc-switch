@@ -2,6 +2,10 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ProviderCard } from "@/components/providers/ProviderCard";
+import {
+  TOUR_DEMO_PROVIDER_ID,
+  createTourDemoProvider,
+} from "@/lib/onboardingTour";
 import type { Provider } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -169,5 +173,56 @@ describe("ProviderCard with a Claude official account", () => {
     expect(claudeLineProps.mock.calls.map(([props]) => props.showPlan)).toEqual(
       [true, false],
     );
+  });
+
+  it("shows prerequisite hint only on unbound Claude Official cards without note or plan", async () => {
+    const unbound: Provider = {
+      id: "claude-official",
+      name: "Claude Official",
+      category: "official",
+      websiteUrl: "https://www.anthropic.com/claude-code",
+      settingsConfig: { env: {} },
+    };
+
+    const first = renderCard(unbound);
+    expect(
+      screen.getByText("provider.claudeOfficialPrerequisite"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("https://www.anthropic.com/claude-code"),
+    ).toBeInTheDocument();
+    first.unmount();
+
+    const withNote = renderCard({ ...unbound, notes: "Work account" });
+    expect(
+      screen.queryByText("provider.claudeOfficialPrerequisite"),
+    ).not.toBeInTheDocument();
+    withNote.unmount();
+
+    const withBound = renderCard(boundCard());
+    expect(
+      screen.queryByText("provider.claudeOfficialPrerequisite"),
+    ).not.toBeInTheDocument();
+    withBound.unmount();
+
+    getClaudeDefaultPlan.mockReset().mockResolvedValue({
+      subscriptionType: "max",
+      rateLimitTier: "default_claude_max_20x",
+    });
+    renderCard({ ...unbound, meta: officialUsage(true) });
+    expect(await screen.findByText("· Ultra")).toBeInTheDocument();
+    expect(
+      screen.queryByText("provider.claudeOfficialPrerequisite"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("marks the in-memory tour demo card with demo anchor and badge", () => {
+    const demo = createTourDemoProvider("claude", "DeepSeek (Demo)");
+    const { container } = renderCard(demo);
+    expect(
+      container.querySelector(`[data-tour="provider-demo-card"]`),
+    ).toBeInTheDocument();
+    expect(screen.getByText("tutorial.demo.badge")).toBeInTheDocument();
+    expect(TOUR_DEMO_PROVIDER_ID).toBe(demo.id);
   });
 });

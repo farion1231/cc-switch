@@ -57,12 +57,15 @@
     },
     "providers": {
       "title": "Sağlayıcı değiştirin ve yönetin",
-      "body": "Her kart bir sağlayıcıdır. Uygulamanın yapılandırma dosyasına yazmak için kartın sağındaki Geçiş yap düğmesine tıklayın. Aynı anda birden fazla sağlayıcı kullanabilen uygulamalarda (ör. OpenCode) bunun yerine Ekle ve Kaldır düğmeleri görünür. Tepsi menüsünden de hızlıca geçiş yapabilirsiniz.",
-      "empty": "Bu uygulamada henüz sağlayıcı yok. İlk kartınızı oluşturmak için aşağıdaki “Mevcut Yapılandırmayı İçe Aktar” veya “Sağlayıcı Ekle” düğmesini kullanın; ardından kartın sağındaki Geçiş yap ya da Ekle düğmesine tıklayın."
+      "body": "Her kart bir sağlayıcıdır. Uygulamanın yapılandırma dosyasına yazmak için kartın sağındaki Geçiş yap düğmesine tıklayın. Aynı anda birden fazla sağlayıcı kullanabilen uygulamalarda (ör. OpenCode) bunun yerine Ekle ve Kaldır düğmeleri görünür. Değişikliğin etkili olması için gerekirse istemciyi yeniden açın. Tepsi menüsünden de hızlıca geçiş yapabilirsiniz.",
+      "empty": "Bu uygulamada henüz sağlayıcı yok. İlk kartınızı oluşturmak için aşağıdaki “Mevcut Yapılandırmayı İçe Aktar” veya “Sağlayıcı Ekle” düğmesini kullanın; ardından kartın sağındaki Geçiş yap ya da Ekle düğmesine tıklayın.",
+      "officialOnly": "Şu anda yalnızca yerleşik resmi kart görünüyor. Üçüncü taraf API kullanıyorsanız önceki adımdaki “+” ile bir sağlayıcı ekleyin ve ardından karttaki Geçiş yap düğmesine tıklayın. Mevcut bir yerel yapılandırmanız varsa aşağıdaki “Mevcut Yapılandırmayı İçe Aktar” düğmesini kullanabilirsiniz.",
+      "demo": "Yeni sağlayıcı kartınız listede bu şekilde görünür (burada demo kartı olarak gösterilir). Yapılandırma dosyasına yazmak için sağdaki Geçiş yap düğmesine tıklayın; birden fazla sağlayıcıyı aynı anda destekleyen uygulamalarda (ör. OpenCode) Ekle ve Kaldır görünür. Gerekirse istemciyi yeniden açın.",
+      "demoCallout": "Bu demo kartı yalnızca bellekte tutulur ve bu adımdan çıktığınızda veya rehberi kapattığınızda kaldırılır."
     },
     "add": {
       "title": "Sağlayıcı ekleyin",
-      "body": "Yeni bir sağlayıcı eklemek için buraya tıklayın. Yaygın hizmetler için hazır ön ayarlar bulunur; birini seçip API anahtarınızı yapıştırmanız yeterlidir veya özel uç nokta tanımlayabilirsiniz."
+      "body": "Yeni bir sağlayıcı eklemek için sağ üstteki “+” düğmesine tıklayın. Yaygın hizmetler (ör. DeepSeek, Zhipu) için hazır ön ayarlar bulunur; birini seçip API anahtarınızı yapıştırmanız yeterlidir veya özel uç nokta tanımlayabilirsiniz."
     },
     "modes": {
       "title": "Bağlantı modları",
@@ -98,6 +101,22 @@
       "title": "Hesaplar ve abonelikler",
       "body": "Claude, GitHub Copilot, ChatGPT, xAI, Kimi, DeepSeek ve diğer abonelik oturumları ile kotaları tek yerden yönetin.",
       "callout": "Ayrı tarayıcı profilleri için bağlantıyı kopyalamak üzere otomatik tarayıcı açmayı kapatabilir veya sağ üstten tüm kotaları tek seferde yenileyebilirsiniz."
+    },
+    "demo": {
+      "badge": "Demo",
+      "providerName": "DeepSeek (Demo)",
+      "panelNoticeTitle": "Demo modu: örnek veriler kaydedilmez",
+      "panelNoticeBody": "Aşağıdaki ön ayar ve form değerleri yalnızca gösterim amaçlıdır. Veritabanına veya yapılandırma dosyalarına hiçbir şey yazılmaz."
+    },
+    "addDemoPick": {
+      "title": "Demo: 1. Adım · Sağlayıcı ön ayarı seçin",
+      "body": "“+” düğmesine tıkladığınızda önce gerçek ön ayar seçici açılır. Üstteki arama çubuğunu veya soldaki kategorileri kullanarak yaygın servisleri (DeepSeek, Zhipu, Kimi gibi) bulabilir ya da ilk satırdaki Özel seçeneğini tercih edebilirsiniz.",
+      "callout": "Demo modu salt okunurdur; hiçbir yapılandırmayı kaydetmez veya değiştirmez."
+    },
+    "addDemoForm": {
+      "title": "Demo: 2. Adım · API anahtarınızı girin",
+      "body": "Bir ön ayar seçtikten sonra üstte ön ayar çubuğunun bulunduğu gerçek form açılır (istediğiniz zaman değiştirebilirsiniz). Uç nokta ve varsayılan model otomatik doldurulur; eklemek için API anahtarınızı aşağıya yapıştırmanız yeterlidir.",
+      "callout": "Aşağıdaki API anahtarı sahte bir yer tutucudur. Bu adımdan ayrıldığınızda veya turu kapattığınızda diske ya da veritabanına hiçbir şey yazılmaz."
     }
   },
   "apiKeyInput": {
@@ -311,7 +330,32 @@
     "formSubtitleStack": "{{app}} (Birleştirme modu)",
     "editCurrentNoticeFile": "Bu, kullanımda olan sağlayıcıdır. Kaydetme şunu yazar:",
     "editCurrentNoticeFileEnd": "hemen; sonraki istek bunu kullanır.",
-    "editCurrentNotice": "Bu, kullanımda olan sağlayıcıdır. Kaydetme hemen etkili olur; sonraki istek yeni ayarları kullanır."
+    "editCurrentNotice": "Bu, kullanımda olan sağlayıcıdır. Kaydetme hemen etkili olur; sonraki istek yeni ayarları kullanır.",
+    "claudeOfficialPrerequisite": "Desteklenen bir bölgede Anthropic hesabı gerektirir; aksi hâlde üçüncü taraf bir sağlayıcı ekleyin.",
+    "openDirectorySettings": "Dizin ayarlarını aç",
+    "officialOnlyGuide": {
+      "title": "Hızlı başlangıç: sağlayıcınızı ekleyin ve etkinleştirin",
+      "step1": "Aşağıdaki “Sağlayıcı Ekle”ye veya sağ üstteki “+” düğmesine tıklayın; bir ön ayar seçin (ör. DeepSeek, Zhipu) ya da uç nokta ve API anahtarını girin.",
+      "step2Switch": "Kaydettikten sonra yeni kartın sağındaki Geçiş yap düğmesine tıklayarak yapılandırmayı yazın.",
+      "step2Additive": "Kaydettikten sonra yeni kartın sağındaki Ekle düğmesine tıklayarak yapılandırmayı yazın.",
+      "step3": "Bazı istemciler yapılandırmayı yalnızca başlangıçta okur; değişikliğin geçerli olması için istemciyi yeniden açın veya yeni bir terminal başlatın.",
+      "liveConfigFound": "Algılanan mevcut yapılandırma dosyası: {{path}}",
+      "liveConfigPath": "Mevcut yapılandırma yolu: {{path}}"
+    },
+    "claudeEnvDir": {
+      "title": "CLAUDE_CONFIG_DIR algılandı",
+      "body": "{{path}} konumunda mevcut bir yapılandırma dosyası bulundu. Bu dizin Claude Code için kullanılsın ve içe aktarılsın mı?",
+      "bodyThirdParty": "{{path}} içinde üçüncü taraf API ayarları algılandı. Bu dizin Claude Code için kullanılsın ve içe aktarılsın mı?",
+      "useAndImport": "Dizini kullan ve içe aktar",
+      "useDirectory": "Dizini kullan",
+      "importedSuccess": "Claude yapılandırma dizini güncellendi, yapılandırma içe aktarıldı ve MCP/Skills eşitlendi",
+      "bodyNeedsDirect": "{{path}} konumunda mevcut yapılandırma algılandı. Claude Code yapılandırma dizinini değiştirip içe aktarmadan önce doğrudan moda dönün.",
+      "bodyDirectoryOnly": "Mevcut yapılandırma dosyası {{path}} bulundu (settings.json algılanmadı). Yalnızca Claude Code yapılandırma dizini olarak ayarlansın mı?",
+      "appliedNoImport": "Claude yapılandırma dizini güncellendi (içe aktarılacak sağlayıcı yapılandırması bulunamadı; MCP/Skills eşitlendi)",
+      "importedSyncWarning": "Dizin güncellendi ve sağlayıcı içe aktarıldı, ancak MCP/Skills eşitlemesi kısmen başarısız oldu",
+      "appliedSyncWarning": "Dizin güncellendi, ancak mevcut yapılandırma ve MCP/Skills eşitlemesi kısmen başarısız oldu"
+    },
+    "importSkipped": "İçe aktarılacak yeni sağlayıcı bulunamadı veya eşleşen bir kart zaten mevcut"
   },
   "codex": {
     "openAiAccount": "OpenAI hesabı",

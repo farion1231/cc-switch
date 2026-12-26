@@ -54,6 +54,12 @@ export interface DesktopAppStatus {
   installPath: string | null;
 }
 
+export interface ClaudeEnvConfigHint {
+  dir: string;
+  settingsPath: string;
+  hasThirdPartyConfig: boolean;
+}
+
 export const settingsApi = {
   async get(): Promise<Settings> {
     return await invoke("get_settings");
@@ -139,6 +145,10 @@ export const settingsApi = {
     workbuddyEdition?: WorkBuddyEdition,
   ): Promise<{ exists: boolean; path: string }> {
     return await invoke("get_config_status", { app: appId, workbuddyEdition });
+  },
+
+  async detectClaudeConfigDirEnv(): Promise<ClaudeEnvConfigHint | null> {
+    return await invoke("detect_claude_config_dir_env");
   },
 
   /** 只查应用本体在不在，不看配置文件。 */

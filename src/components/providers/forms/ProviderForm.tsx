@@ -232,6 +232,8 @@ import { useProvidersQuery } from "@/lib/query/queries";
 import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
 import { normalizeEnabledCodexChatEffortParam } from "./helpers/codexChatReasoning";
 import { appHas } from "@/config/appSpecs";
+import { TOUR_DEMO_API_KEY } from "@/lib/onboardingTour";
+import { usePresetStep } from "./presetStep";
 
 type PresetEntry = {
   id: string;
@@ -485,6 +487,7 @@ function ProviderFormFull({
   }
 
   const { t } = useTranslation();
+  const presetStep = usePresetStep();
   const isEditMode = Boolean(initialData);
   const initialCodexOfficialIdentity =
     appId === "codex" && initialData
@@ -2856,6 +2859,49 @@ function ProviderFormFull({
       claudeOfficialBlocked={claudeBlockedByWsl !== false}
     />
   );
+
+  // 新手教程演示第 2 步：自动填入模拟占位 API Key，避免误导用户需要真实 Key
+  const demoApiKeyFilledForRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (presetStep?.demoMode !== "form") {
+      demoApiKeyFilledForRef.current = null;
+      return;
+    }
+    if (!selectedPresetId || category === "official") return;
+    const key = `${appId}:${selectedPresetId}`;
+    if (demoApiKeyFilledForRef.current === key) return;
+    demoApiKeyFilledForRef.current = key;
+    if (appId === "claude" && !apiKey) {
+      handleApiKeyChange(TOUR_DEMO_API_KEY);
+    } else if (appId === "codex" && !codexApiKey) {
+      handleCodexApiKeyChange(TOUR_DEMO_API_KEY);
+    } else if (usesGeminiStyleForm(appId) && !geminiApiKey) {
+      handleGeminiApiKeyChange(TOUR_DEMO_API_KEY);
+    } else if (appId === "opencode" && !opencodeForm.opencodeApiKey) {
+      opencodeForm.handleOpencodeApiKeyChange(TOUR_DEMO_API_KEY);
+    } else if (appId === "openclaw" && !openclawForm.openclawApiKey) {
+      openclawForm.handleOpenclawApiKeyChange(TOUR_DEMO_API_KEY);
+    } else if (appId === "hermes" && !hermesForm.hermesApiKey) {
+      hermesForm.handleHermesApiKeyChange(TOUR_DEMO_API_KEY);
+    } else if (appId === "zcode" && !zcodeForm.zcodeApiKey) {
+      zcodeForm.handleZcodeApiKeyChange(TOUR_DEMO_API_KEY);
+    }
+  }, [
+    presetStep?.demoMode,
+    appId,
+    selectedPresetId,
+    category,
+    apiKey,
+    handleApiKeyChange,
+    codexApiKey,
+    handleCodexApiKeyChange,
+    geminiApiKey,
+    handleGeminiApiKeyChange,
+    opencodeForm,
+    openclawForm,
+    hermesForm,
+    zcodeForm,
+  ]);
 
   if (isOfficialAccountAdd && officialManagedAuthProvider) {
     return (

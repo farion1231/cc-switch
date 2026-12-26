@@ -11,6 +11,7 @@ import type { AppId } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { ProviderIconBox } from "@/components/ProviderIconBox";
 import { HoverTip } from "@/components/ui/hover-tip";
+import { isTourDemoProvider } from "@/lib/onboardingTour";
 import UsageFooter from "@/components/UsageFooter";
 import SubscriptionQuotaFooter from "@/components/SubscriptionQuotaFooter";
 import CopilotCliQuotaFooter from "@/components/CopilotCliQuotaFooter";
@@ -229,6 +230,7 @@ export function ProviderCard({
   dragHandleProps,
 }: ProviderCardProps) {
   const { t } = useTranslation();
+  const isDemoCard = isTourDemoProvider(provider.id);
   const codexOfficialIdentity = resolveCodexOfficialIdentity(appId, provider);
   const isBoundCodexOfficial = codexOfficialIdentity === "managed_account";
   const isCodexOauth =
@@ -448,7 +450,7 @@ export function ProviderCard({
   }, [hasMultiplePlans]);
 
   const handleOpenWebsite = () => {
-    if (!isClickableUrl) {
+    if (isDemoCard || !isClickableUrl) {
       return;
     }
     onOpenWebsite(displayUrl);
@@ -513,7 +515,7 @@ export function ProviderCard({
   );
   return (
     <div
-      data-tour="provider-card"
+      data-tour={isDemoCard ? "provider-demo-card" : "provider-card"}
       className={cn(
         "group relative rounded-panel border transition-[border-color,box-shadow,background-color] duration-150",
         presentation.tone
@@ -564,6 +566,15 @@ export function ProviderCard({
             >
               {provider.name}
             </h3>
+            {isDemoCard && (
+              <CardChipBadge
+                chip={{
+                  key: "tour-demo",
+                  label: t("tutorial.demo.badge"),
+                  tone: "direct",
+                }}
+              />
+            )}
             {presentation.chips.map((chip) => (
               <CardChipBadge key={chip.key} chip={chip} />
             ))}
@@ -630,6 +641,15 @@ export function ProviderCard({
           ) : (
             oauthSubtitle
           )}
+          {appId === "claude" &&
+            isOfficial &&
+            !claudeBoundAccountId &&
+            !manualNote &&
+            !claudeDefaultPlanLabel && (
+              <p className="mt-0.5 text-caption text-fg-3">
+                {t("provider.claudeOfficialPrerequisite")}
+              </p>
+            )}
         </div>
 
         <div className="flex shrink-0 items-center gap-3">

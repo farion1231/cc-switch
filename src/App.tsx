@@ -118,6 +118,12 @@ import { proxyApi } from "@/lib/api/proxy";
 import type { AppMode, StartupAttachFailure } from "@/types/proxy";
 import { DeepLinkImportDialog } from "@/components/DeepLinkImportDialog";
 import { FirstRunNoticeDialog } from "@/components/FirstRunNoticeDialog";
+import {
+  TOUR_DEMO_PROVIDER_ID,
+  createTourDemoProvider,
+  isTourDemoProvider,
+  type TourDemoStage,
+} from "@/lib/onboardingTour";
 import { WhatsNewNotice } from "@/components/WhatsNewDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -259,6 +265,13 @@ function App() {
   );
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [hasOpenedAdd, setHasOpenedAdd] = useState(false);
+  const [tourDemoStage, setTourDemoStage] = useState<TourDemoStage>("none");
+  const tourAddDemoMode: "pick" | "form" | undefined =
+    tourDemoStage === "addPick"
+      ? "pick"
+      : tourDemoStage === "addForm"
+        ? "form"
+        : undefined;
   const [authScrollTarget, setAuthScrollTarget] =
     useState<AuthCenterTarget | null>(null);
   useEffect(() => {
@@ -1673,13 +1686,34 @@ function App() {
     return null;
   };
 
+  const displayProviders = useMemo(() => {
+    if (tourDemoStage !== "providerDemo") return providers;
+    return {
+      ...providers,
+      [TOUR_DEMO_PROVIDER_ID]: createTourDemoProvider(
+        activeApp,
+        t("tutorial.demo.providerName"),
+      ),
+    };
+  }, [providers, tourDemoStage, activeApp, t]);
+
   const listCallbacks = {
-    onEdit: (provider: Provider) =>
-      editProviderStore.open(provider, currentModeView),
-    onDelete: (provider: Provider) =>
-      setConfirmAction({ provider, action: "delete" }),
-    onDuplicate: handleDuplicateProvider,
-    onConfigureUsage: openUsageScriptModal,
+    onEdit: (provider: Provider) => {
+      if (isTourDemoProvider(provider.id)) return;
+      editProviderStore.open(provider, currentModeView);
+    },
+    onDelete: (provider: Provider) => {
+      if (isTourDemoProvider(provider.id)) return;
+      setConfirmAction({ provider, action: "delete" });
+    },
+    onDuplicate: (provider: Provider) => {
+      if (isTourDemoProvider(provider.id)) return;
+      handleDuplicateProvider(provider);
+    },
+    onConfigureUsage: (provider: Provider) => {
+      if (isTourDemoProvider(provider.id)) return;
+      openUsageScriptModal(provider);
+    },
     onOpenWebsite: handleOpenWebsite,
     onOpenTerminal:
       activeApp === "claude" ||
@@ -1687,9 +1721,13 @@ function App() {
       activeApp === "agy" ||
       activeApp === "grokbuild" ||
       activeApp === "copilot"
-        ? setTerminalProvider
+        ? (provider: Provider) => {
+            if (isTourDemoProvider(provider.id)) return;
+            setTerminalProvider(provider);
+          }
         : undefined,
     onCreate: () => openAddProvider(currentModeView),
+    onOpenAppConfigSettings: () => openSettings("appConfig", activeApp),
     searchOpen: providerSearchOpen,
     onSearchOpenChange: setProviderSearchOpen,
   };
@@ -1704,11 +1742,14 @@ function App() {
           key={modeAppId}
           app={modeAppId}
           statusSlot={connectionStatusSlot}
-          providers={providers}
+          providers={displayProviders}
           currentProviderId={currentProviderId}
           isLoading={isLoading}
           scrollRef={providerScrollContainerRef}
-          onSwitch={switchProvider}
+          onSwitch={(provider, options) => {
+            if (isTourDemoProvider(provider.id)) return;
+            return switchProvider(provider, options);
+          }}
           onOpenRoutingSettings={() => openSettings("routing")}
           needsRouteRequest={
             trayNeedsRoute?.app === modeAppId ? trayNeedsRoute : undefined
@@ -1735,22 +1776,26 @@ function App() {
         <div className="space-y-4">
           <ProviderList
             {...listCallbacks}
-            providers={providers}
+            providers={displayProviders}
             currentProviderId={currentProviderId}
             appId={activeApp}
             isLoading={isLoading}
-            onSwitch={(provider) =>
+            onSwitch={(provider) => {
+              if (isTourDemoProvider(provider.id)) return;
               void (appHas(activeApp, "piFamily")
                 ? handleEnablePiProvider(provider, activeApp)
                 : activeApp === "kimi" ||
                     activeApp === "copilot" ||
                     activeApp === "qoder"
                   ? handleAddNativeProvider(provider, activeApp)
-                  : switchProvider(provider))
-            }
+                  : switchProvider(provider));
+            }}
             onRemoveFromConfig={
               appHas(activeApp, "additive")
-                ? (provider) => setConfirmAction({ provider, action: "remove" })
+                ? (provider) => {
+                    if (isTourDemoProvider(provider.id)) return;
+                    setConfirmAction({ provider, action: "remove" });
+                  }
                 : undefined
             }
             onDisableOmo={
@@ -1763,10 +1808,15 @@ function App() {
               activeApp === "openclaw" ||
               activeApp === "opencode" ||
               activeApp === "qoder"
-                ? (provider, modelId) =>
-                    void setAsDefaultModel(provider, modelId)
+                ? (provider, modelId) => {
+                    if (isTourDemoProvider(provider.id)) return;
+                    void setAsDefaultModel(provider, modelId);
+                  }
                 : activeApp === "hermes" || activeApp === "kimi"
-                  ? (provider) => void switchProvider(provider)
+                  ? (provider) => {
+                      if (isTourDemoProvider(provider.id)) return;
+                      void switchProvider(provider);
+                    }
                   : undefined
             }
           />
@@ -2035,14 +2085,19 @@ function App() {
       </div>
 
       <Suspense fallback={null}>
-        {(isAddOpen || hasOpenedAdd) && (
+        {(isAddOpen || hasOpenedAdd || Boolean(tourAddDemoMode)) && (
           <AddProviderDialog
-            open={isAddOpen}
-            onOpenChange={setIsAddOpen}
+            open={isAddOpen || Boolean(tourAddDemoMode)}
+            onOpenChange={tourAddDemoMode ? () => {} : setIsAddOpen}
             appId={activeApp}
-            onSubmit={addProvider}
+            onSubmit={
+              isAddOpen && !tourAddDemoMode ? addProvider : () => undefined
+            }
             modeView={formModeView}
-            onOpenAuthCenter={handleOpenAuthCenter}
+            onOpenAuthCenter={
+              tourAddDemoMode ? undefined : handleOpenAuthCenter
+            }
+            demoMode={isAddOpen ? undefined : tourAddDemoMode}
           />
         )}
 
@@ -2140,6 +2195,7 @@ function App() {
           if (page === "usage") setUsageAppFilter("all");
           setCurrentView(page);
         }}
+        onDemoStageChange={setTourDemoStage}
       />
       <NewLayoutDialog />
       <WhatsNewNotice />

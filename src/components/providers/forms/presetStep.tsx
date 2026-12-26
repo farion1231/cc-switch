@@ -15,6 +15,8 @@ export interface PresetStepState {
   registerSelector: () => () => void;
   /** 点击官方登录预设时直接跳转到授权中心对应分区 */
   openAuthCenter?: (target: AuthCenterTarget) => void;
+  /** 新手教程演示模式（纯内存展示，不读写本地配置也不持久化） */
+  demoMode?: "pick" | "form";
 }
 
 export const PresetStepContext = createContext<PresetStepState | null>(null);

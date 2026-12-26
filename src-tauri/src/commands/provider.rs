@@ -366,6 +366,31 @@ pub async fn import_default_config(
     .await
 }
 
+fn import_claude_live_config_internal(state: &AppState) -> Result<bool, AppError> {
+    if crate::mode::current::is_proxy(&AppType::Claude) {
+        return Err(AppError::localized(
+            "provider.import.proxy_mode_active",
+            "Claude Code 当前处于路由或聚合模式，请先切回直连后再更换配置目录并导入。",
+            "Claude Code is currently in route or stack mode. Switch back to direct mode before changing the config directory and importing.",
+        ));
+    }
+
+    if !crate::config::get_claude_settings_path().exists() {
+        return Ok(false);
+    }
+
+    if !state.db.has_non_official_seed_provider(&AppType::Claude)? {
+        return import_default_config_internal(state, AppType::Claude);
+    }
+
+    ProviderService::import_claude_live_as_new_provider(state)
+}
+
+#[tauri::command]
+pub async fn import_claude_live_config(state: State<'_, AppState>) -> Result<bool, String> {
+    run_db_task(&state, import_claude_live_config_internal).await
+}
+
 #[tauri::command]
 pub async fn get_claude_desktop_status(
     state: State<'_, AppState>,
