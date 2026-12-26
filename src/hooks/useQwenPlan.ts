@@ -125,8 +125,20 @@ export function useQwenPlan(
   return {
     busy,
     connected,
-    keepSession: () => {
+    keepSessionAfterSave: (saving: void | Promise<boolean>) => {
+      // The dialog closes before persistence finishes. A late failure must
+      // release only this draft, never a newer sign-in on the same card.
+      const flow = draft.current;
       draft.current = undefined;
+      if (flow && saving) {
+        void saving
+          .catch(() => false)
+          .then((ok) => {
+            if (!ok)
+              return subscriptionApi.qwenPlanDisconnect(app, providerId, flow);
+          })
+          .catch(() => {});
+      }
     },
     preview,
     check,

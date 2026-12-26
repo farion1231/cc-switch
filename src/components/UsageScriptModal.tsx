@@ -63,7 +63,7 @@ interface UsageScriptModalProps {
   appId: AppId;
   isOpen: boolean;
   onClose: () => void;
-  onSave: (script: UsageScript) => void;
+  onSave: (script: UsageScript) => void | Promise<boolean>;
 }
 
 // 生成预设模板的函数（支持国际化）
@@ -695,8 +695,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       autoQueryInterval: normalizedInterval,
       templateType: (selectedTemplate ?? undefined) as TemplateType | undefined,
     };
-    if (script.enabled && qwenBrowser) qwen.keepSession();
-    onSave(scriptWithTemplate);
+    const saving = onSave(scriptWithTemplate);
+    if (script.enabled && qwenBrowser) qwen.keepSessionAfterSave(saving);
     onClose();
   };
 

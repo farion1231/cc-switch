@@ -170,6 +170,50 @@ describe("Native Qwen Token Plan", () => {
         );
     },
   );
+  it.each([false, true])(
+    "handles a late save result after the dialog closes (success=%s)",
+    async (success) => {
+      const login = vi
+        .spyOn(subscriptionApi, "qwenPlanLogin")
+        .mockResolvedValue();
+      const disconnect = vi
+        .spyOn(subscriptionApi, "qwenPlanDisconnect")
+        .mockResolvedValue();
+      vi.spyOn(subscriptionApi, "qwenPlanUsage").mockResolvedValue({
+        success: true,
+        data: [usage()],
+      });
+      const { onSave, unmount } = dialog({
+        ...script,
+        accessKeyId: "old-id",
+        secretAccessKey: "old-secret",
+      });
+      let resolve!: (value: boolean) => void;
+      const saving = new Promise<boolean>((done) => {
+        resolve = done;
+      });
+      onSave.mockReturnValue(saving);
+      await userEvent.click(screen.getByText(zh.usageScript.qwenUseBrowser));
+      await userEvent.click(await screen.findByText(zh.usageScript.qwenLogin));
+      await screen.findByText(/Qwen · Essential/);
+      await userEvent.click(screen.getByText(zh.usageScript.saveConfig));
+      expect(onSave).toHaveBeenCalledOnce();
+      unmount();
+      expect(disconnect).not.toHaveBeenCalled();
+      resolve(success);
+      await saving;
+      if (success) expect(disconnect).not.toHaveBeenCalled();
+      else
+        await waitFor(() =>
+          expect(disconnect).toHaveBeenCalledWith(
+            "claude",
+            provider.id,
+            login.mock.calls[0][2],
+          ),
+        );
+    },
+  );
+
   it.each([
     ["left", "剩余 8.8%", "701.24"],
     ["used", "已用 91.2%", "7,298.76"],
