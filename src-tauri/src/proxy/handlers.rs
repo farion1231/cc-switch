@@ -261,7 +261,7 @@ fn resolve_stack_target(
             Ok(Some(*target))
         }
         Resolved::Miss(miss) => {
-            let message = miss.message(&model);
+            let message = miss.message(app_type, &model);
             log::warn!("[{}] {message}", app_type.as_str());
             let body = stack_miss_body(app_type, &message);
             Err(Box::new(
@@ -1315,11 +1315,12 @@ async fn handle_responses_for_app(
         .unwrap_or(false);
 
     let forwarded = match resolve_stack_target(&state, &app_type, &mut body) {
-        // 上一轮的模型已经不在聚合里（成员被移除、删除）：这次压缩哪儿也发不出去，
-        // 同样改发给新模型；不是这种请求、或改投不成，照旧报「模型不存在」。
+        // 上一轮的聚合模型解不出来（成员被移除、删除，或已经退出聚合）：这次压缩哪儿也
+        // 发不出去，同样改发给新模型；不是这种请求、或改投不成，照旧报「模型不存在」。
+        // 读不出路由状态（500）不算：那时也不知道该改发给谁。
         Err(rejected) => {
             let rerouted = match preturn_switch {
-                Some(replay) => {
+                Some(replay) if rejected.status() == StatusCode::BAD_REQUEST => {
                     let failed = FailedPreturnCompaction {
                         tag,
                         app_type_str,
@@ -1328,7 +1329,7 @@ async fn handle_responses_for_app(
                     reroute_preturn_switch_compaction(&state, replay, failed, &endpoint, is_stream)
                         .await
                 }
-                None => None,
+                _ => None,
             };
             match rerouted {
                 Some(rerouted) => rerouted,
@@ -1555,8 +1556,11 @@ struct FailedPreturnCompaction<'a> {
 
 /// 把失败的回合前压缩改发给用户新选的模型（#8911，原理见 `codex_preturn_reroute`）。
 ///
-/// 只在聚合模式下做：新旧模型可能在不同的供应商，旧的那家不可用时会话才会卡死。查不到新
-/// 模型、新模型解不出来、或它就是刚失败的那一个时返回 `None`，调用方照旧报原来的错。
+/// 聚合模式下，旧的那家用不了或已移出聚合都改投。退出聚合之后只管一种：上一轮用的是聚合
+/// 模型，带 `ccs-` 前缀的名字解析时就被拒了，这次压缩哪儿也发不出去；改发给当前路由的那家，
+/// 也就是这一轮接着要去的地方。普通模型名已经发给了当前路由，失败了没有别处可改投。
+///
+/// 查不到新模型、新模型解不出来、或它就是刚失败的那一个时返回 `None`，调用方照旧报原来的错。
 async fn reroute_preturn_switch_compaction(
     state: &ProxyState,
     replay: PreturnSwitchReplay,
@@ -1565,7 +1569,7 @@ async fn reroute_preturn_switch_compaction(
     is_stream: bool,
 ) -> Option<ForwardedResponses> {
     let app_type = AppType::Codex;
-    if !crate::mode::stack::stack_mode_now(&app_type) {
+    if failed.target.is_some() && !crate::mode::stack::stack_mode_now(&app_type) {
         return None;
     }
     let thread_id = replay.thread_id.clone();
@@ -3558,7 +3562,7 @@ fn resolve_agy_stack_target(
             Ok(Some(*target))
         }
         Resolved::Miss(miss) => {
-            let message = miss.message(&model);
+            let message = miss.message(&AppType::Agy, &model);
             log::warn!("[agy] {message}");
             // genai 用 Google API 的错误信封，openai 用 OpenAI 的
             let body = if path.starts_with("/v1beta/") {
@@ -8475,6 +8479,50 @@ mod stack_tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(body["error"]["code"], "model_not_found");
         assert!(seen.lock().unwrap().is_empty());
+
+        // 退出聚合、留在路由模式：上一轮的聚合模型名解析时就被拒，改发给当前路由的那家。
+        set_stack(false);
+        threads
+            .execute_batch("INSERT INTO threads VALUES ('thread-left-stack', 'gpt-new');")
+            .unwrap();
+        crate::mode::state::update(&crate::live::engine::DeviceStore::for_device(), |live| {
+            live.apps.get_mut("codex").unwrap().proxy_route = Some("kimi".to_string());
+        })
+        .unwrap();
+        state
+            .db
+            .set_current_provider(&AppType::Codex, "kimi")
+            .unwrap();
+        seen.lock().unwrap().clear();
+        let response = handle_responses(
+            State(state.clone()),
+            compaction("ccs-old/gpt-old", "thread-left-stack"),
+        )
+        .await
+        .expect("rerouted response");
+        assert_eq!(response.status(), StatusCode::OK);
+        {
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.len(), 1, "{seen:?}");
+            assert!(seen[0].0.starts_with("/new"));
+            assert_eq!(seen[0].1["model"], "gpt-new");
+            assert_eq!(input_types(&seen[0].1), ["message"]);
+        }
+        // 会话选的还是聚合模型、查不到会话：不改投，报错里带恢复步骤。
+        for thread_id in ["thread-switched", "thread-unknown"] {
+            seen.lock().unwrap().clear();
+            let response = handle_responses(
+                State(state.clone()),
+                compaction("ccs-old/gpt-old", thread_id),
+            )
+            .await
+            .expect("miss response");
+            let (status, body) = json_of(response).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{thread_id}");
+            let message = body["error"]["message"].as_str().unwrap();
+            assert!(message.contains("/compact"), "{message}");
+            assert!(seen.lock().unwrap().is_empty(), "{thread_id}");
+        }
 
         server_task.abort();
     }
