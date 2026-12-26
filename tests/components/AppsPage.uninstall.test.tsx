@@ -590,14 +590,7 @@ describe("AppsPage uninstall flows", () => {
     await renderApps();
     const app = card("Codex");
     const user = userEvent.setup();
-    await user.click(
-      await app.findByRole("button", { name: "appPage.moreActions" }),
-    );
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
+    await user.click(await app.findByRole("button", { name: "Codex" }));
     await user.click(
       await within(
         app.getByRole("region", { name: "appsPage.inspectInstallations" }),

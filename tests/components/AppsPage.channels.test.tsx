@@ -132,14 +132,9 @@ describe("AppsPage installation channels", () => {
     }));
     await renderApps();
     const app = card("OpenCode");
-    await waitFor(() => expect(app.getByText("Homebrew")).toBeInTheDocument());
+    await waitFor(() => expect(app.getByText("CLI")).toBeInTheDocument());
     const user = userEvent.setup();
-    await user.click(app.getByRole("button", { name: "appPage.moreActions" }));
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
+    await user.click(app.getByRole("button", { name: "OpenCode" }));
     const selector = await app.findByRole("combobox");
     expect(selector).toHaveTextContent("appsPage.cliDefaultUnavailable");
     expect(app.getByText("appsPage.cliUsingAutomatic")).toBeInTheDocument();
@@ -308,7 +303,7 @@ describe("AppsPage installation channels", () => {
     await renderApps();
     const app = card("OpenCode");
     expect(await app.findByText("1.0.0")).toBeInTheDocument();
-    expect(app.getByText("Homebrew")).toBeInTheDocument();
+    expect(app.getByText("CLI")).toBeInTheDocument();
     await waitFor(() => {
       expect(app.getAllByText("appsPage.newVersion")).toHaveLength(1);
     });
@@ -646,7 +641,7 @@ describe("AppsPage installation channels", () => {
     );
 
     await renderApps();
-    expect(card("Codex").getAllByText("Official").length).toBeGreaterThan(0);
+    expect(card("Codex").getAllByText("Desktop").length).toBeGreaterThan(0);
     expect(card("Codex").getByText(desktop.version)).toBeInTheDocument();
     expect(card("Codex").getByText(desktop.path)).toBeInTheDocument();
     expect(card("Codex").queryByText("appsPage.notRunnable")).toBeNull();
@@ -676,7 +671,7 @@ describe("AppsPage installation channels", () => {
     );
     await waitFor(() => expect(updateButton("Codex")).toBeEnabled());
     expect(card("Codex").getByText("1.0.0")).toBeInTheDocument();
-    expect(card("Codex").queryByText("Official")).toBeNull();
+    expect(card("Codex").queryByText("Desktop")).toBeNull();
   });
 
   it("shows the desktop and terminal roles and pins repair to the selected npm installation", async () => {
@@ -726,14 +721,7 @@ describe("AppsPage installation channels", () => {
     await renderApps();
     const codex = card("Codex");
     const user = userEvent.setup();
-    await user.click(
-      codex.getByRole("button", { name: "appPage.moreActions" }),
-    );
-    await user.click(
-      await screen.findByRole("menuitem", {
-        name: "appsPage.manageInstallations",
-      }),
-    );
+    await user.click(await codex.findByRole("button", { name: "Codex" }));
     expect(
       await codex.findByText("appsPage.desktopSelfUpdates"),
     ).toBeInTheDocument();
@@ -749,7 +737,7 @@ describe("AppsPage installation channels", () => {
         codex.getByRole("region", { name: "appsPage.inspectInstallations" }),
       ).getByText("0.170.0"),
     ).toBeInTheDocument();
-    expect(codex.getAllByText("Official").length).toBeGreaterThan(0);
+    expect(codex.getAllByText("Desktop").length).toBeGreaterThan(0);
     expect(codex.getAllByText("npm").length).toBeGreaterThan(0);
     await user.click(
       codex.getByRole("button", { name: "appsPage.repairInstallation" }),
@@ -938,8 +926,10 @@ describe("AppsPage installation channels", () => {
         screen.getByRole("button", { name: "appsPage.checkUpdates" }),
       ).toBeEnabled(),
     );
-    const badge = within(codex.getByText("Codex").parentElement!);
-    expect(await badge.findByText("Official")).toBeInTheDocument();
+    const badge = within(
+      codex.getByText("Codex").parentElement!.parentElement!,
+    );
+    expect(await badge.findByText("Desktop")).toBeInTheDocument();
     expect(
       await codex.findByText("appsPage.cliUsingAutomatic"),
     ).toBeInTheDocument();
@@ -962,7 +952,7 @@ describe("AppsPage installation channels", () => {
       curl.path,
       true,
     );
-    expect(await badge.findByText("curl")).toBeInTheDocument();
+    expect(await badge.findByText("CLI")).toBeInTheDocument();
   });
 
   it("shows updates for secondary copies and resolves disabled launcher aliases", async () => {
@@ -1257,7 +1247,7 @@ describe("AppsPage installation channels", () => {
     const opencode = card("OpenCode");
     expect(await opencode.findByText("2.3.2")).toBeInTheDocument();
     expect(opencode.queryByText("1.19.6")).toBeNull();
-    expect(opencode.getAllByText("mise")).toHaveLength(1);
+    expect(opencode.getAllByText("CLI")).toHaveLength(1);
     fireEvent.click(
       opencode.getByRole("button", { name: "appsPage.otherInstalls" }),
     );
@@ -1689,14 +1679,21 @@ describe("AppsPage installation channels", () => {
       if (tool !== "claude") {
         expect(app.getByText(platforms[tool].path)).toBeInTheDocument();
       }
-      await user.click(
-        app.getByRole("button", { name: "appPage.moreActions" }),
-      );
-      await user.click(
-        await screen.findByRole("menuitem", {
-          name: "appsPage.manageInstallations",
-        }),
-      );
+      const disclosure = app.queryByRole("button", {
+        name: /^(Antigravity|DeepSeek Harness|OpenCode)$/,
+      });
+      if (disclosure) {
+        await user.click(disclosure);
+      } else {
+        await user.click(
+          app.getByRole("button", { name: "appPage.moreActions" }),
+        );
+        await user.click(
+          await screen.findByRole("menuitem", {
+            name: "appsPage.manageInstallations",
+          }),
+        );
+      }
       const management = within(
         await app.findByRole("region", {
           name: "appsPage.inspectInstallations",
@@ -1878,6 +1875,132 @@ describe("AppsPage installation channels", () => {
     );
   });
 
+  it.each([true, false])(
+    "shows why the CLI bundled with OpenCode Desktop can't run (standalone CLI: %s)",
+    async (standalone) => {
+      mocks.opencodeDesktopStatus = {
+        supported: true,
+        installed: true,
+        version: "2.6.4",
+        installPath: "/Applications/OpenCode.app",
+      };
+      const error = "bundled opencode exited with code 1";
+      const bundled = candidate(null, {
+        source: "desktop",
+        path: "/usr/local/bin/opencode",
+        version: null,
+        runnable: false,
+        error,
+        is_path_default: !standalone,
+      });
+      mockToolInstallations(
+        "opencode",
+        standalone
+          ? [
+              candidate(null, { source: "npm", path: "/qa/npm/bin/opencode" }),
+              bundled,
+            ]
+          : [bundled],
+      );
+      if (!standalone) {
+        const original = mocks.getToolVersions.getMockImplementation()!;
+        mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+          ((await original(tools)) as ToolVersions).map((version) =>
+            version.name === "opencode"
+              ? {
+                  ...version,
+                  version: null,
+                  latest_version: null,
+                  installed_but_broken: true,
+                  desktop_managed: true,
+                  error,
+                }
+              : version,
+          ),
+        );
+      }
+
+      await renderApps();
+      const row = card("OpenCode");
+      await userEvent.click(row.getByRole("button", { name: "OpenCode" }));
+      expect(row.getByText("settings.toolConflictNotRunnable")).toBeVisible();
+      expect(row.getAllByText(error)).toHaveLength(1);
+    },
+  );
+
+  it("offers one-click installs when Codex Desktop keeps its CLI off PATH", async () => {
+    const original = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await original(tools)) as ToolVersions).map((version) =>
+        version.name === "codex"
+          ? {
+              ...version,
+              env_type: "macos",
+              version: null,
+              latest_version: null,
+              desktop_managed: true,
+              desktop_installation: {
+                path: "/Applications/ChatGPT.app",
+                version: "26.1218.51550",
+              },
+            }
+          : version,
+      ),
+    );
+    // Explicit diagnostics report no copies and mark Codex as unmanaged.
+    mocks.getToolInstallationReports.mockImplementation(
+      async (tools: string[]) =>
+        tools.map((tool) => report(tool, { unmanaged: tool === "codex" })),
+    );
+
+    await renderApps();
+    const row = card("Codex");
+    await userEvent.click(row.getByRole("button", { name: "Codex" }));
+    await userEvent.click(
+      row.getByRole("button", { name: "settings.toolInstall" }),
+    );
+    expect(
+      within(screen.getByRole("dialog")).getAllByRole("button", {
+        name: /^settings\.toolInstall /,
+      }).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("can reset a missing OpenCode CLI preference when only the bundled CLI remains", async () => {
+    mocks.opencodeDesktopStatus = {
+      supported: true,
+      installed: true,
+      version: "2.6.4",
+      installPath: "/Applications/OpenCode.app",
+    };
+    mockToolInstallations("opencode", [candidate(null, { source: "desktop" })]);
+    mocks.getPreferredToolInstallation.mockResolvedValue({
+      supported: true,
+      path: "/old/bin/opencode",
+      disabled_paths: [],
+      selection: "unavailable",
+    });
+
+    await renderApps();
+    const row = card("OpenCode");
+    const user = userEvent.setup();
+    expect(
+      await row.findByText("appsPage.cliSelectionUnavailable"),
+    ).toBeVisible();
+    await user.click(row.getByRole("button", { name: "OpenCode" }));
+    await user.click(
+      await row.findByRole("combobox", { name: "appsPage.cliVersionChoice" }),
+    );
+    await user.click(
+      await screen.findByRole("option", { name: "common.auto" }),
+    );
+    expect(mocks.setPreferredToolInstallation).toHaveBeenCalledWith(
+      "opencode",
+      null,
+      undefined,
+    );
+  });
+
   it("keeps ChatGPT.app Official selectable for Codex even when a standalone npm CLI is installed", async () => {
     outdated.clear();
     const desktop = "/Applications/ChatGPT.app";
@@ -1968,7 +2091,9 @@ describe("AppsPage installation channels", () => {
       expect(codex.getAllByText("26.1117.41037").length).toBeGreaterThan(0),
     );
     expect(
-      within(codex.getByText("Codex").parentElement!).getByText("Official"),
+      within(codex.getByText("Codex").parentElement!.parentElement!).getByText(
+        "Desktop",
+      ),
     ).toBeInTheDocument();
     const details = codex.getByRole("region", {
       name: "appsPage.inspectInstallations",
