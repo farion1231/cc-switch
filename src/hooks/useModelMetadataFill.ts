@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
+import type { FetchedModel } from "@/lib/api/model-fetch";
 import {
   modelInfoDevQueryOptions,
   type ModelInfoDevCatalog,
@@ -12,6 +13,8 @@ import {
   pricingSyncConfigQueryOptions,
 } from "@/lib/modelsDevAutoSync";
 import {
+  endpointsMatch,
+  metadataFromGateway,
   resolveModelMetadata,
   type ModelMetadataSource,
   type PresetModelSource,
@@ -39,15 +42,25 @@ const FILLED_TOAST_ID = "model-metadata-filled";
  * `prefetch` 为真（已经拉过模型列表）时只预取当前选定的数据源（models.dev 或
  * modelinfo.dev 二选一），和价格导入共用同一份查询缓存；离线或下载失败时只用
  * 预设里的值，不打扰用户。
+ *
+ * `fetchedModels` 是这次从供应商拿到的列表；条目里带的 `info.meta` 等参数会作为
+ * 最高优先级来源，先于预设和目录数据。`fetchedFrom` 是这份列表请求的地址：
+ * 行实际请求的地址与它不一致时（模型级 `baseUrl` 覆盖、换地址后残留的列表），
+ * 不使用列表里的参数。
  */
 export function useModelMetadataFill({
   baseUrl,
   presets,
   prefetch,
+  fetchedModels,
+  fetchedFrom,
 }: {
   baseUrl: string;
   presets: () => readonly PresetModelSource[];
   prefetch: boolean;
+  fetchedModels?: readonly FetchedModel[];
+  /** 拉取 `fetchedModels` 时使用的地址。 */
+  fetchedFrom?: string;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -92,13 +105,22 @@ export function useModelMetadataFill({
 
   const baseUrlRef = useLatestRef(baseUrl);
   const presetsRef = useLatestRef(presets);
+  const fetchedModelsRef = useLatestRef(fetchedModels ?? []);
+  const fetchedFromRef = useLatestRef(fetchedFrom ?? "");
 
   const pending = useRef<{
     models: Set<string>;
     sources: Set<ModelMetadataSource>;
     timer?: ReturnType<typeof setTimeout>;
   }>({ models: new Set(), sources: new Set() });
-  useEffect(() => () => clearTimeout(pending.current.timer), []);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearTimeout(pending.current.timer);
+    };
+  }, []);
 
   const notify = useCallback(
     (modelId: string, sources: readonly ModelMetadataSource[]) => {
@@ -108,15 +130,18 @@ export function useModelMetadataFill({
       clearTimeout(batch.timer);
       batch.timer = setTimeout(() => {
         const models = [...batch.models];
+        const fromGateway = batch.sources.has("gateway");
         const fromPreset = batch.sources.has("preset");
         const remoteSource = batch.sources.has("modelinfo-dev")
           ? "modelinfo.dev"
           : batch.sources.has("models-dev")
-            ? "models.dev"
+            ? t("providerForm.modelMetadataSourceModelsDev", {
+                defaultValue: "models.dev",
+              })
             : null;
         batch.models.clear();
         batch.sources.clear();
-        const source =
+        const catalogSource =
           fromPreset && remoteSource
             ? t("providerForm.modelMetadataSourceBoth", {
                 source: remoteSource,
@@ -126,7 +151,17 @@ export function useModelMetadataFill({
               ? t("providerForm.modelMetadataSourcePreset", {
                   defaultValue: "预设",
                 })
-              : (remoteSource ?? "models.dev");
+              : remoteSource;
+        const source = [
+          fromGateway
+            ? t("providerForm.modelMetadataSourceGateway", {
+                defaultValue: "网关",
+              })
+            : undefined,
+          catalogSource,
+        ]
+          .filter(Boolean)
+          .join(" + ");
         toast.info(
           models.length === 1
             ? t("providerForm.modelMetadataFilled", {
@@ -158,17 +193,29 @@ export function useModelMetadataFill({
         silent?: boolean;
       },
     ): void => {
+      const requestBaseUrl = options?.baseUrl || baseUrlRef.current;
+      const listBaseUrl = fetchedFromRef.current;
+      const gatewayMetadata =
+        listBaseUrl &&
+        endpointsMatch(requestBaseUrl, listBaseUrl, { includePort: true })
+          ? metadataFromGateway(
+              fetchedModelsRef.current.find((model) => model.id === modelId)
+                ?.metadata,
+            )
+          : undefined;
       const resolve = (catalog?: {
         modelsDev?: ModelsDevResponse;
         modelInfoDev?: ModelInfoDevCatalog;
       }) =>
         resolveModelMetadata(modelId, {
-          baseUrl: options?.baseUrl || baseUrlRef.current,
+          baseUrl: requestBaseUrl,
           presets: presetsRef.current(),
           modelsDev: catalog?.modelsDev,
           modelInfoDev: catalog?.modelInfoDev,
+          gatewayMetadata,
         });
       const run = (metadata: ResolvedModelMetadata | null) => {
+        if (!mountedRef.current) return;
         if (metadata && apply(metadata) && !options?.silent) {
           notify(modelId, metadata.sources);
         }
@@ -217,6 +264,8 @@ export function useModelMetadataFill({
     [
       baseUrlRef,
       cachedCatalogSource,
+      fetchedFromRef,
+      fetchedModelsRef,
       notify,
       presetsRef,
       queryClient,

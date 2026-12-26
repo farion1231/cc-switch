@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ClaudeDesktopProviderForm } from "@/components/providers/forms/ClaudeDesktopProviderForm";
 import type { ProviderMeta } from "@/types";
 import { expectSaveBlocked } from "../utils/saveBlocked";
+import { waitForOverlayTransition } from "../utils/overlayTransition";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 const authState = vi.hoisted(() => ({
@@ -776,6 +777,60 @@ describe("ClaudeDesktopProviderForm", () => {
       model: "deepseek-v4-pro",
       supports1m: true,
     });
+  });
+
+  it("直连列表里手动取消的 1M 不会被重新选中模型重新勾上", async () => {
+    const user = userEvent.setup();
+    modelFetchMocks.fetchModelsForConfig.mockResolvedValue([
+      {
+        id: "claude-opus-5",
+        ownedBy: null,
+        metadata: { meta: { models_dev: { limit: { context: 1_000_000 } } } },
+      },
+    ]);
+    renderForm({
+      name: "Direct Provider",
+      settingsConfig: {
+        env: {
+          ANTHROPIC_BASE_URL: "https://api.example.com",
+          ANTHROPIC_AUTH_TOKEN: "sk-test",
+        },
+      },
+      meta: {
+        claudeDesktopMode: "direct",
+        claudeDesktopModelRoutes: {
+          "claude-sonnet-5": { model: "claude-sonnet-5" },
+        },
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: /获取模型/ }));
+    const openModels = async () => {
+      const rowInput = screen.getByDisplayValue(/^claude-(sonnet-5|opus-5)$/);
+      await user.click(
+        within(rowInput.parentElement as HTMLElement).getByRole("button", {
+          name: "Select model",
+        }),
+      );
+    };
+    const checkbox = () =>
+      screen.getByRole("checkbox", { name: "1M" }) as HTMLInputElement;
+
+    await openModels();
+    await user.click(
+      await screen.findByRole("option", { name: "claude-opus-5" }),
+    );
+    await waitFor(() => expect(checkbox()).toBeChecked());
+
+    await user.click(checkbox());
+    await waitFor(() => expect(checkbox()).not.toBeChecked());
+
+    await waitForOverlayTransition();
+    await openModels();
+    await user.click(
+      await screen.findByRole("option", { name: "claude-opus-5" }),
+    );
+    await waitFor(() => expect(checkbox()).not.toBeChecked());
   });
 
   it("保存直连模型列表时不会保留旧 route 作为隐藏映射目标", async () => {

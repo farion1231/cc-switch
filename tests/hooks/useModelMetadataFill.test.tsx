@@ -1,5 +1,5 @@
 import { renderHook, waitFor } from "@testing-library/react";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -27,16 +27,30 @@ const presets = (): PresetModelSource[] => [
   },
 ];
 
-const renderFill = (client = createTestQueryClient()) => {
+const renderFill = (
+  input:
+    | QueryClient
+    | {
+        baseUrl?: string;
+        fetchedModels?: Parameters<
+          typeof useModelMetadataFill
+        >[0]["fetchedModels"];
+        fetchedFrom?: string;
+      } = {},
+) => {
+  const options = input instanceof QueryClient ? {} : input;
+  const client = input instanceof QueryClient ? input : createTestQueryClient();
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
   return renderHook(
     () =>
       useModelMetadataFill({
-        baseUrl: "https://api.example.com/v1",
+        baseUrl: options.baseUrl ?? "https://api.example.com/v1",
         presets,
         prefetch: false,
+        fetchedModels: options.fetchedModels,
+        fetchedFrom: options.fetchedFrom,
       }),
     { wrapper },
   );
@@ -161,6 +175,68 @@ describe("useModelMetadataFill", () => {
     result.current("model-x", apply, {
       baseUrl: "https://other.example.com/v1",
     });
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("uses gateway metadata only when the list came from the same endpoint", () => {
+    server.use(
+      http.post("http://tauri.local/fetch_models_dev", () =>
+        HttpResponse.error(),
+      ),
+    );
+    const gatewayModels = [
+      {
+        id: "model-x",
+        ownedBy: null,
+        metadata: { meta: { models_dev: { limit: { context: 123456 } } } },
+      },
+    ];
+    const applyFrom = (baseUrl: string, fetchedFrom: string) =>
+      renderFill({ baseUrl, fetchedModels: gatewayModels, fetchedFrom });
+
+    const matching = applyFrom(
+      "https://api.example.com/v1",
+      "https://api.example.com/v1",
+    );
+    const matchingApply = vi.fn(() => true);
+    matching.result.current("model-x", matchingApply);
+    expect(matchingApply).toHaveBeenCalledWith({
+      contextWindow: 123456,
+      sources: ["gateway"],
+    });
+
+    const mismatched = applyFrom(
+      "https://api.example.com/v1",
+      "https://api.example.com/v1",
+    );
+    const mismatchedApply = vi.fn(() => true);
+    // 行单独指向别的地址时，不使用供应商级列表的元数据。
+    mismatched.result.current("model-x", mismatchedApply, {
+      baseUrl: "https://other.example.com/v1",
+    });
+    expect(mismatchedApply).not.toHaveBeenCalled();
+  });
+
+  it("treats a different port on the same host as another endpoint", () => {
+    server.use(
+      http.post("http://tauri.local/fetch_models_dev", () =>
+        HttpResponse.error(),
+      ),
+    );
+    const { result } = renderFill({
+      baseUrl: "http://127.0.0.1:11434/v1",
+      fetchedModels: [
+        {
+          id: "model-x",
+          ownedBy: null,
+          metadata: { meta: { models_dev: { limit: { context: 123456 } } } },
+        },
+      ],
+      fetchedFrom: "http://127.0.0.1:8787/v1",
+    });
+    const apply = vi.fn(() => true);
+
+    result.current("model-x", apply);
     expect(apply).not.toHaveBeenCalled();
   });
 
