@@ -3568,3 +3568,101 @@ fn nvm_windows_proxy_resolves_to_the_active_version() {
     std::fs::remove_dir_all("target/nvm-10995").expect("remove relative dir");
     assert_eq!(relative, None);
 }
+
+#[test]
+fn windows_forwarder_counts_as_the_install_it_runs() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().canonicalize().expect("canonical tempdir");
+    let native = root.join("Programs").join("open code");
+    let npm = root.join("npm");
+    for dir in [&native, &npm] {
+        std::fs::create_dir_all(dir).expect("install dir");
+    }
+    let target = tool_executable_candidates("opencode", &native)
+        .pop()
+        .expect("candidate");
+    std::fs::write(&target, b"native opencode").expect("native binary");
+    let target_real = target.canonicalize().expect("canonical target");
+    let forwarder = npm.join("opencode.cmd");
+    let quoted = format!("\"{}\"", target.display());
+    let search_paths = vec![npm.clone(), native.clone()];
+
+    // The file from the report, then the one-line form with a UTF-8 BOM.
+    for script in [
+        format!("@ECHO off\r\n{quoted} %*\r\n"),
+        format!("\u{feff}@{quoted} %*"),
+    ] {
+        std::fs::write(&forwarder, script).expect("forwarder");
+        let real = forwarder.canonicalize().expect("canonical forwarder");
+        let mut path_default = Some(real.clone());
+        let resolved = resolve_windows_forwarder_install(
+            "opencode",
+            forwarder.clone(),
+            real,
+            &search_paths,
+            &mut path_default,
+        );
+        assert_eq!(resolved, (target.clone(), target_real.clone()));
+        assert_eq!(path_default, Some(target_real.clone()));
+    }
+
+    // With neither on PATH they are one candidate, not an ambiguous pair.
+    assert_eq!(
+        locate_enabled_tool_in("opencode", None, &[], None, &search_paths, |_| true).unwrap(),
+        target
+    );
+
+    // A forwarder that is the PATH default stands for the listed install, so
+    // disabling that install disables it too.
+    let entry = ResolvedPathDefault {
+        launcher: forwarder.clone(),
+        real: forwarder.canonicalize().expect("canonical forwarder"),
+    };
+    let locate = |disabled: &[PathBuf]| {
+        locate_enabled_tool_in(
+            "opencode",
+            None,
+            disabled,
+            Some(entry.clone()),
+            &search_paths,
+            |_| true,
+        )
+    };
+    assert_eq!(locate(&[]).unwrap(), target);
+    assert!(matches!(
+        locate(std::slice::from_ref(&target_real)),
+        Err(CliLookupError::Disabled)
+    ));
+
+    // The target is not an entry of this tool that the page would list.
+    assert_eq!(
+        windows_forwarder_target("opencode", &forwarder, std::slice::from_ref(&npm)),
+        None
+    );
+    assert_eq!(
+        windows_forwarder_target("codex", &forwarder, &search_paths),
+        None
+    );
+
+    // Anything but a bare forward may run another install.
+    for script in [
+        format!(
+            "@echo off\r\n{quoted} \"{}\" %*",
+            npm.join("cli.js").display()
+        ),
+        format!("@echo off\r\n{quoted} --profile work %*"),
+        format!("@echo off\r\n{quoted}"),
+        format!("@echo off\r\n{quoted} %*\r\n{quoted} %*"),
+        format!("@echo off\r\nset X=1\r\n{quoted} %*"),
+        "@echo off\r\n\"opencode.exe\" %*".to_owned(),
+        "@echo off\r\n\"%~dp0\\opencode.exe\" %*".to_owned(),
+        String::new(),
+    ] {
+        std::fs::write(&forwarder, &script).expect("script");
+        assert_eq!(windows_forwarder_command(&forwarder), None, "{script}");
+    }
+    // Only `.cmd` files are read as forwarders.
+    let extensionless = npm.join("opencode");
+    std::fs::write(&extensionless, format!("{quoted} %*")).expect("plain file");
+    assert_eq!(windows_forwarder_command(&extensionless), None);
+}

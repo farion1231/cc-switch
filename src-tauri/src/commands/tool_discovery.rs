@@ -3107,6 +3107,14 @@ fn locate_tool_installations_in(
                 &search_paths,
                 &mut path_default,
             );
+            #[cfg(target_os = "windows")]
+            let (tool_path, real) = resolve_windows_forwarder_install(
+                tool,
+                tool_path,
+                real,
+                &search_paths,
+                &mut path_default,
+            );
             if only_path.is_some_and(|path| path != tool_path) || !seen.insert(real.clone()) {
                 continue;
             }
@@ -3262,6 +3270,77 @@ pub(super) fn ensure_installation_scan_complete(tool: &str) -> Result<(), String
         Some(error) => Err(error),
         None => Ok(()),
     }
+}
+
+/// 只做转发的 `.cmd` 里写的目标路径：除 `@echo off` 外只有一行
+/// `"<绝对路径>" %*`。多一个参数就可能是另一处安装（`"node.exe" "a\cli.js" %*`），
+/// 其余写法（npm 启动器的控制流、相对路径、多条命令）一律不认。
+#[cfg(any(target_os = "windows", test))]
+fn windows_forwarder_command(launcher: &Path) -> Option<std::path::PathBuf> {
+    const MAX_FORWARDER_BYTES: u64 = 1024;
+    if !launcher
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd"))
+        || std::fs::metadata(launcher).ok()?.len() > MAX_FORWARDER_BYTES
+    {
+        return None;
+    }
+    let script = decode_command_output(&std::fs::read(launcher).ok()?);
+    let mut commands = script
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(|line| line.trim().trim_start_matches('@').trim_start())
+        .filter(|line| !line.is_empty() && !line.eq_ignore_ascii_case("echo off"));
+    let (Some(command), None) = (commands.next(), commands.next()) else {
+        return None;
+    };
+    let target = command
+        .strip_prefix('"')?
+        .strip_suffix("%*")?
+        .trim_end()
+        .strip_suffix('"')?;
+    (!target.contains('"') && Path::new(target).is_absolute()).then(|| target.into())
+}
+
+/// 转发壳（见 [`windows_forwarder_command`]）运行的那处安装，返回入口和真身。目标必须是
+/// 搜索目录里同一工具的另一处入口，路径按搜索目录的写法返回；不是就返回 None，壳照旧单独
+/// 列出；目标还是转发壳时也不认。只按路径文本比对，不去访问脚本里写的路径（可能是连不上的网络共享）。
+#[cfg(any(target_os = "windows", test))]
+fn windows_forwarder_target(
+    tool: &str,
+    launcher: &Path,
+    search_paths: &[std::path::PathBuf],
+) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let normalize = |path: &Path| PathBuf::from(path.to_string_lossy().to_ascii_lowercase());
+    let target = normalize(&windows_forwarder_command(launcher)?);
+    let entry = search_paths
+        .iter()
+        .flat_map(|dir| tool_executable_candidates(tool, dir))
+        .find(|path| normalize(path) == target && path.is_file())
+        .filter(|path| windows_forwarder_command(path).is_none())?;
+    let real = std::fs::canonicalize(&entry).ok()?;
+    Some((entry, real))
+}
+
+/// 用户或其他工具放在别的目录里的转发壳是普通文本文件，canonicalize 去不了重，会和它运行的
+/// 那处算成两处安装（#8259）。同 mise shim、NVM 代理，先换成目标再去重，命令行默认入口若是
+/// 壳也一并换掉。
+#[cfg(any(target_os = "windows", test))]
+fn resolve_windows_forwarder_install(
+    tool: &str,
+    tool_path: std::path::PathBuf,
+    real: std::path::PathBuf,
+    search_paths: &[std::path::PathBuf],
+    path_default: &mut Option<std::path::PathBuf>,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let Some((target, target_real)) = windows_forwarder_target(tool, &tool_path, search_paths)
+    else {
+        return (tool_path, real);
+    };
+    if path_default.as_ref() == Some(&real) {
+        *path_default = Some(target_real.clone());
+    }
+    (target, target_real)
 }
 
 /// 枚举工具在系统中的所有安装（不短路），并对每个去重后的真实可执行文件都跑一次
@@ -3564,6 +3643,14 @@ fn locate_enabled_tool_in(
     search_paths: &[PathBuf],
     mut is_runnable: impl FnMut(&Path) -> bool,
 ) -> Result<PathBuf, CliLookupError> {
+    // 命令行默认入口是转发壳时直接用它运行的那处，和安装列表一致（#8259）。
+    #[cfg(any(target_os = "windows", test))]
+    let default_entry = default_entry.map(|entry| {
+        windows_forwarder_target(tool, &entry.launcher, search_paths).map_or(
+            entry,
+            |(launcher, real)| ResolvedPathDefault { launcher, real },
+        )
+    });
     let mut saw_disabled = false;
     let mut seen = std::collections::HashSet::new();
     let mut candidates = Vec::new();
@@ -3572,6 +3659,11 @@ fn locate_enabled_tool_in(
     for dir in search_paths {
         for launcher in tool_executable_candidates(tool, dir) {
             if !launcher.is_file() {
+                continue;
+            }
+            // 转发壳不单独算候选，它运行的那处自己也在搜索目录里。
+            #[cfg(target_os = "windows")]
+            if windows_forwarder_target(tool, &launcher, search_paths).is_some() {
                 continue;
             }
             let real = std::fs::canonicalize(&launcher).unwrap_or_else(|_| launcher.clone());
