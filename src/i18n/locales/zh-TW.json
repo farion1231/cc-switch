@@ -2242,7 +2242,32 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "SDK 選項",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "variants": {
+      "title": "推理等級 (variants)",
+      "hint": "依宣告順序儲存在設定中。OpenCode v1 會與內建預設檔位合併；v2 會以此處設定取代預設檔位。",
+      "fillStandard": "補全 {{count}} 檔",
+      "clear": "清空",
+      "remove": "刪除檔位",
+      "backToList": "返回",
+      "searchOrAdd": "搜尋或輸入自訂檔位名稱...",
+      "addCustom": "新增自訂檔位 \"{{level}}\"",
+      "defaultTag": "預設",
+      "moveUp": "上移 {{level}}",
+      "moveDown": "下移 {{level}}",
+      "editParams": "編輯 {{level}} 參數",
+      "packageDefaults": "套件預設 ({{pkg}})：{{levels}}",
+      "disabledOnlySummary": "{{levels}}（已停用）",
+      "disabledTooltip": "已停用：{{levels}}",
+      "idLabel": "檔位名稱",
+      "duplicateId": "該檔位名稱已存在",
+      "disabledBadge": "已停用",
+      "disabledLabel": "屏蔽該檔位",
+      "disabledHint": "寫入 {\"disabled\": true}。在 OpenCode v1 中用於隱藏某個內建預設檔位；v2 遷移舊格式設定時會忽略此欄位。",
+      "unset": "不設定",
+      "extraJsonLabel": "其他欄位 (JSON)",
+      "extraJsonInvalid": "必須是合法的 JSON 物件"
+    }
   },
   "providerPreset": {
     "custom": "自訂設定",

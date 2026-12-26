@@ -51,6 +51,8 @@ import {
   type OpenCodeModelDialect,
 } from "./helpers/opencodeFormUtils";
 import { StructuredOptionsEditor } from "./StructuredOptionsEditor";
+import { OpenCodeVariantsEditor } from "./OpenCodeVariantsEditor";
+import { isOpencodeVariantsMap } from "./helpers/opencodeVariants";
 import { PI_THINKING_LEVELS } from "@/config/piThinkingProfiles";
 import { REQUIRED_LABEL } from "./BasicFormFields";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
@@ -1075,6 +1077,30 @@ export function OpenCodeFormFields({
                         }
                       />
                     </div>
+
+                    {modelDialect === "opencode" &&
+                      (model.variants === undefined ||
+                        isOpencodeVariantsMap(model.variants)) && (
+                        <OpenCodeVariantsEditor
+                          modelKey={key}
+                          npm={npm}
+                          variants={
+                            isOpencodeVariantsMap(model.variants)
+                              ? model.variants
+                              : undefined
+                          }
+                          onChange={(nextVariants) => {
+                            const { variants: _previous, ...rest } = model;
+                            updateModel(
+                              key,
+                              nextVariants &&
+                                Object.keys(nextVariants).length > 0
+                                ? { ...rest, variants: nextVariants }
+                                : (rest as OpenCodeModel),
+                            );
+                          }}
+                        />
+                      )}
 
                     {modelDialect === "dsh" &&
                       isReasoningEffortMap(model.reasoningEfforts) && (

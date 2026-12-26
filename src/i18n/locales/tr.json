@@ -2174,7 +2174,32 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "SDK Seçenekleri",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "variants": {
+      "title": "Akıl Yürütme Seviyeleri (variants)",
+      "hint": "Tanımlandığı sırayla kaydedilir. OpenCode v1 bunları yerleşik varsayılan seviyelerle birleştirir; v2 ise varsayılan seviyeleri bu listeyle değiştirir.",
+      "fillStandard": "{{count}} seviyeyi doldur",
+      "clear": "Temizle",
+      "remove": "Seviyeyi kaldır",
+      "backToList": "Geri",
+      "searchOrAdd": "Seviye arayın veya özel ad yazın...",
+      "addCustom": "\"{{level}}\" özel seviyesini ekle",
+      "defaultTag": "Varsayılan",
+      "moveUp": "{{level}} yukarı taşı",
+      "moveDown": "{{level}} aşağı taşı",
+      "editParams": "{{level}} parametrelerini düzenle",
+      "packageDefaults": "Paket varsayılanları ({{pkg}}): {{levels}}",
+      "disabledOnlySummary": "{{levels}} (devre dışı)",
+      "disabledTooltip": "Devre dışı: {{levels}}",
+      "idLabel": "Seviye ID",
+      "duplicateId": "Bu seviye ID'si zaten var",
+      "disabledBadge": "Devre dışı",
+      "disabledLabel": "Seviyeyi gizle",
+      "disabledHint": "{\"disabled\": true} yazar. OpenCode v1'de yerleşik bir varsayılan seviyeyi gizler; OpenCode v2, V1 yapılandırmalarını okurken bu alanı yoksayar.",
+      "unset": "Ayarlanmadı",
+      "extraJsonLabel": "Ek alanlar (JSON)",
+      "extraJsonInvalid": "Geçerli bir JSON nesnesi olmalıdır"
+    }
   },
   "providerPreset": {
     "custom": "Özel Yapılandırma",

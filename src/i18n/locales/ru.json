@@ -2242,7 +2242,32 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "Параметры SDK",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "variants": {
+      "title": "Уровни рассуждения (variants)",
+      "hint": "Сохраняется в заданном порядке. OpenCode v1 объединяет эти уровни со встроенными по умолчанию; v2 заменяет список по умолчанию этим списком.",
+      "fillStandard": "Заполнить {{count}} ур.",
+      "clear": "Очистить",
+      "remove": "Удалить уровень",
+      "backToList": "Назад",
+      "searchOrAdd": "Поиск или ввод своего уровня...",
+      "addCustom": "Добавить свой уровень \"{{level}}\"",
+      "defaultTag": "По умолч.",
+      "moveUp": "Поднять {{level}}",
+      "moveDown": "Опустить {{level}}",
+      "editParams": "Изменить параметры {{level}}",
+      "packageDefaults": "По умолчанию ({{pkg}}): {{levels}}",
+      "disabledOnlySummary": "{{levels}} (откл.)",
+      "disabledTooltip": "Отключены: {{levels}}",
+      "idLabel": "ID уровня",
+      "duplicateId": "Такой ID уровня уже существует",
+      "disabledBadge": "Отключён",
+      "disabledLabel": "Скрыть уровень",
+      "disabledHint": "Записывает {\"disabled\": true}. В OpenCode v1 скрывает встроенный уровень по умолчанию; OpenCode v2 игнорирует это поле при чтении конфигурации V1.",
+      "unset": "Не задано",
+      "extraJsonLabel": "Доп. поля (JSON)",
+      "extraJsonInvalid": "Должен быть корректный JSON-объект"
+    }
   },
   "providerPreset": {
     "custom": "Пользовательская конфигурация",

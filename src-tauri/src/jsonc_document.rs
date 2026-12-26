@@ -15,6 +15,7 @@ pub(crate) struct JsoncDocument {
     original_value: Value,
     semantic: Value,
     text: RtJSONText,
+    order_modified: bool,
 }
 
 impl JsoncDocument {
@@ -49,6 +50,7 @@ impl JsoncDocument {
             original_value: semantic.clone(),
             semantic,
             text,
+            order_modified: false,
         })
     }
 
@@ -98,6 +100,14 @@ impl JsoncDocument {
     }
 
     pub(crate) fn apply(&mut self, desired: &Value) -> Result<bool, AppError> {
+        self.apply_with_ordered_objects(desired, |_| false)
+    }
+
+    pub(crate) fn apply_with_ordered_objects(
+        &mut self,
+        desired: &Value,
+        is_ordered: impl Fn(&[String]) -> bool,
+    ) -> Result<bool, AppError> {
         let array = self.semantic.is_array();
         if !(if array {
             desired.is_array()
@@ -118,14 +128,19 @@ impl JsoncDocument {
         } else {
             "\n"
         };
+        let mut path = Vec::new();
         let changed = merge_rt_value(
             &mut self.text.value,
             &self.semantic,
             desired,
             "",
             line_ending,
+            &mut path,
+            &is_ordered,
         )?;
         self.semantic = desired.clone();
+        self.order_modified =
+            !values_equal_with_order(&self.original_value, &self.semantic, &is_ordered);
         Ok(changed)
     }
 
@@ -146,7 +161,7 @@ impl JsoncDocument {
                 "Refusing to write JSONC config: serialized output does not match the intended state".into()
             ));
         }
-        if self.semantic == self.original_value {
+        if self.semantic == self.original_value && !self.order_modified {
             Ok(self.original_source.clone())
         } else {
             Ok(source)
@@ -420,6 +435,21 @@ fn remove_array_value_at(
     }
 }
 
+fn new_object_pair(
+    key: &str,
+    value: &Value,
+    child_indent: &str,
+    line_ending: &str,
+) -> Result<RtJSONKeyValuePair, AppError> {
+    Ok(RtJSONKeyValuePair {
+        key: value_to_rt_value(&Value::String(key.to_string()), "", line_ending)?,
+        value: value_to_rt_value(value, child_indent, line_ending)?,
+        context: Some(RtKeyValuePairContext {
+            wsc: (String::new(), " ".to_string(), String::new(), None),
+        }),
+    })
+}
+
 fn append_object_pair(
     pairs: &mut Vec<RtJSONKeyValuePair>,
     context: &mut Option<RtJSONObjectContext>,
@@ -434,13 +464,7 @@ fn append_object_pair(
     } else {
         String::new()
     };
-    let mut pair = RtJSONKeyValuePair {
-        key: value_to_rt_value(&Value::String(key.to_string()), "", line_ending)?,
-        value: value_to_rt_value(value, &child_indent, line_ending)?,
-        context: Some(RtKeyValuePairContext {
-            wsc: (String::new(), " ".to_string(), String::new(), None),
-        }),
-    };
+    let mut pair = new_object_pair(key, value, &child_indent, line_ending)?;
 
     if let Some(previous) = pairs.last_mut() {
         let previous_context = ensure_kvp_context(previous);
@@ -512,14 +536,142 @@ fn append_array_value(
     Ok(())
 }
 
+pub(crate) fn values_equal_with_order(
+    a: &Value,
+    b: &Value,
+    is_ordered: impl Fn(&[String]) -> bool,
+) -> bool {
+    values_equal_with_order_at(a, b, &mut Vec::new(), &is_ordered)
+}
+
+fn values_equal_with_order_at(
+    a: &Value,
+    b: &Value,
+    path: &mut Vec<String>,
+    is_ordered: &dyn Fn(&[String]) -> bool,
+) -> bool {
+    if a != b {
+        return false;
+    }
+    match (a, b) {
+        (Value::Object(map_a), Value::Object(map_b)) => {
+            if is_ordered(path) && !map_a.keys().eq(map_b.keys()) {
+                return false;
+            }
+            for (key, value_a) in map_a {
+                path.push(key.clone());
+                let equal = values_equal_with_order_at(value_a, &map_b[key], path, is_ordered);
+                path.pop();
+                if !equal {
+                    return false;
+                }
+            }
+            true
+        }
+        (Value::Array(arr_a), Value::Array(arr_b)) => arr_a
+            .iter()
+            .zip(arr_b.iter())
+            .all(|(va, vb)| values_equal_with_order_at(va, vb, path, is_ordered)),
+        _ => true,
+    }
+}
+
+// json-five stores the gap before a key on the previous comma (or the opening
+// brace). Move that gap with the key, keeping same-line comments on the value
+// they describe. The final gap and trailing-comma style belong to the object.
+fn reorder_object_pairs(
+    pairs: &mut Vec<RtJSONKeyValuePair>,
+    context: &mut Option<RtJSONObjectContext>,
+    desired: &serde_json::Map<String, Value>,
+    parent_indent: &str,
+    line_ending: &str,
+) -> Result<(), AppError> {
+    let (multiline, child_indent) = object_layout(pairs, context, parent_indent);
+    let separator = if multiline {
+        format!("{line_ending}{child_indent}")
+    } else {
+        String::new()
+    };
+    let mut leading = std::mem::take(&mut ensure_object_context(context).wsc.0);
+    let mut existing = std::collections::HashMap::with_capacity(pairs.len());
+    let mut trailing_comma = false;
+    let count = pairs.len();
+    for (index, mut pair) in pairs.drain(..).enumerate() {
+        let key = json5_key_name(&pair.key)?;
+        let wsc = &mut ensure_kvp_context(&mut pair).wsc;
+        trailing_comma = wsc.3.is_some();
+        let mut gap = wsc.3.take().unwrap_or_else(|| std::mem::take(&mut wsc.2));
+        let mut inline = String::new();
+        let end_of_line = gap.find(['\r', '\n']);
+        if index + 1 == count
+            && gap.trim_start_matches([' ', '\t']).starts_with("/*")
+            && gap.trim_end().ends_with("*/")
+        {
+            // Keep a final block comment before the inserted comma so it
+            // cannot become the next key's leading comment on a later edit.
+            let end = gap.trim_end().len();
+            wsc.2.push_str(&gap[..end]);
+            gap.drain(..end);
+        } else if let Some(end) = end_of_line {
+            let first = gap[..end].trim();
+            if first.starts_with("//") || (first.starts_with("/*") && first.ends_with("*/")) {
+                inline = gap.drain(..end).collect();
+            }
+        }
+        existing.insert(key, (leading, pair, inline));
+        leading = gap;
+    }
+
+    let closing = leading;
+    let mut previous_inline = String::new();
+    for (key, value) in desired {
+        let (before, pair, inline) = match existing.remove(key) {
+            Some(member) => member,
+            None => (
+                separator.clone(),
+                new_object_pair(key, value, &child_indent, line_ending)?,
+                String::new(),
+            ),
+        };
+        if let Some(previous) = pairs.last_mut() {
+            ensure_kvp_context(previous).wsc.3 =
+                Some(join_member_gap(previous_inline, &before, line_ending));
+        } else {
+            ensure_object_context(context).wsc.0 = before;
+        }
+        pairs.push(pair);
+        previous_inline = inline;
+    }
+    if let Some(last) = pairs.last_mut() {
+        let tail = join_member_gap(previous_inline, &closing, line_ending);
+        let wsc = &mut ensure_kvp_context(last).wsc;
+        if trailing_comma {
+            wsc.3 = Some(tail);
+        } else {
+            wsc.2.push_str(&tail);
+        }
+    }
+    Ok(())
+}
+
+fn join_member_gap(mut inline: String, following: &str, line_ending: &str) -> String {
+    if inline.trim_start().starts_with("//") && !following.starts_with(['\r', '\n']) {
+        inline.push_str(line_ending);
+    }
+    inline.push_str(following);
+    inline
+}
+
 fn merge_rt_value(
     round_trip: &mut RtJSONValue,
     current: &Value,
     desired: &Value,
     parent_indent: &str,
     line_ending: &str,
+    path: &mut Vec<String>,
+    is_ordered: &dyn Fn(&[String]) -> bool,
 ) -> Result<bool, AppError> {
-    if current == desired {
+    if values_equal_with_order_at(current, desired, path, is_ordered) {
         return Ok(false);
     }
 
@@ -532,19 +684,20 @@ fn merge_rt_value(
             Value::Object(current),
             Value::Object(desired),
         ) => {
+            let ordered = is_ordered(path);
+            let rearrange = ordered
+                && !current.is_empty()
+                && !desired.is_empty()
+                && !current.keys().eq(desired.keys());
             let (_, child_indent) = object_layout(key_value_pairs, context, parent_indent);
             let mut changed = false;
             let mut seen = std::collections::HashSet::new();
             let mut index = 0;
             while index < key_value_pairs.len() {
                 let key = json5_key_name(&key_value_pairs[index].key)?;
-                let Some(desired_value) = desired.get(&key) else {
-                    remove_object_pair_at(key_value_pairs, context, index);
-                    changed = true;
-                    continue;
-                };
-                if !seen.insert(key.clone()) {
-                    if current.get(&key) == Some(desired_value) {
+                let desired_value = desired.get(&key);
+                if (ordered || desired_value.is_some()) && !seen.insert(key.clone()) {
+                    if !ordered && current.get(&key) == desired_value {
                         index += 1;
                         continue;
                     }
@@ -552,16 +705,42 @@ fn merge_rt_value(
                         "Cannot edit duplicate JSONC key: {key}"
                     )));
                 }
+                let Some(desired_value) = desired_value else {
+                    // Defer removals until the original gaps have been split.
+                    // Otherwise adjacent comments can be merged onto the wrong key.
+                    if rearrange {
+                        index += 1;
+                    } else {
+                        remove_object_pair_at(key_value_pairs, context, index);
+                        changed = true;
+                    }
+                    continue;
+                };
 
                 let current_value = current.get(&key).unwrap_or(&Value::Null);
+                path.push(key);
                 changed |= merge_rt_value(
                     &mut key_value_pairs[index].value,
                     current_value,
                     desired_value,
                     &child_indent,
                     line_ending,
+                    path,
+                    is_ordered,
                 )?;
+                path.pop();
                 index += 1;
+            }
+
+            if rearrange {
+                reorder_object_pairs(
+                    key_value_pairs,
+                    context,
+                    desired,
+                    parent_indent,
+                    line_ending,
+                )?;
+                return Ok(true);
             }
 
             for (key, desired_value) in desired {
@@ -595,6 +774,8 @@ fn merge_rt_value(
                     &desired[index],
                     &child_indent,
                     line_ending,
+                    path,
+                    is_ordered,
                 )?;
             }
             while values.len() > desired.len() {
@@ -849,5 +1030,199 @@ mod tests {
             doc.corrupt_output_for_test(parseable);
             assert!(doc.validated_source().is_err());
         }
+    }
+
+    #[test]
+    fn ordered_objects_persist_key_reordering_while_preserving_surrounding_comments() {
+        let source = "{\n  // keep comment\n  \"provider\": {\n    \"demo\": {\n      \"models\": {\n        \"m\": {\n          \"variants\": {\n            \"high\": {\n              \"reasoningEffort\": \"high\"\n            },\n            \"low\": {\n              \"reasoningEffort\": \"low\"\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
+        let is_variants = |path: &[String]| {
+            path.len() == 5 && path[0] == "provider" && path[2] == "models" && path[4] == "variants"
+        };
+
+        let mut doc = JsoncDocument::parse(source).unwrap();
+        let mut desired = doc.value().clone();
+        let mut reordered = serde_json::Map::new();
+        reordered.insert("low".into(), json!({"reasoningEffort": "low"}));
+        reordered.insert("high".into(), json!({"reasoningEffort": "high"}));
+        desired["provider"]["demo"]["models"]["m"]["variants"] = Value::Object(reordered);
+
+        assert!(doc
+            .apply_with_ordered_objects(&desired, is_variants)
+            .unwrap());
+        let output = doc.validated_source().unwrap();
+        assert!(output.contains("// keep comment"));
+        let low_pos = output.find("\"low\"").unwrap();
+        let high_pos = output.find("\"high\"").unwrap();
+        assert!(
+            low_pos < high_pos,
+            "expected 'low' before 'high' in:\n{output}"
+        );
+
+        // No-op when order and values already match.
+        let mut second = JsoncDocument::parse(&output).unwrap();
+        assert!(!second
+            .apply_with_ordered_objects(&desired, is_variants)
+            .unwrap());
+        assert_eq!(second.validated_source().unwrap(), output);
+    }
+
+    #[test]
+    fn ordered_members_carry_leading_inline_and_nested_comments() {
+        for eol in ["\n", "\r\n"] {
+            for comma in ["", ","] {
+                let source = format!(
+                    r#"{{
+  "variants": {{
+    // low option
+    "low": {{ /* inner */ "reasoningEffort": "low" }}, // cheap
+    // high option
+    "high": {{}}{comma} // slow
+  }}
+}}"#
+                )
+                .replace('\n', eol);
+                let expected = format!(
+                    r#"{{
+  "variants": {{
+    // high option
+    "high": {{}}, // slow
+    "medium": {{}},
+    // low option
+    "low": {{ /* inner */ "reasoningEffort": "low" }}{comma} // cheap
+  }}
+}}"#
+                )
+                .replace('\n', eol);
+                let mut doc = JsoncDocument::parse(&source).unwrap();
+                let desired =
+                    json!({"variants":{"high":{}, "medium":{}, "low":{"reasoningEffort":"low"}}});
+                let ordered = |path: &[String]| path == ["variants"];
+                assert!(doc.apply_with_ordered_objects(&desired, ordered).unwrap());
+                assert_eq!(doc.validated_source().unwrap(), expected);
+                let mut reopened = JsoncDocument::parse(&expected).unwrap();
+                assert!(!reopened
+                    .apply_with_ordered_objects(&desired, ordered)
+                    .unwrap());
+                assert!(reopened
+                    .apply_with_ordered_objects(&doc.original_value, ordered)
+                    .unwrap());
+                assert_eq!(reopened.validated_source().unwrap(), source);
+            }
+        }
+    }
+
+    #[test]
+    fn ordered_object_keeps_a_final_block_comment_on_its_value() {
+        for comma in ["", ","] {
+            let source = format!(r#"{{"variants":{{"low":{{}}{comma} /* fast */}}}}"#);
+            let mut doc = JsoncDocument::parse(&source).unwrap();
+            let desired = json!({"variants":{"low":{}, "high":{}}});
+            doc.apply_with_ordered_objects(&desired, |path| path == ["variants"])
+                .unwrap();
+            assert_eq!(
+                doc.validated_source().unwrap(),
+                format!(r#"{{"variants":{{"low":{{}} /* fast */,"high": {{}}{comma}}}}}"#)
+            );
+        }
+    }
+
+    #[test]
+    fn ordered_object_keeps_inline_comments_when_key_order_is_unchanged() {
+        let source = "{\n  \"variants\": {\n    // low comment\n    \"low\": {\n      \"reasoningEffort\": \"low\"\n    },\n    \"high\": {\n      \"reasoningEffort\": \"high\"\n    }\n  }\n}\n";
+        let is_variants = |path: &[String]| path == ["variants"];
+
+        let mut doc = JsoncDocument::parse(source).unwrap();
+        let mut desired = doc.value().clone();
+        desired["variants"]["low"]["reasoningSummary"] = json!("auto");
+
+        assert!(doc
+            .apply_with_ordered_objects(&desired, is_variants)
+            .unwrap());
+        let output = doc.validated_source().unwrap();
+        assert!(output.contains("// low comment"));
+        assert!(output.contains("\"reasoningSummary\": \"auto\""));
+    }
+
+    #[test]
+    fn ordered_object_preserves_comments_on_append_and_prepend() {
+        let source = "{\n  \"variants\": {\n    // 低延迟\n    \"low\": { /* 保留此注释 */ \"reasoningEffort\": \"low\" }\n  }\n}\n";
+        let is_variants = |path: &[String]| path == ["variants"];
+
+        // Appending `high` after `low` must preserve both leading and inner comments on `low`.
+        let mut append_doc = JsoncDocument::parse(source).unwrap();
+        let mut appended = serde_json::Map::new();
+        appended.insert("low".into(), json!({"reasoningEffort": "low"}));
+        appended.insert("high".into(), json!({"reasoningEffort": "high"}));
+        assert!(append_doc
+            .apply_with_ordered_objects(&json!({"variants": Value::Object(appended)}), is_variants)
+            .unwrap());
+        let append_output = append_doc.validated_source().unwrap();
+        assert!(
+            append_output.contains("// 低延迟"),
+            "output:\n{append_output}"
+        );
+        assert!(
+            append_output.contains("/* 保留此注释 */"),
+            "output:\n{append_output}"
+        );
+        assert!(append_output.find("\"low\"").unwrap() < append_output.find("\"high\"").unwrap());
+
+        // Prepending `none` before `low` must move `low` together with its comments.
+        let mut prepend_doc = JsoncDocument::parse(source).unwrap();
+        let mut prepended = serde_json::Map::new();
+        prepended.insert("none".into(), json!({"reasoningEffort": "none"}));
+        prepended.insert("low".into(), json!({"reasoningEffort": "low"}));
+        assert!(prepend_doc
+            .apply_with_ordered_objects(&json!({"variants": Value::Object(prepended)}), is_variants)
+            .unwrap());
+        let prepend_output = prepend_doc.validated_source().unwrap();
+        assert!(
+            prepend_output.contains("// 低延迟"),
+            "output:\n{prepend_output}"
+        );
+        assert!(
+            prepend_output.contains("/* 保留此注释 */"),
+            "output:\n{prepend_output}"
+        );
+        assert!(prepend_output.find("\"none\"").unwrap() < prepend_output.find("\"low\"").unwrap());
+    }
+
+    #[test]
+    fn ordered_object_rejects_ambiguous_duplicate_keys() {
+        let source = "{\n  \"variants\": {\n    \"low\": { \"reasoningEffort\": \"low\" },\n    \"low\": { \"reasoningEffort\": \"minimal\" }\n  }\n}\n";
+        let is_variants = |path: &[String]| path == ["variants"];
+
+        // Editing the duplicate key must fail instead of silently collapsing it.
+        let mut edit_doc = JsoncDocument::parse(source).unwrap();
+        let err = edit_doc
+            .apply_with_ordered_objects(
+                &json!({"variants": {"low": {"reasoningEffort": "high"}}}),
+                is_variants,
+            )
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("Cannot edit duplicate JSONC key: low"));
+
+        // Appending a new key alongside an existing duplicate key must also reject ambiguity.
+        let mut append_doc = JsoncDocument::parse(source).unwrap();
+        let mut desired = serde_json::Map::new();
+        desired.insert("low".into(), json!({"reasoningEffort": "minimal"}));
+        desired.insert("high".into(), json!({"reasoningEffort": "high"}));
+        let err = append_doc
+            .apply_with_ordered_objects(&json!({"variants": Value::Object(desired)}), is_variants)
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("Cannot edit duplicate JSONC key: low"));
+
+        // A rename must not remove both declarations before checking duplicates.
+        let mut rename_doc = JsoncDocument::parse(source).unwrap();
+        let err = rename_doc
+            .apply_with_ordered_objects(&json!({"variants":{"fast":{}}}), is_variants)
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("Cannot edit duplicate JSONC key: low"));
     }
 }

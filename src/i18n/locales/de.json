@@ -2242,7 +2242,32 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "SDK-Optionen",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "variants": {
+      "title": "Reasoning-Stufen (variants)",
+      "hint": "Wird in der definierten Reihenfolge gespeichert. OpenCode v1 führt diese Stufen mit den integrierten Standardstufen zusammen; v2 ersetzt die Standardstufen durch diese Liste.",
+      "fillStandard": "{{count}} Stufen ausfüllen",
+      "clear": "Leeren",
+      "remove": "Stufe entfernen",
+      "backToList": "Zurück",
+      "searchOrAdd": "Stufe suchen oder benutzerdefiniert eingeben...",
+      "addCustom": "Benutzerdefinierte Stufe \"{{level}}\" hinzufügen",
+      "defaultTag": "Standard",
+      "moveUp": "{{level}} nach oben",
+      "moveDown": "{{level}} nach unten",
+      "editParams": "Parameter für {{level}} bearbeiten",
+      "packageDefaults": "Paket-Standards ({{pkg}}): {{levels}}",
+      "disabledOnlySummary": "{{levels}} (deaktiviert)",
+      "disabledTooltip": "Deaktiviert: {{levels}}",
+      "idLabel": "Stufen-ID",
+      "duplicateId": "Diese Stufen-ID existiert bereits",
+      "disabledBadge": "Deaktiviert",
+      "disabledLabel": "Stufe ausblenden",
+      "disabledHint": "Schreibt {\"disabled\": true}. Blendet in OpenCode v1 eine integrierte Standardstufe aus; OpenCode v2 ignoriert dieses Feld beim Lesen von V1-Konfigurationen.",
+      "unset": "Nicht festgelegt",
+      "extraJsonLabel": "Weitere Felder (JSON)",
+      "extraJsonInvalid": "Muss ein gültiges JSON-Objekt sein"
+    }
   },
   "providerPreset": {
     "custom": "Eigene Konfiguration",

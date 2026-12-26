@@ -2242,7 +2242,32 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "SDK 옵션",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "variants": {
+      "title": "추론 단계 (variants)",
+      "hint": "선언된 순서대로 저장됩니다. OpenCode v1은 기본 제공 단계와 병합하고, v2는 이 목록으로 기본 단계를 대체합니다.",
+      "fillStandard": "{{count}}단계 채우기",
+      "clear": "초기화",
+      "remove": "단계 삭제",
+      "backToList": "뒤로",
+      "searchOrAdd": "단계 검색 또는 사용자 지정 이름 입력...",
+      "addCustom": "사용자 지정 단계 \"{{level}}\" 추가",
+      "defaultTag": "기본",
+      "moveUp": "{{level}} 위로 이동",
+      "moveDown": "{{level}} 아래로 이동",
+      "editParams": "{{level}} 매개변수 편집",
+      "packageDefaults": "패키지 기본값 ({{pkg}}): {{levels}}",
+      "disabledOnlySummary": "{{levels}} (비활성화됨)",
+      "disabledTooltip": "비활성화됨: {{levels}}",
+      "idLabel": "단계 이름",
+      "duplicateId": "이미 존재하는 단계 이름입니다",
+      "disabledBadge": "비활성화됨",
+      "disabledLabel": "이 단계 숨기기",
+      "disabledHint": "{\"disabled\": true}를 기록합니다. OpenCode v1에서 기본 제공 단계를 숨기며, v2는 V1 설정을 읽을 때 이 필드를 무시합니다.",
+      "unset": "설정 안 함",
+      "extraJsonLabel": "추가 필드 (JSON)",
+      "extraJsonInvalid": "올바른 JSON 객체여야 합니다"
+    }
   },
   "providerPreset": {
     "custom": "사용자 지정 설정",

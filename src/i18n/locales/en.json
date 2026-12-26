@@ -2242,7 +2242,32 @@
     "modelExtraFieldKeyPlaceholder": "variants",
     "sdkOptions": "SDK Options",
     "modelOptionKeyPlaceholder": "provider",
-    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}"
+    "modelOptionValuePlaceholder": "{\"order\": [\"baseten\"]}",
+    "variants": {
+      "title": "Reasoning Variants",
+      "hint": "Saved in declaration order. OpenCode v1 merges these with built-in default levels; v2 replaces default levels with this list.",
+      "fillStandard": "Fill {{count}} levels",
+      "clear": "Clear",
+      "remove": "Remove variant",
+      "backToList": "Back",
+      "searchOrAdd": "Search or type a custom level...",
+      "addCustom": "Add custom level \"{{level}}\"",
+      "defaultTag": "Default",
+      "moveUp": "Move {{level}} up",
+      "moveDown": "Move {{level}} down",
+      "editParams": "Edit {{level}} parameters",
+      "packageDefaults": "Package defaults ({{pkg}}): {{levels}}",
+      "disabledOnlySummary": "{{levels}} (disabled)",
+      "disabledTooltip": "Disabled: {{levels}}",
+      "idLabel": "Variant ID",
+      "duplicateId": "Variant ID already exists",
+      "disabledBadge": "Disabled",
+      "disabledLabel": "Mask / disable level",
+      "disabledHint": "Writes {\"disabled\": true}. Hides a built-in default level in OpenCode v1; OpenCode v2 ignores this field when reading V1 configs.",
+      "unset": "Not set",
+      "extraJsonLabel": "Extra fields (JSON)",
+      "extraJsonInvalid": "Must be a valid JSON object"
+    }
   },
   "providerPreset": {
     "custom": "Custom Configuration",

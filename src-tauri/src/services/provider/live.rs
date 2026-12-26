@@ -1561,8 +1561,11 @@ pub fn import_opencode_providers_from_live(state: &AppState) -> Result<usize, Ap
             match state.db.get_provider_by_id(&id, &AppType::OpenCode) {
                 Ok(Some(existing)) => {
                     let display_name = name.clone().unwrap_or_else(|| existing.name.clone());
-                    if existing.settings_config != settings_config
-                        || existing.name != display_name
+                    if !opencode_config::provider_configs_equal(
+                        &existing.settings_config,
+                        &settings_config,
+                        format,
+                    ) || existing.name != display_name
                         || existing.opencode_config_format() != native_format
                     {
                         let mut provider = existing;
