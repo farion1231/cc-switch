@@ -1017,6 +1017,91 @@ fn test_responses_sends_effort_for_unlisted_deepseek_model() {
 }
 
 #[test]
+fn test_responses_thinking_disabled_sends_none_only_for_confirmed_models() {
+    // #8103 第二个问题：thinking: disabled 转成 Responses 时必须显式关思考，否则推理
+    // 模型仍按默认档位思考，把 max_tokens 烧光、正文为空。none 只发给确认收它的
+    // DeepSeek / GLM；GPT-6.x、Grok 4.5+ 等保持原来的处理。
+    let provider = create_provider(json!({
+        "env": { "ANTHROPIC_BASE_URL": "https://api.commandcode.ai/provider" }
+    }));
+    let disabled_body = |model: &str| {
+        json!({
+            "model": model,
+            "thinking": { "type": "disabled" },
+            "messages": [{ "role": "user", "content": "hello" }],
+            "max_tokens": 64
+        })
+    };
+
+    for model in [
+        "deepseek/deepseek-v4.1-flash",
+        "z-ai/glm-5.3-flash",
+        "zai-org/GLM-5.3",
+    ] {
+        let transformed = transform_claude_request_for_api_format(
+            disabled_body(model),
+            &provider,
+            "openai_responses",
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            transformed["reasoning"],
+            json!({ "effort": "none" }),
+            "{model}: {transformed}"
+        );
+    }
+
+    for model in [
+        "gpt-6-astra",
+        "gpt-6.1-sol",
+        "gpt-6.2-sol",
+        "grok-4.5",
+        "grok-4.6",
+    ] {
+        let transformed = transform_claude_request_for_api_format(
+            disabled_body(model),
+            &provider,
+            "openai_responses",
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(
+            transformed.get("reasoning").is_none(),
+            "{model}: {}",
+            transformed
+        );
+    }
+
+    // 客户端同时带了 effort 时，这些模型和 main 一样落到最低档 low，而不是 none。
+    let mut with_effort = disabled_body("gpt-6.2-sol");
+    with_effort["output_config"] = json!({ "effort": "high" });
+    let transformed = transform_claude_request_for_api_format(
+        with_effort,
+        &provider,
+        "openai_responses",
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(transformed["reasoning"], json!({ "effort": "low" }));
+
+    // Chat 转换的顶层 reasoning_effort 枚举不带 none（Command Code 只收
+    // off / low / … / max），保持原来的不发档位。
+    let transformed = transform_claude_request_for_api_format(
+        disabled_body("z-ai/glm-5.3-flash"),
+        &provider,
+        "openai_chat",
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(transformed.get("reasoning_effort").is_none());
+}
+
+#[test]
 fn test_chat_folds_effort_to_standard_tiers_for_unlisted_model() {
     let provider = create_provider(json!({
         "env": { "ANTHROPIC_BASE_URL": "https://api.groq.com/openai/v1" }
