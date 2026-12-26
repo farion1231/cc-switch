@@ -334,6 +334,78 @@ describe("SessionManagerPage", () => {
     );
   });
 
+  it("persists favorites without opening the session", async () => {
+    const { unmount } = renderPage();
+    const star = await screen.findByRole("button", {
+      name: "收藏「Alpha Session」",
+    });
+    expect(star).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(star);
+    expect(star).toHaveAttribute("aria-pressed", "true");
+    expect(star.querySelector("svg")).toHaveClass(
+      "fill-current",
+      "text-red-500",
+    );
+    expect(screen.getByRole("button", { name: "Alpha Session" })).toBeVisible();
+    unmount();
+
+    renderPage();
+    const saved = await screen.findByRole("button", {
+      name: "取消收藏「Alpha Session」",
+    });
+    fireEvent.click(saved);
+    expect(saved).toHaveAttribute("aria-pressed", "false");
+    expect(saved.querySelector("svg")).not.toHaveClass("fill-current");
+  });
+
+  it("shows all favorites across apps and keeps pinning and ordering exclusive to favorites", async () => {
+    const { unmount } = renderPage("all");
+    const click = (name: string) =>
+      fireEvent.click(screen.getByRole("button", { name }));
+    await screen.findByText("Alpha Session");
+    click("收藏「Alpha Session」");
+    click("收藏「Claude Session」");
+    expect(screen.queryByRole("spinbutton")).toBeNull();
+    await openAppMenu();
+    await userEvent.click(
+      await screen.findByRole("menuitemradio", { name: /Codex/ }),
+    );
+    click("按收藏");
+    const order = () =>
+      within(sessionList())
+        .getAllByText(/^(Alpha|Claude|Beta) Session$/)
+        .map((node) => node.textContent);
+    expect(order()).toEqual(["Claude Session", "Alpha Session"]);
+    const field = screen.getByRole("spinbutton", {
+      name: "「Alpha Session」的排序值",
+    });
+    field.focus();
+    fireEvent.change(field, { target: { value: "12" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(order()).toEqual(["Alpha Session", "Claude Session"]);
+    click("置顶「Claude Session」");
+    expect(order()).toEqual(["Claude Session", "Alpha Session"]);
+    unmount();
+    renderPage("codex");
+    await screen.findByText("Claude Session");
+    expect(order()).toEqual(["Claude Session", "Alpha Session"]);
+    click("取消置顶「Claude Session」");
+    expect(order()).toEqual(["Alpha Session", "Claude Session"]);
+    click("按时间");
+    expect(screen.queryByRole("spinbutton")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "置顶「Alpha Session」" }),
+    ).toBeNull();
+    expect(order()).toEqual(["Alpha Session", "Beta Session"]);
+    click("按收藏");
+    click("取消收藏「Alpha Session」");
+    expect(order()).toEqual(["Claude Session"]);
+    click("取消收藏「Claude Session」");
+    expect(screen.getByText("当前范围内没有收藏的会话")).toBeInTheDocument();
+    click("浏览会话");
+    expect(order()).toEqual(["Alpha Session", "Beta Session"]);
+  });
+
   it("collapses a project group and remembers it", async () => {
     renderPage("codex");
 
