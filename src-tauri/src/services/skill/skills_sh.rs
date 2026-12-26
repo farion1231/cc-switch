@@ -5,6 +5,10 @@ use super::*;
 impl SkillService {
     // ========== skills.sh 搜索 ==========
 
+    pub(super) fn skills_sh_repo_homepage(owner: &str, repo: &str) -> String {
+        format!("https://{GITHUB_HOST}/{owner}/{repo}")
+    }
+
     /// 搜索 skills.sh 公共目录
     pub async fn search_skills_sh(query: &str, limit: usize) -> Result<SkillsShSearchResult> {
         // 上游超过 200 会静默截断，这里统一钳制
@@ -51,7 +55,7 @@ impl SkillService {
                     repo_name: repo.clone(),
                     repo_branch: "main".to_string(),
                     installs: s.installs,
-                    readme_url: Some(format!("https://github.com/{}/{}", owner, repo)),
+                    readme_url: Some(Self::skills_sh_repo_homepage(&owner, &repo)),
                 })
             })
             .collect();

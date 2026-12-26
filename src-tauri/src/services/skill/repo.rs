@@ -326,7 +326,7 @@ impl SkillService {
         if let Some(platform) = self.platform_cache.lock_recover().get(host).copied() {
             return platform;
         }
-        match Self::probe_platform(host, token).await {
+        match self.probe_platform(host, token).await {
             Some(platform) => {
                 self.remember_platform(host, platform, epoch);
                 platform
@@ -346,8 +346,16 @@ impl SkillService {
 
     /// 向主机要 `/api/v1/version`：Gitea / Forgejo 不登录就返回 `{"version": "…"}`，
     /// GitLab 没有这个地址（404，或跳去登录页）。`None` 表示这次没探明。
-    pub(super) async fn probe_platform(host: &str, token: Option<&str>) -> Option<RepoPlatform> {
+    pub(super) async fn probe_platform(
+        &self,
+        host: &str,
+        token: Option<&str>,
+    ) -> Option<RepoPlatform> {
         let url = format!("https://{host}/api/v1/version");
+        #[cfg(test)]
+        if let Some(responses) = &self.submodule_http_fixture {
+            return Self::classify_platform_probe(200, responses.get(&url)?, token.is_some());
+        }
         let mut request = Self::http_client(token.is_some())
             .inspect_err(|e| log::warn!("探测 {host} 的平台失败，按 GitLab 处理: {e}"))
             .ok()?

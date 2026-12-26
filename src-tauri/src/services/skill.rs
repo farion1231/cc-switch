@@ -28,6 +28,8 @@ mod discovery;
 mod download;
 mod repo;
 mod skills_sh;
+mod submodule_config;
+mod submodules;
 mod sync;
 mod update;
 mod zip_install;
@@ -110,6 +112,18 @@ pub struct DiscoverableSkill {
     /// 分支名称
     #[serde(rename = "repoBranch")]
     pub repo_branch: String,
+}
+
+impl DiscoverableSkill {
+    fn catalog(&self) -> SkillRepo {
+        SkillRepo {
+            host: self.repo_host.clone(),
+            owner: self.repo_owner.clone(),
+            name: self.repo_name.clone(),
+            branch: self.repo_branch.clone(),
+            enabled: true,
+        }
+    }
 }
 
 /// 仓库配置
@@ -622,6 +636,8 @@ pub(super) struct CachedRepoDiscovery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) commit_sha: Option<String>,
     pub(super) resolved_branch: String,
+    #[serde(default)]
+    pub(super) submodule_hosts: HashSet<String>,
     pub(super) skills: Vec<DiscoverableSkill>,
 }
 
@@ -637,6 +653,8 @@ pub(super) struct ProbedGitRef {
 pub struct SkillService {
     #[cfg(test)]
     repo_fixture: Option<PathBuf>,
+    #[cfg(test)]
+    submodule_http_fixture: Option<Arc<HashMap<String, Vec<u8>>>>,
     /// 发现结果按仓库缓存，只存读成功的仓库；跨重启持久化在本地缓存文件，
     /// 手动刷新时先比对远端分支 commit SHA，未变化直接跳过归档下载。
     discovery_cache: Mutex<HashMap<RepoCacheKey, CachedRepoDiscovery>>,
@@ -672,7 +690,99 @@ const MAX_DISCOVERY_METADATA_BYTES: usize = 8 * 1024 * 1024;
 /// 本地发现缓存文件名（仅存本机，不进数据库和云同步）
 const DISCOVERY_CACHE_FILENAME: &str = "skill-discovery-cache.json";
 /// 扫描语义变化时使旧 SHA 缓存失效，避免沿用曾漏掉符号链接的技能列表。
-const DISCOVERY_SCAN_VERSION: u32 = 1;
+pub(crate) const DISCOVERY_SCAN_VERSION: u32 = 2;
+
+/// A catalog and a child pinned to an older commit can share a repository.
+#[derive(PartialEq, Eq)]
+struct DocumentSource {
+    repository: String,
+    path: String,
+    pinned: bool,
+}
+
+impl DocumentSource {
+    fn same_repository(&self, other: &Self) -> bool {
+        self.repository == other.repository && self.pinned == other.pinned
+    }
+}
+
+/// The repository and revision suffix of a forge document URL.
+struct RepoDocPath<'a> {
+    repository: &'a str,
+    ref_and_path: &'a str,
+    allows_pinned_document: bool,
+}
+
+impl<'a> RepoDocPath<'a> {
+    fn parse(
+        platform: Option<RepoPlatform>,
+        path: &'a str,
+        accepts: impl Fn(&Self) -> bool,
+    ) -> Option<Self> {
+        // GitHub and Gitea place the marker immediately after the owner and repository.
+        let route = path.trim_start_matches('/').splitn(3, '/').nth(2)?;
+        let repository = path.strip_suffix(route)?.strip_suffix('/')?;
+        let anchored = [
+            ("blob/", true),
+            ("tree/", false),
+            ("src/branch/", false),
+            ("src/commit/", true),
+        ]
+        .into_iter()
+        .find_map(|(marker, allows_pinned_document)| {
+            Some(Self {
+                repository,
+                ref_and_path: route.strip_prefix(marker)?,
+                allows_pinned_document,
+            })
+        });
+
+        // A Gitea file path can contain GitLab's dash separator. Use the detected
+        // forge when available. Otherwise prefer a recognized Gitea route.
+        if matches!(platform, Some(RepoPlatform::GitHub | RepoPlatform::Gitea)) {
+            return anchored.filter(accepts);
+        }
+
+        // For GitLab, the first dash separator delimits the full namespace.
+        let dashed = [("/-/blob/", true), ("/-/tree/", false)]
+            .into_iter()
+            .filter_map(|(marker, allows_pinned_document)| {
+                let (repository, ref_and_path) = path.split_once(marker)?;
+                Some(Self {
+                    repository,
+                    ref_and_path,
+                    allows_pinned_document,
+                })
+            })
+            .min_by_key(|doc| doc.repository.len());
+        if platform == Some(RepoPlatform::GitLab) {
+            return dashed.or(anchored).filter(accepts);
+        }
+        // A failed probe can leave the host unknown even after a GitLab download.
+        // Do not let a namespace like src/commit/tools mask a pinned document.
+        let prefer_gitea = route.starts_with("src/")
+            && (anchored.as_ref().and_then(Self::pinned_revision).is_some()
+                || dashed.as_ref().and_then(Self::pinned_revision).is_none());
+        let candidates = if prefer_gitea {
+            [anchored, dashed]
+        } else {
+            [dashed, anchored]
+        };
+        candidates.into_iter().flatten().find(accepts)
+    }
+
+    fn pinned_revision(&self) -> Option<&str> {
+        let (revision, path) = self.ref_and_path.split_once('/')?;
+        (self.allows_pinned_document
+            && SkillService::valid_git_object_id(revision)
+            && path.rsplit('/').next() == Some("SKILL.md"))
+        .then_some(revision)
+    }
+
+    fn repository_url(&self, url: &url::Url) -> String {
+        format!("{}{}", url.origin().ascii_serialization(), self.repository)
+    }
+}
 
 impl Default for SkillService {
     fn default() -> Self {
@@ -685,6 +795,8 @@ impl SkillService {
         Self {
             #[cfg(test)]
             repo_fixture: None,
+            #[cfg(test)]
+            submodule_http_fixture: None,
             discovery_cache: Mutex::new(HashMap::new()),
             discovery_disk_lock: Mutex::new(()),
             discovery_cache_loaded: AtomicBool::new(false),
@@ -720,38 +832,67 @@ impl SkillService {
         })
     }
 
-    /// 从旧 readme_url 中提取仓库内文档路径，兼容 GitHub 的 `blob` / `tree`、
-    /// GitLab 的 `-/blob`、Gitea 的 `src/branch`
-    fn extract_doc_path_from_url(url: &str) -> Option<String> {
-        let (_, path) = Self::doc_url_ref_and_path(url)?.split_once('/')?;
-        if path.is_empty() {
-            return None;
+    fn doc_platform(&self, url: &url::Url) -> Option<RepoPlatform> {
+        let authority = &url[url::Position::BeforeHost..url::Position::AfterPort];
+        match authority {
+            GITHUB_HOST => Some(RepoPlatform::GitHub),
+            "gitlab.com" => Some(RepoPlatform::GitLab),
+            host => self.platform_cache.lock_recover().get(host).copied(),
         }
-        Some(path.to_string())
     }
 
-    /// 文档链接里平台标记之后的部分：`<分支>/<仓库内路径>`。
-    fn doc_url_ref_and_path(url: &str) -> Option<&str> {
-        // GitLab 的地址是 `…/-/blob/…`，先认它：分组可以嵌套、分组名本身可以叫
-        // blob / tree，只有 `/-/` 能说明项目路径到哪里结束。
-        for marker in ["/-/blob/", "/-/tree/"] {
-            if let Some((_, tail)) = url.split_once(marker) {
-                return Some(tail);
-            }
+    fn https_doc_path<'a>(
+        &self,
+        url: &'a url::Url,
+        accepts: impl Fn(&RepoDocPath<'a>) -> bool,
+    ) -> Option<RepoDocPath<'a>> {
+        if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+            return None;
         }
-        // GitHub 与 Gitea 的仓库固定是 `主机/owner/repo` 三段，标记紧跟其后。按位置认，
-        // 不在整条地址里搜：仓库可以叫 `tree`，仓库里也可以有 `blob/`、`src/branch/` 目录。
-        let anchored = url.split_once("://").and_then(|(_, rest)| {
-            let after_repo = rest.splitn(4, '/').nth(3)?;
-            ["src/branch/", "blob/", "tree/"]
-                .into_iter()
-                .find_map(|marker| after_repo.strip_prefix(marker))
+        RepoDocPath::parse(self.doc_platform(url), url.path(), accepts)
+    }
+
+    /// 从旧 readme_url 中提取仓库内文档路径，兼容 GitHub 的 `blob` / `tree`、
+    /// GitLab 的 `-/blob`、Gitea 的 `src/branch`
+    fn extract_doc_path_from_url(&self, url: &str) -> Option<String> {
+        let canonical = url.split_once("://").and_then(|(_, rest)| {
+            let parsed = url::Url::parse(url).ok()?;
+            // Keep the spelling of stored paths, including unescaped spaces.
+            RepoDocPath::parse(self.doc_platform(&parsed), &rest[rest.find('/')?..], |_| {
+                true
+            })
+            .map(|doc| doc.ref_and_path)
         });
-        // 都对不上的旧地址（比如不带 `/-/` 的老式 GitLab 链接）沿用原来的搜法
-        anchored.or_else(|| {
+        // Older installations can have unanchored GitLab links without the dash separator.
+        let ref_and_path = canonical.or_else(|| {
             ["/blob/", "/tree/"]
                 .into_iter()
                 .find_map(|marker| url.split_once(marker).map(|(_, tail)| tail))
+        })?;
+        let (_, path) = ref_and_path.split_once('/')?;
+        (!path.is_empty()).then(|| path.to_string())
+    }
+
+    /// Keep the child document identity stable when the catalog advances its pin.
+    fn document_source(&self, link: &str, catalog: &SkillRepo) -> Option<DocumentSource> {
+        let url = url::Url::parse(link).ok()?;
+        let doc = self.https_doc_path(&url, |_| true)?;
+        let mut repository = doc.repository_url(&url);
+        if url.host_str() == Some(GITHUB_HOST) && url.port().is_none() {
+            repository.make_ascii_lowercase();
+        }
+        // A valid catalog branch can start with a full object ID followed by a slash.
+        let pinned = doc.pinned_revision().is_some()
+            && !(doc
+                .ref_and_path
+                .strip_prefix(&catalog.branch)
+                .is_some_and(|rest| rest.starts_with('/'))
+                && url[url::Position::BeforeHost..url::Position::AfterPort] == catalog.host
+                && doc.repository == format!("/{}/{}", catalog.owner, catalog.name));
+        Some(DocumentSource {
+            repository,
+            path: self.extract_doc_path_from_url(link)?,
+            pinned,
         })
     }
 
@@ -928,8 +1069,10 @@ impl SkillService {
     /// The caller must hold [`skill_state_write_guard`] because this can update the
     /// database and materialized app directory.
     fn reuse_existing_install(
+        &self,
         db: &Arc<Database>,
         skill: &DiscoverableSkill,
+        requested_source: Option<&DocumentSource>,
         install_name: &str,
         current_app: &AppType,
     ) -> Result<Option<InstalledSkill>> {
@@ -942,7 +1085,26 @@ impl SkillService {
             let same_repo = existing.repo_owner.as_deref() == Some(&skill.repo_owner)
                 && existing.repo_name.as_deref() == Some(&skill.repo_name)
                 && existing.repo_host.as_deref().unwrap_or(GITHUB_HOST) == skill.repo_host;
-            if same_repo {
+            let installed_source = existing.readme_url.as_deref().and_then(|url| {
+                let mut catalog = skill.catalog();
+                catalog.branch = existing
+                    .repo_branch
+                    .clone()
+                    .unwrap_or_else(|| "main".into());
+                self.document_source(url, &catalog)
+            });
+            // A concurrent install can claim the same directory while we download.
+            // The parent and its child can have the same install name.
+            let same_source = match (requested_source, installed_source.as_ref()) {
+                (Some(requested), Some(installed)) if requested.pinned || installed.pinned => {
+                    requested == installed
+                }
+                (None, _) => {
+                    existing.id == skill.key || existing.name.eq_ignore_ascii_case(&skill.name)
+                }
+                _ => true,
+            };
+            if same_repo && same_source {
                 let mut updated = existing.clone();
                 updated.apps.set_enabled_for(current_app, true);
                 db.save_skill(&updated)?;
@@ -1013,42 +1175,50 @@ impl SkillService {
                 ))
             })?;
 
-        // Fast path for an existing installation. The write guard makes the DB
-        // row and app projection indivisible from a concurrent cloud snapshot.
-        {
-            let _state_guard = skill_state_write_guard();
-            if let Some(existing) =
-                Self::reuse_existing_install(db, skill, &install_name, current_app)?
-            {
-                return Ok(existing);
-            }
-        }
+        let mut repo = skill.catalog();
+        let selected_source = |catalog: &SkillRepo| {
+            skill
+                .readme_url
+                .as_deref()
+                .and_then(|url| self.document_source(url, catalog))
+        };
+        let mut selected = selected_source(&repo);
 
         let dest = ssot_dir.join(&install_name);
+        // Inspect the row and directory under one lock. A competing install
+        // must not make a search result skip its source lookup.
+        let needs_download = {
+            let _state_guard = skill_state_write_guard();
+            if let Some(existing) = self.reuse_existing_install(
+                db,
+                skill,
+                selected.as_ref(),
+                &install_name,
+                current_app,
+            )? {
+                return Ok(existing);
+            }
+            !dest.exists()
+        };
 
-        let mut repo_branch = skill.repo_branch.clone();
         // 真实解析出的源目录推导的文档路径（仅本次真正下载解析时可得）
         let mut resolved_doc_path: Option<String> = None;
+        let resolved_submodule_doc_url;
         let mut downloaded_source: Option<(tempfile::TempDir, PathBuf)> = None;
 
         // 如果已存在则跳过下载
-        if !dest.exists() {
-            let repo = SkillRepo {
-                host: skill.repo_host.clone(),
-                owner: skill.repo_owner.clone(),
-                name: skill.repo_name.clone(),
-                branch: skill.repo_branch.clone(),
-                enabled: true,
-            };
-
+        if needs_download {
             // 下载仓库
-            let (temp_guard, used_branch) = self.download_repo_bounded(&repo).await?;
+            let (temp_guard, used_branch, mounts) = self.download_repo_bounded(&repo).await?;
+            // Download can identify a cold GitLab host whose namespace looks
+            // like a Gitea route. Use that result for both document identities.
+            selected = selected_source(&repo).or(selected);
             let temp_dir = temp_guard.path();
-            repo_branch = used_branch;
+            repo.branch = used_branch;
 
             // 复制到 SSOT
             let source =
-                Self::resolve_skill_source_dir(temp_dir, &skill.directory).ok_or_else(|| {
+                Self::resolve_discoverable_skill_source_dir(temp_dir, skill).ok_or_else(|| {
                     let missing = temp_dir.join(&source_rel).display().to_string();
                     anyhow!(format_skill_error(
                         "SKILL_DIR_NOT_FOUND",
@@ -1078,22 +1248,26 @@ impl SkillService {
             // 用真实解析出的源目录推导文档路径——skills.sh 的 directory 只是
             // skillId（末级目录名），嵌套目录场景直接拼接会丢路径、链接 404（#6111）
             resolved_doc_path = Self::doc_path_for_source(&canonical_temp, &canonical_source);
+            resolved_submodule_doc_url = Self::submodule_doc_url(&source, &mounts);
 
             downloaded_source = Some((temp_guard, canonical_source));
 
             // 使用实际下载成功的分支，避免 readme_url / repo_branch 与真实分支不一致。
-            if repo_branch != skill.repo_branch {
+            if repo.branch != skill.repo_branch {
                 log::info!(
                     "Skill {}/{} 分支自动回退: {} -> {}",
                     skill.repo_owner,
                     skill.repo_name,
                     skill.repo_branch,
-                    repo_branch
+                    repo.branch
                 );
             }
+        } else {
+            resolved_submodule_doc_url =
+                self.pinned_discovery_doc_url(&repo, skill.readme_url.as_deref());
         }
 
-        let doc_path = Self::choose_doc_path(
+        let doc_path = self.choose_doc_path(
             resolved_doc_path,
             skill.readme_url.as_deref(),
             &skill.directory,
@@ -1101,20 +1275,51 @@ impl SkillService {
 
         // 目标目录已存在时上面没下载，这个主机可能还没探测过（重启后界面先显示
         // 上次的发现结果），所以平台要参考发现时给出的链接。
-        let readme_url = Self::build_skill_doc_url(
-            self.platform_for_doc_url(skill),
-            &skill.repo_host,
-            &skill.repo_owner,
-            &skill.repo_name,
-            &repo_branch,
-            &doc_path,
-        );
+        let readme_url = resolved_submodule_doc_url.or_else(|| {
+            Self::build_skill_doc_url(
+                self.platform_for_doc_url(skill),
+                &skill.repo_host,
+                &skill.repo_owner,
+                &skill.repo_name,
+                &repo.branch,
+                &doc_path,
+            )
+        });
+
+        // Search results only carry a homepage. A discovered document must
+        // still occupy its catalog path even if the branch has changed.
+        let actual = downloaded_source
+            .as_ref()
+            .and_then(|_| self.document_source(readme_url.as_deref()?, &repo));
+        if let (Some(_), Some(selected)) = (&downloaded_source, selected.as_ref()) {
+            let expected_path = if Self::is_repo_root_skill(skill) {
+                "SKILL.md".to_string()
+            } else {
+                format!("{}/SKILL.md", skill.directory)
+            };
+            let matches = doc_path == expected_path
+                && actual.as_ref().is_some_and(|actual| {
+                    actual.same_repository(selected) && (!selected.pinned || actual == selected)
+                });
+            if !matches {
+                return Err(anyhow!(format_skill_error(
+                    "SKILL_DIR_NOT_FOUND",
+                    &[("path", &skill.directory)],
+                    Some("checkRepoUrl"),
+                )));
+            }
+        }
 
         // Re-check after the network download: another install/uninstall may have
         // completed while the lock was intentionally released around `.await`.
         let _state_guard = skill_state_write_guard();
-        if let Some(existing) = Self::reuse_existing_install(db, skill, &install_name, current_app)?
-        {
+        if let Some(existing) = self.reuse_existing_install(
+            db,
+            skill,
+            actual.as_ref().or(selected.as_ref()),
+            &install_name,
+            current_app,
+        )? {
             return Ok(existing);
         }
 
@@ -1146,7 +1351,7 @@ impl SkillService {
             repo_host: Some(skill.repo_host.clone()),
             repo_owner: Some(skill.repo_owner.clone()),
             repo_name: Some(skill.repo_name.clone()),
-            repo_branch: Some(repo_branch),
+            repo_branch: Some(repo.branch),
             readme_url,
             apps: SkillApps::only(current_app),
             installed_at: chrono::Utc::now().timestamp(),
