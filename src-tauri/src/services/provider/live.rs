@@ -53,6 +53,7 @@ pub(crate) fn provider_exists_in_live_config(
         | AppType::Codex
         | AppType::Gemini
         | AppType::GrokBuild
+        | AppType::Muse
         | AppType::Agy => Ok(false),
     }
 }
@@ -84,6 +85,7 @@ pub(crate) fn remove_provider_from_live(
         | AppType::Agy
         | AppType::Omp
         | AppType::Qoder
+        | AppType::Muse
         | AppType::Copilot => Err(AppError::Message(format!(
             "App {} does not support remove from live config",
             app_type.as_str()
@@ -365,6 +367,7 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
         | AppType::Codebuddy
         | AppType::ZCode
         | AppType::Qoder
+        | AppType::Muse
         | AppType::ClaudeDesktop => false,
     }
 }
@@ -450,7 +453,8 @@ pub(crate) fn remove_common_config_from_settings(
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
-        | AppType::Qoder => Ok(settings.clone()),
+        | AppType::Qoder
+        | AppType::Muse => Ok(settings.clone()),
     }
 }
 
@@ -492,6 +496,11 @@ pub(crate) fn write_live_for_state(
     if matches!(app_type, AppType::Agy) {
         // Antigravity 同理：只替换 config.json 的网关块，不换登录。
         super::agy_direct::reapply(db, Some(provider), provider)?;
+        return Ok(());
+    }
+    if matches!(app_type, AppType::Muse) {
+        // Muse Code 同理：只替换供应商拥有的成员。
+        super::muse_direct::reapply(db, provider)?;
         return Ok(());
     }
     if matches!(app_type, AppType::Copilot) {
@@ -793,6 +802,13 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
         }
         AppType::Mcode => {
             crate::mcode_config::set_provider(&provider.id, provider.settings_config.clone())?
+        }
+        AppType::Muse => {
+            return Err(AppError::localized(
+                "muse.live.requires_engine",
+                "Muse Code 配置只能经关键字段写入流程写入",
+                "Muse Code configuration must be written through the key-field write flow",
+            ));
         }
         AppType::ZCode => {
             use crate::provider::ZCodeProviderConfig;
@@ -1250,6 +1266,7 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
             "Oh My Pi providers are read from Oh My Pi's native models file".to_string(),
         )),
         AppType::Copilot => crate::copilot_config::read_live_settings(),
+        AppType::Muse => crate::muse_config::read_live_settings(),
     }
 }
 
@@ -1383,6 +1400,14 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
             }
             live
         }
+        AppType::Muse => {
+            // 还没配置过任何端点或模型（刚装好的 Muse）没什么可导入，不报错。
+            let live = crate::muse_config::read_live_settings()?;
+            if !crate::muse_config::has_managed_content(&live) {
+                return Ok(false);
+            }
+            live
+        }
         // OpenCode, OpenClaw and Hermes use additive mode and are handled by early return above
         // (Copilot is additive too, but its official login card is imported above).
         AppType::OpenCode
@@ -1438,6 +1463,13 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         } else if matches!(app_type, AppType::Copilot) {
             // 从 live 导入的一定是 Copilot 自己的登录。
             "official"
+        } else if matches!(app_type, AppType::Muse) {
+            // 没有自定义端点的是 Muse 自己的登录（Meta 账号或 `muse auth`）。
+            if provider.settings_config.get("endpoint_transport").is_some() {
+                "custom"
+            } else {
+                "official"
+            }
         } else {
             "custom"
         }

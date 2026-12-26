@@ -954,6 +954,8 @@ export const extractProviderBaseUrl = (
     object.baseUrl ||
     object.base_url ||
     object.options?.baseURL ||
+    // Muse Code settings.json: endpoint_transport.base_url
+    object.endpoint_transport?.base_url ||
     // WorkBuddy models.json: full endpoint URL shared by the provider's models
     object.url ||
     (Array.isArray(object.models)

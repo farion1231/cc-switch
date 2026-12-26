@@ -163,6 +163,7 @@ import {
   type AgyGatewayFieldsActions,
 } from "./AgyGatewayFields";
 import { McodeProviderForm } from "./McodeProviderForm";
+import { MuseProviderForm } from "./MuseProviderForm";
 import { WorkBuddyProviderForm } from "./WorkBuddyProviderForm";
 import { CodebuddyProviderForm } from "./CodebuddyProviderForm";
 import { PiProviderForm } from "./PiProviderForm";
@@ -441,6 +442,7 @@ function CodexConfigEditorWithName({
 
 export function ProviderForm(props: ProviderFormProps) {
   if (props.appId === "kimi") return <KimiProviderForm {...props} />;
+  if (props.appId === "muse") return <MuseProviderForm {...props} />;
   if (props.appId === "qoder") return <QoderProviderForm {...props} />;
   if (props.appId === "copilot") return <CopilotProviderForm {...props} />;
   if (props.appId === "mcode" || props.appId === "dsh")

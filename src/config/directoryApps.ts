@@ -142,6 +142,13 @@ export const DIRECTORY_APPS = [
     placeholderKey: "settings.browsePlaceholderQoder",
     syncsLive: false,
   },
+  {
+    app: "muse",
+    field: "museConfigDir",
+    defaultFolder: ".config/muse",
+    placeholderKey: "settings.browsePlaceholderMuse",
+    syncsLive: true,
+  },
 ] as const satisfies readonly {
   app: AppId;
   field: keyof Settings;

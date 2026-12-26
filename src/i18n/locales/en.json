@@ -357,6 +357,7 @@
     "codexRestartRequired": "Switched successfully. Restart the client to apply changes.",
     "geminiRestartRequired": "Switched successfully. Restart Gemini CLI to apply changes.",
     "grokBuildRestartRequired": "Switched successfully. Restart Grok Build to apply changes.",
+    "museRestartRequired": "Switched. Restart Muse Code to apply",
     "claudeDesktopRestartRequired": "Switched successfully. Restart Claude Desktop to apply changes.",
     "addToConfigSuccess": "Added to config",
     "removeFromConfigSuccess": "Removed from config",
@@ -1005,6 +1006,7 @@
     "browsePlaceholderCodebuddy": "e.g., /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "e.g., /home/<your-username>/.zcode",
     "browsePlaceholderQoder": "e.g., /home/<your-username>/.qoder",
+    "browsePlaceholderMuse": "e.g., /home/<your-username>/.config/muse",
     "browseDirectory": "Browse Directory",
     "resetDefault": "Reset to default directory (takes effect after saving)",
     "checkForUpdates": "Check for Updates",
@@ -2290,7 +2292,8 @@
       "github": "Sign in with a GitHub account",
       "xai": "Sign in with an xAI account",
       "google": "Sign in with a Google account",
-      "qoder": "Sign in with a Qoder account"
+      "qoder": "Sign in with a Qoder account",
+      "meta": "Sign in with a Meta account"
     },
     "versionCount": "{{domain}} · {{n}} versions",
     "matchedVersion": "Matches {{name}}",
@@ -3940,6 +3943,7 @@
     "dshDesktopHelp": "DeepSeek Harness Desktop updates itself (along with its bundled dsh CLI) and can't be installed or uninstalled here. It shares configuration, MCP, Skills, and prompts under ~/.dsh with DeepSeek Harness CLI, and shares the same DeepSeek Harness entry in the sidebar, which the switch on the DeepSeek Harness row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
     "opencodeDesktopHelp": "OpenCode Desktop updates itself (along with its bundled opencode-cli) and can't be installed or uninstalled here. It shares configuration, MCP, Skills, and prompts under ~/.config/opencode with OpenCode CLI, and shares the same OpenCode entry in the sidebar, which the switch on the OpenCode row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
     "zcodeHelp": "ZCode is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.zcode/v2/provider_config.json).",
+    "museHelp": "Muse Code is installed by Meta's launcher and updates itself, so it can't be installed or upgraded here. CC Switch connects to it through its config file (~/.config/muse/settings.json).",
     "desktopUnsupported": "Not supported on this system",
     "desktopConnected": "Connected",
     "desktopNotConnected": "Not connected",
@@ -5258,5 +5262,13 @@
       "removeHint": "Qoder can sign in to one account at a time. Add another official card to switch",
       "statusLoading": "Loading accounts…"
     }
+  },
+  "muse": {
+    "baseUrlHint": "Must support the Responses API. Muse Code sends requests straight to it.",
+    "model": "Model",
+    "modelHint": "Optional. Sets the model in settings.json. Leave empty to keep Muse's default.",
+    "configJson": "Config file (settings.json)",
+    "configJsonHelp": "What settings.json looks like after switching to this card. Muse Code reads this file.",
+    "keyFieldsHint": "provider, model, model_catalog and endpoint_transport belong to this card. Everything else is a global Muse Code setting: saving it applies to every provider."
   }
 }

@@ -97,6 +97,8 @@ pub struct VisibleApps {
     pub zcode: bool,
     #[serde(default = "default_true")]
     pub qoder: bool,
+    #[serde(default = "default_true")]
+    pub muse: bool,
 }
 
 impl Default for VisibleApps {
@@ -121,6 +123,7 @@ impl Default for VisibleApps {
             codebuddy: true,
             zcode: true,
             qoder: true,
+            muse: true,
         }
     }
 }
@@ -148,6 +151,7 @@ impl VisibleApps {
             AppType::Codebuddy => self.codebuddy,
             AppType::ZCode => self.zcode,
             AppType::Qoder => self.qoder,
+            AppType::Muse => self.muse,
         }
     }
 }
@@ -753,6 +757,9 @@ pub struct AppSettings {
     /// 覆盖 Qoder CLI（国内版）配置目录（可选）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qoder_cn_config_dir: Option<String>,
+    /// Muse Code 配置目录（相当于 `~/.config/muse`，优先于 `XDG_CONFIG_HOME`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muse_config_dir: Option<String>,
 
     // ===== 当前供应商 ID（设备级）=====
     /// 当前 Claude 供应商 ID（本地存储，优先于数据库 is_current）
@@ -788,6 +795,9 @@ pub struct AppSettings {
     /// 当前 ZCode 供应商 ID（本地存储，保持结构一致）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_zcode: Option<String>,
+    /// 当前 Muse Code 供应商 ID（本地存储，优先于数据库 is_current）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_provider_muse: Option<String>,
 
     // ===== 本地路由（设备级）=====
     /// 写给客户端的代理主机（IP 或主机名），空/未设时按监听地址推（`0.0.0.0` → `127.0.0.1`）。
@@ -930,6 +940,7 @@ impl Default for AppSettings {
             zcode_config_dir: None,
             qoder_config_dir: None,
             qoder_cn_config_dir: None,
+            muse_config_dir: None,
             current_provider_claude: None,
             current_provider_claude_desktop: None,
             current_provider_codex: None,
@@ -941,6 +952,7 @@ impl Default for AppSettings {
             current_provider_agy: None,
             current_provider_copilot: None,
             current_provider_zcode: None,
+            current_provider_muse: None,
             proxy_client_host: None,
             skill_sync_method: SyncMethod::default(),
             skill_storage_location: SkillStorageLocation::default(),
@@ -995,6 +1007,7 @@ impl AppSettings {
             &mut self.zcode_config_dir,
             &mut self.qoder_config_dir,
             &mut self.qoder_cn_config_dir,
+            &mut self.muse_config_dir,
         ] {
             *dir = dir
                 .as_deref()
@@ -1311,6 +1324,7 @@ fn keep_current_providers(target: &mut AppSettings, latest: &AppSettings) {
     target.current_provider_agy = latest.current_provider_agy.clone();
     target.current_provider_copilot = latest.current_provider_copilot.clone();
     target.current_provider_zcode = latest.current_provider_zcode.clone();
+    target.current_provider_muse = latest.current_provider_muse.clone();
 }
 
 fn update_settings_inner(
@@ -1599,6 +1613,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
             QoderEdition::Global => &settings.qoder_config_dir,
             QoderEdition::Cn => &settings.qoder_cn_config_dir,
         },
+        AppType::Muse => &settings.muse_config_dir,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1693,6 +1708,7 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         AppType::Agy => settings.current_provider_agy.clone(),
         AppType::Copilot => settings.current_provider_copilot.clone(),
         AppType::ZCode => settings.current_provider_zcode.clone(),
+        AppType::Muse => settings.current_provider_muse.clone(),
         AppType::Pi
         | AppType::Mcode
         | AppType::Kimi
@@ -1722,6 +1738,7 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         AppType::Agy => settings.current_provider_agy = id_owned.clone(),
         AppType::Copilot => settings.current_provider_copilot = id_owned.clone(),
         AppType::ZCode => settings.current_provider_zcode = id_owned.clone(),
+        AppType::Muse => settings.current_provider_muse = id_owned.clone(),
         AppType::Pi
         | AppType::Mcode
         | AppType::Kimi
@@ -1925,6 +1942,7 @@ mod tests {
             zcode_config_dir: Some("/custom/zcode".into()),
             qoder_config_dir: Some("/custom/qoder".into()),
             qoder_cn_config_dir: Some("/custom/qoder-cn".into()),
+            muse_config_dir: Some("/custom/muse".into()),
             current_provider_claude: Some("local-provider".into()),
             webdav_sync: Some(WebDavSyncSettings::default()),
             s3_sync: Some(S3SyncSettings::default()),
@@ -1961,6 +1979,7 @@ mod tests {
             (AppType::Codebuddy, "codebuddy"),
             (AppType::ZCode, "zcode"),
             (AppType::Qoder, "qoder"),
+            (AppType::Muse, "muse"),
         ] {
             poison();
             assert_eq!(
@@ -2063,6 +2082,7 @@ mod tests {
             "zcodeConfigDir",
             "qoderConfigDir",
             "qoderCnConfigDir",
+            "museConfigDir",
         ];
         for key in keys {
             let mut padded: AppSettings =

@@ -84,6 +84,7 @@ describe("useDirectorySettings", () => {
       if (app === "codebuddy") return "/remote/codebuddy";
       if (app === "zcode") return "/remote/zcode";
       if (app === "qoder") return "/remote/qoder";
+      if (app === "muse") return "/remote/muse";
       return "/remote/hermes";
     });
     selectConfigDirectoryMock.mockReset();
@@ -120,6 +121,7 @@ describe("useDirectorySettings", () => {
       codebuddy: "/remote/codebuddy",
       zcode: "/remote/zcode",
       qoder: "/remote/qoder",
+      muse: "/remote/muse",
     });
   });
 
@@ -143,6 +145,7 @@ describe("useDirectorySettings", () => {
     ["codebuddy", "codebuddyConfigDir"],
     ["zcode", "zcodeConfigDir"],
     ["qoder", "qoderCnConfigDir"],
+    ["muse", "museConfigDir"],
   ] as const)(
     "syncs the %s display when form drafts are discarded",
     async (app, field) => {

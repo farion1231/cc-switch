@@ -169,5 +169,14 @@
     "stack": false,
     "desktopApp": false,
     "restartToApply": false
+  },
+  {
+    "id": "muse",
+    "additive": false,
+    "localProxy": false,
+    "routeMode": false,
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": true
   }
 ]

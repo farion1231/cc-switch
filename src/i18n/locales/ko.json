@@ -357,6 +357,7 @@
     "codexRestartRequired": "성공적으로 전환되었습니다. 변경 사항을 적용하려면 클라이언트를 다시 시작하세요.",
     "geminiRestartRequired": "성공적으로 전환되었습니다. 변경 사항을 적용하려면 Gemini CLI를 다시 시작하세요.",
     "grokBuildRestartRequired": "성공적으로 전환되었습니다. 변경 사항을 적용하려면 Grok Build를 다시 시작하세요.",
+    "museRestartRequired": "전환했습니다. 적용하려면 Muse Code를 다시 시작하세요",
     "claudeDesktopRestartRequired": "성공적으로 전환되었습니다. 변경 사항을 적용하려면 Claude Desktop을 다시 시작하세요.",
     "addToConfigSuccess": "설정에 추가됨",
     "removeFromConfigSuccess": "설정에서 제거됨",
@@ -1005,6 +1006,7 @@
     "browsePlaceholderCodebuddy": "예: /home/<사용자 이름>/.codebuddy",
     "browsePlaceholderZcode": "예: /home/<사용자 이름>/.zcode",
     "browsePlaceholderQoder": "예: /home/<사용자 이름>/.qoder",
+    "browsePlaceholderMuse": "예: /home/<사용자 이름>/.config/muse",
     "browseDirectory": "디렉터리 찾아보기",
     "resetDefault": "기본 디렉터리로 재설정(저장 후 적용)",
     "checkForUpdates": "업데이트 확인",
@@ -2290,7 +2292,8 @@
       "github": "GitHub 계정으로 로그인",
       "xai": "xAI 계정으로 로그인",
       "google": "Google 계정으로 로그인",
-      "qoder": "Qoder 계정으로 로그인"
+      "qoder": "Qoder 계정으로 로그인",
+      "meta": "Meta 계정으로 로그인"
     },
     "versionCount": "{{domain}} · {{n}}개 버전",
     "matchedVersion": "일치 항목: {{name}}",
@@ -3940,6 +3943,7 @@
     "dshDesktopHelp": "DeepSeek Harness 데스크톱 앱은 포함된 dsh CLI와 함께 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.dsh 아래의 구성, MCP, 스킬, 프롬프트 설정을 DeepSeek Harness CLI와 공유하며 사이드바의 DeepSeek Harness 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 DeepSeek Harness 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
     "opencodeDesktopHelp": "OpenCode 데스크톱 앱은 포함된 opencode-cli와 함께 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.config/opencode 아래의 구성, MCP, 스킬, 프롬프트 설정을 OpenCode CLI와 공유하며 사이드바의 OpenCode 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 OpenCode 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
     "zcodeHelp": "ZCode는 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없으며, 자체 업데이트 기능을 사용합니다. CC Switch는 설정 파일(~/.zcode/v2/provider_config.json)을 통해 ZCode와 연동됩니다.",
+    "museHelp": "Muse Code는 Meta의 런처로 설치되고 스스로 업데이트하므로 여기에서 설치하거나 업그레이드할 수 없습니다. CC Switch는 설정 파일(~/.config/muse/settings.json)을 통해 연동됩니다.",
     "desktopUnsupported": "이 시스템에서는 지원되지 않습니다",
     "desktopConnected": "연결됨",
     "desktopNotConnected": "연결되지 않음",
@@ -5258,5 +5262,13 @@
       "removeHint": "Qoder는 한 번에 한 계정만 로그인할 수 있습니다. 다른 공식 카드를 추가하면 전환됩니다",
       "statusLoading": "계정을 불러오는 중…"
     }
+  },
+  "muse": {
+    "baseUrlHint": "Responses API를 지원해야 합니다. Muse Code가 요청을 직접 보냅니다.",
+    "model": "모델",
+    "modelHint": "선택 사항. settings.json의 model을 설정합니다. 비워 두면 Muse의 기본 모델을 유지합니다.",
+    "configJson": "설정 파일(settings.json)",
+    "configJsonHelp": "이 카드로 전환한 뒤의 settings.json입니다. Muse Code가 이 파일을 읽습니다.",
+    "keyFieldsHint": "provider, model, model_catalog, endpoint_transport는 이 카드에 속합니다. 나머지는 Muse Code 전역 설정이며 저장하면 모든 공급자에 적용됩니다."
   }
 }
