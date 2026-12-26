@@ -134,6 +134,9 @@ pub async fn save_settings(
         merged.codex_proxy_without_official_login != existing.codex_proxy_without_official_login;
     let preserve_login_changed = merged.preserve_codex_official_auth_on_switch
         != existing.preserve_codex_official_auth_on_switch;
+    let safeguards_classifier_changed =
+        merged.safeguards_classifier != existing.safeguards_classifier;
+    let previous_safeguards_classifier = existing.safeguards_classifier.clone();
     let prev_qoder_edition = crate::qoder_config::edition_for(&existing);
     let next_qoder_edition = crate::qoder_config::edition_for(&merged);
     let qoder_edition_changed = next_qoder_edition != prev_qoder_edition;
@@ -194,6 +197,27 @@ pub async fn save_settings(
     // 关闭自动更新时立即释放内存里已下载的安装包字节，避免几十 MB 常驻进程。
     if auto_update_disabled {
         crate::app_update::discard_pending(&app);
+    }
+
+    // 分类器开关会影响代理路由里是否下发 `CLAUDE_CODE_AUTO_MODE_SERVER=0`：
+    // 立即按新设置重写 Claude 代理契约，失败时回滚设置。
+    if safeguards_classifier_changed {
+        if let Err(err) = crate::mode::controller::resync_route(
+            state.inner(),
+            &crate::app_config::AppType::Claude,
+        )
+        .await
+        {
+            log::warn!("安全检查分类器设置变更后重写 Claude 配置失败，回滚设置: {err}");
+            let mut rollback = crate::settings::get_settings();
+            rollback.safeguards_classifier = previous_safeguards_classifier;
+            if let Err(rollback_err) = crate::settings::update_settings(rollback) {
+                log::error!("回滚安全检查分类器设置失败: {rollback_err}");
+            }
+            return Err(format!(
+                "安全检查分类器设置未生效（Claude 配置重写失败） (The safety classifier setting did not take effect: rewriting the Claude config failed): {err}"
+            ));
+        }
     }
 
     // 立即重写，失败时回滚设置，免得界面显示已改好、客户端还是旧的。

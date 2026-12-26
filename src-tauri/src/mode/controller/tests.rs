@@ -29,7 +29,11 @@ fn stack_member(id: &str, env: Value) -> Provider {
 }
 
 /// Stack 模式下的契约独有字段：`route` 是默认那家，`others` 是其余发布模型的成员。
-fn stack_exclusive(route: &Provider, others: &[&Provider]) -> Map<String, Value> {
+fn stack_exclusive_with_classifier(
+    route: &Provider,
+    others: &[&Provider],
+    classifier_enabled: bool,
+) -> Map<String, Value> {
     let stack: Vec<StackModel> = std::iter::once(route)
         .chain(others.iter().copied())
         .flat_map(|provider| stack::claude_models(&provider.id, provider))
@@ -43,10 +47,20 @@ fn stack_exclusive(route: &Provider, others: &[&Provider]) -> Map<String, Value>
                 .collect()
         })
         .unwrap_or_default();
-    let (projection, contract) =
-        claude_contract(route, "http://127.0.0.1:15721", &stack, &roles, others);
+    let (projection, contract) = claude_contract(
+        route,
+        "http://127.0.0.1:15721",
+        &stack,
+        &roles,
+        others,
+        classifier_enabled,
+    );
     assert_eq!(contract.exclusive, projection.exclusive);
     projection.exclusive
+}
+
+fn stack_exclusive(route: &Provider, others: &[&Provider]) -> Map<String, Value> {
+    stack_exclusive_with_classifier(route, others, false)
 }
 
 #[test]
@@ -146,6 +160,67 @@ fn stack_turns_off_tool_search_when_any_member_does() {
 }
 
 #[test]
+fn classifier_suppresses_auto_mode_gateway_off_only_in_proxy_contract() {
+    let gateway = stack_member(
+        "gateway",
+        json!({
+            "ANTHROPIC_MODEL": "m-1",
+            "CLAUDE_CODE_AUTO_MODE_SERVER": "0"
+        }),
+    );
+    let direct = ClaudeProjection::of(&gateway.settings_config);
+    assert_env_str(&direct.exclusive, "CLAUDE_CODE_AUTO_MODE_SERVER", Some("0"));
+
+    let (without_classifier, _) = claude_contract(
+        &gateway,
+        "http://127.0.0.1:15721",
+        &[],
+        &BTreeMap::new(),
+        &[],
+        false,
+    );
+    assert_env_str(
+        &without_classifier.exclusive,
+        "CLAUDE_CODE_AUTO_MODE_SERVER",
+        Some("0"),
+    );
+
+    let (with_classifier, _) = claude_contract(
+        &gateway,
+        "http://127.0.0.1:15721",
+        &[],
+        &BTreeMap::new(),
+        &[],
+        true,
+    );
+    assert_env_str(
+        &with_classifier.exclusive,
+        "CLAUDE_CODE_AUTO_MODE_SERVER",
+        None,
+    );
+
+    // Stack 模式下其他成员要求关闭时，同样只在启用了分类器的代理契约里抑制。
+    let route = stack_member("kimi", json!({ "ANTHROPIC_MODEL": "kimi-k3" }));
+    let other = stack_member(
+        "atlas",
+        json!({
+            "ANTHROPIC_MODEL": "sonnet-5",
+            "CLAUDE_CODE_AUTO_MODE_SERVER": "0"
+        }),
+    );
+    assert_env_str(
+        &stack_exclusive_with_classifier(&route, &[&other], true),
+        "CLAUDE_CODE_AUTO_MODE_SERVER",
+        None,
+    );
+    assert_env_str(
+        &stack_exclusive_with_classifier(&route, &[&other], false),
+        "CLAUDE_CODE_AUTO_MODE_SERVER",
+        Some("0"),
+    );
+}
+
+#[test]
 fn route_mode_keeps_only_the_route_switches() {
     let route = stack_member(
         "eflow",
@@ -165,6 +240,7 @@ fn route_mode_keeps_only_the_route_switches() {
         &[],
         &BTreeMap::new(),
         &[&other],
+        false,
     );
     assert_env_str(&projection.exclusive, "ENABLE_TOOL_SEARCH", Some("true"));
     assert_env_str(
@@ -182,6 +258,7 @@ fn takeover(live: &Value, provider: &Provider) -> Value {
         &[],
         &BTreeMap::new(),
         &[],
+        false,
     );
     let mut doc = live.clone();
     direct_patch(None, &projection)

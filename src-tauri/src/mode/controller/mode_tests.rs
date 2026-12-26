@@ -4017,6 +4017,61 @@ async fn stack_role_bindings_reject_unpublished_models_and_apply_only_in_stack_m
 
 #[tokio::test]
 #[serial]
+async fn classifier_setting_resyncs_proxy_contract_and_leaves_direct_mode_alone() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let gateway = claude(
+        "gateway",
+        "https://gateway.example",
+        json!({ "CLAUDE_CODE_AUTO_MODE_SERVER": "0" }),
+    );
+    let state = state_with(AppType::Claude, &[gateway], "gateway").await;
+
+    enter(&state, &AppType::Claude, false).await.expect("enter");
+    assert_eq!(settings()["env"]["CLAUDE_CODE_AUTO_MODE_SERVER"], "0");
+
+    // 相当于 save_settings 检测到分类器变更后调用 resync_route。
+    let mut next = crate::settings::get_settings();
+    next.safeguards_classifier = Some(crate::settings::SafeguardsClassifierSettings {
+        provider_id: "gateway".into(),
+        model: "claude-haiku-4-5".into(),
+        api_format: Some("anthropic".into()),
+        ..Default::default()
+    });
+    crate::settings::update_settings(next).expect("enable classifier");
+    resync_route(&state, &AppType::Claude)
+        .await
+        .expect("resync classifier on");
+    assert!(settings()["env"]
+        .get("CLAUDE_CODE_AUTO_MODE_SERVER")
+        .is_none());
+
+    // 直连模式仍按供应商自己的配置下发网关兼容开关。
+    exit(&state, &AppType::Claude).await.expect("exit");
+    assert_eq!(settings()["env"]["CLAUDE_CODE_AUTO_MODE_SERVER"], "0");
+
+    enter(&state, &AppType::Claude, false)
+        .await
+        .expect("re-enter");
+    assert!(settings()["env"]
+        .get("CLAUDE_CODE_AUTO_MODE_SERVER")
+        .is_none());
+
+    // 关掉分类器后代理契约重新下发 `=0`。
+    let mut next = crate::settings::get_settings();
+    next.safeguards_classifier = None;
+    crate::settings::update_settings(next).expect("disable classifier");
+    resync_route(&state, &AppType::Claude)
+        .await
+        .expect("resync classifier off");
+    assert_eq!(settings()["env"]["CLAUDE_CODE_AUTO_MODE_SERVER"], "0");
+
+    exit(&state, &AppType::Claude).await.expect("exit again");
+    assert_eq!(settings()["env"]["CLAUDE_CODE_AUTO_MODE_SERVER"], "0");
+}
+
+#[tokio::test]
+#[serial]
 async fn stack_models_join_the_claude_contract_and_leave_with_it() {
     let _home = Home::new();
     seed_settings(USER_SETTINGS);

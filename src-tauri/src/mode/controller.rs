@@ -207,6 +207,7 @@ fn claude_contract(
     stack: &[StackModel],
     stack_roles: &BTreeMap<&str, StackModel>,
     others: &[&Provider],
+    classifier_enabled: bool,
 ) -> (ClaudeProjection, Contract) {
     let role_models: BTreeMap<_, _> = stack_roles
         .iter()
@@ -234,6 +235,19 @@ fn claude_contract(
             .map(|provider| ClaudeProjection::of(&provider.settings_config).exclusive)
             .collect();
         with_member_switches(&mut projection.exclusive, &others);
+    }
+    // 只有本地代理路由才能用分类器补回 safeguards 判定；直连模式和其他投影保持
+    // 供应商自己的 `CLAUDE_CODE_AUTO_MODE_SERVER=0`。代理路由下不要把它下发，
+    // 让 Claude Code 继续发 `safeguards` 请求（见 `proxy::safeguards`）。
+    if classifier_enabled
+        && projection
+            .exclusive
+            .get("CLAUDE_CODE_AUTO_MODE_SERVER")
+            .is_some_and(|value| asks_to_turn_off("CLAUDE_CODE_AUTO_MODE_SERVER", value))
+    {
+        projection
+            .exclusive
+            .shift_remove("CLAUDE_CODE_AUTO_MODE_SERVER");
     }
     let contract = contract::claude(&projection);
     (projection, contract)
@@ -481,8 +495,14 @@ async fn write_proxy(
                 .filter(|member| !member.route)
                 .map(|member| &member.provider)
                 .collect();
-            let (projection, contract) =
-                claude_contract(route, &proxy_url, &published, &stack_roles, &others);
+            let (projection, contract) = claude_contract(
+                route,
+                &proxy_url,
+                &published,
+                &stack_roles,
+                &others,
+                crate::settings::safeguards_classifier().is_some(),
+            );
             let unchanged = !force && live_now.has_contract(&contract.key);
             let mut patch = direct_patch(live_now.claude_exclusive_owner().as_ref(), &projection);
             crate::services::provider::claude_official::strip_from_patch(&mut patch);
