@@ -51,6 +51,13 @@ Trae 具体属于哪一类取决于它的真实凭据机制，开发第一步需
 
 ## 变更条目
 
+### 2026-12-27 00:40  移除 SCHEMA_VERSION 改动，改用 settings 表保存 Trae 开关
+
+- **背景**：PR #11035 被自动关闭：上游规则不允许非协作者修改 `SCHEMA_VERSION`（原改动 31→32，为 `mcp_servers`/`skills` 加 `enabled_trae` 列）。
+- **调整**：还原 `database/mod.rs`（`SCHEMA_VERSION = 31`）与 `database/schema.rs`（无 `enabled_trae` 列/迁移）；Trae 的 MCP / Skills 启用 id 改存 `settings` 键值表（`trae_mcp_enabled_ids` / `trae_skill_enabled_ids`，JSON 字符串数组），在 `database/dao/mod.rs` 提供 `load_trae_enabled_ids` / `save_trae_enabled_ids`；`dao/mcp.rs` 与 `dao/skills.rs` 在读写、切换、删除、清空时同步维护该集合，API 与前端行为不变。
+- **测试**：新增 `trae_mcp_flag_round_trips_via_settings_without_schema_column`、`trae_skill_flag_round_trips_and_clears_on_delete`；`database::dao::` 39 测全过。`cargo fmt --check` 通过（已补装 rustfmt 组件），未执行 clippy（组件下载超时）。
+- **前端检查**：按 Prettier 格式化 21 个改动文件；删除未使用的 `chatCompletionsUrl` 导出；`tsc --noEmit`、`prettier --check`、`knip` 全过。全量 vitest 中 `App.test.tsx`/`IconPicker.test.tsx`/`AppsPage.installLabels.test.tsx` 受并发与 Windows 环境影响失败，前两者单独复跑 40 测全过，后者为上游既有 Windows UA 问题。
+
 ### 2026-12-26 23:40  上游推进到 v4.0.63 后的最终重放
 
 - **背景**：提交本地 4 个补齐提交后，上游 `main` 已前进到 v4.0.63（`8bd49eb`，含 12 个提交：CodeBuddy 账号切换清缓存、应用安装识别、Skills 增量同步、proxy/usage 修复、LAYSO 赞助预设等）。

@@ -109,8 +109,7 @@ impl Database {
             enabled_pi BOOLEAN NOT NULL DEFAULT 0,
             enabled_omp BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
-            enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
-            enabled_trae BOOLEAN NOT NULL DEFAULT 0
+            enabled_qoder BOOLEAN NOT NULL DEFAULT 0
         )",
             [],
         )
@@ -148,7 +147,6 @@ impl Database {
             enabled_codebuddy BOOLEAN NOT NULL DEFAULT 0,
             enabled_zcode BOOLEAN NOT NULL DEFAULT 0,
             enabled_qoder BOOLEAN NOT NULL DEFAULT 0,
-            enabled_trae BOOLEAN NOT NULL DEFAULT 0,
             enabled_hermes BOOLEAN NOT NULL DEFAULT 0,
             installed_at INTEGER NOT NULL DEFAULT 0,
             content_hash TEXT,
@@ -804,20 +802,6 @@ impl Database {
                             }
                         }
                         Self::set_user_version(conn, 31)?;
-                    }
-                    31 => {
-                        log::info!("迁移数据库从 v31 到 v32（MCP/Skills 添加 Trae 支持）");
-                        for table in ["mcp_servers", "skills"] {
-                            if Self::table_exists(conn, table)? {
-                                Self::add_column_if_missing(
-                                    conn,
-                                    table,
-                                    "enabled_trae",
-                                    "BOOLEAN NOT NULL DEFAULT 0",
-                                )?;
-                            }
-                        }
-                        Self::set_user_version(conn, 32)?;
                     }
                     _ => {
                         return Err(AppError::Database(format!(
