@@ -11,7 +11,7 @@ use crate::proxy::{
     server::ProxyState,
     types::{
         AppProxyConfig, CopilotOptimizerConfig, OptimizerConfig, PrivacyFilterConfig,
-        RectifierConfig,
+        RectifierConfig, SystemPromptConfig,
     },
     ProxyError,
 };
@@ -80,6 +80,8 @@ pub struct RequestContext {
     pub copilot_optimizer_config: CopilotOptimizerConfig,
     /// 隐私过滤器配置
     pub privacy_filter_config: PrivacyFilterConfig,
+    /// 系统提示词覆盖配置（捕获 + 追加/前置/替换规则）
+    pub system_prompt_config: SystemPromptConfig,
     /// Stack 模型的请求（`mode::stack`）：直达 Stack 里的那一家，不读也不写任何路由状态。
     pub is_stack: bool,
     /// 用量记录用这个 ID，不按响应现算。Antigravity 的 genai 请求由 `labels` 拼出
@@ -128,6 +130,7 @@ impl RequestContext {
             optimizer_config,
             copilot_optimizer_config,
             privacy_filter_config,
+            system_prompt_config,
             (current_provider, queue),
             stack_mode,
         ) = state
@@ -144,6 +147,7 @@ impl RequestContext {
                     db.get_optimizer_config().unwrap_or_default(),
                     db.get_copilot_optimizer_config().unwrap_or_default(),
                     db.get_privacy_filter_config().unwrap_or_default(),
+                    db.get_system_prompt_config().unwrap_or_default(),
                     providers,
                     stack_mode,
                 ))
@@ -265,6 +269,7 @@ impl RequestContext {
             optimizer_config,
             copilot_optimizer_config,
             privacy_filter_config,
+            system_prompt_config,
             is_stack,
             usage_request_id: None,
         })
@@ -340,6 +345,7 @@ impl RequestContext {
         .failover_chain(self.app_config.auto_failover_enabled)
         .route_revision(self.route_revision)
         .privacy_filter(self.privacy_filter_config.clone())
+        .system_prompt(self.system_prompt_config.clone())
         .copilot_auto_sessions(state.copilot_auto_sessions.clone())
     }
 

@@ -186,6 +186,7 @@ mod tests {
             "optimizer_config",
             "copilot_optimizer_config",
             "privacy_filter_config",
+            "system_prompt_config",
         ] {
             db.get_setting(key).unwrap();
         }
@@ -216,6 +217,7 @@ mod tests {
             worker_db.get_optimizer_config().unwrap();
             worker_db.get_copilot_optimizer_config().unwrap();
             worker_db.get_privacy_filter_config().unwrap();
+            worker_db.get_system_prompt_config().unwrap();
             worker_db
                 .cached_model_pricing("unknown-test-model")
                 .unwrap();
@@ -284,6 +286,13 @@ mod tests {
                 .unwrap();
             assert!(!db.get_privacy_filter_config().unwrap().enabled);
         }
+        assert!(!db.get_system_prompt_config().unwrap().enabled);
+        db.set_system_prompt_config(&crate::proxy::types::SystemPromptConfig {
+            enabled: true,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(db.get_system_prompt_config().unwrap().enabled);
 
         assert!(db.cached_model_pricing("cache-fixture").unwrap().is_none());
         db.conn.lock().unwrap().execute("INSERT INTO model_pricing (model_id, display_name, input_cost_per_million, output_cost_per_million) VALUES ('cache-fixture', 'test', '3', '6')", []).unwrap();

@@ -251,6 +251,76 @@ pub struct PrivacyFilterConfig {
     pub filter_tool_results: bool,
 }
 
+/// 系统提示词覆盖配置
+///
+/// 存储在 settings 表中，key = "system_prompt_config"
+/// 只对 Claude Code 与 Claude Desktop 的本地路由请求生效（见 `proxy::system_prompt`）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemPromptConfig {
+    /// 总开关（默认关闭）：命中的请求按规则追加、前置、替换系统提示词，或替换其中一个段落
+    #[serde(default)]
+    pub enabled: bool,
+    /// 在内存里保留最近经过的不同系统提示词，供设置页预览与新建规则
+    #[serde(default)]
+    pub capture_enabled: bool,
+    /// 按顺序匹配，第一条匹配且能生效的规则生效
+    #[serde(default)]
+    pub rules: Vec<SystemPromptRule>,
+}
+
+/// 一条系统提示词覆盖规则
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemPromptRule {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub enabled: bool,
+    /// 适用的应用 id（`claude` / `claude-desktop`）；为空表示两者都适用
+    #[serde(default)]
+    pub apps: Vec<String>,
+    /// 命中条件：系统提示词包含这个片段（不区分大小写，必填）
+    #[serde(default)]
+    pub match_text: String,
+    /// 命中后如何写入
+    #[serde(default)]
+    pub mode: SystemPromptOverrideMode,
+    /// `replaceSection` 模式要替换的段落标签（不含尖括号），例如 `refusal_handling`
+    #[serde(default)]
+    pub section_tag: String,
+    /// 要写入的提示词；为空时该规则不生效
+    #[serde(default)]
+    pub prompt: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SystemPromptOverrideMode {
+    /// 追加在原提示词之后（保留原有缓存前缀）
+    #[default]
+    Append,
+    /// 放在原提示词之前（会改变前缀）
+    Prepend,
+    /// 丢弃原提示词
+    Replace,
+    /// 只替换 `<section_tag>...</section_tag>` 之间的内容，其余提示词原样保留
+    ReplaceSection,
+}
+
+impl SystemPromptOverrideMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Append => "append",
+            Self::Prepend => "prepend",
+            Self::Replace => "replace",
+            Self::ReplaceSection => "replaceSection",
+        }
+    }
+}
+
 /// Copilot 优化器配置
 ///
 /// 存储在 settings 表中，key = "copilot_optimizer_config"

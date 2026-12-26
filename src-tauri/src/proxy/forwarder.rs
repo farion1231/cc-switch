@@ -40,6 +40,7 @@ use super::{
     },
     types::{
         CopilotOptimizerConfig, OptimizerConfig, PrivacyFilterConfig, ProxyStatus, RectifierConfig,
+        SystemPromptConfig,
     },
     upstream_stream_mode::{self, UpstreamStreamMode, UpstreamWire},
     ProxyError,
@@ -212,6 +213,9 @@ pub struct RequestForwarder {
     last_outbound_model: std::sync::Mutex<Option<String>>,
     /// 隐私过滤配置。在 [`Self::forward`] 里对定稿的上游请求体执行，每次尝试都会执行。
     privacy_filter: PrivacyFilterConfig,
+    /// 系统提示词捕获与覆盖配置。在 [`Self::forward`] 里、协议转换之前对 Anthropic
+    /// 请求体的 `system` 执行（仅 Claude Code / Claude Desktop），每次尝试都会执行。
+    system_prompt: SystemPromptConfig,
     #[cfg(test)]
     test_copilot_auth: Option<Arc<RwLock<CopilotAuthManager>>>,
     pub(crate) copilot_auto_sessions: Arc<super::copilot_auto_session::AutoSessionManager>,
@@ -376,6 +380,7 @@ impl RequestForwarder {
             failover_chain: false,
             last_outbound_model: std::sync::Mutex::new(None),
             privacy_filter: PrivacyFilterConfig::default(),
+            system_prompt: SystemPromptConfig::default(),
             #[cfg(test)]
             test_copilot_auth: None,
             copilot_auto_sessions: Arc::new(
@@ -409,6 +414,30 @@ impl RequestForwarder {
     pub fn privacy_filter(mut self, config: PrivacyFilterConfig) -> Self {
         self.privacy_filter = config;
         self
+    }
+
+    /// 设置系统提示词捕获与覆盖配置
+    pub fn system_prompt(mut self, config: SystemPromptConfig) -> Self {
+        self.system_prompt = config;
+        self
+    }
+
+    /// 系统提示词处理：在协议转换和协议特定改写之前，请求体仍是 Anthropic Messages
+    /// 形状（`system` 字段）。只对 Claude Code / Claude Desktop 生效，其余应用直接返回。
+    fn apply_system_prompt(&self, app_type: &AppType, body: &mut Value) {
+        let Some(applied) = super::system_prompt::handle(app_type, body, &self.system_prompt)
+        else {
+            return;
+        };
+        log::info!(
+            "[{}] System prompt override applied: rule=\"{}\", mode={}, {} -> {} chars, session: {}",
+            app_type.as_str(),
+            applied.rule_name,
+            applied.mode.as_str(),
+            applied.before_chars,
+            applied.after_chars,
+            self.session_id
+        );
     }
 
     fn prepare_provider_body(&self, body: &mut Value, provider: &Provider) {
@@ -1668,6 +1697,9 @@ impl RequestForwarder {
 
         // 与 CCH 对齐：请求前不做 thinking 主动改写（仅保留兼容入口）
         let mut mapped_body = normalize_thinking_type(mapped_body);
+        // 系统提示词捕获与覆盖：在隐私过滤和协议转换之前，请求体仍分得清客户端格式的
+        // `system` 字段（字符串或 text 块数组）。
+        self.apply_system_prompt(app_type, &mut mapped_body);
         // 隐私过滤第一遍：必须在 Copilot 分类 / 合并和内容派生的请求 ID 之前
         self.apply_privacy_filter(app_type, &mut mapped_body, "client");
         let mut privacy_dirty = false;

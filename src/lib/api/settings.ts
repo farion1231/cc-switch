@@ -489,6 +489,22 @@ export const settingsApi = {
     return await invoke("set_privacy_filter_config", { config });
   },
 
+  async getSystemPromptConfig(): Promise<SystemPromptConfig> {
+    return await invoke("get_system_prompt_config");
+  },
+
+  async setSystemPromptConfig(config: SystemPromptConfig): Promise<boolean> {
+    return await invoke("set_system_prompt_config", { config });
+  },
+
+  async getCapturedSystemPrompts(): Promise<CapturedSystemPrompt[]> {
+    return await invoke("get_captured_system_prompts");
+  },
+
+  async clearCapturedSystemPrompts(): Promise<void> {
+    await invoke("clear_captured_system_prompts");
+  },
+
   async getLogConfig(): Promise<LogConfig> {
     return await invoke("get_log_config");
   },
@@ -623,6 +639,43 @@ export interface OptimizerConfig {
 export interface PrivacyFilterConfig {
   enabled: boolean;
   filterToolResults: boolean;
+}
+
+export type SystemPromptOverrideMode =
+  | "append"
+  | "prepend"
+  | "replace"
+  | "replaceSection";
+
+export interface SystemPromptRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  /** `claude` / `claude-desktop`；为空表示两者都适用 */
+  apps: string[];
+  /** 命中条件：系统提示词包含这个片段（不区分大小写） */
+  matchText: string;
+  mode: SystemPromptOverrideMode;
+  /** `replaceSection` 模式要替换的段落标签（不含尖括号），例如 `refusal_handling` */
+  sectionTag: string;
+  prompt: string;
+}
+
+export interface SystemPromptConfig {
+  enabled: boolean;
+  captureEnabled: boolean;
+  rules: SystemPromptRule[];
+}
+
+export interface CapturedSystemPrompt {
+  id: string;
+  text: string;
+  truncated: boolean;
+  apps: string[];
+  models: string[];
+  count: number;
+  firstSeen: number;
+  lastSeen: number;
 }
 
 export interface LogConfig {

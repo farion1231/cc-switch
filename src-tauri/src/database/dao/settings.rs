@@ -22,6 +22,7 @@ impl Database {
                 | "optimizer_config"
                 | "copilot_optimizer_config"
                 | "privacy_filter_config"
+                | "system_prompt_config"
         ) {
             return self
                 .read_cache
@@ -256,6 +257,29 @@ impl Database {
         let json = serde_json::to_string(config)
             .map_err(|e| AppError::Database(format!("序列化隐私过滤器配置失败: {e}")))?;
         self.set_setting("privacy_filter_config", &json)
+    }
+
+    // --- 系统提示词覆盖配置 ---
+
+    /// 获取系统提示词覆盖配置（默认关闭、无规则）
+    pub fn get_system_prompt_config(
+        &self,
+    ) -> Result<crate::proxy::types::SystemPromptConfig, AppError> {
+        match self.get_setting("system_prompt_config")? {
+            Some(json) => serde_json::from_str(&json)
+                .map_err(|e| AppError::Database(format!("解析系统提示词配置失败: {e}"))),
+            None => Ok(crate::proxy::types::SystemPromptConfig::default()),
+        }
+    }
+
+    /// 更新系统提示词覆盖配置
+    pub fn set_system_prompt_config(
+        &self,
+        config: &crate::proxy::types::SystemPromptConfig,
+    ) -> Result<(), AppError> {
+        let json = serde_json::to_string(config)
+            .map_err(|e| AppError::Database(format!("序列化系统提示词配置失败: {e}")))?;
+        self.set_setting("system_prompt_config", &json)
     }
 
     // --- Copilot 优化器配置 ---

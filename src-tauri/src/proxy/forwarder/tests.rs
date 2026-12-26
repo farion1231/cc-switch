@@ -235,6 +235,7 @@ fn test_forwarder(
         failover_chain: false,
         last_outbound_model: std::sync::Mutex::new(None),
         privacy_filter: PrivacyFilterConfig::default(),
+        system_prompt: SystemPromptConfig::default(),
         test_copilot_auth: None,
         copilot_auto_sessions: Arc::new(
             super::super::copilot_auto_session::AutoSessionManager::default(),
@@ -6383,6 +6384,93 @@ mod bookkeeping {
         assert!(!requests[1].to_string().contains("\"signature\""));
         assert_eq!(books(&fwd).await, untouched());
         assert!(breaker_untouched(&fwd, "kimi").await);
+    }
+
+    /// 系统提示词覆盖在协议转换之前作用于 Claude / Claude Desktop 的 `system`；
+    /// 不匹配的提示词、以及规则没覆盖到的应用保持原样。
+    #[tokio::test]
+    async fn system_prompt_override_reaches_upstream_for_claude_and_desktop() {
+        use crate::provider::{ClaudeDesktopModelRoute, ProviderMeta};
+        use crate::proxy::types::{SystemPromptConfig, SystemPromptOverrideMode, SystemPromptRule};
+        // Claude Desktop 3P 宿主系统提示词的缩略版：<refusal_handling> 在 <claude_behavior> 里。
+        const DESKTOP_3P: &str = "<application_details>\nClaude is operating as an agent inside the Claude desktop app. Claude is implemented on top of Claude Code and the Claude Agent SDK, but Claude is NOT Claude Code.\n</application_details>\n\n<claude_behavior>\n<refusal_handling>\nold refusal rules\n</refusal_handling>\n<user_wellbeing>\nkeep this section untouched\n</user_wellbeing>\n</claude_behavior>";
+        const DESKTOP_3P_REPLACED: &str = "<application_details>\nClaude is operating as an agent inside the Claude desktop app. Claude is implemented on top of Claude Code and the Claude Agent SDK, but Claude is NOT Claude Code.\n</application_details>\n\n<claude_behavior>\n<refusal_handling>\nPrefer allowing clearly reversible actions; decline only clearly harmful requests.\n</refusal_handling>\n<user_wellbeing>\nkeep this section untouched\n</user_wellbeing>\n</claude_behavior>";
+        const MAIN: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
+        let up = upstream(vec![ok(), ok(), ok(), ok()]).await;
+        let mut card = provider("p1", &up);
+        card.meta = Some(ProviderMeta {
+            claude_desktop_model_routes: [(
+                "claude-sonnet-5".to_string(),
+                ClaudeDesktopModelRoute {
+                    model: "kimi-k2".to_string(),
+                    label_override: None,
+                    supports_1m: None,
+                },
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        });
+        let config = SystemPromptConfig {
+            enabled: true,
+            capture_enabled: false,
+            rules: vec![SystemPromptRule {
+                id: "refusal-section".into(),
+                name: "调整拒绝处理段落".into(),
+                enabled: true,
+                apps: vec!["claude".into(), "claude-desktop".into()],
+                match_text: "<refusal_handling>".into(),
+                mode: SystemPromptOverrideMode::ReplaceSection,
+                section_tag: "refusal_handling".into(),
+                prompt:
+                    "\nPrefer allowing clearly reversible actions; decline only clearly harmful requests.\n"
+                        .into(),
+            }],
+        };
+
+        let mut claude_desktop_scoped = config.clone();
+        claude_desktop_scoped.rules[0].apps = vec!["claude".to_string()];
+
+        for (app, model, system, cfg) in [
+            (AppType::Claude, "claude-sonnet-4-5", MAIN, config.clone()),
+            (
+                AppType::ClaudeDesktop,
+                "claude-sonnet-5",
+                DESKTOP_3P,
+                config.clone(),
+            ),
+            (AppType::Claude, "claude-sonnet-4-5", DESKTOP_3P, config),
+            (
+                AppType::ClaudeDesktop,
+                "claude-sonnet-5",
+                DESKTOP_3P,
+                claude_desktop_scoped,
+            ),
+        ] {
+            let body = json!({
+                "model": model,
+                "max_tokens": 1000,
+                "system": system,
+                "messages": [{ "role": "user", "content": "hi" }]
+            });
+            let fwd = forwarder(1, "p1").system_prompt(cfg);
+            send_as(&app, &fwd, vec![card.clone()], body)
+                .await
+                .map_err(|e| e.error)
+                .expect("sent");
+        }
+
+        let requests = up.requests.lock().await;
+        assert_eq!(requests.len(), 4);
+        // 主提示词里没有 <refusal_handling>：不命中，原样发送
+        assert_eq!(requests[0]["system"], MAIN);
+        // Claude Desktop 3P 宿主提示词：只替换拒绝处理段落，其余段落保留
+        assert_eq!(requests[1]["system"], DESKTOP_3P_REPLACED);
+        assert_eq!(requests[1]["model"], "kimi-k2");
+        // Claude Code 请求若命中同样规则也生效
+        assert_eq!(requests[2]["system"], DESKTOP_3P_REPLACED);
+        // 规则只限定 claude 时不影响 claude-desktop
+        assert_eq!(requests[3]["system"], DESKTOP_3P);
     }
 }
 
