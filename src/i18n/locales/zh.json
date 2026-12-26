@@ -574,6 +574,7 @@
     "configCorrupted": "SQL 文件可能已损坏或格式不正确",
     "backupId": "备份ID",
     "backupManager": {
+      "loadFailed": "无法加载备份列表",
       "title": "数据库备份",
       "empty": "暂无备份",
       "restore": "恢复",

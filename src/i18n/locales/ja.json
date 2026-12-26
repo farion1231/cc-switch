@@ -574,6 +574,7 @@
     "configCorrupted": "SQL ファイルが壊れているか形式が無効な可能性があります",
     "backupId": "バックアップ ID",
     "backupManager": {
+      "loadFailed": "バックアップを読み込めませんでした",
       "title": "データベースバックアップ",
       "empty": "バックアップはまだありません",
       "restore": "復元",

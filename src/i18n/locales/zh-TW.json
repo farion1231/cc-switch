@@ -574,6 +574,7 @@
     "configCorrupted": "SQL 檔案可能已損壞或格式不正確",
     "backupId": "備份 ID",
     "backupManager": {
+      "loadFailed": "無法載入備份清單",
       "title": "資料庫備份",
       "empty": "暫無備份",
       "restore": "還原",
