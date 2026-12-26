@@ -18,6 +18,17 @@ const row = (fields: Partial<AgyModelRow>): AgyModelRow => ({
 });
 
 describe("Antigravity gateway draft", () => {
+  it.each(["openai_responses", "openai_chat", "anthropic"] as const)(
+    "uses the genai gateway and keeps %s out of client settings",
+    (apiFormat) => {
+      const gateway = { models: ["model"], defaultModel: "model" };
+      const draft = agyGatewayFromSettings({ gateway }, apiFormat);
+      expect(draft.wireProtocol).toBe("genai");
+      expect(draft.apiFormat).toBe(apiFormat);
+      expect(agyGatewayToSettings(draft)).toEqual(gateway);
+    },
+  );
+
   it("reads the row's gateway with the default model first", () => {
     const draft = agyGatewayFromSettings({
       env: { GEMINI_API_KEY: "fixture" },

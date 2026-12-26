@@ -169,7 +169,7 @@ fn save_row(
                 || (binding_changed && is_current),
         });
     }
-    if !is_current && current.is_some() {
+    if !is_current && (current.is_some() || needs_routing(&provider)) {
         state.db.save_provider(&app, &provider)?;
         let written = write_edits(&state.db, &edits);
         ProviderService::keep_row_if_written(
@@ -360,6 +360,26 @@ pub(crate) fn switch_account(
     Ok(false)
 }
 
+/// Conversions exist only in the local proxy. Keep the tray and direct writes in sync.
+pub(crate) fn needs_routing(provider: &Provider) -> bool {
+    !is_official(provider)
+        && matches!(
+            provider.meta.as_ref().and_then(|m| m.api_format.as_deref()),
+            Some("openai_responses" | "openai_chat" | "anthropic")
+        )
+}
+
+pub(crate) fn direct_projection(provider: &Provider) -> Result<AgyProjection, AppError> {
+    if needs_routing(provider) {
+        return Err(AppError::localized(
+            "agy.requires_routing",
+            "该上游格式需要路由，请先切换到其他直连供应商。",
+            "This upstream format requires routing. Select another direct provider first.",
+        ));
+    }
+    projection(provider)
+}
+
 /// 这张卡能不能当路由目标：官方登录、没填 Key、用了自定义 CA 证书的都只能直连（代理连上游
 /// 不带用户的 CA；拒绝的原因见 `mode::controller::agy_contract`）。托盘据此把卡置灰。
 pub(crate) fn can_route(provider: &Provider) -> bool {
@@ -371,7 +391,24 @@ pub(crate) fn can_route(provider: &Provider) -> bool {
 
 /// 供应商行投影成要写的网关设置。写之前校验，校验不过什么都不写。
 pub(crate) fn projection(provider: &Provider) -> Result<AgyProjection, AppError> {
-    projection_of(&provider.settings_config, is_official(provider))
+    let projection = projection_of(&provider.settings_config, is_official(provider))?;
+    if needs_routing(provider)
+        && (projection.wire_protocol() != Some(WIRE_GENAI)
+            || projection.exclusive.contains_key("caCertPath")
+            || projection.route_models.is_none()
+            || provider
+                .settings_config
+                .pointer("/env/GOOGLE_GEMINI_BASE_URL")
+                .and_then(Value::as_str)
+                .is_none_or(|url| url.trim().is_empty()))
+    {
+        return Err(AppError::localized(
+            "agy.invalid_bridge",
+            "协议转换需要 genai 网关、地址、API Key 和模型，不支持自定义 CA。",
+            "Conversion needs a genai gateway, endpoint, API key and model, without a custom CA.",
+        ));
+    }
+    Ok(projection)
 }
 
 /// 同 [`projection`]，给还没成为 `Provider` 的行（编辑器预览）用。
@@ -431,7 +468,7 @@ fn write(
     pointer: Option<&str>,
     edits: Option<&AgyEdits>,
 ) -> Result<OperationReport, AppError> {
-    let target = projection(target)?;
+    let target = direct_projection(target)?;
     let prev = prev.and_then(|prev| projection(prev).ok());
     let key_fields = direct_patch(prev.as_ref(), &target);
     let edits = edits.filter(|edits| !edits.is_empty());

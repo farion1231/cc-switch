@@ -1979,9 +1979,19 @@ impl RequestForwarder {
             }
         }
 
+        // Pick the bridge per attempt. Failover can change the upstream format.
+        use super::providers::agy_bridge::Bridge;
+        let agy_bridge = if matches!(app_type, AppType::Agy) && method == http::Method::POST {
+            Bridge::for_provider(provider, endpoint)
+        } else {
+            None
+        };
         let (effective_endpoint, passthrough_query) =
             if let Some(copilot_endpoint) = copilot_endpoint_override.as_deref() {
                 rewrite_codex_endpoint_for_copilot(endpoint, copilot_endpoint)
+            } else if let Some(bridge) = agy_bridge {
+                // Do not forward Gemini-specific query parameters (alt=sse, key).
+                (bridge.endpoint().to_owned(), None)
             } else if codex_responses_to_chat {
                 rewrite_codex_responses_endpoint_to_chat(endpoint)
             } else if codex_responses_to_anthropic {
@@ -2080,7 +2090,19 @@ impl RequestForwarder {
             || codex_responses_to_anthropic
             || codex_responses_to_gemini_native
             || needs_transform;
-        let mut request_body = if codex_responses_to_chat {
+        let mut request_body = if let Some(bridge) = agy_bridge {
+            privacy_dirty = true;
+            let mut converted = bridge.request(endpoint, mapped_body)?;
+            if bridge == Bridge::Messages {
+                // Gemini cannot express Anthropic breakpoints. Honor the same
+                // cache-injection switch and budget as Codex → Messages.
+                super::cache_injector::inject(
+                    &mut converted,
+                    &codex_anthropic_cache_config(&self.optimizer_config),
+                );
+            }
+            converted
+        } else if codex_responses_to_chat {
             let mut mapped_body = mapped_body;
             let explicit_prompt_cache_key = mapped_body
                 .get("prompt_cache_key")
@@ -2461,7 +2483,8 @@ impl RequestForwarder {
             None => is_streaming_request(&effective_endpoint, &filtered_body, headers),
         };
         // 还原响应要读正文，压缩过的上游响应省得再解一遍。
-        let force_identity_encoding = needs_transform
+        let force_identity_encoding = agy_bridge.is_some()
+            || needs_transform
             || codex_responses_to_chat
             || codex_responses_to_anthropic
             || codex_responses_to_gemini_native
@@ -2484,6 +2507,12 @@ impl RequestForwarder {
         // 精确认证材料。实际日志永远不输出这些值。
         let mut log_secrets: Vec<String> = Vec::new();
         let mut auth_headers = if let Some(mut auth) = adapter.extract_auth(provider) {
+            if let Some(bridge) = agy_bridge {
+                auth.strategy = match bridge {
+                    Bridge::Messages => AuthStrategy::Anthropic,
+                    _ => AuthStrategy::Bearer,
+                };
+            }
             // GitHub Copilot 特殊处理：从 CopilotAuthManager 获取真实 token
             if auth.strategy == AuthStrategy::GitHubCopilot {
                 let token = match &auto_route {
