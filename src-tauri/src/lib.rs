@@ -1361,6 +1361,11 @@ pub fn run() {
 
                 let codex_oauth_manager =
                     app.state::<AppState>().codex_oauth_manager.clone();
+                crate::services::codex_remote_sync::init_coordinator(
+                    app.handle().clone(),
+                    app.state::<AppState>().db.clone(),
+                    codex_oauth_manager.clone(),
+                );
                 app.manage(CodexOAuthState(codex_oauth_manager));
                 log::info!("✓ CodexOAuthManager initialized");
             }
@@ -1509,6 +1514,7 @@ pub fn run() {
                         &sync_handle,
                     )
                     .await;
+                    crate::services::codex_remote_sync::sync_on_startup().await;
                 });
 
                 // Backup and log maintenance can hold the database lock for a
@@ -1822,6 +1828,10 @@ pub fn run() {
             commands::rename_db_backup,
             commands::delete_db_backup,
             commands::sync_current_providers_live,
+            commands::list_ssh_config_hosts,
+            commands::probe_codex_remote_host,
+            commands::sync_codex_remote_host,
+            commands::restart_codex_remote_host,
             // Deep link import
             commands::merge_deeplink_config,
             commands::fetch_deeplink_icon,

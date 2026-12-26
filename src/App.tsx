@@ -35,6 +35,11 @@ import { proxyKeys } from "@/lib/query/proxy";
 import { piApi } from "@/lib/api/pi";
 import { providersApi } from "@/lib/api/providers";
 import { settingsApi } from "@/lib/api/settings";
+import {
+  codexRemoteApi,
+  type CodexRemoteSyncBatchEvent,
+  type CodexRemoteSyncHostResult,
+} from "@/lib/api/codexRemote";
 import type { AppId, AuthCenterTarget, ProviderSwitchEvent } from "@/lib/api";
 import {
   ENV_CHECK_APPS,
@@ -636,6 +641,47 @@ function App() {
     (payload) => showCodexUnifyMigrationFinished(payload, t),
   );
 
+  useTauriEvent<CodexRemoteSyncBatchEvent | null | undefined>(
+    "codex-remote-sync-result",
+    (payload) => {
+      if (!payload) return;
+      void queryClient.invalidateQueries({ queryKey: ["settings"] });
+      if (payload.localRestartError) {
+        toast.error(payload.localRestartError);
+      }
+      const needsConfirm: CodexRemoteSyncHostResult[] = [];
+      for (const host of payload.hosts) {
+        if (!host.ok) {
+          toast.error(
+            t("settings.codexRemoteSync.syncHostFailedToast", {
+              host: host.label,
+              error: host.error || t("common.unknown"),
+            }),
+          );
+          continue;
+        }
+        if (host.needsRestartConfirm) {
+          needsConfirm.push(host);
+        } else if (host.restartedRemote) {
+          toast.success(
+            t("settings.codexRemoteSync.syncedAndRestarted", {
+              host: host.label,
+            }),
+          );
+        } else {
+          toast.success(
+            t("settings.codexRemoteSync.syncedOnly", {
+              host: host.label,
+            }),
+          );
+        }
+      }
+      if (needsConfirm.length > 0) {
+        setPendingRemoteRestarts((prev) => [...prev, ...needsConfirm]);
+      }
+    },
+  );
+
   // 应用项目后刷新相关缓存（providers 由既有 provider-switched 监听承接；
   // proxy 状态由后端直接改 DB，不走 mutation，必须显式刷新）
   useTauriEvent("profile-applied", async () => {
@@ -1136,6 +1182,10 @@ function App() {
   }, []);
 
   const [launchDashboardOpen, setLaunchDashboardOpen] = useState(false);
+  const [pendingRemoteRestarts, setPendingRemoteRestarts] = useState<
+    CodexRemoteSyncHostResult[]
+  >([]);
+  const [remoteRestartBusy, setRemoteRestartBusy] = useState(false);
   const openHermesWebUI = useOpenHermesWebUI(() =>
     setLaunchDashboardOpen(true),
   );
@@ -2104,6 +2154,68 @@ function App() {
           proceed?.();
         }}
         onCancel={() => setPendingLeave(null)}
+      />
+
+      <ConfirmDialog
+        isOpen={pendingRemoteRestarts.length > 0}
+        title={t("settings.codexRemoteSync.restartConfirmTitle")}
+        message={t("settings.codexRemoteSync.restartConfirmMessage", {
+          host:
+            pendingRemoteRestarts[0]?.label ||
+            pendingRemoteRestarts[0]?.sshTarget ||
+            "",
+        })}
+        confirmText={t("settings.codexRemoteSync.restartConfirmAction")}
+        cancelText={t("settings.codexRemoteSync.restartKeepRunning")}
+        checkboxLabel={t("settings.codexRemoteSync.alwaysAutoRestart")}
+        variant="info"
+        pending={remoteRestartBusy}
+        onConfirm={(alwaysAuto) => {
+          const item = pendingRemoteRestarts[0];
+          if (!item) return;
+          void (async () => {
+            setRemoteRestartBusy(true);
+            try {
+              if (alwaysAuto && settingsData?.codexRemoteSync) {
+                const updated = {
+                  ...settingsData,
+                  codexRemoteSync: {
+                    ...settingsData.codexRemoteSync,
+                    restartPolicy: "auto" as const,
+                  },
+                };
+                await settingsApi.save(updated);
+                await queryClient.invalidateQueries({ queryKey: ["settings"] });
+              }
+              const hostCfg = settingsData?.codexRemoteSync?.hosts.find(
+                (h) => h.id === item.hostId,
+              ) ?? {
+                id: item.hostId,
+                label: item.label,
+                sshTarget: item.sshTarget,
+                codexHome: "~/.codex",
+                enabled: true,
+              };
+              await codexRemoteApi.restartHost(hostCfg);
+              toast.success(
+                t("settings.codexRemoteSync.syncedAndRestarted", {
+                  host: item.label,
+                }),
+              );
+            } catch (error) {
+              toast.error(
+                extractErrorMessage(error) ||
+                  t("settings.codexRemoteSync.restartFailed"),
+              );
+            } finally {
+              setRemoteRestartBusy(false);
+              setPendingRemoteRestarts((prev) => prev.slice(1));
+            }
+          })();
+        }}
+        onCancel={() => {
+          setPendingRemoteRestarts((prev) => prev.slice(1));
+        }}
       />
 
       <ConfirmDialog

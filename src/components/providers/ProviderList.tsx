@@ -24,6 +24,7 @@ import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/
 import type { AppId } from "@/lib/api";
 import { providersApi } from "@/lib/api/providers";
 import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
+import { useSettingsQuery } from "@/lib/query/settings";
 import {
   extractErrorMessage,
   translatePiProviderMutationError,
@@ -268,6 +269,15 @@ export function ProviderList({
   );
 
   const queryClient = useQueryClient();
+  const { data: settingsData } = useSettingsQuery();
+  const codexSshOnly =
+    appId === "codex" &&
+    Boolean(settingsData?.codexRemoteSync?.enabled) &&
+    Boolean(settingsData?.codexRemoteSync?.sshOnly) &&
+    Boolean(settingsData?.codexRemoteSync?.hosts?.some((h) => h.enabled));
+  const codexRemoteProviderId = codexSshOnly
+    ? (settingsData?.codexRemoteSync?.remoteProviderId ?? currentProviderId)
+    : null;
   const importMutation = useMutation({
     mutationFn: async (): Promise<boolean> => {
       if (appId === "opencode") {
@@ -627,30 +637,63 @@ export function ProviderList({
     return provider.id === currentProviderId;
   };
 
-  const renderCard = (provider: Provider, presentation: CardPresentation) => (
-    <SortableProviderCard
-      key={`${appId}:${provider.id}`}
-      provider={provider}
-      appId={appId}
-      presentation={presentation}
-      isCurrent={isCurrentFor(provider)}
-      onEdit={onEdit}
-      onDelete={onDelete}
-      onDuplicate={onDuplicate}
-      onConfigureUsage={
-        onConfigureUsage ? (item) => onConfigureUsage(item) : () => undefined
-      }
-      onOpenWebsite={onOpenWebsite}
-      // Copilot CLI 官方卡的「打开终端」已经是主按钮，「更多」菜单里不再重复
-      onOpenTerminal={
-        appId === "copilot" && isOfficialAccount(appId, provider)
-          ? undefined
-          : onOpenTerminal
-      }
-      onTest={handleTest}
-      isTesting={isChecking(provider.id)}
-    />
-  );
+  const renderCard = (provider: Provider, presentation: CardPresentation) => {
+    const isRemoteActive =
+      codexSshOnly && provider.id === codexRemoteProviderId;
+    const isCurrent = isCurrentFor(provider);
+    const enrichedPresentation: CardPresentation = codexSshOnly
+      ? {
+          ...presentation,
+          chips: isRemoteActive
+            ? [
+                ...presentation.chips,
+                {
+                  key: "codex-ssh-remote",
+                  label: "SSH",
+                  tone: "route",
+                  title: t("settings.codexRemoteSync.sshActiveBadgeHint"),
+                },
+              ]
+            : presentation.chips,
+          menuItems:
+            isCurrent && !isRemoteActive
+              ? [
+                  {
+                    key: "codex-use-on-ssh",
+                    label: t("settings.codexRemoteSync.useOnSsh"),
+                    onSelect: () => onSwitch(provider),
+                  },
+                  ...(presentation.menuItems ?? []),
+                ]
+              : presentation.menuItems,
+        }
+      : presentation;
+
+    return (
+      <SortableProviderCard
+        key={`${appId}:${provider.id}`}
+        provider={provider}
+        appId={appId}
+        presentation={enrichedPresentation}
+        isCurrent={isCurrent}
+        onEdit={onEdit}
+        onDelete={onDelete}
+        onDuplicate={onDuplicate}
+        onConfigureUsage={
+          onConfigureUsage ? (item) => onConfigureUsage(item) : () => undefined
+        }
+        onOpenWebsite={onOpenWebsite}
+        // Copilot CLI 官方卡的「打开终端」已经是主按钮，「更多」菜单里不再重复
+        onOpenTerminal={
+          appId === "copilot" && isOfficialAccount(appId, provider)
+            ? undefined
+            : onOpenTerminal
+        }
+        onTest={handleTest}
+        isTesting={isChecking(provider.id)}
+      />
+    );
+  };
 
   // 搜索框放在列表上方第一行的最右端，不盖住卡片、打开时卡片也不下移
   const searchField = (

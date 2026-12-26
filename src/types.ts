@@ -441,6 +441,24 @@ export interface FetchedExchangeRates {
 
 // 应用设置类型（用于设置对话框与 Tauri API）
 // 存储在本地 ~/.cc-switch/settings.json，不随数据库同步
+export type CodexRemoteRestartPolicy = "ask" | "auto" | "never";
+
+export interface CodexRemoteHost {
+  id: string;
+  label: string;
+  sshTarget: string;
+  codexHome: string;
+  enabled: boolean;
+}
+
+export interface CodexRemoteSyncSettings {
+  enabled: boolean;
+  restartPolicy: CodexRemoteRestartPolicy;
+  hosts: CodexRemoteHost[];
+  sshOnly?: boolean;
+  remoteProviderId?: string | null;
+}
+
 export interface Settings {
   // ===== 设备级 UI 设置 =====
   // 是否在系统托盘（macOS 菜单栏）显示图标
@@ -487,6 +505,10 @@ export interface Settings {
   nativeTrayMenu?: boolean;
   // Preserve Codex ChatGPT login in auth.json when switching third-party providers
   preserveCodexOfficialAuthOnSwitch?: boolean;
+  // Auto-restart local Codex Desktop app if running when Codex accounts/providers switch
+  autoRestartCodexDesktop?: boolean;
+  // Mirror Codex auth.json changes to registered SSH hosts
+  codexRemoteSync?: CodexRemoteSyncSettings;
   codexQuotaProtection?: {
     enabled: boolean;
     fiveHourThreshold: number;

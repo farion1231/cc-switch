@@ -8446,6 +8446,17 @@ impl ProviderService {
         provider: &Provider,
         providers: &IndexMap<String, Provider>,
     ) -> Result<SwitchResult, AppError> {
+        let remote_cfg = crate::settings::codex_remote_sync();
+        if remote_cfg.enabled && remote_cfg.ssh_only && remote_cfg.hosts.iter().any(|h| h.enabled) {
+            let auth_bytes = codex_direct::resolve_auth_bytes_for_provider(
+                &state.codex_oauth_manager,
+                provider,
+            )?;
+            crate::settings::set_codex_remote_provider_id(Some(provider.id.clone()))?;
+            crate::services::codex_remote_sync::trigger_ssh_only_push(auth_bytes);
+            return Ok(SwitchResult::default());
+        }
+
         let current_id = crate::mode::current::provider_for(
             &state.db,
             &AppType::Codex,

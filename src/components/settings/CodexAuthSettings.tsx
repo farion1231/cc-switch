@@ -7,6 +7,8 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { settingsApi } from "@/lib/api";
 import { formatBytes } from "@/components/settings/BackupStorageSection";
 import { CodexQuotaProtectionSettings } from "./CodexQuotaProtectionSettings";
+import { CodexRemoteSyncSettings } from "./CodexRemoteSyncSettings";
+import { isWindows } from "@/lib/platform";
 
 interface CodexAuthSettingsProps {
   settings: SettingsFormState;
@@ -137,6 +139,20 @@ export function CodexAuthSettings({
   return (
     <>
       <CodexQuotaProtectionSettings settings={settings} onChange={onChange} />
+      {isWindows() && (
+        <SettingsSwitchRow
+          label={t("settings.autoRestartCodexDesktop")}
+          help={{
+            title: t("settings.autoRestartCodexDesktop"),
+            body: t("settings.autoRestartCodexDesktopDescription"),
+          }}
+          checked={settings.autoRestartCodexDesktop ?? false}
+          onCheckedChange={(value) =>
+            onChange({ autoRestartCodexDesktop: value })
+          }
+        />
+      )}
+      <CodexRemoteSyncSettings settings={settings} onChange={onChange} />
       <SettingsSwitchRow
         label={t("settings.preserveCodexOfficialAuthOnSwitch")}
         help={{
