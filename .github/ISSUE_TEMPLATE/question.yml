@@ -31,21 +31,31 @@ body:
     attributes:
       label: Related App / 涉及应用
       description: |
-        Which app is your question about?
-        你的问题涉及哪个应用？
+        Select all that apply. Choose General for CC Switch itself or Other for an unlisted app.
+        可多选。涉及 CC Switch 自身功能请选择「通用」，未列出的应用请选择「其他」。
       multiple: true
       options:
+        - Antigravity
         - Claude Code
         - Claude Desktop
+        - CodeBuddy CLI
         - Codex
+        - DeepSeek Harness
         - Gemini CLI
+        - GitHub Copilot CLI
         - Grok Build
-        - OpenCode
-        - OpenClaw
         - Hermes
-        - Pi
+        - Kimi Code
         - MiniMax Code
+        - Oh My Pi
+        - OpenClaw
+        - OpenCode
+        - Pi
+        - Qoder CLI
+        - WorkBuddy
+        - ZCode
         - General / 通用
+        - Other / 其他
     validations:
       required: true
 
@@ -55,6 +65,9 @@ body:
       description: |
         Describe your question clearly.
         请清晰地描述你的问题。
+
+        Remove API keys, tokens and personal information from screenshots, logs and configuration snippets before sharing.
+        分享截图、日志或配置片段前，请移除 API Key、令牌和个人信息。
     validations:
       required: true
 
@@ -73,6 +86,6 @@ body:
       description: |
         OS, CC Switch version, and any relevant details.
         操作系统、CC Switch 版本及其他相关信息。
-      placeholder: "e.g. macOS 15.4, CC Switch 4.0.4"
+      placeholder: "e.g. macOS 15.x, CC Switch 4.x.x"
     validations:
       required: false

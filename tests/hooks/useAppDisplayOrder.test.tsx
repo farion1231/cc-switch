@@ -18,6 +18,10 @@ vi.mock("@/lib/api", () => ({
     isDesktopAppInstalled: async () => false,
     getAgyDesktopStatus: async () => ({ supported: false, installed: false }),
     getDshDesktopStatus: async () => ({ supported: false, installed: false }),
+    getOpencodeDesktopStatus: async () => ({
+      supported: false,
+      installed: false,
+    }),
   },
 }));
 vi.mock("@/lib/api/providers", () => ({
@@ -90,6 +94,7 @@ describe("useAppDisplayOrder during asynchronous probes", () => {
       await waitFor(() => {
         expect(client.getQueryData(["agy-desktop-status"])).toBeDefined();
         expect(client.getQueryData(["dsh-desktop-status"])).toBeDefined();
+        expect(client.getQueryData(["opencode-desktop-status"])).toBeDefined();
       });
       const originalCache = localStorage.getItem(
         "cc-switch-cache:installed-apps",

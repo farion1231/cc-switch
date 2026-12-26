@@ -37,6 +37,9 @@ export interface ResetCredits {
  */
 export const GEMINI_CLI_DISCONTINUED = "gemini_cli_discontinued";
 
+/** 本机没有 `agy`，查不了 Antigravity 额度：后端把它写进 `not_found` 的 `credentialMessage` */
+export const AGY_CLI_MISSING = "agy_cli_missing";
+
 export interface SubscriptionQuota {
   tool: string;
   credentialStatus: CredentialStatus;

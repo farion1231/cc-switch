@@ -27,7 +27,7 @@ enum CodingPlanProvider {
     Volcengine,
     /// OpenCode Go（$10/月订阅，美元额度三时间窗口）。base_url 分两个入口：
     /// `https://opencode.ai/inference/go/anthropic`（Anthropic 端，现行文档地址）
-    /// 与 `https://opencode.ai/zen/go`（旧入口），OpenAI Chat 端在各自后面加 `/v1`。
+    /// 与 `https://opencode.ai/zen/go`（旧入口），OpenAI Chat 端分别是 `/inference/go/openai/v1` 与 `/zen/go/v1`。
     OpencodeGo,
     /// Command Code（Claude 使用 `/provider`，Codex 使用 `/provider/v1`）。
     CommandCode,
@@ -627,7 +627,7 @@ async fn query_minimax(api_key: &str, is_cn: bool) -> Result<SubscriptionQuota, 
 // ── ZenMux ──────────────────────────────────────────────────
 
 async fn query_zenmux(base_url: &str, api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::get_for_url(base_url);
 
     let request = client
         .get(base_url)
@@ -860,10 +860,10 @@ fn parse_opencode_go_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
 async fn query_opencode_go(api_key: &str) -> Result<SubscriptionQuota, String> {
     let client = crate::proxy::http_client::get();
 
-    // 用量端点只认 `Authorization: Bearer`——与推理侧 /messages 只认
+    // 用量端点只认 `Authorization: Bearer`，与旧推理入口 /zen/go 只认
     // x-api-key 正好相反，不能互换。
     let request = client
-        .get("https://opencode.ai/zen/go/v1/usage")
+        .get("https://opencode.ai/inference/go/v1/usage")
         .header("Authorization", format!("Bearer {api_key}"))
         .header("Accept", "application/json")
         .timeout(std::time::Duration::from_secs(15));
@@ -1016,7 +1016,8 @@ fn mimo_period_time(value: &serde_json::Value) -> Option<String> {
 ///
 /// `quota.total_credits`（本期总额，含补偿积分）/ `used_credits` / `remaining_credits`
 /// 折成一档用量百分比，本期截止 `period.end_at` 作重置时间。套餐有月付也有年付，
-/// 周期长短不固定，所以用通用的「额度」档，不冒充「每月」。
+/// 周期长短不固定，所以用通用的「额度」档，不冒充「每月」；档名推不出周期，
+/// 消耗节奏按 `period` 的起止算。
 fn parse_mimo_token_plan_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
     let Some(quota) = body.get("quota") else {
         return Vec::new();
@@ -1034,15 +1035,19 @@ fn parse_mimo_token_plan_tiers(body: &serde_json::Value) -> Vec<QuotaTier> {
             None => return Vec::new(),
         },
     };
+    let period_time = |key: &str| {
+        body.get("period")
+            .and_then(|period| period.get(key))
+            .and_then(mimo_period_time)
+    };
+    let start = period_time("start_at");
+    let end = period_time("end_at");
     vec![QuotaTier {
         name: TIER_CREDITS.to_string(),
         utilization: (used / total * 100.0).clamp(0.0, 100.0),
-        resets_at: body
-            .get("period")
-            .and_then(|period| period.get("end_at"))
-            .and_then(mimo_period_time),
+        pace_window: billing_window(start.as_deref(), end.as_deref()),
+        resets_at: end,
         used_value_usd: None,
-        pace_window: Default::default(),
         max_value_usd: None,
     }]
 }
@@ -1742,6 +1747,9 @@ async fn volcengine_openapi_call(
 /// `Quota`/`Used` 是绝对 AFP 值，已用百分比 = Used/Quota×100；`Quota<=0` 视为
 /// 该窗口未订阅/未启用，跳过——也用于把"已鉴权但无 Agent Plan"识别为空结果，
 /// 从而回落到 Coding Plan 探测。
+///
+/// 月窗口是 30 天，不是自然月，消耗节奏按 `SubscribeTime`（窗口开始）到 `ResetTime`
+/// 算；5 小时和周的长度固定，按档名就准。
 fn parse_afp_tiers(result: &serde_json::Value) -> Vec<QuotaTier> {
     let mut tiers = Vec::new();
     for (key, name) in [
@@ -1759,12 +1767,18 @@ fn parse_afp_tiers(result: &serde_json::Value) -> Vec<QuotaTier> {
         // 的约定一致（下游渲染层负责显示策略）。
         let utilization = used / quota * 100.0;
         let resets_at = win.get("ResetTime").and_then(extract_reset_time);
+        let pace_window = if name == TIER_MONTHLY {
+            let start = win.get("SubscribeTime").and_then(extract_reset_time);
+            billing_window(start.as_deref(), resets_at.as_deref())
+        } else {
+            PaceWindow::ByTier
+        };
         tiers.push(QuotaTier {
             name: name.to_string(),
             utilization,
             resets_at,
             used_value_usd: None,
-            pace_window: Default::default(),
+            pace_window,
             max_value_usd: None,
         });
     }
@@ -2778,6 +2792,24 @@ mod tests {
             tiers[0].resets_at.as_deref(),
             Some("2027-09-21T23:59:59+00:00")
         );
+        // 年付：消耗节奏按整年算
+        assert_eq!(
+            tiers[0].pace_window,
+            super::PaceWindow::Seconds(365 * 86400)
+        );
+
+        // 月付按当月实际天数；没给开始时间就不算节奏，重置时间照旧
+        let tiers = parse_mimo_token_plan_tiers(&json!({
+            "period": { "start_at": "2027-02-10 23:59:59", "end_at": "2027-03-10 23:59:59" },
+            "quota": { "total_credits": 100, "used_credits": 40 }
+        }));
+        assert_eq!(tiers[0].pace_window, super::PaceWindow::Seconds(28 * 86400));
+        let tiers = parse_mimo_token_plan_tiers(&json!({
+            "period": { "end_at": "2027-03-10 23:59:59" },
+            "quota": { "total_credits": 100, "used_credits": 40 }
+        }));
+        assert_eq!(tiers[0].pace_window, super::PaceWindow::ByTier);
+        assert!(tiers[0].resets_at.is_some());
 
         // 只给剩余也能算；超用封顶 100%
         let tiers = parse_mimo_token_plan_tiers(&json!({
@@ -3428,6 +3460,17 @@ mod tests {
         assert_eq!(tiers[2].name, TIER_MONTHLY);
         assert!((tiers[2].utilization - 42.525).abs() < 1e-9);
         assert!(tiers[2].resets_at.is_some());
+        // 月窗口按接口给的起止算（30 天），不按自然月推；5h / 周按档名
+        assert_eq!(tiers[0].pace_window, super::PaceWindow::ByTier);
+        assert_eq!(tiers[1].pace_window, super::PaceWindow::ByTier);
+        assert_eq!(tiers[2].pace_window, super::PaceWindow::Seconds(30 * 86400));
+
+        // 没给开始时间时仍按自然月推
+        let tiers = parse_afp_tiers(&json!({
+            "AFPMonthly": { "Quota": 2000.0, "Used": 850.5, "ResetTime": 1780531200000_i64 }
+        }));
+        assert_eq!(tiers[0].pace_window, super::PaceWindow::ByTier);
+        assert!(tiers[0].resets_at.is_some());
     }
 
     #[test]
@@ -3690,7 +3733,6 @@ mod tests {
 
     #[tokio::test]
     async fn transient_connection_refused_returns_err() {
-        ensure_no_proxy_for_loopback();
         // 绑定后立刻释放端口 → 连接被拒（send 失败）
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("local addr").port();
@@ -3703,7 +3745,6 @@ mod tests {
 
     #[tokio::test]
     async fn transient_connection_closed_before_response_returns_err() {
-        ensure_no_proxy_for_loopback();
         let (base_url, handle) = spawn_once_server(None);
 
         let result = query_zenmux(&base_url, "k").await;
@@ -3714,7 +3755,6 @@ mod tests {
 
     #[tokio::test]
     async fn transient_truncated_body_returns_err() {
-        ensure_no_proxy_for_loopback();
         // 声明 content-length: 100 但只写一小段就断开 → 读体中断。
         // 锁定 bytes() 先于解析：这类失败必须走 Err（瞬时），不能因 reqwest 把
         // 读体错误包成 decode 而被误判成确定性的 "Failed to parse response"。
@@ -3731,7 +3771,6 @@ mod tests {
 
     #[tokio::test]
     async fn deterministic_http_401_stays_ok_with_auth_error() {
-        ensure_no_proxy_for_loopback();
         let (base_url, handle) = spawn_once_server(Some(http_response("401 Unauthorized", "{}")));
 
         let quota = query_zenmux(&base_url, "k")
@@ -3746,7 +3785,6 @@ mod tests {
 
     #[tokio::test]
     async fn deterministic_http_429_stays_ok_with_status_in_error() {
-        ensure_no_proxy_for_loopback();
         let (base_url, handle) =
             spawn_once_server(Some(http_response("429 Too Many Requests", "slow down")));
 
@@ -3763,7 +3801,6 @@ mod tests {
 
     #[tokio::test]
     async fn deterministic_invalid_json_body_stays_ok_with_parse_error() {
-        ensure_no_proxy_for_loopback();
         // 完整读到响应体但不是 JSON → is_decode → 确定性解析失败
         let (base_url, handle) = spawn_once_server(Some(http_response("200 OK", "not-json")));
 

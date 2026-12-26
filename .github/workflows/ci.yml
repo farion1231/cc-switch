@@ -115,8 +115,10 @@ jobs:
               - "src-tauri/src/macos_tray_window.rs"
               - "src-tauri/src/mode/operation.rs"
               - "src-tauri/src/omp_config.rs"
+              - "src-tauri/src/opencode_config.rs"
               - "src-tauri/src/services/*_account/**"
               - "src-tauri/src/services/*_account.rs"
+              - "src-tauri/src/services/desktop_app/**"
               - "src-tauri/src/services/provider/mod.rs"
               - "src-tauri/src/services/skill_repo_tokens.rs"
               - "src-tauri/src/services/subscription.rs"
@@ -382,6 +384,7 @@ jobs:
         shell: bash
         env:
           RUNNER_OS: ${{ runner.os }}
+          EVENT_NAME: ${{ github.event_name }}
           MACOS_FULL: ${{ needs.changes.outputs.macos_full }}
           MACOS_CLIPPY: ${{ needs.changes.outputs.macos_clippy }}
           MACOS_INTEGRATION: ${{ needs.changes.outputs.macos_integration }}
@@ -392,9 +395,15 @@ jobs:
           run_integration_tests=false
           run_check_only=false
 
-          if [ "$RUNNER_OS" = "Linux" ] || [ "$RUNNER_OS" = "Windows" ]; then
+          if [ "$RUNNER_OS" = "Linux" ]; then
             run_clippy=true
             run_tests=true
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            run_tests=true
+            # PR 上由 backend-windows-clippy 并行跑；main 上留在这里，存下的缓存才带 clippy 要用的依赖产物
+            if [ "$EVENT_NAME" != "pull_request" ]; then
+              run_clippy=true
+            fi
           elif [ "$RUNNER_OS" = "macOS" ]; then
             if [ "$MACOS_FULL" = "true" ]; then
               run_clippy="$MACOS_CLIPPY"
@@ -499,21 +508,17 @@ jobs:
         run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci
 
       # macOS runner 仅 3 vCPU / 7 GB RAM：
-      # 1. 开启 CARGO_INCREMENTAL=1（Cargo 自动将 dev/test codegen-units 从 16 放开到 256），
-      #    在实测 macos-15 暖依赖缓存下冷编 --lib 从 4m24s 降至 3m42s 且 vm.swapusage=0；
-      # 2. 按 --lib 与 --test '*' 两段拆分执行，取代旧的 Prebuild --lib --no-run + 全量 nextest，
-      #    既严格串行化 cc_switch_lib (--test) 与 cc_switch_lib (rlib) 防 7 GB swap，
-      #    又消除 --no-run 后二次调用触发的重复编译，并让常规 macOS PR 跳过重复的 rlib + 集成测试编译。
+      # 按 --lib 与 --test '*' 两段拆分执行，取代旧的 Prebuild --lib --no-run + 全量 nextest，
+      # 既严格串行化 cc_switch_lib (--test) 与 cc_switch_lib (rlib) 防 7 GB swap，
+      # 又消除 --no-run 后二次调用触发的重复编译，并让常规 macOS PR 跳过重复的 rlib + 集成测试编译。
+      # 不开 CARGO_INCREMENTAL：每次都是冷编，开着只多付写增量数据的开销。12 月 main 上的中位数，
+      # clippy 同为约 200s 时，--lib 编译不开 298s（51 次），开了 368s（22 次）。
       - name: Run macOS lib tests
         if: steps.scope.outputs.run_lib_tests == 'true'
-        env:
-          CARGO_INCREMENTAL: 1
         run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci --lib
 
       - name: Run macOS integration tests
         if: steps.scope.outputs.run_integration_tests == 'true'
-        env:
-          CARGO_INCREMENTAL: 1
         run: cargo nextest run --manifest-path src-tauri/Cargo.toml --profile ci --test '*'
 
       # WSL2 契约测试并入 Windows backend，直接复用 nextest 刚编好的 cc_switch_lib 测试二进制，
@@ -606,13 +611,65 @@ jobs:
           & $env:CC_SWITCH_TEST_EXE $testName --ignored --exact --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+  # Windows 是 PR 上最慢的一台，clippy 单独占一台机器，和测试并行跑。
+  # 只读缓存：main 上的 Windows job 一次跑完 clippy 和测试，由它存下两边都要用的那份。
+  backend-windows-clippy:
+    name: Backend Clippy (windows-2025)
+    runs-on: windows-2025
+    needs: changes
+    if: needs.changes.outputs.backend == 'true' && github.event_name == 'pull_request'
+    timeout-minutes: 30
+    env:
+      # 必须和 backend 一致，否则缓存里的依赖指纹对不上、整套重编
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Read pinned Rust toolchain
+        id: rust-toolchain
+        shell: bash
+        run: |
+          channel=$(sed -nE 's/^channel *= *"([^"]+)".*/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          components: clippy
+
+      - name: Exclude Cargo dirs from Windows Defender
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath "${{ github.workspace }}\src-tauri\target", "$env:USERPROFILE\.cargo"
+          } catch {
+            Write-Warning "Failed to configure Windows Defender exclusions: $_"
+          }
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: src-tauri -> target
+          shared-key: backend-v3
+          save-if: false
+
+      - name: Create frontend dist placeholder
+        shell: bash
+        run: mkdir -p dist
+
+      - name: Clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
   # 分支保护里唯一的必过检查。各 job 按路径分流会被跳过，不能逐个设成必过（被跳过的永远等不到结果），
   # 所以由这个 job 汇总：每个上游 job 要么成功、要么被跳过，失败或取消即拦下。
   # if: always() 不能去掉：没有它，上游一失败这里就被跳过，而跳过在 GitHub 看来等于通过。
   ci-gate:
     name: CI gate
     runs-on: ubuntu-latest
-    needs: [changes, frontend, frontend-tests, readme-parity, frontend-contracts, backend]
+    needs: [changes, frontend, frontend-tests, readme-parity, frontend-contracts, backend, backend-windows-clippy]
     if: always()
     permissions: {}
     steps:

@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::model::{ContentRef, ImageRef, ImageSource};
-use super::providers::{hermes, opencode};
+use super::providers::{hermes, openclaw, opencode};
 use super::{canonicalize_existing_path, provider_roots};
 
 /// 单次读取的全文上限
@@ -114,6 +114,16 @@ pub fn validate_source(provider_id: &str, source_path: &str) -> Result<Validated
             hermes::parse_sqlite_source(source_path),
             &crate::hermes_config::get_hermes_dir().join("state.db"),
         )?,
+        "openclaw" if openclaw::is_sqlite_source(source_path) => {
+            let (db, session_id) = openclaw::parse_sqlite_source(source_path)
+                .ok_or_else(|| format!("Invalid SQLite session source: {source_path}"))?;
+            // 每个 agent 一个库：规范化后须正好是 `agents/<agent>/agent/openclaw-agent.sqlite`
+            let (root, db) = resolve_under_roots(provider_id, &db, &provider_roots(provider_id)?)?;
+            if !openclaw::is_agent_store(&root, &db) {
+                return Err("Session database is not the provider's own database".to_string());
+            }
+            SourceLocation::Sqlite { db, session_id }
+        }
         _ => {
             let roots = provider_roots(provider_id)?;
             let source = codex_source_or_sibling(provider_id, Path::new(source_path));
@@ -465,6 +475,8 @@ fn sqlite_allowed(provider_id: &str, table: &str, column: &str) -> bool {
         "hermes" => (&["messages"], &["content", "reasoning", "tool_calls"]),
         // ZCode 与 OpenCode 同构：part/message 的 data 列
         "zcode" => (&["part", "message"], &["data"]),
+        // id 是 seq；event_json 为空时正文在 event_zstd 里
+        "openclaw" => (&["transcript_events"], &["event_json"]),
         _ => (&[], &[]),
     };
     tables.contains(&table) && columns.contains(&column)
@@ -500,6 +512,9 @@ fn read_sqlite_cell(
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|_| "无法打开会话数据库".to_string())?;
+    if provider_id == "openclaw" {
+        return openclaw::read_event_json(&conn, session_id, id).ok_or_else(|| STALE.to_string());
+    }
     // 表名、列名来自上面的白名单，可以安全拼接
     let select = format!("SELECT length(CAST({column} AS BLOB)), {column} FROM {table}");
     let read_row = |row: &rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?));

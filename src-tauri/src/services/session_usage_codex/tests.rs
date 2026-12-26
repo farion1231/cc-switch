@@ -2608,6 +2608,44 @@ fn codex_fast_pricing_follows_each_request_and_survives_backfill() -> Result<(),
 }
 
 #[test]
+fn codex_ultrafast_is_priced_and_labelled_apart_from_fast() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let dir = tempdir().unwrap();
+    let file = rollout_path(dir.path(), PARENT_ID);
+    let model = "gpt-6.2-sol";
+    let ultrafast = |timestamp: &str| {
+        let mut settings = thread_settings_at(serde_json::json!(model), timestamp);
+        settings["payload"]["thread_settings"]["service_tier"] = serde_json::json!("ultrafast");
+        settings
+    };
+    write_jsonl(
+        &file,
+        &[
+            session_meta(PARENT_ID),
+            turn_context_for_model_at(model, "2026-12-25T03:00:01Z"),
+            token_count_at(100, 50, 10, "2026-12-25T03:00:02Z"),
+            ultrafast("2026-12-25T03:00:03Z"),
+            token_count_at(200, 100, 20, "2026-12-25T03:00:05Z"),
+            // The promotional rate is over.
+            token_count_at(300, 150, 30, "2027-03-02T03:00:05Z"),
+        ],
+    );
+    assert_eq!(sync_test_file(&db, &file, &[&file])?.imported, 3);
+
+    // 50 fresh input, 50 cached input and 10 output tokens cost $0.000205.
+    let expected = [
+        (model, 1, "0.000205"),
+        (model, 3, "0.000615"),
+        (model, 6, "0.00123"),
+    ];
+    assert_codex_costs(&db, &expected)?;
+    assert_codex_tiers(&db, &[None, Some("ultrafast_x3"), Some("ultrafast_x6")])?;
+    lock_conn!(db.conn).execute("UPDATE proxy_request_logs SET total_cost_usd = '0'", [])?;
+    assert_eq!(db.backfill_missing_usage_costs()?, 3);
+    assert_codex_costs(&db, &expected)
+}
+
+#[test]
 fn codex_long_context_uses_total_input_and_does_not_mutate_cached_prices() -> Result<(), AppError> {
     let db = Database::memory()?;
     let dir = tempdir().unwrap();

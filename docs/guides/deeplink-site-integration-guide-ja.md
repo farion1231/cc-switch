@@ -91,10 +91,10 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 |-------|------|---------|--------------------|-------------------|
 | `claude` | Claude Code | `anthropic` | 4 種類すべて | `{"env": {...}}`。`env` 内の変数はすべて保持 |
 | `claude-desktop` | Claude Desktop | `anthropic` | 4 種類すべて | Claude Code と同じ |
-| `codex` | Codex | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic` | `config.toml` の全体または一部。後述 |
+| `codex` | Codex | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic`、`gemini_native` | `config.toml` の全体または一部。後述 |
 | `gemini` | Gemini CLI | `gemini_native` | `gemini_native` のみ | `GEMINI_API_KEY`、`GOOGLE_GEMINI_BASE_URL`、`GEMINI_MODEL` の 3 キー。ほかは無視 |
 | `agy` | Antigravity CLI | `gemini_native` | `gemini_native`、`openai_chat`（エンドポイント必須） | Gemini のフラットな環境キー、または `{env, config:{model:{name}}}`。URL パラメーターが優先され、モデルは `GEMINI_MODEL` より `config.model.name` が優先。`gateway` のモデル一覧も受け取る（下の「Antigravity：モデル一覧と思考レベルを同梱する」を参照）。ほかのネイティブ設定は無視 |
-| `grokbuild` | Grok Build | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic` | `[model."<名前>"]` テーブル 1 つ。後述 |
+| `grokbuild` | Grok Build | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic`、`gemini_native` | `[model."<名前>"]` テーブル 1 つ。後述 |
 | `opencode` | OpenCode | `openai_chat` | 4 種類すべて | エンドポイントと Key のみ取得 |
 | `openclaw` | OpenClaw | `openai_chat` | 4 種類すべて | エンドポイントと Key のみ取得 |
 | `hermes` | Hermes | `openai_chat` | `openai_chat`、`openai_responses`、`anthropic` | エンドポイントと Key のみ取得 |
@@ -110,11 +110,11 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 `apiFormat` が反映される場所はアプリによって異なります。
 
 - **Claude Code、Codex、Grok Build**：この 3 つのクライアントは自分のネイティブ形式しか話しません（Claude Code は Anthropic、残りの 2 つは Responses）。ネイティブでない形式を書くと、インポートされたカードに「ルーティングが必要」マークが付き、ユーザーが切り替えるときにはローカルルーティングを有効にして、CC Switch にリクエスト形式を変換させる必要があります。
-- **Claude Desktop**：Desktop は `claude-sonnet-*`、`claude-opus-*`、`claude-haiku-*`、`claude-fable-*` のようなモデル名しか受け付けません。Anthropic 形式でモデル名がすべてこの形（またはモデル未指定）の場合は直接接続カードとしてインポートされ、指定したモデルはすべて Desktop のモデルメニューに入ります。それ以外のモデル名や Anthropic 以外の形式を含む場合はモデルマッピングカードになり、ローカルルーティング経由で転送されます。Sonnet、Opus、Haiku、Fable の 4 段階はそれぞれ `sonnetModel`、`opusModel`、`haikuModel`、`fableModel` を使い、指定のない段階は `model`（`model` がない場合は最初に指定された段階のモデル）を使います。
+- **Claude Desktop**：Desktop は `claude-sonnet-*`、`claude-opus-*`、`claude-haiku-*`、`claude-fable-*` のようなモデル名しか受け付けません。Anthropic 形式でモデル名がすべてこの形（またはモデル未指定）の場合は直接接続カードとしてインポートされ、指定したモデルはすべて Desktop のモデルメニューに入ります。それ以外のモデル名や Anthropic 以外の形式を含む場合はモデルマッピングカードになり、ローカルルーティング経由で転送されます。Sonnet、Opus、Haiku、Fable の 4 段階はそれぞれ `sonnetModel`、`opusModel`、`haikuModel`、`fableModel` を使い、指定のない段階は `model`（`model` がない場合は最初に指定された段階のモデル）を使います。Anthropic 以外の形式を指定する場合は、モデルを少なくとも 1 つ書く必要があります。書かないとインポートに失敗します。
 - **OpenCode、OpenClaw、Hermes、Pi**：これらのクライアントは自身で複数の形式に対応しているため、CC Switch は `apiFormat` を各クライアントの設定のプロトコル欄（OpenCode の `npm`、OpenClaw / Pi の `api`、Hermes の `api_mode`）に換算します。クライアントはその形式で直接あなたの API にリクエストし、ローカルルーティングは経由しません。MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、ZCode も同様です。WorkBuddy のカスタムモデルは Chat Completions のみです。
 - **Antigravity CLI**：`apiFormat` は Enterprise Gateway のプロトコルを決めます。`gemini_native` は Gemini ネイティブ API、`openai_chat` は Chat Completions で、agy はその形式で直接あなたの API にリクエストします。`model` はゲートウェイのモデル一覧に書き込まれ、agy の既定モデルになります。Gemini 4 のモデルを書くと、思考レベルは自動で入力されます。エンドポイントに `/v1`・`/v1beta` を付けても付けなくても構いません（CC Switch が書き込み時に取り除きます）。
 
-エンドポイントは選んだ形式の慣例に従って書きます。Anthropic 形式は Claude Code では `/v1` を付けず（例：`https://api.example.com`）、OpenAI の 2 形式は通常 `/v1` を付けます。OpenCode、OpenClaw、Hermes、Pi のエンドポイントはそれぞれの SDK の base URL で、パスの組み立て方は統一されていません。同じ Anthropic 形式でも、CC Switch の内蔵プリセットでは OpenCode のエンドポイントに `/v1` が付き、Hermes と Pi には付きません。アプリごとに別々のリンクを生成し、エンドポイントはそのアプリで実際に通ることを確かめた書き方にしてください。
+エンドポイントは選んだ形式の慣例に従って書きます。Anthropic 形式は Claude Code では `/v1` を付けず（例：`https://api.example.com`）、OpenAI の 2 形式は通常 `/v1` を付けます。OpenCode、OpenClaw、Hermes、Pi のエンドポイントはそれぞれの SDK の base URL で、パスの組み立て方は統一されていません。同じ Anthropic 形式でも、CC Switch の内蔵プリセットでは OpenCode のエンドポイントに `/v1` が付き、Hermes と Pi には付きません。アプリごとに別々のリンクを生成し、エンドポイントはそのアプリで実際に通ることを確かめた書き方にしてください。WorkBuddy には完全な Chat Completions の URL（例：`https://api.example.com/v1/chat/completions`）を書いてください。CC Switch はパスを補いません。
 
 ### よく使うパラメーター
 
@@ -124,7 +124,7 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 | `endpoint` | API エンドポイント。半角カンマ区切りで複数指定でき、最初が主エンドポイント、残りはエンドポイント候補に追加され、ユーザーが速度テストして切り替えられます |
 | `apiKey` | API Key。URL パラメーターと `config` の両方にある場合は URL パラメーターが優先 |
 | `apiFormat` | API の形式。上の表を参照。省略時はアプリのデフォルト形式 |
-| `model` | デフォルトモデル。Claude Code で純正の Claude モデルを使う場合は空欄。Codex は省略すると `gpt-5-codex`、Grok Build は省略すると `grok-4.5` を使用。Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、WorkBuddy、ZCode は必須 |
+| `model` | デフォルトモデル。Claude Code で純正の Claude モデルを使う場合は空欄。Codex は省略すると `gpt-5-codex`、Grok Build は省略すると `grok-4.7` を使用。Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、WorkBuddy、ZCode は必須 |
 | `haikuModel` / `sonnetModel` / `opusModel` / `fableModel` | Claude Code と Claude Desktop のみ：4 段階のモデルエイリアスに対応する実際のモデル名。ネイティブでないモデルの場合にだけ必要（`fableModel` は v4.0.52 以降。旧バージョンでは無視されます） |
 | `homepage` | 公式サイト。省略時はエンドポイントから推定（`api.` の接頭辞を除く） |
 | `icon` | CC Switch 内蔵アイコンの名前。英小文字・数字と `. _ -` のみ使用でき、それ以外の書き方は捨てられます。知らない名前の場合は名前の頭文字を表示。自社ブランドの内蔵アイコンがなければ書く必要はありません |
@@ -193,7 +193,7 @@ URL と画像は以下の条件を満たす必要があります。1 つでも�
 CC Switch はファイル全体をユーザーの `~/.codex/config.toml` にそのまま持ち込むことはせず、このプロバイダーに属する部分だけを受け取ります。
 
 - **選ばれた `[model_providers.<id>]` テーブル**：`model_provider` が指しているテーブルです。`model_provider` を書かない場合、ファイル内のテーブルは 1 つだけでなければなりません。テーブルからは次のキーを受け取ります：`name`、`base_url`、`wire_api`、`requires_openai_auth`、`experimental_bearer_token`、`model_catalog_url`、`capabilities`、`query_params`、`http_headers`、`request_max_retries`、`stream_max_retries`、`stream_idle_timeout_ms`、`websocket_connect_timeout_ms`、`supports_websockets`、`supports_standalone_web_search`。
-- **トップレベルのモデル関連フィールド**：`model`、`review_model`、`model_reasoning_effort`、`plan_mode_reasoning_effort`、`disable_response_storage`、`web_search`、`model_context_window`、`model_auto_compact_token_limit`、`model_supports_reasoning_summaries`、`model_verbosity`、それに `[agents]` のサブエージェント用モデルと `[memories]` のメモリー用モデル。
+- **トップレベルのモデル関連フィールド**：`model`、`review_model`、`model_reasoning_effort`、`plan_mode_reasoning_effort`、`web_search`、`model_context_window`、`model_auto_compact_token_limit`、`model_supports_reasoning_summaries`、`model_verbosity`、それに `[agents]` のサブエージェント用モデルと `[memories]` のメモリー用モデル。
 
 それ以外は一切受け取りません。`[features]`、`[tools]`、MCP、sandbox、`notify`、ほかのプロバイダーテーブルなどは、ユーザー自身のグローバル設定だからです。
 
@@ -466,6 +466,7 @@ Sub2API には CC Switch 向けの `GET /v1/usage` API が最初から用意さ�
 - `config` は `{"mcpServers": {"<ID>": {...}}}` を Base64 にしたもので、1 本のリンクに複数のサーバーを含められます。
 - ユーザーがすでに同じ ID のサーバーを持っている場合は、そのサーバーに新しいアプリのチェックが付くだけで、設定内容はリンクで上書きされません。設定を更新したい場合は別の ID にしてください。
 - インポートと同時にクライアントの設定ファイルへ書き込まれます。`enabled` パラメーターは現在効果がありません。
+- ローカルの認証情報や環境変数を読み取るフィールド、コマンドでヘッダーを取得するフィールド（`bearer_token_env_var`、`env_http_headers`、`env_vars`、`headersHelper`、`authProviderType` など）を含むサーバーはインポートに失敗します。URL とヘッダーで環境変数（`${VAR}`、`$VAR`、`%VAR%`）を参照することもできません。
 
 **プロンプト**（`resource=prompt`）
 

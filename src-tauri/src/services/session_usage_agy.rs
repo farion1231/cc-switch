@@ -540,8 +540,11 @@ fn import_records_with_cursor(
             // If retention already removed it, its tombstone still forbids resurrection.
             // Timing is only ever filled in: an unreadable native database keeps what was stored.
             let changed = tx
-                .prepare_cached("UPDATE proxy_request_logs SET model=?2,request_model=?7,input_tokens=?3,output_tokens=?4,cache_read_tokens=?5,cache_creation_tokens=?6,input_cost_usd=?8,output_cost_usd=?9,cache_read_cost_usd=?10,cache_creation_cost_usd=?11,total_cost_usd=?12,latency_ms=CASE WHEN ?13>0 THEN ?13 ELSE latency_ms END,first_token_ms=COALESCE(?14,first_token_ms) WHERE request_id=?1 AND (model!=?2 OR request_model!=?7 OR input_tokens!=?3 OR output_tokens!=?4 OR cache_read_tokens!=?5 OR cache_creation_tokens!=?6 OR total_cost_usd!=?12 OR (?13>0 AND latency_ms!=?13) OR (?14 IS NOT NULL AND first_token_ms IS NOT ?14)) AND data_source='agy_session'")?
+                .prepare_cached("UPDATE proxy_request_logs SET model=?2,request_model=?7,input_tokens=?3,output_tokens=?4,cache_read_tokens=?5,cache_creation_tokens=?6,input_cost_usd=?8,output_cost_usd=?9,cache_read_cost_usd=?10,cache_creation_cost_usd=?11,total_cost_usd=?12,latency_ms=CASE WHEN ?13>0 THEN ?13 ELSE latency_ms END,first_token_ms=COALESCE(?14,first_token_ms) WHERE request_id=?1 AND (model!=?2 OR request_model!=?7 OR input_tokens!=?3 OR output_tokens!=?4 OR cache_read_tokens!=?5 OR cache_creation_tokens!=?6 OR (pricing_tier IS NULL AND total_cost_usd!=?12) OR (?13>0 AND latency_ms!=?13) OR (?14 IS NOT NULL AND first_token_ms IS NOT ?14)) AND data_source='agy_session'")?
                 .execute(params![id,model,input,output,cache,write,display,input_cost,output_cost,cache_cost,write_cost,total_cost,latency_ms,first_token_ms])?;
+            if changed > 0 {
+                Database::apply_session_peak_pricing(&tx, &id, &model, None, Some(created_at))?;
+            }
             imported += changed as u32;
             skipped += u32::from(changed == 0);
             continue;
@@ -549,15 +552,27 @@ fn import_records_with_cursor(
         // Native agy was verified with a local mock: input excludes cache, output includes
         // thinking. Never subtract cache or add thinking a second time. Missing historical
         // models remain unknown and unpriced; never fall back to the active provider.
-        // 路由模式下代理可能已经用同一个 ID 记了这一步（genai 请求，见 `proxy::providers::agy::
-        // session_usage_id`）：以代理那份为准，这里不插；上面的 UPDATE 也只改会话导入的行。
+        // A labelled stream that ended without usage leaves a diagnostic row.
+        // Only fill empty counters. Keep the actual provider, timing and SSE error.
         let inserted = tx.prepare_cached("INSERT OR IGNORE INTO proxy_request_logs (
             request_id,provider_id,app_type,model,request_model,input_tokens,output_tokens,
             cache_read_tokens,cache_creation_tokens,input_cost_usd,output_cost_usd,
             cache_read_cost_usd,cache_creation_cost_usd,total_cost_usd,latency_ms,first_token_ms,status_code,
             session_id,provider_type,is_streaming,cost_multiplier,created_at,data_source,input_token_semantics
-        ) VALUES (?1,?18,'agy',?2,?10,?3,?4,?5,?6,?11,?12,?13,?14,?15,?16,?17,200,?7,'agy_session',1,'1',?8,'agy_session',?9)")?
+        ) VALUES (?1,?18,'agy',?2,?10,?3,?4,?5,?6,?11,?12,?13,?14,?15,?16,?17,200,?7,'agy_session',1,'1',?8,'agy_session',?9)
+        ON CONFLICT(request_id) DO UPDATE SET
+            input_tokens=excluded.input_tokens, output_tokens=excluded.output_tokens,
+            cache_read_tokens=excluded.cache_read_tokens, cache_creation_tokens=excluded.cache_creation_tokens,
+            input_token_semantics=excluded.input_token_semantics, data_source=excluded.data_source,
+            input_cost_usd=excluded.input_cost_usd, output_cost_usd=excluded.output_cost_usd,
+            cache_read_cost_usd=excluded.cache_read_cost_usd, cache_creation_cost_usd=excluded.cache_creation_cost_usd,
+            total_cost_usd=excluded.total_cost_usd, cost_multiplier=excluded.cost_multiplier, pricing_model=excluded.model
+        WHERE app_type='agy' AND data_source='proxy' AND is_streaming=1
+          AND input_tokens=0 AND output_tokens=0 AND cache_read_tokens=0 AND cache_creation_tokens=0")?
         .execute(params![id, model, input, output, cache, write, session, created_at, INPUT_TOKEN_SEMANTICS_FRESH, display, input_cost, output_cost, cache_cost, write_cost, total_cost, latency_ms, first_token_ms, provider_id])?;
+        if inserted > 0 {
+            Database::apply_session_peak_pricing(&tx, &id, &model, None, Some(created_at))?;
+        }
         imported += inserted as u32;
         skipped += u32::from(inserted == 0);
     }
@@ -633,6 +648,49 @@ fn known_model(row: &Value) -> Option<&str> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    #[serial_test::serial]
+    fn agy_stream_usage_reconciles_in_either_order() -> Result<(), AppError> {
+        use crate::proxy::usage::logger::UsageLogger;
+        let _home = crate::test_support::TestHome::new();
+        let db = Database::memory()?;
+        let rows = [json!({
+            "step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE",
+            "model": "gemini-4-hydrogen", "input_tokens": 42, "output_tokens": 7
+        })];
+        for session in ["proxy-first", "session-first"] {
+            let id = format!("agy:{session}:1");
+            if session == "session-first" {
+                import_records(&db, session, &rows, None)?;
+            }
+            UsageLogger::new(&db).log_error_with_context(
+                id.clone(),
+                "p".into(),
+                "agy".into(),
+                "gemini-4-hydrogen".into(),
+                "gemini-4-hydrogen".into(),
+                429,
+                "HTTP 200 / SSE 429".into(),
+                123,
+                true,
+                Some(session.into()),
+                None,
+            )?;
+            import_records(&db, session, &rows, None)?;
+            import_records(&db, session, &rows, None)?;
+            let row = db.get_request_detail(&id)?.unwrap();
+            assert_eq!((row.input_tokens, row.output_tokens), (42, 7));
+            assert_eq!(row.status_code, 429);
+            assert_eq!(row.provider_id, "p");
+            assert_eq!(row.error_message.as_deref(), Some("HTTP 200 / SSE 429"));
+        }
+        let conn = lock_conn!(db.conn);
+        let count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM proxy_request_logs", [], |r| r.get(0))?;
+        assert_eq!(count, 2);
+        Ok(())
+    }
 
     #[test]
     #[serial_test::serial]
