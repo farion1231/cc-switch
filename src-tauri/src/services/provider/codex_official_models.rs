@@ -1433,6 +1433,25 @@ mod tests {
         );
     }
 
+    /// 过期登录只认同一个工作区、同一个 Codex 版本缓存过的列表；版本或工作区不同都不用，
+    /// 也不联网。
+    #[test]
+    #[serial]
+    fn a_stale_login_ignores_cache_from_another_workspace_or_codex_version() {
+        let _scope = Scope::new();
+        seed_cache("ws|sub:alice", T0, "0.158.0", models(&["cached"]));
+        for version in [Some("0.157.0"), Some("0.159.0"), None] {
+            let setup = install(version, vec![fetched(&["new"])], None);
+            let alice = OfficialLogin::of(&stale_login("ws", "alice"));
+            assert_eq!(rows_for_switch(&alice), NativeRows::Unavailable);
+            assert!(setup.calls.lock().unwrap().is_empty());
+        }
+        let setup = install(Some("0.158.0"), vec![fetched(&["new"])], None);
+        let other = OfficialLogin::of(&stale_login("other", "alice"));
+        assert_eq!(rows_for_switch(&other), NativeRows::Unavailable);
+        assert!(setup.calls.lock().unwrap().is_empty());
+    }
+
     #[test]
     #[serial]
     fn without_a_usable_official_list_the_bundled_list_is_used() {
