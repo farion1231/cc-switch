@@ -2038,8 +2038,8 @@ data: {\"type\":\"message_stop\"}\n\
         req: axum::extract::Request,
         captured: Arc<Mutex<Vec<Value>>>,
         stream: bool,
+        explicit_ids: bool,
     ) -> (StatusCode, [(header::HeaderName, &'static str); 1], String) {
-        let explicit_ids = !stream;
         let exp = match stream {
             true => "/v1beta/models/gemini-3-pro:streamGenerateContent?alt=sse",
             false => "/v1beta/models/gemini-3-pro:generateContent",
@@ -2179,12 +2179,14 @@ data: {\"type\":\"message_stop\"}\n\
         (events, done)
     }
 
-    async fn run_codex_gemini_native_tool_search_three_turn_scenario(stream: bool) {
+    async fn run_codex_gemini_native_tool_search_three_turn_scenario(
+        stream: bool,
+        explicit_ids: bool,
+    ) {
         use crate::codex_config::{codex_single_model_catalog, CodexCatalogToolProfile};
         use crate::proxy::providers::resolve_codex_catalog_tool_profile;
         use crate::proxy::providers::transform_gemini::is_synthesized_tool_call_id;
 
-        let explicit_ids = !stream;
         const LONG_NS: &str = "mcp__enterprise_github_connector_gateway";
         const LONG_TOOL: &str = "fetch_issue_timeline_and_linked_pull_requests";
 
@@ -2208,7 +2210,7 @@ data: {\"type\":\"message_stop\"}\n\
 
         let captured = Arc::new(Mutex::new(Vec::<Value>::new()));
         let c_ref = captured.clone();
-        let route = post(move |r| handle_mock_gemini_turn(r, c_ref.clone(), stream));
+        let route = post(move |r| handle_mock_gemini_turn(r, c_ref.clone(), stream, explicit_ids));
         let mock_app = Router::new().route("/v1beta/models/*m", route);
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
@@ -2262,7 +2264,32 @@ data: {\"type\":\"message_stop\"}\n\
         assert_eq!(sc["execution"], "client");
         assert_eq!(sc["arguments"], json!({ "query": "github", "limit": 5 }));
         let search_id = sc["call_id"].as_str().unwrap().to_string();
+        assert!(!search_id.is_empty());
         assert_eq!(is_synthesized_tool_call_id(&search_id), !explicit_ids);
+        if stream {
+            let done_items: Vec<&Value> = t1_ev
+                .iter()
+                .filter(|e| {
+                    e["type"] == "response.output_item.done"
+                        && e["item"]["type"] == "tool_search_call"
+                })
+                .map(|e| &e["item"])
+                .collect();
+            assert_eq!(
+                done_items.len(),
+                1,
+                "streamed turn 1 expected exactly one response.output_item.done for tool_search_call"
+            );
+            let done_item = done_items[0];
+            assert_eq!(done_item, &sc);
+            assert_eq!(done_item["call_id"].as_str(), Some(search_id.as_str()));
+            assert_eq!(done_item["execution"], "client");
+            assert_eq!(done_item["status"], "completed");
+            assert_eq!(
+                done_item["arguments"],
+                json!({ "query": "github", "limit": 5 })
+            );
+        }
 
         // Turn 2 (Load & Call): load matching GitHub MCP namespaces; slack/linear stay deferred.
         let q = sc["arguments"]["query"].as_str().unwrap();
@@ -2320,7 +2347,8 @@ data: {\"type\":\"message_stop\"}\n\
     /// 端到端回归：Codex → Gemini Native 三轮「搜索 → 加载工具 → 调用」（#10951 / #10955）。
     #[tokio::test]
     async fn codex_gemini_native_tool_search_load_and_invoke_multiturn_roundtrip() {
-        run_codex_gemini_native_tool_search_three_turn_scenario(true).await;
-        run_codex_gemini_native_tool_search_three_turn_scenario(false).await;
+        run_codex_gemini_native_tool_search_three_turn_scenario(true, false).await;
+        run_codex_gemini_native_tool_search_three_turn_scenario(true, true).await;
+        run_codex_gemini_native_tool_search_three_turn_scenario(false, true).await;
     }
 }
