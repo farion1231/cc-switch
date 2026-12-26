@@ -2749,6 +2749,8 @@
     "secretAccessKey": "SecretAccessKey",
     "volcengineAkSkHint": "火山用量查询需账号级 AccessKey ID / Secret（与推理 API Key 不同）。请在火山引擎控制台右上角账号菜单 →「API访问密钥」中创建。",
     "volcengineKeyConsoleLink": "密钥创建地址：",
+    "qwenAkSkHint": "千问个人版需单独的阿里云 AccessKey。仅使用经授权的专用 RAM 用户，确认百炼业务空间权限。保存后密钥以明文存入数据库，可能随备份、导出和同步复制。",
+    "qwenKeyConsoleLink": "创建密钥：",
     "zhipuTeamHint": "智谱团队套餐用量查询需团队 API Key（沿用本供应商凭据）+ 组织 ID + 项目 ID（作为请求头 bigmodel-organization / bigmodel-project）。组织与项目 ID 可在团队管理后台用量页的 URL 中找到。",
     "zhipuTeamConsoleLink": "团队用量页：",
     "organizationId": "组织 ID",

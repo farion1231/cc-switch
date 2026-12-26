@@ -328,6 +328,33 @@ describe("injectCodingPlanUsageScript", () => {
     ).toMatchObject({ enabled: false, codingPlanProvider: "volcengine" });
   });
 
+  it("preselects Qwen Token Plan without enabling it (needs AccessKey first)", () => {
+    expect(
+      inject("opencode", {
+        settingsConfig: {
+          options: {
+            baseURL:
+              "https://token-plan.maas.qianwenaiapi.com/apps/anthropic/v1",
+          },
+        },
+      }).meta?.usage_script,
+    ).toMatchObject({
+      enabled: false,
+      templateType: "token_plan",
+      codingPlanProvider: "qwen_token_plan",
+    });
+    expect(
+      inject("claude", {
+        settingsConfig: {
+          env: {
+            ANTHROPIC_BASE_URL:
+              "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic",
+          },
+        },
+      }).meta?.usage_script,
+    ).toMatchObject({ enabled: false, codingPlanProvider: "qwen_token_plan" });
+  });
+
   it("never overwrites an existing usage_script", () => {
     const provider: TestProvider = {
       settingsConfig: {
@@ -340,4 +367,28 @@ describe("injectCodingPlanUsageScript", () => {
       templateType: "custom",
     });
   });
+});
+
+describe("detectCodingPlanProvider (Qwen Token Plan)", () => {
+  it.each([
+    "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+    "https://token-plan.maas.qianwenaiapi.com/apps/anthropic",
+    "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+  ])("recognizes domestic Qwen Token Plan for %s", (baseUrl) => {
+    expect(detectCodingPlanProvider(baseUrl)).toBe("qwen_token_plan");
+  });
+
+  it.each([
+    "https://token-plan.cn-hangzhou.maas.aliyuncs.com/v1",
+    "https://token-plan.ap-southeast-1.maas.aliyuncs.com/v1",
+    "https://token-plan.maas.qwencloudapi.com/v1",
+    "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "https://relay.example.com/token-plan.maas.qianwenaiapi.com/v1",
+    "https://token-plan.maas.qianwenaiapi.com.example.com/v1",
+  ])(
+    "ignores international / relay / look-alike hosts such as %s",
+    (baseUrl) => {
+      expect(detectCodingPlanProvider(baseUrl)).toBeNull();
+    },
+  );
 });

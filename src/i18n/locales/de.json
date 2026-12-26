@@ -2749,6 +2749,8 @@
     "secretAccessKey": "SecretAccessKey",
     "volcengineAkSkHint": "Die Nutzungsabfrage von Volcengine benötigt eine AccessKey ID / ein Secret auf Kontoebene (anders als der Inferenz-API-Schlüssel). Erstellen Sie diese in der Volcengine-Konsole über das Kontomenü oben rechts → „API Access Keys“.",
     "volcengineKeyConsoleLink": "Schlüssel erstellen unter:",
+    "qwenAkSkHint": "Qwen Personal benötigt einen separaten Alibaba Cloud AccessKey. Verwenden Sie einen eigenen RAM-Benutzer mit geprüften Bailian-Arbeitsbereichsrechten. Die Schlüssel werden im Klartext in der Datenbank gespeichert und können in Sicherungen, Exporten und bei der Synchronisierung kopiert werden.",
+    "qwenKeyConsoleLink": "Schlüssel erstellen:",
     "zhipuTeamHint": "Die Nutzungsabfrage des Zhipu-Team-Tarifs benötigt den Team-API-Schlüssel (verwendet die Zugangsdaten dieses Anbieters erneut) + Organisations-ID + Projekt-ID (als Anfrage-Header bigmodel-organization / bigmodel-project gesendet). Die IDs von Organisation und Projekt finden Sie in der URL der Nutzungsseite der Team-Admin-Konsole.",
     "zhipuTeamConsoleLink": "Team-Nutzungsseite:",
     "organizationId": "Organisations-ID",

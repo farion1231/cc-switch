@@ -28,7 +28,8 @@ export interface CodingPlanProviderEntry {
     | "command_code"
     | "ollama_cloud"
     | "mimo"
-    | "openkodo";
+    | "openkodo"
+    | "qwen_token_plan";
   /** UsageScriptModal 下拉显示用 */
   label: string;
   /** base_url 匹配规则；null 表示不参与自动检测，只能由用户手动选择 */
@@ -118,6 +119,17 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
     label: "OpenKodo",
     pattern: urlHostPattern(String.raw`api\.openkodo\.(?:ai|dev)`),
   },
+  {
+    // 千问AI平台 Token Plan（阿里云百炼个人订阅）。套餐 Key（sk-sp-）只授权推理，
+    // 额度在控制台网关，需另填阿里云账号 AK/SK（同火山，预选但不默认启用）。
+    // 只认国内站：qianwenaiapi 无地域段；aliyuncs 只认北京地域（ap-southeast-1
+    // 与 qwencloudapi 是国际站，网关不同，刻意不命中）。
+    id: "qwen_token_plan",
+    label: "Qwen Token Plan (千问AI平台)",
+    pattern: urlHostPattern(
+      String.raw`(?:token-plan\.maas\.qianwenaiapi\.com|token-plan\.cn-beijing\.maas\.aliyuncs\.com)`,
+    ),
+  },
 ] as const;
 
 /** 根据 Base URL 自动检测 Coding Plan 供应商；未命中返回 null */
@@ -132,15 +144,15 @@ export function detectCodingPlanProvider(
 }
 
 /**
- * 认出套餐地址后，额度查询是否默认启用。火山查额度要账号级 AccessKey ID +
+ * 认出套餐地址后，额度查询是否默认启用。火山和千问查额度要账号级 AccessKey ID +
  * Secret（不是推理 Key），新建或导入时还没有这两项，启用了只会在卡片上显示
- * 「额度查询失败」，被误读成供应商没生效（#8494）。所以火山只预选套餐、不启用，
+ * 「额度查询失败」，被误读成供应商没生效（#8494）。所以两者只预选套餐、不启用，
  * 等用户在额度设置里填好凭据再打开。与后端深链接导入的默认值一致。
  */
 export function codingPlanEnabledByDefault(
   id: CodingPlanProviderEntry["id"],
 ): boolean {
-  return id !== "volcengine";
+  return id !== "volcengine" && id !== "qwen_token_plan";
 }
 
 /**

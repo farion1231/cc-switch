@@ -1058,3 +1058,33 @@ describe.each([
     });
   },
 );
+
+describe("Token Plan credentials", () => {
+  it("drops Qwen credentials before switching to Volcengine", async () => {
+    const onSave = vi.fn();
+    renderModal(onSave, {
+      enabled: true,
+      language: "javascript",
+      code: "",
+      templateType: "token_plan",
+      codingPlanProvider: "qwen_token_plan",
+      accessKeyId: "test-id",
+      secretAccessKey: "test-secret",
+    });
+    expect(screen.getByPlaceholderText("LTAI...")).toHaveValue("test-id");
+    await userEvent.click(
+      screen.getByRole("button", { name: /Volcengine|火山/ }),
+    );
+    expect(screen.getByPlaceholderText("AKLT...")).toHaveValue("");
+    await userEvent.click(
+      screen.getByRole("button", { name: "usageScript.saveConfig" }),
+    );
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        codingPlanProvider: "volcengine",
+        accessKeyId: undefined,
+        secretAccessKey: undefined,
+      }),
+    );
+  });
+});

@@ -52,6 +52,7 @@ import { appHas } from "@/config/appSpecs";
  */
 const VOLCENGINE_KEY_CONSOLE_URL =
   "https://console.volcengine.com/iam/keymanage";
+const QWEN_KEY_CONSOLE_URL = "https://ram.console.aliyun.com/manage/ak";
 // 智谱团队套餐用量页（组织 ID / 项目 ID 在此页 URL 或管理后台可见）
 const ZHIPU_TEAM_USAGE_URL = "https://bigmodel.cn/coding-plan/team/usage-stats";
 
@@ -748,7 +749,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         // ZenMux 手填 baseUrl/apiKey；火山是 native 供应商，baseUrl 走推理配置，
         // 另用账号 AK/SK 签名查询控制面用量。
         const isZenMux = script.codingPlanProvider === "zenmux";
-        const isVolcengine = script.codingPlanProvider === "volcengine";
+        const needsAksk =
+          script.codingPlanProvider === "volcengine" ||
+          script.codingPlanProvider === "qwen_token_plan";
         const isZhipuTeam = script.codingPlanProvider === "zhipu_team";
         const baseUrl = isZenMux
           ? (script.baseUrl ?? "")
@@ -760,9 +763,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         const quota = await subscriptionApi.getCodingPlanQuota(
           baseUrl,
           apiKey,
-          isVolcengine ? script.accessKeyId : undefined,
-          isVolcengine ? script.secretAccessKey : undefined,
-          isZhipuTeam ? script.codingPlanProvider : undefined,
+          needsAksk ? script.accessKeyId : undefined,
+          needsAksk ? script.secretAccessKey : undefined,
+          isZhipuTeam || needsAksk ? script.codingPlanProvider : undefined,
           isZhipuTeam ? script.teamOrganizationId : undefined,
           isZhipuTeam ? script.teamProjectId : undefined,
         );
@@ -964,9 +967,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           providerCredentials.baseUrl,
         );
         const provider = script.codingPlanProvider || autoDetected || "kimi";
-        // ZenMux 保留手填 baseUrl/apiKey；火山保留账号 AK/SK；智谱团队保留组织/项目 ID；其余清除。
+        // ZenMux 保留手填 baseUrl/apiKey；火山和千问保留账号 AK/SK；智谱团队保留组织/项目 ID；其余清除。
         const isZenMux = provider === "zenmux";
-        const isVolcengine = provider === "volcengine";
+        const needsAksk =
+          provider === "volcengine" || provider === "qwen_token_plan";
         const isZhipuTeam = provider === "zhipu_team";
         setScript({
           ...script,
@@ -975,8 +979,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           baseUrl: isZenMux ? script.baseUrl : undefined,
           accessToken: undefined,
           userId: undefined,
-          accessKeyId: isVolcengine ? script.accessKeyId : undefined,
-          secretAccessKey: isVolcengine ? script.secretAccessKey : undefined,
+          accessKeyId: needsAksk ? script.accessKeyId : undefined,
+          secretAccessKey: needsAksk ? script.secretAccessKey : undefined,
           teamOrganizationId: isZhipuTeam
             ? script.teamOrganizationId
             : undefined,
@@ -1003,6 +1007,16 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           accessToken: undefined,
           userId: undefined,
         });
+      }
+      if (
+        presetName !== TEMPLATE_TYPES.TOKEN_PLAN &&
+        (script.accessKeyId || script.secretAccessKey)
+      ) {
+        setScript((next) => ({
+          ...next,
+          accessKeyId: undefined,
+          secretAccessKey: undefined,
+        }));
       }
       setSelectedTemplate(presetName);
     }
@@ -1254,6 +1268,12 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                         setScript({
                           ...script,
                           codingPlanProvider: cp.id,
+                          ...(cp.id !== script.codingPlanProvider
+                            ? {
+                                accessKeyId: undefined,
+                                secretAccessKey: undefined,
+                              }
+                            : {}),
                         })
                       }
                     >
@@ -1488,28 +1508,43 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               </div>
             )}
 
-            {/* 火山方舟：控制面用量查询需账号 AK/SK（与推理 Key 是两套凭据） */}
+            {/* 火山方舟 / 千问 Token Plan：控制面用量查询需账号 AK/SK（与推理 Key 是两套凭据） */}
             {selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN &&
-              script.codingPlanProvider === "volcengine" && (
+              (script.codingPlanProvider === "volcengine" ||
+                script.codingPlanProvider === "qwen_token_plan") && (
                 <div className="space-y-4">
                   <div>
                     <h4 className="text-sm font-medium text-fg-1">
                       {t("usageScript.credentialsConfig")}
                     </h4>
                     <p className="text-xs text-fg-2 mt-1 leading-relaxed">
-                      {t("usageScript.volcengineAkSkHint")}
+                      {t(
+                        script.codingPlanProvider === "qwen_token_plan"
+                          ? "usageScript.qwenAkSkHint"
+                          : "usageScript.volcengineAkSkHint",
+                      )}
                     </p>
                     <p className="text-xs text-fg-2 mt-1.5">
-                      {t("usageScript.volcengineKeyConsoleLink")}
+                      {t(
+                        script.codingPlanProvider === "qwen_token_plan"
+                          ? "usageScript.qwenKeyConsoleLink"
+                          : "usageScript.volcengineKeyConsoleLink",
+                      )}
                       {""}
                       <button
                         type="button"
                         onClick={() =>
-                          settingsApi.openExternal(VOLCENGINE_KEY_CONSOLE_URL)
+                          settingsApi.openExternal(
+                            script.codingPlanProvider === "qwen_token_plan"
+                              ? QWEN_KEY_CONSOLE_URL
+                              : VOLCENGINE_KEY_CONSOLE_URL,
+                          )
                         }
                         className="inline-flex items-center gap-1 text-fg-1 hover:text-fg-1 transition-colors break-all align-baseline underline-offset-2 hover:underline"
                       >
-                        {VOLCENGINE_KEY_CONSOLE_URL}
+                        {script.codingPlanProvider === "qwen_token_plan"
+                          ? QWEN_KEY_CONSOLE_URL
+                          : VOLCENGINE_KEY_CONSOLE_URL}
                         <ExternalLink size={12} className="shrink-0" />
                       </button>
                     </p>
@@ -1530,7 +1565,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                             accessKeyId: e.target.value,
                           })
                         }
-                        placeholder="AKLT..."
+                        placeholder={
+                          script.codingPlanProvider === "qwen_token_plan"
+                            ? "LTAI..."
+                            : "AKLT..."
+                        }
                         autoComplete="off"
                         className="border-white/10"
                       />

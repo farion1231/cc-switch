@@ -70,6 +70,14 @@ const CODING_PLAN_URLS: &[&str] = &[
     "https://proxy.example.com/ollama.com/v1",
     "https://token-plan-cn.xiaomimimo.com/anthropic",
     "https://token-plan-cn.xiaomimimo.com/v1",
+    // 千问AI平台 Token Plan（国内站）；国际站与中转/伪造后缀不命中。
+    "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+    "https://token-plan.maas.qianwenaiapi.com/apps/anthropic",
+    "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+    "https://token-plan.ap-southeast-1.maas.aliyuncs.com/v1",
+    "https://token-plan.maas.qwencloudapi.com/v1",
+    "https://relay.example.com/token-plan.maas.qianwenaiapi.com/v1",
+    "https://token-plan.maas.qianwenaiapi.com.example.com/v1",
     // MiMo pay-as-you-go uses a different key and is a balance provider, not a plan.
     "https://api.xiaomimimo.com/anthropic",
     "https://api.openkodo.ai",

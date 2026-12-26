@@ -605,7 +605,9 @@ fn build_provider_meta(
     if let (Some(provider_id), true) = (coding_plan_provider, code.is_empty()) {
         return Ok(Some(ProviderMeta {
             usage_script: Some(UsageScript {
-                enabled: request.usage_enabled.unwrap_or(provider_id != "volcengine"),
+                enabled: request
+                    .usage_enabled
+                    .unwrap_or(provider_id != "volcengine" && provider_id != "qwen_token_plan"),
                 language: "javascript".to_string(),
                 code,
                 timeout: Some(10),
