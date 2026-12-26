@@ -325,6 +325,8 @@
     "modelModeLabel": "Connection Mode",
     "modelModeDirect": "Direct",
     "modelModeProxy": "Model Mapping",
+    "disableAutoModeServer": "Disable Auto Mode Server Checks",
+    "disableAutoModeServerHelp": "When enabled, CC Switch writes inferenceGatewayAutoModeServerChecks=false to the Claude Desktop profile. Claude Desktop then uses its built-in check instead of waiting for the server-side check. Leave this off on official endpoints.",
     "officialNotice": "Claude Desktop official providers use the built-in 1P sign-in. No API key or endpoint URL is required.",
     "modelModeHint": "If your provider offers native Claude models, you can use Direct. For third-party models such as DeepSeek or Kimi, use Model Mapping.",
     "routeMapTitle": "Model mapping",

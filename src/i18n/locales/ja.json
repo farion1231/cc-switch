@@ -325,6 +325,8 @@
     "modelModeLabel": "接続方式",
     "modelModeDirect": "直接接続",
     "modelModeProxy": "モデルマッピング",
+    "disableAutoModeServer": "auto mode のサーバー側チェックを無効化",
+    "disableAutoModeServerHelp": "有効にすると、CC Switch は Claude Desktop プロファイルに inferenceGatewayAutoModeServerChecks=false を書き込みます。Claude Desktop はサーバー側チェックを待たず、内蔵チェックを使用します。公式エンドポイントでは有効にしないでください。",
     "officialNotice": "Claude Desktop の公式プロバイダーは内蔵の 1P サインインを使用します。API キーやエンドポイントの設定は不要です。",
     "modelModeHint": "プロバイダーがネイティブの Claude モデルを提供している場合は「直接接続」を使えます。DeepSeek や Kimi などのサードパーティモデルの場合は「モデルマッピング」を使ってください。",
     "routeMapTitle": "モデルマッピング",

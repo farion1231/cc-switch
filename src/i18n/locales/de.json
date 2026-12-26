@@ -325,6 +325,8 @@
     "modelModeLabel": "Verbindungsmodus",
     "modelModeDirect": "Direkt",
     "modelModeProxy": "Modellzuordnung",
+    "disableAutoModeServer": "Serverprüfungen des Auto-Modus deaktivieren",
+    "disableAutoModeServerHelp": "Wenn aktiviert, schreibt CC Switch inferenceGatewayAutoModeServerChecks=false in das Claude-Desktop-Profil. Claude Desktop nutzt dann die integrierte Prüfung, statt auf die serverseitige Prüfung zu warten. Bei offiziellen Endpunkten deaktiviert lassen.",
     "officialNotice": "Offizielle Claude-Desktop-Anbieter verwenden die integrierte 1P-Anmeldung. Ein API-Schlüssel oder eine Endpunkt-URL ist nicht erforderlich.",
     "modelModeHint": "Wenn Ihr Anbieter native Claude-Modelle anbietet, können Sie „Direkt“ verwenden. Für Modelle von Drittanbietern wie DeepSeek oder Kimi verwenden Sie die Modellzuordnung.",
     "routeMapTitle": "Modellzuordnung",

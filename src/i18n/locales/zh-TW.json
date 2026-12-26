@@ -325,6 +325,8 @@
     "modelModeLabel": "接入方式",
     "modelModeDirect": "直連",
     "modelModeProxy": "模型映射",
+    "disableAutoModeServer": "停用 auto mode 伺服器端檢查",
+    "disableAutoModeServerHelp": "開啟後，CC Switch 會在 Claude Desktop profile 中寫入 inferenceGatewayAutoModeServerChecks=false，讓 Claude Desktop 改用內建檢查，不再等待伺服器端檢查。官方端點請不要開啟。",
     "officialNotice": "Claude Desktop 官方供應商使用應用程式內建的 1P 登入，無需設定 API Key 和 API 位址。",
     "modelModeHint": "如果你的供應商提供原生 Claude 系列模型，可以使用直連；如果是 DeepSeek、Kimi 等第三方模型，請使用「模型映射」。",
     "routeMapTitle": "模型對應",

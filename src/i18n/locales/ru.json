@@ -325,6 +325,8 @@
     "modelModeLabel": "Режим подключения",
     "modelModeDirect": "Напрямую",
     "modelModeProxy": "Сопоставление моделей",
+    "disableAutoModeServer": "Отключить серверные проверки auto mode",
+    "disableAutoModeServerHelp": "При включении CC Switch записывает inferenceGatewayAutoModeServerChecks=false в профиль Claude Desktop. Claude Desktop использует встроенную проверку вместо ожидания серверной проверки. Для официальных endpoint оставьте выключенным.",
     "officialNotice": "Официальные провайдеры Claude Desktop используют встроенный вход 1P. API-ключ и URL endpoint не требуются.",
     "modelModeHint": "Если ваш провайдер предлагает нативные модели Claude, можно использовать подключение напрямую. Для сторонних моделей, например DeepSeek или Kimi, используйте сопоставление моделей.",
     "routeMapTitle": "Сопоставление моделей",
