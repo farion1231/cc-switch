@@ -617,7 +617,7 @@
         "title": "Sicherheitsklassifikator für den Auto-Modus",
         "description": "Beantwortet serverseitige Sicherheitsprüfungen (Safeguards) des Claude Code Auto-Modus mit einem Drittanbieter-Modell über den lokalen Proxy",
         "enabled": "Lokalen Sicherheitsklassifikator aktivieren",
-        "enabledDescription": "Wenn aktiv, prüft der lokale Proxy jeden Tool-Aufruf mit dem gewählten Modell und sendet die Ergebnisse an Claude Code zurück. Solange aktiv, wird die Gateway-Überschreibung CLAUDE_CODE_AUTO_MODE_SERVER=0 nicht auf Claude-Anbieter angewendet.",
+        "enabledDescription": "Wenn aktiv, lässt die lokale Proxy-Route die Gateway-Überschreibung CLAUDE_CODE_AUTO_MODE_SERVER=0 in den Claude-Einstellungen weg und prüft jeden Tool-Aufruf mit dem gewählten Modell. Der Direktmodus wendet weiterhin die Konfiguration des Anbieters an.",
         "provider": "Klassifikator-Anbieter",
         "providerPlaceholder": "Claude-Anbieter auswählen",
         "apiFormat": "Schnittstellentyp",
@@ -629,7 +629,10 @@
         "transcriptCharsPlaceholder": "24000",
         "prompt": "Benutzerdefinierte Klassifikator-Anweisungen",
         "promptPlaceholder": "Leer lassen, um die integrierte Sicherheitsrichtlinie zu verwenden",
-        "hint": "Unterstützt Anthropic-, OpenAI-Chat- und OpenAI-Responses-Anbieter. Verwaltete OAuth-Anbieter (Codex / xAI / Copilot) können nicht als Klassifikator verwendet werden.",
+        "hint": "Unterstützt Anthropic-, OpenAI-Chat- und OpenAI-Responses-Anbieter. Verwaltete OAuth-Anbieter (Codex / xAI / Copilot), Gemini-Native-Anbieter sowie Anbieter ohne Basis-URL und statischen API-Schlüssel können nicht als Klassifikator ausgewählt werden.",
+        "providerUnsupportedOAuth": "Verwaltete OAuth-Anbieter können nicht als Klassifikator verwendet werden",
+        "providerUnsupportedCredentials": "Zuerst Basis-URL und statischen API-Schlüssel konfigurieren",
+        "providerUnsupportedApiFormat": "Die Gemini-Native-Schnittstelle wird nicht unterstützt",
         "saveFailed": "Sicherheitsklassifikator-Einstellungen konnten nicht gespeichert werden: {{error}}"
       },
       "rectifier": {

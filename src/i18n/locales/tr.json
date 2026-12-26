@@ -617,7 +617,7 @@
         "title": "Otomatik Mod Güvenlik Sınıflandırıcısı",
         "description": "Yerel proxy üzerinden üçüncü taraf model kullanırken Claude Code otomatik mod sunucu taraflı güvenlik kontrollerini (safeguards) yerel olarak yanıtlar",
         "enabled": "Yerel güvenlik sınıflandırıcısını etkinleştir",
-        "enabledDescription": "Etkinleştirildiğinde yerel proxy her araç çağrısını seçtiğiniz modelle inceler ve sonuçları Claude Code'a döndürür. Etkin olduğu sürece Claude sağlayıcılarında ağ geçidi uyumluluğu için kullanılan CLAUDE_CODE_AUTO_MODE_SERVER=0 uygulanmaz.",
+        "enabledDescription": "Etkinleştirildiğinde yerel proxy yolu, Claude ayarlarındaki ağ geçidi uyumluluğu için kullanılan CLAUDE_CODE_AUTO_MODE_SERVER=0 değerini göndermez ve her araç çağrısını seçtiğiniz modelle inceler. Doğrudan mod, sağlayıcının kendi yapılandırmasını uygulamaya devam eder.",
         "provider": "Sınıflandırıcı sağlayıcısı",
         "providerPlaceholder": "Bir Claude sağlayıcısı seçin",
         "apiFormat": "Arayüz türü",
@@ -629,7 +629,10 @@
         "transcriptCharsPlaceholder": "24000",
         "prompt": "Özel sınıflandırıcı talimatları",
         "promptPlaceholder": "Yerleşik güvenlik ilkesini kullanmak için boş bırakın",
-        "hint": "Anthropic, OpenAI Chat ve OpenAI Responses sağlayıcılarını destekler. Yönetilen OAuth sağlayıcıları (Codex / xAI / Copilot) sınıflandırıcı olarak kullanılamaz.",
+        "hint": "Anthropic, OpenAI Chat ve OpenAI Responses sağlayıcılarını destekler. Yönetilen OAuth sağlayıcıları (Codex / xAI / Copilot), Gemini Native sağlayıcıları ve temel URL ile statik API anahtarı olmayan sağlayıcılar sınıflandırıcı olarak seçilemez.",
+        "providerUnsupportedOAuth": "Yönetilen OAuth sağlayıcıları sınıflandırıcı olarak kullanılamaz",
+        "providerUnsupportedCredentials": "Önce temel URL ve statik API anahtarı yapılandırın",
+        "providerUnsupportedApiFormat": "Gemini Native arayüzü desteklenmiyor",
         "saveFailed": "Güvenlik sınıflandırıcısı ayarları kaydedilemedi: {{error}}"
       },
       "rectifier": {

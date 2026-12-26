@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SafeguardsClassifierPanel } from "@/components/settings/SafeguardsClassifierPanel";
@@ -65,6 +65,42 @@ const providers = {
     meta: {
       apiFormat: "openai_chat",
       apiKeyField: "ANTHROPIC_API_KEY",
+    },
+  },
+  "provider-oauth": {
+    id: "provider-oauth",
+    name: "Codex OAuth",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://chatgpt.com/backend-api/codex",
+      },
+    },
+    meta: { providerType: "codex_oauth" },
+  },
+  "provider-official": {
+    id: "provider-official",
+    name: "Claude Official",
+    category: "official",
+    settingsConfig: { env: {} },
+  },
+  "provider-gemini": {
+    id: "provider-gemini",
+    name: "Gemini Native",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://generativelanguage.googleapis.com",
+        GEMINI_API_KEY: "sk-gemini",
+      },
+    },
+    meta: { apiFormat: "gemini_native" },
+  },
+  "provider-copilot-legacy": {
+    id: "provider-copilot-legacy",
+    name: "Legacy Copilot",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.githubcopilot.com",
+      },
     },
   },
 };
@@ -158,6 +194,103 @@ describe("SafeguardsClassifierPanel", () => {
       providerId: "provider-2",
       model: "gpt-5",
       apiFormat: "openai_chat",
+    });
+  });
+
+  it("disables providers the classifier cannot use", async () => {
+    const user = userEvent.setup();
+    renderPanel({
+      safeguardsClassifier: {
+        providerId: "provider-1",
+        model: "claude-haiku-4-5",
+        apiFormat: "anthropic",
+      },
+    });
+
+    await user.click(
+      document.querySelector("#safeguards-classifier-provider")!,
+    );
+
+    const unusable = [
+      ["Codex OAuth", "settings.advanced.safeguards.providerUnsupportedOAuth"],
+      [
+        "Legacy Copilot",
+        "settings.advanced.safeguards.providerUnsupportedOAuth",
+      ],
+      [
+        "Claude Official",
+        "settings.advanced.safeguards.providerUnsupportedCredentials",
+      ],
+      [
+        "Gemini Native",
+        "settings.advanced.safeguards.providerUnsupportedApiFormat",
+      ],
+    ];
+    for (const [name, reason] of unusable) {
+      const option = await screen.findByRole("option", {
+        name: `${name} · ${reason}`,
+      });
+      expect(option).toHaveAttribute("aria-disabled", "true");
+    }
+
+    expect(
+      await screen.findByRole("option", { name: "OpenAI Gateway" }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("serializes overlapping saves without losing earlier fields", async () => {
+    renderPanel({
+      safeguardsClassifier: {
+        providerId: "provider-1",
+        model: "claude-haiku-4-5",
+        apiFormat: "anthropic",
+      },
+    });
+
+    let serverSettings = structuredClone(mocks.settings);
+    mocks.get.mockImplementation(async () => structuredClone(serverSettings));
+    let saveCount = 0;
+    let releaseFirstSave: (() => void) | undefined;
+    mocks.save.mockImplementation(async (payload: Record<string, unknown>) => {
+      saveCount += 1;
+      if (saveCount === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirstSave = resolve;
+        });
+      }
+      serverSettings = payload;
+      return payload;
+    });
+
+    const timeout = document.querySelector(
+      "#safeguards-classifier-timeout",
+    ) as HTMLInputElement;
+    const prompt = document.querySelector(
+      "#safeguards-classifier-prompt",
+    ) as HTMLTextAreaElement;
+
+    await act(async () => {
+      fireEvent.change(timeout, { target: { value: "10" } });
+      fireEvent.blur(timeout);
+      fireEvent.change(prompt, { target: { value: "custom policy" } });
+      fireEvent.blur(prompt);
+    });
+
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.get).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      releaseFirstSave?.();
+    });
+
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+    expect(mocks.save.mock.calls[0][0].safeguardsClassifier).toMatchObject({
+      timeoutSecs: 10,
+    });
+    expect(mocks.save.mock.calls[1][0].safeguardsClassifier).toMatchObject({
+      timeoutSecs: 10,
+      prompt: "custom policy",
     });
   });
 });

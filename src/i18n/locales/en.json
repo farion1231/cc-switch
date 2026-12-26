@@ -617,7 +617,7 @@
         "title": "Auto Mode Safety Classifier",
         "description": "Answer Claude Code auto mode server-side safety checks (safeguards) with a third-party model when using the local proxy",
         "enabled": "Enable local safety classifier",
-        "enabledDescription": "When on, the local proxy reviews each tool call with the model you pick and returns safeguard results to Claude Code. While on, the CLAUDE_CODE_AUTO_MODE_SERVER=0 gateway override is not applied to Claude providers.",
+        "enabledDescription": "When on, the local proxy route omits the CLAUDE_CODE_AUTO_MODE_SERVER=0 gateway override in Claude settings and reviews each tool call with the model you pick. Direct mode still applies the provider's own configuration.",
         "provider": "Classifier provider",
         "providerPlaceholder": "Select a Claude provider",
         "apiFormat": "Interface type",
@@ -629,7 +629,10 @@
         "transcriptCharsPlaceholder": "24000",
         "prompt": "Custom classifier instructions",
         "promptPlaceholder": "Leave empty to use the built-in safety policy",
-        "hint": "Supports Anthropic, OpenAI Chat and OpenAI Responses providers. Managed OAuth providers (Codex / xAI / Copilot) cannot be used as the classifier.",
+        "hint": "Supports Anthropic, OpenAI Chat and OpenAI Responses providers. Managed OAuth providers (Codex / xAI / Copilot), Gemini Native providers and providers without a base URL and static API key cannot be selected as the classifier.",
+        "providerUnsupportedOAuth": "Managed OAuth providers cannot be used as the classifier",
+        "providerUnsupportedCredentials": "Configure a base URL and static API key first",
+        "providerUnsupportedApiFormat": "Gemini Native interface is not supported",
         "saveFailed": "Failed to save safety classifier settings: {{error}}"
       },
       "rectifier": {

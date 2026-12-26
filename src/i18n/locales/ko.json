@@ -617,7 +617,7 @@
         "title": "Auto Mode 안전 검사 분류기",
         "description": "로컬 프록시로 서드파티 모델을 사용할 때 Claude Code auto mode의 서버 측 안전 검사(safeguards)를 로컬에서 판정합니다",
         "enabled": "로컬 안전 검사 분류기 사용",
-        "enabledDescription": "켜면 로컬 프록시가 각 도구 호출을 선택한 모델로 검토해 판정 결과를 Claude Code에 돌려줍니다. 켜져 있는 동안 Claude 공급자 설정의 게이트웨이 호환용 CLAUDE_CODE_AUTO_MODE_SERVER=0은 내려가지 않습니다.",
+        "enabledDescription": "켜면 로컬 프록시 경로의 Claude 설정에서 게이트웨이 호환용 CLAUDE_CODE_AUTO_MODE_SERVER=0을 생략하고 각 도구 호출을 선택한 모델로 검토합니다. 직접 연결 모드에서는 공급자의 자체 설정이 계속 적용됩니다.",
         "provider": "분류기 공급자",
         "providerPlaceholder": "Claude 공급자 선택",
         "apiFormat": "인터페이스 유형",
@@ -629,7 +629,10 @@
         "transcriptCharsPlaceholder": "24000",
         "prompt": "사용자 지정 분류기 프롬프트",
         "promptPlaceholder": "비워 두면 기본 제공 안전 정책 사용",
-        "hint": "Anthropic, OpenAI Chat, OpenAI Responses 공급자를 지원합니다. 관리형 OAuth 공급자(Codex / xAI / Copilot)는 분류기로 사용할 수 없습니다.",
+        "hint": "Anthropic, OpenAI Chat, OpenAI Responses 공급자를 지원합니다. 관리형 OAuth 공급자(Codex / xAI / Copilot), Gemini Native 공급자, 기본 URL과 정적 API 키가 없는 공급자는 분류기로 선택할 수 없습니다.",
+        "providerUnsupportedOAuth": "관리형 OAuth 공급자는 분류기로 사용할 수 없습니다",
+        "providerUnsupportedCredentials": "먼저 기본 URL과 정적 API 키를 설정하세요",
+        "providerUnsupportedApiFormat": "Gemini Native 인터페이스는 지원되지 않습니다",
         "saveFailed": "안전 검사 분류기 설정을 저장하지 못했습니다: {{error}}"
       },
       "rectifier": {
