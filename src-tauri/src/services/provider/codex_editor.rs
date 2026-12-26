@@ -349,6 +349,8 @@ impl Origin {
 
 /// Official cards generate their routing fields instead of persisting them from the editor.
 /// Refuse explicit changes to those fields before saving either the row or live settings.
+/// The WebSocket preference of the direct mirror is the one route field the card does store
+/// (see [`official_websocket_preference`]): a boolean or a deletion passes.
 fn refuse_generated_official_route_edits(
     base: &DocumentMut,
     edited: &DocumentMut,
@@ -366,6 +368,13 @@ fn refuse_generated_official_route_edits(
     };
     let base = decode(base)?;
     let edited = decode(edited)?;
+    // Only the mirror selected by unified history carries the preference; the dormant
+    // table that points at the local proxy does not.
+    let shows_mirror = base.get("model_provider").and_then(toml::Value::as_str) == Some(ROUTE_ID)
+        && base
+            .get("model_providers")
+            .and_then(|v| v.get(ROUTE_ID)?.get("requires_openai_auth")?.as_bool())
+            == Some(true);
     let mut changed = Vec::new();
     for key in ["model_provider", "openai_base_url"] {
         if base.get(key) != edited.get(key) {
@@ -393,7 +402,12 @@ fn refuse_generated_official_route_edits(
             changed.push(prefix);
         } else {
             for key in keys {
-                if before.and_then(|v| v.get(key)) != after.and_then(|v| v.get(key)) {
+                let value = after.and_then(|v| v.get(key));
+                let is_transport_preference = shows_mirror
+                    && id == ROUTE_ID
+                    && key == "supports_websockets"
+                    && value.is_none_or(toml::Value::is_bool);
+                if !is_transport_preference && before.and_then(|v| v.get(key)) != value {
                     changed.push(format!("{prefix}.{key}"));
                 }
             }
@@ -738,7 +752,14 @@ mod tests {
         let base = json!({ "auth": {}, "config": base_text });
         for (edited_text, path) in [
             (
-                base_text.replace("supports_websockets = true", "supports_websockets = false"),
+                base_text.replace(
+                    "supports_websockets = true",
+                    "supports_websockets = \"false\"",
+                ),
+                "model_providers.custom.supports_websockets",
+            ),
+            (
+                base_text.replace("supports_websockets = true", "supports_websockets = 0"),
                 "model_providers.custom.supports_websockets",
             ),
             (
@@ -748,10 +769,6 @@ mod tests {
             (
                 format!("{base_text}request_max_retries = 7\n"),
                 "model_providers.custom.request_max_retries",
-            ),
-            (
-                base_text.replace("supports_websockets = true\n", ""),
-                "model_providers.custom.supports_websockets",
             ),
             (
                 base_text.replace("model_provider = \"custom\"", "model_provider = \"mine\""),
@@ -844,17 +861,23 @@ mod tests {
     fn official_dormant_route_is_managed_but_third_party_route_is_editable() {
         let base_text = "[model_providers.custom]\nname = \"custom\"\nbase_url = \"http://127.0.0.1:15721/v1\"\nexperimental_bearer_token = \"PROXY_MANAGED\"\nwire_api = \"responses\"\n";
         let base = json!({ "auth": {}, "config": base_text });
-        let edited = json!({ "auth": {}, "config": base_text.replace("name = \"custom\"", "name = \"mine\"") });
-        assert!(plan_save(
-            None,
-            &edited,
-            &base,
-            &Origin::row(&base).unwrap(),
-            true,
-            false,
-            ConflictPolicy::Refuse
-        )
-        .is_err());
+        for edited_text in [
+            base_text.replace("name = \"custom\"", "name = \"mine\""),
+            // The transport preference belongs to the mirror, not to this table.
+            format!("{base_text}supports_websockets = false\n"),
+        ] {
+            let edited = json!({ "auth": {}, "config": edited_text });
+            assert!(plan_save(
+                None,
+                &edited,
+                &base,
+                &Origin::row(&base).unwrap(),
+                true,
+                false,
+                ConflictPolicy::Refuse
+            )
+            .is_err());
+        }
 
         let base_text = "model_provider = \"custom\"\n[model_providers.custom]\nname = \"relay\"\nbase_url = \"https://relay.example/v1\"\nwire_api = \"responses\"\n";
         let base = json!({ "auth": { "OPENAI_API_KEY": "sk-test" }, "config": base_text });

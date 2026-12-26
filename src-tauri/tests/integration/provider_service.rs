@@ -3762,11 +3762,11 @@ fn codex_editor_rejects_generated_official_route_edits_before_writes() {
     .settings;
     let before = read_live();
     let text = base["config"].as_str().unwrap();
-    assert!(text.contains("supports_websockets = true"));
+    assert!(text.contains("name = \"OpenAI\""));
     let mut edited = row.clone();
     edited.settings_config = base.clone();
     edited.settings_config["config"] = json!(text
-        .replace("supports_websockets = true", "supports_websockets = false")
+        .replace("name = \"OpenAI\"", "name = \"mine\"")
         .replace(
             "approval_policy = \"on-request\"",
             "approval_policy = \"never\""
@@ -3779,9 +3779,7 @@ fn codex_editor_rejects_generated_official_route_edits_before_writes() {
         Some(editor_save(&base, "refuse")),
     )
     .expect_err("generated route edit must not report success");
-    assert!(err
-        .to_string()
-        .contains("model_providers.custom.supports_websockets"));
+    assert!(err.to_string().contains("model_providers.custom.name"));
     assert_eq!(read_live(), before, "live remains byte-for-byte unchanged");
     let after = state
         .db
