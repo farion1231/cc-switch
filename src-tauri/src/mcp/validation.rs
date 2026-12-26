@@ -4,50 +4,51 @@ use serde_json::Value;
 
 use crate::error::AppError;
 
-/// 基础校验：允许 stdio/http/sse；或省略 type（视为 stdio）。对应必填字段存在
+/// 与写出侧共用传输类型推断，兼容省略 type 的命令和 URL 配置。
 pub fn validate_server_spec(spec: &Value) -> Result<(), AppError> {
     if !spec.is_object() {
         return Err(AppError::McpValidation(
             "MCP 服务器连接定义必须为 JSON 对象".into(),
         ));
     }
-    let t_opt = spec.get("type").and_then(|x| x.as_str());
-    // 支持三种：stdio/http/sse；若缺省 type 则按 stdio 处理（与社区常见 .mcp.json 一致）
-    let is_stdio = t_opt.map(|t| t == "stdio").unwrap_or(true);
-    let is_http = t_opt.map(|t| t == "http").unwrap_or(false);
-    let is_sse = t_opt.map(|t| t == "sse").unwrap_or(false);
-
-    if !(is_stdio || is_http || is_sse) {
-        return Err(AppError::McpValidation(
-            "MCP 服务器 type 必须是 'stdio'、'http' 或 'sse'（或省略表示 stdio）".into(),
-        ));
-    }
-
-    if is_stdio {
-        let cmd = spec.get("command").and_then(|x| x.as_str()).unwrap_or("");
-        if cmd.trim().is_empty() {
-            return Err(AppError::McpValidation(
-                "stdio 类型的 MCP 服务器缺少 command 字段".into(),
-            ));
+    match spec_transport_type(spec) {
+        "stdio" => {
+            let cmd = spec.get("command").and_then(Value::as_str).unwrap_or("");
+            if cmd.trim().is_empty() {
+                return Err(AppError::McpValidation(
+                    "stdio 类型的 MCP 服务器缺少 command 字段".into(),
+                ));
+            }
+            Ok(())
         }
-    }
-    if is_http {
-        let url = spec.get("url").and_then(|x| x.as_str()).unwrap_or("");
-        if url.trim().is_empty() {
-            return Err(AppError::McpValidation(
-                "http 类型的 MCP 服务器缺少 url 字段".into(),
-            ));
+        transport @ ("http" | "sse") => {
+            let raw = spec.get("url").and_then(Value::as_str).unwrap_or("");
+            if raw.trim().is_empty() {
+                return Err(AppError::McpValidation(format!(
+                    "{transport} 类型的 MCP 服务器缺少 url 字段"
+                )));
+            }
+            // URL 解析器会自动去除部分控制字符并补全缺失的斜杠。
+            // 先检查原文，且不在错误中回显可能包含凭据的 URL。
+            let has_authority = raw
+                .split_once("://")
+                .is_some_and(|(_, rest)| !rest.is_empty() && !rest.starts_with(['/', '?', '#']));
+            if !has_authority
+                || raw.contains('\\')
+                || raw.chars().any(|c| c.is_control() || c.is_whitespace())
+                || !url::Url::parse(raw)
+                    .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+            {
+                return Err(AppError::McpValidation(format!(
+                    "{transport} 类型的 MCP 服务器 url 必须是带主机名的有效 HTTP 或 HTTPS 地址"
+                )));
+            }
+            Ok(())
         }
+        _ => Err(AppError::McpValidation(
+            "MCP 服务器 type 必须是 'stdio'、'http' 或 'sse'".into(),
+        )),
     }
-    if is_sse {
-        let url = spec.get("url").and_then(|x| x.as_str()).unwrap_or("");
-        if url.trim().is_empty() {
-            return Err(AppError::McpValidation(
-                "sse 类型的 MCP 服务器缺少 url 字段".into(),
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// 写出侧的传输类型（各应用把统一规范投影成原生格式时共用）。
@@ -67,4 +68,67 @@ pub(crate) fn spec_transport_type(spec: &Value) -> &str {
         return "http";
     }
     explicit.unwrap_or("stdio")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn validate_server_spec_accepts_valid_http_sse_and_stdio() {
+        for spec in [
+            json!({ "command": "npx", "args": ["-y", "mcp-server"] }),
+            json!({ "type": "stdio", "command": "node", "args": ["server.js"] }),
+            json!({ "url": "https://mcp.example.com/mcp" }),
+            json!({ "type": "stdio", "url": "https://mcp.example.com/mcp" }),
+            json!({ "type": "http", "url": "https://mcp.example.com/mcp" }),
+            json!({ "type": "http", "url": "http://127.0.0.1:8080/mcp?token=1" }),
+            json!({ "type": "http", "url": "http://[::1]:8080/mcp" }),
+            json!({ "type": "sse", "url": "https://mcp.example.com/sse" }),
+            json!({ "type": "sse", "url": "http://localhost:3000/sse" }),
+        ] {
+            assert!(
+                validate_server_spec(&spec).is_ok(),
+                "expected valid spec: {spec}"
+            );
+        }
+    }
+
+    #[test]
+    fn remote_servers_require_an_http_url_without_exposing_its_value() {
+        for url in [
+            "file:///tmp/resource",
+            "ftp://example.com/sse",
+            "not a url",
+            "https:///mcp",
+            "http://",
+            "https://example.com:99999/",
+            "https://example.com/mcp\r\n",
+            "https://example.com/mcp\0",
+            "https://example.com/\tpath",
+            "https://example.com/\u{0085}",
+            "https://example.com/a b",
+        ] {
+            for mut spec in [json!({}), json!({"type":"http"}), json!({"type":"sse"})] {
+                spec["url"] = json!(url);
+                let err = validate_server_spec(&spec).unwrap_err();
+                assert!(
+                    matches!(&err, AppError::McpValidation(msg) if !msg.contains(url)),
+                    "unexpected result for {spec}: {err:?}"
+                );
+            }
+        }
+        for spec in [
+            json!({"type":"http"}),
+            json!({"type":"sse","url":123}),
+            json!({"type":"sse","url":"  "}),
+            json!({"type":"stdio","command":" "}),
+        ] {
+            assert!(matches!(
+                validate_server_spec(&spec),
+                Err(AppError::McpValidation(_))
+            ));
+        }
+    }
 }
