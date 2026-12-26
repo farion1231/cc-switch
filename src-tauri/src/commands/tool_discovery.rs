@@ -3541,7 +3541,9 @@ pub(super) fn locate_enabled_tool(
     let path_default = match resolve_path_default_entry(tool, lookup_deadline) {
         Ok(entry) => entry,
         // A failed shell startup cannot invalidate an enabled native agy binary.
-        Err(_) if tool == "agy" => None,
+        // On Windows `where.exe` may also list an entry that cannot be resolved;
+        // the search paths include PATH, so other readable copies stay usable.
+        Err(_) if tool == "agy" || cfg!(target_os = "windows") => None,
         Err(error) => return Err(CliLookupError::Probe(error)),
     };
     locate_enabled_tool_in(
