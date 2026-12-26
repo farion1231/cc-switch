@@ -1084,6 +1084,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
                 | AppType::Dsh
                 | AppType::Omp
                 | AppType::Codebuddy
+                | AppType::Trae
                 | AppType::Copilot
                 | AppType::Qoder
         ) {

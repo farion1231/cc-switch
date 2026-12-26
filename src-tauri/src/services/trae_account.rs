@@ -151,6 +151,7 @@ impl TraeAccountManager {
 
         // 把账号写进 Trae live 配置：provider key 用账号 id。
         let settings = serde_json::json!({
+            "name": account.name,
             "vendor": account.vendor.clone().unwrap_or_else(|| account.name.clone()),
             "url": account.url,
             "apiKey": account.api_key,
@@ -183,9 +184,12 @@ mod tests {
 
     #[test]
     fn upsert_list_remove_default() {
+        let _lock = crate::trae_config::TRAE_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new().set("TRAE_CONFIG_DIR", dir.path());
         let manager = TraeAccountManager::with_store_path(dir.path().join(STORE_FILENAME));
-        // 隔离靠 CC_SWITCH_TEST_HOME（trae_config::data_dir 跟随 get_home_dir），不动进程级 env。
 
         manager
             .upsert_account(&account(
@@ -207,15 +211,16 @@ mod tests {
 
         assert!(manager.remove_account("a").unwrap());
         assert_eq!(manager.list_accounts().unwrap().len(), 1);
-
-        
     }
 
     #[test]
     fn default_pointer_cleared_when_default_removed() {
+        let _lock = crate::trae_config::TRAE_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new().set("TRAE_CONFIG_DIR", dir.path());
         let manager = TraeAccountManager::with_store_path(dir.path().join(STORE_FILENAME));
-        // 隔离靠 CC_SWITCH_TEST_HOME（trae_config::data_dir 跟随 get_home_dir），不动进程级 env。
 
         manager
             .upsert_account(&account(
@@ -233,16 +238,16 @@ mod tests {
 
         assert!(manager.remove_account("a").unwrap());
         assert_eq!(manager.default_account_id().unwrap(), None);
-
-        
     }
 
     #[test]
     fn switch_writes_trae_live_provider() {
         // 用独立目录 + 进程级锁，避免和别的 trae 测试抢同一份 models.json。
-        let _guard = crate::trae_config::TRAE_ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = crate::trae_config::TRAE_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let dir = tempfile::tempdir().unwrap();
-        std::env::set_var("TRAE_CONFIG_DIR", dir.path());
+        let _env = crate::test_support::EnvVars::new().set("TRAE_CONFIG_DIR", dir.path());
         let manager = TraeAccountManager::with_store_path(dir.path().join(STORE_FILENAME));
 
         manager
@@ -270,7 +275,6 @@ mod tests {
             cfg.get("apiKey").and_then(serde_json::Value::as_str),
             Some("secret")
         );
-        std::env::remove_var("TRAE_CONFIG_DIR");
     }
 }
 

@@ -21,9 +21,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// `TRAE_CONFIG_DIR` 把 Trae 的配置和数据文件重定位到指定目录。
+/// Trae 的配置和数据目录：`TRAE_CONFIG_DIR`（测试 / 调试）优先，
+/// 其次是设置页里的目录覆盖（`traeConfigDir`），默认 `~/.trae`。
 pub(crate) fn data_dir() -> PathBuf {
     explicit_data_dir(std::env::var("TRAE_CONFIG_DIR").ok().as_deref())
+        .or_else(crate::settings::get_trae_override_dir)
         .unwrap_or_else(|| get_home_dir().join(".trae"))
 }
 
@@ -267,7 +269,7 @@ mod tests {
         let before = fs::read_to_string(&path).unwrap();
         // 另一个供应商占用了同 id 时不覆盖（保留用户条目）
         let other = model();
-        let mut other_cfg = other.clone();
+        let other_cfg = other.clone();
         // 这里只是验证重复 id 写入会更新已有条目而非报错
         assert!(write_at(&path, "ds", &other_cfg).is_ok());
         let _ = before;

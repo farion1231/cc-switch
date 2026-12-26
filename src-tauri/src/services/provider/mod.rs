@@ -221,6 +221,7 @@ fn uses_native_lock(app_type: &AppType) -> bool {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy
+            | AppType::Trae
             | AppType::Agy
     )
 }
@@ -6165,12 +6166,13 @@ impl ProviderService {
         }
         if matches!(
             app_type,
-            AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Codebuddy
+            AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Codebuddy | AppType::Trae
         ) {
             let native = match app_type {
                 AppType::Dsh => crate::dsh_config::get_providers()?,
                 AppType::Kimi => crate::kimi_config::get_providers()?,
                 AppType::Codebuddy => crate::codebuddy_config::get_providers()?,
+                AppType::Trae => crate::trae_config::get_providers()?,
                 _ => crate::mcode_config::get_providers()?,
             };
             let mut saved = match state.db.get_all_providers(&app_type) {
@@ -7403,6 +7405,7 @@ impl ProviderService {
                     | AppType::Kimi
                     | AppType::Dsh
                     | AppType::Codebuddy
+                    | AppType::Trae
                     | AppType::Copilot
             ) {
                 return Self::save_native_provider(
