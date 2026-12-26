@@ -469,6 +469,7 @@
       "showMenuBarIcon": "显示菜单栏图标",
       "showMenuBarIconHelp": "隐藏图标后，CC Switch 在后台运行时仍会保留 Dock 图标。点击 Dock 图标即可重新打开主窗口。",
       "keepRunning": "关闭窗口后继续在后台运行",
+      "keepRunningHelp": "开启后，点击关闭按钮只会隐藏主窗口，CC Switch 会继续运行。关闭此选项后，点击关闭按钮将退出应用。",
       "silentDockHelp": "启动时只显示 Dock 图标，不打开主窗口。",
       "trayStyle": "托盘样式",
       "trayStylePanel": "面板",

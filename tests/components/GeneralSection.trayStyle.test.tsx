@@ -47,20 +47,41 @@ describe("GeneralSection tray style", () => {
     platform.mac = false;
   });
 
-  it("lets macOS users restore the icon while keeping background behavior separate", () => {
-    platform.mac = true;
-    const save = renderSection({ showInTray: false });
-    expect(
-      screen.queryByText("settings.general.trayStyle"),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("switch", { name: "settings.general.keepRunning" }),
-    ).toBeChecked();
-    fireEvent.click(
-      screen.getByRole("switch", { name: "settings.general.showMenuBarIcon" }),
-    );
-    expect(save).toHaveBeenCalledWith({ showInTray: true });
-  });
+  it.each([
+    [true, true],
+    [true, false],
+    [false, true],
+    [false, false],
+  ])(
+    "keeps macOS controls independent (icon: %s, background: %s)",
+    (showInTray, minimizeToTrayOnClose) => {
+      platform.mac = true;
+      const save = renderSection({ showInTray, minimizeToTrayOnClose });
+      const name = "settings.general.keepRunning";
+      const background = screen.getByRole("switch", { name });
+      expect(background).toHaveAttribute(
+        "aria-checked",
+        String(minimizeToTrayOnClose),
+      );
+      expect(Boolean(screen.queryByText("settings.general.trayStyle"))).toBe(
+        showInTray,
+      );
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        "settings.general.keepRunningHelp",
+      );
+      fireEvent.click(
+        screen.getByRole("switch", {
+          name: "settings.general.showMenuBarIcon",
+        }),
+      );
+      fireEvent.click(background);
+      expect(save.mock.calls).toEqual([
+        [{ showInTray: !showInTray }],
+        [{ minimizeToTrayOnClose: !minimizeToTrayOnClose }],
+      ]);
+    },
+  );
 
   it("defaults to the panel and saves the native menu when Menu is picked", () => {
     const onAutoSave = renderSection();

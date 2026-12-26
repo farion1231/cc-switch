@@ -469,6 +469,7 @@
       "showMenuBarIcon": "Show menu bar icon",
       "showMenuBarIconHelp": "When the menu bar icon is hidden, CC Switch stays in the Dock while running in the background. Click the Dock icon to reopen the main window.",
       "keepRunning": "Keep running in the background when the window closes",
+      "keepRunningHelp": "When enabled, closing the main window hides it and keeps CC Switch running. When disabled, closing the window quits CC Switch.",
       "silentDockHelp": "Start with only the Dock icon visible and the main window hidden.",
       "trayStyle": "Tray style",
       "trayStylePanel": "Panel",

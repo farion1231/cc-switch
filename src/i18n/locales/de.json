@@ -469,6 +469,7 @@
       "showMenuBarIcon": "Symbol in der Menüleiste anzeigen",
       "showMenuBarIconHelp": "Bei ausgeblendetem Symbol bleibt CC Switch im Hintergrund über das Dock erreichbar. Ein Klick auf das Dock-Symbol öffnet das Hauptfenster erneut.",
       "keepRunning": "Nach dem Schließen des Fensters im Hintergrund weiterlaufen",
+      "keepRunningHelp": "Wenn diese Option aktiviert ist, wird das Hauptfenster beim Schließen ausgeblendet und CC Switch läuft weiter. Andernfalls wird CC Switch beendet.",
       "silentDockHelp": "Beim Start nur das Dock-Symbol anzeigen und das Hauptfenster ausblenden.",
       "trayStyle": "Tray-Stil",
       "trayStylePanel": "Panel",

@@ -469,6 +469,7 @@
       "showMenuBarIcon": "顯示選單列圖示",
       "showMenuBarIconHelp": "隱藏圖示後，CC Switch 在背景執行時仍會保留 Dock 圖示。按一下 Dock 圖示即可重新開啟主視窗。",
       "keepRunning": "關閉視窗後繼續在背景執行",
+      "keepRunningHelp": "開啟後，按下關閉按鈕只會隱藏主視窗，CC Switch 會繼續執行。關閉此選項後，按下關閉按鈕將結束應用程式。",
       "silentDockHelp": "啟動時只顯示 Dock 圖示，不開啟主視窗。",
       "trayStyle": "系統匣樣式",
       "trayStylePanel": "面板",

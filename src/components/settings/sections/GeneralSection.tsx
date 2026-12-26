@@ -47,7 +47,11 @@ export function GeneralSection({
   const { t } = useTranslation();
   const { theme, setTheme } = useTheme();
   const { density, zoom } = useInterfacePrefs();
-  const menuBarHidden = isMac() && !settings.showInTray;
+  const mac = isMac();
+  const menuBarHidden = mac && !settings.showInTray;
+  const closeLabel = mac
+    ? t("settings.general.keepRunning")
+    : t("settings.minimizeToTray");
   const skipDesktopRestartConfirm = useSkipDesktopRestartConfirm();
 
   return (
@@ -204,7 +208,7 @@ export function GeneralSection({
             help={{
               title: t("settings.general.zoom"),
               body: t("settings.general.zoomHelp", {
-                shortcut: isMac() ? "⌘" : "Ctrl",
+                shortcut: mac ? "⌘" : "Ctrl",
               }),
             }}
             control={
@@ -299,7 +303,7 @@ export function GeneralSection({
               }
             />
           )}
-          {isMac() && (
+          {mac && (
             <SettingsSwitchRow
               label={t("settings.general.showMenuBarIcon")}
               help={{
@@ -311,19 +315,13 @@ export function GeneralSection({
             />
           )}
           <SettingsSwitchRow
-            label={
-              menuBarHidden
-                ? t("settings.general.keepRunning")
-                : t("settings.minimizeToTray")
-            }
-            help={
-              menuBarHidden
-                ? undefined
-                : {
-                    title: t("settings.minimizeToTray"),
-                    body: t("settings.general.minimizeToTrayHelp"),
-                  }
-            }
+            label={closeLabel}
+            help={{
+              title: closeLabel,
+              body: mac
+                ? t("settings.general.keepRunningHelp")
+                : t("settings.general.minimizeToTrayHelp"),
+            }}
             checked={settings.minimizeToTrayOnClose}
             onCheckedChange={(value) =>
               void onAutoSave({ minimizeToTrayOnClose: value })
