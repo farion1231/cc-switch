@@ -1,9 +1,10 @@
 //! Codex 的投影：供应商行 → `config.toml` 的关键字段和独有字段。
 //!
-//! 行的形状是 `{auth, config}`（`config` 是 TOML 文本）。投影只取关键字段，第三方路由
-//! 一律写成 `[model_providers.custom]`：行里用别的 id（`deepseek`）、旧形态的顶层
-//! `openai_base_url` 或顶层 `base_url`、旧版留下的保留 id 表（`[model_providers.openai]`），
-//! 都在这里归一。
+//! 行的形状是 `{auth, config}`（`config` 是 TOML 文本）。投影只取关键字段。CC Switch 建的
+//! 第三方卡写成 `[model_providers.custom]`：旧形态的顶层 `openai_base_url` 或顶层
+//! `base_url`、旧版留下的保留 id 表（`[model_providers.openai]`）、旧版预设和旧版归一用过的
+//! id，都在这里归一。用户自己起的 id（首启导入的手写配置、编辑器里改的）原样写，不归一：
+//! Codex 0.168 起会话按自己记下的 id 续聊，换掉 id 就把这些会话和它们的表拆开了。
 //! 行里其余内容（旧版回填进来的 MCP、projects、插件）不投影，归用户和 Codex。
 //!
 //! Key 写成路由表的 `experimental_bearer_token`：Codex 0.149 起自定义 provider 不再读
@@ -37,15 +38,17 @@ pub const MODEL_CATALOG_JSON: &str = "model_catalog_json";
 const BUILT_IN_IDS: &[&str] = &[
     "amazon-bedrock",
     "amazon-bedrock-runtime",
+    "gcp",
     "openai",
     "ollama",
     "lmstudio",
 ];
-/// 这几个 id 的表会让 Codex 0.148 起整份拒绝加载（bedrock 两个允许覆盖）。
+/// 这几个 id 的表会让 Codex 0.148 起整份拒绝加载（bedrock 两个和 gcp 允许覆盖）。
 const RESERVED_TABLE_IDS: &[&str] = &["openai", "ollama", "lmstudio"];
 /// 不写 `model_provider` 时 Codex 用的内置 provider。
 const DEFAULT_PROVIDER_ID: &str = "openai";
-const BEDROCK_IDS: &[&str] = &["amazon-bedrock", "amazon-bedrock-runtime"];
+/// 允许带覆盖表的内置 provider（上游 `validate_reserved_model_provider_ids` 放行的那几个）。
+const OVERRIDABLE_BUILT_IN_IDS: &[&str] = &["amazon-bedrock", "amazon-bedrock-runtime", "gcp"];
 /// 旧版把顶层 `openai_base_url` 归一成的表 id（`cc-switch`、`cc-switch-2`…）。
 const LEGACY_REROUTE_ID: &str = "cc-switch";
 
@@ -56,6 +59,21 @@ pub(crate) const ROW_TOP_FIELDS: &[&str] = &[
     "model_reasoning_effort",
     "plan_mode_reasoning_effort",
 ];
+
+/// 行可以带的模型字段的位置：顶层的 [`ROW_TOP_FIELDS`]，和嵌在用户表里的模型名。
+pub(crate) fn model_field_paths() -> impl Iterator<Item = Vec<String>> {
+    let top = ROW_TOP_FIELDS.iter().map(|key| vec![(*key).to_string()]);
+    let nested = floor::CODEX_FLOOR_NESTED
+        .iter()
+        .map(|segments| segments.iter().map(|s| (*s).to_string()).collect());
+    top.chain(nested)
+}
+
+/// [`model_field_paths`] 里的推理档位（其余是模型名）。
+pub(crate) fn is_effort_field(path: &[String]) -> bool {
+    path.last()
+        .is_some_and(|key| key.ends_with("reasoning_effort"))
+}
 
 fn is_built_in_id(id: &str) -> bool {
     BUILT_IN_IDS.contains(&id)
@@ -91,10 +109,15 @@ pub fn requires_openai_auth(auth: RouteAuth, login_on_disk: bool) -> bool {
 pub enum Route {
     /// 官方：不写选路，走 Codex 内置的 openai（统一会话历史时另写官方镜像表）。
     Official,
-    /// 第三方：写成 `[model_providers.custom]`。`table` 已带上 Key，`requires_openai_auth`
-    /// 在写入时按 [`requires_openai_auth`] 现算。
-    Custom { table: Table, auth: RouteAuth },
-    /// 选中 Codex 内置的其他 provider（ollama、lmstudio、bedrock），bedrock 可以带覆盖表。
+    /// 第三方：写成 `[model_providers.<id>]`，`id` 是 [`ROUTE_ID`] 或用户自己起的 id（见
+    /// [`is_cc_switch_route_id`]）。`table` 已带上 Key，`requires_openai_auth` 在写入时按
+    /// [`requires_openai_auth`] 现算。
+    Custom {
+        id: String,
+        table: Table,
+        auth: RouteAuth,
+    },
+    /// 选中 Codex 内置的其他 provider（ollama、lmstudio、bedrock、gcp），bedrock 和 gcp 可以带覆盖表。
     BuiltIn { id: String, table: Option<Table> },
     /// 第三方行里没有任何路由（只有 model、MCP 之类）：不写选路。
     Default,
@@ -104,6 +127,8 @@ pub enum Route {
 #[derive(Debug, Clone)]
 pub struct CodexProjection {
     pub route: Route,
+    /// 官方直连镜像的显式传输偏好；未设置时沿用内置 OpenAI 的默认值。
+    pub official_supports_websockets: Option<bool>,
     /// 顶层关键字段（模型名、推理档位）。
     pub top: Vec<(String, TomlValue)>,
     /// 嵌在用户表里的模型名（`agents.default_subagent_model` 等）。
@@ -184,10 +209,21 @@ impl CodexProjection {
         };
         Ok(Self {
             route,
+            official_supports_websockets: if input.official {
+                official_websocket_preference(&doc)
+            } else {
+                None
+            },
             top,
             nested,
             exclusive,
         })
+    }
+
+    /// 行里写没写这个模型字段（位置见 [`model_field_paths`]）。
+    pub(crate) fn has_model_field(&self, path: &[String]) -> bool {
+        self.top.iter().any(|(key, _)| path == [key.as_str()])
+            || self.nested.iter().any(|(nested, _)| nested == path)
     }
 
     /// 给模型目录和 `web_search` 判定用的归一化配置：选路、路由表地址、模型名、窗口。
@@ -197,15 +233,25 @@ impl CodexProjection {
         for (key, value) in self.top.iter().chain(&self.exclusive) {
             doc[key.as_str()] = Item::Value(value.clone());
         }
-        if let Route::Custom { table, .. } = &self.route {
-            doc["model_provider"] = toml_edit::value(ROUTE_ID);
+        if let Route::Custom { id, table, .. } = &self.route {
+            doc["model_provider"] = toml_edit::value(id.as_str());
             let mut providers = Table::new();
             providers.set_implicit(true);
-            providers.insert(ROUTE_ID, Item::Table(table.clone()));
+            providers.insert(id, Item::Table(table.clone()));
             doc["model_providers"] = Item::Table(providers);
         }
         doc.to_string()
     }
+}
+
+/// 只读取官方镜像的传输布尔值，不采纳行里的地址、协议或认证字段。
+pub fn official_websocket_preference(doc: &DocumentMut) -> Option<bool> {
+    doc.get("model_providers")?
+        .as_table_like()?
+        .get(ROUTE_ID)?
+        .as_table_like()?
+        .get("supports_websockets")?
+        .as_bool()
 }
 
 fn undecorated(mut value: TomlValue) -> TomlValue {
@@ -279,6 +325,21 @@ fn declared_auth(table: &dyn TableLike) -> Option<RouteAuth> {
     None
 }
 
+/// 是不是 CC Switch 自己用过的路由 id：现在写的 `custom`、旧版代理官方路由、旧版把顶层
+/// `openai_base_url` 归一成的 `cc-switch`（`cc-switch-N`）、旧版预设的 id（会话已经被
+/// 迁到 custom 组，见 `codex_history_migration`）。行里选的是这些 id 时写成 custom；
+/// 别的 id 是用户自己起的，原样写。
+pub fn is_cc_switch_route_id(id: &str) -> bool {
+    id == ROUTE_ID
+        || id == OFFICIAL_PROXY_ROUTE_ID
+        || id == LEGACY_REROUTE_ID
+        || id
+            .strip_prefix(LEGACY_REROUTE_ID)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        || crate::codex_history_migration::is_known_cc_switch_legacy_codex_model_provider_id(id)
+}
+
 fn third_party_route(doc: &DocumentMut, input: &RowInput<'_>) -> Result<Route, AppError> {
     // 配置整个是空的却带着 Key：没有地方放 Key，也不知道该发到哪。
     if doc.as_table().is_empty() && row_key(doc, None, input).is_some() {
@@ -292,9 +353,17 @@ fn third_party_route(doc: &DocumentMut, input: &RowInput<'_>) -> Result<Route, A
     let selector = non_empty_str(doc.get("model_provider"));
     let row_table = |id: &str| providers.and_then(|p| p.get(id)).and_then(to_table);
 
-    let (table, fallback_name) = match selector.as_deref() {
+    let (table, fallback_name, route_id) = match selector.as_deref() {
         Some(id) if !is_built_in_id(id) => match row_table(id) {
-            Some(table) => (table, id.to_string()),
+            Some(table) => {
+                // 代理注入登录的卡（Copilot、xAI…）是 CC Switch 管的，也写 custom。
+                let route_id = if input.proxy_injected_oauth || is_cc_switch_route_id(id) {
+                    ROUTE_ID
+                } else {
+                    id
+                };
+                (table, id.to_string(), route_id.to_string())
+            }
             None => {
                 return Err(AppError::localized(
                     "provider.codex.config.no_custom_provider",
@@ -307,7 +376,7 @@ fn third_party_route(doc: &DocumentMut, input: &RowInput<'_>) -> Result<Route, A
         Some(id) if RESERVED_TABLE_IDS.contains(&id) && row_table(id).is_some() => {
             let mut table = row_table(id).expect("checked above");
             table.insert("wire_api", toml_edit::value("responses"));
-            (table, "Custom".to_string())
+            (table, "Custom".to_string(), ROUTE_ID.to_string())
         }
         // 旧形态：内置 openai 加顶层 openai_base_url 改道。
         None | Some("openai") => match non_empty_str(doc.get("openai_base_url")) {
@@ -316,7 +385,7 @@ fn third_party_route(doc: &DocumentMut, input: &RowInput<'_>) -> Result<Route, A
                 table.insert("name", toml_edit::value("Custom"));
                 table.insert("base_url", toml_edit::value(base_url));
                 table.insert("wire_api", toml_edit::value("responses"));
-                (table, "Custom".to_string())
+                (table, "Custom".to_string(), ROUTE_ID.to_string())
             }
             // 旧形态：没有选路，地址直接写在顶层 `base_url`（Codex 不认，代理认）。不收进
             // 路由表的话，存行时它作为关键字段被剥掉、再也写不回来（#8039）。
@@ -326,7 +395,7 @@ fn third_party_route(doc: &DocumentMut, input: &RowInput<'_>) -> Result<Route, A
                     table.insert("name", toml_edit::value("Custom"));
                     table.insert("base_url", toml_edit::value(base_url));
                     table.insert("wire_api", toml_edit::value("responses"));
-                    (table, "Custom".to_string())
+                    (table, "Custom".to_string(), ROUTE_ID.to_string())
                 }
                 None => return default_route(doc, input),
             },
@@ -334,7 +403,7 @@ fn third_party_route(doc: &DocumentMut, input: &RowInput<'_>) -> Result<Route, A
         },
         Some(id) => return built_in_route(id, providers, doc, input),
     };
-    custom_route(table, &fallback_name, doc, input)
+    custom_route(route_id, table, &fallback_name, doc, input)
 }
 
 /// 行的 Key：`auth.OPENAI_API_KEY`，或者直接写在配置里的 `experimental_bearer_token`
@@ -368,6 +437,7 @@ fn keyless_fallback_error() -> AppError {
 }
 
 fn custom_route(
+    id: String,
     mut table: Table,
     fallback_name: &str,
     doc: &DocumentMut,
@@ -405,7 +475,7 @@ fn custom_route(
     if matches!(auth, RouteAuth::Headers | RouteAuth::None) {
         table.remove("requires_openai_auth");
     }
-    Ok(Route::Custom { table, auth })
+    Ok(Route::Custom { id, table, auth })
 }
 
 fn built_in_route(
@@ -421,7 +491,7 @@ fn built_in_route(
             None => Err(keyless_fallback_error()),
         };
     }
-    let table = BEDROCK_IDS
+    let table = OVERRIDABLE_BUILT_IN_IDS
         .contains(&id)
         .then(|| providers.and_then(|p| p.get(id)).and_then(to_table))
         .flatten();
@@ -452,9 +522,16 @@ pub enum RouteWrite {
     /// Key）：Codex 按 provider id 给会话分桶，表一删，第三方的旧会话就 resume 不了。
     Official { dormant_base_url: String },
     /// 官方直连且开了「统一会话历史」：选路写 custom，表是官方镜像（认证走官方登录）。
-    OfficialMirror,
+    OfficialMirror { supports_websockets: bool },
     /// 第三方（直连或代理契约）：选路写 custom。
     Custom(Table),
+    /// 直连用户自己起 id 的第三方卡：选路和表都用这个 id。live 里已有 custom 表时和官方
+    /// 直连一样改成休眠形态（不留上一家的真实 Key）。
+    Own {
+        id: String,
+        table: Table,
+        dormant_base_url: String,
+    },
     /// Codex 内置的其他 provider。
     BuiltIn { id: String, table: Option<Table> },
     /// 第三方行没有路由：不写选路。
@@ -469,8 +546,8 @@ impl RouteWrite {
     fn selector(&self) -> Option<&str> {
         match self {
             Self::Official { .. } | Self::Default => None,
-            Self::OfficialMirror | Self::Custom(_) => Some(ROUTE_ID),
-            Self::BuiltIn { id, .. } => Some(id),
+            Self::OfficialMirror { .. } | Self::Custom(_) => Some(ROUTE_ID),
+            Self::BuiltIn { id, .. } | Self::Own { id, .. } => Some(id),
             Self::OfficialProxy { unified, .. } => unified.then_some(ROUTE_ID),
         }
     }
@@ -533,6 +610,8 @@ pub struct CodexConfigPatch {
     pub exclusive: Vec<(String, TomlValue)>,
     /// 上一家带进来的独有字段：live 里的值还相同才删。
     pub outgoing: Vec<(String, TomlValue)>,
+    /// 不清的模型字段：重写正在用的同一张卡时，行里没写的留着 live 的值。
+    pub keep: Vec<Vec<String>>,
     pub route: RouteWrite,
     /// 生成了模型目录：行里没有自己的指针时，`model_catalog_json` 写成 CC Switch 的目录。
     pub catalog: bool,
@@ -670,6 +749,7 @@ impl CodexConfigPatch {
                 floor::CODEX_FLOOR_TOP.contains(&key.as_str())
                     && !target_top.contains(&key.as_str())
                     && !route_keys.contains(&key.as_str())
+                    && !self.keep.iter().any(|path| *path == [key.as_str()])
             })
             .collect();
         for key in doomed {
@@ -685,7 +765,9 @@ impl CodexConfigPatch {
             let targeted = self
                 .nested
                 .iter()
-                .any(|(path, _)| path.iter().map(String::as_str).eq(segments.iter().copied()));
+                .map(|(path, _)| path)
+                .chain(&self.keep)
+                .any(|path| path.iter().map(String::as_str).eq(segments.iter().copied()));
             if targeted {
                 continue;
             }
@@ -808,6 +890,7 @@ impl CodexConfigPatch {
             .iter()
             .filter(|(id, item)| {
                 *id != ROUTE_ID
+                    && Some(*id) != self.route.selector()
                     && !referenced.iter().any(|name| name == id)
                     && (*id == OFFICIAL_PROXY_ROUTE_ID
                         || holds_placeholder(item)
@@ -841,16 +924,29 @@ impl CodexConfigPatch {
             } => {
                 put_table(providers, id, table.clone(), container_inline);
             }
-            RouteWrite::OfficialMirror => {
+            RouteWrite::OfficialMirror {
+                supports_websockets,
+            } => {
                 put_table(
                     providers,
                     ROUTE_ID,
-                    official_mirror_table(None, true),
+                    official_mirror_table(None, *supports_websockets),
                     container_inline,
                 );
             }
             RouteWrite::Custom(table) => {
                 put_table(providers, ROUTE_ID, table.clone(), container_inline);
+            }
+            RouteWrite::Own {
+                id,
+                table,
+                dormant_base_url,
+            } => {
+                put_table(providers, id, table.clone(), container_inline);
+                if providers.contains_key(ROUTE_ID) {
+                    let dormant = proxy_route_table(ROUTE_ID, dormant_base_url, false);
+                    put_table(providers, ROUTE_ID, dormant, container_inline);
+                }
             }
             RouteWrite::OfficialProxy {
                 base_url,
@@ -885,7 +981,9 @@ impl CodexConfigPatch {
     fn owned_table(&self) -> Option<(&str, Table)> {
         match &self.route {
             RouteWrite::Custom(table) => Some((ROUTE_ID, table.clone())),
-            RouteWrite::OfficialMirror => Some((ROUTE_ID, official_mirror_table(None, true))),
+            RouteWrite::OfficialMirror {
+                supports_websockets,
+            } => Some((ROUTE_ID, official_mirror_table(None, *supports_websockets))),
             RouteWrite::OfficialProxy {
                 base_url,
                 unified: true,
@@ -893,7 +991,8 @@ impl CodexConfigPatch {
             RouteWrite::BuiltIn {
                 id,
                 table: Some(table),
-            } => Some((id.as_str(), table.clone())),
+            }
+            | RouteWrite::Own { id, table, .. } => Some((id.as_str(), table.clone())),
             _ => None,
         }
     }
@@ -1026,7 +1125,7 @@ mod tests {
 
     fn custom(projection: &CodexProjection) -> (&Table, RouteAuth) {
         match &projection.route {
-            Route::Custom { table, auth } => (table, *auth),
+            Route::Custom { table, auth, .. } => (table, *auth),
             other => panic!("expected custom route, got {other:?}"),
         }
     }
@@ -1067,6 +1166,106 @@ mod tests {
         );
         assert_eq!(table.get("name").and_then(Item::as_str), Some("Relay"));
         assert_eq!(projection.top[0].0, "model");
+    }
+
+    #[test]
+    fn a_user_chosen_id_is_kept_and_cc_switch_ids_become_custom() {
+        let relay = |id: &str| {
+            format!(
+                "model_provider = \"{id}\"\n[model_providers.{id}]\nname = \"R\"\nbase_url = \"https://r.example/v1\"\n"
+            )
+        };
+        for (id, expected) in [
+            ("relay", "relay"),
+            ("my-private-relay", "my-private-relay"),
+            ("OpenAI", "OpenAI"),
+            ("custom", ROUTE_ID),
+            ("cc-switch", ROUTE_ID),
+            ("cc-switch-2", ROUTE_ID),
+            ("ccswitch", ROUTE_ID),
+            ("aihubmix", ROUTE_ID),
+            ("cc-switch-official", ROUTE_ID),
+            ("cc-switch-beta", "cc-switch-beta"),
+        ] {
+            let settings = row(json!({ "OPENAI_API_KEY": "sk" }), &relay(id));
+            match project(&settings).unwrap().route {
+                Route::Custom { id: route_id, .. } => assert_eq!(route_id, expected, "{id}"),
+                other => panic!("{id}: expected custom route, got {other:?}"),
+            }
+        }
+
+        // 代理注入登录的卡（Copilot 等）是 CC Switch 管的，不按行里的 id 分组。
+        let settings = row(json!({}), &relay("copilot"));
+        let projection = CodexProjection::of(&RowInput {
+            settings: &settings,
+            official: false,
+            proxy_injected_oauth: true,
+        })
+        .unwrap();
+        assert!(matches!(projection.route, Route::Custom { ref id, .. } if id == ROUTE_ID));
+    }
+
+    #[test]
+    fn gcp_is_a_built_in_provider_that_may_carry_an_override_table() {
+        // Codex 0.177 起 gcp 是内置 provider：不带表也能选，带的表是覆盖表（和 bedrock
+        // 一样放行），不能当成用户自己起的 id，否则不带表时报「缺表」、带表时塞进 Key。
+        let bare = row(
+            json!({}),
+            "model_provider = \"gcp\"\nmodel = \"gemini-4\"\n",
+        );
+        match project(&bare).unwrap().route {
+            Route::BuiltIn { id, table } => {
+                assert_eq!(id, "gcp");
+                assert!(table.is_none());
+            }
+            other => panic!("expected built-in route, got {other:?}"),
+        }
+
+        let overridden = row(
+            json!({}),
+            "model_provider = \"gcp\"\n\n[model_providers.gcp]\nbase_url = \"https://vertex.example.com/v1\"\n",
+        );
+        match project(&overridden).unwrap().route {
+            Route::BuiltIn { id, table } => {
+                assert_eq!(id, "gcp");
+                assert_eq!(
+                    table
+                        .and_then(|t| t.get("base_url").and_then(|v| v.as_str().map(String::from))),
+                    Some("https://vertex.example.com/v1".to_string())
+                );
+            }
+            other => panic!("expected built-in route, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn writing_a_user_id_leaves_its_table_and_puts_the_custom_table_to_sleep() {
+        let mut table = Table::new();
+        table.insert("name", toml_edit::value("Mine"));
+        table.insert("base_url", toml_edit::value("https://mine.example/v1"));
+        let live = "model_provider = \"custom\"\n\n[model_providers.custom]\nname = \"Prev\"\nbase_url = \"https://prev.example/v1\"\nexperimental_bearer_token = \"sk-prev\"\n\n[model_providers.other]\nname = \"Other\"\nbase_url = \"https://other.example/v1\"\n";
+        let doc = apply(
+            RouteWrite::Own {
+                id: "mine".to_string(),
+                table,
+                dormant_base_url: "http://127.0.0.1:15721/v1".to_string(),
+            },
+            live,
+        );
+        assert_eq!(doc["model_provider"].as_str(), Some("mine"));
+        assert_eq!(
+            doc["model_providers"]["mine"]["base_url"].as_str(),
+            Some("https://mine.example/v1")
+        );
+        assert_eq!(
+            doc["model_providers"]["custom"]["experimental_bearer_token"].as_str(),
+            Some(PROXY_TOKEN_PLACEHOLDER)
+        );
+        assert_eq!(
+            doc["model_providers"]["other"]["base_url"].as_str(),
+            Some("https://other.example/v1")
+        );
+        assert!(!doc.to_string().contains("sk-prev"));
     }
 
     #[test]
@@ -1171,6 +1370,7 @@ mod tests {
             nested: Vec::new(),
             exclusive: Vec::new(),
             outgoing: Vec::new(),
+            keep: Vec::new(),
             route,
             catalog: false,
             retired: Vec::new(),
@@ -1182,12 +1382,67 @@ mod tests {
         doc
     }
 
+    #[test]
+    fn route_patch_preserves_codex_owned_and_user_mcp_servers() {
+        let live = r#"
+model = "gpt-5"
+
+[mcp_servers.node_repl]
+command = "C:/current-runtime/node_repl.exe"
+
+[mcp_servers.computer-use]
+type = "stdio"
+command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+args = ["mcp"]
+cwd = "."
+enabled = false
+
+[mcp_servers.keep]
+command = "keep"
+"#;
+        let doc = apply(RouteWrite::Default, live);
+        let servers = doc
+            .get("mcp_servers")
+            .and_then(Item::as_table_like)
+            .expect("mcp servers");
+
+        assert_eq!(
+            servers
+                .get("node_repl")
+                .and_then(|entry| entry.get("command"))
+                .and_then(Item::as_str),
+            Some("C:/current-runtime/node_repl.exe")
+        );
+        assert_eq!(
+            servers
+                .get("computer-use")
+                .and_then(|entry| entry.get("command"))
+                .and_then(Item::as_str),
+            Some("./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient")
+        );
+        assert_eq!(
+            servers
+                .get("computer-use")
+                .and_then(|entry| entry.get("enabled"))
+                .and_then(Item::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            servers
+                .get("keep")
+                .and_then(|entry| entry.get("command"))
+                .and_then(Item::as_str),
+            Some("keep")
+        );
+    }
+
     fn apply_catalog(live: &str, config_path: &Path) -> DocumentMut {
         let patch = CodexConfigPatch {
             top: Vec::new(),
             nested: Vec::new(),
             exclusive: Vec::new(),
             outgoing: Vec::new(),
+            keep: Vec::new(),
             route: RouteWrite::Default,
             catalog: true,
             retired: Vec::new(),

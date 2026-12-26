@@ -40,7 +40,10 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   gemini: ["~/.gemini/tmp/<project>/chats"],
   grokbuild: ["~/.grok/sessions", "~/.grok/archived_sessions"],
   opencode: ["~/.local/share/opencode"],
-  openclaw: ["~/.openclaw/agents/<agent>/sessions"],
+  openclaw: [
+    "~/.openclaw/agents/<agent>/agent/openclaw-agent.sqlite",
+    "~/.openclaw/agents/<agent>/sessions",
+  ],
   hermes: ["~/.hermes/state.db", "~/.hermes/sessions"],
   pi: ["~/.pi/agent/sessions"],
   omp: ["~/.omp/agent/sessions"],
@@ -85,12 +88,20 @@ const agyDeleteBlocked = (session: SessionMeta) =>
 /** 不能在 CC Switch 里删除时，提示去哪里删的文案 key。 */
 export const nativeDeleteHintKey = (
   session: SessionMeta,
-): string | undefined =>
-  session.providerId === "agy"
-    ? agyDeleteBlocked(session)
+): string | undefined => {
+  if (session.providerId === "agy") {
+    return agyDeleteBlocked(session)
       ? "sessionManager.agyDeleteHint"
-      : undefined
-    : NATIVE_DELETE_HINT_KEYS[session.providerId];
+      : undefined;
+  }
+  // OpenClaw 数据库里的会话由它的 Gateway 管理；旧版的 JSONL 会话仍可在这里删
+  if (session.providerId === "openclaw") {
+    return session.sourcePath?.startsWith("openclaw-sqlite:")
+      ? "sessionManager.openclawDeleteHint"
+      : undefined;
+  }
+  return NATIVE_DELETE_HINT_KEYS[session.providerId];
+};
 
 export const canDeleteSession = (session: SessionMeta) =>
   Boolean(session.sourcePath) && !nativeDeleteHintKey(session);

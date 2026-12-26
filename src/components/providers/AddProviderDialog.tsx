@@ -53,6 +53,8 @@ interface AddProviderDialogProps {
   ) => Promise<void> | void;
   /** 从供应商页哪一格打开的，见 ProviderForm 的同名参数 */
   modeView?: AppMode;
+  /** 点击官方登录预设时统一跳转到授权中心并定位到对应分组 */
+  onOpenAuthCenter?: (target: AuthCenterTarget) => void;
 }
 
 export function AddProviderDialog({
@@ -61,6 +63,7 @@ export function AddProviderDialog({
   appId,
   onSubmit,
   modeView,
+  onOpenAuthCenter,
 }: AddProviderDialogProps) {
   const { t } = useTranslation();
   // 统一供应商只能同步到这三个应用（`UniversalProviderApps`）
@@ -80,10 +83,8 @@ export function AddProviderDialog({
       selectorCount.current -= 1;
     };
   }, []);
-  const stepState = useMemo<PresetStepState>(
-    () => ({ appId, step, setStep, host: pickerHost, registerSelector }),
-    [appId, step, pickerHost, registerSelector],
-  );
+  const [authSettingsTarget, setAuthSettingsTarget] =
+    useState<AuthCenterTarget | null>(null);
   const [universalFormOpen, setUniversalFormOpen] = useState(false);
   const [selectedUniversalPreset, setSelectedUniversalPreset] =
     useState<UniversalProviderPreset | null>(null);
@@ -139,8 +140,6 @@ export function AddProviderDialog({
     },
     [formSessionToken],
   );
-  const [authSettingsTarget, setAuthSettingsTarget] =
-    useState<AuthCenterTarget | null>(null);
 
   useEffect(() => {
     setAuthSettingsTarget(null);
@@ -156,7 +155,7 @@ export function AddProviderDialog({
     unknown
   > | null>(null);
   const [claudeBaseLoaded, setClaudeBaseLoaded] = useState(false);
-  // Codex、Gemini CLI、Grok Build：表单把预设投影到当前配置文件上显示，投影结果就是保存时
+  // Codex、Gemini CLI、Grok Build、Antigravity：表单把预设投影到当前配置文件上显示，投影结果就是保存时
   // 三方比较的底（投影进行中或失败时为 null，保存只存供应商）。投影成它的草稿一起留着，
   // 后端按草稿分开预设带的字段和从 live 带进来的字段。
   const [draftEditorBaseState, setDraftEditorBaseState] = useState<{
@@ -220,6 +219,29 @@ export function AddProviderDialog({
     onOpenChange(false);
   }, [onOpenChange, formSessionToken]);
 
+  const handleOpenAuthCenter = useCallback(
+    (target: AuthCenterTarget) => {
+      if (onOpenAuthCenter) {
+        closeDialog();
+        onOpenAuthCenter(target);
+      } else {
+        setAuthSettingsTarget(target);
+      }
+    },
+    [onOpenAuthCenter, closeDialog],
+  );
+
+  const stepState = useMemo<PresetStepState>(
+    () => ({
+      appId,
+      step,
+      setStep,
+      host: pickerHost,
+      registerSelector,
+      openAuthCenter: handleOpenAuthCenter,
+    }),
+    [appId, step, pickerHost, registerSelector, handleOpenAuthCenter],
+  );
   const handlePanelClose = useCallback(() => {
     if (authSettingsTarget) {
       setAuthSettingsTarget(null);
@@ -232,22 +254,6 @@ export function AddProviderDialog({
     }
     closeDialog();
   }, [authSettingsTarget, closeDialog, step]);
-  const [formReadyState, setFormReadyState] = useState({
-    token: formSessionToken,
-    ready: !appHas(appId, "piFamily"),
-  });
-  const isFormReady =
-    formReadyState.token === formSessionToken
-      ? formReadyState.ready
-      : !appHas(appId, "piFamily");
-  const handleSubmitReadyChange = useCallback(
-    (ready: boolean) => {
-      if (currentFormSessionToken.current === formSessionToken) {
-        setFormReadyState({ token: formSessionToken, ready });
-      }
-    },
-    [formSessionToken],
-  );
 
   const handleUniversalProviderSave = useCallback(
     async (provider: UniversalProvider) => {
@@ -548,7 +554,7 @@ export function AddProviderDialog({
           form="provider-form"
           variant="solid"
           size="regular"
-          disabled={isFormSubmitting || !isFormReady}
+          disabled={isFormSubmitting}
         >
           {isFormSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
           {t("common.add")}
@@ -565,9 +571,9 @@ export function AddProviderDialog({
       onStackLayoutChange={handleStackLayoutChange}
       onSubmit={handleSubmit}
       onCancel={closeDialog}
+      // 表单里的「管理账号」叠在上面打开，别关掉弹窗丢了已填的内容；只有选预设那步才整体跳到授权中心
       onManageAuthAccounts={setAuthSettingsTarget}
       onSubmittingChange={handleSubmittingChange}
-      onSubmitReadyChange={handleSubmitReadyChange}
       onAccountLoginChange={handleAccountLoginChange}
       showButtons={false}
       claudeLiveBase={

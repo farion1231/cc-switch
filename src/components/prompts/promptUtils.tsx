@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { toast } from "@/lib/toast";
+import { copyText as copyToClipboard } from "@/lib/clipboard";
 import type { AppId } from "@/lib/api";
 import { extractErrorMessage } from "@/utils/errorUtils";
 
@@ -115,7 +116,7 @@ export function renderSegs(text: string): ReactNode {
 
 export async function copyText(text: string): Promise<boolean> {
   try {
-    await navigator.clipboard.writeText(text);
+    await copyToClipboard(text);
     return true;
   } catch {
     return false;

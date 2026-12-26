@@ -30,7 +30,10 @@ import {
   useSwitchProviderMutation,
 } from "@/lib/query";
 import { usageKeys } from "@/lib/query/usage";
-import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
+import {
+  routeSwitchNeedsRestart,
+  routeSwitchNotification,
+} from "@/utils/routeSwitchNotification";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { openclawKeys } from "@/hooks/useOpenClaw";
 import { qoderApi } from "@/lib/api/qoder";
@@ -38,6 +41,7 @@ import { supportsOfficialProxyTakeover } from "@/utils/providerCapabilities";
 import { getRoutingReason } from "@/utils/routingReason";
 import { logFrontendInfo } from "@/lib/frontendLogger";
 import { codexHistorySplitToastExtras } from "@/utils/codexHistorySplitHint";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import { appHas } from "@/config/appSpecs";
 
 /**
@@ -339,10 +343,25 @@ export function useProviderActions(
           const message = result?.route
             ? routeSwitchNotification(result.route, activeApp, provider.name, t)
             : t(messageKey, { defaultValue: defaultMessage });
-          toast.success(message, {
+          const toastOptions = {
             closeButton: true,
             ...splitExtras,
-          });
+          };
+          if (
+            appHas(activeApp, "desktopApp") &&
+            (!result?.route || routeSwitchNeedsRestart(result.route, activeApp))
+          ) {
+            showDesktopRestartableToast({
+              app: activeApp,
+              message,
+              t,
+              options: toastOptions,
+              queryClient,
+              requireRunning: false,
+            });
+          } else {
+            toast.success(message, toastOptions);
+          }
         } else if (splitExtras?.description) {
           // 没弹「切换成功」时单独提醒一句，仍然只是一行
           toast.info(splitExtras.description as string, {
@@ -354,7 +373,14 @@ export function useProviderActions(
         // 错误提示由 mutation 处理
       }
     },
-    [switchProviderMutation, syncClaudePlugin, activeApp, isProxyTakeover, t],
+    [
+      switchProviderMutation,
+      syncClaudePlugin,
+      activeApp,
+      isProxyTakeover,
+      queryClient,
+      t,
+    ],
   );
 
   // 删除供应商

@@ -76,6 +76,7 @@ pub fn reset_test_fs() {
         ".openclaw",
         ".pi",
         ".workbuddy",
+        ".workbuddy-ai",
         "profiles",
     ] {
         let path = home.join(sub);

@@ -195,8 +195,8 @@ impl AgyProjection {
         }
     }
 
-    /// 聚合模式：其余成员发布的模型条目接在契约模型表的后面（只有 openai 契约有模型表；genai
-    /// 的由代理现场返回，见 [`genai_model_list`]）。
+    /// 只有 openai 默认供应商已列模型时，才把成员接在契约模型表后面。否则必须留空，让 agy
+    /// 向代理发现默认供应商和成员的模型。只写成员会让默认供应商的上游模型消失。
     pub fn append_stack_models(&mut self, entries: &[Value]) {
         if entries.is_empty() || self.wire_protocol() != Some(WIRE_OPENAI) {
             return;
@@ -301,16 +301,20 @@ fn custom_headers(
     headers
 }
 
+fn configured_model_ids(options: Option<&Map<String, Value>>) -> impl Iterator<Item = String> + '_ {
+    options
+        .and_then(|options| options.get("models"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(trimmed)
+}
+
 /// 选了推理强度档位的模型换成它的变体。`route` 决定发布哪些档位、ID 怎么写（见
 /// [`AgyProjection::route_models`]）。
 fn models_block(options: Option<&Map<String, Value>>, route: bool) -> Option<Value> {
     let mut ids: Vec<String> = Vec::new();
-    for id in options?
-        .get("models")?
-        .as_array()?
-        .iter()
-        .filter_map(trimmed)
-    {
+    for id in configured_model_ids(options) {
         if !ids.contains(&id) {
             ids.push(id);
         }
@@ -443,6 +447,12 @@ pub fn split_effort_marker(model: &str) -> Option<(&str, &'static str)> {
 /// 行里配的网关协议（没配是 genai）。
 pub fn row_wire_protocol(settings: &Value) -> &'static str {
     wire_protocol(settings.get("gateway").and_then(Value::as_object))
+}
+
+/// openai 契约没有模型表时，agy 才会请求 `GET /v1/models`。空列表和全空白的 ID 也算没填。
+pub(crate) fn openai_uses_discovery(settings: &Value) -> bool {
+    let options = settings.get("gateway").and_then(Value::as_object);
+    wire_protocol(options) == WIRE_OPENAI && configured_model_ids(options).next().is_none()
 }
 
 /// 行里用户配的请求头（去掉空名、空值）。路由模式下由代理加到上游请求上；不含直连时自动补的

@@ -125,6 +125,16 @@ pub fn local_direct_pointer(app: &AppType) -> Option<String> {
     crate::settings::get_current_provider(app)
 }
 
+/// 正在用的那家的 id（同 [`provider_for`] 的 `InUse`），只看本机记录、不查数据库：给已经
+/// 拿着连接锁的会话导入用，再取锁会死锁。
+pub(crate) fn id_in_use(app: &AppType) -> Option<String> {
+    let mode = mode_state(app);
+    if mode.is_proxy() && mode.proxy_route.is_some() {
+        return mode.proxy_route;
+    }
+    local_direct_pointer(app)
+}
+
 /// 删除前检查：直连指针（同 [`provider_for`] 的 `Direct`）或代理路由指着它，就算正在用。
 ///
 /// 和界面上禁用删除的判断是同一个集合。不再单独看 DB 的 `is_current`：本地记录有效时

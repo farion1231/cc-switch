@@ -1,0 +1,33 @@
+{
+  "version": "4.0.58",
+  "items": [
+    {
+      "type": "new",
+      "zh": "Codex 和 Grok Build 可以直接接入 Gemini 原生接口",
+      "zh-TW": "Codex 和 Grok Build 可以直接接入 Gemini 原生介面",
+      "en": "Codex and Grok Build can connect to the native Gemini API",
+      "ja": "Codex と Grok Build が Gemini ネイティブ API に直接接続可能に"
+    },
+    {
+      "type": "new",
+      "zh": "请求日志显示思考强度，并标出 Codex 的 Fast 和长上下文计价",
+      "zh-TW": "請求日誌顯示思考強度，並標出 Codex 的 Fast 和長上下文計價",
+      "en": "The request log shows reasoning effort and marks Codex Fast and long-context pricing",
+      "ja": "リクエストログに思考レベルと Codex の Fast・ロングコンテキスト料金を表示"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Copilot 下 Claude Code 用 /model 换不了模型",
+      "zh-TW": "修復 Copilot 下 Claude Code 用 /model 換不了模型",
+      "en": "Fixed Claude Code's /model failing to change models on Copilot providers",
+      "ja": "Copilot プロバイダーで Claude Code の /model が失敗する問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "修复新版 Antigravity 读不了同步的 Skills",
+      "zh-TW": "修復新版 Antigravity 讀不到同步的 Skills",
+      "en": "Fixed newer Antigravity versions being unable to read synced Skills",
+      "ja": "新しい Antigravity で同期した Skills を読めない問題を修正"
+    }
+  ]
+}

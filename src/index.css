@@ -132,6 +132,16 @@
     --heat-4: #0e7490;
     --chart-2: #db2777;
     --chart-grid: #ececf0;
+    /* 额度条时间进度基准（闸刀）配色：正常余量区淡底纹、偏快（橙）/极快（红）超速消耗段与透支缺口 */
+    --quota-pace-track: rgba(15, 23, 42, 0.11);
+    --quota-pace-over: var(--warning);
+    --quota-pace-deficit: color-mix(in srgb, var(--warning) 28%, transparent);
+    --quota-pace-fast: var(--danger);
+    --quota-pace-fast-deficit: color-mix(
+      in srgb,
+      var(--danger) 28%,
+      transparent
+    );
 
     /* 会话阅读页的 Agent 主题色：只用于提问竖条和助手 glyph，
        正文保持中性（决策 D4）。作文字用时对 --bg-app / --bg-subtle 对比度 ≥ 4.5:1 */
@@ -216,6 +226,15 @@
     --heat-4: var(--chart-usage);
     --chart-2: #f472b6;
     --chart-grid: #2c2c31;
+    --quota-pace-track: rgba(255, 255, 255, 0.14);
+    --quota-pace-over: var(--warning);
+    --quota-pace-deficit: color-mix(in srgb, var(--warning) 24%, transparent);
+    --quota-pace-fast: var(--danger);
+    --quota-pace-fast-deficit: color-mix(
+      in srgb,
+      var(--danger) 24%,
+      transparent
+    );
 
     --agent-claude: #e08a6a;
     --agent-codex: #d4d4d8;
@@ -405,6 +424,7 @@
   --card-py: 10px;
   --w-sidebar-rail-item: 36px;
   --w-quota-text: 136px;
+  --w-quota-pace: 56px;
   --w-quota-reset: 52px;
 }
 
@@ -431,6 +451,7 @@ html[data-density="comfortable"] {
   --h-nav-row: 34px;
   --h-card: 68px;
   --w-quota-text: 148px;
+  --w-quota-pace: 60px;
   --w-quota-reset: 56px;
   --card-py: 14px;
   --w-sidebar-rail-item: 40px;

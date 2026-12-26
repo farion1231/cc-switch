@@ -76,7 +76,7 @@ describe("workbuddyProviderPresets", () => {
     const packy = byName("PackyCode");
     const pi = piProviderPresets.find((p) => p.name === "PackyCode")!;
     expect(packy.settingsConfig.url).toBe(
-      "https://www.packyapi.ai/v1/chat/completions",
+      "https://www.packyapi.net/v1/chat/completions",
     );
     expect(packy.apiKeyUrl).toBe(pi.apiKeyUrl);
     expect(packy.partnerPromotionKey).toBe(pi.partnerPromotionKey);
@@ -257,8 +257,8 @@ describe("workbuddyProviderPresets", () => {
 
   it("keeps default levels when a bare off:null map allows turning off", () => {
     const code = workbuddyProviderPresets
-      .find((p) => p.name === "Kimi")!
-      .settingsConfig.models.find((model) => model.id === "kimi-k2.7-code")!;
+      .flatMap((p) => p.settingsConfig.models)
+      .find((model) => model.id === "kimi-k2.7-code")!;
     expect(code.thinkingLevelMap).toEqual({ off: null });
     const next = setWorkBuddyCanDisableThinking(code, true);
     expect(next.reasoning).toEqual({

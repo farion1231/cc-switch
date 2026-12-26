@@ -1129,3 +1129,31 @@ fn quota_slot_skips_the_default_slot_without_a_credential() {
     // 本机没有这个账号目录时没有槽位可读
     assert_eq!(resolve_slot(&me, &fx.default(), &fx.store, || None), None);
 }
+
+#[test]
+fn login_plan_takes_the_plan_name_only_from_the_same_logins_profile() {
+    let mut login = secret("org-me", "rt-me");
+    login.0.insert(
+        "claudeAiOauth".to_string(),
+        json!({"refreshToken": "rt-me", "subscriptionType": "max", "rateLimitTier": "default_claude_max_20x"}),
+    );
+    let cached = |org: &str| {
+        let mut account = profile("me", org);
+        account["planDisplayName"] = json!("Ultra");
+        json!({ "oauthAccount": account })
+    };
+
+    let plan = login_plan(&login, Some(&cached("org-me")));
+    assert_eq!(plan.subscription_type.as_deref(), Some("max"));
+    assert_eq!(
+        plan.rate_limit_tier.as_deref(),
+        Some("default_claude_max_20x")
+    );
+    assert_eq!(plan.display_name.as_deref(), Some("Ultra"));
+
+    // 资料是别的号的（旧会话写回了旧资料、终端里 /login 过别的号）：不用它的名字，套餐照旧
+    let other = login_plan(&login, Some(&cached("org-other")));
+    assert_eq!(other.display_name, None);
+    assert_eq!(other.subscription_type.as_deref(), Some("max"));
+    assert_eq!(login_plan(&login, None).display_name, None);
+}

@@ -5,7 +5,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkBuddyAccountSection } from "@/components/settings/auth/WorkBuddyAccountSection";
 
+import type { WorkBuddyEdition } from "@/config/workbuddy";
+
 const mocks = vi.hoisted(() => ({
+  edition: "cn" as WorkBuddyEdition,
   useManagedAuth: vi.fn(),
   liveState: vi.fn(),
   importCurrent: vi.fn(),
@@ -17,6 +20,10 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
   toastWarning: vi.fn(),
   toastInfo: vi.fn(),
+}));
+
+vi.mock("@/hooks/useWorkBuddyEdition", () => ({
+  useWorkBuddyEdition: () => mocks.edition,
 }));
 
 vi.mock("@/lib/toast", () => ({
@@ -86,7 +93,9 @@ const account = (id: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-const live = (patch: Record<string, boolean> = {}) => ({
+const live = (patch: Record<string, unknown> = {}) => ({
+  edition: mocks.edition,
+  installed: true,
   running: false,
   signedIn: true,
   recognized: true,
@@ -96,8 +105,11 @@ const live = (patch: Record<string, boolean> = {}) => ({
 
 describe("WorkBuddyAccountSection", () => {
   beforeEach(() => {
-    for (const mock of Object.values(mocks)) mock.mockReset();
-    mocks.liveState.mockResolvedValue(live());
+    for (const [key, mock] of Object.entries(mocks)) {
+      if (key !== "edition" && typeof mock === "function") mock.mockReset();
+    }
+    mocks.edition = "cn";
+    mocks.liveState.mockImplementation(async () => live());
     mocks.openApp.mockResolvedValue(undefined);
     mocks.quota.mockResolvedValue({
       snapshot: null,
@@ -172,7 +184,12 @@ describe("WorkBuddyAccountSection", () => {
     mocks.useManagedAuth.mockReturnValue(auth);
     renderWithClient(<WorkBuddyAccountSection />);
 
-    expect(mocks.useManagedAuth).toHaveBeenCalledWith("workbuddy_account");
+    expect(mocks.useManagedAuth).toHaveBeenCalledWith(
+      "workbuddy_account",
+      undefined,
+      undefined,
+      { queryKeyScope: "cn" },
+    );
     const current = screen.getByText("u-1").parentElement!;
     expect(within(current).getByText("WorkBuddy 在用")).toBeInTheDocument();
     expect(screen.getByText(/personal/)).toBeInTheDocument();
@@ -438,5 +455,149 @@ describe("WorkBuddyAccountSection", () => {
       );
       expect(mocks.toastSuccess).not.toHaveBeenCalled();
     });
+  });
+
+  it("renders WorkBuddy AI for the global edition and keeps switching/importing scoped", async () => {
+    mocks.edition = "global";
+    const auth = baseAuth();
+    auth.accounts = [
+      account("ai:u-ai", {
+        login: "Alice AI",
+        github_domain: "workbuddy-ai",
+        is_default: true,
+      }),
+      account("ai:u-ai-2", {
+        login: "Bob AI",
+        github_domain: "workbuddy-ai",
+      }),
+    ];
+    auth.defaultAccountId = "ai:u-ai";
+    mocks.useManagedAuth.mockReturnValue(auth);
+    mocks.setDefault.mockResolvedValue(undefined);
+    mocks.liveState.mockResolvedValue(
+      live({
+        edition: "global",
+        running: false,
+        imported: false,
+        uncollectedLogin: "Carol AI",
+      }),
+    );
+    mocks.importCurrent.mockResolvedValue({
+      account: account("ai:carol", {
+        login: "Carol AI",
+        github_domain: "workbuddy-ai",
+      }),
+      created: true,
+    });
+    renderWithClient(<WorkBuddyAccountSection />);
+
+    expect(
+      screen.getByRole("region", { name: "WorkBuddy AI" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "WorkBuddy AI 当前登着 Carol AI，还没收录到这里。",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "收录" }));
+    await waitFor(() =>
+      expect(mocks.importCurrent).toHaveBeenCalledWith("global"),
+    );
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Bob AI 的更多操作" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", {
+        name: "切换 WorkBuddy AI 到这个账号",
+      }),
+    );
+    await waitFor(() =>
+      expect(mocks.setDefault).toHaveBeenCalledWith(
+        "workbuddy_account",
+        "ai:u-ai-2",
+      ),
+    );
+  });
+
+  it("collects the uncollected login even while the selected edition is running", async () => {
+    mocks.edition = "global";
+    const auth = baseAuth();
+    auth.accounts = [
+      account("ai:existing", {
+        login: "Existing",
+        github_domain: "workbuddy-ai",
+      }),
+    ];
+    mocks.useManagedAuth.mockReturnValue(auth);
+    mocks.liveState.mockResolvedValue(
+      live({
+        edition: "global",
+        running: true,
+        imported: false,
+        uncollectedLogin: "Alice",
+      }),
+    );
+    mocks.importCurrent.mockResolvedValue({
+      account: account("ai:alice", { github_domain: "workbuddy-ai" }),
+      created: true,
+    });
+    renderWithClient(<WorkBuddyAccountSection />);
+
+    expect(
+      await screen.findByText("WorkBuddy AI 正在运行"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("WorkBuddy AI 当前登着 Alice，还没收录到这里。"),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "收录" }));
+    await waitFor(() =>
+      expect(mocks.importCurrent).toHaveBeenCalledWith("global"),
+    );
+    expect(mocks.importCurrent).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores reauth outcomes belonging to the other edition", async () => {
+    mocks.edition = "cn";
+    const auth = baseAuth();
+    auth.accounts = [account("u-1")];
+    mocks.useManagedAuth.mockReturnValue(auth);
+    mocks.liveState.mockResolvedValue({
+      ...live({ edition: "cn" }),
+      reauth: {
+        id: 202,
+        edition: "global",
+        targetId: "ai:u-1",
+        targetLogin: "Alice AI",
+        accountId: "ai:u-1",
+        login: "Alice AI",
+        sameAccount: true,
+        created: false,
+      },
+    });
+    renderWithClient(<WorkBuddyAccountSection />);
+
+    await screen.findByText("u-1");
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(mocks.toastWarning).not.toHaveBeenCalled();
+  });
+
+  it("shows a non-silent warning when the selected edition client is not detected", async () => {
+    mocks.edition = "global";
+    mocks.useManagedAuth.mockReturnValue(baseAuth());
+    mocks.liveState.mockResolvedValue(
+      live({
+        edition: "global",
+        installed: false,
+        signedIn: false,
+        recognized: false,
+        imported: false,
+      }),
+    );
+    renderWithClient(<WorkBuddyAccountSection />);
+
+    expect(
+      await screen.findByText("未检测到 WorkBuddy AI 客户端"),
+    ).toBeInTheDocument();
   });
 });

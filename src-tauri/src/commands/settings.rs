@@ -83,6 +83,25 @@ fn reproject_qoder_edition(state: &crate::store::AppState) {
     }
 }
 
+/// 尽力而为：切换 WorkBuddy 版本后把已开启的 MCP、Skills、提示词重新写进选中版本的目录。
+fn reproject_workbuddy_edition(state: &crate::store::AppState) {
+    if let Err(err) = crate::mcp::workbuddy::sync_enabled(state) {
+        log::warn!("切换 WorkBuddy 版本后写入 MCP 失败: {err}");
+    }
+    if let Err(err) = crate::services::SkillService::sync_to_app(
+        &state.db,
+        &crate::app_config::AppType::WorkBuddy,
+    ) {
+        log::warn!("切换 WorkBuddy 版本后写入 Skills 失败: {err:#}");
+    }
+    if let Err(err) = crate::services::PromptService::sync_to_live_preserving_existing(
+        state,
+        crate::app_config::AppType::WorkBuddy,
+    ) {
+        log::warn!("切换 WorkBuddy 版本后写入提示词失败: {err}");
+    }
+}
+
 #[tauri::command]
 pub async fn get_settings() -> Result<crate::settings::AppSettings, String> {
     Ok(crate::settings::get_settings_for_frontend())
@@ -126,29 +145,48 @@ pub async fn save_settings(
             merged.qoder_cn_config_dir != existing.qoder_cn_config_dir
         }
     };
+    let prev_workbuddy_edition = crate::workbuddy_config::edition_for(&existing);
+    let next_workbuddy_edition = crate::workbuddy_config::edition_for(&merged);
+    let workbuddy_edition_changed = next_workbuddy_edition != prev_workbuddy_edition;
+    let workbuddy_dir_changed = match next_workbuddy_edition {
+        crate::workbuddy_config::WorkBuddyEdition::Cn => {
+            merged.workbuddy_config_dir != existing.workbuddy_config_dir
+        }
+        crate::workbuddy_config::WorkBuddyEdition::Global => {
+            merged.workbuddy_ai_config_dir != existing.workbuddy_ai_config_dir
+        }
+    };
     let next_copilot_vscode = merged.copilot_vscode.clone();
     let previous_copilot_vscode = existing.copilot_vscode.clone();
     tauri::async_runtime::spawn_blocking(move || {
         crate::copilot_config::save_vscode_settings(
             &previous_copilot_vscode,
             &next_copilot_vscode,
-            || crate::settings::update_settings(merged),
+            || crate::settings::update_settings_from_frontend(merged),
         )
     })
     .await
     .map_err(|error| format!("Settings save task failed: {error}"))??;
 
-    // Qoder 只写选中的那个版本：换了版本或目录就把 MCP、Skills、提示词重新写进目标目录。
+    // Qoder / WorkBuddy 只写选中的那个版本：换了版本或目录就把 MCP、Skills、提示词重新写进目标目录。
     if qoder_edition_changed || qoder_dir_changed {
         reproject_qoder_edition(state.inner());
+    }
+    if workbuddy_edition_changed || workbuddy_dir_changed {
+        reproject_workbuddy_edition(state.inner());
     }
 
     // 原生托盘菜单 / 托盘面板当场切换，不用重启。
     if tray_style_changed {
         crate::tray::apply_tray_style(&app);
-    } else if visible_apps_changed || qoder_edition_changed || qoder_dir_changed {
+    } else if visible_apps_changed
+        || qoder_edition_changed
+        || qoder_dir_changed
+        || workbuddy_edition_changed
+        || workbuddy_dir_changed
+    {
         // 托盘只列应用页里开着的应用：不管从哪条路径保存（侧栏「从侧栏隐藏」不会再调
-        // update_tray_menu），开关一变就重建托盘。Qoder 的「已添加」按当前版本的文件现算，
+        // update_tray_menu），开关一变就重建托盘。Qoder / WorkBuddy 的「已添加」按当前版本的文件现算，
         // 换了版本或目录也要重建。
         crate::tray::refresh_tray_menu(&app);
     }
@@ -168,7 +206,7 @@ pub async fn save_settings(
             rollback.codex_stack_subagent_reasoning_effort =
                 existing.codex_stack_subagent_reasoning_effort.clone();
             rollback.codex_stack_auto_review_model = existing.codex_stack_auto_review_model.clone();
-            if let Err(rollback_err) = crate::settings::update_settings(rollback) {
+            if let Err(rollback_err) = crate::settings::update_settings_from_frontend(rollback) {
                 log::error!("回滚 Codex 聚合设置失败: {rollback_err}");
             }
             return Err(format!(
@@ -184,7 +222,7 @@ pub async fn save_settings(
             let mut rollback = crate::settings::get_settings();
             rollback.codex_proxy_without_official_login =
                 existing.codex_proxy_without_official_login;
-            if let Err(rollback_err) = crate::settings::update_settings(rollback) {
+            if let Err(rollback_err) = crate::settings::update_settings_from_frontend(rollback) {
                 log::error!("回滚「暂停使用官方登录」设置失败: {rollback_err}");
             }
             return Err(format!(
@@ -203,7 +241,7 @@ pub async fn save_settings(
             let mut rollback = crate::settings::get_settings();
             rollback.preserve_codex_official_auth_on_switch =
                 existing.preserve_codex_official_auth_on_switch;
-            if let Err(rollback_err) = crate::settings::update_settings(rollback) {
+            if let Err(rollback_err) = crate::settings::update_settings_from_frontend(rollback) {
                 log::error!("回滚「非接管切换时保留官方登录」设置失败: {rollback_err}");
             }
             return Err(format!(
@@ -224,7 +262,7 @@ pub async fn save_settings(
             crate::services::provider::reapply_current_codex_official_live(state.inner())
         {
             log::warn!("统一 Codex 会话历史开关变更后重写 live 配置失败，回滚设置: {err}");
-            if let Err(rollback_err) = crate::settings::update_settings(existing) {
+            if let Err(rollback_err) = crate::settings::update_settings_from_frontend(existing) {
                 log::error!("回滚统一会话开关设置失败: {rollback_err}");
             }
             return Err(format!(
@@ -479,8 +517,7 @@ async fn install_and_restart(
     #[cfg(not(target_os = "windows"))]
     {
         // macOS/Linux install() 会返回；先安装，避免安装失败时误停代理/撤回接管。
-        update
-            .install(bytes)
+        crate::app_update::install_update(&update, &bytes)
             .map_err(|e| format!("安装更新失败: {e}"))?;
 
         crate::save_window_state_before_exit(&app);
@@ -566,6 +603,45 @@ mod tests {
         CodexThirdPartyHistoryProviderBucketMigration, LocalMigrations, S3SyncSettings,
         WebDavSyncSettings,
     };
+
+    #[test]
+    #[serial_test::serial]
+    fn frontend_save_keeps_latest_current_provider_of_every_app() {
+        use crate::app_config::AppType;
+        use crate::settings;
+
+        let _home = crate::test_support::TestHome::new();
+        let set_all = |id: Option<&str>| {
+            for app in AppType::all() {
+                settings::set_current_provider(&app, id).unwrap();
+            }
+        };
+        set_all(Some("old"));
+        // 没有当前供应商概念的应用写不进去，不用查。
+        let apps: Vec<AppType> = AppType::all()
+            .filter(|app| settings::get_current_provider(app).is_some())
+            .collect();
+        assert!(apps.contains(&AppType::Claude) && apps.contains(&AppType::Agy));
+        let mut stale = settings::get_settings_for_frontend();
+        stale.language = Some("en".into());
+
+        for target in [Some("new"), None] {
+            let merged = merge_settings_for_save(stale.clone(), &settings::get_settings());
+            // 切换也可能发生在命令合并快照之后、实际落盘之前。
+            set_all(target);
+            settings::update_settings_from_frontend(merged).unwrap();
+            settings::reload_settings().unwrap();
+            for app in &apps {
+                assert_eq!(
+                    settings::get_current_provider(app).as_deref(),
+                    target,
+                    "{}",
+                    app.as_str()
+                );
+            }
+            assert_eq!(settings::get_settings().language.as_deref(), Some("en"));
+        }
+    }
 
     #[test]
     fn save_settings_preserves_backend_owned_fields_and_omitted_sync_configs() {

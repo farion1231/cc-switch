@@ -14,15 +14,25 @@ import {
   useNow,
 } from "@/components/quota/QuotaLines";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
+import { useShowQuotaPace } from "@/components/quota/useQuotaPaceDisplay";
 import {
   QuotaBreakdownChevron,
   QuotaBreakdownRow,
 } from "@/components/quota/QuotaBreakdown";
+import { QuotaMeter } from "@/components/quota/QuotaMeter";
+import {
+  formatQuotaPaceHint,
+  quotaLinePace,
+  type QuotaPace,
+} from "@/components/quota/quotaPace";
 import {
   barPercent,
   countdownStr,
+  formatCompactCredits,
   formatRelativeTime,
+  hasLiveQuotaLine,
   lineHint,
+  resolveQuotaLine,
   toneForLeft,
   type QuotaDisplay,
   type QuotaLine,
@@ -31,9 +41,10 @@ import {
   quotaFailureReason,
   quotaRows,
 } from "@/components/SubscriptionQuotaFooter";
-import type {
-  AgyAccountQuota as AgyAccountQuotaResult,
-  SubscriptionQuota,
+import {
+  AGY_CLI_MISSING,
+  type AgyAccountQuota as AgyAccountQuotaResult,
+  type SubscriptionQuota,
 } from "@/types/subscription";
 import type { CodebuddyQuota } from "@/lib/api/auth";
 import { useCopilotQuota } from "@/lib/query/copilot";
@@ -102,16 +113,27 @@ export function AccountQuotaColumn({
   refreshDisabled = false,
   refreshHint,
 }: AccountQuotaColumnProps) {
-  const { t } = useTranslation();
-  const now = useNow(
-    Boolean(queriedAt) ||
-      (state?.kind === "rows" && state.rows.some(({ line }) => line.resetsAt)),
-  );
+  const { t, i18n } = useTranslation();
+  const showQuotaPace = useShowQuotaPace();
+  const locale = i18n?.language;
+  const clockActive =
+    state?.kind === "rows" &&
+    state.rows.some(({ line }) => hasLiveQuotaLine(line));
+  const now = useNow(clockActive);
+  const liveNow = clockActive ? now : undefined;
   // 只手动查询、还没查过：留一句提示和 ↻，不然这一行什么都没有，看不出能查
   if (!state && idle) {
     state = { kind: "note", text: t("quota.manualIdle") };
   }
   if (!state) return null;
+  const resolvedRows =
+    state.kind === "rows"
+      ? state.rows.flatMap((row) => {
+          const line = resolveQuotaLine(t, row.line, now, locale);
+          return line ? [{ ...row, line }] : [];
+        })
+      : null;
+  if (resolvedRows && resolvedRows.length === 0) return null;
   // 倒计时格始终留着（没有重置时间就空着），别的号的条才不会因此变宽或挪位
   const resetCell = (line: QuotaLine) => (
     <ResetSlot
@@ -129,33 +151,39 @@ export function AccountQuotaColumn({
           state.kind !== "rows" && "auth-quota-col-static",
         )}
       >
-        {state.kind === "rows" &&
-          state.rows.map(({ label, line }) =>
-            line.breakdown ? (
+        {resolvedRows &&
+          resolvedRows.map(({ label, line }) => {
+            const pace = showQuotaPace
+              ? quotaLinePace(line, { now, queriedAt })
+              : null;
+            const paceHint = formatQuotaPaceHint(t, pace);
+            const rowTitle = [lineHint(t, line, now), paceHint]
+              .filter(Boolean)
+              .join(" · ");
+            return line.breakdown ? (
               <QuotaBreakdownRow
                 key={line.key}
                 line={line}
                 breakdown={line.breakdown}
+                queriedAt={queriedAt}
+                liveNow={liveNow}
                 className={ROW_CLASS}
               >
                 <QuotaRowCells
                   label={label}
                   line={line}
+                  pace={pace}
                   trailing={<QuotaBreakdownChevron />}
                 />
                 {resetCell(line)}
               </QuotaBreakdownRow>
             ) : (
-              <div
-                key={line.key}
-                title={lineHint(t, line, now)}
-                className={ROW_CLASS}
-              >
-                <QuotaRowCells label={label} line={line} />
+              <div key={line.key} title={rowTitle} className={ROW_CLASS}>
+                <QuotaRowCells label={label} line={line} pace={pace} />
                 {resetCell(line)}
               </div>
-            ),
-          )}
+            );
+          })}
         {state.kind === "failed" && (
           <>
             <span className="h-[18px] text-caption font-medium text-danger-text">
@@ -271,10 +299,12 @@ const ROW_CLASS =
 function QuotaRowCells({
   label,
   line,
+  pace,
   trailing,
 }: {
   label: string;
   line: QuotaLine;
+  pace?: QuotaPace | null;
   /** 跟在说明文字后面的小图标（可点开的行用） */
   trailing?: ReactNode;
 }) {
@@ -299,22 +329,15 @@ function QuotaRowCells({
           {trailing}
         </span>
       ) : (
-        <span
-          role="meter"
-          aria-label={`${label}: ${value}`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(width)}
-          className="relative h-1 w-[var(--auth-quota-bar)] shrink-0 overflow-hidden rounded-full bg-chart-grid"
-        >
-          <span
-            className={cn(
-              "absolute inset-y-0 start-0 rounded-full",
-              TONE_FILL[line.tone],
-            )}
-            style={{ width: `${width}%` }}
-          />
-        </span>
+        <QuotaMeter
+          percent={width}
+          fillClassName={TONE_FILL[line.tone]}
+          className="w-[var(--auth-quota-bar)] shrink-0"
+          pace={pace}
+          display={line.display ?? "left"}
+          tone={line.tone}
+          ariaLabel={`${label}: ${value}`}
+        />
       )}
       {/* 旁边已有额度条，正常时数值不上色 */}
       {/* 至少占 --auth-quota-value 宽以对齐常规文案；长译文不截断，直接撑宽该格 */}
@@ -519,17 +542,25 @@ export function AgyAccountQuota({
   return <CurrentAgyAccountQuota accountId={accountId} login={login} />;
 }
 
+/** `not_found` 的原因：没装 `agy` 时提示去装，其余是登录在查询期间变了 */
+function agyNotFoundReason(t: TFunction, quota: AgyAccountQuotaResult): string {
+  return quota.credentialMessage === AGY_CLI_MISSING
+    ? t("authCenter.agy.quotaCliMissing", {
+        defaultValue:
+          "查询额度需要 Antigravity CLI（agy），请先在「应用」页安装，再点刷新。",
+      })
+    : t("authCenter.agy.quotaNotFound", {
+        defaultValue: "登录状态已变化，请重试。",
+      });
+}
+
 function agyRefreshFailureReason(
   t: TFunction,
   quota: AgyAccountQuotaResult | undefined,
 ): string | null {
   if (!quota) return null;
   if (quota.credentialStatus === "not_found") {
-    return quota.gatewayInUse
-      ? null
-      : t("authCenter.agy.quotaNotFound", {
-          defaultValue: "未检测到 agy 或登录状态已变化，请重试。",
-        });
+    return quota.gatewayInUse ? null : agyNotFoundReason(t, quota);
   }
   if (quota.credentialStatus === "parse_error") {
     return quota.error || t("subscription.queryFailed");
@@ -628,12 +659,7 @@ function CurrentAgyAccountQuota({
       ? null
       : loading
         ? { kind: "loading" }
-        : {
-            kind: "failed",
-            reason: t("authCenter.agy.quotaNotFound", {
-              defaultValue: "未检测到 agy 或登录状态已变化，请重试。",
-            }),
-          };
+        : { kind: "failed", reason: agyNotFoundReason(t, quota) };
     queriedAt = quota.queriedAt ?? null;
   } else {
     state = subscriptionQuotaState(t, quota, loading, i18n.language, display);
@@ -668,6 +694,18 @@ function CurrentAgyAccountQuota({
     const settledData = (nextState?.dataUpdateCount ?? 0) > prevDataUpdateCount;
     if (!settledError && !settledData) return;
     if (settledError && isCancelledError(result.error)) return;
+
+    // 网关在用时后端不起 agy，只读回上次的快照：照原样会「闪一下」毫无反应，这里说明原因
+    if (settledData && result.data?.gatewayInUse) {
+      toast.info(
+        t("authCenter.agy.quotaRefreshGatewayInUse", {
+          defaultValue:
+            "Antigravity 现在用的是第三方网关，官方额度要切回官方卡后才能刷新。这里显示的是上次查到的。",
+        }),
+        { duration: 5000 },
+      );
+      return;
+    }
 
     const reason = settledError
       ? extractErrorMessage(result.error) || t("subscription.queryFailed")
@@ -755,20 +793,6 @@ function NonCurrentAgyAccountQuota({
   );
 }
 
-/** 积分数：一万以上用紧凑写法（「12.3万」「12.3K」），放得下数值那一格 */
-function formatCredits(value: number, locale: string): string {
-  try {
-    return new Intl.NumberFormat(
-      locale,
-      value >= 10_000
-        ? { notation: "compact", maximumFractionDigits: 1 }
-        : { maximumFractionDigits: value < 100 ? 2 : 0 },
-    ).format(value);
-  } catch {
-    return String(Math.round(value));
-  }
-}
-
 /** CodebuddyQuota → 额度列状态：一行「套餐名  额度条  剩余积分」，悬停写全总量 / 剩余 / 已用 */
 /** CodeBuddy 额度查询的语言：后端按它给套餐名，只分中文 / 英文 */
 export function codebuddyQuotaLang(language: string | undefined): "zh" | "en" {
@@ -785,7 +809,10 @@ export function codebuddyQuotaState(
   loading: boolean,
   locale: string,
   display: QuotaDisplay = "left",
-  { planInLabel = true }: { planInLabel?: boolean } = {},
+  {
+    planInLabel = true,
+    now = Date.now(),
+  }: { planInLabel?: boolean; now?: number } = {},
 ): AccountQuotaState {
   if (!quota) return loading ? { kind: "loading" } : null;
   if (
@@ -811,9 +838,9 @@ export function codebuddyQuotaState(
     (quota.enterprise
       ? t("authCenter.codebuddy.quota.enterprise", { defaultValue: "企业版" })
       : t("authCenter.codebuddy.quota.credits", { defaultValue: "积分" }));
-  const remaining = formatCredits(quota.remaining, locale);
-  const used = formatCredits(quota.used, locale);
-  const total = formatCredits(quota.total, locale);
+  const remaining = formatCompactCredits(quota.remaining, locale);
+  const used = formatCompactCredits(quota.used, locale);
+  const total = formatCompactCredits(quota.total, locale);
 
   if (quota.unlimited) {
     const caption = t("authCenter.codebuddy.quota.unlimited", {
@@ -854,6 +881,7 @@ export function codebuddyQuotaState(
     quota.expiries,
     locale,
     "codebuddy_expiry",
+    now,
   );
   return {
     kind: "rows",
@@ -938,11 +966,12 @@ export function workbuddyQuotaState(
   locale: string,
   display: QuotaDisplay = "left",
   planInLabel = true,
+  now = Date.now(),
 ): AccountQuotaState {
   if (!quota) return loading ? { kind: "loading" } : null;
   const credits = workbuddyCreditsLine(t, quota, locale, display);
   if (credits) {
-    const expiry = workbuddyExpiryLine(t, quota, locale);
+    const expiry = workbuddyExpiryLine(t, quota, locale, now);
     return {
       kind: "rows",
       rows: [

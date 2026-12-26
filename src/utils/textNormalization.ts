@@ -21,7 +21,11 @@ const quoteFamily = (ch: string): '"' | "'" | null => {
  *   右引号要靠这一步识别；
  * - 基本字符串里的 `\“` 这类转义不是合法 TOML，按 `\"` 处理；注释原样保留。
  */
-const scanTomlQuotes = (text: string, lenient: boolean): string => {
+const scanTomlQuotes = (
+  text: string,
+  lenient: boolean,
+  preferSingleLine = false,
+): string => {
   let out = "";
   let i = 0;
   const n = text.length;
@@ -44,17 +48,9 @@ const scanTomlQuotes = (text: string, lenient: boolean): string => {
       continue;
     }
 
-    // 开启字符串：判断是否为三引号（多行字符串）
-    const multiline =
-      i + 2 < n &&
-      quoteFamily(text[i + 1]) === family &&
-      quoteFamily(text[i + 2]) === family;
-    const openLen = multiline ? 3 : 1;
-    const openedBySmart = text.slice(i, i + openLen) !== family.repeat(openLen);
-    const bodyStart = i + openLen;
-    out += family.repeat(openLen);
-
     const scan = (
+      bodyStart: number,
+      multiline: boolean,
       acceptSmart: boolean,
     ): { body: string; next: number } | null => {
       let body = "";
@@ -96,8 +92,37 @@ const scanTomlQuotes = (text: string, lenient: boolean): string => {
       return null;
     };
 
+    // 开启字符串：判断是否为三引号（多行字符串）。
+    // 严格模式下，若以单个 ASCII 引号开头且紧跟弯引号（如 `"“"`、`"“”"`、`"““hi””"`），
+    // 且同行能由 ASCII 引号闭合，则按单行字符串保留；否则（如 `"““abc\n...”””`）按三引号多行处理。
+    const candidateMultiline =
+      i + 2 < n &&
+      quoteFamily(text[i + 1]) === family &&
+      quoteFamily(text[i + 2]) === family;
+    const singleLineMatch =
+      preferSingleLine &&
+      !lenient &&
+      candidateMultiline &&
+      ch === family &&
+      text[i + 1] !== family
+        ? scan(i + 1, false, false)
+        : null;
+    if (singleLineMatch) {
+      out += family + singleLineMatch.body;
+      i = singleLineMatch.next;
+      continue;
+    }
+
+    const multiline = candidateMultiline;
+    const openLen = multiline ? 3 : 1;
+    const openedBySmart = text.slice(i, i + openLen) !== family.repeat(openLen);
+    const bodyStart = i + openLen;
+    out += family.repeat(openLen);
+
     const acceptSmart = lenient || openedBySmart;
-    const result = scan(acceptSmart) ?? (acceptSmart ? null : scan(true));
+    const result =
+      scan(bodyStart, multiline, acceptSmart) ??
+      (acceptSmart ? null : scan(bodyStart, multiline, true));
     if (result) {
       out += result.body;
       i = result.next;
@@ -129,10 +154,12 @@ const parsesAsToml = (text: string): boolean => {
  * 也当作闭合符）能解析时才用宽松结果，所以合法文档里的字符串内容绝不会被改写。
  */
 export const normalizeTomlText = (text: string): string => {
-  if (!text || !/[“”„‟＂‘’＇]/.test(text)) return text;
+  if (!text || !/[“”„‟＂‘’＇]/.test(text) || parsesAsToml(text)) return text;
 
+  const strictSingle = scanTomlQuotes(text, false, true);
+  if (parsesAsToml(strictSingle)) return strictSingle;
   const strict = scanTomlQuotes(text, false);
-  if (parsesAsToml(strict)) return strict;
+  if (strict !== strictSingle && parsesAsToml(strict)) return strict;
   const lenient = scanTomlQuotes(text, true);
   return lenient !== strict && parsesAsToml(lenient) ? lenient : strict;
 };

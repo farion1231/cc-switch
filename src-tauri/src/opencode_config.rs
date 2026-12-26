@@ -10,6 +10,10 @@ use std::sync::{Mutex, OnceLock};
 
 const STANDARD_OMO_PLUGIN_PREFIXES: [&str; 2] = ["oh-my-openagent", "oh-my-opencode"];
 const SLIM_OMO_PLUGIN_PREFIXES: [&str; 1] = ["oh-my-opencode-slim"];
+#[cfg(windows)]
+const WINDOWS_DESKTOP_EXES: &[&str] = &["opencode-desktop.exe", "OpenCode.exe"];
+#[cfg(any(windows, test))]
+pub(crate) const WINDOWS_DESKTOP_DIRS: &[&str] = &["ai.opencode.desktop", "@opencode-aidesktop"];
 fn opencode_config_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
@@ -512,9 +516,21 @@ pub fn set_provider(id: &str, config: Value) -> Result<(), AppError> {
 
 pub fn set_provider_with_format(
     id: &str,
-    config: Value,
+    mut config: Value,
     format: OpenCodeConfigFormat,
 ) -> Result<(), AppError> {
+    // Explicit blank display names must fall back to the model ID in both
+    // formats. Leave missing/non-string names and unrelated fields untouched.
+    if let Some(models) = config.get_mut("models").and_then(Value::as_object_mut) {
+        for (model_id, model) in models {
+            if let Some(name) = model.get_mut("name") {
+                if name.as_str().is_some_and(|name| name.trim().is_empty()) {
+                    *name = Value::String(model_id.clone());
+                }
+            }
+        }
+    }
+
     try_edit_config(get_opencode_config_path, |full_config| {
         let key = match format {
             OpenCodeConfigFormat::V1 => {
@@ -605,17 +621,65 @@ pub fn set_default_model(model: &str) -> Result<(), AppError> {
     .map(|_| ())
 }
 
-pub fn get_mcp_servers() -> Result<Map<String, Value>, AppError> {
-    let config = read_opencode_config()?;
-    Ok(config
-        .get("mcp")
-        .and_then(|v| v.as_object())
-        .cloned()
-        .unwrap_or_default())
+/// OpenCode v2 keys reserved inside `mcp`: `servers` holds native declarations and
+/// `timeout` the shared defaults, unless the value is itself a legacy server entry.
+fn is_mcp_reserved_key(key: &str, value: &Value) -> bool {
+    (key == "servers" || key == "timeout")
+        && !value
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t == "local" || t == "remote")
 }
 
+/// Native v2 servers live in `mcp.servers.<name>`; v2 still loads flat legacy
+/// `mcp.<name>` entries, with the native one winning on the same name.
+fn native_mcp_servers(config: &Value) -> Option<&Map<String, Value>> {
+    let servers = config.get("mcp")?.get("servers")?;
+    if is_mcp_reserved_key("servers", servers) {
+        servers.as_object()
+    } else {
+        None
+    }
+}
+
+pub fn get_mcp_servers() -> Result<Map<String, Value>, AppError> {
+    let config = read_opencode_config()?;
+    let mut servers: Map<String, Value> = config
+        .get("mcp")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(key, value)| !is_mcp_reserved_key(key, value))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    if let Some(native) = native_mcp_servers(&config) {
+        servers.extend(native.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+    Ok(servers)
+}
+
+/// Writes into `mcp.servers` when the file already uses the v2 layout, otherwise
+/// as a flat `mcp.<id>` entry, which both v1 and v2 load.
 pub fn set_mcp_server(id: &str, config: Value) -> Result<(), AppError> {
     edit_config(get_opencode_config_path, |full_config| {
+        if native_mcp_servers(full_config).is_some() {
+            let mcp = &mut full_config["mcp"];
+            // A flat entry of the same name would be shadowed and flagged as a conflict.
+            if !mcp.get(id).is_some_and(|v| is_mcp_reserved_key(id, v)) {
+                if let Some(mcp) = mcp.as_object_mut() {
+                    mcp.remove(id);
+                }
+            }
+            let mut config = config;
+            // v2 has `disabled` instead of v1's `enabled`; an enabled server needs neither.
+            if let Some(obj) = config.as_object_mut() {
+                if obj.get("enabled") == Some(&Value::Bool(true)) {
+                    obj.remove("enabled");
+                }
+            }
+            mcp["servers"][id] = config;
+            return;
+        }
         if !full_config.get("mcp").is_some_and(Value::is_object) {
             if full_config.get("mcp").is_some() {
                 log::warn!(
@@ -629,9 +693,20 @@ pub fn set_mcp_server(id: &str, config: Value) -> Result<(), AppError> {
     .map(|_| ())
 }
 
+/// Removes the server from both layouts so a shadowed entry cannot resurface.
 pub fn remove_mcp_server(id: &str) -> Result<(), AppError> {
     edit_config(get_opencode_config_path, |config| {
-        if let Some(mcp) = config.get_mut("mcp").and_then(Value::as_object_mut) {
+        let Some(mcp) = config.get_mut("mcp").and_then(Value::as_object_mut) else {
+            return;
+        };
+        if let Some(servers) = mcp
+            .get_mut("servers")
+            .filter(|v| is_mcp_reserved_key("servers", v))
+            .and_then(Value::as_object_mut)
+        {
+            servers.remove(id);
+        }
+        if !mcp.get(id).is_some_and(|v| is_mcp_reserved_key(id, v)) {
             mcp.remove(id);
         }
     })
@@ -696,6 +771,283 @@ fn remove_plugins(config: &mut Value, prefixes: &[&str]) {
     }
 }
 
+fn read_sidecar_version_file(dir: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(dir.join("opencode-cli.version")).ok()?;
+    crate::desktop_app::sanitize_version(&raw)
+}
+
+/// `<prefix>/bin/{opencode,opencode-desktop}` 是不是桌面版主程序。
+///
+/// 官方 CLI 也叫 `opencode`，可以和桌面版装在同一前缀（Arch 的 `opencode` 与 AUR 的
+/// `opencode-desktop-bin`），所以桌面版的文件在场不算数，以启动项实际运行的程序为准；
+/// 没有启动项或看不出它运行什么时才按附带文件判断。
+#[cfg(any(target_os = "linux", test))]
+fn is_linux_desktop_gui_in_prefix(path: &Path, file_name: &str, prefix: &Path) -> bool {
+    let entry = prefix.join("share/applications/ai.opencode.desktop.desktop");
+    if let Some(program) = desktop_entry_exec_program(&entry) {
+        let program = Path::new(&program);
+        if program.is_absolute() {
+            return program == path
+                || std::fs::canonicalize(program)
+                    .ok()
+                    .zip(std::fs::canonicalize(path).ok())
+                    .is_some_and(|(program, path)| program == path);
+        }
+        // 其余写法（如 `sh -c …`）看不出真正的程序，落到下面按附带文件判断
+        if let Some(name @ ("opencode" | "opencode-desktop")) = program.to_str() {
+            return name == file_name;
+        }
+    }
+    if file_name == "opencode" && prefix.join("bin/opencode-desktop").is_file() {
+        return false;
+    }
+    prefix.join("share/opencode/opencode-cli").is_file()
+        || prefix.join("share/opencode/apparmor-profile").is_file()
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_linux_desktop_gui_at(path: &Path) -> bool {
+    let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if matches!(file_name, "opencode" | "opencode-desktop")
+        && parent.file_name().and_then(|name| name.to_str()) == Some("bin")
+    {
+        if let Some(prefix) = parent.parent() {
+            if is_linux_desktop_gui_in_prefix(path, file_name, prefix) {
+                return true;
+            }
+        }
+    }
+    matches!(file_name, "ai.opencode" | "opencode-desktop" | "opencode")
+        && parent.join("resources/app.asar").is_file()
+        && !crate::desktop_app::is_vscode_ide(parent)
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn is_linux_desktop_gui_binary(path: &Path) -> bool {
+    if is_linux_desktop_gui_at(path) {
+        return true;
+    }
+    std::fs::canonicalize(path)
+        .ok()
+        .is_some_and(|real| is_linux_desktop_gui_at(&real))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn read_package_json_version(parent: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(parent.join("resources/app/package.json")).ok()?;
+    let json: Value = serde_json::from_str(&raw).ok()?;
+    json.get("version")
+        .and_then(Value::as_str)
+        .and_then(crate::desktop_app::sanitize_version)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_desktop_version_for_gui(gui_path: &Path) -> Option<String> {
+    let real = std::fs::canonicalize(gui_path).unwrap_or_else(|_| gui_path.to_path_buf());
+    for candidate in [gui_path, real.as_path()] {
+        let Some(parent) = candidate.parent() else {
+            continue;
+        };
+        if candidate
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| matches!(name, "opencode" | "opencode-desktop"))
+            && parent.file_name().and_then(|name| name.to_str()) == Some("bin")
+        {
+            if let Some(version) = parent
+                .parent()
+                .and_then(|prefix| read_sidecar_version_file(&prefix.join("share/opencode")))
+            {
+                return Some(version);
+            }
+        }
+        if let Some(version) = read_sidecar_version_file(&parent.join("resources"))
+            .or_else(|| read_sidecar_version_file(parent))
+            .or_else(|| read_package_json_version(parent))
+        {
+            return Some(version);
+        }
+    }
+    None
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn desktop_entry_exec_program(desktop_file: &Path) -> Option<String> {
+    let content = std::fs::read_to_string(desktop_file).ok()?;
+    let mut in_desktop_entry = false;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_desktop_entry = trimmed == "[Desktop Entry]";
+            continue;
+        }
+        if !in_desktop_entry {
+            continue;
+        }
+        let Some(exec_value) = trimmed.strip_prefix("Exec=") else {
+            continue;
+        };
+        let mut exec = exec_value.trim();
+        for code in ["%u", "%U", "%f", "%F"] {
+            exec = exec.trim_end().strip_suffix(code).unwrap_or(exec);
+        }
+        let mut exec = exec.trim();
+        // AppImage 管理工具常写成 `env NAME=value /path/App.AppImage`
+        if let Some(rest) = ["env ", "/usr/bin/env "]
+            .iter()
+            .find_map(|env| exec.strip_prefix(env))
+        {
+            exec = rest.trim_start();
+            while let Some((head, rest)) = exec.split_once(char::is_whitespace) {
+                if head.starts_with(['"', '/']) || !head.contains('=') {
+                    break;
+                }
+                exec = rest.trim_start();
+            }
+        }
+        let target = if let Some(rest) = exec.strip_prefix('"') {
+            rest.split_once('"').map(|(head, _)| head)?
+        } else {
+            exec.split_whitespace().next()?
+        };
+        return (!target.is_empty()).then(|| target.to_string());
+    }
+    None
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn desktop_entry_exec_target(desktop_file: &Path) -> Option<PathBuf> {
+    desktop_entry_exec_program(desktop_file)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn detect_linux_desktop(
+    bin_candidates: &[PathBuf],
+    legacy_candidates: &[PathBuf],
+    desktop_entries: &[PathBuf],
+) -> Option<crate::desktop_app::DetectedApp> {
+    for bin in bin_candidates {
+        if bin.is_file() && is_linux_desktop_gui_binary(bin) {
+            return Some((bin.clone(), linux_desktop_version_for_gui(bin)));
+        }
+    }
+    for bin in legacy_candidates {
+        if bin.is_file() && is_linux_desktop_gui_binary(bin) {
+            return Some((bin.clone(), linux_desktop_version_for_gui(bin)));
+        }
+    }
+    for entry in desktop_entries {
+        let Some(target) = desktop_entry_exec_target(entry) else {
+            continue;
+        };
+        let is_appimage = target
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("appimage"));
+        if target.is_file() && (is_appimage || is_linux_desktop_gui_binary(&target)) {
+            let version = linux_desktop_version_for_gui(&target);
+            return Some((target, version));
+        }
+    }
+    None
+}
+
+#[cfg(any(windows, test))]
+fn is_windows_opencode_desktop_exe(exe: &Path) -> bool {
+    if exe
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("opencode-desktop.exe"))
+    {
+        return true;
+    }
+    let Some(parent) = exe.parent() else {
+        return false;
+    };
+    parent.join("resources/app.asar").is_file()
+        || parent.join("opencode-cli.exe").is_file()
+        || parent.join("resources/opencode-cli.exe").is_file()
+        || parent.join("opencode-desktop.dll").is_file()
+        || parent.join("WebView2Loader.dll").is_file()
+}
+
+/// 找 Windows 上的桌面版主程序；卸载注册表里同名的 winget 独立 CLI 不算。
+#[cfg(windows)]
+pub(crate) fn detect_windows_desktop() -> Option<crate::desktop_app::DetectedApp> {
+    crate::desktop_app::detect_windows_candidates_matching(
+        "OpenCode",
+        WINDOWS_DESKTOP_EXES,
+        WINDOWS_DESKTOP_DIRS,
+        is_windows_opencode_desktop_exe,
+    )
+}
+
+/// 探测当前平台上的 OpenCode Desktop 安装位置与版本（仅查本机，不联网）。
+fn detect_current_platform_desktop() -> Option<crate::desktop_app::DetectedApp> {
+    #[cfg(windows)]
+    {
+        let (exe, version) = detect_windows_desktop()?;
+        let version = version.or_else(|| {
+            let dir = exe.parent()?;
+            read_sidecar_version_file(dir)
+                .or_else(|| read_sidecar_version_file(&dir.join("resources")))
+        });
+        Some((exe, version))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let (bundle, version) = crate::desktop_app::detect("OpenCode", "")?;
+        let version =
+            version.or_else(|| read_sidecar_version_file(&bundle.join("Contents/Resources")));
+        Some((bundle, version))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let home = crate::config::get_home_dir();
+        let bin_candidates = [
+            PathBuf::from("/usr/bin/opencode"),
+            PathBuf::from("/usr/local/bin/opencode"),
+            home.join(".local/bin/opencode"),
+            // AUR 的桌面版把主程序改名，给官方 CLI 让出 /usr/bin/opencode
+            PathBuf::from("/usr/bin/opencode-desktop"),
+        ];
+        let legacy_candidates = [
+            PathBuf::from("/opt/OpenCode/ai.opencode"),
+            PathBuf::from("/opt/OpenCode/opencode-desktop"),
+            PathBuf::from("/opt/OpenCode/opencode"),
+        ];
+        let mut desktop_entries = vec![PathBuf::from(
+            "/usr/share/applications/ai.opencode.desktop.desktop",
+        )];
+        if let Some(xdg_data) = std::env::var_os("XDG_DATA_HOME").filter(|value| !value.is_empty())
+        {
+            desktop_entries
+                .push(PathBuf::from(xdg_data).join("applications/ai.opencode.desktop.desktop"));
+        }
+        let default_user_entry = home.join(".local/share/applications/ai.opencode.desktop.desktop");
+        if !desktop_entries.contains(&default_user_entry) {
+            desktop_entries.push(default_user_entry);
+        }
+        detect_linux_desktop(&bin_candidates, &legacy_candidates, &desktop_entries)
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// OpenCode 桌面应用的本机安装状态（仅本机检测，不联网）。
+pub fn desktop_status() -> crate::desktop_app::DesktopAppStatus {
+    crate::desktop_app::DesktopAppStatus::from_detected(detect_current_platform_desktop())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -752,6 +1104,8 @@ mod tests {
                 _env: env,
             };
             crate::settings::update_settings(Default::default()).unwrap();
+            // A cached directory override must never redirect test writes outside the fixture.
+            assert_eq!(get_opencode_dir(), home.join(".config").join("opencode"));
             guard
         }
     }
@@ -1181,6 +1535,298 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
+    fn mcp_servers_follow_v2_layout_when_present() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = TestHomeGuard::set(temp.path());
+        write_config(
+            temp.path(),
+            r#"{
+  // v2 layout
+  "mcp": {
+    "timeout": {"startup": 1000},
+    "servers": {"native": {"type": "remote", "url": "https://native"}},
+    "legacy": {"type": "local", "command": ["old"]},
+    "dup": {"type": "local", "command": ["flat"]}
+  }
+}"#,
+        );
+        set_mcp_server(
+            "dup",
+            json!({"type": "local", "command": ["new"], "enabled": true}),
+        )
+        .unwrap();
+
+        let servers = get_mcp_servers().unwrap();
+        let mut names: Vec<_> = servers.keys().cloned().collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["dup", "legacy", "native"],
+            "reserved keys are not servers"
+        );
+        assert_eq!(servers["dup"], json!({"type": "local", "command": ["new"]}));
+
+        let config = read_opencode_config().unwrap();
+        assert!(config["mcp"].get("dup").is_none(), "flat duplicate dropped");
+        assert_eq!(config["mcp"]["timeout"], json!({"startup": 1000}));
+        let source = std::fs::read_to_string(get_opencode_config_path().unwrap()).unwrap();
+        assert!(source.contains("// v2 layout"), "comments preserved");
+
+        remove_mcp_server("legacy").unwrap();
+        remove_mcp_server("native").unwrap();
+        remove_mcp_server("servers").unwrap();
+        let config = read_opencode_config().unwrap();
+        assert_eq!(
+            config["mcp"],
+            json!({"timeout": {"startup": 1000}, "servers": {"dup": {"type": "local", "command": ["new"]}}})
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn mcp_remove_clears_both_layouts_and_flat_layout_stays_flat() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = TestHomeGuard::set(temp.path());
+        write_config(
+            temp.path(),
+            r#"{"mcp": {"servers": {"x": {"type": "local", "command": ["a"]}}, "x": {"type": "local", "command": ["b"]}}}"#,
+        );
+        remove_mcp_server("x").unwrap();
+        assert_eq!(
+            read_opencode_config().unwrap()["mcp"],
+            json!({"servers": {}})
+        );
+
+        // A legacy server literally named "servers" keeps the flat layout.
+        write_config(
+            temp.path(),
+            r#"{"mcp": {"servers": {"type": "remote", "url": "https://s"}}}"#,
+        );
+        set_mcp_server(
+            "y",
+            json!({"type": "local", "command": ["y"], "enabled": true}),
+        )
+        .unwrap();
+        let config = read_opencode_config().unwrap();
+        assert_eq!(config["mcp"]["y"]["enabled"], true);
+        assert!(get_mcp_servers().unwrap().contains_key("servers"));
+        remove_mcp_server("servers").unwrap();
+        assert!(read_opencode_config().unwrap()["mcp"]
+            .get("servers")
+            .is_none());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn set_provider_falls_back_to_model_id_only_for_blank_names() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = TestHomeGuard::set(temp.path());
+        for (key, format) in [
+            ("provider", OpenCodeConfigFormat::V1),
+            ("providers", OpenCodeConfigFormat::V2),
+        ] {
+            let mut expected = json!({
+                "model": "custom/vendor/model",
+                "theme": "dark",
+                "provider": {
+                    "unmanaged": {"models": {"leave-alone": {"name": ""}}}
+                },
+                "providers": {
+                    "unmanaged": {"models": {"leave-alone": {"name": ""}}}
+                }
+            });
+            write_config(temp.path(), &expected.to_string());
+            let mut provider = json!({
+                "name": "",
+                "models": {
+                    "vendor/model": {
+                        "name": "",
+                        "limit": {"context": 65536, "output": 4096},
+                        "extension": {"name": ""}
+                    },
+                    "whitespace": {"name": " \t\r\n\u{3000}"},
+                    "custom-name": {"name": "  自定义 Model  "},
+                    "unnamed": {"extension": {"name": ""}}
+                }
+            });
+            match format {
+                OpenCodeConfigFormat::V1 => {
+                    provider["npm"] = json!("@ai-sdk/openai-compatible");
+                    provider["options"] =
+                        json!({"baseURL": "https://example.com/v1", "setCacheKey": true});
+                    provider["models"]["vendor/model"]["variants"] = json!({"fast": {"name": ""}});
+                }
+                OpenCodeConfigFormat::V2 => {
+                    provider["package"] = json!("@opencode/ai/providers/openai-compatible");
+                    provider["settings"] = json!({"baseURL": "https://example.com/v1"});
+                    provider["models"]["vendor/model"]["modelID"] = json!("upstream/model");
+                    provider["models"]["vendor/model"]["variants"] =
+                        json!([{"id": "fast", "name": ""}]);
+                }
+            }
+
+            set_provider_with_format("custom", provider.clone(), format).expect("write provider");
+
+            expected[key]["custom"] = provider;
+            expected[key]["custom"]["models"]["vendor/model"]["name"] = json!("vendor/model");
+            expected[key]["custom"]["models"]["whitespace"]["name"] = json!("whitespace");
+            assert_eq!(read_opencode_config().expect("reload"), expected);
+            assert_eq!(
+                get_providers_with_format().expect("import providers")["custom"],
+                (expected[key]["custom"].clone(), format)
+            );
+
+            let path = get_opencode_config_path().unwrap();
+            let contents = std::fs::read(&path).expect("read contents");
+            set_provider_with_format("custom", expected[key]["custom"].clone(), format)
+                .expect("rewrite provider");
+            assert_eq!(std::fs::read(&path).expect("reread contents"), contents);
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn legacy_provider_blank_names_remain_importable() {
+        use crate::provider::OpenCodeProviderConfig;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = TestHomeGuard::set(temp.path());
+        let raw = json!({
+            "npm": "@ai-sdk/openai-compatible",
+            "models": {
+                "deepseek/deepseek-v4-pro": {"name": ""},
+                "z-ai/glm-5.3-flash": {"name": " \t"},
+                "named": {"name": "Custom display name"}
+            }
+        });
+        let provider: OpenCodeProviderConfig =
+            serde_json::from_value(raw.clone()).expect("parse provider");
+        let serialized = serde_json::to_value(&provider).unwrap();
+        // The type now omits empty names. Keep that absence distinct from a raw
+        // explicit empty name, as the live writer does after typed validation.
+        assert!(serialized["models"]["deepseek/deepseek-v4-pro"]
+            .get("name")
+            .is_none());
+        for (config, expected_name) in [(raw, Some("deepseek/deepseek-v4-pro")), (serialized, None)]
+        {
+            set_provider_with_format("custom", config, OpenCodeConfigFormat::V1)
+                .expect("write provider");
+            let providers = get_providers().expect("reload providers");
+            assert_eq!(
+                providers["custom"]["models"]["deepseek/deepseek-v4-pro"]
+                    .get("name")
+                    .and_then(Value::as_str),
+                expected_name
+            );
+            let imported: OpenCodeProviderConfig =
+                serde_json::from_value(providers["custom"].clone())
+                    .expect("provider remains importable");
+            assert_eq!(
+                imported.models["deepseek/deepseek-v4-pro"].name,
+                expected_name.unwrap_or_default()
+            );
+            assert_eq!(
+                imported.models["z-ai/glm-5.3-flash"].name,
+                "z-ai/glm-5.3-flash"
+            );
+            assert_eq!(imported.models["named"].name, "Custom display name");
+        }
+        assert_eq!(provider.models["deepseek/deepseek-v4-pro"].name, "");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn set_provider_preserves_missing_or_non_string_model_names() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let _guard = TestHomeGuard::set(temp.path());
+
+        for provider in [
+            json!({}),
+            json!({"models": null}),
+            json!({"models": []}),
+            json!({"models": "invalid"}),
+            json!({"models": {
+                "missing": {},
+                "null-name": {"name": null},
+                "number-name": {"name": 42},
+                "object-name": {"name": {"name": ""}},
+                "null-model": null,
+                "array-model": [],
+                "string-model": "invalid"
+            }}),
+        ] {
+            set_provider_with_format("custom", provider.clone(), OpenCodeConfigFormat::V1)
+                .expect("write raw provider");
+            assert_eq!(
+                read_opencode_config().expect("reload")["provider"]["custom"],
+                provider
+            );
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn blank_model_names_preserve_jsonc_and_the_unselected_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let _guard = TestHomeGuard::set(temp.path());
+        let unselected = r#"{"model":"keep-this-file"}"#;
+        write_config(temp.path(), unselected);
+        let path = get_opencode_dir().join("opencode.jsonc");
+        for (key, format) in [
+            ("provider", OpenCodeConfigFormat::V1),
+            ("providers", OpenCodeConfigFormat::V2),
+        ] {
+            let source = format!(
+                r#"{{
+    // 用户配置
+    "theme": "dark",
+    "{key}": {{
+        "custom": {{"models": {{"alias": {{"name": "", /* keep */ "modelID": "upstream"}}}}}},
+        "other": {{"models": {{"keep": {{"name": "Custom name"}}}}}},
+    }},
+}}
+"#
+            );
+            std::fs::write(&path, &source).unwrap();
+            let provider = get_providers_with_format().unwrap()["custom"].0.clone();
+            set_provider_with_format("custom", provider, format).unwrap();
+            let expected = source.replace("\"name\": \"\"", "\"name\": \"alias\"");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+            let imported = get_providers_with_format().unwrap()["custom"].clone();
+            assert_eq!(imported.1, format);
+            set_provider_with_format("custom", imported.0, imported.1).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+            assert_eq!(
+                std::fs::read_to_string(get_opencode_dir().join("opencode.json")).unwrap(),
+                unselected
+            );
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn blank_model_names_do_not_bypass_native_validation() {
+        let temp = tempfile::tempdir().unwrap();
+        let _guard = TestHomeGuard::set(temp.path());
+        let original = r#"{"providers":{"custom":{"models":{"old":{"name":""}}}}}"#;
+        write_config(temp.path(), original);
+        for provider in [
+            json!({"models": {"blank": {"name": ""}, "invalid": {"name": null}}}),
+            json!({"models": {"blank": {"name": ""}, "invalid": []}}),
+            json!({"settings": {"timeout": "invalid"}, "models": {"blank": {"name": ""}}}),
+        ] {
+            assert!(
+                set_provider_with_format("custom", provider, OpenCodeConfigFormat::V2).is_err()
+            );
+            assert_eq!(
+                std::fs::read_to_string(get_opencode_config_path().unwrap()).unwrap(),
+                original
+            );
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
     fn set_default_model_only_touches_top_level_model() {
         let temp = tempfile::tempdir().expect("tempdir");
         let _guard = TestHomeGuard::set(temp.path());
@@ -1532,5 +2178,259 @@ mod tests {
             assert!(document.save().is_err());
             assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         }
+    }
+
+    #[test]
+    fn reads_sanitized_sidecar_version_file() {
+        let temp = tempfile::tempdir().unwrap();
+        assert_eq!(read_sidecar_version_file(temp.path()), None);
+        std::fs::write(temp.path().join("opencode-cli.version"), " v2.6.4\n").unwrap();
+        assert_eq!(
+            read_sidecar_version_file(temp.path()),
+            Some("2.6.4".to_string())
+        );
+        std::fs::write(temp.path().join("opencode-cli.version"), "not-a-version").unwrap();
+        assert_eq!(read_sidecar_version_file(temp.path()), None);
+    }
+
+    #[test]
+    fn linux_desktop_gui_detection_distinguishes_desktop_from_standalone_cli() {
+        let temp = tempfile::tempdir().unwrap();
+
+        // Standalone CLI at <prefix>/bin/opencode without desktop markers
+        let standalone = temp.path().join("standalone/bin/opencode");
+        std::fs::create_dir_all(standalone.parent().unwrap()).unwrap();
+        std::fs::write(&standalone, b"").unwrap();
+        assert!(!is_linux_desktop_gui_binary(&standalone));
+
+        // Rune layout with share/opencode/opencode-cli
+        let rune_cli = temp.path().join("rune-cli/bin/opencode");
+        std::fs::create_dir_all(rune_cli.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(temp.path().join("rune-cli/share/opencode")).unwrap();
+        std::fs::write(&rune_cli, b"").unwrap();
+        std::fs::write(
+            temp.path().join("rune-cli/share/opencode/opencode-cli"),
+            b"",
+        )
+        .unwrap();
+        assert!(is_linux_desktop_gui_binary(&rune_cli));
+
+        // Rune layout with share/opencode/apparmor-profile
+        let rune_aa = temp.path().join("rune-aa/bin/opencode");
+        std::fs::create_dir_all(rune_aa.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(temp.path().join("rune-aa/share/opencode")).unwrap();
+        std::fs::write(&rune_aa, b"").unwrap();
+        std::fs::write(
+            temp.path().join("rune-aa/share/opencode/apparmor-profile"),
+            b"",
+        )
+        .unwrap();
+        assert!(is_linux_desktop_gui_binary(&rune_aa));
+
+        // Rune layout with share/applications/ai.opencode.desktop.desktop
+        let rune_entry = temp.path().join("rune-entry/bin/opencode");
+        std::fs::create_dir_all(rune_entry.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(temp.path().join("rune-entry/share/applications")).unwrap();
+        std::fs::write(&rune_entry, b"").unwrap();
+        std::fs::write(
+            temp.path()
+                .join("rune-entry/share/applications/ai.opencode.desktop.desktop"),
+            format!("[Desktop Entry]\nExec={} %u\n", rune_entry.display()),
+        )
+        .unwrap();
+        assert!(is_linux_desktop_gui_binary(&rune_entry));
+
+        // Legacy Electron layout with resources/app.asar
+        let legacy = temp.path().join("opt/OpenCode/ai.opencode");
+        std::fs::create_dir_all(temp.path().join("opt/OpenCode/resources")).unwrap();
+        std::fs::write(&legacy, b"").unwrap();
+        std::fs::write(temp.path().join("opt/OpenCode/resources/app.asar"), b"").unwrap();
+        assert!(is_linux_desktop_gui_binary(&legacy));
+
+        // VS Code IDE layout with product.json is rejected
+        let ide = temp.path().join("opt/IDE/opencode");
+        std::fs::create_dir_all(temp.path().join("opt/IDE/resources/app")).unwrap();
+        std::fs::write(&ide, b"").unwrap();
+        std::fs::write(temp.path().join("opt/IDE/resources/app.asar"), b"").unwrap();
+        std::fs::write(temp.path().join("opt/IDE/resources/app/product.json"), "{}").unwrap();
+        assert!(!is_linux_desktop_gui_binary(&ide));
+    }
+
+    #[test]
+    fn linux_standalone_cli_next_to_desktop_in_the_same_prefix_is_not_the_gui() {
+        let temp = tempfile::tempdir().unwrap();
+        let write = |path: &str, content: &str| {
+            let path = temp.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, content).unwrap();
+            path
+        };
+
+        // Arch `opencode` + AUR `opencode-desktop-bin`: the shell is renamed
+        let cli = write("arch/bin/opencode", "");
+        let gui = write("arch/bin/opencode-desktop", "");
+        write("arch/share/opencode/opencode-cli", "");
+        write("arch/share/opencode/opencode-cli.version", "2.6.7\n");
+        write("arch/share/opencode/apparmor-profile", "");
+        let entry = write(
+            "arch/share/applications/ai.opencode.desktop.desktop",
+            "[Desktop Entry]\nExec=opencode-desktop %u\n",
+        );
+        assert!(!is_linux_desktop_gui_binary(&cli));
+        assert!(is_linux_desktop_gui_binary(&gui));
+        let candidates = [cli.clone(), gui.clone()];
+        let expected = Some((gui, Some("2.6.7".to_string())));
+        assert_eq!(detect_linux_desktop(&candidates, &[], &[]), expected);
+        // The renamed shell is enough to tell them apart without the entry
+        std::fs::remove_file(&entry).unwrap();
+        assert!(!is_linux_desktop_gui_binary(&cli));
+        assert_eq!(detect_linux_desktop(&candidates, &[], &[]), expected);
+        // Desktop alone is still found after the CLI is uninstalled
+        std::fs::remove_file(&cli).unwrap();
+        assert_eq!(detect_linux_desktop(&candidates, &[], &[]), expected);
+
+        // Electron deb (<= 2.5.1) + `npm -g` with the /usr prefix
+        let cli = write("electron/usr/bin/opencode", "");
+        let gui = write("electron/opt/OpenCode/ai.opencode", "");
+        write("electron/opt/OpenCode/resources/app.asar", "");
+        write(
+            "electron/usr/share/applications/ai.opencode.desktop.desktop",
+            &format!("[Desktop Entry]\nExec={} %U\n", gui.display()),
+        );
+        assert!(!is_linux_desktop_gui_binary(&cli));
+        assert_eq!(
+            detect_linux_desktop(&[cli], std::slice::from_ref(&gui), &[]),
+            Some((gui, None))
+        );
+
+        // AppImage registered in ~/.local/share + CLI in ~/.local/bin
+        let cli = write("home/.local/bin/opencode", "");
+        let appimage = write("home/Apps/OpenCode.AppImage", "");
+        let entry = write(
+            "home/.local/share/applications/ai.opencode.desktop.desktop",
+            &format!("[Desktop Entry]\nExec=\"{}\" %u\n", appimage.display()),
+        );
+        assert!(!is_linux_desktop_gui_binary(&cli));
+        assert_eq!(
+            detect_linux_desktop(
+                std::slice::from_ref(&cli),
+                &[],
+                std::slice::from_ref(&entry)
+            ),
+            Some((appimage.clone(), None))
+        );
+
+        // The same entry rewritten by an AppImage manager
+        std::fs::write(
+            &entry,
+            format!(
+                "[Desktop Entry]\nExec=env DESKTOPINTEGRATION=1 {} %u\n",
+                appimage.display()
+            ),
+        )
+        .unwrap();
+        assert!(!is_linux_desktop_gui_binary(&cli));
+        assert_eq!(
+            detect_linux_desktop(&[cli], &[], &[entry]),
+            Some((appimage, None))
+        );
+
+        // An Exec that hides the program: fall back to the bundled files
+        let gui = write("wrapped/bin/opencode", "");
+        write("wrapped/share/opencode/opencode-cli", "");
+        write(
+            "wrapped/share/applications/ai.opencode.desktop.desktop",
+            "[Desktop Entry]\nExec=sh -c opencode\n",
+        );
+        assert!(is_linux_desktop_gui_binary(&gui));
+    }
+
+    #[test]
+    fn detect_linux_desktop_reads_rune_legacy_and_appimage_entries() {
+        let temp = tempfile::tempdir().unwrap();
+
+        // Rune layout with opencode-cli.version
+        let rune_bin = temp.path().join("rune/bin/opencode");
+        std::fs::create_dir_all(rune_bin.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(temp.path().join("rune/share/opencode")).unwrap();
+        std::fs::write(&rune_bin, b"").unwrap();
+        std::fs::write(temp.path().join("rune/share/opencode/opencode-cli"), b"").unwrap();
+        std::fs::write(
+            temp.path().join("rune/share/opencode/opencode-cli.version"),
+            "2.6.4\n",
+        )
+        .unwrap();
+        assert_eq!(
+            detect_linux_desktop(std::slice::from_ref(&rune_bin), &[], &[]),
+            Some((rune_bin, Some("2.6.4".to_string())))
+        );
+
+        // Legacy Electron layout with resources/app/package.json
+        let legacy_bin = temp.path().join("legacy/ai.opencode");
+        std::fs::create_dir_all(temp.path().join("legacy/resources/app")).unwrap();
+        std::fs::write(&legacy_bin, b"").unwrap();
+        std::fs::write(temp.path().join("legacy/resources/app.asar"), b"").unwrap();
+        std::fs::write(
+            temp.path().join("legacy/resources/app/package.json"),
+            r#"{"version":"2.5.1"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            detect_linux_desktop(&[], std::slice::from_ref(&legacy_bin), &[]),
+            Some((legacy_bin, Some("2.5.1".to_string())))
+        );
+
+        // Desktop entry pointing to an AppImage
+        let appimage = temp.path().join("Apps/OpenCode.AppImage");
+        std::fs::create_dir_all(appimage.parent().unwrap()).unwrap();
+        std::fs::write(&appimage, b"").unwrap();
+        let desktop_file = temp.path().join("ai.opencode.desktop.desktop");
+        std::fs::write(
+            &desktop_file,
+            format!(
+                "[Desktop Entry]\nName=OpenCode\nExec=\"{}\" %u\n",
+                appimage.display()
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            detect_linux_desktop(&[], &[], std::slice::from_ref(&desktop_file)),
+            Some((appimage, None))
+        );
+    }
+
+    #[test]
+    fn is_windows_opencode_desktop_exe_distinguishes_desktop_from_winget_cli() {
+        let temp = tempfile::tempdir().unwrap();
+
+        // v2.6 Rune GUI exe
+        let v26_dir = temp.path().join("ai.opencode.desktop");
+        let v26_exe = v26_dir.join("opencode-desktop.exe");
+        std::fs::create_dir_all(&v26_dir).unwrap();
+        std::fs::write(&v26_exe, b"").unwrap();
+        assert!(is_windows_opencode_desktop_exe(&v26_exe));
+
+        // Legacy Electron OpenCode.exe with resources/app.asar
+        let electron_dir = temp.path().join("@opencode-aidesktop");
+        let electron_exe = electron_dir.join("OpenCode.exe");
+        std::fs::create_dir_all(electron_dir.join("resources")).unwrap();
+        std::fs::write(&electron_exe, b"").unwrap();
+        std::fs::write(electron_dir.join("resources/app.asar"), b"").unwrap();
+        assert!(is_windows_opencode_desktop_exe(&electron_exe));
+
+        // Tauri OpenCode.exe with sidecar opencode-cli.exe
+        let tauri_dir = temp.path().join("tauri");
+        let tauri_exe = tauri_dir.join("OpenCode.exe");
+        std::fs::create_dir_all(&tauri_dir).unwrap();
+        std::fs::write(&tauri_exe, b"").unwrap();
+        std::fs::write(tauri_dir.join("opencode-cli.exe"), b"").unwrap();
+        assert!(is_windows_opencode_desktop_exe(&tauri_exe));
+
+        // Standalone Winget opencode.exe without Desktop markers must be rejected
+        let winget_dir = temp.path().join("winget");
+        let winget_exe = winget_dir.join("opencode.exe");
+        std::fs::create_dir_all(&winget_dir).unwrap();
+        std::fs::write(&winget_exe, b"").unwrap();
+        assert!(!is_windows_opencode_desktop_exe(&winget_exe));
     }
 }

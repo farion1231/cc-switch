@@ -29,13 +29,22 @@ interface ParsedVersion {
 function parseVersion(v: string): ParsedVersion | null {
   const m = v
     .trim()
-    .match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?/);
+    .match(
+      /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?/,
+    );
   if (!m) return null;
   return {
     core: [Number(m[1]), Number(m[2]), Number(m[3])],
     pre: m[4] ? m[4].split(".") : [],
     local: m[5] ?? null,
   };
+}
+
+/** Classify the release channel independently of build metadata or ordering. */
+export function isPrereleaseVersion(
+  version: string | null | undefined,
+): boolean {
+  return Boolean(version && parseVersion(version)?.pre.length);
 }
 
 /**

@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { TFunction } from "i18next";
-import type { WorkBuddyQuota } from "@/lib/api/auth";
-import { workbuddyCardLines } from "@/components/providers/workbuddyQuota";
-import { workbuddyQuotaState } from "@/components/settings/auth/AccountQuota";
+import type { CodebuddyQuota, WorkBuddyQuota } from "@/lib/api/auth";
+import {
+  hasPendingCreditExpiry,
+  workbuddyCardLines,
+} from "@/components/providers/workbuddyQuota";
+import {
+  codebuddyQuotaState,
+  workbuddyQuotaState,
+} from "@/components/settings/auth/AccountQuota";
 
 const t = ((key: string, options?: Record<string, unknown>) =>
   options && Object.keys(options).length
@@ -232,10 +238,175 @@ describe("workbuddyExpiryLine", () => {
     }
   });
 
-  it("adds an expiry row in the auth center", () => {
-    const state = workbuddyQuotaState(t, withExpiries(expiries), false, "en");
+  it("adds an expiry row in the auth center and drops it once expired", () => {
+    const state = workbuddyQuotaState(
+      t,
+      withExpiries(expiries),
+      false,
+      "en",
+      "left",
+      true,
+      now,
+    );
     expect(
       state?.kind === "rows" && state.rows.map((row) => row.label),
     ).toEqual(["体验版", "workbuddy.quota.expiry"]);
+
+    const atBoundary = workbuddyQuotaState(
+      t,
+      withExpiries(expiries),
+      false,
+      "en",
+      "left",
+      true,
+      now + 30 * DAY,
+    );
+    expect(
+      atBoundary?.kind === "rows" && atBoundary.rows.map((row) => row.label),
+    ).toEqual(["体验版"]);
+  });
+
+  it("propagates explicit now to codebuddyQuotaState expiry rows", () => {
+    const codebuddy = (
+      patch: Partial<CodebuddyQuota> = {},
+    ): CodebuddyQuota => ({
+      credentialStatus: "valid",
+      success: true,
+      planName: "Pro",
+      isPaid: true,
+      enterprise: false,
+      unlimited: false,
+      total: 2000,
+      remaining: 1500,
+      used: 500,
+      expiries,
+      error: null,
+      queriedAt: now,
+      ...patch,
+    });
+
+    const beforeExpiry = codebuddyQuotaState(
+      t,
+      codebuddy(),
+      false,
+      "en",
+      "left",
+      { planInLabel: false, now },
+    );
+    expect(
+      beforeExpiry?.kind === "rows" &&
+        beforeExpiry.rows.map((row) => [row.label, row.line.tone]),
+    ).toEqual([
+      ['authCenter.codebuddy.quota.credits:{"defaultValue":"积分"}', "normal"],
+      ["workbuddy.quota.expiry", "plain"],
+    ]);
+
+    const expiringSoon = codebuddyQuotaState(
+      t,
+      codebuddy({ expiries: [{ credits: 100, expiresAt: now + 2 * DAY }] }),
+      false,
+      "en",
+      "left",
+      { now },
+    );
+    expect(
+      expiringSoon?.kind === "rows" && expiringSoon.rows[1]?.line.tone,
+    ).toBe("warning");
+
+    const afterExpiry = codebuddyQuotaState(
+      t,
+      codebuddy(),
+      false,
+      "en",
+      "left",
+      { now: now + 30 * DAY },
+    );
+    expect(
+      afterExpiry?.kind === "rows" && afterExpiry.rows.map((row) => row.label),
+    ).toEqual(["Pro"]);
+
+    const unlimited = codebuddyQuotaState(
+      t,
+      codebuddy({ unlimited: true }),
+      false,
+      "en",
+      "left",
+      { now },
+    );
+    expect(
+      unlimited?.kind === "rows" && unlimited.rows.map((row) => row.label),
+    ).toEqual(["Pro"]);
+  });
+
+  it("detects pending timed credit expiries accurately", () => {
+    expect(hasPendingCreditExpiry(undefined, now)).toBe(false);
+    expect(hasPendingCreditExpiry(null, now)).toBe(false);
+    expect(hasPendingCreditExpiry([], now)).toBe(false);
+    expect(
+      hasPendingCreditExpiry([{ credits: 120, expiresAt: null }], now),
+    ).toBe(false);
+    expect(
+      hasPendingCreditExpiry([{ credits: 120, expiresAt: Number.NaN }], now),
+    ).toBe(false);
+    expect(hasPendingCreditExpiry([{ credits: 50, expiresAt: now }], now)).toBe(
+      false,
+    );
+    expect(
+      hasPendingCreditExpiry([{ credits: 50, expiresAt: now - DAY }], now),
+    ).toBe(false);
+    expect(hasPendingCreditExpiry(expiries, now)).toBe(true);
+    expect(hasPendingCreditExpiry(expiries, now + 30 * DAY)).toBe(false);
+  });
+
+  it("ignores non-finite and out-of-range expiry timestamps instead of throwing", () => {
+    expect(
+      hasPendingCreditExpiry([{ credits: 50, expiresAt: 1e16 }], now),
+    ).toBe(false);
+    const lines = workbuddyCardLines(
+      t,
+      withExpiries([
+        { credits: 50, expiresAt: Number.NaN },
+        { credits: 75, expiresAt: 1e16 },
+        { credits: 300, expiresAt: now + 18 * DAY },
+      ]),
+      "en",
+      "left",
+      now,
+    )!;
+    expect(lines.map((line) => line.key)).toEqual([
+      "workbuddy_credits",
+      "workbuddy_expiry",
+    ]);
+    expect(lines[1].text).toBe(
+      'workbuddy.quota.expiresOn:{"credits":"300","date":"Nov 30"}',
+    );
+  });
+
+  it("sorts unsorted credit expiries, merges non-adjacent same-day entries, and emits pure serializable data", () => {
+    const lines = workbuddyCardLines(
+      t,
+      withExpiries([
+        { credits: 120, expiresAt: null },
+        { credits: 500, expiresAt: now + 30 * DAY },
+        { credits: 200, expiresAt: now + 2 * DAY },
+        { credits: 100, expiresAt: now + 2 * DAY + 60_000 },
+      ]),
+      "en",
+      "left",
+      now,
+    )!;
+    expect(lines[1].key).toBe("workbuddy_expiry");
+    expect(lines[1].tone).toBe("warning");
+    expect(lines[1].text).toBe(
+      'workbuddy.quota.expiresOn:{"credits":"300","date":"Nov 14"}',
+    );
+    expect(
+      lines[1].breakdown?.items.map((item) => [item.key, item.value]),
+    ).toEqual([
+      ["Nov 14", "300"],
+      ["Dec 12", "500"],
+      ["no_expiry", "120"],
+    ]);
+    expect(JSON.parse(JSON.stringify(lines[1])).live).toEqual(lines[1].live);
   });
 });

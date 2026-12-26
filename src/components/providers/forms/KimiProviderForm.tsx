@@ -5,7 +5,6 @@ import { ChevronRight, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Form, FormLabel } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { HelpTip } from "@/components/ui/help-tip";
@@ -51,22 +50,39 @@ import {
   type KimiTomlError,
 } from "./helpers/kimiToml";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
+import { useFormIssues } from "./hooks";
+import {
+  NAME_FIELD,
+  type FormIssue,
+  apiKeyIssues,
+  modelIssues,
+  nameIssues,
+  providerKeyIssues,
+  urlIssues,
+} from "./helpers/formIssues";
 import {
   ApiKeySection,
   EndpointField,
   GptContextWindowHint,
   ModelDropdown,
   NativeConfigEditor,
+  OfficialAccountAddForm,
+  TokenLimitInput,
+  useOfficialAccountAddStep,
+  FieldError,
+  NoModels,
+  ProviderKeyField,
+  fieldErrorProps,
 } from "./shared";
 import {
   FetchedModelPicker,
   type FetchedModelSelection,
 } from "./FetchedModelPicker";
 import { fillKimiModel, metadataFilledAnything } from "./modelMetadataFill";
+import { positiveInteger } from "@/lib/modelMetadata";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import type { ProviderFormProps } from "./ProviderForm";
-import { usePresetStep } from "./presetStep";
 import { normalizeProviderKey } from "./helpers/providerKey";
 
 // 新加的行先用这个窗口占位（max_context_size 必填），选中模型后换成查到的值。
@@ -114,7 +130,6 @@ export function KimiProviderForm({
   submitLabel,
   showButtons = true,
   onSubmittingChange,
-  onSubmitReadyChange,
   onAccountLoginChange,
   onManageAuthAccounts,
 }: ProviderFormProps) {
@@ -137,20 +152,15 @@ export function KimiProviderForm({
   const [error, setError] = useState("");
   const { data: existing } = useProvidersQuery("kimi");
   const isEdit = Boolean(initialData);
-  const step = usePresetStep();
   const isAccountLogin = !isEdit && presetId === KIMI_ACCOUNT_PRESET_ID;
-  const showAccountLogin = isAccountLogin && (!step || step.step === "form");
-  useEffect(() => {
-    onAccountLoginChange?.(showAccountLogin);
-    return () => onAccountLoginChange?.(false);
-  }, [showAccountLogin, onAccountLoginChange]);
+  const { showOfficialAccountAdd: showAccountLogin } =
+    useOfficialAccountAddStep(isAccountLogin, onAccountLoginChange);
   const duplicate =
     !isEdit &&
     Object.prototype.hasOwnProperty.call(
       existing?.providers ?? {},
       providerKey,
     );
-  const keyValid = isEdit || /^[a-z0-9]+(-[a-z0-9]+)*$/.test(providerKey);
   const preset =
     presetId === "custom" ? undefined : kimiProviderPresets[Number(presetId)];
   const form = useForm<ProviderFormData>({
@@ -164,41 +174,21 @@ export function KimiProviderForm({
     },
   });
   const name = form.watch("name");
-  const modelsValid =
-    Object.entries(config.models).length > 0 &&
-    Object.entries(config.models).every(
-      ([key, model]) =>
-        key.trim() &&
-        model.model.trim() &&
-        Number.isInteger(model.max_context_size) &&
-        model.max_context_size > 0,
-    );
-  const ready = Boolean(
-    !isAccountLogin &&
-      !textError &&
-      name.trim() &&
-      keyValid &&
-      !duplicate &&
-      ((isEdit && !config.provider.base_url) ||
-        /^https?:\/\//.test(config.provider.base_url ?? "")) &&
-      (config.provider.api_key?.trim() ||
-        config.provider.oauth?.key ||
-        config.provider.api_key_env ||
-        Object.entries(config.provider.env ?? {}).some(
-          ([key, value]) =>
-            [
-              "KIMI_API_KEY",
-              "ANTHROPIC_API_KEY",
-              "OPENAI_API_KEY",
-              "GOOGLE_API_KEY",
-              "VERTEXAI_API_KEY",
-            ].includes(key) && value.trim(),
-        )) &&
-      modelsValid,
+  const hasApiKey = Boolean(
+    config.provider.api_key?.trim() ||
+      config.provider.oauth?.key ||
+      config.provider.api_key_env ||
+      Object.entries(config.provider.env ?? {}).some(
+        ([key, value]) =>
+          [
+            "KIMI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+            "GOOGLE_API_KEY",
+            "VERTEXAI_API_KEY",
+          ].includes(key) && value.trim(),
+      ),
   );
-  useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
   const configRef = useLatestRef(config);
   const update = (next: KimiProviderConfig, key = textKey) => {
     configRef.current = next;
@@ -224,6 +214,41 @@ export function KimiProviderForm({
       ? config.provider.oauth?.key?.replace(/^oauth\//, "")
       : undefined;
   const isOfficial = Boolean(officialSlot);
+  // 编辑框里的内容坏着时上面的字段是锁住的，先改好它（编辑框自己会显示错误）
+  const issues: FormIssue[] = textError
+    ? [{ field: "kimi-settings-config", message: "" }]
+    : [
+        ...(isEdit
+          ? []
+          : providerKeyIssues(t, "kimi-provider-key", {
+              value: providerKey,
+              valid: /^[a-z0-9]+(-[a-z0-9]+)*$/.test(providerKey),
+              duplicate,
+            })),
+        ...nameIssues(t, name),
+        ...apiKeyIssues(t, "kimi-api-key", hasApiKey),
+        ...(isEdit && config.provider.base_url === undefined
+          ? []
+          : urlIssues(t, "kimi-base-url", config.provider.base_url ?? "")),
+        ...modelIssues(
+          t,
+          "kimi-add-model",
+          Object.entries(config.models).map(([key, model]) => ({
+            field: `kimi-model-${key}`,
+            id: model.model,
+          })),
+          { allowDuplicates: true },
+        ),
+        ...Object.entries(config.models)
+          .filter(([, model]) => !(model.max_context_size > 0))
+          .map(([key]) => ({
+            field: `kimi-context-${key}`,
+            message: t("providerForm.validation.contextWindowRequired"),
+            reveal: () =>
+              setExpandedModels((current) => new Set(current).add(key)),
+          })),
+      ];
+  const { errorFor, blockSave } = useFormIssues(issues, presetId);
   const modelKeyPrefix = officialSlot || providerKey || "custom";
   const uniqueModelKey = (models: KimiProviderConfig["models"], id: string) => {
     let key = `${modelKeyPrefix}/${id}`;
@@ -436,29 +461,13 @@ export function KimiProviderForm({
   );
   if (isAccountLogin) {
     return (
-      <Form {...form}>
-        <form
-          id="provider-form"
-          className="space-y-6"
-          onSubmit={(event) => event.preventDefault()}
-        >
-          {presetSelector}
-          {showAccountLogin && (
-            <div className="space-y-3">
-              <p className="text-body text-fg-2">
-                {t("kimi.oauth.description")}
-              </p>
-              <Button
-                type="button"
-                variant="neutral"
-                onClick={() => onManageAuthAccounts?.("kimi_oauth")}
-              >
-                {t("kimi.oauth.manageAccounts")}
-              </Button>
-            </div>
-          )}
-        </form>
-      </Form>
+      <OfficialAccountAddForm
+        form={form}
+        presetSelector={presetSelector}
+        showPanel={showAccountLogin}
+        authProvider="kimi_oauth"
+        onManageAuthAccounts={onManageAuthAccounts}
+      />
     );
   }
   return (
@@ -467,7 +476,7 @@ export function KimiProviderForm({
         id="provider-form"
         className="space-y-6"
         onSubmit={form.handleSubmit(async (identity) => {
-          if (!ready || busy) return;
+          if (busy || blockSave()) return;
           setBusy(true);
           onSubmittingChange?.(true);
           setError("");
@@ -520,50 +529,40 @@ export function KimiProviderForm({
         >
           <BasicFormFields
             form={form}
+            nameError={errorFor(NAME_FIELD)}
             beforeNameSlot={
-              <div className="space-y-2">
-                <Label htmlFor="kimi-provider-key" className={REQUIRED_LABEL}>
-                  {t("opencode.providerKey")}
-                </Label>
-                <ImeSafeInput
-                  id="kimi-provider-key"
-                  value={providerKey}
-                  disabled={isEdit}
-                  normalize={normalizeProviderKey}
-                  onValueChange={(next) => {
-                    const rename = (key: string) =>
-                      key.startsWith(`${modelKeyPrefix}/`)
-                        ? `${next || "custom"}/${key.slice(modelKeyPrefix.length + 1)}`
-                        : key;
-                    const models = Object.fromEntries(
-                      Object.entries(config.models).map(([key, model]) => [
-                        rename(key),
-                        model,
-                      ]),
-                    );
-                    placeholderContextKeys.current = new Set(
-                      [...placeholderContextKeys.current].map(rename),
-                    );
-                    setExpandedModels(
-                      (current) => new Set([...current].map(rename)),
-                    );
-                    setProviderKey(next);
-                    update({ ...config, models }, next || "custom");
-                  }}
-                  placeholder={t("opencode.providerKeyPlaceholder")}
-                />
-                <p
-                  className={
-                    duplicate ? "text-xs text-destructive" : "text-xs text-fg-2"
-                  }
-                >
-                  {duplicate
-                    ? t("opencode.providerKeyDuplicate")
-                    : isEdit
-                      ? t("opencode.providerKeyLockedHint")
-                      : t("opencode.providerKeyHint")}
-                </p>
-              </div>
+              <ProviderKeyField
+                id="kimi-provider-key"
+                value={providerKey}
+                locked={isEdit}
+                normalize={normalizeProviderKey}
+                onChange={(next) => {
+                  const rename = (key: string) =>
+                    key.startsWith(`${modelKeyPrefix}/`)
+                      ? `${next || "custom"}/${key.slice(modelKeyPrefix.length + 1)}`
+                      : key;
+                  const models = Object.fromEntries(
+                    Object.entries(config.models).map(([key, model]) => [
+                      rename(key),
+                      model,
+                    ]),
+                  );
+                  placeholderContextKeys.current = new Set(
+                    [...placeholderContextKeys.current].map(rename),
+                  );
+                  setExpandedModels(
+                    (current) => new Set([...current].map(rename)),
+                  );
+                  setProviderKey(next);
+                  update({ ...config, models }, next || "custom");
+                }}
+                hint={
+                  isEdit
+                    ? t("opencode.providerKeyLockedHint")
+                    : t("opencode.providerKeyHint")
+                }
+                error={errorFor("kimi-provider-key")}
+              />
             }
           />
           {isOfficial ? (
@@ -606,12 +605,14 @@ export function KimiProviderForm({
                 isPartner={preset?.isPartner}
                 partnerPromotionKey={preset?.partnerPromotionKey}
                 required={!config.provider.oauth}
+                error={errorFor("kimi-api-key")}
               />
               <EndpointField
                 id="kimi-base-url"
                 label={t("opencode.baseUrl")}
                 value={config.provider.base_url ?? ""}
                 onChange={(base_url) => updateProvider({ base_url })}
+                error={errorFor("kimi-base-url")}
                 placeholder="https://api.example.com/v1"
               />
               <RequestHeadersEditor
@@ -625,7 +626,9 @@ export function KimiProviderForm({
           <div className="space-y-3 border-l border-border pl-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1">
-                <FormLabel>{t("opencode.models")}</FormLabel>
+                <FormLabel className={REQUIRED_LABEL}>
+                  {t("opencode.models")}
+                </FormLabel>
                 <HelpTip title={t("opencode.models")}>
                   {t("kimi.modelSelectionHint")}
                 </HelpTip>
@@ -642,6 +645,7 @@ export function KimiProviderForm({
                   metadataSource={{ baseUrl, presets: kimiPresetModelSources }}
                 />
                 <Button
+                  id="kimi-add-model"
                   type="button"
                   variant="outline"
                   size="sm"
@@ -672,7 +676,10 @@ export function KimiProviderForm({
               </div>
             </div>
             {Object.keys(config.models).length === 0 ? (
-              <p className="py-2 text-sm text-fg-2">{t("opencode.noModels")}</p>
+              <NoModels
+                addButton="kimi-add-model"
+                error={errorFor("kimi-add-model")}
+              />
             ) : (
               <div className="space-y-2">
                 <div className="mb-1 flex items-center gap-2 px-1 text-xs text-fg-2">
@@ -711,6 +718,11 @@ export function KimiProviderForm({
                           }
                           placeholder="model-id"
                           aria-label={t("opencode.modelId")}
+                          aria-required
+                          {...fieldErrorProps(
+                            `kimi-model-${key}`,
+                            errorFor(`kimi-model-${key}`),
+                          )}
                           className="min-w-0 flex-1"
                         />
                         {fetchedModels.length > 0 && (
@@ -758,6 +770,11 @@ export function KimiProviderForm({
                         </Button>
                       </HoverTip>
                     </div>
+                    <FieldError
+                      field={`kimi-model-${key}`}
+                      message={errorFor(`kimi-model-${key}`)}
+                      className="ml-11"
+                    />
                     {expandedModels.has(key) && (
                       <div className="ml-9 grid gap-3 border-l-2 border-muted pl-4 sm:grid-cols-2">
                         <div className="flex min-h-9 flex-wrap items-center gap-x-8 gap-y-2 sm:col-span-2">
@@ -810,21 +827,27 @@ export function KimiProviderForm({
                             htmlFor={`kimi-context-${key}`}
                             className={REQUIRED_LABEL}
                           >
-                            {t("kimi.contextSize")}
+                            {t("providerForm.tokenLimits.contextWindow")}
                           </Label>
-                          <Input
+                          {/* Kimi 的 max_context_size 必填：清空时框下提示，保存时跳到这里 */}
+                          <TokenLimitInput
+                            kind="context"
                             id={`kimi-context-${key}`}
-                            type="number"
-                            min={1}
-                            step={1}
-                            value={model.max_context_size}
-                            onChange={(e) => {
+                            required
+                            value={model.max_context_size || ""}
+                            onChange={(value) => {
                               placeholderContextKeys.current.delete(key);
                               updateModel(key, {
-                                max_context_size: Number(e.target.value),
+                                max_context_size: positiveInteger(value) ?? 0,
                               });
                             }}
-                            placeholder="262144"
+                            error={
+                              model.max_context_size > 0
+                                ? undefined
+                                : t(
+                                    "providerForm.validation.contextWindowRequired",
+                                  )
+                            }
                           />
                           <GptContextWindowHint
                             modelId={model.model}
@@ -881,7 +904,7 @@ export function KimiProviderForm({
             >
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={busy || !ready}>
+            <Button type="submit" disabled={busy}>
               {submitLabel}
             </Button>
           </div>

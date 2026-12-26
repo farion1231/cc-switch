@@ -3,7 +3,11 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { AppId } from "@/lib/api";
 import { useSubscriptionQuota } from "@/lib/query/subscription";
-import type { QuotaTier, SubscriptionQuota } from "@/types/subscription";
+import {
+  GEMINI_CLI_DISCONTINUED,
+  type QuotaTier,
+  type SubscriptionQuota,
+} from "@/types/subscription";
 import { QuotaBars, QuotaLines } from "@/components/quota/QuotaLines";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
 import {
@@ -11,7 +15,6 @@ import {
   creditsLine,
   failedLines,
   resetCreditsLine,
-  resetText,
   tierLine,
   type QuotaBreakdown,
   type QuotaDisplay,
@@ -35,6 +38,8 @@ interface SubscriptionQuotaViewProps {
    * 不传＝账号由 CC Switch 自管（Codex / xAI OAuth），没有 CLI 命令可跑，提示改为去授权中心重新登录
    */
   appIdForExpiredHint?: string;
+  /** 卡片上登录过期时改写的原因和悬停说明；不传写通用的「登录已过期」 */
+  expiredLogin?: { reason: string; detail: string };
   inline?: boolean;
   /** 按档写剩余还是已用；由外层按设置传入，这里不读设置（见 useQuotaDisplay） */
   display?: QuotaDisplay;
@@ -147,6 +152,16 @@ export function collapseInlineGroups(tiers: QuotaTier[]): QuotaTier[] {
 }
 
 /**
+ * 窗口档名仅靠离重置还有几天推断的服务（Grok 账单接口不返回周期总长，月额度剩 4–12 天会被归为 weekly_limit）；
+ * 在接口支持准确周期起止时间前，不为这类来源显示时间进度，避免给出错误的快慢判断。
+ */
+const INFERRED_WINDOW_TOOLS = new Set(["grokbuild", "xai_oauth"]);
+
+function isInferredWindowTool(tool: string | null | undefined): boolean {
+  return Boolean(tool && INFERRED_WINDOW_TOOLS.has(tool));
+}
+
+/**
  * 卡片按组合并过档位时（Antigravity），整列做成一个下拉逐档列出：
  * 「Gemini 5 小时  4h59m后重置  剩余 100%」。没合并时不需要（null）
  */
@@ -154,21 +169,27 @@ export function tierBreakdown(
   t: TFunction,
   tiers: QuotaTier[],
   display: QuotaDisplay = "left",
+  {
+    queriedAt,
+    paceDisabled = false,
+  }: { queriedAt?: number | null; paceDisabled?: boolean } = {},
 ): QuotaBreakdown | null {
   const known = tiers.filter((tier) => tier.name in TIER_I18N_KEYS);
   if (collapseInlineGroups(known).length === known.length) return null;
   return {
     title: t("quota.windows.title"),
     openLabel: t("quota.windows.showAll"),
+    queriedAt,
     items: known.map((tier) => {
       const label = tierLabel(t, tier.name);
-      const line = tierLine(t, tier, label, { display });
+      const line = tierLine(t, tier, label, { display, paceDisabled });
       return {
         key: tier.name,
         label,
-        hint: resetText(t, line) ?? undefined,
         value: line.value ?? line.text,
         tone: line.tone,
+        paceLine: line,
+        resetsAt: line.resetsAt,
       };
     }),
   };
@@ -197,7 +218,12 @@ export function tierLines(
   {
     inline = false,
     display = "left",
-  }: { inline?: boolean; display?: QuotaDisplay } = {},
+    paceDisabled = false,
+  }: {
+    inline?: boolean;
+    display?: QuotaDisplay;
+    paceDisabled?: boolean;
+  } = {},
 ): { label: string; line: QuotaLine }[] {
   const known = tiers
     .filter((tier) => tier.name in TIER_I18N_KEYS)
@@ -216,6 +242,7 @@ export function tierLines(
         short: compact ? label : group ? label : tierShortLabel(t, tier.name),
         display,
         compact,
+        paceDisabled,
       }),
     };
   });
@@ -235,7 +262,11 @@ export function quotaRows(
     display = "left",
   }: { inline?: boolean; display?: QuotaDisplay } = {},
 ): { label: string; line: QuotaLine }[] {
-  const rows = tierLines(t, quota.tiers || [], { inline, display });
+  const rows = tierLines(t, quota.tiers || [], {
+    inline,
+    display,
+    paceDisabled: isInferredWindowTool(quota.tool),
+  });
   // 一档都没有时额度整块不显示，重置次数、余额也不单独出来
   if (rows.length === 0) return rows;
   const balance = creditsLine(t, quota.creditsBalance, { locale });
@@ -261,11 +292,14 @@ export function quotaRows(
   ];
 }
 
-/** 额度查询失败的原因：登录过期 / 令牌待刷新写固定文案，其余写后端给的错误 */
+/** 额度查询失败的原因：Gemini CLI 停服 / 登录过期 / 令牌待刷新写固定文案，其余写后端给的错误 */
 export function quotaFailureReason(
   t: TFunction,
   quota: SubscriptionQuota,
 ): string {
+  if (quota.credentialMessage === GEMINI_CLI_DISCONTINUED) {
+    return t("quota.reason.geminiCliDiscontinued");
+  }
   if (quota.credentialStatus === "expired") {
     return t("quota.reason.loginExpired");
   }
@@ -322,6 +356,7 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
   loading,
   refetch,
   appIdForExpiredHint,
+  expiredLogin,
   inline = false,
   display = "left",
   emptyText,
@@ -346,8 +381,10 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
       quota.credentialStatus === "expired" ||
       quota.credentialStatus === "refresh_pending";
     const reason = quotaFailureReason(t, quota);
-    const lines = failedLines(t, reason);
     if (inline) {
+      const own =
+        quota.credentialStatus === "expired" ? expiredLogin : undefined;
+      const lines = failedLines(t, own?.reason ?? reason, own?.detail);
       return (
         <QuotaLines
           lines={lines}
@@ -417,7 +454,12 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
         queriedAt={quota.queriedAt}
         loading={loading}
         onRefresh={refetch}
-        breakdown={tierBreakdown(t, quota.tiers || [], display) ?? undefined}
+        breakdown={
+          tierBreakdown(t, quota.tiers || [], display, {
+            queriedAt: quota.queriedAt,
+            paceDisabled: isInferredWindowTool(quota.tool),
+          }) ?? undefined
+        }
       />
     );
   }
@@ -465,6 +507,7 @@ const SubscriptionQuotaFooter: React.FC<SubscriptionQuotaFooterProps> = ({
   isCurrent = false,
   autoQueryInterval = 5,
 }) => {
+  const { t } = useTranslation();
   const display = useQuotaDisplay();
   const {
     data: quota,
@@ -488,6 +531,15 @@ const SubscriptionQuotaFooter: React.FC<SubscriptionQuotaFooterProps> = ({
       idle={manualIdle}
       // expiredHint 里的 {tool} 是 CLI 命令名：Grok 的命令是 `grok` 而非 appId
       appIdForExpiredHint={appId === "grokbuild" ? "grok" : appId}
+      // 没绑账号的 Codex 官方卡读的是 Codex 自己的登录，在授权中心重新登录救不了它（#9120）
+      expiredLogin={
+        appId === "codex"
+          ? {
+              reason: t("quota.reason.codexLoginExpired"),
+              detail: t("quota.reason.codexLoginExpiredDetail"),
+            }
+          : undefined
+      }
       inline={inline}
       display={display}
     />

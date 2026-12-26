@@ -6,16 +6,23 @@ import {
   useState,
   type CSSProperties,
   type ReactElement,
+  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useRequestLogs } from "@/lib/query/usage";
 import { TablePagination } from "./TablePagination";
 import { HelpTip } from "@/components/ui/help-tip";
+import { HoverTip } from "@/components/ui/hover-tip";
+import { MetricHelpBody } from "./MetricHelpBody";
+import { PricingMark } from "./PricingMark";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import type { AppId } from "@/lib/api";
 import {
+  isAgyUsagePending,
   isUnpricedUsage,
   omitsCacheWrites,
+  pricingTiers,
+  providerMultiplier,
   type LogFilters,
   type RequestLog,
   type UsageRangeSelection,
@@ -342,16 +349,35 @@ export function RequestLogTable({
 
   // 带说明的列在表头挂「?」，其余只写列名
   const headerHelp: Partial<
-    Record<RequestLogColumnId, { title: string; body: string }>
+    Record<RequestLogColumnId, { title: string; body: ReactNode }>
   > = {
     hitRate: {
       title: t("usage.metrics.hitRateHelpTitle"),
       body: t("usage.metrics.hitRateHelp"),
     },
-    speed: { title: t("usage.speedHelpTitle"), body: t("usage.speedHelp") },
+    speed: {
+      title: t("usage.speedHelpTitle"),
+      body: (
+        <MetricHelpBody
+          summary={t("usage.speedHelp")}
+          routedLabel={t("usage.metricHelpRoutedLabel")}
+          routed={t("usage.speedHelpRouted")}
+          estimatedLabel={t("usage.metricHelpEstimatedLabel")}
+          estimated={t("usage.speedHelpEstimated")}
+        />
+      ),
+    },
     firstToken: {
       title: t("usage.firstTokenHelpTitle"),
-      body: t("usage.firstTokenHelp"),
+      body: (
+        <MetricHelpBody
+          summary={t("usage.firstTokenHelp")}
+          routedLabel={t("usage.metricHelpRoutedLabel")}
+          routed={t("usage.firstTokenHelpRouted")}
+          estimatedLabel={t("usage.metricHelpEstimatedLabel")}
+          estimated={t("usage.firstTokenHelpEstimated")}
+        />
+      ),
     },
   };
   const renderHeader = (id: RequestLogColumnId) => {
@@ -379,7 +405,7 @@ export function RequestLogTable({
     const providerLabel = getUsageProviderLabel(log.providerName, t);
     const provider = providerLabel.shortLabel;
     const exactTps = formatOutputTokensPerSecond(log);
-    // 会话日志导入的请求没有首字计时，速度是按日志时间戳估的，前面带 ≈
+    // 会话日志导入的请求，速度是按日志时间戳估的，前面带 ≈
     const estimatedTps =
       exactTps == null ? formatEstimatedTokensPerSecond(log) : null;
     const tps = exactTps ?? estimatedTps;
@@ -407,7 +433,24 @@ export function RequestLogTable({
             : estimatedTps != null
               ? t("usage.estimatedTimingTip", timing)
               : undefined;
-    const multiplier = parseFiniteNumber(log.costMultiplier);
+    const tiers = pricingTiers(log);
+    // 速度档的加价单独标出来，成本倍率只剩供应商自己的那部分
+    const multiplier = providerMultiplier(
+      parseFiniteNumber(log.costMultiplier),
+      tiers.speed?.rate,
+    );
+    const costUsd = unpriced ? undefined : usdHint(log.totalCostUsd);
+    // 费用为什么和标价不一样：悬停时逐行列出
+    const costNotes = [
+      tiers.speed &&
+        `${t(`usage.${tiers.speed.kind}Mode`)} ×${tiers.speed.rate}`,
+      tiers.longContext &&
+        `${t("usage.longContext")}: ${t("usage.longContextRate")}`,
+      tiers.period && t(`usage.${tiers.period}Price`),
+      multiplier != null &&
+        multiplier !== 1 &&
+        `${t("usage.costMultiplier")} ×${multiplier.toFixed(2)}`,
+    ].filter((note): note is string => Boolean(note));
     const modelTitle =
       log.requestModel && log.requestModel !== log.model
         ? `${log.requestModel} → ${log.model}`
@@ -475,7 +518,46 @@ export function RequestLogTable({
       ),
       model: (
         <td className={cn(usageTable.td, usageTable.mono)}>
-          <span title={modelTitle}>{log.model}</span>
+          <HoverTip
+            content={
+              log.reasoningEffort || tiers.speed ? (
+                <>
+                  <div>{modelTitle}</div>
+                  {tiers.speed && (
+                    <div>{t(`usage.${tiers.speed.kind}Mode`)}</div>
+                  )}
+                  {log.reasoningEffort && (
+                    <div>
+                      {t("usage.reasoningEffort")}: {log.reasoningEffort}
+                    </div>
+                  )}
+                </>
+              ) : undefined
+            }
+            side="right"
+            disableHoverableContent
+          >
+            <span
+              className="inline-flex items-center gap-1"
+              title={
+                log.reasoningEffort || tiers.speed ? undefined : modelTitle
+              }
+            >
+              {log.model}
+              {tiers.speed && <PricingMark kind={tiers.speed.kind} />}
+            </span>
+          </HoverTip>
+        </td>
+      ),
+      // 「—」是来源没记录，不代表思考已关闭（关闭时记的是 none / off）
+      reasoningEffort: (
+        <td
+          className={cn(
+            usageTable.td,
+            !log.reasoningEffort && usageTable.muted,
+          )}
+        >
+          {log.reasoningEffort || "—"}
         </td>
       ),
       freshInput: (
@@ -546,18 +628,29 @@ export function RequestLogTable({
             "font-medium",
             unpriced && "font-normal text-fg-3",
           )}
-          title={
-            [
-              unpriced ? undefined : usdHint(log.totalCostUsd),
-              multiplier != null && multiplier !== 1
-                ? `${t("usage.costMultiplier")} ×${multiplier.toFixed(2)}`
-                : undefined,
-            ]
-              .filter(Boolean)
-              .join(" · ") || undefined
-          }
         >
-          {unpriced ? t("usage.unpriced") : money(log.totalCostUsd, 4)}
+          <HoverTip
+            content={
+              costNotes.length > 0 ? (
+                <>
+                  {[costUsd, ...costNotes].filter(Boolean).map((line) => (
+                    <div key={line}>{line}</div>
+                  ))}
+                </>
+              ) : undefined
+            }
+            side="right"
+            disableHoverableContent
+          >
+            <span
+              className="inline-flex items-center gap-1"
+              title={costNotes.length > 0 ? undefined : costUsd}
+            >
+              {unpriced ? t("usage.unpriced") : money(log.totalCostUsd, 4)}
+              {tiers.longContext && <PricingMark kind="longContext" />}
+              {tiers.period && <PricingMark kind={tiers.period} />}
+            </span>
+          </HoverTip>
         </td>
       ),
       speed: (
@@ -612,6 +705,25 @@ export function RequestLogTable({
         </td>
       ),
     };
+
+    if (isAgyUsagePending(log)) {
+      const unknown = t("common.unknown");
+      const muted = cn(usageTable.td, usageTable.muted);
+      cells.cost = <td className={muted}>{unknown}</td>;
+      for (const id of [
+        "freshInput",
+        "output",
+        "cacheRead",
+        "cacheWrite",
+        "hitRate",
+      ] as const) {
+        cells[id] = (
+          <td className={muted} title={unknown}>
+            —
+          </td>
+        );
+      }
+    }
 
     return (
       <tr

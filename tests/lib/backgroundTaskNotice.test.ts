@@ -75,7 +75,10 @@ describe("notifyBackgroundTaskFailed", () => {
     saveModelsDevSyncConfig.mockResolvedValue(undefined);
 
     const { notifyBackgroundTaskFailed } = await load();
-    notifyBackgroundTaskFailed("modelsDevSync", "offline");
+    notifyBackgroundTaskFailed("modelsDevSync", "offline", {
+      source: "modelinfo.dev",
+    });
+    expect(lastOptions().description).toContain("modelinfo.dev");
     lastOptions().action.onClick();
 
     await vi.waitFor(() => expect(success).toHaveBeenCalled());

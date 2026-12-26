@@ -7,13 +7,12 @@ import { toast } from "@/lib/toast";
 import type { WorkBuddyCreditExpiry, WorkBuddyQuota } from "@/lib/api/auth";
 import { isManualIdle, useQuotaPolicy } from "@/lib/query/quotaPolicy";
 import {
-  countdownStr,
+  buildCreditExpiryLine,
+  buildCreditExpiryOrStaleLine,
   failedLines,
-  formatRelativeTime,
-  RESET_EXPIRING_SOON_MS,
-  shortDate,
+  formatCompactCredits,
+  hasPendingCreditExpiries,
   toneForLeft,
-  type QuotaBreakdownItem,
   type QuotaDisplay,
   type QuotaLine,
 } from "@/components/quota/quotaRules";
@@ -72,16 +71,7 @@ export function useWorkBuddyAccountQuota(
 
 /** 积分数：一万以上用紧凑写法（「12.3万」「12.3K」） */
 export function formatCredits(value: number, locale: string): string {
-  try {
-    return new Intl.NumberFormat(
-      locale,
-      value >= 10_000
-        ? { notation: "compact", maximumFractionDigits: 1 }
-        : { maximumFractionDigits: value < 100 ? 2 : 0 },
-    ).format(value);
-  } catch {
-    return String(Math.round(value));
-  }
+  return formatCompactCredits(value, locale);
 }
 
 /** 没刷新成时补的一句说明（显示的是上次结果时） */
@@ -174,6 +164,14 @@ export function workbuddyCreditsLine(
   };
 }
 
+/** 是否有尚未到期的定时积分（有才需要定时刷新倒计时、警告态与过期过滤）。 */
+export function hasPendingCreditExpiry(
+  expiries: readonly WorkBuddyCreditExpiry[] | null | undefined,
+  now = Date.now(),
+): boolean {
+  return hasPendingCreditExpiries(expiries, now);
+}
+
 /** WorkBuddy 账号最早到期的积分，见 {@link creditExpiryLine}。 */
 export function workbuddyExpiryLine(
   t: TFunction,
@@ -194,6 +192,7 @@ export function workbuddyExpiryLine(
  * 积分最早哪天到期：「496 积分 11月30日到期」，三天内到期时标橙。按日期合并，不止一个日期时
  * 可以点开逐条看。没有会到期的积分（或这次没查到套餐明细）时为 null。缓存的结果里已经过了
  * 到期时间的那几笔不再算。WorkBuddy 和 CodeBuddy 共用同一套计费后端，到期明细形状一样。
+ * 附带纯数据 `live` 交由 QuotaLines / AccountQuotaColumn 按 useNow 实时重算。
  */
 export function creditExpiryLine(
   t: TFunction,
@@ -202,54 +201,18 @@ export function creditExpiryLine(
   lineKey: string,
   now = Date.now(),
 ): QuotaLine | null {
-  const groups: { key: string; at: number | null; credits: number }[] = [];
-  // 后端已按到期先后排好，不会过期的在最后
-  for (const { credits, expiresAt } of expiries ?? []) {
-    if (expiresAt !== null && expiresAt <= now) continue;
-    const key =
-      expiresAt === null
-        ? "no_expiry"
-        : shortDate(new Date(expiresAt).toISOString(), locale);
-    const last = groups[groups.length - 1];
-    if (last?.key === key) last.credits += credits;
-    else groups.push({ key, at: expiresAt, credits });
-  }
-  const first = groups[0];
-  if (!first || first.at === null) return null;
-
-  const soon = (at: number | null) =>
-    at !== null && at - now < RESET_EXPIRING_SOON_MS;
-  const credits = formatCredits(first.credits, locale);
-  const date = first.key;
-  const items: QuotaBreakdownItem[] = groups.map(({ key, at, credits }) => {
-    const countdown =
-      at === null ? null : countdownStr(new Date(at).toISOString(), now);
-    return {
-      key,
-      label: at === null ? t("workbuddy.quota.noExpiry") : key,
-      hint: countdown
-        ? t("workbuddy.quota.inTime", { time: countdown })
-        : undefined,
-      value: formatCredits(credits, locale),
-      tone: soon(at) ? "warning" : "plain",
-    };
-  });
+  const line = buildCreditExpiryLine(t, expiries, locale, lineKey, now);
+  if (!line) return null;
+  if (!hasPendingCreditExpiries(expiries, now)) return line;
   return {
-    key: lineKey,
-    left: Infinity,
-    tone: soon(first.at) ? "warning" : "plain",
-    emphasis: date,
-    text: t("workbuddy.quota.expiresOn", { credits, date }),
-    value: credits,
-    caption: t("workbuddy.quota.expiresOnShort", { date }),
-    breakdown:
-      groups.length > 1
-        ? {
-            title: t("workbuddy.quota.expiryTitle"),
-            openLabel: t("workbuddy.quota.expiryShowAll"),
-            items,
-          }
-        : undefined,
+    ...line,
+    live: {
+      kind: "credit_expiry",
+      expiryKey: lineKey,
+      expiries: expiries ?? [],
+      since: now,
+      locale,
+    },
   };
 }
 
@@ -269,19 +232,40 @@ export function workbuddyCardLines(
   const credits = workbuddyCreditsLine(t, quota, locale, display);
   if (credits) {
     const lines = [credits.line];
-    const expiry = workbuddyExpiryLine(t, quota, locale, now);
-    if (expiry && (expiry.tone === "warning" || !quota.unavailable)) {
-      lines.push(expiry);
-    } else if (quota.unavailable && quota.snapshot) {
-      lines.push({
-        key: "workbuddy_stale",
-        left: Infinity,
-        tone: "muted",
-        text: t("quota.updatedAt", {
-          time: formatRelativeTime(quota.snapshot.queriedAt, now, t),
-        }),
-        detail: workbuddyStaleNote(t, quota),
-      });
+    const expiries = quota.snapshot?.expiries ?? [];
+    const staleFallback =
+      quota.unavailable && quota.snapshot
+        ? {
+            key: "workbuddy_stale",
+            queriedAt: quota.snapshot.queriedAt,
+            detail: workbuddyStaleNote(t, quota),
+          }
+        : undefined;
+    const secondary = buildCreditExpiryOrStaleLine(t, {
+      expiries,
+      expiryKey: "workbuddy_expiry",
+      staleFallback,
+      locale,
+      now,
+    });
+    if (secondary) {
+      const needsLive =
+        Boolean(staleFallback) || hasPendingCreditExpiries(expiries, now);
+      lines.push(
+        needsLive
+          ? {
+              ...secondary,
+              live: {
+                kind: "credit_expiry",
+                expiryKey: "workbuddy_expiry",
+                expiries,
+                ...(staleFallback ? { staleFallback } : {}),
+                since: now,
+                locale,
+              },
+            }
+          : secondary,
+      );
     }
     return lines;
   }
