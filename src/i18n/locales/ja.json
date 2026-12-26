@@ -2397,7 +2397,6 @@
       "posterFooter": "CC Switch",
       "posterFooterRight": "{{year}}"
     },
-    "title": "利用統計",
     "subtitle": "AI モデルの利用状況とコスト統計を表示",
     "presetToday": "当日",
     "preset1d": "過去 24 時間",

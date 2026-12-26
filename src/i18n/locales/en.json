@@ -2397,7 +2397,6 @@
       "posterFooter": "CC Switch",
       "posterFooterRight": "{{year}}"
     },
-    "title": "Usage Statistics",
     "subtitle": "View AI model usage and cost statistics",
     "presetToday": "Today",
     "preset1d": "Last 24 hours",

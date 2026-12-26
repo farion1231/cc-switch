@@ -2329,7 +2329,6 @@
       "posterFooter": "CC Switch",
       "posterFooterRight": "{{year}}"
     },
-    "title": "Kullanım İstatistikleri",
     "subtitle": "Yapay zeka modeli kullanımını ve maliyet istatistiklerini görüntüleyin",
     "presetToday": "Bugün",
     "preset1d": "Son 24 saat",

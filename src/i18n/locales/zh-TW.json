@@ -2397,7 +2397,6 @@
       "posterFooter": "CC Switch",
       "posterFooterRight": "{{year}}"
     },
-    "title": "使用統計",
     "subtitle": "查看 AI 模型的使用情況和成本統計",
     "presetToday": "當天",
     "preset1d": "近 24 小時",

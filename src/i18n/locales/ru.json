@@ -2397,7 +2397,6 @@
       "posterFooter": "CC Switch",
       "posterFooterRight": "{{year}}"
     },
-    "title": "Статистика",
     "subtitle": "Просмотр статистики использования и стоимости моделей ИИ",
     "presetToday": "Сегодня",
     "preset1d": "Последние 24 часа",
