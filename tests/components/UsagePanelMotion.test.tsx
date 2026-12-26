@@ -7,7 +7,8 @@ import { PricingEditModal } from "@/components/usage/PricingEditModal";
 vi.mock("@/lib/query", () => ({
   useSettingsQuery: () => ({ data: { usageConfirmed: true } }),
 }));
-vi.mock("@/lib/query/usage", () => ({
+vi.mock("@/lib/query/usage", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/query/usage")>()),
   useUpdateModelPricing: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 vi.mock("@/components/JsonEditor", () => ({ default: () => <div /> }));
