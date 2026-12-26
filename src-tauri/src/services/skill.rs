@@ -399,10 +399,17 @@ const SKILL_BACKUP_RETAIN_COUNT: usize = 20;
 /// （#7475）；30_000 给这类仓库留出余量，同时仍远低于字节预算能物化的条目数。
 const MAX_ARCHIVE_ENTRIES: usize = 30_000;
 const MAX_ARCHIVE_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+
+/// `zip` 9 的 `enclosed_name()` 会折叠 `..`。先检查原始条目名，确保带穿越
+/// 路径的条目仍被跳过，而不是被悄悄重定位到目标目录内部。
+fn archive_entry_has_parent_dir(name: &str) -> bool {
+    name.split(['/', '\\']).any(|component| component == "..")
+}
+
 /// symlink 目标就是一条路径，几十字节就够；给到 4 KiB 是宽松上限。
-/// 必须有这个上限：zip 2.4.2 的 `make_reader` 不按声明的 uncompressed_size
-/// 截断读取，所以一个打了 symlink 标志、deflate 流却能膨胀到数 GB 的条目，
-/// 会被 `read_to_string` 整个读进内存。
+/// 必须有这个上限：归档内容由第三方控制，不能只依赖解压库按声明的
+/// uncompressed_size 截断；一个打了 symlink 标志、deflate 流却能膨胀到数 GB 的
+/// 条目，不应把 `read_to_string` 的内存占用完全交给库行为决定。
 const MAX_SYMLINK_TARGET_BYTES: u64 = 4 * 1024;
 /// 物化一个目录按一个目录块计费。空目录不写内容字节，但照样吃 inode 和磁盘块，
 /// 不计费就等于允许无限量地造目录。
