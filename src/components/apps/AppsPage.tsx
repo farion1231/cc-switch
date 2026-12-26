@@ -124,7 +124,7 @@ import {
   type ToolName,
 } from "./useToolManagement";
 
-// WorkBuddy 是桌面应用、自己负责更新，这里和 Claude Desktop 一样只管侧栏显示
+// WorkBuddy、ZCode 与 Claude Desktop 一样是桌面应用、自己负责更新，这里只管侧栏显示
 type Row =
   | { kind: "tool"; tool: ToolName }
   | { kind: "desktop" }
@@ -376,6 +376,15 @@ export function AppsPage() {
     queryFn: () => settingsApi.getDshDesktopStatus(),
     staleTime: 30_000,
   });
+  const {
+    data: opencodeDesktopStatus,
+    isPending: isOpencodeDesktopStatusPending,
+    refetch: refetchOpencodeDesktopStatus,
+  } = useQuery({
+    queryKey: ["opencode-desktop-status"],
+    queryFn: () => settingsApi.getOpencodeDesktopStatus(),
+    staleTime: 30_000,
+  });
 
   // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
   const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
@@ -551,7 +560,7 @@ export function AppsPage() {
     status,
     isPending,
   }: {
-    app: "agy" | "dsh";
+    app: "agy" | "dsh" | "opencode";
     title: string;
     helpKey: string;
     status: DesktopAppStatus | undefined;
@@ -629,6 +638,14 @@ export function AppsPage() {
     helpKey: "appsPage.dshDesktopHelp",
     status: dshDesktopStatus,
     isPending: isDshDesktopStatusPending,
+  });
+
+  const opencodeDesktopSubRow = renderCompanionDesktopSubRow({
+    app: "opencode",
+    title: "OpenCode Desktop",
+    helpKey: "appsPage.opencodeDesktopHelp",
+    status: opencodeDesktopStatus,
+    isPending: isOpencodeDesktopStatusPending,
   });
 
   // 没接入时：应用在本机写「未接入」，应用和配置文件都没找到写「未检测到」，免得被当成检测到了
@@ -760,7 +777,11 @@ export function AppsPage() {
               : row.tool === "dsh" &&
                   (section !== "installed" || dshDesktopStatus?.installed)
                 ? dshDesktopSubRow
-                : undefined
+                : row.tool === "opencode" &&
+                    (section !== "installed" ||
+                      opencodeDesktopStatus?.installed)
+                  ? opencodeDesktopSubRow
+                  : undefined
         }
       />
     );
@@ -822,6 +843,7 @@ export function AppsPage() {
                   refreshWorkBuddy(),
                   refetchAgyDesktopStatus(),
                   refetchDshDesktopStatus(),
+                  refetchOpencodeDesktopStatus(),
                 ])
               }
             >
@@ -1000,6 +1022,7 @@ export function AppsPage() {
               toolVersionByName: tools.toolVersionByName,
               overviews: tools.overviews,
               installReports: tools.installReports,
+              pendingToolVersionRequests: tools.pendingToolVersionRequests,
             });
             // 桌面版装在本机，说明不了 WSL 里装没装
             if (
@@ -1226,6 +1249,7 @@ function ToolRow({
   const desktop = info?.desktop_installation;
   const {
     detectedInstalls,
+    detectionError,
     checkIndependentUpdates,
     updates: installationUpdates,
   } = tools.installationsByTool[tool];
@@ -1339,8 +1363,9 @@ function ToolRow({
     Boolean(info?.installed_but_broken) && (!desktopManaged || tool === "dsh");
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
-  const installed = isToolPresent(info, report);
-  const canUninstall = !desktopManaged && installed;
+  const installed = isToolPresent(info, nativeReport);
+  const canUninstall =
+    !desktopManaged && installed && (!detectionError || installs.length > 0);
   // 安装报告只枚举本机路径，不能据此判断 WSL 中是否已安装。
   const hasLocalInstall =
     Boolean(defaultInstall || tools.overviews?.[tool]?.installs?.length) &&
@@ -1422,6 +1447,7 @@ function ToolRow({
     (busyAction !== "uninstall" ? busyAction : undefined) ??
     (isVersionLoading ||
     primaryBroken ||
+    detectionError ||
     desktopManaged ||
     (!info?.version && !desktop && !selectedCopy && hasLocalInstall)
       ? null
@@ -1661,6 +1687,10 @@ function ToolRow({
         </div>
       )}
     </div>
+  ) : detectionError ? (
+    <span className="text-caption text-warning-text">
+      {t("appsPage.detectionFailed")}
+    </span>
   ) : installed ? (
     <span className="text-caption text-fg-2">
       {t("appsPage.detectedInstalled")}
@@ -1751,12 +1781,10 @@ function ToolRow({
       </div>
     ) : null;
 
+  const probeError = detectionError || (!info?.version && info?.error);
   const errorLine =
-    !isVersionLoading &&
-    (!desktopManaged || broken) &&
-    !info?.version &&
-    info?.error ? (
-      <ToolErrorMessage message={info.error} />
+    !isVersionLoading && (!desktopManaged || broken) && probeError ? (
+      <ToolErrorMessage message={probeError} />
     ) : null;
 
   const loadingDetails = expanded && installationUpdates.isFetching;
@@ -1766,6 +1794,14 @@ function ToolRow({
       ? desktop.path
       : (primaryInstall?.path ?? desktop?.path);
   const otherInstalls = Math.max(0, rows.length - 1);
+  // 「全部升级」按副本计数，折叠起来的副本也算；这里写明其中几处可升级，数字才对得上
+  const otherUpdatable = checkIndependentUpdates
+    ? rows.filter(
+        ({ path }) =>
+          path !== shownPath &&
+          availableInstallationUpdate(detailsByPath.get(path)),
+      ).length
+    : 0;
   const selectionIssue =
     policy?.supported &&
     (!desktop || cliCopies.length > 0 || policy.selected_path) &&
@@ -1821,7 +1857,12 @@ function ToolRow({
           aria-controls={expanded ? installationPanelId : undefined}
           className="inline-flex shrink-0 items-center gap-0.5 font-medium text-warning-text hover:underline"
         >
-          {t("appsPage.otherInstalls", { count: otherInstalls })}
+          {otherUpdatable > 0
+            ? t("appsPage.otherInstallsUpdatable", {
+                count: otherInstalls,
+                updatable: otherUpdatable,
+              })
+            : t("appsPage.otherInstalls", { count: otherInstalls })}
           <ChevronDown
             className={cn(
               "h-3 w-3 transition-transform",
@@ -1840,6 +1881,10 @@ function ToolRow({
         </span>
       )}
     </>
+  ) : detectionError && !isVersionLoading ? (
+    <span className="text-caption text-fg-2">
+      {t("appsPage.detectionFailedHint")}
+    </span>
   ) : null;
 
   const installationGroups = [
@@ -2107,7 +2152,18 @@ function ToolRow({
       meta={rowMeta}
       version={version}
       action={
-        repairPlan && !actionButton ? (
+        detectionError && !isBusy && !isVersionLoading ? (
+          <HoverTip content={t("common.retry")}>
+            <Button
+              variant="neutral"
+              size="icon-compact"
+              onClick={() => void tools.retryToolDetection(tool)}
+              aria-label={t("common.retry")}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </Button>
+          </HoverTip>
+        ) : repairPlan && !actionButton ? (
           <Button
             size="compact"
             variant="neutral"

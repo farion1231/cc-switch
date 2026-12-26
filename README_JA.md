@@ -90,6 +90,11 @@ Claude Code / Codex / Gemini 公式チャンネルが最安で元価格の 38% /
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.layso.ai/?aff=ccswitch"><img src="assets/partners/logos/layso-banner.png" alt="LAYSO AI" width="150"></a></td>
+<td>LAYSO AI のご支援に感謝します！LAYSO AI は安定性とコストパフォーマンスに優れた AI API プロバイダーで、Claude Code、Codex、Gemini、DeepSeek、Kimi、GLM など 100 以上の主要 AI モデルに対応しています。GPT は最低 0.025 倍の倍率、中国系モデルは公式価格の 25% から利用でき、GPT のコンテキストに追加の 2 倍課金はありません。企業向け専用回線、スマートルーティング、請求書発行にも対応しています。CC Switch ユーザー向けの専用特典として、<a href="https://www.layso.ai/?aff=ccswitch">こちらのリンク</a>から登録した新規ユーザーは、初回チャージの支払い時にプロモコード <strong>"ccswitch"</strong> を入力すると 10% オフになります！</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
 <td>ModelGo のご支援に感謝します！ModelGo はワンストップの AI モデル統合プラットフォームです。1 つの API キーで Claude、GPT、Gemini、DeepSeek などの人気モデルに加え、画像・音声・動画モデルも利用できます。OpenAI と Anthropic のプロトコルに対応し、Claude Code、Codex、Cursor などのツールにシームレスに接続できます。サービス可用性は 99.99% で、24 時間年中無休のテクニカルサポートを提供します。料金は呼び出しごとに確認でき、可視化ダッシュボードや予算・利用上限の管理にも対応しています。🎁 <a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">こちらのリンク</a>から登録すると、最新の DeepSeek V4.1 Flash（1214 版）が 50% オフになり、初回チャージで最大 25 ドルのボーナスももらえます！</td>
 </tr>
@@ -97,11 +102,6 @@ Claude Code / Codex / Gemini 公式チャンネルが最安で元価格の 38% /
 <tr>
 <td width="180"><a href="https://www.openmodel.ai?ref=cc-switch"><img src="assets/partners/logos/openmodel-banner.jpg" alt="OpenModel" width="150"></a></td>
 <td>本プロジェクトのスポンサーである OpenModel に感謝いたします！OpenModel は Codex と Claude Code 向けにクライアント専用の割引を提供しており、対応モデルを Codex 経由で使うと最大 90% オフ、Claude Code 経由で使うと最大 60% オフになります。開発スタイルを変えることなく API コストを削減できます。OpenModel の API Key を設定するだけで、いつも通り Codex や Claude Code を使い続けられます。対応クライアントは自動で判別され、追加パラメータや手動でのルーティング設定なしに割引ルートが適用されます。さらに API Key ごとにフォールバック動作を設定でき、割引ルートが一時的に利用できない場合に標準価格で続行するか停止するかを選べます。CC Switch ユーザーは<a href="https://www.openmodel.ai?ref=cc-switch">こちらのリンク</a>から登録し、プロモコード <strong>"cc-switch"</strong> を使うと初回チャージが 10% オフになります！</td>
-</tr>
-
-<tr>
-<td width="180"><a href="https://grooroute.pro/sign-up?aff=qqm9"><img src="assets/partners/logos/grooroute-banner.jpg" alt="GrooRoute Pro" width="150"></a></td>
-<td>本プロジェクトのスポンサーである GrooRoute Pro に感謝いたします！GrooRoute Pro は信頼性が高くスムーズな AI API 中継サービスプラットフォームで、OpenAI、Claude、DeepSeek など多数の主要モデルに対応しています。海外サーバーで運用されており、料金倍率のプランを自由に選択でき、従量課金とサブスクリプションの 2 つの料金体系から柔軟に選べます。回線は安定しており応答も速く、さまざまな AI 機能をより手軽に利用できます。CC Switch ユーザー向けの特典として、<a href="https://grooroute.pro/sign-up?aff=qqm9">こちらのリンク</a>から登録すると 5 元分の無料お試しクレジットがもらえます！</td>
 </tr>
 
 <tr>
@@ -336,9 +336,9 @@ paru -S cc-switch-bin
 - **Skills**: サイドバーの「Skills」をクリック → 「スキルを発見」 → skills.sh を検索、または GitHub リポジトリを閲覧 → 対応ツールへワンクリックでインストール
 - **プロジェクト**: まず「設定 → 一般」で「プロジェクト切り替えを表示」をオンにします。そのうえで Claude Code、Claude Desktop、Codex のページで、上部のプロジェクトスイッチャーを開く → 「新規プロジェクト」で現在の設定を保存。以降はスイッチャーから選ぶだけで設定一式を切り替え
 - **セッション**: サイドバーの「セッション」をクリック → 会話履歴を閲覧・検索し、閲覧ページを開いたり、各ツールのセッションを再開したり
-- **アカウント**: サイドバーの「アカウント」をクリックし、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code のアカウントにログインすると、サブスクリプションをプロバイダとして使えます。Kimi Code は複数の公式アカウントを保存でき、それぞれ独立した認証情報とネイティブプロバイダを使用します。最初のログインには Kimi 標準の認証情報スロットを使用します。追加、再ログイン、ログアウトはここで管理します。ネイティブ設定に存在する Kimi 公式 OAuth ノードはプロバイダ画面で保護されます。ネイティブノードが削除された後は、保存済みプロファイルを削除できます。
+- **アカウント**: サイドバーの「アカウント」をクリックし、Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、DeepSeek Harness、Antigravity、WorkBuddy、CodeBuddy、Qoder のアカウントログインを管理し、サブスクリプションをプロバイダとして使えます。Kimi Code は複数の公式アカウントを保存でき、それぞれ独立した認証情報とネイティブプロバイダを使用します。最初のログインには Kimi 標準の認証情報スロットを使用します。追加、再ログイン、ログアウトはここで管理します。ネイティブ設定に存在する Kimi 公式 OAuth ノードはプロバイダ画面で保護されます。ネイティブノードが削除された後は、保存済みプロファイルを削除できます。
 
-> **補足**: 初回起動時、CC Switch は Claude Code、Codex、Gemini CLI、Grok Build の既存設定を `default` という名前のプロバイダとして自動でインポートし、これらのツールと Claude Desktop に公式プロバイダを追加します。既存の設定が失われることはありません。
+> **補足**: 初回起動時、CC Switch は Claude Code、Codex、Gemini CLI、Grok Build、Antigravity の既存設定を `default` という名前のプロバイダとして自動でインポートし、これらのツールと Claude Desktop に公式プロバイダを追加します。既存の設定が失われることはありません。
 
 各機能の詳しい使い方については、**[ユーザーマニュアル](docs/user-manual/ja/README.md)** をご覧ください。プロバイダ管理、MCP/プロンプト/Skills、ローカルルーティングとフェイルオーバーなど、すべての機能を網羅しています。
 
@@ -383,14 +383,14 @@ paru -S cc-switch-bin
 - **90 以上のプロバイダプリセット** — プリセットを選んでキーを入力するだけで追加。カスタム設定の作成も可能。追加パネルでは中国語名やドメインでも検索でき、同じプロバイダのプランや地域の違いは 1 行にまとめて表示
 - **主要フィールドだけを変更** — 切り替え時に置き換えるのはリクエスト先アドレス、キー、モデルなどの接続情報だけ。プラグイン、フック、MCP、自分で追加した設定やコメントはそのまま残ります。エディタの下部には切り替え後の設定ファイルの内容が表示され、CC Switch が設定ファイルを初めて書き換える前には元のファイルを自動でバックアップします
 - **プロジェクト** — Claude Code または Codex の現在のプロバイダ、MCP、Skills、プロンプトファイルを 1 つのプロジェクトとして保存（Claude Desktop はプロバイダのみ保存）。以降はページ上部のプロジェクトスイッチャーやトレイから設定一式をワンクリックで切り替え。別のプロジェクトに切り替えると、現在の状態は自動的に元のプロジェクトへ保存。プロジェクトスイッチャーはデフォルトで非表示のため、「設定 → 一般」で「プロジェクト切り替えを表示」をオンにしてください
-- **アカウント（Beta）** — サイドバーの「アカウント」で GitHub Copilot、ChatGPT、xAI（Grok）の複数アカウントにログインし、サブスクリプションをプロバイダとして Claude Code、Claude Desktop、Codex で利用（Codex の OpenAI Official 以外はすべてルーティングモードでの利用が必要）。公式クライアント以外でサブスクリプションを使用すると、ベンダーの利用規約に違反する可能性があります。リスクはご自身で判断してください
+- **アカウント（Beta）** — サイドバーの「アカウント」で Claude、GitHub Copilot、ChatGPT、xAI（Grok）、Kimi Code、Antigravity、WorkBuddy、CodeBuddy、Qoder の複数アカウント、および DeepSeek Harness の公式ログイン（単一アカウント）にログインし、サブスクリプションをプロバイダとして利用（Claude Code、Claude Desktop、Codex でクライアントをまたいで使う Copilot、Codex OAuth、xAI OAuth などのカードはルーティングモードでの利用が必要）。公式クライアント以外でサブスクリプションを使用すると、ベンダーの利用規約に違反する可能性があります。リスクはご自身で判断してください
 - **Claude Desktop でサードパーティを利用** — Anthropic 互換エンドポイントに直接接続可能。Claude 以外のモデルは「モデルマッピング」を選び、ローカルルーティング経由で Sonnet、Opus、Haiku などのティアをプロバイダの実際のモデルにマッピング
 - **ユニバーサルプロバイダ** — 1 つの設定を Claude Code、Codex、Gemini CLI に同期
 - ワンクリック切り替え、システムトレイからのクイック切り替え（切り替え型のツールはプロバイダを切り替え、共存型のツールはプロバイダを追加）、ドラッグ＆ドロップ並び替え、インポート/エクスポート
 
 ### ローカルルーティング & フェイルオーバー
 
-- **API 形式の変換** — ローカルルーティングが Anthropic Messages、OpenAI Chat Completions、OpenAI Responses、Gemini Native の間でリクエスト形式を変換。Claude Code と Claude Desktop は OpenAI 形式や Gemini 形式のプロバイダを、Codex と Grok Build は Chat Completions 形式や Anthropic Messages 形式のプロバイダを利用可能
+- **API 形式の変換** — ローカルルーティングが Anthropic Messages、OpenAI Chat Completions、OpenAI Responses、Gemini Native の間でリクエスト形式を変換。Claude Code と Claude Desktop は OpenAI 形式や Gemini 形式のプロバイダを、Codex と Grok Build は Chat Completions 形式、Anthropic Messages 形式、Gemini Native 形式のプロバイダを利用可能
 - **ツールごとに有効化** — Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、Antigravity はそれぞれ個別にルーティングモードに入れます。ページ上部の「ルーティング」タブで「ルーティングを開始」をクリックします。ルーティングモードでは、プロバイダの切り替えが以降のリクエストに即座に反映（切り替えでモデルが変わる場合、Codex、Gemini CLI、Grok Build は再起動が必要になることがあります。Claude Desktop と Antigravity のデスクトップ版は、再起動しないと新しいモデル一覧が表示されません）。CC Switch を終了するときは先に直接接続の設定を書き戻し、次回起動時に再接続します（Claude Desktop は例外です。起動時にしか設定を読まないため、ルーティングの設定はそのまま残ります。使用中は CC Switch を起動したままにしてください）
 - **自動フェイルオーバー** — ツールごとにフェイルオーバーキューを設定し（Claude Desktop を除く）、リクエストが失敗するとキューの順に次のプロバイダへ自動で切り替え。サーキットブレーカーとプロバイダのヘルスモニタリングと連携
 - **整流器** — 一部の上流と互換性のないリクエストを自動で修正（Thinking 署名、画像非対応時のフォールバックなど）
@@ -417,7 +417,7 @@ paru -S cc-switch-bin
 
 - **使用量ダッシュボード** — ローカルルーティングを使わなくても集計可能。デフォルトで各ツールのローカルセッション記録を自動スキャンし、プロバイダとモデルごとにリクエスト数、トークン、キャッシュヒット率、出力速度、費用を集計。トレンドチャート、年間ヒートマップ、リクエスト単位のログを提供
 - **クォータと残高** — プロバイダカードとトレイに、残量とリセットまでのカウントダウンを直接表示（例：「5時間 残り 94%」）。対象は公式サブスクリプションのクォータ（Claude、ChatGPT、Gemini、SuperGrok）、Coding Plan の 5 時間 / 週 / 月のクォータ（Kimi、Zhipu GLM、MiniMax、Volcengine Ark など）、アカウント残高（DeepSeek、OpenRouter、SiliconFlow など）。一部はプロバイダカードの「利用状況を設定」で事前に有効化が必要。その他のプロバイダではカスタム使用量スクリプトを作成可能。ChatGPT サブスクリプションでは、残りのリセット回数と Codex Credits の残高も表示
-- **カスタム価格設定** — モデルごとに単価を設定。models.dev からのインポートも可能
+- **カスタム価格設定** — モデルごとに単価を設定。models.dev または modelinfo.dev からのインポートも可能
 
 ### セッション管理 & ワークスペース
 
@@ -473,7 +473,7 @@ Claude Code は影響を受けず、集約モデルの変更はすぐに反映�
 <details>
 <summary><strong>プロバイダを切り替えると、プラグインやフックなどの設定も変わってしまいますか？</strong></summary>
 
-変わりません。Claude Code、Codex、Gemini CLI、Grok Build、Antigravity でプロバイダを切り替えるとき、CC Switch が置き換えるのは設定ファイルの**主要フィールド**だけです。対象はリクエスト先アドレス、キー、モデル名、API プロトコル（Codex は推論レベル、Gemini CLI は認証方式も含む）と、プロバイダに合わせて切り替わる一部の互換オプション（Claude Code の「Artifact ツールを無効化」やコンテキストウィンドウなど）です。プラグイン、フック、権限、MCP、自分で追加した環境変数、コメント、書式はそのまま残り、すべてのプロバイダに適用されます。
+変わりません。Claude Code、Codex、Gemini CLI、Grok Build、Antigravity でプロバイダを切り替えるとき、CC Switch が置き換えるのは設定ファイルの**主要フィールド**だけです。対象はリクエスト先アドレス、キー、モデル名、API プロトコル（Codex は推論レベル、Gemini CLI は認証方式も含む）と、プロバイダに合わせて切り替わる一部の互換オプション（Claude Code のコンテキストウィンドウなど）です。プラグイン、フック、権限、MCP、自分で追加した環境変数、コメント、書式はそのまま残り、すべてのプロバイダに適用されます。
 
 これらの共有設定は、ツール内で変更しても、設定ファイルを直接編集しても構いません。CC Switch で任意のプロバイダを編集して変更することもできます。エディタには「このプロバイダに切り替えた後の設定ファイルの内容」が表示され、保存すると主要フィールドはそのプロバイダに保存され、それ以外の変更は設定ファイルに書き込まれてすべてのプロバイダに適用されます。
 
@@ -526,7 +526,7 @@ Codex では、CC Switch 内の「ChatGPT でログイン」から複数の Chat
 
 使えますが、ルーティングを使う必要があります。プロバイダを編集する際に、「詳細オプション」の「上流フォーマット」でプロバイダに合った API 形式を選んでください。Chat Completions API のみを提供するサービス（多くのローカルモデルサービスがこれに当たります）は「OpenAI Chat Completions」、Responses API を提供するサービスは「OpenAI Responses API」、Gemini は「Gemini Native generateContent」を選びます。その後、Claude Code のページの「ルーティング」タブで「ルーティングを開始」をクリックしてください。形式の選択を誤ったり、ルーティングを開始していなかったりすると、通常は 404 または 405 エラーになります。
 
-逆に、Codex や Grok Build の「上流フォーマット」で「Anthropic Messages」を選ぶと、Claude 形式のプロバイダを使えます。この場合もルーティングが必要です。詳しくは [Claude Code で GPT を使う](docs/guides/claude-codex-routing-guide-ja.md) と [Codex で Claude を使う](docs/guides/codex-claude-routing-guide-ja.md) をご覧ください。
+逆に、Codex や Grok Build の「上流フォーマット」で「Chat Completions」「Anthropic Messages」「Gemini Native」を選ぶと、それぞれ対応する形式のプロバイダを使えます。この場合もルーティングが必要です。詳しくは [Claude Code で GPT を使う](docs/guides/claude-codex-routing-guide-ja.md) と [Codex で Claude を使う](docs/guides/codex-claude-routing-guide-ja.md) をご覧ください。
 
 </details>
 
@@ -547,7 +547,8 @@ Codex では、CC Switch 内の「ChatGPT でログイン」から複数の Chat
 - **バックアップ**: `backups/`（デフォルトでは 24 時間ごとに自動バックアップし、最新 10 件を保持。「設定 → データ → バックアップと復元」で変更可能。その下の「その他のバックアップ」には、それ以外のバックアップの場所とサイズが一覧表示され、種類ごとに削除できます）
 - **Skills**: `skills/`（設定で `~/.agents/skills` に変更可能）。デフォルトではシンボリックリンクで各ツールに同期し、失敗した場合はコピーに切り替え
 - **Skill バックアップ**: `skill-backups/`（スキルのアンインストールまたは更新の前に自動作成、最新 20 件を保持）
-- **OAuth ログイン認証情報**: `copilot_auth.json`、`codex_oauth_auth.json`、`xai_oauth_auth.json`
+- **OAuth・アカウント認証情報**: `copilot_auth.json`、`codex_oauth_auth.json`、`xai_oauth_auth.json`、`claude_accounts.json`、`agy_accounts.json`、`kimi_accounts.json`、`qoder_accounts.json`、`codebuddy_accounts.json`、`workbuddy_accounts.json`、および `claude-accounts/`
+- **セッション検索インデックス**: `session-index.db`（セッション管理のローカル全文検索インデックス）
 - **ログ**: `logs/cc-switch.log` と `crash.log`（問題を報告する際は添付してください）
 - **この端末の状態**: `live-state.json`（各ツールが現在、直接接続・ルーティング・集約のどれか、前回何を書き込んだか）、`codex-login-stash.json`（サードパーティのプロバイダに切り替えたときに退避した Codex の公式ログイン。公式プロバイダに戻すと復元されます）
 - **設定ファイルの原本**: `backups/live-first-write/`（CC Switch が各ツールの設定ファイルを初めて書き換える前の元のファイル）

@@ -17,6 +17,12 @@
 //!   `codebuddy-login-stash.json`，不解析，也不拿别的号覆盖它。
 //! - 写文件前拿 CodeBuddy / WorkBuddy 共用的目录锁，临时文件 → fsync → rename，写完删掉登出标记
 //!   再读回核对。
+//! - CodeBuddy 把上次用的站点缓存在 `<配置目录>/local_storage`，启动时先认缓存再认凭据，所以切号后
+//!   要删掉站点缓存（环境、产品、ab_test 三类），否则国内版和国际版互切后仍连旧站点。按账号隔离的
+//!   `cloud_product_config_cache*` 和其他条目不动。
+//! - 运行中的 CodeBuddy 发现换号后会把旧站点缓存写回来，跨站切换前必须先退出它；没退出的话，退出后
+//!   切到另一个账号再切回来就能恢复（界面上当前账号没有切换入口）。
+//! - 不碰 `settings.json` 里用户选的模型：切走再切回来恢复不了，也没有可靠的办法判断哪个站点有哪些模型。
 //! - 从 CC Switch 删账号只删自己的副本，永远不动 CodeBuddy 的文件（不替它登出）。
 //! - 不往 settings.json 的 env 写 `CODEBUDDY_API_KEY` / `CODEBUDDY_AUTH_TOKEN`。
 //! - 额度只用副本里的 accessToken 只读查询，不续期（见 [`quota`]）。
@@ -62,6 +68,22 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 /// 覆盖凭据目录（测试、调试用）。
 pub const AUTH_DIR_ENV: &str = "CC_SWITCH_CODEBUDDY_AUTH_DIR";
+
+const LOCAL_STORAGE_DIRNAME: &str = "local_storage";
+/// `md5("CodeBuddy-Environment-Cache")`
+const ENV_CACHE_FILENAME: &str = "entry_3bab4ce61838088127d444e4cc042d6d.info";
+/// `md5("CodeBuddy-Product-Cache")`
+const PRODUCT_CACHE_FILENAME: &str = "entry_604f48c944053e01d9546675443286c1.info";
+/// `md5("ab_test_snapshot")`
+const AB_TEST_SNAPSHOT_FILENAME: &str = "entry_4348632e75ae0692960c04ccaf0a17df.info";
+/// `md5("cloud_product_config_cache")`
+const CLOUD_PRODUCT_CONFIG_CACHE_FILENAME: &str = "entry_d43e96994f944cfb77961c2ea7d04605.info";
+/// `md5("cloud_product_config_cache_v2")`
+const CLOUD_PRODUCT_CONFIG_CACHE_V2_FILENAME: &str = "entry_21caf7919e993ca71d2c4f280574d575.info";
+/// CodeBuddy CLI `writeProductCache` writes `JSON.stringify(gzip_base64)` (`"H4sI..."`).
+const GZIP_JSON_STRING_PREFIX: &[u8] = b"\"H4sI";
+const MAX_PRODUCT_CACHE_FILE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_PRODUCT_CACHE_DECOMPRESSED_BYTES: usize = 8 * 1024 * 1024;
 
 /// CodeBuddy 凭据文件所在目录。可用 [`AUTH_DIR_ENV`] 覆盖。
 pub fn default_auth_dir() -> PathBuf {
@@ -267,6 +289,8 @@ enum LiveLogin {
 pub struct CodebuddyAccountManager {
     data_dir: PathBuf,
     auth_dir: PathBuf,
+    /// CodeBuddy 的配置目录；只有测试会指定，平时为 `None`，用到时再按设置现算
+    config_dir: Option<PathBuf>,
     /// 账号表；同时充当所有改动（含写凭据文件）的进程内互斥锁
     store: Mutex<StoreFile>,
     pending: Mutex<HashMap<String, PendingLogin>>,
@@ -290,23 +314,26 @@ pub(crate) fn account_ids_on_disk(data_dir: &Path) -> std::collections::HashSet<
 
 impl CodebuddyAccountManager {
     pub fn new(data_dir: PathBuf) -> Self {
-        Self::with_auth_dir(data_dir, default_auth_dir())
+        Self::with_dirs(data_dir, default_auth_dir(), None)
     }
 
-    pub fn with_auth_dir(data_dir: PathBuf, auth_dir: PathBuf) -> Self {
+    fn with_dirs(data_dir: PathBuf, auth_dir: PathBuf, config_dir: Option<PathBuf>) -> Self {
         let path = data_dir.join(STORE_FILENAME);
         let store = crate::config::load_json_or_set_aside(&path, "CodebuddyAccount");
         Self {
             data_dir,
             auth_dir,
+            config_dir,
             store: Mutex::new(store),
             pending: Mutex::new(HashMap::new()),
             quota_cache: Mutex::new(HashMap::new()),
         }
     }
 
-    pub fn auth_dir(&self) -> &Path {
-        &self.auth_dir
+    fn resolve_config_dir(&self) -> PathBuf {
+        self.config_dir
+            .clone()
+            .unwrap_or_else(crate::codebuddy_config::data_dir)
     }
 
     pub(crate) async fn list(&self) -> Vec<CodebuddyAccount> {
@@ -515,7 +542,7 @@ impl CodebuddyAccountManager {
             self.persist(&store)?;
         }
         if current.as_deref() == Some(account_id) {
-            return Ok(());
+            return clear_stale_site_caches(&self.resolve_config_dir());
         }
 
         let raw = store
@@ -541,6 +568,8 @@ impl CodebuddyAccountManager {
                 "The written sign-in did not verify; CodeBuddy may not have switched accounts.",
             ));
         }
+
+        clear_stale_site_caches(&self.resolve_config_dir())?;
         log::info!("[CodebuddyAccount] 已切换 CodeBuddy 登录");
         Ok(())
     }
@@ -835,6 +864,154 @@ fn summary(state: LiveState, identity: Option<&Identity>) -> CodebuddyLiveSummar
 
 fn account_key(uid: &str, domain: Option<&str>) -> String {
     format!("{uid}@{}", domain.unwrap_or_default())
+}
+
+fn is_md5_entry_filename(name: &str) -> bool {
+    let Some(hex) = name
+        .strip_prefix("entry_")
+        .and_then(|rest| rest.strip_suffix(".info"))
+    else {
+        return false;
+    };
+    hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn is_verified_product_cache_file(path: &Path) -> bool {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use flate2::read::GzDecoder;
+    use std::io::Read as _;
+
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > MAX_PRODUCT_CACHE_FILE_BYTES {
+        return false;
+    }
+    let Ok(raw_bytes) = std::fs::read(path) else {
+        return false;
+    };
+    if !raw_bytes.starts_with(GZIP_JSON_STRING_PREFIX) {
+        return false;
+    }
+    let Ok(encoded) = serde_json::from_slice::<String>(&raw_bytes) else {
+        return false;
+    };
+    let Ok(compressed) = STANDARD.decode(encoded.trim()) else {
+        return false;
+    };
+    let mut decoder = GzDecoder::new(compressed.as_slice());
+    let mut decompressed = Vec::new();
+    if decoder
+        .by_ref()
+        .take((MAX_PRODUCT_CACHE_DECOMPRESSED_BYTES + 1) as u64)
+        .read_to_end(&mut decompressed)
+        .is_err()
+        || decompressed.len() > MAX_PRODUCT_CACHE_DECOMPRESSED_BYTES
+    {
+        return false;
+    }
+    let Ok(Value::Object(obj)) = serde_json::from_slice::<Value>(&decompressed) else {
+        return false;
+    };
+    let has_endpoint = obj
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .is_some_and(|ep| ep.starts_with("https://") || ep.starts_with("http://"));
+    let has_auth = obj.get("authentication").is_some_and(Value::is_object);
+    let has_models = obj.get("models").is_some_and(Value::is_array);
+    let has_product_marker = obj.get("productName").is_some_and(Value::is_string)
+        || obj.get("officialEndpoints").is_some_and(Value::is_array)
+        || obj.contains_key("productConfigEnv")
+        || obj.get("productFeatures").is_some_and(Value::is_object);
+    has_endpoint && has_auth && has_models && has_product_marker
+}
+
+fn remove_cache_file(path: &Path) -> Result<bool, std::io::Error> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => {
+            log::warn!(
+                "[CodebuddyAccount] 清理缓存文件失败 ({}): {error}",
+                path.display()
+            );
+            Err(error)
+        }
+    }
+}
+
+/// 删掉 `local_storage` 里会让 CodeBuddy 停在旧站点的缓存。带版本号的产品缓存文件名是
+/// `md5("CodeBuddy-Product-Cache:<版本>")`，列不全，所以按内容认。
+fn clear_stale_site_caches(config_dir: &Path) -> Result<(), AppError> {
+    let dir = config_dir.join(LOCAL_STORAGE_DIRNAME);
+    if !dir.is_dir() {
+        return Ok(());
+    }
+
+    let mut removed = 0usize;
+    let mut failures: Vec<String> = Vec::new();
+    let direct_targets = [
+        ENV_CACHE_FILENAME,
+        PRODUCT_CACHE_FILENAME,
+        AB_TEST_SNAPSHOT_FILENAME,
+    ];
+    for name in direct_targets {
+        match remove_cache_file(&dir.join(name)) {
+            Ok(true) => removed += 1,
+            Ok(false) => {}
+            Err(error) => failures.push(format!("{name}: {error}")),
+        }
+    }
+
+    match std::fs::read_dir(&dir) {
+        Ok(entries) => {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if direct_targets.contains(&name)
+                    || name == CLOUD_PRODUCT_CONFIG_CACHE_FILENAME
+                    || name == CLOUD_PRODUCT_CONFIG_CACHE_V2_FILENAME
+                    || !is_md5_entry_filename(name)
+                {
+                    continue;
+                }
+                if is_verified_product_cache_file(&path) {
+                    match remove_cache_file(&path) {
+                        Ok(true) => removed += 1,
+                        Ok(false) => {}
+                        Err(error) => failures.push(format!("{name}: {error}")),
+                    }
+                }
+            }
+        }
+        Err(error) => {
+            log::warn!(
+                "[CodebuddyAccount] 读取 CodeBuddy local_storage 目录失败 ({}): {error}",
+                dir.display()
+            );
+            failures.push(format!("{LOCAL_STORAGE_DIRNAME}: {error}"));
+        }
+    }
+
+    if removed > 0 {
+        log::info!("[CodebuddyAccount] 已清理 {removed} 个旧站点缓存文件");
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        let detail = failures.join("; ");
+        Err(AppError::localized(
+            "codebuddy.account.cache_cleanup_failed",
+            format!(
+                "账号已切换，但没能清理 CodeBuddy 的站点缓存（{detail}）。请退出所有 CodeBuddy，切到另一个账号再切回来。"
+            ),
+            format!(
+                "The account was switched, but CodeBuddy's site caches could not be cleared ({detail}). Quit all running CodeBuddy instances, switch to another account, then switch back."
+            ),
+        ))
+    }
 }
 
 fn account_of(store: &StoreFile, id: &str) -> Result<CodebuddyAccount, AppError> {

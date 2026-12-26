@@ -38,6 +38,8 @@ interface SubscriptionQuotaViewProps {
    * 不传＝账号由 CC Switch 自管（Codex / xAI OAuth），没有 CLI 命令可跑，提示改为去授权中心重新登录
    */
   appIdForExpiredHint?: string;
+  /** 卡片上登录过期时改写的原因和悬停说明；不传写通用的「登录已过期」 */
+  expiredLogin?: { reason: string; detail: string };
   inline?: boolean;
   /** 按档写剩余还是已用；由外层按设置传入，这里不读设置（见 useQuotaDisplay） */
   display?: QuotaDisplay;
@@ -354,6 +356,7 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
   loading,
   refetch,
   appIdForExpiredHint,
+  expiredLogin,
   inline = false,
   display = "left",
   emptyText,
@@ -378,8 +381,10 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
       quota.credentialStatus === "expired" ||
       quota.credentialStatus === "refresh_pending";
     const reason = quotaFailureReason(t, quota);
-    const lines = failedLines(t, reason);
     if (inline) {
+      const own =
+        quota.credentialStatus === "expired" ? expiredLogin : undefined;
+      const lines = failedLines(t, own?.reason ?? reason, own?.detail);
       return (
         <QuotaLines
           lines={lines}
@@ -502,6 +507,7 @@ const SubscriptionQuotaFooter: React.FC<SubscriptionQuotaFooterProps> = ({
   isCurrent = false,
   autoQueryInterval = 5,
 }) => {
+  const { t } = useTranslation();
   const display = useQuotaDisplay();
   const {
     data: quota,
@@ -525,6 +531,15 @@ const SubscriptionQuotaFooter: React.FC<SubscriptionQuotaFooterProps> = ({
       idle={manualIdle}
       // expiredHint 里的 {tool} 是 CLI 命令名：Grok 的命令是 `grok` 而非 appId
       appIdForExpiredHint={appId === "grokbuild" ? "grok" : appId}
+      // 没绑账号的 Codex 官方卡读的是 Codex 自己的登录，在授权中心重新登录救不了它（#9120）
+      expiredLogin={
+        appId === "codex"
+          ? {
+              reason: t("quota.reason.codexLoginExpired"),
+              detail: t("quota.reason.codexLoginExpiredDetail"),
+            }
+          : undefined
+      }
       inline={inline}
       display={display}
     />

@@ -131,15 +131,7 @@ pub async fn test_proxy_url(url: String) -> Result<ProxyTestResult, String> {
 
     let start = Instant::now();
 
-    // 构建带代理的临时客户端
-    let proxy = reqwest::Proxy::all(&url).map_err(|e| format!("Invalid proxy URL: {e}"))?;
-
-    let client = reqwest::Client::builder()
-        .proxy(proxy)
-        .timeout(std::time::Duration::from_secs(10))
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("Failed to build client: {e}"))?;
+    let client = http_client::temporary_client_with_proxy(&url, Duration::from_secs(10))?;
 
     // 使用多个测试目标，提高兼容性
     // 优先使用 httpbin（专门用于 HTTP 测试），回退到其他公共端点
@@ -193,16 +185,6 @@ pub async fn test_proxy_url(url: String) -> Result<ProxyTestResult, String> {
         latency_ms: latency,
         error: Some(error_msg),
     })
-}
-
-/// 出站代理状态信息
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpstreamProxyStatus {
-    /// 是否启用代理
-    pub enabled: bool,
-    /// 代理 URL
-    pub proxy_url: Option<String>,
 }
 
 /// 检测到的代理信息
@@ -277,6 +259,18 @@ mod tests {
     use super::reload_global_proxy_from_db;
     use crate::database::Database;
     use crate::proxy::http_client::{apply_proxy, get_current_proxy_url, lock_proxy_env};
+
+    #[tokio::test]
+    async fn test_proxy_url_uses_shared_scheme_validation() {
+        let error = super::test_proxy_url("ftp://user:secret@127.0.0.1:7897".to_string())
+            .await
+            .expect_err("unsupported scheme should be rejected");
+        assert!(error.contains("Invalid proxy scheme"), "{error}");
+        assert!(
+            !error.contains("secret"),
+            "credentials should be masked: {error}"
+        );
+    }
 
     #[test]
     #[serial_test::serial]

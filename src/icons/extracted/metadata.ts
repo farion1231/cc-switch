@@ -821,6 +821,14 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["chatglm", "glm"],
     defaultColor: "#0F62FE",
   },
+  opendesign: {
+    name: "opendesign",
+    displayName: "OpenDesign",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["opendesign", "open design", "open-design", "nexu", "gateway"],
+    defaultColor: "currentColor",
+  },
   openkodo: {
     name: "openkodo",
     displayName: "OpenKodo",
@@ -988,6 +996,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     displayName: "StreamLake",
     category: "ai-provider",
     keywords: ["streamlake", "vanchin", "wanqing", "万擎", "快手", "kwai"],
+  },
+  deeprouter: {
+    name: "deeprouter",
+    displayName: "DeepRouter",
+    category: "ai-provider",
+    keywords: ["deeprouter", "deep router", "aggregator"],
+    shape: "tile",
   },
   fastaitoken: {
     name: "fastaitoken",
@@ -1215,6 +1230,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     shape: "tile",
     keywords: ["modelflare", "model flare", "aggregator", "gateway", "relay"],
     defaultColor: "currentColor",
+  },
+  layso: {
+    name: "layso",
+    displayName: "LAYSO AI",
+    category: "ai-provider",
+    shape: "tile",
+    keywords: ["layso", "laysoai", "layso ai", "aggregator", "gateway"],
   },
   modelgo: {
     name: "modelgo",

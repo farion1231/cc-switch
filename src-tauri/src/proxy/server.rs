@@ -4,7 +4,7 @@
 //!
 //! Uses a manual hyper HTTP/1.1 accept loop with `preserve_header_case(true)` so
 //! that the original header-name casing from the CLI client is captured in a
-//! `HeaderCaseMap` extension.  This map is later forwarded to the upstream via
+//! `hyper_client::OriginalHeaderCases` extension.  This map is later forwarded to the upstream via
 //! the hyper-based HTTP client, producing wire-level header casing identical to
 //! a direct (non-proxied) CLI request.
 
@@ -1993,5 +1993,334 @@ data: {\"type\":\"message_stop\"}\n\
 
         proxy.stop().await.expect("stop test proxy");
         mock_handle.abort();
+    }
+
+    fn parse_responses_sse_events(raw: &str) -> Vec<Value> {
+        raw.split("\n\n")
+            .filter_map(|b| {
+                let d: Vec<&str> = b.lines().filter_map(|l| l.strip_prefix("data: ")).collect();
+                let s = (!d.is_empty()).then(|| d.join("\n"))?;
+                (s.trim() != "[DONE]").then(|| serde_json::from_str(&s).unwrap())
+            })
+            .collect()
+    }
+
+    fn mock_gemini_turn_payload(
+        stream: bool,
+        id: &str,
+        thought: &str,
+        part: Value,
+        (prompt, cached, out, thoughts): (u64, u64, u64, u64),
+    ) -> (StatusCode, [(header::HeaderName, &'static str); 1], String) {
+        let usage = json!({
+            "promptTokenCount": prompt, "cachedContentTokenCount": cached,
+            "candidatesTokenCount": out, "thoughtsTokenCount": thoughts,
+            "totalTokenCount": prompt + out + thoughts
+        });
+        let tp = json!({ "thought": true, "text": thought });
+        if stream {
+            let f1 = json!({ "responseId": id, "modelVersion": "gemini-3-pro", "candidates": [{ "content": { "role": "model", "parts": [tp] } }] });
+            let f2 = json!({ "candidates": [{ "content": { "role": "model", "parts": [part] }, "finishReason": "STOP" }] });
+            let f3 = json!({ "candidates": [], "usageMetadata": usage });
+            let sse = format!("data: {f1}\n\ndata: {f2}\n\ndata: {f3}\n\n");
+            let ct = [(header::CONTENT_TYPE, "text/event-stream")];
+            return (StatusCode::OK, ct, sse);
+        }
+        let body = json!({
+            "responseId": id, "modelVersion": "gemini-3-pro", "usageMetadata": usage,
+            "candidates": [{ "content": { "role": "model", "parts": [tp, part] }, "finishReason": "STOP" }]
+        });
+        let ct = [(header::CONTENT_TYPE, "application/json")];
+        (StatusCode::OK, ct, body.to_string())
+    }
+
+    async fn handle_mock_gemini_turn(
+        req: axum::extract::Request,
+        captured: Arc<Mutex<Vec<Value>>>,
+        stream: bool,
+    ) -> (StatusCode, [(header::HeaderName, &'static str); 1], String) {
+        let explicit_ids = !stream;
+        let exp = match stream {
+            true => "/v1beta/models/gemini-3-pro:streamGenerateContent?alt=sse",
+            false => "/v1beta/models/gemini-3-pro:generateContent",
+        };
+        let (parts, bytes) = req.into_parts();
+        assert_eq!(parts.uri.path_and_query().map(|p| p.as_str()), Some(exp));
+        assert_eq!(
+            parts.headers["x-goog-api-key"],
+            "test-gemini-native-api-key"
+        );
+        assert!(!parts.headers.contains_key(header::AUTHORIZATION));
+
+        let raw = axum::body::to_bytes(bytes, 1 << 20).await.unwrap();
+        let body: Value = serde_json::from_slice(&raw).unwrap();
+        let decls = body["tools"][0]["functionDeclarations"].as_array().unwrap();
+        assert!(decls.len() <= 5, "unsearched deferred tools leaked");
+
+        let mut guard = captured.lock().await;
+        let turn = guard.len();
+        guard.push(body.clone());
+        drop(guard);
+
+        let call = |name: &str, args: Value, id: &str, sig: &str| {
+            let mut fc = json!({ "name": name, "args": args });
+            if explicit_ids {
+                fc["id"] = json!(id);
+            }
+            json!({ "functionCall": fc, "thoughtSignature": sig })
+        };
+        let (id, thought, part, usage) = match turn {
+            0 => {
+                let q = json!({ "query": "github", "limit": 5 });
+                let p = call("tool_search", q, "gem_c1", "sig-t1");
+                ("g1", "Searching MCP tools.", p, (12000, 0, 24, 18))
+            }
+            1 => {
+                let mut ns = decls.iter().filter_map(|d| d["name"].as_str());
+                let long = ns.find(|n| n.starts_with("mcp__enterprise"));
+                let name = long
+                    .filter(|_| explicit_ids)
+                    .unwrap_or("mcp__github__get_issue");
+                let args = json!({ "repo": "farion1231/cc-switch", "number": 10951 });
+                let p = call(name, args, "gem_c2", "sig-t2");
+                ("g2", "Calling GitHub MCP tool.", p, (12400, 11800, 28, 16))
+            }
+            _ => {
+                let txt = "Issue #10951 is resolved.";
+                let p = json!({ "text": txt, "thoughtSignature": "sig-t3" });
+                ("g3", "Summarizing #10951.", p, (12900, 12350, 32, 14))
+            }
+        };
+        mock_gemini_turn_payload(stream, id, thought, part, usage)
+    }
+
+    fn verify_gemini_multiturn_requests(reqs: &[Value], explicit_ids: bool, mcp_payload: &str) {
+        assert_eq!(reqs.len(), 3);
+        let (r1, r2, r3) = (&reqs[0], &reqs[1], &reqs[2]);
+        let d1 = r1["tools"][0]["functionDeclarations"].as_array().unwrap();
+        assert_eq!(d1.len(), 3);
+        for d in d1 {
+            assert!(!d["name"].as_str().unwrap().starts_with("mcp__"));
+        }
+
+        let d2 = r2["tools"][0]["functionDeclarations"].as_array().unwrap();
+        assert_eq!(d2.len(), 5);
+        for d in d2 {
+            let n = d["name"].as_str().unwrap();
+            assert!(n.len() <= 64 && !n.contains("unsearched_"), "bad decl: {n}");
+        }
+        let find_d = |p: &str| -> &Value {
+            let mut it = d2.iter();
+            it.find(|d| d["name"].as_str().unwrap().starts_with(p))
+                .unwrap()
+        };
+        let short_p = &find_d("mcp__github__get_issue")["parametersJsonSchema"];
+        assert_eq!(short_p["additionalProperties"], json!(false));
+        assert_eq!(short_p["required"], json!(["repo", "number"]));
+        let long_d = find_d("mcp__enterprise");
+        assert_eq!(long_d["parameters"]["type"], "object");
+        let long_name = long_d["name"].as_str();
+        let gem_mcp = long_name
+            .filter(|_| explicit_ids)
+            .unwrap_or("mcp__github__get_issue");
+
+        assert_eq!(r2["systemInstruction"], r1["systemInstruction"]);
+        assert_eq!(r2["contents"][0], r1["contents"][0]);
+        assert_eq!(r3["tools"], r2["tools"]);
+        assert_eq!(r3["systemInstruction"], r2["systemInstruction"]);
+        let c2 = r2["contents"].as_array().unwrap();
+        let c3 = r3["contents"].as_array().unwrap();
+        assert_eq!(c3[..3], c2[..3]);
+
+        let check_pair = |c: &[Value], idx: usize, name: &str, sig: &str, id: Option<&str>| {
+            let mut parts = c[idx]["parts"].as_array().unwrap().iter();
+            let fc = parts.find(|p| p.get("functionCall").is_some()).unwrap();
+            assert_eq!(fc["functionCall"]["name"], name);
+            assert_eq!(fc["thoughtSignature"], sig);
+            assert_eq!(fc["functionCall"].get("id").and_then(Value::as_str), id);
+            let fr = &c[idx + 1]["parts"][0]["functionResponse"];
+            assert_eq!(fr["name"], name);
+            assert_eq!(fr.get("id").and_then(Value::as_str), id);
+        };
+        let (id1, id2) = (
+            explicit_ids.then_some("gem_c1"),
+            explicit_ids.then_some("gem_c2"),
+        );
+        check_pair(c2, 1, "tool_search", "sig-t1", id1);
+        let t1_res = &c2[2]["parts"][0]["functionResponse"]["response"]["content"];
+        assert_eq!(t1_res.as_array().map(Vec::len), Some(2));
+        check_pair(c3, 3, gem_mcp, "sig-t2", id2);
+        let t2_res = &c3[4]["parts"][0]["functionResponse"]["response"]["content"];
+        assert_eq!(t2_res, mcp_payload);
+    }
+
+    async fn send_responses_turn(
+        client: &reqwest::Client,
+        url: &str,
+        stream: bool,
+        tools: &Value,
+        input: Vec<Value>,
+    ) -> (Vec<Value>, Value) {
+        let body = json!({ "model": "gemini-3-pro", "stream": stream, "instructions": "You are Codex.", "tools": tools, "input": input });
+        let mut req = client.post(url).json(&body);
+        req = req.header(header::AUTHORIZATION, "Bearer local-tok");
+        req = req.header("session_id", "019483b2-7c90-7e11-a245-9f8172635410");
+        let resp = req.send().await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        if !stream {
+            return (Vec::new(), resp.json().await.unwrap());
+        }
+        let events = parse_responses_sse_events(&resp.text().await.unwrap());
+        for (i, ev) in events.iter().enumerate() {
+            assert_eq!(ev["sequence_number"].as_u64(), Some(i as u64));
+        }
+        let mut it = events.iter();
+        let done = it.find(|e| e["type"] == "response.completed").unwrap()["response"].clone();
+        (events, done)
+    }
+
+    async fn run_codex_gemini_native_tool_search_three_turn_scenario(stream: bool) {
+        use crate::codex_config::{codex_single_model_catalog, CodexCatalogToolProfile};
+        use crate::proxy::providers::resolve_codex_catalog_tool_profile;
+        use crate::proxy::providers::transform_gemini::is_synthesized_tool_call_id;
+
+        let explicit_ids = !stream;
+        const LONG_NS: &str = "mcp__enterprise_github_connector_gateway";
+        const LONG_TOOL: &str = "fetch_issue_timeline_and_linked_pull_requests";
+
+        let fn_t = |n: &str, p: Value| json!({ "type": "function", "name": n, "parameters": p });
+        let ns_g = |ns: &str, t: Value| json!({ "type": "namespace", "name": ns, "tools": [t] });
+        let empty = json!({ "type": "object", "properties": {} });
+        let props = json!({ "repo": { "type": "string" }, "number": { "type": "integer" } });
+
+        let t_sh = fn_t("shell_command", empty.clone());
+        let t_pl = fn_t("update_plan", empty.clone());
+        let core_tools = json!([t_sh, t_pl, { "type": "tool_search" }]);
+        let strict_p = json!({ "type": "object", "properties": props, "required": ["repo", "number"], "additionalProperties": false });
+        let plain_p =
+            json!({ "type": "object", "properties": props, "required": ["repo", "number"] });
+        let deferred_mcp = [
+            ns_g("mcp__github", fn_t("get_issue", strict_p)),
+            ns_g(LONG_NS, fn_t(LONG_TOOL, plain_p)),
+            ns_g("mcp__slack", fn_t("unsearched_post_message", empty.clone())),
+            ns_g("mcp__linear", fn_t("unsearched_list_issues", empty)),
+        ];
+
+        let captured = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let c_ref = captured.clone();
+        let route = post(move |r| handle_mock_gemini_turn(r, c_ref.clone(), stream));
+        let mock_app = Router::new().route("/v1beta/models/*m", route);
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let mock_addr = listener.local_addr().unwrap();
+        let mock_handle =
+            tokio::spawn(async move { axum::serve(listener, mock_app).await.unwrap() });
+
+        let db = Arc::new(Database::memory().unwrap());
+        let cfg = json!({ "apiFormat": "gemini_native", "base_url": format!("http://{mock_addr}"), "auth": { "OPENAI_API_KEY": "test-gemini-native-api-key" } });
+        let provider = Provider::with_id("codex-gem".into(), "Codex Gemini".into(), cfg, None);
+        let profile = resolve_codex_catalog_tool_profile(&provider);
+        assert_eq!(profile, CodexCatalogToolProfile::GeminiNative);
+        let cat = codex_single_model_catalog("gemini-3-pro", "", profile).unwrap();
+        assert_eq!(cat["models"][0]["supports_search_tool"], json!(true));
+        db.save_provider(&AppType::Codex, &provider).unwrap();
+        db.set_current_provider(&AppType::Codex, &provider.id)
+            .unwrap();
+
+        let p_cfg = ProxyConfig {
+            listen_port: 0,
+            ..Default::default()
+        };
+        let proxy = ProxyServer::new(p_cfg, db, None);
+        let port = proxy.start().await.unwrap().port;
+        let url = format!("http://127.0.0.1:{port}/v1/responses");
+        let client = reqwest::Client::new();
+        let item_of = |r: &Value, ty: &str| -> Value {
+            let arr = r["output"].as_array().unwrap();
+            arr.iter().find(|i| i["type"] == ty).unwrap().clone()
+        };
+        let ev_delta = |evs: &[Value], ty: &str| -> String {
+            let ds = evs.iter().filter(|e| e["type"] == ty);
+            ds.filter_map(|e| e["delta"].as_str()).collect()
+        };
+        let cached = |r: &Value| r["usage"]["input_tokens_details"]["cached_tokens"].as_u64();
+        let rs_ty = "response.reasoning_summary_text.delta";
+        let txt_ty = "response.output_text.delta";
+        let arg_ty = "response.function_call_arguments.delta";
+
+        // Turn 1 (Search): withhold deferred MCP tools; advertise tool_search.
+        let user_msg = json!({ "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "Check #10951 via GitHub MCP." }] });
+        let t1_in = vec![user_msg.clone()];
+        let (t1_ev, t1_resp) = send_responses_turn(&client, &url, stream, &core_tools, t1_in).await;
+        if stream {
+            assert_eq!(ev_delta(&t1_ev, rs_ty), "Searching MCP tools.");
+            assert_eq!(ev_delta(&t1_ev, txt_ty), "");
+        }
+        let t1_rs = item_of(&t1_resp, "reasoning");
+        let sc = item_of(&t1_resp, "tool_search_call");
+        assert_eq!(sc["execution"], "client");
+        assert_eq!(sc["arguments"], json!({ "query": "github", "limit": 5 }));
+        let search_id = sc["call_id"].as_str().unwrap().to_string();
+        assert_eq!(is_synthesized_tool_call_id(&search_id), !explicit_ids);
+
+        // Turn 2 (Load & Call): load matching GitHub MCP namespaces; slack/linear stay deferred.
+        let q = sc["arguments"]["query"].as_str().unwrap();
+        let mcp_it = deferred_mcp.iter().cloned();
+        let found: Vec<_> = mcp_it
+            .filter(|ns| ns["name"].as_str().unwrap().contains(q))
+            .collect();
+        assert_eq!(found.len(), 2);
+        let s_out = json!({ "type": "tool_search_output", "call_id": search_id, "status": "completed", "execution": "client", "tools": found });
+        let t2_in = vec![user_msg.clone(), t1_rs.clone(), sc.clone(), s_out.clone()];
+        let (t2_ev, t2_resp) = send_responses_turn(&client, &url, stream, &core_tools, t2_in).await;
+        assert_eq!(cached(&t2_resp), Some(11800));
+        let (exp_ns, exp_tool) = match explicit_ids {
+            true => (LONG_NS, LONG_TOOL),
+            false => ("mcp__github", "get_issue"),
+        };
+        if stream {
+            assert_eq!(ev_delta(&t2_ev, rs_ty), "Calling GitHub MCP tool.");
+            assert!(ev_delta(&t2_ev, arg_ty).contains("10951"));
+            let has_done = t2_ev.iter().any(|e| {
+                e["type"] == "response.output_item.done"
+                    && e["item"]["namespace"] == exp_ns
+                    && e["item"]["name"] == exp_tool
+            });
+            assert!(has_done);
+        }
+        let t2_rs = item_of(&t2_resp, "reasoning");
+        let mc = item_of(&t2_resp, "function_call");
+        assert_eq!(mc["namespace"], exp_ns);
+        assert_eq!(mc["name"], exp_tool);
+        let mcp_args: Value = serde_json::from_str(mc["arguments"].as_str().unwrap()).unwrap();
+        let exp_args = json!({ "repo": "farion1231/cc-switch", "number": 10951 });
+        assert_eq!(mcp_args, exp_args);
+        let mcp_id = mc["call_id"].as_str().unwrap().to_string();
+        assert_ne!(mcp_id, search_id);
+        assert_eq!(is_synthesized_tool_call_id(&mcp_id), !explicit_ids);
+
+        // Turn 3 (Invoke Result -> Final Reply): pair functionResponse and return final answer.
+        let mcp_res = r#"{"number":10951,"state":"closed"}"#;
+        let m_out = json!({ "type": "function_call_output", "call_id": mcp_id, "output": mcp_res });
+        let t3_in = vec![user_msg, t1_rs, sc, s_out, t2_rs, mc, m_out];
+        let (t3_ev, t3_resp) = send_responses_turn(&client, &url, stream, &core_tools, t3_in).await;
+        assert_eq!(cached(&t3_resp), Some(12350));
+        let (msg, final_txt) = (item_of(&t3_resp, "message"), "Issue #10951 is resolved.");
+        assert_eq!(msg["content"][0]["text"], final_txt);
+        if stream {
+            assert_eq!(ev_delta(&t3_ev, txt_ty), final_txt);
+        }
+
+        verify_gemini_multiturn_requests(&captured.lock().await, explicit_ids, mcp_res);
+        proxy.stop().await.unwrap();
+        mock_handle.abort();
+    }
+
+    /// 端到端回归：Codex → Gemini Native 三轮「搜索 → 加载工具 → 调用」（#10951 / #10955）。
+    #[tokio::test]
+    async fn codex_gemini_native_tool_search_load_and_invoke_multiturn_roundtrip() {
+        run_codex_gemini_native_tool_search_three_turn_scenario(true).await;
+        run_codex_gemini_native_tool_search_three_turn_scenario(false).await;
     }
 }

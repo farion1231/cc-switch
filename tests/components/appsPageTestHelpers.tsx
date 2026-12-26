@@ -1,5 +1,5 @@
 import { vi, expect, beforeEach, afterAll, beforeAll } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import type {
   settingsApi,
@@ -10,6 +10,9 @@ import type {
 import type { DndContextProps, DragEndEvent } from "@dnd-kit/core";
 import { createTestQueryClient } from "../utils/testQueryClient";
 import userEvent from "@testing-library/user-event";
+// Tests import the page again after vi.resetModules(). Loading it here as well
+// keeps the slow first transform out of the first test's timeout.
+import "@/components/apps/AppsPage";
 
 export type ToolVersions = Awaited<
   ReturnType<typeof settingsApi.getToolVersions>
@@ -19,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   getToolVersions: vi.fn(),
   getAgyDesktopStatus: vi.fn(),
   getDshDesktopStatus: vi.fn(),
+  getOpencodeDesktopStatus: vi.fn(),
   getInstallManagerAvailability: vi.fn().mockResolvedValue({}),
   getToolInstallationUpdates: vi.fn(),
   getPreferredToolInstallation: vi.fn(),
@@ -57,6 +61,12 @@ const mocks = vi.hoisted(() => ({
     installPath: null as string | null,
   },
   dshDesktopStatus: {
+    supported: true,
+    installed: false,
+    version: null as string | null,
+    installPath: null as string | null,
+  },
+  opencodeDesktopStatus: {
     supported: true,
     installed: false,
     version: null as string | null,
@@ -229,7 +239,12 @@ export function mountApps(AppsPage: () => JSX.Element) {
 export async function renderApps() {
   // 安装 / 升级的状态放在模块级 store 里，跨挂载保留。
   const { AppsPage } = await import("@/components/apps/AppsPage");
-  const view = mountApps(AppsPage);
+  let view!: ReturnType<typeof mountApps>;
+  // Settle the initial probes inside act. Left to React's scheduler, the last
+  // commit can land after a first render of over 1s, once waitFor has given up.
+  await act(async () => {
+    view = mountApps(AppsPage);
+  });
   // Both header labels stay mounted to reserve their width. Wait for the idle
   // label to be shown, including when a pending dialog hides the page itself.
   await waitFor(() =>
@@ -296,6 +311,12 @@ beforeEach(() => {
     version: null,
     installPath: null,
   };
+  mocks.opencodeDesktopStatus = {
+    supported: true,
+    installed: false,
+    version: null,
+    installPath: null,
+  };
   mocks.getConfigStatus.mockReset().mockResolvedValue({
     exists: true,
     path: "/home/me/.workbuddy",
@@ -307,6 +328,9 @@ beforeEach(() => {
   mocks.getDshDesktopStatus
     .mockReset()
     .mockImplementation(async () => mocks.dshDesktopStatus);
+  mocks.getOpencodeDesktopStatus
+    .mockReset()
+    .mockImplementation(async () => mocks.opencodeDesktopStatus);
   mocks.updateSettings.mockReset();
   mocks.autoSaveSettings.mockReset().mockResolvedValue(null);
   mocks.copyText.mockReset().mockResolvedValue(undefined);

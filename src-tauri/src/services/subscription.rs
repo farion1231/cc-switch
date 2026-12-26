@@ -1,7 +1,8 @@
 //! 官方订阅额度查询服务
 //!
 //! 读取 CLI 工具的已有 OAuth 凭据，查询官方订阅额度。
-//! 第一层：仅读取凭据，不实现登录/刷新。
+//! 除读取凭据外，还支持刷新过期的 Gemini OAuth 令牌（`refresh_gemini_token`）
+//! 及触发 Claude Code CLI 刷新令牌（`refresh_via_cli`）。
 
 use crate::provider::PaceWindow;
 use serde::{Deserialize, Serialize};
@@ -93,6 +94,10 @@ pub struct SubscriptionQuota {
 /// 查到这种账号时写进 `credential_message`，卡片和托盘按它显示本地化的说明；
 /// 凭据本身没坏，重新登录也没用，所以不记成登录过期。
 pub const GEMINI_CLI_DISCONTINUED: &str = "gemini_cli_discontinued";
+
+/// 本机没有 `agy`，查不了 Antigravity 额度（只装了桌面版时常见）。写进 `not_found` 的
+/// `credential_message`，授权中心按它提示去装 CLI，和「查询期间登录变了」区分开。
+pub const AGY_CLI_MISSING: &str = "agy_cli_missing";
 
 impl SubscriptionQuota {
     pub(crate) fn gemini_cli_discontinued() -> Self {

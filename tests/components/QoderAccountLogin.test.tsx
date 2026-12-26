@@ -8,9 +8,14 @@ import type { QoderEdition } from "@/config/qoder";
 import type { QoderAuthStatus, QoderLoginProgress } from "@/lib/api/qoder";
 import { writeAuthOpenBrowser } from "@/lib/authLoginLink";
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), copy: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  copy: vi.fn(),
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@/lib/clipboard", () => ({ copyText: mocks.copy }));
+vi.mock("@/lib/toast", () => ({ toast: mocks.toast }));
 
 // The backend serves whichever edition settings select; each edition keeps its
 // own saved accounts, so the fixtures hold one auth state per edition.
@@ -73,9 +78,38 @@ function savedAccounts(edition: QoderEdition) {
 }
 
 const accountRow = (name: string) =>
-  within(screen.getByRole("list"))
-    .getAllByRole("listitem")
-    .find((row) => within(row).queryByText(name))!;
+  screen.getByText(name).closest<HTMLElement>(".auth-account-row")!;
+
+const IN_USE = "authCenter.inUseBy";
+const SWITCH = "authCenter.switchAppTo";
+const REAUTH = /重新登录/;
+const DELETE = /删除账号/;
+const addButton = () => screen.findByRole("button", { name: "添加账号" });
+
+/** The account's actions live in its … menu, like every other service. */
+async function openMenu(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+) {
+  // The menu ignores clicks for 200ms after it closes; retry past that.
+  await waitFor(async () => {
+    await user.click(
+      within(accountRow(name)).getByRole("button", {
+        name: `${name} 的更多操作`,
+      }),
+    );
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+  });
+}
+
+async function pick(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  action: string | RegExp,
+) {
+  await openMenu(user, name);
+  await user.click(screen.getByRole("menuitem", { name: action }));
+}
 
 beforeAll(() => {
   Element.prototype.scrollIntoView ??= vi.fn();
@@ -197,10 +231,8 @@ describe("Qoder accounts in the Authorization Center", () => {
       loginProgress[edition] = { complete: false, authUrl: url };
       const user = userEvent.setup();
       const { invalidate } = mount(edition);
-      expect(await screen.findByText("qoder.signedOut")).toBeInTheDocument();
-      await user.click(
-        screen.getByRole("button", { name: "qoder.loginWithBrowser" }),
-      );
+      expect(await screen.findByText("authCenter.empty")).toBeInTheDocument();
+      await user.click(await addButton());
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("start_qoder_login", {
           accountId: null,
@@ -209,7 +241,7 @@ describe("Qoder accounts in the Authorization Center", () => {
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("open_external", { url }),
       );
-      expect(screen.getByText("qoder.loginWaiting")).toBeInTheDocument();
+      expect(screen.getByText(/等待授权中/)).toBeInTheDocument();
       authState[edition] = {
         installed: true,
         loggedIn: false,
@@ -225,30 +257,29 @@ describe("Qoder accounts in the Authorization Center", () => {
       loginProgress[edition] = { complete: true, accountId: "new-account" };
       await screen.findByText("Fixture Account", {}, { timeout: 4000 });
       await waitFor(() =>
-        expect(
-          screen.queryByText("qoder.loginWaiting"),
-        ).not.toBeInTheDocument(),
+        expect(screen.queryByText(/等待授权中/)).not.toBeInTheDocument(),
       );
       expect(mocks.invoke).toHaveBeenCalledWith("cancel_qoder_login", {
         flowId: `${edition}-login`,
       });
       expect(invalidatedProviderCards(invalidate)).toBe(true);
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByText("登录没有完成")).not.toBeInTheDocument();
+      expect(mocks.toast.success).toHaveBeenCalledWith(
+        "已添加 Qoder CLI 账号。",
+      );
       // A new login never switches Qoder over by itself.
       expect(mocks.invoke).not.toHaveBeenCalledWith(
         "use_qoder_account",
         expect.anything(),
       );
       invalidate.mockClear();
-      await user.click(
-        screen.getByRole("button", { name: "qoder.useAccount" }),
-      );
+      await pick(user, "Fixture Account", SWITCH);
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("use_qoder_account", {
           accountId: "new-account",
         }),
       );
-      await screen.findByText("qoder.currentAccount");
+      await screen.findByText(IN_USE);
       expect(invalidatedProviderCards(invalidate)).toBe(true);
       expect(authState[otherEdition(edition)].loggedIn).toBe(false);
       expect(
@@ -266,21 +297,21 @@ describe("Qoder accounts in the Authorization Center", () => {
     try {
       const user = userEvent.setup();
       mount("cn");
-      await user.click(
-        await screen.findByRole("button", { name: "qoder.loginWithBrowser" }),
-      );
+      await user.click(await addButton());
       await waitFor(() => expect(mocks.copy).toHaveBeenCalledWith(url));
       expect(mocks.invoke).not.toHaveBeenCalledWith(
         "open_external",
         expect.anything(),
       );
-      // 用户自己点「打开登录页面」时照样打开浏览器
+      // 和其他服务一样：只给链接，等待块里可以再复制一次，没有「重新打开登录页」
+      mocks.copy.mockClear();
       await user.click(
-        await screen.findByRole("button", { name: "qoder.loginOpenBrowser" }),
+        await screen.findByRole("button", { name: "复制登录链接" }),
       );
-      await waitFor(() =>
-        expect(mocks.invoke).toHaveBeenCalledWith("open_external", { url }),
-      );
+      expect(mocks.copy).toHaveBeenCalledWith(url);
+      expect(
+        screen.queryByRole("button", { name: "重新打开登录页" }),
+      ).not.toBeInTheDocument();
     } finally {
       writeAuthOpenBrowser(true);
     }
@@ -289,9 +320,7 @@ describe("Qoder accounts in the Authorization Center", () => {
   it("reports a completed login whose account did not show up", async () => {
     const user = userEvent.setup();
     mount("cn");
-    await user.click(
-      await screen.findByRole("button", { name: "qoder.loginWithBrowser" }),
-    );
+    await user.click(await addButton());
     await waitFor(() =>
       expect(mocks.invoke).toHaveBeenCalledWith("poll_qoder_login", {
         flowId: "cn-login",
@@ -299,11 +328,9 @@ describe("Qoder accounts in the Authorization Center", () => {
     );
     loginProgress.cn = { complete: true, accountId: "missing" };
     expect(
-      await screen.findByRole("alert", {}, { timeout: 4000 }),
-    ).toHaveTextContent("qoder.loginNotConfirmed");
-    expect(
-      screen.getByRole("button", { name: "qoder.loginWithBrowser" }),
-    ).toBeEnabled();
+      await screen.findByText("qoder.loginNotConfirmed", {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
+    expect(await addButton()).not.toHaveAttribute("aria-disabled");
   });
 
   it.each(editions)(
@@ -325,12 +352,7 @@ describe("Qoder accounts in the Authorization Center", () => {
       // No in-page switcher: the edition is chosen on the Apps page.
       expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
       expect(screen.getByText("qoder.editionHint")).toBeInTheDocument();
-      expect(screen.getByText("qoder.accountCount")).toBeInTheDocument();
-      await user.click(
-        within(accountRow("Selected account")).getByRole("button", {
-          name: "qoder.useAccount",
-        }),
-      );
+      await pick(user, "Selected account", SWITCH);
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("use_qoder_account", {
           accountId: "mine",
@@ -354,11 +376,13 @@ describe("Qoder accounts in the Authorization Center", () => {
       await screen.findByText("qoder.uncollectedLogin"),
     ).toBeInTheDocument();
     // Switching now would overwrite the uncollected login: collect it first.
-    const use = within(accountRow("Saved account")).getByRole("button", {
-      name: "qoder.useAccount",
-    });
-    expect(use).toBeDisabled();
-    expect(use).toHaveAttribute("title", "qoder.uncollectedLoginHint");
+    expect(screen.getByText("qoder.uncollectedLoginHint")).toBeInTheDocument();
+    await openMenu(user, "Saved account");
+    expect(screen.getByRole("menuitem", { name: SWITCH })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await user.keyboard("{Escape}");
     expect(
       mocks.invoke.mock.calls.some(
         ([command]) => command === "import_current_qoder_account",
@@ -375,11 +399,10 @@ describe("Qoder accounts in the Authorization Center", () => {
       screen.queryByRole("button", { name: "qoder.collectAccount" }),
     ).not.toBeInTheDocument();
     expect(invalidatedProviderCards(invalidate)).toBe(true);
-    expect(
-      within(accountRow("Saved account")).getByRole("button", {
-        name: "qoder.useAccount",
-      }),
-    ).toBeEnabled();
+    await openMenu(user, "Saved account");
+    expect(screen.getByRole("menuitem", { name: SWITCH })).not.toHaveAttribute(
+      "aria-disabled",
+    );
   });
 
   it("shows a Qoder login that matches no saved account without a switch action", async () => {
@@ -392,14 +415,11 @@ describe("Qoder accounts in the Authorization Center", () => {
     };
     mount("cn");
     expect(await screen.findByText("qoder.loggedInAs")).toBeInTheDocument();
-    expect(screen.getByText("qoder.signedIn")).toBeInTheDocument();
     expect(screen.getByText("Pro")).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "qoder.useAccount" }),
+      screen.queryByRole("button", { name: /的更多操作/ }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "qoder.loginWithBrowser" }),
-    ).toBeEnabled();
+    expect(await addButton()).not.toHaveAttribute("aria-disabled");
   });
 
   it.each(editions)(
@@ -409,11 +429,7 @@ describe("Qoder accounts in the Authorization Center", () => {
       const user = userEvent.setup();
       mount(edition);
       await screen.findByText("Saved account");
-      await user.click(
-        within(accountRow("Saved account")).getByRole("button", {
-          name: "qoder.signInAgain",
-        }),
-      );
+      await pick(user, "Saved account", REAUTH);
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("start_qoder_login", {
           accountId: "saved",
@@ -443,25 +459,19 @@ describe("Qoder accounts in the Authorization Center", () => {
     const { invalidate } = mount("global");
     await screen.findByText("Saved account");
     expect(
-      within(accountRow("Existing account")).getByText("qoder.currentAccount"),
+      within(accountRow("Existing account")).getByText(IN_USE),
     ).toBeInTheDocument();
-    await user.click(
-      within(accountRow("Saved account")).getByRole("button", {
-        name: "qoder.useAccount",
-      }),
-    );
+    await pick(user, "Saved account", SWITCH);
     await waitFor(() =>
       expect(authState.global.currentAccountId).toBe("saved"),
     );
     await waitFor(() =>
       expect(
-        within(accountRow("Saved account")).getByText("qoder.currentAccount"),
+        within(accountRow("Saved account")).getByText(IN_USE),
       ).toBeInTheDocument(),
     );
     expect(
-      within(accountRow("Existing account")).queryByText(
-        "qoder.currentAccount",
-      ),
+      within(accountRow("Existing account")).queryByText(IN_USE),
     ).not.toBeInTheDocument();
     expect(invalidatedProviderCards(invalidate)).toBe(true);
   });
@@ -477,16 +487,12 @@ describe("Qoder accounts in the Authorization Center", () => {
     const user = userEvent.setup();
     mount("cn");
     await screen.findByText("Saved account");
-    await user.click(
-      within(accountRow("Saved account")).getByRole("button", {
-        name: "qoder.useAccount",
-      }),
-    );
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Qoder is running a task",
+    await pick(user, "Saved account", SWITCH);
+    await waitFor(() =>
+      expect(mocks.toast.error).toHaveBeenCalledWith("Qoder is running a task"),
     );
     expect(
-      within(accountRow("Existing account")).getByText("qoder.currentAccount"),
+      within(accountRow("Existing account")).getByText(IN_USE),
     ).toBeInTheDocument();
     expect(authState.cn.currentAccountId).toBe("existing");
   });
@@ -497,9 +503,7 @@ describe("Qoder accounts in the Authorization Center", () => {
       savedAccounts(edition);
       const user = userEvent.setup();
       mount(edition);
-      await user.click(
-        await screen.findByRole("button", { name: "qoder.addAccount" }),
-      );
+      await user.click(await addButton());
       await waitFor(() =>
         expect(mocks.invoke).toHaveBeenCalledWith("start_qoder_login", {
           accountId: null,
@@ -531,11 +535,7 @@ describe("Qoder accounts in the Authorization Center", () => {
       const user = userEvent.setup();
       const { invalidate } = mount(edition);
       await screen.findByText("Saved account");
-      const trash = () =>
-        within(accountRow("Saved account")).getByRole("button", {
-          name: "qoder.deleteAccount",
-        });
-      await user.click(trash());
+      await pick(user, "Saved account", DELETE);
       expect(await screen.findByRole("dialog")).toHaveTextContent(
         "qoder.deleteAccountConfirm",
       );
@@ -549,7 +549,7 @@ describe("Qoder accounts in the Authorization Center", () => {
         }),
       );
       expect(authState[edition].accounts).toHaveLength(2);
-      await user.click(trash());
+      await pick(user, "Saved account", DELETE);
       await user.click(
         within(screen.getByRole("dialog")).getByRole("button", {
           name: "common.delete",
@@ -574,11 +574,7 @@ describe("Qoder accounts in the Authorization Center", () => {
     const user = userEvent.setup();
     mount("cn");
     await screen.findByText("Existing account");
-    await user.click(
-      within(accountRow("Existing account")).getByRole("button", {
-        name: "qoder.deleteAccount",
-      }),
-    );
+    await pick(user, "Existing account", DELETE);
     expect(await screen.findByRole("dialog")).toHaveTextContent(
       "qoder.deleteCurrentAccountConfirm",
     );
@@ -592,9 +588,7 @@ describe("Qoder accounts in the Authorization Center", () => {
       expect(screen.queryByText("Existing account")).not.toBeInTheDocument(),
     );
     expect(screen.getByText("Saved account")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "qoder.addAccount" }),
-    ).toBeEnabled();
+    expect(await addButton()).not.toHaveAttribute("aria-disabled");
   });
 
   it("keeps a failed deletion in its confirmation dialog for retry", async () => {
@@ -609,11 +603,7 @@ describe("Qoder accounts in the Authorization Center", () => {
     const user = userEvent.setup();
     mount("cn");
     await screen.findByText("Saved account");
-    await user.click(
-      within(accountRow("Saved account")).getByRole("button", {
-        name: "qoder.deleteAccount",
-      }),
-    );
+    await pick(user, "Saved account", DELETE);
     await user.click(
       within(screen.getByRole("dialog")).getByRole("button", {
         name: "common.delete",
@@ -641,32 +631,26 @@ describe("Qoder accounts in the Authorization Center", () => {
   it("cancels the pending login when the user cancels it", async () => {
     const user = userEvent.setup();
     mount("global");
-    await user.click(
-      await screen.findByRole("button", { name: "qoder.loginWithBrowser" }),
-    );
+    await user.click(await addButton());
     await waitFor(() =>
       expect(mocks.invoke).toHaveBeenCalledWith("poll_qoder_login", {
         flowId: "global-login",
       }),
     );
-    await user.click(screen.getByRole("button", { name: "common.cancel" }));
+    await user.click(screen.getByRole("button", { name: "取消" }));
     await waitFor(() =>
       expect(mocks.invoke).toHaveBeenCalledWith("cancel_qoder_login", {
         flowId: "global-login",
       }),
     );
-    expect(screen.queryByText("qoder.loginWaiting")).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "qoder.loginWithBrowser" }),
-    ).toBeEnabled();
+    expect(screen.queryByText(/等待授权中/)).not.toBeInTheDocument();
+    expect(await addButton()).not.toHaveAttribute("aria-disabled");
   });
 
   it("cancels the selected edition's pending login when leaving the Authorization Center", async () => {
     const user = userEvent.setup();
     const { unmount } = mount("cn");
-    await user.click(
-      await screen.findByRole("button", { name: "qoder.loginWithBrowser" }),
-    );
+    await user.click(await addButton());
     await waitFor(() =>
       expect(mocks.invoke).toHaveBeenCalledWith("poll_qoder_login", {
         flowId: "cn-login",
@@ -691,9 +675,7 @@ describe("Qoder accounts in the Authorization Center", () => {
     );
     const user = userEvent.setup();
     const { unmount } = mount("global");
-    await user.click(
-      await screen.findByRole("button", { name: "qoder.loginWithBrowser" }),
-    );
+    await user.click(await addButton());
     unmount();
     await act(async () => resolveStart("late-login"));
     await waitFor(() =>
@@ -719,12 +701,11 @@ describe("Qoder accounts in the Authorization Center", () => {
     };
     const user = userEvent.setup();
     mount("cn");
-    await user.click(
-      await screen.findByRole("button", { name: "qoder.addAccount" }),
-    );
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Native browser login denied",
-    );
+    await user.click(await addButton());
+    expect(
+      await screen.findByText("Native browser login denied"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
     await waitFor(() =>
       expect(mocks.invoke).toHaveBeenCalledWith("cancel_qoder_login", {
         flowId: "cn-login",
@@ -735,9 +716,7 @@ describe("Qoder accounts in the Authorization Center", () => {
       "open_external",
       expect.anything(),
     );
-    expect(
-      screen.getByRole("button", { name: "qoder.addAccount" }),
-    ).toBeEnabled();
+    expect(await addButton()).not.toHaveAttribute("aria-disabled");
   });
 
   it("requires the selected edition to be installed before starting browser login", async () => {
@@ -746,10 +725,9 @@ describe("Qoder accounts in the Authorization Center", () => {
     expect(
       await screen.findByText("qoder.loginInstallRequired"),
     ).toBeInTheDocument();
-    expect(screen.getByText("common.notInstalled")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "qoder.loginWithBrowser" }),
-    ).toBeDisabled();
+    const add = await addButton();
+    expect(add).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(add);
     expect(mocks.invoke).not.toHaveBeenCalledWith(
       "start_qoder_login",
       expect.anything(),
@@ -769,9 +747,8 @@ describe("Qoder accounts in the Authorization Center", () => {
     expect(
       await screen.findByText("settings.json is unreadable"),
     ).toBeInTheDocument();
-    expect(screen.getByText("qoder.statusFailed")).toBeInTheDocument();
     failing = false;
-    await user.click(screen.getByRole("button", { name: "common.retry" }));
-    expect(await screen.findByText("qoder.signedOut")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByText("authCenter.empty")).toBeInTheDocument();
   });
 });

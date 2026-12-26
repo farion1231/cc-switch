@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   isDesktopAppInstalled: vi.fn(),
   getAgyDesktopStatus: vi.fn(async () => ({ installed: false })),
   getDshDesktopStatus: vi.fn(async () => ({ installed: false })),
+  getOpencodeDesktopStatus: vi.fn(async () => ({ installed: false })),
 }));
 vi.mock("@/lib/api", () => ({ settingsApi: api }));
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
@@ -25,6 +26,7 @@ vi.mock("@/components/apps/useToolManagement", async (importOriginal) => {
     >();
   const state = {
     toolVersionsCache: null,
+    pendingToolVersionRequests: new Map<string, number>(),
     installReports: Object.fromEntries(
       original.TOOL_NAMES.map((tool) => [
         tool,
@@ -88,5 +90,22 @@ describe("desktop application display order", () => {
       expect(view.result.current.installedApps).toEqual(["dsh"]);
     });
     expect(view.result.current.orderedApps[0]).toBe("dsh");
+  });
+
+  it("groups OpenCode as installed when only Desktop is installed", async () => {
+    api.getConfigStatus.mockResolvedValue({ exists: false, path: "" });
+    api.isDesktopAppInstalled.mockResolvedValue(false);
+    api.getOpencodeDesktopStatus.mockResolvedValueOnce({ installed: true });
+    const client = createTestQueryClient();
+    const view = renderHook(() => useAppDisplayOrder(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => {
+      expect(view.result.current.hasInstalledGrouping).toBe(true);
+      expect(view.result.current.installedApps).toEqual(["opencode"]);
+    });
+    expect(view.result.current.orderedApps[0]).toBe("opencode");
   });
 });

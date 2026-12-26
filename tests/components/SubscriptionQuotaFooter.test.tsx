@@ -10,12 +10,13 @@ import {
   it,
   vi,
 } from "vitest";
-import {
+import SubscriptionQuotaFooter, {
   quotaFailureReason,
   SubscriptionQuotaView,
 } from "@/components/SubscriptionQuotaFooter";
 import UsageFooter from "@/components/UsageFooter";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { subscriptionKeys } from "@/lib/query/subscription";
 import { usageKeys } from "@/lib/query/usage";
 import { createTestQueryClient } from "../utils/testQueryClient";
 import {
@@ -518,6 +519,47 @@ describe("credential failures", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/codex_oauth/)).not.toBeInTheDocument();
   });
+
+  const renderFollowCard = (
+    appId: "codex" | "claude",
+    credentialStatus: SubscriptionQuota["credentialStatus"],
+  ) => {
+    const client = createTestQueryClient();
+    client.setQueryData<SubscriptionQuota>(subscriptionKeys.quota(appId), {
+      tool: appId,
+      credentialStatus,
+      credentialMessage: null,
+      success: false,
+      tiers: [],
+      extraUsage: null,
+      error: null,
+      queriedAt: now,
+    });
+    render(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={client}>
+          <SubscriptionQuotaFooter appId={appId} inline isCurrent />
+        </QueryClientProvider>
+      </I18nextProvider>,
+    );
+  };
+
+  it("says which login expired and how to renew it on a card following Codex's login", () => {
+    renderFollowCard("codex", "expired");
+    expect(screen.getByText("Codex 登录已过期")).toBeInTheDocument();
+    expect(screen.queryByText("登录已过期")).not.toBeInTheDocument();
+    expect(screen.getByRole("button").title).toContain(
+      zh.quota.reason.codexLoginExpiredDetail,
+    );
+  });
+
+  it("keeps the generic reason for other apps and other failures", () => {
+    renderFollowCard("claude", "expired");
+    expect(screen.getByText("登录已过期")).toBeInTheDocument();
+    renderFollowCard("codex", "refresh_pending");
+    expect(screen.getByText("令牌待刷新")).toBeInTheDocument();
+    expect(screen.queryByText("Codex 登录已过期")).not.toBeInTheDocument();
+  });
 });
 
 describe("ChatGPT saved limit resets", () => {
@@ -726,6 +768,90 @@ describe("quota pace edge cases", () => {
       "data-pace-badge",
       "ahead",
     );
+  });
+
+  it("hides pace badges and markers for exhausted tiers across card, bars, and breakdown", async () => {
+    const resetsAt = new Date(now + 2.5 * 3600_000).toISOString();
+    const tiers: QuotaTier[] = [
+      { name: "agy_gemini_five_hour", utilization: 100, resetsAt },
+      { name: "agy_gemini_weekly", utilization: 100, resetsAt },
+      { name: "agy_third_party_five_hour", utilization: 100, resetsAt },
+      { name: "agy_third_party_weekly", utilization: 100, resetsAt },
+    ];
+
+    const inlineView = renderQuota(tiers, true, { tool: "agy" });
+    expect(inlineView.container.querySelector("[data-pace-badge]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "查看各档额度" }));
+    const dialog = await screen.findByRole("dialog", { name: "各档额度" });
+    expect(dialog.querySelector("[data-pace-badge]")).toBeNull();
+    inlineView.unmount();
+
+    const expandedView = renderQuota(tiers, false, { tool: "agy" });
+    expect(
+      expandedView.container.querySelector("[data-pace-marker]"),
+    ).toBeNull();
+    expandedView.unmount();
+  });
+
+  it("falls back to the pace status label instead of showing ~0m when projected run-out is under one minute", async () => {
+    // 5h 窗口已过 45m（15%）、已用 99%（剩余 1%）：平均耗尽剩余约 27s（< 60s）→ 应显示「极快」而非「约 0m 用完」
+    // 5h 窗口已过 2.5h（50%）、已用 99%（剩余 1%）：平均耗尽剩余约 91s（>= 60s）→ 应显示「约 1m 用完」
+    const subMinuteReset = new Date(now + (5 * 60 - 45) * 60_000).toISOString();
+    const oneMinuteReset = new Date(now + 2.5 * 3600_000).toISOString();
+    const tiers: QuotaTier[] = [
+      {
+        name: "agy_gemini_five_hour",
+        utilization: 99,
+        resetsAt: subMinuteReset,
+      },
+      { name: "agy_gemini_weekly", utilization: 20, resetsAt: null },
+      {
+        name: "agy_third_party_five_hour",
+        utilization: 99,
+        resetsAt: oneMinuteReset,
+      },
+      { name: "agy_third_party_weekly", utilization: 20, resetsAt: null },
+    ];
+
+    renderQuota(tiers, true, { tool: "agy" });
+    fireEvent.click(screen.getByRole("button", { name: "查看各档额度" }));
+    const dialog = await screen.findByRole("dialog", { name: "各档额度" });
+    const badges = dialog.querySelectorAll<HTMLElement>("[data-pace-badge]");
+    expect([...badges].map((badge) => badge.textContent)).toEqual([
+      "极快",
+      "约 1m 用完",
+    ]);
+    expect(dialog.textContent).not.toContain("约 0m");
+  });
+
+  it("uses English status label instead of Out in ~0m for sub-minute run-out", async () => {
+    await i18n.changeLanguage("en");
+    const subMinuteReset = new Date(now + (5 * 60 - 45) * 60_000).toISOString();
+    const oneMinuteReset = new Date(now + 2.5 * 3600_000).toISOString();
+    const tiers: QuotaTier[] = [
+      {
+        name: "agy_gemini_five_hour",
+        utilization: 99,
+        resetsAt: subMinuteReset,
+      },
+      { name: "agy_gemini_weekly", utilization: 20, resetsAt: null },
+      {
+        name: "agy_third_party_five_hour",
+        utilization: 99,
+        resetsAt: oneMinuteReset,
+      },
+      { name: "agy_third_party_weekly", utilization: 20, resetsAt: null },
+    ];
+
+    renderQuota(tiers, true, { tool: "agy" });
+    fireEvent.click(screen.getByRole("button", { name: "Show all limits" }));
+    const dialog = await screen.findByRole("dialog", { name: "All limits" });
+    const badges = dialog.querySelectorAll<HTMLElement>("[data-pace-badge]");
+    expect([...badges].map((badge) => badge.textContent)).toEqual([
+      "Rapid",
+      "Out in ~1m",
+    ]);
+    expect(dialog.textContent).not.toContain("~0m");
   });
 });
 

@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use crate::config::atomic_write;
@@ -114,6 +114,65 @@ pub fn write_rollout(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
         }
     }
     Ok(())
+}
+
+/// 等长的原地改动：`offset` 处的 `current` 换成同样字节数的 `replacement`。
+pub struct InPlacePatch {
+    pub offset: usize,
+    pub current: String,
+    pub replacement: String,
+}
+
+/// 在普通形态的 rollout 上原地改几个字节，不换文件、不改长度，保留原 mtime。
+///
+/// Codex 打开着的会话以追加方式握着这个文件，换成新文件会让它之后写的内容丢失；
+/// 原地改不影响它继续追加。文件不可写时返回 `false`，由调用方改用 [`write_rollout`]。
+pub fn patch_in_place(path: &Path, patches: &[InPlacePatch]) -> Result<bool, AppError> {
+    let io_err = |error| AppError::io(path, error);
+    let mut file = match File::options().read(true).write(true).open(path) {
+        Ok(file) => file,
+        // 32＝ERROR_SHARING_VIOLATION：有程序不许别人写（日志查看器、杀毒），那就不会有
+        // Codex 的写句柄，换文件是安全的
+        Err(error)
+            if error.kind() == io::ErrorKind::PermissionDenied
+                || (cfg!(windows) && error.raw_os_error() == Some(32)) =>
+        {
+            return Ok(false)
+        }
+        Err(error) => return Err(io_err(error)),
+    };
+    let before = file.metadata().map_err(io_err)?;
+
+    // 先全部核对再写：对不上说明文件在读取之后被改过
+    for patch in patches {
+        let mut found = vec![0; patch.current.len()];
+        file.seek(SeekFrom::Start(patch.offset as u64))
+            .and_then(|_| file.read_exact(&mut found))
+            .map_err(io_err)?;
+        if found != patch.current.as_bytes() || patch.replacement.len() != found.len() {
+            return Err(AppError::Message(format!(
+                "Codex session file changed during migration: {}",
+                path.display()
+            )));
+        }
+    }
+    for patch in patches {
+        file.seek(SeekFrom::Start(patch.offset as u64))
+            .and_then(|_| file.write_all(patch.replacement.as_bytes()))
+            .map_err(io_err)?;
+    }
+
+    // 期间 Codex 又追加了内容就留着新的 mtime
+    let unchanged_len = file
+        .metadata()
+        .is_ok_and(|after| after.len() == before.len());
+    if let (true, Ok(modified)) = (unchanged_len, before.modified()) {
+        let times = std::fs::FileTimes::new().set_modified(modified);
+        if let Err(error) = file.set_times(times) {
+            log::warn!("Failed to restore mtime of {}: {error}", path.display());
+        }
+    }
+    Ok(true)
 }
 
 /// 逻辑文件名（去掉 `.zst`）。`path` 可以是任意平台的路径字符串（游标里存的原样）。

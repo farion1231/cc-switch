@@ -9,6 +9,7 @@ mod headers;
 mod managed_auth;
 mod opencode;
 mod request_body;
+mod request_compression;
 mod response_check;
 mod send;
 
@@ -2254,14 +2255,27 @@ impl RequestForwarder {
                         provider.id
                     );
                 }
-            } else if super::providers::codex_compaction::prepare_native_third_party_request(
-                &mut request_body,
-            ) {
-                privacy_dirty = true;
-                log::debug!(
-                    "[Codex] Rewrote compaction items for a native Responses upstream (provider={})",
-                    provider.id
+            } else {
+                if super::providers::codex_compaction::prepare_native_third_party_request(
+                    &mut request_body,
+                ) {
+                    privacy_dirty = true;
+                    log::debug!(
+                        "[Codex] Rewrote compaction items for a native Responses upstream (provider={})",
+                        provider.id
+                    );
+                }
+
+                // 只去掉编号，内容没变，不用再过一遍隐私过滤。
+                let stripped = super::providers::codex_compaction::strip_converted_reasoning_ids(
+                    &mut request_body,
                 );
+                if stripped > 0 {
+                    log::debug!(
+                        "[Codex] Dropped {stripped} converted reasoning id(s) for a native Responses upstream (provider={})",
+                        provider.id
+                    );
+                }
             }
 
             // Kimi 会在工具调用后再吐一条空助手消息，下一轮又拒收这段历史；DeepSeek 同样
@@ -2342,12 +2356,25 @@ impl RequestForwarder {
             codex_responses_to_chat,
             codex_responses_to_anthropic,
             codex_responses_to_gemini_native,
-        ) && super::providers::strip_codex_openai_only_request_fields(&mut request_body)
-        {
-            log::debug!(
-                "[Codex] Dropped OpenAI-only request fields for a third-party upstream (provider={})",
-                provider.id
-            );
+        ) {
+            if super::providers::strip_codex_openai_only_request_fields(&mut request_body) {
+                log::debug!(
+                    "[Codex] Dropped OpenAI-only request fields for a third-party upstream (provider={})",
+                    provider.id
+                );
+            }
+            // 本地压缩的 `tools: []` + `tool_choice: "auto"` 会被严格的上游拒绝（#10850）。
+            // 官方和 ChatGPT 托管账号不进这里；带工具的请求逐字节不变。
+            if super::providers::is_codex_responses_endpoint(endpoint)
+                && super::providers::codex_compaction::drop_auto_tool_choice_without_tools(
+                    &mut request_body,
+                )
+            {
+                log::debug!(
+                    "[Codex] Dropped tool_choice from a request without tools (provider={})",
+                    provider.id
+                );
+            }
         }
 
         // Stack 请求发往禁用或拒收托管 `web_search` 的原生 Responses 上游时，去掉这个工具，

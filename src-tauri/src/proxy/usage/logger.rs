@@ -1,14 +1,16 @@
 //! Usage Logger - 记录 API 请求使用情况
 
 use super::calculator::{CostBreakdown, CostCalculator, ModelPricing};
+use super::codex_pricing::SpeedTier;
 use super::parser::TokenUsage;
+use super::peak_pricing::{self, PeakTier};
 use crate::app_config::AppType;
 use crate::database::{Database, PRICING_SOURCE_REQUEST, PRICING_SOURCE_RESPONSE};
 use crate::error::AppError;
+use crate::provider::BillingRates;
 use crate::services::sql_helpers::{INPUT_TOKEN_SEMANTICS_FRESH, INPUT_TOKEN_SEMANTICS_TOTAL};
 use crate::services::usage_stats::is_placeholder_pricing_model;
 use rusqlite::OptionalExtension;
-use rust_decimal::Decimal;
 use sha2::{Digest, Sha256};
 
 /// `proxy_request_logs.error_message` 的字符数上限。上游错误体（中转站整页
@@ -93,13 +95,14 @@ pub struct RequestLog {
     pub status_code: u16,
     pub error_message: Option<String>,
     pub session_id: Option<String>,
-    /// 供应商类型 (claude, claude_auth, codex, gemini, gemini_cli, openrouter)
+    /// 供应商类型（如 claude, claude_auth, codex, codex_oauth, gemini, gemini_cli, openrouter, github_copilot, xai_oauth, grokbuild 等）
     pub provider_type: Option<String>,
     /// 是否为流式请求
     pub is_streaming: bool,
     /// 成本倍数
     pub cost_multiplier: String,
-    /// Codex 加价档位（`fast` / `long_context`，逗号分隔），见 `codex_pricing::pricing_tier`
+    /// 计价档位：Codex 加价（`fast` / `ultrafast_x3` / `ultrafast_x6` / `long_context`，逗号分隔，见 `codex_pricing::pricing_tier`）
+    /// 或 DeepSeek 峰谷（`peak` / `off_peak`，见 `peak_pricing`）
     pub pricing_tier: Option<&'static str>,
 }
 
@@ -107,7 +110,8 @@ pub struct RequestLog {
 pub struct UsageLogger<'a> {
     db: &'a Database,
     reasoning_effort: Option<&'a str>,
-    fast: bool,
+    speed: SpeedTier,
+    stream_error: Option<(u16, String)>,
 }
 
 impl<'a> UsageLogger<'a> {
@@ -115,7 +119,8 @@ impl<'a> UsageLogger<'a> {
         Self {
             db,
             reasoning_effort: None,
-            fast: false,
+            speed: SpeedTier::Standard,
+            stream_error: None,
         }
     }
 
@@ -124,9 +129,14 @@ impl<'a> UsageLogger<'a> {
         self
     }
 
-    /// 请求按 Codex Fast 档计费（上游回报或客户端请求的 service_tier）
-    pub fn with_fast(mut self, fast: bool) -> Self {
-        self.fast = fast;
+    /// 请求跑在 Codex 的哪个速度档（上游回报或客户端请求的 service_tier），按它加价
+    pub(crate) fn with_speed(mut self, speed: SpeedTier) -> Self {
+        self.speed = speed;
+        self
+    }
+
+    pub(crate) fn with_stream_error(mut self, error: Option<(u16, String)>) -> Self {
+        self.stream_error = error;
         self
     }
 
@@ -162,6 +172,24 @@ impl<'a> UsageLogger<'a> {
             };
         let semantic = UsageSemantic::from_log(log, input_token_semantics);
         let existing = Self::load_existing_semantic(&conn, &log.request_id)?;
+
+        // agy may import counters before the stream callback. Enrich the row
+        // with proxy diagnostics without replacing real counters with zeros.
+        if log.app_type == "agy"
+            && log.is_streaming
+            && !log.usage.has_billable_tokens()
+            && matches!(&existing, Some((Some(source), _)) if source == "agy_session")
+        {
+            conn.execute(
+                "UPDATE proxy_request_logs SET provider_id=?2, latency_ms=?3, first_token_ms=COALESCE(?4,first_token_ms),
+                    status_code=?5, error_message=?6, reasoning_effort=?7
+                 WHERE request_id=?1 AND data_source='agy_session'",
+                rusqlite::params![log.request_id, log.provider_id, log.latency_ms, log.first_token_ms,
+                    log.status_code, log.error_message.as_deref().map(bound_error_message), self.reasoning_effort],
+            )?;
+            crate::usage_events::notify_log_recorded();
+            return Ok(());
+        }
 
         let (request_id, replace_session_log, collision) = match existing {
             None => (log.request_id.clone(), false, false),
@@ -364,13 +392,13 @@ impl<'a> UsageLogger<'a> {
         }
     }
 
-    /// 计算并记录请求。`multiplier` 是供应商的计费倍率，Codex Fast 加价在这里叠上。
+    /// 计算并记录请求。`rates` 是供应商的计费倍率和峰谷时段，Codex 速度档加价在这里叠上。
     #[allow(clippy::too_many_arguments)]
     pub fn log_with_calculation(
         &self,
         request_id: String,
         provider_id: String,
-        multiplier: Decimal,
+        rates: impl Into<BillingRates>,
         app_type: String,
         model: String,
         request_model: String,
@@ -383,18 +411,25 @@ impl<'a> UsageLogger<'a> {
         provider_type: Option<String>,
         is_streaming: bool,
     ) -> Result<(), AppError> {
+        let rates = rates.into();
+        // 按开始时间算：日志在请求结束时才记
+        let started_at = chrono::Utc::now().timestamp() - (latency_ms / 1000) as i64;
         let multiplier = super::codex_pricing::proxy_multiplier(
             &app_type,
             &pricing_model,
-            self.fast,
-            multiplier,
+            self.speed,
+            started_at,
+            rates.multiplier,
         );
+        let peak_tier = peak_pricing::tier(rates.peak, &pricing_model, started_at);
         let pricing_tier = super::codex_pricing::pricing_tier(
             &app_type,
             &pricing_model,
-            self.fast,
+            self.speed,
+            started_at,
             usage.input_tokens,
-        );
+        )
+        .or(peak_tier.map(PeakTier::as_str));
         let mut pricing = self.get_model_pricing(&pricing_model)?;
         if let Some(price) = pricing.as_mut() {
             super::codex_pricing::adjust_context(
@@ -403,6 +438,9 @@ impl<'a> UsageLogger<'a> {
                 &pricing_model,
                 usage.input_tokens,
             );
+            if let Some(tier) = peak_tier {
+                peak_pricing::adjust(price, &pricing_model, tier);
+            }
         }
 
         let has_usage = usage.input_tokens > 0
@@ -428,8 +466,12 @@ impl<'a> UsageLogger<'a> {
             cost,
             latency_ms,
             first_token_ms,
-            status_code,
-            error_message: None,
+            // Preserve both numeric codes, never the arbitrary contents of an SSE frame.
+            status_code: self.stream_error.as_ref().map_or(status_code, |e| e.0),
+            error_message: self
+                .stream_error
+                .as_ref()
+                .map(|(_, reason)| format!("HTTP {status_code} / {reason}")),
             session_id,
             provider_type,
             is_streaming,
@@ -444,6 +486,77 @@ impl<'a> UsageLogger<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rust_decimal::Decimal;
+
+    #[test]
+    fn peak_tier_follows_the_request_start_and_stacks_with_the_multiplier() -> Result<(), AppError>
+    {
+        let db = Database::memory()?;
+        let mut provider = crate::provider::Provider::with_id(
+            "ds".into(),
+            "DeepSeek".into(),
+            serde_json::json!({"env": {"ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic"}}),
+            None,
+        );
+        provider.meta = Some(crate::provider::ProviderMeta {
+            billing_multiplier: Some("0.5".into()),
+            ..Default::default()
+        });
+        let mut disabled = provider.clone();
+        disabled.meta.as_mut().unwrap().peak_pricing = Some(false);
+        for (id, provider, start, model) in [
+            ("peak", &provider, "2026-12-18T02:00:00Z", "deepseek-v4-pro"),
+            ("off", &provider, "2026-12-18T04:00:00Z", "deepseek-v4-pro"),
+            (
+                "disabled",
+                &disabled,
+                "2026-12-18T04:00:00Z",
+                "deepseek-v4-pro",
+            ),
+            ("other", &provider, "2026-12-18T04:00:00Z", "deepseek-v3.2"),
+        ] {
+            let start = chrono::DateTime::parse_from_rfc3339(start).unwrap();
+            let elapsed = chrono::Utc::now().timestamp() - start.timestamp();
+            UsageLogger::new(&db).log_with_calculation(
+                id.into(),
+                "ds".into(),
+                crate::provider::billing_rates(provider),
+                "claude".into(),
+                model.into(),
+                model.into(),
+                model.into(),
+                TokenUsage {
+                    input_tokens: 1000000,
+                    ..Default::default()
+                },
+                elapsed as u64 * 1000,
+                None,
+                200,
+                None,
+                None,
+                false,
+            )?;
+        }
+        let conn = crate::database::lock_conn!(db.conn);
+        for (id, tier, total) in [
+            ("peak", Some("peak"), Some(0.66)),
+            ("off", Some("off_peak"), Some(0.33)),
+            ("disabled", None, Some(0.66)),
+            ("other", None, None),
+        ] {
+            let (stored, cost): (Option<String>, f64) = conn.query_row(
+                "SELECT pricing_tier, CAST(total_cost_usd AS REAL) FROM proxy_request_logs
+                 WHERE request_id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            assert_eq!(stored.as_deref(), tier, "{id}");
+            if let Some(total) = total {
+                assert!((cost - total).abs() < 1e-9, "{id}: {cost}");
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn billing_multiplier_applies_to_all_models_and_preserves_history() -> Result<(), AppError> {
@@ -599,32 +712,34 @@ mod tests {
     fn codex_surcharges_are_labelled_and_stack_on_the_provider_multiplier() -> Result<(), AppError>
     {
         let db = Database::memory()?;
-        let log = |id: &str, fast: bool, input_tokens: u32| {
-            UsageLogger::new(&db).with_fast(fast).log_with_calculation(
-                id.to_string(),
-                "provider-1".into(),
-                Decimal::new(15, 1),
-                "codex".into(),
-                "gpt-6.3-astra".into(),
-                "gpt-6.3-astra".into(),
-                "gpt-6.3-astra".into(),
-                TokenUsage {
-                    input_tokens,
-                    output_tokens: 5,
-                    ..Default::default()
-                },
-                10,
-                None,
-                200,
-                None,
-                None,
-                false,
-            )
+        let log = |id: &str, speed: SpeedTier, input_tokens: u32| {
+            UsageLogger::new(&db)
+                .with_speed(speed)
+                .log_with_calculation(
+                    id.to_string(),
+                    "provider-1".into(),
+                    Decimal::new(15, 1),
+                    "codex".into(),
+                    "gpt-6.3-astra".into(),
+                    "gpt-6.3-astra".into(),
+                    "gpt-6.3-astra".into(),
+                    TokenUsage {
+                        input_tokens,
+                        output_tokens: 5,
+                        ..Default::default()
+                    },
+                    10,
+                    None,
+                    200,
+                    None,
+                    None,
+                    false,
+                )
         };
-        log("standard", false, 10)?;
-        log("fast", true, 10)?;
-        log("both", true, 300_000)?;
-        log("long", false, 300_000)?;
+        log("standard", SpeedTier::Standard, 10)?;
+        log("fast", SpeedTier::Fast, 10)?;
+        log("both", SpeedTier::Fast, 300_000)?;
+        log("long", SpeedTier::Standard, 300_000)?;
 
         for (id, multiplier, tier) in [
             ("standard", "1.5", None),

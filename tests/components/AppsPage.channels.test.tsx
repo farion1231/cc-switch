@@ -482,7 +482,7 @@ describe("AppsPage installation channels", () => {
       const codex = card("Codex");
       await userEvent.click(
         await codex.findByRole("button", {
-          name: "appsPage.otherInstalls",
+          name: "appsPage.otherInstallsUpdatable",
         }),
       );
       const details = within(
@@ -514,7 +514,7 @@ describe("AppsPage installation channels", () => {
     }
     await userEvent.click(
       await card("Codex").findByRole("button", {
-        name: "appsPage.otherInstalls",
+        name: "appsPage.otherInstallsUpdatable",
       }),
     );
     const codexDetails = within(
@@ -1009,7 +1009,9 @@ describe("AppsPage installation channels", () => {
     const app = card("OpenCode");
     const user = userEvent.setup();
     await user.click(
-      app.getByRole("button", { name: "appsPage.otherInstalls" }),
+      await app.findByRole("button", {
+        name: "appsPage.otherInstallsUpdatable",
+      }),
     );
     expect(await app.findByText("appsPage.newVersion")).toBeInTheDocument();
     const picker = await app.findByRole("combobox", {
@@ -1335,52 +1337,57 @@ describe("AppsPage installation channels", () => {
     ).toBeNull();
   });
 
-  it("covers the installation channel catalog for all apps across macOS, Linux and Windows", async () => {
+  const qoderWindowsCount =
+    import.meta.env.TAURI_ENV_ARCH === "aarch64" ? 1 : 6;
+  const channelCounts = {
+    claude: [6, 7, 8],
+    codex: [7, 7, 8],
+    gemini: [8, 7, 6],
+    grok: [5, 5, 6],
+    opencode: [12, 14, 13],
+    openclaw: [9, 11, 7],
+    hermes: [3, 3, 3],
+    pi: [5, 5, 5],
+    mcode: [2, 2, 2],
+    kimi: [5, 5, 5],
+    dsh: [6, 6, 6],
+    agy: [3, 2, 2],
+    omp: [5, 5, 2],
+    codebuddy: [6, 6, 5],
+    copilot: [7, 7, 7],
+    qoder: [6, 6, qoderWindowsCount],
+    qodercn: [5, 5, qoderWindowsCount],
+    workbuddy: [0, 0, 0],
+    "claude-desktop": [1, 0, 1],
+    zcode: [1, 1, 1],
+  } as const;
+
+  it("lists the expected installation channels for every app", async () => {
     const { TOOL_NAMES } = await import("@/components/apps/useToolManagement");
-    const { getInstallChannels, OFFICIAL_INSTALL_PAGES } = await import(
-      "@/components/apps/installCommands"
+    expect(Object.keys(channelCounts).sort()).toEqual(
+      [...TOOL_NAMES, "zcode", "workbuddy", "claude-desktop"].sort(),
     );
-    const { InstallCommandsDialog } = await import(
-      "@/components/apps/InstallCommandsDialog"
-    );
-    const userAgent = vi.spyOn(navigator, "userAgent", "get");
-    const hostPlatform = vi.spyOn(navigator, "platform", "get");
-    const browserPlatforms = {
-      macos: ["Macintosh; Intel Mac OS X", "MacIntel"],
-      linux: ["X11; Linux x86_64", "Linux x86_64"],
-      windows: ["Windows NT 10.0", "Win32"],
-    } as const;
-    const qoderWindowsCount =
-      import.meta.env.TAURI_ENV_ARCH === "aarch64" ? 1 : 6;
-    const expected = {
-      claude: [6, 7, 8],
-      codex: [7, 7, 8],
-      gemini: [8, 7, 6],
-      grok: [5, 5, 6],
-      opencode: [12, 14, 13],
-      openclaw: [9, 11, 7],
-      hermes: [3, 3, 3],
-      pi: [5, 5, 5],
-      mcode: [2, 2, 2],
-      kimi: [5, 5, 5],
-      dsh: [6, 6, 6],
-      agy: [3, 2, 2],
-      omp: [5, 5, 2],
-      codebuddy: [6, 6, 5],
-      copilot: [7, 7, 7],
-      qoder: [6, 6, qoderWindowsCount],
-      qodercn: [5, 5, qoderWindowsCount],
-      workbuddy: [0, 0, 0],
-      "claude-desktop": [1, 0, 1],
-      zcode: [1, 1, 1],
-    };
-    try {
-      for (const app of [
-        ...TOOL_NAMES,
-        "zcode",
-        "workbuddy",
-        "claude-desktop",
-      ] as const) {
+  });
+
+  // One test per app: each renders the dialog for three platforms, and all apps
+  // together do not fit in a single test's timeout on a slow runner.
+  it.each(Object.keys(channelCounts) as (keyof typeof channelCounts)[])(
+    "covers the %s installation channels across macOS, Linux and Windows",
+    async (app) => {
+      const { getInstallChannels, OFFICIAL_INSTALL_PAGES } = await import(
+        "@/components/apps/installCommands"
+      );
+      const { InstallCommandsDialog } = await import(
+        "@/components/apps/InstallCommandsDialog"
+      );
+      const userAgent = vi.spyOn(navigator, "userAgent", "get");
+      const hostPlatform = vi.spyOn(navigator, "platform", "get");
+      const browserPlatforms = {
+        macos: ["Macintosh; Intel Mac OS X", "MacIntel"],
+        linux: ["X11; Linux x86_64", "Linux x86_64"],
+        windows: ["Windows NT 10.0", "Win32"],
+      } as const;
+      try {
         expect(OFFICIAL_INSTALL_PAGES[app]).toBeTruthy();
         for (const [index, platform] of (
           ["macos", "linux", "windows"] as const
@@ -1389,7 +1396,7 @@ describe("AppsPage installation channels", () => {
           hostPlatform.mockReturnValue(browserPlatforms[platform][1]);
           const channels = getInstallChannels(app, platform);
           expect(channels, `${app} on ${platform}`).toHaveLength(
-            expected[app][index],
+            channelCounts[app][index],
           );
           expect(new Set(channels.map((channel) => channel.name)).size).toBe(
             channels.length,
@@ -1573,12 +1580,12 @@ describe("AppsPage installation channels", () => {
             view.unmount();
           }
         }
+      } finally {
+        userAgent.mockRestore();
+        hostPlatform.mockRestore();
       }
-    } finally {
-      userAgent.mockRestore();
-      hostPlatform.mockRestore();
-    }
-  }, 20_000);
+    },
+  );
 
   it("checks every app without repeating the automatic choice for single-channel installs", async () => {
     const { TOOL_NAMES, TOOL_APP_IDS } = await import(

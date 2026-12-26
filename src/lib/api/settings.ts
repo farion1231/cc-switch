@@ -160,6 +160,10 @@ export const settingsApi = {
     return await invoke("get_dsh_desktop_status");
   },
 
+  async getOpencodeDesktopStatus(): Promise<DesktopAppStatus> {
+    return await invoke("get_opencode_desktop_status");
+  },
+
   /** 开着网关、会压过 CC Switch 设置的 Antigravity 系统级配置的路径；没有则为 null */
   async getAgyAdminGatewayPath(): Promise<string | null> {
     return await invoke("get_agy_admin_gateway_path");
@@ -571,6 +575,8 @@ export interface ToolInstallationOverview {
   installs: ToolInstallationPath[];
   is_wsl?: boolean;
   desktop_installed?: boolean;
+  /** Incomplete scan: an empty list does not establish that the tool is absent. */
+  error?: string | null;
 }
 
 /** 卸载对话框里的一处安装：能自动卸载就带 plan，否则给出原因。对应后端 ToolUninstallCandidate。 */
