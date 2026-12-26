@@ -444,8 +444,10 @@ export function AppsPage() {
     return () => observer.disconnect();
   }, [sectionLayoutKey]);
 
+  const moreActionsRef = useRef<HTMLButtonElement>(null);
   const [installCommandsFor, setInstallCommandsFor] = useState<{
     tool: InstallApp;
+    trigger: HTMLButtonElement | null;
     manualUpdate?: boolean;
   } | null>(null);
   const [uninstallCommandsFor, setUninstallCommandsFor] = useState<{
@@ -542,7 +544,9 @@ export function AppsPage() {
       variant="neutral"
       size="compact"
       disabled={app === "claude-desktop" && desktopInstalling}
-      onClick={() => setInstallCommandsFor({ tool: app })}
+      onClick={(event) =>
+        setInstallCommandsFor({ tool: app, trigger: event.currentTarget })
+      }
     >
       {app === "claude-desktop" && desktopInstalling ? (
         <Loader2 className="size-3.5 motion-safe:animate-spin" />
@@ -676,8 +680,8 @@ export function AppsPage() {
         key={rowKey(row)}
         tool={row.tool}
         tools={tools}
-        onInstall={(manualUpdate) =>
-          setInstallCommandsFor({ tool: row.tool, manualUpdate })
+        onInstall={(manualUpdate, trigger) =>
+          setInstallCommandsFor({ tool: row.tool, manualUpdate, trigger })
         }
         onUninstall={(tool, path) => setPendingUninstall({ tool, path })}
         expanded={expanded[row.tool] ?? false}
@@ -786,6 +790,7 @@ export function AppsPage() {
                     variant="quiet"
                     size="icon-compact"
                     className="h-8 w-8"
+                    ref={moreActionsRef}
                     aria-label={t("appsPage.moreActions")}
                   >
                     <MoreHorizontal className="h-4 w-4" />
@@ -810,7 +815,12 @@ export function AppsPage() {
                   {t("appsPage.sortByName")}
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  onSelect={() => setInstallCommandsFor({ tool: "claude" })}
+                  onSelect={() =>
+                    setInstallCommandsFor({
+                      tool: "claude",
+                      trigger: moreActionsRef.current,
+                    })
+                  }
                 >
                   {t("appsPage.manualCommands")}
                 </DropdownMenuItem>
@@ -911,6 +921,7 @@ export function AppsPage() {
 
       {installCommandsFor && (
         <InstallCommandsDialog
+          trigger={installCommandsFor.trigger}
           initialTool={installCommandsFor.tool}
           qoderTool={qoderTool}
           workbuddyEdition={wbEdition}
@@ -1109,7 +1120,7 @@ function ToolRow({
   companion?: CompanionDesktop;
   tool: ToolName;
   tools: ReturnType<typeof useToolManagement>;
-  onInstall: (manualUpdate: boolean) => void;
+  onInstall: (manualUpdate: boolean, trigger: HTMLButtonElement) => void;
   onUninstall: (tool: ToolName, path?: string) => void;
   expanded: boolean;
   onToggleExpanded: () => void;
@@ -1400,7 +1411,8 @@ function ToolRow({
       size="compact"
       onClick={
         action === "install" || action === "manual-update"
-          ? () => onInstall(action === "manual-update")
+          ? (event) =>
+              onInstall(action === "manual-update", event.currentTarget)
           : action === "update" && primaryUpdatePlan
             ? () =>
                 tools.handleSelectInstallUpdate(tool, rows, primaryUpdatePlan)
@@ -1801,10 +1813,19 @@ function ToolRow({
     </span>
   ) : null;
 
+  const status = companion?.status;
+  const bundled =
+    status?.installed && !usesWsl
+      ? rows.find((copy) => copy.source === "desktop")
+      : undefined;
+  const bundledVersion =
+    bundled?.version ??
+    (bundled && detailsByPath.get(bundled.path)?.package_version);
+  const visibleRows = bundled ? rows.filter((copy) => copy !== bundled) : rows;
   const installationGroups = [
     {
       owner: tool,
-      copies: rows,
+      copies: visibleRows,
       details: detailsByPath,
       independent: checkIndependentUpdates,
     },
@@ -1827,7 +1848,9 @@ function ToolRow({
       (versionSelector || selectionMessage || policy.disabled_paths.length > 0),
   );
   const installationList =
-    expanded && canInspect ? (
+    expanded &&
+    canInspect &&
+    (!bundled || visibleRows.length || installationUpdates.isError) ? (
       <section
         id={installationPanelId}
         aria-label={t("appsPage.inspectInstallations")}
@@ -1837,7 +1860,7 @@ function ToolRow({
             : "overflow-hidden rounded-control border border-border"
         }
       >
-        {(rows.length > 1 ||
+        {(visibleRows.length > 1 ||
           selectionMessage ||
           versionSelector ||
           showCliTerminalNote ||
@@ -1846,7 +1869,7 @@ function ToolRow({
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption">
               <span className="font-medium text-fg-1">
                 {t("appsPage.installsFound", {
-                  count: rows.length + otherCopies.length,
+                  count: visibleRows.length + otherCopies.length,
                 })}
               </span>
               {selectionMessage && (
@@ -1919,7 +1942,11 @@ function ToolRow({
                         <div className="flex min-h-7 min-w-0 items-center gap-2 whitespace-nowrap [&>div]:shrink-0">
                           {grouped && (
                             <span className="text-caption">
-                              {managedDesktop ? "Desktop" : "CLI"}
+                              {install.source === "official"
+                                ? "Desktop"
+                                : install.source === "desktop"
+                                  ? t("appsPage.bundledCli")
+                                  : "CLI"}
                             </span>
                           )}
                           <ToolInstallRow
@@ -1957,7 +1984,7 @@ function ToolRow({
                           )}
                           {disabled && <Pill>{t("appsPage.cliDisabled")}</Pill>}
                         </div>
-                        <p className="break-all whitespace-normal font-mono text-caption text-fg-2">
+                        <p className="whitespace-normal font-mono text-caption text-fg-2 [overflow-wrap:anywhere]">
                           {install.path}
                         </p>
                         {independent &&
@@ -2010,7 +2037,9 @@ function ToolRow({
                                 size="compact"
                                 variant="quiet"
                                 disabled={tools.busyTools.has(owner)}
-                                onClick={() => onInstall(true)}
+                                onClick={(event) =>
+                                  onInstall(true, event.currentTarget)
+                                }
                               >
                                 {t("appsPage.manualUpdateGuide")}
                               </Button>
@@ -2063,8 +2092,9 @@ function ToolRow({
     (!desktopManaged && (desktop ? !!info?.version : installed));
   const showManageItem = canInspect && !grouped;
   const name = companion ? APP_DISPLAY_NAME[app] : toolDisplayName(tool);
-  const status = companion?.status;
-  const desktopOnly = status?.installed && !installed && !broken && !isBusy;
+  const showDesktopSummary =
+    status?.installed &&
+    (usesWsl || (!broken && !isBusy && (!installed || (bundled && !hasCli))));
   const componentsId = useId();
   const details =
     grouped && expanded ? (
@@ -2091,6 +2121,15 @@ function ToolRow({
                   <span className="font-mono">
                     {status.version || t("appsPage.desktopConnected")}
                   </span>
+                  {bundled && (
+                    <span className="text-fg-2" title={bundled.path}>
+                      {bundledVersion
+                        ? t("appsPage.bundledCliVersion", {
+                            version: bundledVersion,
+                          })
+                        : t("appsPage.bundledCli")}
+                    </span>
+                  )}
                   <span className="text-fg-2">
                     {t("appsPage.desktopSelfUpdates")}
                   </span>
@@ -2107,14 +2146,15 @@ function ToolRow({
           </div>
         )}
         {installationList && <div>{installationList}</div>}
-        {companion && !cliCopies.length && (
+        {companion && !installationList && !bundled && (
           <div className="flex items-center gap-2 py-2 text-caption">
             <span>CLI</span>
+            {showDesktopSummary && envBadge && <Pill>{envBadge}</Pill>}
             <div className="ms-auto">{version}</div>
-            {desktopOnly && actionButton}
+            {showDesktopSummary && actionButton}
           </div>
         )}
-        {desktop &&
+        {(desktop || bundled) &&
           !hasCli &&
           !usesWsl &&
           !isVersionLoading &&
@@ -2128,7 +2168,7 @@ function ToolRow({
               <Button
                 size="compact"
                 variant="neutral"
-                onClick={() => onInstall(false)}
+                onClick={(event) => onInstall(false, event.currentTarget)}
               >
                 <Download className="h-3.5 w-3.5" />
                 {t("settings.toolInstall")}
@@ -2178,11 +2218,11 @@ function ToolRow({
           {grouped
             ? hasCli && <Pill>CLI</Pill>
             : summaryChannel && <Pill>{summaryChannel}</Pill>}
-          {envBadge && <Pill>{envBadge}</Pill>}
+          {!showDesktopSummary && envBadge && <Pill>{envBadge}</Pill>}
         </>
       }
       meta={
-        desktopOnly ? (
+        showDesktopSummary && !progressMeta ? (
           <span
             className="truncate font-mono"
             title={status.installPath ?? undefined}
@@ -2194,10 +2234,16 @@ function ToolRow({
         )
       }
       version={
-        desktopOnly ? status.version || t("appsPage.desktopConnected") : version
+        showDesktopSummary ? (
+          <span className="font-mono font-medium tabular-nums">
+            {status.version || t("appsPage.desktopConnected")}
+          </span>
+        ) : (
+          version
+        )
       }
       action={
-        desktopOnly ? null : detectionError && !isBusy && !isVersionLoading ? (
+        showDesktopSummary ? null : detectionError && !isBusy && !isVersionLoading ? (
           <HoverTip content={t("common.retry")}>
             <Button
               variant="neutral"

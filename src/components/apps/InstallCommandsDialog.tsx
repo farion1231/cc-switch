@@ -73,6 +73,7 @@ INSTALL_APPS.sort((left, right) =>
 
 export function InstallCommandsDialog({
   initialTool,
+  trigger,
   qoderTool = "qoder",
   workbuddyEdition,
   manualUpdateRequested = false,
@@ -88,6 +89,7 @@ export function InstallCommandsDialog({
   isInstallQueued,
 }: {
   initialTool: InstallApp;
+  trigger?: HTMLButtonElement | null;
   qoderTool?: "qoder" | "qodercn";
   workbuddyEdition?: WorkBuddyEdition;
   manualUpdateRequested?: boolean;
@@ -207,13 +209,6 @@ export function InstallCommandsDialog({
   const report = isDesktopInstallApp(tool)
     ? undefined
     : installationReports?.[tool];
-  const requiresManualUpdate = Boolean(
-    manualUpdate ||
-      (matchesDetectedEnvironment &&
-        (environment?.manual_update_only ||
-          report?.unmanaged ||
-          isPrereleaseVersion(environment?.version))),
-  );
   const prereleaseUpdate = Boolean(
     manualUpdate &&
       tool === "opencode" &&
@@ -256,6 +251,19 @@ export function InstallCommandsDialog({
   const copies = detectedInSelectedEnvironment
     ? (report?.installs ?? desktopCliInstalls ?? [])
     : [];
+  // A standalone install does not update the Desktop-owned CLI.
+  const bundledOnly =
+    desktopInstalled &&
+    copies.length > 0 &&
+    copies.every((copy) => copy.source === "desktop");
+  const requiresManualUpdate = Boolean(
+    manualUpdate ||
+      (matchesDetectedEnvironment &&
+        !bundledOnly &&
+        (environment?.manual_update_only ||
+          report?.unmanaged ||
+          isPrereleaseVersion(environment?.version))),
+  );
   const hasOpenCodeV2 =
     tool === "opencode" &&
     detectedInSelectedEnvironment &&
@@ -353,7 +361,15 @@ export function InstallCommandsDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="h-[min(600px,82vh)] max-w-3xl overflow-hidden">
+      <DialogContent
+        className="h-[min(600px,82vh)] max-w-3xl overflow-hidden"
+        onCloseAutoFocus={(event) => {
+          if (trigger?.isConnected && !trigger.disabled) {
+            event.preventDefault();
+            trigger.focus({ preventScroll: true });
+          }
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("appsPage.manualCommands")}</DialogTitle>
           <DialogDescription>

@@ -1411,6 +1411,50 @@ describe("AppsPage install commands", () => {
     });
     afterEach(() => spies.forEach((spy) => spy.mockRestore()));
 
+    it.each([
+      ["dsh", "DeepSeek Harness", "npm"],
+      ["opencode", "OpenCode", "npm 11.16+"],
+    ] as const)(
+      "summarizes %s Desktop and allows a fresh CLI install",
+      async (tool, name, channel) => {
+        const installPath = "C:/Programs/" + name + ".exe";
+        mocks[`${tool}DesktopStatus`] = {
+          supported: true,
+          installed: true,
+          version: "2.6.4",
+          installPath,
+        };
+        mocks.getToolInstallationReports.mockResolvedValue([
+          report(tool, {
+            unmanaged: true,
+            installs: [candidate(null, { source: "desktop" })],
+          }),
+        ]);
+        await renderApps();
+        const row = card(name);
+        expect(row.getByText("2.6.4")).toBeVisible();
+        expect(row.getByText(installPath)).toBeVisible();
+        await userEvent.click(row.getByRole("button", { name }));
+        await userEvent.click(
+          row.getByRole("button", { name: "settings.toolInstall" }),
+        );
+        const dialog = within(screen.getByRole("dialog"));
+        await userEvent.click(
+          dialog.getByRole("button", {
+            name: "settings.toolInstall " + channel,
+          }),
+        );
+        expect(mocks.runToolLifecycleAction).toHaveBeenCalledWith(
+          [tool],
+          "install",
+          expect.anything(),
+          undefined,
+          undefined,
+          expect.stringMatching(/^npm/),
+        );
+      },
+    );
+
     const openDialog = async (preferredTerminal?: string) => {
       if (preferredTerminal) mocks.settings = { preferredTerminal };
       const user = userEvent.setup();
