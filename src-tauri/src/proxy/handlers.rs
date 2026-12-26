@@ -1116,6 +1116,12 @@ fn decode_codex_request_body_with_limit(
                 log::warn!("[Codex] 请求体解压后超过大小上限 ({encoding}, limit={limit})");
                 return Err(ProxyError::RequestBodyTooLarge(limit));
             }
+            Err(DecompressError::TooManyCodings { count, max }) => {
+                log::warn!("[Codex] 请求体 content-encoding 堆叠层数过多 ({count} > {max})");
+                return Err(ProxyError::InvalidRequest(format!(
+                    "Too many request content-encoding layers ({count} > {max})"
+                )));
+            }
             Err(e) => {
                 log::warn!("[Codex] 请求体解压失败 ({encoding}): {e}");
                 return Err(ProxyError::InvalidRequest(format!(
@@ -7826,6 +7832,24 @@ mod stack_tests {
                 .expect_err("decompression bomb must be rejected");
         assert!(matches!(err, ProxyError::RequestBodyTooLarge(65536)));
         assert_eq!(err.into_response().status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[test]
+    fn decode_codex_request_body_rejects_excessive_coding_depth_with_400() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.append("content-encoding", "gzip, identity, gzip".parse().unwrap());
+        headers.append("content-encoding", "br, zstd".parse().unwrap());
+        let err = decode_codex_request_body_with_limit(
+            &mut headers,
+            Bytes::from_static(b"ignored"),
+            64 * 1024,
+        )
+        .expect_err("excessive coding depth must be rejected");
+        assert!(matches!(
+            &err,
+            ProxyError::InvalidRequest(message) if message == "Too many request content-encoding layers (4 > 3)"
+        ));
+        assert_eq!(err.into_response().status(), StatusCode::BAD_REQUEST);
     }
 
     /// 客户端发来的请求体不是合法 JSON 属于请求错误（400），不是代理内部错误（500）：
