@@ -6946,6 +6946,46 @@ mod request_compression {
     }
 
     #[tokio::test]
+    async fn inline_image_json_roundtrips_while_url_reference_stays_small() {
+        let upstream = upstream(vec![]).await;
+        let forwarder = forwarder(None);
+        // Synthetic Base64-like content keeps this test self-contained. It
+        // verifies transport preservation, not image decoding or compression
+        // ratios for real image formats.
+        let inline_image_url = format!("data:image/png;base64,{}", "QUJD".repeat(24 * 1024));
+        let inline_body = serde_json::to_vec(&json!({
+            "input": [{
+                "role": "user",
+                "content": [{ "type": "input_image", "image_url": inline_image_url }]
+            }]
+        }))
+        .unwrap();
+        assert!(inline_body.len() >= 64 * 1024);
+        send(&forwarder, &upstream, inline_body.clone()).await;
+
+        let url_body = serde_json::to_vec(&json!({
+            "input": [{
+                "role": "user",
+                "content": [{
+                    "type": "input_image",
+                    "image_url": "https://images.example/reference.png"
+                }]
+            }]
+        }))
+        .unwrap();
+        assert!(url_body.len() < 64 * 1024);
+        send(&forwarder, &upstream, url_body.clone()).await;
+
+        assert_eq!(upstream.encodings(), [zstd(), None]);
+        let seen = upstream.seen.lock().unwrap();
+        let decoded = crate::proxy::content_encoding::decompress_body("zstd", &seen[0].body)
+            .unwrap()
+            .unwrap();
+        assert_eq!(decoded, inline_body);
+        assert_eq!(seen[1].body, Bytes::from(url_body));
+    }
+
+    #[tokio::test]
     async fn gzip_compressed_body_decodes_to_the_same_bytes() {
         use std::io::Read;
 
