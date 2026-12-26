@@ -783,6 +783,12 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub stack_models: Option<Vec<ClaudeStackModel>>,
+    /// Pi：保存/启用该供应商后，把它 `models` 数组的首个模型同步为 Pi 的默认模型
+    /// （写入 `settings.json` 的 `defaultProvider` / `defaultModel`）。
+    ///
+    /// 默认关闭；只有用户在表单里显式打开才会改写 Pi 拥有的 `settings.json`。
+    #[serde(rename = "piDefaultModelSync", skip_serializing_if = "Option::is_none")]
+    pub pi_default_model_sync: Option<bool>,
 }
 
 /// Stack 模式下 Claude Code 供应商发布的一个模型。
@@ -828,6 +834,12 @@ impl ProviderMeta {
     /// 会按更高速率消耗 ChatGPT 订阅配额，用户需显式开启以换取更低延迟。
     pub fn codex_fast_mode_enabled(&self) -> bool {
         self.codex_fast_mode.unwrap_or(false)
+    }
+
+    /// Pi 默认模型同步是否开启。默认关闭：缺省或 `Some(false)` 都表示不改写
+    /// Pi 的 `settings.json`。
+    pub fn pi_default_model_sync_enabled(&self) -> bool {
+        self.pi_default_model_sync.unwrap_or(false)
     }
 
     /// 经校验的 Provider 级自定义 User-Agent。见 [`parse_custom_user_agent`]。
