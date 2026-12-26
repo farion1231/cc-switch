@@ -113,7 +113,7 @@ export function InstallCommandsDialog({
   const displayAppName = (app: InstallApp) =>
     app === "workbuddy"
       ? workbuddyAppName(downloadEdition)
-      : installAppName(app);
+      : installAppName(app).replace(/ CLI$/, "");
   const [availability, setAvailability] = useState<Record<string, boolean>>();
   const [tool, setTool] = useState(initialTool);
   const detailsScrollRef = useRef<HTMLDivElement | null>(null);
@@ -175,7 +175,9 @@ export function InstallCommandsDialog({
   const visibleTools = INSTALL_APPS.filter(
     (name) =>
       (!(name === "qoder" || name === "qodercn") || name === qoderTool) &&
-      displayAppName(name).toLowerCase().includes(query),
+      (displayAppName(name).toLowerCase().includes(query) ||
+        (!isDesktopInstallApp(name) &&
+          toolDisplayName(name).toLowerCase().includes(query))),
   );
   const environment = toolVersionByName.get(tool);
   const canSelectEnvironment = isWindows() && !isDesktopInstallApp(tool);
