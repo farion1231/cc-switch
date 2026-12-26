@@ -11,8 +11,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Loader2, Plus, AlertTriangle, RefreshCw } from "lucide-react";
+import {
+  Loader2,
+  Plus,
+  AlertTriangle,
+  RefreshCw,
+  Sparkles,
+} from "lucide-react";
 import { useCodexOauth } from "./hooks/useCodexOauth";
+import { useCodexWarmup } from "@/hooks/useCodexWarmup";
 import type { CodexLoginMethod } from "@/lib/api/auth";
 import {
   ManagedAccountRemoveDialog,
@@ -121,6 +128,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
     refetchStatus,
   } = useCodexOauth(loginMethod);
   const accountUsers = useManagedAccountUsers("codex_oauth", defaultAccountId);
+  const { warmingAll: isWarmingAll, warmupAll } = useCodexWarmup();
   const [removeTarget, setRemoveTarget] =
     React.useState<ManagedAccountRemoveTarget | null>(null);
 
@@ -477,26 +485,47 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
       })}
       onAdd={addAccount}
       loginControl={
-        <Select
-          value={loginMethod}
-          onValueChange={(value) => setLoginMethod(value as CodexLoginMethod)}
-          disabled={isAddingAccount}
-        >
-          <SelectTrigger
-            aria-label={t("codexOauth.loginMethod")}
-            className="h-7 w-[136px]"
+        <div className="flex items-center gap-2">
+          {accounts.length > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              disabled={isWarmingAll}
+              onClick={() => void warmupAll(false)}
+              className="h-7 gap-1 border-amber-500/35 bg-amber-500/10 px-2 text-amber-700 hover:bg-amber-500/15 hover:text-amber-800 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20"
+            >
+              {isWarmingAll ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.85} />
+              )}
+              {isWarmingAll
+                ? t("codexOauth.warmup.warming", { defaultValue: "预热中…" })
+                : t("codexOauth.warmup.oneClick", { defaultValue: "一键预热" })}
+            </Button>
+          )}
+          <Select
+            value={loginMethod}
+            onValueChange={(value) => setLoginMethod(value as CodexLoginMethod)}
+            disabled={isAddingAccount}
           >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent align="end">
-            <SelectItem value="browser">
-              {t("codexOauth.browserLogin")}
-            </SelectItem>
-            <SelectItem value="device_code">
-              {t("codexOauth.deviceCodeLogin")}
-            </SelectItem>
-          </SelectContent>
-        </Select>
+            <SelectTrigger
+              aria-label={t("codexOauth.loginMethod")}
+              className="h-7 w-[136px]"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end">
+              <SelectItem value="browser">
+                {t("codexOauth.browserLogin")}
+              </SelectItem>
+              <SelectItem value="device_code">
+                {t("codexOauth.deviceCodeLogin")}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
       }
       canReauth
       onReauth={reauthAccount}

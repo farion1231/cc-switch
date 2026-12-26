@@ -936,7 +936,26 @@ fn is_codex_token_stale(last_refresh: &str, now_secs: i64) -> bool {
 struct CodexRateLimitWindow {
     used_percent: Option<f64>,
     limit_window_seconds: Option<i64>,
+    reset_after_seconds: Option<i64>,
     reset_at: Option<i64>,
+}
+
+/// 判断 Codex 限速窗口是否尚未启动（满额占位态）：
+/// 仅当 `used == 0.0` 且剩余重置秒数等于完整窗口时长（允许 2 秒时钟抖动）时隐藏 `resets_at`。
+/// 极轻量预热后 `used` 可能仍为 `0.0`，但 `reset_after_seconds < limit_window_seconds - 2`，
+/// 此时窗口已真实起表，应保留 `resets_at` 展示倒计时。
+fn codex_window_is_unstarted(
+    used: f64,
+    reset_after_seconds: Option<i64>,
+    limit_window_seconds: Option<i64>,
+) -> bool {
+    if used != 0.0 {
+        return false;
+    }
+    match (reset_after_seconds, limit_window_seconds) {
+        (Some(rem), Some(lim)) if lim > 0 => rem >= lim.saturating_sub(2),
+        _ => true,
+    }
 }
 
 #[derive(Deserialize)]
@@ -1205,10 +1224,14 @@ pub(crate) async fn query_codex_usage(
                         .map(window_seconds_to_tier_name)
                         .unwrap_or_else(|| "unknown".to_string()),
                     utilization: used,
-                    // 已用额度为 0 时，上游可能返回当前时间加窗口时长；
-                    // 隐藏该占位时间，避免产生虚假的倒计时。
-                    // 使用原始用量，保留非零用量取整后仍剩余 100% 的倒计时。
-                    resets_at: if used == 0.0 {
+                    // 窗口尚未启动时（已用为 0 且 reset_after_seconds 等于完整窗口时长），
+                    // 上游返回的是当前时间加窗口时长的占位值，隐藏以避免虚假倒计时；
+                    // 极轻量预热起表后即使 used 仍为 0，只要 reset_after_seconds 已开始递减即显示倒计时。
+                    resets_at: if codex_window_is_unstarted(
+                        used,
+                        window.reset_after_seconds,
+                        window.limit_window_seconds,
+                    ) {
                         None
                     } else {
                         window.reset_at.and_then(unix_ts_to_iso)
@@ -2442,6 +2465,19 @@ mod tests {
         assert_eq!(parse(r#"{"credits":{"has_credits":true}}"#), None);
         assert_eq!(parse(r#"{"credits":"weird","rate_limit":null}"#), None);
         assert_eq!(parse(r#"{}"#), None);
+    }
+
+    #[test]
+    fn codex_window_unstarted_distinguishes_placeholder_from_warmed_zero_pct() {
+        // 未起表：used=0 且剩余秒数等于完整窗口时长（或 2 秒误差内）
+        assert!(codex_window_is_unstarted(0.0, Some(18000), Some(18000)));
+        assert!(codex_window_is_unstarted(0.0, Some(17998), Some(18000)));
+        assert!(codex_window_is_unstarted(0.0, None, Some(18000)));
+        // 已预热起表：used 仍为 0，但剩余秒数已明显小于完整窗口时长
+        assert!(!codex_window_is_unstarted(0.0, Some(17561), Some(18000)));
+        assert!(!codex_window_is_unstarted(0.0, Some(604361), Some(604800)));
+        // 已有用量：必定已起表
+        assert!(!codex_window_is_unstarted(1.0, Some(18000), Some(18000)));
     }
 
     /// 和 codex-rs `compute_store_key` 同一算法：路径不存在时按原样算，存在时先规范化

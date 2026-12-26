@@ -2019,7 +2019,23 @@
     "loginMethod": "Anmeldemethode",
     "browserLogin": "Browser-Anmeldung",
     "deviceCodeLogin": "Anmeldung per Gerätecode",
-    "loginExpired": "Anmeldung abgelaufen. Bitte erneut versuchen."
+    "loginExpired": "Anmeldung abgelaufen. Bitte erneut versuchen.",
+    "warmup": {
+      "oneClick": "Alle aufwärmen",
+      "warming": "Wärmt auf…",
+      "batchTooltip": "Alle offiziellen Codex-Konten aufwärmen, deren Kontingent-Timer noch nicht gestartet ist (überspringt aktive Konten & API-Relays)",
+      "singleTooltip": "Konto aufwärmen (5-Std.- & Wochen-Timer starten)",
+      "singleAria": "{{name}} aufwärmen",
+      "noAccounts": "Keine offiziellen ChatGPT-Konten zum Aufwärmen verfügbar.",
+      "singleWarmed": "{{name}} ({{model}}) aufgewärmt. Kontingent-Timer gestartet.",
+      "singleAlreadyWarm": "{{name}} läuft bereits – übersprungen.",
+      "singleFailed": "Aufwärmen von {{name}} fehlgeschlagen: {{error}}",
+      "batchWarmed": "Aufwärmen abgeschlossen: {{warmed}} offizielle(s) Konto/Konten gestartet.",
+      "batchWarmedAndSkipped": "Aufwärmen abgeschlossen: {{warmed}} gestartet, {{skipped}} bereits aktiv.",
+      "batchAllAlreadyWarm": "Alle {{count}} offiziellen Konten laufen bereits.",
+      "batchPartial": "Aufwärmen beendet: {{warmed}} aufgewärmt, {{skipped}} übersprungen, {{failed}} fehlgeschlagen{{detail}}",
+      "batchFailed": "Aufwärmen fehlgeschlagen: {{error}}"
+    }
   },
   "xaiOauth": {
     "authStatus": "xAI-OAuth-Authentifizierung",

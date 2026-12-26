@@ -2019,7 +2019,23 @@
     "loginMethod": "Login method",
     "browserLogin": "Browser login",
     "deviceCodeLogin": "Device-code login",
-    "loginExpired": "Login expired. Please try again."
+    "loginExpired": "Login expired. Please try again.",
+    "warmup": {
+      "oneClick": "Warm Up All",
+      "warming": "Warming…",
+      "batchTooltip": "Warm up all official Codex accounts whose quota timer has not started (skips active accounts & API relays)",
+      "singleTooltip": "Warm up account (start 5h & weekly quota timer)",
+      "singleAria": "Warm up {{name}}",
+      "noAccounts": "No official ChatGPT accounts available to warm up.",
+      "singleWarmed": "Warmed up {{name}} ({{model}}). Quota timer started.",
+      "singleAlreadyWarm": "{{name}} is already ticking — skipped.",
+      "singleFailed": "Failed to warm up {{name}}: {{error}}",
+      "batchWarmed": "Warm-up complete: {{warmed}} official account(s) started.",
+      "batchWarmedAndSkipped": "Warm-up complete: {{warmed}} started, {{skipped}} already active.",
+      "batchAllAlreadyWarm": "All {{count}} official account(s) are already ticking.",
+      "batchPartial": "Warm-up finished: {{warmed}} warmed, {{skipped}} skipped, {{failed}} failed{{detail}}",
+      "batchFailed": "Warm-up failed: {{error}}"
+    }
   },
   "xaiOauth": {
     "authStatus": "xAI OAuth authentication",

@@ -6,6 +6,10 @@
 //! 此处定义 State wrapper 以及 Codex OAuth 专属的订阅额度和模型列表查询命令。
 
 use crate::proxy::providers::codex_oauth_auth::{CodexOAuthError, CodexOAuthManager};
+use crate::services::codex_oauth_warmup::{
+    next_batch_jitter_delay, warmup_account, CodexWarmupAccountResult, CodexWarmupBatchResult,
+    CodexWarmupStatus,
+};
 use crate::services::model_fetch::FetchedModel;
 use crate::services::subscription::{query_codex_quota, CredentialStatus, SubscriptionQuota};
 use std::sync::Arc;
@@ -130,4 +134,138 @@ pub async fn get_codex_oauth_models(
         .map_err(|e| e.to_string())?;
 
     crate::services::codex_oauth_models::fetch_models_with_token(&token, &chatgpt_account_id).await
+}
+
+/// 预热单个托管 Codex OAuth 账号（触发 5 小时 / 7 天重置窗口计时）
+#[tauri::command(rename_all = "camelCase")]
+pub async fn warmup_codex_oauth_account(
+    app: tauri::AppHandle,
+    app_state: State<'_, crate::store::AppState>,
+    account_id: Option<String>,
+    force: Option<bool>,
+    state: State<'_, CodexOAuthState>,
+) -> Result<CodexWarmupAccountResult, String> {
+    let manager = &state.0;
+    let resolved = match account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        Some(id) => Some(id.to_string()),
+        None => manager.default_account_id().await,
+    };
+    let Some(id) = resolved else {
+        return Err("No ChatGPT account available".to_string());
+    };
+
+    let account = manager
+        .list_accounts()
+        .await
+        .into_iter()
+        .find(|item| item.id == id);
+
+    let email_hint = account.as_ref().map(|item| item.login.clone());
+    if account.as_ref().is_some_and(|item| item.reauth_required) {
+        return Ok(CodexWarmupAccountResult {
+            account_id: id,
+            email: email_hint.unwrap_or_default(),
+            status: CodexWarmupStatus::Failed,
+            model: None,
+            error: Some(
+                "Account requires re-authentication in Auth Center before warmup.".to_string(),
+            ),
+            quota: None,
+        });
+    }
+
+    let result = warmup_account(manager, &id, email_hint, force.unwrap_or(false)).await;
+    if let Some(ref quota) = result.quota {
+        app_state.usage_cache.put_codex_oauth(id, quota.clone());
+        crate::tray::schedule_tray_refresh(&app);
+    }
+    Ok(result)
+}
+
+/// 一键预热全部托管 Codex OAuth 官方账号（自动跳过第三方中转与已开始计时的账号）
+#[tauri::command(rename_all = "camelCase")]
+pub async fn warmup_all_codex_oauth_accounts(
+    app: tauri::AppHandle,
+    app_state: State<'_, crate::store::AppState>,
+    force: Option<bool>,
+    state: State<'_, CodexOAuthState>,
+) -> Result<CodexWarmupBatchResult, String> {
+    let manager = &state.0;
+    let accounts = manager.list_accounts().await;
+    let force_warmup = force.unwrap_or(false);
+
+    let mut results = Vec::with_capacity(accounts.len());
+    let mut warmed = 0usize;
+    let mut skipped = 0usize;
+    let mut failed = 0usize;
+    let mut sent_upstream = false;
+    let mut cache_updated = false;
+
+    for account in accounts {
+        if account.reauth_required {
+            failed += 1;
+            results.push(CodexWarmupAccountResult {
+                account_id: account.id,
+                email: account.login,
+                status: CodexWarmupStatus::Failed,
+                model: None,
+                error: Some(
+                    "Account requires re-authentication in Auth Center before warmup.".to_string(),
+                ),
+                quota: None,
+            });
+            continue;
+        }
+
+        if sent_upstream {
+            tokio::time::sleep(next_batch_jitter_delay()).await;
+        }
+
+        let res = warmup_account(
+            manager,
+            &account.id,
+            Some(account.login.clone()),
+            force_warmup,
+        )
+        .await;
+
+        if let Some(ref quota) = res.quota {
+            app_state
+                .usage_cache
+                .put_codex_oauth(account.id.clone(), quota.clone());
+            cache_updated = true;
+        }
+
+        match res.status {
+            CodexWarmupStatus::Warmed => {
+                warmed += 1;
+                sent_upstream = true;
+            }
+            CodexWarmupStatus::AlreadyWarm => {
+                skipped += 1;
+                sent_upstream = false;
+            }
+            CodexWarmupStatus::Failed => {
+                failed += 1;
+                sent_upstream = false;
+            }
+        }
+        results.push(res);
+    }
+
+    if cache_updated {
+        crate::tray::schedule_tray_refresh(&app);
+    }
+
+    Ok(CodexWarmupBatchResult {
+        total: results.len(),
+        warmed,
+        skipped,
+        failed,
+        results,
+    })
 }

@@ -1951,7 +1951,23 @@
     "loginMethod": "Oturum açma yöntemi",
     "browserLogin": "Tarayıcıyla oturum aç",
     "deviceCodeLogin": "Cihaz koduyla oturum aç",
-    "loginExpired": "Oturum süresi doldu. Lütfen yeniden deneyin."
+    "loginExpired": "Oturum süresi doldu. Lütfen yeniden deneyin.",
+    "warmup": {
+      "oneClick": "Tümünü Isıt",
+      "warming": "Isıtılıyor…",
+      "batchTooltip": "Kota sayacı başlamamış tüm resmi Codex hesaplarını tek tıkla ısıtır (aktif hesapları ve API rölelerini atlar)",
+      "singleTooltip": "Hesabı ısıt (5 saatlik ve haftalık kota sayacını başlat)",
+      "singleAria": "{{name}} hesabını ısıt",
+      "noAccounts": "Isıtılacak resmi ChatGPT hesabı yok.",
+      "singleWarmed": "{{name}} ({{model}}) ısıtıldı. Kota sayacı başlatıldı.",
+      "singleAlreadyWarm": "{{name}} zaten çalışıyor — atlandı.",
+      "singleFailed": "{{name}} ısıtılamadı: {{error}}",
+      "batchWarmed": "Isıtma tamamlandı: {{warmed}} resmi hesap başlatıldı.",
+      "batchWarmedAndSkipped": "Isıtma tamamlandı: {{warmed}} başlatıldı, {{skipped}} zaten aktifti.",
+      "batchAllAlreadyWarm": "Tüm {{count}} resmi hesap zaten sayaçta.",
+      "batchPartial": "Isıtma bitti: {{warmed}} başarılı, {{skipped}} atlandı, {{failed}} başarısız{{detail}}",
+      "batchFailed": "Toplu ısıtma başarısız: {{error}}"
+    }
   },
   "xaiOauth": {
     "authStatus": "xAI OAuth kimlik doğrulaması",

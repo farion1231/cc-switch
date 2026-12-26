@@ -2019,7 +2019,23 @@
     "loginMethod": "로그인 방법",
     "browserLogin": "브라우저 로그인",
     "deviceCodeLogin": "디바이스 코드 로그인",
-    "loginExpired": "로그인이 만료되었습니다. 다시 시도해 주세요."
+    "loginExpired": "로그인이 만료되었습니다. 다시 시도해 주세요.",
+    "warmup": {
+      "oneClick": "일괄 워밍업",
+      "warming": "워밍업 중…",
+      "batchTooltip": "할당량 타이머가 시작되지 않은 공식 Codex 계정을 일괄 워밍업합니다 (진행 중인 계정 및 API 중계 제외)",
+      "singleTooltip": "계정 워밍업 (5시간 및 주간 타이머 시작)",
+      "singleAria": "{{name}} 워밍업",
+      "noAccounts": "워밍업할 공식 ChatGPT 계정이 없습니다.",
+      "singleWarmed": "{{name}}({{model}}) 워밍업 완료. 할당량 타이머가 시작되었습니다.",
+      "singleAlreadyWarm": "{{name}} 계정은 이미 타이머가 진행 중이어서 건너뛰었습니다.",
+      "singleFailed": "{{name}} 워밍업 실패: {{error}}",
+      "batchWarmed": "일괄 워밍업 완료: 공식 계정 {{warmed}}개 시작됨.",
+      "batchWarmedAndSkipped": "워밍업 완료: {{warmed}}개 시작, {{skipped}}개 이미 진행 중.",
+      "batchAllAlreadyWarm": "모든 공식 계정 {{count}}개가 이미 타이머 진행 중입니다.",
+      "batchPartial": "워밍업 종료: 성공 {{warmed}}, 건너뜀 {{skipped}}, 실패 {{failed}}{{detail}}",
+      "batchFailed": "일괄 워밍업 실패: {{error}}"
+    }
   },
   "xaiOauth": {
     "authStatus": "xAI OAuth 인증",
