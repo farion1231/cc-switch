@@ -5916,7 +5916,14 @@ mod bookkeeping {
             for _ in 0..20 {
                 let _ = fwd
                     .router
-                    .record_result(id, &AppType::Claude, false, false, Some("seed".into()))
+                    .record_result(
+                        id,
+                        &AppType::Claude,
+                        false,
+                        false,
+                        Some("seed".into()),
+                        false,
+                    )
                     .await;
             }
         }
