@@ -1146,6 +1146,12 @@ describe("AppsPage visibility column", () => {
 
   it("reports a broken CLI bundled with DeepSeek Harness Desktop without offering to change it", async () => {
     missing.clear();
+    mocks.dshDesktopStatus = {
+      supported: true,
+      installed: true,
+      version: "2.6.4",
+      installPath: "/Applications/DeepSeek Harness.app",
+    };
     const getVersions = mocks.getToolVersions.getMockImplementation()!;
     mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
       ((await getVersions(tools)) as ToolVersions).map((tool) =>
@@ -1193,20 +1199,37 @@ describe("AppsPage visibility column", () => {
         name: /settings\.tool(Install|Update|Uninstall)/,
       }),
     ).toBeNull();
+    await userEvent.click(
+      row.getByRole("button", { name: "DeepSeek Harness" }),
+    );
+    expect(row.getAllByText("Desktop")).toHaveLength(2);
+    expect(
+      row.getByText("appsPage.bundledCli").closest("[data-desktop-subrow]"),
+    ).toBeTruthy();
+    expect(
+      row.getByRole("button", { name: "settings.toolInstall" }),
+    ).toBeVisible();
   });
 
   it.each([
-    ["windows", true],
+    ["windows", false],
     ["wsl", false],
+    ["wsl", true],
   ])(
-    "counts Desktop as installed in the install dialog on %s: %s",
-    async (env_type, expected) => {
+    "keeps local Desktop separate from %s CLI state (CLI installed: %s)",
+    async (env_type, cliInstalled) => {
       const platform = vi
         .spyOn(navigator, "userAgent", "get")
         .mockReturnValue("Windows NT 10.0");
       missing.clear();
-      missing.add("dsh");
-      mocks.dshDesktopStatus.installed = true;
+      if (cliInstalled) outdated.add("dsh");
+      else missing.add("dsh");
+      mocks.dshDesktopStatus = {
+        supported: true,
+        installed: true,
+        version: "2.6.4",
+        installPath: "C:/Programs/dsh.exe",
+      };
       const getVersions = mocks.getToolVersions.getMockImplementation()!;
       mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
         ((await getVersions(tools)) as ToolVersions).map((tool) =>
@@ -1222,6 +1245,22 @@ describe("AppsPage visibility column", () => {
       try {
         const user = userEvent.setup();
         await renderApps();
+        if (env_type === "wsl") {
+          const row = card("DeepSeek Harness");
+          expect(row.getByText("C:/Programs/dsh.exe")).toBeVisible();
+          expect(row.queryByText(/Ubuntu/)).toBeNull();
+          await user.click(
+            row.getByRole("button", { name: "DeepSeek Harness" }),
+          );
+          expect(row.getByText(/Ubuntu/)).toBeVisible();
+          expect(
+            row.getByRole("button", {
+              name: cliInstalled
+                ? "settings.toolUpdate"
+                : "settings.toolInstall",
+            }),
+          ).toBeVisible();
+        }
         const dialog = await openInstallCommands(user);
         await user.click(
           dialog.getByRole("button", { name: "DeepSeek Harness" }),
@@ -1230,7 +1269,7 @@ describe("AppsPage visibility column", () => {
           await user.click(dialog.getByRole("button", { name: "WSL" }));
         expect(
           dialog.queryByText("appsPage.installAlreadyInstalled") !== null,
-        ).toBe(expected);
+        ).toBe(env_type === "windows" || cliInstalled);
       } finally {
         platform.mockRestore();
       }

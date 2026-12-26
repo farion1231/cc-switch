@@ -3969,6 +3969,7 @@
     "installSourceUnknown": "Неизвестный источник",
     "desktopInstallation": "Настольное приложение",
     "detectedInstalled": "Установлено",
+    "bundledCli": "Встроенный CLI",
     "bundledCliVersion": "Встроенный CLI {{version}}",
     "updateNeedsNode": "Для {{version}} требуется Node {{required}}, но эта установка работает на Node {{current}}. Сначала обновите Node.",
     "toolQueued": "В очереди, ждёт завершения другого приложения",

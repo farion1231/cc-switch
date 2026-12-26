@@ -3969,6 +3969,7 @@
     "installSourceUnknown": "インストール元不明",
     "desktopInstallation": "デスクトップアプリ",
     "detectedInstalled": "インストール済み",
+    "bundledCli": "同梱 CLI",
     "bundledCliVersion": "同梱 CLI {{version}}",
     "updateNeedsNode": "{{version}} には Node {{required}} が必要ですが、このインストールは Node {{current}} で動いています。先に Node を更新してください。",
     "toolQueued": "順番待ち中（前のアプリの完了待ち）",

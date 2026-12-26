@@ -3969,6 +3969,7 @@
     "installSourceUnknown": "來源未知",
     "desktopInstallation": "桌面應用程式",
     "detectedInstalled": "已安裝",
+    "bundledCli": "內建 CLI",
     "bundledCliVersion": "內建 CLI {{version}}",
     "updateNeedsNode": "新版本 {{version}} 需要 Node {{required}}，這處安裝用的是 Node {{current}}，需要先升級 Node。",
     "toolQueued": "排隊中，等前一個應用完成",

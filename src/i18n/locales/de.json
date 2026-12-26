@@ -3969,6 +3969,7 @@
     "installSourceUnknown": "Unbekannte Quelle",
     "desktopInstallation": "Desktop-App",
     "detectedInstalled": "Installiert",
+    "bundledCli": "Enthaltene CLI",
     "bundledCliVersion": "Enthaltene CLI {{version}}",
     "updateNeedsNode": "{{version}} erfordert Node {{required}}, diese Installation läuft aber mit Node {{current}}. Aktualisieren Sie zuerst Node.",
     "toolQueued": "In der Warteschlange, wartet auf eine andere App",
