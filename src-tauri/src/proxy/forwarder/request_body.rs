@@ -210,7 +210,7 @@ pub(super) fn codex_anthropic_cache_config(config: &OptimizerConfig) -> Optimize
     }
 }
 
-pub(super) fn apply_local_proxy_body_overrides(
+pub(crate) fn apply_local_proxy_body_overrides(
     body: &mut Value,
     overrides: &LocalProxyRequestOverrides,
 ) -> bool {
@@ -268,6 +268,6 @@ pub(super) fn merge_json_override_inner(
     }
 }
 
-pub(super) fn prepare_upstream_request_body(request_body: Value) -> Value {
+pub(crate) fn prepare_upstream_request_body(request_body: Value) -> Value {
     canonicalize_value(filter_private_params_with_whitelist(request_body, &[]))
 }

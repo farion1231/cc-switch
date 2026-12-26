@@ -776,6 +776,10 @@ async fn handle_claude_transform(
             let app_type_str = ctx.app_type_str;
             // Gemini 转换出的 message_delta 是最终 usage 快照，按它记账（见 parser 注释）。
             let final_delta_authoritative = api_format == "gemini_native";
+            let classifier_wait = ctx
+                .safeguards
+                .as_ref()
+                .map(|request| request.classifier_wait_tracker());
 
             Some(SseUsageCollector::new_for_converted_stream(
                 start_time,
@@ -793,6 +797,12 @@ async fn handle_claude_transform(
                             .filter(|m| !m.is_empty())
                             .unwrap_or_else(|| fallback_model.clone());
                         let latency_ms = start_time.elapsed().as_millis() as u64;
+                        let latency_ms = latency_ms.saturating_sub(
+                            classifier_wait
+                                .as_ref()
+                                .map(|tracker| tracker.elapsed_ms())
+                                .unwrap_or(0),
+                        );
                         let state = state.clone();
                         let provider_id = provider_id.clone();
                         let session_id = session_id.clone();
@@ -848,6 +858,20 @@ async fn handle_claude_transform(
             force_response_model,
         );
 
+        let body = if status.is_success() {
+            if let Some(safeguards_request) = ctx.safeguards.clone() {
+                axum::body::Body::from_stream(super::safeguards::wrap_stream(
+                    logged_stream,
+                    safeguards_request,
+                    state.clone(),
+                ))
+            } else {
+                axum::body::Body::from_stream(logged_stream)
+            }
+        } else {
+            axum::body::Body::from_stream(logged_stream)
+        };
+
         let mut headers = axum::http::HeaderMap::new();
         headers.insert(
             "Content-Type",
@@ -858,7 +882,6 @@ async fn handle_claude_transform(
             axum::http::HeaderValue::from_static("no-cache"),
         );
 
-        let body = axum::body::Body::from_stream(logged_stream);
         return Ok((headers, body).into_response());
     }
 
@@ -1041,6 +1064,16 @@ async fn handle_claude_transform(
     }
 
     // 构建响应
+    if status.is_success() {
+        if let Some(safeguards_request) = &ctx.safeguards {
+            super::safeguards::inject_into_message(
+                state,
+                safeguards_request,
+                &mut anthropic_response,
+            )
+            .await;
+        }
+    }
     let mut builder = axum::response::Response::builder().status(status);
     strip_entity_headers_for_rebuilt_body(&mut response_headers);
     strip_hop_by_hop_response_headers(&mut response_headers);

@@ -228,7 +228,19 @@ pub async fn handle_streaming(
         force_response_model,
     );
 
-    let body = axum::body::Body::from_stream(logged_stream);
+    let body = if status.is_success() && stream_content_encoding.is_none() {
+        if let Some(safeguards_request) = ctx.safeguards.clone() {
+            axum::body::Body::from_stream(super::safeguards::wrap_stream(
+                logged_stream,
+                safeguards_request,
+                state.clone(),
+            ))
+        } else {
+            axum::body::Body::from_stream(logged_stream)
+        }
+    } else {
+        axum::body::Body::from_stream(logged_stream)
+    };
     match builder.body(body) {
         Ok(resp) => resp,
         Err(e) => {
@@ -384,6 +396,33 @@ pub async fn handle_non_streaming(
     }
 
     // 构建响应
+    if status.is_success() && get_content_encoding(&response_headers).is_none() {
+        if let Some(safeguards_request) = &ctx.safeguards {
+            if let Ok(mut json_value) = serde_json::from_slice::<Value>(&body_bytes) {
+                if json_value.get("safeguard_results").is_none() {
+                    super::safeguards::inject_into_message(
+                        state,
+                        safeguards_request,
+                        &mut json_value,
+                    )
+                    .await;
+                    match serde_json::to_vec(&json_value) {
+                        Ok(rewritten) => {
+                            body_bytes = Bytes::from(rewritten);
+                            strip_entity_headers_for_rebuilt_body(&mut response_headers);
+                        }
+                        Err(e) => {
+                            log::warn!(
+                                "[{}] failed to serialize safeguards-injected body: {e}",
+                                ctx.tag
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let mut builder = axum::response::Response::builder().status(status);
     for (key, value) in response_headers.iter() {
         builder = builder.header(key, value);
@@ -843,6 +882,10 @@ pub(crate) fn create_usage_collector(
     let model_extractor = parser_config.model_extractor;
     let session_id = ctx.session_id.clone();
     let usage_request_id = ctx.usage_request_id.clone();
+    let classifier_wait = ctx
+        .safeguards
+        .as_ref()
+        .map(|request| request.classifier_wait_tracker());
 
     // Gemini may send only {"error": ...} after the HTTP 200 headers.
     let gemini_protocol = parser_config.app_type_str == "gemini";
@@ -875,6 +918,12 @@ pub(crate) fn create_usage_collector(
                 stream_error.filter(|_| app_type_str == "agy" || !usage.has_billable_tokens());
             let model = model_extractor(&events, &fallback_model);
             let latency_ms = start_time.elapsed().as_millis() as u64;
+            let latency_ms = latency_ms.saturating_sub(
+                classifier_wait
+                    .as_ref()
+                    .map(|tracker| tracker.elapsed_ms())
+                    .unwrap_or(0),
+            );
             let state = state.clone();
             let provider_id = provider_id.clone();
             let session_id = session_id.clone();

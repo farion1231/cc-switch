@@ -1893,7 +1893,9 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
     /// 非 Anthropic 格式转换会把请求体重建成另一种 wire format，`safeguards`
     /// 在转换目标里没有对应物，不参与本单的透传验收。
     #[tokio::test]
+    #[serial_test::serial]
     async fn claude_native_non_streaming_passthrough_keeps_safeguards_fields() {
+        let _home = crate::test_support::TestHome::new();
         let captured = Arc::new(Mutex::new(Vec::<CapturedRequest>::new()));
         let upstream_body = r#"{
             "id": "msg_test",
@@ -1910,7 +1912,10 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
                 .await;
         let (_db, port, proxy) =
             start_proxy_with_claude_provider(format!("http://{mock_addr}")).await;
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("build direct test client");
 
         let mut request_body = safeguards_test_body();
         request_body["stream"] = Value::Bool(false);
@@ -1945,7 +1950,9 @@ data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\
     }
 
     #[tokio::test]
+    #[serial_test::serial]
     async fn claude_native_streaming_passthrough_keeps_safeguard_results() {
+        let _home = crate::test_support::TestHome::new();
         let captured = Arc::new(Mutex::new(Vec::<CapturedRequest>::new()));
         let upstream_sse = "event: message_start\n\
 data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_test\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-5\",\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}},\"safeguard_results\":[{\"type\":\"bash\",\"verdict\":\"allow\"}]}\n\
@@ -1958,7 +1965,10 @@ data: {\"type\":\"message_stop\"}\n\
                 .await;
         let (_db, port, proxy) =
             start_proxy_with_claude_provider(format!("http://{mock_addr}")).await;
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("build direct test client");
 
         let mut request_body = safeguards_test_body();
         request_body["stream"] = Value::Bool(true);

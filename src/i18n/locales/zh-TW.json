@@ -498,6 +498,28 @@
         "title": "雲端同步",
         "description": "透過 WebDAV 在多裝置間同步資料"
       },
+      "safeguards": {
+        "title": "Auto Mode 安全檢查分類器",
+        "description": "經本地代理使用第三方模型時，由本機用設定的模型回答 Claude Code auto mode 的伺服器端安全檢查（safeguards）",
+        "enabled": "啟用本地安全檢查分類器",
+        "enabledDescription": "開啟後，本地代理路由不會在 Claude 設定中下發閘道相容用的 CLAUDE_CODE_AUTO_MODE_SERVER=0，並會先把每個工具呼叫交給所選模型審查。直連模式仍套用供應商自己的設定。",
+        "provider": "分類器供應商",
+        "providerPlaceholder": "選擇 Claude 供應商",
+        "apiFormat": "介面類型",
+        "model": "分類器模型",
+        "modelPlaceholder": "例如 claude-haiku-4-5 或第三方模型 ID",
+        "timeoutSecs": "逾時（秒）",
+        "timeoutSecsPlaceholder": "25",
+        "transcriptChars": "對話轉錄預算（字元）",
+        "transcriptCharsPlaceholder": "24000",
+        "prompt": "自訂分類器提示詞",
+        "promptPlaceholder": "留空使用內建安全策略",
+        "hint": "支援 Anthropic、OpenAI Chat 與 OpenAI Responses 供應商。託管 OAuth 供應商（Codex / xAI / Copilot）、Gemini Native 供應商，以及未設定 Base URL 和靜態 API Key 的供應商不能作為分類器。",
+        "providerUnsupportedOAuth": "託管 OAuth 供應商不能作為分類器",
+        "providerUnsupportedCredentials": "請先設定 Base URL 和靜態 API Key",
+        "providerUnsupportedApiFormat": "不支援 Gemini Native 介面",
+        "saveFailed": "儲存安全檢查分類器設定失敗：{{error}}"
+      },
       "rectifier": {
         "title": "整流器",
         "description": "自動修復 API 請求中的相容性問題",

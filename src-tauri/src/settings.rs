@@ -521,6 +521,34 @@ pub struct UsageDisplaySettings {
 /// 由 `tray::tests::languages_match_shared_fixture` 生成的 `tests/config/languages.json` 比对。
 pub(crate) const LANGUAGES: &[&str] = &["zh", "zh-TW", "en", "de", "ja", "ko", "ru", "tr"];
 
+/// Claude Code Auto Mode 的服务端安全检查（`safeguards`）本地分类器配置。
+///
+/// 出现即启用：cc-switch 本地代理收到带 `safeguards` 的 `/v1/messages` 请求时，
+/// 用这里配置的 Claude 供应商和模型给每个待执行的工具调用出 `safeguard_results`。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SafeguardsClassifierSettings {
+    /// Claude 供应商 ID（数据库 `providers` 表）
+    #[serde(default)]
+    pub provider_id: String,
+    /// 用作分类器的模型名
+    #[serde(default)]
+    pub model: String,
+    /// 分类器接口类型（`anthropic` / `openai_chat` / `openai_responses`）；
+    /// 缺省沿用供应商自己的 API 格式
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_format: Option<String>,
+    /// 分类器请求超时（秒）；缺省 25
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u32>,
+    /// 发给分类器的对话转录预算（字符数）；缺省 24000
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_chars: Option<u32>,
+    /// 自定义分类器系统提示词；缺省使用内置策略
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+}
+
 /// 应用设置结构
 ///
 /// 存储设备级别设置，保存在本地 `~/.cc-switch/settings.json`，不随数据库同步。
@@ -645,6 +673,9 @@ pub struct AppSettings {
     /// slug 还在合并目录里时写进目录行，规则同子 agent 模型。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_stack_auto_review_model: Option<String>,
+    /// Claude Code Auto Mode 服务端安全检查的本地分类器；不设 = 不处理
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub safeguards_classifier: Option<SafeguardsClassifierSettings>,
     /// User has confirmed the failover toggle first-run notice
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failover_confirmed: Option<bool>,
@@ -891,6 +922,7 @@ impl Default for AppSettings {
             codex_stack_subagent_model: None,
             codex_stack_subagent_reasoning_effort: None,
             codex_stack_auto_review_model: None,
+            safeguards_classifier: None,
             failover_confirmed: None,
             first_run_notice_confirmed: None,
             onboarding_tour_seen: None,
@@ -1661,6 +1693,15 @@ pub fn codex_stack_subagent() -> (Option<String>, Option<String>) {
         non_empty(&settings.codex_stack_subagent_model),
         non_empty(&settings.codex_stack_subagent_reasoning_effort),
     )
+}
+
+/// Claude Code Auto Mode 的服务端安全检查分类器配置；供应商或模型为空视为未配置。
+pub fn safeguards_classifier() -> Option<SafeguardsClassifierSettings> {
+    read_settings()
+        .safeguards_classifier
+        .as_ref()
+        .filter(|config| !config.provider_id.trim().is_empty() && !config.model.trim().is_empty())
+        .cloned()
 }
 
 /// Codex 聚合模式下的自动审批模型 slug，空串当作没设。

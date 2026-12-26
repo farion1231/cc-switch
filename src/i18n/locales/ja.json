@@ -498,6 +498,28 @@
         "title": "クラウド同期",
         "description": "WebDAV でデバイス間のデータを同期"
       },
+      "safeguards": {
+        "title": "Auto Mode セーフティチェック分類器",
+        "description": "ローカルプロキシ経由でサードパーティモデルを使うとき、Claude Code auto mode のサーバー側セーフティチェック（safeguards）にローカルで判定を返します",
+        "enabled": "ローカルセーフティ分類器を有効化",
+        "enabledDescription": "有効にすると、ローカルプロキシ経由のルートでは Claude 設定にゲートウェイ互換用の CLAUDE_CODE_AUTO_MODE_SERVER=0 を出力せず、各ツール呼び出しを選択したモデルで審査します。直接接続モードではプロバイダー自身の設定が引き続き適用されます。",
+        "provider": "分類器プロバイダー",
+        "providerPlaceholder": "Claude プロバイダーを選択",
+        "apiFormat": "インターフェース種別",
+        "model": "分類器モデル",
+        "modelPlaceholder": "例: claude-haiku-4-5 またはサードパーティのモデル ID",
+        "timeoutSecs": "タイムアウト（秒）",
+        "timeoutSecsPlaceholder": "25",
+        "transcriptChars": "会話トランスクリプト予算（文字数）",
+        "transcriptCharsPlaceholder": "24000",
+        "prompt": "カスタム分類器プロンプト",
+        "promptPlaceholder": "空欄なら組み込みの安全ポリシーを使用",
+        "hint": "Anthropic、OpenAI Chat、OpenAI Responses プロバイダーに対応します。マネージド OAuth プロバイダー（Codex / xAI / Copilot）、Gemini Native プロバイダー、およびベース URL と静的 API キーが未設定のプロバイダーは分類器として選択できません。",
+        "providerUnsupportedOAuth": "マネージド OAuth プロバイダーは分類器に使えません",
+        "providerUnsupportedCredentials": "先にベース URL と静的 API キーを設定してください",
+        "providerUnsupportedApiFormat": "Gemini Native インターフェースには対応していません",
+        "saveFailed": "セーフティ分類器の設定を保存できませんでした: {{error}}"
+      },
       "rectifier": {
         "title": "整流器",
         "description": "API リクエストの互換性問題を自動修正",

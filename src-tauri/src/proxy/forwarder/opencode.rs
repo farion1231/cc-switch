@@ -10,7 +10,7 @@ use super::*;
 /// rejected with `400 MissingSessionID`. Claude Code and Codex already send
 /// headers the gateway recognises, Claude Desktop does not - the proxy fills
 /// the gap (see the injection site in `forward`).
-pub(super) fn is_opencode_upstream(upstream_host: Option<&str>) -> bool {
+pub(crate) fn is_opencode_upstream(upstream_host: Option<&str>) -> bool {
     upstream_host
         .map(|host| {
             let host = host.rsplit_once(':').map_or(host, |(h, _)| h);
@@ -26,7 +26,7 @@ pub(super) fn is_opencode_upstream(upstream_host: Option<&str>) -> bool {
 /// it must not change between the turns of a conversation. Claude Desktop hands
 /// CC Switch a fresh id on every request, which defeats that; hashing the
 /// conversation prefix keeps the id stable while still separating conversations.
-pub(super) fn conversation_fingerprint(body: &Value) -> Option<String> {
+pub(crate) fn conversation_fingerprint(body: &Value) -> Option<String> {
     let mut hasher = Sha256::new();
     let mut fed = false;
     if let Some(system) = body.get("system") {
@@ -54,7 +54,7 @@ pub(super) fn conversation_fingerprint(body: &Value) -> Option<String> {
 
 /// A stable session header the client already sends and the gateway recognises
 /// natively (Claude Code, Codex). Checked before deriving an id of our own.
-pub(super) fn native_session_header(headers: &http::HeaderMap) -> Option<&str> {
+pub(crate) fn native_session_header(headers: &http::HeaderMap) -> Option<&str> {
     [
         "x-claude-code-session-id",
         "session-id",
@@ -75,7 +75,7 @@ pub(super) fn native_session_header(headers: &http::HeaderMap) -> Option<&str> {
 /// Pick the value for `x-opencode-session`, most stable identity first: a native
 /// session header the client already sends, the client-provided session id, the
 /// conversation fingerprint, then the generated id.
-pub(super) fn pick_opencode_session<'a>(
+pub(crate) fn pick_opencode_session<'a>(
     native: Option<&'a str>,
     client_provided: Option<&'a str>,
     fingerprint: Option<&'a str>,

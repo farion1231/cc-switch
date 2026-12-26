@@ -498,6 +498,28 @@
         "title": "Bulut eşitleme",
         "description": "Verileri WebDAV aracılığıyla cihazlar arasında eşitle edin"
       },
+      "safeguards": {
+        "title": "Otomatik Mod Güvenlik Sınıflandırıcısı",
+        "description": "Yerel proxy üzerinden üçüncü taraf model kullanırken Claude Code otomatik mod sunucu taraflı güvenlik kontrollerini (safeguards) yerel olarak yanıtlar",
+        "enabled": "Yerel güvenlik sınıflandırıcısını etkinleştir",
+        "enabledDescription": "Etkinleştirildiğinde yerel proxy yolu, Claude ayarlarındaki ağ geçidi uyumluluğu için kullanılan CLAUDE_CODE_AUTO_MODE_SERVER=0 değerini göndermez ve her araç çağrısını seçtiğiniz modelle inceler. Doğrudan mod, sağlayıcının kendi yapılandırmasını uygulamaya devam eder.",
+        "provider": "Sınıflandırıcı sağlayıcısı",
+        "providerPlaceholder": "Bir Claude sağlayıcısı seçin",
+        "apiFormat": "Arayüz türü",
+        "model": "Sınıflandırıcı modeli",
+        "modelPlaceholder": "ör. claude-haiku-4-5 veya bir üçüncü taraf model kimliği",
+        "timeoutSecs": "Zaman aşımı (saniye)",
+        "timeoutSecsPlaceholder": "25",
+        "transcriptChars": "Transkript bütçesi (karakter)",
+        "transcriptCharsPlaceholder": "24000",
+        "prompt": "Özel sınıflandırıcı talimatları",
+        "promptPlaceholder": "Yerleşik güvenlik ilkesini kullanmak için boş bırakın",
+        "hint": "Anthropic, OpenAI Chat ve OpenAI Responses sağlayıcılarını destekler. Yönetilen OAuth sağlayıcıları (Codex / xAI / Copilot), Gemini Native sağlayıcıları ve temel URL ile statik API anahtarı olmayan sağlayıcılar sınıflandırıcı olarak seçilemez.",
+        "providerUnsupportedOAuth": "Yönetilen OAuth sağlayıcıları sınıflandırıcı olarak kullanılamaz",
+        "providerUnsupportedCredentials": "Önce temel URL ve statik API anahtarı yapılandırın",
+        "providerUnsupportedApiFormat": "Gemini Native arayüzü desteklenmiyor",
+        "saveFailed": "Güvenlik sınıflandırıcısı ayarları kaydedilemedi: {{error}}"
+      },
       "rectifier": {
         "title": "Uyumluluk düzeltici",
         "description": "API isteği uyumluluk sorunlarını otomatik olarak düzeltin",
