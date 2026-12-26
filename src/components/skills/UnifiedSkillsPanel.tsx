@@ -2431,6 +2431,7 @@ function RepoManagerContainer({ onClose }: { onClose: () => void }) {
       onToggle={setRepoEnabled}
       tokens={{
         hosts: repoTokens?.hosts ?? [],
+        options: repoTokens?.options,
         secureStorage: repoTokens?.secureStorage ?? true,
         onSave: setToken,
         onRemove: deleteToken,
