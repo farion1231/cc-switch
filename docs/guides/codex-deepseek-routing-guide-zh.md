@@ -19,7 +19,7 @@
 |---|---|---|
 | 3.19.1 之前保存的 DeepSeek 供应商 | **需要**，仍带徽章 | 预设改动只影响新建的供应商，已保存的配置原样保留；想改走直连见第一步末尾 |
 | 3.19.1 之后用预设新建的 DeepSeek | 不需要 | 直连 `api.deepseek.com`，并会拿到 DeepSeek 官方的模型目录；3.20.4 起预设默认模型为 `deepseek-flash`（V4.1 Flash） |
-| 想用 `deepseek-v4-pro` | 不需要 | DeepSeek 已于 2026 年 8 月为该模型开通 Codex 集成，直连即可；预设的模型菜单里已包含它 |
+| 想用 `deepseek-v4-pro` | 不需要 | DeepSeek 已于 2026 年 8 月为该模型开通 Codex 集成，直连即可；预设的模型列表里只有 `deepseek-flash`，需要自己点「手动添加」加上它 |
 
 不只 DeepSeek，Kimi、智谱 GLM、MiniMax、千问AI平台的 Codex 预设也已先后改为原生直连。目前仍是 Chat 格式、需要本文的预设主要有 SiliconFlow、ModelScope、腾讯 Token Plan 系列、百度千帆 Coding Plan / Token Plan、StepFun 等，下文的步骤对它们完全适用。
 
@@ -54,18 +54,18 @@ CC Switch 的做法是让 Codex 始终连本机路由，仍以 Responses API 发
 
 **用预设**（推荐）：在预设列表里选中目标供应商，填入 API Key，保存即可。预设已经内置请求地址、默认模型、模型菜单，并会自动设好上游格式；Chat 格式的预设保存后卡片上就会出现 `需要路由` 徽章。思考参数（thinking / reasoning）预设已自动配置好，不需要手动填。
 
-**用自定义配置**：按对方文档填 API Key 和 base URL，然后展开表单底部的 `高级选项`，把 `上游格式` 选为 `Chat Completions（需开启路由）`。这个下拉共有四个选项：
+**用自定义配置**：按对方文档填 API Key 和 base URL，然后展开表单底部的 `高级选项`，把 `上游格式` 选为 `Chat Completions（需转换）`。这个下拉共有四个选项：
 
 - `Responses（原生）`——上游原生支持 Responses API，直连不转换，无需路由。
-- `Chat Completions（需开启路由）`——本文讲的情况。
-- `Anthropic Messages（需开启路由）`——上游只提供原生 Anthropic 协议，同样由路由转换。
-- `Gemini Native（需开启路由）`——上游使用 Gemini 原生接口，同样由本地路由转换。
+- `Chat Completions（需转换）`——本文讲的情况。
+- `Anthropic Messages（需转换）`——上游只提供原生 Anthropic 协议，同样由路由转换。
+- `Gemini Native（需转换）`——上游使用 Gemini 原生接口，同样由本地路由转换。
 
 只有 `Responses（原生）` 不需要开启路由接管，另外三个都需要。自定义供应商的思考参数由 CC Switch 按名称与地址自动推断，只有在识别不准时才需要展开 `思考能力` 手动覆盖。
 
 > **改造已有的 DeepSeek 供应商**：把 `上游格式` 改成 `Responses（原生）` 即可，不必删掉重建。下次切换到它时，CC Switch 会认出 `deepseek.com` 地址并套用 DeepSeek 官方的模型目录，freeform `apply_patch`、GPT-5 harness、low/high/max 思考档与 web_search 都会照常生效。
 >
-> 唯一的小差别是上下文窗口：供应商自己保存的模型行优先级更高，3.19.1 之前存下的 `1000000` 会盖掉官方声明的 `1048576`，少 4 万多 token。介意的话，在 `高级选项` → `模型映射` 里把该行的 `上下文窗口` 改成 `1048576` 就行，或者干脆用预设新建一个。
+> 唯一的小差别是上下文窗口：供应商自己保存的模型行优先级更高，3.19.1 之前存下的 `1000000` 会盖掉官方声明的 `1048576`，少 4 万多 token。介意的话，在「模型列表」里把该行的 `上下文窗口` 改成 `1048576` 就行，或者干脆用预设新建一个。
 >
 > 另外，直连所用的官方模型目录要求 Codex CLI **0.144.0 或更新**（它带的 freeform `apply_patch` 注册需要这个版本），CC Switch 不会替你校验；生成的目录文件也会涨到 75 KB 左右，因为其中包含完整的 GPT-5 harness 文本。
 
@@ -92,7 +92,7 @@ CC Switch 的做法是让 Codex 始终连本机路由，仍以 Responses API 发
 
 这一点值得单独提醒：供应商改走直连后，它的请求不再经过本地路由，按请求计费的代理用量统计也就看不到它了。
 
-用量本身不会丢——Codex 的会话日志导入照常记录——但这条路径不携带供应商身份：所有没走本地代理的 Codex 用量会一起归入名为 `Codex (Session)` 的条目。**要区分它们，看模型**：每条用量记录都带着自己的模型 ID，用量面板的「模型统计」按模型逐行列出，费用与 token 都是分开的。
+用量本身不会丢——Codex 的会话日志导入照常记录——但这条路径不携带供应商身份：所有没走本地代理的 Codex 用量会一起归入名为 `Codex · 会话日志` 的条目。**要区分它们，看模型**：每条用量记录都带着自己的模型 ID，用量页的「模型」页签按模型逐行列出，费用与 token 都是分开的。
 
 如果你确实需要按供应商维度对账（比如比较多个聚合商上的同一个模型），那就保持 `上游格式` 为 Chat 并开着路由接管。
 
@@ -109,7 +109,6 @@ CC Switch 的做法是让 Codex 始终连本机路由，仍以 Responses API 发
 **`/model` 看不到供应商的模型**
 
 保存供应商后重启 Codex。CC Switch 会生成 `cc-switch-model-catalog.json` 并把路径写入 `model_catalog_json`，但正在运行的 Codex 进程不一定会热加载模型目录。
-目前 Codex app 不支持多模型选择，默认使用配置的第一个模型。
 如果命令行 `/model` 正常，但 Codex 桌面应用的模型选择器仍看不到自定义模型，这是 Codex 桌面应用上游自身的模型门控行为，详见 [Codex 桌面应用里看不到自定义模型？（常见问题）](./codex-desktop-custom-model-visibility-zh.md)。
 
 **开了路由但请求仍走错供应商**

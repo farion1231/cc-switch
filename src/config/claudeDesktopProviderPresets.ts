@@ -492,8 +492,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
       true,
     ),
     endpointCandidates: ["https://grooroute.pro", "https://grooroute.xyz"],
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {
@@ -1013,7 +1011,6 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     mode: "direct",
     apiFormat: "anthropic",
     modelRoutes: passthroughRoutes(true),
-    isPartner: true,
     icon: "ccsub",
   },
   {
@@ -1194,6 +1191,32 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "apione",
     icon: "apione",
+  },
+  {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    category: "aggregator",
+    baseUrl: "https://deeprouter.top",
+    mode: "direct",
+    apiFormat: "anthropic",
+    // 不带日期的 claude-haiku-4-5 只有 Codex / Kiro 分组有，透传会让 Haiku 档失败，所以映射
+    // （deeprouter.top/api/pricing，2026-12-25）
+    modelRoutes: mappedRoutes(
+      "claude-sonnet-5-5",
+      "claude-opus-5-5",
+      "claude-haiku-5-5",
+      true,
+    ),
+    endpointCandidates: [
+      "https://deeprouter.top",
+      "https://www.deeprouter.top",
+      "https://us.deeprouter.top",
+      "https://www.henapi.top",
+    ],
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
   },
   {
     name: "FastAIToken",

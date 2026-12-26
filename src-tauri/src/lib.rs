@@ -106,7 +106,7 @@ pub use services::{
         reapply_current_codex_official_live, reapply_current_codex_third_party_live, EditorSave,
     },
     skill::{migrate_skills_to_ssot, ImportSkillSelection},
-    ConfigService, McpService, PromptService, ProviderService, SkillService,
+    McpService, PromptService, ProviderService, SkillService,
 };
 pub use settings::{update_settings, AppSettings, WorkBuddyEdition};
 pub use store::AppState;
@@ -2151,9 +2151,20 @@ pub fn run() {
         // macOS ⌘Q、Dock「退出」、注销关机走系统 terminate，不发 ExitRequested、只发
         // RunEvent::Exit，回调一返回进程就结束，只能在这里同步补做退出清理。重启也会走到
         // 这里，照上面 DeferToTauriRestart 的约定交还 Tauri 默认流程，不清理。
+        //
+        // Windows 上来源是 WM_ENDSESSION（关机、注销、安装程序经 Restart Manager 要求关闭），
+        // 回调返回后进程不一定结束：Restart Manager 只发消息，等应用自己退出。而 tao 0.34
+        // 这时已把事件循环标成 Destroyed，下一条窗口消息就 panic「cannot move state from
+        // Destroyed」，或者留下没有窗口和托盘的进程（#6150）。所以清理完自己退出。
+        // 各插件的 Exit 钩子（保存窗口状态等）在本回调之前已经跑完。
         if matches!(event, RunEvent::Exit) {
             if !RESTART_REQUESTED.load(Ordering::SeqCst) {
                 cleanup_before_system_exit(app_handle);
+                if cfg!(target_os = "windows") {
+                    remove_tray_icon_before_exit(app_handle);
+                    log::info!("系统要求退出，清理结束，退出应用");
+                    std::process::exit(0);
+                }
             } else {
                 checkpoint_before_restart(app_handle);
             }
@@ -2211,9 +2222,13 @@ pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
 /// 切换写入墓碑那一刻算，指回直连、停代理花掉的时间也算在里面，所以不会再叠加 3 秒：最坏
 /// 是两者取大（5 秒）再加写几个文件。只有真写了墓碑、而且是切换后 3 秒内退出才会等。
 /// 超时也不弄坏文件：空值留着（Claude Code 读到等于没设），下次启动接着删。
-const SYSTEM_EXIT_CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+///
+/// Windows 只等 4 秒：主线程约 5 秒不处理消息，系统就判定应用无响应，关机时可能直接结束它。
+/// 指回直连排在停代理前面，通常早已做完；赶不上的只是等代理的连接收尾和上面的墓碑清理。
+const SYSTEM_EXIT_CLEANUP_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(target_os = "windows") { 4 } else { 8 });
 
-/// 系统直接终止应用时（macOS ⌘Q、Dock「退出」、注销关机）的退出清理。
+/// 系统直接终止应用时（macOS ⌘Q、Dock「退出」、注销关机，Windows 的 WM_ENDSESSION）的退出清理。
 ///
 /// 这条路没有 `ExitRequested` 可以 `prevent_exit()` 再异步清理，只能在主线程上等清理做完。
 /// 清理放到异步运行时的线程上跑、主线程限时等：万一里面有步骤要等主线程，超时后照常退出，

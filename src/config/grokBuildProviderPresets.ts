@@ -245,8 +245,6 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
       "grok-4.7",
     ),
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {
@@ -493,7 +491,6 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     config: grokPresetConfig("CCSub", "https://www.ccsub.net/v1"),
     endpointCandidates: ["https://www.ccsub.net/v1"],
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
   },
   {
@@ -620,6 +617,28 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "alltokens_si",
     icon: "alltokens-si",
+  },
+  {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    auth: grokAuth(),
+    // default / Grok 分组都有 grok-4.7（deeprouter.top/api/pricing，2026-12-25）
+    config: grokPresetConfig(
+      "DeepRouter",
+      "https://deeprouter.top/v1",
+      "grok-4.7",
+    ),
+    endpointCandidates: [
+      "https://deeprouter.top/v1",
+      "https://www.deeprouter.top/v1",
+      "https://us.deeprouter.top/v1",
+      "https://www.henapi.top/v1",
+    ],
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
   },
   // ===== 非赞助商预设：应用内展示按显示名排序，此处文件顺序不影响展示 =====
   {

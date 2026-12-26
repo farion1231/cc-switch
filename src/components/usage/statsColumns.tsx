@@ -144,7 +144,7 @@ export function getStatsSpeed(stat: SpeedTotals): string | null {
 }
 
 /**
- * 会话日志导入的请求的汇总估算速度：Σ输出 ÷ Σ估算耗时（含首字等待）。
+ * 会话日志导入的请求的汇总估算速度：Σ输出 ÷ Σ估算时间（能减首字的已由后端减掉）。
  * 没有精确速度时才拿它顶上，显示时前面带 ≈。
  */
 export function getStatsEstimatedSpeed(stat: SpeedTotals): string | null {

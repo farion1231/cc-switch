@@ -572,6 +572,11 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
     for path in super::manager_bin_paths() {
         push_unique_path(&mut search_paths, path);
     }
+    // `npm prefix -g` 可能没查到（超时、失败），nvm 2.x 的启用版本从它自己的设置里补上。
+    #[cfg(target_os = "windows")]
+    if let Some(dir) = nvm_windows_active_version_dir() {
+        push_unique_path(&mut search_paths, dir);
+    }
     search_paths.into_iter().collect()
 }
 
@@ -1811,7 +1816,7 @@ fn yarn_global_manifest_with_package(
     owners.next().is_none().then_some(found)
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn yarn_global_manifest(
     tool: &str,
     launcher: &Path,
@@ -1952,7 +1957,7 @@ fn vite_global_manifest_with_package_at(
     None
 }
 
-#[allow(dead_code)]
+#[cfg(all(test, unix))]
 fn vite_global_manifest_at(
     tool: &str,
     launcher: &Path,
@@ -2940,6 +2945,8 @@ fn locate_tool_installations(
     let mut installs: Vec<LocatedInstall> = Vec::new();
     #[cfg(target_os = "windows")]
     let pathext = std::env::var("PATHEXT").ok();
+    #[cfg(target_os = "windows")]
+    let nvm_active = nvm_windows_active_version_dir();
 
     for dir in &search_paths {
         for tool_path in tool_executable_candidates(tool, dir) {
@@ -2969,6 +2976,7 @@ fn locate_tool_installations(
                 tool,
                 tool_path,
                 real,
+                nvm_active.as_deref(),
                 &search_paths,
                 &mut path_default,
             );
@@ -3019,29 +3027,67 @@ pub(super) fn nvm_windows_proxy_root(launcher: &Path, real: &Path) -> Option<std
     (std::fs::read(real).ok()? == std::fs::read(&proxy).ok()?).then(|| root.to_path_buf())
 }
 
-/// 代理转发到的真实入口：nvm 根目录 `installs` 下恰好只有一个版本装了该工具（和搜索
-/// 目录一样 `.cmd` 优先），且那个版本目录就在搜索目录里（PATH 或当前 Node 的
-/// `npm prefix -g`，即正在用的版本）时取那处，路径按搜索目录的写法返回。多个 Node 版本
-/// 各装了一份、或装了的版本不是正在用的版本时，无从确认代理转发到哪里（还会按
-/// `.nvmrc` 变），返回 None，代理照旧单独列出。
+/// NVM for Windows 2.x 当前启用的 Node 版本目录，取自它自己的设置（代理也读这两个值）：
+/// `InstallRoot` 缺省是 `%LOCALAPPDATA%\Author Software\nvm\installs`。
+#[cfg(target_os = "windows")]
+pub(super) fn nvm_windows_active_version_dir() -> Option<std::path::PathBuf> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+    let settings = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey("Software\\Author Software\\Preferences\\nvm")
+        .ok()?;
+    let version: String = settings.get_value("ActiveVersion").ok()?;
+    let root = settings
+        .get_value::<String, _>("InstallRoot")
+        .ok()
+        .filter(|root| !root.trim().is_empty())
+        .unwrap_or_else(|| "%LOCALAPPDATA%\\Author Software\\nvm\\installs".to_owned());
+    nvm_windows_version_dir(Path::new(expand_env_chars(&root).trim()), &version)
+}
+
+/// `<root>\v<版本>`；`version` 带不带 `v` 都行。`root` 不是绝对路径（变量没展开）、不是版本号
+/// 或目录不存在时返回 None。
+#[cfg(any(target_os = "windows", test))]
+fn nvm_windows_version_dir(root: &Path, version: &str) -> Option<std::path::PathBuf> {
+    let version = version.trim().trim_start_matches(['v', 'V']);
+    if !root.is_absolute()
+        || !version.starts_with(|c: char| c.is_ascii_digit())
+        || version.contains(['/', '\\'])
+    {
+        return None;
+    }
+    Some(root.join(format!("v{version}"))).filter(|dir| dir.is_dir())
+}
+
+/// 代理转发到的真实入口。代理只在当前启用的版本目录里找命令，所以 `active`
+/// （[`nvm_windows_active_version_dir`]）里装了该工具就是它（和搜索目录一样 `.cmd` 优先），
+/// 没装就是 None，不去别的版本里找。读不到启用版本时才靠推断：nvm 根目录 `installs` 下恰好只有一个版本装了该工具，且那个
+/// 版本目录就在搜索目录里（PATH 或当前 Node 的 `npm prefix -g`）时取那处，路径按搜索目录
+/// 的写法返回；`npm prefix -g` 没查到时这条路走不通（#10995）。返回 None 时代理照旧单独
+/// 列出。
 #[cfg(any(target_os = "windows", test))]
 pub(super) fn nvm_windows_proxy_target(
     tool: &str,
     launcher: &Path,
     real: &Path,
+    active: Option<&Path>,
     search_paths: &[std::path::PathBuf],
 ) -> Option<std::path::PathBuf> {
     let root = nvm_windows_proxy_root(launcher, real)?;
+    let installed_in = |dir: &Path| {
+        tool_executable_candidates(tool, dir)
+            .into_iter()
+            .find(|path| path.is_file())
+    };
+    if let Some(active) = active {
+        return installed_in(active);
+    }
     let mut targets = std::fs::read_dir(root.join("installs"))
         .ok()?
         .flatten()
         .map(|entry| entry.path())
         .filter(|dir| dir.is_dir())
-        .filter_map(|dir| {
-            tool_executable_candidates(tool, &dir)
-                .into_iter()
-                .find(|path| path.is_file())
-        });
+        .filter_map(|dir| installed_in(&dir));
     let target = match (targets.next(), targets.next()) {
         (Some(target), None) => target,
         _ => return None,
@@ -3060,10 +3106,12 @@ fn resolve_nvm_windows_proxy_install(
     tool: &str,
     tool_path: std::path::PathBuf,
     real: std::path::PathBuf,
+    active: Option<&Path>,
     search_paths: &[std::path::PathBuf],
     path_default: &mut Option<std::path::PathBuf>,
 ) -> (std::path::PathBuf, std::path::PathBuf) {
-    let Some(target) = nvm_windows_proxy_target(tool, &tool_path, &real, search_paths) else {
+    let Some(target) = nvm_windows_proxy_target(tool, &tool_path, &real, active, search_paths)
+    else {
         return (tool_path, real);
     };
     let target_real = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());

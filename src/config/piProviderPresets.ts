@@ -126,6 +126,9 @@ const kimiForCodingModels = (): PiPresetModel[] => [
   piModel("moonshotai/kimi-k2.7-code", {
     id: "kimi-for-coding",
     name: "Kimi For Coding",
+    // K2.8 Preview，官方文档各档会员都是 1M（2026-12-25 核对）；思考档位的传法官方
+    // 没写 Anthropic 接口，其余参数仍沿用 K2.7 Code
+    contextWindow: 1048576,
     maxTokens: 32768,
   }),
 ];
@@ -620,8 +623,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       models: grooRouteProModels(),
     },
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {
@@ -1166,7 +1167,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       ],
     },
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
   },
   {
@@ -1379,6 +1379,23 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "apione",
     icon: "apione",
+  },
+  {
+    name: "DeepRouter",
+    providerKey: "cc-switch-deeprouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    settingsConfig: {
+      name: "DeepRouter",
+      baseUrl: "https://deeprouter.top",
+      api: "anthropic-messages",
+      apiKey: "",
+      models: grooRouteProModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
   },
   {
     name: "FastAIToken",
@@ -1977,7 +1994,7 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     apiKeyUrl: "https://opencode.ai/go",
     settingsConfig: {
       name: "OpenCode Go",
-      baseUrl: "https://opencode.ai/zen/go/v1",
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
       api: "openai-completions",
       apiKey: "",
       models: [

@@ -100,11 +100,6 @@ Claude Code / Codex / Gemini 공식 채널을 정가의 38% / 2% / 9%에 제공�
 </tr>
 
 <tr>
-<td width="180"><a href="https://grooroute.pro/sign-up?aff=qqm9"><img src="assets/partners/logos/grooroute-banner.jpg" alt="GrooRoute Pro" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 GrooRoute Pro에 감사드립니다! GrooRoute Pro는 OpenAI, Claude, DeepSeek 등 주요 모델에 접속할 수 있는 안정적이고 원활한 AI API 릴레이 플랫폼입니다. 해외 서버에 배포되어 있으며, 가격 배율 등급을 직접 선택할 수 있고 종량제 과금과 구독 요금제를 모두 제공하므로 가장 편한 방식으로 사용할 수 있습니다. 안정적인 경로와 빠른 응답으로 다양한 AI 기능을 더 쉽게 호출할 수 있습니다. CC Switch 사용자 전용 혜택: <a href="https://grooroute.pro/sign-up?aff=qqm9">이 링크</a>로 가입하면 ¥5의 무료 체험 크레딧을 받을 수 있습니다!</td>
-</tr>
-
-<tr>
 <td width="180"><a href="https://buytoken.work/sign-up?aff=cc-switch"><img src="assets/partners/logos/buytoken-banner.png" alt="BuyToken" width="150"></a></td>
 <td>이 프로젝트를 후원해 주신 BuyToken에 감사드립니다! BuyToken은 Claude Code, Codex, DeepSeek 등의 릴레이 서비스를 제공하며, 엔터프라이즈급 동시성과 빠른 세금계산서 발행을 갖추고 안정적인 장기 운영 서비스를 목표로 합니다. BuyToken은 CC Switch 사용자에게도 특별 혜택을 제공합니다. <a href="https://buytoken.work/sign-up?aff=cc-switch">이 링크</a>로 가입하면 ¥3의 체험 크레딧과 첫 충전 10% 할인을 받을 수 있습니다!</td>
 </tr>
@@ -417,7 +412,7 @@ paru -S cc-switch-bin
 
 - **사용량 대시보드** — 로컬 라우팅 없이 동작합니다. 기본적으로 각 도구의 로컬 세션 로그를 자동으로 스캔해 공급자와 모델별로 요청, 토큰, 캐시 적중률, 출력 속도, 지출을 추적하며, 추세 차트, 연간 히트맵, 요청별 로그를 제공합니다
 - **할당량과 잔액** — 공급자 카드와 트레이에 "5h 94% left"처럼 남은 양과 초기화 카운트다운이 표시됩니다. 공식 구독 할당량(Claude, ChatGPT, Gemini, SuperGrok), Coding Plan 5시간 / 주간 / 월간 할당량(Kimi, Zhipu GLM, MiniMax, Volcengine Ark 등), 계정 잔액(DeepSeek, OpenRouter, SiliconFlow 등)이 해당하며, 일부는 공급자 카드의 "사용량 조회 설정"에서 먼저 켜야 하고, 그 밖의 공급자는 사용자 지정 사용량 스크립트를 작성할 수 있습니다. ChatGPT 구독은 남은 한도 초기화 횟수와 Codex Credits 잔액도 표시합니다
-- **사용자 지정 가격** — 모델별 가격을 설정하거나 models.dev에서 가져오세요
+- **사용자 지정 가격** — 모델별 가격을 설정하거나 models.dev 또는 modelinfo.dev에서 가져오세요
 
 ### 세션 관리자 및 워크스페이스
 
@@ -473,7 +468,7 @@ Claude Code는 영향을 받지 않습니다. 통합 모델 변경은 즉시 적
 <details>
 <summary><strong>공급자를 전환하면 플러그인, 훅 또는 다른 설정이 바뀌나요?</strong></summary>
 
-아니요. Claude Code, Codex, Gemini CLI, Grok Build, Antigravity의 공급자를 전환할 때 CC Switch는 설정 파일의 **핵심 필드**만 교체합니다. 엔드포인트, 키, 모델 이름, API 프로토콜(Codex는 추론 수준, Gemini CLI는 인증 방식 포함)과, 공급자에 속하는 몇 가지 호환성 옵션(예: Claude Code의 "Artifact Tool 비활성화"와 컨텍스트 윈도우)이 해당합니다. 플러그인, 훅, 권한, MCP, 직접 추가한 환경 변수, 주석, 서식은 모두 그대로 유지되며 모든 공급자에 적용됩니다.
+아니요. Claude Code, Codex, Gemini CLI, Grok Build, Antigravity의 공급자를 전환할 때 CC Switch는 설정 파일의 **핵심 필드**만 교체합니다. 엔드포인트, 키, 모델 이름, API 프로토콜(Codex는 추론 수준, Gemini CLI는 인증 방식 포함)과, 공급자에 속하는 몇 가지 호환성 옵션(예: Claude Code의 컨텍스트 윈도우)이 해당합니다. 플러그인, 훅, 권한, MCP, 직접 추가한 환경 변수, 주석, 서식은 모두 그대로 유지되며 모든 공급자에 적용됩니다.
 
 이 공유 설정은 도구 자체에서 바꾸거나 설정 파일을 직접 편집해서 바꿀 수 있습니다. CC Switch에서 어떤 공급자든 편집할 수도 있습니다. 편집기에는 "이 공급자로 전환한 뒤 설정 파일이 어떤 모습이 될지"가 표시됩니다. 저장하면 핵심 필드는 그 공급자에 저장되고, 그 밖의 모든 변경은 설정 파일에 기록되어 모든 공급자에 적용됩니다.
 

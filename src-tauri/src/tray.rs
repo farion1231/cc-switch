@@ -1511,6 +1511,8 @@ enum TrayUsageSource {
     XaiAccount(String),
     /// 绑了授权中心账号的 Antigravity 官方卡：按账号取（同前端 `AgyAccountQuotaFooter`）。
     AgyAccount(String),
+    /// Kimi 官方卡：每张卡就是授权中心里的一个账号（同前端 `KimiAccountQuotaFooter`）。
+    KimiAccount(String),
     /// 客户端自己登录的官方订阅：和供应商卡片读写同一份应用级订阅缓存。
     Subscription,
     Script,
@@ -1537,6 +1539,12 @@ fn tray_usage_source(app_type: &AppType, provider: &Provider) -> Option<TrayUsag
             Some(account_id) => TrayUsageSource::AgyAccount(account_id),
             None => TrayUsageSource::Subscription,
         });
+    }
+    // Kimi 官方卡：卡片恒显示额度、没有用量查询开关，账号 id 就是供应商 id（#10958）。
+    if *app_type == AppType::Kimi
+        && crate::kimi_config::is_official_provider(&provider.settings_config)
+    {
+        return Some(TrayUsageSource::KimiAccount(provider.id.clone()));
     }
     // Copilot 反代卡（任意应用下，含聚合成员）：卡片底部恒显示 Copilot 额度，这类卡的
     // 「配置用量查询」入口也已隐藏、存不下开关（#10106），托盘同口径按 Copilot 路径查。
@@ -1626,6 +1634,7 @@ fn cached_usage_view(
         TrayUsageSource::ClaudeAccount(id) => usage_cache.with_claude_account(id, subscription),
         TrayUsageSource::XaiAccount(id) => usage_cache.with_xai_account(id, subscription),
         TrayUsageSource::AgyAccount(id) => usage_cache.with_agy_account(id, subscription),
+        TrayUsageSource::KimiAccount(id) => usage_cache.with_kimi_account(id, subscription),
         TrayUsageSource::Subscription => usage_cache.with_subscription(app_type, subscription),
         TrayUsageSource::Script => {
             usage_cache.with_script(app_type, provider_id, |result, queried_at| {
@@ -4421,6 +4430,8 @@ pub(crate) async fn refresh_all_usage_in_tray(app: &tauri::AppHandle) {
                             Err(e) => Err(e),
                         }
                     }
+                    // 累加式应用没有「在用的那家」，走不到这里；展开列表只读主界面查过的结果
+                    TrayUsageSource::KimiAccount(_) => Ok(()),
                     TrayUsageSource::Subscription => crate::commands::get_subscription_quota(
                         app_clone, state, app_str, None, None,
                     )

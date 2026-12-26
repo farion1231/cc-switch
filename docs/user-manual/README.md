@@ -12,9 +12,9 @@
 
 ## Version / 版本 / バージョン
 
-- Documentation version: v4.0.61
+- Documentation version: v4.0.62
 - Last updated: 2026-12-21
-- Compatible with CC Switch v4.0.61+
+- Compatible with CC Switch v4.0.62+
 
 ## Links
 

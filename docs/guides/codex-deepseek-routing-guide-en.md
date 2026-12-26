@@ -19,7 +19,7 @@ The badge is driven by the API format recorded when the provider was saved, so u
 |---|---|---|
 | A DeepSeek provider saved before 3.19.1 | **Yes**, badge still shown | Preset changes only affect newly created providers; a saved configuration is kept as-is. To move it to a direct connection, see the end of Step 1 |
 | A DeepSeek provider created from the preset after 3.19.1 | No | Connects directly to `api.deepseek.com` and picks up DeepSeek's official model catalog; since 3.20.4 the preset's default model is `deepseek-flash` (V4.1 Flash) |
-| You want to use `deepseek-v4-pro` | No | DeepSeek opened its Codex integration for that model in August 2026, so a direct connection works; it is already in the preset's model menu |
+| You want to use `deepseek-v4-pro` | No | DeepSeek opened its Codex integration for that model in August 2026, so a direct connection works; the preset only lists `deepseek-flash`, so add this model by hand |
 
 It is not just DeepSeek: the Codex presets for Kimi, Zhipu GLM, MiniMax, and 千问AI平台 have since moved to native direct connections as well. The presets that are still Chat-format and need this guide are mainly SiliconFlow, ModelScope, the Tencent Token Plan series, Baidu Qianfan Coding Plan / Token Plan, StepFun, and others; the steps below apply to them in full.
 
@@ -54,18 +54,18 @@ Open CC Switch, select `Codex` in the left sidebar, and click the plus button in
 
 **Using a preset** (recommended): select the provider in the preset list, enter your API key, and save. The preset already carries the request base URL, default model, and model menu, and sets the upstream format for you; once a Chat-format preset is saved, the `Needs Routing` badge appears on its card. Thinking/reasoning parameters are preconfigured by the preset — you do not need to fill them in.
 
-**Using a custom configuration**: enter the API key and base URL from the provider's documentation, then expand `Advanced Options` at the bottom of the form and set `Upstream Format` to `Chat Completions (routing required)`. The dropdown offers four options:
+**Using a custom configuration**: enter the API key and base URL from the provider's documentation, then expand `Advanced Options` at the bottom of the form and set `Upstream Format` to `Chat Completions (conversion required)`. The dropdown offers four options:
 
 - `Responses (native)` — the upstream natively supports the Responses API; connects directly with no conversion and no routing.
-- `Chat Completions (routing required)` — the case this guide covers.
-- `Anthropic Messages (routing required)` — the upstream only offers the native Anthropic protocol, which the route converts as well.
-- `Gemini Native (routing required)` — the upstream uses the native Gemini API, also converted through local routing.
+- `Chat Completions (conversion required)` — the case this guide covers.
+- `Anthropic Messages (conversion required)` — the upstream only offers the native Anthropic protocol, which the route converts as well.
+- `Gemini Native (conversion required)` — the upstream uses the native Gemini API, also converted through local routing.
 
 Only `Responses (native)` works without routing takeover; the other three require it. For custom providers, CC Switch infers the thinking parameters from the provider name and address; you only need to expand `Reasoning Capability` and override them manually when that inference is wrong.
 
 > **Converting an existing DeepSeek provider**: change `Upstream Format` to `Responses (native)` — there is no need to delete and recreate it. The next time you switch to it, CC Switch recognises the `deepseek.com` address and applies DeepSeek's official model catalog, so freeform `apply_patch`, the GPT-5 harness, the low/high/max reasoning levels, and web_search all take effect as usual.
 >
-> The one small difference is the context window: a provider's own saved model rows take priority, so the `1000000` stored before 3.19.1 overrides the officially declared `1048576`, costing you a little over 40k tokens. If that bothers you, open `Advanced Options` → `Model Mapping` and change that row's `Context Window` to `1048576`, or simply create a fresh provider from the preset.
+> The one small difference is the context window: a provider's own saved model rows take priority, so the `1000000` stored before 3.19.1 overrides the officially declared `1048576`, costing you a little over 40k tokens. If that bothers you, open "Models" in the form and change that row's `Context Window` to `1048576`, or simply create a fresh provider from the preset.
 >
 > One more thing: the official model catalog used by the direct connection requires Codex CLI **0.144.0 or newer** (the freeform `apply_patch` registration it carries needs that release), and CC Switch does not verify this for you. The generated catalog file also grows to roughly 75 KB, because it contains the full GPT-5 harness text.
 
@@ -92,7 +92,7 @@ Inside Codex, use `/model` to check whether the current model comes from the mat
 
 This is worth calling out on its own: once a provider connects directly, its requests no longer pass through the local route, so the per-request proxy usage accounting cannot see them.
 
-The usage itself is not lost — Codex session-log import still records it — but that path carries no provider identity: all Codex usage that did not go through the local proxy is grouped under a single entry named `Codex (Session)`. **To tell them apart, look at the model**: every usage row keeps its own model id, and the usage panel's `Model Stats` table lists them per model, with separate cost and token figures.
+The usage itself is not lost — Codex session-log import still records it — but that path carries no provider identity: all Codex usage that did not go through the local proxy is grouped under a single entry named `Codex · Session logs`. **To tell them apart, look at the model**: every usage row keeps its own model id, and the "Models" tab on the Usage page lists them per model, with separate cost and token figures.
 
 If you genuinely need to reconcile by provider — comparing the same model across several aggregators, for instance — keep `Upstream Format` on Chat and leave routing takeover enabled.
 
@@ -109,7 +109,6 @@ If you are using a built-in preset, first confirm that the active provider reall
 **`/model` does not show the provider's models**
 
 Restart Codex after saving the provider. CC Switch generates `cc-switch-model-catalog.json` and writes its path to `model_catalog_json`, but a running Codex process may not hot-load the model catalog.
-The Codex app currently does not support multi-model selection, so it uses the first configured model by default.
 If the command-line `/model` menu works but the Codex desktop app model picker still cannot see custom models, that is the upstream Codex desktop app's own model-gating behavior. See [Can't See Custom Models in the Codex Desktop App? (FAQ)](./codex-desktop-custom-model-visibility-en.md).
 
 **Routing is enabled, but requests still go to the wrong provider**

@@ -1,48 +1,72 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ExternalLink, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
-import { settingsApi } from "@/lib/api";
-import { qoderApi, qoderKeys, type QoderAccount } from "@/lib/api/qoder";
+import {
+  qoderApi,
+  qoderKeys,
+  type QoderAccount,
+  type QoderAuthStatus,
+} from "@/lib/api/qoder";
 import type { QoderEdition } from "@/config/qoder";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { deliverLoginLink } from "@/lib/authLoginLink";
+import { toast } from "@/lib/toast";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { HoverTip } from "@/components/ui/hover-tip";
-import { cn } from "@/lib/utils";
-import { ProviderIcon } from "@/components/ProviderIcon";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
+import {
+  ManagedAccountsGroup,
+  type GroupAccountRow,
+  type GroupLoginFlow,
+} from "@/components/settings/auth/ManagedAccountsGroup";
+
+const APP_NAME = APP_DISPLAY_NAME.qoder;
+
+const accountLabel = (account: QoderAccount) =>
+  account.username || account.email || "Qoder";
+
+type LoginState =
+  | { phase: "idle" | "starting" | "polling" }
+  | { phase: "error"; error: string }
+  | {
+      phase: "success";
+      completed: NonNullable<GroupLoginFlow["completedLogin"]>;
+    };
+
+interface QoderAccountLoginProps {
+  edition: QoderEdition;
+  helpSide?: "top" | "bottom";
+}
 
 /**
- * Qoder 的账号：设置里选的那个版本（国际版 / 国内版各一套账号）。看状态只刷新已收录的号；
- * Qoder 里登录了还没收录的号，用户点「收录」才收录。删除只从 CC Switch 移除，不替 Qoder 登出。
+ * 授权中心的 Qoder 账号组（和其他服务同一套画法）：设置里选的那个版本（国际版 / 国内版各一套
+ * 账号）。看状态只刷新已收录的号；Qoder 里登录了还没收录的号，用户点「收录」才收录。
+ * 删除只从 CC Switch 移除，不替 Qoder 登出。
  */
-export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
+export function QoderAccountLogin({
+  edition,
+  helpSide,
+}: QoderAccountLoginProps) {
   const { t } = useTranslation();
-  const app = "qoder" as const;
   const queryClient = useQueryClient();
   const auth = useQuery({
     queryKey: qoderKeys.auth(edition),
     queryFn: () => qoderApi.getAuthStatus(),
     retry: false,
     staleTime: 30_000,
+    // 和供应商页的官方卡一样：装好 CLI、Qoder 里 /login 换号后自己跟上
+    refetchInterval: 30_000,
   });
   const [flowId, setFlowId] = useState<string | null>(null);
-  const [working, setWorking] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [error, setError] = useState("");
+  const [login, setLogin] = useState<LoginState>({ phase: "idle" });
   const [deleting, setDeleting] = useState<QoderAccount | null>(null);
-  const [removing, setRemoving] = useState(false);
-  const [deleteError, setDeleteError] = useState("");
   const generation = useRef(0);
-  // 每个收录的账号在供应商页有一张官方卡，登录、切号、删号后卡片跟着变
-  const invalidateCards = () =>
-    queryClient.invalidateQueries({ queryKey: ["providers", app] });
   const activeFlow = useRef<string | null>(null);
   const openedFlow = useRef<string | null>(null);
   const completedFlow = useRef<string | null>(null);
+  // 失败后「重试」重新发起的那次登录（重新登录某个号时带着它的 id）
+  const lastTarget = useRef<string | undefined>(undefined);
   const progress = useQuery({
     queryKey: qoderKeys.login(edition, flowId),
     queryFn: () => qoderApi.pollLogin(flowId!),
@@ -51,6 +75,12 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
     retry: false,
     gcTime: 0,
   });
+
+  // 每个收录的账号在供应商页有一张官方卡，登录、切号、删号后卡片跟着变
+  const applyStatus = async (status: QoderAuthStatus) => {
+    queryClient.setQueryData(qoderKeys.auth(edition), status);
+    await queryClient.invalidateQueries({ queryKey: ["providers", "qoder"] });
+  };
 
   useEffect(
     () => () => {
@@ -61,14 +91,6 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
     },
     [edition],
   );
-
-  const openBrowser = async (url: string) => {
-    try {
-      await settingsApi.openExternal(url);
-    } catch {
-      setError(t("qoder.loginBrowserFailed"));
-    }
-  };
 
   useEffect(() => {
     if (!flowId) return;
@@ -85,10 +107,12 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
       void deliverLoginLink(result.authUrl, t);
     }
     if (result?.error || progress.error) {
-      setError(result?.error || extractErrorMessage(progress.error));
+      setLogin({
+        phase: "error",
+        error: result?.error || extractErrorMessage(progress.error),
+      });
       setFlowId(null);
       activeFlow.current = null;
-      setWorking(false);
       void qoderApi.cancelLogin(flowId).catch(() => {});
       return;
     }
@@ -99,31 +123,36 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
       void (async () => {
         try {
           await qoderApi.cancelLogin(flowId);
+          if (current !== generation.current) return;
           activeFlow.current = null;
           const status = await qoderApi.getAuthStatus();
           if (current !== generation.current) return;
-          queryClient.setQueryData(qoderKeys.auth(edition), status);
-          await invalidateCards();
-          if (
-            !status.accounts?.some((account) => account.id === result.accountId)
-          )
-            throw new Error(t("qoder.loginNotConfirmed"));
+          await applyStatus(status);
+          if (current !== generation.current) return;
+          const account = status.accounts?.find(
+            (item) => item.id === result.accountId,
+          );
+          if (!account) throw new Error(t("qoder.loginNotConfirmed"));
+          setLogin({
+            phase: "success",
+            completed: {
+              account: { id: account.id, login: accountLabel(account) },
+              created: lastTarget.current === undefined,
+            },
+          });
         } catch (cause) {
           if (current === generation.current)
-            setError(extractErrorMessage(cause));
-        } finally {
-          if (current === generation.current) setWorking(false);
+            setLogin({ phase: "error", error: extractErrorMessage(cause) });
         }
       })();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [edition, flowId, progress.data, progress.error, queryClient, t]);
 
   const start = async (accountId?: string) => {
-    if (working || removing) return;
     const current = ++generation.current;
-    setWorking(true);
-    setStarting(true);
-    setError("");
+    lastTarget.current = accountId;
+    setLogin({ phase: "starting" });
     try {
       const id = await qoderApi.startLogin(accountId);
       if (current !== generation.current) {
@@ -132,317 +161,170 @@ export function QoderAccountLogin({ edition }: { edition: QoderEdition }) {
       }
       activeFlow.current = id;
       setFlowId(id);
+      setLogin({ phase: "polling" });
     } catch (cause) {
-      if (current === generation.current) setError(extractErrorMessage(cause));
-    } finally {
-      if (current === generation.current) {
-        setStarting(false);
-        if (!activeFlow.current) setWorking(false);
-      }
+      if (current === generation.current)
+        setLogin({ phase: "error", error: extractErrorMessage(cause) });
     }
   };
 
-  const select = async (accountId: string) => {
-    if (working || removing) return;
-    setWorking(true);
-    setError("");
-    try {
-      const status = await qoderApi.useAccount(accountId);
-      queryClient.setQueryData(qoderKeys.auth(edition), status);
-      await invalidateCards();
-    } catch (cause) {
-      setError(extractErrorMessage(cause));
-    } finally {
-      setWorking(false);
-    }
-  };
-
-  const remove = async () => {
-    if (!deleting || removing) return;
-    setRemoving(true);
-    setDeleteError("");
-    try {
-      const status = await qoderApi.deleteAccount(deleting.id);
-      queryClient.setQueryData(qoderKeys.auth(edition), status);
-      await invalidateCards();
-      setDeleting(null);
-    } catch (cause) {
-      setDeleteError(extractErrorMessage(cause));
-    } finally {
-      setRemoving(false);
-    }
-  };
-  const collect = async () => {
-    if (working || removing) return;
-    setWorking(true);
-    setError("");
-    try {
-      const status = await qoderApi.importCurrentAccount();
-      queryClient.setQueryData(qoderKeys.auth(edition), status);
-      await invalidateCards();
-    } catch (cause) {
-      setError(extractErrorMessage(cause));
-    } finally {
-      setWorking(false);
-    }
-  };
-  const accounts = auth.data?.accounts ?? [];
-  const uncollected = auth.data?.uncollectedLogin;
-  const label = (account: QoderAccount) =>
-    account.username || account.email || "Qoder";
-  const addButton = (
-    <Button
-      type="button"
-      variant="quiet"
-      size="compact"
-      disabled={working || removing || !auth.data?.installed}
-      onClick={() => void start()}
-    >
-      {starting && <Loader2 className="h-4 w-4 animate-spin" />}
-      {t(accounts.length ? "qoder.addAccount" : "qoder.loginWithBrowser")}
-    </Button>
-  );
   const cancel = async () => {
     generation.current += 1;
     const id = activeFlow.current;
+    activeFlow.current = null;
     setFlowId(null);
-    setStarting(false);
+    setLogin({ phase: "idle" });
+    if (!id) return;
     try {
-      if (id) await qoderApi.cancelLogin(id);
+      await qoderApi.cancelLogin(id);
     } catch (cause) {
-      setError(extractErrorMessage(cause));
-    } finally {
-      activeFlow.current = null;
-      setWorking(false);
-      void auth.refetch();
+      toast.error(extractErrorMessage(cause));
     }
+    // 取消时登录可能刚好完成、账号已经收进来了
+    void auth.refetch();
   };
 
-  return (
-    <section
-      aria-label={APP_DISPLAY_NAME[app]}
-      className="space-y-4 rounded-panel border border-border bg-surface p-4"
-    >
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <ProviderIcon icon="qoder" name={APP_DISPLAY_NAME[app]} size={24} />
-          <h3 className="text-strong text-fg-1">{APP_DISPLAY_NAME[app]}</h3>
-        </div>
-        {addButton}
-      </div>
-      <p className="text-body text-fg-2">{t("qoder.loginDescription")}</p>
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="text-caption text-fg-2">
-          {t("qoder.editionHint", {
-            edition: t(
-              edition === "cn" ? "qoder.chinaEdition" : "qoder.globalEdition",
-            ),
-          })}
-        </span>
-        <span role="status" className="text-caption text-fg-2">
-          {auth.isPending
-            ? t("common.loading")
-            : auth.isError
-              ? t("qoder.statusFailed")
-              : accounts.length
-                ? t("qoder.accountCount", { count: accounts.length })
-                : !auth.data.installed
-                  ? t("common.notInstalled")
-                  : auth.data.loggedIn
-                    ? t("qoder.signedIn")
-                    : t("qoder.signedOut")}
-        </span>
+  const onError = (cause: unknown) => {
+    toast.error(extractErrorMessage(cause));
+  };
+  const select = useMutation({
+    mutationFn: (accountId: string) => qoderApi.useAccount(accountId),
+    onSuccess: applyStatus,
+    onError,
+  });
+  const collect = useMutation({
+    mutationFn: () => qoderApi.importCurrentAccount(),
+    onSuccess: applyStatus,
+    onError,
+  });
+  // 删除失败的原因留在确认框里，可以直接再点一次
+  const remove = useMutation({
+    mutationFn: (accountId: string) => qoderApi.deleteAccount(accountId),
+    onSuccess: async (status) => {
+      await applyStatus(status);
+      setDeleting(null);
+    },
+  });
+
+  const accounts = auth.data?.accounts ?? [];
+  const installed = auth.data?.installed ?? false;
+  const uncollected = auth.data?.uncollectedLogin;
+
+  const rows: GroupAccountRow[] = accounts.map((account) => {
+    const login = accountLabel(account);
+    return {
+      id: account.id,
+      login,
+      details: [
+        account.email !== login ? account.email : null,
+        account.plan,
+      ].filter(Boolean),
+      isDefault: account.isCurrent,
+      needsReauth: false,
+      users: [],
+    };
+  });
+
+  const notice = uncollected ? (
+    <Notice
+      title={t("qoder.uncollectedLogin", { name: uncollected })}
+      actions={
         <Button
           type="button"
-          variant="quiet"
-          size="icon-compact"
-          disabled={working || removing || auth.isFetching}
-          aria-label={t("qoder.refreshAccounts")}
-          onClick={() => void auth.refetch()}
+          variant="neutral"
+          size="compact"
+          disabled={collect.isPending}
+          onClick={() => collect.mutate()}
         >
-          <RefreshCw
-            className={cn("h-4 w-4", auth.isFetching && "animate-spin")}
-          />
+          {t("qoder.collectAccount")}
         </Button>
-      </div>
-      {auth.isError && (
-        <Notice
-          tone="danger"
-          title={extractErrorMessage(auth.error)}
-          actions={
-            <Button
-              type="button"
-              variant="neutral"
-              size="compact"
-              onClick={() => void auth.refetch()}
-            >
-              {t("common.retry")}
-            </Button>
-          }
-        />
-      )}
-      {auth.data && !auth.data.installed && (
-        <Notice tone="warning" title={t("qoder.loginInstallRequired")} />
-      )}
-      {uncollected && (
-        <Notice
-          title={t("qoder.uncollectedLogin", { name: uncollected })}
-          actions={
-            <Button
-              type="button"
-              variant="neutral"
-              size="compact"
-              disabled={working || removing}
-              onClick={() => void collect()}
-            >
-              {t("qoder.collectAccount")}
-            </Button>
-          }
-        >
-          {t("qoder.uncollectedLoginHint")}
-        </Notice>
-      )}
-      {auth.data?.loggedIn && accounts.length === 0 && !uncollected && (
-        <Notice
-          title={t("qoder.loggedInAs", {
-            name: auth.data.email || auth.data.username || "Qoder",
-          })}
-        >
-          {auth.data.plan}
-        </Notice>
-      )}
-      {accounts.length > 0 && (
-        <div role="list" className="space-y-2">
-          {accounts.map((account) => (
-            <div
-              key={account.id}
-              role="listitem"
-              className={cn(
-                "flex items-center gap-3 rounded-panel border px-4 py-3",
-                account.isCurrent
-                  ? "border-direct-border bg-direct-soft"
-                  : "border-border bg-surface",
-              )}
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="truncate text-strong text-fg-1">
-                    {label(account)}
-                  </span>
-                  {account.isCurrent && (
-                    <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-fg-2">
-                      <span className="h-1.5 w-1.5 rounded-full bg-direct" />
-                      {t("qoder.currentAccount")}
-                    </span>
-                  )}
-                </div>
-                <p className="truncate text-caption text-fg-2">
-                  {[
-                    account.email !== account.username ? account.email : null,
-                    account.plan,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="quiet"
-                size="compact"
-                disabled={working || removing || !auth.data?.installed}
-                onClick={() => void start(account.id)}
-              >
-                {t("qoder.signInAgain")}
-              </Button>
-              <Button
-                type="button"
-                variant="neutral"
-                size="compact"
-                // 切号会覆盖 Qoder 现在的登录：先收录那个号，免得它丢掉
-                disabled={
-                  working || removing || !auth.data?.installed || !!uncollected
-                }
-                title={
-                  uncollected ? t("qoder.uncollectedLoginHint") : undefined
-                }
-                onClick={() => void select(account.id)}
-              >
-                {t("qoder.useAccount")}
-              </Button>
-              <HoverTip
-                content={t("qoder.deleteAccount", { name: label(account) })}
-              >
-                <Button
-                  type="button"
-                  variant="quiet"
-                  size="icon-compact"
-                  className="text-danger-text hover:bg-danger-soft hover:text-danger-text"
-                  aria-label={t("qoder.deleteAccount", {
-                    name: label(account),
-                  })}
-                  disabled={working || removing}
-                  onClick={() => {
-                    setDeleteError("");
-                    setDeleting(account);
-                  }}
-                >
-                  <Trash2 className="h-4 w-4" strokeWidth={1.5} />
-                </Button>
-              </HoverTip>
-            </div>
-          ))}
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="text-body text-danger-text">
-          {error}
-        </p>
-      )}
-      {flowId && (
-        <Notice title={t("qoder.loginWaiting")}>
-          {progress.data?.authUrl && (
-            <Button
-              type="button"
-              variant="quiet"
-              size="compact"
-              onClick={() => void openBrowser(progress.data!.authUrl!)}
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              {t("qoder.loginOpenBrowser")}
-            </Button>
-          )}
-        </Notice>
-      )}
-      {(starting || flowId) && (
-        <div className="flex gap-2">
-          <Button
-            type="button"
-            variant="neutral"
-            size="regular"
-            onClick={() => void cancel()}
-          >
-            {t("common.cancel")}
-          </Button>
-        </div>
-      )}
+      }
+    >
+      {t("qoder.uncollectedLoginHint")}
+    </Notice>
+  ) : auth.data?.loggedIn && accounts.length === 0 ? (
+    // Qoder 用环境变量里的凭据登着：收录不了，只说明现在是谁
+    <Notice
+      title={t("qoder.loggedInAs", {
+        name: auth.data.email || auth.data.username || "Qoder",
+      })}
+    >
+      {auth.data.plan}
+    </Notice>
+  ) : undefined;
+
+  const authUrl = flowId ? progress.data?.authUrl : null;
+
+  return (
+    <ManagedAccountsGroup
+      slug="qoder"
+      name={APP_NAME}
+      iconName="qoder"
+      help={t("authCenter.group.qoderHelp", { app: APP_NAME })}
+      helpSide={helpSide}
+      subtitle={t("qoder.editionHint", {
+        edition: t(
+          edition === "cn" ? "qoder.chinaEdition" : "qoder.globalEdition",
+        ),
+      })}
+      accounts={rows}
+      status={auth.isError ? "error" : auth.isSuccess ? "ready" : "loading"}
+      statusErrorText={
+        extractErrorMessage(auth.error) || t("qoder.statusFailed")
+      }
+      onRetryStatus={() => void auth.refetch()}
+      notice={notice}
+      loginDisabledReason={
+        auth.data && !installed ? t("qoder.loginInstallRequired") : undefined
+      }
+      emptyText={t("authCenter.empty", { service: APP_NAME })}
+      onAdd={() => void start()}
+      defaultLabel={t("authCenter.inUseBy", { app: APP_NAME })}
+      setDefaultLabel={t("authCenter.switchAppTo", { app: APP_NAME })}
+      onSetDefault={(accountId) => select.mutate(accountId)}
+      // 切号会覆盖 Qoder 现在的登录：有没收录的号时先收录（上面的提示写了原因），免得它丢掉
+      settingDefault={select.isPending || !installed || Boolean(uncollected)}
+      canReauth
+      onReauth={(accountId) => void start(accountId)}
+      onRemove={(accountId) => {
+        remove.reset();
+        setDeleting(accounts.find((item) => item.id === accountId) ?? null);
+      }}
+      removing={remove.isPending}
+      login={{
+        starting: login.phase === "starting",
+        polling: login.phase === "polling",
+        pollingState: login.phase === "starting" ? "idle" : login.phase,
+        // Qoder 没有验证码，只有登录链接
+        deviceCode: authUrl
+          ? { user_code: "", verification_uri: authUrl }
+          : null,
+        error: login.phase === "error" ? login.error : null,
+        completedLogin: login.phase === "success" ? login.completed : null,
+        onCancel: () => void cancel(),
+        onRetry: () => void start(lastTarget.current),
+      }}
+    >
       <ConfirmDialog
         isOpen={Boolean(deleting)}
-        title={t("qoder.deleteAccountTitle")}
+        title={t("authCenter.removeAccount")}
         message={
           t(
             deleting?.isCurrent
               ? "qoder.deleteCurrentAccountConfirm"
               : "qoder.deleteAccountConfirm",
-            { name: deleting ? label(deleting) : "" },
-          ) + (deleteError ? `\n\n${deleteError}` : "")
+            { name: deleting ? accountLabel(deleting) : "" },
+          ) + (remove.error ? `\n\n${extractErrorMessage(remove.error)}` : "")
         }
         confirmText={t("common.delete")}
-        pending={removing}
-        onConfirm={() => void remove()}
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (deleting) remove.mutate(deleting.id);
+        }}
         onCancel={() => {
-          if (!removing) setDeleting(null);
+          if (!remove.isPending) setDeleting(null);
         }}
       />
-    </section>
+    </ManagedAccountsGroup>
   );
 }

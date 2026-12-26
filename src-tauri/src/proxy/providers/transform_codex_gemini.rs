@@ -1738,4 +1738,39 @@ mod tests {
         assert_eq!(resp["output"][0]["name"], "apply_patch");
         assert_eq!(resp["output"][0]["input"], "*** Begin Patch\n*** End Patch");
     }
+
+    /// The declaration count is not capped here. Google's own endpoint accepts
+    /// well over 1000 declarations (measured 2026-12-25), while some gateways
+    /// stop at 512; an upstream that has a limit reports it itself. Never reject
+    /// or truncate locally (#10951).
+    #[test]
+    fn function_declarations_are_not_capped_locally() {
+        let tools: Vec<Value> = (0..600)
+            .map(|i| {
+                json!({
+                    "type": "function",
+                    "name": format!("mcp_tool_{i}"),
+                    "parameters": { "type": "object", "properties": {} }
+                })
+            })
+            .collect();
+        let gemini = responses_request_to_gemini_with_shadow(
+            json!({
+                "model": "gemini-4-hydrogen",
+                "tools": tools,
+                "input": [{ "type": "message", "role": "user", "content": "hi" }]
+            }),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            gemini["tools"][0]["functionDeclarations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            600
+        );
+    }
 }

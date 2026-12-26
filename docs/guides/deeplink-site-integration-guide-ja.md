@@ -110,11 +110,11 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 `apiFormat` が反映される場所はアプリによって異なります。
 
 - **Claude Code、Codex、Grok Build**：この 3 つのクライアントは自分のネイティブ形式しか話しません（Claude Code は Anthropic、残りの 2 つは Responses）。ネイティブでない形式を書くと、インポートされたカードに「ルーティングが必要」マークが付き、ユーザーが切り替えるときにはローカルルーティングを有効にして、CC Switch にリクエスト形式を変換させる必要があります。
-- **Claude Desktop**：Desktop は `claude-sonnet-*`、`claude-opus-*`、`claude-haiku-*`、`claude-fable-*` のようなモデル名しか受け付けません。Anthropic 形式でモデル名がすべてこの形（またはモデル未指定）の場合は直接接続カードとしてインポートされ、指定したモデルはすべて Desktop のモデルメニューに入ります。それ以外のモデル名や Anthropic 以外の形式を含む場合はモデルマッピングカードになり、ローカルルーティング経由で転送されます。Sonnet、Opus、Haiku、Fable の 4 段階はそれぞれ `sonnetModel`、`opusModel`、`haikuModel`、`fableModel` を使い、指定のない段階は `model`（`model` がない場合は最初に指定された段階のモデル）を使います。
+- **Claude Desktop**：Desktop は `claude-sonnet-*`、`claude-opus-*`、`claude-haiku-*`、`claude-fable-*` のようなモデル名しか受け付けません。Anthropic 形式でモデル名がすべてこの形（またはモデル未指定）の場合は直接接続カードとしてインポートされ、指定したモデルはすべて Desktop のモデルメニューに入ります。それ以外のモデル名や Anthropic 以外の形式を含む場合はモデルマッピングカードになり、ローカルルーティング経由で転送されます。Sonnet、Opus、Haiku、Fable の 4 段階はそれぞれ `sonnetModel`、`opusModel`、`haikuModel`、`fableModel` を使い、指定のない段階は `model`（`model` がない場合は最初に指定された段階のモデル）を使います。Anthropic 以外の形式を指定する場合は、モデルを少なくとも 1 つ書く必要があります。書かないとインポートに失敗します。
 - **OpenCode、OpenClaw、Hermes、Pi**：これらのクライアントは自身で複数の形式に対応しているため、CC Switch は `apiFormat` を各クライアントの設定のプロトコル欄（OpenCode の `npm`、OpenClaw / Pi の `api`、Hermes の `api_mode`）に換算します。クライアントはその形式で直接あなたの API にリクエストし、ローカルルーティングは経由しません。MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、ZCode も同様です。WorkBuddy のカスタムモデルは Chat Completions のみです。
 - **Antigravity CLI**：`apiFormat` は Enterprise Gateway のプロトコルを決めます。`gemini_native` は Gemini ネイティブ API、`openai_chat` は Chat Completions で、agy はその形式で直接あなたの API にリクエストします。`model` はゲートウェイのモデル一覧に書き込まれ、agy の既定モデルになります。Gemini 4 のモデルを書くと、思考レベルは自動で入力されます。エンドポイントに `/v1`・`/v1beta` を付けても付けなくても構いません（CC Switch が書き込み時に取り除きます）。
 
-エンドポイントは選んだ形式の慣例に従って書きます。Anthropic 形式は Claude Code では `/v1` を付けず（例：`https://api.example.com`）、OpenAI の 2 形式は通常 `/v1` を付けます。OpenCode、OpenClaw、Hermes、Pi のエンドポイントはそれぞれの SDK の base URL で、パスの組み立て方は統一されていません。同じ Anthropic 形式でも、CC Switch の内蔵プリセットでは OpenCode のエンドポイントに `/v1` が付き、Hermes と Pi には付きません。アプリごとに別々のリンクを生成し、エンドポイントはそのアプリで実際に通ることを確かめた書き方にしてください。
+エンドポイントは選んだ形式の慣例に従って書きます。Anthropic 形式は Claude Code では `/v1` を付けず（例：`https://api.example.com`）、OpenAI の 2 形式は通常 `/v1` を付けます。OpenCode、OpenClaw、Hermes、Pi のエンドポイントはそれぞれの SDK の base URL で、パスの組み立て方は統一されていません。同じ Anthropic 形式でも、CC Switch の内蔵プリセットでは OpenCode のエンドポイントに `/v1` が付き、Hermes と Pi には付きません。アプリごとに別々のリンクを生成し、エンドポイントはそのアプリで実際に通ることを確かめた書き方にしてください。WorkBuddy には完全な Chat Completions の URL（例：`https://api.example.com/v1/chat/completions`）を書いてください。CC Switch はパスを補いません。
 
 ### よく使うパラメーター
 
@@ -193,7 +193,7 @@ URL と画像は以下の条件を満たす必要があります。1 つでも�
 CC Switch はファイル全体をユーザーの `~/.codex/config.toml` にそのまま持ち込むことはせず、このプロバイダーに属する部分だけを受け取ります。
 
 - **選ばれた `[model_providers.<id>]` テーブル**：`model_provider` が指しているテーブルです。`model_provider` を書かない場合、ファイル内のテーブルは 1 つだけでなければなりません。テーブルからは次のキーを受け取ります：`name`、`base_url`、`wire_api`、`requires_openai_auth`、`experimental_bearer_token`、`model_catalog_url`、`capabilities`、`query_params`、`http_headers`、`request_max_retries`、`stream_max_retries`、`stream_idle_timeout_ms`、`websocket_connect_timeout_ms`、`supports_websockets`、`supports_standalone_web_search`。
-- **トップレベルのモデル関連フィールド**：`model`、`review_model`、`model_reasoning_effort`、`plan_mode_reasoning_effort`、`disable_response_storage`、`web_search`、`model_context_window`、`model_auto_compact_token_limit`、`model_supports_reasoning_summaries`、`model_verbosity`、それに `[agents]` のサブエージェント用モデルと `[memories]` のメモリー用モデル。
+- **トップレベルのモデル関連フィールド**：`model`、`review_model`、`model_reasoning_effort`、`plan_mode_reasoning_effort`、`web_search`、`model_context_window`、`model_auto_compact_token_limit`、`model_supports_reasoning_summaries`、`model_verbosity`、それに `[agents]` のサブエージェント用モデルと `[memories]` のメモリー用モデル。
 
 それ以外は一切受け取りません。`[features]`、`[tools]`、MCP、sandbox、`notify`、ほかのプロバイダーテーブルなどは、ユーザー自身のグローバル設定だからです。
 
@@ -466,6 +466,7 @@ Sub2API には CC Switch 向けの `GET /v1/usage` API が最初から用意さ�
 - `config` は `{"mcpServers": {"<ID>": {...}}}` を Base64 にしたもので、1 本のリンクに複数のサーバーを含められます。
 - ユーザーがすでに同じ ID のサーバーを持っている場合は、そのサーバーに新しいアプリのチェックが付くだけで、設定内容はリンクで上書きされません。設定を更新したい場合は別の ID にしてください。
 - インポートと同時にクライアントの設定ファイルへ書き込まれます。`enabled` パラメーターは現在効果がありません。
+- ローカルの認証情報や環境変数を読み取るフィールド、コマンドでヘッダーを取得するフィールド（`bearer_token_env_var`、`env_http_headers`、`env_vars`、`headersHelper`、`authProviderType` など）を含むサーバーはインポートに失敗します。URL とヘッダーで環境変数（`${VAR}`、`$VAR`、`%VAR%`）を参照することもできません。
 
 **プロンプト**（`resource=prompt`）
 

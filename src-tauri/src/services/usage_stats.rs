@@ -139,9 +139,10 @@ pub struct ProviderStats {
     /// 速度的分母：同一批请求的 (latency_ms - first_token_ms) 之和，单位毫秒。
     pub speed_generation_ms: u64,
     /// 估算速度的分子：会话日志导入的请求里，有估算耗时、输出 >= 200 token 的那些的输出之和。
-    /// 和上面那组分开累计：估算的耗时含首字等待，口径不同，不能加在一起。
+    /// 和上面那组分开累计：计时是按日志时间戳估的，口径不同，不能加在一起。
     pub est_speed_output_tokens: u64,
-    /// 估算速度的分母：同一批请求的 latency_ms 之和，单位毫秒。
+    /// 估算速度的分母，单位毫秒：同一批请求的耗时之和。Claude Code / Codex 有推得出首字的
+    /// 请求时，分子分母都只算这些请求，耗时减去首字（见 [`EstimatedSpeedSums`]）。
     pub est_speed_duration_ms: u64,
     /// 首字时间中位数（毫秒）：经路由服务、成功的流式明细请求；没有这样的请求时为 None。
     pub first_token_median_ms: Option<u64>,
@@ -185,8 +186,7 @@ pub const SPEED_ESTIMATE_MIN_OUTPUT_TOKENS: i64 = 200;
 pub const SPEED_ESTIMATE_MIN_DURATION_MS: i64 = 1000;
 
 /// 明细行能不能估速度的 SQL 条件（和前端 `isSpeedEstimateEligible` 同口径）：
-/// 会话日志导入的行，耗时是导入时按日志时间戳估的。估算速度仍按整段耗时算（含首字
-/// 等待），不减推出来的首字：只有部分请求推得出首字，减了会让同一行里两种算法混在一起。
+/// 会话日志导入的行，耗时是导入时按日志时间戳估的（含首字等待）。
 fn speed_estimate_eligible_sql(alias: &str) -> String {
     let data_source = data_source_expr(alias);
     format!(
@@ -196,6 +196,74 @@ fn speed_estimate_eligible_sql(alias: &str) -> String {
          AND {alias}.latency_ms >= {SPEED_ESTIMATE_MIN_DURATION_MS} \
          AND {alias}.output_tokens * 1000 <= {SPEED_MAX_TPS} * {alias}.latency_ms"
     )
+}
+
+/// 能减首字的估算行（和前端 `getEstimatedGenerationMs` 同口径）：在上面的条件之外，还要
+/// 推得出首字。只限 Claude Code 和 Codex：它们的首字从思考开始算，减掉的只是等待。
+/// 🔴 别的来源没核实过之前不要加进来：Antigravity 的首字含整段隐藏思考，而输出 token
+/// 也含思考，减了会虚高几十倍。
+fn speed_estimate_generation_sql(alias: &str) -> String {
+    let data_source = data_source_expr(alias);
+    let eligible = speed_estimate_eligible_sql(alias);
+    format!(
+        "{eligible} \
+         AND {data_source} IN ('session_log', 'codex_session') \
+         AND {alias}.first_token_ms >= 0 \
+         AND ({alias}.latency_ms - {alias}.first_token_ms) >= {SPEED_MIN_GENERATION_MS} \
+         AND {alias}.output_tokens * 1000 <= {SPEED_MAX_TPS} * ({alias}.latency_ms - {alias}.first_token_ms)"
+    )
+}
+
+/// 估算速度的两组累计。只有一部分请求推得出首字，一个汇总里不能混两种算法，所以
+/// 分开累计、最后二选一：有能减首字的请求就只用它们，一条都没有才用整段耗时。
+#[derive(Debug, Clone, Copy, Default)]
+struct EstimatedSpeedSums {
+    whole_output: u64,
+    whole_ms: u64,
+    generation_output: u64,
+    generation_ms: u64,
+}
+
+impl EstimatedSpeedSums {
+    /// 两组累计的 SELECT 列，顺序和 [`Self::from_row`] 对应。
+    fn columns_sql(alias: &str) -> String {
+        let whole = speed_estimate_eligible_sql(alias);
+        let generation = speed_estimate_generation_sql(alias);
+        format!(
+            "COALESCE(SUM(CASE WHEN {whole} THEN {alias}.output_tokens ELSE 0 END), 0) as est_output,
+             COALESCE(SUM(CASE WHEN {whole} THEN {alias}.latency_ms ELSE 0 END), 0) as est_ms,
+             COALESCE(SUM(CASE WHEN {generation} THEN {alias}.output_tokens ELSE 0 END), 0) as est_gen_output,
+             COALESCE(SUM(CASE WHEN {generation} THEN {alias}.latency_ms - {alias}.first_token_ms ELSE 0 END), 0) as est_gen_ms"
+        )
+    }
+
+    /// 从 `first` 列起连续读四列。
+    fn from_row(row: &rusqlite::Row, first: usize) -> rusqlite::Result<Self> {
+        let read =
+            |at: usize| Ok::<_, rusqlite::Error>(row.get::<_, i64>(first + at)?.max(0) as u64);
+        Ok(Self {
+            whole_output: read(0)?,
+            whole_ms: read(1)?,
+            generation_output: read(2)?,
+            generation_ms: read(3)?,
+        })
+    }
+
+    fn add(&mut self, other: Self) {
+        self.whole_output += other.whole_output;
+        self.whole_ms += other.whole_ms;
+        self.generation_output += other.generation_output;
+        self.generation_ms += other.generation_ms;
+    }
+
+    /// 最终采用的（输出 token，毫秒）。
+    fn totals(self) -> (u64, u64) {
+        if self.generation_ms > 0 {
+            (self.generation_output, self.generation_ms)
+        } else {
+            (self.whole_output, self.whole_ms)
+        }
+    }
 }
 
 /// 明细行能不能计首字时间的 SQL 条件：经路由服务、成功、有首字计时（流式请求）。
@@ -374,7 +442,7 @@ pub struct RequestLogDetail {
     pub request_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
-    /// Codex 加价档位：`fast` / `long_context`，逗号分隔；DeepSeek 峰谷：`peak` / `off_peak`
+    /// Codex 加价档位：`fast` / `ultrafast_x3` / `ultrafast_x6` / `long_context`，逗号分隔；DeepSeek 峰谷：`peak` / `off_peak`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pricing_tier: Option<String>,
     pub cost_multiplier: String,
@@ -418,39 +486,41 @@ pub struct RequestLogDetail {
 ///
 /// 不需要 provider_name 时（如 backfill）SELECT `NULL AS provider_name` 占位即可。
 fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<RequestLogDetail> {
-    Ok(with_legacy_pricing_tier(RequestLogDetail {
-        request_id: row.get(0)?,
-        provider_id: row.get(1)?,
-        provider_name: row.get(2)?,
-        app_type: row.get(3)?,
-        model: row.get(4)?,
-        request_model: row.get(5)?,
-        cost_multiplier: row
-            .get::<_, Option<String>>(6)?
-            .unwrap_or_else(|| "1".to_string()),
-        input_tokens: row.get::<_, i64>(7)? as u32,
-        output_tokens: row.get::<_, i64>(8)? as u32,
-        cache_read_tokens: row.get::<_, i64>(9)? as u32,
-        cache_creation_tokens: row.get::<_, i64>(10)? as u32,
-        input_cost_usd: row.get(11)?,
-        output_cost_usd: row.get(12)?,
-        cache_read_cost_usd: row.get(13)?,
-        cache_creation_cost_usd: row.get(14)?,
-        total_cost_usd: row.get(15)?,
-        is_streaming: row.get::<_, i64>(16)? != 0,
-        latency_ms: row.get::<_, i64>(17)? as u64,
-        first_token_ms: row.get::<_, Option<i64>>(18)?.map(|v| v as u64),
-        duration_ms: row.get::<_, Option<i64>>(19)?.map(|v| v as u64),
-        status_code: row.get::<_, i64>(20)? as u16,
-        error_message: row.get(21)?,
-        created_at: row.get(22)?,
-        data_source: row.get(23)?,
-        pricing_model: row.get(24)?,
-        input_token_semantics: row.get::<_, i64>(25)?,
-        fresh_input_tokens: row.get::<_, i64>(26)? as u32,
-        reasoning_effort: row.get(27)?,
-        pricing_tier: row.get(28)?,
-    }))
+    Ok(with_agy_model_effort(with_legacy_pricing_tier(
+        RequestLogDetail {
+            request_id: row.get(0)?,
+            provider_id: row.get(1)?,
+            provider_name: row.get(2)?,
+            app_type: row.get(3)?,
+            model: row.get(4)?,
+            request_model: row.get(5)?,
+            cost_multiplier: row
+                .get::<_, Option<String>>(6)?
+                .unwrap_or_else(|| "1".to_string()),
+            input_tokens: row.get::<_, i64>(7)? as u32,
+            output_tokens: row.get::<_, i64>(8)? as u32,
+            cache_read_tokens: row.get::<_, i64>(9)? as u32,
+            cache_creation_tokens: row.get::<_, i64>(10)? as u32,
+            input_cost_usd: row.get(11)?,
+            output_cost_usd: row.get(12)?,
+            cache_read_cost_usd: row.get(13)?,
+            cache_creation_cost_usd: row.get(14)?,
+            total_cost_usd: row.get(15)?,
+            is_streaming: row.get::<_, i64>(16)? != 0,
+            latency_ms: row.get::<_, i64>(17)? as u64,
+            first_token_ms: row.get::<_, Option<i64>>(18)?.map(|v| v as u64),
+            duration_ms: row.get::<_, Option<i64>>(19)?.map(|v| v as u64),
+            status_code: row.get::<_, i64>(20)? as u16,
+            error_message: row.get(21)?,
+            created_at: row.get(22)?,
+            data_source: row.get(23)?,
+            pricing_model: row.get(24)?,
+            input_token_semantics: row.get::<_, i64>(25)?,
+            fresh_input_tokens: row.get::<_, i64>(26)? as u32,
+            reasoning_effort: row.get(27)?,
+            pricing_tier: row.get(28)?,
+        },
+    )))
 }
 
 /// 重算费用时的 SELECT 列：同 [`row_to_request_log_detail`] 的顺序，不联查供应商。
@@ -469,17 +539,53 @@ fn backfill_columns(fresh_input: &str) -> String {
 /// 只来自 Fast（×2），长上下文只看模型和含缓存的输入量。路由的旧行分不清 Fast
 /// 和供应商倍率，也不能确定写入时已按长上下文计价，不推断。
 fn with_legacy_pricing_tier(mut detail: RequestLogDetail) -> RequestLogDetail {
+    use crate::proxy::usage::codex_pricing::SpeedTier;
+
     if detail.pricing_tier.is_none() && detail.data_source.as_deref() == Some("codex_session") {
-        let fast = detail.cost_multiplier.parse::<f64>().ok() == Some(2.0);
+        let speed = if detail.cost_multiplier.parse::<f64>().ok() == Some(2.0) {
+            SpeedTier::Fast
+        } else {
+            SpeedTier::Standard
+        };
         detail.pricing_tier = crate::proxy::usage::codex_pricing::pricing_tier(
             &detail.app_type,
             &detail.model,
-            fast,
+            speed,
+            detail.created_at,
             detail.input_tokens,
         )
         .map(str::to_string);
     }
     detail
+}
+
+/// agy 不单独记思考强度，档位写在模型名里；没有记录时从名字里补出来，历史行也能显示。
+fn with_agy_model_effort(mut detail: RequestLogDetail) -> RequestLogDetail {
+    if detail.reasoning_effort.is_none() && detail.app_type == "agy" {
+        detail.reasoning_effort =
+            agy_model_effort(&detail.model, detail.request_model.as_deref()).map(str::to_string);
+    }
+    detail
+}
+
+/// `@档位` 是 CC Switch 发布的变体标记，只留在 `request_model` 里，任何模型都认。`-档位` 是 agy
+/// 自己的写法（`gemini-4-neon-high`），只认这几个系列：`devstral-medium` 这类是型号名本身。
+fn agy_model_effort(model: &str, request_model: Option<&str>) -> Option<&'static str> {
+    if let Some((_, level)) = request_model.and_then(crate::live::project::agy::split_effort_marker)
+    {
+        return Some(level);
+    }
+    let name = model.rsplit('/').next().unwrap_or(model);
+    if !["gemini-", "claude-", "gpt-"]
+        .iter()
+        .any(|family| name.starts_with(family))
+    {
+        return None;
+    }
+    REASONING_EFFORT_SUFFIXES
+        .iter()
+        .find(|suffix| name.ends_with(**suffix))
+        .map(|suffix| &suffix[1..])
 }
 
 /// SQL fragment: resolve provider_name with fallback for session-based entries.
@@ -1905,7 +2011,7 @@ impl Database {
         let real_total_detail = real_total_tokens_sql("l");
         let real_total_rollup = real_total_tokens_sql("r");
         let speed_ok = speed_eligible_sql("l");
-        let est_ok = speed_estimate_eligible_sql("l");
+        let est_columns = EstimatedSpeedSums::columns_sql("l");
         let fresh_input_detail = fresh_input_sql("l");
         let fresh_input_rollup = fresh_input_sql("r");
         let sql = format!(
@@ -1922,6 +2028,8 @@ impl Database {
                 SUM(speed_gen_ms) as speed_gen_ms,
                 SUM(est_output) as est_output,
                 SUM(est_ms) as est_ms,
+                SUM(est_gen_output) as est_gen_output,
+                SUM(est_gen_ms) as est_gen_ms,
                 SUM(cache_read) as cache_read,
                 SUM(cacheable) as cacheable
             FROM (
@@ -1934,8 +2042,7 @@ impl Database {
                     COALESCE(SUM(l.latency_ms), 0) as latency_sum,
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.output_tokens ELSE 0 END), 0) as speed_output,
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.latency_ms - l.first_token_ms ELSE 0 END), 0) as speed_gen_ms,
-                    COALESCE(SUM(CASE WHEN {est_ok} THEN l.output_tokens ELSE 0 END), 0) as est_output,
-                    COALESCE(SUM(CASE WHEN {est_ok} THEN l.latency_ms ELSE 0 END), 0) as est_ms,
+                    {est_columns},
                     COALESCE(SUM(l.cache_read_tokens), 0) as cache_read,
                     COALESCE(SUM(({fresh_input_detail}) + l.cache_creation_tokens + l.cache_read_tokens), 0) as cacheable
                 FROM proxy_request_logs l
@@ -1950,6 +2057,8 @@ impl Database {
                     COALESCE(SUM(CAST(r.total_cost_usd AS REAL)), 0),
                     COALESCE(SUM(r.success_count), 0),
                     COALESCE(SUM(r.avg_latency_ms * r.request_count), 0),
+                    0,
+                    0,
                     0,
                     0,
                     0,
@@ -1999,6 +2108,9 @@ impl Database {
                 0.0
             };
 
+            let (est_speed_output_tokens, est_speed_duration_ms) =
+                EstimatedSpeedSums::from_row(row, 10)?.totals();
+
             Ok(ProviderStats {
                 provider_id,
                 app_type,
@@ -2008,12 +2120,12 @@ impl Database {
                 total_cost: format!("{:.6}", row.get::<_, f64>(5)?),
                 success_rate,
                 avg_latency_ms: row.get::<_, f64>(7)? as u64,
-                cache_read_tokens: row.get::<_, i64>(12)?.max(0) as u64,
-                cacheable_input_tokens: row.get::<_, i64>(13)?.max(0) as u64,
+                cache_read_tokens: row.get::<_, i64>(14)?.max(0) as u64,
+                cacheable_input_tokens: row.get::<_, i64>(15)?.max(0) as u64,
                 speed_output_tokens: row.get::<_, i64>(8)?.max(0) as u64,
                 speed_generation_ms: row.get::<_, i64>(9)?.max(0) as u64,
-                est_speed_output_tokens: row.get::<_, i64>(10)?.max(0) as u64,
-                est_speed_duration_ms: row.get::<_, i64>(11)?.max(0) as u64,
+                est_speed_output_tokens,
+                est_speed_duration_ms,
                 first_token_median_ms,
                 est_first_token_median_ms,
             })
@@ -2067,7 +2179,7 @@ impl Database {
         let detail_model = effective_model_sql("l");
         let rollup_model = effective_model_sql("r");
         let speed_ok = speed_eligible_sql("l");
-        let est_ok = speed_estimate_eligible_sql("l");
+        let est_columns = EstimatedSpeedSums::columns_sql("l");
         let fresh_input_detail = fresh_input_sql("l");
         let fresh_input_rollup = fresh_input_sql("r");
         let sql = format!(
@@ -2081,6 +2193,8 @@ impl Database {
                 SUM(speed_gen_ms) as speed_gen_ms,
                 SUM(est_output) as est_output,
                 SUM(est_ms) as est_ms,
+                SUM(est_gen_output) as est_gen_output,
+                SUM(est_gen_ms) as est_gen_ms,
                 SUM(cache_read) as cache_read,
                 SUM(cacheable) as cacheable
             FROM (
@@ -2091,8 +2205,7 @@ impl Database {
                     COALESCE(SUM(CASE WHEN l.status_code >= 200 AND l.status_code < 300 THEN 1 ELSE 0 END), 0) as success_count,
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.output_tokens ELSE 0 END), 0) as speed_output,
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.latency_ms - l.first_token_ms ELSE 0 END), 0) as speed_gen_ms,
-                    COALESCE(SUM(CASE WHEN {est_ok} THEN l.output_tokens ELSE 0 END), 0) as est_output,
-                    COALESCE(SUM(CASE WHEN {est_ok} THEN l.latency_ms ELSE 0 END), 0) as est_ms,
+                    {est_columns},
                     COALESCE(SUM(l.cache_read_tokens), 0) as cache_read,
                     COALESCE(SUM(({fresh_input_detail}) + l.cache_creation_tokens + l.cache_read_tokens), 0) as cacheable
                 FROM proxy_request_logs l
@@ -2105,6 +2218,8 @@ impl Database {
                     COALESCE(SUM({real_total_rollup}), 0),
                     COALESCE(SUM(CAST(r.total_cost_usd AS REAL)), 0),
                     COALESCE(SUM(r.success_count), 0),
+                    0,
+                    0,
                     0,
                     0,
                     0,
@@ -2133,28 +2248,17 @@ impl Database {
                 row.get::<_, i64>(4)?.max(0) as u64,
                 row.get::<_, i64>(5)?.max(0) as u64,
                 row.get::<_, i64>(6)?.max(0) as u64,
-                row.get::<_, i64>(7)?.max(0) as u64,
-                row.get::<_, i64>(8)?.max(0) as u64,
-                row.get::<_, i64>(9)?.max(0) as u64,
-                row.get::<_, i64>(10)?.max(0) as u64,
+                EstimatedSpeedSums::from_row(row, 7)?,
+                row.get::<_, i64>(11)?.max(0) as u64,
+                row.get::<_, i64>(12)?.max(0) as u64,
             ))
         })?;
-        let mut grouped: HashMap<String, (ModelStats, f64, u64)> = HashMap::new();
+        let mut grouped: HashMap<String, (ModelStats, EstimatedSpeedSums, f64, u64)> =
+            HashMap::new();
         let mut model_cases = Vec::new();
         for row in rows {
-            let (
-                raw,
-                count,
-                tokens,
-                cost,
-                successes,
-                output,
-                ms,
-                est_output,
-                est_ms,
-                cache_read,
-                cacheable,
-            ) = row?;
+            let (raw, count, tokens, cost, successes, output, ms, est_speed, cache_read, cacheable) =
+                row?;
             let model = statistics_model_with(filter.pricing(&conn)?, &raw)?;
             if model != raw {
                 // 来自数据库的模型名作为 SQL 字符串字面量使用。
@@ -2164,7 +2268,7 @@ impl Database {
                     model.replace('\'', "''")
                 ));
             }
-            let (stats, total_cost, success_count) =
+            let (stats, est_speed_sums, total_cost, success_count) =
                 grouped.entry(model.clone()).or_insert_with(|| {
                     (
                         ModelStats {
@@ -2183,6 +2287,7 @@ impl Database {
                             first_token_median_ms: None,
                             est_first_token_median_ms: None,
                         },
+                        EstimatedSpeedSums::default(),
                         0.0,
                         0,
                     )
@@ -2193,8 +2298,8 @@ impl Database {
             stats.cacheable_input_tokens += cacheable;
             stats.speed_output_tokens += output;
             stats.speed_generation_ms += ms;
-            stats.est_speed_output_tokens += est_output;
-            stats.est_speed_duration_ms += est_ms;
+            // 几个原始模型名可能并成一行：先把两组都加完，最后再选用哪一组
+            est_speed_sums.add(est_speed);
             *total_cost += cost;
             *success_count += successes;
         }
@@ -2220,7 +2325,8 @@ impl Database {
         )?;
         let mut stats: Vec<_> = grouped
             .into_values()
-            .map(|(mut stat, cost, successes)| {
+            .map(|(mut stat, est_speed, cost, successes)| {
+                (stat.est_speed_output_tokens, stat.est_speed_duration_ms) = est_speed.totals();
                 stat.total_cost = format!("{cost:.6}");
                 if stat.request_count > 0 {
                     stat.avg_cost_per_request = format!("{:.6}", cost / stat.request_count as f64);
