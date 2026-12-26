@@ -229,8 +229,21 @@ export function DeepLinkImportDialog() {
     }
   };
 
+  const parsedConfig = useMemo(
+    () => (request ? parseDeepLinkConfigPreview(request) : null),
+    [request],
+  );
+
+  const blockedClaudeEnvKeys =
+    request?.resource === "provider" && parsedConfig?.type === "claude"
+      ? Object.keys(parsedConfig.env ?? {}).filter(
+          (key) => classifyEnvKey(key) === "envHijack",
+        )
+      : [];
+  const hasBlockedClaudeEnv = blockedClaudeEnvKeys.length > 0;
+
   const handleImport = async () => {
-    if (!request) return;
+    if (!request || hasBlockedClaudeEnv) return;
 
     setIsImporting(true);
 
@@ -376,32 +389,10 @@ export function DeepLinkImportDialog() {
       ? "url"
       : null;
 
-  const parsedConfig = useMemo(
-    () => (request ? parseDeepLinkConfigPreview(request) : null),
-    [request],
-  );
-
   const agyModels = useMemo(
     () => (request?.app === "agy" ? agyLinkModels(request) : []),
     [request],
   );
-
-  // Detect blocked/unsafe env keys in Claude provider inline config
-  const blockedClaudeEnvKeys = useMemo(() => {
-    if (
-      !request ||
-      request.resource !== "provider" ||
-      request.app !== "claude" ||
-      parsedConfig?.type !== "claude" ||
-      !parsedConfig.env
-    ) {
-      return [];
-    }
-    return Object.keys(parsedConfig.env).filter(
-      (key) => classifyEnvKey(key) === "envHijack",
-    );
-  }, [request, parsedConfig]);
-  const hasBlockedClaudeEnv = blockedClaudeEnvKeys.length > 0;
 
   /**
    * env 行：值经 `maskValue` 脱敏，键命中加载器控制变量时标记。
@@ -420,7 +411,11 @@ export function DeepLinkImportDialog() {
           {risk && <span aria-hidden="true">⚠ </span>}
           {envKey}
         </span>
-        <span className="font-mono break-all">{maskValue(envKey, value)}</span>
+        <span className="font-mono break-all">
+          {hasBlockedClaudeEnv && risk === "envHijack"
+            ? "****"
+            : maskValue(envKey, value)}
+        </span>
       </div>
     );
   };
@@ -1056,7 +1051,7 @@ export function DeepLinkImportDialog() {
                   {hasBlockedClaudeEnv && (
                     <div
                       role="alert"
-                      className="rounded-lg border border-red-300 bg-red-50 dark:border-red-800 dark:bg-red-900/20 p-3 text-sm text-red-800 dark:text-red-200"
+                      className="rounded-lg bg-danger-soft p-3 text-sm text-danger-text break-all"
                     >
                       {t("deeplink.unsafeEnvBlocked", {
                         keys: blockedClaudeEnvKeys.join(", "),

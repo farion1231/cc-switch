@@ -125,11 +125,6 @@ pub(crate) async fn read_decoded_body(
             Err(DecompressError::TooLarge { .. }) => {
                 return Err(ProxyError::ResponseBodyTooLarge(MAX_RESPONSE_BODY_BYTES));
             }
-            Err(DecompressError::TooManyCodings { count, max }) => {
-                log::warn!(
-                    "[{tag}] 上游响应 content-encoding 堆叠层数过多 ({count} > {max})，使用原始数据"
-                );
-            }
             Err(DecompressError::Io(e)) => {
                 log::warn!("[{tag}] 解压失败 ({encoding}): {e}，使用原始数据");
             }

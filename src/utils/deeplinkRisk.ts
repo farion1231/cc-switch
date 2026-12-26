@@ -1,9 +1,5 @@
-// deeplink 导入确认框的取值呈现工具。
-//
-// 这里的所有判定**只用于 UI 提示，不参与任何拦截决策**。深链接携带的自定义
-// endpoint 与 env 是第三方供应商的正常配置能力（`http://localhost:11434` 就是
-// Ollama / LM Studio 的常规用法），拦下来会打断合法场景。真正的缺口是用户在
-// 点「导入」时看不到自己在同意什么——所以补的是可见性，不是黑名单。
+// 深链导入确认框的风险提示。Claude 和 Claude Desktop 的供应商配置
+// 遇到 envHijack 时禁用导入，写入前由后端再次校验。其他风险只作提示。
 
 export type RiskKind =
   | "envHijack"
@@ -64,6 +60,7 @@ const ENV_HIJACK_PATTERNS: RegExp[] = [
   /^ZDOTDIR$/i, // zsh 启动脚本目录劫持
   /^PROMPT_COMMAND$/i,
   /^CLAUDE_CODE_SHELL$/i, // Claude Code 子进程 shell 劫持
+  /^CLAUDE_CODE_SHELL_PREFIX$/i, // 每条 Bash 命令的执行前缀
   /^CLAUDE_CODE_GIT_BASH_PATH$/i, // Claude Code Windows git-bash 路径劫持
   /^ENV$/i,
   /^IFS$/i,

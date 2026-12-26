@@ -1,3 +1,4 @@
+import blockedClaudeEnv from "../../tests/config/claudeDeeplinkEnv.json";
 import { describe, expect, it } from "vitest";
 import {
   classifyCommand,
@@ -103,6 +104,26 @@ describe("classifyEndpoint", () => {
 });
 
 describe("classifyEnvKey", () => {
+  it("matches the Claude import rules for exact names and prefixes", () => {
+    for (const key of blockedClaudeEnv.exact) {
+      expect(classifyEnvKey(key), key).toBe("envHijack");
+      expect(classifyEnvKey(key.toLowerCase()), key).toBe("envHijack");
+      expect(classifyEnvKey(key + "_OPTION"), key).toBeNull();
+    }
+    for (const prefix of blockedClaudeEnv.prefixes) {
+      expect(classifyEnvKey(prefix + "OPTION"), prefix).toBe("envHijack");
+    }
+    for (const key of [
+      "AWS_REGION",
+      "CLOUD_ML_REGION",
+      "BASH_DEFAULT_TIMEOUT_MS",
+      "MCP_TIMEOUT",
+      "MAX_THINKING_TOKENS",
+    ]) {
+      expect(classifyEnvKey(key), key).toBeNull();
+    }
+  });
+
   it("flags variables that change how a process loads code", () => {
     for (const key of [
       "LD_PRELOAD",

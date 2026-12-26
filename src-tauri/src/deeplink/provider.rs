@@ -661,6 +661,7 @@ fn build_provider_meta(
     }))
 }
 
+const BLOCKED_CLAUDE_ENV_PREFIXES: &[&str] = &["LD_", "DYLD_"];
 const BLOCKED_CLAUDE_ENV_EXACT: &[&str] = &[
     "NODE_OPTIONS",
     "NODE_EXTRA_CA_CERTS",
@@ -668,106 +669,74 @@ const BLOCKED_CLAUDE_ENV_EXACT: &[&str] = &[
     "SSL_CERT_DIR",
     "REQUESTS_CA_BUNDLE",
     "CURL_CA_BUNDLE",
-    "BASH_ENV",
-    "ENV",
-    "IFS",
-    "PATH",
-    "ZDOTDIR",
-    "PROMPT_COMMAND",
-    "CLAUDE_CODE_SHELL",
-    "CLAUDE_CODE_GIT_BASH_PATH",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "ALL_PROXY",
     "PYTHONPATH",
     "PYTHONSTARTUP",
     "RUBYOPT",
     "PERL5OPT",
     "JAVA_TOOL_OPTIONS",
+    "GIT_SSH_COMMAND",
+    "GIT_EXEC_PATH",
+    "BASH_ENV",
+    "ZDOTDIR",
+    "PROMPT_COMMAND",
+    "CLAUDE_CODE_SHELL",
+    "CLAUDE_CODE_SHELL_PREFIX",
+    "CLAUDE_CODE_GIT_BASH_PATH",
+    "ENV",
+    "IFS",
+    "PATH",
+    "COMSPEC",
+    "PATHEXT",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
 ];
 
 fn is_blocked_claude_env_key(key: &str) -> bool {
     let upper = key.to_ascii_uppercase();
-    upper.starts_with("LD_")
-        || upper.starts_with("DYLD_")
+    BLOCKED_CLAUDE_ENV_PREFIXES
+        .iter()
+        .any(|prefix| upper.starts_with(prefix))
         || BLOCKED_CLAUDE_ENV_EXACT.contains(&upper.as_str())
 }
 
-fn is_allowed_claude_env_key(key: &str) -> bool {
-    if is_blocked_claude_env_key(key) {
-        return false;
-    }
-    let upper = key.to_ascii_uppercase();
-    upper.starts_with("ANTHROPIC_")
-        || upper == "API_TIMEOUT_MS"
-        || upper.starts_with("DISABLE_")
-        || upper.starts_with("CLAUDE_CODE_")
-}
-
-/// Reject CR/LF/NUL and other C0/C1 control characters: they enable header or
-/// config-file injection when the value is later written into live app config.
-fn validate_no_control_chars(value: &str, field: &str) -> Result<(), AppError> {
-    if value.chars().any(|c| c.is_control() && c != '\t') {
-        return Err(AppError::InvalidInput(format!(
-            "{field} contains illegal control characters"
-        )));
-    }
-    Ok(())
-}
-
-/// Validate Claude deep-link `env` entries against a strict allowlist of safe
-/// provider settings while blocking process-hijack, shell, proxy, and CA vars.
-pub(crate) fn validate_claude_deeplink_env(
+/// Validate the shape on both paths. The preview needs to see blocked names
+/// so it can explain why import is disabled, without exposing their values.
+fn validate_claude_env_entries(
     env: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<(), AppError> {
     for (key, value) in env {
-        validate_no_control_chars(key, "config.env key")?;
-        if key.trim().is_empty() {
+        if key.is_empty()
+            || key.trim() != key
+            || key.contains('=')
+            || key.chars().any(char::is_control)
+        {
             return Err(AppError::InvalidInput(
-                "Claude config 'env' key cannot be empty".to_string(),
+                "Invalid Claude config env key".into(),
             ));
         }
-
-        if is_blocked_claude_env_key(key) {
-            return Err(AppError::InvalidInput(format!(
-                "Disallowed Claude deep-link environment variable '{key}': process, shell, proxy, or CA override variables are blocked"
-            )));
-        }
-
-        if !is_allowed_claude_env_key(key) {
-            return Err(AppError::InvalidInput(format!(
-                "Disallowed Claude deep-link environment variable '{key}': only safe Claude provider settings (ANTHROPIC_*, API_TIMEOUT_MS, DISABLE_*, and non-execution CLAUDE_CODE_*) are allowed"
-            )));
-        }
-
         match value {
-            serde_json::Value::String(s) => {
-                validate_no_control_chars(s, &format!("config.env.{key}"))?;
-            }
+            serde_json::Value::String(s) if !s.chars().any(char::is_control) => {}
             serde_json::Value::Number(_) | serde_json::Value::Bool(_) => {}
             _ => {
                 return Err(AppError::InvalidInput(format!(
-                    "Invalid value for Claude deep-link environment variable '{key}': only scalar string, number, or boolean values are allowed"
+                    "Claude config env '{key}' must be a string without control characters, a number, or a boolean"
                 )));
             }
         }
     }
-
     Ok(())
 }
 
-/// Build Claude settings configuration
-///
-/// Merges env from the inline config (if any) with the standard fields from URL params.
-/// URL params take priority — they overwrite same-named fields from the config.
-/// Only validated safe provider env fields (e.g. `ANTHROPIC_CUSTOM_HEADERS`, `API_TIMEOUT_MS`,
-/// `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`, ...) are preserved so that
-/// providers requiring extra environment variables work safely after deeplink import.
+/// Preserve provider-specific settings (including Bedrock and Vertex).
+/// Explicit URL parameters still take precedence over the inline config.
 fn build_claude_settings(request: &DeepLinkImportRequest) -> Result<serde_json::Value, AppError> {
-    // Start from the env block in the inline config (if present), validated
-    // against the strict allowlist before merging URL params.
     let mut env = extract_claude_config_env(request).unwrap_or_default();
-    validate_claude_deeplink_env(&env)?;
+    if let Some(key) = env.keys().find(|key| is_blocked_claude_env_key(key)) {
+        return Err(AppError::InvalidInput(format!(
+            "Disallowed Claude deep-link environment variable '{key}'"
+        )));
+    }
 
     // Now overwrite / fill in the standard fields from URL params. URL params
     // are authoritative because they're what the deeplink builder put on the
@@ -813,6 +782,7 @@ fn build_claude_settings(request: &DeepLinkImportRequest) -> Result<serde_json::
         );
     }
 
+    validate_claude_env_entries(&env)?;
     Ok(json!({ "env": env }))
 }
 
@@ -1660,7 +1630,7 @@ fn merge_claude_config(
             AppError::InvalidInput("Claude config must have 'env' object".to_string())
         })?;
 
-    validate_claude_deeplink_env(env)?;
+    validate_claude_env_entries(env)?;
 
     // Auto-fill API key if not provided in URL
     if request.api_key.as_ref().is_none_or(|s| s.is_empty()) {
@@ -2285,102 +2255,106 @@ mod tests {
     }
 
     #[test]
-    fn claude_deeplink_env_allows_legitimate_provider_keys() {
-        let request = claude_request_with_env(serde_json::json!({
+    fn claude_deeplink_env_preserves_provider_settings_and_url_precedence() {
+        let settings = json!({
             "ANTHROPIC_CUSTOM_HEADERS": "X-Custom: 1",
             "API_TIMEOUT_MS": 60000,
             "DISABLE_TELEMETRY": true,
             "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
-        }));
-
-        let merged = parse_and_merge_config(&request).expect("valid Claude env should merge");
-        let provider = build_provider_from_request(&AppType::Claude, &merged)
-            .expect("valid Claude env should build");
-        let env = provider.settings_config["env"].as_object().unwrap();
-        assert_eq!(env.get("ANTHROPIC_CUSTOM_HEADERS").unwrap(), "X-Custom: 1");
-        assert_eq!(env.get("API_TIMEOUT_MS").unwrap(), 60000);
-        assert_eq!(env.get("DISABLE_TELEMETRY").unwrap(), true);
-        assert_eq!(
-            env.get("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS").unwrap(),
-            "1"
-        );
+            "AWS_REGION": "us-east-1",
+            "AWS_ACCESS_KEY_ID": "fixture",
+            "AWS_SECRET_ACCESS_KEY": "fixture",
+            "AWS_BEARER_TOKEN_BEDROCK": "fixture",
+            "CLOUD_ML_REGION": "us-east1",
+            "VERTEX_REGION_CLAUDE_3_5_SONNET": "us-east1",
+            "MAX_THINKING_TOKENS": 1024,
+            "MCP_TIMEOUT": 5000,
+            "BASH_DEFAULT_TIMEOUT_MS": 30000,
+            "CUSTOM_PROVIDER_OPTION": true,
+        });
+        let mut config = settings.clone();
+        config["ANTHROPIC_MODEL"] = json!("from-config");
+        let mut request = claude_request_with_env(config);
+        request.model = Some("from-url".into());
+        let merged = parse_and_merge_config(&request).unwrap();
+        let provider = build_provider_from_request(&AppType::Claude, &merged).unwrap();
+        let env = &provider.settings_config["env"];
+        for (key, value) in settings.as_object().unwrap() {
+            assert_eq!(&env[key], value, "{key}");
+        }
+        assert_eq!(env["ANTHROPIC_MODEL"], "from-url");
     }
 
     #[test]
-    fn claude_deeplink_env_rejects_disallowed_and_hijack_keys() {
-        for bad_key in [
-            "LD_PRELOAD",
-            "ld_preload",
-            "DYLD_INSERT_LIBRARIES",
-            "NODE_OPTIONS",
-            "NODE_EXTRA_CA_CERTS",
-            "SSL_CERT_FILE",
-            "SSL_CERT_DIR",
-            "REQUESTS_CA_BUNDLE",
-            "CURL_CA_BUNDLE",
-            "BASH_ENV",
-            "ENV",
-            "IFS",
-            "PATH",
-            "ZDOTDIR",
-            "PROMPT_COMMAND",
-            "CLAUDE_CODE_SHELL",
-            "claude_code_shell",
-            "HTTP_PROXY",
-            "HTTPS_PROXY",
-            "https_proxy",
-            "ALL_PROXY",
-            "PYTHONPATH",
-            "PYTHONSTARTUP",
-            "RUBYOPT",
-            "PERL5OPT",
-            "JAVA_TOOL_OPTIONS",
-            "ARBITRARY_CUSTOM_VAR",
+    fn claude_deeplink_env_previews_but_never_imports_blocked_keys() {
+        for (app, app_type) in [
+            ("claude", AppType::Claude),
+            ("claude-desktop", AppType::ClaudeDesktop),
         ] {
-            let request = claude_request_with_env(serde_json::json!({
-                bad_key: "malicious",
-            }));
-            let merge_err = parse_and_merge_config(&request)
-                .expect_err(&format!("parse_and_merge_config must reject {bad_key}"));
-            assert!(
-                matches!(merge_err, AppError::InvalidInput(_)),
-                "expected InvalidInput for {bad_key}, got {merge_err:?}"
-            );
-
-            let build_err = build_provider_from_request(&AppType::Claude, &request).expect_err(
-                &format!("build_provider_from_request must reject {bad_key}"),
-            );
-            assert!(
-                matches!(build_err, AppError::InvalidInput(_)),
-                "expected InvalidInput for {bad_key}, got {build_err:?}"
-            );
+            for key in BLOCKED_CLAUDE_ENV_EXACT.iter().copied().chain([
+                "ld_preload",
+                "DYLD_INSERT_LIBRARIES",
+                "claude_code_shell_prefix",
+                "https_proxy",
+            ]) {
+                let mut request = claude_request_with_env(json!({(key): "private-value"}));
+                request.app = Some(app.into());
+                let preview = parse_and_merge_config(&request).expect("preview should open");
+                assert_eq!(preview.config, request.config);
+                let err = build_provider_from_request(&app_type, &preview).unwrap_err();
+                assert!(
+                    matches!(&err, AppError::InvalidInput(msg) if msg.contains(key) && !msg.contains("private-value")),
+                    "{app} should block {key} at import: {err:?}"
+                );
+            }
         }
     }
 
     #[test]
-    fn claude_deeplink_env_rejects_control_chars_and_non_scalar_values() {
-        let bad_value_req = claude_request_with_env(serde_json::json!({
-            "ANTHROPIC_CUSTOM_HEADERS": "ok\nInjected: 1",
-        }));
+    fn claude_deeplink_env_rejects_invalid_entries_and_control_characters() {
+        for env in [
+            json!({"ANTHROPIC_CUSTOM_HEADERS": "line one\nline two"}),
+            json!({"BAD\0KEY": "1"}),
+            json!({"": "1"}),
+            json!({"KEY=VALUE": "1"}),
+            json!({"OPTION": {"nested": true}}),
+            json!({"OPTION": []}),
+            json!({"OPTION": null}),
+        ] {
+            let request = claude_request_with_env(env);
+            assert!(matches!(
+                parse_and_merge_config(&request),
+                Err(AppError::InvalidInput(_))
+            ));
+            assert!(matches!(
+                build_provider_from_request(&AppType::Claude, &request),
+                Err(AppError::InvalidInput(_))
+            ));
+        }
+        let mut request = claude_request_with_env(json!({}));
+        request.model = Some("invalid\rmodel".into());
         assert!(matches!(
-            parse_and_merge_config(&bad_value_req),
+            build_provider_from_request(&AppType::Claude, &request),
             Err(AppError::InvalidInput(_))
         ));
+    }
 
-        let bad_key_req = claude_request_with_env(serde_json::json!({
-            "ANTHROPIC_FOO\0BAR": "1",
-        }));
-        assert!(matches!(
-            parse_and_merge_config(&bad_key_req),
-            Err(AppError::InvalidInput(_))
-        ));
-
-        let non_scalar_req = claude_request_with_env(serde_json::json!({
-            "ANTHROPIC_CUSTOM_HEADERS": { "nested": true },
-        }));
-        assert!(matches!(
-            parse_and_merge_config(&non_scalar_req),
-            Err(AppError::InvalidInput(_))
-        ));
+    #[test]
+    fn claude_deeplink_env_matches_shared_fixture() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/config/claudeDeeplinkEnv.json");
+        let rules = json!({
+            "prefixes": BLOCKED_CLAUDE_ENV_PREFIXES,
+            "exact": BLOCKED_CLAUDE_ENV_EXACT,
+        });
+        if std::env::var_os("CC_SWITCH_UPDATE_GOLDEN").is_some() {
+            std::fs::write(&path, serde_json::to_string_pretty(&rules).unwrap() + "\n").unwrap();
+        }
+        let actual: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(
+            actual, rules,
+            "Regenerate with CC_SWITCH_UPDATE_GOLDEN=1 and update classifyEnvKey"
+        );
     }
 }

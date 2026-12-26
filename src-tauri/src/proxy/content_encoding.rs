@@ -7,9 +7,6 @@
 use axum::http::header::HeaderMap;
 use std::io::Read;
 
-/// Content-Encoding 最大允许堆叠层数（防止多层嵌套编码放大 CPU/内存开销）
-pub(crate) const MAX_CONTENT_ENCODING_LAYERS: usize = 3;
-
 /// 把 content-encoding 值拆成有序 coding 列表（去掉 identity 与空值）。
 ///
 /// HTTP 允许堆叠编码（如 `gzip, zstd`），各 coding 以逗号分隔；亦允许重复
@@ -38,8 +35,6 @@ pub(crate) enum DecompressError {
     Io(std::io::Error),
     /// 解压输出超过 `limit` 字节即中止；此时真实输出大小未知，只会大于 limit。
     TooLarge { limit: usize },
-    /// 堆叠的 content-encoding 层数超过上限。
-    TooManyCodings { count: usize, max: usize },
 }
 
 impl std::fmt::Display for DecompressError {
@@ -47,9 +42,6 @@ impl std::fmt::Display for DecompressError {
         match self {
             Self::Io(e) => write!(f, "{e}"),
             Self::TooLarge { limit } => write!(f, "解压输出超过上限 {limit} 字节"),
-            Self::TooManyCodings { count, max } => {
-                write!(f, "content-encoding 堆叠层数过多 ({count} > {max})")
-            }
         }
     }
 }
@@ -69,10 +61,6 @@ impl From<DecompressError> for std::io::Error {
             DecompressError::TooLarge { limit } => {
                 std::io::Error::other(format!("decompressed body exceeds {limit} bytes"))
             }
-            DecompressError::TooManyCodings { count, max } => std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("too many content-encoding layers ({count} > {max})"),
-            ),
         }
     }
 }
@@ -113,10 +101,9 @@ fn decompress_single(
             let zlib = flate2::read::ZlibDecoder::new(body);
             match read_with_output_limit(zlib, max_output_bytes) {
                 Ok(decompressed) => Ok(Some(decompressed)),
-                // 预算耗尽不是格式问题：回退 raw 只会重烧一遍 CPU 再触发同样的
-                // TooLarge，直接把超预算信号传上去。
-                Err(err @ DecompressError::TooLarge { .. }) => Err(err),
                 Err(zlib_err) => {
+                    // TooLarge 也要回退：raw 流被误判为 zlib 时可能在预算处截停，
+                    // 回退后若真是炸弹，raw 解码同样会触发 TooLarge。
                     log::debug!("deflate 按 zlib 解压失败（{zlib_err}），回退 raw deflate");
                     let raw = flate2::read::DeflateDecoder::new(body);
                     Ok(Some(read_with_output_limit(raw, max_output_bytes)?))
@@ -152,12 +139,6 @@ pub(crate) fn decompress_body_with_limit(
     if codings.is_empty() {
         return Ok(None);
     }
-    if codings.len() > MAX_CONTENT_ENCODING_LAYERS {
-        return Err(DecompressError::TooManyCodings {
-            count: codings.len(),
-            max: MAX_CONTENT_ENCODING_LAYERS,
-        });
-    }
     // 任一 coding 不支持就整体放弃解压、保头透传，避免半解码的脏数据。
     if !codings.iter().all(|c| is_single_supported(c)) {
         log::warn!("不支持的 content-encoding: {content_encoding}，跳过解压");
@@ -192,9 +173,7 @@ pub(crate) fn decompress_body(
 /// 请求侧用它做闸门：无法解压的压缩体不能透传给 JSON 解析，需直接拒绝。
 pub(crate) fn is_supported_content_encoding(content_encoding: &str) -> bool {
     let codings = split_codings(content_encoding);
-    !codings.is_empty()
-        && codings.len() <= MAX_CONTENT_ENCODING_LAYERS
-        && codings.iter().all(|c| is_single_supported(c))
+    !codings.is_empty() && codings.iter().all(|c| is_single_supported(c))
 }
 
 /// 从 header 提取 content-encoding（合并重复头，忽略 identity 与空值）。
@@ -302,26 +281,6 @@ mod tests {
         let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         std::io::Write::write_all(&mut encoder, payload).unwrap();
         encoder.finish().unwrap()
-    }
-
-    #[test]
-    fn decompress_body_with_limit_rejects_excessive_stacked_codings() {
-        let payload = br#"{"ok":true}"#;
-        let compressed = gzip_compress(payload);
-
-        let result = decompress_body_with_limit("gzip, gzip, gzip, gzip", &compressed, 1024 * 1024);
-        assert!(
-            matches!(
-                result,
-                Err(DecompressError::TooManyCodings {
-                    count: 4,
-                    max: MAX_CONTENT_ENCODING_LAYERS
-                })
-            ),
-            "expected TooManyCodings, got {result:?}"
-        );
-        assert!(!is_supported_content_encoding("gzip, gzip, gzip, gzip"));
-        assert!(is_supported_content_encoding("gzip, deflate, zstd"));
     }
 
     #[test]

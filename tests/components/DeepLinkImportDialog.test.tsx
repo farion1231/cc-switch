@@ -71,6 +71,69 @@ const Wrapper = ({ children }: { children: React.ReactNode }) => (
 
 describe("DeepLinkImportDialog", () => {
   it.each([
+    { app: "claude", key: "CLAUDE_CODE_SHELL_PREFIX", blocked: true },
+    { app: "claude-desktop", key: "https_proxy", blocked: true },
+    { app: "claude", key: "AWS_REGION", blocked: false },
+    { app: "claude-desktop", key: "CLOUD_ML_REGION", blocked: false },
+  ])(
+    "previews and checks $key before importing $app",
+    async ({ app, key, blocked }) => {
+      const importProvider = vi.fn(() =>
+        HttpResponse.json({ type: "provider", id: "fixture" }),
+      );
+      server.use(
+        http.post(
+          "http://tauri.local/merge_deeplink_config",
+          async ({ request }) => {
+            const body = (await request.json()) as {
+              request: Record<string, unknown>;
+            };
+            return HttpResponse.json(body.request);
+          },
+        ),
+        http.post(
+          "http://tauri.local/import_from_deeplink_unified",
+          importProvider,
+        ),
+      );
+      render(<DeepLinkImportDialog />, { wrapper: Wrapper });
+      act(() =>
+        deliverDeepLink({
+          version: "v1",
+          resource: "provider",
+          app,
+          name: "Test provider",
+          endpoint: "https://example.com",
+          apiKey: "fixture-key",
+          config: btoa(JSON.stringify({ env: { [key]: "private-value" } })),
+        }),
+      );
+      const button = await screen.findByRole("button", {
+        name: "deeplink.import",
+      });
+      expect(screen.getByTestId("deeplink-dialog")).toHaveAttribute(
+        "data-open",
+        "true",
+      );
+      expect(screen.getByText(new RegExp(key))).toBeInTheDocument();
+      if (blocked) {
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          "deeplink.unsafeEnvBlocked",
+        );
+        expect(screen.queryByText("private-value")).not.toBeInTheDocument();
+        expect(button).toBeDisabled();
+      } else {
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+        expect(button).toBeEnabled();
+      }
+      await userEvent.setup().click(button);
+      await waitFor(() =>
+        expect(importProvider).toHaveBeenCalledTimes(blocked ? 0 : 1),
+      );
+    },
+  );
+
+  it.each([
     { app: "opencode", enabled: true, fails: false, refreshes: true },
     { app: "opencode", enabled: false, fails: false, refreshes: true },
     { app: "opencode", enabled: true, fails: true, refreshes: false },

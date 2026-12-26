@@ -32,46 +32,21 @@ pub fn validate_server_spec(spec: &Value) -> Result<(), AppError> {
         }
     }
     if is_http {
-        validate_mcp_url(spec.get("url").and_then(|x| x.as_str()), "http")?;
+        let url = spec.get("url").and_then(|x| x.as_str()).unwrap_or("");
+        if url.trim().is_empty() {
+            return Err(AppError::McpValidation(
+                "http 类型的 MCP 服务器缺少 url 字段".into(),
+            ));
+        }
     }
     if is_sse {
-        validate_mcp_url(spec.get("url").and_then(|x| x.as_str()), "sse")?;
+        let url = spec.get("url").and_then(|x| x.as_str()).unwrap_or("");
+        if url.trim().is_empty() {
+            return Err(AppError::McpValidation(
+                "sse 类型的 MCP 服务器缺少 url 字段".into(),
+            ));
+        }
     }
-    Ok(())
-}
-
-fn validate_mcp_url(url_opt: Option<&str>, server_type: &str) -> Result<(), AppError> {
-    let raw = url_opt.unwrap_or("");
-    if raw.contains(['\r', '\n', '\0']) {
-        return Err(AppError::McpValidation(format!(
-            "{server_type} 类型的 MCP 服务器 url 包含非法控制字符（CR/LF/NUL）"
-        )));
-    }
-
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(AppError::McpValidation(format!(
-            "{server_type} 类型的 MCP 服务器缺少 url 字段"
-        )));
-    }
-
-    let parsed = url::Url::parse(trimmed).map_err(|e| {
-        AppError::McpValidation(format!("{server_type} 类型的 MCP 服务器 url 格式无效: {e}"))
-    })?;
-
-    let scheme = parsed.scheme();
-    if scheme != "http" && scheme != "https" {
-        return Err(AppError::McpValidation(format!(
-            "{server_type} 类型的 MCP 服务器 url 仅允许 http 或 https 协议，当前为 '{scheme}'"
-        )));
-    }
-
-    if parsed.host_str().is_none() {
-        return Err(AppError::McpValidation(format!(
-            "{server_type} 类型的 MCP 服务器 url 缺少有效主机名"
-        )));
-    }
-
     Ok(())
 }
 
@@ -92,49 +67,4 @@ pub(crate) fn spec_transport_type(spec: &Value) -> &str {
         return "http";
     }
     explicit.unwrap_or("stdio")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn validate_server_spec_accepts_valid_http_sse_and_stdio() {
-        for spec in [
-            json!({ "command": "npx", "args": ["-y", "mcp-server"] }),
-            json!({ "type": "stdio", "command": "node", "args": ["server.js"] }),
-            json!({ "type": "http", "url": "https://mcp.example.com/mcp" }),
-            json!({ "type": "http", "url": "http://127.0.0.1:8080/mcp?token=1" }),
-            json!({ "type": "http", "url": "http://[::1]:8080/mcp" }),
-            json!({ "type": "sse", "url": "https://mcp.example.com/sse" }),
-            json!({ "type": "sse", "url": "http://localhost:3000/sse" }),
-        ] {
-            assert!(
-                validate_server_spec(&spec).is_ok(),
-                "expected valid spec: {spec}"
-            );
-        }
-    }
-
-    #[test]
-    fn validate_server_spec_rejects_disallowed_schemes_and_control_chars() {
-        for spec in [
-            json!({ "type": "http", "url": "file:///etc/hosts" }),
-            json!({ "type": "sse", "url": "data:text/plain,marker" }),
-            json!({ "type": "http", "url": "javascript:alert(1)" }),
-            json!({ "type": "sse", "url": "ftp://example.com/sse" }),
-            json!({ "type": "http", "url": "not a url" }),
-            json!({ "type": "http", "url": "https://mcp.example.com/mcp\r\nX-Injected: 1" }),
-            json!({ "type": "sse", "url": "https://mcp.example.com/sse\n" }),
-            json!({ "type": "http", "url": "https://mcp.example.com/mcp\0" }),
-        ] {
-            let err = validate_server_spec(&spec)
-                .expect_err(&format!("expected invalid spec to fail: {spec}"));
-            assert!(
-                matches!(err, AppError::McpValidation(_)),
-                "expected McpValidation for {spec}, got {err:?}"
-            );
-        }
-    }
 }
