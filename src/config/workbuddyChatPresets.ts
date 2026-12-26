@@ -10,9 +10,9 @@ import {
 import { getPiThinkingProfile } from "./piThinkingProfiles";
 
 /**
- * 只给 WorkBuddy 用的预设：这些供应商在 Pi 里走别的协议或没有预设，但有 OpenAI Chat
- * Completions 接口。写成 Pi 的形状，和 Pi 预设走同一套转换；不改 Pi 预设本身，Kimi Code、
- * Qoder CLI 等也从它派生。
+ * 走 Chat Completions 的客户端（WorkBuddy，以及 ZCode、CodeBuddy 的赞助商）用的预设：
+ * 这些供应商在 Pi 里走别的协议或没有预设，但有 OpenAI Chat Completions 接口。写成 Pi 的形状，
+ * 和 Pi 预设走同一套转换；不改 Pi 预设本身，Kimi Code、Qoder CLI 等也从它派生。
  *
  * 官网、Key 链接、图标、赞助标记按 `name` 从已有预设取，这里只写 Chat 地址和模型。
  * 地址于 2026-12-07 核对（AICodeMirror、AWS Bedrock 于 2026-12-10 补）：
