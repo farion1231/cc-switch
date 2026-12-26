@@ -1,11 +1,16 @@
 import { useTranslation } from "react-i18next";
+import { RefreshCw } from "lucide-react";
+import { cn } from "@/lib/utils";
 import type { TFunction } from "i18next";
 import type { UsageData } from "@/types";
 import { tierLabel } from "@/components/SubscriptionQuotaFooter";
 import { QuotaMeter } from "./QuotaMeter";
-import { TONE_FILL } from "./QuotaLines";
+import { QuotaPaceBadge } from "./QuotaPaceBadge";
+import { quotaLinePace } from "./quotaPace";
+import { useShowQuotaPace } from "./useQuotaPaceDisplay";
+import { TONE_FILL, useNow } from "./QuotaLines";
 import { useQuotaDisplay } from "./useQuotaDisplay";
-import { tierLine } from "./quotaRules";
+import { formatRelativeTime, tierLine } from "./quotaRules";
 
 export function qwenError(t: TFunction, error: unknown) {
   const key =
@@ -15,7 +20,14 @@ export function qwenError(t: TFunction, error: unknown) {
   return t("usageScript." + key, { defaultValue: t("usage.queryFailed") });
 }
 
-function readPlan(data: UsageData) {
+export function readQwenPlan(data: UsageData) {
+  if (
+    data.used == null ||
+    !Number.isFinite(data.used) ||
+    data.used < 0 ||
+    data.used > 100
+  )
+    return null;
   if (data.unit !== "%" || !data.extra?.startsWith("{")) return null;
   try {
     const extra = JSON.parse(data.extra);
@@ -36,23 +48,57 @@ function readPlan(data: UsageData) {
   }
 }
 
+/** The full meter below the card already contains the percentage and pace. */
+export function QwenPlanRefresh({
+  queriedAt,
+  loading,
+  onRefresh,
+}: {
+  queriedAt: number | null;
+  loading: boolean;
+  onRefresh: () => void;
+}) {
+  const { t } = useTranslation();
+  const now = useNow(Boolean(queriedAt));
+  return (
+    <button
+      type="button"
+      className="flex items-center gap-1.5 rounded-control p-1 text-caption text-fg-3 hover:bg-subtle hover:text-fg-1 disabled:opacity-50"
+      title={t("subscription.refresh")}
+      aria-label={t("subscription.refresh")}
+      disabled={loading}
+      onClick={(event) => {
+        event.stopPropagation();
+        onRefresh();
+      }}
+    >
+      {queriedAt &&
+        t("quota.updatedAt", { time: formatRelativeTime(queriedAt, now, t) })}
+      <RefreshCw
+        className={cn("h-3.5 w-3.5 shrink-0", loading && "animate-spin")}
+      />
+    </button>
+  );
+}
+
 /** Account quota, separate from the provider's inference key and local usage. */
-export function QwenPlanDetails({ data }: { data: UsageData[] }) {
+export function QwenPlanDetails({
+  data,
+  queriedAt,
+}: {
+  data: UsageData[];
+  queriedAt?: number | null;
+}) {
+  const showPace = useShowQuotaPace();
+  const now = useNow(showPace);
   const { t, i18n } = useTranslation();
   const display = useQuotaDisplay();
   const locale = i18n?.language;
   return (
     <>
       {data.map((item) => {
-        const plan = readPlan(item);
-        if (
-          !plan ||
-          item.used == null ||
-          !Number.isFinite(item.used) ||
-          item.used < 0 ||
-          item.used > 100
-        )
-          return null;
+        const plan = readQwenPlan(item);
+        if (!plan || item.used == null) return null;
         const name = item.planName || "";
         const label = tierLabel(t, name, false);
         const line = tierLine(
@@ -60,11 +106,13 @@ export function QwenPlanDetails({ data }: { data: UsageData[] }) {
           {
             name,
             utilization: item.used,
+            paceWindow: item.paceWindow,
             resetsAt: plan.reset?.toISOString() ?? null,
           },
           label,
           { display, fractional: true },
         );
+        const pace = showPace ? quotaLinePace(line, { now, queriedAt }) : null;
         const percent = line.bar ?? 0;
         const amount =
           plan.total === null ? null : plan.total * (percent / 100);
@@ -78,6 +126,7 @@ export function QwenPlanDetails({ data }: { data: UsageData[] }) {
                 {plan.label} · {label}
               </span>
               <div className="flex flex-wrap items-baseline gap-x-2 tabular-nums">
+                <QuotaPaceBadge pace={pace} />
                 <span className="font-medium text-fg-1">{line.value}</span>
                 {amount !== null && plan.total !== null && (
                   <span title={t("usageScript.qwenEstimate")}>
@@ -93,6 +142,7 @@ export function QwenPlanDetails({ data }: { data: UsageData[] }) {
             </div>
             <QuotaMeter
               percent={percent}
+              pace={pace}
               fillClassName={TONE_FILL[line.tone]}
               display={display}
               tone={line.tone}

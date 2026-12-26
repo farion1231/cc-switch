@@ -7,6 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ProviderCard } from "@/components/providers/ProviderCard";
 import UsageScriptModal from "@/components/UsageScriptModal";
 import { subscriptionApi } from "@/lib/api/subscription";
+import { usageApi } from "@/lib/api/usage";
 import { usageKeys } from "@/lib/query/usage";
 import zh from "@/i18n/locales/zh.json";
 import type { Provider, UsageData, UsageScript } from "@/types";
@@ -177,7 +178,7 @@ describe("Native Qwen Token Plan", () => {
     (mode, label, amount) => {
       const { container } = card(usage(), mode);
       expect(screen.getByText(/Qwen · Essential/)).toBeInTheDocument();
-      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+      expect(screen.getByText(label)).toBeInTheDocument();
       expect(
         screen.getByText("≈ " + amount + " / 8,000 Credits"),
       ).toBeInTheDocument();
@@ -188,6 +189,27 @@ describe("Native Qwen Token Plan", () => {
       );
     },
   );
+
+  it("refreshes the native card without a second inline quota column", async () => {
+    const query = vi.spyOn(usageApi, "query").mockResolvedValue({
+      success: true,
+      data: [usage(50)],
+    });
+    const { container } = card(usage());
+    expect(container.textContent?.match(/8\.8%/g)).toHaveLength(1);
+    await userEvent.click(
+      screen.getByRole("button", { name: zh.subscription.refresh }),
+    );
+    await screen.findByText("≈ 4,000.00 / 8,000 Credits");
+    expect(query).toHaveBeenCalledWith(provider.id, "claude");
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves the percentage-only fallback for legacy quota results", () => {
+    const { container } = card({ ...usage(), extra: undefined });
+    expect(container.textContent).toContain("8.8%");
+    expect(screen.queryByRole("meter")).not.toBeInTheDocument();
+  });
 
   it("keeps tiny balances distinct from exhaustion and omits missing estimates", () => {
     card(usage(99.99, null));

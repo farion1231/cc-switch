@@ -12,7 +12,11 @@ import { cn } from "@/lib/utils";
 import { ProviderIconBox } from "@/components/ProviderIconBox";
 import { HoverTip } from "@/components/ui/hover-tip";
 import UsageFooter from "@/components/UsageFooter";
-import { QwenPlanDetails } from "@/components/quota/QwenPlanDetails";
+import {
+  QwenPlanDetails,
+  QwenPlanRefresh,
+  readQwenPlan,
+} from "@/components/quota/QwenPlanDetails";
 import SubscriptionQuotaFooter from "@/components/SubscriptionQuotaFooter";
 import CopilotCliQuotaFooter from "@/components/CopilotCliQuotaFooter";
 import CopilotQuotaFooter from "@/components/CopilotQuotaFooter";
@@ -422,7 +426,12 @@ export function ProviderCard({
   // 因为禁用的 React Query observer 仍会返回同 key 的旧缓存。
   const scriptUsageActive =
     usageEnabled && !isOfficial && !isOfficialSubscriptionUsage && !isCopilot;
-  const { data: usage } = useUsageQuery(provider.id, appId, {
+  const {
+    data: usage,
+    isFetching,
+    lastQueriedAt,
+    refetch,
+  } = useUsageQuery(provider.id, appId, {
     enabled: scriptUsageActive,
     autoQueryInterval,
   });
@@ -433,6 +442,10 @@ export function ProviderCard({
     scriptUsageActive &&
     isTokenPlan &&
     provider.meta?.usage_script?.codingPlanProvider === "qwen_token_plan";
+  const qwenDetails =
+    isQwen && usage?.success && usage.data?.some(readQwenPlan)
+      ? usage.data
+      : null;
   // 官方订阅的额度窗口不能按普通多套餐展开；缓存残留的旧脚本结果同样不认。
   const hasMultiplePlans =
     scriptUsageActive &&
@@ -724,6 +737,12 @@ export function ProviderCard({
                     />
                   )
                 ) : null
+              ) : qwenDetails ? (
+                <QwenPlanRefresh
+                  queriedAt={lastQueriedAt}
+                  loading={isFetching}
+                  onRefresh={() => void refetch()}
+                />
               ) : isQwen &&
                 usage?.error === "qwenSignInRequired" &&
                 onConfigureUsage ? (
@@ -827,8 +846,8 @@ export function ProviderCard({
         </div>
       </div>
 
-      {isQwen && usage?.success && usage.data && (
-        <QwenPlanDetails data={usage.data} />
+      {qwenDetails && (
+        <QwenPlanDetails data={qwenDetails} queriedAt={lastQueriedAt} />
       )}
       {isExpanded && hasMultiplePlans && (
         <div className="mx-4 mb-3 border-t border-border pt-3">
