@@ -85,7 +85,7 @@ export type AnyPreset =
   | CopilotProviderPreset
   | WorkBuddyProviderPreset
   | CodebuddyProviderPreset
-  | QoderProviderPreset;
+  | QoderProviderPreset
   | TraeProviderPreset;
 
 export type PresetEntry = {

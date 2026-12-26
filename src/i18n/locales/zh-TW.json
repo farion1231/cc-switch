@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "例如：/home/<您的帳號>/.codebuddy",
     "browsePlaceholderZcode": "例如：/home/<您的帳號>/.zcode",
     "browsePlaceholderQoder": "例如：/home/<您的帳號>/.qoder",
+    "browsePlaceholderTrae": "例如：/home/<您的帳號>/.trae",
     "browseDirectory": "瀏覽目錄",
     "resetDefault": "還原預設目錄（需儲存後生效）",
     "checkForUpdates": "檢查更新",
@@ -5156,6 +5157,7 @@
     },
     "account": {
       "title": "Trae 帳號",
+      "help": "Trae 的 API Key 帳號（端點 + Key）。「切換」會把這個帳號寫進 ~/.trae/models.json，讓 Trae 的自訂模型用上它；刪除帳號時對應條目也會一併移除。",
       "empty": "還沒有 Trae 帳號。新增一個 API Key 來管理供應商端點。",
       "add": "新增帳號",
       "remove": "刪除帳號",

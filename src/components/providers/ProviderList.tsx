@@ -228,6 +228,7 @@ export function ProviderList({
         case "dsh":
         case "mcode":
         case "codebuddy":
+        case "trae":
         case "copilot":
         case "workbuddy":
           return provider.meta?.liveConfigManaged === true;
@@ -606,7 +607,8 @@ export function ProviderList({
             appId === "qoder" ||
             appId === "dsh" ||
             appId === "workbuddy" ||
-            appId === "codebuddy"
+            appId === "codebuddy" ||
+            appId === "trae"
               ? undefined
               : () => importMutation.mutate()
           }

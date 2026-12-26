@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "z. B. /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "z. B. /home/<your-username>/.zcode",
     "browsePlaceholderQoder": "z. B. /home/<your-username>/.qoder",
+    "browsePlaceholderTrae": "z. B. /home/<your-username>/.trae",
     "browseDirectory": "Verzeichnis auswählen",
     "resetDefault": "Auf Standardverzeichnis zurücksetzen (wirkt nach dem Speichern)",
     "checkForUpdates": "Nach Updates suchen",
@@ -5156,6 +5157,7 @@
     },
     "account": {
       "title": "Trae accounts",
+      "help": "API-Schlüssel-Konten für Trae (Endpunkt + Schlüssel). „Wechseln“ schreibt das Konto in ~/.trae/models.json, damit Traes benutzerdefinierte Modelle es nutzen; beim Entfernen des Kontos wird der Eintrag ebenfalls gelöscht.",
       "empty": "No Trae accounts yet. Add an API key to manage a provider endpoint.",
       "add": "Add account",
       "remove": "Remove account",

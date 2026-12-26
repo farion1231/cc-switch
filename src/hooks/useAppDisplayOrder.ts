@@ -202,6 +202,7 @@ function resolveAppInstalledStatus(
     desktopInstalled: boolean | null;
     workbuddyInstalled: boolean | null;
     zcodeInstalled: boolean | null;
+    traeInstalled: boolean | null;
     agyDesktopInstalled: boolean | null;
     dshDesktopInstalled: boolean | null;
     opencodeDesktopInstalled: boolean | null;
@@ -210,6 +211,7 @@ function resolveAppInstalledStatus(
   if (app === "claude-desktop") return ctx.desktopInstalled;
   if (app === "workbuddy") return ctx.workbuddyInstalled;
   if (app === "zcode") return ctx.zcodeInstalled;
+  if (app === "trae") return ctx.traeInstalled;
 
   const tool: ToolName | undefined =
     app === "qoder" ? ctx.qoderTool : CLI_TOOL_BY_APP[app];
@@ -307,6 +309,16 @@ export function useAppDisplayOrder(
     enabled: inTauri,
   });
 
+  // Trae 既没有命令行探测也没有桌面端探测，安装状态只能看它的配置文件在不在。
+  const { data: traeStatus, isPending: isTraeStatusPending } = useQuery({
+    queryKey: ["config-status", "trae"],
+    queryFn: () =>
+      typeof settingsApi?.getConfigStatus === "function"
+        ? settingsApi.getConfigStatus("trae")
+        : Promise.resolve({ exists: false, path: "" }),
+    staleTime: 30_000,
+    enabled: inTauri,
+  });
   const { data: officialClaude, isPending: isOfficialClaudePending } = useQuery(
     {
       queryKey: ["official-claude-desktop-installation"],
@@ -382,6 +394,15 @@ export function useAppDisplayOrder(
       : !inTauri || isZcodeStatusPending
         ? null
         : false;
+  // 非 Tauri 环境（网页预览、jsdom 测试）查不到本机配置，直接当作未安装，
+  // 避免它一直未知而卡住所有应用的分组。
+  const traeInstalled = traeStatus !== undefined
+    ? Boolean(traeStatus.exists)
+    : !inTauri
+      ? false
+      : isTraeStatusPending
+        ? null
+        : false;
   const agyDesktopInstalled =
     agyDesktopStatus !== undefined
       ? Boolean(agyDesktopStatus.installed)
@@ -413,6 +434,7 @@ export function useAppDisplayOrder(
         desktopInstalled,
         workbuddyInstalled,
         zcodeInstalled,
+        traeInstalled,
         agyDesktopInstalled,
         dshDesktopInstalled,
         opencodeDesktopInstalled,
@@ -432,6 +454,7 @@ export function useAppDisplayOrder(
     toolVersionByName,
     workbuddyInstalled,
     zcodeInstalled,
+    traeInstalled,
   ]);
 
   const liveResolvedKey = useMemo(() => {

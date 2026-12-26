@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "örn. /home/<kullanıcı-adınız>/.codebuddy",
     "browsePlaceholderZcode": "örn. /home/<kullanıcı-adınız>/.zcode",
     "browsePlaceholderQoder": "örn. /home/<kullanıcı-adınız>/.qoder",
+    "browsePlaceholderTrae": "örn. /home/<kullanıcı-adınız>/.trae",
     "browseDirectory": "Dizine Göz Atın",
     "resetDefault": "Varsayılan dizine sıfırla (kaydettikten sonra etkili olur)",
     "checkForUpdates": "Güncellemeleri Kontrol Et",
@@ -5088,6 +5089,7 @@
     },
     "account": {
       "title": "Trae accounts",
+      "help": "Trae için API anahtarı hesapları (uç nokta + anahtar). 'Geçiş yap' hesabı ~/.trae/models.json dosyasına yazar; böylece Trae'nin özel modelleri bu hesabı kullanır. Hesap silindiğinde ilgili giriş de kaldırılır.",
       "empty": "No Trae accounts yet. Add an API key to manage a provider endpoint.",
       "add": "Add account",
       "remove": "Remove account",

@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "e.g., /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "e.g., /home/<your-username>/.zcode",
     "browsePlaceholderQoder": "e.g., /home/<your-username>/.qoder",
+    "browsePlaceholderTrae": "e.g., /home/<your-username>/.trae",
     "browseDirectory": "Browse Directory",
     "resetDefault": "Reset to default directory (takes effect after saving)",
     "checkForUpdates": "Check for Updates",
@@ -5156,6 +5157,7 @@
     },
     "account": {
       "title": "Trae accounts",
+      "help": "API-key accounts for Trae (endpoint + key). Switching writes the account into ~/.trae/models.json so Trae's custom models use it; removing an account also removes its entry.",
       "empty": "No Trae accounts yet. Add an API key to manage a provider endpoint.",
       "add": "Add account",
       "remove": "Remove account",

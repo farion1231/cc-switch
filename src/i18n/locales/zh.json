@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "例如：/home/<你的用户名>/.codebuddy",
     "browsePlaceholderZcode": "例如：/home/<你的用户名>/.zcode",
     "browsePlaceholderQoder": "例如：/home/<你的用户名>/.qoder",
+    "browsePlaceholderTrae": "例如：/home/<你的用户名>/.trae",
     "browseDirectory": "浏览目录",
     "resetDefault": "恢复默认目录（需保存后生效）",
     "checkForUpdates": "检查更新",
@@ -5156,6 +5157,7 @@
     },
     "account": {
       "title": "Trae 账号",
+      "help": "Trae 的 API Key 账号（端点 + Key）。「切换」会把这个账号写进 ~/.trae/models.json，让 Trae 的自定义模型用上它；删除账号时对应条目也会一并移除。",
       "empty": "还没有 Trae 账号。添加一个 API Key 来管理供应商端点。",
       "add": "添加账号",
       "remove": "删除账号",

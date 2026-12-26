@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "예: /home/<사용자 이름>/.codebuddy",
     "browsePlaceholderZcode": "예: /home/<사용자 이름>/.zcode",
     "browsePlaceholderQoder": "예: /home/<사용자 이름>/.qoder",
+    "browsePlaceholderTrae": "예: /home/<사용자 이름>/.trae",
     "browseDirectory": "디렉터리 찾아보기",
     "resetDefault": "기본 디렉터리로 재설정(저장 후 적용)",
     "checkForUpdates": "업데이트 확인",
@@ -5156,6 +5157,7 @@
     },
     "account": {
       "title": "Trae accounts",
+      "help": "Trae의 API 키 계정(엔드포인트 + 키)입니다. '전환'하면 해당 계정이 ~/.trae/models.json에 기록되어 Trae 사용자 지정 모델에서 사용됩니다. 계정을 삭제하면 해당 항목도 함께 제거됩니다.",
       "empty": "No Trae accounts yet. Add an API key to manage a provider endpoint.",
       "add": "Add account",
       "remove": "Remove account",

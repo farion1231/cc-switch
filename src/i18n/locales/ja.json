@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "例: /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "例: /home/<your-username>/.zcode",
     "browsePlaceholderQoder": "例: /home/<your-username>/.qoder",
+    "browsePlaceholderTrae": "例: /home/<your-username>/.trae",
     "browseDirectory": "ディレクトリを選択",
     "resetDefault": "デフォルトに戻す（保存後に反映）",
     "checkForUpdates": "アップデートを確認",
@@ -5156,6 +5157,7 @@
     },
     "account": {
       "title": "Trae accounts",
+      "help": "Trae の API キー アカウント（エンドポイント + キー）。「切り替え」でそのアカウントを ~/.trae/models.json に書き込み、Trae のカスタムモデルで使えるようにします。アカウントを削除すると対応するエントリも削除されます。",
       "empty": "No Trae accounts yet. Add an API key to manage a provider endpoint.",
       "add": "Add account",
       "remove": "Remove account",

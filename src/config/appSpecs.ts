@@ -371,6 +371,8 @@ export const APP_SPECS = {
     piFamily: false,
     editorView: false,
     officialSubscription: false,
+    desktopApp: false,
+    restartToApply: false,
   },
 } as const satisfies Record<AppId, AppCaps>;
 

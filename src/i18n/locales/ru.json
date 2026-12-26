@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "например, /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "например, /home/<your-username>/.zcode",
     "browsePlaceholderQoder": "например, /home/<your-username>/.qoder",
+    "browsePlaceholderTrae": "например, /home/<your-username>/.trae",
     "browseDirectory": "Выбрать каталог",
     "resetDefault": "Сбросить к каталогу по умолчанию (вступает в силу после сохранения)",
     "checkForUpdates": "Проверить обновления",
@@ -5156,6 +5157,7 @@
     },
     "account": {
       "title": "Trae accounts",
+      "help": "Аккаунты Trae с API-ключом (эндпоинт + ключ). «Переключить» записывает аккаунт в ~/.trae/models.json, чтобы пользовательские модели Trae использовали его; при удалении аккаунта соответствующая запись тоже удаляется.",
       "empty": "No Trae accounts yet. Add an API key to manage a provider endpoint.",
       "add": "Add account",
       "remove": "Remove account",

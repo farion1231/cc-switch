@@ -95,7 +95,6 @@ export function TraeProviderForm({
   submitLabel,
   showButtons = true,
   onSubmittingChange,
-  onSubmitReadyChange,
 }: ProviderFormProps) {
   const { t } = useTranslation();
   const isDarkMode = useDarkMode();
@@ -142,10 +141,6 @@ export function TraeProviderForm({
       url.trim() &&
       !urlInvalid,
   );
-
-  useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
 
   const configRef = useLatestRef(config);
   const modelIdRef = useLatestRef(trimmedId);

@@ -32,7 +32,8 @@ export function ProviderEmptyState({
     appId === "qoder" ||
     appId === "omp" ||
     appId === "workbuddy" ||
-    appId === "codebuddy"
+    appId === "codebuddy" ||
+    appId === "trae"
       ? appId
       : null;
   // 「切换只替换关键字段」只对切换式应用成立（能力表的 editorView）
