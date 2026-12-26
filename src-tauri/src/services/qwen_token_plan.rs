@@ -287,16 +287,19 @@ impl Endpoints<'_> {
             data["commodityCode"] = json!(SOLO);
         }
         let params = json!({"Api":api,"V":"1.0","Data":data}).to_string();
-        let response = send(
-            post(self.gateway)?
-                .query(&[
-                    ("action", "BroadScopeAspnGateway"),
-                    ("product", "sfm_bailian"),
-                    ("api", api),
-                ])
-                .bearer_auth(console)
-                .form(&[("params", &*params), ("region", REGION)]),
-        )
+        let request = post(self.gateway)?
+            .query(&[
+                ("action", "BroadScopeAspnGateway"),
+                ("product", "sfm_bailian"),
+                ("api", api),
+            ])
+            .form(&[("params", &*params), ("region", REGION)]);
+        // The catalog has a public route. Only the two account calls need a token.
+        let response = send(match api {
+            QUOTA_CONFIG => request,
+            SUBSCRIPTION | USAGE => request.bearer_auth(console),
+            _ => return Err(INVALID),
+        })
         .await
         .map_err(|e| if e == SIGN_IN { NOT_LOGGED_IN } else { e })?;
         unwrap_gateway(response)

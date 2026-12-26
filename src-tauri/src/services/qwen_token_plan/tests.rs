@@ -219,6 +219,10 @@ async fn gateway(
         params["Data"]["cornerstoneParam"]["consoleSite"],
         "QIANWENAI"
     );
+    if query["api"] == QUOTA_CONFIG {
+        assert!(!headers.contains_key("authorization"));
+        return Json(envelope(json!({"essential":{"monthly":8000}})));
+    }
     if headers["authorization"] == "Bearer rejected" {
         return Json(
             json!({"successResponse":true, "code":"200","data":{"success":false,"errorCode":"BailianGateway.Login.NotLogined"}}),
@@ -234,7 +238,6 @@ async fn gateway(
             calls.usage.fetch_add(1, Ordering::SeqCst);
             json!({"per1MonthPercentage":0.74, "per1MonthResetTime":1_893_456_000_000_i64})
         }
-        QUOTA_CONFIG => json!({"essential":{"monthly":8000}}),
         _ => panic!("Unexpected API"),
     }))
 }
