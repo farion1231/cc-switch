@@ -173,7 +173,7 @@ export const kimiPresetModelSources = lazy(() =>
 // CodeBuddy 的一张卡片就是一个模型，卡片 key 即模型 ID。
 export const traePresetModelSources = lazy(() =>
   traeProviderPresets
-    .filter((preset) => preset.category !== 'official')
+    .filter((preset) => preset.category !== "official")
     .flatMap((preset) =>
       buildSources(
         [preset.settingsConfig.url],
@@ -182,7 +182,7 @@ export const traePresetModelSources = lazy(() =>
           contextWindow: positiveInteger(model.maxInputTokens),
           maxOutputTokens: positiveInteger(model.maxOutputTokens),
           reasoning: model.supportsReasoning,
-          inputModalities: model.supportsImages ? ['text', 'image'] : undefined,
+          inputModalities: model.supportsImages ? ["text", "image"] : undefined,
         }),
       ),
     ),
@@ -204,4 +204,3 @@ export const codebuddyPresetModelSources = lazy(() =>
       ),
     ),
 );
-

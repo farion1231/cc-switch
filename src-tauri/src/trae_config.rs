@@ -122,9 +122,8 @@ pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError
         .map(str::trim)
         .unwrap_or_default();
     let valid_url = url.contains("${")
-        || url::Url::parse(url).is_ok_and(|url| {
-            matches!(url.scheme(), "http" | "https") && url.host_str().is_some()
-        });
+        || url::Url::parse(url)
+            .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some());
     if !valid_url {
         return Err(AppError::InvalidInput(
             "Enter a valid Trae endpoint URL".into(),

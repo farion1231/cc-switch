@@ -408,4 +408,3 @@ export function appHas<Cap extends keyof AppCaps>(
     APP_SPECS[app as AppId][cap]
   );
 }
-

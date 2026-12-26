@@ -2093,8 +2093,9 @@ fn added_provider_ids(
         AppType::ZCode => crate::zcode_config::get_providers()
             .map(|providers| providers.keys().cloned().collect()),
         // Trae 的自定义模型写在 models.json 的 models 数组里，键就是 provider id
-        AppType::Trae => crate::trae_config::get_providers()
-            .map(|providers| providers.keys().cloned().collect()),
+        AppType::Trae => {
+            crate::trae_config::get_providers().map(|providers| providers.keys().cloned().collect())
+        }
         // 两个版本共用卡片，按当前版本的 settings.json 现算
         AppType::Qoder => crate::qoder_models::providers(crate::qoder_config::current_edition())
             .map(|providers| providers.keys().cloned().collect()),

@@ -473,5 +473,3 @@ describe("AuthCenterPanel card order and visibility", () => {
     ).toBeInTheDocument();
   });
 });
-
-

@@ -114,6 +114,3 @@ export function AppGlyph({
     </span>
   );
 }
-
-
-

@@ -1158,4 +1158,3 @@ describe("UsageDashboard", () => {
     expect(screen.queryByTestId("usage-hero")).not.toBeInTheDocument();
   });
 });
-

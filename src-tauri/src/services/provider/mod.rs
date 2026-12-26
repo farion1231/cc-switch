@@ -6410,12 +6410,8 @@ impl ProviderService {
                 (AppType::Codebuddy, false) => {
                     crate::codebuddy_config::set_provider(&provider.id, config)
                 }
-                (AppType::Trae, true) => {
-                    crate::trae_config::add_provider(&provider.id, config)
-                }
-                (AppType::Trae, false) => {
-                    crate::trae_config::set_provider(&provider.id, config)
-                }
+                (AppType::Trae, true) => crate::trae_config::add_provider(&provider.id, config),
+                (AppType::Trae, false) => crate::trae_config::set_provider(&provider.id, config),
                 (_, true) => crate::mcode_config::add_provider(&provider.id, config),
                 (_, false) => crate::mcode_config::set_provider(&provider.id, config),
             };
@@ -6514,7 +6510,12 @@ impl ProviderService {
 
         if matches!(
             app_type,
-            AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Codebuddy | AppType::Copilot | AppType::Trae
+            AppType::Mcode
+                | AppType::Kimi
+                | AppType::Dsh
+                | AppType::Codebuddy
+                | AppType::Copilot
+                | AppType::Trae
         ) {
             // The key is user-chosen, and saving would overwrite an existing row or live node.
             // The per-app lock also serializes native list refreshes and other mutations;

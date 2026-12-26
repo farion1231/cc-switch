@@ -396,13 +396,14 @@ export function useAppDisplayOrder(
         : false;
   // 非 Tauri 环境（网页预览、jsdom 测试）查不到本机配置，直接当作未安装，
   // 避免它一直未知而卡住所有应用的分组。
-  const traeInstalled = traeStatus !== undefined
-    ? Boolean(traeStatus.exists)
-    : !inTauri
-      ? false
-      : isTraeStatusPending
-        ? null
-        : false;
+  const traeInstalled =
+    traeStatus !== undefined
+      ? Boolean(traeStatus.exists)
+      : !inTauri
+        ? false
+        : isTraeStatusPending
+          ? null
+          : false;
   const agyDesktopInstalled =
     agyDesktopStatus !== undefined
       ? Boolean(agyDesktopStatus.installed)

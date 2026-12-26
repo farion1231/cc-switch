@@ -395,12 +395,7 @@ describe("SettingsPage integration", () => {
       "settings.browsePlaceholderQoder",
       "/env/qoder",
     ],
-    [
-      "trae",
-      "traeConfigDir",
-      "settings.browsePlaceholderTrae",
-      "/env/trae",
-    ],
+    ["trae", "traeConfigDir", "settings.browsePlaceholderTrae", "/env/trae"],
   ] as const)(
     "restores backend-resolved %s default after draft discard",
     async (targetApp, field, placeholder, backendDefault) => {

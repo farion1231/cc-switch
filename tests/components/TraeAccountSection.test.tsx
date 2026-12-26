@@ -91,15 +91,15 @@ describe("TraeAccountSection", () => {
     await screen.findByText("DeepSeek");
 
     await userEvent.click(screen.getByRole("button", { name: "添加账号" }));
-    await userEvent.type(
-      screen.getByLabelText("trae.account.name"),
-      "Example",
-    );
+    await userEvent.type(screen.getByLabelText("trae.account.name"), "Example");
     await userEvent.type(
       screen.getByLabelText("trae.account.url"),
       "https://api.example.com/v1/chat/completions",
     );
-    await userEvent.type(screen.getByLabelText("trae.account.key"), "sk-test-1234");
+    await userEvent.type(
+      screen.getByLabelText("trae.account.key"),
+      "sk-test-1234",
+    );
     await userEvent.click(screen.getByRole("button", { name: "common.save" }));
 
     await waitFor(() =>

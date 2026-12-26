@@ -47,8 +47,9 @@ pub(crate) fn provider_exists_in_live_config(
             .map(|providers| providers.contains_key(provider_id)),
         AppType::ZCode => crate::zcode_config::get_providers()
             .map(|providers| providers.contains_key(provider_id)),
-        AppType::Trae => crate::trae_config::get_providers()
-            .map(|providers| providers.contains_key(provider_id)),
+        AppType::Trae => {
+            crate::trae_config::get_providers().map(|providers| providers.contains_key(provider_id))
+        }
         // 切换式应用的 live 只有当前那一家，没有按标识存的条目。
         AppType::Claude
         | AppType::ClaudeDesktop

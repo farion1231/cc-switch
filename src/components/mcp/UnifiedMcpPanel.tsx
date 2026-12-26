@@ -1363,4 +1363,3 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
 UnifiedMcpPanel.displayName = "UnifiedMcpPanel";
 
 export default UnifiedMcpPanel;
-

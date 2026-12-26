@@ -12,10 +12,7 @@
 //! 行为完全可测。
 use crate::error::AppError;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    path::PathBuf,
-};
+use std::{collections::BTreeMap, path::PathBuf};
 
 /// 账号存储文件名（放在 `get_app_config_dir()` 下）。
 const STORE_FILENAME: &str = "trae_accounts.json";
@@ -81,10 +78,8 @@ impl TraeAccountManager {
         if let Some(parent) = self.store_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
         }
-        let json =
-            serde_json::to_string_pretty(store).map_err(|e| AppError::JsonSerialize {
-                source: e,
-            })?;
+        let json = serde_json::to_string_pretty(store)
+            .map_err(|e| AppError::JsonSerialize { source: e })?;
         // 账号里有 Key，按 0600 写。
         crate::config::atomic_write_private(&self.store_path, json.as_bytes())
     }
@@ -231,10 +226,7 @@ mod tests {
             ))
             .unwrap();
         manager.switch_to("a").unwrap();
-        assert_eq!(
-            manager.default_account_id().unwrap().as_deref(),
-            Some("a")
-        );
+        assert_eq!(manager.default_account_id().unwrap().as_deref(), Some("a"));
 
         assert!(manager.remove_account("a").unwrap());
         assert_eq!(manager.default_account_id().unwrap(), None);
@@ -277,9 +269,3 @@ mod tests {
         );
     }
 }
-
-
-
-
-
-

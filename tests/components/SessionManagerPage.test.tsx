@@ -1054,4 +1054,3 @@ describe("SessionManagerPage", () => {
     expect(screen.queryByText(/已选/)).not.toBeInTheDocument();
   });
 });
-

@@ -381,4 +381,3 @@ export interface ClaudeLoginSwitchStatus {
 export async function getClaudeLoginSwitch(): Promise<ClaudeLoginSwitchStatus> {
   return invoke<ClaudeLoginSwitchStatus>("get_claude_login_switch");
 }
-

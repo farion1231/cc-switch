@@ -68,12 +68,3 @@ export const traeProviderPresets: TraeProviderPreset[] = [
     },
   },
 ];
-
-/** 编辑 Trae 预设时复用：把 base URL 规范成完整的 /chat/completions 地址。 */
-export function chatCompletionsUrl(baseUrl: string): string {
-  const trimmed = baseUrl.trim().replace(/\/+$/, "");
-  return /\/chat\/completions$/.test(trimmed)
-    ? trimmed
-    : `${trimmed}/chat/completions`;
-}
-

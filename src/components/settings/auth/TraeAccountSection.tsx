@@ -41,7 +41,12 @@ export function TraeAccountSection({ helpSide }: TraeAccountSectionProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
 
-  const { data: accounts, isPending, isError, refetch } = useQuery({
+  const {
+    data: accounts,
+    isPending,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: [QUERY_KEY],
     queryFn: traeApi.list,
   });

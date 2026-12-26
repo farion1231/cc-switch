@@ -1719,7 +1719,7 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::Qoder => None,
-        | AppType::Trae => None,
+        AppType::Trae => None,
     }
 }
 
@@ -1749,7 +1749,7 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::Qoder => {}
-        | AppType::Trae => {}
+        AppType::Trae => {}
     })
 }
 

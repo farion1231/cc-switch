@@ -60,7 +60,10 @@ pub(crate) fn sync_and_commit<T>(
 
 fn sync_file(path: &Path, id: &str, spec: Option<&Value>) -> Result<(), AppError> {
     let mut document = read(path)?;
-    let present = document.get("mcpServers").and_then(|servers| servers.get(id)).is_some();
+    let present = document
+        .get("mcpServers")
+        .and_then(|servers| servers.get(id))
+        .is_some();
     if spec.is_none() && !present {
         return Ok(());
     }
@@ -115,10 +118,7 @@ pub(crate) fn discover_ids() -> Result<Vec<String>, AppError> {
         .collect())
 }
 
-pub fn import(
-    state: &AppState,
-    selection: super::ImportSelection<'_>,
-) -> Result<usize, AppError> {
+pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result<usize, AppError> {
     let document = read(&config_path())?;
     let (mut existing, unreadable) = state
         .db
@@ -226,11 +226,17 @@ mod tests {
     #[test]
     fn syncs_and_removes_trae_mcp_server() {
         // 用独立目录 + 进程级锁，避免和别的 trae 测试（如 services::trae_account）抢同一份文件。
-        let _guard = crate::trae_config::TRAE_ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = crate::trae_config::TRAE_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let dir = tempfile::tempdir().unwrap();
         std::env::set_var("TRAE_CONFIG_DIR", dir.path());
         let path = config_path();
-        sync("fs", Some(&json!({"command": "npx", "args": ["-y", "fs-mcp"]}))).unwrap();
+        sync(
+            "fs",
+            Some(&json!({"command": "npx", "args": ["-y", "fs-mcp"]})),
+        )
+        .unwrap();
         let doc: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(doc["mcpServers"]["fs"]["command"], "npx");
 
@@ -240,4 +246,3 @@ mod tests {
         std::env::remove_var("TRAE_CONFIG_DIR");
     }
 }
-

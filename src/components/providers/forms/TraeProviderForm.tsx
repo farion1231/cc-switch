@@ -107,9 +107,7 @@ export function TraeProviderForm({
   const [jsonValid, setJsonValid] = useState(true);
   const [presetId, setPresetId] = useState("custom");
   const preset =
-    presetId === "custom"
-      ? undefined
-      : traeProviderPresets[Number(presetId)];
+    presetId === "custom" ? undefined : traeProviderPresets[Number(presetId)];
   const category = initialData?.category ?? preset?.category ?? "custom";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -218,8 +216,7 @@ export function TraeProviderForm({
         showFetchModelsError(err, t);
       })
       .finally(() => {
-        if (generation === fetchGeneration.current)
-          setIsFetchingModels(false);
+        if (generation === fetchGeneration.current) setIsFetchingModels(false);
       });
   }, [url, apiKey, t]);
 
@@ -327,9 +324,7 @@ export function TraeProviderForm({
               hint={urlInvalid ? undefined : t("trae.urlHint")}
             />
             {urlInvalid && (
-              <p className="text-xs text-destructive">
-                {t("trae.urlInvalid")}
-              </p>
+              <p className="text-xs text-destructive">{t("trae.urlInvalid")}</p>
             )}
           </div>
           <div className="space-y-2">
@@ -449,7 +444,9 @@ export function TraeProviderForm({
                           </Label>
                           <Switch
                             id={`trae-${key}`}
-                            checked={config[key as keyof TraeModelConfig] === true}
+                            checked={
+                              config[key as keyof TraeModelConfig] === true
+                            }
                             onCheckedChange={(checked) =>
                               setField(
                                 key as keyof TraeModelConfig,
@@ -463,7 +460,9 @@ export function TraeProviderForm({
                     {(["maxInputTokens", "maxOutputTokens"] as const).map(
                       (key) => (
                         <div key={key} className="space-y-2">
-                          <Label htmlFor={`trae-${key}`}>{t(`trae.${key}`)}</Label>
+                          <Label htmlFor={`trae-${key}`}>
+                            {t(`trae.${key}`)}
+                          </Label>
                           <Input
                             id={`trae-${key}`}
                             type="number"
@@ -504,8 +503,7 @@ export function TraeProviderForm({
               setJsonText(text);
               try {
                 const parsed: unknown = JSON.parse(text);
-                if (!isModelConfig(parsed))
-                  throw new Error("not an object");
+                if (!isModelConfig(parsed)) throw new Error("not an object");
                 setConfig(withoutId(parsed));
                 setJsonValid(true);
               } catch {

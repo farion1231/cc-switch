@@ -36,7 +36,14 @@ fn mask_key(key: &str) -> String {
     if key.len() <= 4 {
         return "****".to_string();
     }
-    let tail: String = key.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+    let tail: String = key
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
     format!("****{tail}")
 }
 

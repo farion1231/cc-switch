@@ -434,6 +434,3 @@ export const setSessionFixtures = (
     SessionMessage[]
   >;
 };
-
-
-

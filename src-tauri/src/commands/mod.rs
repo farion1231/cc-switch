@@ -44,10 +44,10 @@ mod terminal_launch;
 mod xai_oauth;
 
 mod s3_sync;
+mod trae_account;
 mod usage;
 mod webdav_sync;
 mod workbuddy_account;
-mod trae_account;
 mod workspace;
 mod zcode;
 
@@ -100,10 +100,10 @@ pub use terminal_launch::*;
 pub use xai_oauth::*;
 
 pub use s3_sync::*;
+pub use trae_account::*;
 pub use usage::*;
 pub use webdav_sync::*;
 pub use workbuddy_account::*;
-pub use trae_account::*;
 pub use workspace::*;
 pub use zcode::*;
 

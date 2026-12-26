@@ -668,4 +668,3 @@ const EndpointSpeedTest: React.FC<EndpointSpeedTestProps> = ({
 };
 
 export default EndpointSpeedTest;
-
