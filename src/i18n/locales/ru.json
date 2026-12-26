@@ -2087,6 +2087,9 @@
     "empty": "Endpoint'ы отсутствуют"
   },
   "codexConfig": {
+    "requestCompression": "Сжатие запроса к провайдеру",
+    "requestCompressionOff": "Выкл.",
+    "requestCompressionHelp": "Сжимает только JSON-тело запроса, отправляемое провайдеру. Убедитесь, что провайдер поддерживает выбранный Content-Encoding. По умолчанию выключено.",
     "authJson": "auth.json (JSON)",
     "authJsonPlaceholder": "{\n  \"OPENAI_API_KEY\": \"sk-your-api-key-here\"\n}",
     "authJsonHint": "Содержимое конфигурации auth.json для Codex",

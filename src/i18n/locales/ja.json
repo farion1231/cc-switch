@@ -2087,6 +2087,9 @@
     "empty": "エンドポイントがありません"
   },
   "codexConfig": {
+    "requestCompression": "上流リクエストの圧縮",
+    "requestCompressionOff": "オフ",
+    "requestCompressionHelp": "上流に送信する JSON リクエスト本文のみを圧縮します。選択した Content-Encoding にプロバイダーが対応していることを確認してください。既定ではオフです。",
     "authJson": "auth.json (JSON)",
     "authJsonPlaceholder": "{\n  \"OPENAI_API_KEY\": \"sk-your-api-key-here\"\n}",
     "authJsonHint": "Codex の auth.json 設定内容",

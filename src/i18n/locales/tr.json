@@ -2019,6 +2019,9 @@
     "empty": "Uç nokta yok"
   },
   "codexConfig": {
+    "requestCompression": "Upstream istek sıkıştırması",
+    "requestCompressionOff": "Kapalı",
+    "requestCompressionHelp": "Yalnızca sağlayıcıya gönderilen JSON istek gövdelerini sıkıştırır. Sağlayıcının seçilen Content-Encoding değerini desteklediğini doğrulayın. Varsayılan olarak kapalıdır.",
     "authJson": "auth.json (JSON)",
     "authJsonPlaceholder": "{\n  \"OPENAI_API_KEY\": \"sk-your-api-key-here\"\n}",
     "authJsonHint": "Codex auth.json yapılandırma içeriği",

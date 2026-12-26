@@ -2087,6 +2087,9 @@
     "empty": "暂无端点"
   },
   "codexConfig": {
+    "requestCompression": "上游请求压缩",
+    "requestCompressionOff": "关闭",
+    "requestCompressionHelp": "仅压缩发往上游的 JSON 请求体。请确认供应商支持对应的 Content-Encoding。默认关闭。",
     "authJson": "auth.json (JSON)",
     "authJsonPlaceholder": "{\n  \"OPENAI_API_KEY\": \"sk-your-api-key-here\"\n}",
     "authJsonHint": "Codex auth.json 配置内容",

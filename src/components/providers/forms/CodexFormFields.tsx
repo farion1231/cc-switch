@@ -121,6 +121,7 @@ import type {
   CodexToolMode,
   PromptCacheRoutingMode,
   ProviderCategory,
+  RequestCompression,
 } from "@/types";
 import type { ManagedAuthProvider } from "@/lib/api";
 import type { AppId } from "@/lib/api";
@@ -255,6 +256,9 @@ interface CodexFormFieldsProps {
   /** 不传则不显示「上游流式」（官方卡等不走这层的场景）。 */
   upstreamStreamMode?: UpstreamStreamModeChoice;
   onUpstreamStreamModeChange?: (value: UpstreamStreamModeChoice) => void;
+  /** Compression for JSON request bodies sent by the local proxy. */
+  requestCompression?: RequestCompression;
+  onRequestCompressionChange?: (value: RequestCompression) => void;
 
   /**
    * 布局：`classic` 是直连 / 路由用的完整表单；`stack` 是 Stack 模式的简化面板（连接 +
@@ -518,6 +522,8 @@ export function CodexFormFields({
   onLocalProxyBodyOverrideChange,
   upstreamStreamMode = "auto",
   onUpstreamStreamModeChange,
+  requestCompression = "off",
+  onRequestCompressionChange,
   variant = "classic",
   directModeFormatNotice,
   errorFor,
@@ -593,7 +599,8 @@ export function CodexFormFields({
     supportsEffort ||
     promptCacheRouting !== "auto" ||
     !!maxOutputTokens ||
-    isFullUrl;
+    isFullUrl ||
+    requestCompression !== "off";
   const [advancedExpanded, setAdvancedExpanded] = useState(
     isXaiOauthPreset ? false : hasAnyAdvancedValue,
   );
@@ -1654,6 +1661,40 @@ export function CodexFormFields({
         })}
       />
       <div className="space-y-3 border-t border-border pt-3">
+        {onRequestCompressionChange && (
+          <div className="space-y-1.5">
+            <FormLabel htmlFor="codex-request-compression">
+              {t("codexConfig.requestCompression", {
+                defaultValue: "上游请求压缩",
+              })}
+            </FormLabel>
+            <Select
+              value={requestCompression}
+              onValueChange={(value) =>
+                onRequestCompressionChange(value as RequestCompression)
+              }
+            >
+              <SelectTrigger id="codex-request-compression">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="off">
+                  {t("codexConfig.requestCompressionOff", {
+                    defaultValue: "关闭",
+                  })}
+                </SelectItem>
+                <SelectItem value="gzip">gzip</SelectItem>
+                <SelectItem value="zstd">zstd</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-xs leading-relaxed text-fg-2">
+              {t("codexConfig.requestCompressionHelp", {
+                defaultValue:
+                  "仅压缩发往上游的 JSON 请求体。请确认供应商支持对应的 Content-Encoding。默认关闭。",
+              })}
+            </p>
+          </div>
+        )}
         {onUpstreamStreamModeChange && (
           <UpstreamStreamModeField
             id="codex-upstream-stream-mode"
