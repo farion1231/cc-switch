@@ -38,6 +38,14 @@ describe("Codex preset pre-filled reasoning levels", () => {
   // 第四位=期望的显式 defaultReasoningLevel：用于官方 catalog 的默认值，
   // 或让 Chat catalog 与预设 config.toml 的显式 high 一致（否则可能回落 max）。
   const EXPECTED: Array<[string, string, string[], string?]> = [
+    // Wylon's DeepSeek endpoint uses thinking.type for none and accepts
+    // low/high/max (host verification in anomalyco/models.dev#13739).
+    [
+      "Wylon",
+      "deepseek-ai/DeepSeek-V4.1-Flash",
+      ["none", "low", "high", "max"],
+      "high",
+    ],
     // 火山官方 Codex 接入文档四份一致：low/medium/high
     ["火山 Agent Plan", "ark-code-latest", ["low", "medium", "high"]],
     ["火山 Coding Plan", "ark-code-latest", ["low", "medium", "high"]],
