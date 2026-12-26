@@ -24,9 +24,10 @@ import {
   useAgyAccountQuota,
   useSubscriptionQuota,
 } from "@/lib/query/subscription";
-import type {
-  AgyAccountQuota as AgyAccountQuotaResult,
-  SubscriptionQuota,
+import {
+  AGY_CLI_MISSING,
+  type AgyAccountQuota as AgyAccountQuotaResult,
+  type SubscriptionQuota,
 } from "@/types/subscription";
 import zh from "@/i18n/locales/zh.json";
 
@@ -762,6 +763,42 @@ describe("AgyAccountQuota", () => {
     expect(await screen.findByText("a-loaded/b-idle")).toBeInTheDocument();
     expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
     expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", true);
+  });
+
+  it("asks to install the CLI when agy is missing, in the column and in the refresh toast", async () => {
+    const missing = { ...NOT_FOUND_QUOTA, credentialMessage: AGY_CLI_MISSING };
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getAgyAccountQuota.mockResolvedValue(missing);
+
+    // 从没查到过：额度列直接写原因
+    const { unmount } = render(
+      <AgyAccountQuota accountId="a" login="a@example.com" isCurrent />,
+      { wrapper: wrapperFor(newClient()) },
+    );
+    expect(
+      await screen.findByText(zh.authCenter.agy.quotaCliMissing),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(zh.authCenter.agy.quotaNotFound),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    // 有上次的结果：保留旧数字，点刷新时弹出原因
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(makeQuota());
+    render(<AgyAccountQuota accountId="a" login="a@example.com" isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
+    expect(await screen.findByText("剩余 70%")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
+    );
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(zh.quota.failed, {
+        description: zh.authCenter.agy.quotaCliMissing,
+      }),
+    );
+    expect(screen.getByText("剩余 70%")).toBeInTheDocument();
   });
 
   it("shows failed state with retry button for current account not_found and recovers with force refresh", async () => {

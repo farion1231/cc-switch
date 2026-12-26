@@ -17,6 +17,11 @@ vi.mock("@/lib/api", () => ({
     getConfigStatus: async () => ({ exists: false, path: "" }),
     isDesktopAppInstalled: async () => false,
     getAgyDesktopStatus: async () => ({ supported: false, installed: false }),
+    getDshDesktopStatus: async () => ({ supported: false, installed: false }),
+    getOpencodeDesktopStatus: async () => ({
+      supported: false,
+      installed: false,
+    }),
   },
 }));
 vi.mock("@/lib/api/providers", () => ({
@@ -42,6 +47,7 @@ function version(name: string, installed = false): ToolVersion {
 }
 
 beforeEach(() => {
+  localStorage.removeItem("cc-switch-cache:installed-apps");
   vi.resetModules();
   mocks.getToolVersions.mockReset();
   mocks.listToolInstallations
@@ -85,9 +91,11 @@ describe("useAppDisplayOrder during asynchronous probes", () => {
           ),
         },
       );
-      await waitFor(() =>
-        expect(client.getQueryData(["agy-desktop-status"])).toBeDefined(),
-      );
+      await waitFor(() => {
+        expect(client.getQueryData(["agy-desktop-status"])).toBeDefined();
+        expect(client.getQueryData(["dsh-desktop-status"])).toBeDefined();
+        expect(client.getQueryData(["opencode-desktop-status"])).toBeDefined();
+      });
       const originalCache = localStorage.getItem(
         "cc-switch-cache:installed-apps",
       );

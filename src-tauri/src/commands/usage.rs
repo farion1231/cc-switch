@@ -1,7 +1,10 @@
 //! 使用统计相关命令
 
 use crate::error::AppError;
-use crate::services::model_pricing::{ModelPricingInfo, ModelsDevSyncConfig, ModelsDevSyncState};
+use crate::services::model_pricing::{
+    ModelCatalogSource, ModelPricingInfo, ModelsDevSyncConfig, ModelsDevSyncResult,
+    ModelsDevSyncState,
+};
 use crate::services::usage_stats::*;
 use crate::store::AppState;
 use tauri::State;
@@ -260,18 +263,6 @@ pub async fn update_model_pricing(
     .await
 }
 
-/// 批量更新模型定价（models.dev 自动同步仅触发一次历史成本回填）
-#[tauri::command]
-pub async fn update_model_pricing_batch(
-    state: State<'_, AppState>,
-    entries: Vec<ModelPricingInfo>,
-) -> Result<usize, AppError> {
-    run_db_query(&state, move |db| {
-        crate::services::model_pricing::update_model_pricing_batch(db, entries)
-    })
-    .await
-}
-
 #[tauri::command]
 pub async fn get_models_dev_sync_config(
     state: State<'_, AppState>,
@@ -297,11 +288,17 @@ pub async fn save_models_dev_sync_config(
 #[tauri::command]
 pub async fn record_models_dev_sync_result(
     state: State<'_, AppState>,
-    synced_at: Option<i64>,
-    error: Option<String>,
-) -> Result<(), AppError> {
+    expected_source: ModelCatalogSource,
+    force: bool,
+    result: ModelsDevSyncResult,
+) -> Result<Option<usize>, AppError> {
     run_db_query(&state, move |db| {
-        crate::services::model_pricing::record_models_dev_sync_result(db, synced_at, error)
+        crate::services::model_pricing::record_models_dev_sync_result(
+            db,
+            expected_source,
+            force,
+            result,
+        )
     })
     .await
 }
@@ -310,6 +307,13 @@ pub async fn record_models_dev_sync_result(
 #[tauri::command]
 pub async fn fetch_models_dev() -> Result<String, String> {
     crate::services::model_pricing::fetch_models_dev().await
+}
+
+/// 拉取 modelinfo.dev 数据（/v1/models 与 /v1/vendors），走后端代理感知 HTTP 客户端
+#[tauri::command]
+pub async fn fetch_modelinfo_dev(
+) -> Result<crate::services::model_pricing::ModelInfoDevPayload, String> {
+    crate::services::model_pricing::fetch_modelinfo_dev().await
 }
 
 #[tauri::command]

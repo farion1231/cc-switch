@@ -463,6 +463,7 @@ fn copilot_proxy_without_usage_config_still_shows_quota_in_tray() {
             data: Some(vec![UsageData {
                 plan_name: Some("copilot_pro".to_string()),
                 remaining: Some(180.0),
+                remaining_kind: None,
                 total: Some(300.0),
                 used: Some(120.0),
                 unit: Some(COPILOT_UNIT_PREMIUM.to_string()),
@@ -558,6 +559,7 @@ fn usage_data(plan_name: Option<&str>, utilization: f64) -> UsageData {
         total: Some(100.0),
         used: Some(utilization),
         remaining: Some(100.0 - utilization),
+        remaining_kind: None,
         unit: Some("%".to_string()),
     }
 }
@@ -788,6 +790,7 @@ fn balance_is_shown_and_never_warns_before_running_out() {
         total,
         used: None,
         remaining: Some(remaining),
+        remaining_kind: None,
         unit: Some("CNY".to_string()),
     };
     let one = |data| {
@@ -833,6 +836,137 @@ fn balance_is_shown_and_never_warns_before_running_out() {
 }
 
 #[test]
+fn openrouter_key_limit_follows_quota_display_setting() {
+    let key_limit = |remaining: f64, total: f64, used: f64| UsageData {
+        plan_name: Some("OpenRouter".to_string()),
+        extra: None,
+        is_valid: Some(true),
+        pace_window: Default::default(),
+        invalid_message: None,
+        total: Some(total),
+        used: Some(used),
+        remaining: Some(remaining),
+        remaining_kind: Some(RemainingKind::KeyLimit),
+        unit: Some("USD".to_string()),
+    };
+    assert_eq!(
+        title(format_script_result(
+            &en(),
+            &usage_result(true, vec![key_limit(42.5, 50.0, 7.5)]),
+            123
+        )),
+        Some(("Key left 42.50 USD".to_string(), false))
+    );
+
+    let used_texts = TrayTexts {
+        quota_used: true,
+        ..en()
+    };
+    assert_eq!(
+        title(format_script_result(
+            &used_texts,
+            &usage_result(true, vec![key_limit(42.5, 50.0, 7.5)]),
+            123
+        )),
+        Some(("Used 7.50 USD".to_string(), false))
+    );
+
+    let view = format_script_result(
+        &used_texts,
+        &usage_result(true, vec![key_limit(42.5, 50.0, 7.5)]),
+        123,
+    )
+    .unwrap();
+    let panel = panel_quota(&used_texts, &view, now());
+    assert_eq!(panel.lines[0].left, Some(85.0));
+    assert!(!panel.lines[0].warn);
+    assert!(panel.shows_used);
+
+    assert_eq!(
+        title(format_script_result(
+            &en(),
+            &usage_result(true, vec![key_limit(5.0, 100.0, 95.0)]),
+            123
+        )),
+        Some(("Key left 5.00 USD".to_string(), true))
+    );
+
+    let credits = UsageData {
+        plan_name: Some("OpenRouter".to_string()),
+        extra: None,
+        is_valid: Some(true),
+        pace_window: Default::default(),
+        invalid_message: None,
+        total: Some(50.0),
+        used: Some(7.5),
+        remaining: Some(42.5),
+        remaining_kind: None,
+        unit: Some("USD".to_string()),
+    };
+    assert_eq!(
+        title(format_script_result(
+            &used_texts,
+            &usage_result(true, vec![credits]),
+            123
+        )),
+        Some(("Balance 42.50 USD".to_string(), false))
+    );
+}
+
+#[test]
+fn openrouter_key_limit_tray_labels_use_short_card_wording() {
+    let key_limit = || UsageData {
+        plan_name: Some("OpenRouter".to_string()),
+        extra: None,
+        is_valid: Some(true),
+        pace_window: Default::default(),
+        invalid_message: None,
+        total: Some(50.0),
+        used: Some(7.5),
+        remaining: Some(42.5),
+        remaining_kind: Some(RemainingKind::KeyLimit),
+        unit: Some("USD".to_string()),
+    };
+    let cases = [
+        ("en", "Key left 42.50 USD", "Used 7.50 USD"),
+        ("de", "Restlimit 42.50 USD", "Verbraucht 7.50 USD"),
+        ("ru", "Осталось 42.50 USD", "Потрачено 7.50 USD"),
+        ("zh", "Key 剩余 42.50 USD", "已用 7.50 USD"),
+        ("zh-TW", "Key 剩餘 42.50 USD", "已用 7.50 USD"),
+        ("ja", "残り上限 42.50 USD", "使用済み 7.50 USD"),
+        ("ko", "남은 한도 42.50 USD", "사용됨 7.50 USD"),
+        ("tr", "Kalan limit 42.50 USD", "Kullanılan 7.50 USD"),
+    ];
+    for (lang, left, used) in cases {
+        let texts = TrayTexts::from_language(lang);
+        assert_eq!(
+            title(format_script_result(
+                &texts,
+                &usage_result(true, vec![key_limit()]),
+                123
+            ))
+            .map(|(text, _)| text),
+            Some(left.to_string()),
+            "left label for {lang}"
+        );
+        let used_texts = TrayTexts {
+            quota_used: true,
+            ..texts
+        };
+        assert_eq!(
+            title(format_script_result(
+                &used_texts,
+                &usage_result(true, vec![key_limit()]),
+                123
+            ))
+            .map(|(text, _)| text),
+            Some(used.to_string()),
+            "used label for {lang}"
+        );
+    }
+}
+
+#[test]
 fn copilot_premium_requests_use_the_card_word() {
     let copilot = |total: f64, remaining: f64| UsageData {
         plan_name: Some("copilot_pro".to_string()),
@@ -843,6 +977,7 @@ fn copilot_premium_requests_use_the_card_word() {
         total: Some(total),
         used: Some(total - remaining),
         remaining: Some(remaining),
+        remaining_kind: None,
         unit: Some(COPILOT_UNIT_PREMIUM.to_string()),
     };
     assert_eq!(
@@ -1157,6 +1292,81 @@ fn xai_oauth_card_tray_quota_reads_its_account_cache() {
         title(view()).map(|(text, _)| text).as_deref(),
         Some("5-hour 75% left")
     );
+}
+
+/// #10958：托盘展开的供应商列表里，每张 Kimi 官方卡显示它自己那个账号查到的额度；
+/// 应用那一行照旧只写已添加几家。
+#[test]
+fn kimi_official_cards_show_their_own_account_quota_in_the_panel_list() {
+    let card = |id: &str, node: serde_json::Value| {
+        let mut row = provider(
+            serde_json::json!({}),
+            serde_json::json!({ "provider": node }),
+        );
+        row.id = id.to_string();
+        (id.to_string(), row)
+    };
+    let official = |key: &str| {
+        serde_json::json!({
+            "type": "kimi",
+            "oauth": { "storage": "file", "key": key }
+        })
+    };
+    let rows: indexmap::IndexMap<String, Provider> = [
+        card("managed:kimi-code", official("oauth/kimi-code")),
+        card("kimi-code-ccs-b", official("oauth/kimi-code-ccs-b")),
+        card(
+            "relay",
+            serde_json::json!({ "type": "kimi", "api_key": "test" }),
+        ),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(
+        tray_usage_source(&AppType::Kimi, &rows["managed:kimi-code"]),
+        Some(TrayUsageSource::KimiAccount(
+            "managed:kimi-code".to_string()
+        ))
+    );
+    assert_eq!(tray_usage_source(&AppType::Kimi, &rows["relay"]), None);
+
+    let mut snapshot = snapshot(
+        AppType::Kimi,
+        TrayMode::Additive,
+        rows.values()
+            .map(|row| provider_entry(&AppType::Kimi, row, &TrayAccountLabels::default()))
+            .collect(),
+    );
+    snapshot.current_id = None;
+    snapshot.added = Some(vec!["managed:kimi-code".to_string()]);
+
+    let cache = UsageCache::new();
+    let quotas = || -> Vec<Option<Vec<String>>> {
+        panel_rows(&cache, &en(), &snapshot, &rows, chrono::Local::now())
+            .1
+            .into_iter()
+            .filter_map(|row| row.provider)
+            .map(|row| {
+                row.quota
+                    .map(|quota| quota.lines.into_iter().map(|line| line.text).collect())
+            })
+            .collect()
+    };
+    assert_eq!(quotas(), vec![None, None, None]);
+
+    cache.put_kimi_account(
+        "managed:kimi-code".to_string(),
+        make_quota("kimi_oauth", true, vec![tier(TIER_FIVE_HOUR, 25.0)]),
+    );
+    let shown = quotas();
+    assert_eq!(shown[0].as_ref().map(Vec::len), Some(1));
+    assert!(shown[0].as_ref().unwrap()[0].contains("75%"), "{shown:?}");
+    assert_eq!(shown[1..], [None, None]);
+    assert_eq!(app_row_title(&en(), &snapshot), "Kimi Code · 1 added");
+
+    // 登录或移除账号后，同一个 id 可能换了人
+    cache.invalidate_kimi_accounts();
+    assert_eq!(quotas(), vec![None, None, None]);
 }
 
 fn codex_oauth_proxy_provider(account_id: Option<&str>, enabled: Option<bool>) -> Provider {
@@ -3495,6 +3705,7 @@ fn panel_quota_emits_short_labels_and_distinguishes_monthly_and_kimi_tiers() {
             total: None,
             used: None,
             remaining: Some(4.2),
+            remaining_kind: None,
             unit: Some("CNY".to_string()),
         },
     )
@@ -3523,17 +3734,20 @@ fn panel_quota_serializes_shows_used_only_when_enabled() {
     let left_view = format_subscription_quota(&left_texts, &quota).expect("left");
     let left_json = serde_json::to_value(panel_quota(&left_texts, &left_view, now)).unwrap();
     assert!(left_json.get("showsUsed").is_none());
+    assert!(left_json.get("hidePace").is_none());
     assert!(left_json.get("queriedAt").is_none());
     assert_eq!(left_json["lines"][0]["shortLabel"], "5h");
 
     let used_texts = TrayTexts {
         quota_used: true,
+        show_quota_pace: false,
         ..en()
     };
     quota.queried_at = Some(1_700_000_000_000);
     let used_view = format_subscription_quota(&used_texts, &quota).expect("used");
     let used_json = serde_json::to_value(panel_quota(&used_texts, &used_view, now)).unwrap();
     assert_eq!(used_json["showsUsed"], serde_json::json!(true));
+    assert_eq!(used_json["hidePace"], serde_json::json!(true));
     assert_eq!(
         used_json["queriedAt"],
         serde_json::json!(1_700_000_000_000_i64)

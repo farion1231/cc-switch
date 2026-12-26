@@ -332,6 +332,13 @@ const channels: Record<InstallApp, PlatformChannels> = {
       packageChannel("dsh", "bun", "Bun"),
       command("npx (Web UI)", "npx @deepseek-ai/dsh web", "npxWebUi"),
       guide(
+        "DeepSeek Harness Desktop",
+        "https://www.deepseek.com/en/harness/",
+        {
+          destination: "download",
+        },
+      ),
+      guide(
         "From source",
         "https://github.com/deepseek-ai/deepseek-harness#run-from-source",
         { labelKey: "runFromSource" },
@@ -362,12 +369,18 @@ const channels: Record<InstallApp, PlatformChannels> = {
       packageChannel("copilot", "bun", "Bun"),
       guide(
         "GitHub Releases",
-        "https://github.com/github/copilot-cli/releases/latest",
+        "https://github.com/github/copilot-cli/releases",
         { destination: "release" },
       ),
     ],
     linux: [command("Homebrew", "brew install --cask copilot-cli")],
-    windows: [command("WinGet", "winget install --id GitHub.Copilot --exact")],
+    windows: [
+      command("WinGet", "winget install --id GitHub.Copilot --exact"),
+      command(
+        "WinGet (Prerelease)",
+        "winget install --id GitHub.Copilot.Prerelease --exact",
+      ),
+    ],
   },
 };
 

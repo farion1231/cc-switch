@@ -2,12 +2,12 @@
 <component type="desktop-application">
   <id>com.ccswitch.desktop</id>
   <name>CC Switch</name>
-  <summary>All-in-One Assistant for Claude Code, Codex &amp; Gemini CLI</summary>
+  <summary>All-in-One Assistant for Claude Code, Codex, Gemini CLI &amp; more AI coding tools</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
 
   <description>
-    <p>CC Switch is a cross-platform desktop app for managing and switching provider configurations for Claude Code, Codex, and Gemini CLI.</p>
+    <p>CC Switch is a cross-platform desktop app for managing and switching provider configurations for Claude Code, Codex, Gemini CLI, and more AI coding tools.</p>
     <ul>
       <li>Manage multiple provider configurations and endpoints</li>
       <li>One-click switch and sync to client live configurations</li>

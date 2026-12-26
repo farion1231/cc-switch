@@ -69,11 +69,7 @@ describe("locale parity", () => {
 
   // The check above uses English as the reference, so an emptied English
   // string would slip through it. These placeholders are empty on purpose.
-  const intentionallyEmpty = new Set([
-    "providerForm.modelPlaceholder",
-    "providerForm.smallModelPlaceholder",
-    "providerForm.haikuModelPlaceholder",
-  ]);
+  const intentionallyEmpty = new Set(["providerForm.modelPlaceholder"]);
   it("keeps every English string non-empty", () => {
     expect(
       [...reference]

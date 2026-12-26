@@ -275,6 +275,7 @@ fn sync_file(
                 record.provider_id
             ],
         )?;
+        Database::apply_session_peak_pricing(&tx, &record.request, &record.model, None, None)?;
         result.imported += 1;
     }
     update_sync_state_on_conn(&tx, key, modified, bytes)?;

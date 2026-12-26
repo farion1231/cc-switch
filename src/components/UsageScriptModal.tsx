@@ -423,6 +423,17 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     Boolean(grokBoundAccountId) ||
     (appId === "agy" && isOfficialSubscription);
 
+  // Antigravity 官方额度查询需冷启 agy（~7–10s），默认 0 禁用定时轮询，
+  // 与 ProviderCard 默认值对齐，避免打开弹窗直接保存后开启 5 分钟后台轮询
+  const isInitialAgyOfficialSubscription =
+    appId === "agy" &&
+    (isOfficialSubscription ||
+      provider.meta?.usage_script?.templateType ===
+        TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION);
+  const initialDefaultAutoQueryInterval = isInitialAgyOfficialSubscription
+    ? 0
+    : 5;
+
   const [script, setScript] = useState<UsageScript>(() => {
     const savedScript = provider.meta?.usage_script;
     if (isCopilotCliOfficial) {
@@ -433,13 +444,24 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       });
     }
     if (savedScript) {
-      const normalizedScript = createUsageScript(savedScript);
+      const explicitInterval =
+        savedScript.autoQueryInterval ?? savedScript.autoIntervalMinutes;
+      const normalizedScript = createUsageScript({
+        ...savedScript,
+        ...(isInitialAgyOfficialSubscription
+          ? {
+              autoQueryInterval:
+                explicitInterval ?? initialDefaultAutoQueryInterval,
+            }
+          : {}),
+      });
       if (
         isOfficialSubscription &&
         normalizedScript.templateType !== TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION
       ) {
         return createUsageScript({
           enabled: defaultsToEnabled ? normalizedScript.enabled : false,
+          autoQueryInterval: initialDefaultAutoQueryInterval,
         });
       }
       // 已有配置：如果是 coding_plan 但没有 codingPlanProvider，自动检测填充
@@ -466,7 +488,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     }
 
     if (isOfficialSubscription) {
-      return createUsageScript({ enabled: defaultsToEnabled });
+      return createUsageScript({
+        enabled: defaultsToEnabled,
+        autoQueryInterval: initialDefaultAutoQueryInterval,
+      });
     }
 
     return createUsageScript({
@@ -575,6 +600,13 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     },
   );
 
+  const defaultAutoQueryInterval =
+    appId === "agy" &&
+    (isOfficialSubscription ||
+      selectedTemplate === TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION)
+      ? 0
+      : 5;
+
   const [showApiKey, setShowApiKey] = useState(false);
   const [showAccessToken, setShowAccessToken] = useState(false);
 
@@ -612,9 +644,20 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         return;
       }
     }
+    // 点击保存按钮时（如 macOS WKWebView 未先触发 input onBlur），同样做一次数值归整，
+    // 防止空字符串/小数/负数/超上限值透传给后端 Option<u64> 导致反序列化失败。
+    const rawInterval = script.autoQueryInterval ?? script.autoIntervalMinutes;
+    const normalizedInterval =
+      rawInterval == null
+        ? defaultAutoQueryInterval
+        : validateAndClampInterval(String(rawInterval));
+    const normalizedTimeout =
+      script.timeout == null ? 10 : validateTimeout(String(script.timeout));
     // 保存时记录当前选择的模板类型
     const scriptWithTemplate = {
       ...script,
+      timeout: normalizedTimeout,
+      autoQueryInterval: normalizedInterval,
       templateType: (selectedTemplate ?? undefined) as TemplateType | undefined,
     };
     onSave(scriptWithTemplate);
@@ -1649,7 +1692,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                   min={0}
                   max={1440}
                   value={
-                    script.autoQueryInterval ?? script.autoIntervalMinutes ?? 5
+                    script.autoQueryInterval ??
+                    script.autoIntervalMinutes ??
+                    defaultAutoQueryInterval
                   }
                   onChange={(e) =>
                     setScript({
