@@ -147,6 +147,70 @@ fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathB
     push_unique_path(paths, program_data.join("scoop").join("shims"));
 }
 
+const OPENCODE_DESKTOP_GUI_EXES: &[&str] =
+    &["opencode-desktop.exe", "opencode.exe", "OpenCode.exe"];
+
+#[cfg(target_os = "windows")]
+fn windows_local_data_dirs() -> Vec<PathBuf> {
+    let mut dirs_set = IndexSet::new();
+    if let Some(local_app_data) =
+        manager_directory_env("LOCALAPPDATA").filter(|path| !path.as_os_str().is_empty())
+    {
+        push_unique_path(&mut dirs_set, local_app_data);
+    }
+    if let Some(local_data) = dirs::data_local_dir() {
+        push_unique_path(&mut dirs_set, local_data);
+    }
+    dirs_set.into_iter().collect()
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn opencode_desktop_sidecar_in_dir(dir: &Path) -> Option<PathBuf> {
+    let sidecar = dir.join("opencode-cli.exe");
+    if sidecar.is_file() {
+        return Some(sidecar);
+    }
+    let bundled_sidecar = dir.join("resources").join("opencode-cli.exe");
+    if bundled_sidecar.is_file() {
+        return Some(bundled_sidecar);
+    }
+    None
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn opencode_desktop_dir_has_sidecar(dir: &Path) -> bool {
+    opencode_desktop_sidecar_in_dir(dir).is_some()
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn opencode_windows_desktop_search_paths(
+    local_data_dirs: &[PathBuf],
+    program_files: Option<std::ffi::OsString>,
+    detected_exe: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut paths = IndexSet::new();
+    let program_files = program_files
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    for dir_name in crate::opencode_config::WINDOWS_DESKTOP_DIRS {
+        for local_data in local_data_dirs {
+            push_unique_path(&mut paths, local_data.join("Programs").join(dir_name));
+        }
+        if let Some(program_files) = &program_files {
+            push_unique_path(&mut paths, program_files.join(dir_name));
+        }
+    }
+    if let Some(dir) = detected_exe
+        .as_deref()
+        .and_then(Path::parent)
+        .filter(|dir| has_opencode_gui_exe(dir) && opencode_desktop_dir_has_sidecar(dir))
+    {
+        push_unique_path(&mut paths, dir.to_path_buf());
+    }
+    paths.into_iter().collect()
+}
+
 /// OpenCode install.sh 路径优先级（见 https://github.com/anomalyco/opencode README）:
 ///   $OPENCODE_INSTALL_DIR > $XDG_BIN_DIR > $HOME/bin > $HOME/.opencode/bin
 /// 额外扫描 Bun 默认全局安装路径（~/.bun/bin）
@@ -286,6 +350,10 @@ pub(super) fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::pat
     {
         let candidate = dir.join(tool);
         if is_vscode_copilot_shim_launcher(tool, &candidate) {
+            return Vec::new();
+        }
+        #[cfg(target_os = "linux")]
+        if is_linux_opencode_desktop_gui(tool, &candidate, &candidate) {
             return Vec::new();
         }
         vec![candidate]
@@ -504,6 +572,11 @@ pub(super) fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
     for path in super::manager_bin_paths() {
         push_unique_path(&mut search_paths, path);
     }
+    // `npm prefix -g` 可能没查到（超时、失败），nvm 2.x 的启用版本从它自己的设置里补上。
+    #[cfg(target_os = "windows")]
+    if let Some(dir) = nvm_windows_active_version_dir() {
+        push_unique_path(&mut search_paths, dir);
+    }
     search_paths.into_iter().collect()
 }
 
@@ -675,18 +748,7 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
         // drop the user PATH (#6061), so add them explicitly here. Placed ahead
         // of the npm directory so a native install wins over a stale npm shim
         // (#4701).
-        let local_data_dirs: Vec<PathBuf> = {
-            let mut dirs_set = IndexSet::new();
-            if let Some(local_app_data) =
-                manager_directory_env("LOCALAPPDATA").filter(|path| !path.as_os_str().is_empty())
-            {
-                push_unique_path(&mut dirs_set, local_app_data);
-            }
-            if let Some(local_data) = dirs::data_local_dir() {
-                push_unique_path(&mut dirs_set, local_data);
-            }
-            dirs_set.into_iter().collect()
-        };
+        let local_data_dirs = windows_local_data_dirs();
         for local_data in &local_data_dirs {
             if tool == "codex" {
                 // OpenAI Codex Installer.exe / .msi standalone install location
@@ -821,6 +883,18 @@ fn tool_install_search_paths(tool: &str) -> IndexSet<PathBuf> {
         for path in extra_paths {
             push_unique_path(&mut search_paths, path);
         }
+
+        #[cfg(target_os = "windows")]
+        {
+            let detected_exe = crate::opencode_config::detect_windows_desktop().map(|(exe, _)| exe);
+            for path in opencode_windows_desktop_search_paths(
+                &windows_local_data_dirs(),
+                std::env::var_os("ProgramFiles"),
+                detected_exe,
+            ) {
+                push_unique_path(&mut search_paths, path);
+            }
+        }
     }
 
     search_paths
@@ -935,26 +1009,22 @@ fn windows_preferred_tool_executable(tool: &str, path: &Path) -> Option<std::pat
     {
         return None;
     }
-    if tool == "opencode"
-        && path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.eq_ignore_ascii_case("opencode.exe"))
-    {
-        if let Some(parent) = path.parent() {
-            let sidecar = parent.join("opencode-cli.exe");
-            if sidecar.is_file() {
-                return Some(sidecar);
-            }
-
-            let resources = parent.join("resources");
-            let bundled_sidecar = resources.join("opencode-cli.exe");
-            if bundled_sidecar.is_file() {
-                return Some(bundled_sidecar);
-            }
-
-            if resources.join("app.asar").is_file() {
-                return None;
+    if tool == "opencode" {
+        let file_name = path.file_name().and_then(|name| name.to_str());
+        let is_legacy_gui_name =
+            file_name.is_some_and(|name| name.eq_ignore_ascii_case("opencode.exe"));
+        let is_v26_gui_name =
+            file_name.is_some_and(|name| name.eq_ignore_ascii_case("opencode-desktop.exe"));
+        if is_legacy_gui_name || is_v26_gui_name {
+            if let Some(parent) = path.parent() {
+                if has_opencode_gui_exe(parent) {
+                    if let Some(sidecar) = opencode_desktop_sidecar_in_dir(parent) {
+                        return Some(sidecar);
+                    }
+                }
+                if is_v26_gui_name || parent.join("resources").join("app.asar").is_file() {
+                    return None;
+                }
             }
         }
     }
@@ -1746,7 +1816,7 @@ fn yarn_global_manifest_with_package(
     owners.next().is_none().then_some(found)
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn yarn_global_manifest(
     tool: &str,
     launcher: &Path,
@@ -1887,7 +1957,7 @@ fn vite_global_manifest_with_package_at(
     None
 }
 
-#[allow(dead_code)]
+#[cfg(all(test, unix))]
 fn vite_global_manifest_at(
     tool: &str,
     launcher: &Path,
@@ -2213,10 +2283,7 @@ pub(super) fn infer_install_source_for_install(
     } else {
         "curl"
     };
-    if desktop_managed_codex_cli(tool, real) {
-        return "desktop";
-    }
-    if desktop_managed_agy_cli(tool, launcher, real) || is_dsh_desktop_cli(tool, real) {
+    if is_desktop_managed_cli(tool, launcher, real) {
         return "desktop";
     }
     // A Homebrew-installed Volta template owns the shim, not its npm app.
@@ -2296,9 +2363,20 @@ pub(super) fn infer_install_source_for_install(
     }
 }
 
-/// OpenCode Desktop 自带的命令行（`opencode-cli.exe`，在 GUI 的 `opencode.exe` 同目录或其
-/// `resources/` 下）由 Desktop 应用自己更新；不和 GUI 在一起的 `opencode-cli.exe` 不算。
-fn is_opencode_desktop_sidecar(path: &Path) -> bool {
+fn is_desktop_managed_cli(tool: &str, launcher: &Path, real: &Path) -> bool {
+    desktop_managed_codex_cli(tool, real)
+        || desktop_managed_agy_cli(tool, launcher, real)
+        || desktop_managed_opencode_cli(tool, launcher, real)
+        || is_dsh_desktop_cli(tool, real)
+}
+
+fn has_opencode_gui_exe(dir: &Path) -> bool {
+    OPENCODE_DESKTOP_GUI_EXES
+        .iter()
+        .any(|name| dir.join(name).is_file())
+}
+
+fn is_windows_opencode_desktop_sidecar(path: &Path) -> bool {
     if !path.file_name().is_some_and(|name| {
         name.to_string_lossy()
             .eq_ignore_ascii_case("opencode-cli.exe")
@@ -2308,24 +2386,116 @@ fn is_opencode_desktop_sidecar(path: &Path) -> bool {
     let Some(parent) = path.parent() else {
         return false;
     };
-    if parent.join("opencode.exe").is_file() {
+    if has_opencode_gui_exe(parent) {
         return true;
     }
     parent
         .file_name()
         .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("resources"))
-        && parent
-            .parent()
-            .is_some_and(|root| root.join("opencode.exe").is_file())
+        && parent.parent().is_some_and(has_opencode_gui_exe)
 }
 
-/// 安装来源，在 [`infer_install_source_for_install`] 之上认出 OpenCode Desktop 自带的命令行。
-fn infer_install_source_for_tool(tool: &str, launcher: &Path, real: &Path) -> &'static str {
-    if tool == "opencode" && is_opencode_desktop_sidecar(launcher) {
-        "desktop"
-    } else {
-        infer_install_source_for_install(tool, launcher, real)
+fn is_macos_opencode_desktop_sidecar(path: &Path) -> bool {
+    if path.file_name().and_then(|name| name.to_str()) != Some("opencode-cli") {
+        return false;
     }
+    let Some(resources) = path.parent() else {
+        return false;
+    };
+    let Some(contents) = resources.parent() else {
+        return false;
+    };
+    let Some(bundle) = contents.parent() else {
+        return false;
+    };
+    if resources.file_name().and_then(|name| name.to_str()) != Some("Resources")
+        || contents.file_name().and_then(|name| name.to_str()) != Some("Contents")
+        || !bundle
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+    {
+        return false;
+    }
+    let plist_path = contents.join("Info.plist");
+    if !plist_path.is_file() || bundle.join("Contents/Resources/app/product.json").is_file() {
+        return false;
+    }
+    let name_matches = bundle
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.to_ascii_lowercase().starts_with("opencode"));
+    if name_matches {
+        return true;
+    }
+    std::fs::read_to_string(&plist_path)
+        .ok()
+        .is_some_and(|xml| xml.contains("ai.opencode.desktop"))
+}
+
+fn is_linux_opencode_desktop_sidecar(path: &Path) -> bool {
+    if path.file_name().and_then(|name| name.to_str()) != Some("opencode-cli") {
+        return false;
+    }
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if parent.file_name().and_then(|name| name.to_str()) == Some("opencode")
+        && parent
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            == Some("share")
+    {
+        if let Some(prefix) = parent.parent().and_then(Path::parent) {
+            if prefix.join("bin/opencode").is_file()
+                || prefix.join("share/opencode/apparmor-profile").is_file()
+                || prefix
+                    .join("share/applications/ai.opencode.desktop.desktop")
+                    .is_file()
+            {
+                return true;
+            }
+        }
+    }
+    let root = if parent
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("resources"))
+    {
+        parent.parent()
+    } else {
+        Some(parent)
+    };
+    root.is_some_and(|root| {
+        root.join("resources/app.asar").is_file()
+            || root.join("ai.opencode").is_file()
+            || root.join("opencode-desktop").is_file()
+    })
+}
+
+/// OpenCode Desktop 自带的命令行由 Desktop 应用自己更新：
+/// - Windows：`opencode-cli.exe`（在 GUI 的 `opencode-desktop.exe` / `opencode.exe` / `OpenCode.exe` 同目录或其 `resources/` 下）
+/// - macOS：`<OpenCode>.app/Contents/Resources/opencode-cli`（含 `Install CLI…` 软链到 `/usr/local/bin/opencode` 或 `~/.opencode/bin/opencode` 的情形）
+/// - Linux：`<prefix>/share/opencode/opencode-cli` 或旧版 Electron `<root>/{resources/,}opencode-cli`
+///
+/// 不和 GUI 布局在一起的 `opencode-cli` / `opencode-cli.exe` 不算。
+fn is_opencode_desktop_sidecar(path: &Path) -> bool {
+    is_windows_opencode_desktop_sidecar(path)
+        || is_macos_opencode_desktop_sidecar(path)
+        || is_linux_opencode_desktop_sidecar(path)
+}
+
+pub(super) fn desktop_managed_opencode_cli(tool: &str, launcher: &Path, real: &Path) -> bool {
+    tool == "opencode"
+        && (is_opencode_desktop_sidecar(launcher) || is_opencode_desktop_sidecar(real))
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn is_linux_opencode_desktop_gui(tool: &str, launcher: &Path, real: &Path) -> bool {
+    tool == "opencode"
+        && (crate::opencode_config::is_linux_desktop_gui_binary(launcher)
+            || crate::opencode_config::is_linux_desktop_gui_binary(real))
 }
 
 /// 从 shell 输出里挑出第一个绝对路径行（trim 后以 `/` 开头），跳过交互式登录 shell
@@ -2499,10 +2669,8 @@ pub(super) struct ResolvedPathDefault {
     pub(super) real: std::path::PathBuf,
 }
 
-/// 用与 `try_get_version` 相同的登录 shell 解析 PATH 默认命中的可执行文件路径，
-/// 同时返回原始入口与 canonicalize 后的真身。
 #[cfg(not(target_os = "windows"))]
-pub(super) fn resolve_path_default_entry(
+pub(super) fn resolve_path_default_raw_entry(
     tool: &str,
     deadline: Option<CommandDeadline>,
 ) -> Result<Option<ResolvedPathDefault>, String> {
@@ -2542,6 +2710,23 @@ pub(super) fn resolve_path_default_entry(
         return Ok(None);
     }
     Ok(Some(ResolvedPathDefault { launcher, real }))
+}
+
+/// 用与 `try_get_version` 相同的登录 shell 解析 PATH 默认命中的可执行文件路径，
+/// 同时返回原始入口与 canonicalize 后的真身。
+#[cfg(not(target_os = "windows"))]
+pub(super) fn resolve_path_default_entry(
+    tool: &str,
+    deadline: Option<CommandDeadline>,
+) -> Result<Option<ResolvedPathDefault>, String> {
+    let entry = resolve_path_default_raw_entry(tool, deadline)?;
+    #[cfg(target_os = "linux")]
+    if let Some(ref found) = entry {
+        if is_linux_opencode_desktop_gui(tool, &found.launcher, &found.real) {
+            return Ok(None);
+        }
+    }
+    Ok(entry)
 }
 
 /// 用与 `try_get_version` 相同的登录 shell 解析 PATH 默认命中的可执行文件路径，
@@ -2760,6 +2945,8 @@ fn locate_tool_installations(
     let mut installs: Vec<LocatedInstall> = Vec::new();
     #[cfg(target_os = "windows")]
     let pathext = std::env::var("PATHEXT").ok();
+    #[cfg(target_os = "windows")]
+    let nvm_active = nvm_windows_active_version_dir();
 
     for dir in &search_paths {
         for tool_path in tool_executable_candidates(tool, dir) {
@@ -2789,13 +2976,14 @@ fn locate_tool_installations(
                 tool,
                 tool_path,
                 real,
+                nvm_active.as_deref(),
                 &search_paths,
                 &mut path_default,
             );
             if only_path.is_some_and(|path| path != tool_path) || !seen.insert(real.clone()) {
                 continue;
             }
-            let source = infer_install_source_for_tool(tool, &tool_path, &real);
+            let source = infer_install_source_for_install(tool, &tool_path, &real);
             installs.push(LocatedInstall {
                 path: tool_path,
                 real,
@@ -2839,29 +3027,67 @@ pub(super) fn nvm_windows_proxy_root(launcher: &Path, real: &Path) -> Option<std
     (std::fs::read(real).ok()? == std::fs::read(&proxy).ok()?).then(|| root.to_path_buf())
 }
 
-/// 代理转发到的真实入口：nvm 根目录 `installs` 下恰好只有一个版本装了该工具（和搜索
-/// 目录一样 `.cmd` 优先），且那个版本目录就在搜索目录里（PATH 或当前 Node 的
-/// `npm prefix -g`，即正在用的版本）时取那处，路径按搜索目录的写法返回。多个 Node 版本
-/// 各装了一份、或装了的版本不是正在用的版本时，无从确认代理转发到哪里（还会按
-/// `.nvmrc` 变），返回 None，代理照旧单独列出。
+/// NVM for Windows 2.x 当前启用的 Node 版本目录，取自它自己的设置（代理也读这两个值）：
+/// `InstallRoot` 缺省是 `%LOCALAPPDATA%\Author Software\nvm\installs`。
+#[cfg(target_os = "windows")]
+pub(super) fn nvm_windows_active_version_dir() -> Option<std::path::PathBuf> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+    let settings = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey("Software\\Author Software\\Preferences\\nvm")
+        .ok()?;
+    let version: String = settings.get_value("ActiveVersion").ok()?;
+    let root = settings
+        .get_value::<String, _>("InstallRoot")
+        .ok()
+        .filter(|root| !root.trim().is_empty())
+        .unwrap_or_else(|| "%LOCALAPPDATA%\\Author Software\\nvm\\installs".to_owned());
+    nvm_windows_version_dir(Path::new(expand_env_chars(&root).trim()), &version)
+}
+
+/// `<root>\v<版本>`；`version` 带不带 `v` 都行。`root` 不是绝对路径（变量没展开）、不是版本号
+/// 或目录不存在时返回 None。
+#[cfg(any(target_os = "windows", test))]
+fn nvm_windows_version_dir(root: &Path, version: &str) -> Option<std::path::PathBuf> {
+    let version = version.trim().trim_start_matches(['v', 'V']);
+    if !root.is_absolute()
+        || !version.starts_with(|c: char| c.is_ascii_digit())
+        || version.contains(['/', '\\'])
+    {
+        return None;
+    }
+    Some(root.join(format!("v{version}"))).filter(|dir| dir.is_dir())
+}
+
+/// 代理转发到的真实入口。代理只在当前启用的版本目录里找命令，所以 `active`
+/// （[`nvm_windows_active_version_dir`]）里装了该工具就是它（和搜索目录一样 `.cmd` 优先），
+/// 没装就是 None，不去别的版本里找。读不到启用版本时才靠推断：nvm 根目录 `installs` 下恰好只有一个版本装了该工具，且那个
+/// 版本目录就在搜索目录里（PATH 或当前 Node 的 `npm prefix -g`）时取那处，路径按搜索目录
+/// 的写法返回；`npm prefix -g` 没查到时这条路走不通（#10995）。返回 None 时代理照旧单独
+/// 列出。
 #[cfg(any(target_os = "windows", test))]
 pub(super) fn nvm_windows_proxy_target(
     tool: &str,
     launcher: &Path,
     real: &Path,
+    active: Option<&Path>,
     search_paths: &[std::path::PathBuf],
 ) -> Option<std::path::PathBuf> {
     let root = nvm_windows_proxy_root(launcher, real)?;
+    let installed_in = |dir: &Path| {
+        tool_executable_candidates(tool, dir)
+            .into_iter()
+            .find(|path| path.is_file())
+    };
+    if let Some(active) = active {
+        return installed_in(active);
+    }
     let mut targets = std::fs::read_dir(root.join("installs"))
         .ok()?
         .flatten()
         .map(|entry| entry.path())
         .filter(|dir| dir.is_dir())
-        .filter_map(|dir| {
-            tool_executable_candidates(tool, &dir)
-                .into_iter()
-                .find(|path| path.is_file())
-        });
+        .filter_map(|dir| installed_in(&dir));
     let target = match (targets.next(), targets.next()) {
         (Some(target), None) => target,
         _ => return None,
@@ -2880,10 +3106,12 @@ fn resolve_nvm_windows_proxy_install(
     tool: &str,
     tool_path: std::path::PathBuf,
     real: std::path::PathBuf,
+    active: Option<&Path>,
     search_paths: &[std::path::PathBuf],
     path_default: &mut Option<std::path::PathBuf>,
 ) -> (std::path::PathBuf, std::path::PathBuf) {
-    let Some(target) = nvm_windows_proxy_target(tool, &tool_path, &real, search_paths) else {
+    let Some(target) = nvm_windows_proxy_target(tool, &tool_path, &real, active, search_paths)
+    else {
         return (tool_path, real);
     };
     let target_real = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
@@ -3002,7 +3230,7 @@ pub(super) fn list_tool_install_locations(tool: &str) -> Vec<ToolInstallLocation
         #[cfg(not(target_os = "windows"))]
         let shown = default.clone();
         locations.push(ToolInstallLocation {
-            source: infer_install_source_for_tool(tool, &default, &default),
+            source: infer_install_source_for_install(tool, &default, &default),
             path: shown.display().to_string(),
             is_path_default: true,
         });
@@ -3221,11 +3449,24 @@ fn locate_enabled_tool_in(
             candidates.retain(|(_, target)| *target != path);
         }
     }
-    candidates.retain(|(candidate, _)| {
+    let (mut standalone, mut desktop): (Vec<_>, Vec<_>) = candidates
+        .into_iter()
+        .partition(|(candidate, target)| !is_desktop_managed_cli(tool, candidate, target));
+    standalone.retain(|(candidate, _)| {
         let runnable = is_runnable(candidate);
         saw_unrunnable |= !runnable;
         runnable
     });
+    let candidates = if !standalone.is_empty() {
+        standalone
+    } else {
+        desktop.retain(|(candidate, _)| {
+            let runnable = is_runnable(candidate);
+            saw_unrunnable |= !runnable;
+            runnable
+        });
+        desktop
+    };
     if candidates.len() > 1 {
         if let Some((candidate, _)) = candidates
             .iter()

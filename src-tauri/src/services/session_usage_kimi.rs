@@ -273,6 +273,15 @@ fn sync_file(
             // As with Claude imports, enrichment counts as changed data so the normal
             // usage-log-recorded notification refreshes open tables and detail panels.
             let refreshed = refresh_existing(&tx, &request, model, &usage, info, created)?;
+            if refreshed {
+                Database::apply_session_peak_pricing(
+                    &tx,
+                    &request,
+                    model,
+                    requests.provider(&meta),
+                    None,
+                )?;
+            }
             let backfilled =
                 backfill_reasoning_effort_on_conn(&tx, &request, "kimi_session", effort)? > 0;
             if refreshed || backfilled {
@@ -290,6 +299,7 @@ fn sync_file(
         ) VALUES (?1, '_kimi_session', 'kimi', ?2, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?15, ?16, 200, ?12, 'kimi_session', 1, '1', ?13, 'kimi_session', ?14, ?17)",
             rusqlite::params![request, model, usage.input_tokens, usage.output_tokens, usage.cache_read_tokens, usage.cache_creation_tokens,
                 amounts[0], amounts[1], amounts[2], amounts[3], amounts[4], session, started.map_or(created, |start| completed_ms(start, latency, created))/1000, INPUT_TOKEN_SEMANTICS_FRESH, latency, first_token, effort])?;
+        Database::apply_session_peak_pricing(&tx, &request, model, requests.provider(&meta), None)?;
         result.imported += 1;
     }
     update_sync_state_on_conn(&tx, key, modified, bytes)?;
@@ -433,6 +443,43 @@ mod tests {
                 .collect::<String>(),
         )
         .unwrap();
+    }
+
+    /// Kimi's `provider` is the wire protocol; the provider key is the `modelAlias` prefix.
+    #[test]
+    fn kimi_model_alias_picks_the_peak_pricing_setting() {
+        let db = Database::memory().unwrap();
+        db.conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                r#"INSERT INTO providers (id, app_type, name, settings_config, meta) VALUES
+                ('official','kimi','a','{"u":"https://api.deepseek.com","m":"deepseek-flash"}','{}'),
+                ('relay','kimi','b','{"u":"https://relay.example","m":"deepseek-flash"}','{}');"#,
+            )
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wire.jsonl");
+        let mut records = Vec::new();
+        for (index, provider) in ["official", "relay"].iter().enumerate() {
+            // Monday 2026-12-21, 10:00 Beijing time
+            let start = 1_797_818_400_000 + index as i64 * 60_000;
+            let mut step = request(provider, "deepseek-flash", start, 100, 200, 5);
+            step[1]["modelAlias"] = json!(format!("{provider}/deepseek-flash"));
+            records.extend(step);
+        }
+        write_records(&path, &records);
+        sync_file(&db, &path, "main", "session", "file", 1).unwrap();
+
+        let conn = db.conn.lock().unwrap();
+        let tiers: Vec<Option<String>> = conn
+            .prepare("SELECT pricing_tier FROM proxy_request_logs ORDER BY created_at")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(tiers, [Some("peak".to_string()), None]);
     }
 
     #[test]

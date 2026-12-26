@@ -40,8 +40,12 @@ mod linux_fix;
 #[cfg(target_os = "linux")]
 mod linux_rendering;
 #[cfg(target_os = "linux")]
+mod linux_rpm_update;
+#[cfg(target_os = "linux")]
 mod linux_window_geometry;
 pub mod live;
+#[cfg(target_os = "macos")]
+mod macos_tray_menu;
 #[cfg(target_os = "macos")]
 mod macos_tray_window;
 mod mcode_config;
@@ -102,7 +106,7 @@ pub use services::{
         reapply_current_codex_official_live, reapply_current_codex_third_party_live, EditorSave,
     },
     skill::{migrate_skills_to_ssot, ImportSkillSelection},
-    ConfigService, McpService, PromptService, ProviderService, SkillService,
+    McpService, PromptService, ProviderService, SkillService,
 };
 pub use settings::{update_settings, AppSettings, WorkBuddyEdition};
 pub use store::AppState;
@@ -880,7 +884,7 @@ pub fn run() {
                 Err(e) => log::warn!("✗ Failed to read skills migration flag: {e}"),
             }
 
-            // 1.5. 自动导入 live 配置 + seed 官方预设供应商（Claude / Codex / Gemini）
+            // 1.5. 自动导入 live 配置 + seed 官方预设供应商（Claude / Claude Desktop / Codex / Gemini / Grok Build）
             //
             // 先 import 后 seed 是有意为之：先把用户手动配置的 settings.json / auth.json / .env
             // 落成 "default" provider 设为 current，再追加官方预设（is_current=false）。
@@ -1318,6 +1322,8 @@ pub fn run() {
             }
 
             let _tray = tray_builder.build(app)?;
+            #[cfg(target_os = "macos")]
+            macos_tray_menu::install(&_tray);
             #[cfg(target_os = "windows")]
             tray_compat::install(app.handle());
             crate::services::auto_sync::start_worker::<
@@ -1329,6 +1335,7 @@ pub fn run() {
             );
             // 将同一个实例注入到全局状态，避免重复创建导致的不一致
             app.manage(app_state);
+            app.manage(services::desktop_app::DesktopApps::default());
             app.manage(services::kimi_oauth::KimiOAuthManager::default());
             app.manage(commands::QoderAuthState::default());
 
@@ -1641,7 +1648,6 @@ pub fn run() {
                 }
             }
 
-
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1659,6 +1665,7 @@ pub fn run() {
             commands::get_claude_desktop_status,
             commands::get_agy_desktop_status,
             commands::get_dsh_desktop_status,
+            commands::get_opencode_desktop_status,
             commands::get_agy_admin_gateway_path,
             commands::get_claude_desktop_default_routes,
             commands::import_claude_desktop_providers_from_claude,
@@ -1666,6 +1673,8 @@ pub fn run() {
             commands::ensure_grokbuild_official_provider,
             commands::get_config_status,
             commands::is_desktop_app_installed,
+            commands::get_desktop_app_status,
+            commands::restart_desktop_app,
             commands::get_config_dir,
             commands::pick_directory,
             commands::open_external,
@@ -1713,7 +1722,6 @@ pub fn run() {
             commands::apply_claude_plugin_config,
             commands::apply_claude_onboarding_skip,
             commands::clear_claude_onboarding_skip,
-            // Claude MCP management
             // usage query
             commands::queryProviderUsage,
             commands::testUsageScript,
@@ -1725,8 +1733,7 @@ pub fn run() {
             commands::get_xai_oauth_quota,
             commands::get_coding_plan_quota,
             commands::get_balance,
-            // New MCP via config.json (SSOT)
-            // Unified MCP management
+            // Unified MCP management (SQLite SSOT)
             commands::get_mcp_servers,
             commands::scan_unmanaged_mcp_servers,
             commands::get_unreadable_mcp_servers,
@@ -1832,6 +1839,8 @@ pub fn run() {
             commands::delete_skill_backup,
             commands::install_skill_unified,
             commands::uninstall_skill_unified,
+            commands::get_missing_skills,
+            commands::remove_missing_skills,
             commands::restore_skill_backup,
             commands::toggle_skill_app,
             commands::scan_unmanaged_skills,
@@ -1846,7 +1855,7 @@ pub fn run() {
             commands::open_cc_switch_skills_dir,
             commands::open_skill_dir,
             commands::search_skills_sh,
-            // Skill management (legacy API compatibility)
+            // Skill repository / token / ZIP management
             commands::get_skill_repos,
             commands::add_skill_repo,
             commands::remove_skill_repo,
@@ -1885,6 +1894,7 @@ pub fn run() {
             commands::set_pricing_model_source,
             commands::get_proxy_stack,
             commands::set_proxy_stack_member,
+            commands::set_proxy_stack_role_bindings,
             commands::adopt_codex_stack_catalog,
             commands::restart_codex_app_server_daemon,
             commands::acknowledge_codex_stale_clients,
@@ -2141,9 +2151,20 @@ pub fn run() {
         // macOS ⌘Q、Dock「退出」、注销关机走系统 terminate，不发 ExitRequested、只发
         // RunEvent::Exit，回调一返回进程就结束，只能在这里同步补做退出清理。重启也会走到
         // 这里，照上面 DeferToTauriRestart 的约定交还 Tauri 默认流程，不清理。
+        //
+        // Windows 上来源是 WM_ENDSESSION（关机、注销、安装程序经 Restart Manager 要求关闭），
+        // 回调返回后进程不一定结束：Restart Manager 只发消息，等应用自己退出。而 tao 0.34
+        // 这时已把事件循环标成 Destroyed，下一条窗口消息就 panic「cannot move state from
+        // Destroyed」，或者留下没有窗口和托盘的进程（#6150）。所以清理完自己退出。
+        // 各插件的 Exit 钩子（保存窗口状态等）在本回调之前已经跑完。
         if matches!(event, RunEvent::Exit) {
             if !RESTART_REQUESTED.load(Ordering::SeqCst) {
                 cleanup_before_system_exit(app_handle);
+                if cfg!(target_os = "windows") {
+                    remove_tray_icon_before_exit(app_handle);
+                    log::info!("系统要求退出，清理结束，退出应用");
+                    std::process::exit(0);
+                }
             } else {
                 checkpoint_before_restart(app_handle);
             }
@@ -2201,9 +2222,13 @@ pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
 /// 切换写入墓碑那一刻算，指回直连、停代理花掉的时间也算在里面，所以不会再叠加 3 秒：最坏
 /// 是两者取大（5 秒）再加写几个文件。只有真写了墓碑、而且是切换后 3 秒内退出才会等。
 /// 超时也不弄坏文件：空值留着（Claude Code 读到等于没设），下次启动接着删。
-const SYSTEM_EXIT_CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+///
+/// Windows 只等 4 秒：主线程约 5 秒不处理消息，系统就判定应用无响应，关机时可能直接结束它。
+/// 指回直连排在停代理前面，通常早已做完；赶不上的只是等代理的连接收尾和上面的墓碑清理。
+const SYSTEM_EXIT_CLEANUP_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(target_os = "windows") { 4 } else { 8 });
 
-/// 系统直接终止应用时（macOS ⌘Q、Dock「退出」、注销关机）的退出清理。
+/// 系统直接终止应用时（macOS ⌘Q、Dock「退出」、注销关机，Windows 的 WM_ENDSESSION）的退出清理。
 ///
 /// 这条路没有 `ExitRequested` 可以 `prevent_exit()` 再异步清理，只能在主线程上等清理做完。
 /// 清理放到异步运行时的线程上跑、主线程限时等：万一里面有步骤要等主线程，超时后照常退出，

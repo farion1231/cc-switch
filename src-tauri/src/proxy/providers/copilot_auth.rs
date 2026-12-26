@@ -1386,16 +1386,6 @@ impl CopilotAuthManager {
         }
     }
 
-    pub async fn get_model_vendor(
-        &self,
-        model_id: &str,
-    ) -> Result<Option<String>, CopilotAuthError> {
-        match self.resolve_default_account_id().await {
-            Some(id) => self.get_model_vendor_for_account(&id, model_id).await,
-            None => Err(CopilotAuthError::GitHubTokenInvalid),
-        }
-    }
-
     pub async fn resolve_model(
         &self,
         model_id: &str,

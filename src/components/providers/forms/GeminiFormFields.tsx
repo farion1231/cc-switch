@@ -34,6 +34,8 @@ interface GeminiFormFieldsProps {
 
   // Base URL
   shouldShowSpeedTest: boolean;
+  endpointRequired?: boolean;
+  endpointError?: string;
   baseUrl: string;
   onBaseUrlChange: (url: string) => void;
   isEndpointModalOpen: boolean;
@@ -63,6 +65,8 @@ export function GeminiFormFields({
   isPartner,
   partnerPromotionKey,
   shouldShowSpeedTest,
+  endpointRequired = appId !== "agy",
+  endpointError,
   baseUrl,
   onBaseUrlChange,
   isEndpointModalOpen,
@@ -174,7 +178,8 @@ export function GeminiFormFields({
       {shouldShowSpeedTest && (
         <EndpointField
           id="baseUrl"
-          required={appId !== "agy"}
+          required={endpointRequired}
+          error={endpointError}
           label={t("providerForm.apiEndpoint", { defaultValue: "API 端点" })}
           value={baseUrl}
           onChange={onBaseUrlChange}
@@ -182,7 +187,9 @@ export function GeminiFormFields({
             defaultValue: "https://your-api-endpoint.com/",
           })}
           help={
-            appId === "agy" ? t("provider.form.agy.endpointHelp") : undefined
+            appId === "agy" && !endpointRequired
+              ? t("provider.form.agy.endpointHelp")
+              : undefined
           }
           onManageClick={() => onEndpointModalToggle(true)}
         />

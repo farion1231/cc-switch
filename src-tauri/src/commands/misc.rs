@@ -296,7 +296,12 @@ static TOOLS: [ToolSpec; 17] = [
         " --ignore-scripts=false --include=optional \"--allow-scripts=@minimax-ai/code,better-sqlite3\"",
     ),
     ToolSpec::npm("kimi", "Kimi Code", "@moonshot-ai/kimi-code").official_update("upgrade --yes"),
-    ToolSpec::npm("dsh", "DeepSeek Harness", "@deepseek-ai/dsh").npm_install_args(" --engine-strict"),
+    // dsh 0.3.x 的运行时依赖（subprocess-local / koffi / node-pty / protobufjs）在
+    // install/postinstall 里准备原生模块；npm 新版默认拦截安装脚本，不放行会导致升级后
+    // dsh 无法正常运行。npm 10/11 上该参数无副作用。
+    ToolSpec::npm("dsh", "DeepSeek Harness", "@deepseek-ai/dsh").npm_install_args(
+        " --engine-strict --allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs",
+    ),
     ToolSpec::not_on_npm("agy", "Antigravity CLI").official_update("update"),
     ToolSpec::npm("omp", "Oh My Pi", "@oh-my-pi/pi-coding-agent")
         .not_npm_installable()
@@ -694,11 +699,11 @@ pub async fn get_tool_installation_updates(
                     latest_version.as_deref(),
                 ) {
                     (Some(plan), Some(current), Some(target))
-                        if plan.source == "npm"
+                        if matches!(plan.source.as_str(), "npm" | "pnpm")
                             && tool_version::compare_semver(current, target)
                                 == Some(std::cmp::Ordering::Less) =>
                     {
-                        tool_node_requirement::selected_npm_update_node_gap(
+                        tool_node_requirement::selected_node_update_node_gap(
                             client,
                             tool,
                             PathBuf::from(&install.path),
@@ -748,6 +753,15 @@ fn checked_tool_update_command(tool: &str, confirmed: &ToolUpdatePlan) -> Result
     let plan = matching_tool_update_plan(tool, &installs, confirmed).ok_or(
         "Installation changed since the update preview. Check installations and confirm again.",
     )?;
+    tool_node_requirement::check_codex_platform_package(&plan)?;
+    // 已确认计划的执行路径也要过全局 scoop 权限闸门（#10452 复核意见）：缺管理员权限时
+    // scoop 只打印 `You need admin rights...` 再 `exit 1`，而正式版 `scoop.cmd` 不传退出码
+    // （返回 0），靠退出码判不了——所以拼 batch 行、执行之前先拦。文案与另一条执行路径共用
+    // `scoop_global_update_denied`。
+    #[cfg(target_os = "windows")]
+    if let Some(error) = scoop_global_update_denied_for_path(&plan.path, process_elevated) {
+        return Err(error);
+    }
     #[cfg(target_os = "windows")]
     return Ok(format!(
         "@chcp 65001>nul\r\n@echo off\r\n{}\r\nexit /b %errorlevel%",
@@ -1704,6 +1718,20 @@ pub async fn run_tool_lifecycle_action(
                 #[cfg(target_os = "windows")]
                 if let Some(plan) = update_plan
                     .as_ref()
+                    .filter(|plan| plan.tool == "agy" && plan.source == "powershell")
+                {
+                    // Upstream `agy update` aborts the 300+ MB download after a fixed
+                    // ten-minute deadline; download the official binary ourselves instead.
+                    // checked_tool_update_command has just revalidated the exact copy.
+                    let curl = resolve_windows_curl()
+                        .ok_or("curl.exe is required to update Antigravity CLI.")?;
+                    let script = agy_update_windows_script(Path::new(&plan.path), &curl)
+                        .ok_or("Unsupported Windows architecture for Antigravity CLI updates.")?;
+                    return run_tool_lifecycle_powershell(&script, &progress);
+                }
+                #[cfg(target_os = "windows")]
+                if let Some(plan) = update_plan
+                    .as_ref()
                     .filter(|plan| plan.tool == "omp" && plan.source == "curl")
                 {
                     // checked_tool_update_command has just revalidated the exact copy.
@@ -2198,6 +2226,49 @@ fn run_tool_lifecycle_silently(
     finish_lifecycle_output(&output.map_err(|e| format!("启动安装进程失败: {e}"))?)
 }
 
+/// 静默执行一段 PowerShell 脚本：写成带 BOM 的 UTF-16LE `.ps1` 文件后用 `-File` 运行，
+/// 避免大段脚本受 cmd.exe 8191 字符命令行长度限制。脚本文件放在自动清理的临时目录里。
+#[cfg(target_os = "windows")]
+fn run_tool_lifecycle_powershell(
+    script: &str,
+    progress: &ToolLifecycleProgress,
+) -> Result<(), String> {
+    let script_dir = tempfile::Builder::new()
+        .prefix("cc_switch_lifecycle_")
+        .tempdir()
+        .map_err(|e| format!("创建脚本目录失败: {e}"))?;
+    let ps_file = script_dir.path().join("tool_update.ps1");
+    let mut bytes = Vec::with_capacity(2 + script.len() * 2);
+    bytes.extend_from_slice(&[0xFF, 0xFE]);
+    for unit in script.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    std::fs::write(&ps_file, bytes).map_err(|e| format!("写入脚本文件失败: {e}"))?;
+
+    let effective_path = effective_path_string();
+    let powershell = resolve_windows_powershell().ok_or("PowerShell is not available.")?;
+    let mut command = std::process::Command::new(powershell);
+    command
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(windows_shell_compatible_path(&ps_file))
+        .env("PATH", &effective_path)
+        .env("NoDefaultCurrentDirectoryInExePath", "1")
+        .current_dir(script_dir.path())
+        .creation_flags(CREATE_NO_WINDOW);
+    crate::services::claude_account::login::apply_global_proxy_env(&mut command);
+    apply_windows_system_proxy_env(&mut command);
+    apply_windows_curl_revocation_env(&mut command, script_dir.path(), &effective_path);
+    let output = tool_lifecycle_progress::run_with_progress(command, progress);
+
+    finish_lifecycle_output(&output.map_err(|e| format!("启动升级进程失败: {e}"))?)
+}
+
 #[cfg(target_os = "windows")]
 fn windows_lifecycle_command(bat_file: &Path, effective_path: &str) -> std::process::Command {
     let system_dir = PathBuf::from(
@@ -2302,8 +2373,8 @@ fn finish_lifecycle_output(output: &std::process::Output) -> Result<(), String> 
     if output.status.success() {
         return Ok(());
     }
-    let stderr = decode_command_output(&output.stderr);
-    let stdout = decode_command_output(&output.stdout);
+    let stderr = collapse_progress_updates(&decode_command_output(&output.stderr));
+    let stdout = collapse_progress_updates(&decode_command_output(&output.stdout));
     let cleaned_stderr = clean_powershell_clixml(&stderr);
     let stderr_text = cleaned_stderr.as_deref().unwrap_or(stderr.as_str()).trim();
     let stdout_text = stdout.trim();
@@ -2369,6 +2440,20 @@ fn last_lines(text: &str, n: usize) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.len().saturating_sub(n);
     lines[start..].join("\n")
+}
+
+/// curl `--progress-bar` 等原地刷新输出用 `\r` 覆盖同一行，但 `last_lines` 只按 `\n`
+/// 分行；失败时整段进度条会被当成一行塞进错误提示。这里把每行收敛到最后一次 `\r`
+/// 之后的内容（保留普通 `\r\n` 行尾语义），原始进度事件已在 `read_lines` 中按 `\r` 上报，
+/// 不受影响。
+fn collapse_progress_updates(text: &str) -> String {
+    text.split('\n')
+        .map(|line| {
+            let line = line.trim_end_matches('\r');
+            line.rsplit('\r').next().unwrap_or(line)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn version_probe_error(detail: &str) -> String {
@@ -3160,6 +3245,20 @@ pub async fn set_window_theme(window: tauri::Window, theme: String) -> Result<()
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dsh_install_command_allows_runtime_dependency_scripts() {
+        let command = super::tool_spec("dsh")
+            .npm_install_command()
+            .expect("dsh should have an npm install command");
+        assert!(command.contains("--engine-strict"), "{command}");
+        assert!(
+            command.contains(
+                "--allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs"
+            ),
+            "{command}"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     #[serial_test::serial]
@@ -4184,6 +4283,28 @@ mod tests {
             finish_lifecycle_output(&pre_marker_output).unwrap_err(),
             "native stderr before marker\nscript error"
         );
+    }
+
+    #[test]
+    fn finish_lifecycle_output_collapses_curl_progress_updates() {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
+        use std::process::Output;
+
+        let frames = (1..=5000)
+            .map(|i| format!("### {i}%"))
+            .collect::<Vec<_>>()
+            .join("\r");
+        let stderr = format!("{frames}\r\ncurl: (28) Operation timed out\n");
+        let output = Output {
+            status: std::process::ExitStatus::from_raw(1),
+            stdout: Vec::new(),
+            stderr: stderr.into_bytes(),
+        };
+        let err = finish_lifecycle_output(&output).unwrap_err();
+        assert_eq!(err, "### 5000%\ncurl: (28) Operation timed out");
     }
 
     #[test]

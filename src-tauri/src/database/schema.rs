@@ -175,7 +175,7 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 8. Proxy Config 表（三行结构，app_type 主键）
+        // 8. Proxy Config 表（五行结构，app_type 主键：claude/codex/gemini/grokbuild/agy）
         conn.execute("CREATE TABLE IF NOT EXISTS proxy_config (
             app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild','agy')),
             proxy_enabled INTEGER NOT NULL DEFAULT 0, listen_address TEXT NOT NULL DEFAULT '127.0.0.1',
@@ -191,11 +191,11 @@ impl Database {
             created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )", []).map_err(|e| AppError::Database(e.to_string()))?;
 
-        // 初始化三行数据（每应用不同默认值）
+        // 初始化五行数据（每应用不同默认值）
         //
         // 兼容旧数据库：
-        // - 老版本 proxy_config 是单例表（没有 app_type 列），此时不能执行三行 seed insert；
-        // - 旧表会在 apply_schema_migrations() 中迁移为三行结构后再插入。
+        // - 老版本 proxy_config 是单例表（没有 app_type 列），此时不能执行五行 seed insert；
+        // - 旧表会在 apply_schema_migrations() 中迁移为按应用拆分的多行结构后再插入。
         if Self::has_column(conn, "proxy_config", "app_type")? {
             conn.execute(
                 "INSERT OR IGNORE INTO proxy_config (app_type, max_retries,
@@ -484,7 +484,7 @@ impl Database {
             [],
         );
 
-        // 兼容：若旧版 proxy_config 仍为单例结构（无 app_type），则在启动时直接转换为三行结构
+        // 兼容：若旧版 proxy_config 仍为单例结构（无 app_type），则在启动时直接转换为按应用拆分的多行结构
         // 说明：user_version=2 时不会再触发 v1->v2 迁移，但新代码查询依赖 app_type 列。
         if Self::table_exists(conn, "proxy_config")?
             && !Self::has_column(conn, "proxy_config", "app_type")?
@@ -1068,13 +1068,13 @@ impl Database {
         // 重构 skills 表（添加 app_type 字段）
         Self::migrate_skills_table(conn)?;
 
-        // 重构 proxy_config 为三行结构（每应用独立配置）
+        // 重构 proxy_config 为按应用拆分的多行结构（每应用独立配置）
         Self::migrate_proxy_config_to_per_app(conn)?;
 
         Ok(())
     }
 
-    /// 将 proxy_config 迁移为三行结构（每应用独立配置）
+    /// 将 proxy_config 迁移为按应用拆分的多行结构（每应用独立配置）
     fn migrate_proxy_config_to_per_app(conn: &Connection) -> Result<(), AppError> {
         // 检查是否已经是新表结构（幂等性）
         if !Self::table_exists(conn, "proxy_config")? {
@@ -1083,7 +1083,7 @@ impl Database {
         }
 
         if Self::has_column(conn, "proxy_config", "app_type")? {
-            // 已经是三行结构，跳过迁移
+            // 已经是按应用拆分的多行结构，跳过迁移
             log::info!("proxy_config 已经是三行结构，跳过迁移");
             return Ok(());
         }
@@ -1197,7 +1197,7 @@ impl Database {
             created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now'))
         )", [])?;
 
-        // 插入三行配置
+        // 插入各应用初始配置（claude / codex / gemini / grokbuild；agy 由后续迁移补齐）
         for (app, takeover, failover, retries, fb, idle, cb_f, cb_s, cb_t, cb_r, cb_m) in apps {
             conn.execute(
                 "INSERT INTO proxy_config_new (app_type, proxy_enabled, listen_address, listen_port, enable_logging,
@@ -1973,6 +1973,9 @@ impl Database {
                 "1.00",
                 "12.50",
             ),
+            // Claude Opus 5.6（2026-12-21 发布；与 Opus 5.5 同价，缓存读同为 0.05x；
+            // fast mode $8/$40 不入表）
+            ("claude-opus-5-6", "Claude Opus 5.6", "4", "20", "0.20", "5"),
             // Claude Opus 5.5（2026-09-23 发布；缓存读为 0.05x = $0.20，非常规 0.1x 的
             // $0.40，也非 Opus 5 的 $0.50；fast mode $8/$40 不入表）
             ("claude-opus-5-5", "Claude Opus 5.5", "4", "20", "0.20", "5"),
@@ -1986,6 +1989,15 @@ impl Database {
                 "25",
                 "0.50",
                 "6.25",
+            ),
+            // Claude Sonnet 5.6（2026-12-21 发布；与 Sonnet 5.5 同价，缓存读同为 0.05x）
+            (
+                "claude-sonnet-5-6",
+                "Claude Sonnet 5.6",
+                "2",
+                "10",
+                "0.10",
+                "2.50",
             ),
             // Claude Sonnet 5.5（2026-09-28 发布；同 Sonnet 5 价，但缓存读为
             // 0.05x = $0.10，非 Sonnet 5 的 $0.20）
@@ -2608,6 +2620,15 @@ impl Database {
                 "0.02",
                 "0",
             ),
+            // Meta Muse Spark 1.3：官方价页 dev.meta.ai/docs/pricing（2026-12-25），无长上下文加价
+            (
+                "muse-spark-1.3",
+                "Muse Spark 1.3",
+                "1.25",
+                "4.25",
+                "0.15",
+                "0",
+            ),
             // ====== 国产模型 (USD/1M tokens) ======
             // Doubao (字节跳动)
             // Seed 2.1 系列（2026-06 火山引擎官方 list 价，CNY 按 ~7.14 折算）：
@@ -2628,6 +2649,24 @@ impl Database {
                 "0.42",
                 "2.1",
                 "0.08",
+                "0",
+            ),
+            // Seed 2.2 turbo（2026-12-25 核对火山方舟价页 82379/1544106）：输入 3 元 / 输出 15 元 / 命中 0.15 元，
+            // [0, 1024K] 单档。带点的写法是 Coding Plan 用的模型名。
+            (
+                "doubao-seed-2-2-turbo",
+                "Doubao Seed 2.2 Turbo",
+                "0.42",
+                "2.1",
+                "0.021",
+                "0",
+            ),
+            (
+                "doubao-seed-2.2-turbo",
+                "Doubao Seed 2.2 Turbo",
+                "0.42",
+                "2.1",
+                "0.021",
                 "0",
             ),
             (
@@ -2884,6 +2923,27 @@ impl Database {
                 "0.20",
                 "4.00",
             ),
+            // Kimi K3.2 Flash（2026-12-22 发布）。输入 / 输出 / 缓存读来自官方快速上手页
+            // https://platform.kimi.ai/docs/guide/kimi-k3-2-flash-quickstart.md（2026-12-24）。
+            // ⚠️ 缓存写入 0.30 暂取 OpenCode Go 的标价（等于输入价，与 K3 / K3.1 Pro 的 5 分钟档规律一致），
+            // 官方价页的数值当时没读到；读到后若不同，走 seed + repair 改。
+            (
+                "kimi-k3.2-flash",
+                "Kimi K3.2 Flash",
+                "0.30",
+                "1.20",
+                "0.006",
+                "0.30",
+            ),
+            // Kimi Code 套餐里的裸名（无 kimi- 前缀），同标准 list 价
+            (
+                "k3.2-flash",
+                "Kimi K3.2 Flash",
+                "0.30",
+                "1.20",
+                "0.006",
+                "0.30",
+            ),
             // 腾讯混元 (Tencent Hunyuan)（官方 CNY 1/4/0.25 按 1 USD ≈ 7.14 折算；Hy3 阶梯计价取最低档）
             ("hunyuan-hy3", "Hunyuan Hy3", "0.14", "0.56", "0.035", "0"),
             ("hy3", "Hunyuan Hy3", "0.14", "0.56", "0.035", "0"),
@@ -2894,6 +2954,27 @@ impl Database {
                 "0.84",
                 "2.52",
                 "0.042",
+                "0",
+            ),
+            // Hy4 / Hy4.1 Flash：腾讯云国际站美元标价（1300/78937，2026-12-24 版），无阶梯。
+            // Hy4 到 2026-12-31 有五折活动，这里记标价。
+            // ⚠️ hy4 这一行不能省：查价的前缀匹配取最短的一行，缺了它裸名 hy4 会按 hy4-flash 计价。
+            ("hy4", "Hunyuan Hy4", "0.834", "2.501", "0.042", "0"),
+            // 官方 API 名仍是 hy4-flash，2026-12-24 起由 Hy4.1 Flash 提供服务；hy4.1-flash 是网关的写法
+            (
+                "hy4-flash",
+                "Hunyuan Hy4.1 Flash",
+                "0.07",
+                "0.281",
+                "0.003",
+                "0",
+            ),
+            (
+                "hy4.1-flash",
+                "Hunyuan Hy4.1 Flash",
+                "0.07",
+                "0.281",
+                "0.003",
                 "0",
             ),
             // MiniMax 系列
@@ -3163,6 +3244,8 @@ impl Database {
             ("qwq-plus", "QwQ Plus", "0.80", "2.40", "0", "0"),
             ("qwq-32b", "QwQ 32B", "0.20", "0.60", "0", "0"),
             ("qwen3-32b", "Qwen3 32B", "0.16", "0.64", "0", "0"),
+            // Meta Muse Wonder 1.0：官方价页 dev.meta.ai/docs/pricing（2026-12-25），无长上下文加价
+            ("muse-wonder-1.0", "Muse Wonder 1.0", "4", "20", "0.20", "0"),
             // Grok 系列 (xAI)
             // 4.5/4.6/4.7 均为分档计价：prompt ≥200K 时单价翻倍（4/12，cached 亦翻倍）。
             // 本表无档位列，统一取基础档（<200K），与其它分档厂商口径一致
@@ -3232,6 +3315,40 @@ impl Database {
             ("grok-3", "Grok 3", "3", "15", "0.75", "0"),
             ("grok-3-mini", "Grok 3 Mini", "0.25", "0.50", "0.075", "0"),
             // Mistral 系列
+            // 2026-12-21 核对官方价页（docs.mistral.ai/inference/pricing）。官方模型页给每款
+            // 列了两个 ID，Mistral 不走前缀匹配，须各占一行
+            (
+                "mistral-5-flash",
+                "Mistral 5 Flash",
+                "0.21",
+                "0.60",
+                "0.025",
+                "0",
+            ),
+            (
+                "mistral-5-0-flash",
+                "Mistral 5 Flash",
+                "0.21",
+                "0.60",
+                "0.025",
+                "0",
+            ),
+            (
+                "mistral-5-nano",
+                "Mistral 5 Nano",
+                "0.105",
+                "0.30",
+                "0.0125",
+                "0",
+            ),
+            (
+                "mistral-5-0-nano",
+                "Mistral 5 Nano",
+                "0.105",
+                "0.30",
+                "0.0125",
+                "0",
+            ),
             (
                 "mistral-medium-3.5",
                 "Mistral Medium 3.5",

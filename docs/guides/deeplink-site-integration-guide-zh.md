@@ -91,10 +91,10 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 |-------|------|---------|--------------------|-------------------|
 | `claude` | Claude Code | `anthropic` | 四种都可以 | `{"env": {...}}`，`env` 里的变量全部保留 |
 | `claude-desktop` | Claude Desktop | `anthropic` | 四种都可以 | 同 Claude Code |
-| `codex` | Codex | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic` | 整份或部分 `config.toml`，见下文 |
+| `codex` | Codex | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic`、`gemini_native` | 整份或部分 `config.toml`，见下文 |
 | `gemini` | Gemini CLI | `gemini_native` | 只有 `gemini_native` | `GEMINI_API_KEY`、`GOOGLE_GEMINI_BASE_URL`、`GEMINI_MODEL` 三个键，其他忽略 |
 | `agy` | Antigravity CLI | `gemini_native` | `gemini_native`、`openai_chat`（必须带地址） | 扁平 Gemini 环境键或 `{env, config:{model:{name}}}`；URL 参数优先，模型优先取 `config.model.name`；另收 `gateway` 里的模型表（见下面「Antigravity：附带模型表和思考等级」）；其他原生选项忽略 |
-| `grokbuild` | Grok Build | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic` | 一张 `[model."<名称>"]` 表，见下文 |
+| `grokbuild` | Grok Build | `openai_responses` | `openai_responses`、`openai_chat`、`anthropic`、`gemini_native` | 一张 `[model."<名称>"]` 表，见下文 |
 | `opencode` | OpenCode | `openai_chat` | 四种都可以 | 只取地址和 Key |
 | `openclaw` | OpenClaw | `openai_chat` | 四种都可以 | 只取地址和 Key |
 | `hermes` | Hermes | `openai_chat` | `openai_chat`、`openai_responses`、`anthropic` | 只取地址和 Key |
@@ -110,11 +110,11 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 `apiFormat` 在不同应用里落到不同的地方：
 
 - **Claude Code、Codex、Grok Build**：这三个客户端只会说自己的原生格式（Claude Code 是 Anthropic，另两个是 Responses）。写了非原生格式，导入的卡片会带「需要路由」标记，用户切过去时要开启本地路由，由 CC Switch 转换请求格式。
-- **Claude Desktop**：Desktop 只认 `claude-sonnet-*`、`claude-opus-*`、`claude-haiku-*`、`claude-fable-*` 这类模型名。Anthropic 格式且模型全是这类名字（或没写模型）时导成直连卡，写了的模型都进 Desktop 的模型菜单；有别的模型名或写了非 Anthropic 格式时导成模型映射卡，经本地路由转发，Sonnet、Opus、Haiku、Fable 四档分别取 `sonnetModel`、`opusModel`、`haikuModel`、`fableModel`，没写的档用 `model`（没写 `model` 时用写了的第一个档位模型）。
+- **Claude Desktop**：Desktop 只认 `claude-sonnet-*`、`claude-opus-*`、`claude-haiku-*`、`claude-fable-*` 这类模型名。Anthropic 格式且模型全是这类名字（或没写模型）时导成直连卡，写了的模型都进 Desktop 的模型菜单；有别的模型名或写了非 Anthropic 格式时导成模型映射卡，经本地路由转发，Sonnet、Opus、Haiku、Fable 四档分别取 `sonnetModel`、`opusModel`、`haikuModel`、`fableModel`，没写的档用 `model`（没写 `model` 时用写了的第一个档位模型）。写了非 Anthropic 格式时至少要写一个模型，否则导入失败。
 - **OpenCode、OpenClaw、Hermes、Pi**：这些客户端自己支持多种格式，CC Switch 把 `apiFormat` 换算成它们配置里的协议字段（OpenCode 的 `npm`、OpenClaw / Pi 的 `api`、Hermes 的 `api_mode`），客户端直接用这种格式请求你的接口，不经过本地路由。MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、ZCode 也是这样；WorkBuddy 的自定义模型只走 Chat Completions。
 - **Antigravity CLI**：`apiFormat` 决定 Enterprise Gateway 的协议，`gemini_native` 是 Gemini 原生接口，`openai_chat` 是 Chat Completions，agy 直接用这种格式请求你的接口。`model` 写进网关的模型表，是 agy 的默认模型；写 Gemini 4 的型号时，思考等级会自动填好。地址带不带 `/v1`、`/v1beta` 都行，CC Switch 写入时会去掉。
 
-地址按所选格式的惯例写：Anthropic 格式在 Claude Code 里不带 `/v1`（如 `https://api.example.com`），OpenAI 两种格式一般带 `/v1`。OpenCode、OpenClaw、Hermes、Pi 的地址是各自 SDK 的 base URL，拼路径的方式不统一：同样是 Anthropic 格式，CC Switch 内置预设里 OpenCode 的地址带 `/v1`，Hermes 和 Pi 的不带。请为每个应用分别生成链接，地址以你在该应用里实测能通的写法为准。
+地址按所选格式的惯例写：Anthropic 格式在 Claude Code 里不带 `/v1`（如 `https://api.example.com`），OpenAI 两种格式一般带 `/v1`。OpenCode、OpenClaw、Hermes、Pi 的地址是各自 SDK 的 base URL，拼路径的方式不统一：同样是 Anthropic 格式，CC Switch 内置预设里 OpenCode 的地址带 `/v1`，Hermes 和 Pi 的不带。请为每个应用分别生成链接，地址以你在该应用里实测能通的写法为准。WorkBuddy 要写完整的 Chat Completions 地址（如 `https://api.example.com/v1/chat/completions`），CC Switch 不会补路径。
 
 ### 常用参数
 
@@ -124,7 +124,7 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 | `endpoint` | 接口地址。可以用英文逗号分隔多个，第一个是主地址，其余加进「端点候选」供用户测速切换 |
 | `apiKey` | API Key。URL 参数和 `config` 里都有时，以 URL 参数为准 |
 | `apiFormat` | 接口格式，见上表。不写用应用的默认格式 |
-| `model` | 默认模型。Claude Code 用原版 Claude 模型时留空；Codex 不写会用 `gpt-5-codex`，Grok Build 不写会用 `grok-4.5`；Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、WorkBuddy、ZCode 必填 |
+| `model` | 默认模型。Claude Code 用原版 Claude 模型时留空；Codex 不写会用 `gpt-5-codex`，Grok Build 不写会用 `grok-4.7`；Pi、MiniMax Code、Kimi Code、DeepSeek Harness、Oh My Pi、GitHub Copilot CLI、WorkBuddy、ZCode 必填 |
 | `haikuModel` / `sonnetModel` / `opusModel` / `fableModel` | 仅 Claude Code、Claude Desktop：四档模型别名对应的真实模型名，非原生模型才需要（`fableModel` v4.0.52 起，旧版本会忽略它） |
 | `homepage` | 官网。不写时从地址推断（去掉 `api.` 前缀） |
 | `icon` | CC Switch 内置图标的名字，只能是小写字母、数字和 `. _ -`，其他写法会被丢掉；不认识的名字显示名称首字母。你的品牌没有内置图标时不用写 |
@@ -193,7 +193,7 @@ CC Switch 内置图标里没有你的品牌时，用 `iconUrl` 给一个图片�
 CC Switch 不会把整份文件照搬进用户的 `~/.codex/config.toml`，只收属于这个供应商的部分：
 
 - **选中的那张 `[model_providers.<id>]` 表**：`model_provider` 指向的那张；没写 `model_provider` 时文件里只能有一张。表里收这些键：`name`、`base_url`、`wire_api`、`requires_openai_auth`、`experimental_bearer_token`、`model_catalog_url`、`capabilities`、`query_params`、`http_headers`、`request_max_retries`、`stream_max_retries`、`stream_idle_timeout_ms`、`websocket_connect_timeout_ms`、`supports_websockets`、`supports_standalone_web_search`。
-- **顶层的模型相关字段**：`model`、`review_model`、`model_reasoning_effort`、`plan_mode_reasoning_effort`、`disable_response_storage`、`web_search`、`model_context_window`、`model_auto_compact_token_limit`、`model_supports_reasoning_summaries`、`model_verbosity`，以及 `[agents]` 的子代理模型、`[memories]` 的记忆模型。
+- **顶层的模型相关字段**：`model`、`review_model`、`model_reasoning_effort`、`plan_mode_reasoning_effort`、`web_search`、`model_context_window`、`model_auto_compact_token_limit`、`model_supports_reasoning_summaries`、`model_verbosity`，以及 `[agents]` 的子代理模型、`[memories]` 的记忆模型。
 
 其他的一律不收：`[features]`、`[tools]`、MCP、sandbox、`notify`、其他供应商表等，这些是用户自己的全局设置。
 
@@ -466,6 +466,7 @@ Sub2API 自带给 CC Switch 用的 `GET /v1/usage` 接口，用 API Key 认证�
 - `config` 是 Base64 的 `{"mcpServers": {"<ID>": {...}}}`，一条链接可以带多个服务器。
 - 用户已经有同 ID 的服务器时，只会给它勾上新的应用，配置内容不会被链接覆盖。想更新配置请换一个 ID。
 - 导入即写入客户端配置文件。`enabled` 参数目前不起作用。
+- 会读取本机凭据、环境变量或执行命令取请求头的字段（如 `bearer_token_env_var`、`env_http_headers`、`env_vars`、`headersHelper`、`authProviderType`）会让这个服务器导入失败；地址和请求头里也不能引用环境变量（`${VAR}`、`$VAR`、`%VAR%`）。
 
 **提示词**（`resource=prompt`）
 

@@ -3700,6 +3700,323 @@ async fn set_member(state: &AppState, id: &str, enabled: bool) -> Vec<StackMembe
 
 #[tokio::test]
 #[serial]
+async fn stack_role_bindings_follow_selected_members_and_fall_back_safely() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(AppType::Claude, &stack_rows(), "a").await;
+    enter(&state, &AppType::Claude, true).await.expect("enter");
+    set_member(&state, "kimi", true).await;
+    set_member(&state, "zhipu", true).await;
+
+    let selected = StackRoleBindings {
+        haiku: Some(state::StackRoleTarget {
+            provider_id: "zhipu".into(),
+            model_id: "ccs-claude-zhipu--glm-5.2[1m]".into(),
+        }),
+        opus: Some(state::StackRoleTarget {
+            provider_id: "kimi".into(),
+            model_id: "ccs-claude-kimi--kimi-k3".into(),
+        }),
+        ..Default::default()
+    };
+    set_stack_role_bindings(&state, &AppType::Claude, selected.clone())
+        .await
+        .expect("save role bindings");
+    let env = settings()["env"].clone();
+    // haiku 档也带 1M 标记：Stack id 不是 claude- 开头，不带标记会按 200K 算。
+    assert_eq!(
+        env["ANTHROPIC_DEFAULT_HAIKU_MODEL"],
+        "ccs-claude-zhipu--glm-5.2[1m]"
+    );
+    assert_eq!(env["ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME"], "glm-5.2");
+    assert_eq!(
+        env["ANTHROPIC_DEFAULT_OPUS_MODEL"],
+        "ccs-claude-kimi--kimi-k3"
+    );
+    assert_eq!(
+        env["ANTHROPIC_DEFAULT_SONNET_MODEL"],
+        "ccs-claude-a--claude-sonnet-4-6"
+    );
+    assert_eq!(
+        env["ANTHROPIC_DEFAULT_FABLE_MODEL"],
+        "ccs-claude-a--claude-sonnet-4-6"
+    );
+    assert_eq!(
+        stack_views(&state, &AppType::Claude).unwrap().role_bindings,
+        Some(selected)
+    );
+
+    set_member(&state, "kimi", false).await;
+    let view = stack_views(&state, &AppType::Claude).unwrap();
+    assert_eq!(view.role_invalid, vec!["opus"]);
+    assert_eq!(
+        settings()["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"],
+        "ccs-claude-a--claude-sonnet-4-6"
+    );
+    assert_eq!(
+        settings()["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL"],
+        "ccs-claude-zhipu--glm-5.2[1m]"
+    );
+    set_member(&state, "kimi", true).await;
+    assert!(stack_views(&state, &AppType::Claude)
+        .unwrap()
+        .role_invalid
+        .is_empty());
+    assert_eq!(
+        settings()["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"],
+        "ccs-claude-kimi--kimi-k3"
+    );
+
+    // 更换默认供应商只影响未绑定的档位，显式绑定保持目标。
+    ProviderService::switch(&state, AppType::Claude, "zhipu").expect("switch default");
+    assert_eq!(
+        settings()["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"],
+        "ccs-claude-kimi--kimi-k3"
+    );
+    assert_eq!(
+        settings()["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"],
+        "ccs-claude-zhipu--glm-5.2[1m]"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn unbound_tiers_use_the_defaults_mapping_even_outside_its_list() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let mut z = claude(
+        "z",
+        "https://z.example",
+        json!({
+            "ANTHROPIC_MODEL": "big[1m]",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": "big[1m]",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": "small",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME": "Small",
+            "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "128000"
+        }),
+    );
+    z.meta.get_or_insert_with(Default::default).stack_models =
+        serde_json::from_value(json!([{ "model": "big", "oneM": true }])).unwrap();
+    let [a, kimi, _] = stack_rows();
+    let state = state_with(AppType::Claude, &[z, a, kimi], "z").await;
+    enter(&state, &AppType::Claude, true).await.expect("enter");
+    let env = |key: &str| settings()["env"][key].clone();
+
+    assert_eq!(picker(), Some(vec!["ccs-claude-z--big[1m]".to_string()]));
+    assert_eq!(env("ANTHROPIC_DEFAULT_HAIKU_MODEL"), "ccs-claude-z--small");
+    assert_eq!(env("ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME"), "Small");
+    assert_eq!(env("ANTHROPIC_DEFAULT_OPUS_MODEL"), "ccs-claude-z--big[1m]");
+    // 「聚合设置」里显示的默认模型就是实际写进去的。
+    assert_eq!(
+        serde_json::to_value(stack_views(&state, &AppType::Claude).unwrap().role_defaults).unwrap(),
+        json!({ "haiku": "Small", "sonnet": "big", "opus": "big", "fable": "big" })
+    );
+    // 列表里只有 1M 模型，窗口也要按没列出来的 haiku 写。
+    assert_eq!(env(CLAUDE_MAX_CONTEXT_ENV), "128000");
+    let resolved = stack::resolve(
+        &state.db,
+        &DeviceStore::for_device(),
+        &AppType::Claude,
+        "ccs-claude-z--small",
+    )
+    .unwrap();
+    let stack::Resolved::Hit(target) = resolved else {
+        panic!("expected a hit, got {resolved:?}");
+    };
+    assert_eq!(
+        (target.provider.id.as_str(), target.upstream_model.as_str()),
+        ("z", "small")
+    );
+
+    // 绑定优先；绑定失效时回到这一档的映射，不是列表的第一个。
+    set_member(&state, "kimi", true).await;
+    let bound = StackRoleBindings {
+        haiku: Some(state::StackRoleTarget {
+            provider_id: "kimi".into(),
+            model_id: "ccs-claude-kimi--kimi-k3".into(),
+        }),
+        ..Default::default()
+    };
+    set_stack_role_bindings(&state, &AppType::Claude, bound)
+        .await
+        .expect("bind haiku");
+    assert_eq!(
+        env("ANTHROPIC_DEFAULT_HAIKU_MODEL"),
+        "ccs-claude-kimi--kimi-k3"
+    );
+    set_member(&state, "kimi", false).await;
+    assert_eq!(env("ANTHROPIC_DEFAULT_HAIKU_MODEL"), "ccs-claude-z--small");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_renamed_model_keeps_its_invalid_binding_while_other_roles_can_change() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(AppType::Claude, &stack_rows(), "a").await;
+    enter(&state, &AppType::Claude, true).await.expect("enter");
+    set_member(&state, "kimi", true).await;
+    let old_target = state::StackRoleTarget {
+        provider_id: "kimi".into(),
+        model_id: "ccs-claude-kimi--kimi-k3".into(),
+    };
+    set_stack_role_bindings(
+        &state,
+        &AppType::Claude,
+        StackRoleBindings {
+            opus: Some(old_target.clone()),
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("bind opus");
+
+    let mut kimi = state
+        .db
+        .get_provider_by_id("kimi", &AppType::Claude)
+        .unwrap()
+        .unwrap();
+    kimi.settings_config["env"]["ANTHROPIC_MODEL"] = json!("kimi-k4");
+    ProviderService::update(&state, AppType::Claude, None, kimi).expect("rename kimi model");
+    assert_eq!(
+        stack_views(&state, &AppType::Claude).unwrap().role_invalid,
+        vec!["opus"]
+    );
+    assert_eq!(
+        settings()["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"],
+        "ccs-claude-a--claude-sonnet-4-6"
+    );
+
+    let next = StackRoleBindings {
+        opus: Some(old_target),
+        sonnet: Some(state::StackRoleTarget {
+            provider_id: "kimi".into(),
+            model_id: "ccs-claude-kimi--kimi-k4".into(),
+        }),
+        ..Default::default()
+    };
+    set_stack_role_bindings(&state, &AppType::Claude, next.clone())
+        .await
+        .expect("bind sonnet");
+    assert_eq!(
+        stack_views(&state, &AppType::Claude).unwrap().role_bindings,
+        Some(next)
+    );
+    assert_eq!(
+        settings()["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"],
+        "ccs-claude-kimi--kimi-k4"
+    );
+    assert_eq!(
+        stack_views(&state, &AppType::Claude).unwrap().role_invalid,
+        vec!["opus"]
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn toggling_one_m_on_a_bound_model_keeps_the_binding() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(AppType::Claude, &stack_rows(), "a").await;
+    enter(&state, &AppType::Claude, true).await.expect("enter");
+    set_member(&state, "kimi", true).await;
+    let bound = StackRoleBindings {
+        opus: Some(state::StackRoleTarget {
+            provider_id: "kimi".into(),
+            model_id: "ccs-claude-kimi--kimi-k3".into(),
+        }),
+        ..Default::default()
+    };
+    set_stack_role_bindings(&state, &AppType::Claude, bound)
+        .await
+        .expect("bind opus");
+
+    for (model, id) in [
+        ("kimi-k3[1M]", "ccs-claude-kimi--kimi-k3[1m]"),
+        ("kimi-k3", "ccs-claude-kimi--kimi-k3"),
+    ] {
+        let mut kimi = state
+            .db
+            .get_provider_by_id("kimi", &AppType::Claude)
+            .unwrap()
+            .unwrap();
+        // 保存时主模型会补进各档，取消 1M 要一起改
+        for key in [
+            "ANTHROPIC_MODEL",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL",
+        ] {
+            kimi.settings_config["env"][key] = json!(model);
+        }
+        ProviderService::update(&state, AppType::Claude, None, kimi).expect("toggle 1M");
+        assert_eq!(settings()["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"], id);
+        let view = stack_views(&state, &AppType::Claude).unwrap();
+        assert!(view.role_invalid.is_empty());
+        assert_eq!(view.role_bindings.unwrap().opus.unwrap().model_id, id);
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn stack_role_bindings_reject_unpublished_models_and_apply_only_in_stack_mode() {
+    let _home = Home::new();
+    seed_settings(USER_SETTINGS);
+    let state = state_with(AppType::Claude, &stack_rows(), "a").await;
+    let invalid = StackRoleBindings {
+        opus: Some(state::StackRoleTarget {
+            provider_id: "kimi".into(),
+            model_id: "ccs-claude-kimi--kimi-k3".into(),
+        }),
+        ..Default::default()
+    };
+    assert!(
+        !set_stack_role_bindings(&state, &AppType::Claude, invalid.clone())
+            .await
+            .unwrap_err()
+            .partial
+    );
+    assert!(stack_state().role_bindings.is_empty());
+
+    set_member(&state, "kimi", true).await;
+    set_stack_role_bindings(&state, &AppType::Claude, invalid.clone())
+        .await
+        .expect("save before entering stack");
+    assert_eq!(stack_state().role_bindings, invalid);
+    enter(&state, &AppType::Claude, false)
+        .await
+        .expect("route mode");
+    assert_eq!(
+        settings()["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"],
+        "claude-opus-5"
+    );
+    enter(&state, &AppType::Claude, true)
+        .await
+        .expect("stack mode");
+    assert_eq!(
+        settings()["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"],
+        "ccs-claude-kimi--kimi-k3"
+    );
+    let mapped = settings()["env"].clone();
+    let mismatched = StackRoleBindings {
+        opus: Some(state::StackRoleTarget {
+            provider_id: "a".into(),
+            model_id: "ccs-claude-kimi--kimi-k3".into(),
+        }),
+        ..Default::default()
+    };
+    assert!(
+        !set_stack_role_bindings(&state, &AppType::Claude, mismatched)
+            .await
+            .unwrap_err()
+            .partial
+    );
+    assert_eq!(settings()["env"], mapped);
+    assert_eq!(stack_state().role_bindings, invalid);
+}
+
+#[tokio::test]
+#[serial]
 async fn stack_models_join_the_claude_contract_and_leave_with_it() {
     let _home = Home::new();
     seed_settings(USER_SETTINGS);
@@ -3708,7 +4025,7 @@ async fn stack_models_join_the_claude_contract_and_leave_with_it() {
     let only_default_bytes = settled_bytes();
     let only_default_contract = mode(&AppType::Claude).contract.unwrap();
 
-    // 进入 Stack 模式时默认那家（a）已经在名单里，照常发布；四档都指向它的第一个模型。
+    // 进入 Stack 模式时默认那家（a）已经在名单里，照常发布；它没分档配模型，四档都指向第一个。
     assert_eq!(stack_state().members, vec!["a"]);
     assert_eq!(
         picker(),
@@ -4854,8 +5171,8 @@ async fn the_first_model_of_the_defaults_list_leads_the_aliases() {
     let state = state_with(AppType::Claude, &stack_rows(), "a").await;
     enter(&state, &AppType::Claude, true).await.expect("enter");
     let mapped_contract = mode(&AppType::Claude).contract.unwrap();
-    let sonnet = || settings()["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"].clone();
-    assert_eq!(sonnet(), "ccs-claude-a--claude-sonnet-4-6");
+    let tier = |role: &str| settings()["env"][format!("ANTHROPIC_DEFAULT_{role}_MODEL")].clone();
+    assert_eq!(tier("OPUS"), "ccs-claude-a--claude-sonnet-4-6");
 
     // 配了列表：整张照常发布，第一个占四档。
     let mut a = state
@@ -4874,7 +5191,8 @@ async fn the_first_model_of_the_defaults_list_leads_the_aliases() {
         views[0].model_ids,
         vec!["ccs-claude-a--a-vision", "ccs-claude-a--claude-sonnet-4-6"]
     );
-    assert_eq!(sonnet(), "ccs-claude-a--a-vision");
+    assert_eq!(tier("OPUS"), "ccs-claude-a--a-vision");
+    assert_eq!(tier("SONNET"), "ccs-claude-a--a-vision");
     assert_eq!(
         settings()["env"]["ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME"],
         "A Vision"
@@ -4889,14 +5207,14 @@ async fn the_first_model_of_the_defaults_list_leads_the_aliases() {
         .unwrap()
         .reverse();
     ProviderService::update(&state, AppType::Claude, None, a.clone()).expect("reorder a");
-    assert_eq!(sonnet(), "ccs-claude-a--claude-sonnet-4-6");
+    assert_eq!(tier("OPUS"), "ccs-claude-a--claude-sonnet-4-6");
 
     // 用户清空了列表：什么都不发布，四档回到路由契约的写法。
     a.meta.as_mut().unwrap().stack_models = Some(Vec::new());
     ProviderService::update(&state, AppType::Claude, None, a.clone()).expect("clear a");
     let views = stack_views(&state, &AppType::Claude).unwrap().members;
     assert!(views[0].model_ids.is_empty());
-    assert!(!sonnet().as_str().unwrap().starts_with("ccs-claude-"));
+    assert!(!tier("OPUS").as_str().unwrap().starts_with("ccs-claude-"));
 
     // 没配列表：回到按映射发布，第一个是 `ANTHROPIC_MODEL`。
     a.meta.as_mut().unwrap().stack_models = None;
@@ -7166,4 +7484,199 @@ async fn codex_proxy_catalog_follows_an_upgraded_codex() {
     recheck_codex(&state).await;
     assert!(mirrors_official());
     assert!(mode(&AppType::Codex).attached);
+}
+
+#[tokio::test]
+#[serial]
+async fn codex_official_editor_keeps_transport_preference_after_switching_and_routing() {
+    for supports_websockets in [false, true] {
+        let _home = Home::new();
+        crate::settings::update_settings(crate::settings::AppSettings {
+            preserve_codex_official_auth_on_switch: true,
+            unify_codex_session_history: true,
+            ..Default::default()
+        })
+        .unwrap();
+        seed_codex(
+            &CODEX_USER_LIVE.replace(
+                "approval_policy = \"on-request\"",
+                "approval_policy = \"never\"\nsandbox_mode = \"danger-full-access\"",
+            ),
+            Some(&chatgpt_login("acct")),
+        );
+        let mut official = codex_official();
+        let relay = codex_row("relay", "https://relay.example/v1", "");
+        let state = state_with(AppType::Codex, &[official.clone(), relay], &official.id).await;
+        ProviderService::switch(&state, AppType::Codex, &official.id).unwrap();
+
+        let view = ProviderService::editor_view(
+            &state,
+            AppType::Codex,
+            &official.settings_config,
+            Some("official"),
+        )
+        .unwrap();
+        let mut edited: toml_edit::DocumentMut =
+            view.settings["config"].as_str().unwrap().parse().unwrap();
+        edited["model_providers"]["custom"]["supports_websockets"] =
+            toml_edit::value(supports_websockets);
+        official.settings_config = view.settings.clone();
+        official.settings_config["config"] = json!(edited.to_string());
+        ProviderService::update_from_editor(
+            &state,
+            AppType::Codex,
+            None,
+            official.clone(),
+            Some(crate::services::provider::EditorSave {
+                base: view.settings,
+                draft: None,
+                on_conflict: Default::default(),
+            }),
+        )
+        .unwrap();
+
+        let assert_preference = || {
+            let doc = codex_doc();
+            assert_eq!(
+                doc["model_providers"]["custom"]["supports_websockets"].as_bool(),
+                Some(supports_websockets)
+            );
+            assert_eq!(doc["approval_policy"].as_str(), Some("never"));
+            assert_eq!(doc["sandbox_mode"].as_str(), Some("danger-full-access"));
+            assert!(doc["mcp_servers"].get("fs").is_some());
+            assert_eq!(
+                doc["projects"]["/work"]["trust_level"].as_str(),
+                Some("trusted")
+            );
+        };
+        assert_preference();
+        official = state
+            .db
+            .get_provider_by_id(&official.id, &AppType::Codex)
+            .unwrap()
+            .unwrap();
+        let reopened = ProviderService::editor_view(
+            &state,
+            AppType::Codex,
+            &official.settings_config,
+            Some("official"),
+        )
+        .unwrap();
+        let shown: toml::Table =
+            toml::from_str(reopened.settings["config"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            shown["model_providers"]["custom"]["supports_websockets"].as_bool(),
+            Some(supports_websockets)
+        );
+
+        ProviderService::switch(&state, AppType::Codex, "relay").unwrap();
+        ProviderService::switch(&state, AppType::Codex, &official.id).unwrap();
+        assert_preference();
+        enter(&state, &AppType::Codex, false).await.unwrap();
+        assert_eq!(
+            codex_doc()["model_providers"]["custom"]["supports_websockets"].as_bool(),
+            Some(false),
+            "the local proxy still uses HTTP regardless of the direct preference"
+        );
+        exit(&state, &AppType::Codex).await.unwrap();
+        assert_preference();
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn codex_permission_policies_survive_switch_save_restart_and_recovery() {
+    for (sandbox, approval) in [
+        ("danger-full-access", "never"),
+        ("workspace-write", "on-request"),
+        ("read-only", "never"),
+    ] {
+        let _home = Home::new();
+        set_preservation(true);
+        let live = format!(
+            "sandbox_mode = \"{sandbox}\"\napprovals_reviewer = \"user\"\n{}\n\
+             [sandbox_workspace_write]\nnetwork_access = true\n\
+             [permissions.work.network]\nenabled = true\n\
+             [features]\nmemories = false\n\
+             [plugins.\"example@test\"]\nenabled = true\n\
+             [marketplaces.test]\nsource = \"local\"\n\
+             [desktop]\nmac-menu-bar-enabled = false\n\
+             [windows]\nsandbox = \"elevated\"\n",
+            CODEX_USER_LIVE.replace(
+                "approval_policy = \"on-request\"",
+                &format!("approval_policy = \"{approval}\"")
+            )
+        );
+        let live =
+            format!("{live}\n[projects.'C:\\Users\\Example\\工作台']\ntrust_level = \"trusted\"\n");
+        seed_codex(&live, None);
+        let before = codex_doc();
+        let check = |stage: &str| {
+            let after = codex_doc();
+            for key in [
+                "sandbox_mode",
+                "approval_policy",
+                "approvals_reviewer",
+                "sandbox_workspace_write",
+                "permissions",
+                "projects",
+                "mcp_servers",
+                "features",
+                "plugins",
+                "marketplaces",
+                "desktop",
+                "windows",
+            ] {
+                assert_eq!(after.get(key), before.get(key), "{sandbox}: {stage}: {key}");
+            }
+        };
+        let mut rows = codex_a_b();
+        for row in &mut rows {
+            row.settings_config["config"] = json!(format!(
+                "sandbox_mode = \"danger-full-access\"\napproval_policy = \"never\"\n{}",
+                row.settings_config["config"].as_str().unwrap()
+            ));
+        }
+        let state = state_with(AppType::Codex, &rows, "a").await;
+        ProviderService::switch(&state, AppType::Codex, "b").unwrap();
+        check("direct switch");
+        enter(&state, &AppType::Codex, false).await.unwrap();
+        check("enter routing");
+        detach_all(&state).await;
+        check("detach on exit");
+        startup(&state).await;
+        check("reattach on startup");
+        exit(&state, &AppType::Codex).await.unwrap();
+        check("leave routing");
+
+        let mut row = state
+            .db
+            .get_provider_by_id("b", &AppType::Codex)
+            .unwrap()
+            .unwrap();
+        let view = ProviderService::editor_view(&state, AppType::Codex, &row.settings_config, None)
+            .unwrap();
+        row.name = "renamed without changing configuration".into();
+        row.settings_config = view.settings.clone();
+        ProviderService::update_from_editor(
+            &state,
+            AppType::Codex,
+            None,
+            row,
+            Some(crate::services::provider::EditorSave {
+                base: view.settings,
+                draft: None,
+                on_conflict: Default::default(),
+            }),
+        )
+        .unwrap();
+        check("editor save");
+
+        failpoint::crash_at(Some("published:0"));
+        let interrupted = ProviderService::switch(&state, AppType::Codex, "a");
+        failpoint::crash_at(None);
+        assert!(interrupted.is_err());
+        crate::mode::operation::recover_on_startup(&state.db);
+        check("interrupted switch recovery");
+    }
 }

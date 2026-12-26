@@ -85,7 +85,7 @@ pub(crate) struct SyncCursor {
     /// 游标边界前尾部字节的指纹（仅 Claude 路径写入），用于识别文件被
     /// 外部重写；NULL 表示无指纹可校验。
     pub last_tail_fingerprint: Option<i64>,
-    /// Parser context or generation at the byte offset (DSH's unfinished steps,
+    /// Parser context or generation at the byte offset (DSH's unfinished steps and effort,
     /// Kimi's usage-parser generation, Pi's reasoning checkpoint). Committed with the cursor.
     pub parser_state: Option<String>,
     pub last_synced_at: i64,
@@ -1555,6 +1555,7 @@ fn refresh_session_log_entry_on_conn(
         ],
     )
     .map_err(|e| AppError::Database(format!("补全会话日志失败: {e}")))?;
+    Database::apply_session_peak_pricing(conn, request_id, &msg.model, None, None)?;
     Ok(SessionRowOutcome::Updated)
 }
 
@@ -1651,6 +1652,9 @@ fn upsert_session_log_entry_on_conn(
             ],
         )
         .map_err(|e| AppError::Database(format!("插入会话日志失败: {e}")))?;
+    if inserted_rows > 0 {
+        Database::apply_session_peak_pricing(conn, request_id, &msg.model, None, None)?;
+    }
 
     Ok(if inserted_rows > 0 {
         SessionRowOutcome::Inserted

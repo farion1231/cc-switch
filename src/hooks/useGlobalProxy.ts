@@ -73,7 +73,9 @@ export function useTestProxy() {
       }
     },
     onError: (error: Error) => {
-      toast.error(error.message);
+      toast.error(
+        t("settings.globalProxy.testFailed", { error: error.message }),
+      );
     },
   });
 }

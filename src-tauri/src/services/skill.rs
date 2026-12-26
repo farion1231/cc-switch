@@ -1,7 +1,7 @@
 //! Skills 服务层
 //!
 //! v3.10.0+ 统一管理架构：
-//! - SSOT（单一事实源）：`~/.cc-switch/skills/`
+//! - SSOT（单一事实源）：`~/.cc-switch/skills/` 或 Unified `~/.agents/skills/`（按存储位置设置决定）
 //! - 安装时下载到 SSOT，按需同步到各应用目录
 //! - 数据库存储安装记录和启用状态
 
@@ -332,7 +332,6 @@ enum PiSkillDeployment {
 struct SkillsShApiResponse {
     pub query: String,
     pub skills: Vec<SkillsShApiSkill>,
-    pub count: usize,
 }
 
 /// skills.sh API 原始技能条目
@@ -351,7 +350,6 @@ struct SkillsShApiSkill {
 #[serde(rename_all = "camelCase")]
 pub struct SkillsShSearchResult {
     pub skills: Vec<SkillsShDiscoverableSkill>,
-    pub total_count: usize,
     pub query: String,
 }
 
@@ -1362,6 +1360,96 @@ impl SkillService {
             preserved_pi_path: preserved_pi_path.map(|path| path.to_string_lossy().to_string()),
             pi_cleanup_incomplete,
         })
+    }
+
+    /// 主副本是否确定不在了。查不出来（没有权限、磁盘报错）不算缺失，
+    /// 目录名非法的旧记录也不算：它们走普通卸载。
+    fn main_copy_is_missing(ssot_dir: &Path, directory: &str) -> bool {
+        Self::require_valid_directory(directory)
+            .is_ok_and(|directory| matches!(ssot_dir.join(directory).try_exists(), Ok(false)))
+    }
+
+    /// 查「主副本在不在」用的 SSOT 目录。改过 CC Switch 配置目录又选了「稍后重启」时，
+    /// 路径已经指向新目录、数据库还开着旧目录里的那个，拿来对比会把正常的 Skill 全判成
+    /// 缺失：这时返回 None，重启后再查。
+    fn ssot_dir_matching_db(db: &Arc<Database>) -> Result<Option<PathBuf>> {
+        if crate::settings::get_skill_storage_location() == SkillStorageLocation::CcSwitch {
+            let conn = crate::database::lock_conn!(db.conn);
+            // 内存库（测试）的路径是空串
+            let db_dir = conn
+                .path()
+                .filter(|path| !path.is_empty())
+                .and_then(|path| Path::new(path).parent());
+            if db_dir.is_some_and(|dir| !Self::paths_alias(dir, &get_app_config_dir())) {
+                return Ok(None);
+            }
+        }
+        Self::get_ssot_dir().map(Some)
+    }
+
+    /// 列出「记录还在、主副本已经不在」的 Skill（用户在 CC Switch 之外删了文件，#2279）。
+    /// 每条只查一次目录是否存在，不读内容。
+    pub fn list_missing(db: &Arc<Database>) -> Result<Vec<String>> {
+        let _state_guard = skill_state_read_guard();
+        let Some(ssot_dir) = Self::ssot_dir_matching_db(db)? else {
+            return Ok(Vec::new());
+        };
+        Ok(db
+            .get_all_installed_skills()?
+            .into_values()
+            .filter(|skill| Self::main_copy_is_missing(&ssot_dir, &skill.directory))
+            .map(|skill| skill.id)
+            .collect())
+    }
+
+    /// 移除主副本已经不在的 Skill 记录，返回实际移除的 ID。
+    ///
+    /// 不走 [`Self::uninstall`]：没有主副本可比对时，它会把部分应用目录里的同名目录
+    /// 当成自己的副本删掉，又会因为无法核对另一些应用里的副本而拒绝卸载。这里只删
+    /// 记录和指向主副本的失效链接，应用目录里的真实目录一律保留（之后可以重新导入）。
+    /// 主副本又出现了的跳过。
+    pub fn remove_missing(db: &Arc<Database>, ids: &[String]) -> Result<Vec<String>> {
+        let _state_guard = skill_state_write_guard();
+        let Some(ssot_dir) = Self::ssot_dir_matching_db(db)? else {
+            return Ok(Vec::new());
+        };
+        let app_dirs: Vec<(AppType, PathBuf)> = AppType::all()
+            .filter(|app| !matches!(app, AppType::ClaudeDesktop))
+            .filter_map(|app| Self::get_app_skills_dir(&app).ok().map(|dir| (app, dir)))
+            .collect();
+
+        let mut removed = Vec::new();
+        for id in ids {
+            let Some(skill) = db.get_installed_skill(id)? else {
+                continue;
+            };
+            if !Self::main_copy_is_missing(&ssot_dir, &skill.directory) {
+                continue;
+            }
+
+            let source = ssot_dir.join(&skill.directory);
+            for (app, app_dir) in &app_dirs {
+                let destination = app_dir.join(&skill.directory);
+                if destination == source || !Self::is_symlink(&destination) {
+                    continue;
+                }
+                // 指向别处的链接是用户自己的，inspect 会返回 Err，保留
+                if let Ok(Some(PiSkillDeployment::Symlink { .. })) =
+                    Self::inspect_pi_skill_destination(&source, &destination, &skill.directory, app)
+                {
+                    if let Err(err) = Self::remove_path(&destination) {
+                        log::warn!("清理 {app:?} 中失效的 Skill 链接 {id} 失败: {err}");
+                    }
+                }
+            }
+
+            if db.delete_skill(id)? {
+                removed.push(id.clone());
+            }
+        }
+
+        log::info!("已移除 {} 条文件缺失的 Skill 记录", removed.len());
+        Ok(removed)
     }
 
     /// 迁移 Skill 存储位置（在两个 SSOT 目录间移动文件）

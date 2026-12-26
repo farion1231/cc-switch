@@ -3,6 +3,7 @@
 //! 行里其余的键（旧版回填进来的插件、hooks，深链带进来的超时设置等）不投影：它们归
 //! 用户和客户端，新版只从 live 里读写它们。
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{json, Map, Value};
@@ -347,7 +348,7 @@ pub(crate) const ONE_M_MARKER_FOR_CLIENT: &str = "[1m]";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxyAuth {
     /// 非托管路由：本地跳（客户端 → 本地代理）只写 `ANTHROPIC_AUTH_TOKEN` 占位符。
-    /// 行里即便配的是 `ANTHROPIC_API_KEY`（如 OpenCode Go 预设，供上游跳用 x-api-key），
+    /// 行里即便配的是 `ANTHROPIC_API_KEY`（如旧的 OpenCode Go 卡片，供上游跳用 x-api-key），
     /// 本地配置也不能带这个键——Claude Code 会把它当成用户自定义 API key 弹确认框，
     /// 默认拒绝后就是未登录会话；两个键都写还会触发「Both ... set」警告（#4919）。
     /// 上游跳用哪种头由路由按行内凭据注入（proxy/providers/claude.rs），与占位符键名无关。
@@ -361,8 +362,7 @@ pub enum ProxyAuth {
     Managed { auth_token: bool },
 }
 
-/// Stack 模式下 Claude Code 四档别名都指向的模型：默认那家列表里的第一个
-/// （`mode::stack::claude_route_default`）。
+/// Stack 模式下 Claude Code 单个档位解析后的模型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StackRoleModel<'a> {
     /// 发布给客户端的 Stack id，1M 模型带 `[1m]`。
@@ -375,24 +375,24 @@ pub struct StackRoleModel<'a> {
 ///
 /// - 关键字段：本地代理地址、占位凭据、按角色写的模型；其余关键字段（协议选择器、云凭据、
 ///   `/model` 的选择等）一律清空，否则 Claude Code 会绕过代理；
-///   - 路由模式（`stack_default` 为 `None`）：稳定的 `claude-*` 别名，显示名跟着路由供应商，
+///   - 路由模式（`stack_roles` 为 `None`）：稳定的 `claude-*` 别名，显示名跟着路由供应商，
 ///     说明写 `<route_name> · <上游模型名>`，真实模型由代理映射；
-///   - Stack 模式：四档都写 `stack_default` 的 Stack id，请求直达默认那家的这个模型；
+///   - Stack 模式：逐档写解析后的 Stack id；未绑定的档位见 `mode::stack::claude_tier_defaults`；
 /// - 独有字段：路由供应商的。它们在客户端发请求时生效，代理不能替它补上。
 pub fn proxy_projection(
     route: &ClaudeProjection,
     route_name: &str,
     proxy_url: &str,
     auth: ProxyAuth,
-    stack_default: Option<StackRoleModel<'_>>,
+    stack_roles: Option<&BTreeMap<&str, StackRoleModel<'_>>>,
 ) -> ClaudeProjection {
     let mut env = Map::new();
     env.insert(
         "ANTHROPIC_BASE_URL".to_string(),
         Value::String(proxy_url.to_string()),
     );
-    let fields = match stack_default {
-        Some(model) => stack_model_fields(model),
+    let fields = match stack_roles {
+        Some(roles) => stack_model_fields(&route.env, route_name, roles),
         None => proxy_model_fields(&route.env, route_name),
     };
     for (key, value) in fields {
@@ -432,10 +432,10 @@ impl Tier {
     /// 菜单里的顺序，和 Claude Code 内置菜单一致。
     const MENU_ORDER: [Tier; 4] = [Tier::Opus, Tier::Fable, Tier::Sonnet, Tier::Haiku];
     /// env 的写入顺序（`serde_json` 保序，改了会让 `settings.json` 里的键挪位置）。
-    const ENV_ORDER: [Tier; 4] = [Tier::Haiku, Tier::Sonnet, Tier::Opus, Tier::Fable];
+    pub(crate) const ENV_ORDER: [Tier; 4] = [Tier::Haiku, Tier::Sonnet, Tier::Opus, Tier::Fable];
 
     /// 档位别名：`--model` 和 `modelPicker` 都认，按 `ANTHROPIC_DEFAULT_*_MODEL` 解析。
-    fn alias(self) -> &'static str {
+    pub(crate) fn alias(self) -> &'static str {
         match self {
             Tier::Opus => "opus",
             Tier::Fable => "fable",
@@ -453,7 +453,7 @@ impl Tier {
         }
     }
 
-    fn model_key(self) -> &'static str {
+    pub(crate) fn model_key(self) -> &'static str {
         match self {
             Tier::Opus => "ANTHROPIC_DEFAULT_OPUS_MODEL",
             Tier::Fable => "ANTHROPIC_DEFAULT_FABLE_MODEL",
@@ -462,7 +462,7 @@ impl Tier {
         }
     }
 
-    fn name_key(self) -> &'static str {
+    pub(crate) fn name_key(self) -> &'static str {
         match self {
             Tier::Opus => "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME",
             Tier::Fable => "ANTHROPIC_DEFAULT_FABLE_MODEL_NAME",
@@ -619,19 +619,22 @@ fn proxy_model_fields(env: &Map<String, Value>, route_name: &str) -> Vec<(&'stat
     fields
 }
 
-/// 上游是比代际别名更新的小版本（Opus / Sonnet 5.5、Fable 5.1 / 5.2）时，Claude Code
+/// 上游是比代际别名更新的小版本（Opus / Sonnet 5.5 / 5.6、Fable 5.1 / 5.2）时，Claude Code
 /// 目录里对应的客户端 id。
 ///
 /// Claude Code 按客户端 id 查自己的模型表决定显示名和输出上限：`claude-opus-5` 是
 /// 「Opus 5」、64K 输出，`claude-opus-5-5` 才是「Opus 5.5」、128K；`claude-fable-5` 同样
 /// 只是「Fable 5」（#9608）。上游配的是小版本却写代际别名，菜单显示错、长输出被截断。
+/// 5.6 还不接受关闭思考，而 `claude-sonnet-5` 可以关（#11000）。官方出新的小版本时在这里加一行。
 /// 上游 id 的分隔符各家不同（`claude-opus-5.5`、`claude-opus-5-5`、`anthropic/claude-opus-5.5`、
 /// 带日期的），按版本号匹配。每项是（代际别名, 家族前缀, 小版本号, 目录 id）。
 ///
 /// 这张表也供反向映射用：接管写出的目录 id 要能被 [`ModelMapping::map_model`] 认成
 /// 同一个子代理模型。
 const POINT_RELEASE_CLIENT_IDS: &[(&str, &str, &str, &str)] = &[
+    (PROXY_OPUS_ALIAS, "opus-5", "6", "claude-opus-5-6"),
     (PROXY_OPUS_ALIAS, "opus-5", "5", "claude-opus-5-5"),
+    (PROXY_SONNET_ALIAS, "sonnet-5", "6", "claude-sonnet-5-6"),
     (PROXY_SONNET_ALIAS, "sonnet-5", "5", "claude-sonnet-5-5"),
     (PROXY_FABLE_ALIAS, "fable-5", "2", "claude-fable-5-2"),
     (PROXY_FABLE_ALIAS, "fable-5", "1", "claude-fable-5-1"),
@@ -675,39 +678,35 @@ pub(crate) fn client_model_for_subagent(upstream: &str) -> String {
     client_model
 }
 
-/// Stack 模式的四档：都写同一个 Stack id（1M 模型带 `[1m]` 标记），显示名也一样。haiku 档
-/// 也带标记：Stack id 不是 `claude-` 开头，不带标记 Claude Code 会按 200K 算这一档的窗口
-/// （路由契约的 haiku 别名是 `claude-haiku-5-5`，Claude Code 本身就按 1M 算，所以那边不用）。
-/// 不写 `CLAUDE_CODE_SUBAGENT_MODEL`：子代理跟随主模型，也就是用户在 `/model` 里选的。
-fn stack_model_fields(model: StackRoleModel<'_>) -> Vec<(&'static str, String)> {
-    let roles = [
-        (
-            "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-            "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME",
-            model.id,
-        ),
-        (
-            "ANTHROPIC_DEFAULT_SONNET_MODEL",
-            "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME",
-            model.id,
-        ),
-        (
-            "ANTHROPIC_DEFAULT_OPUS_MODEL",
-            "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME",
-            model.id,
-        ),
-        (
-            "ANTHROPIC_DEFAULT_FABLE_MODEL",
-            "ANTHROPIC_DEFAULT_FABLE_MODEL_NAME",
-            model.id,
-        ),
-    ];
-    let name = model.name.trim();
-    let mut fields = Vec::with_capacity(roles.len() * 2);
-    for (model_key, name_key, id) in roles {
-        fields.push((model_key, id.to_string()));
+/// Stack 模式按档写 Stack id。包括 Haiku 在内的 1M 模型都带 `[1m]`：Stack id 不是 `claude-`
+/// 开头，不带标记 Claude Code 会按 200K 算。子代理跟随主模型，不写单独的模型。
+fn stack_model_fields(
+    route_env: &Map<String, Value>,
+    route_name: &str,
+    roles: &BTreeMap<&str, StackRoleModel<'_>>,
+) -> Vec<(&'static str, String)> {
+    let mut fields = if roles.len() == Tier::ENV_ORDER.len() {
+        Vec::with_capacity(roles.len() * 2)
+    } else {
+        // 没有默认 Stack 模型时，缺的档仍用路由契约；已绑定的档不沿用路由的名称或说明。
+        let mut fields = proxy_model_fields(route_env, route_name);
+        fields.retain(|(key, _)| {
+            *key != "CLAUDE_CODE_SUBAGENT_MODEL"
+                && !Tier::ENV_ORDER.into_iter().any(|tier| {
+                    roles.contains_key(tier.alias())
+                        && [tier.model_key(), tier.name_key(), tier.description_key()].contains(key)
+                })
+        });
+        fields
+    };
+    for tier in Tier::ENV_ORDER {
+        let Some(model) = roles.get(tier.alias()) else {
+            continue;
+        };
+        fields.push((tier.model_key(), model.id.to_string()));
+        let name = model.name.trim();
         if !name.is_empty() {
-            fields.push((name_key, name.to_string()));
+            fields.push((tier.name_key(), name.to_string()));
         }
     }
     fields
@@ -1027,15 +1026,24 @@ mod tests {
             "CLAUDE_CODE_SUBAGENT_MODEL": "glm-4.7-air"
         }});
         let route = ClaudeProjection::of(&row);
+        let roles = ["haiku", "sonnet", "opus", "fable"]
+            .into_iter()
+            .map(|role| {
+                (
+                    role,
+                    StackRoleModel {
+                        id: "ccs-claude-z--glm-5.2[1m]",
+                        name: "GLM 5.2",
+                    },
+                )
+            })
+            .collect();
         let stacked = proxy_projection(
             &route,
             "Route",
             "http://127.0.0.1:15721",
             ProxyAuth::AuthToken,
-            Some(StackRoleModel {
-                id: "ccs-claude-z--glm-5.2[1m]",
-                name: "GLM 5.2",
-            }),
+            Some(&roles),
         );
         let env = |key: &str| stacked.env.get(key).and_then(Value::as_str);
         // haiku 档也带 1M 标记：Stack id 不是 claude- 开头，不带标记会按 200K 算。
@@ -1104,8 +1112,48 @@ mod tests {
     }
 
     #[test]
+    fn stack_override_keeps_route_metadata_only_for_unbound_tiers() {
+        let route = ClaudeProjection::of(&json!({ "env": {
+            "ANTHROPIC_MODEL": "claude-opus-5.5",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": "old-sonnet",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME": "Old Sonnet",
+            "CLAUDE_CODE_SUBAGENT_MODEL": "old-sonnet"
+        }}));
+        let roles = BTreeMap::from([(
+            "sonnet",
+            StackRoleModel {
+                id: "ccs-claude-alt--new-sonnet",
+                name: "New Sonnet",
+            },
+        )]);
+        let stacked = proxy_projection(
+            &route,
+            "Route",
+            "http://127.0.0.1:15721",
+            ProxyAuth::AuthToken,
+            Some(&roles),
+        );
+        let env = |key: &str| stacked.env.get(key).and_then(Value::as_str);
+        assert_eq!(
+            env("ANTHROPIC_DEFAULT_SONNET_MODEL"),
+            Some("ccs-claude-alt--new-sonnet")
+        );
+        assert_eq!(
+            env("ANTHROPIC_DEFAULT_SONNET_MODEL_NAME"),
+            Some("New Sonnet")
+        );
+        assert_eq!(env("ANTHROPIC_DEFAULT_SONNET_MODEL_DESCRIPTION"), None);
+        assert_eq!(env("ANTHROPIC_DEFAULT_OPUS_MODEL"), Some("claude-opus-5-5"));
+        assert_eq!(
+            env("ANTHROPIC_DEFAULT_OPUS_MODEL_DESCRIPTION"),
+            Some("Route · claude-opus-5.5")
+        );
+        assert_eq!(env("CLAUDE_CODE_SUBAGENT_MODEL"), None);
+    }
+
+    #[test]
     fn route_mode_always_places_the_placeholder_in_auth_token() {
-        // #8104：行里只有 `ANTHROPIC_API_KEY`（如 OpenCode Go 预设，供上游跳用
+        // #8104：行里只有 `ANTHROPIC_API_KEY`（如旧的 OpenCode Go 卡片，供上游跳用
         // x-api-key）时，本地占位符也不能落在这个键上——Claude Code 会把它当成
         // 用户自定义 API key 弹确认框，默认拒绝后就是未登录会话。上游跳用哪种
         // 头由路由按行内凭据注入，与占位符键名无关。
@@ -1242,6 +1290,32 @@ mod tests {
                 "{upstream}"
             );
         }
+        // 5.6 和 5.5 各写各的目录 id（#11000）。
+        for (alias, upstream, client) in [
+            (PROXY_OPUS_ALIAS, "claude-opus-5.6", "claude-opus-5-6"),
+            (PROXY_OPUS_ALIAS, "claude-opus-5-6[1M]", "claude-opus-5-6"),
+            (PROXY_SONNET_ALIAS, "claude-sonnet-5.6", "claude-sonnet-5-6"),
+            (PROXY_SONNET_ALIAS, "claude-sonnet-5-6", "claude-sonnet-5-6"),
+            (
+                PROXY_SONNET_ALIAS,
+                "anthropic/claude-sonnet-5.6",
+                "claude-sonnet-5-6",
+            ),
+            (
+                PROXY_SONNET_ALIAS,
+                "claude-sonnet-5-6-20261221",
+                "claude-sonnet-5-6",
+            ),
+            (PROXY_SONNET_ALIAS, "claude-sonnet-5.5", "claude-sonnet-5-5"),
+            (PROXY_SONNET_ALIAS, "claude-sonnet-5.65", PROXY_SONNET_ALIAS),
+            (PROXY_SONNET_ALIAS, "claude-opus-5.6", PROXY_SONNET_ALIAS),
+        ] {
+            assert_eq!(
+                client_alias_for_upstream(alias, upstream),
+                client,
+                "{upstream}"
+            );
+        }
         // 档位不串：opus 上游不会把 sonnet 档改名。
         assert_eq!(
             client_alias_for_upstream(PROXY_SONNET_ALIAS, "claude-opus-5.5"),
@@ -1266,7 +1340,7 @@ mod tests {
                 "{upstream}"
             );
         }
-        // 只有 5.5 的家族不会把 5.1 / 5.2 换成目录 id。
+        // 没有 5.1 / 5.2 的家族不会把它们换成目录 id。
         assert_eq!(
             client_alias_for_upstream(PROXY_OPUS_ALIAS, "claude-opus-5.2"),
             PROXY_OPUS_ALIAS
@@ -1275,6 +1349,10 @@ mod tests {
         assert_eq!(
             client_model_for_subagent("claude-sonnet-5.5"),
             "claude-sonnet-5-5"
+        );
+        assert_eq!(
+            client_model_for_subagent("claude-opus-5.6[1M]"),
+            "claude-opus-5-6[1m]"
         );
         assert_eq!(
             client_model_for_subagent("claude-fable-5.2[1M]"),

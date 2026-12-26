@@ -1,6 +1,6 @@
 //! Claude (Anthropic) Provider Adapter
 //!
-//! 支持透传模式和 OpenAI 格式转换模式
+//! 支持透传模式和格式转换模式（OpenAI Chat Completions / OpenAI Responses / Gemini Native）
 //!
 //! ## API 格式
 //! - **anthropic** (默认): Anthropic Messages API 格式，直接透传
@@ -11,8 +11,12 @@
 //! ## 认证模式
 //! - **Claude**: Anthropic 官方 API (x-api-key + anthropic-version)
 //! - **ClaudeAuth**: 中转服务 (仅 Bearer 认证，无 x-api-key)
+//! - **Gemini**: Google Gemini API (x-goog-api-key)
+//! - **GeminiCli**: Google Gemini CLI (OAuth Bearer)
 //! - **OpenRouter**: 已支持 Claude Code 兼容接口，默认透传
 //! - **GitHubCopilot**: GitHub Copilot (OAuth + Copilot Token)
+//! - **CodexOAuth**: OpenAI Codex (ChatGPT Plus/Pro OAuth)
+//! - **XaiOAuth**: xAI Grok OAuth
 
 use super::codex_oauth_auth::{CODEX_OAUTH_CLIENT_VERSION, CODEX_OAUTH_ORIGINATOR};
 use super::{AuthInfo, AuthStrategy, ProviderAdapter, ProviderType};

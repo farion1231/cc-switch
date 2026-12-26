@@ -254,7 +254,7 @@ describe("RequestLogTable", () => {
             latencyMs: 10_000,
             dataSource: "codex_session",
           },
-          // 会话日志推出了首字：首字带 ≈，速度仍按整段耗时估
+          // 会话日志推出了首字：首字带 ≈，速度减去首字，900 token / 6.7 s ≈ 134
           {
             ...base,
             requestId: "session-first-token",
@@ -293,10 +293,17 @@ describe("RequestLogTable", () => {
     expect(rows).toHaveLength(6);
     const headers = screen.getAllByRole("columnheader");
     expect(headers[3]).toHaveTextContent("usage.model");
-    expect(headers).toHaveLength(10);
-    expect(
-      screen.queryByRole("columnheader", { name: "usage.reasoningEffort" }),
-    ).not.toBeInTheDocument();
+    expect(headers[4]).toHaveTextContent("usage.reasoningEffort");
+    expect(headers).toHaveLength(11);
+    // 没记录的显示「—」；明确关闭的照原样显示 none
+    expect(rows.map((row) => row.children[4].textContent)).toEqual([
+      "xhigh",
+      "none",
+      "—",
+      "high",
+      "—",
+      "—",
+    ]);
     const user = userEvent.setup();
     for (const [index, effort] of [
       [0, "xhigh"],
@@ -339,7 +346,7 @@ describe("RequestLogTable", () => {
       "usage.estimatedTimingTip",
     );
     expect(firstTokenCell(rows[3])).toHaveTextContent("—");
-    expect(speedCell(rows[4])).toHaveTextContent("≈90tok/s");
+    expect(speedCell(rows[4])).toHaveTextContent("≈134tok/s");
     expect(firstTokenCell(rows[4])).toHaveTextContent("≈3.3s");
     expect(firstTokenCell(rows[4])).toHaveAttribute(
       "title",
@@ -514,6 +521,42 @@ describe("RequestLogTable optional columns", () => {
     useRequestLogsMock.mockReset();
   });
 
+  it("distinguishes unreported Antigravity stream usage from zero cost", () => {
+    const id = "agy:s:1";
+    useRequestLogsMock.mockReturnValue({
+      data: {
+        data: [
+          {
+            ...base,
+            appType: "agy",
+            model: id,
+            requestId: id,
+            outputTokens: 0,
+            statusCode: 429,
+            latencyMs: 400,
+          },
+        ],
+        total: 1,
+        page: 0,
+        pageSize: 20,
+      },
+      isLoading: false,
+    });
+    render(
+      <RequestLogTable
+        range={{ preset: "today" }}
+        refreshIntervalMs={0}
+        columns={allColumns}
+      />,
+    );
+    screen.getByTitle(id).setAttribute("data-request", id);
+    const cell = cellsOf(id);
+    expect(cell("usage.cost")).toHaveTextContent("common.unknown");
+    expect(cell("usage.freshInput")).toHaveTextContent("—");
+    expect(cell("usage.outputTokens")).toHaveTextContent("—");
+    expect(cell("usage.statusCode")).toHaveTextContent("429");
+  });
+
   it("shows only the default columns unless told otherwise", () => {
     useRequestLogsMock.mockReturnValue({
       data: { data: [], total: 0, page: 0, pageSize: 20 },
@@ -525,12 +568,12 @@ describe("RequestLogTable optional columns", () => {
     const headers = screen
       .getAllByRole("columnheader")
       .map((th) => th.textContent);
-    expect(headers).toHaveLength(10);
+    expect(headers).toHaveLength(11);
     expect(headers).not.toContain("usage.logColumns.hitRate");
-    expect(screen.getByText("usage.noData")).toHaveAttribute("colspan", "10");
+    expect(screen.getByText("usage.noData")).toHaveAttribute("colspan", "11");
   });
 
-  it("labels Codex surcharges and keeps only the provider's share as the multiplier", () => {
+  it("labels Codex surcharges and keeps only the provider's share as the multiplier", async () => {
     useRequestLogsMock.mockReturnValue({
       data: {
         data: [
@@ -562,7 +605,7 @@ describe("RequestLogTable optional columns", () => {
       screen.getByText(id).setAttribute("data-request", id);
     }
 
-    // Fast 是模型名前的闪电，长上下文是费用旁的标签
+    // Fast 是模型名后的闪电，长上下文是费用后的叠层图标
     expect(
       within(cellsOf("both")("usage.model")).getByRole("img", {
         name: "usage.fastMode",
@@ -573,17 +616,54 @@ describe("RequestLogTable optional columns", () => {
     ).toBeNull();
 
     const both = cellsOf("both")("usage.cost");
-    expect(both).toHaveTextContent("usage.longContext");
-    expect(both.getAttribute("title")).toContain("usage.fastMode ×2");
-    expect(both.getAttribute("title")).toContain(
-      "usage.longContext: usage.longContextRate",
-    );
-    expect(both.getAttribute("title")).toContain("usage.costMultiplier ×1.50");
+    const layers = within(both).getByRole("img", { name: "usage.longContext" });
+    expect(
+      within(cellsOf("plain")("usage.cost")).queryByRole("img"),
+    ).toBeNull();
 
-    const plain = cellsOf("plain")("usage.cost");
-    expect(plain).not.toHaveTextContent("usage.longContext");
-    expect(plain.getAttribute("title") ?? "").not.toContain(
-      "usage.costMultiplier",
+    await userEvent.setup().hover(layers);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("usage.fastMode ×2");
+    expect(tip).toHaveTextContent("usage.longContext: usage.longContextRate");
+    expect(tip).toHaveTextContent("usage.costMultiplier ×1.50");
+  });
+
+  it("marks DeepSeek peak and off-peak prices after the cost", async () => {
+    useRequestLogsMock.mockReturnValue({
+      data: {
+        data: [
+          { ...base, requestId: "busy", pricingTier: "peak" },
+          { ...base, requestId: "quiet", pricingTier: "off_peak" },
+        ].map((log) => ({
+          ...log,
+          model: log.requestId,
+          totalCostUsd: "0.5",
+        })),
+        total: 2,
+        page: 0,
+        pageSize: 20,
+      },
+      isLoading: false,
+    });
+    render(
+      <RequestLogTable range={{ preset: "today" }} refreshIntervalMs={0} />,
+    );
+    for (const id of ["busy", "quiet"]) {
+      screen.getByText(id).setAttribute("data-request", id);
+    }
+
+    const busy = within(cellsOf("busy")("usage.cost")).getByRole("img", {
+      name: "usage.peakPrice",
+    });
+    expect(
+      within(cellsOf("quiet")("usage.cost")).getByRole("img", {
+        name: "usage.offPeakPrice",
+      }),
+    ).toBeInTheDocument();
+
+    await userEvent.setup().hover(busy);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "usage.peakPrice",
     );
   });
 

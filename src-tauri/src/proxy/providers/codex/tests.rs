@@ -1409,6 +1409,12 @@ wire_api = "chat"
     assert_eq!(config.supports_effort, Some(true));
     assert_eq!(config.effort_value_mode.as_deref(), Some("passthrough"));
 
+    // step-5：官方五档 low/medium/high/xhigh/max，原样下发
+    let config =
+        resolve_codex_chat_reasoning_config(&provider, &json!({ "model": "step-5" })).unwrap();
+    assert_eq!(config.supports_effort, Some(true));
+    assert_eq!(config.effort_value_mode.as_deref(), Some("passthrough"));
+
     // step-3.5-flash-2603：官方两档 low/high，沿用收敛映射
     let config =
         resolve_codex_chat_reasoning_config(&provider, &json!({ "model": "step-3.5-flash-2603" }))
