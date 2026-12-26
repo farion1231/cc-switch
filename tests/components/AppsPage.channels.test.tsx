@@ -1875,6 +1875,97 @@ describe("AppsPage installation channels", () => {
     );
   });
 
+  it.each([true, false])(
+    "shows why the CLI bundled with OpenCode Desktop can't run (standalone CLI: %s)",
+    async (standalone) => {
+      mocks.opencodeDesktopStatus = {
+        supported: true,
+        installed: true,
+        version: "2.6.4",
+        installPath: "/Applications/OpenCode.app",
+      };
+      const error = "bundled opencode exited with code 1";
+      const bundled = candidate(null, {
+        source: "desktop",
+        path: "/usr/local/bin/opencode",
+        version: null,
+        runnable: false,
+        error,
+        is_path_default: !standalone,
+      });
+      mockToolInstallations(
+        "opencode",
+        standalone
+          ? [
+              candidate(null, { source: "npm", path: "/qa/npm/bin/opencode" }),
+              bundled,
+            ]
+          : [bundled],
+      );
+      if (!standalone) {
+        const original = mocks.getToolVersions.getMockImplementation()!;
+        mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+          ((await original(tools)) as ToolVersions).map((version) =>
+            version.name === "opencode"
+              ? {
+                  ...version,
+                  version: null,
+                  latest_version: null,
+                  installed_but_broken: true,
+                  desktop_managed: true,
+                  error,
+                }
+              : version,
+          ),
+        );
+      }
+
+      await renderApps();
+      const row = card("OpenCode");
+      await userEvent.click(row.getByRole("button", { name: "OpenCode" }));
+      expect(row.getByText("settings.toolConflictNotRunnable")).toBeVisible();
+      expect(row.getAllByText(error)).toHaveLength(1);
+    },
+  );
+
+  it("offers one-click installs when Codex Desktop keeps its CLI off PATH", async () => {
+    const original = mocks.getToolVersions.getMockImplementation()!;
+    mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+      ((await original(tools)) as ToolVersions).map((version) =>
+        version.name === "codex"
+          ? {
+              ...version,
+              env_type: "macos",
+              version: null,
+              latest_version: null,
+              desktop_managed: true,
+              desktop_installation: {
+                path: "/Applications/ChatGPT.app",
+                version: "26.1218.51550",
+              },
+            }
+          : version,
+      ),
+    );
+    // Explicit diagnostics report no copies and mark Codex as unmanaged.
+    mocks.getToolInstallationReports.mockImplementation(
+      async (tools: string[]) =>
+        tools.map((tool) => report(tool, { unmanaged: tool === "codex" })),
+    );
+
+    await renderApps();
+    const row = card("Codex");
+    await userEvent.click(row.getByRole("button", { name: "Codex" }));
+    await userEvent.click(
+      row.getByRole("button", { name: "settings.toolInstall" }),
+    );
+    expect(
+      within(screen.getByRole("dialog")).getAllByRole("button", {
+        name: /^settings\.toolInstall /,
+      }).length,
+    ).toBeGreaterThan(0);
+  });
+
   it("can reset a missing OpenCode CLI preference when only the bundled CLI remains", async () => {
     mocks.opencodeDesktopStatus = {
       supported: true,
@@ -1893,6 +1984,9 @@ describe("AppsPage installation channels", () => {
     await renderApps();
     const row = card("OpenCode");
     const user = userEvent.setup();
+    expect(
+      await row.findByText("appsPage.cliSelectionUnavailable"),
+    ).toBeVisible();
     await user.click(row.getByRole("button", { name: "OpenCode" }));
     await user.click(
       await row.findByRole("combobox", { name: "appsPage.cliVersionChoice" }),

@@ -1249,6 +1249,9 @@ describe("AppsPage visibility column", () => {
           const row = card("DeepSeek Harness");
           expect(row.getByText("C:/Programs/dsh.exe")).toBeVisible();
           expect(row.queryByText(/Ubuntu/)).toBeNull();
+          expect(row.queryByText(/appsPage\.newVersion/) !== null).toBe(
+            cliInstalled,
+          );
           await user.click(
             row.getByRole("button", { name: "DeepSeek Harness" }),
           );

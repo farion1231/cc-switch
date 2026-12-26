@@ -1739,6 +1739,15 @@ function ToolRow({
               : "appsPage.cliSelectionUnavailable",
         )
       : null;
+  const selectionStatus = selectionIssue ? (
+    <span
+      role="status"
+      className="shrink-0 truncate text-warning-text"
+      title={selectionIssue}
+    >
+      {selectionIssue}
+    </span>
+  ) : null;
   const rowMeta = progressMeta ? (
     progressMeta
   ) : policy?.supported && policy.selection === "disabled" ? (
@@ -1791,15 +1800,7 @@ function ToolRow({
           />
         </button>
       )}
-      {selectionIssue && (
-        <span
-          role="status"
-          className="shrink-0 truncate text-warning-text"
-          title={selectionIssue}
-        >
-          {selectionIssue}
-        </span>
-      )}
+      {selectionStatus}
     </>
   ) : null;
 
@@ -2125,6 +2126,11 @@ function ToolRow({
                         : t("appsPage.bundledCli")}
                     </span>
                   )}
+                  {bundled && !bundled.runnable && (
+                    <span className="text-warning-text">
+                      {t("settings.toolConflictNotRunnable")}
+                    </span>
+                  )}
                   <span className="text-fg-2">
                     {t("appsPage.desktopSelfUpdates")}
                   </span>
@@ -2138,6 +2144,11 @@ function ToolRow({
                 {status.installPath}
               </div>
             )}
+            {bundled?.error &&
+              !bundled.runnable &&
+              !(errorLine && bundled.error === info?.error) && (
+                <ToolErrorMessage message={bundled.error} />
+              )}
           </div>
         )}
         {installationList && <div>{installationList}</div>}
@@ -2218,12 +2229,21 @@ function ToolRow({
       }
       meta={
         showDesktopSummary && !progressMeta ? (
-          <span
-            className="truncate font-mono"
-            title={status.installPath ?? undefined}
-          >
-            {status.installPath}
-          </span>
+          <>
+            <span
+              className="min-w-0 truncate font-mono"
+              title={status.installPath ?? undefined}
+            >
+              {status.installPath}
+            </span>
+            {bundled && selectionStatus}
+            {!expanded && displayLatestVersion && (
+              <span className="shrink-0">
+                CLI ·{" "}
+                {t("appsPage.newVersion", { version: displayLatestVersion })}
+              </span>
+            )}
+          </>
         ) : (
           rowMeta
         )
