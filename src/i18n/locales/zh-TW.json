@@ -4351,6 +4351,8 @@
       "submit": "匯入 {{count}} 個"
     },
     "checkConnectivity": "檢查連通性",
+    "autoCheck": "本次工作階段自動檢查連線",
+    "autoCheckHint": "啟用後立即檢查，之後在開啟此頁、啟用伺服器或變更連線設定時檢查。檢查會執行本機指令或存取遠端伺服器。",
     "testConnection": "測試連線",
     "connection": {
       "unchecked": "未檢查",
