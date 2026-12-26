@@ -121,7 +121,7 @@ export const CODING_PLAN_PROVIDERS: readonly CodingPlanProviderEntry[] = [
   },
   {
     // 千问AI平台 Token Plan（阿里云百炼个人订阅）。套餐 Key（sk-sp-）只授权推理，
-    // 额度在控制台网关，需另填阿里云账号 AK/SK（同火山，预选但不默认启用）。
+    // 个人版额度需单独授权。预选但不默认启用，不用推理 Key 查询。
     // 只认国内站：qianwenaiapi 无地域段；aliyuncs 只认北京地域（ap-southeast-1
     // 与 qwencloudapi 是国际站，网关不同，刻意不命中）。
     id: "qwen_token_plan",
@@ -144,8 +144,8 @@ export function detectCodingPlanProvider(
 }
 
 /**
- * 认出套餐地址后，额度查询是否默认启用。火山和千问查额度要账号级 AccessKey ID +
- * Secret（不是推理 Key），新建或导入时还没有这两项，启用了只会在卡片上显示
+ * 认出套餐地址后，额度查询是否默认启用。火山和千问需额外授权，
+ * 新建或导入时还没有用量凭据，启用了只会在卡片上显示
  * 「额度查询失败」，被误读成供应商没生效（#8494）。所以两者只预选套餐、不启用，
  * 等用户在额度设置里填好凭据再打开。与后端深链接导入的默认值一致。
  */

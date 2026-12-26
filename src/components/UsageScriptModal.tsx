@@ -15,6 +15,8 @@ import { useSettingsQuery } from "@/lib/query";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import { resolveCodexOfficialIdentity } from "@/utils/providerCapabilities";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { useQwenPlan } from "@/hooks/useQwenPlan";
+import { QwenPlanDetails } from "@/components/quota/QwenPlanDetails";
 import { useDarkMode } from "@/hooks/useDarkMode";
 import {
   extractCodexBaseUrl,
@@ -435,8 +437,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     ? 0
     : 5;
 
+  const savedScript = provider.meta?.usage_script;
   const [script, setScript] = useState<UsageScript>(() => {
-    const savedScript = provider.meta?.usage_script;
     if (isCopilotCliOfficial) {
       return createUsageScript({
         ...(savedScript ? createUsageScript(savedScript) : {}),
@@ -601,6 +603,26 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     },
   );
 
+  const isQwen =
+    selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN &&
+    script.codingPlanProvider === "qwen_token_plan";
+  const [useAccessKey, setUseAccessKey] = useState(
+    () => isQwen && Boolean(script.accessKeyId || script.secretAccessKey),
+  );
+  const qwenBrowser = isQwen && !useAccessKey;
+  const qwen = useQwenPlan(
+    appId,
+    provider.id,
+    isOpen && script.enabled && qwenBrowser,
+    Boolean(
+      savedScript?.enabled &&
+        savedScript.templateType === TEMPLATE_TYPES.TOKEN_PLAN &&
+        savedScript.codingPlanProvider === "qwen_token_plan" &&
+        !savedScript.accessKeyId &&
+        !savedScript.secretAccessKey,
+    ),
+  );
+
   const defaultAutoQueryInterval =
     appId === "agy" &&
     (isOfficialSubscription ||
@@ -657,15 +679,32 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
     // 保存时记录当前选择的模板类型
     const scriptWithTemplate = {
       ...script,
+      ...(isQwen
+        ? {
+            apiKey: undefined,
+            baseUrl: undefined,
+            code: "",
+            userId: undefined,
+            accessToken: undefined,
+            ...(qwenBrowser
+              ? { accessKeyId: undefined, secretAccessKey: undefined }
+              : {}),
+          }
+        : {}),
       timeout: normalizedTimeout,
       autoQueryInterval: normalizedInterval,
       templateType: (selectedTemplate ?? undefined) as TemplateType | undefined,
     };
+    if (script.enabled && qwenBrowser) qwen.keepSession();
     onSave(scriptWithTemplate);
     onClose();
   };
 
   const handleTest = async () => {
+    if (qwenBrowser) {
+      await qwen.check();
+      return;
+    }
     setTesting(true);
     try {
       // 官方订阅额度模板使用 CLI/OAuth 凭据和官方 API
@@ -1018,6 +1057,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           secretAccessKey: undefined,
         }));
       }
+      if (presetName !== TEMPLATE_TYPES.TOKEN_PLAN) setUseAccessKey(false);
       setSelectedTemplate(presetName);
     }
   };
@@ -1036,10 +1076,18 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           variant="secondary"
           size="sm"
           onClick={handleTest}
-          disabled={!script.enabled || testing}
+          disabled={
+            !script.enabled ||
+            testing ||
+            (qwenBrowser && (!qwen.connected || qwen.busy))
+          }
         >
           <Play size={14} className="mr-1" />
-          {testing ? t("usageScript.testing") : t("usageScript.testScript")}
+          {testing || (qwenBrowser && qwen.busy)
+            ? t("usageScript.testing")
+            : qwenBrowser
+              ? t("subscription.refresh")
+              : t("usageScript.testScript")}
         </Button>
         <Button
           variant="outline"
@@ -1063,7 +1111,16 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         >
           {t("common.cancel")}
         </Button>
-        <Button onClick={handleSave}>
+        <Button
+          onClick={handleSave}
+          disabled={
+            script.enabled &&
+            isQwen &&
+            (qwenBrowser
+              ? qwen.busy
+              : !script.accessKeyId?.trim() || !script.secretAccessKey?.trim())
+          }
+        >
           <Save size={16} className="mr-2" />
           {t("usageScript.saveConfig")}
         </Button>
@@ -1245,7 +1302,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
             {selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN && (
               <div className="space-y-3 border-t border-white/10 pt-3">
                 <p className="text-sm text-fg-2">
-                  {t("usageScript.tokenPlanHint")}
+                  {t(
+                    isQwen
+                      ? "usageScript.qwenHint"
+                      : "usageScript.tokenPlanHint",
+                  )}
                 </p>
                 <div className="flex gap-2 flex-wrap">
                   {CODING_PLAN_PROVIDERS.map((cp) => (
@@ -1264,7 +1325,9 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                           ? "shadow-sm"
                           : "bg-surface text-fg-2 hover:bg-subtle hover:text-accent-foreground",
                       )}
-                      onClick={() =>
+                      onClick={() => {
+                        if (cp.id !== script.codingPlanProvider)
+                          setUseAccessKey(false);
                         setScript({
                           ...script,
                           codingPlanProvider: cp.id,
@@ -1274,8 +1337,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                                 secretAccessKey: undefined,
                               }
                             : {}),
-                        })
-                      }
+                        });
+                      }}
                     >
                       {cp.label}
                     </Button>
@@ -1508,10 +1571,98 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               </div>
             )}
 
-            {/* 火山方舟 / 千问 Token Plan：控制面用量查询需账号 AK/SK（与推理 Key 是两套凭据） */}
+            {isQwen && (
+              <div className="space-y-3">
+                {qwenBrowser && (
+                  <>
+                    <p className="text-xs leading-relaxed text-fg-2">
+                      {t("usageScript.qwenSessionHint")}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {qwen.connected ? (
+                        <>
+                          <span className="text-sm text-fg-1">
+                            {t("usageScript.qwenConnected")}
+                          </span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void qwen.disconnect()}
+                          >
+                            {t("usageScript.qwenDisconnect")}
+                          </Button>
+                        </>
+                      ) : qwen.busy ? (
+                        <>
+                          <span role="status" className="text-sm text-fg-2">
+                            {t("usageScript.qwenWaiting")}
+                          </span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void qwen.disconnect()}
+                          >
+                            {t("common.cancel")}
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => void qwen.check(true)}
+                        >
+                          {t("usageScript.qwenLogin")}{" "}
+                          <ExternalLink size={12} className="ms-1" />
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          void settingsApi.openExternal(
+                            "https://platform.qianwenai.com/home/analytics/token-plan/individual?region=cn-beijing",
+                          )
+                        }
+                      >
+                        {t("usageScript.qwenConsole")}{" "}
+                        <ExternalLink size={12} className="ms-1" />
+                      </Button>
+                    </div>
+                    {qwen.error && (
+                      <p role="alert" className="text-xs text-danger-text">
+                        {qwen.error}
+                      </p>
+                    )}
+                    {qwen.preview && <QwenPlanDetails data={qwen.preview} />}
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="text-xs text-fg-2 underline underline-offset-2"
+                  disabled={qwenBrowser && (qwen.busy || qwen.connected)}
+                  onClick={() => {
+                    setUseAccessKey(!useAccessKey);
+                    setScript({
+                      ...script,
+                      accessKeyId: undefined,
+                      secretAccessKey: undefined,
+                    });
+                  }}
+                >
+                  {t(
+                    useAccessKey
+                      ? "usageScript.qwenUseBrowser"
+                      : "usageScript.qwenUseAccessKey",
+                  )}
+                </button>
+              </div>
+            )}
             {selectedTemplate === TEMPLATE_TYPES.TOKEN_PLAN &&
               (script.codingPlanProvider === "volcengine" ||
-                script.codingPlanProvider === "qwen_token_plan") && (
+                (isQwen && useAccessKey)) && (
                 <div className="space-y-4">
                   <div>
                     <h4 className="text-sm font-medium text-fg-1">
@@ -1691,34 +1842,36 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
 
             {/* 通用配置（始终显示） */}
             <div className="grid gap-4 md:grid-cols-2 pt-4 border-t border-white/10">
-              {/* 超时时间 */}
-              <div className="space-y-2">
-                <Label htmlFor="usage-timeout">
-                  {t("usageScript.timeoutSeconds")}
-                </Label>
-                <Input
-                  id="usage-timeout"
-                  type="number"
-                  min={0}
-                  value={script.timeout ?? 10}
-                  onChange={(e) =>
-                    setScript({
-                      ...script,
-                      timeout:
-                        e.target.value === ""
-                          ? ("" as unknown as number)
-                          : Number(e.target.value),
-                    })
-                  }
-                  onBlur={(e) =>
-                    setScript({
-                      ...script,
-                      timeout: validateTimeout(e.target.value),
-                    })
-                  }
-                  className="border-white/10"
-                />
-              </div>
+              {/* Qwen 的设备授权与额度请求有各自的超时，不使用脚本超时。 */}
+              {!isQwen && (
+                <div className="space-y-2">
+                  <Label htmlFor="usage-timeout">
+                    {t("usageScript.timeoutSeconds")}
+                  </Label>
+                  <Input
+                    id="usage-timeout"
+                    type="number"
+                    min={0}
+                    value={script.timeout ?? 10}
+                    onChange={(e) =>
+                      setScript({
+                        ...script,
+                        timeout:
+                          e.target.value === ""
+                            ? ("" as unknown as number)
+                            : Number(e.target.value),
+                      })
+                    }
+                    onBlur={(e) =>
+                      setScript({
+                        ...script,
+                        timeout: validateTimeout(e.target.value),
+                      })
+                    }
+                    className="border-white/10"
+                  />
+                </div>
+              )}
 
               {/* 自动查询间隔 */}
               <div className="space-y-2">

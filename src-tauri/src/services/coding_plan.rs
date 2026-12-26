@@ -1,7 +1,7 @@
 //! Token Plan / 编程套餐额度查询服务
 //!
 //! 支持 Kimi For Coding、智谱 GLM、MiniMax、ZenMux、火山方舟、OpenCode Go、Command Code、
-//! Ollama Cloud、小米 MiMo Token Plan、OpenKodo 的套餐额度查询。复用 subscription 模块的 SubscriptionQuota / QuotaTier 类型。
+//! Ollama Cloud、小米 MiMo Token Plan、OpenKodo、千问 Token Plan 的套餐额度查询。复用 subscription 模块的 SubscriptionQuota / QuotaTier 类型。
 
 use super::subscription::{
     CredentialStatus, QuotaTier, SubscriptionQuota, TIER_CREDITS, TIER_FIVE_HOUR,
@@ -43,8 +43,8 @@ enum CodingPlanProvider {
     /// 千问AI平台 Token Plan（阿里云百炼个人订阅，base_url 形如
     /// `https://token-plan.maas.qianwenaiapi.com/...` 或
     /// `https://token-plan.cn-beijing.maas.aliyuncs.com/...`）。套餐 Key（sk-sp-）只
-    /// 授权推理，额度在控制台网关，需另填阿里云账号 AK/SK
-    /// 换临时 console token 后查询。国际站（qwencloudapi / ap-southeast-1）网关不同，不在此命中。
+    /// 授权推理。浏览器授权见 qwen_token_plan，本模块保留阿里云 AK/SK 路径。
+    /// 国际站（qwencloudapi / ap-southeast-1）网关不同，不在此命中。
     QwenTokenPlan,
 }
 
@@ -2279,7 +2279,7 @@ async fn qwen_generate_token_at(
     let url = format!("{openapi_base}{QWEN_TOKEN_API_PATH}");
     let client = match crate::proxy::http_client::no_redirect_for_url(&url) {
         Ok(client) => client,
-        Err(error) => return VolcCall::Transient(format!("HTTP client: {error}")),
+        Err(_) => return VolcCall::Transient("HTTP client unavailable".into()),
     };
     let resp = client
         .post(&url)
@@ -2295,25 +2295,26 @@ async fn qwen_generate_token_at(
         .await;
     let resp = match resp {
         Ok(r) => r,
-        Err(e) => return VolcCall::Transient(format!("Network error: {e}")),
+        Err(_) => return VolcCall::Transient("Network error".into()),
     };
     let status = resp.status();
     if qwen_is_transient_status(status) {
         return VolcCall::Transient(format!("API unavailable (HTTP {status})"));
     }
-    let raw = match resp.bytes().await {
+    let raw = match super::qwen_token_plan::bounded_body(resp).await {
         Ok(b) => b,
-        Err(e) => return VolcCall::Transient(format!("Failed to read response: {e}")),
+        Err("qwenNetwork") => return VolcCall::Transient("Failed to read console response".into()),
+        Err(_) => return VolcCall::Soft("Console response too large".into()),
     };
     let body: serde_json::Value = match serde_json::from_slice(&raw) {
         Ok(v) => v,
-        Err(e) => {
+        Err(_) => {
             if status == reqwest::StatusCode::UNAUTHORIZED
                 || status == reqwest::StatusCode::FORBIDDEN
             {
                 return VolcCall::Auth(format!("Authentication failed (HTTP {status})"));
             }
-            return VolcCall::Soft(format!("Failed to parse response (HTTP {status}): {e}"));
+            return VolcCall::Soft(format!("Failed to parse response (HTTP {status})"));
         }
     };
     // 阿里云 OpenAPI 业务错误常以 200 + Success:false + Code/Message 返回。
@@ -2377,7 +2378,7 @@ async fn qwen_gateway_usage_at(gateway_base: &str, token: &str, region: &str) ->
     );
     let client = match crate::proxy::http_client::no_redirect_for_url(&url) {
         Ok(client) => client,
-        Err(error) => return QwenGateway::Transient(format!("HTTP client: {error}")),
+        Err(_) => return QwenGateway::Transient("HTTP client unavailable".into()),
     };
     let resp = client
         .post(&url)
@@ -2390,7 +2391,7 @@ async fn qwen_gateway_usage_at(gateway_base: &str, token: &str, region: &str) ->
         .await;
     let resp = match resp {
         Ok(r) => r,
-        Err(e) => return QwenGateway::Transient(format!("Network error: {e}")),
+        Err(_) => return QwenGateway::Transient("Network error".into()),
     };
     let status = resp.status();
     if status == reqwest::StatusCode::UNAUTHORIZED {
@@ -2402,14 +2403,17 @@ async fn qwen_gateway_usage_at(gateway_base: &str, token: &str, region: &str) ->
     if qwen_is_transient_status(status) {
         return QwenGateway::Transient(format!("API unavailable (HTTP {status})"));
     }
-    let raw = match resp.bytes().await {
+    let raw = match super::qwen_token_plan::bounded_body(resp).await {
         Ok(b) => b,
-        Err(e) => return QwenGateway::Transient(format!("Failed to read response: {e}")),
+        Err("qwenNetwork") => {
+            return QwenGateway::Transient("Failed to read console response".into())
+        }
+        Err(_) => return QwenGateway::Soft("Console response too large".into()),
     };
     let body: serde_json::Value = match serde_json::from_slice(&raw) {
         Ok(v) => v,
-        Err(e) => {
-            return QwenGateway::Soft(format!("Failed to parse response (HTTP {status}): {e}"));
+        Err(_) => {
+            return QwenGateway::Soft(format!("Failed to parse response (HTTP {status})"));
         }
     };
     if !status.is_success() {
@@ -2445,7 +2449,7 @@ fn qwen_unwrap_usage(body: &serde_json::Value) -> &serde_json::Value {
 /// 把 per* 额度字段映射为 tier。percentage 是 [0,1] 的已用比值（官方 CLI
 /// renderGauge(percentage*100) 佐证）。只映射已知三档
 /// （5 小时 / 周 / 月），未知窗口容忍但不展示（需上游补充标签映射后再显示）。
-fn parse_qwen_token_plan_tiers(payload: &serde_json::Value) -> Vec<QuotaTier> {
+pub(super) fn parse_qwen_token_plan_tiers(payload: &serde_json::Value) -> Vec<QuotaTier> {
     let mut tiers = Vec::new();
     for (pct_field, reset_field, name) in [
         ("per5HourPercentage", "per5HourResetTime", TIER_FIVE_HOUR),
@@ -2533,6 +2537,11 @@ async fn query_qwen_token_plan_at(
             QwenGateway::Body(body) => {
                 let payload = qwen_unwrap_usage(&body);
                 let tiers = parse_qwen_token_plan_tiers(payload);
+                if tiers.is_empty() {
+                    return Ok(make_error(
+                        "No supported individual Token Plan usage window".to_owned(),
+                    ));
+                }
                 return Ok(SubscriptionQuota {
                     tool: "coding_plan".to_string(),
                     credential_status: CredentialStatus::Valid,
@@ -2663,7 +2672,7 @@ pub(crate) async fn query_coding_plan(
                     "Volcengine usage query needs the account AccessKey ID + Secret (not the inference API key)"
                 }
                 _ => {
-                    "Qwen Token Plan usage query needs the Aliyun account AccessKey ID + Secret (not the plan API key)"
+                    "Sign in to Qianwen in usage settings or provide both Alibaba Cloud AccessKey fields"
                 }
             };
             return Ok(Quota(coding_plan_not_found(hint)));

@@ -12,6 +12,7 @@ use crate::services::subscription::SubscriptionQuota;
 
 #[derive(Default)]
 pub struct UsageCache {
+    pub(crate) qwen: super::qwen_token_plan::Sessions,
     subscription: RwLock<HashMap<AppType, SubscriptionQuota>>,
     codex_oauth: RwLock<HashMap<String, SubscriptionQuota>>,
     /// 绑了账号的 Claude 官方卡，按授权中心的账号 id 存（和 Codex 托管账号一样不进应用级缓存）
@@ -191,6 +192,7 @@ impl UsageCache {
 
     /// Drop all process-local usage snapshots after a database/provider restore.
     pub fn invalidate_all(&self) {
+        self.qwen.clear();
         if let Ok(mut subscriptions) = self.subscription.write() {
             subscriptions.clear();
         }

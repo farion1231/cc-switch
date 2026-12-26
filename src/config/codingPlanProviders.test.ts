@@ -328,7 +328,7 @@ describe("injectCodingPlanUsageScript", () => {
     ).toMatchObject({ enabled: false, codingPlanProvider: "volcengine" });
   });
 
-  it("preselects Qwen Token Plan without enabling it (needs AccessKey first)", () => {
+  it("preselects Qwen Token Plan without enabling it before authorization", () => {
     expect(
       inject("opencode", {
         settingsConfig: {

@@ -761,6 +761,20 @@ async fn query_provider_usage_inner(
         let team_organization_id = usage_script.and_then(|s| s.team_organization_id.clone());
         let team_project_id = usage_script.and_then(|s| s.team_project_id.clone());
 
+        if let (Some(script), Some(provider)) = (usage_script, provider) {
+            if crate::services::qwen_token_plan::browser_mode(script, &base_url) {
+                let card = (app_type, provider_id.to_owned());
+                return match state.usage_cache.qwen.query(&card, provider).await {
+                    Ok(usage) => Ok(usage),
+                    Err("qwenNetwork") => Err("qwenNetwork".to_string()),
+                    Err(key) => Ok(crate::provider::UsageResult {
+                        success: false,
+                        data: None,
+                        error: Some(key.to_owned()),
+                    }),
+                };
+            }
+        }
         let outcome = crate::services::coding_plan::query_coding_plan(
             &base_url,
             &api_key,

@@ -12,6 +12,7 @@ import {
 } from "@/components/SubscriptionQuotaFooter";
 import type { QuotaTier } from "@/types/subscription";
 import { QuotaBars, QuotaLines } from "@/components/quota/QuotaLines";
+import { qwenError } from "@/components/quota/QwenPlanDetails";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
 import {
   balanceLine,
@@ -133,6 +134,10 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
   const isTokenPlan =
     provider.meta?.usage_script?.templateType === "token_plan";
 
+  const isQwen =
+    isTokenPlan &&
+    provider.meta?.usage_script?.codingPlanProvider === "qwen_token_plan";
+
   // 按用户配置自动查询，未启用的供应商也可能在其他客户端产生用量。
   const autoQueryInterval = provider.meta?.usage_script?.autoQueryInterval ?? 0;
 
@@ -155,7 +160,10 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
 
   // 错误状态（业务失败，或无缓存成功值的 reject）
   if (!usage || !usage.success) {
-    const reason = usage?.error || t("usage.queryFailed");
+    const reason =
+      isQwen && (!usage || usage.error?.startsWith("qwen"))
+        ? qwenError(t, usage?.error)
+        : usage?.error || t("usage.queryFailed");
     if (inline) {
       return (
         <QuotaLines
@@ -198,6 +206,7 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
       const label = tierLabel(t, tier.name, inline);
       const line = tierLine(t, tier, label, {
         short: tierShortLabel(t, tier.name, inline),
+        fractional: isQwen,
         display,
       });
       return {

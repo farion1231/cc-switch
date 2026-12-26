@@ -417,23 +417,31 @@ export function tierLine(
     display = "left",
     compact = false,
     paceDisabled = false,
+    fractional = false,
   }: {
+    fractional?: boolean;
     short?: string;
     display?: QuotaDisplay;
     compact?: boolean;
     paceDisabled?: boolean;
   } = {},
 ): QuotaLine {
-  const left = Math.max(0, Math.round(100 - (tier.utilization ?? 0)));
+  const rawLeft = Math.max(0, 100 - (tier.utilization ?? 0));
+  const left = fractional ? rawLeft : Math.round(rawLeft);
   const used = display === "used";
-  const shown = used ? 100 - left : left;
+  const bar = used ? 100 - left : left;
+  const shown = fractional
+    ? bar > 0 && bar < 0.05
+      ? "<0.1"
+      : Number(bar.toFixed(1))
+    : bar;
   const params = labelParams(label);
   return {
     key: tier.name,
     tierName: tier.name,
     paceWindow: tier.paceWindow,
     left,
-    bar: shown,
+    bar,
     display,
     ...(paceDisabled ? { paceDisabled: true } : {}),
     tone: toneForLeft(left),

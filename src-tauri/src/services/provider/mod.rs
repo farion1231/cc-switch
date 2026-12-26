@@ -7204,6 +7204,13 @@ impl ProviderService {
     ) -> Result<ProviderMutationResult, AppError> {
         let _native_guard = lock_native_provider_operations(state, &app_type);
         let mut provider = provider;
+        let card = (
+            app_type.clone(),
+            original_id.unwrap_or(&provider.id).to_owned(),
+        );
+        if state.usage_cache.qwen.invalidate_changed(&card, &provider) {
+            state.usage_cache.invalidate_script(&app_type, &card.1);
+        }
         if app_type == AppType::Kimi {
             // Official cards come from signing in. Their models, name and notes are
             // editable; the connection stays as signed in, and no edit may turn
@@ -7665,6 +7672,13 @@ impl ProviderService {
         id: &str,
     ) -> Result<ProviderMutationResult, AppError> {
         let _native_guard = lock_native_provider_operations(state, &app_type);
+        if state
+            .usage_cache
+            .qwen
+            .remove(&(app_type.clone(), id.to_owned()), None)
+        {
+            state.usage_cache.invalidate_script(&app_type, id);
+        }
         // Guard the account-binding check and deletion with the same lock as card creation/edits.
         let _official_guard = if official_account_cards::auth_provider_for_app(&app_type).is_some()
             && !uses_native_lock(&app_type)

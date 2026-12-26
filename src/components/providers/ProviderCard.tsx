@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { ProviderIconBox } from "@/components/ProviderIconBox";
 import { HoverTip } from "@/components/ui/hover-tip";
 import UsageFooter from "@/components/UsageFooter";
+import { QwenPlanDetails } from "@/components/quota/QwenPlanDetails";
 import SubscriptionQuotaFooter from "@/components/SubscriptionQuotaFooter";
 import CopilotCliQuotaFooter from "@/components/CopilotCliQuotaFooter";
 import CopilotQuotaFooter from "@/components/CopilotQuotaFooter";
@@ -428,6 +429,10 @@ export function ProviderCard({
 
   const isTokenPlan =
     provider.meta?.usage_script?.templateType === "token_plan";
+  const isQwen =
+    scriptUsageActive &&
+    isTokenPlan &&
+    provider.meta?.usage_script?.codingPlanProvider === "qwen_token_plan";
   // 官方订阅的额度窗口不能按普通多套餐展开；缓存残留的旧脚本结果同样不认。
   const hasMultiplePlans =
     scriptUsageActive &&
@@ -719,6 +724,19 @@ export function ProviderCard({
                     />
                   )
                 ) : null
+              ) : isQwen &&
+                usage?.error === "qwenSignInRequired" &&
+                onConfigureUsage ? (
+                <button
+                  type="button"
+                  className="text-caption text-fg-2 underline underline-offset-2 hover:text-fg-1"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onConfigureUsage(provider);
+                  }}
+                >
+                  {t("usageScript.qwenLogin")}
+                </button>
               ) : hasMultiplePlans ? (
                 <span className="text-caption text-fg-2">
                   {t("usage.multiplePlans", {
@@ -809,6 +827,9 @@ export function ProviderCard({
         </div>
       </div>
 
+      {isQwen && usage?.success && usage.data && (
+        <QwenPlanDetails data={usage.data} />
+      )}
       {isExpanded && hasMultiplePlans && (
         <div className="mx-4 mb-3 border-t border-border pt-3">
           <UsageFooter

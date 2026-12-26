@@ -1737,6 +1737,10 @@ pub fn run() {
             commands::get_xai_oauth_models,
             commands::get_xai_oauth_quota,
             commands::get_coding_plan_quota,
+            commands::qwen_plan_login,
+            commands::qwen_plan_disconnect,
+            commands::qwen_plan_connected,
+            commands::qwen_plan_usage,
             commands::get_balance,
             // Unified MCP management (SQLite SSOT)
             commands::get_mcp_servers,

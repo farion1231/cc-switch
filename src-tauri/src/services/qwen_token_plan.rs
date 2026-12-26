@@ -1,0 +1,642 @@
+//! Qianwen AI individual Token Plan (Beijing). Protocol reference:
+//! @qianwenai/qianwen-cli 1.15.0, auth login and subscription tokenplan status.
+//! No browser cookies, inference keys or persisted account credentials.
+
+use super::coding_plan::{detect_provider_id, parse_qwen_token_plan_tiers};
+use super::subscription::{TIER_MONTHLY, TIER_WEEKLY_LIMIT};
+use crate::app_config::AppType;
+use crate::provider::{Provider, UsageData, UsageResult};
+use crate::proxy::http_client::no_redirect_for_url;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use chrono::{DateTime, Utc};
+use reqwest::{RequestBuilder, StatusCode};
+use ring::rand::{SecureRandom, SystemRandom};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::{watch, Mutex as AsyncMutex};
+use tokio::time::{sleep, timeout, Instant};
+use url::Url;
+use uuid::Uuid;
+
+const REGION: &str = "cn-beijing";
+const SOLO: &str = "sfm_tokenplansolo_public_cn";
+const SUBSCRIPTION: &str = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/subscription";
+const QUOTA_CONFIG: &str = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/quota-config";
+const USAGE: &str = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage";
+const MAX_BODY: usize = 512 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
+const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
+
+struct Endpoints<'a> {
+    code: &'a str,
+    poll: &'a str,
+    issuer: &'a str,
+    gateway: &'a str,
+}
+
+const QIANWEN: Endpoints<'static> = Endpoints {
+    code: "https://t.qianwenai.com/cli/device/code",
+    poll: "https://t.qianwenai.com/cli/device/token",
+    issuer: "https://cli.qianwenai.com/data/v2/api.json",
+    gateway: "https://cs-data.qianwenai.com/cli/api.json",
+};
+
+// Only fixed error keys cross IPC. Device requests have secrets in their URLs,
+// so even a reqwest error or redirect must never be logged or returned.
+const INVALID: &str = "qwenInvalidResponse";
+const NETWORK: &str = "qwenNetwork";
+const DENIED: &str = "qwenDenied";
+const SIGN_IN: &str = "qwenSignInRequired";
+const EXPIRED: &str = "qwenExpired";
+const CANCELLED: &str = "qwenCancelled";
+const UNSUPPORTED: &str = "qwenUnsupported";
+const NO_PLAN: &str = "qwenNoPlan";
+const NOT_LOGGED_IN: &str = "qwenConsoleExpired";
+type Result<T> = std::result::Result<T, &'static str>;
+
+fn post(url: &str) -> Result<RequestBuilder> {
+    Ok(no_redirect_for_url(url)
+        .map_err(|_| NETWORK)?
+        .post(url)
+        .header(
+            "User-Agent",
+            concat!("CC-Switch/", env!("CARGO_PKG_VERSION")),
+        )
+        .timeout(REQUEST_TIMEOUT))
+}
+
+async fn send(request: RequestBuilder) -> Result<Value> {
+    let response = request.send().await.map_err(|_| NETWORK)?;
+    match response.status() {
+        StatusCode::UNAUTHORIZED => return Err(SIGN_IN),
+        StatusCode::FORBIDDEN => return Err(DENIED),
+        StatusCode::TOO_MANY_REQUESTS | StatusCode::REQUEST_TIMEOUT => return Err(NETWORK),
+        status if status.is_server_error() => return Err(NETWORK),
+        status if !status.is_success() => return Err(INVALID),
+        _ => {}
+    }
+    let bytes = bounded_body(response).await?;
+    serde_json::from_slice(&bytes).map_err(|_| INVALID)
+}
+
+pub(super) async fn bounded_body(mut response: reqwest::Response) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| NETWORK)? {
+        if bytes.len() + chunk.len() > MAX_BODY {
+            return Err(INVALID);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+fn token(value: &Value) -> Result<&str> {
+    value
+        .as_str()
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 16384
+                && s.bytes().all(|b| b.is_ascii_graphic())
+                && !s.bytes().all(|b| b == b'*')
+                && !matches!(
+                    s.to_ascii_lowercase().as_str(),
+                    "[redacted]" | "<redacted>" | "<omitted>"
+                )
+        })
+        .ok_or(INVALID)
+}
+
+fn is_page(url: &Url, host: &str, path: &str) -> bool {
+    url.scheme() == "https"
+        && url.host_str() == Some(host)
+        && url.path() == path
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.fragment().is_none()
+}
+
+fn verification_url(raw: &str) -> Result<Url> {
+    let url = Url::parse(raw).map_err(|_| INVALID)?;
+    if !is_page(&url, "account.qianwenai.com", "/sso/OIDCAuth") {
+        return Err(INVALID);
+    }
+    let mut callback = false;
+    let mut auth = false;
+    for (key, value) in url.query_pairs() {
+        match key.as_ref() {
+            "oauth_callback" if !callback => {
+                let target = Url::parse(&value).map_err(|_| INVALID)?;
+                let mut params = target.query_pairs();
+                if !is_page(&target, "www.qianwenai.com", "/oauth/confirm")
+                    || !params
+                        .next()
+                        .is_some_and(|(k, v)| k == "auth_token" && !v.is_empty())
+                    || params.next().is_some()
+                {
+                    return Err(INVALID);
+                }
+                callback = true;
+            }
+            "auth_token" if !auth && !value.is_empty() => auth = true,
+            "app_type" | "lang" => {}
+            _ => return Err(INVALID),
+        }
+    }
+    (callback && auth).then_some(url).ok_or(INVALID)
+}
+
+struct Credentials {
+    bearer: String,
+    expires: DateTime<Utc>,
+    console: Option<String>,
+}
+
+enum Poll {
+    Pending,
+    SlowDown,
+    Complete(Credentials),
+}
+
+fn parse_poll(body: &Value) -> Result<Poll> {
+    let status = body
+        .pointer("/Data/Status")
+        .or_else(|| body.get("status"))
+        .and_then(Value::as_str)
+        .ok_or(INVALID)?;
+    match status.to_ascii_lowercase().as_str() {
+        "authorization_pending" => Ok(Poll::Pending),
+        "slow_down" => Ok(Poll::SlowDown),
+        "access_denied" => Err(DENIED),
+        "expired_token" => Err(EXPIRED),
+        "complete" if body.get("Success").is_none_or(|ok| ok == true) => {
+            let data = &body["Data"]["Credentials"];
+            let bearer = data
+                .get("AccessToken")
+                .unwrap_or(&body["credentials"]["access_token"]);
+            let expiry = data
+                .get("ExpireTime")
+                .unwrap_or(&body["credentials"]["expire_time"]);
+            let expires = DateTime::parse_from_rfc3339(expiry.as_str().ok_or(INVALID)?)
+                .map_err(|_| INVALID)?
+                .with_timezone(&Utc);
+            if expires <= Utc::now() {
+                return Err(EXPIRED);
+            }
+            Ok(Poll::Complete(Credentials {
+                bearer: token(bearer)?.to_owned(),
+                expires,
+                console: None,
+            }))
+        }
+        _ => Err(INVALID),
+    }
+}
+
+impl Endpoints<'_> {
+    async fn authorize(&self, open: impl FnOnce(&str) -> bool) -> Result<Credentials> {
+        let client = Uuid::new_v4().to_string();
+        let mut bytes = [0_u8; 32];
+        SystemRandom::new().fill(&mut bytes).map_err(|_| INVALID)?;
+        let verifier = URL_SAFE_NO_PAD.encode(bytes);
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        let body = send(post(self.code)?.query(&[
+            ("client_id", &*client),
+            ("code_challenge", &*challenge),
+            ("code_challenge_method", "S256"),
+        ]))
+        .await?;
+        let data = &body["Data"];
+        if body["Success"] != true {
+            return Err(DENIED);
+        }
+        let device = token(&data["Token"])?;
+        let url = verification_url(data["VerificationUrl"].as_str().ok_or(INVALID)?)?;
+        let ttl = data["ExpiresIn"]
+            .as_u64()
+            .filter(|v| *v > 0)
+            .ok_or(INVALID)?
+            .min(600);
+        let mut interval = data["Interval"]
+            .as_u64()
+            .filter(|v| (1..=60).contains(v))
+            .ok_or(INVALID)?;
+        let deadline = Instant::now() + Duration::from_secs(ttl);
+        if !open(url.as_str()) {
+            return Err("qwenOpenFailed");
+        }
+        tokio::time::timeout_at(deadline, async {
+            let mut transient_failures = 0;
+            loop {
+                sleep(Duration::from_secs(interval)).await;
+                let body = match send(post(self.poll)?.query(&[
+                    ("client_id", &*client),
+                    ("token", device),
+                    ("code_verifier", &*verifier),
+                ]))
+                .await
+                {
+                    Err(NETWORK) if transient_failures < 2 => {
+                        transient_failures += 1;
+                        interval += 5;
+                        continue;
+                    }
+                    other => other?,
+                };
+                transient_failures = 0;
+                match parse_poll(&body)? {
+                    Poll::Pending => {}
+                    Poll::SlowDown => interval += 5,
+                    Poll::Complete(auth) => return Ok(auth),
+                }
+            }
+        })
+        .await
+        .map_err(|_| EXPIRED)?
+    }
+
+    async fn issue(&self, bearer: &str) -> Result<String> {
+        let response = send(post(self.issuer)?.bearer_auth(bearer).json(&json!({
+            "product": "ModelStudioRegional", "action": "GenerateCLIAccessToken",
+            "version": "2026-02-10", "region": REGION, "params": {}
+        })))
+        .await?;
+        if response["code"] != "200" || response["successResponse"] != true {
+            return Err(match response["code"].as_str() {
+                Some("401") => SIGN_IN,
+                Some("403") => DENIED,
+                _ => INVALID,
+            });
+        }
+        let derived = token(&response["data"]["cliAccessToken"])?;
+        if derived == bearer {
+            return Err(INVALID);
+        }
+        Ok(derived.to_owned())
+    }
+
+    async fn gateway(&self, api: &'static str, console: &str) -> Result<Value> {
+        let mut data = json!({"cornerstoneParam": {
+            "protocol":"V2", "console":"ONE_CONSOLE", "productCode":"p_efm",
+            "switchUserType":3, "consoleSite":"QIANWENAI"
+        }});
+        if api == SUBSCRIPTION {
+            data["commodityCode"] = json!(SOLO);
+        }
+        let params = json!({"Api":api,"V":"1.0","Data":data}).to_string();
+        let response = send(
+            post(self.gateway)?
+                .query(&[
+                    ("action", "BroadScopeAspnGateway"),
+                    ("product", "sfm_bailian"),
+                    ("api", api),
+                ])
+                .bearer_auth(console)
+                .form(&[("params", &*params), ("region", REGION)]),
+        )
+        .await
+        .map_err(|e| if e == SIGN_IN { NOT_LOGGED_IN } else { e })?;
+        unwrap_gateway(response)
+    }
+
+    async fn quota(&self, auth: &mut Credentials) -> Result<UsageResult> {
+        loop {
+            if auth.expires <= Utc::now() {
+                return Err(SIGN_IN);
+            }
+            let cached = auth.console.is_some();
+            if !cached {
+                auth.console = Some(self.issue(&auth.bearer).await?);
+            }
+            let console = auth.console.as_deref().ok_or(INVALID)?;
+            let reply = self.fetch_plan(console).await;
+            if matches!(reply, Err(NOT_LOGGED_IN)) {
+                auth.console = None;
+                // As in the CLI, retry only when a previously cached token was rejected.
+                if cached {
+                    continue;
+                }
+                return Err(SIGN_IN);
+            }
+            return reply;
+        }
+    }
+
+    async fn fetch_plan(&self, console: &str) -> Result<UsageResult> {
+        let subscription = self.gateway(SUBSCRIPTION, console).await?;
+        let spec = active_plan(&subscription, Utc::now().timestamp_millis())?;
+        let (usage, config) = tokio::join!(
+            self.gateway(USAGE, console),
+            self.gateway(QUOTA_CONFIG, console)
+        );
+        let usage = usage?;
+        // Configuration is optional. The percentage is authoritative on its own.
+        plan_usage(spec, &usage, config.as_ref().ok())
+    }
+}
+
+fn unwrap_gateway(mut body: Value) -> Result<Value> {
+    if body["code"] != "200" || body["successResponse"] != true {
+        return Err(INVALID);
+    }
+    let gateway = &body["data"];
+    if gateway["success"] == false && gateway["errorCode"] == "BailianGateway.Login.NotLogined" {
+        return Err(NOT_LOGGED_IN);
+    }
+    if gateway["success"] != true || gateway.get("errorCode").is_some_and(|e| e != "") {
+        return Err(DENIED);
+    }
+    let v2 = &gateway["DataV2"];
+    if !v2["ret"]
+        .as_array()
+        .and_then(|r| r.first())
+        .and_then(Value::as_str)
+        .is_some_and(|s| s.starts_with("SUCCESS::"))
+        || v2["data"]["success"] != true
+        || v2["data"]["code"] != "SUCCESS"
+    {
+        return Err(INVALID);
+    }
+    Ok(body
+        .pointer_mut("/data/DataV2/data/data")
+        .map(Value::take)
+        .unwrap_or(Value::Null))
+}
+
+fn active_plan(subscription: &Value, now: i64) -> Result<&str> {
+    if subscription.is_null() || subscription["status"] != "VALID" {
+        return Err(NO_PLAN);
+    }
+    if subscription.get("commodityCode").is_some_and(|v| v != SOLO)
+        || !subscription["startTime"]
+            .as_i64()
+            .is_some_and(|start| start > 0 && start <= now)
+        || !subscription["endTime"]
+            .as_i64()
+            .is_some_and(|end| end > now && end <= 253_402_300_799_999)
+        || subscription["instanceCode"]
+            .as_str()
+            .is_none_or(|s| s.trim().is_empty())
+    {
+        return Err(INVALID);
+    }
+    match subscription["specCode"].as_str() {
+        Some(spec @ ("lite" | "essential" | "standard" | "pro")) => Ok(spec),
+        _ => Err(INVALID),
+    }
+}
+
+fn plan_usage(spec: &str, usage: &Value, config: Option<&Value>) -> Result<UsageResult> {
+    let data: Vec<_> = parse_qwen_token_plan_tiers(usage)
+        .into_iter()
+        .map(|tier| {
+            // The CLI reports no absolute balance for individual accounts. A plan
+            // upgrade can prorate the cycle, so never represent this as actual spend.
+            let cycle = match tier.name.as_str() {
+                TIER_MONTHLY => Some("monthly"),
+                TIER_WEEKLY_LIMIT => Some("weekly"),
+                _ => None,
+            };
+            let total = config
+                .and_then(|c| c.get(spec))
+                .and_then(|c| c.get(cycle?))
+                .and_then(Value::as_f64)
+                .filter(|v| *v > 0.0 && *v <= 9_007_199_254_740_991.0);
+            let mut label = spec.to_owned();
+            label[..1].make_ascii_uppercase();
+            let extra = json!({
+                "resetsAt": tier.resets_at,
+                "planLabel": format!("Qwen · {label}"),
+                "qwenPlanCredits": total,
+            });
+            UsageData {
+                plan_name: Some(tier.name),
+                pace_window: tier.pace_window,
+                extra: Some(extra.to_string()),
+                total: Some(100.0),
+                used: Some(tier.utilization),
+                remaining: Some(100.0 - tier.utilization),
+                unit: Some("%".to_owned()),
+                is_valid: Some(true),
+                remaining_kind: None,
+                invalid_message: None,
+            }
+        })
+        .collect();
+    if data.is_empty() {
+        return Err(INVALID);
+    }
+    Ok(UsageResult {
+        success: true,
+        data: Some(data),
+        error: None,
+    })
+}
+
+// A login belongs to one saved provider, including its inference endpoint and
+// key. The key is only hashed locally, never sent to any account API.
+type Card = (AppType, String);
+type Fingerprint = [u8; 32];
+
+fn fingerprint(app: &AppType, provider: &Provider) -> Result<Fingerprint> {
+    let (url, key) = provider.resolve_usage_credentials(app);
+    // Explicit selection on a Beijing pay-as-you-go card shows the signed-in
+    // account's plan only. Never auto-detect PAYG as a Token Plan endpoint.
+    if detect_provider_id(&url) != Some("qwen_token_plan")
+        && !matches!(
+            crate::codex_config::codex_url_host(&url).as_str(),
+            "maas.qianwenaiapi.com" | "cn-beijing.maas.qianwenaiapi.com" | "dashscope.aliyuncs.com"
+        )
+    {
+        return Err(UNSUPPORTED);
+    }
+    Ok(Sha256::new()
+        .chain_update(url.as_bytes())
+        .chain_update([0])
+        .chain_update(key.as_bytes())
+        .finalize()
+        .into())
+}
+
+struct Session {
+    fingerprint: Fingerprint,
+    flow: Uuid,
+    // Dropping this sender cancels pending browser polling and in-flight reads.
+    cancel: watch::Sender<()>,
+    auth: Option<Arc<AsyncMutex<Credentials>>>,
+    expires: Option<DateTime<Utc>>,
+}
+
+pub(crate) fn browser_mode(script: &crate::provider::UsageScript, base_url: &str) -> bool {
+    script.template_type.as_deref() == Some("token_plan")
+        && script
+            .coding_plan_provider
+            .as_deref()
+            .or_else(|| detect_provider_id(base_url))
+            == Some("qwen_token_plan")
+        && script
+            .access_key_id
+            .as_deref()
+            .is_none_or(|s| s.trim().is_empty())
+        && script
+            .secret_access_key
+            .as_deref()
+            .is_none_or(|s| s.trim().is_empty())
+}
+
+#[derive(Default)]
+pub(crate) struct Sessions(Mutex<HashMap<Card, Session>>);
+
+impl Sessions {
+    pub fn clear(&self) {
+        if let Ok(mut entries) = self.0.lock() {
+            entries.clear();
+        }
+    }
+
+    pub fn remove(&self, card: &Card, flow: Option<Uuid>) -> bool {
+        self.0.lock().is_ok_and(|mut entries| {
+            if entries
+                .get(card)
+                .is_some_and(|s| flow.is_none_or(|id| id == s.flow))
+            {
+                entries.remove(card);
+                return true;
+            }
+            false
+        })
+    }
+
+    fn current<T>(
+        &self,
+        card: &Card,
+        provider: &Provider,
+        read: impl FnOnce(&Session) -> T,
+    ) -> Result<T> {
+        let mut entries = self.0.lock().map_err(|_| INVALID)?;
+        let session = entries.get(card).ok_or(SIGN_IN)?;
+        if fingerprint(&card.0, provider) != Ok(session.fingerprint)
+            || session.expires.is_some_and(|t| t <= Utc::now())
+        {
+            entries.remove(card);
+            return Err(SIGN_IN);
+        }
+        Ok(read(session))
+    }
+
+    pub fn invalidate_changed(&self, card: &Card, provider: &Provider) -> bool {
+        let Ok(mut entries) = self.0.lock() else {
+            return false;
+        };
+        let Some(session) = entries.get(card) else {
+            return false;
+        };
+        let keep = card.1 == provider.id
+            && provider
+                .meta
+                .as_ref()
+                .and_then(|m| m.usage_script.as_ref())
+                .is_some_and(|s| {
+                    s.enabled && browser_mode(s, &provider.resolve_usage_credentials(&card.0).0)
+                })
+            && fingerprint(&card.0, provider) == Ok(session.fingerprint);
+        if !keep {
+            entries.remove(card);
+        }
+        !keep
+    }
+
+    pub fn connected(&self, card: &Card, provider: &Provider) -> bool {
+        self.current(card, provider, |s| s.auth.is_some())
+            .unwrap_or(false)
+    }
+
+    pub async fn login(
+        &self,
+        card: &Card,
+        provider: &Provider,
+        flow: Uuid,
+        open: impl FnOnce(&str) -> bool,
+    ) -> Result<()> {
+        self.login_at(&QIANWEN, card, provider, flow, open).await
+    }
+
+    async fn login_at(
+        &self,
+        endpoints: &Endpoints<'_>,
+        card: &Card,
+        provider: &Provider,
+        flow: Uuid,
+        open: impl FnOnce(&str) -> bool,
+    ) -> Result<()> {
+        let fingerprint = fingerprint(&card.0, provider)?;
+        let (cancel, mut rx) = watch::channel(());
+        self.0.lock().map_err(|_| INVALID)?.insert(
+            card.clone(),
+            Session {
+                flow,
+                fingerprint,
+                cancel,
+                auth: None,
+                expires: None,
+            },
+        );
+        let auth = tokio::select! {
+            biased;
+            _ = rx.changed() => return Err(CANCELLED),
+            result = endpoints.authorize(open) => result,
+        };
+        let mut entries = self.0.lock().map_err(|_| INVALID)?;
+        let session = entries
+            .get_mut(card)
+            .filter(|s| s.flow == flow)
+            .ok_or(CANCELLED)?;
+        match auth {
+            Ok(credentials) => {
+                session.expires = Some(credentials.expires);
+                session.auth = Some(Arc::new(AsyncMutex::new(credentials)));
+                Ok(())
+            }
+            Err(e) => {
+                entries.remove(card);
+                Err(e)
+            }
+        }
+    }
+
+    pub async fn query(&self, card: &Card, provider: &Provider) -> Result<UsageResult> {
+        self.query_at(&QIANWEN, card, provider).await
+    }
+
+    async fn query_at(
+        &self,
+        endpoints: &Endpoints<'_>,
+        card: &Card,
+        provider: &Provider,
+    ) -> Result<UsageResult> {
+        let (flow, auth, mut cancel) = self.current(card, provider, |s| {
+            (s.flow, s.auth.clone(), s.cancel.subscribe())
+        })?;
+        let auth = auth.ok_or(SIGN_IN)?;
+        let response = tokio::select! {
+            biased;
+            _ = cancel.changed() => return Err(CANCELLED),
+            result = timeout(QUERY_TIMEOUT, async {
+                let mut auth = auth.lock().await;
+                endpoints.quota(&mut auth).await
+            }) => result.map_err(|_| NETWORK)?,
+        };
+        if matches!(response, Err(SIGN_IN)) {
+            self.remove(card, Some(flow));
+        } else if self.current(card, provider, |s| s.flow)? != flow {
+            return Err(CANCELLED);
+        }
+        response
+    }
+}
+
+#[cfg(test)]
+mod tests;

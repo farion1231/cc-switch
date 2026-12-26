@@ -1,3 +1,4 @@
+import type { AppId } from "./types";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AgyAccountQuota,
@@ -37,6 +38,24 @@ export const subscriptionApi = {
     accountId: string,
   ): Promise<SubscriptionQuota | null> =>
     invoke("agy_account_last_quota", { accountId }),
+  qwenPlanLogin: (
+    app: AppId,
+    providerId: string,
+    flowId: string,
+  ): Promise<void> => invoke("qwen_plan_login", { app, providerId, flowId }),
+  qwenPlanDisconnect: (
+    app: AppId,
+    providerId: string,
+    flowId?: string,
+  ): Promise<void> =>
+    invoke("qwen_plan_disconnect", { app, providerId, flowId }),
+  qwenPlanConnected: (app: AppId, providerId: string): Promise<boolean> =>
+    invoke("qwen_plan_connected", { app, providerId }),
+  qwenPlanUsage: (
+    app: AppId,
+    providerId: string,
+  ): Promise<import("@/types").UsageResult> =>
+    invoke("qwen_plan_usage", { app, providerId }),
   getCodingPlanQuota: (
     baseUrl: string,
     apiKey: string,
