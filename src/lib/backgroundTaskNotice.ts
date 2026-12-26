@@ -3,6 +3,10 @@ import { toast } from "@/lib/toast";
 import { usageApi } from "@/lib/api/usage";
 import { queryClient } from "@/lib/query";
 import { MODELS_DEV_SYNC_CONFIG_QUERY_KEY } from "@/lib/modelsDevAutoSync";
+import {
+  DEFAULT_MODEL_CATALOG_SOURCE,
+  type ModelCatalogSource,
+} from "@/types/usage";
 import { extractErrorMessage } from "@/utils/errorUtils";
 
 /**
@@ -71,11 +75,13 @@ async function disableModelsDevAutoSync() {
 export function notifyBackgroundTaskFailed(
   task: BackgroundTask,
   error: unknown,
+  options?: { source?: ModelCatalogSource },
 ) {
   if (shownThisLaunch.has(task) || isMuted(task)) return;
   shownThisLaunch.add(task);
 
   const detail = detailOf(error);
+  const source = options?.source ?? DEFAULT_MODEL_CATALOG_SOURCE;
   // 启动时可能正盖着别的对话框，给足时间看清楚、点按钮
   const common = { duration: 20000, closeButton: true } as const;
 
@@ -96,6 +102,7 @@ export function notifyBackgroundTaskFailed(
   toast.warning(i18n.t("backgroundTask.modelsDevSyncFailed.title"), {
     ...common,
     description: i18n.t("backgroundTask.modelsDevSyncFailed.description", {
+      source,
       detail,
     }),
     action: {

@@ -932,17 +932,30 @@ pub async fn auth_set_default_account(
         AUTH_PROVIDER_AGY_OAUTH => {
             let state = app_state.inner().clone();
             let accounts = agy_state.0.clone();
-            let handle = app.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                let provider_changed = agy_direct::switch_account(&state, &accounts, &account_id)
-                    .map_err(|e| e.to_string())?;
-                if provider_changed {
-                    crate::tray::refresh_tray_menu(&handle);
-                }
-                Ok(())
+            let target_account = account_id.clone();
+            let mut provider_changed = tauri::async_runtime::spawn_blocking(move || {
+                agy_direct::switch_account(&state, &accounts, &target_account)
+                    .map_err(|e| e.to_string())
             })
             .await
-            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())??;
+            if !provider_changed {
+                provider_changed = crate::services::provider::official_account_cards::sync_agy_official_current_for_account(
+                    app_state.inner(),
+                    &account_id,
+                    None,
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+            if provider_changed {
+                crate::commands::official_cards_sync::emit_official_cards_updated(
+                    &app,
+                    &AppType::Agy,
+                );
+                crate::tray::refresh_tray_menu(&app);
+            }
+            Ok(())
         }
         // 还原这个账号的那组凭据文件（要求对应版本已退出，且属于当前选中的版本）
         AUTH_PROVIDER_WORKBUDDY_ACCOUNT => {

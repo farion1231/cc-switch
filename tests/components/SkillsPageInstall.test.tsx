@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 import { SkillsPage } from "@/components/skills/SkillsPage";
@@ -22,9 +23,10 @@ const m = vi.hoisted(() => ({
   failures: [] as SkillRepoFailure[],
   installed: [] as InstalledSkill[],
   repos: [] as SkillRepo[],
+  searchCalls: [] as Array<{ query: string; limit: number }>,
 }));
 
-// 同一个 query 返回同一个对象，否则 useEffect([skillsShResult]) 会无限 setState
+// 同一个 query 返回同一个对象，保持引用稳定
 const searchCache = new Map<
   string,
   {
@@ -33,28 +35,27 @@ const searchCache = new Map<
     isFetching: boolean;
     isPlaceholderData?: boolean;
     isError?: boolean;
-    dataUpdatedAt?: number;
-    refetch?: () => void;
+    isPaused?: boolean;
+    refetch?: () => Promise<{ isError: boolean }>;
   }
 >();
 
 const setSearchResult = (
   query: string,
-  offset: number,
   result: SkillsShSearchResult | undefined,
   state: Partial<{
     isLoading: boolean;
     isFetching: boolean;
+    isPlaceholderData: boolean;
     isError: boolean;
-    dataUpdatedAt: number;
-    refetch: () => void;
+    isPaused: boolean;
+    refetch: () => Promise<{ isError: boolean }>;
   }> = {},
 ) => {
-  searchCache.set(`${query}:${offset}`, {
+  searchCache.set(query, {
     data: result,
     isLoading: false,
     isFetching: false,
-    dataUpdatedAt: 1,
     ...state,
   });
 };
@@ -90,12 +91,16 @@ vi.mock("@/hooks/useSkills", () => ({
   useSkillRepos: () => ({ data: m.repos, isLoading: false, refetch: vi.fn() }),
   useAddSkillRepo: () => ({ mutateAsync: m.addRepo }),
   useRemoveSkillRepo: () => ({ mutateAsync: vi.fn() }),
-  useSearchSkillsSh: (query: string, _limit: number, offset: number) =>
-    searchCache.get(`${query}:${offset}`) ?? {
-      data: undefined,
-      isLoading: false,
-      isFetching: false,
-    },
+  useSearchSkillsSh: (query: string, limit: number) => {
+    m.searchCalls.push({ query, limit });
+    return (
+      searchCache.get(query) ?? {
+        data: undefined,
+        isLoading: false,
+        isFetching: false,
+      }
+    );
+  },
 }));
 
 const makeSkillsSh = (
@@ -170,11 +175,12 @@ describe("SkillsPage (Discover)", () => {
     m.failures = [];
     m.installed = [];
     m.repos = [];
+    m.searchCalls = [];
     searchCache.clear();
   });
 
   it("installs the chosen skills.sh result into the first install-to app", async () => {
-    setSearchResult("agent", 0, {
+    setSearchResult("agent", {
       skills: [
         makeSkillsSh({ key: "a", name: "Agent Browser A" }),
         makeSkillsSh({
@@ -184,7 +190,6 @@ describe("SkillsPage (Discover)", () => {
           repoName: "repo-b",
         }),
       ],
-      totalCount: 2,
       query: "agent",
     });
     const { installTo } = renderPage();
@@ -210,9 +215,8 @@ describe("SkillsPage (Discover)", () => {
   });
 
   it("keeps skills.sh results when the same query is submitted again", async () => {
-    setSearchResult("figma", 0, {
+    setSearchResult("figma", {
       skills: [makeSkillsSh({ key: "f", name: "figma-use" })],
-      totalCount: 1,
       query: "figma",
     });
     renderPage();
@@ -225,28 +229,85 @@ describe("SkillsPage (Discover)", () => {
     expect(screen.getByText("figma-use")).toBeInTheDocument();
   });
 
-  it("refetches the first skills.sh page when retrying after a failure", async () => {
-    const refetch = vi.fn();
-    setSearchResult("boom", 0, undefined, { isError: true, refetch });
+  it("refetches skills.sh search when retrying after a failure", async () => {
+    const refetch = vi.fn().mockResolvedValue({ isError: false });
+    setSearchResult("boom", undefined, { isError: true, refetch });
     renderPage();
     await userEvent.type(
       screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
       "boom{Enter}",
     );
     expect(screen.getByText("skills.skillssh.error")).toBeInTheDocument();
-    // 第一页失败时 query key 没变，重试必须显式 refetch，不能只把 offset 设回 0
-    await userEvent.click(screen.getByRole("button", { name: "common.retry" }));
+    // 同查询再按回车也重试
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "{Enter}",
+    );
     expect(refetch).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: "common.retry" }));
+    expect(refetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not toast again when retrying a failed search that shows the inline error", async () => {
+    const refetch = vi.fn().mockResolvedValue({ isError: true });
+    setSearchResult("boom", undefined, { isError: true, refetch });
+    renderPage();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "boom{Enter}",
+    );
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "{Enter}",
+    );
+    await waitFor(() => expect(refetch).toHaveBeenCalledTimes(1));
+    expect(toast.warning).not.toHaveBeenCalled();
   });
 
   it("shows the loading state while a skills.sh query is fetching", async () => {
-    setSearchResult("x1", 0, undefined, { isLoading: true, isFetching: true });
+    setSearchResult("x1", undefined, { isLoading: true, isFetching: true });
     renderPage();
     await userEvent.type(
       screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
       "x1{Enter}",
     );
     expect(screen.getByText("skills.skillssh.loading")).toBeInTheDocument();
+  });
+
+  it("shows loading instead of no results while a skills.sh request is paused offline", async () => {
+    setSearchResult("pause", undefined, { isPaused: true });
+    renderPage();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "pause{Enter}",
+    );
+    expect(screen.getByText("skills.skillssh.loading")).toBeInTheDocument();
+    expect(
+      screen.queryByText("skillsPage.discover.skillsShNone"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps no-results state and reports refreshing while paused offline", async () => {
+    setSearchResult("zzzz", { skills: [], query: "zzzz" }, { isPaused: true });
+    let handle: {
+      canRefresh: boolean;
+      refreshing: boolean;
+      refresh: () => void;
+    } = { canRefresh: false, refreshing: false, refresh: () => undefined };
+    renderPage({
+      source: "skillssh",
+      onSkillsShRefreshChange: (next) => {
+        handle = next;
+      },
+    });
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "zzzz{Enter}",
+    );
+    expect(
+      screen.getByText("skillsPage.discover.skillsShNone"),
+    ).toBeInTheDocument();
+    expect(handle.refreshing).toBe(true);
   });
 
   it("stays on repositories when they return no skills, so a retry is possible", () => {
@@ -499,28 +560,15 @@ describe("SkillsPage (Discover)", () => {
     expect(onOpenSkillsSh).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps skills.sh results when Refresh returns identical data and forces page-0 refetch after Load more", async () => {
-    const refetchPage0 = vi.fn();
-    const refetchPage1 = vi.fn();
+  it("keeps skills.sh results when Refresh returns identical data", async () => {
+    const refetch = vi.fn().mockResolvedValue({ isError: false });
     setSearchResult(
       "react",
-      0,
       {
         skills: [makeSkillsSh({ key: "p0", name: "Page 0 Skill" })],
-        totalCount: 25,
         query: "react",
       },
-      { refetch: refetchPage0 },
-    );
-    setSearchResult(
-      "react",
-      20,
-      {
-        skills: [makeSkillsSh({ key: "p1", name: "Page 1 Skill" })],
-        totalCount: 25,
-        query: "react",
-      },
-      { refetch: refetchPage1 },
+      { refetch },
     );
 
     let handle: {
@@ -541,79 +589,124 @@ describe("SkillsPage (Discover)", () => {
     );
     await screen.findByText("Page 0 Skill");
     expect(handle.canRefresh).toBe(true);
+    expect(m.searchCalls.at(-1)).toEqual({ query: "react", limit: 200 });
 
-    // Refresh on page 0: refetches without wiping results even if data reference is unchanged
     handle.refresh();
-    expect(refetchPage0).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("Page 0 Skill")).toBeInTheDocument();
-
-    // Load more -> page 1
-    await userEvent.click(
-      screen.getByRole("button", { name: "skills.skillssh.loadMore" }),
-    );
-    await screen.findByText("Page 1 Skill");
-
-    // Refresh after Load more: drops back to page 0 and forces a fresh refetch
-    handle.refresh();
-    await waitFor(() => expect(refetchPage0).toHaveBeenCalledTimes(2));
+    expect(refetch).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Page 0 Skill")).toBeInTheDocument();
   });
 
-  it("does not duplicate page 2 rows on a same-page background refetch after Load more", async () => {
-    const page0 = {
-      skills: [makeSkillsSh({ key: "p0", name: "Page 0 Skill" })],
-      totalCount: 3,
-      query: "bg",
-    };
-    const page1 = {
-      skills: [makeSkillsSh({ key: "p1", name: "Page 1 Skill" })],
-      totalCount: 3,
-      query: "bg",
-    };
-    setSearchResult("bg", 0, page0, { dataUpdatedAt: 100 });
-    setSearchResult("bg", 20, page1, { dataUpdatedAt: 100 });
-
-    const installTo = vi.fn(
-      async (install: (first: AppId) => Promise<Array<{ id: string }>>) => ({
-        installed: await install("codex"),
-        failures: [],
-      }),
+  it("warns when refreshing skills.sh results fails", async () => {
+    const refetch = vi.fn().mockResolvedValue({ isError: true });
+    setSearchResult(
+      "react",
+      {
+        skills: [makeSkillsSh({ key: "p0", name: "Page 0 Skill" })],
+        query: "react",
+      },
+      { refetch },
     );
-    const props: React.ComponentProps<typeof SkillsPage> = {
+    let handle: {
+      canRefresh: boolean;
+      refreshing: boolean;
+      refresh: () => void;
+    } = { canRefresh: false, refreshing: false, refresh: () => undefined };
+    renderPage({
       source: "skillssh",
-      visibleAppIds: ["claude", "codex", "pi"],
-      installTargets: ["codex", "claude"],
-      onInstallTargetsChange: vi.fn(),
-      installTo: installTo as never,
-      onShowInstalled: vi.fn(),
-      onOpenRepoManager: vi.fn(),
-      onEnableFailures: vi.fn(),
-    };
-    const { rerender } = render(<SkillsPage {...props} />);
+      onSkillsShRefreshChange: (next) => {
+        handle = next;
+      },
+    });
 
     await userEvent.type(
       screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
-      "bg{Enter}",
+      "react{Enter}",
     );
     await screen.findByText("Page 0 Skill");
 
-    await userEvent.click(
-      screen.getByRole("button", { name: "skills.skillssh.loadMore" }),
+    handle.refresh();
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith("skills.skillssh.error"),
     );
-    await screen.findByText("Page 1 Skill");
-    expect(screen.getAllByText("Page 1 Skill")).toHaveLength(1);
-    expect(
-      screen.getByRole("button", { name: "skills.skillssh.loadMore" }),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Page 0 Skill")).toBeInTheDocument();
+  });
 
-    // Simulate TanStack Query background refetch of page 1 (same data, newer dataUpdatedAt)
-    setSearchResult("bg", 20, page1, { dataUpdatedAt: 200 });
-    rerender(<SkillsPage {...props} />);
+  it("shows loading instead of stale results while a new query is loading", async () => {
+    setSearchResult("react", {
+      skills: [makeSkillsSh({ key: "r", name: "React Skill" })],
+      query: "react",
+    });
+    setSearchResult(
+      "vue",
+      {
+        skills: [makeSkillsSh({ key: "r", name: "React Skill" })],
+        query: "react",
+      },
+      { isFetching: true, isPlaceholderData: true },
+    );
+    renderPage();
+    const input = screen.getByRole("textbox", {
+      name: "skillsPage.discover.skillsShAria",
+    });
 
-    expect(screen.getAllByText("Page 1 Skill")).toHaveLength(1);
-    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    await userEvent.type(input, "react{Enter}");
+    await screen.findByText("React Skill");
+
+    await userEvent.clear(input);
+    await userEvent.type(input, "vue{Enter}");
+
+    expect(screen.queryByText("React Skill")).not.toBeInTheDocument();
+    expect(screen.getByText("skills.skillssh.loading")).toBeInTheDocument();
+  });
+
+  it("keeps no-results state while a background refetch is running", async () => {
+    setSearchResult(
+      "zzzz",
+      { skills: [], query: "zzzz" },
+      { isFetching: true },
+    );
+    renderPage();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "zzzz{Enter}",
+    );
     expect(
-      screen.getByRole("button", { name: "skills.skillssh.loadMore" }),
+      screen.getByText("skillsPage.discover.skillsShNone"),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText("skills.skillssh.loading"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows loading while retrying after a failed refresh of an empty result", async () => {
+    setSearchResult(
+      "zzzz",
+      { skills: [], query: "zzzz" },
+      { isError: true, isFetching: true },
+    );
+    renderPage();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "zzzz{Enter}",
+    );
+    expect(screen.getByText("skills.skillssh.loading")).toBeInTheDocument();
+  });
+
+  it("deduplicates skills.sh results that share the same key", async () => {
+    setSearchResult("dup", {
+      skills: [
+        makeSkillsSh({ key: "same", name: "Same Skill" }),
+        makeSkillsSh({ key: "same", name: "Same Skill" }),
+      ],
+      query: "dup",
+    });
+    renderPage();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skillsPage.discover.skillsShAria" }),
+      "dup{Enter}",
+    );
+    await screen.findByText("Same Skill");
+    expect(screen.getAllByText("Same Skill")).toHaveLength(1);
+    expect(screen.getByText("skillsPage.countOne")).toBeInTheDocument();
   });
 });

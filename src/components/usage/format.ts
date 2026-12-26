@@ -367,8 +367,8 @@ export function getOutputTokensPerSecond(
 }
 
 /**
- * 估算速度的输出门槛。会话日志导入的请求没有首字计时，耗时是按日志时间戳估的、
- * 含首字等待；输出越少首字占比越大、算出来越偏低，所以门槛比精确口径高。
+ * 估算速度的输出门槛。会话日志导入的请求，耗时是按日志时间戳估的、含首字等待，
+ * 只有一部分减得掉；输出越少首字占比越大、算出来越偏低，所以门槛比精确口径高。
  */
 export const SPEED_ESTIMATE_MIN_OUTPUT_TOKENS = 200;
 
@@ -387,7 +387,6 @@ export function isSessionLogRequest(log: { dataSource?: unknown }): boolean {
 /**
  * 这条请求能不能估速度（和后端 `speed_estimate_eligible_sql` 同口径）：会话日志导入、
  * 成功请求、输出不少于 200 token、估算耗时不短于 1 秒、估算速度不超过 10,000 tok/s。
- * 推出了首字的也照样按整段耗时算。
  */
 export function isSpeedEstimateEligible(
   log: OutputTokensPerSecondInput,
@@ -405,14 +404,55 @@ export function isSpeedEstimateEligible(
   );
 }
 
-/** 单条估算速度（tok/s）= 输出 token ÷ (估算耗时 / 1000)，含首字等待；不满足条件返回 null。 */
+/**
+ * 估算速度能减首字的来源：Claude Code 和 Codex 的首字从思考开始算，减掉的只是等待。
+ * 🔴 别的来源没核实过之前不要加：Antigravity 的首字含整段隐藏思考，而输出 token
+ * 也含思考，减了会虚高几十倍。
+ */
+const FIRST_TOKEN_DEDUCTIBLE_SOURCES: readonly unknown[] = [
+  "session_log",
+  "codex_session",
+];
+
+/**
+ * 估算的生成时间（毫秒）= 估算耗时 − 推出来的首字（和后端 `speed_estimate_generation_sql`
+ * 同口径）。推不出首字、来源不能减、或减完不合理时返回 null，由调用方改用整段耗时。
+ */
+function getEstimatedGenerationMs(
+  log: OutputTokensPerSecondInput,
+): number | null {
+  if (!FIRST_TOKEN_DEDUCTIBLE_SOURCES.includes(log.dataSource)) return null;
+  const outputTokens = parseFiniteNumber(log.outputTokens);
+  const latencyMs = parseFiniteNumber(log.latencyMs);
+  const firstTokenMs = parseFiniteNumber(log.firstTokenMs);
+  if (
+    outputTokens == null ||
+    latencyMs == null ||
+    firstTokenMs == null ||
+    firstTokenMs < 0
+  ) {
+    return null;
+  }
+  const generationMs = latencyMs - firstTokenMs;
+  return generationMs >= SPEED_MIN_GENERATION_MS &&
+    outputTokens * 1000 <= SPEED_MAX_TPS * generationMs
+    ? generationMs
+    : null;
+}
+
+/**
+ * 单条估算速度（tok/s）= 输出 token ÷ 估算的生成时间；减不掉首字的用整段耗时，
+ * 含首字等待、偏低。不满足条件返回 null。
+ */
 export function getEstimatedTokensPerSecond(
   log: OutputTokensPerSecondInput,
 ): number | null {
   if (!isSpeedEstimateEligible(log)) return null;
   const outputTokens = parseFiniteNumber(log.outputTokens) as number;
-  const latencyMs = parseFiniteNumber(log.latencyMs) as number;
-  const tps = outputTokens / (latencyMs / 1000);
+  const durationMs =
+    getEstimatedGenerationMs(log) ??
+    (parseFiniteNumber(log.latencyMs) as number);
+  const tps = outputTokens / (durationMs / 1000);
   return Number.isFinite(tps) && tps > 0 ? tps : null;
 }
 

@@ -8,11 +8,16 @@ import type {
   AppModeView,
   GlobalProxyConfig,
   AppProxyConfig,
+  ProxyStack,
   ProxyStackWriteError,
   ProxyTakeoverStatus,
+  StackRoleBindings,
 } from "@/types/proxy";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { getAppLabel } from "@/config/appConfig";
+import { appHas } from "@/config/appSpecs";
+import type { AppId } from "@/lib/api";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 
 export const proxyKeys = {
   status: ["proxyStatus"] as const,
@@ -99,8 +104,8 @@ function isStackWriteError(error: unknown): error is ProxyStackWriteError {
 }
 
 /**
- * 把一家加入或移出 Stack 模型。Claude Code 运行中就会读到改过的 settings.json，Codex 只在
- * 启动时读模型目录，成功后提示重启。失败分两种：
+ * 把一家加入或移出 Stack 模型。Claude Code 运行中就会读到改过的 settings.json；Codex、
+ * Claude Desktop、Antigravity 只在启动时读配置或模型目录，成功后提示重启。失败分两种：
  * 什么都没改（弹后端的错误），已部分写入（下次操作或重启 CC Switch 时补完）。两种都按
  * 后端的状态重新显示，不在前端假设名单不变。
  */
@@ -119,22 +124,37 @@ export function useSetProxyStackMember() {
       enabled: boolean;
     }) => proxyApi.setProxyStackMember(appType, providerId, enabled),
     onSuccess: (notice, variables) => {
-      toast.success(
-        t(
-          // 这两个客户端只在启动时读配置（Desktop 的模型列表写在配置里）
-          variables.appType === "codex" ||
-            variables.appType === "claude-desktop"
-            ? "provider.stackSaved"
-            : "provider.stackSavedLive",
-          { client: getAppLabel(variables.appType) },
-        ),
-        {
-          description: variables.enabled
-            ? t("provider.stackReselectHint")
-            : undefined,
-          closeButton: true,
-        },
+      const stackMessage = t(
+        // 这两个客户端只在启动时读配置（Desktop 的模型列表写在配置里）
+        variables.appType === "codex" || variables.appType === "claude-desktop"
+          ? "provider.stackSaved"
+          : "provider.stackSavedLive",
+        { client: getAppLabel(variables.appType) },
       );
+      const stackOptions = {
+        description: variables.enabled
+          ? t("provider.stackReselectHint")
+          : undefined,
+        closeButton: true,
+      };
+      if (
+        appHas(variables.appType, "desktopApp") &&
+        appHas(variables.appType, "restartToApply")
+      ) {
+        showDesktopRestartableToast({
+          app: variables.appType as AppId,
+          message: stackMessage,
+          t,
+          options: stackOptions,
+          queryClient,
+          requireRunning: false,
+          appendRestartHint:
+            variables.appType !== "codex" &&
+            variables.appType !== "claude-desktop",
+        });
+      } else {
+        toast.success(stackMessage, stackOptions);
+      }
       if (notice) {
         toast.warning(t(`provider.${notice}`), { closeButton: true });
       }
@@ -160,6 +180,64 @@ export function useSetProxyStackMember() {
 }
 
 /**
+ * 保存 Claude Code 聚合的四档模型绑定（一次提交；缺的档跟随当前默认供应商）。
+ * Claude Code 运行中就会读到改过的 settings.json，立即生效。失败和增删 Stack 模型一样
+ * 分两种：什么都没改（弹后端的错误），已部分写入（下次操作或重启 CC Switch 时补完）。
+ */
+export function useSetProxyStackRoleBindings() {
+  const queryClient = useQueryClient();
+  const { t } = useTranslation();
+
+  return useMutation({
+    mutationFn: ({
+      appType,
+      bindings,
+    }: {
+      appType: string;
+      bindings: StackRoleBindings;
+    }) => proxyApi.setProxyStackRoleBindings(appType, bindings),
+    onSuccess: async (_data, variables) => {
+      // 写入已确认的绑定：即使刷新失败，重开 Sheet 也不能从旧缓存起稿并覆盖它。
+      queryClient.setQueryData<ProxyStack>(
+        ["providers", variables.appType, "stack"],
+        (stack) =>
+          stack ? { ...stack, roleBindings: variables.bindings } : stack,
+      );
+      // 等刷新结束再关闭 Sheet；候选和失效状态仍以服务端视图为准。
+      await queryClient.invalidateQueries({
+        queryKey: ["providers", variables.appType],
+      });
+      // 契约重写会清掉 `/model` 保存的选择，和添加聚合成员时一样提示重新选
+      toast.success(t("provider.roleBindingsSaved"), {
+        description: t("provider.stackReselectHint"),
+        closeButton: true,
+      });
+    },
+    onError: (error: unknown) => {
+      if (isStackWriteError(error) && error.partial) {
+        toast.warning(t("provider.stackPartial"), {
+          description: error.message,
+          closeButton: true,
+        });
+        return;
+      }
+      toast.error(
+        t("provider.roleBindingsFailed", {
+          error: extractErrorMessage(error),
+        }),
+      );
+    },
+    onSettled: (_data, error, variables) => {
+      if (error) {
+        queryClient.invalidateQueries({
+          queryKey: ["providers", variables.appType],
+        });
+      }
+    },
+  });
+}
+
+/**
  * Codex 聚合的模型被路由供应商自己的模型目录挡住（routeOwnsCatalog）时，改用 CC Switch
  * 生成的目录。客户端只在启动时读模型目录，成功后提示重启；还剩别的提示照样弹出。
  */
@@ -170,7 +248,14 @@ export function useAdoptCodexStackCatalog() {
   return useMutation({
     mutationFn: () => proxyApi.adoptCodexStackCatalog(),
     onSuccess: (notice) => {
-      toast.success(t("provider.adoptCatalogDone"), { closeButton: true });
+      showDesktopRestartableToast({
+        app: "codex",
+        message: t("provider.adoptCatalogDone"),
+        t,
+        options: { closeButton: true },
+        queryClient,
+        requireRunning: false,
+      });
       if (notice) {
         toast.warning(t(`provider.${notice}`), { closeButton: true });
       }

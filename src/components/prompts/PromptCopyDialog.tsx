@@ -81,7 +81,7 @@ export function PromptCopyDialog({
         zIndex="nested"
         className="flex w-[480px] max-w-[calc(100vw-32px)] flex-col gap-4 rounded-dialog border border-border bg-surface p-6 text-fg-1 shadow-v7-lg sm:rounded-dialog"
       >
-        <div className="flex flex-col gap-1.5">
+        <div className="flex shrink-0 flex-col gap-1.5">
           <DialogTitle className="text-title [overflow-wrap:anywhere]">
             {t("prompts.copyDialog.title", { name: prompt.name })}
           </DialogTitle>
@@ -89,12 +89,14 @@ export function PromptCopyDialog({
             {t("prompts.copyDialog.lead")}
           </DialogDescription>
         </div>
-        <fieldset
+        {/* 不用 fieldset：Chromium（WebView2）里它被压矮后，里面的列表不跟着缩，滚不起来 */}
+        <div
+          role="group"
+          aria-label={t("prompts.copyDialog.legend")}
           aria-describedby={showError ? errorId : undefined}
-          className="m-0 min-w-0 border-0 p-0"
+          className="min-h-0 flex-auto overflow-y-auto overscroll-contain rounded-panel border border-border"
         >
-          <legend className="sr-only">{t("prompts.copyDialog.legend")}</legend>
-          <ul className="m-0 list-none rounded-panel border border-border p-0">
+          <ul className="m-0 list-none p-0">
             {targets.map((app, index) => {
               const inputId = `${baseId}-${app}`;
               const noteId = `${inputId}-note`;
@@ -113,7 +115,7 @@ export function PromptCopyDialog({
                 >
                   <label
                     htmlFor={inputId}
-                    className="flex h-10 min-w-0 flex-1 cursor-pointer items-center gap-2.5"
+                    className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2.5"
                   >
                     <input
                       id={inputId}
@@ -146,15 +148,15 @@ export function PromptCopyDialog({
               );
             })}
           </ul>
-        </fieldset>
+        </div>
         {showError ? (
-          <div className="-mt-2">
+          <div className="-mt-2 shrink-0">
             <FieldError id={errorId}>
               {t("prompts.copyDialog.pickOne")}
             </FieldError>
           </div>
         ) : null}
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="flex shrink-0 justify-end gap-2 pt-1">
           <Button
             variant="neutral"
             size="regular"

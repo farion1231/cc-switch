@@ -543,10 +543,63 @@ fn test_anthropic_and_chat_are_mutually_exclusive() {
     let anth = create_provider(json!({ "apiFormat": "anthropic" }));
     assert!(codex_provider_uses_anthropic(&anth));
     assert!(!codex_provider_uses_chat_completions(&anth));
+    assert!(!codex_provider_uses_gemini_native(&anth));
 
     let chat = create_provider(json!({ "apiFormat": "openai_chat" }));
     assert!(codex_provider_uses_chat_completions(&chat));
     assert!(!codex_provider_uses_anthropic(&chat));
+    assert!(!codex_provider_uses_gemini_native(&chat));
+
+    let gemini = create_provider(json!({ "apiFormat": "gemini_native" }));
+    assert!(codex_provider_uses_gemini_native(&gemini));
+    assert!(!codex_provider_uses_chat_completions(&gemini));
+    assert!(!codex_provider_uses_anthropic(&gemini));
+    assert!(should_convert_codex_responses_to_gemini_native(
+        &gemini,
+        "/responses"
+    ));
+    assert!(!should_convert_codex_responses_to_gemini_native(
+        &gemini,
+        "/chat/completions"
+    ));
+}
+
+#[test]
+fn test_codex_gemini_native_auth_and_catalog_profile() {
+    use crate::codex_config::CodexCatalogToolProfile;
+
+    let mut provider = create_provider(json!({
+        "auth": { "OPENAI_API_KEY": "AIza-test-key" }
+    }));
+    provider.meta = Some(crate::provider::ProviderMeta {
+        api_format: Some("gemini_native".to_string()),
+        ..Default::default()
+    });
+    assert_eq!(
+        resolve_codex_catalog_tool_profile(&provider),
+        CodexCatalogToolProfile::GeminiNative
+    );
+
+    let adapter = CodexAdapter::new();
+    let auth = adapter.extract_auth(&provider).expect("gemini auth");
+    assert_eq!(auth.strategy, AuthStrategy::Google);
+    let headers = adapter.get_auth_headers(&auth).unwrap();
+    assert_eq!(headers.len(), 1);
+    assert_eq!(headers[0].0.as_str(), "x-goog-api-key");
+    assert_eq!(headers[0].1.to_str().unwrap(), "AIza-test-key");
+
+    let mut oauth_provider = create_provider(json!({
+        "auth": { "OPENAI_API_KEY": "ya29.oauth-token" }
+    }));
+    oauth_provider.meta = provider.meta.clone();
+    let oauth_auth = adapter.extract_auth(&oauth_provider).expect("oauth auth");
+    assert_eq!(oauth_auth.strategy, AuthStrategy::GoogleOAuth);
+    let oauth_headers = adapter.get_auth_headers(&oauth_auth).unwrap();
+    assert_eq!(oauth_headers[0].0.as_str(), "authorization");
+    assert_eq!(
+        oauth_headers[0].1.to_str().unwrap(),
+        "Bearer ya29.oauth-token"
+    );
 }
 
 #[test]
@@ -1356,6 +1409,12 @@ wire_api = "chat"
     assert_eq!(config.supports_effort, Some(true));
     assert_eq!(config.effort_value_mode.as_deref(), Some("passthrough"));
 
+    // step-5：官方五档 low/medium/high/xhigh/max，原样下发
+    let config =
+        resolve_codex_chat_reasoning_config(&provider, &json!({ "model": "step-5" })).unwrap();
+    assert_eq!(config.supports_effort, Some(true));
+    assert_eq!(config.effort_value_mode.as_deref(), Some("passthrough"));
+
     // step-3.5-flash-2603：官方两档 low/high，沿用收敛映射
     let config =
         resolve_codex_chat_reasoning_config(&provider, &json!({ "model": "step-3.5-flash-2603" }))
@@ -1682,7 +1741,90 @@ fn strip_openai_only_fields_is_idempotent() {
     let once = body.clone();
     assert!(!strip_codex_openai_only_request_fields(&mut body));
     assert_eq!(body, once);
-    assert_eq!(body, json!({ "input": [] }));
+    // 更新条目被滤掉后，其 effort 已同步进顶层 `reasoning`（#11005）。
+    assert_eq!(
+        body,
+        json!({ "reasoning": { "effort": "high" }, "input": [] })
+    );
+}
+
+/// 删除 `configuration_update` 条目前，先把最后一条有效 effort 同步进顶层
+/// `reasoning.effort`：Codex 中途切换推理档位只靠这条 input 条目表达
+/// （codex-rs `ConfigurationUpdate`），顶层只承载会话起始档位，整条滤掉后
+/// 第三方网关只能继续按旧档位转发（#11005）。
+#[test]
+fn strip_openai_only_fields_syncs_last_configuration_update_effort_to_top_level() {
+    // 顶层还停在 Medium，最后一条更新是 High：同步成 High。
+    let mut body = json!({
+        "reasoning": { "effort": "medium" },
+        "input": [
+            { "type": "configuration_update", "reasoning": { "effort": "high" } },
+            { "role": "user", "content": "test" }
+        ]
+    });
+
+    assert!(strip_codex_openai_only_request_fields(&mut body));
+    assert_eq!(body["reasoning"], json!({ "effort": "high" }));
+    assert_eq!(
+        body["input"],
+        json!([{ "role": "user", "content": "test" }])
+    );
+}
+
+#[test]
+fn strip_openai_only_fields_last_configuration_update_effort_wins() {
+    // Medium → High → Medium：以最后一条更新为准。
+    let mut body = json!({
+        "reasoning": { "effort": "medium" },
+        "input": [
+            { "type": "configuration_update", "reasoning": { "effort": "high" } },
+            { "type": "configuration_update", "reasoning": { "effort": "low" } },
+            { "type": "configuration_update", "reasoning": { "effort": "medium" } }
+        ]
+    });
+
+    assert!(strip_codex_openai_only_request_fields(&mut body));
+    assert_eq!(body["reasoning"], json!({ "effort": "medium" }));
+    assert_eq!(body["input"], json!([]));
+}
+
+#[test]
+fn strip_openai_only_fields_without_updates_leaves_top_level_reasoning_alone() {
+    // 没有更新条目、或更新条目没带 effort：顶层一字节不动。
+    let mut body = json!({
+        "reasoning": { "effort": "medium", "summary": "auto" },
+        "input": [
+            { "type": "reasoning", "summary": [] },
+            { "role": "user", "content": "test" }
+        ]
+    });
+    let before = body.clone();
+
+    assert!(!strip_codex_openai_only_request_fields(&mut body));
+    assert_eq!(body, before);
+}
+
+#[test]
+fn strip_openai_only_fields_updates_top_level_reasoning_without_touching_other_fields() {
+    // 顶层没有 reasoning 对象时才新增；已有对象时保留其余字段、只改 effort。
+    let mut body = json!({
+        "input": [{ "type": "configuration_update", "reasoning": { "effort": "high" } }]
+    });
+
+    assert!(strip_codex_openai_only_request_fields(&mut body));
+    assert_eq!(body["reasoning"], json!({ "effort": "high" }));
+    assert_eq!(body["input"], json!([]));
+
+    let mut body = json!({
+        "reasoning": { "effort": "low", "summary": "auto" },
+        "input": [{ "type": "configuration_update", "reasoning": { "effort": "high" } }]
+    });
+
+    assert!(strip_codex_openai_only_request_fields(&mut body));
+    assert_eq!(
+        body["reasoning"],
+        json!({ "effort": "high", "summary": "auto" })
+    );
 }
 
 /// API-key Grok 卡按 base_url 的 host 认 xAI；中转站地址里带着 api.x.ai 不算。

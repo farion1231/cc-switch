@@ -350,10 +350,6 @@ impl CodebuddyAccountManager {
             .unwrap_or_else(crate::codebuddy_config::data_dir)
     }
 
-    pub fn auth_dir(&self) -> &Path {
-        &self.auth_dir
-    }
-
     pub(crate) async fn list(&self) -> Vec<CodebuddyAccount> {
         sorted_accounts(&*self.store.lock().await)
     }

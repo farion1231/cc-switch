@@ -11,7 +11,8 @@
 //!   其余情况使用实色画布。
 //!
 //! 面板只换了外观：每一行沿用原生菜单的事件 id，点击走 `tray::handle_tray_menu_event`，
-//! 切换、路由、故障转移的行为和原生菜单一致。窗口懒创建，之后只隐藏不销毁；失焦即隐藏。
+//! 切换、路由、故障转移的行为和原生菜单一致。面板按需创建，失焦即隐藏。
+//! 轻量模式下会销毁窗口（`release_if_lightweight`）以释放 WebView 进程，下次打开时重建。
 
 use crate::sync_utils::MutexExt;
 
@@ -522,21 +523,42 @@ fn create_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let handle = window.clone();
     window.on_window_event(move |event| match event {
         tauri::WindowEvent::Focused(false) if handle.is_visible().unwrap_or(false) => {
-            *LAST_BLUR_HIDE.lock_recover() = Some(Instant::now());
-            hide_window(&handle);
+            hide_window(&handle, HideReason::Blur);
         }
         tauri::WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            hide_window(&handle);
+            hide_window(&handle, HideReason::Dismiss);
         }
         _ => {}
     });
     Ok(window)
 }
 
-fn hide_window(window: &WebviewWindow) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HideReason {
+    Blur,
+    Dismiss,
+    Action,
+}
+
+fn hide_window(window: &WebviewWindow, reason: HideReason) {
     PENDING_REVEAL.store(false, Ordering::Release);
-    let _ = window.hide();
+    #[cfg(target_os = "macos")]
+    {
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || platform::hide(&target, reason));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window.hide();
+        did_hide(window, reason);
+    }
+}
+
+fn did_hide(window: &WebviewWindow, reason: HideReason) {
+    if reason == HideReason::Blur {
+        *LAST_BLUR_HIDE.lock_recover() = Some(Instant::now());
+    }
     let _ = window.emit_to(PANEL_LABEL, HIDE_EVENT, ());
     // 面板里已经显示过反馈行了，下次弹出不再显示。
     crate::tray::mark_feedback_seen();
@@ -572,7 +594,7 @@ pub fn release_if_lightweight(app: &AppHandle) {
 
 pub fn hide_panel(app: &AppHandle) {
     if let Some(window) = panel_window(app) {
-        hide_window(&window);
+        hide_window(&window, HideReason::Dismiss);
     }
 }
 
@@ -580,8 +602,13 @@ fn reveal(window: &WebviewWindow) {
     if !PENDING_REVEAL.swap(false, Ordering::AcqRel) {
         return;
     }
-    let _ = window.show();
-    let _ = window.set_focus();
+    #[cfg(target_os = "macos")]
+    platform::reveal(window);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
 }
 
 /// 在 `icon`（物理像素的图标矩形）旁弹出面板。
@@ -666,7 +693,7 @@ fn set_wayland_glass(app: &AppHandle, enabled: bool) {
 pub fn toggle(app: &AppHandle, rect: &tauri::Rect) {
     if let Some(window) = panel_window(app) {
         if window.is_visible().unwrap_or(false) {
-            hide_window(&window);
+            hide_window(&window, HideReason::Dismiss);
             return;
         }
     }
@@ -780,24 +807,248 @@ struct Frame {
 #[cfg(target_os = "macos")]
 mod platform {
     use std::cell::RefCell;
+    use std::ptr::NonNull;
 
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol};
+    use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject};
     use objc2::{msg_send, sel, MainThreadMarker};
     use objc2_app_kit::{
         NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
-        NSGlassEffectView, NSGlassEffectViewStyle, NSScreen, NSView, NSVisualEffectBlendingMode,
-        NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
-        NSWindowCollectionBehavior, NSWindowOrderingMode,
+        NSApplication, NSApplicationDidBecomeActiveNotification, NSBackingStoreType, NSColor,
+        NSGlassEffectView, NSGlassEffectViewStyle, NSPanel, NSRunningApplication, NSScreen, NSView,
+        NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
+        NSVisualEffectView, NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode,
+        NSWindowStyleMask,
     };
-    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize};
     use tauri::WebviewWindow;
 
-    use super::{style, CardRect, Frame};
+    use super::{style, CardRect, Frame, HideReason};
 
     thread_local! {
         /// 垫在网页下面的玻璃，一块卡片一块（只在主线程上碰）。
         static GLASS: RefCell<Vec<Retained<NSView>>> = const { RefCell::new(Vec::new()) };
+    }
+
+    // An ordinary WebView window with FullScreenAuxiliary can still be ordered
+    // on the desktop behind another app's fullscreen Space (#9582). A child of
+    // a nonactivating panel follows its Space without reparenting the WebView.
+    struct PanelSession {
+        anchor: Option<Retained<NSPanel>>,
+        previous: Option<Retained<NSRunningApplication>>,
+        _activation: Option<ActivationObserver>,
+    }
+
+    struct ActivationObserver(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+
+    impl Drop for ActivationObserver {
+        fn drop(&mut self) {
+            // SAFETY: this is the token returned by the default notification center.
+            unsafe { NSNotificationCenter::defaultCenter().removeObserver(self.0.as_ref()) }
+        }
+    }
+
+    // set_focus() returns before the app is active. When activation completes,
+    // AppKit can hand key status to the main window on another display, leaving
+    // the panel without Esc or a blur event to dismiss it.
+    fn take_key_on_activation(
+        app: &NSApplication,
+        window: &WebviewWindow,
+    ) -> Option<ActivationObserver> {
+        if app.isActive() {
+            return None;
+        }
+        let target = window.clone();
+        let block = block2::RcBlock::new(move |_: NonNull<NSNotification>| {
+            if let Some(panel) = ns_window(&target) {
+                if panel.isVisible() && !panel.isKeyWindow() {
+                    panel.makeKeyWindow();
+                }
+            }
+        });
+        // SAFETY: AppKit posts this on the main thread; the center copies the block.
+        let observer = unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(NSApplicationDidBecomeActiveNotification),
+                None,
+                None,
+                &block,
+            )
+        };
+        Some(ActivationObserver(observer))
+    }
+
+    impl PanelSession {
+        fn remove_anchor(self) {
+            if let Some(anchor) = self.anchor {
+                // This private panel only ever hosts the tray WebView. It may
+                // belong to a previous window after a lightweight-mode rebuild.
+                if let Some(child) = anchor
+                    .childWindows()
+                    .and_then(|windows| windows.firstObject())
+                {
+                    anchor.removeChildWindow(&child);
+                }
+                anchor.orderOut(None);
+            }
+        }
+    }
+
+    // The transparent shadow margin can extend onto a neighboring display.
+    // Center the 1pt anchor inside the panel instead of using the frame corner.
+    fn anchor_frame(frame: NSRect) -> NSRect {
+        NSRect::new(
+            NSPoint::new(
+                frame.origin.x + (frame.size.width - 1.0) / 2.0,
+                frame.origin.y + (frame.size.height - 1.0) / 2.0,
+            ),
+            NSSize::new(1.0, 1.0),
+        )
+    }
+
+    thread_local! {
+        static SESSION: RefCell<Option<PanelSession>> = const { RefCell::new(None) };
+        static HIDING: RefCell<()> = const { RefCell::new(()) };
+    }
+
+    pub fn reveal(window: &WebviewWindow) {
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            // Detach a stale parent before checking parentWindow or the Space.
+            // Release the RefCell borrow before calling back into AppKit.
+            if let Some(old) = SESSION.take() {
+                old.remove_anchor();
+            }
+            // The panel also takes focus when it already belongs to the active Space.
+            let previous = crate::macos_tray_window::frontmost_other_app();
+            let activation =
+                take_key_on_activation(&NSApplication::sharedApplication(mtm), &target);
+            if let Some(child) = ns_window(&target) {
+                if child.parentWindow().is_none() && !child.isOnActiveSpace() {
+                    let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
+                        mtm.alloc(),
+                        anchor_frame(child.frame()),
+                        NSWindowStyleMask::NonactivatingPanel,
+                        NSBackingStoreType::Buffered,
+                        false,
+                    );
+                    panel.setOpaque(false);
+                    panel.setBackgroundColor(Some(&NSColor::clearColor()));
+                    panel.setHasShadow(false);
+                    panel.setIgnoresMouseEvents(true);
+                    panel.setLevel(child.level());
+                    panel.setCollectionBehavior(
+                        NSWindowCollectionBehavior::CanJoinAllSpaces
+                            | NSWindowCollectionBehavior::FullScreenAuxiliary,
+                    );
+                    panel.orderFrontRegardless();
+                    // SAFETY: both windows are live on the main thread, the child
+                    // has no parent and the newly allocated panel has no children.
+                    unsafe { panel.addChildWindow_ordered(child, NSWindowOrderingMode::Above) };
+                    SESSION.set(Some(PanelSession {
+                        anchor: Some(panel),
+                        previous,
+                        _activation: activation,
+                    }));
+                    // Tauri show() calls makeKeyAndOrderFront. On first use this
+                    // can switch Spaces before the child has joined its parent.
+                    child.orderFrontRegardless();
+                    let focus = block2::RcBlock::new(move || {
+                        if ns_window(&target).is_some_and(|w| w.isVisible() && w.isOnActiveSpace())
+                        {
+                            let _ = target.set_focus();
+                        }
+                    });
+                    // SAFETY: the queue copies the block, which owns the window handle.
+                    unsafe {
+                        objc2_foundation::NSOperationQueue::mainQueue()
+                            .addOperationWithBlock(&focus)
+                    };
+                    return;
+                }
+            }
+            SESSION.set(Some(PanelSession {
+                anchor: None,
+                previous,
+                _activation: activation,
+            }));
+            if target.show().is_ok() {
+                let _ = target.set_focus();
+            } else {
+                SESSION.set(None);
+            }
+        });
+    }
+
+    fn restore_focus(session: &PanelSession) {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let app = NSApplication::sharedApplication(mtm);
+        if !app.isActive() {
+            return;
+        }
+        if let Some(previous) = &session.previous {
+            if !crate::macos_tray_window::return_focus(&app, previous) {
+                app.deactivate();
+            }
+        } else if session.anchor.is_some() {
+            // Only a cross-Space dismissal needs this fallback. On our own
+            // desktop the main window may have been key before the panel.
+            app.deactivate();
+        }
+    }
+
+    // Activating another app can synchronously deliver Focused(false) before
+    // orderOut returns. Only the outer dismissal owns the blur timer and event.
+    fn dismiss_once(dismiss: impl FnOnce()) {
+        HIDING.with(|state| {
+            let Ok(_guard) = state.try_borrow_mut() else {
+                return;
+            };
+            dismiss();
+        });
+    }
+
+    pub(super) fn hide(window: &WebviewWindow, reason: HideReason) {
+        dismiss_once(|| {
+            if let Some(session) = SESSION.take() {
+                if let Some(child) = ns_window(window) {
+                    if reason == HideReason::Dismiss && child.isKeyWindow() {
+                        restore_focus(&session);
+                    }
+                    child.orderOut(None);
+                }
+                session.remove_anchor();
+            } else {
+                let _ = window.hide();
+            }
+            super::did_hide(window, reason);
+        });
+    }
+
+    #[test]
+    fn anchor_stays_centered_when_shadow_overlaps_a_display_edge() {
+        for (x, y) in [(-8.0, -8.0), (-1448.0, 0.0), (1432.0, -908.0)] {
+            let frame = NSRect::new(NSPoint::new(x, y), NSSize::new(400.0, 600.0));
+            let anchor = anchor_frame(frame);
+            assert_eq!(anchor.size, NSSize::new(1.0, 1.0));
+            assert_eq!(anchor.origin, NSPoint::new(x + 199.5, y + 299.5));
+        }
+    }
+
+    #[test]
+    fn synchronous_blur_does_not_dismiss_twice_or_block_the_next_click() {
+        let mut events = Vec::new();
+        dismiss_once(|| {
+            dismiss_once(|| events.push("blur"));
+            events.push("escape");
+        });
+        dismiss_once(|| events.push("next"));
+        assert_eq!(events, ["escape", "next"]);
     }
 
     /// 不用系统窗口阴影：透明窗口的阴影按两块卡片的形状算，向下偏移、连成一片，
@@ -1382,7 +1633,9 @@ pub async fn tray_panel_action(app: AppHandle, id: String) {
     let stays_open =
         id.starts_with("prov:") || id.starts_with("profile_") || id == "lightweight_mode";
     if !stays_open {
-        hide_panel(&app);
+        if let Some(window) = panel_window(&app) {
+            hide_window(&window, HideReason::Action);
+        }
     }
     crate::tray::handle_tray_menu_event(&app, &id);
 }

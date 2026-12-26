@@ -14,6 +14,7 @@ import {
   useNow,
 } from "@/components/quota/QuotaLines";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
+import { useShowQuotaPace } from "@/components/quota/useQuotaPaceDisplay";
 import {
   QuotaBreakdownChevron,
   QuotaBreakdownRow,
@@ -40,9 +41,10 @@ import {
   quotaFailureReason,
   quotaRows,
 } from "@/components/SubscriptionQuotaFooter";
-import type {
-  AgyAccountQuota as AgyAccountQuotaResult,
-  SubscriptionQuota,
+import {
+  AGY_CLI_MISSING,
+  type AgyAccountQuota as AgyAccountQuotaResult,
+  type SubscriptionQuota,
 } from "@/types/subscription";
 import type { CodebuddyQuota } from "@/lib/api/auth";
 import { useCopilotQuota } from "@/lib/query/copilot";
@@ -112,6 +114,7 @@ export function AccountQuotaColumn({
   refreshHint,
 }: AccountQuotaColumnProps) {
   const { t, i18n } = useTranslation();
+  const showQuotaPace = useShowQuotaPace();
   const locale = i18n?.language;
   const clockActive =
     state?.kind === "rows" &&
@@ -150,7 +153,9 @@ export function AccountQuotaColumn({
       >
         {resolvedRows &&
           resolvedRows.map(({ label, line }) => {
-            const pace = quotaLinePace(line, { now, queriedAt });
+            const pace = showQuotaPace
+              ? quotaLinePace(line, { now, queriedAt })
+              : null;
             const paceHint = formatQuotaPaceHint(t, pace);
             const rowTitle = [lineHint(t, line, now), paceHint]
               .filter(Boolean)
@@ -537,17 +542,25 @@ export function AgyAccountQuota({
   return <CurrentAgyAccountQuota accountId={accountId} login={login} />;
 }
 
+/** `not_found` 的原因：没装 `agy` 时提示去装，其余是登录在查询期间变了 */
+function agyNotFoundReason(t: TFunction, quota: AgyAccountQuotaResult): string {
+  return quota.credentialMessage === AGY_CLI_MISSING
+    ? t("authCenter.agy.quotaCliMissing", {
+        defaultValue:
+          "查询额度需要 Antigravity CLI（agy），请先在「应用」页安装，再点刷新。",
+      })
+    : t("authCenter.agy.quotaNotFound", {
+        defaultValue: "登录状态已变化，请重试。",
+      });
+}
+
 function agyRefreshFailureReason(
   t: TFunction,
   quota: AgyAccountQuotaResult | undefined,
 ): string | null {
   if (!quota) return null;
   if (quota.credentialStatus === "not_found") {
-    return quota.gatewayInUse
-      ? null
-      : t("authCenter.agy.quotaNotFound", {
-          defaultValue: "未检测到 agy 或登录状态已变化，请重试。",
-        });
+    return quota.gatewayInUse ? null : agyNotFoundReason(t, quota);
   }
   if (quota.credentialStatus === "parse_error") {
     return quota.error || t("subscription.queryFailed");
@@ -646,12 +659,7 @@ function CurrentAgyAccountQuota({
       ? null
       : loading
         ? { kind: "loading" }
-        : {
-            kind: "failed",
-            reason: t("authCenter.agy.quotaNotFound", {
-              defaultValue: "未检测到 agy 或登录状态已变化，请重试。",
-            }),
-          };
+        : { kind: "failed", reason: agyNotFoundReason(t, quota) };
     queriedAt = quota.queriedAt ?? null;
   } else {
     state = subscriptionQuotaState(t, quota, loading, i18n.language, display);

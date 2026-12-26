@@ -4,6 +4,7 @@ import {
   piModelCatalog,
 } from "@/config/piModelCatalog";
 import { piProviderPresets } from "@/config/piProviderPresets";
+import { workbuddyChatPresets } from "@/config/workbuddyChatPresets";
 
 describe("Pi provider presets", () => {
   it("owns a broad provider catalog without OpenCode-only templates", () => {
@@ -87,6 +88,19 @@ describe("Pi provider presets", () => {
       RightCode: "openai-responses",
       "AWS Bedrock": "bedrock-converse-stream",
     });
+  });
+
+  it.each([
+    ["Pi", piProviderPresets],
+    ["WorkBuddy", workbuddyChatPresets],
+  ])("declares the 1M window of kimi-for-coding on %s", (_app, presets) => {
+    const windows = presets
+      .flatMap((preset) => preset.settingsConfig.models)
+      .filter((model) => model.id === "kimi-for-coding")
+      .map((model) => model.contextWindow);
+
+    // 国内版和 Global 各一份
+    expect(windows).toEqual([1048576, 1048576]);
   });
 
   it("uses Pi's 272K context value for every GPT-5.6 Sol preset", () => {
