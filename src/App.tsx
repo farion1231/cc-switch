@@ -48,7 +48,6 @@ import { openclawKeys, useOpenClawHealth } from "@/hooks/useOpenClaw";
 import { hermesKeys, useOpenHermesWebUI } from "@/hooks/useHermes";
 import { zcodeKeys } from "@/hooks/useZcode";
 import { hermesApi } from "@/lib/api/hermes";
-import type { ProviderEditorSave } from "@/lib/api/providers";
 import { useProxyStatus } from "@/hooks/useProxyStatus";
 import { useUsageCacheBridge } from "@/hooks/useUsageCacheBridge";
 import {
@@ -142,7 +141,6 @@ import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import { qoderEdition, qoderToolId } from "@/config/qoder";
 import { DesktopAppRestartHost } from "@/components/shell/DesktopAppRestartHost";
 import { EditProviderHost } from "@/components/providers/EditProviderHost";
-import { preloadOnIdle } from "@/lib/preloadOnIdle";
 import { useCreateEditProviderStore } from "@/components/providers/editProviderStore";
 import {
   APP_IDS,
@@ -153,13 +151,6 @@ import {
 
 // Keep the provider page and event listeners ready at startup. Editors, charts
 // and secondary pages are loaded when the user first opens them.
-const loadAddProviderDialog = () =>
-  import("@/components/providers/AddProviderDialog");
-const AddProviderDialog = lazy(() =>
-  loadAddProviderDialog().then((m) => ({
-    default: m.AddProviderDialog,
-  })),
-);
 const SettingsPage = lazy(() =>
   import("@/components/settings/SettingsPage").then((m) => ({
     default: m.SettingsPage,
@@ -257,13 +248,8 @@ function App() {
   const [promptsApp, setPromptsApp] = useState<AppId>(() =>
     appHas(sharedFeatureApp, "prompts") ? sharedFeatureApp : "claude",
   );
-  const [isAddOpen, setIsAddOpen] = useState(false);
-  const [hasOpenedAdd, setHasOpenedAdd] = useState(false);
   const [authScrollTarget, setAuthScrollTarget] =
     useState<AuthCenterTarget | null>(null);
-  useEffect(() => {
-    if (isAddOpen) setHasOpenedAdd(true);
-  }, [isAddOpen]);
   useEffect(() => {
     if (currentView !== "auth") {
       setAuthScrollTarget(null);
@@ -282,13 +268,12 @@ function App() {
     setProviderSearchOpen(false);
   }, [activeApp, currentView]);
   // 供应商页顶部正在看的那格（直连 / 路由 / 聚合），由 SwitchModePanel 报上来。打开新增、
-  // 编辑时记下当时那格（新增记在 formModeView，编辑随供应商记进 editProviderStore），
+  // 编辑时记下当时那格（随草稿记进 editProviderStore），
   // 表单按它选布局：在聚合那格打开就是聚合的简化表单。
   const [providerModeView, setProviderModeView] = useState<{
     app: AppId;
     view: AppMode;
   } | null>(null);
-  const [formModeView, setFormModeView] = useState<AppMode>();
   const handleProviderModeViewChange = useCallback(
     (app: AppId, view: AppMode) => setProviderModeView({ app, view }),
     [],
@@ -380,8 +365,6 @@ function App() {
 
   // 正在编辑的供应商不放 App 的 state：开关编辑页时不让整个 App 和列表重渲染
   const editProviderStore = useCreateEditProviderStore();
-  // 新增页和编辑页共用的表单很大，启动后空闲时先拉好（编辑页在 EditProviderHost 里预取）
-  useEffect(() => preloadOnIdle(loadAddProviderDialog), []);
   const [usageProvider, setUsageProvider] = useState<Provider | null>(null);
   const [usageModalSession, setUsageModalSession] = useState(0);
   const openUsageScriptModal = useCallback((provider: Provider) => {
@@ -424,8 +407,7 @@ function App() {
   const currentModeView =
     providerModeView?.app === activeApp ? providerModeView.view : undefined;
   const openAddProvider = (modeView: AppMode | undefined) => {
-    setFormModeView(modeView);
-    setIsAddOpen(true);
+    editProviderStore.add(activeApp, modeView);
   };
   const currentAppUsesProxy = modeAppId !== null;
   const isCurrentAppTakeoverActive = modeAppId
@@ -443,7 +425,6 @@ function App() {
     useOpenClawHealth(isOpenClawView);
   const {
     addProvider,
-    updateProvider,
     switchProvider,
     deleteProvider,
     saveUsageScript,
@@ -984,11 +965,9 @@ function App() {
   // ─── 导航 ───────────────────────────────────────────────────────────────
   // MCP / Skills / 提示词在进行中的操作会锁住导航（卸载面板会丢掉进行中的状态）
 
-  // 添加 / 编辑 / 用量脚本面板只盖住内容区，侧栏还能点。离开当前页就把它们关掉：
-  // 面板的 appId 跟着 activeApp 走，开着切应用会把 A 应用的供应商保存进 B 应用
+  // 离开供应商页时只关闭当前应用的面板。
   const closeProviderPanels = () => {
-    setIsAddOpen(false);
-    editProviderStore.close();
+    editProviderStore.close(activeApp);
     setUsageProvider(null);
   };
 
@@ -1021,8 +1000,9 @@ function App() {
 
   const selectApp = (app: AppId) => {
     if (managementBusyRef.current) return;
-    if (confirmLeave(() => selectApp(app))) return;
-    closeProviderPanels();
+    if (!editProviderStore.has(activeApp) && confirmLeave(() => selectApp(app)))
+      return;
+    setUsageProvider(null);
     setActiveApp(app);
     localStorage.setItem(APP_STORAGE_KEY, app);
     setCurrentView("providers");
@@ -1057,7 +1037,7 @@ function App() {
       if (!navigation.app) return;
       selectApp(navigation.app);
       // 托盘先换应用：新应用那格还没报上来，按它实际生效的模式
-      if (navigation.intent === "add") openAddProvider(undefined);
+      if (navigation.intent === "add") editProviderStore.add(navigation.app);
       if (navigation.intent === "needsRoute" && navigation.providerId) {
         setTrayNeedsRoute({
           app: navigation.app,
@@ -1066,7 +1046,14 @@ function App() {
         });
       }
     };
-    if (managementBusyRef.current || !confirmLeave(navigate)) navigate();
+    if (managementBusyRef.current) return;
+    if (
+      navigation.app &&
+      !navigation.section &&
+      editProviderStore.has(activeApp)
+    )
+      navigate();
+    else if (!confirmLeave(navigate)) navigate();
   });
 
   // 侧栏、⌘K 进用量统计、会话看全部应用；只有应用页 ⋯ 进来时带应用筛选
@@ -1151,18 +1138,6 @@ function App() {
         });
       toast.error(detail);
     }
-  };
-
-  const handleEditProvider = async ({
-    provider,
-    originalId,
-    editorSave,
-  }: {
-    provider: Provider;
-    originalId?: string;
-    editorSave?: ProviderEditorSave;
-  }) => {
-    await updateProvider(provider, originalId, editorSave);
   };
 
   const handleConfirmAction = async () => {
@@ -1675,7 +1650,7 @@ function App() {
 
   const listCallbacks = {
     onEdit: (provider: Provider) =>
-      editProviderStore.open(provider, currentModeView),
+      editProviderStore.open(activeApp, provider, currentModeView),
     onDelete: (provider: Provider) =>
       setConfirmAction({ provider, action: "delete" }),
     onDuplicate: handleDuplicateProvider,
@@ -2035,21 +2010,10 @@ function App() {
       </div>
 
       <Suspense fallback={null}>
-        {(isAddOpen || hasOpenedAdd) && (
-          <AddProviderDialog
-            open={isAddOpen}
-            onOpenChange={setIsAddOpen}
-            appId={activeApp}
-            onSubmit={addProvider}
-            modeView={formModeView}
-            onOpenAuthCenter={handleOpenAuthCenter}
-          />
-        )}
-
         <EditProviderHost
           store={editProviderStore}
           appId={activeApp}
-          onSubmit={handleEditProvider}
+          onOpenAuthCenter={handleOpenAuthCenter}
           isProxyTakeover={isCurrentAppTakeoverActive}
           currentProviderId={currentProviderId}
         />
