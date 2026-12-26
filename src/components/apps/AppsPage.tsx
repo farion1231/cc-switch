@@ -1837,10 +1837,17 @@ function ToolRow({
     policy?.supported &&
       (versionSelector || selectionMessage || policy.disabled_paths.length > 0),
   );
+  const showInstallationHeader = Boolean(
+    visibleRows.length > 1 ||
+      selectionMessage ||
+      versionSelector ||
+      showCliTerminalNote ||
+      installationUpdates.isError,
+  );
   const installationList =
     expanded &&
     canInspect &&
-    (!bundled || visibleRows.length || installationUpdates.isError) ? (
+    (!bundled || visibleRows.length || showInstallationHeader) ? (
       <section
         id={installationPanelId}
         aria-label={t("appsPage.inspectInstallations")}
@@ -1850,18 +1857,16 @@ function ToolRow({
             : "overflow-hidden rounded-control border border-border"
         }
       >
-        {(visibleRows.length > 1 ||
-          selectionMessage ||
-          versionSelector ||
-          showCliTerminalNote ||
-          installationUpdates.isError) && (
+        {showInstallationHeader && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-subtle px-3 py-2">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption">
-              <span className="font-medium text-fg-1">
-                {t("appsPage.installsFound", {
-                  count: visibleRows.length + otherCopies.length,
-                })}
-              </span>
+              {visibleRows.length + otherCopies.length > 0 && (
+                <span className="font-medium text-fg-1">
+                  {t("appsPage.installsFound", {
+                    count: visibleRows.length + otherCopies.length,
+                  })}
+                </span>
+              )}
               {selectionMessage && (
                 <span role="status" className="text-fg-2">
                   {selectionMessage}
