@@ -3653,6 +3653,7 @@ fn update_tray_usage_labels(app: &tauri::AppHandle) {
     #[cfg(not(target_os = "linux"))]
     {
         crate::tray_panel::notify_changed(app);
+        crate::services::widget_snapshot::schedule_export(app);
         // 出面板时托盘上没挂原生菜单，没有标题要改
         if !crate::tray_panel::uses_native_menu() {
             return;
@@ -3698,6 +3699,7 @@ pub fn refresh_tray_menu(app: &tauri::AppHandle) {
         }
     }
     crate::tray_panel::notify_changed(app);
+    crate::services::widget_snapshot::schedule_export(app);
 }
 
 /// 设置里切换了原生托盘菜单 / 托盘面板：当场换掉托盘的点击行为，不用重启。
