@@ -62,6 +62,7 @@ const NODE_UNISOLATED_INCLUDE = [
   "tests/components/sessions/reader/toolSummary.test.ts",
   "tests/components/sessions/reader/turns.test.ts",
   // tests/config (excluding tokenplusProviderPresets.test.ts which uses renderHook)
+  "tests/config/actionPinning.test.ts",
   "tests/config/appConfig.test.tsx",
   "tests/config/appSpecs.test.ts",
   "tests/config/backendConstants.test.ts",
