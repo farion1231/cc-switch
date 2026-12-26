@@ -2201,3 +2201,156 @@ fn zcode_link_takes_endpoint_and_key_from_config() {
     assert_eq!(flat["options"]["baseURL"], "https://relay.example.com/v1");
     assert_eq!(flat["options"]["apiKey"], "sk-link");
 }
+
+#[test]
+fn codex_link_model_catalog_import_precedence_and_validation() {
+    // 1. 仅带 modelCatalog（地址和 Key 在 URL 参数）：不被误当成 TOML，第一项成为默认 model
+    let catalog_only = json!({
+        "modelCatalog": {
+            "models": [
+                {
+                    "model": "glm-5.3",
+                    "displayName": "GLM-5.3",
+                    "contextWindow": 128000,
+                    "inputModalities": ["text", "image"],
+                    "reasoningLevels": ["high", "low"],
+                    "defaultReasoningLevel": "high",
+                    "supportsParallelToolCalls": true,
+                    "baseInstructions": "must-not-be-imported-from-link"
+                },
+                {
+                    "model": "deepseek-v4-pro",
+                    "display_name": "DeepSeek V4 Pro",
+                    "context_window": 1000000,
+                    "reasoning_levels": ["medium", "max"]
+                },
+                {
+                    "model": "glm-5.3",
+                    "displayName": "Duplicate Ignored"
+                }
+            ]
+        }
+    });
+    let req = DeepLinkImportRequest {
+        version: "v1".to_string(),
+        resource: "provider".to_string(),
+        app: Some("codex".to_string()),
+        name: Some("Zoy Relay".to_string()),
+        endpoint: Some("https://api.relay.example/v1".to_string()),
+        api_key: Some("sk-link".to_string()),
+        config: Some(BASE64_STANDARD.encode(catalog_only.to_string())),
+        config_format: Some("json".to_string()),
+        ..Default::default()
+    };
+    let merged = parse_and_merge_config(&req).expect("catalog-only config merges");
+    assert_eq!(merged.model.as_deref(), Some("glm-5.3"));
+    let settings = build_provider_from_request(&AppType::Codex, &merged)
+        .expect("build codex provider")
+        .settings_config;
+    assert_eq!(row_config(&settings)["model"].as_str(), Some("glm-5.3"));
+    assert_eq!(
+        settings["modelCatalog"],
+        json!({
+            "models": [
+                {
+                    "model": "glm-5.3",
+                    "displayName": "GLM-5.3",
+                    "contextWindow": 128000,
+                    "supportsParallelToolCalls": true,
+                    "inputModalities": ["text", "image"],
+                    "reasoningLevels": ["low", "high"],
+                    "defaultReasoningLevel": "high"
+                },
+                {
+                    "model": "deepseek-v4-pro",
+                    "displayName": "DeepSeek V4 Pro",
+                    "contextWindow": 1000000,
+                    "reasoningLevels": ["medium", "max"]
+                }
+            ]
+        })
+    );
+    assert!(
+        !settings.to_string().contains("must-not-be-imported"),
+        "untrusted links must not inject hidden baseInstructions"
+    );
+
+    // 2. URL 参数 model 在目录中排第二：整条记录（含能力声明）挪到第一行
+    let mut pick_second = req.clone();
+    pick_second.model = Some("deepseek-v4-pro".to_string());
+    let second_settings = build_provider_from_request(
+        &AppType::Codex,
+        &parse_and_merge_config(&pick_second).unwrap(),
+    )
+    .unwrap()
+    .settings_config;
+    assert_eq!(
+        row_config(&second_settings)["model"].as_str(),
+        Some("deepseek-v4-pro")
+    );
+    assert_eq!(
+        second_settings["modelCatalog"]["models"][0]["model"],
+        "deepseek-v4-pro"
+    );
+    assert_eq!(
+        second_settings["modelCatalog"]["models"][0]["contextWindow"],
+        1000000
+    );
+    assert_eq!(
+        second_settings["modelCatalog"]["models"][1]["model"],
+        "glm-5.3"
+    );
+
+    // 3. URL 参数 model 不在目录列表中：作为第一行补入目录
+    let mut extra_default = req.clone();
+    extra_default.model = Some("kimi-k3.1-pro".to_string());
+    let extra_settings = build_provider_from_request(
+        &AppType::Codex,
+        &parse_and_merge_config(&extra_default).unwrap(),
+    )
+    .unwrap()
+    .settings_config;
+    assert_eq!(
+        extra_settings["modelCatalog"]["models"][0],
+        json!({ "model": "kimi-k3.1-pro" })
+    );
+    assert_eq!(
+        extra_settings["modelCatalog"]["models"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+
+    // 4. 空列表不写 modelCatalog，与无目录链接保持一致
+    let empty_settings = import_codex_with_config(
+        json!({ "modelCatalog": { "models": [] } }),
+        Some("https://api.relay.example/v1"),
+        Some("gpt-5-codex"),
+    )
+    .unwrap();
+    assert!(empty_settings.get("modelCatalog").is_none());
+
+    // 5. 非法结构在确认框预览（parse_and_merge_config）阶段即拒绝
+    for bad in [
+        json!({ "modelCatalog": "invalid" }),
+        json!({ "modelCatalog": {} }),
+        json!({ "modelCatalog": { "models": ["glm-5.3"] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "   " }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "bad\nmodel" }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "ccs-reserved/m" }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "m", "contextWindow": 0 }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "m", "inputModalities": ["video"] }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "m", "reasoningLevels": ["turbo"] }] } }),
+        json!({ "modelCatalog": { "models": [{ "model": "m", "reasoningLevels": ["low"], "defaultReasoningLevel": "high" }] } }),
+    ] {
+        let bad_req = DeepLinkImportRequest {
+            config: Some(BASE64_STANDARD.encode(bad.to_string())),
+            ..req.clone()
+        };
+        assert!(
+            parse_and_merge_config(&bad_req).is_err(),
+            "expected merge rejection for {bad}"
+        );
+    }
+}

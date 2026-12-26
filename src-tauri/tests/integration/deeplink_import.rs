@@ -149,3 +149,72 @@ fn agy_deeplink_disabled_provider_does_not_write_native_files() {
     assert!(!home.join(".gemini/antigravity-cli/settings.json").exists());
     assert!(!home.join(".gemini/antigravity-cli/bin/agy").exists());
 }
+
+#[test]
+fn codex_deeplink_with_model_catalog_writes_live_catalog_on_switch() {
+    use base64::Engine;
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let home = ensure_test_home();
+
+    let embedded = serde_json::json!({
+        "modelCatalog": {
+            "models": [
+                {
+                    "model": "glm-5.3",
+                    "displayName": "GLM-5.3",
+                    "contextWindow": 128000,
+                    "reasoningLevels": ["low", "medium", "high"],
+                    "defaultReasoningLevel": "high"
+                },
+                {
+                    "model": "deepseek-v4-pro",
+                    "displayName": "DeepSeek V4 Pro"
+                }
+            ]
+        }
+    });
+    let encoded = base64::prelude::BASE64_STANDARD.encode(embedded.to_string());
+    let mut url = url::Url::parse("ccswitch://v1/import").unwrap();
+    url.query_pairs_mut().extend_pairs([
+        ("resource", "provider"),
+        ("app", "codex"),
+        ("name", "Zoy Codex"),
+        ("endpoint", "https://api.relay.example/v1"),
+        ("apiKey", "sk-codex-catalog"),
+        ("enabled", "true"),
+        ("config", encoded.as_str()),
+    ]);
+
+    let parsed = parse_deeplink_url(url.as_str()).expect("parse codex catalog deeplink");
+    let db = Arc::new(Database::memory().expect("create memory db"));
+    let state = AppState::new(db.clone());
+    let id = import_provider_from_deeplink(&state, parsed).expect("import codex provider");
+
+    let providers = db.get_all_providers(&AppType::Codex).unwrap();
+    assert_eq!(
+        providers[&id].settings_config["modelCatalog"]["models"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let live_toml = std::fs::read_to_string(home.join(".codex/config.toml")).unwrap();
+    assert!(live_toml.contains("model = \"glm-5.3\""), "{live_toml}");
+    assert!(
+        live_toml.contains("cc-switch-model-catalog.json"),
+        "{live_toml}"
+    );
+    let live_catalog: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(home.join(".codex/cc-switch-model-catalog.json")).unwrap(),
+    )
+    .unwrap();
+    let slugs: Vec<&str> = live_catalog["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m.get("slug").and_then(|s| s.as_str()))
+        .collect();
+    assert_eq!(slugs, vec!["glm-5.3", "deepseek-v4-pro"]);
+}

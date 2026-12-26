@@ -858,45 +858,70 @@ fn build_codex_settings(request: &DeepLinkImportRequest) -> Result<serde_json::V
         provider_display_name
     };
 
-    // Model name: use deeplink model or default
-    let model_name = request
-        .model
-        .as_deref()
-        .unwrap_or("gpt-5-codex")
-        .to_string();
-
     // Endpoint: normalize trailing slashes (use primary endpoint only)
     let endpoint = get_primary_endpoint(request)
         .trim()
         .trim_end_matches('/')
         .to_string();
 
-    let link_config = match decode_link_config(request)? {
-        Some(config) => codex_link::config_text(&config)?,
+    let decoded_config = decode_link_config(request)?;
+    let is_json_config = !request
+        .config_format
+        .as_deref()
+        .is_some_and(|fmt| fmt.trim().eq_ignore_ascii_case("toml"));
+    let link_config = match &decoded_config {
+        Some(config) => codex_link::config_text(config)?,
         None => None,
     };
-    if let Some(text) = link_config {
-        let config = CodexLinkConfig::parse(&text)?.render(
+    let parsed_link = link_config
+        .as_deref()
+        .map(CodexLinkConfig::parse)
+        .transpose()?;
+    let explicit_model = request
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| parsed_link.as_ref().and_then(CodexLinkConfig::model));
+    let catalog = if is_json_config {
+        codex_link::model_catalog(
+            decoded_config
+                .as_ref()
+                .and_then(|config| config.get("modelCatalog")),
+            explicit_model.as_deref(),
+        )?
+    } else {
+        None
+    };
+
+    // Model name: URL param > embedded config.toml > first modelCatalog entry > default
+    let model_name = explicit_model
+        .or_else(|| catalog.as_ref().map(|(first, _)| first.clone()))
+        .unwrap_or_else(|| "gpt-5-codex".to_string());
+
+    let mut settings = if let Some(parsed) = parsed_link {
+        let config = parsed.render(
             &provider_display_name,
             &endpoint,
             &model_name,
             request.api_key.as_deref().unwrap_or_default(),
         )?;
-        return Ok(json!({
+        json!({
             "auth": {
                 "OPENAI_API_KEY": request.api_key,
             },
             "config": config
-        }));
-    }
+        })
+    } else {
+        let provider_display_name =
+            toml_edit::Value::from(provider_display_name.as_str()).to_string();
+        let model_name = toml_edit::Value::from(model_name.as_str()).to_string();
+        let endpoint = toml_edit::Value::from(endpoint.as_str()).to_string();
 
-    let provider_display_name = toml_edit::Value::from(provider_display_name.as_str()).to_string();
-    let model_name = toml_edit::Value::from(model_name.as_str()).to_string();
-    let endpoint = toml_edit::Value::from(endpoint.as_str()).to_string();
-
-    // Build config.toml content
-    let config_toml = format!(
-        r#"model_provider = "custom"
+        // Build config.toml content
+        let config_toml = format!(
+            r#"model_provider = "custom"
 model = {model_name}
 model_reasoning_effort = "high"
 
@@ -906,14 +931,21 @@ base_url = {endpoint}
 wire_api = "responses"
 requires_openai_auth = true
 "#
-    );
+        );
 
-    Ok(json!({
-        "auth": {
-            "OPENAI_API_KEY": request.api_key,
-        },
-        "config": config_toml
-    }))
+        json!({
+            "auth": {
+                "OPENAI_API_KEY": request.api_key,
+            },
+            "config": config_toml
+        })
+    };
+
+    if let Some((_, model_catalog)) = catalog {
+        settings["modelCatalog"] = model_catalog;
+    }
+
+    Ok(settings)
 }
 
 /// Copilot CLI 自带模型卡：链接指定首选模型，保留内嵌配置中的其他模型。
@@ -1671,8 +1703,19 @@ fn merge_codex_config(
             request.endpoint = Some(base_url);
         }
     }
-    if request.model.is_none() {
+    if request.model.as_deref().is_none_or(|s| s.trim().is_empty()) {
         request.model = link.as_ref().and_then(CodexLinkConfig::model);
+    }
+    let is_json_config = !request
+        .config_format
+        .as_deref()
+        .is_some_and(|fmt| fmt.trim().eq_ignore_ascii_case("toml"));
+    if is_json_config {
+        let catalog =
+            codex_link::model_catalog(config.get("modelCatalog"), request.model.as_deref())?;
+        if request.model.as_deref().is_none_or(|s| s.trim().is_empty()) {
+            request.model = catalog.map(|(first, _)| first);
+        }
     }
 
     // Auto-fill homepage from endpoint
