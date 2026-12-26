@@ -595,6 +595,60 @@ describe("UnifiedSkillsPanel", () => {
     for (const pick of picks) expect(pick).not.toBeChecked();
   });
 
+  it("keeps same-name paths through filtering and uninstall, falling back to the install directory", async () => {
+    const path = "bench/audit-variants/lean";
+    m.installed = [
+      makeSkill(),
+      makeSkill({
+        id: "owner/repo:lean",
+        directory: "lean",
+        readmeUrl:
+          "https://github.com/owner/repo/blob/main/" + path + "/SKILL.md",
+      }),
+    ];
+    renderPanel();
+    expect(screen.getByText("alpha-skill")).toBeVisible();
+    expect(screen.getByText(path)).toBeVisible();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skills.installedSearchAriaLabel" }),
+      "bench",
+    );
+    expect(screen.queryByText("alpha-skill")).toBeNull();
+    expect(screen.getByText(path)).toBeVisible();
+    await openMenu("skillsPage.rowMoreAria", "skillsPage.uninstallEllipsis");
+    expect(within(screen.getByRole("dialog")).getByText(path)).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "skills.uninstall" }),
+    );
+    await waitFor(() =>
+      expect(m.uninstall).toHaveBeenCalledWith("owner/repo:lean"),
+    );
+    expect(m.uninstall).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists both selected paths before bulk uninstall of same-named Skills", async () => {
+    m.installed = ["skills/security-audit", "bench/audit-variants/lean"].map(
+      (path) =>
+        makeSkill({
+          id: "owner/repo:" + path,
+          directory: path.split("/").pop(),
+          readmeUrl:
+            "https://github.com/owner/repo/blob/main/" + path + "/SKILL.md",
+        }),
+    );
+    renderPanel();
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "skillsPage.selectAllAria" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.bulk.uninstall" }),
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText("skills/security-audit")).toBeVisible();
+    expect(dialog.getByText("bench/audit-variants/lean")).toBeVisible();
+    expect(m.uninstall).not.toHaveBeenCalled();
+  });
+
   it("uninstalls through the row menu after confirming", async () => {
     m.installed = [makeSkill()];
     m.uninstall.mockResolvedValueOnce({
@@ -652,7 +706,7 @@ describe("UnifiedSkillsPanel", () => {
   it("keeps Skills without files out of the normal uninstall in a mixed selection", async () => {
     m.installed = [
       makeSkill(),
-      makeSkill({ id: "owner/repo:beta", name: "Beta", directory: "beta" }),
+      makeSkill({ id: "owner/repo:beta", directory: "beta" }),
     ];
     m.missing = ["owner/repo:beta"];
     renderPanel();
@@ -667,6 +721,8 @@ describe("UnifiedSkillsPanel", () => {
     );
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("skillsPage.missing.uninstallNote");
+    expect(within(dialog).getByText("alpha-skill")).toBeVisible();
+    expect(within(dialog).getByText("beta")).toBeVisible();
     await userEvent.click(
       within(dialog).getByRole("button", {
         name: "skillsPage.confirm.uninstallManyButton",

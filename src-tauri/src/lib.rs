@@ -1843,6 +1843,7 @@ pub fn run() {
             commands::get_skill_backups,
             commands::delete_skill_backup,
             commands::install_skill_unified,
+            commands::install_repo_skills,
             commands::uninstall_skill_unified,
             commands::get_missing_skills,
             commands::remove_missing_skills,
@@ -1863,6 +1864,7 @@ pub fn run() {
             // Skill repository / token / ZIP management
             commands::get_skill_repos,
             commands::add_skill_repo,
+            commands::discover_and_add_skill_repo,
             commands::remove_skill_repo,
             commands::get_skill_repo_tokens,
             commands::set_skill_repo_token,
