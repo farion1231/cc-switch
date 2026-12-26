@@ -4597,7 +4597,7 @@
     "searchInDiscover": "Search Discover for “{{query}}”",
     "clearFilters": "Clear filters",
     "loadFailed": "Couldn't load installed Skills",
-    "emptyTitle": "No Skills yet",
+    "emptyTitle": "No Skills managed by CC Switch yet",
     "emptyBody": "Install one from Discover, or import Skills already on this computer.",
     "goDiscover": "Go to Discover",
     "importCount": "Import from this computer ({{count}})",
@@ -4668,6 +4668,14 @@
       "openAria": "Open {{repo}} in the browser",
       "removeAria": "Remove repository {{repo}}",
       "readFailed": "Read failed"
+    },
+    "pluginSkills": {
+      "title": "Provided by Claude Code plugins",
+      "lead": "These skills are installed through Claude Code's plugin system and managed by Claude Code. CC Switch only lists them.",
+      "helpTitle": "Why these can't be imported",
+      "help": "A copy here would load twice in Claude Code. Use /plugin in Claude Code to enable or remove them.",
+      "scanIncomplete": "Couldn’t read the full Claude Code plugin list. Some plugin skills may be missing. Check installed_plugins.json and try again.",
+      "noImportable": "No skills to import found. Skills from Claude Code plugins ({{count}}) are managed by Claude Code."
     },
     "import": {
       "title": "Import Skills from this computer",

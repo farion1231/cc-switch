@@ -225,6 +225,13 @@ function finishWrite(
   if (left > 0) return;
   // 最后一个操作结束：攒下的查询一起对一次账
   reconcileTargets.delete(app);
+  // Skills 页在 30 秒内复用扫描结果；Claude 插件变化后，返回该页需重新读取安装清单。
+  if (app === "claude" && set.has("installed")) {
+    void queryClient.invalidateQueries({
+      queryKey: ["skills", "unmanaged"],
+      exact: true,
+    });
+  }
   for (const target of set) {
     void queryClient.invalidateQueries({
       queryKey: pluginKeys[target](app),

@@ -4529,7 +4529,7 @@
     "searchInDiscover": "“{{query}}” için Keşfet'i arayın",
     "clearFilters": "Filtreleri temizle",
     "loadFailed": "Yüklü Beceriler yüklenemedi",
-    "emptyTitle": "Henüz Beceri yok",
+    "emptyTitle": "Henüz CC Switch tarafından yönetilen Beceri yok",
     "emptyBody": "Keşfet'ten bir tane yükleyin veya bu bilgisayarda zaten bulunan Becerileri içe aktarın.",
     "goDiscover": "Keşfet'e git",
     "importCount": "Bu bilgisayardan içe aktar ({{count}})",
@@ -4600,6 +4600,14 @@
       "openAria": "{{repo}} deposunu tarayıcıda açın",
       "removeAria": "{{repo}} deposunu kaldır",
       "readFailed": "Okuma başarısız oldu"
+    },
+    "pluginSkills": {
+      "title": "Claude Code eklentileri tarafından sağlanır",
+      "lead": "Bu beceriler Claude Code eklenti sistemiyle yüklenir ve Claude Code tarafından yönetilir. CC Switch bunları yalnızca listeler.",
+      "helpTitle": "Bunlar neden içe aktarılamaz",
+      "help": "Bir kopya Claude Code’da iki kez yüklenir ve eklenti güncellendiğinde eskir. Bunları Claude Code’da /plugin ile yönetin.",
+      "scanIncomplete": "Claude Code eklenti listesi tam olarak okunamadı. Bazı eklenti becerileri görünmeyebilir. installed_plugins.json dosyasını kontrol edip tekrar deneyin.",
+      "noImportable": "İçe aktarılacak beceri bulunamadı. Claude Code eklentilerinden gelen beceriler ({{count}}) Claude Code tarafından yönetilir."
     },
     "import": {
       "title": "Bu bilgisayardan Becerileri içe aktar",
