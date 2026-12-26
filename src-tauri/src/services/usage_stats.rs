@@ -486,8 +486,8 @@ pub struct RequestLogDetail {
 ///
 /// 不需要 provider_name 时（如 backfill）SELECT `NULL AS provider_name` 占位即可。
 fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<RequestLogDetail> {
-    Ok(with_agy_model_effort(with_legacy_pricing_tier(
-        RequestLogDetail {
+    Ok(with_codex_persistent_effort(with_agy_model_effort(
+        with_legacy_pricing_tier(RequestLogDetail {
             request_id: row.get(0)?,
             provider_id: row.get(1)?,
             provider_name: row.get(2)?,
@@ -519,7 +519,7 @@ fn row_to_request_log_detail(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reques
             fresh_input_tokens: row.get::<_, i64>(26)? as u32,
             reasoning_effort: row.get(27)?,
             pricing_tier: row.get(28)?,
-        },
+        }),
     )))
 }
 
@@ -555,6 +555,15 @@ fn with_legacy_pricing_tier(mut detail: RequestLogDetail) -> RequestLogDetail {
             detail.input_tokens,
         )
         .map(str::to_string);
+    }
+    detail
+}
+
+/// Codex 的持续模式（persistent）发给上游时写成 `disabled`，路由记下的是这个值；会话日志里仍是
+/// `persistent`。显示时换回用户选的档位，历史行也一起生效。
+fn with_codex_persistent_effort(mut detail: RequestLogDetail) -> RequestLogDetail {
+    if detail.app_type == "codex" && detail.reasoning_effort.as_deref() == Some("disabled") {
+        detail.reasoning_effort = Some("persistent".to_string());
     }
     detail
 }
