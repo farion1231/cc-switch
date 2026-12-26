@@ -51,6 +51,13 @@ Trae 具体属于哪一类取决于它的真实凭据机制，开发第一步需
 
 ## 变更条目
 
+### 2026-12-26 23:40  上游推进到 v4.0.63 后的最终重放
+
+- **背景**：提交本地 4 个补齐提交后，上游 `main` 已前进到 v4.0.63（`8bd49eb`，含 12 个提交：CodeBuddy 账号切换清缓存、应用安装识别、Skills 增量同步、proxy/usage 修复、LAYSO 赞助预设等）。
+- **处理**：拉取到真实上游提交 `8bd49eb`（仅这一提交，浅拉取成功），执行 `git rebase --onto 8bd49eb 866807f main`，12 个 Trae 提交无冲突重放；`866807f` 这个快照式 sync 提交不再位于 `main`（仍保留在 `sync/upstream-4.0.62` 分支）。本地 `backup/trae-v4062` 保存重放前状态。
+- **验证**：`tsc --noEmit` 全绿；受影响 15 个前端测试文件 521 测全过（含 `AppsPage` 全系列、`UnifiedSkillsPanel`、`useAppDisplayOrder`、`useCheckSelectedSkillUpdates`、`useToolManagement.recovery`）；`cargo check --lib --tests` 全绿。
+- **备注**：原 2026-12-26 21:20 条目中「基于 v4.0.62」的描述已由本次重放取代，涉及文件与功能改动结论不变。
+
 ### 2026-12-26 21:20  同步上游 v4.0.62 + 补齐 Trae 接入缺口
 
 - **上游同步**：因代理 502 无法 `git fetch`，改用 codeload tar 下载上游 `main`（v4.0.62，`e8049ce`），提交为 `866807f chore: sync upstream main (v4.0.62, e8049ce)` 后 `git rebase --onto sync/upstream-4.0.62 0afb1f2 main` 重放 8 个本地提交；保留分支 `backup/trae-before-sync`、`sync/upstream-4.0.62`。
