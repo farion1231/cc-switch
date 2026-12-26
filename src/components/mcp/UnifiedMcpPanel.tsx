@@ -24,7 +24,10 @@ import {
 import { DialogTitle } from "@/components/ui/dialog";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { AppPageHeader } from "@/components/shell/AppPageHeader";
-import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
+import {
+  APP_DISPLAY_NAME,
+  appOrSourceDisplayName,
+} from "@/components/shell/AppGlyph";
 import { useIsMutating } from "@tanstack/react-query";
 import {
   MCP_UPSERT_MUTATION_KEY,
@@ -46,6 +49,7 @@ import {
   extractErrorMessage,
   translateMcpBackendError,
 } from "@/utils/errorUtils";
+import { isMac, isWindows } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import McpFormModal from "./McpFormModal";
 import { McpDiscoveryImportDialog } from "./McpDiscoveryImportDialog";
@@ -128,6 +132,18 @@ const IMPORT_SOURCE_FILES: Record<
   },
 };
 
+/** 导入时还会读取的非应用配置源（只做导入源，没有开关位）。
+ * VS Code 的用户级 mcp.json 在各平台的用户数据目录里，按平台显示真实路径。 */
+const IMPORT_EXTRA_SOURCES: { file: string }[] = [
+  {
+    file: isWindows()
+      ? "%APPDATA%/Code/User/mcp.json (VS Code)"
+      : isMac()
+        ? "~/Library/Application Support/Code/User/mcp.json (VS Code)"
+        : "~/.config/Code/User/mcp.json (VS Code)",
+  },
+];
+
 /** 先写配置文件、成功后才入库的应用：写失败时开关没变，重试要逐行重写 */
 const WRITE_THEN_SAVE_APPS: ReadonlySet<AppIdWith<"mcp">> = new Set([
   "mcode",
@@ -202,8 +218,8 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   const discoveryKey = unmanaged.map((server) => server.id).join("\n");
   const showDiscovery =
     unmanaged.length > 0 && dismissedDiscovery !== discoveryKey;
-  const discoveryFailedApps = (discovery.data?.failedApps ?? []).filter((app) =>
-    appHas(app, "mcp"),
+  const discoveryFailedApps = (discovery.data?.failedApps ?? []).filter(
+    (app) => appHas(app, "mcp") || app === "vscode",
   );
   const showDiscoveryFailure =
     discovery.isError || discoveryFailedApps.length > 0;
@@ -808,7 +824,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                   : "mcpPage.discovery.partial",
                 {
                   apps: discoveryFailedApps
-                    .map((app) => APP_DISPLAY_NAME[app])
+                    .map((app) => appOrSourceDisplayName(app))
                     .join(t("mcpPage.listSeparator")),
                 },
               )}
@@ -1334,6 +1350,21 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                               {t(IMPORT_SOURCE_FILES[app].noteKey as string)}
                             </span>
                           )}
+                        </span>
+                      </li>
+                    ))}
+                    {IMPORT_EXTRA_SOURCES.map((source) => (
+                      <li
+                        key={source.file}
+                        className="flex min-w-0 items-baseline gap-3 text-caption"
+                      >
+                        <span className="w-[84px] shrink-0 text-fg-2">
+                          {t("mcpPage.import.extraSourceLabel")}
+                        </span>
+                        <span className="min-w-0">
+                          <code className="whitespace-nowrap font-mono">
+                            {source.file}
+                          </code>
                         </span>
                       </li>
                     ))}

@@ -28,6 +28,13 @@ pub fn ensure_test_home() -> &'static Path {
         // 涉及 Claude Desktop 供应商切换的测试会写进开发者真实的桌面版配置。
         #[cfg(windows)]
         std::env::set_var("LOCALAPPDATA", base.join("AppData").join("Local"));
+        // VS Code 的用户级 mcp.json 在 Windows 走 APPDATA、Linux 走绝对路径的
+        // XDG_CONFIG_HOME；不重定向的话，本机装了 VS Code 的开发者跑集成测试会
+        // 读到真实配置（发现结果多出条目）。macOS 分支走 get_home_dir()，已隔离。
+        #[cfg(windows)]
+        std::env::set_var("APPDATA", base.join("AppData").join("Roaming"));
+        #[cfg(all(unix, not(target_os = "macos")))]
+        std::env::set_var("XDG_CONFIG_HOME", base.join(".config"));
         // Pi 配置目录优先认 PI_CODING_AGENT_DIR：开发者 shell 里设了它，Pi 相关测试会写进真实目录
         std::env::remove_var("PI_CODING_AGENT_DIR");
         base

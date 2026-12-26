@@ -26,6 +26,17 @@ export const APP_DISPLAY_NAME: Record<AppId, string> = {
   zcode: "ZCode",
 };
 
+/** 只作导入源、没有开关位的来源名（不是 AppId）。 */
+const EXTRA_SOURCE_DISPLAY_NAME: Record<string, string> = {
+  vscode: "VS Code",
+};
+
+/** 应用或导入源的显示名；不认识的名字原样返回。 */
+export function appOrSourceDisplayName(app: string): string {
+  if (app in APP_DISPLAY_NAME) return APP_DISPLAY_NAME[app as AppId];
+  return EXTRA_SOURCE_DISPLAY_NAME[app] ?? app;
+}
+
 const APP_ICON_NAME: Record<AppId, string> = {
   claude: "claude",
   "claude-desktop": "claude",
