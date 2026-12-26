@@ -333,7 +333,7 @@ export function UsageTrendChart({
   }[metric];
 
   const formatMetric = (value: unknown) => {
-    if (metric === "cost") return money(value, 4);
+    if (metric === "cost") return money(value, 6);
     if (metric === "hitRate") {
       const rate = parseFiniteNumber(value);
       return rate == null ? "—" : formatHitRatePercent(rate);

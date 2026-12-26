@@ -646,7 +646,7 @@ export function RequestLogTable({
               className="inline-flex items-center gap-1"
               title={costNotes.length > 0 ? undefined : costUsd}
             >
-              {unpriced ? t("usage.unpriced") : money(log.totalCostUsd, 4)}
+              {unpriced ? t("usage.unpriced") : money(log.totalCostUsd, 6)}
               {tiers.longContext && <PricingMark kind="longContext" />}
               {tiers.period && <PricingMark kind={tiers.period} />}
             </span>
