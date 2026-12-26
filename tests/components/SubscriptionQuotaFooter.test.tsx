@@ -10,12 +10,13 @@ import {
   it,
   vi,
 } from "vitest";
-import {
+import SubscriptionQuotaFooter, {
   quotaFailureReason,
   SubscriptionQuotaView,
 } from "@/components/SubscriptionQuotaFooter";
 import UsageFooter from "@/components/UsageFooter";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { subscriptionKeys } from "@/lib/query/subscription";
 import { usageKeys } from "@/lib/query/usage";
 import { createTestQueryClient } from "../utils/testQueryClient";
 import {
@@ -517,6 +518,47 @@ describe("credential failures", () => {
       screen.getByText("请在授权中心重新登录这个账号"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/codex_oauth/)).not.toBeInTheDocument();
+  });
+
+  const renderFollowCard = (
+    appId: "codex" | "claude",
+    credentialStatus: SubscriptionQuota["credentialStatus"],
+  ) => {
+    const client = createTestQueryClient();
+    client.setQueryData<SubscriptionQuota>(subscriptionKeys.quota(appId), {
+      tool: appId,
+      credentialStatus,
+      credentialMessage: null,
+      success: false,
+      tiers: [],
+      extraUsage: null,
+      error: null,
+      queriedAt: now,
+    });
+    render(
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={client}>
+          <SubscriptionQuotaFooter appId={appId} inline isCurrent />
+        </QueryClientProvider>
+      </I18nextProvider>,
+    );
+  };
+
+  it("says which login expired and how to renew it on a card following Codex's login", () => {
+    renderFollowCard("codex", "expired");
+    expect(screen.getByText("Codex 登录已过期")).toBeInTheDocument();
+    expect(screen.queryByText("登录已过期")).not.toBeInTheDocument();
+    expect(screen.getByRole("button").title).toContain(
+      zh.quota.reason.codexLoginExpiredDetail,
+    );
+  });
+
+  it("keeps the generic reason for other apps and other failures", () => {
+    renderFollowCard("claude", "expired");
+    expect(screen.getByText("登录已过期")).toBeInTheDocument();
+    renderFollowCard("codex", "refresh_pending");
+    expect(screen.getByText("令牌待刷新")).toBeInTheDocument();
+    expect(screen.queryByText("Codex 登录已过期")).not.toBeInTheDocument();
   });
 });
 

@@ -4257,6 +4257,8 @@
     "failed": "残量を取得できません",
     "reason": {
       "loginExpired": "ログインの期限切れ",
+      "codexLoginExpired": "Codex ログイン期限切れ",
+      "codexLoginExpiredDetail": "このカードは Codex 自身のログインを使っており、「アカウント」に登録したアカウントとは別です。Codex でメッセージを 1 件送信すると更新されます。期限切れのままなら Codex でログインし直してください（または codex login を実行）。「アカウント」に登録したアカウントのカードに切り替えることもできます",
       "tokenRefreshPending": "トークンの更新待ち",
       "geminiCliDiscontinued": "Google は個人アカウント向けの Gemini CLI の提供を終了しました。Antigravity か API キーをご利用ください"
     },

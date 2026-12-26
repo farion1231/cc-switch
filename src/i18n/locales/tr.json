@@ -4189,6 +4189,8 @@
     "failed": "Kota bilgisi alınamıyor",
     "reason": {
       "loginExpired": "Oturum açma süresi doldu",
+      "codexLoginExpired": "Codex oturumu doldu",
+      "codexLoginExpiredDetail": "Bu kart, Hesaplar bölümündeki hesaplardan ayrı olan Codex'in kendi oturumunu kullanır. Yenilemek için Codex'te bir mesaj gönderin. Süresi hâlâ dolmuş görünüyorsa Codex'te yeniden oturum açın (veya codex login komutunu çalıştırın). Hesaplar bölümündeki bir hesabın kartına da geçebilirsiniz",
       "tokenRefreshPending": "Token yenilenmesi bekleniyor",
       "geminiCliDiscontinued": "Google artık kişisel hesaplara Gemini CLI hizmeti vermiyor. Bunun yerine Antigravity veya bir API anahtarı kullanın"
     },

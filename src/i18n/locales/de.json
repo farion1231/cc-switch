@@ -4257,6 +4257,8 @@
     "failed": "Kontingent unbekannt",
     "reason": {
       "loginExpired": "Anmeldung abgelaufen",
+      "codexLoginExpired": "Codex-Login ungültig",
+      "codexLoginExpiredDetail": "Diese Karte verwendet die eigene Anmeldung von Codex, die von den Konten unter „Konten“ getrennt ist. Senden Sie in Codex eine Nachricht, um sie zu erneuern. Ist sie weiterhin abgelaufen, melden Sie sich in Codex erneut an (oder führen Sie codex login aus). Sie können auch zur Karte eines Kontos aus „Konten“ wechseln",
       "tokenRefreshPending": "Token-Aktualisierung steht aus",
       "geminiCliDiscontinued": "Google bietet Gemini CLI für private Konten nicht mehr an. Nutze stattdessen Antigravity oder einen API-Schlüssel"
     },

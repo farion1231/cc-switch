@@ -4257,6 +4257,8 @@
     "failed": "할당량 조회 실패",
     "reason": {
       "loginExpired": "로그인이 만료되었습니다",
+      "codexLoginExpired": "Codex 로그인 만료됨",
+      "codexLoginExpiredDetail": "이 카드는 Codex 자체 로그인을 사용하며 인증 센터의 계정과는 별개입니다. Codex에서 메시지를 하나 보내면 갱신됩니다. 계속 만료 상태이면 Codex에서 다시 로그인하세요(또는 codex login 실행). 인증 센터 계정의 카드로 전환할 수도 있습니다",
       "tokenRefreshPending": "토큰 갱신 대기 중",
       "geminiCliDiscontinued": "Google이 개인 계정용 Gemini CLI 제공을 종료했습니다. Antigravity 또는 API 키를 사용하세요"
     },

@@ -4257,6 +4257,8 @@
     "failed": "額度查詢失敗",
     "reason": {
       "loginExpired": "登入已過期",
+      "codexLoginExpired": "Codex 登入已過期",
+      "codexLoginExpiredDetail": "這張卡片用的是 Codex 自己的登入，和授權中心的帳號分開。在 Codex 裡傳送一則訊息即可重新整理；仍然過期就在 Codex 裡重新登入（或執行 codex login）。也可以切換到授權中心帳號對應的卡片",
       "tokenRefreshPending": "權杖待重新整理",
       "geminiCliDiscontinued": "Google 已停止為個人帳號提供 Gemini CLI 服務，請改用 Antigravity 或 API Key"
     },

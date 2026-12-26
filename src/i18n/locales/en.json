@@ -4257,6 +4257,8 @@
     "failed": "Quota unavailable",
     "reason": {
       "loginExpired": "Sign-in expired",
+      "codexLoginExpired": "Codex login expired",
+      "codexLoginExpiredDetail": "This card uses Codex's own login, which is separate from the logins saved in Accounts. Send a message in Codex to refresh it. If it is still expired, sign in again in Codex (or run codex login). You can also switch to the card of a login saved in Accounts",
       "tokenRefreshPending": "Token refresh pending",
       "geminiCliDiscontinued": "Google no longer serves Gemini CLI to personal accounts. Use Antigravity or an API key instead"
     },

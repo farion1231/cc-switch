@@ -4257,6 +4257,8 @@
     "failed": "额度查询失败",
     "reason": {
       "loginExpired": "登录已过期",
+      "codexLoginExpired": "Codex 登录已过期",
+      "codexLoginExpiredDetail": "这张卡用的是 Codex 自己的登录，和授权中心的账号分开。在 Codex 里发一条消息即可刷新；仍然过期就在 Codex 里重新登录（或运行 codex login）。也可以切换到授权中心账号对应的卡片",
       "tokenRefreshPending": "令牌待刷新",
       "geminiCliDiscontinued": "Google 已停止为个人账号提供 Gemini CLI 服务，请改用 Antigravity 或 API Key"
     },
