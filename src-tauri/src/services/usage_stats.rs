@@ -2660,6 +2660,29 @@ impl Database {
         Self::store_log_costs(conn, &log)
     }
 
+    /// 会话日志里先按 unknown 入库、后来才查到模型的一行：按这个模型补算费用，分峰谷的
+    /// 供应商同时记下档位。客户端自己报了费用的行不要调。
+    pub(crate) fn price_recovered_session_log(
+        conn: &Connection,
+        request_id: &str,
+        model: &str,
+        started_at: i64,
+    ) -> Result<(), AppError> {
+        Self::apply_session_peak_pricing(conn, request_id, model, None, Some(started_at))?;
+        let fresh_input = fresh_input_sql("");
+        let log = conn
+            .prepare_cached(&format!(
+                "SELECT {} FROM proxy_request_logs WHERE request_id = ?1",
+                backfill_columns(&fresh_input)
+            ))?
+            .query_row([request_id], row_to_request_log_detail)
+            .optional()?;
+        if let Some(mut log) = log {
+            Self::maybe_backfill_log_costs(conn, &mut log, &mut HashMap::new())?;
+        }
+        Ok(())
+    }
+
     /// 按价格表和这一行的档位重算五项费用，写进 `log`；查不到价格返回 `None`。
     fn reprice_log(
         conn: &Connection,
