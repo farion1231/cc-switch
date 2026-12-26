@@ -394,6 +394,27 @@ export const providerPresets: ProviderPreset[] = [
     icon: "runapi",
   },
   {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    // 地址见 docs.laysoai.com/en/tools/claude-code-provider；Opus / Sonnet 5.6 由
+    // Jason 确认已上线，公开价格表还没列（layso.ai/api/pricing，2026-12-26），未用真 Key 验证
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://api.layso.ai",
+        ANTHROPIC_AUTH_TOKEN: "",
+        ANTHROPIC_MODEL: "claude-sonnet-5-6",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-6",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-6",
+      },
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+  },
+  {
     name: "ModelGo",
     websiteUrl: "https://modelgo.ai",
     apiKeyUrl:

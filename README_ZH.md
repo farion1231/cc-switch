@@ -90,6 +90,11 @@ Claude Code / Codex / Gemini 官方渠道低至 3.8 / 0.2 / 0.9 折，充值更�
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.layso.ai/?aff=ccswitch"><img src="assets/partners/logos/layso-banner.png" alt="LAYSO AI" width="150"></a></td>
+<td>感谢 LAYSO AI 赞助了本项目！LAYSO AI 是一家高稳定、高性价比的 AI API 服务商，支持 Claude Code、Codex、Gemini、DeepSeek、Kimi、GLM 等 100+ 主流 AI 模型。GPT 最低 0.025x 倍率，国产模型 2.5 折起，GPT 上下文不额外双倍计费，提供企业专线、智能路由及开票服务。LAYSO AI 为 CC Switch 用户提供专属福利，通过<a href="https://www.layso.ai/?aff=ccswitch">此链接</a>注册，新用户首次充值支付时填写优惠码 <strong>"ccswitch"</strong>，即可享受 9 折优惠！</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
 <td>感谢 ModelGo 赞助了本项目！ModelGo 是一站式 AI 模型聚合平台，一个 API Key 即可调用 Claude、GPT、Gemini、DeepSeek 等热门模型和图片、语音、视频模型。兼容 OpenAI 和 Anthropic 协议，无缝接入 Claude Code、Codex、Cursor 等工具。服务可用性 99.99%，并提供 7×24 小时技术支持。调用费用逐笔可查，提供可视化看板，支持预算与消费上限管理。🎁通过<a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">此链接</a>注册即享 5 折 DeepSeek V4.1 Flash 1214 最新版，首次充值最高还可享 25 美元奖励！</td>
 </tr>

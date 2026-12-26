@@ -90,6 +90,11 @@ Platform ayrıca kurumsal düzeyde eşzamanlılığı, özel bir yönetim konsol
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.layso.ai/?aff=ccswitch"><img src="assets/partners/logos/layso-banner.png" alt="LAYSO AI" width="150"></a></td>
+<td>Bu projeye sponsor olduğu için LAYSO AI'a teşekkürler! LAYSO AI; Claude Code, Codex, Gemini, DeepSeek, Kimi ve GLM dahil 100'den fazla popüler yapay zeka modelini destekleyen, yüksek kararlılığa sahip ve uygun maliyetli bir yapay zeka API sağlayıcısıdır. GPT 0,025x çarpandan, Çin modelleri resmi fiyatın %25'inden başlar; GPT bağlamı için ek 2 kat ücretlendirme yoktur. Kurumsal özel hat, akıllı yönlendirme ve fatura hizmeti de sunulur. LAYSO AI, CC Switch kullanıcılarına özel bir avantaj sağlar: <a href="https://www.layso.ai/?aff=ccswitch">Bu bağlantı</a> üzerinden kaydolan yeni kullanıcılar, ilk yüklemelerinin ödemesinde <strong>"ccswitch"</strong> promosyon kodunu girerek %10 indirim kazanır!</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için ModelGo'ya teşekkürler! ModelGo, tek noktadan hizmet veren bir yapay zeka model toplama platformudur. Tek bir API anahtarıyla Claude, GPT, Gemini, DeepSeek ve diğer popüler modellerin yanı sıra görsel, ses ve video modellerine de erişirsiniz. OpenAI ve Anthropic protokolleriyle uyumludur; Claude Code, Codex ve Cursor gibi araçlara sorunsuz bağlanır. %99,99 hizmet erişilebilirliği ve 7/24 teknik destek sunar. Her çağrının ücreti tek tek görüntülenebilir; görsel bir gösterge paneli ile bütçe ve harcama limiti yönetimi de vardır. 🎁 <a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">Bu bağlantı</a> üzerinden kaydolun, en yeni DeepSeek V4.1 Flash'ı (1214 sürümü) %50 indirimle kullanın ve ilk yüklemenizde 25 $'a varan bonus kazanın!</td>
 </tr>

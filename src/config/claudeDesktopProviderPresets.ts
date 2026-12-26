@@ -439,6 +439,26 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     icon: "runapi",
   },
   {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    category: "aggregator",
+    baseUrl: "https://api.layso.ai",
+    mode: "direct",
+    apiFormat: "anthropic",
+    // 透传会落到旧型号，所以映射。Opus / Sonnet 5.6 由 Jason 确认已上线，公开价格表还没列
+    // （layso.ai/api/pricing，2026-12-26），未用真 Key 验证
+    modelRoutes: mappedRoutes(
+      "claude-sonnet-5-6",
+      "claude-opus-5-6",
+      "claude-haiku-5-5",
+      true,
+    ),
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+  },
+  {
     name: "ModelGo",
     websiteUrl: "https://modelgo.ai",
     apiKeyUrl:

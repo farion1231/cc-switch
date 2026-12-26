@@ -90,6 +90,11 @@ Die Plattform unterstützt außerdem Parallelität auf Unternehmensniveau, eine 
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.layso.ai/?aff=ccswitch"><img src="assets/partners/logos/layso-banner.png" alt="LAYSO AI" width="150"></a></td>
+<td>Danke an LAYSO AI für die Unterstützung dieses Projekts! LAYSO AI ist ein hochstabiler, preiswerter KI-API-Anbieter mit über 100 gängigen KI-Modellen, darunter Claude Code, Codex, Gemini, DeepSeek, Kimi und GLM. GPT gibt es ab dem 0,025-fachen Preis, chinesische Modelle ab 25 % des offiziellen Preises, und für GPT-Kontext fällt keine zusätzliche doppelte Abrechnung an. Dazu kommen dedizierte Leitungen für Unternehmen, intelligentes Routing und Rechnungsstellung. LAYSO AI bietet CC-Switch-Nutzern einen exklusiven Vorteil: Registrieren Sie sich über <a href="https://www.layso.ai/?aff=ccswitch">diesen Link</a> und geben Sie beim Bezahlen Ihrer ersten Aufladung den Promo-Code <strong>"ccswitch"</strong> ein, dann erhalten Sie als Neukunde 10 % Rabatt!</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
 <td>Danke an ModelGo für die Unterstützung dieses Projekts! ModelGo ist eine zentrale Aggregationsplattform für KI-Modelle. Mit einem einzigen API-Schlüssel nutzen Sie Claude, GPT, Gemini, DeepSeek und weitere beliebte Modelle sowie Bild-, Sprach- und Videomodelle. Die Plattform ist mit den Protokollen von OpenAI und Anthropic kompatibel und lässt sich nahtlos in Werkzeuge wie Claude Code, Codex und Cursor einbinden. Sie bietet 99,99 % Dienstverfügbarkeit und technischen Support rund um die Uhr. Die Kosten jedes Aufrufs sind einzeln nachvollziehbar, dazu kommen ein visuelles Dashboard sowie die Verwaltung von Budgets und Ausgabenlimits. 🎁 Bei Registrierung über <a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">diesen Link</a> erhalten Sie 50 % Rabatt auf das neueste DeepSeek V4.1 Flash (Version 1214) und bis zu 25 $ Bonus auf Ihre erste Aufladung!</td>
 </tr>

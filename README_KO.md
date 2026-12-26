@@ -90,6 +90,11 @@ Claude Code / Codex / Gemini 공식 채널을 정가의 38% / 2% / 9%에 제공�
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.layso.ai/?aff=ccswitch"><img src="assets/partners/logos/layso-banner.png" alt="LAYSO AI" width="150"></a></td>
+<td>이 프로젝트를 후원해 주신 LAYSO AI에 감사드립니다! LAYSO AI는 안정성과 가성비가 뛰어난 AI API 제공업체로, Claude Code, Codex, Gemini, DeepSeek, Kimi, GLM 등 100개 이상의 주요 AI 모델을 지원합니다. GPT는 최저 0.025배 배율, 중국 모델은 공식 가격의 25%부터 이용할 수 있으며, GPT 컨텍스트에 추가 2배 과금이 없습니다. 기업 전용 회선, 스마트 라우팅, 세금계산서 발행 서비스도 제공합니다. LAYSO AI는 CC Switch 사용자를 위한 전용 혜택을 제공합니다. <a href="https://www.layso.ai/?aff=ccswitch">이 링크</a>로 가입한 신규 사용자는 첫 충전 결제 시 프로모션 코드 <strong>"ccswitch"</strong>를 입력하면 10% 할인을 받을 수 있습니다!</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
 <td>이 프로젝트를 후원해 주신 ModelGo에 감사드립니다! ModelGo는 원스톱 AI 모델 통합 플랫폼입니다. API 키 하나로 Claude, GPT, Gemini, DeepSeek 등 인기 모델은 물론 이미지, 음성, 동영상 모델까지 사용할 수 있습니다. OpenAI 및 Anthropic 프로토콜과 호환되며 Claude Code, Codex, Cursor 등의 도구에 매끄럽게 연결됩니다. 서비스 가용성은 99.99%이며 연중무휴 24시간 기술 지원을 제공합니다. 호출별 요금을 건건이 확인할 수 있고, 시각화 대시보드와 예산 및 지출 한도 관리 기능을 제공합니다. 🎁 <a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">이 링크</a>로 가입하면 최신 DeepSeek V4.1 Flash(1214 버전)를 50% 할인된 가격에 이용할 수 있고, 첫 충전 시 최대 $25의 보너스도 받을 수 있습니다!</td>
 </tr>

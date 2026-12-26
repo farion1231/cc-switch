@@ -90,6 +90,11 @@ Kimi K3.1 Pro — самая мощная на сегодня открытая �
 </tr>
 
 <tr>
+<td width="180"><a href="https://www.layso.ai/?aff=ccswitch"><img src="assets/partners/logos/layso-banner.png" alt="LAYSO AI" width="150"></a></td>
+<td>Благодарим LAYSO AI за спонсорство этого проекта! LAYSO AI — стабильный и выгодный поставщик AI API, поддерживающий более 100 популярных ИИ-моделей, включая Claude Code, Codex, Gemini, DeepSeek, Kimi и GLM. GPT доступны с множителем от 0,025x, китайские модели — от 25% официальной цены, а контекст GPT не тарифицируется дополнительно вдвое. Также доступны выделенные линии для компаний, умная маршрутизация и выставление счетов. Для пользователей CC Switch действует эксклюзивное предложение: зарегистрируйтесь по <a href="https://www.layso.ai/?aff=ccswitch">этой ссылке</a> и при оплате первого пополнения введите промокод <strong>"ccswitch"</strong> — новые пользователи получат скидку 10%!</td>
+</tr>
+
+<tr>
 <td width="180"><a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme"><img src="assets/partners/logos/modelgo-banner.svg" alt="ModelGo" width="150"></a></td>
 <td>Благодарим ModelGo за спонсорство этого проекта! ModelGo — универсальная платформа-агрегатор ИИ-моделей. Один API-ключ открывает доступ к Claude, GPT, Gemini, DeepSeek и другим популярным моделям, а также к моделям для изображений, речи и видео. Платформа совместима с протоколами OpenAI и Anthropic и легко подключается к Claude Code, Codex, Cursor и другим инструментам. Доступность сервиса — 99,99%, техподдержка работает круглосуточно. Стоимость каждого вызова видна отдельно, есть наглядная панель мониторинга, управление бюджетом и лимитами расходов. 🎁 Зарегистрируйтесь по <a href="https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=readme&campaign_id=cc-switch&ad_group_id=readme">этой ссылке</a> и получите скидку 50% на новейшую DeepSeek V4.1 Flash (версия 1214), а также бонус до $25 при первом пополнении!</td>
 </tr>

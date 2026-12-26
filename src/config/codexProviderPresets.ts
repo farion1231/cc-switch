@@ -733,6 +733,23 @@ requires_openai_auth = true`,
     icon: "runapi",
   },
   {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    category: "aggregator",
+    auth: generateThirdPartyAuth(""),
+    // 文档 docs.laysoai.com/en/tools/codex-provider：地址带 /v1、wire_api=responses。价格表给
+    // gpt-6.2-sol 只标了 Chat，同分组的 gpt-6-astra 标了 Responses（2026-12-26），未用真 Key 验证
+    config: generateThirdPartyConfig(
+      "layso_ai",
+      "https://api.layso.ai/v1",
+      "gpt-6.2-sol",
+    ),
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+  },
+  {
     name: "ModelGo",
     websiteUrl: "https://modelgo.ai",
     apiKeyUrl:
