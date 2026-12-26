@@ -53,6 +53,7 @@ fn row_to_mcp_server(row: &Row<'_>) -> rusqlite::Result<(String, McpServer)> {
                 codebuddy: row.get(21)?,
                 zcode: row.get(22)?,
                 qoder: row.get(23)?,
+                trae: false,
             },
             description,
             homepage,
@@ -82,6 +83,8 @@ fn mcp_flag_column(app: &AppType) -> Option<&'static str> {
         AppType::Codebuddy => Some("enabled_codebuddy"),
         AppType::ZCode => Some("enabled_zcode"),
         AppType::Qoder => Some("enabled_qoder"),
+        // Trae 的开关存在 settings 表，见 `load_trae_enabled_ids`。
+        AppType::Trae => None,
         AppType::ClaudeDesktop | AppType::OpenClaw => None,
     }
 }
@@ -96,6 +99,7 @@ impl Database {
     /// 能读的 MCP 服务器照常返回，读不出来的单独列出。
     pub fn get_mcp_server_rows(&self) -> Result<Rows<McpServer>, AppError> {
         let conn = lock_conn!(self.conn);
+        let trae_ids = super::load_trae_enabled_ids(&conn, super::TRAE_MCP_ENABLED_KEY)?;
         let mut stmt = conn
             .prepare(&format!("{MCP_SERVER_SELECT} ORDER BY name ASC, id ASC"))
             .map_err(|e| AppError::Database(e.to_string()))?;
@@ -110,7 +114,8 @@ impl Database {
         };
         for server_res in server_iter {
             match server_res.map_err(|e| AppError::Database(e.to_string()))? {
-                Ok((id, server)) => {
+                Ok((id, mut server)) => {
+                    server.apps.trae = trae_ids.contains(&id);
                     rows.readable.insert(id, server);
                 }
                 Err(entry) => rows.unreadable.push(entry),
@@ -135,10 +140,17 @@ impl Database {
 
     /// 给某个应用开着的 MCP 服务器 id。只读布尔列、不解码 JSON，所以存坏的行也能判断归属。
     pub fn mcp_server_ids_enabled_for(&self, app: &AppType) -> Result<Vec<String>, AppError> {
+        let conn = lock_conn!(self.conn);
+        if matches!(app, AppType::Trae) {
+            return Ok(
+                super::load_trae_enabled_ids(&conn, super::TRAE_MCP_ENABLED_KEY)?
+                    .into_iter()
+                    .collect(),
+            );
+        }
         let Some(column) = mcp_flag_column(app) else {
             return Ok(Vec::new());
         };
-        let conn = lock_conn!(self.conn);
         // `column` comes exclusively from the fixed allow-list in `mcp_flag_column`.
         let mut stmt = conn
             .prepare(&format!("SELECT id FROM mcp_servers WHERE {column} <> 0"))
@@ -166,7 +178,25 @@ impl Database {
         let conn = conn
             .transaction()
             .map_err(|e| AppError::Database(e.to_string()))?;
-        if let Some(column) = mcp_flag_column(app) {
+        if matches!(app, AppType::Trae) {
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM mcp_servers WHERE id = ?1)",
+                    params![id],
+                    |row| row.get(0),
+                )
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            if !exists {
+                return Ok(None);
+            }
+            let mut ids = super::load_trae_enabled_ids(&conn, super::TRAE_MCP_ENABLED_KEY)?;
+            if enabled {
+                ids.insert(id.to_string());
+            } else {
+                ids.remove(id);
+            }
+            super::save_trae_enabled_ids(&conn, super::TRAE_MCP_ENABLED_KEY, &ids)?;
+        } else if let Some(column) = mcp_flag_column(app) {
             // `column` comes exclusively from the fixed allow-list above.
             let sql = format!("UPDATE mcp_servers SET {column} = ?1 WHERE id = ?2");
             let affected = conn
@@ -177,7 +207,7 @@ impl Database {
             }
         }
 
-        let server = conn
+        let mut server = conn
             .query_row(
                 &format!("{MCP_SERVER_SELECT} WHERE id = ?1"),
                 params![id],
@@ -185,6 +215,10 @@ impl Database {
             )
             .optional()
             .map_err(|e| AppError::Database(e.to_string()))?;
+        if let Some(server) = server.as_mut() {
+            let ids = super::load_trae_enabled_ids(&conn, super::TRAE_MCP_ENABLED_KEY)?;
+            server.apps.trae = ids.contains(&server.id);
+        }
         conn.commit()
             .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(server)
@@ -192,7 +226,10 @@ impl Database {
 
     /// 保存 MCP 服务器
     pub fn save_mcp_server(&self, server: &McpServer) -> Result<(), AppError> {
-        let conn = lock_conn!(self.conn);
+        let mut conn = lock_conn!(self.conn);
+        let conn = conn
+            .transaction()
+            .map_err(|e| AppError::Database(e.to_string()))?;
         conn.execute(
             "INSERT OR REPLACE INTO mcp_servers (
                 id, name, server_config, description, homepage, docs, tags,
@@ -229,13 +266,31 @@ impl Database {
             ],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
+        let mut ids = super::load_trae_enabled_ids(&conn, super::TRAE_MCP_ENABLED_KEY)?;
+        if server.apps.trae {
+            ids.insert(server.id.clone());
+        } else {
+            ids.remove(&server.id);
+        }
+        super::save_trae_enabled_ids(&conn, super::TRAE_MCP_ENABLED_KEY, &ids)?;
+        conn.commit()
+            .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(())
     }
 
     /// 删除 MCP 服务器
     pub fn delete_mcp_server(&self, id: &str) -> Result<(), AppError> {
-        let conn = lock_conn!(self.conn);
+        let mut conn = lock_conn!(self.conn);
+        let conn = conn
+            .transaction()
+            .map_err(|e| AppError::Database(e.to_string()))?;
         conn.execute("DELETE FROM mcp_servers WHERE id = ?1", params![id])
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let mut ids = super::load_trae_enabled_ids(&conn, super::TRAE_MCP_ENABLED_KEY)?;
+        if ids.remove(id) {
+            super::save_trae_enabled_ids(&conn, super::TRAE_MCP_ENABLED_KEY, &ids)?;
+        }
+        conn.commit()
             .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(())
     }
@@ -363,6 +418,40 @@ mod tests {
             .expect("server exists");
         assert!(returned.apps.pi);
         assert!(db.get_all_mcp_servers().unwrap()["shared-server"].apps.pi);
+    }
+
+    #[test]
+    fn trae_mcp_flag_round_trips_via_settings_without_schema_column() {
+        let db = Database::memory().expect("create memory db");
+        let mut server = test_server();
+        server.apps.trae = true;
+        db.save_mcp_server(&server).expect("seed server");
+
+        assert!(db.get_all_mcp_servers().unwrap()["shared-server"].apps.trae);
+        assert_eq!(
+            db.mcp_server_ids_enabled_for(&AppType::Trae).unwrap(),
+            vec!["shared-server".to_string()]
+        );
+
+        let returned = db
+            .update_mcp_server_app_enabled("shared-server", &AppType::Trae, false)
+            .expect("disable trae")
+            .expect("server exists");
+        assert!(!returned.apps.trae);
+        assert!(!db.get_all_mcp_servers().unwrap()["shared-server"].apps.trae);
+        assert!(db
+            .mcp_server_ids_enabled_for(&AppType::Trae)
+            .unwrap()
+            .is_empty());
+
+        db.update_mcp_server_app_enabled("shared-server", &AppType::Trae, true)
+            .expect("enable trae");
+        db.delete_mcp_server("shared-server")
+            .expect("delete server");
+        assert!(db
+            .mcp_server_ids_enabled_for(&AppType::Trae)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

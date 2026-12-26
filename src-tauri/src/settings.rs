@@ -97,6 +97,8 @@ pub struct VisibleApps {
     pub zcode: bool,
     #[serde(default = "default_true")]
     pub qoder: bool,
+    #[serde(default = "default_true")]
+    pub trae: bool,
 }
 
 impl Default for VisibleApps {
@@ -121,6 +123,7 @@ impl Default for VisibleApps {
             codebuddy: true,
             zcode: true,
             qoder: true,
+            trae: true,
         }
     }
 }
@@ -148,6 +151,7 @@ impl VisibleApps {
             AppType::Codebuddy => self.codebuddy,
             AppType::ZCode => self.zcode,
             AppType::Qoder => self.qoder,
+            AppType::Trae => self.trae,
         }
     }
 }
@@ -753,6 +757,9 @@ pub struct AppSettings {
     /// 覆盖 Qoder CLI（国内版）配置目录（可选）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qoder_cn_config_dir: Option<String>,
+    /// 覆盖 Trae 配置目录（可选）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trae_config_dir: Option<String>,
 
     // ===== 当前供应商 ID（设备级）=====
     /// 当前 Claude 供应商 ID（本地存储，优先于数据库 is_current）
@@ -930,6 +937,7 @@ impl Default for AppSettings {
             zcode_config_dir: None,
             qoder_config_dir: None,
             qoder_cn_config_dir: None,
+            trae_config_dir: None,
             current_provider_claude: None,
             current_provider_claude_desktop: None,
             current_provider_codex: None,
@@ -995,6 +1003,7 @@ impl AppSettings {
             &mut self.zcode_config_dir,
             &mut self.qoder_config_dir,
             &mut self.qoder_cn_config_dir,
+            &mut self.trae_config_dir,
         ] {
             *dir = dir
                 .as_deref()
@@ -1599,6 +1608,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
             QoderEdition::Global => &settings.qoder_config_dir,
             QoderEdition::Cn => &settings.qoder_cn_config_dir,
         },
+        AppType::Trae => &settings.trae_config_dir,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1621,6 +1631,14 @@ pub fn get_qoder_override_dir(edition: QoderEdition) -> Option<PathBuf> {
         QoderEdition::Cn => &settings.qoder_cn_config_dir,
     };
     dir.as_deref().map(resolve_override_path)
+}
+
+/// Trae 配置目录覆盖（`settings.traeConfigDir`），未设置时返回 None。
+pub fn get_trae_override_dir() -> Option<PathBuf> {
+    read_settings()
+        .trae_config_dir
+        .as_deref()
+        .map(resolve_override_path)
 }
 
 /// ZCode 配置根目录覆盖（相当于 `~/.zcode`）
@@ -1701,6 +1719,7 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::Qoder => None,
+        AppType::Trae => None,
     }
 }
 
@@ -1730,6 +1749,7 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::Qoder => {}
+        AppType::Trae => {}
     })
 }
 
@@ -1925,6 +1945,7 @@ mod tests {
             zcode_config_dir: Some("/custom/zcode".into()),
             qoder_config_dir: Some("/custom/qoder".into()),
             qoder_cn_config_dir: Some("/custom/qoder-cn".into()),
+            trae_config_dir: Some("/custom/trae".into()),
             current_provider_claude: Some("local-provider".into()),
             webdav_sync: Some(WebDavSyncSettings::default()),
             s3_sync: Some(S3SyncSettings::default()),
@@ -2063,6 +2084,7 @@ mod tests {
             "zcodeConfigDir",
             "qoderConfigDir",
             "qoderCnConfigDir",
+            "traeConfigDir",
         ];
         for key in keys {
             let mut padded: AppSettings =

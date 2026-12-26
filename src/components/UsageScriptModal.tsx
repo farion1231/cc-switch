@@ -343,8 +343,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               ?.replace(/\/+$/, "")
               .replace(/\/chat\/completions$/, ""),
           };
-        } else if (appId === "codebuddy") {
-          // CodeBuddy models.json entry: url is the full chat/completions endpoint,
+        } else if (appId === "codebuddy" || appId === "trae") {
+          // CodeBuddy / Trae models.json entry: url is the full chat/completions endpoint,
           // same trim as the backend resolver.
           const root = config as any;
           const url: string | undefined = root.url;

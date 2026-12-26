@@ -238,6 +238,7 @@ export function EditProviderDialog({
         appId === "copilot" ||
         appId === "workbuddy" ||
         appId === "codebuddy" ||
+        appId === "trae" ||
         appId === "zcode"
       ) {
         commitLiveState(true, null, null);

@@ -221,6 +221,7 @@ fn uses_native_lock(app_type: &AppType) -> bool {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy
+            | AppType::Trae
             | AppType::Agy
     )
 }
@@ -6165,12 +6166,13 @@ impl ProviderService {
         }
         if matches!(
             app_type,
-            AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Codebuddy
+            AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Codebuddy | AppType::Trae
         ) {
             let native = match app_type {
                 AppType::Dsh => crate::dsh_config::get_providers()?,
                 AppType::Kimi => crate::kimi_config::get_providers()?,
                 AppType::Codebuddy => crate::codebuddy_config::get_providers()?,
+                AppType::Trae => crate::trae_config::get_providers()?,
                 _ => crate::mcode_config::get_providers()?,
             };
             let mut saved = match state.db.get_all_providers(&app_type) {
@@ -6408,6 +6410,8 @@ impl ProviderService {
                 (AppType::Codebuddy, false) => {
                     crate::codebuddy_config::set_provider(&provider.id, config)
                 }
+                (AppType::Trae, true) => crate::trae_config::add_provider(&provider.id, config),
+                (AppType::Trae, false) => crate::trae_config::set_provider(&provider.id, config),
                 (_, true) => crate::mcode_config::add_provider(&provider.id, config),
                 (_, false) => crate::mcode_config::set_provider(&provider.id, config),
             };
@@ -6506,7 +6510,12 @@ impl ProviderService {
 
         if matches!(
             app_type,
-            AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Codebuddy | AppType::Copilot
+            AppType::Mcode
+                | AppType::Kimi
+                | AppType::Dsh
+                | AppType::Codebuddy
+                | AppType::Copilot
+                | AppType::Trae
         ) {
             // The key is user-chosen, and saving would overwrite an existing row or live node.
             // The per-app lock also serializes native list refreshes and other mutations;
@@ -6522,6 +6531,7 @@ impl ProviderService {
                         crate::codebuddy_config::provider_key_exists(&provider.id)?
                     }
                     AppType::Copilot => crate::copilot_config::provider_key_exists(&provider.id)?,
+                    AppType::Trae => crate::trae_config::provider_key_exists(&provider.id)?,
                     _ => crate::mcode_config::provider_key_exists(&provider.id)?,
                 }
             {
@@ -7396,6 +7406,7 @@ impl ProviderService {
                     | AppType::Kimi
                     | AppType::Dsh
                     | AppType::Codebuddy
+                    | AppType::Trae
                     | AppType::Copilot
             ) {
                 return Self::save_native_provider(
@@ -8626,7 +8637,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode | AppType::Qoder => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder | AppType::Trae => Ok(String::new()),
         }
     }
 
@@ -8653,7 +8664,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode | AppType::Qoder => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder | AppType::Trae => Ok(String::new()),
         }
     }
 
@@ -9468,6 +9479,9 @@ impl ProviderService {
             AppType::Qoder if qoder::is_official(provider) => {}
             AppType::Qoder => {
                 crate::qoder_models::validate_provider(&provider.id, &provider.settings_config)?
+            }
+            AppType::Trae => {
+                crate::trae_config::validate_provider(&provider.id, &provider.settings_config)?;
             }
         }
 

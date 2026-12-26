@@ -387,8 +387,16 @@ export function AppsPage() {
   });
 
   // 与侧栏、应用配置共用探测结果及冷启动缓存，避免查询尚未完成时顺序不同。
-  const { orderedApps, installedApps, notInstalledApps, hasInstalledGrouping } =
-    useAppDisplayOrder(settings, i18n.language, { workbuddyStatusEnabled });
+  const {
+    orderedApps: allOrderedApps,
+    installedApps: allInstalledApps,
+    notInstalledApps: allNotInstalledApps,
+    hasInstalledGrouping,
+  } = useAppDisplayOrder(settings, i18n.language, { workbuddyStatusEnabled });
+  // Trae 是纯供应商应用（没有可装/可升级的 CLI），不在「应用」页出行
+  const orderedApps = allOrderedApps.filter((app) => app !== "trae");
+  const installedApps = allInstalledApps.filter((app) => app !== "trae");
+  const notInstalledApps = allNotInstalledApps.filter((app) => app !== "trae");
   // 拖动仍更新完整的基准顺序，分组只影响展示。
   const appOrder = orderAppIds(settings?.appOrder);
   const toRow = (app: AppId): Row =>

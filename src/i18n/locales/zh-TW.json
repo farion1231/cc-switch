@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "例如：/home/<您的帳號>/.codebuddy",
     "browsePlaceholderZcode": "例如：/home/<您的帳號>/.zcode",
     "browsePlaceholderQoder": "例如：/home/<您的帳號>/.qoder",
+    "browsePlaceholderTrae": "例如：/home/<您的帳號>/.trae",
     "browseDirectory": "瀏覽目錄",
     "resetDefault": "還原預設目錄（需儲存後生效）",
     "checkForUpdates": "檢查更新",
@@ -5134,6 +5135,39 @@
       "restore": "恢復原來的登入",
       "restored": "已恢復原來的 CodeBuddy 登入。",
       "restoreFailed": "沒能恢復原來的登入（CodeBuddy 可能正在寫入登入檔）。可以在授權中心重新登入，或在終端機裡登入。"
+    }
+  },
+  "trae": {
+    "empty": {
+      "title": "No Trae models yet",
+      "description": "Add a Trae custom model with the + button in the top-right corner. Models you added to ~/.trae/models.json appear here automatically."
+    },
+    "modelsHint": "The model ID is the id written to models.json and the name you pick in /model, usually the endpoint's model name. It can't be changed once added. The display name is the same value as Name above.",
+    "modelIdDuplicate": "This model ID is already in use",
+    "modelIdInvalid": "The model ID can't start or end with a space.",
+    "vendor": "Vendor label",
+    "urlHint": "Use the full path, usually ending in /chat/completions. ${VAR} environment references work.",
+    "urlInvalid": "Enter a valid http(s) URL.",
+    "apiKeyPlaceholder": "Enter an API key, or reference an environment variable as ${MY_API_KEY}",
+    "maxInputTokens": "Max input tokens",
+    "maxOutputTokens": "Max output tokens",
+    "jsonHint": "One model entry in models.json (its id comes from Model ID above). Trae reloads the file on its own after you save.",
+    "official": {
+      "presetName": "Trae Official"
+    },
+    "account": {
+      "title": "Trae 帳號",
+      "help": "Trae 的 API Key 帳號（端點 + Key）。「切換」會把這個帳號寫進 ~/.trae/models.json，讓 Trae 的自訂模型用上它；刪除帳號時對應條目也會一併移除。",
+      "empty": "還沒有 Trae 帳號。新增一個 API Key 來管理供應商端點。",
+      "add": "新增帳號",
+      "remove": "刪除帳號",
+      "switch": "切換到此帳號",
+      "current": "使用中",
+      "name": "名稱",
+      "url": "端點",
+      "key": "API Key",
+      "switched": "Trae 現在使用這個帳號。",
+      "loadFailed": "無法載入 Trae 帳號。"
     }
   },
   "dsh": {

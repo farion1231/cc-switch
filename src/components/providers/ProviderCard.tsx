@@ -767,7 +767,8 @@ export function ProviderCard({
               onDuplicate &&
               !isManagedOfficialAccountCard(appId, provider) &&
               !((appId === "kimi" || appId === "qoder") && isOfficial) &&
-              appId !== "codebuddy"
+              appId !== "codebuddy" &&
+              appId !== "trae"
                 ? () => onDuplicate(provider)
                 : undefined
             }

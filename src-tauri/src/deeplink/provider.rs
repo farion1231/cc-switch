@@ -117,6 +117,7 @@ pub fn import_provider_from_deeplink(
             | AppType::Omp
             | AppType::ZCode
             | AppType::Qoder
+            | AppType::Trae
     ) {
         // Display names may be Unicode, but these apps' native keys must pass their slug rules
         // (DeepSeek Harness only takes lowercase hyphenated ids, MCode ASCII letters and digits,
@@ -306,6 +307,7 @@ impl ApiFormat {
             (AppType::Copilot, OpenAiChat) => Some("completions"),
             (AppType::Copilot, OpenAiResponses) => Some("responses"),
             (AppType::WorkBuddy, OpenAiChat) => Some("openai-completions"),
+            (AppType::Trae, OpenAiChat) => Some("openai-completions"),
             // ZCode 卡片的 `kind` 是 CC Switch 自己的取值（anthropic / openai-compatible /
             // openai），写盘时再由 zcode_config 换成 ZCode 原生的 api.type。
             (AppType::ZCode, Anthropic) => Some("anthropic"),
@@ -459,6 +461,7 @@ pub(crate) fn build_provider_from_request(
         AppType::Kimi => build_kimi_settings(request, api_format)?,
         AppType::Copilot => build_copilot_settings(request, api_format)?,
         AppType::WorkBuddy => build_workbuddy_settings(request)?,
+        AppType::Trae => build_additive_app_settings(request, api_format),
         AppType::Codebuddy => {
             return Err(AppError::InvalidInput(
                 "Add CodeBuddy models from the CodeBuddy page".into(),

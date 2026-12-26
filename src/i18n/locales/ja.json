@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "例: /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "例: /home/<your-username>/.zcode",
     "browsePlaceholderQoder": "例: /home/<your-username>/.qoder",
+    "browsePlaceholderTrae": "例: /home/<your-username>/.trae",
     "browseDirectory": "ディレクトリを選択",
     "resetDefault": "デフォルトに戻す（保存後に反映）",
     "checkForUpdates": "アップデートを確認",
@@ -5134,6 +5135,39 @@
       "restore": "元のログインに戻す",
       "restored": "元の CodeBuddy ログインに戻しました。",
       "restoreFailed": "元のログインに戻せませんでした（CodeBuddy がログインファイルを書き込み中の可能性があります）。認証センターまたはターミナルで再ログインしてください。"
+    }
+  },
+  "trae": {
+    "empty": {
+      "title": "No Trae models yet",
+      "description": "Add a Trae custom model with the + button in the top-right corner. Models you added to ~/.trae/models.json appear here automatically."
+    },
+    "modelsHint": "The model ID is the id written to models.json and the name you pick in /model, usually the endpoint's model name. It can't be changed once added. The display name is the same value as Name above.",
+    "modelIdDuplicate": "This model ID is already in use",
+    "modelIdInvalid": "The model ID can't start or end with a space.",
+    "vendor": "Vendor label",
+    "urlHint": "Use the full path, usually ending in /chat/completions. ${VAR} environment references work.",
+    "urlInvalid": "Enter a valid http(s) URL.",
+    "apiKeyPlaceholder": "Enter an API key, or reference an environment variable as ${MY_API_KEY}",
+    "maxInputTokens": "Max input tokens",
+    "maxOutputTokens": "Max output tokens",
+    "jsonHint": "One model entry in models.json (its id comes from Model ID above). Trae reloads the file on its own after you save.",
+    "official": {
+      "presetName": "Trae Official"
+    },
+    "account": {
+      "title": "Trae accounts",
+      "help": "Trae の API キー アカウント（エンドポイント + キー）。「切り替え」でそのアカウントを ~/.trae/models.json に書き込み、Trae のカスタムモデルで使えるようにします。アカウントを削除すると対応するエントリも削除されます。",
+      "empty": "No Trae accounts yet. Add an API key to manage a provider endpoint.",
+      "add": "Add account",
+      "remove": "Remove account",
+      "switch": "Switch to this account",
+      "current": "In use",
+      "name": "Name",
+      "url": "Endpoint",
+      "key": "API key",
+      "switched": "Trae is now using this account.",
+      "loadFailed": "Couldn't load Trae accounts."
     }
   },
   "dsh": {

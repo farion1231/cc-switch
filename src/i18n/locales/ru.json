@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "например, /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "например, /home/<your-username>/.zcode",
     "browsePlaceholderQoder": "например, /home/<your-username>/.qoder",
+    "browsePlaceholderTrae": "например, /home/<your-username>/.trae",
     "browseDirectory": "Выбрать каталог",
     "resetDefault": "Сбросить к каталогу по умолчанию (вступает в силу после сохранения)",
     "checkForUpdates": "Проверить обновления",
@@ -5134,6 +5135,39 @@
       "restore": "Восстановить исходный вход",
       "restored": "Исходный вход CodeBuddy восстановлен.",
       "restoreFailed": "Не удалось восстановить исходный вход (возможно, CodeBuddy записывает свой файл входа). Войдите снова из раздела «Аккаунты» или терминала."
+    }
+  },
+  "trae": {
+    "empty": {
+      "title": "No Trae models yet",
+      "description": "Add a Trae custom model with the + button in the top-right corner. Models you added to ~/.trae/models.json appear here automatically."
+    },
+    "modelsHint": "The model ID is the id written to models.json and the name you pick in /model, usually the endpoint's model name. It can't be changed once added. The display name is the same value as Name above.",
+    "modelIdDuplicate": "This model ID is already in use",
+    "modelIdInvalid": "The model ID can't start or end with a space.",
+    "vendor": "Vendor label",
+    "urlHint": "Use the full path, usually ending in /chat/completions. ${VAR} environment references work.",
+    "urlInvalid": "Enter a valid http(s) URL.",
+    "apiKeyPlaceholder": "Enter an API key, or reference an environment variable as ${MY_API_KEY}",
+    "maxInputTokens": "Max input tokens",
+    "maxOutputTokens": "Max output tokens",
+    "jsonHint": "One model entry in models.json (its id comes from Model ID above). Trae reloads the file on its own after you save.",
+    "official": {
+      "presetName": "Trae Official"
+    },
+    "account": {
+      "title": "Trae accounts",
+      "help": "Аккаунты Trae с API-ключом (эндпоинт + ключ). «Переключить» записывает аккаунт в ~/.trae/models.json, чтобы пользовательские модели Trae использовали его; при удалении аккаунта соответствующая запись тоже удаляется.",
+      "empty": "No Trae accounts yet. Add an API key to manage a provider endpoint.",
+      "add": "Add account",
+      "remove": "Remove account",
+      "switch": "Switch to this account",
+      "current": "In use",
+      "name": "Name",
+      "url": "Endpoint",
+      "key": "API key",
+      "switched": "Trae is now using this account.",
+      "loadFailed": "Couldn't load Trae accounts."
     }
   },
   "dsh": {

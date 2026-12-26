@@ -19,6 +19,7 @@ import type { KimiProviderPreset } from "@/config/kimiProviderPresets";
 import type { CopilotProviderPreset } from "@/config/copilotProviderPresets";
 import type { WorkBuddyProviderPreset } from "@/config/workbuddyProviderPresets";
 import type { CodebuddyProviderPreset } from "@/config/codebuddyProviderPresets";
+import type { TraeProviderPreset } from "@/config/traeProviderPresets";
 import type { PiProviderPreset } from "@/config/piProviderPresets";
 import type { OmpProviderPreset } from "@/config/ompProviderPresets";
 import type { QoderProviderPreset } from "@/config/qoderProviderPresets";
@@ -84,7 +85,8 @@ export type AnyPreset =
   | CopilotProviderPreset
   | WorkBuddyProviderPreset
   | CodebuddyProviderPreset
-  | QoderProviderPreset;
+  | QoderProviderPreset
+  | TraeProviderPreset;
 
 export type PresetEntry = {
   id: string;

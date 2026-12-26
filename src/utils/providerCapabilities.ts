@@ -153,7 +153,8 @@ export function supportsConnectivityCheck(
     appId === "dsh" ||
     appId === "kimi" ||
     appId === "workbuddy" ||
-    appId === "codebuddy"
+    appId === "codebuddy" ||
+    appId === "trae"
   )
     return false;
   return (

@@ -142,6 +142,13 @@ export const DIRECTORY_APPS = [
     placeholderKey: "settings.browsePlaceholderQoder",
     syncsLive: false,
   },
+  {
+    app: "trae",
+    field: "traeConfigDir",
+    defaultFolder: ".trae",
+    placeholderKey: "settings.browsePlaceholderTrae",
+    syncsLive: true,
+  },
 ] as const satisfies readonly {
   app: AppId;
   field: keyof Settings;

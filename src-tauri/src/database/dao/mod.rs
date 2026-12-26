@@ -25,6 +25,59 @@ use crate::app_config::AppType;
 use crate::error::AppError;
 use indexmap::IndexMap;
 use rusqlite::types::{ToSql, ToSqlOutput};
+use rusqlite::OptionalExtension;
+use std::collections::BTreeSet;
+
+/// Trae 的 MCP / Skills 启用开关暂存在 `settings` 键值表（JSON 字符串数组）。
+///
+/// 表结构版本号由上游维护者统一分配，新增应用不改 `SCHEMA_VERSION`，
+/// 因此这里复用已有的 `settings` 表持久化，避免引入数据库迁移。
+pub(super) const TRAE_MCP_ENABLED_KEY: &str = "trae_mcp_enabled_ids";
+pub(super) const TRAE_SKILL_ENABLED_KEY: &str = "trae_skill_enabled_ids";
+
+/// 读取 Trae 启用 id 集合；键不存在或内容损坏时按空集合处理。
+pub(super) fn load_trae_enabled_ids(
+    conn: &rusqlite::Connection,
+    key: &str,
+) -> Result<BTreeSet<String>, AppError> {
+    let raw: Option<String> = conn
+        .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(|e| AppError::Database(e.to_string()))?;
+    let Some(raw) = raw else {
+        return Ok(BTreeSet::new());
+    };
+    match serde_json::from_str::<Vec<String>>(&raw) {
+        Ok(ids) => Ok(ids.into_iter().collect()),
+        Err(error) => {
+            log::warn!("解析 {key} 失败，按空集合处理: {error}");
+            Ok(BTreeSet::new())
+        }
+    }
+}
+
+/// 保存 Trae 启用 id 集合；空集合直接删除键，避免留下空记录。
+pub(super) fn save_trae_enabled_ids(
+    conn: &rusqlite::Connection,
+    key: &str,
+    ids: &BTreeSet<String>,
+) -> Result<(), AppError> {
+    if ids.is_empty() {
+        conn.execute("DELETE FROM settings WHERE key = ?1", [key])
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        return Ok(());
+    }
+    let value = serde_json::to_string(&ids.iter().collect::<Vec<_>>())
+        .map_err(|e| AppError::Database(e.to_string()))?;
+    conn.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+        rusqlite::params![key, value],
+    )
+    .map_err(|e| AppError::Database(e.to_string()))?;
+    Ok(())
+}
 
 /// 解析一行里存的 JSON 列。解析失败就报错并点名是哪一行哪一列：不能换成默认值，
 /// 否则下一次保存会把默认值写回去，盖掉库里原来的数据（比如新版本写入、旧版本认不出的字段）。

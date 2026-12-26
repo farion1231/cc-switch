@@ -727,6 +727,21 @@ export const handlers = [
       domain: null,
     }),
   ),
+  // 授权中心的 Trae 分区一打开就拉账号列表：默认没有账号
+  http.post(`${TAURI_ENDPOINT}/trae_account_list`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/trae_account_upsert`, () =>
+    success({
+      id: "trae-default",
+      name: "Trae",
+      url: "",
+      keyTail: "",
+      vendor: null,
+      addedAt: 0,
+      isDefault: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/trae_account_remove`, () => success(true)),
+  http.post(`${TAURI_ENDPOINT}/trae_account_switch`, () => success(null)),
   http.post(`${TAURI_ENDPOINT}/get_desktop_app_status`, () =>
     success({
       supported: false,

@@ -393,6 +393,7 @@ describe("useSettings hook", () => {
     ["zcodeConfigDir", 1],
     ["qoderConfigDir", 0],
     ["qoderCnConfigDir", 0],
+    ["traeConfigDir", 1],
   ] as const)(
     "saves a changed %s and projects providers %i time(s)",
     async (field, syncCalls) => {

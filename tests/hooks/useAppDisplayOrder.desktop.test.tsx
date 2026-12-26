@@ -108,4 +108,28 @@ describe("desktop application display order", () => {
     });
     expect(view.result.current.orderedApps[0]).toBe("opencode");
   });
+
+  it("groups Trae as installed when its configuration exists", async () => {
+    api.getConfigStatus.mockImplementation(async (id: string) =>
+      id === "trae"
+        ? { exists: true, path: "/home/me/.trae" }
+        : { exists: false, path: "" },
+    );
+    api.isDesktopAppInstalled.mockResolvedValue(false);
+    const client = createTestQueryClient();
+    const view = renderHook(() => useAppDisplayOrder(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => {
+      expect(view.result.current.hasInstalledGrouping).toBe(true);
+      expect(view.result.current.installedApps).toEqual(["trae"]);
+    });
+    expect(view.result.current.orderedApps[0]).toBe("trae");
+    expect(client.getQueryData(["config-status", "trae"])).toEqual({
+      exists: true,
+      path: "/home/me/.trae",
+    });
+  });
 });

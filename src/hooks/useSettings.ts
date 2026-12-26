@@ -619,6 +619,11 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(qoderKeys.all);
           invalidateSkillsAndSessions = true;
         }
+        if (dirChanged("traeConfigDir")) {
+          invalidate(["providers", "trae"]);
+          invalidate(["config-status", "trae"]);
+          invalidateSkillsAndSessions = true;
+        }
         if (invalidateSkillsAndSessions) {
           invalidate(["skills", "installed"]);
           invalidate(["sessions"]);

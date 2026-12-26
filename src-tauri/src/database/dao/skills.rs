@@ -47,6 +47,7 @@ fn row_to_installed_skill(row: &rusqlite::Row<'_>) -> rusqlite::Result<Installed
             codebuddy: row.get(24)?,
             zcode: row.get(25)?,
             qoder: row.get(26)?,
+            trae: false,
         },
         installed_at: row.get(14)?,
         content_hash: row.get(15)?,
@@ -60,6 +61,7 @@ impl Database {
     /// 获取所有已安装的 Skills
     pub fn get_all_installed_skills(&self) -> Result<IndexMap<String, InstalledSkill>, AppError> {
         let conn = lock_conn!(self.conn);
+        let trae_ids = super::load_trae_enabled_ids(&conn, super::TRAE_SKILL_ENABLED_KEY)?;
         let mut stmt = conn
             .prepare(&format!("{INSTALLED_SKILL_SELECT} ORDER BY name ASC"))
             .map_err(|e| AppError::Database(e.to_string()))?;
@@ -70,7 +72,8 @@ impl Database {
 
         let mut skills = IndexMap::new();
         for skill_res in skill_iter {
-            let skill = skill_res.map_err(|e| AppError::Database(e.to_string()))?;
+            let mut skill = skill_res.map_err(|e| AppError::Database(e.to_string()))?;
+            skill.apps.trae = trae_ids.contains(&skill.id);
             skills.insert(skill.id.clone(), skill);
         }
         Ok(skills)
@@ -79,6 +82,7 @@ impl Database {
     /// 获取单个已安装的 Skill
     pub fn get_installed_skill(&self, id: &str) -> Result<Option<InstalledSkill>, AppError> {
         let conn = lock_conn!(self.conn);
+        let trae_ids = super::load_trae_enabled_ids(&conn, super::TRAE_SKILL_ENABLED_KEY)?;
         let mut stmt = conn
             .prepare(&format!("{INSTALLED_SKILL_SELECT} WHERE id = ?1"))
             .map_err(|e| AppError::Database(e.to_string()))?;
@@ -86,7 +90,10 @@ impl Database {
         let result = stmt.query_row([id], row_to_installed_skill);
 
         match result {
-            Ok(skill) => Ok(Some(skill)),
+            Ok(mut skill) => {
+                skill.apps.trae = trae_ids.contains(&skill.id);
+                Ok(Some(skill))
+            }
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(AppError::Database(e.to_string())),
         }
@@ -94,7 +101,10 @@ impl Database {
 
     /// 保存 Skill（添加或更新）
     pub fn save_skill(&self, skill: &InstalledSkill) -> Result<(), AppError> {
-        let conn = lock_conn!(self.conn);
+        let mut conn = lock_conn!(self.conn);
+        let conn = conn
+            .transaction()
+            .map_err(|e| AppError::Database(e.to_string()))?;
         conn.execute(
             "INSERT OR REPLACE INTO skills
              (id, name, description, directory, repo_owner, repo_name, repo_branch,
@@ -132,6 +142,15 @@ impl Database {
             ],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
+        let mut ids = super::load_trae_enabled_ids(&conn, super::TRAE_SKILL_ENABLED_KEY)?;
+        if skill.apps.trae {
+            ids.insert(skill.id.clone());
+        } else {
+            ids.remove(&skill.id);
+        }
+        super::save_trae_enabled_ids(&conn, super::TRAE_SKILL_ENABLED_KEY, &ids)?;
+        conn.commit()
+            .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(())
     }
 
@@ -177,29 +196,61 @@ impl Database {
 
     /// 删除 Skill
     pub fn delete_skill(&self, id: &str) -> Result<bool, AppError> {
-        let conn = lock_conn!(self.conn);
+        let mut conn = lock_conn!(self.conn);
+        let conn = conn
+            .transaction()
+            .map_err(|e| AppError::Database(e.to_string()))?;
         let affected = conn
             .execute("DELETE FROM skills WHERE id = ?1", params![id])
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        if affected > 0 {
+            let mut ids = super::load_trae_enabled_ids(&conn, super::TRAE_SKILL_ENABLED_KEY)?;
+            if ids.remove(id) {
+                super::save_trae_enabled_ids(&conn, super::TRAE_SKILL_ENABLED_KEY, &ids)?;
+            }
+        }
+        conn.commit()
             .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(affected > 0)
     }
 
     /// 清空所有 Skills（用于迁移）
     pub fn clear_skills(&self) -> Result<(), AppError> {
-        let conn = lock_conn!(self.conn);
+        let mut conn = lock_conn!(self.conn);
+        let conn = conn
+            .transaction()
+            .map_err(|e| AppError::Database(e.to_string()))?;
         conn.execute("DELETE FROM skills", [])
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let ids = std::collections::BTreeSet::new();
+        super::save_trae_enabled_ids(&conn, super::TRAE_SKILL_ENABLED_KEY, &ids)?;
+        conn.commit()
             .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(())
     }
 
     /// 更新 Skill 的应用启用状态
     pub fn update_skill_apps(&self, id: &str, apps: &SkillApps) -> Result<bool, AppError> {
-        let conn = lock_conn!(self.conn);
+        let mut conn = lock_conn!(self.conn);
+        let conn = conn
+            .transaction()
+            .map_err(|e| AppError::Database(e.to_string()))?;
         let affected = conn
             .execute(
                 "UPDATE skills SET enabled_claude = ?1, enabled_codex = ?2, enabled_gemini = ?3, enabled_grokbuild = ?4, enabled_opencode = ?5, enabled_hermes = ?6, enabled_mcode = ?8, enabled_agy = ?9, enabled_kimi = ?10, enabled_dsh = ?11, enabled_copilot = ?12, enabled_workbuddy = ?13, enabled_codebuddy = ?14, enabled_zcode = ?15, enabled_qoder = ?16 WHERE id = ?7",
                 params![apps.claude, apps.codex, apps.gemini, apps.grokbuild, apps.opencode, apps.hermes, id, apps.mcode, apps.agy, apps.kimi, apps.dsh, apps.copilot, apps.workbuddy, apps.codebuddy, apps.zcode, apps.qoder],
             )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        if affected > 0 {
+            let mut ids = super::load_trae_enabled_ids(&conn, super::TRAE_SKILL_ENABLED_KEY)?;
+            if apps.trae {
+                ids.insert(id.to_string());
+            } else {
+                ids.remove(id);
+            }
+            super::save_trae_enabled_ids(&conn, super::TRAE_SKILL_ENABLED_KEY, &ids)?;
+        }
+        conn.commit()
             .map_err(|e| AppError::Database(e.to_string()))?;
         Ok(affected > 0)
     }
@@ -457,5 +508,28 @@ mod tests {
         assert_eq!(stored.name, reinstalled.name);
         assert_eq!(stored.installed_at, reinstalled.installed_at);
         assert_eq!(stored.apps, reinstalled.apps);
+    }
+
+    #[test]
+    fn trae_skill_flag_round_trips_and_clears_on_delete() {
+        let db = Database::memory().expect("memory db");
+        let item = skill("owner/repo:trae", "trae", SkillApps::only(&AppType::Trae));
+        db.save_skill(&item).expect("seed trae skill");
+        assert!(db.get_installed_skill(&item.id).unwrap().unwrap().apps.trae);
+        assert!(db.get_all_installed_skills().unwrap()[&item.id].apps.trae);
+
+        assert!(db
+            .update_skill_apps(&item.id, &SkillApps::default())
+            .expect("disable trae"));
+        assert!(!db.get_installed_skill(&item.id).unwrap().unwrap().apps.trae);
+
+        assert!(db
+            .update_skill_apps(&item.id, &SkillApps::only(&AppType::Trae))
+            .expect("enable trae"));
+        assert!(db.delete_skill(&item.id).expect("delete skill"));
+
+        let fresh = skill(&item.id, "trae", SkillApps::default());
+        db.save_skill(&fresh).expect("re-add skill");
+        assert!(!db.get_installed_skill(&item.id).unwrap().unwrap().apps.trae);
     }
 }

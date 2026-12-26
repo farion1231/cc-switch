@@ -165,6 +165,7 @@ import {
 import { McodeProviderForm } from "./McodeProviderForm";
 import { WorkBuddyProviderForm } from "./WorkBuddyProviderForm";
 import { CodebuddyProviderForm } from "./CodebuddyProviderForm";
+import { TraeProviderForm } from "./TraeProviderForm";
 import { PiProviderForm } from "./PiProviderForm";
 import {
   OMO_OTHER_FIELDS_ID,
@@ -447,6 +448,7 @@ export function ProviderForm(props: ProviderFormProps) {
     return <McodeProviderForm {...props} />;
   if (props.appId === "workbuddy") return <WorkBuddyProviderForm {...props} />;
   if (props.appId === "codebuddy") return <CodebuddyProviderForm {...props} />;
+  if (props.appId === "trae") return <TraeProviderForm {...props} />;
   if (appHas(props.appId, "piFamily")) {
     return <PiProviderForm {...props} />;
   }

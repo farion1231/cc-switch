@@ -70,6 +70,12 @@ vi.mock("@/components/providers/QoderAuthSection", () => ({
   ),
 }));
 
+vi.mock("@/components/settings/auth/TraeAccountSection", () => ({
+  TraeAccountSection: ({ helpSide }: { helpSide?: string }) => (
+    <div data-testid="trae" data-help-side={helpSide} />
+  ),
+}));
+
 let resizeCallbacks: Array<() => void> = [];
 
 const rect = (top: number) => ({ top }) as DOMRect;
@@ -183,7 +189,7 @@ describe("AuthCenterPanel scroll target", () => {
 });
 
 const CARD_TEST_ID =
-  /^(claude|copilot|codex|xai|kimi|dsh|agy|workbuddy|codebuddy|qoder)$/;
+  /^(claude|copilot|codex|xai|kimi|dsh|agy|workbuddy|codebuddy|qoder|trae)$/;
 
 const renderedCards = () => screen.queryAllByTestId(CARD_TEST_ID);
 
@@ -220,6 +226,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "workbuddy",
       "codebuddy",
       "qoder",
+      "trae",
     ]);
   });
 
@@ -246,6 +253,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "dsh",
       "codebuddy",
       "qoder",
+      "trae",
       "claude",
     ]);
   });
@@ -270,6 +278,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "workbuddy",
       "codebuddy",
       "qoder",
+      "trae",
     ]);
   });
 
@@ -291,6 +300,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       "workbuddy",
       "codebuddy",
       "qoder",
+      "trae",
     ]);
 
     // 只保留 Grok Build 一个应用时，xAI 卡仍然可见且只有这一张
@@ -321,7 +331,8 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["agy", "bottom"],
       ["workbuddy", "bottom"],
       ["codebuddy", "bottom"],
-      ["qoder", "top"],
+      ["qoder", "bottom"],
+      ["trae", "top"],
     ]);
 
     // 拖拽排序后：WorkBuddy 排在最前改为向下弹，Claude 排在最后改为向上弹
