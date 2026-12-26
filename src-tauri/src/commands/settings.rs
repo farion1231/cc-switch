@@ -130,6 +130,8 @@ pub async fn save_settings(
     let visible_apps_changed = merged.visible_apps.clone().unwrap_or_default()
         != existing.visible_apps.clone().unwrap_or_default();
     let auto_update_disabled = existing.auto_update_enabled && !merged.auto_update_enabled;
+    let auto_install_changed = (merged.auto_update_enabled && merged.auto_update_install_enabled)
+        != (existing.auto_update_enabled && existing.auto_update_install_enabled);
     let without_login_changed =
         merged.codex_proxy_without_official_login != existing.codex_proxy_without_official_login;
     let preserve_login_changed = merged.preserve_codex_official_auth_on_switch
@@ -322,6 +324,9 @@ pub async fn save_settings(
             }
         }
     }
+    if auto_install_changed {
+        crate::app_update::auto_install_preference_changed(&app);
+    }
     Ok(true)
 }
 
@@ -488,7 +493,7 @@ pub async fn install_update_and_restart(app: AppHandle) -> Result<bool, String> 
 /// macOS 更新会原地替换 `.app` bundle。如果先返回前端、再让旧 WebView 调
 /// `process.relaunch()`，旧进程可能已经处在 bundle 被替换后的不稳定窗口期。
 /// 这里把退出清理、安装和重启串在同一个后端流程中，避免依赖旧前端继续执行。
-async fn install_and_restart(
+pub(crate) async fn install_and_restart(
     app: AppHandle,
     update: tauri_plugin_updater::Update,
     bytes: Vec<u8>,
