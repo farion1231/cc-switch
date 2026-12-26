@@ -4625,6 +4625,20 @@
       "selectionAlreadyOff": "選中的 {{count}} 個 Skill 都沒有在 {{app}} 啟用",
       "disabledSelection": "已在 {{app}} 停用 {{count}} 個 {{noun}}"
     },
+    "tasks": {
+      "title": "安裝工作",
+      "selectAll": "全選可安裝項目",
+      "install": "安裝所選（{{count}}）",
+      "summary": "成功 {{success}} · 部分成功 {{partial}} · 失敗 {{failed}}",
+      "clear": "清除已結束的工作",
+      "retryApps": "僅重試失敗的應用程式",
+      "waiting": "等待中",
+      "installing": "下載安裝中",
+      "enabling": "正在啟用",
+      "success": "安裝成功",
+      "partial": "未能啟用",
+      "failed": "安裝失敗"
+    },
     "installTo": {
       "prefix": "安裝到：",
       "button": "安裝到：{{apps}}",
