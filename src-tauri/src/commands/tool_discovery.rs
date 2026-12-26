@@ -107,18 +107,48 @@ fn extend_existing_child_search_paths(
 
 #[cfg(target_os = "windows")]
 fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathBuf>, home: &Path) {
-    if let Some(pnpm_home) = std::env::var_os("PNPM_HOME").filter(|value| !value.is_empty()) {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use winreg::RegKey;
+
+    let user_env = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey("Environment")
+        .ok();
+    let machine_env = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment")
+        .ok();
+    let env_var_os = |name: &str| -> Option<std::ffi::OsString> {
+        if let Some(value) = std::env::var_os(name).filter(|value| {
+            !value.is_empty() && value.to_str().is_none_or(|s| !s.trim().is_empty())
+        }) {
+            return Some(value);
+        }
+        user_env
+            .as_ref()
+            .and_then(|key| key.get_value::<String, _>(name).ok())
+            .or_else(|| {
+                machine_env
+                    .as_ref()
+                    .and_then(|key| key.get_value::<String, _>(name).ok())
+            })
+            .map(|raw| expand_env_chars(&raw))
+            .filter(|value| !value.trim().is_empty())
+            .map(std::ffi::OsString::from)
+    };
+
+    if let Some(pnpm_home) = env_var_os("PNPM_HOME") {
         let pnpm_home = std::path::PathBuf::from(pnpm_home);
         push_unique_path(paths, pnpm_home.join("bin"));
         push_unique_path(paths, pnpm_home);
     }
-    push_env_child_dir(paths, std::env::var_os("VOLTA_HOME"), "bin");
-    push_env_single_dir(paths, std::env::var_os("NVM_SYMLINK"));
-    push_env_child_dir(paths, std::env::var_os("SCOOP"), "shims");
-    push_env_child_dir(paths, std::env::var_os("SCOOP_GLOBAL"), "shims");
+    push_env_child_dir(paths, env_var_os("VOLTA_HOME"), "bin");
+    push_env_single_dir(paths, env_var_os("NVM_SYMLINK"));
+    push_env_child_dir(paths, env_var_os("SCOOP"), "shims");
+    push_env_child_dir(paths, env_var_os("SCOOP_GLOBAL"), "shims");
 
-    if let Some(nvm_home) = std::env::var_os("NVM_HOME") {
+    if let Some(nvm_home) = env_var_os("NVM_HOME") {
         let nvm_home = std::path::PathBuf::from(nvm_home);
+        push_unique_path(paths, nvm_home.join(".nodejs"));
+        push_unique_path(paths, nvm_home.join(".shim"));
         push_unique_path(paths, nvm_home.clone());
         extend_existing_child_search_paths(paths, &nvm_home, None);
     }
@@ -134,6 +164,9 @@ fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathB
     }
 
     if let Some(local_data) = dirs::data_local_dir() {
+        let author_nvm = local_data.join("Author Software").join("nvm");
+        push_unique_path(paths, author_nvm.join(".nodejs"));
+        push_unique_path(paths, author_nvm.join(".shim"));
         let local_pnpm = local_data.join("pnpm");
         push_unique_path(paths, local_pnpm.join("bin"));
         push_unique_path(paths, local_pnpm);
@@ -141,7 +174,7 @@ fn extend_windows_cli_manager_search_paths(paths: &mut IndexSet<std::path::PathB
         push_unique_path(paths, local_data.join("Yarn").join("bin"));
     }
 
-    let program_data = std::env::var_os("ProgramData")
+    let program_data = env_var_os("ProgramData")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from("C:\\ProgramData"));
     push_unique_path(paths, program_data.join("scoop").join("shims"));
@@ -1058,6 +1091,28 @@ fn windows_preferred_path_default(
 }
 
 #[cfg(target_os = "windows")]
+fn path_contains_node_exe(path_str: &str) -> bool {
+    std::env::split_paths(path_str).any(|dir| dir.join("node.exe").is_file())
+}
+
+#[cfg(target_os = "windows")]
+fn log_windows_version_probe_failure(
+    tool: &str,
+    tool_path: &Path,
+    status: Option<std::process::ExitStatus>,
+    probe_path: &str,
+    detail: &str,
+) {
+    let has_node = path_contains_node_exe(probe_path);
+    let rg = crate::windows_launch_guard::is_redirection_trust_enforced();
+    let code = status.and_then(|s| s.code());
+    log::warn!(
+        "[tool-probe] Windows version probe failed: tool={tool}, path={}, exit_code={code:?}, node_on_path={has_node}, redirection_guard={rg}, detail={detail}",
+        windows_shell_compatible_path(tool_path).display()
+    );
+}
+
+#[cfg(target_os = "windows")]
 pub(super) fn build_windows_tool_command(
     tool_path: &Path,
     args: &[&str],
@@ -1108,20 +1163,11 @@ pub(super) fn build_windows_tool_command(
 }
 
 #[cfg(target_os = "windows")]
-fn run_windows_tool_command(
-    tool_path: &Path,
-    args: &[&str],
-    new_path: &str,
-) -> std::io::Result<std::process::Output> {
-    build_windows_tool_command(tool_path, args, new_path).output()
-}
-
-#[cfg(target_os = "windows")]
 fn run_windows_tool_version_command(
     tool_path: &Path,
     new_path: &str,
 ) -> std::io::Result<std::process::Output> {
-    run_windows_tool_command(tool_path, &["--version"], new_path)
+    build_windows_tool_command(tool_path, &["--version"], new_path).output()
 }
 
 /// Probe the version of the PATH-default entry on Windows. Uses
@@ -1152,23 +1198,45 @@ pub(super) fn probe_path_default_version(tool: &str) -> ShellProbe {
             if out.status.success() {
                 let raw = if stdout.is_empty() { &stderr } else { &stdout };
                 if raw.is_empty() {
-                    ShellProbe::FoundButFailed(silent_version_probe_detail(out.status))
+                    let detail = silent_version_probe_detail(out.status);
+                    log_windows_version_probe_failure(
+                        tool,
+                        &path_default,
+                        Some(out.status),
+                        &current_path,
+                        &detail,
+                    );
+                    ShellProbe::FoundButFailed(detail)
                 } else {
                     parse_tool_version_output(tool, &stdout, &stderr)
                         .map(ShellProbe::Found)
                         .unwrap_or_else(|| {
-                            ShellProbe::FoundButFailed(
-                                "Cannot verify the reported OpenCode version.".into(),
-                            )
+                            let detail = "Cannot verify the reported OpenCode version.".to_string();
+                            log_windows_version_probe_failure(
+                                tool,
+                                &path_default,
+                                Some(out.status),
+                                &current_path,
+                                &detail,
+                            );
+                            ShellProbe::FoundButFailed(detail)
                         })
                 }
             } else {
                 let err = if stderr.is_empty() { stdout } else { stderr };
-                if err.is_empty() {
-                    ShellProbe::FoundButFailed(silent_version_probe_detail(out.status))
+                let detail = if err.is_empty() {
+                    silent_version_probe_detail(out.status)
                 } else {
-                    ShellProbe::FoundButFailed(version_probe_error(&err))
-                }
+                    version_probe_error(&err)
+                };
+                log_windows_version_probe_failure(
+                    tool,
+                    &path_default,
+                    Some(out.status),
+                    &current_path,
+                    &detail,
+                );
+                ShellProbe::FoundButFailed(detail)
             }
         }
         // 启动不了不一定是装坏了：`where` 会列出 npm 留下的无扩展名 sh shim，同目录
@@ -3152,7 +3220,10 @@ pub(super) fn enumerate_tool_installations_at(
             // 重新选版本，可能找不到或选错 Node）。
             let dir = install.path.parent().unwrap_or(Path::new(""));
             #[cfg(target_os = "windows")]
-            let new_path = format!("{};{}", dir.display(), current_path);
+            let new_path = {
+                let dir = windows_shell_compatible_path(dir);
+                merge_path_segments_win(&[&dir.to_string_lossy(), &current_path])
+            };
             #[cfg(not(target_os = "windows"))]
             let new_path = prepend_search_dir_to_path(dir, &current_path);
 
@@ -3186,9 +3257,25 @@ pub(super) fn enumerate_tool_installations_at(
                     } else {
                         Some(version_probe_error(detail))
                     };
+                    #[cfg(target_os = "windows")]
+                    if is_windows_command_script(&install.path) {
+                        log_windows_version_probe_failure(
+                            tool,
+                            &install.path,
+                            Some(out.status),
+                            &new_path,
+                            error.as_deref().unwrap_or(""),
+                        );
+                    }
                     (None, false, error, true)
                 }
-                Err(e) => (None, false, Some(e), false),
+                Err(e) => {
+                    #[cfg(target_os = "windows")]
+                    if is_windows_command_script(&install.path) {
+                        log_windows_version_probe_failure(tool, &install.path, None, &new_path, &e);
+                    }
+                    (None, false, Some(e), false)
+                }
             };
 
             ToolInstallation {

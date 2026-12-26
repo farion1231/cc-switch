@@ -292,6 +292,7 @@ mod unmanaged_native_update {
 
 // Runs on Windows too: there a multi-segment join keeps the `/`.
 #[test]
+#[serial_test::serial]
 fn home_search_paths_use_native_separators() {
     // `PathBuf` equality ignores the separator, so compare the raw strings:
     // on Windows `home.join(".local/bin")` displays as `...\.local/bin` (#10454).
@@ -3102,6 +3103,62 @@ fn pnpm_v11_v12_bin_and_hashed_global_layout_verify_store_ownership() {
     )
     .unwrap();
     assert!(pnpm_global_package("claude", &other_shim, &other_shim).is_none());
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_npm_cmd_shim_resolves_node_via_normalized_nvm_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let global_dir = temp.path().join("node_global");
+    let nvm_root = temp.path().join("Author Software").join("nvm");
+    let nvm_nodejs = nvm_root.join(".nodejs");
+    std::fs::create_dir_all(&global_dir).unwrap();
+    std::fs::create_dir_all(&nvm_nodejs).unwrap();
+
+    std::fs::write(
+        nvm_nodejs.join("node.cmd"),
+        "@echo off\r\necho 0.3.0-rc.2\r\n",
+    )
+    .unwrap();
+
+    let dsh_cmd = global_dir.join("dsh.cmd");
+    std::fs::write(
+        &dsh_cmd,
+        "@ECHO off\r\n\
+         GOTO start\r\n\
+         :find_dp0\r\n\
+         SET dp0=%~dp0\r\n\
+         EXIT /b\r\n\
+         :start\r\n\
+         SETLOCAL\r\n\
+         CALL :find_dp0\r\n\
+         IF EXIST \"%dp0%\\node.exe\" (\r\n\
+           SET \"_prog=%dp0%\\node.exe\"\r\n\
+         ) ELSE (\r\n\
+           SET \"_prog=node\"\r\n\
+         )\r\n\
+         endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & set PATHEXT=%PATHEXT:;.JS;=;% & \"%_prog%\" \"%dp0%\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js\" %*\r\n",
+    )
+    .unwrap();
+
+    let raw_nvm_entry = format!("{}\\\\.nodejs", nvm_root.display());
+    let merged_path = merge_path_segments_win(&[&global_dir.display().to_string(), &raw_nvm_entry]);
+    assert!(!merged_path.contains(r"\\.nodejs"));
+    assert!(merged_path.contains(r"\.nodejs"));
+
+    let canonical_dsh = std::fs::canonicalize(&dsh_cmd).unwrap();
+    let output = run_probe_version_command(
+        &canonical_dsh,
+        &merged_path,
+        CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
+    )
+    .expect("npm .cmd shim should run");
+    assert!(
+        output.status.success(),
+        "npm .cmd shim failed: {}",
+        decode_command_output(&output.stderr)
+    );
+    assert_eq!(decode_command_output(&output.stdout).trim(), "0.3.0-rc.2");
 }
 
 #[test]
