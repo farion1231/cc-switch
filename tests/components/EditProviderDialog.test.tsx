@@ -1,9 +1,12 @@
+import ApiKeyInput from "@/components/providers/forms/ApiKeyInput";
+import { renderWithQueryClient } from "../utils/testQueryClient";
 import {
   act,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Provider } from "@/types";
@@ -13,6 +16,7 @@ const apiMocks = vi.hoisted(() => ({
   getEditorView: vi.fn(),
   getLiveProviderSettings: vi.fn(),
   getOpenClawLiveProvider: vi.fn(),
+  removeCredentialProtection: vi.fn(),
 }));
 let mockCodexManagedAccountSelected = false;
 let mockProviderKey: string | undefined;
@@ -21,6 +25,7 @@ vi.mock("@/lib/api", () => ({
   providersApi: {
     getCurrent: apiMocks.getCurrent,
     getEditorView: apiMocks.getEditorView,
+    removeCredentialProtection: apiMocks.removeCredentialProtection,
   },
   vscodeApi: {
     getLiveProviderSettings: apiMocks.getLiveProviderSettings,
@@ -105,6 +110,13 @@ vi.mock("@/components/providers/forms/ProviderForm", () => ({
           });
         }}
       >
+        {initialData.meta?.credentialEditProtected === true && (
+          <ApiKeyInput
+            label="Protected test key"
+            value="public-test-key"
+            onChange={() => {}}
+          />
+        )}
         <output data-testid="settings-config">
           {JSON.stringify(initialData.settingsConfig ?? {})}
         </output>
@@ -146,6 +158,7 @@ describe("EditProviderDialog", () => {
     );
     apiMocks.getLiveProviderSettings.mockReset();
     apiMocks.getOpenClawLiveProvider.mockReset();
+    apiMocks.removeCredentialProtection.mockReset();
   });
 
   it.each(["claude", "codex", "gemini", "grokbuild"] as const)(
@@ -216,6 +229,46 @@ describe("EditProviderDialog", () => {
     await screen.findByRole("button", { name: "common.save" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(props.onSubmit).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a reopened editor usable when a previous protection removal finishes", async () => {
+    let finishRemoval!: () => void;
+    apiMocks.removeCredentialProtection.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finishRemoval = resolve;
+      }),
+    );
+    const props = {
+      appId: "claude" as const,
+      provider: {
+        id: "protected",
+        name: "Protected",
+        settingsConfig: {},
+        meta: { credentialEditProtected: true },
+      },
+      onOpenChange: vi.fn(),
+      onSubmit: vi.fn(),
+    };
+    const { rerender } = renderWithQueryClient(
+      <EditProviderDialog open {...props} />,
+    );
+    const saveButton = await screen.findByRole("button", {
+      name: "common.save",
+    });
+    const removeButton = { name: "credentialProtection.remove" };
+    fireEvent.click(screen.getByRole("button", removeButton));
+    const confirmation = await screen.findByRole("dialog");
+    fireEvent.click(within(confirmation).getByRole("button", removeButton));
+    expect(saveButton).toBeDisabled();
+
+    rerender(<EditProviderDialog open={false} {...props} />);
+    rerender(<EditProviderDialog open {...props} />);
+    const reopenedSave = await screen.findByRole("button", {
+      name: "common.save",
+    });
+    await act(async () => finishRemoval());
+    expect(props.onOpenChange).not.toHaveBeenCalled();
+    expect(reopenedSave).toBeEnabled();
   });
 
   it("keeps the current conflict usable when a previous conflict retry finishes", async () => {
@@ -762,4 +815,47 @@ describe("EditProviderDialog", () => {
 
     expect(apiMocks.getEditorView).toHaveBeenCalledTimes(1);
   });
+});
+
+it("passes editing protection into the key editor and retains it on an ordinary save", async () => {
+  mockCodexManagedAccountSelected = false;
+  const provider: Provider = {
+    id: "protected",
+    name: "Protected",
+    settingsConfig: {
+      env: {
+        ANTHROPIC_AUTH_TOKEN: "public-test-key",
+        ANTHROPIC_BASE_URL: "https://example.com",
+      },
+    },
+    meta: { credentialEditProtected: true },
+  };
+  apiMocks.getEditorView.mockResolvedValue({
+    settings: provider.settingsConfig,
+    inactive: [],
+  });
+  const onSubmit = vi.fn();
+  renderWithQueryClient(
+    <EditProviderDialog
+      open
+      provider={provider}
+      appId="claude"
+      onOpenChange={vi.fn()}
+      onSubmit={onSubmit}
+    />,
+  );
+  expect(await screen.findByLabelText("Protected test key")).toHaveAttribute(
+    "readonly",
+  );
+  expect(screen.getByText("credentialProtection.title")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+  await waitFor(() =>
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: expect.objectContaining({
+          meta: expect.objectContaining({ credentialEditProtected: true }),
+        }),
+      }),
+    ),
+  );
 });

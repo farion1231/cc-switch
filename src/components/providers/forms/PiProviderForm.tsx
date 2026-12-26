@@ -1602,7 +1602,11 @@ export function PiProviderForm({
                   value={providerKey}
                   onChange={setProviderKey}
                   normalize={normalizeProviderKey}
-                  locked={isProviderKeyLocked || isProviderKeyLockStateLoading}
+                  locked={
+                    initialData?.meta?.credentialEditProtected === true ||
+                    isProviderKeyLocked ||
+                    isProviderKeyLockStateLoading
+                  }
                   placeholder="my-provider"
                   error={errorFor("pi-provider-key")}
                   hint={
