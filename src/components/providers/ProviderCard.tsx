@@ -51,6 +51,7 @@ import {
 } from "@/utils/providerCapabilities";
 import { useProviderHealth } from "@/lib/query/failover";
 import { useUsageQuery } from "@/lib/query/queries";
+import { useCodexWarmup } from "@/hooks/useCodexWarmup";
 import { resolveProviderIcon } from "@/utils/providerIcon";
 import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
 import { WorkBuddyOfficialAccountLine } from "@/components/providers/WorkBuddyOfficialAccountLine";
@@ -239,6 +240,10 @@ export function ProviderCard({
     provider.meta,
     "codex_oauth",
   )?.trim();
+  const {
+    warmupAccount: warmupCodexAccount,
+    isWarmingAccount: isWarmingCodexAccount,
+  } = useCodexWarmup();
   // CodeBuddy 官方登录卡：第二行写绑定的账号，右侧写这个号的套餐积分
   const isCodebuddyOfficial =
     appId === "codebuddy" && provider.category === "official";
@@ -788,6 +793,21 @@ export function ProviderCard({
                 : onConfigureUsage
                   ? () => onConfigureUsage(provider)
                   : undefined
+            }
+            onWarmup={
+              isCodexOauth && managedCodexAccountId
+                ? () =>
+                    void warmupCodexAccount(
+                      managedCodexAccountId,
+                      provider.name,
+                      false,
+                    )
+                : undefined
+            }
+            isWarming={
+              isCodexOauth && managedCodexAccountId
+                ? isWarmingCodexAccount(managedCodexAccountId)
+                : false
             }
             onOpenTerminal={
               onOpenTerminal && terminalAvailable(provider, appId, isCurrent)

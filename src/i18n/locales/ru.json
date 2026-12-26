@@ -2019,7 +2019,23 @@
     "loginMethod": "Способ входа",
     "browserLogin": "Вход через браузер",
     "deviceCodeLogin": "Вход по коду устройства",
-    "loginExpired": "Срок входа истёк. Попробуйте снова."
+    "loginExpired": "Срок входа истёк. Попробуйте снова.",
+    "warmup": {
+      "oneClick": "Прогреть все",
+      "warming": "Прогрев…",
+      "batchTooltip": "Прогреть все официальные аккаунты Codex с незапущенным таймером квоты (активные и релеи пропускаются)",
+      "singleTooltip": "Прогреть аккаунт (запустить 5-часовой и недельный таймеры)",
+      "singleAria": "Прогреть {{name}}",
+      "noAccounts": "Нет официальных аккаунтов ChatGPT для прогрева.",
+      "singleWarmed": "{{name}} ({{model}}) прогрет. Таймер квоты запущен.",
+      "singleAlreadyWarm": "{{name}} уже активен — пропущено.",
+      "singleFailed": "Не удалось прогреть {{name}}: {{error}}",
+      "batchWarmed": "Прогрев завершён: запущено аккаунтов — {{warmed}}.",
+      "batchWarmedAndSkipped": "Прогрев завершён: запущено {{warmed}}, уже активно {{skipped}}.",
+      "batchAllAlreadyWarm": "Все {{count}} официальных аккаунтов уже отсчитывают квоту.",
+      "batchPartial": "Прогрев завершён: успешно {{warmed}}, пропущено {{skipped}}, ошибок {{failed}}{{detail}}",
+      "batchFailed": "Ошибка прогрева: {{error}}"
+    }
   },
   "xaiOauth": {
     "authStatus": "Аутентификация xAI OAuth",

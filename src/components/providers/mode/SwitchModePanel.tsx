@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import { Loader2, Sparkles } from "lucide-react";
 import { badgeVariants } from "@/components/ui/badge";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { cn } from "@/lib/utils";
@@ -28,6 +29,8 @@ import {
   useSetAutoFailoverEnabled,
 } from "@/lib/query/failover";
 import { useModeActions } from "@/hooks/useModeActions";
+import { useCodexWarmup } from "@/hooks/useCodexWarmup";
+import { resolveManagedAccountId } from "@/lib/authBinding";
 import { getRoutingReason } from "@/utils/routingReason";
 import { CODEX_OFFICIAL_PROVIDER_ID } from "@/utils/providerCapabilities";
 import {
@@ -160,6 +163,16 @@ export function SwitchModePanel({
   const setStackMember = useSetProxyStackMember();
   const adoptCatalog = useAdoptCodexStackCatalog();
   const modeActions = useModeActions(app);
+  const { warmingAll: isWarmingCodex, warmupAll: warmupAllCodex } =
+    useCodexWarmup();
+  const hasManagedCodexAccounts = useMemo(
+    () =>
+      app === "codex" &&
+      Object.values(providers).some((provider) =>
+        Boolean(resolveManagedAccountId(provider.meta, "codex_oauth")?.trim()),
+      ),
+    [app, providers],
+  );
   const desktopMessages = useDesktopConfigMessages(app === "claude-desktop");
   const { data: agyAdminGatewayPath } = useQuery({
     queryKey: ["agyAdminGatewayPath"],
@@ -675,6 +688,39 @@ export function SwitchModePanel({
           (app === "claude" || (app === "codex" && active === "stack"))
             ? () => setStackSettingsOpen(true)
             : undefined
+        }
+        extraAction={
+          hasManagedCodexAccounts ? (
+            <HoverTip
+              content={t("codexOauth.warmup.batchTooltip", {
+                defaultValue:
+                  "一键预热全部未开始计时的 Codex 官方账号（跳过已计时与第三方中转）",
+              })}
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                disabled={isWarmingCodex}
+                onClick={() => void warmupAllCodex(false)}
+                className="h-8 shrink-0 gap-1.5 border-amber-500/35 bg-amber-500/10 px-2.5 text-amber-700 hover:bg-amber-500/15 hover:text-amber-800 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-300 dark:hover:bg-amber-400/20"
+              >
+                {isWarmingCodex ? (
+                  <Loader2
+                    className="h-3.5 w-3.5 animate-spin"
+                    strokeWidth={2}
+                  />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" strokeWidth={1.85} />
+                )}
+                {isWarmingCodex
+                  ? t("codexOauth.warmup.warming", { defaultValue: "预热中…" })
+                  : t("codexOauth.warmup.oneClick", {
+                      defaultValue: "一键预热",
+                    })}
+              </Button>
+            </HoverTip>
+          ) : undefined
         }
         searchSlotRef={setSearchSlot}
       />

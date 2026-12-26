@@ -17,6 +17,7 @@ import {
   Power,
   PowerOff,
   Route,
+  Sparkles,
   SquareTerminal,
   type LucideIcon,
 } from "lucide-react";
@@ -73,6 +74,8 @@ interface ProviderCardActionsProps {
   onTest?: () => void;
   isTesting?: boolean;
   onConfigureUsage?: () => void;
+  onWarmup?: () => void;
+  isWarming?: boolean;
   onOpenTerminal?: () => void;
   /** 这张卡打开的终端是否与 CC Switch 的切换隔离（见 terminalIsIsolated），决定提示里带不带「环境隔离」 */
   openTerminalIsolated?: boolean;
@@ -95,6 +98,8 @@ export function ProviderCardActions({
   onTest,
   isTesting,
   onConfigureUsage,
+  onWarmup,
+  isWarming,
   onOpenTerminal,
   openTerminalIsolated,
   openTerminalDisabledReason,
@@ -154,6 +159,32 @@ export function ProviderCardActions({
             </Button>
           </HoverTip>
         </div>
+      )}
+
+      {onWarmup && (
+        <IconAction
+          tip={t("codexOauth.warmup.singleTooltip", {
+            defaultValue: "预热账号（触发 5 小时与每周倒计时）",
+          })}
+        >
+          <Button
+            variant="quiet"
+            size="icon-compact"
+            disabled={isWarming}
+            aria-label={t("codexOauth.warmup.singleAria", {
+              defaultValue: "预热 {{name}}",
+              name: providerName,
+            })}
+            onClick={onWarmup}
+            className="text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:text-amber-300"
+          >
+            {isWarming ? (
+              <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+            ) : (
+              <Sparkles className="h-4 w-4" strokeWidth={1.6} />
+            )}
+          </Button>
+        </IconAction>
       )}
 
       {onOpenTerminal && (

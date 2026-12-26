@@ -74,3 +74,22 @@ export interface ClaudeAccountQuota extends SubscriptionQuota {
 export interface AgyAccountQuota extends SubscriptionQuota {
   gatewayInUse?: boolean;
 }
+
+export type CodexWarmupStatus = "warmed" | "already_warm" | "failed";
+
+export interface CodexWarmupAccountResult {
+  accountId: string;
+  email: string;
+  status: CodexWarmupStatus;
+  model?: string | null;
+  error?: string | null;
+  quota?: SubscriptionQuota | null;
+}
+
+export interface CodexWarmupBatchResult {
+  total: number;
+  warmed: number;
+  skipped: number;
+  failed: number;
+  results: CodexWarmupAccountResult[];
+}

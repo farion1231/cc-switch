@@ -2019,7 +2019,23 @@
     "loginMethod": "ログイン方法",
     "browserLogin": "ブラウザでログイン",
     "deviceCodeLogin": "デバイスコードでログイン",
-    "loginExpired": "ログインの有効期限が切れました。もう一度お試しください。"
+    "loginExpired": "ログインの有効期限が切れました。もう一度お試しください。",
+    "warmup": {
+      "oneClick": "一括ウォームアップ",
+      "warming": "ウォームアップ中…",
+      "batchTooltip": "クォータタイマー未開始の公式 Codex アカウントを一括ウォームアップ（計測中とサードパーティ中継はスキップ）",
+      "singleTooltip": "アカウントをウォームアップ（5時間・週間タイマーを開始）",
+      "singleAria": "{{name}} をウォームアップ",
+      "noAccounts": "ウォームアップ可能な公式 ChatGPT アカウントがありません。",
+      "singleWarmed": "{{name}}（{{model}}）をウォームアップしました。タイマーを開始しました。",
+      "singleAlreadyWarm": "{{name}} はすでに計測中のためスキップしました。",
+      "singleFailed": "{{name}} のウォームアップに失敗しました: {{error}}",
+      "batchWarmed": "一括ウォームアップ完了: {{warmed}} 件の公式アカウントを開始しました。",
+      "batchWarmedAndSkipped": "ウォームアップ完了: {{warmed}} 件開始、{{skipped}} 件は計測中のためスキップ。",
+      "batchAllAlreadyWarm": "全 {{count}} 件の公式アカウントはすでに計測中です。",
+      "batchPartial": "ウォームアップ終了: 成功 {{warmed}}、スキップ {{skipped}}、失敗 {{failed}}{{detail}}",
+      "batchFailed": "一括ウォームアップに失敗しました: {{error}}"
+    }
   },
   "xaiOauth": {
     "authStatus": "xAI OAuth 認証",

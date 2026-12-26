@@ -2019,7 +2019,23 @@
     "loginMethod": "登入方式",
     "browserLogin": "瀏覽器登入",
     "deviceCodeLogin": "裝置代碼登入",
-    "loginExpired": "登入已過期，請重試。"
+    "loginExpired": "登入已過期，請重試。",
+    "warmup": {
+      "oneClick": "一鍵預熱",
+      "warming": "預熱中…",
+      "batchTooltip": "一鍵預熱全部尚未開始計時的 Codex 官方帳號（跳過已計時與第三方中轉）",
+      "singleTooltip": "預熱帳號（觸發 5 小時與每週倒數）",
+      "singleAria": "預熱 {{name}}",
+      "noAccounts": "目前沒有可預熱的 ChatGPT 官方帳號。",
+      "singleWarmed": "已預熱 {{name}}（{{model}}），倒數已開始。",
+      "singleAlreadyWarm": "{{name}} 已在計時中，跳過重複預熱。",
+      "singleFailed": "預熱 {{name}} 失敗：{{error}}",
+      "batchWarmed": "一鍵預熱完成：已預熱 {{warmed}} 個官方帳號。",
+      "batchWarmedAndSkipped": "預熱完成：{{warmed}} 個已起表，{{skipped}} 個已在計時跳過。",
+      "batchAllAlreadyWarm": "全部 {{count}} 個官方帳號均已在計時中，無需重複預熱。",
+      "batchPartial": "預熱結束：{{warmed}} 成功，{{skipped}} 跳過，{{failed}} 失敗{{detail}}",
+      "batchFailed": "一鍵預熱失敗：{{error}}"
+    }
   },
   "xaiOauth": {
     "authStatus": "xAI OAuth 驗證",

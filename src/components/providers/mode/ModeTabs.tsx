@@ -51,6 +51,8 @@ interface ModeTabsProps {
   onOpenRouteSettings?: () => void;
   /** 聚合页签上的「聚合设置」：Codex 的子代理和审批模型，Claude Code 的档位绑定 */
   onOpenStackSettings?: () => void;
+  /** 模式行右侧的额外动作（如 Codex 官方账号一键预热按钮） */
+  extraAction?: React.ReactNode;
   /** 供应商搜索框挂在状态行右侧（由列表通过 portal 渲染进来） */
   searchSlotRef?: (node: HTMLDivElement | null) => void;
 }
@@ -68,6 +70,7 @@ export function ModeTabs({
   failover,
   onOpenRouteSettings,
   onOpenStackSettings,
+  extraAction,
   searchSlotRef,
 }: ModeTabsProps) {
   const { t } = useTranslation();
@@ -145,6 +148,7 @@ export function ModeTabs({
           className="flex min-w-0 shrink items-center empty:hidden"
         />
       )}
+      {extraAction}
 
       {failover && (
         <HoverTip content={t("mode.failover")}>

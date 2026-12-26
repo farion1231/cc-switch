@@ -3,6 +3,8 @@ import type {
   AgyAccountQuota,
   ClaudeAccountPlan,
   ClaudeAccountQuota,
+  CodexWarmupAccountResult,
+  CodexWarmupBatchResult,
   SubscriptionQuota,
 } from "@/types/subscription";
 
@@ -14,6 +16,15 @@ export const subscriptionApi = {
     invoke("get_subscription_quota", { tool, ...options }),
   getCodexOauthQuota: (accountId: string | null): Promise<SubscriptionQuota> =>
     invoke("get_codex_oauth_quota", { accountId }),
+  warmupCodexOauthAccount: (
+    accountId: string | null,
+    force = false,
+  ): Promise<CodexWarmupAccountResult> =>
+    invoke("warmup_codex_oauth_account", { accountId, force }),
+  warmupAllCodexOauthAccounts: (
+    force = false,
+  ): Promise<CodexWarmupBatchResult> =>
+    invoke("warmup_all_codex_oauth_accounts", { force }),
   getXaiOauthQuota: (accountId: string | null): Promise<SubscriptionQuota> =>
     invoke("get_xai_oauth_quota", { accountId }),
   /** 绑了账号的 Claude 官方卡：按那个账号自己的登录查，带上它的套餐 */
