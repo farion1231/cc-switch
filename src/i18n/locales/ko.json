@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "예: /home/<사용자 이름>/.codebuddy",
     "browsePlaceholderZcode": "예: /home/<사용자 이름>/.zcode",
     "browsePlaceholderQoder": "예: /home/<사용자 이름>/.qoder",
+    "browsePlaceholderMuse": "예: /home/<사용자 이름>/.config/muse",
     "browseDirectory": "디렉터리 찾아보기",
     "resetDefault": "기본 디렉터리로 재설정(저장 후 적용)",
     "checkForUpdates": "업데이트 확인",
@@ -3939,6 +3940,7 @@
     "dshDesktopHelp": "DeepSeek Harness 데스크톱 앱은 포함된 dsh CLI와 함께 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.dsh 아래의 구성, MCP, 스킬, 프롬프트 설정을 DeepSeek Harness CLI와 공유하며 사이드바의 DeepSeek Harness 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 DeepSeek Harness 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
     "opencodeDesktopHelp": "OpenCode 데스크톱 앱은 포함된 opencode-cli와 함께 자체 업데이트되므로 여기에서 설치하거나 제거할 수 없습니다. ~/.config/opencode 아래의 구성, MCP, 스킬, 프롬프트 설정을 OpenCode CLI와 공유하며 사이드바의 OpenCode 항목도 함께 사용합니다. 이 항목의 표시 여부는 위의 OpenCode 행에 있는 스위치로 정합니다. 설치 프로그램으로 설치하지 않은 경우(예: 압축을 푼 폴더에서 바로 실행) '감지되지 않음'으로 표시될 수 있지만 구성에는 영향을 주지 않습니다.",
     "zcodeHelp": "ZCode는 데스크톱 앱이므로 여기에서 설치하거나 업그레이드할 수 없으며, 자체 업데이트 기능을 사용합니다. CC Switch는 설정 파일(~/.zcode/v2/provider_config.json)을 통해 ZCode와 연동됩니다.",
+    "museHelp": "Muse Code는 Meta의 런처로 설치되고 스스로 업데이트하므로 여기에서 설치하거나 업그레이드할 수 없습니다. CC Switch는 설정 파일(~/.config/muse/settings.json)을 통해 연동됩니다.",
     "desktopUnsupported": "이 시스템에서는 지원되지 않습니다",
     "desktopConnected": "연결됨",
     "desktopNotConnected": "연결되지 않음",
@@ -5257,5 +5259,18 @@
       "removeHint": "Qoder는 한 번에 한 계정만 로그인할 수 있습니다. 다른 공식 카드를 추가하면 전환됩니다",
       "statusLoading": "계정을 불러오는 중…"
     }
+  },
+  "muse": {
+    "baseUrl": "엔드포인트 URL(선택)",
+    "baseUrlHint": "비워 두면 Muse Code 자체 로그인을 그대로 사용합니다. 입력하면 Responses API를 지원하는 다른 엔드포인트로 요청을 보냅니다.",
+    "authMode": "자격 증명",
+    "authApiKey": "이 공급자에 저장한 API 키",
+    "authApiKeyHint": "printf 형태의 bearer_command로 settings.json에 기록되며, Muse가 이를 실행해 Bearer 토큰을 얻습니다. 이 파일을 읽을 수 있는 사람은 키도 볼 수 있습니다.",
+    "authStored": "Muse에 저장된 자격 증명",
+    "authStoredHint": "Muse는 `muse auth set` 또는 `muse login`으로 저장한 자격 증명을 사용합니다.",
+    "model": "모델",
+    "modelHint": "선택 사항. settings.json의 model을 설정합니다. 비워 두면 Muse의 기본 모델을 유지합니다.",
+    "settingsJson": "settings.json 항목",
+    "settingsJsonHint": "provider, model, model_catalog, endpoint_transport만 기록합니다. settings.json의 다른 설정은 건드리지 않습니다."
   }
 }

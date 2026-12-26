@@ -210,6 +210,13 @@ impl StreamCheckService {
                 .filter(|s| !s.is_empty())
                 .map(|s| s.trim_end_matches('/').to_string())
                 .ok_or_else(|| AppError::Message("Qoder provider is missing baseUrl".into())),
+            // Muse Code 的端点在 settings.json 的 `endpoint_transport.base_url`
+            AppType::Muse => crate::muse_config::provider_base_url(&provider.settings_config)
+                .ok_or_else(|| {
+                    AppError::Message(
+                        "Muse Code provider is missing endpoint_transport.base_url".into(),
+                    )
+                }),
             AppType::ClaudeDesktop => ClaudeAdapter::new()
                 .extract_base_url(provider)
                 .map_err(|e| AppError::Message(format!("Failed to extract base_url: {e}"))),
@@ -748,6 +755,16 @@ mod tests {
             StreamCheckService::resolve_base_url(&AppType::Qoder, &qoder).unwrap(),
             "https://api.example.com/v1"
         );
+
+        let muse = make_provider(serde_json::json!({
+            "endpoint_transport": {"base_url": "https://relay.example.com/v1/", "auth": "bearer"}
+        }));
+        assert_eq!(
+            StreamCheckService::resolve_base_url(&AppType::Muse, &muse).unwrap(),
+            "https://relay.example.com/v1"
+        );
+        let muse_login = make_provider(serde_json::json!({"provider": "meta"}));
+        assert!(StreamCheckService::resolve_base_url(&AppType::Muse, &muse_login).is_err());
     }
 
     #[tokio::test]

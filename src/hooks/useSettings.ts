@@ -619,6 +619,9 @@ export function useSettings(options?: UseSettingsOptions): UseSettingsResult {
           invalidate(qoderKeys.all);
           invalidateSkillsAndSessions = true;
         }
+        if (dirChanged("museConfigDir")) {
+          invalidate(["providers", "muse"]);
+        }
         if (invalidateSkillsAndSessions) {
           invalidate(["skills", "installed"]);
           invalidate(["sessions"]);

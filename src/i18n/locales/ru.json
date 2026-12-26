@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "например, /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "например, /home/<your-username>/.zcode",
     "browsePlaceholderQoder": "например, /home/<your-username>/.qoder",
+    "browsePlaceholderMuse": "например, /home/<your-username>/.config/muse",
     "browseDirectory": "Выбрать каталог",
     "resetDefault": "Сбросить к каталогу по умолчанию (вступает в силу после сохранения)",
     "checkForUpdates": "Проверить обновления",
@@ -3939,6 +3940,7 @@
     "dshDesktopHelp": "Настольное приложение DeepSeek Harness обновляется само (вместе со встроенным CLI dsh); его нельзя установить или удалить отсюда. Оно разделяет конфигурацию, MCP, Skills и промпты в ~/.dsh с DeepSeek Harness CLI и использует общий пункт DeepSeek Harness на боковой панели; показать или скрыть его можно переключателем в строке DeepSeek Harness выше. Копии, установленные без программы установки (например, запущенные из распакованной папки), могут отображаться как «Не обнаружено»; на настройку это не влияет.",
     "opencodeDesktopHelp": "Настольное приложение OpenCode обновляется само (вместе со встроенным opencode-cli); его нельзя установить или удалить отсюда. Оно разделяет конфигурацию, MCP, Skills и промпты в ~/.config/opencode с OpenCode CLI и использует общий пункт OpenCode на боковой панели; показать или скрыть его можно переключателем в строке OpenCode выше. Копии, установленные без программы установки (например, запущенные из распакованной папки), могут отображаться как «Не обнаружено»; на настройку это не влияет.",
     "zcodeHelp": "ZCode — настольное приложение, его нельзя установить или обновить здесь; оно обновляется само. CC Switch подключается к нему через файл конфигурации (~/.zcode/v2/provider_config.json).",
+    "museHelp": "Muse Code устанавливается лаунчером Meta и обновляется сам, поэтому установить или обновить его здесь нельзя. CC Switch подключается к нему через файл конфигурации (~/.config/muse/settings.json).",
     "desktopUnsupported": "Не поддерживается в этой системе",
     "desktopConnected": "Подключено",
     "desktopNotConnected": "Не подключено",
@@ -5257,5 +5259,18 @@
       "removeHint": "Qoder может быть авторизован только в одном аккаунте. Добавьте другую официальную карточку, чтобы переключиться",
       "statusLoading": "Загрузка аккаунтов…"
     }
+  },
+  "muse": {
+    "baseUrl": "URL конечной точки (необязательно)",
+    "baseUrlHint": "Оставьте пустым, чтобы использовать собственный вход Muse Code. Если заполнить, запросы пойдут на другую конечную точку с поддержкой Responses API.",
+    "authMode": "Учётные данные",
+    "authApiKey": "API-ключ, сохранённый в этом провайдере",
+    "authApiKeyHint": "Записывается в settings.json как bearer_command с printf, Muse запускает его, чтобы получить Bearer-токен. Любой, кто может прочитать файл, увидит ключ.",
+    "authStored": "Учётные данные, сохранённые Muse",
+    "authStoredHint": "Muse использует учётные данные, сохранённые через `muse auth set` или `muse login`.",
+    "model": "Модель",
+    "modelHint": "Необязательно. Задаёт model в settings.json. Оставьте пустым, чтобы сохранить модель Muse по умолчанию.",
+    "settingsJson": "Элементы settings.json",
+    "settingsJsonHint": "Записываются только provider, model, model_catalog и endpoint_transport. Остальные настройки в settings.json не затрагиваются."
   }
 }

@@ -90,7 +90,8 @@ macro_rules! app_flags {
                     AppType::Codebuddy => Some(&mut self.codebuddy),
                     AppType::ZCode => Some(&mut self.zcode),
                     AppType::Qoder => Some(&mut self.qoder),
-                    AppType::OpenClaw | AppType::ClaudeDesktop => None,
+                    // Muse Code 目前只做供应商切换，MCP / Skills 不参与。
+                    AppType::OpenClaw | AppType::ClaudeDesktop | AppType::Muse => None,
                 }
             }
 
@@ -341,6 +342,7 @@ pub enum AppType {
     Codebuddy,
     ZCode,
     Qoder,
+    Muse,
 }
 
 /// 一个应用支持哪些功能。每个应用都在 [`AppType::spec`] 里写全每一项，新增应用时漏写
@@ -536,6 +538,17 @@ impl AppType {
                 desktop_app: false,
                 restart_to_apply: false,
             },
+            // Muse Code（Meta）同一时间只有一个 `endpoint_transport`：切换式，
+            // 写进 `~/.config/muse/settings.json`，不经过本地路由。
+            AppType::Muse => AppSpec {
+                id: "muse",
+                additive: false,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+                desktop_app: false,
+                restart_to_apply: true,
+            },
             // 国际版、国内版是同一个应用，按设备设置 `qoderEdition` 选数据目录和 CLI。
             // 累加式（同 Kimi）：卡片存库，「添加」写进所选版本 settings.json 的 providers。
             AppType::Qoder => AppSpec {
@@ -577,11 +590,12 @@ impl AppType {
             AppType::Codebuddy => "CodeBuddy CLI",
             AppType::ZCode => "ZCode",
             AppType::Qoder => "Qoder CLI",
+            AppType::Muse => "Muse Code",
         }
     }
 
     /// 所有应用，按默认顺序
-    pub const ALL: [AppType; 19] = [
+    pub const ALL: [AppType; 20] = [
         AppType::Claude,
         AppType::ClaudeDesktop,
         AppType::Codex,
@@ -601,6 +615,7 @@ impl AppType {
         AppType::Codebuddy,
         AppType::ZCode,
         AppType::Qoder,
+        AppType::Muse,
     ];
 
     pub fn all() -> impl Iterator<Item = AppType> {
@@ -667,10 +682,11 @@ impl FromStr for AppType {
             "codebuddy" | "codebuddy-code" | "codebuddy_code" => Ok(AppType::Codebuddy),
             "zcode" | "z-code" | "z_code" => Ok(AppType::ZCode),
             "qoder" | "qoder-cli" | "qodercli" => Ok(AppType::Qoder),
+            "muse" | "muse-code" | "musecode" | "muse_code" => Ok(AppType::Muse),
             other => Err(AppError::localized(
                 "unsupported_app",
-                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder。"),
-                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder."),
+                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, muse。"),
+                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode, qoder, muse."),
             )),
         }
     }
@@ -1027,6 +1043,7 @@ impl MultiAppConfig {
             | AppType::Dsh
             | AppType::ZCode
             | AppType::Qoder
+            | AppType::Muse
             | AppType::Agy
             | AppType::Omp
             | AppType::Copilot
@@ -1081,6 +1098,7 @@ impl MultiAppConfig {
                 | AppType::Dsh
                 | AppType::ZCode
                 | AppType::Qoder
+                | AppType::Muse
                 | AppType::Agy
                 | AppType::Omp
                 | AppType::Copilot

@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "例: /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "例: /home/<your-username>/.zcode",
     "browsePlaceholderQoder": "例: /home/<your-username>/.qoder",
+    "browsePlaceholderMuse": "例: /home/<your-username>/.config/muse",
     "browseDirectory": "ディレクトリを選択",
     "resetDefault": "デフォルトに戻す（保存後に反映）",
     "checkForUpdates": "アップデートを確認",
@@ -3939,6 +3940,7 @@
     "dshDesktopHelp": "DeepSeek Harness デスクトップアプリは同梱の dsh CLI とともに自動で更新されるため、ここではインストールやアンインストールはできません。~/.dsh 以下の設定・MCP・Skills・プロンプトを DeepSeek Harness CLI と共有し、サイドバーの DeepSeek Harness 項目も共通です。この項目の表示は、上の DeepSeek Harness の行のスイッチで切り替えます。インストーラーを使わずに導入した場合（展開したフォルダーから直接起動するなど）は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
     "opencodeDesktopHelp": "OpenCode デスクトップアプリは同梱の opencode-cli とともに自動で更新されるため、ここではインストールやアンインストールはできません。~/.config/opencode 以下の設定・MCP・Skills・プロンプトを OpenCode CLI と共有し、サイドバーの OpenCode 項目も共通です。この項目の表示は、上の OpenCode の行のスイッチで切り替えます。インストーラーを使わずに導入した場合（展開したフォルダーから直接起動するなど）は「検出されませんでした」と表示されることがありますが、設定には影響しません。",
     "zcodeHelp": "ZCode はデスクトップアプリのため、ここからインストールやアップグレードはできません。ZCode 自身が更新します。CC Switch は設定ファイル（~/.zcode/v2/provider_config.json）経由で接続します。",
+    "museHelp": "Muse Code は Meta のランチャーでインストールされ、自身で更新するため、ここからインストールやアップグレードはできません。CC Switch は設定ファイル（~/.config/muse/settings.json）経由で接続します。",
     "desktopUnsupported": "このシステムには対応していません",
     "desktopConnected": "接続済み",
     "desktopNotConnected": "未接続",
@@ -5257,5 +5259,18 @@
       "removeHint": "Qoder は同時に 1 つのアカウントにしかログインできません。別の公式カードを追加すると切り替わります",
       "statusLoading": "アカウントを読み込み中…"
     }
+  },
+  "muse": {
+    "baseUrl": "エンドポイント URL（任意）",
+    "baseUrlHint": "空欄のままにすると Muse Code 自身のサインインを使います。入力すると、Responses API に対応した別のエンドポイントへリクエストを送ります。",
+    "authMode": "認証情報",
+    "authApiKey": "このプロバイダーに保存した API キー",
+    "authApiKeyHint": "printf 形式の bearer_command として settings.json に書き込まれ、Muse がそれを実行して Bearer トークンを取得します。このファイルを読める人はキーも読めます。",
+    "authStored": "Muse が保存した認証情報",
+    "authStoredHint": "Muse は `muse auth set` または `muse login` で保存された認証情報を使います。",
+    "model": "モデル",
+    "modelHint": "任意。settings.json の model を設定します。空欄なら Muse の既定モデルのままです。",
+    "settingsJson": "settings.json のメンバー",
+    "settingsJsonHint": "provider、model、model_catalog、endpoint_transport だけを書き込みます。settings.json のその他の設定は変更しません。"
   }
 }

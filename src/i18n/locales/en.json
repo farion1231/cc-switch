@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "e.g., /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "e.g., /home/<your-username>/.zcode",
     "browsePlaceholderQoder": "e.g., /home/<your-username>/.qoder",
+    "browsePlaceholderMuse": "e.g., /home/<your-username>/.config/muse",
     "browseDirectory": "Browse Directory",
     "resetDefault": "Reset to default directory (takes effect after saving)",
     "checkForUpdates": "Check for Updates",
@@ -3939,6 +3940,7 @@
     "dshDesktopHelp": "DeepSeek Harness Desktop updates itself (along with its bundled dsh CLI) and can't be installed or uninstalled here. It shares configuration, MCP, Skills, and prompts under ~/.dsh with DeepSeek Harness CLI, and shares the same DeepSeek Harness entry in the sidebar, which the switch on the DeepSeek Harness row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
     "opencodeDesktopHelp": "OpenCode Desktop updates itself (along with its bundled opencode-cli) and can't be installed or uninstalled here. It shares configuration, MCP, Skills, and prompts under ~/.config/opencode with OpenCode CLI, and shares the same OpenCode entry in the sidebar, which the switch on the OpenCode row above shows or hides. Copies not set up with the installer (for example, run from an extracted folder) may show \"Not detected\"; this doesn't affect configuration.",
     "zcodeHelp": "ZCode is a desktop app and can't be installed or upgraded here; it updates itself. CC Switch connects to it through its config file (~/.zcode/v2/provider_config.json).",
+    "museHelp": "Muse Code is installed by Meta's launcher and updates itself, so it can't be installed or upgraded here. CC Switch connects to it through its config file (~/.config/muse/settings.json).",
     "desktopUnsupported": "Not supported on this system",
     "desktopConnected": "Connected",
     "desktopNotConnected": "Not connected",
@@ -5257,5 +5259,18 @@
       "removeHint": "Qoder can sign in to one account at a time. Add another official card to switch",
       "statusLoading": "Loading accounts…"
     }
+  },
+  "muse": {
+    "baseUrl": "Endpoint URL (optional)",
+    "baseUrlHint": "Leave empty to keep Muse Code's own sign-in. Fill it in to send requests to another endpoint that supports the Responses API.",
+    "authMode": "Credential",
+    "authApiKey": "API key saved in this provider",
+    "authApiKeyHint": "Written to settings.json as a printf bearer_command that Muse runs to get the Bearer token. Anyone who can read that file can read the key.",
+    "authStored": "Credential stored by Muse",
+    "authStoredHint": "Muse uses the credential saved with `muse auth set` or `muse login`.",
+    "model": "Model",
+    "modelHint": "Optional. Sets the model in settings.json. Leave empty to keep Muse's default.",
+    "settingsJson": "settings.json members",
+    "settingsJsonHint": "Only provider, model, model_catalog and endpoint_transport are written. Other settings in settings.json are not touched."
   }
 }

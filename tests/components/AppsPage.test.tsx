@@ -113,14 +113,14 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       );
 
       if (cached) {
-        expect(pendingIds.slice(0, 3)).toEqual(["codex", "qoder", "claude"]);
+        expect(pendingIds.slice(0, 3)).toEqual(["codex", "qoder", "muse"]);
         expect(pendingInstalledIds).toEqual(["codex"]);
       } else {
         expect(pendingIds.slice(0, 4)).toEqual([
           "qoder",
+          "muse",
           "claude",
           "claude-desktop",
-          "codex",
         ]);
         expect(pendingInstalledIds).toBeNull();
       }
@@ -396,6 +396,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     "hermes",
     "kimi",
     "mcode",
+    "muse",
     "omp",
     "openclaw",
     "opencode",
@@ -699,7 +700,8 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     expect(names[codebuddy - 1]).toContain("WorkBuddy");
     expect(names[codebuddy + 1]).toContain("ZCode");
     expect(names[codebuddy + 2]).toContain("Qoder");
-    expect(codebuddy + 2).toBe(names.length - 1);
+    expect(names[codebuddy + 3]).toContain("Muse");
+    expect(codebuddy + 3).toBe(names.length - 1);
     expect(card("CodeBuddy CLI").getByText("1.0.0")).toBeInTheDocument();
 
     fireEvent.click(updateButton("CodeBuddy CLI"));
@@ -1243,6 +1245,7 @@ describe("AppsPage visibility column", () => {
           "workbuddy",
           "zcode",
           "qoder",
+          "muse",
         ].map((app) => [app, false]),
       ),
     };
