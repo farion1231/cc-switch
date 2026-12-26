@@ -24,7 +24,7 @@ import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { cn } from "@/lib/utils";
 import type { SessionMessage, SessionMeta, TurnIndex } from "@/types";
 import { extractErrorMessage } from "@/utils/errorUtils";
-import { getBaseName } from "../utils";
+import { getBaseName, sessionSearchTerms } from "../utils";
 import { getAgentReaderStyle } from "./agentStyles";
 import { ReaderContext, type ReaderContextValue } from "./context";
 import { transcriptToMarkdown, turnToMarkdown } from "./exportMarkdown";
@@ -199,7 +199,9 @@ export function SessionReader({
   const [turnOverrides, setTurnOverrides] = useState(EMPTY_OVERRIDES);
   const [stepOverrides, setStepOverrides] = useState(EMPTY_OVERRIDES);
   const [findOpen, setFindOpen] = useState(Boolean(initialFind));
-  const [findQuery, setFindQuery] = useState(initialFind?.query ?? "");
+  const [manualFind, setManualFind] = useState<string>();
+  const initialQuery = initialFind?.query;
+  const findQuery = manualFind ?? initialQuery ?? "";
   const [findIndex, setFindIndex] = useState(1);
   const [flashKey, setFlashKey] = useState<string | null>(null);
   const [atBottom, setAtBottom] = useState<boolean | null>(null);
@@ -241,7 +243,16 @@ export function SessionReader({
   const model = useMemo(() => latestModel(messages), [messages]);
   const title = readerTitle(session, turnIndex);
 
-  const deferredFind = useDeferredValue(findOpen ? findQuery.trim() : "");
+  // Only the list search splits terms. Typing in the reader searches literally.
+  const listTerms = useMemo(
+    () =>
+      initialQuery && /\s/.test(initialQuery.trim())
+        ? sessionSearchTerms(initialQuery)
+        : undefined,
+    [initialQuery],
+  );
+  const findTarget = manualFind?.trim() ?? listTerms ?? initialQuery ?? "";
+  const deferredFind = useDeferredValue(findOpen ? findTarget : "");
   const search = useMemo(
     () => findSearchHits(turns, deferredFind),
     [deferredFind, turns],
@@ -288,7 +299,7 @@ export function SessionReader({
     : -1;
   const activeKey = activeRowIndex >= 0 ? rows[activeRowIndex].key : null;
   // 高亮词跟命中计算用同一个低优先级值：长会话里每次按键都整页重新解析 Markdown 会卡输入
-  const highlightQuery = deferredFind || listQuery;
+  const highlightQuery = deferredFind || listTerms || listQuery;
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -493,7 +504,7 @@ export function SessionReader({
   };
   const closeFind = () => {
     setFindOpen(false);
-    setFindQuery("");
+    setManualFind("");
     window.setTimeout(() => findButtonRef.current?.focus(), 0);
   };
   const stepFind = (delta: number) => {
@@ -840,7 +851,7 @@ export function SessionReader({
           onOpenFind={openFind}
           onCloseFind={closeFind}
           onFindQueryChange={(value) => {
-            setFindQuery(value);
+            setManualFind(value);
             setFindIndex(1);
           }}
           onStepFind={stepFind}

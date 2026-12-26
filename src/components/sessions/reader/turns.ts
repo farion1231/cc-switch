@@ -9,7 +9,7 @@ import type {
   ToolStatus,
   TurnIndex,
 } from "@/types";
-import { countMatches } from "../utils";
+import { countMatches, type SessionQuery } from "../utils";
 import { AGENT_READER_STYLES, type AgentReaderStyle } from "./agentStyles";
 import {
   isFailureStep,
@@ -661,7 +661,7 @@ export interface SearchMatch {
 }
 
 export interface SearchHits {
-  query: string;
+  query: SessionQuery;
   total: number;
   /** 文档顺序 */
   matches: SearchMatch[];
@@ -700,9 +700,9 @@ export const stepSearchText = (step: TimelineStep): string => {
 /** 在 turn 结构上查找；空查询返回 null。注入内容不参与（默认不可见） */
 export const findSearchHits = (
   turns: SessionTurn[],
-  query: string,
+  query: SessionQuery,
 ): SearchHits | null => {
-  if (!query.trim()) return null;
+  if (typeof query === "string" ? !query.trim() : !query.length) return null;
   const hits: SearchHits = {
     query,
     total: 0,
@@ -986,15 +986,11 @@ const stepRows = (
 const previewTailHasQuery = (
   step: TimelineStep,
   visible: number,
-  query: string,
+  query: SessionQuery,
 ): boolean => {
   if (step.kind !== "tool" || !step.result?.preview || !query) return false;
-  return step.result.preview
-    .split(/\r?\n/)
-    .slice(visible)
-    .join("\n")
-    .toLowerCase()
-    .includes(query.toLowerCase());
+  const tail = step.result.preview.split(/\r?\n/).slice(visible).join("\n");
+  return countMatches(tail, query) > 0;
 };
 
 const eventRow = (turn: SessionTurn, event: TurnEvent): ReaderRow => ({

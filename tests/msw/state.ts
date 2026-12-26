@@ -10,6 +10,7 @@ import { deepClone } from "@/utils/deepClone";
 import {
   createHighlightedSnippet,
   findTextMatches,
+  sessionSearchTerms,
 } from "@/components/sessions/utils";
 
 type ProvidersByApp = Record<AppId, Record<string, Provider>>;
@@ -363,8 +364,8 @@ export const searchSessionContent = (
   query: string,
   providerIds?: string[],
 ): SessionContentHit[] => {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return [];
+  const terms = sessionSearchTerms(query);
+  if (!terms.length) return [];
   return sessionsState.flatMap((session) => {
     if (providerIds && !providerIds.includes(session.providerId)) return [];
     const messages =
@@ -384,8 +385,15 @@ export const searchSessionContent = (
                   .join("\n")
               : (message.content ?? ""),
       }))
-      .filter(({ text }) => text.toLowerCase().includes(needle));
-    if (matched.length === 0) return [];
+      .filter(({ text }) =>
+        terms.some((term) => text.toLowerCase().includes(term)),
+      );
+    if (
+      !terms.every((term) =>
+        matched.some(({ text }) => text.toLowerCase().includes(term)),
+      )
+    )
+      return [];
     return [
       {
         providerId: session.providerId,
@@ -394,9 +402,10 @@ export const searchSessionContent = (
           const source = text.trim();
           return {
             messageIndex: index,
-            ...createHighlightedSnippet(source, [
-              ...findTextMatches(source, query),
-            ]),
+            ...createHighlightedSnippet(
+              source,
+              terms.flatMap((term) => [...findTextMatches(source, term)]),
+            ),
           };
         }),
         matchCount: matched.length,

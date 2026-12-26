@@ -394,6 +394,82 @@ describe("SessionManagerPage", () => {
     ).toHaveValue("const a");
   });
 
+  it("counts repeated keywords once when opening a body match", async () => {
+    setSessionFixtures(
+      [
+        {
+          providerId: "codex",
+          sessionId: "a",
+          title: "Found",
+          sourcePath: "/a",
+        },
+      ],
+      { "codex:/a": [{ role: "user", content: "SQLite" }] },
+    );
+    renderPage("codex");
+    await screen.findByText("Found");
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索会话" }), {
+      target: { value: "SQLITE   sqlite" },
+    });
+    await screen.findByText(/^正文：/);
+    openRow("Found");
+    expect(await screen.findByText("1 / 1")).toBeInTheDocument();
+  });
+
+  it("requires all terms in the body and follows the clicked term across turns", async () => {
+    setSessionFixtures(
+      [
+        {
+          providerId: "codex",
+          sessionId: "a",
+          title: "Found",
+          sourcePath: "/a",
+        },
+        {
+          providerId: "codex",
+          sessionId: "b",
+          title: "SQLite 路由 报错",
+          sourcePath: "/b",
+        },
+      ],
+      {
+        "codex:/a": [
+          { role: "user", content: "怎么配置路由", turnId: "1" },
+          { role: "assistant", content: "请检查配置", turnId: "1" },
+          { role: "user", content: "还有问题", turnId: "2" },
+          { role: "assistant", content: "报错来自 SQLite", turnId: "2" },
+        ],
+        "codex:/b": [
+          { role: "user", content: "路由报错" },
+          { role: "tool", content: "SQLite" },
+        ],
+      },
+    );
+    renderPage("codex");
+    await screen.findByText("Found");
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索会话" }), {
+      target: { value: "SQLITE  报错 路由 sqlite" },
+    });
+    const extras = await screen.findByRole("list", { name: "更多正文命中" });
+    expect(
+      within(sessionList()).queryByRole("button", { name: "SQLite 路由 报错" }),
+    ).toBeNull();
+    expect(
+      Array.from(sessionList().querySelectorAll("mark"), (m) => m.textContent),
+    ).toEqual(["路由", "报错", "SQLite"]);
+    fireEvent.click(within(extras).getByRole("button"));
+    expect(await screen.findByText("2 / 3")).toBeInTheDocument();
+    const reader = screen.getByRole("region", { name: "对话内容" });
+    expect(
+      Array.from(reader.querySelectorAll("mark"), (m) => m.textContent),
+    ).toEqual(["路由", "报错", "SQLite"]);
+    fireEvent.change(screen.getByRole("textbox", { name: "查找内容" }), {
+      target: { value: "来自 SQLite" },
+    });
+    expect(await screen.findByText("1 / 1")).toBeInTheDocument();
+    expect(reader.querySelector("mark")).toHaveTextContent("来自 SQLite");
+  });
+
   it("jumps to the message behind the content hit, not the first match", async () => {
     const searchSpy = setupZetaSession();
     renderPage("codex");

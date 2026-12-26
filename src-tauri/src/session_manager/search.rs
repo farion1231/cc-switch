@@ -37,7 +37,7 @@ const ROW_SHIFT: u32 = 24;
 const MAX_MESSAGES_PER_SOURCE: usize = 1 << ROW_SHIFT;
 /// 单条消息收录的最大字符数
 const MAX_ROW_CHARS: usize = 20_000;
-/// 一次查询最多取的命中行数（按会话聚合前）
+/// 单词查询最多取的命中行数（多词查询在会话取交集后再截断）
 const MAX_HIT_ROWS: i64 = 20_000;
 /// 一次查询最多返回的会话数
 pub const DEFAULT_LIMIT: usize = 200;
@@ -159,10 +159,9 @@ fn truncate_chars(text: &str, max: usize) -> String {
 
 /// 取命中词附近的一段原文，并保留完整正文匹配产生的 UTF-16 高亮范围。
 /// 裁剪上下文或压缩空白后重新查找会改变结果（例如词尾 Σ 的大小写规则）。
-fn make_highlighted_snippet(text: &str, query: &str) -> (String, Vec<ContentHighlight>) {
+fn make_highlighted_snippet(text: &str, terms: &[&str]) -> (String, Vec<ContentHighlight>) {
     let hay: Vec<char> = text.chars().collect();
     let normalized = text.to_lowercase();
-    let needle = query.to_lowercase();
     // 小写展开（如 İ → i + combining dot）会改变下标。按展开字符数映射回原文；
     // 默认 Unicode 小写唯一的上下文规则 Final_Sigma 不改变字符数。
     let original_positions: Vec<usize> = hay
@@ -172,16 +171,18 @@ fn make_highlighted_snippet(text: &str, query: &str) -> (String, Vec<ContentHigh
         .collect();
     let mut matched = vec![false; hay.len()];
     let mut first = None;
-    if !needle.is_empty() {
+    for &needle in terms {
         let needle_chars = needle.chars().count();
         let mut previous_byte = 0;
         let mut normalized_at = 0;
-        for (byte, _) in normalized.match_indices(&needle) {
+        for (byte, _) in normalized.match_indices(needle) {
             normalized_at += normalized[previous_byte..byte].chars().count();
             previous_byte = byte;
             let start = original_positions[normalized_at];
             let end = original_positions[normalized_at + needle_chars - 1] + 1;
-            first.get_or_insert((start, end));
+            if first.is_none_or(|(at, _)| start < at) {
+                first = Some((start, end));
+            }
             matched[start..end].fill(true);
         }
     }
@@ -242,10 +243,10 @@ fn make_highlighted_snippet(text: &str, query: &str) -> (String, Vec<ContentHigh
 
 #[cfg(test)]
 fn make_snippet(text: &str, query: &str) -> String {
-    make_highlighted_snippet(text, query).0
+    make_highlighted_snippet(text, &[&query.to_lowercase()]).0
 }
 
-/// FTS5 短语查询：整段查询按子串匹配
+/// 每个词作为独立的 FTS5 字面短语，保留标点和引号。
 fn match_expression(query: &str) -> String {
     format!("\"{}\"", query.replace('"', "\"\""))
 }
@@ -282,6 +283,31 @@ fn short_query(query: &str) -> String {
     match chars.next() {
         Some(b) => format!("b{a:x}z{:x}", b as u32),
         None => format!("u{a:x}"),
+    }
+}
+
+#[derive(Default)]
+struct SourceMatches {
+    terms_seen: usize,
+    rows: HashSet<i64>,
+    top: Vec<i64>,
+}
+
+impl SourceMatches {
+    fn record(&mut self, term: usize, rowid: i64) {
+        let first_for_term = self.terms_seen == term;
+        self.terms_seen = term + 1;
+        if !self.rows.insert(rowid) {
+            return;
+        }
+        // Give each term a chance to appear before filling the excerpt budget
+        // with more hits for the first term.
+        if first_for_term && term < MAX_SNIPPETS_PER_SESSION {
+            self.top.insert(term.min(self.top.len()), rowid);
+            self.top.truncate(MAX_SNIPPETS_PER_SESSION);
+        } else if self.top.len() < MAX_SNIPPETS_PER_SESSION {
+            self.top.push(rowid);
+        }
     }
 }
 
@@ -508,67 +534,78 @@ impl SessionIndex {
         // same WAL snapshot while replace_source commits on the writer.
         let snapshot = self.conn.unchecked_transaction()?;
         let normalized = query.to_lowercase();
-        let short = normalized.chars().count() < MIN_MATCH_CHARS;
-        let table = if short {
-            "message_short"
-        } else {
-            "message_text"
-        };
-        let expression = if short {
-            short_query(&normalized)
-        } else {
-            match_expression(&normalized)
-        };
-        let mut arguments: Vec<rusqlite::types::Value> =
-            vec![expression.into(), MAX_HIT_ROWS.into()];
+        let mut terms: Vec<_> = normalized.split_whitespace().collect();
+        // Longer terms first to narrow the candidates early. A stable order also
+        // makes the same sessions survive the result limit for any permutation.
+        terms.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
+        terms.dedup();
+
         let filter = if let Some(providers) = providers {
-            arguments.extend(providers.iter().cloned().map(Into::into));
             format!(
                 "AND s.provider_id IN ({})",
-                (3..3 + providers.len())
-                    .map(|i| format!("?{i}"))
-                    .collect::<Vec<_>>()
-                    .join(",")
+                vec!["?"; providers.len()].join(",")
             )
         } else {
             String::new()
         };
-        let ordering = if short { "m.rowid DESC" } else { "m.rank" };
-        let sql = format!(
-            "SELECT m.rowid FROM {table} m JOIN indexed_sources s ON s.id = (m.rowid >> {ROW_SHIFT})
-             WHERE {table} MATCH ?1 {filter} ORDER BY {ordering} LIMIT ?2"
-        );
-        let rowids = {
-            let mut stmt = snapshot.prepare(&sql)?;
-            let rows = stmt.query_map(params_from_iter(arguments.iter()), |row| {
-                row.get::<_, i64>(0)
-            })?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        if rowids.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        // 按会话聚合：保留最先出现（最相关）的几行，累计命中条数
-        let mut order: Vec<i64> = Vec::new();
-        let mut best: HashMap<i64, (Vec<i64>, usize)> = HashMap::new();
-        for rowid in rowids {
+        let mut order = Vec::new();
+        let mut best: HashMap<i64, SourceMatches> = HashMap::new();
+        for (index, term) in terms.iter().enumerate() {
             task.check()?;
-            let source_id = rowid >> ROW_SHIFT;
-            let (top, count) = best.entry(source_id).or_insert_with(|| {
-                order.push(source_id);
-                (Vec::new(), 0)
-            });
-            *count += 1;
-            if top.len() < MAX_SNIPPETS_PER_SESSION {
-                top.push(rowid);
+            let short = term.chars().count() < MIN_MATCH_CHARS;
+            let (table, expression) = if short {
+                ("message_short", short_query(term))
+            } else {
+                ("message_text", match_expression(term))
+            };
+            // A common term can exceed the single-term budget before we reach
+            // the only session containing all terms. Stream row IDs in that case.
+            let ordering = if terms.len() > 1 {
+                "ORDER BY m.rowid DESC"
+            } else if short {
+                "ORDER BY m.rowid DESC LIMIT ?"
+            } else {
+                "ORDER BY m.rank LIMIT ?"
+            };
+            let mut arguments: Vec<rusqlite::types::Value> = vec![expression.into()];
+            if let Some(providers) = providers {
+                arguments.extend(providers.iter().cloned().map(Into::into));
+            }
+            if terms.len() == 1 {
+                arguments.push(MAX_HIT_ROWS.into());
+            }
+            let sql = format!(
+                "SELECT m.rowid FROM {table} m JOIN indexed_sources s ON s.id = (m.rowid >> {ROW_SHIFT})
+                 WHERE {table} MATCH ? {filter} {ordering}"
+            );
+            let mut stmt = snapshot.prepare(&sql)?;
+            let mut rows = stmt.query(params_from_iter(arguments.iter()))?;
+            while let Some(row) = rows.next()? {
+                task.check()?;
+                let rowid: i64 = row.get(0)?;
+                let source_id = rowid >> ROW_SHIFT;
+                let source = if index == 0 {
+                    best.entry(source_id).or_insert_with(|| {
+                        order.push(source_id);
+                        SourceMatches::default()
+                    })
+                } else if let Some(source) = best.get_mut(&source_id) {
+                    source
+                } else {
+                    continue;
+                };
+                source.record(index, rowid);
+            }
+            best.retain(|_, source| source.terms_seen > index);
+            if best.is_empty() {
+                return Ok(Vec::new());
             }
         }
-
+        order.retain(|id| best.contains_key(id));
         order.truncate(limit);
         let selected: Vec<i64> = order
             .iter()
-            .flat_map(|id| best[id].0.iter().copied())
+            .flat_map(|id| best[id].top.iter().copied())
             .collect();
         let mut snippets_by_row = HashMap::with_capacity(selected.len());
         let mut sources = HashMap::with_capacity(order.len());
@@ -592,7 +629,7 @@ impl SessionIndex {
                 // do not retain up to 600 complete 20,000-character messages.
                 let raw: String = row.get(1)?;
                 task.check()?;
-                let (text, highlights) = make_highlighted_snippet(&raw, query);
+                let (text, highlights) = make_highlighted_snippet(&raw, &terms);
                 snippets_by_row.insert(
                     rowid,
                     ContentSnippet {
@@ -610,11 +647,12 @@ impl SessionIndex {
         }
         let mut hits = Vec::new();
         for source_id in order {
-            let (top, match_count) = &best[&source_id];
+            let source = &best[&source_id];
             let (provider_id, source_path) = sources
                 .get(&source_id)
                 .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-            let snippets = top
+            let snippets = source
+                .top
                 .iter()
                 .map(|rowid| {
                     snippets_by_row
@@ -626,7 +664,7 @@ impl SessionIndex {
                 provider_id: provider_id.clone(),
                 source_path: source_path.clone(),
                 snippets,
-                match_count: *match_count,
+                match_count: source.rows.len(),
             });
         }
         Ok(hits)
@@ -1705,7 +1743,7 @@ mod tests {
     #[test]
     fn unicode_snippet_highlights_preserve_full_source_case_context() {
         let text = format!("A{}Σ", "\u{301}".repeat(100));
-        let (snippet, highlights) = make_highlighted_snippet(&text, "ς");
+        let (snippet, highlights) = make_highlighted_snippet(&text, &["ς"]);
         assert!(!snippet.to_lowercase().contains('ς'));
         assert_eq!(highlights, vec![ContentHighlight { start: 31, end: 32 }]);
         assert_eq!(
@@ -1717,7 +1755,7 @@ mod tests {
     #[test]
     fn unicode_snippet_highlights_survive_whitespace_and_emoji() {
         let (snippet, highlights) =
-            make_highlighted_snippet("😀 İ\n\t  X and İ\n\t  X", "i\u{307}\n\t  x");
+            make_highlighted_snippet("😀 İ\n\t  X and İ\n\t  X", &["i\u{307}\n\t  x"]);
         assert_eq!(snippet, "😀 İ X and İ X");
         assert_eq!(
             highlights,
@@ -1730,7 +1768,7 @@ mod tests {
 
     #[test]
     fn unicode_snippet_ranges_keep_supplementary_and_overlapping_expansions_intact() {
-        let (snippet, highlights) = make_highlighted_snippet("😀𐐀 x𐐨", "𐐨");
+        let (snippet, highlights) = make_highlighted_snippet("😀𐐀 x𐐨", &["𐐨"]);
         assert_eq!(snippet, "😀𐐀 x𐐨");
         assert_eq!(
             highlights,
@@ -1739,7 +1777,7 @@ mod tests {
                 ContentHighlight { start: 6, end: 8 }
             ]
         );
-        let (snippet, highlights) = make_highlighted_snippet("İİİ", "\u{307}i");
+        let (snippet, highlights) = make_highlighted_snippet("İİİ", &["\u{307}i"]);
         assert_eq!(snippet, "İİİ");
         assert_eq!(highlights, vec![ContentHighlight { start: 0, end: 3 }]);
     }
@@ -1873,6 +1911,55 @@ mod tests {
     }
 
     #[test]
+    fn every_term_must_match_the_same_source_in_any_message_or_order() {
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        for (provider, path, messages) in [
+            (
+                "codex",
+                "/a",
+                vec!["😀 SQLite 报错", "unrelated", "路由设置"],
+            ),
+            ("codex", "/b", vec!["路由配置报错，检查 sqlite"]),
+            ("codex", "/c", vec!["sqlite 路由"]),
+            ("claude", "/c", vec!["报错"]),
+        ] {
+            index
+                .replace_source(provider, path, fp(1), &rows(&messages))
+                .unwrap();
+        }
+
+        let hits = index
+            .search("  路由   报错\tSQLITE sqlite  ", None, 10)
+            .unwrap();
+        assert_eq!(hits, index.search("Sqlite 报错 路由", None, 10).unwrap());
+        assert_eq!(hits.len(), 2);
+        let a = hits.iter().find(|hit| hit.source_path == "/a").unwrap();
+        assert_eq!(a.match_count, 2);
+        assert_eq!(a.snippets.len(), 2);
+        let reply = a.snippets.iter().find(|s| s.message_index == 0).unwrap();
+        assert_eq!(
+            reply.highlights,
+            vec![
+                ContentHighlight { start: 3, end: 9 },
+                ContentHighlight { start: 10, end: 12 },
+            ]
+        );
+        let b = hits.iter().find(|hit| hit.source_path == "/b").unwrap();
+        assert_eq!(b.match_count, 1);
+        assert_eq!(b.snippets[0].highlights.len(), 3);
+        assert_eq!(index.search("报错 路由", None, 10).unwrap().len(), 2);
+        assert!(index
+            .search("路由 报错 SQLite 缺失", None, 10)
+            .unwrap()
+            .is_empty());
+        let only_claude = HashSet::from(["claude".to_string()]);
+        assert!(index
+            .search("报错 路由", Some(&only_claude), 10)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
     fn search_caps_snippets_per_session_but_counts_every_match() {
         let mut index = SessionIndex::open_in_memory().unwrap();
         let texts: Vec<String> = (0..5).map(|i| format!("deploy step {i}")).collect();
@@ -1904,6 +1991,13 @@ mod tests {
         index
             .replace_source("claude", "/claude.jsonl", fp(1), &noise)
             .unwrap();
+
+        // The common short term has more hits than the single-term row budget.
+        for query in ["xy target", "target XY"] {
+            let hits = index.search(query, None, 1).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].source_path, "/codex.jsonl");
+        }
 
         let only_codex: HashSet<String> = ["codex".to_string()].into_iter().collect();
         for query in ["needle", "xy", "éc"] {

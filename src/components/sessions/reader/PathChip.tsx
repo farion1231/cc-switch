@@ -7,7 +7,7 @@ import { HoverTip } from "@/components/ui/hover-tip";
 import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
-import { highlightText } from "../utils";
+import { highlightText, type SessionQuery } from "../utils";
 
 const MAX_DISPLAY_LENGTH = 48;
 
@@ -58,7 +58,7 @@ export interface PathChipProps {
   projectDir?: string;
   /** 自定义显示内容；不传时显示缩短后的路径 */
   label?: ReactNode;
-  searchQuery?: string;
+  searchQuery?: SessionQuery;
   className?: string;
 }
 

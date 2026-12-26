@@ -2,7 +2,7 @@ import { memo, useMemo } from "react";
 import { ChevronRight } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { highlightText } from "../utils";
+import { highlightText, type SessionQuery } from "../utils";
 import type { AgentReaderStyle } from "./agentStyles";
 import { useReaderContext } from "./context";
 import { useReaderT } from "./i18n";
@@ -32,7 +32,7 @@ const TitleText = ({
 }: {
   title: StepTitle;
   style: AgentReaderStyle;
-  query?: string;
+  query?: SessionQuery;
 }) => {
   const target = query ? highlightText(title.target, query) : title.target;
   const targetClass = cn("text-fg-1", style.monoTitles ? "" : "font-mono");

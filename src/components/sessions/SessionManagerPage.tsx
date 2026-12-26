@@ -320,9 +320,13 @@ export function SessionManagerPage({
     (key: string) => trimmedQuery !== "" || expanded.has(key),
     [trimmedQuery, expanded],
   );
-  // 元数据命中（前端子串扫描）+ 正文命中（后端索引），按会话去重
+  // With multiple terms the body must contain all of them, even if the
+  // title alone matches. Keep the metadata fallback on index failure.
+  const requireBody = contentSearchEnabled && /\s/.test(trimmedQuery);
+  const bodyPending = requireBody && isSearchingContent && !contentHits.size;
   const matches = useMemo(() => {
-    const metaMatches = searchSessions(query);
+    const metaMatches =
+      requireBody && !contentSearchError ? [] : searchSessions(query);
     if (contentHits.size === 0) return sortSessionsByTime(metaMatches);
     const seen = new Set(metaMatches.map(getSessionKey));
     const contentOnly = archiveScopedSessions.filter(
@@ -334,6 +338,8 @@ export function SessionManagerPage({
     return sortSessionsByTime([...metaMatches, ...contentOnly]);
   }, [
     searchSessions,
+    requireBody,
+    contentSearchError,
     query,
     contentHits,
     archiveScopedSessions,
@@ -1652,7 +1658,7 @@ export function SessionManagerPage({
               />
               {loadingSessionsLabel}
             </div>
-          ) : matches.length === 0 ? (
+          ) : bodyPending ? null : matches.length === 0 ? (
             renderEmpty()
           ) : (
             <>
