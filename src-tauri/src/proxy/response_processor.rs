@@ -125,6 +125,11 @@ pub(crate) async fn read_decoded_body(
             Err(DecompressError::TooLarge { .. }) => {
                 return Err(ProxyError::ResponseBodyTooLarge(MAX_RESPONSE_BODY_BYTES));
             }
+            Err(DecompressError::TooManyCodings { count, max }) => {
+                log::warn!(
+                    "[{tag}] 上游响应 content-encoding 堆叠层数过多 ({count} > {max})，使用原始数据"
+                );
+            }
             Err(DecompressError::Io(e)) => {
                 log::warn!("[{tag}] 解压失败 ({encoding}): {e}，使用原始数据");
             }
@@ -2187,6 +2192,24 @@ mod tests {
         assert!(formatted.contains("cf-ray=abc123-SJC"), "{formatted}");
         assert!(!formatted.contains("super-secret"), "{formatted}");
         assert!(!formatted.contains("cookie-secret"), "{formatted}");
+    }
+
+    #[tokio::test]
+    async fn read_decoded_body_preserves_bytes_and_headers_over_the_layer_limit() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "content-encoding",
+            "gzip, gzip, gzip, gzip".parse().unwrap(),
+        );
+        headers.insert("content-length", "6".parse().unwrap());
+        let bytes = Bytes::from_static(b"opaque");
+        let response =
+            ProxyResponse::buffered(http::StatusCode::OK, headers.clone(), bytes.clone());
+        let (actual_headers, _, actual_bytes) = read_decoded_body(response, "test", Duration::ZERO)
+            .await
+            .unwrap();
+        assert_eq!(actual_headers, headers);
+        assert_eq!(actual_bytes, bytes);
     }
 
     #[tokio::test]

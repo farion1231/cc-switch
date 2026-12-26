@@ -7,6 +7,9 @@
 use axum::http::header::HeaderMap;
 use std::io::Read;
 
+/// Content-Encoding 最大允许堆叠层数（防止多层嵌套编码放大 CPU/内存开销）
+const MAX_CONTENT_ENCODING_LAYERS: usize = 3;
+
 /// 把 content-encoding 值拆成有序 coding 列表（去掉 identity 与空值）。
 ///
 /// HTTP 允许堆叠编码（如 `gzip, zstd`），各 coding 以逗号分隔；亦允许重复
@@ -35,6 +38,8 @@ pub(crate) enum DecompressError {
     Io(std::io::Error),
     /// 解压输出超过 `limit` 字节即中止；此时真实输出大小未知，只会大于 limit。
     TooLarge { limit: usize },
+    /// 堆叠的 content-encoding 层数超过上限。
+    TooManyCodings { count: usize, max: usize },
 }
 
 impl std::fmt::Display for DecompressError {
@@ -42,6 +47,9 @@ impl std::fmt::Display for DecompressError {
         match self {
             Self::Io(e) => write!(f, "{e}"),
             Self::TooLarge { limit } => write!(f, "解压输出超过上限 {limit} 字节"),
+            Self::TooManyCodings { count, max } => {
+                write!(f, "content-encoding 堆叠层数过多 ({count} > {max})")
+            }
         }
     }
 }
@@ -61,6 +69,10 @@ impl From<DecompressError> for std::io::Error {
             DecompressError::TooLarge { limit } => {
                 std::io::Error::other(format!("decompressed body exceeds {limit} bytes"))
             }
+            DecompressError::TooManyCodings { count, max } => std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("too many content-encoding layers ({count} > {max})"),
+            ),
         }
     }
 }
@@ -139,6 +151,12 @@ pub(crate) fn decompress_body_with_limit(
     if codings.is_empty() {
         return Ok(None);
     }
+    if codings.len() > MAX_CONTENT_ENCODING_LAYERS {
+        return Err(DecompressError::TooManyCodings {
+            count: codings.len(),
+            max: MAX_CONTENT_ENCODING_LAYERS,
+        });
+    }
     // 任一 coding 不支持就整体放弃解压、保头透传，避免半解码的脏数据。
     if !codings.iter().all(|c| is_single_supported(c)) {
         log::warn!("不支持的 content-encoding: {content_encoding}，跳过解压");
@@ -168,7 +186,7 @@ pub(crate) fn decompress_body(
     decompress_body_with_limit(content_encoding, body, usize::MAX).map_err(Into::into)
 }
 
-/// 该 content-encoding（含堆叠，如 `gzip, zstd`）是否全部可被解压。
+/// 仅判断各编码的类型是否受支持。层数限制由解码器统一执行并返回具体错误。
 ///
 /// 请求侧用它做闸门：无法解压的压缩体不能透传给 JSON 解析，需直接拒绝。
 pub(crate) fn is_supported_content_encoding(content_encoding: &str) -> bool {
@@ -281,6 +299,22 @@ mod tests {
         let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         std::io::Write::write_all(&mut encoder, payload).unwrap();
         encoder.finish().unwrap()
+    }
+
+    #[test]
+    fn coding_budget_counts_only_non_identity_layers_before_decoding() {
+        let payload = br#"{"ok":true}"#;
+        let compressed = gzip_compress(&gzip_compress(&gzip_compress(payload)));
+        let actual = decompress_body_with_limit("gzip, identity, gzip, , gzip", &compressed, 1024)
+            .unwrap()
+            .unwrap();
+        assert_eq!(actual, payload);
+
+        // Layer count must win even if no bytes can be decoded.
+        assert!(matches!(
+            decompress_body_with_limit("gzip, gzip, gzip, gzip", b"invalid", 1024),
+            Err(DecompressError::TooManyCodings { count: 4, max: 3 })
+        ));
     }
 
     #[test]
