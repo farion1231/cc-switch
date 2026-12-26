@@ -13,6 +13,8 @@ mod request_compression;
 mod response_check;
 mod send;
 
+use request_compression::request_compression_for;
+
 use super::hyper_client::{ProxyResponse, MAX_RESPONSE_BODY_BYTES};
 use super::{
     body_filter::filter_private_params_with_whitelist,
@@ -2745,7 +2747,8 @@ impl RequestForwarder {
         );
 
         let mut response = self
-            .send_upstream(
+            .send_upstream_with_compression(
+                request_compression_for(provider, method, &url),
                 &url,
                 &target_for_log,
                 method,
@@ -2797,7 +2800,8 @@ impl RequestForwarder {
                     ))
                 })?;
                 response = self
-                    .send_upstream(
+                    .send_upstream_with_compression(
+                        request_compression_for(provider, method, &url),
                         &url,
                         &target_for_log,
                         method,

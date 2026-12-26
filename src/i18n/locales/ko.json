@@ -2087,6 +2087,9 @@
     "empty": "엔드포인트 없음"
   },
   "codexConfig": {
+    "requestCompression": "업스트림 요청 압축",
+    "requestCompressionOff": "끄기",
+    "requestCompressionHelp": "업스트림으로 보내는 JSON 요청 본문만 압축합니다. 공급자가 선택한 Content-Encoding을 지원하는지 확인하세요. 기본값은 끄기입니다.",
     "authJson": "auth.json (JSON)",
     "authJsonPlaceholder": "{\n  \"OPENAI_API_KEY\": \"sk-your-api-key-here\"\n}",
     "authJsonHint": "Codex auth.json 설정 내용",

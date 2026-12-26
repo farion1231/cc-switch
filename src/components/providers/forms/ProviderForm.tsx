@@ -48,6 +48,7 @@ import type {
   CodexChatReasoning,
   PromptCacheRoutingMode,
   ClaudeApiKeyField,
+  RequestCompression,
 } from "@/types";
 import {
   providerPresets,
@@ -598,6 +599,7 @@ function ProviderFormFull({
     setUpstreamStreamMode(
       toUpstreamStreamModeChoice(initialData?.meta?.upstreamStreamMode),
     );
+    setRequestCompression(initialData?.meta?.requestCompression ?? "off");
     setClaudeStackRows(initialClaudeStackRows(initialData?.meta?.stackModels));
   }, [appId, initialData, supportsFullUrl]);
 
@@ -899,6 +901,10 @@ function ProviderFormFull({
     appId,
     appId === "claude" || appId === "codex",
   );
+  const [requestCompression, setRequestCompression] =
+    useState<RequestCompression>(
+      () => initialData?.meta?.requestCompression ?? "off",
+    );
   // 应用实际在直连时，非原生上游格式发不出请求：正在直连用的这张卡一保存就坏，别的卡切不过去。
   // 按实际模式判断，不看从哪一格打开。
   const directModeFormatNotice: DirectModeFormatNotice | undefined =
@@ -2397,6 +2403,12 @@ function ProviderFormFull({
       upstreamStreamMode: shouldApplyLocalProxyRequestOverrides
         ? upstreamStreamModeMeta(upstreamStreamMode)
         : undefined,
+      requestCompression:
+        appId === "codex" &&
+        category !== "official" &&
+        requestCompression !== "off"
+          ? requestCompression
+          : undefined,
       apiFormat:
         appId === "claude" && category !== "official"
           ? isXaiOauthProvider
@@ -3094,6 +3106,12 @@ function ProviderFormFull({
                 onUpstreamStreamModeChange={
                   shouldApplyLocalProxyRequestOverrides
                     ? setUpstreamStreamMode
+                    : undefined
+                }
+                requestCompression={requestCompression}
+                onRequestCompressionChange={
+                  shouldApplyLocalProxyRequestOverrides
+                    ? setRequestCompression
                     : undefined
                 }
                 variant={useStackLayout ? "stack" : "classic"}

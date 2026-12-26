@@ -751,6 +751,11 @@ pub struct ProviderMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub local_proxy_request_overrides: Option<LocalProxyRequestOverrides>,
+    /// Encoding for JSON request bodies sent by the local proxy. Missing uses
+    /// the built-in provider policy. Third-party providers must opt in because
+    /// request-side content-encoding support varies.
+    #[serde(rename = "requestCompression", skip_serializing_if = "Option::is_none")]
+    pub request_compression: Option<String>,
     /// 本地路由发给上游时用不用流式（#10139、#8884）。缺省 = 跟随客户端；
     /// "stream" 一律流式、"nonStream" 一律非流式，返回时由代理还原成客户端要的形态
     /// （见 `proxy::upstream_stream_mode`）。其余值按缺省处理，留给同步往返。
@@ -1541,6 +1546,22 @@ mod tests {
         let overrides = decoded.local_proxy_request_overrides.unwrap();
         assert_eq!(overrides.headers.get("X-Test"), Some(&"yes".to_string()));
         assert_eq!(overrides.body.unwrap()["temperature"], 0.2);
+    }
+
+    #[test]
+    fn provider_meta_roundtrips_request_compression() {
+        let meta = ProviderMeta {
+            request_compression: Some("gzip".to_string()),
+            ..ProviderMeta::default()
+        };
+
+        let value = serde_json::to_value(&meta).expect("serialize ProviderMeta");
+        assert_eq!(value["requestCompression"], "gzip");
+        assert!(value.get("request_compression").is_none());
+
+        let decoded: ProviderMeta =
+            serde_json::from_value(value).expect("deserialize ProviderMeta");
+        assert_eq!(decoded.request_compression.as_deref(), Some("gzip"));
     }
 
     #[test]

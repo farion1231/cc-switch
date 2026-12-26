@@ -1,3 +1,4 @@
+use super::request_compression::RequestCompression;
 use super::*;
 use crate::database::Database;
 use crate::provider::LocalProxyRequestOverrides;
@@ -512,7 +513,8 @@ async fn streaming_header_wait_uses_first_byte_timeout_on_hyper_path() {
     let started = std::time::Instant::now();
     let error = tokio::time::timeout(
         Duration::from_secs(12),
-        forwarder.send_upstream(
+        forwarder.send_upstream_with_compression(
+            RequestCompression::Off,
             &format!("http://{addr}/v1/messages"),
             "stalled upstream",
             &http::Method::POST,
@@ -6564,6 +6566,7 @@ mod stale_system_proxy_refusal {
 /// Unix 上连接它会落到本机，所以整个模块只在 Unix 上编译。
 #[cfg(unix)]
 mod system_proxy_quit {
+    use super::super::request_compression::RequestCompression;
     use super::super::RequestForwarder;
     use super::test_forwarder;
     use crate::proxy::error::ProxyError;
@@ -6584,7 +6587,8 @@ mod system_proxy_quit {
         streaming: bool,
     ) -> Result<ProxyResponse, ProxyError> {
         forwarder
-            .send_upstream(
+            .send_upstream_with_compression(
+                RequestCompression::Off,
                 url,
                 "upstream",
                 &http::Method::POST,
@@ -6698,10 +6702,13 @@ mod system_proxy_quit {
     }
 }
 
-/// 发往 ChatGPT 官方上游的请求体 zstd 压缩与原文重发。
+/// 发往上游的请求体压缩与原文重发。
 mod request_compression {
-    use super::super::request_compression::{accepts_zstd_request, is_compression_rejection};
+    use super::super::request_compression::{
+        accepts_zstd_request, is_compression_rejection, request_compression_for, RequestCompression,
+    };
     use super::*;
+    use crate::provider::{Provider, ProviderMeta};
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
@@ -6777,12 +6784,20 @@ mod request_compression {
         forwarder: &RequestForwarder,
         upstream: &Upstream,
         compress: bool,
-        headers: HeaderMap,
+        mut headers: HeaderMap,
         body: Vec<u8>,
     ) -> ProxyResponse {
+        headers.insert(
+            http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
         forwarder
-            .send_maybe_compressed(
-                compress,
+            .send_maybe_compressed_with_encoding(
+                if compress {
+                    RequestCompression::Zstd
+                } else {
+                    RequestCompression::Off
+                },
                 &upstream.url,
                 "upstream",
                 &http::Method::POST,
@@ -6837,6 +6852,52 @@ mod request_compression {
     }
 
     #[test]
+    fn compression_policy_is_provider_opt_in_with_official_compatibility() {
+        let mut provider = Provider::with_id(
+            "third-party".to_string(),
+            "Third party".to_string(),
+            json!({}),
+            None,
+        );
+        let post = http::Method::POST;
+        let get = http::Method::GET;
+        let third_party_url = "https://gateway.example/v1/responses";
+        let official_url = "https://chatgpt.com/backend-api/codex/responses";
+
+        assert_eq!(
+            request_compression_for(&provider, &post, third_party_url),
+            RequestCompression::Off
+        );
+        assert_eq!(
+            request_compression_for(&provider, &post, official_url),
+            RequestCompression::Zstd
+        );
+        assert_eq!(
+            request_compression_for(&provider, &get, official_url),
+            RequestCompression::Off
+        );
+
+        provider.meta = Some(ProviderMeta {
+            request_compression: Some("gzip".to_string()),
+            ..ProviderMeta::default()
+        });
+        assert_eq!(
+            request_compression_for(&provider, &post, third_party_url),
+            RequestCompression::Gzip
+        );
+        provider.meta.as_mut().unwrap().request_compression = Some("zstd".to_string());
+        assert_eq!(
+            request_compression_for(&provider, &post, third_party_url),
+            RequestCompression::Zstd
+        );
+        provider.meta.as_mut().unwrap().request_compression = Some("off".to_string());
+        assert_eq!(
+            request_compression_for(&provider, &post, official_url),
+            RequestCompression::Off
+        );
+    }
+
+    #[test]
     fn compression_rejections_are_told_apart_from_request_errors() {
         for body in [
             json!({ "detail": "Bad Request" }),
@@ -6885,6 +6946,86 @@ mod request_compression {
     }
 
     #[tokio::test]
+    async fn inline_and_small_url_image_json_roundtrip_with_compression() {
+        let upstream = upstream(vec![]).await;
+        let forwarder = forwarder(None);
+        // Synthetic Base64-like content keeps this test self-contained. It
+        // verifies transport preservation, not image decoding or compression
+        // ratios for real image formats.
+        let inline_image_url = format!("data:image/png;base64,{}", "QUJD".repeat(24 * 1024));
+        let inline_body = serde_json::to_vec(&json!({
+            "input": [{
+                "role": "user",
+                "content": [{ "type": "input_image", "image_url": inline_image_url }]
+            }]
+        }))
+        .unwrap();
+        assert!(inline_body.len() >= 64 * 1024);
+        send(&forwarder, &upstream, inline_body.clone()).await;
+
+        let url_body = serde_json::to_vec(&json!({
+            "instructions": "Preserve visual details from this reference image. ".repeat(16),
+            "input": [{
+                "role": "user",
+                "content": [{
+                    "type": "input_image",
+                    "image_url": "https://images.example/reference.png"
+                }]
+            }]
+        }))
+        .unwrap();
+        assert!(url_body.len() < 64 * 1024);
+        send(&forwarder, &upstream, url_body.clone()).await;
+
+        assert_eq!(upstream.encodings(), [zstd(), zstd()]);
+        let seen = upstream.seen.lock().unwrap();
+        let inline_decoded = crate::proxy::content_encoding::decompress_body("zstd", &seen[0].body)
+            .unwrap()
+            .unwrap();
+        assert_eq!(inline_decoded, inline_body);
+        let url_decoded = crate::proxy::content_encoding::decompress_body("zstd", &seen[1].body)
+            .unwrap()
+            .unwrap();
+        assert_eq!(url_decoded, url_body);
+    }
+
+    #[tokio::test]
+    async fn gzip_compressed_body_decodes_to_the_same_bytes() {
+        use std::io::Read;
+
+        let upstream = upstream(vec![]).await;
+        let plain = body(100 * 1024);
+        let forwarder = forwarder(None);
+        let response = forwarder
+            .send_maybe_compressed_with_encoding(
+                RequestCompression::Gzip,
+                &upstream.url,
+                "upstream",
+                &http::Method::POST,
+                HeaderMap::from_iter([(
+                    http::header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/json"),
+                )]),
+                &Extensions::new(),
+                plain.clone(),
+                true,
+                false,
+                None,
+            )
+            .await
+            .expect("send gzip request");
+
+        assert_eq!(response.status(), 200);
+        let seen = upstream.seen.lock().unwrap();
+        assert_eq!(seen[0].encoding.as_deref(), Some("gzip"));
+        let mut decoded = Vec::new();
+        flate2::read::GzDecoder::new(seen[0].body.as_ref())
+            .read_to_end(&mut decoded)
+            .expect("decode gzip body");
+        assert_eq!(decoded, plain);
+    }
+
+    #[tokio::test]
     async fn rejected_compression_is_resent_plain_and_remembered_for_the_session() {
         for (session, rejection) in [
             ("zstd-rejected-400", bad_request()),
@@ -6903,6 +7044,22 @@ mod request_compression {
             send(&forwarder(Some(&other)), &upstream, plain).await;
             assert_eq!(upstream.encodings()[2..], [None, zstd()], "{session}");
         }
+    }
+
+    #[tokio::test]
+    async fn plain_fallback_is_scoped_to_the_upstream_endpoint() {
+        let rejected_upstream = upstream(vec![bad_request()]).await;
+        let other_upstream = upstream(vec![]).await;
+        let forwarder = forwarder(Some("zstd-failover-scope"));
+        let plain = body(100 * 1024);
+
+        send(&forwarder, &rejected_upstream, plain.clone()).await;
+        assert_eq!(rejected_upstream.encodings(), [zstd(), None]);
+
+        // Same client session, different failover target. It should still
+        // receive compressed requests because support is endpoint-specific.
+        send(&forwarder, &other_upstream, plain).await;
+        assert_eq!(other_upstream.encodings(), [zstd()]);
     }
 
     /// 原文也被拒说明问题不在压缩：把原文那次的错误交出去，下一轮照常压。
@@ -6958,7 +7115,8 @@ mod request_compression {
         .await;
         // `send_upstream` 按地址判断：本机上游不在名单里
         forwarder
-            .send_upstream(
+            .send_upstream_with_compression(
+                RequestCompression::Off,
                 &upstream.url,
                 "upstream",
                 &http::Method::POST,

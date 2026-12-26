@@ -2087,6 +2087,9 @@
     "empty": "Keine Endpunkte"
   },
   "codexConfig": {
+    "requestCompression": "Upstream-Anfragekomprimierung",
+    "requestCompressionOff": "Aus",
+    "requestCompressionHelp": "Komprimiert nur JSON-Anfrageinhalte, die an den Anbieter gesendet werden. Prüfe, ob der Anbieter das gewählte Content-Encoding unterstützt. Standardmäßig deaktiviert.",
     "authJson": "auth.json (JSON)",
     "authJsonPlaceholder": "{\n  \"OPENAI_API_KEY\": \"sk-your-api-key-here\"\n}",
     "authJsonHint": "Inhalt der Codex-Konfiguration auth.json",
