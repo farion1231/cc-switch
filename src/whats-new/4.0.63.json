@@ -1,0 +1,89 @@
+{
+  "version": "4.0.63",
+  "items": [
+    {
+      "type": "fix",
+      "zh": "修复经路由使用第三方供应商时，Codex 中途调整推理强度不生效",
+      "zh-TW": "修復經路由使用第三方供應商時，Codex 中途調整推理強度不生效",
+      "en": "Fixed mid-session Codex reasoning effort changes being ignored in routing mode",
+      "ja": "ルーティング経由で、Codex の途中で変えた推論強度が反映されない問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Windows 上应用内更新后，工具变成没安装",
+      "zh-TW": "修復 Windows 上應用程式內更新後，工具變成沒安裝",
+      "en": "Fixed tools appearing as not installed after an in-app update on Windows",
+      "ja": "Windows でアプリ内更新後、ツールが未インストールと表示される問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "修复保存设置时，当前供应商可能变回旧的那家",
+      "zh-TW": "修復儲存設定時，目前供應商可能變回舊的那家",
+      "en": "Fixed saving settings switching the current provider back to the previous one",
+      "ja": "設定を保存すると、現在のプロバイダーが前のものに戻る問題を修正"
+    },
+    {
+      "type": "improve",
+      "zh": "Kimi For Coding 预设支持 1M 上下文，已添加的需手动修改",
+      "zh-TW": "Kimi For Coding 預設支援 1M 上下文，已新增的需手動修改",
+      "en": "Kimi For Coding presets use a 1M context window; edit existing providers yourself",
+      "ja": "Kimi For Coding のプリセットが 1M に対応、追加済みのものは手動で変更"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Codex 退出聚合、改用路由后，旧会话无法继续",
+      "zh-TW": "修復 Codex 退出聚合、改用路由後，舊工作階段無法繼續",
+      "en": "Fixed old Codex sessions getting stuck after moving from aggregation to routing",
+      "ja": "集約からルーティングに変えると Codex の古いセッションが進まない問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Codex 会话换成其他格式的模型后报 400",
+      "zh-TW": "修復 Codex 工作階段換成其他格式的模型後報 400",
+      "en": "Fixed 400 errors when a Codex session moves to a model with another API format",
+      "ja": "Codex のセッションで別の形式のモデルに変えると 400 になる問題を修正"
+    },
+    {
+      "type": "improve",
+      "zh": "Skills 检查更新更快，也可以只更新选中的几个",
+      "zh-TW": "Skills 檢查更新更快，也可以只更新選中的幾個",
+      "en": "Skill update checks are faster, and you can update only the selected ones",
+      "ja": "Skills の更新確認を高速化、選択したものだけの更新にも対応"
+    },
+    {
+      "type": "fix",
+      "zh": "CodeBuddy 国内版和国际版可以互相切换，切换前请先退出它",
+      "zh-TW": "CodeBuddy 國內版和國際版可以互相切換，切換前請先結束它",
+      "en": "CodeBuddy can switch between China and international accounts; quit it first",
+      "ja": "CodeBuddy の国内版と国際版を切り替え可能に（先に終了してください）"
+    },
+    {
+      "type": "improve",
+      "zh": "Codex 官方卡会写明是 Codex 自己的登录过期",
+      "zh-TW": "Codex 官方卡片會寫明是 Codex 自己的登入過期",
+      "en": "Official Codex cards now say when Codex's own login has expired",
+      "ja": "Codex の公式カードで、Codex 自身のログイン期限切れを明示"
+    },
+    {
+      "type": "improve",
+      "zh": "应用页读不了安装目录时显示「检测失败」，不再当成没安装",
+      "zh-TW": "應用頁讀不了安裝目錄時顯示「偵測失敗」，不再當成沒安裝",
+      "en": "The Apps page shows \"Detection failed\" when an install directory can't be read",
+      "ja": "インストール先を読み取れないとき、「検出に失敗しました」と表示"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 MiniMax Code 桌面版的用量显示 unknown",
+      "zh-TW": "修復 MiniMax Code 桌面版的用量顯示 unknown",
+      "en": "Fixed MiniMax Code desktop usage showing an unknown model",
+      "ja": "MiniMax Code デスクトップ版の使用量が unknown と表示される問題を修正"
+    },
+    {
+      "type": "new",
+      "zh": "能看到 Orca 在 Linux、WSL 里的 Antigravity 对话",
+      "zh-TW": "能看到 Orca 在 Linux、WSL 裡的 Antigravity 對話",
+      "en": "Antigravity sessions from Orca on Linux or in WSL are now listed",
+      "ja": "Linux や WSL の Orca で使った Antigravity のセッションも表示"
+    }
+  ]
+}
