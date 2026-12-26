@@ -96,6 +96,11 @@ pub enum CodexOAuthError {
     #[error("Refresh Token 失效或已过期")]
     RefreshTokenInvalid,
 
+    #[error(
+        "该账号的登录已被切换到其他 ChatGPT workspace，请重新登录该账号并选择原来的 workspace"
+    )]
+    WorkspaceSwitched,
+
     #[error("网络错误: {0}")]
     NetworkError(String),
 
@@ -335,6 +340,22 @@ impl From<&CodexAccountData> for GitHubAccount {
 }
 
 impl CodexAccountData {
+    /// Whether a refresh answered for another workspace than the one this record
+    /// was signed in to. Switching workspaces inside Codex also selects the
+    /// workspace the server uses for that login's next refresh, so following the
+    /// response would turn this record into a duplicate of another account.
+    fn refreshed_into_other_workspace(&self, tokens: &OAuthTokenResponse) -> bool {
+        // A missing workspace marks a quarantined pre-v2 record. Ordinary
+        // refresh cannot prove which same-workspace user an old binding
+        // originally represented; only explicit targeted reauth may fill it.
+        let Some(workspace) = self.chatgpt_account_id.as_deref() else {
+            return false;
+        };
+        extract_account_metadata_from_tokens(tokens)
+            .0
+            .is_some_and(|refreshed| refreshed != workspace)
+    }
+
     fn set_persisted_access_token(&mut self, cached: &CachedAccessToken) {
         self.access_token = Some(cached.token.clone());
         self.access_token_expires_at_ms = Some(cached.expires_at_ms);
@@ -366,19 +387,7 @@ impl CodexAccountData {
     }
 
     fn apply_refreshed_tokens(&mut self, tokens: &OAuthTokenResponse) -> bool {
-        let refreshed_account_id = extract_account_metadata_from_tokens(tokens).0;
         let mut changed = false;
-        if let Some(account_id) = refreshed_account_id {
-            // A missing workspace marks a quarantined pre-v2 record. Ordinary
-            // refresh cannot prove which same-workspace user an old binding
-            // originally represented; only explicit targeted reauth may fill it.
-            if self.chatgpt_account_id.is_some()
-                && self.chatgpt_account_id.as_deref() != Some(&account_id)
-            {
-                self.chatgpt_account_id = Some(account_id);
-                changed = true;
-            }
-        }
         if let Some(refresh_token) = tokens
             .refresh_token
             .as_ref()
@@ -925,6 +934,33 @@ impl CodexOAuthManager {
         }))
     }
 
+    /// Fails while Codex is using this very login for another workspace: refreshing
+    /// would only return that workspace and use up the token Codex still needs, and
+    /// writing the login back would pair the old workspace with a refresh token
+    /// that no longer serves it.
+    async fn ensure_login_not_switched_in_codex(
+        &self,
+        account_id: &str,
+    ) -> Result<(), CodexOAuthError> {
+        let accounts = self.accounts.read().await;
+        let account = accounts
+            .get(account_id)
+            .ok_or_else(|| CodexOAuthError::AccountNotFound(account_id.to_string()))?;
+        if account
+            .chatgpt_account_id
+            .as_deref()
+            .is_some_and(|workspace| {
+                crate::codex_config::codex_live_login_uses_other_workspace(
+                    &account.refresh_token,
+                    workspace,
+                )
+            })
+        {
+            return Err(CodexOAuthError::WorkspaceSwitched);
+        }
+        Ok(())
+    }
+
     /// 解析账号的有效缓存 token（含真实获取时间），必要时刷新。
     ///
     /// 返回完整 `CachedAccessToken`，使 token 与其 `obtained_at_ms` 天然配套（写托管
@@ -998,6 +1034,7 @@ impl CodexOAuthManager {
             }
         }
 
+        self.ensure_login_not_switched_in_codex(account_id).await?;
         let mut refresh_token = {
             let accounts = self.accounts.read().await;
             accounts
@@ -1097,6 +1134,9 @@ impl CodexOAuthManager {
                 return Err(CodexOAuthError::TokenFetchFailed(
                     "账号凭据已更新，已丢弃旧刷新响应".to_string(),
                 ));
+            }
+            if account.refreshed_into_other_workspace(&new_tokens) {
+                return Err(CodexOAuthError::WorkspaceSwitched);
             }
             let _ = account.apply_refreshed_tokens(&new_tokens);
             // 刷新使用 openid scope，正常会返回新 id_token；为空则视为缺失，
@@ -1279,6 +1319,7 @@ impl CodexOAuthManager {
         self.ensure_account_ready_for_use(account_id).await?;
         let refresh_lock = self.get_refresh_lock(account_id).await;
         let _refresh_guard = refresh_lock.lock().await;
+        self.ensure_login_not_switched_in_codex(account_id).await?;
 
         // Resolve and read every persistent token field while holding the same
         // account generation lock. Otherwise an adoption between these reads
@@ -1873,6 +1914,18 @@ impl CodexOAuthManager {
             .map(|account| account.refresh_token.clone())
     }
 
+    /// Test accounts share one refresh token; give an account its own when a test
+    /// writes several of them to auth.json.
+    #[cfg(test)]
+    pub(crate) async fn test_set_refresh_token(&self, account_id: &str, refresh_token: &str) {
+        self.accounts
+            .write()
+            .await
+            .get_mut(account_id)
+            .expect("test account present")
+            .refresh_token = refresh_token.to_string();
+    }
+
     #[cfg(test)]
     pub(crate) async fn test_set_token_updated_at_ms(
         &self,
@@ -1929,7 +1982,7 @@ impl CodexOAuthManager {
                 .unwrap_or(existing.account_id.as_str());
             if expected_workspace != chatgpt_account_id {
                 return Err(CodexOAuthError::TokenFetchFailed(format!(
-                    "重新登录的 ChatGPT workspace 与账号 {account_id} 不一致"
+                    "重新登录的 ChatGPT workspace 与账号 {account_id} 不一致；要登录另一个 workspace，请使用「添加账号」"
                 )));
             }
 
@@ -3532,6 +3585,98 @@ pub(crate) mod tests {
         assert!(
             manager.access_tokens.read().await.contains_key("acc-1"),
             "an unresolved conflict must not invalidate a valid access token"
+        );
+    }
+
+    fn workspace_tokens(workspace: &str) -> OAuthTokenResponse {
+        let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"none"}"#);
+        let payload = URL_SAFE_NO_PAD.encode(
+            serde_json::json!({
+                "sub": "same-user",
+                "https://api.openai.com/auth": { "chatgpt_account_id": workspace }
+            })
+            .to_string(),
+        );
+        OAuthTokenResponse {
+            access_token: format!("{header}.{payload}."),
+            refresh_token: Some("rt-rotated".to_string()),
+            id_token: Some(format!("{header}.{payload}.")),
+            expires_in: Some(3600),
+        }
+    }
+
+    #[tokio::test]
+    async fn refresh_never_moves_an_account_to_another_workspace() {
+        let temp = tempfile::tempdir().unwrap();
+        let manager = CodexOAuthManager::new(temp.path().to_path_buf());
+        manager
+            .add_test_account_with_workspace_and_access_token("acc-1", "team-a", "access", None)
+            .await
+            .unwrap();
+        let mut accounts = manager.accounts.write().await;
+        let account = accounts.get_mut("acc-1").unwrap();
+
+        assert!(account.refreshed_into_other_workspace(&workspace_tokens("team-b")));
+        assert!(!account.refreshed_into_other_workspace(&workspace_tokens("team-a")));
+
+        assert!(account.apply_refreshed_tokens(&workspace_tokens("team-a")));
+        assert_eq!(account.refresh_token, "rt-rotated");
+        assert_eq!(account.chatgpt_account_id.as_deref(), Some("team-a"));
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn login_switched_to_another_workspace_in_codex_is_not_refreshed() {
+        let _home = crate::test_support::TestHome::new();
+        let temp = tempfile::tempdir().unwrap();
+        let manager = CodexOAuthManager::new(temp.path().to_path_buf());
+        let id_token = crate::codex_config::test_codex_id_token("same-user");
+        manager
+            .add_test_account_with_workspace_and_access_token(
+                "acc-1",
+                "team-a",
+                "access-a",
+                Some(&id_token),
+            )
+            .await
+            .unwrap();
+        // Codex keeps the refresh token when the user picks another workspace.
+        let live = crate::codex_config::codex_managed_oauth_auth_value(
+            "team-b",
+            "access-b",
+            Some(&id_token),
+            "test-refresh-token",
+            "2026-12-26T00:00:00Z",
+        );
+        let auth_path = crate::codex_config::get_codex_auth_path();
+        crate::config::write_json_file(&auth_path, &live).unwrap();
+
+        // The cached access token still serves team-a, but the login must not be
+        // written back over the workspace picked in Codex.
+        assert_eq!(
+            manager.get_valid_token_for_account("acc-1").await.unwrap(),
+            "access-a"
+        );
+        assert!(matches!(
+            manager.get_valid_token_bundle_for_account("acc-1").await,
+            Err(CodexOAuthError::WorkspaceSwitched)
+        ));
+
+        manager.access_tokens.write().await.clear();
+        assert!(matches!(
+            manager.get_valid_token_for_account("acc-1").await,
+            Err(CodexOAuthError::WorkspaceSwitched)
+        ));
+        assert_eq!(
+            manager
+                .chatgpt_account_id_for_account("acc-1")
+                .await
+                .unwrap(),
+            "team-a"
+        );
+        assert_eq!(
+            crate::config::read_json_file::<serde_json::Value>(&auth_path).unwrap(),
+            live
         );
     }
 

@@ -835,6 +835,27 @@ pub(crate) fn read_codex_live_auth_refresh_for_managed_account(
     }))
 }
 
+/// Whether Codex is signed in with this same refresh token but has since moved to
+/// another workspace: its workspace switch replaces the access token and
+/// `account_id` only.
+pub(crate) fn codex_live_login_uses_other_workspace(refresh_token: &str, workspace: &str) -> bool {
+    let auth_path = get_codex_auth_path();
+    if !auth_path.exists() {
+        return false;
+    }
+    let Ok(auth) = read_json_file::<Value>(&auth_path) else {
+        return false;
+    };
+    let token = |key: &str| {
+        auth.pointer(&format!("/tokens/{key}"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    token("refresh_token") == Some(refresh_token.trim())
+        && token("account_id").is_some_and(|live| live != workspace)
+}
+
 /// Keep Codex CLI's live auth in the same refresh-token generation after the
 /// manager refreshes a managed account.
 ///
