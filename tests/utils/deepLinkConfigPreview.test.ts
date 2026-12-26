@@ -131,6 +131,34 @@ value = "array-table-secret"
     expect(preview?.tomlConfig).toContain('empty = ""');
   });
 
+  it.each([
+    [
+      "toml",
+      '[model_providers.relay]\nexperimental_bearer_token = "secret-config-key"\n[features]\napi_key_model_discovery = true',
+    ],
+    [
+      "json",
+      JSON.stringify({
+        model_providers: {
+          relay: { experimental_bearer_token: "secret-config-key" },
+        },
+        features: { api_key_model_discovery: true },
+      }),
+    ],
+  ])(
+    "previews direct Codex %s with secrets masked",
+    (configFormat, content) => {
+      const preview = parseDeepLinkConfigPreview({
+        app: "codex",
+        configFormat,
+        config: encodeBase64(content),
+      });
+      expect(preview?.tomlConfig).toContain("api_key_model_discovery = true");
+      expect(preview?.tomlConfig).toContain("secr************");
+      expect(preview?.tomlConfig).not.toContain("secret-config-key");
+    },
+  );
+
   it("also masks secrets in Codex TOML previews", () => {
     const preview = parseDeepLinkConfigPreview({
       app: "codex",

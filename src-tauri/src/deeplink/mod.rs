@@ -145,6 +145,9 @@ pub struct DeepLinkImportRequest {
     /// 按应用换算成各自的字段（见 `provider::ApiFormat`）。没写时用各应用的默认格式。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub api_format: Option<String>,
+    /// 确认框用的启用请求。只从内嵌的 Codex 配置解析，导入时重新计算，不接受链接或 IPC 赋值。
+    #[serde(skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
+    pub codex_api_key_model_discovery: bool,
 
     // ============ Prompt-specific fields ============
     /// Base64 encoded Markdown content

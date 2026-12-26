@@ -703,6 +703,13 @@ export function DeepLinkImportDialog() {
                         </div>
                       </div>
 
+                      {request.app === "codex" &&
+                        request.codexApiKeyModelDiscovery && (
+                          <p className="rounded-lg bg-warning-soft p-3 text-sm text-warning-text">
+                            {t("deeplink.codexApiKeyModelDiscoveryHint")}
+                          </p>
+                        )}
+
                       {/* Parsed Config Details */}
                       {parsedConfig && (
                         <div className="rounded-lg bg-subtle p-3 space-y-2">

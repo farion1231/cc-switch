@@ -33,8 +33,8 @@ use crate::config::sorted_json_bytes;
 use crate::database::Database;
 use crate::error::AppError;
 use crate::live::engine::{digest, read_current, DeviceStore, LiveFile};
-use crate::live::patch::toml::{value_text, TomlDocPatch, TomlSteps};
-use crate::live::patch::{Guarded, LivePatch, WholeFile};
+use crate::live::patch::toml::{value_text, TomlDocPatch, TomlPatch, TomlSteps};
+use crate::live::patch::{Guarded, KeyPath, LivePatch, WholeFile};
 use crate::live::project::codex::{
     is_cc_switch_route_id, is_effort_field, live_catalog_is_ours, model_field_paths,
     official_mirror_table, proxy_route_table, requires_openai_auth, row_catalog_pointer,
@@ -613,6 +613,8 @@ fn row_auth(provider: &Provider) -> Value {
 /// 在内存里算好的一次 Codex 写入。
 pub(crate) struct Planned {
     config: CodexConfigPatch,
+    /// 链接明确请求的模型发现开关：仅直连时补缺，不归供应商投影所有。
+    seed_api_key_model_discovery: bool,
     /// 第三方路由表的凭据来源：写入时按盘上有没有登录定 `requires_openai_auth`。
     stamp: Option<RouteAuth>,
     catalog: Option<Vec<u8>>,
@@ -880,6 +882,12 @@ pub(crate) fn plan(
     );
     Ok(Planned {
         config,
+        seed_api_key_model_discovery: matches!(
+            target,
+            Target::Direct(Some(provider))
+                if provider.meta.as_ref().and_then(|meta| meta.codex_api_key_model_discovery)
+                    == Some(true)
+        ),
         stamp,
         openai_route,
         catalog,
@@ -1458,10 +1466,17 @@ pub(crate) fn run_with_edits(
         })
         .transpose()?;
     let catalog_patch = planned.catalog.map(WholeFile::Write);
-    // 先应用编辑器里的全局改动（有的话），再换关键字段。
+    // 仅主动切换直连供应商时补缺。编辑器自己做三方比较，编辑、同步和代理恢复不补值。
     let mut config_steps: Vec<&dyn TomlDocPatch> = Vec::new();
+    let mut discovery = TomlPatch::default();
     if let Some(edits) = edits {
         config_steps.push(edits);
+    } else if op == op::SWITCH && planned.seed_api_key_model_discovery {
+        discovery.seed.push((
+            KeyPath::new(&["features", "api_key_model_discovery"]),
+            toml_edit::value(true),
+        ));
+        config_steps.push(&discovery);
     }
     config_steps.push(&config);
     let config_patch = TomlSteps(config_steps);
@@ -1557,6 +1572,58 @@ pub(crate) fn preflight(db: &Database, provider: &Provider) -> Result<(), AppErr
 mod tests {
     use super::{is_proxy_base_url, official_subagent_choices, stack_subagent_nested, Provider};
     use serde_json::json;
+
+    #[test]
+    #[serial_test::serial]
+    fn model_discovery_seed_is_limited_to_direct_import_opt_in() {
+        let _home = crate::test_support::TestHome::new();
+        let db = crate::Database::memory().expect("create memory db");
+        for requested in [None, Some(false), Some(true)] {
+            let mut provider = Provider::with_id(
+                "relay".into(),
+                "Relay".into(),
+                json!({
+                    "auth": { "OPENAI_API_KEY": "sk-test" },
+                    "config": concat!(
+                        "model_provider = \"custom\"\nmodel = \"gpt-test\"\n",
+                        "[model_providers.custom]\nbase_url = \"https://api.example.com/v1\"\n",
+                        "requires_openai_auth = false\nexperimental_bearer_token = \"sk-test\"\n",
+                        "[features]\napi_key_model_discovery = true\njs_repl = false\n"
+                    )
+                }),
+                None,
+            );
+            provider.meta = Some(crate::provider::ProviderMeta {
+                codex_api_key_model_discovery: requested,
+                ..Default::default()
+            });
+            let owner = super::Owner::None;
+            let prepared = super::Prepared::default();
+            let direct = super::plan(
+                &db,
+                &owner,
+                &super::Target::Direct(Some(&provider)),
+                &prepared,
+            )
+            .unwrap();
+            assert_eq!(direct.seed_api_key_model_discovery, requested == Some(true));
+            let proxy = super::plan(
+                &db,
+                &owner,
+                &super::Target::Proxy {
+                    route: &provider,
+                    base_url: "http://127.0.0.1:15721/v1",
+                    stack: &[],
+                },
+                &prepared,
+            )
+            .unwrap();
+            assert!(!proxy.seed_api_key_model_discovery);
+            let inactive =
+                super::plan(&db, &owner, &super::Target::Direct(None), &prepared).unwrap();
+            assert!(!inactive.seed_api_key_model_discovery);
+        }
+    }
 
     #[test]
     fn official_subagent_choices_only_offer_published_usable_native_models() {
