@@ -1,0 +1,1 @@
+{"schemaVersion":2,"error":{"code":"index_owned_by_app","message":"CC Switch is running and keeps the session index up to date; it does not need a sync"}}

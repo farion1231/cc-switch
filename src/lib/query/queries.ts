@@ -1,5 +1,9 @@
 import { useRef } from "react";
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import {
+  useQuery,
+  type QueryClient,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 import { providersApi } from "@/lib/api/providers";
 import { usageApi } from "@/lib/api/usage";
 import { sessionsApi } from "@/lib/api/sessions";
@@ -300,12 +304,53 @@ export const useUsageQuery = (
   };
 };
 
+/** 上次完整扫描保存的会话列表（冷启动占位用），与真实列表 ["sessions"] 分开缓存 */
+export const SESSION_SNAPSHOT_KEY = ["sessionSnapshot"] as const;
+
+/** 从真实列表和占位列表里一起去掉会话（删除后用）。没有数据的缓存保持不变：
+ * 真实扫描还没返回时不能把它写成空列表，否则会被当成「列表读取成功」 */
+export const removeCachedSessions = (
+  queryClient: QueryClient,
+  isRemoved: (session: SessionMeta) => boolean,
+) => {
+  for (const queryKey of [["sessions"], SESSION_SNAPSHOT_KEY]) {
+    queryClient.setQueryData<SessionMeta[]>(queryKey, (current) =>
+      current?.filter((session) => !isRemoved(session)),
+    );
+  }
+};
+
+/**
+ * 会话列表。真实扫描（`list_sessions`）还没有结果时，先用上次保存的列表占位
+ * （`isPlaceholderData` 为真）；保存的列表为空或读取失败时不占位，与没有这一步时一样。
+ * 真实扫描失败时继续显示占位列表。
+ *
+ * `isSuccess`、`isLoading`、`isError`、`dataUpdatedAt` 等状态只反映真实扫描，
+ * 占位列表不会让它们变化（正文同步以「列表读取成功」为触发条件，不能被占位列表触发）。
+ */
 export const useSessionsQuery = () => {
-  return useQuery<SessionMeta[]>({
+  const query = useQuery<SessionMeta[]>({
     queryKey: ["sessions"],
     queryFn: async () => sessionsApi.list(),
     staleTime: 30 * 1000,
   });
+  const hasRealList = query.data !== undefined;
+  const snapshot = useQuery<SessionMeta[]>({
+    queryKey: SESSION_SNAPSHOT_KEY,
+    queryFn: async () => sessionsApi.listPersisted(),
+    // 真实列表到了就不再需要
+    enabled: !hasRealList,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const placeholder =
+    !hasRealList && snapshot.data?.length ? snapshot.data : undefined;
+
+  return {
+    ...query,
+    data: query.data ?? placeholder,
+    isPlaceholderData: placeholder !== undefined,
+  };
 };
 
 // 会话消息查询已迁到 ./sessions（阅读页数据层），这里保留转发给旧调用方

@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -1973,7 +1973,7 @@ fn parse_session(path: &Path) -> Option<SessionMeta> {
 /// 线程标题由调用方在拿到结果后覆盖，这里不带。
 fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMeta>> {
     let lines = read_session_lines(path)?;
-    Ok(parse_session_lines(path, lines, &HashMap::new()))
+    parse_session_lines(path, lines, &HashMap::new())
 }
 
 fn parse_session_with_titles(
@@ -1981,7 +1981,7 @@ fn parse_session_with_titles(
     thread_titles: &HashMap<String, String>,
 ) -> Option<SessionMeta> {
     let lines = read_session_lines(path).ok()?;
-    parse_session_lines(path, lines, thread_titles)
+    parse_session_lines(path, lines, thread_titles).ok()?
 }
 
 /// 列表元数据要读的行：开头取 id / 项目 / 首条消息，结尾取最后活跃时间与预览。
@@ -1990,10 +1990,23 @@ struct SessionLines {
     tail: Vec<String>,
     /// 结尾没读到时间时的兜底（毫秒）
     fallback_last_active: Option<i64>,
+    /// 压缩文件读完开头几行后的读取器：标题要多读时接着用，不用再解压一遍开头
+    rest: Option<HeadRest>,
+}
+
+/// 读完开头几行后停下的读取器，及已读的字节数（解压后，近似：每行按去掉换行的长度加 1）
+struct HeadRest {
+    reader: Box<dyn BufRead + Send>,
+    consumed: u64,
 }
 
 const HEAD_LINES: usize = 10;
 const TAIL_LINES: usize = 30;
+/// 开头 [`HEAD_LINES`] 行里没有可当标题的用户消息时，最多读到第几行
+/// （第一条用户消息常排在会话元数据、开发者说明、AGENTS.md 与环境上下文之后）
+const EXTENDED_HEAD_LINES: usize = 200;
+/// 多读时从文件开头（压缩文件按解压后）算起最多读的字节数：会话元数据与工具输出可能很长
+const EXTENDED_HEAD_BYTES: u64 = 2 * 1024 * 1024;
 
 /// 压缩文件没法跳到结尾，整份解压又太慢（几十 GB 的会话目录每次打开都要等），
 /// 所以只解压开头；最后活跃时间用文件 mtime（Codex 压缩时保留了它），不出预览。
@@ -2004,12 +2017,16 @@ fn read_session_lines(path: &Path) -> std::io::Result<SessionLines> {
             head,
             tail,
             fallback_last_active: None,
+            rest: None,
         });
     }
-    let head = codex_rollout_file::open_reader(path)?
+    let mut reader = codex_rollout_file::open_reader(path)?;
+    let head = reader
+        .by_ref()
         .lines()
         .take(HEAD_LINES)
         .collect::<std::io::Result<Vec<_>>>()?;
+    let consumed = head.iter().map(|line| line.len() as u64 + 1).sum();
     let fallback_last_active = std::fs::metadata(path)
         .and_then(|meta| meta.modified())
         .ok()
@@ -2019,18 +2036,21 @@ fn read_session_lines(path: &Path) -> std::io::Result<SessionLines> {
         head,
         tail: Vec::new(),
         fallback_last_active,
+        rest: Some(HeadRest { reader, consumed }),
     })
 }
 
+/// 读不了多读的开头时返回 `Err`（同 [`scan_session_file`]，不进解析缓存）。
 fn parse_session_lines(
     path: &Path,
     lines: SessionLines,
     thread_titles: &HashMap<String, String>,
-) -> Option<SessionMeta> {
+) -> std::io::Result<Option<SessionMeta>> {
     let SessionLines {
         head,
         tail,
         fallback_last_active,
+        rest,
     } = lines;
     let mut session_id: Option<String> = None;
     let mut project_dir: Option<String> = None;
@@ -2038,6 +2058,7 @@ fn parse_session_lines(
     let mut first_user_message: Option<String> = None;
 
     // Extract metadata and first user message from head lines
+    let may_extend_head = head.len() == HEAD_LINES;
     for line in &head {
         let value: Value = match serde_json::from_str(line) {
             Ok(parsed) => parsed,
@@ -2049,7 +2070,7 @@ fn parse_session_lines(
         if value.get("type").and_then(Value::as_str) == Some("session_meta") {
             if let Some(payload) = value.get("payload") {
                 if is_subagent_source(payload.get("source")) {
-                    return None;
+                    return Ok(None);
                 }
                 if session_id.is_none() {
                     session_id = payload
@@ -2069,19 +2090,8 @@ fn parse_session_lines(
             }
         }
         // Extract first user message as title candidate
-        if first_user_message.is_none()
-            && value.get("type").and_then(Value::as_str) == Some("response_item")
-        {
-            if let Some(payload) = value.get("payload") {
-                if payload.get("type").and_then(Value::as_str) == Some("message")
-                    && payload.get("role").and_then(Value::as_str) == Some("user")
-                {
-                    let text = payload.get("content").map(extract_text).unwrap_or_default();
-                    if let Some(title) = title_candidate_from_user_message(&text) {
-                        first_user_message = Some(title);
-                    }
-                }
-            }
+        if first_user_message.is_none() {
+            first_user_message = user_message_title(&value);
         }
         if session_id.is_some()
             && project_dir.is_some()
@@ -2090,6 +2100,11 @@ fn parse_session_lines(
         {
             break;
         }
+    }
+
+    // 第一条用户消息在开头几行之外：只为标题多读，id / 项目 / 时间仍只取自开头几行
+    if first_user_message.is_none() && may_extend_head {
+        first_user_message = first_user_message_title_after_head(path, rest)?;
     }
 
     // Extract last_active_at and summary from tail lines (reverse order)
@@ -2106,9 +2121,14 @@ fn parse_session_lines(
         }
         if summary.is_none() && value.get("type").and_then(Value::as_str) == Some("response_item") {
             if let Some(payload) = value.get("payload") {
-                if payload.get("type").and_then(Value::as_str) == Some("message") {
+                if payload.get("type").and_then(Value::as_str) == Some("message")
+                    && matches!(
+                        payload.get("role").and_then(Value::as_str),
+                        Some("user" | "assistant")
+                    )
+                {
                     let text = payload.get("content").map(extract_text).unwrap_or_default();
-                    if !text.trim().is_empty() {
+                    if is_summary_text(&text) {
                         summary = Some(text);
                     }
                 }
@@ -2121,7 +2141,9 @@ fn parse_session_lines(
 
     let last_active_at = last_active_at.or(fallback_last_active);
     let session_id = session_id.or_else(|| infer_session_id_from_filename(path));
-    let session_id = session_id?;
+    let Some(session_id) = session_id else {
+        return Ok(None);
+    };
 
     let title = thread_titles
         .get(&session_id)
@@ -2136,7 +2158,7 @@ fn parse_session_lines(
 
     let summary = summary.map(|text| truncate_summary(&text, 160));
 
-    Some(SessionMeta {
+    Ok(Some(SessionMeta {
         provider_id: PROVIDER_ID.to_string(),
         session_id: session_id.clone(),
         title,
@@ -2146,7 +2168,87 @@ fn parse_session_lines(
         last_active_at,
         source_path: Some(path.to_string_lossy().to_string()),
         resume_command: Some(format!("codex resume {session_id}")),
-    })
+    }))
+}
+
+/// 开头 [`HEAD_LINES`] 行之后、[`EXTENDED_HEAD_LINES`] 行与 [`EXTENDED_HEAD_BYTES`] 以内
+/// 第一条能当标题的用户消息。读到就停，只在开头几行里没有时调用。
+/// 有 `rest`（压缩文件）就接着它读，否则重新打开文件跳过开头几行。
+fn first_user_message_title_after_head(
+    path: &Path,
+    rest: Option<HeadRest>,
+) -> std::io::Result<Option<String>> {
+    let lines = match rest {
+        Some(HeadRest { reader, consumed }) => reader
+            .take(EXTENDED_HEAD_BYTES.saturating_sub(consumed))
+            .split(b'\n'),
+        None => {
+            let mut lines = codex_rollout_file::open_reader(path)?
+                .take(EXTENDED_HEAD_BYTES)
+                .split(b'\n');
+            for line in lines.by_ref().take(HEAD_LINES) {
+                line?;
+            }
+            lines
+        }
+    };
+    for line in lines.take(EXTENDED_HEAD_LINES - HEAD_LINES) {
+        let line = line?;
+        // 读到字节上限时最后一行可能不完整，解析失败直接跳过
+        let Ok(value) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        if let Some(title) = user_message_title(&value) {
+            return Ok(Some(title));
+        }
+    }
+    Ok(None)
+}
+
+/// 一行 rollout 是用户消息且有可当标题的正文时，返回这段正文
+fn user_message_title(value: &Value) -> Option<String> {
+    if value.get("type").and_then(Value::as_str) != Some("response_item") {
+        return None;
+    }
+    let payload = value.get("payload")?;
+    if payload.get("type").and_then(Value::as_str) != Some("message")
+        || payload.get("role").and_then(Value::as_str) != Some("user")
+    {
+        return None;
+    }
+    let text = match payload.get("content")? {
+        // 逐段去掉整段是注入块或图片包装标签的内容（同 load_messages 的判断），
+        // 例如 `<recommended_plugins>…` | 提问 | `<environment_context>…` 只留提问
+        Value::Array(items) => items
+            .iter()
+            .map(extract_text)
+            .filter(|text| {
+                let trimmed = text.trim();
+                // 不带属性的 `<image>` 开标签也是图片包装（`is_image_wrapper` 只认带属性的）
+                !trimmed.is_empty()
+                    && !is_image_wrapper(trimmed)
+                    && trimmed != "<image>"
+                    && !is_injected_title_block(trimmed)
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        content => extract_text(content),
+    };
+    title_candidate_from_user_message(&text)
+}
+
+/// 能当摘要的正文：跳过 `<turn_aborted>…` 与只有工具调用的消息
+/// （`extract_text` 给出的整段都是 `[Tool: X]`）。以 `[` 开头的普通正文（Markdown 链接等）照常取。
+fn is_summary_text(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.starts_with("<turn_aborted>") {
+        return false;
+    }
+    !trimmed
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .all(|line| line.starts_with("[Tool: ") && line.ends_with(']'))
 }
 
 fn is_subagent_source(source: Option<&Value>) -> bool {
@@ -2156,8 +2258,61 @@ fn is_subagent_source(source: Option<&Value>) -> bool {
         .unwrap_or(false)
 }
 
+/// Codex 客户端注入、不是用户手打的标签块（按真实数据里以 `<` 开头的标题统计确定）。
+/// 不在这里的标签保持原样。
+const INJECTED_TITLE_TAGS: [&str; 8] = [
+    "recommended_plugins",
+    "external_codex_apps_open_page",
+    "in-app-browser-context",
+    "subagent_notification",
+    "codex_internal_context",
+    "turn_aborted",
+    "environment_context",
+    // `<image name=…>` / `</image>`：图片附件的包装标签，里面没有正文
+    "image",
+];
+/// 同一族、名字带序号的注入标签（`external_codex_apps_selected_page_part_1_of_1` 等）
+const INJECTED_TITLE_TAG_PREFIXES: [&str; 1] = ["external_codex_apps_selected_page_part_"];
+
+/// 开头是已知注入标签时返回标签名（`<name>` 或 `<name 属性…>`）
+fn leading_injected_tag(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix('<')?;
+    let end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .unwrap_or(rest.len());
+    let name = &rest[..end];
+    if !rest[end..].starts_with(|c: char| c == '>' || c.is_whitespace()) {
+        return None;
+    }
+    let known = INJECTED_TITLE_TAGS.contains(&name)
+        || INJECTED_TITLE_TAG_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix) && name.len() > prefix.len());
+    known.then_some(name)
+}
+
+/// 整段就是一个已知注入标签块
+fn is_injected_title_block(text: &str) -> bool {
+    leading_injected_tag(text).is_some_and(|name| text.ends_with(&format!("</{name}>")))
+}
+
+/// 去掉开头连续的已知注入标签块，返回剩下的正文；块没有闭合标签时原样保留
+fn strip_leading_injected_blocks(mut text: &str) -> &str {
+    loop {
+        text = text.trim_start();
+        let Some(name) = leading_injected_tag(text) else {
+            return text;
+        };
+        let closing = format!("</{name}>");
+        let Some(at) = text.find(&closing) else {
+            return text;
+        };
+        text = &text[at + closing.len()..];
+    }
+}
+
 fn title_candidate_from_user_message(text: &str) -> Option<String> {
-    let trimmed = text.trim();
+    let trimmed = strip_leading_injected_blocks(text).trim_end();
     if trimmed.is_empty()
         || trimmed.starts_with("# AGENTS.md")
         || trimmed.starts_with("<environment_context>")
@@ -2244,6 +2399,314 @@ fn collect_jsonl_files_with_status(root: &Path, files: &mut Vec<PathBuf>, status
             files.push(path);
         }
     }
+}
+
+// ─── 子代理 rollout（子来源，spec「设计 3」，D80）──────────────────────────────
+//
+// 子代理是普通的 rollout 文件，列表扫描不收它（`is_subagent_source`）。正文同步与
+// `show --agent` 把它当作最上层父线程那个会话的子来源：父子关系只在第一条 `session_meta`
+// 的 `source.subagent.thread_spawn.parent_thread_id` 里，可以多层。
+
+/// 一条子代理 rollout：`(父会话的 source_path, rollout 路径, agent)`
+pub(crate) type SubagentRollout = (String, PathBuf, String);
+
+/// 第一条 `session_meta` 里用得到的字段；`base_instructions` 等长字段跳过不分配
+#[derive(Deserialize)]
+struct ThreadMetaLine<'a> {
+    #[serde(rename = "type", default, borrow)]
+    ty: Option<Str<'a>>,
+    #[serde(default, borrow)]
+    payload: Option<ThreadMetaPayload<'a>>,
+}
+
+#[derive(Deserialize)]
+struct ThreadMetaPayload<'a> {
+    #[serde(default, borrow)]
+    id: Option<Str<'a>>,
+    /// 普通会话是字符串（`cli`、`vscode`…），子代理是 `{"subagent": …}`
+    #[serde(default)]
+    source: Option<Value>,
+}
+
+/// 线程从哪里来
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ThreadOrigin {
+    /// 不是子代理
+    Root,
+    /// 子代理；内层是 `thread_spawn.parent_thread_id`（别的子代理形态没有父线程）
+    Subagent(Option<String>),
+}
+
+/// 一份 rollout 的线程信息（取自第一条 `session_meta`）
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ThreadHead {
+    id: Option<String>,
+    origin: ThreadOrigin,
+}
+
+/// 只读开头时的缓冲：[`codex_rollout_file::open_reader`] 的 1 MiB 缓冲会让每份压缩文件
+/// 先解压 1 MiB，发现一轮要读几百份，实测（本机 915 份）耗时约翻倍
+const HEAD_READER_CAPACITY: usize = 64 * 1024;
+
+/// 读开头 [`HEAD_LINES`] 行里的第一条 `session_meta`；没有时为 `Ok(None)`，读不了为 `Err`。
+/// 别的类型的行按行首嗅探跳过，不整行解析。
+fn read_thread_head(path: &Path) -> std::io::Result<Option<ThreadHead>> {
+    let file = File::open(path)?;
+    let mut reader: Box<dyn BufRead> = if codex_rollout_file::is_compressed(path) {
+        Box::new(BufReader::with_capacity(
+            HEAD_READER_CAPACITY,
+            zstd::stream::read::Decoder::new(file)?,
+        ))
+    } else {
+        Box::new(BufReader::with_capacity(HEAD_READER_CAPACITY, file))
+    };
+    let mut line = Vec::new();
+    for _ in 0..HEAD_LINES {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        if sniff_types(&line).is_some_and(|(top, _)| top != "session_meta") {
+            continue;
+        }
+        let Ok(parsed) = serde_json::from_slice::<ThreadMetaLine>(&line) else {
+            continue;
+        };
+        if opt_str(&parsed.ty) != Some("session_meta") {
+            continue;
+        }
+        let Some(payload) = parsed.payload else {
+            continue;
+        };
+        let origin = if is_subagent_source(payload.source.as_ref()) {
+            ThreadOrigin::Subagent(spawn_parent_thread(payload.source.as_ref()))
+        } else {
+            ThreadOrigin::Root
+        };
+        return Ok(Some(ThreadHead {
+            id: owned(&payload.id),
+            origin,
+        }));
+    }
+    Ok(None)
+}
+
+fn spawn_parent_thread(source: Option<&Value>) -> Option<String> {
+    source?
+        .get("subagent")?
+        .get("thread_spawn")?
+        .get("parent_thread_id")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// 线程 id：`session_meta.payload.id`，没有时取文件名里的 UUID（与列表扫描一致）
+fn thread_id(head: Option<&ThreadHead>, path: &Path) -> Option<String> {
+    head.and_then(|head| head.id.clone())
+        .or_else(|| infer_session_id_from_filename(path))
+}
+
+/// `agent`：rollout 文件名去掉扩展名（压缩形态先去掉 `.zst`，两种形态的 `agent` 相同）
+fn rollout_agent(path: &Path) -> Option<String> {
+    let logical = codex_rollout_file::logical_path(path);
+    let name = logical.file_name()?.to_str()?;
+    Some(name.strip_suffix(".jsonl").unwrap_or(name).to_string())
+}
+
+/// 沿父链从 `start` 往上找最上层线程：`is_root(t)` 为真的线程就是它。`parent_of(t)` 给出
+/// 子代理线程 `t` 的父线程，`None` 表示 `t` 不是已知的子代理或没有父线程。链断了或成环时为 `None`。
+fn root_thread(
+    start: &str,
+    mut parent_of: impl FnMut(&str) -> Option<String>,
+    is_root: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let mut visited = HashSet::new();
+    let mut current = start.to_string();
+    loop {
+        if !visited.insert(current.clone()) {
+            return None;
+        }
+        let parent = parent_of(&current)?;
+        if is_root(&parent) {
+            return Some(parent);
+        }
+        current = parent;
+    }
+}
+
+/// 全部根目录下的 rollout（压缩与普通形态并存时只留普通形态），按路径排序
+fn rollout_files(roots: &[PathBuf], status: &mut ScanStatus) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for root in roots {
+        collect_jsonl_files_with_status(root, &mut files, status);
+    }
+    let mut files = codex_rollout_file::dedupe_siblings(files);
+    files.sort();
+    files
+}
+
+/// 给出一轮扫描的全部会话，找出 Codex 会话的全部子代理 rollout，按 `(父会话, rollout 路径)`
+/// 排序。会话列表里没有 Codex 会话时不遍历目录。目录或文件读不了时 `status.incomplete` 置位
+/// （读不了的文件不知道属于哪个父会话），已经读到的照常返回。
+pub(crate) fn subagent_rollouts(
+    sessions: &[SessionMeta],
+    status: &mut ScanStatus,
+) -> Vec<SubagentRollout> {
+    subagent_rollouts_in(&session_roots(), sessions, status)
+}
+
+/// [`subagent_rollouts`] 的实现，根目录可替换（测试用）。
+///
+/// 只读不在会话列表里的 rollout 的第一条 `session_meta`；是子代理的沿 `parent_thread_id`
+/// 找到不是子代理的最上层线程。父线程在列表里有多条记录（D60 的分段）时挂到活跃时间最近
+/// 的那条，取不到活跃时间的排在有的后面、彼此按 `source_path` 取最后一条。链断了（中间的
+/// 子代理不在、父线程不在列表里）的不产出。同一个父会话下 `agent` 重复时只留路径最小的。
+fn subagent_rollouts_in(
+    roots: &[PathBuf],
+    sessions: &[SessionMeta],
+    status: &mut ScanStatus,
+) -> Vec<SubagentRollout> {
+    let mut listed_paths = HashSet::new();
+    let mut records_of: HashMap<&str, Vec<&SessionMeta>> = HashMap::new();
+    for session in sessions
+        .iter()
+        .filter(|session| session.provider_id == PROVIDER_ID)
+    {
+        let Some(path) = session.source_path.as_deref() else {
+            continue;
+        };
+        listed_paths.insert(path);
+        records_of
+            .entry(session.session_id.as_str())
+            .or_default()
+            .push(session);
+    }
+    if records_of.is_empty() {
+        return Vec::new();
+    }
+
+    // 不在列表里的子代理：线程 id → 父线程 id
+    let mut parent_of: HashMap<String, Option<String>> = HashMap::new();
+    let mut subagents = Vec::new();
+    for path in rollout_files(roots, status) {
+        if listed_paths.contains(path.to_string_lossy().as_ref()) {
+            continue;
+        }
+        let Some(head) = status.record(read_thread_head(&path)) else {
+            continue;
+        };
+        let Some(ThreadOrigin::Subagent(parent)) = head.as_ref().map(|head| head.origin.clone())
+        else {
+            continue;
+        };
+        let Some(id) = thread_id(head.as_ref(), &path) else {
+            continue;
+        };
+        parent_of.entry(id.clone()).or_insert(parent);
+        subagents.push((path, id));
+    }
+
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    for (path, id) in subagents {
+        let root = root_thread(
+            &id,
+            |thread| parent_of.get(thread).cloned().flatten(),
+            |thread| records_of.contains_key(thread),
+        );
+        let Some(root) = root else {
+            log::debug!(
+                "Codex subagent rollout has no listed root thread: {}",
+                path.display()
+            );
+            continue;
+        };
+        let Some(agent) = rollout_agent(&path) else {
+            continue;
+        };
+        let Some(parent_path) = records_of
+            .get(root.as_str())
+            .and_then(|records| {
+                records
+                    .iter()
+                    .max_by_key(|record| (record.last_active_at, record.source_path.as_deref()))
+            })
+            .and_then(|record| record.source_path.clone())
+        else {
+            continue;
+        };
+        found.push((parent_path, path, agent));
+    }
+    found.sort();
+    found.retain(|(parent, _, agent)| seen.insert((parent.clone(), agent.clone())));
+    found
+}
+
+/// 父会话 `parent_path` 下 `agent`（[`subagent_rollouts`] 给出的标识）对应的 rollout 路径：
+/// 文件名去掉扩展名等于 `agent`、是子代理、沿父链的最上层线程就是这个会话的线程 id。
+/// 父会话本身是子代理、读不了，或找不到这样的 rollout 时为 `None`。读取前仍要经来源校验。
+pub(crate) fn subagent_rollout_path(parent_path: &Path, agent: &str) -> Option<PathBuf> {
+    subagent_rollout_path_in(&session_roots(), parent_path, agent)
+}
+
+/// [`subagent_rollout_path`] 的实现，根目录可替换（测试用）。中间一层的子代理按文件名里的
+/// 线程 id 找文件，再用它的 `session_meta` 核对。
+fn subagent_rollout_path_in(roots: &[PathBuf], parent_path: &Path, agent: &str) -> Option<PathBuf> {
+    let parent_head = read_thread_head(parent_path).ok()?;
+    if parent_head
+        .as_ref()
+        .is_some_and(|head| head.origin != ThreadOrigin::Root)
+    {
+        return None;
+    }
+    let parent_thread = thread_id(parent_head.as_ref(), parent_path)?;
+
+    let files = rollout_files(roots, &mut ScanStatus::default());
+    // 中间一层子代理的父线程：按文件名里的线程 id 找，`session_meta` 核对过的才算
+    let spawn_parent_by_filename = |thread: &str| -> Option<String> {
+        files
+            .iter()
+            .filter(|path| infer_session_id_from_filename(path).as_deref() == Some(thread))
+            .find_map(|path| {
+                let head = read_thread_head(path).ok().flatten()?;
+                match &head.origin {
+                    ThreadOrigin::Subagent(parent)
+                        if thread_id(Some(&head), path).as_deref() == Some(thread) =>
+                    {
+                        parent.clone()
+                    }
+                    _ => None,
+                }
+            })
+    };
+
+    files
+        .iter()
+        .filter(|path| rollout_agent(path).as_deref() == Some(agent))
+        .find(|path| {
+            let Some(head) = read_thread_head(path).ok().flatten() else {
+                return false;
+            };
+            let ThreadOrigin::Subagent(first_parent) = &head.origin else {
+                return false;
+            };
+            let Some(id) = thread_id(Some(&head), path) else {
+                return false;
+            };
+            root_thread(
+                &id,
+                |thread| {
+                    if thread == id {
+                        first_parent.clone()
+                    } else {
+                        spawn_parent_by_filename(thread)
+                    }
+                },
+                |thread| thread == parent_thread,
+            )
+            .is_some()
+        })
+        .cloned()
 }
 
 #[cfg(test)]
@@ -2687,6 +3150,304 @@ mod tests {
         assert!(parse_session(&path).is_none());
     }
 
+    const ROOT_THREAD: &str = "00000000-0000-4000-8000-00000000000a";
+    const OTHER_ROOT: &str = "00000000-0000-4000-8000-00000000000b";
+    const CHILD: &str = "00000000-0000-4000-8000-0000000000c1";
+    const GRANDCHILD: &str = "00000000-0000-4000-8000-0000000000c2";
+    const OTHER_CHILD: &str = "00000000-0000-4000-8000-0000000000d1";
+    const ORPHAN: &str = "00000000-0000-4000-8000-0000000000e1";
+    const MISSING_PARENT: &str = "00000000-0000-4000-8000-0000000000ff";
+    const REVIEW: &str = "00000000-0000-4000-8000-0000000000f1";
+
+    /// 写一份 rollout：第一条是 `session_meta`（带一段长的基础指令），最后一条消息的时间是
+    /// `last_ts`（列表扫描取它作活跃时间）。返回文件路径。
+    fn write_rollout(dir: &Path, stamp: &str, id: &str, source: &str, last_ts: &str) -> PathBuf {
+        std::fs::create_dir_all(dir).expect("dir");
+        let path = dir.join(format!("rollout-{stamp}-{id}.jsonl"));
+        let instructions = "x".repeat(20_000);
+        std::fs::write(
+            &path,
+            format!(
+                "{{\"timestamp\":\"2026-03-06T21:50:12Z\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":\"/tmp/project\",\"source\":{source},\"base_instructions\":{{\"text\":\"{instructions}\"}}}}}}\n\
+                 {{\"timestamp\":\"{last_ts}\",\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"user\",\"content\":\"hello\"}}}}\n",
+            ),
+        )
+        .expect("write rollout");
+        path
+    }
+
+    fn spawned_by(parent: &str, depth: u32) -> String {
+        format!(
+            "{{\"subagent\":{{\"thread_spawn\":{{\"parent_thread_id\":\"{parent}\",\"depth\":{depth},\"agent_role\":\"explorer\"}}}}}}"
+        )
+    }
+
+    fn agent_of(path: &Path) -> String {
+        rollout_agent(path).expect("agent")
+    }
+
+    /// 两个根线程（根线程 A 有两条分段）、A 下两层子代理（孙代压缩、在 archived_sessions）、
+    /// B 下一个子代理、父线程不存在的孤儿、没有 thread_spawn 的 review 子代理
+    struct SubagentTree {
+        roots: Vec<PathBuf>,
+        older_segment: PathBuf,
+        newer_segment: PathBuf,
+        other_root: PathBuf,
+        child: PathBuf,
+        grandchild: PathBuf,
+        other_child: PathBuf,
+        orphan: PathBuf,
+        review: PathBuf,
+    }
+
+    fn subagent_tree(base: &Path) -> SubagentTree {
+        let sessions = base.join("sessions");
+        let archived = base.join("archived_sessions");
+        let day1 = sessions.join("2026").join("03").join("06");
+        let day2 = sessions.join("2026").join("03").join("07");
+        // 文件名较大的一条活跃时间较早：挂靠按活跃时间，不按路径
+        let newer_segment = write_rollout(
+            &day1,
+            "2026-03-06T21-50-12",
+            ROOT_THREAD,
+            "\"cli\"",
+            "2026-03-08T10:00:00Z",
+        );
+        let older_segment = write_rollout(
+            &day2,
+            "2026-03-07T09-00-00",
+            ROOT_THREAD,
+            "\"vscode\"",
+            "2026-03-07T09:30:00Z",
+        );
+        let other_root = write_rollout(
+            &day1,
+            "2026-03-06T08-00-00",
+            OTHER_ROOT,
+            "\"cli\"",
+            "2026-03-06T08:30:00Z",
+        );
+        let child = write_rollout(
+            &day1,
+            "2026-03-06T22-00-00",
+            CHILD,
+            &spawned_by(ROOT_THREAD, 1),
+            "2026-03-06T22:10:00Z",
+        );
+        let grandchild = compress_like_codex(&write_rollout(
+            &archived,
+            "2026-03-06T22-05-00",
+            GRANDCHILD,
+            &spawned_by(CHILD, 2),
+            "2026-03-06T22:06:00Z",
+        ));
+        let other_child = write_rollout(
+            &day1,
+            "2026-03-06T08-10-00",
+            OTHER_CHILD,
+            &spawned_by(OTHER_ROOT, 1),
+            "2026-03-06T08:20:00Z",
+        );
+        let orphan = write_rollout(
+            &day2,
+            "2026-03-07T11-00-00",
+            ORPHAN,
+            &spawned_by(MISSING_PARENT, 1),
+            "2026-03-07T11:10:00Z",
+        );
+        let review = write_rollout(
+            &day2,
+            "2026-03-07T12-00-00",
+            REVIEW,
+            "{\"subagent\":\"review\"}",
+            "2026-03-07T12:10:00Z",
+        );
+        SubagentTree {
+            roots: vec![sessions, archived],
+            older_segment,
+            newer_segment,
+            other_root,
+            child,
+            grandchild,
+            other_child,
+            orphan,
+            review,
+        }
+    }
+
+    fn path_string(path: &Path) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn codex_subagent_rollouts_attach_to_the_root_thread() {
+        let temp = tempdir().expect("tempdir");
+        let tree = subagent_tree(temp.path());
+        let sessions = scan_sessions_in_roots_with_titles(&tree.roots, &HashMap::new());
+        // 列表扫描不变：只有三条根线程记录，子代理都不在
+        let mut listed: Vec<_> = sessions
+            .iter()
+            .map(|session| session.source_path.clone().unwrap())
+            .collect();
+        listed.sort();
+        let mut expected_listed = vec![
+            path_string(&tree.newer_segment),
+            path_string(&tree.older_segment),
+            path_string(&tree.other_root),
+        ];
+        expected_listed.sort();
+        assert_eq!(listed, expected_listed);
+        let newer = sessions
+            .iter()
+            .find(|s| s.source_path.as_deref() == Some(path_string(&tree.newer_segment).as_str()))
+            .unwrap();
+        let older = sessions
+            .iter()
+            .find(|s| s.source_path.as_deref() == Some(path_string(&tree.older_segment).as_str()))
+            .unwrap();
+        assert!(newer.last_active_at > older.last_active_at);
+
+        // depth 2 的子代理挂到最上层父线程；父线程两条分段时挂到活跃时间较近的那条；
+        // 父线程不存在的孤儿、没有 thread_spawn 的 review 子代理不产出
+        let mut status = ScanStatus::default();
+        let found = subagent_rollouts_in(&tree.roots, &sessions, &mut status);
+        assert!(!status.incomplete);
+        let mut expected = vec![
+            (
+                path_string(&tree.newer_segment),
+                tree.child.clone(),
+                agent_of(&tree.child),
+            ),
+            (
+                path_string(&tree.newer_segment),
+                tree.grandchild.clone(),
+                agent_of(&tree.grandchild),
+            ),
+            (
+                path_string(&tree.other_root),
+                tree.other_child.clone(),
+                agent_of(&tree.other_child),
+            ),
+        ];
+        expected.sort();
+        assert_eq!(found, expected);
+        // agent 是文件名去掉扩展名；压缩形态同样去掉 `.jsonl.zst`
+        assert_eq!(
+            agent_of(&tree.child),
+            format!("rollout-2026-03-06T22-00-00-{CHILD}")
+        );
+        assert_eq!(
+            agent_of(&tree.grandchild),
+            format!("rollout-2026-03-06T22-05-00-{GRANDCHILD}")
+        );
+
+        // 父线程不在列表里：它的子代理不产出（这里 B 不在列表里）
+        let without_other: Vec<_> = sessions
+            .iter()
+            .filter(|s| s.session_id != OTHER_ROOT)
+            .cloned()
+            .collect();
+        let found = subagent_rollouts_in(&tree.roots, &without_other, &mut ScanStatus::default());
+        assert_eq!(
+            found
+                .iter()
+                .map(|(parent, _, _)| parent.clone())
+                .collect::<Vec<_>>(),
+            vec![path_string(&tree.newer_segment); 2]
+        );
+
+        // 父线程两条分段都取不到活跃时间时按 source_path 取最后一条
+        let undated: Vec<_> = sessions
+            .iter()
+            .cloned()
+            .map(|mut s| {
+                s.last_active_at = None;
+                s
+            })
+            .collect();
+        let found = subagent_rollouts_in(&tree.roots, &undated, &mut ScanStatus::default());
+        let child_parent = found
+            .iter()
+            .find(|(_, path, _)| *path == tree.child)
+            .map(|(parent, _, _)| parent.clone());
+        assert_eq!(child_parent, Some(path_string(&tree.older_segment)));
+
+        // 列表里没有 Codex 会话时不产出
+        assert!(subagent_rollouts_in(&tree.roots, &[], &mut ScanStatus::default()).is_empty());
+    }
+
+    #[test]
+    fn codex_subagent_rollout_path_checks_the_root_thread() {
+        let temp = tempdir().expect("tempdir");
+        let tree = subagent_tree(temp.path());
+        let resolve =
+            |parent: &Path, agent: &str| subagent_rollout_path_in(&tree.roots, parent, agent);
+
+        // agent 原样传回得到同一个文件；按线程 id 核对，两条分段都算这个会话
+        for parent in [&tree.newer_segment, &tree.older_segment] {
+            assert_eq!(
+                resolve(parent, &agent_of(&tree.child)),
+                Some(tree.child.clone())
+            );
+            assert_eq!(
+                resolve(parent, &agent_of(&tree.grandchild)),
+                Some(tree.grandchild.clone())
+            );
+        }
+        assert_eq!(
+            resolve(&tree.other_root, &agent_of(&tree.other_child)),
+            Some(tree.other_child.clone())
+        );
+
+        // agent 属于别的父线程：返回 None
+        assert_eq!(
+            resolve(&tree.newer_segment, &agent_of(&tree.other_child)),
+            None
+        );
+        assert_eq!(resolve(&tree.other_root, &agent_of(&tree.child)), None);
+        assert_eq!(resolve(&tree.other_root, &agent_of(&tree.grandchild)), None);
+        // 孤儿、没有父线程的子代理、根线程自己、不存在的 agent、父会话本身是子代理
+        assert_eq!(resolve(&tree.newer_segment, &agent_of(&tree.orphan)), None);
+        assert_eq!(resolve(&tree.newer_segment, &agent_of(&tree.review)), None);
+        assert_eq!(
+            resolve(&tree.newer_segment, &agent_of(&tree.older_segment)),
+            None
+        );
+        assert_eq!(resolve(&tree.newer_segment, "rollout-missing"), None);
+        assert_eq!(resolve(&tree.newer_segment, ""), None);
+        assert_eq!(resolve(&tree.child, &agent_of(&tree.grandchild)), None);
+        // 父会话文件不在
+        assert_eq!(
+            resolve(&temp.path().join("gone.jsonl"), &agent_of(&tree.child)),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_codex_rollout_marks_discovery_incomplete() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempdir().expect("tempdir");
+        let tree = subagent_tree(temp.path());
+        let sessions = scan_sessions_in_roots_with_titles(&tree.roots, &HashMap::new());
+        std::fs::set_permissions(&tree.orphan, std::fs::Permissions::from_mode(0o000))
+            .expect("chmod");
+        if std::fs::File::open(&tree.orphan).is_ok() {
+            // 以 root 运行时权限位不起作用，测不了
+            return;
+        }
+        let mut status = ScanStatus::default();
+        let found = subagent_rollouts_in(&tree.roots, &sessions, &mut status);
+        std::fs::set_permissions(&tree.orphan, std::fs::Permissions::from_mode(0o644))
+            .expect("chmod back");
+        assert!(
+            status.incomplete,
+            "an unreadable rollout may belong to any parent"
+        );
+        assert_eq!(found.len(), 3, "readable rollouts are still returned");
+    }
+
     #[test]
     fn parse_session_truncates_long_title() {
         let temp = tempdir().expect("tempdir");
@@ -2705,6 +3466,234 @@ mod tests {
         let title = meta.title.unwrap();
         assert!(title.len() <= TITLE_MAX_CHARS + 3); // +3 for "..."
         assert!(title.ends_with("..."));
+    }
+
+    /// 一行 rollout：会话元数据或 response_item 消息
+    fn meta_line(session_id: &str, cwd: &str) -> String {
+        serde_json::json!({
+            "timestamp": "2026-03-06T21:50:12Z",
+            "type": "session_meta",
+            "payload": {"id": session_id, "cwd": cwd},
+        })
+        .to_string()
+    }
+
+    fn message_line(role: &str, content: Value) -> String {
+        serde_json::json!({
+            "timestamp": "2026-03-06T21:50:13Z",
+            "type": "response_item",
+            "payload": {"type": "message", "role": role, "content": content},
+        })
+        .to_string()
+    }
+
+    fn write_lines(path: &Path, lines: &[String]) {
+        std::fs::write(path, lines.join("\n") + "\n").expect("write session");
+    }
+
+    #[test]
+    fn title_skips_injected_tag_blocks() {
+        use serde_json::json;
+        let plugins = "<recommended_plugins>\nHere is a list of plugins that are available but not installed.\n- Box (box@openai-curated-remote)\n</recommended_plugins>";
+        let env = "<environment_context>\n  <cwd>/tmp/project</cwd>\n</environment_context>";
+        let image_items = json!([
+            {"type": "input_text", "text": "<image name=[Image #1] path=\"/tmp/a.png\">"},
+            {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
+            {"type": "input_text", "text": "</image>"},
+            {"type": "input_text", "text": "分析 [Image #1] 原因"},
+        ]);
+        for (case, messages, title) in [
+            (
+                "plugins block, question and environment as separate items",
+                vec![json!([
+                    {"type": "input_text", "text": plugins},
+                    {"type": "input_text", "text": "How do I deploy?"},
+                    {"type": "input_text", "text": env},
+                ])],
+                "How do I deploy?",
+            ),
+            (
+                "plugins block followed by the question in one string",
+                vec![json!(format!("{plugins}\nHow do I deploy?"))],
+                "How do I deploy?",
+            ),
+            (
+                "message with only injected blocks is skipped",
+                vec![
+                    json!([
+                        {"type": "input_text", "text": plugins},
+                        {"type": "input_text", "text": env},
+                    ]),
+                    json!("Fix the login bug"),
+                ],
+                "Fix the login bug",
+            ),
+            (
+                "apps page, turn_aborted and subagent notices are skipped",
+                vec![
+                    json!("<external_codex_apps_open_page>{\"page_id\":null}</external_codex_apps_open_page>"),
+                    json!("<turn_aborted>\nThe user interrupted the previous turn on purpose.\n</turn_aborted>"),
+                    json!("<subagent_notification>\n{\"agent_path\":\"x\"}\n</subagent_notification>"),
+                    json!("Fix the login bug"),
+                ],
+                "Fix the login bug",
+            ),
+            ("image wrapper tags are dropped", vec![image_items], "分析 [Image #1] 原因"),
+            (
+                "bare image tags after the question are dropped",
+                vec![json!([
+                    {"type": "input_text", "text": "分析一下这个报错"},
+                    {"type": "input_text", "text": "<image>"},
+                    {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
+                    {"type": "input_text", "text": "</image>"},
+                ])],
+                "分析一下这个报错",
+            ),
+            (
+                "unknown tags stay as they are",
+                vec![json!("<div> 为什么不渲染")],
+                "<div> 为什么不渲染",
+            ),
+        ] {
+            let temp = tempdir().expect("tempdir");
+            let path = temp.path().join("session.jsonl");
+            let mut lines = vec![meta_line("test-id", "/tmp/project")];
+            lines.extend(messages.into_iter().map(|m| message_line("user", m)));
+            write_lines(&path, &lines);
+
+            let meta = parse_session(&path).expect(case);
+            assert_eq!(meta.title.as_deref(), Some(title), "{case}");
+        }
+
+        // 线程标题优先，本身不做清理
+        let temp = tempdir().expect("tempdir");
+        let path = temp.path().join("session.jsonl");
+        write_lines(
+            &path,
+            &[
+                meta_line("test-id", "/tmp/project"),
+                message_line("user", json!(format!("{plugins}\nHow do I deploy?"))),
+            ],
+        );
+        let thread_titles = HashMap::from([(
+            "test-id".to_string(),
+            "<recommended_plugins> renamed thread".to_string(),
+        )]);
+        let meta = parse_session_with_titles(&path, &thread_titles).unwrap();
+        assert_eq!(
+            meta.title.as_deref(),
+            Some("<recommended_plugins> renamed thread")
+        );
+    }
+
+    #[test]
+    fn summary_skips_turn_aborted_and_tool_only_messages() {
+        use serde_json::json;
+        let aborted =
+            "<turn_aborted>\nThe previous turn was interrupted on purpose.\n</turn_aborted>";
+        for (case, tail, summary) in [
+            (
+                "body, tool-only message, then turn_aborted",
+                vec![
+                    message_line(
+                        "assistant",
+                        json!([{"type": "output_text", "text": "Deployed to staging."}]),
+                    ),
+                    message_line(
+                        "assistant",
+                        json!([{"type": "tool_use", "name": "Bash", "input": {}}]),
+                    ),
+                    message_line(
+                        "developer",
+                        json!([{"type": "input_text", "text": aborted}]),
+                    ),
+                    message_line("user", json!([{"type": "input_text", "text": aborted}])),
+                ],
+                Some("Deployed to staging."),
+            ),
+            (
+                "a body starting with a Markdown link is a body",
+                vec![
+                    message_line("user", json!("merge it")),
+                    message_line(
+                        "assistant",
+                        json!([{"type": "output_text", "text": "[PR #462](https://example.com/pull/462) is merged."}]),
+                    ),
+                ],
+                Some("[PR #462](https://example.com/pull/462) is merged."),
+            ),
+            (
+                "developer instructions are not a body",
+                vec![
+                    message_line("user", json!("Fix the login bug")),
+                    message_line(
+                        "developer",
+                        json!([{"type": "input_text", "text": "<permissions instructions>"}]),
+                    ),
+                ],
+                Some("Fix the login bug"),
+            ),
+            (
+                "no body in the tail gives no summary",
+                vec![
+                    message_line(
+                        "assistant",
+                        json!([{"type": "tool_use", "name": "Bash", "input": {}}]),
+                    ),
+                    message_line(
+                        "developer",
+                        json!([{"type": "input_text", "text": aborted}]),
+                    ),
+                ],
+                None,
+            ),
+        ] {
+            let temp = tempdir().expect("tempdir");
+            let path = temp.path().join("session.jsonl");
+            let mut lines = vec![meta_line("test-id", "/tmp/project")];
+            lines.extend(tail);
+            write_lines(&path, &lines);
+
+            let meta = parse_session(&path).expect(case);
+            assert_eq!(meta.summary.as_deref(), summary, "{case}");
+        }
+    }
+
+    #[test]
+    fn title_reads_past_head_when_first_user_message_is_late() {
+        use serde_json::json;
+        let injected = |i: usize| {
+            message_line(
+                "user",
+                json!(format!(
+                    "<environment_context>\n  <n>{i}</n>\n</environment_context>"
+                )),
+            )
+        };
+        let session = |filler: usize| {
+            let mut lines = vec![meta_line("test-id", "/tmp/my-project")];
+            lines.extend((0..filler).map(injected));
+            lines.push(message_line("user", json!("Late question")));
+            lines
+        };
+
+        // 第一条用户消息在第 14 行，超出开头的 HEAD_LINES；压缩与否结果相同
+        let temp = tempdir().expect("tempdir");
+        let plain = temp.path().join("rollout-late.jsonl");
+        write_lines(&plain, &session(HEAD_LINES + 3));
+        let meta = parse_session(&plain).unwrap();
+        assert_eq!(meta.title.as_deref(), Some("Late question"));
+        assert_eq!(meta.session_id, "test-id");
+        assert_eq!(meta.project_dir.as_deref(), Some("/tmp/my-project"));
+        let compressed = compress_like_codex(&plain);
+        let meta = scan_session_file(&compressed).unwrap().unwrap();
+        assert_eq!(meta.title.as_deref(), Some("Late question"));
+
+        // 多读有上限：超出 EXTENDED_HEAD_LINES 的仍退回目录名
+        let far = temp.path().join("rollout-far.jsonl");
+        write_lines(&far, &session(EXTENDED_HEAD_LINES));
+        let meta = parse_session(&far).unwrap();
+        assert_eq!(meta.title.as_deref(), Some("my-project"));
     }
 
     #[test]

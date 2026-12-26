@@ -1,12 +1,19 @@
 pub mod cache;
+mod children;
+pub mod cli;
 pub mod content;
 #[cfg(windows)]
 pub(crate) mod hermes_wsl;
+pub(crate) mod index_lock;
+pub mod meta;
 pub mod model;
+pub mod ownership;
 pub mod providers;
+mod schema;
 pub mod search;
 mod search_revision;
 pub mod terminal;
+mod tool_rows;
 
 use crate::sync_utils::MutexExt;
 use serde::{Deserialize, Serialize};
@@ -22,7 +29,7 @@ use providers::{
     openclaw, opencode, pi, qoder, workbuddy, zcode,
 };
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMeta {
     pub provider_id: String,
@@ -62,10 +69,26 @@ pub struct DeleteSessionOutcome {
     pub error: Option<String>,
 }
 
+/// GUI 的列表读取：完整扫描后立即返回，快照交给后台线程写（spec「设计 3」，D31）
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    let scan = scan_sessions_with_status();
+    scan_sessions_in(
+        scan_sessions_with_status,
+        &RECENT_SCAN,
+        &meta::APP_SNAPSHOTS,
+    )
+}
+
+/// [`scan_sessions`] 的实现，扫描、复用槽、快照写入者可替换（测试用）。扫描结果照常登记给
+/// 紧接着的正文同步复用；快照只交给写入者，不等它写完。
+fn scan_sessions_in(
+    scan: impl FnOnce() -> SessionScan,
+    recent: &Mutex<Option<(Instant, SessionScan)>>,
+    snapshots: &Arc<meta::SnapshotWriter>,
+) -> Vec<SessionMeta> {
+    let scan = scan();
+    snapshots.submit(scan.clone());
     let sessions = scan.sessions.clone();
-    *RECENT_SCAN.lock_recover() = Some((Instant::now(), scan));
+    *recent.lock_recover() = Some((Instant::now(), scan));
     sessions
 }
 
@@ -76,7 +99,16 @@ static RECENT_SCAN: LazyLock<Mutex<Option<(Instant, SessionScan)>>> =
 const SCAN_REUSE_WINDOW: Duration = Duration::from_secs(5);
 
 pub(crate) fn scan_for_index() -> SessionScan {
-    take_recent_scan(&RECENT_SCAN, Instant::now()).unwrap_or_else(scan_sessions_with_status)
+    take_recent_scan(&RECENT_SCAN, Instant::now()).unwrap_or_else(scan_and_record)
+}
+
+/// 完整扫描，结束后同步写一次元数据快照（spec「设计 3」），写完才返回。正文同步没有可复用的
+/// 扫描时用它（同步本来就在后台线程里）；GUI 的列表读取不走这里，见 [`scan_sessions`]。
+/// 快照以 GUI 的写入权写，不受正文开关约束；写入失败只记日志，扫描结果照常返回。
+fn scan_and_record() -> SessionScan {
+    let scan = scan_sessions_with_status();
+    meta::record_app_snapshot(&scan);
+    scan
 }
 
 fn take_recent_scan(
@@ -89,42 +121,57 @@ fn take_recent_scan(
         .map(|(_, scan)| scan)
 }
 
+#[derive(Clone)]
 pub(crate) struct SessionScan {
     pub sessions: Vec<SessionMeta>,
     pub complete_providers: HashSet<String>,
 }
 
+/// 交给下一次正文同步复用的扫描结果（见 [`scan_for_index`]）。CLI 自己扫描、写完元数据快照
+/// 之后调用，紧接着的同步就不再扫描一遍，也不会再以 GUI 的写入权写一次快照。
+fn offer_scan_to_index(scan: SessionScan) {
+    *RECENT_SCAN.lock_recover() = Some((Instant::now(), scan));
+}
+
+type Scanner = fn(&mut providers::utils::ScanStatus) -> Vec<SessionMeta>;
+
+/// 参与完整扫描的来源，按扫描结果里的顺序
+const SCANNERS: [(&str, Scanner); 18] = [
+    ("codex", codex::scan_sessions_with_status),
+    ("claude", claude::scan_sessions_with_status),
+    ("opencode", opencode::scan_sessions_with_status),
+    ("openclaw", openclaw::scan_sessions_with_status),
+    ("gemini", gemini::scan_sessions_with_status),
+    ("hermes", hermes::scan_sessions_with_status),
+    ("grokbuild", grokbuild::scan_sessions_with_status),
+    ("pi", pi::scan_sessions_with_status),
+    ("omp", omp::scan_sessions_with_status),
+    ("mcode", mcode::scan_sessions_with_status),
+    ("copilot", copilot::scan_sessions_with_status),
+    // 国际版和国内版的会话都归在 qoder 下
+    ("qoder", qoder::scan_sessions_with_status),
+    // 以下来源的扫描还不报告读取失败，按完整处理
+    ("kimi", |_| kimi::scan_sessions()),
+    ("dsh", |_| dsh::scan_sessions()),
+    ("agy", |_| agy::scan_sessions()),
+    ("workbuddy", |_| workbuddy::scan_sessions()),
+    ("codebuddy", |_| codebuddy::scan_sessions()),
+    ("zcode", |_| zcode::scan_sessions()),
+];
+
+/// 完整扫描涉及的全部来源 id（与 [`scan_sessions_with_status`] 用的是同一张表）
+pub(crate) fn scanned_providers() -> impl Iterator<Item = &'static str> {
+    SCANNERS.iter().map(|(provider, _)| *provider)
+}
+
 pub(crate) fn scan_sessions_with_status() -> SessionScan {
     use providers::utils::ScanStatus;
-    type Scanner = fn(&mut ScanStatus) -> Vec<SessionMeta>;
-    let scanners: [(&str, Scanner); 18] = [
-        ("codex", codex::scan_sessions_with_status),
-        ("claude", claude::scan_sessions_with_status),
-        ("opencode", opencode::scan_sessions_with_status),
-        ("openclaw", openclaw::scan_sessions_with_status),
-        ("gemini", gemini::scan_sessions_with_status),
-        ("hermes", hermes::scan_sessions_with_status),
-        ("grokbuild", grokbuild::scan_sessions_with_status),
-        ("pi", pi::scan_sessions_with_status),
-        ("omp", omp::scan_sessions_with_status),
-        ("mcode", mcode::scan_sessions_with_status),
-        ("copilot", copilot::scan_sessions_with_status),
-        // 国际版和国内版的会话都归在 qoder 下
-        ("qoder", qoder::scan_sessions_with_status),
-        // 以下来源的扫描还不报告读取失败，按完整处理
-        ("kimi", |_| kimi::scan_sessions()),
-        ("dsh", |_| dsh::scan_sessions()),
-        ("agy", |_| agy::scan_sessions()),
-        ("workbuddy", |_| workbuddy::scan_sessions()),
-        ("codebuddy", |_| codebuddy::scan_sessions()),
-        ("zcode", |_| zcode::scan_sessions()),
-    ];
     let mut scan = SessionScan {
         sessions: Vec::new(),
         complete_providers: HashSet::new(),
     };
     std::thread::scope(|scope| {
-        let handles: Vec<_> = scanners
+        let handles: Vec<_> = SCANNERS
             .into_iter()
             .map(|(provider, scanner)| {
                 (
@@ -430,6 +477,63 @@ mod tests {
         assert!(slot.lock().unwrap().is_none());
     }
 
+    #[test]
+    fn list_sessions_returns_before_the_snapshot_is_written() {
+        use std::sync::mpsc;
+
+        let scanned = SessionScan {
+            sessions: vec![SessionMeta {
+                provider_id: "codex".into(),
+                session_id: "listed".into(),
+                title: None,
+                summary: None,
+                project_dir: None,
+                created_at: None,
+                last_active_at: Some(1),
+                source_path: None,
+                resume_command: None,
+            }],
+            complete_providers: HashSet::from(["codex".into()]),
+        };
+        // 写入者开始写后卡住，直到测试放行
+        let (started_tx, started_rx) = mpsc::channel();
+        let (finish_tx, finish_rx) = mpsc::channel::<()>();
+        let finish_rx = Mutex::new(finish_rx);
+        let written = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+        let writer = {
+            let written = Arc::clone(&written);
+            Arc::new(meta::SnapshotWriter::new(
+                move |scan: &SessionScan| {
+                    started_tx.send(()).unwrap();
+                    finish_rx.lock_recover().recv().unwrap();
+                    written
+                        .lock_recover()
+                        .push(scan.sessions.iter().map(|s| s.session_id.clone()).collect());
+                    Ok(())
+                },
+                || true,
+                || {},
+            ))
+        };
+        let recent = Mutex::new(None);
+
+        let sessions = scan_sessions_in(|| scanned.clone(), &recent, &writer);
+        assert_eq!(sessions, scanned.sessions);
+        // 列表已返回，而快照还卡在写入中
+        started_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("snapshot write started");
+        assert!(written.lock_recover().is_empty());
+        // 扫描结果照常登记给正文同步复用
+        let reused = take_recent_scan(&recent, Instant::now()).expect("scan offered to index");
+        assert_eq!(reused.sessions, scanned.sessions);
+        assert_eq!(reused.complete_providers, scanned.complete_providers);
+
+        finish_tx.send(()).unwrap();
+        writer.wait_idle();
+        assert_eq!(*written.lock_recover(), [vec!["listed".to_string()]]);
+    }
+
     fn write_codex_session(path: &Path, session_id: &str) {
         std::fs::write(
             path,
@@ -475,6 +579,26 @@ mod tests {
                 .expect_err("expected outside-root path to be rejected");
 
         assert!(err.contains("outside provider roots"));
+    }
+
+    /// 读取接受经目录链接接入的会话（spec「设计 10」规则 2），删除不放宽，仍只认规则 1。
+    #[cfg(unix)]
+    #[test]
+    fn delete_refuses_sources_reached_through_a_symlink() {
+        let root = tempdir().expect("root");
+        let outside = tempdir().expect("outside");
+        let target = outside.path().join("claude-ext");
+        std::fs::create_dir_all(&target).expect("target");
+        let real = target.join("c.jsonl");
+        std::fs::write(&real, "{}\n").expect("write source");
+        std::os::unix::fs::symlink(&target, root.path().join("-ext")).expect("symlink");
+        let linked = root.path().join("-ext").join("c.jsonl");
+
+        let err = delete_session_with_roots("claude", "c", &linked, &[root.path().to_path_buf()])
+            .expect_err("expected linked source to be rejected");
+
+        assert!(err.contains("outside provider roots"), "{err}");
+        assert!(real.exists());
     }
 
     #[test]

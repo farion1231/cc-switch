@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { sessionsApi } from "@/lib/api/sessions";
@@ -8,11 +8,17 @@ import type { SessionContentHit, SessionIndexStatus } from "@/types";
 /** 输入停顿多久后才查正文（毫秒） */
 const SEARCH_DEBOUNCE_MS = 250;
 
+/** 后端对「索引格式版本更高」错误加的稳定前缀（见 commands/session_manager.rs） */
+const INDEX_NEWER_PREFIX = "index_newer";
+
 export const sessionContentKeys = {
   all: ["sessionContentSearch"] as const,
   search: (query: string, providerIds: string[]) =>
     ["sessionContentSearch", query, providerIds] as const,
 };
+
+const isIndexNewer = (message: string | null) =>
+  !!message && message.startsWith(INDEX_NEWER_PREFIX);
 
 /** 命中与会话对应用的键：同一会话文件只有一个命中 */
 export const getContentHitKey = (
@@ -48,6 +54,11 @@ interface UseSessionContentSearchResult {
    * 索引打不开或查询失败都会走到这里（见 `session_manager/search.rs`）。
    */
   error: string | null;
+  /**
+   * 索引由更新版本的程序创建，本版本不能读写：界面提示升级，不提供重试，
+   * 也不再触发索引同步（同步只会得到同一个错误，重试不会让它消失）。
+   */
+  indexNewer: boolean;
   /** 重新查一次（失败提示里的重试） */
   retry: () => void;
 }
@@ -66,6 +77,8 @@ export function useSessionContentSearch({
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<SessionIndexStatus | null>(null);
   const [debounced, setDebounced] = useState(() => query.trim());
+  const [syncNewer, setSyncNewer] = useState(false);
+  const indexNewerRef = useRef(false);
 
   useEffect(() => {
     const next = query.trim();
@@ -113,14 +126,23 @@ export function useSessionContentSearch({
   // 会话列表每次读取成功后同步索引；后端只处理有变化的会话，已在跑时只排一次重跑
   useEffect(() => {
     // 空列表也要同步，以清理已被外部删除的会话；首次读取完成前不启动。
-    if (!enabled || !listIsSuccess || listUpdatedAt === 0) return;
+    if (
+      !enabled ||
+      !listIsSuccess ||
+      listUpdatedAt === 0 ||
+      indexNewerRef.current
+    )
+      return;
     let cancelled = false;
     sessionsApi
       .syncContentIndex()
       .then((next) => {
         if (!cancelled) setStatus(next);
       })
-      .catch((error) => console.warn("同步会话正文索引失败", error));
+      .catch((error) => {
+        if (isIndexNewer(extractErrorMessage(error))) setSyncNewer(true);
+        else console.warn("同步会话正文索引失败", error);
+      });
     return () => {
       cancelled = true;
     };
@@ -164,17 +186,22 @@ export function useSessionContentSearch({
         extractErrorMessage(search.error) || "Unknown search error"
       : null;
 
+  const indexNewer = enabled && (syncNewer || isIndexNewer(error));
+  indexNewerRef.current = indexNewer;
+
   return {
     hits,
     status: enabled ? (status ?? search.data?.status ?? null) : null,
     isSearching: enabled && query.trim() !== "" && search.isFetching,
     error,
+    indexNewer,
     // 索引读不出来时重试只重新查询是不够的：后端会删掉坏索引重建出一个**空**索引，
     // 查询随之成功返回零命中，界面又变回「没有会话包含该词」。重新收录挂在这里是
     // 列表刷新后的同步，而列表有 staleTime，停在页面上点重试不会触发它。
     // 顺手再同步一次：后端按变化处理，已经在跑时只排一次重跑，重复调用无害；
     // 进度事件会让查询重新执行。
     retry: () => {
+      if (indexNewer) return;
       void search.refetch();
       sessionsApi
         .syncContentIndex()

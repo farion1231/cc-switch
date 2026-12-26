@@ -11,6 +11,7 @@ import { createTestQueryClient } from "../utils/testQueryClient";
 vi.mock("@/lib/api/sessions", () => ({
   sessionsApi: {
     list: vi.fn(),
+    listPersisted: vi.fn(async () => []),
     syncContentIndex: vi.fn(),
     searchContent: vi.fn(),
   },
@@ -248,6 +249,33 @@ describe("useSessionContentSearch failure reporting", () => {
         syncBefore + 1,
       ),
     );
+  });
+
+  it("flags a newer index format, offers no retry and never syncs", async () => {
+    vi.mocked(sessionsApi.searchContent).mockRejectedValue(
+      "index_newer: Session index was created by a newer version of CC Switch; please upgrade",
+    );
+    vi.mocked(sessionsApi.list).mockResolvedValue([session]);
+    const { result } = renderSearch(true, { query: "needle" });
+
+    await waitFor(() => expect(result.current.content.indexNewer).toBe(true));
+    const syncBefore = vi.mocked(sessionsApi.syncContentIndex).mock.calls
+      .length;
+    const searchBefore = vi.mocked(sessionsApi.searchContent).mock.calls.length;
+
+    await act(async () => {
+      result.current.content.retry();
+    });
+    // 重试不再查询也不再同步：升级之前结果不会变
+    expect(sessionsApi.syncContentIndex).toHaveBeenCalledTimes(syncBefore);
+    expect(sessionsApi.searchContent).toHaveBeenCalledTimes(searchBefore);
+  });
+
+  it("does not flag an ordinary failure as a newer index", async () => {
+    vi.mocked(sessionsApi.searchContent).mockRejectedValue("boom");
+    const { result } = renderSearch(true, { query: "needle" });
+    await waitFor(() => expect(result.current.content.error).toBe("boom"));
+    expect(result.current.content.indexNewer).toBe(false);
   });
 
   it("keeps a non-empty reason even when the command rejects with an empty message", async () => {

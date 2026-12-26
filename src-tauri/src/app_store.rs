@@ -35,7 +35,12 @@ fn read_override_from_store(app: &tauri::AppHandle) -> Option<PathBuf> {
         }
     };
 
-    match store.get(STORE_KEY_APP_CONFIG_DIR) {
+    override_from_store_value(store.get(STORE_KEY_APP_CONFIG_DIR).as_ref())
+}
+
+/// Store 里 `app_config_dir_override` 的取值规则：去空白、展开 `~`、目录不存在则忽略
+fn override_from_store_value(value: Option<&Value>) -> Option<PathBuf> {
+    match value {
         Some(Value::String(path_str)) => {
             let path_str = path_str.trim();
             if path_str.is_empty() {
@@ -61,6 +66,34 @@ fn read_override_from_store(app: &tauri::AppHandle) -> Option<PathBuf> {
         }
         None => None,
     }
+}
+
+/// 不启动 Tauri 的进程（会话 CLI）设置 app_config_dir 覆盖值并更新缓存，之后
+/// [`crate::config::get_app_config_dir`] 与 GUI 解析出同一个目录：
+///
+/// 1. `explicit`（命令行显式指定）优先，原样使用；
+/// 2. 否则不经 `AppHandle` 直接读 Store 文件 `store_file`（`app_paths.json`）里的覆盖值，
+///    规则同 GUI 读 Store（去空白、展开 `~`、目录不存在则忽略）；文件不存在或读不出来时没有覆盖值；
+/// 3. 都没有时清空覆盖值，回到默认目录。
+///
+/// 返回生效的覆盖值。
+pub fn load_app_config_dir_override_from_file(
+    explicit: Option<PathBuf>,
+    store_file: Option<&std::path::Path>,
+) -> Option<PathBuf> {
+    let value = explicit.or_else(|| {
+        let raw = std::fs::read(store_file?).ok()?;
+        let entries: serde_json::Map<String, Value> = match serde_json::from_slice(&raw) {
+            Ok(entries) => entries,
+            Err(e) => {
+                log::warn!("无法解析 Store 文件 {store_file:?}: {e}");
+                return None;
+            }
+        };
+        override_from_store_value(entries.get(STORE_KEY_APP_CONFIG_DIR))
+    });
+    update_cached_override(value.clone());
+    value
 }
 
 /// 从 Store 刷新 app_config_dir 覆盖值并更新缓存

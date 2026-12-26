@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -578,6 +579,42 @@ describe("SessionManagerPage", () => {
     searchSpy.mockRestore();
   });
 
+  it("tells the user to upgrade, without a retry, when the text index is a newer format", async () => {
+    const searchSpy = vi
+      .spyOn(sessionsApi, "searchContent")
+      .mockRejectedValue(
+        "index_newer: Session index was created by a newer version of CC Switch; please upgrade",
+      );
+    renderPage("codex");
+    await screen.findByText("Alpha Session");
+    const box = screen.getByRole("textbox", { name: "搜索会话" });
+    const upgradeNotice =
+      "正文索引由更新版本的 CC Switch 创建，当前版本无法使用，请升级后再搜索正文。标题和目录搜索不受影响";
+
+    // 标题有命中：列表照常显示，上方提示升级，不给重试，也不露出原始错误
+    fireEvent.change(box, { target: { value: "Alpha" } });
+    expect(await screen.findByText(upgradeNotice)).toBeInTheDocument();
+    expect(
+      within(sessionList()).getAllByRole("button", { name: /Alpha Session/ })
+        .length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(screen.queryByText(/index_newer/)).toBeNull();
+    expect(
+      screen.queryByText("正文搜索失败，暂时只能按标题、目录和首末消息查找"),
+    ).toBeNull();
+
+    // 标题也没有命中：空状态承载同样的说明，同样没有重试
+    fireEvent.change(box, { target: { value: "const a" } });
+    expect(await screen.findByText(upgradeNotice)).toBeInTheDocument();
+    expect(
+      screen.queryByText("没有会话的标题、目录或消息正文包含“const a”"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(screen.queryByText(/index_newer/)).toBeNull();
+    searchSpy.mockRestore();
+  });
+
   it("keeps message text search off by default and offers it from an empty search", async () => {
     setSettings({ sessionContentSearchEnabled: undefined });
     const sync = vi.spyOn(sessionsApi, "syncContentIndex");
@@ -671,6 +708,246 @@ describe("SessionManagerPage", () => {
     } finally {
       list.mockRestore();
     }
+  });
+
+  describe("saved session list on a cold start", () => {
+    const savedSession: SessionMeta = {
+      providerId: "codex",
+      sessionId: "saved-session",
+      title: "Saved Session",
+      projectDir: "/mock/codex",
+      createdAt: Date.now() - 6 * HOUR,
+      lastActiveAt: Date.now() - 6 * HOUR,
+      sourcePath: "/mock/codex/saved.jsonl",
+    };
+    const refreshingNotice = "正在刷新会话列表，先显示上次保存的列表";
+    const failedNotice = "刷新会话列表失败，显示的是上次保存的列表";
+
+    /** 真实扫描挂起，直到用例手动给出结果 */
+    const holdRealScan = () => {
+      let settle: {
+        resolve: (sessions: SessionMeta[]) => void;
+        reject: (error: unknown) => void;
+      } = { resolve: () => undefined, reject: () => undefined };
+      const list = vi.spyOn(sessionsApi, "list").mockReturnValue(
+        new Promise((resolve, reject) => {
+          settle = { resolve, reject };
+        }),
+      );
+      return { list, settle: () => settle };
+    };
+
+    /** 让已经排队的请求和渲染都跑完：真实扫描没返回前，这期间不能触发同步 */
+    const flush = () =>
+      act(async () => {
+        for (let i = 0; i < 5; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      });
+
+    it("shows the saved list first and replaces it with the real scan", async () => {
+      const persisted = vi
+        .spyOn(sessionsApi, "listPersisted")
+        .mockResolvedValue([savedSession]);
+      const sync = vi.spyOn(sessionsApi, "syncContentIndex");
+      const scan = holdRealScan();
+      try {
+        renderPage("codex");
+
+        expect(
+          await within(
+            await screen.findByRole("region", { name: "会话列表" }),
+          ).findByText("Saved Session"),
+        ).toBeInTheDocument();
+        expect(screen.getByText(refreshingNotice)).toBeInTheDocument();
+        expect(
+          screen.queryByText("加载会话中...", { selector: "[role=status]" }),
+        ).not.toBeInTheDocument();
+        // 应用菜单的数量按占位列表显示，不再转圈
+        expect(
+          screen.getByRole("button", { name: /^应用：/ }),
+        ).toHaveTextContent("1");
+
+        await flush();
+        expect(persisted).toHaveBeenCalledTimes(1);
+        expect(sync).not.toHaveBeenCalled();
+
+        const now = Date.now();
+        scan.settle().resolve([
+          {
+            providerId: "codex",
+            sessionId: "codex-session-1",
+            title: "Alpha Session",
+            projectDir: "/mock/codex",
+            createdAt: now - 3 * HOUR,
+            lastActiveAt: now - HOUR,
+            sourcePath: "/mock/codex/session-1.jsonl",
+          },
+        ]);
+
+        expect(await screen.findByText("Alpha Session")).toBeInTheDocument();
+        expect(screen.queryByText("Saved Session")).not.toBeInTheDocument();
+        expect(screen.queryByText(refreshingNotice)).not.toBeInTheDocument();
+        // 真实扫描成功后才同步正文索引
+        await waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
+        expect(persisted).toHaveBeenCalledTimes(1);
+      } finally {
+        scan.list.mockRestore();
+        persisted.mockRestore();
+        sync.mockRestore();
+      }
+    });
+
+    it("keeps the saved list and says so when the real scan fails", async () => {
+      const persisted = vi
+        .spyOn(sessionsApi, "listPersisted")
+        .mockResolvedValue([savedSession]);
+      const sync = vi.spyOn(sessionsApi, "syncContentIndex");
+      const scan = holdRealScan();
+      try {
+        renderPage("codex");
+        expect(await screen.findByText("Saved Session")).toBeInTheDocument();
+
+        scan.settle().reject("scan exploded");
+        const alert = await screen.findByRole("alert");
+        expect(alert).toHaveTextContent(failedNotice);
+        expect(alert).toHaveTextContent("scan exploded");
+        expect(screen.getByText("Saved Session")).toBeInTheDocument();
+        await flush();
+        expect(sync).not.toHaveBeenCalled();
+
+        // 重试成功后换成真实列表
+        scan.list.mockRestore();
+        await userEvent.click(
+          within(alert).getByRole("button", { name: "重试" }),
+        );
+        expect(await screen.findByText("Alpha Session")).toBeInTheDocument();
+        expect(screen.queryByText("Saved Session")).not.toBeInTheDocument();
+        expect(screen.queryByText(failedNotice)).not.toBeInTheDocument();
+        await waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
+      } finally {
+        scan.list.mockRestore();
+        persisted.mockRestore();
+        sync.mockRestore();
+      }
+    });
+
+    it.each([
+      ["one session", ["Saved Session"]],
+      ["several sessions", ["Saved Session", "Other Saved"]],
+    ])(
+      "drops %s deleted from the saved list without ending the refresh",
+      async (_case, titles) => {
+        const saved = (title: string): SessionMeta => ({
+          ...savedSession,
+          sessionId: title,
+          title,
+          sourcePath: `/mock/codex/${title}.jsonl`,
+        });
+        const persisted = vi
+          .spyOn(sessionsApi, "listPersisted")
+          .mockResolvedValue([
+            savedSession,
+            saved("Other Saved"),
+            saved("Kept Saved"),
+          ]);
+        const sync = vi.spyOn(sessionsApi, "syncContentIndex");
+        const scan = holdRealScan();
+        try {
+          renderPage("codex");
+          expect(await screen.findByText("Saved Session")).toBeInTheDocument();
+
+          // 一个走删除 mutation，多个走批量删除
+          await userEvent.click(
+            screen.getByRole("button", { name: "会话的更多操作" }),
+          );
+          await userEvent.click(
+            await screen.findByRole("menuitem", { name: "选择多个…" }),
+          );
+          for (const title of titles) {
+            fireEvent.click(
+              screen.getByRole("checkbox", { name: `选择 ${title}` }),
+            );
+          }
+          fireEvent.click(
+            screen.getByRole("button", {
+              name: `删除 ${titles.length} 个会话…`,
+            }),
+          );
+          fireEvent.click(
+            within(await screen.findByRole("alertdialog")).getByRole("button", {
+              name:
+                titles.length === 1
+                  ? "删除会话"
+                  : `删除 ${titles.length} 个会话`,
+            }),
+          );
+          for (const title of titles) {
+            await waitFor(() =>
+              expect(screen.queryByText(title)).not.toBeInTheDocument(),
+            );
+          }
+
+          // 真实扫描仍未返回：其余占位行还在，不能变成空列表或被当成读取成功
+          expect(screen.getByText("Kept Saved")).toBeInTheDocument();
+          expect(screen.getByText(refreshingNotice)).toBeInTheDocument();
+          await flush();
+          expect(sync).not.toHaveBeenCalled();
+        } finally {
+          scan.list.mockRestore();
+          persisted.mockRestore();
+          sync.mockRestore();
+        }
+      },
+    );
+
+    it.each([
+      ["is empty", () => Promise.resolve([])],
+      ["cannot be read", () => Promise.reject("index_newer")],
+    ])(
+      "loads exactly as before when the saved list %s",
+      async (_case, savedList) => {
+        const persisted = vi
+          .spyOn(sessionsApi, "listPersisted")
+          .mockImplementation(savedList);
+        const sync = vi.spyOn(sessionsApi, "syncContentIndex");
+        const scan = holdRealScan();
+        try {
+          renderPage("codex");
+
+          expect(
+            await screen.findByText("加载会话中...", {
+              selector: "[role=status]",
+            }),
+          ).toBeInTheDocument();
+          await flush();
+          expect(persisted).toHaveBeenCalled();
+          expect(
+            screen.getByText("加载会话中...", { selector: "[role=status]" }),
+          ).toBeInTheDocument();
+          expect(screen.queryByText(refreshingNotice)).not.toBeInTheDocument();
+          expect(
+            screen.queryByRole("region", { name: "会话列表" }),
+          ).not.toBeInTheDocument();
+          expect(sync).not.toHaveBeenCalled();
+
+          scan.settle().resolve([]);
+          await waitFor(() =>
+            expect(
+              screen.queryByText("加载会话中...", {
+                selector: "[role=status]",
+              }),
+            ).not.toBeInTheDocument(),
+          );
+          expect(screen.queryByText(refreshingNotice)).not.toBeInTheDocument();
+          await waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
+        } finally {
+          scan.list.mockRestore();
+          persisted.mockRestore();
+          sync.mockRestore();
+        }
+      },
+    );
   });
 
   it("only offers apps that are shown in the sidebar", async () => {

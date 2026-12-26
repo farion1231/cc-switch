@@ -51,7 +51,7 @@ pub(crate) fn scan_sessions_in_root(root: &Path, status: &mut ScanStatus) -> Vec
     let mut files = Vec::new();
     collect_jsonl_files_with_status(root, &mut files, status);
 
-    PARSE_CACHE.scan_with_status(files, scan_session_file, status)
+    PARSE_CACHE.scan_with_status(files, scan_claude_session_file, status)
 }
 
 pub fn delete_session(_root: &Path, path: &Path, session_id: &str) -> Result<bool, String> {
@@ -90,7 +90,7 @@ pub fn delete_session(_root: &Path, path: &Path, session_id: &str) -> Result<boo
 }
 
 fn parse_session(path: &Path) -> Option<SessionMeta> {
-    scan_session_file(path).ok().flatten()
+    scan_claude_session_file(path).ok().flatten()
 }
 
 /// Claude Code keeps session metadata (`last-prompt`, `custom-title`, `relocated`, …)
@@ -130,9 +130,32 @@ fn last_relocated_cwd(path: &Path) -> Option<String> {
         })
 }
 
+/// 会话 id 先从哪里取；另一处只在前者取不到时使用。
+#[derive(Clone, Copy)]
+enum SessionIdSource {
+    /// 文件名（去扩展名）。Claude 的 fork 文件开头照抄父会话的记录，
+    /// 记录里的 `sessionId` 是父会话的，文件名才是 fork 自己的 id。
+    FileName,
+    /// 第一条带 `sessionId` 的记录。
+    FirstRecord,
+}
+
+/// Claude 列表扫描与删除校验用：会话 id 取文件名。
+fn scan_claude_session_file(path: &Path) -> std::io::Result<Option<SessionMeta>> {
+    scan_transcript(path, SessionIdSource::FileName)
+}
+
+/// 供 Qoder 复用：会话 id 取第一条记录的 `sessionId`，取不到时用文件名。
+pub(super) fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMeta>> {
+    scan_transcript(path, SessionIdSource::FirstRecord)
+}
+
 /// 列表扫描用：读不了（权限、文件被占用等）返回 `Err`，不进解析缓存、下轮重试；
 /// 读到了但不是会话返回 `Ok(None)`，可以缓存。
-pub(super) fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMeta>> {
+fn scan_transcript(
+    path: &Path,
+    id_source: SessionIdSource,
+) -> std::io::Result<Option<SessionMeta>> {
     if is_agent_session(path) {
         return Ok(None);
     }
@@ -143,6 +166,7 @@ pub(super) fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMe
     let mut project_dir: Option<String> = None;
     let mut created_at: Option<i64> = None;
     let mut first_user_message: Option<String> = None;
+    let mut first_slash_command: Option<String> = None;
     let mut head_custom_title = None;
     let mut ai_title = None;
 
@@ -214,8 +238,8 @@ pub(super) fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMe
         if created_at.is_none() {
             created_at = value.get("timestamp").and_then(parse_timestamp_to_ms);
         }
-        // Extract first real user message as title candidate
-        // Skip system-injected caveats and slash commands (e.g. /clear, /compact)
+        // Extract first real user message as title candidate.
+        // Slash commands are kept aside as a fallback; injected and wrapper-only text is skipped.
         if first_user_message.is_none() {
             let is_user = record_type == Some("user")
                 || value
@@ -224,15 +248,12 @@ pub(super) fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMe
                     .and_then(Value::as_str)
                     == Some("user");
             if is_user {
-                if let Some(message) = value.get("message") {
-                    let text = message.get("content").map(extract_text).unwrap_or_default();
-                    let trimmed = text.trim();
-                    if !trimmed.is_empty()
-                        && !trimmed.starts_with("<command-name>")
-                        && !is_injected_text(trimmed)
-                    {
-                        first_user_message = Some(trimmed.to_string());
+                match title_candidate(&value) {
+                    Some(TitleCandidate::Text(text)) => first_user_message = Some(text),
+                    Some(TitleCandidate::SlashCommand(command)) => {
+                        first_slash_command.get_or_insert(command);
                     }
+                    None => {}
                 }
             }
         }
@@ -266,12 +287,16 @@ pub(super) fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMe
                 continue;
             }
             if let Some(message) = value.get("message") {
-                let text = message.get("content").map(extract_text).unwrap_or_default();
+                let content = message.get("content");
+                let text = content.map(extract_text).unwrap_or_default();
                 let trimmed = text.trim();
                 // A local command run last, such as `/model`, ends the file with its command and output.
+                // Interrupt markers and tool-only messages are not conversation text; keep looking back.
                 if !trimmed.is_empty()
                     && !trimmed.starts_with("<command-name>")
                     && !is_injected_text(trimmed)
+                    && !is_interrupt_marker(trimmed)
+                    && !content.is_some_and(is_tool_only)
                 {
                     summary = Some(text);
                 }
@@ -292,14 +317,20 @@ pub(super) fn scan_session_file(path: &Path) -> std::io::Result<Option<SessionMe
         project_dir = relocated_cwd;
     }
 
-    let Some(session_id) = session_id.or_else(|| infer_session_id_from_filename(path)) else {
+    let session_id = match id_source {
+        SessionIdSource::FileName => infer_session_id_from_filename(path).or(session_id),
+        SessionIdSource::FirstRecord => session_id.or_else(|| infer_session_id_from_filename(path)),
+    };
+    let Some(session_id) = session_id else {
         return Ok(None);
     };
 
-    // Title priority: custom-title > first user message > AI title > directory basename
+    // Title priority: custom-title > first user message > AI title > directory basename.
+    // A slash command stands in for the first user message only when no other one was read.
     let title = custom_title
         .or(head_custom_title)
         .or(first_user_message)
+        .or(first_slash_command)
         .or(ai_title)
         .map(|t| truncate_summary(&t, TITLE_MAX_CHARS))
         .or_else(|| {
@@ -348,6 +379,105 @@ fn collect_jsonl_files_with_status(root: &Path, files: &mut Vec<PathBuf>, status
     }
 }
 
+// ─── 子代理转录（spec「设计 3」，D79）────────────────────────────────────
+//
+// 子代理转录放在会话文件旁的 `<会话id>/subagents/` 下（工作流里的在
+// `subagents/workflows/<wf>/`），文件名 `agent-*.jsonl`。它们不进会话列表（见
+// `is_agent_session`），只在正文同步与 `show --agent` 时作为父会话的「子来源」被找出来。
+
+/// 会话文件旁的子代理目录：`<会话文件去扩展名>/subagents`
+fn subagents_dir(session_path: &Path) -> PathBuf {
+    session_path.with_extension("").join("subagents")
+}
+
+/// 文件名形如 `agent-*.jsonl`：子代理转录（`journal.jsonl`、`.meta.json` 不是）
+fn is_subagent_transcript(path: &Path) -> bool {
+    path.extension().and_then(|ext| ext.to_str()) == Some("jsonl")
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("agent-"))
+}
+
+/// 一个会话的全部子代理转录：递归 `<会话id>/subagents/`，只取 `agent-*.jsonl`，返回
+/// `(转录路径, agent)`，按路径排序。`agent` 是转录相对 `subagents/` 的路径去掉 `.jsonl`，
+/// 分隔符一律为 `/`（如 `agent-a1`、`workflows/wf_407a/agent-9f`）。
+///
+/// 会话文件不在时不产出；没有 `subagents/` 目录是正常情况。目录或会话文件读不了时
+/// `status.incomplete` 置位，已经读到的照常返回。
+pub(crate) fn subagent_transcripts(
+    session_path: &Path,
+    status: &mut ScanStatus,
+) -> Vec<(PathBuf, String)> {
+    if !status
+        .metadata(session_path)
+        .is_some_and(|meta| meta.is_file())
+    {
+        return Vec::new();
+    }
+    let root = subagents_dir(session_path);
+    let mut files = Vec::new();
+    collect_subagent_transcripts(&root, &mut files, status);
+    files.sort();
+    files
+        .into_iter()
+        .filter_map(|path| {
+            let agent = subagent_id(&root, &path)?;
+            Some((path, agent))
+        })
+        .collect()
+}
+
+fn collect_subagent_transcripts(dir: &Path, files: &mut Vec<PathBuf>, status: &mut ScanStatus) {
+    for entry in status.entries(dir) {
+        let path = entry.path();
+        if status.is_dir(&path) {
+            collect_subagent_transcripts(&path, files, status);
+        } else if is_subagent_transcript(&path) {
+            files.push(path);
+        }
+    }
+}
+
+/// 转录相对 `subagents/` 的路径去掉 `.jsonl`；路径不是合法 UTF-8 时为 `None`
+fn subagent_id(root: &Path, path: &Path) -> Option<String> {
+    let relative = path.strip_prefix(root).ok()?;
+    let segments = relative
+        .components()
+        .map(|component| match component {
+            std::path::Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let joined = segments.join("/");
+    joined.strip_suffix(".jsonl").map(str::to_string)
+}
+
+/// `agent`（[`subagent_transcripts`] 给出的标识）对应的转录路径。`agent` 必须是
+/// `subagents/` 之下的相对路径：空段、`.`、`..`、绝对路径、反斜杠或盘符都拒绝；最后一段
+/// 必须是 `agent-*`。会话文件或转录文件不在时为 `None`。只按字面拼路径，不跟随链接判断归属，
+/// 读取前仍要经来源校验（`validate_source`）
+pub(crate) fn subagent_transcript_path(session_path: &Path, agent: &str) -> Option<PathBuf> {
+    let segments: Vec<&str> = agent.split('/').collect();
+    let (last, dirs) = segments.split_last()?;
+    let unsafe_segment = |segment: &&str| {
+        segment.is_empty()
+            || *segment == "."
+            || *segment == ".."
+            || segment.contains(['\\', ':', '\0'])
+    };
+    if segments.iter().any(unsafe_segment) || !last.starts_with("agent-") {
+        return None;
+    }
+    if !session_path.is_file() {
+        return None;
+    }
+    let mut path = subagents_dir(session_path);
+    path.extend(dirs);
+    path.push(format!("{last}.jsonl"));
+    path.is_file().then_some(path)
+}
+
 fn remove_path_if_exists(path: &Path) -> std::io::Result<()> {
     match std::fs::metadata(path) {
         Ok(meta) => {
@@ -372,6 +502,8 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     let file = File::open(path).map_err(|e| format!("Failed to open session file: {e}"))?;
     let mut lines = LineSpans::new(BufReader::with_capacity(256 * 1024, file));
     let mut builder = TranscriptBuilder::new(path.with_extension(""));
+    // 子代理转录的记录都带 `isSidechain: true`，读它时不能跳过（spec「设计 3」）
+    builder.accept_sidechain = is_subagent_transcript(path);
 
     // 读错误（文件被截断/替换）时保留已解析部分，与旧实现跳过坏行的行为一致
     while let Ok(Some(span)) = lines.next_line() {
@@ -416,6 +548,8 @@ struct TranscriptBuilder {
     calls: HashMap<String, CallSlot>,
     /// pr-link 会在每轮结束时重复写入，同一个 URL 只出一次
     pr_urls: HashSet<String>,
+    /// 接受 `isSidechain` 记录：读子代理转录（`agent-*.jsonl`）时为 true，主会话文件为 false
+    accept_sidechain: bool,
 }
 
 impl TranscriptBuilder {
@@ -425,6 +559,7 @@ impl TranscriptBuilder {
             drafts: Vec::new(),
             calls: HashMap::new(),
             pr_urls: HashSet::new(),
+            accept_sidechain: false,
         }
     }
 
@@ -446,7 +581,7 @@ impl TranscriptBuilder {
     }
 
     fn push(&mut self, record: RawRecord<'_>, line: JsonlSpan) {
-        if is_true(&record.is_sidechain) || is_true(&record.is_meta) {
+        if (is_true(&record.is_sidechain) && !self.accept_sidechain) || is_true(&record.is_meta) {
             return;
         }
         let ts = record.timestamp.as_ref().and_then(parse_timestamp_to_ms);
@@ -1394,6 +1529,93 @@ fn is_injected_text(text: &str) -> bool {
         || text.starts_with("<task-notification>")
 }
 
+/// 用户按 Esc 打断时 Claude Code 写入的占位文本，如 `[Request interrupted by user for tool use]`。
+fn is_interrupt_marker(text: &str) -> bool {
+    text.starts_with("[Request interrupted by user")
+}
+
+/// 内容块里有工具调用或工具结果，此外没有非空文本：这条消息不是对话正文。
+/// 按内容块判断，不看 [`extract_text`] 给出的 `[Tool: X]` 文本。
+fn is_tool_only(content: &Value) -> bool {
+    let Value::Array(items) = content else {
+        return false;
+    };
+    let mut has_tool = false;
+    for item in items {
+        match item.get("type").and_then(Value::as_str) {
+            Some("tool_use" | "toolCall" | "tool_result") => has_tool = true,
+            _ if !extract_text(item).trim().is_empty() => return false,
+            _ => {}
+        }
+    }
+    has_tool
+}
+
+/// 标题候选文本开头可以整块去掉的包装标签（实测会话里以 `<` 开头的标题用到的）。
+/// `pasted_content` 的闭合标签带属性：`</pasted_content id="…">`。
+const TITLE_WRAPPER_TAGS: &[&str] = &["system-reminder", "pasted_content"];
+
+/// 去掉开头连续的包装标签块；块没有闭合标签时原样返回，不认识的标签不动。
+fn strip_leading_wrapper_blocks(text: &str) -> &str {
+    let mut rest = text.trim_start();
+    'blocks: loop {
+        for tag in TITLE_WRAPPER_TAGS {
+            let Some(after_open) = rest.strip_prefix('<').and_then(|r| r.strip_prefix(tag)) else {
+                continue;
+            };
+            if !after_open.starts_with(['>', ' ', '\t', '\r', '\n']) {
+                continue;
+            }
+            let close = format!("</{tag}");
+            let Some(close_at) = after_open.find(&close) else {
+                return rest;
+            };
+            let after_close = &after_open[close_at + close.len()..];
+            let Some(end) = after_close
+                .starts_with(['>', ' '])
+                .then(|| after_close.find('>'))
+                .flatten()
+            else {
+                return rest;
+            };
+            rest = after_close[end + 1..].trim_start();
+            continue 'blocks;
+        }
+        return rest;
+    }
+}
+
+/// 一条用户记录能给标题提供什么。
+enum TitleCandidate {
+    /// 真正的用户输入（已去掉开头的包装标签块）。
+    Text(String),
+    /// 斜杠命令，写成 `/命令 参数`；只在读到的范围内没有别的用户消息时当标题。
+    SlashCommand(String),
+}
+
+/// 用户记录的标题候选；不是用户亲手输入的（元信息、压缩摘要、注入内容、中断标记、
+/// 只有工具结果的）返回 `None`。参照正文索引对可见消息的判断。
+fn title_candidate(value: &Value) -> Option<TitleCandidate> {
+    let flag = |field| value.get(field).and_then(Value::as_bool) == Some(true);
+    if flag("isMeta") || flag("isCompactSummary") {
+        return None;
+    }
+    let content = value.get("message")?.get("content")?;
+    if is_tool_only(content) {
+        return None;
+    }
+    let text = extract_text(content);
+    let trimmed = text.trim();
+    if trimmed.is_empty() || is_injected_text(trimmed) || is_interrupt_marker(trimmed) {
+        return None;
+    }
+    if trimmed.starts_with("<command-") {
+        return slash_command(trimmed).map(TitleCandidate::SlashCommand);
+    }
+    let body = strip_leading_wrapper_blocks(trimmed).trim_end();
+    (!body.is_empty()).then(|| TitleCandidate::Text(body.to_string()))
+}
+
 /// `<command-name>/compact</command-name><command-args>…</command-args>` → `/compact …`
 fn slash_command(text: &str) -> Option<String> {
     if !text.starts_with("<command-") {
@@ -1836,10 +2058,69 @@ mod tests {
         )
         .expect("write session");
 
-        delete_session(temp.path(), &path, "session-123").expect("delete session");
+        delete_session(temp.path(), &path, "abc123-session").expect("delete session");
 
         assert!(!path.exists());
         assert!(!sidecar.exists());
+    }
+
+    #[test]
+    fn fork_file_takes_its_session_id_from_the_file_name() {
+        const PARENT: &str = "0b294b94-0000-4000-8000-000000000000";
+        const FORK: &str = "8f7e936d-0000-4000-8000-000000000000";
+        let record = |session_id: &str, minute: u32, text: &str| {
+            format!(
+                "{{\"type\":\"user\",\"message\":{{\"role\":\"user\",\"content\":\"{text}\"}},\"sessionId\":\"{session_id}\",\"cwd\":\"/tmp/project\",\"timestamp\":\"2026-03-06T10:{minute:02}:00Z\"}}\n"
+            )
+        };
+        let temp = tempdir().expect("tempdir");
+        let parent = temp.path().join(format!("{PARENT}.jsonl"));
+        let fork = temp.path().join(format!("{FORK}.jsonl"));
+        let fork_sidecar = temp.path().join(FORK);
+        std::fs::create_dir_all(fork_sidecar.join("tool-results")).expect("sidecar");
+        let inherited = format!(
+            "{}{}",
+            record(PARENT, 0, "Start the work"),
+            record(PARENT, 1, "Keep going")
+        );
+        std::fs::write(&parent, &inherited).expect("write parent");
+        // The fork copies the parent's records, then continues under its own id.
+        std::fs::write(
+            &fork,
+            format!(
+                "{inherited}{}{}",
+                record(FORK, 2, "Try another approach"),
+                record(FORK, 3, "Finish it")
+            ),
+        )
+        .expect("write fork");
+
+        let mut sessions = scan_sessions_in_root(temp.path(), &mut ScanStatus::default());
+        sessions.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+        let ids: Vec<_> = sessions.iter().map(|s| s.session_id.as_str()).collect();
+        assert_eq!(ids, [PARENT, FORK]);
+        let fork_meta = &sessions[1];
+        assert_eq!(fork_meta.source_path.as_deref(), fork.to_str());
+        let resume = fork_meta.resume_command.as_deref().unwrap();
+        assert!(resume.contains(FORK), "{resume}");
+        assert!(!resume.contains(PARENT), "{resume}");
+        assert_eq!(
+            sessions[0].resume_command.as_deref(),
+            Some(format!("claude --resume {PARENT}").as_str())
+        );
+
+        // Qoder reuses `scan_session_file`, whose id still comes from the first record.
+        let qoder_view = scan_session_file(&fork).unwrap().unwrap();
+        assert_eq!(qoder_view.session_id, PARENT);
+
+        let err = delete_session(temp.path(), &fork, PARENT).unwrap_err();
+        assert!(err.contains("mismatch"), "{err}");
+        assert!(fork.exists() && fork_sidecar.exists());
+
+        delete_session(temp.path(), &fork, FORK).expect("delete fork");
+        assert!(!fork.exists());
+        assert!(!fork_sidecar.exists());
+        assert!(parent.exists());
     }
 
     #[test]
@@ -2167,6 +2448,206 @@ mod tests {
         );
     }
 
+    fn write_records(path: &Path, records: &[Value]) {
+        let body: String = records.iter().map(|record| format!("{record}\n")).collect();
+        std::fs::write(path, body).expect("write");
+    }
+
+    fn user_record(content: Value) -> Value {
+        serde_json::json!({
+            "type": "user",
+            "sessionId": "s",
+            "cwd": "/tmp/project",
+            "timestamp": "2026-03-06T10:00:00Z",
+            "message": { "role": "user", "content": content },
+        })
+    }
+
+    fn assistant_record(content: Value) -> Value {
+        serde_json::json!({
+            "type": "assistant",
+            "sessionId": "s",
+            "cwd": "/tmp/project",
+            "timestamp": "2026-03-06T10:01:00Z",
+            "message": { "role": "assistant", "content": content },
+        })
+    }
+
+    #[test]
+    fn title_skips_wrapper_tags_and_slash_commands() {
+        use serde_json::json;
+        let slash = user_record(json!(
+            "<command-message>run</command-message>\n<command-name>/run</command-name>\n<command-args>T04 fix titles</command-args>"
+        ));
+        let skill_body = {
+            let mut record = user_record(
+                json!([{ "type": "text", "text": "Base directory for this skill: /x" }]),
+            );
+            record["isMeta"] = json!(true);
+            record
+        };
+        let tool_call = assistant_record(
+            json!([{ "type": "tool_use", "id": "t1", "name": "Bash", "input": {} }]),
+        );
+        let tool_result = user_record(
+            json!([{ "type": "tool_result", "tool_use_id": "t1", "content": "abc123 feat: something" }]),
+        );
+        let interrupt =
+            user_record(json!([{ "type": "text", "text": "[Request interrupted by user]" }]));
+        let reply = assistant_record(json!([{ "type": "text", "text": "Done." }]));
+
+        let cases: Vec<(&str, Vec<Value>, &str)> = vec![
+            (
+                "slash command, then a real question",
+                vec![
+                    slash.clone(),
+                    skill_body.clone(),
+                    tool_call.clone(),
+                    tool_result.clone(),
+                    interrupt.clone(),
+                    reply.clone(),
+                    user_record(json!("为什么标题是命令")),
+                ],
+                "为什么标题是命令",
+            ),
+            (
+                "only a slash command",
+                vec![slash.clone(), skill_body.clone(), tool_call, tool_result, reply.clone()],
+                "/run T04 fix titles",
+            ),
+            (
+                "only an old-format slash command",
+                vec![
+                    user_record(json!("<command-name>/clear</command-name>\n<command-message>clear</command-message>")),
+                    reply.clone(),
+                ],
+                "/clear",
+            ),
+            (
+                "pasted block, then the question",
+                vec![user_record(json!(
+                    "\n\n<pasted_content id=\"f696\">\npasted log line\n</pasted_content id=\"f696\">\n\n这段报错是什么原因"
+                ))],
+                "这段报错是什么原因",
+            ),
+            (
+                "system reminders in separate text blocks",
+                vec![user_record(json!([
+                    { "type": "text", "text": "<system-reminder>\nYou are in a worktree.\n</system-reminder>" },
+                    { "type": "text", "text": "<system-reminder>\nMore context.\n</system-reminder>" },
+                    { "type": "text", "text": "Work in the repo and fix the bug" },
+                ]))],
+                "Work in the repo and fix the bug",
+            ),
+            (
+                "wrapper-only message is skipped",
+                vec![
+                    user_record(json!("<pasted_content id=\"a1\">\nonly pasted\n</pasted_content id=\"a1\">")),
+                    reply.clone(),
+                    user_record(json!("look at the paste above")),
+                ],
+                "look at the paste above",
+            ),
+            (
+                "unclosed wrapper is kept as is",
+                vec![user_record(json!("<pasted_content id=\"a2\">\nno end tag"))],
+                "<pasted_content id=\"a2\">\nno end tag",
+            ),
+            (
+                "unknown tag is kept as is",
+                vec![user_record(json!("<div>layout</div> is broken"))],
+                "<div>layout</div> is broken",
+            ),
+            (
+                "custom title wins and is not cleaned",
+                vec![
+                    slash.clone(),
+                    user_record(json!("the real question")),
+                    json!({ "type": "custom-title", "customTitle": "<pasted_content> kept", "sessionId": "s" }),
+                ],
+                "<pasted_content> kept",
+            ),
+            (
+                "slash command fallback still beats the AI title",
+                vec![
+                    json!({ "type": "ai-title", "aiTitle": "Generated title" }),
+                    slash,
+                    reply,
+                ],
+                "/run T04 fix titles",
+            ),
+        ];
+
+        let temp = tempdir().expect("tempdir");
+        let path = temp.path().join("session-title.jsonl");
+        for (case, records, expected) in cases {
+            write_records(&path, &records);
+            let meta = parse_session(&path).unwrap();
+            assert_eq!(meta.title.as_deref(), Some(expected), "{case}");
+        }
+    }
+
+    #[test]
+    fn summary_skips_interrupt_markers_and_tool_only_messages() {
+        use serde_json::json;
+        let question = user_record(json!("fix the flaky test"));
+        let tool_call = assistant_record(json!([
+            { "type": "thinking", "thinking": "let me look" },
+            { "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "ls" } },
+        ]));
+        let tool_result = user_record(json!([
+            { "type": "tool_result", "tool_use_id": "t1", "content": [{ "type": "text", "text": "Exit code 1" }] },
+        ]));
+        let interrupt = user_record(json!([
+            { "type": "text", "text": "[Request interrupted by user for tool use]" },
+        ]));
+
+        let temp = tempdir().expect("tempdir");
+        let path = temp.path().join("session-summary.jsonl");
+
+        write_records(
+            &path,
+            &[
+                question.clone(),
+                assistant_record(
+                    json!([{ "type": "text", "text": "The test now waits for the server." }]),
+                ),
+                tool_call.clone(),
+                tool_result.clone(),
+                interrupt.clone(),
+            ],
+        );
+        let meta = parse_session(&path).unwrap();
+        assert_eq!(
+            meta.summary.as_deref(),
+            Some("The test now waits for the server.")
+        );
+
+        // The 30-line tail holds only tool calls, tool results and interrupt markers.
+        let mut records = vec![question.clone()];
+        for _ in 0..15 {
+            records.extend([tool_call.clone(), tool_result.clone(), interrupt.clone()]);
+        }
+        write_records(&path, &records);
+        let meta = parse_session(&path).unwrap();
+        assert_eq!(meta.summary, None);
+        assert_eq!(meta.title.as_deref(), Some("fix the flaky test"));
+
+        // A reply that starts with a Markdown link is ordinary text.
+        let link = "[PR #462](https://github.com/o/r/pull/462) is merged.";
+        write_records(
+            &path,
+            &[
+                question,
+                tool_call,
+                tool_result,
+                assistant_record(json!([{ "type": "text", "text": link }])),
+            ],
+        );
+        let meta = parse_session(&path).unwrap();
+        assert_eq!(meta.summary.as_deref(), Some(link));
+    }
+
     #[test]
     fn agent_and_journal_files_are_excluded_from_sessions() {
         for (case, file_name, content, excluded) in [
@@ -2195,6 +2676,267 @@ mod tests {
 
             assert_eq!(is_agent_session(&path), excluded, "{case}");
         }
+    }
+
+    // ── 子代理转录（spec「设计 3」，D79）────────────────────────────────────
+
+    const SESSION: &str = "5c1d0e2a-0000-4000-8000-000000000000";
+
+    fn sidechain_record(kind: &str, uuid: &str, text: &str) -> Value {
+        serde_json::json!({
+            "type": kind,
+            "isSidechain": true,
+            "sessionId": SESSION,
+            "uuid": uuid,
+            "timestamp": "2026-03-06T10:02:00Z",
+            "message": {
+                "role": kind,
+                "id": format!("msg-{uuid}"),
+                "content": [{ "type": "text", "text": text }],
+            },
+        })
+    }
+
+    /// `projects/proj/<SESSION>.jsonl` 与它的子代理目录：两份转录（一份在工作流里），
+    /// 外加 `journal.jsonl`、`.meta.json` 与 `tool-results/`；另有一个没有会话文件的
+    /// `orphan/subagents/`。返回 `(projects 根目录, 会话文件)`
+    fn session_with_subagents(temp: &Path) -> (PathBuf, PathBuf) {
+        let root = temp.join("projects");
+        let project = root.join("proj");
+        let session = project.join(format!("{SESSION}.jsonl"));
+        let subagents = project.join(SESSION).join("subagents");
+        let workflow = subagents.join("workflows").join("wf");
+        std::fs::create_dir_all(&workflow).unwrap();
+        std::fs::create_dir_all(project.join(SESSION).join("tool-results")).unwrap();
+        write_records(
+            &session,
+            &[
+                user_record(Value::String("main question".into())),
+                assistant_record(serde_json::json!([{ "type": "text", "text": "main answer" }])),
+            ],
+        );
+        write_records(
+            &subagents.join("agent-a.jsonl"),
+            &[
+                sidechain_record("user", "u1", "subagent task alpha"),
+                sidechain_record("assistant", "a1", "subagent report alpha"),
+            ],
+        );
+        std::fs::write(subagents.join("agent-a.meta.json"), "{}").unwrap();
+        std::fs::write(subagents.join("journal.jsonl"), "{}\n").unwrap();
+        write_records(
+            &workflow.join("agent-b.jsonl"),
+            &[sidechain_record("user", "u2", "workflow task beta")],
+        );
+        std::fs::write(workflow.join("journal.jsonl"), "{}\n").unwrap();
+        std::fs::write(
+            project.join(SESSION).join("tool-results").join("t.txt"),
+            "out",
+        )
+        .unwrap();
+        let orphan = project.join("orphan").join("subagents");
+        std::fs::create_dir_all(&orphan).unwrap();
+        write_records(
+            &orphan.join("agent-c.jsonl"),
+            &[sidechain_record("user", "u3", "orphan task")],
+        );
+        (root, session)
+    }
+
+    #[test]
+    fn subagent_transcripts_are_discovered_under_the_session_directory() {
+        use crate::session_manager::children;
+
+        let temp = tempdir().unwrap();
+        let (root, session) = session_with_subagents(temp.path());
+        let subagents = session.with_extension("").join("subagents");
+        let agent_a = subagents.join("agent-a.jsonl");
+        let agent_b = subagents.join("workflows").join("wf").join("agent-b.jsonl");
+
+        // 按会话文件找：递归 subagents/，只取 agent-*.jsonl
+        let mut status = ScanStatus::default();
+        assert_eq!(
+            subagent_transcripts(&session, &mut status),
+            [
+                (agent_a.clone(), "agent-a".to_string()),
+                (agent_b.clone(), "workflows/wf/agent-b".to_string()),
+            ]
+        );
+        assert!(!status.incomplete);
+
+        // 同步用的入口：给出一轮扫描的全部会话，孤儿目录（没有同名会话文件）不产出
+        let sessions = scan_sessions_in_root(&root, &mut ScanStatus::default());
+        assert_eq!(sessions.len(), 1);
+        let parent = session.to_string_lossy().into_owned();
+        let found = children::discover(&sessions);
+        assert_eq!(
+            found
+                .sources
+                .iter()
+                .map(|child| (
+                    child.provider_id.as_str(),
+                    child.source_path.as_str(),
+                    child.parent_path.as_str(),
+                    child.agent.as_str(),
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    "claude",
+                    agent_a.to_str().unwrap(),
+                    parent.as_str(),
+                    "agent-a"
+                ),
+                (
+                    "claude",
+                    agent_b.to_str().unwrap(),
+                    parent.as_str(),
+                    "workflows/wf/agent-b"
+                ),
+            ]
+        );
+        assert!(found.incomplete_parents.is_empty());
+        let orphan = root.join("proj").join("orphan.jsonl");
+        assert!(subagent_transcripts(&orphan, &mut ScanStatus::default()).is_empty());
+        // 没有子代理目录的会话不产出，也不算没读全
+        let mut plain = ScanStatus::default();
+        assert!(subagent_transcripts(&root.join("proj").join("x.jsonl"), &mut plain).is_empty());
+        assert!(!plain.incomplete);
+
+        // show --agent 用的入口：agent 原样传回得到同一个路径；不在 subagents/ 之下的拒绝
+        for (agent, expected) in [
+            ("agent-a", Some(agent_a.clone())),
+            ("workflows/wf/agent-b", Some(agent_b.clone())),
+            ("agent-missing", None),
+            ("journal", None),
+            ("workflows/wf/journal", None),
+            ("", None),
+            ("/agent-a", None),
+            ("../agent-a", None),
+            ("workflows/../agent-a", None),
+            ("./agent-a", None),
+            ("workflows//wf/agent-b", None),
+            ("workflows\\wf\\agent-b", None),
+            ("C:agent-a", None),
+            ("../../../../etc/agent-a", None),
+        ] {
+            assert_eq!(
+                children::transcript_path("claude", &parent, agent),
+                expected,
+                "agent {agent:?}"
+            );
+        }
+        assert_eq!(
+            children::transcript_path("claude", orphan.to_str().unwrap(), "agent-c"),
+            None,
+            "the parent session file must exist"
+        );
+        assert_eq!(children::transcript_path("pi", &parent, "agent-a"), None);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn unreadable_subagent_directory_marks_the_parent_incomplete() {
+        use crate::session_manager::children;
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempdir().unwrap();
+        let (root, session) = session_with_subagents(temp.path());
+        let workflows = session
+            .with_extension("")
+            .join("subagents")
+            .join("workflows");
+        let permissions = std::fs::metadata(&workflows).unwrap().permissions();
+        std::fs::set_permissions(&workflows, std::fs::Permissions::from_mode(0o0)).unwrap();
+        let read_error = std::fs::read_dir(&workflows).err();
+        let sessions = scan_sessions_in_root(&root, &mut ScanStatus::default());
+        let found = children::discover(&sessions);
+        std::fs::set_permissions(&workflows, permissions).unwrap();
+        assert!(
+            read_error.is_some(),
+            "regression requires an unprivileged test process"
+        );
+        // 读到的照常返回，父会话记为没读全
+        assert_eq!(
+            found
+                .sources
+                .iter()
+                .map(|child| child.agent.as_str())
+                .collect::<Vec<_>>(),
+            ["agent-a"]
+        );
+        assert_eq!(
+            found.incomplete_parents,
+            HashSet::from([("claude".to_string(), session.to_string_lossy().into_owned())])
+        );
+    }
+
+    #[test]
+    fn subagent_transcript_loads_sidechain_records() {
+        let temp = tempdir().unwrap();
+        let (_, session) = session_with_subagents(temp.path());
+        let agent_a = session
+            .with_extension("")
+            .join("subagents")
+            .join("agent-a.jsonl");
+        let texts = |messages: &[SessionMessage]| {
+            messages
+                .iter()
+                .map(|message| (message.role.clone(), message.content.clone()))
+                .collect::<Vec<_>>()
+        };
+
+        // 子代理转录：isSidechain 记录照常读出，isMeta 仍跳过
+        let mut records = vec![
+            sidechain_record("user", "u1", "subagent task alpha"),
+            sidechain_record("assistant", "a1", "subagent report alpha"),
+        ];
+        let mut meta = sidechain_record("user", "m1", "meta caveat");
+        meta["isMeta"] = Value::Bool(true);
+        records.push(meta);
+        write_records(&agent_a, &records);
+        assert_eq!(
+            texts(&load_messages(&agent_a).unwrap()),
+            [
+                ("user".to_string(), "subagent task alpha".to_string()),
+                ("assistant".to_string(), "subagent report alpha".to_string()),
+            ]
+        );
+
+        // 主会话文件：isSidechain 记录仍被跳过
+        write_records(
+            &session,
+            &[
+                user_record(Value::String("main question".into())),
+                sidechain_record("assistant", "a9", "sidechain in main"),
+            ],
+        );
+        assert_eq!(
+            texts(&load_messages(&session).unwrap()),
+            [("user".to_string(), "main question".to_string())]
+        );
+    }
+
+    #[test]
+    fn scan_results_do_not_list_subagent_transcripts() {
+        let temp = tempdir().unwrap();
+        let (root, session) = session_with_subagents(temp.path());
+        let with_subagents = scan_sessions_in_root(&root, &mut ScanStatus::default());
+
+        // 同一棵目录去掉子代理目录后再扫一次：结果相同
+        std::fs::remove_dir_all(session.with_extension("")).unwrap();
+        std::fs::remove_dir_all(root.join("proj").join("orphan")).unwrap();
+        let mut status = ScanStatus::default();
+        let without = scan_sessions_in_root(&root, &mut status);
+        assert!(!status.incomplete);
+        assert_eq!(with_subagents, without);
+        assert_eq!(
+            with_subagents
+                .iter()
+                .map(|meta| meta.source_path.clone())
+                .collect::<Vec<_>>(),
+            [Some(session.to_string_lossy().into_owned())]
+        );
     }
 }
 

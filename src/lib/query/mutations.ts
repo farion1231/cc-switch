@@ -22,7 +22,11 @@ import { openclawKeys } from "@/hooks/useOpenClaw";
 import { invalidateHermesProviderCaches } from "@/hooks/useHermes";
 import { invalidateZcodeProviderCaches } from "@/hooks/useZcode";
 import { proxyKeys } from "@/lib/query/proxy";
-import { CLAUDE_DESKTOP_STATUS_QUERY_KEY } from "@/lib/query/queries";
+import {
+  CLAUDE_DESKTOP_STATUS_QUERY_KEY,
+  removeCachedSessions,
+  SESSION_SNAPSHOT_KEY,
+} from "@/lib/query/queries";
 import { usageKeys } from "@/lib/query/usage";
 import { sessionKeys } from "@/lib/query/sessions";
 import { invalidatePiProviderCaches } from "@/lib/query/pi";
@@ -584,24 +588,22 @@ export const useDeleteSessionMutation = () => {
       return input;
     },
     onSuccess: async (input) => {
-      const deleted = queryClient
-        .getQueryData<SessionMeta[]>(["sessions"])
-        ?.find(
-          (session) =>
-            session.providerId === input.providerId &&
-            session.sessionId === input.sessionId &&
-            session.sourcePath === input.sourcePath,
-        );
+      const deleted = (
+        queryClient.getQueryData<SessionMeta[]>(["sessions"]) ??
+        queryClient.getQueryData<SessionMeta[]>(SESSION_SNAPSHOT_KEY)
+      )?.find(
+        (session) =>
+          session.providerId === input.providerId &&
+          session.sessionId === input.sessionId &&
+          session.sourcePath === input.sourcePath,
+      );
       const deletedTitle = deleted?.title?.trim() || deleted?.summary?.trim();
-      queryClient.setQueryData<SessionMeta[]>(["sessions"], (current) =>
-        (current ?? []).filter(
-          (session) =>
-            !(
-              session.providerId === input.providerId &&
-              session.sessionId === input.sessionId &&
-              session.sourcePath === input.sourcePath
-            ),
-        ),
+      removeCachedSessions(
+        queryClient,
+        (session) =>
+          session.providerId === input.providerId &&
+          session.sessionId === input.sessionId &&
+          session.sourcePath === input.sourcePath,
       );
       queryClient.removeQueries({
         queryKey: sessionKeys.messages(input.providerId, input.sourcePath),

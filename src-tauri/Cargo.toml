@@ -7,6 +7,8 @@ license = "MIT"
 repository = "https://github.com/farion1231/cc-switch"
 edition = "2021"
 rust-version = "1.85.0"
+# 多了第二个 bin 后，cargo run / tauri dev 需要知道默认跑哪个。
+default-run = "cc-switch"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -23,9 +25,18 @@ path = "src/main.rs"
 # main.rs 仅负责启动入口（0 个单元测试）；关闭 test 目标避免 cargo test / nextest 多编多链一个测试二进制。
 test = false
 
+# 会话检索 CLI：逻辑都在 lib 的 run_sessions_cli 里，这里只是入口。
+# required-features 让默认构建与发布流水线不产出它，需 --features sessions-cli 才会编译。
+[[bin]]
+name = "cc-switch-sessions"
+path = "src/bin/cc-switch-sessions.rs"
+required-features = ["sessions-cli"]
+test = false
+
 [features]
 default = []
 test-hooks = []
+sessions-cli = []
 
 [build-dependencies]
 tauri-build = { version = "2.4.0", features = [] }

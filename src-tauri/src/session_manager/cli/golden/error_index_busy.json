@@ -1,0 +1,1 @@
+{"schemaVersion":2,"error":{"code":"index_busy","message":"Another process is writing the session index; try again later"}}

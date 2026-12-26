@@ -29,6 +29,7 @@ import {
 import { useSettings } from "@/hooks/useSettings";
 import {
   piKeys,
+  removeCachedSessions,
   useDeleteSessionMutation,
   useSessionsQuery,
   useSettingsQuery,
@@ -172,8 +173,19 @@ export function SessionManagerPage({
 }: SessionManagerPageProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { data, dataUpdatedAt, isSuccess, isLoading, refetch } =
-    useSessionsQuery();
+  const {
+    data,
+    dataUpdatedAt,
+    isSuccess,
+    isLoading,
+    isError: listFailed,
+    error: listError,
+    isFetching: listFetching,
+    isPlaceholderData: showingSavedList,
+    refetch,
+  } = useSessionsQuery();
+  // 真实扫描还没返回、也没有上次保存的列表可以先显示
+  const listPending = isLoading && !showingSavedList;
   const sessions = useMemo(() => data ?? [], [data]);
   const { data: settings } = useSettingsQuery();
   const { updateSettings, autoSaveSettings } = useSettings({
@@ -301,6 +313,7 @@ export function SessionManagerPage({
     status: indexStatus,
     isSearching: isSearchingContent,
     error: contentSearchError,
+    indexNewer: contentIndexNewer,
     retry: retryContentSearch,
   } = useSessionContentSearch({
     query,
@@ -410,7 +423,7 @@ export function SessionManagerPage({
       )
     : -1;
 
-  // 阅读中的会话被删掉（或刷新后消失）就回到列表
+  // 阅读中的会话被删掉（或刷新后消失）就回到列表；占位列表期间等真实扫描结果再判断
   useEffect(() => {
     if (readerKey && !isLoading && !readerSession) {
       setReaderKey(null);
@@ -655,10 +668,8 @@ export function SessionManagerPage({
 
       if (deletedKeys.length > 0) {
         const deletedKeySet = new Set(deletedKeys);
-        queryClient.setQueryData<SessionMeta[]>(["sessions"], (current) =>
-          (current ?? []).filter(
-            (session) => !deletedKeySet.has(getSessionKey(session)),
-          ),
+        removeCachedSessions(queryClient, (session) =>
+          deletedKeySet.has(getSessionKey(session)),
         );
       }
       results
@@ -1061,14 +1072,26 @@ export function SessionManagerPage({
       if (contentSearchEnabled && contentSearchError) {
         return (
           <EmptyState
-            title={t("sessionManager.contentSearchFailed", {
-              defaultValue: "正文搜索失败，暂时只能按标题、目录和首末消息查找",
-            })}
-            hint={contentSearchError}
-            primaryAction={{
-              label: t("common.retry", { defaultValue: "重试" }),
-              onClick: retryContentSearch,
-            }}
+            title={
+              contentIndexNewer
+                ? t("sessionManager.contentIndexNewer", {
+                    defaultValue:
+                      "正文索引由更新版本的 CC Switch 创建，当前版本无法使用，请升级后再搜索正文。标题和目录搜索不受影响",
+                  })
+                : t("sessionManager.contentSearchFailed", {
+                    defaultValue:
+                      "正文搜索失败，暂时只能按标题、目录和首末消息查找",
+                  })
+            }
+            hint={contentIndexNewer ? undefined : contentSearchError}
+            primaryAction={
+              contentIndexNewer
+                ? undefined
+                : {
+                    label: t("common.retry", { defaultValue: "重试" }),
+                    onClick: retryContentSearch,
+                  }
+            }
             action={t("sessionManager.clearSearchAction", {
               defaultValue: "清除搜索",
             })}
@@ -1339,7 +1362,7 @@ export function SessionManagerPage({
                       : appName(appFilter)}
                   </span>
                   <span className="text-caption font-normal tabular-nums text-fg-2">
-                    {isLoading
+                    {listPending
                       ? countSpinner
                       : currentCount || appFilter === "all"
                         ? currentCount
@@ -1370,13 +1393,13 @@ export function SessionManagerPage({
                   label={t("sessionManager.allApps", {
                     defaultValue: "全部应用",
                   })}
-                  count={isLoading ? countSpinner : String(totalCount)}
+                  count={listPending ? countSpinner : String(totalCount)}
                   onSelect={() => setAppFilter("all")}
                 />
                 <DropdownMenuSeparator />
                 {menuApps.map((app) => {
                   const count = counts.get(app) ?? 0;
-                  const empty = !isLoading && count === 0;
+                  const empty = !listPending && count === 0;
                   return (
                     <AppMenuItem
                       key={app}
@@ -1392,7 +1415,7 @@ export function SessionManagerPage({
                       }
                       label={APP_DISPLAY_NAME[app]}
                       count={
-                        isLoading
+                        listPending
                           ? countSpinner
                           : count
                             ? String(count)
@@ -1499,21 +1522,30 @@ export function SessionManagerPage({
               <div role="status" className="mx-6 mt-2 shrink-0">
                 <Notice
                   tone="warning"
-                  title={t("sessionManager.contentSearchFailed", {
-                    defaultValue:
-                      "正文搜索失败，暂时只能按标题、目录和首末消息查找",
-                  })}
+                  title={
+                    contentIndexNewer
+                      ? t("sessionManager.contentIndexNewer", {
+                          defaultValue:
+                            "正文索引由更新版本的 CC Switch 创建，当前版本无法使用，请升级后再搜索正文。标题和目录搜索不受影响",
+                        })
+                      : t("sessionManager.contentSearchFailed", {
+                          defaultValue:
+                            "正文搜索失败，暂时只能按标题、目录和首末消息查找",
+                        })
+                  }
                   actions={
-                    <Button
-                      variant="neutral"
-                      size="compact"
-                      onClick={retryContentSearch}
-                    >
-                      {t("common.retry", { defaultValue: "重试" })}
-                    </Button>
+                    contentIndexNewer ? undefined : (
+                      <Button
+                        variant="neutral"
+                        size="compact"
+                        onClick={retryContentSearch}
+                      >
+                        {t("common.retry", { defaultValue: "重试" })}
+                      </Button>
+                    )
                   }
                 >
-                  {contentSearchError}
+                  {contentIndexNewer ? null : contentSearchError}
                 </Notice>
               </div>
             )}
@@ -1583,6 +1615,38 @@ export function SessionManagerPage({
               </div>
             )}
 
+          {/* 先显示的是上次保存的列表：说明还在刷新，刷新失败时说明并给重试 */}
+          {showingSavedList &&
+            (listFailed && !listFetching ? (
+              <div role="alert" className="mx-6 mt-3 shrink-0">
+                <Notice
+                  tone="warning"
+                  title={t("sessionManager.savedListRefreshFailed", {
+                    defaultValue: "刷新会话列表失败，显示的是上次保存的列表",
+                  })}
+                  actions={
+                    <Button
+                      variant="neutral"
+                      size="compact"
+                      onClick={() => void refetch()}
+                    >
+                      {t("common.retry", { defaultValue: "重试" })}
+                    </Button>
+                  }
+                >
+                  {extractErrorMessage(listError) || null}
+                </Notice>
+              </div>
+            ) : (
+              <div role="status" className="mx-6 mt-3 shrink-0">
+                <Notice
+                  title={t("sessionManager.savedListRefreshing", {
+                    defaultValue: "正在刷新会话列表，先显示上次保存的列表",
+                  })}
+                />
+              </div>
+            ))}
+
           {selectionMode && (
             <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap px-6 pt-2 text-caption text-fg-2">
               <span className="tabular-nums">
@@ -1640,7 +1704,7 @@ export function SessionManagerPage({
             </div>
           )}
 
-          {isLoading ? (
+          {listPending ? (
             <div
               role="status"
               className="flex flex-1 items-center justify-center gap-2 text-body text-fg-2"
