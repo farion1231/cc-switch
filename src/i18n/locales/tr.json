@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "örn. /home/<kullanıcı-adınız>/.codebuddy",
     "browsePlaceholderZcode": "örn. /home/<kullanıcı-adınız>/.zcode",
     "browsePlaceholderQoder": "örn. /home/<kullanıcı-adınız>/.qoder",
+    "browsePlaceholderMuse": "örn. /home/<kullanıcı-adınız>/.config/muse",
     "browseDirectory": "Dizine Göz Atın",
     "resetDefault": "Varsayılan dizine sıfırla (kaydettikten sonra etkili olur)",
     "checkForUpdates": "Güncellemeleri Kontrol Et",
@@ -3910,6 +3911,7 @@
     "dshDesktopHelp": "DeepSeek Harness Desktop, birlikte gelen dsh CLI ile birlikte kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.dsh altındaki yapılandırma, MCP, Skills ve istem ayarlarını DeepSeek Harness CLI ile ve kenar çubuğundaki aynı DeepSeek Harness girişini paylaşır; bu girişi yukarıdaki DeepSeek Harness satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
     "opencodeDesktopHelp": "OpenCode Desktop, birlikte gelen opencode-cli ile birlikte kendini günceller; buradan kurulamaz veya kaldırılamaz. ~/.config/opencode altındaki yapılandırma, MCP, Skills ve istem ayarlarını OpenCode CLI ile ve kenar çubuğundaki aynı OpenCode girişini paylaşır; bu girişi yukarıdaki OpenCode satırının anahtarı gösterir veya gizler. Yükleyiciyle kurulmamış kopyalar (örneğin arşivden çıkarılıp doğrudan çalıştırılanlar) \"Algılanamadı\" olarak görünebilir; bu, yapılandırmayı etkilemez.",
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır.",
+    "museHelp": "Muse Code, Meta'nın başlatıcısıyla kurulur ve kendini günceller; buradan kurulamaz veya güncellenemez. CC Switch ona yapılandırma dosyası (~/.config/muse/settings.json) üzerinden bağlanır.",
     "otherInstalls": "{{count}} daha fazla yükleme",
     "otherInstallsUpdatable": "{{count}} daha fazla yükleme ({{updatable}} güncellenebilir)",
     "installsFound": "{{count}} kurulum bulundu"
@@ -5257,5 +5259,18 @@
       "removeHint": "Qoder aynı anda yalnızca bir hesapta oturum açabilir. Geçmek için başka bir resmi kart ekleyin",
       "statusLoading": "Hesaplar yükleniyor…"
     }
+  },
+  "muse": {
+    "baseUrl": "Uç nokta URL'si (isteğe bağlı)",
+    "baseUrlHint": "Muse Code'un kendi oturumunu korumak için boş bırakın. Doldurursanız istekler Responses API'yi destekleyen başka bir uç noktaya gider.",
+    "authMode": "Kimlik bilgisi",
+    "authApiKey": "Bu sağlayıcıda kayıtlı API anahtarı",
+    "authApiKeyHint": "settings.json içine printf biçiminde bir bearer_command olarak yazılır; Muse Bearer belirtecini almak için onu çalıştırır. Dosyayı okuyabilen herkes anahtarı görebilir.",
+    "authStored": "Muse'un kaydettiği kimlik bilgisi",
+    "authStoredHint": "Muse, `muse auth set` veya `muse login` ile kaydedilen kimlik bilgisini kullanır.",
+    "model": "Model",
+    "modelHint": "İsteğe bağlı. settings.json içindeki model değerini ayarlar. Muse'un varsayılan modelini korumak için boş bırakın.",
+    "settingsJson": "settings.json üyeleri",
+    "settingsJsonHint": "Yalnızca provider, model, model_catalog ve endpoint_transport yazılır. settings.json içindeki diğer ayarlara dokunulmaz."
   }
 }

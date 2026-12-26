@@ -231,6 +231,12 @@ impl Provider {
         }
 
         let (base_url, api_key) = match app_type {
+            // Muse Code keeps its endpoint in `endpoint_transport`; a key only exists when the
+            // card carries it in `bearer_command` (otherwise Muse uses its own stored login).
+            AppType::Muse => (
+                crate::muse_config::provider_base_url(settings).unwrap_or_default(),
+                crate::muse_config::provider_api_key(settings).unwrap_or_default(),
+            ),
             AppType::Qoder => {
                 let key = str_at(settings.get("apiKey"));
                 let key = crate::qoder_config::resolve_credential(&key);

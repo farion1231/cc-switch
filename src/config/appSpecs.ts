@@ -358,6 +358,24 @@ export const APP_SPECS = {
     desktopApp: false,
     restartToApply: false,
   },
+  // Muse Code（Meta）：同一时间只有一个 `endpoint_transport`，切换式，写进 `~/.config/muse/settings.json`。
+  // MCP、Skills、提示词、插件暂不由 CC Switch 管理。
+  muse: {
+    localProxy: false,
+    routeMode: false,
+    stack: false,
+    additive: false,
+    skills: false,
+    mcp: false,
+    prompts: false,
+    plugins: false,
+    managedAccount: false,
+    piFamily: false,
+    editorView: false,
+    officialSubscription: false,
+    desktopApp: false,
+    restartToApply: true,
+  },
 } as const satisfies Record<AppId, AppCaps>;
 
 /** `APP_SPECS` 里 `cap` 为 true 的应用 ID */

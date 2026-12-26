@@ -42,6 +42,8 @@ export interface SkillApps {
   workbuddy?: boolean;
   codebuddy?: boolean;
   zcode?: boolean;
+  // Muse Code 不由 CC Switch 管理 Skills，这里只让按应用 ID 索引的代码能通过类型检查
+  muse?: boolean;
 }
 
 /** 设置了访问令牌的主机（读私有仓库用，令牌本身不经前端读回） */

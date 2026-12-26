@@ -455,6 +455,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["zcode", "z.ai", "zhipu", "glm", "agent", "coding"],
     defaultColor: "#7C3AED",
   },
+  muse: {
+    name: "muse",
+    displayName: "Muse Code",
+    category: "ai-provider",
+    keywords: ["muse", "musecode", "meta", "agent", "coding"],
+    defaultColor: "#0668E1",
+  },
   qoder: {
     name: "qoder",
     displayName: "Qoder",
