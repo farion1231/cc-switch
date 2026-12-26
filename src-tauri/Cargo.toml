@@ -96,6 +96,9 @@ sha2 = "0.10"
 hmac = "0.12"
 subtle = "2.6"
 ring = "0.17"
+# 解密 Trae 本地 SQLCipher 4 会话库（aes/cbc 已随 secret-service、zip 在依赖树里）
+aes = "0.8"
+cbc = "0.1"
 json5 = "0.4"
 json-five = "0.3.1"
 sys-locale = "0.3"
@@ -129,9 +132,12 @@ windows-sys = { version = "0.61", features = [
     "Win32_Globalization",
     "Win32_Security",
     "Win32_Security_Credentials",
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_Graphics_Gdi",
+    "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Memory",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_HiDpi",

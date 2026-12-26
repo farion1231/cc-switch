@@ -224,9 +224,11 @@ export interface UsageRangeSelection {
  * Desktop's full usage. The backend collapses `claude-desktop → claude` in
  * every dashboard query (see `folded_app_type_sql`).
  * `opencode`, `pi`, `mcode`, `kimi`, `dsh`, `omp`, `copilot`, `workbuddy`,
- * `codebuddy`, `zcode` and `qoder` have no proxy handler; their usage reaches
- * this dashboard through session importers. `openclaw` / `hermes` appear only
- * as managed apps elsewhere.
+ * `codebuddy`, `zcode`, `qoder` and `trae` have no proxy handler; their usage
+ * reaches this dashboard through the session importers. `openclaw` / `hermes`
+ * appear only as managed apps elsewhere. Trae's rows come from its local
+ * session database (encrypted SQLCipher store read through the same session
+ * import pipeline as WorkBuddy) and are logged under `app_type = "trae"`.
  */
 export type AppType =
   | "claude"
@@ -244,7 +246,8 @@ export type AppType =
   | "workbuddy"
   | "codebuddy"
   | "zcode"
-  | "qoder";
+  | "qoder"
+  | "trae";
 
 export type AppTypeFilter = "all" | AppType;
 
@@ -265,6 +268,7 @@ export const KNOWN_APP_TYPES: ReadonlyArray<AppType> = [
   "codebuddy",
   "zcode",
   "qoder",
+  "trae",
 ];
 
 const NO_CACHE_WRITE_APP_TYPES: ReadonlySet<string> = new Set([

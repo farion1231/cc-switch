@@ -51,6 +51,19 @@ Trae 具体属于哪一类取决于它的真实凭据机制，开发第一步需
 
 ## 变更条目
 
+### 2026-12-27 05:40  Trae 用量统计：改为与 WorkBuddy 一样的会话数据导入（撤销代理转发）
+
+- **背景**：上一轮用量统计走「本地代理转发记账」（`settings.traeUsageProxy`、`trae_config` 改 `models.json` 地址、`proxy/handlers.rs` 新增 `/trae/:token/v1/chat/completions`），用户要求功能和实现方式完全参考 WorkBuddy、不要新增其他路径。WorkBuddy 的用量来自本地会话日志扫描，经 `services/session_usage.rs` 的统一管线入库；Trae 也改为读客户端本地会话数据，不经过代理、不加开关。
+- **撤销**：回退上一轮代理方案涉及的全部改动（`settings.rs`/`commands/settings.rs` 的 `trae_usage_proxy`、`trae_config.rs` 的 `UsageProxyState`/地址包裹与还原、`services/trae_usage.rs`、`proxy/providers/trae.rs`、`proxy/handlers.rs` 的 `handle_trae_chat_completions`、`proxy/server.rs` 路由、`proxy/handler_context.rs` 的固定单供应商重构、`services/proxy.rs` 的启停钩子、`lib.rs` 的启动与命令、前端 `traeUsageProxy` API/query/设置开关/8 语言 `traeProxy*` 文案与 MSW/测试）以及 `dev-log` 里的对应条目。
+- **新实现（对齐 WorkBuddy 的会话日志导入管线）**：
+  - 新建 `src-tauri/src/services/session_usage_trae.rs`：`sync_trae_usage(db, cursors)`，在 `session_usage.rs` 的 `steps` 注册一行 `("Trae", ...)`（启动定时、手动同步都覆盖）；数据源 `trae_session`、占位供应商 `_trae_session`、`app_type = "trae"`，写 `proxy_request_logs` 并沿用 `session_usage_dedup` 回执去重 + `session_log_sync` 游标（按库文件 mtime+大小跳过未变化的库）。
+  - 数据来源：Trae / Trae CN 的 `ModularData/ai-agent/database.db`（SQLCipher 4：4096 字节页、16 字节 salt、页尾 80 字节 IV+HMAC、AES-256-CBC；HMAC 密钥为 PBKDF2-HMAC-SHA512(enc_key, salt^0x3a, 2 轮, 32B)）。实现页级解密到临时只读副本（`tempfile` 自动清理），逐页只读查 `chat_turn.context` 的 `token_usage`，模型取 `context.persist_user_message_context.model_info.config_name`（多级回退），时间 `created_at` 兼容秒/毫秒；`prompt_tokens` 含缓存读写，入库扣成 fresh 口径；`request_id = "trae:<cn|intl>:<turn_id>"`，只统计 `context.token_usage`。
+  - 密钥获取：Windows 下枚举名称以 `Trae` 开头的进程，读可读内存区找十六进制候选密钥并用第一页 HMAC 校验；验证通过后用 DPAPI 加密缓存到应用配置目录 `trae_usage_key_<cn|intl>.bin`（含 salt，使用前再次校验），进程内也有缓存；扫描失败 10 分钟内不重扫；非 Windows / 拿不到密钥时静默跳过本轮、游标不前移。
+  - 依赖：`Cargo.toml` 显式加 `aes = "0.8"`、`cbc = "0.1"`（已在依赖树/Cargo.lock 中）；`windows-sys` 加 `Win32_System_Memory`、`Win32_System_Diagnostics_Debug`、`Win32_Security_Cryptography`。
+  - 前后端注册：`usage_stats.rs` 占位名加 `_trae_session → 'Trae (Session)'`；`providerLabel.ts` 加 `"Trae (Session)": "trae"`；`types/usage.ts` 的 `AppType`/`KNOWN_APP_TYPES` 保留 `trae`（注释改为会话数据导入）；`useUsageEventBridge.ts` 注释去掉固定 16 个应用计数。`UsageSettingsSheet` 无需改动（`KNOWN_APP_TYPES` 自动含 Trae）。
+- **验证**：新增 5 个单测（加密库导入/去重/游标跳过/错密钥拒绝与明文库/DPAPI 往返）与既有 Trae 测试共 17 测全过；`cargo test --lib trae` 通过；前端 `tsc --noEmit`、`prettier --check`、`UsageDashboard`/`usage.test` 43 测通过。本机真实 Trae CN 库实测：找到进程内存密钥并通过 HMAC，解密 1,022,246,912 字节（debug 43.5s；密钥扫描 debug 111s，均一次性、发布构建更快）、解出 1498 条有 context 的 `chat_turn`、解析导入 1431 条（样例：`prompt_tokens` 含 `cache_read_input_tokens`，`total_tokens = prompt + completion`，`config_name = deepseek-v4.1-flash-1214`）。
+- **已知限制**：密钥自动获取仅 Windows；首次/缓存失效时需要 Trae 正在运行；只解密主库、未合并 `database.db-wal`（未 checkpoint 的最新轮次要等写回主库）；整库解密到临时副本，库大时占一份临时磁盘空间与数秒 CPU。
+
 ### 2026-12-27 00:40  移除 SCHEMA_VERSION 改动，改用 settings 表保存 Trae 开关
 
 - **背景**：PR #11035 被自动关闭：上游规则不允许非协作者修改 `SCHEMA_VERSION`（原改动 31→32，为 `mcp_servers`/`skills` 加 `enabled_trae` 列）。
