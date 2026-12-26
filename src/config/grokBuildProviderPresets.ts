@@ -491,7 +491,6 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     config: grokPresetConfig("CCSub", "https://www.ccsub.net/v1"),
     endpointCandidates: ["https://www.ccsub.net/v1"],
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
   },
   {

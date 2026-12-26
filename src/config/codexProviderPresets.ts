@@ -1534,7 +1534,6 @@ requires_openai_auth = true`,
       "gpt-6.2-sol",
     ),
     endpointCandidates: ["https://www.ccsub.net/v1"],
-    isPartner: true,
     icon: "ccsub",
   },
   {

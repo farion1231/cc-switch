@@ -5633,6 +5633,106 @@ fn responses_lite_custom_tools_reach_every_upstream_with_matching_history() {
     }
 }
 
+/// Codex 会话中途切换推理档位只在 `input` 里追加 `configuration_update`，顶层仍是起始档位
+/// （#11005）。三种转换都要按最后一条更新发，结果和顶层直接写那个档位时完全一样。
+#[test]
+fn mid_session_effort_updates_reach_every_converted_upstream() {
+    use super::super::transform_codex_anthropic::responses_request_to_anthropic;
+    use super::super::transform_codex_gemini::responses_request_to_gemini_with_shadow;
+
+    let request = |model: &str, reasoning: Option<Value>, updates: &[Value]| {
+        let mut input = vec![
+            json!({ "type": "message", "role": "user", "content": "hi" }),
+            json!({ "type": "message", "role": "assistant", "content": "hello" }),
+        ];
+        input.extend(updates.iter().cloned());
+        input.push(json!({ "type": "message", "role": "user", "content": "again" }));
+        let mut body = json!({ "model": model, "max_output_tokens": 60000, "input": input });
+        if let Some(reasoning) = reasoning {
+            body["reasoning"] = reasoning;
+        }
+        body
+    };
+    let update =
+        |effort: &str| json!({ "type": "configuration_update", "reasoning": { "effort": effort } });
+    let config = CodexChatReasoningConfig {
+        supports_thinking: Some(true),
+        supports_effort: Some(true),
+        thinking_param: Some("thinking".to_string()),
+        effort_param: Some("reasoning_effort".to_string()),
+        effort_value_mode: None,
+        output_format: Some("reasoning_content".to_string()),
+        effort_levels: None,
+    };
+    type Convert<'a> = Box<dyn Fn(Value) -> Value + 'a>;
+    let converters: [(&str, &str, Convert); 5] = [
+        (
+            "chat",
+            "glm-5.4",
+            Box::new(|body| {
+                responses_to_chat_completions_with_reasoning(body, Some(&config), true).unwrap()
+            }),
+        ),
+        (
+            "chat without a reasoning config",
+            "gpt-5.4",
+            Box::new(|body| {
+                responses_to_chat_completions_with_reasoning(body, None, true).unwrap()
+            }),
+        ),
+        (
+            "anthropic adaptive",
+            "claude-opus-4-8",
+            Box::new(|body| responses_request_to_anthropic(body, 4096).unwrap()),
+        ),
+        (
+            "anthropic budget",
+            "claude-sonnet-4-5",
+            Box::new(|body| responses_request_to_anthropic(body, 4096).unwrap()),
+        ),
+        (
+            "gemini",
+            "gemini-2.5-flash",
+            Box::new(|body| {
+                responses_request_to_gemini_with_shadow(body, None, None, None).unwrap()
+            }),
+        ),
+    ];
+
+    for (name, model, convert) in &converters {
+        let at = |effort: &str| convert(request(model, Some(json!({ "effort": effort })), &[]));
+        let medium = Some(json!({ "effort": "medium" }));
+        assert_ne!(at("medium"), at("high"), "{name}");
+
+        for (reasoning, updates, expected) in [
+            (medium.clone(), vec![update("high")], "high"),
+            // 多次切换以最后一条为准，切到关闭思考也算。
+            (medium.clone(), vec![update("high"), update("low")], "low"),
+            (medium.clone(), vec![update("none")], "none"),
+            // 顶层没有 reasoning 或是 null。
+            (None, vec![update("high")], "high"),
+            (Some(Value::Null), vec![update("high")], "high"),
+            // 没带有效档位的更新不覆盖前面的。
+            (
+                medium.clone(),
+                vec![
+                    update("high"),
+                    update(""),
+                    json!({ "type": "configuration_update" }),
+                ],
+                "high",
+            ),
+            (medium.clone(), vec![update("")], "medium"),
+        ] {
+            assert_eq!(
+                convert(request(model, reasoning, &updates)),
+                at(expected),
+                "{name}: {updates:?}"
+            );
+        }
+    }
+}
+
 /// 反过来：这一轮在顶层声明 `exec`（没用 Responses Lite），历史里带着 `functions`。
 #[test]
 fn top_level_custom_tool_matches_history_from_the_functions_namespace() {

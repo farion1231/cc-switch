@@ -1325,7 +1325,6 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       ],
     },
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
     suggestedDefaults: {
       model: { default: "gpt-6.2-sol", provider: "ccsub" },

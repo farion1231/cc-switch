@@ -575,6 +575,8 @@ export interface ToolInstallationOverview {
   installs: ToolInstallationPath[];
   is_wsl?: boolean;
   desktop_installed?: boolean;
+  /** Incomplete scan: an empty list does not establish that the tool is absent. */
+  error?: string | null;
 }
 
 /** 卸载对话框里的一处安装：能自动卸载就带 plan，否则给出原因。对应后端 ToolUninstallCandidate。 */

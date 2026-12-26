@@ -5,6 +5,7 @@
 //! `transform_codex_chat` helpers so tool schemas, thought signatures,
 //! custom/namespace tools, and prefix-cache stability stay aligned across apps.
 
+use super::codex::sync_codex_configuration_update_effort;
 use super::codex_chat_common::requires_gemini_thought_signature;
 use super::codex_compaction;
 use super::gemini_schema::build_gemini_function_declaration;
@@ -149,6 +150,7 @@ pub fn responses_request_to_gemini_with_shadow(
     // those notices after the batch first.
     let mut body = body;
     super::transform_codex_responses_reorder::normalize_tool_output_grouping(&mut body);
+    sync_codex_configuration_update_effort(&mut body);
     let tool_context = build_codex_tool_context_from_request(&body);
     let model = body
         .get("model")

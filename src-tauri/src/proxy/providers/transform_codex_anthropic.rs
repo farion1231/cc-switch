@@ -10,6 +10,7 @@
 //! - `transform_responses.rs`: Anthropic request → Responses request, Responses response → Anthropic response
 //! - this module:               Responses request → Anthropic request, Anthropic response → Responses response
 
+use super::codex::sync_codex_configuration_update_effort;
 use super::codex_compaction;
 use super::transform_codex_chat::{
     build_codex_tool_context_from_request, is_in_place_developer_notice,
@@ -247,9 +248,10 @@ fn responses_system_text(item: &Value) -> Vec<String> {
 }
 
 pub fn responses_request_to_anthropic(
-    body: Value,
+    mut body: Value,
     default_max_tokens: u64,
 ) -> Result<Value, ProxyError> {
+    sync_codex_configuration_update_effort(&mut body);
     let mut result = json!({});
     let tool_context = build_codex_tool_context_from_request(&body);
     let model = body

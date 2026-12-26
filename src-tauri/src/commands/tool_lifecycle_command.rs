@@ -971,10 +971,11 @@ fn build_tool_action_line(
         //    逐工具触发 lifecycle,batch 化会破坏"逐工具独立成败"的 UX。
         let command = match action {
             ToolLifecycleAction::Update => {
-                let installs = enumerate_tool_installations(tool);
+                let installs = enumerate_tool_installations(tool)?;
                 checked_windows_update_command(tool, &installs, confirmed_update, process_elevated)?
             }
             ToolLifecycleAction::Install => {
+                ensure_installation_scan_complete(tool)?;
                 static_fallback_command_for(tool, ToolLifecycleAction::Install)
             }
         };
@@ -997,7 +998,7 @@ fn build_tool_action_line(
         // （有 native installer 的工具如 claude/opencode/hermes），其余仍裸 npm。
         let command = match action {
             ToolLifecycleAction::Update => {
-                let installs = enumerate_tool_installations(tool);
+                let installs = enumerate_tool_installations(tool)?;
                 let command = checked_update_command(tool, &installs, confirmed_update)?;
                 if confirmed_update.is_some() {
                     let target = default_install(&installs)
@@ -1011,7 +1012,10 @@ fn build_tool_action_line(
                     command
                 }
             }
-            ToolLifecycleAction::Install => install_command_for(tool),
+            ToolLifecycleAction::Install => {
+                ensure_installation_scan_complete(tool)?;
+                install_command_for(tool)
+            }
         };
         if command.is_empty() {
             return Err(format!("Unsupported tool action target: {tool}"));

@@ -3715,6 +3715,99 @@ fn grok_editor_view_for_official_card_projects_live_without_models_default() {
     );
 }
 
+/// Generated official routing edits must fail before either the provider row or
+/// live configuration is changed, even if a writable field was edited as well.
+#[test]
+fn codex_editor_rejects_generated_official_route_edits_before_writes() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+    let auth = json!({
+        "auth_mode": "chatgpt",
+        "OPENAI_API_KEY": null,
+        "tokens": { "access_token": "test-token", "account_id": "acct-test" }
+    });
+    write_codex_live_atomic(&auth, Some("approval_policy = \"on-request\"\n"))
+        .expect("seed synthetic login and live config");
+    let mut config = MultiAppConfig::default();
+    let manager = config.get_manager_mut(&AppType::Codex).unwrap();
+    let mut official = Provider::with_id(
+        "official-test".into(),
+        "Official".into(),
+        json!({ "auth": {}, "config": "model = \"gpt-a\"\n" }),
+        None,
+    );
+    official.category = Some("official".into());
+    manager.providers.insert(official.id.clone(), official);
+    let state = create_test_state_with_config(&config).unwrap();
+    cc_switch_lib::update_settings(cc_switch_lib::AppSettings {
+        unify_codex_session_history: true,
+        ..Default::default()
+    })
+    .unwrap();
+    ProviderService::switch(&state, AppType::Codex, "official-test").unwrap();
+    let read_live = || std::fs::read_to_string(cc_switch_lib::get_codex_config_path()).unwrap();
+    let row = state
+        .db
+        .get_provider_by_id("official-test", &AppType::Codex)
+        .unwrap()
+        .unwrap();
+    let base = ProviderService::editor_view(
+        &state,
+        AppType::Codex,
+        &row.settings_config,
+        Some("official"),
+    )
+    .unwrap()
+    .settings;
+    let before = read_live();
+    let text = base["config"].as_str().unwrap();
+    assert!(text.contains("name = \"OpenAI\""));
+    let mut edited = row.clone();
+    edited.settings_config = base.clone();
+    edited.settings_config["config"] = json!(text
+        .replace("name = \"OpenAI\"", "name = \"mine\"")
+        .replace(
+            "approval_policy = \"on-request\"",
+            "approval_policy = \"never\""
+        ));
+    let err = ProviderService::update_from_editor(
+        &state,
+        AppType::Codex,
+        None,
+        edited,
+        Some(editor_save(&base, "refuse")),
+    )
+    .expect_err("generated route edit must not report success");
+    assert!(err.to_string().contains("model_providers.custom.name"));
+    assert_eq!(read_live(), before, "live remains byte-for-byte unchanged");
+    let after = state
+        .db
+        .get_provider_by_id("official-test", &AppType::Codex)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        after.settings_config, row.settings_config,
+        "provider row remains unchanged"
+    );
+
+    let mut edited = row;
+    edited.settings_config = base.clone();
+    edited.settings_config["config"] = json!(text.replace(
+        "approval_policy = \"on-request\"",
+        "approval_policy = \"never\""
+    ));
+    ProviderService::update_from_editor(
+        &state,
+        AppType::Codex,
+        None,
+        edited,
+        Some(editor_save(&base, "refuse")),
+    )
+    .expect("ordinary global edit saves");
+    assert!(read_live().contains("approval_policy = \"never\""));
+}
+
 /// Codex 官方卡的编辑器：auth.json 框显示盘上真实的登录（Codex 轮换过 token，行里旧版
 /// 回填的快照早就对不上了）；不改直接保存，行里原来的 auth 不变、盘上的登录也不动。
 #[test]
