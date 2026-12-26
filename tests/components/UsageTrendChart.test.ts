@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildUsageTrendChartData,
   createUsageTrendTokenTickFormatter,
@@ -246,4 +246,120 @@ describe("hitRateAxisFloor", () => {
     expect(hitRateAxisFloor([null, null])).toBe(0);
     expect(hitRateAxisFloor([])).toBe(0);
   });
+});
+
+describe("native date formatter allocation", () => {
+  it("keeps labels unchanged and constructs at most three formatters per dataset", () => {
+    const NativeDateTimeFormat = Intl.DateTimeFormat;
+    const construct = vi
+      .spyOn(Intl, "DateTimeFormat")
+      .mockImplementation(
+        (locale, options) => new NativeDateTimeFormat(locale, options),
+      );
+    try {
+      const dates = Array.from({ length: 500 }, (_, i) =>
+        new Date(Date.UTC(2025, 11, 30, i)).toISOString(),
+      );
+      const data = buildUsageTrendChartData(
+        dates.map((date) => ({
+          date,
+          totalInputTokens: 1,
+          totalOutputTokens: 2,
+          totalCacheCreationTokens: 0,
+          totalCacheReadTokens: 0,
+          totalCost: "0",
+        })),
+        {
+          isHourly: true,
+          dateLocale: "de-DE",
+          startDate: Date.parse(dates[0]) / 1000,
+          endDate: Date.parse(dates.at(-1)!) / 1000,
+        },
+      );
+      expect(construct).toHaveBeenCalledTimes(3);
+      for (let i = 0; i < dates.length; i++) {
+        const date = new Date(dates[i]);
+        expect(data[i].tooltipLabel).toBe(
+          date.toLocaleString("de-DE", {
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+        );
+        expect(data[i].label).toBe(
+          date.getHours() === 0
+            ? date.toLocaleDateString("de-DE", {
+                month: "2-digit",
+                day: "2-digit",
+              })
+            : date.toLocaleTimeString("de-DE", {
+                hour: "2-digit",
+                minute: "2-digit",
+                hourCycle: "h23",
+              }),
+        );
+      }
+    } finally {
+      construct.mockRestore();
+    }
+  });
+});
+
+it.each([
+  "en-US",
+  "zh-CN",
+  "zh-TW",
+  "ja-JP",
+  "ko-KR",
+  "de-DE",
+  "tr-TR",
+  "ar-EG",
+])("preserves daily and cross-year labels for %s", (dateLocale) => {
+  const rows = [day("2025-12-31"), day("2026-01-01")];
+  for (const spansYears of [false, true]) {
+    const points = buildUsageTrendChartData(rows, {
+      isHourly: false,
+      dateLocale,
+      startDate: Date.parse(spansYears ? "2025-12-01" : "2026-01-01") / 1000,
+      endDate: Date.parse("2026-02-01") / 1000,
+    });
+    for (let i = 0; i < rows.length; i++) {
+      const date = new Date(rows[i].date);
+      expect(points[i].tooltipLabel).toBe(
+        date.toLocaleDateString(dateLocale, {
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }),
+      );
+      expect(points[i].label).toBe(
+        date.toLocaleDateString(dateLocale, {
+          ...(spansYears ? { year: "2-digit" } : {}),
+          month: "2-digit",
+          day: "2-digit",
+        }),
+      );
+    }
+  }
+});
+
+it("keeps empty datasets and invalid dates compatible with the previous formatter", () => {
+  const options = {
+    isHourly: false,
+    dateLocale: "en-US",
+    startDate: 0,
+    endDate: 1,
+  };
+  expect(buildUsageTrendChartData(undefined, options)).toEqual([]);
+  expect(buildUsageTrendChartData([], options)).toEqual([]);
+  const [invalid] = buildUsageTrendChartData(
+    [{ ...day("2026-01-01"), date: "invalid" }],
+    options,
+  );
+  expect(invalid.label).toBe(new Date("invalid").toLocaleDateString("en-US"));
+  expect(invalid.tooltipLabel).toBe(
+    new Date("invalid").toLocaleDateString("en-US"),
+  );
 });
