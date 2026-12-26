@@ -264,13 +264,12 @@ fn render_transcript(body: &Value, privacy: &PrivacyFilterConfig, budget: usize)
             Value::String(text) => text.clone(),
             Value::Array(blocks) => blocks
                 .iter()
-                .filter_map(|block| {
-                    (block.get("type").and_then(Value::as_str) == Some("text")).then(|| {
-                        block
-                            .get("text")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                    })
+                .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+                .map(|block| {
+                    block
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),
@@ -1345,13 +1344,12 @@ fn extract_response_text(response: Value, api_format: &str) -> Option<String> {
         Value::String(text) => text.clone(),
         Value::Array(blocks) => blocks
             .iter()
-            .filter_map(|block| {
-                (block.get("type").and_then(Value::as_str) == Some("text")).then(|| {
-                    block
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                })
+            .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+            .map(|block| {
+                block
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
             })
             .collect::<Vec<_>>()
             .join("\n"),
@@ -1572,10 +1570,7 @@ where
                 yield Err(error);
                 return;
             }
-            loop {
-                let Some(block) = sse.next_block().map(str::to_string) else {
-                    break;
-                };
+            while let Some(block) = sse.next_block().map(str::to_string) {
                 match handle_stream_block(
                     &block,
                     &mut pending_blocks,
@@ -2322,9 +2317,9 @@ mod tests {
             captured.headers.get("authorization").map(String::as_str),
             Some("Bearer provider-key")
         );
-        assert!(captured.headers.get("x-api-key").is_none());
-        assert!(captured.headers.get("anthropic-version").is_none());
-        assert!(captured.headers.get("anthropic-beta").is_none());
+        assert!(!captured.headers.contains_key("x-api-key"));
+        assert!(!captured.headers.contains_key("anthropic-version"));
+        assert!(!captured.headers.contains_key("anthropic-beta"));
         assert_eq!(captured.body["model"], "classifier-model");
         assert_eq!(captured.body["max_tokens"], classifier_max_tokens(1));
         assert_eq!(captured.body["temperature"], 0.4);
