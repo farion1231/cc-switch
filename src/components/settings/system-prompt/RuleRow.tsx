@@ -11,11 +11,13 @@ import { normalizeSectionTag } from "./promptText";
 
 export function RuleRow({
   rule,
+  saving,
   onToggle,
   onEdit,
   onDelete,
 }: {
   rule: SystemPromptRule;
+  saving: boolean;
   onToggle: (enabled: boolean) => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -38,6 +40,7 @@ export function RuleRow({
     <div className="flex items-start gap-3 px-4 py-3">
       <Switch
         className="mt-0.5"
+        disabled={saving}
         checked={rule.enabled}
         onCheckedChange={onToggle}
         aria-label={t("systemPrompt.ruleEnabled")}
@@ -81,6 +84,7 @@ export function RuleRow({
         <Button
           variant="quiet"
           size="compact"
+          disabled={saving}
           onClick={onDelete}
           className="text-danger-text hover:text-danger-text"
         >

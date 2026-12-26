@@ -1,128 +1,198 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { settingsApi } from "@/lib/api/settings";
-import type {
-  CapturedSystemPrompt,
-  SystemPromptConfig,
-  SystemPromptRule,
+import {
+  settingsApi,
+  type CapturedSystemPrompt,
+  type SystemPromptConfig,
+  type SystemPromptRule,
 } from "@/lib/api/settings";
 import { toast } from "@/lib/toast";
 import { EMPTY_CONFIG } from "./constants";
 
-/** 系统提示词开关、捕获列表与规则的持久化状态。 */
-export function useSystemPromptSettings(dialogOpen: boolean) {
+function useCaptures(enabled: boolean, paused: boolean) {
   const { t } = useTranslation();
-  const [config, setConfig] = useState<SystemPromptConfig>(EMPTY_CONFIG);
-  const [loading, setLoading] = useState(true);
   const [captures, setCaptures] = useState<CapturedSystemPrompt[]>([]);
   const [capturesBusy, setCapturesBusy] = useState(false);
+  const revision = useRef<string>();
+  const generation = useRef(0);
+  const reading = useRef<Promise<void> | null>(null);
+  const clearing = useRef(false);
 
-  useEffect(() => {
-    let alive = true;
-    settingsApi
-      .getSystemPromptConfig()
-      .then((loaded) => {
-        if (alive) setConfig(loaded);
+  const load = useCallback(() => {
+    if (document.hidden || clearing.current) return;
+    if (reading.current) return reading.current;
+    const current = generation.current;
+    reading.current = settingsApi
+      .getCapturedSystemPrompts(revision.current)
+      .then((snapshot) => {
+        if (!snapshot || current !== generation.current) return;
+        revision.current = snapshot.revision;
+        setCaptures(snapshot.entries);
       })
-      .catch((error) => {
-        console.error("Failed to load system prompt config:", error);
-        toast.error(t("systemPrompt.loadFailed"));
+      .catch(() => {
+        console.warn("Failed to refresh captured system prompts");
       })
       .finally(() => {
-        if (alive) setLoading(false);
+        reading.current = null;
       });
-    return () => {
-      alive = false;
-    };
-  }, [t]);
-
-  const loadCaptures = useCallback(async () => {
-    try {
-      setCaptures(await settingsApi.getCapturedSystemPrompts());
-    } catch (error) {
-      console.error("Failed to load captured system prompts:", error);
-    }
+    return reading.current;
   }, []);
 
   useEffect(() => {
-    if (dialogOpen || loading) return;
-    void loadCaptures();
-    if (!config.captureEnabled) return;
-    const timer = window.setInterval(() => void loadCaptures(), 2500);
-    return () => window.clearInterval(timer);
-  }, [config.captureEnabled, dialogOpen, loading, loadCaptures]);
-
-  const persist = async (
-    next: SystemPromptConfig,
-    previous: SystemPromptConfig,
-  ): Promise<boolean> => {
-    setConfig(next);
-    try {
-      await settingsApi.setSystemPromptConfig(next);
-      return true;
-    } catch (error) {
-      console.error("Failed to save system prompt config:", error);
-      toast.error(
-        `${t("systemPrompt.saveFailed")}: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-      setConfig(previous);
-      return false;
-    }
-  };
-
-  const updateConfig = (updates: Partial<SystemPromptConfig>) => {
-    void persist({ ...config, ...updates }, config);
-  };
+    if (paused) return;
+    let timer: number | undefined;
+    const pause = () => {
+      generation.current++;
+      window.clearInterval(timer);
+    };
+    const sync = async () => {
+      pause();
+      if (document.hidden) return;
+      const current = generation.current;
+      if (reading.current) await reading.current;
+      if (current !== generation.current) return;
+      void load();
+      if (enabled) timer = window.setInterval(load, 2500);
+    };
+    void sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      pause();
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [enabled, paused, load]);
 
   const refreshCaptures = async () => {
+    if (paused || clearing.current) return;
+    setCapturesBusy(true);
+    await load();
+    if (!clearing.current) setCapturesBusy(false);
+  };
+
+  const clearCaptures = async () => {
+    if (clearing.current) return;
+    clearing.current = true;
+    generation.current++;
     setCapturesBusy(true);
     try {
-      await loadCaptures();
+      await settingsApi.clearCapturedSystemPrompts();
+      revision.current = undefined;
+      setCaptures([]);
+    } catch {
+      toast.error(t("systemPrompt.clearFailed"));
     } finally {
+      clearing.current = false;
       setCapturesBusy(false);
     }
   };
 
-  const clearCaptures = async () => {
-    try {
-      await settingsApi.clearCapturedSystemPrompts();
-      setCaptures([]);
-    } catch (error) {
-      console.error("Failed to clear captured system prompts:", error);
-      toast.error(t("systemPrompt.clearFailed"));
-    }
+  return { captures, capturesBusy, refreshCaptures, clearCaptures };
+}
+
+export function useSystemPromptSettings(dialogOpen: boolean) {
+  const { t } = useTranslation();
+  const [config, setConfig] = useState<SystemPromptConfig>(EMPTY_CONFIG);
+  const [status, setStatus] = useState<"loading" | "ready" | "failed">(
+    "loading",
+  );
+  const [saving, setSaving] = useState(false);
+  const committed = useRef(EMPTY_CONFIG);
+  const pending = useRef<Promise<boolean> | null>(null);
+  const captures = useCaptures(
+    config.captureEnabled,
+    dialogOpen || status !== "ready",
+  );
+
+  useEffect(() => {
+    if (status !== "loading") return;
+    let alive = true;
+    settingsApi.getSystemPromptConfig().then(
+      (loaded) => {
+        if (!alive) return;
+        committed.current = loaded;
+        setConfig(loaded);
+        setStatus("ready");
+      },
+      () => {
+        if (alive) setStatus("failed");
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [status]);
+
+  // Queue edits, not snapshots: a failed write must not leak into the next one.
+  const persist = (
+    edit: (current: SystemPromptConfig) => SystemPromptConfig,
+  ) => {
+    if (status !== "ready") return Promise.resolve(false);
+    setSaving(true);
+    const write = async () => {
+      const next = edit(committed.current);
+      try {
+        if (!(await settingsApi.setSystemPromptConfig(next))) {
+          toast.error(t("systemPrompt.saveFailed"));
+          return false;
+        }
+        committed.current = next;
+        setConfig(next);
+        return true;
+      } catch (error) {
+        toast.error(
+          `${t("systemPrompt.saveFailed")}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return false;
+      }
+    };
+    const task = (pending.current ?? Promise.resolve()).then(write);
+    pending.current = task;
+    return task.finally(() => {
+      if (pending.current === task) {
+        pending.current = null;
+        setSaving(false);
+      }
+    });
   };
 
-  const saveRule = async (rule: SystemPromptRule): Promise<boolean> => {
-    const exists = config.rules.some((item) => item.id === rule.id);
-    const rules = exists
-      ? config.rules.map((item) => (item.id === rule.id ? rule : item))
-      : [...config.rules, rule];
-    return persist({ ...config, rules }, config);
+  const updateConfig = (updates: Partial<SystemPromptConfig>) => {
+    void persist((current) => ({ ...current, ...updates }));
   };
+
+  const saveRule = (rule: SystemPromptRule) =>
+    persist((current) => ({
+      ...current,
+      rules: current.rules.some((item) => item.id === rule.id)
+        ? current.rules.map((item) => (item.id === rule.id ? rule : item))
+        : [...current.rules, rule],
+    }));
 
   const toggleRule = (id: string, enabled: boolean) => {
-    const rules = config.rules.map((item) =>
-      item.id === id ? { ...item, enabled } : item,
-    );
-    void persist({ ...config, rules }, config);
+    void persist((current) => ({
+      ...current,
+      rules: current.rules.map((item) =>
+        item.id === id ? { ...item, enabled } : item,
+      ),
+    }));
   };
 
   const deleteRule = (id: string) => {
-    const rules = config.rules.filter((item) => item.id !== id);
-    void persist({ ...config, rules }, config);
+    void persist((current) => ({
+      ...current,
+      rules: current.rules.filter((item) => item.id !== id),
+    }));
   };
 
   return {
     config,
-    loading,
-    captures,
-    capturesBusy,
+    loading: status === "loading",
+    loadFailed: status === "failed",
+    retryLoad: () => {
+      if (status === "failed") setStatus("loading");
+    },
+    saving,
+    ...captures,
     updateConfig,
-    refreshCaptures,
-    clearCaptures,
     saveRule,
     toggleRule,
     deleteRule,

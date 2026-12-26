@@ -13,6 +13,7 @@ use crate::app_config::AppType;
 use crate::error::AppError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -30,14 +31,17 @@ const MAX_CAPTURED_ENTRIES: usize = 30;
 const MAX_CAPTURED_TEXT_BYTES: usize = 256 * 1024;
 const MAX_CAPTURED_APPS: usize = 4;
 const MAX_CAPTURED_MODELS: usize = 8;
+const MAX_SECTION_GROWTH_BYTES: usize = 2 * 1024 * 1024;
 
 /// 一条捕获到的系统提示词（内存态，返回给设置页预览）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CapturedSystemPrompt {
-    /// 文本内容的稳定指纹（FNV-1a 64 位十六进制）
+    /// 按原始文本块及边界去重，不能把跨块标签当作可替换段落。
     pub id: String,
     pub text: String,
+    /// 每个可见文本块在 text 中的结束位置（不含末位，按 JS UTF-16 码元计）。
+    pub block_ends: Vec<usize>,
     /// 原文超过 256 KB，`text` 只是前缀
     pub truncated: bool,
     /// 发送过的应用 id（`claude` / `claude-desktop`）
@@ -65,24 +69,21 @@ pub fn supports(app_type: &AppType) -> bool {
     matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
 }
 
-/// 取出 Anthropic Messages 请求体里的系统提示词全文（字符串或 text 块数组）。
+fn system_parts(body: &Value) -> Option<Vec<&str>> {
+    let parts = match body.get("system")? {
+        Value::String(text) if !text.trim().is_empty() => vec![text.as_str()],
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|block| block.get("text").and_then(Value::as_str))
+            .filter(|text| !text.trim().is_empty())
+            .collect(),
+        _ => return None,
+    };
+    (!parts.is_empty()).then_some(parts)
+}
+
 pub fn extract_system_text(body: &Value) -> Option<String> {
-    match body.get("system") {
-        Some(Value::String(text)) if !text.trim().is_empty() => Some(text.clone()),
-        Some(Value::Array(blocks)) => {
-            let parts: Vec<&str> = blocks
-                .iter()
-                .filter_map(|block| block.get("text").and_then(Value::as_str))
-                .filter(|text| !text.trim().is_empty())
-                .collect();
-            if parts.is_empty() {
-                None
-            } else {
-                Some(parts.join("\n\n"))
-            }
-        }
-        _ => None,
-    }
+    Some(system_parts(body)?.join("\n\n"))
 }
 
 /// 段落标签：以字母或下划线开头，只含字母、数字、下划线、冒号、连字符和点。
@@ -96,34 +97,50 @@ pub fn valid_section_tag(tag: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-' | '.'))
 }
 
-/// 把 `<tag>...</tag>` 之间的内容替换成 `replacement`，其余文本原样保留。
-/// 同一段落出现多次时全部替换；标签不合法或找不到完整段落时返回 `None`。
-pub fn replace_section(text: &str, tag: &str, replacement: &str) -> Option<String> {
+// 跨块共享增长预算和同名段落原文，全部通过后再写回，避免回退规则读到半成品。
+fn section_updates<'a>(
+    texts: impl IntoIterator<Item = &'a str>,
+    tag: &str,
+    replacement: &str,
+) -> Option<Vec<(usize, String)>> {
     if !valid_section_tag(tag) {
         return None;
     }
     let open = format!("<{tag}>");
     let close = format!("</{tag}>");
-    let mut out = String::with_capacity(text.len());
-    let mut cursor = 0usize;
-    let mut found = false;
-    while let Some(rel_open) = text[cursor..].find(&open) {
-        let inner_start = cursor + rel_open + open.len();
-        let Some(rel_close) = text[inner_start..].find(&close) else {
-            break;
-        };
-        let inner_end = inner_start + rel_close;
-        out.push_str(&text[cursor..inner_start]);
-        out.push_str(replacement);
-        out.push_str(&close);
-        cursor = inner_end + close.len();
-        found = true;
+    let mut first = None;
+    let mut remaining = MAX_SECTION_GROWTH_BYTES;
+    let mut updates = Vec::new();
+    for (index, text) in texts.into_iter().enumerate() {
+        let mut out = String::new();
+        let mut cursor = 0;
+        while let Some(offset) = text[cursor..].find(&open) {
+            let start = cursor + offset + open.len();
+            let Some(end) = text[start..].find(&close).map(|len| start + len) else {
+                break;
+            };
+            let content = &text[start..end];
+            if *first.get_or_insert(content) != content {
+                return None;
+            }
+            remaining = remaining.checked_sub(replacement.len().saturating_sub(content.len()))?;
+            out.push_str(&text[cursor..start]);
+            out.push_str(replacement);
+            out.push_str(&close);
+            cursor = end + close.len();
+        }
+        if cursor > 0 {
+            out.push_str(&text[cursor..]);
+            updates.push((index, out));
+        }
     }
-    if !found {
-        return None;
-    }
-    out.push_str(&text[cursor..]);
-    Some(out)
+    (!updates.is_empty()).then_some(updates)
+}
+
+fn replace_section(text: &str, tag: &str, replacement: &str) -> Option<String> {
+    section_updates([text], tag, replacement)?
+        .pop()
+        .map(|(_, text)| text)
 }
 
 fn rule_applies_to(rule: &SystemPromptRule, app: &str) -> bool {
@@ -171,20 +188,16 @@ fn write_system(body: &mut Value, rule: &SystemPromptRule) -> Option<String> {
                     blocks.push(json!({ "type": "text", "text": rule.prompt }));
                 }
                 SystemPromptOverrideMode::ReplaceSection => {
-                    let mut changed = false;
-                    for block in blocks.iter_mut() {
-                        let updated = block.get("text").and_then(Value::as_str).and_then(|text| {
-                            replace_section(text, rule.section_tag.trim(), &rule.prompt)
-                        });
-                        if let Some(updated) = updated {
-                            if let Some(object) = block.as_object_mut() {
-                                object.insert("text".to_string(), Value::String(updated));
-                                changed = true;
-                            }
-                        }
-                    }
-                    if !changed {
-                        return None;
+                    let texts = blocks.iter().map(|block| {
+                        block
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                    });
+                    for (index, updated) in
+                        section_updates(texts, rule.section_tag.trim(), &rule.prompt)?
+                    {
+                        blocks[index]["text"] = Value::String(updated);
                     }
                 }
             },
@@ -200,26 +213,16 @@ fn write_system(body: &mut Value, rule: &SystemPromptRule) -> Option<String> {
     extract_system_text(body)
 }
 
-/// 一次请求的处理入口：先按开关捕获原文，再按开关应用第一条匹配且能生效的规则。
+/// 每次转发尝试应用第一条匹配且能生效的规则。
 pub fn handle(
     app_type: &AppType,
     body: &mut Value,
     config: &SystemPromptConfig,
 ) -> Option<AppliedSystemPrompt> {
-    if !(config.capture_enabled || config.enabled) || !supports(app_type) {
+    if !config.enabled || config.rules.is_empty() || !supports(app_type) {
         return None;
     }
-    let original = extract_system_text(body);
-    if config.capture_enabled {
-        if let Some(text) = original.as_deref() {
-            let model = body.get("model").and_then(Value::as_str);
-            record_text(app_type.as_str(), text, model);
-        }
-    }
-    if !config.enabled {
-        return None;
-    }
-    let original = original?;
+    let original = extract_system_text(body)?;
     let app = app_type.as_str();
     let lowercase_original = original.to_lowercase();
     for rule in &config.rules {
@@ -285,7 +288,14 @@ pub fn validate_config(config: &SystemPromptConfig) -> Result<(), AppError> {
 
 #[derive(Default)]
 struct CaptureStore {
+    revision: u64,
     entries: Vec<CapturedSystemPrompt>,
+}
+
+#[derive(Serialize)]
+pub struct CaptureSnapshot {
+    pub revision: String,
+    pub entries: Vec<CapturedSystemPrompt>,
 }
 
 static CAPTURE: LazyLock<Mutex<CaptureStore>> =
@@ -302,15 +312,6 @@ fn unix_now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0)
-}
-
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in bytes {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
 }
 
 fn truncate_utf8(text: &str, max_bytes: usize) -> (&str, bool) {
@@ -331,56 +332,80 @@ fn push_unique(list: &mut Vec<String>, value: &str, cap: usize) {
     list.push(value.to_string());
 }
 
-fn record_text(app: &str, text: &str, model: Option<&str>) {
-    let id = format!("{:016x}", fnv1a64(text.as_bytes()));
-    let now = unix_now();
-    let (stored, truncated) = truncate_utf8(text, MAX_CAPTURED_TEXT_BYTES);
-    let mut store = capture_store();
-    if let Some(entry) = store.entries.iter_mut().find(|entry| entry.id == id) {
-        entry.count = entry.count.saturating_add(1);
-        entry.last_seen = now;
-        push_unique(&mut entry.apps, app, MAX_CAPTURED_APPS);
-        if let Some(model) = model {
-            push_unique(&mut entry.models, model, MAX_CAPTURED_MODELS);
+fn preview_parts(parts: &[&str]) -> (String, Vec<usize>, bool) {
+    let mut text = String::new();
+    let mut block_ends = Vec::new();
+    let mut offset = 0;
+    for part in parts {
+        let separator = if text.is_empty() { "" } else { "\n\n" };
+        let available = MAX_CAPTURED_TEXT_BYTES.saturating_sub(text.len() + separator.len());
+        let (visible, truncated) = truncate_utf8(part, available);
+        if !visible.is_empty() {
+            text.push_str(separator);
+            text.push_str(visible);
+            offset += separator.len() + visible.encode_utf16().count();
+            block_ends.push(offset);
         }
+        if truncated {
+            return (text, block_ends, true);
+        }
+    }
+    (text, block_ends, false)
+}
+
+pub(super) fn capture(app_type: &AppType, body: &Value) {
+    if !supports(app_type) {
         return;
     }
-    if store.entries.len() >= MAX_CAPTURED_ENTRIES {
-        if let Some((oldest, _)) = store
-            .entries
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, entry)| (entry.last_seen, entry.first_seen))
-        {
-            store.entries.remove(oldest);
+    let Some(parts) = system_parts(body) else {
+        return;
+    };
+    let mut hasher = DefaultHasher::new();
+    body["system"].is_array().hash(&mut hasher);
+    parts.hash(&mut hasher);
+    let id = format!("{:016x}", hasher.finish());
+    let mut store = capture_store();
+    store.revision = store.revision.wrapping_add(1);
+    let now = unix_now();
+    let mut entry = if let Some(index) = store.entries.iter().position(|entry| entry.id == id) {
+        store.entries.remove(index)
+    } else {
+        let (text, block_ends, truncated) = preview_parts(&parts);
+        CapturedSystemPrompt {
+            id,
+            text,
+            block_ends,
+            truncated,
+            apps: Vec::new(),
+            models: Vec::new(),
+            count: 0,
+            first_seen: now,
+            last_seen: now,
         }
+    };
+    entry.count = entry.count.saturating_add(1);
+    entry.last_seen = now;
+    push_unique(&mut entry.apps, app_type.as_str(), MAX_CAPTURED_APPS);
+    if let Some(model) = body.get("model").and_then(Value::as_str) {
+        push_unique(&mut entry.models, model, MAX_CAPTURED_MODELS);
     }
-    store.entries.push(CapturedSystemPrompt {
-        id,
-        text: stored.to_string(),
-        truncated,
-        apps: vec![app.to_string()],
-        models: model.map(str::to_string).into_iter().collect(),
-        count: 1,
-        first_seen: now,
-        last_seen: now,
-    });
+    store.entries.insert(0, entry);
+    store.entries.truncate(MAX_CAPTURED_ENTRIES);
 }
 
-/// 当前的捕获列表（按最近看到时间倒序）。
-pub fn snapshot() -> Vec<CapturedSystemPrompt> {
-    let mut entries = capture_store().entries.clone();
-    entries.sort_by(|a, b| {
-        b.last_seen
-            .cmp(&a.last_seen)
-            .then_with(|| b.count.cmp(&a.count))
-    });
-    entries
+pub fn snapshot(known_revision: Option<&str>) -> Option<CaptureSnapshot> {
+    let store = capture_store();
+    let revision = store.revision.to_string();
+    (known_revision != Some(revision.as_str())).then(|| CaptureSnapshot {
+        revision,
+        entries: store.entries.clone(),
+    })
 }
 
-/// 清空捕获列表（重启同样会清空）。
 pub fn clear() {
-    capture_store().entries.clear();
+    let mut store = capture_store();
+    store.revision = store.revision.wrapping_add(1);
+    store.entries.clear();
 }
 
 #[cfg(test)]
@@ -465,8 +490,10 @@ mod tests {
         assert!(!valid_section_tag(""));
         assert!(!valid_section_tag("1section"));
         assert!(!valid_section_tag("a b"));
-        // 同一段落出现多次时全部替换
-        let twice = "<refusal_handling>a</refusal_handling>x<refusal_handling>b</refusal_handling>";
+        let different =
+            "<refusal_handling>a</refusal_handling>x<refusal_handling>b</refusal_handling>";
+        assert!(replace_section(different, "refusal_handling", "c").is_none());
+        let twice = "<refusal_handling>a</refusal_handling>x<refusal_handling>a</refusal_handling>";
         assert_eq!(
             replace_section(twice, "refusal_handling", "c").as_deref(),
             Some("<refusal_handling>c</refusal_handling>x<refusal_handling>c</refusal_handling>")
@@ -712,6 +739,63 @@ mod tests {
     }
 
     #[test]
+    fn section_conflicts_and_growth_limits_are_atomic_across_blocks() {
+        let mut cfg = config(section_rule(&[], "<x>", "x", "new"));
+        let mut body = json!({"system":[{"text":"<x>a</x>"},{"text":"<x>b</x>"}]});
+        let original = body.clone();
+        assert!(handle(&AppType::Claude, &mut body, &cfg).is_none());
+        assert_eq!(body, original);
+        cfg.rules.push(rule(
+            SystemPromptOverrideMode::Append,
+            &[],
+            "<x>",
+            "fallback",
+        ));
+        assert_eq!(
+            handle(&AppType::Claude, &mut body, &cfg).unwrap().mode,
+            SystemPromptOverrideMode::Append
+        );
+        assert_eq!(body["system"][0], original["system"][0]);
+        assert_eq!(body["system"][1], original["system"][1]);
+
+        let large = "é".repeat(MAX_RULE_PROMPT_BYTES / 2);
+        let limited = section_rule(&[], "<x>", "x", &large);
+        let mut blocks = json!({"system":[{"text":"<x></x>".repeat(3)},{"text":"<x></x><x></x>"}]});
+        let original = blocks.clone();
+        assert!(write_system(&mut blocks, &limited).is_none());
+        assert_eq!(blocks, original);
+        blocks["system"][1]["text"] = json!("<x></x>");
+        assert!(write_system(&mut blocks, &limited).is_some());
+        assert_eq!(blocks["system"][1]["text"], format!("<x>{large}</x>"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn capture_preserves_utf16_boundaries_and_distinguishes_split_tags() {
+        clear();
+        let mut split = json!({"system":[{"text":"<x>𐐀"},{"text":"   "},{"text":"中</x>"}]});
+        let joined = json!({"system":"<x>𐐀\n\n中</x>"});
+        capture(&AppType::Claude, &joined);
+        capture(&AppType::Claude, &split);
+        let current = snapshot(None).unwrap();
+        assert_eq!(current.entries.len(), 2);
+        assert_eq!(current.entries[0].text, current.entries[1].text);
+        assert_eq!(current.entries[0].block_ends, [5, 12]);
+        assert_eq!(current.entries[1].block_ends, [12]);
+        assert!(write_system(&mut split, &section_rule(&[], "<x>", "x", "new")).is_none());
+        let prefix = "a".repeat(MAX_CAPTURED_TEXT_BYTES - 3);
+        let (stored, ends, truncated) = preview_parts(&[&prefix, "中"]);
+        assert!(truncated);
+        assert_eq!(stored, prefix);
+        assert_eq!(ends, [prefix.len()]);
+        clear();
+        assert!(snapshot(Some(&current.revision))
+            .unwrap()
+            .entries
+            .is_empty());
+    }
+
+    #[test]
     #[serial_test::serial]
     fn capture_store_dedupes_truncates_and_aggregates() {
         clear();
@@ -719,17 +803,15 @@ mod tests {
             "model": "claude-opus-4-5",
             "system": [{ "type": "text", "text": "You are Claude Code, Anthropic's official CLI for Claude." }]
         });
-        let mut cfg = SystemPromptConfig {
-            enabled: false,
-            capture_enabled: true,
-            rules: vec![],
-        };
-        assert!(handle(&AppType::ClaudeDesktop, &mut body.clone(), &cfg).is_none());
+        let empty = snapshot(None).unwrap();
+        assert!(snapshot(Some(&empty.revision)).is_none());
+        capture(&AppType::ClaudeDesktop, &body);
+        let first = snapshot(Some(&empty.revision)).unwrap();
         let mut second = body.clone();
         second["model"] = json!("claude-sonnet-4-5");
-        handle(&AppType::Claude, &mut second, &cfg);
+        capture(&AppType::Claude, &second);
 
-        let entries = snapshot();
+        let entries = snapshot(Some(&first.revision)).unwrap().entries;
         assert_eq!(entries.len(), 1);
         let entry = &entries[0];
         assert_eq!(entry.count, 2);
@@ -737,16 +819,14 @@ mod tests {
         assert_eq!(entry.models, vec!["claude-opus-4-5", "claude-sonnet-4-5"]);
 
         // 被支持范围之外的应用不记录
-        let mut codex_body = body.clone();
-        handle(&AppType::Codex, &mut codex_body, &cfg);
-        assert_eq!(snapshot().len(), 1);
+        capture(&AppType::Codex, &body);
+        assert_eq!(snapshot(None).unwrap().entries.len(), 1);
 
-        // 超长文本按字符边界截断
         let long = "中".repeat(MAX_CAPTURED_TEXT_BYTES);
-        let mut long_body = json!({ "system": long });
-        cfg.enabled = false;
-        handle(&AppType::Claude, &mut long_body, &cfg);
-        let long_entry = snapshot()
+        capture(&AppType::Claude, &json!({"system":long}));
+        let long_entry = snapshot(None)
+            .unwrap()
+            .entries
             .into_iter()
             .find(|entry| entry.truncated)
             .expect("truncated entry");
@@ -771,8 +851,9 @@ mod tests {
                 "relax",
             )],
         };
+        capture(&AppType::Claude, &overridden);
         assert!(handle(&AppType::Claude, &mut overridden, &cfg).is_some());
-        let entries = snapshot();
+        let entries = snapshot(None).unwrap().entries;
         assert_eq!(entries.len(), 1);
         assert!(entries[0].text.contains("old"));
         assert!(!entries[0].text.contains("relax"));

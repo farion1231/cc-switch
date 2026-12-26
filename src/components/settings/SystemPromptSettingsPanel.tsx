@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { CapturedPromptRow } from "./system-prompt/CapturedPromptRow";
+import { extractSectionContent } from "./system-prompt/promptText";
 import { REFUSAL_SECTION_TAG } from "./system-prompt/constants";
 import { PromptPreviewDialog } from "./system-prompt/PromptPreviewDialog";
 import { RuleEditorDialog } from "./system-prompt/RuleEditorDialog";
@@ -23,14 +24,12 @@ import {
   normalizeApps,
   refusalRuleFromCapture,
   ruleFromCapture,
-  ruleMatchesText,
 } from "./system-prompt/rules";
 import { useSystemPromptSettings } from "./system-prompt/useSystemPromptSettings";
 
 type EditorState = {
   rule: SystemPromptRule;
-  sourceText?: string;
-  sourceTruncated?: boolean;
+  sourceId?: string;
 };
 
 /**
@@ -66,6 +65,22 @@ export function SystemPromptSettingsPanel() {
   } = settings;
 
   if (loading) return null;
+  if (settings.loadFailed)
+    return (
+      <div
+        role="alert"
+        className="flex items-center justify-between gap-2 text-caption text-fg-2"
+      >
+        {t("systemPrompt.loadFailed")}
+        <Button
+          variant="neutral"
+          size="compact"
+          onClick={() => settings.retryLoad()}
+        >
+          {t("systemPrompt.editor.retryLoad")}
+        </Button>
+      </div>
+    );
 
   const openEditorFromCapture = (
     item: CapturedSystemPrompt,
@@ -73,17 +88,13 @@ export function SystemPromptSettingsPanel() {
   ) => {
     setEditor({
       rule,
-      sourceText: item.text,
-      sourceTruncated: item.truncated,
+      sourceId: item.id,
     });
   };
 
   const openEdit = (rule: SystemPromptRule) => {
-    const source = captures.find((item) => ruleMatchesText(rule, item.text));
     setEditor({
       rule: { ...rule, apps: normalizeApps(rule.apps) },
-      sourceText: source?.text,
-      sourceTruncated: source?.truncated,
     });
   };
 
@@ -107,12 +118,14 @@ export function SystemPromptSettingsPanel() {
     <>
       <SettingsCard>
         <SettingsSwitchRow
+          disabled={settings.saving}
           label={t("systemPrompt.enabled")}
           description={t("systemPrompt.enabledDescription")}
           checked={config.enabled}
           onCheckedChange={(checked) => updateConfig({ enabled: checked })}
         />
         <SettingsSwitchRow
+          disabled={settings.saving}
           label={t("systemPrompt.captureEnabled")}
           description={t("systemPrompt.captureEnabledDescription")}
           checked={config.captureEnabled}
@@ -184,7 +197,11 @@ export function SystemPromptSettingsPanel() {
                 language={language}
                 onPreview={() => setPreview(item)}
                 onEditRefusal={
-                  item.text.includes(`<${REFUSAL_SECTION_TAG}>`)
+                  extractSectionContent(
+                    item.text,
+                    REFUSAL_SECTION_TAG,
+                    item.blockEnds,
+                  ) !== null
                     ? () =>
                         openEditorFromCapture(
                           item,
@@ -237,6 +254,7 @@ export function SystemPromptSettingsPanel() {
               <RuleRow
                 key={rule.id}
                 rule={rule}
+                saving={settings.saving}
                 onToggle={(enabled) => toggleRule(rule.id, enabled)}
                 onEdit={() => openEdit(rule)}
                 onDelete={() => setDeleting(rule)}
@@ -264,8 +282,9 @@ export function SystemPromptSettingsPanel() {
       {editor && (
         <RuleEditorDialog
           initialRule={editor.rule}
-          sourceText={editor.sourceText}
-          sourceTruncated={editor.sourceTruncated}
+          sourceId={editor.sourceId}
+          rules={config.rules}
+          saving={settings.saving}
           captures={captures}
           onClose={() => setEditor(null)}
           onSave={(rule) => void saveRuleAndClose(rule)}

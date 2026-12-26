@@ -32,7 +32,8 @@ export function PromptPreviewDialog({
   const language = i18n.resolvedLanguage || i18n.language || "en";
   const [copied, setCopied] = useState(false);
   const hasRefusalSection =
-    extractSectionContent(item.text, REFUSAL_SECTION_TAG) !== null;
+    extractSectionContent(item.text, REFUSAL_SECTION_TAG, item.blockEnds) !==
+    null;
 
   const copyPreview = async () => {
     try {

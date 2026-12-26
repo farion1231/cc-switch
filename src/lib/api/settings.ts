@@ -497,8 +497,10 @@ export const settingsApi = {
     return await invoke("set_system_prompt_config", { config });
   },
 
-  async getCapturedSystemPrompts(): Promise<CapturedSystemPrompt[]> {
-    return await invoke("get_captured_system_prompts");
+  async getCapturedSystemPrompts(
+    revision?: string,
+  ): Promise<{ revision: string; entries: CapturedSystemPrompt[] } | null> {
+    return await invoke("get_captured_system_prompts", { revision });
   },
 
   async clearCapturedSystemPrompts(): Promise<void> {
@@ -670,6 +672,7 @@ export interface SystemPromptConfig {
 export interface CapturedSystemPrompt {
   id: string;
   text: string;
+  blockEnds: number[];
   truncated: boolean;
   apps: string[];
   models: string[];

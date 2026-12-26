@@ -872,6 +872,10 @@ impl RequestForwarder {
             });
         }
 
+        // 每次尝试都会重建请求体，但捕获计数只对应一次客户端请求。
+        if self.system_prompt.capture_enabled {
+            super::system_prompt::capture(app_type, body.initial());
+        }
         let mut last_error = None;
         let mut last_provider = None;
         let mut attempted_providers = 0usize;
@@ -1697,7 +1701,7 @@ impl RequestForwarder {
 
         // 与 CCH 对齐：请求前不做 thinking 主动改写（仅保留兼容入口）
         let mut mapped_body = normalize_thinking_type(mapped_body);
-        // 系统提示词捕获与覆盖：在隐私过滤和协议转换之前，请求体仍分得清客户端格式的
+        // 系统提示词覆盖：在隐私过滤和协议转换之前，请求体仍分得清客户端格式的
         // `system` 字段（字符串或 text 块数组）。
         self.apply_system_prompt(app_type, &mut mapped_body);
         // 隐私过滤第一遍：必须在 Copilot 分类 / 合并和内容派生的请求 ID 之前

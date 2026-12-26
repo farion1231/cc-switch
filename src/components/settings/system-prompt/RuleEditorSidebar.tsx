@@ -8,7 +8,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { REFUSAL_SECTION_TAG, SUPPORTED_APPS } from "./constants";
+import { SUPPORTED_APPS } from "./constants";
 import { appLabel, formatCharCount, formatTime } from "./rules";
 import { promptSnippet } from "./promptText";
 import type { RuleEditorController } from "./useRuleEditor";
@@ -22,8 +22,8 @@ export function RuleEditorSidebar({
   const {
     rule,
     language,
-    captures,
-    sourceText,
+    results,
+    matched,
     pickedCapture,
     pickedCaptureId,
     isReplaceSection,
@@ -124,67 +124,94 @@ export function RuleEditorSidebar({
         </div>
       )}
 
+      {results.length > 0 ? (
+        <div className="space-y-1.5">
+          <label
+            htmlFor="system-prompt-source-select"
+            className="flex flex-wrap items-center justify-between gap-1 text-caption font-medium text-fg-2"
+          >
+            {t("systemPrompt.editor.pickPreview")}
+            <span
+              role="status"
+              className="rounded-full bg-subtle px-2 py-0.5 tabular-nums text-fg-1"
+            >
+              {t("systemPrompt.editor.scope", {
+                matched,
+                total: results.length,
+              })}
+            </span>
+          </label>
+          <Select
+            value={pickedCaptureId || undefined}
+            onValueChange={chooseCapture}
+          >
+            <SelectTrigger id="system-prompt-source-select" className="w-full">
+              <SelectValue>
+                {pickedCapture && (
+                  <span className="text-caption">
+                    {pickedCapture.apps
+                      .map((app) => appLabel(app, t))
+                      .join(" / ")}{" "}
+                    · {formatCharCount(t, language, pickedCapture.text.length)}{" "}
+                    · {formatTime(pickedCapture.lastSeen, language)}
+                  </span>
+                )}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent
+              position="popper"
+              className="max-h-[min(18rem,var(--radix-select-content-available-height))] w-[var(--radix-select-trigger-width)]"
+            >
+              {results.map(({ capture, status }) => (
+                <SelectItem
+                  key={capture.id}
+                  value={capture.id}
+                  className="text-caption [&>span:last-child]:min-w-0 [&>span:last-child]:w-full"
+                >
+                  <span className="flex justify-between gap-2">
+                    <span className="truncate">
+                      {capture.apps.map((app) => appLabel(app, t)).join(" / ")}
+                    </span>
+                    <span className="shrink-0 tabular-nums">
+                      {formatCharCount(t, language, capture.text.length)}
+                    </span>
+                  </span>
+                  <span className="flex justify-between gap-2 text-fg-3">
+                    <span className="shrink-0">
+                      {formatTime(capture.lastSeen, language)}
+                    </span>
+                    <span
+                      className={
+                        status === "matched" ? "text-success-text" : "text-end"
+                      }
+                    >
+                      {t(
+                        `systemPrompt.editor.${status === "differing" || status === "oversized" ? "unmatched" : status}`,
+                      )}
+                    </span>
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {pickedCapture && (
+            <p
+              className="truncate text-caption text-fg-3"
+              title={promptSnippet(pickedCapture.text)}
+            >
+              {promptSnippet(pickedCapture.text)}
+            </p>
+          )}
+        </div>
+      ) : (
+        isReplaceSection && (
+          <div className="rounded-control border border-border bg-subtle px-3 py-2 text-caption leading-relaxed text-fg-2">
+            {t("systemPrompt.editor.noSourceHint")}
+          </div>
+        )
+      )}
       {isReplaceSection && (
         <div className="space-y-3">
-          {captures.length > 0 ? (
-            <div className="space-y-1.5">
-              <label
-                htmlFor="system-prompt-source-select"
-                className="block text-caption font-medium text-fg-2"
-              >
-                {t("systemPrompt.editor.pickSourceLabel")}
-              </label>
-              <Select
-                value={pickedCaptureId || undefined}
-                onValueChange={chooseCapture}
-              >
-                <SelectTrigger
-                  id="system-prompt-source-select"
-                  className="w-full"
-                >
-                  <SelectValue
-                    placeholder={t("systemPrompt.editor.pickSourcePlaceholder")}
-                  />
-                </SelectTrigger>
-                <SelectContent position="popper" className="max-h-64">
-                  {captures.map((capture) => (
-                    <SelectItem
-                      key={capture.id}
-                      value={capture.id}
-                      className="text-caption"
-                    >
-                      {capture.apps.map((app) => appLabel(app, t)).join(" / ")}
-                      {" · "}
-                      {formatTime(capture.lastSeen, language)}
-                      {" · "}
-                      {formatCharCount(t, language, capture.text.length)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {pickedCapture && (
-                <p
-                  className="truncate text-caption text-fg-3"
-                  title={promptSnippet(pickedCapture.text)}
-                >
-                  {promptSnippet(pickedCapture.text)}
-                </p>
-              )}
-            </div>
-          ) : (
-            <div className="rounded-control border border-border bg-subtle px-3 py-2 text-caption leading-relaxed text-fg-2">
-              {t("systemPrompt.editor.noSourceHint")}
-            </div>
-          )}
-
-          {sourceText &&
-            rule.apps.includes("claude-desktop") &&
-            !sourceText.includes(`<${REFUSAL_SECTION_TAG}>`) && (
-              <p className="rounded-control border border-border bg-subtle px-2.5 py-2 text-caption leading-relaxed text-fg-2">
-                {t("systemPrompt.editor.missingRefusalSourceHint")}
-              </p>
-            )}
-
           {orderedSections.length > 0 && (
             <div className="space-y-1.5">
               <label
@@ -194,7 +221,7 @@ export function RuleEditorSidebar({
                 {t("systemPrompt.editor.sectionSelectLabel")}
               </label>
               <Select
-                value={detectedSection ? sectionTag : undefined}
+                value={detectedSection ? sectionTag : ""}
                 onValueChange={chooseSection}
               >
                 <SelectTrigger

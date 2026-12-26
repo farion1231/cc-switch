@@ -843,8 +843,10 @@ pub async fn set_system_prompt_config(
 
 /// 最近经过本地路由（Claude Code / Claude Desktop）的系统提示词（仅内存）
 #[tauri::command]
-pub fn get_captured_system_prompts() -> Vec<crate::proxy::system_prompt::CapturedSystemPrompt> {
-    crate::proxy::system_prompt::snapshot()
+pub fn get_captured_system_prompts(
+    revision: Option<String>,
+) -> Option<crate::proxy::system_prompt::CaptureSnapshot> {
+    crate::proxy::system_prompt::snapshot(revision.as_deref())
 }
 
 #[tauri::command]

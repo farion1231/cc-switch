@@ -79,32 +79,77 @@ export function stableMatchSnippet(text: string): string {
 }
 
 /** 与后端 `proxy::system_prompt::replace_section` 相同：匹配所有完整的同名段落。 */
-function findSectionRanges(text: string, tagInput: string): SectionRange[] {
+function findSectionRanges(
+  text: string,
+  tagInput: string,
+  blockEnds: number[] = [text.length],
+): SectionRange[] {
   const tag = normalizeSectionTag(tagInput);
   if (!isValidSectionTag(tag)) return [];
   const open = `<${tag}>`;
   const close = `</${tag}>`;
   const ranges: SectionRange[] = [];
-  let cursor = 0;
-  while (true) {
-    const start = text.indexOf(open, cursor);
-    if (start < 0) break;
-    const contentStart = start + open.length;
-    const contentEnd = text.indexOf(close, contentStart);
-    if (contentEnd < 0) break;
-    ranges.push({ contentStart, contentEnd });
-    cursor = contentEnd + close.length;
+  let offset = 0;
+  for (const end of blockEnds) {
+    const block = text.slice(offset, end);
+    let cursor = 0;
+    while (cursor < block.length) {
+      const start = block.indexOf(open, cursor);
+      if (start < 0) break;
+      const inner = start + open.length;
+      const stop = block.indexOf(close, inner);
+      if (stop < 0) break;
+      ranges.push({ contentStart: offset + inner, contentEnd: offset + stop });
+      cursor = stop + close.length;
+    }
+    offset = end + 2;
   }
   return ranges;
+}
+
+const utf8 = new TextEncoder();
+
+export function sectionStatus(
+  text: string,
+  tag: string,
+  replacement: string,
+  blockEnds?: number[],
+) {
+  return checkRanges(
+    text,
+    findSectionRanges(text, tag, blockEnds),
+    replacement,
+  );
+}
+
+function checkRanges(
+  text: string,
+  ranges: SectionRange[],
+  replacement: string,
+) {
+  if (!ranges.length) return "unmatched";
+  const first = text.slice(ranges[0].contentStart, ranges[0].contentEnd);
+  if (
+    ranges.some(
+      ({ contentStart, contentEnd }) =>
+        text.slice(contentStart, contentEnd) !== first,
+    )
+  )
+    return "differing";
+  const growth =
+    (utf8.encode(replacement).length - utf8.encode(first).length) *
+    ranges.length;
+  return growth > 2 * 1024 * 1024 ? "oversized" : "matched";
 }
 
 export function replaceSectionContent(
   text: string,
   tagInput: string,
   replacement: string,
+  blockEnds?: number[],
 ): string | null {
-  const ranges = findSectionRanges(text, tagInput);
-  if (ranges.length === 0) return null;
+  const ranges = findSectionRanges(text, tagInput, blockEnds);
+  if (checkRanges(text, ranges, replacement) !== "matched") return null;
   let result = "";
   let cursor = 0;
   for (const range of ranges) {
@@ -117,8 +162,9 @@ export function replaceSectionContent(
 export function extractSectionContent(
   text: string,
   tagInput: string,
+  blockEnds?: number[],
 ): string | null {
-  const [range] = findSectionRanges(text, tagInput);
+  const [range] = findSectionRanges(text, tagInput, blockEnds);
   return range ? text.slice(range.contentStart, range.contentEnd) : null;
 }
 
@@ -126,8 +172,9 @@ export function extractSectionContent(
 export function extractSectionParts(
   text: string,
   tagInput: string,
+  blockEnds?: number[],
 ): SectionParts | null {
-  const [range] = findSectionRanges(text, tagInput);
+  const [range] = findSectionRanges(text, tagInput, blockEnds);
   if (!range) return null;
   return {
     prefix: text.slice(0, range.contentStart),
@@ -140,8 +187,9 @@ export function extractSectionParts(
 export function sectionOccurrenceStats(
   text: string,
   tagInput: string,
+  blockEnds?: number[],
 ): { count: number; chars: number } {
-  const ranges = findSectionRanges(text, tagInput);
+  const ranges = findSectionRanges(text, tagInput, blockEnds);
   return {
     count: ranges.length,
     chars: ranges.reduce(
@@ -152,7 +200,21 @@ export function sectionOccurrenceStats(
 }
 
 /** 列出捕获提示词里成对且有实际内容的顶层段落（最多到第二层），供替换段落时挑选。 */
-export function listPromptSections(text: string): PromptSection[] {
+export function listPromptSections(
+  text: string,
+  blockEnds: number[] = [text.length],
+): PromptSection[] {
+  if (blockEnds.length !== 1) {
+    const sections = new Map<string, PromptSection>();
+    let offset = 0;
+    for (const end of blockEnds) {
+      for (const section of listPromptSections(text.slice(offset, end))) {
+        if (!sections.has(section.tag)) sections.set(section.tag, section);
+      }
+      offset = end + 2;
+    }
+    return [...sections.values()];
+  }
   type Candidate = {
     tag: string;
     content: string;

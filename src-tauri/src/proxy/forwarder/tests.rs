@@ -5616,6 +5616,34 @@ mod bookkeeping {
     }
 
     #[tokio::test]
+    #[serial_test::serial]
+    async fn system_prompt_capture_counts_client_request_once_across_failover() {
+        use crate::proxy::system_prompt;
+        system_prompt::clear();
+        let up1 = upstream(vec![error(500, "boom")]).await;
+        let up2 = upstream(vec![ok()]).await;
+        let fwd = forwarder(2, "p1").system_prompt(SystemPromptConfig {
+            capture_enabled: true,
+            ..Default::default()
+        });
+        let mut body = plain_body();
+        body["system"] = json!("original");
+        let result = send_as(
+            &AppType::Claude,
+            &fwd,
+            vec![provider("p1", &up1), provider("p2", &up2)],
+            body,
+        )
+        .await;
+        assert_eq!(result.ok().map(|r| r.provider.id), Some("p2".into()));
+        let entries = system_prompt::snapshot(None).unwrap().entries;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].text, "original");
+        assert_eq!(entries[0].count, 1);
+        system_prompt::clear();
+    }
+
+    #[tokio::test]
     async fn failover_to_the_second_provider_counts_a_switch() {
         let up1 = upstream(vec![error(500, "boom")]).await;
         let up2 = upstream(vec![ok()]).await;

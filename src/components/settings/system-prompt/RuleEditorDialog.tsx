@@ -20,15 +20,17 @@ import { useRuleEditor } from "./useRuleEditor";
 
 export function RuleEditorDialog({
   initialRule,
-  sourceText,
-  sourceTruncated,
+  sourceId,
+  rules,
+  saving,
   captures,
   onClose,
   onSave,
 }: {
   initialRule: SystemPromptRule;
-  sourceText?: string;
-  sourceTruncated?: boolean;
+  sourceId?: string;
+  rules: SystemPromptRule[];
+  saving: boolean;
   captures: CapturedSystemPrompt[];
   onClose: () => void;
   onSave: (rule: SystemPromptRule) => void;
@@ -36,8 +38,8 @@ export function RuleEditorDialog({
   const { t } = useTranslation();
   const editor = useRuleEditor({
     initialRule,
-    sourceText,
-    sourceTruncated,
+    sourceId,
+    rules,
     captures,
     onSave,
   });
@@ -46,7 +48,7 @@ export function RuleEditorDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !saving) onClose();
       }}
     >
       <DialogContent
@@ -61,7 +63,12 @@ export function RuleEditorDialog({
             {t("systemPrompt.editor.description")}
           </DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-3">
+        <div
+          ref={(node) => {
+            if (node) node.inert = saving;
+          }}
+          className="min-h-0 flex-1 overflow-y-auto px-6 py-3 [scrollbar-gutter:stable]"
+        >
           <div className="space-y-3">
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
@@ -95,12 +102,12 @@ export function RuleEditorDialog({
           </div>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" disabled={saving} onClick={onClose}>
             {t("common.cancel")}
           </Button>
           <Button
             variant="solid"
-            disabled={editor.invalid}
+            disabled={editor.invalid || saving}
             onClick={editor.save}
           >
             {t("common.save")}

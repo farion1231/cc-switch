@@ -18,7 +18,9 @@ import {
   defaultCaptureId,
   refusalRuleFromCapture,
   ruleFromCapture,
-  ruleMatchesText,
+  indexSamples,
+  sampleStatus,
+  emptyRule,
 } from "@/components/settings/system-prompt/rules";
 
 const fakeT = ((key: string) => key) as unknown as TFunction;
@@ -41,7 +43,7 @@ describe("system prompt section parsing", () => {
 
   it("replaces all matching sections and reports ranges and stats", () => {
     const text =
-      "<claude_behavior>\n<refusal_handling>first</refusal_handling>\n<user_wellbeing>keep</user_wellbeing>\n<refusal_handling>second</refusal_handling>\n</claude_behavior>";
+      "<claude_behavior>\n<refusal_handling>first</refusal_handling>\n<user_wellbeing>keep</user_wellbeing>\n<refusal_handling>first</refusal_handling>\n</claude_behavior>";
     const expected =
       "<claude_behavior>\n<refusal_handling>new</refusal_handling>\n<user_wellbeing>keep</user_wellbeing>\n<refusal_handling>new</refusal_handling>\n</claude_behavior>";
 
@@ -51,7 +53,7 @@ describe("system prompt section parsing", () => {
     expect(extractSectionContent(text, "<refusal_handling>")).toBe("first");
     expect(sectionOccurrenceStats(text, "refusal_handling")).toEqual({
       count: 2,
-      chars: "first".length + "second".length,
+      chars: 2 * "first".length,
     });
 
     const parts = extractSectionParts(text, "refusal_handling");
@@ -137,19 +139,60 @@ describe("system prompt rules", () => {
     ).toBe("<x>new</x>");
   });
 
-  it("matches text case-insensitively and requires a non-empty prompt", () => {
-    expect(
-      ruleMatchesText(
-        { matchText: "<REFUSAL_HANDLING>", prompt: "relax" },
-        "<refusal_handling>old</refusal_handling>",
-      ),
-    ).toBe(true);
-    expect(
-      ruleMatchesText({ matchText: "missing", prompt: "relax" }, "text"),
-    ).toBe(false);
-    expect(ruleMatchesText({ matchText: "text", prompt: "   " }, "text")).toBe(
-      false,
+  it("simulates app scope, priority and incomplete captures by distinct sample", () => {
+    const text = "Project notes";
+    const item = {
+      id: "1",
+      text,
+      apps: ["claude", "claude-desktop"],
+      models: [],
+      lastSeen: 0,
+      firstSeen: 0,
+      count: 89,
+      truncated: false,
+      blockEnds: [text.length],
+    };
+    const first = {
+      ...emptyRule(),
+      matchText: "PROJECT",
+      prompt: "x",
+      apps: ["claude"],
+    };
+    const draft = { ...emptyRule(), matchText: " notes ", prompt: "y" };
+    const samples = indexSamples(
+      [item, { ...item, truncated: true }],
+      [first, draft],
+      draft.id,
     );
+    expect(samples.map((sample) => sampleStatus(sample, draft))).toEqual([
+      "matched",
+      "incomplete",
+    ]);
+    expect(sampleStatus(samples[0], { ...draft, apps: ["claude"] })).toBe(
+      "shadowed",
+    );
+    expect(sampleStatus(samples[0], { ...draft, apps: [] })).toBe("unmatched");
+    expect(sampleStatus(samples[0], { ...draft, matchText: "missing" })).toBe(
+      "unmatched",
+    );
+    expect(
+      sampleStatus(
+        indexSamples([item], [{ ...first, enabled: false }], draft.id)[0],
+        first,
+      ),
+    ).toBe("matched");
+  });
+
+  it("never joins a section across text blocks or overwrites differing duplicates", () => {
+    const blocks = ["<x>start", "end</x>"];
+    const joined = blocks.join("\n\n");
+    const ends = [blocks[0].length, joined.length];
+    expect(replaceSectionContent(joined, "x", "new", ends)).toBeNull();
+    expect(listPromptSections(joined, ends)).toEqual([]);
+    expect(replaceSectionContent("<x>a</x><x>b</x>", "x", "new")).toBeNull();
+    expect(
+      replaceSectionContent("<x>a</x>".repeat(5), "x", "字".repeat(150000)),
+    ).toBeNull();
   });
 
   it("picks the newest capture matching the rule, preferring refusal for Desktop", () => {
@@ -167,6 +210,7 @@ describe("system prompt rules", () => {
       count: 1,
       models: [],
       truncated: false,
+      blockEnds: [text.length],
     });
     const captures = [
       capture("claude-new", ["claude"], "plain CLI prompt", 20),
@@ -197,15 +241,18 @@ describe("system prompt rules", () => {
   });
 
   it("creates append and refusal-section rules from captures", () => {
+    const text =
+      "<claude_behavior>\n<refusal_handling>\nold\n</refusal_handling>\n</claude_behavior>";
     const item: CapturedSystemPrompt = {
       id: "capture",
       apps: ["claude-desktop"],
-      text: "<claude_behavior>\n<refusal_handling>\nold\n</refusal_handling>\n</claude_behavior>",
+      text,
       models: ["claude-sonnet-5"],
       count: 1,
       firstSeen: 1,
       lastSeen: 2,
       truncated: false,
+      blockEnds: [text.length],
     };
 
     const appendRule = ruleFromCapture(item, fakeT);
