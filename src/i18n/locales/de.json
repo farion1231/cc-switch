@@ -2323,6 +2323,26 @@
     "regionLabel": "Region"
   },
   "usage": {
+    "export": {
+      "button": "Exportieren",
+      "title": "Nutzungsdaten exportieren",
+      "description": "Nutzungsstatistiken und Anfrageprotokolle aus der lokalen Nutzungsdatenbank exportieren. Format und Umfang wählen und anschließend den Speicherort festlegen.",
+      "formatLabel": "Dateiformat",
+      "formatExcel": "Excel-Arbeitsmappe (.xlsx)",
+      "formatExcelHint": "Übersicht, Anfrageprotokolle, Anbieterstatistiken, Modellstatistiken, Tagesstatistiken und Exportinformationen.",
+      "formatCsv": "CSV-Datei (.csv)",
+      "formatCsvHint": "Nur Anfrageprotokollzeilen, UTF-8 mit BOM für Excel-Kompatibilität.",
+      "scopeLabel": "Exportumfang",
+      "scopeFiltered": "Datensätze entsprechend der aktuellen Filter",
+      "scopeAll": "Alle verfügbaren historischen Datensätze",
+      "scopeAllHint": "Ignoriert die aktuellen Filter für App, Anbieter, Modell, Status und Zeitraum.",
+      "currentFilters": "Aktuelle Filter",
+      "privacyNote": "Nur lokaler Export. API-Schlüssel, Prompts, Anfrage- und Antwortinhalte werden nie einbezogen; Fehlermeldungen werden redigiert.",
+      "action": "Exportieren",
+      "exporting": "Wird exportiert…",
+      "success": "{{count}} Anfragedatensätze nach {{path}} exportiert",
+      "failed": "Export fehlgeschlagen: {{error}}"
+    },
     "subtitle": "Nutzung und Kosten von KI-Modellen ansehen",
     "presetToday": "Heute",
     "preset1d": "Letzte 24 Stunden",

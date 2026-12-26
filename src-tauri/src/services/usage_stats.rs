@@ -1407,6 +1407,40 @@ fn local_day_start_rfc3339(day: NaiveDate) -> String {
     local_midnight.to_rfc3339()
 }
 
+/// 请求日志列表与导出共用的 WHERE 条件（按绑定顺序）。
+fn build_request_log_conditions(
+    conn: &Connection,
+    filters: &LogFilters,
+) -> Result<SqlWhere, AppError> {
+    let filter = UsageFilter {
+        app_type: filters.app_type.as_deref(),
+        provider_name: filters.provider_name.as_deref(),
+        model: filters.model.as_deref(),
+        pricing: OnceCell::new(),
+    };
+    let mut conditions = SqlWhere::default();
+    conditions.push_condition(effective_usage_log_filter_for_range(
+        conn,
+        "l",
+        filters.start_date,
+        filters.end_date,
+    )?);
+    // 应用仅过滤口径折叠 claude-desktop→claude；行投影仍返回原始 app_type，
+    // 详情面板据此展示真实入口（路由接管账单审计需要）。Provider/模型与 Dashboard
+    // 顶部下拉筛选同口径（会话占位行如 "Claude (Session)" 也能命中）。
+    filter.push_to(conn, &mut conditions, "l", "p")?;
+    if let Some(status) = filters.status_code {
+        conditions.push("l.status_code = ?", status as i64);
+    }
+    if let Some(start) = filters.start_date {
+        conditions.push("l.created_at >= ?", start);
+    }
+    if let Some(end) = filters.end_date {
+        conditions.push("l.created_at <= ?", end);
+    }
+    Ok(conditions)
+}
+
 impl Database {
     /// 获取使用量汇总
     pub fn get_usage_summary(
@@ -2354,32 +2388,7 @@ impl Database {
     ) -> Result<PaginatedLogs, AppError> {
         let conn = lock_conn!(self.conn);
 
-        let filter = UsageFilter {
-            app_type: filters.app_type.as_deref(),
-            provider_name: filters.provider_name.as_deref(),
-            model: filters.model.as_deref(),
-            pricing: OnceCell::new(),
-        };
-        let mut conditions = SqlWhere::default();
-        conditions.push_condition(effective_usage_log_filter_for_range(
-            &conn,
-            "l",
-            filters.start_date,
-            filters.end_date,
-        )?);
-        // 应用仅过滤口径折叠 claude-desktop→claude；行投影仍返回原始 app_type，
-        // 详情面板据此展示真实入口（路由接管账单审计需要）。Provider/模型与 Dashboard
-        // 顶部下拉筛选同口径（会话占位行如 "Claude (Session)" 也能命中）。
-        filter.push_to(&conn, &mut conditions, "l", "p")?;
-        if let Some(status) = filters.status_code {
-            conditions.push("l.status_code = ?", status as i64);
-        }
-        if let Some(start) = filters.start_date {
-            conditions.push("l.created_at >= ?", start);
-        }
-        if let Some(end) = filters.end_date {
-            conditions.push("l.created_at <= ?", end);
-        }
+        let conditions = build_request_log_conditions(&conn, filters)?;
         let (where_clause, mut params) = conditions.into_where();
 
         // 获取总数
@@ -2451,6 +2460,110 @@ impl Database {
             page,
             page_size,
         })
+    }
+
+    /// 导出用的请求日志总数（不分页，不走 30 秒列表总数缓存）。
+    pub fn count_request_logs_for_export(&self, filters: &LogFilters) -> Result<u64, AppError> {
+        let conn = lock_conn!(self.conn);
+        let conditions = build_request_log_conditions(&conn, filters)?;
+        let (where_clause, params) = conditions.into_where();
+        let sql = format!(
+            "SELECT COUNT(*) FROM proxy_request_logs l
+             LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
+             {where_clause}"
+        );
+        let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let total: i64 = conn.query_row(&sql, refs.as_slice(), |row| row.get(0))?;
+        Ok(total.max(0) as u64)
+    }
+
+    /// 逐行遍历导出用的请求日志（不分页、不写库）。
+    ///
+    /// 与 [`Self::get_request_logs`] 共用筛选、跨源去重与字段投影，保持导出与页面
+    /// 同口径；但**不**调用会回填并写库的 `maybe_backfill_log_costs`，导出保持只读。
+    pub fn visit_request_logs_for_export<F>(
+        &self,
+        filters: &LogFilters,
+        mut visitor: F,
+    ) -> Result<u64, AppError>
+    where
+        F: FnMut(RequestLogDetail) -> Result<(), AppError>,
+    {
+        const BATCH_SIZE: i64 = 1_000;
+        // 条件与绑定参数只算一次；随后按 (created_at, request_id) 游标分批读取，
+        // 每批取完立刻释放全局连接锁，在锁外完成格式化与写盘。
+        let (base_where, base_params) = {
+            let conn = lock_conn!(self.conn);
+            build_request_log_conditions(&conn, filters)?.into_where()
+        };
+        let where_clause = if base_where.is_empty() {
+            "WHERE 1 = 1".to_string()
+        } else {
+            base_where
+        };
+        let pname = provider_name_coalesce("l", "p");
+        let fresh_input = fresh_input_sql("l");
+        let select_prefix = format!(
+            "SELECT l.request_id, l.provider_id, {pname} as provider_name, l.app_type, l.model,
+                    l.request_model, l.cost_multiplier,
+                    l.input_tokens, l.output_tokens, l.cache_read_tokens, l.cache_creation_tokens,
+                    l.input_cost_usd, l.output_cost_usd, l.cache_read_cost_usd, l.cache_creation_cost_usd, l.total_cost_usd,
+                    l.is_streaming, l.latency_ms, l.first_token_ms, l.duration_ms,
+                    l.status_code, l.error_message, l.created_at, l.data_source, l.pricing_model,
+                    l.input_token_semantics, {fresh_input} AS fresh_input_tokens,
+                    l.reasoning_effort, l.pricing_tier
+             FROM proxy_request_logs l
+             LEFT JOIN providers p ON l.provider_id = p.id AND l.app_type = p.app_type
+             {where_clause}"
+        );
+        let first_sql =
+            format!("{select_prefix} ORDER BY l.created_at DESC, l.request_id DESC LIMIT ?");
+        let next_sql = format!(
+            "{select_prefix} AND (l.created_at < ? OR (l.created_at = ? AND l.request_id < ?)) \
+             ORDER BY l.created_at DESC, l.request_id DESC LIMIT ?"
+        );
+        let mut count = 0u64;
+        let mut cursor: Option<(i64, String)> = None;
+        loop {
+            let batch: Vec<RequestLogDetail> = {
+                let conn = lock_conn!(self.conn);
+                let mut stmt = conn.prepare(if cursor.is_some() {
+                    &next_sql
+                } else {
+                    &first_sql
+                })?;
+                let limit = BATCH_SIZE;
+                let mut refs: Vec<&dyn rusqlite::ToSql> =
+                    base_params.iter().map(|param| param.as_ref()).collect();
+                if let Some((created_at, request_id)) = cursor.as_ref() {
+                    refs.push(created_at);
+                    refs.push(created_at);
+                    refs.push(request_id);
+                }
+                refs.push(&limit);
+                let mut rows = stmt.query(refs.as_slice())?;
+                let mut batch = Vec::with_capacity(BATCH_SIZE as usize);
+                while let Some(row) = rows.next()? {
+                    batch.push(row_to_request_log_detail(row)?);
+                }
+                batch
+            };
+            if batch.is_empty() {
+                break;
+            }
+            let full_batch = batch.len() == BATCH_SIZE as usize;
+            if let Some(last) = batch.last() {
+                cursor = Some((last.created_at, last.request_id.clone()));
+            }
+            for log in batch {
+                visitor(log)?;
+                count += 1;
+            }
+            if !full_batch {
+                break;
+            }
+        }
+        Ok(count)
     }
 
     /// 获取单个请求详情

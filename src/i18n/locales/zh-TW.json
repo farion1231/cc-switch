@@ -2323,6 +2323,26 @@
     "regionLabel": "地區"
   },
   "usage": {
+    "export": {
+      "button": "匯出",
+      "title": "匯出用量資料",
+      "description": "將本機用量資料庫中的用量統計與請求日誌匯出為檔案。選擇格式與範圍後，再選擇儲存位置。",
+      "formatLabel": "檔案格式",
+      "formatExcel": "Excel 活頁簿 (.xlsx)",
+      "formatExcelHint": "包含總覽、請求日誌、供應商統計、模型統計、每日統計與匯出資訊。",
+      "formatCsv": "CSV 檔案 (.csv)",
+      "formatCsvHint": "僅匯出請求日誌明細，使用含 BOM 的 UTF-8 編碼以相容於 Excel。",
+      "scopeLabel": "匯出範圍",
+      "scopeFiltered": "符合目前篩選條件的記錄",
+      "scopeAll": "本機所有可用的歷史記錄",
+      "scopeAllHint": "忽略目前的應用程式、供應商、模型、狀態與時間篩選條件。",
+      "currentFilters": "目前篩選",
+      "privacyNote": "僅在本機匯出。不會包含 API Key、提示詞、請求內文與回應內文；錯誤訊息會自動遮蔽。",
+      "action": "匯出",
+      "exporting": "正在匯出…",
+      "success": "已匯出 {{count}} 筆請求記錄至 {{path}}",
+      "failed": "匯出失敗：{{error}}"
+    },
     "subtitle": "查看 AI 模型的使用情況和成本統計",
     "presetToday": "當天",
     "preset1d": "近 24 小時",

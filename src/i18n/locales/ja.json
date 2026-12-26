@@ -2323,6 +2323,26 @@
     "regionLabel": "地域"
   },
   "usage": {
+    "export": {
+      "button": "エクスポート",
+      "title": "使用量データをエクスポート",
+      "description": "ローカルの使用量データベースから使用量統計とリクエストログをエクスポートします。形式と範囲を選び、保存先を指定してください。",
+      "formatLabel": "ファイル形式",
+      "formatExcel": "Excel ワークブック (.xlsx)",
+      "formatExcelHint": "概要、リクエストログ、プロバイダー統計、モデル統計、日別統計、エクスポート情報を含みます。",
+      "formatCsv": "CSV ファイル (.csv)",
+      "formatCsvHint": "リクエストログの行のみ。Excel との互換性のため BOM 付き UTF-8 で書き出します。",
+      "scopeLabel": "エクスポート範囲",
+      "scopeFiltered": "現在のフィルターに一致するレコード",
+      "scopeAll": "利用可能なすべての履歴レコード",
+      "scopeAllHint": "アプリ、プロバイダー、モデル、ステータス、期間のフィルターを無視します。",
+      "currentFilters": "現在のフィルター",
+      "privacyNote": "ローカルでのみエクスポートします。API キー、プロンプト、リクエスト本文、レスポンス本文は含まれず、エラーメッセージは秘匿化されます。",
+      "action": "エクスポート",
+      "exporting": "エクスポート中…",
+      "success": "{{count}} 件のリクエストレコードを {{path}} にエクスポートしました",
+      "failed": "エクスポートに失敗しました: {{error}}"
+    },
     "subtitle": "AI モデルの利用状況とコスト統計を表示",
     "presetToday": "当日",
     "preset1d": "過去 24 時間",

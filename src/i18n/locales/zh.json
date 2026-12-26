@@ -2323,6 +2323,26 @@
     "regionLabel": "地区"
   },
   "usage": {
+    "export": {
+      "button": "导出",
+      "title": "导出用量数据",
+      "description": "将本地用量数据库中的用量统计与请求日志导出为文件。选择格式与范围后，再选择保存位置。",
+      "formatLabel": "文件格式",
+      "formatExcel": "Excel 工作簿 (.xlsx)",
+      "formatExcelHint": "包含总览、请求日志、供应商统计、模型统计、每日统计与导出信息。",
+      "formatCsv": "CSV 文件 (.csv)",
+      "formatCsvHint": "仅导出请求日志明细，使用带 BOM 的 UTF-8 编码以兼容 Excel。",
+      "scopeLabel": "导出范围",
+      "scopeFiltered": "当前筛选条件下的记录",
+      "scopeAll": "本地所有可用历史记录",
+      "scopeAllHint": "忽略当前应用、供应商、模型、状态与时间筛选条件。",
+      "currentFilters": "当前筛选",
+      "privacyNote": "仅在本地导出。不会包含 API Key、提示词、请求正文和响应正文；错误信息会自动脱敏。",
+      "action": "导出",
+      "exporting": "正在导出…",
+      "success": "已导出 {{count}} 条请求记录到 {{path}}",
+      "failed": "导出失败：{{error}}"
+    },
     "subtitle": "查看 AI 模型的使用情况和成本统计",
     "presetToday": "当天",
     "preset1d": "近 24 小时",

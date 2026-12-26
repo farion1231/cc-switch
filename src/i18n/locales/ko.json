@@ -2323,6 +2323,26 @@
     "regionLabel": "지역"
   },
   "usage": {
+    "export": {
+      "button": "내보내기",
+      "title": "사용량 데이터 내보내기",
+      "description": "로컬 사용량 데이터베이스의 사용량 통계와 요청 로그를 파일로 내보냅니다. 형식과 범위를 선택한 뒤 저장 위치를 지정하세요.",
+      "formatLabel": "파일 형식",
+      "formatExcel": "Excel 통합 문서 (.xlsx)",
+      "formatExcelHint": "개요, 요청 로그, 공급자 통계, 모델 통계, 일별 통계, 내보내기 정보가 포함됩니다.",
+      "formatCsv": "CSV 파일 (.csv)",
+      "formatCsvHint": "요청 로그 행만 포함하며 Excel 호환을 위해 BOM이 포함된 UTF-8로 인코딩합니다.",
+      "scopeLabel": "내보내기 범위",
+      "scopeFiltered": "현재 필터와 일치하는 레코드",
+      "scopeAll": "사용 가능한 모든 기록 레코드",
+      "scopeAllHint": "현재 앱, 공급자, 모델, 상태 및 시간 필터를 무시합니다.",
+      "currentFilters": "현재 필터",
+      "privacyNote": "로컬에서만 내보냅니다. API 키, 프롬프트, 요청 본문, 응답 본문은 포함되지 않으며 오류 메시지는 마스킹됩니다.",
+      "action": "내보내기",
+      "exporting": "내보내는 중…",
+      "success": "요청 레코드 {{count}}개를 {{path}}(으)로 내보냈습니다",
+      "failed": "내보내기 실패: {{error}}"
+    },
     "subtitle": "AI 모델 사용량 및 비용 통계 보기",
     "presetToday": "오늘",
     "preset1d": "지난 24시간",
