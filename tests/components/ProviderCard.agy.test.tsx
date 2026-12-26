@@ -25,12 +25,16 @@ vi.mock("@/components/AgyAccountQuotaFooter", () => ({
     <span data-testid="agy-account-quota">{accountId}</span>
   ),
 }));
-const platform = vi.hoisted(() => ({ mac: false, linux: false }));
+const platform = vi.hoisted(() => ({
+  mac: false,
+  linux: false,
+  windows: false,
+}));
 vi.mock("@/lib/platform", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/platform")>()),
   isMac: () => platform.mac,
   isLinux: () => platform.linux,
-  isWindows: () => false,
+  isWindows: () => platform.windows,
 }));
 vi.mock("@/lib/query/failover", () => ({
   useProviderHealth: () => ({ data: undefined }),
@@ -44,8 +48,12 @@ function renderCard(
   appId: AppId = "agy",
   cachedAgyAuthStatus?: ManagedAuthStatus,
   cachedPlanName?: string,
+  cachedSettings?: { agyConfigDir?: string },
 ) {
   const queryClient = createTestQueryClient();
+  if (cachedSettings) {
+    queryClient.setQueryData(["settings"], cachedSettings);
+  }
   if (cachedAgyAuthStatus) {
     // A disabled React Query observer still receives existing cache entries.
     queryClient.setQueryData(agyAuthStatusQuery.queryKey, cachedAgyAuthStatus);
@@ -80,6 +88,7 @@ function renderCard(
 afterEach(() => {
   platform.mac = false;
   platform.linux = false;
+  platform.windows = false;
 });
 
 const relay: Provider = {
@@ -373,5 +382,29 @@ describe("ProviderCard cached Antigravity auth status isolation", () => {
       "title",
       "bob@example.com",
     );
+  });
+
+  it("uses WSL subscription quota instead of Windows bound account when agyConfigDir points into WSL", () => {
+    platform.windows = true;
+    renderCard(
+      {
+        ...agyOfficial,
+        meta: {
+          authBinding: {
+            source: "managed_account",
+            authProvider: "agy_oauth",
+            accountId: "agy-other",
+          },
+        },
+      },
+      "agy",
+      cachedAgyAuthStatus,
+      undefined,
+      { agyConfigDir: "\\\\wsl.localhost\\Ubuntu-24.04\\home\\alice\\.gemini" },
+    );
+
+    expect(screen.getByTestId("subscription-quota")).toHaveTextContent("agy");
+    expect(screen.queryByTestId("agy-account-quota")).not.toBeInTheDocument();
+    expect(screen.queryByText("bob@example.com")).not.toBeInTheDocument();
   });
 });

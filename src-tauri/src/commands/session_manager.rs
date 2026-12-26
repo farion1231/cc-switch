@@ -230,6 +230,13 @@ pub async fn launch_session_terminal(
         crate::commands::terminal_launch::open_agy_resume_terminal(&provider, &conversation, cwd)?;
         return Ok(true);
     }
+    #[cfg(target_os = "windows")]
+    if crate::commands::terminal_launch::try_open_agy_wsl_official_resume_terminal(
+        &command,
+        cwd.clone(),
+    )? {
+        return Ok(true);
+    }
     let command = with_resume_proxy(
         &command,
         crate::proxy::http_client::get_current_proxy_url().as_deref(),

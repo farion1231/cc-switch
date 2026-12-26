@@ -1023,6 +1023,8 @@ fn wsl_uninstall_command(tool: &str, path: &str, real: &str) -> Result<String, S
     }
     let removal = if tool == "hermes" {
         format!("{} uninstall --yes", shell_single_quote(path))
+    } else if tool == "agy" {
+        agy_wsl_removal(path, real)?
     } else {
         let (prefix, package) = npm_package_candidates(tool)
             .find_map(|package| {
@@ -1053,6 +1055,24 @@ fn wsl_uninstall_command(tool: &str, path: &str, real: &str) -> Result<String, S
         shell_single_quote(path), shell_single_quote(real)
     );
     Ok(format!("sh -c {}", shell_single_quote(&script)))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn agy_wsl_removal(path: &str, real: &str) -> Result<String, String> {
+    if !path.ends_with("/.local/bin/agy") {
+        return Err("Use the original installer to uninstall this WSL application.".into());
+    }
+    let remove_real =
+        real != path && (real.contains("/.local/") || real.contains("/.gemini/antigravity-cli/"));
+    if remove_real {
+        Ok(format!(
+            "rm -f -- {} {}",
+            shell_single_quote(path),
+            shell_single_quote(real)
+        ))
+    } else {
+        Ok(format!("rm -f -- {}", shell_single_quote(path)))
+    }
 }
 
 #[cfg(test)]
@@ -2235,6 +2255,33 @@ mod tests {
                 assert!(!removed.exists());
             }
         }
+    }
+
+    #[test]
+    fn agy_wsl_uninstall_allows_local_bin_and_rejects_system_paths() {
+        assert_eq!(
+            agy_wsl_removal(
+                "/home/alice/.local/bin/agy",
+                "/home/alice/.local/share/agy/agy",
+            )
+            .unwrap(),
+            "rm -f -- '/home/alice/.local/bin/agy' '/home/alice/.local/share/agy/agy'"
+        );
+        assert_eq!(
+            agy_wsl_removal("/home/alice/.local/bin/agy", "/home/alice/.local/bin/agy").unwrap(),
+            "rm -f -- '/home/alice/.local/bin/agy'"
+        );
+        let ok = wsl_uninstall_command(
+            "agy",
+            "/home/alice/.local/bin/agy",
+            "/home/alice/.local/share/agy/agy",
+        )
+        .unwrap();
+        assert!(ok.starts_with("sh -c "), "{ok}");
+        assert!(ok.contains("rm -f --"), "{ok}");
+        assert!(ok.contains("/home/alice/.local/share/agy/agy"), "{ok}");
+
+        assert!(wsl_uninstall_command("agy", "/usr/bin/agy", "/usr/bin/agy").is_err());
     }
 
     #[test]
