@@ -349,7 +349,7 @@ pub(crate) const ONE_M_MARKER_FOR_CLIENT: &str = "[1m]";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProxyAuth {
     /// 非托管路由：本地跳（客户端 → 本地代理）只写 `ANTHROPIC_AUTH_TOKEN` 占位符。
-    /// 行里即便配的是 `ANTHROPIC_API_KEY`（如 OpenCode Go 预设，供上游跳用 x-api-key），
+    /// 行里即便配的是 `ANTHROPIC_API_KEY`（如旧的 OpenCode Go 卡片，供上游跳用 x-api-key），
     /// 本地配置也不能带这个键——Claude Code 会把它当成用户自定义 API key 弹确认框，
     /// 默认拒绝后就是未登录会话；两个键都写还会触发「Both ... set」警告（#4919）。
     /// 上游跳用哪种头由路由按行内凭据注入（proxy/providers/claude.rs），与占位符键名无关。
@@ -620,19 +620,22 @@ fn proxy_model_fields(env: &Map<String, Value>, route_name: &str) -> Vec<(&'stat
     fields
 }
 
-/// 上游是比代际别名更新的小版本（Opus / Sonnet 5.5、Fable 5.1 / 5.2）时，Claude Code
+/// 上游是比代际别名更新的小版本（Opus / Sonnet 5.5 / 5.6、Fable 5.1 / 5.2）时，Claude Code
 /// 目录里对应的客户端 id。
 ///
 /// Claude Code 按客户端 id 查自己的模型表决定显示名和输出上限：`claude-opus-5` 是
 /// 「Opus 5」、64K 输出，`claude-opus-5-5` 才是「Opus 5.5」、128K；`claude-fable-5` 同样
 /// 只是「Fable 5」（#9608）。上游配的是小版本却写代际别名，菜单显示错、长输出被截断。
+/// 5.6 还不接受关闭思考，而 `claude-sonnet-5` 可以关（#11000）。官方出新的小版本时在这里加一行。
 /// 上游 id 的分隔符各家不同（`claude-opus-5.5`、`claude-opus-5-5`、`anthropic/claude-opus-5.5`、
 /// 带日期的），按版本号匹配。每项是（代际别名, 家族前缀, 小版本号, 目录 id）。
 ///
 /// 这张表也供反向映射用：接管写出的目录 id 要能被 [`ModelMapping::map_model`] 认成
 /// 同一个子代理模型。
 const POINT_RELEASE_CLIENT_IDS: &[(&str, &str, &str, &str)] = &[
+    (PROXY_OPUS_ALIAS, "opus-5", "6", "claude-opus-5-6"),
     (PROXY_OPUS_ALIAS, "opus-5", "5", "claude-opus-5-5"),
+    (PROXY_SONNET_ALIAS, "sonnet-5", "6", "claude-sonnet-5-6"),
     (PROXY_SONNET_ALIAS, "sonnet-5", "5", "claude-sonnet-5-5"),
     (PROXY_FABLE_ALIAS, "fable-5", "2", "claude-fable-5-2"),
     (PROXY_FABLE_ALIAS, "fable-5", "1", "claude-fable-5-1"),
@@ -1151,7 +1154,7 @@ mod tests {
 
     #[test]
     fn route_mode_always_places_the_placeholder_in_auth_token() {
-        // #8104：行里只有 `ANTHROPIC_API_KEY`（如 OpenCode Go 预设，供上游跳用
+        // #8104：行里只有 `ANTHROPIC_API_KEY`（如旧的 OpenCode Go 卡片，供上游跳用
         // x-api-key）时，本地占位符也不能落在这个键上——Claude Code 会把它当成
         // 用户自定义 API key 弹确认框，默认拒绝后就是未登录会话。上游跳用哪种
         // 头由路由按行内凭据注入，与占位符键名无关。
@@ -1288,6 +1291,32 @@ mod tests {
                 "{upstream}"
             );
         }
+        // 5.6 和 5.5 各写各的目录 id（#11000）。
+        for (alias, upstream, client) in [
+            (PROXY_OPUS_ALIAS, "claude-opus-5.6", "claude-opus-5-6"),
+            (PROXY_OPUS_ALIAS, "claude-opus-5-6[1M]", "claude-opus-5-6"),
+            (PROXY_SONNET_ALIAS, "claude-sonnet-5.6", "claude-sonnet-5-6"),
+            (PROXY_SONNET_ALIAS, "claude-sonnet-5-6", "claude-sonnet-5-6"),
+            (
+                PROXY_SONNET_ALIAS,
+                "anthropic/claude-sonnet-5.6",
+                "claude-sonnet-5-6",
+            ),
+            (
+                PROXY_SONNET_ALIAS,
+                "claude-sonnet-5-6-20261221",
+                "claude-sonnet-5-6",
+            ),
+            (PROXY_SONNET_ALIAS, "claude-sonnet-5.5", "claude-sonnet-5-5"),
+            (PROXY_SONNET_ALIAS, "claude-sonnet-5.65", PROXY_SONNET_ALIAS),
+            (PROXY_SONNET_ALIAS, "claude-opus-5.6", PROXY_SONNET_ALIAS),
+        ] {
+            assert_eq!(
+                client_alias_for_upstream(alias, upstream),
+                client,
+                "{upstream}"
+            );
+        }
         // 档位不串：opus 上游不会把 sonnet 档改名。
         assert_eq!(
             client_alias_for_upstream(PROXY_SONNET_ALIAS, "claude-opus-5.5"),
@@ -1312,7 +1341,7 @@ mod tests {
                 "{upstream}"
             );
         }
-        // 只有 5.5 的家族不会把 5.1 / 5.2 换成目录 id。
+        // 没有 5.1 / 5.2 的家族不会把它们换成目录 id。
         assert_eq!(
             client_alias_for_upstream(PROXY_OPUS_ALIAS, "claude-opus-5.2"),
             PROXY_OPUS_ALIAS
@@ -1321,6 +1350,10 @@ mod tests {
         assert_eq!(
             client_model_for_subagent("claude-sonnet-5.5"),
             "claude-sonnet-5-5"
+        );
+        assert_eq!(
+            client_model_for_subagent("claude-opus-5.6[1M]"),
+            "claude-opus-5-6[1m]"
         );
         assert_eq!(
             client_model_for_subagent("claude-fable-5.2[1M]"),

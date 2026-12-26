@@ -182,14 +182,16 @@ export const providerPresets: ProviderPreset[] = [
         ANTHROPIC_AUTH_TOKEN: "",
         // CLAUDE_CODE_MAX_CONTEXT_TOKENS 只对非 claude- 前缀模型 id 生效，
         // 必须显式路由端点别名 kimi-for-coding（与 codex/hermes/opencode 预设一致）
-        ANTHROPIC_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding",
-        // 双键钉 256K：压缩窗口=min(模型窗口,值)，与窗口同值时行为等价于不设，
-        // 但显式钉住可屏蔽远程实验下发的更小压缩点；调整直接改 JSON，不出表单字段
-        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "262144",
-        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "262144",
+        ANTHROPIC_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding[1m]",
+        // 官方文档（2026-12-25 核对）：kimi-for-coding（K2.8 Preview）各档会员都是
+        // 1M；高速版 kimi-for-coding-highspeed 仍是 256K，换成它要把两个窗口一起改小。
+        // [1m] 让表单预勾 1M；双键钉 1M：压缩窗口=min(模型窗口,值)，显式钉住可屏蔽
+        // 远程实验下发的更小压缩点；调整直接改 JSON，不出表单字段
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1048576",
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1048576",
       },
     },
     category: "cn_official",
@@ -206,12 +208,12 @@ export const providerPresets: ProviderPreset[] = [
       env: {
         ANTHROPIC_BASE_URL: "https://api.kimi.ai/coding/",
         ANTHROPIC_AUTH_TOKEN: "",
-        ANTHROPIC_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding",
-        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "262144",
-        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "262144",
+        ANTHROPIC_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding[1m]",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1048576",
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1048576",
       },
     },
     category: "cn_official",
@@ -442,8 +444,6 @@ export const providerPresets: ProviderPreset[] = [
     },
     endpointCandidates: ["https://grooroute.pro", "https://grooroute.xyz"],
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {
@@ -1010,7 +1010,6 @@ export const providerPresets: ProviderPreset[] = [
       },
     },
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
   },
   {
@@ -1211,6 +1210,29 @@ export const providerPresets: ProviderPreset[] = [
     icon: "apione",
   },
   {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    // new-api 网关，Key 绑定分组；地址见官网接入示例，Claude 各分组用官方模型名，透传
+    // （deeprouter.top/api/pricing，2026-12-25），未用真 Key 验证
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://deeprouter.top",
+        ANTHROPIC_AUTH_TOKEN: "",
+      },
+    },
+    endpointCandidates: [
+      "https://deeprouter.top",
+      "https://www.deeprouter.top",
+      "https://us.deeprouter.top",
+      "https://www.henapi.top",
+    ],
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
+  },
+  {
     name: "FastAIToken",
     websiteUrl: "https://www.fastaitoken.com",
     apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",
@@ -1353,15 +1375,13 @@ export const providerPresets: ProviderPreset[] = [
     websiteUrl: "https://opencode.ai/go",
     apiKeyUrl: "https://opencode.ai/go",
     partnerPromotionKey: "opencode_go",
-    // Go 网关 /v1/messages 只认 x-api-key（Bearer 被静默忽略），
-    // 必须用 ANTHROPIC_API_KEY，不能换回 ANTHROPIC_AUTH_TOKEN。
-    // 直连 Anthropic 端点可用除 grok-4.5 外的全部 Go 模型；
-    // Chat 组模型（DeepSeek/GLM/Kimi 等）依赖网关服务端格式转换（未见文档承诺）。
-    apiKeyField: "ANTHROPIC_API_KEY",
+    // 官方文档 https://opencode.ai/docs/console/harnesses/claude-code 要求用
+    // ANTHROPIC_AUTH_TOKEN；不收 Anthropic 格式的模型由网关转换。
+    // 旧入口 /zen/go 只认 x-api-key，地址和 Key 变量要一起换。
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://opencode.ai/zen/go",
-        ANTHROPIC_API_KEY: "",
+        ANTHROPIC_BASE_URL: "https://opencode.ai/inference/go/anthropic",
+        ANTHROPIC_AUTH_TOKEN: "",
         ANTHROPIC_MODEL: "deepseek-v4.1-flash[1m]",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek-v4.1-flash[1m]",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4.1-flash[1m]",
@@ -1369,24 +1389,22 @@ export const providerPresets: ProviderPreset[] = [
       },
     },
     category: "third_party",
-    endpointCandidates: ["https://opencode.ai/zen/go"],
+    endpointCandidates: ["https://opencode.ai/inference/go/anthropic"],
     icon: "opencode",
     iconColor: "#211E1E",
   },
   {
     // Zen 按量网关：Claude 模型原生走 /v1/messages，直连不需要路由。
-    // 和 Go 一样只认 x-api-key（Bearer 报 Missing API key）。
     // 免费模型只能在 OpenCode 里用（外部调用 403 FreeTierError），默认不用。
     name: "OpenCode Zen",
     family: "opencode",
     planKey: "payg",
     websiteUrl: "https://opencode.ai/zen",
     apiKeyUrl: "https://opencode.ai/auth",
-    apiKeyField: "ANTHROPIC_API_KEY",
     settingsConfig: {
       env: {
-        ANTHROPIC_BASE_URL: "https://opencode.ai/zen",
-        ANTHROPIC_API_KEY: "",
+        ANTHROPIC_BASE_URL: "https://opencode.ai/inference/anthropic",
+        ANTHROPIC_AUTH_TOKEN: "",
         ANTHROPIC_MODEL: "claude-sonnet-5-5",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5",
         ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-5",
@@ -1394,7 +1412,7 @@ export const providerPresets: ProviderPreset[] = [
       },
     },
     category: "aggregator",
-    endpointCandidates: ["https://opencode.ai/zen"],
+    endpointCandidates: ["https://opencode.ai/inference/anthropic"],
     icon: "opencode",
     iconColor: "#211E1E",
   },

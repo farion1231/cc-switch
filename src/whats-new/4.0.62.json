@@ -1,0 +1,82 @@
+{
+  "version": "4.0.62",
+  "items": [
+    {
+      "type": "fix",
+      "zh": "修复迁移 Codex 会话历史后，新对话重启就消失",
+      "zh-TW": "修復遷移 Codex 工作階段歷史後，新對話重啟就消失",
+      "en": "Fixed new Codex conversations disappearing after a history migration",
+      "ja": "Codex の履歴移行後、新しい会話が再起動で消える問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Codex 聚合里旧模型不可用时会话卡死",
+      "zh-TW": "修復 Codex 聚合裡舊模型不可用時工作階段卡死",
+      "en": "Fixed Codex sessions getting stuck when an old aggregation model is unavailable",
+      "ja": "集約内の古いモデルが使えないと Codex のセッションが進まない問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "保存正在使用的 Codex 供应商时，保留选好的推理强度",
+      "zh-TW": "儲存正在使用的 Codex 供應商時，保留選好的推理強度",
+      "en": "Saving the Codex provider in use keeps the reasoning effort you picked",
+      "ja": "使用中の Codex プロバイダーを保存しても、選んだ推論強度を保持"
+    },
+    {
+      "type": "fix",
+      "zh": "修复经路由使用时 Claude 5.6 模型被当成旧一代",
+      "zh-TW": "修復經路由使用時 Claude 5.6 模型被當成舊一代",
+      "en": "Fixed Claude 5.6 models being treated as the previous generation in routing mode",
+      "ja": "ルーティング経由で Claude 5.6 が前の世代として扱われる問題を修正"
+    },
+    {
+      "type": "improve",
+      "zh": "Claude Code 和 Codex 的输出速度更接近实际",
+      "zh-TW": "Claude Code 和 Codex 的輸出速度更接近實際",
+      "en": "Output speed for Claude Code and Codex is closer to the real figure",
+      "ja": "Claude Code と Codex の出力速度が実際の値に近づきました"
+    },
+    {
+      "type": "new",
+      "zh": "用量页标出 Codex 的 Ultrafast 请求，并按对应价格估算",
+      "zh-TW": "用量頁標出 Codex 的 Ultrafast 請求，並按對應價格估算",
+      "en": "Codex Ultrafast requests are marked and priced on the Usage page",
+      "ja": "使用量ページで Codex の Ultrafast リクエストを表示し、専用の価格で計算"
+    },
+    {
+      "type": "new",
+      "zh": "DeepSeek Harness 和 Antigravity 的请求显示思考强度",
+      "zh-TW": "DeepSeek Harness 和 Antigravity 的請求顯示思考強度",
+      "en": "Reasoning effort is shown for DeepSeek Harness and Antigravity requests",
+      "ja": "DeepSeek Harness と Antigravity のリクエストに思考レベルを表示"
+    },
+    {
+      "type": "improve",
+      "zh": "Codex 使用 Gemini Native 供应商时，工具按需加载",
+      "zh-TW": "Codex 使用 Gemini Native 供應商時，工具按需載入",
+      "en": "Codex loads tools on demand with Gemini Native providers",
+      "ja": "Gemini Native のプロバイダーで、Codex がツールを必要なときに読み込み"
+    },
+    {
+      "type": "improve",
+      "zh": "OpenCode Go 和 Zen 预设换成官方新地址",
+      "zh-TW": "OpenCode Go 和 Zen 預設換成官方新地址",
+      "en": "OpenCode Go and Zen presets use the new official addresses",
+      "ja": "OpenCode Go と Zen のプリセットを公式の新しいアドレスに変更"
+    },
+    {
+      "type": "new",
+      "zh": "托盘面板显示 Kimi 官方账号的额度",
+      "zh-TW": "系統匣面板顯示 Kimi 官方帳號的額度",
+      "en": "The tray panel shows quota for official Kimi accounts",
+      "ja": "トレイパネルに Kimi 公式アカウントのクォータを表示"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Windows 上通过 NVM 安装的工具没有更新提示",
+      "zh-TW": "修復 Windows 上透過 NVM 安裝的工具沒有更新提示",
+      "en": "Fixed missing update notices for tools installed through NVM on Windows",
+      "ja": "Windows で NVM からインストールしたツールの更新が表示されない問題を修正"
+    }
+  ]
+}

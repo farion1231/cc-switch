@@ -19,6 +19,7 @@ import _ccsub from "./ccsub.svg?url";
 import _claudecn from "./claudecn.png";
 import _cherryin from "./cherryin.png";
 import _code0 from "./code0.png";
+import _deeprouter from "./deeprouter.png";
 import _dmxapi from "./dmxapi.png";
 import _eflowcode from "./eflowcode.png";
 import _etok from "./etok.png";
@@ -188,6 +189,7 @@ export const iconUrls: Record<string, string> = {
   claudecn: _claudecn,
   cherryin: _cherryin,
   code0: _code0,
+  deeprouter: _deeprouter,
   dmxapi: _dmxapi,
   eflowcode: _eflowcode,
   etok: _etok,

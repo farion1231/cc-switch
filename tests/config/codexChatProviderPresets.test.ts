@@ -108,7 +108,7 @@ const expectedChatPresets = new Map<
   [
     "OpenCode Go",
     {
-      baseUrl: "https://opencode.ai/zen/go/v1",
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
       contextWindows: {
         "glm-5.3": 1000000,
         "glm-5.3-flash": 1000000,

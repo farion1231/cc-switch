@@ -5,6 +5,7 @@
 //! `transform_codex_chat` helpers so tool schemas, thought signatures,
 //! custom/namespace tools, and prefix-cache stability stay aligned across apps.
 
+use super::codex::sync_codex_configuration_update_effort;
 use super::codex_chat_common::requires_gemini_thought_signature;
 use super::codex_compaction;
 use super::gemini_schema::build_gemini_function_declaration;
@@ -149,6 +150,7 @@ pub fn responses_request_to_gemini_with_shadow(
     // those notices after the batch first.
     let mut body = body;
     super::transform_codex_responses_reorder::normalize_tool_output_grouping(&mut body);
+    sync_codex_configuration_update_effort(&mut body);
     let tool_context = build_codex_tool_context_from_request(&body);
     let model = body
         .get("model")
@@ -1737,5 +1739,40 @@ mod tests {
         assert_eq!(resp["output"][0]["type"], "custom_tool_call");
         assert_eq!(resp["output"][0]["name"], "apply_patch");
         assert_eq!(resp["output"][0]["input"], "*** Begin Patch\n*** End Patch");
+    }
+
+    /// The declaration count is not capped here. Google's own endpoint accepts
+    /// well over 1000 declarations (measured 2026-12-25), while some gateways
+    /// stop at 512; an upstream that has a limit reports it itself. Never reject
+    /// or truncate locally (#10951).
+    #[test]
+    fn function_declarations_are_not_capped_locally() {
+        let tools: Vec<Value> = (0..600)
+            .map(|i| {
+                json!({
+                    "type": "function",
+                    "name": format!("mcp_tool_{i}"),
+                    "parameters": { "type": "object", "properties": {} }
+                })
+            })
+            .collect();
+        let gemini = responses_request_to_gemini_with_shadow(
+            json!({
+                "model": "gemini-4-hydrogen",
+                "tools": tools,
+                "input": [{ "type": "message", "role": "user", "content": "hi" }]
+            }),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            gemini["tools"][0]["functionDeclarations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            600
+        );
     }
 }

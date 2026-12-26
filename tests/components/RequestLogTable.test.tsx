@@ -254,7 +254,7 @@ describe("RequestLogTable", () => {
             latencyMs: 10_000,
             dataSource: "codex_session",
           },
-          // 会话日志推出了首字：首字带 ≈，速度仍按整段耗时估
+          // 会话日志推出了首字：首字带 ≈，速度减去首字，900 token / 6.7 s ≈ 134
           {
             ...base,
             requestId: "session-first-token",
@@ -346,7 +346,7 @@ describe("RequestLogTable", () => {
       "usage.estimatedTimingTip",
     );
     expect(firstTokenCell(rows[3])).toHaveTextContent("—");
-    expect(speedCell(rows[4])).toHaveTextContent("≈90tok/s");
+    expect(speedCell(rows[4])).toHaveTextContent("≈134tok/s");
     expect(firstTokenCell(rows[4])).toHaveTextContent("≈3.3s");
     expect(firstTokenCell(rows[4])).toHaveAttribute(
       "title",
@@ -519,6 +519,42 @@ describe("RequestLogTable optional columns", () => {
 
   beforeEach(() => {
     useRequestLogsMock.mockReset();
+  });
+
+  it("distinguishes unreported Antigravity stream usage from zero cost", () => {
+    const id = "agy:s:1";
+    useRequestLogsMock.mockReturnValue({
+      data: {
+        data: [
+          {
+            ...base,
+            appType: "agy",
+            model: id,
+            requestId: id,
+            outputTokens: 0,
+            statusCode: 429,
+            latencyMs: 400,
+          },
+        ],
+        total: 1,
+        page: 0,
+        pageSize: 20,
+      },
+      isLoading: false,
+    });
+    render(
+      <RequestLogTable
+        range={{ preset: "today" }}
+        refreshIntervalMs={0}
+        columns={allColumns}
+      />,
+    );
+    screen.getByTitle(id).setAttribute("data-request", id);
+    const cell = cellsOf(id);
+    expect(cell("usage.cost")).toHaveTextContent("common.unknown");
+    expect(cell("usage.freshInput")).toHaveTextContent("—");
+    expect(cell("usage.outputTokens")).toHaveTextContent("—");
+    expect(cell("usage.statusCode")).toHaveTextContent("429");
   });
 
   it("shows only the default columns unless told otherwise", () => {

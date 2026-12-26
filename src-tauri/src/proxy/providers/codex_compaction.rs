@@ -190,6 +190,43 @@ pub(crate) fn compaction_incomplete_reason(finish_reason: Option<&str>) -> Optio
     }
 }
 
+/// Chat / Anthropic / Gemini 转换给推理条目合成的 id 前缀（`rs_<回复 id>_<序号>`，回复 id
+/// 一律以 `resp_` 开头，见 `transform_codex_chat::chat_reasoning_item_id`）。
+const CONVERTED_REASONING_ID_PREFIX: &str = "rs_resp_";
+
+/// 原生 Responses 格式的第三方上游：去掉转换合成的推理 id，返回去掉的数量。
+///
+/// 这种 id 没有哪家上游存过。Codex 切到原生 Responses 供应商后会原样回放，上游按 id 查不到
+/// 就拒绝整条请求（#10613、#5825）。id 在输入里可省略，思考文字、工具调用都照旧。
+///
+/// 别的条目都不动：不带密文的推理条目也可能是这家自己签发的（MiniMax）；带密文的靠密文
+/// 还原，不按 id 查。不能改在生成时省掉 id，原因见 `chat_reasoning_item_id`。
+pub(crate) fn strip_converted_reasoning_ids(body: &mut Value) -> usize {
+    let Some(items) = body.get_mut("input").and_then(Value::as_array_mut) else {
+        return 0;
+    };
+
+    let mut stripped = 0;
+    for item in items {
+        let converted = item.get("type").and_then(Value::as_str) == Some("reasoning")
+            && item
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.starts_with(CONVERTED_REASONING_ID_PREFIX))
+            && item
+                .get("encrypted_content")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty);
+        if converted {
+            if let Some(object) = item.as_object_mut() {
+                object.remove("id");
+                stripped += 1;
+            }
+        }
+    }
+    stripped
+}
+
 /// 原生 Responses 格式的第三方上游：压缩触发是 Codex 私有协议，普通 Responses 网关收到
 /// 只会回一条普通消息（Codex 照样 Fatal），这里改成和 Chat / Anthropic 转换一样的摘要回合；
 /// CC Switch 包装的压缩摘要谁都解不开，转成用户消息。
@@ -1014,5 +1051,41 @@ mod tests {
         )
         .await;
         assert_eq!(empty.last().unwrap()["type"], "response.failed");
+    }
+
+    #[test]
+    fn converted_reasoning_ids_are_stripped_without_touching_other_items() {
+        use crate::proxy::providers::transform_codex_chat::{
+            chat_reasoning_item_id, response_id_from_chat_id,
+        };
+        let chat_id = chat_reasoning_item_id(&response_id_from_chat_id(Some("chatcmpl-1")), 0);
+        let no_id = chat_reasoning_item_id(&response_id_from_chat_id(None), 0);
+        let mut body = json!({
+            "store": false,
+            "input": [
+                { "type": "reasoning", "id": chat_id, "encrypted_content": null,
+                  "summary": [{ "type": "summary_text", "text": "kept" }],
+                  "content": [{ "type": "reasoning_text", "text": "kept" }] },
+                { "type": "reasoning", "id": no_id, "summary": [], "encrypted_content": "" },
+                { "type": "reasoning", "id": "070fee_rs", "summary": [],
+                  "content": [{ "type": "reasoning_text", "text": "native" }] },
+                { "type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "" },
+                { "type": "reasoning", "id": "rs_resp_1_0", "summary": [], "encrypted_content": "gAAAA" },
+                { "type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "f", "arguments": "{}" },
+                { "type": "message", "id": "msg_1", "role": "assistant", "content": [] }
+            ]
+        });
+        let mut expected = body.clone();
+        for index in [0, 1] {
+            expected["input"][index]
+                .as_object_mut()
+                .unwrap()
+                .remove("id");
+        }
+
+        assert_eq!(strip_converted_reasoning_ids(&mut body), 2);
+        assert_eq!(body, expected);
+        assert_eq!(strip_converted_reasoning_ids(&mut body), 0);
+        assert_eq!(body, expected);
     }
 }

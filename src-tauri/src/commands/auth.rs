@@ -965,7 +965,7 @@ pub async fn auth_set_default_account(
             })
             .await
         }
-        // 切 CodeBuddy 的全局登录（写凭据文件，运行中的 CLI 会自己换号）
+        // 切 CodeBuddy 的全局登录（写凭据文件并清理站点缓存，运行中的 CLI 会自己换号；跨站切换要先退出它）
         AUTH_PROVIDER_CODEBUDDY_OAUTH => codebuddy_state
             .0
             .switch_to(&account_id)

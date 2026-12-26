@@ -3297,11 +3297,23 @@ fn find_manager_in_dir(dir: &Path, manager: &str) -> Option<PathBuf> {
     None
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Stands in for the PATH lookup below. The real one spawns a child process with a
+    /// 10s limit, so on a busy machine two lookups in one test can disagree.
+    static PATH_MANAGER_OVERRIDE: std::cell::RefCell<Option<Option<PathBuf>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Resolve the manager executable alongside this installation (or on PATH).
 pub(super) fn selected_manager_executable(launcher: &Path, manager: &str) -> Option<PathBuf> {
     let bin = launcher.parent()?;
     if let Some(candidate) = find_manager_in_dir(bin, manager) {
         return Some(candidate);
+    }
+    #[cfg(test)]
+    if let Some(path_manager) = PATH_MANAGER_OVERRIDE.with_borrow(Clone::clone) {
+        return path_manager;
     }
     locate_default_tool(
         manager,
@@ -6482,6 +6494,10 @@ mod tests {
     #[test]
     fn custom_npm_prefix_updates_in_place_without_sibling_npm() {
         let temp = tempfile::tempdir().unwrap();
+        let host_npm =
+            temp.path()
+                .join("host nodejs")
+                .join(if cfg!(windows) { "npm.cmd" } else { "npm" });
         for (tool, package) in [
             ("copilot", "@github/copilot"),
             ("gemini", "@google/gemini-cli"),
@@ -6536,44 +6552,49 @@ mod tests {
                 source: "npm".into(),
                 is_path_default: true,
             };
-            let has_host_npm = locate_default_tool(
-                "npm",
-                CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
-            )
-            .is_ok();
-            if has_host_npm {
-                let plan = plan_selected_tool_update(tool, &inst)
-                    .unwrap_or_else(|| panic!("{tool} custom prefix plan should exist"));
-                assert_eq!(plan.source, "npm");
-                assert!(
-                    plan.command.contains("--prefix"),
-                    "{tool}: {}",
-                    plan.command
-                );
-                assert!(
-                    plan.command.contains(&prefix.display().to_string()),
-                    "{tool}: {}",
-                    plan.command
-                );
-                assert_eq!(
-                    resolve_update_command(tool, std::slice::from_ref(&inst)),
-                    UpdateCommand::Anchored(plan.command)
-                );
-            } else {
-                assert_eq!(
-                    resolve_update_command(tool, std::slice::from_ref(&inst)),
-                    UpdateCommand::Unmanaged
-                );
-            }
+            // Without an npm next to the launcher or on PATH there is nothing to run.
+            PATH_MANAGER_OVERRIDE.set(Some(None));
+            assert!(plan_selected_tool_update(tool, &inst).is_none());
+            assert_eq!(
+                resolve_update_command(tool, std::slice::from_ref(&inst)),
+                UpdateCommand::Unmanaged
+            );
 
-            // Also verify with a sibling npm present so the --prefix path is guaranteed
-            // even in minimal environments without a host npm on PATH.
+            // The npm on PATH updates the custom prefix in place.
+            PATH_MANAGER_OVERRIDE.set(Some(Some(host_npm.clone())));
+            let plan = plan_selected_tool_update(tool, &inst)
+                .unwrap_or_else(|| panic!("{tool} custom prefix plan should exist"));
+            assert_eq!(plan.source, "npm");
+            assert!(
+                plan.command.contains(&host_npm.display().to_string()),
+                "{tool}: {}",
+                plan.command
+            );
+            assert!(
+                plan.command.contains("--prefix"),
+                "{tool}: {}",
+                plan.command
+            );
+            assert!(
+                plan.command.contains(&prefix.display().to_string()),
+                "{tool}: {}",
+                plan.command
+            );
+            assert_eq!(
+                resolve_update_command(tool, std::slice::from_ref(&inst)),
+                UpdateCommand::Anchored(plan.command)
+            );
+
+            // A sibling npm wins over the one on PATH.
             std::fs::write(
                 bin.join(if cfg!(windows) { "npm.cmd" } else { "npm" }),
                 "fixture npm",
             )
             .unwrap();
             let sibling_plan = plan_selected_tool_update(tool, &inst).unwrap();
+            assert!(!sibling_plan
+                .command
+                .contains(&host_npm.display().to_string()));
             assert!(sibling_plan.command.contains("--prefix"));
             assert!(sibling_plan.command.contains(&prefix.display().to_string()));
             assert_eq!(

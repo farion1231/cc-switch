@@ -292,6 +292,7 @@ mod unmanaged_native_update {
 
 // Runs on Windows too: there a multi-segment join keeps the `/`.
 #[test]
+#[serial_test::serial]
 fn home_search_paths_use_native_separators() {
     // `PathBuf` equality ignores the separator, so compare the raw strings:
     // on Windows `home.join(".local/bin")` displays as `...\.local/bin` (#10454).
@@ -3104,6 +3105,62 @@ fn pnpm_v11_v12_bin_and_hashed_global_layout_verify_store_ownership() {
     assert!(pnpm_global_package("claude", &other_shim, &other_shim).is_none());
 }
 
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_npm_cmd_shim_resolves_node_via_normalized_nvm_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let global_dir = temp.path().join("node_global");
+    let nvm_root = temp.path().join("Author Software").join("nvm");
+    let nvm_nodejs = nvm_root.join(".nodejs");
+    std::fs::create_dir_all(&global_dir).unwrap();
+    std::fs::create_dir_all(&nvm_nodejs).unwrap();
+
+    std::fs::write(
+        nvm_nodejs.join("node.cmd"),
+        "@echo off\r\necho 0.3.0-rc.2\r\n",
+    )
+    .unwrap();
+
+    let dsh_cmd = global_dir.join("dsh.cmd");
+    std::fs::write(
+        &dsh_cmd,
+        "@ECHO off\r\n\
+         GOTO start\r\n\
+         :find_dp0\r\n\
+         SET dp0=%~dp0\r\n\
+         EXIT /b\r\n\
+         :start\r\n\
+         SETLOCAL\r\n\
+         CALL :find_dp0\r\n\
+         IF EXIST \"%dp0%\\node.exe\" (\r\n\
+           SET \"_prog=%dp0%\\node.exe\"\r\n\
+         ) ELSE (\r\n\
+           SET \"_prog=node\"\r\n\
+         )\r\n\
+         endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & set PATHEXT=%PATHEXT:;.JS;=;% & \"%_prog%\" \"%dp0%\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js\" %*\r\n",
+    )
+    .unwrap();
+
+    let raw_nvm_entry = format!("{}\\\\.nodejs", nvm_root.display());
+    let merged_path = merge_path_segments_win(&[&global_dir.display().to_string(), &raw_nvm_entry]);
+    assert!(!merged_path.contains(r"\\.nodejs"));
+    assert!(merged_path.contains(r"\.nodejs"));
+
+    let canonical_dsh = std::fs::canonicalize(&dsh_cmd).unwrap();
+    let output = run_probe_version_command(
+        &canonical_dsh,
+        &merged_path,
+        CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
+    )
+    .expect("npm .cmd shim should run");
+    assert!(
+        output.status.success(),
+        "npm .cmd shim failed: {}",
+        decode_command_output(&output.stderr)
+    );
+    assert_eq!(decode_command_output(&output.stdout).trim(), "0.3.0-rc.2");
+}
+
 #[test]
 fn custom_npm_prefix_and_external_managers_classify_consistently() {
     let temp = tempfile::tempdir().unwrap();
@@ -3271,7 +3328,13 @@ fn nvm_windows_proxy_resolves_to_its_single_install() {
 
     // The only install belongs to a Node version that is not in use.
     assert_eq!(
-        nvm_windows_proxy_target("opencode", &proxy, &proxy, std::slice::from_ref(&shim)),
+        nvm_windows_proxy_target(
+            "opencode",
+            &proxy,
+            &proxy,
+            None,
+            std::slice::from_ref(&shim)
+        ),
         None
     );
 
@@ -3280,6 +3343,7 @@ fn nvm_windows_proxy_resolves_to_its_single_install() {
         "opencode",
         proxy.clone(),
         proxy.clone(),
+        None,
         &search_paths,
         &mut path_default,
     );
@@ -3289,7 +3353,7 @@ fn nvm_windows_proxy_resolves_to_its_single_install() {
 
     // Another tool installed only in some other place keeps its proxy.
     assert_eq!(
-        nvm_windows_proxy_target("codex", &proxy, &proxy, &search_paths),
+        nvm_windows_proxy_target("codex", &proxy, &proxy, None, &search_paths),
         None
     );
 
@@ -3303,6 +3367,7 @@ fn nvm_windows_proxy_resolves_to_its_single_install() {
         "opencode",
         proxy.clone(),
         proxy.clone(),
+        None,
         &search_paths,
         &mut path_default,
     );
@@ -3313,18 +3378,92 @@ fn nvm_windows_proxy_resolves_to_its_single_install() {
     // A real binary that merely sits next to an nvm root is not a proxy.
     std::fs::write(&proxy, b"real opencode").expect("real binary");
     assert_eq!(
-        nvm_windows_proxy_target("opencode", &proxy, &proxy, &search_paths),
+        nvm_windows_proxy_target("opencode", &proxy, &proxy, None, &search_paths),
         None
     );
     std::fs::write(&proxy, b"nvm proxy").expect("proxy copy");
     let launcher = shim.join("opencode.cmd");
     std::fs::write(&launcher, b"nvm proxy").expect("non-exe copy");
     assert_eq!(
-        nvm_windows_proxy_target("opencode", &launcher, &launcher, &search_paths),
+        nvm_windows_proxy_target("opencode", &launcher, &launcher, None, &search_paths),
         None
     );
     assert_eq!(
-        nvm_windows_proxy_target("opencode", &proxy, &proxy, &search_paths),
+        nvm_windows_proxy_target("opencode", &proxy, &proxy, None, &search_paths),
         Some(npm)
     );
+}
+
+#[test]
+fn nvm_windows_proxy_resolves_to_the_active_version() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().canonicalize().expect("canonical tempdir");
+    let shim = root.join(".shim");
+    std::fs::create_dir_all(&shim).expect("shim dir");
+    std::fs::write(root.join("proxy.exe"), b"nvm proxy").expect("proxy");
+    let proxy = shim.join("codex.exe");
+    std::fs::write(&proxy, b"nvm proxy").expect("proxy copy");
+    // InstallRoot can be moved away from the nvm root.
+    let installs = root.join("elsewhere");
+    for version in ["v24.0.0", "v26.13.1"] {
+        let dir = installs.join(version);
+        std::fs::create_dir_all(&dir).expect("version dir");
+        let npm = tool_executable_candidates("codex", &dir).remove(0);
+        std::fs::write(npm, b"@echo off").expect("npm shim");
+    }
+    let search_paths = vec![shim.clone()];
+
+    // `npm prefix -g` found nothing and two versions have the tool: only the
+    // version nvm has enabled tells which one the proxy runs.
+    assert_eq!(
+        nvm_windows_proxy_target("codex", &proxy, &proxy, None, &search_paths),
+        None
+    );
+    let active = nvm_windows_version_dir(&installs, "24.0.0").expect("active version");
+    let expected = tool_executable_candidates("codex", &installs.join("v24.0.0")).remove(0);
+    let mut path_default = Some(proxy.clone());
+    let (path, real) = resolve_nvm_windows_proxy_install(
+        "codex",
+        proxy.clone(),
+        proxy.clone(),
+        Some(&active),
+        &search_paths,
+        &mut path_default,
+    );
+    assert_eq!(path, expected);
+    assert_eq!(real, expected);
+    assert_eq!(path_default, Some(expected));
+
+    // The enabled version does not have this tool: the proxy cannot run the copy
+    // another version has, even when that one is on the search paths.
+    let other = root.join("installs").join("v22.0.0");
+    std::fs::create_dir_all(&other).expect("other version");
+    let npm = tool_executable_candidates("claude", &other).remove(0);
+    std::fs::write(npm, b"@echo off").expect("npm shim");
+    let with_other = vec![shim.clone(), other];
+    assert!(nvm_windows_proxy_target("claude", &proxy, &proxy, None, &with_other).is_some());
+    assert_eq!(
+        nvm_windows_proxy_target("claude", &proxy, &proxy, Some(&active), &with_other),
+        None
+    );
+    // A real binary is never replaced, whatever version is enabled.
+    let native = shim.join("codex-native.exe");
+    std::fs::write(&native, b"real codex").expect("real binary");
+    assert_eq!(
+        nvm_windows_proxy_target("codex", &native, &native, Some(&active), &search_paths),
+        None
+    );
+
+    assert_eq!(
+        nvm_windows_version_dir(&installs, " v26.13.1 "),
+        Some(installs.join("v26.13.1"))
+    );
+    for version in ["", "lts", "22.0.0", r"24.0.0\..\v26.13.1", "../elsewhere"] {
+        assert_eq!(nvm_windows_version_dir(&installs, version), None);
+    }
+    // Relative roots (an unexpanded variable) must not follow the working directory.
+    std::fs::create_dir_all("target/nvm-10995/v1.0.0").expect("relative dir");
+    let relative = nvm_windows_version_dir(Path::new("target/nvm-10995"), "1.0.0");
+    std::fs::remove_dir_all("target/nvm-10995").expect("remove relative dir");
+    assert_eq!(relative, None);
 }

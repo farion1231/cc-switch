@@ -30,6 +30,7 @@ struct Fixture {
     _dir: tempfile::TempDir,
     auth_dir: PathBuf,
     data_dir: PathBuf,
+    config_dir: PathBuf,
     manager: CodebuddyAccountManager,
 }
 
@@ -38,13 +39,20 @@ impl Fixture {
         let dir = tempfile::tempdir().unwrap();
         let auth_dir = dir.path().join("auth");
         let data_dir = dir.path().join("data");
+        let config_dir = dir.path().join("codebuddy");
         std::fs::create_dir_all(&auth_dir).unwrap();
         std::fs::create_dir_all(&data_dir).unwrap();
-        let manager = CodebuddyAccountManager::with_auth_dir(data_dir.clone(), auth_dir.clone());
+        std::fs::create_dir_all(&config_dir).unwrap();
+        let manager = CodebuddyAccountManager::with_dirs(
+            data_dir.clone(),
+            auth_dir.clone(),
+            Some(config_dir.clone()),
+        );
         Self {
             _dir: dir,
             auth_dir,
             data_dir,
+            config_dir,
             manager,
         }
     }
@@ -59,6 +67,22 @@ impl Fixture {
 
     fn marker(&self) -> PathBuf {
         self.auth_dir.join(LOGGED_OUT_FILENAME)
+    }
+
+    fn write_local_storage(&self, filename: &str, content: &str) -> PathBuf {
+        let dir = self.config_dir.join(LOCAL_STORAGE_DIRNAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(filename);
+        std::fs::write(&path, content).unwrap();
+        path
+    }
+
+    fn reopen(&self) -> CodebuddyAccountManager {
+        CodebuddyAccountManager::with_dirs(
+            self.data_dir.clone(),
+            self.auth_dir.clone(),
+            Some(self.config_dir.clone()),
+        )
     }
 }
 
@@ -109,7 +133,7 @@ async fn import_current_collects_and_status_tracks_refreshes() {
             .mode();
         assert_eq!(mode & 0o777, 0o600);
     }
-    let reopened = CodebuddyAccountManager::with_auth_dir(fx.data_dir.clone(), fx.auth_dir.clone());
+    let reopened = fx.reopen();
     assert_eq!(reopened.status().await.unwrap().accounts.len(), 1);
 }
 
@@ -410,7 +434,7 @@ async fn a_restart_mid_login_restores_the_original_sign_in() {
     fx.manager.start_login().await.unwrap();
     assert!(fx.marker().exists());
     // CC Switch 退出：进行中的登录只在内存里，重开后靠落盘的记录认出自己的标记
-    let reopened = CodebuddyAccountManager::with_auth_dir(fx.data_dir.clone(), fx.auth_dir.clone());
+    let reopened = fx.reopen();
     assert!(reopened.recover_stale_marker().await.unwrap());
     assert!(!fx.marker().exists());
     assert!(!fx.data_dir.join(MARKER_RECORD_FILENAME).exists());
@@ -426,7 +450,7 @@ async fn a_restart_leaves_a_marker_that_is_no_longer_ours() {
     fx.manager.start_login().await.unwrap();
     // 退出期间用户在 CLI 里自己 /logout 了：标记换成了别人的
     std::fs::write(fx.marker(), "2026-01-01T00:00:00.000Z").unwrap();
-    let reopened = CodebuddyAccountManager::with_auth_dir(fx.data_dir.clone(), fx.auth_dir.clone());
+    let reopened = fx.reopen();
     assert!(!reopened.recover_stale_marker().await.unwrap());
     assert!(fx.marker().exists());
     assert!(!fx.data_dir.join(MARKER_RECORD_FILENAME).exists());
@@ -738,7 +762,7 @@ async fn an_unreadable_account_file_is_kept_instead_of_overwritten() {
     unreadable.extend_from_slice(b"\n}");
     std::fs::write(&store_path, &unreadable).unwrap();
 
-    let reopened = CodebuddyAccountManager::with_auth_dir(fx.data_dir.clone(), fx.auth_dir.clone());
+    let reopened = fx.reopen();
     fx.set_live(&credential("300", CN, "c1", "s3"));
     let account = reopened.import_current().await.unwrap();
 
@@ -764,4 +788,186 @@ async fn an_unreadable_rescue_stash_is_kept_instead_of_overwritten() {
         crate::test_support::dir_holds_file_with(&fx.data_dir, &unreadable),
         "the unreadable rescue stash was overwritten"
     );
+}
+
+fn encode_gzip_json(value: &Value) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use flate2::{write::GzEncoder, Compression};
+    use std::io::Write as _;
+
+    let json_bytes = serde_json::to_vec(value).unwrap();
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&json_bytes).unwrap();
+    let gz = encoder.finish().unwrap();
+    let b64 = STANDARD.encode(gz);
+    serde_json::to_string(&b64).unwrap()
+}
+
+#[tokio::test]
+async fn switch_clears_product_and_env_caches_but_keeps_scoped_and_unrelated_gzip_caches() {
+    let fx = Fixture::new();
+    fx.set_live(&credential("100", CN, "a1", "s1"));
+    fx.manager.import_current().await.unwrap();
+    fx.set_live(&credential("200", INTL, "b1", "s2"));
+    fx.manager.import_current().await.unwrap();
+    fx.set_live(&credential("300", "copilot.tencent.com", "c1", "s3"));
+    fx.manager.import_current().await.unwrap();
+
+    let env_cache = fx.write_local_storage(ENV_CACHE_FILENAME, r#""external""#);
+    let product_cache = fx.write_local_storage(
+        PRODUCT_CACHE_FILENAME,
+        &encode_gzip_json(&json!({
+            "productName": "CodeBuddy",
+            "endpoint": "https://www.codebuddy.ai",
+            "authentication": { "id": "Tencent-Cloud.coding-copilot" },
+            "models": [{ "id": "gpt-6-astra" }]
+        })),
+    );
+    let ab_cache = fx.write_local_storage(AB_TEST_SNAPSHOT_FILENAME, r#"{"productFeatures":{}}"#);
+    let versioned_product_cache = fx.write_local_storage(
+        // md5("CodeBuddy-Product-Cache:2.191.3")
+        "entry_e97f1067bb04884ddb4b32c84efbe6bf.info",
+        &encode_gzip_json(&json!({
+            "productName": "CodeBuddy",
+            "endpoint": "https://www.codebuddy.ai",
+            "officialEndpoints": ["https://www.codebuddy.ai"],
+            "authentication": { "id": "Tencent-Cloud.coding-copilot" },
+            "models": [{ "id": "gpt-6-astra" }]
+        })),
+    );
+    let cloud_v2 = fx.write_local_storage(
+        CLOUD_PRODUCT_CONFIG_CACHE_V2_FILENAME,
+        r#"[{"schemaVersion":2}]"#,
+    );
+    let cloud_legacy = fx.write_local_storage(CLOUD_PRODUCT_CONFIG_CACHE_FILENAME, r#"[]"#);
+    let unrelated_gzip = fx.write_local_storage(
+        "entry_1aec9bbf216f154b688dc6b84b770770.info",
+        &encode_gzip_json(&json!({ "layout": "split", "sidebarWidth": 280 })),
+    );
+    let dummy_gzip_prefix = fx.write_local_storage(
+        "entry_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.info",
+        r#""H4sIAAAAAAAAA6tWKkktLkF2""#,
+    );
+
+    // Same-site switch (copilot.tencent.com -> www.codebuddy.cn) must also preserve unrelated gzip entries
+    fx.manager.switch_to("100@www.codebuddy.cn").await.unwrap();
+
+    assert!(!env_cache.exists());
+    assert!(!product_cache.exists());
+    assert!(!ab_cache.exists());
+    assert!(!versioned_product_cache.exists());
+    assert!(cloud_v2.exists());
+    assert!(cloud_legacy.exists());
+    assert!(unrelated_gzip.exists());
+    assert!(dummy_gzip_prefix.exists());
+}
+
+#[tokio::test]
+async fn switching_accounts_never_touches_settings() {
+    let fx = Fixture::new();
+    fx.set_live(&credential("100", CN, "a1", "s1"));
+    fx.manager.import_current().await.unwrap();
+    fx.set_live(&credential("200", INTL, "b1", "s2"));
+    fx.manager.import_current().await.unwrap();
+    let settings = fx.config_dir.join("settings.json");
+    let content = "{\n  // mine\n  \"model\": \"gpt-6-astra\"\n}";
+    std::fs::write(&settings, content).unwrap();
+
+    fx.manager.switch_to("100@www.codebuddy.cn").await.unwrap();
+    fx.manager.switch_to("200@www.codebuddy.ai").await.unwrap();
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), content);
+}
+
+/// 切换时 CodeBuddy 没退出：旧进程把旧站点缓存写了回来。退出后切到另一个账号再切回来（提示里
+/// 写的办法）要能清掉；对当前账号再切一次同样能清。
+#[tokio::test]
+async fn caches_written_back_by_a_running_codebuddy_can_be_cleared_afterwards() {
+    let fx = Fixture::new();
+    fx.set_live(&credential("100", CN, "a1", "s1"));
+    fx.manager.import_current().await.unwrap();
+    let intl = credential("200", INTL, "b1", "s2");
+    fx.set_live(&intl);
+    fx.manager.import_current().await.unwrap();
+
+    for route in [
+        &["100@www.codebuddy.cn", "200@www.codebuddy.ai"][..],
+        &["200@www.codebuddy.ai"][..],
+    ] {
+        let env_cache = fx.write_local_storage(ENV_CACHE_FILENAME, r#""internal""#);
+        let product_cache = fx.write_local_storage(PRODUCT_CACHE_FILENAME, r#""H4sI""#);
+        for account in route {
+            fx.manager.switch_to(account).await.unwrap();
+        }
+        assert_eq!(fx.live(), intl);
+        assert!(!env_cache.exists(), "{route:?}");
+        assert!(!product_cache.exists(), "{route:?}");
+    }
+}
+
+#[tokio::test]
+async fn cache_cleanup_failure_reports_error_and_retry_on_same_account_recovers() {
+    #[cfg(unix)]
+    struct PermissionGuard {
+        path: PathBuf,
+    }
+    #[cfg(unix)]
+    impl Drop for PermissionGuard {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = std::fs::metadata(&self.path) {
+                let mut perms = meta.permissions();
+                perms.set_mode(0o755);
+                let _ = std::fs::set_permissions(&self.path, perms);
+            }
+        }
+    }
+
+    let fx = Fixture::new();
+    let cn = credential("100", CN, "a1", "s1");
+    fx.set_live(&cn);
+    fx.manager.import_current().await.unwrap();
+    let intl = credential("200", INTL, "b1", "s2");
+    fx.set_live(&intl);
+    fx.manager.import_current().await.unwrap();
+    fx.set_live(&cn);
+
+    let env_cache = fx.write_local_storage(ENV_CACHE_FILENAME, r#""internal""#);
+
+    #[cfg(unix)]
+    let guard = {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = fx.config_dir.join(LOCAL_STORAGE_DIRNAME);
+        let mut perms = std::fs::metadata(&dir).unwrap().permissions();
+        perms.set_mode(0o555);
+        std::fs::set_permissions(&dir, perms).unwrap();
+        PermissionGuard { path: dir }
+    };
+    #[cfg(windows)]
+    let guard = {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Share read/write only (omit FILE_SHARE_DELETE = 4) so remove_file fails until closed.
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&env_cache)
+            .unwrap()
+    };
+
+    let err = fx
+        .manager
+        .switch_to("200@www.codebuddy.ai")
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("CodeBuddy") && env_cache.exists(),
+        "expected cleanup failure error while cache remains, got: {err}"
+    );
+    // Credentials were updated on disk despite cache cleanup failure
+    assert_eq!(fx.live(), intl);
+
+    // Release lock / restore permissions and retry switching to the already-active target account
+    drop(guard);
+    fx.manager.switch_to("200@www.codebuddy.ai").await.unwrap();
+
+    assert!(!env_cache.exists());
 }

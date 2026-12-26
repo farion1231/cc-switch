@@ -1741,7 +1741,90 @@ fn strip_openai_only_fields_is_idempotent() {
     let once = body.clone();
     assert!(!strip_codex_openai_only_request_fields(&mut body));
     assert_eq!(body, once);
-    assert_eq!(body, json!({ "input": [] }));
+    // 更新条目被滤掉后，其 effort 已同步进顶层 `reasoning`（#11005）。
+    assert_eq!(
+        body,
+        json!({ "reasoning": { "effort": "high" }, "input": [] })
+    );
+}
+
+/// 删除 `configuration_update` 条目前，先把最后一条有效 effort 同步进顶层
+/// `reasoning.effort`：Codex 中途切换推理档位只靠这条 input 条目表达
+/// （codex-rs `ConfigurationUpdate`），顶层只承载会话起始档位，整条滤掉后
+/// 第三方网关只能继续按旧档位转发（#11005）。
+#[test]
+fn strip_openai_only_fields_syncs_last_configuration_update_effort_to_top_level() {
+    // 顶层还停在 Medium，最后一条更新是 High：同步成 High。
+    let mut body = json!({
+        "reasoning": { "effort": "medium" },
+        "input": [
+            { "type": "configuration_update", "reasoning": { "effort": "high" } },
+            { "role": "user", "content": "test" }
+        ]
+    });
+
+    assert!(strip_codex_openai_only_request_fields(&mut body));
+    assert_eq!(body["reasoning"], json!({ "effort": "high" }));
+    assert_eq!(
+        body["input"],
+        json!([{ "role": "user", "content": "test" }])
+    );
+}
+
+#[test]
+fn strip_openai_only_fields_last_configuration_update_effort_wins() {
+    // Medium → High → Medium：以最后一条更新为准。
+    let mut body = json!({
+        "reasoning": { "effort": "medium" },
+        "input": [
+            { "type": "configuration_update", "reasoning": { "effort": "high" } },
+            { "type": "configuration_update", "reasoning": { "effort": "low" } },
+            { "type": "configuration_update", "reasoning": { "effort": "medium" } }
+        ]
+    });
+
+    assert!(strip_codex_openai_only_request_fields(&mut body));
+    assert_eq!(body["reasoning"], json!({ "effort": "medium" }));
+    assert_eq!(body["input"], json!([]));
+}
+
+#[test]
+fn strip_openai_only_fields_without_updates_leaves_top_level_reasoning_alone() {
+    // 没有更新条目、或更新条目没带 effort：顶层一字节不动。
+    let mut body = json!({
+        "reasoning": { "effort": "medium", "summary": "auto" },
+        "input": [
+            { "type": "reasoning", "summary": [] },
+            { "role": "user", "content": "test" }
+        ]
+    });
+    let before = body.clone();
+
+    assert!(!strip_codex_openai_only_request_fields(&mut body));
+    assert_eq!(body, before);
+}
+
+#[test]
+fn strip_openai_only_fields_updates_top_level_reasoning_without_touching_other_fields() {
+    // 顶层没有 reasoning 对象时才新增；已有对象时保留其余字段、只改 effort。
+    let mut body = json!({
+        "input": [{ "type": "configuration_update", "reasoning": { "effort": "high" } }]
+    });
+
+    assert!(strip_codex_openai_only_request_fields(&mut body));
+    assert_eq!(body["reasoning"], json!({ "effort": "high" }));
+    assert_eq!(body["input"], json!([]));
+
+    let mut body = json!({
+        "reasoning": { "effort": "low", "summary": "auto" },
+        "input": [{ "type": "configuration_update", "reasoning": { "effort": "high" } }]
+    });
+
+    assert!(strip_codex_openai_only_request_fields(&mut body));
+    assert_eq!(
+        body["reasoning"],
+        json!({ "effort": "high", "summary": "auto" })
+    );
 }
 
 /// API-key Grok 卡按 base_url 的 host 认 xAI；中转站地址里带着 api.x.ai 不算。

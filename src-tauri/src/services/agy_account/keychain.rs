@@ -348,15 +348,6 @@ pub fn clear_desktop_user_scope_in(dir: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
-/// 清理本机 Antigravity Desktop 的 `credential-user-scope` 缓存文件。
-#[allow(dead_code)]
-pub fn clear_desktop_user_scope() -> Result<(), AppError> {
-    if let Some(dir) = default_desktop_user_data_dir() {
-        clear_desktop_user_scope_in(&dir)?;
-    }
-    Ok(())
-}
-
 /// 按 go-keyring 的格式解出登录 JSON；没有前缀的当成裸 JSON（Windows / Linux 上就是这样存的）。
 pub fn decode(raw: &str) -> Result<Value, AppError> {
     let raw = raw.trim();

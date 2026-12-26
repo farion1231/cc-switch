@@ -9,7 +9,7 @@ export interface RequestLog {
   requestModel?: string;
   /** 请求或会话日志记录的思考强度；未提供时不推断默认档位。 */
   reasoningEffort?: string | null;
-  /** Codex 加价档位：`fast` / `long_context`，逗号分隔；没有加价时为空 */
+  /** Codex 加价档位：`fast` / `ultrafast_x3` / `ultrafast_x6` / `long_context`，逗号分隔；没有加价时为空 */
   pricingTier?: string | null;
   /** 写入时实际用于计价的模型名；路由接管 + request 计价模式下可能与 model 不同 */
   pricingModel?: string;
@@ -140,7 +140,7 @@ export interface ProviderStats {
   speedGenerationMs?: number;
   /** 估算速度分子：会话日志导入、有估算耗时、输出 ≥ 200 token 的请求的输出之和 */
   estSpeedOutputTokens?: number;
-  /** 估算速度分母：同一批请求的估算耗时（含首字等待）之和，毫秒 */
+  /** 估算速度分母，毫秒：同一批请求的估算耗时之和；Claude Code / Codex 有推得出首字的请求时，分子分母都只算这些请求、耗时减首字 */
   estSpeedDurationMs?: number;
   /** 首字时间中位数（毫秒）：经路由服务、成功的流式明细请求；没有时为 null */
   firstTokenMedianMs?: number | null;
@@ -333,15 +333,33 @@ export function hasUsageTokens(log: UsageCostLog): boolean {
   );
 }
 
+/** agy 的 Gemini 流可能在收到用量前中断。会话补齐计数前不把占位值显示成免费。 */
+export function isAgyUsagePending(log: RequestLog): boolean {
+  return (
+    log.appType === "agy" &&
+    log.isStreaming &&
+    log.requestId.startsWith("agy:") &&
+    !hasUsageTokens(log)
+  );
+}
+
 /**
- * 请求按哪一档计价。Codex 的两种加价：Fast 把整笔费用 ×2（已并进 costMultiplier），
- * 长上下文改的是单价（输入、缓存 ×2，输出 ×1.5），不进倍率。DeepSeek 的峰谷改的也是单价，
+ * 请求按哪一档计价。Codex 的两种加价：速度档把整笔费用乘上 `rate`（Fast ×2，
+ * Ultrafast ×3 / ×6，看型号和日期；已并进 costMultiplier），长上下文改的是单价（输入、缓存 ×2，输出 ×1.5），不进倍率。DeepSeek 的峰谷改的也是单价，
  * 高峰是空闲的 2 倍；`period` 没有值 = 不分时段。
  */
 export function pricingTiers(log: Pick<RequestLog, "pricingTier">) {
   const tiers = (log.pricingTier ?? "").split(",");
+  const ultrafast = tiers.find((tier) => tier.startsWith("ultrafast_x"));
   return {
-    fast: tiers.includes("fast"),
+    speed: ultrafast
+      ? {
+          kind: "ultrafast" as const,
+          rate: Number(ultrafast.slice("ultrafast_x".length)),
+        }
+      : tiers.includes("fast")
+        ? { kind: "fast" as const, rate: 2 }
+        : undefined,
     longContext: tiers.includes("long_context"),
     period: tiers.includes("peak")
       ? ("peak" as const)
@@ -351,12 +369,15 @@ export function pricingTiers(log: Pick<RequestLog, "pricingTier">) {
   };
 }
 
-/** 去掉 Fast 的 ×2 之后剩下的供应商计费倍率 */
+/** 去掉速度档加价之后剩下的供应商计费倍率 */
 export function providerMultiplier(
   multiplier: number | null,
-  fast: boolean,
+  speedRate = 1,
 ): number | null {
-  return multiplier != null && fast ? multiplier / 2 : multiplier;
+  // 2.4 / 3 这类除法有浮点尾差，收掉再显示
+  return multiplier != null
+    ? Number((multiplier / speedRate).toPrecision(12))
+    : multiplier;
 }
 
 export function isUnpricedUsage(log: UsageCostLog): boolean {

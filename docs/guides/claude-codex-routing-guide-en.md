@@ -16,7 +16,7 @@ This guide covers both integration methods:
 The chain has four main steps:
 
 1. When Claude Code is taken over, `ANTHROPIC_BASE_URL` in `~/.claude/settings.json` is written as the local route address (default `http://127.0.0.1:15721`), the auth entry keeps only a placeholder, and real credentials never enter the live config.
-2. The provider's `API Format` is set to OpenAI Responses, telling the route that the real upstream speaks the Responses protocol.
+2. The provider's `Upstream Format` is set to OpenAI Responses, telling the route that the real upstream speaks the Responses protocol.
 3. The route converts the `/v1/messages` request into a Responses request body for the upstream; Method 2 additionally carries the OAuth token and the official client identity to reach ChatGPT's Codex service.
 4. After the upstream responds, the route converts the Responses JSON/SSE back into the Messages shape Claude Code understands.
 
@@ -26,7 +26,7 @@ The chain has four main steps:
 
 - CC Switch installed and able to start (3.17.0 or later; see the version note at the top for why).
 - Claude Code installed and run at least once.
-- For Method 1: a service endpoint compatible with the OpenAI Responses API and its API Key; follow the gateway's documentation for the endpoint and model names. Note it's the **Responses API**, not Chat Completions; a gateway that only offers the Chat format still works — see the `API Format` note in Step 1.
+- For Method 1: a service endpoint compatible with the OpenAI Responses API and its API Key; follow the gateway's documentation for the endpoint and model names. Note it's the **Responses API**, not Chat Completions; a gateway that only offers the Chat format still works — see the `Upstream Format` note in Step 1.
 - For Method 2: a ChatGPT Plus/Pro subscription account.
 
 ## Step 1: Add a provider
@@ -41,12 +41,12 @@ Open CC Switch, select `Claude Code` in the left sidebar, click the plus button 
 
 Then expand `Advanced Options`:
 
-- **API Format**: change from the default `Anthropic Messages (Native)` to **`OpenAI Responses API (Requires routing)`**. If the gateway only offers the Chat Completions protocol, choose `OpenAI Chat Completions (Requires routing)` here instead; every other step is identical.
-- **Auth Field**: keep the default `ANTHROPIC_AUTH_TOKEN (Default)`; the route sends `Authorization: Bearer <key>` to the upstream — exactly the auth header an OpenAI-compatible gateway expects. Unless the gateway's documentation explicitly requires `x-api-key`, don't switch to `ANTHROPIC_API_KEY`; the wrong choice typically shows up as 401/403.
+- **Upstream Format**: change from the default `Anthropic Messages (Native)` to **`OpenAI Responses API (Requires routing)`**. If the gateway only offers the Chat Completions protocol, choose `OpenAI Chat Completions (Requires routing)` here instead; every other step is identical.
+- **Authentication**: nothing to set. With an OpenAI format selected, the form no longer shows "Auth Field"; the route always sends `Authorization: Bearer <key>`.
 - **Model Mapping**: map Claude Code's model roles to the real models the gateway recognizes. **At minimum, fill in the `Default fallback model`** (e.g. `gpt-5.6`, per the gateway's documentation) — if left empty, unmatched requests pass through to the upstream under the original Claude model name and error out, while roles you haven't configured individually fall back to it. For finer control, specify per row: put your main model in `Sonnet`/`Opus`, and a cheap, fast model in `Haiku` (Claude Code's background sub-tasks use this tier). The `Display name` only affects what shows in the `/model` menu; leave it empty to show the real model name directly.
 - **Declare 1M**: the `1M` checkbox on each model-mapping row declares to Claude Code that the tier supports a 1M context. Check it only when the gateway truly serves that model with a window of one million tokens or more (e.g. a gateway offering gpt-5.6 at its API spec); otherwise long conversations will error out at the upstream's real ceiling.
 
-![Method 1: in Advanced Options, set API Format to OpenAI Responses, keep the default auth field, and map to the upstream's real models](../images/claude-codex-routing/02-responses-provider-form.png)
+![Method 1: in Advanced Options, set Upstream Format to OpenAI Responses, and map to the upstream's real models](../images/claude-codex-routing/02-responses-provider-form.png)
 
 After saving, a `Needs Routing` marker appears on the card — providers like this only work while local routing is running.
 
@@ -55,8 +55,8 @@ After saving, a `Needs Routing` marker appears on the card — providers like th
 Again on the `Claude Code` page in the left sidebar, click the plus button and pick the **`Codex`** preset with the OpenAI icon from the preset list — it appearing under Claude Code is not a mistake; this preset is built precisely for "using a ChatGPT subscription inside Claude Code":
 
 - **No API Key and no address needed** — requests always go to ChatGPT's Codex service, so the address field in the form needs no changes.
-- Click **`Sign in with ChatGPT`**. This is a device-code flow: CC Switch opens the browser automatically and copies the verification code to the clipboard; paste the code on the browser page to complete authorization, while the app shows `Waiting for authorization...`.
-- After a successful sign-in, `Auth status` shows the signed-in account (email). Multiple accounts are supported: you can `Add another account`, `Set as default`, or pin a specific account to this provider; day-to-day management can also go through **`Accounts`** in the left sidebar.
+- In the "Account to use" dropdown, click "Add or manage ChatGPT accounts" to open Accounts. In the ChatGPT group click "Add account", then sign in and grant access in the browser. The default is "Browser login"; you can switch to "Device-code login" next to it.
+- After signing in, go back to the provider form and pick it under "Account to use"; if you don't, the account marked "Default" in Accounts is used. You can add several accounts.
 - **FAST mode**: an optional toggle; when on, requests carry `service_tier="priority"` for lower latency but consume ChatGPT quota at a higher rate. Keep it off by default.
 - The model tiers and context window are pre-filled: Main / `Sonnet` / `Opus` map to `gpt-6.2-sol`, `Haiku` maps to `gpt-6-luna` (used for background sub-tasks — faster and lighter on quota), and `Fable` maps to `gpt-6.3-astra`; the preset also sets `CLAUDE_CODE_MAX_CONTEXT_TOKENS` and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` to `272000`.
 
@@ -99,7 +99,7 @@ Inside Claude Code you can verify step by step:
 
 **The upstream returns 401 or 403 (Method 1)**
 
-First confirm the `Auth Field` in Advanced Options is the default `ANTHROPIC_AUTH_TOKEN (Default)` — switching to `ANTHROPIC_API_KEY` sends `x-api-key`, which the vast majority of OpenAI-compatible gateways don't accept. Then confirm the key itself is valid and has balance.
+Confirm the key is valid and has balance, then check that the endpoint and "Upstream Format" match the gateway's documentation.
 
 **Requesting new models like `gpt-5.6-luna` returns 404 Model not found (Method 2)**
 
@@ -109,9 +109,9 @@ Upgrade to CC Switch 3.17.0 or later. On older versions the client identity wasn
 
 Both the model menu and the route address are read when Claude Code starts: after first enabling takeover you must open a new terminal session; switching between providers is a hot switch, but the display names in the menu only refresh in a new session.
 
-**Claude Code reports "Codex OAuth authentication failed", or the card shows "Session expired" (Method 2)**
+**Claude Code reports "Codex OAuth authentication failed", or the card shows "Sign-in expired" (Method 2)**
 
-The login credentials have expired. Go back to the provider form or `Accounts` in the left sidebar and run through `Sign in with ChatGPT` again; no command-line steps are needed.
+The login credentials have expired. Open "Accounts" in the left sidebar and choose "Re-login" from that account's ⋯ menu; no command-line steps are needed.
 
 **The conversation auto-compacts partway through**
 
@@ -129,7 +129,7 @@ Leaving it off is fine. Turn it on only if you're especially latency-sensitive a
 
 Method 2 uses ChatGPT subscription quota outside the official Codex client, and this isn't a gray-area hack: Thibault Sottiaux (@thsottiaux), the OpenAI Codex lead, has publicly demonstrated and encouraged pointing Claude Code (the "orange crab", as he jokingly calls it) at GPT-5.6 Sol — using exactly a "local proxy + model alias" approach, the same category as Method 2 here. As the lead of the Codex product line, his active encouragement to use their own model inside a competitor's client shows that running GPT-family models in Claude Code on a subscription is a use the vendor welcomes and encourages people to try.
 
-Two practical reminders are still worth noting: first, this traffic is counted against the same subscription quota as the official Codex client, so heavy use hits the cap sooner; second, CC Switch's authentication center keeps a compliance notice out of caution ("Use your other subscriptions in Claude Code — please be mindful of compliance risks."), and whether this fits the terms that apply to your account is for you to check. When using a third-party gateway in Method 1, separately read the target gateway's terms on billing, compliance, and data retention.
+Two practical reminders are still worth noting: first, this traffic is counted against the same subscription quota as the official Codex client, so heavy use hits the cap sooner; second, whether this fits the terms that apply to your account is for you to check. When using a third-party gateway in Method 1, separately read the target gateway's terms on billing, compliance, and data retention.
 
 ## References
 

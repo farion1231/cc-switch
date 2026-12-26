@@ -733,13 +733,51 @@ const CODEX_OPENAI_ONLY_ENCRYPTED_CONTENT_ITEM_TYPES: &[&str] = &[
     "image_generation_call",
 ];
 
+/// Codex 会话中途切换推理档位时，只在 `input` 末尾追加一条 `configuration_update`，顶层
+/// `reasoning.effort` 仍是会话起始档位（#11005）。返回最后一条带非空档位的更新；没有就是
+/// `None`，以顶层为准。
+pub(crate) fn codex_configuration_update_effort(body: &JsonValue) -> Option<&str> {
+    body.get("input")?
+        .as_array()?
+        .iter()
+        .rev()
+        .filter(|item| item.get("type").and_then(JsonValue::as_str) == Some("configuration_update"))
+        .filter_map(|item| item.pointer("/reasoning/effort")?.as_str())
+        .find(|effort| !effort.trim().is_empty())
+}
+
+/// 把 [`codex_configuration_update_effort`] 写进顶层 `reasoning.effort`，给不认更新条目的
+/// 上游和只读顶层的格式转换用；`reasoning` 的其余字段不动。没有更新条目时请求不变。返回
+/// 是否改了请求。
+pub(crate) fn sync_codex_configuration_update_effort(body: &mut JsonValue) -> bool {
+    let Some(effort) = codex_configuration_update_effort(body).map(str::to_owned) else {
+        return false;
+    };
+    if body
+        .pointer("/reasoning/effort")
+        .and_then(JsonValue::as_str)
+        == Some(effort.as_str())
+    {
+        return false;
+    }
+    match body.get_mut("reasoning").and_then(JsonValue::as_object_mut) {
+        Some(reasoning) => {
+            reasoning.insert("effort".to_string(), JsonValue::String(effort));
+        }
+        None => body["reasoning"] = serde_json::json!({ "effort": effort }),
+    }
+    true
+}
+
 /// 去掉 Codex 只在 provider 是内置 openai 时才发的请求内容，让第三方上游收到的请求和
 /// Codex 自己对非 OpenAI provider 发的一样。照 codex-rs `core/src/client.rs`
 /// `build_responses_request` 里 `is_openai()`（`name == "OpenAI"`）的分支：
 ///
 /// - `include` 里的 `output.encrypted_content`（`output_token_replay` 只对 OpenAI 开）；
 /// - `stream_options.reasoning_summary_delivery`（同上，`stream_options` 只有这一个字段）；
-/// - `input` 里的 `configuration_update` 条目（推理档位更新只对 OpenAI 开，否则整条滤掉）；
+/// - `input` 里的 `configuration_update` 条目（推理档位更新只对 OpenAI 开，否则整条滤掉；
+///   删之前会先把最后一条有效 `reasoning.effort` 同步到顶层 `reasoning.effort`，避免中途切换
+///   档位丢失，#11005）；
 /// - 每个条目的 `internal_chat_message_metadata_passthrough`；
 /// - 推理、压缩以外条目的 `encrypted_content`，以及 `function_call` 的 `encrypted_function_args`。
 ///
@@ -752,6 +790,8 @@ const CODEX_OPENAI_ONLY_ENCRYPTED_CONTENT_ITEM_TYPES: &[&str] = &[
 /// 改了请求。
 pub fn strip_codex_openai_only_request_fields(body: &mut JsonValue) -> bool {
     let mut changed = strip_codex_private_include_markers(body);
+    // 须在下面删掉更新条目之前。
+    changed |= sync_codex_configuration_update_effort(body);
     let Some(obj) = body.as_object_mut() else {
         return changed;
     };

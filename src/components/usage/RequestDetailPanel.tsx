@@ -15,6 +15,7 @@ import { useRequestDetail } from "@/lib/query/usage";
 import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import {
+  isAgyUsagePending,
   isUnpricedUsage,
   pricingTiers,
   providerMultiplier,
@@ -130,7 +131,7 @@ function useDetailSections(request: RequestLog) {
   const unpriced = isUnpricedUsage(request);
   const multiplier = parseFiniteNumber(request.costMultiplier);
   const tiers = pricingTiers(request);
-  const providerRate = providerMultiplier(multiplier, tiers.fast);
+  const providerRate = providerMultiplier(multiplier, tiers.speed?.rate);
   const isProxy = !request.dataSource || request.dataSource === "proxy";
   const tps = formatOutputTokensPerSecond(request);
   const estimatedTps = formatEstimatedTokensPerSecond(request);
@@ -156,10 +157,10 @@ function useDetailSections(request: RequestLog) {
     {
       key: "model",
       label: t("usage.model"),
-      value: tiers.fast ? (
+      value: tiers.speed ? (
         <span className="inline-flex items-center gap-1">
           {request.model}
-          <PricingMark kind="fast" />
+          <PricingMark kind={tiers.speed.kind} />
         </span>
       ) : (
         request.model
@@ -282,14 +283,18 @@ function useDetailSections(request: RequestLog) {
       title: t("usage.peakPriceHint"),
     });
   }
-  if (tiers.fast) {
-    cost.push({ key: "fast", label: t("usage.fastMode"), value: "×2" });
+  if (tiers.speed) {
+    cost.push({
+      key: "speed",
+      label: t(`usage.${tiers.speed.kind}Mode`),
+      value: `×${tiers.speed.rate}`,
+    });
   }
   if (providerRate != null && providerRate !== 1) {
     cost.push({
       key: "multiplier",
       label: t("usage.costMultiplier"),
-      value: `×${tiers.fast ? providerRate : request.costMultiplier}`,
+      value: `×${tiers.speed ? providerRate : request.costMultiplier}`,
     });
   }
   cost.push({
@@ -402,6 +407,17 @@ function useDetailSections(request: RequestLog) {
     }
   }
 
+  if (isAgyUsagePending(request)) {
+    const unknown = (label: string) => [
+      { key: "unknown", label, value: t("common.unknown"), muted: true },
+    ];
+    return {
+      basic,
+      performance,
+      tokens: unknown(t("usage.detail.total")),
+      cost: unknown(t("usage.detail.total")),
+    };
+  }
   return { basic, tokens, cost, performance };
 }
 

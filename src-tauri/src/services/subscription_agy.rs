@@ -22,7 +22,7 @@ use super::agy_account::{
     },
     keychain, refresh_token_of,
 };
-use super::subscription::{CredentialStatus, QuotaTier, SubscriptionQuota};
+use super::subscription::{CredentialStatus, QuotaTier, SubscriptionQuota, AGY_CLI_MISSING};
 use crate::error::AppError;
 
 const TOOL: &str = "agy";
@@ -601,6 +601,15 @@ pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, St
     get_agy_subscription_quota_with_login(false).await
 }
 
+fn cli_missing_quota() -> SubscriptionQuota {
+    SubscriptionQuota {
+        credential_message: Some(AGY_CLI_MISSING.to_string()),
+        // 通用用量查询没有 `error` 时会把 `credential_message` 当错误文字显示，别漏出标记
+        error: Some("未找到 Antigravity CLI (Antigravity CLI was not found)".to_string()),
+        ..SubscriptionQuota::not_found(TOOL)
+    }
+}
+
 /// Recheck gateway mode after waiting for the live-query lock.
 pub(crate) async fn get_agy_subscription_quota_with_login(
     known_login: bool,
@@ -615,7 +624,7 @@ pub(crate) async fn get_agy_subscription_quota_with_login(
         .map_err(|e| e.to_string())??
     else {
         log::debug!("[AgyQuota] 未找到 agy 可执行文件，跳过额度查询");
-        return Ok(SubscriptionQuota::not_found(TOOL));
+        return Ok(cli_missing_quota());
     };
     let adc_auth =
         std::env::var("AGY_ADC_AUTH").is_ok_and(|value| value.eq_ignore_ascii_case("true"));
@@ -1092,6 +1101,16 @@ wait
             .expect("CreationFlags wrapper must be present");
         assert_eq!(flags.0 .0, 0x0800_0000);
         assert!(wrapped.has_wrap::<process_wrap::tokio::JobObject>());
+    }
+
+    /// 前端按这两个值提示去装 CLI（`AGY_CLI_MISSING`），改了要同步。
+    #[test]
+    fn cli_missing_quota_is_not_found_with_marker() {
+        let json = serde_json::to_value(cli_missing_quota()).unwrap();
+        assert_eq!(json["credentialStatus"], "not_found");
+        assert_eq!(json["credentialMessage"], "agy_cli_missing");
+        assert_eq!(json["success"], false);
+        assert!(json["error"].as_str().is_some_and(|e| !e.is_empty()));
     }
 
     #[test]

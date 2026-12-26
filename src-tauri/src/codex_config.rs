@@ -1634,6 +1634,14 @@ fn codex_catalog_model_entry(
             entry_obj.insert("supports_parallel_tool_calls".to_string(), json!(parallel));
         }
     }
+    if profile == CodexCatalogToolProfile::GeminiNative {
+        // Gemini Native runs through cc-switch's proxy, which translates Codex's
+        // `tool_search` / `tool_search_call` / `tool_search_output` items into
+        // standard function declarations. Keep Anthropic at `false` because
+        // mutating top-level `tools` mid-conversation violates Anthropic's
+        // preserved-thinking prefix checks (#10951).
+        entry_obj.insert("supports_search_tool".to_string(), json!(true));
+    }
     if profile == CodexCatalogToolProfile::Copilot {
         entry_obj.insert(
             "supports_parallel_tool_calls".to_string(),

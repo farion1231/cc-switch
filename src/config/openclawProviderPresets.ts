@@ -164,7 +164,8 @@ const kimiForCodingModels = (): NonNullable<
   {
     id: "kimi-for-coding",
     name: "Kimi For Coding",
-    contextWindow: 131072,
+    // K2.8 Preview，官方文档各档会员都是 1M（2026-12-25 核对）
+    contextWindow: 1048576,
     cost: { input: 0.95, output: 4, cacheRead: 0.19 },
   },
 ];
@@ -1216,8 +1217,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
         "grooroute/claude-sonnet-5-5": { alias: "Sonnet" },
       },
     },
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {
@@ -2578,7 +2577,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       ],
     },
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
     templateValues: {
       apiKey: {
@@ -2998,6 +2996,38 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "apione",
     icon: "apione",
+  },
+  {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    settingsConfig: {
+      baseUrl: "https://deeprouter.top",
+      apiKey: "",
+      api: "anthropic-messages",
+      models: grooRouteProModels(),
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "deeprouter/claude-opus-5-5",
+        fallbacks: ["deeprouter/claude-sonnet-5-5"],
+      },
+      modelCatalog: {
+        "deeprouter/claude-opus-5-5": { alias: "Opus" },
+        "deeprouter/claude-sonnet-5-5": { alias: "Sonnet" },
+      },
+    },
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
   },
   {
     name: "FastAIToken",
