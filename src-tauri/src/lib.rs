@@ -52,6 +52,7 @@ mod mcode_config;
 mod mcp;
 pub mod mode;
 mod model_capabilities;
+mod muse_config;
 mod omp_config;
 mod openclaw_config;
 mod opencode_config;

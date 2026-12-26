@@ -30,6 +30,8 @@ pub fn ensure_test_home() -> &'static Path {
         std::env::set_var("LOCALAPPDATA", base.join("AppData").join("Local"));
         // Pi 配置目录优先认 PI_CODING_AGENT_DIR：开发者 shell 里设了它，Pi 相关测试会写进真实目录
         std::env::remove_var("PI_CODING_AGENT_DIR");
+        // Muse Code 的配置目录优先认 XDG_CONFIG_HOME（CI 的 runner 会设）
+        std::env::remove_var("XDG_CONFIG_HOME");
         base
     })
     .as_path()

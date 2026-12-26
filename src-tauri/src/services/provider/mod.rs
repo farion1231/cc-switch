@@ -23,6 +23,7 @@ pub(crate) mod grok_direct;
 mod grok_editor;
 pub(crate) mod icon;
 mod live;
+mod muse;
 pub(crate) mod official_account_cards;
 mod omp;
 #[cfg(test)]
@@ -6640,6 +6641,12 @@ impl ProviderService {
                         client_config_changed: true,
                     });
                 }
+                AppType::Muse => {
+                    muse::switch(state, &provider)?;
+                    return Ok(ProviderMutationResult {
+                        client_config_changed: true,
+                    });
+                }
                 AppType::ClaudeDesktop => {
                     // 要经路由的卡直连写不进去，路由模式下配置文件归路由那家：只存行。
                     let wrote_live = !crate::mode::current::is_proxy(&app_type)
@@ -8147,6 +8154,12 @@ impl ProviderService {
             return Err(Self::codebuddy_official_not_a_model());
         }
 
+        // Muse Code has one active endpoint in settings.json and no local routing:
+        // write it and move the pointer in one operation.
+        if app_type == AppType::Muse {
+            return muse::switch(state, _provider);
+        }
+
         if app_type == AppType::Dsh {
             let mut provider = _provider.clone();
             Self::set_provider_live_config_managed(&mut provider, true);
@@ -8626,7 +8639,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode | AppType::Qoder => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder | AppType::Muse => Ok(String::new()),
         }
     }
 
@@ -8653,7 +8666,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode | AppType::Qoder => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder | AppType::Muse => Ok(String::new()),
         }
     }
 
@@ -9469,6 +9482,7 @@ impl ProviderService {
             AppType::Qoder => {
                 crate::qoder_models::validate_provider(&provider.id, &provider.settings_config)?
             }
+            AppType::Muse => crate::muse_config::validate_settings(&provider.settings_config)?,
         }
 
         // Validate and clean UsageScript configuration (common for all app types)

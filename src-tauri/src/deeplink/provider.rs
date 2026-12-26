@@ -466,6 +466,11 @@ pub(crate) fn build_provider_from_request(
         }
         AppType::Agy => build_agy_settings(request, api_format)?,
         AppType::Omp => build_omp_settings(request, api_format)?,
+        AppType::Muse => {
+            return Err(AppError::InvalidInput(
+                "Add Muse Code providers from the Muse Code page".into(),
+            ))
+        }
     };
 
     // Build usage script configuration if provided

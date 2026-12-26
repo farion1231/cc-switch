@@ -56,6 +56,7 @@ import type { VisibleApps } from "@/types";
 import { DEFAULT_VISIBLE_APPS, orderAppIds } from "@/config/appConfig";
 import {
   getDesktopAppStatus,
+  getMuseStatus,
   isToolPresent,
   resolveCliInstalledStatus,
   useAppDisplayOrder,
@@ -124,17 +125,20 @@ import {
   type ToolName,
 } from "./useToolManagement";
 
-// WorkBuddy、ZCode 与 Claude Desktop 一样是桌面应用、自己负责更新，这里只管侧栏显示
+// WorkBuddy、ZCode 与 Claude Desktop 一样是桌面应用、自己负责更新，这里只管侧栏显示。
+// Muse Code 是命令行应用，但用 Meta 的启动器安装并自己更新，也只管侧栏显示
 type Row =
   | { kind: "tool"; tool: ToolName }
   | { kind: "desktop" }
   | { kind: "workbuddy" }
-  | { kind: "zcode" };
+  | { kind: "zcode" }
+  | { kind: "muse" };
 
 const ROW_BY_APP = Object.fromEntries([
   ["claude-desktop", { kind: "desktop" }],
   ["workbuddy", { kind: "workbuddy" }],
   ["zcode", { kind: "zcode" }],
+  ["muse", { kind: "muse" }],
   ...TOOL_NAMES.map((tool) => [TOOL_APP_IDS[tool], { kind: "tool", tool }]),
 ]) as Record<AppId, Row>;
 
@@ -156,7 +160,9 @@ const rowKey = (row: Row): AppId =>
       ? "workbuddy"
       : row.kind === "zcode"
         ? "zcode"
-        : TOOL_APP_IDS[row.tool];
+        : row.kind === "muse"
+          ? "muse"
+          : TOOL_APP_IDS[row.tool];
 
 // 只上下拖，且停在本组的列表框里：列表框裁掉超出的部分，拖出去整行会看不见
 const verticalDragModifiers: Modifier[] = [
@@ -353,6 +359,11 @@ export function AppsPage() {
       setDesktopInstalling(false);
     }
   };
+  const { data: museStatus } = useQuery({
+    queryKey: ["config-status", "muse"],
+    queryFn: getMuseStatus,
+    staleTime: 30_000,
+  });
   const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
     queryKey: ["config-status", "zcode"],
     queryFn: () => getDesktopAppStatus("zcode"),
@@ -657,7 +668,24 @@ export function AppsPage() {
     );
 
   const renderRow = (row: Row, section: RowSection["key"]) =>
-    row.kind === "zcode" ? (
+    row.kind === "muse" ? (
+      <AppRow
+        key="muse"
+        app="muse"
+        name={<span className="truncate">{APP_DISPLAY_NAME.muse}</span>}
+        version={
+          <span className="inline-flex items-center gap-1 text-caption text-fg-2">
+            {museStatus?.connected
+              ? t("appsPage.desktopConnected")
+              : notConnectedLabel(section)}
+            <HelpTip title={APP_DISPLAY_NAME.muse} align="end">
+              {t("appsPage.museHelp")}
+            </HelpTip>
+          </span>
+        }
+        visibility={visibilitySwitch("muse")}
+      />
+    ) : row.kind === "zcode" ? (
       <AppRow
         key="zcode"
         app="zcode"

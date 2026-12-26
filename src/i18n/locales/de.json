@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "z. B. /home/<your-username>/.codebuddy",
     "browsePlaceholderZcode": "z. B. /home/<your-username>/.zcode",
     "browsePlaceholderQoder": "z. B. /home/<your-username>/.qoder",
+    "browsePlaceholderMuse": "z. B. /home/<your-username>/.config/muse",
     "browseDirectory": "Verzeichnis auswählen",
     "resetDefault": "Auf Standardverzeichnis zurücksetzen (wirkt nach dem Speichern)",
     "checkForUpdates": "Nach Updates suchen",
@@ -3939,6 +3940,7 @@
     "dshDesktopHelp": "DeepSeek Harness Desktop aktualisiert sich selbst (zusammen mit der enthaltenen dsh-CLI) und kann hier weder installiert noch deinstalliert werden. Es teilt Konfiguration, MCP, Skills und Prompts unter ~/.dsh mit der DeepSeek Harness CLI und nutzt denselben DeepSeek-Harness-Eintrag in der Seitenleiste, den der Schalter in der Zeile „DeepSeek Harness“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
     "opencodeDesktopHelp": "OpenCode Desktop aktualisiert sich selbst (zusammen mit der enthaltenen opencode-cli) und kann hier weder installiert noch deinstalliert werden. Es teilt Konfiguration, MCP, Skills und Prompts unter ~/.config/opencode mit der OpenCode CLI und nutzt denselben OpenCode-Eintrag in der Seitenleiste, den der Schalter in der Zeile „OpenCode“ darüber ein- oder ausblendet. Kopien, die nicht über das Installationsprogramm eingerichtet wurden (z. B. aus einem entpackten Ordner gestartet), können als „Nicht erkannt“ erscheinen; auf die Konfiguration hat das keinen Einfluss.",
     "zcodeHelp": "ZCode ist eine Desktop-App und kann hier nicht installiert oder aktualisiert werden; sie aktualisiert sich selbst. CC Switch verbindet sich über ihre Konfigurationsdatei (~/.zcode/v2/provider_config.json).",
+    "museHelp": "Muse Code wird über Metas Launcher installiert und aktualisiert sich selbst, daher kann es hier nicht installiert oder aktualisiert werden. CC Switch verbindet sich über seine Konfigurationsdatei (~/.config/muse/settings.json).",
     "desktopUnsupported": "Auf diesem System nicht unterstützt",
     "desktopConnected": "Verbunden",
     "desktopNotConnected": "Nicht verbunden",
@@ -5257,5 +5259,18 @@
       "removeHint": "Qoder kann jeweils nur bei einem Konto angemeldet sein. Füge eine andere offizielle Karte hinzu, um zu wechseln",
       "statusLoading": "Konten werden geladen…"
     }
+  },
+  "muse": {
+    "baseUrl": "Endpunkt-URL (optional)",
+    "baseUrlHint": "Leer lassen, um die eigene Anmeldung von Muse Code zu behalten. Wenn ausgefüllt, gehen Anfragen an einen anderen Endpunkt, der die Responses API unterstützt.",
+    "authMode": "Zugangsdaten",
+    "authApiKey": "API-Schlüssel in diesem Anbieter gespeichert",
+    "authApiKeyHint": "Wird als printf-bearer_command in settings.json geschrieben; Muse führt ihn aus, um das Bearer-Token zu erhalten. Jeder, der die Datei lesen kann, sieht den Schlüssel.",
+    "authStored": "Von Muse gespeicherte Zugangsdaten",
+    "authStoredHint": "Muse verwendet die mit `muse auth set` oder `muse login` gespeicherten Zugangsdaten.",
+    "model": "Modell",
+    "modelHint": "Optional. Setzt das Modell in settings.json. Leer lassen, um das Standardmodell von Muse zu behalten.",
+    "settingsJson": "Einträge in settings.json",
+    "settingsJsonHint": "Nur provider, model, model_catalog und endpoint_transport werden geschrieben. Andere Einstellungen in settings.json bleiben unberührt."
   }
 }

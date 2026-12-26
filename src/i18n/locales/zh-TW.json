@@ -1005,6 +1005,7 @@
     "browsePlaceholderCodebuddy": "例如：/home/<您的帳號>/.codebuddy",
     "browsePlaceholderZcode": "例如：/home/<您的帳號>/.zcode",
     "browsePlaceholderQoder": "例如：/home/<您的帳號>/.qoder",
+    "browsePlaceholderMuse": "例如：/home/<您的帳號>/.config/muse",
     "browseDirectory": "瀏覽目錄",
     "resetDefault": "還原預設目錄（需儲存後生效）",
     "checkForUpdates": "檢查更新",
@@ -3939,6 +3940,7 @@
     "dshDesktopHelp": "DeepSeek Harness 桌面應用程式會自行更新（連同其隨附的 dsh 命令列），無法在這裡安裝或解除安裝；它與 DeepSeek Harness CLI 共用 ~/.dsh 下的設定、MCP、Skills 與提示詞，並在側欄共用同一個 DeepSeek Harness 入口，是否顯示由上方 DeepSeek Harness 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
     "opencodeDesktopHelp": "OpenCode 桌面應用程式會自行更新（連同其隨附的 opencode-cli 命令列），無法在這裡安裝或解除安裝；它與 OpenCode CLI 共用 ~/.config/opencode 下的設定、MCP、Skills 與提示詞，並在側欄共用同一個 OpenCode 入口，是否顯示由上方 OpenCode 一列的開關控制。沒有透過安裝程式安裝的版本（例如解壓縮後直接執行）可能顯示「未偵測到」，不影響設定。",
     "zcodeHelp": "ZCode 是桌面應用程式，無法在此安裝或升級，由它自行更新。CC Switch 透過設定檔（~/.zcode/v2/provider_config.json）與它對接。",
+    "museHelp": "Muse Code 由 Meta 的啟動器安裝並自行更新，無法在此安裝或升級。CC Switch 透過設定檔（~/.config/muse/settings.json）與它對接。",
     "desktopUnsupported": "目前系統不支援",
     "desktopConnected": "已接入",
     "desktopNotConnected": "未接入",
@@ -5257,5 +5259,18 @@
       "removeHint": "Qoder 同時只能登入一個帳號，新增另一張官方卡即可切換",
       "statusLoading": "正在讀取帳號…"
     }
+  },
+  "muse": {
+    "baseUrl": "端點位址（選填）",
+    "baseUrlHint": "留空則沿用 Muse Code 自己的登入。填寫後，請求會送往另一個支援 Responses API 的端點。",
+    "authMode": "憑證",
+    "authApiKey": "API Key 儲存在這個供應商中",
+    "authApiKeyHint": "以 printf 形式的 bearer_command 寫入 settings.json，Muse 會執行它取得 Bearer 權杖。能讀取該檔案的人都看得到 Key。",
+    "authStored": "使用 Muse 儲存的憑證",
+    "authStoredHint": "Muse 使用 `muse auth set` 或 `muse login` 儲存的憑證。",
+    "model": "模型",
+    "modelHint": "選填。寫入 settings.json 的 model；留空則保持 Muse 的預設模型。",
+    "settingsJson": "settings.json 成員",
+    "settingsJsonHint": "只會寫入 provider、model、model_catalog 和 endpoint_transport，settings.json 中的其他設定不會變動。"
   }
 }
