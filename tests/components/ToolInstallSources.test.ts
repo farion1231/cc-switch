@@ -39,6 +39,9 @@ describe("global package sources", () => {
       ["yarn", "Yarn"],
       ["vite", "Vite+"],
       ["winget", "WinGet"],
+      ["choco", "Chocolatey"],
+      ["macports", "MacPorts"],
+      ["msi", "MSI"],
     ]) {
       expect(getToolInstallSourceLabel(source)).toBe(label);
     }

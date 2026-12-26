@@ -291,4 +291,86 @@ describe("reset countdown on the card", () => {
     });
     expect(refreshButton).toHaveClass("me-1", "pe-1");
   });
+
+  it("omits pace badge and reserved pace width for exhausted tiers", () => {
+    vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
+    const { container } = render(
+      <QuotaLines
+        lines={[
+          {
+            key: "five_hour",
+            tierName: "five_hour",
+            text: "5 小时已用完",
+            tone: "danger",
+            left: 0,
+            resetsAt: "2026-10-04T12:30:00Z",
+          },
+        ]}
+      />,
+    );
+    expect(container.firstElementChild).toHaveClass(
+      "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
+    );
+    expect(container.firstElementChild).not.toHaveClass(
+      "[--pace-slot:var(--w-quota-pace)]",
+    );
+    expect(container.querySelector("[data-pace-badge]")).toBeNull();
+    expect(screen.getByText("2h30m")).toBeInTheDocument();
+  });
+
+  it("hides exhausted bar markers while keeping fast red overshoot on warning used-mode bars", () => {
+    vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
+    const { container } = render(
+      <QuotaBars
+        rows={[
+          {
+            label: "5 小时",
+            line: {
+              key: "five_hour",
+              tierName: "five_hour",
+              text: "5 小时已用完",
+              value: "已用完",
+              tone: "danger",
+              left: 0,
+              bar: 0,
+              display: "left",
+              resetsAt: "2026-10-04T12:30:00Z",
+            },
+          },
+          {
+            label: "每周",
+            line: {
+              key: "seven_day",
+              tierName: "seven_day",
+              text: "每周已用 90%",
+              value: "已用 90%",
+              tone: "warning",
+              left: 10,
+              bar: 90,
+              display: "used",
+              resetsAt: "2026-10-10T00:00:00Z",
+            },
+          },
+        ]}
+      />,
+    );
+
+    const meters = container.querySelectorAll<HTMLElement>('[role="meter"]');
+    expect(meters).toHaveLength(2);
+    // 已用完档不画闸刀也不铺缺口底纹
+    expect(meters[0].querySelector("[data-pace-marker]")).toBeNull();
+    expect(
+      meters[0].querySelector<HTMLElement>(".rounded-full")?.style
+        .backgroundImage,
+    ).toBe("");
+    // warning + used + fast 仍画红色闸刀与红色超速段
+    expect(meters[1].querySelector("[data-pace-marker]")).toHaveAttribute(
+      "data-pace-marker",
+      "fast",
+    );
+    expect(
+      meters[1].querySelector<HTMLElement>(".rounded-full > span")?.style
+        .backgroundImage,
+    ).toContain("var(--quota-pace-fast)");
+  });
 });

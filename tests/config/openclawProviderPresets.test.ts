@@ -67,11 +67,27 @@ describe("千问AI平台 Token Plan preset", () => {
     expect(preset!.templateValues?.baseUrl?.defaultValue).toBe(url);
     expect(preset!.templateValues?.baseUrl?.placeholder).toBe(url);
     for (const model of preset!.settingsConfig.models ?? []) {
-      expect(model.compat?.supportedReasoningEfforts).toEqual([
-        "low",
-        "medium",
-        "xhigh",
-      ]);
+      // qwen4-max 的中间档是 high，qwen3.8 系是 medium
+      expect(model.compat?.supportedReasoningEfforts).toEqual(
+        model.id === "qwen4-max"
+          ? ["low", "high", "xhigh"]
+          : ["low", "medium", "xhigh"],
+      );
     }
   });
+});
+
+describe("Kimi For Coding presets", () => {
+  it.each(["Kimi For Coding", "Kimi For Coding Global"])(
+    "declares the 1M window on %s",
+    (name) => {
+      const preset = openclawProviderPresets.find((item) => item.name === name);
+      expect(preset?.settingsConfig.models).toEqual([
+        expect.objectContaining({
+          id: "kimi-for-coding",
+          contextWindow: 1048576,
+        }),
+      ]);
+    },
+  );
 });

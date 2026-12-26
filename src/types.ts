@@ -22,7 +22,7 @@ export interface UnreadableEntry {
 export interface Provider {
   id: string;
   name: string;
-  settingsConfig: Record<string, any>; // 应用配置对象：Claude 为 settings.json；Codex 为 { auth, config }
+  settingsConfig: Record<string, any>; // 应用配置对象：按应用格式存储，如 Claude 为 settings.json、Codex 为 { auth, config } 等
   websiteUrl?: string;
   // 新增：供应商分类（用于差异化提示/能力开关）
   category?: ProviderCategory;
@@ -32,7 +32,7 @@ export interface Provider {
   notes?: string;
   // 新增：是否为商业合作伙伴
   isPartner?: boolean;
-  // 可选：供应商元数据（仅存于 ~/.cc-switch/config.json，不写入 live 配置）
+  // 可选：供应商元数据（仅存于 ~/.cc-switch/cc-switch.db，不写入 live 配置）
   meta?: ProviderMeta;
   // 图标配置
   icon?: string; // 图标名称（如 "openai", "anthropic"）
@@ -101,6 +101,8 @@ export function createUsageScript(
 }
 
 // 单个套餐用量数据
+export type RemainingKind = "keyLimit";
+
 export interface UsageData {
   paceWindow?: PaceWindow;
   planName?: string; // 套餐名称（可选）
@@ -110,6 +112,7 @@ export interface UsageData {
   total?: number; // 总额度（可选）
   used?: number; // 已用额度（可选）
   remaining?: number; // 剩余额度（可选）
+  remainingKind?: RemainingKind; // remaining 的语义来源；缺省表示账户余额
   unit?: string; // 单位（可选）
 }
 
@@ -183,10 +186,12 @@ export interface LocalProxyRequestOverrides {
   body?: Record<string, unknown>;
 }
 
-// 供应商元数据（字段名与后端一致，保持 snake_case）
+// 供应商元数据（多数采用 camelCase，与后端 #[serde(rename = "...")] 对齐；仅历史字段 custom_endpoints、usage_script 保持 snake_case）
 export interface ProviderMeta {
   /** Explicit multiplier for future local-proxy reference costs; absent means 1. */
   billingMultiplier?: string;
+  /** DeepSeek 峰谷计价；不存 = 按地址决定（`PeakPricingField`） */
+  peakPricing?: boolean;
   // 自定义端点：以 URL 为键，值为端点信息
   custom_endpoints?: Record<string, CustomEndpoint>;
   // 是否在切换/同步到 live 时应用通用配置片段
@@ -293,7 +298,12 @@ export type ClaudeReasoningEffortMode = "off" | "passthrough";
 // - "openai_responses": OpenAI Responses API 格式，直接透传
 // - "openai_chat": OpenAI Chat Completions 格式，需要本地路由转换
 // - "anthropic": native Anthropic Messages format, needs local routing to convert to Responses
-export type CodexApiFormat = "openai_responses" | "openai_chat" | "anthropic";
+// - "gemini_native": Gemini Native generateContent format, needs local routing to convert to Responses
+export type CodexApiFormat =
+  | "openai_responses"
+  | "openai_chat"
+  | "anthropic"
+  | "gemini_native";
 
 export type CodexCopilotApiFormat = "auto" | "openai_responses" | "openai_chat";
 
@@ -450,7 +460,7 @@ export interface Settings {
   silentStartup?: boolean;
   // 是否启用主页面本地代理功能（默认关闭）
   enableLocalProxy?: boolean;
-  // 是否在主页面显示 Stack 模式开关（默认关闭）。和 enableLocalProxy 二选一，只影响 Claude Code、Codex
+  // 旧版字段：是否在主页面显示 Stack 模式开关（默认关闭）。和 enableLocalProxy 二选一，适用于支持 Stack 的应用（claude、claude-desktop、codex、agy）；现已由 SwitchModePanel 内的应用级模式页签取代
   enableStackMode?: boolean;
   // User has confirmed the local proxy first-run notice
   proxyConfirmed?: boolean;
@@ -522,6 +532,8 @@ export interface Settings {
   workbuddyEdition?: "global" | "cn";
   // 按档的额度百分比写剩余还是已用（默认剩余；余额、Credits 不受影响）
   quotaDisplay?: "left" | "used";
+  // 额度消耗节奏显示范围（默认全部显示；可仅在托盘或主界面显示，或关闭，#10674）
+  quotaPaceDisplay?: "all" | "tray" | "main" | "off";
   // 官方账号额度只在手动刷新时查询（授权中心开关，#8990；默认自动查询）
   officialQuotaManualOnly?: boolean;
 
@@ -710,6 +722,7 @@ export type EventKind =
   | "error"
   | "sub_agent"
   | "goal"
+  | "cold_storage"
   | "other";
 
 /** 大内容的「按需取」引用：前端不解析，原样回传给后端 */

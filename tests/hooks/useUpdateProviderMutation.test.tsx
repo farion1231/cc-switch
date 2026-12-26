@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { http, HttpResponse } from "msw";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUpdateProviderMutation } from "@/lib/query/mutations";
 import { usageKeys } from "@/lib/query/usage";
 import type { Provider } from "@/types";
+import { server } from "../msw/server";
 
 const apiMocks = vi.hoisted(() => ({
   update: vi.fn(),
@@ -68,7 +71,8 @@ function createProvider(overrides: Partial<Provider> = {}): Provider {
 }
 
 beforeEach(() => {
-  apiMocks.update.mockReset().mockResolvedValue(true);
+  vi.clearAllMocks();
+  apiMocks.update.mockReset().mockResolvedValue({ clientConfigChanged: false });
 });
 
 describe("useUpdateProviderMutation", () => {
@@ -192,5 +196,61 @@ describe("useUpdateProviderMutation", () => {
     expect(invalidateSpy).not.toHaveBeenCalledWith({
       queryKey: ["managed-auth-status", "xai_oauth"],
     });
+  });
+
+  it("attaches desktop restart action only when the config of an app with a desktop client changed", async () => {
+    server.use(
+      http.post("http://tauri.local/get_desktop_app_status", () =>
+        HttpResponse.json({
+          supported: true,
+          installed: true,
+          running: false,
+          displayName: "Codex",
+        }),
+      ),
+    );
+
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useUpdateProviderMutation("codex"), {
+      wrapper,
+    });
+
+    await act(async () => {
+      await result.current.mutateAsync({ provider: createProvider() });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(toast.success).toHaveBeenCalledTimes(1);
+
+    vi.mocked(toast.success).mockClear();
+    apiMocks.update.mockResolvedValueOnce({ clientConfigChanged: true });
+
+    await act(async () => {
+      await result.current.mutateAsync({ provider: createProvider() });
+    });
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(2));
+    expect(toast.success).toHaveBeenNthCalledWith(
+      2,
+      "供应商更新成功",
+      expect.objectContaining({
+        description: "mode.toast.restartHint",
+        action: expect.objectContaining({
+          label: "appPage.desktopApp.restartApp",
+        }),
+      }),
+    );
+
+    vi.mocked(toast.success).mockClear();
+    apiMocks.update.mockResolvedValueOnce({ clientConfigChanged: true });
+    const { result: geminiResult } = renderHook(
+      () => useUpdateProviderMutation("gemini"),
+      { wrapper },
+    );
+
+    await act(async () => {
+      await geminiResult.current.mutateAsync({ provider: createProvider() });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(toast.success).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,11 +1,15 @@
-//! agy 官方登录在系统钥匙串里的那一条：service `gemini`、account `antigravity`。
+//! agy 官方登录在系统钥匙串里的条目：
+//! - 传统槽位：service `gemini`、account `antigravity`（Windows 目标名 `gemini:antigravity`）
+//! - Unified Google Session 槽位：service `gemini`、account `antigravity-unified`
+//!   （Windows 目标名 `gemini:antigravity-unified`）
 //!
-//! agy 用 zalando/go-keyring 读写它；macOS 上 go-keyring 自己就是调 `/usr/bin/security`，
+//! agy 用 zalando/go-keyring 读写它们；macOS 上 go-keyring 自己就是调 `/usr/bin/security`，
 //! 条目的访问控制里信任的也是这个程序，所以这里同样经它读写，不会弹授权框（10-21 真机实测）。
 //! macOS 上的值是 `go-keyring-base64:` 加 base64 的 JSON：
 //! `{token{access_token,token_type,refresh_token,expiry,expires_in},auth_method,id_token}`。
-//! Windows 上 go-keyring 存在「凭据管理器」里：普通凭据，目标名 `gemini:antigravity`，
-//! 用户名 `antigravity`，值是裸 JSON 的 UTF-8 字节，最长 2560 字节（系统上限，go-keyring 也这么拦）。
+//! Windows 上 go-keyring 存在「凭据管理器」里：普通凭据，目标名为 `gemini:antigravity` /
+//! `gemini:antigravity-unified`，用户名为对应 account，值是裸 JSON 的 UTF-8 字节，
+//! 最长 2560 字节（系统上限，go-keyring 也这么拦）。
 //! Linux 用 D-Bus Secret Service，条目按 `service` 和 `username` 匹配，值是裸 JSON。
 //! agy 1.5 起自己写入时不再带 `id_token`，改成 `id_token_email`（可能带 `writer_id`，1.5.2 有、1.5.3 已去掉），
 //! 认账号的办法见 `AgyAccountManager::read_live`。旧格式 agy 1.5 照样能读（切过去的号 agy
@@ -14,8 +18,9 @@
 //! 只做切换要用的事：读出整条、整条写入，以及「添加账号」时临时删除条目（取消时写回）。
 //! 不碰 `~/.gemini` 下的 Gemini CLI 文件（`oauth_creds.json` 那些是 Gemini CLI 的登录，agy 1.4.3 切号只看钥匙串）。
 //! 读只认系统钥匙串里的整条凭据（agy CLI 也只认它）：钥匙串为空就是没登录，不读别处。
-//! Desktop standalone language server 使用的 `~/.gemini/jetski-standalone-oauth-token`
-//! 只在已经存在时、切号核验成功后跟着同步，从不当成 agy 的当前登录。
+//! Desktop standalone language server 使用的 `~/.gemini/jetski-standalone-oauth-token`（传统）与
+//! `~/.gemini/jetski-standalone-oauth-token-unified`（Unified Google Session）
+//! 只在对应状态满足且切号核验成功后跟着同步，从不当成 agy 的当前登录。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -134,11 +139,7 @@ impl AgyLogin {
     }
 
     fn has_unified_flag(&self) -> Result<bool, AppError> {
-        match std::fs::symlink_metadata(&self.unified_flag) {
-            Ok(_) => Ok(true),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(AppError::io(&self.unified_flag, error)),
-        }
+        has_unified_flag_path(&self.unified_flag)
     }
 
     fn remove_unified_flag(&self) -> Result<(), AppError> {
@@ -191,6 +192,25 @@ impl AgyLogin {
             slot.read()
         }
     }
+}
+
+fn has_unified_flag_path(flag: &Path) -> Result<bool, AppError> {
+    match std::fs::symlink_metadata(flag) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(AppError::io(flag, error)),
+    }
+}
+
+/// 检查指定 Antigravity 根目录下是否存在 Unified Google Session 标记文件
+/// （`antigravity-unified-session`）。
+pub(crate) fn has_unified_session_flag_in(root: &Path) -> Result<bool, AppError> {
+    has_unified_flag_path(&root.join(UNIFIED_SESSION_FLAG_FILENAME))
+}
+
+/// 本机默认 `~/.gemini` 是否激活了 Antigravity Unified Google Session 槽位。
+pub(crate) fn has_active_unified_session() -> Result<bool, AppError> {
+    has_unified_session_flag_in(&crate::config::get_home_dir().join(".gemini"))
 }
 
 /// 读取本机当前生效的 Antigravity 钥匙串条目（`~/.gemini/antigravity-unified-session`
@@ -324,15 +344,6 @@ pub fn clear_desktop_user_scope_in(dir: &Path) -> Result<(), AppError> {
                 format!("The sign-in was saved to the keychain, but Antigravity Desktop's credential cache could not be cleared. Fix file access and retry switching: {error}"),
             ));
         }
-    }
-    Ok(())
-}
-
-/// 清理本机 Antigravity Desktop 的 `credential-user-scope` 缓存文件。
-#[allow(dead_code)]
-pub fn clear_desktop_user_scope() -> Result<(), AppError> {
-    if let Some(dir) = default_desktop_user_data_dir() {
-        clear_desktop_user_scope_in(&dir)?;
     }
     Ok(())
 }

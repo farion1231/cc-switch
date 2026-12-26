@@ -57,7 +57,10 @@ pub fn codex_stream_usage_event_filter(data: &str) -> bool {
 fn gemini_stream_usage_event_filter(data: &str) -> bool {
     // usageMetadata 只出现在尾 chunk，而回显模型名的 modelVersion 只出现在
     // 首 chunk——两者都要收集，否则流式记录的模型归因会退化为 fallback。
-    data.contains("\"usageMetadata\"") || data.contains("\"modelVersion\"")
+    // `error` 是响应头已经 200 之后，上游在流里报的错。
+    data.contains("\"usageMetadata\"")
+        || data.contains("\"modelVersion\"")
+        || data.contains("\"error\"")
 }
 
 // ============================================================================

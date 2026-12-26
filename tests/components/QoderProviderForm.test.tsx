@@ -82,9 +82,9 @@ function setup(props: Partial<ProviderFormProps> = {}) {
 
 const saveButton = () => screen.getByRole("button", { name: "Save" });
 const nativeEditor = () =>
-  screen.getByLabelText(
-    "providerForm.nativeConfig.title",
-  ) as HTMLTextAreaElement;
+  screen.getByRole("textbox", {
+    name: "providerForm.nativeConfig.title",
+  }) as HTMLTextAreaElement;
 const modelIds = () =>
   screen
     .getAllByLabelText("opencode.modelId")
@@ -93,20 +93,23 @@ const modelIds = () =>
 /** A complete custom provider, so only the field under test decides validity. */
 async function fillCustomProvider(key: string) {
   const user = userEvent.setup();
-  fireEvent.change(screen.getByLabelText("opencode.providerKey"), {
-    target: { value: key },
-  });
-  fireEvent.change(screen.getByLabelText("provider.name"), {
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "opencode.providerKey" }),
+    {
+      target: { value: key },
+    },
+  );
+  fireEvent.change(screen.getByRole("textbox", { name: "provider.name" }), {
     target: { value: "My API" },
   });
-  fireEvent.change(screen.getByLabelText("opencode.baseUrl"), {
+  fireEvent.change(screen.getByRole("textbox", { name: "opencode.baseUrl" }), {
     target: { value: "https://example.test/v1" },
   });
   fireEvent.change(screen.getByLabelText("API Key"), {
     target: { value: "example-key" },
   });
   await user.click(screen.getByRole("button", { name: "opencode.addModel" }));
-  fireEvent.change(screen.getByLabelText("opencode.modelId"), {
+  fireEvent.change(screen.getByRole("textbox", { name: "opencode.modelId" }), {
     target: { value: "vendor/model-a" },
   });
   return user;
@@ -263,9 +266,12 @@ describe("QoderProviderForm", () => {
     const { onSubmit } = setup();
     const user = await fillCustomProvider("my-api");
     await user.click(screen.getByRole("button", { name: "opencode.addModel" }));
-    fireEvent.change(screen.getAllByLabelText("opencode.modelId")[1], {
-      target: { value: "vendor/model-a" },
-    });
+    fireEvent.change(
+      screen.getAllByRole("textbox", { name: "opencode.modelId" })[1],
+      {
+        target: { value: "vendor/model-a" },
+      },
+    );
     await expectSaveBlocked(
       saveButton(),
       onSubmit,
@@ -276,10 +282,11 @@ describe("QoderProviderForm", () => {
       screen.getAllByRole("button", { name: "common.delete" })[1],
     );
     // 输入框填不出负数，配置编辑框可以：折叠着也会展开并跳过去
-    const valid = nativeEditor().value;
+    const editor = nativeEditor();
+    const valid = editor.value;
     const broken = JSON.parse(valid);
     broken.models[0].contextWindow = -1;
-    fireEvent.change(nativeEditor(), {
+    fireEvent.change(editor, {
       target: { value: JSON.stringify(broken) },
     });
     await expectSaveBlocked(
@@ -288,29 +295,24 @@ describe("QoderProviderForm", () => {
       "qoder-contextWindow-0",
       "provider.form.agy.limitInvalid",
     );
-    fireEvent.change(nativeEditor(), { target: { value: valid } });
+    fireEvent.change(editor, { target: { value: valid } });
     await user.click(
       screen.getByRole("button", { name: "opencode.toggleModelDetails" }),
     );
     await user.click(
       screen.getByRole("button", { name: "opencode.toggleModelDetails" }),
     );
+    const contextWindow = screen.getByRole("textbox", {
+      name: "providerForm.tokenLimits.contextWindow",
+    });
     // 0 进不了输入框：框里留空（＝不填），保存不受影响
-    fireEvent.change(
-      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
-      {
-        target: { value: "0" },
-      },
-    );
-    expect(
-      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
-    ).toHaveValue("");
-    fireEvent.change(
-      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
-      {
-        target: { value: "128000" },
-      },
-    );
+    fireEvent.change(contextWindow, {
+      target: { value: "0" },
+    });
+    expect(contextWindow).toHaveValue("");
+    fireEvent.change(contextWindow, {
+      target: { value: "128000" },
+    });
     await user.click(saveButton());
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     expect(
