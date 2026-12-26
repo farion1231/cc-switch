@@ -136,6 +136,29 @@ export const codebuddyProviderPresets: CodebuddyProviderPreset[] = [
     },
   },
   {
+    // https://deeprouter.top. gpt-6.3-astra rather than gpt-6.2-sol: the model id
+    // is the entry's key and ModelGo already uses the latter.
+    name: "DeepRouter",
+    providerKey: "gpt-6.3-astra",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
+    settingsConfig: {
+      name: "GPT-6.3 Astra",
+      vendor: "DeepRouter",
+      url: "https://deeprouter.top/v1/chat/completions",
+      apiKey: "",
+      maxInputTokens: 272000,
+      maxOutputTokens: 128000,
+      supportsToolCall: true,
+      supportsImages: true,
+      supportsReasoning: true,
+    },
+  },
+  {
     // https://openkodo.ai/docs/api
     name: "OpenKodo",
     providerKey: "deepseek-v4.1-flash-1214",

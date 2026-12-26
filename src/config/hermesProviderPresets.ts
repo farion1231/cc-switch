@@ -1575,6 +1575,25 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     icon: "apione",
   },
   {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    settingsConfig: {
+      name: "deeprouter",
+      base_url: "https://deeprouter.top",
+      api_key: "",
+      api_mode: "anthropic_messages",
+      models: grooRouteProModels(),
+    },
+    category: "aggregator",
+    suggestedDefaults: {
+      model: { default: "claude-opus-5-5", provider: "deeprouter" },
+    },
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
+  },
+  {
     name: "FastAIToken",
     websiteUrl: "https://www.fastaitoken.com",
     apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",

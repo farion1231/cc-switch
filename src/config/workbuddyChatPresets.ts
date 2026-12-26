@@ -106,6 +106,7 @@ const GPT_RELAYS: [name: string, baseUrl: string, modelId?: string][] = [
   ["ClaudeCN", "https://claudecn.top/v1"],
   ["CrazyRouter", "https://cn.crazyrouter.com/v1"],
   ["Cubence", "https://api.cubence.com/v1"],
+  ["DeepRouter", "https://deeprouter.top/v1"],
   ["DMXAPI", "https://www.dmxapi.cn/v1"],
   ["E-FlowCode", "https://e-flowcode.cc/v1"],
   ["GrooRoute Pro", "https://grooroute.pro/v1"],

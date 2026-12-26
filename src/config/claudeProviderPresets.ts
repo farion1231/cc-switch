@@ -1211,6 +1211,29 @@ export const providerPresets: ProviderPreset[] = [
     icon: "apione",
   },
   {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    // new-api 网关，Key 绑定分组；地址见官网接入示例，Claude 各分组用官方模型名，透传
+    // （deeprouter.top/api/pricing，2026-12-25），未用真 Key 验证
+    settingsConfig: {
+      env: {
+        ANTHROPIC_BASE_URL: "https://deeprouter.top",
+        ANTHROPIC_AUTH_TOKEN: "",
+      },
+    },
+    endpointCandidates: [
+      "https://deeprouter.top",
+      "https://www.deeprouter.top",
+      "https://us.deeprouter.top",
+      "https://www.henapi.top",
+    ],
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
+  },
+  {
     name: "FastAIToken",
     websiteUrl: "https://www.fastaitoken.com",
     apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",

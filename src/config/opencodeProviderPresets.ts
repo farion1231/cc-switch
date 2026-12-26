@@ -2418,6 +2418,32 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     icon: "apione",
   },
   {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    settingsConfig: {
+      npm: "@ai-sdk/anthropic",
+      name: "DeepRouter",
+      options: {
+        baseURL: "https://deeprouter.top/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: grooRouteProModels(),
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
+  },
+  {
     name: "FastAIToken",
     websiteUrl: "https://www.fastaitoken.com",
     apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",

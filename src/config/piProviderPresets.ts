@@ -1382,6 +1382,23 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
     icon: "apione",
   },
   {
+    name: "DeepRouter",
+    providerKey: "cc-switch-deeprouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    settingsConfig: {
+      name: "DeepRouter",
+      baseUrl: "https://deeprouter.top",
+      api: "anthropic-messages",
+      apiKey: "",
+      models: grooRouteProModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
+  },
+  {
     name: "FastAIToken",
     providerKey: "cc-switch-fastaitoken",
     websiteUrl: "https://www.fastaitoken.com",

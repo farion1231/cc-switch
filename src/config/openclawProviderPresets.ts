@@ -2999,6 +2999,38 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     icon: "apione",
   },
   {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    settingsConfig: {
+      baseUrl: "https://deeprouter.top",
+      apiKey: "",
+      api: "anthropic-messages",
+      models: grooRouteProModels(),
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    suggestedDefaults: {
+      model: {
+        primary: "deeprouter/claude-opus-5-5",
+        fallbacks: ["deeprouter/claude-sonnet-5-5"],
+      },
+      modelCatalog: {
+        "deeprouter/claude-opus-5-5": { alias: "Opus" },
+        "deeprouter/claude-sonnet-5-5": { alias: "Sonnet" },
+      },
+    },
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
+  },
+  {
     name: "FastAIToken",
     websiteUrl: "https://www.fastaitoken.com",
     apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",

@@ -946,6 +946,34 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     icon: "apione",
   },
   {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    // 三个 Gemini 4 型号 default 和 Gemini 分组都有，且带 gemini 端点类型
+    // （deeprouter.top/api/pricing，2026-12-25）
+    settingsConfig: {
+      env: {
+        GOOGLE_GEMINI_BASE_URL: "https://deeprouter.top",
+        GEMINI_API_KEY: "",
+        GEMINI_MODEL: "gemini-4-hydrogen",
+      },
+    },
+    baseURL: "https://deeprouter.top",
+    model: "gemini-4-hydrogen",
+    agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
+    description: "DeepRouter",
+    category: "aggregator",
+    endpointCandidates: [
+      "https://deeprouter.top",
+      "https://www.deeprouter.top",
+      "https://us.deeprouter.top",
+      "https://www.henapi.top",
+    ],
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
+  },
+  {
     name: "FastAIToken",
     websiteUrl: "https://www.fastaitoken.com",
     apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",

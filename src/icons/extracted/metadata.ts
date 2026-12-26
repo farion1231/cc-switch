@@ -997,6 +997,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     category: "ai-provider",
     keywords: ["streamlake", "vanchin", "wanqing", "万擎", "快手", "kwai"],
   },
+  deeprouter: {
+    name: "deeprouter",
+    displayName: "DeepRouter",
+    category: "ai-provider",
+    keywords: ["deeprouter", "deep router", "aggregator"],
+    shape: "tile",
+  },
   fastaitoken: {
     name: "fastaitoken",
     displayName: "FastAIToken",

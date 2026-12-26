@@ -335,6 +335,44 @@ export const zcodeProviderPresets: ZCodeProviderPreset[] = [
     },
   },
   {
+    // https://deeprouter.top (Chat Completions, base URL ends in /v1). Every GPT
+    // group serves both models (deeprouter.top/api/pricing, 2026-12-25).
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    settingsConfig: {
+      name: "DeepRouter",
+      kind: "openai-compatible",
+      enabled: true,
+      source: "custom",
+      options: {
+        baseURL: "https://deeprouter.top/v1",
+        apiKey: "",
+      },
+      models: {
+        "gpt-6.3-astra": {
+          name: "GPT-6.3 Astra",
+          limit: { context: 272000, output: 128000 },
+        },
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
+          limit: { context: 272000, output: 128000 },
+        },
+      },
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
     // https://openkodo.ai/docs/api (Chat Completions, base URL ends in /v1).
     // Only models every plan includes; limits from api.openkodo.ai/api/public/models.
     name: "OpenKodo",
