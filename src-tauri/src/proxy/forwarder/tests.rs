@@ -971,6 +971,39 @@ async fn streaming_first_chunk_error_is_retryable_before_success_record() {
     assert!(matches!(err, ProxyError::ForwardFailed(_)));
 }
 
+#[tokio::test(start_paused = true)]
+async fn responses_stream_start_deadline_is_absolute_across_lifecycle_events() {
+    let forwarder = test_forwarder(Duration::from_secs(1), Duration::from_secs(1));
+    let response = ProxyResponse::streamed(
+        StatusCode::OK,
+        HeaderMap::new(),
+        async_stream::stream! {
+            for _ in 0..5 {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                yield Ok::<Bytes, std::io::Error>(Bytes::from_static(
+                    b"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n",
+                ));
+            }
+        },
+    );
+
+    let started = tokio::time::Instant::now();
+    let error = match forwarder.validate_responses_stream_start(response).await {
+        Ok(_) => panic!("lifecycle events must not keep resetting the priming deadline"),
+        Err(error) => error,
+    };
+
+    assert!(
+        matches!(error, ProxyError::Timeout(_)),
+        "expected priming timeout, got {error:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(1100),
+        "priming deadline should expire once after one second, elapsed {:?}",
+        started.elapsed()
+    );
+}
+
 #[test]
 fn codex_oauth_session_headers_match_codex_cache_identity() {
     let headers = build_codex_oauth_session_headers("session-123");
