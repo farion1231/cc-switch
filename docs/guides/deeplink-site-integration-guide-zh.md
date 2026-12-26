@@ -135,6 +135,27 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 
 `configUrl`（远程配置）还没实现，带了这个参数的链接会被直接拒绝。
 
+### 模型能力：config.models
+
+好几个客户端把没写能力的模型当成只收文字、不思考（Kimi Code 只给带 `image_in` 的模型发图片；OpenCode 对没写 `modalities.input: image` 的模型会把图片替换掉；OpenClaw / Pi 的 `input` 默认只有 text）。Kimi Code 还要真实窗口：它按「窗口 − 自估提示长度」限制 `max_tokens`，用默认的 128K 接 1M 窗口的模型，长对话里会发出 `max_tokens: 1`。
+
+在 `config.models` 里描述链接的 `model`（按模型 id 做键，或写成 `{ "id": … }` 列表），字段名用应用自己的：
+
+| `app` | 从 `config.models.<model>` 收的字段 |
+|------|------|
+| `kimi` | `max_context_size`；`capabilities`（`image_in`、`video_in`、`thinking`、`always_thinking`；`tool_use` 总会写） |
+| `opencode`、`mcode`、`dsh` | `limit.context` / `limit.output`、含 `image` 的 `modalities.input`、`reasoning: true`、`attachment: true`（OpenCode） |
+| `zcode` | 同 OpenCode；`reasoning: true` 或 `{ "enabled": true }` |
+| `openclaw`、`pi`、`omp` | 含 `image` 的 `input`、`reasoning: true`、`contextWindow`、`maxTokens` |
+| `hermes` | `context_length`、`supports_vision: true` |
+| `workbuddy` | `maxInputTokens`、`maxOutputTokens`、`supportsImages: true`、`supportsReasoning: true` |
+
+```json
+{ "models": { "kimi-k2": { "max_context_size": 262144, "capabilities": ["image_in", "thinking"] } } }
+```
+
+token 数必须是正整数。这些值只往「支持」方向写：`false` 或只有 text 的输入列表什么都不写，链接不会关掉客户端自己能识别的能力。条目里的其他键、别的型号的条目一律忽略。不带 `config.models` 的链接导入结果和以前完全一样。
+
 ### 带上你的图标：iconUrl
 
 CC Switch 内置图标里没有你的品牌时，用 `iconUrl` 给一个图片地址。确认框一打开，CC Switch 就下载这张图并显示在顶部，用户导入后它就是卡片图标，不需要用户再点什么。

@@ -135,6 +135,27 @@ ccswitch://v1/import?resource=provider&app=claude&name=Example%20AI&endpoint=htt
 
 `configUrl`（リモート設定）はまだ実装されておらず、このパラメーターを含むリンクはそのまま拒否されます。
 
+### モデルの機能：config.models
+
+機能が書かれていないモデルを、テキストのみ・推論なしとして扱うクライアントがいくつかあります（Kimi Code は `image_in` のあるモデルにしか画像を送らず、OpenCode は `modalities.input` に image がないモデルでは画像を置き換え、OpenClaw / Pi の `input` は既定で text のみ）。Kimi Code は実際のウィンドウも必要です。`max_tokens` を「ウィンドウ − 自身のプロンプト見積もり」で制限するため、既定の 128K で 1M ウィンドウのモデルを使うと、長い会話で `max_tokens: 1` を送ってしまいます。
+
+リンクの `model` を `config.models`（モデル id をキーにするか、`{ "id": … }` のリスト）に、各アプリ自身の項目名で記述します。
+
+| `app` | `config.models.<model>` から取り込む項目 |
+|------|------|
+| `kimi` | `max_context_size`；`capabilities`（`image_in`、`video_in`、`thinking`、`always_thinking`。`tool_use` は常に書き込み） |
+| `opencode`、`mcode`、`dsh` | `limit.context` / `limit.output`、`image` を含む `modalities.input`、`reasoning: true`、`attachment: true`（OpenCode） |
+| `zcode` | OpenCode と同じ。`reasoning: true` または `{ "enabled": true }` |
+| `openclaw`、`pi`、`omp` | `image` を含む `input`、`reasoning: true`、`contextWindow`、`maxTokens` |
+| `hermes` | `context_length`、`supports_vision: true` |
+| `workbuddy` | `maxInputTokens`、`maxOutputTokens`、`supportsImages: true`、`supportsReasoning: true` |
+
+```json
+{ "models": { "kimi-k2": { "max_context_size": 262144, "capabilities": ["image_in", "thinking"] } } }
+```
+
+トークン数は正の整数にしてください。値は「対応」の方向にだけ書き込まれます。`false` や text だけの入力リストは何も書き込まないため、クライアント自身が判別できる機能をリンクがオフにすることはありません。項目内のその他のキーや、他のモデルの項目は無視されます。`config.models` のないリンクは、従来とまったく同じ内容でインポートされます。
+
 ### 自社アイコンを付ける：iconUrl
 
 CC Switch の内蔵アイコンに自社ブランドがない場合は、`iconUrl` で画像の URL を指定します。確認ダイアログが開いた時点で CC Switch がその画像をダウンロードして上部に表示し、インポート後はそれがカードのアイコンになります。ユーザーが追加で何かを押す必要はありません。

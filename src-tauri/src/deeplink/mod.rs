@@ -11,6 +11,7 @@
 mod codex_link;
 mod grok_link;
 mod icon_fetch;
+mod link_models;
 mod mcp;
 mod parser;
 mod prompt;
