@@ -2641,6 +2641,8 @@ impl RequestForwarder {
         // 强行附带 JSON body 会让某些上游（如 Google Gemini 的 models.list）拒绝请求。
         let body_bytes = if matches!(method, &http::Method::GET | &http::Method::HEAD) {
             Vec::new()
+        } else if let Some(form) = extensions.get::<super::image_route::Multipart>() {
+            form.0.to_vec()
         } else {
             serde_json::to_vec(&filtered_body).map_err(|e| {
                 ProxyError::Internal(format!("Failed to serialize request body: {e}"))
