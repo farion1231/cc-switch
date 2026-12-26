@@ -23,8 +23,8 @@ use super::{
     log_codes::fwd as log_fwd,
     opaque_state_rectifier::{
         carries_encrypted_agent_task, carries_opaque_state, detect_opaque_state_rejection,
-        rectify_claude_responses_replay, rectify_opaque_state, unreadable_agent_task_error,
-        OpaqueStateRejection,
+        has_bridge_reasoning, rectify_claude_responses_replay, rectify_opaque_state,
+        unreadable_agent_task_error, ClaudeReasoningReplayCache, OpaqueStateRejection,
     },
     provider_router::ProviderRouter,
     providers::{
@@ -51,6 +51,9 @@ use crate::proxy::providers::copilot_model_map::{
     transport_for, CopilotProtocol, CopilotTransport, ResolvedCopilotModel,
 };
 use crate::proxy::providers::xai_oauth_auth::XaiOAuthManager;
+use crate::services::provider::official_account_cards::{
+    AUTH_PROVIDER_CODEX_OAUTH, AUTH_PROVIDER_GITHUB_COPILOT, AUTH_PROVIDER_XAI_OAUTH,
+};
 use crate::{
     app_config::AppType,
     provider::{CodexCopilotApiFormat, LocalProxyRequestOverrides, Provider},
@@ -167,6 +170,12 @@ struct Attempt<'a> {
     adapter: &'a dyn ProviderAdapter,
 }
 
+#[derive(Clone)]
+struct ClaudeReasoningReplayAttempt {
+    base_url: String,
+    request_model: Option<String>,
+}
+
 pub struct RequestForwarder {
     /// 共享的 ProviderRouter（持有熔断器状态）
     router: Arc<ProviderRouter>,
@@ -174,6 +183,10 @@ pub struct RequestForwarder {
     current_providers: Arc<RwLock<std::collections::HashMap<String, (String, String)>>>,
     gemini_shadow: Arc<GeminiShadowStore>,
     codex_chat_history: Arc<CodexChatHistoryStore>,
+    /// Claude 会话里已被当前上游拒绝的推理签名，跨请求避免重复重试。
+    claude_reasoning_replay_cache: Arc<ClaudeReasoningReplayCache>,
+    /// 当前 attempt 实际使用的上游地址和原始模型；用于失败恢复时与读侧共用同一 cache key。
+    claude_reasoning_replay_attempt: std::sync::Mutex<Option<ClaudeReasoningReplayAttempt>>,
     /// 故障转移切换管理器
     failover_manager: Arc<FailoverSwitchManager>,
     /// AppHandle，用于发射事件和更新托盘
@@ -358,6 +371,8 @@ impl RequestForwarder {
             current_providers,
             gemini_shadow,
             codex_chat_history,
+            claude_reasoning_replay_cache: Arc::new(ClaudeReasoningReplayCache::default()),
+            claude_reasoning_replay_attempt: std::sync::Mutex::new(None),
             failover_manager,
             app_handle,
             current_provider_id_at_start,
@@ -390,6 +405,70 @@ impl RequestForwarder {
     ) -> Self {
         self.copilot_auto_sessions = sessions;
         self
+    }
+
+    pub fn claude_reasoning_replay_cache(mut self, cache: Arc<ClaudeReasoningReplayCache>) -> Self {
+        self.claude_reasoning_replay_cache = cache;
+        self
+    }
+
+    /// Key a Claude/Claude Desktop reasoning replay correction to the client session,
+    /// provider configuration, upstream base URL and original (pre-mapping) model.
+    fn claude_reasoning_replay_key(
+        &self,
+        app_type: &AppType,
+        provider: &Provider,
+        base_url: &str,
+        request_model: Option<&str>,
+    ) -> Option<String> {
+        if !self.session_client_provided
+            || !matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
+        {
+            return None;
+        }
+        // 固定绑定的账号已经包含在 provider 指纹中。跟随默认账号时，
+        // 直到取 token 才能确定实际账号，读写两侧都跳过缓存，避免跨账号复用。
+        let managed_auth = match ClaudeAdapter::new().provider_type(provider) {
+            ProviderType::CodexOAuth => Some(AUTH_PROVIDER_CODEX_OAUTH),
+            ProviderType::GitHubCopilot => Some(AUTH_PROVIDER_GITHUB_COPILOT),
+            ProviderType::XaiOAuth => Some(AUTH_PROVIDER_XAI_OAUTH),
+            _ => None,
+        };
+        if let Some(auth_provider) = managed_auth {
+            provider
+                .meta
+                .as_ref()?
+                .managed_account_id_for(auth_provider)
+                .filter(|id| !id.trim().is_empty())?;
+        }
+        let provider_json = serde_json::to_value(provider).ok()?;
+        let provider_fingerprint = super::json_canonical::canonical_json_string(&provider_json);
+        let mut hasher = Sha256::new();
+        for part in [
+            app_type.as_str(),
+            self.session_id.as_str(),
+            base_url,
+            request_model.unwrap_or_default(),
+            provider_fingerprint.as_str(),
+        ] {
+            hasher.update((part.len() as u64).to_le_bytes());
+            hasher.update(part.as_bytes());
+        }
+        Some(format!("{:x}", hasher.finalize()))
+    }
+
+    fn set_claude_reasoning_replay_attempt(&self, attempt: Option<ClaudeReasoningReplayAttempt>) {
+        *self
+            .claude_reasoning_replay_attempt
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = attempt;
+    }
+
+    fn claude_reasoning_replay_attempt(&self) -> Option<ClaudeReasoningReplayAttempt> {
+        self.claude_reasoning_replay_attempt
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     fn copilot_auto_timeout_budget(&self, streaming: bool) -> std::time::Duration {
@@ -1113,10 +1192,9 @@ impl RequestForwarder {
                     if let Some(rejection) = opaque_rejection {
                         // 这一轮是派给子 agent 的加密任务：整流不动它（见
                         // `opaque_state_rectifier`），去掉别家的状态后仍被拒，就是任务本身解不开。
-                        let agent_task = carries_encrypted_agent_task(
-                            provider_body.get().map_err(replay_error)?,
-                        );
-                        let mut opaque_body = provider_body.get().map_err(replay_error)?.clone();
+                        let original_body = provider_body.get().map_err(replay_error)?;
+                        let agent_task = carries_encrypted_agent_task(original_body);
+                        let mut opaque_body = original_body.clone();
                         let rectified =
                             if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop) {
                                 rectify_claude_responses_replay(&mut opaque_body, rejection)
@@ -1143,6 +1221,13 @@ impl RequestForwarder {
                                 provider.id
                             );
 
+                            // 同时去掉网页搜索记录时，重试成功也无法确认推理签名被拒。
+                            // 在重试覆盖 attempt 之前，仅保留能归因于推理的那次请求。
+                            let claude_replay_attempt =
+                                self.claude_reasoning_replay_attempt().filter(|_| {
+                                    rectified.removed_reasoning_items > 0
+                                        && rectified.removed_foreign_ids == 0
+                                });
                             let mut opaque_retry_codex_upstream_format = None;
                             match self
                                 .forward(
@@ -1156,6 +1241,25 @@ impl RequestForwarder {
                             {
                                 Ok(forwarded) => {
                                     log::info!("[{app_type_str}] [RECT-021] 密文整流重试成功");
+                                    if let Some(replay_attempt) = claude_replay_attempt {
+                                        if let Some(cache_key) = self.claude_reasoning_replay_key(
+                                            app_type,
+                                            provider,
+                                            &replay_attempt.base_url,
+                                            replay_attempt.request_model.as_deref(),
+                                        ) {
+                                            let remembered = self
+                                                .claude_reasoning_replay_cache
+                                                .remember_rejected(&cache_key, original_body);
+                                            if remembered > 0 {
+                                                log::info!(
+                                                    "[{app_type_str}] [RECT-025] provider={} 记录 {} 个已确认被拒的推理签名，后续请求将提前整流",
+                                                    provider.id,
+                                                    remembered
+                                                );
+                                            }
+                                        }
+                                    }
                                     return Ok(self
                                         .finish_success(
                                             provider,
@@ -1526,6 +1630,7 @@ impl RequestForwarder {
         } = *attempt;
         *codex_upstream_format_out = None;
         self.set_last_outbound_model(None);
+        self.set_claude_reasoning_replay_attempt(None);
 
         // 卡片选了上游流式模式（#10139、#8884）：在任何协议转换之前改 `stream`
         // （Gemini CLI 改端点），成功响应在下方还原成客户端要的形态。
@@ -1954,6 +2059,40 @@ impl RequestForwarder {
             Some(api_format) => super::providers::claude_api_format_needs_transform(api_format),
             None => adapter.needs_transform(provider),
         };
+        if matches!(app_type, AppType::Claude | AppType::ClaudeDesktop)
+            && self.rectifier_config.enabled
+            && self.session_client_provided
+            && has_bridge_reasoning(&mapped_body)
+        {
+            self.set_claude_reasoning_replay_attempt(Some(ClaudeReasoningReplayAttempt {
+                base_url: base_url.clone(),
+                request_model: original_model
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            }));
+            if !self.claude_reasoning_replay_cache.is_empty() {
+                if let Some(cache_key) = self.claude_reasoning_replay_key(
+                    app_type,
+                    provider,
+                    &base_url,
+                    original_model.as_ref().and_then(Value::as_str),
+                ) {
+                    let rectified = self
+                        .claude_reasoning_replay_cache
+                        .remove_rejected(&cache_key, &mut mapped_body);
+                    if rectified.applied {
+                        privacy_dirty = true;
+                        log::info!(
+                            "[{}] [RECT-024] provider={} 此前已确认无法回放该会话的推理签名，提前移除 {} 个推理信封",
+                            app_type.as_str(),
+                            provider.id,
+                            rectified.removed_reasoning_items
+                        );
+                    }
+                }
+            }
+        }
         // Codex → Anthropic: Claude Code emulation is off by default and only
         // enabled when the user explicitly turns it on in the UI, so requests can
         // pass a gateway's "Claude Code only" fingerprint check (User-Agent /

@@ -219,6 +219,8 @@ fn test_forwarder(
         current_providers: Arc::new(RwLock::new(HashMap::new())),
         gemini_shadow: Arc::new(GeminiShadowStore::new()),
         codex_chat_history: Arc::new(CodexChatHistoryStore::default()),
+        claude_reasoning_replay_cache: Arc::new(ClaudeReasoningReplayCache::default()),
+        claude_reasoning_replay_attempt: std::sync::Mutex::new(None),
         failover_manager: Arc::new(FailoverSwitchManager::new()),
         app_handle: None,
         current_provider_id_at_start: String::new(),
@@ -4669,6 +4671,230 @@ mod codex_stack {
         let upstream = scripted_upstream(vec![both.clone(), both]).await;
         assert!(send(&upstream).await.is_err());
         assert_eq!(upstream.seen.lock().await.len(), 2);
+    }
+
+    fn replay_thinking(id: &str) -> Value {
+        use crate::proxy::providers::reasoning_bridge::encode_openai_reasoning_item;
+        let signature = encode_openai_reasoning_item(&json!({
+            "type": "reasoning", "id": id, "summary": [],
+            "encrypted_content": format!("gAAAA-{id}")
+        }))
+        .unwrap();
+        json!({ "type": "thinking", "thinking": "", "signature": signature })
+    }
+
+    fn replay_request(mut content: Vec<Value>) -> Value {
+        content.push(json!({ "type": "text", "text": "a" }));
+        json!({
+            "model": "gpt-6.1-sol",
+            "max_tokens": 64,
+            "stream": false,
+            "messages": [
+                { "role": "user", "content": "hi" },
+                { "role": "assistant", "content": content },
+                { "role": "user", "content": "again" }
+            ]
+        })
+    }
+
+    async fn send_replay(
+        upstream: &Upstream,
+        cache: &Arc<ClaudeReasoningReplayCache>,
+        enabled: bool,
+        content: Vec<Value>,
+    ) -> Result<ForwardResult, ProxyError> {
+        let mut provider = test_provider_with_type(None);
+        provider.settings_config = json!({ "env": {
+            "ANTHROPIC_BASE_URL": upstream.base_url,
+            "ANTHROPIC_AUTH_TOKEN": "sk-third-party",
+        } });
+        provider.meta = Some(crate::provider::ProviderMeta {
+            api_format: Some("openai_responses".to_string()),
+            ..Default::default()
+        });
+        let mut forwarder = forwarder(false);
+        forwarder.session_id = "claude-session-9603".to_string();
+        forwarder.session_client_provided = true;
+        forwarder.rectifier_config.enabled = enabled;
+        forwarder.claude_reasoning_replay_cache = cache.clone();
+        forwarder
+            .forward_with_retry(
+                &AppType::Claude,
+                http::Method::POST,
+                "/v1/messages",
+                wire_body(replay_request(content)),
+                HeaderMap::new(),
+                Extensions::new(),
+                &[provider],
+            )
+            .await
+            .map_err(|error| error.error)
+    }
+
+    fn reasoning_ids(seen: &Seen) -> Vec<&str> {
+        seen.body["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["type"] == "reasoning")
+            .filter_map(|item| item["id"].as_str())
+            .collect()
+    }
+
+    /// #9603：命中的旧签名提前移除，新签名仍发送给上游。
+    #[tokio::test]
+    async fn claude_responses_replay_remembers_rejected_signatures_across_turns() {
+        let upstream =
+            scripted_upstream(vec![blob_rejection(), response_ok(), response_ok()]).await;
+        let cache = Arc::new(ClaudeReasoningReplayCache::default());
+        send_replay(&upstream, &cache, true, vec![replay_thinking("rs_old")])
+            .await
+            .unwrap();
+        send_replay(
+            &upstream,
+            &cache,
+            true,
+            vec![replay_thinking("rs_old"), replay_thinking("rs_new")],
+        )
+        .await
+        .unwrap();
+
+        let seen = upstream.seen.lock().await;
+        assert_eq!(seen.len(), 3);
+        assert_eq!(reasoning_ids(&seen[0]), ["rs_old"]);
+        assert!(reasoning_ids(&seen[1]).is_empty());
+        assert_eq!(reasoning_ids(&seen[2]), ["rs_new"]);
+    }
+
+    #[tokio::test]
+    async fn claude_responses_replay_does_not_cache_when_retry_fails() {
+        let upstream = scripted_upstream(vec![blob_rejection(), blob_rejection()]).await;
+        let cache = Arc::new(ClaudeReasoningReplayCache::default());
+        let result = send_replay(&upstream, &cache, true, vec![replay_thinking("rs_old")]).await;
+        assert!(result.is_err());
+        assert_eq!(upstream.seen.lock().await.len(), 2);
+        assert!(
+            cache.is_empty(),
+            "failed retries must not poison later requests"
+        );
+    }
+
+    #[tokio::test]
+    async fn claude_responses_replay_disabled_rectifier_bypasses_warm_cache() {
+        let upstream = scripted_upstream(vec![
+            blob_rejection(),
+            response_ok(),
+            blob_rejection(),
+            response_ok(),
+            response_ok(),
+        ])
+        .await;
+        let cache = Arc::new(ClaudeReasoningReplayCache::default());
+        // 连续两次拒绝不同签名，进入十分钟全量剥离窗口。
+        for id in ["rs_old", "rs_other"] {
+            send_replay(&upstream, &cache, true, vec![replay_thinking(id)])
+                .await
+                .unwrap();
+        }
+        assert!(!cache.is_empty());
+        send_replay(
+            &upstream,
+            &cache,
+            false,
+            vec![replay_thinking("rs_old"), replay_thinking("rs_new")],
+        )
+        .await
+        .unwrap();
+
+        let seen = upstream.seen.lock().await;
+        assert_eq!(seen.len(), 5);
+        assert_eq!(reasoning_ids(&seen[4]), ["rs_old", "rs_new"]);
+    }
+
+    #[tokio::test]
+    async fn claude_responses_replay_foreign_search_does_not_poison_reasoning() {
+        let foreign_search = (
+            400,
+            json!({ "error": {
+                "type": "invalid_request_error",
+                "message": "Item ws_foreign was created under a different Azure OpenAI resource."
+            } }),
+        );
+        let upstream = scripted_upstream(vec![foreign_search, response_ok(), response_ok()]).await;
+        let cache = Arc::new(ClaudeReasoningReplayCache::default());
+        let mixed = vec![
+            replay_thinking("rs_valid"),
+            json!({ "type": "server_tool_use", "id": "ws_foreign",
+                "name": "web_search", "input": {"query": "test"} }),
+            json!({ "type": "web_search_tool_result", "tool_use_id": "ws_foreign", "content": [] }),
+        ];
+        send_replay(&upstream, &cache, true, mixed).await.unwrap();
+        send_replay(&upstream, &cache, true, vec![replay_thinking("rs_valid")])
+            .await
+            .unwrap();
+
+        let seen = upstream.seen.lock().await;
+        assert_eq!(seen.len(), 3);
+        let has_search = |s: &Seen| {
+            s.body["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["id"] == "ws_foreign")
+        };
+        assert!(has_search(&seen[0]));
+        assert_eq!(reasoning_ids(&seen[0]), ["rs_valid"]);
+        assert!(!has_search(&seen[1]));
+        assert!(reasoning_ids(&seen[1]).is_empty());
+        assert_eq!(reasoning_ids(&seen[2]), ["rs_valid"]);
+        assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn claude_responses_replay_isolates_managed_account_bindings() {
+        use crate::provider::{AuthBinding, AuthBindingSource};
+        let mut forwarder = forwarder(false);
+        forwarder.session_client_provided = true;
+        let key = |provider: &Provider| {
+            forwarder.claude_reasoning_replay_key(
+                &AppType::Claude,
+                provider,
+                "https://upstream.example",
+                Some("gpt-6.1-sol"),
+            )
+        };
+        for kind in ["codex_oauth", "github_copilot", "xai_oauth"] {
+            let mut provider = test_provider_with_type(Some(kind));
+            // 默认账号可能在任意两次请求之间切换，不能共享签名或剥离窗口。
+            assert!(key(&provider).is_none(), "{kind}");
+            let bind = |id: Option<&str>| {
+                Some(AuthBinding {
+                    source: AuthBindingSource::ManagedAccount,
+                    auth_provider: Some(kind.into()),
+                    account_id: id.map(str::to_owned),
+                })
+            };
+            provider.meta.as_mut().unwrap().auth_binding = bind(None);
+            assert!(key(&provider).is_none(), "{kind}");
+            provider.meta.as_mut().unwrap().auth_binding = bind(Some("a"));
+            let a = key(&provider).unwrap();
+            let cache = ClaudeReasoningReplayCache::default();
+            for id in ["rs_old", "rs_other"] {
+                assert_eq!(
+                    cache.remember_rejected(&a, &replay_request(vec![replay_thinking(id)])),
+                    1
+                );
+            }
+            provider.meta.as_mut().unwrap().auth_binding = bind(Some("b"));
+            let b = key(&provider).unwrap();
+            let mut body =
+                replay_request(vec![replay_thinking("rs_old"), replay_thinking("rs_new")]);
+            assert!(!cache.remove_rejected(&b, &mut body).applied, "{kind}");
+            assert_eq!(
+                cache.remove_rejected(&a, &mut body).removed_reasoning_items,
+                2
+            );
+        }
     }
 
     /// Claude Code 转 Responses（#10930）：DeepSeek 类网关签发的推理条目带着思考原文，会话中途
