@@ -3968,6 +3968,8 @@
     "installUpdateUnverified": "Die Installation unter {{path}} konnte nach dem Update nicht geprüft werden.",
     "installVersionUnchanged": "{{path}} meldet weiterhin Version {{version}}.",
     "notRunnable": "Nicht ausführbar",
+    "detectionFailed": "Erkennung fehlgeschlagen",
+    "detectionFailedHint": "Der Installationsstatus konnte nicht ermittelt werden. Versuche es erneut oder beende die App vollständig und öffne sie wieder.",
     "installSourceUnknown": "Unbekannte Quelle",
     "desktopInstallation": "Desktop-App",
     "detectedInstalled": "Installiert",

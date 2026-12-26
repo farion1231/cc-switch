@@ -3968,6 +3968,8 @@
     "installUpdateUnverified": "更新後に {{path}} のインストールを確認できませんでした。",
     "installVersionUnchanged": "{{path}} は引き続き {{version}} と報告しています。",
     "notRunnable": "実行できません",
+    "detectionFailed": "検出に失敗しました",
+    "detectionFailedHint": "インストール状態を確認できません。再試行するか、アプリを完全に終了してから開き直してください。",
     "installSourceUnknown": "インストール元不明",
     "desktopInstallation": "デスクトップアプリ",
     "detectedInstalled": "インストール済み",

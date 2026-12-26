@@ -620,7 +620,7 @@ pub async fn get_tool_installation_updates(
     }
     let selected = tool.clone();
     let installs = tokio::task::spawn_blocking(move || {
-        enumerate_tool_installations_at(&selected, path.as_deref())
+        let installs = enumerate_tool_installations_at(&selected, path.as_deref())?
             .into_iter()
             .map(|install| {
                 let launcher = Path::new(&install.path);
@@ -638,10 +638,11 @@ pub async fn get_tool_installation_updates(
                         ));
                 (install, package_version, plan, can_check_latest)
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        Ok::<_, String>(installs)
     })
     .await
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| error.to_string())??;
     let client = crate::proxy::http_client::get();
     Ok(futures::future::join_all(installs.into_iter().map(
         |(install, package_version, plan, can_check_latest)| {
@@ -749,7 +750,7 @@ fn matching_tool_update_plan(
 }
 
 fn checked_tool_update_command(tool: &str, confirmed: &ToolUpdatePlan) -> Result<String, String> {
-    let installs = enumerate_tool_installations(tool);
+    let installs = enumerate_tool_installations(tool)?;
     let plan = matching_tool_update_plan(tool, &installs, confirmed).ok_or(
         "Installation changed since the update preview. Check installations and confirm again.",
     )?;
@@ -1523,6 +1524,10 @@ pub async fn run_tool_lifecycle_action(
                 move || queued.queued(),
                 move |_| {
                     progress.running();
+                    // Channel-specific installers run on the host, independently of WSL.
+                    if app_id != "claude-desktop" {
+                        ensure_installation_scan_complete(app_id)?;
+                    }
                     let available = install_manager_availability(&[method], false);
                     let manager = match method {
                         InstallMethod::Npm
@@ -3035,7 +3040,7 @@ async fn tool_installation_reports(
                 let installs = if uses_wsl {
                     Vec::new()
                 } else {
-                    enumerate_tool_installations(tool)
+                    enumerate_tool_installations(tool)?
                 };
                 let package_version = default_install(&installs)
                     .filter(|install| !install.runnable)
@@ -3059,7 +3064,7 @@ async fn tool_installation_reports(
                     }
                 };
                 let is_conflict = is_conflicting(&installs);
-                ToolInstallationReport {
+                Ok(ToolInstallationReport {
                     tool: tool.to_string(),
                     confirmation_token: (!unmanaged
                         && (needs_confirmation
@@ -3075,12 +3080,15 @@ async fn tool_installation_reports(
                     unmanaged,
                     package_version,
                     update_plan,
-                }
+                })
             })
-            .collect()
+            // The Apps page also loads per-tool overviews with partial paths and errors.
+            // Keep other tools' details, but fail closed for explicit action previews.
+            .filter(|report| !apps_listing || report.is_ok())
+            .collect::<Result<Vec<_>, String>>()
     })
     .await
-    .map_err(|e| format!("probe task join error: {e}"))?;
+    .map_err(|e| format!("probe task join error: {e}"))??;
     if pin_updates {
         let client = crate::proxy::http_client::get();
         for report in &mut reports {
@@ -3139,6 +3147,8 @@ pub struct ToolInstallationOverview {
     desktop_installed: bool,
     /// 这个工具跑在 WSL 里：本机清单说明不了 WSL 里装没装，前端等版本探测再分组。
     is_wsl: bool,
+    /// 扫描不完整（例如路径访问被拒绝）：空清单不能作为未安装的证据。
+    error: Option<String>,
 }
 
 /// 「应用」页展示路径、来源和多处安装。和升级前的预检是同一份定位，但不对每处安装跑
@@ -3150,13 +3160,17 @@ pub async fn list_tool_installations(
 ) -> Result<Vec<ToolInstallationOverview>, String> {
     let requested = normalize_requested_tools(&tools);
     let tasks = requested.into_iter().map(|tool| {
-        tokio::task::spawn_blocking(move || ToolInstallationOverview {
-            tool,
-            installs: list_tool_install_locations(tool),
-            #[cfg(target_os = "macos")]
-            desktop_installed: tool == "codex"
-                && crate::codex_config::codex_macos_official_installation().is_some(),
-            is_wsl: tool_runs_in_wsl(tool),
+        tokio::task::spawn_blocking(move || {
+            let (installs, error) = list_tool_install_locations(tool);
+            ToolInstallationOverview {
+                tool,
+                installs,
+                #[cfg(target_os = "macos")]
+                desktop_installed: tool == "codex"
+                    && crate::codex_config::codex_macos_official_installation().is_some(),
+                is_wsl: tool_runs_in_wsl(tool),
+                error,
+            }
         })
     });
     futures::future::join_all(tasks)
@@ -3315,7 +3329,7 @@ pub async fn set_preferred_tool_installation(
             } else {
                 is_discovered_tool_launcher(&tool, Path::new(path))
                     && (enabled.is_some()
-                        || enumerate_tool_installations(&tool)
+                        || enumerate_tool_installations(&tool)?
                             .iter()
                             .any(|entry| entry.path == *path && entry.runnable))
             };

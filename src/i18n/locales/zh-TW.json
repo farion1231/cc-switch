@@ -3968,6 +3968,8 @@
     "installUpdateUnverified": "更新後無法驗證 {{path}} 的安裝狀態。",
     "installVersionUnchanged": "{{path}} 仍顯示版本 {{version}}。",
     "notRunnable": "無法執行",
+    "detectionFailed": "偵測失敗",
+    "detectionFailedHint": "無法確認安裝狀態。請重試，或完全結束應用程式後重新開啟。",
     "installSourceUnknown": "來源未知",
     "desktopInstallation": "桌面應用程式",
     "detectedInstalled": "已安裝",
