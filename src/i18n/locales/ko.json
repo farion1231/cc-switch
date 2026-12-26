@@ -2092,6 +2092,7 @@
     "authJsonStorageHint": "라우팅 모드에서는 현재 적용 중인 auth.json이 아닌 저장된 인증 설정을 표시합니다.",
     "configToml": "config.toml (TOML)",
     "configTomlHint": "Codex config.toml 설정 내용",
+    "managedRouteHint": "공식 공급자의 라우팅 필드(model_provider, openai_base_url 및 생성된 model_providers 테이블)는 CC Switch에서 관리합니다. 저장할 수 없는 변경 사항은 저장 시 알려 줍니다. 다른 설정은 편집할 수 있습니다.",
     "configTomlStorageHint": "라우팅 모드에서는 현재 적용 중인 config.toml이 아닌 저장된 설정을 표시합니다.",
     "proxyTakeoverStorageNotice": "💡 이 앱은 라우팅 모드입니다. 저장된 공급자 설정을 편집하고 있습니다. 라이브 설정은 라우팅 서비스에 의해 일시적으로 관리됩니다.",
     "enableRemoteCompaction": "원격 압축 활성화",

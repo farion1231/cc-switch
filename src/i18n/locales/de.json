@@ -2092,6 +2092,7 @@
     "authJsonStorageHint": "Im Routing-Modus wird die gespeicherte Authentifizierung angezeigt, nicht die aktive auth.json.",
     "configToml": "config.toml (TOML)",
     "configTomlHint": "Inhalt der Codex-Konfiguration config.toml",
+    "managedRouteHint": "Routing-Felder offizieller Anbieter (model_provider, openai_base_url und generierte model_providers-Tabellen) werden von CC Switch verwaltet. Nicht speicherbare Änderungen werden beim Speichern gemeldet. Andere Einstellungen bleiben bearbeitbar.",
     "configTomlStorageHint": "Im Routing-Modus wird die gespeicherte Konfiguration angezeigt, nicht die aktive config.toml.",
     "proxyTakeoverStorageNotice": "💡 Diese App befindet sich im Routing-Modus. Sie bearbeiten die gespeicherte Anbieterkonfiguration; die Live-Konfiguration wird vorübergehend vom Routing-Dienst verwaltet.",
     "enableRemoteCompaction": "Remote-Komprimierung aktivieren",
