@@ -4201,6 +4201,8 @@ fn emit_switched(app: &tauri::AppHandle, app_type: &AppType, provider_id: &str) 
 pub fn apply_tray_policy(app: &tauri::AppHandle, dock_visible: bool) {
     use tauri::ActivationPolicy;
 
+    // Keep a Dock entry for Reopen even during silent startup and lightweight mode.
+    let dock_visible = dock_visible || !crate::settings::get_settings().show_in_tray;
     let desired_policy = if dock_visible {
         ActivationPolicy::Regular
     } else {

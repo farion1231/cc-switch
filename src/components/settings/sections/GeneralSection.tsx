@@ -47,6 +47,11 @@ export function GeneralSection({
   const { t } = useTranslation();
   const { theme, setTheme } = useTheme();
   const { density, zoom } = useInterfacePrefs();
+  const mac = isMac();
+  const menuBarHidden = mac && !settings.showInTray;
+  const closeLabel = mac
+    ? t("settings.general.keepRunning")
+    : t("settings.minimizeToTray");
   const skipDesktopRestartConfirm = useSkipDesktopRestartConfirm();
 
   return (
@@ -203,7 +208,7 @@ export function GeneralSection({
             help={{
               title: t("settings.general.zoom"),
               body: t("settings.general.zoomHelp", {
-                shortcut: isMac() ? "⌘" : "Ctrl",
+                shortcut: mac ? "⌘" : "Ctrl",
               }),
             }}
             control={
@@ -288,7 +293,9 @@ export function GeneralSection({
               label={t("settings.silentStartup")}
               help={{
                 title: t("settings.silentStartup"),
-                body: t("settings.silentStartupDescription"),
+                body: menuBarHidden
+                  ? t("settings.general.silentDockHelp")
+                  : t("settings.silentStartupDescription"),
               }}
               checked={!!settings.silentStartup}
               onCheckedChange={(value) =>
@@ -296,11 +303,24 @@ export function GeneralSection({
               }
             />
           )}
+          {mac && (
+            <SettingsSwitchRow
+              label={t("settings.general.showMenuBarIcon")}
+              help={{
+                title: t("settings.general.showMenuBarIcon"),
+                body: t("settings.general.showMenuBarIconHelp"),
+              }}
+              checked={settings.showInTray}
+              onCheckedChange={(showInTray) => void onAutoSave({ showInTray })}
+            />
+          )}
           <SettingsSwitchRow
-            label={t("settings.minimizeToTray")}
+            label={closeLabel}
             help={{
-              title: t("settings.minimizeToTray"),
-              body: t("settings.general.minimizeToTrayHelp"),
+              title: closeLabel,
+              body: mac
+                ? t("settings.general.keepRunningHelp")
+                : t("settings.general.minimizeToTrayHelp"),
             }}
             checked={settings.minimizeToTrayOnClose}
             onCheckedChange={(value) =>
@@ -319,7 +339,7 @@ export function GeneralSection({
             }
           />
           {/* Linux（AppIndicator）只能出原生菜单，没得选 */}
-          {!isLinux() && (
+          {!isLinux() && !menuBarHidden && (
             <SettingsRow
               label={t("settings.general.trayStyle")}
               help={{

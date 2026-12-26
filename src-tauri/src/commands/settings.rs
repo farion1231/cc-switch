@@ -113,6 +113,20 @@ pub async fn save_settings(
     state: tauri::State<'_, crate::store::AppState>,
     settings: crate::settings::AppSettings,
 ) -> Result<bool, String> {
+    let result = save_settings_inner(app.clone(), state, settings).await;
+    // Concurrent saves and partial rollbacks can both invalidate a pre-save comparison.
+    #[cfg(target_os = "macos")]
+    if let Some(tray) = app.tray_by_id(crate::tray::TRAY_ID) {
+        crate::macos_tray_menu::sync_visibility(&tray);
+    }
+    result
+}
+
+async fn save_settings_inner(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::store::AppState>,
+    settings: crate::settings::AppSettings,
+) -> Result<bool, String> {
     let existing = crate::settings::get_settings();
     let merged = merge_settings_for_save(settings, &existing);
     let unify_codex_changed =
