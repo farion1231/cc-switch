@@ -1839,16 +1839,19 @@ function ToolRow({
     (cliCopies.length > 0 ||
       (!desktopManaged &&
         Boolean(info?.version || info?.installed_but_broken)));
+  const requiresOwner =
+    tool === "dsh" ||
+    (tool === "opencode" && status?.installPath?.endsWith(".app"));
   const matchesBundle = (copy: ToolInstallation) =>
     copy.source === "desktop" &&
-    (tool !== "dsh" ||
+    (!requiresOwner ||
       !desktopInstalled ||
       (copy.real_path || copy.path) === status.bundledCliPath);
   const bundled = companion ? rows.find(matchesBundle) : undefined;
   const bundledVersion =
     status?.bundledCliVersion ??
     bundled?.version ??
-    (desktopManaged && !usesWsl && (tool !== "dsh" || bundled?.is_path_default)
+    (desktopManaged && !usesWsl && (!requiresOwner || bundled?.is_path_default)
       ? info?.version
       : null);
   const mergeBundled = Boolean(desktopInstalled && (bundled || bundledVersion));

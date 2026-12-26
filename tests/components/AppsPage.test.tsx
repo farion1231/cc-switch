@@ -1822,6 +1822,66 @@ describe("AppsPage visibility column", () => {
     },
   );
 
+  it.each([
+    ["/Volumes/Apps", true],
+    ["/Users/demo/Applications", false],
+    [null, false],
+  ] as const)(
+    "only merges a linked OpenCode CLI from the detected macOS bundle (root: %s)",
+    async (root, matches) => {
+      const original = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (names: string[]) =>
+        ((await original(names)) as ToolVersions).map((info) =>
+          info.name === "opencode"
+            ? {
+                ...info,
+                env_type: "macos",
+                desktop_managed: true,
+                version: "2.6.5",
+              }
+            : info,
+        ),
+      );
+      mocks.getOpencodeDesktopStatus.mockResolvedValue({
+        supported: true,
+        installed: true,
+        version: "2.6.4",
+        installPath: "/Applications/OpenCode.app",
+        bundledCliPath:
+          "/Volumes/Apps/OpenCode.app/Contents/Resources/opencode-cli",
+      });
+      const path = "/usr/local/bin/opencode";
+      const installs = [
+        {
+          ...candidate(null, { source: "desktop", path, version: "2.6.5" }),
+          real_path: root
+            ? `${root}/OpenCode.app/Contents/Resources/opencode-cli`
+            : undefined,
+        },
+      ];
+      mocks.getToolInstallationReports.mockResolvedValue([
+        report("opencode", { installs }),
+      ]);
+      await renderApps();
+      await toggleManagement("OpenCode");
+      const row = card("OpenCode");
+      const desktop = within(
+        document.querySelector<HTMLElement>(
+          '[data-desktop-subrow="opencode"]',
+        )!,
+      );
+      expect(desktop.getByText("2.6.4")).toBeVisible();
+      expect(desktop.getByText("/Applications/OpenCode.app")).toBeVisible();
+      expect(Boolean(desktop.queryByText(path))).toBe(matches);
+      expect(Boolean(desktop.queryByText("appsPage.bundledCliVersion"))).toBe(
+        matches,
+      );
+      expect(row.getAllByText("appsPage.desktopSelfUpdates")).toHaveLength(
+        matches ? 1 : 2,
+      );
+    },
+  );
+
   it("keeps standalone CLI status unknown when diagnostics only find the bundled CLI", async () => {
     vi.resetModules();
     missing.clear();

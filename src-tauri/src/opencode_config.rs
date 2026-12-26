@@ -1045,7 +1045,25 @@ fn detect_current_platform_desktop() -> Option<crate::desktop_app::DetectedApp> 
 
 /// OpenCode 桌面应用的本机安装状态（仅本机检测，不联网）。
 pub fn desktop_status() -> crate::desktop_app::DesktopAppStatus {
-    crate::desktop_app::DesktopAppStatus::from_detected(detect_current_platform_desktop())
+    let detected = detect_current_platform_desktop();
+    #[cfg(target_os = "macos")]
+    let bundled_cli_path = detected
+        .as_ref()
+        .and_then(|(bundle, _)| macos_bundled_cli_path(bundle));
+    let status = crate::desktop_app::DesktopAppStatus::from_detected(detected);
+    #[cfg(target_os = "macos")]
+    let status = crate::desktop_app::DesktopAppStatus {
+        bundled_cli_path,
+        ..status
+    };
+    status
+}
+
+#[cfg(target_os = "macos")]
+fn macos_bundled_cli_path(bundle: &Path) -> Option<String> {
+    std::fs::canonicalize(bundle.join("Contents/Resources/opencode-cli"))
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]
@@ -1090,6 +1108,23 @@ mod tests {
     }
     use super::*;
     use crate::test_support::EnvVars;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn resolves_cli_inside_linked_opencode_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path().join("Versions/OpenCode.app");
+        let link = dir.path().join("OpenCode.app");
+        let cli = bundle.join("Contents/Resources/opencode-cli");
+        std::fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&bundle, &link).unwrap();
+        assert_eq!(macos_bundled_cli_path(&link), None);
+        std::fs::write(&cli, "").unwrap();
+        assert_eq!(
+            macos_bundled_cli_path(&link).unwrap(),
+            cli.canonicalize().unwrap().to_string_lossy()
+        );
+    }
 
     /// Restores the previous settings before the previous home comes back.
     struct TestHomeGuard {
