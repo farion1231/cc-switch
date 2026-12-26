@@ -100,11 +100,6 @@ Platform ayrıca kurumsal düzeyde eşzamanlılığı, özel bir yönetim konsol
 </tr>
 
 <tr>
-<td width="180"><a href="https://grooroute.pro/sign-up?aff=qqm9"><img src="assets/partners/logos/grooroute-banner.jpg" alt="GrooRoute Pro" width="150"></a></td>
-<td>Bu projeye sponsor olduğu için GrooRoute Pro'ya teşekkürler! GrooRoute Pro; OpenAI, Claude, DeepSeek ve diğer ana akım modellere erişim sunan, güvenilir ve akıcı bir yapay zeka API aktarma platformudur. Yurt dışı sunucularda çalışır, kendi fiyat çarpanı kademenizi seçmenize olanak tanır ve kullandıkça öde ile abonelik planlarını birlikte sunar; böylece size en uygun şekilde kullanabilirsiniz — kararlı rotalar ve hızlı yanıtlar her türlü yapay zeka yeteneğini çağırmayı kolaylaştırır. CC Switch kullanıcılarına özel avantaj: <a href="https://grooroute.pro/sign-up?aff=qqm9">bu bağlantıdan</a> kayıt olarak ¥5 ücretsiz deneme kredisi kazanın!</td>
-</tr>
-
-<tr>
 <td width="180"><a href="https://buytoken.work/sign-up?aff=cc-switch"><img src="assets/partners/logos/buytoken-banner.png" alt="BuyToken" width="150"></a></td>
 <td>Bu projeye sponsor olduğu için BuyToken'a teşekkürler! BuyToken; Claude Code, Codex, DeepSeek ve daha fazlası için aktarma hizmeti sunar; kurumsal düzeyde eşzamanlılık ve hızlı fatura kesimi ile kararlı, uzun soluklu bir hizmet olacak şekilde tasarlanmıştır. BuyToken ayrıca CC Switch kullanıcılarına özel bir fırsat sunar: <a href="https://buytoken.work/sign-up?aff=cc-switch">bu bağlantıdan</a> kayıt olarak ¥3 deneme kredisi ve ilk yüklemenizde %10 indirim kazanın!</td>
 </tr>

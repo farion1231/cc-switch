@@ -245,8 +245,6 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
       "grok-4.7",
     ),
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {

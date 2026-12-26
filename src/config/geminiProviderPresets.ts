@@ -316,8 +316,6 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     agyModels: ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
     description: "GrooRoute Pro",
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     endpointCandidates: ["https://grooroute.pro", "https://grooroute.xyz"],
     icon: "grooroute",
   },

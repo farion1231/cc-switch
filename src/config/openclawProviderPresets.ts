@@ -1217,8 +1217,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
         "grooroute/claude-sonnet-5-5": { alias: "Sonnet" },
       },
     },
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {

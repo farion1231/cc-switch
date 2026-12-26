@@ -623,8 +623,6 @@ const piProviderPresetDefinitions: PiProviderPreset[] = [
       models: grooRouteProModels(),
     },
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {

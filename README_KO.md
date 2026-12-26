@@ -100,11 +100,6 @@ Claude Code / Codex / Gemini 공식 채널을 정가의 38% / 2% / 9%에 제공�
 </tr>
 
 <tr>
-<td width="180"><a href="https://grooroute.pro/sign-up?aff=qqm9"><img src="assets/partners/logos/grooroute-banner.jpg" alt="GrooRoute Pro" width="150"></a></td>
-<td>이 프로젝트를 후원해 주신 GrooRoute Pro에 감사드립니다! GrooRoute Pro는 OpenAI, Claude, DeepSeek 등 주요 모델에 접속할 수 있는 안정적이고 원활한 AI API 릴레이 플랫폼입니다. 해외 서버에 배포되어 있으며, 가격 배율 등급을 직접 선택할 수 있고 종량제 과금과 구독 요금제를 모두 제공하므로 가장 편한 방식으로 사용할 수 있습니다. 안정적인 경로와 빠른 응답으로 다양한 AI 기능을 더 쉽게 호출할 수 있습니다. CC Switch 사용자 전용 혜택: <a href="https://grooroute.pro/sign-up?aff=qqm9">이 링크</a>로 가입하면 ¥5의 무료 체험 크레딧을 받을 수 있습니다!</td>
-</tr>
-
-<tr>
 <td width="180"><a href="https://buytoken.work/sign-up?aff=cc-switch"><img src="assets/partners/logos/buytoken-banner.png" alt="BuyToken" width="150"></a></td>
 <td>이 프로젝트를 후원해 주신 BuyToken에 감사드립니다! BuyToken은 Claude Code, Codex, DeepSeek 등의 릴레이 서비스를 제공하며, 엔터프라이즈급 동시성과 빠른 세금계산서 발행을 갖추고 안정적인 장기 운영 서비스를 목표로 합니다. BuyToken은 CC Switch 사용자에게도 특별 혜택을 제공합니다. <a href="https://buytoken.work/sign-up?aff=cc-switch">이 링크</a>로 가입하면 ¥3의 체험 크레딧과 첫 충전 10% 할인을 받을 수 있습니다!</td>
 </tr>

@@ -100,11 +100,6 @@ Claude Code / Codex / Gemini 官方通道分別低至原價的 38% / 2% / 9%，�
 </tr>
 
 <tr>
-<td width="180"><a href="https://grooroute.pro/sign-up?aff=qqm9"><img src="assets/partners/logos/grooroute-banner.jpg" alt="GrooRoute Pro" width="150"></a></td>
-<td>感謝 GrooRoute Pro 贊助本專案！GrooRoute Pro 是一個可靠、流暢的 AI API 中轉平台，可存取 OpenAI、Claude、DeepSeek 等主流模型。它部署在海外伺服器上，可自選計費倍率檔位，並同時提供按量計費與訂閱方案，讓你依需求靈活選擇，線路穩定、回應迅速，讓呼叫各種 AI 能力更輕鬆。CC Switch 用戶專屬福利：透過<a href="https://grooroute.pro/sign-up?aff=qqm9">此連結</a>註冊，即可獲得 ¥5 免費體驗額度！</td>
-</tr>
-
-<tr>
 <td width="180"><a href="https://buytoken.work/sign-up?aff=cc-switch"><img src="assets/partners/logos/buytoken-banner.png" alt="BuyToken" width="150"></a></td>
 <td>感謝 BuyToken 贊助本專案！BuyToken 提供 Claude Code、Codex、DeepSeek 等中轉服務，具備企業級併發與快速開立發票能力，致力於打造穩定、可長期營運的服務。BuyToken 也為 CC Switch 用戶準備了專屬優惠：透過<a href="https://buytoken.work/sign-up?aff=cc-switch">此連結</a>註冊即可獲得 ¥3 體驗額度，首次儲值另享 9 折！</td>
 </tr>

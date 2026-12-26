@@ -780,8 +780,6 @@ requires_openai_auth = true`,
       "https://grooroute.pro/v1",
       "https://grooroute.xyz/v1",
     ],
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
   },
   {
