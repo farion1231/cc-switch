@@ -2011,7 +2011,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
     templateValues: {
       apiKey: {

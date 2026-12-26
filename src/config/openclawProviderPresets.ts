@@ -2577,7 +2577,6 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
       ],
     },
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
     templateValues: {
       apiKey: {

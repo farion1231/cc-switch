@@ -1010,7 +1010,6 @@ export const providerPresets: ProviderPreset[] = [
       },
     },
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
   },
   {

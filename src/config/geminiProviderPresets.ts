@@ -689,7 +689,6 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     model: "gemini-3.5-flash",
     description: "CCSub",
     category: "aggregator",
-    isPartner: true,
     icon: "ccsub",
   },
   {
