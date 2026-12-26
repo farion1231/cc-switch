@@ -1,3 +1,4 @@
+use super::request_compression::RequestCompression;
 use super::*;
 use crate::database::Database;
 use crate::provider::LocalProxyRequestOverrides;
@@ -512,7 +513,8 @@ async fn streaming_header_wait_uses_first_byte_timeout_on_hyper_path() {
     let started = std::time::Instant::now();
     let error = tokio::time::timeout(
         Duration::from_secs(12),
-        forwarder.send_upstream(
+        forwarder.send_upstream_with_compression(
+            RequestCompression::Off,
             &format!("http://{addr}/v1/messages"),
             "stalled upstream",
             &http::Method::POST,
@@ -6564,6 +6566,7 @@ mod stale_system_proxy_refusal {
 /// Unix 上连接它会落到本机，所以整个模块只在 Unix 上编译。
 #[cfg(unix)]
 mod system_proxy_quit {
+    use super::super::request_compression::RequestCompression;
     use super::super::RequestForwarder;
     use super::test_forwarder;
     use crate::proxy::error::ProxyError;
@@ -6584,7 +6587,8 @@ mod system_proxy_quit {
         streaming: bool,
     ) -> Result<ProxyResponse, ProxyError> {
         forwarder
-            .send_upstream(
+            .send_upstream_with_compression(
+                RequestCompression::Off,
                 url,
                 "upstream",
                 &http::Method::POST,
@@ -6788,8 +6792,12 @@ mod request_compression {
             HeaderValue::from_static("application/json"),
         );
         forwarder
-            .send_maybe_compressed(
-                compress,
+            .send_maybe_compressed_with_encoding(
+                if compress {
+                    RequestCompression::Zstd
+                } else {
+                    RequestCompression::Off
+                },
                 &upstream.url,
                 "upstream",
                 &http::Method::POST,
@@ -7063,7 +7071,8 @@ mod request_compression {
         .await;
         // `send_upstream` 按地址判断：本机上游不在名单里
         forwarder
-            .send_upstream(
+            .send_upstream_with_compression(
+                RequestCompression::Off,
                 &upstream.url,
                 "upstream",
                 &http::Method::POST,

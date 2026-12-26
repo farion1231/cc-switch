@@ -68,39 +68,6 @@ const MAX_PLAIN_SESSIONS: usize = 1024;
 static PLAIN_SESSIONS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
 impl RequestForwarder {
-    /// 发送一个准备好的请求，沿用内置官方端点策略。
-    #[allow(clippy::too_many_arguments)]
-    pub(super) async fn send_upstream(
-        &self,
-        url: &str,
-        target_for_log: &str,
-        method: &http::Method,
-        headers: http::HeaderMap,
-        extensions: &Extensions,
-        body_bytes: Vec<u8>,
-        request_is_streaming: bool,
-        preserve_exact_header_case: bool,
-        deadline: Option<tokio::time::Instant>,
-    ) -> Result<ProxyResponse, ProxyError> {
-        self.send_upstream_with_compression(
-            if *method == http::Method::POST && accepts_zstd_request(url) {
-                RequestCompression::Zstd
-            } else {
-                RequestCompression::Off
-            },
-            url,
-            target_for_log,
-            method,
-            headers,
-            extensions,
-            body_bytes,
-            request_is_streaming,
-            preserve_exact_header_case,
-            deadline,
-        )
-        .await
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn send_upstream_with_compression(
         &self,
@@ -122,40 +89,6 @@ impl RequestForwarder {
         };
         self.send_maybe_compressed_with_encoding(
             compression,
-            url,
-            target_for_log,
-            method,
-            headers,
-            extensions,
-            body_bytes,
-            request_is_streaming,
-            preserve_exact_header_case,
-            deadline,
-        )
-        .await
-    }
-
-    /// `compress` 为真时先发压缩体；上游因为压缩拒绝就用原文重发一次。
-    #[allow(clippy::too_many_arguments)]
-    pub(super) async fn send_maybe_compressed(
-        &self,
-        compress: bool,
-        url: &str,
-        target_for_log: &str,
-        method: &http::Method,
-        headers: http::HeaderMap,
-        extensions: &Extensions,
-        body_bytes: Vec<u8>,
-        request_is_streaming: bool,
-        preserve_exact_header_case: bool,
-        deadline: Option<tokio::time::Instant>,
-    ) -> Result<ProxyResponse, ProxyError> {
-        self.send_maybe_compressed_with_encoding(
-            if compress {
-                RequestCompression::Zstd
-            } else {
-                RequestCompression::Off
-            },
             url,
             target_for_log,
             method,
