@@ -4015,6 +4015,8 @@
     "routeSettingsTitle": "路由设置",
     "moreRouteSettings": "更多路由设置",
     "stackSettings": {
+      "modelIds": "模型 ID",
+      "modelIdCopied": "已复制模型 ID",
       "title": "聚合设置",
       "subagentDescription": "子代理默认跟随主模型。选一个聚合里的模型后，主代理派出的子代理默认用它（主代理派单时自己指定了模型的除外）。不用重启 Codex，新开的对话就会用上；已经开着的对话仍按原来的设置。",
       "subagentModel": "子代理模型",
