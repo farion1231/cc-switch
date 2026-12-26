@@ -42,6 +42,7 @@ import {
   type SkillBackupEntry,
   type SkillUpdateInfo,
   useBulkToggleSkillApp,
+  useCheckSelectedSkillUpdates,
   useCheckSkillUpdates,
   useDeleteSkillBackup,
   useDiscoverableSkills,
@@ -247,9 +248,14 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const {
     data: updateCheck,
     refetch: checkUpdates,
-    isFetching: isCheckingUpdates,
+    isFetching: isCheckingAllUpdates,
     dataUpdatedAt: updatesCheckedAt,
   } = useCheckSkillUpdates();
+  const {
+    mutateAsync: checkSelectedUpdates,
+    isPending: isCheckingSelectedUpdates,
+  } = useCheckSelectedSkillUpdates();
+  const isCheckingUpdates = isCheckingAllUpdates || isCheckingSelectedUpdates;
   const skillUpdates = updateCheck?.updates;
   const updateRepoFailures = updateCheck?.failures ?? [];
   const updateSkillMutation = useUpdateSkill();
@@ -746,6 +752,44 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       } else {
         // 查到就直接问要不要全部更新，不用再去筛选里找「全部更新」
         setConfirm({ kind: "updateAll" });
+      }
+    } catch (error) {
+      toast.error(t("common.error"), { description: String(error) });
+    } finally {
+      checkUpdatesLockRef.current = false;
+    }
+  };
+
+  const handleUpdateSelected = async () => {
+    const knownIds = [...selected].filter((id) => updatesMap[id]);
+    const uncheckedIds = [...selected].filter((id) => !updatesMap[id]);
+    if (uncheckedIds.length === 0) {
+      await updateIds(knownIds);
+      return;
+    }
+    if (
+      checkUpdatesLockRef.current ||
+      writeLockRef.current ||
+      interactionBlocked
+    ) {
+      return;
+    }
+    checkUpdatesLockRef.current = true;
+    try {
+      const { updates, failures } = await checkSelectedUpdates(uncheckedIds);
+      checkUpdatesLockRef.current = false;
+      const outdatedIds = [...knownIds, ...updates.map(({ id }) => id)];
+      if (outdatedIds.length > 0) {
+        await updateIds(outdatedIds);
+      } else if (failures.length > 0) {
+        toast.warning(
+          t("skills.updatesIncomplete", { count: failures.length }),
+          { closeButton: true },
+        );
+      } else {
+        toast.info(t("skillsPage.toast.noUpdatesInSelection"), {
+          closeButton: true,
+        });
       }
     } catch (error) {
       toast.error(t("common.error"), { description: String(error) });
@@ -1688,16 +1732,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
                     size="compact"
                     className="px-2"
                     disabled={controlsDisabled}
-                    onClick={() => {
-                      const ids = [...selected].filter((id) => updatesMap[id]);
-                      if (ids.length === 0) {
-                        toast.info(t("skillsPage.toast.noUpdatesInSelection"), {
-                          closeButton: true,
-                        });
-                        return;
-                      }
-                      void updateIds(ids);
-                    }}
+                    onClick={() => void handleUpdateSelected()}
                   >
                     {t("skills.update")}
                   </Button>

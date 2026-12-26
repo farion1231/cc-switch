@@ -698,6 +698,40 @@ export function useCheckSkillUpdates() {
   });
 }
 
+export function useCheckSelectedSkillUpdates() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: string[]) => skillsApi.checkUpdates(ids),
+    onSuccess: (checked, ids) => {
+      const updatesKey = ["skills", "updates"];
+      const checkedRepos = new Set(
+        queryClient
+          .getQueryData<InstalledSkill[]>(["skills", "installed"])
+          ?.filter(({ id }) => ids.includes(id))
+          .map(({ repoOwner, repoName }) => `${repoOwner}/${repoName}`),
+      );
+      queryClient.setQueryData<SkillUpdateCheckResult>(
+        updatesKey,
+        (known) => ({
+          updates: [
+            ...(known?.updates ?? []).filter(({ id }) => !ids.includes(id)),
+            ...checked.updates,
+          ],
+          failures: [
+            ...(known?.failures ?? []).filter(
+              ({ owner, name }) => !checkedRepos.has(`${owner}/${name}`),
+            ),
+            ...checked.failures,
+          ],
+        }),
+        {
+          updatedAt: queryClient.getQueryState(updatesKey)?.dataUpdatedAt ?? 0,
+        },
+      );
+    },
+  });
+}
+
 /**
  * 更新单个 Skill
  */
