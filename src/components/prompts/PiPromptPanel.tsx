@@ -15,7 +15,7 @@ import {
   PromptLibrary,
   filterPromptEntries,
 } from "./PromptLibrary";
-import { PromptPageFrame } from "./PromptPageFrame";
+import { PromptPageFrame, type PromptScope } from "./PromptPageFrame";
 import {
   PI_PROMPT_SAVE_MUTATION_KEY,
   PiPromptTemplates,
@@ -39,7 +39,7 @@ export type PiPromptTab = "global" | "system" | "templates";
 interface PiPromptPanelProps {
   open: boolean;
   apps: AppId[];
-  onAppChange: (app: AppId) => void;
+  onAppChange: (app: PromptScope) => void;
   onInteractionBlockedChange?: (blocked: boolean) => void;
   onNavigationBlockedChange?: (blocked: boolean) => void;
 }
@@ -80,8 +80,15 @@ const PiPromptPanel: React.FC<PiPromptPanelProps> = ({
     importFromFile,
     getLatestPrompts,
   } = usePromptActions("pi", { notify: false });
-  const { displayPath, location, invalidate, moreItems } =
-    usePromptPageCommon("pi");
+  const {
+    displayPath,
+    location,
+    fileMeta,
+    sharedPrompts,
+    hasSharedText,
+    invalidate,
+    moreItems,
+  } = usePromptPageCommon("pi");
   const templates = usePiPromptTemplatesQuery();
 
   const dialogOpen = copyingId !== null;
@@ -174,12 +181,18 @@ const PiPromptPanel: React.FC<PiPromptPanelProps> = ({
     const previousActive = Object.entries(before).find(
       ([key, prompt]) => key !== id && prompt.enabled,
     );
-    const fileWasMissing = currentFileContent === null;
+    const fileWasMissing =
+      currentFileContent === null || (hasSharedText && !currentFileContent);
     void runWrite(async () => {
       await toggleEnabled(id, enabled);
       if (!enabled) {
         showPromptToast(t, {
-          title: t("prompts.toast.disabledPi", { name: target.name }),
+          title: t(
+            hasSharedText
+              ? "prompts.shared.disabledToast"
+              : "prompts.toast.disabledPi",
+            { name: target.name, path: displayPath },
+          ),
           description: t("pi.prompts.reloadNotice"),
           onUndo: async () => {
             await promptsApi.enablePrompt("pi", id);
@@ -348,13 +361,7 @@ const PiPromptPanel: React.FC<PiPromptPanelProps> = ({
       ? {
           label: t("prompts.targetFile"),
           path: displayPath,
-          meta: ` · ${
-            fileText === null
-              ? t("prompts.fileMissing")
-              : !fileText.trim()
-                ? t("prompts.fileEmpty")
-                : formatSize(utf8Bytes(fileText))
-          }`,
+          meta: ` · ${fileMeta}`,
         }
       : {
           label: t("prompts.targetDir"),
@@ -536,6 +543,7 @@ const PiPromptPanel: React.FC<PiPromptPanelProps> = ({
           appId="pi"
           editingId={editingId ?? undefined}
           initialData={editingId ? prompts[editingId] : undefined}
+          sharedPrompts={sharedPrompts}
           onSave={handleSave}
           onClose={() => setIsFormOpen(false)}
         />
