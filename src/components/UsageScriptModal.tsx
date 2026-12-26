@@ -354,7 +354,11 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               ?.replace(/\/+$/, "")
               .replace(/\/chat\/completions$/, ""),
           };
-        } else if (appId === "openclaw" || appId === "qoder") {
+        } else if (
+          appId === "openclaw" ||
+          appId === "qoder" ||
+          appId === "clink"
+        ) {
           // OpenClaw / Qoder: settingsConfig 顶层扁平（camelCase，对应 openclaw.json / Qoder settings.json）
           return {
             apiKey: (config as any).apiKey,

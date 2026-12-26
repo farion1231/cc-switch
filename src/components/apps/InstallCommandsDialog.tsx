@@ -66,6 +66,7 @@ const INSTALL_APPS: InstallApp[] = [
   "workbuddy",
   "claude-desktop",
   "zcode",
+  "clink",
 ];
 INSTALL_APPS.sort((left, right) =>
   installAppName(left).localeCompare(installAppName(right), "en"),

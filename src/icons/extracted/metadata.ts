@@ -462,6 +462,13 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["qoder", "qodercli", "alibaba", "agent", "coding"],
     defaultColor: "currentColor",
   },
+  clink: {
+    name: "clink",
+    displayName: "C-LINK",
+    category: "ai-provider",
+    keywords: ["clink", "c-link", "coros", "coroslink", "desktop"],
+    defaultColor: "#26B982",
+  },
   teamorouter: {
     name: "teamorouter",
     displayName: "TeamoRouter",

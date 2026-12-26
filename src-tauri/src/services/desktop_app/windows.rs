@@ -85,6 +85,9 @@ pub(super) fn find_target(app: &AppType, home: &Path, discovery: &Discovery) -> 
         AppType::Agy => crate::agy_config::desktop_launch_target()
             .filter(|path| is_application_file(path))
             .map(Target::application),
+        AppType::CLink => crate::clink_config::desktop_launch_target()
+            .filter(|path| is_application_file(path))
+            .map(Target::application),
         _ => None,
     }
 }
@@ -133,6 +136,7 @@ pub(super) fn is_current(target: &Target, app: &AppType) -> bool {
         AppType::Codex => has_image_name(path, "Codex.exe") && has_codex_resources(path),
         AppType::ClaudeDesktop => has_image_name(path, "Claude.exe"),
         AppType::Agy => !path.parent().is_some_and(crate::desktop_app::is_vscode_ide),
+        AppType::CLink => has_image_name(path, "C-LINK.exe"),
         _ => false,
     }
 }
@@ -930,5 +934,15 @@ mod tests {
         assert!(matcher.image_slice_matches(&wide_normalized(&stub)));
         assert!(matcher.image_slice_matches(&wide_normalized(&versioned)));
         assert!(!matcher.image_slice_matches(&wide_normalized(&unrelated)));
+    }
+
+    #[test]
+    fn clink_target_is_recognized_as_current_by_image_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let clink = write_file(tmp.path(), "CorosLink/C-LINK/C-LINK.exe", "");
+        let other = write_file(tmp.path(), "CorosLink/C-LINK/Other.exe", "");
+
+        assert!(is_current(&Target::application(clink), &AppType::CLink));
+        assert!(!is_current(&Target::application(other), &AppType::CLink));
     }
 }

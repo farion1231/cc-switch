@@ -53,7 +53,8 @@ pub(crate) fn provider_exists_in_live_config(
         | AppType::Codex
         | AppType::Gemini
         | AppType::GrokBuild
-        | AppType::Agy => Ok(false),
+        | AppType::Agy
+        | AppType::CLink => Ok(false),
     }
 }
 
@@ -84,7 +85,8 @@ pub(crate) fn remove_provider_from_live(
         | AppType::Agy
         | AppType::Omp
         | AppType::Qoder
-        | AppType::Copilot => Err(AppError::Message(format!(
+        | AppType::Copilot
+        | AppType::CLink => Err(AppError::Message(format!(
             "App {} does not support remove from live config",
             app_type.as_str()
         ))),
@@ -365,7 +367,8 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
         | AppType::Codebuddy
         | AppType::ZCode
         | AppType::Qoder
-        | AppType::ClaudeDesktop => false,
+        | AppType::ClaudeDesktop
+        | AppType::CLink => false,
     }
 }
 
@@ -450,7 +453,8 @@ pub(crate) fn remove_common_config_from_settings(
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::ZCode
-        | AppType::Qoder => Ok(settings.clone()),
+        | AppType::Qoder
+        | AppType::CLink => Ok(settings.clone()),
     }
 }
 
@@ -849,6 +853,9 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
                 "GitHub Copilot CLI providers are written through the Copilot provider service"
                     .into(),
             ));
+        }
+        AppType::CLink => {
+            crate::clink_config::apply_provider(provider)?;
         }
     }
     Ok(())
@@ -1250,6 +1257,7 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
             "Oh My Pi providers are read from Oh My Pi's native models file".to_string(),
         )),
         AppType::Copilot => crate::copilot_config::read_live_settings(),
+        AppType::CLink => crate::clink_config::read_live_settings(),
     }
 }
 
@@ -1383,6 +1391,16 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
             }
             live
         }
+        AppType::CLink => {
+            if !crate::clink_config::ai_config_path().exists() {
+                return Ok(false);
+            }
+            let live = crate::clink_config::read_live_settings()?;
+            if live.get("provider").and_then(Value::as_str).is_none() {
+                return Ok(false);
+            }
+            live
+        }
         // OpenCode, OpenClaw and Hermes use additive mode and are handled by early return above
         // (Copilot is additive too, but its official login card is imported above).
         AppType::OpenCode
@@ -1449,6 +1467,14 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         provider.name = "GitHub Copilot".to_string();
         provider.icon = Some("githubcopilot".to_string());
         provider.website_url = Some("https://github.com/features/copilot/cli".to_string());
+    } else if matches!(app_type, AppType::CLink) {
+        if let Some(pid) = provider
+            .settings_config
+            .get("provider")
+            .and_then(Value::as_str)
+        {
+            provider.name = crate::clink_config::provider_display_name(pid).to_string();
+        }
     }
 
     state.db.save_provider(&app_type, &provider)?;

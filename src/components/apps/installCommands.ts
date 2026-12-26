@@ -2,13 +2,20 @@ import installers from "@/config/appInstallers.json";
 import type { InstallMethod } from "@/lib/api/settings";
 import type { ToolName } from "./useToolManagement";
 
-export type DesktopInstallApp = "workbuddy" | "claude-desktop" | "zcode";
+export type DesktopInstallApp =
+  | "workbuddy"
+  | "claude-desktop"
+  | "zcode"
+  | "clink";
 export type InstallApp = ToolName | DesktopInstallApp;
 
 export const isDesktopInstallApp = (
   app: InstallApp,
 ): app is DesktopInstallApp =>
-  app === "workbuddy" || app === "claude-desktop" || app === "zcode";
+  app === "workbuddy" ||
+  app === "claude-desktop" ||
+  app === "zcode" ||
+  app === "clink";
 
 export type InstallPlatform = "macos" | "linux" | "windows";
 
@@ -112,6 +119,7 @@ export const OFFICIAL_INSTALL_PAGES: Record<
   },
   "claude-desktop": "https://claude.com/download",
   zcode: "https://zcode.z.ai/#all-downloads",
+  clink: "https://github.com/JunAkerBuilds/CorosLink/releases",
   qoder: "https://qoder.com/",
   qodercn: "https://qoder.com.cn/",
   copilot:
@@ -173,6 +181,15 @@ const channels: Record<InstallApp, PlatformChannels> = {
       guide("Desktop downloads", "https://zcode.z.ai/docs/install", {
         labelKey: "desktopDownloads",
       }),
+    ],
+  },
+  clink: {
+    all: [
+      guide(
+        "GitHub Releases",
+        "https://github.com/JunAkerBuilds/CorosLink/releases",
+        { destination: "release" },
+      ),
     ],
   },
   claude: {

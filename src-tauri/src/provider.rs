@@ -236,6 +236,10 @@ impl Provider {
                 let key = crate::qoder_config::resolve_credential(&key);
                 (str_at(settings.get("baseUrl")), key)
             }
+            AppType::CLink => (
+                str_at(settings.get("baseUrl")),
+                str_at(settings.get("apiKey")),
+            ),
             // Codex keeps its key in `auth.OPENAI_API_KEY` and its base URL
             // inside a TOML `config` string, not in an `env` map.
             AppType::Codex => {

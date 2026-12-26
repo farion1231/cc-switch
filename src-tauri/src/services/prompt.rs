@@ -110,12 +110,22 @@ impl PromptService {
         state.db.save_prompt(&app, &prompt)?;
 
         if prompt.enabled {
-            let target_path = prompt_file_path(&app)?;
-            write_text_file(&target_path, &prompt.content)?;
+            if matches!(app, AppType::CLink) {
+                crate::clink_config::write_instructions(&prompt.content)?;
+            } else {
+                let target_path = prompt_file_path(&app)?;
+                write_text_file(&target_path, &prompt.content)?;
+            }
         } else if clear_live {
-            let target_path = prompt_file_path(&app)?;
-            if target_path.exists() {
-                write_text_file(&target_path, "")?;
+            if matches!(app, AppType::CLink) {
+                if crate::clink_config::ai_config_path().exists() {
+                    crate::clink_config::write_instructions("")?;
+                }
+            } else {
+                let target_path = prompt_file_path(&app)?;
+                if target_path.exists() {
+                    write_text_file(&target_path, "")?;
+                }
             }
         }
 
@@ -153,48 +163,53 @@ impl PromptService {
 
         // 回填当前 live 文件内容到已启用的提示词，或创建备份
         let target_path = prompt_file_path(&app)?;
-        if target_path.exists() {
-            if let Ok(live_content) = std::fs::read_to_string(&target_path) {
-                if !live_content.trim().is_empty() {
-                    let mut prompts = state.db.get_prompts(&app)?;
+        let live_content_opt = if matches!(app, AppType::CLink) {
+            crate::clink_config::read_instructions().ok().flatten()
+        } else if target_path.exists() {
+            std::fs::read_to_string(&target_path).ok()
+        } else {
+            None
+        };
+        if let Some(live_content) = live_content_opt {
+            if !live_content.trim().is_empty() {
+                let mut prompts = state.db.get_prompts(&app)?;
 
-                    // 尝试回填到当前已启用的提示词
-                    if let Some((enabled_id, enabled_prompt)) = prompts
-                        .iter_mut()
-                        .find(|(_, p)| p.enabled)
-                        .map(|(id, p)| (id.clone(), p))
-                    {
-                        let timestamp = get_unix_timestamp()?;
-                        enabled_prompt.content = live_content.clone();
-                        enabled_prompt.updated_at = Some(timestamp);
-                        log::info!("回填 live 提示词内容到已启用项: {enabled_id}");
-                        state.db.save_prompt(&app, enabled_prompt)?;
-                    } else {
-                        // 没有已启用的提示词，则创建一次备份（避免重复备份）
-                        let content_exists = prompts
-                            .values()
-                            .any(|p| p.content.trim() == live_content.trim());
-                        if !content_exists {
-                            let timestamp = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .unwrap_or_default()
-                                .as_secs() as i64;
-                            let backup_id = format!("backup-{timestamp}");
-                            let backup_prompt = Prompt {
-                                id: backup_id.clone(),
-                                name: format!(
-                                    "原始提示词 {}",
-                                    chrono::Local::now().format("%Y-%m-%d %H:%M")
-                                ),
-                                content: live_content,
-                                description: Some("自动备份的原始提示词".to_string()),
-                                enabled: false,
-                                created_at: Some(timestamp),
-                                updated_at: Some(timestamp),
-                            };
-                            log::info!("回填 live 提示词内容，创建备份: {backup_id}");
-                            state.db.save_prompt(&app, &backup_prompt)?;
-                        }
+                // 尝试回填到当前已启用的提示词
+                if let Some((enabled_id, enabled_prompt)) = prompts
+                    .iter_mut()
+                    .find(|(_, p)| p.enabled)
+                    .map(|(id, p)| (id.clone(), p))
+                {
+                    let timestamp = get_unix_timestamp()?;
+                    enabled_prompt.content = live_content.clone();
+                    enabled_prompt.updated_at = Some(timestamp);
+                    log::info!("回填 live 提示词内容到已启用项: {enabled_id}");
+                    state.db.save_prompt(&app, enabled_prompt)?;
+                } else {
+                    // 没有已启用的提示词，则创建一次备份（避免重复备份）
+                    let content_exists = prompts
+                        .values()
+                        .any(|p| p.content.trim() == live_content.trim());
+                    if !content_exists {
+                        let timestamp = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs() as i64;
+                        let backup_id = format!("backup-{timestamp}");
+                        let backup_prompt = Prompt {
+                            id: backup_id.clone(),
+                            name: format!(
+                                "原始提示词 {}",
+                                chrono::Local::now().format("%Y-%m-%d %H:%M")
+                            ),
+                            content: live_content,
+                            description: Some("自动备份的原始提示词".to_string()),
+                            enabled: false,
+                            created_at: Some(timestamp),
+                            updated_at: Some(timestamp),
+                        };
+                        log::info!("回填 live 提示词内容，创建备份: {backup_id}");
+                        state.db.save_prompt(&app, &backup_prompt)?;
                     }
                 }
             }
@@ -210,7 +225,11 @@ impl PromptService {
         if let Some(prompt) = prompts.get_mut(id) {
             validate_prompt_content(&app, &prompt.content)?;
             prompt.enabled = true;
-            write_text_file(&target_path, &prompt.content)?; // 原子写入
+            if matches!(app, AppType::CLink) {
+                crate::clink_config::write_instructions(&prompt.content)?;
+            } else {
+                write_text_file(&target_path, &prompt.content)?; // 原子写入
+            }
             state.db.save_prompt(&app, prompt)?;
         } else {
             return Err(AppError::InvalidInput(format!("提示词 {id} 不存在")));
@@ -229,6 +248,9 @@ impl PromptService {
             PiAgentsFileGuard::acquire()?
                 .read()?
                 .content
+                .ok_or_else(|| AppError::Message("提示词文件不存在".to_string()))?
+        } else if matches!(app, AppType::CLink) {
+            crate::clink_config::read_instructions()?
                 .ok_or_else(|| AppError::Message("提示词文件不存在".to_string()))?
         } else {
             let file_path = prompt_file_path(&app)?;
@@ -261,6 +283,9 @@ impl PromptService {
         if matches!(app, AppType::Pi) {
             return Ok(PiAgentsFileGuard::acquire()?.read()?.content);
         }
+        if matches!(app, AppType::CLink) {
+            return crate::clink_config::read_instructions();
+        }
         let file_path = prompt_file_path(&app)?;
         if !file_path.exists() {
             return Ok(None);
@@ -287,10 +312,30 @@ impl PromptService {
             None
         };
         let prompts = state.db.get_prompts(&app)?;
-        let target_path = prompt_file_path(&app)?;
         if let Some(prompt) = prompts.values().find(|prompt| prompt.enabled) {
             validate_prompt_content(&app, &prompt.content)?;
         }
+        if matches!(app, AppType::CLink) {
+            let enabled: Vec<(&String, &Prompt)> = prompts
+                .iter()
+                .filter(|(_, prompt)| prompt.enabled)
+                .collect();
+            if let Some((_, prompt)) = enabled.first() {
+                crate::clink_config::write_instructions(&prompt.content)?;
+            }
+            if enabled.len() > 1 {
+                let ids = enabled
+                    .iter()
+                    .map(|(id, _)| id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(AppError::Message(format!(
+                    "多个 Prompt 同时启用，已按稳定顺序投影第一个；enabled IDs: {ids}"
+                )));
+            }
+            return Ok(());
+        }
+        let target_path = prompt_file_path(&app)?;
         if let Some(warning) = project_prompt_set_to_path(&prompts, &target_path)? {
             return Err(AppError::Message(warning));
         }
@@ -309,10 +354,20 @@ impl PromptService {
 
         let prompts = state.db.get_prompts(&app)?;
         if prompts.values().any(|prompt| prompt.enabled) {
-            let target_path = prompt_file_path(&app)?;
-            if target_path.exists() {
-                let live_content = std::fs::read_to_string(&target_path)
-                    .map_err(|e| AppError::io(&target_path, e))?;
+            let live_content_opt = if matches!(app, AppType::CLink) {
+                crate::clink_config::read_instructions()?
+            } else {
+                let target_path = prompt_file_path(&app)?;
+                if target_path.exists() {
+                    Some(
+                        std::fs::read_to_string(&target_path)
+                            .map_err(|e| AppError::io(&target_path, e))?,
+                    )
+                } else {
+                    None
+                }
+            };
+            if let Some(live_content) = live_content_opt {
                 let content_exists = prompts
                     .values()
                     .any(|prompt| prompt.content.trim() == live_content.trim());
@@ -389,6 +444,15 @@ impl PromptService {
                 },
                 Err(error) => {
                     log::warn!("读取提示词文件失败: {file_path:?}, 错误: {error}");
+                    return Ok(0);
+                }
+            }
+        } else if matches!(app, AppType::CLink) {
+            match crate::clink_config::read_instructions() {
+                Ok(Some(content)) => content,
+                Ok(None) => return Ok(0),
+                Err(error) => {
+                    log::warn!("读取 C-LINK 提示词失败: {file_path:?}, 错误: {error}");
                     return Ok(0);
                 }
             }

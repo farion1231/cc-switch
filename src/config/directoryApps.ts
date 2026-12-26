@@ -142,6 +142,13 @@ export const DIRECTORY_APPS = [
     placeholderKey: "settings.browsePlaceholderQoder",
     syncsLive: false,
   },
+  {
+    app: "clink",
+    field: "clinkConfigDir",
+    defaultFolder: ".config/C-LINK",
+    placeholderKey: "settings.browsePlaceholderClink",
+    syncsLive: true,
+  },
 ] as const satisfies readonly {
   app: AppId;
   field: keyof Settings;

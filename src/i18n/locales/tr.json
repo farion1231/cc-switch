@@ -1194,7 +1194,8 @@
         "invalidResponse": "Hizmet geçersiz veri döndürdü",
         "unavailable": "Hizmet veri sağlayamadı"
       }
-    }
+    },
+    "browsePlaceholderClink": "e.g., %APPDATA%\\C-LINK or ~/Library/Application Support/C-LINK"
   },
   "apps": {
     "claude": "Claude",
@@ -3909,7 +3910,8 @@
     "zcodeHelp": "ZCode bir masaüstü uygulamasıdır; buradan kurulamaz veya güncellenemez, kendini günceller. CC Switch ona yapılandırma dosyası (~/.zcode/v2/provider_config.json) üzerinden bağlanır.",
     "otherInstalls": "{{count}} daha fazla yükleme",
     "otherInstallsUpdatable": "{{count}} daha fazla yükleme ({{updatable}} güncellenebilir)",
-    "installsFound": "{{count}} kurulum bulundu"
+    "installsFound": "{{count}} kurulum bulundu",
+    "clinkHelp": "C-LINK is a desktop app and updates itself. CC Switch connects to its user data folder (ai.json, ai-secrets.bin, mcp.json); restart C-LINK after switching providers."
   },
   "appPage": {
     "moreActions": "{{name}} için diğer işlemler",
@@ -5252,5 +5254,20 @@
       "removeHint": "Qoder aynı anda yalnızca bir hesapta oturum açabilir. Geçmek için başka bir resmi kart ekleyin",
       "statusLoading": "Hesaplar yükleniyor…"
     }
+  },
+  "clink": {
+    "providerType": "C-LINK AI Provider",
+    "groupCustom": "Custom / Local Endpoint",
+    "groupKey": "API Key Providers",
+    "groupAccount": "Account & Local CLI",
+    "baseUrl": "OpenAI-Compatible Base URL",
+    "baseUrlHint": "Supports any https:// OpenAI-compatible API endpoint or a local/LAN http:// server (Ollama, LM Studio, etc.).",
+    "baseUrlRequired": "Please enter an endpoint URL.",
+    "apiKeyOptional": "API Key (Optional)",
+    "model": "Model",
+    "modelPlaceholder": "Leave blank to use C-LINK default model",
+    "effort": "Reasoning Effort (Optional)",
+    "programPath": "CLI Executable Path (Optional)",
+    "programPlaceholder": "Auto-detect CLI on PATH"
   }
 }

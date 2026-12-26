@@ -8,6 +8,7 @@ mod auto_launch;
 mod claude_desktop_config;
 mod claude_mcp;
 mod claude_plugin;
+pub mod clink_config;
 mod codebuddy_config;
 mod codex_config;
 mod codex_history_migration;
@@ -1666,6 +1667,7 @@ pub fn run() {
             commands::get_agy_desktop_status,
             commands::get_dsh_desktop_status,
             commands::get_opencode_desktop_status,
+            commands::get_clink_desktop_status,
             commands::get_agy_admin_gateway_path,
             commands::get_claude_desktop_default_routes,
             commands::import_claude_desktop_providers_from_claude,

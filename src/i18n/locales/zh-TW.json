@@ -1194,7 +1194,8 @@
         "invalidResponse": "服務回傳無效資料",
         "unavailable": "服務無法提供資料"
       }
-    }
+    },
+    "browsePlaceholderClink": "例如：%APPDATA%\\C-LINK 或 ~/Library/Application Support/C-LINK"
   },
   "apps": {
     "claude": "Claude",
@@ -3977,7 +3978,8 @@
     "wslFlag": "旗標",
     "otherInstalls": "另有 {{count}} 處安裝",
     "otherInstallsUpdatable": "另有 {{count}} 處安裝，{{updatable}} 處可更新",
-    "installsFound": "偵測到 {{count}} 處安裝"
+    "installsFound": "偵測到 {{count}} 處安裝",
+    "clinkHelp": "C-LINK 是桌面應用，由其自行更新。CC Switch 透過使用者資料目錄（ai.json、ai-secrets.bin、mcp.json）與其對接；切換供應商後需重啟 C-LINK 生效。"
   },
   "appPage": {
     "moreActions": "{{name}} 的更多操作",
@@ -5252,5 +5254,20 @@
       "removeHint": "Qoder 同時只能登入一個帳號，新增另一張官方卡即可切換",
       "statusLoading": "正在讀取帳號…"
     }
+  },
+  "clink": {
+    "providerType": "C-LINK AI 供應商",
+    "groupCustom": "自訂 / 本機端點",
+    "groupKey": "API Key 供應商",
+    "groupAccount": "帳號與本機 CLI",
+    "baseUrl": "OpenAI 相容介面位址",
+    "baseUrlHint": "支援任意 https:// 的 OpenAI 相容介面，或本機 / 區域網路 http:// 服務（如 Ollama、LM Studio）。",
+    "baseUrlRequired": "請填寫介面位址。",
+    "apiKeyOptional": "API Key（選填）",
+    "model": "模型",
+    "modelPlaceholder": "留空則使用 C-LINK 預設模型",
+    "effort": "推理強度（選填）",
+    "programPath": "CLI 執行檔路徑（選填）",
+    "programPlaceholder": "留空自動從 PATH 偵測"
   }
 }

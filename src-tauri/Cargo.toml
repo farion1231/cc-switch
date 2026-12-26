@@ -110,6 +110,8 @@ secret-service = { version = "~5.1.0", features = ["rt-async-io-crypto-rust"] }
 
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 libc = "0.2"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 winreg = "0.52"
@@ -121,6 +123,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Globalization",
     "Win32_Security",
     "Win32_Security_Credentials",
+    "Win32_Security_Cryptography",
     "Win32_Storage_FileSystem",
     "Win32_Graphics_Gdi",
     "Win32_System_Diagnostics_ToolHelp",

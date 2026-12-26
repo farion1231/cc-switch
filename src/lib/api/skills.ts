@@ -19,7 +19,8 @@ export type AppType =
   | "agy"
   | "omp"
   | "copilot"
-  | "codebuddy";
+  | "codebuddy"
+  | "clink";
 
 /** Skill 应用启用状态 */
 export interface SkillApps {
@@ -36,6 +37,7 @@ export interface SkillApps {
   kimi?: boolean;
   dsh?: boolean;
   qoder?: boolean;
+  clink?: boolean;
   agy?: boolean;
   omp?: boolean;
   copilot?: boolean;

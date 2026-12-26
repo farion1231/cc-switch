@@ -75,6 +75,9 @@ pub(super) fn find_target(app: &AppType, home: &Path, _discovery: &Discovery) ->
         AppType::Agy => {
             crate::agy_config::desktop_launch_target().filter(|path| is_macos_bundle(path))
         }
+        AppType::CLink => {
+            crate::clink_config::desktop_launch_target().filter(|path| is_macos_bundle(path))
+        }
         _ => None,
     }
 }
@@ -319,6 +322,13 @@ pub(super) fn is_current(target: &Target, app: &AppType) -> bool {
 pub(super) fn find_target(app: &AppType, home: &Path, discovery: &Discovery) -> Option<Target> {
     if *app == AppType::Agy {
         if let Some(path) = crate::agy_config::desktop_launch_target() {
+            if let Some(resolved) = LinuxTarget::resolve(app.as_str(), &path) {
+                return Some(resolved);
+            }
+        }
+    }
+    if *app == AppType::CLink {
+        if let Some(path) = crate::clink_config::desktop_launch_target() {
             if let Some(resolved) = LinuxTarget::resolve(app.as_str(), &path) {
                 return Some(resolved);
             }

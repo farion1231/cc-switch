@@ -799,6 +799,7 @@ impl SkillService {
                 }
             }
             AppType::ClaudeDesktop
+            | AppType::CLink
             | AppType::Mcode
             | AppType::Kimi
             | AppType::Dsh
@@ -836,6 +837,7 @@ impl SkillService {
             }
             AppType::Claude => home.join(".claude").join("skills"),
             AppType::ClaudeDesktop => home.join(".claude-desktop").join("skills"),
+            AppType::CLink => crate::clink_config::data_dir().join("skills"),
             AppType::Codex => home.join(".codex").join("skills"),
             AppType::Gemini => home.join(".gemini").join("skills"),
             AppType::GrokBuild => home.join(".grok").join("skills"),
@@ -903,7 +905,7 @@ impl SkillService {
 
     fn validate_skill_storage_destination(ssot_dir: &Path) -> Result<()> {
         for app in AppType::all() {
-            if matches!(app, AppType::ClaudeDesktop) {
+            if matches!(app, AppType::ClaudeDesktop | AppType::CLink) {
                 continue;
             }
             let app_dir = Self::get_app_skills_dir(&app)?;

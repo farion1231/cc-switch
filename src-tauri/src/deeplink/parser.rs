@@ -108,6 +108,7 @@ fn parse_provider_deeplink(
             | "omp"
             | "workbuddy"
             | "zcode"
+            | "clink"
     ) {
         return Err(AppError::InvalidInput(format!(
             "Invalid provider app type: '{app}'"

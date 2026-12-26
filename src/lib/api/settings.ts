@@ -143,7 +143,7 @@ export const settingsApi = {
 
   /** 只查应用本体在不在，不看配置文件。 */
   async isDesktopAppInstalled(
-    appId: "workbuddy" | "zcode",
+    appId: "workbuddy" | "zcode" | "clink",
     workbuddyEdition?: WorkBuddyEdition,
   ): Promise<boolean> {
     return await invoke("is_desktop_app_installed", {
@@ -162,6 +162,10 @@ export const settingsApi = {
 
   async getOpencodeDesktopStatus(): Promise<DesktopAppStatus> {
     return await invoke("get_opencode_desktop_status");
+  },
+
+  async getClinkDesktopStatus(): Promise<DesktopAppStatus> {
+    return await invoke("get_clink_desktop_status");
   },
 
   /** 开着网关、会压过 CC Switch 设置的 Antigravity 系统级配置的路径；没有则为 null */

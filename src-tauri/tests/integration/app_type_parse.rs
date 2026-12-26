@@ -36,3 +36,11 @@ fn qoder_is_one_app_for_both_editions() {
     assert!(AppType::from_str("qoder-cn").is_err());
     assert_eq!(AppType::Qoder.as_str(), "qoder");
 }
+
+#[test]
+fn clink_aliases_parse_to_clink() {
+    for alias in ["clink", "c-link", "C-LINK", "c_link", "coroslink"] {
+        assert_eq!(AppType::from_str(alias).unwrap(), AppType::CLink);
+    }
+    assert_eq!(AppType::CLink.as_str(), "clink");
+}

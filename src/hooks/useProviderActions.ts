@@ -326,6 +326,10 @@ export function useProviderActions(
             // 直连、路由换一家都改了 Desktop 的配置文件，它只在启动时读
             messageKey = "notifications.claudeDesktopRestartRequired";
             defaultMessage = "切换成功，重启 Claude Desktop 后生效";
+          } else if (activeApp === "clink") {
+            // C-LINK 仅在启动时读取 ai.json 和 ai-secrets.bin
+            messageKey = "notifications.clinkRestartRequired";
+            defaultMessage = "切换成功，重启 C-LINK 后生效";
           } else if (activeApp === "agy") {
             // CLI 每次启动都读 config.json；桌面版只在启动时读
             messageKey = "notifications.agyRestartRequired";

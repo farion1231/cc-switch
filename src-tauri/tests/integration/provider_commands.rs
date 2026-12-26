@@ -951,6 +951,7 @@ command = "say"
                 codebuddy: false,
                 zcode: false,
                 qoder: false,
+                clink: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,

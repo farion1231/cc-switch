@@ -129,12 +129,14 @@ type Row =
   | { kind: "tool"; tool: ToolName }
   | { kind: "desktop" }
   | { kind: "workbuddy" }
-  | { kind: "zcode" };
+  | { kind: "zcode" }
+  | { kind: "clink" };
 
 const ROW_BY_APP = Object.fromEntries([
   ["claude-desktop", { kind: "desktop" }],
   ["workbuddy", { kind: "workbuddy" }],
   ["zcode", { kind: "zcode" }],
+  ["clink", { kind: "clink" }],
   ...TOOL_NAMES.map((tool) => [TOOL_APP_IDS[tool], { kind: "tool", tool }]),
 ]) as Record<AppId, Row>;
 
@@ -156,7 +158,9 @@ const rowKey = (row: Row): AppId =>
       ? "workbuddy"
       : row.kind === "zcode"
         ? "zcode"
-        : TOOL_APP_IDS[row.tool];
+        : row.kind === "clink"
+          ? "clink"
+          : TOOL_APP_IDS[row.tool];
 
 // 只上下拖，且停在本组的列表框里：列表框裁掉超出的部分，拖出去整行会看不见
 const verticalDragModifiers: Modifier[] = [
@@ -311,7 +315,7 @@ export function AppsPage() {
     : undefined;
 
   const installFromChannel = async (app: InstallApp, method: InstallMethod) => {
-    if (app === "workbuddy" || app === "zcode") return;
+    if (app === "workbuddy" || app === "zcode" || app === "clink") return;
     if (app !== "claude-desktop") {
       await tools.handleRunToolAction([app], "install", {
         installMethod: method,
@@ -356,6 +360,16 @@ export function AppsPage() {
   const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
     queryKey: ["config-status", "zcode"],
     queryFn: () => getDesktopAppStatus("zcode"),
+    staleTime: 30_000,
+  });
+  const { data: clinkStatus, isPending: isClinkStatusPending } = useQuery({
+    queryKey: ["config-status", "clink"],
+    queryFn: () => getDesktopAppStatus("clink"),
+    staleTime: 30_000,
+  });
+  const { data: clinkDesktopStatus } = useQuery({
+    queryKey: ["clink-desktop-status"],
+    queryFn: () => settingsApi.getClinkDesktopStatus(),
     staleTime: 30_000,
   });
   const {
@@ -657,7 +671,38 @@ export function AppsPage() {
     );
 
   const renderRow = (row: Row, section: RowSection["key"]) =>
-    row.kind === "zcode" ? (
+    row.kind === "clink" ? (
+      <AppRow
+        key="clink"
+        app="clink"
+        name={<span className="truncate">{APP_DISPLAY_NAME.clink}</span>}
+        version={
+          clinkDesktopStatus?.version ? (
+            <span className="font-mono text-body font-medium tabular-nums text-fg-1">
+              {clinkDesktopStatus.version}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-caption text-fg-2">
+              {clinkStatus?.connected
+                ? t("appsPage.desktopConnected")
+                : notConnectedLabel(section)}
+              <HelpTip title={APP_DISPLAY_NAME.clink} align="end">
+                {t("appsPage.clinkHelp", {
+                  defaultValue:
+                    "C-LINK is a desktop app. Provider switches, MCP servers, and coach instructions take effect after restarting C-LINK.",
+                })}
+              </HelpTip>
+            </span>
+          )
+        }
+        visibility={visibilitySwitch("clink")}
+        action={
+          !isClinkStatusPending &&
+          !clinkStatus?.installed &&
+          desktopInstallButton("clink")
+        }
+      />
+    ) : row.kind === "zcode" ? (
       <AppRow
         key="zcode"
         app="zcode"
@@ -1015,6 +1060,7 @@ export function AppsPage() {
           officialClaudeDesktop={Boolean(officialClaude)}
           isAppInstalled={(app) => {
             if (app === "zcode") return false;
+            if (app === "clink") return Boolean(clinkStatus?.installed);
             if (app === "claude-desktop") {
               return Boolean(officialClaude || desktopStatus?.installed);
             }

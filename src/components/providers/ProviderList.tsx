@@ -416,6 +416,35 @@ export function ProviderList({
         queue: switchMode.queue.filter((id) => known.has(id)),
       });
     }
+    if (!appHas(appId, "additive")) {
+      // 直连单活应用（如 C-LINK，无本地路由模式）：复用切换式卡片呈现，展示「使用中」与「切换/启用」按钮
+      return buildSwitchSections({
+        app: appId,
+        t,
+        providers: filteredProviders,
+        active: "direct",
+        view: "direct",
+        directId: currentProviderId || null,
+        routeId: null,
+        failoverOn: false,
+        queue: [],
+        stackMembers: new Map(),
+        routingReason: () => "",
+        serviceRunning: false,
+        actions: {
+          switchDirect: onSwitch,
+          needsRouteDialog: () => undefined,
+          exitAndUse: onSwitch,
+          routeTo: () => undefined,
+          queueAdd: () => undefined,
+          queueRemove: () => undefined,
+          queueMove: () => undefined,
+          stackAdd: () => undefined,
+          stackRemove: () => undefined,
+          stackSetDefault: () => undefined,
+        },
+      });
+    }
     const defaultPrimary =
       (appId === "openclaw"
         ? openclawDefaultModel?.primary

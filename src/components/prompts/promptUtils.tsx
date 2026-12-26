@@ -27,6 +27,7 @@ const PROMPT_FILE_NAME: Partial<Record<AppId, string>> = {
   copilot: "copilot-instructions.md",
   workbuddy: "MEMORY.md",
   codebuddy: "CODEBUDDY.md",
+  clink: "ai.json",
 };
 
 export function promptFileName(app: AppId): string {

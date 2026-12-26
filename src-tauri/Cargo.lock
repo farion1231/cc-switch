@@ -746,6 +746,7 @@ dependencies = [
 name = "cc-switch"
 version = "4.0.62"
 dependencies = [
+ "aes",
  "aho-corasick",
  "anyhow",
  "arboard",
@@ -756,6 +757,7 @@ dependencies = [
  "block2",
  "brotli",
  "bytes",
+ "cbc",
  "chrono",
  "dirs 5.0.1",
  "dunce",

@@ -28,7 +28,7 @@ import {
  * 装了没打开过时还没有配置文件，装在别处（或 Linux 上）时查不到应用本体。
  */
 export async function getDesktopAppStatus(
-  app: "workbuddy" | "zcode",
+  app: "workbuddy" | "zcode" | "clink",
   edition?: WorkBuddyEdition,
 ) {
   const [config, detected, official] = await Promise.all([
@@ -201,6 +201,7 @@ function resolveAppInstalledStatus(
     desktopInstalled: boolean | null;
     workbuddyInstalled: boolean | null;
     zcodeInstalled: boolean | null;
+    clinkInstalled: boolean | null;
     agyDesktopInstalled: boolean | null;
     dshDesktopInstalled: boolean | null;
     opencodeDesktopInstalled: boolean | null;
@@ -209,6 +210,7 @@ function resolveAppInstalledStatus(
   if (app === "claude-desktop") return ctx.desktopInstalled;
   if (app === "workbuddy") return ctx.workbuddyInstalled;
   if (app === "zcode") return ctx.zcodeInstalled;
+  if (app === "clink") return ctx.clinkInstalled;
 
   const tool: ToolName | undefined =
     app === "qoder" ? ctx.qoderTool : CLI_TOOL_BY_APP[app];
@@ -302,6 +304,13 @@ export function useAppDisplayOrder(
     enabled: inTauri,
   });
 
+  const { data: clinkStatus, isPending: isClinkStatusPending } = useQuery({
+    queryKey: ["config-status", "clink"],
+    queryFn: () => getDesktopAppStatus("clink"),
+    staleTime: 30_000,
+    enabled: inTauri,
+  });
+
   const { data: officialClaude, isPending: isOfficialClaudePending } = useQuery(
     {
       queryKey: ["official-claude-desktop-installation"],
@@ -377,6 +386,12 @@ export function useAppDisplayOrder(
       : !inTauri || isZcodeStatusPending
         ? null
         : false;
+  const clinkInstalled =
+    clinkStatus !== undefined
+      ? Boolean(clinkStatus.installed)
+      : !inTauri || isClinkStatusPending
+        ? null
+        : false;
   const agyDesktopInstalled =
     agyDesktopStatus !== undefined
       ? Boolean(agyDesktopStatus.installed)
@@ -407,6 +422,7 @@ export function useAppDisplayOrder(
         desktopInstalled,
         workbuddyInstalled,
         zcodeInstalled,
+        clinkInstalled,
         agyDesktopInstalled,
         dshDesktopInstalled,
         opencodeDesktopInstalled,
@@ -416,6 +432,7 @@ export function useAppDisplayOrder(
   }, [
     agyDesktopInstalled,
     baseOrder,
+    clinkInstalled,
     desktopInstalled,
     dshDesktopInstalled,
     installReports,

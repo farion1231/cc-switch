@@ -358,6 +358,24 @@ export const APP_SPECS = {
     desktopApp: false,
     restartToApply: false,
   },
+  // C-LINK (CorosLink Desktop)：Electron 桌面应用，ai.json 单活切换，配置与 MCP / 教练指令
+  // 需重启应用生效。
+  clink: {
+    localProxy: false,
+    routeMode: false,
+    stack: false,
+    additive: false,
+    skills: false,
+    mcp: true,
+    prompts: true,
+    plugins: false,
+    managedAccount: false,
+    piFamily: false,
+    editorView: false,
+    officialSubscription: false,
+    desktopApp: true,
+    restartToApply: true,
+  },
 } as const satisfies Record<AppId, AppCaps>;
 
 /** `APP_SPECS` 里 `cap` 为 true 的应用 ID */

@@ -8270,6 +8270,12 @@ impl ProviderService {
         if matches!(app_type, AppType::ClaudeDesktop) {
             return Self::switch_desktop_direct(state, provider);
         }
+        if matches!(app_type, AppType::CLink) {
+            crate::clink_config::apply_provider(provider)?;
+            state.db.set_current_provider(&app_type, &provider.id)?;
+            crate::settings::set_current_provider(&app_type, Some(provider.id.as_str()))?;
+            return Ok(SwitchResult::default());
+        }
 
         // OMO ↔ OMO Slim are mutually exclusive; activating one removes the other's config file.
         if matches!(app_type, AppType::OpenCode) {
@@ -8626,7 +8632,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode | AppType::Qoder => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder | AppType::CLink => Ok(String::new()),
         }
     }
 
@@ -8653,7 +8659,7 @@ impl ProviderService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy => Ok(String::new()),
-            AppType::ZCode | AppType::Qoder => Ok(String::new()),
+            AppType::ZCode | AppType::Qoder | AppType::CLink => Ok(String::new()),
         }
     }
 
@@ -9468,6 +9474,9 @@ impl ProviderService {
             AppType::Qoder if qoder::is_official(provider) => {}
             AppType::Qoder => {
                 crate::qoder_models::validate_provider(&provider.id, &provider.settings_config)?
+            }
+            AppType::CLink => {
+                crate::clink_config::parse_provider_config(&provider.settings_config)?;
             }
         }
 

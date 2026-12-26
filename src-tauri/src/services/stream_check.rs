@@ -210,6 +210,43 @@ impl StreamCheckService {
                 .filter(|s| !s.is_empty())
                 .map(|s| s.trim_end_matches('/').to_string())
                 .ok_or_else(|| AppError::Message("Qoder provider is missing baseUrl".into())),
+            AppType::CLink => {
+                let kind = provider
+                    .settings_config
+                    .get("provider")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let explicit = provider
+                    .settings_config
+                    .get("baseUrl")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.trim_end_matches('/').to_string());
+                if let Some(url) = explicit {
+                    Ok(url)
+                } else {
+                    match kind {
+                        "openai" => Ok("https://api.openai.com/v1".to_string()),
+                        "anthropic" => Ok("https://api.anthropic.com".to_string()),
+                        "gemini" => {
+                            Ok("https://generativelanguage.googleapis.com/v1beta".to_string())
+                        }
+                        "deepseek" => Ok("https://api.deepseek.com".to_string()),
+                        "openrouter" => Ok("https://openrouter.ai/api/v1".to_string()),
+                        "qwen" => Ok(
+                            "https://dashscope-intl.aliyuncs.com/compatible-mode/v1".to_string()
+                        ),
+                        "qwen-cn" => {
+                            Ok("https://dashscope.aliyuncs.com/compatible-mode/v1".to_string())
+                        }
+                        "mimo" => Ok("https://api.xiaomimimo.com/v1".to_string()),
+                        _ => Err(AppError::Message(
+                            "C-LINK provider does not have a checkable baseUrl".into(),
+                        )),
+                    }
+                }
+            }
             AppType::ClaudeDesktop => ClaudeAdapter::new()
                 .extract_base_url(provider)
                 .map_err(|e| AppError::Message(format!("Failed to extract base_url: {e}"))),

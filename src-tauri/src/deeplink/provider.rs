@@ -311,6 +311,7 @@ impl ApiFormat {
             (AppType::ZCode, Anthropic) => Some("anthropic"),
             (AppType::ZCode, OpenAiChat) => Some("openai-compatible"),
             (AppType::ZCode, OpenAiResponses) => Some("openai"),
+            (AppType::CLink, OpenAiChat) => Some("local"),
             _ => None,
         }
     }
@@ -466,6 +467,21 @@ pub(crate) fn build_provider_from_request(
         }
         AppType::Agy => build_agy_settings(request, api_format)?,
         AppType::Omp => build_omp_settings(request, api_format)?,
+        AppType::CLink => {
+            let mut obj = serde_json::Map::new();
+            obj.insert("provider".to_string(), json!("local"));
+            let endpoint = get_primary_endpoint(request);
+            if !endpoint.is_empty() {
+                obj.insert("baseUrl".to_string(), json!(endpoint));
+            }
+            if let Some(key) = request.api_key.as_deref().filter(|s| !s.is_empty()) {
+                obj.insert("apiKey".to_string(), json!(key));
+            }
+            if let Some(model) = request.model.as_deref().filter(|s| !s.is_empty()) {
+                obj.insert("model".to_string(), json!(model));
+            }
+            serde_json::Value::Object(obj)
+        }
     };
 
     // Build usage script configuration if provided

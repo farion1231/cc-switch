@@ -39,7 +39,7 @@ pub struct McpDiscoveryResult {
 /// 从应用导入 MCP 的范围和顺序，导入和发现共用这一张表。
 /// 新应用支持 MCP 时加在这里，再在 `import_from_app` / `discover_from_app` 的 match 里各补一支
 /// （两处都不写兜底分支，漏写编译不过）。
-const MCP_IMPORT_APPS: [AppType; 17] = [
+const MCP_IMPORT_APPS: [AppType; 18] = [
     AppType::Claude,
     AppType::Codex,
     AppType::Gemini,
@@ -57,6 +57,7 @@ const MCP_IMPORT_APPS: [AppType; 17] = [
     AppType::Copilot,
     AppType::ZCode,
     AppType::Qoder,
+    AppType::CLink,
 ];
 
 /// 这些应用的 live 写入和数据库提交在同一步完成（各自的 `sync_and_commit`），
@@ -140,6 +141,7 @@ impl McpService {
             AppType::Copilot => return mcp::copilot::discover_ids(),
             AppType::Codebuddy => return mcp::codebuddy::discover_ids(),
             AppType::Qoder => return mcp::qoder::discover_ids(),
+            AppType::CLink => return mcp::clink::discover_ids(),
             AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(Vec::new()),
         };
         // 这几个读取器只填内存里的临时结构，不碰原生文件和数据库
@@ -579,6 +581,7 @@ impl McpService {
             AppType::Codebuddy => mcp::codebuddy::sync(&server.id, Some(&server.server))?,
             AppType::ZCode => mcp::sync_single_server_to_zcode(&server.id, &server.server)?,
             AppType::Qoder => mcp::qoder::sync(&server.id, Some(&server.server))?,
+            AppType::CLink => mcp::sync_single_server_to_clink(&server.id, &server.server)?,
         }
         Ok(())
     }
@@ -630,6 +633,7 @@ impl McpService {
             AppType::Codebuddy => mcp::codebuddy::sync(id, None)?,
             AppType::ZCode => mcp::remove_server_from_zcode(id)?,
             AppType::Qoder => mcp::qoder::sync(id, None)?,
+            AppType::CLink => mcp::remove_server_from_clink(id)?,
         }
         Ok(())
     }
@@ -786,6 +790,7 @@ impl McpService {
             AppType::OpenCode => mcp::import_from_opencode,
             AppType::Hermes => mcp::import_from_hermes,
             AppType::ZCode => mcp::import_from_zcode,
+            AppType::CLink => mcp::import_from_clink,
             AppType::Mcode => return mcp::mcode::import(state, selection),
             AppType::Kimi => return mcp::kimi::import(state, selection),
             AppType::Dsh => return mcp::dsh::import(state, selection),

@@ -1194,7 +1194,8 @@
         "invalidResponse": "Сервис вернул неверные данные",
         "unavailable": "Сервис не смог предоставить данные"
       }
-    }
+    },
+    "browsePlaceholderClink": "e.g., %APPDATA%\\C-LINK or ~/Library/Application Support/C-LINK"
   },
   "apps": {
     "claude": "Claude",
@@ -3977,7 +3978,8 @@
     "wslFlag": "Флаг",
     "otherInstalls": "Других установок: {{count}}",
     "otherInstallsUpdatable": "Других установок: {{count}}, можно обновить: {{updatable}}",
-    "installsFound": "Найдено установок: {{count}}"
+    "installsFound": "Найдено установок: {{count}}",
+    "clinkHelp": "C-LINK is a desktop app and updates itself. CC Switch connects to its user data folder (ai.json, ai-secrets.bin, mcp.json); restart C-LINK after switching providers."
   },
   "appPage": {
     "moreActions": "Другие действия для {{name}}",
@@ -5252,5 +5254,20 @@
       "removeHint": "Qoder может быть авторизован только в одном аккаунте. Добавьте другую официальную карточку, чтобы переключиться",
       "statusLoading": "Загрузка аккаунтов…"
     }
+  },
+  "clink": {
+    "providerType": "C-LINK AI Provider",
+    "groupCustom": "Custom / Local Endpoint",
+    "groupKey": "API Key Providers",
+    "groupAccount": "Account & Local CLI",
+    "baseUrl": "OpenAI-Compatible Base URL",
+    "baseUrlHint": "Supports any https:// OpenAI-compatible API endpoint or a local/LAN http:// server (Ollama, LM Studio, etc.).",
+    "baseUrlRequired": "Please enter an endpoint URL.",
+    "apiKeyOptional": "API Key (Optional)",
+    "model": "Model",
+    "modelPlaceholder": "Leave blank to use C-LINK default model",
+    "effort": "Reasoning Effort (Optional)",
+    "programPath": "CLI Executable Path (Optional)",
+    "programPlaceholder": "Auto-detect CLI on PATH"
   }
 }

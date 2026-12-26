@@ -163,6 +163,15 @@ pub async fn get_config_status(
                     .into_owned(),
             })
         }
+        AppType::CLink => {
+            let ai_path = crate::clink_config::ai_config_path();
+            Ok(ConfigStatus {
+                exists: ai_path.exists() || crate::clink_config::data_dir().exists(),
+                path: crate::clink_config::data_dir()
+                    .to_string_lossy()
+                    .into_owned(),
+            })
+        }
     }
 }
 
@@ -183,6 +192,9 @@ pub async fn is_desktop_app_installed(
         AppType::ZCode => tokio::task::spawn_blocking(|| crate::desktop_app::is_installed("ZCode"))
             .await
             .map_err(|e| format!("检测 ZCode 失败: {e}")),
+        AppType::CLink => tokio::task::spawn_blocking(crate::clink_config::is_app_installed)
+            .await
+            .map_err(|e| format!("检测 C-LINK 失败: {e}")),
         other => Err(format!("{} 不支持桌面应用检测", other.as_str())),
     }
 }
@@ -206,6 +218,13 @@ pub async fn get_opencode_desktop_status() -> Result<crate::desktop_app::Desktop
     tokio::task::spawn_blocking(crate::opencode_config::desktop_status)
         .await
         .map_err(|e| format!("检测 OpenCode 桌面应用失败: {e}"))
+}
+
+#[tauri::command]
+pub async fn get_clink_desktop_status() -> Result<crate::desktop_app::DesktopAppStatus, String> {
+    tokio::task::spawn_blocking(crate::clink_config::desktop_status)
+        .await
+        .map_err(|e| format!("检测 C-LINK 桌面应用失败: {e}"))
 }
 
 /// 开着网关、会压过 CC Switch 设置的 Antigravity 系统级配置的路径；没有则为 `None`。
@@ -267,6 +286,7 @@ fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
         AppType::Codebuddy => crate::codebuddy_config::data_dir(),
         AppType::ZCode => crate::zcode_config::get_zcode_dir(),
         AppType::Qoder => crate::qoder_config::data_dir(crate::qoder_config::current_edition()),
+        AppType::CLink => crate::clink_config::data_dir(),
     };
 
     Ok(dir)

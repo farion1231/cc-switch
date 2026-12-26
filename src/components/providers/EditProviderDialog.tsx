@@ -50,6 +50,7 @@ const LIVE_FILE: Partial<Record<AppId, string>> = {
   claude: "~/.claude/settings.json",
   codex: "~/.codex/config.toml",
   gemini: "~/.gemini/.env",
+  clink: "C-LINK/ai.json",
 };
 const SWITCH_APPS: AppId[] = [
   "claude",
@@ -57,6 +58,7 @@ const SWITCH_APPS: AppId[] = [
   "gemini",
   "grokbuild",
   "claude-desktop",
+  "clink",
 ];
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>

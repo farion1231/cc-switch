@@ -97,6 +97,8 @@ pub struct VisibleApps {
     pub zcode: bool,
     #[serde(default = "default_true")]
     pub qoder: bool,
+    #[serde(default = "default_true")]
+    pub clink: bool,
 }
 
 impl Default for VisibleApps {
@@ -121,6 +123,7 @@ impl Default for VisibleApps {
             codebuddy: true,
             zcode: true,
             qoder: true,
+            clink: true,
         }
     }
 }
@@ -148,6 +151,7 @@ impl VisibleApps {
             AppType::Codebuddy => self.codebuddy,
             AppType::ZCode => self.zcode,
             AppType::Qoder => self.qoder,
+            AppType::CLink => self.clink,
         }
     }
 }
@@ -753,6 +757,9 @@ pub struct AppSettings {
     /// 覆盖 Qoder CLI（国内版）配置目录（可选）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qoder_cn_config_dir: Option<String>,
+    /// 覆盖 C-LINK 用户数据目录（可选）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clink_config_dir: Option<String>,
 
     // ===== 当前供应商 ID（设备级）=====
     /// 当前 Claude 供应商 ID（本地存储，优先于数据库 is_current）
@@ -788,6 +795,9 @@ pub struct AppSettings {
     /// 当前 ZCode 供应商 ID（本地存储，保持结构一致）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current_provider_zcode: Option<String>,
+    /// 当前 C-LINK 供应商 ID（本地存储，优先于数据库 is_current）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_provider_clink: Option<String>,
 
     // ===== 本地路由（设备级）=====
     /// 写给客户端的代理主机（IP 或主机名），空/未设时按监听地址推（`0.0.0.0` → `127.0.0.1`）。
@@ -930,6 +940,7 @@ impl Default for AppSettings {
             zcode_config_dir: None,
             qoder_config_dir: None,
             qoder_cn_config_dir: None,
+            clink_config_dir: None,
             current_provider_claude: None,
             current_provider_claude_desktop: None,
             current_provider_codex: None,
@@ -941,6 +952,7 @@ impl Default for AppSettings {
             current_provider_agy: None,
             current_provider_copilot: None,
             current_provider_zcode: None,
+            current_provider_clink: None,
             proxy_client_host: None,
             skill_sync_method: SyncMethod::default(),
             skill_storage_location: SkillStorageLocation::default(),
@@ -995,6 +1007,7 @@ impl AppSettings {
             &mut self.zcode_config_dir,
             &mut self.qoder_config_dir,
             &mut self.qoder_cn_config_dir,
+            &mut self.clink_config_dir,
         ] {
             *dir = dir
                 .as_deref()
@@ -1569,6 +1582,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
             QoderEdition::Global => &settings.qoder_config_dir,
             QoderEdition::Cn => &settings.qoder_cn_config_dir,
         },
+        AppType::CLink => &settings.clink_config_dir,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1597,6 +1611,14 @@ pub fn get_qoder_override_dir(edition: QoderEdition) -> Option<PathBuf> {
 pub fn get_zcode_override_dir() -> Option<PathBuf> {
     read_settings()
         .zcode_config_dir
+        .as_deref()
+        .map(resolve_override_path)
+}
+
+/// C-LINK 用户数据目录覆盖
+pub fn get_clink_override_dir() -> Option<PathBuf> {
+    read_settings()
+        .clink_config_dir
         .as_deref()
         .map(resolve_override_path)
 }
@@ -1663,6 +1685,7 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         AppType::Agy => settings.current_provider_agy.clone(),
         AppType::Copilot => settings.current_provider_copilot.clone(),
         AppType::ZCode => settings.current_provider_zcode.clone(),
+        AppType::CLink => settings.current_provider_clink.clone(),
         AppType::Pi
         | AppType::Mcode
         | AppType::Kimi
@@ -1692,6 +1715,7 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         AppType::Agy => settings.current_provider_agy = id_owned.clone(),
         AppType::Copilot => settings.current_provider_copilot = id_owned.clone(),
         AppType::ZCode => settings.current_provider_zcode = id_owned.clone(),
+        AppType::CLink => settings.current_provider_clink = id_owned.clone(),
         AppType::Pi
         | AppType::Mcode
         | AppType::Kimi
