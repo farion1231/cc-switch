@@ -53,8 +53,6 @@ pub(super) fn request_compression_for(
     }
 }
 
-/// 小于这个大小不压：省下的流量抵不上多一次被拒重发的风险。
-const MIN_BODY_BYTES: usize = 64 * 1024;
 /// 超过这个大小放到阻塞线程池压，不占用异步线程。
 const OFFLOAD_BODY_BYTES: usize = 1024 * 1024;
 /// 和 Codex 客户端一致（`zstd::stream::encode_all`，级别 3）。
@@ -132,8 +130,7 @@ impl RequestForwarder {
         let Some(encoding) = compression.content_encoding() else {
             return send(headers, body_bytes).await;
         };
-        if body_bytes.len() < MIN_BODY_BYTES
-            || !is_json_content_type(&headers)
+        if !is_json_content_type(&headers)
             || headers.contains_key(http::header::CONTENT_ENCODING)
             || self.sends_plain_body(url, encoding)
         {

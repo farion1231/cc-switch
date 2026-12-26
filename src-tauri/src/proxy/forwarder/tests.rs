@@ -6946,7 +6946,7 @@ mod request_compression {
     }
 
     #[tokio::test]
-    async fn inline_image_json_roundtrips_while_url_reference_stays_small() {
+    async fn inline_and_small_url_image_json_roundtrip_with_compression() {
         let upstream = upstream(vec![]).await;
         let forwarder = forwarder(None);
         // Synthetic Base64-like content keeps this test self-contained. It
@@ -6964,6 +6964,7 @@ mod request_compression {
         send(&forwarder, &upstream, inline_body.clone()).await;
 
         let url_body = serde_json::to_vec(&json!({
+            "instructions": "Preserve visual details from this reference image. ".repeat(16),
             "input": [{
                 "role": "user",
                 "content": [{
@@ -6976,13 +6977,16 @@ mod request_compression {
         assert!(url_body.len() < 64 * 1024);
         send(&forwarder, &upstream, url_body.clone()).await;
 
-        assert_eq!(upstream.encodings(), [zstd(), None]);
+        assert_eq!(upstream.encodings(), [zstd(), zstd()]);
         let seen = upstream.seen.lock().unwrap();
-        let decoded = crate::proxy::content_encoding::decompress_body("zstd", &seen[0].body)
+        let inline_decoded = crate::proxy::content_encoding::decompress_body("zstd", &seen[0].body)
             .unwrap()
             .unwrap();
-        assert_eq!(decoded, inline_body);
-        assert_eq!(seen[1].body, Bytes::from(url_body));
+        assert_eq!(inline_decoded, inline_body);
+        let url_decoded = crate::proxy::content_encoding::decompress_body("zstd", &seen[1].body)
+            .unwrap()
+            .unwrap();
+        assert_eq!(url_decoded, url_body);
     }
 
     #[tokio::test]
