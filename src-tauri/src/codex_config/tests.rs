@@ -3799,6 +3799,36 @@ fn stack_code_mode_group_takes_one_official_comp_hash_only_on_third_party_routes
 }
 
 #[test]
+fn stacked_anthropic_tool_search_is_scoped_to_opus_56() {
+    let settings = json!({});
+    let member = |key, config_text| CodexStackCatalogMember {
+        key,
+        provider_name: key,
+        row: CodexCatalogRow {
+            settings: &settings,
+            config_text,
+            profile: CodexCatalogToolProfile::Anthropic,
+        },
+    };
+    let catalog = plan_codex_stack_catalog(
+        CodexStackRoute::Official {
+            native: vec![],
+            config_text: "",
+        },
+        &[
+            member("older", "model = \"claude-opus-4-6\"\n"),
+            member("opus", "model = \"claude-opus-5-6\"\n"),
+        ],
+        false,
+    )
+    .unwrap();
+    let rows = catalog["models"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["supports_search_tool"], json!(false));
+    assert_eq!(rows[1]["supports_search_tool"], json!(true));
+}
+
+#[test]
 fn stacked_rows_keep_their_own_tool_profile_and_never_use_responses_lite() {
     let route_settings = json!({ "modelCatalog": { "models": [{ "model": "route-model" }] } });
     let route_text = "model = \"route-model\"\n";
@@ -4710,7 +4740,7 @@ fn gemini_native_catalog_enables_tool_search_while_anthropic_and_native_stay_off
             ),
             member(
                 "anth",
-                "model = \"claude-opus-5-6\"\n",
+                "model = \"claude-opus-4-6\"\n",
                 CodexCatalogToolProfile::Anthropic,
             ),
         ],

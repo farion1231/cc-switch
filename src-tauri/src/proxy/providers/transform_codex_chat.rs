@@ -72,6 +72,8 @@ pub(crate) struct CodexToolSpec {
 pub(crate) struct CodexToolContext {
     chat_tools: Vec<Value>,
     seen_chat_names: HashSet<String>,
+    pub(super) search_results: HashMap<String, Vec<String>>,
+    pub(super) deferred_names: HashSet<String>,
     chat_name_to_spec: HashMap<String, CodexToolSpec>,
     identity_to_chat_name: HashMap<(Option<String>, String), String>,
     /// 这个请求是 Codex 远程压缩（input 里有 `compaction_trigger`），见 `codex_compaction`。
@@ -477,13 +479,56 @@ pub(crate) fn build_codex_tool_context_from_request(body: &Value) -> CodexToolCo
         }
     }
 
+    context.compaction_request = codex_compaction::is_compaction_request(body);
+    let defer = body["model"]
+        .as_str()
+        .is_some_and(super::transform_codex_anthropic::supports_deferred_search)
+        && pending
+            .iter()
+            .any(|tool| tool.spec_kind == CodexToolKind::ToolSearch)
+        && !context.compaction_request;
     if let Some(input) = body.get("input") {
-        collect_input_declared_tools(input, &mut seen_identities, &mut pending);
+        collect_input_declared_tools(input, &mut seen_identities, &mut pending, defer);
     }
 
     context.register_pending_tools(pending);
-    context.compaction_request = codex_compaction::is_compaction_request(body);
-
+    if let Some(input) = body["input"].as_array().filter(|_| defer) {
+        // Reserve eager names first, then add discoveries in replay order. A later
+        // flattened-name collision must never rename an earlier signed tool call.
+        for item in input
+            .iter()
+            .filter(|item| item["type"] == "tool_search_output")
+        {
+            let (Some(id), Some(tools)) = (item["call_id"].as_str(), item["tools"].as_array())
+            else {
+                continue;
+            };
+            let mut discovered = Vec::new();
+            let mut seen = HashSet::new();
+            for tool in tools {
+                collect_response_tool(tool, &mut seen, &mut discovered);
+            }
+            let before = context.chat_tools.len();
+            discovered
+                .retain(|tool| seen_identities.insert((tool.namespace.clone(), tool.name.clone())));
+            context.register_pending_tools(discovered);
+            for tool in &context.chat_tools[before..] {
+                if let Some(name) = tool["function"]["name"].as_str() {
+                    context.deferred_names.insert(name.to_string());
+                }
+            }
+            let mut names = seen
+                .iter()
+                .filter_map(|key| context.identity_to_chat_name.get(key))
+                .filter(|name| context.deferred_names.contains(*name))
+                .cloned()
+                .collect::<Vec<_>>();
+            names.sort_unstable();
+            if !names.is_empty() {
+                context.search_results.insert(id.to_string(), names);
+            }
+        }
+    }
     context
 }
 
@@ -2164,15 +2209,14 @@ fn collect_input_declared_tools(
     input: &Value,
     seen_identities: &mut HashSet<(Option<String>, String)>,
     out: &mut Vec<PendingCodexTool>,
+    defer: bool,
 ) {
     let Some(items) = input.as_array() else {
         return;
     };
     for item in items {
-        let declares_tools = matches!(
-            item.get("type").and_then(|v| v.as_str()),
-            Some("tool_search_output" | "additional_tools")
-        );
+        let declares_tools =
+            item["type"] == "additional_tools" || (!defer && item["type"] == "tool_search_output");
         if declares_tools {
             if let Some(tools) = item.get("tools").and_then(|v| v.as_array()) {
                 for tool in tools {

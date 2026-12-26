@@ -247,6 +247,12 @@ fn responses_system_text(item: &Value) -> Vec<String> {
     }
 }
 
+pub(crate) fn supports_deferred_search(model: &str) -> bool {
+    let model = crate::proxy::model_mapper::strip_one_m_suffix_for_upstream(model);
+    let id = model.rsplit('/').next().unwrap_or_default();
+    id.eq_ignore_ascii_case("claude-opus-5-6") || id.eq_ignore_ascii_case("claude-opus-5.6")
+}
+
 pub fn responses_request_to_anthropic(
     mut body: Value,
     default_max_tokens: u64,
@@ -410,6 +416,15 @@ pub fn responses_request_to_anthropic(
             .chat_tools()
             .iter()
             .filter_map(chat_tool_to_anthropic_tool)
+            .map(|mut tool| {
+                if tool["name"]
+                    .as_str()
+                    .is_some_and(|name| tool_context.deferred_names.contains(name))
+                {
+                    tool["defer_loading"] = json!(true);
+                }
+                tool
+            })
             .collect()
     };
     let has_tools = !anth_tools.is_empty();
@@ -657,6 +672,23 @@ fn convert_input_to_messages(
             }
             Some("function_call_output" | "custom_tool_call_output" | "tool_search_output") => {
                 let call_id = item.get("call_id").and_then(|v| v.as_str()).unwrap_or("");
+                // Client-side search results load definitions here, after the
+                // signed prefix. Never replay the entire schema as tool text.
+                if item_type == Some("tool_search_output") {
+                    if let Some(names) = tool_context.search_results.get(call_id) {
+                        let refs = names
+                            .iter()
+                            .map(|name| json!({"type":"tool_reference","tool_name":name}))
+                            .collect::<Vec<_>>();
+                        push_tool_result_block(
+                            &mut messages,
+                            json!({
+                                "type":"tool_result", "tool_use_id":call_id, "content":refs
+                            }),
+                        );
+                        continue;
+                    }
+                }
                 let output = tool_result_content_from_responses_item(item);
                 let mut block = json!({
                     "type": "tool_result",
@@ -2104,6 +2136,104 @@ mod tests {
             assert_eq!(tool["name"], "get_weather");
             assert!(tool.get("strict").is_none());
         }
+    }
+
+    #[test]
+    fn opus_search_catalog_is_scoped_to_anthropic_and_supported_models() {
+        use crate::codex_config::{codex_single_model_catalog, CodexCatalogToolProfile as Profile};
+        for (model, profile, enabled) in [
+            ("claude-opus-5-6", Profile::Anthropic, true),
+            ("anthropic/claude-opus-5.6", Profile::Anthropic, true),
+            ("claude-opus-5-60", Profile::Anthropic, false),
+            ("claude-opus-5-6", Profile::NativeResponses, false),
+        ] {
+            let catalog = codex_single_model_catalog(model, "", profile).unwrap();
+            assert_eq!(
+                catalog["models"][0]["supports_search_tool"], enabled,
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
+    fn opus_search_replays_references_without_changing_the_eager_prefix() {
+        let mut request = json!({
+            "model":"claude-opus-5-6", "tools":[{"type":"tool_search","execution":"client"}],
+            "input":[{"role":"user","content":"Lookup"},
+                {"type":"additional_tools","tools":[{"type":"function","name":"local"}]}]
+        });
+        let context = build_codex_tool_context_from_request(&request);
+        let search = anthropic_response_to_responses_with_context(
+            json!({
+                "id":"msg_1","stop_reason":"tool_use","content":[
+                    {"type":"thinking","thinking":"Check","signature":"sig"},
+                    {"type":"tool_use","id":"s1","name":"tool_search","input":{"query":"lookup"}}
+                ]
+            }),
+            &context,
+        )
+        .unwrap();
+        assert_eq!(search["output"][1]["type"], "tool_search_call");
+        let initial = responses_request_to_anthropic(request.clone(), 4096).unwrap();
+        let input = request["input"].as_array_mut().unwrap();
+        input.extend(search["output"].as_array().unwrap().clone());
+        let found = json!({"type":"namespace","name":"docs","tools":[
+            {"type":"function","name":"lookup","description":"large schema"}
+        ]});
+        input.push(
+            json!({"type":"tool_search_output","call_id":"s1","tools":[found,found,
+            {"type":"function","name":"local"}]}),
+        );
+        let first = responses_request_to_anthropic(request.clone(), 4096).unwrap();
+        let tools = first["tools"].as_array().unwrap();
+        assert_eq!(&tools[..2], initial["tools"].as_array().unwrap());
+        assert_eq!(tools.len(), 3);
+        assert_eq!(tools[2]["defer_loading"], true);
+        let messages = first["messages"].as_array().unwrap();
+        assert_eq!(messages[1]["content"][0]["signature"], "sig");
+        assert_eq!(
+            messages[2]["content"][0]["content"],
+            json!([{"type":"tool_reference","tool_name":tools[2]["name"]}])
+        );
+        request["input"].as_array_mut().unwrap().extend([
+            json!({"type":"tool_search_call","call_id":"s2","arguments":{"query":"other"}}),
+            json!({"type":"tool_search_output","call_id":"s2","tools":[{"type":"function","name":tools[2]["name"]},found]})
+        ]);
+        let mut next = responses_request_to_anthropic(request.clone(), 4096).unwrap();
+        assert_eq!(&next["tools"].as_array().unwrap()[..3], tools);
+        assert_eq!(&next["messages"].as_array().unwrap()[..3], messages);
+        assert_eq!(next["tools"][3]["defer_loading"], true);
+        assert_ne!(next["tools"][3]["name"], tools[2]["name"]);
+        assert_eq!(
+            next["messages"][4]["content"][0]["content"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let called = anthropic_response_to_responses_with_context(
+            json!({
+                "id":"msg_2","stop_reason":"tool_use",
+                "content":[{"type":"tool_use","id":"t","name":tools[2]["name"],"input":{}}]
+            }),
+            &build_codex_tool_context_from_request(&request),
+        )
+        .unwrap();
+        assert_eq!(called["output"][0]["namespace"], "docs");
+        assert_eq!(called["output"][0]["name"], "lookup");
+        crate::proxy::cache_injector::inject(
+            &mut next,
+            &crate::proxy::types::OptimizerConfig {
+                enabled: true,
+                thinking_optimizer: true,
+                cache_injection: true,
+            },
+        );
+        assert!(next["tools"][1]["cache_control"].is_object());
+        assert!(next["tools"][3].get("cache_control").is_none());
+        request["model"] = json!("other-gateway");
+        let legacy = responses_request_to_anthropic(request, 4096).unwrap();
+        assert!(legacy["tools"][2].get("defer_loading").is_none());
     }
 
     #[test]

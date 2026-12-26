@@ -1592,6 +1592,14 @@ fn codex_catalog_model_entry(
     entry_obj.insert("availability_nux".to_string(), Value::Null);
     entry_obj.insert("upgrade".to_string(), Value::Null);
 
+    // Only advertise client search when the Messages converter can replay
+    // newly discovered tools without invalidating signed thinking history.
+    if profile == CodexCatalogToolProfile::Anthropic
+        && crate::proxy::providers::transform_codex_anthropic::supports_deferred_search(&spec.model)
+    {
+        entry_obj.insert("supports_search_tool".into(), json!(true));
+    }
+
     // Image support is a model capability, not a tool-profile capability.
     // Trust hidden preset metadata first, then the confirmed text-only registry;
     // every unknown model fails open so GPT/relay aliases are never declared
