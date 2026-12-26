@@ -331,7 +331,7 @@ describe("AuthCenterPanel card order and visibility", () => {
       ["agy", "bottom"],
       ["workbuddy", "bottom"],
       ["codebuddy", "bottom"],
-      ["qoder", "top"],
+      ["qoder", "bottom"],
       ["trae", "top"],
     ]);
 

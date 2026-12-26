@@ -409,7 +409,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
     missing.add("opencode").add("codex");
     await renderApps();
     expect(rowApps("appsPage.sectionInstalled")).toEqual(
-      APP_IDS.filter((app) => !missing.has(app)),
+      APP_IDS.filter((app) => app !== "trae" && !missing.has(app)),
     );
     expect(rowApps("appsPage.sectionNotInstalled")).toEqual([
       "codex",
@@ -635,7 +635,7 @@ describe("AppsPage layout, grouping and diagnostics", () => {
       within(
         screen.getByRole("region", { name: "appsPage.sectionInstalled" }),
       ).getAllByRole("button", { name: "appsPage.dragHandle" }),
-    ).toHaveLength(APP_IDS.length - 2);
+    ).toHaveLength(APP_IDS.length - 3);
     expect(
       within(
         screen.getByRole("region", { name: "appsPage.sectionNotInstalled" }),
@@ -1243,6 +1243,7 @@ describe("AppsPage visibility column", () => {
           "workbuddy",
           "zcode",
           "qoder",
+          "trae",
         ].map((app) => [app, false]),
       ),
     };

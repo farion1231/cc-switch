@@ -84,6 +84,7 @@ describe("useDirectorySettings", () => {
       if (app === "codebuddy") return "/remote/codebuddy";
       if (app === "zcode") return "/remote/zcode";
       if (app === "qoder") return "/remote/qoder";
+      if (app === "trae") return "/remote/trae";
       return "/remote/hermes";
     });
     selectConfigDirectoryMock.mockReset();
@@ -120,6 +121,7 @@ describe("useDirectorySettings", () => {
       codebuddy: "/remote/codebuddy",
       zcode: "/remote/zcode",
       qoder: "/remote/qoder",
+      trae: "/remote/trae",
     });
   });
 
@@ -143,6 +145,7 @@ describe("useDirectorySettings", () => {
     ["codebuddy", "codebuddyConfigDir"],
     ["zcode", "zcodeConfigDir"],
     ["qoder", "qoderCnConfigDir"],
+    ["trae", "traeConfigDir"],
   ] as const)(
     "syncs the %s display when form drafts are discarded",
     async (app, field) => {
@@ -403,6 +406,7 @@ describe("useDirectorySettings", () => {
     ["codebuddy", "codebuddyConfigDir", "/home/mock/.codebuddy"],
     ["zcode", "zcodeConfigDir", "/home/mock/.zcode"],
     ["qoder", "qoderCnConfigDir", "/home/mock/.qoder-cn"],
+    ["trae", "traeConfigDir", "/home/mock/.trae"],
   ] as const)(
     "resets the %s directory to its default under home",
     async (app, field, expected) => {

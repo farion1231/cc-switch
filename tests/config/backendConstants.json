@@ -222,7 +222,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "trae": false
       }
     },
     {
@@ -254,7 +255,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "trae": false
       }
     },
     {
@@ -286,7 +288,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "trae": false
       }
     },
     {
@@ -318,7 +321,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "trae": false
       }
     },
     {
@@ -350,7 +354,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "trae": false
       }
     },
     {
@@ -385,7 +390,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "trae": false
       }
     },
     {
@@ -420,7 +426,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "trae": false
       }
     },
     {
@@ -452,7 +459,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "trae": false
       }
     },
     {
@@ -485,7 +493,8 @@
         "workbuddy": false,
         "codebuddy": false,
         "zcode": false,
-        "qoder": false
+        "qoder": false,
+        "trae": false
       }
     }
   ],
@@ -511,7 +520,8 @@
         "workbuddy",
         "codebuddy",
         "zcode",
-        "qoder"
+        "qoder",
+        "trae"
       ]
     },
     {
@@ -533,6 +543,7 @@
         "codebuddy",
         "zcode",
         "qoder",
+        "trae",
         "grokbuild",
         "opencode",
         "openclaw",
@@ -554,6 +565,7 @@
         "codex",
         "zcode",
         "qoder",
+        "trae",
         "gemini",
         "grokbuild",
         "opencode",
@@ -587,6 +599,7 @@
         "codebuddy",
         "zcode",
         "qoder",
+        "trae",
         "claude-desktop",
         "codex",
         "gemini",
