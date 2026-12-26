@@ -4083,6 +4083,54 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     icon: "therouter",
   },
   {
+    name: "Jarbird",
+    websiteUrl: "https://jarbird.com",
+    apiKeyUrl: "https://jarbird.com/app/signup",
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "Jarbird",
+      options: {
+        baseURL: "https://jarbird.com/api/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: {
+        "anthropic/claude-sonnet-5.6": {
+          name: "Claude Sonnet 5.6",
+          reasoning: true,
+          limit: { context: 1000000, output: 128000 },
+          modalities: { input: ["text"], output: ["text"] },
+        },
+        "anthropic/claude-opus-5.6": {
+          name: "Claude Opus 5.6",
+          reasoning: true,
+          limit: { context: 1000000, output: 128000 },
+          modalities: { input: ["text"], output: ["text"] },
+        },
+        "openai/gpt-6.1-sol": {
+          name: "GPT-6.1 Sol",
+          reasoning: true,
+          limit: { context: 1050000, output: 128000 },
+          modalities: { input: ["text"], output: ["text"] },
+        },
+        "openai/gpt-6.3-astra": {
+          name: "GPT-6.3 Astra",
+          reasoning: true,
+          limit: { context: 1050000, output: 128000 },
+          modalities: { input: ["text"], output: ["text"] },
+        },
+      },
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "jb_...",
+        editorValue: "",
+      },
+    },
+  },
+  {
     name: "Novita AI",
     websiteUrl: "https://novita.ai",
     apiKeyUrl: "https://novita.ai",
