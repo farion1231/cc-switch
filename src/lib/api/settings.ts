@@ -82,14 +82,9 @@ export const settingsApi = {
     return await invoke("set_feature_enabled", { feature, enabled });
   },
 
-  /** 全新安装、还在等用户在教程里选应用和功能（这期间后端一个应用都不管） */
-  async getInitialSetupPending(): Promise<boolean> {
-    return await invoke("get_initial_setup_pending");
-  },
-
   /**
    * 首启的初始设置：写下要管的应用（null＝全部）和关掉的功能，再按这个范围导入。
-   * 已经设置过时什么都不做，返回 false。
+   * 不是全新安装时什么都不做，返回 false；教程里保存统一走 `saveSetupChoices`。
    */
   async completeInitialSetup(
     apps: string[] | null,

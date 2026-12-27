@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
 import { toast } from "sonner";
 import { OnboardingTour, type TourPage } from "@/components/OnboardingTour";
@@ -12,38 +12,37 @@ import {
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { useSettingsQuery } from "@/lib/query";
 import { settingsApi, type AppId } from "@/lib/api";
-import type { FeatureId } from "@/config/features";
+import { APP_IDS } from "@/config/appSpecs";
+import {
+  currentChoices,
+  sameChoices,
+  saveSetupChoices,
+  type SetupChoices,
+} from "@/lib/initialSetup";
 import { markSeen } from "@/lib/whatsNew";
 import {
+  isTourPending,
   tourReplacesWhatsNew,
   useOnboardingTourRequest,
 } from "@/lib/onboardingTour";
-
-/** 初始设置还没保存时勾选的结果，给侧栏预览 */
-export interface SetupPreview {
-  apps: AppId[];
-  disabledFeatures: FeatureId[];
-}
-
-const SETUP_PENDING_KEY = "initial-setup-pending";
 
 interface FirstRunNoticeDialogProps {
   /** 手动重看前把界面切到供应商页：要圈的侧栏、按钮、卡片都在这一页上 */
   onBeforeOpen?: () => void;
   /** 教程走到应用 / 用量 / 授权中心步骤时自动切过去，离开或结束时切回供应商页 */
   onNavigatePage?: (page: TourPage) => void;
-  /** 初始设置时勾选变了：侧栏只显示勾上的；保存完或不用选时给 null。要传稳定的函数 */
-  onSetupPreview?: (preview: SetupPreview | null) => void;
+  /** 教程里的勾选变了：侧栏只显示勾上的；不在选的时候给 null。要传稳定的函数 */
+  onSetupPreview?: (preview: SetupChoices | null) => void;
 }
 
 /**
- * 使用教程的宿主：settings.json 里 onboardingTourSeen 不是 true 时自动打开，
- * 跳过或看完都写成 true，以后不再自动打开；关于页可以用 startOnboardingTour() 手动重看。
+ * 使用教程的宿主：没看过（见 `isTourPending`）时自动打开，跳过或看完都记下来，以后不再自动打开；关于页可以用 startOnboardingTour() 手动重看。
  * 不沿用 firstRunNoticeConfirmed：关过旧欢迎弹窗的老用户也要看一次教程。
  *
- * 全新安装时（后端判定，`get_initial_setup_pending`）教程的「应用」和「共用功能」两步带上
- * 勾选：选管哪些应用、开哪些功能，两步都选完后端才从各应用导入。选应用时就跳过教程＝全部
- * 启用，和以前一样导入；选完应用、在功能那一步跳过＝保留选好的应用，功能全开。
+ * 自动打开时，教程的「应用」和「共用功能」两步带上勾选：选管哪些应用、开哪些功能。选应用时就
+ * 跳过教程＝全部启用；选完应用、在功能那一步跳过＝保留选好的应用，功能全开。老用户也一样选，
+ * 区别只在保存（`saveSetupChoices`）：全新安装要等选完才从各应用导入。
+ * 保存之后勾选一直留到教程结束，可以退回来再改；这时跳过＝保留已经保存的。
  */
 export function FirstRunNoticeDialog({
   onBeforeOpen,
@@ -56,24 +55,25 @@ export function FirstRunNoticeDialog({
   // 点了就先关，不等保存回来
   const [closed, setClosed] = useState(false);
   const [replaying, setReplaying] = useState(false);
-  const [setupDone, setSetupDone] = useState(false);
   const [applyingSetup, setApplyingSetup] = useState(false);
   const [confirmedApps, setConfirmedApps] = useState<AppId[] | null>(null);
 
   const firstRunPending =
-    !closed && settings != null && settings.onboardingTourSeen !== true;
+    !closed && settings != null && isTourPending(settings);
   const isOpen = firstRunPending || replaying;
 
-  const { data: setupPending } = useQuery({
-    queryKey: [SETUP_PENDING_KEY],
-    queryFn: () => settingsApi.getInitialSetupPending(),
-    enabled: firstRunPending,
-    staleTime: Infinity,
-  });
-  const needsSetup = firstRunPending && setupPending === true && !setupDone;
-  const draft = useInitialSetupDraft(settings, needsSetup);
+  // 最近一次保存的选择。打开时就有名单＝上次保存过，没看完教程就退出了
+  const [savedChoices, setSavedChoices] = useState<SetupChoices | null>(null);
+  const [checkedLists, setCheckedLists] = useState(false);
+  if (!checkedLists && settings != null) {
+    setCheckedLists(true);
+    if (settings.managedApps ?? settings.disabledFeatures) {
+      setSavedChoices(currentChoices(settings));
+    }
+  }
+  const draft = useInitialSetupDraft(settings, firstRunPending);
 
-  const previewing = needsSetup && draft.ready;
+  const previewing = firstRunPending && draft.ready;
   const previewKey = previewing
     ? `${draft.apps.join()}|${draft.disabledFeatures.join()}`
     : null;
@@ -86,23 +86,25 @@ export function FirstRunNoticeDialog({
     // draft 每次渲染都是新对象，内容变没变看 previewKey
   }, [onSetupPreview, previewKey]);
 
-  // 后端导入完各应用的供应商、MCP、提示词，界面上的数据都要重读。读回来之后才算选完：
-  // 早一步撤掉预览，侧栏会先闪回全部应用
-  const finishSetup = async (
-    apps: string[] | null,
-    disabledFeatures: string[],
-  ) => {
-    await settingsApi.completeInitialSetup(apps, disabledFeatures);
-    await queryClient.invalidateQueries({
-      predicate: (query) => query.queryKey[0] !== SETUP_PENDING_KEY,
-    });
-    setSetupDone(true);
+  const saveChoices = async (choices: SetupChoices) => {
+    if (!settings) return;
+    try {
+      await saveSetupChoices(settings, choices);
+    } finally {
+      // 后端导入、同步过各应用的供应商、MCP、提示词，界面上的数据都要重读；中途失败时
+      // 前面几项也已经生效，重读之后再试只会改剩下的
+      await queryClient.invalidateQueries();
+    }
   };
 
   const applySetup = async () => {
     setApplyingSetup(true);
     try {
-      await finishSetup(confirmedApps, draft.disabledFeatures);
+      await saveChoices(draft);
+      setSavedChoices({
+        apps: draft.apps,
+        disabledFeatures: draft.disabledFeatures,
+      });
     } catch (error) {
       toast.error(t("tutorial.setup.failed"), {
         description: extractErrorMessage(error) || undefined,
@@ -139,6 +141,7 @@ export function FirstRunNoticeDialog({
       await settingsApi.save({
         ...rest,
         onboardingTourSeen: true,
+        setupTourSeen: true,
         firstRunNoticeConfirmed: true,
         newLayoutNoticeConfirmed: true,
         ...whatsNew,
@@ -152,8 +155,11 @@ export function FirstRunNoticeDialog({
   const handleClose = () => {
     setReplaying(false);
     // 没选就跳过：全部启用，和没有这两步时一样导入；选好了应用再跳过，只有功能按全开算
-    if (needsSetup) {
-      void finishSetup(confirmedApps, []).catch((error) => {
+    if (firstRunPending && !savedChoices) {
+      void saveChoices({
+        apps: confirmedApps ?? [...APP_IDS],
+        disabledFeatures: [],
+      }).catch((error) => {
         console.error("Failed to complete initial setup:", error);
       });
     }
@@ -167,15 +173,23 @@ export function FirstRunNoticeDialog({
       onNavigatePage={onNavigatePage}
       disabledFeatures={settings?.disabledFeatures}
       setup={
-        needsSetup
+        firstRunPending
           ? {
+              saved: savedChoices !== null,
+              needsSave: !savedChoices || !sameChoices(draft, savedChoices),
               appsContent: <InitialAppChoices draft={draft} />,
               featuresContent: (
                 <InitialFeatureChoices draft={draft} disabled={applyingSetup} />
               ),
-              canConfirmApps: draft.apps.length > 0,
-              appsConfirmed: confirmedApps !== null,
-              onConfirmApps: () => setConfirmedApps(draft.apps),
+              // 老用户可能从侧栏隐藏过应用：至少要有一个会显示的，否则侧栏是空的
+              canConfirmApps: draft.apps.some(
+                (app) => settings?.visibleApps?.[app] !== false,
+              ),
+              appsConfirmed: savedChoices !== null || confirmedApps !== null,
+              onConfirmApps: () => {
+                draft.confirmApps();
+                setConfirmedApps(draft.apps);
+              },
               onApply: applySetup,
             }
           : undefined

@@ -3,8 +3,13 @@ import { useTranslation } from "react-i18next";
 import { ChevronDown } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
-import { orderAppIds } from "@/config/appConfig";
-import { FEATURE_IDS, featureLabel, type FeatureId } from "@/config/features";
+import { isAppManaged, orderAppIds } from "@/config/appConfig";
+import {
+  FEATURE_IDS,
+  featureLabel,
+  isFeatureEnabled,
+  type FeatureId,
+} from "@/config/features";
 import { useAppDisplayOrder } from "@/hooks/useAppDisplayOrder";
 import type { AppId } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -28,6 +33,8 @@ export interface InitialSetupDraft {
   /** 有东西可以给侧栏预览了：探到了应用，或者用户已经动过勾选 */
   ready: boolean;
   setAppChecked: (app: AppId, checked: boolean) => void;
+  /** 选好应用往下走了：后到的检测结果不再改动 */
+  confirmApps: () => void;
   setFeatureChecked: (feature: FeatureId, checked: boolean) => void;
   enableAllFeatures: () => void;
   keepProvidersOnly: () => void;
@@ -35,7 +42,8 @@ export interface InitialSetupDraft {
 
 /**
  * 首启「初始设置」的草稿：应用默认勾上本机检测到的（一个都没检测到就全勾，和不选一样），
- * 功能默认全开。用户动过应用勾选之后，后到的检测结果不再改他的选择。
+ * 功能默认全开；已经有名单的（上次选完、没看完教程就退出了）从名单开始。
+ * 用户动过应用勾选之后，后到的检测结果不再改他的选择。
  */
 export function useInitialSetupDraft(
   settings: Settings | null | undefined,
@@ -57,11 +65,22 @@ export function useInitialSetupDraft(
   const detectionDone = hasInstalledGrouping || timedOut;
   const detected = allApps.filter((app) => installedStatus[app] === true);
   const defaultApps =
-    detected.length > 0 ? detected : detectionDone ? allApps : [];
+    (settings?.managedApps ?? settings?.disabledFeatures)
+      ? allApps.filter((app) => isAppManaged(settings, app))
+      : detected.length > 0
+        ? detected
+        : detectionDone
+          ? allApps
+          : [];
 
   const [picked, setPicked] = useState<AppId[] | null>(null);
-  const [disabledFeatures, setDisabledFeatures] = useState<FeatureId[]>([]);
+  const [pickedDisabled, setPickedDisabled] = useState<FeatureId[] | null>(
+    null,
+  );
   const apps = picked ?? defaultApps;
+  const disabledFeatures =
+    pickedDisabled ??
+    FEATURE_IDS.filter((id) => !isFeatureEnabled(settings, id));
 
   return {
     apps,
@@ -76,14 +95,17 @@ export function useInitialSetupDraft(
           candidate === app ? checked : apps.includes(candidate),
         ),
       ),
+    confirmApps: () => setPicked(apps),
     setFeatureChecked: (feature, checked) =>
-      setDisabledFeatures((current) =>
+      setPickedDisabled(
         FEATURE_IDS.filter((candidate) =>
-          candidate === feature ? !checked : current.includes(candidate),
+          candidate === feature
+            ? !checked
+            : disabledFeatures.includes(candidate),
         ),
       ),
-    enableAllFeatures: () => setDisabledFeatures([]),
-    keepProvidersOnly: () => setDisabledFeatures(PROVIDERS_ONLY_DISABLED),
+    enableAllFeatures: () => setPickedDisabled([]),
+    keepProvidersOnly: () => setPickedDisabled(PROVIDERS_ONLY_DISABLED),
   };
 }
 

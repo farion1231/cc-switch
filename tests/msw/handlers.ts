@@ -2,7 +2,6 @@ import { http, HttpResponse } from "msw";
 import type { AppId } from "@/lib/api/types";
 import { APP_IDS } from "@/config/appSpecs";
 import {
-  FEATURE_IDS,
   disabledFeaturesAfter,
   isFeatureEnabled,
   type FeatureId,
@@ -28,8 +27,6 @@ import {
   updateSortOrder,
   getSettings,
   setSettings,
-  getInitialSetupPending,
-  setInitialSetupPending,
   getAppConfigDirOverride,
   setAppConfigDirOverrideState,
   listCustomIcons,
@@ -356,28 +353,8 @@ export const handlers = [
     return success(true);
   }),
 
-  http.post(`${TAURI_ENDPOINT}/get_initial_setup_pending`, () =>
-    success(getInitialSetupPending()),
-  ),
-
-  http.post(`${TAURI_ENDPOINT}/complete_initial_setup`, async ({ request }) => {
-    const { apps, disabledFeatures } = await withJson<{
-      apps: string[] | null;
-      disabledFeatures: string[];
-    }>(request);
-    if (!getInitialSetupPending()) return success(false);
-    const managedApps =
-      apps && apps.length < APP_IDS.length
-        ? APP_IDS.filter((id) => apps.includes(id))
-        : undefined;
-    const disabled = FEATURE_IDS.filter((id) => disabledFeatures.includes(id));
-    setSettings({
-      managedApps,
-      disabledFeatures: disabled.length > 0 ? disabled : undefined,
-    });
-    setInitialSetupPending(false);
-    return success(true);
-  }),
+  // 不是全新安装：前端改走 set_app_managed / set_feature_enabled
+  http.post(`${TAURI_ENDPOINT}/complete_initial_setup`, () => success(false)),
 
   http.post(`${TAURI_ENDPOINT}/set_app_managed`, async ({ request }) => {
     const { app, managed } = await withJson<{ app: string; managed: boolean }>(

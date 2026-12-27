@@ -93,7 +93,7 @@ interface TourStep {
   missingCalloutKey?: string;
   /** 这一步讲的功能；全都被关掉（设置 → 通用）时跳过这一步 */
   features?: FeatureId[];
-  /** 全新安装时，这一步顺便让用户选（见 TourSetup）；用这里的文案和圈法 */
+  /** 这一步顺便让用户选（见 TourSetup）时，用这里的文案和圈法 */
   choice?: {
     kind: "apps" | "features";
     titleKey: string;
@@ -265,11 +265,15 @@ export const TOUR_STEPS: TourStep[] = [
 ];
 
 /**
- * 全新安装时，「应用」和「共用功能」两步带上勾选：先选管哪些应用，再选开哪些功能。
- * 选完之前后端一个应用都不管，所以功能那一步之后的步骤要等保存了才能去（进度点、方向键
- * 都过不去）；保存后宿主撤掉 `setup`，这两步变回普通的介绍。
+ * 自动弹出时，「应用」和「共用功能」两步带上勾选：先选管哪些应用，再选开哪些功能。
+ * 有没保存的选择时，功能那一步之后的步骤去不了（进度点、方向键都过不去）：全新安装时，
+ * 选完之前后端一个应用都不管。保存之后还能退回来再改。
  */
 export interface TourSetup {
+  /** 保存过了：跳过教程不会再改设置，不用提示跳过的结果 */
+  saved: boolean;
+  /** 还有没保存的选择（一次都没保存过也算） */
+  needsSave: boolean;
   /** 应用那一步的选择界面 */
   appsContent: ReactNode;
   /** 功能那一步的选择界面 */
@@ -676,7 +680,7 @@ interface OnboardingTourProps {
   onNavigatePage?: (page: TourPage) => void;
   /** 关掉的功能不讲：对应的步骤跳过 */
   disabledFeatures?: AppSettings["disabledFeatures"];
-  /** 全新安装时要用户做的选择，带在「应用」和「共用功能」两步里 */
+  /** 要用户做的选择，带在「应用」和「共用功能」两步里 */
   setup?: TourSetup;
 }
 
@@ -716,6 +720,11 @@ export function OnboardingTour({
   }, [open]);
 
   const hasSetup = setup !== undefined;
+  const [applying, setApplying] = useState(false);
+  // 保存途中名单已经变了：等走到下一步再一起换，免得这一步的「3 / 10」先跳一下
+  const shownDisabledRef = useRef(disabledFeatures);
+  if (!applying) shownDisabledRef.current = disabledFeatures;
+  const shownDisabled = shownDisabledRef.current;
   const steps = useMemo(
     () =>
       TOUR_STEPS.filter(
@@ -723,24 +732,23 @@ export function OnboardingTour({
           (hasSetup && candidate.choice) ||
           !candidate.features ||
           candidate.features.some((feature) =>
-            isFeatureEnabled({ disabledFeatures }, feature),
+            isFeatureEnabled({ disabledFeatures: shownDisabled }, feature),
           ),
       ).map((candidate) =>
         hasSetup && candidate.choice
           ? { ...candidate, ...candidate.choice }
           : candidate,
       ),
-    [disabledFeatures, hasSetup],
+    [shownDisabled, hasSetup],
   );
-  // 还没选完时，要选的步骤之后去不了
-  const lastReachable = setup
+  // 有没保存的选择时，要选的步骤之后去不了
+  const lastReachable = setup?.needsSave
     ? steps.findIndex(
         (candidate) =>
           candidate.choice?.kind ===
           (setup.appsConfirmed && setup.canConfirmApps ? "features" : "apps"),
       )
     : steps.length - 1;
-  const [applying, setApplying] = useState(false);
   // 停着的那一步消失了（教程开着时功能开关变了）：停在同一个位置，也就是它的下一步
   const lastIndexRef = useRef(0);
   const foundIndex = steps.findIndex((candidate) => candidate.id === stepId);
@@ -760,6 +768,8 @@ export function OnboardingTour({
       ? step.calloutKey
       : matchedTarget.calloutKey
     : (step.missingCalloutKey ?? step.calloutKey);
+  // 选择那两步的提示条讲的是现在跳过会怎样，保存过就不适用了
+  const showCallout = calloutKey && !(choice && setup?.saved);
   const isFirst = index === 0;
   const isLast = index === steps.length - 1;
   const Icon = step.icon;
@@ -891,7 +901,7 @@ export function OnboardingTour({
   };
 
   const goNext = () => {
-    if (choice === "features") void applySetup();
+    if (choice === "features" && setup?.needsSave) void applySetup();
     else if (isLast) onClose();
     else goTo(index + 1);
   };
@@ -1161,7 +1171,7 @@ export function OnboardingTour({
           {choice === "apps" && setup?.appsContent}
           {choice === "features" && setup?.featuresContent}
 
-          {calloutKey && (
+          {showCallout && (
             <div className="rounded-panel border border-border bg-muted/70 px-3 py-2 text-caption leading-relaxed text-fg-2">
               {t(calloutKey)}
             </div>
@@ -1223,7 +1233,7 @@ export function OnboardingTour({
                 applying || (choice === "apps" && !setup?.canConfirmApps)
               }
             >
-              {choice === "features"
+              {choice === "features" && (applying || setup?.needsSave)
                 ? t(
                     applying
                       ? "tutorial.setup.applying"
