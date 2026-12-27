@@ -154,38 +154,51 @@ fn sync_database(
         }
     }
 
+    let target = ImportTarget {
+        edition,
+        path,
+        key: &key,
+        modified,
+        size,
+    };
     let header = read_first_page(path)?;
     if header.starts_with(SQLITE_HEADER) {
         // 明文 SQLite（未加密的旧版 / 测试库）：直接只读打开，不复制。
         let entries = read_entries(path)?;
-        return write_entries(db, edition, &key, modified, size, entries);
+        return write_entries(db, &target, entries);
     }
     let Some(enc_key) = resolve_encryption_key(edition, &header) else {
         // Trae 没在运行且没有有效缓存（或非 Windows）：这次拿不到密钥，保持游标不动，
         // 等下次同步再试，不当作错误上报。
         return Ok(SessionSyncResult::default());
     };
-    import_encrypted_database(db, edition, path, &header, &enc_key, &key, modified, size)
+    import_encrypted_database(db, &target, &header, &enc_key)
+}
+
+/// 一次同步的目标库信息（路径、归属版本、游标状态）。
+struct ImportTarget<'a> {
+    edition: TraeEdition,
+    path: &'a Path,
+    key: &'a str,
+    modified: i64,
+    size: i64,
 }
 
 fn import_encrypted_database(
     db: &Database,
-    edition: TraeEdition,
-    path: &Path,
+    target: &ImportTarget<'_>,
     page1: &[u8; PAGE_SIZE],
     enc_key: &[u8; KEY_SIZE],
-    key: &str,
-    modified: i64,
-    size: i64,
 ) -> Result<SessionSyncResult, AppError> {
+    let size = target.size;
     if size <= 0 || size as usize % PAGE_SIZE != 0 {
         return Err(AppError::Message(format!(
             "Trae 会话数据库大小未按页对齐（{size} 字节）"
         )));
     }
-    let copy = decrypt_database(path, page1, enc_key, size as usize)?;
+    let copy = decrypt_database(target.path, page1, enc_key, size as usize)?;
     let entries = read_entries(&copy)?;
-    write_entries(db, edition, key, modified, size, entries)
+    write_entries(db, target, entries)
 }
 
 fn read_first_page(path: &Path) -> Result<[u8; PAGE_SIZE], AppError> {
@@ -371,6 +384,7 @@ fn resolve_encryption_key(edition: TraeEdition, page1: &[u8; PAGE_SIZE]) -> Opti
     None
 }
 
+#[cfg(windows)]
 fn key_cache_path(edition: TraeEdition) -> PathBuf {
     crate::config::get_app_config_dir().join(format!("trae_usage_key_{}.bin", edition.id()))
 }
@@ -413,9 +427,6 @@ fn store_cached_key(edition: TraeEdition, salt: &[u8; SALT_SIZE], key: &[u8; KEY
     }
     let _ = crate::config::atomic_write_private(&path, &blob);
 }
-
-#[cfg(not(windows))]
-fn store_cached_key(_edition: TraeEdition, _salt: &[u8; SALT_SIZE], _key: &[u8; KEY_SIZE]) {}
 
 /// 进程内存扫描代价高：没找到密钥时 10 分钟内不再重扫（下次同步直接跳过）。
 #[cfg(windows)]
@@ -643,7 +654,7 @@ mod windows_key {
                 while cursor < end {
                     let want = (end - cursor).min(buffer.len());
                     let mut read = 0usize;
-                    let ok = unsafe {
+                    let _ = unsafe {
                         ReadProcessMemory(
                             handle.0,
                             cursor as *const c_void,
@@ -652,12 +663,7 @@ mod windows_key {
                             &mut read,
                         )
                     };
-                    if ok != 0 && read > 0 {
-                        if let Some(key) = scanner.feed(&buffer[..read]) {
-                            return Some(key);
-                        }
-                        cursor += read;
-                    } else if read > 0 {
+                    if read > 0 {
                         if let Some(key) = scanner.feed(&buffer[..read]) {
                             return Some(key);
                         }
@@ -966,10 +972,7 @@ fn parse_entry(
 
 fn write_entries(
     db: &Database,
-    edition: TraeEdition,
-    key: &str,
-    modified: i64,
-    size: i64,
+    target: &ImportTarget<'_>,
     entries: Vec<TraeEntry>,
 ) -> Result<SessionSyncResult, AppError> {
     let mut result = SessionSyncResult {
@@ -979,7 +982,7 @@ fn write_entries(
     let mut conn = lock_conn!(db.conn);
     let tx = conn.transaction()?;
     for entry in entries {
-        let request_id = format!("trae:{}:{}", edition.id(), entry.turn_id);
+        let request_id = format!("trae:{}:{}", target.edition.id(), entry.turn_id);
         if tx.execute(
             "INSERT OR IGNORE INTO session_usage_dedup (data_source, request_id, semantic_id, has_entry_id) VALUES (?1, ?2, ?2, 1)",
             [DATA_SOURCE, &request_id],
@@ -1023,7 +1026,7 @@ fn write_entries(
         Database::apply_session_peak_pricing(&tx, &request_id, &entry.model, None, None)?;
         result.imported += 1;
     }
-    update_sync_state_on_conn(&tx, key, modified, size)?;
+    update_sync_state_on_conn(&tx, target.key, target.modified, target.size)?;
     tx.commit()?;
     Ok(result)
 }
@@ -1037,6 +1040,37 @@ mod tests {
 
     const TEST_KEY: [u8; KEY_SIZE] = [7u8; KEY_SIZE];
     const TEST_SALT: [u8; SALT_SIZE] = [0x33u8; SALT_SIZE];
+
+    fn import_target<'a>(
+        edition: TraeEdition,
+        path: &'a Path,
+        key: &'a str,
+        modified: i64,
+        size: i64,
+    ) -> ImportTarget<'a> {
+        ImportTarget {
+            edition,
+            path,
+            key,
+            modified,
+            size,
+        }
+    }
+
+    type LogRow = (
+        String,
+        String,
+        String,
+        String,
+        i64,
+        i64,
+        i64,
+        i64,
+        String,
+        String,
+        i64,
+        i64,
+    );
 
     fn context_json(
         model: &str,
@@ -1120,7 +1154,7 @@ mod tests {
         let rc = unsafe {
             sqlite3_file_control(
                 conn.handle(),
-                b"main\0".as_ptr() as *const c_char,
+                c"main".as_ptr(),
                 38,
                 &mut reserve as *mut c_int as *mut c_void,
             )
@@ -1198,17 +1232,8 @@ mod tests {
         let key = cursor_key(&path);
 
         let db = Database::memory().unwrap();
-        let result = import_encrypted_database(
-            &db,
-            TraeEdition::Cn,
-            &path,
-            &header,
-            &TEST_KEY,
-            &key,
-            modified,
-            size,
-        )
-        .unwrap();
+        let target = import_target(TraeEdition::Cn, &path, &key, modified, size);
+        let result = import_encrypted_database(&db, &target, &header, &TEST_KEY).unwrap();
         assert_eq!(
             (result.imported, result.skipped, result.files_scanned),
             (2, 0, 1)
@@ -1223,20 +1248,7 @@ mod tests {
                  FROM proxy_request_logs WHERE app_type = 'trae' ORDER BY request_id",
             )
             .unwrap();
-        let rows: Vec<(
-            String,
-            String,
-            String,
-            String,
-            i64,
-            i64,
-            i64,
-            i64,
-            String,
-            String,
-            i64,
-            i64,
-        )> = stmt
+        let rows: Vec<LogRow> = stmt
             .query_map([], |row| {
                 Ok((
                     row.get(0)?,
@@ -1318,29 +1330,10 @@ mod tests {
         let size = metadata.len() as i64;
         let key = cursor_key(&path);
         let db = Database::memory().unwrap();
-        let first = import_encrypted_database(
-            &db,
-            TraeEdition::Cn,
-            &path,
-            &header,
-            &TEST_KEY,
-            &key,
-            modified,
-            size,
-        )
-        .unwrap();
+        let target = import_target(TraeEdition::Cn, &path, &key, modified, size);
+        let first = import_encrypted_database(&db, &target, &header, &TEST_KEY).unwrap();
         assert_eq!((first.imported, first.skipped), (1, 0));
-        let second = import_encrypted_database(
-            &db,
-            TraeEdition::Cn,
-            &path,
-            &header,
-            &TEST_KEY,
-            &key,
-            modified,
-            size,
-        )
-        .unwrap();
+        let second = import_encrypted_database(&db, &target, &header, &TEST_KEY).unwrap();
         assert_eq!((second.imported, second.skipped), (0, 1));
         let count: i64 = db
             .conn
@@ -1408,15 +1401,12 @@ mod tests {
         let header = read_first_page(&path).unwrap();
         assert!(verify_page1(&header, &TEST_KEY));
         assert!(!verify_page1(&header, &[8u8; KEY_SIZE]));
+        let target = import_target(TraeEdition::Cn, &path, "trae:v1:test", 0, 4096);
         let wrong = import_encrypted_database(
             &Database::memory().unwrap(),
-            TraeEdition::Cn,
-            &path,
+            &target,
             &header,
             &[8u8; KEY_SIZE],
-            "trae:v1:test",
-            0,
-            4096,
         );
         assert!(wrong.is_err());
 
