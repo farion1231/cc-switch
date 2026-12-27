@@ -1042,6 +1042,7 @@
     "languageOptionKorean": "한국어",
     "languageOptionRussian": "Русский",
     "languageOptionGerman": "Deutsch",
+    "languageOptionPortuguese": "Português-BR",
     "launchOnStartup": "Launch on Startup",
     "silentStartup": "Silent Startup",
     "silentStartupDescription": "Start in background mode without showing main window",
