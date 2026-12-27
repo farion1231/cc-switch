@@ -6,7 +6,9 @@ import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import { isAppManaged, orderAppIds } from "@/config/appConfig";
 import {
   FEATURE_IDS,
+  MODE_FEATURE_IDS,
   featureLabel,
+  isModeFeature,
   isFeatureSwitchedOn,
   type FeatureId,
 } from "@/config/features";
@@ -21,6 +23,9 @@ const DETECT_TIMEOUT_MS = 8000;
 
 /** 「只切换供应商」关掉的功能。授权中心留着：官方账号也是供应商，要在那里登录。 */
 const PROVIDERS_ONLY_DISABLED = FEATURE_IDS.filter((id) => id !== "auth");
+
+/** 在「共用功能」一步选的：侧栏里的那些 */
+const PAGE_FEATURES = FEATURE_IDS.filter((id) => !isModeFeature(id));
 
 export interface InitialSetupDraft {
   /** 勾上的应用，按默认顺序 */
@@ -118,6 +123,8 @@ interface ChoiceRowProps {
   description?: string;
   /** 关掉会马上影响正在用的应用：写明影响谁 */
   warning?: string;
+  /** 说明写在名字下面，不和名字并排 */
+  stacked?: boolean;
 }
 
 function ChoiceRow({
@@ -127,6 +134,7 @@ function ChoiceRow({
   children,
   description,
   warning,
+  stacked,
 }: ChoiceRowProps) {
   return (
     <label
@@ -141,30 +149,31 @@ function ChoiceRow({
         onCheckedChange={onChange}
         className="mt-0.5"
       />
-      <span
-        className={cn(
-          "flex min-w-0 items-center gap-1.5 text-body text-fg-1",
-          // 名字和说明并排：九项功能在默认窗口里不用滚动
-          description ? "w-28 shrink-0" : "flex-1",
-        )}
-      >
-        {children}
-      </span>
-      {description && (
-        <span className="min-w-0 flex-1 pt-px text-caption leading-normal text-fg-2">
-          {description}
-          {warning && (
-            <span className="block text-warning-text">{warning}</span>
+      <span className={cn("flex min-w-0 flex-1", stacked && "flex-col")}>
+        <span
+          className={cn(
+            "flex min-w-0 items-center gap-1.5 text-body text-fg-1",
+            // 名字和说明并排：各项功能在默认窗口里不用滚动
+            description && !stacked ? "w-28 shrink-0 me-2.5" : "flex-1",
           )}
+        >
+          {children}
         </span>
-      )}
+        {description && (
+          <span className="min-w-0 flex-1 pt-px text-caption leading-normal text-fg-2">
+            {description}
+            {warning && (
+              <span className="block text-warning-text">{warning}</span>
+            )}
+          </span>
+        )}
+      </span>
     </label>
   );
 }
 
 interface InitialSetupChoicesProps {
   draft: InitialSetupDraft;
-  disabled?: boolean;
 }
 
 const PANEL_CLASS = "rounded-panel border border-border py-1";
@@ -229,28 +238,24 @@ export function InitialAppChoices({ draft }: InitialSetupChoicesProps) {
   );
 }
 
-/** 教程「共用功能」一步的勾选：开哪些功能。 */
-export function InitialFeatureChoices({
-  draft,
-  disabled,
-}: InitialSetupChoicesProps) {
+/** 关掉路由或聚合会退回直连的应用，写成一串名字；没有就是 null */
+function useLeavingApps() {
   const { t } = useTranslation();
   const modes = useAppModes();
-  const isOff = (feature: FeatureId) =>
-    draft.disabledFeatures.includes(feature);
-  // 聚合离不开路由：路由没勾时它跟着关，自己的勾选留着，路由勾回来就恢复
-  const lockedOff = (feature: FeatureId) =>
-    feature === "stack" && isOff("routing");
-  // 不管勾没勾都写着：点一下多出一行的话，卡片会在鼠标底下挪动
-  const warningOf = (feature: FeatureId) => {
+  return (feature: FeatureId) => {
     const leaving = appsLeavingMode(modes, feature);
-    if (leaving.length === 0) return undefined;
-    return t("settings.features.willLeaveRoute", {
-      apps: leaving
-        .map((app) => APP_DISPLAY_NAME[app])
-        .join(t("mcpPage.listSeparator")),
-    });
+    return leaving.length > 0
+      ? leaving
+          .map((app) => APP_DISPLAY_NAME[app])
+          .join(t("mcpPage.listSeparator"))
+      : null;
   };
+}
+
+/** 教程「共用功能」一步的勾选：开哪些功能。路由和聚合在「连接模式」一步选。 */
+export function InitialFeatureChoices({ draft }: InitialSetupChoicesProps) {
+  const { t } = useTranslation();
+  const leavingApps = useLeavingApps()("routing");
   const allOn = draft.disabledFeatures.length === 0;
   const providersOnly =
     draft.disabledFeatures.join() === PROVIDERS_ONLY_DISABLED.join();
@@ -260,7 +265,7 @@ export function InitialFeatureChoices({
       <div className="mb-1 flex justify-end gap-3 text-caption">
         <button
           type="button"
-          disabled={disabled || allOn}
+          disabled={allOn}
           onClick={draft.enableAllFeatures}
           className={LINK_CLASS}
         >
@@ -268,7 +273,7 @@ export function InitialFeatureChoices({
         </button>
         <button
           type="button"
-          disabled={disabled || providersOnly}
+          disabled={providersOnly}
           onClick={draft.keepProvidersOnly}
           className={LINK_CLASS}
         >
@@ -276,19 +281,78 @@ export function InitialFeatureChoices({
         </button>
       </div>
       <div className={PANEL_CLASS}>
-        {FEATURE_IDS.map((feature) => (
+        {PAGE_FEATURES.map((feature) => (
           <ChoiceRow
             key={feature}
-            checked={!isOff(feature) && !lockedOff(feature)}
-            disabled={disabled || lockedOff(feature)}
+            checked={!draft.disabledFeatures.includes(feature)}
             onChange={(checked) => draft.setFeatureChecked(feature, checked)}
             description={t(`tutorial.setup.featureDesc.${feature}`)}
-            warning={warningOf(feature)}
           >
             {featureLabel(t, feature)}
           </ChoiceRow>
         ))}
       </div>
+      {/* 路由的勾选不在这一步，但「只切换供应商」会一起关掉它。
+          一直写着：点了才多出一行的话，卡片会在鼠标底下挪动 */}
+      {leavingApps && (
+        <p className="m-0 mt-1.5 text-caption leading-normal text-warning-text">
+          {t("tutorial.setup.providersOnlyLeaves", {
+            action: t("tutorial.setup.providersOnly"),
+            apps: leavingApps,
+          })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** 教程「连接模式」一步的勾选：用不用路由和聚合。直连一直都在。 */
+export function InitialModeChoices({ draft }: InitialSetupChoicesProps) {
+  const { t } = useTranslation();
+  const leavingApps = useLeavingApps();
+  const isOff = (feature: FeatureId) =>
+    draft.disabledFeatures.includes(feature);
+  // 聚合离不开路由：路由没勾时它跟着关，自己的勾选留着，路由勾回来就恢复
+  const lockedOff = (feature: FeatureId) =>
+    feature === "stack" && isOff("routing");
+
+  return (
+    <div className={PANEL_CLASS}>
+      <div className="flex items-start gap-2.5 px-3 py-1.5">
+        <span
+          aria-hidden="true"
+          className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center"
+        >
+          <span className="h-2 w-2 rounded-full bg-direct" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-body text-fg-1">
+            {t("mode.names.direct")}
+          </span>
+          <span className="block pt-px text-caption leading-normal text-fg-2">
+            {t("tutorial.modes.directDesc")}
+          </span>
+        </span>
+      </div>
+      {MODE_FEATURE_IDS.map((feature) => {
+        // 不管勾没勾都写着，理由同上
+        const apps = leavingApps(feature);
+        return (
+          <ChoiceRow
+            key={feature}
+            stacked
+            checked={!isOff(feature) && !lockedOff(feature)}
+            disabled={lockedOff(feature)}
+            onChange={(checked) => draft.setFeatureChecked(feature, checked)}
+            description={t(`tutorial.setup.featureDesc.${feature}`)}
+            warning={
+              apps ? t("settings.features.willLeaveRoute", { apps }) : undefined
+            }
+          >
+            {featureLabel(t, feature)}
+          </ChoiceRow>
+        );
+      })}
     </div>
   );
 }

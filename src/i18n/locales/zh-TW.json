@@ -40,7 +40,7 @@
   "firstRunNotice": {
     "title": "歡迎使用 CC Switch",
     "bodyDefault": "CC Switch 可以協助您在 Claude Code、Codex、Gemini CLI 等 AI 程式設計工具的多個供應商之間一鍵切換，並統一管理 MCP、Skills、外掛與歷史工作階段。",
-    "bodyBackup": "如果您之前已經設定過這些工具，CC Switch 已自動將現有設定儲存為名為「default」的供應商，可以放心試用，原有設定不會遺失。",
+    "bodyBackup": "如果您之前已經設定過這些工具，CC Switch 會自動將現有設定儲存為名為「default」的供應商，可以放心試用，原有設定不會遺失。",
     "bodyOfficial": "清單中還預設了「官方 (Official)」供應商，隨時可切換回官方設定。切換時 CC Switch 只改位址、Key、模型這幾項，你在設定檔裡的其他設定都會保留，可以放心來回切換。"
   },
   "tutorial": {
@@ -112,8 +112,12 @@
       "showOthers": "顯示其他應用（{{count}}）",
       "allFeatures": "全選",
       "providersOnly": "只切換供應商",
-      "apply": "儲存並繼續",
-      "applying": "正在匯入…",
+      "providersOnlyLeaves": "選「{{action}}」會一起關閉路由，{{apps}} 會退回直連。",
+      "modesBody": "部分應用可以在頂部切換請求方式。用不到路由或聚合就取消勾選，之後可以在「設定 → 通用」裡隨時修改。",
+      "modesCallout": "在這一步跳過教學會保留前面選的應用和功能。",
+      "providersPending": "這個應用還沒有供應商。走完教學並儲存後，CC Switch 會把各應用現有的設定匯入成供應商卡片，點卡片右側的「切換」或「加入」即可使用。",
+      "finishCallout": "前面選的應用、功能和連線模式，儲存後才會生效。",
+      "finish": "儲存並開始使用",
       "failed": "儲存初始設定失敗",
       "featureDesc": {
         "mcp": "匯入各應用裡已有的 MCP 伺服器，統一管理並同步到各應用。",

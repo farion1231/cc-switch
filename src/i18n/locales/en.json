@@ -40,7 +40,7 @@
   "firstRunNotice": {
     "title": "Welcome to CC Switch",
     "bodyDefault": "CC Switch lets you switch providers for Claude Code, Codex, Gemini CLI, and other AI coding tools in one click, while managing shared MCP servers, Skills, plugins, and sessions.",
-    "bodyBackup": "If you already had these tools configured, CC Switch has automatically saved your existing setup as a provider named “default” so none of your configuration is lost.",
+    "bodyBackup": "If you already had these tools configured, CC Switch automatically saves your existing setup as a provider named “default” so none of your configuration is lost.",
     "bodyOfficial": "An “Official” preset is also included so you can jump back to official defaults any time. Switching only changes the endpoint, key, and model—your other settings in the config file stay as they are—so feel free to switch back and forth."
   },
   "tutorial": {
@@ -112,8 +112,12 @@
       "showOthers": "Show other apps ({{count}})",
       "allFeatures": "Select all",
       "providersOnly": "Switching providers only",
-      "apply": "Save and continue",
-      "applying": "Importing…",
+      "providersOnlyLeaves": "“{{action}}” also turns routing off, which returns {{apps}} to direct.",
+      "modesBody": "Some apps let you switch how requests are sent at the top of the page. Uncheck Routing or Aggregation if you don't need them. You can change this anytime in Settings → General.",
+      "modesCallout": "Skipping the tutorial at this step keeps the apps and features you already chose.",
+      "providersPending": "This app has no providers yet. When you finish the tutorial and save, CC Switch imports the setup your apps already have as provider cards. Then click Switch or Add on the right of a card to use it.",
+      "finishCallout": "The apps, features and connection modes you chose take effect once you save.",
+      "finish": "Save and get started",
       "failed": "Failed to save the initial setup",
       "featureDesc": {
         "mcp": "Imports the MCP servers your apps already have, then manages and syncs them across apps.",

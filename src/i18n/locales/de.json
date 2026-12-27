@@ -40,7 +40,7 @@
   "firstRunNotice": {
     "title": "Willkommen bei CC Switch",
     "bodyDefault": "Mit CC Switch wechseln Sie mit einem Klick zwischen Anbietern für Claude Code, Codex, Gemini CLI und weitere KI-Coding-Tools und verwalten MCP, Skills, Plugins sowie Sitzungen zentral.",
-    "bodyBackup": "Wenn Sie diese Tools bereits konfiguriert hatten, hat CC Switch Ihre bestehende Einrichtung automatisch als Anbieter „default“ gespeichert, sodass keine Konfiguration verloren geht.",
+    "bodyBackup": "Wenn Sie diese Tools bereits konfiguriert hatten, speichert CC Switch Ihre bestehende Einrichtung automatisch als Anbieter „default“, sodass keine Konfiguration verloren geht.",
     "bodyOfficial": "Eine Voreinstellung „Official“ ist ebenfalls enthalten, damit Sie jederzeit zu den offiziellen Standardwerten zurückkehren können. Beim Wechseln ändert CC Switch nur Endpunkt, Schlüssel und Modell – Ihre übrigen Einstellungen in der Konfigurationsdatei bleiben erhalten. Sie können also bedenkenlos hin- und herwechseln."
   },
   "tutorial": {
@@ -112,8 +112,12 @@
       "showOthers": "Weitere Apps anzeigen ({{count}})",
       "allFeatures": "Alle auswählen",
       "providersOnly": "Nur Anbieter wechseln",
-      "apply": "Speichern und weiter",
-      "applying": "Wird importiert…",
+      "providersOnlyLeaves": "„{{action}}“ schaltet auch das Routing aus. Zu Direkt kehrt zurück: {{apps}}.",
+      "modesBody": "Bei manchen Apps legen Sie oben auf der Seite fest, wie Anfragen gesendet werden. Entfernen Sie das Häkchen bei Routing oder Aggregation, wenn Sie es nicht brauchen. Sie können das jederzeit unter „Optionen → Allgemein“ ändern.",
+      "modesCallout": "Wenn Sie die Einführung an dieser Stelle überspringen, bleiben die bereits gewählten Apps und Funktionen erhalten.",
+      "providersPending": "Diese App hat noch keine Anbieter. Wenn Sie die Einführung abschließen und speichern, importiert CC Switch die vorhandene Konfiguration Ihrer Apps als Anbieterkarten. Klicken Sie dann rechts auf einer Karte auf „Wechseln“ oder „Hinzufügen“.",
+      "finishCallout": "Die gewählten Apps, Funktionen und Verbindungsmodi gelten erst, wenn Sie speichern.",
+      "finish": "Speichern und loslegen",
       "failed": "Ersteinrichtung konnte nicht gespeichert werden",
       "featureDesc": {
         "mcp": "Importiert die MCP-Server, die Ihre Apps bereits haben, und verwaltet und synchronisiert sie über alle Apps.",

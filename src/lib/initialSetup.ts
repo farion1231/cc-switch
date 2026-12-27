@@ -43,15 +43,9 @@ export function currentChoices(settings: ScopeSettings): SetupChoices {
   };
 }
 
-export function sameChoices(a: SetupChoices, b: SetupChoices): boolean {
-  const same = (x: readonly string[], y: readonly string[]) =>
-    x.length === y.length && x.every((id) => y.includes(id));
-  return same(a.apps, b.apps) && same(a.disabledFeatures, b.disabledFeatures);
-}
-
 /**
- * 保存教程里选的。全新安装由后端一次写下，再按这个范围导入；其他情况（老用户，或者存过之后又
- * 回来改）后端返回 false，这里和应用页、设置里的开关走同样的命令，只改有变化的。
+ * 保存教程里选的。全新安装由后端一次写下，再按这个范围导入；其他情况（老用户，或者上次保存到
+ * 一半失败了再试）后端返回 false，这里和应用页、设置里的开关走同样的命令，只改有变化的。
  *
  * 先关功能、最后开功能：启用应用时不会写进马上要关掉的功能，开功能时也只写给留下的应用。
  * 应用先启用再停用：中途也至少留着一个。

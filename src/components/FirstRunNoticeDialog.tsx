@@ -3,23 +3,28 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
 import { toast } from "sonner";
-import { OnboardingTour, type TourPage } from "@/components/OnboardingTour";
+import {
+  OnboardingTour,
+  type TourChoice,
+  type TourPage,
+} from "@/components/OnboardingTour";
 import {
   InitialAppChoices,
   InitialFeatureChoices,
+  InitialModeChoices,
   useInitialSetupDraft,
 } from "@/components/InitialSetupChoices";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { useSettingsQuery } from "@/lib/query";
-import { settingsApi, type AppId } from "@/lib/api";
+import { settingsApi } from "@/lib/api";
 import { APP_IDS } from "@/config/appSpecs";
 import {
   currentChoices,
-  sameChoices,
   saveSetupChoices,
   type SetupChoices,
 } from "@/lib/initialSetup";
 import { markSeen } from "@/lib/whatsNew";
+import type { Settings } from "@/types";
 import {
   isTourPending,
   tourReplacesWhatsNew,
@@ -39,10 +44,9 @@ interface FirstRunNoticeDialogProps {
  * 使用教程的宿主：没看过（见 `isTourPending`）时自动打开，跳过或看完都记下来，以后不再自动打开；关于页可以用 startOnboardingTour() 手动重看。
  * 不沿用 firstRunNoticeConfirmed：关过旧欢迎弹窗的老用户也要看一次教程。
  *
- * 自动打开时，教程的「应用」和「共用功能」两步带上勾选：选管哪些应用、开哪些功能。选应用时就
- * 跳过教程＝全部启用；选完应用、在功能那一步跳过＝保留选好的应用，功能全开。老用户也一样选，
- * 区别只在保存（`saveSetupChoices`）：全新安装要等选完才从各应用导入。
- * 保存之后勾选一直留到教程结束，可以退回来再改；这时跳过＝保留已经保存的。
+ * 自动打开时，教程的「应用」「共用功能」「连接模式」三步带上勾选，走到最后一步点主按钮才一起保存。
+ * 中途跳过：选好往下走过的几步照样保存，其余按默认（应用全启用、功能全开）。老用户也一样选，
+ * 区别只在保存（`saveSetupChoices`）：全新安装要等保存时才从各应用导入。
  */
 export function FirstRunNoticeDialog({
   onBeforeOpen,
@@ -55,32 +59,27 @@ export function FirstRunNoticeDialog({
   // 点了就先关，不等保存回来
   const [closed, setClosed] = useState(false);
   const [replaying, setReplaying] = useState(false);
-  const [applyingSetup, setApplyingSetup] = useState(false);
-  const [confirmedApps, setConfirmedApps] = useState<AppId[] | null>(null);
 
   const firstRunPending =
     !closed && settings != null && isTourPending(settings);
   const isOpen = firstRunPending || replaying;
 
-  // 最近一次保存的选择。打开时就有名单＝上次保存过，没看完教程就退出了
-  const [savedChoices, setSavedChoices] = useState<SetupChoices | null>(null);
-  const [checkedLists, setCheckedLists] = useState(false);
-  if (!checkedLists && settings != null) {
-    setCheckedLists(true);
-    if (settings.managedApps ?? settings.disabledFeatures) {
-      setSavedChoices(currentChoices(settings));
-    }
-  }
+  // 选好往下走过的几步，和当时选的
+  const [confirmedSteps, setConfirmedSteps] = useState<TourChoice[]>([]);
+  const [confirmed, setConfirmed] = useState<Partial<SetupChoices>>({});
+  // 关掉教程到保存完之间，侧栏先按要保存的显示
+  const [saving, setSaving] = useState<SetupChoices | null>(null);
   const draft = useInitialSetupDraft(settings, firstRunPending);
 
-  const previewing = firstRunPending && draft.ready;
-  const previewKey = previewing
-    ? `${draft.apps.join()}|${draft.disabledFeatures.join()}`
+  const preview: SetupChoices | null =
+    firstRunPending && draft.ready ? draft : saving;
+  const previewKey = preview
+    ? `${preview.apps.join()}|${preview.disabledFeatures.join()}`
     : null;
   useEffect(() => {
     onSetupPreview?.(
-      previewing
-        ? { apps: draft.apps, disabledFeatures: draft.disabledFeatures }
+      preview
+        ? { apps: preview.apps, disabledFeatures: preview.disabledFeatures }
         : null,
     );
     // draft 每次渲染都是新对象，内容变没变看 previewKey
@@ -97,22 +96,10 @@ export function FirstRunNoticeDialog({
     }
   };
 
-  const applySetup = async () => {
-    setApplyingSetup(true);
-    try {
-      await saveChoices(draft);
-      setSavedChoices({
-        apps: draft.apps,
-        disabledFeatures: draft.disabledFeatures,
-      });
-    } catch (error) {
-      toast.error(t("tutorial.setup.failed"), {
-        description: extractErrorMessage(error) || undefined,
-      });
-      throw error;
-    } finally {
-      setApplyingSetup(false);
-    }
+  const reportSaveError = (error: unknown) => {
+    toast.error(t("tutorial.setup.failed"), {
+      description: extractErrorMessage(error) || undefined,
+    });
   };
 
   // 手动重看（从设置 → 关于）时先回到供应商页；首次启动本来就停在供应商页，
@@ -123,17 +110,18 @@ export function FirstRunNoticeDialog({
   });
 
   const acknowledgeFirstRun = async () => {
-    setClosed(true);
-    if (!settings) return;
+    // 刚保存过选择、导入过供应商：拿最新的设置来写，别用打开教程时的旧值盖回去
+    const latest = queryClient.getQueryData<Settings>(["settings"]) ?? settings;
+    if (!latest) return;
     try {
-      const { webdavSync: _, ...rest } = settings;
+      const { webdavSync: _, ...rest } = latest;
       // 教程讲的就是当前界面，「界面改版了」弹窗一并记成已看过；更新摘要只替新装和
       // 3.x 升上来的用户记掉，4.x 老用户看完教程接着看摘要。
       // firstRunNoticeConfirmed 一起写，降级回旧版也不再弹欢迎框。
-      const whatsNew = tourReplacesWhatsNew(settings)
+      const whatsNew = tourReplacesWhatsNew(latest)
         ? {
             whatsNewSeenVersion: markSeen(
-              settings.whatsNewSeenVersion,
+              latest.whatsNewSeenVersion,
               await getVersion().catch(() => undefined),
             ),
           }
@@ -152,18 +140,51 @@ export function FirstRunNoticeDialog({
     }
   };
 
+  const finish = async () => {
+    try {
+      await saveChoices(draft);
+    } catch (error) {
+      reportSaveError(error);
+      throw error;
+    }
+    setClosed(true);
+    await acknowledgeFirstRun();
+  };
+
+  const skip = async () => {
+    setClosed(true);
+    // 设置里已经有名单的，没选到的保持原样；没有就是全部启用
+    const defaults: SetupChoices = settings
+      ? currentChoices(settings)
+      : { apps: [...APP_IDS], disabledFeatures: [] };
+    const choices = { ...defaults, ...confirmed };
+    setSaving(choices);
+    try {
+      await saveChoices(choices);
+    } catch (error) {
+      reportSaveError(error);
+    } finally {
+      setSaving(null);
+    }
+    await acknowledgeFirstRun();
+  };
+
   const handleClose = () => {
     setReplaying(false);
-    // 没选就跳过：全部启用，和没有这两步时一样导入；选好了应用再跳过，只有功能按全开算
-    if (firstRunPending && !savedChoices) {
-      void saveChoices({
-        apps: confirmedApps ?? [...APP_IDS],
-        disabledFeatures: [],
-      }).catch((error) => {
-        console.error("Failed to complete initial setup:", error);
-      });
+    if (firstRunPending) void skip();
+  };
+
+  const confirmStep = (choice: TourChoice) => {
+    setConfirmedSteps((steps) => [...new Set([...steps, choice])]);
+    if (choice === "apps") {
+      draft.confirmApps();
+      setConfirmed((prev) => ({ ...prev, apps: draft.apps }));
+    } else {
+      setConfirmed((prev) => ({
+        ...prev,
+        disabledFeatures: draft.disabledFeatures,
+      }));
     }
-    if (firstRunPending) void acknowledgeFirstRun();
   };
 
   return (
@@ -171,26 +192,36 @@ export function FirstRunNoticeDialog({
       open={isOpen}
       onClose={handleClose}
       onNavigatePage={onNavigatePage}
-      disabledFeatures={settings?.disabledFeatures}
+      // 还没保存：现在关着的页面进不去，刚取消勾选的也不用再讲
+      disabledFeatures={
+        firstRunPending
+          ? [
+              ...new Set([
+                ...(settings?.disabledFeatures ?? []),
+                ...draft.disabledFeatures,
+              ]),
+            ]
+          : settings?.disabledFeatures
+      }
       setup={
         firstRunPending
           ? {
-              saved: savedChoices !== null,
-              needsSave: !savedChoices || !sameChoices(draft, savedChoices),
               appsContent: <InitialAppChoices draft={draft} />,
-              featuresContent: (
-                <InitialFeatureChoices draft={draft} disabled={applyingSetup} />
-              ),
+              featuresContent: <InitialFeatureChoices draft={draft} />,
+              modesContent: <InitialModeChoices draft={draft} />,
               // 老用户可能从侧栏隐藏过应用：至少要有一个会显示的，否则侧栏是空的
               canConfirmApps: draft.apps.some(
                 (app) => settings?.visibleApps?.[app] !== false,
               ),
-              appsConfirmed: savedChoices !== null || confirmedApps !== null,
-              onConfirmApps: () => {
-                draft.confirmApps();
-                setConfirmedApps(draft.apps);
-              },
-              onApply: applySetup,
+              confirmed: confirmedSteps,
+              onConfirm: confirmStep,
+              // 和后端 `awaits_initial_setup` 一样看
+              importsOnFinish:
+                !settings?.onboardingTourSeen &&
+                !settings?.firstRunNoticeConfirmed &&
+                !settings?.managedApps &&
+                !settings?.disabledFeatures,
+              onFinish: finish,
             }
           : undefined
       }
