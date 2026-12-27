@@ -106,7 +106,7 @@
       "featuresTitle": "Açılacak özellikler",
       "featuresBody": "Kenar çubuğunun alt kısmındaki bu öğeler, uygulamalarınızın ortak kullandığı özelliklerdir. İhtiyacınız olmayanları kapatabilirsiniz: Girişi gizlenir ve CC Switch bu özellik için uygulama dosyalarını artık okumaz veya yazmaz (Hesaplar için yalnızca giriş gizlenir).",
       "featuresCallout": "Bunu daha sonra Ayarlar → Genel bölümünden istediğiniz zaman değiştirebilirsiniz. Öğreticiyi bu adımda atlarsanız az önce seçtiğiniz uygulamalar korunur ve tüm özellikler açılır.",
-      "detected": "Bulundu",
+      "installed": "Yüklü",
       "detecting": "Yüklü uygulamalar aranıyor…",
       "noneDetected": "Yüklü uygulama bulunamadı, bu yüzden hepsi işaretlendi. Yalnızca kullandıklarınızı bırakın.",
       "showOthers": "Diğer uygulamaları göster ({{count}})",

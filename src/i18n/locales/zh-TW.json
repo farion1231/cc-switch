@@ -106,7 +106,7 @@
       "featuresTitle": "開啟哪些功能",
       "featuresBody": "側欄下方這些是各應用共用的功能。用不到的可以關掉：入口會隱藏，CC Switch 也不再為它讀寫各應用的檔案（授權中心只隱藏入口）。",
       "featuresCallout": "之後可以在「設定 → 通用」裡隨時修改。在這一步跳過教學會保留剛選的應用，並開啟全部功能。",
-      "detected": "已偵測到",
+      "installed": "已安裝",
       "detecting": "正在偵測本機安裝的應用…",
       "noneDetected": "沒有偵測到已安裝的應用，已全部勾上，可以只留下你要用的。",
       "showOthers": "顯示其他應用（{{count}}）",
