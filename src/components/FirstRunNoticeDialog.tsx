@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { getVersion } from "@tauri-apps/api/app";
@@ -32,7 +32,7 @@ import {
 } from "@/lib/onboardingTour";
 
 interface FirstRunNoticeDialogProps {
-  /** 手动重看前把界面切到供应商页：要圈的侧栏、按钮、卡片都在这一页上 */
+  /** 打开教程时把界面切到供应商页：要圈的侧栏、按钮、卡片都在这一页上 */
   onBeforeOpen?: () => void;
   /** 教程走到应用 / 用量 / 授权中心步骤时自动切过去，离开或结束时切回供应商页 */
   onNavigatePage?: (page: TourPage) => void;
@@ -102,8 +102,14 @@ export function FirstRunNoticeDialog({
     });
   };
 
-  // 手动重看（从设置 → 关于）时先回到供应商页；首次启动本来就停在供应商页，
-  // 而且设置是异步读到的，那时再切页面会把用户刚点开的页面拽回去
+  // 启动时会回到上次停留的页面（比如在设置里点了更新再重启），教程要圈的都在供应商页上。
+  // 用 layout effect：赶在画出来之前切，不会先闪一下原来的页面
+  useLayoutEffect(() => {
+    if (firstRunPending) onBeforeOpen?.();
+    // 只在弹出的那一刻切一次；onBeforeOpen 每次渲染都是新函数
+  }, [firstRunPending]);
+
+  // 手动重看是从设置 → 关于点的，也先回到供应商页
   useOnboardingTourRequest(() => {
     onBeforeOpen?.();
     setReplaying(true);
