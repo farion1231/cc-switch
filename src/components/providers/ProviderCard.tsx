@@ -15,7 +15,7 @@ import UsageFooter from "@/components/UsageFooter";
 import {
   QwenPlanDetails,
   QwenPlanRefresh,
-  readQwenPlan,
+  isQwenQuota,
 } from "@/components/quota/QwenPlanDetails";
 import SubscriptionQuotaFooter from "@/components/SubscriptionQuotaFooter";
 import CopilotCliQuotaFooter from "@/components/CopilotCliQuotaFooter";
@@ -443,7 +443,7 @@ export function ProviderCard({
     isTokenPlan &&
     provider.meta?.usage_script?.codingPlanProvider === "qwen_token_plan";
   const qwenDetails =
-    isQwen && usage?.success && usage.data?.some(readQwenPlan)
+    isQwen && usage?.success && usage.data?.some(isQwenQuota)
       ? usage.data
       : null;
   // 官方订阅的额度窗口不能按普通多套餐展开；缓存残留的旧脚本结果同样不认。
@@ -846,9 +846,7 @@ export function ProviderCard({
         </div>
       </div>
 
-      {qwenDetails && (
-        <QwenPlanDetails data={qwenDetails} queriedAt={lastQueriedAt} />
-      )}
+      {qwenDetails && <QwenPlanDetails data={qwenDetails} />}
       {isExpanded && hasMultiplePlans && (
         <div className="mx-4 mb-3 border-t border-border pt-3">
           <UsageFooter

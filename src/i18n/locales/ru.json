@@ -2759,7 +2759,6 @@
     "qwenUseAccessKey": "Дополнительно · Использовать Alibaba Cloud AccessKey",
     "qwenUseBrowser": "Войти через браузер",
     "qwenConsole": "Расход в консоли",
-    "qwenEstimate": "Оценка по лимиту тарифа. После смены тарифа сверьтесь с консолью.",
     "qwenSignInRequired": "Войдите в Qianwen в настройках расхода",
     "qwenUnsupported": "Поддерживаются только личные аккаунты в Пекине и официальные адреса Qianwen",
     "qwenNetwork": "Не удалось подключиться к Qianwen. Попробуйте позже.",

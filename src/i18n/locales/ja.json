@@ -2759,7 +2759,6 @@
     "qwenUseAccessKey": "詳細設定 · Alibaba Cloud AccessKey を使用",
     "qwenUseBrowser": "ブラウザーでログイン",
     "qwenConsole": "公式の使用量を表示",
-    "qwenEstimate": "プラン上限に基づく概算です。アップグレード後は公式画面をご確認ください。",
     "qwenSignInRequired": "使用量設定で千問にログインしてください",
     "qwenUnsupported": "北京の個人版アカウントと千問の公式エンドポイントのみ対応しています",
     "qwenNetwork": "千問に接続できません。後でもう一度お試しください。",

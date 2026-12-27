@@ -68,18 +68,14 @@ const provider: Provider = {
   },
   meta: { usage_script: script },
 };
-function usage(used = 91.2345, credits: number | null = 8000): UsageData {
+function usage(used = 91.2345): UsageData {
   return {
     planName: "monthly",
     total: 100,
     unit: "%",
     used,
     remaining: 100 - used,
-    extra: JSON.stringify({
-      planLabel: "Qwen · Essential",
-      qwenPlanCredits: credits,
-      resetsAt: "2030-02-15T01:23:45Z",
-    }),
+    extra: "2030-02-15T01:23:45Z",
   };
 }
 
@@ -157,7 +153,7 @@ describe("Native Qwen Token Plan", () => {
       });
       await userEvent.click(screen.getByText(zh.usageScript.qwenUseBrowser));
       await userEvent.click(screen.getByText(zh.usageScript.qwenLogin));
-      await screen.findByText(/Qwen · Essential/);
+      await screen.findByRole("meter");
       if (save)
         await userEvent.click(screen.getByText(zh.usageScript.saveConfig));
       unmount();
@@ -195,7 +191,7 @@ describe("Native Qwen Token Plan", () => {
       onSave.mockReturnValue(saving);
       await userEvent.click(screen.getByText(zh.usageScript.qwenUseBrowser));
       await userEvent.click(await screen.findByText(zh.usageScript.qwenLogin));
-      await screen.findByText(/Qwen · Essential/);
+      await screen.findByRole("meter");
       await userEvent.click(screen.getByText(zh.usageScript.saveConfig));
       expect(onSave).toHaveBeenCalledOnce();
       unmount();
@@ -215,18 +211,22 @@ describe("Native Qwen Token Plan", () => {
   );
 
   it.each([
-    ["left", "剩余 8.8%", "701.24"],
-    ["used", "已用 91.2%", "7,298.76"],
-  ])(
-    "renders %s on the actual card using the unrounded ratio",
-    (mode, label, amount) => {
+    ["left", "剩余 8.8%", 8.7655],
+    ["used", "已用 91.2%", 91.2345],
+  ] as const)(
+    "shows only the %s percentage and local reset on the card",
+    (mode, label, percent) => {
       const { container } = card(usage(), mode);
-      expect(screen.getByText(/Qwen · Essential/)).toBeInTheDocument();
       expect(screen.getByText(label)).toBeInTheDocument();
-      expect(
-        screen.getByText("≈ " + amount + " / 8,000 Credits"),
-      ).toBeInTheDocument();
-      expect(screen.getByRole("meter")).toBeInTheDocument();
+      expect(container.textContent).not.toMatch(/Credits|≈|估算|极快|偏快/);
+      const meter = screen.getByRole("meter", {
+        name: zh.subscription.monthly,
+      });
+      expect(meter).toHaveAttribute("aria-valuetext", label);
+      expect(Number(meter.getAttribute("aria-valuenow"))).toBeCloseTo(
+        percent,
+        4,
+      );
       expect(container.querySelector("time")).toHaveAttribute(
         "datetime",
         "2030-02-15T01:23:45.000Z",
@@ -244,27 +244,53 @@ describe("Native Qwen Token Plan", () => {
     await userEvent.click(
       screen.getByRole("button", { name: zh.subscription.refresh }),
     );
-    await screen.findByText("≈ 4,000.00 / 8,000 Credits");
+    await screen.findByText("剩余 50%");
+    expect(container.textContent).not.toMatch(/Credits|≈/);
     expect(query).toHaveBeenCalledWith(provider.id, "claude");
     expect(query).toHaveBeenCalledTimes(1);
   });
 
-  it("preserves the percentage-only fallback for legacy quota results", () => {
-    const { container } = card({ ...usage(), extra: undefined });
-    expect(container.textContent).toContain("8.8%");
-    expect(screen.queryByRole("meter")).not.toBeInTheDocument();
-  });
+  it.each([undefined, "invalid", "0", '{"qwenPlanCredits":8000}'])(
+    "omits an unavailable or unrecognized reset (%s) without leaking metadata",
+    (extra) => {
+      const { container } = card({ ...usage(), extra });
+      expect(screen.getByText("剩余 8.8%")).toBeInTheDocument();
+      expect(screen.getByRole("meter")).toBeInTheDocument();
+      expect(container.querySelector("time")).toBeNull();
+      expect(container.textContent).not.toMatch(/Credits|8000|≈|Invalid Date/);
+    },
+  );
 
-  it("keeps tiny balances distinct from exhaustion and omits missing estimates", () => {
-    card(usage(99.99, null));
-    expect(screen.getAllByText("剩余 <0.1%").length).toBeGreaterThan(0);
-    expect(screen.queryByText(/Credits/)).not.toBeInTheDocument();
-    expect(screen.queryByText("已用完")).not.toBeInTheDocument();
+  it.each([
+    [99.99, "剩余 <0.1%"],
+    [0.01, "剩余 >99.9%"],
+    [100, "剩余 0%"],
+    [0, "剩余 100%"],
+  ] as const)(
+    "keeps near-limit and exact percentages distinct (%s)",
+    (used, label) => {
+      card(usage(used));
+      expect(screen.getByText(label)).toBeInTheDocument();
+      expect(screen.getByRole("meter")).toHaveAttribute(
+        "aria-valuetext",
+        label,
+      );
+    },
+  );
+
+  it("does not fall back to a stale balance from a different provider", () => {
+    const { container } = card({
+      ...usage(),
+      unit: "Credits",
+      remaining: 12345,
+    });
+    expect(container.textContent).not.toMatch(/Credits|12345/);
+    expect(screen.queryByRole("meter")).not.toBeInTheDocument();
   });
 
   it("does not render a cached plan after the script has been disabled", () => {
     card(usage(), "left", false);
-    expect(screen.queryByText(/Qwen · Essential/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("meter")).not.toBeInTheDocument();
   });
 
   it("signs in only on click and saves no account secrets or inference key", async () => {
@@ -278,7 +304,8 @@ describe("Native Qwen Token Plan", () => {
     expect(screen.queryByPlaceholderText("LTAI...")).not.toBeInTheDocument();
     expect(login).not.toHaveBeenCalled();
     await userEvent.click(screen.getByText(zh.usageScript.qwenLogin));
-    await screen.findByText(/Qwen · Essential/);
+    await screen.findByRole("meter");
+    expect(screen.queryByText(/Credits|≈|估算/)).not.toBeInTheDocument();
     expect(login).toHaveBeenCalledWith(
       "claude",
       provider.id,

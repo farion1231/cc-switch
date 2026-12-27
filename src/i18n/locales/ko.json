@@ -2759,7 +2759,6 @@
     "qwenUseAccessKey": "고급 · Alibaba Cloud AccessKey 사용",
     "qwenUseBrowser": "브라우저 로그인 사용",
     "qwenConsole": "공식 사용량 보기",
-    "qwenEstimate": "플랜 한도 기준 추정치입니다. 업그레이드 후에는 콘솔을 확인하세요.",
     "qwenSignInRequired": "사용량 설정에서 Qianwen에 로그인하세요",
     "qwenUnsupported": "베이징 개인 계정과 공식 Qianwen 엔드포인트만 지원합니다",
     "qwenNetwork": "Qianwen에 연결하지 못했습니다. 나중에 다시 시도하세요.",

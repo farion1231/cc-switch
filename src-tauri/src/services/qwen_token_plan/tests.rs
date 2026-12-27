@@ -100,7 +100,7 @@ fn checks_all_envelopes_and_period_before_using_quota() {
         assert!(unwrap_gateway(body).is_err(), "{path}");
     }
     let now = 1_800_000_000_000;
-    assert_eq!(active_plan(&plan(), now), Ok("essential"));
+    assert_eq!(active_plan(&plan(), now), Ok(()));
     for (field, value) in [
         ("status", json!("INVALID")),
         ("instanceCode", json!("")),
@@ -117,23 +117,26 @@ fn checks_all_envelopes_and_period_before_using_quota() {
 }
 
 #[test]
-fn matches_window_without_inventing_missing_credits() {
-    let config = json!({"essential":{"monthly":8000},"standard":{"weekly":600}});
-    let usage = json!({"per1WeekPercentage":0.5, "per1MonthPercentage":0.912345, "per1MonthResetTime":1_893_456_000_000_i64});
-    let result = plan_usage("essential", &usage, Some(&config)).unwrap();
-    let data = result.data.unwrap();
+fn returns_only_normalized_percentages_and_reset_timestamps() {
+    let usage = json!({
+        "per1WeekPercentage":0.5, "per1MonthPercentage":0.912345,
+        "per1MonthResetTime":1_893_456_000_000_i64,
+        "remainingCredits":42, "totalCredits":9000
+    });
+    let data = plan_usage(&usage).unwrap().data.unwrap();
+    assert_eq!(data.len(), 2);
     assert_eq!(data[0].unit.as_deref(), Some("%"));
-    let extra =
-        |row: &UsageData| serde_json::from_str::<Value>(row.extra.as_ref().unwrap()).unwrap();
-    assert!(extra(&data[0])["qwenPlanCredits"].is_null());
-    assert_eq!(extra(&data[1])["qwenPlanCredits"], 8000.0);
-    assert!(extra(&data[1])["resetsAt"]
-        .as_str()
+    assert_eq!(data[0].total, Some(100.0));
+    assert_eq!(data[0].used, Some(50.0));
+    assert_eq!(data[0].extra, None);
+    assert!(data[1]
+        .extra
+        .as_deref()
         .unwrap()
         .starts_with("2030-01-01T00:00:00"));
     assert!((data[1].remaining.unwrap() - 8.7655).abs() < 1e-8);
-    assert!(plan_usage("essential", &json!({"per1MonthPercentage":1.2}), None).is_err());
-    assert!(plan_usage("essential", &Value::Null, None).is_err());
+    assert!(plan_usage(&json!({"per1MonthPercentage":1.2})).is_err());
+    assert!(plan_usage(&Value::Null).is_err());
 }
 
 #[test]
@@ -162,6 +165,7 @@ fn payg_is_explicit_and_does_not_change_auto_detection() {
 struct Calls {
     device: Mutex<HashMap<String, String>>,
     issued: AtomicUsize,
+    requests: AtomicUsize,
     usage: AtomicUsize,
 }
 
@@ -219,10 +223,8 @@ async fn gateway(
         params["Data"]["cornerstoneParam"]["consoleSite"],
         "QIANWENAI"
     );
-    if query["api"] == QUOTA_CONFIG {
-        assert!(!headers.contains_key("authorization"));
-        return Json(envelope(json!({"essential":{"monthly":8000}})));
-    }
+    calls.requests.fetch_add(1, Ordering::SeqCst);
+    assert!(matches!(query["api"].as_str(), SUBSCRIPTION | USAGE));
     if headers["authorization"] == "Bearer rejected" {
         return Json(
             json!({"successResponse":true, "code":"200","data":{"success":false,"errorCode":"BailianGateway.Login.NotLogined"}}),
@@ -304,7 +306,9 @@ async fn device_to_card_isolated_and_cancelable() {
     assert_eq!(calls.issued.load(Ordering::SeqCst), 1);
     assert_eq!(calls.usage.load(Ordering::SeqCst), 2);
     let serialized = serde_json::to_string(&a.unwrap()).unwrap();
-    assert!(serialized.contains("qwenPlanCredits"));
+    // Exactly one subscription and one usage read per query, no catalog.
+    assert_eq!(calls.requests.load(Ordering::SeqCst), 4);
+    assert!(!serialized.contains("Credits") && !serialized.contains("planLabel"));
     assert!(!serialized.contains("mock-") && !serialized.contains("inference-key"));
     let auth = sessions
         .current(&card, &p, |s| s.auth.clone().unwrap())

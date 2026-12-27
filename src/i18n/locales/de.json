@@ -2759,7 +2759,6 @@
     "qwenUseAccessKey": "Erweitert · Alibaba Cloud AccessKey verwenden",
     "qwenUseBrowser": "Im Browser anmelden",
     "qwenConsole": "Verbrauch in der Konsole",
-    "qwenEstimate": "Schätzwert auf Basis des Tariflimits. Nach einem Upgrade die Konsole prüfen.",
     "qwenSignInRequired": "In den Nutzungseinstellungen bei Qianwen anmelden",
     "qwenUnsupported": "Nur persönliche Konten in Peking und offizielle Qianwen-Endpunkte werden unterstützt",
     "qwenNetwork": "Verbindung zu Qianwen fehlgeschlagen. Später erneut versuchen.",

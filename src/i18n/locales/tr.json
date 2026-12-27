@@ -2691,7 +2691,6 @@
     "qwenUseAccessKey": "Gelişmiş · Alibaba Cloud AccessKey kullan",
     "qwenUseBrowser": "Tarayıcıdan oturum aç",
     "qwenConsole": "Resmî kullanımı görüntüle",
-    "qwenEstimate": "Plan sınırına göre tahmin edilir. Yükseltme sonrası konsolu kontrol edin.",
     "qwenSignInRequired": "Kullanım ayarlarından Qianwen'de oturum açın",
     "qwenUnsupported": "Yalnızca Pekin bireysel hesapları ve resmî Qianwen uç noktaları desteklenir",
     "qwenNetwork": "Qianwen bağlantısı kurulamadı. Daha sonra tekrar deneyin.",

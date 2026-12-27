@@ -12,7 +12,7 @@ import {
 } from "@/components/SubscriptionQuotaFooter";
 import type { QuotaTier } from "@/types/subscription";
 import { QuotaBars, QuotaLines } from "@/components/quota/QuotaLines";
-import { qwenError } from "@/components/quota/QwenPlanDetails";
+import { isQwenQuota, qwenError } from "@/components/quota/QwenPlanDetails";
 import { useQuotaDisplay } from "@/components/quota/useQuotaDisplay";
 import {
   balanceLine,
@@ -159,9 +159,13 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
   if (!usageEnabled || (!usage && !isError)) return null;
 
   // 错误状态（业务失败，或无缓存成功值的 reject）
-  if (!usage || !usage.success) {
-    const reason =
-      isQwen && (!usage || usage.error?.startsWith("qwen"))
+  // A stale balance from another template must not appear as Qwen usage.
+  const invalidQwen =
+    isQwen && usage?.success && !usage.data?.some(isQwenQuota);
+  if (!usage || !usage.success || invalidQwen) {
+    const reason = invalidQwen
+      ? qwenError(t, "qwenInvalidResponse")
+      : isQwen && (!usage || usage.error?.startsWith("qwen"))
         ? qwenError(t, usage?.error)
         : usage?.error || t("usage.queryFailed");
     if (inline) {
@@ -206,7 +210,6 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
       const label = tierLabel(t, tier.name, inline);
       const line = tierLine(t, tier, label, {
         short: tierShortLabel(t, tier.name, inline),
-        fractional: isQwen,
         display,
       });
       return {

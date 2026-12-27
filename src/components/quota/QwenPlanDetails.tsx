@@ -5,12 +5,9 @@ import type { TFunction } from "i18next";
 import type { UsageData } from "@/types";
 import { tierLabel } from "@/components/SubscriptionQuotaFooter";
 import { QuotaMeter } from "./QuotaMeter";
-import { QuotaPaceBadge } from "./QuotaPaceBadge";
-import { quotaLinePace } from "./quotaPace";
-import { useShowQuotaPace } from "./useQuotaPaceDisplay";
 import { TONE_FILL, useNow } from "./QuotaLines";
 import { useQuotaDisplay } from "./useQuotaDisplay";
-import { formatRelativeTime, tierLine } from "./quotaRules";
+import { formatRelativeTime, toneForLeft } from "./quotaRules";
 
 export function qwenError(t: TFunction, error: unknown) {
   const key =
@@ -20,35 +17,20 @@ export function qwenError(t: TFunction, error: unknown) {
   return t("usageScript." + key, { defaultValue: t("usage.queryFailed") });
 }
 
-export function readQwenPlan(data: UsageData) {
-  if (
-    data.used == null ||
-    !Number.isFinite(data.used) ||
-    data.used < 0 ||
-    data.used > 100
-  )
-    return null;
-  if (data.unit !== "%" || !data.extra?.startsWith("{")) return null;
-  try {
-    const extra = JSON.parse(data.extra);
-    if (typeof extra.planLabel !== "string" || !("qwenPlanCredits" in extra))
-      return null;
-    const total = extra.qwenPlanCredits;
-    const reset = new Date(extra.resetsAt ?? "");
-    return {
-      label: extra.planLabel as string,
-      total:
-        typeof total === "number" && Number.isFinite(total) && total > 0
-          ? total
-          : null,
-      reset: Number.isFinite(reset.getTime()) ? reset : null,
-    };
-  } catch {
-    return null;
-  }
+export function isQwenQuota(
+  data: UsageData,
+): data is UsageData & { used: number; planName: string } {
+  return (
+    data.unit === "%" &&
+    data.isValid !== false &&
+    ["five_hour", "weekly_limit", "monthly"].includes(data.planName ?? "") &&
+    data.used != null &&
+    Number.isFinite(data.used) &&
+    data.used >= 0 &&
+    data.used <= 100
+  );
 }
 
-/** The full meter below the card already contains the percentage and pace. */
 export function QwenPlanRefresh({
   queriedAt,
   loading,
@@ -64,7 +46,13 @@ export function QwenPlanRefresh({
     <button
       type="button"
       className="flex items-center gap-1.5 rounded-control p-1 text-caption text-fg-3 hover:bg-subtle hover:text-fg-1 disabled:opacity-50"
-      title={t("subscription.refresh")}
+      title={
+        queriedAt
+          ? t("quota.updatedAt", {
+              time: formatRelativeTime(queriedAt, now, t),
+            })
+          : t("subscription.refresh")
+      }
       aria-label={t("subscription.refresh")}
       disabled={loading}
       onClick={(event) => {
@@ -72,8 +60,6 @@ export function QwenPlanRefresh({
         onRefresh();
       }}
     >
-      {queriedAt &&
-        t("quota.updatedAt", { time: formatRelativeTime(queriedAt, now, t) })}
       <RefreshCw
         className={cn("h-3.5 w-3.5 shrink-0", loading && "animate-spin")}
       />
@@ -81,81 +67,59 @@ export function QwenPlanRefresh({
   );
 }
 
-/** Account quota, separate from the provider's inference key and local usage. */
-export function QwenPlanDetails({
-  data,
-  queriedAt,
-}: {
-  data: UsageData[];
-  queriedAt?: number | null;
-}) {
-  const showPace = useShowQuotaPace();
-  const now = useNow(showPace);
+/** Both Qwen sign-in methods return percentages and an optional ISO reset. */
+export function QwenPlanDetails({ data }: { data: UsageData[] }) {
   const { t, i18n } = useTranslation();
   const display = useQuotaDisplay();
-  const locale = i18n?.language;
   return (
     <>
-      {data.map((item) => {
-        const plan = readQwenPlan(item);
-        if (!plan || item.used == null) return null;
-        const name = item.planName || "";
-        const label = tierLabel(t, name, false);
-        const line = tierLine(
-          t,
-          {
-            name,
-            utilization: item.used,
-            paceWindow: item.paceWindow,
-            resetsAt: plan.reset?.toISOString() ?? null,
-          },
-          label,
-          { display, fractional: true },
-        );
-        const pace = showPace ? quotaLinePace(line, { now, queriedAt }) : null;
-        const percent = line.bar ?? 0;
-        const amount =
-          plan.total === null ? null : plan.total * (percent / 100);
+      {data.filter(isQwenQuota).map((item) => {
+        const left = 100 - item.used;
+        const percent = display === "used" ? item.used : left;
+        // Keep small non-zero balances distinguishable from exhaustion.
+        const rounded = Number(percent.toFixed(1));
+        const value =
+          percent > 0 && rounded === 0
+            ? "<0.1"
+            : percent < 100 && rounded === 100
+              ? ">99.9"
+              : rounded;
+        const label = tierLabel(t, item.planName);
+        const text = t(display === "used" ? "quota.used" : "quota.left", {
+          value,
+        });
+        const reset =
+          item.extra && /^\d{4}-\d{2}-\d{2}T/.test(item.extra)
+            ? new Date(item.extra)
+            : null;
         return (
           <div
-            key={name}
-            className="mx-4 mb-3 space-y-1.5 border-t border-border pt-2.5 text-caption text-fg-2"
+            key={item.planName}
+            className="mx-4 mb-3 space-y-1.5 border-t border-border pt-2.5 text-caption tabular-nums"
           >
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
               <span className="font-medium text-fg-1">
-                {plan.label} · {label}
+                {label} · <span>{text}</span>
               </span>
-              <div className="flex flex-wrap items-baseline gap-x-2 tabular-nums">
-                <QuotaPaceBadge pace={pace} />
-                <span className="font-medium text-fg-1">{line.value}</span>
-                {amount !== null && plan.total !== null && (
-                  <span title={t("usageScript.qwenEstimate")}>
-                    ≈{" "}
-                    {amount.toLocaleString(locale, {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}{" "}
-                    / {plan.total.toLocaleString(locale)} Credits
-                  </span>
-                )}
-              </div>
-            </div>
-            <QuotaMeter
-              percent={percent}
-              pace={pace}
-              fillClassName={TONE_FILL[line.tone]}
-              display={display}
-              tone={line.tone}
-              ariaLabel={line.text}
-            />
-            <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-fg-3">
-              {plan.reset && (
-                <time dateTime={plan.reset.toISOString()}>
+              {reset && Number.isFinite(reset.getTime()) && (
+                <time dateTime={reset.toISOString()} className="text-fg-3">
                   {t("usageScript.resetDate")}{" "}
-                  {plan.reset.toLocaleString(locale, { hour12: false })}
+                  {reset.toLocaleString(i18n.language, { hour12: false })}
                 </time>
               )}
-              {amount !== null && <span>{t("usageScript.qwenEstimate")}</span>}
+            </div>
+            <div
+              role="meter"
+              aria-label={label}
+              aria-valuenow={percent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuetext={text}
+            >
+              <QuotaMeter
+                percent={percent}
+                fillClassName={TONE_FILL[toneForLeft(left)]}
+              />
             </div>
           </div>
         );

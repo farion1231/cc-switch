@@ -2759,7 +2759,6 @@
     "qwenUseAccessKey": "進階選項 · 改用阿里雲 AccessKey",
     "qwenUseBrowser": "改用瀏覽器登入",
     "qwenConsole": "查看官方用量",
-    "qwenEstimate": "依方案額度估算，升級後以官網為準",
     "qwenSignInRequired": "請在用量設定中登入千問",
     "qwenUnsupported": "僅支援千問北京站的個人版帳號和官方網址",
     "qwenNetwork": "無法連線至千問，請稍後重試",

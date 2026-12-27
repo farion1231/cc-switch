@@ -2759,7 +2759,6 @@
     "qwenUseAccessKey": "Advanced · Use Alibaba Cloud AccessKey",
     "qwenUseBrowser": "Use browser sign-in",
     "qwenConsole": "View official usage",
-    "qwenEstimate": "Estimated from plan limits. Check the console after upgrades.",
     "qwenSignInRequired": "Sign in to Qianwen in usage settings",
     "qwenUnsupported": "Use a Beijing individual account and an official Qianwen endpoint",
     "qwenNetwork": "Could not connect to Qianwen. Try again later.",

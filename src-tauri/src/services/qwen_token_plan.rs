@@ -3,7 +3,6 @@
 //! No browser cookies, inference keys or persisted account credentials.
 
 use super::coding_plan::{detect_provider_id, parse_qwen_token_plan_tiers};
-use super::subscription::{TIER_MONTHLY, TIER_WEEKLY_LIMIT};
 use crate::app_config::AppType;
 use crate::provider::{Provider, UsageData, UsageResult};
 use crate::proxy::http_client::no_redirect_for_url;
@@ -24,7 +23,6 @@ use uuid::Uuid;
 const REGION: &str = "cn-beijing";
 const SOLO: &str = "sfm_tokenplansolo_public_cn";
 const SUBSCRIPTION: &str = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/subscription";
-const QUOTA_CONFIG: &str = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/quota-config";
 const USAGE: &str = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage";
 const MAX_BODY: usize = 512 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
@@ -279,6 +277,9 @@ impl Endpoints<'_> {
     }
 
     async fn gateway(&self, api: &'static str, console: &str) -> Result<Value> {
+        if !matches!(api, SUBSCRIPTION | USAGE) {
+            return Err(INVALID);
+        }
         let mut data = json!({"cornerstoneParam": {
             "protocol":"V2", "console":"ONE_CONSOLE", "productCode":"p_efm",
             "switchUserType":3, "consoleSite":"QIANWENAI"
@@ -294,14 +295,13 @@ impl Endpoints<'_> {
                 ("api", api),
             ])
             .form(&[("params", &*params), ("region", REGION)]);
-        // The catalog has a public route. Only the two account calls need a token.
-        let response = send(match api {
-            QUOTA_CONFIG => request,
-            SUBSCRIPTION | USAGE => request.bearer_auth(console),
-            _ => return Err(INVALID),
-        })
-        .await
-        .map_err(|e| if e == SIGN_IN { NOT_LOGGED_IN } else { e })?;
+        let response = send(request.bearer_auth(console)).await.map_err(|e| {
+            if e == SIGN_IN {
+                NOT_LOGGED_IN
+            } else {
+                e
+            }
+        })?;
         unwrap_gateway(response)
     }
 
@@ -330,14 +330,8 @@ impl Endpoints<'_> {
 
     async fn fetch_plan(&self, console: &str) -> Result<UsageResult> {
         let subscription = self.gateway(SUBSCRIPTION, console).await?;
-        let spec = active_plan(&subscription, Utc::now().timestamp_millis())?;
-        let (usage, config) = tokio::join!(
-            self.gateway(USAGE, console),
-            self.gateway(QUOTA_CONFIG, console)
-        );
-        let usage = usage?;
-        // Configuration is optional. The percentage is authoritative on its own.
-        plan_usage(spec, &usage, config.as_ref().ok())
+        active_plan(&subscription, Utc::now().timestamp_millis())?;
+        plan_usage(&self.gateway(USAGE, console).await?)
     }
 }
 
@@ -369,7 +363,7 @@ fn unwrap_gateway(mut body: Value) -> Result<Value> {
         .unwrap_or(Value::Null))
 }
 
-fn active_plan(subscription: &Value, now: i64) -> Result<&str> {
+fn active_plan(subscription: &Value, now: i64) -> Result<()> {
     if subscription.is_null() || subscription["status"] != "VALID" {
         return Err(NO_PLAN);
     }
@@ -387,46 +381,27 @@ fn active_plan(subscription: &Value, now: i64) -> Result<&str> {
         return Err(INVALID);
     }
     match subscription["specCode"].as_str() {
-        Some(spec @ ("lite" | "essential" | "standard" | "pro")) => Ok(spec),
+        Some("lite" | "essential" | "standard" | "pro") => Ok(()),
         _ => Err(INVALID),
     }
 }
 
-fn plan_usage(spec: &str, usage: &Value, config: Option<&Value>) -> Result<UsageResult> {
+// Match the existing Token Plan percentage rows. The reset is a UTC timestamp,
+// and the denominator is always 100 regardless of the subscription tier.
+fn plan_usage(usage: &Value) -> Result<UsageResult> {
     let data: Vec<_> = parse_qwen_token_plan_tiers(usage)
         .into_iter()
-        .map(|tier| {
-            // The CLI reports no absolute balance for individual accounts. A plan
-            // upgrade can prorate the cycle, so never represent this as actual spend.
-            let cycle = match tier.name.as_str() {
-                TIER_MONTHLY => Some("monthly"),
-                TIER_WEEKLY_LIMIT => Some("weekly"),
-                _ => None,
-            };
-            let total = config
-                .and_then(|c| c.get(spec))
-                .and_then(|c| c.get(cycle?))
-                .and_then(Value::as_f64)
-                .filter(|v| *v > 0.0 && *v <= 9_007_199_254_740_991.0);
-            let mut label = spec.to_owned();
-            label[..1].make_ascii_uppercase();
-            let extra = json!({
-                "resetsAt": tier.resets_at,
-                "planLabel": format!("Qwen · {label}"),
-                "qwenPlanCredits": total,
-            });
-            UsageData {
-                plan_name: Some(tier.name),
-                pace_window: tier.pace_window,
-                extra: Some(extra.to_string()),
-                total: Some(100.0),
-                used: Some(tier.utilization),
-                remaining: Some(100.0 - tier.utilization),
-                unit: Some("%".to_owned()),
-                is_valid: Some(true),
-                remaining_kind: None,
-                invalid_message: None,
-            }
+        .map(|tier| UsageData {
+            plan_name: Some(tier.name),
+            pace_window: tier.pace_window,
+            extra: tier.resets_at,
+            total: Some(100.0),
+            used: Some(tier.utilization),
+            remaining: Some(100.0 - tier.utilization),
+            unit: Some("%".to_owned()),
+            is_valid: Some(true),
+            remaining_kind: None,
+            invalid_message: None,
         })
         .collect();
     if data.is_empty() {
