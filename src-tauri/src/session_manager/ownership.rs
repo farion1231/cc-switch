@@ -38,6 +38,7 @@ pub const BACKGROUND_SYNC_INTERVAL: Duration = Duration::from_secs(10 * 60);
 /// GUI 启动后首次后台同步的延迟（避开启动高峰，又不让 CLI 长时间面对旧索引）
 pub const FIRST_BACKGROUND_SYNC_DELAY: Duration = Duration::from_secs(30);
 /// 非 GUI 写者取写入租约的等待上限：另一个 CLI 持有超过这么久就按只读处理
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 pub const WRITER_LEASE_WAIT: Duration = Duration::from_secs(5);
 /// 正常退出时删除心跳最多花这么久。心跳连接本身不等锁，这里按短间隔重试
 const REMOVE_BUDGET: Duration = Duration::from_secs(1);
@@ -100,6 +101,7 @@ pub(super) fn read_heartbeat(path: &Path) -> Result<Option<i64>, IndexError> {
 
 /// 写入判定用：心跳是否新鲜。库已损坏读不出心跳时按「没有心跳」处理（GUI 同样写不进去），
 /// 写入仍要先取租约，修复由取得写入权的进程按损坏处理的顺序做；其他读取失败原样上报。
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 fn heartbeat_is_fresh_at(path: &Path, now: i64) -> Result<bool, IndexError> {
     match read_heartbeat(path) {
         Ok(heartbeat) => Ok(heartbeat.is_some_and(|at| is_fresh(at, now))),
@@ -127,6 +129,7 @@ pub(super) fn app_heartbeat_is_fresh(path: &Path) -> bool {
 
 /// 判定为只读的原因
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 pub enum ReadOnlyReason {
     /// GUI 在运行（心跳新鲜），由它负责写入
     AppRunning,
@@ -149,6 +152,7 @@ impl WriteGrant {
 }
 
 /// 非 GUI 调用方的写入判定结果
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 pub enum WriteDecision {
     /// 不打开写连接，不做建表、迁移、同步、检查点
     ReadOnly(ReadOnlyReason),
@@ -171,11 +175,13 @@ impl WriteDecision {
 /// 非 GUI 调用方需要写索引前调用（spec「CLI 的写入判定」流程图）：心跳新鲜就只读；否则在
 /// [`WRITER_LEASE_WAIT`] 内取写入租约，取不到按只读（[`ReadOnlyReason::Busy`]）；取得后再读
 /// 一次心跳，这时新鲜就释放租约、只读。格式版本更高时报 [`IndexError::Newer`]。
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 pub fn decide_write() -> Result<WriteDecision, IndexError> {
     decide_write_within(WRITER_LEASE_WAIT)
 }
 
 /// 同 [`decide_write`]，但取租约最多等 `max_wait`；大于 [`WRITER_LEASE_WAIT`] 时按 5 秒。
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 pub fn decide_write_within(max_wait: Duration) -> Result<WriteDecision, IndexError> {
     decide_write_at(
         &search::index_path(),
@@ -187,6 +193,7 @@ pub fn decide_write_within(max_wait: Duration) -> Result<WriteDecision, IndexErr
 
 /// [`decide_write`] 的实现，路径、等待上限、时钟可替换；`after_lease` 在取得租约之后、复查
 /// 心跳之前调用（测试用）。
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 fn decide_write_at(
     path: &Path,
     lease_wait: Duration,

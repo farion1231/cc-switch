@@ -359,6 +359,7 @@ pub struct ContentSearchResult {
 
 /// 带完整条件的正文搜索（[`search_filtered`]）的结果
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 pub struct FilteredSearchResult {
     /// 截断到 `limit` 个会话后的命中，先按级别、级别内按 `rank` 排好序；每个命中带上它的元数据
     /// （`session`）
@@ -733,6 +734,7 @@ fn tightest_span(occurrences: &[Vec<(usize, usize)>]) -> Option<(usize, usize)> 
 /// 查询在原文里首先该看的位置（按字符计，多词 spec「设计 6」）：第一处整串的起点；没有整串而查询
 /// 能拆成几个词时，是包含全部词的最短一段的起点，词不全时是最先出现的那个词的起点。
 /// 整串的匹配规则与 [`make_highlighted_snippet`] 相同。
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 pub(super) fn first_match_char_offset(text: &str, query: &str) -> Option<usize> {
     let folded = FoldedText::new(text);
     if let Some(&(start, _)) = folded.phrase_ranges(&query.to_lowercase()).first() {
@@ -3369,6 +3371,7 @@ pub fn try_search(
 /// 必要时建库、迁移、修复；[`Access::ReadOnly`] 只用只读连接，库不存在或格式版本更低报
 /// [`IndexError::NotBuilt`]。「搜索消息正文」开关关闭时报 [`IndexError::Disabled`]，
 /// 不返回空结果（D18）；格式版本更高时报 [`IndexError::Newer`]。
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 pub fn search_filtered(
     query: &str,
     filter: &SearchFilter,
@@ -3389,6 +3392,7 @@ pub fn search_filtered(
 
 /// [`search_filtered`] 的实现，索引槽、路径、开关可替换（测试用）
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 fn search_filtered_in(
     slot: &Mutex<Option<SessionIndex>>,
     path: &Path,
@@ -3800,6 +3804,7 @@ impl Interrupts {
 /// 已写入的来源保留，已解析未写入的丢弃，`content_synced_at` 不更新。开关关闭时报
 /// [`IndexError::Disabled`]，格式版本更高时报 [`IndexError::Newer`]，本进程已有一轮同步在跑时报
 /// [`IndexError::Busy`]。
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 pub fn sync_blocking(
     _grant: &super::ownership::WriteGrant,
     deadline: Option<Instant>,

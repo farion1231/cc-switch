@@ -1,5 +1,6 @@
 pub mod cache;
 mod children;
+#[cfg(any(test, feature = "sessions-cli"))]
 pub mod cli;
 pub mod content;
 #[cfg(windows)]
@@ -129,6 +130,7 @@ pub(crate) struct SessionScan {
 
 /// 交给下一次正文同步复用的扫描结果（见 [`scan_for_index`]）。CLI 自己扫描、写完元数据快照
 /// 之后调用，紧接着的同步就不再扫描一遍，也不会再以 GUI 的写入权写一次快照。
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 fn offer_scan_to_index(scan: SessionScan) {
     *RECENT_SCAN.lock_recover() = Some((Instant::now(), scan));
 }

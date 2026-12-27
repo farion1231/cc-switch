@@ -77,6 +77,7 @@ fn override_from_store_value(value: Option<&Value>) -> Option<PathBuf> {
 /// 3. 都没有时清空覆盖值，回到默认目录。
 ///
 /// 返回生效的覆盖值。
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 pub fn load_app_config_dir_override_from_file(
     explicit: Option<PathBuf>,
     store_file: Option<&std::path::Path>,

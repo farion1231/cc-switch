@@ -54,6 +54,7 @@ pub struct MetaFilter {
 
 /// 读到的持久化列表
 #[derive(Debug, Clone, Default)]
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 pub struct MetaList {
     /// 按活跃时间降序（`last_active_at`，取不到用 `created_at`，都没有的排最后），截断到 `limit`
     pub sessions: Vec<SessionMeta>,
@@ -65,6 +66,7 @@ pub struct MetaList {
     pub scanned_at: Option<i64>,
 }
 
+#[cfg_attr(not(any(test, feature = "sessions-cli")), allow(dead_code))]
 impl MetaList {
     /// 这一页之后还有记录
     pub fn truncated(&self) -> bool {

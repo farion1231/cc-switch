@@ -112,6 +112,7 @@ pub use services::{
     McpService, PromptService, ProviderService, SkillService,
 };
 /// 会话检索 CLI `cc-switch-sessions` 的入口：传入参数（不含程序名）与输出流，返回退出码
+#[cfg(any(test, feature = "sessions-cli"))]
 pub use session_manager::cli::run_sessions_cli;
 pub use settings::{update_settings, AppSettings, WorkBuddyEdition};
 pub use store::AppState;

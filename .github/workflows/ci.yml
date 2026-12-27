@@ -506,6 +506,11 @@ jobs:
         if: steps.scope.outputs.run_check_only == 'true'
         run: cargo check --manifest-path src-tauri/Cargo.toml --all-targets
 
+      # Linux 已在上面用 Clippy 检查带 feature 的构建；Windows / macOS 只守住 CLI 能编译。
+      - name: Check sessions-cli bin compilation
+        if: runner.os != 'Linux' && (steps.scope.outputs.run_tests == 'true' || steps.scope.outputs.run_lib_tests == 'true' || steps.scope.outputs.run_check_only == 'true')
+        run: cargo check --manifest-path src-tauri/Cargo.toml --bin cc-switch-sessions --features sessions-cli
+
       # 每个测试一个进程，单测超时见 src-tauri/.config/nextest.toml。doctest 目前只有两个
       # ignored，nextest 不跑 doctest 也不漏。
       - name: Run tests
