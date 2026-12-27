@@ -397,7 +397,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial]
     async fn failed_explicit_proxy_does_not_fall_back_to_direct_connection() {
+        let env = crate::proxy::http_client::test_support::SystemProxyEnv::enter();
+        env.clear_no_proxy();
         let server = server().await;
         let blocked = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let proxy = format!("http://user:secret@{}", blocked.local_addr().unwrap());
