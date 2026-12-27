@@ -16,7 +16,7 @@ Step Code 是独立应用，应用 ID 为 `stepcode`，面向阶跃星辰终端�
 | --- | --- |
 | 供应商和模型 | `~/.stepcode/models.json` 的 `providers` 对象（JSON 格式） |
 | 支持的接口格式 | `openai-completions`、`openai-responses`、`anthropic-messages` |
-| MCP | `~/.stepcode/config.toml` 的 `[mcp_servers]`，通过统一 MCP 页面管理与导入 |
+| MCP | `~/.stepcode/config.toml` 的 `[mcp_servers]`，通过统一 MCP 页面管理与导入；支持 stdio、HTTP 和 SSE（写成 `transport = "sse"`） |
 | Skills | `~/.stepcode/agent/skills/`，通过统一 Skills 页面管理与导入。Step Code 还会读取 `~/.claude/skills` 和 `~/.agents/skills`，可在 `config.toml` 顶部写 `skills = ["!**/.claude/skills/**", "!**/.agents/skills/**"]` 排除 |
 | 全局提示词 | `~/.stepcode/agent/AGENTS.md`，通过统一提示词页面管理 |
 | 会话 | `~/.stepcode/agent/sessions/`，支持会话浏览、搜索、阅读、恢复与删除 |

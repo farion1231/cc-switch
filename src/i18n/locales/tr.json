@@ -5305,7 +5305,6 @@
       "reservedStepKey": "\"step\" Step Code'un yerleşik sağlayıcısı için ayrılmıştır. Başka bir sağlayıcı anahtarı kullanın.",
       "unavailableDefaultModel": "Step Code bu model kimliği için yerleşik hesabı kullanır. Varsayılan model olarak başka bir model seçin.",
       "renameProvider": "Step Code sağlayıcı anahtarları yeniden adlandırılamaz.",
-      "sseUnsupported": "Step Code, SSE MCP sunucularını desteklemez. Bunun yerine HTTP (Streamable HTTP) kullanın.",
       "providerMissing": "Bu Step Code sağlayıcısı artık kayıtlı değil."
     },
     "official": {

@@ -5305,7 +5305,6 @@
       "reservedStepKey": "„step“ ist für den integrierten Anbieter von Step Code reserviert. Verwenden Sie einen anderen Anbieterschlüssel.",
       "unavailableDefaultModel": "Step Code verwendet für diese Modell-ID das integrierte Konto. Wählen Sie ein anderes Standardmodell.",
       "renameProvider": "Step-Code-Anbieterschlüssel können nicht umbenannt werden.",
-      "sseUnsupported": "Step Code unterstützt keine SSE-MCP-Server. Verwenden Sie stattdessen HTTP (Streamable HTTP).",
       "providerMissing": "Dieser Step-Code-Anbieter ist nicht mehr gespeichert."
     },
     "official": {

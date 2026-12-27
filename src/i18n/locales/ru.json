@@ -5305,7 +5305,6 @@
       "reservedStepKey": "Идентификатор «step» зарезервирован для встроенного провайдера Step Code. Используйте другой идентификатор.",
       "unavailableDefaultModel": "Для этого идентификатора модели Step Code использует встроенную учётную запись. Выберите другую модель по умолчанию.",
       "renameProvider": "Идентификаторы провайдеров Step Code нельзя переименовывать.",
-      "sseUnsupported": "Step Code не поддерживает MCP-серверы SSE. Используйте HTTP (Streamable HTTP).",
       "providerMissing": "Этот провайдер Step Code больше не сохранён."
     },
     "official": {

@@ -5305,7 +5305,6 @@
       "reservedStepKey": "\"step\" is reserved for Step Code's built-in provider. Use another provider key.",
       "unavailableDefaultModel": "Step Code uses its built-in account for this model ID. Choose a different default model.",
       "renameProvider": "Step Code provider keys cannot be renamed.",
-      "sseUnsupported": "Step Code does not support SSE MCP servers. Use HTTP (Streamable HTTP) instead.",
       "providerMissing": "This Step Code provider is no longer saved."
     },
     "official": {

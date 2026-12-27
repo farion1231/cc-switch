@@ -5305,7 +5305,6 @@
       "reservedStepKey": "「step」は Step Code の組み込みプロバイダ用に予約されています。別のプロバイダキーを使用してください。",
       "unavailableDefaultModel": "このモデル ID では Step Code の組み込みアカウントが使われます。別のデフォルトモデルを選択してください。",
       "renameProvider": "Step Code プロバイダキーは変更できません。",
-      "sseUnsupported": "Step Code は SSE 接続の MCP サーバーに対応していません。HTTP（Streamable HTTP）を使用してください。",
       "providerMissing": "この Step Code プロバイダは保存済みリストにありません。"
     },
     "official": {

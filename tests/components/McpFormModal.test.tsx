@@ -433,22 +433,6 @@ describe("McpFormModal (drawer)", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("warns before saving an SSE server to Step Code", () => {
-    renderForm({
-      editingId: "remote",
-      visibleAppIds: ["stepcode"],
-      initialData: {
-        id: "remote",
-        name: "remote",
-        server: { type: "sse", url: "http://127.0.0.1:60002/sse" },
-        apps: { stepcode: true } as McpServer["apps"],
-      },
-    });
-    expect(
-      screen.getByText("mcpPage.drawer.sseRejectedTitle"),
-    ).toBeInTheDocument();
-  });
-
   it("follows the JSON tab when checking for SSE", async () => {
     renderForm({ visibleAppIds: ["claude", "codex"] });
     expect(

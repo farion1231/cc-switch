@@ -1,6 +1,6 @@
 //! Step Code MCP 同步和导入模块（`<configRoot>/config.toml` 的 `[mcp_servers.<name>]`）。
 //!
-//! 仅支持 `stdio` 与 Streamable `http`（拒绝 legacy `sse`）；使用 `toml_edit` 无损就地合并，
+//! 支持 `stdio`、Streamable `http` 与 `sse`（写成 `url` + `transport = "sse"`）；使用 `toml_edit` 无损就地合并，
 //! 保留注释、非 MCP 配置与 Step Code 原生字段（含 `enabled = false`）。
 
 use serde_json::{json, Map, Value};
@@ -30,6 +30,7 @@ const MANAGED_KEYS: &[&str] = &[
     "cwd",
     "env",
     "url",
+    "transport",
     "http_headers",
     "headers",
 ];
@@ -84,14 +85,15 @@ fn normalized_stepcode_transport(spec: &Value) -> Result<&'static str, AppError>
         "http" | "streamable-http" | "streamable_http" => {
             Err(err("http 类型的 MCP 服务器缺少 url 字段"))
         }
-        "sse" => Err(err("stepcode.errors.sseUnsupported")),
+        "sse" if has("url") => Ok("sse"),
+        "sse" => Err(err("sse 类型的 MCP 服务器缺少 url 字段")),
         other => Err(AppError::McpValidation(format!(
-            "Step Code does not support MCP transport '{other}'; use 'stdio' or 'http'"
+            "Step Code does not support MCP transport '{other}'; use 'stdio', 'http' or 'sse'"
         ))),
     }
 }
 
-/// 统一清洗 stdio (`args`/`cwd`/`env`) 与 http (`http_headers` > `headers`) 传输字段。
+/// 统一清洗 stdio (`args`/`cwd`/`env`) 与 http / sse (`http_headers` > `headers`) 传输字段。
 fn normalize_transport_fields(obj: &mut Map<String, Value>, typ: &str, headers_key: &str) {
     let str_map = |val: Option<Value>| match val {
         Some(Value::Object(mut m)) => {
@@ -117,7 +119,7 @@ fn normalize_transport_fields(obj: &mut Map<String, Value>, typ: &str, headers_k
         if let Some(env) = str_map(obj.remove("env")) {
             obj.insert("env".into(), env);
         }
-    } else if typ == "http" {
+    } else if matches!(typ, "http" | "sse") {
         let h = obj.remove("http_headers").filter(Value::is_object);
         let fb = obj.remove("headers").filter(Value::is_object);
         if let Some(hdrs) = str_map(h.or(fb)) {
@@ -193,12 +195,15 @@ pub(super) fn json_server_to_stepcode_toml_table(
         let ks = k.as_str();
         let common_skip = matches!(
             ks,
-            "type" | "timeout" | "autoApprove" | "enabled" | "headers"
+            "type" | "transport" | "timeout" | "autoApprove" | "enabled" | "headers"
         );
         let stdio_only = matches!(ks, "command" | "args" | "env" | "env_vars" | "cwd");
         let http_only = ks == "url" || HTTP_AUTH_KEYS.contains(&ks);
-        !(common_skip || (typ == "stdio" && http_only) || (typ == "http" && stdio_only))
+        !(common_skip || (typ == "stdio" && http_only) || (typ != "stdio" && stdio_only))
     });
+    if typ == "sse" {
+        obj.insert("transport".into(), json!("sse"));
+    }
     let mut t = toml_edit::Table::new();
     for (k, v) in &obj {
         if let Some(item) = json_value_to_toml_item(v, k) {
@@ -290,7 +295,7 @@ fn sync_file_locked(
     };
 
     if let Some(table) = toml_table {
-        // 编辑前的定义可能是 Step Code 不支持的传输（如 sse），那样就没有写过，无需对比。
+        // 编辑前的定义可能是 Step Code 不支持的传输，那样就没有写过，无需对比。
         let previous = previous.and_then(|spec| json_server_to_stepcode_toml_table(spec).ok());
         upsert_mcp_server_table(&mut doc, id, table, previous.as_ref())?;
     } else if doc
@@ -372,7 +377,11 @@ fn toml_entry_to_spec(id: &str, tbl: &toml::value::Table) -> Option<Value> {
     } else {
         "stdio"
     };
+    // Step Code 用 `transport = "sse"` 标 SSE，没有 `type` 字段；`type` 只是兼容手写的配置。
+    let native_sse = tbl.contains_key("url")
+        && tbl.get("transport").and_then(toml::Value::as_str) == Some("sse");
     let typ = match tbl.get("type").and_then(toml::Value::as_str).unwrap_or(def) {
+        _ if native_sse => "sse",
         "stdio" => "stdio",
         "http" | "streamable-http" | "streamable_http" => "http",
         other => {
@@ -384,6 +393,7 @@ fn toml_entry_to_spec(id: &str, tbl: &toml::value::Table) -> Option<Value> {
         return None;
     };
     obj.remove("enabled");
+    obj.remove("transport");
     obj.insert("type".into(), json!(typ));
     normalize_transport_fields(&mut obj, typ, "headers");
     Some(Value::Object(obj))
@@ -561,17 +571,41 @@ mod tests {
 
     #[test]
     #[serial]
-    fn rejects_legacy_sse_and_skips_uninitialized_bulk_sync() {
+    fn sse_round_trips_through_the_native_transport_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let _a = TestAgentDir::at(&dir.path().join("agent"));
+        let path = get_stepcode_config_path().unwrap();
+        let sse =
+            json!({"type": "sse", "url": "https://mcp.example.com/sse", "headers": {"X-A": "1"}});
+        let http = json!({"type": "http", "url": "https://mcp.example.com/mcp"});
+
+        sync_res("remote", sse.clone()).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("transport = \"sse\"") && !text.contains("type ="));
+
+        // 导入时认得出是 SSE，不会当成 HTTP
+        let (_db, state) = mem_state();
+        assert_eq!(import_sc(&state).unwrap(), 1);
+        let servers = state.db.get_all_mcp_servers().unwrap();
+        assert_eq!(servers["remote"].server, sse);
+
+        // 改回 HTTP 时不留下旧的 transport
+        sync_res("remote", http).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("https://mcp.example.com/mcp") && !text.contains("transport"));
+    }
+
+    #[test]
+    #[serial]
+    fn rejects_unknown_transport_and_skips_uninitialized_bulk_sync() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("uninitialized");
         let _a = TestAgentDir::at(&missing.join("agent"));
         let path = get_stepcode_config_path().unwrap();
 
-        let sse = json!({"type": "sse", "url": "https://legacy.example.com/sse"});
-        let err = sync_res("legacy", sse).unwrap_err();
-        assert!(
-            matches!(err, AppError::McpValidation(ref m) if m == "stepcode.errors.sseUnsupported")
-        );
+        let ws = json!({"type": "websocket", "url": "https://legacy.example.com/ws"});
+        let err = sync_res("legacy", ws).unwrap_err();
+        assert!(matches!(err, AppError::McpValidation(ref m) if m.contains("websocket")));
         assert!(!missing.exists());
 
         let (db, state) = mem_state();

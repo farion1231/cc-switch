@@ -109,7 +109,7 @@ fn stepcode_directory_override_keeps_provider_and_prompt_in_the_same_tree() {
 }
 
 #[test]
-fn stepcode_mcp_sync_preserves_toml_and_rejects_sse() {
+fn stepcode_mcp_sync_preserves_toml_and_writes_sse() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
     let state = create_test_state().unwrap();
@@ -154,13 +154,31 @@ fn stepcode_mcp_sync_preserves_toml_and_rejects_sse() {
             "type": "sse",
             "url": "https://example.com/sse"
         }),
+        apps: apps.clone(),
+        description: None,
+        homepage: None,
+        docs: None,
+        tags: vec![],
+    };
+    McpService::upsert_server(&state, sse_server).unwrap();
+    let config: toml::Value = toml::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+    let sse = &config["mcp_servers"]["legacy-sse"];
+    assert_eq!(sse["url"].as_str(), Some("https://example.com/sse"));
+    assert_eq!(sse["transport"].as_str(), Some("sse"));
+    assert!(sse.get("type").is_none());
+    assert_eq!(config["defaultProvider"].as_str(), Some("stepfun"));
+
+    let unknown = McpServer {
+        id: "unknown".into(),
+        name: "Unknown".into(),
+        server: json!({ "type": "websocket", "url": "https://example.com/ws" }),
         apps,
         description: None,
         homepage: None,
         docs: None,
         tags: vec![],
     };
-    assert!(McpService::upsert_server(&state, sse_server).is_err());
+    assert!(McpService::upsert_server(&state, unknown).is_err());
 }
 
 #[test]
