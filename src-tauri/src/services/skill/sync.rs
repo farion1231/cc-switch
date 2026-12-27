@@ -291,12 +291,16 @@ impl SkillService {
         crate::settings::get_skill_sync_method()
     }
 
-    /// Antigravity（AGY）的 skills 目录只能放真实目录，所有平台都以复制方式落盘：
-    /// - Windows：扫描时跳过 NTFS ReparsePoint（符号链接和目录联接），技能直接不加载（#10422）；
-    /// - agy 1.5.29 起：读文件前先解析链接，`~/.gemini/config/skills` 里指向别处的链接
+    /// 旧版 Antigravity（AGY）读不了链接进 skills 目录的技能，所以默认以复制方式落盘：
+    /// - Windows：扫描时跳过 NTFS ReparsePoint（符号链接和目录联接），技能直接不加载
+    ///   （#10422，agy 1.6.2 修复）；
+    /// - agy 1.5.29 ~ 1.6.0：读文件前先解析链接，`~/.gemini/config/skills` 里指向别处的链接
     ///   会命中 “hardcoded system protection boundary rule”，技能列得出来但 SKILL.md 读不了。
+    ///
+    /// 用户明确选了「只用软链接」就照办（#10949）。不按版本判断：桌面版和 CLI 共用这个目录，
+    /// 版本号却是两套。
     pub(super) fn app_requires_copy_sync(app: &AppType) -> bool {
-        matches!(app, AppType::Agy)
+        matches!(app, AppType::Agy) && Self::get_sync_method() != SyncMethod::Symlink
     }
 
     /// 计算应用与目标路径实际应采用的同步方式。
@@ -305,7 +309,7 @@ impl SkillService {
         if Self::app_requires_copy_sync(app) {
             if sync_method != SyncMethod::Copy {
                 log::debug!(
-                    "{:?} 读不了链接进来的 Skill，改用真实目录复制: {}",
+                    "{:?} 旧版读不了链接进来的 Skill，改用真实目录复制: {}",
                     app,
                     dest.display()
                 );
@@ -694,13 +698,16 @@ impl SkillService {
     }
 
     /// 启动自愈：把 AGY skills 目录里旧版本建的符号链接 / 目录联接换成真实目录副本，
-    /// 原因见 `app_requires_copy_sync`。
+    /// 原因见 `app_requires_copy_sync`；用户选了「只用软链接」时链接就是想要的结果，不动。
     /// 指向外部目录的链接（用户自己建的）会在 `ensure_pi_skill_destination_matches` 中被安全跳过。
     pub fn repair_agy_skill_links(db: &Arc<Database>) -> Result<usize> {
         if !Feature::Skills.enabled_for(&AppType::Agy) {
             return Ok(0);
         }
         let _state_guard = skill_state_write_guard();
+        if !Self::app_requires_copy_sync(&AppType::Agy) {
+            return Ok(0);
+        }
         let skills = db.get_all_installed_skills()?;
         let agy_dirs: Vec<String> = skills
             .into_values()

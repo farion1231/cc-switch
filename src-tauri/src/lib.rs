@@ -1309,8 +1309,8 @@ pub fn run() {
                 }
                 // 启动流程走完：托盘这时才开始报「路由服务没在运行」，并记下退回直连的应用。
                 crate::tray::mark_startup_settled(&app_handle);
-                // AGY 读不了链接进 skills 目录的技能（Windows 扫描时跳过，agy 1.5.29 起读文件被拦），
-                // 后台把旧版本建的链接修复为真实目录。
+                // 旧版 AGY 读不了链接进 skills 目录的技能，后台把链接修复为真实目录
+                // （用户选了「只用软链接」时不动）。
                 {
                     let db_for_agy_skills = state.db.clone();
                     tauri::async_runtime::spawn_blocking(move || {

@@ -1627,16 +1627,6 @@ export function PiProviderForm({
     }
   };
 
-  const presetCategoryLabels = useMemo<Record<string, string>>(
-    () => ({
-      official: t("providerForm.categoryOfficial"),
-      cn_official: t("providerForm.categoryCnOfficial"),
-      aggregator: t("providerForm.categoryAggregation"),
-      third_party: t("providerForm.categoryThirdParty"),
-      custom: t("providerPreset.custom"),
-    }),
-    [t],
-  );
   const apiFormats = isOmp
     ? PI_API_FORMATS.filter((format) => OMP_API_FORMATS.includes(format.value))
     : isStepCode
@@ -1650,9 +1640,7 @@ export function PiProviderForm({
     <ProviderPresetSelector
       selectedPresetId={selectedPresetId}
       presetEntries={presetEntries}
-      presetCategoryLabels={presetCategoryLabels}
       onPresetChange={selectPreset}
-      category={category}
     />
   );
 

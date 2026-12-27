@@ -2244,7 +2244,6 @@ fn codex_copilot_lookup_errors_preserve_cause_and_allow_failover() {
     let forwarder = test_forwarder(Duration::ZERO, Duration::ZERO);
     let copilot = test_provider_with_type(Some("github_copilot"));
     for (cause, expected_kind) in [
-        (CopilotAuthError::DeviceFlowNotStarted, "auth"),
         (CopilotAuthError::AuthorizationPending, "auth"),
         (CopilotAuthError::AccessDenied, "auth"),
         (CopilotAuthError::ExpiredToken, "auth"),

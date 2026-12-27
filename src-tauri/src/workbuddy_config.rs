@@ -30,14 +30,6 @@ use std::{
 impl WorkBuddyEdition {
     pub const ALL: [Self; 2] = [Self::Cn, Self::Global];
 
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "global" | "ai" => Some(Self::Global),
-            "cn" => Some(Self::Cn),
-            _ => None,
-        }
-    }
-
     pub const fn dir_name(self) -> &'static str {
         match self {
             Self::Cn => ".workbuddy",
@@ -1402,15 +1394,6 @@ mod tests {
         // 兼容旧账号表里存的 "ai" 标识
         let parsed: WorkBuddyEdition = serde_json::from_str(r#""ai""#).unwrap();
         assert_eq!(parsed, WorkBuddyEdition::Global);
-        assert_eq!(
-            WorkBuddyEdition::parse("ai"),
-            Some(WorkBuddyEdition::Global)
-        );
-        assert_eq!(
-            WorkBuddyEdition::parse("global"),
-            Some(WorkBuddyEdition::Global)
-        );
-        assert_eq!(WorkBuddyEdition::parse("cn"), Some(WorkBuddyEdition::Cn));
     }
 
     #[test]

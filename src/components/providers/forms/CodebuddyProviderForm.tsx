@@ -304,15 +304,7 @@ export function CodebuddyProviderForm({
     <ProviderPresetSelector
       selectedPresetId={presetId}
       presetEntries={PRESET_ENTRIES}
-      presetCategoryLabels={{
-        custom: t("providerPreset.custom"),
-        official: t("providerForm.categoryOfficial"),
-        cn_official: t("providerForm.categoryCnOfficial"),
-        aggregator: t("providerForm.categoryAggregation"),
-        third_party: t("providerForm.categoryThirdParty"),
-      }}
       onPresetChange={choosePreset}
-      category={category}
     />
   );
 

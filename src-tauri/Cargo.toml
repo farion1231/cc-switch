@@ -35,7 +35,6 @@ test = false
 
 [features]
 default = []
-test-hooks = []
 sessions-cli = []
 
 [build-dependencies]
@@ -194,6 +193,12 @@ opt-level = "s"
 # 使用 unwind 以便 panic hook 能捕获 backtrace（abort 会直接终止无法捕获）
 panic = "unwind"
 strip = "symbols"
+
+# 主 crate（含它展开的 tokio / serde 等泛型代码）按最小体积编译，依赖库仍用上面的 "s"。
+# 12-26 本机基准：二进制小约两成；流式转换每个增量多不到 1 微秒，隐私过滤慢约两成
+# （1.2 MB 的请求多 1.6 毫秒），格式转换、日志导入、用量查询没有可见变化。
+[profile.release.package.cc-switch]
+opt-level = "z"
 
 [dev-dependencies]
 serial_test = "3"
