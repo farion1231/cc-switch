@@ -106,7 +106,7 @@
       "featuresTitle": "Features to turn on",
       "featuresBody": "These entries lower in the sidebar are features your apps share. Turn off what you don't need: its entry is hidden, and CC Switch stops reading and writing app files for it (for Accounts, only the entry is hidden).",
       "featuresCallout": "You can change this anytime in Settings → General. Skipping the tutorial at this step keeps the apps you just chose and turns on every feature.",
-      "detected": "Detected",
+      "installed": "Installed",
       "detecting": "Looking for installed apps…",
       "noneDetected": "No installed apps were found, so all are checked. Keep only the ones you use.",
       "showOthers": "Show other apps ({{count}})",

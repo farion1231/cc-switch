@@ -106,7 +106,7 @@
       "featuresTitle": "开启哪些功能",
       "featuresBody": "侧栏下方这些是各应用共用的功能。用不到的可以关掉：入口会隐藏，CC Switch 也不再为它读写各应用的文件（授权中心只隐藏入口）。",
       "featuresCallout": "之后可以在「设置 → 通用」里随时改。在这一步跳过教程会保留刚选的应用，并打开全部功能。",
-      "detected": "已检测到",
+      "installed": "已安装",
       "detecting": "正在检测本机安装的应用…",
       "noneDetected": "没有检测到已安装的应用，已全部勾上，可以只留下你要用的。",
       "showOthers": "显示其他应用（{{count}}）",

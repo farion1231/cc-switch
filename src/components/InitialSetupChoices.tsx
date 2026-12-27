@@ -203,13 +203,15 @@ export function InitialAppChoices({ draft }: InitialSetupChoicesProps) {
     >
       <AppGlyph app={app} size={14} badgeClassName="bg-surface" />
       <span className="truncate">{APP_DISPLAY_NAME[app]}</span>
-      {tag && <span className="shrink-0 text-caption text-fg-3">· {tag}</span>}
+      {tag && (
+        <span className="ms-auto shrink-0 text-caption text-fg-3">{tag}</span>
+      )}
     </ChoiceRow>
   );
 
   return (
     <div className={cn(PANEL_CLASS, "max-h-64 overflow-y-auto")}>
-      {detected.map((app) => appRow(app, t("tutorial.setup.detected")))}
+      {detected.map((app) => appRow(app, t("tutorial.setup.installed")))}
       {!draft.detectionDone && (
         <p className="m-0 px-3 py-1.5 text-caption text-fg-3">
           {t("tutorial.setup.detecting")}

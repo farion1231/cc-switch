@@ -106,7 +106,7 @@
       "featuresTitle": "Einzuschaltende Funktionen",
       "featuresBody": "Diese Einträge weiter unten in der Seitenleiste sind Funktionen, die sich Ihre Apps teilen. Schalten Sie aus, was Sie nicht brauchen: Der Eintrag wird ausgeblendet, und CC Switch liest und schreibt dafür keine App-Dateien mehr (bei „Konten“ wird nur der Eintrag ausgeblendet).",
       "featuresCallout": "Sie können das jederzeit unter „Optionen → Allgemein“ ändern. Wenn Sie die Einführung an dieser Stelle überspringen, bleiben die gerade gewählten Apps erhalten und alle Funktionen werden eingeschaltet.",
-      "detected": "Gefunden",
+      "installed": "Installiert",
       "detecting": "Suche nach installierten Apps…",
       "noneDetected": "Keine installierten Apps gefunden, daher sind alle angehakt. Behalten Sie nur die, die Sie nutzen.",
       "showOthers": "Weitere Apps anzeigen ({{count}})",
