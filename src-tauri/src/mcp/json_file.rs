@@ -29,6 +29,7 @@ impl JsonMcpFile {
                 "command",
                 "args",
                 "env",
+                "cwd",
                 "url",
                 "headers",
                 "type",
@@ -67,11 +68,16 @@ impl JsonMcpFile {
         &self,
         id: &str,
         spec: Option<&Value>,
+        previous: Option<&Value>,
         commit: impl FnOnce() -> Result<T, AppError>,
     ) -> Result<T, AppError> {
         let _guard = crate::sync_utils::lock_file_operation(&self.lock);
         let path = (self.path)();
-        crate::mcode_config::write_and_commit(&path, || self.sync_file(&path, id, spec), commit)
+        crate::mcode_config::write_and_commit(
+            &path,
+            || self.sync_file_with_previous(&path, id, spec, previous),
+            commit,
+        )
     }
 
     pub(crate) fn sync_file(
@@ -80,18 +86,38 @@ impl JsonMcpFile {
         id: &str,
         spec: Option<&Value>,
     ) -> Result<(), AppError> {
+        self.sync_file_with_previous(path, id, spec, None)
+    }
+
+    fn sync_file_with_previous(
+        &self,
+        path: &Path,
+        id: &str,
+        spec: Option<&Value>,
+        previous: Option<&Value>,
+    ) -> Result<(), AppError> {
         let mut document = self.read(path)?;
         if document.get("mcpServers").is_none() {
             document["mcpServers"] = json!({});
         }
         let servers = document["mcpServers"].as_object_mut().unwrap();
         if let Some(spec) = spec {
-            super::validation::validate_server_spec(&self.unified_spec(spec))?;
+            let unified = self.unified_spec(spec);
+            super::validation::validate_server_spec(&unified)?;
             let mut merged = servers.get(id).cloned().unwrap_or_else(|| json!({}));
             let object = merged
                 .as_object_mut()
                 .ok_or_else(|| AppError::Config(format!("Invalid {} MCP entry", self.label)))?;
             for field in self.transport_fields() {
+                // Kimi 的原生 cwd 可能是相对路径的基准。编辑时清空目录，
+                // 也只删除与旧库值一致的 cwd，保留用户在原生文件里的改动。
+                if *field == "cwd"
+                    && unified["type"] == "stdio"
+                    && unified.get("cwd").is_none()
+                    && previous.and_then(|old| old.get("cwd")) != object.get("cwd")
+                {
+                    continue;
+                }
                 object.remove(*field);
             }
             object.extend(self.native_spec(spec).as_object().unwrap().clone());
@@ -173,7 +199,7 @@ impl JsonMcpFile {
         }
     }
 
-    fn transport_spec(&self, spec: &Value) -> Value {
+    pub(crate) fn transport_spec(&self, spec: &Value) -> Value {
         let mut spec = self.unified_spec(spec);
         if let Some(object) = spec.as_object_mut() {
             object.retain(|key, _| self.transport_fields().contains(&key.as_str()));

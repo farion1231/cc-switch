@@ -248,6 +248,7 @@ impl McpService {
                 mcp::kimi::sync_and_commit(
                     &server.id,
                     server.apps.kimi.then_some(&server.server),
+                    previous.as_ref().map(|s| &s.server),
                     save_with_dsh,
                 )
             } else {
@@ -362,7 +363,7 @@ impl McpService {
             };
             let delete_with_kimi = || {
                 if server.apps.kimi {
-                    mcp::kimi::sync_and_commit(id, None, delete_with_dsh)
+                    mcp::kimi::sync_and_commit(id, None, None, delete_with_dsh)
                 } else {
                     delete_with_dsh()
                 }
@@ -477,7 +478,7 @@ impl McpService {
                 } else if app == AppType::Dsh {
                     mcp::dsh::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::Kimi {
-                    mcp::kimi::sync_and_commit(server_id, spec, commit)?;
+                    mcp::kimi::sync_and_commit(server_id, spec, None, commit)?;
                 } else if app == AppType::Copilot {
                     mcp::copilot::sync_and_commit(server_id, spec, commit)?;
                 } else if app == AppType::WorkBuddy {

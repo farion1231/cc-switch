@@ -23,7 +23,7 @@ pub(crate) fn sync_and_commit<T>(
     spec: Option<&Value>,
     commit: impl FnOnce() -> Result<T, AppError>,
 ) -> Result<T, AppError> {
-    FILE.sync_and_commit(id, spec, commit)
+    FILE.sync_and_commit(id, spec, None, commit)
 }
 
 pub(crate) fn discover_ids() -> Result<Vec<String>, AppError> {

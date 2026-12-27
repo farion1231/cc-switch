@@ -44,8 +44,21 @@ use crate::app_config::McpServer;
 #[tauri::command]
 pub async fn get_mcp_servers(
     state: State<'_, AppState>,
-) -> Result<IndexMap<String, McpServer>, AppError> {
-    McpService::get_all_servers(&state)
+) -> Result<IndexMap<String, McpServer>, String> {
+    let guard = state.proxy_service.lock_switch_for_app("kimi").await;
+    run_db_task(&state, move |state| {
+        // Keep serialization even if the caller drops the async command while
+        // its blocking task is still running.
+        let _guard = guard;
+        if let Err(error) = crate::mcp::kimi::reconcile_enabled(
+            state,
+            &crate::kimi_config::data_dir().join("mcp.json"),
+        ) {
+            log::warn!("Reconciling Kimi Code MCP enabled states failed: {error}");
+        }
+        McpService::get_all_servers(state)
+    })
+    .await
 }
 
 /// 库里读不出来的 MCP 服务器（只给界面展示、删除）。
