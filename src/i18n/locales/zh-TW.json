@@ -919,6 +919,7 @@
     "languageOptionKorean": "한국어",
     "languageOptionRussian": "Русский",
     "languageOptionGerman": "Deutsch",
+    "languageOptionPortuguese": "Português-BR",
     "launchOnStartup": "開機自動啟動",
     "silentStartup": "靜默啟動",
     "silentStartupDescription": "程式啟動時不顯示主視窗，僅在系統匣執行",

@@ -17,6 +17,11 @@ export const LANGUAGES = [
   { id: "ko", labelKey: "settings.languageOptionKorean", locale: "ko-KR" },
   { id: "ru", labelKey: "settings.languageOptionRussian", locale: "ru-RU" },
   { id: "tr", labelKey: "settings.languageOptionTurkish", locale: "tr-TR" },
+  {
+    id: "pt-BR",
+    labelKey: "settings.languageOptionPortuguese",
+    locale: "pt-BR",
+  },
 ] as const;
 
 export type Language = (typeof LANGUAGES)[number]["id"];
@@ -47,7 +52,11 @@ export function languageFromLocale(locale: string): Language {
   if (!tag) return DEFAULT_LANGUAGE;
   if (isTraditionalChineseTag(tag)) return "zh-TW";
   const primary = tag.split("-")[0];
-  const match = LANGUAGES.find((language) => language.id === primary);
+  const match = LANGUAGES.find(
+    (language) =>
+      language.id === primary ||
+      language.id.toLowerCase().split("-")[0] === primary,
+  );
   return match ? match.id : "en";
 }
 
