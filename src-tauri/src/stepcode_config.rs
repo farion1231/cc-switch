@@ -425,6 +425,51 @@ fn edit_config_toml<T>(
     )
 }
 
+/// Used when the account's model list is unavailable; every official plan offers this model.
+const OFFICIAL_FALLBACK_MODEL: &str = "step-3.7-flash";
+
+/// Highest `step-<major>[.<minor>]` model, preferring the plain ID over variants such as
+/// `-preview` or `-flash`. Audio and third-party models have no version there and never match.
+fn newest_official_model(ids: &[String]) -> Option<&str> {
+    let version = |id: &str| -> Option<(u32, u32)> {
+        let number = id.strip_prefix("step-")?.split('-').next()?;
+        let (major, minor) = number.split_once('.').unwrap_or((number, "0"));
+        Some((major.parse().ok()?, minor.parse().ok()?))
+    };
+    ids.iter()
+        .filter_map(|id| Some((version(id)?, std::cmp::Reverse(id.len()), id.as_str())))
+        .max()
+        .map(|(_, _, id)| id)
+}
+
+/// Make the official account the default. `available` lists the account's models, empty if
+/// unknown. Step Code needs `defaultProvider` and `defaultModel` together: when the model is
+/// missing or not offered to the account, it silently uses the first model it can find, which
+/// may belong to a custom provider. So always write a model, keeping a usable current choice.
+pub(crate) fn set_stepcode_official_default(available: &[String]) -> Result<(), AppError> {
+    edit_config_toml(
+        true,
+        |doc| {
+            let current = |key: &str| doc.get(key).and_then(|i| i.as_str()).map(str::trim);
+            let keep = current("defaultModel").is_some_and(|model| {
+                let base = model.split(':').next().unwrap_or(model);
+                let official =
+                    current("defaultProvider") == Some("step") || is_builtin_model(model);
+                !base.is_empty()
+                    && official
+                    && (available.is_empty() || available.iter().any(|id| id == base))
+            });
+            doc["defaultProvider"] = toml_edit::value("step");
+            if !keep {
+                let model = newest_official_model(available).unwrap_or(OFFICIAL_FALLBACK_MODEL);
+                doc["defaultModel"] = toml_edit::value(model);
+            }
+            true
+        },
+        || Ok(()),
+    )
+}
+
 /// Update `defaultProvider` (and `defaultModel`, removing it when `None`) in `<configRoot>/config.toml`,
 /// preserving comments, `[mcp_servers]`, and unrelated settings.
 pub(crate) fn set_stepcode_default_model(
@@ -1023,12 +1068,37 @@ mod tests {
         assert_defs(Some("deepseek"), Some("deepseek-chat"));
         assert_mode_600(&cfg);
 
-        set("step", None).unwrap();
-        assert!(!kept().contains("defaultModel"));
-        assert_defs(Some("step"), None);
+        let official = |ids: &[&str]| {
+            let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+            set_stepcode_official_default(&ids).unwrap();
+            kept();
+        };
+        // Unknown models: fall back, but never leave the default without a model.
+        official(&[]);
+        assert_defs(Some("step"), Some("step-3.7-flash"));
+        // A model the account offers is kept, also when a newer one exists.
+        official(&["step-5", "step-3.7-flash"]);
+        assert_defs(Some("step"), Some("step-3.7-flash"));
+        // Otherwise pick the newest official model the account offers.
+        set("deepseek", Some("deepseek-chat")).unwrap();
+        let plan = [
+            "step-3.7-flash",
+            "stepaudio-2.5-chat",
+            "step-audio-r1.5",
+            "deepseek-v9",
+            "step-5-preview",
+            "step-5",
+        ];
+        official(&plan);
+        assert_defs(Some("step"), Some("step-5"));
+        official(&["step-3.5-flash", "step-3.7-flash"]);
+        assert_defs(Some("step"), Some("step-3.7-flash"));
+        set("step", Some("step-5")).unwrap();
+        official(&[]);
+        assert_defs(Some("step"), Some("step-5"));
 
         clr("deepseek").unwrap();
-        assert_defs(Some("step"), None);
+        assert_defs(Some("step"), Some("step-5"));
         set("deepseek", Some("deepseek-r1")).unwrap();
         clr("deepseek").unwrap();
         kept();

@@ -25,18 +25,29 @@ fn official_not_a_model() -> AppError {
 }
 
 fn maybe_set_initial_default(p: &Provider) {
-    if cfg::is_official_provider(p) || cfg::has_native_step_login() {
+    if cfg::is_official_provider(p) {
         return;
     }
+    let signed_in = cfg::has_native_step_login();
     match cfg::read_stepcode_native_defaults() {
-        Ok(d) if d.default_provider.is_none() && d.default_model.is_none() => {}
-        Ok(_) => return,
+        Ok(d) if d.default_model.is_some() => return,
+        Ok(d) => match d.default_provider.as_deref() {
+            None => {}
+            Some("step") if signed_in => {}
+            Some(_) => return,
+        },
         Err(e) => return log::warn!("Skipping Step Code initial default for '{}': {e}", p.id),
     }
-    let Some(model) = cfg::first_custom_model_id(&p.settings_config) else {
-        return;
+    let result = if signed_in {
+        // Keep requests on the signed-in account; otherwise Step Code may pick this provider.
+        cfg::set_stepcode_official_default(&[])
+    } else {
+        let Some(model) = cfg::first_custom_model_id(&p.settings_config) else {
+            return;
+        };
+        cfg::set_stepcode_default_model(&p.id, Some(model))
     };
-    if let Err(e) = cfg::set_stepcode_default_model(&p.id, Some(model)) {
+    if let Err(e) = result {
         log::warn!(
             "Failed to set initial Step Code default provider '{}': {e}",
             p.id
@@ -275,7 +286,10 @@ pub(super) fn set_default_model(
     }
     let explicit = model_id.map(str::trim).filter(|m| !m.is_empty());
     if pid.eq_ignore_ascii_case("step") {
-        return cfg::set_stepcode_default_model("step", explicit);
+        return match explicit {
+            Some(model) => cfg::set_stepcode_default_model("step", Some(model)),
+            None => cfg::set_stepcode_official_default(&[]),
+        };
     }
     let saved = state.db.get_provider_by_id(pid, &APP)?;
     if saved.as_ref().is_some_and(cfg::is_official_provider) {
@@ -546,8 +560,12 @@ mod tests {
 
         let auth = cfg::get_stepcode_auth_path().unwrap();
         w(&auth, r#"{"step":{"type":"oauth","access":"tok-live"}}"#);
-        Svc::switch(&s, APP, "deepseek").unwrap();
-        assert_defs(None, None);
+        // With an official login, adding a custom provider must not redirect requests to it.
+        for native in ["", "defaultProvider = \"step\"\n"] {
+            w(&cfg_path, native);
+            Svc::switch(&s, APP, "deepseek").unwrap();
+            assert_defs(Some("step"), Some("step-3.7-flash"));
+        }
 
         let tpl = "#:schema https://stepcode.example/schema.json\n# User comment\n\n[mcp_servers.fs]\ncommand = \"npx\"\n";
         w(&cfg_path, tpl);

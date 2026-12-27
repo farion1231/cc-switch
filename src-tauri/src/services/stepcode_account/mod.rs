@@ -1,5 +1,6 @@
 //! Step Code official Step Plan accounts: cloud-polled OAuth, local store, live switching & quota.
 
+mod models;
 pub mod quota;
 
 use std::{
@@ -26,7 +27,7 @@ use crate::{
     },
     stepcode_config::{
         acquire_config_lock, ensure_private_parent, get_stepcode_auth_path,
-        get_stepcode_login_state_path, set_stepcode_default_model,
+        get_stepcode_login_state_path, set_stepcode_official_default,
     },
 };
 
@@ -350,7 +351,32 @@ impl StepCodeAccountManager {
         Ok(account)
     }
 
+    /// Models the account offers; empty when they cannot be listed.
+    async fn available_models(&self, account_id: &str) -> Vec<String> {
+        let target = {
+            let store = self.store.lock().await;
+            store.accounts.get(account_id).and_then(|account| {
+                let key = trimmed(account.auth_entry.get("access"))?;
+                Some((account.profile.clone(), key))
+            })
+        };
+        match target {
+            Some((profile, key)) => models::fetch_model_ids(&profile, &key).await,
+            None => Vec::new(),
+        }
+    }
+
     pub async fn switch_to(&self, account_id: &str) -> Result<(), AppError> {
+        // Ask before locking the store: a slow network must not block other account reads.
+        let models = self.available_models(account_id).await;
+        self.switch_with_models(account_id, &models).await
+    }
+
+    async fn switch_with_models(
+        &self,
+        account_id: &str,
+        models: &[String],
+    ) -> Result<(), AppError> {
         let mut store = self.store.lock().await;
         if !store.accounts.contains_key(account_id) {
             return Err(account_not_found(account_id));
@@ -364,7 +390,7 @@ impl StepCodeAccountManager {
                 "Sign in to Step Plan again in Authorization Center before switching.",
             ));
         }
-        activate_native_step_auth(target, &store)?;
+        activate_native_step_auth(target, &store, models)?;
         log::info!("[StepCodeAccount] Switched Step Code login to {account_id}");
         Ok(())
     }
@@ -767,7 +793,11 @@ fn read_auth_file(path: &Path) -> Result<Map<String, Value>, AppError> {
     }
 }
 
-fn activate_native_step_auth(account: &StepCodeAccount, store: &StoreFile) -> Result<(), AppError> {
+fn activate_native_step_auth(
+    account: &StepCodeAccount,
+    store: &StoreFile,
+    models: &[String],
+) -> Result<(), AppError> {
     let should_write = |live| {
         match live {
         LiveAuth::Missing => Ok(true),
@@ -785,7 +815,7 @@ fn activate_native_step_auth(account: &StepCodeAccount, store: &StoreFile) -> Re
     }
     };
     write_native_step_auth(account, should_write, || {
-        set_stepcode_default_model("step", None)
+        set_stepcode_official_default(models)
     })
 }
 
@@ -872,12 +902,12 @@ mod tests {
 
         let manager = StepCodeAccountManager::new(dir.path().to_path_buf());
         assert!(manager.status().await.unwrap().accounts[0].requires_reauth);
-        assert!(manager.switch_to(&id).await.is_err());
+        assert!(manager.switch_with_models(&id, &[]).await.is_err());
         assert!(!get_stepcode_auth_path().unwrap().exists());
         finish_test_login(&manager, "user", "new").await.unwrap();
         manager.record_quota(&id, "old", &rejected).await.unwrap();
         assert!(!manager.status().await.unwrap().accounts[0].requires_reauth);
-        manager.switch_to(&id).await.unwrap();
+        manager.switch_with_models(&id, &[]).await.unwrap();
         manager.record_quota(&id, "new", &rejected).await.unwrap();
         assert!(manager.import_current().await.unwrap().requires_reauth);
         let mut native = manager.list_accounts().await[0].auth_entry.clone();
@@ -937,7 +967,7 @@ mod tests {
             let added = finish_test_login(&manager, &format!("new-{n}"), "fresh")
                 .await
                 .unwrap();
-            assert!(manager.switch_to(&added.id).await.is_err());
+            assert!(manager.switch_with_models(&added.id, &[]).await.is_err());
             assert_eq!(fs::read(&auth).unwrap(), native_auth);
             assert_eq!(fs::read(&login).unwrap(), native_login);
             assert_eq!(fs::read(&config).unwrap(), native_config);
@@ -950,7 +980,10 @@ mod tests {
                 manager.live_summary().await.unwrap().status,
                 StepCodeLiveStatus::Invalid
             );
-            assert!(manager.switch_to("new-0@step_plan").await.is_err());
+            assert!(manager
+                .switch_with_models("new-0@step_plan", &[])
+                .await
+                .is_err());
             assert_eq!(fs::read_to_string(&auth).unwrap(), raw);
         }
     }
@@ -972,7 +1005,7 @@ mod tests {
             .unwrap();
         assert!(!auth.exists());
         assert!(!config.exists());
-        manager.switch_to(&first.id).await.unwrap();
+        manager.switch_with_models(&first.id, &[]).await.unwrap();
         let native_auth = fs::read(&auth).unwrap();
         let native_config = b"defaultProvider = \"custom\"\ndefaultModel = \"custom-model\"\n";
         fs::write(&config, native_config).unwrap();
@@ -1092,7 +1125,7 @@ mod tests {
             build_ready_account(&json!({"credential": {"api_key": "new"}}), PROFILE_CN).unwrap();
         let new_login = json!({"accessToken": "new"});
         let mut store = StoreFile::default();
-        assert!(activate_native_step_auth(&account, &store).is_err());
+        assert!(activate_native_step_auth(&account, &store, &[]).is_err());
         assert_eq!(fs::read(&auth).unwrap(), old_auth);
         assert_eq!(fs::read(&login).unwrap(), old_login);
         let old = parse_live_entry(&json!({"type": "oauth", "access": "old"})).unwrap();
@@ -1100,7 +1133,7 @@ mod tests {
         store.accounts.insert(account.id.clone(), account.clone());
         for state in [Some(&new_login), None] {
             account.login_state = state.cloned();
-            assert!(activate_native_step_auth(&account, &store).is_err());
+            assert!(activate_native_step_auth(&account, &store, &[]).is_err());
             assert_eq!(fs::read(&auth).unwrap(), old_auth);
             assert_eq!(fs::read(&login).unwrap(), old_login);
         }
@@ -1112,16 +1145,16 @@ mod tests {
         fs::remove_dir(&lock).unwrap();
         account.login_state = Some(new_login);
         let native_lock = acquire_config_lock(&login).unwrap();
-        assert!(activate_native_step_auth(&account, &store).is_err());
+        assert!(activate_native_step_auth(&account, &store, &[]).is_err());
         assert_eq!(fs::read(&auth).unwrap(), old_auth);
         assert_eq!(fs::read(&login).unwrap(), old_login);
         drop(native_lock);
-        activate_native_step_auth(&account, &store).unwrap();
+        activate_native_step_auth(&account, &store, &[]).unwrap();
         assert!(fs::read_to_string(&auth).unwrap().contains("\"new\""));
         assert!(fs::read_to_string(&login).unwrap().contains("\"new\""));
         assert_eq!(
             fs::read_to_string(&config).unwrap(),
-            "defaultProvider = \"step\"\n"
+            "defaultProvider = \"step\"\ndefaultModel = \"step-3.7-flash\"\n"
         );
     }
 
