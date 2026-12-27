@@ -132,7 +132,7 @@ fn pre_migration_backup_wal_rows_remain_recoverable() -> Result<(), AppError> {
     let mut found_recoverable_snapshot = false;
     for entry in std::fs::read_dir(&backup_dir).expect("list synthetic backups") {
         let path = entry.expect("backup entry").path();
-        if !path.extension().is_some_and(|ext| ext == "db") {
+        if path.extension().is_none_or(|ext| ext != "db") {
             continue;
         }
         let saved = Connection::open(&path)?;
@@ -2303,7 +2303,7 @@ fn pre_migration_backup_failure_preserves_database_until_safe_retry() -> Result<
     let mut found_pre_migration = false;
     for entry in std::fs::read_dir(&backup_dir).expect("verified backup directory") {
         let path = entry.expect("backup directory entry").path();
-        if !path.extension().is_some_and(|ext| ext == "db") {
+        if path.extension().is_none_or(|ext| ext != "db") {
             continue;
         }
         let saved = Connection::open(&path)?;
@@ -2318,6 +2318,54 @@ fn pre_migration_backup_failure_preserves_database_until_safe_retry() -> Result<
         found_pre_migration,
         "at least one readable pre-upgrade v23 database backup must remain"
     );
+    Ok(())
+}
+
+// Retrying cannot repair a damaged database, so the user must be able to
+// upgrade without the backup.
+#[test]
+#[serial_test::serial]
+fn pre_migration_backup_failure_can_be_skipped_for_a_damaged_database() -> Result<(), AppError> {
+    let _home = crate::test_support::TempUserHome::new();
+    let config_dir = crate::config::get_app_config_dir();
+    std::fs::create_dir_all(&config_dir).expect("create config dir");
+    let db_path = config_dir.join("cc-switch.db");
+    {
+        let conn = Connection::open(&db_path)?;
+        Database::create_tables_on_conn(&conn)?;
+        conn.execute(
+            "INSERT INTO mcp_servers (id, name, server_config) VALUES ('kept', 'kept', '{}')",
+            [],
+        )?;
+        // A NULL in a NOT NULL column makes `PRAGMA quick_check` fail.
+        conn.execute_batch(
+            "CREATE TABLE damaged (value TEXT);
+             INSERT INTO damaged VALUES (NULL);
+             PRAGMA writable_schema = ON;
+             UPDATE sqlite_master SET sql = 'CREATE TABLE damaged (value TEXT NOT NULL)'
+             WHERE name = 'damaged';",
+        )?;
+        Database::set_user_version(&conn, SCHEMA_VERSION - 1)?;
+    }
+
+    for _ in 0..2 {
+        assert!(matches!(
+            Database::init(),
+            Err(AppError::PreMigrationBackup(_))
+        ));
+        let conn = Connection::open(&db_path)?;
+        assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION - 1);
+    }
+
+    drop(Database::init_allowing_failed_backup()?);
+    let conn = Connection::open(&db_path)?;
+    assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+    let kept: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM mcp_servers WHERE id = 'kept'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(kept, 1);
     Ok(())
 }
 

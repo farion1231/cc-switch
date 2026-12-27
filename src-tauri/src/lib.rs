@@ -115,7 +115,9 @@ pub use services::{
 pub use settings::{update_settings, AppSettings, WorkBuddyEdition};
 pub use store::AppState;
 use tauri_plugin_deep_link::DeepLinkExt;
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_dialog::{
+    DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult,
+};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{fmt, sync::Arc};
@@ -768,9 +770,29 @@ pub fn run() {
                 }
             }
 
+            let mut require_backup = true;
             let db = loop {
-                match crate::database::Database::init() {
+                let result = if require_backup {
+                    crate::database::Database::init()
+                } else {
+                    crate::database::Database::init_allowing_failed_backup()
+                };
+                match result {
                     Ok(db) => break Arc::new(db),
+                    Err(AppError::PreMigrationBackup(e)) => {
+                        log::error!("Pre-migration backup failed: {e}");
+                        match show_backup_failed_dialog(app.handle(), &db_path, &e) {
+                            BackupFailedChoice::Retry => log::info!("用户选择重试备份"),
+                            BackupFailedChoice::ContinueWithoutBackup => {
+                                log::warn!("用户选择不备份，继续升级数据库");
+                                require_backup = false;
+                            }
+                            BackupFailedChoice::Exit => {
+                                log::info!("用户选择退出程序");
+                                std::process::exit(1);
+                            }
+                        }
+                    }
                     Err(e) => {
                         log::error!("Failed to init database: {e}");
 
@@ -2473,6 +2495,84 @@ fn show_database_init_error_dialog(
             exit_text.to_string(),
         ))
         .blocking_show()
+}
+
+enum BackupFailedChoice {
+    Retry,
+    ContinueWithoutBackup,
+    Exit,
+}
+
+/// 升级前备份失败时让用户选择。直接关掉对话框按退出处理，数据库保持不变。
+fn show_backup_failed_dialog(
+    app: &tauri::AppHandle,
+    db_path: &std::path::Path,
+    error: &str,
+) -> BackupFailedChoice {
+    let db = db_path.display();
+    let backup_dir = db_path.with_file_name("backups");
+    let backup_dir = backup_dir.display();
+
+    let (title, message, retry, skip, exit) = if is_chinese_locale() {
+        (
+            "升级前备份失败",
+            format!(
+                "这个版本需要升级数据库，升级前的备份没有成功：\n\n{error}\n\n\
+                数据库文件：\n{db}\n\
+                备份目录：\n{backup_dir}\n\n\
+                数据库还没有改动，您的数据没有丢失。\n\n\
+                请检查：\n\
+                1) 磁盘剩余空间是否放得下一份数据库副本\n\
+                2) 备份目录是否可以写入\n\
+                3) 如果提示完整性检查失败，数据库可能已损坏，重试也不会成功\n\n\
+                点击「重试」重新备份并升级\n\
+                点击「不备份，继续升级」直接升级。升级后旧版 CC Switch 打不开这个数据库，也没有升级前的备份可以恢复\n\
+                点击「退出」关闭程序，数据库保持不变"
+            ),
+            "重试",
+            "不备份，继续升级",
+            "退出",
+        )
+    } else {
+        (
+            "Backup Before Upgrade Failed",
+            format!(
+                "This version needs to upgrade the database, but the backup before the upgrade failed:\n\n{error}\n\n\
+                Database file:\n{db}\n\
+                Backup folder:\n{backup_dir}\n\n\
+                The database has not been changed and your data is NOT lost.\n\n\
+                Please check:\n\
+                1) There is enough free disk space for a copy of the database\n\
+                2) The backup folder is writable\n\
+                3) If the integrity check failed, the database may be damaged and retrying will not help\n\n\
+                Click 'Retry' to back up again and upgrade\n\
+                Click 'Upgrade Without Backup' to upgrade anyway. Older CC Switch versions cannot open the upgraded database, and there will be no backup from before the upgrade to restore\n\
+                Click 'Exit' to close the program and leave the database unchanged"
+            ),
+            "Retry",
+            "Upgrade Without Backup",
+            "Exit",
+        )
+    };
+
+    let result = app
+        .dialog()
+        .message(message)
+        .title(title)
+        .kind(MessageDialogKind::Error)
+        .buttons(MessageDialogButtons::YesNoCancelCustom(
+            retry.to_string(),
+            skip.to_string(),
+            exit.to_string(),
+        ))
+        .blocking_show_with_result();
+    match result {
+        MessageDialogResult::Custom(label) if label == retry => BackupFailedChoice::Retry,
+        MessageDialogResult::Custom(label) if label == skip => {
+            BackupFailedChoice::ContinueWithoutBackup
+        }
+        _ => BackupFailedChoice::Exit,
+    }
 }
 
 // ============================================================

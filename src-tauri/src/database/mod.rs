@@ -261,8 +261,18 @@ impl Database {
 
     /// 初始化数据库连接并创建表
     ///
-    /// 数据库文件位于 `~/.cc-switch/cc-switch.db`
+    /// 数据库文件位于 `~/.cc-switch/cc-switch.db`。升级已有库前必须先备份成功，
+    /// 否则返回 [`AppError::PreMigrationBackup`]，库保持原样。
     pub fn init() -> Result<Self, AppError> {
+        Self::init_inner(true)
+    }
+
+    /// 同 [`Self::init`]，但升级前备份失败时只记日志、继续升级。只在用户明确选择后调用。
+    pub(crate) fn init_allowing_failed_backup() -> Result<Self, AppError> {
+        Self::init_inner(false)
+    }
+
+    fn init_inner(require_backup: bool) -> Result<Self, AppError> {
         let db_path = get_app_config_dir().join("cc-switch.db");
         let db_exists = db_path.exists();
 
@@ -332,11 +342,14 @@ impl Database {
                 log::info!(
                     "Creating pre-migration database backup (v{version} → v{SCHEMA_VERSION})"
                 );
-                db.backup_database_file().map_err(|error| {
-                    AppError::Database(format!(
-                        "Pre-migration backup failed; refusing schema changes: {error}"
-                    ))
-                })?;
+                if let Err(e) = db.backup_database_file() {
+                    if require_backup {
+                        return Err(AppError::PreMigrationBackup(e.to_string()));
+                    }
+                    log::warn!(
+                        "Pre-migration backup failed, continuing at the user's request: {e}"
+                    );
+                }
             }
         }
 
